@@ -31,6 +31,21 @@ const VALID_HERO_CLASSES: Array[StringName] = [&"knight", &"ranger", &"rogue", &
 @export var model_key: StringName = &""
 ## Vision radius in metres when this hero fights as a skirmish hero unit.
 @export_range(0.0, 60.0, 0.1) var vision_range: float = 12.0
+## Aimed ranged attack (hero mode). 0 damage disables the ranged attack while
+## leaving the hero's melee stats untouched.
+@export_range(0.0, 500.0, 0.5) var ranged_damage: float = 0.0
+## Maximum horizontal travel distance of one aimed shot in metres.
+@export_range(0.0, 80.0, 0.5) var ranged_range: float = 0.0
+## Seconds between aimed shots (weapon cooldown).
+@export_range(0.05, 10.0, 0.05) var ranged_interval: float = 1.0
+## Projectile travel speed in metres per second (drives travel time and FX).
+@export_range(1.0, 120.0, 0.5) var ranged_projectile_speed: float = 30.0
+## Full aim-cone width in degrees used for target acquisition.
+@export_range(1.0, 180.0, 0.5) var ranged_aim_cone_degrees: float = 14.0
+## Combat damage type dealt by ranged shots (one of UnitDefinition.VALID_DAMAGE_TYPES).
+@export var ranged_damage_type: StringName = &"pierce"
+## Presentation projectile kind: arrow, bolt, dagger or javelin.
+@export var ranged_projectile_kind: StringName = &"arrow"
 
 
 func get_resource_id() -> StringName:
@@ -85,6 +100,7 @@ func validate() -> PackedStringArray:
 	var model_text: String = String(model_key).strip_edges()
 	if not model_text.is_empty() and not model_text.begins_with("hero."):
 		errors.append("model_key must be empty or start with 'hero.'.")
+	_validate_ranged_profile(errors)
 	_validate_id_list("ability_ids", ability_ids, errors)
 	_validate_id_list("starting_relic_ids", starting_relic_ids, errors)
 	return errors
@@ -96,6 +112,34 @@ func is_valid() -> bool:
 
 func has_command_aura() -> bool:
 	return command_aura_radius > 0.0
+
+
+## True when the aimed ranged attack is enabled (positive ranged damage).
+func has_ranged_attack() -> bool:
+	return is_finite(ranged_damage) and ranged_damage > 0.0
+
+
+func _validate_ranged_profile(errors: PackedStringArray) -> void:
+	if not is_finite(ranged_damage) or ranged_damage < 0.0:
+		errors.append("ranged_damage must be finite and not negative.")
+	# The aimed attack is opt-in: the remaining profile is only required when
+	# ranged_damage actually enables it, so melee-only definitions stay valid.
+	if not has_ranged_attack():
+		return
+	if not is_finite(ranged_range) or ranged_range <= 0.0:
+		errors.append("ranged_range must be greater than zero when ranged_damage is enabled.")
+	if not is_finite(ranged_interval) or ranged_interval <= 0.0:
+		errors.append("ranged_interval must be greater than zero when ranged_damage is enabled.")
+	if not is_finite(ranged_projectile_speed) or ranged_projectile_speed <= 0.0:
+		errors.append("ranged_projectile_speed must be greater than zero when ranged_damage is enabled.")
+	if not is_finite(ranged_aim_cone_degrees) or ranged_aim_cone_degrees <= 0.0 or ranged_aim_cone_degrees > 180.0:
+		errors.append("ranged_aim_cone_degrees must be in (0, 180] when ranged_damage is enabled.")
+	if not UnitDefinition.VALID_DAMAGE_TYPES.has(ranged_damage_type):
+		errors.append("ranged_damage_type must be one of %s." % str(UnitDefinition.VALID_DAMAGE_TYPES))
+	if not SkirmishHeroRangedRules.VALID_PROJECTILE_KINDS.has(ranged_projectile_kind):
+		errors.append(
+			"ranged_projectile_kind must be one of %s." % str(SkirmishHeroRangedRules.VALID_PROJECTILE_KINDS)
+		)
 
 
 func _validate_id_list(label: String, ids: Array[StringName], errors: PackedStringArray) -> void:
