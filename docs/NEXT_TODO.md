@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 18 — snapshot **73.5 / 100** (projected ~94–97 after COMBAT/NET-SYNC/HERO/MAP-MOUNTAINS commits land).
+> regenerates this file. Rev 19 — snapshot **75.4 / 100** (projected ~96–98 after COMBAT/NET-MATCH/HERO/MAP-MOUNTAINS commits land).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -277,3 +277,4 @@ Full scores: 9 RTS multiplayer **38** (w10) · 18 Release readiness **45** (w4) 
 | 16 | 10:15 | 71.9 | + `f426618` MATCH-FLOW-HUD/chat-focus/health-bars/ONBOARDING follow-up (cat 7 55→72, 12 82→85, 14 55→64, 16 70→71, 17 92→93); new trader Market/Bazaar + half-gold request routed |
 | 17 | 10:45 | 73.2 | + NET-LOBBY `c50535d` (8-slot online skirmish lobby UI, 20 tests, 8 shots; cat 9 38→48, cat 10 78→82, cat 13 74→77); next NET-MATCH handoff + NET-SYNC |
 | 18 | 12:00 | 73.5 | + MAP-FINISH core + ENV edge flush `1082b02` (1x1 trees/wood, single gold/stone, fish shoals, full-ground/zero edge offset, quadrant coverage; 165-map probe, validator/hygiene; cat 1 78→80, 8 89→90, 11 98→99, 17 93→94); MAP-MOUNTAINS launched |
+| 19 | 12:35 | 75.4 | + NET-SYNC `cebb863` (fog/interest delta/keyframe chunked wire 232-856B, 28-command allowlist, E2E PASS, release smoke PASS; cat 9 48→62, 10 82→88, 18 66→70, 17 94→95); NET-MATCH launched |
