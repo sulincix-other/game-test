@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 5 — snapshot **64.4 / 100** (projected ~82–86 after the verified
+> regenerates this file. Rev 6 — snapshot **65.0 / 100** (projected ~85–89 after the verified
 > in-flight wave lands).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
@@ -23,6 +23,7 @@
       `/tmp/opencode/aoe2_environment/`, `docs/integration/aoe2_environment.md`; 111 tests (4
       unrelated map/gallery fails), validator passed, hygiene 4/4. NOW ACTIVE: raise MultiMesh
       ranges to 90/90/95/110 m for 60 m camera zoom + tests/shots — commit after follow-up.
+- [ ] **TERRAIN-FEATURES** (`ses_d46a98f2fffe4cVqSoH59lNDwB`) — mountains/elevations: MapDefinition `mountain_*`/`hill_*` fields, TerrainShape height + `is_mountain`/`is_terrain_blocked`/`get_mountain_blockers`/slope APIs, TestValleyMap rocky low-poly mountain + hill visuals/collision/nav, `valley_mountains.gd`, tests, `terrain_features.md`, shots; follow-ups to MAP-FINISH (placement), COMBAT (blocking/pathing), UI-POLISH (minimap/preview).
 - [ ] **UI-POLISH** (`ses_d471bcca3ffe7N5dt3NVgDyPT2`) — original pass complete (theme/copy,
       resource column, idle button, house glyph, menu music, HUD layout, map select visuals,
       multi-option upgrade tiles, 16 shots, `ui_polish.md`); follow-ups in progress: remove
@@ -46,7 +47,7 @@
       `37c9bb8` (GameSettings 15 keys, MatchSetupState, AgeService starting age, tests, doc).
       Remaining UI/world pending commit: `game_setup.gd` Starting Age row, `match_setup_bar.gd`
       summary, `nation_select.tscn`, UI tests; COMBAT world wiring + `test_starting_age_world.gd`.
-- [ ] **MAP-RECOVERY** (`ses_d46df984fffeZkpLPFmv1dsw8o`) — finish & prove: AoE2 tree proportions
+- [ ] **MAP-FINISH** (relaunch replacing cancelled MAP-RECOVERY `ses_d46df984fffeZkpLPFmv1dsw8o`) — finish & prove: AoE2 tree proportions
       (3.1–4.1× soldier height), generous buildable open space per base (+metric + placement smoke),
       biome tree density (desert ≪ meadow < forest ≤ swamp), scarce finite resources (home gold
       depletes mid-game, contested neutral gold ≤ ceil(p/2)+1, stone < gold, 2–3 sheep, 1 berry
@@ -88,7 +89,8 @@
          `AgeService.set_starting_age`, `test_starting_age_world.gd`).
      11. Hero skill world hooks (`_hero_skill_service` configure/reset/tick/signals/delegates,
          `SkirmishUnitEntity.set_mount_speed_multiplier`, `test_hero_skill_hooks_world.gd`).
-     12. Natural obstacles impassable for land units (resource node wood/stone/gold/berry radii,
+     12. Unit reachability / pathfinding fix ("birimlerin haritada bazı yerlere gidememe sorunu"): reachable destination resolver, grid A* over water/walls/buildings/natural obstacles/mountains, static grid cache, formation slots, approach points, blocked repath; `test_unit_reachability_world.gd`, `movement_pathfinding.md`.
+     13. Natural obstacles impassable for land units (resource node wood/stone/gold/berry radii,
          spatial hash, slide/stop, gather/attack reach compatibility, ships/fish/animals exempt,
          depleted nodes free; `test_natural_obstacles_world.gd`, `natural_obstacles.md`).
 
@@ -183,3 +185,4 @@
 | 3 | 23:40 | 62.5 | CURSOR, POPULATION, VALIDATOR-PERF, IDLE-SELECT, BUILDING-ANIM, AUDIO-MUSIC, TERRITORY, FOW-VISION, GRASS-REMOVE (rev-3 table write failed; values carried into rev 4) |
 | 4 | 23:45 | 63.7 | + SKIRMISH-NET core verified `c16d453` (77/77 lead-run net unit/reconnect suites, ENet scripts), scorecard table fixed |
 | 5 | 02:45 | 64.4 | + CAMERA-ZOOM `a19b60d` (14/14), AI-HERO `8079c85` (8/8), STARTING-AGE sim/settings `37c9bb8`, chore `6a705cf`; big verified wave in flight (BUILDING-SHAKE, ENV-AOE2, UI-POLISH, HERO-CAM, HERO-SKILLS, COMBAT-TACTICS, MAP-RECOVERY) |
+| 6 | 03:20 | 65.0 | + visibility/detail-LOD fix + 60 m ranges `4bae4cb` (HEAD clean), ENV ground/water/backdrop `f660d11` (27/27), HERO-SKILLS service/rules/data `22f1010` (validator 16 abilities, 35/35); MAP-RECOVERY cancelled → MAP-FINISH relaunched; mountains/elevations + unit reachability fixed queued |
