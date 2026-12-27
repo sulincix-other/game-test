@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 12 — snapshot **69.2 / 100** (projected ~89–92 after COMBAT/MAP/ENV/hero commits land).
+> regenerates this file. Rev 13 — snapshot **69.4 / 100** (projected ~90–93 after COMBAT/MAP/ENV commits land).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -229,3 +229,4 @@
 | 10 | 05:50 | 68.8 | + ONBOARDING-HELP `770e104` + fix `b294174` (Help overlay, first-match hints; 57/57, 21 shots) + A11Y HUD toast/cue + test_accessibility_options; new fish request routed (MAP-FINISH/COMBAT/MAP-VERIFY) |
 | 11 | 07:00 | 68.9 | + BUILDING-SHAKE wild animal animation `c4e1b8c` (deer/boar 18 tests, 56 shots); in flight: building pass-through, single gold/stone higher value, wood stack 1x1 tile, fog explored visibility + move beyond vision, hero horse animation |
 | 12 | 07:30 | 69.2 | + FOG-EXPLORATION `5566f16` (AoE2 explored scenery/static resources visible dimmed, enemies/animals visible-only; instant refresh/UV; 22 fog tests, 4 exploration tests, 5 shot groups); remaining: COMBAT live-animal explored guard snippet, map/world commits for integration tests |
+| 13 | 08:00 | 69.4 | + HERO-CAM hero warhorse animation `f98effc` (9 tests, shots; 66/66 hero batch); pending COMBAT world hooks for HEAD integration tests |
