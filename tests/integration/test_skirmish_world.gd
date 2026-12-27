@@ -80,9 +80,9 @@ func _floor_units(world: SkirmishWorld, player_id: int = PLAYER) -> Array[Skirmi
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -156,28 +156,28 @@ func _build_at(
 
 func test_scenario_setup_players_resources_and_nodes() -> void:
 	var world: SkirmishWorld = await _create_world()
-	assert_eq(world.get_bounds(), Rect2(-22.0, -19.0, 44.0, 38.0))
+	assert_eq(world.get_bounds(), Rect2(-32.0, -29.0, 64.0, 58.0))
 	for player_id: int in [PLAYER, ENEMY]:
 		assert_eq(world.get_player_resources(player_id), {"wood": 200, "stone": 100, "gold": 50, "food": 100})
-		assert_eq(world.get_population(player_id), {"used": 3, "cap": 10})
+		assert_eq(world.get_population(player_id), {"used": 3, "cap": 15})
 		assert_eq(world.get_units(player_id).size(), 3)
 		assert_eq(_workers(world, player_id).size(), 2)
 		assert_eq(_floor_units(world, player_id).size(), 1)
 		var buildings: Array[BuildingEntity] = world.get_buildings(player_id)
 		assert_eq(buildings.size(), 1)
-		var campfire: BuildingEntity = buildings[0]
-		assert_eq(campfire.get_definition().building_id, &"building.campfire")
-		assert_true(campfire.is_constructed())
-		assert_true(campfire.is_alive())
-		assert_almost_eq(campfire.get_health(), 600.0)
-		assert_eq(campfire.owner_player_id, player_id)
-		assert_eq(campfire.get_parent(), world)
+		var town_center: BuildingEntity = buildings[0]
+		assert_eq(town_center.get_definition().building_id, &"building.town_center")
+		assert_true(town_center.is_constructed())
+		assert_true(town_center.is_alive())
+		assert_almost_eq(town_center.get_health(), 1600.0)
+		assert_eq(town_center.owner_player_id, player_id)
+		assert_eq(town_center.get_parent(), world)
 		for unit: SkirmishUnitEntity in world.get_units(player_id):
 			assert_eq(unit.get_parent(), world)
 			assert_true(unit.is_alive())
 			assert_true(unit.is_selectable())
-	var player_camp: BuildingEntity = _campfire(world, PLAYER)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var player_camp: BuildingEntity = _town_center(world, PLAYER)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	assert_greater(_planar(player_camp.global_position, enemy_camp.global_position), 8.0)
 	var counts: Dictionary = {
 		&"tree": 0, &"wood": 0, &"stone": 0, &"gold": 0, &"berry": 0,
@@ -236,7 +236,7 @@ func test_selectable_api_definitions_visuals_and_selection() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var unit: SkirmishUnitEntity = _workers(world)[0]
 	var militia: SkirmishUnitEntity = _floor_units(world)[0]
-	var building: BuildingEntity = _campfire(world, PLAYER)
+	var building: BuildingEntity = _town_center(world, PLAYER)
 	var node: ResourceNodeEntity = world.get_resource_nodes()[0]
 	for candidate: ResourceNodeEntity in world.get_resource_nodes():
 		if candidate.resource_kind == &"wood":
@@ -247,7 +247,7 @@ func test_selectable_api_definitions_visuals_and_selection() -> void:
 	assert_eq(node.get_entity_kind(), &"resource_node")
 	assert_eq(unit.get_display_name(), "Worker")
 	assert_eq(militia.get_display_name(), "Militia")
-	assert_eq(building.get_display_name(), "Campfire")
+	assert_eq(building.get_display_name(), "Town Center")
 	assert_eq(node.get_display_name(), "Wood Stack")
 	assert_eq(node.get_resource_kind(), &"wood")
 	assert_true(unit.is_worker())
@@ -261,7 +261,7 @@ func test_selectable_api_definitions_visuals_and_selection() -> void:
 	assert_eq(militia.get_state().is_alive(), true)
 	assert_greater(unit.get_selection_radius(), 0.0)
 	assert_greater(building.get_selection_radius(), 0.0)
-	assert_almost_eq(building.get_footprint_radius(), 1.6)
+	assert_almost_eq(building.get_footprint_radius(), 2.4)
 	assert_false(building.is_selected())
 	unit.set_selected(true)
 	building.set_selected(true)
@@ -428,7 +428,7 @@ func test_building_placement_reasons_and_request_build_validation() -> void:
 	var workers: Array[SkirmishUnitEntity] = _workers(world)
 	var militia: SkirmishUnitEntity = _floor_units(world)[0]
 	var enemy_worker: SkirmishUnitEntity = _workers(world, ENEMY)[0]
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var open_pos: Vector3 = _find_open_position(world, PLAYER, &"building.barracks", camp.global_position)
 	assert_true(is_finite(open_pos.x))
 	var check: Dictionary = world.can_place_building(PLAYER, &"building.castle", open_pos)
@@ -480,7 +480,7 @@ func test_building_placement_reasons_and_request_build_validation() -> void:
 func test_construction_completes_with_workers_and_unlocks_population() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var workers: Array[SkirmishUnitEntity] = _workers(world)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var open_pos: Vector3 = _find_open_position(world, PLAYER, &"building.barracks", camp.global_position)
 	var completed: Array[BuildingEntity] = []
 	world.building_completed.connect(func(building: BuildingEntity) -> void:
@@ -499,7 +499,7 @@ func test_construction_completes_with_workers_and_unlocks_population() -> void:
 	assert_almost_eq(site.get_health(), 500.0)
 	assert_eq(site.get_definition().building_id, &"building.barracks")
 	assert_eq(world.get_buildings(PLAYER).size(), 2)
-	assert_eq(world.get_population(PLAYER)["cap"], 10, "unfinished building adds no population cap")
+	assert_eq(world.get_population(PLAYER)["cap"], 15, "unfinished building adds no population cap")
 	assert_eq(workers[0].get_worker_task(), &"build")
 	assert_eq(workers[1].get_worker_task(), &"build")
 	assert_false(world.request_assign_build(PLAYER, _ids([workers[0].entity_id]), camp.entity_id), "complete buildings reject builders")
@@ -519,7 +519,7 @@ func test_construction_completes_with_workers_and_unlocks_population() -> void:
 	assert_true(elapsed < 18.0, "two workers finish a 20s barracks in under 18s (took %.1fs)" % elapsed)
 	assert_eq(completed.size(), 1)
 	assert_eq(completed[0], site)
-	assert_eq(world.get_population(PLAYER)["cap"], 15, "barracks adds +5 population cap")
+	assert_eq(world.get_population(PLAYER)["cap"], 20, "barracks adds +5 population cap")
 	assert_eq(world.get_player_resources(PLAYER), {"wood": 100, "stone": 80, "gold": 50, "food": 100}, "no extra cost after placement")
 	assert_eq(workers[0].get_worker_task(), &"idle")
 	assert_eq(workers[1].get_worker_task(), &"idle")
@@ -532,8 +532,8 @@ func test_construction_completes_with_workers_and_unlocks_population() -> void:
 
 func test_production_validation_cost_progress_and_spawn() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var trained: Array[SkirmishUnitEntity] = []
 	world.unit_trained.connect(func(unit: SkirmishUnitEntity) -> void:
 		trained.append(unit))
@@ -557,7 +557,7 @@ func test_production_validation_cost_progress_and_spawn() -> void:
 	assert_true(new_unit.is_worker())
 	assert_eq(new_unit.owner_player_id, PLAYER)
 	assert_eq(world.get_units(PLAYER).size(), 4)
-	assert_eq(world.get_population(PLAYER), {"used": 4, "cap": 10})
+	assert_eq(world.get_population(PLAYER), {"used": 4, "cap": 15})
 	assert_true(world.get_production_queue(camp.entity_id).is_empty())
 	assert_almost_eq(world.get_production_progress(camp.entity_id), 0.0)
 	assert_less_equal(_planar(new_unit.global_position, camp.global_position), 4.0, "spawns adjacent to building")
@@ -574,9 +574,13 @@ func test_production_validation_cost_progress_and_spawn() -> void:
 	# Complete the five queued workers (5 * 8s = 40s): used becomes 9.
 	_simulate(world, 42.0)
 	assert_eq(world.get_population(PLAYER)["used"], 9)
+	for index: int in range(5):
+		assert_true(bool(world.request_train(PLAYER, camp.entity_id, &"unit.worker")["ok"]))
+	_simulate(world, 42.0)
+	assert_eq(world.get_population(PLAYER)["used"], 14)
 	assert_true(bool(world.request_train(PLAYER, camp.entity_id, &"unit.worker")["ok"]))
 	_simulate(world, 9.0)
-	assert_eq(world.get_population(PLAYER), {"used": 10, "cap": 10})
+	assert_eq(world.get_population(PLAYER), {"used": 15, "cap": 15})
 	result = world.request_train(PLAYER, camp.entity_id, &"unit.worker")
 	assert_eq(result, {"ok": false, "reason": &"population_cap"}, "cap enforced before cost")
 	# Population cap frees up after a building adds capacity; affordability still checked.
@@ -585,7 +589,7 @@ func test_production_validation_cost_progress_and_spawn() -> void:
 	inventory.add(&"gold", 100)
 	var built: BuildingEntity = _complete_building(world, PLAYER, &"building.resource_camp", camp.global_position)
 	assert_not_null(built)
-	assert_eq(world.get_population(PLAYER)["cap"], 15)
+	assert_eq(world.get_population(PLAYER)["cap"], 20)
 	inventory.spend(inventory.get_snapshot())
 	result = world.request_train(PLAYER, camp.entity_id, &"unit.worker")
 	assert_eq(result, {"ok": false, "reason": &"not_enough_resources"})
@@ -603,12 +607,12 @@ func test_production_validation_cost_progress_and_spawn() -> void:
 
 func test_destroyed_building_stops_production_and_clears_queue() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var barracks: BuildingEntity = null
 	var built: BuildingEntity = _complete_building(world, PLAYER, &"building.barracks", camp.global_position)
 	assert_not_null(built)
 	barracks = built
-	assert_eq(world.get_population(PLAYER)["cap"], 15)
+	assert_eq(world.get_population(PLAYER)["cap"], 20)
 	var inventory: ResourceInventory = world.get_economy()[PLAYER] as ResourceInventory
 	inventory.add(&"wood", 200)
 	inventory.add(&"gold", 100)
@@ -628,11 +632,11 @@ func test_destroyed_building_stops_production_and_clears_queue() -> void:
 	assert_eq(world.get_buildings(PLAYER).size(), 1)
 	assert_true(world.get_production_queue(barracks.entity_id).is_empty(), "queue cleared on destruction")
 	assert_almost_eq(world.get_production_progress(barracks.entity_id), 0.0)
-	assert_eq(world.get_population(PLAYER)["cap"], 10, "population bonus removed with building")
+	assert_eq(world.get_population(PLAYER)["cap"], 15, "population bonus removed with building")
 	var units_before: int = world.get_units(PLAYER).size()
 	_simulate(world, 20.0)
 	assert_eq(world.get_units(PLAYER).size(), units_before, "cleared queue never spawns units")
-	assert_false(world.is_match_over(), "non-campfire destruction does not end the match")
+	assert_false(world.is_match_over(), "non-Town-Center destruction does not end the match")
 
 
 # --- Combat -----------------------------------------------------------------
@@ -641,7 +645,7 @@ func test_combat_units_chase_attack_and_die() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var militia: SkirmishUnitEntity = _floor_units(world, PLAYER)[0]
 	var enemy_militia: SkirmishUnitEntity = _floor_units(world, ENEMY)[0]
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var node: ResourceNodeEntity = world.get_resource_nodes()[0]
 	var removed: Array[int] = []
 	world.entity_removed.connect(func(entity_id: int) -> void:
@@ -669,7 +673,7 @@ func test_combat_units_chase_attack_and_die() -> void:
 	assert_null(world.get_entity_by_id(enemy_militia.entity_id))
 	assert_eq(world.get_units(ENEMY).size(), 2)
 	assert_eq(militia.get_worker_task(), &"idle", "attacker idles when target dies")
-	# Buildings are valid targets: finish the enemy campfire with a final blow.
+	# Buildings are valid targets: finish the enemy Town Center with a final blow.
 	var enemy_camp_hp: float = enemy_camp.get_health()
 	enemy_camp.get_state().apply_damage(enemy_camp_hp - 6.0)
 	militia.global_position = enemy_camp.global_position + Vector3(4.0, 0.0, 0.0)
@@ -680,14 +684,14 @@ func test_combat_units_chase_attack_and_die() -> void:
 		guard += 1
 	assert_true(removed.has(enemy_camp.entity_id), "building dies through its UnitState")
 	assert_eq(world.get_buildings(ENEMY).size(), 0)
-	assert_true(world.is_match_over(), "destroying the enemy campfire ends the match")
+	assert_true(world.is_match_over(), "destroying the enemy Town Center ends the match")
 	assert_eq(world.get_winner_player_id(), PLAYER)
 	assert_eq(militia.get_worker_task(), &"idle")
 
 
 func test_watchtower_auto_attacks_and_healing_shrine_heals() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var tower: BuildingEntity = _complete_building(world, PLAYER, &"building.watchtower", camp.global_position)
 	assert_not_null(tower)
 	assert_true(tower.is_constructed())
@@ -723,12 +727,12 @@ func test_watchtower_auto_attacks_and_healing_shrine_heals() -> void:
 
 # --- Victory ----------------------------------------------------------------
 
-func test_campfire_destruction_emits_match_ended_once() -> void:
+func test_town_center_destruction_emits_match_ended_once() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var ended: Array[int] = []
 	world.match_ended.connect(func(winner_player_id: int) -> void:
 		ended.append(winner_player_id))
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var militia: SkirmishUnitEntity = _floor_units(world, PLAYER)[0]
 	enemy_camp.get_state().apply_damage(enemy_camp.get_max_health() - 10.0)
 	militia.global_position = enemy_camp.global_position + Vector3(4.0, 0.0, 0.0)
@@ -751,13 +755,13 @@ func test_campfire_destruction_emits_match_ended_once() -> void:
 	assert_true(PrerequisiteFixture.placement_matches(world.can_place_building(PLAYER, &"building.barracks", Vector3(-2.0, 0.0, 2.0)), false, &"match_over"))
 	var build_after: Dictionary = world.request_build(PLAYER, _ids([_workers(world)[0].entity_id]), &"building.barracks", Vector3(-2.0, 0.0, 2.0))
 	assert_false(bool(build_after["ok"]))
-	assert_eq(world.request_train(PLAYER, _campfire(world, PLAYER).entity_id, &"unit.worker"), {"ok": false, "reason": &"match_over"})
-	# Losing side: player campfire destroyed gives the enemy the win.
+	assert_eq(world.request_train(PLAYER, _town_center(world, PLAYER).entity_id, &"unit.worker"), {"ok": false, "reason": &"match_over"})
+	# Losing side: player Town Center destroyed gives the enemy the win.
 	var world2: SkirmishWorld = await _create_world()
 	var ended2: Array[int] = []
 	world2.match_ended.connect(func(winner_player_id: int) -> void:
 		ended2.append(winner_player_id))
-	var player_camp: BuildingEntity = _campfire(world2, PLAYER)
+	var player_camp: BuildingEntity = _town_center(world2, PLAYER)
 	var enemy_militia: SkirmishUnitEntity = _floor_units(world2, ENEMY)[0]
 	player_camp.get_state().apply_damage(player_camp.get_max_health() - 1.0)
 	enemy_militia.global_position = player_camp.global_position + Vector3(-3.5, 0.0, 0.0)
@@ -806,8 +810,8 @@ func test_ai_gathers_builds_trains_and_attacks_through_public_intents() -> void:
 			ai_trained.append(unit))
 	# Deterministic AI pacing after BUILD_PLAN starts with the Resource Camp.
 	# Paid worker specializations shift the unmodified AI's early wood budget:
-	# Barracks ~210s, first drill ~218s, first trained units ~225s.
-	_simulate(world, 235.0)
+	# Feudal ~158s, Barracks ~230s, first drill ~238s, trained units ~240s.
+	_simulate(world, 250.0)
 	var busy_workers: int = 0
 	for worker: SkirmishUnitEntity in _workers(world, ENEMY):
 		var task: StringName = worker.get_worker_task()
@@ -825,7 +829,7 @@ func test_ai_gathers_builds_trains_and_attacks_through_public_intents() -> void:
 		if node.get_remaining() < node.get_max_amount():
 			gathered = true
 	assert_true(gathered, "AI gathers resources from nodes")
-	assert_greater(_campfire(world, ENEMY).get_health(), 0.0)
+	assert_greater(_town_center(world, ENEMY).get_health(), 0.0)
 	# AI specializes Workers deterministically, matches nodes to specialties and
 	# keeps producing units/buildings.
 	assert_true(ai_specialized.size() >= 2, "AI specializes its starting workers within the first decisions")
@@ -863,14 +867,14 @@ func test_ai_gathers_builds_trains_and_attacks_through_public_intents() -> void:
 	assert_true(saw_farmer, "AI fields a specialized Farmer")
 	assert_true(ai_trained.size() >= 1, "AI production continues after specialization")
 	assert_true(ai_drills.size() >= 1, "AI converts at least one Worker through drill, got %s" % str(ai_drills))
-	# AI keeps playing until the idle player's Campfire falls.
+	# AI keeps playing until the idle player's Town Center falls.
 	var guard: int = 0
 	while not world.is_match_over() and guard < 2000:
 		world.advance(0.1)
 		guard += 1
 	assert_true(world.is_match_over(), "AI attacks and finishes an idle player")
 	assert_eq(world.get_winner_player_id(), ENEMY)
-	assert_null(_campfire(world, PLAYER))
+	assert_null(_town_center(world, PLAYER))
 
 
 func test_ai_can_be_disabled_and_resumes_when_reenabled() -> void:
@@ -883,7 +887,7 @@ func test_ai_can_be_disabled_and_resumes_when_reenabled() -> void:
 	assert_eq(world.get_player_resources(ENEMY), {"wood": 200, "stone": 100, "gold": 50, "food": 100})
 	for worker: SkirmishUnitEntity in _workers(world, ENEMY):
 		assert_eq(worker.get_worker_task(), &"idle")
-	assert_almost_eq(_campfire(world, PLAYER).get_health(), 600.0)
+	assert_almost_eq(_town_center(world, PLAYER).get_health(), 1600.0)
 	assert_false(world.is_match_over())
 	world.set_ai_enabled(true)
 	assert_true(world.get_ai_controller().is_enabled())
@@ -903,8 +907,8 @@ func test_drill_validation_rejection_matrix() -> void:
 	var workers: Array[SkirmishUnitEntity] = _workers(world)
 	var worker: SkirmishUnitEntity = workers[0]
 	var militia: SkirmishUnitEntity = _floor_units(world)[0]
-	var camp: BuildingEntity = _campfire(world, PLAYER)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var enemy_worker: SkirmishUnitEntity = _workers(world, ENEMY)[0]
 	assert_eq(world.get_drill_cost(&"unit.swordsman"), {"wood": 36, "stone": 0, "gold": 12})
 	assert_eq(world.get_drill_cost(&"unit.dragon"), {"wood": 0, "stone": 0, "gold": 0})
@@ -963,11 +967,11 @@ func test_drill_validation_rejection_matrix() -> void:
 func test_drill_population_affordability_and_match_over_checks() -> void:
 	# Population: pop-2 targets need spare room; pop-1 targets are net zero.
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var barracks: BuildingEntity = _complete_building(world, PLAYER, &"building.barracks", camp.global_position)
-	# Man-at-Arms is a Castle Age pop-2 target; advancing sets cap to 10+5+10=25.
+	# Man-at-Arms is a Castle Age pop-2 target; advancing sets cap to 15+5+10=30.
 	_force_advance_age(world, PLAYER, 3)
-	assert_eq(world.get_population(PLAYER), {"used": 3, "cap": 25})
+	assert_eq(world.get_population(PLAYER), {"used": 3, "cap": 30})
 	var inventory: ResourceInventory = world.get_economy()[PLAYER] as ResourceInventory
 	inventory.add(&"wood", 6000)
 	inventory.add(&"stone", 2000)
@@ -983,9 +987,11 @@ func test_drill_population_affordability_and_match_over_checks() -> void:
 	_simulate(world, 52.0)
 	assert_eq(world.get_population(PLAYER)["used"], 23)
 	for index: int in range(2):
+		assert_true(bool(world.request_train(PLAYER, camp.entity_id, &"unit.worker")["ok"]))
+	for index: int in range(5):
 		assert_true(bool(world.request_train(PLAYER, barracks.entity_id, &"unit.militia")["ok"]))
-	_simulate(world, 22.0)
-	assert_eq(world.get_population(PLAYER), {"used": 25, "cap": 25})
+	_simulate(world, 52.0)
+	assert_eq(world.get_population(PLAYER), {"used": 30, "cap": 30})
 	var workers: Array[SkirmishUnitEntity] = _workers(world)
 	var worker: SkirmishUnitEntity = workers[workers.size() - 1]
 	var before_res: Dictionary = world.get_player_resources(PLAYER)
@@ -998,7 +1004,7 @@ func test_drill_population_affordability_and_match_over_checks() -> void:
 	assert_eq(world.can_drill_worker(PLAYER, worker.entity_id, barracks.entity_id, &"unit.militia"), {"ok": true, "reason": &"ok"}, "pop-1 target is net zero")
 	# Affordability: drill cost must be fully affordable and never partially spent.
 	var world2: SkirmishWorld = await _create_world()
-	var camp2: BuildingEntity = _campfire(world2, PLAYER)
+	var camp2: BuildingEntity = _town_center(world2, PLAYER)
 	var barracks2: BuildingEntity = _complete_building(world2, PLAYER, &"building.barracks", camp2.global_position)
 	var worker2: SkirmishUnitEntity = _workers(world2)[0]
 	var inventory2: ResourceInventory = world2.get_economy()[PLAYER] as ResourceInventory
@@ -1007,15 +1013,15 @@ func test_drill_population_affordability_and_match_over_checks() -> void:
 	assert_eq(world2.request_drill_worker(PLAYER, worker2.entity_id, barracks2.entity_id, &"unit.militia"), {"ok": false, "reason": &"not_enough_resources"})
 	assert_true(world2.get_entity_by_id(worker2.entity_id) != null)
 	assert_true(world2.get_production_queue_entries(barracks2.entity_id).is_empty())
-	# Militia drill costs 24 wood + 6 gold: 23 wood is still rejected without spending.
-	inventory2.add(&"wood", 23)
+	# Militia drill costs 30 wood + 9 gold: 29 wood is still rejected without spending.
+	inventory2.add(&"wood", 29)
 	inventory2.add(&"gold", 100)
 	assert_eq(world2.can_drill_worker(PLAYER, worker2.entity_id, barracks2.entity_id, &"unit.militia"), {"ok": false, "reason": &"not_enough_resources"})
-	assert_eq(world2.get_player_resources(PLAYER), {"wood": 23, "stone": 0, "gold": 100, "food": 0})
+	assert_eq(world2.get_player_resources(PLAYER), {"wood": 29, "stone": 0, "gold": 100, "food": 0})
 	inventory2.add(&"wood", 1)
 	assert_eq(world2.can_drill_worker(PLAYER, worker2.entity_id, barracks2.entity_id, &"unit.militia"), {"ok": true, "reason": &"ok"})
 	# Match over: checked first, before ownership/definition checks.
-	var enemy_camp: BuildingEntity = _campfire(world2, ENEMY)
+	var enemy_camp: BuildingEntity = _town_center(world2, ENEMY)
 	enemy_camp.get_state().apply_damage(enemy_camp.get_max_health())
 	assert_true(world2.is_match_over())
 	assert_eq(world2.can_drill_worker(PLAYER, worker2.entity_id, barracks2.entity_id, &"unit.militia"), {"ok": false, "reason": &"match_over"})
@@ -1027,7 +1033,7 @@ func test_drill_population_affordability_and_match_over_checks() -> void:
 
 func test_drill_worker_success_consumes_worker_and_completes_faster() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var barracks: BuildingEntity = _complete_building(world, PLAYER, &"building.barracks", camp.global_position)
 	assert_not_null(barracks)
 	var workers: Array[SkirmishUnitEntity] = _workers(world)
@@ -1088,9 +1094,9 @@ func test_drill_worker_success_consumes_worker_and_completes_faster() -> void:
 	assert_true(worker_state.is_alive(), "consumed worker never took lethal damage")
 	assert_eq(enemy_militia.get_worker_task(), &"idle", "attackers targeting the worker are cleared")
 	# Population drops by one immediately and a population signal fires.
-	assert_eq(world.get_population(PLAYER), {"used": 2, "cap": 15})
+	assert_eq(world.get_population(PLAYER), {"used": 2, "cap": 20})
 	assert_true(population_events.size() >= 1)
-	assert_eq(population_events[population_events.size() - 1], [2, 15])
+	assert_eq(population_events[population_events.size() - 1], [2, 20])
 	# Queue exposes the drill entry and drill feedback.
 	assert_eq(world.get_production_queue_entries(barracks.entity_id), [{"unit_id": &"unit.swordsman", "is_drill": true}])
 	assert_eq(world.get_production_queue(barracks.entity_id), [&"unit.swordsman"] as Array[StringName])
@@ -1111,7 +1117,7 @@ func test_drill_worker_success_consumes_worker_and_completes_faster() -> void:
 	assert_less_equal(_planar(soldier.global_position, barracks.global_position), barracks.get_footprint_radius() + 2.0, "spawns at the building exit")
 	assert_true(world.get_bounds().has_point(Vector2(soldier.global_position.x, soldier.global_position.z)))
 	assert_eq(world.get_units(PLAYER).size(), 3)
-	assert_eq(world.get_population(PLAYER), {"used": 3, "cap": 15})
+	assert_eq(world.get_population(PLAYER), {"used": 3, "cap": 20})
 	assert_true(world.get_production_queue_entries(barracks.entity_id).is_empty())
 	assert_almost_eq(world.get_production_progress(barracks.entity_id), 0.0)
 	assert_eq(feedbacks[feedbacks.size() - 1], ["Drill complete: Swordsman.", false])
@@ -1190,7 +1196,7 @@ func test_specialize_worker_validation_and_success() -> void:
 	var worker: SkirmishUnitEntity = workers[0]
 	var other: SkirmishUnitEntity = workers[1]
 	var militia: SkirmishUnitEntity = _floor_units(world)[0]
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var enemy_worker: SkirmishUnitEntity = _workers(world, ENEMY)[0]
 	var barracks: BuildingEntity = _complete_building(world, PLAYER, &"building.barracks", camp.global_position)
 	assert_not_null(barracks)
@@ -1298,8 +1304,8 @@ func test_specialize_worker_cost_path_and_effective_rates() -> void:
 	assert_true(paid.is_valid(), "synthetic paid spec must validate: %s" % str(paid.validate()))
 	world.get_worker_specializations()[paid.specialization_id] = paid
 	var worker: SkirmishUnitEntity = _workers(world)[0]
-	var camp: BuildingEntity = _campfire(world, PLAYER)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	assert_eq(world.get_worker_specialization_definition(&"worker.paid_smith"), paid)
 	assert_true(world.get_worker_specialization_ids().has(&"worker.paid_smith"))
 	# Generic rates.
@@ -1405,7 +1411,7 @@ func test_specialize_worker_cost_path_and_effective_rates() -> void:
 func _measure_single_worker_build(spec_id: StringName) -> float:
 	var world: SkirmishWorld = await _create_world()
 	var worker: SkirmishUnitEntity = _workers(world)[0]
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var position: Vector3 = _find_open_position(world, PLAYER, &"building.barracks", camp.global_position)
 	assert_true(is_finite(position.x), "open position for barracks")
 	if spec_id != &"":
@@ -1486,7 +1492,7 @@ func test_specialization_persists_orders_and_updates_gear() -> void:
 	var inventory: ResourceInventory = world.get_economy()[PLAYER] as ResourceInventory
 	inventory.add(&"wood", 200)
 	inventory.add(&"stone", 100)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	PrerequisiteFixture.ensure_prerequisites(world, PLAYER, &"building.archery_range", camp.global_position)
 	var position: Vector3 = _find_open_position(world, PLAYER, &"building.archery_range", camp.global_position)
 	var build_ids: Array[int] = [farmer.entity_id]
@@ -1516,7 +1522,7 @@ func _child_names(node: Node) -> Array[String]:
 
 func test_specialized_worker_drill_and_direct_new_unit_training() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var barracks: BuildingEntity = _complete_building(world, PLAYER, &"building.barracks", camp.global_position)
 	assert_not_null(barracks)
 	# Man-at-Arms is unlocked in the Castle Age (unit health x1.10, pop cap +10).
@@ -1554,7 +1560,7 @@ func test_specialized_worker_drill_and_direct_new_unit_training() -> void:
 	assert_eq(world.get_player_resources(PLAYER), {"wood": 95 - 45 + carried, "stone": 75, "gold": 35 - 27, "food": 100})
 	assert_null(world.get_entity_by_id(worker_id))
 	assert_true(removed_ids.has(worker_id))
-	assert_eq(world.get_population(PLAYER), {"used": 2, "cap": 25})
+	assert_eq(world.get_population(PLAYER), {"used": 2, "cap": 30})
 	assert_false(worker.is_selected())
 	assert_eq(world.get_production_queue_entries(barracks.entity_id), [{"unit_id": &"unit.man_at_arms", "is_drill": true}])
 	assert_eq(feedbacks[feedbacks.size() - 1], "Farmer entered Barracks for drill: Man-at-Arms.")
@@ -1568,7 +1574,7 @@ func test_specialized_worker_drill_and_direct_new_unit_training() -> void:
 	assert_almost_eq(man_at_arms.get_max_health(), 165.0)
 	assert_eq(man_at_arms.get_specialization(), &"")
 	assert_false(man_at_arms.is_worker())
-	assert_eq(world.get_population(PLAYER), {"used": 4, "cap": 25})
+	assert_eq(world.get_population(PLAYER), {"used": 4, "cap": 30})
 	assert_eq(feedbacks[feedbacks.size() - 1], "Drill complete: Man-at-Arms.")
 	# Direct training at the Barracks stays first-class for the new roster units.
 	trained.clear()
@@ -1615,12 +1621,13 @@ func test_ai_specialization_sequence_is_deterministic() -> void:
 		# Opening spends: Resource Camp (80 wood) + two queued Workers (50 wood
 		# each) + specialization fees (Miner 5w/15s/10g, Farmer 5w/5s/15g,
 		# Builder 10w/10s/10g) = 200 wood, 30 stone, 35 gold. First wood deposit
-		# lands at ~14s, so at 12s wood is exactly 0.
-		assert_eq(world.get_player_resources(ENEMY), {"wood": 0, "stone": 70, "gold": 15, "food": 100})
+		# lands at ~14s, so at 12s wood is exactly 0; the Farmer has already
+		# delivered 10 food from a nearby sheep/berry node.
+		assert_eq(world.get_player_resources(ENEMY), {"wood": 0, "stone": 70, "gold": 15, "food": 110})
 	# Workers beyond the first three alternate Farmer/Miner; every AI Worker
 	# stays specialized and production continues.
-	_simulate(world, 12.0)
-	assert_greater(float(int(world.get_player_resources(ENEMY)["wood"])), 0.0, "first log pile deposit banked wood by 24s")
+	_simulate(world, 24.0)
+	assert_greater(float(int(world.get_player_resources(ENEMY)["wood"])), 0.0, "first log pile deposit banked wood by 36s")
 	var extra: Array[SkirmishUnitEntity] = _workers(world, ENEMY)
 	assert_true(extra.size() >= 2, "AI keeps producing Workers")
 	for worker: SkirmishUnitEntity in extra:
@@ -1639,8 +1646,8 @@ func test_ai_specialization_sequence_is_deterministic() -> void:
 
 func test_upgrade_validation_rejection_matrix() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	# Guard Tower and Wooden Wall are unlocked in the Feudal Age.
 	_force_advance_age(world, PLAYER, 2)
 	var tower: BuildingEntity = _complete_building(world, PLAYER, &"building.watchtower", camp.global_position)
@@ -1690,7 +1697,7 @@ func test_upgrade_validation_rejection_matrix() -> void:
 	assert_eq(world.get_player_resources(PLAYER), after_start, "second request spends nothing")
 	# Match over rejects before ownership/state checks.
 	var world2: SkirmishWorld = await _create_world()
-	var camp2: BuildingEntity = _campfire(world2, PLAYER)
+	var camp2: BuildingEntity = _town_center(world2, PLAYER)
 	var tower2: BuildingEntity = _complete_building(world2, PLAYER, &"building.watchtower", camp2.global_position)
 	var inv2: ResourceInventory = world2.get_economy()[PLAYER] as ResourceInventory
 	inv2.add(&"stone", 100)
@@ -1712,7 +1719,7 @@ func test_upgrade_validation_rejection_matrix() -> void:
 
 func test_tower_upgrade_chain_costs_timing_signals_population_and_stats() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	# Guard/Ballista Tower tiers need Feudal/Castle (Castle building health x1.10).
 	_force_advance_age(world, PLAYER, 3)
 	var tower: BuildingEntity = _complete_building(world, PLAYER, &"building.watchtower", camp.global_position)
@@ -1817,7 +1824,7 @@ func test_tower_upgrade_chain_costs_timing_signals_population_and_stats() -> voi
 
 func test_wall_upgrade_chain_and_upgrade_only_rejected() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	# Wooden/Stone Wall need Feudal, Reinforced Wall needs Castle (health x1.10).
 	_force_advance_age(world, PLAYER, 3)
 	var feedbacks: Array[String] = []
@@ -1920,7 +1927,7 @@ func test_wall_upgrade_chain_and_upgrade_only_rejected() -> void:
 
 func test_destroyed_mid_upgrade_loses_upgrade_without_refund_or_signal() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	_force_advance_age(world, PLAYER, 2)
 	var tower: BuildingEntity = _complete_building(world, PLAYER, &"building.watchtower", camp.global_position)
 	assert_not_null(tower)
@@ -1957,13 +1964,13 @@ func test_destroyed_mid_upgrade_loses_upgrade_without_refund_or_signal() -> void
 	assert_eq(world.get_player_resources(PLAYER), spent_res)
 	for message: String in feedbacks:
 		assert_false(message == "Guard Tower completed.", "no completion feedback after destruction")
-	assert_eq(world.get_buildings(PLAYER).size(), 1, "only the Campfire remains")
-	assert_false(world.is_match_over(), "Campfire still stands")
+	assert_eq(world.get_buildings(PLAYER).size(), 1, "only the Town Center remains")
+	assert_false(world.is_match_over(), "Town Center still stands")
 
 
 func test_wall_blocks_movement_and_fades_when_destroyed() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	_force_advance_age(world, PLAYER, 2)
 	var wall: BuildingEntity = _complete_building(world, PLAYER, &"building.wooden_wall", camp.global_position)
 	assert_not_null(wall)
@@ -1995,7 +2002,7 @@ func test_wall_blocks_movement_and_fades_when_destroyed() -> void:
 
 func test_unfinished_wall_site_does_not_block_movement() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	_force_advance_age(world, PLAYER, 2)
 	var site_pos: Vector3 = _find_open_position(world, PLAYER, &"building.wooden_wall", camp.global_position)
 	var builder: SkirmishUnitEntity = _workers(world)[0]
@@ -2022,7 +2029,7 @@ func test_unfinished_wall_site_does_not_block_movement() -> void:
 func test_blocked_attacker_auto_switches_to_enemy_wall() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_force_advance_age(world, ENEMY, 2)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var enemy_wall: BuildingEntity = _complete_building(world, ENEMY, &"building.wooden_wall", enemy_camp.global_position)
 	assert_not_null(enemy_wall)
 	assert_true(enemy_wall.is_constructed())
@@ -2056,13 +2063,13 @@ func test_blocked_attacker_auto_switches_to_enemy_wall() -> void:
 
 func test_spawn_position_avoids_completed_walls() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	_force_advance_age(world, PLAYER, 2)
 	var inventory: ResourceInventory = world.get_economy()[PLAYER] as ResourceInventory
 	inventory.add(&"wood", 1000)
 	inventory.add(&"stone", 1000)
 	inventory.add(&"gold", 500)
-	# Authored-layout resources can sit next to the campfire's first open ring,
+	# Authored-layout resources can sit next to the Town Center's first open ring,
 	# so search for a barracks spot whose default (+X) spawn point can be
 	# blocked by a non-overlapping wall.
 	var barracks_definition: BuildingDefinition = world.get_building_definition(&"building.barracks")
@@ -2149,8 +2156,8 @@ func test_ai_builds_and_upgrades_watchtowers_when_affordable() -> void:
 	inventory.add(&"wood", 20000)
 	inventory.add(&"stone", 20000)
 	inventory.add(&"gold", 20000)
-	# Keep the idle player's Campfire standing so the simulation can run long enough.
-	_campfire(world, PLAYER).get_state().upgrade_max_health(100000.0)
+	# Keep the idle player's Town Center standing so the simulation can run long enough.
+	_town_center(world, PLAYER).get_state().upgrade_max_health(100000.0)
 	var completed_towers: Array[StringName] = []
 	var upgrades: Array = []
 	world.building_completed.connect(func(building: BuildingEntity) -> void:
