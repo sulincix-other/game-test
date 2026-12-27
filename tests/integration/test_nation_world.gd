@@ -65,9 +65,9 @@ func _worker_ids(world: SkirmishWorld, player_id: int = PLAYER) -> Array[int]:
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int = PLAYER) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int = PLAYER) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -248,7 +248,7 @@ func test_nation_and_age_gating_with_feedback_messages() -> void:
 		if player_id == PLAYER:
 			feedbacks.append([message, is_error]))
 	var workers: Array[int] = _worker_ids(world, PLAYER)
-	var anchor: Vector3 = _campfire(world, PLAYER).global_position
+	var anchor: Vector3 = _town_center(world, PLAYER).global_position
 	# Spawn the sanctum prerequisite first so spot probes avoid its footprint.
 	PrerequisiteFixture.ensure_prerequisites(world, PLAYER, &"building.dawnspire_sanctum", anchor)
 	# Probe free spots with the shared Barracks (unique buildings are still
@@ -334,7 +334,7 @@ func test_buildable_and_trainable_offers_per_player() -> void:
 		assert_false(player_offers.has(foreign), "player offer excludes %s" % String(foreign))
 	for foreign: StringName in [&"building.dawnspire_sanctum", &"building.wardengrove_lodge", &"building.caravanserai"]:
 		assert_false(enemy_offers.has(foreign), "enemy offer excludes %s" % String(foreign))
-	for shared: StringName in [&"building.campfire", &"building.barracks", &"building.farm", &"building.monastery"]:
+	for shared: StringName in [&"building.town_center", &"building.campfire", &"building.barracks", &"building.farm", &"building.monastery"]:
 		assert_true(player_offers.has(shared) and enemy_offers.has(shared), "shared %s kept" % String(shared))
 	assert_true(world.get_buildable_building_ids_for_player(0).is_empty())
 	assert_true(world.get_buildable_building_ids_for_player(99).is_empty())
@@ -356,7 +356,7 @@ func test_buildable_and_trainable_offers_per_player() -> void:
 	assert_eq(world.get_trainable_unit_ids_for_player(99, &"building.forgehold"), [] as Array[StringName])
 	# get_units_for_building filters by owner's unlocked age content.
 	var sanctum: BuildingEntity = world._spawn_building(PLAYER, &"building.dawnspire_sanctum",
-		_campfire(world, PLAYER).global_position + Vector3(5.0, 0.0, 5.0), true) as BuildingEntity
+		_town_center(world, PLAYER).global_position + Vector3(5.0, 0.0, 5.0), true) as BuildingEntity
 	assert_eq(world.get_units_for_building(sanctum.entity_id),
 		[&"unit.dawnblade", &"unit.luminarch"] as Array[StringName])
 	# Unlock-age resolution works for every nation-unique item.
@@ -386,7 +386,7 @@ func test_buildable_and_trainable_offers_per_player() -> void:
 func test_unique_building_trains_exactly_its_two_units() -> void:
 	var world: SkirmishWorld = await _create_world({PLAYER: &"nation.aurelith"})
 	_force_advance_age(world, PLAYER, 3)
-	var anchor: Vector3 = _campfire(world, PLAYER).global_position
+	var anchor: Vector3 = _town_center(world, PLAYER).global_position
 	var sanctum: BuildingEntity = world._spawn_building(
 		PLAYER, &"building.dawnspire_sanctum", anchor + Vector3(5.0, 0.0, 4.0), true
 	) as BuildingEntity
@@ -429,8 +429,8 @@ func test_unit_modifiers_stats_and_outgoing_damage() -> void:
 	assert_almost_eq(iron.get_nation_unit_damage_multiplier(PLAYER, archer), 1.0, 0.0001)
 	assert_almost_eq(iron.get_nation_unit_speed_multiplier(PLAYER, sword), 0.95, 0.0001)
 	assert_almost_eq(iron.get_nation_unit_speed_multiplier(PLAYER, outrider), 0.95, 0.0001)
-	var player_pos: Vector3 = _campfire(iron, PLAYER).global_position
-	var enemy_pos: Vector3 = _campfire(iron, ENEMY).global_position
+	var player_pos: Vector3 = _town_center(iron, PLAYER).global_position
+	var enemy_pos: Vector3 = _town_center(iron, ENEMY).global_position
 	var iron_sword: SkirmishUnitEntity = iron._spawn_unit(PLAYER, &"unit.swordsman", player_pos + Vector3(4.0, 0.0, 0.0)) as SkirmishUnitEntity
 	assert_not_null(iron_sword)
 	assert_almost_eq(iron_sword.get_max_health(), sword.max_health, 0.001)
@@ -456,7 +456,7 @@ func test_unit_modifiers_stats_and_outgoing_damage() -> void:
 	assert_almost_eq(dune.get_nation_unit_damage_multiplier(PLAYER, sword), 1.0, 0.0001)
 	assert_almost_eq(dune.get_nation_unit_max_health(PLAYER, sword), sword.max_health, 0.001)
 	assert_almost_eq(dune.get_nation_unit_speed_multiplier(ENEMY, outrider), 0.95, 0.0001)
-	var dune_pos: Vector3 = _campfire(dune, PLAYER).global_position
+	var dune_pos: Vector3 = _town_center(dune, PLAYER).global_position
 	var cav: SkirmishUnitEntity = dune._spawn_unit(PLAYER, &"unit.outrider", dune_pos + Vector3(4.0, 0.0, 0.0)) as SkirmishUnitEntity
 	assert_not_null(cav)
 	assert_almost_eq(cav.get_move_speed(), outrider.move_speed * 1.15, 0.001, "Dunescar cavalry speed")
@@ -478,8 +478,8 @@ func test_building_hp_modifiers_and_upgrade_completion() -> void:
 	for entry: Dictionary in cases:
 		var nation_id: StringName = entry["id"] as StringName
 		var world: SkirmishWorld = await _create_world({PLAYER: nation_id})
-		var player_pos: Vector3 = _campfire(world, PLAYER).global_position
-		var enemy_pos: Vector3 = _campfire(world, ENEMY).global_position
+		var player_pos: Vector3 = _town_center(world, PLAYER).global_position
+		var enemy_pos: Vector3 = _town_center(world, ENEMY).global_position
 		var shared: BuildingEntity = world._spawn_building(
 			PLAYER, &"building.barracks", player_pos + Vector3(5.0, 0.0, 0.0), true
 		) as BuildingEntity
@@ -501,7 +501,7 @@ func test_building_hp_modifiers_and_upgrade_completion() -> void:
 	var iron: SkirmishWorld = await _create_world({PLAYER: &"nation.ironvale"})
 	_force_advance_age(iron, PLAYER, 3)
 	var farm: BuildingEntity = iron._spawn_building(
-		PLAYER, &"building.farm", _campfire(iron, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true
+		PLAYER, &"building.farm", _town_center(iron, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true
 	) as BuildingEntity
 	assert_not_null(farm)
 	var castle_hp: float = float(iron.get_effects(PLAYER).get("building_health_multiplier", 1.0))
@@ -523,10 +523,10 @@ func test_gold_and_food_income_modifiers() -> void:
 	assert_almost_eq(world.get_nation_gold_income_multiplier(ENEMY), 0.9, 0.0001)
 	assert_almost_eq(world.get_building_income_gold_per_second(&"building.market"), 0.35, 0.0001)
 	var player_market: BuildingEntity = world._spawn_building(
-		PLAYER, &"building.market", _campfire(world, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true
+		PLAYER, &"building.market", _town_center(world, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true
 	) as BuildingEntity
 	var enemy_market: BuildingEntity = world._spawn_building(
-		ENEMY, &"building.market", _campfire(world, ENEMY).global_position + Vector3(5.0, 0.0, 0.0), true
+		ENEMY, &"building.market", _town_center(world, ENEMY).global_position + Vector3(5.0, 0.0, 0.0), true
 	) as BuildingEntity
 	assert_not_null(player_market)
 	assert_not_null(enemy_market)
@@ -541,7 +541,7 @@ func test_gold_and_food_income_modifiers() -> void:
 	var trader_def: WorkerSpecializationDefinition = world.get_worker_specialization_definition(&"worker.trader")
 	assert_not_null(trader_def)
 	var trader: SkirmishUnitEntity = world._spawn_unit(
-		PLAYER, &"unit.worker", _campfire(world, PLAYER).global_position + Vector3(3.0, 0.0, 3.0)
+		PLAYER, &"unit.worker", _town_center(world, PLAYER).global_position + Vector3(3.0, 0.0, 3.0)
 	) as SkirmishUnitEntity
 	assert_not_null(trader)
 	assert_true(trader.apply_specialization(trader_def))
@@ -553,9 +553,9 @@ func test_gold_and_food_income_modifiers() -> void:
 	assert_almost_eq(dune.get_nation_food_income_multiplier(PLAYER), 1.15, 0.0001)
 	assert_almost_eq(dune.get_nation_food_income_multiplier(ENEMY), 1.0, 0.0001)
 	assert_not_null(dune._spawn_building(PLAYER, &"building.farm",
-		_campfire(dune, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true))
+		_town_center(dune, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true))
 	assert_not_null(dune._spawn_building(ENEMY, &"building.farm",
-		_campfire(dune, ENEMY).global_position + Vector3(5.0, 0.0, 0.0), true))
+		_town_center(dune, ENEMY).global_position + Vector3(5.0, 0.0, 0.0), true))
 	assert_almost_eq(dune.get_player_food_income_per_second(PLAYER), 0.6 * 1.15, 0.0001)
 	assert_almost_eq(dune.get_player_food_income_per_second(ENEMY), 0.6, 0.0001)
 	_zero_resources(dune, PLAYER)
@@ -570,7 +570,7 @@ func test_gold_and_food_income_modifiers() -> void:
 	var caravan_world: SkirmishWorld = await _create_world({PLAYER: &"nation.dunescar"})
 	assert_almost_eq(caravan_world.get_building_income_gold_per_second(&"building.caravanserai"), 0.4, 0.0001)
 	var caravanserai: BuildingEntity = caravan_world._spawn_building(
-		PLAYER, &"building.caravanserai", _campfire(caravan_world, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true
+		PLAYER, &"building.caravanserai", _town_center(caravan_world, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true
 	) as BuildingEntity
 	assert_not_null(caravanserai)
 	assert_almost_eq(caravan_world.get_player_gold_income_per_second(PLAYER), 0.4, 0.0001)
@@ -584,8 +584,8 @@ func test_research_and_age_speed_modifiers() -> void:
 	assert_almost_eq(world.get_nation_research_speed_multiplier(PLAYER), 1.15, 0.0001)
 	assert_almost_eq(world.get_nation_research_speed_multiplier(ENEMY), 0.9, 0.0001)
 	# Agriculture is hosted by the Resource Camp: both players need one.
-	world._spawn_building(PLAYER, &"building.resource_camp", _campfire(world, PLAYER).global_position + Vector3(4.0, 0.0, 0.0), true)
-	world._spawn_building(ENEMY, &"building.resource_camp", _campfire(world, ENEMY).global_position + Vector3(4.0, 0.0, 0.0), true)
+	world._spawn_building(PLAYER, &"building.resource_camp", _town_center(world, PLAYER).global_position + Vector3(4.0, 0.0, 0.0), true)
+	world._spawn_building(ENEMY, &"building.resource_camp", _town_center(world, ENEMY).global_position + Vector3(4.0, 0.0, 0.0), true)
 	_set_resources(world, PLAYER, 500, 0, 500)
 	_set_resources(world, ENEMY, 500, 0, 500)
 	assert_eq(world.request_research(PLAYER, &"tech.agriculture"), {"ok": true, "reason": &"ok"})
@@ -629,7 +629,7 @@ func test_research_and_age_speed_modifiers() -> void:
 
 
 func _harvest_log_pile_for(world: SkirmishWorld, seconds: float) -> int:
-	var anchor: Vector3 = _campfire(world, PLAYER).global_position
+	var anchor: Vector3 = _town_center(world, PLAYER).global_position
 	var tree: ResourceNodeEntity = _nearest_tree(world, anchor)
 	assert_not_null(tree, "tree near player camp")
 	if tree == null:
@@ -650,7 +650,7 @@ func _harvest_log_pile_for(world: SkirmishWorld, seconds: float) -> int:
 
 
 func _harvest_stone_for(world: SkirmishWorld, seconds: float) -> int:
-	var anchor: Vector3 = _campfire(world, PLAYER).global_position
+	var anchor: Vector3 = _town_center(world, PLAYER).global_position
 	var node: ResourceNodeEntity = _nearest_node_of_kind(world, &"stone", anchor)
 	assert_not_null(node, "stone node near player camp")
 	if node == null:
@@ -711,9 +711,9 @@ func test_two_worlds_with_different_nations_do_not_leak_state() -> void:
 	assert_almost_eq(world_b.get_nation_building_hp_multiplier(PLAYER), 1.2, 0.0001)
 	assert_almost_eq(world_a.get_nation_building_hp_multiplier(PLAYER), 0.85, 0.0001)
 	var a_barracks: BuildingEntity = world_a._spawn_building(PLAYER, &"building.barracks",
-		_campfire(world_a, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true) as BuildingEntity
+		_town_center(world_a, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true) as BuildingEntity
 	var b_barracks: BuildingEntity = world_b._spawn_building(PLAYER, &"building.barracks",
-		_campfire(world_b, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true) as BuildingEntity
+		_town_center(world_b, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true) as BuildingEntity
 	assert_not_null(a_barracks)
 	assert_not_null(b_barracks)
 	assert_almost_eq(a_barracks.get_max_health(), 500.0 * 0.85, 0.001, "Dunescar world A x0.85")
@@ -778,7 +778,7 @@ func test_ironvale_ai_builds_forgehold_and_trains_ironbreaker() -> void:
 	var max_ticks: int = 3000
 	var world: SkirmishWorld = await _create_world({PLAYER: &"nation.aurelith", ENEMY: &"nation.ironvale"}, true)
 	assert_eq(world.get_player_nation_id(ENEMY), &"nation.ironvale")
-	_campfire(world, PLAYER).get_state().upgrade_max_health(10000000.0)
+	_town_center(world, PLAYER).get_state().upgrade_max_health(10000000.0)
 	var inventory: ResourceInventory = world.get_economy()[ENEMY] as ResourceInventory
 	for kind: StringName in [&"wood", &"stone", &"gold", &"food"]:
 		inventory.add(kind, 50000)
@@ -819,7 +819,7 @@ func test_ironvale_ai_builds_forgehold_and_trains_ironbreaker() -> void:
 	# Determinism: replaying the same ticks yields identical buildings/units/resources.
 	var first_summary: Dictionary = _ai_summary(world)
 	var world2: SkirmishWorld = await _create_world({PLAYER: &"nation.aurelith", ENEMY: &"nation.ironvale"}, true)
-	_campfire(world2, PLAYER).get_state().upgrade_max_health(10000000.0)
+	_town_center(world2, PLAYER).get_state().upgrade_max_health(10000000.0)
 	var inventory2: ResourceInventory = world2.get_economy()[ENEMY] as ResourceInventory
 	for kind: StringName in [&"wood", &"stone", &"gold", &"food"]:
 		inventory2.add(kind, 50000)

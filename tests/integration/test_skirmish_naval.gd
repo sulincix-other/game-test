@@ -198,7 +198,7 @@ func test_dock_placement_validation_build_and_food_dropoff() -> void:
 	assert_not_null(definition)
 	var camp_position: Vector3 = Vector3.ZERO
 	for building: BuildingEntity in world.get_buildings(PLAYER):
-		if building.definition.building_id == &"building.campfire":
+		if building.definition.building_id == &"building.town_center":
 			camp_position = building.global_position
 	assert_true(TerrainShape.water_distance(definition, camp_position.x, camp_position.z) > 3.2, "camp is far from shore")
 	PrerequisiteFixture.ensure_prerequisites(world, PLAYER, &"building.dock", camp_position)
@@ -233,6 +233,7 @@ func test_dock_trains_ships_on_water_and_domain_movement_rules() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_force_advance_age(world, PLAYER, 2)
 	_deposit(world, PLAYER, 600, 200, 600, 400)
+	var worker_home: Vector3 = _workers(world, PLAYER)[0].global_position
 	var dock: BuildingEntity = _build_dock(world, PLAYER)
 	if dock == null:
 		return
@@ -279,8 +280,10 @@ func test_dock_trains_ships_on_water_and_domain_movement_rules() -> void:
 		moved += _planar(position, previous)
 		previous = position
 	assert_greater(moved, 1.0, "ship moved on water")
-	# Land unit cannot enter the lake.
+	# Land unit cannot enter the lake. The dock builder finished at the shoreline,
+	# so put it back at its inland start to verify the walk to the shore.
 	var worker: SkirmishUnitEntity = _workers(world, PLAYER)[0]
+	worker.global_position = worker_home
 	assert_true(world.request_move(PLAYER, _ids([worker.entity_id]), water_target), "land move order accepted")
 	var worker_start: Vector3 = worker.global_position
 	for _step: int in range(160):

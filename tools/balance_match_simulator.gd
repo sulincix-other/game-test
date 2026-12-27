@@ -24,15 +24,14 @@ const RESOURCE_WEIGHTS: Dictionary = {
 }
 const DEFAULT_NATION: String = "nation.aurelith"
 const ALL_NATIONS: Array[String] = ["nation.aurelith", "nation.ironvale", "nation.dunescar", "nation.thornwood"]
-## Pacing targets from docs/BALANCE_AUDIT_CONTRACT.md / docs/BALANCE_LOOP.md.
-const TARGET_FEUDAL_MIN_SECONDS: float = 180.0
-const TARGET_FEUDAL_MAX_SECONDS: float = 240.0
-const TARGET_CASTLE_MIN_SECONDS: float = 420.0
+## Pacing targets from docs/BALANCE_LOOP.md / docs/AGES_CONTRACT.md:
+## Feudal median 2:00-5:00, Castle at or before 8:00 in most player runs,
+## Imperial reachable, finished matches median 8:00-12:00 with no 18:00 stalls.
+const TARGET_FEUDAL_MIN_SECONDS: float = 120.0
+const TARGET_FEUDAL_MAX_SECONDS: float = 300.0
 const TARGET_CASTLE_MAX_SECONDS: float = 480.0
-const TARGET_IMPERIAL_MIN_SECONDS: float = 660.0
-const TARGET_IMPERIAL_MAX_SECONDS: float = 780.0
-const TARGET_MATCH_MIN_SECONDS: float = 600.0
-const TARGET_MATCH_MAX_SECONDS: float = 900.0
+const TARGET_MATCH_MIN_SECONDS: float = 480.0
+const TARGET_MATCH_MAX_SECONDS: float = 720.0
 const SNOWBALL_FIRST_FEUDAL_MIN_SECONDS: float = 120.0
 
 var _dt: float = DEFAULT_DT
@@ -614,6 +613,8 @@ static func aggregate_results(results: Array[Dictionary]) -> Dictionary:
 	for kind: String in RESOURCE_KINDS:
 		avg_gained[kind] = float(gained_totals[kind]) / float(maxi(player_runs, 1))
 		avg_spent[kind] = float(spent_totals[kind]) / float(maxi(player_runs, 1))
+	var castle_aggregate: Dictionary = _age_aggregate(castle, player_runs)
+	castle_aggregate["within_target"] = _count_at_most(castle, TARGET_CASTLE_MAX_SECONDS)
 	return {
 		"scenarios": results.size(),
 		"finished": finished,
@@ -622,7 +623,7 @@ static func aggregate_results(results: Array[Dictionary]) -> Dictionary:
 		"mean_duration": _mean(finished_durations),
 		"mean_all_duration": _mean(all_durations),
 		"feudal": _age_aggregate(feudal, player_runs),
-		"castle": _age_aggregate(castle, player_runs),
+		"castle": castle_aggregate,
 		"imperial": _age_aggregate(imperial, player_runs),
 		"first_feudal": first_feudal,
 		"first_imperial": first_imperial,
@@ -630,6 +631,14 @@ static func aggregate_results(results: Array[Dictionary]) -> Dictionary:
 		"avg_spent": avg_spent,
 		"units_trained_by_id": trained_totals,
 	}
+
+
+static func _count_at_most(times: Array[float], limit_seconds: float) -> int:
+	var count: int = 0
+	for value: float in times:
+		if value >= 0.0 and value <= limit_seconds:
+			count += 1
+	return count
 
 
 static func _age_aggregate(times: Array[float], player_runs: int) -> Dictionary:
@@ -649,16 +658,37 @@ static func evaluate_targets(report: Dictionary) -> Dictionary:
 	var aggregate: Dictionary = report.get("aggregate", {}) as Dictionary
 	var checks: Dictionary = {
 		"feudal": _evaluate_age_target(aggregate.get("feudal", {}) as Dictionary, TARGET_FEUDAL_MIN_SECONDS, TARGET_FEUDAL_MAX_SECONDS),
-		"castle": _evaluate_age_target(aggregate.get("castle", {}) as Dictionary, TARGET_CASTLE_MIN_SECONDS, TARGET_CASTLE_MAX_SECONDS),
-		"imperial": _evaluate_age_target(aggregate.get("imperial", {}) as Dictionary, TARGET_IMPERIAL_MIN_SECONDS, TARGET_IMPERIAL_MAX_SECONDS),
+	}
+	var castle_info: Dictionary = aggregate.get("castle", {}) as Dictionary
+	var castle_reached: int = int(castle_info.get("reached", 0))
+	var castle_total: int = int(castle_info.get("total", 0))
+	var castle_median: float = float(castle_info.get("median_seconds", 0.0)) if castle_reached > 0 else -1.0
+	var castle_within: int = int(castle_info.get("within_target", 0))
+	var castle_ok: bool = (
+		castle_reached > 0 and castle_total > 0
+		and castle_within * 2 > castle_total
+		and castle_median <= TARGET_CASTLE_MAX_SECONDS
+	)
+	checks["castle"] = {
+		"reached": castle_reached, "total": castle_total, "median_seconds": castle_median,
+		"within_target": castle_within, "max_seconds": TARGET_CASTLE_MAX_SECONDS, "ok": castle_ok,
+	}
+	var imperial_info: Dictionary = aggregate.get("imperial", {}) as Dictionary
+	var imperial_reached: int = int(imperial_info.get("reached", 0))
+	checks["imperial"] = {
+		"reached": imperial_reached, "total": int(imperial_info.get("total", 0)),
+		"median_seconds": float(imperial_info.get("median_seconds", 0.0)) if imperial_reached > 0 else -1.0,
+		"ok": imperial_reached > 0,
 	}
 	var finished: int = int(aggregate.get("finished", 0))
 	var scenario_count: int = int(aggregate.get("scenarios", 0))
 	var median_duration: float = float(aggregate.get("median_duration", 0.0))
-	var match_ok: bool = finished > 0 and finished * 2 >= scenario_count and median_duration >= TARGET_MATCH_MIN_SECONDS and median_duration <= TARGET_MATCH_MAX_SECONDS
+	var no_stalls: bool = scenario_count > 0 and finished == scenario_count
+	var match_ok: bool = no_stalls and median_duration >= TARGET_MATCH_MIN_SECONDS and median_duration <= TARGET_MATCH_MAX_SECONDS
 	checks["match_end"] = {
 		"median_seconds": median_duration, "finished": finished, "scenarios": scenario_count,
-		"min_seconds": TARGET_MATCH_MIN_SECONDS, "max_seconds": TARGET_MATCH_MAX_SECONDS, "ok": match_ok,
+		"min_seconds": TARGET_MATCH_MIN_SECONDS, "max_seconds": TARGET_MATCH_MAX_SECONDS,
+		"no_stalls": no_stalls, "ok": match_ok,
 	}
 	var first_feudal: float = float(aggregate.get("first_feudal", -1.0))
 	var costs_escalating: bool = _age_costs_escalate()
@@ -757,16 +787,36 @@ static func build_markdown(report: Dictionary) -> String:
 	lines.append("|---|---|---|:--:|")
 	var targets: Dictionary = evaluate_targets(report)
 	var checks: Dictionary = targets.get("checks", {}) as Dictionary
-	for row: Array in [["Feudal", "feudal"], ["Castle", "castle"], ["Imperial", "imperial"]]:
-		var check: Dictionary = checks.get(String(row[1]), {}) as Dictionary
-		var median: float = float(check.get("median_seconds", -1.0))
-		var measured: String = "—"
-		if median >= 0.0:
-			measured = "%s (%d/%d reached)" % [format_time(median), int(check.get("reached", 0)), int(check.get("total", 0))]
-		lines.append("| %s | %s–%s | %s | %s |" % [
-			String(row[0]), format_time(float(check.get("min_seconds", 0.0))), format_time(float(check.get("max_seconds", 0.0))),
-			measured, "PASS" if bool(check.get("ok", false)) else "FAIL",
-		])
+	var feudal_check: Dictionary = checks.get("feudal", {}) as Dictionary
+	var feudal_median: float = float(feudal_check.get("median_seconds", -1.0))
+	var feudal_measured: String = "—"
+	if feudal_median >= 0.0:
+		feudal_measured = "%s (%d/%d reached)" % [format_time(feudal_median), int(feudal_check.get("reached", 0)), int(feudal_check.get("total", 0))]
+	lines.append("| Feudal | %s–%s | %s | %s |" % [
+		format_time(float(feudal_check.get("min_seconds", 0.0))), format_time(float(feudal_check.get("max_seconds", 0.0))),
+		feudal_measured, "PASS" if bool(feudal_check.get("ok", false)) else "FAIL",
+	])
+	var castle_check: Dictionary = checks.get("castle", {}) as Dictionary
+	var castle_median: float = float(castle_check.get("median_seconds", -1.0))
+	var castle_measured: String = "—"
+	if castle_median >= 0.0:
+		castle_measured = "%s (%d/%d reached, %d/%d by %s)" % [
+			format_time(castle_median), int(castle_check.get("reached", 0)), int(castle_check.get("total", 0)),
+			int(castle_check.get("within_target", 0)), int(castle_check.get("total", 0)),
+			format_time(float(castle_check.get("max_seconds", 0.0))),
+		]
+	lines.append("| Castle | ≤ %s (most runs) | %s | %s |" % [
+		format_time(float(castle_check.get("max_seconds", 0.0))), castle_measured,
+		"PASS" if bool(castle_check.get("ok", false)) else "FAIL",
+	])
+	var imperial_check: Dictionary = checks.get("imperial", {}) as Dictionary
+	var imperial_median: float = float(imperial_check.get("median_seconds", -1.0))
+	var imperial_measured: String = "—"
+	if imperial_median >= 0.0:
+		imperial_measured = "%s (%d/%d reached)" % [format_time(imperial_median), int(imperial_check.get("reached", 0)), int(imperial_check.get("total", 0))]
+	lines.append("| Imperial | reachable | %s | %s |" % [
+		imperial_measured, "PASS" if bool(imperial_check.get("ok", false)) else "FAIL",
+	])
 	var match_check: Dictionary = checks.get("match_end", {}) as Dictionary
 	lines.append("| Match end | %s–%s | %s (%d/%d finished) | %s |" % [
 		format_time(float(match_check.get("min_seconds", 0.0))), format_time(float(match_check.get("max_seconds", 0.0))),

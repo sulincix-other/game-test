@@ -89,9 +89,9 @@ func _worker_ids(world: SkirmishWorld, player_id: int = PLAYER) -> Array[int]:
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int = PLAYER) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int = PLAYER) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -172,7 +172,7 @@ func _ensure_building(world: SkirmishWorld, player_id: int, building_id: StringN
 	if _has_constructed(world, player_id, building_id):
 		return _first_building(world, player_id, building_id)
 	_top_up(world, player_id)
-	var anchor: Vector3 = center if is_finite(center.x) else _campfire(world, player_id).global_position
+	var anchor: Vector3 = center if is_finite(center.x) else _town_center(world, player_id).global_position
 	return _complete_building(world, player_id, building_id, anchor)
 
 
@@ -210,10 +210,10 @@ func _find_dock_position(world: SkirmishWorld) -> Vector3:
 	if map_definition == null or not map_definition.has_water():
 		return Vector3(INF, 0.0, 0.0)
 	PrerequisiteFixture.ensure_prerequisites(
-		world, PLAYER, &"building.dock", _campfire(world, PLAYER).global_position
+		world, PLAYER, &"building.dock", _town_center(world, PLAYER).global_position
 	)
 	var workers: Array[SkirmishUnitEntity] = _workers(world, PLAYER)
-	var origin: Vector3 = workers[0].global_position if not workers.is_empty() else _campfire(world, PLAYER).global_position
+	var origin: Vector3 = workers[0].global_position if not workers.is_empty() else _town_center(world, PLAYER).global_position
 	for offset: float in [1.5, 1.9, 2.3, 2.7]:
 		for step: int in range(48):
 			var angle: float = TAU * float(step) / 48.0
@@ -432,7 +432,7 @@ func test_farm_mill_upgrade_and_food_income() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_advance_age_public(world, PLAYER, 2)
 	_top_up(world, PLAYER)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	assert_almost_eq(world.get_building_income_food_per_second(&"building.farm"), 0.6, 0.0001)
 	assert_almost_eq(world.get_building_income_food_per_second(&"building.mill"), 1.0, 0.0001)
 	assert_almost_eq(world.get_building_income_food_per_second(&"building.shipyard"), 0.3, 0.0001)
@@ -478,7 +478,7 @@ func test_market_bazaar_upgrade_effect() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_advance_age_public(world, PLAYER, 2)
 	_top_up(world, PLAYER)
-	var market: BuildingEntity = _complete_building(world, PLAYER, &"building.market", _campfire(world, PLAYER).global_position)
+	var market: BuildingEntity = _complete_building(world, PLAYER, &"building.market", _town_center(world, PLAYER).global_position)
 	assert_not_null(market)
 	if market == null:
 		return
@@ -521,7 +521,7 @@ func test_reinforced_wall_great_wall_upgrade_effect() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_advance_age_public(world, PLAYER, 3)
 	_top_up(world, PLAYER)
-	var wall: BuildingEntity = _complete_building(world, PLAYER, &"building.stone_wall", _campfire(world, PLAYER).global_position)
+	var wall: BuildingEntity = _complete_building(world, PLAYER, &"building.stone_wall", _town_center(world, PLAYER).global_position)
 	assert_not_null(wall)
 	if wall == null:
 		return
@@ -571,7 +571,7 @@ func test_dock_shipyard_upgrade_preserves_water_and_income() -> void:
 	assert_true(is_finite(dock_position.x), "valid shoreline dock position")
 	if not is_finite(dock_position.x):
 		return
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var dock: BuildingEntity = _complete_building(world, PLAYER, &"building.dock", camp.global_position, dock_position)
 	assert_not_null(dock)
 	if dock == null:
@@ -622,7 +622,7 @@ func test_dock_shipyard_upgrade_preserves_water_and_income() -> void:
 func test_food_income_accumulates_stacks_and_stops() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_advance_age_public(world, PLAYER, 2)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var food_events: Array[int] = []
 	var resource_events: Array = []
 	world.food_changed.connect(func(player_id: int, food: int) -> void:
@@ -726,19 +726,19 @@ func test_food_cost_training_reject_and_succeed_atomically() -> void:
 	assert_not_null(foundry)
 	if foundry == null:
 		return
-	_set_resources(world, PLAYER, 500, 500, 500, 19)
+	_set_resources(world, PLAYER, 500, 500, 500, 14)
 	var short_before: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.request_train(PLAYER, foundry.entity_id, &"unit.bombard"), {"ok": false, "reason": &"not_enough_resources"})
 	assert_eq(world.get_player_resources(PLAYER), short_before, "food-short Bombard spends nothing")
 	assert_true(world.get_production_queue(foundry.entity_id).is_empty(), "food-short Bombard queues nothing")
-	_set_resources(world, PLAYER, 500, 500, 500, 20)
+	_set_resources(world, PLAYER, 500, 500, 500, 15)
 	var food_events: Array[int] = []
 	world.food_changed.connect(func(player_id: int, food: int) -> void:
 		if player_id == PLAYER:
 			food_events.append(food))
 	food_events.clear()
 	assert_eq(world.request_train(PLAYER, foundry.entity_id, &"unit.bombard"), {"ok": true, "reason": &"ok"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 350, "stone": 500, "gold": 385, "food": 0}, "Bombard deducts w/s/g/food")
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 400, "stone": 500, "gold": 425, "food": 0}, "Bombard deducts w/s/g/food")
 	assert_true(food_events.has(0), "food_changed emitted when Bombard training spends food")
 	assert_eq(world.get_production_queue(foundry.entity_id), [&"unit.bombard"] as Array[StringName])
 	_advance_age_public(world, PLAYER, 4)
@@ -760,7 +760,7 @@ func test_food_cost_training_reject_and_succeed_atomically() -> void:
 func test_wave2_age_gating_matrix() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_top_up(world, PLAYER)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var locked_spot: Vector3 = camp.global_position + Vector3(7.0, 0.0, 0.0)
 	# Outpost: every wave-2 unit is locked; buildable wave-2 buildings reject as
 	# age_locked and upgrade-only targets reject as not_buildable.
@@ -875,7 +875,7 @@ func test_wave2_age_gating_matrix() -> void:
 func test_wave2_ai_deterministic_run() -> void:
 	var max_ticks: int = 12000
 	var world: SkirmishWorld = await _create_world(true)
-	_campfire(world, PLAYER).get_state().upgrade_max_health(10000000.0)
+	_town_center(world, PLAYER).get_state().upgrade_max_health(10000000.0)
 	var inventory: ResourceInventory = world.get_economy()[ENEMY] as ResourceInventory
 	for kind: StringName in [&"wood", &"stone", &"gold", &"food"]:
 		inventory.add(kind, 50000)
@@ -908,7 +908,7 @@ func test_wave2_ai_deterministic_run() -> void:
 	assert_false(world.is_match_over(), "bounded deterministic run stays live")
 	var first_summary: Dictionary = _ai_summary(world)
 	var world2: SkirmishWorld = await _create_world(true)
-	_campfire(world2, PLAYER).get_state().upgrade_max_health(10000000.0)
+	_town_center(world2, PLAYER).get_state().upgrade_max_health(10000000.0)
 	var inventory2: ResourceInventory = world2.get_economy()[ENEMY] as ResourceInventory
 	for kind: StringName in [&"wood", &"stone", &"gold", &"food"]:
 		inventory2.add(kind, 50000)

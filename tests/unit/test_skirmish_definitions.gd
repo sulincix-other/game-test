@@ -11,7 +11,7 @@ const NEW_UNIT_IDS: Array[StringName] = [
 	&"unit.ballista", &"unit.banner_bearer",
 ]
 const BUILDING_IDS: Array[StringName] = [
-	&"building.campfire", &"building.resource_camp", &"building.barracks",
+	&"building.town_center", &"building.campfire", &"building.house", &"building.resource_camp", &"building.barracks",
 	&"building.archery_range", &"building.stable", &"building.workshop",
 	&"building.watchtower", &"building.blacksmith", &"building.healing_shrine",
 ]
@@ -136,7 +136,7 @@ func test_registry_loads_all_nineteen_units_with_contract_stats() -> void:
 func test_registry_loads_all_nine_buildings_with_contract_stats() -> void:
 	var buildings: Dictionary = SkirmishContentRegistry.get_building_definitions()
 	var units: Dictionary = SkirmishContentRegistry.get_unit_definitions()
-	assert_eq(buildings.size(), 34)
+	assert_eq(buildings.size(), 36)
 	for building_id: StringName in BUILDING_IDS:
 		var definition: BuildingDefinition = buildings.get(building_id)
 		assert_not_null(definition, "missing building %s" % String(building_id))
@@ -145,16 +145,41 @@ func test_registry_loads_all_nine_buildings_with_contract_stats() -> void:
 		assert_true(definition.is_valid(), "%s invalid: %s" % [String(building_id), str(definition.validate())])
 		assert_eq(definition.building_id, building_id)
 		assert_eq(definition.model_key, building_id)
-		assert_true(definition.footprint.x >= 2.2 and definition.footprint.x <= 2.8 if building_id != &"building.campfire" else is_equal_approx(definition.footprint.x, 3.2))
+		if building_id == &"building.town_center":
+			assert_true(is_equal_approx(definition.footprint.x, 4.8) and is_equal_approx(definition.footprint.y, 4.8), "town center footprint 4.8 x 4.8")
+		elif building_id == &"building.campfire":
+			assert_true(is_equal_approx(definition.footprint.x, 2.6) and is_equal_approx(definition.footprint.y, 2.6), "campfire footprint 2.6 x 2.6")
+		else:
+			assert_true(definition.footprint.x >= 2.2 and definition.footprint.x <= 2.8)
+	# Settlement heart: Town Center is the root, trains workers, hosts ages and
+	# accepts every resource; Campfire is only a cheap forward rest/heal outpost.
+	var town_center: BuildingDefinition = buildings[&"building.town_center"]
+	assert_almost_eq(town_center.max_health, 1600.0)
+	assert_eq(town_center.get_cost(), {"wood": 350, "stone": 120, "gold": 0})
+	assert_almost_eq(town_center.build_time_seconds, 60.0)
+	assert_eq(town_center.population_bonus, 15)
+	assert_almost_eq(town_center.vision_range, 15.0)
+	assert_almost_eq(town_center.heal_per_second, 0.0)
+	assert_eq(town_center.aura_ability_id, &"")
+	assert_true(town_center.accepts_dropoff(&"wood"))
+	assert_true(town_center.accepts_dropoff(&"stone"))
+	assert_true(town_center.accepts_dropoff(&"gold"))
+	assert_true(town_center.accepts_dropoff(&"food"))
+	assert_eq(town_center.trains, [&"unit.worker"] as Array[StringName])
+	assert_true(town_center.prerequisite_buildings.is_empty(), "Town Center is the settlement root")
+	assert_true(town_center.buildable)
 	var campfire: BuildingDefinition = buildings[&"building.campfire"]
-	assert_almost_eq(campfire.max_health, 600.0)
-	assert_eq(campfire.wood_cost, 150)
-	assert_almost_eq(campfire.build_time_seconds, 25.0)
-	assert_eq(campfire.population_bonus, 10)
-	assert_true(campfire.accepts_dropoff(&"wood"))
-	assert_true(campfire.accepts_dropoff(&"stone"))
-	assert_true(campfire.accepts_dropoff(&"gold"))
-	assert_eq(campfire.trains, [&"unit.worker"] as Array[StringName])
+	assert_almost_eq(campfire.max_health, 260.0)
+	assert_eq(campfire.get_cost(), {"wood": 50, "stone": 0, "gold": 0})
+	assert_almost_eq(campfire.build_time_seconds, 12.0)
+	assert_eq(campfire.population_bonus, 0)
+	assert_almost_eq(campfire.vision_range, 14.0)
+	assert_almost_eq(campfire.heal_per_second, 3.0)
+	assert_eq(campfire.aura_ability_id, &"ability.campfire_warmth")
+	assert_eq(campfire.prerequisite_buildings, [&"building.town_center"] as Array[StringName])
+	assert_true(campfire.dropoff_kinds.is_empty(), "Campfire has no drop-off")
+	assert_true(campfire.trains.is_empty(), "Campfire has no production")
+	assert_true(campfire.buildable)
 	var barracks: BuildingDefinition = buildings[&"building.barracks"]
 	assert_eq(barracks.get_cost(), {"wood": 100, "stone": 20, "gold": 0})
 	assert_eq(barracks.trains, [
@@ -186,8 +211,8 @@ func test_registry_loads_all_nine_buildings_with_contract_stats() -> void:
 			assert_not_null(units.get(unit_id), "%s trains unknown unit %s" % [String(building_id), String(unit_id)])
 			assert_false(
 				(units.get(unit_id) as UnitDefinition).is_worker()
-				and building_id != &"building.campfire" and building_id != &"building.dock",
-				"only Campfire and Dock train workers"
+				and building_id != &"building.town_center" and building_id != &"building.dock",
+				"only Town Center and Dock train workers"
 			)
 	var tower: BuildingDefinition = buildings[&"building.watchtower"]
 	assert_almost_eq(tower.attack_damage, 14.0)
@@ -200,7 +225,8 @@ func test_registry_loads_all_nine_buildings_with_contract_stats() -> void:
 	var resource_camp: BuildingDefinition = buildings[&"building.resource_camp"]
 	assert_eq(resource_camp.dropoff_kinds, [&"wood", &"stone", &"gold"] as Array[StringName])
 	assert_false(resource_camp.accepts_dropoff(&"food"))
-	assert_true(campfire.accepts_dropoff(&"food"))
+	assert_true(town_center.accepts_dropoff(&"food"))
+	assert_false(campfire.accepts_dropoff(&"food"))
 	assert_almost_eq((buildings[&"building.monastery"] as BuildingDefinition).heal_per_second, 0.0)
 	var workshop: BuildingDefinition = buildings[&"building.workshop"]
 	assert_eq(workshop.get_cost(), {"wood": 120, "stone": 60, "gold": 30})
@@ -345,9 +371,10 @@ func _synth_building(id: StringName, buildable: bool, upgrades_to: StringName) -
 func test_buildable_ids_and_upgrade_tree_validation() -> void:
 	var buildings: Dictionary = SkirmishContentRegistry.get_building_definitions()
 	var buildable: Array[StringName] = SkirmishContentRegistry.get_buildable_building_ids()
-	assert_eq(buildable.size(), 26)
+	assert_eq(buildable.size(), 28)
 	assert_eq(buildable, [
-		&"building.campfire", &"building.resource_camp", &"building.barracks",
+		&"building.town_center",
+		&"building.campfire", &"building.house", &"building.resource_camp", &"building.barracks",
 		&"building.archery_range", &"building.stable", &"building.workshop",
 		&"building.watchtower", &"building.blacksmith", &"building.healing_shrine",
 		&"building.wooden_wall", &"building.stone_wall",

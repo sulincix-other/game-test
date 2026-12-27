@@ -34,7 +34,7 @@ func _ideal_aggregate() -> Dictionary:
 		"median_duration": 720.0,
 		"mean_duration": 720.0,
 		"feudal": {"reached": 4, "total": 4, "median_seconds": 200.0},
-		"castle": {"reached": 4, "total": 4, "median_seconds": 450.0},
+		"castle": {"reached": 4, "total": 4, "median_seconds": 450.0, "within_target": 4},
 		"imperial": {"reached": 2, "total": 4, "median_seconds": 700.0},
 		"first_feudal": 180.0,
 		"first_imperial": 700.0,
@@ -63,10 +63,10 @@ func test_authored_age_costs_escalate_from_free_first_age() -> void:
 		assert_greater(weighted, previous_weighted, "%s weighted cost escalates" % String(age.age_id))
 		previous_weighted = weighted
 		assert_true(age.advance_time_seconds >= 30.0 and age.advance_time_seconds <= 90.0, "research time in 30-90 s band")
-	# Current target table: weighted 240 -> 497.5 -> 1002.5.
-	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[1]))), 240.0, 0.001)
-	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[2]))), 497.5, 0.001)
-	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[3]))), 1002.5, 0.001)
+	# Current target table: weighted 207.5 -> 372.5 -> 652.5.
+	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[1]))), 207.5, 0.001)
+	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[2]))), 372.5, 0.001)
+	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[3]))), 652.5, 0.001)
 
 
 func test_age_costs_guard_early_economy_and_escalate_by_resource() -> void:
@@ -224,15 +224,15 @@ func test_evaluate_targets_classifies_pass_fail_and_snowball() -> void:
 	var stalled: Dictionary = {"aggregate": _ideal_aggregate()}
 	(stalled["aggregate"] as Dictionary)["finished"] = 1
 	(stalled["aggregate"] as Dictionary)["median_duration"] = 500.0
-	(stalled["aggregate"] as Dictionary)["castle"] = {"reached": 1, "total": 4, "median_seconds": 528.0}
+	(stalled["aggregate"] as Dictionary)["castle"] = {"reached": 1, "total": 4, "median_seconds": 528.0, "within_target": 1}
 	(stalled["aggregate"] as Dictionary)["imperial"] = {"reached": 0, "total": 4, "median_seconds": 0.0}
 	var failed: Dictionary = MatchSimulatorScript.evaluate_targets(stalled)
 	assert_false(bool(failed["all_ok"]))
 	var failed_checks: Dictionary = failed["checks"] as Dictionary
 	assert_true(bool((failed_checks["feudal"] as Dictionary)["ok"]), "Feudal still passes")
-	assert_false(bool((failed_checks["castle"] as Dictionary)["ok"]), "8:48 is beyond 7-8 min")
+	assert_false(bool((failed_checks["castle"] as Dictionary)["ok"]), "only 1/4 by 8:00 fails Castle target")
 	assert_false(bool((failed_checks["imperial"] as Dictionary)["ok"]), "unreached Imperial fails")
-	assert_false(bool((failed_checks["match_end"] as Dictionary)["ok"]), "fast finish fails match target")
+	assert_false(bool((failed_checks["match_end"] as Dictionary)["ok"]), "unfinished scenarios and 8:20 finish fail match target")
 
 	var early: Dictionary = {"aggregate": _ideal_aggregate()}
 	(early["aggregate"] as Dictionary)["first_feudal"] = 90.0
@@ -252,8 +252,8 @@ func test_build_markdown_renders_target_check_section() -> void:
 	var markdown: String = MatchSimulatorScript.build_markdown(report)
 	assert_true(markdown.contains("# Bannerfall — AI Match Balance Simulation"))
 	assert_true(markdown.contains("## Target check"))
-	assert_true(markdown.contains("| Feudal | 3:00–4:00 | 3:20 (4/4 reached) | PASS |"))
-	assert_true(markdown.contains("| Castle | 7:00–8:00 | 7:30 (4/4 reached) | PASS |"))
-	assert_true(markdown.contains("| Imperial | 11:00–13:00 | 11:40 (2/4 reached) | PASS |"))
-	assert_true(markdown.contains("| Match end | 10:00–15:00 | 12:00 (2/2 finished) | PASS |"))
+	assert_true(markdown.contains("| Feudal | 2:00–5:00 | 3:20 (4/4 reached) | PASS |"))
+	assert_true(markdown.contains("| Castle | ≤ 8:00 (most runs) | 7:30 (4/4 reached, 4/4 by 8:00) | PASS |"))
+	assert_true(markdown.contains("| Imperial | reachable | 11:40 (2/4 reached) | PASS |"))
+	assert_true(markdown.contains("| Match end | 8:00–12:00 | 12:00 (2/2 finished) | PASS |"))
 	assert_true(markdown.contains("- Overall target check: PASS"))

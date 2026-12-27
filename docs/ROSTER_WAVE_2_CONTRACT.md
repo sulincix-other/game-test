@@ -11,15 +11,15 @@ User request (TR): "oyun asker çeşitlerini ve bina çeşitlerini arttır." Exe
 | id | name | role | trainer | age | w/s/g/food | HP | speed | dmg | range | interval | train s | pop |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | unit.hunter | Hunter | ranged | hunting_lodge | Feudal | 35/0/15/0 | 65 | 5.4 | 11 | 5.5 | 1.15 | 14 | 1 |
-| unit.axeman | Axeman | infantry | barracks | Feudal | 45/0/15/5 | 95 | 5.0 | 15 | 1.7 | 1.15 | 13 | 1 |
+| unit.axeman | Axeman | infantry | barracks | Feudal | 65/0/20/5 | 95 | 5.0 | 15 | 1.7 | 1.15 | 13 | 1 |
 | unit.outrider | Outrider | cavalry | stable | Feudal | 55/0/25/10 | 105 | 7.4 | 12 | 1.8 | 1.1 | 15 | 1 |
 | unit.foot_knight | Foot Knight | infantry | grand_armory | Castle | 90/0/50/15 | 195 | 4.6 | 21 | 1.8 | 1.3 | 22 | 2 |
 | unit.templar | Templar | cavalry | command_post | Castle | 100/0/60/15 | 215 | 6.3 | 21 | 1.9 | 1.25 | 24 | 2 |
 | unit.cataphract | Cataphract | cavalry | command_post | Castle | 120/0/75/20 | 265 | 5.7 | 25 | 2.0 | 1.4 | 28 | 2 |
-| unit.monk | Monk | support | monastery | Castle | 60/0/50/0 | 75 | 4.8 | 5 | 1.5 | 1.6 | 18 | 1 |
+| unit.monk | Monk | support | monastery | Castle | 25/0/20/0 | 75 | 4.8 | 5 | 1.5 | 1.6 | 18 | 1 |
 | unit.war_priest | War Priest | support | monastery | Castle | 70/0/60/0 | 110 | 4.6 | 12 | 1.9 | 1.3 | 21 | 1 |
 | unit.scorpion | Scorpion | siege | workshop | Castle | 85/0/55/0 | 100 | 3.4 | 19 | 7.5 | 0.95 | 24 | 2 |
-| unit.bombard | Bombard | siege | siege_foundry | Castle | 150/0/115/20 | 155 | 2.7 | 72 | 9.5 | 3.4 | 36 | 3 |
+| unit.bombard | Bombard | siege | siege_foundry | Castle | 100/0/75/15 | 155 | 2.7 | 72 | 9.5 | 3.4 | 36 | 3 |
 | unit.assassin | Assassin | infantry | tavern | Castle | 70/0/55/0 | 70 | 6.6 | 24 | 1.6 | 0.85 | 18 | 1 |
 | unit.archmage | Archmage | ranged | university | Imperial | 110/0/120/20 | 115 | 4.1 | 34 | 7.0 | 1.6 | 32 | 2 |
 | unit.dragoon | Dragoon | cavalry | stable | Imperial | 110/0/85/25 | 235 | 6.2 | 24 | 5.5 | 1.3 | 30 | 2 |

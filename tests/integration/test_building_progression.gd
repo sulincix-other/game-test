@@ -68,9 +68,9 @@ func _workers(world: SkirmishWorld, player_id: int = PLAYER) -> Array[SkirmishUn
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int = PLAYER) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int = PLAYER) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -140,7 +140,7 @@ func _complete_building(
 
 func _build_for(world: SkirmishWorld, player_id: int, building_id: StringName) -> BuildingEntity:
 	_top_up(world, player_id)
-	var camp: BuildingEntity = _campfire(world, player_id)
+	var camp: BuildingEntity = _town_center(world, player_id)
 	assert_not_null(camp)
 	if camp == null:
 		return null
@@ -205,20 +205,20 @@ func test_host_mapping_helpers_and_sort_order() -> void:
 	assert_eq(world.get_technology_host_building_id(&"tech.unknown"), &"")
 	assert_eq(world.get_technology_host_building_id(&""), &"")
 	# Age host helper: Campfire is required for every authored advance; max age has none.
-	assert_eq(world.get_age_host_building_id(PLAYER), &"building.campfire")
-	assert_eq(world.get_age_host_building_id(ENEMY), &"building.campfire")
+	assert_eq(world.get_age_host_building_id(PLAYER), &"building.town_center")
+	assert_eq(world.get_age_host_building_id(ENEMY), &"building.town_center")
 	var service: AgeService = world.get_age_service()
 	service.configure_player(PLAYER)
 	assert_true(bool(service.start_advance(PLAYER, [] as Array[StringName]).get("ok", false)))
-	service.advance_player(PLAYER, 48.0)
+	service.advance_player(PLAYER, 42.0)
 	assert_eq(world.get_current_age(PLAYER), &"age.feudal")
-	assert_eq(world.get_age_host_building_id(PLAYER), &"building.campfire")
+	assert_eq(world.get_age_host_building_id(PLAYER), &"building.town_center")
 	assert_true(bool(service.start_advance(PLAYER, _ids(["building.barracks", "building.blacksmith"])).get("ok", false)))
-	service.advance_player(PLAYER, 45.0)
+	service.advance_player(PLAYER, 38.0)
 	assert_eq(world.get_current_age(PLAYER), &"age.castle")
-	assert_eq(world.get_age_host_building_id(PLAYER), &"building.campfire")
+	assert_eq(world.get_age_host_building_id(PLAYER), &"building.town_center")
 	assert_true(bool(service.start_advance(PLAYER, _ids(["building.barracks", "building.blacksmith", "building.workshop"])).get("ok", false)))
-	service.advance_player(PLAYER, 70.0)
+	service.advance_player(PLAYER, 50.0)
 	assert_eq(world.get_current_age(PLAYER), &"age.imperial")
 	assert_eq(world.get_age_host_building_id(PLAYER), &"")
 
@@ -288,7 +288,7 @@ func test_research_blocked_without_host_and_pauses_while_host_missing() -> void:
 	assert_eq(completed_events.size(), 1, "no duplicate completion events")
 
 
-func test_age_advance_requires_own_completed_campfire() -> void:
+func test_age_advance_requires_own_completed_town_center() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var feedbacks: Array = []
 	var age_started: Array = []
@@ -297,47 +297,47 @@ func test_age_advance_requires_own_completed_campfire() -> void:
 			feedbacks.append([message, is_error]))
 	world.age_advance_started.connect(func(player_id: int, age_id: StringName) -> void:
 		age_started.append([player_id, age_id]))
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	assert_not_null(camp)
 	if camp == null:
 		return
-	assert_eq(world.get_age_host_building_id(PLAYER), &"building.campfire")
-	# Fixture: detach the player's Campfire from the world registry to represent a
-	# missing/under-construction host (destroying a Campfire ends the match).
+	assert_eq(world.get_age_host_building_id(PLAYER), &"building.town_center")
+	# Fixture: detach the player's Town Center from the world registry to represent a
+	# missing/under-construction host (destroying the Town Center ends the match).
 	var camp_id: int = camp.entity_id
 	world._entities.erase(camp_id)
-	assert_null(_campfire(world, PLAYER))
-	assert_not_null(_campfire(world, ENEMY), "enemy campfire still stands")
+	assert_null(_town_center(world, PLAYER))
+	assert_not_null(_town_center(world, ENEMY), "enemy town center still stands")
 	_set_resources(world, PLAYER, 500, 500, 500)
 	var before: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.can_advance_age(PLAYER), {"ok": false, "reason": &"missing_building"})
 	assert_eq(world.request_advance_age(PLAYER), {"ok": false, "reason": &"missing_building"})
 	assert_eq(world.get_player_resources(PLAYER), before)
-	assert_eq(feedbacks[feedbacks.size() - 1], ["Requires completed Campfire.", true])
+	assert_eq(feedbacks[feedbacks.size() - 1], ["Requires completed Town Center.", true])
 	assert_false(world.is_advancing_age(PLAYER))
 	assert_true(age_started.is_empty())
-	# Restoring the own completed Campfire allows the advance.
+	# Restoring the own completed Town Center allows the advance.
 	world._entities[camp_id] = camp
-	assert_not_null(_campfire(world, PLAYER))
+	assert_not_null(_town_center(world, PLAYER))
 	assert_eq(world.can_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
 	assert_eq(world.request_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
 	assert_true(world.is_advancing_age(PLAYER))
 	assert_eq(age_started, [[PLAYER, &"age.feudal"]] as Array)
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 310, "stone": 460, "gold": 500, "food": 0})
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 330, "stone": 470, "gold": 500, "food": 0})
 	world.advance(1.0)
-	assert_almost_eq(world.get_age_advance_progress(PLAYER), 1.0 / 48.0, 0.001)
-	assert_almost_eq(world.get_age_advance_remaining(PLAYER), 47.0, 0.01)
-	assert_eq(world.get_age_host_building_id(PLAYER), &"building.campfire")
-	_simulate(world, 47.2)
+	assert_almost_eq(world.get_age_advance_progress(PLAYER), 1.0 / 42.0, 0.001)
+	assert_almost_eq(world.get_age_advance_remaining(PLAYER), 41.0, 0.01)
+	assert_eq(world.get_age_host_building_id(PLAYER), &"building.town_center")
+	_simulate(world, 41.2)
 	assert_eq(world.get_current_age(PLAYER), &"age.feudal")
 	assert_false(world.is_advancing_age(PLAYER))
-	assert_eq(world.get_age_host_building_id(PLAYER), &"building.campfire")
+	assert_eq(world.get_age_host_building_id(PLAYER), &"building.town_center")
 
 
 func test_age_progress_pauses_without_host_and_resumes_when_rebuilt() -> void:
 	var world: SkirmishWorld = await _create_world()
 	# Use copied ages with Barracks as the Feudal host so the host can be
-	# destroyed and rebuilt without ending the match through the Campfire rule.
+	# destroyed and rebuilt without ending the match through the Town Center rule.
 	var authored: Dictionary = SkirmishContentRegistry.get_age_definitions()
 	var copies: Array[AgeDefinition] = []
 	for age_id: StringName in SkirmishContentRegistry.get_age_ids():
@@ -372,8 +372,8 @@ func test_age_progress_pauses_without_host_and_resumes_when_rebuilt() -> void:
 	assert_eq(world.request_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
 	assert_true(world.is_advancing_age(PLAYER))
 	world.advance(4.0)
-	assert_almost_eq(world.get_age_advance_progress(PLAYER), 4.0 / 48.0, 0.001)
-	assert_almost_eq(world.get_age_advance_remaining(PLAYER), 44.0, 0.01)
+	assert_almost_eq(world.get_age_advance_progress(PLAYER), 4.0 / 42.0, 0.001)
+	assert_almost_eq(world.get_age_advance_remaining(PLAYER), 38.0, 0.01)
 	assert_true(advanced_events.is_empty())
 	# Destroy the host mid-advance: progress freezes, nothing is refunded or lost.
 	_destroy_building(host)
@@ -398,7 +398,7 @@ func test_age_progress_pauses_without_host_and_resumes_when_rebuilt() -> void:
 	assert_eq(world.get_current_age(PLAYER), &"age.feudal")
 	assert_false(world.is_advancing_age(PLAYER))
 	assert_eq(advanced_events, [[&"age.outpost", &"age.feudal"]] as Array)
-	assert_eq(world.get_age_host_building_id(PLAYER), &"building.campfire")
+	assert_eq(world.get_age_host_building_id(PLAYER), &"building.town_center")
 	_simulate(world, 5.0)
 	assert_eq(advanced_events.size(), 1, "age advance completes exactly once")
 
@@ -429,7 +429,7 @@ func test_nation_research_speed_scales_once_while_hosted() -> void:
 	_set_resources(world, PLAYER, 500, 500, 500)
 	assert_eq(world.request_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
 	world.advance(2.0)
-	assert_almost_eq(world.get_age_advance_progress(PLAYER), 2.0 * speed / 48.0, 0.0001, "age ticks once with nation speed")
+	assert_almost_eq(world.get_age_advance_progress(PLAYER), 2.0 * speed / 42.0, 0.0001, "age ticks once with nation speed")
 	assert_eq(world.get_current_age(PLAYER), &"age.outpost")
 	var age_remaining: float = world.get_age_advance_remaining(PLAYER)
 	world.advance(age_remaining / speed + 0.25)

@@ -9,15 +9,15 @@ Ages: Feudal (5), Castle (8), Imperial (2). Every new unit is unlocked by exactl
 | id | display | role | trained at | age | HP | speed | dmg | range | interval | wood | stone | gold | train s | pop |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | unit.rogue | Rogue | infantry | tavern | Feudal | 75 | 6.0 | 15 | 1.5 | 0.85 | 50 | 0 | 25 | 12 | 1 |
-| unit.mercenary | Mercenary | infantry | tavern | Feudal | 85 | 4.9 | 14 | 1.7 | 1.05 | 45 | 0 | 15 | 10.5 | 1 |
+| unit.mercenary | Mercenary | infantry | tavern | Feudal | 85 | 4.9 | 14 | 1.7 | 1.05 | 50 | 0 | 20 | 10.5 | 1 |
 | unit.slinger | Slinger | ranged | archery_range | Feudal | 45 | 5.0 | 8 | 5.8 | 1.2 | 25 | 0 | 10 | 8.5 | 1 |
 | unit.horse_archer | Horse Archer | cavalry | stable | Feudal | 75 | 6.8 | 11 | 5.5 | 1.3 | 65 | 0 | 35 | 17 | 1 |
 | unit.pikeman | Pikeman | infantry | barracks | Feudal | 95 | 4.3 | 16 | 3.0 | 1.45 | 55 | 0 | 25 | 14 | 1 |
 | unit.marksman | Marksman | ranged | archery_range | Castle | 65 | 4.4 | 30 | 10.0 | 2.1 | 70 | 0 | 55 | 22 | 2 |
 | unit.knight | Knight | cavalry | command_post | Castle | 260 | 5.8 | 28 | 1.9 | 1.25 | 100 | 0 | 70 | 27 | 2 |
 | unit.royal_guard | Royal Guard | infantry | command_post | Castle | 250 | 4.2 | 24 | 1.9 | 1.4 | 85 | 0 | 60 | 24 | 2 |
-| unit.battle_mage | Battle Mage | ranged | university | Castle | 90 | 4.0 | 28 | 8.2 | 2.3 | 90 | 0 | 80 | 26 | 2 |
-| unit.alchemist | Alchemist | ranged | university | Castle | 75 | 4.6 | 16 | 6.8 | 1.9 | 70 | 0 | 60 | 21 | 1 |
+| unit.battle_mage | Battle Mage | ranged | university | Castle | 90 | 4.0 | 28 | 8.2 | 2.3 | 45 | 0 | 45 | 26 | 2 |
+| unit.alchemist | Alchemist | ranged | university | Castle | 75 | 4.6 | 16 | 6.8 | 1.9 | 40 | 0 | 30 | 21 | 1 |
 | unit.trebuchet | Trebuchet | siege | siege_foundry | Castle | 180 | 2.2 | 80 | 12.5 | 4.8 | 140 | 0 | 100 | 34 | 2 |
 | unit.battering_ram | Battering Ram | siege | siege_foundry | Castle | 280 | 2.8 | 34 | 1.9 | 1.8 | 110 | 0 | 60 | 26 | 2 |
 | unit.fire_thrower | Fire Thrower | siege | siege_foundry | Castle | 140 | 3.4 | 22 | 5.0 | 1.5 | 95 | 0 | 70 | 25 | 2 |
@@ -26,7 +26,7 @@ Ages: Feudal (5), Castle (8), Imperial (2). Every new unit is unlocked by exactl
 
 All new units: `gather_rate = 0.0`, `carry_capacity = 0`, `build_power = 0.0`, `model_key = <unit_id>`. Ranged/cavalry roles as listed; `horse_archer` has role `cavalry` with range 5.5 (mounted skirmisher). `model_key` always equals unit id (e.g. `unit.rogue`).
 
-**Food costs (amendment, see `docs/RESOURCE_VARIETY_CONTRACT.md`):** `UnitDefinition.food_cost` (default 0) for new roster units: mercenary 10, knight 15, royal_guard 15, paladin 30, champion 25; all other roster units 0 food. Buildings above: food_cost 0. If the food resource is not yet implemented when the roster pass runs, add the `food_cost` field to definitions (and cost helpers handling it as 0 when unused) so values can be authored now; full food spending/UI lands with the frontier pass. Roster tests should expect those food_cost values.
+**Food costs (amendment, see `docs/RESOURCE_VARIETY_CONTRACT.md`):** `UnitDefinition.food_cost` (default 0) for new roster units: mercenary 15, knight 15, royal_guard 15, paladin 30, champion 25; all other roster units 0 food. Buildings above: food_cost 0. If the food resource is not yet implemented when the roster pass runs, add the `food_cost` field to definitions (and cost helpers handling it as 0 when unused) so values can be authored now; full food spending/UI lands with the frontier pass. Roster tests should expect those food_cost values.
 
 ## New buildings (6 → 20 total; buildable 11 → 16, upgrade-only 3 → 4)
 

@@ -53,9 +53,9 @@ func _floor_units(world: SkirmishWorld, player_id: int = PLAYER) -> Array[Skirmi
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -131,7 +131,7 @@ func _has_constructed(world: SkirmishWorld, player_id: int, building_id: StringN
 func _ensure_building(world: SkirmishWorld, player_id: int, building_id: StringName) -> void:
 	if _has_constructed(world, player_id, building_id):
 		return
-	var camp: BuildingEntity = _campfire(world, player_id)
+	var camp: BuildingEntity = _town_center(world, player_id)
 	assert_not_null(camp)
 	if camp == null:
 		return
@@ -327,7 +327,7 @@ func test_research_rejection_matrix_spends_nothing_and_emits_feedback() -> void:
 	# Toolmaking now has Agriculture + Resource Camp -> researchable.
 	assert_eq(world.can_research(PLAYER, &"tech.toolmaking"), {"ok": true, "reason": &"ok"})
 	# Match over: valid player id first, then match_over before other checks.
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	enemy_camp.get_state().apply_damage(enemy_camp.get_max_health())
 	assert_true(world.is_match_over())
 	feedbacks.clear()
@@ -385,7 +385,7 @@ func test_agriculture_and_toolmaking_gather_and_build_stack() -> void:
 		if unit.owner_player_id == PLAYER:
 			trained.append(unit))
 	_top_up(world, PLAYER)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	assert_eq(world.request_train(PLAYER, camp.entity_id, &"unit.worker"), {"ok": true, "reason": &"ok"})
 	_simulate(world, 8.2)
 	assert_eq(trained.size(), 1)
@@ -543,15 +543,15 @@ func test_scale_armor_preserves_health_ratio_and_boosts_new_spawns() -> void:
 	_research_via_public(world, PLAYER, &"tech.bronze_weapons")
 	var militia: SkirmishUnitEntity = _floor_units(world, PLAYER)[0]
 	var worker: SkirmishUnitEntity = _workers(world, PLAYER)[0]
-	var camp: BuildingEntity = _campfire(world, PLAYER)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var enemy_militia: SkirmishUnitEntity = _floor_units(world, ENEMY)[0]
 	assert_almost_eq(militia.get_max_health(), 60.0)
 	assert_almost_eq(worker.get_max_health(), 45.0)
-	assert_almost_eq(camp.get_max_health(), 600.0)
+	assert_almost_eq(camp.get_max_health(), 1600.0)
 	militia.get_state().apply_damage(30.0)
 	worker.get_state().apply_damage(40.0)
-	camp.get_state().apply_damage(300.0)
+	camp.get_state().apply_damage(800.0)
 	var unit_count_before: int = world.get_units(PLAYER).size()
 	var building_count_before: int = world.get_buildings(PLAYER).size()
 	# Scale Armor (80 wood, 40 stone, 30 gold, 20s; needs Bronze + Blacksmith).
@@ -567,9 +567,9 @@ func test_scale_armor_preserves_health_ratio_and_boosts_new_spawns() -> void:
 	assert_true(worker.is_alive())
 	assert_eq(world.get_units(PLAYER).size(), unit_count_before, "no unit dies or revives on refresh")
 	# Buildings are unaffected by unit health research.
-	assert_almost_eq(camp.get_max_health(), 600.0)
-	assert_almost_eq(camp.get_health(), 300.0)
-	assert_almost_eq(enemy_camp.get_max_health(), 600.0)
+	assert_almost_eq(camp.get_max_health(), 1600.0)
+	assert_almost_eq(camp.get_health(), 800.0)
+	assert_almost_eq(enemy_camp.get_max_health(), 1600.0)
 	assert_almost_eq(enemy_militia.get_max_health(), 60.0)
 	assert_eq(world.get_buildings(PLAYER).size(), building_count_before)
 	# Newly spawned workers start at the resolved full health.
@@ -601,7 +601,7 @@ func test_husbandry_boosts_move_speed_existing_new_and_actual_movement() -> void
 	# Newly spawned units inherit the boost.
 	var trained: Array[SkirmishUnitEntity] = _trained_events(world, PLAYER)
 	_top_up(world, PLAYER)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	assert_eq(world.request_train(PLAYER, camp.entity_id, &"unit.worker"), {"ok": true, "reason": &"ok"})
 	_simulate(world, 8.2)
 	assert_eq(trained.size(), 1)
@@ -619,19 +619,19 @@ func test_masonry_building_health_ratio_tower_damage_and_no_kill_on_refresh() ->
 	var world: SkirmishWorld = await _create_world()
 	_top_up(world, PLAYER)
 	_ensure_building(world, PLAYER, &"building.resource_camp")
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	_ensure_building(world, PLAYER, &"building.watchtower")
 	_ensure_building(world, PLAYER, &"building.barracks")
 	_ensure_building(world, PLAYER, &"building.workshop")
 	var watchtower: BuildingEntity = _first_building(world, PLAYER, &"building.watchtower")
 	var barracks: BuildingEntity = _first_building(world, PLAYER, &"building.barracks")
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var enemy_militia: SkirmishUnitEntity = _floor_units(world, ENEMY)[0]
-	assert_almost_eq(camp.get_max_health(), 600.0)
+	assert_almost_eq(camp.get_max_health(), 1600.0)
 	assert_almost_eq(watchtower.get_max_health(), 400.0)
 	assert_almost_eq(watchtower.get_attack_damage(), 14.0)
 	assert_almost_eq(barracks.get_max_health(), 500.0)
-	camp.get_state().apply_damage(300.0)
+	camp.get_state().apply_damage(800.0)
 	watchtower.get_state().apply_damage(300.0)
 	barracks.get_state().apply_damage(barracks.get_health() - 0.1)
 	assert_true(barracks.is_alive())
@@ -641,8 +641,8 @@ func test_masonry_building_health_ratio_tower_damage_and_no_kill_on_refresh() ->
 	_research_via_public(world, PLAYER, &"tech.masonry")
 	assert_almost_eq(float(world.get_effects(PLAYER)["building_health_multiplier"]), 1.25, 0.0001)
 	assert_almost_eq(float(world.get_effects(PLAYER)["tower_damage_multiplier"]), 1.15, 0.0001)
-	assert_almost_eq(camp.get_max_health(), 750.0, 0.001)
-	assert_almost_eq(camp.get_health(), 375.0, 0.001, "campfire keeps 50% health")
+	assert_almost_eq(camp.get_max_health(), 2000.0, 0.001)
+	assert_almost_eq(camp.get_health(), 1000.0, 0.001, "town center keeps 50% health")
 	assert_almost_eq(watchtower.get_max_health(), 500.0, 0.001)
 	assert_almost_eq(watchtower.get_health(), 125.0, 0.001, "watchtower keeps 25% health")
 	assert_almost_eq(watchtower.get_attack_damage(), 14.0 * 1.15, 0.001)
@@ -650,7 +650,7 @@ func test_masonry_building_health_ratio_tower_damage_and_no_kill_on_refresh() ->
 	assert_almost_eq(barracks.get_health(), 1.0, 0.001, "nearly dead building clamps to 1 HP, never dies")
 	assert_true(barracks.is_alive())
 	assert_eq(world.get_buildings(PLAYER).size(), building_count_before, "refresh never removes buildings")
-	assert_almost_eq(enemy_camp.get_max_health(), 600.0)
+	assert_almost_eq(enemy_camp.get_max_health(), 1600.0)
 	assert_almost_eq(float(world.get_effects(ENEMY)["building_health_multiplier"]), 1.0)
 	# Newly constructed buildings start at full resolved health.
 	_top_up(world, PLAYER)
@@ -739,18 +739,18 @@ func test_castle_technologies_stack_with_age_perks_and_refresh() -> void:
 		_ensure_building(world, PLAYER, building_id)
 	var militia: SkirmishUnitEntity = _floor_units(world, PLAYER)[0]
 	var worker: SkirmishUnitEntity = _workers(world, PLAYER)[0]
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var barracks: BuildingEntity = _first_building(world, PLAYER, &"building.barracks")
 	var archery_range: BuildingEntity = _first_building(world, PLAYER, &"building.archery_range")
 	var watchtower: BuildingEntity = _first_building(world, PLAYER, &"building.watchtower")
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var enemy_militia: SkirmishUnitEntity = _floor_units(world, ENEMY)[0]
 	# Castle age baseline before Castle technologies: unit/building HP x1.10.
 	assert_almost_eq(militia.get_max_health(), 66.0)
-	assert_almost_eq(camp.get_max_health(), 660.0)
+	assert_almost_eq(camp.get_max_health(), 1760.0)
 	assert_almost_eq(watchtower.get_max_health(), 440.0)
 	militia.get_state().apply_damage(33.0)
-	camp.get_state().apply_damage(330.0)
+	camp.get_state().apply_damage(880.0)
 	watchtower.get_state().apply_damage(220.0)
 	# Imperial technologies are age-locked at Castle and spend nothing.
 	_set_resources(world, PLAYER, 500, 500, 500)
@@ -776,14 +776,14 @@ func test_castle_technologies_stack_with_age_perks_and_refresh() -> void:
 	assert_almost_eq(militia.get_health(), 60.0 * 1.265 * 0.5, 0.001)
 	assert_almost_eq(militia.get_attack_damage(), 12.0 * 1.65, 0.001)
 	assert_true(militia.is_alive())
-	assert_almost_eq(camp.get_max_health(), 600.0 * 1.58125, 0.001)
-	assert_almost_eq(camp.get_health(), 600.0 * 1.58125 * 0.5, 0.001)
+	assert_almost_eq(camp.get_max_health(), 1600.0 * 1.58125, 0.001)
+	assert_almost_eq(camp.get_health(), 1600.0 * 1.58125 * 0.5, 0.001)
 	assert_almost_eq(watchtower.get_max_health(), 400.0 * 1.58125, 0.001)
 	assert_almost_eq(watchtower.get_health(), 400.0 * 1.58125 * 0.5, 0.001)
 	assert_almost_eq(watchtower.get_attack_damage(), 14.0 * 1.4375, 0.001)
 	assert_almost_eq(worker.get_effective_gather_rate(&"wood"), 0.8 * 1.05, 0.0001)
 	assert_almost_eq(worker.get_effective_build_power(), 1.0, 0.0001)
-	assert_almost_eq(enemy_camp.get_max_health(), 600.0)
+	assert_almost_eq(enemy_camp.get_max_health(), 1600.0)
 	assert_almost_eq(enemy_militia.get_attack_damage(), 12.0)
 	assert_almost_eq(enemy_militia.get_max_health(), 60.0)
 	# Newly trained units use the resolved stats (training speed x0.8).
@@ -835,10 +835,10 @@ func test_imperial_age_and_technologies_stack_and_apply_to_new_spawns() -> void:
 	_research_castle_tech_set(world)
 	var militia: SkirmishUnitEntity = _floor_units(world, PLAYER)[0]
 	var worker: SkirmishUnitEntity = _workers(world, PLAYER)[0]
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var barracks: BuildingEntity = _first_building(world, PLAYER, &"building.barracks")
 	var watchtower: BuildingEntity = _first_building(world, PLAYER, &"building.watchtower")
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var enemy_militia: SkirmishUnitEntity = _floor_units(world, ENEMY)[0]
 	# Imperial techs still locked at Castle; failed requests spend nothing.
 	_set_resources(world, PLAYER, 500, 500, 500)
@@ -849,18 +849,18 @@ func test_imperial_age_and_technologies_stack_and_apply_to_new_spawns() -> void:
 		assert_eq(world.get_player_resources(PLAYER), before_locked)
 	# Damage at Castle so Imperial health refresh ratio preservation is visible.
 	assert_almost_eq(militia.get_max_health(), 60.0 * 1.265, 0.001)
-	assert_almost_eq(camp.get_max_health(), 600.0 * 1.58125, 0.001)
+	assert_almost_eq(camp.get_max_health(), 1600.0 * 1.58125, 0.001)
 	militia.get_state().apply_damage(militia.get_health() * 0.5)
 	camp.get_state().apply_damage(camp.get_health() * 0.5)
 	watchtower.get_state().apply_damage(watchtower.get_health() * 0.5)
 	assert_almost_eq(militia.get_health() / militia.get_max_health(), 0.5, 0.001)
 	var unit_count_before: int = world.get_units(PLAYER).size()
 	var building_count_before: int = world.get_buildings(PLAYER).size()
-	# Advance to Imperial Age (240 wood, 130 stone, 300 gold, 70s).
+	# Advance to Imperial Age (180 wood, 90 stone, 180 gold, 50s).
 	_set_resources(world, PLAYER, 500, 500, 500)
 	assert_eq(world.request_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 260, "stone": 370, "gold": 200, "food": 0})
-	_simulate(world, 70.2)
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 320, "stone": 410, "gold": 320, "food": 0})
+	_simulate(world, 50.2)
 	assert_eq(world.get_current_age(PLAYER), &"age.imperial")
 	assert_false(world.is_advancing_age(PLAYER))
 	# Imperial age perks alone: unit_health 1.20, building_health 1.15,
@@ -879,15 +879,15 @@ func test_imperial_age_and_technologies_stack_and_apply_to_new_spawns() -> void:
 	assert_almost_eq(militia.get_max_health(), 60.0 * 1.38, 0.001)
 	assert_almost_eq(militia.get_health(), 60.0 * 1.38 * 0.5, 0.001)
 	assert_almost_eq(militia.get_attack_damage(), 12.0 * 1.815, 0.001)
-	assert_almost_eq(camp.get_max_health(), 600.0 * 1.653125, 0.001)
-	assert_almost_eq(camp.get_health(), 600.0 * 1.653125 * 0.5, 0.001)
+	assert_almost_eq(camp.get_max_health(), 1600.0 * 1.653125, 0.001)
+	assert_almost_eq(camp.get_health(), 1600.0 * 1.653125 * 0.5, 0.001)
 	assert_almost_eq(watchtower.get_max_health(), 400.0 * 1.653125, 0.001)
 	assert_almost_eq(watchtower.get_health(), 400.0 * 1.653125 * 0.5, 0.001)
 	assert_almost_eq(watchtower.get_attack_damage(), 14.0 * 1.58125, 0.001)
 	assert_true(militia.is_alive())
 	assert_eq(world.get_units(PLAYER).size(), unit_count_before)
 	assert_eq(world.get_buildings(PLAYER).size(), building_count_before)
-	assert_almost_eq(enemy_camp.get_max_health(), 600.0)
+	assert_almost_eq(enemy_camp.get_max_health(), 1600.0)
 	# Research both Imperial technologies (Guard: 32s; Logistics: 30s).
 	_research_via_public(world, PLAYER, &"tech.imperial_guard")
 	_research_via_public(world, PLAYER, &"tech.imperial_logistics")
@@ -906,8 +906,8 @@ func test_imperial_age_and_technologies_stack_and_apply_to_new_spawns() -> void:
 	assert_almost_eq(militia.get_max_health(), 60.0 * 1.656, 0.001)
 	assert_almost_eq(militia.get_health(), 60.0 * 1.656 * 0.5, 0.001)
 	assert_almost_eq(militia.get_attack_damage(), 12.0 * 2.08725, 0.001)
-	assert_almost_eq(camp.get_max_health(), 600.0 * 1.653125, 0.001)
-	assert_almost_eq(camp.get_health(), 600.0 * 1.653125 * 0.5, 0.001)
+	assert_almost_eq(camp.get_max_health(), 1600.0 * 1.653125, 0.001)
+	assert_almost_eq(camp.get_health(), 1600.0 * 1.653125 * 0.5, 0.001)
 	assert_almost_eq(watchtower.get_max_health(), 400.0 * 1.653125, 0.001)
 	assert_almost_eq(watchtower.get_health(), 400.0 * 1.653125 * 0.5, 0.001)
 	assert_almost_eq(watchtower.get_attack_damage(), 14.0 * 1.58125, 0.001)
@@ -942,7 +942,7 @@ func test_imperial_age_and_technologies_stack_and_apply_to_new_spawns() -> void:
 	assert_not_null(new_barracks)
 	assert_almost_eq(new_barracks.get_max_health(), 500.0 * 1.653125, 0.001)
 	assert_almost_eq(new_barracks.get_health(), 500.0 * 1.653125, 0.001)
-	assert_almost_eq(enemy_camp.get_max_health(), 600.0)
+	assert_almost_eq(enemy_camp.get_max_health(), 1600.0)
 	assert_almost_eq(float(world.get_effects(ENEMY)["unit_health_multiplier"]), 1.0)
 
 

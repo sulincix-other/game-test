@@ -75,9 +75,9 @@ func _planar(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -134,7 +134,7 @@ func test_food_inventory_signals_train_shortfall_and_drill_discount() -> void:
 	assert_eq(resource_events[resource_events.size() - 1], [PLAYER, 200, 100, 50], "resources_changed signature unchanged")
 	_force_advance_age(world, PLAYER, 2)
 	_deposit(world, PLAYER, 300, 100, 200, 0)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	PrerequisiteFixture.ensure_prerequisites(world, PLAYER, &"building.tavern", camp.global_position)
 	var tavern_pos: Vector3 = _find_open_position(world, PLAYER, &"building.tavern", camp.global_position)
 	assert_true(is_finite(tavern_pos.x), "tavern position available")
@@ -173,9 +173,9 @@ func test_food_inventory_signals_train_shortfall_and_drill_discount() -> void:
 			trained.append(unit))
 	assert_eq(world.request_train(PLAYER, tavern.entity_id, &"unit.mercenary"), {"ok": true, "reason": &"ok"})
 	var after_train: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(int(before_train["food"]) - int(after_train["food"]), 10, "mercenary deducts 10 food")
-	assert_eq(int(before_train["wood"]) - int(after_train["wood"]), 45)
-	assert_eq(int(before_train["gold"]) - int(after_train["gold"]), 15)
+	assert_eq(int(before_train["food"]) - int(after_train["food"]), 15, "mercenary deducts 15 food")
+	assert_eq(int(before_train["wood"]) - int(after_train["wood"]), 50)
+	assert_eq(int(before_train["gold"]) - int(after_train["gold"]), 20)
 	_simulate(world, 11.0)
 	assert_true(trained.size() >= 1, "food-cost mercenary finishes training")
 	# Drill spends the discounted food amount once and returns to queue.
@@ -186,18 +186,18 @@ func test_food_inventory_signals_train_shortfall_and_drill_discount() -> void:
 		{"ok": true, "reason": &"ok"}
 	)
 	var after_drill: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(int(before_drill["food"]) - int(after_drill["food"]), 6, "drill deducts discounted 6 food")
-	assert_eq(int(before_drill["wood"]) - int(after_drill["wood"]), 27)
-	assert_eq(int(before_drill["gold"]) - int(after_drill["gold"]), 9)
+	assert_eq(int(before_drill["food"]) - int(after_drill["food"]), 9, "drill deducts discounted 9 food")
+	assert_eq(int(before_drill["wood"]) - int(after_drill["wood"]), 30)
+	assert_eq(int(before_drill["gold"]) - int(after_drill["gold"]), 12)
 	assert_true(world.get_production_queue_entries(tavern.entity_id)[0]["is_drill"])
 	_simulate(world, 8.0)
 	assert_true(trained.size() >= 2, "drilled mercenary completes after discount duration")
 	assert_eq(trained[trained.size() - 1].definition.unit_id, &"unit.mercenary")
 
 
-func test_sheep_slaughter_and_berry_gather_deliver_food_to_campfire() -> void:
+func test_sheep_slaughter_and_berry_gather_deliver_food_to_town_center() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var worker: SkirmishUnitEntity = _workers(world, PLAYER)[0]
 	var feedback: Array[String] = []
 	world.feedback.connect(func(player_id: int, message: String, _is_error: bool) -> void:
@@ -234,7 +234,7 @@ func test_sheep_slaughter_and_berry_gather_deliver_food_to_campfire() -> void:
 			break
 	assert_true(saw_carcass, "sheep must be slaughtered into a carcass first")
 	assert_true(saw_food_cargo, "worker carries food from the sheep carcass")
-	assert_true(saw_camp_dropoff, "worker delivers food to the Campfire")
+	assert_true(saw_camp_dropoff, "worker delivers food to the Town Center")
 	assert_true(food_rose, "food total increases after sheep harvest")
 	assert_false(killed.is_empty(), "animal_killed emitted once for sheep")
 	if not killed.is_empty():
@@ -298,7 +298,7 @@ func test_sheep_slaughter_and_berry_gather_deliver_food_to_campfire() -> void:
 func test_worker_chops_tree_fells_once_into_log_pile_and_delivers_wood() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_deposit(world, PLAYER, 100, 0, 100, 0)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var workers: Array[SkirmishUnitEntity] = _workers(world, PLAYER)
 	var tree: ResourceNodeEntity = _nearest_node(world, &"tree", camp.global_position)
 	assert_not_null(tree, "choppable tree exists")
@@ -345,7 +345,7 @@ func test_worker_chops_tree_fells_once_into_log_pile_and_delivers_wood() -> void
 	assert_true(removed.has(tree_id), "felled tree emits entity_removed")
 	assert_null(world.get_resource_node_by_id(tree_id), "felled tree removed from registry")
 	assert_true(saw_wood_cargo, "worker carries wood after felling")
-	assert_true(delivered, "worker delivers wood to campfire")
+	assert_true(delivered, "worker delivers wood to Town Center")
 	var log_pile: ResourceNodeEntity = null
 	for node: ResourceNodeEntity in world.get_resource_nodes():
 		if node.get_resource_kind() == &"logs" and _planar(node.global_position, tree_pos) <= 0.05:
@@ -446,8 +446,8 @@ func test_food_resource_spawn_variety_and_animal_world_behaviors() -> void:
 	scout.global_position = boar.global_position + Vector3(5.0, 0.0, 0.0)
 	world.advance(3.0)
 	assert_almost_eq(scout.get_health(), health_after_hit, 0.01, "boar does not hit from 5 m")
-	# Hunting the boar with two workers still yields food at the campfire.
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	# Hunting the boar with two workers still yields food at the Town Center.
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var hunter: SkirmishUnitEntity = workers[1]
 	scout.global_position = boar.global_position + Vector3(1.0, 0.0, 1.0)
 	hunter.global_position = boar.global_position + Vector3(-1.0, 0.0, 1.0)
@@ -465,6 +465,6 @@ func test_food_resource_spawn_variety_and_animal_world_behaviors() -> void:
 			break
 	assert_eq(boar.get_stage(), &"carcass", "boar must be slain before butchering")
 	assert_true(saw_boar_food, "workers carry food from boar")
-	assert_true(boar_delivered, "boar food delivered to campfire")
+	assert_true(boar_delivered, "boar food delivered to Town Center")
 	assert_greater(float(int(world.get_player_resources(PLAYER)["food"]) - food_before), 0.0)
 	assert_true(camp.is_alive())

@@ -84,9 +84,9 @@ func _worker_ids(world: SkirmishWorld, player_id: int = PLAYER) -> Array[int]:
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int = PLAYER) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int = PLAYER) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -166,7 +166,7 @@ func _ensure_building(world: SkirmishWorld, player_id: int, building_id: StringN
 	if _has_constructed(world, player_id, building_id):
 		return _first_building(world, player_id, building_id)
 	_top_up(world, player_id)
-	return _complete_building(world, player_id, building_id, _campfire(world, player_id).global_position)
+	return _complete_building(world, player_id, building_id, _town_center(world, player_id).global_position)
 
 
 func _advance_age_public(world: SkirmishWorld, player_id: int, target_order: int) -> void:
@@ -293,22 +293,22 @@ func test_new_building_definitions_match_roster_contract() -> void:
 
 func test_registry_counts_age_coverage_and_unlocks() -> void:
 	assert_eq(SkirmishContentRegistry.UNIT_FILES.size(), 68)
-	assert_eq(SkirmishContentRegistry.BUILDING_FILES.size(), 34)
+	assert_eq(SkirmishContentRegistry.BUILDING_FILES.size(), 36)
 	assert_eq(SkirmishContentRegistry.get_unit_definitions().size(), 68)
-	assert_eq(SkirmishContentRegistry.get_building_definitions().size(), 34)
+	assert_eq(SkirmishContentRegistry.get_building_definitions().size(), 36)
 	assert_eq(SkirmishContentRegistry.get_age_definitions().size(), 4)
 	assert_true(SkirmishContentRegistry.validate_building_tree().is_empty(), "upgrade tree validation: %s" % str(SkirmishContentRegistry.validate_building_tree()))
 	assert_true(SkirmishContentRegistry.validate_ages().is_empty(), "age coverage validation: %s" % str(SkirmishContentRegistry.validate_ages()))
 	var buildable: Array[StringName] = SkirmishContentRegistry.get_buildable_building_ids()
-	assert_eq(buildable.size(), 26)
+	assert_eq(buildable.size(), 28)
 	for row: Dictionary in NEW_BUILDINGS:
 		var building_id: StringName = row["id"] as StringName
 		if bool(row["buildable"]):
 			assert_true(buildable.has(building_id), "%s should be buildable" % String(building_id))
 		else:
 			assert_false(buildable.has(building_id), "%s must stay upgrade-only" % String(building_id))
-	# Cumulative unlocks: Outpost 9/10/5, Feudal 26/18/12, Castle 52/27/17, Imperial 60/30/20.
-	var expected_sizes: Array = [[9, 10, 5], [26, 18, 12], [52, 27, 17], [60, 30, 20]]
+	# Cumulative unlocks: Outpost 9/12/5, Feudal 26/20/12, Castle 52/29/17, Imperial 60/32/20.
+	var expected_sizes: Array = [[9, 12, 5], [26, 20, 12], [52, 29, 17], [60, 32, 20]]
 	for index: int in range(4):
 		var unlocked: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(index + 1)
 		var sizes: Array = expected_sizes[index]
@@ -337,7 +337,7 @@ func _unit_row(unit_id: StringName) -> Dictionary:
 func test_age_gating_matrix_for_new_roster() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_top_up(world, PLAYER)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	assert_not_null(camp)
 	var worker_ids: Array[int] = _worker_ids(world, PLAYER)
 	var locked_spot: Vector3 = camp.global_position + Vector3(7.0, 0.0, 0.0)
@@ -437,13 +437,13 @@ func test_age_gating_matrix_for_new_roster() -> void:
 		assert_eq(food_before - food_after, int(_unit_row(unit_id)["food"]), "food spent on %s" % String(unit_id))
 	assert_true(world.is_building_unlocked(PLAYER, &"building.grand_bastion"))
 	assert_eq(world.get_unlocked_unit_ids(PLAYER).size(), 60)
-	assert_eq(world.get_unlocked_building_ids(PLAYER).size(), 30)
+	assert_eq(world.get_unlocked_building_ids(PLAYER).size(), 32)
 func test_grand_bastion_upgrade_chain_stats_and_gating() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_advance_age_public(world, PLAYER, 3)
 	assert_eq(world.get_current_age(PLAYER), &"age.castle")
 	_top_up(world, PLAYER)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var tower: BuildingEntity = _complete_building(world, PLAYER, &"building.watchtower", camp.global_position)
 	assert_not_null(tower)
 	if tower == null:
@@ -526,7 +526,7 @@ func test_market_passive_income_stops_and_stacks() -> void:
 	assert_almost_eq(world.get_building_income_gold_per_second(&"building.barracks"), 0.0)
 	assert_almost_eq(world.get_building_income_gold_per_second(&"building.unknown"), 0.0)
 	_top_up(world, PLAYER)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var worker_ids: Array[int] = _worker_ids(world, PLAYER)
 	PrerequisiteFixture.ensure_prerequisites(world, PLAYER, &"building.market", camp.global_position)
 	var pos1: Vector3 = _find_open_position(world, PLAYER, &"building.market", camp.global_position)
@@ -603,16 +603,16 @@ func test_food_costs_deposit_signals_and_affordability() -> void:
 	assert_eq(world.get_drill_cost(&"unit.paladin"), {"wood": 84, "stone": 0, "gold": 60, "food": 18})
 	assert_eq(world.get_drill_cost(&"unit.champion"), {"wood": 78, "stone": 0, "gold": 54, "food": 15})
 	assert_false(world.get_drill_cost(&"unit.rogue").has("food"))
-	# War Academy: Tavern trains Mercenary (10 food); reject atomically when short.
+	# War Academy: Tavern trains Mercenary (15 food); reject atomically when short.
 	_advance_age_public(world, PLAYER, 2)
 	_top_up(world, PLAYER)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var tavern: BuildingEntity = _complete_building(world, PLAYER, &"building.tavern", camp.global_position)
 	assert_not_null(tavern)
 	if tavern == null:
 		return
 	var workers: Array[SkirmishUnitEntity] = _workers(world, PLAYER)
-	_set_resources(world, PLAYER, 200, 100, 100, 9)
+	_set_resources(world, PLAYER, 200, 100, 100, 14)
 	var short_res: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.request_train(PLAYER, tavern.entity_id, &"unit.mercenary"), {"ok": false, "reason": &"not_enough_resources"})
 	assert_eq(world.get_player_resources(PLAYER), short_res, "food-short train spends nothing")
@@ -620,11 +620,11 @@ func test_food_costs_deposit_signals_and_affordability() -> void:
 	(world.get_economy()[PLAYER] as ResourceInventory).add(&"food", 1)
 	food_events.clear()
 	assert_eq(world.request_train(PLAYER, tavern.entity_id, &"unit.mercenary"), {"ok": true, "reason": &"ok"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 155, "stone": 100, "gold": 85, "food": 0})
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 150, "stone": 100, "gold": 80, "food": 0})
 	assert_true(food_events.has(0), "food_changed emitted when training spends food")
 	assert_eq(world.get_production_queue(tavern.entity_id), [&"unit.mercenary"] as Array[StringName])
-	# Drill applies 0.6x to food too (ceil): 10 -> 6, rejects when short, consumes worker on success.
-	_set_resources(world, PLAYER, 200, 100, 100, 5)
+	# Drill applies 0.6x to food too (ceil): 15 -> 9, rejects when short, consumes worker on success.
+	_set_resources(world, PLAYER, 200, 100, 100, 8)
 	var drill_worker: SkirmishUnitEntity = workers[0]
 	var before_drill: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.can_drill_worker(PLAYER, drill_worker.entity_id, tavern.entity_id, &"unit.mercenary"), {"ok": false, "reason": &"not_enough_resources"})
@@ -635,7 +635,7 @@ func test_food_costs_deposit_signals_and_affordability() -> void:
 	(world.get_economy()[PLAYER] as ResourceInventory).add(&"food", 1)
 	food_events.clear()
 	assert_eq(world.request_drill_worker(PLAYER, drill_worker.entity_id, tavern.entity_id, &"unit.mercenary"), {"ok": true, "reason": &"ok"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 173, "stone": 100, "gold": 91, "food": 0})
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 170, "stone": 100, "gold": 88, "food": 0})
 	assert_null(world.get_unit_by_id(drill_worker.entity_id), "drilled worker consumed")
 	var entries: Array[Dictionary] = world.get_production_queue_entries(tavern.entity_id)
 	assert_eq(entries.size(), 2)
@@ -661,7 +661,7 @@ func test_food_costs_deposit_signals_and_affordability() -> void:
 	assert_false(bad_building.is_valid(), "negative income_gold_per_second rejected")
 func test_ai_deterministically_reaches_feudal_and_uses_new_roster() -> void:
 	var world: SkirmishWorld = await _create_world(true)
-	_campfire(world, PLAYER).get_state().upgrade_max_health(10000000.0)
+	_town_center(world, PLAYER).get_state().upgrade_max_health(10000000.0)
 	var inventory: ResourceInventory = world.get_economy()[ENEMY] as ResourceInventory
 	inventory.add(&"wood", 50000)
 	inventory.add(&"stone", 50000)
@@ -705,7 +705,7 @@ func test_ai_deterministically_reaches_feudal_and_uses_new_roster() -> void:
 	assert_eq(world.get_current_age(ENEMY), &"age.imperial")
 	var first_summary: Dictionary = _ai_summary(world)
 	var world2: SkirmishWorld = await _create_world(true)
-	_campfire(world2, PLAYER).get_state().upgrade_max_health(10000000.0)
+	_town_center(world2, PLAYER).get_state().upgrade_max_health(10000000.0)
 	var inventory2: ResourceInventory = world2.get_economy()[ENEMY] as ResourceInventory
 	inventory2.add(&"wood", 50000)
 	inventory2.add(&"stone", 50000)

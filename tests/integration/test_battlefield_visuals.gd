@@ -41,9 +41,9 @@ func _soldiers(world: SkirmishWorld, player_id: int = PLAYER) -> Array[SkirmishU
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -110,7 +110,7 @@ func _advance_player_to_feudal(world: SkirmishWorld, player_id: int) -> void:
 	if not bool(request.get("ok", false)):
 		return
 	var guard: int = 0
-	while guard < 400 and StringName(world.call("get_current_age", player_id)) == &"age.outpost":
+	while guard < 600 and StringName(world.call("get_current_age", player_id)) == &"age.outpost":
 		world.advance(0.1)
 		guard += 1
 	assert_eq(StringName(world.call("get_current_age", player_id)), &"age.feudal", "player reached Feudal Age")
@@ -235,15 +235,15 @@ func test_starting_forces_have_team_colors_and_resource_nodes_stay_neutral() -> 
 	assert_true(blue_tint != red_tint, "blue and red worker accents differ")
 	assert_almost_eq(blue_tint.r, TeamColors.PLAYER_COLOR.r, 0.01, "blue worker tint")
 	assert_almost_eq(red_tint.r, TeamColors.ENEMY_COLOR.r, 0.01, "red worker tint")
-	# Campfires: blue/red disc + banner even without palette team accents.
+	# Town Centers: blue/red disc + banner even without palette team accents.
 	for player_id: int in [PLAYER, ENEMY]:
 		var expected: Color = TeamColors.get_team_color(player_id)
-		var campfire: BuildingEntity = _campfire(world, player_id)
-		assert_not_null(campfire, "player %d campfire exists" % player_id)
+		var campfire: BuildingEntity = _town_center(world, player_id)
+		assert_not_null(campfire, "player %d town center exists" % player_id)
 		if campfire == null:
 			continue
 		var root: Node3D = campfire.get_visual_root()
-		var label: String = "campfire p%d" % player_id
+		var label: String = "town center p%d" % player_id
 		_assert_team_marker(root, expected, campfire.get_footprint_radius() + 0.22, label)
 		_assert_banner(root, expected, label)
 		var banner: Node3D = TeamColorApplier.get_banner(root)
@@ -262,9 +262,9 @@ func test_starting_forces_have_team_colors_and_resource_nodes_stay_neutral() -> 
 	assert_eq(unit_root.get_child_count(), unit_children_before, "unit re-apply keeps child count")
 	assert_eq(_count_named(unit_root, "TeamBaseDisc"), 1, "unit re-apply keeps one marker")
 	assert_eq(TeamColorApplier.get_recolored_mesh_count(unit_root), unit_recolored_before, "unit re-apply keeps tint count")
-	var camp_root: Node3D = _campfire(world, PLAYER).get_visual_root()
+	var camp_root: Node3D = _town_center(world, PLAYER).get_visual_root()
 	var camp_children_before: int = camp_root.get_child_count()
-	TeamColorApplier.apply_to_model(camp_root, TeamColors.PLAYER_COLOR, _campfire(world, PLAYER).get_footprint_radius() + 0.22, true, 2.8)
+	TeamColorApplier.apply_to_model(camp_root, TeamColors.PLAYER_COLOR, _town_center(world, PLAYER).get_footprint_radius() + 0.22, true, 2.8)
 	assert_eq(camp_root.get_child_count(), camp_children_before, "building re-apply keeps child count")
 	assert_eq(_count_named(camp_root, "TeamBaseDisc"), 1, "building re-apply keeps one marker")
 	assert_eq(_count_named(camp_root, "TeamBanner"), 1, "building re-apply keeps one banner")
@@ -317,7 +317,7 @@ func _is_team_shade(color: Color, team_color: Color) -> bool:
 
 func test_building_damage_stages_burning_and_rubble_through_world() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	_advance_player_to_feudal(world, PLAYER)
 	var wall: BuildingEntity = _build_with_workers(world, PLAYER, &"building.wooden_wall", camp.global_position)
 	var tower: BuildingEntity = _build_with_workers(world, PLAYER, &"building.watchtower", camp.global_position)
@@ -417,8 +417,8 @@ func test_building_damage_stages_burning_and_rubble_through_world() -> void:
 		assert_almost_eq(rubble.position.x, tower_pos.x, 0.01, "rubble at tower x")
 		assert_almost_eq(rubble.position.z, tower_pos.z, 0.01, "rubble at tower z")
 	# Freeing a living building (match restart / cleanup) spawns no rubble.
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
-	assert_not_null(enemy_camp, "enemy campfire exists")
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
+	assert_not_null(enemy_camp, "enemy town center exists")
 	enemy_camp.queue_free()
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
@@ -441,7 +441,7 @@ func test_upgrade_reapplies_team_visuals_and_refreshes_damage_visual() -> void:
 	var world: SkirmishWorld = await _create_world()
 	world.deposit_resource(PLAYER, &"wood", 100)
 	world.deposit_resource(PLAYER, &"stone", 100)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var tower: BuildingEntity = _build_with_workers(world, PLAYER, &"building.watchtower", camp.global_position)
 	if tower == null:
 		return

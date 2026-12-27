@@ -52,7 +52,7 @@ func _campfires(world: SkirmishWorld, player_id: int) -> Array[BuildingEntity]:
 
 func test_town_center_and_campfire_data_contract_and_prerequisites() -> void:
 	var buildings: Dictionary = SkirmishContentRegistry.get_building_definitions()
-	assert_eq(buildings.size(), 35, "35 authored buildings")
+	assert_eq(buildings.size(), 36, "36 authored buildings")
 	var town_center: BuildingDefinition = buildings.get(&"building.town_center") as BuildingDefinition
 	var campfire: BuildingDefinition = buildings.get(&"building.campfire") as BuildingDefinition
 	assert_not_null(town_center, "Town Center definition loads")
@@ -97,7 +97,7 @@ func test_town_center_and_campfire_data_contract_and_prerequisites() -> void:
 		if def2 != null and def2.trains.has(&"unit.worker"):
 			assert_true(def2.building_id == &"building.town_center" or def2.building_id == &"building.dock", "%s must not train workers" % String(def2.building_id))
 	var buildable: Array[StringName] = SkirmishContentRegistry.get_buildable_building_ids()
-	assert_eq(buildable.size(), 27, "Town Center joins the buildable list")
+	assert_eq(buildable.size(), 28, "Town Center joins the buildable list")
 	assert_eq(buildable[0], &"building.town_center", "Town Center heads the build bar")
 	# Campfire aura data and presentation mapping stay data-driven.
 	var ability: AbilityDefinition = BuildingAuraVisual.resolve_ability(&"ability.campfire_warmth")

@@ -10,12 +10,12 @@ Do not touch: networking files, `network_duel.*`, `prototype_match.*` (both dele
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `unit.man_at_arms` | Man-at-Arms | infantry | 150 | 4.0 | 22 | 1.8 | 1.3 | 75/0/45 | 19 | 2 | Barracks |
 | `unit.halberdier` | Halberdier | infantry | 105 | 4.5 | 19 | 2.7 | 1.35 | 60/0/35 | 16 | 1 | Barracks |
-| `unit.berserker` | Berserker | infantry | 90 | 5.5 | 22 | 1.6 | 0.8 | 55/0/30 | 15 | 1 | Barracks |
-| `unit.skirmisher` | Skirmisher | ranged | 60 | 5.6 | 12 | 5.2 | 1.05 | 30/0/15 | 11 | 1 | Archery Range |
-| `unit.longbowman` | Longbowman | ranged | 50 | 4.1 | 17 | 9.5 | 2.0 | 55/0/40 | 19 | 1 | Archery Range |
-| `unit.scout` | Scout | cavalry | 85 | 7.2 | 10 | 1.8 | 0.9 | 40/0/15 | 10 | 1 | Stable |
+| `unit.berserker` | Berserker | infantry | 90 | 5.5 | 22 | 1.6 | 0.8 | 75/0/45 | 15 | 1 | Barracks |
+| `unit.skirmisher` | Skirmisher | ranged | 60 | 5.6 | 12 | 5.2 | 1.05 | 45/0/20 | 11 | 1 | Archery Range |
+| `unit.longbowman` | Longbowman | ranged | 50 | 4.1 | 17 | 9.5 | 2.0 | 35/0/25 | 19 | 1 | Archery Range |
+| `unit.scout` | Scout | cavalry | 85 | 7.2 | 10 | 1.8 | 0.9 | 60/0/20 | 10 | 1 | Stable |
 | `unit.lancer` | Lancer | cavalry | 175 | 5.7 | 24 | 2.2 | 1.4 | 95/0/55 | 24 | 2 | Stable |
-| `unit.war_hound` | War Hound | infantry | 45 | 7.6 | 8 | 1.4 | 0.7 | 20/0/20 | 7 | 1 | Stable |
+| `unit.war_hound` | War Hound | infantry | 45 | 7.6 | 8 | 1.4 | 0.7 | 25/0/25 | 7 | 1 | Stable |
 | `unit.ballista` | Ballista | siege | 130 | 2.4 | 55 | 10.0 | 3.2 | 110/0/70 | 30 | 2 | Workshop |
 | `unit.banner_bearer` | Banner Bearer | support | 70 | 4.6 | 6 | 1.6 | 1.2 | 45/0/30 | 15 | 1 | Healing Shrine |
 

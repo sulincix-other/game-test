@@ -28,12 +28,18 @@ func apply_damage(amount: float) -> void:
 		return
 	var previous_health: float = _current_health
 	_current_health = maxf(_current_health - amount, 0.0)
+	# Death must resolve before the approximate-equality early-out: a lethal hit
+	# that leaves only sub-epsilon health would otherwise clamp to zero while the
+	# state stays alive and never emits died, becoming an unkillable target.
+	if _current_health <= 0.0:
+		if previous_health > 0.0:
+			health_changed.emit(_current_health, max_health)
+		_is_alive = false
+		died.emit()
+		return
 	if is_equal_approx(previous_health, _current_health):
 		return
 	health_changed.emit(_current_health, max_health)
-	if _current_health <= 0.0:
-		_is_alive = false
-		died.emit()
 
 
 ## Restores health up to the maximum. Dead states are not revived here.

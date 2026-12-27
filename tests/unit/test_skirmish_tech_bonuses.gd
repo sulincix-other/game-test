@@ -239,9 +239,9 @@ func test_role_gating_for_attack_effects() -> void:
 	_assert_stats(SkirmishTechBonuses.resolve_building_stats(_building(&"building.watchtower"), effects), {
 		"max_health": 500.0, "attack_damage": 16.1,
 	}, "watchtower sample")
-	_assert_stats(SkirmishTechBonuses.resolve_building_stats(_building(&"building.campfire"), effects), {
-		"max_health": 750.0, "attack_damage": 0.0,
-	}, "campfire sample")
+	_assert_stats(SkirmishTechBonuses.resolve_building_stats(_building(&"building.town_center"), effects), {
+		"max_health": 2000.0, "attack_damage": 0.0,
+	}, "town center sample")
 	_assert_stats(SkirmishTechBonuses.resolve_building_stats(_building(&"building.barracks"), effects), {
 		"max_health": 625.0, "attack_damage": 0.0,
 	}, "barracks sample")
@@ -435,9 +435,9 @@ func test_stacked_effects_from_technology_service() -> void:
 	_assert_stats(SkirmishTechBonuses.resolve_building_stats(_building(&"building.watchtower"), effects), {
 		"max_health": 575.0, "attack_damage": 20.125,
 	}, "all techs watchtower")
-	_assert_stats(SkirmishTechBonuses.resolve_building_stats(_building(&"building.campfire"), effects), {
-		"max_health": 862.5, "attack_damage": 0.0,
-	}, "all techs campfire")
+	_assert_stats(SkirmishTechBonuses.resolve_building_stats(_building(&"building.town_center"), effects), {
+		"max_health": 2300.0, "attack_damage": 0.0,
+	}, "all techs town center")
 	_assert_stats(SkirmishTechBonuses.resolve_building_stats(_building(&"building.barracks"), effects), {
 		"max_health": 718.75, "attack_damage": 0.0,
 	}, "all techs barracks")
@@ -537,7 +537,7 @@ func test_combine_effects_with_age_perks_and_tech_service() -> void:
 
 	# Feudal Age: gather x1.05 and population +5; stacks with agriculture x1.15.
 	assert_true(bool(age_service.start_advance(1, [])["ok"]))
-	age_service.advance(48.0)
+	age_service.advance(42.0)
 	assert_eq(age_service.get_current_age(1), &"age.feudal")
 	assert_eq(age_service.get_population_bonus(1), 5)
 	var campfire: Array[StringName] = _ids(["building.campfire"])
@@ -558,7 +558,7 @@ func test_combine_effects_with_age_perks_and_tech_service() -> void:
 		"building.blacksmith", "building.archery_range", "building.stable", "building.workshop",
 	])
 	assert_true(bool(age_service.start_advance(1, castle_buildings)["ok"]))
-	age_service.advance(45.0)
+	age_service.advance(38.0)
 	assert_eq(age_service.get_current_age(1), &"age.castle")
 	assert_eq(age_service.get_population_bonus(1), 10)
 	# Research bronze_weapons (15s) then scale_armor (20s) for unit health x1.20.
@@ -579,7 +579,7 @@ func test_combine_effects_with_age_perks_and_tech_service() -> void:
 	var no_workshop: Array[StringName] = _ids(["building.barracks", "building.blacksmith"])
 	assert_eq(age_service.can_start_advance(1, no_workshop), {"ok": false, "reason": &"missing_building"})
 	assert_true(bool(age_service.start_advance(1, castle_buildings)["ok"]))
-	age_service.advance(70.0)
+	age_service.advance(50.0)
 	assert_eq(age_service.get_current_age(1), &"age.imperial")
 	assert_eq(age_service.get_population_bonus(1), 20)
 	combined = SkirmishTechBonuses.combine_effects(tech_service.get_effects(1), age_service.get_perk_effects(1))
