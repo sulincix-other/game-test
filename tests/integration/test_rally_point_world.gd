@@ -43,9 +43,9 @@ func _workers(world: SkirmishWorld, player_id: int = PLAYER) -> Array[SkirmishUn
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -131,8 +131,8 @@ func _force_advance_age(world: SkirmishWorld, player_id: int, target_order: int)
 
 func test_rally_point_validation_ground_resolution_and_signals() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	assert_false(world.has_rally_point(camp.entity_id), "no rally point before the first request")
 	assert_eq(world.get_rally_point(camp.entity_id), Vector3.INF, "unset rally point reads Vector3.INF")
 	var events: Array = []
@@ -140,10 +140,10 @@ func test_rally_point_validation_ground_resolution_and_signals() -> void:
 		events.append([building_id, point]))
 	var first := Vector3(camp.global_position.x + 5.0, 0.0, camp.global_position.z + 3.0)
 	var result: Dictionary = world.request_set_rally_point(PLAYER, _ids([camp.entity_id]), first)
-	assert_true(bool(result.get("ok", false)), "own constructed Campfire accepts a rally point")
+	assert_true(bool(result.get("ok", false)), "own constructed Town Center accepts a rally point")
 	assert_eq(result.get("reason", &"x"), &"", "success reason is empty")
 	assert_eq(result.get("building_ids", []), [camp.entity_id])
-	assert_eq(result.get("naval", true), false, "Campfire is a land producer")
+	assert_eq(result.get("naval", true), false, "Town Center is a land producer")
 	var stored: Vector3 = world.get_rally_point(camp.entity_id)
 	assert_true(world.has_rally_point(camp.entity_id))
 	assert_almost_eq(stored.x, first.x, 0.001)
@@ -207,7 +207,7 @@ func test_rally_point_sends_newly_trained_land_unit_and_clears_on_destruction() 
 	world.deposit_resource(PLAYER, &"stone", 300)
 	world.deposit_resource(PLAYER, &"gold", 300)
 	world.deposit_resource(PLAYER, &"food", 600)
-	var barracks_pos: Vector3 = _find_open_position(world, PLAYER, &"building.barracks", _campfire(world, PLAYER).global_position)
+	var barracks_pos: Vector3 = _find_open_position(world, PLAYER, &"building.barracks", _town_center(world, PLAYER).global_position)
 	var barracks: BuildingEntity = world._spawn_building(PLAYER, &"building.barracks", barracks_pos, true)
 	assert_not_null(barracks)
 	var before_ids: Array[int] = []
@@ -286,7 +286,7 @@ func test_naval_rally_point_requires_water_and_sends_new_ship() -> void:
 	assert_almost_eq(stored.z, water_point.z, 0.001)
 	assert_almost_eq(stored.y, world.get_water_level(), 0.001, "naval rally clamps Y to the water surface")
 	var mixed: Dictionary = world.request_set_rally_point(
-		PLAYER, _ids([dock.entity_id, _campfire(world, PLAYER).entity_id]), water_point
+		PLAYER, _ids([dock.entity_id, _town_center(world, PLAYER).entity_id]), water_point
 	)
 	assert_eq([mixed.get("ok"), mixed.get("reason")], [false, &"mixed_producers"])
 	var queued: Dictionary = world.request_train(PLAYER, dock.entity_id, &"unit.war_galley")
@@ -319,8 +319,8 @@ func test_naval_rally_point_requires_water_and_sends_new_ship() -> void:
 
 func test_deliver_resources_validation_and_basic_deposit() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var workers: Array[SkirmishUnitEntity] = _workers(world, PLAYER)
 	var worker: SkirmishUnitEntity = workers[0]
 	var idle_worker: SkirmishUnitEntity = workers[1]
@@ -376,7 +376,7 @@ func test_deliver_resources_validation_and_basic_deposit() -> void:
 	result = world.request_deliver_resources(PLAYER, _ids([worker.entity_id, idle_worker.entity_id]), camp.entity_id)
 	assert_true(bool(result.get("ok", false)), "delivery accepted: %s" % str(result))
 	assert_eq(result.get("reason", &"x"), &"")
-	assert_eq(result.get("message", ""), "Workers delivering 7 wood to Campfire.")
+	assert_eq(result.get("message", ""), "Workers delivering 7 wood to Town Center.")
 	assert_eq(result.get("worker_ids", []), [worker.entity_id], "only carrying workers are commanded")
 	assert_eq(result.get("cargo", {}), {&"wood": 7})
 	assert_eq(result.get("dropoff_id", 0), camp.entity_id)
@@ -397,7 +397,7 @@ func test_deliver_resources_resumes_gather_and_build_and_accepts_food_at_dock() 
 	world.deposit_resource(PLAYER, &"stone", 600)
 	world.deposit_resource(PLAYER, &"gold", 600)
 	world.deposit_resource(PLAYER, &"food", 600)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var workers: Array[SkirmishUnitEntity] = _workers(world, PLAYER)
 	var worker: SkirmishUnitEntity = workers[0]
 	var node: ResourceNodeEntity = _node_of_kind_near(world, [&"wood", &"stone", &"gold"], camp.global_position)
@@ -419,7 +419,7 @@ func test_deliver_resources_resumes_gather_and_build_and_accepts_food_at_dock() 
 	assert_not_null(near_camp, "second drop-off fixture spawned near the node")
 	var before: int = int(world.get_player_resources(PLAYER)[carried_kind])
 	var result: Dictionary = world.request_deliver_resources(PLAYER, _ids([worker.entity_id]), camp.entity_id)
-	assert_true(bool(result.get("ok", false)), "manual delivery to the far Campfire accepted: %s" % str(result))
+	assert_true(bool(result.get("ok", false)), "manual delivery to the far Town Center accepted: %s" % str(result))
 	assert_eq(worker.get_dropoff_id(), camp.entity_id, "explicit drop-off overrides the nearest one")
 	_advance_until(world, func() -> bool: return worker.get_carried_amount() == 0, 500)
 	assert_eq(

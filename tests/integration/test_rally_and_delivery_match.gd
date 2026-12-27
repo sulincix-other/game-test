@@ -43,10 +43,10 @@ func _workers(world: Variant, player_id: int = PLAYER) -> Array:
 	return result
 
 
-func _campfire(world: Variant, player_id: int) -> Variant:
+func _town_center(world: Variant, player_id: int) -> Variant:
 	for building: Variant in world.call("get_buildings", player_id):
 		var definition: Variant = building.get("definition")
-		if definition != null and StringName(str(definition.get("building_id"))) == &"building.campfire":
+		if definition != null and StringName(str(definition.get("building_id"))) == &"building.town_center":
 			return building
 	return null
 
@@ -121,21 +121,21 @@ func test_right_click_rally_marker_routing_and_priority() -> void:
 	var controller: SkirmishInputController = match_scene.get_input_controller()
 	var selection: SkirmishSelection = match_scene.get_selection()
 	var marker: SkirmishRallyMarker = match_scene.get_rally_marker()
-	var camp: Variant = _campfire(world, PLAYER)
-	var enemy_camp: Variant = _campfire(world, ENEMY)
+	var camp: Variant = _town_center(world, PLAYER)
+	var enemy_camp: Variant = _town_center(world, ENEMY)
 	var camp_id: int = int(camp.get("entity_id"))
 	assert_not_null(marker, "match creates a rally marker node")
 	assert_false(marker.is_showing(), "rally marker starts hidden")
 
-	# Select own constructed Campfire (trains Workers -> production building).
+	# Select own constructed Town Center (trains Workers -> production building).
 	var camp_screen: Vector2 = await _focus_and_pick(match_scene, camp)
 	controller.handle_select(camp_screen)
-	assert_true(selection.get_primary() == camp, "Campfire selected")
+	assert_true(selection.get_primary() == camp, "Town Center selected")
 	# Right-click ground sets its rally point (no longer "Select your own units first").
 	var ground_screen: Vector2 = _find_empty_ground_screen(match_scene, [camp.global_position], 3.0)
 	assert_true(ground_screen.x >= 0.0, "test needs an empty ground point")
 	controller.handle_command(ground_screen)
-	assert_true(bool(world.call("has_rally_point", camp_id)), "Campfire got a rally point")
+	assert_true(bool(world.call("has_rally_point", camp_id)), "Town Center got a rally point")
 	var expected: Vector3 = _ground_world_at(match_scene, ground_screen)
 	var stored: Vector3 = world.call("get_rally_point", camp_id) as Vector3
 	assert_almost_eq(stored.x, expected.x, 0.05, "rally X matches clicked ground")
@@ -169,7 +169,7 @@ func test_right_click_rally_marker_routing_and_priority() -> void:
 	# Mixed unit + building selection keeps unit command priority.
 	var worker: Variant = _workers(world)[0]
 	selection.select_many([worker, camp])
-	assert_eq(selection.get_count(), 2, "worker and Campfire selected together")
+	assert_eq(selection.get_count(), 2, "worker and Town Center selected together")
 	var third_screen: Vector2 = _find_empty_ground_screen(match_scene, [moved], 1.0)
 	assert_true(third_screen.x >= 0.0)
 	controller.handle_command(third_screen)
@@ -230,7 +230,7 @@ func test_rally_point_orders_newly_trained_worker_in_match() -> void:
 	var controller: SkirmishInputController = match_scene.get_input_controller()
 	var selection: SkirmishSelection = match_scene.get_selection()
 	var marker: SkirmishRallyMarker = match_scene.get_rally_marker()
-	var camp: Variant = _campfire(world, PLAYER)
+	var camp: Variant = _town_center(world, PLAYER)
 	world.call("deposit_resource", PLAYER, &"wood", 600)
 	world.call("deposit_resource", PLAYER, &"food", 600)
 	world.call("deposit_resource", PLAYER, &"gold", 300)
@@ -360,7 +360,7 @@ func test_worker_right_click_dropoff_delivers_real_cargo_and_resumes() -> void:
 	var controller: SkirmishInputController = match_scene.get_input_controller()
 	var selection: SkirmishSelection = match_scene.get_selection()
 	var indicators: SkirmishCarryIndicators = match_scene.get_carry_indicators()
-	var camp: Variant = _campfire(world, PLAYER)
+	var camp: Variant = _town_center(world, PLAYER)
 	var camp_id: int = int(camp.get("entity_id"))
 	var workers: Array = _workers(world)
 	var worker: Variant = workers[0]
@@ -385,7 +385,7 @@ func test_worker_right_click_dropoff_delivers_real_cargo_and_resumes() -> void:
 	assert_greater(float(carried), 3.0, "worker gathered real cargo before the right-click")
 	assert_eq(worker.call("get_worker_task"), &"gather")
 
-	# Select the worker by click, then add the Campfire to the selection (mixed).
+	# Select the worker by click, then add the Town Center to the selection (mixed).
 	var worker_screen: Vector2 = await _focus_and_pick(match_scene, worker)
 	controller.handle_select(worker_screen)
 	assert_true(selection.get_primary() == worker, "worker selected by click")
@@ -396,11 +396,11 @@ func test_worker_right_click_dropoff_delivers_real_cargo_and_resumes() -> void:
 		"selected worker status shows carried cargo"
 	)
 	selection.select_many([worker, camp], true)
-	assert_eq(selection.get_count(), 2, "worker and Campfire selected together")
+	assert_eq(selection.get_count(), 2, "worker and Town Center selected together")
 
-	# Right-click the own completed Campfire (valid drop-off) -> deliver there.
+	# Right-click the own completed Town Center (valid drop-off) -> deliver there.
 	var camp_screen: Vector2 = await _focus_and_pick(match_scene, camp)
-	assert_true(controller.pick_entity(camp_screen) == camp, "Campfire pickable for the deliver command")
+	assert_true(controller.pick_entity(camp_screen) == camp, "Town Center pickable for the deliver command")
 	var before: int = int((world.call("get_player_resources", PLAYER) as Dictionary)[carried_kind])
 	controller.handle_command(camp_screen)
 	assert_false(hud.is_feedback_error(), "delivery command accepted: %s" % hud.get_feedback_text())
