@@ -55,6 +55,16 @@ const MATCH_OPTION_KEYS: Array[StringName] = [
 	&"fog_start_explored",
 ]
 
+## Non-persisted territory/match-clock rule defaults (P0-04). These are never
+## written to settings.cfg and never appear in KEYS/DEFAULT_VALUES/get_snapshot,
+## so the 14 persisted keys stay untouched. Pass them to SkirmishWorld via
+## configure(..., options) to activate territory control.
+const TERRITORY_MATCH_OPTIONS: Dictionary = {
+	"territory_enabled": true,
+	"match_time_limit_seconds": 900,
+	"score_target": 600,
+}
+
 const VOLUME_KEYS: Array[StringName] = [
 	&"master_volume",
 	&"music_volume",
@@ -148,15 +158,28 @@ static func get_snapshot() -> Dictionary:
 
 
 ## Match-start rules consumed by the skirmish wiring (see docs/integration/
-## match_start_settings.md). Always returns validated booleans; changes apply
-## to the next match start.
-static func get_match_options() -> Dictionary:
+## match_start_settings.md). Returns the validated legacy boolean rules; pass
+## [param include_territory] = true to append the non-persisted territory keys
+## (see [method get_territory_match_options]). The default stays the exact
+## three-key bool dictionary so existing setup snapshots/tests are unchanged.
+static func get_match_options(include_territory: bool = false) -> Dictionary:
 	_ensure_defaults()
-	return {
+	var options: Dictionary = {
 		"auto_attack_enabled": bool(_values.get(&"auto_attack_enabled", true)),
 		"fog_of_war_enabled": bool(_values.get(&"fog_of_war_enabled", true)),
 		"fog_start_explored": bool(_values.get(&"fog_start_explored", false)),
 	}
+	if include_territory:
+		var territory: Dictionary = get_territory_match_options()
+		for key: Variant in territory.keys():
+			options[key] = territory[key]
+	return options
+
+
+## Non-persisted territory rule keys for SkirmishWorld.configure(options):
+## {territory_enabled: true, match_time_limit_seconds: 900, score_target: 600}.
+static func get_territory_match_options() -> Dictionary:
+	return TERRITORY_MATCH_OPTIONS.duplicate(true)
 
 
 ## Applies display-only settings to the engine. Safe no-op on headless servers

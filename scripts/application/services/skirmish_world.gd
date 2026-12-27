@@ -56,6 +56,11 @@ signal hero_spawned(player_id: int, hero: SkirmishUnitEntity)
 signal hero_died(player_id: int, hero_id: StringName)
 signal hero_ranged_shot_fired(shot: Dictionary)
 signal hero_ranged_shot_resolved(shot: Dictionary)
+## Territory signals (P0-04); only emitted while territory is enabled.
+signal capture_site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int)
+signal capture_site_contested_changed(site_id: StringName, contested: bool)
+signal match_score_changed(team_id: int, score: float)
+signal match_time_warning(seconds_remaining: float)
 
 const PLAYER_ID: int = 1
 const ENEMY_ID: int = 2
@@ -108,6 +113,13 @@ const MATCH_OPTION_KEYS: Array[String] = [
 ]
 ## Hero spawn offset behind the player's Town Center (clear of plinth/workers/militia).
 const HERO_SPAWN_OFFSET: Vector3 = Vector3(-4.4, 0.0, -3.2)
+## Wild animals / sheep must spawn at least this far from every active player's
+## spawn point so heroes and workers do not start next to huntable animals.
+const ANIMAL_SPAWN_CLEARANCE: float = 6.5
+const WILD_ANIMAL_KINDS: Array[StringName] = [&"sheep", &"deer", &"boar"]
+const ANIMAL_SEARCH_RADII: Array[float] = [0.0, 1.5, 3.0, 4.5, 6.0, 8.0, 10.0, 12.0, 15.0, 18.0, 22.0, 26.0]
+const ANIMAL_SEARCH_ANGLES: int = 12
+const ANIMAL_NODE_CLEARANCE: float = 1.8
 ## Lower-case resource names used in rally/delivery feedback messages.
 const RESOURCE_KIND_LABELS: Dictionary = {
 	&"wood": "wood", &"stone": "stone", &"gold": "gold", &"food": "food",
@@ -191,6 +203,14 @@ var _production_service: SkirmishProductionService = null
 var _conversion_service: ConversionService = null
 var _hero_ranged_service: HeroRangedAttackService = null
 var _visibility_service: VisibilityService = VisibilityService.new()
+## Territory controller (P0-04): disabled unless configure()/set_match_options()
+## supplies territory keys. Legacy worlds keep the exact old four-key options.
+var _territory_service: TerritoryService = TerritoryService.new()
+## Sanitized territory options from configure()/set_match_options(); empty =
+## territory disabled (legacy default).
+var _territory_options: Dictionary = {}
+## Filled once when the match ends; get_match_result() exposes it read-only.
+var _match_result: Dictionary = {}
 ## Legacy-neutral defaults: fog and auto-attack stay off unless configured.
 var _match_options: Dictionary = {
 	"auto_attack_enabled": false,
@@ -269,6 +289,11 @@ func _init() -> void:
 	_age_service.age_advance_started.connect(_on_age_advance_started)
 	_age_service.age_advanced.connect(_on_age_advanced)
 	add_child(_age_service)
+	_territory_service.site_owner_changed.connect(_on_capture_site_owner_changed)
+	_territory_service.site_contested_changed.connect(_on_capture_site_contested_changed)
+	_territory_service.score_changed.connect(_on_territory_score_changed)
+	_territory_service.time_warning.connect(_on_territory_time_warning)
+	_territory_service.victory_decided.connect(_on_territory_victory_decided)
 	_rebuild_ai_controllers()
 
 
@@ -281,6 +306,7 @@ func configure(
 	roster: MatchRoster = null
 ) -> void:
 	_map = map
+	_territory_options.clear()
 	set_match_options(match_options)
 	_player_nations.clear()
 	_nations_active = false
@@ -453,10 +479,60 @@ func set_match_options(options: Dictionary) -> void:
 	for key: String in MATCH_OPTION_KEYS:
 		if options.has(key) and options[key] is bool:
 			_match_options[key] = bool(options[key])
+	var raw_enabled: Variant = _option_value(options, TerritoryService.OPTION_ENABLED)
+	if raw_enabled is bool:
+		_territory_options[TerritoryService.OPTION_ENABLED] = bool(raw_enabled)
+	var raw_time: Variant = _option_value(options, TerritoryService.OPTION_TIME_LIMIT)
+	if raw_time is int or raw_time is float:
+		_territory_options[TerritoryService.OPTION_TIME_LIMIT] = (
+			TerritoryVictoryRules.sanitize_time_limit(raw_time)
+		)
+	var raw_target: Variant = _option_value(options, TerritoryService.OPTION_SCORE_TARGET)
+	if raw_target is int or raw_target is float:
+		_territory_options[TerritoryService.OPTION_SCORE_TARGET] = (
+			TerritoryVictoryRules.sanitize_score_target(raw_target)
+		)
+
+
+func _option_value(options: Dictionary, key: String) -> Variant:
+	if options.has(key):
+		return options[key]
+	var key_name: StringName = StringName(key)
+	if options.has(key_name):
+		return options[key_name]
+	return null
 
 
 func get_match_options() -> Dictionary:
 	return _match_options.duplicate()
+
+
+## Effective territory options (non-persisted): enabled flag, sanitized time
+## limit and score target. Legacy worlds without territory keys report disabled.
+func get_territory_options() -> Dictionary:
+	return {
+		TerritoryService.OPTION_ENABLED: is_territory_enabled(),
+		TerritoryService.OPTION_TIME_LIMIT: TerritoryVictoryRules.sanitize_time_limit(
+			_territory_options.get(
+				TerritoryService.OPTION_TIME_LIMIT,
+				TerritoryVictoryRules.DEFAULT_TIME_LIMIT_SECONDS
+			)
+		),
+		TerritoryService.OPTION_SCORE_TARGET: TerritoryVictoryRules.sanitize_score_target(
+			_territory_options.get(
+				TerritoryService.OPTION_SCORE_TARGET,
+				TerritoryVictoryRules.DEFAULT_SCORE_TARGET
+			)
+		),
+	}
+
+
+func is_territory_enabled() -> bool:
+	return bool(_territory_options.get(TerritoryService.OPTION_ENABLED, false))
+
+
+func is_sudden_death() -> bool:
+	return _territory_service.is_enabled() and _territory_service.is_sudden_death()
 
 
 func start_match() -> void:
@@ -469,6 +545,7 @@ func start_match() -> void:
 	_match_over = false
 	_winner_player_id = 0
 	_winner_team_id = 0
+	_match_result = {}
 	_eliminated_players.clear()
 	_next_entity_id = 1
 	_livestock_tick_accum = 0.0
@@ -521,6 +598,7 @@ func start_match() -> void:
 	for player_id: int in _active_player_ids:
 		_emit_resources_changed(player_id)
 		_emit_population_changed(player_id)
+	_setup_territory()
 	_setup_visibility()
 	_refresh_eliminations_and_victory()
 
@@ -866,12 +944,71 @@ func _spawn_resource_layout() -> void:
 	if layout.is_empty():
 		layout = NODE_LAYOUT
 	for entry: Dictionary in layout:
+		var kind: StringName = entry["kind"] as StringName
+		var raw_pos: Vector2 = entry["pos"] as Vector2
+		var adjusted: Vector2 = _animal_spawn_position(kind, raw_pos)
+		if not is_finite(adjusted.x) or not is_finite(adjusted.y):
+			continue
 		_spawn_resource_node(
-			entry["kind"] as StringName,
+			kind,
 			int(entry["amount"]),
-			entry["pos"] as Vector2,
+			adjusted,
 			entry.get("variant", &"") as StringName
 		)
+
+
+## Deterministic spawn position for sheep/deer/boar: keeps [param map_position]
+## when it is already dry land at least ANIMAL_SPAWN_CLEARANCE from every
+## active player's spawn, else searches nearby rings for a valid spot. Returns
+## Vector2(INF, INF) when no valid spot exists (the node is skipped).
+func _animal_spawn_position(kind: StringName, map_position: Vector2) -> Vector2:
+	# Legacy worlds (heroes disabled) keep the authored animal layout untouched;
+	# hero worlds push sheep/wild animals clear of spawn + hero spawn so the
+	# third-person strike never auto-targets an animal at match start.
+	if not WILD_ANIMAL_KINDS.has(kind) or _map == null or not is_heroes_enabled():
+		return map_position
+	var anchors: Array[Vector2] = []
+	for player_id: int in _active_player_ids:
+		var spawn: Vector3 = _spawn_position_for_player(player_id)
+		anchors.append(Vector2(spawn.x, spawn.z))
+		var hero_spot: Vector3 = spawn + HERO_SPAWN_OFFSET
+		anchors.append(Vector2(hero_spot.x, hero_spot.z))
+	if anchors.is_empty() or _animal_spot_ok(map_position, anchors):
+		return map_position
+	for ring: float in ANIMAL_SEARCH_RADII:
+		var steps: int = 1 if ring <= 0.0 else ANIMAL_SEARCH_ANGLES
+		for step: int in range(steps):
+			var angle: float = TAU * float(step) / float(ANIMAL_SEARCH_ANGLES)
+			var candidate: Vector2 = map_position + Vector2(cos(angle), sin(angle)) * ring
+			if _animal_spot_ok(candidate, anchors):
+				return candidate
+	return Vector2(INF, INF)
+
+
+func _animal_spot_ok(candidate: Vector2, anchors: Array[Vector2]) -> bool:
+	if not is_finite(candidate.x) or not is_finite(candidate.y):
+		return false
+	var bounds: Rect2 = get_bounds()
+	var inset: float = RESOURCE_BOUNDS_INSET + 0.4
+	if (
+		bounds.size.x <= 0.0
+		or candidate.x < bounds.position.x + inset or candidate.x > bounds.end.x - inset
+		or candidate.y < bounds.position.y + inset or candidate.y > bounds.end.y - inset
+	):
+		return false
+	for anchor: Vector2 in anchors:
+		if candidate.distance_to(anchor) < ANIMAL_SPAWN_CLEARANCE:
+			return false
+	if not _is_resource_position_dry(candidate.x, candidate.y):
+		return false
+	if is_water_position(candidate.x, candidate.y, 0.1):
+		return false
+	for entity: Node3D in _entities.values():
+		if entity is ResourceNodeEntity and is_instance_valid(entity):
+			var node: ResourceNodeEntity = entity as ResourceNodeEntity
+			if Vector2(node.global_position.x, node.global_position.z).distance_to(candidate) < ANIMAL_NODE_CLEARANCE:
+				return false
+	return true
 
 
 func _spawn_starting_force(player_id: int, base_position: Vector3) -> void:
@@ -3292,6 +3429,10 @@ func advance(delta: float) -> void:
 	_tick_units(delta)
 	if not _is_match_live():
 		return
+	if _territory_service.is_enabled():
+		_territory_service.tick(delta)
+	if not _is_match_live():
+		return
 	_tick_towers(delta)
 	if not _is_match_live():
 		return
@@ -4732,14 +4873,180 @@ func _conversion_cancel_message(reason: StringName) -> String:
 			return "Conversion cancelled."
 
 
-func _end_match(winner_player_id: int) -> void:
+func _end_match(winner_player_id: int, reason: StringName = &"") -> void:
 	if _match_over:
 		return
 	_match_over = true
 	_winner_player_id = winner_player_id
 	_winner_team_id = get_player_team(winner_player_id) if winner_player_id > 0 else 0
+	var resolved_reason: StringName = (
+		reason if not String(reason).is_empty()
+		else TerritoryVictoryRules.REASON_TOWN_CENTER_DESTROYED
+	)
+	if _territory_service.is_enabled():
+		_territory_service.mark_finished(_winner_team_id, resolved_reason)
+		_match_result = _territory_service.get_result(winner_player_id)
+	else:
+		_match_result = {
+			"winner_player_id": winner_player_id,
+			"winner_team_id": _winner_team_id,
+			"reason": resolved_reason,
+			"elapsed_seconds": 0.0,
+			"team_scores": {},
+			"sudden_death": false,
+		}
 	_drop_all_carried_sheep()
 	match_ended.emit(winner_player_id)
+
+
+# --- Territory, match clock, score and timer victory (P0-04) ----------------
+
+## Places deterministic capture sites (derived from spawn layout/bounds) when
+## territory is enabled. Legacy worlds stay inert: no sites, no timer, no score.
+func _setup_territory() -> void:
+	var options: Dictionary = get_territory_options()
+	_territory_service.configure(self, bool(options[TerritoryService.OPTION_ENABLED]), options)
+	if not _territory_service.is_enabled():
+		return
+	var spawns: Array[Vector3] = []
+	for player_id: int in _active_player_ids:
+		spawns.append(_spawn_position_for_player(player_id))
+	var occupied: Array[Vector3] = []
+	for entity: Node3D in _entities.values():
+		if entity is ResourceNodeEntity or entity is BuildingEntity:
+			occupied.append(entity.global_position)
+	var placed: Array[Dictionary] = TerritoryPlacement.place_sites(
+		_territory_service.get_definitions(),
+		spawns,
+		get_bounds(),
+		Callable(self, "_is_capture_site_spot_valid"),
+		occupied
+	)
+	for entry: Dictionary in placed:
+		var definition: CaptureSiteDefinition = entry["definition"] as CaptureSiteDefinition
+		var spot: Vector3 = entry["position"] as Vector3
+		var pos: Vector3 = Vector3(spot.x, _ground_height_at(spot.x, spot.z), spot.z)
+		_territory_service.add_site(definition, pos, 0)
+
+
+## Walkability/clearance check used by deterministic site placement: centre and
+## cardinal samples must be dry land inside bounds.
+func _is_capture_site_spot_valid(x: float, z: float, radius: float) -> bool:
+	if not is_finite(x) or not is_finite(z):
+		return false
+	var bounds: Rect2 = get_bounds()
+	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		return false
+	var inset: float = maxf(2.0, radius * 0.6)
+	if (
+		x < bounds.position.x + inset or x > bounds.end.x - inset
+		or z < bounds.position.y + inset or z > bounds.end.y - inset
+	):
+		return false
+	if is_water_position(x, z, 0.25):
+		return false
+	var sample: float = maxf(radius * 0.5, 1.0)
+	for offset: Vector2 in [
+		Vector2(sample, 0.0), Vector2(-sample, 0.0),
+		Vector2(0.0, sample), Vector2(0.0, -sample),
+	]:
+		if is_water_position(x + offset.x, z + offset.y, 0.1):
+			return false
+	return true
+
+
+## Read-only snapshot of every placed capture site (empty when disabled).
+func get_capture_sites() -> Array[Dictionary]:
+	return _territory_service.get_sites()
+
+
+## Read-only snapshot of one site, or {} when unknown/disabled.
+func get_capture_site(site_id: StringName) -> Dictionary:
+	return _territory_service.get_site(site_id)
+
+
+func get_site_owner_team(site_id: StringName) -> int:
+	return _territory_service.get_site_owner_team(site_id)
+
+
+func get_site_capture_progress(site_id: StringName) -> float:
+	return _territory_service.get_site_capture_progress(site_id)
+
+
+func get_site_contested(site_id: StringName) -> bool:
+	return _territory_service.is_site_contested(site_id)
+
+
+func get_match_elapsed_seconds() -> float:
+	if not _territory_service.is_enabled():
+		return 0.0
+	return _territory_service.get_elapsed_seconds()
+
+
+func get_match_time_remaining() -> float:
+	if not _territory_service.is_enabled():
+		return 0.0
+	return _territory_service.get_time_remaining()
+
+
+func get_team_score(team_id: int) -> float:
+	if not _territory_service.is_enabled():
+		return 0.0
+	return _territory_service.get_team_score(team_id)
+
+
+## Result dictionary: {winner_player_id, winner_team_id, reason,
+## elapsed_seconds, team_scores, sudden_death} (winner 0 / reason &"" while the
+## match is still running).
+func get_match_result() -> Dictionary:
+	if not _match_result.is_empty():
+		return _match_result.duplicate(true)
+	var scores: Dictionary = (
+		_territory_service.get_team_scores() if _territory_service.is_enabled() else {}
+	)
+	return {
+		"winner_player_id": 0,
+		"winner_team_id": 0,
+		"reason": &"",
+		"elapsed_seconds": get_match_elapsed_seconds(),
+		"team_scores": scores,
+		"sudden_death": is_sudden_death(),
+	}
+
+
+## Credits territory income trickle to one player's authoritative inventory.
+func grant_territory_income(player_id: int, income: Dictionary) -> void:
+	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+	if inventory == null:
+		return
+	for kind: StringName in [&"wood", &"gold", &"food"]:
+		var raw_amount: Variant = income.get(String(kind), income.get(kind, 0))
+		if raw_amount is int or raw_amount is float:
+			var amount: int = int(raw_amount)
+			if amount > 0:
+				inventory.add(kind, amount)
+
+
+func _on_capture_site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int) -> void:
+	capture_site_owner_changed.emit(site_id, owner_team, capturing_team)
+
+
+func _on_capture_site_contested_changed(site_id: StringName, contested: bool) -> void:
+	capture_site_contested_changed.emit(site_id, contested)
+
+
+func _on_territory_score_changed(team_id: int, score: float) -> void:
+	match_score_changed.emit(team_id, score)
+
+
+func _on_territory_time_warning(seconds_remaining: float) -> void:
+	match_time_warning.emit(seconds_remaining)
+
+
+func _on_territory_victory_decided(winner_team_id: int, reason: StringName) -> void:
+	var winner_id: int = _winner_player_for_team(winner_team_id)
+	if winner_id > 0:
+		_end_match(winner_id, reason)
 
 
 ## Marks any active player with zero alive units/buildings as eliminated and

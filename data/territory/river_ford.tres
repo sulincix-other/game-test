@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="CaptureSiteDefinition" format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/capture_site_definition.gd" id="1_site"]
+
+[resource]
+script = ExtResource("1_site")
+site_id = &"site.river_ford"
+display_name = "River Ford"
+description = "River crossing site: food trickle and score. Contested progress bleeds away."
+capture_radius = 4.5
+capture_seconds = 9.0
+contested_policy = &"decay"
+contested_decay_per_second = 0.12
+progress_decay_per_second = 0.15
+max_capturers = 4
+score_per_second = 1.0
+wood_per_interval = 0
+gold_per_interval = 0
+food_per_interval = 15
+income_interval = 10.0
+order = 1
+tags = Array[StringName]([&"territory", &"river"])
