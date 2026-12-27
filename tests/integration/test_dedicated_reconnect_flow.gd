@@ -201,7 +201,7 @@ func test_disconnect_pauses_and_resume_within_grace() -> void:
 	assert_eq((result["room_state"] as Dictionary)["players"][1]["name"], "Bob Reborn")
 	assert_true((result["room_state"] as Dictionary)["players"][1]["connected"])
 	var resumed_snapshot: Dictionary = result["snapshot"] as Dictionary
-	var parsed_resume: Dictionary = DuelSnapshot.parse(resumed_snapshot, {1: 100.0, 2: 100.0})
+	var parsed_resume: Dictionary = DuelSnapshot.parse(resumed_snapshot, {1: 1000.0, 2: 1000.0})
 	assert_false(parsed_resume.is_empty())
 	var resume_seq: int = int(parsed_resume.get("seq", 0))
 	for peer_id: int in [10, 30]:
@@ -210,7 +210,7 @@ func test_disconnect_pauses_and_resume_within_grace() -> void:
 		assert_eq((resumed_call["room_state"] as Dictionary)["state"], &"in_match")
 		var snap_call: Dictionary = _last_call(bridge, "room_snapshot", peer_id)
 		assert_false(snap_call.is_empty(), "fresh snapshot sent to peer %d" % peer_id)
-		var parsed_snap: Dictionary = DuelSnapshot.parse(snap_call["snapshot"], {1: 100.0, 2: 100.0})
+		var parsed_snap: Dictionary = DuelSnapshot.parse(snap_call["snapshot"], {1: 1000.0, 2: 1000.0})
 		assert_eq(int(parsed_snap.get("seq", -1)), resume_seq)
 	assert_true(_calls(bridge, "player_replaced_by_ai").is_empty())
 	# Snapshots now route to the new peer id, never the old one.
@@ -218,7 +218,7 @@ func test_disconnect_pauses_and_resume_within_grace() -> void:
 	sim.advance(0.1)
 	assert_greater(float(_calls(bridge, "room_snapshot", 30).size()), float(before_advance_30))
 	assert_true(_calls(bridge, "room_snapshot", 20).is_empty(), "old peer never receives snapshots")
-	var latest: Dictionary = DuelSnapshot.parse(_last_call(bridge, "room_snapshot", 30)["snapshot"], {1: 100.0, 2: 100.0})
+	var latest: Dictionary = DuelSnapshot.parse(_last_call(bridge, "room_snapshot", 30)["snapshot"], {1: 1000.0, 2: 1000.0})
 	assert_greater(float(int(latest["seq"])), float(resume_seq))
 	# Reconnect tokens never leak into any client-bound payload.
 	for entry: Dictionary in bridge.sent:
@@ -271,7 +271,7 @@ func test_grace_expiry_triggers_ai_takeover_and_late_resume_rejected() -> void:
 	assert_true(_calls(bridge, "match_resumed", 20).is_empty())
 	var snapshot_call: Dictionary = _last_call(bridge, "room_snapshot", 10)
 	assert_false(snapshot_call.is_empty(), "fresh snapshot sent on takeover resume")
-	assert_false(DuelSnapshot.parse(snapshot_call["snapshot"], {1: 100.0, 2: 100.0}).is_empty())
+	assert_false(DuelSnapshot.parse(snapshot_call["snapshot"], {1: 1000.0, 2: 1000.0}).is_empty())
 	assert_true(_calls(bridge, "room_snapshot", 20).is_empty())
 	var count_10_before: int = _calls(bridge, "room_snapshot", 10).size()
 	sim.advance(0.1)
@@ -319,7 +319,7 @@ func test_double_disconnect_keeps_paused_until_both_resolved() -> void:
 	var first_resume: Dictionary = _last_call(bridge, "resume_session_result", 30)
 	assert_true(first_resume["ok"])
 	assert_eq(first_resume["slot"], 1)
-	assert_false(DuelSnapshot.parse(first_resume["snapshot"], {1: 100.0, 2: 100.0}).is_empty())
+	assert_false(DuelSnapshot.parse(first_resume["snapshot"], {1: 1000.0, 2: 1000.0}).is_empty())
 	assert_eq(server.get_pending_disconnect_count(), 1)
 	assert_true(sim.is_paused(), "still paused while the other seat is pending")
 	assert_true(_calls(bridge, "match_resumed").is_empty())
@@ -394,7 +394,7 @@ func test_explicit_leave_still_forfeits_and_cancels_deadlines() -> void:
 	var ended: Dictionary = _last_call(bridge, "room_match_ended", 10)
 	assert_false(ended.is_empty())
 	assert_eq(ended["winner_slot"], 1)
-	assert_false(DuelSnapshot.parse(ended["final_snapshot"], {1: 100.0, 2: 100.0}).is_empty())
+	assert_false(DuelSnapshot.parse(ended["final_snapshot"], {1: 1000.0, 2: 1000.0}).is_empty())
 	assert_eq(_last_call(bridge, "room_updated", 10)["room_state"]["state"], &"waiting")
 	# Explicit leave of the last connected human while the opponent is
 	# disconnected forfeits nothing to anyone and frees the dead room.
