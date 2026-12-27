@@ -578,8 +578,8 @@ func test_auto_register_environment_forest_zones_and_multimesh_ranges() -> void:
 	# MultiMesh distance cutoffs (runtime properties, backdrop untouched).
 	var dressing: Node = map.get_node("Dressing")
 	var expected: Dictionary = {
-		"FlowerMultiMesh": 34.0, "PebbleMultiMesh": 30.0,
-		"BushMultiMesh": 40.0, "EdgePineMultiMesh": 46.0,
+		"FlowerMultiMesh": 90.0, "PebbleMultiMesh": 90.0,
+		"BushMultiMesh": 95.0, "EdgePineMultiMesh": 110.0,
 	}
 	for node_name: String in expected.keys():
 		var mm: MultiMeshInstance3D = dressing.get_node(node_name) as MultiMeshInstance3D
@@ -600,7 +600,7 @@ func test_auto_register_environment_forest_zones_and_multimesh_ranges() -> void:
 	mm_flowers.visibility_range_end = 12.0
 	culler.auto_register_environment(map)
 	assert_eq(culler.get_volume_count(), 2, "idempotent re-registration")
-	assert_almost_eq(mm_flowers.visibility_range_end, 34.0, 0.001, "range re-applied idempotently")
+	assert_almost_eq(mm_flowers.visibility_range_end, 90.0, 0.001, "range re-applied idempotently")
 	culler.update_now()
 	assert_true(zone_b.visible, "camera-facing zone stays visible after re-registration")
 	assert_false(zone_a.visible, "away-facing zone re-culled after re-registration")

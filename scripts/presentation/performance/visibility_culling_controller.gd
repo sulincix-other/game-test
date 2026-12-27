@@ -38,18 +38,10 @@ const BONUS_BUILDING: float = 4.2
 const BONUS_RESOURCE: float = 2.2
 const BONUS_TREE: float = 3.2
 const FOREST_CENTER_HEIGHT: float = 2.0
-const RANGE_END_MARGIN: float = 2.0
 const KIND_UNIT: StringName = &"unit"
 const KIND_BUILDING: StringName = &"building"
 const KIND_RESOURCE: StringName = &"resource"
 const KIND_TREE: StringName = &"tree"
-## Runtime distance cutoffs for decorative MultiMesh scenery (metres).
-const MULTIMESH_RANGES: Dictionary = {
-	"FlowerMultiMesh": 34.0,
-	"PebbleMultiMesh": 30.0,
-	"BushMultiMesh": 40.0,
-	"EdgePineMultiMesh": 46.0,
-}
 
 const SELECTION_INDICATOR_NAME: StringName = &"SelectionIndicator"
 const VISUAL_ROOT_NAME: StringName = &"VisualRoot"
@@ -314,8 +306,10 @@ func set_detail_lod_enabled(enabled: bool) -> void:
 		_restore_all_detail_lod()
 		_detail_lod_parts = 0
 		return
+	_detail_lod_parts = 0
 	if _map != null and is_instance_valid(_map):
-		_detail_lod_parts = SceneryDetailLod.apply_to_forests(_map)
+		SceneryDetailLod.apply_to_forests(_map)
+		_detail_lod_parts = SceneryDetailLod.count_stamped(_map)
 	for record: EntityRecord in _entities.values():
 		if record != null and record.entity != null and is_instance_valid(record.entity):
 			_apply_entity_detail_lod(record.entity, record.visual_root)
@@ -768,7 +762,11 @@ func auto_register_environment(map: Node3D) -> void:
 	_register_forest_zones(map)
 	_configure_multimesh_ranges(map)
 	# Size-based detail ranges on decorative forest trees (once per configure).
-	_detail_lod_parts = SceneryDetailLod.apply_to_forests(map) if _detail_lod_enabled else 0
+	if _detail_lod_enabled:
+		SceneryDetailLod.apply_to_forests(map)
+		_detail_lod_parts = SceneryDetailLod.count_stamped(map)
+	else:
+		_detail_lod_parts = 0
 
 
 ## Tree resource entities share the dense placeholder tree models: stamp the
@@ -834,17 +832,7 @@ func _register_forest_zones(map: Node3D) -> void:
 
 
 func _configure_multimesh_ranges(map: Node3D) -> void:
-	for node_name: String in MULTIMESH_RANGES.keys():
-		var range_end: float = float(MULTIMESH_RANGES[node_name])
-		var matches: Array[Node] = map.find_children(node_name, "MultiMeshInstance3D", true, false)
-		for candidate: Node in matches:
-			var multimesh: MultiMeshInstance3D = candidate as MultiMeshInstance3D
-			if multimesh == null:
-				continue
-			if not is_equal_approx(multimesh.visibility_range_end, range_end):
-				multimesh.visibility_range_end = range_end
-			if not is_equal_approx(multimesh.visibility_range_end_margin, RANGE_END_MARGIN):
-				multimesh.visibility_range_end_margin = RANGE_END_MARGIN
+	VisibilityCullingRanges.configure_multimesh_ranges(map)
 
 
 func _apply_volume_visibility() -> void:

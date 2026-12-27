@@ -666,11 +666,12 @@ func test_forest_zones_culled_when_camera_looks_away_and_scenery_ranges_applied(
 	assert_null(map.get_node_or_null("Dressing/GrassMultiMesh"), "removed default grass layer absent")
 	assert_null(map.get_node_or_null("BiomeDressing/GrassTuftsMultiMesh"), "removed biome grass layer absent")
 	assert_null(map.get_node_or_null("BiomeDressing/DuneGrassMultiMesh"), "removed dune grass layer absent")
+	# Ranges clear the RTS camera max_distance (60 m) so max-zoom cover remains visible.
 	var expected_ranges: Dictionary = {
-		"Dressing/FlowerMultiMesh": 34.0,
-		"Dressing/PebbleMultiMesh": 30.0,
-		"Dressing/BushMultiMesh": 40.0,
-		"Dressing/EdgePineMultiMesh": 46.0,
+		"Dressing/FlowerMultiMesh": 90.0,
+		"Dressing/PebbleMultiMesh": 90.0,
+		"Dressing/BushMultiMesh": 95.0,
+		"Dressing/EdgePineMultiMesh": 110.0,
 	}
 	for path: String in expected_ranges.keys():
 		var mm: MultiMeshInstance3D = map.get_node_or_null(path) as MultiMeshInstance3D

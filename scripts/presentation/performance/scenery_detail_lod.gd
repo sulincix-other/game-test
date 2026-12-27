@@ -77,16 +77,32 @@ static func restore_subtree(root: Node3D) -> int:
 		return 0
 	var restored: int = 0
 	for node: Node in root.find_children("*", "MeshInstance3D", true, false):
-		var mi: MeshInstance3D = node as MeshInstance3D
-		if mi == null or not mi.has_meta(META_STAMPED):
-			continue
-		mi.visibility_range_end = float(mi.get_meta(META_PREV_RANGE, 0.0))
-		mi.visibility_range_end_margin = float(mi.get_meta(META_PREV_MARGIN, 0.0))
-		mi.remove_meta(META_PREV_RANGE)
-		mi.remove_meta(META_PREV_MARGIN)
-		mi.remove_meta(META_STAMPED)
-		restored += 1
+		if restore_part(node as MeshInstance3D):
+			restored += 1
 	return restored
+
+
+## Number of MeshInstance3D parts below [param root] carrying our stamp.
+static func count_stamped(root: Node) -> int:
+	if root == null or not is_instance_valid(root):
+		return 0
+	var count: int = 0
+	for node: Node in root.find_children("*", "MeshInstance3D", true, false):
+		if node.has_meta(META_STAMPED):
+			count += 1
+	return count
+
+
+## Restores one stamped part to its pre-stamp range (no-op when unstamped).
+static func restore_part(mi: MeshInstance3D) -> bool:
+	if mi == null or not is_instance_valid(mi) or not mi.has_meta(META_STAMPED):
+		return false
+	mi.visibility_range_end = float(mi.get_meta(META_PREV_RANGE, 0.0))
+	mi.visibility_range_end_margin = float(mi.get_meta(META_PREV_MARGIN, 0.0))
+	mi.remove_meta(META_PREV_RANGE)
+	mi.remove_meta(META_PREV_MARGIN)
+	mi.remove_meta(META_STAMPED)
+	return true
 
 
 ## Distance range for a part of [param size_metres] (0 = keep unlimited).
