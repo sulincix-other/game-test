@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 10 — snapshot **68.8 / 100** (projected ~87–90 after COMBAT/MAP commits land).
+> regenerates this file. Rev 11 — snapshot **68.9 / 100** (projected ~88–91 after COMBAT/MAP/FOG commits land).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -227,3 +227,4 @@
 | 8 | 05:05 | 67.4 | + BUILDING-SHAKE `5baee57` (no building shake, no construction growth/pop, cavalry+unit walk gait; 61/61 anim tests, clean HEAD 39/39); scorer rev 8 |
 | 9 | 05:25 | 67.8 | + ACCESSIBILITY-SETTINGS core `c1d9716` (21 keys, rebinding service+UI, scale/text/colorblind/reduced-motion; 93/93, hygiene 4/4, clean HEAD 50/50); new follow-ups from scoring: world palette cues, text_size coverage, hero VFX/hint reduced motion, mouse capture |
 | 10 | 05:50 | 68.8 | + ONBOARDING-HELP `770e104` + fix `b294174` (Help overlay, first-match hints; 57/57, 21 shots) + A11Y HUD toast/cue + test_accessibility_options; new fish request routed (MAP-FINISH/COMBAT/MAP-VERIFY) |
+| 11 | 07:00 | 68.9 | + BUILDING-SHAKE wild animal animation `c4e1b8c` (deer/boar 18 tests, 56 shots); in flight: building pass-through, single gold/stone higher value, wood stack 1x1 tile, fog explored visibility + move beyond vision, hero horse animation |
