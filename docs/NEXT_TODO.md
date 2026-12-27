@@ -2,71 +2,109 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 4 — snapshot **63.7 / 100** (projected ~77–80 after the in-flight
-> wave lands).
+> regenerates this file. Rev 5 — snapshot **64.4 / 100** (projected ~82–86 after the verified
+> in-flight wave lands).
 
-## 0. Verify & close what is in flight (P0 — blocking next wave)
+## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
-- [ ] **MAP-RECOVERY** (`ses_d46df984fffeZkpLPFmv1dsw8o`) — previous map agent errored with broken
-      tree; recovery agent must finish & prove: AoE2 tree proportions (3.1–4.1× soldier height),
-      generous buildable open space per base (+metric + placement smoke), biome tree density
-      (desert ≪ meadow < forest ≤ swamp), scarce finite resources (home gold depletes mid-game,
-      contested neutral gold only ≤ ceil(p/2)+1, stone < gold, 2–3 sheep, 1 berry patch), preview
-      metadata keys (`biome`, colors, `features`, `recommended_players`), tests
-      (`test_resource_scarcity.gd` etc.), balance loop temp, shots `/tmp/opencode/aoe2_maps/`,
-      docs `docs/AOE2_VISUAL_REFERENCE.md` + `docs/integration/aoe2_visual_layout.md`.
-- [ ] **COMBAT-TACTICS** (`ses_d46f253eeffez68eNk0MCsx0wK`) — verify & commit in order:
-      1. P1-01 combat wiring (DamageMatrix/CounterRules/MoraleRules/SiegeRules/AmphibiousRules,
-         data types/tags, counter getter, `test_skirmish_combat_tactics.gd`).
-      2. AoE2-inspired balance preserving concept: age costs/times (food/gold heavy scaled to
-         Bannerfall income), 68 unit stats as AoE2 relative proportions, 20 tech costs/effects,
-         36 building costs/HP/build times; gold scarcity respected; `docs/AOE2_BALANCE_REFERENCE.md`,
-         `test_aoe2_balance_reference.gd`, balance loop 5/5, cost-dependent fixtures updated.
-      3. Seamless rotated walls: wall yaw, projected-extent spacing across angles (45° diagonal
-         zero-gap/zero-overlap), rotated validation/blocking/visuals/snapshots; stone walls
-         (`stone_wall`/`reinforced_wall`/`great_wall`) `siege_only_attack` enforced everywhere
-         (`needs_siege` feedback; wooden wall open), AI helper snippet.
-      4. Wall gate: gate defs per wall tier via `upgrades_to`/options, conversion only for built own
-         walls via upgrade flow; timed state machine Closed→Opening→Open→Closing→Closed
-         (data-driven seconds, progress/signal); passable by ALL units **including enemies** only
-         while Open; friendly approach triggers opening; closing delayed while unit in threshold;
-         siege-only stone gates; breach/destroy opens; wall chain joint; model + animated doors.
-      5. Multi-option upgrades: stone walls → gate **and** defensive tower, wooden wall → gate only
-         (NO tower); `get_upgrade_options(entity_id, player_id)`, `can_upgrade_building_to`,
-         `request_upgrade_building(player_id, entity_id, target_id)`; converted tower works as
-         defensive tower (auto-attack, blocking); legacy single upgrades intact.
-      Verify suites, balance loop 5/5, validator, hygiene, shots `/tmp/opencode/walls/`,
-      `docs/integration/walls.md`.
-- [ ] **UI-POLISH** (`ses_d471bcca3ffe7N5dt3NVgDyPT2`) — verify & commit: theme/copy/English-only,
-      vertical resource column above minimap + tooltips, idle button, house glyph, menu music
-      hookup, stale HUD fixtures; HUD layout (remove duplicated top ResourceBar, remove top-left
-      title/map box, add top-right Menu button + chat input, AoE2 expected zones); map-select
-      visuals beautified (layered procedural previews, hero detail panel, premium cards, 5→12+
-      scrolling, hover/selected/focus states, 1600×900 + 1280×720 shots); multi-option upgrade
-      tiles in HUD (Gate + Tower for stone wall, Gate only for wooden wall, disabled reasons,
-      `target_id` payload, fallback to legacy getter). Report HUD node/API deltas for
-      `test_skirmish_match.gd` migration.
-- [ ] **HERO-CAM** — verify & commit: GTA-style elevated hero camera, ranged attack/aim/reticle/
-      projectile FX; fix `test_hero_camera::test_foliage_behind_hero_is_cut_out_not_jammed_and_restored`.
-- [ ] **ENV-AOE2** (`ses_d46fbff1bffekmkIyDjgC2pkLq`) — verify & commit: AoE2-referenced ground
-      layering/dirt patches/camp clearings, clustered dressing, shoreline/foam/reeds bands, edge
-      forest wall, resource rock-pile clusters preserving Bannerfall's low-poly golden-hour style;
-      `visibility_culling_controller.gd` under 1000-line hygiene budget; shots
-      `/tmp/opencode/aoe2_environment/`; `docs/integration/aoe2_environment.md`.
+- [ ] **BUILDING-SHAKE** (`ses_d46bcb79bffeeoWRZDcm0JR5Wo`) — reported complete: building hit recoil
+      removed (`set_hit_recoil_enabled(false)` for building animators, controller skips
+      `KIND_BUILDING`, `notify_hit` false for buildings; units/heroes keep recoil; building
+      death/pop/damage/burning/rubble unchanged; `test_building_hit_recoil_disabled` 5/5,
+      `docs/integration/building_hit_feedback.md`, shots `/tmp/opencode/building_shake/`).
+      NOW ACTIVE on follow-ups (commit after they finish): remove construction growth/squash +
+      completion scale pop while keeping staged `BuildingConstructionVisual`; fix cavalry and unit
+      walking animations (`docs/integration/building_construction_visual.md`,
+      `unit_walk_animation.md`).
+- [ ] **ENV-AOE2** (`ses_d46fbff1bffekmkIyDjgC2pkLq`) — reported complete: AoE2-referenced ground
+      layering/dirt patches, clustered dressing, lake bands/foam/reeds/rocks/lilies, backdrop forest
+      wall, resource pile clusters, tree trunk ribbon rings removed (stump growth rings kept),
+      `visibility_culling_controller.gd` split + `visibility_culling_ranges.gd`, 55 shots
+      `/tmp/opencode/aoe2_environment/`, `docs/integration/aoe2_environment.md`; 111 tests (4
+      unrelated map/gallery fails), validator passed, hygiene 4/4. NOW ACTIVE: raise MultiMesh
+      ranges to 90/90/95/110 m for 60 m camera zoom + tests/shots — commit after follow-up.
+- [ ] **UI-POLISH** (`ses_d471bcca3ffe7N5dt3NVgDyPT2`) — original pass complete (theme/copy,
+      resource column, idle button, house glyph, menu music, HUD layout, map select visuals,
+      multi-option upgrade tiles, 16 shots, `ui_polish.md`); follow-ups in progress: remove
+      bottom-right CombatLog/Help/HudToggle buttons, enemy action log filtering
+      (`test_enemy_log_filtering`, `log_visibility.md`), Town Center paid hero-recall HUD tile
+      (`test_hero_recall_hud`), HUD hero skill tiles tab (`test_hud_hero_skills`,
+      `hero_skills_hud.md`), starting-age Game Setup row (`starting_age.md`), fixtures. Verify &
+      commit all UI files together with theme/models/scenes; `skirmish_match.gd` mixed hunks only
+      when all referenced scripts are committed.
+- [ ] **HERO-CAM** (`ses_d473e6e54ffeW8Y03OZikZWJst`) — reported: GTA camera + ranged UI + no
+      hint chip (`hero_ranged_ui.md`, `HERO_CAMERA_SCORE.md`, shots `/tmp/opencode/hero_ranged_ui/`);
+      active follow-ups: recall notice text (no countdown), hero-mode skill keys 1–4
+      (`hero_skill_mount/mend/retinue/nation`), overlay skill bar/cooldowns/mounted chip,
+      `hero_mount_presenter.gd` horse visual, `hero_skill_vfx.gd`, tests/shots. Commit when idle.
+- [ ] **HERO-SKILLS** (`ses_d46b7cd37ffeEeYQS1w5aNJiaf`) — new `hero_skill_rules.gd`,
+      `hero_skill_service.gd` (+ helpers; MUST be split ≤999 lines: was 1221), 7 new abilities
+      (`warhorse`, `mend_allies`, `call_retinue`, `dawn_benediction`, `sandstorm`, `iron_oath`,
+      `hawkeye_volley`), stub + world tests, `hero_skills.md`; content validator currently fails
+      `call_retinue.tres` (no effect) — must pass 0 errors.
+- [ ] **STARTING-AGE** (`ses_d46b95eeaffeltJlyI25i6Cwp7`) — sim/settings slice committed
+      `37c9bb8` (GameSettings 15 keys, MatchSetupState, AgeService starting age, tests, doc).
+      Remaining UI/world pending commit: `game_setup.gd` Starting Age row, `match_setup_bar.gd`
+      summary, `nation_select.tscn`, UI tests; COMBAT world wiring + `test_starting_age_world.gd`.
+- [ ] **MAP-RECOVERY** (`ses_d46df984fffeZkpLPFmv1dsw8o`) — finish & prove: AoE2 tree proportions
+      (3.1–4.1× soldier height), generous buildable open space per base (+metric + placement smoke),
+      biome tree density (desert ≪ meadow < forest ≤ swamp), scarce finite resources (home gold
+      depletes mid-game, contested neutral gold ≤ ceil(p/2)+1, stone < gold, 2–3 sheep, 1 berry
+      patch, 1 boar, 3 deer), preview metadata keys (`biome`, colors, `features`,
+      `recommended_players`), tests (`test_resource_scarcity.gd`), balance temp, shots
+      `/tmp/opencode/aoe2_maps/`, docs `docs/AOE2_VISUAL_REFERENCE.md` +
+      `docs/integration/aoe2_visual_layout.md`.
+- [ ] **COMBAT-TACTICS** (`ses_d46f253eeffez68eNk0MCsx0wK`) — huge queue, verify & commit in order:
+      1. P1-01 combat wiring (`skirmish_combat_resolver.gd`, DamageMatrix/CounterRules/MoraleRules/
+         SiegeRules/AmphibiousRules, data types/tags, `test_skirmish_combat_tactics.gd`).
+      2. AoE2-inspired balance: age costs/times, 68 unit stats proportions, 20 tech costs/effects,
+         36 building cost/HP/build-time ratios; update stale cost/age fixtures
+         (`test_ages` 5 fail, `test_skirmish_world` 17 fail, `test_counter_production` 4,
+         `test_auto_attack_world` 1, `test_hero_ranged_attack` expectation, `test_skirmish_hud_*`,
+         `test_integrated_command_menu`); `docs/AOE2_BALANCE_REFERENCE.md`,
+         `test_aoe2_balance_reference.gd`, balance loop 5/5 (currently 4/5 + 14:54 median),
+         `docs/BALANCE_REPORT.md`.
+      3. Seamless rotated walls + `siege_only_attack` on stone tiers (`needs_siege`), AI helper.
+      4. Wall gates via upgrades: timed state machine (Closed→Opening→Open→Closing→Closed, passable
+         by ALL units incl. enemies only when Open, friendly approach triggers, closing delay,
+         reverse during closing, siege-only stone gates, breach opens, animated doors).
+      5. Multi-option upgrades: stone wall → gate AND tower, wooden wall → gate only
+         (`get_upgrade_options`, `can_upgrade_building_to`, `request_upgrade_building(target_id)`).
+      6. AoE2 tile-grid building placement (walls exempt): `BuildGrid` (TILE_SIZE = House/2 =
+         1.1 m), normalize non-wall footprints to whole tiles (House 2×2=2.2, TC 4×4=4.4,
+         production 3×3=3.3, small 2×2, rects per axis), validator rule, server-side snap +
+         ghost tile overlay, `test_build_grid.gd`, `build_grid.md`.
+      7. Square/rotated-OBB building collision replacing circles: AABB/OBB overlap, bounds full
+         half-extents, resource circle-vs-rect, terrain corner/edge sampling, free-spot search on
+         grid, unit push-out from completed buildings, model-extent audit; `test_footprint_collision.gd`
+         + `test_building_collision_world.gd`, `building_collision.md`.
+      8. Owned sheep movement (`request_move_livestock`/`request_stop_livestock`, selection + right-
+         click ground, `test_livestock_control.gd`) AND slaughter/carry split: plain right-click =
+         slaughter/gather, separate carry action/modifier (`carry_sheep`/tests,
+         `sheep_slaughter_carry.md`).
+      9. Paid Town Center hero recall (`hero_recall.md`, world API contract, no free auto respawn,
+         `test_hero_recall_world.gd`, update `test_nation_hero_world`/hero-mode fixtures).
+     10. Starting-age world wiring (`set_match_options` validates `starting_age_id` →
+         `AgeService.set_starting_age`, `test_starting_age_world.gd`).
+     11. Hero skill world hooks (`_hero_skill_service` configure/reset/tick/signals/delegates,
+         `SkirmishUnitEntity.set_mount_speed_multiplier`, `test_hero_skill_hooks_world.gd`).
+     12. Natural obstacles impassable for land units (resource node wood/stone/gold/berry radii,
+         spatial hash, slide/stop, gather/attack reach compatibility, ships/fish/animals exempt,
+         depleted nodes free; `test_natural_obstacles_world.gd`, `natural_obstacles.md`).
 
 ## 1. Wave 3 remainder (gameplay depth — one writer per hot file)
 
 - [ ] **New map archetypes follow-up** (after MAP-RECOVERY verifies; owner of `scripts/domain/maps/**`
       + `map_type_catalog.gd`): add ~6 distinct playable archetypes → ~11 total (`arabia`,
       `black_forest`/woodland, `marsh`, `highlands`/ridge, `river_crossing`, `archipelago`/ringland),
-      each with preview metadata (biome, colors, features, recommended players), buildable-space
-      and resource-scarcity invariants, 2–8p fairness, AI/balance loop, tests, shots, docs update.
+      each with preview metadata, buildable-space and resource-scarcity invariants, 2–8p fairness,
+      AI/balance loop, tests, shots, docs update.
 - [ ] **AI-DIFFICULTY (P1-05)** — difficulty/profile selection persisted to `MatchSetupState`
       with labelled parameters (no hidden cheats), wire `strategic_planner` / `threat_assessor` /
-      `counter_production`, AI builds/tends Fields & Farms, counter composition, defence/retreat,
-      territory site contest, repair/cancel use, never sends non-siege at stone walls (uses
-      siege/`needs_siege` helper), converts critical walls to gates/towers; difficulty matrix +
-      long-run determinism tests.
+      `counter_production`, AI builds/tends Fields & Farms, counter composition, defence/retreat
+      (AI hero opening defence verified `8079c85`), territory site contest, repair/cancel use,
+      never sends non-siege at stone walls (uses siege/`needs_siege` helper), converts critical
+      walls to gates/towers, AI paid hero recall; difficulty matrix + long-run determinism tests.
 - [ ] **COMMAND-LAYER (P0-03 / P1-02 / P1-07 remainder)** — attack-move (`R`) with acquire/leash/
       resume/arrive, Shift-queued orders + visible cancellable queue strip, patrol command,
       formations (line/column/wedge/loose) on group moves, verified stance contract, under-attack
@@ -74,26 +112,27 @@
 - [ ] **WORKER-TASKS (P1-06)** — `request_repair`, `request_cancel_construction`,
       `request_cancel_train` with refund-once atomic policies, worker repair task, automatic
       retarget/idle feedback on node depletion; HUD/input hooks; AI use; rejection-matrix tests.
-- [ ] **HERO-ABILITIES (P1-03/P1-04)** — wire `HeroRpgService` (XP/levels), `AbilityService`
-      casting with range/cooldown validation, relic effects live in skirmish, hero level/stats +
-      ability slots in HUD, ability VFX/feedback events.
+- [ ] **HERO-RPG remainder (P1-03/P1-04)** — wire `HeroRpgService` (XP/levels) + relics live in
+      skirmish, hero level/stats in HUD, remaining `AbilityService` kit (beyond new hero skills),
+      ability VFX/audio feedback events.
 
 ## 2. Wave 4 — UI/UX, match flow, multiplayer client
 
 - [ ] **HUD wiring wave** — territory site/timer/score panel + site markers/minimap, result
       overlay showing reason + stats (duration, gathered, trained, lost, sites), countdown phase
-      blocking commands, resign/surrender, clean rematch reset, difficulty selector UI, hero
-      ability panel, order queue strip.
+      blocking commands, resign/surrender, clean rematch reset, difficulty selector UI, order queue
+      strip; verify hero recall/Hero tab/skill bar after COMBAT hooks land.
 - [ ] **SKIRMISH-NET client + lobby UI (contract §6 in `docs/integration/skirmish_rooms.md`)** —
-      lobby with up to 8 slots, host controls (size/seed/players/teams/AI/nations), network match
-      scene (join/resume via `DedicatedRoomClient` + `SkirmishRoomClient`, interpolation,
-      local-player HUD, fog-respecting snapshots), 2–4 player E2E ENet test, forged/duplicate
-      command rejection matrix, RTS reconnect + chat E2E, interest management + snapshot budget
-      (dictionary snapshot ~4.3 KB exceeds ENet MTU; add delta/interest).
+      lobby with up to 8 slots, host controls (size/seed/players/teams/AI/nations/starting age),
+      network match scene (join/resume via `DedicatedRoomClient` + `SkirmishRoomClient`,
+      interpolation, local-player HUD, fog-respecting snapshots), 2–4 player E2E ENet test,
+      forged/duplicate command rejection matrix, RTS reconnect + chat E2E, interest management +
+      snapshot budget (dictionary snapshot ~4.3 KB exceeds ENet MTU; add delta/interest).
 - [ ] **Offline roster setup UI (contract §5)** — 2–8 slots, teams, AI slots, nation picks.
 - [ ] **AoE2-referenced UI/UX polish** — menu UX audit (≤2 clicks to core action, consistent
       Esc/Back, visible default focus, keyboard-only navigation), hotkey labels on buttons/
-      tooltips, one-click rematch, no dead-end screens.
+      tooltips, one-click rematch, no dead-end screens; controls/help text for new hero skills &
+      sheep carry/slaughter shortcuts.
 - [ ] **Onboarding & help** — help/codex overlay (controls, economy, ages, counters, objective)
       from main menu, pause and first match; first-match hint cards; data-driven "what and why"
       tooltips for units/buildings/techs/abilities.
@@ -104,11 +143,12 @@
       defaults (persisted), UI scale / text size option with layout tests, colorblind-safe shapes/
       patterns beyond colour, reduced camera shake / toast duration, accessible tooltip timing.
 - [ ] **Audio follow-ups** — verify menu music hookup in all menus, human listening pass, optional
-      positional ambience; confirm pause/result ducking and live settings.
-- [ ] **Performance fixes** — 4p/8p tick budget (fog-of-war visibility dominates: ~155 ms 8p full
-      → ~75 ms fog off → ~5.8 ms all off), snapshot wire size/interest/delta (49 KB vs 16 KB
-      budget for world snapshots; new skirmish dictionary snapshot 4.3 KB > MTU), memory after 8p
-      (~358 MB, 36.8k nodes), GPU frame timing; publish updated `docs/PERFORMANCE_BASELINE.md`.
+      positional ambience; hero skill/heal/mount SFX cues; confirm pause/result ducking.
+- [ ] **Performance fixes** — 4p/8p tick budget (fog-of-war visibility dominates ~155 ms 8p full →
+      ~75 ms fog off → ~5.8 ms all off), snapshot wire size/interest/delta (49 KB vs 16 KB budget;
+      skirmish dictionary snapshot 4.3 KB > MTU), memory after 8p (~358 MB, 36.8k nodes), GPU frame
+      timing at new 60 m max zoom (fog-off center ~37–41 fps on noisy shared host; fog-on 75 fps);
+      natural obstacle spatial hash cost; publish updated `docs/PERFORMANCE_BASELINE.md`.
 - [ ] **Release readiness** — export presets for Linux + Windows client and headless dedicated
       server (installed templates 4.1.3 vs Godot 4.8 binary — install/pin 4.8 templates or
       document), `tools/export_*.sh`, packaged build smoke (menu boot, skirmish boot, dedicated
@@ -118,15 +158,21 @@
 ## 4. Final QA & truth reset
 
 - [ ] Full `tests/run_tests.gd` 100% green (0 FAIL, 0 SCRIPT ERROR, no leak warnings), including
-      re-baselined `test_skirmish_match.gd` (stale costs/tiles/pop/TC/fog/HUD fixtures) and HUD
-      suites; `tests/unit/test_code_hygiene.gd` LAST.
-- [ ] Content validator 0 errors / 0 warnings; determinism + 2-client / dedicated-server checks
-      (duel + skirmish rooms); balance loop 5/5 after combat + AoE2 balance + scarcity.
+      re-baselined `test_skirmish_match.gd` (stale costs/tiles/pop/TC/fog/HUD fixtures), HUD
+      suites, `test_skirmish_world` 17 stale balance fixtures, `test_ages` 5 stale fixtures,
+      `test_content_models` gallery fit, `test_skirmish_animations` worker hammer pose,
+      `test_skirmish_match_animations`; `tests/unit/test_code_hygiene.gd` LAST.
+- [ ] Content validator 0 errors / 0 warnings (currently `call_retinue.tres` mid-work); new abilities
+      count 16; determinism + 2-client / dedicated-server checks (duel + skirmish rooms); balance
+      loop 5/5 after combat + AoE2 balance + scarcity (currently 4/5, median 14:54).
 - [ ] Docs truth reset: README, `GAME_DESIGN.md`, `TECHNICAL_DESIGN.md`, `NETWORKING.md`,
       `TESTING.md`, `HUD.md`, `CODEBASE_MAP.md`, building-role docs (36 → 40 buildings incl. gates),
-      balance reports, ADRs (incl. 0006 accepted), `ASSET_CREDITS.md` (font/license records).
+      balance reports, ADRs (incl. 0006 accepted), `ASSET_CREDITS.md` (font/license records);
+      docs for hero skills/recall, starting age, build grid, natural obstacles, sheep control,
+      construction visuals, walk animation, camera zoom, log visibility.
 - [ ] Final combined visual re-shoot ≥ 9/10 every category (fog + building anims + AoE2 layout +
-      new HUD theme + map select + rotated walls/gates) and final Turkish report per AGENTS §20.
+      new HUD theme + map select + rotated walls/gates + hero mount/skills + 60 m zoom) and final
+      Turkish report per AGENTS §20.
 
 ## Scoring delta log
 
@@ -136,3 +182,4 @@
 | 2 | 23:00 | 58.4 | 18-category rubric, BALANCE costs/AI/report |
 | 3 | 23:40 | 62.5 | CURSOR, POPULATION, VALIDATOR-PERF, IDLE-SELECT, BUILDING-ANIM, AUDIO-MUSIC, TERRITORY, FOW-VISION, GRASS-REMOVE (rev-3 table write failed; values carried into rev 4) |
 | 4 | 23:45 | 63.7 | + SKIRMISH-NET core verified `c16d453` (77/77 lead-run net unit/reconnect suites, ENet scripts), scorecard table fixed |
+| 5 | 02:45 | 64.4 | + CAMERA-ZOOM `a19b60d` (14/14), AI-HERO `8079c85` (8/8), STARTING-AGE sim/settings `37c9bb8`, chore `6a705cf`; big verified wave in flight (BUILDING-SHAKE, ENV-AOE2, UI-POLISH, HERO-CAM, HERO-SKILLS, COMBAT-TACTICS, MAP-RECOVERY) |
