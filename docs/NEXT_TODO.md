@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 9 — snapshot **67.8 / 100** (projected ~86–89 after COMBAT/MAP/ONBOARDING commits land).
+> regenerates this file. Rev 10 — snapshot **68.8 / 100** (projected ~87–90 after COMBAT/MAP commits land).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -102,7 +102,7 @@
       livestock move + sheep slaughter/carry split, paid TC hero recall world, starting age world,
       hero-skill world hooks, natural obstacles, unit reachability A* pathfinding, mountain
       blocking/slope placement + route blockers. Then update fixtures listed in §4.
-- [ ] **NEW ONBOARDING-HELP (cat 14 = 25, lowest):** help/codex overlay (controls, economy,
+- [~] **ONBOARDING-HELP verified `770e104` + `b294174`** (cat 14 25→55; 57/57 tests, 21 shots); remaining follow-ups: F1 in key rebinding action list + pause footer dynamic key, update fish/terrain copy after COMBAT/MAP commits, `test_integrated_command_menu` stale cost fixtures. Original: help/codex overlay (controls, economy,
       ages, counters, objective, hero skills 1–4, sheep carry/slaughter, mountains/terrain) from
       main menu, pause and first match (H/menu; HUD help tile removed), first-match hint cards,
       data-driven "what & why" tooltips for units/buildings/techs/abilities; target 25 → 60+.
@@ -226,3 +226,4 @@
 | 7 | 04:40 | 67.2 | + TERRAIN-FEATURES `5173284` (mountains/hills 12 tests+shots), UI-POLISH `cb392da` (HUD cleanup/log filter/recall+skill tabs/icons/theme/map-select; 50/50 HEAD UI), minimap/preview terrain `c6eda0c`, HERO-CAM `6b8e692` (camera/cutout/ranged/skill bar/mount/VFX); scoring-derived new tasks: ONBOARDING-HELP, ACCESSIBILITY-SETTINGS, MATCH-FLOW-HUD, SKIRMISH-NET CLIENT+LOBBY, RELEASE-EXPORT, AUDIO-FEEDBACK |
 | 8 | 05:05 | 67.4 | + BUILDING-SHAKE `5baee57` (no building shake, no construction growth/pop, cavalry+unit walk gait; 61/61 anim tests, clean HEAD 39/39); scorer rev 8 |
 | 9 | 05:25 | 67.8 | + ACCESSIBILITY-SETTINGS core `c1d9716` (21 keys, rebinding service+UI, scale/text/colorblind/reduced-motion; 93/93, hygiene 4/4, clean HEAD 50/50); new follow-ups from scoring: world palette cues, text_size coverage, hero VFX/hint reduced motion, mouse capture |
+| 10 | 05:50 | 68.8 | + ONBOARDING-HELP `770e104` + fix `b294174` (Help overlay, first-match hints; 57/57, 21 shots) + A11Y HUD toast/cue + test_accessibility_options; new fish request routed (MAP-FINISH/COMBAT/MAP-VERIFY) |
