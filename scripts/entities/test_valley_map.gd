@@ -221,6 +221,7 @@ func _rebuild_all() -> void:
 	_build_props()
 	_build_forests()
 	_build_ridge_dressing()
+	ValleyMountains.build(self, definition)
 	ValleyBackdrop.build(definition, self)
 	ValleyDressing.build(definition, self)
 	_build_water_polish()
@@ -259,7 +260,9 @@ func _apply_biome_ground() -> void:
 # --- Terrain ----------------------------------------------------------------
 
 func _build_terrain() -> void:
-	var subdivisions: int = definition.terrain_subdivisions
+	# Feature maps build a finer visual grid so cliff skirts read as sharp
+	# low-poly rock; legacy maps keep the authored subdivision count unchanged.
+	var subdivisions: int = ValleyMountains.terrain_grid_subdivisions(definition)
 	var half: Vector2 = definition.ground_size * 0.5
 	var cell: Vector2 = Vector2(
 		definition.ground_size.x / float(subdivisions),
@@ -546,6 +549,8 @@ func _prop_spot_ok(point: Vector2) -> bool:
 	for pass_point: Vector2 in definition.pass_points:
 		if point.distance_to(pass_point) < PROP_PASS_CLEARANCE:
 			return false
+	if definition.has_mountains() and TerrainShape.mountain_distance(definition, point.x, point.y) < 1.0:
+		return false
 	return true
 
 
@@ -668,6 +673,8 @@ func _is_forest_forbidden(map_def: MapDefinition, x: float, z: float) -> bool:
 	for pass_point: Vector2 in map_def.pass_points:
 		if point.distance_to(pass_point) < 1.6:
 			return true
+	if map_def.has_mountains() and TerrainShape.mountain_distance(map_def, x, z) < 0.8:
+		return true
 	return false
 
 
@@ -841,6 +848,10 @@ func _bake_navigation() -> void:
 	nav_mesh.geometry_collision_mask = CollisionLayers.NAVIGATION_SOURCE_MASK
 	_navigation_region.navigation_mesh = nav_mesh
 	_navigation_region.bake_navigation_mesh(false)
+	# Mountains are blocked by TerrainShape predicates (not only by steep
+	# slopes); drop nav polygons whose centroid sits inside an impassable core.
+	if definition.has_mountains():
+		ValleyMountains.strip_blocked_navigation(nav_mesh, definition)
 	if nav_mesh.get_polygon_count() == 0:
 		push_error("Navigation bake produced no polygons. Check map colliders and navigation masks.")
 
@@ -897,6 +908,8 @@ func _terrain_color(cx: float, cz: float, h00: float, h10: float, h01: float, h1
 	)
 	if definition.has_water() and submerged > 0.0:
 		grass = grass.lerp(Color("#3c5c56"), submerged * 0.6)
+	if definition.has_terrain_features():
+		grass = ValleyMountains.blend_terrain_color(definition, cx, cz, grass, average_height)
 	return grass
 
 
@@ -915,7 +928,11 @@ func _face_color(base: Color, a: Vector3, b: Vector3, c: Vector3, ix: int, iz: i
 	var slope: float = clampf(1.0 - normal.y, 0.0, 1.0)
 	var color: Color = base
 	if slope > 0.02:
-		color = color.lerp(ROCK_TINT, clampf((slope - 0.02) * 4.2, 0.0, 0.6))
+		var rock_tint: Color = ROCK_TINT
+		if definition.has_terrain_features():
+			var mid := Vector3((a.x + b.x + c.x) / 3.0, 0.0, (a.z + b.z + c.z) / 3.0)
+			rock_tint = ValleyMountains.slope_tint_color(definition, mid.x, mid.z, ROCK_TINT)
+		color = color.lerp(rock_tint, clampf((slope - 0.02) * 4.2, 0.0, 0.6))
 	var hash_value: float = _hash01(float(ix) * 12.9898 + float(iz) * 78.233 + float(definition.terrain_seed) * 0.017 + float(triangle) * 3.71)
 	var brightness: float = 1.0 + (hash_value - 0.5) * 0.15
 	if triangle == 1:

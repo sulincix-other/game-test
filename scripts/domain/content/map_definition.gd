@@ -57,6 +57,21 @@ extends Resource
 @export var ridge_height: float = 1.9
 @export var pass_points: PackedVector2Array = []
 
+# --- Mountains & hills (natural terrain features) ---------------------------
+## Impassable rocky mountain peaks. The three arrays are parallel: footprint
+## centre (xz, metres), footprint radius (metres, outer skirt edge) and peak
+## height (metres added on top of the blended ground). Empty = no mountains,
+## so legacy maps keep identical heights. The impassable core is the inner
+## `TerrainShape.MOUNTAIN_CORE_FRACTION` (0.78) of `mountain_radii`.
+@export var mountain_centers: PackedVector2Array = []
+@export var mountain_radii: PackedFloat32Array = []
+@export var mountain_heights: PackedFloat32Array = []
+## Walkable elevated hills / plateaus. Parallel arrays: centre (xz), footprint
+## radius (metres) and peak rise (metres, gentle cosine dome). Empty = none.
+@export var hill_centers: PackedVector2Array = []
+@export var hill_radii: PackedFloat32Array = []
+@export var hill_heights: PackedFloat32Array = []
+
 # --- Spawns & forests -------------------------------------------------------
 ## Non-zero overrides the legacy mirrored opposing spawn formula (xz is used).
 @export var opposing_spawn: Vector3 = Vector3.ZERO
@@ -70,6 +85,21 @@ extends Resource
 const MIN_FOREST_RADIUS: float = 3.8
 const MAX_FOREST_RADIUS: float = 8.0
 const BIOME_IDS: Array[StringName] = [&"meadow", &"forest", &"desert", &"swamp"]
+const MIN_MOUNTAIN_RADIUS: float = 2.5
+const MAX_MOUNTAIN_RADIUS: float = 24.0
+const MIN_MOUNTAIN_HEIGHT: float = 2.0
+const MAX_MOUNTAIN_HEIGHT: float = 18.0
+const MAX_MOUNTAINS: int = 12
+const MIN_HILL_RADIUS: float = 2.5
+const MAX_HILL_RADIUS: float = 30.0
+const MIN_HILL_HEIGHT: float = 0.25
+const MAX_HILL_HEIGHT: float = 5.0
+const MAX_HILLS: int = 16
+## Mirrors TerrainShape.MOUNTAIN_CORE_FRACTION (kept local to avoid a cyclic
+## MapDefinition -> TerrainShape class dependency during validation).
+const MOUNTAIN_CORE_FRACTION: float = 0.78
+## Flat spawn clearing radius (mirrors TerrainShape.SPAWN_CLEARING_OUTER_RADIUS).
+const SPAWN_CLEARING_PAD: float = 4.8
 
 
 ## Returns human-readable validation errors. Empty means the map is safe to build.
@@ -104,6 +134,7 @@ func validate() -> PackedStringArray:
 	_validate_water(ground_rect, errors)
 	_validate_archetype_water(ground_rect, errors)
 	_validate_ridges(ground_rect, errors)
+	_validate_terrain_features(ground_rect, errors)
 	_validate_layout_points(ground_rect, errors)
 	_validate_forests(errors)
 	if not BIOME_IDS.has(biome):
@@ -136,6 +167,21 @@ func has_ocean() -> bool:
 ## True when this is the default open-field valley archetype.
 func is_mainland_type() -> bool:
 	return map_type_id == &"" or map_type_id == &"mainland"
+
+
+## True when at least one mountain is configured (parallel arrays non-empty).
+func has_mountains() -> bool:
+	return mountain_centers.size() > 0
+
+
+## True when at least one hill / elevation is configured.
+func has_hills() -> bool:
+	return hill_centers.size() > 0
+
+
+## True when any natural terrain feature (mountain or hill) is configured.
+func has_terrain_features() -> bool:
+	return has_mountains() or has_hills()
 
 
 ## Still water bodies for presentation/query consumers. Main lake = `lake`,
@@ -242,6 +288,102 @@ func _validate_ridges(ground_rect: Rect2, errors: PackedStringArray) -> void:
 		if not ground_rect.has_point(point):
 			errors.append("pass_points must stay inside ground_size.")
 			break
+
+
+func _validate_terrain_features(ground_rect: Rect2, errors: PackedStringArray) -> void:
+	_validate_feature_arrays(
+		"mountain", mountain_centers, mountain_radii, mountain_heights,
+		MIN_MOUNTAIN_RADIUS, MAX_MOUNTAIN_RADIUS, MIN_MOUNTAIN_HEIGHT, MAX_MOUNTAIN_HEIGHT,
+		MAX_MOUNTAINS, ground_rect, errors
+	)
+	_validate_feature_arrays(
+		"hill", hill_centers, hill_radii, hill_heights,
+		MIN_HILL_RADIUS, MAX_HILL_RADIUS, MIN_HILL_HEIGHT, MAX_HILL_HEIGHT,
+		MAX_HILLS, ground_rect, errors
+	)
+	_validate_mountain_clearance(errors)
+
+
+func _validate_feature_arrays(
+	label: String,
+	centers: PackedVector2Array,
+	radii: PackedFloat32Array,
+	heights: PackedFloat32Array,
+	min_radius: float,
+	max_radius: float,
+	min_height: float,
+	max_height: float,
+	max_count: int,
+	ground_rect: Rect2,
+	errors: PackedStringArray
+) -> void:
+	if centers.is_empty() and radii.is_empty() and heights.is_empty():
+		return
+	if radii.size() != centers.size() or heights.size() != centers.size():
+		errors.append("%s_radii and %s_heights must match %s_centers length." % [label, label, label])
+		return
+	if centers.size() > max_count:
+		errors.append("at most %d %ss are supported." % [max_count, label])
+	for index: int in range(centers.size()):
+		var center: Vector2 = centers[index]
+		var radius: float = radii[index]
+		var height: float = heights[index]
+		if not is_finite(center.x) or not is_finite(center.y):
+			errors.append("%s_centers must be finite." % label)
+			break
+		if not ground_rect.has_point(center):
+			errors.append("%s_centers must stay inside ground_size." % label)
+			break
+		if not is_finite(radius) or radius < min_radius or radius > max_radius:
+			errors.append("%s_radii must be within %.1f..%.1f." % [label, min_radius, max_radius])
+			break
+		if not is_finite(height) or height < min_height or height > max_height:
+			errors.append("%s_heights must be within %.2f..%.2f." % [label, min_height, max_height])
+			break
+
+
+## Mountain cores must stay clear of flat spawn pads and water bodies so the
+## height field, the impassable predicate and the water stays consistent.
+func _validate_mountain_clearance(errors: PackedStringArray) -> void:
+	if mountain_centers.is_empty() or mountain_radii.size() != mountain_centers.size():
+		return
+	for index: int in range(mountain_centers.size()):
+		var center: Vector2 = mountain_centers[index]
+		var core_radius: float = mountain_radii[index] * MOUNTAIN_CORE_FRACTION
+		for slot: int in range(get_spawn_count()):
+			if center.distance_to(get_spawn_xz(slot)) < core_radius + SPAWN_CLEARING_PAD:
+				errors.append("mountain_centers[%d] core overlaps a spawn flat clearing." % index)
+				return
+		if _mountain_core_hits_water(center, core_radius):
+			errors.append("mountain_centers[%d] core overlaps water, a ford or a river." % index)
+			return
+
+
+func _mountain_core_hits_water(center: Vector2, core_radius: float) -> bool:
+	if water_radius > 0.0 and center.distance_to(water_center) < water_radius * 1.12 + core_radius + 0.5:
+		return true
+	for index: int in range(mini(extra_water_centers.size(), extra_water_radii.size())):
+		if center.distance_to(extra_water_centers[index]) < extra_water_radii[index] * 1.12 + core_radius + 0.5:
+			return true
+	if land_centers.size() == land_radii.size() and land_centers.size() > 0:
+		var island_inland: float = INF
+		for index: int in range(land_centers.size()):
+			island_inland = maxf(island_inland, land_radii[index] * 0.94 - center.distance_to(land_centers[index]))
+		if island_inland < core_radius + 0.5:
+			return true
+	for ford: Vector2 in ford_points:
+		if center.distance_to(ford) < ford_radius + core_radius + 0.5:
+			return true
+	if river_points.size() >= 2:
+		for index: int in range(river_points.size() - 1):
+			var a: Vector2 = river_points[index]
+			var b: Vector2 = river_points[index + 1]
+			var ab: Vector2 = b - a
+			var length_sq: float = ab.length_squared()
+			var t: float = 0.0 if length_sq <= 0.000001 else clampf((center - a).dot(ab) / length_sq, 0.0, 1.0)
+			if center.distance_to(a + ab * t) < river_width * 0.5 + core_radius + 0.5:
+				return true
+	return false
 
 
 func _validate_layout_points(_ground_rect: Rect2, errors: PackedStringArray) -> void:

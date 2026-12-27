@@ -27,6 +27,19 @@ const POND_SHOULDER_END: float = 7.0
 const ISLAND_INLAND_WIDTH: float = 6.0
 const ISLAND_LAND_HEIGHT_SCALE: float = 0.55
 const ISLAND_MIN_ABOVE_WATER: float = 0.08
+const NO_MOUNTAIN_DISTANCE: float = 999.0
+const NO_HILL_DISTANCE: float = 999.0
+## Inner share of a mountain footprint radius that forms the impassable core.
+## Blocking radius = mountain_radii[i] * MOUNTAIN_CORE_FRACTION.
+const MOUNTAIN_CORE_FRACTION: float = 0.78
+## Mountain height at the core edge as a fraction of the peak height; the
+## remaining drop happens across the outer skirt (cliff shoulder).
+const MOUNTAIN_SHOULDER_FRACTION: float = 0.46
+## Organic footprint edge wobble (radius multiplier amplitude).
+const MOUNTAIN_WOBBLE_PRIMARY: float = 0.07
+const MOUNTAIN_WOBBLE_SECONDARY: float = 0.04
+## Central finite-difference step (metres) for get_slope_degrees.
+const SLOPE_SAMPLE_STEP: float = 0.5
 
 
 ## World-space ground height at the given X/Z position.
@@ -47,11 +60,21 @@ static func height_at(definition: MapDefinition, x: float, z: float) -> float:
 		-hill_offset.length_squared() / (2.0 * CENTRAL_HILL_RADIUS * CENTRAL_HILL_RADIUS)
 	)
 	var ridges: float = _ridge_height_at(definition, x, z)
+	var features: float = 0.0
+	if definition.has_terrain_features():
+		# Hills and mountains join the relief before spawn damping, pass
+		# flattening and every water blend, so water stays water, fords stay
+		# crossable and the spawn clearing stays level. Legacy maps (no
+		# features) skip this branch and keep bit-identical heights.
+		features = _feature_height_at(definition, x, z)
 	var spawn_offset: Vector2 = Vector2(x - definition.spawn_position.x, z - definition.spawn_position.z)
 	var spawn_damping: float = smoothstep(
 		SPAWN_FLAT_INNER_RADIUS, SPAWN_FLAT_OUTER_RADIUS, spawn_offset.length()
 	)
-	var base: float = (rolling * definition.terrain_hill_height * edge_damping + hill + ridges) * spawn_damping
+	var relief: float = rolling * definition.terrain_hill_height * edge_damping + hill + ridges
+	if features != 0.0:
+		relief += features
+	var base: float = relief * spawn_damping
 	# Flatten a saddle around each pass point so ridge-pair gaps stay navigable
 	# (the 30 deg nav slope limit would otherwise seal passes on rolling hills).
 	if not definition.pass_points.is_empty():
@@ -395,3 +418,196 @@ static func _apply_ford_shoulders(
 		return base
 	var ford_target: float = definition.water_level - FORD_WATER_LEVEL_OFFSET
 	return lerpf(base, ford_target, weight)
+
+
+# --- Mountains and hills (natural terrain features) -------------------------
+#
+# Pure predicates and queries shared by presentation (terrain colour, props,
+# navigation filtering), world movement/placement blockers and map previews.
+# All functions return neutral sentinels / false when the definition has no
+# mountains or hills, so legacy maps are unaffected.
+
+## Number of usable mountain entries (parallel arrays truncated to the shortest).
+static func mountain_count(definition: MapDefinition) -> int:
+	return mini(
+		definition.mountain_centers.size(),
+		mini(definition.mountain_radii.size(), definition.mountain_heights.size())
+	)
+
+
+## Number of usable hill entries (parallel arrays truncated to the shortest).
+static func hill_count(definition: MapDefinition) -> int:
+	return mini(
+		definition.hill_centers.size(),
+		mini(definition.hill_radii.size(), definition.hill_heights.size())
+	)
+
+
+## Impassable core radius (metres) of mountain [param index].
+static func mountain_core_radius(definition: MapDefinition, index: int) -> float:
+	if index < 0 or index >= definition.mountain_radii.size():
+		return 0.0
+	return maxf(definition.mountain_radii[index], 0.0) * MOUNTAIN_CORE_FRACTION
+
+
+## Organic outer footprint radius (metres) of mountain [param index] at
+## [param angle] radians around its centre. The wobble only shapes the walkable
+## skirt; the blocking core stays circular (exact radius * 0.78).
+static func mountain_edge_radius(definition: MapDefinition, index: int, angle: float) -> float:
+	if index < 0 or index >= definition.mountain_radii.size():
+		return 0.0
+	var base_radius: float = maxf(definition.mountain_radii[index], 0.0)
+	var phase: float = float(definition.terrain_seed % 997) * 0.013 + float(index + 1) * 1.93
+	return base_radius * (
+		1.0
+		+ MOUNTAIN_WOBBLE_PRIMARY * sin(3.0 * angle + phase)
+		+ MOUNTAIN_WOBBLE_SECONDARY * cos(5.0 * angle - phase * 0.7)
+	)
+
+
+## Signed distance to the nearest mountain core edge: negative inside the
+## impassable core, positive outside, NO_MOUNTAIN_DISTANCE when none exist.
+static func mountain_core_distance(definition: MapDefinition, x: float, z: float) -> float:
+	var count: int = mountain_count(definition)
+	if count <= 0:
+		return NO_MOUNTAIN_DISTANCE
+	var point := Vector2(x, z)
+	var best: float = INF
+	for index: int in range(count):
+		best = minf(best, point.distance_to(definition.mountain_centers[index]) - mountain_core_radius(definition, index))
+	return best
+
+
+## Signed distance to the nearest mountain footprint edge (outer skirt):
+## negative inside the full footprint, positive outside, NO_MOUNTAIN_DISTANCE
+## when none exist.
+static func mountain_distance(definition: MapDefinition, x: float, z: float) -> float:
+	var count: int = mountain_count(definition)
+	if count <= 0:
+		return NO_MOUNTAIN_DISTANCE
+	var point := Vector2(x, z)
+	var best: float = INF
+	for index: int in range(count):
+		var offset: Vector2 = point - definition.mountain_centers[index]
+		var angle: float = 0.0 if offset == Vector2.ZERO else atan2(offset.y, offset.x)
+		best = minf(best, offset.length() - mountain_edge_radius(definition, index, angle))
+	return best
+
+
+## True inside an impassable mountain core. Positive [param margin] shrinks
+## the blocked region (allowing units closer to the cliff), negative margin
+## expands it as a safety clearance, mirroring the water query convention.
+static func is_mountain(definition: MapDefinition, x: float, z: float, margin: float = 0.0) -> bool:
+	var count: int = mountain_count(definition)
+	if count <= 0:
+		return false
+	var point := Vector2(x, z)
+	for index: int in range(count):
+		if point.distance_to(definition.mountain_centers[index]) <= mountain_core_radius(definition, index) - margin:
+			return true
+	return false
+
+
+## Coarse grid-cell predicate for mesh / preview consumers: true when the
+## cell centre is inside the mountain footprint (core or skirt).
+static func is_mountain_cell(definition: MapDefinition, x: float, z: float, margin: float = 0.0) -> bool:
+	return mountain_distance(definition, x, z) <= -margin
+
+
+## True when (x, z) is blocked by natural terrain features (mountains only for
+## now; lake/river/pond/ocean water stays in is_water). Margin convention
+## matches is_mountain: positive shrinks the blocked core, negative expands it.
+static func is_terrain_blocked(definition: MapDefinition, x: float, z: float, margin: float = 0.0) -> bool:
+	return is_mountain(definition, x, z, margin)
+
+
+## Circular blocker descriptors for routing, placement and free-spot searches:
+## `{center: Vector2, radius: float (footprint), blocking_radius: float (core),
+## height: float}` per mountain.
+static func get_mountain_blockers(definition: MapDefinition) -> Array[Dictionary]:
+	var blockers: Array[Dictionary] = []
+	var count: int = mountain_count(definition)
+	for index: int in range(count):
+		var radius: float = maxf(definition.mountain_radii[index], 0.0)
+		blockers.append({
+			"center": definition.mountain_centers[index],
+			"radius": radius,
+			"blocking_radius": radius * MOUNTAIN_CORE_FRACTION,
+			"height": definition.mountain_heights[index],
+		})
+	return blockers
+
+
+## Signed distance to the nearest hill footprint edge: negative inside,
+## positive outside, NO_HILL_DISTANCE when the map has no hills.
+static func hill_distance(definition: MapDefinition, x: float, z: float) -> float:
+	var count: int = hill_count(definition)
+	if count <= 0:
+		return NO_HILL_DISTANCE
+	var point := Vector2(x, z)
+	var best: float = INF
+	for index: int in range(count):
+		best = minf(best, point.distance_to(definition.hill_centers[index]) - maxf(definition.hill_radii[index], 0.0))
+	return best
+
+
+## True inside a hill footprint (walkable elevation). Positive [param margin]
+## shrinks the footprint.
+static func is_hill(definition: MapDefinition, x: float, z: float, margin: float = 0.0) -> bool:
+	return hill_distance(definition, x, z) <= -margin
+
+
+## Finite-difference terrain slope magnitude at (x, z) in degrees [0, 90).
+static func get_slope_degrees(definition: MapDefinition, x: float, z: float, step: float = SLOPE_SAMPLE_STEP) -> float:
+	var safe_step: float = maxf(step, 0.05)
+	var dx: float = (height_at(definition, x + safe_step, z) - height_at(definition, x - safe_step, z)) / (2.0 * safe_step)
+	var dz: float = (height_at(definition, x, z + safe_step) - height_at(definition, x, z - safe_step)) / (2.0 * safe_step)
+	return rad_to_deg(atan(sqrt(dx * dx + dz * dz)))
+
+
+## Peak rise (metres) added by mountain [param index] at (x, z): linear rocky
+## cone from `height` at the centre to `MOUNTAIN_SHOULDER_FRACTION * height`
+## at the core edge, then a steep smooth skirt to 0 at the wobbled footprint.
+static func _mountain_height_at(definition: MapDefinition, index: int, radius: float, height: float, x: float, z: float) -> float:
+	if radius <= 0.0 or height <= 0.0:
+		return 0.0
+	var dx: float = x - definition.mountain_centers[index].x
+	var dz: float = z - definition.mountain_centers[index].y
+	var dist_sq: float = dx * dx + dz * dz
+	var max_edge: float = radius * (1.0 + MOUNTAIN_WOBBLE_PRIMARY + MOUNTAIN_WOBBLE_SECONDARY)
+	if dist_sq >= max_edge * max_edge:
+		return 0.0
+	var dist: float = sqrt(dist_sq)
+	var core: float = radius * MOUNTAIN_CORE_FRACTION
+	if dist <= core:
+		var core_t: float = dist / core
+		return height * (1.0 - (1.0 - MOUNTAIN_SHOULDER_FRACTION) * core_t)
+	var edge: float = mountain_edge_radius(definition, index, atan2(dz, dx))
+	if dist >= edge:
+		return 0.0
+	var skirt_t: float = (edge - dist) / maxf(edge - core, 0.0001)
+	var smooth: float = skirt_t * skirt_t * (3.0 - 2.0 * skirt_t)
+	return height * MOUNTAIN_SHOULDER_FRACTION * smooth
+
+
+## Combined hill + mountain rise at (x, z). Overlapping features add up.
+static func _feature_height_at(definition: MapDefinition, x: float, z: float) -> float:
+	var total: float = 0.0
+	var hills: int = hill_count(definition)
+	for index: int in range(hills):
+		var radius: float = definition.hill_radii[index]
+		var height: float = definition.hill_heights[index]
+		if radius <= 0.0 or height <= 0.0:
+			continue
+		var d: float = Vector2(x, z).distance_to(definition.hill_centers[index])
+		if d >= radius:
+			continue
+		# Cosine bell: peak `height` at the centre, zero slope at the rim so
+		# hills blend smoothly into the valley and stay walkable.
+		total += height * 0.5 * (1.0 + cos(PI * d / radius))
+	var mountains: int = mountain_count(definition)
+	for index: int in range(mountains):
+		total += _mountain_height_at(
+			definition, index, definition.mountain_radii[index], definition.mountain_heights[index], x, z
+		)
+	return total
