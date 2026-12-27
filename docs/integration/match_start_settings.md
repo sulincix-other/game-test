@@ -15,7 +15,10 @@ New persisted boolean keys (section `[settings]` of `user://settings.cfg`):
 | `fog_start_explored` | `false` | Whole map starts explored (dimmed) instead of unexplored; enemies still require vision. |
 
 - `KEYS` and `DEFAULT_VALUES` include the three keys; non-bool stored values fall
-  back to the defaults above.
+  back to the defaults above. (Later pass: `KEYS`/`DEFAULT_VALUES` now hold 21
+  keys — the original 15 plus six accessibility settings documented in
+  `docs/integration/accessibility_settings.md`; `MATCH_OPTION_KEYS` and
+  `get_match_options()` remain the four setup-only keys below.)
 - `GameSettings.is_toggle_key(key)` returns `true` for all three keys.
 - `GameSettings.reset_defaults(path)` restores `true / true / false` and persists.
 - `GameSettings.MATCH_OPTION_KEYS` lists the three keys in a stable order.

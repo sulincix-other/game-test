@@ -68,12 +68,40 @@ const FONT_ROLES: Dictionary = {
 
 static var _cached_theme: Theme = null
 static var _cached_fonts: Dictionary = {}
+static var _cached_text_size: int = -1
 
 
-## Shared, lazily built theme for every menu, overlay and HUD root.
+## Current text-size multiplier from GameSettings (0.9 small, 1.0 normal,
+## 1.15 large). Global UI scale is applied separately by content_scale_factor.
+static func get_text_scale() -> float:
+	return GameSettings.get_text_size_scale()
+
+
+## Scales a base font size (design value at normal text size) by the active
+## text-size multiplier, with a readable floor of 8 px.
+static func scale_font_size(base: int) -> int:
+	return maxi(8, roundi(float(base) * get_text_scale()))
+
+
+## Scales a base pixel dimension (heights, paddings, chips) by the active
+## text-size multiplier so large text never clips fixed-height rows.
+static func scale_size(base: float) -> float:
+	return roundf(base * get_text_scale())
+
+
+## Shared, lazily built theme for every menu, overlay and HUD root. The theme
+## object is updated in place and emits changed when text_size changes, so
+## every Control already using it refreshes live without re-assignment.
 static func get_theme() -> Theme:
+	var current_text_size: int = int(GameSettings.get_value(&"text_size"))
 	if _cached_theme == null:
-		_cached_theme = _build_theme()
+		_cached_theme = Theme.new()
+		_cached_text_size = current_text_size
+		_populate_theme(_cached_theme)
+	elif current_text_size != _cached_text_size:
+		_cached_text_size = current_text_size
+		_populate_theme(_cached_theme)
+		_cached_theme.emit_changed()
 	return _cached_theme
 
 
@@ -224,10 +252,9 @@ static func tab_colors() -> Dictionary:
 
 # --- Theme assembly ------------------------------------------------------------
 
-static func _build_theme() -> Theme:
-	var theme := Theme.new()
+static func _populate_theme(theme: Theme) -> void:
 	theme.default_font = font(&"body")
-	theme.default_font_size = 15
+	theme.default_font_size = scale_font_size(15)
 	_build_label_base(theme)
 	_build_button_base(theme)
 	_build_panels(theme)
@@ -236,19 +263,24 @@ static func _build_theme() -> Theme:
 	_build_label_variations(theme)
 	_build_button_variations(theme)
 	_build_panel_variations(theme)
+
+
+static func _build_theme() -> Theme:
+	var theme := Theme.new()
+	_populate_theme(theme)
 	return theme
 
 
 static func _build_label_base(theme: Theme) -> void:
 	theme.set_font(&"font", &"Label", font(&"body"))
-	theme.set_font_size(&"font_size", &"Label", 15)
+	theme.set_font_size(&"font_size", &"Label", scale_font_size(15))
 	theme.set_color(&"font_color", &"Label", PARCHMENT)
 	theme.set_constant(&"line_spacing", &"Label", 0)
 
 
 static func _build_button_base(theme: Theme) -> void:
 	theme.set_font(&"font", &"Button", font(&"button"))
-	theme.set_font_size(&"font_size", &"Button", 16)
+	theme.set_font_size(&"font_size", &"Button", scale_font_size(16))
 	var colors: Dictionary = ghost_colors()
 	for key: Variant in colors.keys():
 		theme.set_color(StringName(str(key)), &"Button", colors[key] as Color)
@@ -269,13 +301,13 @@ static func _build_panels(theme: Theme) -> void:
 	tooltip_style.set_content_margin_all(8.0)
 	theme.set_stylebox(&"panel", &"TooltipPanel", tooltip_style)
 	theme.set_font(&"font", &"TooltipLabel", font(&"body"))
-	theme.set_font_size(&"font_size", &"TooltipLabel", 13)
+	theme.set_font_size(&"font_size", &"TooltipLabel", scale_font_size(13))
 	theme.set_color(&"font_color", &"TooltipLabel", PARCHMENT)
 
 
 static func _build_inputs(theme: Theme) -> void:
 	theme.set_font(&"font", &"LineEdit", font(&"strong"))
-	theme.set_font_size(&"font_size", &"LineEdit", 16)
+	theme.set_font_size(&"font_size", &"LineEdit", scale_font_size(16))
 	theme.set_color(&"font_color", &"LineEdit", PARCHMENT)
 	theme.set_color(&"font_placeholder_color", &"LineEdit", Color(DIM.r, DIM.g, DIM.b, 0.85))
 	theme.set_color(&"font_selected_color", &"LineEdit", INK)
@@ -305,7 +337,7 @@ static func _build_misc(theme: Theme) -> void:
 	var bar_fill := panel_box(GOLD, Color(0.0, 0.0, 0.0, 0.0), 4, 0)
 	theme.set_stylebox(&"background", &"ProgressBar", bar_bg)
 	theme.set_stylebox(&"fill", &"ProgressBar", bar_fill)
-	theme.set_font_size(&"font_size", &"ProgressBar", 13)
+	theme.set_font_size(&"font_size", &"ProgressBar", scale_font_size(13))
 	theme.set_color(&"font_color", &"ProgressBar", PARCHMENT)
 
 	# Sliders
@@ -365,7 +397,7 @@ static func _add_label_variation(
 ) -> void:
 	theme.set_type_variation(variation, &"Label")
 	theme.set_font(&"font", variation, font(role))
-	theme.set_font_size(&"font_size", variation, font_size)
+	theme.set_font_size(&"font_size", variation, scale_font_size(font_size))
 	theme.set_color(&"font_color", variation, color)
 	if shadow_outline > 0:
 		theme.set_color(&"font_shadow_color", variation, shadow_color)
@@ -402,7 +434,7 @@ static func _add_button_variation(
 	theme.set_type_variation(variation, &"Button")
 	theme.set_font(&"font", variation, font(&"button"))
 	if font_size > 0:
-		theme.set_font_size(&"font_size", variation, font_size)
+		theme.set_font_size(&"font_size", variation, scale_font_size(font_size))
 	for key: Variant in styles.keys():
 		theme.set_stylebox(StringName(str(key)), variation, styles[key] as StyleBox)
 	for key: Variant in colors.keys():
@@ -435,12 +467,12 @@ static func _build_panel_variations(theme: Theme) -> void:
 static func apply_button_role(button: Button, variation: StringName, font_size: int = 0) -> void:
 	button.theme_type_variation = variation
 	if font_size > 0:
-		button.add_theme_font_size_override("font_size", font_size)
+		button.add_theme_font_size_override("font_size", scale_font_size(font_size))
 
 
 ## Applies the slate input chrome (brass border, bright focus ring) to a LineEdit.
 static func apply_line_edit(edit: LineEdit, font_size: int = 16) -> void:
-	edit.add_theme_font_size_override("font_size", font_size)
+	edit.add_theme_font_size_override("font_size", scale_font_size(font_size))
 	edit.add_theme_color_override("font_color", PARCHMENT)
 	edit.add_theme_color_override("font_placeholder_color", Color(DIM.r, DIM.g, DIM.b, 0.85))
 	edit.add_theme_color_override("caret_color", BRASS_BRIGHT)

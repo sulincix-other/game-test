@@ -7,7 +7,11 @@ extends RefCounted
 ## headless display server), camera multipliers read by [RtsCameraController]
 ## HUD/startup visibility read by [SkirmishHud] / [SkirmishMatch], and audio
 ## volumes applied to Master/Music/SFX buses by [AudioSettingsApplier].
-## Key rebinding is not implemented yet.
+## Accessibility keys (UI scale, text size, colorblind palette, reduced motion,
+## toast duration, tooltip delay) are documented in
+## docs/integration/accessibility_settings.md. Key rebinding lives in the
+## separate [KeyBindingService] (user://keybinds.cfg) and is bootstrapped from
+## [method ensure_loaded] so boot paths need no extra wiring.
 
 const SETTINGS_PATH: String = "user://settings.cfg"
 const SECTION: String = "settings"
@@ -31,6 +35,12 @@ const DEFAULT_VALUES: Dictionary = {
 	&"master_volume": 100,
 	&"music_volume": 100,
 	&"sfx_volume": 100,
+	&"ui_scale": 1.0,
+	&"text_size": 1,
+	&"colorblind_mode": 0,
+	&"reduced_motion": false,
+	&"hud_toast_seconds": 4.0,
+	&"tooltip_delay_seconds": 0.35,
 }
 
 const KEYS: Array[StringName] = [
@@ -49,6 +59,12 @@ const KEYS: Array[StringName] = [
 	&"master_volume",
 	&"music_volume",
 	&"sfx_volume",
+	&"ui_scale",
+	&"text_size",
+	&"colorblind_mode",
+	&"reduced_motion",
+	&"hud_toast_seconds",
+	&"tooltip_delay_seconds",
 ]
 
 const MATCH_OPTION_KEYS: Array[StringName] = [
@@ -102,6 +118,59 @@ const CAMERA_RANGE_MAX: float = 2.0
 const VOLUME_MIN: int = 0
 const VOLUME_MAX: int = 100
 
+## Accessibility settings (docs/integration/accessibility_settings.md).
+## ui_scale is applied through Window.content_scale_factor (0.8..1.3, snapped
+## to 0.05); text_size is an enum scaled through BannerfallTheme.
+const UI_SCALE_MIN: float = 0.8
+const UI_SCALE_MAX: float = 1.3
+const UI_SCALE_STEP: float = 0.05
+const UI_SCALE_DEFAULT: float = 1.0
+
+const TEXT_SIZE_SMALL: int = 0
+const TEXT_SIZE_NORMAL: int = 1
+const TEXT_SIZE_LARGE: int = 2
+const TEXT_SIZE_MIN: int = TEXT_SIZE_SMALL
+const TEXT_SIZE_MAX: int = TEXT_SIZE_LARGE
+const TEXT_SIZE_DEFAULT: int = TEXT_SIZE_NORMAL
+const TEXT_SIZE_NAMES: Array[StringName] = [&"small", &"normal", &"large"]
+const TEXT_SIZE_LABELS: Array[String] = ["Small", "Normal", "Large"]
+const TEXT_SIZE_SCALES: Dictionary = {
+	TEXT_SIZE_SMALL: 0.9,
+	TEXT_SIZE_NORMAL: 1.0,
+	TEXT_SIZE_LARGE: 1.15,
+}
+
+const COLORBLIND_OFF: int = 0
+const COLORBLIND_DEUTERANOPIA: int = 1
+const COLORBLIND_PROTANOPIA: int = 2
+const COLORBLIND_TRITANOPIA: int = 3
+const COLORBLIND_HIGH_CONTRAST: int = 4
+const COLORBLIND_MIN: int = COLORBLIND_OFF
+const COLORBLIND_MAX: int = COLORBLIND_HIGH_CONTRAST
+const COLORBLIND_DEFAULT: int = COLORBLIND_OFF
+const COLORBLIND_NAMES: Array[StringName] = [
+	&"off", &"deuteranopia", &"protanopia", &"tritanopia", &"high_contrast",
+]
+const COLORBLIND_LABELS: Array[String] = [
+	"Off", "Deuteranopia", "Protanopia", "Tritanopia", "High contrast",
+]
+
+const TOAST_DURATION_MIN: float = 2.0
+const TOAST_DURATION_MAX: float = 8.0
+const TOAST_DURATION_DEFAULT: float = 4.0
+const TOOLTIP_DELAY_MIN: float = 0.0
+const TOOLTIP_DELAY_MAX: float = 2.0
+const TOOLTIP_DELAY_DEFAULT: float = 0.35
+
+const ACCESSIBILITY_KEYS: Array[StringName] = [
+	&"ui_scale",
+	&"text_size",
+	&"colorblind_mode",
+	&"reduced_motion",
+	&"hud_toast_seconds",
+	&"tooltip_delay_seconds",
+]
+
 static var _values: Dictionary = {}
 static var _bootstrapped: bool = false
 static var _save_path_override: String = ""
@@ -124,6 +193,9 @@ static func ensure_loaded(path: String = SETTINGS_PATH) -> void:
 		return
 	_bootstrapped = true
 	load_settings(path)
+	# Key rebinding lives in its own ConfigFile; bootstrapping it here covers
+	# every entry point that already calls GameSettings.ensure_loaded().
+	KeyBindingService.ensure_loaded()
 
 
 ## Loads settings from [param path]. Missing files or invalid entries fall back
@@ -259,6 +331,15 @@ static func is_starting_age_key(key: StringName) -> bool:
 static func apply_to_engine() -> void:
 	_ensure_defaults()
 	AudioSettingsApplier.apply_values(_values)
+	ProjectSettings.set_setting(
+		"gui/timers/tooltip_delay_sec",
+		float(_values.get(&"tooltip_delay_seconds", TOOLTIP_DELAY_DEFAULT))
+	)
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	if tree != null and tree.root != null:
+		var target_scale: float = float(_values.get(&"ui_scale", UI_SCALE_DEFAULT))
+		if not is_equal_approx(tree.root.content_scale_factor, target_scale):
+			tree.root.content_scale_factor = target_scale
 	if DisplayServer.get_name() == "headless":
 		return
 	var fullscreen: bool = int(_values.get(&"window_mode", WINDOW_MODE_WINDOWED)) == WINDOW_MODE_FULLSCREEN
@@ -289,8 +370,77 @@ static func is_toggle_key(key: StringName) -> bool:
 	return (
 		key == &"vsync_enabled" or key == &"camera_edge_pan"
 		or key == &"show_controls_in_match" or key == &"start_hud_visible"
+		or key == &"reduced_motion"
 		or (MATCH_OPTION_KEYS.has(key) and key != STARTING_AGE_KEY)
 	)
+
+
+## True when [param key] is one of the six persisted accessibility settings.
+static func is_accessibility_key(key: StringName) -> bool:
+	return ACCESSIBILITY_KEYS.has(key)
+
+
+## True when [param key] is the UI scale slider (0.8..1.3, step 0.05).
+static func is_ui_scale_key(key: StringName) -> bool:
+	return key == &"ui_scale"
+
+
+## True when [param key] is one of the enum accessibility choices.
+static func is_choice_key(key: StringName) -> bool:
+	return key == &"text_size" or key == &"colorblind_mode"
+
+
+## Font scale factor for [param value] (0 small 0.9, 1 normal 1.0, 2 large 1.15).
+static func get_text_size_scale(value: Variant = null) -> float:
+	var resolved: int = TEXT_SIZE_DEFAULT
+	if value == null:
+		resolved = int(get_value(&"text_size"))
+	else:
+		resolved = _sanitize(&"text_size", value) as int
+	return float(TEXT_SIZE_SCALES.get(resolved, 1.0))
+
+
+## Label for a text-size enum value ("Small", "Normal", "Large").
+static func get_text_size_label(value: Variant = null) -> String:
+	var resolved: int = int(get_value(&"text_size")) if value == null else int(_sanitize(&"text_size", value))
+	return String(TEXT_SIZE_LABELS[clampi(resolved, TEXT_SIZE_MIN, TEXT_SIZE_MAX)])
+
+
+## Stable name for a text-size enum value ("small", "normal", "large").
+static func get_text_size_name(value: Variant = null) -> StringName:
+	var resolved: int = int(get_value(&"text_size")) if value == null else int(_sanitize(&"text_size", value))
+	return TEXT_SIZE_NAMES[clampi(resolved, TEXT_SIZE_MIN, TEXT_SIZE_MAX)]
+
+
+## Label for a colorblind palette enum value ("Off" ... "High contrast").
+static func get_colorblind_label(value: Variant = null) -> String:
+	var resolved: int = int(get_value(&"colorblind_mode")) if value == null else int(_sanitize(&"colorblind_mode", value))
+	return String(COLORBLIND_LABELS[clampi(resolved, COLORBLIND_MIN, COLORBLIND_MAX)])
+
+
+## Stable name for a colorblind palette enum value ("off" ... "high_contrast").
+static func get_colorblind_name(value: Variant = null) -> StringName:
+	var resolved: int = int(get_value(&"colorblind_mode")) if value == null else int(_sanitize(&"colorblind_mode", value))
+	return COLORBLIND_NAMES[clampi(resolved, COLORBLIND_MIN, COLORBLIND_MAX)]
+
+
+## True when the reduced-motion setting is enabled.
+static func is_reduced_motion() -> bool:
+	return bool(get_value(&"reduced_motion"))
+
+
+## Clamped toast duration in seconds (2..8, default 4); reduced motion shortens
+## it further through [method get_effective_toast_seconds].
+static func get_toast_seconds() -> float:
+	return float(get_value(&"hud_toast_seconds"))
+
+
+## Toast lifetime after the reduced-motion preference is applied.
+static func get_effective_toast_seconds() -> float:
+	var seconds: float = get_toast_seconds()
+	if is_reduced_motion():
+		return minf(seconds, 2.0)
+	return seconds
 
 
 static func _ensure_defaults() -> void:
@@ -324,7 +474,51 @@ static func _sanitize(key: StringName, value: Variant) -> Variant:
 			return fallback
 		&"starting_age_id":
 			return String(normalize_starting_age_id(value))
+		&"ui_scale":
+			if typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT:
+				var scale_value: float = float(value)
+				if is_finite(scale_value):
+					var clamped: float = clampf(scale_value, UI_SCALE_MIN, UI_SCALE_MAX)
+					return snappedf(clamped, UI_SCALE_STEP)
+			return fallback
+		&"text_size":
+			return _sanitize_enum(value, TEXT_SIZE_NAMES, TEXT_SIZE_MIN, TEXT_SIZE_MAX, TEXT_SIZE_DEFAULT)
+		&"colorblind_mode":
+			return _sanitize_enum(
+				value, COLORBLIND_NAMES, COLORBLIND_MIN, COLORBLIND_MAX, COLORBLIND_DEFAULT
+			)
+		&"hud_toast_seconds":
+			if typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT:
+				var toast_value: float = float(value)
+				if is_finite(toast_value):
+					return clampf(toast_value, TOAST_DURATION_MIN, TOAST_DURATION_MAX)
+			return fallback
+		&"tooltip_delay_seconds":
+			if typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT:
+				var delay_value: float = float(value)
+				if is_finite(delay_value):
+					return clampf(delay_value, TOOLTIP_DELAY_MIN, TOOLTIP_DELAY_MAX)
+			return fallback
 		_:
 			if typeof(value) == TYPE_BOOL:
 				return value
 			return fallback
+
+
+## Sanitizes an integer enum setting (accepts integral numbers or stable names
+## from [param names]); invalid or out-of-range values fall back to [param fallback].
+static func _sanitize_enum(
+	value: Variant, names: Array[StringName], minimum: int, maximum: int, fallback: int
+) -> int:
+	if typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT:
+		var numeric: float = float(value)
+		var index: int = int(numeric)
+		if is_finite(numeric) and is_equal_approx(numeric, float(index)) and index >= minimum and index <= maximum:
+			return index
+		return fallback
+	if typeof(value) == TYPE_STRING or typeof(value) == TYPE_STRING_NAME:
+		var normalized: String = String(value).strip_edges().to_lower().replace("-", "_").replace(" ", "_")
+		for index: int in range(names.size()):
+			if String(names[index]) == normalized:
+				return index
+	return fallback

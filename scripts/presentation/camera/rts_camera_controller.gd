@@ -196,6 +196,14 @@ func is_edge_pan_active() -> bool:
 	return edge_pan_enabled and bool(GameSettings.get_value(&"camera_edge_pan"))
 
 
+## Effective smoothing rate: 0 when reduced_motion is enabled, which snaps pan
+## and zoom directly to their targets instead of easing toward them.
+func get_effective_smooth_speed() -> float:
+	if GameSettings.is_reduced_motion():
+		return 0.0
+	return smooth_speed
+
+
 ## Positive steps zoom in (reduce distance), negative steps zoom out.
 ## Each step scales with the current target distance, then clamps to
 ## [member min_distance]..[member max_distance] on every path.
@@ -311,8 +319,9 @@ func _smooth_toward_targets(delta: float) -> void:
 	_focus_target = _clamp_focus(_focus_target)
 	_distance_target = _clamp_distance(_distance_target)
 	var blend: float = 1.0
-	if smooth_speed > 0.0:
-		blend = 1.0 - exp(-smooth_speed * maxf(delta, 0.0))
+	var effective_speed: float = get_effective_smooth_speed()
+	if effective_speed > 0.0:
+		blend = 1.0 - exp(-effective_speed * maxf(delta, 0.0))
 	_focus_current = _clamp_focus(_focus_current.lerp(_focus_target, blend))
 	if _focus_current.distance_squared_to(_focus_target) <= FOCUS_SNAP_EPSILON_SQUARED:
 		_focus_current = _focus_target

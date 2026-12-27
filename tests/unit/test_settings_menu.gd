@@ -4,14 +4,20 @@ extends "res://tests/framework/test_case.gd"
 const OVERLAY_PATH: String = "res://scenes/ui/settings_overlay.tscn"
 const TEMP_PATH: String = "user://test_settings_menu.cfg"
 const MISSING_PATH: String = "user://__missing_settings_menu_test.cfg"
+const KEYBINDS_TEMP_PATH: String = "user://test_settings_menu_keybinds.cfg"
+const KEYBINDS_MISSING_PATH: String = "user://__missing_settings_menu_keybinds.cfg"
 
 const REQUIRED_ACTIONS: Array[StringName] = [
 	&"camera_pan_up", &"camera_pan_down", &"camera_pan_left", &"camera_pan_right",
 	&"camera_drag", &"camera_zoom_in", &"camera_zoom_out",
 	&"camera_rotate_left", &"camera_rotate_right", &"focus_selection",
-	&"select", &"add_to_selection", &"command", &"queue_order", &"attack_move",
-	&"stop", &"cycle_stance", &"toggle_build_menu",
+	&"select", &"add_to_selection", &"command", &"force_gather", &"queue_order",
+	&"attack_move", &"stop", &"cycle_stance", &"toggle_build_menu",
 	&"group_1", &"group_2", &"group_3", &"group_4", &"group_5",
+	&"select_idle_worker", &"select_all_army",
+	&"toggle_hero_mode", &"hero_sprint", &"hero_attack", &"hero_ranged_aim",
+	&"hero_skill_mount", &"hero_skill_mend", &"hero_skill_retinue", &"hero_skill_nation",
+	&"carry_sheep", &"toggle_combat_log",
 	&"cancel_action", &"toggle_hud", &"restart_match",
 ]
 
@@ -20,17 +26,22 @@ func before_each() -> void:
 	_delete_temp()
 	GameSettings.load_settings(MISSING_PATH)
 	GameSettings.set_save_path_override(TEMP_PATH)
+	KeyBindingService.load_and_apply(KEYBINDS_MISSING_PATH)
+	KeyBindingService.set_save_path_override(KEYBINDS_TEMP_PATH)
 
 
 func after_each() -> void:
 	GameSettings.set_save_path_override("")
+	KeyBindingService.set_save_path_override("")
+	KeyBindingService.reset_all()
 	_delete_temp()
 	GameSettings.load_settings(MISSING_PATH)
 
 
 func _delete_temp() -> void:
-	if FileAccess.file_exists(TEMP_PATH):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(TEMP_PATH))
+	for path: String in [TEMP_PATH, KEYBINDS_TEMP_PATH]:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 
 func _spawn_overlay() -> SettingsOverlay:
@@ -135,6 +146,9 @@ func test_game_tab_widgets_apply_emit_and_persist() -> void:
 		"Match rules live in Game Setup.",
 		"Changes are saved automatically.", "Windowed", "Fullscreen",
 		"Reset defaults", "Done", "×1.00",
+		"ACCESSIBILITY", "UI scale", "Text size", "Colorblind palette",
+		"Reduced motion", "Toast duration", "Tooltip delay",
+		"100%", "4.0 s", "0.35 s", "Rebind", "Reset all bindings",
 	]:
 		assert_true(joined.contains(text), "Game tab exposes '%s'" % text)
 	# Setup-only match rules were removed from the shared/in-match overlay.
@@ -167,6 +181,13 @@ func test_game_tab_widgets_apply_emit_and_persist() -> void:
 	assert_not_null(_find_named(overlay, "Toggle_start_hud_visible"), "start HUD toggle exists")
 	assert_not_null(_find_named(overlay, "WindowedButton"), "Windowed segment exists")
 	assert_not_null(_find_named(overlay, "FullscreenButton"), "Fullscreen segment exists")
+	assert_not_null(_find_named(overlay, "Group_Accessibility"), "ACCESSIBILITY group card exists")
+	assert_not_null(_find_named(overlay, "Slider_ui_scale"), "UI scale slider exists")
+	assert_not_null(_find_named(overlay, "Choice_text_size"), "text size choice exists")
+	assert_not_null(_find_named(overlay, "Choice_colorblind_mode"), "colorblind palette choice exists")
+	assert_not_null(_find_named(overlay, "Toggle_reduced_motion"), "reduced motion toggle exists")
+	assert_not_null(_find_named(overlay, "Slider_hud_toast_seconds"), "toast duration slider exists")
+	assert_not_null(_find_named(overlay, "Slider_tooltip_delay_seconds"), "tooltip delay slider exists")
 
 	var changes: Array[Array] = []
 	overlay.setting_changed.connect(func(key: StringName, value: Variant) -> void:
@@ -261,6 +282,12 @@ func test_reset_defaults_button_restores_overlay_settings_and_keeps_match_rules(
 	overlay.set_slider_value(&"master_volume", 30)
 	overlay.set_slider_value(&"music_volume", 0)
 	overlay.set_slider_value(&"sfx_volume", 65)
+	overlay.set_slider_value(&"ui_scale", 1.2)
+	overlay.set_choice_value(&"text_size", GameSettings.TEXT_SIZE_LARGE)
+	overlay.set_choice_value(&"colorblind_mode", GameSettings.COLORBLIND_DEUTERANOPIA)
+	overlay.press_setting(&"reduced_motion")
+	overlay.set_slider_value(&"hud_toast_seconds", 6.0)
+	overlay.set_slider_value(&"tooltip_delay_seconds", 1.0)
 	var reset_events: Array[StringName] = []
 	overlay.setting_changed.connect(func(key: StringName, _value: Variant) -> void:
 		reset_events.append(key)
@@ -286,6 +313,13 @@ func test_reset_defaults_button_restores_overlay_settings_and_keeps_match_rules(
 	assert_eq((_find_named(overlay, "Value_master_volume") as Label).text, "100%", "master volume label reset")
 	assert_eq((_find_named(overlay, "Value_music_volume") as Label).text, "100%", "music volume label reset")
 	assert_eq((_find_named(overlay, "Value_sfx_volume") as Label).text, "100%", "sfx volume label reset")
+	assert_eq((_find_named(overlay, "Value_ui_scale") as Label).text, "100%", "UI scale label reset")
+	assert_eq((_find_named(overlay, "Choice_text_size") as OptionButton).selected, 1, "text size choice reset")
+	assert_eq((_find_named(overlay, "Choice_colorblind_mode") as OptionButton).selected, 0, "colorblind choice reset")
+	assert_eq((_find_named(overlay, "Toggle_reduced_motion") as Button).text, "Off", "reduced motion reset")
+	assert_eq((_find_named(overlay, "Value_hud_toast_seconds") as Label).text, "4.0 s", "toast label reset")
+	assert_eq((_find_named(overlay, "Value_tooltip_delay_seconds") as Label).text, "0.35 s", "tooltip delay label reset")
+	assert_almost_eq(get_scene_tree().root.content_scale_factor, 1.0, 0.001, "UI scale applied to window scale")
 	assert_eq(AudioSettingsApplier.get_bus_volume(AudioSettingsApplier.BUS_MASTER), 100, "master bus reset")
 	assert_eq(AudioSettingsApplier.get_bus_volume(AudioSettingsApplier.BUS_MUSIC), 100, "music bus reset")
 	assert_eq(AudioSettingsApplier.get_bus_volume(AudioSettingsApplier.BUS_SFX), 100, "sfx bus reset")
@@ -323,10 +357,11 @@ func test_game_tab_without_match_rules_fits_without_scrolling_or_clipping() -> v
 	for group_node: Control in [left, right]:
 		assert_true(tab_rect.grow(1.5).encloses(group_node.get_global_rect()), "game column fits tab without scroll (%s)" % group_node.get_global_rect())
 		assert_true(panel_rect.grow(1.0).encloses(group_node.get_global_rect()), "game column inside panel")
-	assert_eq(right.get_child_count(), 1, "right column hosts only the INTERFACE card")
+	assert_eq(right.get_child_count(), 2, "right column hosts the ACCESSIBILITY and INTERFACE cards")
+	assert_not_null(_find_named(overlay, "Group_Accessibility"), "ACCESSIBILITY card exists")
 	assert_not_null(_find_named(overlay, "Group_Interface"), "INTERFACE card exists")
 	assert_eq(left.get_child_count(), 3, "left column hosts DISPLAY, CAMERA and AUDIO")
-	assert_eq(tab_rect.grow(1.5).encloses(right.get_global_rect()), true, "INTERFACE card fully visible without scroll")
+	assert_eq(tab_rect.grow(1.5).encloses(right.get_global_rect()), true, "ACCESSIBILITY and INTERFACE cards fully visible without scroll")
 	for key: StringName in GameSettings.KEYS:
 		if GameSettings.MATCH_OPTION_KEYS.has(key):
 			continue
@@ -364,10 +399,11 @@ func test_controls_tab_rows_cover_required_actions_from_input_map() -> void:
 		return
 	overlay.open(&"controls")
 	var groups: Array[Dictionary] = overlay.get_controls_groups()
-	assert_eq(groups.size(), 3, "three control groups")
+	assert_eq(groups.size(), 4, "four control groups")
 	assert_eq(String(groups[0].get("name", "")), "CAMERA")
 	assert_eq(String(groups[1].get("name", "")), "SELECTION & ORDERS")
-	assert_eq(String(groups[2].get("name", "")), "MATCH & HUD")
+	assert_eq(String(groups[2].get("name", "")), "HERO & ACTIONS")
+	assert_eq(String(groups[3].get("name", "")), "MATCH & HUD")
 	var flat: Array[Dictionary] = overlay.get_control_rows_flat()
 	var seen_actions: Array[StringName] = []
 	var labels_by_action: Dictionary = {}
@@ -385,14 +421,17 @@ func test_controls_tab_rows_cover_required_actions_from_input_map() -> void:
 			seen_actions.append(action_name)
 			labels_by_action[action_name] = row_label
 			keys_by_action[action_name] = keys
+	assert_eq(KeyBindingService.get_actions().size(), REQUIRED_ACTIONS.size(), "39 managed rebind actions")
 	for action: StringName in REQUIRED_ACTIONS:
 		assert_true(InputMap.has_action(action), "InputMap has %s" % action)
+		assert_true(KeyBindingService.has_action(action), "KeyBindingService manages %s" % action)
 		assert_true(seen_actions.has(action), "controls tab covers action %s" % action)
 		var expected_keys: Array[String] = SettingsOverlay.get_action_key_labels(action)
 		assert_false(expected_keys.is_empty(), "action %s has formatted keys" % action)
 		var row_keys: Array = keys_by_action.get(action, []) as Array
 		for expected_key: String in expected_keys:
 			assert_true(row_keys.has(expected_key), "%s row lists key %s from InputMap" % [action, expected_key])
+		assert_not_null(overlay.get_rebind_button(action), "Rebind button exists for %s" % action)
 	# Specific labels required by the contract.
 	assert_eq(labels_by_action.get(&"cancel_action", ""), "Cancel action / Menu")
 	assert_eq(labels_by_action.get(&"toggle_hud", ""), "Hide / show HUD")
@@ -402,12 +441,16 @@ func test_controls_tab_rows_cover_required_actions_from_input_map() -> void:
 	assert_eq(labels_by_action.get(&"toggle_build_menu", ""), "Build menu")
 	assert_eq(labels_by_action.get(&"focus_selection", ""), "Focus selection")
 	assert_eq(labels_by_action.get(&"group_5", ""), "Group 5")
+	assert_eq(labels_by_action.get(&"hero_skill_mount", ""), "Hero skill: Mount")
+	assert_eq(labels_by_action.get(&"carry_sheep", ""), "Carry sheep")
+	assert_eq(labels_by_action.get(&"toggle_combat_log", ""), "Combat log")
 	assert_eq(keys_by_action.get(&"camera_pan_up", []), ["W", "↑"] as Array[String], "pan up shows W and ↑")
-	assert_eq(keys_by_action.get(&"camera_zoom_in", []), ["Wheel Up", "Wheel Down"] as Array[String], "zoom row lists wheel up/down")
+	assert_eq(keys_by_action.get(&"camera_zoom_in", []), ["Wheel Up"] as Array[String], "zoom in row lists wheel up")
+	assert_eq(keys_by_action.get(&"camera_zoom_out", []), ["Wheel Down"] as Array[String], "zoom out row lists wheel down")
 	assert_eq(keys_by_action.get(&"select", []), ["Left Click"] as Array[String])
 	assert_eq(keys_by_action.get(&"command", []), ["Right Click"] as Array[String])
-	assert_eq(keys_by_action.get(&"camera_rotate_left", []), ["Q", "E"] as Array[String], "rotate row lists Q/E")
-	assert_eq(keys_by_action.get(&"camera_rotate_right", []), ["Q", "E"] as Array[String])
+	assert_eq(keys_by_action.get(&"camera_rotate_left", []), ["Q"] as Array[String], "rotate left row lists Q")
+	assert_eq(keys_by_action.get(&"camera_rotate_right", []), ["E"] as Array[String], "rotate right row lists E")
 	assert_false(edge_row.is_empty(), "Edge pan row present")
 	assert_eq(edge_row.get("keys", []), ["Move cursor to screen edge", "On/Off in Settings"] as Array[String])
 	var match_group: Dictionary = _group_by_name(groups, "MATCH & HUD")
@@ -416,23 +459,24 @@ func test_controls_tab_rows_cover_required_actions_from_input_map() -> void:
 		"Right-click = context command (move, gather, attack, build, rally)",
 		"MATCH & HUD carries the context-command note"
 	)
-	# Visual tree: generated rows and note are present on the Controls tab.
+	# Visual tree: generated rows, Rebind buttons and note are present.
 	var labels: Array[String] = []
 	_collect_labels(overlay, labels)
 	var joined: String = "\n".join(labels)
 	for text: String in [
-		"CAMERA", "SELECTION & ORDERS", "MATCH & HUD", "Pan up", "Focus selection",
-		"Cancel action / Menu", "Hide / show HUD", "Restart / new skirmish", "Group 1",
-		"Group 5", "Cycle stance", "Build menu",
+		"CAMERA", "SELECTION & ORDERS", "HERO & ACTIONS", "MATCH & HUD", "Pan up",
+		"Focus selection", "Cancel action / Menu", "Hide / show HUD", "Restart / new skirmish",
+		"Group 1", "Group 5", "Cycle stance", "Build menu", "Rebind", "Reset all bindings",
 		"Move cursor to screen edge · On/Off in Settings",
 		"Right-click = context command (move, gather, attack, build, rally)",
 	]:
 		assert_true(joined.contains(text), "Controls tab shows '%s'" % text)
 	var left: VBoxContainer = overlay.get_node(^"%ControlsLeftColumn") as VBoxContainer
 	var right: VBoxContainer = overlay.get_node(^"%ControlsRightColumn") as VBoxContainer
-	assert_eq(left.get_child_count(), 2, "left column holds CAMERA + MATCH & HUD")
-	assert_eq(right.get_child_count(), 1, "right column holds SELECTION & ORDERS")
-
+	assert_eq(left.get_child_count(), 3, "left column holds toolbar + CAMERA + HERO & ACTIONS")
+	assert_eq(right.get_child_count(), 2, "right column holds SELECTION & ORDERS + MATCH & HUD")
+	assert_not_null(_find_named(overlay, "ControlsToolbar"), "rebind toolbar card exists")
+	assert_not_null(_find_named(overlay, "ResetAllBindingsButton"), "Reset all bindings button exists")
 
 func test_escape_closes_and_consumes_input() -> void:
 	var overlay: SettingsOverlay = await _spawn_overlay()
@@ -534,8 +578,12 @@ func test_overlay_blocks_clicks_and_fits_1600x900_and_1280x720() -> void:
 			var card_rect: Rect2 = card.get_global_rect()
 			assert_true(card_rect.position.x >= tab_rect.position.x - 1.0, "card left inside tab")
 			assert_true(card_rect.end.x <= tab_rect.end.x + 1.0, "card right inside tab")
-			assert_true(card_rect.position.y >= tab_rect.position.y - 1.0, "card top inside tab")
-			assert_true(card_rect.end.y <= tab_rect.end.y + 1.0, "card bottom visible without scroll at 1600x900 (%s vs %s)" % [card_rect, tab_rect])
+			assert_true(card_rect.position.y >= tab_rect.position.y - 1.0, "card top inside tab layout")
+	# The Controls tab grew with per-action Rebind rows, so it scrolls vertically
+	# inside the panel instead of clipping cards out of the window.
+	var controls_scroll: ScrollContainer = overlay.get_node(^"%ControlsTab") as ScrollContainer
+	assert_true(controls_scroll.get_v_scroll_bar().max_value > controls_scroll.size.y, "Controls tab scrolls vertically")
+	assert_true(panel_rect.grow(1.0).encloses(tab_rect), "Controls tab stays inside the panel while scrolling")
 	# 1280x720 window: canvas_items stretch keeps the logical 1600x900 canvas and
 	# scales the overlay panel inside the physical 1280x720 window.
 	var tree: SceneTree = get_scene_tree()
@@ -608,3 +656,117 @@ func test_audio_volume_sliders_apply_to_buses_emit_and_persist() -> void:
 	assert_true(GameSettings.load_settings(TEMP_PATH), "saved audio file loads")
 	# Reset saved defaults to the file, so loading restores 100% (validated above).
 
+
+
+func test_accessibility_rows_and_layouts_scale_without_clipping() -> void:
+	var overlay: SettingsOverlay = await _spawn_overlay()
+	if overlay == null:
+		return
+	var tree: SceneTree = get_scene_tree()
+	var previous_size: Vector2i = tree.root.size
+	overlay.open(&"game")
+	await wait_physics_frames(2)
+	var panel: Control = overlay.get_node(^"Root/Center/PanelBorder") as Control
+	var root_control: Control = overlay.get_overlay_root()
+	var default_label: Label = _find_named(overlay.get_setting_control(&"window_mode"), "Label") as Label
+	assert_not_null(default_label)
+	if default_label != null:
+		assert_eq(default_label.get_theme_font_size("font_size"), 15, "normal row label font 15")
+	# New accessibility rows apply through the same live path as the UI.
+	var changes: Array[Array] = []
+	overlay.setting_changed.connect(func(key: StringName, value: Variant) -> void:
+		changes.append([key, value])
+	)
+	assert_true(overlay.set_slider_value(&"ui_scale", 1.2), "UI scale slider accepted")
+	assert_almost_eq(float(GameSettings.get_value(&"ui_scale")), 1.2, 0.001)
+	assert_eq((_find_named(overlay, "Value_ui_scale") as Label).text, "120%", "UI scale label shows percent")
+	assert_true(overlay.set_slider_value(&"ui_scale", 9.0), "UI scale clamps")
+	assert_almost_eq(float(GameSettings.get_value(&"ui_scale")), 1.3, 0.001, "UI scale clamps to 130%")
+	assert_almost_eq(tree.root.content_scale_factor, 1.3, 0.001, "UI scale applied to window")
+	assert_true(overlay.set_choice_value(&"text_size", GameSettings.TEXT_SIZE_LARGE), "text size choice accepted")
+	assert_eq(GameSettings.get_value(&"text_size"), 2)
+	assert_eq(overlay.get_choice_control(&"text_size").selected, 2, "choice reflects large text")
+	var large_label: Label = _find_named(overlay.get_setting_control(&"window_mode"), "Label") as Label
+	assert_not_null(large_label, "row label rebuilt after text scale change")
+	if large_label != null:
+		assert_eq(large_label.get_theme_font_size("font_size"), 17, "large text scales row label to 17")
+	assert_true(overlay.press_setting(&"reduced_motion"), "reduced motion toggle accepted")
+	assert_eq(GameSettings.get_value(&"reduced_motion"), true)
+	assert_true(overlay.set_choice_value(&"colorblind_mode", GameSettings.COLORBLIND_TRITANOPIA))
+	assert_eq(GameSettings.get_value(&"colorblind_mode"), 3)
+	assert_true(overlay.set_slider_value(&"hud_toast_seconds", 6.5))
+	assert_almost_eq(float(GameSettings.get_value(&"hud_toast_seconds")), 6.5, 0.001)
+	assert_eq((_find_named(overlay, "Value_hud_toast_seconds") as Label).text, "6.5 s")
+	assert_true(overlay.set_slider_value(&"tooltip_delay_seconds", 0.9))
+	assert_eq((_find_named(overlay, "Value_tooltip_delay_seconds") as Label).text, "0.90 s")
+	var config := ConfigFile.new()
+	assert_eq(config.load(TEMP_PATH), OK, "auto-saved settings file readable")
+	assert_almost_eq(float(config.get_value(&"settings", "ui_scale", 0.0)), 1.3, 0.001, "ui_scale persisted")
+	assert_eq(int(config.get_value(&"settings", "text_size", -1)), 2, "text_size persisted")
+	assert_eq(int(config.get_value(&"settings", "colorblind_mode", -1)), 3, "colorblind_mode persisted")
+	assert_eq(bool(config.get_value(&"settings", "reduced_motion", false)), true, "reduced_motion persisted")
+	assert_almost_eq(float(config.get_value(&"settings", "hud_toast_seconds", 0.0)), 6.5, 0.001, "toast persisted")
+	assert_almost_eq(float(config.get_value(&"settings", "tooltip_delay_seconds", 0.0)), 0.9, 0.001, "tooltip delay persisted")
+	# Layout matrix: every (window, ui_scale, text_size) keeps the panel inside
+	# the logical viewport and rows inside the panel horizontally.
+	for window_size: Vector2i in [Vector2i(1600, 900), Vector2i(1280, 720)]:
+		if tree.root.size != window_size:
+			tree.root.size = window_size
+			await tree.process_frame
+			await tree.process_frame
+		for ui_scale: float in [0.8, 1.0, 1.3]:
+			overlay.set_slider_value(&"ui_scale", ui_scale)
+			for text_size_value: int in [0, 1, 2]:
+				overlay.set_choice_value(&"text_size", text_size_value)
+				await wait_physics_frames(2)
+				overlay.open(&"game")
+				await wait_physics_frames(2)
+				var root_rect: Rect2 = root_control.get_global_rect()
+				var panel_rect: Rect2 = panel.get_global_rect()
+				assert_true(root_rect.grow(1.0).encloses(panel_rect), "panel fits logical viewport at %s scale %.2f text %d (%s vs %s)" % [str(window_size), ui_scale, text_size_value, str(panel_rect), str(root_rect)])
+				for key: StringName in GameSettings.KEYS:
+					if GameSettings.MATCH_OPTION_KEYS.has(key):
+						continue
+					var row: Control = overlay.get_setting_control(key)
+					assert_not_null(row, "row exists for %s at scale %.2f text %d" % [String(key), ui_scale, text_size_value])
+					if row == null:
+						continue
+					var row_rect: Rect2 = row.get_global_rect()
+					assert_true(row_rect.position.x >= panel_rect.position.x - 1.0 and row_rect.end.x <= panel_rect.end.x + 1.0, "row %s inside panel horizontally at %s scale %.2f text %d" % [String(key), str(window_size), ui_scale, text_size_value])
+					var row_label: Label = _find_named(row, "Label") as Label
+					if row_label != null and row_label.get_parent() is HBoxContainer:
+						for line_child: Node in row_label.get_parent().get_children():
+							var child_control: Control = line_child as Control
+							if child_control == null:
+								continue
+							var child_rect: Rect2 = child_control.get_global_rect()
+							assert_true(child_rect.position.x >= row_rect.position.x - 1.0 and child_rect.end.x <= row_rect.end.x + 1.0, "row %s child inside row horizontally at %s scale %.2f text %d (%s vs %s)" % [String(key), str(window_size), ui_scale, text_size_value, str(child_rect), str(row_rect)])
+				var physical: Rect2 = Rect2(panel_rect.position * tree.root.get_final_transform().get_scale(), panel_rect.size * tree.root.get_final_transform().get_scale())
+				# With canvas_items stretch the logical root already excludes the window scale;
+				# panel physically covers at most window_size at scale 1.0 and fits with content_scale_factor.
+				assert_true(physical.size.x <= float(window_size.x) + 1.0, "panel width fits physical window %s" % str(window_size))
+				# Controls tab and capture dialog at this scale.
+				overlay.select_tab(&"controls")
+				await wait_physics_frames(2)
+				var controls_tab: Control = overlay.get_node(^"%ControlsTab") as Control
+				var tab_rect: Rect2 = controls_tab.get_global_rect()
+				var panel_rect2: Rect2 = panel.get_global_rect()
+				assert_true(panel_rect2.grow(1.0).encloses(tab_rect), "Controls tab inside panel at %s scale %.2f text %d" % [str(window_size), ui_scale, text_size_value])
+				assert_true(overlay.start_rebind_capture(&"camera_pan_up"), "capture opens at scaled layout")
+				await wait_physics_frames(1)
+				var capture_panel: Control = _find_named(overlay, "CapturePanel") as Control
+				assert_not_null(capture_panel, "capture panel exists")
+				if capture_panel != null:
+					var capture_rect: Rect2 = capture_panel.get_global_rect()
+					assert_true(root_rect.grow(1.0).encloses(capture_rect), "capture dialog fits logical viewport at %s scale %.2f text %d (%s)" % [str(window_size), ui_scale, text_size_value, str(capture_rect)])
+				overlay.cancel_rebind_capture()
+	# Restore defaults and window size.
+	overlay.set_choice_value(&"text_size", GameSettings.TEXT_SIZE_NORMAL)
+	overlay.set_slider_value(&"ui_scale", 1.0)
+	overlay.select_tab(&"game")
+	await wait_physics_frames(2)
+	assert_almost_eq(tree.root.content_scale_factor, 1.0, 0.001, "UI scale restored to 1.0")
+	assert_eq(GameSettings.get_value(&"text_size"), 1, "text size restored to normal")
+	tree.root.size = previous_size
+	await tree.process_frame
+	await tree.process_frame
