@@ -691,7 +691,11 @@ static func get_hero_roster() -> Array[Dictionary]:
 			continue
 		var skill_id: StringName = HeroSkillRules.get_nation_skill_id(nation_id)
 		var skill_name: String = _ability_display_name(skill_id)
-		var recall_cost: Dictionary = hero.get_recall_cost()
+		var recall_cost: Dictionary = {"gold": 150, "food": 100}
+		if hero.has_method("get_recall_cost"):
+			var raw_recall_cost: Variant = hero.call("get_recall_cost")
+			if raw_recall_cost is Dictionary:
+				recall_cost = raw_recall_cost as Dictionary
 		var detail: String = "HP %s · Move %s · Attack %s · Recall %s." % [
 			_format_number(hero.max_health), _format_number(hero.move_speed),
 			_format_number(hero.attack_damage), format_cost(recall_cost),

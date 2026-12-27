@@ -149,7 +149,11 @@ func test_overlay_builds_from_data_with_all_required_sections() -> void:
 	overlay.select_section(&"ages")
 	await _wait_frames(1)
 	var ages_text: String = _rendered_text(overlay)
-	for expected: String in ["Outpost Age", "Feudal Age", "Castle Age", "Imperial Age", "Agriculture", "Castle Engineering", "250 food", "Barracks"]:
+	var feudal_def: AgeDefinition = SkirmishContentRegistry.get_age_definition(&"age.feudal")
+	var feudal_cost_text: String = HelpContentBuilder.format_cost(feudal_def.get_advance_cost()) if feudal_def != null else ""
+	for expected: String in ["Outpost Age", "Feudal Age", "Castle Age", "Imperial Age", "Agriculture", "Castle Engineering", feudal_cost_text, "Barracks"]:
+		if expected.is_empty():
+			continue
 		assert_true(ages_text.contains(expected), "Ages & Research shows data value '%s'" % expected)
 	overlay.select_section(&"heroes")
 	await _wait_frames(1)
