@@ -275,9 +275,9 @@ func test_authored_scene_water_nodes_and_navigation_through_fords() -> void:
 		assert_true(zone.has("center") and zone.has("radius"), "zone exposes center/radius")
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -290,8 +290,8 @@ func test_land_unit_routes_via_ford_and_direct_water_move_is_blocked() -> void:
 	if definition == null:
 		return
 	var world: SkirmishWorld = _create_world(map)
-	var player_camp: BuildingEntity = _campfire(world, PLAYER)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var player_camp: BuildingEntity = _town_center(world, PLAYER)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	assert_not_null(player_camp)
 	assert_not_null(enemy_camp)
 	if player_camp == null or enemy_camp == null:
@@ -399,8 +399,8 @@ func test_rebuild_for_definition_2027_replaces_content_and_restarts_world() -> v
 			0.01, "rebuilt pos %d" % index
 		)
 		assert_eq(node.get_max_amount(), int(entry["amount"]), "rebuilt amount %d" % index)
-	var player_camp: BuildingEntity = _campfire(world, PLAYER)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var player_camp: BuildingEntity = _town_center(world, PLAYER)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	assert_not_null(player_camp)
 	assert_not_null(enemy_camp)
 	if player_camp != null:

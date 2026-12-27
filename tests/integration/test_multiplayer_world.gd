@@ -50,19 +50,19 @@ func _create_world(
 	return world
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
 
-## Root building that can currently train workers (town center; legacy campfire).
+## Root building that can currently train workers (town center).
 func _worker_trainer(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
 		if building.definition != null and building.definition.trains.has(&"unit.worker"):
 			return building
-	return _campfire(world, player_id)
+	return _town_center(world, player_id)
 
 
 func _workers(world: SkirmishWorld, player_id: int) -> Array[SkirmishUnitEntity]:
@@ -153,7 +153,7 @@ func _is_open_spot(
 func _find_arena(world: SkirmishWorld) -> Vector3:
 	var camps: Array[BuildingEntity] = []
 	for player_id: int in world.get_active_player_ids():
-		var camp: BuildingEntity = _campfire(world, player_id)
+		var camp: BuildingEntity = _town_center(world, player_id)
 		if camp != null:
 			camps.append(camp)
 	var bounds: Rect2 = world.get_bounds()
@@ -201,8 +201,8 @@ func test_four_player_ffa_spawns_hostiles_and_elimination_order() -> void:
 				assert_eq(controller.get_player_id(), player_id)
 				assert_false(controller.is_enabled(), "AI disabled for test")
 		var spawn: Vector3 = map.get_spawn_position_for(player_id)
-		var camp: BuildingEntity = _campfire(world, player_id)
-		assert_not_null(camp, "player %d campfire" % player_id)
+		var camp: BuildingEntity = _town_center(world, player_id)
+		assert_not_null(camp, "player %d town center" % player_id)
 		if camp != null:
 			assert_less_equal(_planar(camp.global_position, spawn), 0.01, "camp at spawn %d" % player_id)
 		assert_eq(world.get_buildings(player_id).size(), 1, "one starting building %d" % player_id)
@@ -266,11 +266,11 @@ func test_four_player_ffa_spawns_hostiles_and_elimination_order() -> void:
 	world.match_ended.connect(
 		func(winner_player_id: int) -> void: ended.append(winner_player_id)
 	)
-	var camp4: BuildingEntity = _campfire(world, 4)
+	var camp4: BuildingEntity = _town_center(world, 4)
 	assert_not_null(camp4)
 	if camp4 != null:
 		camp4.get_state().apply_damage(99999.0)
-	assert_false(world.is_player_eliminated(4), "loss of campfire alone keeps player 4 alive")
+	assert_false(world.is_player_eliminated(4), "loss of town center alone keeps player 4 alive")
 	assert_false(world.is_match_over(), "roster world waits for entity elimination")
 	assert_eq(eliminated, [] as Array[int])
 	_eliminate_player(world, 4)
@@ -324,8 +324,8 @@ func test_two_v_two_diplomacy_shared_vision_and_victory() -> void:
 	# Same-team units never damage or auto-attack each other.
 	var militia1: SkirmishUnitEntity = _first_non_worker(world, 1)
 	var militia3: SkirmishUnitEntity = _first_non_worker(world, 3)
-	var camp1: BuildingEntity = _campfire(world, 1)
-	var camp3: BuildingEntity = _campfire(world, 3)
+	var camp1: BuildingEntity = _town_center(world, 1)
+	var camp3: BuildingEntity = _town_center(world, 3)
 	assert_not_null(militia1)
 	assert_not_null(militia3)
 	assert_not_null(camp1)
@@ -397,7 +397,7 @@ func test_two_v_two_diplomacy_shared_vision_and_victory() -> void:
 	)
 	assert_greater(
 		_planar(camp1.global_position, enemy2.global_position), 13.0,
-		"enemy unit is outside viewer 1 own campfire vision"
+		"enemy unit is outside viewer 1 own town center vision"
 	)
 	assert_false(
 		world.is_entity_visible_to(2, camp1),
@@ -420,7 +420,7 @@ func test_two_v_two_diplomacy_shared_vision_and_victory() -> void:
 			enemy2.get_health(), hostile_hp_before - 1.0,
 			"tower fires at a hostile unit in range"
 		)
-		camp3 = _campfire(world, 3)
+		camp3 = _town_center(world, 3)
 		assert_not_null(camp3)
 		if camp3 != null:
 			_place_unit(world, enemy2, camp3.global_position + Vector3(3.0, 0.0, 0.0))
@@ -573,8 +573,8 @@ func test_eight_player_huge_boots_and_advances_deterministically() -> void:
 	for player_id: int in range(1, 9):
 		for world: SkirmishWorld in [world_a, world_b]:
 			var spawn: Vector3 = map.get_spawn_position_for(player_id)
-			var camp: BuildingEntity = _campfire(world, player_id)
-			assert_not_null(camp, "player %d campfire exists" % player_id)
+			var camp: BuildingEntity = _town_center(world, player_id)
+			assert_not_null(camp, "player %d town center exists" % player_id)
 			if camp != null:
 				assert_less_equal(
 					_planar(camp.global_position, spawn), 0.01,
@@ -815,13 +815,13 @@ func test_per_player_ai_economies_and_nation_resolution() -> void:
 	assert_eq(world.get_player_resources(4), res4_before, "player 4 economy untouched")
 	assert_eq(world.get_buildings(3).size(), 1, "AI 3 built nothing while disabled")
 	assert_eq(world.get_buildings(4).size(), 1, "AI 4 built nothing while disabled")
-	var camp2: BuildingEntity = _campfire(world, 2)
+	var camp2: BuildingEntity = _town_center(world, 2)
 	assert_not_null(camp2)
 	var buildings2: Array[BuildingEntity] = world.get_buildings(2)
 	assert_true(buildings2.size() >= 1)
 	if camp2 != null:
 		for building: BuildingEntity in buildings2:
-			if building.definition != null and building.definition.building_id == &"building.campfire":
+			if building.definition != null and building.definition.building_id == &"building.town_center":
 				continue
 			assert_less_equal(
 				_planar(building.global_position, camp2.global_position), 26.0,
@@ -909,15 +909,15 @@ func test_legacy_no_roster_two_player_behavior_is_unchanged() -> void:
 	if legacy_ai != null:
 		assert_false(legacy_ai.is_enabled(), "set_ai_enabled toggles legacy controller")
 	for player_id: int in [1, 2]:
-		var camp: BuildingEntity = _campfire(world, player_id)
-		assert_not_null(camp, "legacy campfire exists for player %d" % player_id)
+		var camp: BuildingEntity = _town_center(world, player_id)
+		assert_not_null(camp, "town center exists for player %d" % player_id)
 		if camp != null:
 			var expected_spawn: Vector3 = (
 				map.get_spawn_position() if player_id == 1 else map.get_opposing_spawn_position()
 			)
 			assert_less_equal(
 				_planar(camp.global_position, expected_spawn), 0.01,
-				"legacy campfire at expected spawn %d" % player_id
+				"town center at expected spawn %d" % player_id
 			)
 		assert_eq(world.get_units(player_id).size(), 3, "legacy starting units %d" % player_id)
 		assert_eq(world.get_buildings(player_id).size(), 1, "legacy starting buildings %d" % player_id)
