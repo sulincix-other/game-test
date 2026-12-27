@@ -134,22 +134,25 @@ func test_aura_hidden_while_under_construction_then_shown_on_completion() -> voi
 	if aura == null:
 		return
 	assert_false(building.is_constructed(), "fresh site is unfinished")
+	var visual_root: Node3D = building.get_visual_root()
 	assert_false(aura.visible, "aura hidden at 0% construction")
 	assert_false(aura.is_aura_active(), "aura inactive at 0% construction")
 	assert_false(aura.is_processing(), "hidden aura does not tick")
+	assert_eq(visual_root.scale, Vector3.ONE, "under-construction VisualRoot is already full scale ONE at 0%")
 	var health_before: float = building.get_health()
 	assert_false(building.advance_construction(0.4), "still building at 40%")
 	assert_false(aura.visible, "aura hidden at 40% construction")
+	assert_eq(visual_root.scale, Vector3.ONE, "under-construction VisualRoot stays full scale ONE at 40%")
 	assert_false(building.advance_construction(0.45), "still building at 85%")
 	assert_false(aura.visible, "aura hidden at 85% construction")
+	assert_eq(visual_root.scale, Vector3.ONE, "under-construction VisualRoot stays full scale ONE at 85%")
 	assert_true(building.advance_construction(0.2), "construction completes")
 	assert_true(aura.visible, "aura appears once constructed")
 	assert_true(aura.is_aura_active(), "aura active once constructed")
 	assert_true(aura.is_processing(), "visible aura resumes pulsing")
 	assert_almost_eq(aura.get_effect_radius(), 5.0, 0.001, "aura radius still matches ability")
 	assert_almost_eq(building.get_health(), health_before, 0.001, "aura never changes health")
-	var visual_root: Node3D = building.get_visual_root()
-	assert_true(visual_root.scale.is_equal_approx(Vector3.ONE), "completed building VisualRoot is full scale")
+	assert_eq(visual_root.scale, Vector3.ONE, "completed building VisualRoot is full scale ONE (no pop)")
 
 
 func test_aura_hidden_on_death_and_absent_for_non_aura_buildings() -> void:

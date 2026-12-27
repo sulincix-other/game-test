@@ -1,7 +1,7 @@
 extends "res://tests/framework/test_case.gd"
 ## Verifies BuildingEntity inserts one neutral stone Foundation plinth (slab +
 ## deep skirt) under supported buildings, rebuilds it on upgrade, skips fields /
-## water buildings / campfires and keeps it under VisualRoot construction squash.
+## water buildings / campfires and keeps it under the full-scale VisualRoot.
 
 const SAMPLE_BUILDING_IDS: Array[StringName] = [
 	&"building.barracks",
@@ -136,7 +136,7 @@ func test_field_dock_shipyard_and_campfire_have_no_foundation() -> void:
 			assert_true(String(visual_root.get_child(0).name) != "Foundation", "%s first child is the model" % String(building_id))
 
 
-func test_construction_squash_keeps_foundation_under_visual_root() -> void:
+func test_construction_keeps_foundation_under_full_scale_visual_root() -> void:
 	var definition: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.barracks")
 	assert_not_null(definition, "barracks definition loads")
 	if definition == null:
@@ -152,15 +152,20 @@ func test_construction_squash_keeps_foundation_under_visual_root() -> void:
 	assert_eq(String(visual_root.get_child(0).name), "Foundation", "site foundation is the first VisualRoot child")
 	if foundation == null:
 		return
-	assert_almost_eq(visual_root.scale.y, 0.35, 0.001, "fresh site squashes VisualRoot to 0.35")
-	assert_true(foundation.is_inside_tree(), "foundation lives under the squashed VisualRoot")
+	assert_eq(visual_root.scale, Vector3.ONE, "fresh site keeps VisualRoot at full scale ONE")
+	assert_eq(building.get_visual_rest_scale(), Vector3.ONE, "rest scale is ONE at 0%")
+	assert_true(foundation.is_inside_tree(), "foundation lives under the full-scale VisualRoot")
+	assert_eq(foundation.scale, Vector3.ONE, "foundation renders natively at full scale")
 	building.advance_construction(0.5)
 	assert_false(building.is_constructed(), "still under construction at 50%")
-	assert_almost_eq(visual_root.scale.y, 0.675, 0.001, "half-built VisualRoot scale is 0.675")
+	assert_eq(visual_root.scale, Vector3.ONE, "half-built VisualRoot scale stays ONE (no growth squash)")
+	assert_eq(building.get_visual_rest_scale(), Vector3.ONE, "rest scale is ONE at 50%")
+	assert_eq(foundation.scale, Vector3.ONE, "foundation scale stays ONE at 50%")
 	assert_eq(_count_named(visual_root, "Foundation"), 1, "mid-construction keeps one foundation")
 	assert_true(visual_root.get_node_or_null("Foundation") == foundation, "same foundation survives progress ticks")
 	assert_true(building.advance_construction(1.0), "construction completes")
-	assert_almost_eq(visual_root.scale.y, 1.0, 0.001, "completed VisualRoot scale is restored")
+	assert_eq(visual_root.scale, Vector3.ONE, "completed VisualRoot scale stays ONE")
+	assert_eq(building.get_visual_rest_scale(), Vector3.ONE, "completed rest scale is ONE")
 	assert_eq(_count_named(visual_root, "Foundation"), 1, "completed building keeps one foundation")
 	assert_almost_eq(_local_mesh_bounds(foundation).position.y, -BuildingGrounding.SKIRT_DEPTH, 0.001, "completed skirt depth intact")
 	assert_almost_eq(_local_mesh_bounds(foundation).end.y, BuildingGrounding.SLAB_TOP, 0.001, "completed slab top intact")

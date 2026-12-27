@@ -17,7 +17,10 @@ signal hit_triggered()
 signal death_triggered()
 signal spawn_pop_triggered()
 
-const LIMB_SLOTS: Array[StringName] = [&"arm_l", &"arm_r", &"leg_l", &"leg_r", &"tool", &"head"]
+const LIMB_SLOTS: Array[StringName] = [
+	&"arm_l", &"arm_r", &"leg_l", &"leg_r", &"tool", &"head",
+	&"quad_fl", &"quad_fr", &"quad_rl", &"quad_rr", &"rider_l", &"rider_r",
+]
 const MODE_NAMES: Dictionary = {
 	Mode.IDLE: &"idle", Mode.MOVE: &"move", Mode.GATHER: &"gather",
 	Mode.BUILD: &"build", Mode.ATTACK: &"attack", Mode.DEAD: &"dead",
@@ -66,6 +69,10 @@ var _scale_factor: float = 1.0
 var _speed_scale: float = 1.0
 var _idle_bob_scale: float = 1.0
 var _build_root_motion_enabled: bool = true
+var _hit_recoil_enabled: bool = true
+var _spawn_pop_enabled: bool = true
+var _displacement_gait_enabled: bool = false
+var _gait: UnitGaitRules.Tracker = null
 var _phase_offset: float = 0.0
 var _sync_hook: Callable = Callable()
 var _root_pos_offset: Vector3 = Vector3.ZERO
@@ -81,16 +88,10 @@ var _has_facing_target: bool = false
 var _facing_target_yaw: float = 0.0
 var _applied_facing_offset_y: float = 0.0
 
-
 func _init() -> void:
 	_clear_offsets()
-
-
 func _ready() -> void: set_process(auto_process)
-
-
 func _process(delta: float) -> void: advance(delta)
-
 
 ## Enables or disables frame-driven playback. Manual [method advance] calls
 ## remain available either way.
@@ -114,6 +115,7 @@ func configure(host: Node, visual_root: Node3D = null, base_scale_override: Vect
 		resolved = _resolve_visual_root(host)
 	_visual_root = resolved
 	_limbs.clear()
+	_gait = UnitGaitRules.Tracker.new() if _displacement_gait_enabled else null
 	if _visual_root != null:
 		_root_base_pos = _visual_root.position
 		_root_base_rot = _visual_root.rotation
@@ -146,6 +148,8 @@ func _discover_limbs(parent: Node) -> void:
 			continue
 		if child is Node3D and is_instance_valid(child):
 			var slot: StringName = slot_for_node_name(String(child.name))
+			if slot == &"":
+				slot = UnitGaitRules.extra_slot_for_node_name(String(child.name))
 			if slot == &"tool" and rigged_root:
 				continue
 			if not slot.is_empty() and not _limbs.has(slot):
@@ -184,11 +188,14 @@ static func slot_for_node_name(node_name: String) -> StringName:
 			return &"arm_r"
 		return &"arm_r"
 	if key.begins_with("leg"):
-		if key.contains("left") or key.ends_with("l") or key.ends_with("_l"):
+		# Only biped names ("LegL/R", "LegLeft/Right", "Leg_L/R") map to stride
+		# legs; braced siege legs (LegFrontLeft, LegBrace0) stay legless.
+		var leg_side: String = key.trim_prefix("leg").trim_prefix("_")
+		if leg_side == "l" or leg_side == "left":
 			return &"leg_l"
-		if key.contains("right") or key.ends_with("r") or key.ends_with("_r"):
+		if leg_side == "r" or leg_side == "right":
 			return &"leg_r"
-		return &"leg_r"
+		return &""
 	if key.begins_with("head"):
 		return &"head"
 	for token: String in TOOL_TOKENS:
@@ -211,11 +218,8 @@ func set_mode(mode: int) -> void:
 	mode_changed.emit(mode)
 	_apply_pose()
 
-
 func get_mode() -> int:
 	return _mode
-
-
 func get_mode_name() -> StringName:
 	return MODE_NAMES.get(_mode, &"idle") as StringName
 
@@ -228,7 +232,13 @@ func advance(delta: float) -> void:
 		_sync_hook.call()
 	_mode_time += step
 	var worker_mode: bool = _mode == Mode.GATHER or _mode == Mode.BUILD
-	if _mode == Mode.MOVE or (worker_mode and WorkerWorkAnimator.state_uses_stride(_worker_state)):
+	var stride_mode: bool = _mode == Mode.MOVE or (worker_mode and WorkerWorkAnimator.state_uses_stride(_worker_state))
+	if _gait != null:
+		var quad: bool = _limbs.has(&"quad_fl") or _limbs.has(&"quad_fr")
+		_gait.tick_host(get_parent(), step, quad, stride_mode)
+		if stride_mode:
+			_stride_phase = fmod(_stride_phase + _gait.phase_delta, TAU)
+	elif stride_mode:
 		var speed: float = clampf(_speed_scale, 0.1, 2.5)
 		_stride_phase = fmod(_stride_phase + step * MOVE_STRIDE_RATE * speed, TAU)
 	if worker_mode and WorkerWorkAnimator.is_work_state(_worker_state):
@@ -271,9 +281,9 @@ func trigger_attack() -> void:
 	_apply_pose()
 
 
-## Short recoil overlay. Ignored while dead.
+## Short recoil overlay. Ignored while dead or disabled (buildings): full no-op.
 func trigger_hit() -> void:
-	if _mode == Mode.DEAD:
+	if _mode == Mode.DEAD or not _hit_recoil_enabled:
 		return
 	_hit_timer = HIT_DURATION
 	_hit_pulse_count += 1
@@ -289,8 +299,9 @@ func trigger_death() -> void:
 	death_triggered.emit()
 
 
-## One-shot scale pop (used when a building finishes construction).
+## One-shot scale pop (units only; no-op while disabled, e.g. for buildings).
 func trigger_spawn_pop() -> void:
+	if not _spawn_pop_enabled: return
 	_pop_timer = POP_DURATION
 	spawn_pop_triggered.emit()
 	_apply_pose()
@@ -299,6 +310,8 @@ func trigger_spawn_pop() -> void:
 ## Returns to idle at time zero with base transforms restored.
 func reset() -> void:
 	var changed: bool = _mode != Mode.IDLE
+	if _gait != null:
+		_gait.reset_host(get_parent())
 	_mode = Mode.IDLE
 	_mode_time = 0.0
 	_stride_phase = 0.0
@@ -325,50 +338,82 @@ func restore_base_pose() -> void:
 		_visual_root.rotation = Vector3(_root_base_rot.x, yaw, _root_base_rot.z)
 		_visual_root.scale = _root_base_scale
 	_applied_facing_offset_y = 0.0
-	for slot: StringName in LIMB_SLOTS:
+	for slot: StringName in _limbs.keys():
 		var limb: Limb = _limbs.get(slot) as Limb
 		if limb != null and limb.node != null and is_instance_valid(limb.node):
 			limb.node.position = limb.base_pos
 			limb.node.rotation = limb.base_rot
 			limb.node.scale = limb.base_scale
 
-
 func set_sync_hook(hook: Callable) -> void:
 	_sync_hook = hook
-
-
 func clear_sync_hook() -> void:
 	_sync_hook = Callable()
-
 
 func set_speed_scale(scale: float) -> void:
 	_speed_scale = clampf(scale, 0.0, 2.5)
 
-
 func get_speed_scale() -> float:
 	return _speed_scale
-
 
 func set_scale_factor(factor: float) -> void:
 	_scale_factor = maxf(factor, 0.01)
 	_apply_pose()
 
-
 func get_scale_factor() -> float:
 	return _scale_factor
-
 
 ## Buildings pass false so their idle pose is perfectly static.
 func set_idle_bob_enabled(enabled: bool) -> void:
 	_idle_bob_scale = 1.0 if enabled else 0.0
 	_apply_pose()
 
-
 ## Buildings pass false so an unfinished construction site never bobs or rocks
 ## while it is in BUILD mode (workers keep their hammering root motion).
 func set_build_root_motion_enabled(enabled: bool) -> void:
 	_build_root_motion_enabled = enabled
 	_apply_pose()
+
+
+## Buildings pass false so damage never plays the hit recoil pose (root shift,
+## tilt, limb flinch). Disabled: trigger_hit is a no-op, in-flight recoil cancels.
+func set_hit_recoil_enabled(enabled: bool) -> void:
+	_hit_recoil_enabled = enabled
+	if not enabled:
+		_hit_timer = 0.0
+	_apply_pose()
+func is_hit_recoil_enabled() -> bool:
+	return _hit_recoil_enabled
+
+## Buildings pass false: completion swaps to the finished model with no pop.
+func set_spawn_pop_enabled(enabled: bool) -> void:
+	_spawn_pop_enabled = enabled
+	if not enabled: _pop_timer = 0.0
+	_apply_pose()
+func is_spawn_pop_enabled() -> bool:
+	return _spawn_pop_enabled
+
+
+## Opt-in displacement-driven walk gait: stride phase follows real host movement
+## and fades out at idle/blocked. Disabled keeps the legacy constant stride.
+func set_displacement_gait_enabled(enabled: bool) -> void:
+	if _displacement_gait_enabled == enabled:
+		return
+	_displacement_gait_enabled = enabled
+	_gait = UnitGaitRules.Tracker.new() if enabled else null
+	if _gait != null:
+		_gait.reset_host(get_parent())
+	_apply_pose()
+
+func is_displacement_gait_enabled() -> bool:
+	return _displacement_gait_enabled
+
+## Smoothed walk speed ratio (0 when idle/blocked); 0 without gait tracking.
+func get_gait_speed_ratio() -> float:
+	return _gait.speed_ratio if _gait != null else 0.0
+
+func get_stride_phase() -> float:
+	return _stride_phase
 
 
 # --- Equipment kind state (weapon / offhand / worker tool) -------------------
@@ -398,7 +443,6 @@ func set_tool_kind(kind: StringName) -> void:
 	if rig_model != null and bool(HandAttachmentRig.get_rig_info(rig_model).get("tool_bearer", false)):
 		HandAttachmentRig.set_tool_kind(rig_model, _tool_kind)
 	_apply_pose()
-
 func get_tool_kind() -> StringName:
 	return _tool_kind
 
@@ -413,18 +457,14 @@ func set_worker_work_state(state: int, first_strike_delay: float = -1.0) -> void
 	_work_phase = WorkerWorkAnimator.initial_phase(state, first_strike_delay)
 	_apply_pose()
 
-
 ## Restarts the active work cycle from its ready pose (new target / fresh
 ## assignment) without changing the sub-state.
 func restart_worker_work_cycle(first_strike_delay: float = -1.0) -> void:
 	_work_phase = WorkerWorkAnimator.initial_phase(_worker_state, first_strike_delay)
 	_apply_pose()
 
-
 func get_worker_work_state() -> int:
 	return _worker_state
-
-
 func get_work_phase() -> float:
 	return _work_phase
 
@@ -438,14 +478,10 @@ func set_work_facing_target(world_yaw: float) -> void:
 	_has_facing_target = true
 	_facing_target_yaw = world_yaw
 
-
 func clear_work_facing_target() -> void:
 	_has_facing_target = false
-
-
 func get_facing_yaw_offset() -> float:
 	return _facing_offset_y
-
 
 func has_work_facing_target() -> bool:
 	return _has_facing_target
@@ -481,72 +517,48 @@ func get_host() -> Node:
 		return null
 	var host: Object = instance_from_id(_host_id)
 	return host as Node if host is Node else null
-
-
 func get_visual_root() -> Node3D:
-	if _visual_root == null or not is_instance_valid(_visual_root):
-		return null
-	return _visual_root
-
-
+	return _visual_root if _visual_root != null and is_instance_valid(_visual_root) else null
 func has_visual_root() -> bool:
 	return get_visual_root() != null
 
-
 func get_limb_slots() -> Array[StringName]:
 	var slots: Array[StringName] = []
-	for slot: StringName in LIMB_SLOTS:
-		if _limbs.has(slot):
-			var limb: Limb = _limbs[slot] as Limb
-			if limb != null and limb.node != null and is_instance_valid(limb.node):
-				slots.append(slot)
+	for slot: StringName in _limbs.keys():
+		var limb: Limb = _limbs[slot] as Limb
+		if limb != null and limb.node != null and is_instance_valid(limb.node):
+			slots.append(slot)
 	return slots
-
 
 func get_root_position_offset() -> Vector3:
 	return _root_pos_offset
-
-
 func get_root_rotation_offset() -> Vector3:
 	return _root_rot_offset
-
-
 func get_limb_rotation_offset(slot: StringName) -> Vector3:
 	return _limb_offsets.get(slot, Vector3.ZERO) as Vector3
-
 
 ## Convenience: &"root" returns root position offset, other slots limb rotation.
 func get_pose_offset(slot: StringName = &"root") -> Vector3:
 	if slot == &"root":
 		return _root_pos_offset
 	return get_limb_rotation_offset(slot)
-
-
 func get_mode_time() -> float:
 	return _mode_time
-
 
 ## Shifts only the idle breathing/sway oscillator phase (radians). Stride,
 ## attack, hit, death and pop timings are never affected. Persists across reset.
 func set_phase_offset(offset: float) -> void:
 	_phase_offset = offset if is_finite(offset) else 0.0
-
-
-func get_phase_offset() -> float: return _phase_offset
-
-
-func get_attack_oneshot_remaining() -> float: return _attack_timer
-
-
+func get_phase_offset() -> float:
+	return _phase_offset
+func get_attack_oneshot_remaining() -> float:
+	return _attack_timer
 func get_hit_oneshot_remaining() -> float:
 	return _hit_timer
 
-
-## Monotonic count of accepted [method trigger_hit] calls (ignored while dead).
+## Monotonic count of accepted trigger_hit calls (dead or recoil-disabled ignored).
 func get_hit_pulse_count() -> int:
 	return _hit_pulse_count
-
-
 func get_pop_remaining() -> float:
 	return _pop_timer
 
@@ -569,14 +581,11 @@ func _clear_offsets() -> void:
 	for slot: StringName in LIMB_SLOTS:
 		_limb_offsets[slot] = Vector3.ZERO
 
-
 func _add_limb_rot(slot: StringName, delta: Vector3) -> void:
 	_limb_offsets[slot] = (_limb_offsets.get(slot, Vector3.ZERO) as Vector3) + delta
 
-
 func _add_root_pos(delta: Vector3) -> void:
 	_root_pos_offset += delta
-
 
 func _add_root_rot(delta: Vector3) -> void:
 	_root_rot_offset += delta
@@ -599,18 +608,23 @@ func _apply_pose() -> void:
 			_pose_dead(_mode_time)
 	if _attack_timer > 0.0 and _mode != Mode.ATTACK and _mode != Mode.DEAD:
 		_add_attack_pose(clampf(1.0 - _attack_timer / ATTACK_ONESHOT_DURATION, 0.0, 1.0))
-	if _hit_timer > 0.0 and _mode != Mode.DEAD:
+	if _hit_timer > 0.0 and _mode != Mode.DEAD and _hit_recoil_enabled:
 		_add_hit_pose(clampf(1.0 - _hit_timer / HIT_DURATION, 0.0, 1.0))
 	_apply_transforms()
-
 
 func _pose_idle(t: float) -> void:
 	var breathe: float = sin(t * BREATH_RATE + _phase_offset)
 	_root_pos_offset.y += breathe * BREATH_AMPLITUDE * _idle_bob_scale
 	_root_rot_offset.x += breathe * 0.006 * _idle_bob_scale
 
+func _effective_speed_scale() -> float:
+	return _gait.speed_ratio if _gait != null else _speed_scale
+
 
 func _pose_move() -> void:
+	if _gait != null:
+		UnitGaitRules.apply_move_pose(self, _stride_phase, _gait.speed_ratio, _move_swing_factors(), _limbs)
+		return
 	var speed: float = clampf(_speed_scale, 0.15, 2.0)
 	var swing: float = sin(_stride_phase)
 	_root_pos_offset.y += 0.05 * absf(swing) * speed
@@ -649,7 +663,7 @@ func _move_swing_factors() -> Vector2:
 
 
 func _pose_gather(t: float) -> void:
-	if WorkerWorkAnimator.apply_pose(self, _worker_state, _work_phase, _stride_phase, _tool_kind, _speed_scale):
+	if WorkerWorkAnimator.apply_pose(self, _worker_state, _work_phase, _stride_phase, _tool_kind, _effective_speed_scale()):
 		return
 	if _tool_kind != &"generic":
 		WorkerToolPoses.apply_legacy_tool_pose(self, Mode.GATHER, t, _tool_kind)
@@ -664,7 +678,7 @@ func _pose_gather(t: float) -> void:
 
 
 func _pose_build(t: float) -> void:
-	if WorkerWorkAnimator.apply_pose(self, _worker_state, _work_phase, _stride_phase, _tool_kind, _speed_scale):
+	if WorkerWorkAnimator.apply_pose(self, _worker_state, _work_phase, _stride_phase, _tool_kind, _effective_speed_scale()):
 		return
 	if _tool_kind != &"generic":
 		WorkerToolPoses.apply_legacy_tool_pose(self, Mode.BUILD, t, _tool_kind)
@@ -710,7 +724,6 @@ const POSED_WEAPON_KINDS: Array[StringName] = [
 	&"lance", &"pitchfork", &"bow", &"crossbow", &"staff", &"sling", &"dagger",
 	&"dual_axe", &"unarmed",
 ]
-
 func _set_limb_rot(slot: StringName, value: Vector3) -> void:
 	_limb_offsets[slot] = value
 
@@ -735,11 +748,9 @@ static func _attack_wave(p: float) -> Vector2:
 	else:
 		lunge = 1.0 - smoothstep(0.0, 1.0, (p - 0.60) / 0.40)
 	return Vector2(windup, lunge)
-
 func _add_attack_legs(lunge: float, stride: float = 1.0) -> void:
 	_add_limb_rot(&"leg_r", Vector3(-0.20 * lunge * stride, 0.0, 0.0))
 	_add_limb_rot(&"leg_l", Vector3(0.22 * lunge * stride, 0.0, 0.0))
-
 func _offhand_hold_offsets(p: float, brace: Vector3) -> Vector3:
 	var hold: float = smoothstep(0.0, 0.25, p) * (1.0 - smoothstep(0.80, 1.0, p))
 	var settle: float = sin(p * TAU) * 0.02
@@ -973,7 +984,7 @@ func _apply_transforms() -> void:
 			var pp: float = 1.0 - _pop_timer / POP_DURATION
 			pop = 1.0 + POP_AMPLITUDE * sin(pp * PI) * (1.0 - 0.35 * pp)
 		_visual_root.scale = _root_base_scale * maxf(_scale_factor, 0.01) * pop
-	for slot: StringName in LIMB_SLOTS:
+	for slot: StringName in _limbs.keys():
 		var limb: Limb = _limbs.get(slot) as Limb
 		if limb == null or limb.node == null or not is_instance_valid(limb.node):
 			continue

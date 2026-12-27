@@ -1,7 +1,8 @@
 extends "res://tests/framework/test_case.gd"
 ## Verifies staged construction models: stage 0/1/2 geometry changes with
-## completion progress, the finished model returns at full height on completion,
-## legacy squash/rest-scale contracts stay intact and stage geometry is cheap.
+## completion progress, unfinished sites render full-size at every progress
+## (VisualRoot is never growth-squashed), the finished model returns on
+## completion and stage geometry is cheap.
 
 const BARRACKS_ID: StringName = &"building.barracks"
 
@@ -133,7 +134,8 @@ func test_construction_stages_change_with_progress_and_finished_model_returns_fu
 	assert_eq(_count_mesh_material(stage0, &"plaster"), 0, "stage 0 has no plaster walls yet")
 	var bounds0: AABB = _visible_bounds(stage0)
 	assert_greater(bounds0.end.y, 1.2, "stage 0 scaffold has readable height")
-	assert_true(stage0.global_transform.basis.get_scale().is_equal_approx(Vector3.ONE), "stage 0 renders at full size despite VisualRoot squash")
+	assert_true(stage0.global_transform.basis.get_scale().is_equal_approx(Vector3.ONE), "stage 0 renders at full size")
+	assert_true(visual_root.scale.is_equal_approx(Vector3.ONE), "unfinished VisualRoot scale stays ONE at 0%")
 	# --- 20% stays Stage 0 --------------------------------------------------
 	assert_false(building.advance_construction(0.20), "20% unfinished")
 	assert_eq(cv.get_stage_index(), 0, "20% still stage 0")
@@ -206,7 +208,7 @@ func test_construction_stages_change_with_progress_and_finished_model_returns_fu
 	assert_false(building.advance_construction(NAN), "non-finite progress is rejected")
 
 
-func test_legacy_squash_contract_and_counter_scale_under_animator_squash() -> void:
+func test_full_scale_construction_never_grows_and_stages_render_at_full_size() -> void:
 	var definition: BuildingDefinition = _load_barracks_def()
 	if definition == null:
 		fail("barracks definition missing")
@@ -220,39 +222,45 @@ func test_legacy_squash_contract_and_counter_scale_under_animator_squash() -> vo
 	if cv == null or model == null or foundation == null:
 		fail("construction visual, model or foundation missing")
 		return
-	# Legacy contract: finished base scale is ONE, rest scale carries progress squash.
-	assert_true(building.get_visual_base_scale().is_equal_approx(Vector3.ONE), "finished base scale stays full height")
-	assert_almost_eq(visual_root.scale.y, 0.35, 0.001, "fresh site keeps legacy 0.35 VisualRoot squash")
-	assert_almost_eq(building.get_visual_rest_scale().y, 0.35, 0.001, "rest scale reports the 0.35 squash")
-	assert_almost_eq(foundation.scale.y, 1.0 / 0.35, 0.01, "foundation counter-scales so its pad stays full size")
-	assert_almost_eq(cv.scale.y, 1.0 / 0.35, 0.01, "stage root counter-scales under the squashed VisualRoot")
-	var stage0: Node3D = cv.get_active_stage_node()
-	if stage0 != null:
-		assert_true(stage0.global_transform.basis.get_scale().is_equal_approx(Vector3.ONE), "stage 0 world scale is 1 under entity squash")
-	assert_false(building.advance_construction(0.5), "50% unfinished")
-	assert_almost_eq(visual_root.scale.y, 0.675, 0.001, "50% keeps legacy 0.675 VisualRoot squash")
-	assert_almost_eq(building.get_visual_rest_scale().y, 0.675, 0.001, "rest scale reports 0.675 at 50%")
-	assert_almost_eq(cv.scale.y, 1.0 / 0.675, 0.01, "stage root counter-scales at 50%")
-	var stage1: Node3D = cv.get_active_stage_node()
-	assert_not_null(stage1, "stage 1 active at 50%")
-	if stage1 != null:
-		assert_true(stage1.global_transform.basis.get_scale().is_equal_approx(Vector3.ONE), "stage 1 world scale is 1 under entity squash")
-	# Emulate the building animator's uniform construction squash (0.675 cubed).
-	visual_root.scale = Vector3(0.675, 0.675, 0.675)
-	await get_scene_tree().process_frame
-	await get_scene_tree().process_frame
-	assert_almost_eq(cv.scale.x, 1.0 / 0.675, 0.02, "counter-scale follows uniform animator squash")
-	if stage1 != null:
-		assert_true(stage1.global_transform.basis.get_scale().is_equal_approx(Vector3.ONE), "stage 1 still renders full size under animator squash")
-	assert_false(model.visible, "finished model stays hidden under animator squash")
-	assert_true(building.advance_construction(0.5), "construction completes")
-	assert_true(visual_root.scale.is_equal_approx(Vector3.ONE), "completion restores VisualRoot to full scale")
-	assert_true(building.get_visual_rest_scale().is_equal_approx(Vector3.ONE), "rest scale is full ONE once constructed")
-	assert_true(cv.scale.is_equal_approx(Vector3.ONE), "construction visual scale resets to ONE at completion")
-	assert_true(foundation.scale.is_equal_approx(Vector3.ONE), "foundation scale resets to ONE at completion")
-	assert_true(model.scale.is_equal_approx(Vector3.ONE), "finished model scale is ONE for the completion pop")
-	assert_true(model.visible, "finished model visible for the completion pop")
-	assert_false(building.is_processing(), "completed building stops per-frame counter-scale processing")
+	# Full-scale contract: base/rest scales are always ONE and the root never grows.
+	var samples: Array[Dictionary] = [
+		{"delta": 0.0, "label": "0%", "stage": BuildingConstructionVisual.STAGE_PAD_SCAFFOLD},
+		{"delta": 0.1, "label": "10%", "stage": BuildingConstructionVisual.STAGE_PAD_SCAFFOLD},
+		{"delta": 0.3, "label": "40%", "stage": BuildingConstructionVisual.STAGE_WALLS_SCAFFOLD},
+		{"delta": 0.35, "label": "75%", "stage": BuildingConstructionVisual.STAGE_SHELL_SCAFFOLD},
+		{"delta": 0.24, "label": "99%", "stage": BuildingConstructionVisual.STAGE_SHELL_SCAFFOLD},
+	]
+	for sample: Dictionary in samples:
+		var delta: float = float(sample["delta"])
+		if delta > 0.0:
+			assert_false(building.advance_construction(delta), "%s unfinished" % String(sample["label"]))
+		assert_almost_eq(building.get_construction_progress(), float(sample["label"].trim_suffix("%").to_float()) / 100.0, 0.0001, "%s progress" % String(sample["label"]))
+		assert_eq(visual_root.scale, Vector3.ONE, "VisualRoot scale is exactly ONE at %s" % String(sample["label"]))
+		assert_eq(building.get_visual_rest_scale(), Vector3.ONE, "rest scale is ONE at %s" % String(sample["label"]))
+		assert_eq(building.get_visual_base_scale(), Vector3.ONE, "base scale is ONE at %s" % String(sample["label"]))
+		assert_eq(cv.scale, Vector3.ONE, "construction visual root scale stays ONE at %s" % String(sample["label"]))
+		assert_eq(foundation.scale, Vector3.ONE, "foundation scale stays ONE at %s" % String(sample["label"]))
+		assert_eq(model.scale, Vector3.ONE, "finished model scale stays ONE at %s" % String(sample["label"]))
+		assert_false(building.is_processing(), "building runs no per-frame counter-scale process at %s" % String(sample["label"]))
+		assert_eq(cv.get_stage_index(), int(sample["stage"]), "%s shows expected stage" % String(sample["label"]))
+		var stage_node: Node3D = cv.get_active_stage_node()
+		assert_not_null(stage_node, "%s has an active stage node" % String(sample["label"]))
+		if stage_node != null:
+			assert_true(stage_node.global_transform.basis.get_scale().is_equal_approx(Vector3.ONE), "%s stage renders full size" % String(sample["label"]))
+		assert_false(model.visible, "%s finished model hidden" % String(sample["label"]))
+		assert_true(cv.visible, "%s construction visual visible" % String(sample["label"]))
+	# Completion: clean swap to the finished model, still full scale, no pop.
+	assert_true(building.advance_construction(0.01), "construction completes")
+	assert_true(building.is_constructed(), "building constructed")
+	assert_eq(visual_root.scale, Vector3.ONE, "VisualRoot scale stays exactly ONE at completion")
+	assert_eq(building.get_visual_rest_scale(), Vector3.ONE, "rest scale stays ONE at completion")
+	assert_eq(building.get_visual_base_scale(), Vector3.ONE, "base scale stays ONE at completion")
+	assert_eq(cv.scale, Vector3.ONE, "construction visual scale stays ONE at completion")
+	assert_eq(foundation.scale, Vector3.ONE, "foundation scale stays ONE at completion")
+	assert_eq(model.scale, Vector3.ONE, "finished model scale is ONE at completion (no pop)")
+	assert_false(cv.visible, "construction visual hides at completion")
+	assert_true(model.visible, "finished model visible at completion")
+	assert_false(building.is_processing(), "completed building runs no per-frame processing")
 
 
 func test_constructed_buildings_build_no_stage_geometry_and_upgrade_rebuilds_cleanly() -> void:

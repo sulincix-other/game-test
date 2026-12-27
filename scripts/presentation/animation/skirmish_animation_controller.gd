@@ -408,8 +408,9 @@ func _ensure_tracked(entity: Node3D) -> void:
 
 ## Advances every tracked animator by [param delta] after reading gameplay state
 ## and applying presentation pulses. Order per tick: reconcile with world ->
-## per entity: validity/death -> mode mapping -> health-drop hit recoil ->
-## attack cooldown-jump pulse -> animator.advance(delta).
+## per entity: validity/death -> mode mapping -> health-drop hit recoil (units
+## only, buildings never recoil) -> attack cooldown-jump pulse ->
+## animator.advance(delta).
 func advance(delta: float) -> void:
 	var step: float = maxf(delta, 0.0)
 	refresh_from_world()
@@ -458,12 +459,16 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 		if animator.get_mode() != desired:
 			animator.set_mode(desired)
 
-	# 2. Hit recoil: any tracked entity whose health dropped while still alive.
+	# 2. Hit recoil: tracked units whose health dropped while still alive.
 	#    The binder's state health_changed listener usually pulses recoil first
 	#    during the world tick; only emit the fallback pulse if none was seen.
+	#    Buildings are excluded: damage never rocks a building (damage stages,
+	#    burning and rubble are owned by BuildingDamageVisual), but their health
+	#    baseline still updates so no stale pulse accumulates.
 	if record.has_health:
 		var health_now: float = _read_float(entity, &"get_health", record.last_health)
-		if health_now < record.last_health - HEALTH_DROP_EPSILON and health_now > 0.0:
+		if record.kind != KIND_BUILDING \
+				and health_now < record.last_health - HEALTH_DROP_EPSILON and health_now > 0.0:
 			if animator.get_hit_pulse_count() == record.seen_hit_count:
 				ProceduralAnimationBinder.notify_hit(entity)
 		record.last_health = health_now
@@ -584,19 +589,51 @@ func _prune_dead_records() -> void:
 
 
 ## Presentation-only mode heuristic for skirmish units:
-## gather/deliver/harvest -> GATHER, build/repair -> BUILD, attack -> ATTACK,
+## gather/deliver/harvest -> GATHER, build/repair -> BUILD, attack -> ATTACK
+## only inside weapon reach (otherwise MOVE while approaching the target),
 ## moving -> MOVE, otherwise IDLE.
-static func _desired_unit_mode(entity: Node3D) -> int:
+func _desired_unit_mode(entity: Node3D) -> int:
 	var task: StringName = _read_task(entity)
 	if task == &"gather" or task == &"deliver" or task == &"harvest":
 		return ProceduralAnimator.Mode.GATHER
 	if task == &"build" or task == &"repair":
 		return ProceduralAnimator.Mode.BUILD
 	if task == &"attack":
-		return ProceduralAnimator.Mode.ATTACK
+		if _is_attack_target_in_reach(entity):
+			return ProceduralAnimator.Mode.ATTACK
+		return ProceduralAnimator.Mode.MOVE
 	if task == &"move" or _read_bool(entity, &"is_moving", false):
 		return ProceduralAnimator.Mode.MOVE
 	return ProceduralAnimator.Mode.IDLE
+
+
+## True when the entity's current attack-task target lies within weapon reach
+## (same planar reach rule the world uses: attack range + target body radius).
+## Missing world/target info falls back to true so the strike pose still plays.
+func _is_attack_target_in_reach(entity: Node3D) -> bool:
+	if _world == null or not is_instance_valid(_world):
+		return true
+	if not entity.has_method("get_task_target_id") or not entity.has_method("get_attack_range"):
+		return true
+	var target_id: int = _read_int(entity, &"get_task_target_id", 0)
+	if target_id == 0 or not _world.has_method("get_entity_by_id"):
+		return true
+	var target_value: Variant = _world.call("get_entity_by_id", target_id)
+	if not (target_value is Node3D) or not is_instance_valid(target_value as Node3D):
+		return true
+	var target: Node3D = target_value as Node3D
+	var reach: float = _read_float(entity, &"get_attack_range", 0.0) + _read_target_body_radius(target)
+	var dx: float = entity.global_position.x - target.global_position.x
+	var dz: float = entity.global_position.z - target.global_position.z
+	return dx * dx + dz * dz <= reach * reach
+
+
+static func _read_target_body_radius(target: Node3D) -> float:
+	if target.has_method("get_footprint_radius"):
+		return _read_float(target, &"get_footprint_radius", 0.35)
+	if target.has_method("get_resource_kind"):
+		return _read_float(target, &"get_selection_radius", 0.7) * 0.5
+	return 0.35
 
 
 # --- Duck-typed readers -------------------------------------------------------

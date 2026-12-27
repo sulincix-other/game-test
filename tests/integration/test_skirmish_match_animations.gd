@@ -130,11 +130,12 @@ func test_match_wires_animations_for_gather_move_attack_death_without_gameplay_w
 	world.set_match_options({"fog_of_war_enabled": false})
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	var militia: SkirmishUnitEntity = _militia(world, PLAYER)
-	var enemy_militia: SkirmishUnitEntity = _militia(world, ENEMY)
+	var enemy_worker: SkirmishUnitEntity = _workers(world, ENEMY)[0]
+	assert_not_null(enemy_worker, "enemy worker exists")
 	var camp: BuildingEntity = _home_building(world, PLAYER)
 	var worker_anim: ProceduralAnimator = controller.get_animator_for(worker.entity_id)
 	var militia_anim: ProceduralAnimator = controller.get_animator_for(militia.entity_id)
-	var enemy_anim: ProceduralAnimator = controller.get_animator_for(enemy_militia.entity_id)
+	var enemy_anim: ProceduralAnimator = controller.get_animator_for(enemy_worker.entity_id)
 	assert_not_null(camp, "home building exists")
 	if camp == null:
 		return
@@ -213,7 +214,7 @@ func test_match_wires_animations_for_gather_move_attack_death_without_gameplay_w
 	var pos_after_world: Vector3 = militia.global_position
 	controller.advance(0.1)
 	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.MOVE, "move task drives MOVE mode")
-	assert_true(absf(militia_anim.get_limb_rotation_offset(&"arm_l").x) > 0.1, "walk swing plays")
+	assert_true(absf(militia_anim.get_limb_rotation_offset(&"leg_l").x) > 0.1, "leg stride plays while travelling")
 	assert_true(militia.global_position.is_equal_approx(pos_after_world), "controller never moves units")
 	guard = 0
 	while militia.get_worker_task() == &"move" and guard < 200:
@@ -232,26 +233,34 @@ func test_match_wires_animations_for_gather_move_attack_death_without_gameplay_w
 	militia_anim.attack_triggered.connect(func() -> void: attack_pulses[0] += 1)
 	enemy_anim.hit_triggered.connect(func() -> void: enemy_hits[0] += 1)
 	militia.global_position = Vector3(0.0, 0.0, 8.0)
-	enemy_militia.global_position = Vector3(0.0, 0.0, 11.5)
+	# Defender is a weaker enemy worker placed out of melee reach: the attack
+	# task first walks the attacker in (MOVE), switches to ATTACK once inside
+	# weapon reach, and the militia reliably wins the resulting exchange.
+	enemy_worker.global_position = Vector3(0.0, 0.0, 11.0)
 	# Off-screen entities are visually culled by VisibilityCullingController;
 	# keep the teleported fight inside the camera frustum so animation plays.
-	match_scene.get_camera_rig().set_focus_immediate(Vector3(0.0, 0.0, 10.0))
+	match_scene.get_camera_rig().set_focus_immediate(Vector3(0.0, 0.0, 9.5))
 	var culler: VisibilityCullingController = match_scene.get_visibility_culler()
 	if culler != null:
 		culler.update_now()
-	var enemy_id: int = enemy_militia.entity_id
-	var enemy_health_before: float = enemy_militia.get_health()
+	var enemy_id: int = enemy_worker.entity_id
+	var enemy_health_before: float = enemy_worker.get_health()
 	assert_true(world.request_attack(PLAYER, [militia.entity_id], enemy_id))
+	world.advance(0.1)
 	controller.advance(0.1)
-	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.ATTACK, "attack task drives ATTACK mode")
+	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.MOVE, "out-of-reach attack task walks first")
+	var saw_attack_mode: bool = false
 	guard = 0
-	while enemy_militia.get_health() >= enemy_health_before and guard < 80:
+	while enemy_worker.get_health() >= enemy_health_before and guard < 120:
 		world.advance(0.1)
-		var health_after_world: float = enemy_militia.get_health()
+		var health_after_world: float = enemy_worker.get_health()
 		controller.advance(0.1)
 		guard += 1
-		assert_almost_eq(enemy_militia.get_health(), health_after_world, 0.0001, "controller never edits health")
-	assert_true(enemy_militia.get_health() < enemy_health_before, "attack landed in the match scene")
+		assert_almost_eq(enemy_worker.get_health(), health_after_world, 0.0001, "controller never edits health")
+		if militia_anim.get_mode() == ProceduralAnimator.Mode.ATTACK:
+			saw_attack_mode = true
+	assert_true(saw_attack_mode, "in-reach attack task drives ATTACK mode")
+	assert_true(enemy_worker.get_health() < enemy_health_before, "attack landed in the match scene")
 	assert_greater(float(attack_pulses[0]), 0.0, "attack swing pulsed on cooldown jump")
 	assert_greater(float(enemy_hits[0]), 0.0, "target hit recoil pulsed on health drop")
 	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.ATTACK)
@@ -259,11 +268,11 @@ func test_match_wires_animations_for_gather_move_attack_death_without_gameplay_w
 	# Kill the defender through real combat: animator topples, controller untracks.
 	var tracked_before: int = controller.get_tracked_count()
 	guard = 0
-	while enemy_militia.is_alive() and guard < 200:
+	while enemy_worker.is_alive() and guard < 200:
 		world.advance(0.1)
 		controller.advance(0.1)
 		guard += 1
-	assert_false(enemy_militia.is_alive(), "defender dies in combat")
+	assert_false(enemy_worker.is_alive(), "defender dies in combat")
 	assert_eq(enemy_anim.get_mode(), ProceduralAnimator.Mode.DEAD, "death topple triggered")
 	assert_null(controller.get_animator_for(enemy_id), "dead unit untracked")
 	assert_eq(controller.get_tracked_count(), tracked_before - 1, "tracked count drops on removal")
@@ -274,7 +283,7 @@ func test_match_wires_animations_for_gather_move_attack_death_without_gameplay_w
 	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "attacker idles after target dies")
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
-	assert_false(is_instance_valid(enemy_militia), "removed unit freed")
+	assert_false(is_instance_valid(enemy_worker), "removed unit freed")
 	controller.advance(0.1)
 	assert_eq(controller.get_tracked_count(), tracked_before - 1)
 

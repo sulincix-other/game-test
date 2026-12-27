@@ -83,18 +83,46 @@ static func _new_root(node_name: String) -> Node3D:
 	return root
 
 
+## Pivoted leg group at the hip: rotations swing the whole leg column, while
+## the boxes keep their exact rest-pose world transform and added AABB.
+static func _rider_pivot(root: Node3D, leg_x: float, pivot_y: float) -> Node3D:
+	var suffix: String = "Left" if leg_x < 0.0 else "Right"
+	return PlaceholderPalette.group(root, "RiderLeg" + suffix, Vector3(leg_x, pivot_y, 0.0))
+
+
+## Quadruped leg pivot (front = +Z, left = -X). Named QuadLegFL/FR/RL/RR so
+## [UnitGaitRules] can drive the diagonal trot pairs without touching weapons.
+static func _quad_pivot_name(leg_x: float, end_z: float) -> String:
+	return "QuadLeg" + ("F" if end_z > 0.0 else "R") + ("L" if leg_x < 0.0 else "R")
+
+
+static func _quad_pivot(root: Node3D, leg_x: float, end_z: float, pivot_y: float) -> Node3D:
+	return PlaceholderPalette.group(root, _quad_pivot_name(leg_x, end_z), Vector3(leg_x, pivot_y, end_z))
+
+
+static func _quad_pivot_node(root: Node3D, leg_x: float, end_z: float) -> Node3D:
+	return root.get_node_or_null(_quad_pivot_name(leg_x, end_z)) as Node3D
+
+
+## Adds a box to [param pivot] using its original root-space rest position.
+static func _box_on_pivot(pivot: Node3D, mat_id: StringName, size: Vector3, rest_pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, node_name: String = "Box") -> MeshInstance3D:
+	return PlaceholderPalette.box(pivot, mat_id, size, rest_pos - pivot.position, rot_deg, node_name)
+
+
 static func _add_legs(root: Node3D, leg_mat: StringName, boot_mat: StringName, hip_y: float = 0.84, spread: float = 0.15, leg_width: float = 0.17) -> void:
 	var leg_height: float = hip_y - 0.14
 	for side: float in [-1.0, 1.0]:
 		var x: float = side * spread
-		PlaceholderPalette.box(root, leg_mat, Vector3(leg_width, leg_height, leg_width + 0.03), Vector3(x, 0.14 + leg_height * 0.5, 0.0))
+		var side_name: String = "Left" if side < 0.0 else "Right"
+		var leg_pivot: Node3D = PlaceholderPalette.group(root, "Leg" + side_name, Vector3(x, hip_y, 0.0))
+		_box_on_pivot(leg_pivot, leg_mat, Vector3(leg_width, leg_height, leg_width + 0.03), Vector3(x, 0.14 + leg_height * 0.5, 0.0))
 		# Knee cop and thigh highlight give the leg a readable joint at RTS zoom.
-		PlaceholderPalette.box(root, boot_mat, Vector3(leg_width * 0.86, leg_height * 0.24, leg_width * 0.5), Vector3(x, 0.14 + leg_height * 0.52, leg_width * 0.5 + 0.02))
+		_box_on_pivot(leg_pivot, boot_mat, Vector3(leg_width * 0.86, leg_height * 0.24, leg_width * 0.5), Vector3(x, 0.14 + leg_height * 0.52, leg_width * 0.5 + 0.02))
 		# Tall boot shaft, folded cuff and squared toe.
-		PlaceholderPalette.box(root, boot_mat, Vector3(leg_width + 0.035, leg_height * 0.34, leg_width + 0.05), Vector3(x, 0.14 + leg_height * 0.17, 0.0))
-		PlaceholderPalette.box(root, &"leather_dark", Vector3(leg_width + 0.07, 0.06, leg_width + 0.08), Vector3(x, 0.14 + leg_height * 0.34, 0.0))
-		PlaceholderPalette.box(root, boot_mat, Vector3(leg_width + 0.05, 0.15, leg_width + 0.13), Vector3(x, 0.075, 0.045))
-		PlaceholderPalette.box(root, boot_mat, Vector3(leg_width - 0.01, 0.11, 0.10), Vector3(x, 0.06, leg_width * 0.5 + 0.13))
+		_box_on_pivot(leg_pivot, boot_mat, Vector3(leg_width + 0.035, leg_height * 0.34, leg_width + 0.05), Vector3(x, 0.14 + leg_height * 0.17, 0.0))
+		_box_on_pivot(leg_pivot, &"leather_dark", Vector3(leg_width + 0.07, 0.06, leg_width + 0.08), Vector3(x, 0.14 + leg_height * 0.34, 0.0))
+		_box_on_pivot(leg_pivot, boot_mat, Vector3(leg_width + 0.05, 0.15, leg_width + 0.13), Vector3(x, 0.075, 0.045))
+		_box_on_pivot(leg_pivot, boot_mat, Vector3(leg_width - 0.01, 0.11, 0.10), Vector3(x, 0.06, leg_width * 0.5 + 0.13))
 
 
 ## Arm pivot at the shoulder; arm hangs along local -Y so rotations pose it.
@@ -568,18 +596,19 @@ static func _build_cavalry() -> Node3D:
 	PlaceholderPalette.box(root, &"hair_dark", Vector3(0.12, 0.56, 0.14), Vector3(0.0, 1.02, -0.80), Vector3(-18.0, 0.0, 0.0))
 	for side: float in [-1.0, 1.0]:
 		for end_z: float in [-0.52, 0.52]:
-			PlaceholderPalette.box(root, &"horse_bay", Vector3(0.17, 0.84, 0.19), Vector3(side * 0.20, 0.42, end_z))
-			PlaceholderPalette.box(root, &"horse_dark", Vector3(0.185, 0.40, 0.205), Vector3(side * 0.20, 0.25, end_z))
-			PlaceholderPalette.box(root, &"steel_dark", Vector3(0.21, 0.12, 0.23), Vector3(side * 0.20, 0.06, end_z + 0.02))
+			var leg_pivot: Node3D = _quad_pivot(root, side * 0.20, end_z, 0.82)
+			_box_on_pivot(leg_pivot, &"horse_bay", Vector3(0.17, 0.84, 0.19), Vector3(side * 0.20, 0.42, end_z))
+			_box_on_pivot(leg_pivot, &"horse_dark", Vector3(0.185, 0.40, 0.205), Vector3(side * 0.20, 0.25, end_z))
+			_box_on_pivot(leg_pivot, &"steel_dark", Vector3(0.21, 0.12, 0.23), Vector3(side * 0.20, 0.06, end_z + 0.02))
 	# Team blue saddle blanket with gold border and blue chest barding.
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.68, 0.08, 0.64), Vector3(0.0, 1.51, -0.02))
 	PlaceholderPalette.box(root, &"gold", Vector3(0.74, 0.06, 0.70), Vector3(0.0, 1.465, -0.02))
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.66, 0.44, 0.08), Vector3(0.0, 1.12, 0.74))
-	# Rider.
-	PlaceholderPalette.box(root, &"cloth_olive", Vector3(0.15, 0.55, 0.22), Vector3(-0.40, 1.22, 0.0))
-	PlaceholderPalette.box(root, &"cloth_olive", Vector3(0.15, 0.55, 0.22), Vector3(0.40, 1.22, 0.0))
-	PlaceholderPalette.box(root, &"iron_dark", Vector3(0.17, 0.16, 0.26), Vector3(-0.41, 0.90, 0.04))
-	PlaceholderPalette.box(root, &"iron_dark", Vector3(0.17, 0.16, 0.26), Vector3(0.41, 0.90, 0.04))
+	# Rider (pivoted legs grip the saddle while the horse trots).
+	for side: float in [-1.0, 1.0]:
+		var rider_pivot: Node3D = _rider_pivot(root, side * 0.40, 1.49)
+		_box_on_pivot(rider_pivot, &"cloth_olive", Vector3(0.15, 0.55, 0.22), Vector3(side * 0.40, 1.22, 0.0))
+		_box_on_pivot(rider_pivot, &"iron_dark", Vector3(0.17, 0.16, 0.26), Vector3(side * 0.41, 0.90, 0.04))
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.56, 0.58, 0.34), Vector3(0.0, 1.82, -0.02))
 	PlaceholderPalette.box(root, &"gold", Vector3(0.16, 0.16, 0.06), Vector3(0.0, 1.86, 0.16))
 	_add_arm(root, "ArmLeft", -1.0, Vector3(-45.0, 0.0, -15.0), &"team_blue", &"steel_dark", 0.54, 0.15, 0.37, 2.06)
@@ -1026,16 +1055,17 @@ static func _build_scout() -> Node3D:
 	for side: float in [-1.0, 1.0]:
 		PlaceholderPalette.prism(root, &"leather", Vector3(0.07, 0.14, 0.06), Vector3(side * 0.075, 1.86, 0.74), Vector3(0.0, 0.0, side * -10.0))
 		for end_z: float in [-0.46, 0.46]:
-			PlaceholderPalette.box(root, &"leather", Vector3(0.13, 0.80, 0.15), Vector3(side * 0.17, 0.40, end_z))
-			PlaceholderPalette.box(root, &"hair_dark", Vector3(0.17, 0.10, 0.19), Vector3(side * 0.17, 0.05, end_z + 0.02))
+			var leg_pivot: Node3D = _quad_pivot(root, side * 0.17, end_z, 0.78)
+			_box_on_pivot(leg_pivot, &"leather", Vector3(0.13, 0.80, 0.15), Vector3(side * 0.17, 0.40, end_z))
+			_box_on_pivot(leg_pivot, &"hair_dark", Vector3(0.17, 0.10, 0.19), Vector3(side * 0.17, 0.05, end_z + 0.02))
 	# Blue saddle trim and dark green saddle pad.
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.58, 0.06, 0.56), Vector3(0.0, 1.28, -0.04))
 	PlaceholderPalette.box(root, &"forest_dark", Vector3(0.52, 0.07, 0.50), Vector3(0.0, 1.32, -0.04))
 	# Rider: forest-green tunic, long dark cloak, green hood and blue scarf.
-	PlaceholderPalette.box(root, &"forest_dark", Vector3(0.13, 0.48, 0.20), Vector3(-0.33, 1.08, 0.0))
-	PlaceholderPalette.box(root, &"forest_dark", Vector3(0.13, 0.48, 0.20), Vector3(0.33, 1.08, 0.0))
-	PlaceholderPalette.box(root, &"leather_dark", Vector3(0.15, 0.14, 0.24), Vector3(-0.34, 0.80, 0.04))
-	PlaceholderPalette.box(root, &"leather_dark", Vector3(0.15, 0.14, 0.24), Vector3(0.34, 0.80, 0.04))
+	for side: float in [-1.0, 1.0]:
+		var rider_pivot: Node3D = _rider_pivot(root, side * 0.33, 1.30)
+		_box_on_pivot(rider_pivot, &"forest_dark", Vector3(0.13, 0.48, 0.20), Vector3(side * 0.33, 1.08, 0.0))
+		_box_on_pivot(rider_pivot, &"leather_dark", Vector3(0.15, 0.14, 0.24), Vector3(side * 0.34, 0.80, 0.04))
 	PlaceholderPalette.box(root, &"forest_green", Vector3(0.48, 0.52, 0.30), Vector3(0.0, 1.68, -0.04))
 	PlaceholderPalette.box(root, &"forest_dark", Vector3(0.50, 0.86, 0.08), Vector3(0.0, 1.66, -0.26), Vector3(14.0, 0.0, 0.0))
 	_add_arm(root, "ArmLeft", -1.0, Vector3(-48.0, 0.0, -16.0), &"forest_green", &"leather_light", 0.50, 0.13, 0.34, 1.86)
@@ -1079,14 +1109,16 @@ static func _build_lancer() -> Node3D:
 	PlaceholderPalette.box(root, &"hair_dark", Vector3(0.14, 0.62, 0.16), Vector3(0.0, 1.14, -0.92), Vector3(-18.0, 0.0, 0.0))
 	for side: float in [-1.0, 1.0]:
 		for end_z: float in [-0.60, 0.60]:
-			PlaceholderPalette.box(root, &"leather", Vector3(0.20, 0.96, 0.22), Vector3(side * 0.24, 0.48, end_z))
-			PlaceholderPalette.box(root, &"hair_dark", Vector3(0.24, 0.13, 0.26), Vector3(side * 0.24, 0.065, end_z + 0.02))
+			var leg_pivot: Node3D = _quad_pivot(root, side * 0.24, end_z, 0.92)
+			_box_on_pivot(leg_pivot, &"leather", Vector3(0.20, 0.96, 0.22), Vector3(side * 0.24, 0.48, end_z))
+			_box_on_pivot(leg_pivot, &"hair_dark", Vector3(0.24, 0.13, 0.26), Vector3(side * 0.24, 0.065, end_z + 0.02))
 		PlaceholderPalette.box(root, &"team_blue", Vector3(0.07, 0.56, 0.94), Vector3(side * 0.39, 1.28, -0.05))
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.70, 0.48, 0.09), Vector3(0.0, 1.28, 0.86))
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.78, 0.08, 0.72), Vector3(0.0, 1.70, -0.02))
-	# Armored rider.
-	PlaceholderPalette.box(root, &"cloth_olive", Vector3(0.17, 0.60, 0.25), Vector3(-0.46, 1.36, 0.0))
-	PlaceholderPalette.box(root, &"cloth_olive", Vector3(0.17, 0.60, 0.25), Vector3(0.46, 1.36, 0.0))
+	# Armored rider (pivoted legs grip the saddle).
+	for side: float in [-1.0, 1.0]:
+		var rider_pivot: Node3D = _rider_pivot(root, side * 0.46, 1.64)
+		_box_on_pivot(rider_pivot, &"cloth_olive", Vector3(0.17, 0.60, 0.25), Vector3(side * 0.46, 1.36, 0.0))
 	PlaceholderPalette.box(root, &"steel", Vector3(0.62, 0.62, 0.38), Vector3(0.0, 2.04, -0.02))
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.34, 0.78, 0.06), Vector3(0.0, 1.98, 0.18))
 	_add_arm(root, "ArmLeft", -1.0, Vector3(-45.0, 0.0, -15.0), &"steel", &"steel_dark", 0.56, 0.17, 0.40, 2.28)
@@ -1150,9 +1182,10 @@ static func _build_war_hound() -> Node3D:
 	# Four legs: upper, lower and clawed paw on the ground (y = 0).
 	for side: float in [-1.0, 1.0]:
 		for end_z: float in [-0.46, 0.36]:
-			PlaceholderPalette.box(root, &"hair_dark", Vector3(0.15, 0.44, 0.20), Vector3(side * 0.20, 0.46, end_z))
-			PlaceholderPalette.box(root, &"hair_brown", Vector3(0.12, 0.30, 0.14), Vector3(side * 0.20, 0.20, end_z))
-			PlaceholderPalette.box(root, &"leather_dark", Vector3(0.16, 0.10, 0.25), Vector3(side * 0.20, 0.05, end_z + 0.04))
+			var leg_pivot: Node3D = _quad_pivot(root, side * 0.20, end_z, 0.56)
+			_box_on_pivot(leg_pivot, &"hair_dark", Vector3(0.15, 0.44, 0.20), Vector3(side * 0.20, 0.46, end_z))
+			_box_on_pivot(leg_pivot, &"hair_brown", Vector3(0.12, 0.30, 0.14), Vector3(side * 0.20, 0.20, end_z))
+			_box_on_pivot(leg_pivot, &"leather_dark", Vector3(0.16, 0.10, 0.25), Vector3(side * 0.20, 0.05, end_z + 0.04))
 	# Raised whip tail with lighter tip.
 	PlaceholderPalette.box(root, &"hair_dark", Vector3(0.11, 0.13, 0.52), Vector3(0.0, 0.88, -0.74), Vector3(32.0, 0.0, 0.0))
 	PlaceholderPalette.box(root, &"hair_brown", Vector3(0.09, 0.11, 0.22), Vector3(0.0, 1.05, -1.01), Vector3(32.0, 0.0, 0.0))
@@ -1169,11 +1202,15 @@ static func _build_war_hound() -> Node3D:
 	for ruff_side: float in [-1.0, 1.0]:
 		PlaceholderPalette.sphere(root, &"fur", 0.17, 0.32, Vector3(ruff_side * 0.20, 0.92, 0.30), Vector3.ZERO, 6, 3)
 		PlaceholderPalette.box(root, &"fur_dark", Vector3(0.10, 0.06, 0.30), Vector3(ruff_side * 0.13, 1.24, 0.72), Vector3(0.0, 0.0, ruff_side * 14.0))
-		# Front leg greaves and bone-white claw tips.
+		# Front leg greaves and bone-white claw tips (follow each leg pivot).
 		for end_z: float in [-0.46, 0.36]:
-			PlaceholderPalette.box(root, &"leather_dark", Vector3(0.17, 0.16, 0.21), Vector3(ruff_side * 0.20, 0.30, end_z))
+			var leg_pivot: Node3D = _quad_pivot_node(root, ruff_side * 0.20, end_z)
+			if leg_pivot == null:
+				continue
+			_box_on_pivot(leg_pivot, &"leather_dark", Vector3(0.17, 0.16, 0.21), Vector3(ruff_side * 0.20, 0.30, end_z))
 			for claw_x: float in [-0.05, 0.0, 0.05]:
-				PlaceholderPalette.prism(root, &"bone", Vector3(0.035, 0.09, 0.035), Vector3(ruff_side * 0.20 + claw_x, 0.035, end_z + 0.18), Vector3(90.0, 0.0, 0.0))
+				var claw_pos: Vector3 = Vector3(ruff_side * 0.20 + claw_x, 0.035, end_z + 0.18) - leg_pivot.position
+				PlaceholderPalette.prism(leg_pivot, &"bone", Vector3(0.035, 0.09, 0.035), claw_pos, Vector3(90.0, 0.0, 0.0))
 	PlaceholderPalette.sphere(root, &"fur", 0.20, 0.36, Vector3(0.0, 0.80, 0.42), Vector3.ZERO, 6, 3)
 	PlaceholderPalette.prism(root, &"fur", Vector3(0.14, 0.24, 0.40), Vector3(0.0, 1.06, -0.36))
 	PlaceholderPalette.sphere(root, &"gold_bright", 0.06, 0.11, Vector3(0.0, 0.72, 0.50))

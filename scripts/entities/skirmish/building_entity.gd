@@ -9,8 +9,9 @@ extends StaticBody3D
 
 signal construction_completed()
 
-## Vertical (and uniform) squash applied to VisualRoot at 0% construction progress.
-const CONSTRUCTION_MIN_SCALE: float = 0.35
+## Kept at 1.0 for API compatibility: construction no longer scales VisualRoot
+## (progress is shown only by the staged BuildingConstructionVisual).
+const CONSTRUCTION_MIN_SCALE: float = 1.0
 const TEAM_FALLBACK_COLORS: Dictionary = {
 	1: Color("#3f7fbf"),
 	2: Color("#bf4a3f"),
@@ -32,9 +33,6 @@ var _primary_model: Node3D = null
 var _foundation: Node3D = null
 var _construction_visual: BuildingConstructionVisual = null
 var _aura_visual: BuildingAuraVisual = null
-## Counter-scale applied to owned VisualRoot content while the root is squashed
-## (construction progress or animator scale) so staged visuals stay full-size.
-var _content_scale: Vector3 = Vector3.ZERO
 var _selection_indicator: MeshInstance3D = null
 var _damage_visual: BuildingDamageVisual = null
 ## Resolved stat overrides from technology/age effects (empty = definition stats).
@@ -68,10 +66,6 @@ func setup(
 func _ready() -> void:
 	_ensure_visuals()
 	_update_construction_visual()
-
-
-func _process(_delta: float) -> void:
-	_sync_content_counter_scale()
 
 
 func get_state() -> UnitState:
@@ -162,6 +156,19 @@ func get_footprint_radius() -> float:
 	if definition == null:
 		return 1.0
 	return definition.get_footprint_radius()
+
+
+## World yaw of the building footprint (walls/gates may be rotated; ordinary
+## buildings always face 0).
+func get_yaw() -> float:
+	return rotation.y
+
+
+## Axis-aligned XZ footprint half extents (no rotation applied).
+func get_footprint_half_extents() -> Vector2:
+	if definition == null:
+		return Vector2(1.0, 1.0)
+	return definition.footprint * 0.5
 
 
 ## Advances construction by [param amount] (0..1 units of total progress).
@@ -299,19 +306,17 @@ func get_aura_visual() -> BuildingAuraVisual:
 	return null
 
 
-## Scale the VisualRoot has once construction completes (pop settled). The
-## procedural animator captures this as its base scale instead of the live
-## squashed scale seen while the site is still growing; otherwise a site built
-## from 0% would finish at the 0.35 construction scale instead of full height.
+## Base VisualRoot scale captured by [ProceduralAnimator.configure]. Always ONE:
+## buildings never grow/squash while under construction. Kept for animator API.
 func get_visual_base_scale() -> Vector3:
 	return Vector3.ONE
 
 
-## VisualRoot scale the entity itself wants right now: construction squash while
-## the site is unfinished, full scale once constructed.
+## VisualRoot rest scale the entity wants right now. Always ONE at every
+## construction progress: only the staged ConstructionVisual shows progress.
+## Kept for binder/animator rest-scale restoration compatibility.
 func get_visual_rest_scale() -> Vector3:
-	var ratio: float = 1.0 if _constructed else _construction_progress
-	return Vector3(1.0, lerpf(CONSTRUCTION_MIN_SCALE, 1.0, clampf(ratio, 0.0, 1.0)), 1.0)
+	return Vector3.ONE
 
 
 # --- Worker-tended Field state ------------------------------------------------
@@ -433,7 +438,6 @@ func _rebuild_visuals() -> void:
 		_primary_model = null
 		_foundation = null
 		_construction_visual = null
-		_content_scale = Vector3.ZERO
 		_primary_model = _build_primary_model()
 		_visual_root.add_child(_primary_model)
 		_insert_foundation(_primary_model)
@@ -459,9 +463,9 @@ func _rebuild_visuals() -> void:
 ## Presentation-only: inserts the neutral stone [code]Foundation[/code] plinth
 ## (slab + deep skirt) as the first child of [code]VisualRoot[/code], sized from
 ## the freshly built [param model] bounds and the definition footprint. Living
-## under VisualRoot means construction squash and building yaw apply to it, and
-## [_apply_team_visuals] never recolors its neutral stone material. Skipped for
-## unsupported definitions (fields, water buildings, campfires).
+## under VisualRoot means building yaw applies to it, and [_apply_team_visuals]
+## never recolors its neutral stone material. Skipped for unsupported
+## definitions (fields, water buildings, campfires).
 func _insert_foundation(model: Node3D) -> void:
 	if _visual_root == null or definition == null:
 		return
@@ -495,15 +499,12 @@ func _build_fallback_visual() -> MeshInstance3D:
 func _update_construction_visual() -> void:
 	if _visual_root == null:
 		return
-	_visual_root.scale = get_visual_rest_scale()
+	# Construction progress is shown only by the staged ConstructionVisual:
+	# the root never grows/squashes, so unfinished sites render full-size.
+	_visual_root.scale = Vector3.ONE
 	if _construction_visual != null and is_instance_valid(_construction_visual):
 		_construction_visual.update_state(_construction_progress, _constructed)
 	_refresh_aura_visual()
-	# The root squash is kept for legacy contracts/animator scale sync; owned
-	# content counter-scales so staged visuals render at full size.
-	_content_scale = Vector3.ZERO
-	_sync_content_counter_scale()
-	set_process(not _constructed and is_alive())
 
 
 ## Creates the staged construction visual under VisualRoot (after team visuals
@@ -533,33 +534,3 @@ func _ensure_aura_visual() -> void:
 func _refresh_aura_visual() -> void:
 	if _aura_visual != null and is_instance_valid(_aura_visual):
 		_aura_visual.refresh()
-
-
-## Keeps owned content at world scale 1 while VisualRoot is squashed (progress
-## squash or the building animator's construction scale). Completed buildings
-## and their pop use plain scale 1 so the animator pop applies normally.
-func _sync_content_counter_scale() -> void:
-	if _visual_root == null:
-		return
-	var target: Vector3 = Vector3.ONE
-	if not _constructed:
-		var root_scale: Vector3 = _visual_root.scale
-		if not root_scale.is_equal_approx(Vector3.ZERO):
-			target = Vector3(
-				1.0 / maxf(absf(root_scale.x), 0.01),
-				1.0 / maxf(absf(root_scale.y), 0.01),
-				1.0 / maxf(absf(root_scale.z), 0.01)
-			)
-	if target.is_equal_approx(_content_scale):
-		return
-	_content_scale = target
-	_apply_content_scale(target)
-
-
-func _apply_content_scale(scale_value: Vector3) -> void:
-	if _primary_model != null and is_instance_valid(_primary_model):
-		_primary_model.scale = scale_value
-	if _foundation != null and is_instance_valid(_foundation):
-		_foundation.scale = scale_value
-	if _construction_visual != null and is_instance_valid(_construction_visual):
-		_construction_visual.scale = scale_value

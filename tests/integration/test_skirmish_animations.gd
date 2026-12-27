@@ -227,7 +227,8 @@ func test_worker_gather_build_and_building_construction_animation() -> void:
 	assert_eq(worker_anim.get_limb_rotation_offset(&"arm_r"), Vector3.ZERO)
 
 	# Build: request_build spawns a site, attaches its animator, workers hammer
-	# and the site scales up during construction then pops on completion.
+	# and the site stays full scale through construction and completion (only
+	# the staged ConstructionVisual shows progress; no growth/pop).
 	var camp: BuildingEntity = _home_building(world, PLAYER)
 	PrerequisiteFixture.ensure_prerequisites(world, PLAYER, &"building.barracks", camp.global_position)
 	var site_pos: Vector3 = _find_open_position(world, &"building.barracks", camp.global_position)
@@ -254,15 +255,35 @@ func test_worker_gather_build_and_building_construction_animation() -> void:
 	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.BUILD, "build task drives BUILD")
 	assert_eq(controller.get_animator_for(workers[1].entity_id).get_mode(), ProceduralAnimator.Mode.BUILD)
 	assert_eq(site_anim.get_mode(), ProceduralAnimator.Mode.BUILD, "construction site build mode")
-	assert_almost_eq(site_anim.get_scale_factor(), ProceduralAnimationBinder.MIN_CONSTRUCTION_SCALE, 0.0001, "site starts at minimum scale")
-	var base_scale: Vector3 = site_visual.scale / site_anim.get_scale_factor()
-	assert_true(base_scale.is_equal_approx(Vector3.ONE), "finished base scale is full (1,1,1), never the 0.35 spawn squash")
-	controller.advance(0.2)
-	assert_true(worker_anim.get_limb_rotation_offset(&"arm_r").x < -0.2, "builder hammering pose")
+	assert_almost_eq(site_anim.get_scale_factor(), 1.0, 0.0001, "site animator stays neutral scale")
+	assert_false(site_anim.is_spawn_pop_enabled(), "construction site disables completion pop")
+	assert_eq(site_visual.scale, Vector3.ONE, "site VisualRoot is full scale ONE from 0%")
+	assert_eq(site.get_visual_rest_scale(), Vector3.ONE, "site rest scale is ONE at 0%")
+	# Workers may still be travelling to the site (BUILD mode, TRAVEL sub-state);
+	# let the world walk them into build reach before checking the hammer cycle.
+	guard = 0
+	while worker_anim.get_worker_work_state() != WorkerWorkAnimator.State.BUILD and guard < 80:
+		world.advance(0.1)
+		controller.advance(0.1)
+		guard += 1
+	assert_eq(worker_anim.get_worker_work_state(), WorkerWorkAnimator.State.BUILD, "builder reaches the site in build state")
+	# Sample one full hammer cycle (0.62 s): the arm winds up behind the head
+	# (negative x) and swings through the strike (positive x follow-through).
+	var hammer_min: float = INF
+	var hammer_max: float = -INF
+	for _sample: int in range(9):
+		controller.advance(0.08)
+		var arm_x: float = worker_anim.get_limb_rotation_offset(&"arm_r").x
+		hammer_min = minf(hammer_min, arm_x)
+		hammer_max = maxf(hammer_max, arm_x)
+	assert_true(hammer_min < -0.9, "builder winds the hammer up behind the shoulder")
+	assert_true(hammer_max > 0.2, "builder swings the hammer through the strike")
+	assert_greater(hammer_max - hammer_min, 1.0, "builder hammering pose cycles between windup and strike")
 	assert_eq(site_anim.get_root_position_offset(), Vector3.ZERO, "site construction bob is removed")
 	assert_eq(site_anim.get_root_rotation_offset(), Vector3.ZERO, "site construction wobble is removed")
 
-	var saw_growth: bool = false
+	var saw_progress: bool = false
+	var saw_stage_mid: bool = false
 	guard = 0
 	while not site.is_constructed() and guard < 500:
 		world.advance(0.1)
@@ -271,32 +292,43 @@ func test_worker_gather_build_and_building_construction_animation() -> void:
 		if site.is_constructed():
 			break
 		var progress: float = site.get_construction_progress()
-		var expected_scale: float = 0.35 + 0.65 * progress
-		assert_almost_eq(site_anim.get_scale_factor(), expected_scale, 0.002, "scale follows construction progress")
-		assert_almost_eq(site_visual.scale.x, base_scale.x * expected_scale, 0.003, "VisualRoot scaled during construction")
-		assert_almost_eq(site_visual.scale.y, expected_scale, 0.003, "VisualRoot height grows once from full scale (not 0.35x)")
+		assert_almost_eq(site_anim.get_scale_factor(), 1.0, 0.0001, "animator scale stays neutral at progress %.2f" % progress)
+		assert_eq(site_visual.scale, Vector3.ONE, "VisualRoot never grows/squashes during construction (progress %.2f)" % progress)
+		assert_eq(site.get_visual_rest_scale(), Vector3.ONE, "rest scale stays ONE at progress %.2f" % progress)
+		var cv: BuildingConstructionVisual = site.get_construction_visual()
+		if cv != null:
+			assert_eq(cv.scale, Vector3.ONE, "construction stage root stays full size at progress %.2f" % progress)
+			if progress >= 0.33 and progress < 0.66:
+				saw_stage_mid = true
+				assert_eq(cv.get_stage_index(), BuildingConstructionVisual.STAGE_WALLS_SCAFFOLD, "mid-build stage is walls_scaffold")
+			if progress >= 0.66:
+				assert_eq(cv.get_stage_index(), BuildingConstructionVisual.STAGE_SHELL_SCAFFOLD, "late-build stage is shell_scaffold")
 		if progress >= 0.25:
-			saw_growth = true
+			saw_progress = true
 			assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.BUILD, "workers keep hammering")
 	assert_true(site.is_constructed(), "construction completed")
-	assert_true(saw_growth, "observed scale growth mid-construction")
+	assert_true(saw_progress, "observed construction progressing")
+	assert_true(saw_stage_mid, "observed walls_scaffold stage mid-construction")
 	assert_eq(site_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "completed building idles")
 	assert_almost_eq(site_anim.get_scale_factor(), 1.0, 0.0001)
-	assert_true(site_anim.get_pop_remaining() > 0.0, "completion triggers spawn pop")
-	assert_true(site_visual.scale.x > base_scale.x, "pop overshoots base scale")
+	assert_almost_eq(site_anim.get_pop_remaining(), 0.0, 0.0001, "completion triggers no spawn pop")
+	assert_eq(site_visual.scale, Vector3.ONE, "completion keeps exact full scale (no pop overshoot)")
 	assert_eq(site.global_position, site_pos_before, "controller never moves the building")
 	assert_almost_eq(site.get_health(), site_health_before, 0.0001, "controller never changes health")
 	for _step: int in range(6):
 		controller.advance(0.1)
-	assert_almost_eq(site_anim.get_pop_remaining(), 0.0, 0.0001, "pop settles")
-	assert_almost_eq(site_visual.scale.x, base_scale.x, 0.0002, "VisualRoot returns to base scale")
-	assert_true(site_visual.scale.is_equal_approx(Vector3.ONE), "completed building settles at full height (1,1,1)")
+	assert_almost_eq(site_anim.get_pop_remaining(), 0.0, 0.0001, "no delayed pop")
+	assert_eq(site_visual.scale, Vector3.ONE, "completed building stays at full scale ONE")
+	var done_cv: BuildingConstructionVisual = site.get_construction_visual()
+	if done_cv != null:
+		assert_false(done_cv.visible, "construction visual hides on completion")
+		assert_true(site.get_primary_model().visible, "finished model visible on completion")
 	assert_eq(site_anim.get_mode(), ProceduralAnimator.Mode.IDLE)
 	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "builders idle after completion")
 	assert_eq(worker_anim.get_limb_rotation_offset(&"arm_r"), Vector3.ZERO)
 
 
-func test_attack_pulses_hit_recoil_death_cleanup_and_building_recoil() -> void:
+func test_attack_pulses_hit_recoil_death_cleanup_and_building_no_recoil() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var controller: SkirmishAnimationController = _make_controller(world)
 	var militia: SkirmishUnitEntity = _floor_units(world, PLAYER)[0]
@@ -320,9 +352,12 @@ func test_attack_pulses_hit_recoil_death_cleanup_and_building_recoil() -> void:
 	assert_true(world.request_attack(PLAYER, [militia.entity_id], enemy_id))
 	assert_eq(militia.get_worker_task(), &"attack")
 	controller.advance(0.1)
-	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.ATTACK, "attack task drives ATTACK mode")
+	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.MOVE, "out-of-reach attack task walks first")
 	assert_eq(enemy_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "idle defender stays IDLE")
 
+	var reach: float = militia.get_attack_range() + 0.35
+	var saw_approach: bool = false
+	var prev_militia_pos: Vector3 = militia.global_position
 	var hit_tick_seen: bool = false
 	var guard: int = 0
 	while enemy_militia.get_health() >= enemy_health and guard < 80:
@@ -330,11 +365,21 @@ func test_attack_pulses_hit_recoil_death_cleanup_and_building_recoil() -> void:
 		var militia_pos: Vector3 = militia.global_position
 		var enemy_pos: Vector3 = enemy_militia.global_position
 		var health_after_world: float = enemy_militia.get_health()
+		var moved_dist: float = militia_pos.distance_to(prev_militia_pos)
+		prev_militia_pos = militia_pos
+		var planar: float = Vector2(militia_pos.x - enemy_pos.x, militia_pos.z - enemy_pos.z).length()
 		controller.advance(0.1)
 		guard += 1
 		assert_true(militia.global_position.is_equal_approx(militia_pos), "controller never moves attacker")
 		assert_true(enemy_militia.global_position.is_equal_approx(enemy_pos), "controller never moves target")
 		assert_almost_eq(enemy_militia.get_health(), health_after_world, 0.0001, "controller never changes health")
+		if planar > reach + 0.01:
+			saw_approach = true
+			assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.MOVE, "approaching attacker walks instead of striking")
+			if moved_dist > 0.001:
+				assert_greater(militia_anim.get_gait_speed_ratio(), 0.1, "approaching attacker strides from real displacement")
+		else:
+			assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.ATTACK, "in-reach attacker plays the attack pose")
 		if enemy_militia.get_health() < enemy_health:
 			hit_tick_seen = true
 			assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.ATTACK)
@@ -344,6 +389,7 @@ func test_attack_pulses_hit_recoil_death_cleanup_and_building_recoil() -> void:
 			assert_true(enemy_anim.get_root_rotation_offset().x < -0.05, "hit recoil leans the target back")
 			assert_true(attack_pulses[0] <= 2, "exactly one attack pulse per swing")
 			assert_eq(enemy_hits[0], 1, "exactly one hit pulse per damage drop")
+	assert_true(saw_approach, "attacker walked toward the out-of-reach target")
 	assert_true(hit_tick_seen, "militia landed its opening hit")
 	if not hit_tick_seen:
 		return
@@ -376,23 +422,46 @@ func test_attack_pulses_hit_recoil_death_cleanup_and_building_recoil() -> void:
 	controller.advance(0.1)
 	assert_eq(controller.get_tracked_count(), tracked_before - 1, "controller stays consistent after freed entity")
 
-	# Building recoil: a living building whose health drops plays hit recoil.
+	# Building damage: a living building whose health drops never plays hit
+	# recoil. Its VisualRoot must stay exactly at rest across repeated hits
+	# (health_changed listener + controller fallback both stay silent).
 	var camp: BuildingEntity = _home_building(world, PLAYER)
-	assert_not_null(camp, "player home building exists for recoil check")
+	assert_not_null(camp, "player home building exists for no-recoil check")
 	if camp == null:
 		return
 	var camp_anim: ProceduralAnimator = controller.get_animator_for(camp.entity_id)
 	assert_not_null(camp_anim)
 	if camp_anim != null:
+		assert_false(camp_anim.is_hit_recoil_enabled(), "building animator has hit recoil disabled")
 		var camp_hits: Array[int] = [0]
 		camp_anim.hit_triggered.connect(func() -> void: camp_hits[0] += 1)
-		camp.get_state().apply_damage(20.0)
-		controller.advance(0.1)
-		assert_eq(camp_hits[0], 1, "building health drop pulses hit_triggered")
-		assert_greater(camp_anim.get_hit_oneshot_remaining(), 0.0, "building hit recoil active")
-		assert_eq(camp_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "finished building stays IDLE with recoil overlay")
-		controller.advance(0.5)
-		assert_almost_eq(camp_anim.get_hit_oneshot_remaining(), 0.0, 0.0001, "building recoil decays")
+		var camp_root: Node3D = camp.get_visual_root()
+		assert_not_null(camp_root, "building VisualRoot exists")
+		if camp_root != null:
+			var rest_pos: Vector3 = camp_root.position
+			var rest_rot: Vector3 = camp_root.rotation
+			var rest_scale: Vector3 = camp_root.scale
+			var pulses_before: int = camp_anim.get_hit_pulse_count()
+			var camp_health_before: float = camp.get_health()
+			for _hit: int in range(4):
+				camp.get_state().apply_damage(5.0)
+				controller.advance(0.03)
+				assert_false(ProceduralAnimationBinder.notify_hit(camp), "notify_hit rejects building recoil")
+				assert_eq(camp_hits[0], 0, "building health drop never pulses hit_triggered")
+				assert_almost_eq(camp_anim.get_hit_oneshot_remaining(), 0.0, 0.0001, "building hit timer stays zero")
+				assert_eq(camp_anim.get_hit_pulse_count(), pulses_before, "building hit pulse count stays stable")
+				assert_eq(camp_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "finished building stays IDLE")
+				assert_true(camp_root.position.is_equal_approx(rest_pos), "building root position never shifts")
+				assert_true(camp_root.rotation.is_equal_approx(rest_rot), "building root rotation never rocks")
+				assert_true(camp_root.scale.is_equal_approx(rest_scale), "building root scale never pulses")
+			assert_almost_eq(camp.get_health(), camp_health_before - 20.0, 0.01, "damage actually landed on the building")
+			assert_true(camp.is_alive(), "building survived the recoil probe")
+			assert_false(camp_anim.is_animating(), "damaged idle building reports no active animation")
+		# Building death still topples/settles through the animator.
+		camp.get_state().apply_damage(camp.get_max_health() + 50.0)
+		assert_eq(camp_anim.get_mode(), ProceduralAnimator.Mode.DEAD, "building death still triggers death animation")
+		camp_anim.advance(1.2)
+		assert_almost_eq(camp_anim.get_root_rotation_offset().x, ProceduralAnimator.FALL_ANGLE, 0.0001, "dead building settles toppled")
 
 
 func test_trained_unit_auto_attaches_move_mode_and_world_restart_is_safe() -> void:
@@ -456,7 +525,7 @@ func test_trained_unit_auto_attaches_move_mode_and_world_restart_is_safe() -> vo
 	var pos_after_world: Vector3 = militia.global_position
 	controller.advance(0.1)
 	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.MOVE, "move task drives MOVE")
-	assert_true(absf(militia_anim.get_limb_rotation_offset(&"arm_l").x) > 0.1, "walk pose plays while travelling")
+	assert_true(absf(militia_anim.get_limb_rotation_offset(&"leg_l").x) > 0.1, "leg stride plays while travelling")
 	assert_true(militia.global_position.is_equal_approx(pos_after_world), "controller never writes unit position")
 	guard = 0
 	while militia.get_worker_task() == &"move" and guard < 200:
@@ -467,7 +536,7 @@ func test_trained_unit_auto_attaches_move_mode_and_world_restart_is_safe() -> vo
 			assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.MOVE, "still walking")
 	assert_eq(militia.get_worker_task(), &"idle", "unit arrived at destination")
 	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "arrived unit returns to IDLE")
-	assert_eq(militia_anim.get_limb_rotation_offset(&"arm_l"), Vector3.ZERO, "walk offsets reset on arrival")
+	assert_eq(militia_anim.get_limb_rotation_offset(&"leg_l"), Vector3.ZERO, "walk offsets reset on arrival")
 	assert_greater(Vector2(militia.global_position.x - start_pos.x, militia.global_position.z - start_pos.z).length(), 0.5, "gameplay movement still occurred")
 
 	# World freed underneath the controller: no errors, tracking drops cleanly.

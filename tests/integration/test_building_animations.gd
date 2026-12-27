@@ -125,9 +125,10 @@ func test_constructed_buildings_animate_sites_rest_and_culling_skips() -> void:
 		return
 	var cog_rest: Vector3 = cog.rotation
 	var site_root_scale_before: Vector3 = site.get_visual_root().scale
+	assert_eq(site_root_scale_before, Vector3.ONE, "unfinished site root is full scale ONE")
 	_step(world, controller, 1.0)
 	assert_true(cog.rotation.is_equal_approx(cog_rest), "unfinished site has zero ambient motion")
-	assert_true(site.get_visual_root().scale.is_equal_approx(site_root_scale_before), "ambient animator never touches the construction-squashed VisualRoot")
+	assert_eq(site.get_visual_root().scale, Vector3.ONE, "ambient animator never scales the construction VisualRoot")
 	assert_eq(ambient.is_entity_active(site_id), false, "unfinished site stays inactive after advance")
 	# Finishing construction lets the same registration start animating.
 	site.advance_construction(10.0)

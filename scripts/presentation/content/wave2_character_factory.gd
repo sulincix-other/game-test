@@ -40,9 +40,10 @@ static func _add_heavy_horse(root: Node3D, body_mat: StringName, mane_mat: Strin
 		PlaceholderPalette.prism(root, body_mat, Vector3(0.10, 0.18, 0.08), Vector3(side * 0.11, 2.34, 0.86), Vector3(-10.0, 0.0, side * -8.0))
 		PlaceholderPalette.sphere(root, &"hair_dark", 0.045, 0.07, Vector3(side * 0.155, 2.17, 1.06))
 		for end_z: float in [-0.56, 0.56]:
-			PlaceholderPalette.box(root, body_mat, Vector3(0.19, 0.62, 0.21), Vector3(side * 0.22, 0.62, end_z))
-			PlaceholderPalette.box(root, &"leather_dark", Vector3(0.17, 0.30, 0.19), Vector3(side * 0.22, 0.24, end_z))
-			PlaceholderPalette.box(root, hoof_mat, Vector3(0.22, 0.12, 0.25), Vector3(side * 0.22, 0.06, end_z + 0.02))
+			var leg_pivot: Node3D = CharacterModelFactory._quad_pivot(root, side * 0.22, end_z, 0.90)
+			CharacterModelFactory._box_on_pivot(leg_pivot, body_mat, Vector3(0.19, 0.62, 0.21), Vector3(side * 0.22, 0.62, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"leather_dark", Vector3(0.17, 0.30, 0.19), Vector3(side * 0.22, 0.24, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, hoof_mat, Vector3(0.22, 0.12, 0.25), Vector3(side * 0.22, 0.06, end_z + 0.02))
 	PlaceholderPalette.box(root, mane_mat, Vector3(0.12, 0.72, 0.24), Vector3(0.0, 1.88, 0.54), Vector3(25.0, 0.0, 0.0))
 	PlaceholderPalette.box(root, mane_mat, Vector3(0.30, 0.16, 0.14), Vector3(0.0, 2.28, 0.86), Vector3(10.0, 0.0, 0.0))
 	PlaceholderPalette.box(root, mane_mat, Vector3(0.14, 0.66, 0.16), Vector3(0.0, 1.12, -0.90), Vector3(-18.0, 0.0, 0.0))
@@ -61,9 +62,10 @@ static func _add_light_horse(root: Node3D, body_mat: StringName, mane_mat: Strin
 		PlaceholderPalette.prism(root, body_mat, Vector3(0.085, 0.16, 0.07), Vector3(side * 0.09, 2.05, 0.76), Vector3(-10.0, 0.0, side * -8.0))
 		PlaceholderPalette.sphere(root, &"hair_dark", 0.04, 0.06, Vector3(side * 0.13, 1.91, 0.92))
 		for end_z: float in [-0.48, 0.48]:
-			PlaceholderPalette.box(root, body_mat, Vector3(0.15, 0.58, 0.17), Vector3(side * 0.19, 0.56, end_z))
-			PlaceholderPalette.box(root, &"leather_dark", Vector3(0.14, 0.26, 0.15), Vector3(side * 0.19, 0.22, end_z))
-			PlaceholderPalette.box(root, &"leather_dark", Vector3(0.18, 0.10, 0.20), Vector3(side * 0.19, 0.05, end_z + 0.02))
+			var leg_pivot: Node3D = CharacterModelFactory._quad_pivot(root, side * 0.19, end_z, 0.86)
+			CharacterModelFactory._box_on_pivot(leg_pivot, body_mat, Vector3(0.15, 0.58, 0.17), Vector3(side * 0.19, 0.56, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"leather_dark", Vector3(0.14, 0.26, 0.15), Vector3(side * 0.19, 0.22, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"leather_dark", Vector3(0.18, 0.10, 0.20), Vector3(side * 0.19, 0.05, end_z + 0.02))
 	PlaceholderPalette.box(root, mane_mat, Vector3(0.10, 0.62, 0.20), Vector3(0.0, 1.66, 0.46), Vector3(28.0, 0.0, 0.0))
 	PlaceholderPalette.box(root, mane_mat, Vector3(0.24, 0.13, 0.12), Vector3(0.0, 2.02, 0.74), Vector3(10.0, 0.0, 0.0))
 	PlaceholderPalette.box(root, mane_mat, Vector3(0.12, 0.58, 0.14), Vector3(0.0, 1.02, -0.82), Vector3(-18.0, 0.0, 0.0))
@@ -96,9 +98,10 @@ static func _add_round_shield(root: Node3D, node_name: String, pos: Vector3, rot
 ## Rider legs straddling a saddle: thigh/chausse, hip skirt and stirruped boot.
 static func _add_rider_legs(root: Node3D, leg_mat: StringName, boot_mat: StringName, x: float = 0.44, y: float = 1.38, length: float = 0.56) -> void:
 	for side: float in [-1.0, 1.0]:
-		PlaceholderPalette.box(root, leg_mat, Vector3(0.17, length, 0.25), Vector3(side * x, y, 0.0))
-		PlaceholderPalette.box(root, boot_mat, Vector3(0.19, 0.17, 0.29), Vector3(side * x, y - length * 0.5, 0.04))
-		PlaceholderPalette.box(root, &"gold" if boot_mat == &"steel_dark" else &"leather_light", Vector3(0.20, 0.06, 0.26), Vector3(side * x, y + length * 0.36, 0.0))
+		var rider_pivot: Node3D = CharacterModelFactory._rider_pivot(root, side * x, y + length * 0.5)
+		CharacterModelFactory._box_on_pivot(rider_pivot, leg_mat, Vector3(0.17, length, 0.25), Vector3(side * x, y, 0.0))
+		CharacterModelFactory._box_on_pivot(rider_pivot, boot_mat, Vector3(0.19, 0.17, 0.29), Vector3(side * x, y - length * 0.5, 0.04))
+		CharacterModelFactory._box_on_pivot(rider_pivot, &"gold" if boot_mat == &"steel_dark" else &"leather_light", Vector3(0.20, 0.06, 0.26), Vector3(side * x, y + length * 0.36, 0.0))
 
 
 ## Pennant pole with a blue flag, highlight stripe and gold finial.

@@ -110,13 +110,19 @@ func test_attach_to_hero_idempotent_sync_and_detach() -> void:
 	assert_false(animator.is_processing(), "existing animator keeps its process mode")
 
 	hero.moving = true
+	hero.position += Vector3(0.0, 0.0, 0.6)
 	animator.advance(0.12)
 	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.MOVE, "is_moving drives MOVE")
+	assert_true(animator.is_displacement_gait_enabled(), "hero gait follows real displacement")
 	assert_true(absf(animator.get_limb_rotation_offset(&"arm_r").x) > 0.1)
+	# Blocked / no-displacement movement never walks in place.
+	animator.advance(0.6)
+	assert_true(absf(animator.get_limb_rotation_offset(&"arm_r").x) < 0.0001, "standing still fades stride to zero")
 	hero.moving = false
 	animator.advance(0.05)
 	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.IDLE, "stopping returns to IDLE")
 	assert_eq(animator.get_limb_rotation_offset(&"arm_r"), Vector3.ZERO, "limbs reset on IDLE")
+	host_transform = hero.transform
 
 	hero.apply_damage(15.0)
 	assert_almost_eq(animator.get_hit_oneshot_remaining(), ProceduralAnimator.HIT_DURATION, 0.0001, "damage triggers hit recoil")
@@ -186,6 +192,7 @@ func test_attach_to_unit_task_and_movement_modes() -> void:
 
 	unit.worker_task = &"move"
 	unit.moving = true
+	unit.position += Vector3(0.0, 0.0, 0.6)
 	animator.advance(0.12)
 	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.MOVE, "moving drives MOVE")
 	assert_true(absf(animator.get_limb_rotation_offset(&"leg_l").x) > 0.1)
@@ -217,7 +224,7 @@ func test_attach_to_unit_task_and_movement_modes() -> void:
 	assert_null(ProceduralAnimationBinder.get_animator(unit))
 
 
-func test_attach_to_building_construction_pop_and_death() -> void:
+func test_attach_to_building_construction_full_scale_no_pop_and_death() -> void:
 	var building: DummyEntity = _spawn_dummy()
 	building.constructed = false
 	building.construction_progress = 0.0
@@ -230,8 +237,10 @@ func test_attach_to_building_construction_pop_and_death() -> void:
 	assert_eq(animator.get_meta(ProceduralAnimationBinder.META_ROLE), ProceduralAnimationBinder.ROLE_BUILDING)
 	assert_eq(building.get_child_count(), 2)
 	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.BUILD, "unfinished building builds immediately")
-	assert_almost_eq(animator.get_scale_factor(), ProceduralAnimationBinder.MIN_CONSTRUCTION_SCALE, 0.0001)
-	assert_almost_eq(building.visual_root.scale.x, 1.2 * ProceduralAnimationBinder.MIN_CONSTRUCTION_SCALE, 0.0001, "VisualRoot shrunk at 0%")
+	assert_almost_eq(animator.get_scale_factor(), 1.0, 0.0001, "construction never shrinks the building")
+	assert_almost_eq(building.visual_root.scale.x, 1.2, 0.0001, "VisualRoot stays full scale at 0%")
+	assert_false(animator.is_spawn_pop_enabled(), "buildings disable spawn pop")
+	assert_almost_eq(animator.get_scale_factor(), ProceduralAnimationBinder.MIN_CONSTRUCTION_SCALE, 0.0001, "legacy constant is neutral 1.0")
 
 	animator.advance(0.2)
 	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.BUILD)
@@ -240,33 +249,51 @@ func test_attach_to_building_construction_pop_and_death() -> void:
 	assert_eq(animator.get_root_rotation_offset(), Vector3.ZERO, "construction site does not rock or wobble")
 	assert_almost_eq(building.visual_root.position.y, 0.25, 0.0001, "VisualRoot stays level while building")
 	assert_almost_eq(building.visual_root.rotation.x, 0.0, 0.0001, "VisualRoot stays unrotated while building")
-	assert_almost_eq(building.visual_root.scale.x, 1.2 * 0.35, 0.0001)
+	assert_almost_eq(building.visual_root.scale.x, 1.2, 0.0001, "VisualRoot stays full scale while building")
 
-	building.construction_progress = 0.5
-	animator.advance(0.05)
-	assert_almost_eq(animator.get_scale_factor(), 0.675, 0.0001, "scale grows with progress")
-	assert_almost_eq(building.visual_root.scale.x, 1.2 * 0.675, 0.0001)
-	assert_eq(pops[0], 0, "no pop while unfinished")
+	for progress_step: float in [0.1, 0.4, 0.75, 0.99]:
+		building.construction_progress = progress_step
+		animator.advance(0.05)
+		assert_almost_eq(animator.get_scale_factor(), 1.0, 0.0001, "animator scale neutral at %.2f" % progress_step)
+		assert_true(building.visual_root.scale.is_equal_approx(Vector3.ONE * 1.2), "VisualRoot never scale-grows at %.2f" % progress_step)
+		assert_eq(pops[0], 0, "no pop while unfinished")
 
 	building.constructed = true
 	building.construction_progress = 1.0
 	animator.advance(0.001)
-	assert_eq(pops[0], 1, "completion fires one pop")
+	assert_eq(pops[0], 0, "completion fires no pop")
 	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.IDLE, "completed building idles")
 	assert_almost_eq(animator.get_scale_factor(), 1.0, 0.0001)
-	assert_true(building.visual_root.scale.x > 1.2, "pop overshoots base scale")
-	assert_true(building.visual_root.scale.x < 1.2 * 1.16, "pop overshoot is bounded")
+	assert_almost_eq(animator.get_pop_remaining(), 0.0, 0.0001, "no pop timer on completion")
+	assert_almost_eq(building.visual_root.scale.x, 1.2, 0.0001, "completion keeps full scale (no overshoot)")
 	animator.advance(0.14)
-	assert_true(building.visual_root.scale.x > 1.25, "pop is visible mid-way")
+	assert_almost_eq(building.visual_root.scale.x, 1.2, 0.0001, "no pop mid-way after completion")
 	animator.advance(0.5)
-	assert_almost_eq(building.visual_root.scale.x, 1.2, 0.0001, "pop settles back to base scale")
-	assert_eq(pops[0], 1)
+	assert_eq(pops[0], 0)
 	assert_false(animator.is_animating())
 	assert_almost_eq(building.visual_root.position.y, 0.25, 0.0001, "completed building is static (no idle bob)")
 	assert_eq(animator.get_limb_rotation_offset(&"arm_r"), Vector3.ZERO)
+	animator.trigger_spawn_pop()
 	animator.advance(0.4)
+	assert_eq(pops[0], 0, "manual spawn pop is a no-op while disabled")
+	assert_almost_eq(animator.get_pop_remaining(), 0.0, 0.0001)
 	assert_almost_eq(building.visual_root.scale.x, 1.2, 0.0001, "no repeated pop after completion")
 	assert_almost_eq(building.visual_root.rotation.x, 0.0, 0.0001)
+
+	# Buildings never play hit recoil when damaged.
+	assert_false(animator.is_hit_recoil_enabled(), "building animators disable hit recoil")
+	var pulses_before: int = animator.get_hit_pulse_count()
+	assert_false(ProceduralAnimationBinder.notify_hit(building), "notify_hit rejects buildings")
+	building.apply_damage(30.0)
+	animator.advance(0.1)
+	assert_eq(animator.get_hit_oneshot_remaining(), 0.0, "damage never starts building hit recoil")
+	assert_eq(animator.get_hit_pulse_count(), pulses_before, "building hit pulse count unchanged")
+	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.IDLE, "damaged finished building stays IDLE")
+	assert_almost_eq(building.visual_root.position.y, 0.25, 0.0001, "damaged building root stays level")
+	assert_almost_eq(building.visual_root.position.z, 0.0, 0.0001, "damaged building root never shifts")
+	assert_almost_eq(building.visual_root.rotation.x, 0.0, 0.0001, "damaged building root never rocks")
+	assert_almost_eq(building.visual_root.scale.x, 1.2, 0.0001, "damaged building scale unchanged")
+	assert_eq(animator.get_limb_rotation_offset(&"head"), Vector3.ZERO, "damaged building limbs stay still")
 
 	building.apply_damage(150.0)
 	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.DEAD, "building died triggers DEAD")
@@ -279,47 +306,45 @@ func test_attach_to_building_construction_pop_and_death() -> void:
 	assert_null(ProceduralAnimationBinder.get_animator(building))
 
 
-class DummySquashedBuilding extends DummyEntity:
-	## Mimics BuildingEntity: VisualRoot is Y-squashed while the site is under
-	## construction, but its finished base scale is (1, 1, 1).
+class DummyLegacySquashedSite extends DummyEntity:
+	## Mimics a legacy squashed site (root at 0.5 under construction) whose
+	## finished/rest scale is always ONE.
 	func get_visual_base_scale() -> Vector3:
 		return Vector3.ONE
 
 	func get_visual_rest_scale() -> Vector3:
-		var ratio: float = 1.0 if constructed else construction_progress
-		return Vector3(1.0, 0.35 + 0.65 * ratio, 1.0)
+		return Vector3.ONE
 
 
-func test_attach_to_building_squashed_site_finishes_at_full_height() -> void:
-	var site: DummySquashedBuilding = DummySquashedBuilding.new()
+func test_attach_to_building_never_scales_root_and_neutralizes_legacy_squash() -> void:
+	var site: DummyLegacySquashedSite = DummyLegacySquashedSite.new()
 	add_root_node(site)
 	site.constructed = false
 	site.construction_progress = 0.0
-	site.visual_root.scale = Vector3(1.0, 0.35, 1.0)
+	site.visual_root.scale = Vector3(1.0, 0.5, 1.0)
 	var animator: ProceduralAnimator = ProceduralAnimationBinder.attach_to_building(site, false)
 	assert_not_null(animator)
 	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.BUILD)
-	assert_almost_eq(animator.get_scale_factor(), 0.35, 0.0001)
-	assert_true(site.visual_root.scale.is_equal_approx(Vector3(0.35, 0.35, 0.35)), "construction squash applied once, not stacked on the captured 0.35 root")
+	assert_almost_eq(animator.get_scale_factor(), 1.0, 0.0001, "no construction scale factor")
+	assert_true(site.visual_root.scale.is_equal_approx(Vector3.ONE), "legacy squash is neutralized to full base scale")
 	site.construction_progress = 0.5
 	animator.advance(0.05)
-	assert_almost_eq(site.visual_root.scale.y, 0.675, 0.0001, "height follows progress from the full base")
-	assert_almost_eq(site.visual_root.scale.x, 0.675, 0.0001)
+	assert_true(site.visual_root.scale.is_equal_approx(Vector3.ONE), "progress never scales VisualRoot")
 	ProceduralAnimationBinder.detach(site)
-	assert_almost_eq(site.visual_root.scale.y, 0.675, 0.0001, "detach restores the entity's progress squash")
-	assert_almost_eq(site.visual_root.scale.x, 1.0, 0.0001, "detach restores x scale")
+	assert_true(site.visual_root.scale.is_equal_approx(Vector3.ONE), "detach restores entity rest scale ONE")
 	assert_null(ProceduralAnimationBinder.get_animator(site))
-	# Re-attach while mid-construction (root now at 0.675): still ends at 1.0.
+	# Re-attach mid-construction: still full scale, completion has no pop.
 	animator = ProceduralAnimationBinder.attach_to_building(site, false)
 	assert_not_null(animator)
-	assert_almost_eq(animator.get_scale_factor(), 0.675, 0.0001)
-	assert_almost_eq(site.visual_root.scale.y, 0.675, 0.0001, "mid-construction re-attach matches progress once")
+	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.BUILD)
 	site.constructed = true
 	site.construction_progress = 1.0
 	animator.advance(0.001)
-	assert_true(site.visual_root.scale.y > 1.0, "completion pop overshoots full height")
+	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.IDLE)
+	assert_almost_eq(animator.get_pop_remaining(), 0.0, 0.0001, "completion never starts a pop")
+	assert_true(site.visual_root.scale.is_equal_approx(Vector3.ONE), "completion keeps full scale with no overshoot")
 	animator.advance(0.5)
-	assert_true(site.visual_root.scale.is_equal_approx(Vector3.ONE), "finished building settles at full VisualRoot scale (not 0.35)")
+	assert_true(site.visual_root.scale.is_equal_approx(Vector3.ONE), "scale stays ONE after completion ticks")
 	ProceduralAnimationBinder.detach(site)
 	assert_true(site.visual_root.scale.is_equal_approx(Vector3.ONE), "detach after completion keeps full scale")
 

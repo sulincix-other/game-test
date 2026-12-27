@@ -288,7 +288,7 @@ static func apply_pose(animator: ProceduralAnimator, state: int, phase: float, s
 
 ## Walk cycle with the tool held ready instead of chopping while travelling.
 static func _pose_travel(a: ProceduralAnimator, stride: float, tool_kind: StringName, speed_scale: float) -> void:
-	var speed: float = clampf(speed_scale, 0.3, 1.6)
+	var speed: float = clampf(speed_scale, 0.0, 1.6)
 	var swing: float = sin(stride)
 	var bob: float = absf(swing)
 	a._add_root_pos(Vector3(0.0, 0.042 * bob * speed, 0.0))
@@ -499,7 +499,7 @@ static func _pose_build(a: ProceduralAnimator, p: float) -> void:
 ## tool hand rests the axe/pick slung over the right shoulder, and the worker
 ## trots with a damped stride, shoulder sway and a heavier crouch when loaded.
 static func _pose_carry(a: ProceduralAnimator, stride: float, speed_scale: float, heavy: bool) -> void:
-	var speed: float = clampf(speed_scale, 0.3, 1.6)
+	var speed: float = clampf(speed_scale, 0.0, 1.6)
 	var swing: float = sin(stride)
 	var bob: float = absf(swing)
 	var sway: float = sin(stride * 0.5 + 0.4)

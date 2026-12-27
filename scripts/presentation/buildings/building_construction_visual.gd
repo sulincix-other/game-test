@@ -2,8 +2,9 @@ class_name BuildingConstructionVisual
 extends Node3D
 ## Presentation-only staged construction visuals for [BuildingEntity].
 ##
-## Instead of only squashing the finished model, an unfinished building shows
-## one primitive-built stage selected from its construction progress:
+## An unfinished building shows the finished model hidden and instead renders
+## one full-size primitive-built stage selected from its construction progress
+## (VisualRoot is never squashed or scale-grown; stages render natively at 1:1):
 ##   0 (0..<33%)   foundation pad + timber scaffold posts/rails + ladder
 ##   1 (33..<66%)  stage-0 scaffold + partial low walls with a door opening
 ##   2 (66..<100%) partial finished model (roof/spire meshes hidden) + top scaffold

@@ -208,9 +208,10 @@ static func _build_horse_archer() -> Node3D:
 		PlaceholderPalette.sphere(root, &"hair_dark", 0.045, 0.07, Vector3(side * 0.125, 1.87, 0.97))
 		PlaceholderPalette.sphere(root, &"hair_dark", 0.04, 0.06, Vector3(side * 0.09, 1.74, 1.20))
 		for end_z: float in [-0.48, 0.48]:
-			PlaceholderPalette.box(root, &"horse_grey", Vector3(0.14, 0.80, 0.16), Vector3(side * 0.18, 0.40, end_z))
-			PlaceholderPalette.box(root, &"horse_dark", Vector3(0.155, 0.34, 0.175), Vector3(side * 0.18, 0.22, end_z))
-			PlaceholderPalette.box(root, &"steel_dark", Vector3(0.18, 0.11, 0.20), Vector3(side * 0.18, 0.055, end_z + 0.02))
+			var leg_pivot: Node3D = CharacterModelFactory._quad_pivot(root, side * 0.18, end_z, 0.80)
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"horse_grey", Vector3(0.14, 0.80, 0.16), Vector3(side * 0.18, 0.40, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"horse_dark", Vector3(0.155, 0.34, 0.175), Vector3(side * 0.18, 0.22, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"steel_dark", Vector3(0.18, 0.11, 0.20), Vector3(side * 0.18, 0.055, end_z + 0.02))
 	PlaceholderPalette.box(root, &"hair_dark", Vector3(0.09, 0.60, 0.18), Vector3(0.0, 1.60, 0.46), Vector3(26.0, 0.0, 0.0))
 	PlaceholderPalette.box(root, &"hair_dark", Vector3(0.11, 0.52, 0.13), Vector3(0.0, 0.96, -0.76), Vector3(-18.0, 0.0, 0.0))
 	# Blue horse blanket with gold borders, saddle and side saddle bags.
@@ -224,8 +225,9 @@ static func _build_horse_archer() -> Node3D:
 		PlaceholderPalette.sphere(root, &"gold_bright", 0.04, 0.07, Vector3(side * 0.44, 1.14, -0.12))
 	# Steppe rider in an olive coat with blue sash, fur-trimmed cap and soft boots.
 	for side: float in [-1.0, 1.0]:
-		PlaceholderPalette.box(root, &"cloth_olive", Vector3(0.14, 0.50, 0.21), Vector3(side * 0.36, 1.22, 0.0))
-		PlaceholderPalette.box(root, &"leather_dark", Vector3(0.16, 0.15, 0.25), Vector3(side * 0.37, 0.92, 0.05))
+		var rider_pivot: Node3D = CharacterModelFactory._rider_pivot(root, side * 0.36, 1.47)
+		CharacterModelFactory._box_on_pivot(rider_pivot, &"cloth_olive", Vector3(0.14, 0.50, 0.21), Vector3(side * 0.36, 1.22, 0.0))
+		CharacterModelFactory._box_on_pivot(rider_pivot, &"leather_dark", Vector3(0.16, 0.15, 0.25), Vector3(side * 0.37, 0.92, 0.05))
 	PlaceholderPalette.box(root, &"cloth_olive", Vector3(0.52, 0.52, 0.32), Vector3(0.0, 1.82, -0.02))
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.54, 0.10, 0.34), Vector3(0.0, 1.62, -0.02))
 	PlaceholderPalette.box(root, &"leather_dark", Vector3(0.56, 0.07, 0.36), Vector3(0.0, 1.56, -0.02))
@@ -351,9 +353,10 @@ static func _build_knight() -> Node3D:
 		PlaceholderPalette.prism(root, &"horse_dark", Vector3(0.08, 0.16, 0.07), Vector3(side * 0.10, 2.34, 0.86), Vector3(-10.0, 0.0, side * -8.0))
 		PlaceholderPalette.sphere(root, &"hair_dark", 0.045, 0.07, Vector3(side * 0.15, 2.18, 1.06))
 		for end_z: float in [-0.56, 0.56]:
-			PlaceholderPalette.box(root, &"horse_dark", Vector3(0.19, 0.90, 0.21), Vector3(side * 0.22, 0.45, end_z))
-			PlaceholderPalette.box(root, &"steel_dark", Vector3(0.205, 0.38, 0.225), Vector3(side * 0.22, 0.26, end_z))
-			PlaceholderPalette.box(root, &"steel", Vector3(0.23, 0.12, 0.25), Vector3(side * 0.22, 0.06, end_z + 0.02))
+			var leg_pivot: Node3D = CharacterModelFactory._quad_pivot(root, side * 0.22, end_z, 0.90)
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"horse_dark", Vector3(0.19, 0.90, 0.21), Vector3(side * 0.22, 0.45, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"steel_dark", Vector3(0.205, 0.38, 0.225), Vector3(side * 0.22, 0.26, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"steel", Vector3(0.23, 0.12, 0.25), Vector3(side * 0.22, 0.06, end_z + 0.02))
 		# Blue caparison panels with gold trim and light-blue lozenge.
 		PlaceholderPalette.box(root, &"team_blue", Vector3(0.075, 0.62, 1.06), Vector3(side * 0.385, 1.22, -0.04))
 		PlaceholderPalette.box(root, &"gold", Vector3(0.085, 0.075, 1.10), Vector3(side * 0.385, 1.55, -0.04))
@@ -372,9 +375,10 @@ static func _build_knight() -> Node3D:
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.76, 0.08, 0.72), Vector3(0.0, 1.68, -0.02))
 	PlaceholderPalette.box(root, &"gold", Vector3(0.82, 0.055, 0.78), Vector3(0.0, 1.635, -0.02))
 	for side: float in [-1.0, 1.0]:
-		PlaceholderPalette.box(root, &"steel_dark", Vector3(0.17, 0.56, 0.24), Vector3(side * 0.44, 1.38, 0.0))
-		PlaceholderPalette.box(root, &"steel", Vector3(0.19, 0.22, 0.26), Vector3(side * 0.45, 1.62, 0.0))
-		PlaceholderPalette.box(root, &"iron_dark", Vector3(0.18, 0.16, 0.27), Vector3(side * 0.45, 1.06, 0.05))
+		var rider_pivot: Node3D = CharacterModelFactory._rider_pivot(root, side * 0.44, 1.66)
+		CharacterModelFactory._box_on_pivot(rider_pivot, &"steel_dark", Vector3(0.17, 0.56, 0.24), Vector3(side * 0.44, 1.38, 0.0))
+		CharacterModelFactory._box_on_pivot(rider_pivot, &"steel", Vector3(0.19, 0.22, 0.26), Vector3(side * 0.45, 1.62, 0.0))
+		CharacterModelFactory._box_on_pivot(rider_pivot, &"iron_dark", Vector3(0.18, 0.16, 0.27), Vector3(side * 0.45, 1.06, 0.05))
 	# Full-plate torso with tabard, gorget and gold trim.
 	PlaceholderPalette.box(root, &"steel", Vector3(0.66, 0.64, 0.40), Vector3(0.0, 2.02, -0.02))
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.36, 0.74, 0.06), Vector3(0.0, 1.96, 0.19))
@@ -839,9 +843,10 @@ static func _build_paladin() -> Node3D:
 		PlaceholderPalette.prism(root, &"horse_white", Vector3(0.08, 0.16, 0.07), Vector3(side * 0.10, 2.44, 0.90), Vector3(-10.0, 0.0, side * -8.0))
 		PlaceholderPalette.sphere(root, &"hair_dark", 0.05, 0.08, Vector3(side * 0.16, 2.28, 1.10))
 		for end_z: float in [-0.58, 0.58]:
-			PlaceholderPalette.box(root, &"horse_white", Vector3(0.20, 0.94, 0.22), Vector3(side * 0.24, 0.47, end_z))
-			PlaceholderPalette.box(root, &"horse_grey", Vector3(0.21, 0.42, 0.23), Vector3(side * 0.24, 0.25, end_z))
-			PlaceholderPalette.box(root, &"steel_dark", Vector3(0.24, 0.12, 0.26), Vector3(side * 0.24, 0.06, end_z + 0.02))
+			var leg_pivot: Node3D = CharacterModelFactory._quad_pivot(root, side * 0.24, end_z, 0.94)
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"horse_white", Vector3(0.20, 0.94, 0.22), Vector3(side * 0.24, 0.47, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"horse_grey", Vector3(0.21, 0.42, 0.23), Vector3(side * 0.24, 0.25, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"steel_dark", Vector3(0.24, 0.12, 0.26), Vector3(side * 0.24, 0.06, end_z + 0.02))
 		# Blue caparison with gold trim, cross stripe, lozenges and studs.
 		PlaceholderPalette.box(root, &"team_blue", Vector3(0.08, 0.70, 1.12), Vector3(side * 0.40, 1.26, -0.04))
 		PlaceholderPalette.box(root, &"gold", Vector3(0.09, 0.075, 1.16), Vector3(side * 0.40, 1.60, -0.04))
@@ -866,10 +871,11 @@ static func _build_paladin() -> Node3D:
 		PlaceholderPalette.box(root, &"gold", Vector3(0.14, 0.52, 0.66), Vector3(side * 0.47, 1.44, -0.02), Vector3(0.0, 0.0, side * -8.0))
 	# Rider: gilded plate legs, tabard, fauld, gorget and layered pauldrons.
 	for side: float in [-1.0, 1.0]:
-		PlaceholderPalette.box(root, &"steel_dark", Vector3(0.18, 0.60, 0.26), Vector3(side * 0.47, 1.42, 0.0))
-		PlaceholderPalette.box(root, &"steel", Vector3(0.20, 0.24, 0.28), Vector3(side * 0.48, 1.68, 0.0))
-		PlaceholderPalette.box(root, &"gold", Vector3(0.21, 0.07, 0.29), Vector3(side * 0.48, 1.56, 0.0))
-		PlaceholderPalette.box(root, &"iron_dark", Vector3(0.19, 0.16, 0.28), Vector3(side * 0.48, 1.08, 0.05))
+		var rider_pivot: Node3D = CharacterModelFactory._rider_pivot(root, side * 0.47, 1.72)
+		CharacterModelFactory._box_on_pivot(rider_pivot, &"steel_dark", Vector3(0.18, 0.60, 0.26), Vector3(side * 0.47, 1.42, 0.0))
+		CharacterModelFactory._box_on_pivot(rider_pivot, &"steel", Vector3(0.20, 0.24, 0.28), Vector3(side * 0.48, 1.68, 0.0))
+		CharacterModelFactory._box_on_pivot(rider_pivot, &"gold", Vector3(0.21, 0.07, 0.29), Vector3(side * 0.48, 1.56, 0.0))
+		CharacterModelFactory._box_on_pivot(rider_pivot, &"iron_dark", Vector3(0.19, 0.16, 0.28), Vector3(side * 0.48, 1.08, 0.05))
 	PlaceholderPalette.box(root, &"steel_light", Vector3(0.68, 0.66, 0.42), Vector3(0.0, 2.06, -0.02))
 	PlaceholderPalette.box(root, &"gold", Vector3(0.40, 0.10, 0.44), Vector3(0.0, 2.30, -0.02))
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.38, 0.78, 0.06), Vector3(0.0, 1.98, 0.195))

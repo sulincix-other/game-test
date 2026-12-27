@@ -409,9 +409,10 @@ static func _build_stagrider() -> Node3D:
 		PlaceholderPalette.prism(root, &"fur_dark", Vector3(0.11, 0.20, 0.08), Vector3(side * 0.15, 2.34, 0.94), Vector3(-12.0, 0.0, side * -26.0))
 		PlaceholderPalette.sphere(root, &"hair_dark", 0.045, 0.07, Vector3(side * 0.145, 2.16, 1.12))
 		for end_z: float in [-0.56, 0.56]:
-			PlaceholderPalette.box(root, &"stag_brown", Vector3(0.15, 0.72, 0.17), Vector3(side * 0.21, 0.52, end_z))
-			PlaceholderPalette.box(root, &"fur_dark", Vector3(0.13, 0.18, 0.14), Vector3(side * 0.21, 0.22, end_z))
-			PlaceholderPalette.box(root, &"leather_dark", Vector3(0.18, 0.10, 0.21), Vector3(side * 0.21, 0.05, end_z + 0.02))
+			var leg_pivot: Node3D = CharacterModelFactory._quad_pivot(root, side * 0.21, end_z, 0.88)
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"stag_brown", Vector3(0.15, 0.72, 0.17), Vector3(side * 0.21, 0.52, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"fur_dark", Vector3(0.13, 0.18, 0.14), Vector3(side * 0.21, 0.22, end_z))
+			CharacterModelFactory._box_on_pivot(leg_pivot, &"leather_dark", Vector3(0.18, 0.10, 0.21), Vector3(side * 0.21, 0.05, end_z + 0.02))
 	PlaceholderPalette.sphere(root, &"fur", 0.10, 0.18, Vector3(0.0, 1.46, -0.92))
 	# Crown of branching antlers above the stag's brow.
 	var antlers := PlaceholderPalette.group(root, "Antlers", Vector3(0.0, 2.26, 1.06))

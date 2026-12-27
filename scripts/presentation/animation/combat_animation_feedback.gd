@@ -5,8 +5,11 @@ extends Node
 ## Listens to `attack_order_accepted` and `attack_resolved` on a CombatService
 ## (or any duck-typed emitter with the same signals) and calls
 ## [method ProceduralAnimationBinder.notify_attack] / [method notify_hit].
-## It never changes combat state, damage or cooldowns and is not wired into any
-## match scene by default; callers opt in with [method bind_combat_service].
+## Building targets never shake: [method ProceduralAnimationBinder.notify_hit]
+## returns false for building animators, so [signal hit_pulsed] is not emitted
+## for them. It never changes combat state, damage or cooldowns and is not
+## wired into any match scene by default; callers opt in with
+## [method bind_combat_service].
 
 signal attack_pulsed(entity: Node)
 signal hit_pulsed(entity: Node)

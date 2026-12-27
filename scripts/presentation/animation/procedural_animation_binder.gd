@@ -15,7 +15,8 @@ const META_LAST_HEALTH: StringName = &"procedural_animation_last_health"
 const META_CONSTRUCTED: StringName = &"procedural_animation_constructed"
 const META_LAST_POSITION: StringName = &"procedural_animation_last_position"
 const META_MODEL_KEY: StringName = &"procedural_animation_model_key"
-const MIN_CONSTRUCTION_SCALE: float = 0.35
+## Kept at 1.0 for API compatibility: construction no longer scales buildings.
+const MIN_CONSTRUCTION_SCALE: float = 1.0
 ## Horizontal displacement per sync tick above which a displacement-driven hero
 ## counts as moving (used on network guests where `is_moving()` is never set).
 const MOVE_DISPLACEMENT_THRESHOLD: float = 0.02
@@ -59,6 +60,7 @@ static func attach_to_hero(hero: Node, auto_process: bool = true, derive_move_fr
 	var animator: ProceduralAnimator = _create_animator(hero, auto_process)
 	animator.set_meta(META_ROLE, ROLE_HERO)
 	animator.set_idle_bob_enabled(true)
+	animator.set_displacement_gait_enabled(true)
 	sync_equipment_kinds(animator, hero)
 	_connect_state_signals(animator, hero, &"get_hero_state")
 	animator.set_sync_hook(func() -> void: _sync_hero(hero, animator, derive_move_from_displacement))
@@ -77,6 +79,7 @@ static func attach_to_unit(unit: Node, auto_process: bool = true) -> ProceduralA
 	var animator: ProceduralAnimator = _create_animator(unit, auto_process)
 	animator.set_meta(META_ROLE, ROLE_UNIT)
 	animator.set_idle_bob_enabled(true)
+	animator.set_displacement_gait_enabled(true)
 	sync_equipment_kinds(animator, unit)
 	_connect_state_signals(animator, unit, &"get_state")
 	animator.set_sync_hook(func() -> void: _sync_unit(unit, animator))
@@ -84,9 +87,9 @@ static func attach_to_unit(unit: Node, auto_process: bool = true) -> ProceduralA
 	return animator
 
 
-## Attaches (or returns the existing) animator for a building entity. During
-## construction the VisualRoot scales up with progress; completion snaps to full
-## scale and fires a single pop.
+## Attaches (or returns the existing) animator for a building entity. Buildings
+## never scale-grow, hit-recoil or spawn-pop: construction progress is shown by
+## [BuildingConstructionVisual] and completion simply swaps to the finished model.
 static func attach_to_building(building: Node, auto_process: bool = true) -> ProceduralAnimator:
 	if building == null or not is_instance_valid(building):
 		return null
@@ -101,6 +104,11 @@ static func attach_to_building(building: Node, auto_process: bool = true) -> Pro
 	animator.set_meta(META_ROLE, ROLE_BUILDING)
 	animator.set_idle_bob_enabled(false)
 	animator.set_build_root_motion_enabled(false)
+	# Buildings never play the hit recoil pose when damaged; damage states,
+	# burning, rubble and death topple remain presentation feedback.
+	animator.set_hit_recoil_enabled(false)
+	# Completion swaps straight to the finished model: no scale-up spawn pop.
+	animator.set_spawn_pop_enabled(false)
 	_connect_state_signals(animator, building, &"get_state")
 	animator.set_meta(META_CONSTRUCTED, _read_bool(building, &"is_constructed", true))
 	animator.set_sync_hook(func() -> void: _sync_building(building, animator))
@@ -143,9 +151,13 @@ static func notify_attack(entity: Node) -> bool:
 	return true
 
 
+## Returns true when the entity accepted a hit recoil pulse. Buildings (and any
+## animator with hit recoil disabled) return false and stay perfectly still.
 static func notify_hit(entity: Node) -> bool:
 	var animator: ProceduralAnimator = get_animator(entity)
 	if animator == null or animator.get_mode() == ProceduralAnimator.Mode.DEAD:
+		return false
+	if not animator.is_hit_recoil_enabled():
 		return false
 	animator.trigger_hit()
 	return true
@@ -276,6 +288,9 @@ static func _connect_state_signals(animator: ProceduralAnimator, entity: Node, s
 			return
 		var last: float = float(animator.get_meta(META_LAST_HEALTH, current))
 		animator.set_meta(META_LAST_HEALTH, current)
+		# Buildings still track last health for bookkeeping, but never recoil.
+		if not animator.is_hit_recoil_enabled():
+			return
 		if current < last and animator.get_mode() != ProceduralAnimator.Mode.DEAD:
 			animator.trigger_hit()
 	var on_died := func() -> void:
@@ -337,6 +352,10 @@ static func _sync_unit(unit: Node, animator: ProceduralAnimator) -> void:
 		var raw: Variant = unit.call("get_worker_task")
 		if raw is StringName or raw is String:
 			task = StringName(raw)
+	if task == &"attack":
+		# The controller owns attack-task mode selection (MOVE while approaching
+		# out of reach, ATTACK in reach); never downgrade it to IDLE here.
+		return
 	var desired: int = ProceduralAnimator.Mode.IDLE
 	if task == &"gather" or task == &"deliver" or task == &"harvest":
 		desired = ProceduralAnimator.Mode.GATHER
@@ -354,20 +373,16 @@ static func _sync_building(building: Node, animator: ProceduralAnimator) -> void
 	if _is_dead(building, &"get_state"):
 		animator.trigger_death()
 		return
+	# Construction never scales VisualRoot and completion never pops; keep the
+	# animator scale neutral even if something else changed it.
+	if not is_equal_approx(animator.get_scale_factor(), 1.0):
+		animator.set_scale_factor(1.0)
 	var constructed: bool = _read_bool(building, &"is_constructed", true)
+	animator.set_meta(META_CONSTRUCTED, constructed)
 	if constructed:
-		var was_constructed: bool = bool(animator.get_meta(META_CONSTRUCTED, true))
-		if not was_constructed:
-			animator.set_scale_factor(1.0)
-			animator.trigger_spawn_pop()
-		animator.set_meta(META_CONSTRUCTED, true)
 		if animator.get_mode() != ProceduralAnimator.Mode.IDLE:
 			animator.set_mode(ProceduralAnimator.Mode.IDLE)
 		return
-	animator.set_meta(META_CONSTRUCTED, false)
-	var progress: float = clampf(_read_float(building, &"get_construction_progress", 0.0), 0.0, 1.0)
-	var scale_factor: float = MIN_CONSTRUCTION_SCALE + (1.0 - MIN_CONSTRUCTION_SCALE) * progress
-	animator.set_scale_factor(scale_factor)
 	if animator.get_mode() != ProceduralAnimator.Mode.BUILD:
 		animator.set_mode(ProceduralAnimator.Mode.BUILD)
 
@@ -387,8 +402,7 @@ static func _entity_base_scale(entity: Node) -> Vector3:
 
 
 ## After restoring the animator's base pose, lets an entity reassert the scale
-## it currently wants (a half-built site returns to its progress squash instead
-## of snapping to the finished base scale).
+## it currently wants (BuildingEntity now always reports Vector3.ONE).
 static func _restore_entity_rest_scale(entity: Node) -> void:
 	if entity == null or not is_instance_valid(entity) or not entity.has_method("get_visual_rest_scale"):
 		return
