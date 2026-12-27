@@ -322,3 +322,13 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 - [x] Lead inspected `/tmp/opencode/building_aura_construction/aura_03_both_rts.png` (green aura rings around Healing Shrine + Dawnspire Sanctum, none on barracks) and `constr_45_pct.png` (low plaster walls + wooden scaffold/ladders) — looks good.
 - [x] Lead fixed validator regression introduced by VISUALS `const ABILITY_PATHS` dict (validator treated it as a content registry covering data/abilities → 6 `registry_unregistered_file` errors): removed const, canonical path resolved in `_resolve_ability_definition()`; validator PASSED (0 errors, 6 pre-existing warnings); `test_qa_content_integrity` + aura tests + hygiene 16/16 green.
 - [ ] `test_building_progression.gd` red from Balance's concurrent age/research changes (Balance owns).
+
+
+## SETUP REPORTED 21:35, lead verified 21:40
+- [x] Game Setup page (`scenes/menus/game_setup.tscn` + `game_setup.gd`), `match_setup_bar.gd` (nation_select header: Game Setup button, 2P/4P/6P/8P/HUGE chips, seed field + Roll, rule summary), `settings_overlay.gd` MATCH RULES removed. Fog only changeable in Game Setup; match gets Start-time snapshot through `MatchSetupState`.
+- [x] Tests: lead ran `test_match_setup_state`, `test_game_settings`, `test_settings_menu`, `test_nation_select`, `test_game_setup_page`, `test_main_menu`, `test_qa_menu_clicks`, `test_pause_menu` → 63/63 green. Agent ran 66/66 incl. menu visuals + hygiene 4/4. Shots `/tmp/opencode/game_setup/*.png` (6) inspected.
+- [ ] PENDING: apply `docs/integration/game_setup.md` section "Wiring skirmish_match.gd" (field `_match_options`, `resolve_match_plan` + conditional `MapGenerator.generate_for_match`/`rebuild_for_definition`/camera bounds, `configure(..., _match_options)`, optional map-size HUD title) AFTER RALLY reports (RALLY currently owns skirmish_match.gd).
+
+## RALLY status 21:40
+- [x] Doc `docs/integration/rally_and_delivery.md` landed (21:32): rally point (server validated, 3D flag marker, produced units move on spawn, naval land/water rules), worker Carrying line + world-space carry badges, right-click drop-off delivery with resume; wall placement banner mentions drag line. Wall chain guard still present (world line 2751 + worker service).
+- [x] Lead ran rally suites `test_rally_point_world` + `test_rally_and_delivery_match` → 9/9 green. Waiting for RALLY's formal completion message before applying SETUP match snippet.
