@@ -8,7 +8,7 @@ age_id = &"age.castle"
 display_name = "Castle Age"
 description = "A fortified seat of power. A balanced wood, stone and gold investment raises population by 10, toughens units and buildings by 10%, and unlocks castle-tier troops."
 order = 3
-host_building_id = &"building.campfire"
+host_building_id = &"building.town_center"
 resource_cost = {
 "wood": 110,
 "stone": 50,

@@ -54,6 +54,8 @@ signal visibility_updated(player_id: int)
 signal livestock_owner_changed(sheep_id: int, previous_owner: int, new_owner: int)
 signal hero_spawned(player_id: int, hero: SkirmishUnitEntity)
 signal hero_died(player_id: int, hero_id: StringName)
+signal hero_ranged_shot_fired(shot: Dictionary)
+signal hero_ranged_shot_resolved(shot: Dictionary)
 
 const PLAYER_ID: int = 1
 const ENEMY_ID: int = 2
@@ -72,6 +74,8 @@ const WALL_JOIN_TOLERANCE: float = 0.05
 const MAX_WALL_LINE_SEGMENTS: int = 24
 const ARRIVAL_DISTANCE: float = 0.06
 const MOVE_BOUNDS_INSET: float = 0.3
+## Resource nodes and animals (sheep/deer/boar) keep this far inside bounds.
+const RESOURCE_BOUNDS_INSET: float = 0.15
 const HEAL_RADIUS: float = 6.0
 const TARGET_UNIT_RADIUS: float = 0.35
 const FORMATION_SPACING: float = 1.15
@@ -102,8 +106,8 @@ const FOG_CELL_SIZE: float = 2.0
 const MATCH_OPTION_KEYS: Array[String] = [
 	"auto_attack_enabled", "fog_of_war_enabled", "fog_start_explored", "heroes_enabled",
 ]
-## Hero spawn offset behind the player's campfire (clear of workers/militia).
-const HERO_SPAWN_OFFSET: Vector3 = Vector3(-3.0, 0.0, -2.4)
+## Hero spawn offset behind the player's Town Center (clear of plinth/workers/militia).
+const HERO_SPAWN_OFFSET: Vector3 = Vector3(-4.4, 0.0, -3.2)
 ## Lower-case resource names used in rally/delivery feedback messages.
 const RESOURCE_KIND_LABELS: Dictionary = {
 	&"wood": "wood", &"stone": "stone", &"gold": "gold", &"food": "food",
@@ -185,6 +189,7 @@ var _winner_team_id: int = 0
 var _worker_service: SkirmishWorkerService = null
 var _production_service: SkirmishProductionService = null
 var _conversion_service: ConversionService = null
+var _hero_ranged_service: HeroRangedAttackService = null
 var _visibility_service: VisibilityService = VisibilityService.new()
 ## Legacy-neutral defaults: fog and auto-attack stay off unless configured.
 var _match_options: Dictionary = {
@@ -245,6 +250,10 @@ func _init() -> void:
 	_conversion_service.conversion_completed.connect(_on_conversion_completed)
 	_conversion_service.conversion_cancelled.connect(_on_conversion_cancelled)
 	_conversion_service.conversion_reverted.connect(_on_conversion_reverted)
+	_hero_ranged_service = HeroRangedAttackService.new()
+	_hero_ranged_service.configure(self)
+	_hero_ranged_service.shot_fired.connect(_on_hero_ranged_shot_fired)
+	_hero_ranged_service.shot_resolved.connect(_on_hero_ranged_shot_resolved)
 	_technology_definitions = SkirmishContentRegistry.get_technology_definitions()
 	_technology_service = TechnologyService.new()
 	_technology_service.name = "TechnologyService"
@@ -467,6 +476,8 @@ func start_match() -> void:
 	_wall_chain_queues.clear()
 	if _conversion_service != null:
 		_conversion_service.reset()
+	if _hero_ranged_service != null:
+		_hero_ranged_service.reset()
 	_income_accumulators.clear()
 	_food_income_accumulators.clear()
 	_unit_gold_income_accumulators.clear()
@@ -864,13 +875,14 @@ func _spawn_resource_layout() -> void:
 
 
 func _spawn_starting_force(player_id: int, base_position: Vector3) -> void:
-	_spawn_building(player_id, &"building.campfire", base_position, true)
+	_spawn_building(player_id, &"building.town_center", base_position, true)
 	for index: int in range(STARTING_WORKERS):
 		var side: float = 1.0 if index % 2 == 0 else -1.0
-		var worker_pos: Vector3 = base_position + Vector3(2.5, 0.0, 1.7 * side)
+		# 4.8 m Town Center footprint: start workers just outside the plinth.
+		var worker_pos: Vector3 = base_position + Vector3(3.4, 0.0, 1.9 * side)
 		_spawn_unit(player_id, &"unit.worker", worker_pos)
 	for index: int in range(STARTING_MILITIA):
-		var militia_pos: Vector3 = base_position + Vector3(3.6, 0.0, -1.2 + 1.2 * float(index))
+		var militia_pos: Vector3 = base_position + Vector3(3.8, 0.0, -1.2 + 1.2 * float(index))
 		_spawn_unit(player_id, &"unit.militia", militia_pos)
 
 
@@ -890,8 +902,11 @@ func _spawn_resource_node(
 	var node_id: int = _next_entity_id
 	_next_entity_id += 1
 	node.setup(node_id, kind, amount, variant)
-	var node_y: float = get_water_level() if kind == &"fish" else _ground_height_at(map_position.x, map_position.y)
-	node.position = Vector3(map_position.x, node_y, map_position.y)
+	var safe_spot: Vector3 = _clamp_to_bounds(
+		Vector3(map_position.x, 0.0, map_position.y), RESOURCE_BOUNDS_INSET
+	)
+	var node_y: float = get_water_level() if kind == &"fish" else _ground_height_at(safe_spot.x, safe_spot.z)
+	node.position = Vector3(safe_spot.x, node_y, safe_spot.z)
 	node.set_home_position(node.position)
 	_register_entity(node, node_id)
 	return node
@@ -950,8 +965,9 @@ func _spawn_unit_with_definition(
 		SkirmishTechBonuses.get_multiplier(effects, "gather_rate_multiplier"),
 		SkirmishTechBonuses.get_multiplier(effects, "build_speed_multiplier")
 	)
-	var spawn_y: float = get_water_level() if definition.is_naval() else _ground_height_at(position.x, position.z)
-	unit.position = Vector3(position.x, spawn_y, position.z)
+	var spawn_spot: Vector3 = _clamp_to_bounds(position, MOVE_BOUNDS_INSET)
+	var spawn_y: float = get_water_level() if definition.is_naval() else _ground_height_at(spawn_spot.x, spawn_spot.z)
+	unit.position = Vector3(spawn_spot.x, spawn_y, spawn_spot.z)
 	unit.set_movement_blocker(
 		Callable(self, "is_position_blocked_for_unit").bind(UNIT_BODY_RADIUS, definition.movement_domain)
 	)
@@ -2864,6 +2880,7 @@ func _push_units_out_of_completed_wall(wall: BuildingEntity) -> void:
 			unit.global_position.x = center.x + (limit.x if offset.x >= 0.0 else -limit.x)
 		else:
 			unit.global_position.z = center.y + (limit.y if offset.y >= 0.0 else -limit.y)
+		clamp_entity_to_bounds(unit, MOVE_BOUNDS_INSET)
 		snap_unit_to_ground(unit)
 
 
@@ -3280,6 +3297,8 @@ func advance(delta: float) -> void:
 		return
 	_tick_healing(delta)
 	_tick_hero_respawns(delta)
+	if _hero_ranged_service != null:
+		_hero_ranged_service.tick(delta)
 	if _conversion_service != null:
 		_conversion_service.advance(delta)
 	if not _is_match_live():
@@ -3291,6 +3310,8 @@ func advance(delta: float) -> void:
 			var ai_controller: SkirmishAiController = _ai_controllers.get(ai_id) as SkirmishAiController
 			if ai_controller != null:
 				ai_controller.advance(delta)
+	if _is_match_live():
+		enforce_world_bounds()
 	if _is_match_live() and _visibility_service.is_enabled():
 		_update_visibility()
 
@@ -3580,6 +3601,9 @@ func _tick_units(delta: float) -> void:
 			_tick_move_task(unit, delta)
 		elif task == SkirmishUnitEntity.TASK_ATTACK:
 			_tick_attack_task(unit, delta)
+	# Server-authority safety net: no unit, hero, worker, ship or animal may
+	# leave the playable bounds, whatever route, chase or push-out moved it.
+	enforce_world_bounds()
 	# Carried sheep mirror their carrier's final position for this tick.
 	_sync_carried_livestock_nodes(units)
 	if is_auto_attack_enabled():
@@ -4208,15 +4232,12 @@ func is_position_blocked_for_unit(
 func snap_unit_to_ground(unit: SkirmishUnitEntity) -> void:
 	if unit == null or not is_instance_valid(unit):
 		return
+	var clamped: Vector3 = _clamp_to_bounds(unit.global_position, MOVE_BOUNDS_INSET)
 	if unit.is_naval():
-		unit.global_position = Vector3(
-			unit.global_position.x, get_water_level(), unit.global_position.z
-		)
+		unit.global_position = Vector3(clamped.x, get_water_level(), clamped.z)
 		return
 	unit.global_position = Vector3(
-		unit.global_position.x,
-		_ground_height_at(unit.global_position.x, unit.global_position.z),
-		unit.global_position.z
+		clamped.x, _ground_height_at(clamped.x, clamped.z), clamped.z
 	)
 
 
@@ -4398,7 +4419,7 @@ func handle_field_depleted(building: BuildingEntity, _player_id: int) -> void:
 	var inventory: ResourceInventory = _economies.get(owner_id) as ResourceInventory
 	var affordable: bool = inventory != null and inventory.can_afford_cost({"wood": cost})
 	if affordable:
-		_emit_feedback(owner_id, "Field harvested clean. Replanting for %d wood…" % cost, false)
+		_emit_feedback(owner_id, "Field harvested clean. Replanting for %d wood" % cost, false)
 	else:
 		_emit_feedback(owner_id, "Field exhausted. Not enough wood to replant (needs %d wood)." % cost, true)
 	_try_start_field_renew(building, field_state)
@@ -4472,16 +4493,16 @@ func _on_building_died(building: BuildingEntity) -> void:
 	_entities.erase(building.entity_id)
 	entity_removed.emit(building.entity_id)
 	_emit_population_changed(building.owner_player_id)
-	var was_campfire: bool = (
-		building.definition != null and building.definition.building_id == &"building.campfire"
+	var was_town_center: bool = (
+		building.definition != null and building.definition.building_id == &"building.town_center"
 	)
 	var owner_id: int = building.owner_player_id
 	building.queue_free()
 	_refresh_eliminations_and_victory()
-	# Legacy no-roster 2-player matches keep the original campfire-destruction
+	# Legacy no-roster 2-player matches keep the original town-center-destruction
 	# victory rule so existing 2p behavior stays identical. Roster/team worlds
 	# use strict last-team-with-entities elimination above.
-	if was_campfire and _roster == null and _is_match_live():
+	if was_town_center and _roster == null and _is_match_live():
 		var legacy_winner: int = get_opposing_player_id(owner_id)
 		if legacy_winner > 0:
 			_end_match(legacy_winner)
@@ -4849,8 +4870,11 @@ func request_hero_move_input(
 		hero.order_stop()
 	var speed_multiplier: float = SkirmishHeroRules.get_sprint_multiplier(sprint)
 	var step: float = hero.get_move_speed() * speed_multiplier * step_delta
-	var destination: Vector3 = hero.global_position + input_direction * maxf(step, 0.0001)
+	var destination: Vector3 = _clamp_to_bounds(
+		hero.global_position + input_direction * maxf(step, 0.0001), MOVE_BOUNDS_INSET
+	)
 	hero.advance_towards(destination, 0.0, step_delta * speed_multiplier)
+	clamp_entity_to_bounds(hero, MOVE_BOUNDS_INSET)
 	snap_unit_to_ground(hero)
 	if look != Vector3.ZERO:
 		hero.rotation.y = SkirmishHeroRules.get_facing_yaw(look)
@@ -4909,6 +4933,53 @@ func _owned_hero_unit(player_id: int, hero_entity_id: int) -> SkirmishUnitEntity
 	if not is_hero_unit(hero):
 		return null
 	return hero
+
+
+## Public liveness query so services never depend on private world state.
+func is_match_live() -> bool:
+	return _is_match_live()
+
+
+func get_hero_ranged_service() -> HeroRangedAttackService:
+	return _hero_ranged_service
+
+
+## Authoritative entry point for the hero-mode aimed ranged attack. The caller
+## sends only an aim direction; ownership, cooldown, target pick and damage
+## resolution happen in HeroRangedAttackService.
+func request_hero_ranged_attack(
+	player_id: int,
+	hero_entity_id: int,
+	aim_direction: Vector3,
+	aim_distance: float = -1.0
+) -> Dictionary:
+	if _hero_ranged_service == null:
+		return HeroRangedAttackService.build_failure_result(
+			SkirmishHeroRangedRules.REASON_MATCH_INACTIVE
+		)
+	return _hero_ranged_service.request_fire(player_id, hero_entity_id, aim_direction, aim_distance)
+
+
+## Applies ranged hero shot damage through the shared combat pipeline
+## (nation multipliers, UnitState health, death/kill handlers).
+func apply_hero_ranged_damage(target: Node3D, amount: float, source: Node3D = null) -> bool:
+	if target == null or not is_instance_valid(target) or not is_finite(amount) or amount <= 0.0:
+		return false
+	if not (target is SkirmishUnitEntity or target is BuildingEntity):
+		return false
+	var state: UnitState = target.call("get_state") as UnitState
+	if state == null or not state.is_alive():
+		return false
+	_apply_damage_to_entity(target, amount, source)
+	return true
+
+
+func _on_hero_ranged_shot_fired(shot: Dictionary) -> void:
+	hero_ranged_shot_fired.emit(shot)
+
+
+func _on_hero_ranged_shot_resolved(shot: Dictionary) -> void:
+	hero_ranged_shot_resolved.emit(shot)
 
 
 func _tick_hero_respawns(delta: float) -> void:
@@ -4977,11 +5048,60 @@ func _planar_distance_xz(a: Vector3, b: Vector3) -> float:
 
 func _clamp_to_bounds(position: Vector3, inset: float) -> Vector3:
 	var bounds: Rect2 = get_bounds()
+	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		return position
+	var safe_inset: float = clampf(inset, 0.0, minf(bounds.size.x, bounds.size.y) * 0.45)
 	return Vector3(
-		clampf(position.x, bounds.position.x + inset, bounds.end.x - inset),
+		clampf(position.x, bounds.position.x + safe_inset, bounds.end.x - safe_inset),
 		position.y,
-		clampf(position.z, bounds.position.y + inset, bounds.end.y - inset)
+		clampf(position.z, bounds.position.y + safe_inset, bounds.end.y - safe_inset)
 	)
+
+
+## Authoritative bounds clamp for one entity (XZ only; Y stays untouched).
+## Returns true when the entity had to be moved back inside the bounds.
+func clamp_entity_to_bounds(entity: Node3D, inset: float = MOVE_BOUNDS_INSET) -> bool:
+	if entity == null or not is_instance_valid(entity):
+		return false
+	var bounds: Rect2 = get_bounds()
+	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		return false
+	var pos: Vector3 = entity.global_position
+	if not is_finite(pos.x) or not is_finite(pos.z):
+		var center := Vector3(bounds.position.x + bounds.size.x * 0.5, pos.y, bounds.position.y + bounds.size.y * 0.5)
+		entity.global_position = _clamp_to_bounds(center, inset)
+		return true
+	var clamped: Vector3 = _clamp_to_bounds(pos, inset)
+	if clamped.x == pos.x and clamped.z == pos.z:
+		return false
+	entity.global_position = clamped
+	return true
+
+
+## Clamps every living unit, hero, worker, ship and animal resource node back
+## inside the playable bounds. Called after every simulation tick so no move
+## order, attack chase, worker route, push-out or wander can leave the map.
+func enforce_world_bounds() -> int:
+	var moved: int = 0
+	for entity: Node3D in _entities.values():
+		if entity == null or not is_instance_valid(entity):
+			continue
+		if entity is SkirmishUnitEntity:
+			if clamp_entity_to_bounds(entity, MOVE_BOUNDS_INSET):
+				snap_unit_to_ground(entity as SkirmishUnitEntity)
+				moved += 1
+		elif entity is ResourceNodeEntity:
+			var node: ResourceNodeEntity = entity as ResourceNodeEntity
+			if node.is_carried():
+				continue
+			if not clamp_entity_to_bounds(node, RESOURCE_BOUNDS_INSET):
+				continue
+			var node_y: float = get_water_level() if node.resource_kind == &"fish" else _ground_height_at(node.global_position.x, node.global_position.z)
+			node.global_position = Vector3(node.global_position.x, node_y, node.global_position.z)
+			if node.resource_kind == &"sheep":
+				node.set_home_position(node.global_position)
+			moved += 1
+	return moved
 
 
 func _formation_offsets(count: int) -> Array[Vector3]:

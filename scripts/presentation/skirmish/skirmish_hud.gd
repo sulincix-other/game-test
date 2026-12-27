@@ -1591,11 +1591,11 @@ func _age_host_building_id() -> StringName:
 		if host != &"":
 			return host
 		if _next_age_name.is_empty() or not _age_advance_visible:
-			return &"building.campfire"
+			return &"building.town_center"
 		return &""
 	if _world == null:
-		return &"building.campfire"
-	return &"building.campfire"
+		return &"building.town_center"
+	return &"building.town_center"
 
 
 func _building_tabs(info: Dictionary) -> Array[Dictionary]:
@@ -2092,7 +2092,7 @@ func _fill_age_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 	view["detail"] = {
 		"title": age_name, "cost": cost,
 		"state": SkirmishHudFormat.first_line("Current: %s" % _current_age_name, 26),
-		"hint": "Campfire hosts age advance",
+		"hint": "Town Center hosts age advance",
 	}
 	if max_age:
 		view["status"] = {

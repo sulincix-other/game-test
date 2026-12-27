@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.town_center"
+display_name = "Town Center"
+model_key = &"building.town_center"
+max_health = 1600.0
+footprint = Vector2(4.8, 4.8)
+wood_cost = 350
+stone_cost = 120
+gold_cost = 0
+build_time_seconds = 60.0
+population_bonus = 15
+dropoff_kinds = Array[StringName]([&"wood", &"stone", &"gold", &"food"])
+trains = Array[StringName]([&"unit.worker"])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+vision_range = 15.0
+aura_ability_id = &""
+role_summary = "Settlement heart and victory building: trains workers, hosts age advances and accepts every resource."
+prerequisite_buildings = Array[StringName]([])

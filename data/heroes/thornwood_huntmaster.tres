@@ -6,7 +6,7 @@
 script = ExtResource("1_definition")
 hero_id = &"hero.thornwood_huntmaster"
 display_name = "Thornwood Huntmaster"
-max_health = 210.0
+max_health = 560.0
 move_speed = 5.9
 arrival_distance = 0.35
 attack_damage = 25.0

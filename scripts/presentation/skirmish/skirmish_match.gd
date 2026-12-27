@@ -37,6 +37,7 @@ var _tree_fx: TreeFellingFxController = null
 var _visibility_culler: VisibilityCullingController = null
 var _rally_marker: SkirmishRallyMarker = null
 var _carry_indicators: SkirmishCarryIndicators = null
+var _map_edge_void: MapEdgeVoid = null
 var _backend_ready: bool = false
 var _match_over: bool = false
 var _winner_player_id: int = 0
@@ -60,6 +61,7 @@ var _counter_hint_cache_key: String = ""
 var _counter_hint_cache_text: String = ""
 var _player_nation_id: StringName = &"nation.aurelith"
 var _enemy_nation_id: StringName = &"nation.ironvale"
+var _match_options: Dictionary = {}
 
 
 func _ready() -> void:
@@ -139,6 +141,30 @@ func _ready() -> void:
 	var nation_setup: Dictionary = MatchSetupState.consume()
 	_player_nation_id = nation_setup.get("player_nation_id", NationRegistry.get_default_player_nation_id()) as StringName
 	_enemy_nation_id = nation_setup.get("enemy_nation_id", NationRegistry.get_default_enemy_nation_id()) as StringName
+	var match_plan: Dictionary = MatchSetupState.resolve_match_plan(
+		nation_setup.get("map_size_id", &"duel") as StringName,
+		int(nation_setup.get("seed", 0)),
+		nation_setup.get("options", {}) as Dictionary,
+		nation_setup.get("map_type_id", &"") as StringName
+	)
+	_match_options = (match_plan["options"] as Dictionary).duplicate(true)
+	var match_size_id: StringName = match_plan["size_id"] as StringName
+	var match_type_id: StringName = match_plan["map_type_id"] as StringName
+	var match_seed: int = int(match_plan["seed"])
+	# Standalone / direct scene loads (no menu setup) keep the authored
+	# TestValley layout; menu-started matches, non-duel sizes or a non-default
+	# map type rebuild the map from the plan.
+	if (
+		bool(nation_setup.get("had_setup", false))
+		or match_size_id != &"duel"
+		or match_type_id != MapArchetypeRegistry.DEFAULT_ID
+	):
+		var match_definition: MapDefinition = MapGenerator.generate_for_match(
+			match_seed, match_size_id, 2, _map.definition, match_type_id
+		)
+		_map.rebuild_for_definition(match_definition)
+		_camera_rig.configure_bounds(_map.get_playable_bounds())
+		_camera_rig.set_focus_immediate(_map.get_spawn_position())
 	_hud.set_map_name("%s | %s vs %s | Skirmish" % [
 		_map_title_with_seed(),
 		_nation_display_name(_player_nation_id),
@@ -153,12 +179,16 @@ func _ready() -> void:
 	if _backend_ready:
 		_connect_world_signals()
 		if _world.has_method("set_match_options"):
+			# Hero mode stays on; configure() below merges _match_options on top.
 			_world.call("set_match_options", {"heroes_enabled": true})
-		_world.call("configure", _map, {1: _player_nation_id, 2: _enemy_nation_id})
+		_world.call("configure", _map, {1: _player_nation_id, 2: _enemy_nation_id}, _match_options)
 		_world.call("start_match")
 	else:
 		push_warning("SkirmishMatch: SkirmishWorld backend is unavailable; running in presentation-only mode.")
 		_hud.show_feedback("Skirmish backend is unavailable.", true)
+	# Attached after map generation/rebuild and world configure so the void
+	# always matches the active playable bounds for any map size/seed.
+	_configure_map_edge_void()
 	_setup_providers()
 	_configure_animations()
 	_configure_vfx()
@@ -284,6 +314,22 @@ func get_build_placer() -> SkirmishBuildPlacer:
 
 func get_map() -> TestValleyMap:
 	return _map
+
+
+## Presentation-only black void surrounding the playable bounds.
+func get_map_edge_void() -> MapEdgeVoid:
+	return _map_edge_void
+
+
+## Builds (or rebinds) the map edge void from the current map definition.
+func _configure_map_edge_void() -> void:
+	if _map == null or not is_instance_valid(_map):
+		return
+	var definition: MapDefinition = _map.definition
+	if _map_edge_void != null and is_instance_valid(_map_edge_void):
+		_map_edge_void.bind(_map, definition)
+		return
+	_map_edge_void = MapEdgeVoid.attach(self, _map, definition)
 
 
 ## Presentation-only procedural animation controller for skirmish units/buildings.

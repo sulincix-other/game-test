@@ -25,4 +25,4 @@ blocks_movement = true
 upgrades_to = &"building.stone_wall"
 vision_range = 6.0
 role_summary = "Wooden barricade wall that upgrades into the Stone Wall."
-prerequisite_buildings = Array[StringName]([&"building.campfire"])
+prerequisite_buildings = Array[StringName]([&"building.town_center"])

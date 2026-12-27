@@ -1,7 +1,7 @@
 class_name ContentGallery
 extends Node3D
 ## Standalone low-poly showroom that showcases every placeholder model built by
-## PlaceholderModelFactory (119 exhibits in 5 sections across 10 rows).
+## PlaceholderModelFactory (120 exhibits in 5 sections across 10 rows).
 ## Presentation only: no gameplay logic, no collision, no external assets. Run:
 ##   godot --path . res://scenes/bootstrap/content_gallery.tscn
 ##
@@ -9,7 +9,7 @@ extends Node3D
 ## rows auto-space in depth so each row sits clear of the label band in front
 ## of it, section headings get their own reserved band above the first row of
 ## each section, and labels scale with depth to keep a fixed apparent NDC
-## height. The whole 119-model poster stays readable and overlap-free at 1600x900.
+## height. The whole 120-model poster stays readable and overlap-free at 1600x900.
 
 const SECTION_HEROES := "HEROES"
 const SECTION_UNITS := "UNITS"
@@ -50,7 +50,7 @@ const SHIP_ORDER: Array[StringName] = [
 	&"unit.turtle_ship", &"unit.bombard_galleon",
 ]
 const BUILDING_ORDER: Array[StringName] = [
-	&"building.resource_camp", &"building.campfire", &"building.healing_shrine", &"building.blacksmith",
+	&"building.town_center", &"building.resource_camp", &"building.campfire", &"building.healing_shrine", &"building.blacksmith",
 	&"building.barracks", &"building.archery_range", &"building.workshop", &"building.stable",
 	&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
 	&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall",
@@ -73,8 +73,8 @@ const GALLERY_ORDER: Array[StringName] = HERO_ORDER + UNIT_ORDER + SHIP_ORDER + 
 # Explicit model rows, back to front. Rows are height-banded so tall models sit
 # at the back; each row is solved to clear the label band of the row behind it.
 const ROW_BUILDINGS_1: Array[StringName] = [
-	&"building.grand_bastion", &"building.dawnspire_sanctum", &"building.blacksmith", &"building.university", &"building.ballista_tower",
-	&"building.command_post", &"building.guard_tower", &"building.monastery", &"building.grand_armory",
+	&"building.grand_bastion", &"building.town_center", &"building.dawnspire_sanctum", &"building.blacksmith", &"building.university",
+	&"building.ballista_tower", &"building.command_post", &"building.guard_tower", &"building.monastery", &"building.grand_armory",
 ]
 const ROW_BUILDINGS_2: Array[StringName] = [
 	&"building.siege_foundry", &"building.forgehold", &"building.healing_shrine", &"building.watchtower", &"building.workshop",
@@ -131,7 +131,7 @@ const ALL_ROWS: Array = [
 ## Headings are rendered in a reserved band directly above the first row of
 ## each section, centred over their own model group (row index -> [section, start, end]).
 const ROW_HEADINGS: Dictionary = {
-	0: [[SECTION_BUILDINGS, 0, 9]],
+	0: [[SECTION_BUILDINGS, 0, 10]],
 	4: [[SECTION_UNITS, 0, 19]],
 	7: [[SECTION_SHIPS, 0, 5]],
 	9: [[SECTION_HEROES, 0, 4], [SECTION_RESOURCES, 4, 17]],
@@ -152,7 +152,7 @@ const ROW_NDC_TOP_LIMIT := 0.750
 const HEADING_EDGE_NDC := 0.930
 
 const CAMERA_PITCH_DEG := 58.0
-const CAMERA_DISTANCE := 104.0
+const CAMERA_DISTANCE := 110.0
 const CAMERA_TARGET := Vector3(0.0, 38.0, 61.0)
 const CAMERA_FOV := 44.0
 const ASPECT := 16.0 / 9.0

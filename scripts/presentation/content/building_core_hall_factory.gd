@@ -1,14 +1,17 @@
 class_name BuildingCoreHallFactory
 extends RefCounted
-## Core settlement models: campfire, barracks, archery range, stable, workshop,
-## resource camp, blacksmith and healing shrine. Primitive-only, grounded at
-## y=0 with the front facing +Z and every part inside the footprint envelope.
+## Core settlement models: town center, campfire, barracks, archery range,
+## stable, workshop, resource camp, blacksmith and healing shrine.
+## Primitive-only, grounded at y=0 with the front facing +Z and every part
+## inside the footprint envelope.
 
 static func handles(key: StringName) -> bool:
-	return key in [&"building.campfire", &"building.barracks", &"building.archery_range", &"building.stable", &"building.workshop", &"building.resource_camp", &"building.blacksmith", &"building.healing_shrine"]
+	return key in [&"building.town_center", &"building.campfire", &"building.barracks", &"building.archery_range", &"building.stable", &"building.workshop", &"building.resource_camp", &"building.blacksmith", &"building.healing_shrine"]
 
 static func build(key: StringName) -> Node3D:
 	match key:
+		&"building.town_center":
+			return build_town_center()
 		&"building.campfire":
 			return build_campfire()
 		&"building.barracks":
@@ -651,4 +654,85 @@ static func build_healing_shrine() -> Node3D:
 		for sz2: float in [-1.0, 1.0]:
 			PlaceholderPalette.sphere(root, &"forest_dark", 0.12, 0.18, Vector3(sx2 * 1.06, 0.26, sz2 * 0.98), Vector3.ZERO, 6, 2)
 			PlaceholderPalette.sphere(root, &"leaf_dark", 0.09, 0.15, Vector3(sx2 * 1.14, 0.34, sz2 * 0.88), Vector3.ZERO, 5, 2)
+	return root
+
+## Town Center: settlement heart and victory building. A stone keep with
+## buttresses and battlements at the rear, a plaster-and-timber great hall with
+## a front gable, hanging team banners and warm windows, a central watch tower
+## with slate pyramid roof, smoking chimneys and flanking team flags. Fits the
+## 4.8 x 4.8 m footprint, faces +Z, and stays within the 145-mesh model budget.
+static func build_town_center() -> Node3D:
+	var root := BuildingCoreKit.new_root("TownCenterBuildingModel")
+	# Two-tier stone plinth and front entrance steps.
+	PlaceholderPalette.box(root, &"stone_dark", Vector3(4.72, 0.16, 4.72), Vector3(0.0, 0.08, 0.0))
+	PlaceholderPalette.box(root, &"stone", Vector3(4.30, 0.22, 4.30), Vector3(0.0, 0.27, 0.0))
+	PlaceholderPalette.box(root, &"stone_light", Vector3(1.92, 0.12, 0.52), Vector3(0.0, 0.06, 2.30))
+	PlaceholderPalette.box(root, &"stone_light", Vector3(1.64, 0.12, 0.42), Vector3(0.0, 0.18, 2.20))
+	PlaceholderPalette.box(root, &"stone_light", Vector3(1.40, 0.12, 0.32), Vector3(0.0, 0.30, 2.10))
+
+	# Stone keep at the rear: plinth, belt course, buttresses and front crenels.
+	var keep := PlaceholderPalette.group(root, "Keep", Vector3(0.0, 0.0, -0.78))
+	PlaceholderPalette.box(keep, &"stone_dark", Vector3(3.50, 0.22, 2.70), Vector3(0.0, 0.49, 0.0))
+	PlaceholderPalette.box(keep, &"stone", Vector3(3.30, 2.55, 2.50), Vector3(0.0, 1.655, 0.0))
+	PlaceholderPalette.box(keep, &"stone_light", Vector3(3.42, 0.14, 2.62), Vector3(0.0, 1.74, 0.0))
+	for side_x: float in [-1.0, 1.0]:
+		for side_z: float in [-1.0, 1.0]:
+			PlaceholderPalette.cylinder(keep, &"stone_dark", 0.17, 0.22, 2.70, Vector3(side_x * 1.62, 1.74, side_z * 1.22), Vector3.ZERO, 7)
+	for mx: float in [-1.42, -0.47, 0.47, 1.42]:
+		PlaceholderPalette.box(keep, &"stone_light", Vector3(0.38, 0.46, 0.30), Vector3(mx, 3.16, 1.13))
+	PlaceholderPalette.box(keep, &"wood_dark", Vector3(3.36, 0.14, 2.56), Vector3(0.0, 2.92, 0.0))
+	BuildingCoreKit.add_window_lite(keep, Vector3(0.0, 2.18, 1.27), 0.30, 0.50, 0.0)
+
+	# Great hall: plaster walls on a stone sill, timber framing, warm front
+	# windows, banded double doors, hanging banners and a crowned front gable.
+	var hall := PlaceholderPalette.group(root, "GreatHall", Vector3(0.0, 0.0, 1.05))
+	PlaceholderPalette.box(hall, &"stone_dark", Vector3(3.44, 0.40, 1.90), Vector3(0.0, 0.66, 0.0))
+	PlaceholderPalette.box(hall, &"plaster", Vector3(3.20, 1.55, 1.74), Vector3(0.0, 1.62, 0.0))
+	for side: float in [-1.0, 1.0]:
+		PlaceholderPalette.box(hall, &"wood_dark", Vector3(0.15, 1.62, 1.80), Vector3(side * 1.56, 1.62, 0.0))
+		PlaceholderPalette.box(hall, &"wood_dark", Vector3(0.90, 0.11, 0.10), Vector3(side * 0.90, 1.58, 0.88), Vector3(0.0, 0.0, side * 26.0))
+		BuildingCoreKit.add_window_lite(hall, Vector3(side * 1.08, 1.74, 0.88), 0.36, 0.54, 0.0)
+		PlaceholderPalette.box(hall, &"stone", Vector3(0.36, 0.86, 0.36), Vector3(side * 1.18, 2.96, -0.62))
+		PlaceholderPalette.box(hall, &"soot", Vector3(0.44, 0.16, 0.44), Vector3(side * 1.18, 3.42, -0.62))
+		BuildingCoreKit.add_smoke(hall, Vector3(side * 1.18, 3.60, -0.62), 1.10, Vector3(side * 0.18, 0.0, -0.10), 3)
+	PlaceholderPalette.box(hall, &"wood_dark", Vector3(3.30, 0.16, 1.86), Vector3(0.0, 2.44, 0.0))
+	PlaceholderPalette.box(hall, &"wood_dark", Vector3(1.24, 1.42, 0.12), Vector3(0.0, 1.18, 0.90))
+	PlaceholderPalette.box(hall, &"wood", Vector3(0.50, 1.20, 0.10), Vector3(-0.27, 1.10, 0.95))
+	PlaceholderPalette.box(hall, &"wood_light", Vector3(0.50, 1.20, 0.10), Vector3(0.27, 1.10, 0.95))
+	PlaceholderPalette.box(hall, &"iron_dark", Vector3(1.06, 0.10, 0.06), Vector3(0.0, 1.42, 1.01))
+	PlaceholderPalette.box(hall, &"stone_light", Vector3(1.48, 0.20, 0.30), Vector3(0.0, 2.02, 0.98))
+	for side2: float in [-1.0, 1.0]:
+		BuildingCoreKit.add_hanging_banner(hall, Vector3(side2 * 0.74, 2.34, 0.98), 0.28, 0.66, 0.0, &"diamond")
+	BuildingCoreKit.add_gable_roof(root, Vector3(0.0, 2.52, 1.05), 3.62, 1.22, 2.06, 0.0, &"roof_slate", &"wood_dark", &"stone_dark", 2, 0.10, true)
+	PlaceholderPalette.prism(root, &"plaster", Vector3(2.74, 0.92, 0.10), Vector3(0.0, 3.04, 2.04))
+	PlaceholderPalette.box(root, &"wood_dark", Vector3(2.90, 0.12, 0.14), Vector3(0.0, 2.58, 2.06))
+	PlaceholderPalette.box(root, &"wood_dark", Vector3(0.12, 0.98, 0.14), Vector3(0.0, 3.08, 2.06))
+	BuildingCoreKit.add_shield(root, Vector3(0.0, 3.12, 2.10), 0.28, 0.0, &"team_blue", &"boss")
+
+	# Central watch tower: stone shaft on a timber apron, glowing lantern room,
+	# four corner merlons, slate pyramid roof and gold finial.
+	var tower := PlaceholderPalette.group(root, "WatchTower", Vector3(0.0, 0.0, 0.45))
+	PlaceholderPalette.box(tower, &"wood_dark", Vector3(1.76, 0.20, 1.76), Vector3(0.0, 3.46, 0.0))
+	PlaceholderPalette.box(tower, &"stone_light", Vector3(1.42, 2.10, 1.42), Vector3(0.0, 4.60, 0.0))
+	for side_x2: float in [-1.0, 1.0]:
+		for side_z2: float in [-1.0, 1.0]:
+			PlaceholderPalette.box(tower, &"stone_dark", Vector3(0.22, 2.14, 0.22), Vector3(side_x2 * 0.66, 4.60, side_z2 * 0.66))
+			PlaceholderPalette.box(tower, &"stone_light", Vector3(0.24, 0.34, 0.24), Vector3(side_x2 * 0.78, 5.84, side_z2 * 0.78))
+	for face: int in range(4):
+		var ang: float = float(face) * 90.0
+		if face % 2 == 0:
+			var dir: Vector3 = Vector3(sin(deg_to_rad(ang)), 0.0, cos(deg_to_rad(ang)))
+			BuildingCoreKit.add_window_lite(tower, Vector3(dir.x * 0.72, 4.44, dir.z * 0.72), 0.26, 0.48, ang)
+	PlaceholderPalette.box(tower, &"wood_dark", Vector3(1.86, 0.18, 1.86), Vector3(0.0, 5.30, 0.0))
+	PlaceholderPalette.box(tower, &"stone", Vector3(1.60, 0.42, 1.60), Vector3(0.0, 5.60, 0.0))
+	PlaceholderPalette.box(tower, &"window_glow", Vector3(0.96, 0.26, 1.64), Vector3(0.0, 5.62, 0.0))
+	PlaceholderPalette.box(tower, &"window_glow", Vector3(1.64, 0.26, 0.96), Vector3(0.0, 5.62, 0.0))
+	PlaceholderPalette.box(tower, &"roof_slate", Vector3(1.86, 0.16, 1.86), Vector3(0.0, 5.88, 0.0))
+	PlaceholderPalette.prism(tower, &"roof_slate", Vector3(1.78, 1.24, 1.78), Vector3(0.0, 6.54, 0.0))
+	PlaceholderPalette.cylinder(tower, &"gold", 0.035, 0.055, 0.26, Vector3(0.0, 7.28, 0.0), Vector3.ZERO, 6)
+	PlaceholderPalette.sphere(tower, &"gold_bright", 0.08, 0.16, Vector3(0.0, 7.42, 0.0), Vector3.ZERO, 6, 3)
+
+	# Flanking team flags at the front plinth corners (mirrored so flags stay in).
+	BuildingCoreKit.add_flag(root, Vector3(-2.02, 0.36, 1.92), 3.15, 0.46, 0.30, 180.0, &"diamond")
+	BuildingCoreKit.add_flag(root, Vector3(2.02, 0.36, 1.92), 3.15, 0.46, 0.30, 0.0, &"diamond")
 	return root

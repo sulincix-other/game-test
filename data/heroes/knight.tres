@@ -6,7 +6,7 @@
 script = ExtResource("1_definition")
 hero_id = &"hero.knight"
 display_name = "Knight"
-max_health = 100.0
+max_health = 520.0
 move_speed = 5.5
 arrival_distance = 0.35
 attack_damage = 18.0

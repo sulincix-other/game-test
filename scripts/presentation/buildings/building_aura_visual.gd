@@ -40,6 +40,7 @@ const RING_SCALE_MIN: float = 0.985
 const RING_SCALE_MAX: float = 1.015
 const HEAL_COLOR: Color = Color("#3ddc78")
 const COMMAND_COLOR: Color = Color("#ffb43a")
+const CAMPFIRE_COLOR: Color = Color("#ff8a3c")
 const DEFAULT_COLOR: Color = Color("#6fb9ff")
 
 static var _ability_cache: Dictionary = {}
@@ -96,10 +97,12 @@ static func resolve_radius(ability_id: StringName) -> float:
 	return DEFAULT_RADIUS
 
 
-## Ring/pillar colour for an aura ability (heal green, command gold).
+## Ring/pillar colour for an aura ability (campfire warm orange, heal green, command gold).
 static func resolve_color(ability_id: StringName) -> Color:
 	var ability: AbilityDefinition = resolve_ability(ability_id)
 	if ability != null:
+		if ability.tags.has(&"campfire") or String(ability_id).to_lower().contains("campfire") or String(ability_id).to_lower().contains("warmth"):
+			return CAMPFIRE_COLOR
 		if ability.effect_id == &"heal" or ability.tags.has(&"heal"):
 			return HEAL_COLOR
 		if ability.effect_id == &"command" or ability.tags.has(&"command"):

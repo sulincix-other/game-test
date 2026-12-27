@@ -8,7 +8,7 @@ age_id = &"age.feudal"
 display_name = "Feudal Age"
 description = "Your camp grows into a feudal holding. A modest wood-and-stone outlay, paid without gold, raises population by 5 and lets workers gather 5% faster."
 order = 2
-host_building_id = &"building.campfire"
+host_building_id = &"building.town_center"
 resource_cost = {
 "wood": 170,
 "stone": 30,

@@ -30,7 +30,7 @@ const LEGACY_COST_KINDS: Array[String] = ["wood", "stone", "gold"]
 ## Building that hosts the advance into this age. The player's own completed,
 ## alive building of this id must exist to start and to progress the advance.
 ## Empty means the advance is not hosted by a building.
-@export var host_building_id: StringName = &"building.campfire"
+@export var host_building_id: StringName = &"building.town_center"
 @export var unlocked_units: Array[StringName] = []
 @export var unlocked_buildings: Array[StringName] = []
 @export var unlocked_technologies: Array[StringName] = []

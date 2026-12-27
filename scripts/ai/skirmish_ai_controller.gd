@@ -75,6 +75,9 @@ const BUILD_PLAN: Array[Dictionary] = [
 	{"id": &"building.hunting_lodge", "count": 1},
 	{"id": &"building.grand_armory", "count": 1},
 	{"id": &"building.monastery", "count": 1},
+	# Late optional forward rest fire (prerequisite Town Center): cheap healing
+	# and vision post only started after the core economy/military plan.
+	{"id": &"building.campfire", "count": 1},
 ]
 
 const RESOURCE_KIND_ORDER: Array[StringName] = [&"wood", &"stone", &"gold", &"food"]
@@ -106,12 +109,12 @@ const WARSHIP_IDS: Array[StringName] = [
 ## Armed trade ships the AI keeps afloat (trained only when the dock/shipyard lists them).
 const MERCHANT_COG_ID: StringName = &"unit.merchant_cog"
 const MAX_MERCHANT_COGS: int = 2
-## Campfire assault gate: fighters first destroy outlying buildings/units. They
-## only switch to the enemy Campfire once a real assault force exists or the
-## match has run long enough to force a conclusion (prevents 5-minute razes
-## that leave both sides stuck in Feudal without a Campfire to age from).
-const CAMPFIRE_ASSAULT_MIN_FIGHTERS: int = 8
-const CAMPFIRE_ASSAULT_SECONDS: float = 540.0
+## Town Center assault gate: fighters pressure hostile armies first. They only
+## switch to the enemy Town Center once a real assault force exists or the match
+## has run long enough to force a conclusion (prevents 5-minute razes that leave
+## both sides stuck in Feudal without a settlement heart to age from).
+const TOWN_CENTER_ASSAULT_MIN_FIGHTERS: int = 8
+const TOWN_CENTER_ASSAULT_SECONDS: float = 600.0
 
 var _world: SkirmishWorld = null
 var _player_id: int = 2
@@ -161,7 +164,7 @@ func reset_timers() -> void:
 	_dock_rush_active = false
 	_conversion_timer = CONVERSION_INTERVAL_SECONDS
 	_home_position = Vector3.INF
-	var camp: BuildingEntity = _get_own_campfire()
+	var camp: BuildingEntity = _get_own_town_center()
 	if camp != null:
 		_home_position = camp.global_position
 
@@ -222,7 +225,12 @@ func _run_economy_step() -> void:
 	_assign_idle_workers()
 	_assign_idle_boats()
 	_assign_builders_to_unfinished()
-	_try_rebuild_campfire()
+	_try_rebuild_town_center()
+	# Without a Town Center (and before a rebuild site exists) pause every optional
+	# spend so resources accumulate for the rebuild instead of leaking into
+	# ships/units/research.
+	if _get_own_town_center() == null:
+		return
 	_try_age_progression()
 	_assign_worker_specializations()
 	if _try_start_dock_if_feudal():
@@ -236,11 +244,32 @@ func _run_economy_step() -> void:
 		_try_train_ships()
 		return
 	_try_start_construction()
-	_try_research()
+	var saving_required: bool = _is_saving_for_required_building()
+	if not saving_required:
+		_try_research()
+	# Units/workers keep training while banking for a required building: its
+	# internal holding logic stops extra fighters once a small guard exists.
 	_try_train_units()
-	_try_train_ships()
-	_try_fortifications()
-	_try_upgrade_economy_buildings()
+	if not saving_required:
+		_try_train_ships()
+		_try_fortifications()
+		_try_upgrade_economy_buildings()
+
+
+## Holds optional spending while the first missing age-required building
+## (Barracks/Blacksmith/Workshop chain) is still unaffordable so techs, towers
+## and units cannot steal its wood/stone/gold.
+func _is_saving_for_required_building() -> bool:
+	var required_id: StringName = _required_building_for_next_age()
+	if required_id == &"" or not _world.is_building_unlocked(_player_id, required_id):
+		return false
+	var resolved_id: StringName = _resolve_prerequisite_building(required_id)
+	if resolved_id == &"":
+		return false
+	var definition: BuildingDefinition = _world.get_building_definition(resolved_id)
+	if definition == null or not is_finite(_find_placement(resolved_id).x):
+		return false
+	return not _can_afford_cost(definition.get_cost(), _world.get_player_resources(_player_id))
 
 
 ## True while the AI should hold optional spending to afford the next age
@@ -373,19 +402,19 @@ func _hostile_player_ids() -> Array[int]:
 
 
 ## True once the AI has an assault force or late-match fallback timer to raze a
-## Campfire; before that fighters concentrate on outlying buildings and units.
-func _can_assault_campfire() -> bool:
-	if _elapsed >= CAMPFIRE_ASSAULT_SECONDS:
+## Town Center; before that fighters only fight hostile military units.
+func _can_assault_town_center() -> bool:
+	if _elapsed >= TOWN_CENTER_ASSAULT_SECONDS:
 		return true
 	var fighters: int = 0
 	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
 		if unit.is_alive() and not unit.is_worker() and not unit.is_naval():
 			fighters += 1
-	return fighters >= CAMPFIRE_ASSAULT_MIN_FIGHTERS
+	return fighters >= TOWN_CENTER_ASSAULT_MIN_FIGHTERS
 
 
-## Warships prefer hostile ships, then a Campfire once the assault gate opens,
-## then the nearest hostile non-campfire building; never an early campfire rush.
+## Warships prefer hostile ships; once the assault gate opens they strike the
+## enemy Town Center, then the nearest other hostile building.
 func _pick_naval_attack_target() -> Node3D:
 	var best: Node3D = null
 	var best_distance: float = INF
@@ -403,16 +432,17 @@ func _pick_naval_attack_target() -> Node3D:
 					best = unit
 	if best != null:
 		return best
-	if _can_assault_campfire():
-		for hostile_id: int in hostiles:
-			for building: BuildingEntity in _world.get_buildings(hostile_id):
-				if building.definition != null and building.definition.building_id == &"building.campfire":
-					return building
+	if not _can_assault_town_center():
+		return null
 	for hostile_id: int in hostiles:
 		for building: BuildingEntity in _world.get_buildings(hostile_id):
-			if building.definition != null and building.definition.building_id == &"building.campfire":
+			if building.definition != null and building.definition.building_id == &"building.town_center":
+				return building
+	for hostile_id: int in hostiles:
+		for building: BuildingEntity in _world.get_buildings(hostile_id):
+			if building.definition != null and building.definition.building_id == &"building.town_center":
 				continue
-			var building_distance: float = _planar_distance(building.global_position, _get_own_campfire_position())
+			var building_distance: float = _planar_distance(building.global_position, _get_own_town_center_position())
 			if building_distance < best_distance:
 				best_distance = building_distance
 				best = building
@@ -421,31 +451,82 @@ func _pick_naval_attack_target() -> Node3D:
 	return _pick_attack_target()
 
 
+## True when every hostile player has only a Town Center (or nothing) left and
+## no military unit: pre-gate armies may then finish a defenseless opponent.
+func _hostiles_defenseless(hostiles: Array[int]) -> bool:
+	for hostile_id: int in hostiles:
+		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+			if unit.is_alive() and not unit.is_worker():
+				return false
+		for building: BuildingEntity in _world.get_buildings(hostile_id):
+			if building.definition == null:
+				continue
+			if building.definition.building_id != &"building.town_center":
+				return false
+	return true
+
+
 func _pick_attack_target() -> Node3D:
 	var hostiles: Array[int] = _hostile_player_ids()
-	if _can_assault_campfire():
+	var assaulting: bool = _can_assault_town_center()
+	var defenseless: bool = _hostiles_defenseless(hostiles)
+	if assaulting or defenseless:
 		for hostile_id: int in hostiles:
 			for building: BuildingEntity in _world.get_buildings(hostile_id):
-				if building.definition != null and building.definition.building_id == &"building.campfire":
+				if building.definition != null and building.definition.building_id == &"building.town_center":
 					return building
 	var best: Node3D = null
 	var best_distance: float = INF
-	var origin: Vector3 = _get_own_campfire_position()
-	# Outlying hostile buildings first: razing these pressures the opponent
-	# without ending the match before either side can age up.
-	for hostile_id: int in hostiles:
-		for building: BuildingEntity in _world.get_buildings(hostile_id):
-			if building.definition != null and building.definition.building_id == &"building.campfire":
-				continue
-			var distance: float = _planar_distance(building.global_position, origin)
-			if distance < best_distance:
-				best_distance = distance
-				best = building
-	if best != null:
+	var origin: Vector3 = _get_own_town_center_position()
+	if assaulting:
+		# Post-gate: cut the economy first (workers) so a rebuilt Town Center
+		# cannot be sustained, then the army, then remaining structures.
+		for hostile_id: int in hostiles:
+			for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+				if not unit.is_alive() or not unit.is_worker():
+					continue
+				var worker_distance: float = _planar_distance(unit.global_position, origin)
+				if worker_distance < best_distance:
+					best_distance = worker_distance
+					best = unit
+		if best != null:
+			return best
+		for hostile_id: int in hostiles:
+			for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+				if not unit.is_alive():
+					continue
+				var unit_distance: float = _planar_distance(unit.global_position, origin)
+				if unit_distance < best_distance:
+					best_distance = unit_distance
+					best = unit
+		if best != null:
+			return best
+		for hostile_id: int in hostiles:
+			for building: BuildingEntity in _world.get_buildings(hostile_id):
+				if building.definition != null and building.definition.building_id == &"building.town_center":
+					continue
+				var building_distance: float = _planar_distance(building.global_position, origin)
+				if building_distance < best_distance:
+					best_distance = building_distance
+					best = building
 		return best
+	if defenseless:
+		# Only workers remain: hunt them to complete the elimination.
+		for hostile_id: int in hostiles:
+			for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+				if not unit.is_alive():
+					continue
+				var unit_distance: float = _planar_distance(unit.global_position, origin)
+				if unit_distance < best_distance:
+					best_distance = unit_distance
+					best = unit
+		return best
+	# Pre-gate: fight hostile military units only. Workers, production and
+	# outlying structures are left alone so both sides can age up before the
+	# assault gate opens.
 	for hostile_id: int in hostiles:
 		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
-			if not unit.is_alive():
+			if not unit.is_alive() or unit.is_worker() or unit.is_naval():
 				continue
 			var unit_distance: float = _planar_distance(unit.global_position, origin)
 			if unit_distance < best_distance:
@@ -532,7 +613,7 @@ func _next_specialization_id(miner_count: int, farmer_count: int, builder_count:
 
 
 ## Naval workers (fishing boats) only ever take fish nodes; fish deliver to any
-## food drop-off (Dock/Campfire) through the normal worker service.
+## food drop-off (Dock/Town Center) through the normal worker service.
 func _assign_idle_boats() -> void:
 	var fish_nodes: Array[ResourceNodeEntity] = []
 	for node: ResourceNodeEntity in _world.get_resource_nodes():
@@ -580,6 +661,32 @@ func _assign_idle_workers() -> void:
 				and not node.is_naval_kind() and not _is_hostile_owned_live_sheep(node)
 			):
 				var gathered: StringName = _gather_category(node)
+				var spec_def: WorkerSpecializationDefinition = worker.get_specialization_definition()
+				# A worker specialized while already gathering keeps its old
+				# node otherwise; treat unsupported work as idle so it moves to
+				# a node matching its specialization.
+				if (
+					spec_def != null and not spec_def.bonus_resources.is_empty()
+					and not _specialty_supports_kind(spec_def, gathered)
+				):
+					var fallback_kind: StringName = _pick_specialty_kind(spec_def, assigned, desired, nodes)
+					if fallback_kind == &"":
+						for candidate_kind: StringName in RESOURCE_KIND_ORDER:
+							if (
+								_specialty_supports_kind(spec_def, candidate_kind)
+								and _has_node_of_kind(nodes, candidate_kind)
+							):
+								fallback_kind = candidate_kind
+								break
+					if fallback_kind != &"":
+						var target_node: ResourceNodeEntity = _pick_node_of_kind(nodes, fallback_kind, worker.global_position)
+						if target_node != null:
+							var move_ids: Array[int] = [worker.entity_id]
+							if _world.request_gather(_player_id, move_ids, target_node.entity_id):
+								assigned[fallback_kind] = int(assigned.get(fallback_kind, 0)) + 1
+								continue
+					idle_workers.append(worker)
+					continue
 				assigned[gathered] = int(assigned.get(gathered, 0)) + 1
 				continue
 			if _is_tended_field_target(worker.get_task_target_id()):
@@ -959,11 +1066,11 @@ func _try_start_dock_if_feudal() -> bool:
 	return _dock_rush_active
 
 
-## Rebuilds a destroyed Campfire at the recorded home position (age advances
-## and worker training require it). Called before age-saving returns so the AI
-## can recover even while it was banking for an age.
-func _try_rebuild_campfire() -> void:
-	var camp: BuildingEntity = _get_own_campfire()
+## Rebuilds a destroyed Town Center at the recorded home position (age advances,
+## worker training and drop-off require it). Called before age-saving returns so
+## the AI can recover even while it was banking for an age.
+func _try_rebuild_town_center() -> void:
+	var camp: BuildingEntity = _get_own_town_center()
 	if camp != null:
 		if not is_finite(_home_position.x):
 			_home_position = camp.global_position
@@ -973,11 +1080,11 @@ func _try_rebuild_campfire() -> void:
 	var builder: SkirmishUnitEntity = _pick_builder_worker()
 	if builder == null:
 		return
-	_try_start_building(builder, &"building.campfire")
+	_try_start_building(builder, &"building.town_center")
 
 
 func _try_start_construction() -> void:
-	if _get_own_campfire() == null:
+	if _get_own_town_center() == null:
 		return
 	for building: BuildingEntity in _world.get_buildings(_player_id):
 		if not building.is_constructed():
@@ -1173,7 +1280,7 @@ func _has_constructed_military_production() -> bool:
 
 func _find_placement(building_id: StringName) -> Vector3:
 	var definition: BuildingDefinition = _world.get_building_definition(building_id)
-	var camp: BuildingEntity = _get_own_campfire()
+	var camp: BuildingEntity = _get_own_town_center()
 	if definition == null:
 		return Vector3(INF, 0.0, 0.0)
 	if camp == null and not is_finite(_home_position.x):
@@ -1182,7 +1289,7 @@ func _find_placement(building_id: StringName) -> Vector3:
 		return _find_dock_placement(definition)
 	var bounds: Rect2 = _world.get_bounds()
 	var center: Vector3 = camp.global_position if camp != null else _home_position
-	var center_radius: float = camp.get_footprint_radius() if camp != null else _campfire_footprint_radius()
+	var center_radius: float = camp.get_footprint_radius() if camp != null else _town_center_footprint_radius()
 	for ring_extra: float in PLACEMENT_RADII:
 		var radius: float = center_radius + definition.get_footprint_radius() + ring_extra
 		for step: int in range(PLACEMENT_ANGLE_STEPS):
@@ -1199,7 +1306,7 @@ func _find_placement(building_id: StringName) -> Vector3:
 ## Samples a 16-point shoreline ring around the lake (at water_radius + 1.9,
 ## falling back to the organic shoreline + 1.9) and returns the first spot
 ## passing full placement validation. Both sides of the lake are tried outward
-## from the direction of the AI campfire.
+## from the direction of the AI Town Center.
 func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
 	if not _world.has_water():
 		return Vector3(INF, 0.0, 0.0)
@@ -1208,7 +1315,7 @@ func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
 		return Vector3(INF, 0.0, 0.0)
 	var water_center: Vector2 = map_definition.water_center
 	var base_angle: float = 0.0
-	var camp: BuildingEntity = _get_own_campfire()
+	var camp: BuildingEntity = _get_own_town_center()
 	if camp != null:
 		base_angle = atan2(camp.global_position.z - water_center.y, camp.global_position.x - water_center.x)
 	var bounds: Rect2 = _world.get_bounds()
@@ -1236,16 +1343,16 @@ func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
 
 func _try_train_units() -> void:
 	var workers_count: int = _own_workers().size()
-	var campfire: BuildingEntity = _get_own_campfire()
+	var town_center: BuildingEntity = _get_own_town_center()
 	var worker_goal: int = TARGET_WORKERS if workers_count <= MIN_WORKERS_TO_KEEP else MIN_WORKERS_FOR_DRILL
 	if _is_post_outpost():
 		worker_goal = MAX_WORKERS
 	var holding: bool = _is_post_outpost() and _should_hold_for_building()
 	if (
-		campfire != null and workers_count < worker_goal
-		and _queue_length(campfire) < MAX_QUEUE_PER_BUILDING
+		town_center != null and workers_count < worker_goal
+		and _queue_length(town_center) < MAX_QUEUE_PER_BUILDING
 	):
-		var worker_result: Dictionary = _world.request_train(_player_id, campfire.entity_id, &"unit.worker")
+		var worker_result: Dictionary = _world.request_train(_player_id, town_center.entity_id, &"unit.worker")
 		if bool(worker_result.get("ok", false)):
 			workers_count += 1
 	# Build a small strike force before banking for the next planned structure.
@@ -1257,7 +1364,7 @@ func _try_train_units() -> void:
 	for building: BuildingEntity in _world.get_buildings(_player_id):
 		if not building.is_constructed() or building.definition == null:
 			continue
-		if building.definition.building_id == &"building.campfire":
+		if building.definition.building_id == &"building.town_center":
 			continue
 		if (
 			building.definition.building_id == &"building.dock"
@@ -1648,7 +1755,7 @@ func _next_planned_building_id() -> StringName:
 ## Next building the construction step would try (age-required first, then the
 ## first incomplete unlocked plan entry), or &"" when nothing is pending.
 func _pending_building_id() -> StringName:
-	if _get_own_campfire() == null:
+	if _get_own_town_center() == null:
 		return &""
 	for building: BuildingEntity in _world.get_buildings(_player_id):
 		if not building.is_constructed():
@@ -1717,21 +1824,21 @@ func _own_workers() -> Array[SkirmishUnitEntity]:
 	return result
 
 
-func _get_own_campfire_position() -> Vector3:
-	var camp: BuildingEntity = _get_own_campfire()
+func _get_own_town_center_position() -> Vector3:
+	var camp: BuildingEntity = _get_own_town_center()
 	if camp != null:
 		return camp.global_position
 	return _home_position if is_finite(_home_position.x) else Vector3.ZERO
 
 
-func _campfire_footprint_radius() -> float:
-	var definition: BuildingDefinition = _world.get_building_definition(&"building.campfire")
-	return definition.get_footprint_radius() if definition != null else 1.6
+func _town_center_footprint_radius() -> float:
+	var definition: BuildingDefinition = _world.get_building_definition(&"building.town_center")
+	return definition.get_footprint_radius() if definition != null else 2.4
 
 
-func _get_own_campfire() -> BuildingEntity:
+func _get_own_town_center() -> BuildingEntity:
 	for building: BuildingEntity in _world.get_buildings(_player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 

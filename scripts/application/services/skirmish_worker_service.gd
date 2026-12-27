@@ -359,6 +359,8 @@ func _advance_worker_to(
 			unit.pop_move_via()
 			if not unit.has_move_via():
 				_route_targets.erase(unit.entity_id)
+		# Authoritative guard: a detour waypoint can never carry a worker out.
+		_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
 		_world.snap_unit_to_ground(unit)
 		if unit.has_move_via():
 			return false
@@ -367,6 +369,7 @@ func _advance_worker_to(
 		).length()
 		return remaining <= stop_distance
 	var arrived: bool = unit.advance_towards(target, stop_distance, delta)
+	_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
 	_world.snap_unit_to_ground(unit)
 	return arrived
 

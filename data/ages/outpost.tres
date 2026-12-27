@@ -6,9 +6,9 @@
 script = ExtResource("1_definition")
 age_id = &"age.outpost"
 display_name = "Outpost Age"
-description = "A foothold in hostile land. Raise a Campfire and establish a forward settlement."
+description = "A foothold in hostile land. Raise a Town Center and establish a forward settlement."
 order = 1
-host_building_id = &"building.campfire"
+host_building_id = &"building.town_center"
 resource_cost = {
 "wood": 0,
 "stone": 0,
@@ -19,7 +19,7 @@ min_buildings = 0
 required_techs = Array[StringName]([])
 required_buildings = Array[StringName]([])
 unlocked_units = Array[StringName]([&"unit.worker", &"unit.militia", &"unit.swordsman", &"unit.spearman", &"unit.archer", &"unit.crossbowman", &"unit.cavalry", &"unit.catapult", &"unit.healer"])
-unlocked_buildings = Array[StringName]([&"building.campfire", &"building.resource_camp", &"building.barracks", &"building.archery_range", &"building.stable", &"building.workshop", &"building.watchtower", &"building.blacksmith", &"building.healing_shrine", &"building.field"])
+unlocked_buildings = Array[StringName]([&"building.town_center", &"building.campfire", &"building.resource_camp", &"building.barracks", &"building.archery_range", &"building.stable", &"building.workshop", &"building.watchtower", &"building.blacksmith", &"building.healing_shrine", &"building.field"])
 unlocked_technologies = Array[StringName]([&"tech.agriculture", &"tech.bronze_weapons", &"tech.fletching", &"tech.husbandry", &"tech.masonry"])
 population_bonus = 0
 gather_rate_multiplier = 1.0

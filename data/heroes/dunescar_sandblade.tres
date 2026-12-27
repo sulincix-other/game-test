@@ -6,7 +6,7 @@
 script = ExtResource("1_definition")
 hero_id = &"hero.dunescar_sandblade"
 display_name = "Dunescar Sandblade"
-max_health = 220.0
+max_health = 600.0
 move_speed = 6.4
 arrival_distance = 0.35
 attack_damage = 30.0

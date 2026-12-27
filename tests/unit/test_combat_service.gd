@@ -136,6 +136,7 @@ func test_in_range_ticks_deal_damage_once_per_interval() -> void:
 	var vanguard: HeroEntity = await _spawn_hero(VANGUARD_SCENE, Vector3(1.0, 0.0, 0.0))
 	service.register_hero(knight)
 	service.register_hero(vanguard)
+	var full: float = vanguard.get_hero_state().get_max_health()
 	var resolved: Array[Dictionary] = []
 	service.attack_resolved.connect(func(attacker: HeroEntity, target: HeroEntity, damage: float) -> void:
 		resolved.append({"attacker": attacker, "target": target, "damage": damage})
@@ -151,19 +152,19 @@ func test_in_range_ticks_deal_damage_once_per_interval() -> void:
 	assert_almost_eq(resolved[0]["damage"], 18.0)
 	assert_true(resolved[0]["attacker"] == knight)
 	assert_true(resolved[0]["target"] == vanguard)
-	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 62.0)
+	assert_almost_eq(vanguard.get_hero_state().get_current_health(), full - 18.0)
 	assert_almost_eq(service.get_cooldown_remaining(knight), 0.9)
 
 	# Small ticks inside the interval must not swing again.
 	for _step: int in range(8):
 		service.advance(0.1)
 	assert_eq(resolved.size(), 1, "cooldown must block extra hits before the interval elapses")
-	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 62.0)
+	assert_almost_eq(vanguard.get_hero_state().get_current_health(), full - 18.0)
 	assert_almost_eq(service.get_cooldown_remaining(knight), 0.1, 0.001)
 
 	service.advance(0.1)
 	assert_eq(resolved.size(), 2, "attack should swing again once 0.9s has elapsed")
-	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 44.0)
+	assert_almost_eq(vanguard.get_hero_state().get_current_health(), full - 36.0)
 	assert_almost_eq(service.get_cooldown_remaining(knight), 0.9)
 	assert_true(service.is_attacking(knight), "attack continues while the target lives")
 
@@ -174,6 +175,7 @@ func test_cooldown_blocks_immediate_hits_and_retargeting() -> void:
 	var vanguard: HeroEntity = await _spawn_hero(VANGUARD_SCENE, Vector3(0.4, 0.0, 0.0))
 	service.register_hero(knight)
 	service.register_hero(vanguard)
+	var full: float = knight.get_hero_state().get_max_health()
 	var hits: Array[float] = []
 	service.attack_resolved.connect(func(_attacker: HeroEntity, _target: HeroEntity, damage: float) -> void:
 		hits.append(damage)
@@ -184,7 +186,7 @@ func test_cooldown_blocks_immediate_hits_and_retargeting() -> void:
 	service.advance(0.0)
 	assert_eq(hits.size(), 1, "zero-delta ticks must not bypass the cooldown")
 	assert_almost_eq(hits[0], 12.0, 0.001, "Vanguard deals 12 damage per hit")
-	assert_almost_eq(knight.get_hero_state().get_current_health(), 88.0)
+	assert_almost_eq(knight.get_hero_state().get_current_health(), full - 12.0)
 	assert_almost_eq(service.get_cooldown_remaining(vanguard), 1.1)
 
 	# Cancelling and re-requesting must not reset the swing cooldown.
@@ -199,7 +201,7 @@ func test_cooldown_blocks_immediate_hits_and_retargeting() -> void:
 
 	service.advance(0.02)
 	assert_eq(hits.size(), 2, "second hit lands once 1.1s has elapsed")
-	assert_almost_eq(knight.get_hero_state().get_current_health(), 76.0)
+	assert_almost_eq(knight.get_hero_state().get_current_health(), full - 24.0)
 
 
 func test_target_death_emits_attack_ended_and_clears_target() -> void:
@@ -208,6 +210,9 @@ func test_target_death_emits_attack_ended_and_clears_target() -> void:
 	var vanguard: HeroEntity = await _spawn_hero(VANGUARD_SCENE, Vector3(1.0, 0.0, 0.0))
 	service.register_hero(knight)
 	service.register_hero(vanguard)
+	# Normalize to the original 80 HP scenario regardless of hero HP tuning.
+	var state: HeroState = vanguard.get_hero_state()
+	state.apply_damage(state.get_max_health() - 80.0)
 	var resolved: Array[float] = []
 	var ended: Array[Dictionary] = []
 	service.attack_resolved.connect(func(_attacker: HeroEntity, _target: HeroEntity, damage: float) -> void:
@@ -275,12 +280,12 @@ func test_cancel_attack_emits_ended_only_when_target_active() -> void:
 	assert_false(ended[0]["target_died"])
 	assert_false(service.is_attacking(knight))
 	assert_null(service.get_attack_target(knight))
-	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 80.0, 0.001, "cancel must not deal damage")
+	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 420.0, 0.001, "cancel must not deal damage")
 
 	service.cancel_attack(knight)
 	service.advance(1.0)
 	assert_eq(ended.size(), 1, "repeated cancel must not emit again")
-	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 80.0, 0.001)
+	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 420.0, 0.001)
 
 
 func test_attacker_death_ends_attack_without_target_death() -> void:
@@ -289,13 +294,14 @@ func test_attacker_death_ends_attack_without_target_death() -> void:
 	var vanguard: HeroEntity = await _spawn_hero(VANGUARD_SCENE, Vector3(1.0, 0.0, 0.0))
 	service.register_hero(knight)
 	service.register_hero(vanguard)
+	var full: float = vanguard.get_hero_state().get_max_health()
 	var ended: Array[Dictionary] = []
 	service.attack_ended.connect(func(attacker: HeroEntity, target: HeroEntity, target_died: bool) -> void:
 		ended.append({"attacker": attacker, "target": target, "target_died": target_died})
 	)
 	assert_true(service.request_attack(knight, vanguard))
 	service.advance(0.0)
-	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 62.0)
+	assert_almost_eq(vanguard.get_hero_state().get_current_health(), full - 18.0)
 
 	knight.get_hero_state().apply_damage(10000.0)
 	assert_false(service.is_attacking(knight), "dead attacker is no longer attacking")
@@ -304,11 +310,11 @@ func test_attacker_death_ends_attack_without_target_death() -> void:
 	assert_true(ended[0]["attacker"] == knight)
 	assert_true(ended[0]["target"] == vanguard)
 	assert_false(ended[0]["target_died"], "attacker death must not report target_died")
-	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 62.0, 0.001, "dead attacker deals no damage")
+	assert_almost_eq(vanguard.get_hero_state().get_current_health(), full - 18.0, 0.001, "dead attacker deals no damage")
 
 	service.advance(5.0)
 	assert_eq(ended.size(), 1)
-	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 62.0)
+	assert_almost_eq(vanguard.get_hero_state().get_current_health(), full - 18.0)
 
 
 func test_out_of_range_tick_issues_chase_move_order() -> void:
@@ -317,6 +323,7 @@ func test_out_of_range_tick_issues_chase_move_order() -> void:
 	var vanguard: HeroEntity = await _spawn_hero(VANGUARD_SCENE, Vector3(6.0, 0.0, 0.0))
 	service.register_hero(knight)
 	service.register_hero(vanguard)
+	var full: float = vanguard.get_hero_state().get_max_health()
 	var started: Array[Vector3] = []
 	knight.move_order_started.connect(func(destination: Vector3) -> void:
 		started.append(destination)
@@ -329,7 +336,7 @@ func test_out_of_range_tick_issues_chase_move_order() -> void:
 	assert_eq(started.size(), 1)
 	assert_almost_eq(CombatRules.flat_distance(started[0], Vector3(6.0, 0.0, 0.0)), 0.0, 0.001)
 	assert_almost_eq(CombatRules.flat_distance(knight.get_move_destination(), vanguard.global_position), 0.0, 0.001)
-	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 80.0, 0.001, "no damage while out of range")
+	assert_almost_eq(vanguard.get_hero_state().get_current_health(), full, 0.001, "no damage while out of range")
 
 	service.advance(0.05)
 	assert_eq(started.size(), 1, "chase must not be re-issued every tick")
@@ -356,7 +363,7 @@ func test_out_of_range_tick_issues_chase_move_order() -> void:
 	vanguard.global_position = knight.global_position + Vector3(1.0, 0.0, 0.0)
 	service.advance(0.0)
 	assert_false(knight.is_moving(), "entering range must stop the chase")
-	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 62.0, 0.001)
+	assert_almost_eq(vanguard.get_hero_state().get_current_health(), full - 18.0, 0.001)
 
 
 func test_cancel_attack_keeps_existing_move_order() -> void:
@@ -439,7 +446,7 @@ func test_unregistering_attacker_ends_active_attack() -> void:
 	service.unregister_hero(knight)
 	assert_eq(ended, [false])
 	service.advance(1.0)
-	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 80.0, 0.001, "unregistered attacker must not swing")
+	assert_almost_eq(vanguard.get_hero_state().get_current_health(), 420.0, 0.001, "unregistered attacker must not swing")
 
 
 func _new_service() -> CombatService:

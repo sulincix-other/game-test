@@ -8,7 +8,7 @@ age_id = &"age.imperial"
 display_name = "Imperial Age"
 description = "The costliest crown: a major wood, stone and gold commitment that raises population by 20 and grants the strongest army, economy and fortification bonuses."
 order = 4
-host_building_id = &"building.campfire"
+host_building_id = &"building.town_center"
 resource_cost = {
 "wood": 180,
 "stone": 90,

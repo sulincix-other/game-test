@@ -23,4 +23,4 @@ heal_per_second = 4.0
 vision_range = 10.0
 aura_ability_id = &"ability.healing_aura"
 role_summary = "Healing aura building that trains healers and banner bearers."
-prerequisite_buildings = Array[StringName]([&"building.campfire"])
+prerequisite_buildings = Array[StringName]([&"building.town_center"])

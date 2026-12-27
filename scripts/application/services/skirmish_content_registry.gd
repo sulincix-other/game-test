@@ -81,6 +81,7 @@ const UNIT_FILES: Dictionary = {
 }
 
 const BUILDING_FILES: Dictionary = {
+	&"building.town_center": "res://data/buildings/town_center.tres",
 	&"building.campfire": "res://data/buildings/campfire.tres",
 	&"building.resource_camp": "res://data/buildings/resource_camp.tres",
 	&"building.barracks": "res://data/buildings/barracks.tres",
@@ -383,13 +384,13 @@ static func get_building_upgrade_errors(definitions: Dictionary) -> PackedString
 	return errors
 
 
-## Only buildable building allowed to declare no prerequisites (starter root).
-const ROOT_BUILDING_ID: StringName = &"building.campfire"
+## Only buildable building allowed to declare no prerequisites (settlement root).
+const ROOT_BUILDING_ID: StringName = &"building.town_center"
 
 
 ## Validates the construction prerequisite graph and unique role summaries:
 ## prerequisites must exist, be buildable, non-self and duplicate-free; the
-## graph must be acyclic; only building.campfire may be a root and every other
+## graph must be acyclic; only building.town_center may be a root and every other
 ## buildable building needs at least one prerequisite; prerequisites must not
 ## unlock later than their dependent; shared buildings may not require
 ## nation-unique buildings and nation-unique buildings may only require shared

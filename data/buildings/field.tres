@@ -32,4 +32,4 @@ field_renew_wood_cost = 20
 field_renew_seconds = 12.0
 vision_range = 7.0
 role_summary = "Worker-tended crop field with finite food capacity that auto-replants with wood."
-prerequisite_buildings = Array[StringName]([&"building.campfire"])
+prerequisite_buildings = Array[StringName]([&"building.town_center"])

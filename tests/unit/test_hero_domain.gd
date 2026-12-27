@@ -11,7 +11,7 @@ func test_knight_definition_loads_and_is_valid() -> void:
 		return
 	assert_eq(knight.hero_id, &"hero.knight")
 	assert_eq(knight.display_name, "Knight")
-	assert_almost_eq(knight.max_health, 100.0)
+	assert_almost_eq(knight.max_health, 520.0)
 	assert_almost_eq(knight.move_speed, 5.5)
 	assert_almost_eq(knight.arrival_distance, 0.35)
 	assert_true(knight.is_valid(), "knight definition should validate")

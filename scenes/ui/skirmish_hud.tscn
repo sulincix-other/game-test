@@ -236,7 +236,7 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.678, 0.722, 0.776, 0.9)
 theme_override_font_sizes/font_size = 11
-text = "Destroy the enemy Campfire (red) · protect your own"
+text = "Destroy the enemy Town Center (red) · protect your own"
 horizontal_alignment = 1
 
 [node name="FeedbackToast" type="PanelContainer" parent="Root"]

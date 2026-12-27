@@ -60,7 +60,7 @@ const KNOWN_KEYS: Array[StringName] = [
 	&"unit.fishing_boat", &"unit.war_galley", &"unit.ram_ship",
 	&"unit.fire_ship", &"unit.flagship",
 	# Buildings.
-	&"building.campfire", &"building.resource_camp", &"building.barracks",
+	&"building.town_center", &"building.campfire", &"building.resource_camp", &"building.barracks",
 	&"building.archery_range", &"building.stable", &"building.workshop",
 	&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
 	&"building.blacksmith", &"building.healing_shrine", &"building.wooden_wall",
@@ -441,6 +441,19 @@ static func _horse(img: Image, accent: Color, accent_kind: int) -> void:
 
 static func _draw_building(img: Image, key: String) -> void:
 	match key:
+		"building.town_center":
+			# Stone keep with battlement crown, timber hall and central watch tower.
+			_rect(img, 6, 30, 36, 13, STONE)
+			_rect(img, 6, 24, 36, 6, CREAM)
+			_poly(img, PackedVector2Array([Vector2(4, 25), Vector2(24, 12), Vector2(44, 25)]), RED)
+			for merlon_x: int in range(8, 42, 7):
+				_rect(img, merlon_x, 20, 4, 5, STONE)
+			_rect(img, 21, 12, 6, 22, STONE)
+			_poly(img, PackedVector2Array([Vector2(24, 4), Vector2(30, 13), Vector2(18, 13)]), RED)
+			_rect(img, 22, 31, 4, 8, DARK)
+			_frame(img, 6, 30, 36, 13, DARK, 2)
+			_line(img, Vector2(38, 38), Vector2(44, 38), GOLD, 2.5)
+			_line(img, Vector2(42, 38), Vector2(42, 45), GOLD, 2.5)
 		"building.campfire":
 			_line(img, Vector2(11, 39), Vector2(37, 33), WOOD, 4.5)
 			_line(img, Vector2(11, 33), Vector2(37, 39), WOOD, 4.5)

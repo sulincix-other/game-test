@@ -6,7 +6,7 @@
 script = ExtResource("1_definition")
 hero_id = &"hero.ironvale_warden"
 display_name = "Ironvale Warden"
-max_health = 330.0
+max_health = 720.0
 move_speed = 5.2
 arrival_distance = 0.35
 attack_damage = 26.0

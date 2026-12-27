@@ -26,6 +26,7 @@ const COMPACT_SUFFIX: Dictionary = {
 ## Build bar order and the canonical display names used when no definition is
 ## available (the HUD prefers the live BuildingDefinition.display_name).
 const BUILDING_ORDER: Array[StringName] = [
+	&"building.town_center",
 	&"building.campfire",
 	&"building.resource_camp",
 	&"building.barracks",
@@ -46,6 +47,7 @@ const BUILDING_ORDER: Array[StringName] = [
 	&"building.field",
 ]
 const BUILDING_DISPLAY_NAMES: Dictionary = {
+	&"building.town_center": "Town Center",
 	&"building.campfire": "Campfire",
 	&"building.resource_camp": "Resource Camp",
 	&"building.barracks": "Barracks",
@@ -134,10 +136,10 @@ static func get_result_title(winner_player_id: int, local_player_id: int = 1) ->
 
 static func get_result_message(winner_player_id: int, local_player_id: int = 1) -> String:
 	if winner_player_id == 0:
-		return "Both camps have fallen."
+		return "Both settlements have fallen."
 	if winner_player_id == local_player_id:
-		return "The enemy Campfire has fallen. Test Valley is yours."
-	return "Your Campfire has fallen. The enemy holds Test Valley."
+		return "The enemy Town Center has fallen. Test Valley is yours."
+	return "Your Town Center has fallen. The enemy holds Test Valley."
 
 
 ## Worker task readout, including what the worker is carrying when relevant.
@@ -371,7 +373,7 @@ static func describe_reason(reason: StringName) -> String:
 		&"queue_full":
 			return "Production queue is full."
 		&"population_cap":
-			return "Population cap reached. Build a Campfire or Resource Camp."
+			return "Population cap reached. Build a Town Center or Resource Camp."
 		&"no_workers", &"no_worker":
 			return "Select at least one Worker first."
 		&"not_placing":

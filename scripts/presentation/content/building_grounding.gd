@@ -43,11 +43,11 @@ const FOUNDATION_NODE_NAME: String = "Foundation"
 const MESH_NODE_NAME: String = "StonePlinth"
 const MATERIAL_NAME: String = "building_foundation_stone"
 
-const CAP_TOP_COLOR: Color = Color("#a6a399")
-const CAP_SIDE_COLOR: Color = Color("#918e86")
-const SLAB_BODY_COLOR: Color = Color("#807d76")
-const CORNER_COLOR: Color = Color("#99968c")
-const SKIRT_COLOR: Color = Color("#5f5c56")
+const CAP_TOP_COLOR: Color = Color("#b7a17d")
+const CAP_SIDE_COLOR: Color = Color("#a08a67")
+const SLAB_BODY_COLOR: Color = Color("#8a765b")
+const CORNER_COLOR: Color = Color("#ad9774")
+const SKIRT_COLOR: Color = Color("#5d5142")
 
 static var _material: StandardMaterial3D = null
 
@@ -74,7 +74,7 @@ static func margin_for(definition: BuildingDefinition) -> float:
 	return SLAB_MARGIN
 
 
-## Shared neutral stone material for foundations. Never team-tinted: its
+## Shared warm sandstone material for foundations. Never team-tinted: its
 ## resource name is neither a palette team material nor a team tint copy.
 static func foundation_material() -> StandardMaterial3D:
 	if _material == null:

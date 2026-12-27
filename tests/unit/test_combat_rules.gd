@@ -21,7 +21,7 @@ func test_knight_and_vanguard_resources_have_combat_stats() -> void:
 		return
 	assert_eq(vanguard.hero_id, &"hero.vanguard")
 	assert_eq(vanguard.display_name, "Vanguard")
-	assert_almost_eq(vanguard.max_health, 80.0)
+	assert_almost_eq(vanguard.max_health, 420.0)
 	assert_almost_eq(vanguard.move_speed, 4.6)
 	assert_almost_eq(vanguard.arrival_distance, 0.35)
 	assert_almost_eq(vanguard.attack_damage, 12.0)

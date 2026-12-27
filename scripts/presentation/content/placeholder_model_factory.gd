@@ -94,6 +94,7 @@ const CHARACTER_KEYS: Array[StringName] = [
 ]
 
 const STRUCTURE_KEYS: Array[StringName] = [
+	&"building.town_center",
 	&"building.campfire",
 	&"building.barracks",
 	&"building.archery_range",
@@ -214,6 +215,7 @@ const DISPLAY_NAMES: Dictionary = {
 	&"unit.ballista_galley": "Ballista Galley",
 	&"unit.turtle_ship": "Turtle Ship",
 	&"unit.bombard_galleon": "Bombard Galleon",
+	&"building.town_center": "Town Center",
 	&"building.campfire": "Campfire",
 	&"building.barracks": "Barracks",
 	&"building.archery_range": "Archery Range",

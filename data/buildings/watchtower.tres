@@ -23,4 +23,4 @@ heal_per_second = 0.0
 upgrades_to = &"building.guard_tower"
 vision_range = 16.0
 role_summary = "Early-defense and vision tower that upgrades into the Guard Tower."
-prerequisite_buildings = Array[StringName]([&"building.campfire"])
+prerequisite_buildings = Array[StringName]([&"building.town_center"])
