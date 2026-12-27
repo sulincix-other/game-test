@@ -294,7 +294,10 @@ static func _section_heroes() -> Dictionary:
 	for nation_id: StringName in NationRegistry.get_nation_ids():
 		var hero: HeroDefinition = NationHeroCatalog.get_nation_hero_definition_by_id(nation_id)
 		if hero != null:
-			recall_cost_text = HelpContentBuilder.format_cost(hero.get_recall_cost())
+			if hero.has_method("get_recall_cost"):
+				var raw_recall: Variant = hero.call("get_recall_cost")
+				if raw_recall is Dictionary:
+					recall_cost_text = HelpContentBuilder.format_cost(raw_recall as Dictionary)
 			break
 	var progression_rows: Array[Dictionary] = [
 		HelpContentBuilder._row("Paid recall at the Town Center", [], recall_cost_text,
