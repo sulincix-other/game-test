@@ -241,8 +241,12 @@ func test_resolve_icon_spec_covers_every_tile_category() -> void:
 		assert_eq(str(stance_spec.get("key", &"")), String(stance_key), "%s: stance keeps its prop key" % stance_key)
 	for resource_key: StringName in IconPropFactory.RESOURCE_PROP_KEYS:
 		var res_spec: Dictionary = IconThumbnailCache.resolve_icon_spec(resource_key)
-		assert_eq(str(res_spec.get("key", &"")), String(resource_key), "%s: resource keeps its prop key" % resource_key)
-		assert_eq(str(res_spec.get("category", &"")), "resource", "%s: resource category" % resource_key)
+		assert_eq(str(res_spec.get("key", &"")), String(resource_key), "%s: resource keeps its key" % resource_key)
+		if PlaceholderModelFactory.is_known_key(resource_key):
+			assert_eq(str(res_spec.get("kind", &"")), "model", "%s: world resource node uses its real structure model" % resource_key)
+		else:
+			assert_eq(str(res_spec.get("kind", &"")), "prop", "%s: abstract resource uses a prop emblem" % resource_key)
+			assert_eq(str(res_spec.get("category", &"")), "resource", "%s: resource category" % resource_key)
 	# Unknown keys fail fast; base building cache still rejects non-building keys.
 	assert_true(IconThumbnailCache.resolve_icon_spec(&"", null).is_empty(), "empty key has no 3D source")
 	assert_false(IconThumbnailCache.has_3d_source(&"totally.unknown"), "unknown key has no 3D source")
@@ -313,3 +317,231 @@ func test_prop_factory_builds_meshes_for_every_key() -> void:
 		assert_eq(live.get_pending_count(), 0, "headless icon requests queue no captures")
 		assert_eq(live.get_cached_count(), 0, "headless icon cache stores nothing")
 		live.queue_free()
+
+
+func test_each_tile_category_swaps_to_3d_thumbnail_when_ready() -> void:
+	var spawned: Array = await _spawn_hud(true)
+	var hud: SkirmishHud = spawned[0] as SkirmishHud
+	var fake: FakeIconCache = spawned[2] as FakeIconCache
+	var menu: SkirmishCommandMenu = hud.get_command_menu()
+	assert_true(hud.get_building_thumbnail_cache() is IconThumbnailCache, "HUD owns the generalized icon cache")
+	# Worker tab: specialization prop + Barracks drill unit model.
+	hud.show_worker_actions(
+		[{"spec_id": &"worker.farmer", "display_name": "Farmer", "description": "", "bonus_summary": "+grain", "cost": {}}],
+		[{
+			"building_entity_id": 9, "building_id": &"building.barracks", "building_name": "Barracks",
+			"unit_id": &"unit.swordsman", "unit_name": "Swordsman", "cost": {}, "time": 4.0,
+		}]
+	)
+	hud.select_command_tab(&"worker")
+	await _wait_frames(1)
+	await _wait_for_cache(fake)
+	var spec_render: TextureRect = menu.get_tile_render("spec:worker.farmer")
+	var drill_render: TextureRect = menu.get_tile_render("drill:9:unit.swordsman")
+	_assert_name_under_render(menu.get_tile_button("spec:worker.farmer"), menu.get_tile_name_label("spec:worker.farmer"), spec_render, "Farmer", "farmer tile")
+	_assert_name_under_render(menu.get_tile_button("drill:9:unit.swordsman"), menu.get_tile_name_label("drill:9:unit.swordsman"), drill_render, "Swordsman", "drill tile")
+	assert_true(fake.has_texture(&"worker.farmer"), "worker spec prop is captured and cached")
+	assert_true(fake.has_texture(&"unit.swordsman"), "drill unit model is captured and cached")
+	if spec_render != null:
+		assert_eq(spec_render.texture, fake.stub_textures[&"worker.farmer"], "worker spec tile swaps to its 3D worker prop")
+	if drill_render != null:
+		assert_eq(drill_render.texture, fake.stub_textures[&"unit.swordsman"], "drill tile swaps to the 3D unit model")
+	# Train tab: unit tiles + building header.
+	var stub := StubBuilding.new()
+	stub.entity_id = 5
+	stub.definition = {
+		"building_id": &"building.barracks", "display_name": "Barracks",
+		"model_key": &"building.barracks", "trains": [&"unit.militia", &"unit.swordsman"], "cost": {},
+	}
+	add_root_node(stub)
+	hud.set_selection_context(_building_context(&"building.barracks", 5))
+	hud.show_train_options(stub)
+	hud.select_command_tab(&"train")
+	await _wait_frames(1)
+	await _wait_for_cache(fake)
+	assert_eq(menu.get_active_tab(), &"train", "Train tab is active")
+	var militia_render: TextureRect = menu.get_tile_render("unit.militia")
+	_assert_name_under_render(menu.get_tile_button("unit.militia"), menu.get_tile_name_label("unit.militia"), militia_render, "Militia", "train tile")
+	if militia_render != null:
+		assert_eq(militia_render.texture, fake.stub_textures[&"unit.militia"], "train tile swaps to the 3D unit model")
+	assert_eq(menu.get_header_icon().texture, fake.stub_textures[&"building.barracks"], "header swaps to the 3D building render")
+	# Research tab: every barracks technology tile + status icon.
+	hud.update_research_snapshot({"entries": [{
+		"tech_id": &"tech.arms_mastery", "display_name": "Arms Mastery", "description": "",
+		"cost": {}, "status": &"available", "status_text": "Ready",
+		"host_building_id": &"building.barracks", "icon_key": &"tech.arms_mastery",
+	}]})
+	hud.select_command_tab(&"research")
+	await _wait_frames(1)
+	await _wait_for_cache(fake)
+	assert_eq(menu.get_active_tab(), &"research", "Research tab is active")
+	var tech_ids: Array[String] = []
+	for tech_id: StringName in hud.get_research_row_ids_for_building(&"building.barracks"):
+		tech_ids.append(String(tech_id))
+	assert_true(tech_ids.size() >= 2, "Barracks hosts multiple technologies")
+	for tech_id: String in tech_ids:
+		var tech_render: TextureRect = menu.get_tile_render(tech_id)
+		_assert_name_under_render(menu.get_tile_button(tech_id), menu.get_tile_name_label(tech_id), tech_render, menu.get_tile_name_label(tech_id).text if menu.get_tile_name_label(tech_id) != null else "", "tech %s" % tech_id)
+		if tech_render != null:
+			assert_eq(tech_render.texture, fake.stub_textures[StringName(tech_id)], "%s tile swaps to its 3D emblem prop" % tech_id)
+	# Age tab: next-age tile + header + status prop.
+	hud.show_train_options(null)
+	hud.update_research_snapshot({})
+	hud.set_selection_context(_building_context(&"building.campfire", 7))
+	hud.update_age_status({
+		"current_age_id": &"age.outpost", "current_age_name": "Outpost Age",
+		"next_age_id": &"age.feudal", "next_age_name": "Feudal Age",
+		"advance_visible": true, "can_advance": true, "advancing": false,
+		"cost": {&"wood": 10}, "cost_text": "10 wood", "block_reason_text": "",
+	})
+	hud.select_command_tab(&"age")
+	await _wait_frames(1)
+	await _wait_for_cache(fake)
+	assert_eq(menu.get_active_tab(), &"age", "Age tab is active")
+	var age_tile_id: String = "age:age.feudal"
+	var age_render: TextureRect = menu.get_tile_render(age_tile_id)
+	_assert_name_under_render(menu.get_tile_button(age_tile_id), menu.get_tile_name_label(age_tile_id), age_render, "Feudal Age", "age tile")
+	assert_true(fake.has_texture(&"age.feudal"), "age emblem prop is captured and cached")
+	if age_render != null:
+		assert_eq(age_render.texture, fake.stub_textures[&"age.feudal"], "age tile swaps to its 3D age prop")
+	assert_eq(menu.get_header_icon().texture, fake.stub_textures[&"building.campfire"], "header swaps to the 3D Campfire render")
+	# Multi selection: chips use 3D unit models.
+	hud.set_selection_context({
+		"empty": false, "kind": "multi", "owner": "own", "context_key": "multi:1:1",
+		"icon_key": &"action.focus", "kicker": "Your Units", "title": "3 units",
+		"health_text": "", "status": "3 selected", "has_own_worker": false,
+		"chips": [
+			{"unit_id": &"unit.militia", "label": "Militia", "count": 2},
+			{"unit_id": &"unit.worker", "label": "Worker", "count": 1},
+		],
+	})
+	await _wait_frames(1)
+	await _wait_for_cache(fake)
+	assert_eq(menu.get_context(), &"multi", "multi context is active")
+	var multi0: TextureRect = menu.get_tile_render("multi:0")
+	var multi1: TextureRect = menu.get_tile_render("multi:1")
+	if multi0 != null:
+		assert_eq(multi0.texture, fake.stub_textures[&"unit.militia"], "multi tile swaps to the 3D unit model")
+	if multi1 != null:
+		assert_eq(multi1.texture, fake.stub_textures[&"unit.worker"], "second multi chip uses its 3D model")
+	assert_eq(menu.get_header_icon().texture, fake.stub_textures[&"action.focus"], "multi header uses the 3D focus prop")
+
+
+func test_upgrade_tile_is_premium_and_keeps_contract() -> void:
+	var spawned: Array = await _spawn_hud(true)
+	var hud: SkirmishHud = spawned[0] as SkirmishHud
+	var fake: FakeIconCache = spawned[2] as FakeIconCache
+	var menu: SkirmishCommandMenu = hud.get_command_menu()
+	var guard_stub: Texture2D = fake.stub_texture(&"building.guard_tower", Color(0.8, 0.7, 0.3, 1.0))
+	# Snapshot a normal tile for size/style comparison before the tab changes.
+	var normal_button: Button = menu.get_tile_button("building.barracks")
+	var normal_render: TextureRect = menu.get_tile_render("building.barracks")
+	assert_not_null(normal_button, "normal build tile exists for comparison")
+	assert_not_null(normal_render, "normal build tile render exists")
+	var normal_render_size: Vector2 = normal_render.get_global_rect().size if normal_render != null else Vector2.ZERO
+	var normal_border: Color = Color.WHITE
+	if normal_button != null:
+		var normal_style: StyleBoxFlat = normal_button.get_theme_stylebox("normal") as StyleBoxFlat
+		if normal_style != null:
+			normal_border = normal_style.border_color
+	hud.set_selection_context(_building_context(&"building.watchtower", 5))
+	await wait_physics_frames(1)
+	hud.show_upgrade_option(5, "Guard Tower", {&"wood": 100, &"stone": 50}, false, 0.0, "")
+	hud.select_command_tab(&"upgrade")
+	await _wait_frames(1)
+	await _wait_for_cache(fake)
+	assert_eq(menu.get_active_tab(), &"upgrade", "Upgrade tab is active")
+	var button: Button = menu.get_tile_button("upgrade")
+	var label: Label = menu.get_tile_name_label("upgrade")
+	var render: TextureRect = menu.get_tile_render("upgrade")
+	_assert_name_under_render(button, label, render, "Guard Tower", "upgrade tile")
+	if button == null or label == null or render == null:
+		return
+	assert_eq(button.get_meta(&"building_id", &""), &"building.guard_tower", "upgrade tile keeps the target building meta")
+	assert_eq(button.text, "", "upgrade tile carries no Button text")
+	assert_null(button.icon, "upgrade tile does not use Button.icon")
+	# Premium anatomy: warm aura, drawn frame/chevrons, UPGRADE tag, cost backing.
+	assert_not_null(button.get_node_or_null(^"UpgradeAura") as Control, "upgrade tile has a warm backdrop aura")
+	var decor: Control = button.get_node_or_null(^"UpgradeDecor") as Control
+	assert_not_null(decor, "upgrade tile has drawn frame/chevron decor")
+	if decor != null:
+		assert_eq(decor.mouse_filter, Control.MOUSE_FILTER_IGNORE, "decor never steals clicks")
+	var tag: Label = button.get_node_or_null(^"UpgradeTag") as Label
+	assert_not_null(tag, "upgrade tile carries the UPGRADE tag")
+	if tag != null:
+		assert_eq(tag.text, "UPGRADE", "tag reads UPGRADE")
+		assert_true(tag.is_visible_in_tree(), "tag is visible on the ready tile")
+		assert_true(tag.get_global_rect().size.x > 0.0 and tag.get_global_rect().size.y > 0.0, "tag occupies visible space")
+	assert_not_null(button.get_node_or_null(^"CostBacking") as Control, "upgrade cost strip has a backing panel")
+	# Larger render slot than a normal tile.
+	assert_greater(render.get_global_rect().size.y, normal_render_size.y, "upgrade render slot is taller than a normal tile")
+	assert_greater(render.get_global_rect().size.x, normal_render_size.x - 0.5, "upgrade render slot is at least as wide")
+	# Warm gold/amber frame with glow, distinct from the default tile frame.
+	var frame: StyleBoxFlat = button.get_theme_stylebox("normal") as StyleBoxFlat
+	assert_not_null(frame, "upgrade normal style is a StyleBoxFlat")
+	if frame != null:
+		assert_true(frame.border_width_left >= 2, "upgrade frame has a thick gold border")
+		assert_true(frame.border_color.r > 0.85 and frame.border_color.g > 0.65 and frame.border_color.b < 0.55, "upgrade border is warm gold")
+		assert_true(frame.shadow_size >= 4, "upgrade frame glows via shadow")
+		assert_true(frame.border_color != normal_border, "upgrade frame differs from the default tile frame")
+	# Readable name, cost, tooltip and 3D render.
+	assert_true(label.visible and label.text == "Guard Tower", "upgrade name is readable")
+	assert_almost_eq(label.get_theme_color("font_color").a, 1.0, 0.01, "upgrade name keeps full alpha")
+	var strip: HFlowContainer = button.get_node_or_null(^"CostStrip") as HFlowContainer
+	assert_true(strip != null and strip.visible and strip.get_child_count() >= 2, "upgrade cost strip shows both costs")
+	assert_true(button.tooltip_text.contains("Guard Tower"), "upgrade tooltip names the target")
+	assert_eq(render.texture, guard_stub, "upgrade tile renders the 3D upgrade target")
+	# Locked/dimmed state keeps readable name, tag and premium frame.
+	hud.show_upgrade_option(5, "Guard Tower", {&"wood": 100, &"stone": 50}, false, 0.0, "Requires a later age")
+	await _wait_frames(1)
+	assert_true(button.disabled, "locked upgrade tile ignores clicks")
+	var locked_frame: StyleBoxFlat = button.get_theme_stylebox("normal") as StyleBoxFlat
+	assert_true(locked_frame != null, "locked upgrade keeps its styled frame")
+	if locked_frame != null:
+		assert_true(locked_frame.border_color.r > 0.7, "locked upgrade frame stays warm gold")
+	assert_true(button.modulate.r < 0.75 and button.modulate.a > 0.95, "locked upgrade dims without turning transparent")
+	assert_true(label.visible and label.text == "Guard Tower" and label.get_theme_color("font_color").a > 0.99, "locked upgrade name stays readable")
+	assert_true(tag != null and tag.is_visible_in_tree(), "locked upgrade keeps its UPGRADE tag")
+	var lock_icon: TextureRect = button.get_node_or_null(^"LockIcon") as TextureRect
+	assert_true(lock_icon != null and lock_icon.visible, "locked upgrade shows the lock cue")
+	assert_true(render.texture == guard_stub, "locked upgrade keeps the 3D target render")
+	# In-progress state: badge takes the top row, tag yields, progress bar shows.
+	hud.show_upgrade_option(5, "Guard Tower", {&"wood": 100, &"stone": 50}, true, 0.5, "")
+	await _wait_frames(1)
+	assert_true(button.disabled, "in-progress upgrade ignores clicks")
+	assert_true(button.has_node("UpgradeDecor"), "in-progress upgrade keeps the premium decor")
+	var badge: Label = button.get_node_or_null(^"BadgeLabel") as Label
+	assert_true(badge != null and badge.visible and badge.text == "50%", "in-progress upgrade shows its percent badge")
+	assert_true(tag != null and not tag.visible, "UPGRADE tag yields to the progress badge")
+	if decor != null:
+		assert_eq(bool(decor.get("show_tag")), false, "decor hides its tag pill while the badge is shown")
+	var bar: ProgressBar = button.get_node_or_null(^"MiniBar") as ProgressBar
+	assert_true(bar != null and bar.visible, "in-progress upgrade shows the progress bar")
+
+
+func test_unavailable_cache_falls_back_to_2d_for_non_building_tiles() -> void:
+	var spawned: Array = await _spawn_hud(false)
+	var hud: SkirmishHud = spawned[0] as SkirmishHud
+	var menu: SkirmishCommandMenu = hud.get_command_menu()
+	var cache: BuildingThumbnailCache = hud.get_building_thumbnail_cache()
+	assert_true(cache is IconThumbnailCache, "HUD default cache is the generalized icon cache")
+	cache.render_enabled = false
+	cache.clear()
+	hud.show_worker_actions(
+		[{"spec_id": &"worker.farmer", "display_name": "Farmer", "description": "", "bonus_summary": "", "cost": {}}],
+		[{
+			"building_entity_id": 9, "building_id": &"building.barracks", "building_name": "Barracks",
+			"unit_id": &"unit.swordsman", "unit_name": "Swordsman", "cost": {}, "time": 4.0,
+		}]
+	)
+	hud.select_command_tab(&"worker")
+	await _wait_frames(2)
+	assert_eq(cache.get_pending_count(), 0, "disabled cache queues no captures")
+	var spec_render: TextureRect = menu.get_tile_render("spec:worker.farmer")
+	var drill_render: TextureRect = menu.get_tile_render("drill:9:unit.swordsman")
+	_assert_name_under_render(menu.get_tile_button("spec:worker.farmer"), menu.get_tile_name_label("spec:worker.farmer"), spec_render, "Farmer", "farmer fallback")
+	_assert_name_under_render(menu.get_tile_button("drill:9:unit.swordsman"), menu.get_tile_name_label("drill:9:unit.swordsman"), drill_render, "Swordsman", "drill fallback")
+	if spec_render != null:
+		assert_eq(spec_render.texture, SkirmishHudIcons.get_icon(&"worker.farmer"), "worker spec keeps its 2D icon when 3D is unavailable")
+	if drill_render != null:
+		assert_eq(drill_render.texture, SkirmishHudIcons.get_icon(&"unit.swordsman"), "drill tile keeps its 2D icon when 3D is unavailable")

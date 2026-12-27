@@ -114,7 +114,7 @@ func test_registry_loads_all_nineteen_units_with_contract_stats() -> void:
 	assert_almost_eq(militia.attack_range, 1.6)
 	assert_almost_eq(militia.attack_interval, 1.1)
 	assert_almost_eq(militia.train_time_seconds, 10.0)
-	assert_eq(militia.get_cost(), {"wood": 40, "stone": 0, "gold": 10})
+	assert_eq(militia.get_cost(), {"wood": 50, "stone": 0, "gold": 15})
 	var archer: UnitDefinition = units[&"unit.archer"]
 	assert_almost_eq(archer.attack_range, 7.0)
 	assert_almost_eq(archer.attack_interval, 1.4)
@@ -210,12 +210,12 @@ func test_registry_loads_all_nine_buildings_with_contract_stats() -> void:
 const NEW_UNIT_TABLE: Dictionary = {
 	&"unit.man_at_arms": ["Man-at-Arms", &"infantry", 150.0, 4.0, 22.0, 1.8, 1.3, 75, 0, 45, 19.0, 2],
 	&"unit.halberdier": ["Halberdier", &"infantry", 105.0, 4.5, 19.0, 2.7, 1.35, 60, 0, 35, 16.0, 1],
-	&"unit.berserker": ["Berserker", &"infantry", 90.0, 5.5, 22.0, 1.6, 0.8, 55, 0, 30, 15.0, 1],
-	&"unit.skirmisher": ["Skirmisher", &"ranged", 60.0, 5.6, 12.0, 5.2, 1.05, 30, 0, 15, 11.0, 1],
-	&"unit.longbowman": ["Longbowman", &"ranged", 50.0, 4.1, 17.0, 9.5, 2.0, 55, 0, 40, 19.0, 1],
-	&"unit.scout": ["Scout", &"cavalry", 85.0, 7.2, 10.0, 1.8, 0.9, 40, 0, 15, 10.0, 1],
+	&"unit.berserker": ["Berserker", &"infantry", 90.0, 5.5, 22.0, 1.6, 0.8, 75, 0, 45, 15.0, 1],
+	&"unit.skirmisher": ["Skirmisher", &"ranged", 60.0, 5.6, 12.0, 5.2, 1.05, 45, 0, 20, 11.0, 1],
+	&"unit.longbowman": ["Longbowman", &"ranged", 50.0, 4.1, 17.0, 9.5, 2.0, 35, 0, 25, 19.0, 1],
+	&"unit.scout": ["Scout", &"cavalry", 85.0, 7.2, 10.0, 1.8, 0.9, 60, 0, 20, 10.0, 1],
 	&"unit.lancer": ["Lancer", &"cavalry", 175.0, 5.7, 24.0, 2.2, 1.4, 95, 0, 55, 24.0, 2],
-	&"unit.war_hound": ["War Hound", &"infantry", 45.0, 7.6, 8.0, 1.4, 0.7, 20, 0, 20, 7.0, 1],
+	&"unit.war_hound": ["War Hound", &"infantry", 45.0, 7.6, 8.0, 1.4, 0.7, 25, 0, 25, 7.0, 1],
 	&"unit.ballista": ["Ballista", &"siege", 130.0, 2.4, 55.0, 10.0,3.2, 110, 0, 70, 30.0, 2],
 	&"unit.banner_bearer": ["Banner Bearer", &"support", 70.0, 4.6, 6.0, 1.6, 1.2, 45, 0, 30, 15.0, 1],
 }

@@ -144,7 +144,7 @@ func test_food_inventory_signals_train_shortfall_and_drill_discount() -> void:
 	assert_not_null(tavern, "tavern ready for food-cost training")
 	if tavern == null:
 		return
-	assert_eq(world.get_drill_cost(&"unit.mercenary"), {"wood": 27, "stone": 0, "gold": 9, "food": 6}, "drill food cost is ceil(0.6 x 10)")
+	assert_eq(world.get_drill_cost(&"unit.mercenary"), {"wood": 30, "stone": 0, "gold": 12, "food": 9}, "drill food cost is ceil(0.6 x 15)")
 	assert_eq(world.get_drill_cost(&"unit.war_galley")["food"], 12, "drill war galley food is ceil(0.6 x 20)")
 	assert_false(world.get_drill_cost(&"unit.swordsman").has("food"), "zero-food drill cost omits food")
 	var inventory: ResourceInventory = world._economies[PLAYER] as ResourceInventory

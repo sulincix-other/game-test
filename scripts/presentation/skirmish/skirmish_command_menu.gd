@@ -809,6 +809,16 @@ func _apply_tile_visual(tile: Dictionary) -> void:
 		elif state == "active":
 			badge_color = Color(0.55, 0.92, 0.70, 1.0)
 		badge.add_theme_color_override("font_color", badge_color)
+	if SkirmishCommandMenuTiles.is_upgrade_tile(tile):
+		# The state badge (progress %, researched check) takes the top row;
+		# fade the UPGRADE tag pill so the two never overlap.
+		var badge_shown: bool = badge != null and badge.visible
+		var up_tag: Label = button.get_node_or_null(^"UpgradeTag") as Label
+		if up_tag != null:
+			up_tag.visible = not badge_shown
+		var up_decor: Control = button.get_node_or_null(^"UpgradeDecor") as Control
+		if up_decor != null and up_decor.has_method("set_tag_visible"):
+			up_decor.call("set_tag_visible", not badge_shown)
 	var bar: ProgressBar = button.get_node_or_null(^"MiniBar") as ProgressBar
 	if bar != null:
 		var progress: float = float(tile.get("progress", -1.0))

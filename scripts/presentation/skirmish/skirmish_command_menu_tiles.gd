@@ -394,7 +394,17 @@ class UpgradeTileBackdrop extends Control:
 
 
 ## Gold frame, corner brackets, chevron badge and UPGRADE tag pill overlay.
+## The tag pill yields to the state badge (progress %, researched check) so
+## active/researched upgrade tiles never stack text on top of each other.
 class UpgradeTileDecor extends Control:
+	var show_tag: bool = true
+
+	func set_tag_visible(tag_visible: bool) -> void:
+		if show_tag == tag_visible:
+			return
+		show_tag = tag_visible
+		queue_redraw()
+
 	func _draw() -> void:
 		var w: float = size.x
 		var h: float = size.y
@@ -414,10 +424,11 @@ class UpgradeTileDecor extends Control:
 		draw_line(Vector2(w - inset - arm, h - inset), Vector2(w - inset, h - inset), gold, 2.0, true)
 		draw_line(Vector2(w - inset, h - inset - arm), Vector2(w - inset, h - inset), gold, 2.0, true)
 		# Tag pill behind the UPGRADE label (top centre, clear of lock/badge).
-		var pill := Rect2(w * 0.5 - 18.0, 1.5, 36.0, 10.5)
-		draw_rect(pill, Color(0.085, 0.055, 0.022, 0.86), true)
-		draw_rect(pill, Color(1.0, 0.82, 0.42, 0.85), false, 1.0)
-		draw_line(Vector2(pill.position.x + 4.0, pill.position.y + 1.5), Vector2(pill.end.x - 4.0, pill.position.y + 1.5), Color(1.0, 0.95, 0.74, 0.35), 1.0, true)
+		if show_tag:
+			var pill := Rect2(w * 0.5 - 18.0, 1.5, 36.0, 10.5)
+			draw_rect(pill, Color(0.085, 0.055, 0.022, 0.86), true)
+			draw_rect(pill, Color(1.0, 0.82, 0.42, 0.85), false, 1.0)
+			draw_line(Vector2(pill.position.x + 4.0, pill.position.y + 1.5), Vector2(pill.end.x - 4.0, pill.position.y + 1.5), Color(1.0, 0.95, 0.74, 0.35), 1.0, true)
 		# Up-chevron badge in the lower-left render corner.
 		var badge_center := Vector2(12.0, 39.0)
 		draw_circle(badge_center, 8.5, Color(0.10, 0.066, 0.025, 0.94))

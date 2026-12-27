@@ -161,7 +161,10 @@ func test_scene_builds_rules_map_sizes_seed_and_summary() -> void:
 		"Map size", "Map seed", "Back to Nation Select", "PRE-MATCH ONLY",
 	]:
 		assert_true(screen_text.contains(text), "Game Setup exposes '%s'" % text)
-	assert_eq(page.get_option_keys(), GameSettings.MATCH_OPTION_KEYS, "one toggle per setup-only rule")
+	var option_keys: Array[StringName] = page.get_option_keys()
+	assert_eq(option_keys.size(), GameSettings.MATCH_OPTION_KEYS.size(), "one toggle per setup-only rule")
+	for key: StringName in GameSettings.MATCH_OPTION_KEYS:
+		assert_true(option_keys.has(key), "option key %s exposed" % String(key))
 	for key: StringName in GameSettings.MATCH_OPTION_KEYS:
 		var toggle: Button = page.get_option_toggle(key)
 		assert_not_null(toggle, "toggle row %s exists" % String(key))
@@ -192,7 +195,7 @@ func test_scene_builds_rules_map_sizes_seed_and_summary() -> void:
 	assert_not_null(page.get_back_button(), "Back button exists")
 	if seed_input != null:
 		assert_eq(seed_input.text, "", "Random default leaves field empty")
-		assert_eq(seed_input.placeholder_text, "e.g. 4242")
+		assert_eq(seed_input.placeholder_text, "Random")
 		assert_eq(seed_input.max_length, 10)
 	assert_eq(page.get_seed_error_text(), "", "no seed error initially")
 	var summary: String = page.get_summary_text()
@@ -267,9 +270,10 @@ func test_map_size_selection_updates_state_description_summary_and_persists() ->
 	var changes: Array[StringName] = []
 	page.map_size_changed.connect(func(size_id: StringName) -> void: changes.append(size_id))
 	var initial_desc: String = page.get_map_size_description_text()
-	assert_true(initial_desc.contains("2 Players"), "description names current size")
-	assert_true(initial_desc.contains("Capacity: up to 2 players"), "description shows capacity")
-	assert_true(initial_desc.contains("Compact duel valley"), "description shows preset flavor")
+	var duel_preset: Dictionary = MapSizePreset.get_preset(&"duel")
+	assert_true(initial_desc.contains(MapSizePreset.get_label(&"duel")), "description names current size")
+	assert_true(initial_desc.contains("Capacity: up to %d players" % MapSizePreset.get_capacity(&"duel")), "description shows capacity")
+	assert_true(initial_desc.contains(String(duel_preset.get("description", ""))), "description shows preset flavor")
 	# Real mouse click selects 4P and updates description + summary.
 	await _click_control(page.get_map_size_button(&"four"))
 	assert_eq(MatchSetupState.get_map_size_id(), &"four", "real click selects 4P")
@@ -286,9 +290,14 @@ func test_map_size_selection_updates_state_description_summary_and_persists() ->
 	assert_eq(MatchSetupState.get_map_size_id(), &"huge")
 	assert_true(page.get_map_size_button(&"huge").button_pressed)
 	assert_false(page.get_map_size_button(&"four").button_pressed)
-	assert_true(page.get_map_size_description_text().contains("Huge (Devasa)"))
-	assert_true(page.get_map_size_description_text().contains("Resource yield ×1.5"), "huge explains yield bonus")
-	assert_true(page.get_summary_text().contains("Map: Huge (Devasa)"))
+	var huge_preset: Dictionary = MapSizePreset.get_preset(&"huge")
+	var huge_desc: String = page.get_map_size_description_text()
+	assert_true(huge_desc.contains(MapSizePreset.get_label(&"huge")), "huge description names the size")
+	assert_true(huge_desc.contains(String(huge_preset.get("description", ""))), "huge description shows preset flavor")
+	var huge_multiplier: float = float(huge_preset.get("resource_multiplier", 1.0))
+	assert_greater(huge_multiplier, 1.0, "huge preset has a resource bonus")
+	assert_true(huge_desc.contains("Resource yield ×%.1f" % huge_multiplier), "huge explains yield bonus")
+	assert_true(page.get_summary_text().contains("Map: %s" % MapSizePreset.get_label(&"huge")))
 	assert_eq(changes.size(), 2)
 	assert_eq(changes[1], &"huge")
 	assert_false(page.press_map_size(&"gigantic"), "unknown size rejected")
@@ -299,8 +308,8 @@ func test_map_size_selection_updates_state_description_summary_and_persists() ->
 	if second == null:
 		return
 	assert_true(second.get_map_size_button(&"huge").button_pressed, "reopened page keeps chosen size")
-	assert_true(second.get_map_size_description_text().contains("Huge (Devasa)"))
-	assert_true(second.get_summary_text().contains("Map: Huge (Devasa)"))
+	assert_true(second.get_map_size_description_text().contains(MapSizePreset.get_label(&"huge")))
+	assert_true(second.get_summary_text().contains("Map: %s" % MapSizePreset.get_label(&"huge")))
 
 
 # --- Seed -------------------------------------------------------------------
@@ -320,12 +329,17 @@ func test_seed_validation_roll_random_and_persistence() -> void:
 	assert_true(page.get_summary_text().contains("Seed: 4242"))
 	assert_true(page.commit_seed_text(" 77 "), "whitespace trimmed")
 	assert_eq(MatchSetupState.get_map_seed(), 77)
-	for invalid: String in ["abc", "0", "-5", "12.5", "2147483648", "99999999999", "1e6"]:
+	var invalid_seeds: Dictionary = {
+		"abc": "whole number", "12.5": "whole number", "1e6": "whole number",
+		"0": "1 or more", "-5": "1 or more",
+		"2147483648": "2147483647", "99999999999": "2147483647",
+	}
+	for invalid: String in invalid_seeds.keys():
 		assert_false(page.commit_seed_text(invalid), "invalid seed '%s' rejected" % invalid)
 		assert_eq(MatchSetupState.get_map_seed(), 77, "invalid seed '%s' keeps stored value" % invalid)
-		assert_false(page.get_seed_error_text().is_empty(), "invalid seed '%s' shows an error" % invalid)
+		assert_true(page.get_seed_error_text().contains(String(invalid_seeds[invalid])),
+			"invalid seed '%s' shows reason '%s' (got '%s')" % [invalid, String(invalid_seeds[invalid]), page.get_seed_error_text()])
 		assert_false(page.get_summary_text().contains(invalid), "summary never shows invalid seed")
-	assert_true(page.get_seed_error_text().contains("2147483647"), "oversize message names the limit")
 	# Typing again clears the error state immediately.
 	seed_input.text = "9"
 	seed_input.text_changed.emit("9")
@@ -349,7 +363,7 @@ func test_seed_validation_roll_random_and_persistence() -> void:
 	assert_true(page.commit_seed_text("Random"))
 	assert_eq(MatchSetupState.get_map_seed(), 0)
 	assert_eq(seed_input.text, "", "Random clears the field")
-	assert_eq(seed_input.placeholder_text, "e.g. 4242")
+	assert_eq(seed_input.placeholder_text, "Random")
 	assert_true(page.get_summary_text().contains("Seed: Random (rolled at match start)"))
 	assert_true(page.commit_seed_text("888"))
 	assert_eq(MatchSetupState.get_map_seed(), 888)
@@ -402,3 +416,161 @@ func test_back_button_escape_emit_back_and_navigate() -> void:
 	assert_eq(navigations[1], GameSetup.SCENE_NATION_SELECT)
 	assert_true(page.press_back())
 	assert_eq(int(backs[0]), 3, "API back emits too")
+
+
+# --- Shared pending setup ---------------------------------------------------
+
+func test_nation_select_and_game_setup_share_pending_setup() -> void:
+	var page: GameSetup = await _spawn_setup()
+	if page == null:
+		return
+	assert_true(page.press_option(&"fog_of_war_enabled"), "fog default On -> Off")
+	assert_true(page.press_option(&"fog_start_explored"), "explored default Off -> On")
+	assert_true(page.press_map_size(&"six"))
+	assert_true(page.commit_seed_text("24680"))
+	await cleanup_root_nodes()
+	var packed: PackedScene = load(SCENE_SELECT) as PackedScene
+	assert_not_null(packed, "nation_select.tscn must load")
+	if packed == null:
+		return
+	var select: NationSelect = packed.instantiate() as NationSelect
+	select.navigation_enabled = false
+	add_root_node(select)
+	await wait_physics_frames(3)
+	await get_scene_tree().process_frame
+	var six_chip: Button = select.get_map_size_button(&"six")
+	assert_not_null(six_chip)
+	if six_chip != null:
+		assert_true(six_chip.button_pressed, "nation select mirrors Game Setup map size")
+	assert_eq(select.get_seed_input().text, "24680", "nation select mirrors Game Setup seed")
+	var summary: String = select.get_setup_summary_text()
+	assert_true(summary.contains("Fog of War: Off"), "summary mirrors fog off")
+	assert_true(summary.contains("Explored start: On"), "summary mirrors explored on")
+	assert_true(summary.contains("Auto-attack: On"), "summary mirrors auto-attack on")
+	# Edit from the nation select header, then reopen Game Setup and verify mirror.
+	assert_true(select.press_map_size(&"eight"))
+	assert_true(select.commit_seed_text("1357"))
+	GameSettings.set_value(&"auto_attack_enabled", false)
+	var reopened: GameSetup = await _spawn_setup()
+	if reopened == null:
+		return
+	assert_true(reopened.get_map_size_button(&"eight").button_pressed, "Game Setup mirrors nation select map size")
+	assert_eq(reopened.get_seed_input().text, "1357", "Game Setup mirrors nation select seed")
+	assert_eq(reopened.get_option_toggle(&"auto_attack_enabled").button_pressed, false, "Game Setup mirrors auto-attack")
+	assert_eq(reopened.get_option_toggle(&"auto_attack_enabled").text, "Off")
+	# Starting from nation select snapshots the shared pending setup.
+	await cleanup_root_nodes()
+	var starter: NationSelect = packed.instantiate() as NationSelect
+	starter.navigation_enabled = false
+	add_root_node(starter)
+	await wait_physics_frames(3)
+	assert_true(starter.press_start())
+	var consumed: Dictionary = MatchSetupState.consume()
+	assert_eq(consumed["map_size_id"], &"eight", "Start carries Game Setup map size")
+	assert_eq(int(consumed["seed"]), 1357, "Start carries Game Setup seed")
+	assert_eq(consumed["options"], {
+		"auto_attack_enabled": false, "fog_of_war_enabled": false, "fog_start_explored": true,
+	} as Dictionary, "Start snapshots Game Setup match rules")
+
+
+# --- Layout -----------------------------------------------------------------
+
+func _assert_layout_clean(viewport: Vector2i) -> void:
+	var page: GameSetup = await _spawn_setup(viewport)
+	if page == null:
+		return
+	var tag: String = "%dx%d" % [viewport.x, viewport.y]
+	var tree: SceneTree = get_scene_tree()
+	var stretch: Vector2 = tree.root.get_final_transform().get_scale()
+	assert_almost_eq(stretch.x, float(viewport.x) / 1600.0, 0.02, "%s horizontal pixel scale" % tag)
+	assert_almost_eq(stretch.y, float(viewport.y) / 900.0, 0.02, "%s vertical pixel scale" % tag)
+	var viewport_rect := Rect2(Vector2.ZERO, page.size)
+	assert_eq(page.size, Vector2(1600.0, 900.0), "%s logical canvas stays 1600x900" % tag)
+	var physical_rect := Rect2(Vector2.ZERO, Vector2(viewport))
+	var rules_card: Control = page.get_node(^"PageMargin/Page/Body/RulesCard") as Control
+	var battlefield_card: Control = page.get_node(^"PageMargin/Page/Body/RightColumn/BattlefieldCard") as Control
+	var summary_card: Control = page.get_node(^"PageMargin/Page/Body/RightColumn/SummaryCard") as Control
+	var footer: Control = page.get_node(^"PageMargin/Page/Footer") as Control
+	for card: Control in [rules_card, battlefield_card, summary_card, footer]:
+		assert_not_null(card)
+		if card == null:
+			return
+		var rect: Rect2 = card.get_global_rect()
+		assert_true(_rect_inside(rect, viewport_rect), "%s %s inside viewport %s" % [tag, card.name, str(rect)])
+		assert_true(physical_rect.grow(1.0).encloses(Rect2(rect.position * stretch, rect.size * stretch)),
+			"%s %s fits physical window" % [tag, card.name])
+	assert_false(rules_card.get_global_rect().intersects(battlefield_card.get_global_rect()),
+		"%s rules/battlefield cards do not overlap" % tag)
+	assert_false(battlefield_card.get_global_rect().intersects(summary_card.get_global_rect()),
+		"%s battlefield/summary cards do not overlap" % tag)
+	assert_false(rules_card.get_global_rect().intersects(summary_card.get_global_rect()),
+		"%s rules/summary cards do not overlap" % tag)
+	assert_true(rules_card.get_global_rect().end.y <= footer.get_global_rect().position.y + 0.5,
+		"%s rules card stays above footer" % tag)
+	assert_true(summary_card.get_global_rect().end.y <= footer.get_global_rect().position.y + 0.5,
+		"%s summary card stays above footer" % tag)
+	var footer_hint: Control = page.get_node(^"PageMargin/Page/Footer/FooterHint") as Control
+	var back_button: Button = page.get_back_button()
+	if footer_hint != null and back_button != null:
+		assert_false(footer_hint.get_global_rect().intersects(back_button.get_global_rect()),
+			"%s footer hint does not overlap Back button" % tag)
+	var controls: Array[Control] = []
+	for key: StringName in GameSettings.MATCH_OPTION_KEYS:
+		controls.append(page.get_option_toggle(key))
+	for size_id: StringName in MapSizePreset.all_ids():
+		controls.append(page.get_map_size_button(size_id))
+	controls.append(page.get_seed_input())
+	controls.append(page.get_seed_random_button())
+	controls.append(page.get_seed_roll_button())
+	controls.append(back_button)
+	controls.append(page.get_node(^"%SeedErrorLabel") as Control)
+	controls.append(page.get_node(^"%SummaryLabel") as Control)
+	var rects: Array[Rect2] = []
+	for control: Control in controls:
+		assert_not_null(control, "%s interactive control exists" % tag)
+		if control == null:
+			continue
+		assert_true(control.is_visible_in_tree(), "%s control %s visible" % [tag, control.name])
+		var rect: Rect2 = control.get_global_rect()
+		assert_true(_rect_inside(rect, viewport_rect), "%s control %s inside viewport %s" % [tag, control.name, str(rect)])
+		assert_true(physical_rect.grow(1.0).encloses(Rect2(rect.position * stretch, rect.size * stretch)),
+			"%s control %s fits physical window" % [tag, control.name])
+		var min_size: Vector2 = control.get_minimum_size()
+		assert_true(rect.size.x + 1.5 >= min_size.x,
+			"%s control %s width %.1f < min %.1f" % [tag, control.name, rect.size.x, min_size.x])
+		if control is Button or control is LineEdit:
+			assert_true(rect.size.y + 1.5 >= min_size.y,
+				"%s control %s height %.1f < min %.1f" % [tag, control.name, rect.size.y, min_size.y])
+		for other: Rect2 in rects:
+			assert_false(rect.intersects(other), "%s control %s overlaps another control" % [tag, control.name])
+		rects.append(rect)
+	# Every label inside the cards stays within its card and shows all wrapped lines.
+	for card: Control in [rules_card, battlefield_card, summary_card]:
+		var card_rect: Rect2 = card.get_global_rect()
+		for child: Node in _descendants(card):
+			if child is Label and (child as Label).is_visible_in_tree():
+				var label: Label = child as Label
+				var lrect: Rect2 = label.get_global_rect()
+				assert_true(_rect_inside(lrect, card_rect),
+					"%s label '%s' inside %s" % [tag, label.text.left(32), card.name])
+				var lmin: Vector2 = label.get_minimum_size()
+				assert_true(lrect.size.x + 1.5 >= lmin.x,
+					"%s label '%s' width %.1f < min %.1f" % [tag, label.text.left(24), lrect.size.x, lmin.x])
+				assert_true(lrect.size.y + 1.5 >= lmin.y,
+					"%s label '%s' height %.1f < min %.1f" % [tag, label.text.left(24), lrect.size.y, lmin.y])
+				if label.autowrap_mode != TextServer.AUTOWRAP_OFF:
+					assert_true(label.get_visible_line_count() >= label.get_line_count(),
+						"%s label '%s' shows %d of %d wrapped lines" % [
+							tag, label.text.left(24), label.get_visible_line_count(), label.get_line_count(),
+						])
+
+
+func test_layout_fits_at_1600x900_and_1280x720_without_clipping() -> void:
+	var fit_1600: Dictionary = GameSetup.compute_canvas_fit(Vector2(1600.0, 900.0))
+	assert_almost_eq(float(fit_1600["scale"]), 1.0, 0.0001)
+	assert_eq(fit_1600["origin"], Vector2.ZERO)
+	var fit_1280: Dictionary = GameSetup.compute_canvas_fit(Vector2(1280.0, 720.0))
+	assert_almost_eq(float(fit_1280["scale"]), 0.8, 0.0001)
+	assert_eq(fit_1280["origin"], Vector2.ZERO)
+	await _assert_layout_clean(Vector2i(1600, 900))
+	await _assert_layout_clean(Vector2i(1280, 720))

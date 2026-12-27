@@ -8,15 +8,15 @@ const PrerequisiteFixture = preload("res://tests/fixtures/building_prerequisite_
 
 const NEW_UNITS: Array[Dictionary] = [
 	{"id": &"unit.rogue", "name": "Rogue", "role": &"infantry", "trainer": &"building.tavern", "age": &"age.feudal", "hp": 75.0, "speed": 6.0, "damage": 15.0, "range": 1.5, "interval": 0.85, "wood": 50, "stone": 0, "gold": 25, "food": 0, "train": 12.0, "pop": 1},
-	{"id": &"unit.mercenary", "name": "Mercenary", "role": &"infantry", "trainer": &"building.tavern", "age": &"age.feudal", "hp": 85.0, "speed": 4.9, "damage": 14.0, "range": 1.7, "interval": 1.05, "wood": 45, "stone": 0, "gold": 15, "food": 10, "train": 10.5, "pop": 1},
+	{"id": &"unit.mercenary", "name": "Mercenary", "role": &"infantry", "trainer": &"building.tavern", "age": &"age.feudal", "hp": 85.0, "speed": 4.9, "damage": 14.0, "range": 1.7, "interval": 1.05, "wood": 50, "stone": 0, "gold": 20, "food": 15, "train": 10.5, "pop": 1},
 	{"id": &"unit.slinger", "name": "Slinger", "role": &"ranged", "trainer": &"building.archery_range", "age": &"age.feudal", "hp": 45.0, "speed": 5.0, "damage": 8.0, "range": 5.8, "interval": 1.2, "wood": 25, "stone": 0, "gold": 10, "food": 0, "train": 8.5, "pop": 1},
 	{"id": &"unit.horse_archer", "name": "Horse Archer", "role": &"cavalry", "trainer": &"building.stable", "age": &"age.feudal", "hp": 75.0, "speed": 6.8, "damage": 11.0, "range": 5.5, "interval": 1.3, "wood": 65, "stone": 0, "gold": 35, "food": 0, "train": 17.0, "pop": 1},
 	{"id": &"unit.pikeman", "name": "Pikeman", "role": &"infantry", "trainer": &"building.barracks", "age": &"age.feudal", "hp": 95.0, "speed": 4.3, "damage": 16.0, "range": 3.0, "interval": 1.45, "wood": 55, "stone": 0, "gold": 25, "food": 0, "train": 14.0, "pop": 1},
 	{"id": &"unit.marksman", "name": "Marksman", "role": &"ranged", "trainer": &"building.archery_range", "age": &"age.castle", "hp": 65.0, "speed": 4.4, "damage": 30.0, "range": 10.0, "interval": 2.1, "wood": 70, "stone": 0, "gold": 55, "food": 0, "train": 22.0, "pop": 2},
 	{"id": &"unit.knight", "name": "Knight", "role": &"cavalry", "trainer": &"building.command_post", "age": &"age.castle", "hp": 260.0, "speed": 5.8, "damage": 28.0, "range": 1.9, "interval": 1.25, "wood": 100, "stone": 0, "gold": 70, "food": 15, "train": 27.0, "pop": 2},
 	{"id": &"unit.royal_guard", "name": "Royal Guard", "role": &"infantry", "trainer": &"building.command_post", "age": &"age.castle", "hp": 250.0, "speed": 4.2, "damage": 24.0, "range": 1.9, "interval": 1.4, "wood": 85, "stone": 0, "gold": 60, "food": 15, "train": 24.0, "pop": 2},
-	{"id": &"unit.battle_mage", "name": "Battle Mage", "role": &"ranged", "trainer": &"building.university", "age": &"age.castle", "hp": 90.0, "speed": 4.0, "damage": 28.0, "range": 8.2, "interval": 2.3, "wood": 90, "stone": 0, "gold": 80, "food": 0, "train": 26.0, "pop": 2},
-	{"id": &"unit.alchemist", "name": "Alchemist", "role": &"ranged", "trainer": &"building.university", "age": &"age.castle", "hp": 75.0, "speed": 4.6, "damage": 16.0, "range": 6.8, "interval": 1.9, "wood": 70, "stone": 0, "gold": 60, "food": 0, "train": 21.0, "pop": 1},
+	{"id": &"unit.battle_mage", "name": "Battle Mage", "role": &"ranged", "trainer": &"building.university", "age": &"age.castle", "hp": 90.0, "speed": 4.0, "damage": 28.0, "range": 8.2, "interval": 2.3, "wood": 45, "stone": 0, "gold": 45, "food": 0, "train": 26.0, "pop": 2},
+	{"id": &"unit.alchemist", "name": "Alchemist", "role": &"ranged", "trainer": &"building.university", "age": &"age.castle", "hp": 75.0, "speed": 4.6, "damage": 16.0, "range": 6.8, "interval": 1.9, "wood": 40, "stone": 0, "gold": 30, "food": 0, "train": 21.0, "pop": 1},
 	{"id": &"unit.trebuchet", "name": "Trebuchet", "role": &"siege", "trainer": &"building.siege_foundry", "age": &"age.castle", "hp": 180.0, "speed": 2.2, "damage": 80.0, "range": 12.5, "interval": 4.8, "wood": 140, "stone": 0, "gold": 100, "food": 0, "train": 34.0, "pop": 2},
 	{"id": &"unit.battering_ram", "name": "Battering Ram", "role": &"siege", "trainer": &"building.siege_foundry", "age": &"age.castle", "hp": 280.0, "speed": 2.8, "damage": 34.0, "range": 1.9, "interval": 1.8, "wood": 110, "stone": 0, "gold": 60, "food": 0, "train": 26.0, "pop": 2},
 	{"id": &"unit.fire_thrower", "name": "Fire Thrower", "role": &"siege", "trainer": &"building.siege_foundry", "age": &"age.castle", "hp": 140.0, "speed": 3.4, "damage": 22.0, "range": 5.0, "interval": 1.5, "wood": 95, "stone": 0, "gold": 70, "food": 0, "train": 25.0, "pop": 2},
@@ -591,13 +591,13 @@ func test_food_costs_deposit_signals_and_affordability() -> void:
 	assert_false(resource_events.is_empty())
 	assert_eq(resource_events[resource_events.size() - 1], [200, 100, 50], "legacy resources_changed signature and values")
 	# Cost helpers include food only for food-cost units.
-	assert_eq(world.get_unit_definition(&"unit.mercenary").get_cost(), {"wood": 45, "stone": 0, "gold": 15, "food": 10})
+	assert_eq(world.get_unit_definition(&"unit.mercenary").get_cost(), {"wood": 50, "stone": 0, "gold": 20, "food": 15})
 	assert_eq(world.get_unit_definition(&"unit.knight").get_cost(), {"wood": 100, "stone": 0, "gold": 70, "food": 15})
 	assert_eq(world.get_unit_definition(&"unit.royal_guard").get_cost(), {"wood": 85, "stone": 0, "gold": 60, "food": 15})
 	assert_eq(world.get_unit_definition(&"unit.paladin").get_cost(), {"wood": 140, "stone": 0, "gold": 100, "food": 30})
 	assert_eq(world.get_unit_definition(&"unit.champion").get_cost(), {"wood": 130, "stone": 0, "gold": 90, "food": 25})
 	assert_false(world.get_unit_definition(&"unit.rogue").get_cost().has("food"))
-	assert_eq(world.get_drill_cost(&"unit.mercenary"), {"wood": 27, "stone": 0, "gold": 9, "food": 6})
+	assert_eq(world.get_drill_cost(&"unit.mercenary"), {"wood": 30, "stone": 0, "gold": 12, "food": 9})
 	assert_eq(world.get_drill_cost(&"unit.knight"), {"wood": 60, "stone": 0, "gold": 42, "food": 9})
 	assert_eq(world.get_drill_cost(&"unit.royal_guard"), {"wood": 51, "stone": 0, "gold": 36, "food": 9})
 	assert_eq(world.get_drill_cost(&"unit.paladin"), {"wood": 84, "stone": 0, "gold": 60, "food": 18})

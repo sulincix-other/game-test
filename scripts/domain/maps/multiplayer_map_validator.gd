@@ -6,6 +6,8 @@ extends RefCounted
 const SPAWN_INSET: float = 2.5
 const MIN_SPAWN_SPACING: float = 8.0
 const SPAWN_WATER_CLEARANCE: float = 2.5
+const LAKE_SPAWN_CLEARANCE: float = 8.0
+const MIN_RIDGE_GAP: float = 5.0
 const EDGE_TOLERANCE: float = 0.15
 const SPACING_TOLERANCE: float = 0.02
 
@@ -24,6 +26,7 @@ static func validate(definition: MapDefinition) -> PackedStringArray:
 		_validate_water(definition, errors)
 		_validate_ridges(definition, errors)
 		_validate_forests(definition, errors)
+		_validate_open_field(definition, errors)
 		_validate_layout(definition, errors)
 	if errors.is_empty() and not MultiplayerMapBuilder._spawns_connected(definition):
 		errors.append("all spawns must be connected across walkable land and fords.")
@@ -77,10 +80,10 @@ static func _validate_water(definition: MapDefinition, errors: PackedStringArray
 		errors.append("lake radius must be within %.1f..%.1f." % [min_radius, max_radius])
 	if not bounds.grow(-(definition.water_radius + 0.5)).has_point(definition.water_center):
 		errors.append("lake must stay inside playable_bounds.")
-	if definition.water_center.distance_to(center) < 2.0:
-		errors.append("lake must sit off-center.")
+	if definition.water_center.distance_to(center) < MapOpenness.central_plain_radius(definition) + definition.water_radius:
+		errors.append("lake must sit outside the central battle plain.")
 	for spawn: Vector2 in definition.spawn_points:
-		if definition.water_center.distance_to(spawn) < ring_radius * 0.45 - 0.01:
+		if definition.water_center.distance_to(spawn) < definition.water_radius + LAKE_SPAWN_CLEARANCE - 0.01:
 			errors.append("lake must stay clear of spawn zones.")
 			break
 	if definition.river_points.size() < 3:
@@ -110,25 +113,38 @@ static func _validate_water(definition: MapDefinition, errors: PackedStringArray
 			errors.append("ford %d must be walkable land." % (index + 1))
 		if not bounds.grow(-2.0).has_point(ford):
 			errors.append("ford %d must stay inside playable_bounds." % (index + 1))
+		if ford.distance_to(definition.water_center) < definition.water_radius + 2.0:
+			errors.append("ford %d must stay clear of the lake." % (index + 1))
+		for spawn: Vector2 in definition.spawn_points:
+			if ford.distance_to(spawn) < half + 4.0:
+				errors.append("ford %d must stay clear of spawn zones." % (index + 1))
+				break
 		for other: int in range(index + 1, fords.size()):
-			if ford.distance_to(fords[other]) < 3.0:
+			if ford.distance_to(fords[other]) < definition.ford_radius * 2.0 - 0.01:
 				errors.append("fords must be spaced apart.")
 
 
 static func _validate_ridges(definition: MapDefinition, errors: PackedStringArray) -> void:
 	var ridges: PackedVector2Array = definition.ridge_centers
 	var passes: PackedVector2Array = definition.pass_points
-	if ridges.size() < 2 or ridges.size() % 2 != 0 or ridges.size() > 6:
-		errors.append("ridges must form 1 to 3 flanking pairs.")
+	if ridges.size() < 2 or ridges.size() % 2 != 0 or ridges.size() > 4:
+		errors.append("ridges must form 1 to 2 low flanking pairs.")
 		return
+	if definition.ridge_radius > MultiplayerMapBuilder.RIDGE_RADIUS_MAX + 0.01:
+		errors.append("ridge radius must stay at or below %.1f m." % MultiplayerMapBuilder.RIDGE_RADIUS_MAX)
+	if definition.ridge_height > MultiplayerMapBuilder.RIDGE_HEIGHT_MAX + 0.01:
+		errors.append("ridge height must stay low (<= %.2f m)." % MultiplayerMapBuilder.RIDGE_HEIGHT_MAX)
 	if passes.size() != ridges.size() / 2:
 		errors.append("each ridge pair needs one pass point.")
+	var map_bounds: Rect2 = definition.playable_bounds
+	var map_center: Vector2 = map_bounds.position + map_bounds.size * 0.5
+	var plain_radius: float = MapOpenness.central_plain_radius(definition)
 	for pair_index: int in range(passes.size()):
 		var first: Vector2 = ridges[pair_index * 2]
 		var second: Vector2 = ridges[pair_index * 2 + 1]
 		var gap: float = first.distance_to(second) - definition.ridge_radius * 2.0
-		if gap < 2.6 - 0.001:
-			errors.append("ridge pair %d pass gap must be at least 2.6 m." % (pair_index + 1))
+		if gap < MIN_RIDGE_GAP - 0.001:
+			errors.append("ridge pair %d pass gap must be at least %.1f m." % [pair_index + 1, MIN_RIDGE_GAP])
 		var pass_point: Vector2 = passes[pair_index]
 		if not definition.playable_bounds.grow(-2.0).has_point(pass_point):
 			errors.append("pass %d must stay inside playable_bounds." % (pair_index + 1))
@@ -139,6 +155,9 @@ static func _validate_ridges(definition: MapDefinition, errors: PackedStringArra
 				errors.append("pass %d must stay clear of spawns." % (pair_index + 1))
 				break
 	for ridge: Vector2 in ridges:
+		if ridge.distance_to(map_center) < plain_radius + definition.ridge_radius:
+			errors.append("ridges must sit off-center, outside the central battle plain.")
+			return
 		for spawn: Vector2 in definition.spawn_points:
 			if ridge.distance_to(spawn) < definition.ridge_radius * 0.5 + 2.5 - 0.01:
 				errors.append("ridge cores must stay clear of spawns.")
@@ -158,10 +177,30 @@ static func _validate_forests(definition: MapDefinition, errors: PackedStringArr
 			break
 
 
+## Cheap analytic open-field rules: no lake, forest canopy or ridge hill inside
+## the central battle plain; forests edge-biased and compact.
+static func _validate_open_field(definition: MapDefinition, errors: PackedStringArray) -> void:
+	var bounds: Rect2 = definition.playable_bounds
+	var center: Vector2 = bounds.position + bounds.size * 0.5
+	var plain_radius: float = MapOpenness.central_plain_radius(definition)
+	var edge_band: float = minf(bounds.size.x, bounds.size.y) * (MultiplayerMapBuilder.FOREST_EDGE_BAND_FRACTION + 0.02)
+	for index: int in range(definition.forest_centers.size()):
+		var forest_center: Vector2 = definition.forest_centers[index]
+		var radius: float = definition.forest_radii[index] if index < definition.forest_radii.size() else 5.0
+		if radius > MapGenerator.FOREST_RADIUS_EDGE.y + 0.01:
+			errors.append("forest zone %d radius must stay compact (<= %.1f m)." % [index + 1, MapGenerator.FOREST_RADIUS_EDGE.y])
+		if forest_center.distance_to(center) < plain_radius + radius + 0.4:
+			errors.append("forest zone %d must stay outside the central battle plain." % (index + 1))
+		if MapGenerator.edge_depth(bounds, forest_center) > edge_band + 0.01:
+			errors.append("forest zone %d must be edge-biased." % (index + 1))
+		if definition.water_radius > 0.0 and definition.forest_centers.size() > 0:
+			if TerrainShape.is_water(definition, forest_center.x, forest_center.y, 0.0):
+				errors.append("forest zone %d center must sit on dry land." % (index + 1))
+
+
 static func _validate_layout(definition: MapDefinition, errors: PackedStringArray) -> void:
 	var preset: Dictionary = MapSizePreset.get_preset(definition.map_size_id)
 	var multiplier: float = float(preset["resource_multiplier"])
-	var huge: bool = definition.map_size_id == MapSizePreset.ID_HUGE
 	var ring_radius: float = float(preset["ring_radius"])
 	var count: int = definition.spawn_points.size()
 	var expected: Dictionary = {
@@ -173,7 +212,7 @@ static func _validate_layout(definition: MapDefinition, errors: PackedStringArra
 		&"sheep": 3 * count,
 		&"deer": MultiplayerMapBuilder._scaled(count, multiplier),
 		&"boar": MultiplayerMapBuilder._scaled(count, multiplier),
-		&"fish": 5 if huge else 3,
+		&"fish": MultiplayerMapBuilder.fish_total(multiplier),
 	}
 	var layout: Array[Dictionary] = MultiplayerMapBuilder.build_resource_layout(definition)
 	var counts: Dictionary = {}

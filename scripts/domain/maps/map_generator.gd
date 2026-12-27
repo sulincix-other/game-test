@@ -29,12 +29,17 @@ const LAKE_MIN_RADIUS: float = 4.2
 const LAKE_MAX_RADIUS: float = 5.2
 const RIVER_WIDTH_MIN: float = 2.6
 const RIVER_WIDTH_MAX: float = 3.2
-const RIDGE_RADIUS_MIN: float = 4.1
-const RIDGE_RADIUS_MAX: float = 4.7
-const RIDGE_HEIGHT_MIN: float = 1.0
-const RIDGE_HEIGHT_MAX: float = 1.15
-const FOREST_RADIUS_HOME: Vector2 = Vector2(5.8, 6.0)
-const FOREST_RADIUS_CONTESTED: Vector2 = Vector2(6.2, 7.0)
+const FORD_RADIUS: float = 2.8
+const RIDGE_RADIUS_MIN: float = 2.6
+const RIDGE_RADIUS_MAX: float = 3.2
+const RIDGE_HEIGHT_MIN: float = 0.55
+const RIDGE_HEIGHT_MAX: float = 0.75
+const RIDGE_GAP_MIN: float = 6.5
+const RIDGE_GAP_MAX: float = 8.5
+const FOREST_RADIUS_HOME: Vector2 = Vector2(3.9, 4.5)
+const FOREST_RADIUS_EDGE: Vector2 = Vector2(4.2, 4.8)
+const FOREST_EDGE_BAND_FRACTION: float = 0.34
+const SPAWN_LAKE_CLEARANCE: float = 7.5
 
 
 ## Builds a fresh, validated MapDefinition for [param seed]. [param base] is
@@ -114,13 +119,15 @@ static func random_seed() -> int:
 
 static func _default_template() -> MapDefinition:
 	var definition := MapDefinition.new()
+	var preset: Dictionary = MapSizePreset.get_preset(MapSizePreset.ID_DUEL)
+	var playable: Vector2 = preset["playable_size"] as Vector2
 	definition.map_id = &"map.test_valley"
 	definition.display_name = "Test Valley"
-	definition.ground_size = Vector2(48.0, 44.0)
-	definition.playable_bounds = Rect2(-22.0, -19.0, 44.0, 38.0)
-	definition.terrain_subdivisions = 24
+	definition.ground_size = preset["ground_size"] as Vector2
+	definition.playable_bounds = Rect2(-playable * 0.5, playable)
+	definition.terrain_subdivisions = int(preset["subdivisions"])
 	definition.terrain_hill_height = 1.5
-	definition.spawn_position = Vector3(-8.0, 0.0, -6.0)
+	definition.spawn_position = Vector3(-playable.x * 0.30, 0.0, -playable.y * 0.24)
 	definition.nav_agent_radius = 0.75
 	definition.nav_agent_height = 2.0
 	definition.nav_agent_max_climb = 0.5
@@ -133,8 +140,8 @@ static func _default_template() -> MapDefinition:
 static func _try_generate(template: MapDefinition, seed: int, rng: RandomNumberGenerator) -> MapDefinition:
 	var definition: MapDefinition = template.duplicate(true)
 	definition.terrain_seed = seed
-	definition.terrain_subdivisions = 24
 	definition.terrain_hill_height = 0.9
+	definition.ford_radius = FORD_RADIUS
 	definition.biome = BIOME_ORDER[absi(seed * 3 + 1) % BIOME_ORDER.size()]
 	_clear_layout(definition)
 	var bounds: Rect2 = definition.playable_bounds
@@ -172,7 +179,7 @@ static func _clear_layout(definition: MapDefinition) -> void:
 	definition.river_width = 3.0
 	definition.river_depth = 0.5
 	definition.ford_points = PackedVector2Array()
-	definition.ford_radius = 1.8
+	definition.ford_radius = FORD_RADIUS
 	definition.ridge_centers = PackedVector2Array()
 	definition.ridge_radius = 3.2
 	definition.ridge_height = 1.9
@@ -197,15 +204,19 @@ static func _pick_spawn(definition: MapDefinition, base_spawn: Vector2, rng: Ran
 static func _pick_opposing_spawn(bounds: Rect2, center: Vector2, spawn: Vector2, rng: RandomNumberGenerator) -> Vector2:
 	var inner: Rect2 = bounds.grow(-3.2)
 	var away: Vector2 = center - spawn
-	var base_dir: Vector2 = away.normalized() if away.length_squared() > 0.0001 else Vector2.RIGHT
+	var base_dist: float = away.length()
+	var base_dir: Vector2 = away / base_dist if base_dist > 0.0001 else Vector2.RIGHT
 	var perp := Vector2(-base_dir.y, base_dir.x)
-	for _attempt: int in range(40):
-		var radius: float = rng.randf_range(5.5, 9.5)
-		var lateral: float = rng.randf_range(-2.2, 2.2)
+	var min_sep: float = maxf(14.0, minf(bounds.size.x, bounds.size.y) * 0.55)
+	for _attempt: int in range(60):
+		var radius: float = clampf(base_dist + rng.randf_range(-2.5, 2.5), 4.0, 400.0)
+		var lateral: float = rng.randf_range(-3.0, 3.0)
 		var candidate: Vector2 = center + base_dir * radius + perp * lateral
 		if not inner.has_point(candidate):
-			continue
-		if candidate.distance_to(spawn) < 14.4:
+			candidate = center + base_dir * radius
+			if not inner.has_point(candidate):
+				continue
+		if candidate.distance_to(spawn) < min_sep:
 			continue
 		return candidate
 	return Vector2.INF
@@ -214,49 +225,91 @@ static func _pick_opposing_spawn(bounds: Rect2, center: Vector2, spawn: Vector2,
 static func _generate_lake(definition: MapDefinition, spawn: Vector2, opposing: Vector2, rng: RandomNumberGenerator) -> bool:
 	var bounds: Rect2 = definition.playable_bounds
 	var center: Vector2 = bounds.position + bounds.size * 0.5
-	for _attempt: int in range(160):
+	var half: Vector2 = bounds.size * 0.5
+	var plain_radius: float = MapOpenness.central_plain_radius(definition)
+	for _attempt: int in range(240):
 		var radius: float = rng.randf_range(LAKE_MIN_RADIUS, LAKE_MAX_RADIUS)
 		var angle: float = rng.randf_range(0.0, TAU)
-		var distance: float = rng.randf_range(6.5, 13.0)
-		var lake_center: Vector2 = center + Vector2(cos(angle), sin(angle)) * distance
-		if not bounds.grow(-(radius + 0.5)).has_point(lake_center):
+		var dir := Vector2(cos(angle), sin(angle))
+		var d_min: float = plain_radius + radius + 0.5
+		var cap_x: float = (half.x - radius - 0.9) / maxf(absf(dir.x), 0.02)
+		var cap_z: float = (half.y - radius - 0.9) / maxf(absf(dir.y), 0.02)
+		var d_max: float = minf(minf(cap_x, cap_z), minf(half.x, half.y) * 0.72)
+		if d_max < d_min + 1.0:
 			continue
-		if lake_center.distance_to(center) < 4.0:
-			continue
-		if lake_center.distance_to(spawn) < 11.4 or lake_center.distance_to(opposing) < 11.4:
-			continue
+		var lake_center: Vector2 = center + dir * rng.randf_range(d_min, d_max)
 		definition.water_center = lake_center
 		definition.water_radius = radius
+		if TerrainShape.water_distance(definition, spawn.x, spawn.y) < SPAWN_LAKE_CLEARANCE:
+			continue
+		if TerrainShape.water_distance(definition, opposing.x, opposing.y) < SPAWN_LAKE_CLEARANCE:
+			continue
 		return true
+	definition.water_center = Vector2.ZERO
+	definition.water_radius = 0.0
 	return false
+
+
+## Corner-cut river: joins two adjacent map edges so a flank pocket is formed
+## instead of splitting the central battle plain in half.
+static func corner_river_points(bounds: Rect2, corner: int, leg_a: float, leg_b: float, rng: RandomNumberGenerator) -> PackedVector2Array:
+	var corner_x: float = bounds.position.x if (corner == 0 or corner == 2) else bounds.end.x
+	var corner_z: float = bounds.position.y if (corner == 0 or corner == 1) else bounds.end.y
+	var sign_x: float = 1.0 if corner_x == bounds.position.x else -1.0
+	var sign_z: float = 1.0 if corner_z == bounds.position.y else -1.0
+	var start := Vector2(corner_x, corner_z + sign_z * leg_a)
+	var finish := Vector2(corner_x + sign_x * leg_b, corner_z)
+	var delta: Vector2 = finish - start
+	var perp: Vector2 = Vector2(-delta.y, delta.x).normalized()
+	var inner: Rect2 = bounds.grow(-1.4)
+	var points := PackedVector2Array()
+	points.append(start)
+	points.append(_clamp_inside(start.lerp(finish, 0.33) + perp * rng.randf_range(-3.0, 3.0), inner))
+	points.append(_clamp_inside(start.lerp(finish, 0.67) + perp * rng.randf_range(-3.0, 3.0), inner))
+	points.append(finish)
+	return points
+
+
+## Distance from [param point] to the nearest edge of [param bounds].
+static func edge_depth(bounds: Rect2, point: Vector2) -> float:
+	return minf(
+		minf(absf(point.x - bounds.position.x), absf(point.x - bounds.end.x)),
+		minf(absf(point.y - bounds.position.y), absf(point.y - bounds.end.y))
+	)
+
+
+## Ford count used by the preset generators (broad crossings, 2..4 per river).
+static func ford_count_for_preset(size_id: StringName) -> int:
+	match size_id:
+		MapSizePreset.ID_EIGHT, MapSizePreset.ID_HUGE:
+			return 4
+		MapSizePreset.ID_SIX:
+			return 3
+		MapSizePreset.ID_FOUR:
+			return 3
+	return 2
 
 
 static func _generate_river(definition: MapDefinition, spawn: Vector2, opposing: Vector2, rng: RandomNumberGenerator) -> bool:
 	var bounds: Rect2 = definition.playable_bounds
-	var edge_pairs: Array = [[0, 1], [2, 3], [0, 3], [3, 1], [2, 1], [2, 0]]
-	for _attempt: int in range(40):
-		var pair: Array = edge_pairs[rng.randi_range(0, edge_pairs.size() - 1)]
+	var short_side: float = minf(bounds.size.x, bounds.size.y)
+	for _attempt: int in range(48):
+		var corner: int = rng.randi_range(0, 3)
+		var leg_a: float = rng.randf_range(0.34, 0.52) * short_side
+		var leg_b: float = rng.randf_range(0.34, 0.52) * short_side
 		var width: float = rng.randf_range(RIVER_WIDTH_MIN, RIVER_WIDTH_MAX)
-		var points := PackedVector2Array()
-		points.append(_edge_point(bounds, int(pair[0]), rng.randf_range(0.22, 0.78)))
-		points.append(Vector2.ZERO)
-		points.append(Vector2.ZERO)
-		points.append(_edge_point(bounds, int(pair[1]), rng.randf_range(0.22, 0.78)))
-		var delta: Vector2 = points[3] - points[0]
-		if delta.length() < 22.0:
+		var points: PackedVector2Array = corner_river_points(bounds, corner, leg_a, leg_b, rng)
+		if points[0].distance_to(points[3]) < short_side * 0.4:
 			continue
-		var perp: Vector2 = Vector2(-delta.y, delta.x).normalized()
-		points[1] = _clamp_inside(points[0].lerp(points[3], 0.33) + perp * rng.randf_range(-5.0, 5.0), bounds.grow(-1.4))
-		points[2] = _clamp_inside(points[0].lerp(points[3], 0.67) + perp * rng.randf_range(-5.0, 5.0), bounds.grow(-1.4))
 		definition.river_points = points
 		definition.river_width = width
 		definition.river_depth = 0.5
 		var half: float = width * 0.5
-		if TerrainShape.river_distance(definition, spawn.x, spawn.y) < half + 4.0:
+		if TerrainShape.river_distance(definition, spawn.x, spawn.y) < half + 6.0:
 			continue
-		if TerrainShape.river_distance(definition, opposing.x, opposing.y) < half + 4.0:
+		if TerrainShape.river_distance(definition, opposing.x, opposing.y) < half + 6.0:
 			continue
-		if TerrainShape.river_distance(definition, definition.water_center.x, definition.water_center.y) < definition.water_radius + half + 1.4:
+		if TerrainShape.river_distance(definition, definition.water_center.x, definition.water_center.y) < definition.water_radius + half + 1.6:
 			continue
 		return true
 	return false
@@ -277,12 +330,13 @@ static func _edge_point(bounds: Rect2, side: int, t: float) -> Vector2:
 static func _generate_fords(definition: MapDefinition, spawn: Vector2, opposing: Vector2, rng: RandomNumberGenerator) -> bool:
 	definition.ford_points = PackedVector2Array()
 	var half: float = definition.river_width * 0.5
-	for _attempt: int in range(24):
-		var t1: float = rng.randf_range(0.28, 0.42)
-		var t2: float = rng.randf_range(0.58, 0.72)
+	var min_gap: float = FORD_RADIUS * 2.0 + 1.6
+	for _attempt: int in range(48):
+		var t1: float = rng.randf_range(0.20, 0.42)
+		var t2: float = rng.randf_range(0.58, 0.80)
 		var p1: Vector2 = _polyline_point(definition.river_points, t1)
 		var p2: Vector2 = _polyline_point(definition.river_points, t2)
-		if p1.distance_to(p2) < 5.5:
+		if p1.distance_to(p2) < min_gap:
 			continue
 		if not _ford_spot_ok(definition, p1, spawn, opposing, half):
 			continue
@@ -290,21 +344,26 @@ static func _generate_fords(definition: MapDefinition, spawn: Vector2, opposing:
 			continue
 		definition.ford_points = PackedVector2Array([p1, p2])
 		return true
-	for _attempt: int in range(24):
-		var t: float = rng.randf_range(0.32, 0.68)
+	var slots: Array[Vector2] = []
+	for index: int in range(9):
+		var t: float = lerpf(0.14, 0.86, float(index) / 8.0)
 		var p: Vector2 = _polyline_point(definition.river_points, t)
 		if _ford_spot_ok(definition, p, spawn, opposing, half):
-			definition.ford_points = PackedVector2Array([p])
-			return true
+			slots.append(p)
+	for first: int in range(slots.size()):
+		for second: int in range(first + 1, slots.size()):
+			if slots[first].distance_to(slots[second]) >= min_gap:
+				definition.ford_points = PackedVector2Array([slots[first], slots[second]])
+				return true
 	return false
 
 
 static func _ford_spot_ok(definition: MapDefinition, point: Vector2, spawn: Vector2, opposing: Vector2, half: float) -> bool:
-	if not definition.playable_bounds.grow(-2.2).has_point(point):
+	if not definition.playable_bounds.grow(-2.4).has_point(point):
 		return false
 	if point.distance_to(spawn) < half + 4.5 or point.distance_to(opposing) < half + 4.5:
 		return false
-	if point.distance_to(definition.water_center) < definition.water_radius + 2.2:
+	if point.distance_to(definition.water_center) < definition.water_radius + 2.6:
 		return false
 	return true
 
@@ -339,31 +398,30 @@ static func _generate_ridges(definition: MapDefinition, spawn: Vector2, opposing
 	definition.ridge_height = height
 	definition.ridge_centers = PackedVector2Array()
 	definition.pass_points = PackedVector2Array()
-	var pairs: int = 1 if rng.randf() < 0.4 else 2
-	for pair_index: int in range(pairs):
-		var placed: bool = false
-		for _attempt: int in range(140):
-			var bounds: Rect2 = definition.playable_bounds
-			var pass_point: Vector2 = Vector2(
-				rng.randf_range(bounds.position.x + 5.0, bounds.end.x - 5.0),
-				rng.randf_range(bounds.position.y + 5.0, bounds.end.y - 5.0)
-			)
-			var axis_angle: float = rng.randf_range(0.0, PI)
-			var gap: float = rng.randf_range(3.5, 4.6)
-			var axis := Vector2(cos(axis_angle), sin(axis_angle))
-			var offset: float = radius + gap * 0.5
-			var c1: Vector2 = pass_point - axis * offset
-			var c2: Vector2 = pass_point + axis * offset
-			if not _ridge_pair_ok(definition, pass_point, c1, c2, spawn, opposing, pair_index):
-				continue
-			definition.pass_points.append(pass_point)
-			definition.ridge_centers.append(c1)
-			definition.ridge_centers.append(c2)
-			placed = true
-			break
-		if not placed and pair_index == 0:
-			return false
-	return definition.ridge_centers.size() >= 2
+	var bounds: Rect2 = definition.playable_bounds
+	var center: Vector2 = bounds.position + bounds.size * 0.5
+	var half: Vector2 = bounds.size * 0.5
+	var plain_radius: float = MapOpenness.central_plain_radius(definition)
+	for _attempt: int in range(420):
+		var gap: float = rng.randf_range(RIDGE_GAP_MIN, RIDGE_GAP_MAX)
+		var offset: float = radius + gap * 0.5
+		var min_reach: float = plain_radius + radius + offset + 0.6
+		var max_reach: float = minf(half.x, half.y) * 0.76
+		if max_reach <= min_reach:
+			continue
+		var angle: float = rng.randf_range(0.0, TAU)
+		var pass_point: Vector2 = center + Vector2(cos(angle), sin(angle)) * rng.randf_range(min_reach, max_reach)
+		var axis_angle: float = rng.randf_range(0.0, PI)
+		var axis := Vector2(cos(axis_angle), sin(axis_angle))
+		var c1: Vector2 = pass_point - axis * offset
+		var c2: Vector2 = pass_point + axis * offset
+		if not _ridge_pair_ok(definition, pass_point, c1, c2, spawn, opposing):
+			continue
+		definition.pass_points.append(pass_point)
+		definition.ridge_centers.append(c1)
+		definition.ridge_centers.append(c2)
+		return true
+	return false
 
 
 static func _ridge_pair_ok(
@@ -372,44 +430,41 @@ static func _ridge_pair_ok(
 	c1: Vector2,
 	c2: Vector2,
 	spawn: Vector2,
-	opposing: Vector2,
-	pair_index: int
+	opposing: Vector2
 ) -> bool:
 	var bounds: Rect2 = definition.playable_bounds
+	var center: Vector2 = bounds.position + bounds.size * 0.5
+	var plain_radius: float = MapOpenness.central_plain_radius(definition)
 	var inset: Rect2 = bounds.grow(-(definition.ridge_radius * 0.75 + 1.2))
 	if not inset.has_point(c1) or not inset.has_point(c2):
 		return false
 	if not bounds.grow(-2.0).has_point(pass_point):
 		return false
-	for center: Vector2 in [c1, c2]:
-		if center.distance_to(spawn) < 6.5 or center.distance_to(opposing) < 6.5:
+	for hill: Vector2 in [c1, c2]:
+		if hill.distance_to(center) < plain_radius + definition.ridge_radius + 0.4:
 			return false
-		if center.distance_to(definition.water_center) < definition.water_radius + definition.ridge_radius * 0.55 + 1.5:
+		if hill.distance_to(spawn) < 6.5 or hill.distance_to(opposing) < 6.5:
 			return false
-		if TerrainShape.river_distance(definition, center.x, center.y) < definition.river_width * 0.5 + definition.ridge_radius * 0.4 + 1.2:
+		if hill.distance_to(definition.water_center) < definition.water_radius + definition.ridge_radius + 2.0:
+			return false
+		if TerrainShape.river_distance(definition, hill.x, hill.y) < definition.river_width * 0.5 + definition.ridge_radius + 2.0:
 			return false
 		for ford: Vector2 in definition.ford_points:
-			if center.distance_to(ford) < definition.ford_radius + definition.ridge_radius * 0.4 + 0.8:
+			if hill.distance_to(ford) < definition.ford_radius + definition.ridge_radius + 1.5:
 				return false
-		if pair_index == 0:
-			for existing: Vector2 in definition.ridge_centers:
-				if center.distance_to(existing) < definition.ridge_radius * 2.0 + 1.2:
-					return false
+		for existing: Vector2 in definition.ridge_centers:
+			if hill.distance_to(existing) < definition.ridge_radius * 2.0 + 1.2:
+				return false
 	if pass_point.distance_to(spawn) < 4.5 or pass_point.distance_to(opposing) < 4.5:
 		return false
-	if TerrainShape.water_distance(definition, pass_point.x, pass_point.y) < 2.2:
+	if TerrainShape.water_distance(definition, pass_point.x, pass_point.y) < 2.6:
 		return false
-	if TerrainShape.river_distance(definition, pass_point.x, pass_point.y) < definition.river_width * 0.5 + 2.4:
+	if TerrainShape.river_distance(definition, pass_point.x, pass_point.y) < definition.river_width * 0.5 + 2.8:
 		return false
 	if TerrainShape.is_ford(definition, pass_point.x, pass_point.y):
 		return false
 	for existing_pass: Vector2 in definition.pass_points:
 		if existing_pass.distance_to(pass_point) < 8.0:
-			return false
-	for existing: Vector2 in definition.ridge_centers:
-		if existing.distance_to(c1) < definition.ridge_radius * 2.0 + 1.2 and pair_index > 0:
-			return false
-		if existing.distance_to(c2) < definition.ridge_radius * 2.0 + 1.2 and pair_index > 0:
 			return false
 	return true
 
@@ -421,24 +476,23 @@ static func _generate_forests(definition: MapDefinition, spawn: Vector2, opposin
 	var radii: Array[float] = []
 	var home_targets: Array[Vector2] = [spawn, opposing]
 	var limits: Rect2 = bounds.grow(-2.5)
+	var short_side: float = minf(bounds.size.x, bounds.size.y)
+	var edge_band: float = short_side * FOREST_EDGE_BAND_FRACTION
 	for side: int in range(2):
 		var origin: Vector2 = home_targets[side]
 		var radius: float = rng.randf_range(FOREST_RADIUS_HOME.x, FOREST_RADIUS_HOME.y)
 		var placed: bool = false
 		var away: Vector2 = origin - center
 		var base_angle: float = atan2(away.y, away.x) if away.length_squared() > 0.0001 else float(side) * PI
-		for _attempt: int in range(520):
-			# Bias toward the map flank side first, then relax to a full circle
-			# so spawns near a map corner can still host a home forest inward.
+		for attempt: int in range(480):
 			var angle: float
-			if _attempt < 200:
-				var tangent_dir: float = base_angle + (PI * 0.5 if (side + _attempt) % 2 == 0 else -PI * 0.5)
-				angle = tangent_dir + rng.randf_range(-1.0, 1.0)
+			if attempt < 300:
+				angle = base_angle + rng.randf_range(-1.2, 1.2)
 			else:
 				angle = rng.randf_range(0.0, TAU)
-			var distance: float = rng.randf_range(9.0, 14.8)
+			var distance: float = rng.randf_range(radius + 2.8, radius + 6.2)
 			var candidate: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
-			if not _forest_zone_ok(definition, candidate, radius, spawn, opposing, centers, radii, limits):
+			if not _forest_zone_ok(definition, candidate, radius, spawn, opposing, centers, radii, limits, edge_band):
 				continue
 			centers.append(candidate)
 			radii.append(radius)
@@ -446,19 +500,24 @@ static func _generate_forests(definition: MapDefinition, spawn: Vector2, opposin
 			break
 		if not placed:
 			return false
-	var contested_radius: float = rng.randf_range(FOREST_RADIUS_CONTESTED.x, FOREST_RADIUS_CONTESTED.y)
-	var contested_placed: bool = false
+	var flank_radius: float = rng.randf_range(FOREST_RADIUS_EDGE.x, FOREST_RADIUS_EDGE.y)
+	var plain_radius: float = MapOpenness.central_plain_radius(definition)
+	var flank_placed: bool = false
 	for _attempt: int in range(1400):
 		var angle: float = rng.randf_range(0.0, TAU)
-		var distance: float = rng.randf_range(2.5, 17.0)
+		var min_reach: float = plain_radius + flank_radius + 0.6
+		var max_reach: float = short_side * 0.38
+		if max_reach <= min_reach:
+			continue
+		var distance: float = rng.randf_range(min_reach, max_reach)
 		var candidate: Vector2 = center + Vector2(cos(angle), sin(angle)) * distance
-		if not _forest_zone_ok(definition, candidate, contested_radius, spawn, opposing, centers, radii, limits):
+		if not _forest_zone_ok(definition, candidate, flank_radius, spawn, opposing, centers, radii, limits, edge_band):
 			continue
 		centers.append(candidate)
-		radii.append(contested_radius)
-		contested_placed = true
+		radii.append(flank_radius)
+		flank_placed = true
 		break
-	if not contested_placed:
+	if not flank_placed:
 		return false
 	var themes: Array[String] = _pick_forest_themes(definition.terrain_seed)
 	definition.forest_centers = PackedVector2Array()
@@ -481,20 +540,31 @@ static func _forest_zone_ok(
 	opposing: Vector2,
 	existing_centers: Array[Vector2],
 	existing_radii: Array[float],
-	limits: Rect2
+	limits: Rect2,
+	edge_band: float
 ) -> bool:
 	if not limits.has_point(candidate):
 		return false
+	var bounds: Rect2 = definition.playable_bounds
+	var center: Vector2 = bounds.position + bounds.size * 0.5
+	# Edge-biased woods: keep clear of the central battle plain and hug the rim.
+	if edge_depth(bounds, candidate) > edge_band:
+		return false
+	if candidate.distance_to(center) < MapOpenness.central_plain_radius(definition) + radius + 0.5:
+		return false
+	for ridge: Vector2 in definition.ridge_centers:
+		if candidate.distance_to(ridge) < definition.ridge_radius + radius + 0.6:
+			return false
 	# Keep the canopy disc essentially inside the playable field so the
 	# decorative tree ring fits (at most a tiny overhang is clipped).
-	if not definition.playable_bounds.grow(-(radius - 1.9)).has_point(candidate):
+	if not bounds.grow(-(radius - 1.9)).has_point(candidate):
 		return false
 	if candidate.distance_to(spawn) < radius + 3.0 or candidate.distance_to(opposing) < radius + 3.0:
 		return false
-	if candidate.distance_to(definition.water_center) < maxf(7.0, definition.water_radius + 2.0):
+	if candidate.distance_to(definition.water_center) < maxf(7.0, definition.water_radius + radius + 0.8):
 		return false
 	for index: int in range(existing_centers.size()):
-		if candidate.distance_to(existing_centers[index]) < maxf(9.0, radius + existing_radii[index] + 0.2):
+		if candidate.distance_to(existing_centers[index]) < maxf(9.0, radius + existing_radii[index] + 0.4):
 			return false
 	# The compact choppable-tree core (radius <= 3.7 m) must sit on dry land,
 	# clear of ridge cores, pass pinch, fords, water and the playable inset.

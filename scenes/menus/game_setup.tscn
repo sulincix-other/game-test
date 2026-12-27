@@ -179,7 +179,7 @@ alignment = 1
 [node name="RulesCard" type="PanelContainer" parent="PageMargin/Page/Body"]
 layout_mode = 2
 size_flags_horizontal = 3
-size_flags_vertical = 0
+size_flags_vertical = 4
 mouse_filter = 1
 theme_override_styles/panel = SubResource("StyleCard")
 
@@ -228,7 +228,7 @@ autowrap_mode = 3
 [node name="RightColumn" type="VBoxContainer" parent="PageMargin/Page/Body"]
 layout_mode = 2
 size_flags_horizontal = 3
-size_flags_vertical = 0
+size_flags_vertical = 4
 mouse_filter = 2
 theme_override_constants/separation = 14
 
@@ -297,7 +297,7 @@ custom_minimum_size = Vector2(220, 36)
 layout_mode = 2
 size_flags_horizontal = 3
 focus_mode = 2
-placeholder_text = "e.g. 4242"
+placeholder_text = "Random"
 max_length = 10
 select_all_on_focus = true
 

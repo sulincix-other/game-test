@@ -51,7 +51,7 @@ static var match_options_snapshot: Dictionary = {}
 
 ## Stores raw choices for the next match. Clears previous resolved ids and
 ## snapshots the match rules ([param p_options], or the current
-## [GameSettings.get_match_options] when empty) so a running match is immune to
+## [GameSettings] match options when empty) so a running match is immune to
 ## later settings edits. When [param p_map_size] is empty the stored map size
 ## is kept; [param p_seed] 0 means "roll a fresh seed on resolve".
 static func configure(

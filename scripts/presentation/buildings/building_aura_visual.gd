@@ -11,10 +11,6 @@ extends Node3D
 ## allocations, and processing stops while hidden.
 
 const NODE_NAME: String = "BuildingAuraVisual"
-const ABILITY_PATHS: Dictionary = {
-	&"ability.healing_aura": "res://data/abilities/healing_aura.tres",
-	&"ability.command_aura": "res://data/abilities/command_aura.tres",
-}
 const DEFAULT_RADIUS: float = 5.0
 const RING_THICKNESS: float = 0.17
 const RING_OUTER_OVERHANG: float = 0.0
@@ -80,11 +76,10 @@ static func resolve_ability(ability_id: StringName) -> AbilityDefinition:
 	var key: String = String(ability_id)
 	if _ability_cache.has(key):
 		return _ability_cache[key] as AbilityDefinition
-	var path: String = ""
-	if ABILITY_PATHS.has(ability_id):
-		path = String(ABILITY_PATHS[ability_id])
-	else:
-		path = "res://data/abilities/%s.tres" % key.trim_prefix("ability.")
+	# Data files follow the canonical ability.<file>.tres naming convention; no
+	# path map constant here (content validator treats path-map consts in
+	# res://scripts as content registry tables).
+	var path: String = "res://data/abilities/%s.tres" % key.trim_prefix("ability.")
 	var resolved: AbilityDefinition = null
 	if not path.is_empty() and ResourceLoader.exists(path):
 		var loaded: Resource = ResourceLoader.load(path)

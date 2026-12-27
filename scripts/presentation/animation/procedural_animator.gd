@@ -73,6 +73,8 @@ var _limb_offsets: Dictionary = {}
 var _weapon_kind: StringName = &"generic"
 var _offhand_kind: StringName = &"none"
 var _tool_kind: StringName = &"generic"
+var _worker_state: int = 0
+var _work_phase: float = 0.0
 
 
 func _init() -> void:
@@ -220,9 +222,14 @@ func advance(delta: float) -> void:
 	if _sync_hook.is_valid():
 		_sync_hook.call()
 	_mode_time += step
-	if _mode == Mode.MOVE:
+	var worker_mode: bool = _mode == Mode.GATHER or _mode == Mode.BUILD
+	if _mode == Mode.MOVE or (worker_mode and WorkerWorkAnimator.state_uses_stride(_worker_state)):
 		var speed: float = clampf(_speed_scale, 0.1, 2.5)
 		_stride_phase = fmod(_stride_phase + step * MOVE_STRIDE_RATE * speed, TAU)
+	if worker_mode and WorkerWorkAnimator.is_work_state(_worker_state):
+		var period: float = WorkerWorkAnimator.cycle_period(_worker_state, _tool_kind)
+		if period > 0.0:
+			_work_phase = fposmod(_work_phase + step / period, 1.0)
 	_attack_timer = maxf(_attack_timer - step, 0.0)
 	_hit_timer = maxf(_hit_timer - step, 0.0)
 	_pop_timer = maxf(_pop_timer - step, 0.0)
@@ -276,6 +283,8 @@ func reset() -> void:
 	_hit_timer = 0.0
 	_pop_timer = 0.0
 	_scale_factor = 1.0
+	_worker_state = WorkerWorkAnimator.State.NONE
+	_work_phase = 0.0
 	_apply_pose()
 	if changed:
 		mode_changed.emit(Mode.IDLE)
@@ -358,6 +367,34 @@ func set_tool_kind(kind: StringName) -> void:
 
 func get_tool_kind() -> StringName:
 	return _tool_kind
+
+
+## Selects the live worker work sub-state used by GATHER / BUILD poses while
+## the mode enum stays GATHER or BUILD. Entering a work state starts its cycle
+## at the ready pose (or a caller-supplied first-strike alignment).
+func set_worker_work_state(state: int, first_strike_delay: float = -1.0) -> void:
+	if state == _worker_state:
+		return
+	_worker_state = state
+	_work_phase = WorkerWorkAnimator.initial_phase(state, first_strike_delay)
+	_apply_pose()
+
+
+func get_worker_work_state() -> int:
+	return _worker_state
+
+
+func get_work_phase() -> float:
+	return _work_phase
+
+
+## Snaps a strike-synced work cycle to its impact pose (called when the world
+## reports a harvest strike for this worker's target). Presentation only.
+func notify_worker_strike() -> void:
+	if not WorkerWorkAnimator.is_strike_synced(_worker_state):
+		return
+	_work_phase = WorkerWorkAnimator.impact_phase(_worker_state)
+	_apply_pose()
 static func _normalize_kind(kind: StringName, fallback: StringName) -> StringName:
 	var text: String = String(kind).strip_edges().to_lower()
 	if text.is_empty() or text == "generic":
@@ -474,6 +511,14 @@ func _add_limb_rot(slot: StringName, delta: Vector3) -> void:
 	_limb_offsets[slot] = (_limb_offsets.get(slot, Vector3.ZERO) as Vector3) + delta
 
 
+func _add_root_pos(delta: Vector3) -> void:
+	_root_pos_offset += delta
+
+
+func _add_root_rot(delta: Vector3) -> void:
+	_root_rot_offset += delta
+
+
 func _apply_pose() -> void:
 	_clear_offsets()
 	match _mode:
@@ -541,8 +586,10 @@ func _move_swing_factors() -> Vector2:
 
 
 func _pose_gather(t: float) -> void:
+	if WorkerWorkAnimator.apply_pose(self, _worker_state, _work_phase, _stride_phase, _tool_kind, _speed_scale):
+		return
 	if _tool_kind != &"generic":
-		_pose_gather_tool(t, _tool_kind)
+		WorkerToolPoses.apply_legacy_tool_pose(self, Mode.GATHER, t, _tool_kind)
 		return
 	var raise: float = 0.5 - 0.5 * cos(t * 6.0)
 	var strike: float = sin(t * 6.0) * 0.5
@@ -554,8 +601,10 @@ func _pose_gather(t: float) -> void:
 
 
 func _pose_build(t: float) -> void:
+	if WorkerWorkAnimator.apply_pose(self, _worker_state, _work_phase, _stride_phase, _tool_kind, _speed_scale):
+		return
 	if _tool_kind != &"generic":
-		_pose_build_tool(t, _tool_kind)
+		WorkerToolPoses.apply_legacy_tool_pose(self, Mode.BUILD, t, _tool_kind)
 		return
 	var hammer: float = 0.5 - 0.5 * cos(t * 9.5)
 	var tap: float = sin(t * 9.5)
@@ -589,131 +638,6 @@ func _add_attack_pose(p: float) -> void:
 	_add_limb_rot(&"leg_r", Vector3(-0.20 * lunge, 0.0, 0.0))
 	_add_limb_rot(&"leg_l", Vector3(0.22 * lunge, 0.0, 0.0))
 
-
-# --- Worker tool GATHER / BUILD poses -----------------------------------------
-
-func _pose_gather_tool(t: float, kind: StringName) -> void:
-	match kind:
-		&"axe":
-			_tool_chop(t, 6.0, 2.05, 0.95, 1.55, 0.60, 0.20, 0.25, 0.05, 0.10, -0.10, 0.22)
-		&"pickaxe":
-			_tool_chop(t, 7.0, 2.45, 0.75, 1.90, 0.50, 0.10, 0.25, 0.04, 0.07, -0.14, 0.30)
-		&"knife":
-			_tool_saw(t, 5.0, 0.10, 0.26, 0.16, 0.75, 1.05)
-		&"sickle":
-			_tool_saw(t, 5.2, 0.08, 0.24, 0.32, 0.70, 1.00)
-		&"hoe":
-			_tool_hoe(t)
-		&"hammer":
-			_tool_tap(t, 9.5, 1.0)
-		&"rod":
-			_tool_cast_reel(t, 3.0, -1.15, 0.35, -0.15, 0.25, -1.00, 1.0)
-		&"net":
-			_tool_cast_reel(t, 2.4, -1.60, 0.50, 0.25, 0.55, -1.25, 1.7)
-		&"scroll":
-			_tool_study(t, 2.2, -1.35, -0.25, -1.15, 0.30, 0.05, 0.08, 0.12, 0.05)
-		&"ledger":
-			_tool_study(t, 2.0, -1.10, -0.20, -1.00, 0.26, 0.08, 0.07, 0.16, 0.05)
-		_:
-			pass
-
-## Mode.BUILD with any specific tool kind uses hammer-style tapping; the
-## amplitude varies slightly per tool so each trade reads differently.
-func _pose_build_tool(t: float, kind: StringName) -> void:
-	var scale: float = 0.9
-	match kind:
-		&"hammer":
-			scale = 1.0
-		&"axe":
-			scale = 0.95
-		&"pickaxe":
-			scale = 1.08
-		&"knife", &"sickle":
-			scale = 0.70
-		&"rod", &"net", &"scroll", &"ledger", &"hoe":
-			scale = 0.80
-		_:
-			scale = 0.9
-	_tool_tap(t, 9.5, scale)
-
-## Overhead gather chop: wind = 1 at the top of the backswing, down = 1 at impact.
-func _tool_chop(t: float, rate: float, up_r: float, down_r: float, up_l: float, down_l: float, z_wind_r: float, z_down_l: float, fwd: float, drop: float, lean_back: float, lean_fwd: float) -> void:
-	var s: float = t * rate
-	var wind: float = 0.5 + 0.5 * cos(s)
-	var down: float = 0.5 - 0.5 * cos(s)
-	_root_pos_offset.y += -drop * down + 0.02 * wind
-	_root_pos_offset.z += fwd * down - 0.03 * wind
-	_root_rot_offset.x += lean_back * wind + lean_fwd * down
-	_add_limb_rot(&"arm_r", Vector3(-up_r * wind - down_r * down, 0.0, z_wind_r * wind))
-	_add_limb_rot(&"arm_l", Vector3(-up_l * wind - down_l * down, 0.0, z_down_l * down))
-	_add_limb_rot(&"leg_r", Vector3(-0.08 * down, 0.0, 0.0))
-	_add_limb_rot(&"leg_l", Vector3(0.10 * down, 0.0, 0.0))
-	# Legacy dummy tool-slot wrist whip; rigged models carry the tool on arm_r.
-	_add_limb_rot(&"tool", Vector3(-0.45 * wind + 0.35 * sin(s), 0.0, 0.0))
-## Low crouch sawing/cutting stroke for knife and sickle.
-func _tool_saw(t: float, rate: float, crouch: float, lean: float, swing: float, r_low: float, l_low: float) -> void:
-	var s: float = t * rate
-	var saw: float = sin(s * 2.0)
-	var down: float = 0.5 - 0.5 * cos(s)
-	_root_pos_offset.y += -crouch - 0.03 * down
-	_root_pos_offset.z += 0.03 * down
-	_root_rot_offset.x += lean + 0.05 * down
-	_add_limb_rot(&"arm_r", Vector3(-r_low - 0.30 * down - 0.16 * saw, 0.0, -swing * saw))
-	_add_limb_rot(&"arm_l", Vector3(-l_low - 0.12 * down + 0.12 * saw, 0.0, 0.10 * saw))
-	_add_limb_rot(&"leg_l", Vector3(0.28, 0.0, 0.0))
-	_add_limb_rot(&"leg_r", Vector3(-0.16, 0.0, 0.0))
-	_add_limb_rot(&"head", Vector3(0.10, 0.0, 0.0))
-
-## Farming hoe: raised windup then a pulling stroke toward the body.
-func _tool_hoe(t: float) -> void:
-	var s: float = t * 4.5
-	var wind: float = 0.5 + 0.5 * cos(s)
-	var down: float = 0.5 - 0.5 * cos(s)
-	_root_pos_offset.y += -0.05 * down
-	_root_pos_offset.z += -0.04 * wind + 0.05 * down
-	_root_rot_offset.x += -0.08 * wind + 0.28 * down
-	_add_limb_rot(&"arm_r", Vector3(-1.75 * wind - 0.70 * down, 0.0, 0.30 * wind - 0.45 * down))
-	_add_limb_rot(&"arm_l", Vector3(-1.40 * wind - 0.55 * down, 0.0, 0.35 * wind + 0.35 * down))
-	_add_limb_rot(&"leg_r", Vector3(-0.10 * down, 0.0, 0.0))
-	_add_limb_rot(&"leg_l", Vector3(0.12 * down, 0.0, 0.0))
-
-## Build hammering: quick lift-and-tap loop.
-func _tool_tap(t: float, rate: float, scale: float) -> void:
-	var s: float = t * rate
-	var wind: float = 0.5 + 0.5 * cos(s)
-	var down: float = 0.5 - 0.5 * cos(s)
-	var tap: float = sin(s * 2.0)
-	_root_pos_offset.y += -0.04 * down * scale
-	_root_pos_offset.z += 0.02 * down * scale
-	_root_rot_offset.x += 0.10 * down * scale
-	_add_limb_rot(&"arm_r", Vector3((-1.30 * wind - 0.65 * down + 0.08 * tap) * scale, 0.0, -0.10 * down * scale))
-	_add_limb_rot(&"arm_l", Vector3((-1.00 * wind - 0.40 * down) * scale, 0.0, 0.22 * down * scale))
-	_add_limb_rot(&"leg_r", Vector3(-0.06 * down, 0.0, 0.0))
-	_add_limb_rot(&"leg_l", Vector3(0.08 * down, 0.0, 0.0))
-
-## Cast-and-reel sway for fishing rod and net.
-func _tool_cast_reel(t: float, rate: float, base_r: float, amp_r: float, z_r: float, twist: float, base_l: float, reach: float) -> void:
-	var s: float = t * rate
-	var c: float = cos(s)
-	var sn: float = sin(s)
-	_root_pos_offset.y += 0.01 * sn
-	_root_pos_offset.z += 0.04 * reach * sn
-	_root_rot_offset.x += -0.05 + 0.05 * c
-	_root_rot_offset.y += 0.03 * sn
-	_add_limb_rot(&"arm_r", Vector3(base_r - amp_r * c, twist * sn, z_r + 0.22 * sn))
-	_add_limb_rot(&"arm_l", Vector3(base_l - 0.20 * cos(s + 0.6), 0.0, 0.25 + 0.16 * sn))
-	_add_limb_rot(&"leg_l", Vector3(0.05, 0.0, 0.0))
-	_add_limb_rot(&"leg_r", Vector3(-0.05, 0.0, 0.0))
-
-## Studying a scroll or ledger held up in front.
-func _tool_study(t: float, rate: float, base_r: float, z_r: float, base_l: float, z_l: float, lean: float, amp: float, head_down: float, head_amp: float) -> void:
-	var s: float = t * rate
-	var sn: float = sin(s)
-	_root_pos_offset.y += 0.008 * sn
-	_root_rot_offset.x += lean + 0.03 * sn
-	_add_limb_rot(&"arm_r", Vector3(base_r - amp * sn, 0.0, z_r + 0.05 * sn))
-	_add_limb_rot(&"arm_l", Vector3(base_l - amp * 0.8 * sin(s + 0.8), 0.0, z_l))
-	_add_limb_rot(&"head", Vector3(head_down + head_amp * sn, 0.0, 0.0))
 
 # --- Weapon-kind ATTACK poses -------------------------------------------------
 
