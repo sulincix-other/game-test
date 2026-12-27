@@ -59,6 +59,8 @@ var _map_definition: MapDefinition = null
 var _auto_process: bool = true
 var _pulse_time: float = 0.0
 var _last_threat_markers: Array[Dictionary] = []
+var _last_objective_markers: Array[Dictionary] = []
+var _contested_objective_active: bool = false
 var _fog_texture: ImageTexture = null
 var _fog_grid: FogGrid = null
 var _fog_revision: int = -1
@@ -193,6 +195,20 @@ func get_threat_marker_count() -> int:
 	return _last_threat_markers.size()
 
 
+func get_objective_markers() -> Array[Dictionary]:
+	var copy: Array[Dictionary] = []
+	copy.assign(_last_objective_markers)
+	return copy
+
+
+func get_objective_marker_count() -> int:
+	return _last_objective_markers.size()
+
+
+func has_contested_objective() -> bool:
+	return _contested_objective_active
+
+
 ## Advances the refresh timer + marker pulse; refreshes blips/polygon every 0.1 s.
 func advance(delta: float) -> void:
 	if not _auto_process:
@@ -205,9 +221,9 @@ func advance(delta: float) -> void:
 	if _refresh_accumulator >= REFRESH_INTERVAL:
 		_refresh_accumulator = 0.0
 		refresh()
-	elif _threat_provider != null:
+	elif _contested_objective_active or _threat_provider != null:
 		_last_threat_markers = _collect_threat_markers()
-		if not _last_threat_markers.is_empty():
+		if not _last_threat_markers.is_empty() or _contested_objective_active:
 			queue_redraw()
 
 
@@ -216,6 +232,10 @@ func refresh() -> void:
 	_resolve_map_definition()
 	_refresh_fog_cache()
 	_last_threat_markers = _collect_threat_markers()
+	_last_objective_markers = MinimapObjectiveLayer.collect_markers(
+		_world, Callable(self, "world_to_minimap"), _local_player_id()
+	)
+	_contested_objective_active = MinimapObjectiveLayer.has_contested(_last_objective_markers)
 	_last_blips = _collect_blips()
 	_blip_counts = _count_blips(_last_blips)
 	_view_polygon = _compute_view_polygon()
@@ -517,6 +537,9 @@ func _is_blip_visible(entity: Variant, _kind: StringName, owner_id: int, local_i
 	if local_id > 0 and owner_id == local_id:
 		return true
 	if owner_id == 0:
+		# Live animals follow unit visibility; explored static resources stay blipped.
+		if FogVisibilityPresenter.is_live_animal_entity(entity):
+			return _as_bool(_world.call("is_entity_visible_to", local_id, entity), false)
 		var has_position_check: bool = false
 		var discovered: bool = false
 		if _world.has_method("is_position_explored_to"):
@@ -689,6 +712,7 @@ func _draw() -> void:
 	var map: Rect2 = get_map_rect()
 	_draw_terrain(map)
 	_draw_fog(map)
+	MinimapObjectiveLayer.draw(self, _last_objective_markers, _pulse_time, font)
 	_draw_view_polygon()
 	var local_id: int = _local_player_id()
 	for blip: Dictionary in _last_blips:

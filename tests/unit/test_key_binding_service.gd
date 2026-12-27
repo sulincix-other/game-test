@@ -48,7 +48,7 @@ func _mouse_trigger(button: int) -> InputEventMouseButton:
 
 func test_defaults_cover_every_managed_action_from_project_input_map() -> void:
 	var actions: Array[StringName] = KeyBindingService.get_actions()
-	assert_eq(actions.size(), 39, "39 managed actions")
+	assert_eq(actions.size(), 40, "40 managed actions including toggle_help")
 	assert_eq(actions.size(), KeyBindingService.ACTION_SPECS.size())
 	assert_eq(KeyBindingService.get_save_path(), TEMP_PATH, "test override controls save path")
 	for action: StringName in actions:
@@ -68,12 +68,18 @@ func test_defaults_cover_every_managed_action_from_project_input_map() -> void:
 	assert_eq(KeyBindingService.get_primary_key_label(&"hero_skill_mount"), "1")
 	assert_eq(KeyBindingService.get_action_label(&"hero_skill_mend"), "Hero skill: Mend")
 	assert_eq(KeyBindingService.get_action_group(&"toggle_combat_log"), KeyBindingService.GROUP_HERO)
+	assert_eq(KeyBindingService.get_actions_in_group(KeyBindingService.GROUP_HERO).size(), 10, "HERO & ACTIONS group has ten actions")
+	assert_true(KeyBindingService.has_action(&"toggle_help"), "toggle_help is a managed action")
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F1"] as Array[String], "toggle_help defaults to F1")
+	assert_eq(KeyBindingService.get_primary_key_label(&"toggle_help"), "F1")
+	assert_eq(KeyBindingService.get_action_label(&"toggle_help"), "Help Codex")
+	assert_eq(KeyBindingService.get_action_group(&"toggle_help"), KeyBindingService.GROUP_MATCH)
+	assert_eq(
+		KeyBindingService.get_actions_in_group(KeyBindingService.GROUP_MATCH).size(), 4,
+		"MATCH & HUD group has four actions (Help, Cancel, HUD, Restart)"
+	)
 	assert_false(KeyBindingService.has_action(&"bogus_action"))
 	assert_false(KeyBindingService.reset_action(&"bogus_action"), "unknown action reset rejected")
-	assert_eq(
-		KeyBindingService.get_actions_in_group(KeyBindingService.GROUP_MATCH).size(), 3,
-		"MATCH & HUD group has three actions"
-	)
 	assert_eq(int(KeyBindingService.rebind(&"bogus_action", _key(KEY_I)).get("reason", "") == "unknown_action"), 1)
 	assert_eq(KeyBindingService.format_event_label(_key(KEY_ESCAPE)), "Esc")
 	assert_eq(KeyBindingService.format_event_label(_mouse_trigger(MOUSE_BUTTON_MIDDLE)), "Middle Click")
@@ -162,6 +168,48 @@ func test_conflict_detection_swap_and_swap_blocked() -> void:
 	KeyBindingService.reset_all()
 	assert_true(InputMap.event_is_action(_key_trigger(KEY_M), &"hero_skill_mount") == false, "M freed after reset")
 	assert_true(InputMap.event_is_action(_key_trigger(KEY_1), &"hero_skill_mount"), "1 restored for hero skill Mount")
+
+
+func test_toggle_help_rebinds_persists_detects_conflicts_and_resets() -> void:
+	# Default F1 binding is live in InputMap.
+	assert_true(InputMap.event_is_action(_key_trigger(KEY_F1), &"toggle_help"), "F1 opens Help by default")
+	# Rebind to a free key: applies live, marks rebound, survives save/load.
+	var result: Dictionary = KeyBindingService.rebind(&"toggle_help", _key(KEY_F9))
+	assert_true(bool(result.get("ok", false)), "toggle_help rebinds to F9: %s" % str(result))
+	assert_eq(String(result.get("reason", "")), "ok")
+	assert_true(KeyBindingService.is_rebound(&"toggle_help"))
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F9"] as Array[String])
+	assert_true(InputMap.event_is_action(_key_trigger(KEY_F9), &"toggle_help"), "F9 opens Help live")
+	assert_false(InputMap.event_is_action(_key_trigger(KEY_F1), &"toggle_help"), "F1 released after rebind")
+	assert_true(KeyBindingService.save(), "keybinds save")
+	KeyBindingService.reset_all()
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F1"] as Array[String], "reset_all restores F1")
+	assert_false(KeyBindingService.is_rebound(&"toggle_help"))
+	assert_true(KeyBindingService.load_and_apply(TEMP_PATH), "saved keybinds load")
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F9"] as Array[String], "rebound Help key persisted")
+	assert_true(InputMap.event_is_action(_key_trigger(KEY_F9), &"toggle_help"), "loaded Help key applied to InputMap")
+	# Conflict detection: H belongs to toggle_hud; rejected without swap, swapped with it.
+	var conflict: Dictionary = KeyBindingService.rebind(&"toggle_help", _key(KEY_H))
+	assert_false(bool(conflict.get("ok", true)), "H conflicts with the HUD toggle")
+	assert_eq(String(conflict.get("reason", "")), "conflict")
+	assert_eq(conflict.get("conflict_action"), &"toggle_hud")
+	assert_eq(String(conflict.get("conflict_label", "")), "Hide / show HUD")
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F9"] as Array[String], "conflict changes nothing")
+	var swapped: Dictionary = KeyBindingService.rebind(&"toggle_help", _key(KEY_H), true)
+	assert_true(bool(swapped.get("ok", false)), "swap accepted: %s" % str(swapped))
+	assert_eq(String(swapped.get("reason", "")), "swapped")
+	assert_eq(swapped.get("conflict_action"), &"toggle_hud")
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["H"] as Array[String])
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_hud"), ["F9", "F10"] as Array[String], "HUD toggle receives the old Help key")
+	assert_true(InputMap.event_is_action(_key_trigger(KEY_H), &"toggle_help"), "H opens Help after swap")
+	# Per-action reset restores only toggle_help.
+	assert_true(KeyBindingService.reset_action(&"toggle_help"))
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F1"] as Array[String])
+	assert_false(KeyBindingService.is_rebound(&"toggle_help"))
+	assert_true(InputMap.event_is_action(_key_trigger(KEY_F1), &"toggle_help"), "F1 restored in InputMap")
+	assert_true(KeyBindingService.is_rebound(&"toggle_hud"), "other rebound action untouched by single reset")
+	KeyBindingService.reset_all()
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_hud"), ["H", "F10"] as Array[String], "reset_all restores HUD toggle")
 
 
 func test_persistence_round_trip_and_corrupt_or_invalid_files_fall_back() -> void:

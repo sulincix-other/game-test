@@ -184,7 +184,7 @@ static func get_controls_groups() -> Array[Dictionary]:
 				_action_row("Select all army", [&"select_all_army"], "Select every fighting unit you own."),
 				_action_row(
 					"Carry sheep (modifier)", [&"carry_sheep"],
-					"Hold this modifier and right-click a live sheep to carry it. Plain right-click slaughters it."
+					"Hold this modifier and right-click a live sheep to pick it up and carry it instead of slaughtering it. Plain right-click slaughters the sheep."
 				),
 				_action_row("Control groups 1 to 5", [&"group_1", &"group_2", &"group_3", &"group_4", &"group_5"],
 					"Assign and recall control groups for fast selection."),
@@ -192,7 +192,7 @@ static func get_controls_groups() -> Array[Dictionary]:
 		},
 		{
 			"name": "HERO MODE",
-			"note": "Hero mode swaps the RTS camera for third-person control of your nation hero.",
+			"note": "Hero mode swaps the RTS camera for third-person control of your nation hero. Use Warhorse to mount or dismiss your animated warhorse.",
 			"rows": [
 				_action_row(
 					"Toggle hero mode", [&"toggle_hero_mode"],
@@ -203,11 +203,14 @@ static func get_controls_groups() -> Array[Dictionary]:
 					"Move the hero relative to the camera. Mouse look steers the camera; the wheel zooms."
 				),
 				_action_row("Sprint", [&"hero_sprint"], "Hold Shift to sprint in hero mode."),
-				_action_row("Aim ranged attack", [&"hero_ranged_aim"], "Hold right mouse to aim a ranged hero."),
-				_action_row("Shoot / strike", [&"hero_attack"], "Left-click to shoot or strike in a melee cone."),
+				_action_row("Aim ranged attack", [&"hero_ranged_aim"], "Hold right mouse to aim with a ranged hero; the amber reticle shows the aim line."),
+				_action_row("Shoot / strike", [&"hero_attack"], "Left-click to loose the aimed shot with a ranged hero or strike in a melee cone. A miss shows a notice."),
 				_action_row(
 					"Hero skills 1 to 4", [&"hero_skill_mount", &"hero_skill_mend", &"hero_skill_retinue", &"hero_skill_nation"],
-					"Warhorse, Mend Allies, Call Retinue and your nation skill. Full details are in Heroes & Abilities."
+					"%s Warhorse (mount/dismount), %s Mend Allies, %s Call Retinue, %s your nation skill. Full details are in Heroes & Abilities." % [
+						_action_first_key(&"hero_skill_mount", "1"), _action_first_key(&"hero_skill_mend", "2"),
+						_action_first_key(&"hero_skill_retinue", "3"), _action_first_key(&"hero_skill_nation", "4"),
+					]
 				),
 			],
 		},
@@ -215,8 +218,8 @@ static func get_controls_groups() -> Array[Dictionary]:
 			"name": "MATCH & HUD",
 			"note": "Mouse wheel zooms the camera; over the command menu it flips pages.",
 			"rows": [
-				_action_row("Combat log", [&"toggle_combat_log"], "Open or close the combat log inside the command menu."),
-				_action_row("Help Codex", [&"toggle_help"], "Open this Help Codex during a match. Esc closes it."),
+				_action_row("Combat log", [&"toggle_combat_log"], "Open or close the combat log inside the command menu; newest entries appear first."),
+				_action_row("Help Codex", [&"toggle_help"], "Open this Help Codex during a match. Esc closes it. Rebind this key in Settings, Controls."),
 				_action_row("Hide / show HUD", [&"toggle_hud"], "Toggle the HUD on and off."),
 				_action_row(
 					"Cancel action / Pause menu", [&"cancel_action"],
@@ -356,6 +359,12 @@ static func get_action_keys_text(action: StringName, fallback: String = "") -> S
 	if labels.is_empty():
 		return fallback
 	return " / ".join(labels)
+
+
+## Primary (first) key label for [param action], or [param fallback] when unbound.
+static func _action_first_key(action: StringName, fallback: String) -> String:
+	var labels: Array[String] = get_action_keys(action)
+	return labels[0] if not labels.is_empty() else fallback
 
 
 static func format_event_label(event: InputEvent) -> String:

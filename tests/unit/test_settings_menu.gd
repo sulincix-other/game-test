@@ -18,7 +18,7 @@ const REQUIRED_ACTIONS: Array[StringName] = [
 	&"toggle_hero_mode", &"hero_sprint", &"hero_attack", &"hero_ranged_aim",
 	&"hero_skill_mount", &"hero_skill_mend", &"hero_skill_retinue", &"hero_skill_nation",
 	&"carry_sheep", &"toggle_combat_log",
-	&"cancel_action", &"toggle_hud", &"restart_match",
+	&"cancel_action", &"toggle_hud", &"restart_match", &"toggle_help",
 ]
 
 
@@ -421,7 +421,7 @@ func test_controls_tab_rows_cover_required_actions_from_input_map() -> void:
 			seen_actions.append(action_name)
 			labels_by_action[action_name] = row_label
 			keys_by_action[action_name] = keys
-	assert_eq(KeyBindingService.get_actions().size(), REQUIRED_ACTIONS.size(), "39 managed rebind actions")
+	assert_eq(KeyBindingService.get_actions().size(), REQUIRED_ACTIONS.size(), "40 managed rebind actions including Help Codex")
 	for action: StringName in REQUIRED_ACTIONS:
 		assert_true(InputMap.has_action(action), "InputMap has %s" % action)
 		assert_true(KeyBindingService.has_action(action), "KeyBindingService manages %s" % action)
@@ -433,6 +433,7 @@ func test_controls_tab_rows_cover_required_actions_from_input_map() -> void:
 			assert_true(row_keys.has(expected_key), "%s row lists key %s from InputMap" % [action, expected_key])
 		assert_not_null(overlay.get_rebind_button(action), "Rebind button exists for %s" % action)
 	# Specific labels required by the contract.
+	assert_eq(labels_by_action.get(&"toggle_help", ""), "Help Codex")
 	assert_eq(labels_by_action.get(&"cancel_action", ""), "Cancel action / Menu")
 	assert_eq(labels_by_action.get(&"toggle_hud", ""), "Hide / show HUD")
 	assert_eq(labels_by_action.get(&"restart_match", ""), "Restart / new skirmish")

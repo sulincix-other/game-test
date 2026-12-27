@@ -30,7 +30,10 @@ const GROUP_HERO: String = "HERO & ACTIONS"
 const GROUP_MATCH: String = "MATCH & HUD"
 const GROUP_ORDER: Array[String] = [GROUP_CAMERA, GROUP_SELECTION, GROUP_HERO, GROUP_MATCH]
 
-## Every managed action exists in project.godot's InputMap.
+## Every managed action exists in project.godot's InputMap. `toggle_help`
+## (default F1) is included so the Help Codex key can be rebound, persisted and
+## reset like every other binding; SettingsOverlay's Controls tab and the
+## in-match HUD/overlay read the live InputMap, so they update automatically.
 const ACTION_SPECS: Array[Dictionary] = [
 	{"action": &"camera_pan_up", "label": "Pan up", "group": GROUP_CAMERA},
 	{"action": &"camera_pan_down", "label": "Pan down", "group": GROUP_CAMERA},
@@ -68,6 +71,7 @@ const ACTION_SPECS: Array[Dictionary] = [
 	{"action": &"hero_skill_nation", "label": "Hero skill: Nation", "group": GROUP_HERO},
 	{"action": &"carry_sheep", "label": "Carry sheep", "group": GROUP_HERO},
 	{"action": &"toggle_combat_log", "label": "Combat log", "group": GROUP_HERO},
+	{"action": &"toggle_help", "label": "Help Codex", "group": GROUP_MATCH},
 	{"action": &"cancel_action", "label": "Cancel action / Menu", "group": GROUP_MATCH},
 	{"action": &"toggle_hud", "label": "Hide / show HUD", "group": GROUP_MATCH},
 	{"action": &"restart_match", "label": "Restart / new skirmish", "group": GROUP_MATCH},

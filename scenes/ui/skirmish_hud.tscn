@@ -1,8 +1,10 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://scripts/presentation/skirmish/skirmish_hud.gd" id="1_hud"]
 [ext_resource type="Script" path="res://scripts/presentation/skirmish/skirmish_minimap.gd" id="2_minimap"]
 [ext_resource type="Script" path="res://scripts/presentation/skirmish/skirmish_command_menu.gd" id="3_menu"]
+[ext_resource type="Script" path="res://scripts/presentation/skirmish/territory_hud_panel.gd" id="4_territory"]
+[ext_resource type="Script" path="res://scripts/presentation/skirmish/match_result_panel.gd" id="5_resultpanel"]
 
 [sub_resource type="StyleBoxFlat" id="StyleCard"]
 bg_color = Color(0.0705882, 0.0862745, 0.109804, 0.93)
@@ -256,6 +258,18 @@ text = ""
 horizontal_alignment = 1
 vertical_alignment = 1
 autowrap_mode = 3
+
+[node name="TerritoryPanel" type="PanelContainer" parent="Root"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+offset_left = 20.0
+offset_top = 16.0
+offset_right = 324.0
+offset_bottom = 196.0
+mouse_filter = 2
+theme_type_variation = &"HudPanel"
+script = ExtResource("4_territory")
 
 [node name="Minimap" type="Control" parent="Root"]
 unique_name_in_owner = true
@@ -628,6 +642,13 @@ theme_override_font_sizes/font_size = 17
 text = ""
 horizontal_alignment = 1
 autowrap_mode = 3
+
+[node name="ResultDetails" type="VBoxContainer" parent="Root/ResultOverlay/ResultCenter/ResultPanel/ResultMargin/ResultColumn"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("5_resultpanel")
 
 [node name="ResultDivider" type="ColorRect" parent="Root/ResultOverlay/ResultCenter/ResultPanel/ResultMargin/ResultColumn"]
 custom_minimum_size = Vector2(0, 1)

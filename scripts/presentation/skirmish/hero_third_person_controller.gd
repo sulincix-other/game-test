@@ -409,6 +409,8 @@ func _on_ranged_shot_resolved(shot: Dictionary) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _controls_enabled:
 		return
+	if TextFocusGuard.has_text_focus(self):
+		return
 	if event.is_action_pressed("toggle_hero_mode"):
 		toggle_hero_mode()
 		get_viewport().set_input_as_handled()
@@ -461,15 +463,19 @@ func _physics_process(delta: float) -> void:
 		_handle_hero_lost()
 		return
 	_hero = hero
-	set_ranged_aiming(Input.is_action_pressed("hero_ranged_aim"))
+	var text_focused: bool = TextFocusGuard.has_text_focus(self)
+	set_ranged_aiming(not text_focused and Input.is_action_pressed("hero_ranged_aim"))
 	_physics_prev_pos = _physics_curr_pos
 	_physics_curr_pos = hero.global_position
 	if _world == null or not _world.has_method("request_hero_move_input"):
 		return
-	var move_axis: Vector2 = Input.get_vector("camera_pan_left", "camera_pan_right", "camera_pan_up", "camera_pan_down")
+	var move_axis: Vector2 = Vector2.ZERO
+	var sprinting: bool = false
+	if not text_focused:
+		move_axis = Input.get_vector("camera_pan_left", "camera_pan_right", "camera_pan_up", "camera_pan_down")
+		sprinting = Input.is_action_pressed("hero_sprint")
 	var move_direction: Vector3 = SkirmishHeroRules.move_direction_from_input(move_axis, _yaw)
 	var look_direction: Vector3 = _get_camera_forward()
-	var sprinting: bool = Input.is_action_pressed("hero_sprint")
 	_sprinting_moving = sprinting and move_direction.length_squared() > 0.01
 	_world.call("request_hero_move_input", _local_player_id, hero.entity_id, move_direction, look_direction, delta, sprinting)
 	if _ranged_aiming:

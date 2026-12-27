@@ -14,9 +14,11 @@ func before_each() -> void:
 	_delete_temp()
 	GameSettings.load_settings(MISSING_PATH)
 	GameSettings.set_save_path_override(TEMP_PATH)
+	KeyBindingService.reset_action(&"toggle_help")
 
 
 func after_each() -> void:
+	KeyBindingService.reset_action(&"toggle_help")
 	GameSettings.set_save_path_override("")
 	_delete_temp()
 	GameSettings.load_settings(MISSING_PATH)
@@ -432,3 +434,123 @@ func test_restart_main_menu_signals_and_game_over_pause() -> void:
 	assert_eq(restarts[0], 3, "Restart button works at game over")
 	assert_false(match_scene.is_pause_menu_open(), "pause closed after game-over restart")
 
+
+func _rebind_key_event(code: int) -> InputEventKey:
+	var event := InputEventKey.new()
+	event.physical_keycode = code as Key
+	event.pressed = true
+	return event
+
+
+func _row_by_label(rows: Array[Dictionary], label: String) -> Dictionary:
+	for row: Dictionary in rows:
+		if String(row.get("label", "")) == label:
+			return row
+	return {}
+
+
+func test_pause_footer_and_help_overlay_reflect_rebound_help_key() -> void:
+	var menu: PauseMenu = await _spawn_pause_menu()
+	if menu == null:
+		return
+	menu.open()
+	await wait_physics_frames(1)
+	assert_eq(
+		menu.get_footer_hint_text(), "Esc — resume · F1 — Help · H / F10 — toggle HUD",
+		"default pause footer names F1"
+	)
+	var footer_label: Label = menu.get_node_or_null(^"%FooterHint") as Label
+	assert_not_null(footer_label, "FooterHint label is addressable")
+	if footer_label != null:
+		assert_eq(footer_label.text, menu.get_footer_hint_text(), "getter mirrors the rendered footer")
+
+	# Rebind through KeyBindingService, then refresh explicitly.
+	var rebind_result: Dictionary = KeyBindingService.rebind(&"toggle_help", _rebind_key_event(KEY_F9))
+	assert_true(bool(rebind_result.get("ok", false)), "toggle_help rebinds to F9: %s" % str(rebind_result))
+	menu.refresh_binding_hints()
+	assert_eq(
+		menu.get_footer_hint_text(), "Esc — resume · F9 — Help · H / F10 — toggle HUD",
+		"refresh_binding_hints updates the footer to the bound Help key"
+	)
+	if footer_label != null:
+		assert_eq(footer_label.text, "Esc — resume · F9 — Help · H / F10 — toggle HUD")
+	assert_true(menu.get_help_button().tooltip_text.contains("F9"), "Help button tooltip names the bound Help key")
+
+	# Rebinding again while the pause menu is open refreshes on its own.
+	assert_true(bool(KeyBindingService.rebind(&"toggle_help", _rebind_key_event(KEY_F8)).get("ok", false)), "toggle_help rebinds to F8")
+	await wait_physics_frames(2)
+	assert_eq(
+		menu.get_footer_hint_text(), "Esc — resume · F8 — Help · H / F10 — toggle HUD",
+		"open pause menu tracks live rebinds without manual refresh"
+	)
+	if footer_label != null:
+		assert_eq(footer_label.text, menu.get_footer_hint_text())
+
+	# Embedded Help Codex reflects the rebound key in its Controls row, footer and copy.
+	menu.get_help_button().pressed.emit()
+	await wait_physics_frames(1)
+	var overlay: HelpOverlay = menu.get_help_overlay()
+	assert_not_null(overlay, "pause menu hosts the codex")
+	if overlay != null and overlay.is_open():
+		var overlay_footer: Label = overlay.get_node(^"%FooterHintLabel") as Label
+		assert_true(overlay_footer.text.contains("F8"), "codex footer names F8")
+		overlay.select_section(&"controls")
+		await wait_physics_frames(1)
+		var control_rows: Array[Dictionary] = []
+		for card: Dictionary in overlay.get_section(&"controls").get("cards", []) as Array:
+			for raw_row: Variant in (card as Dictionary).get("rows", []) as Array:
+				control_rows.append(raw_row as Dictionary)
+		var help_row: Dictionary = _row_by_label(control_rows, "Help Codex")
+		assert_false(help_row.is_empty(), "Help Codex controls row exists")
+		if not help_row.is_empty():
+			assert_eq(help_row.get("keys", []) as Array, ["F8"] as Array, "codex Controls row shows F8")
+		overlay.select_section(&"victory")
+		await wait_physics_frames(1)
+		var flow_rows: Array[Dictionary] = []
+		for card: Dictionary in overlay.get_section(&"victory").get("cards", []) as Array:
+			for raw_row: Variant in (card as Dictionary).get("rows", []) as Array:
+				flow_rows.append(raw_row as Dictionary)
+		var flow_row: Dictionary = _row_by_label(flow_rows, "Help during a match")
+		assert_true(String(flow_row.get("detail", "")).contains("F8"), "victory flow copy names F8")
+	menu.close_help()
+	await wait_physics_frames(1)
+	assert_eq(
+		menu.get_footer_hint_text(), "Esc — resume · F8 — Help · H / F10 — toggle HUD",
+		"closing the codex keeps the rebound footer"
+	)
+
+	# Reset restores the default footer text.
+	assert_true(KeyBindingService.reset_action(&"toggle_help"), "reset toggle_help succeeds")
+	menu.refresh_binding_hints()
+	assert_eq(
+		menu.get_footer_hint_text(), "Esc — resume · F1 — Help · H / F10 — toggle HUD",
+		"resetting the Help key restores the F1 footer"
+	)
+	menu.close()
+
+
+
+func test_surrender_button_availability_and_confirm_dialog() -> void:
+	var menu: PauseMenu = await _spawn_pause_menu()
+	if menu == null:
+		return
+	var button: Button = menu.get_surrender_button()
+	assert_not_null(button, "surrender button exists in pause scene")
+	if button == null:
+		return
+	assert_false(menu.is_surrender_available(), "surrender unavailable by default without world API")
+	assert_false(button.visible, "Surrender button hidden by default")
+	assert_false(menu.open_surrender_confirm(), "confirmation cannot open while unavailable")
+	menu.set_surrender_available(true)
+	menu.open()
+	await wait_physics_frames(1)
+	assert_true(button.visible, "Surrender button shown when available")
+	button.pressed.emit()
+	assert_true(menu.is_surrender_confirm_open(), "Surrender opens confirmation modal")
+	assert_eq(menu.get_surrender_confirm_text(), "Surrender and end the match?")
+	assert_eq(menu.get_resume_button().focus_mode, Control.FOCUS_NONE, "modal blocks pause buttons")
+	menu.close_surrender_confirm()
+	assert_false(menu.is_surrender_confirm_open(), "confirmation closes")
+	assert_true(menu.is_open(), "closing confirmation keeps pause open")
+	assert_eq(menu.get_resume_button().focus_mode, Control.FOCUS_ALL, "pause buttons focus again")
+	menu.close()

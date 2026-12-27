@@ -18,13 +18,22 @@ func before_each() -> void:
 	_delete_temp_settings()
 	GameSettings.load_settings("user://__missing_help_overlay_test.cfg")
 	GameSettings.set_save_path_override(TEMP_SETTINGS_PATH)
+	KeyBindingService.reset_action(&"toggle_help")
 	_set_window_size(Vector2i(1600, 900))
 
 
 func after_each() -> void:
+	KeyBindingService.reset_action(&"toggle_help")
 	GameSettings.set_save_path_override("")
 	_delete_temp_settings()
 	_set_window_size(Vector2i(1600, 900))
+
+
+func _key_event(code: int) -> InputEventKey:
+	var event := InputEventKey.new()
+	event.physical_keycode = code as Key
+	event.pressed = true
+	return event
 
 
 func _delete_temp_settings() -> void:
@@ -107,6 +116,12 @@ func _collect_section_strings(value: Variant, out: Array[String]) -> void:
 	elif value is Array:
 		for item: Variant in value as Array:
 			_collect_section_strings(item, out)
+
+
+func _section_strings(section: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	_collect_section_strings(section, out)
+	return out
 
 
 # ---------------------------------------------------------------------------
@@ -224,15 +239,12 @@ func test_controls_reflect_live_input_map_and_rebinds() -> void:
 	for expected: String in ["CAMERA", "SELECTION & ORDERS", "HERO MODE", "MATCH & HUD", "Right Click", "Left Click", "Carry sheep (modifier)", "Help Codex", "Combat log"]:
 		assert_true(text.contains(expected), "controls section renders '%s'" % expected)
 
-	# Rebinding the InputMap updates the generated rows the next time help opens.
-	var original_events: Array[InputEvent] = []
-	for event: InputEvent in InputMap.action_get_events(&"toggle_help"):
-		original_events.append(event.duplicate(true) as InputEvent)
-	InputMap.action_erase_events(&"toggle_help")
-	var rebound := InputEventKey.new()
-	rebound.physical_keycode = KEY_F2
-	rebound.pressed = true
-	InputMap.action_add_event(&"toggle_help", rebound)
+	# Rebinding through KeyBindingService updates every generated Help reference
+	# the next time the codex opens (Controls row, footer and match-flow copy).
+	assert_true(KeyBindingService.has_action(&"toggle_help"), "KeyBindingService manages toggle_help")
+	var rebind_result: Dictionary = KeyBindingService.rebind(&"toggle_help", _key_event(KEY_F9))
+	assert_true(bool(rebind_result.get("ok", false)), "toggle_help rebinds to F9: %s" % str(rebind_result))
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F9"] as Array[String])
 	overlay.close()
 	overlay.open(&"controls")
 	await _wait_frames(1)
@@ -241,13 +253,98 @@ func test_controls_reflect_live_input_map_and_rebinds() -> void:
 		for row: Dictionary in (card as Dictionary).get("rows", []) as Array:
 			rebound_rows.append(row as Dictionary)
 	var rebound_help: Dictionary = _find_row(rebound_rows, "Help Codex")
-	assert_eq(rebound_help.get("keys", []) as Array, ["F2"] as Array, "rebound Help key appears in Controls")
+	assert_eq(rebound_help.get("keys", []) as Array, ["F9"] as Array, "rebound Help key appears in Controls")
 	var footer: Label = overlay.get_node(^"%FooterHintLabel") as Label
-	assert_true(footer.text.contains("F2"), "footer hint reflects rebound Help key")
-	assert_true(_rendered_text(overlay).contains("F2"), "rendered key chip reflects rebound Help key")
-	InputMap.action_erase_events(&"toggle_help")
-	for event: InputEvent in original_events:
-		InputMap.action_add_event(&"toggle_help", event)
+	assert_true(footer.text.contains("F9"), "footer hint reflects rebound Help key")
+	assert_false(footer.text.contains("F1"), "old Help key is gone from the footer")
+	assert_true(_rendered_text(overlay).contains("F9"), "rendered key chip reflects rebound Help key")
+	overlay.select_section(&"victory")
+	await _wait_frames(1)
+	var victory_rows: Array[Dictionary] = []
+	for card: Dictionary in overlay.get_section(&"victory").get("cards", []) as Array:
+		for row: Dictionary in (card as Dictionary).get("rows", []) as Array:
+			victory_rows.append(row as Dictionary)
+	var help_flow_row: Dictionary = _find_row(victory_rows, "Help during a match")
+	assert_false(help_flow_row.is_empty(), "match-flow help row exists")
+	if not help_flow_row.is_empty():
+		assert_true(String(help_flow_row.get("detail", "")).contains("F9"), "match-flow help copy uses the rebound key")
+	assert_eq(help_flow_row.get("keys", []) as Array, ["F9"] as Array, "match-flow help chips use the rebound key")
+	KeyBindingService.reset_action(&"toggle_help")
+	overlay.close()
+	overlay.open(&"controls")
+	await _wait_frames(1)
+	assert_true(_rendered_text(overlay).contains("F1"), "Help key returns to F1 after reset")
+	overlay.close()
+
+
+func test_gameplay_copy_matches_current_mechanics() -> void:
+	var overlay: HelpOverlay = await _spawn_overlay()
+	if overlay == null:
+		return
+	var sections: Array[Dictionary] = overlay.get_sections()
+	var by_id: Dictionary = {}
+	var all_strings: Array[String] = []
+	for section: Dictionary in sections:
+		by_id[section.get("id", &"") as StringName] = section
+		_collect_section_strings(section, all_strings)
+	var all_text: String = "\n".join(all_strings)
+
+	# Controls: F1 Help, L combat log, T hero mode, 1-4 hero skills, carry modifier.
+	overlay.open(&"controls")
+	await _wait_frames(1)
+	var controls_text: String = _rendered_text(overlay)
+	for expected: String in ["Help Codex", "Combat log", "Toggle hero mode", "Hero skills 1 to 4", "Carry sheep (modifier)", "Aim ranged attack", "Shoot / strike", "Warhorse (mount/dismount)"]:
+		assert_true(controls_text.contains(expected), "Controls shows '%s'" % expected)
+
+	# Economy: 1x1 trees/wood stacks, single high-value gold/stone nodes, sheep,
+	# deer/boar behavior, fish shoals and Fishing Boats from a Dock.
+	var economy_text: String = "\n".join(_section_strings(by_id.get(&"economy", {}) as Dictionary))
+	for expected: String in [
+		"1×1 tile", "Compact wood stacks", "single high-value", "home gold node", "contested gold nodes",
+		"no clusters", "Deer graze", "bolt away", "Boar", "enrage", "lure and kite",
+		"Fish shoals", "lakes, ponds, oasis pools", "open sea or ocean water", "not rivers",
+		"Fishing Boats", "trained at a Dock", "land Workers and soldiers cannot",
+	]:
+		assert_true(economy_text.contains(expected), "Economy copy mentions '%s'" % expected)
+
+	# Heroes: mount/dismount warhorse +45%, ranged aim RMB / shoot LMB, recall.
+	var heroes_text: String = "\n".join(_section_strings(by_id.get(&"heroes", {}) as Dictionary))
+	for expected: String in [
+		"Warhorse mount / dismount", "animated warhorse", "+45%", "right mouse to aim",
+		"left-click to shoot", "Paid recall at the Town Center", "completed Town Center",
+	]:
+		assert_true(heroes_text.contains(expected), "Heroes copy mentions '%s'" % expected)
+	var warhorse_entry: Dictionary = {}
+	for entry: Dictionary in HelpContentBuilder.get_hero_skill_abilities():
+		if String(entry.get("display_name", "")) == "Warhorse":
+			warhorse_entry = entry
+	assert_false(warhorse_entry.is_empty(), "Warhorse ability entry exists")
+	if not warhorse_entry.is_empty():
+		assert_true(String(warhorse_entry.get("summary", "")).contains("+45%"), "Warhorse summary keeps the mounted speed bonus")
+		assert_eq(warhorse_entry.get("keys", []) as Array, ["1"] as Array, "Warhorse stays on key slot 1")
+
+	# Map: explored dim static scenery/resources, unexplored black, 1x1 obstacles,
+	# buildings solid, walls/gates, fish waters.
+	var map_text: String = "\n".join(_section_strings(by_id.get(&"map", {}) as Dictionary))
+	for expected: String in [
+		"Unexplored ground", "Pure black", "Move a unit or building's vision into unexplored cells",
+		"Explored ground", "stay visible dimmed", "selected and gathered", "Enemies & wild animals",
+		"Mountains", "Impassable", "Hills", "Walkable high ground", "Water & fords",
+		"1×1 tile", "Compact wood stacks", "Buildings are solid", "Construction sites, Fields, Docks and Shipyards do not block",
+		"Walls & gates", "friendly units approaching open a gate", "Enemies cannot trigger a gate",
+		"only be damaged by siege units", "breached walls leave permanent passage",
+	]:
+		assert_true(map_text.contains(expected), "Map copy mentions '%s'" % expected)
+
+	# Victory / HUD: contextual world health bars + dynamic Help key wording.
+	var victory_text: String = "\n".join(_section_strings(by_id.get(&"victory", {}) as Dictionary))
+	for expected: String in [
+		"World health bars", "Contextual, only when needed", "under construction", "upgrading",
+		"soldiers that are selected, fighting, damaged", "Workers, resource nodes and animals never show bars",
+		"hero mode",
+	]:
+		assert_true(victory_text.contains(expected), "HUD copy mentions '%s'" % expected)
+	assert_true(all_text.contains("1×1"), "codex mentions 1×1 tile occupancy")
 	overlay.close()
 
 

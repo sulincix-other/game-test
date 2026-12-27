@@ -14,6 +14,7 @@ func before_each() -> void:
 	OnboardingHints.set_save_path_override(TEMP_ONBOARDING_PATH)
 	OnboardingHints.clear_seen()
 	OnboardingHints.set_force_visible(true)
+	KeyBindingService.reset_action(&"toggle_help")
 	GameSettings.set_save_path_override(TEMP_SETTINGS_PATH)
 	GameSettings.load_settings(MISSING_SETTINGS_PATH)
 	var window: Window = get_scene_tree().root
@@ -22,6 +23,7 @@ func before_each() -> void:
 
 
 func after_each() -> void:
+	KeyBindingService.reset_action(&"toggle_help")
 	OnboardingHints.set_force_visible(false)
 	OnboardingHints.set_save_path_override("")
 	OnboardingHints.clear_seen()
@@ -138,6 +140,21 @@ func test_hint_sequence_is_data_driven_and_uses_live_keys() -> void:
 		assert_false(hint.contains("...") or hint.contains("…"), "hint has no ellipsis: %s" % hint)
 		for character: String in TURKISH_CHARACTERS:
 			assert_false(hint.contains(character), "hint has no Turkish characters: %s" % hint)
+
+
+func test_hint_four_tracks_a_rebound_help_key() -> void:
+	assert_true(KeyBindingService.has_action(&"toggle_help"), "KeyBindingService manages toggle_help")
+	var event := InputEventKey.new()
+	event.physical_keycode = KEY_F9
+	event.pressed = true
+	var result: Dictionary = KeyBindingService.rebind(&"toggle_help", event)
+	assert_true(bool(result.get("ok", false)), "toggle_help rebinds to F9: %s" % str(result))
+	var hints: Array[String] = OnboardingHints.get_hints()
+	assert_true(hints[3].contains("F9"), "hint 4 names the rebound Help key: %s" % hints[3])
+	assert_false(hints[3].contains("F1"), "hint 4 drops the old Help key")
+	assert_true(hints[3].contains("L"), "hint 4 still names the combat log key")
+	assert_true(KeyBindingService.reset_action(&"toggle_help"), "reset toggle_help succeeds")
+	assert_true(OnboardingHints.get_hints()[3].contains("F1"), "hint 4 returns to F1 after reset")
 
 
 # ---------------------------------------------------------------------------

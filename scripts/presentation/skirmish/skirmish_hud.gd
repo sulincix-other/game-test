@@ -30,6 +30,9 @@ signal hero_skill_requested(ability_id: StringName)
 signal research_panel_toggled(open: bool)
 signal combat_log_toggled(open: bool)
 signal menu_requested()
+## Rich result overlay intents (Rematch / Return to Menu buttons).
+signal result_rematch_requested()
+signal result_menu_requested()
 signal chat_message_submitted(channel: StringName, text: String)
 ## Fired when the Help Codex overlay opens (true) or closes (false) from the HUD.
 signal help_toggled(open: bool)
@@ -131,10 +134,12 @@ const CONTROLS_HELP_ROWS: Array[Dictionary] = [
 @onready var _feedback_label: Label = %FeedbackLabel
 @onready var _command_menu: SkirmishCommandMenu = %CommandMenu
 @onready var _minimap: SkirmishMinimap = %Minimap
+@onready var _territory_panel: TerritoryHudPanel = %TerritoryPanel
 @onready var _result_overlay: Control = %ResultOverlay
 @onready var _result_title_label: Label = %ResultTitleLabel
 @onready var _result_message_label: Label = %ResultMessageLabel
 @onready var _result_prompt_label: Label = %ResultPromptLabel
+@onready var _result_details: MatchResultPanel = %ResultDetails
 @onready var _hud_hidden_hint: PanelContainer = %HudHiddenHint
 @onready var _hud_hidden_hint_label: Label = %HudHiddenHintLabel
 @onready var _resource_column: PanelContainer = %ResourceColumn
@@ -241,6 +246,8 @@ var _result_visible: bool = false
 var _result_title: String = ""
 var _result_message: String = ""
 var _result_prompt_text: String = SkirmishHudFormat.RESULT_PROMPT_TEXT
+var _result_rich: bool = false
+var _result_view: Dictionary = {}
 var _toast_normal_style: StyleBox = null
 var _toast_error_style: StyleBox = null
 var _result_cue_label: Label = null
@@ -272,7 +279,11 @@ func _ready() -> void:
 	_toast_error_style = _make_toast_style()
 	_feedback_toast.visible = false
 	_result_overlay.visible = false
+	_result_details.rematch_requested.connect(_on_result_rematch_pressed)
+	_result_details.return_to_menu_requested.connect(_on_result_menu_pressed)
+	_result_details.visible = false
 	_hud_hidden_hint.visible = false
+	_territory_panel.configure(_world as Node3D, _local_player_id)
 	_setup_resource_column()
 	_setup_top_bar()
 	_building_thumbnails = IconThumbnailCache.new()
@@ -303,6 +314,7 @@ func _ready() -> void:
 func configure(world: Node3D) -> void:
 	_world = world
 	if is_node_ready():
+		_territory_panel.configure(_world, _local_player_id)
 		_apply_bottom_band_layout()
 		_refresh_command_menu()
 		refresh_resource_insights()
@@ -370,19 +382,33 @@ func _input(event: InputEvent) -> void:
 		_handle_shortcut_input(event)
 		return
 	if event is InputEventMouseMotion and _result_visible:
+		# Rich result panels host clickable buttons; let GUI hover reach them
+		# (the full-screen backdrop still blocks world input).
+		if _result_rich:
+			return
 		get_viewport().set_input_as_handled()
 		return
 	if not (event is InputEventMouseButton):
 		return
 	var mouse_event: InputEventMouseButton = event as InputEventMouseButton
+	var blurred_chat_click: bool = false
 	if (
-		mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_LEFT
+		mouse_event.pressed
+		and mouse_event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]
 		and _chat_input != null and _chat_input.has_focus()
 		and not _is_point_over_chat_ui(mouse_event.position)
 	):
 		_chat_input.release_focus()
 		_close_chat_log(true)
+		blurred_chat_click = true
 	if _result_visible:
+		if _result_rich:
+			return
+		get_viewport().set_input_as_handled()
+		return
+	if blurred_chat_click and not _is_event_over_gui_control(mouse_event):
+		# The click that blurs chat over the world is consumed so it never
+		# turns into a stray selection or move order.
 		get_viewport().set_input_as_handled()
 		return
 	if _is_point_over_minimap(mouse_event.position):
@@ -410,10 +436,11 @@ func _input(event: InputEvent) -> void:
 ## directly). Inert otherwise, and never steals keys from chat typing or the
 ## result overlay.
 func _handle_shortcut_input(event: InputEvent) -> void:
-	var chat_focused: bool = _chat_input != null and _chat_input.has_focus()
+	# Any focused text field (chat box, Help search, ...) owns its keystrokes.
+	var text_focused: bool = TextFocusGuard.is_text_input_focused(get_viewport())
 	# First-match hint card: Enter/click advances, Esc dismisses. Never steals
-	# keys while the chat box is focused or the result overlay is up.
-	if not chat_focused and not _result_visible and _onboarding_hint_active:
+	# keys while a text field is focused or the result overlay is up.
+	if not text_focused and not _result_visible and _onboarding_hint_active:
 		if _is_onboarding_confirm_event(event):
 			advance_onboarding_hint()
 			get_viewport().set_input_as_handled()
@@ -423,7 +450,7 @@ func _handle_shortcut_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	# Help Codex shortcut (toggle_help, F1 by default).
-	if not chat_focused and InputMap.has_action(&"toggle_help") and event.is_action_pressed(&"toggle_help"):
+	if not text_focused and InputMap.has_action(&"toggle_help") and event.is_action_pressed(&"toggle_help"):
 		if is_help_open():
 			close_help()
 		else:
@@ -432,7 +459,7 @@ func _handle_shortcut_input(event: InputEvent) -> void:
 		return
 	if _result_visible or not InputMap.has_action(&"toggle_combat_log"):
 		return
-	if chat_focused:
+	if text_focused:
 		return
 	if event.is_action_pressed(&"toggle_combat_log"):
 		toggle_combat_log()
@@ -825,6 +852,10 @@ func _apply_result_view() -> void:
 		_close_chat_log(true)
 	_refresh_chat_input_state()
 	_result_overlay.visible = _hud_visible and _result_visible
+	if _result_details != null:
+		if _result_visible and _result_rich and not _result_view.is_empty():
+			_result_details.apply_view(_result_view)
+		_result_details.visible = _result_visible and _result_rich
 	_result_title_label.text = _result_title
 	_result_message_label.text = _result_message
 	_result_prompt_label.text = _result_prompt_text
@@ -1852,23 +1883,114 @@ func _on_feedback_timeout(sequence: int) -> void:
 	_apply_feedback_view()
 
 
+## Legacy compact result (custom title/message, no detailed stats/buttons).
 func show_result(title: String, message: String) -> void:
 	_result_visible = true
+	_result_rich = false
+	_result_view = {}
 	_result_title = title
 	_result_message = message
 	_result_prompt_text = SkirmishHudFormat.RESULT_PROMPT_TEXT
+	if is_node_ready():
+		_result_details.clear()
+		_apply_result_view()
+
+
+## Rich match result built from the authoritative snapshot via MatchResultModel.
+func show_match_result(snapshot: Dictionary) -> void:
+	var view: Dictionary = MatchResultModel.build_view(snapshot)
+	_result_visible = true
+	_result_rich = true
+	_result_view = view.duplicate(true)
+	_result_title = str(view.get("title", "DRAW"))
+	_result_message = str(view.get("message", ""))
+	_result_prompt_text = str(view.get("prompt_text", MatchResultModel.RESULT_PROMPT_TEXT))
 	if is_node_ready():
 		_apply_result_view()
 
 
 func hide_result() -> void:
 	_result_visible = false
+	_result_rich = false
+	_result_view = {}
 	if is_node_ready():
+		_result_details.clear()
 		_apply_result_view()
 
 
 func is_result_visible() -> bool:
 	return _result_visible
+
+
+func is_result_rich() -> bool:
+	return _result_visible and _result_rich
+
+
+func get_result_details_panel() -> MatchResultPanel:
+	return _result_details if is_node_ready() else null
+
+
+func get_result_view() -> Dictionary:
+	return _result_view.duplicate(true)
+
+
+func get_result_reason_text() -> String:
+	if _result_details != null and _result_rich:
+		return _result_details.get_reason_text()
+	return str(_result_view.get("reason_text", ""))
+
+
+func get_result_stats() -> Array[Dictionary]:
+	if _result_details != null and _result_rich and _result_details.is_node_ready():
+		return _result_details.get_stat_rows()
+	var rows: Array[Dictionary] = []
+	var raw: Variant = _result_view.get("stats", [])
+	if raw is Array:
+		for row: Variant in raw as Array:
+			if row is Dictionary:
+				rows.append((row as Dictionary).duplicate(true))
+	return rows
+
+
+func are_result_buttons_visible() -> bool:
+	if not is_node_ready() or not _result_visible or not _result_rich:
+		return false
+	var button: Button = _result_details.get_rematch_button()
+	return _result_details.visible and button != null and button.is_visible_in_tree()
+
+
+func get_result_rematch_button() -> Button:
+	return _result_details.get_rematch_button() if is_node_ready() else null
+
+
+func get_result_return_button() -> Button:
+	return _result_details.get_return_button() if is_node_ready() else null
+
+
+## Emits [signal result_rematch_requested] if the Rematch button is clickable.
+func press_result_rematch() -> bool:
+	var button: Button = get_result_rematch_button()
+	if button == null or not _result_rich or not button.is_visible_in_tree():
+		return false
+	button.pressed.emit()
+	return true
+
+
+## Emits [signal result_menu_requested] if Return to Menu is clickable.
+func press_result_return_to_menu() -> bool:
+	var button: Button = get_result_return_button()
+	if button == null or not _result_rich or not button.is_visible_in_tree():
+		return false
+	button.pressed.emit()
+	return true
+
+
+func _on_result_rematch_pressed() -> void:
+	result_rematch_requested.emit()
+
+
+func _on_result_menu_pressed() -> void:
+	result_menu_requested.emit()
 
 
 func get_result_title() -> String:
@@ -1885,6 +2007,31 @@ func get_result_prompt_text() -> String:
 
 func get_result_overlay() -> Control:
 	return _result_overlay
+
+
+# --- Territory HUD widget ----------------------------------------------------
+
+func get_territory_panel() -> TerritoryHudPanel:
+	return _territory_panel if is_node_ready() else null
+
+
+func is_territory_hud_visible() -> bool:
+	return is_node_ready() and _territory_panel.visible and _territory_panel.is_active()
+
+
+func get_territory_view() -> Dictionary:
+	return _territory_panel.get_view() if is_node_ready() else {}
+
+
+## Re-reads territory state immediately (called on world territory signals).
+func refresh_territory_hud() -> void:
+	if is_node_ready() and _territory_panel != null:
+		_territory_panel.refresh()
+
+
+func set_territory_auto_process(enabled: bool) -> void:
+	if is_node_ready() and _territory_panel != null:
+		_territory_panel.set_auto_process(enabled)
 
 
 # --- Integrated CommandMenu view builder -------------------------------------
@@ -3613,6 +3760,8 @@ func set_input_controller(controller: Object) -> void:
 
 func set_local_player_id(player_id: int) -> void:
 	_local_player_id = player_id
+	if is_node_ready():
+		_territory_panel.set_local_player_id(player_id)
 	refresh_resource_insights()
 
 
@@ -3909,6 +4058,8 @@ func _setup_top_bar() -> void:
 	_chat_input.text_submitted.connect(_on_chat_input_submitted)
 	_chat_input.gui_input.connect(_on_chat_input_gui_input)
 	_chat_input.focus_entered.connect(_on_chat_input_focus_entered)
+	if _chat_box != null and not _chat_box.gui_input.is_connected(_on_chat_box_gui_input):
+		_chat_box.gui_input.connect(_on_chat_box_gui_input)
 	_chat_send_button.text = CHAT_SEND_BUTTON_TEXT
 	_chat_send_button.tooltip_text = CHAT_SEND_BUTTON_TOOLTIP
 	_chat_send_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -3969,6 +4120,35 @@ func _on_chat_input_focus_entered() -> void:
 	if _is_chat_input_editable():
 		_open_chat_log()
 		_chat_input.grab_focus()
+
+
+## Clicking anywhere on the chat bubble/box (glyph, padding, input) focuses
+## the text field instead of leaking the click to the world.
+func _on_chat_box_gui_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var mouse_event: InputEventMouseButton = event as InputEventMouseButton
+	if mouse_event.button_index != MOUSE_BUTTON_LEFT or not mouse_event.pressed:
+		return
+	if not _is_chat_input_editable():
+		return
+	_chat_box.accept_event()
+	focus_chat_input()
+
+
+## Focuses the compact chat input (opening the log) when chat is available.
+func focus_chat_input() -> bool:
+	if _chat_input == null or not _is_chat_input_editable():
+		return false
+	_open_chat_log()
+	if not _chat_input.has_focus():
+		_chat_input.grab_focus()
+	return _chat_input.has_focus()
+
+
+## True while any editable text field in this HUD's viewport owns focus.
+func is_text_input_focused() -> bool:
+	return TextFocusGuard.has_text_focus(self)
 
 
 func _on_chat_input_gui_input(event: InputEvent) -> void:

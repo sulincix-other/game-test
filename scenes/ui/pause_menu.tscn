@@ -158,6 +158,14 @@ layout_mode = 2
 focus_mode = 2
 text = "Restart Skirmish"
 
+[node name="SurrenderButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Buttons"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+focus_mode = 2
+text = "Surrender"
+
 [node name="MainMenuButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Buttons"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 40)
@@ -172,6 +180,7 @@ mouse_filter = 2
 color = Color(0.78, 0.635, 0.353, 0.24)
 
 [node name="FooterHint" type="Label" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+unique_name_in_owner = true
 theme_type_variation = &"MutedLabel"
 layout_mode = 2
 mouse_filter = 2

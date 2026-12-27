@@ -85,6 +85,9 @@ func set_camera_rig(camera_rig: Node) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _commands_enabled:
 		return
+	# Typing in chat/Help search must never issue world orders or hotkeys.
+	if TextFocusGuard.is_text_input_focused(get_viewport()):
+		return
 	if event is InputEventMouseMotion:
 		if _box_pressed:
 			handle_select_drag(_screen_position_from_event(event))
@@ -201,6 +204,7 @@ func handle_select_release(screen_position: Vector2, additive: bool = false) -> 
 	if _selection == null:
 		return
 	var units: Array = _collect_units_in_screen_rect(rect)
+	units.append_array(SkirmishLivestockInput.owned_sheep_in_screen_rect(_world, _local_player_id, rect, _camera, _is_entity_visible))
 	if units.is_empty():
 		if not additive:
 			_selection.clear()
@@ -314,8 +318,9 @@ func _handle_click_select(screen_position: Vector2, additive: bool, allow_double
 	else:
 		_last_click_entity = null
 		_last_click_time_ms = -100000
-	if additive and owned_by_local and kind == &"unit":
-		# Never mix inspected enemy/resource entities with commandable own units.
+	var own_sheep: bool = owned_by_local and kind == &"resource_node" and SkirmishLivestockInput.is_live_sheep(entity)
+	if additive and owned_by_local and (kind == &"unit" or own_sheep):
+		# Never mix inspected enemy/resource entities with commandable own entities.
 		if _selection.get_owned(_local_player_id).size() != _selection.get_count():
 			_selection.select_only(entity)
 		else:
@@ -346,12 +351,17 @@ func handle_command(screen_position: Vector2) -> void:
 	if _selection == null:
 		return
 	var own_units: Array = _selection.get_owned_units(_local_player_id)
-	if own_units.is_empty():
+	var own_sheep: Array = (
+		_selection.get_owned_sheep(_local_player_id)
+		if _selection.has_method("get_owned_sheep") else []
+	)
+	var unit_ids: Array[int] = SkirmishSelection.collect_entity_ids(own_units)
+	var sheep_ids: Array[int] = SkirmishSelection.collect_entity_ids(own_sheep)
+	if own_units.is_empty() and sheep_ids.is_empty():
 		if _try_command_building_rally(screen_position):
 			return
 		feedback.emit("Select your own units first.", true)
 		return
-	var unit_ids: Array[int] = SkirmishSelection.collect_entity_ids(own_units)
 	var worker_ids: Array[int] = _selection.get_owned_worker_ids(_local_player_id)
 	var target: Variant = pick_entity(screen_position)
 	var target_kind: StringName = &""
@@ -360,21 +370,18 @@ func handle_command(screen_position: Vector2) -> void:
 		target_kind = StringName(target.get_entity_kind())
 		target_owner = int(target.owner_player_id)
 		if target_kind == &"resource_node" and not worker_ids.is_empty():
-			if _is_live_sheep_target(target):
-				var force_gather: bool = (
-					InputMap.has_action("force_gather")
-					and Input.is_action_pressed("force_gather")
-				)
-				if force_gather:
-					_request_gather(worker_ids, target)
-				elif _world_has("request_carry_sheep"):
-					_request_carry_sheep(worker_ids, target)
+			if SkirmishLivestockInput.is_live_sheep(target):
+				# Plain right-click slaughters a live sheep; the carry modifier
+				# (carry_sheep, Ctrl by default) picks it up instead.
+				if SkirmishLivestockInput.is_carry_modifier_pressed() and _world_has("request_carry_sheep"):
+					if SkirmishLivestockInput.request_carry_sheep(_world, _local_player_id, worker_ids, int(target.entity_id)):
+						feedback.emit("Workers sent to carry the sheep.", false)
 				else:
 					_request_gather(worker_ids, target)
 			else:
 				_request_gather(worker_ids, target)
 			return
-		if target_owner != 0 and target_owner != _local_player_id:
+		if not own_units.is_empty() and target_owner != 0 and target_owner != _local_player_id:
 			# Own Priests convert an enemy land unit; other selected units still attack.
 			if _request_conversion(own_units, target, target_kind):
 				var attack_ids: Array[int] = _non_converter_ids(own_units)
@@ -424,18 +431,32 @@ func handle_command(screen_position: Vector2) -> void:
 	else:
 		feedback.emit("Cannot move there.", true)
 		return
-	_request_move(unit_ids, move_position)
+	if not unit_ids.is_empty():
+		_request_move(unit_ids, move_position)
+	if not sheep_ids.is_empty():
+		if not _world_has("request_move_livestock"):
+			if unit_ids.is_empty():
+				feedback.emit("Skirmish world is not ready.", true)
+		elif SkirmishLivestockInput.request_move_livestock(_world, _local_player_id, sheep_ids, move_position):
+			if unit_ids.is_empty():
+				feedback.emit("Moving sheep.", false)
 
 
-## X: stops the selected own units.
+## X: stops the selected own units and/or livestock drive orders.
 func handle_stop() -> void:
 	if not _commands_enabled or _selection == null:
 		return
 	var unit_ids: Array[int] = _selection.get_owned_unit_ids(_local_player_id)
-	if unit_ids.is_empty():
+	var sheep_ids: Array[int] = _selection.get_owned_sheep_ids(_local_player_id)
+	if unit_ids.is_empty() and sheep_ids.is_empty():
 		feedback.emit("Select your own units first.", true)
 		return
-	if not _world_has("request_stop") or not bool(_world.call("request_stop", _local_player_id, unit_ids)):
+	var stopped: bool = false
+	if not unit_ids.is_empty() and _world_has("request_stop"):
+		stopped = bool(_world.call("request_stop", _local_player_id, unit_ids)) or stopped
+	if not sheep_ids.is_empty() and _world_has("request_stop_livestock"):
+		stopped = bool(_world.call("request_stop_livestock", _local_player_id, sheep_ids)) or stopped
+	if not stopped:
 		feedback.emit("Cannot stop those units.", true)
 		return
 	feedback.emit("Units stopped.", false)
@@ -690,38 +711,18 @@ func pick_entity(screen_position: Vector2) -> Variant:
 
 # --- Order helpers -----------------------------------------------------------
 
-func _is_live_sheep_target(target: Variant) -> bool:
-	if not _is_valid_object(target):
-		return false
-	if not target.has_method("get_resource_kind"):
-		return false
-	if StringName(target.call("get_resource_kind")) != &"sheep":
-		return false
-	if target.has_method("is_live_animal"):
-		return bool(target.call("is_live_animal"))
-	return false
-
-
 func _request_gather(worker_ids: Array[int], node: Variant) -> void:
 	if not _world_has("request_gather"):
 		feedback.emit("Skirmish world is not ready.", true)
+		return
+	if not _is_entity_visible(node):
+		feedback.emit("Target is hidden by fog of war.", true)
 		return
 	var ok: bool = bool(_world.call("request_gather", _local_player_id, worker_ids, int(node.entity_id)))
 	if ok:
 		feedback.emit("Workers sent to gather %s." % String(node.get_display_name()), false)
 	else:
 		feedback.emit("Those Workers cannot gather there.", true)
-
-
-## Right-click on a live sheep: carry it instead of slaughtering it. The world
-## reports rejection feedback (e.g. another nation's sheep) itself.
-func _request_carry_sheep(worker_ids: Array[int], sheep: Variant) -> void:
-	if not _world_has("request_carry_sheep"):
-		feedback.emit("Skirmish world is not ready.", true)
-		return
-	var ok: bool = bool(_world.call("request_carry_sheep", _local_player_id, worker_ids, int(sheep.entity_id)))
-	if ok:
-		feedback.emit("Workers sent to carry the sheep.", false)
 
 
 ## Asks the world to convert [param target] with every selected, living, ready
@@ -867,27 +868,15 @@ func _world_has(method_name: StringName) -> bool:
 
 
 ## Fog-of-war guard (duck-typed): hidden enemies/neutrals cannot be hovered,
-## selected or right-click targeted. Own entities are always allowed and worlds
-## without the visibility API behave exactly as before.
+## selected or right-click targeted. Own entities are always allowed; explored
+## neutral STATIC resources (tree/stone/gold/berry/fish/wood/logs/carcass) stay
+## clickable, while explored live animals (sheep/deer/boar) and other neutrals
+## are hidden until VISIBLE so right-clicks fall through to ground orders.
+## Worlds without the visibility API behave exactly as before.
 func _is_entity_visible(entity: Variant) -> bool:
 	if not _is_valid_object(entity):
 		return false
-	if not _world_has(&"is_entity_visible_to"):
-		return true
-	var owner_value: Variant = entity.get("owner_player_id")
-	var owner_id: int = int(owner_value) if owner_value != null else 0
-	if _local_player_id > 0 and owner_id == _local_player_id:
-		return true
-	var raw: Variant = _world.call("is_entity_visible_to", _local_player_id, entity)
-	if raw is bool and bool(raw):
-		return true
-	if owner_id == 0 and entity is Node3D and _world_has(&"is_position_explored_to"):
-		var explored: Variant = _world.call(
-			"is_position_explored_to", _local_player_id, (entity as Node3D).global_position
-		)
-		if explored is bool and bool(explored):
-			return true
-	return false if raw is bool else true
+	return SkirmishLivestockInput.is_target_visible(_world, _local_player_id, entity)
 
 
 func _get_selectables() -> Array:

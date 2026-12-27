@@ -1,0 +1,369 @@
+class_name TerritoryHudPanel
+extends PanelContainer
+## Compact top-left territory widget: match clock (+ sudden death badge), team
+## scores, and one row per capture site (letter, name, owner/contested status,
+## capture progress bar, score/income rate). Presentation-only: refreshes from
+## the world via [TerritoryHudModel] on a 4 Hz tick + explicit signal refreshes.
+
+const REFRESH_INTERVAL: float = 0.25
+const PANEL_WIDTH: float = 304.0
+const COLOR_KICKER := Color(0.882, 0.753, 0.49, 0.95)
+const COLOR_TEXT := Color(0.898, 0.88, 0.82, 0.96)
+const COLOR_MUTED := Color(0.66, 0.71, 0.77, 0.92)
+const COLOR_CONTESTED := Color(1.0, 0.62, 0.30, 1.0)
+const COLOR_NEUTRAL := Color(0.80, 0.84, 0.88, 0.95)
+const COLOR_PROGRESS_BG := Color(0.16, 0.19, 0.24, 0.95)
+
+var _world: Node3D = null
+var _local_player_id: int = 1
+var _auto_process: bool = true
+var _built: bool = false
+var _view: Dictionary = {}
+var _accumulator: float = 0.0
+var _clock_label: Label = null
+var _clock_sub_label: Label = null
+var _target_label: Label = null
+var _score_row: HBoxContainer = null
+var _site_list: VBoxContainer = null
+var _site_rows: Array[Dictionary] = []
+
+
+func _ready() -> void:
+	theme = BannerfallTheme.get_theme()
+	theme_type_variation = &"HudPanel"
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_build()
+	if _world != null:
+		refresh()
+
+
+## Binds the world + local player. Safe before or after _ready().
+func configure(world: Node3D, local_player_id: int = 1) -> void:
+	_world = world
+	_local_player_id = local_player_id
+	if is_node_ready():
+		refresh()
+
+
+func set_local_player_id(player_id: int) -> void:
+	_local_player_id = player_id
+	if is_node_ready():
+		refresh()
+
+
+func get_local_player_id() -> int:
+	return _local_player_id
+
+
+func set_auto_process(enabled: bool) -> void:
+	_auto_process = enabled
+	set_process(enabled)
+
+
+func is_auto_processing() -> bool:
+	return _auto_process
+
+
+func _process(delta: float) -> void:
+	if not _auto_process or not _built or not is_visible_in_tree():
+		return
+	_accumulator += maxf(delta, 0.0)
+	if _accumulator < REFRESH_INTERVAL:
+		return
+	_accumulator = 0.0
+	refresh()
+
+
+func _build() -> void:
+	if _built or not is_node_ready():
+		return
+	_built = true
+	custom_minimum_size = Vector2(PANEL_WIDTH, 0.0)
+	var margin := MarginContainer.new()
+	margin.name = "Margin"
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 12)
+	margin.add_theme_constant_override("margin_top", 8)
+	margin.add_theme_constant_override("margin_right", 12)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	add_child(margin)
+	var column := VBoxContainer.new()
+	column.name = "Column"
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 4)
+	margin.add_child(column)
+	var header := HBoxContainer.new()
+	header.name = "Header"
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_theme_constant_override("separation", 6)
+	column.add_child(header)
+	var kicker := Label.new()
+	kicker.name = "Kicker"
+	kicker.text = "TERRITORY"
+	kicker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	kicker.add_theme_font_size_override("font_size", 10)
+	kicker.add_theme_color_override("font_color", COLOR_KICKER)
+	kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(kicker)
+	_clock_label = Label.new()
+	_clock_label.name = "ClockLabel"
+	_clock_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_clock_label.add_theme_font_size_override("font_size", 18)
+	_clock_label.add_theme_color_override("font_color", COLOR_TEXT)
+	header.add_child(_clock_label)
+	_clock_sub_label = Label.new()
+	_clock_sub_label.name = "ClockSubLabel"
+	_clock_sub_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_clock_sub_label.add_theme_font_size_override("font_size", 11)
+	_clock_sub_label.add_theme_color_override("font_color", COLOR_MUTED)
+	column.add_child(_clock_sub_label)
+	_score_row = HBoxContainer.new()
+	_score_row.name = "ScoreRow"
+	_score_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_score_row.add_theme_constant_override("separation", 12)
+	column.add_child(_score_row)
+	_target_label = Label.new()
+	_target_label.name = "TargetLabel"
+	_target_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_target_label.add_theme_font_size_override("font_size", 11)
+	_target_label.add_theme_color_override("font_color", COLOR_MUTED)
+	column.add_child(_target_label)
+	_site_list = VBoxContainer.new()
+	_site_list.name = "SiteList"
+	_site_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_site_list.add_theme_constant_override("separation", 6)
+	column.add_child(_site_list)
+	visible = false
+
+
+## Re-reads the world snapshot and applies the territory view.
+func refresh() -> void:
+	if not is_node_ready():
+		return
+	_build()
+	var snapshot: Dictionary = TerritoryHudModel.collect_snapshot(_world, _local_player_id)
+	_view = TerritoryHudModel.build_view(snapshot)
+	_apply_view(_view)
+
+
+func get_view() -> Dictionary:
+	return _view.duplicate(true)
+
+
+func is_active() -> bool:
+	return bool(_view.get("visible", false)) and visible
+
+
+func get_clock_primary_text() -> String:
+	return _clock_label.text if _clock_label != null else ""
+
+
+func get_clock_secondary_text() -> String:
+	return _clock_sub_label.text if _clock_sub_label != null else ""
+
+
+func get_score_entry_texts() -> Array[String]:
+	var texts: Array[String] = []
+	if _score_row == null:
+		return texts
+	for child: Node in _score_row.get_children():
+		if child is Label:
+			texts.append((child as Label).text)
+			continue
+		for grandchild: Node in child.get_children():
+			if grandchild is Label:
+				texts.append((grandchild as Label).text)
+				break
+	return texts
+
+
+func get_site_row_count() -> int:
+	return _site_rows.size()
+
+
+func get_site_row_view(index: int) -> Dictionary:
+	if index < 0 or index >= _site_rows.size():
+		return {}
+	return (_site_rows[index] as Dictionary).get("view", {}) as Dictionary
+
+
+func get_site_progress_bar(index: int) -> ProgressBar:
+	if index < 0 or index >= _site_rows.size():
+		return null
+	return (_site_rows[index] as Dictionary).get("progress") as ProgressBar
+
+
+func get_site_status_label(index: int) -> Label:
+	if index < 0 or index >= _site_rows.size():
+		return null
+	return (_site_rows[index] as Dictionary).get("status") as Label
+
+
+func _apply_view(view: Dictionary) -> void:
+	if not bool(view.get("visible", false)):
+		visible = false
+		return
+	visible = true
+	var sudden: bool = bool(view.get("sudden_death", false))
+	_clock_label.text = str(view.get("clock_primary_text", "00:00"))
+	_clock_label.add_theme_color_override("font_color", COLOR_CONTESTED if sudden else COLOR_TEXT)
+	_clock_sub_label.text = str(view.get("clock_secondary_text", ""))
+	_clock_sub_label.add_theme_color_override("font_color", COLOR_CONTESTED if sudden else COLOR_MUTED)
+	var target_text: String = str(view.get("score_target_text", ""))
+	_target_label.text = target_text
+	_target_label.visible = not target_text.is_empty()
+	_rebuild_score_row(view.get("score_rows", []) as Array)
+	var site_rows: Array = view.get("sites", []) as Array
+	_ensure_site_rows(site_rows.size())
+	for index: int in range(site_rows.size()):
+		_update_site_row(index, site_rows[index] as Dictionary)
+	if is_inside_tree():
+		reset_size()
+
+
+func _rebuild_score_row(rows: Array) -> void:
+	for child: Node in _score_row.get_children():
+		_score_row.remove_child(child)
+		child.queue_free()
+	for raw_row: Variant in rows:
+		if not (raw_row is Dictionary):
+			continue
+		var row: Dictionary = raw_row as Dictionary
+		var team_id: int = int(row.get("team_id", 0))
+		var entry := HBoxContainer.new()
+		entry.name = "ScoreEntry_%d" % team_id
+		entry.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		entry.add_theme_constant_override("separation", 5)
+		var swatch := ColorRect.new()
+		swatch.custom_minimum_size = Vector2(9.0, 9.0)
+		swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		swatch.color = _team_color(team_id)
+		entry.add_child(swatch)
+		var label := Label.new()
+		label.name = "EntryLabel"
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.add_theme_font_size_override("font_size", 13)
+		label.add_theme_color_override("font_color", COLOR_TEXT)
+		var glyph: String = AccessibilityPalette.team_glyph(team_id)
+		var prefix: String = (glyph + " ") if not glyph.is_empty() else ""
+		label.text = "%s%s %s" % [
+			prefix, str(row.get("label", "Team %d" % team_id)), str(row.get("score_text", "0")),
+		]
+		entry.add_child(label)
+		_score_row.add_child(entry)
+
+
+static func _team_color(team_id: int) -> Color:
+	if team_id <= 0:
+		return COLOR_NEUTRAL
+	return AccessibilityPalette.team_color(team_id)
+
+
+func _ensure_site_rows(count: int) -> void:
+	while _site_rows.size() > count:
+		var removed: Dictionary = _site_rows.pop_back() as Dictionary
+		var old_root: Control = removed.get("root") as Control
+		if old_root != null and is_instance_valid(old_root):
+			_site_list.remove_child(old_root)
+			old_root.queue_free()
+	while _site_rows.size() < count:
+		var entry: Dictionary = _create_site_row(_site_rows.size())
+		_site_list.add_child(entry.get("root") as Control)
+		_site_rows.append(entry)
+
+
+func _create_site_row(index: int) -> Dictionary:
+	var root := VBoxContainer.new()
+	root.name = "SiteRow%d" % index
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_theme_constant_override("separation", 2)
+	var top := HBoxContainer.new()
+	top.name = "Top"
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_theme_constant_override("separation", 6)
+	root.add_child(top)
+	var letter := Label.new()
+	letter.name = "LetterLabel"
+	letter.custom_minimum_size = Vector2(18.0, 0.0)
+	letter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	letter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	letter.add_theme_font_size_override("font_size", 14)
+	top.add_child(letter)
+	var name_label := Label.new()
+	name_label.name = "NameLabel"
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_label.add_theme_font_size_override("font_size", 13)
+	name_label.add_theme_color_override("font_color", COLOR_TEXT)
+	top.add_child(name_label)
+	var status := Label.new()
+	status.name = "StatusLabel"
+	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	status.add_theme_font_size_override("font_size", 12)
+	status.add_theme_color_override("font_color", COLOR_MUTED)
+	top.add_child(status)
+	var progress := ProgressBar.new()
+	progress.name = "ProgressBar"
+	progress.min_value = 0.0
+	progress.max_value = 100.0
+	progress.show_percentage = false
+	progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	progress.custom_minimum_size = Vector2(0.0, 6.0)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = COLOR_PROGRESS_BG
+	bg.set_corner_radius_all(3)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = COLOR_KICKER
+	fill.set_corner_radius_all(3)
+	progress.add_theme_stylebox_override("background", bg)
+	progress.add_theme_stylebox_override("fill", fill)
+	root.add_child(progress)
+	var detail := Label.new()
+	detail.name = "DetailLabel"
+	detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	detail.add_theme_font_size_override("font_size", 11)
+	detail.add_theme_color_override("font_color", COLOR_MUTED)
+	root.add_child(detail)
+	return {
+		"view": {}, "root": root, "letter": letter, "name": name_label,
+		"status": status, "progress": progress, "detail": detail, "fill": fill,
+	}
+
+
+func _update_site_row(index: int, row: Dictionary) -> void:
+	if index < 0 or index >= _site_rows.size():
+		return
+	var entry: Dictionary = _site_rows[index] as Dictionary
+	entry["view"] = row
+	var owner_team: int = int(row.get("owner_team", 0))
+	var contested: bool = bool(row.get("contested", false))
+	var capturing_team: int = int(row.get("capturing_team", 0))
+	var progress_percent: int = int(row.get("progress_percent", 0))
+	var owner_color: Color = _team_color(owner_team) if owner_team > 0 else COLOR_NEUTRAL
+	var letter: Label = entry.get("letter") as Label
+	letter.text = str(row.get("letter", "?"))
+	letter.add_theme_color_override("font_color", owner_color)
+	(entry.get("name") as Label).text = str(row.get("display_name", "Site"))
+	var status: Label = entry.get("status") as Label
+	status.text = str(row.get("status_text", ""))
+	if contested:
+		status.add_theme_color_override("font_color", COLOR_CONTESTED)
+	elif owner_team > 0:
+		status.add_theme_color_override("font_color", owner_color.lightened(0.35))
+	else:
+		status.add_theme_color_override("font_color", COLOR_MUTED)
+	var progress: ProgressBar = entry.get("progress") as ProgressBar
+	progress.value = float(progress_percent)
+	progress.visible = contested or progress_percent > 0
+	var fill: StyleBoxFlat = entry.get("fill") as StyleBoxFlat
+	if fill != null:
+		if capturing_team > 0:
+			fill.bg_color = AccessibilityPalette.team_color(capturing_team)
+		elif owner_team > 0:
+			fill.bg_color = owner_color
+		else:
+			fill.bg_color = COLOR_KICKER
+	var detail: Label = entry.get("detail") as Label
+	detail.text = str(row.get("rate_text", ""))
+	detail.visible = not detail.text.is_empty()

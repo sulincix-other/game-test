@@ -116,6 +116,56 @@ func test_wheel_and_drag_input_events_modify_camera() -> void:
 	assert_almost_eq(rig.get_focus_point().distance_to(pause_focus), 0.0, 0.001, "motion after release must not drag")
 
 
+func test_text_field_focus_blocks_polled_pan_rotate_and_zoom() -> void:
+	var rig: RtsCameraController = _spawn_rig()
+	rig.smooth_speed = 0.0
+	rig.configure_bounds(TEST_BOUNDS)
+	rig.set_focus_immediate(Vector3.ZERO)
+	rig.edge_pan_enabled = false
+	var edit := LineEdit.new()
+	edit.name = "FocusField"
+	rig.add_child(edit)
+	await get_scene_tree().process_frame
+	edit.grab_focus()
+	await get_scene_tree().process_frame
+	assert_true(TextFocusGuard.is_text_input_focused(rig.get_viewport()), "line edit owns focus")
+	assert_true(rig.is_text_input_focus_blocking(), "rig reports text focus blocking")
+	var start_focus: Vector3 = rig.get_focus_point()
+	var start_yaw: float = rig.get_yaw_radians()
+	var camera: Camera3D = rig.get_camera()
+	assert_not_null(camera)
+	if camera == null:
+		edit.release_focus()
+		return
+	var start_distance: float = camera.position.length()
+	Input.action_press("camera_pan_right")
+	Input.action_press("camera_pan_up")
+	Input.action_press("camera_rotate_left")
+	var zoom := InputEventAction.new()
+	zoom.action = &"camera_zoom_in"
+	zoom.pressed = true
+	rig._unhandled_input(zoom)
+	for _index: int in range(4):
+		await get_scene_tree().process_frame
+	var held_focus: Vector3 = rig.get_focus_point()
+	var held_yaw: float = rig.get_yaw_radians()
+	var held_distance: float = camera.position.length()
+	edit.release_focus()
+	await get_scene_tree().process_frame
+	assert_false(rig.is_text_input_focus_blocking(), "blur unblocks the camera")
+	for _index: int in range(3):
+		await get_scene_tree().process_frame
+	Input.action_release("camera_pan_right")
+	Input.action_release("camera_pan_up")
+	Input.action_release("camera_rotate_left")
+	assert_almost_eq(held_focus.distance_to(start_focus), 0.0, 0.0001, "text focus blocks polled pan")
+	assert_almost_eq(held_yaw, start_yaw, 0.0001, "text focus blocks polled rotation")
+	assert_almost_eq(held_distance, start_distance, 0.001, "text focus blocks zoom input")
+	assert_greater(rig.get_focus_point().distance_to(held_focus), 0.05, "camera pans again after blur")
+	assert_greater(absf(rig.get_yaw_radians() - held_yaw), 0.01, "camera rotates again after blur")
+	edit.queue_free()
+
+
 func test_effective_speeds_follow_game_settings_live() -> void:
 	var rig: RtsCameraController = _spawn_rig()
 	assert_almost_eq(rig.get_effective_pan_speed(), rig.pan_speed, 0.001, "default pan multiplier 1.0")

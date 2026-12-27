@@ -257,3 +257,38 @@ func test_reset_action_and_reset_all_bindings_buttons() -> void:
 	assert_true(KeyBindingService.load_and_apply(TEMP_KEYBINDS), "reset-all file loads")
 	assert_false(KeyBindingService.is_rebound(&"stop"), "reset-all persisted defaults")
 	assert_eq(KeyBindingService.get_bound_keys(&"camera_pan_up"), ["W", "↑"] as Array[String])
+
+
+func test_help_codex_row_rebinds_through_ui_and_shows_custom_tag() -> void:
+	var overlay: SettingsOverlay = await _spawn_overlay()
+	if overlay == null:
+		return
+	var button: Button = overlay.get_rebind_button(&"toggle_help")
+	assert_not_null(button, "Rebind button exists for toggle_help (Help Codex)")
+	if button == null:
+		return
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F1"] as Array[String], "Help Codex starts on F1")
+	var chips_before: Array[String] = _chip_texts(_row_for_action(overlay, &"toggle_help"))
+	assert_true(chips_before.has("F1"), "Help row starts with the F1 chip (%s)" % str(chips_before))
+	button.pressed.emit()
+	assert_true(overlay.is_rebind_capture_active(), "Rebind opens the capture dialog for Help")
+	assert_eq(overlay.get_capture_action(), &"toggle_help")
+	assert_eq(overlay.get_capture_title_text(), "REBIND HELP CODEX")
+	_press_key(overlay, KEY_F9)
+	assert_false(overlay.is_rebind_capture_active(), "capture closes after binding F9")
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F9"] as Array[String])
+	assert_true(InputMap.event_is_action(_key_trigger(KEY_F9), &"toggle_help"), "F9 opens Help live in InputMap")
+	assert_false(InputMap.event_is_action(_key_trigger(KEY_F1), &"toggle_help"), "F1 released")
+	var chips_after: Array[String] = _chip_texts(_row_for_action(overlay, &"toggle_help"))
+	assert_true(chips_after.has("F9") and not chips_after.has("F1"), "row chips show F9 only (%s)" % str(chips_after))
+	var tag: Label = _find_named(_row_for_action(overlay, &"toggle_help"), "Rebound_toggle_help") as Label
+	assert_true(tag != null and tag.visible, "Custom tag shown for Help Codex")
+	assert_eq(overlay.get_rebind_status_text(), "Help Codex rebound to F9.")
+	assert_true(FileAccess.file_exists(TEMP_KEYBINDS), "rebound Help key auto-saved")
+	KeyBindingService.reset_all()
+	assert_true(KeyBindingService.load_and_apply(TEMP_KEYBINDS), "saved Help key reloads")
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F9"] as Array[String], "Help key persisted")
+	assert_true(overlay.reset_keybind(&"toggle_help"), "reset single Help binding succeeds")
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F1"] as Array[String], "Help reset restores F1")
+	assert_false(KeyBindingService.is_rebound(&"toggle_help"))
+	assert_eq(overlay.get_rebind_status_text(), "Help Codex reset to default.")

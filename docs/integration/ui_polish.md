@@ -753,3 +753,15 @@ toggle_combat_log={
   `hud_clean_tc_1280x720.png` (harness `/tmp/opencode/hud_cleanup_shots.gd`).
   Inspected: no bottom-right buttons, command menu reaches the right margin
   cleanly, no overlap with minimap or resource column.
+
+## Chat / text-field focus guard (follow-up bug fix)
+
+Clicking the top-right chat bubble focused the chat `LineEdit`, but polled
+camera controls and game hotkeys kept firing while typing. Fixed with a shared
+`TextFocusGuard` (`scripts/presentation/ui/text_focus_guard.gd`) consulted by
+`RtsCameraController`, `SkirmishInputController`, `SkirmishMatch`,
+`HeroThirdPersonController` and `SkirmishHud`; the chat bubble click now
+focuses `ChatInput` and accepts the click, and a world click that blurs chat is
+consumed so no stray order is issued. Full API, behavior, test results and
+screenshots are documented in `docs/integration/match_flow_hud.md` (sections
+"Chat and text-field focus guard", "Tests and exact results", "Screenshots").

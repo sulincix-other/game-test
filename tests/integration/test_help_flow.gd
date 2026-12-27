@@ -19,6 +19,7 @@ func before_each() -> void:
 	OnboardingHints.set_save_path_override(TEMP_ONBOARDING_PATH)
 	OnboardingHints.clear_seen()
 	OnboardingHints.set_force_visible(false)
+	KeyBindingService.reset_action(&"toggle_help")
 	if get_scene_tree().paused:
 		get_scene_tree().paused = false
 	var window: Window = get_scene_tree().root
@@ -29,6 +30,7 @@ func before_each() -> void:
 func after_each() -> void:
 	if get_scene_tree().paused:
 		get_scene_tree().paused = false
+	KeyBindingService.reset_action(&"toggle_help")
 	OnboardingHints.set_force_visible(false)
 	OnboardingHints.set_save_path_override("")
 	OnboardingHints.clear_seen()
@@ -438,3 +440,103 @@ func test_hud_toggle_help_f1_opens_codex_and_pauses_until_closed() -> void:
 	await _wait_frames(2)
 	assert_false(match_scene.is_pause_menu_open(), "Esc closes the pause menu again")
 	assert_false(get_scene_tree().paused, "match is never left paused after the help flow")
+
+
+func _rebind_key_event(code: int) -> InputEventKey:
+	var event := InputEventKey.new()
+	event.physical_keycode = code as Key
+	event.pressed = true
+	return event
+
+
+func _find_row(rows: Array[Dictionary], label: String) -> Dictionary:
+	for row: Dictionary in rows:
+		if String(row.get("label", "")) == label:
+			return row
+	return {}
+
+
+func test_rebound_help_key_drives_hud_shortcut_hints_and_pause_footer() -> void:
+	assert_true(InputMap.has_action(&"toggle_help"), "toggle_help action exists")
+	assert_true(KeyBindingService.has_action(&"toggle_help"), "KeyBindingService manages toggle_help")
+	# Rebind through the service to a free key (F9).
+	var rebind: Dictionary = KeyBindingService.rebind(&"toggle_help", _rebind_key_event(KEY_F9))
+	assert_true(bool(rebind.get("ok", false)), "toggle_help rebinds to F9: %s" % str(rebind))
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F9"] as Array[String])
+
+	# First-match hint 4 names the rebound key and drops the old one.
+	var hints: Array[String] = OnboardingHints.get_hints()
+	assert_true(hints[3].contains("F9"), "hint 4 names the rebound Help key")
+	assert_false(hints[3].contains("F1"), "hint 4 no longer names F1")
+	assert_true(hints[3].contains("L"), "hint 4 still names the combat log key")
+
+	# HUD shortcut path: F1 no longer opens Help, F9 does (and pauses the tree).
+	var hud: SkirmishHud = await _spawn_hud()
+	if hud == null:
+		return
+	await _push_key(KEY_F1)
+	await _wait_frames(1)
+	assert_false(hud.is_help_open(), "F1 no longer opens the HUD codex after rebinding")
+	await _push_key(KEY_F9)
+	await _wait_frames(1)
+	assert_true(hud.is_help_open(), "rebound F9 opens the HUD codex")
+	assert_true(get_scene_tree().paused, "rebound Help key pauses the battle tree")
+	var hud_overlay: HelpOverlay = hud.get_help_overlay()
+	if hud_overlay != null:
+		assert_true(hud_overlay.is_open(), "HUD overlay open on F9")
+		var hud_footer: Label = hud_overlay.get_node(^"%FooterHintLabel") as Label
+		assert_true(hud_footer.text.contains("F9"), "HUD codex footer names F9")
+		assert_false(hud_footer.text.contains("F1"), "HUD codex footer drops F1")
+		hud_overlay.select_section(&"controls")
+		await _wait_frames(1)
+		var control_rows: Array[Dictionary] = []
+		for card: Dictionary in hud_overlay.get_section(&"controls").get("cards", []) as Array:
+			for raw_row: Variant in (card as Dictionary).get("rows", []) as Array:
+				control_rows.append(raw_row as Dictionary)
+		var help_row: Dictionary = _find_row(control_rows, "Help Codex")
+		assert_eq(help_row.get("keys", []) as Array, ["F9"] as Array, "Controls row lists F9 for Help Codex")
+		hud_overlay.select_section(&"victory")
+		await _wait_frames(1)
+		var flow_rows: Array[Dictionary] = []
+		for card: Dictionary in hud_overlay.get_section(&"victory").get("cards", []) as Array:
+			for raw_row: Variant in (card as Dictionary).get("rows", []) as Array:
+				flow_rows.append(raw_row as Dictionary)
+		var flow_row: Dictionary = _find_row(flow_rows, "Help during a match")
+		assert_true(String(flow_row.get("detail", "")).contains("F9"), "victory flow copy names F9")
+	await _push_key(KEY_F9)
+	await _wait_frames(1)
+	assert_false(hud.is_help_open(), "rebound F9 closes the HUD codex")
+	assert_false(get_scene_tree().paused, "tree unpaused after F9 closes help")
+
+	# Pause menu footer and embedded codex follow the rebound key.
+	var pause_menu: PauseMenu = await _spawn_pause_menu()
+	if pause_menu == null:
+		return
+	pause_menu.open()
+	await _wait_frames(1)
+	assert_eq(
+		pause_menu.get_footer_hint_text(), "Esc — resume · F9 — Help · H / F10 — toggle HUD",
+		"pause footer names the rebound Help key"
+	)
+	pause_menu.get_help_button().pressed.emit()
+	await _wait_frames(1)
+	assert_true(pause_menu.is_help_open(), "pause Help button still opens the codex")
+	var pause_overlay: HelpOverlay = pause_menu.get_help_overlay()
+	if pause_overlay != null:
+		var pause_footer: Label = pause_overlay.get_node(^"%FooterHintLabel") as Label
+		assert_true(pause_footer.text.contains("F9"), "pause-hosted codex footer names F9")
+		pause_overlay.select_section(&"controls")
+		await _wait_frames(1)
+		var pause_rows: Array[Dictionary] = []
+		for card: Dictionary in pause_overlay.get_section(&"controls").get("cards", []) as Array:
+			for raw_row: Variant in (card as Dictionary).get("rows", []) as Array:
+				pause_rows.append(raw_row as Dictionary)
+		var pause_help_row: Dictionary = _find_row(pause_rows, "Help Codex")
+		assert_eq(pause_help_row.get("keys", []) as Array, ["F9"] as Array, "pause-hosted codex Controls row lists F9")
+	pause_menu.close_help()
+	pause_menu.close()
+
+	# Reset restores F1 everywhere.
+	assert_true(KeyBindingService.reset_action(&"toggle_help"), "reset toggle_help succeeds")
+	assert_eq(OnboardingHints.get_hints()[3].contains("F1"), true, "hint 4 returns to F1 after reset")
+	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F1"] as Array[String], "default F1 restored")

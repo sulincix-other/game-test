@@ -71,25 +71,33 @@ func _process(delta: float) -> void:
 	_ensure_camera()
 	_ensure_initialized()
 
-	var key_pan: Vector2 = _poll_keyboard_pan()
-	if not key_pan.is_zero_approx():
-		_apply_planar_pan(key_pan, get_effective_pan_speed(), delta)
+	# Polled input bypasses GUI focus, so yield while a text field is focused
+	# (typing WASD in chat or the Help search must never move the camera).
+	if not is_text_input_focus_blocking():
+		var key_pan: Vector2 = _poll_keyboard_pan()
+		if not key_pan.is_zero_approx():
+			_apply_planar_pan(key_pan, get_effective_pan_speed(), delta)
 
-	var edge_pan: Vector2 = _poll_edge_pan()
-	if not edge_pan.is_zero_approx():
-		_apply_planar_pan(
-			edge_pan, edge_pan_speed * _pan_speed_multiplier() * get_distance_pan_multiplier(), delta
-		)
+		var edge_pan: Vector2 = _poll_edge_pan()
+		if not edge_pan.is_zero_approx():
+			_apply_planar_pan(
+				edge_pan, edge_pan_speed * _pan_speed_multiplier() * get_distance_pan_multiplier(), delta
+			)
 
-	var rotate_axis: float = Input.get_axis("camera_rotate_right", "camera_rotate_left")
-	if not is_zero_approx(rotate_axis):
-		rotate_by(deg_to_rad(get_effective_rotation_speed()) * rotate_axis * delta)
+		var rotate_axis: float = Input.get_axis("camera_rotate_right", "camera_rotate_left")
+		if not is_zero_approx(rotate_axis):
+			rotate_by(deg_to_rad(get_effective_rotation_speed()) * rotate_axis * delta)
+	else:
+		_dragging = false
 
 	_smooth_toward_targets(delta)
 	_apply_transform()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_text_input_focus_blocking():
+		_dragging = false
+		return
 	if event.is_action_pressed("camera_zoom_in"):
 		zoom_by(1.0)
 		_consume_event()
@@ -110,6 +118,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
 		_drag_pan_by_pixels(motion.relative)
 		_consume_event()
+
+
+## True while an editable text field owns GUI focus (camera input paused).
+func is_text_input_focus_blocking() -> bool:
+	return TextFocusGuard.has_text_focus(self)
 
 
 func _notification(what: int) -> void:

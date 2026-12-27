@@ -45,6 +45,7 @@ var _fog_bound_map: Node3D = null
 var _fog_bound_player_id: int = -1
 var _rally_marker: SkirmishRallyMarker = null
 var _carry_indicators: SkirmishCarryIndicators = null
+var _world_health_bars: WorldHealthBarLayer = null
 var _cursor_controller: SkirmishCursorController = null
 var _map_edge_void: MapEdgeVoid = null
 var _backend_ready: bool = false
@@ -71,6 +72,7 @@ var _counter_hint_cache_text: String = ""
 var _player_nation_id: StringName = &"nation.aurelith"
 var _enemy_nation_id: StringName = &"nation.ironvale"
 var _match_options: Dictionary = {}
+var _stats_tracker: MatchStatsTracker = MatchStatsTracker.new()
 
 
 func _ready() -> void:
@@ -148,6 +150,12 @@ func _ready() -> void:
 	_carry_indicators.name = "CarryIndicators"
 	add_child(_carry_indicators)
 	_carry_indicators.configure(_world, LOCAL_PLAYER_ID)
+	_world_health_bars = WorldHealthBarLayer.new()
+	_world_health_bars.name = "WorldHealthBars"
+	add_child(_world_health_bars)
+	_world_health_bars.configure(
+		_world, Callable(self, "_get_active_world_camera"), LOCAL_PLAYER_ID, _selection
+	)
 
 	_selection.selection_changed.connect(_on_selection_changed)
 	_build_placer.placement_mode_changed.connect(_on_placement_mode_changed)
@@ -166,6 +174,8 @@ func _ready() -> void:
 	_hud.upgrade_option_requested.connect(_on_upgrade_option_requested)
 	_hud.hero_recall_requested.connect(_on_hero_recall_requested)
 	_hud.hero_skill_requested.connect(_on_hero_skill_requested)
+	_hud.result_rematch_requested.connect(_on_result_rematch_requested)
+	_hud.result_menu_requested.connect(return_to_main_menu)
 	_hud.combat_log_toggled.connect(_on_combat_log_toggled)
 	_hud.research_panel_toggled.connect(_on_research_panel_toggled)
 	# Nation outcomes come from MatchSetupState (nation select / CLI flags).
@@ -181,6 +191,13 @@ func _ready() -> void:
 		nation_setup.get("map_type_id", &"") as StringName
 	)
 	_match_options = (match_plan["options"] as Dictionary).duplicate(true)
+	# Territory defaults are non-persisted and merged locally so the normal
+	# skirmish launch activates the territory objective loop while the
+	# MatchSetupState snapshot keeps its legacy keys unchanged.
+	var territory_defaults: Dictionary = GameSettings.get_territory_match_options()
+	for key: Variant in territory_defaults.keys():
+		if not _match_options.has(key):
+			_match_options[key] = territory_defaults[key]
 	var match_size_id: StringName = match_plan["size_id"] as StringName
 	var match_type_id: StringName = match_plan["map_type_id"] as StringName
 	var match_seed: int = int(match_plan["seed"])
@@ -253,6 +270,8 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if TextFocusGuard.has_text_focus(self):
+		return
 	if _hero_controller != null and _hero_controller.is_hero_mode_active():
 		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("cancel_action"):
 			_hero_controller.exit_hero_mode(&"cancel")
@@ -269,6 +288,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		if _settings_overlay != null and _settings_overlay.is_open():
 			_settings_overlay.close()
+		elif _pause_menu != null and _pause_menu.is_surrender_confirm_open():
+			_pause_menu.close_surrender_confirm()
 		elif _pause_menu != null and _pause_menu.is_open():
 			close_pause_menu()
 		elif _hud != null and _hud.close_secondary_panel():
@@ -290,7 +311,56 @@ func _unhandled_input(event: InputEvent) -> void:
 		)
 	if is_restart:
 		get_viewport().set_input_as_handled()
-		request_restart()
+		request_rematch()
+
+
+## Clean rematch: clears presentation-side match state (result view, selection,
+## stats tracker) before delegating to [method request_restart], which reloads
+## the scene with the same MatchSetupState options/seed (or emits
+## restart_requested for embedded hosts).
+func request_rematch() -> void:
+	if _stats_tracker != null:
+		_stats_tracker.reset()
+	if _hud != null:
+		_hud.hide_result()
+	if _selection != null:
+		_selection.clear()
+	if _hud != null:
+		_hud.refresh_territory_hud()
+	_refresh_minimap()
+	request_restart()
+
+
+## True only while the authoritative world exposes a resign/forfeit intent.
+func can_surrender() -> bool:
+	if _match_over or _world == null or not is_instance_valid(_world):
+		return false
+	return _world.has_method("request_resign") or _world.has_method("request_forfeit")
+
+
+## Forwards a surrender request to the authoritative world. Returns false and
+## never fakes a result when the world lacks the API or rejects the request.
+func request_surrender() -> bool:
+	if not can_surrender():
+		return false
+	var method_name: StringName = (
+		&"request_resign" if _world.has_method("request_resign") else &"request_forfeit"
+	)
+	close_pause_menu()
+	var raw: Variant = _world_call(method_name, [LOCAL_PLAYER_ID])
+	if raw is bool:
+		return bool(raw)
+	if raw is Dictionary:
+		return bool((raw as Dictionary).get("ok", true))
+	return true
+
+
+func _on_surrender_requested() -> void:
+	request_surrender()
+
+
+func get_match_stats_tracker() -> MatchStatsTracker:
+	return _stats_tracker
 
 
 ## Requests a fresh skirmish. Reloads the current scene when this match is the
@@ -419,6 +489,11 @@ func get_carry_indicators() -> SkirmishCarryIndicators:
 	return _carry_indicators
 
 
+## Presentation-only contextual world health bar layer (buildings + soldiers).
+func get_world_health_bar_layer() -> WorldHealthBarLayer:
+	return _world_health_bars
+
+
 func get_minimap() -> SkirmishMinimap:
 	return _hud.get_minimap() if _hud != null else null
 
@@ -536,6 +611,7 @@ func open_pause_menu() -> void:
 		return
 	if _hud != null:
 		_hud.close_research_panel()
+	_pause_menu.set_surrender_available(can_surrender())
 	_pause_menu.open()
 	_set_menu_paused(true)
 	pause_menu_toggled.emit(true)
@@ -602,7 +678,9 @@ func _setup_menus() -> void:
 			_pause_menu.resumed.connect(close_pause_menu)
 			_pause_menu.settings_requested.connect(open_settings)
 			_pause_menu.restart_requested.connect(_on_pause_restart_requested)
+			_pause_menu.surrender_requested.connect(_on_surrender_requested)
 			_pause_menu.main_menu_requested.connect(return_to_main_menu)
+			_pause_menu.set_surrender_available(can_surrender())
 	var overlay_scene: PackedScene = load(SETTINGS_OVERLAY_SCENE_PATH) as PackedScene
 	if overlay_scene != null:
 		_settings_overlay = overlay_scene.instantiate() as SettingsOverlay
@@ -616,7 +694,11 @@ func _setup_menus() -> void:
 
 func _on_pause_restart_requested() -> void:
 	close_pause_menu()
-	request_restart()
+	request_rematch()
+
+
+func _on_result_rematch_requested() -> void:
+	request_rematch()
 
 
 func _on_settings_closed() -> void:
@@ -680,6 +762,9 @@ func _set_menu_paused(paused: bool) -> void:
 			_fog_presenter.update_now()
 	if _audio_cues != null and is_instance_valid(_audio_cues):
 		_audio_cues.set_auto_process(not paused)
+	if _world_health_bars != null and is_instance_valid(_world_health_bars):
+		_world_health_bars.set_auto_process(not paused)
+		_world_health_bars.set_display_enabled(not paused)
 	if _hud != null:
 		var minimap: SkirmishMinimap = _hud.get_minimap()
 		if minimap != null and is_instance_valid(minimap):
@@ -694,6 +779,7 @@ func _set_menu_paused(paused: bool) -> void:
 		_update_build_hint()
 	if _hud != null:
 		_hud.set_input_blocked(paused)
+		_hud.set_territory_auto_process(not paused)
 
 
 func _on_hero_mode_changed(active: bool) -> void:
@@ -703,8 +789,23 @@ func _on_hero_mode_changed(active: bool) -> void:
 		_build_placer.cancel(false)
 		_hud.set_build_mode_active(&"")
 		_update_build_hint()
+	if _world_health_bars != null and is_instance_valid(_world_health_bars):
+		_world_health_bars.set_hero_mode_active(active)
 	_configure_visibility_culling()
 	_configure_fog_of_war()
+
+
+## Active world camera for health bar projection: third-person hero camera while
+## hero mode is on, otherwise the RTS rig camera.
+func _get_active_world_camera() -> Camera3D:
+	if (
+		_hero_controller != null and is_instance_valid(_hero_controller)
+		and _hero_controller.is_hero_mode_active()
+	):
+		return _hero_controller.get_camera()
+	if _camera_rig != null and is_instance_valid(_camera_rig):
+		return _camera_rig.get_camera()
+	return null
 
 
 # --- Wiring internals --------------------------------------------------------
@@ -985,6 +1086,10 @@ func _connect_world_signals() -> void:
 		[&"hero_spawned", _on_world_hero_spawned],
 		[&"hero_skill_used", _on_world_hero_skill_used],
 		[&"hero_mount_changed", _on_world_hero_mount_changed],
+		[&"capture_site_owner_changed", _on_world_site_owner_changed],
+		[&"capture_site_contested_changed", _on_world_site_contested_changed],
+		[&"match_score_changed", _on_world_score_changed],
+		[&"match_time_warning", _on_world_time_warning],
 	]
 	for binding: Array in bindings:
 		var signal_name: StringName = binding[0]
@@ -1088,14 +1193,42 @@ func _sync_combat_log() -> void:
 	_hud.update_combat_log(recent)
 
 
-func _on_world_entity_spawned(_entity: Variant) -> void:
+func _on_world_entity_spawned(entity: Variant) -> void:
+	if _stats_tracker != null:
+		_stats_tracker.record_entity_spawned(entity)
 	_update_build_hint()
 
 
-func _on_world_entity_removed(_entity_id: int) -> void:
+func _on_world_entity_removed(entity_id: int) -> void:
+	if _stats_tracker != null:
+		_stats_tracker.record_entity_removed(entity_id)
 	if _selection != null:
 		_selection.prune_invalid()
 	_refresh_hud(true)
+
+
+func _on_world_site_owner_changed(
+	_site_id: StringName, _owner_team: int, _capturing_team: int
+) -> void:
+	_refresh_territory_views()
+
+
+func _on_world_site_contested_changed(_site_id: StringName, _contested: bool) -> void:
+	_refresh_territory_views()
+
+
+func _on_world_score_changed(_team_id: int, _score: float) -> void:
+	_refresh_territory_views()
+
+
+func _on_world_time_warning(_seconds_remaining: float) -> void:
+	_refresh_territory_views()
+
+
+func _refresh_territory_views() -> void:
+	if _hud != null:
+		_hud.refresh_territory_hud()
+	_refresh_minimap()
 
 
 ## Best-effort owner id for world signal payloads; null/freed/missing -> -1.
@@ -1118,6 +1251,8 @@ func _resolve_entity_owner_player_id(entity_id: int) -> int:
 
 
 func _on_world_building_completed(building: Variant) -> void:
+	if _stats_tracker != null:
+		_stats_tracker.record_building_completed(building)
 	if _match_over:
 		return
 	# Only the local player's own completions toast and enter the log; enemy
@@ -1134,6 +1269,8 @@ func _on_world_building_completed(building: Variant) -> void:
 
 
 func _on_world_unit_trained(unit: Variant) -> void:
+	if _stats_tracker != null:
+		_stats_tracker.record_unit_trained(unit)
 	if _match_over:
 		return
 	# Enemy/AI training never shows a toast or log entry for the local player.
@@ -1149,10 +1286,14 @@ func _on_world_unit_trained(unit: Variant) -> void:
 
 
 func _on_world_unit_converted(unit: Variant, _from_player_id: int, _to_player_id: int, _duration_seconds: float) -> void:
+	if _stats_tracker != null:
+		_stats_tracker.record_unit_owner_changed(unit, _entity_owner_player_id(unit))
 	_handle_unit_owner_changed(unit)
 
 
 func _on_world_unit_conversion_reverted(unit: Variant, _to_player_id: int) -> void:
+	if _stats_tracker != null:
+		_stats_tracker.record_unit_owner_changed(unit, _entity_owner_player_id(unit))
 	_handle_unit_owner_changed(unit)
 
 
@@ -1192,6 +1333,10 @@ func _on_world_match_ended(winner_player_id: int) -> void:
 		_rally_marker.hide_marker()
 	if _carry_indicators != null:
 		_carry_indicators.clear_all()
+	if _world_health_bars != null and is_instance_valid(_world_health_bars):
+		_world_health_bars.set_auto_process(false)
+		_world_health_bars.set_display_enabled(false)
+		_world_health_bars.clear_all()
 	_train_panel_signature = "0"
 	_selected_building_for_train = null
 	_worker_panel_signature = "0"
@@ -1206,9 +1351,96 @@ func _on_world_match_ended(winner_player_id: int) -> void:
 	_hud.close_research_panel()
 	_hud.set_combat_log_open(false)
 	_hud.set_hud_visible(true)
-	var title: String = SkirmishHudFormat.get_result_title(winner_player_id, LOCAL_PLAYER_ID)
-	var message: String = SkirmishHudFormat.get_result_message(winner_player_id, LOCAL_PLAYER_ID)
-	_hud.show_result(title, message)
+	if _pause_menu != null:
+		_pause_menu.set_surrender_available(false)
+	_hud.show_match_result(build_match_result_snapshot())
+
+
+## Builds the rich result snapshot from authoritative world result state plus
+## tracked presentation stats. Safe against legacy/stub worlds missing getters.
+func build_match_result_snapshot() -> Dictionary:
+	var raw_result: Variant = _world_call(&"get_match_result", [])
+	var result: Dictionary = raw_result as Dictionary if raw_result is Dictionary else {}
+	var winner_id: int = int(result.get("winner_player_id", _winner_player_id))
+	var local_team: int = _local_team_id()
+	var winner_team: int = int(result.get("winner_team_id", 0))
+	if winner_team <= 0 and winner_id > 0:
+		winner_team = _player_team_id(winner_id)
+	var territory: Dictionary = TerritoryHudModel.collect_snapshot(_world, LOCAL_PLAYER_ID)
+	var teams: Array[int] = []
+	var raw_teams: Variant = territory.get("teams", [])
+	if raw_teams is Array:
+		for value: Variant in raw_teams as Array:
+			teams.append(int(value))
+	var team_scores: Dictionary = {}
+	var raw_scores: Variant = result.get("team_scores", territory.get("team_scores", {}))
+	if raw_scores is Dictionary:
+		for key: Variant in (raw_scores as Dictionary).keys():
+			team_scores[int(key)] = float((raw_scores as Dictionary)[key])
+	var sites: Array[Dictionary] = []
+	var raw_sites: Variant = _world_call(&"get_capture_sites", [])
+	if raw_sites is Array:
+		for raw_site: Variant in raw_sites as Array:
+			if raw_site is Dictionary:
+				sites.append(TerritoryHudModel.snapshot_site(raw_site as Dictionary))
+	var elapsed: float = maxf(float(result.get("elapsed_seconds", 0.0)), 0.0)
+	if elapsed <= 0.0:
+		var raw_elapsed: Variant = _world_call(&"get_match_elapsed_seconds", [])
+		if raw_elapsed is int or raw_elapsed is float:
+			elapsed = maxf(float(raw_elapsed), 0.0)
+	var hero_name: String = ""
+	var raw_hero_def: Variant = _world_call(&"get_player_hero_definition", [LOCAL_PLAYER_ID])
+	if raw_hero_def != null and raw_hero_def is Object and is_instance_valid(raw_hero_def as Object):
+		hero_name = str((raw_hero_def as Object).get("display_name")).strip_edges()
+	var winner_name: String = ""
+	if winner_id > 0 and winner_id != LOCAL_PLAYER_ID and _world != null and is_instance_valid(_world):
+		if _world.has_method("get_player_display_name"):
+			winner_name = str(_world_call(&"get_player_display_name", [winner_id])).strip_edges()
+	var heroes_enabled: bool = false
+	if _world != null and is_instance_valid(_world) and _world.has_method("is_heroes_enabled"):
+		heroes_enabled = bool(_world_call(&"is_heroes_enabled", []))
+	var tracked: Dictionary = (
+		_stats_tracker.get_stats_for(LOCAL_PLAYER_ID, heroes_enabled)
+		if _stats_tracker != null else {}
+	)
+	tracked["resources_gathered"] = null
+	if _world != null and is_instance_valid(_world) and _world.has_method("get_match_resources_gathered"):
+		tracked["resources_gathered"] = _world_call(&"get_match_resources_gathered", [LOCAL_PLAYER_ID])
+	var seed_value: int = 0
+	if _map != null and _map.definition != null:
+		seed_value = int(_map.definition.terrain_seed)
+	return {
+		"winner_player_id": winner_id,
+		"winner_team_id": winner_team,
+		"reason": result.get("reason", &""),
+		"elapsed_seconds": elapsed,
+		"sudden_death": bool(result.get("sudden_death", false)),
+		"local_player_id": LOCAL_PLAYER_ID,
+		"local_team": local_team,
+		"teams": teams,
+		"team_scores": team_scores,
+		"sites": sites,
+		"winner_name": winner_name,
+		"map_name": _map_name(),
+		"seed": seed_value,
+		"nation": _nation_display_name(_player_nation_id),
+		"hero": hero_name,
+		"tracked_stats": tracked,
+	}
+
+
+func _local_team_id() -> int:
+	var raw: Variant = _world_call(&"get_player_team", [LOCAL_PLAYER_ID])
+	if raw is int or raw is float:
+		return int(raw)
+	return LOCAL_PLAYER_ID
+
+
+func _player_team_id(player_id: int) -> int:
+	var raw: Variant = _world_call(&"get_player_team", [player_id])
+	if raw is int or raw is float:
+		return int(raw)
+	return 0
 
 
 # --- UI intent handlers ------------------------------------------------------
@@ -1405,6 +1637,8 @@ func _on_world_hero_died(player_id: int, _hero_id: StringName) -> void:
 
 
 func _on_world_hero_spawned(player_id: int, _hero: Variant) -> void:
+	if _stats_tracker != null:
+		_stats_tracker.record_hero_spawned(player_id)
 	if player_id != LOCAL_PLAYER_ID or _match_over:
 		return
 	_refresh_hud(true)
@@ -1555,6 +1789,7 @@ func _refresh_hud(force_train_panel: bool) -> void:
 	_refresh_rally_marker()
 	if _carry_indicators != null:
 		_carry_indicators.refresh()
+	_hud.refresh_territory_hud()
 	_refresh_minimap()
 
 

@@ -37,13 +37,13 @@ static func _section_start() -> Dictionary:
 	var skill_keys: Array[String] = HelpContentBuilder.get_action_keys(&"hero_skill_mount")
 	var steps: Array[Dictionary] = [
 		HelpContentBuilder._row("1 · Gather", [], "Workers first",
-			"Select your Workers and right-click trees, berry bushes, sheep, stone or gold. Workers carry the yield back to your Town Center."),
+			"Select your Workers and right-click 1×1-tile trees, compact wood stacks, single gold or stone nodes, berries, sheep, deer or boar. Workers carry the yield to your Town Center or Resource Camp; Fishing Boats bring fish to a Dock."),
 		HelpContentBuilder._row("2 · Build up", [], "Expand your camp",
-			"Build a Resource Camp, House and Barracks. Your starting Town Center trains Workers and hosts age advances."),
+			"Build a Resource Camp, House and Barracks. Your starting Town Center trains Workers and hosts age advances. Completed buildings are solid and block unit movement."),
 		HelpContentBuilder._row("3 · Raise an army", [], "Train and counter",
 			"Train Militia, Swordsmen, Spearmen, Archers and more. Check the Counters page to pick the right answer to the enemy roster."),
 		HelpContentBuilder._row("4 · Take the field", [], "Hero action",
-			"Your nation hero fights beside your army. Press %s for hero mode and %s for hero skills." % [
+			"Your nation hero fights beside your army. Press %s for hero mode and %s for hero skills; Warhorse mounts or dismisses your horse." % [
 				HelpContentBuilder._join_or(hero_keys, "T"), HelpContentBuilder._join_or(skill_keys, "1"),
 			]),
 		HelpContentBuilder._row("5 · Win", [], "Destroy or outscore",
@@ -67,8 +67,10 @@ static func _section_start() -> Dictionary:
 	var tips: Array[Dictionary] = [
 		HelpContentBuilder._row("First-match tips", [], "Shown once",
 			"A short tip card appears at the start of your first skirmish. Press Enter or click it to advance, or Esc to dismiss it. It does not repeat once completed."),
+		HelpContentBuilder._action_row("Help during a match", [&"toggle_help"],
+			"Press %s to open this Help Codex at any time. The battle pauses while it is open and Esc closes it." % HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")),
 		HelpContentBuilder._row("Reading the HUD", [], "Top strip and bottom band",
-			"The top strip shows the objective. The bottom band holds the minimap, your resources, the idle-worker button and the command menu for the current selection."),
+			"The top strip shows the objective. The bottom band holds the minimap, your resources, the idle-worker button and the command menu for the current selection. Contextual health bars appear in the world only when needed."),
 	]
 	(section["cards"] as Array[Dictionary]).append(HelpContentBuilder._card("Onboarding", tips))
 	return section
@@ -95,30 +97,38 @@ static func _section_economy() -> Dictionary:
 	var carry_keys: String = HelpContentBuilder.get_action_keys_text(&"carry_sheep", "Ctrl")
 
 	var resource_rows: Array[Dictionary] = [
-		HelpContentBuilder._row("Wood", [], "Trees",
-			"Chopped from trees. Every building, Farm, Field renewal and many repairs need wood."),
+		HelpContentBuilder._row("Wood", [], "1×1 trees & wood stacks",
+			"Chop standing trees (one 1×1 tile each) or compact wood stacks (also on 1×1 tiles). Every building, Farm, Field renewal and many repairs need wood."),
 		HelpContentBuilder._row("Food", [], "Berries, sheep, game, fish, Farms, Fields",
 			"Gathered from berry bushes, sheep, deer, boar and fish, or produced by Farms and Fields. Trains units and pays for age advances."),
-		HelpContentBuilder._row("Stone", [], "Stone outcrops",
-			"Mined from stone nodes. Fortifications, towers and Town Centers need it."),
-		HelpContentBuilder._row("Gold", [], "Gold veins, Markets, trade and sites",
-			"Mined from gold veins, or earned from Markets, Merchant Cogs and captured territory sites. Advanced units, technologies and later ages cost gold."),
+		HelpContentBuilder._row("Stone", [], "One single high-value home node",
+			"Each player gets one home stone node near their clearing, plus contested stone nodes on the mid-map ring. A single node holds a large stock; mine it with Workers. There are no clusters to chase."),
+		HelpContentBuilder._row("Gold", [], "One single high-value home node",
+			"Each player gets one home gold node near their clearing, plus contested gold nodes on the mid-map ring. Mine the single node with Workers; Markets, Merchant Cogs and captured sites add gold income."),
 		HelpContentBuilder._row("Population", [], "Town Centers, Houses and ages",
 			"Each unit takes population. Town Centers and Houses raise the cap, and advancing ages adds more."),
 	]
-	cards.append(HelpContentBuilder._card("Resources", resource_rows))
+	cards.append(HelpContentBuilder._card("Resources", resource_rows,
+		"Gold and stone are single high-value nodes (home and contested), never multi-node clusters."))
 
+	var tile_text: String = HelpContentBuilder._format_number(MapBiomeProfile.TILE_SIZE)
 	var gathering_rows: Array[Dictionary] = [
 		HelpContentBuilder._row("Gathering", [], "Right-click a resource",
-			"Select Workers and right-click a tree, stone, gold node, berry bush, animal or carcass. Workers deliver to a completed Town Center or Resource Camp."),
+			"Select Workers and right-click a tree, wood stack, stone node, gold node, berry bush, animal or carcass. Workers deliver to a completed Town Center or Resource Camp."),
+		HelpContentBuilder._row("Trees & wood stacks", [], "1×1 tiles, block movement",
+			"Each tree occupies one 1×1 tile (%s m) and cannot be walked through. Compact wood stacks sit on their own 1×1 tile cells and block too. Felled trees leave a log pile that keeps blocking until harvested." % tile_text),
 		HelpContentBuilder._row("Sheep: slaughter", [], "Plain right-click",
 			"Plain right-click on a live sheep orders Workers to slaughter it; the carcass then yields food."),
 		HelpContentBuilder._row("Sheep: carry", HelpContentBuilder.get_action_keys(&"carry_sheep"), "Hold %s + right-click" % carry_keys,
 			"Hold %s and right-click a live sheep to carry it instead of slaughtering it. The worker picks the sheep up and carries it at reduced speed; stop or retask the worker to drop it." % carry_keys),
-		HelpContentBuilder._row("Hunting and fishing", [], "Deer, boar and fish",
-			"Deer and boar are hunted like sheep. Only Fishing Boats, built at a Dock, can gather fish shoals."),
-		HelpContentBuilder._row("Drop-offs", [], "Resource Camp",
-			"Resource Camps accept wood, stone and gold and host economy research. Town Centers accept every resource."),
+		HelpContentBuilder._row("Deer: graze and bolt", [], "Wild herd animal",
+			"Deer graze and wander around their home. A land unit approaching or a hit startles them: they freeze briefly, then bolt away, and nearby deer in the herd startle too. A bolting deer settles at a new home. Hunt them with soldiers or Workers for food."),
+		HelpContentBuilder._row("Boar: enrage and charge", [], "Wild animal, can be lured",
+			"Boar root and graze, and gore anything that steps within reach. When attacked or damaged they enrage, charge their attacker and keep goring until the target escapes, dies or the aggro timer runs out, then return home without healing. Hit a boar and back off to lure and kite it into waiting units."),
+		HelpContentBuilder._row("Fishing", [], "Fishing Boats from a Dock",
+			"Fish shoals appear in lakes, ponds, oasis pools and open sea or ocean water (not rivers). Only Fishing Boats, trained at a Dock, can catch them; land Workers and soldiers cannot. The Dock is their food drop-off."),
+		HelpContentBuilder._row("Drop-offs", [], "Town Center, Resource Camp, Dock",
+			"Resource Camps accept wood, stone and gold and host economy research. Town Centers accept every resource. Docks accept food from Fishing Boats."),
 	]
 	cards.append(HelpContentBuilder._card("Gathering & drop-offs", gathering_rows))
 
@@ -268,15 +278,19 @@ static func _section_heroes() -> Dictionary:
 		),
 		HelpContentBuilder._action_row(
 			"Aim and shoot / strike", [&"hero_ranged_aim", &"hero_attack"],
-			"Hold right mouse to aim, left-click to shoot with a ranged hero or strike in a melee cone. A strike that hits nothing shows a miss notice."
+			"Ranged heroes: hold right mouse to aim (an amber reticle tracks the target) and left-click to shoot. Melee heroes: left-click to strike in a cone. A strike that hits nothing shows a miss notice."
+		),
+		HelpContentBuilder._action_row(
+			"Warhorse mount / dismount", [&"hero_skill_mount"],
+			"Summons or dismisses the hero's animated warhorse. While mounted the horse walks, trots, canters or gallops with the hero's speed and movement speed is %d%% higher; press the key again to dismount. The Hero tab and third-person skill bar show the current mount state." % int(roundf((HeroSkillRules.resolve_mount_multiplier(null) - 1.0) * 100.0))
 		),
 		HelpContentBuilder._action_row(
 			"Cast hero skills", [&"hero_skill_mount", &"hero_skill_mend", &"hero_skill_retinue", &"hero_skill_nation"],
-			"The third-person skill bar and the Hero tab of your selected hero show cooldowns, target state and key hints."
+			"Use the third-person skill bar keys while in hero mode, or click the Hero tab of your selected hero. Both show cooldowns, target state and key hints."
 		),
 	]
 	cards.append(HelpContentBuilder._card("Hero mode", mode_rows,
-		"Every nation starts each skirmish with its own hero. Heroes count as normal selectable units in the RTS view and cost no population."))
+		"Every nation starts each skirmish with its own hero next to its Town Center. Heroes count as normal selectable units in the RTS view and cost no population."))
 
 	var skill_rows: Array[Dictionary] = []
 	for entry: Dictionary in HelpContentBuilder.get_hero_skill_abilities():
@@ -285,7 +299,7 @@ static func _section_heroes() -> Dictionary:
 			String(entry.get("summary", "")), String(entry.get("detail", ""))
 		))
 	cards.append(HelpContentBuilder._card("Hero skills: keys 1 to 4", skill_rows,
-		"Skill names, descriptions, cooldowns and magnitudes are loaded from data/abilities."))
+		"Skill 1 is Warhorse (mount/dismount, animated horse, +45% mounted speed from data/abilities); skills 2 to 4 are Mend Allies, Call Retinue and your nation skill. Names, descriptions, cooldowns and magnitudes are loaded from data/abilities."))
 
 	cards.append(HelpContentBuilder._card("Nation heroes", HelpContentBuilder.get_hero_roster(),
 		"Nation heroes and their nation skills come from data/nations, data/heroes and data/abilities."))
@@ -294,10 +308,9 @@ static func _section_heroes() -> Dictionary:
 	for nation_id: StringName in NationRegistry.get_nation_ids():
 		var hero: HeroDefinition = NationHeroCatalog.get_nation_hero_definition_by_id(nation_id)
 		if hero != null:
-			if hero.has_method("get_recall_cost"):
-				var raw_recall: Variant = hero.call("get_recall_cost")
-				if raw_recall is Dictionary:
-					recall_cost_text = HelpContentBuilder.format_cost(raw_recall as Dictionary)
+			var recall_cost: Dictionary = hero.get_recall_cost()
+			if not recall_cost.is_empty():
+				recall_cost_text = HelpContentBuilder.format_cost(recall_cost)
 			break
 	var progression_rows: Array[Dictionary] = [
 		HelpContentBuilder._row("Paid recall at the Town Center", [], recall_cost_text,
@@ -319,15 +332,21 @@ static func _section_heroes() -> Dictionary:
 		"Shared ability definitions from data/abilities beyond the seven hero skills. Some are building or unit auras such as Campfire Warmth, Healing Aura and Command Aura."))
 	return section
 
+
 static func _section_map() -> Dictionary:
 	var section: Dictionary = HelpContentBuilder._make_section(&"map")
 	var cards: Array[Dictionary] = section["cards"] as Array[Dictionary]
 
+	var tile_text: String = HelpContentBuilder._format_number(MapBiomeProfile.TILE_SIZE)
 	var fog_rows: Array[Dictionary] = [
-		HelpContentBuilder._row("Fog of War", [], "On by default in Game Setup",
-			"Unexplored ground is black and explored ground that is out of sight is dimmed. Enemy units and neutral sites are hidden unless one of your units or buildings sees them."),
+		HelpContentBuilder._row("Unexplored ground", [], "Pure black",
+			"Areas no unit or building has ever seen are pure black: terrain, scenery, resources and units are all hidden. Move a unit or building's vision into unexplored cells to explore them."),
+		HelpContentBuilder._row("Explored ground", [], "Dimmed, static details stay visible",
+			"Ground you have explored but do not currently see is dimmed by the fog veil. Static scenery (trees, rocks, props) and neutral static resources (trees, wood stacks, stone, gold, fish shoals) stay visible dimmed and can still be selected and gathered."),
+		HelpContentBuilder._row("Enemies & wild animals", [], "Only in current vision",
+			"Enemy units, live wild animals and enemy buildings are hidden outside your current vision; an enemy building you have seen leaves a last-seen ghost until the area is scouted again."),
 		HelpContentBuilder._row("Scouting", [], "Vision matters",
-			"Send Scouts, heroes or fast units ahead to reveal terrain, resource nodes and enemy movements. Watchtowers and Campfires extend your vision."),
+			"Send Scouts, heroes or fast units into the black to explore terrain, resources and enemy movements. Watchtowers and Campfires extend your vision."),
 		HelpContentBuilder._row("Game Setup rule", [], "Fog, explored start",
 			"Game Setup can turn Fog of War off or start the map explored, so you can learn the map layout without scouting first."),
 	]
@@ -337,15 +356,17 @@ static func _section_map() -> Dictionary:
 		HelpContentBuilder._row("Mountains", [], "Impassable",
 			"Steep rock peaks block all land movement and building placement. Route armies around them and use them as natural walls."),
 		HelpContentBuilder._row("Hills", [], "Walkable high ground",
-			"Rolling hills and elevations are walkable and give clear sightlines across the valley. Units climb gentle slopes at normal speed."),
+			"Rolling hills are walkable, buildable high ground: units path over them and buildings can stand on their slopes. Use them as scenic high ground beside contested resources."),
 		HelpContentBuilder._row("Water & fords", [], "Land blocked, fords open",
-			"Lakes, ponds and rivers block land units. Shallow fords across rivers are walkable and connect the map's land routes. Warships and Fishing Boats travel on open water."),
-		HelpContentBuilder._row("Trees, rocks & resource nodes", [], "Block land movement",
-			"Standing trees, stone, gold and other static resource nodes block land movement. Gather or deplete them to open a lane; felled logs keep blocking until harvested or cleared."),
+			"Lakes, ponds and rivers block land units. Shallow fords across rivers are walkable and connect the map's land routes. Fish shoals live in lakes, ponds, oasis pools and open sea or ocean water, never rivers; ships and Fishing Boats travel open water."),
+		HelpContentBuilder._row("Trees, wood stacks & resource nodes", [], "Block land movement",
+			"Each standing tree occupies one 1×1 tile (%s m) and blocks land movement. Compact wood stacks sit on unique 1×1 tile cells and block too, as do single stone and gold nodes, berry bushes, logs and other static resource nodes. Gather or deplete them to open a lane; felled logs keep blocking until harvested." % tile_text),
+		HelpContentBuilder._row("Buildings are solid", [], "Completed land buildings block",
+			"Completed land buildings are solid obstacles: land units cannot walk through them and paths route around their footprint. Construction sites, Fields, Docks and Shipyards do not block land units."),
 		HelpContentBuilder._row("Walls & gates", [], "Wall lines, gate upgrades",
-			"From the Feudal Age your Workers can drag wall lines (Wooden, Stone, Reinforced and Great Walls). Walls can be upgraded into matching gates that open for friendly units while blocking enemies."),
+			"From the Feudal Age your Workers can drag wall lines (Wooden, Stone, Reinforced and Great Walls). A wall can be upgraded into its matching gate. Walls and closed gates block all land units; friendly units approaching open a gate automatically, then it closes once they pass. Enemies cannot trigger a gate. Stone and higher walls and gates can only be damaged by siege units, and breached walls leave permanent passage."),
 		HelpContentBuilder._row("Building placement", [], "Valid ground only",
-			"Buildings cannot overlap water, mountains, resource nodes, other buildings or the map edge. The placement ghost turns red where a building cannot stand."),
+			"Most buildings snap to the build grid and cannot overlap water, mountains, resource nodes, other buildings or the map edge; walls and gates are placed freely along a line. The placement ghost turns red where a building cannot stand."),
 	]
 	cards.append(HelpContentBuilder._card("Terrain & obstacles", terrain_rows))
 
@@ -375,7 +396,7 @@ static func _section_victory() -> Dictionary:
 		HelpContentBuilder._action_row("Pause and resume", [&"cancel_action"],
 			"Esc cancels placement or closes the open panel; otherwise it opens the pause menu and pauses the battle. Resume returns to the match."),
 		HelpContentBuilder._action_row("Help during a match", [&"toggle_help"],
-			"Press F1 to open this Help Codex in a match; the battle pauses while it is open. Esc closes the codex."),
+			"Press %s to open this Help Codex in a match; the battle pauses while it is open. Esc closes the codex. Rebind the Help key in Settings, Controls." % HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")),
 		HelpContentBuilder._action_row("Pause menu", [&"cancel_action"],
 			"The pause menu holds Resume, Settings, Controls, Help, Restart Skirmish and Main Menu."),
 		HelpContentBuilder._action_row("Restart skirmish", [&"restart_match"],
@@ -392,6 +413,8 @@ static func _section_victory() -> Dictionary:
 			"Context actions for the current selection: build, train, research, age advances, upgrades, hero skills, recall, Worker specializations and the combat log."),
 		HelpContentBuilder._row("Minimap", [], "Bottom left",
 			"Shows terrain, your units and buildings, visible enemies and territory sites."),
+		HelpContentBuilder._row("World health bars", [], "Contextual, only when needed",
+			"Bars appear above buildings while under construction, upgrading, damaged or just completed, and above soldiers that are selected, fighting, damaged or recently in combat. Full-health idle buildings stay clean; Workers, resource nodes and animals never show bars. The local hero's bar hides in hero mode because the hero card shows its health."),
 		HelpContentBuilder._action_row("Combat log", [&"toggle_combat_log"],
 			"Opens the combat log inside the command menu, newest entry first."),
 	]
