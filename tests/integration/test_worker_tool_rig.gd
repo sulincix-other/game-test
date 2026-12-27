@@ -114,9 +114,9 @@ func _soldiers(world: SkirmishWorld) -> Array[SkirmishUnitEntity]:
 	return result
 
 
-func _campfire(world: SkirmishWorld) -> BuildingEntity:
+func _town_center(world: SkirmishWorld) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(PLAYER):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -263,8 +263,8 @@ func test_build_site_shows_hammer_and_build_mode() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var controller: SkirmishAnimationController = _make_controller(world)
 	var worker: SkirmishUnitEntity = _workers(world)[0]
-	var camp: BuildingEntity = _campfire(world)
-	assert_not_null(camp, "campfire exists")
+	var camp: BuildingEntity = _town_center(world)
+	assert_not_null(camp, "town center exists")
 	if camp == null:
 		return
 	PrerequisiteFixture.ensure_prerequisites(world, PLAYER, &"building.barracks", camp.global_position)
@@ -304,7 +304,7 @@ func test_deliver_carried_resources_switch_tool() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var controller: SkirmishAnimationController = _make_controller(world)
 	var worker: SkirmishUnitEntity = _workers(world)[0]
-	var camp: BuildingEntity = _campfire(world)
+	var camp: BuildingEntity = _town_center(world)
 	var animator: ProceduralAnimator = controller.get_animator_for(worker.entity_id)
 	assert_not_null(animator, "worker animator attached")
 	if animator == null or camp == null:
@@ -378,8 +378,8 @@ func test_field_work_uses_hoe_on_real_field() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var controller: SkirmishAnimationController = _make_controller(world)
 	var worker: SkirmishUnitEntity = _workers(world)[0]
-	var camp: BuildingEntity = _campfire(world)
-	assert_not_null(camp, "campfire exists")
+	var camp: BuildingEntity = _town_center(world)
+	assert_not_null(camp, "town center exists")
 	if camp == null:
 		return
 	PrerequisiteFixture.ensure_prerequisites(world, PLAYER, &"building.field", camp.global_position)

@@ -63,9 +63,9 @@ func _floor_units(world: SkirmishWorld, player_id: int = PLAYER) -> Array[Skirmi
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -212,7 +212,7 @@ func test_ranged_attack_spawns_traveling_projectile_impact_and_keeps_gameplay_st
 	assert_eq(vfx.get_tracked_count(), _expected_tracked(world), "tracks units and buildings, not resource nodes")
 	assert_true(world.get_selectables().size() > vfx.get_tracked_count())
 	assert_false(vfx.is_auto_processing())
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var archery: BuildingEntity = _build_and_wait(world, PLAYER, &"building.archery_range", camp.global_position)
 	assert_not_null(archery, "archery range built")
 	if archery == null:
@@ -318,10 +318,14 @@ func test_gather_chips_campfire_embers_and_healing_shrine_glow() -> void:
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	var node: ResourceNodeEntity = _nearest_resource_node(world, worker.global_position, &"wood")
 	assert_not_null(node, "wood node available")
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	assert_not_null(camp)
 	if node == null or camp == null:
 		return
+	# Forward Campfires remain the ember VFX source; spawn one near the starter.
+	var campfire_pos: Vector3 = _find_open_position(world, PLAYER, &"building.campfire", camp.global_position)
+	var campfire: BuildingEntity = world._spawn_building(PLAYER, &"building.campfire", campfire_pos, true)
+	assert_not_null(campfire, "forward Campfire exists for ember emission")
 	assert_true(world.request_gather(PLAYER, [worker.entity_id], node.entity_id))
 	assert_eq(worker.get_worker_task(), &"gather")
 	_tick(world, vfx, 1.4, 0.05)
@@ -348,7 +352,7 @@ func test_gather_chips_campfire_embers_and_healing_shrine_glow() -> void:
 
 func test_tower_shot_inferred_from_health_drop_within_hostile_tower_range() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var tower: BuildingEntity = _build_and_wait(world, PLAYER, &"building.watchtower", camp.global_position)
 	assert_not_null(tower, "watchtower built")
 	if tower == null:
@@ -387,7 +391,11 @@ func test_effect_cap_eviction_clear_detach_and_world_freed() -> void:
 			if not (created is Node3D):
 				stress_spawned = false
 				break
-	var campfire_total: int = world.get_buildings(PLAYER).size() + world.get_buildings(ENEMY).size()
+	var campfire_total: int = 0
+	for owner_id: int in [PLAYER, ENEMY]:
+		for building: BuildingEntity in world.get_buildings(owner_id):
+			if building.definition != null and building.definition.building_id == &"building.campfire":
+				campfire_total += 1
 	var vfx: BattlefieldVfxController = _make_vfx(world)
 	assert_eq(vfx.get_tracked_count(), _expected_tracked(world), "tracks all units/buildings")
 	_tick(world, vfx, 1.25, 0.05)
@@ -442,6 +450,11 @@ func test_effect_cap_eviction_clear_detach_and_world_freed() -> void:
 func _run_deterministic_sequence(suffix: String) -> Dictionary:
 	var world: SkirmishWorld = await _create_world()
 	var vfx: BattlefieldVfxController = _make_vfx(world, suffix)
+	# Starters are Town Centers; spawn one forward Campfire for ember emission.
+	var starter: BuildingEntity = _town_center(world, PLAYER)
+	if starter != null:
+		var ember_pos: Vector3 = _find_open_position(world, PLAYER, &"building.campfire", starter.global_position)
+		world._spawn_building(PLAYER, &"building.campfire", ember_pos, true)
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	var node: ResourceNodeEntity = _nearest_resource_node(world, worker.global_position, &"wood")
 	if node != null:

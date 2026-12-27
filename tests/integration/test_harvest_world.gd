@@ -50,9 +50,9 @@ func _floor_units(world: SkirmishWorld, player_id: int = PLAYER) -> Array[Skirmi
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -90,7 +90,7 @@ func _advance_until(world: SkirmishWorld, predicate: Callable, max_steps: int, s
 
 func test_sheep_slaughter_carcass_butcher_and_food_deposit() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	var sheep: ResourceNodeEntity = _node_of_kind_near(world, &"sheep", camp.global_position)
 	assert_not_null(sheep)
@@ -154,7 +154,7 @@ func test_sheep_slaughter_carcass_butcher_and_food_deposit() -> void:
 
 func test_tree_chop_fells_into_single_log_pile_then_wood_deposit() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	var tree: ResourceNodeEntity = _node_of_kind_near(world, &"tree", camp.global_position)
 	assert_not_null(tree)
@@ -241,7 +241,7 @@ func test_tree_chop_fells_into_single_log_pile_then_wood_deposit() -> void:
 
 func test_combat_kill_turns_sheep_into_persistent_carcass_then_worker_butchers() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	var militia: SkirmishUnitEntity = _floor_units(world)[0]
 	var sheep: ResourceNodeEntity = _node_of_kind_near(world, &"sheep", camp.global_position)
@@ -304,7 +304,7 @@ func test_combat_kill_turns_sheep_into_persistent_carcass_then_worker_butchers()
 
 func test_wild_boar_fights_back_while_hunted_and_deer_flees_before_dying() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var workers: Array[SkirmishUnitEntity] = _workers(world)
 	var hunter: SkirmishUnitEntity = workers[0]
 	var boar: ResourceNodeEntity = _node_of_kind_near(world, &"boar", camp.global_position)
@@ -368,7 +368,7 @@ func test_wild_boar_fights_back_while_hunted_and_deer_flees_before_dying() -> vo
 
 func test_berry_bush_is_picked_depletes_then_regrows_without_dying() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	var bush: ResourceNodeEntity = _node_of_kind_near(world, &"berry", camp.global_position)
 	assert_not_null(bush)
@@ -430,7 +430,7 @@ func test_berry_bush_is_picked_depletes_then_regrows_without_dying() -> void:
 
 func test_fish_ore_and_starter_stacks_follow_stage_rules() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var workers: Array[SkirmishUnitEntity] = _workers(world)
 	var worker: SkirmishUnitEntity = workers[0]
 	var feed: Array = []
@@ -488,7 +488,7 @@ func test_fish_ore_and_starter_stacks_follow_stage_rules() -> void:
 
 func test_parallel_workers_share_one_carcass_and_one_log_pile_without_double_yield() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var workers: Array[SkirmishUnitEntity] = _workers(world)
 	var kills: Array = []
 	var felled: Array = []
@@ -561,7 +561,7 @@ func test_parallel_workers_share_one_carcass_and_one_log_pile_without_double_yie
 
 func test_ai_wood_and_food_runs_work_with_harvest_stages() -> void:
 	var world: SkirmishWorld = await _create_world(true)
-	var camp: BuildingEntity = _campfire(world, ENEMY)
+	var camp: BuildingEntity = _town_center(world, ENEMY)
 	assert_not_null(camp)
 	var saw_wood_target: bool = false
 	var saw_food_target: bool = false

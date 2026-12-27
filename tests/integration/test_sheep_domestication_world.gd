@@ -167,9 +167,9 @@ func _floor_units(world: SkirmishWorld, player_id: int = PLAYER) -> Array[Skirmi
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -224,7 +224,7 @@ func _is_open_arena_spot(
 ## Finds dry, unblocked open ground far (> 12 m) from both starting camps so
 ## ownership tests can control player distances explicitly.
 func _find_arena(world: SkirmishWorld) -> Vector3:
-	var camps: Array[BuildingEntity] = [_campfire(world, PLAYER), _campfire(world, ENEMY)]
+	var camps: Array[BuildingEntity] = [_town_center(world, PLAYER), _town_center(world, ENEMY)]
 	var bounds: Rect2 = world.get_bounds()
 	var z: float = bounds.position.y + 5.0
 	while z <= bounds.end.y - 5.0:

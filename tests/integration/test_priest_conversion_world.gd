@@ -65,7 +65,7 @@ func _ids(values: Array) -> Array[int]:
 
 func _origin(world: SkirmishWorld, player_id: int = PLAYER) -> Vector3:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building.global_position
 	return Vector3.ZERO
 
@@ -146,11 +146,11 @@ func test_registry_age_and_monastery_include_priest() -> void:
 	assert_eq(monastery.trains, expected_trains, "monastery trains priest")
 	var world: SkirmishWorld = await _create_world(false)
 	assert_false(world.is_unit_unlocked(PLAYER, &"unit.priest"), "locked before castle age")
-	var campfire_can_train: bool = false
+	var starter_can_train: bool = false
 	for building: BuildingEntity in world.get_buildings(PLAYER):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
-			campfire_can_train = world.get_units_for_building(building.entity_id).has(&"unit.priest")
-	assert_false(campfire_can_train, "campfire cannot train priest")
+		if building.definition != null and building.definition.building_id == &"building.town_center":
+			starter_can_train = world.get_units_for_building(building.entity_id).has(&"unit.priest")
+	assert_false(starter_can_train, "town center cannot train priest")
 	_force_advance_age(world, PLAYER, 3)
 	assert_eq(world.get_current_age(PLAYER), &"age.castle")
 	assert_true(world.is_unit_unlocked(PLAYER, &"unit.priest"), "unlocked in castle age")
@@ -551,7 +551,7 @@ func test_cancel_reasons_and_interrupt_cooldown() -> void:
 	# (a) Target leaves range + 0.5 grace -> target_out_of_range, interrupt cooldown.
 	assert_true(world.request_convert_unit(PLAYER, priest.entity_id, archer.entity_id))
 	world.advance(1.0)
-	archer.global_position = Vector3(home.x - 14.0, home.y, home.z)
+	archer.global_position = Vector3(home.x + 14.0, home.y, home.z)
 	world.advance(0.1)
 	assert_eq(cancelled.size(), 1)
 	assert_eq(cancelled[0]["reason"], &"target_out_of_range")
@@ -749,6 +749,9 @@ func test_ai_trains_capped_priests_and_converts_enemy_unit() -> void:
 		PLAYER, &"unit.archer", monastery_pos + Vector3(2.8, 0.0, 0.0)
 	) as SkirmishUnitEntity
 	assert_not_null(bait)
+	# Keep the bait alive through the AI's slow first priest (economy/TC pacing)
+	# so it is still an eligible conversion target when the priest arrives.
+	bait.get_state().upgrade_max_health(100000.0)
 	# GDScript lambdas capture primitives by value, so collect into an array.
 	var trained_priests: Array[int] = []
 	var conversions: Array[Dictionary] = []

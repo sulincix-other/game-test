@@ -53,9 +53,9 @@ func _floor_units(world: SkirmishWorld, player_id: int = PLAYER) -> Array[Skirmi
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -75,7 +75,7 @@ func _find_open_position(
 
 
 func _build_field(world: SkirmishWorld, player_id: int = PLAYER) -> BuildingEntity:
-	var camp: BuildingEntity = _campfire(world, player_id)
+	var camp: BuildingEntity = _town_center(world, player_id)
 	PrerequisiteFixture.ensure_prerequisites(world, player_id, &"building.field", camp.global_position)
 	var position: Vector3 = _find_open_position(world, player_id, &"building.field", camp.global_position)
 	assert_true(is_finite(position.x), "no open position for building.field")
@@ -136,7 +136,7 @@ func _advance_until(world: SkirmishWorld, predicate: Callable, max_steps: int) -
 func test_build_field_completes_ready_with_full_capacity_and_visual_swap() -> void:
 	var world: SkirmishWorld = await _create_world()
 	assert_true(world.is_building_unlocked(PLAYER, &"building.field"), "Field unlocks in Outpost age")
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	PrerequisiteFixture.ensure_prerequisites(world, PLAYER, &"building.field", camp.global_position)
 	var position: Vector3 = _find_open_position(world, PLAYER, &"building.field", camp.global_position)
 	assert_true(is_finite(position.x))
@@ -197,7 +197,7 @@ func test_request_work_field_validation_and_feedback() -> void:
 		feedbacks.append(message))
 	var field: BuildingEntity = _build_field(world)
 	var enemy_field: BuildingEntity = _build_field(world, ENEMY)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var workers: Array[SkirmishUnitEntity] = _workers(world)
 	var militia: SkirmishUnitEntity = _floor_units(world)[0]
 	assert_not_null(field)
@@ -333,7 +333,7 @@ func test_field_depletion_spends_wood_and_renews_after_timer() -> void:
 		assert_eq(bus_started[0]["wood_spent"], 20)
 		assert_true(bus_started[0]["position"] is Vector3)
 	assert_true(feedbacks.has("Spent 20 wood to replant the Field."), "replant feedback: %s" % str(feedbacks))
-	assert_true(feedbacks.has("Field harvested clean. Replanting for 20 wood…"), "depleted feedback: %s" % str(feedbacks))
+	assert_true(feedbacks.has("Field harvested clean. Replanting for 20 wood"), "depleted feedback: %s" % str(feedbacks))
 	# Duplicate depletion reports never double-emit or double-spend.
 	world.handle_field_depleted(field, PLAYER)
 	assert_eq(depleted.size(), 1, "duplicate depletion ignored")
