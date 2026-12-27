@@ -38,8 +38,11 @@ const AGE_START_SECONDS: float = 14.0
 ## Small reserves the AI keeps when spending on research or an age advance.
 const AGE_RESERVE_WOOD: int = 5
 const AGE_RESERVE_GOLD: int = 5
+## Food cushion kept above the next age's food cost (food-priced age advances).
+const AGE_RESERVE_FOOD: int = 10
 const RESEARCH_RESERVE_WOOD: int = 0
 const RESEARCH_RESERVE_GOLD: int = 0
+const RESEARCH_RESERVE_FOOD: int = 0
 ## Deterministic research priority; unavailable/locked techs are skipped.
 const RESEARCH_PRIORITY: Array[StringName] = [
 	&"tech.agriculture", &"tech.bronze_weapons", &"tech.toolmaking", &"tech.iron_weapons",
@@ -93,6 +96,11 @@ const NEW_BUILDING_IDS: Array[StringName] = [
 	&"building.farm", &"building.field", &"building.hunting_lodge", &"building.grand_armory",
 	&"building.monastery",
 ]
+## Passive-food Farms the AI starts as soon as they unlock (Feudal), before
+## banking for food-priced age advances. AoE2-style farm economy: one farm in
+## Feudal, a second once the Castle Age is reached.
+const EARLY_FARMS_BY_AGE_ORDER: int = 2
+const FARM_BUILDING_ID: StringName = &"building.farm"
 ## Worker-tended Field: one per AI base, tended by up to two idle workers.
 const FIELD_BUILDING_ID: StringName = &"building.field"
 const MAX_FIELD_TENDING_WORKERS: int = 2
@@ -123,6 +131,30 @@ const TOWN_CENTER_ASSAULT_SECONDS: float = 420.0
 ## routed move order (land-route planner), then attack once close; direct
 ## attack steering can stall at lakes/rivers between them and the structure.
 const ATTACK_APPROACH_DISTANCE: float = 8.0
+## Hero opening behavior (profile/stance independent). The nation hero holds a
+## defensive post beside the Town Center (or first military/camp building) and
+## only engages real incursions inside the home perimeter. It joins an attack
+## wave only once ALL release conditions hold:
+##   - match elapsed >= HERO_RELEASE_MIN_SECONDS
+##   - own age order >= HERO_RELEASE_MIN_AGE_ORDER (2 = Feudal)
+##   - at least HERO_RELEASE_MIN_ESCORTS living non-hero land fighters
+##   - no hostile incursion inside the home perimeter
+## Once released the hero travels with the army and is recalled to defend the
+## base whenever the wave shrinks below escort strength or home is threatened.
+const HERO_RELEASE_MIN_SECONDS: float = 180.0
+const HERO_RELEASE_MIN_AGE_ORDER: int = 2
+const HERO_RELEASE_MIN_ESCORTS: int = 3
+const HERO_DEFENSE_POST_OFFSET: Vector3 = Vector3(-4.4, 0.0, -3.2)
+const HERO_DEFENSE_HOLD_RADIUS: float = 2.0
+const HERO_DEFENSE_THREAT_RADIUS: float = 12.0
+const HERO_DEFENSE_LEASH_RADIUS: float = 18.0
+const HERO_ESCORT_LEASH_RADIUS: float = 8.0
+const HERO_ESCORT_JOIN_RADIUS: float = 10.0
+const HERO_AHEAD_MARGIN: float = 3.0
+const HERO_DEFENSE_POST_BUILDING_IDS: Array[StringName] = [
+	&"building.barracks", &"building.archery_range", &"building.stable",
+	&"building.workshop", &"building.siege_foundry", &"building.command_post",
+]
 
 var _world: SkirmishWorld = null
 var _player_id: int = 2
@@ -142,6 +174,7 @@ var _ship_rotation: int = 0
 var _dock_rush_active: bool = false
 var _conversion_timer: float = CONVERSION_INTERVAL_SECONDS
 var _home_position: Vector3 = Vector3.INF
+var _threat_assessor: ThreatAssessor = null
 
 
 func configure(world: SkirmishWorld, player_id: int = 2) -> void:
@@ -178,6 +211,7 @@ func reset_timers() -> void:
 	_dock_rush_active = false
 	_conversion_timer = CONVERSION_INTERVAL_SECONDS
 	_home_position = Vector3.INF
+	_threat_assessor = null
 	var camp: BuildingEntity = _get_own_town_center()
 	if camp != null:
 		_home_position = camp.global_position
@@ -204,6 +238,9 @@ func advance(delta: float) -> void:
 		iterations += 1
 		_decision_timer += DECISION_INTERVAL_SECONDS
 		_run_economy_step()
+		if _world.is_match_over():
+			return
+		_update_hero_behavior()
 		if _world.is_match_over():
 			return
 		var saving_for_age: bool = _is_saving_for_age()
@@ -248,6 +285,8 @@ func _run_economy_step() -> void:
 	_try_age_progression()
 	_assign_worker_specializations()
 	if _try_start_dock_if_feudal():
+		return
+	if _try_build_early_farms():
 		return
 	if _is_saving_for_age():
 		# Buying one age-appropriate research before a long late-age saving
@@ -337,11 +376,15 @@ func _try_age_progression() -> void:
 		return
 	var cost: Dictionary = _world.get_age_advance_cost(_player_id)
 	var resources: Dictionary = _world.get_player_resources(_player_id)
-	if int(resources.get("wood", 0)) - int(cost.get("wood", 0)) < AGE_RESERVE_WOOD:
+	# Reserves only apply to resources the age actually charges, so a food-only
+	# advance never stalls on a few missing gold/wood coins.
+	if int(cost.get("wood", 0)) > 0 and int(resources.get("wood", 0)) - int(cost.get("wood", 0)) < AGE_RESERVE_WOOD:
 		return
-	if int(resources.get("gold", 0)) - int(cost.get("gold", 0)) < AGE_RESERVE_GOLD:
+	if int(cost.get("gold", 0)) > 0 and int(resources.get("gold", 0)) - int(cost.get("gold", 0)) < AGE_RESERVE_GOLD:
 		return
 	if int(resources.get("stone", 0)) < int(cost.get("stone", 0)):
+		return
+	if int(cost.get("food", 0)) > 0 and int(resources.get("food", 0)) - int(cost.get("food", 0)) < AGE_RESERVE_FOOD:
 		return
 	_world.request_advance_age(_player_id)
 
@@ -370,6 +413,8 @@ func _try_research() -> void:
 			continue
 		if int(resources.get("gold", 0)) - int(cost.get("gold", 0)) < RESEARCH_RESERVE_GOLD:
 			continue
+		if int(resources.get("food", 0)) - int(cost.get("food", 0)) < RESEARCH_RESERVE_FOOD:
+			continue
 		if bool(_world.request_research(_player_id, tech_id).get("ok", false)):
 			return
 
@@ -395,6 +440,7 @@ func _has_building_or_site(building_id: StringName) -> bool:
 
 func _run_attack_step() -> void:
 	var fighters: Array[int] = []
+	var hero_ids: Array[int] = []
 	var ships: Array[int] = []
 	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
 		if not unit.is_alive() or unit.is_worker():
@@ -407,11 +453,26 @@ func _run_attack_step() -> void:
 			continue
 		if unit.is_naval():
 			ships.append(unit.entity_id)
+		elif _is_hero_unit(unit):
+			hero_ids.append(unit.entity_id)
 		else:
 			fighters.append(unit.entity_id)
+	# The hero never forms part of the regular attack squad until the release
+	# rule opens; otherwise it holds/defends the home post.
+	var hero_committed: bool = _should_commit_hero_to_attack(fighters)
+	var attack_group: Array[int] = fighters.duplicate()
+	if not hero_ids.is_empty():
+		if hero_committed:
+			for hero_id: int in hero_ids:
+				if _hero_has_escort(hero_id, fighters):
+					attack_group.append(hero_id)
+				else:
+					_order_hero_regroup(hero_id, fighters)
+		else:
+			_assign_hero_defense(hero_ids)
 	# A squad reduced to a single survivor still commits when the AI has lost
 	# its settlement heart or all workers; otherwise two lone survivors would
-	# idle forever in a cleaned-up endgame.
+	# idle forever in a cleaned-up endgame. Heroes never attack alone.
 	var commit_fighters: bool = fighters.size() >= MIN_ATTACK_ARMY
 	if not commit_fighters and fighters.size() >= 1:
 		commit_fighters = _get_own_town_center() == null or _own_workers().is_empty()
@@ -419,7 +480,7 @@ func _run_attack_step() -> void:
 		var target: Node3D = _pick_attack_target()
 		if target != null:
 			var target_id: int = int(target.get("entity_id"))
-			var centroid: Vector3 = _fighters_centroid(fighters)
+			var centroid: Vector3 = _fighters_centroid(attack_group)
 			var target_health: float = (
 				float(target.call("get_health")) if target.has_method("get_health") else -1.0
 			)
@@ -440,9 +501,9 @@ func _run_attack_step() -> void:
 			# e.g. across a lake/river), route the squad with the land-route
 			# planner before attacking again.
 			if routed_approach or (unmoved and undamaged):
-				_world.request_move(_player_id, fighters, target.global_position)
+				_world.request_move(_player_id, attack_group, target.global_position)
 			else:
-				_world.request_attack(_player_id, fighters, target_id)
+				_world.request_attack(_player_id, attack_group, target_id)
 			_attack_last_target_id = target_id
 			_attack_last_target_health = target_health
 			_attack_last_centroid = centroid
@@ -467,6 +528,298 @@ func _fighters_centroid(fighter_ids: Array[int]) -> Vector3:
 	return sum / float(count)
 
 
+# --- Nation hero opening posture (defend home, release with an escort) ------
+
+func _is_hero_unit(unit: SkirmishUnitEntity) -> bool:
+	if unit == null or not is_instance_valid(unit):
+		return false
+	if _world != null and _world.has_method("is_hero_unit"):
+		return bool(_world.is_hero_unit(unit))
+	return bool(unit.get_meta(&"is_hero", false))
+
+
+## Entity ids of this AI's living nation hero (empty when heroes are disabled,
+## the hero is dead, or it has not spawned).
+func _hero_unit_ids() -> Array[int]:
+	var result: Array[int] = []
+	if _world == null:
+		return result
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit.is_alive() and not unit.is_worker() and not unit.is_naval() and _is_hero_unit(unit):
+			result.append(unit.entity_id)
+	return result
+
+
+## Living non-hero land fighters available to regular attack waves.
+func _army_fighter_ids() -> Array[int]:
+	var result: Array[int] = []
+	if _world == null:
+		return result
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if not unit.is_alive() or unit.is_worker() or unit.is_naval():
+			continue
+		if _is_hero_unit(unit):
+			continue
+		if (
+			unit.definition != null and unit.definition.can_convert
+			and _world.is_priest_channeling(unit.entity_id)
+		):
+			continue
+		result.append(unit.entity_id)
+	return result
+
+
+## Pure release-rule predicate (profile/stance independent): the hero may join
+## an attack wave only after the time threshold, the required age, enough
+## non-hero escorts, and never while the home perimeter is under incursion.
+static func is_hero_release_allowed(
+	elapsed_seconds: float,
+	own_age_order: int,
+	escort_count: int,
+	home_threatened: bool
+) -> bool:
+	if home_threatened:
+		return false
+	if elapsed_seconds < HERO_RELEASE_MIN_SECONDS:
+		return false
+	if own_age_order < HERO_RELEASE_MIN_AGE_ORDER:
+		return false
+	return escort_count >= HERO_RELEASE_MIN_ESCORTS
+
+
+func _own_age_order() -> int:
+	if _world == null:
+		return 0
+	var age_service: AgeService = _world.get_age_service()
+	if age_service != null:
+		return age_service.get_current_age_order(_player_id)
+	var definition: AgeDefinition = _world.get_current_age_definition(_player_id)
+	return definition.order if definition != null else 0
+
+
+## True when the hero may currently join the regular attack squad with escorts.
+func _should_commit_hero_to_attack(army_ids: Array[int] = []) -> bool:
+	if _world == null or _hero_unit_ids().is_empty():
+		return false
+	var escorts: int = 0
+	if army_ids.is_empty():
+		escorts = _army_fighter_ids().size()
+	else:
+		for entity_id: int in army_ids:
+			var unit: SkirmishUnitEntity = _world.get_unit_by_id(entity_id)
+			if (
+				unit != null and unit.is_alive() and not unit.is_worker()
+				and not unit.is_naval() and not _is_hero_unit(unit)
+			):
+				escorts += 1
+	var home_threatened: bool = _find_hero_defense_target(get_hero_defense_post_position()) != null
+	return is_hero_release_allowed(_elapsed, _own_age_order(), escorts, home_threatened)
+
+
+## Defensive post beside the Town Center, else the first constructed military
+## building, else any own building, else the recorded home position.
+func get_hero_defense_post_position() -> Vector3:
+	if _world == null:
+		return Vector3.ZERO
+	var town_center: BuildingEntity = _get_own_town_center()
+	if town_center != null:
+		return town_center.global_position + HERO_DEFENSE_POST_OFFSET
+	var fallback: BuildingEntity = null
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed() or building.definition == null:
+			continue
+		if HERO_DEFENSE_POST_BUILDING_IDS.has(building.definition.building_id):
+			fallback = building
+			break
+	if fallback == null:
+		for building: BuildingEntity in _world.get_buildings(_player_id):
+			if building.is_constructed() and building.definition != null:
+				fallback = building
+				break
+	if fallback != null:
+		return fallback.global_position + HERO_DEFENSE_POST_OFFSET
+	return _get_own_town_center_position() + HERO_DEFENSE_POST_OFFSET
+
+
+func _hero_defended_points(post: Vector3) -> Array[Vector3]:
+	var points: Array[Vector3] = [post]
+	if _world == null:
+		return points
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if building.is_constructed() and building.definition != null:
+			points.append(building.global_position)
+	return points
+
+
+## Nearest hostile unit inside the home perimeter (via the shared
+## [ThreatAssessor] hotspots), restricted to the hero's defensive leash so the
+## opening hero never chases across the map.
+func _find_hero_defense_target(post: Vector3) -> SkirmishUnitEntity:
+	if _world == null or _hero_unit_ids().is_empty():
+		return null
+	var hostiles: Array[int] = _hostile_player_ids()
+	if hostiles.is_empty():
+		return null
+	if _threat_assessor == null:
+		_threat_assessor = ThreatAssessor.new()
+		_threat_assessor.configure(_player_id, {
+			"smoothing": 1.0,
+			"publish_enabled": false,
+			"threat_radius": HERO_DEFENSE_LEASH_RADIUS + HERO_DEFENSE_THREAT_RADIUS,
+			"hotspot_radius": HERO_DEFENSE_THREAT_RADIUS,
+		})
+	var evaluation: Dictionary = _threat_assessor.evaluate_world(_world, hostiles)
+	var hotspots: Array = evaluation.get("hotspots", []) as Array
+	if hotspots.is_empty():
+		return null
+	var defended_points: Array[Vector3] = _hero_defended_points(post)
+	var hero: SkirmishUnitEntity = _world.get_unit_by_id(_hero_unit_ids()[0])
+	var origin: Vector3 = hero.global_position if hero != null else post
+	var best: SkirmishUnitEntity = null
+	var best_distance: float = INF
+	for hotspot_raw: Variant in hotspots:
+		if not (hotspot_raw is Dictionary):
+			continue
+		var hotspot: Dictionary = hotspot_raw as Dictionary
+		var enemy_ids: Array = hotspot.get("enemy_ids", []) as Array
+		for raw_id: Variant in enemy_ids:
+			var enemy: SkirmishUnitEntity = _world.get_unit_by_id(int(raw_id))
+			if enemy == null or not enemy.is_alive() or enemy.is_naval():
+				continue
+			if not hostiles.has(enemy.owner_player_id):
+				continue
+			if _world.is_fog_enabled() and not _world.is_entity_visible_to(_player_id, enemy):
+				continue
+			if _planar_distance(enemy.global_position, post) > HERO_DEFENSE_LEASH_RADIUS:
+				continue
+			var near_home: bool = false
+			for point: Vector3 in defended_points:
+				if _planar_distance(enemy.global_position, point) <= HERO_DEFENSE_THREAT_RADIUS:
+					near_home = true
+					break
+			if not near_home:
+				continue
+			var distance: float = _planar_distance(enemy.global_position, origin)
+			if (
+				best == null or distance < best_distance - 0.0001
+				or (absf(distance - best_distance) <= 0.0001 and enemy.entity_id < best.entity_id)
+			):
+				best = enemy
+				best_distance = distance
+	return best
+
+
+## Holds the hero at its defensive post and engages real home incursions within
+## the defensive leash. Never chases a target beyond the home perimeter.
+func _assign_hero_defense(hero_ids: Array[int] = []) -> void:
+	if _world == null:
+		return
+	if hero_ids.is_empty():
+		hero_ids = _hero_unit_ids()
+	if hero_ids.is_empty():
+		return
+	var post: Vector3 = get_hero_defense_post_position()
+	var target: SkirmishUnitEntity = _find_hero_defense_target(post)
+	var target_id: int = target.entity_id if target != null else 0
+	for hero_id: int in hero_ids:
+		var hero: SkirmishUnitEntity = _world.get_unit_by_id(hero_id)
+		if hero == null or not hero.is_alive() or not _is_hero_unit(hero):
+			continue
+		var can_engage: bool = (
+			target != null
+			and _planar_distance(hero.global_position, post) <= HERO_DEFENSE_LEASH_RADIUS
+			and _planar_distance(target.global_position, post) <= HERO_DEFENSE_LEASH_RADIUS
+		)
+		if can_engage:
+			if hero.get_task() == SkirmishUnitEntity.TASK_ATTACK and hero.get_task_target_id() == target_id:
+				continue
+			var attack_ids: Array[int] = [hero_id]
+			if _world.request_attack(_player_id, attack_ids, target_id):
+				continue
+		var distance_to_post: float = _planar_distance(hero.global_position, post)
+		if distance_to_post > HERO_DEFENSE_HOLD_RADIUS:
+			if (
+				hero.get_task() == SkirmishUnitEntity.TASK_MOVE
+				and _planar_distance(hero.get_move_target(), post) <= HERO_DEFENSE_HOLD_RADIUS
+			):
+				continue
+			var move_ids: Array[int] = [hero_id]
+			_world.request_move(_player_id, move_ids, post)
+		elif hero.get_task() == SkirmishUnitEntity.TASK_ATTACK:
+			# No live incursion inside the perimeter: drop any stale chase.
+			var stop_ids: Array[int] = [hero_id]
+			_world.request_stop(_player_id, stop_ids)
+
+
+## Per-decision hero posture driver: defend home until released, then keep the
+## hero glued to the army so it never travels alone or ahead.
+func _update_hero_behavior() -> void:
+	if _world == null:
+		return
+	var hero_ids: Array[int] = _hero_unit_ids()
+	if hero_ids.is_empty():
+		return
+	var army_ids: Array[int] = _army_fighter_ids()
+	if not _should_commit_hero_to_attack(army_ids):
+		_assign_hero_defense(hero_ids)
+		return
+	for hero_id: int in hero_ids:
+		if not _hero_should_stay_with_army(hero_id, army_ids):
+			_order_hero_regroup(hero_id, army_ids)
+
+
+func _hero_has_escort(hero_id: int, army_ids: Array[int]) -> bool:
+	if _world == null or army_ids.is_empty():
+		return false
+	var hero: SkirmishUnitEntity = _world.get_unit_by_id(hero_id)
+	if hero == null or not hero.is_alive():
+		return false
+	var centroid: Vector3 = _fighters_centroid(army_ids)
+	if not centroid.is_finite():
+		return false
+	if _planar_distance(hero.global_position, centroid) > HERO_ESCORT_JOIN_RADIUS:
+		return false
+	return not _hero_is_ahead_of_army(hero.global_position, centroid)
+
+
+func _hero_should_stay_with_army(hero_id: int, army_ids: Array[int]) -> bool:
+	if _world == null or army_ids.is_empty():
+		return false
+	var hero: SkirmishUnitEntity = _world.get_unit_by_id(hero_id)
+	if hero == null or not hero.is_alive():
+		return false
+	var centroid: Vector3 = _fighters_centroid(army_ids)
+	if _planar_distance(hero.global_position, centroid) > HERO_ESCORT_LEASH_RADIUS:
+		return false
+	return not _hero_is_ahead_of_army(hero.global_position, centroid)
+
+
+func _hero_is_ahead_of_army(hero_position: Vector3, army_centroid: Vector3) -> bool:
+	if _world == null or _attack_last_target_id <= 0:
+		return false
+	var target: Node3D = _world.get_entity_by_id(_attack_last_target_id)
+	if target == null or not is_instance_valid(target):
+		return false
+	var hero_distance: float = _planar_distance(hero_position, target.global_position)
+	var army_distance: float = _planar_distance(army_centroid, target.global_position)
+	return army_distance - hero_distance > HERO_AHEAD_MARGIN
+
+
+func _order_hero_regroup(hero_id: int, army_ids: Array[int]) -> void:
+	if _world == null:
+		return
+	var hero: SkirmishUnitEntity = _world.get_unit_by_id(hero_id)
+	if hero == null or not hero.is_alive():
+		return
+	var destination: Vector3 = get_hero_defense_post_position()
+	if not army_ids.is_empty():
+		var centroid: Vector3 = _fighters_centroid(army_ids)
+		if centroid.is_finite() and centroid != Vector3.ZERO:
+			destination = centroid
+	var move_ids: Array[int] = [hero_id]
+	_world.request_move(_player_id, move_ids, destination)
+
+
 ## Sorted active hostile ids for this AI (empty when none remain).
 func _hostile_player_ids() -> Array[int]:
 	if _world == null:
@@ -483,7 +836,7 @@ func _can_assault_town_center() -> bool:
 		return true
 	var fighters: int = 0
 	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
-		if unit.is_alive() and not unit.is_worker() and not unit.is_naval():
+		if unit.is_alive() and not unit.is_worker() and not unit.is_naval() and not _is_hero_unit(unit):
 			fighters += 1
 	return fighters >= TOWN_CENTER_ASSAULT_MIN_FIGHTERS
 
@@ -883,7 +1236,8 @@ func _desired_worker_distribution(worker_count: int) -> Dictionary:
 	# While food is below the target reserve one worker forages sheep/berries
 	# (or hunts) so food-cost units and ships can be trained.
 	var resources: Dictionary = _world.get_player_resources(_player_id)
-	var wants_food: bool = int(resources.get("food", 0)) < FOOD_GATHER_THRESHOLD
+	var wants_food: bool = int(resources.get("food", 0)) < _food_stock_goal()
+	var saving_food_age: bool = _is_saving_for_next_age_food()
 	if worker_count <= 1:
 		return {&"wood": maxi(worker_count, 1), &"stone": 0, &"gold": 0, &"food": 0}
 	if worker_count == 2:
@@ -894,11 +1248,47 @@ func _desired_worker_distribution(worker_count: int) -> Dictionary:
 		if wants_food:
 			return {&"wood": 1, &"stone": 0, &"gold": 1, &"food": 1}
 		return {&"wood": 2, &"stone": 0, &"gold": 1, &"food": 0}
+	if saving_food_age and worker_count >= 4:
+		# Food-priced age advances need a steady food stream: two foragers plus
+		# one on stone and one on gold while the rest feed wood.
+		if worker_count == 4:
+			return {&"wood": 1, &"stone": 1, &"gold": 0, &"food": 2}
+		return {&"wood": maxi(worker_count - 4, 1), &"stone": 1, &"gold": 1, &"food": 2}
 	if wants_food:
 		return {&"wood": maxi(worker_count - 3, 1), &"stone": 1, &"gold": 1, &"food": 1}
 	# Four or more workers keep one Miner on stone and one on gold while the
 	# rest feed wood, which every advanced structure and unit needs.
 	return {&"wood": maxi(worker_count - 2, 1), &"stone": 1, &"gold": 1, &"food": 0}
+
+
+## Food stock the AI gathers towards: the base threshold, raised to the next
+## age's food cost while an advance is ahead (food-priced ages).
+func _food_stock_goal() -> int:
+	var goal: int = FOOD_GATHER_THRESHOLD
+	if _world.is_advancing_age(_player_id):
+		return goal
+	var next_definition: AgeDefinition = _world.get_next_age_definition(_player_id)
+	if next_definition == null:
+		return goal
+	var cost: Dictionary = _world.get_age_advance_cost(_player_id)
+	return maxi(goal, int(cost.get("food", 0)) + AGE_RESERVE_FOOD)
+
+
+## True while the next age costs food and the required buildings exist or are
+## under construction, so only the stockpile itself is still missing.
+func _is_saving_for_next_age_food() -> bool:
+	if _elapsed < AGE_START_SECONDS:
+		return false
+	var next_definition: AgeDefinition = _world.get_next_age_definition(_player_id)
+	if next_definition == null:
+		return false
+	var cost: Dictionary = _world.get_age_advance_cost(_player_id)
+	if int(cost.get("food", 0)) <= 0:
+		return false
+	for required_id: StringName in next_definition.required_buildings:
+		if not _has_building_or_site(required_id):
+			return false
+	return true
 
 
 func _specialty_supports_kind(spec_def: WorkerSpecializationDefinition, kind: StringName) -> bool:
@@ -1109,13 +1499,9 @@ func _try_start_dock_if_feudal() -> bool:
 	if _is_saving_for_age():
 		_dock_rush_active = false
 		return false
-	if (
-		_required_building_for_next_age() != &""
-		and (
-			_count_own_buildings(&"building.barracks") > 0
-			or _count_own_buildings(&"building.blacksmith") > 0
-		)
-	):
+	# Age-required structures (Barracks/Blacksmith/Workshop) always come first so
+	# the dock chain never starves the next age advance.
+	if _required_building_for_next_age() != &"":
 		_dock_rush_active = false
 		return false
 	for building: BuildingEntity in _world.get_buildings(_player_id):
@@ -1139,6 +1525,36 @@ func _try_start_dock_if_feudal() -> bool:
 		_dock_rush_active = resolved_id != &"building.dock"
 		return true
 	return _dock_rush_active
+
+
+## Feudal farm economy: once Farms unlock, starts passive-food Farms (one in
+## Feudal, a second from Castle on, derived from the current age order) while
+## no site is unfinished, even while food for the next age is being banked.
+## Returns true only when a new Farm site was actually started.
+func _try_build_early_farms() -> bool:
+	if _elapsed < AGE_START_SECONDS:
+		return false
+	if not _world.is_building_unlocked(_player_id, FARM_BUILDING_ID):
+		return false
+	var age_definition: AgeDefinition = _world.get_current_age_definition(_player_id)
+	var farm_goal: int = 1
+	if age_definition != null and age_definition.order >= 3:
+		farm_goal = EARLY_FARMS_BY_AGE_ORDER
+	if _count_own_buildings(FARM_BUILDING_ID) >= farm_goal:
+		return false
+	# From Castle on, a second Farm only starts once the next age's required
+	# structures exist (it never delays the Workshop/Imperial chain).
+	if farm_goal > 1 and _required_building_for_next_age() != &"":
+		return false
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed():
+			return false
+	var builder: SkirmishUnitEntity = _pick_builder_worker()
+	if builder == null:
+		return false
+	if not _can_afford_building(FARM_BUILDING_ID):
+		return false
+	return _try_start_building(builder, FARM_BUILDING_ID)
 
 
 ## Rebuilds a destroyed Town Center at the recorded home position (age advances,
@@ -1796,9 +2212,10 @@ func _queue_length(building: BuildingEntity) -> int:
 
 
 func _count_fighters() -> int:
+	# Nation heroes are defenders/escorts, not a substitute for trained army.
 	var count: int = 0
 	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
-		if not unit.is_worker() and unit.is_alive():
+		if not unit.is_worker() and unit.is_alive() and not _is_hero_unit(unit):
 			count += 1
 	return count
 
@@ -1863,6 +2280,10 @@ func _pending_building_id() -> StringName:
 ## True when the AI is banking resources toward an age-unlocked pending
 ## building; optional workers/drills/training are held so it can be afforded.
 func _should_hold_for_building() -> bool:
+	# Nothing left to bank for at the final age or without a Town Center: the
+	# AI fields its army instead of hoarding for optional construction.
+	if _get_own_town_center() == null or _world.get_next_age_definition(_player_id) == null:
+		return false
 	var pending_id: StringName = _pending_building_id()
 	if pending_id == &"":
 		return false
@@ -1889,6 +2310,9 @@ func _is_post_outpost() -> bool:
 
 
 func _should_save_for_construction() -> bool:
+	# Final age or lost Town Center: optional construction no longer holds troops.
+	if _get_own_town_center() == null or _world.get_next_age_definition(_player_id) == null:
+		return false
 	var next_id: StringName = _next_planned_building_id()
 	if next_id == &"":
 		return false
