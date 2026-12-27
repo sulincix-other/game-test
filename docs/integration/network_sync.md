@@ -27,9 +27,13 @@ Duel rooms keep their existing snapshot format and RPC semantics.
 | `scripts/networking/dedicated/dedicated_server.gd` | Passes room match options into the simulation; routes per-slot envelope lists/batches; forwards ack/resync to the sender's seat; resume/forfeit/finish send viewer-filtered legacy snapshots; skirmish resume/AI-takeover requests keyframes instead of broadcasting an unfiltered snapshot. |
 | `scripts/networking/dedicated/duel_room_simulation.gd` | Export fix (lead note): removed bare `free()` else-branch, uses `queue_free()`. |
 | `tests/integration/test_skirmish_net_sync.gd` | 9 integration tests: codec round-trip/quantization/malformed matrix, delta/ack/keyframe/resync/client determinism, fog hidden-bytes + scout reveal + event filtering, fog-off interest culling + global sites, chunk reassembly in client, MTU budgets 2/4/8p + huge + 112-entity stress, extended command matrix, options/heroes/rally/world routing, reconnect/resume snapshot + rebind keyframe. |
-| `tests/unit/test_skirmish_room_simulation.gd` | Updated to per-slot callback shapes/in-test compact mirror; age/worker cost assertions read current balance/nation data (`get_unit_cost`, `get_age_advance_cost`) so nation-specific worker costs (e.g. Aurelith 50 gold) stay valid. |
+| `tests/unit/test_skirmish_room_simulation.gd` | Updated to per-slot callback shapes/in-test compact mirror; age/worker cost assertions read current balance/nation data (`get_unit_cost`, `get_age_advance_cost`) so nation-specific wood/food worker cost mixes (e.g. Aurelith 15 wood + 35 food) stay valid. |
 | `tests/unit/test_room_roster_settings.gd` | New match-option settings sanitize/apply/atomicity/summary test. |
-| `tests/multiplayer/skirmish_room_runner.gd` + `run_skirmish_room_test.sh` | E2E extended: fog hiding, hero mount, gather, compact frame budget stats, forged command rejection, ownership forgery, abrupt-disconnect auto-reconnect full snapshot, rate-limit burst, forfeit. |
+| `scripts/networking/dedicated_room_client_snapshots.gd` | Pure snapshot acceptance helper for `DedicatedRoomClient`: duel (`DuelSnapshot.parse`), legacy full skirmish (`SkirmishSnapshot.parse`) and compact skirmish envelopes (`SkirmishSnapshot.parse_wire` → header summary without payload); seat bound helper `1..MatchRoster.MAX_SLOTS`. |
+| `scripts/networking/dedicated_connection_state.gd` | Room context hand-off remembers/validates seats 1..8 (`has_room_context`, `remember_room` clamp to `MatchRoster.MAX_SLOTS`). |
+| `scripts/networking/dedicated_room_client.gd` | Seat-agnostic room context restore (1..8), snapshot acceptance delegate, resume/reconnect seat guard 1..8, skirmish resume snapshot stored in `get_last_resume_snapshot()`, active room-context slot refresh on join/match start (969 lines). |
+| `tests/unit/test_dedicated_room_client_seats.gd` | 4 tests: connection state 1–8 seat context; duel/skirmish-legacy/compact envelope acceptance; auto-reconnect + resume for slots 3 and 8 (resume snapshot stored, compact stream continues, slot 9 rejected); restore context slots 1–8 + invalid rejection + context slot refresh. |
+| `tests/multiplayer/skirmish_room_runner.gd` + `run_skirmish_room_test.sh` | E2E extended: 3 real clients (alpha slot 1, beta slot 2, gamma slot 3 human ally + closed slot 4): fog hiding, hero mount, gather, compact frame budget stats, forged command rejection, ownership forgery, abrupt-disconnect auto-reconnect + fog-filtered full resume snapshot for beta (slot 2) and gamma (slot 3, `DedicatedRoomClient` resume snapshot), rate-limit burst, forfeit. |
 
 ## Interest management and fog rule
 
@@ -202,23 +206,32 @@ GODOT_BIN=/home/a/test/Godot_v4.8-stable_linux.x86_64 bash tools/release_smoke.s
 | `tests/unit/test_room_roster_settings.gd` | `SUITES: 12 tests, 0 failed` |
 | `tests/unit/test_dedicated_bridge_protocol.gd` + `test_dedicated_server_config.gd` + `test_duel_room_simulation.gd` + `test_room_registry.gd` | pass (see final report) |
 | `tests/integration/test_chat_relay.gd` | `SUITES: 11 tests, 0 failed` |
-| `tests/integration/test_dedicated_reconnect_flow.gd` | `SUITES: 6 tests, 0 failed` |
-| `run_skirmish_room_test.sh` (port 47875) | `MARKER shell result PASS`; alpha `HERO_MOUNTED`, `SYNC keyframes=13 deltas=150 max_frame=464 resources=44`, `STATE wood=200 age=age.outpost`, `RESULT winner=1 team=1`; beta `FOG_HIDDEN`, `RECONNECTED seq=31`, `RATE_LIMITED`, `LEFT`; 0 error lines in server/alpha/beta logs |
-| `run_dedicated_server_test.sh` (47863), `run_dedicated_reconnect_test.sh` (47862), `run_chat_network_test.sh` (47880) | `MARKER shell result PASS` each |
+| `tests/integration/test_dedicated_reconnect_flow.gd` | `SUITES: 7 tests, 0 failed` (added skirmish slot 3 disconnect → resume on new peer: slot 3 preserved, fog-filtered legacy snapshot, compact keyframe stream resumes, no token leak) |
+| `tests/unit/test_dedicated_room_client_seats.gd` + `test_dedicated_ui_scenes.gd` + `test_reconnect_policy.gd` + `tests/integration/test_chat_ui_wiring.gd` | `SUITES: 22 tests, 0 failed` |
+| `tests/unit/test_skirmish_room_simulation.gd` + `test_room_roster_settings.gd` + `tests/integration/test_dedicated_reconnect_flow.gd` | `SUITES: 31 tests, 0 failed` |
+| `run_skirmish_room_test.sh` (port 47878, 3 real clients) | `MARKER shell result PASS`; alpha `PASS checks=45` (`HERO_MOUNTED`, `SYNC keyframes=13 deltas=154 max_frame=468 resources=55`, `STATE wood=200 age=age.outpost`, `RESULT winner=1 team=1`); beta `PASS checks=50` (`FOG_HIDDEN`, `RECONNECTED seq=32`, `RATE_LIMITED`, `LEFT`); gamma slot 3 `PASS checks=23` (`FOG_HIDDEN`, `RECONNECTED seq=14`, `DONE`); 0 error lines in server/alpha/beta/gamma logs |
+| `run_dedicated_server_test.sh` (47863), `run_dedicated_reconnect_test.sh` (47864, duel 1–2 seat reconnect), `run_chat_network_test.sh` (47880) | `MARKER shell result PASS` each |
 | `tools/run_content_validation.gd` | `RESULT: PASSED (0 error(s), 0 warning(s))` |
 | `tools/export_dedicated_server.sh` | exit 0, `BannerfallServer.x86_64` 77M, 0 `SCRIPT ERROR`/`ERROR:` |
 | `tools/release_smoke.sh` | `RELEASE SMOKE PASSED` (exported client menu + skirmish + dedicated server 0 errors) |
-| `tests/unit/test_code_hygiene.gd` (last) | see final report |
+| `tests/unit/test_code_hygiene.gd` (last) | 3/4 pass; `test_script_size_budget` flags only unowned concurrent files `scripts/presentation/match/network_skirmish_match.gd` (1031 lines) and `scripts/presentation/menus/skirmish_lobby.gd` (1013 lines) — every NET-SYNC/room-client file is under the 1000-entry budget (`dedicated_room_client.gd` 969, `dedicated_room_client_snapshots.gd` 82, `dedicated_connection_state.gd` 65). |
 
 ## Known limitations / integration notes
 
-- **`DedicatedRoomClient` is still duel-shaped in two guards** (not owned by
-  this slice): `_accept_snapshot` only parses `DuelSnapshot` (skirmish resume
-  snapshot is accepted by `SkirmishRoomClient` directly, so the skirmish mirror
-  recovers, but `DedicatedRoomClient.get_last_resume_snapshot()` stays empty),
-  and `_finish_reconnect_success` rejects `assigned_slot > 2` (auto-reconnect
-  works for skirmish slots 1–2; seats 3–8 need that guard raised to
-  `MatchRoster.MAX_SLOTS` by the room-client owner).
+- **Seat-agnostic `DedicatedRoomClient` (follow-up, resolved):**
+  `DedicatedRoomClient._accept_snapshot` now accepts legacy duel snapshots,
+  legacy full skirmish snapshots (resume/final, stored in
+  `get_last_resume_snapshot()`) and compact `"skirmish2"` envelopes (validated
+  header summary via `DedicatedRoomClientSnapshots.parse`, payload bytes not
+  retained; `SkirmishRoomClient` still owns chunk reassembly/delta apply).
+  `restore_room_context`, `_finish_reconnect_success`, room-join/match-start
+  slot handling and `DedicatedConnectionState.has_room_context/remember_room`
+  now accept seats `1..MatchRoster.MAX_SLOTS` (1..8; invalid slots clamp to
+  0/8 or are rejected). Duel 1–2 seat reconnect/context behavior is unchanged.
+  Verified in-process (`test_dedicated_reconnect_flow.gd` slot 3
+  disconnect/resume + fog-filtered snapshot) and over real ENet with a third
+  headless client (`gamma`, slot 3) that drops its transport, auto-reconnects,
+  stores the skirmish resume snapshot and resumes compact streaming.
 - **Legacy resume/final snapshots** intentionally keep `SkirmishSnapshot.parse`
   strict format (no resource/site arrays) for backward compatibility with the
   bridge resume validator and existing result consumers; sites/resources reach
@@ -246,5 +259,15 @@ GODOT_BIN=/home/a/test/Godot_v4.8-stable_linux.x86_64 bash tools/release_smoke.s
   summary fields.
 - `skirmish_room_simulation.gd` 971 lines, `skirmish_room_client.gd` 835,
   `skirmish_snapshot.gd` 577, `dedicated_server.gd` 999,
-  `dedicated_server_bridge.gd` 997, `room_registry.gd` 979; helper splits keep
-  every owned script under the 999-line budget.
+  `dedicated_server_bridge.gd` 997, `room_registry.gd` 979,
+  `dedicated_room_client.gd` 969, `dedicated_connection_state.gd` 65,
+  `dedicated_room_client_snapshots.gd` 82; helper splits keep every owned
+  script under the 999-line budget.
+- **Explicit-leave forfeit result RPC targets the winner peer only.** In a 3+
+  human room, when one player leaves mid-match, `DedicatedServer._handle_leave`
+  sends `room_match_ended` to the forfeit winner peer; other remaining humans
+  (e.g. the leaver's ally) observe `room_updated` returning to `waiting`
+  instead of a `match_finished` event. Reconnect/pause/resume and natural world
+  finishes notify every connected human. Lobby/network-match UI can refresh
+  from `room_updated`; a future change can send per-viewer final snapshots to
+  all remaining peers on explicit leave.

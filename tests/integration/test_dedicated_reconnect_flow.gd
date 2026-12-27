@@ -451,3 +451,128 @@ func test_resume_rejections_invalid_already_in_room_and_not_running() -> void:
 	assert_eq(not_running["error_code"], RoomRegistry.ERROR_NOT_FOUND)
 	assert_eq(not_running["message"], "That match is no longer running.")
 	assert_eq(registry.get_room_id_for_peer(61), "")
+
+
+func _start_skirmish_four(grace: float = 10.0) -> Dictionary:
+	var server := DedicatedServer.new()
+	server.auto_start_network = false
+	var bridge := RecordingBridge.new()
+	bridge.name = "Bridge"
+	server.add_child(bridge)
+	add_root_node(server)
+	server.get_config().reconnect_grace_seconds = grace
+	for peer_id: int in [10, 20, 30]:
+		bridge.register_peer(peer_id)
+		bridge.hello_received.emit(peer_id, "P%d" % peer_id)
+	bridge.create_room_requested.emit(10, "Skirmish")
+	var registry: RoomRegistry = server.get_room_registry()
+	var room_id: String = registry.get_room_id_for_peer(10)
+	bridge.room_settings_requested.emit(10, {
+		"map_size": "four", "seed": 7, "team_mode": "ffa",
+		"fog_of_war_enabled": true, "slots": {4: {"kind": "ai"}},
+	})
+	bridge.join_room_requested.emit(20, room_id)
+	bridge.join_room_requested.emit(30, room_id)
+	var token_c: String = registry.get_token_for_peer(30)
+	bridge.ready_requested.emit(10, true)
+	bridge.ready_requested.emit(20, true)
+	bridge.ready_requested.emit(30, true)
+	bridge.sent.clear()
+	return {
+		"server": server, "bridge": bridge, "registry": registry, "room_id": room_id,
+		"sim": server.get_skirmish_simulation(room_id), "token_c": token_c,
+		"token_a": registry.get_token_for_peer(10), "token_b": registry.get_token_for_peer(20),
+	}
+
+
+func test_skirmish_slot_three_disconnect_reconnects_with_fog_filtered_snapshot() -> void:
+	var ctx: Dictionary = _start_skirmish_four(10.0)
+	var server: DedicatedServer = ctx["server"] as DedicatedServer
+	var bridge: RecordingBridge = ctx["bridge"] as RecordingBridge
+	var registry: RoomRegistry = ctx["registry"] as RoomRegistry
+	var room_id: String = String(ctx["room_id"])
+	var sim: SkirmishRoomSimulation = ctx["sim"] as SkirmishRoomSimulation
+	var token_c: String = String(ctx["token_c"])
+	assert_not_null(sim, "4-seat skirmish room uses SkirmishRoomSimulation")
+	if sim == null:
+		return
+	assert_eq(registry.get_room(room_id)["state"], &"in_match")
+	# Initial streaming: peer 30 (slot 3) gets compact envelopes tagged viewer 3.
+	sim.advance(0.1)
+	assert_greater(float(_calls(bridge, "room_snapshot", 30).size()), 0.0, "slot 3 receives compact frames")
+	var env30: Dictionary = _last_call(bridge, "room_snapshot", 30)["snapshot"] as Dictionary
+	var hdr30: Dictionary = SkirmishWire.validate_envelope(env30)
+	assert_false(hdr30.is_empty(), "streamed frame is a strict compact envelope")
+	assert_eq(int(hdr30["viewer"]), 3)
+	# Transport drop of slot 3 pauses the skirmish room and reserves the seat.
+	server._on_peer_disconnected(30)
+	assert_true(sim.is_paused())
+	assert_eq(server.get_pending_disconnect_count(), 1)
+	assert_true(server.is_room_waiting_for_reconnect(room_id))
+	assert_eq(registry.get_room(room_id)["state"], &"in_match")
+	assert_eq(registry.get_connected_peers(room_id), [10, 20] as Array[int])
+	assert_false(_calls(bridge, "match_paused", 10).is_empty())
+	assert_false(_calls(bridge, "match_paused", 20).is_empty())
+	var paused_c: int = _calls(bridge, "room_snapshot", 30).size()
+	for _step: int in range(5):
+		sim.advance(0.05)
+	assert_eq(_calls(bridge, "room_snapshot", 30).size(), paused_c, "paused skirmish sim emits no frames")
+	assert_true(_calls(bridge, "room_match_ended").is_empty(), "disconnect must not forfeit slot 3")
+	# Resume on a fresh peer within grace: rebind slot 3 + filtered full snapshot.
+	bridge.register_peer(33)
+	bridge.resume_session_requested.emit(33, token_c, "Gamma Reborn")
+	assert_eq(server.get_pending_disconnect_count(), 0)
+	assert_false(sim.is_paused())
+	assert_eq(sim.get_peer_for_slot(3), 33)
+	assert_eq(sim.get_slot_for_peer(33), 3)
+	assert_eq(sim.get_slot_for_peer(30), 0)
+	assert_eq(registry.get_slot_for_peer(33), 3)
+	var result: Dictionary = _last_call(bridge, "resume_session_result", 33)
+	assert_true(result["ok"], "slot 3 resume accepted")
+	assert_eq(result["slot"], 3)
+	var resumed_state: Dictionary = result["room_state"] as Dictionary
+	assert_eq(resumed_state["state"], &"in_match")
+	var slot3_player: Dictionary = {}
+	for raw: Variant in resumed_state["players"] as Array:
+		if int((raw as Dictionary).get("slot", 0)) == 3:
+			slot3_player = raw as Dictionary
+	assert_eq(int(slot3_player.get("peer_id", 0)), 33)
+	assert_eq(String(slot3_player.get("name", "")), "Gamma Reborn")
+	assert_true(bool(slot3_player.get("connected", false)))
+	var resume_snapshot: Dictionary = result["snapshot"] as Dictionary
+	var parsed_resume: Dictionary = SkirmishSnapshot.parse(resume_snapshot)
+	assert_false(parsed_resume.is_empty(), "resume snapshot is a strict legacy skirmish full snapshot")
+	var resume_seq: int = int(parsed_resume["seq"])
+	# Fog on + FFA: slot 3's full snapshot carries only its own entities; players are global.
+	assert_true((parsed_resume["entities"] as Array).size() >= 4, "own units + town center present")
+	for raw: Variant in parsed_resume["entities"] as Array:
+		assert_eq(int((raw as Dictionary)["owner"]), 3, "fog-filtered resume snapshot hides other players")
+	var resume_players: Dictionary = parsed_resume["players"] as Dictionary
+	assert_true(resume_players.has(1) and resume_players.has(2) and resume_players.has(4))
+	# Remaining humans + reconnected peer get match_resumed; skirmish requests keyframes
+	# instead of broadcasting one unfiltered legacy snapshot.
+	for peer_id: int in [10, 20, 33]:
+		assert_false(_last_call(bridge, "match_resumed", peer_id).is_empty(), "match_resumed sent to peer %d" % peer_id)
+	assert_true(_calls(bridge, "room_snapshot", 33).is_empty(), "no immediate legacy broadcast on skirmish resume")
+	var before_33: int = _calls(bridge, "room_snapshot", 33).size()
+	sim.advance(0.05)
+	var calls_33: Array[Dictionary] = _calls(bridge, "room_snapshot", 33)
+	assert_greater(float(calls_33.size()), float(before_33), "compact stream resumes to new peer 33")
+	assert_eq(_calls(bridge, "room_snapshot", 30).size(), paused_c, "old peer 30 never receives frames after resume")
+	var first_env33: Dictionary = calls_33[before_33]["snapshot"] as Dictionary
+	var hdr33: Dictionary = SkirmishWire.validate_envelope(first_env33)
+	assert_false(hdr33.is_empty())
+	assert_false(bool(hdr33["delta"]), "first frame after reconnect is a full keyframe")
+	assert_eq(int(hdr33["viewer"]), 3)
+	assert_eq(int(hdr33["seq"]), resume_seq + 1)
+	assert_eq(int(hdr33["base_seq"]), 0)
+	# Other viewers keep their own viewer-tagged frames across the reconnect.
+	var hdr10: Dictionary = SkirmishWire.validate_envelope(_last_call(bridge, "room_snapshot", 10)["snapshot"] as Dictionary)
+	var hdr20: Dictionary = SkirmishWire.validate_envelope(_last_call(bridge, "room_snapshot", 20)["snapshot"] as Dictionary)
+	assert_eq(int(hdr10["viewer"]), 1)
+	assert_eq(int(hdr20["viewer"]), 2)
+	# Reconnect tokens never leak into client-bound payloads.
+	for entry: Dictionary in bridge.sent:
+		if String(entry["kind"]) == "session_token":
+			continue
+		assert_false(str(entry["payload"]).contains(token_c), "token leaked in %s" % String(entry["kind"]))

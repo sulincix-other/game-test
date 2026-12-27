@@ -31,14 +31,16 @@ READY_FILE="$LOG_DIR/ready.txt"
 SERVER_LOG="$LOG_DIR/server.log"
 ALPHA_LOG="$LOG_DIR/alpha.log"
 BETA_LOG="$LOG_DIR/beta.log"
+GAMMA_LOG="$LOG_DIR/gamma.log"
 SERVER_PID=""
 ALPHA_PID=""
 BETA_PID=""
+GAMMA_PID=""
 
 mkdir -p "$LOG_DIR"
 rm -f "$READY_FILE"
 cleanup() {
-	for pid in "$SERVER_PID" "$ALPHA_PID" "$BETA_PID"; do
+	for pid in "$SERVER_PID" "$ALPHA_PID" "$BETA_PID" "$GAMMA_PID"; do
 		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; fi
 	done
 }
@@ -93,15 +95,19 @@ fi
 
 launch_client beta "$BETA_LOG"
 BETA_PID="$LAUNCHED_PID"
+launch_client gamma "$GAMMA_LOG"
+GAMMA_PID="$LAUNCHED_PID"
 
-# Wait up to 80 seconds for both clients to finish on their own.
-DEADLINE=$((SECONDS + 80))
+# Wait up to 100 seconds for all three clients to finish on their own.
+DEADLINE=$((SECONDS + 100))
 while [ "$SECONDS" -lt "$DEADLINE" ]; do
 	ALPHA_ALIVE=0
 	BETA_ALIVE=0
+	GAMMA_ALIVE=0
 	if [ -n "$ALPHA_PID" ] && kill -0 "$ALPHA_PID" 2>/dev/null; then ALPHA_ALIVE=1; fi
 	if [ -n "$BETA_PID" ] && kill -0 "$BETA_PID" 2>/dev/null; then BETA_ALIVE=1; fi
-	if [ "$ALPHA_ALIVE" -eq 0 ] && [ "$BETA_ALIVE" -eq 0 ]; then
+	if [ -n "$GAMMA_PID" ] && kill -0 "$GAMMA_PID" 2>/dev/null; then GAMMA_ALIVE=1; fi
+	if [ "$ALPHA_ALIVE" -eq 0 ] && [ "$BETA_ALIVE" -eq 0 ] && [ "$GAMMA_ALIVE" -eq 0 ]; then
 		break
 	fi
 	sleep 0.25
@@ -109,6 +115,7 @@ done
 
 ALPHA_EXIT="timeout"
 BETA_EXIT="timeout"
+GAMMA_EXIT="timeout"
 if [ -n "$ALPHA_PID" ]; then
 	if kill -0 "$ALPHA_PID" 2>/dev/null; then
 		kill "$ALPHA_PID" 2>/dev/null
@@ -129,6 +136,16 @@ if [ -n "$BETA_PID" ]; then
 	fi
 	BETA_PID=""
 fi
+if [ -n "$GAMMA_PID" ]; then
+	if kill -0 "$GAMMA_PID" 2>/dev/null; then
+		kill "$GAMMA_PID" 2>/dev/null
+		wait "$GAMMA_PID" 2>/dev/null
+	else
+		wait "$GAMMA_PID"
+		GAMMA_EXIT=$?
+	fi
+	GAMMA_PID=""
+fi
 
 # Give the server a moment to process the last disconnect, then stop it.
 sleep 0.3
@@ -139,7 +156,7 @@ fi
 SERVER_PID=""
 
 STATUS=0
-for name in server alpha beta; do
+for name in server alpha beta gamma; do
 	log="$LOG_DIR/$name.log"
 	echo ""
 	echo "--- $name log ($(basename "$log")) ---"
@@ -148,17 +165,18 @@ done
 
 echo ""
 echo "--- summary ---"
-echo "alpha exit: $ALPHA_EXIT | beta exit: $BETA_EXIT"
+echo "alpha exit: $ALPHA_EXIT | beta exit: $BETA_EXIT | gamma exit: $GAMMA_EXIT"
 
 if [ "$ALPHA_EXIT" != "0" ]; then echo "MARKER shell FAIL alpha exit code $ALPHA_EXIT"; STATUS=1; fi
 if [ "$BETA_EXIT" != "0" ]; then echo "MARKER shell FAIL beta exit code $BETA_EXIT"; STATUS=1; fi
+if [ "$GAMMA_EXIT" != "0" ]; then echo "MARKER shell FAIL gamma exit code $GAMMA_EXIT"; STATUS=1; fi
 if ! grep -q "MARKER dedicated_ready port=$PORT max_rooms=$MAX_ROOMS" "$SERVER_LOG"; then
 	echo "MARKER shell FAIL server missing dedicated_ready marker"; STATUS=1
 fi
 if [ "$(tr -d '\n' <"$READY_FILE" 2>/dev/null)" != "ready port=$PORT max_rooms=$MAX_ROOMS" ]; then
 	echo "MARKER shell FAIL ready file content mismatch"; STATUS=1
 fi
-for role in alpha beta; do
+for role in alpha beta gamma; do
 	if ! grep -q "MARKER result role=$role PASS" "$LOG_DIR/$role.log" 2>/dev/null; then
 		echo "MARKER shell FAIL missing $role PASS marker"; STATUS=1
 	fi
@@ -178,9 +196,9 @@ fi
 if ! grep -q "MARKER beta LEFT" "$BETA_LOG" 2>/dev/null; then
 	echo "MARKER shell FAIL missing beta LEFT marker"; STATUS=1
 fi
-for marker in "MARKER alpha HERO_MOUNTED" "MARKER alpha SYNC " "MARKER beta FOG_HIDDEN" "MARKER beta RECONNECTED" "MARKER beta RATE_LIMITED"; do
+for marker in "MARKER alpha HERO_MOUNTED" "MARKER alpha SYNC " "MARKER beta FOG_HIDDEN" "MARKER beta RECONNECTED" "MARKER beta RATE_LIMITED" "MARKER gamma FOG_HIDDEN" "MARKER gamma RECONNECTED" "MARKER gamma DONE"; do
 	log="$ALPHA_LOG"
-	case "$marker" in *beta*) log="$BETA_LOG" ;; esac
+	case "$marker" in *beta*) log="$BETA_LOG" ;; *gamma*) log="$GAMMA_LOG" ;; esac
 	if ! grep -q "$marker" "$log" 2>/dev/null; then
 		echo "MARKER shell FAIL missing '$marker' marker"; STATUS=1
 	fi
@@ -191,7 +209,7 @@ if [ -z "$ALPHA_STATE" ] || [ "$ALPHA_STATE" != "$BETA_STATE" ]; then
 	echo "MARKER shell FAIL client state markers differ: alpha='$ALPHA_STATE' beta='$BETA_STATE'"
 	STATUS=1
 fi
-for name in server alpha beta; do
+for name in server alpha beta gamma; do
 	log="$LOG_DIR/$name.log"
 	if grep -nE "SCRIPT ERROR|ERROR:|Parse Error" "$log" >/dev/null 2>&1; then
 		echo "MARKER shell FAIL $name log contains engine/script errors"

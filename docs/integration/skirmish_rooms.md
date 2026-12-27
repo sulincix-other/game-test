@@ -355,7 +355,12 @@ snapshot wire described in the earlier sections has been upgraded:
 - **Resume/final snapshots** remain legacy `SkirmishSnapshot.parse` format and
   are now viewer-filtered per recipient.
 - The earlier "Snapshot wire size" and "no fog/vision filtering" limitations are
-  resolved for compact streaming; remaining limitations (DedicatedRoomClient
-  `_finish_reconnect_success` slot > 2 guard, `_accept_snapshot` duel-only parse,
-  resource streaming cadence, 55 m fog-off radius) are listed in
+  resolved for compact streaming. Follow-up: `DedicatedRoomClient` and
+  `DedicatedConnectionState` are now seat-agnostic (1..8): they accept skirmish
+  legacy full snapshots (stored in `get_last_resume_snapshot()`) and compact
+  `"skirmish2"` header summaries via `DedicatedRoomClientSnapshots`, restore
+  room context for slots 1..8, and auto-reconnect/resume skirmish seats 3..8
+  (verified in-process and with a 3-client real ENet run where gamma in slot 3
+  reconnects). Remaining limitations (resource streaming cadence, 55 m fog-off
+  radius, explicit-leave result RPC to winner peer only) are listed in
   `network_sync.md`.

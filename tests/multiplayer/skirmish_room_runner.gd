@@ -45,7 +45,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	if _role != "alpha" and _role != "beta":
+	if _role != "alpha" and _role != "beta" and _role != "gamma":
 		print("MARKER result role=%s FAIL unknown_role" % _role)
 		quit(2)
 		return
@@ -77,7 +77,7 @@ func _run() -> void:
 	_skirmish.pause_changed.connect(func(paused: bool, _state: Dictionary) -> void:
 		_pause_events.append(paused)
 	)
-	var player_name: String = "Alpha" if _role == "alpha" else "Beta"
+	var player_name: String = "Alpha" if _role == "alpha" else ("Beta" if _role == "beta" else "Gamma")
 	_check(_room_client.connect_to_server(_address, _port, player_name) == OK, "connect request")
 	var welcomed := await _wait_until(
 		func() -> bool: return _room_client.get_phase() == DedicatedRoomClient.Phase.IN_LOBBY,
@@ -87,10 +87,14 @@ func _run() -> void:
 	if welcomed:
 		if _role == "alpha":
 			await _run_alpha()
-		else:
+		elif _role == "beta":
 			await _run_beta()
-	# Stagger client exits so the server handles each ENet disconnect cleanly.
-	await _wait_ms(1800 if _role == "alpha" else 600)
+		else:
+			await _run_gamma()
+	# Stagger client exits so the server handles each ENet disconnect cleanly
+	# (gamma stays longest so the server's final room-list broadcast has no
+	# already-closed peer targets).
+	await _wait_ms(3200 if _role == "gamma" else (1800 if _role == "alpha" else 600))
 	_skirmish.detach()
 	_room_client.disconnect_from_server()
 	await process_frame
@@ -143,7 +147,7 @@ func _player_count(room: Dictionary) -> int:
 	return (room.get("players", []) as Array).size()
 
 
-func _settings_applied() -> bool:
+func _settings_expanded() -> bool:
 	var roster: Dictionary = _skirmish.get_roster()
 	if roster.is_empty() or int(roster.get("seed", -1)) != SETTINGS_SEED:
 		return false
@@ -154,9 +158,9 @@ func _settings_applied() -> bool:
 	var slots: Array = roster.get("slots", []) as Array
 	if slots.size() < 4 or not (slots[2] is Dictionary) or not (slots[3] is Dictionary):
 		return false
-	if str((slots[2] as Dictionary).get("kind", "")) != "ai":
-		return false
 	if str((slots[3] as Dictionary).get("kind", "")) != "closed":
+		return false
+	if str((slots[2] as Dictionary).get("kind", "")) == "closed":
 		return false
 	var options: Dictionary = _skirmish.get_room_state().get("match_options", {}) as Dictionary
 	if not bool(options.get("fog_of_war_enabled", false)):
@@ -165,7 +169,19 @@ func _settings_applied() -> bool:
 		return false
 	if str(options.get("starting_age_id", "")) != "age.outpost":
 		return false
-	return _player_count(_skirmish.get_room_state()) == 2
+	return int(_skirmish.get_room_state().get("max_players", 0)) == 4
+
+
+func _settings_applied() -> bool:
+	if not _settings_expanded():
+		return false
+	var roster: Dictionary = _skirmish.get_roster()
+	var slots: Array = roster.get("slots", []) as Array
+	if str((slots[2] as Dictionary).get("kind", "")) != "human":
+		return false
+	if int((slots[2] as Dictionary).get("team_id", 0)) != 2:
+		return false
+	return _player_count(_skirmish.get_room_state()) == 3
 
 
 func _snapshot_entities() -> Array[Dictionary]:
@@ -281,11 +297,21 @@ func _run_alpha() -> void:
 		"slots": {
 			1: {"team_id": 1, "nation_id": "nation.aurelith"},
 			2: {"team_id": 2},
-			3: {"kind": "ai", "team_id": 2},
 			4: {"kind": "closed"},
 		},
 	}
 	_check(_skirmish.request_settings(settings) == OK, "host settings request")
+	var expanded: bool = await _wait_until(_settings_expanded, 5000)
+	_check(expanded, "room expanded to four seats and options broadcast")
+	if not expanded:
+		return
+	var third: bool = await _wait_until(
+		func() -> bool: return _player_count(_skirmish.get_room_state()) == 3, 25000
+	)
+	_check(third, "gamma joined slot 3")
+	if not third:
+		return
+	_check(_skirmish.request_settings({"slots": {3: {"team_id": 2}}}) == OK, "host team settings request")
 	var applied: bool = await _wait_until(_settings_applied, 5000)
 	_check(applied, "room settings applied and broadcast")
 	if not applied:
@@ -295,9 +321,9 @@ func _run_alpha() -> void:
 	var roster: MatchRoster = MatchRoster.from_dict(_skirmish.get_roster())
 	_check(
 		roster.get_team_id(1) == 1 and roster.get_team_id(2) == 2 and roster.get_team_id(3) == 2,
-		"host/beta/AI team layout 1/2/2"
+		"host/beta/gamma team layout 1/2/2"
 	)
-	print("MARKER alpha SETTINGS_APPLIED mode=skirmish size=four ai_slot=3")
+	print("MARKER alpha SETTINGS_APPLIED mode=skirmish size=four gamma_slot=3")
 	_check(_skirmish.request_ready(true) == OK, "host ready request")
 	var started: bool = await _wait_until(
 		func() -> bool: return _skirmish.is_in_match() and _match_started >= 1, 8000
@@ -432,7 +458,7 @@ func _run_beta() -> void:
 	_check(applied, "beta received host settings")
 	if not applied:
 		return
-	print("MARKER beta SETTINGS_APPLIED mode=skirmish size=four ai_slot=3")
+	print("MARKER beta SETTINGS_APPLIED mode=skirmish size=four gamma_slot=3")
 	_check(_skirmish.request_settings({"seed": 1}) == OK, "non-host settings request dispatched")
 	var rejected: bool = await _wait_until(
 		func() -> bool: return not _room_client.get_last_error().is_empty(), 4000
@@ -498,6 +524,11 @@ func _run_match_beta() -> void:
 	if forged_rejected:
 		var last: Dictionary = _feedback[_feedback.size() - 1]
 		_check(String(last["message"]) == INVALID_COMMAND_TEXT, "forged command error message")
+	# Gamma (ally, slot 3) may be auto-reconnecting right now, which pauses the
+	# room; commands are rejected locally while paused, so wait for resume.
+	var unpaused: bool = await _wait_until(func() -> bool:
+		return not _skirmish.is_paused() and _skirmish.can_issue_commands(), 10000)
+	_check(unpaused, "beta unpaused and command-ready before forged command checks")
 	var own_wallet_before: Dictionary = _skirmish.get_player_state(2)
 	var host_wallet_before: Dictionary = _skirmish.get_player_state(1)
 	var own_entities_before: int = _owned_entity_count(2)
@@ -556,3 +587,97 @@ func _run_match_beta() -> void:
 	_check(left, "beta mirror cleared after leaving")
 	_check(_room_client.get_phase() == DedicatedRoomClient.Phase.IN_LOBBY, "transport client returned to lobby phase")
 	print("MARKER beta LEFT")
+
+
+func _run_gamma() -> void:
+	# Wait for alpha's 4-seat expansion, then join slot 3 (throttled room refresh).
+	var deadline: int = Time.get_ticks_msec() + 25000
+	var room_id: String = ""
+	while Time.get_ticks_msec() < deadline and room_id.is_empty():
+		_room_client.request_refresh_rooms()
+		await _wait_ms(350)
+		for raw: Variant in _room_client.get_rooms():
+			if raw is Dictionary:
+				var entry: Dictionary = raw as Dictionary
+				if str(entry.get("name", "")) == ROOM_NAME and int(entry.get("max_players", 0)) == 4 \
+						and int(entry.get("player_count", 0)) == 2:
+					room_id = str(entry.get("room_id", ""))
+	_check(not room_id.is_empty(), "gamma sees expanded 4-seat room")
+	if room_id.is_empty():
+		return
+	_check(_room_client.request_join_room(room_id) == OK, "gamma join room request")
+	var joined: bool = await _wait_until(func() -> bool:
+		return _skirmish.get_room_id() == room_id and _skirmish.get_local_slot() == 3, 8000)
+	_check(joined, "gamma joined slot 3")
+	if not joined:
+		return
+	print("MARKER gamma JOINED_ROOM room=%s slot=%d" % [room_id, _skirmish.get_local_slot()])
+	var applied: bool = await _wait_until(_settings_applied, 12000)
+	_check(applied, "gamma received host settings")
+	if not applied:
+		return
+	print("MARKER gamma SETTINGS_APPLIED mode=skirmish size=four slot=3")
+	_check(_skirmish.request_ready(true) == OK, "gamma ready request")
+	var started: bool = await _wait_until(func() -> bool:
+		return _skirmish.is_in_match() and _match_started >= 1, 12000)
+	_check(started, "match started for gamma")
+	if not started:
+		return
+	print("MARKER gamma IN_MATCH slot=%d" % _skirmish.get_local_slot())
+	await _run_match_gamma()
+
+
+func _run_match_gamma() -> void:
+	var have_initial: bool = await _wait_until(func() -> bool:
+		return not _find_entity(3, &"building").is_empty() \
+			and not _find_entity(3, &"unit", &"unit.worker").is_empty() \
+			and not _find_entity(2, &"building").is_empty(), 8000)
+	_check(have_initial, "gamma initial snapshot has own entities and ally beta town center")
+	if not have_initial:
+		return
+	await _wait_ms(700)
+	_check(_find_entity(1, &"building").is_empty() and _find_entity(1, &"unit").is_empty(), "fog hides enemy slot-1 entities from gamma mirror")
+	_check(not _saw_enemy_one, "gamma never received slot-1 entities before reconnect")
+	_check(_skirmish.get_viewer_slot() == 3, "gamma frame viewer slot is 3")
+	print("MARKER gamma FOG_HIDDEN")
+	# Abrupt transport drop on seat 3 -> auto-reconnect resumes slot 3 with a
+	# fog-filtered full resume snapshot and resumes compact streaming.
+	await _wait_ms(300)
+	var seq_before: int = _skirmish.get_last_snapshot_seq()
+	var before_stats: Dictionary = _skirmish.get_sync_stats()
+	_check(_drop_transport(_room_client), "gamma closes transport peer abruptly")
+	var reconnecting: bool = await _wait_until(func() -> bool: return _room_client.is_reconnecting(), 5000)
+	_check(reconnecting, "gamma client enters auto-reconnect on slot 3")
+	var resumed: bool = await _wait_until(func() -> bool:
+		return not _room_client.is_reconnecting() \
+			and _room_client.get_resume_status() == &"resumed" \
+			and _skirmish.is_in_match() \
+			and _skirmish.get_local_slot() == 3 \
+			and _skirmish.get_last_snapshot_seq() > seq_before \
+			and int(_skirmish.get_sync_stats().get("legacy_frames", 0)) > int(before_stats.get("legacy_frames", 0)), 14000)
+	_check(resumed, "gamma auto-reconnects and applies fog-filtered full resume snapshot")
+	if resumed:
+		var room_resume: Dictionary = _room_client.get_last_resume_snapshot()
+		_check(not room_resume.is_empty() and String(room_resume.get("kind", "")) == "skirmish", "DedicatedRoomClient stores skirmish resume snapshot")
+		var resume_has_enemy: bool = false
+		for raw: Variant in room_resume.get("entities", []) as Array:
+			if int((raw as Dictionary).get("owner", 0)) == 1:
+				resume_has_enemy = true
+		_check(not resume_has_enemy, "gamma resume snapshot stays fog-filtered (no enemy slot 1)")
+		var post_resume: bool = await _wait_until(func() -> bool:
+			return not _skirmish.is_paused() and _skirmish.can_issue_commands() \
+				and int(_skirmish.get_sync_stats().get("keyframes", 0)) > int(before_stats.get("keyframes", 0)), 5000)
+		_check(post_resume, "gamma compact stream resumes with keyframe on slot 3")
+		_check(_skirmish.get_local_slot() == 3, "gamma resumed same slot 3")
+		_check(_find_entity(1, &"unit").is_empty() and _find_entity(1, &"building").is_empty(), "gamma post-reconnect state stays fog-filtered")
+		_check(not _saw_enemy_one, "gamma never saw slot-1 entities across reconnect")
+		if post_resume:
+			print("MARKER gamma RECONNECTED seq=%d" % _skirmish.get_last_snapshot_seq())
+	# Beta's explicit leave ends the room for its winner peer; other remaining
+	# humans (gamma, same team as the leaver) observe the room returning to
+	# waiting via room_updated and stay connected without errors.
+	var waiting: bool = await _wait_until(func() -> bool:
+		return str(_skirmish.get_room_state().get("state", "")) == "waiting", 32000)
+	_check(waiting, "gamma sees room return to waiting after beta forfeits")
+	_check(_skirmish.get_room_id() != "", "gamma stays in the room after forfeit")
+	print("MARKER gamma DONE")

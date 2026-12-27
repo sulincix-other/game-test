@@ -189,7 +189,7 @@ func set_server_name(server_name: String) -> void:
 ## Restores room context handed off through [DedicatedConnectionState] after a
 ## scene change (the ENet peer and server-side seat are already established).
 func restore_room_context(room_state: Dictionary, local_slot: int) -> void:
-	if room_state.is_empty() or local_slot < 1 or local_slot > 2:
+	if room_state.is_empty() or not DedicatedRoomClientSnapshots.is_valid_seat(local_slot):
 		return
 	_room_state = room_state.duplicate(true)
 	_local_slot = local_slot
@@ -637,7 +637,9 @@ func _on_error_received(code: StringName, message: String) -> void:
 
 func _on_room_joined_received(room_state: Dictionary, assigned_slot: int) -> void:
 	_room_state = room_state.duplicate(true)
-	_local_slot = assigned_slot
+	_local_slot = assigned_slot if DedicatedRoomClientSnapshots.is_valid_seat(assigned_slot) else 0
+	if DedicatedConnectionState.connected_before_scene_change and not DedicatedConnectionState.room_id.is_empty():
+		DedicatedConnectionState.remember_room(_room_state, _local_slot)
 	_last_error = ""
 	_rematch_requested = false
 	_phase = Phase.IN_ROOM
@@ -668,7 +670,9 @@ func _on_match_starting_received(room_state: Dictionary) -> void:
 
 func _on_match_started_received(assigned_slot: int, room_state: Dictionary) -> void:
 	_room_state = room_state.duplicate(true)
-	_local_slot = assigned_slot
+	_local_slot = assigned_slot if DedicatedRoomClientSnapshots.is_valid_seat(assigned_slot) else 0
+	if DedicatedConnectionState.connected_before_scene_change and not DedicatedConnectionState.room_id.is_empty():
+		DedicatedConnectionState.remember_room(_room_state, _local_slot)
 	_reset_match_state()
 	_reset_pause_state()
 	_local_ai_taken_over = false
@@ -690,10 +694,15 @@ func _accept_snapshot(room_id: String, snapshot: Dictionary) -> Dictionary:
 	var expected_room: String = String(_room_state.get("room_id", ""))
 	if expected_room.is_empty() or room_id != expected_room:
 		return {}
-	var parsed: Dictionary = DuelSnapshot.parse(snapshot)
-	if parsed.is_empty():
+	# Duel snapshots, full legacy skirmish snapshots (resume/final) and compact
+	# skirmish envelopes ("skirmish2", summarized header) are all accepted here;
+	# [SkirmishRoomClient] owns chunk reassembly/delta application for compact
+	# frames. Returns the parsed snapshot (or compact summary), {} when rejected.
+	var accepted: Dictionary = DedicatedRoomClientSnapshots.parse(snapshot)
+	if accepted.is_empty():
 		return {}
-	var seq: int = int(parsed["seq"])
+	var parsed: Dictionary = accepted["snapshot"] as Dictionary
+	var seq: int = int(accepted["seq"])
 	if seq <= _last_snapshot_seq:
 		return {}
 	_last_snapshot_seq = seq
@@ -805,7 +814,7 @@ func _on_resume_session_result_received(ok: bool, room_state: Dictionary, assign
 	reconnect_state_changed.emit()
 
 func _finish_reconnect_success(room_state: Dictionary, assigned_slot: int, snapshot: Dictionary) -> void:
-	if assigned_slot < 1 or assigned_slot > 2 or room_state.is_empty():
+	if not DedicatedRoomClientSnapshots.is_valid_seat(assigned_slot) or room_state.is_empty():
 		_teardown_peer()
 		_reconnect_attempt_phase = 0
 		_reconnect_retry_timer = ReconnectPolicy.RETRY_INTERVAL_SECONDS
@@ -825,6 +834,8 @@ func _finish_reconnect_success(room_state: Dictionary, assigned_slot: int, snaps
 	_phase = Phase.IN_MATCH
 	if not _reconnect_token.is_empty():
 		DedicatedConnectionState.remember_token(_reconnect_token)
+	if DedicatedConnectionState.connected_before_scene_change or not DedicatedConnectionState.room_id.is_empty():
+		DedicatedConnectionState.remember_room(_room_state, assigned_slot)
 	var room_id: String = String(_room_state.get("room_id", ""))
 	var parsed: Dictionary = _accept_snapshot(room_id, snapshot)
 	_last_resume_snapshot = parsed.duplicate(true)
