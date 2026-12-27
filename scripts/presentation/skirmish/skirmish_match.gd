@@ -35,8 +35,14 @@ var _animations: SkirmishAnimationController = null
 var _vfx: BattlefieldVfxController = null
 var _tree_fx: TreeFellingFxController = null
 var _visibility_culler: VisibilityCullingController = null
+var _fog_controller: FogOfWarController = null
+var _fog_presenter: FogVisibilityPresenter = null
+var _fog_bound_world: Node3D = null
+var _fog_bound_map: Node3D = null
+var _fog_bound_player_id: int = -1
 var _rally_marker: SkirmishRallyMarker = null
 var _carry_indicators: SkirmishCarryIndicators = null
+var _cursor_controller: SkirmishCursorController = null
 var _map_edge_void: MapEdgeVoid = null
 var _backend_ready: bool = false
 var _match_over: bool = false
@@ -89,11 +95,18 @@ func _ready() -> void:
 	_build_placer.configure(_world, _map, _world_picker, camera, LOCAL_PLAYER_ID)
 	_input_controller.configure(_world, camera, _world_picker, _map, _selection, _build_placer, LOCAL_PLAYER_ID)
 	_input_controller.set_camera_rig(_camera_rig)
+	_hud.set_local_player_id(LOCAL_PLAYER_ID)
+	_hud.set_input_controller(_input_controller)
+	_cursor_controller = SkirmishCursorController.new()
+	_cursor_controller.name = "SkirmishCursor"
+	add_child(_cursor_controller)
+	_cursor_controller.configure(_world, _selection, _input_controller, LOCAL_PLAYER_ID, _world_picker, camera)
 	_hero_controller = HeroThirdPersonController.new()
 	_hero_controller.name = "HeroController"
 	add_child(_hero_controller)
 	_hero_controller.configure(_world, _map, _camera_rig, LOCAL_PLAYER_ID)
 	_hero_controller.hero_mode_changed.connect(_on_hero_mode_changed)
+	_cursor_controller.set_hero_controller(_hero_controller)
 	_hero_overlay = HeroModeOverlay.new()
 	_hero_overlay.name = "HeroOverlay"
 	add_child(_hero_overlay)
@@ -110,6 +123,12 @@ func _ready() -> void:
 	_visibility_culler = VisibilityCullingController.new()
 	_visibility_culler.name = "VisibilityCulling"
 	add_child(_visibility_culler)
+	_fog_presenter = FogVisibilityPresenter.new()
+	_fog_presenter.name = "FogVisibility"
+	add_child(_fog_presenter)
+	_fog_controller = FogOfWarController.new()
+	_fog_controller.name = "FogOfWar"
+	add_child(_fog_controller)
 	_rally_marker = SkirmishRallyMarker.new()
 	_rally_marker.name = "RallyMarker"
 	add_child(_rally_marker)
@@ -194,6 +213,7 @@ func _ready() -> void:
 	_configure_vfx()
 	_configure_tree_fx()
 	_configure_visibility_culling()
+	_configure_fog_of_war()
 	_configure_minimap()
 	_sync_initial_state()
 	_navigation_force_update()
@@ -211,6 +231,8 @@ func _process(delta: float) -> void:
 		return
 	_refresh_accumulator = 0.0
 	_selection.prune_invalid()
+	if _cursor_controller != null:
+		_cursor_controller.update_now()
 	_refresh_hud(false)
 
 
@@ -288,6 +310,11 @@ func get_input_controller() -> SkirmishInputController:
 	return _input_controller
 
 
+## Presentation-only context mouse cursor controller (default/axe/pickaxe/...).
+func get_cursor_controller() -> SkirmishCursorController:
+	return _cursor_controller
+
+
 func get_camera_rig() -> RtsCameraController:
 	return _camera_rig
 
@@ -349,6 +376,20 @@ func get_vfx_controller() -> BattlefieldVfxController:
 func get_visibility_culler() -> VisibilityCullingController:
 	if _visibility_culler != null and is_instance_valid(_visibility_culler):
 		return _visibility_culler
+	return null
+
+
+## Presentation-only fog-of-war terrain shroud/by-id overlay controller.
+func get_fog_controller() -> FogOfWarController:
+	if _fog_controller != null and is_instance_valid(_fog_controller):
+		return _fog_controller
+	return null
+
+
+## Presentation-only fog visibility presenter (last-seen ghosts + scenery).
+func get_fog_presenter() -> FogVisibilityPresenter:
+	if _fog_presenter != null and is_instance_valid(_fog_presenter):
+		return _fog_presenter
 	return null
 
 
@@ -423,6 +464,7 @@ func refresh_hud() -> void:
 	_configure_vfx()
 	_configure_tree_fx()
 	_configure_visibility_culling()
+	_configure_fog_of_war()
 	_sync_initial_state()
 
 
@@ -439,6 +481,8 @@ func _exit_tree() -> void:
 		_threat_provider.detach()
 	if _audio_cues != null and is_instance_valid(_audio_cues):
 		_audio_cues.detach()
+	if _cursor_controller != null and is_instance_valid(_cursor_controller):
+		_cursor_controller.restore_default_cursor()
 
 
 # --- Pause menu + shared settings overlay ------------------------------------
@@ -586,6 +630,14 @@ func _set_menu_paused(paused: bool) -> void:
 		_tree_fx.set_auto_process(not paused)
 	if _visibility_culler != null and is_instance_valid(_visibility_culler):
 		_visibility_culler.set_auto_process(not paused)
+	if _fog_controller != null and is_instance_valid(_fog_controller):
+		_fog_controller.set_auto_process(not paused)
+		if not paused and _backend_ready:
+			_fog_controller.update_now()
+	if _fog_presenter != null and is_instance_valid(_fog_presenter):
+		_fog_presenter.set_auto_process(not paused)
+		if not paused and _backend_ready:
+			_fog_presenter.update_now()
 	if _audio_cues != null and is_instance_valid(_audio_cues):
 		_audio_cues.set_auto_process(not paused)
 	if _hud != null:
@@ -612,6 +664,7 @@ func _on_hero_mode_changed(active: bool) -> void:
 		_hud.set_build_mode_active(&"")
 		_update_build_hint()
 	_configure_visibility_culling()
+	_configure_fog_of_war()
 
 
 # --- Wiring internals --------------------------------------------------------
@@ -698,6 +751,20 @@ func _configure_visibility_culling() -> void:
 	)
 	var world: Node3D = _world if _world != null and is_instance_valid(_world) else null
 	_visibility_culler.configure(camera, world, _map)
+	if world != null and world.has_method("is_entity_visible_to") and world.has_method("is_position_visible_to"):
+		var viewer_id: int = LOCAL_PLAYER_ID
+		_visibility_culler.set_visibility_filter(
+			func(entity: Node3D) -> bool:
+				if world.has_method("is_fog_enabled") and not bool(world.call("is_fog_enabled")):
+					return true
+				return bool(world.call("is_entity_visible_to", viewer_id, entity)),
+			func(position: Vector3) -> bool:
+				if world.has_method("is_fog_enabled") and not bool(world.call("is_fog_enabled")):
+					return true
+				return bool(world.call("is_position_visible_to", viewer_id, position))
+		)
+	else:
+		_visibility_culler.set_visibility_filter()
 	if camera != null:
 		if _animations != null and is_instance_valid(_animations):
 			_animations.set_visibility_provider(_visibility_culler.is_position_visible)
@@ -713,6 +780,53 @@ func _configure_visibility_culling() -> void:
 		if _tree_fx != null and is_instance_valid(_tree_fx):
 			_tree_fx.clear_visibility_provider()
 	_visibility_culler.update_now()
+
+
+## Binds the presentation-only fog shroud and visibility presenter to the live
+## world/map for the local viewer, and subscribes to the world's visibility
+## revision signal. Idempotent; safe with fog disabled (nothing overlaid).
+func _configure_fog_of_war() -> void:
+	# Reconfigure only when the binding changes: a full configure clears
+	# last-seen snapshots/ghosts and rescans map scenery, so HUD refreshes and
+	# hero-mode toggles must reuse the live binding. In-place map rebuilds are
+	# picked up through the map's `map_ready` signal and `update_now()`.
+	var same_binding: bool = (
+		_fog_bound_world == _world
+		and _fog_bound_map == _map
+		and _fog_bound_player_id == LOCAL_PLAYER_ID
+		and _fog_controller != null and is_instance_valid(_fog_controller)
+		and _fog_presenter != null and is_instance_valid(_fog_presenter)
+	)
+	if not same_binding:
+		if _fog_controller != null and is_instance_valid(_fog_controller):
+			_fog_controller.configure(_world, _map, LOCAL_PLAYER_ID)
+		if _fog_presenter != null and is_instance_valid(_fog_presenter):
+			_fog_presenter.configure(_world, _map, LOCAL_PLAYER_ID)
+		_fog_bound_world = _world
+		_fog_bound_map = _map
+		_fog_bound_player_id = LOCAL_PLAYER_ID
+	if _fog_controller != null and is_instance_valid(_fog_controller):
+		_fog_controller.set_auto_process(not _menu_paused)
+		_fog_controller.update_now()
+	if _fog_presenter != null and is_instance_valid(_fog_presenter):
+		_fog_presenter.set_auto_process(not _menu_paused)
+		_fog_presenter.update_now()
+	if _world != null and is_instance_valid(_world) and _world.has_signal(&"visibility_updated"):
+		var vis_sig: Signal = Signal(_world, &"visibility_updated")
+		if not vis_sig.is_connected(_on_world_visibility_updated):
+			vis_sig.connect(_on_world_visibility_updated)
+
+
+func _on_world_visibility_updated(player_id: int) -> void:
+	if _menu_paused or player_id != LOCAL_PLAYER_ID:
+		return
+	if _fog_controller != null and is_instance_valid(_fog_controller):
+		_fog_controller.update_now()
+	if _visibility_culler != null and is_instance_valid(_visibility_culler):
+		_visibility_culler.update_now()
+	if _selection != null:
+		_selection.flush_hidden()
+	_refresh_minimap()
 
 
 func _setup_providers() -> void:
