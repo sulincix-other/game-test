@@ -15,15 +15,25 @@ const CAMERA_FOV_DEGREES: float = 45.0
 const CAMERA_NEAR: float = 0.1
 const CAMERA_FAR: float = 400.0
 const FOCUS_SNAP_EPSILON_SQUARED: float = 0.000001
+## A wheel notch moves `zoom_step * clamp(distance / starting_distance, MIN, MAX)`
+## metres, so zooming feels proportional: fine near the ground, fast when far.
+const ZOOM_STEP_DISTANCE_SCALE_MIN: float = 0.5
+const ZOOM_STEP_DISTANCE_SCALE_MAX: float = 2.0
+## Keyboard/edge pan scales with zoom distance inside these multiples so far
+## zoom does not feel sluggish and near zoom stays controllable.
+const PAN_DISTANCE_SCALE_MIN: float = 0.8
+const PAN_DISTANCE_SCALE_MAX: float = 1.8
 
 @export var pan_speed: float = 18.0
 @export var edge_pan_margin: float = 14.0
 @export var edge_pan_speed: float = 20.0
 @export var drag_sensitivity: float = 0.0025
-@export var zoom_step: float = 2.0
-@export var min_distance: float = 10.0
-@export var max_distance: float = 26.0
-@export var starting_distance: float = 19.0
+## Nominal metres per wheel notch at [member starting_distance]; the effective
+## step scales with distance (min->max takes ~12-14 notches at 1.0x setting).
+@export var zoom_step: float = 4.0
+@export var min_distance: float = 12.0
+@export var max_distance: float = 60.0
+@export var starting_distance: float = 32.0
 @export var starting_yaw_degrees: float = 35.0
 @export var pitch_degrees: float = 52.0
 @export var rotation_speed_degrees: float = 90.0
@@ -36,8 +46,8 @@ var focus_bounds: Rect2 = Rect2(-20.0, -17.0, 40.0, 34.0)
 var _camera: Camera3D
 var _focus_current: Vector3 = Vector3.ZERO
 var _focus_target: Vector3 = Vector3.ZERO
-var _distance_current: float = 19.0
-var _distance_target: float = 19.0
+var _distance_current: float = 32.0
+var _distance_target: float = 32.0
 var _yaw: float = 0.0
 var _dragging: bool = false
 var _initialized: bool = false
@@ -67,7 +77,9 @@ func _process(delta: float) -> void:
 
 	var edge_pan: Vector2 = _poll_edge_pan()
 	if not edge_pan.is_zero_approx():
-		_apply_planar_pan(edge_pan, edge_pan_speed * _pan_speed_multiplier(), delta)
+		_apply_planar_pan(
+			edge_pan, edge_pan_speed * _pan_speed_multiplier() * get_distance_pan_multiplier(), delta
+		)
 
 	var rotate_axis: float = Input.get_axis("camera_rotate_right", "camera_rotate_left")
 	if not is_zero_approx(rotate_axis):
@@ -143,14 +155,35 @@ func get_camera() -> Camera3D:
 	return _camera
 
 
-## Effective keyboard pan speed after the live GameSettings multiplier.
+## Effective keyboard pan speed after the live GameSettings multiplier and the
+## distance-based pan scaling ([method get_distance_pan_multiplier]).
 func get_effective_pan_speed() -> float:
-	return pan_speed * _pan_speed_multiplier()
+	return pan_speed * _pan_speed_multiplier() * get_distance_pan_multiplier()
 
 
-## Effective zoom step after the live GameSettings multiplier.
+## Effective zoom step after the live GameSettings multiplier. This is the
+## nominal step at [member starting_distance]; [method get_zoom_step_at_distance]
+## returns the distance-scaled step actually applied by [method zoom_by].
 func get_effective_zoom_step() -> float:
 	return zoom_step * float(GameSettings.get_value(&"camera_zoom_speed"))
+
+
+## Pan speed multiplier relative to [member starting_distance]: 1.0 at the
+## starting distance, clamped to PAN_DISTANCE_SCALE_MIN..MAX so far zoom pans
+## faster and near zoom stays controllable.
+func get_distance_pan_multiplier() -> float:
+	_ensure_initialized()
+	var reference: float = maxf(starting_distance, 0.001)
+	return clampf(_distance_current / reference, PAN_DISTANCE_SCALE_MIN, PAN_DISTANCE_SCALE_MAX)
+
+
+## World-space metres moved per wheel notch at the given rig [param distance].
+func get_zoom_step_at_distance(distance: float) -> float:
+	var reference: float = maxf(starting_distance, 0.001)
+	var scale: float = clampf(
+		distance / reference, ZOOM_STEP_DISTANCE_SCALE_MIN, ZOOM_STEP_DISTANCE_SCALE_MAX
+	)
+	return get_effective_zoom_step() * scale
 
 
 ## Effective rotation speed (degrees/second) after the live GameSettings multiplier.
@@ -164,11 +197,14 @@ func is_edge_pan_active() -> bool:
 
 
 ## Positive steps zoom in (reduce distance), negative steps zoom out.
+## Each step scales with the current target distance, then clamps to
+## [member min_distance]..[member max_distance] on every path.
 func zoom_by(steps: float) -> void:
 	_ensure_initialized()
 	if is_zero_approx(steps):
 		return
-	_distance_target = _clamp_distance(_distance_target - steps * get_effective_zoom_step())
+	var step_world: float = get_zoom_step_at_distance(_distance_target)
+	_distance_target = _clamp_distance(_distance_target - steps * step_world)
 
 
 ## Shifts the desired focus by a world-space ground offset (Y is ignored).
@@ -189,12 +225,11 @@ func rotate_by(radians: float) -> void:
 
 
 func _ensure_camera() -> void:
-	if _camera != null and is_instance_valid(_camera):
-		return
-	for child: Node in get_children():
-		if child is Camera3D:
-			_camera = child as Camera3D
-			break
+	if _camera == null or not is_instance_valid(_camera):
+		for child: Node in get_children():
+			if child is Camera3D:
+				_camera = child as Camera3D
+				break
 	if _camera == null:
 		_camera = Camera3D.new()
 		_camera.name = "Camera3D"
@@ -202,6 +237,10 @@ func _ensure_camera() -> void:
 		_camera.far = CAMERA_FAR
 		add_child(_camera)
 	_camera.fov = CAMERA_FOV_DEGREES
+	# The rig can zoom out to 60 m and look across large maps; never let a legacy
+	# scene-authored far plane (150 m) clip terrain beyond the focus.
+	if _camera.far < CAMERA_FAR:
+		_camera.far = CAMERA_FAR
 
 
 func _initialize_from_exports() -> void:

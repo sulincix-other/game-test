@@ -73,8 +73,8 @@ directional_shadow_fade_start = 0.85
 position = Vector3(-8, 0, -6)
 script = ExtResource("3_camera_rig")
 min_distance = 12.0
-max_distance = 36.0
-starting_distance = 23.0
+max_distance = 60.0
+starting_distance = 32.0
 starting_yaw_degrees = 35.0
 pitch_degrees = 48.0
 
