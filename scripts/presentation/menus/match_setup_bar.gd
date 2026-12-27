@@ -1,7 +1,7 @@
 class_name MatchSetupBar
 extends RefCounted
 ## Header strip on [NationSelect] that edits the pending match setup held in
-## [MatchSetupState] (map size + seed) and mirrors a read-only summary of the
+## [MatchSetupState] (map size, map type + seed) and mirrors a read-only summary of the
 ## setup-only match rules from [GameSettings]. Full rule toggles live on the
 ## dedicated Game Setup page; this controller only builds and refreshes the
 ## existing nodes of the nation select header.
@@ -70,6 +70,11 @@ func get_game_setup_button() -> Button:
 ## Current read-only match-rule summary text shown in the header.
 func get_summary_text() -> String:
 	return _summary_label.text if _summary_label != null else ""
+
+
+## Label of the map archetype currently stored in [MatchSetupState].
+func get_map_type_label() -> String:
+	return MatchSetupState.get_map_type_label()
 
 
 ## Map size chip for a MapSizePreset id (null when unknown).
@@ -303,11 +308,12 @@ func _refresh_setup_summary() -> void:
 		return
 	var options: Dictionary = GameSettings.get_match_options()
 	var parts: PackedStringArray = PackedStringArray()
+	parts.append("Harita Türü: %s" % MatchSetupState.get_map_type_label())
 	for key: StringName in SUMMARY_OPTION_ORDER:
 		var enabled: bool = bool(options.get(String(key), false))
 		parts.append("%s: %s" % [String(SUMMARY_OPTION_LABELS[key]), "On" if enabled else "Off"])
 	_summary_label.text = "  ·  ".join(parts)
-	_summary_label.tooltip_text = "Setup-only match rules. Change them on the Game Setup page; they lock in when the match starts."
+	_summary_label.tooltip_text = "Map type and setup-only match rules. Change them on the Game Setup page; they lock in when the match starts."
 
 
 # ---------------------------------------------------------------------------

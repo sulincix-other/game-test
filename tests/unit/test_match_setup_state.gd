@@ -294,7 +294,7 @@ func test_resolve_match_plan_is_pure_valid_and_feeds_map_generator() -> void:
 	var plan: Dictionary = MatchSetupState.resolve_match_plan(
 		&"four", 9876, {"fog_of_war_enabled": false, "auto_attack_enabled": "yes", "fog_start_explored": true, "extra": 1}
 	)
-	assert_eq(plan.size(), 3, "plan exposes exactly size_id, seed, options")
+	assert_eq(plan.size(), 4, "plan exposes exactly size_id, seed, options, map_type_id")
 	assert_eq(plan["size_id"], &"four")
 	assert_eq(int(plan["seed"]), 9876)
 	assert_eq(plan["options"], {
@@ -318,3 +318,76 @@ func test_resolve_match_plan_is_pure_valid_and_feeds_map_generator() -> void:
 	assert_eq(first_def.map_size_id, &"four", "definition carries the plan size")
 	assert_eq(first_def.spawn_points, second_def.spawn_points, "same plan seed yields the same spawns")
 	assert_eq(first_def.ground_size, second_def.ground_size, "same plan seed yields the same bounds")
+
+
+func test_map_type_defaults_validate_and_survive_configure_consume_restart() -> void:
+	MatchSetupState.reset()
+	var default_id: StringName = MapTypeCatalog.normalize(&"")
+	assert_eq(MatchSetupState.get_map_type_id(), default_id, "default map type is registry default")
+	assert_eq(MatchSetupState.get_map_type_label(), MapTypeCatalog.get_label(default_id), "label comes from registry")
+	assert_true(not MatchSetupState.get_map_type_label().is_empty(), "default map type has a label")
+	assert_false(MatchSetupState.set_map_type(&"no_such_map_type"), "unknown map type rejected")
+	assert_eq(MatchSetupState.get_map_type_id(), default_id, "rejected map type keeps previous")
+	var ids: Array[StringName] = MapTypeCatalog.get_ids()
+	# Pick the last registry id so the test exercises a non-default type once
+	# more archetypes land; with only the fallback id the default round-trips.
+	var target_id: StringName = ids[ids.size() - 1]
+	assert_true(MatchSetupState.set_map_type(target_id), "registry map type accepted")
+	assert_eq(MatchSetupState.get_map_type_id(), target_id, "setter stores valid map type")
+	# configure(six args): seed + map size + map type all land on state.
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 777, &"four", {}, default_id)
+	assert_eq(MatchSetupState.get_map_type_id(), default_id, "configure stores sanitized map type")
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 0, &"", {}, &"")
+	assert_eq(MatchSetupState.get_map_type_id(), default_id, "empty configure map type keeps stored")
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 0, &"", {}, &"bogus_type")
+	assert_eq(MatchSetupState.get_map_type_id(), default_id, "unknown configure map type normalizes to default")
+	assert_true(MatchSetupState.set_map_type(target_id))
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 31337, &"eight")
+	assert_eq(MatchSetupState.get_map_type_id(), target_id, "4-arg configure keeps stored map type")
+	var stored: Dictionary = MatchSetupState.resolve_and_store()
+	assert_eq(stored["map_type_id"], target_id, "resolve_and_store carries map type")
+	var consumed: Dictionary = MatchSetupState.consume()
+	assert_eq(consumed["map_type_id"], target_id, "consume carries map type")
+	assert_eq(MatchSetupState.consume()["map_type_id"], target_id, "restart keeps resolved map type")
+	MatchSetupState.reset()
+	assert_eq(MatchSetupState.get_map_type_id(), default_id, "reset restores default map type")
+
+
+func test_resolve_match_plan_includes_map_type_backward_compatibly() -> void:
+	MatchSetupState.reset()
+	var ids: Array[StringName] = MapTypeCatalog.get_ids()
+	var target_id: StringName = ids[ids.size() - 1]
+	var default_id: StringName = MapTypeCatalog.normalize(&"")
+	var legacy: Dictionary = MatchSetupState.resolve_match_plan(&"four", 4242, {})
+	assert_eq(legacy["map_type_id"], default_id, "3-arg planner defaults to registry default type")
+	assert_eq(legacy["size_id"], &"four", "legacy keys unchanged")
+	assert_eq(int(legacy["seed"]), 4242, "legacy seed unchanged")
+	var planned: Dictionary = MatchSetupState.resolve_match_plan(&"six", 55, {}, target_id)
+	assert_eq(planned["map_type_id"], target_id, "4-arg planner carries normalized map type")
+	var unknown: Dictionary = MatchSetupState.resolve_match_plan(&"duel", 1, {}, &"bogus_type")
+	assert_eq(unknown["map_type_id"], default_id, "unknown map type normalizes to default")
+	assert_eq(MatchSetupState.get_map_type_id(), default_id, "planner does not mutate stored map type")
+
+
+func test_plan_map_type_feeds_map_generator_deterministically() -> void:
+	var ids: Array[StringName] = MapTypeCatalog.get_ids()
+	var target_id: StringName = ids[ids.size() - 1]
+	var plan: Dictionary = MatchSetupState.resolve_match_plan(&"four", 9876, {}, target_id)
+	assert_eq(plan["map_type_id"], target_id, "plan carries the chosen archetype")
+	var first_def: MapDefinition = MapGenerator.generate_for_match(
+		int(plan["seed"]), plan["size_id"] as StringName, 2, null, plan["map_type_id"] as StringName
+	)
+	var second_def: MapDefinition = MapGenerator.generate_for_match(
+		int(plan["seed"]), plan["size_id"] as StringName, 2, null, plan["map_type_id"] as StringName
+	)
+	assert_not_null(first_def, "generator returns a definition for the planned archetype")
+	if first_def != null:
+		assert_eq(first_def.map_type_id, target_id, "definition carries the planned map type")
+		assert_eq(first_def.terrain_seed, 9876, "definition carries the planned seed")
+		assert_eq(first_def.spawn_points, second_def.spawn_points, "same archetype+seed yields the same spawns")
+		assert_eq(first_def.ground_size, second_def.ground_size, "same archetype+seed yields the same bounds")
+	for entry_id: StringName in ids:
+		var def: MapDefinition = MapGenerator.generate_for_match(2468, &"six", 2, null, entry_id)
+		assert_not_null(def, "generator handles archetype %s" % String(entry_id))
+		if def != null:
+			assert_eq(def.map_type_id, entry_id, "definition reports archetype %s" % String(entry_id))

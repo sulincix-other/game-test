@@ -170,7 +170,8 @@ func press_start() -> bool:
 		return false
 	# Snapshot the setup-only match rules + map size/seed at match start.
 	MatchSetupState.configure(
-		_player_choice, _enemy_choice, MatchSetupState.get_map_seed(), MatchSetupState.get_map_size_id()
+		_player_choice, _enemy_choice, MatchSetupState.get_map_seed(),
+		MatchSetupState.get_map_size_id(), {}, MatchSetupState.get_map_type_id()
 	)
 	var resolved: Dictionary = MatchSetupState.resolve_and_store()
 	var player_id: StringName = resolved["player_nation_id"] as StringName
@@ -183,9 +184,10 @@ func press_start() -> bool:
 	var roll_note: String = ""
 	if not rolled.is_empty():
 		roll_note = " The fates rolled %s." % " and ".join(PackedStringArray(rolled))
-	_status_text = "Starting skirmish — %s vs %s.%s %s · Seed %d." % [
+	_status_text = "Starting skirmish — %s vs %s.%s %s · %s · Seed %d." % [
 		_nation_display_name(player_id), _nation_display_name(enemy_id), roll_note,
-		MapSizePreset.get_label(MatchSetupState.get_map_size_id()), int(resolved["seed"]),
+		MapSizePreset.get_label(MatchSetupState.get_map_size_id()),
+		MatchSetupState.get_map_type_label(), int(resolved["seed"]),
 	]
 	if _status_label != null:
 		_status_label.text = _status_text

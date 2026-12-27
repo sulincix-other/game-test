@@ -10,11 +10,23 @@ const ENEMY_SHORTS: Array[StringName] = [&"random", &"aurelith", &"ironvale", &"
 const TEMP_SETTINGS_PATH: String = "user://test_nation_select_settings.cfg"
 const MISSING_SETTINGS_PATH: String = "user://__missing_nation_select_settings.cfg"
 
-var _saved_root_size: Vector2i = Vector2i(1600, 900)
+const BASE_SIZE: Vector2i = Vector2i(1600, 900)
+
+var _saved_root_size: Vector2i = BASE_SIZE
+var _saved_scale_size: Vector2i = BASE_SIZE
+var _saved_scale_mode: int = 0
+var _saved_scale_aspect: int = 0
+var _saved_scale_stretch: int = 0
 
 
 func before_each() -> void:
-	_saved_root_size = get_scene_tree().root.size
+	var root: Window = get_scene_tree().root
+	_saved_root_size = root.size
+	_saved_scale_size = root.content_scale_size
+	_saved_scale_mode = int(root.content_scale_mode)
+	_saved_scale_aspect = int(root.content_scale_aspect)
+	_saved_scale_stretch = int(root.content_scale_stretch)
+	_reset_root_to_project_base(root)
 	MatchSetupState.reset()
 	_delete_temp_settings()
 	GameSettings.load_settings(MISSING_SETTINGS_PATH)
@@ -22,11 +34,27 @@ func before_each() -> void:
 
 
 func after_each() -> void:
-	get_scene_tree().root.size = _saved_root_size
+	var root: Window = get_scene_tree().root
+	root.size = _saved_root_size
+	_reset_root_to_project_base(root)
+	if _saved_scale_size != Vector2i.ZERO:
+		root.content_scale_size = _saved_scale_size
+		root.content_scale_mode = _saved_scale_mode as Window.ContentScaleMode
+		root.content_scale_aspect = _saved_scale_aspect as Window.ContentScaleAspect
+		root.content_scale_stretch = _saved_scale_stretch as Window.ContentScaleStretch
 	MatchSetupState.reset()
 	GameSettings.set_save_path_override("")
 	_delete_temp_settings()
 	GameSettings.load_settings(MISSING_SETTINGS_PATH)
+
+
+## Restores the project's authored 1600x900 canvas_items/expand stretch state so
+## tests pass even when an earlier suite leaked a custom content_scale_size.
+func _reset_root_to_project_base(root: Window) -> void:
+	root.content_scale_size = BASE_SIZE
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	root.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_FRACTIONAL
 
 
 func _delete_temp_settings() -> void:
@@ -40,6 +68,7 @@ func _spawn_select(viewport: Vector2i = Vector2i(1600, 900), keep_existing: bool
 	if not keep_existing:
 		await cleanup_root_nodes()
 	var tree: SceneTree = get_scene_tree()
+	_reset_root_to_project_base(tree.root)
 	tree.root.size = viewport
 	await tree.process_frame
 	await tree.process_frame
@@ -224,7 +253,8 @@ func test_setup_summary_mirrors_game_settings_read_only() -> void:
 	for key: StringName in [&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored"]:
 		assert_null(select.find_child("StartSetting_%s" % String(key), true, false), "old chip %s removed" % key)
 	var summary: String = select.get_setup_summary_text()
-	assert_eq(summary, "Fog of War: Off  ·  Explored start: On  ·  Auto-attack: Off")
+	assert_eq(summary, "Harita Türü: %s  ·  Fog of War: Off  ·  Explored start: On  ·  Auto-attack: Off" % MatchSetupState.get_map_type_label())
+	assert_true(summary.begins_with("Harita Türü: "), "summary leads with the map type label")
 	assert_eq((select.get_node(^"%SetupSummaryLabel") as Label).text, summary)
 	assert_false(select.has_method(&"press_start_setting"), "nation select no longer toggles rules directly")
 	assert_false(select.has_method(&"get_start_setting_button"), "old chip getter removed")
@@ -232,7 +262,7 @@ func test_setup_summary_mirrors_game_settings_read_only() -> void:
 	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), false, "summary does not change settings")
 	GameSettings.set_value(&"fog_of_war_enabled", true)
 	select.refresh_setup_summary()
-	assert_eq(select.get_setup_summary_text(), "Fog of War: On  ·  Explored start: On  ·  Auto-attack: Off")
+	assert_eq(select.get_setup_summary_text(), "Harita Türü: %s  ·  Fog of War: On  ·  Explored start: On  ·  Auto-attack: Off" % MatchSetupState.get_map_type_label())
 
 
 func test_map_size_and_seed_controls_update_match_setup_state() -> void:
@@ -479,9 +509,12 @@ func test_explicit_selection_start_stores_exact_ids() -> void:
 	assert_true(MatchSetupState.has_pending)
 	assert_false(select.get_status_text().contains("fates rolled"))
 	assert_true(select.get_status_text().contains("Ironvale Clans vs Dunescar Nomads"))
-	assert_true(select.get_status_text().contains("4 Players · Seed 31337"), "status shows map size and seed")
+	assert_true(select.get_status_text().contains("4 Players"), "status shows map size")
+	assert_true(select.get_status_text().contains(MatchSetupState.get_map_type_label()), "status shows map type")
+	assert_true(select.get_status_text().contains("Seed 31337"), "status shows seed")
 	assert_eq(MatchSetupState.map_size_id, &"four", "chosen map size stored at Start")
 	assert_eq(MatchSetupState.random_seed, 31337, "chosen seed stored at Start")
+	assert_eq(MatchSetupState.map_type_id, MapTypeCatalog.normalize(MatchSetupState.map_type_id), "chosen map type stored at Start")
 	var expected_options: Dictionary = {
 		"auto_attack_enabled": false, "fog_of_war_enabled": true, "fog_start_explored": true,
 	}
@@ -490,6 +523,7 @@ func test_explicit_selection_start_stores_exact_ids() -> void:
 	GameSettings.set_value(&"auto_attack_enabled", true)
 	var consumed_after_edit: Dictionary = MatchSetupState.consume()
 	assert_eq(consumed_after_edit["map_size_id"], &"four")
+	assert_eq(consumed_after_edit["map_type_id"], MatchSetupState.get_map_type_id(), "Start carries the map type")
 	assert_eq(int(consumed_after_edit["seed"]), 31337)
 	assert_eq(consumed_after_edit["options"], expected_options, "later settings edits cannot alter the started match")
 	# Explicit player + random enemy marks only the enemy as rolled.

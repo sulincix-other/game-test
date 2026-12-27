@@ -11,12 +11,14 @@ extends Control
 ## select and this page always mirror the same pending match setup.
 
 signal back_requested()
+signal map_select_requested()
 signal navigation_requested(scene_path: String)
 signal option_changed(key: StringName, value: Variant)
 signal map_size_changed(size_id: StringName)
 signal seed_changed(seed: int)
 
 const SCENE_NATION_SELECT: String = "res://scenes/menus/nation_select.tscn"
+const SCENE_MAP_SELECT: String = "res://scenes/menus/map_select.tscn"
 const DESIGN_SIZE: Vector2 = Vector2(1600.0, 900.0)
 const SEED_MAX: int = 2147483647
 const OPTION_KEYS: Array[StringName] = [
@@ -59,6 +61,11 @@ var _seed_roll_button: Button = null
 var _seed_error_label: Label = null
 var _map_size_description: Label = null
 var _summary_label: Label = null
+var _map_type_preview: MapPreview = null
+var _map_type_name: Label = null
+var _map_type_description: Label = null
+var _map_type_tags_row: HFlowContainer = null
+var _map_type_button: Button = null
 var _back_button: Button = null
 var _seed_normal_style: StyleBoxFlat = null
 var _seed_focus_style: StyleBoxFlat = null
@@ -216,6 +223,29 @@ func get_back_button() -> Button:
 	return _back_button
 
 
+func get_map_type_button() -> Button:
+	_ensure_refs()
+	return _map_type_button
+
+
+func get_map_type_preview() -> MapPreview:
+	_ensure_refs()
+	return _map_type_preview
+
+
+func get_map_type_name_text() -> String:
+	_ensure_refs()
+	return _map_type_name.text if _map_type_name != null else ""
+
+
+## Opens the map selection screen (emits map_select_requested + navigates).
+func press_map_type_select() -> bool:
+	_ensure_refs()
+	map_select_requested.emit()
+	_navigate(SCENE_MAP_SELECT)
+	return true
+
+
 func get_seed_error_text() -> String:
 	_ensure_refs()
 	return _seed_error_label.text if _seed_error_label != null else ""
@@ -273,6 +303,7 @@ func refresh_setup() -> void:
 		return
 	_refresh_options()
 	_refresh_map_sizes()
+	_refresh_map_type()
 	_set_seed_error("")
 	_refresh_seed_value(true)
 	_refresh_summary()
@@ -309,12 +340,20 @@ func _ensure_refs() -> void:
 	_seed_error_label = get_node_or_null(^"%SeedErrorLabel") as Label
 	_map_size_description = get_node_or_null(^"%MapSizeDescription") as Label
 	_summary_label = get_node_or_null(^"%SummaryLabel") as Label
+	_map_type_preview = get_node_or_null(^"%MapTypePreview") as MapPreview
+	_map_type_name = get_node_or_null(^"%MapTypeName") as Label
+	_map_type_description = get_node_or_null(^"%MapTypeDescription") as Label
+	_map_type_tags_row = get_node_or_null(^"%MapTypeTagsRow") as HFlowContainer
+	_map_type_button = get_node_or_null(^"%MapTypeButton") as Button
 	_back_button = get_node_or_null(^"%BackButton") as Button
 	_refs_ready = (
 		options_column != null and map_size_row != null and _seed_input != null
 		and _seed_random_button != null and _seed_roll_button != null
 		and _seed_error_label != null and _map_size_description != null
 		and _summary_label != null and _back_button != null
+		and _map_type_preview != null and _map_type_name != null
+		and _map_type_description != null and _map_type_tags_row != null
+		and _map_type_button != null
 	)
 	if _refs_ready:
 		_options_column = options_column
@@ -336,6 +375,8 @@ func _connect_signals() -> void:
 		_seed_roll_button.pressed.connect(_on_seed_roll_pressed)
 	if not _back_button.pressed.is_connected(_on_back_pressed):
 		_back_button.pressed.connect(_on_back_pressed)
+	if not _map_type_button.pressed.is_connected(_on_map_type_pressed):
+		_map_type_button.pressed.connect(_on_map_type_pressed)
 
 
 func _on_option_pressed(key: StringName) -> void:
@@ -371,6 +412,10 @@ func _on_seed_roll_pressed() -> void:
 
 func _on_back_pressed() -> void:
 	press_back()
+
+
+func _on_map_type_pressed() -> void:
+	press_map_type_select()
 
 
 func _navigate(scene_path: String) -> void:
@@ -475,6 +520,13 @@ func _style_widgets() -> void:
 		button.add_theme_color_override("font_hover_color", Color(1.0, 0.95, 0.82, 1.0))
 		button.add_theme_color_override("font_pressed_color", Color(0.96, 0.88, 0.68, 1.0))
 		button.add_theme_color_override("font_focus_color", COLOR_BRASS_BRIGHT)
+	_map_type_button.add_theme_font_size_override("font_size", 13)
+	_map_type_button.add_theme_stylebox_override("normal", _make_chip_style(Color(0.086, 0.118, 0.155, 1.0), Color(0.78, 0.635, 0.353, 0.5)))
+	_map_type_button.add_theme_stylebox_override("hover", _make_chip_style(Color(0.13, 0.17, 0.22, 1.0), Color(0.94, 0.8, 0.52, 0.9)))
+	_map_type_button.add_theme_stylebox_override("pressed", _make_chip_style(Color(0.075, 0.098, 0.13, 1.0), Color(0.9, 0.78, 0.5, 0.9)))
+	_map_type_button.add_theme_stylebox_override("focus", _make_outline_style(Color(0.98, 0.88, 0.62, 0.9), 7, 2))
+	for color_name: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		_map_type_button.add_theme_color_override(color_name, COLOR_BRASS_BRIGHT)
 	_style_back_button()
 	_apply_seed_style()
 
@@ -598,8 +650,8 @@ func _refresh_summary() -> void:
 	var seed_value: int = MatchSetupState.get_map_seed()
 	var seed_text: String = "Random (rolled at match start)" if seed_value <= 0 else str(seed_value)
 	var options: Dictionary = GameSettings.get_match_options()
-	_summary_label.text = "Map: %s  ·  Seed: %s\nFog of War: %s  ·  Map starts explored: %s  ·  Auto-attack: %s" % [
-		MapSizePreset.get_label(size_id), seed_text,
+	_summary_label.text = "Map: %s  ·  Harita Türü: %s  ·  Seed: %s\nFog of War: %s  ·  Map starts explored: %s  ·  Auto-attack: %s" % [
+		MapSizePreset.get_label(size_id), MatchSetupState.get_map_type_label(), seed_text,
 		_on_off(options.get("fog_of_war_enabled", true)),
 		_on_off(options.get("fog_start_explored", false)),
 		_on_off(options.get("auto_attack_enabled", true)),
@@ -608,6 +660,43 @@ func _refresh_summary() -> void:
 
 static func _on_off(value: Variant) -> String:
 	return "On" if bool(value) else "Off"
+
+
+func _refresh_map_type() -> void:
+	if _map_type_preview == null or _map_type_name == null:
+		return
+	var type_id: StringName = MatchSetupState.get_map_type_id()
+	var label: String = MapTypeCatalog.get_label(type_id)
+	var description: String = MapTypeCatalog.get_description(type_id)
+	_map_type_preview.set_preview_for_type(type_id)
+	_map_type_name.text = label
+	_map_type_name.tooltip_text = description
+	if _map_type_description != null:
+		_map_type_description.text = description
+		_map_type_description.visible = not description.is_empty()
+	if _map_type_tags_row != null:
+		_clear_children(_map_type_tags_row)
+		for tag: String in MapTypeCatalog.get_tags(type_id):
+			var cleaned: String = tag.strip_edges()
+			if cleaned.is_empty():
+				continue
+			var chip := _make_label(cleaned, 11, COLOR_BRASS)
+			chip.add_theme_stylebox_override("normal", _make_tag_style())
+			_map_type_tags_row.add_child(chip)
+		_map_type_tags_row.visible = _map_type_tags_row.get_child_count() > 0
+
+
+func _make_tag_style() -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(0.86, 0.74, 0.46, 0.14)
+	box.border_color = Color(0.86, 0.74, 0.46, 0.36)
+	box.set_border_width_all(1)
+	box.set_corner_radius_all(9)
+	box.content_margin_left = 8.0
+	box.content_margin_right = 8.0
+	box.content_margin_top = 1.0
+	box.content_margin_bottom = 2.0
+	return box
 
 
 # ---------------------------------------------------------------------------

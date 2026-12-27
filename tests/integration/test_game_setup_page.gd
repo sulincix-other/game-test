@@ -13,11 +13,23 @@ const DEFAULT_OPTIONS: Dictionary = {
 	"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
 }
 
-var _saved_root_size: Vector2i = Vector2i(1600, 900)
+const BASE_SIZE: Vector2i = Vector2i(1600, 900)
+
+var _saved_root_size: Vector2i = BASE_SIZE
+var _saved_scale_size: Vector2i = BASE_SIZE
+var _saved_scale_mode: int = 0
+var _saved_scale_aspect: int = 0
+var _saved_scale_stretch: int = 0
 
 
 func before_each() -> void:
-	_saved_root_size = get_scene_tree().root.size
+	var root: Window = get_scene_tree().root
+	_saved_root_size = root.size
+	_saved_scale_size = root.content_scale_size
+	_saved_scale_mode = int(root.content_scale_mode)
+	_saved_scale_aspect = int(root.content_scale_aspect)
+	_saved_scale_stretch = int(root.content_scale_stretch)
+	_reset_root_to_project_base(root)
 	MatchSetupState.reset()
 	_delete_temp_settings()
 	GameSettings.load_settings(MISSING_SETTINGS_PATH)
@@ -25,11 +37,27 @@ func before_each() -> void:
 
 
 func after_each() -> void:
-	get_scene_tree().root.size = _saved_root_size
+	var root: Window = get_scene_tree().root
+	root.size = _saved_root_size
+	_reset_root_to_project_base(root)
+	if _saved_scale_size != Vector2i.ZERO:
+		root.content_scale_size = _saved_scale_size
+		root.content_scale_mode = _saved_scale_mode as Window.ContentScaleMode
+		root.content_scale_aspect = _saved_scale_aspect as Window.ContentScaleAspect
+		root.content_scale_stretch = _saved_scale_stretch as Window.ContentScaleStretch
 	MatchSetupState.reset()
 	GameSettings.set_save_path_override("")
 	_delete_temp_settings()
 	GameSettings.load_settings(MISSING_SETTINGS_PATH)
+
+
+## Restores the project's authored 1600x900 canvas_items/expand stretch state so
+## tests pass even when an earlier suite leaked a custom content_scale_size.
+func _reset_root_to_project_base(root: Window) -> void:
+	root.content_scale_size = BASE_SIZE
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	root.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_FRACTIONAL
 
 
 func _delete_temp_settings() -> void:
@@ -42,6 +70,7 @@ func _delete_temp_settings() -> void:
 func _spawn_setup(viewport: Vector2i = Vector2i(1600, 900)) -> GameSetup:
 	await cleanup_root_nodes()
 	var tree: SceneTree = get_scene_tree()
+	_reset_root_to_project_base(tree.root)
 	tree.root.size = viewport
 	await tree.process_frame
 	await tree.process_frame
@@ -198,7 +227,11 @@ func test_scene_builds_rules_map_sizes_seed_and_summary() -> void:
 		assert_eq(seed_input.placeholder_text, "Random")
 		assert_eq(seed_input.max_length, 10)
 	assert_eq(page.get_seed_error_text(), "", "no seed error initially")
+	assert_eq(page.get_map_type_name_text(), MatchSetupState.get_map_type_label(), "map type card shows current label")
+	assert_eq(page.get_map_type_button().text, "Harita Seç", "map type card has select button")
+	assert_not_null(page.get_map_type_preview(), "map type card has procedural preview")
 	var summary: String = page.get_summary_text()
+	assert_true(summary.contains("Harita Türü: %s" % MatchSetupState.get_map_type_label()), "summary shows map type")
 	assert_true(summary.contains("Map: 2 Players"), "summary shows map size")
 	assert_true(summary.contains("Seed: Random (rolled at match start)"), "summary shows random seed")
 	assert_true(summary.contains("Fog of War: On"), "summary shows fog")
@@ -487,11 +520,12 @@ func _assert_layout_clean(viewport: Vector2i) -> void:
 	var viewport_rect := Rect2(Vector2.ZERO, page.size)
 	assert_eq(page.size, Vector2(1600.0, 900.0), "%s logical canvas stays 1600x900" % tag)
 	var physical_rect := Rect2(Vector2.ZERO, Vector2(viewport))
-	var rules_card: Control = page.get_node(^"PageMargin/Page/Body/RulesCard") as Control
+	var rules_card: Control = page.get_node(^"PageMargin/Page/Body/LeftColumn/RulesCard") as Control
+	var map_type_card: Control = page.get_node(^"PageMargin/Page/Body/LeftColumn/MapTypeCard") as Control
 	var battlefield_card: Control = page.get_node(^"PageMargin/Page/Body/RightColumn/BattlefieldCard") as Control
 	var summary_card: Control = page.get_node(^"PageMargin/Page/Body/RightColumn/SummaryCard") as Control
 	var footer: Control = page.get_node(^"PageMargin/Page/Footer") as Control
-	for card: Control in [rules_card, battlefield_card, summary_card, footer]:
+	for card: Control in [rules_card, map_type_card, battlefield_card, summary_card, footer]:
 		assert_not_null(card)
 		if card == null:
 			return
@@ -499,14 +533,27 @@ func _assert_layout_clean(viewport: Vector2i) -> void:
 		assert_true(_rect_inside(rect, viewport_rect), "%s %s inside viewport %s" % [tag, card.name, str(rect)])
 		assert_true(physical_rect.grow(1.0).encloses(Rect2(rect.position * stretch, rect.size * stretch)),
 			"%s %s fits physical window" % [tag, card.name])
+	assert_false(rules_card.get_global_rect().intersects(map_type_card.get_global_rect()),
+		"%s rules/map type cards do not overlap" % tag)
 	assert_false(rules_card.get_global_rect().intersects(battlefield_card.get_global_rect()),
 		"%s rules/battlefield cards do not overlap" % tag)
+	assert_false(map_type_card.get_global_rect().intersects(battlefield_card.get_global_rect()),
+		"%s map type/battlefield cards do not overlap" % tag)
 	assert_false(battlefield_card.get_global_rect().intersects(summary_card.get_global_rect()),
 		"%s battlefield/summary cards do not overlap" % tag)
 	assert_false(rules_card.get_global_rect().intersects(summary_card.get_global_rect()),
 		"%s rules/summary cards do not overlap" % tag)
 	assert_true(rules_card.get_global_rect().end.y <= footer.get_global_rect().position.y + 0.5,
 		"%s rules card stays above footer" % tag)
+	assert_true(map_type_card.get_global_rect().end.y <= footer.get_global_rect().position.y + 0.5,
+		"%s map type card stays above footer" % tag)
+	for card_control: Control in [rules_card, map_type_card, battlefield_card, summary_card]:
+		var card_bottom: float = card_control.get_global_rect().end.y
+		var min_card_height: float = card_control.get_combined_minimum_size().y
+		assert_true(card_control.get_global_rect().size.y + 1.5 >= min_card_height,
+			"%s %s height %.1f >= min %.1f" % [tag, card_control.name, card_control.get_global_rect().size.y, min_card_height])
+		assert_true(card_bottom <= footer.get_global_rect().position.y + 0.5,
+			"%s %s stays above footer" % [tag, card_control.name])
 	assert_true(summary_card.get_global_rect().end.y <= footer.get_global_rect().position.y + 0.5,
 		"%s summary card stays above footer" % tag)
 	var footer_hint: Control = page.get_node(^"PageMargin/Page/Footer/FooterHint") as Control
@@ -522,6 +569,7 @@ func _assert_layout_clean(viewport: Vector2i) -> void:
 	controls.append(page.get_seed_input())
 	controls.append(page.get_seed_random_button())
 	controls.append(page.get_seed_roll_button())
+	controls.append(page.get_map_type_button())
 	controls.append(back_button)
 	controls.append(page.get_node(^"%SeedErrorLabel") as Control)
 	controls.append(page.get_node(^"%SummaryLabel") as Control)
@@ -545,7 +593,7 @@ func _assert_layout_clean(viewport: Vector2i) -> void:
 			assert_false(rect.intersects(other), "%s control %s overlaps another control" % [tag, control.name])
 		rects.append(rect)
 	# Every label inside the cards stays within its card and shows all wrapped lines.
-	for card: Control in [rules_card, battlefield_card, summary_card]:
+	for card: Control in [rules_card, map_type_card, battlefield_card, summary_card]:
 		var card_rect: Rect2 = card.get_global_rect()
 		for child: Node in _descendants(card):
 			if child is Label and (child as Label).is_visible_in_tree():

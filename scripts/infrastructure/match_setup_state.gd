@@ -4,14 +4,15 @@ extends RefCounted
 ## select and Game Setup screens into the skirmish match scene and resolves
 ## "Random" picks once.
 ##
-## Flow: nation select / Game Setup -> [method configure] ->
+## Flow: nation select / Game Setup / map select -> [method configure] ->
 ## [method resolve_and_store] at Start -> skirmish scene reads [method consume]
 ## / [method get_player_nation_id] / [method get_enemy_nation_id] and builds the
-## map from the returned "map_size_id", "seed" and snapshotted "options"
-## (see [method resolve_match_plan]). A standalone skirmish (no pending setup)
-## deterministically defaults to Aurelith Compact vs Ironvale Clans, the duel
-## map size and the current [GameSettings] match rules so existing tests and
-## direct `--skirmish` launches stay reproducible.
+## map from the returned "map_size_id", "map_type_id", "seed" and snapshotted
+## "options" (see [method resolve_match_plan]). A standalone skirmish (no
+## pending setup) deterministically defaults to Aurelith Compact vs Ironvale
+## Clans, the duel map size, the default map archetype and the current
+## [GameSettings] match rules so existing tests and direct `--skirmish` launches
+## stay reproducible.
 ##
 ## Nation outcomes and match options are decided here (match setup) only, never
 ## by gameplay clients during a match; the simulation itself stays
@@ -19,6 +20,8 @@ extends RefCounted
 ## [GameSettings] edits cannot change a running match.
 
 const DEFAULT_MAP_SIZE: StringName = &"duel"
+## Map archetype id (MapArchetypeRegistry id; normalized to mainland by default).
+const DEFAULT_MAP_TYPE: StringName = &"mainland"
 ## Validated defaults for the three setup-only match rules.
 const OPTION_DEFAULTS: Dictionary = {
 	"auto_attack_enabled": true,
@@ -44,6 +47,10 @@ static var player_rolled: bool = false
 static var enemy_rolled: bool = false
 ## Selected map size id (MapSizePreset id; normalized to duel when unknown).
 static var map_size_id: StringName = DEFAULT_MAP_SIZE
+## Selected map archetype / generation type id (MapArchetypeRegistry id;
+## normalized to the registry default when unknown). Lives beside map size so
+## nation select, Game Setup and map select all mirror the same pending setup.
+static var map_type_id: StringName = DEFAULT_MAP_TYPE
 ## Frozen match-rule snapshot taken at Start ({auto_attack_enabled,
 ## fog_of_war_enabled, fog_start_explored}); empty before any setup/consume.
 static var match_options_snapshot: Dictionary = {}
@@ -52,20 +59,24 @@ static var match_options_snapshot: Dictionary = {}
 ## Stores raw choices for the next match. Clears previous resolved ids and
 ## snapshots the match rules ([param p_options], or the current
 ## [GameSettings] match options when empty) so a running match is immune to
-## later settings edits. When [param p_map_size] is empty the stored map size
-## is kept; [param p_seed] 0 means "roll a fresh seed on resolve".
+## later settings edits. When [param p_map_size] / [param p_map_type] are empty
+## the stored values are kept; [param p_seed] 0 means "roll a fresh seed on
+## resolve".
 static func configure(
 	p_player_choice: StringName,
 	p_enemy_choice: StringName,
 	p_seed: int = 0,
 	p_map_size: StringName = &"",
-	p_options: Dictionary = {}
+	p_options: Dictionary = {},
+	p_map_type: StringName = &""
 ) -> void:
 	player_choice = p_player_choice
 	enemy_choice = p_enemy_choice
 	random_seed = sanitize_seed(p_seed)
 	if not String(p_map_size).is_empty():
 		map_size_id = MapSizePreset.normalize(p_map_size)
+	if not String(p_map_type).is_empty():
+		map_type_id = MapTypeCatalog.normalize(p_map_type)
 	match_options_snapshot = sanitize_options(
 		p_options if not p_options.is_empty() else GameSettings.get_match_options()
 	)
@@ -101,12 +112,17 @@ static func sanitize_options(p_options: Dictionary) -> Dictionary:
 	return clean
 
 
-## Pure planner: turns raw map size, seed and match options into a concrete
-## match plan without touching [MatchSetupState] or [GameSettings].
-## Seed 0 (Random) draws a fresh positive seed. Result keys: size_id (valid
-## MapSizePreset id), seed (int 1..MAX_SEED), options (validated bool dict).
+## Pure planner: turns raw map size, seed, match options and map archetype into
+## a concrete match plan without touching [MatchSetupState] or [GameSettings].
+## Seed 0 (Random) draws a fresh positive seed. [param p_map_type_id] defaults
+## to the registry default archetype so 3-argument callers stay compatible.
+## Result keys: size_id (valid MapSizePreset id), seed (int 1..MAX_SEED),
+## options (validated bool dict), map_type_id (valid MapArchetypeRegistry id).
 static func resolve_match_plan(
-	p_size_id: StringName = &"", p_seed: int = 0, p_options: Dictionary = {}
+	p_size_id: StringName = &"",
+	p_seed: int = 0,
+	p_options: Dictionary = {},
+	p_map_type_id: StringName = &""
 ) -> Dictionary:
 	var size_id: StringName = MapSizePreset.normalize(p_size_id)
 	var resolved_seed: int = sanitize_seed(p_seed)
@@ -116,6 +132,7 @@ static func resolve_match_plan(
 		"size_id": size_id,
 		"seed": resolved_seed,
 		"options": sanitize_options(p_options),
+		"map_type_id": sanitize_map_type(p_map_type_id),
 	}
 
 
@@ -127,9 +144,37 @@ static func resolve_random_seed() -> int:
 	return drawn
 
 
+## Validated map archetype id for [param p_map_type] (unknown/empty ids fall
+## back to the registry default).
+static func sanitize_map_type(p_map_type: StringName) -> StringName:
+	var normalized: StringName = MapTypeCatalog.normalize(p_map_type)
+	if String(normalized).is_empty():
+		return MapTypeCatalog.normalize(DEFAULT_MAP_TYPE)
+	return normalized
+
+
 ## Stored map size id (always a valid MapSizePreset id; duel by default).
 static func get_map_size_id() -> StringName:
 	return MapSizePreset.normalize(map_size_id)
+
+
+## Stored map archetype id (always a valid registry id; mainland by default).
+static func get_map_type_id() -> StringName:
+	return sanitize_map_type(map_type_id)
+
+
+## Display label for the stored map archetype (registry label).
+static func get_map_type_label() -> String:
+	return MapTypeCatalog.get_label(get_map_type_id())
+
+
+## Stores a valid map archetype id for the next match. Unknown ids return false
+## and keep the previous selection.
+static func set_map_type(p_map_type: StringName) -> bool:
+	if not MapTypeCatalog.get_ids().has(p_map_type):
+		return false
+	map_type_id = p_map_type
+	return true
 
 
 ## Stores a valid map size id for the next match. Unknown ids return false.
@@ -174,6 +219,7 @@ static func resolve_and_store(rng_seed: int = 0) -> Dictionary:
 	if match_options_snapshot.is_empty():
 		match_options_snapshot = sanitize_options(GameSettings.get_match_options())
 	map_size_id = MapSizePreset.normalize(map_size_id)
+	map_type_id = get_map_type_id()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = effective_seed
 	player_rolled = NationRegistry.is_random_choice(player_choice)
@@ -189,6 +235,7 @@ static func resolve_and_store(rng_seed: int = 0) -> Dictionary:
 		"enemy_rolled": enemy_rolled,
 		"seed": effective_seed,
 		"map_size_id": map_size_id,
+		"map_type_id": map_type_id,
 		"options": match_options_snapshot.duplicate(true),
 	}
 
@@ -222,7 +269,8 @@ static func has_resolution() -> bool:
 ## returned and nothing is rolled. The match-rule snapshot is frozen on first
 ## use (standalone runs) and stays readable on restart even if GameSettings
 ## changes mid-match. Result keys: player_nation_id, enemy_nation_id,
-## player_rolled, enemy_rolled, had_setup, seed, map_size_id, options.
+## player_rolled, enemy_rolled, had_setup, seed, map_size_id, map_type_id,
+## options.
 static func consume() -> Dictionary:
 	var had_setup: bool = has_pending or has_resolution()
 	if has_pending and not has_resolution():
@@ -230,6 +278,7 @@ static func consume() -> Dictionary:
 	if match_options_snapshot.is_empty():
 		match_options_snapshot = sanitize_options(GameSettings.get_match_options())
 	map_size_id = MapSizePreset.normalize(map_size_id)
+	map_type_id = get_map_type_id()
 	var result: Dictionary = {
 		"player_nation_id": get_player_nation_id(),
 		"enemy_nation_id": get_enemy_nation_id(),
@@ -238,6 +287,7 @@ static func consume() -> Dictionary:
 		"had_setup": had_setup,
 		"seed": random_seed,
 		"map_size_id": map_size_id,
+		"map_type_id": map_type_id,
 		"options": match_options_snapshot.duplicate(true),
 	}
 	if has_pending:
@@ -247,8 +297,8 @@ static func consume() -> Dictionary:
 	return result
 
 
-## Clears choices, resolved ids, rolled flags, seed, map size and the match-rule
-## snapshot back to standalone state.
+## Clears choices, resolved ids, rolled flags, seed, map size, map type and the
+## match-rule snapshot back to standalone state.
 static func reset() -> void:
 	player_choice = &""
 	enemy_choice = &""
@@ -259,6 +309,7 @@ static func reset() -> void:
 	player_rolled = false
 	enemy_rolled = false
 	map_size_id = DEFAULT_MAP_SIZE
+	map_type_id = DEFAULT_MAP_TYPE
 	match_options_snapshot = {}
 
 

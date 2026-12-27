@@ -1,0 +1,221 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/menus/map_select.gd" id="1_mapselect"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBackNormal"]
+content_margin_left = 26.0
+content_margin_top = 10.0
+content_margin_right = 26.0
+content_margin_bottom = 11.0
+bg_color = Color(0.79, 0.64, 0.35, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.98, 0.91, 0.72, 0.92)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+shadow_color = Color(0, 0, 0, 0.35)
+shadow_size = 8
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="StyleBoxFlat" id="StyleBackHover"]
+content_margin_left = 26.0
+content_margin_top = 10.0
+content_margin_right = 26.0
+content_margin_bottom = 11.0
+bg_color = Color(0.9, 0.76, 0.45, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 0.96, 0.82, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+shadow_color = Color(0, 0, 0, 0.4)
+shadow_size = 10
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="StyleBoxFlat" id="StyleBackPressed"]
+content_margin_left = 26.0
+content_margin_top = 10.0
+content_margin_right = 26.0
+content_margin_bottom = 11.0
+bg_color = Color(0.66, 0.52, 0.27, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.98, 0.91, 0.72, 0.92)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="MapSelect" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 1
+script = ExtResource("1_mapselect")
+
+[node name="PageMargin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 44
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 44
+theme_override_constants/margin_bottom = 20
+
+[node name="Page" type="VBoxContainer" parent="PageMargin"]
+layout_mode = 2
+mouse_filter = 1
+theme_override_constants/separation = 10
+
+[node name="TopBar" type="HBoxContainer" parent="PageMargin/Page"]
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="KickerLabel" type="Label" parent="PageMargin/Page/TopBar"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.9)
+theme_override_font_sizes/font_size = 12
+text = "BANNERFALL  ·  HARİTA SEÇİMİ"
+
+[node name="TopSpacer" type="Control" parent="PageMargin/Page/TopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="TopHintLabel" type="Label" parent="PageMargin/Page/TopBar"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.62, 0.68, 0.74, 0.85)
+theme_override_font_sizes/font_size = 12
+text = "Esc — Vazgeç"
+
+[node name="Header" type="HBoxContainer" parent="PageMargin/Page"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 16
+
+[node name="HeaderText" type="VBoxContainer" parent="PageMargin/Page/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="TitleLabel" type="Label" parent="PageMargin/Page/Header/HeaderText"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.957, 0.867, 0.635, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.6)
+theme_override_constants/shadow_offset_x = 0
+theme_override_constants/shadow_offset_y = 3
+theme_override_constants/shadow_outline_size = 5
+theme_override_font_sizes/font_size = 36
+text = "Harita Türü Seç"
+
+[node name="SubtitleLabel" type="Label" parent="PageMargin/Page/Header/HeaderText"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.78, 0.815, 0.86, 0.95)
+theme_override_font_sizes/font_size = 15
+text = "Sonraki maçın harita yapısını seç — adalı, göletli, denizli ve daha fazlası. Seçim hemen kaydedilir ve Harita Kurulumu'na yansır."
+
+[node name="HeaderNote" type="Label" parent="PageMargin/Page/Header"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.9)
+theme_override_font_sizes/font_size = 11
+text = "SONRAKİ MAÇ"
+horizontal_alignment = 2
+
+[node name="Body" type="VBoxContainer" parent="PageMargin/Page"]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 1
+theme_override_constants/separation = 8
+
+[node name="CardsScroll" type="ScrollContainer" parent="PageMargin/Page/Body"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="CardsGrid" type="GridContainer" parent="PageMargin/Page/Body/CardsScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_constants/h_separation = 14
+theme_override_constants/v_separation = 14
+columns = 3
+
+[node name="EmptyLabel" type="Label" parent="PageMargin/Page/Body"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.7, 0.75, 0.8, 0.95)
+theme_override_font_sizes/font_size = 16
+text = "Kullanılabilir harita türü bulunamadı."
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Footer" type="HBoxContainer" parent="PageMargin/Page"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="FooterHint" type="Label" parent="PageMargin/Page/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.78, 0.82, 0.86, 0.96)
+theme_override_font_sizes/font_size = 14
+text = "Bir karta tıkla veya Enter'a bas — seçim kaydedilir ve Harita Kurulumu'na dönülür."
+autowrap_mode = 3
+
+[node name="BackButton" type="Button" parent="PageMargin/Page/Footer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 48)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 2
+theme_override_colors/font_color = Color(0.07, 0.09, 0.12, 1)
+theme_override_colors/font_hover_color = Color(0.05, 0.07, 0.1, 1)
+theme_override_colors/font_pressed_color = Color(0.05, 0.07, 0.1, 1)
+theme_override_colors/font_focus_color = Color(0.05, 0.07, 0.1, 1)
+theme_override_font_sizes/font_size = 16
+theme_override_styles/normal = SubResource("StyleBackNormal")
+theme_override_styles/hover = SubResource("StyleBackHover")
+theme_override_styles/pressed = SubResource("StyleBackPressed")
+theme_override_styles/focus = SubResource("StyleBackHover")
+text = "Vazgeç"

@@ -1,6 +1,7 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://scripts/presentation/menus/game_setup.gd" id="1_setup"]
+[ext_resource type="Script" path="res://scripts/presentation/menus/map_preview.gd" id="2_preview"]
 
 [sub_resource type="StyleBoxFlat" id="StyleCard"]
 content_margin_left = 0.0
@@ -176,14 +177,19 @@ mouse_filter = 1
 theme_override_constants/separation = 16
 alignment = 1
 
-[node name="RulesCard" type="PanelContainer" parent="PageMargin/Page/Body"]
+[node name="LeftColumn" type="VBoxContainer" parent="PageMargin/Page/Body"]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="RulesCard" type="PanelContainer" parent="PageMargin/Page/Body/LeftColumn"]
+layout_mode = 2
 mouse_filter = 1
 theme_override_styles/panel = SubResource("StyleCard")
 
-[node name="RulesMargin" type="MarginContainer" parent="PageMargin/Page/Body/RulesCard"]
+[node name="RulesMargin" type="MarginContainer" parent="PageMargin/Page/Body/LeftColumn/RulesCard"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/margin_left = 22
@@ -191,19 +197,19 @@ theme_override_constants/margin_top = 18
 theme_override_constants/margin_right = 22
 theme_override_constants/margin_bottom = 20
 
-[node name="RulesColumn" type="VBoxContainer" parent="PageMargin/Page/Body/RulesCard/RulesMargin"]
+[node name="RulesColumn" type="VBoxContainer" parent="PageMargin/Page/Body/LeftColumn/RulesCard/RulesMargin"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 10
 
-[node name="RulesTitle" type="Label" parent="PageMargin/Page/Body/RulesCard/RulesMargin/RulesColumn"]
+[node name="RulesTitle" type="Label" parent="PageMargin/Page/Body/LeftColumn/RulesCard/RulesMargin/RulesColumn"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.847, 0.722, 0.451, 1)
 theme_override_font_sizes/font_size = 13
 text = "MATCH RULES"
 
-[node name="RulesIntro" type="Label" parent="PageMargin/Page/Body/RulesCard/RulesMargin/RulesColumn"]
+[node name="RulesIntro" type="Label" parent="PageMargin/Page/Body/LeftColumn/RulesCard/RulesMargin/RulesColumn"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.72, 0.77, 0.82, 0.95)
@@ -211,19 +217,95 @@ theme_override_font_sizes/font_size = 13
 text = "Setup-only options for the next battle. They cannot be changed from the in-match Settings overlay."
 autowrap_mode = 3
 
-[node name="OptionsColumn" type="VBoxContainer" parent="PageMargin/Page/Body/RulesCard/RulesMargin/RulesColumn"]
+[node name="OptionsColumn" type="VBoxContainer" parent="PageMargin/Page/Body/LeftColumn/RulesCard/RulesMargin/RulesColumn"]
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 8
 
-[node name="RulesNote" type="Label" parent="PageMargin/Page/Body/RulesCard/RulesMargin/RulesColumn"]
+[node name="RulesNote" type="Label" parent="PageMargin/Page/Body/LeftColumn/RulesCard/RulesMargin/RulesColumn"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.64, 0.7, 0.76, 0.92)
 theme_override_font_sizes/font_size = 12
 text = "Saved automatically. Changes are snapshotted when a match starts, so later edits never alter a running battle."
 autowrap_mode = 3
+
+[node name="MapTypeCard" type="PanelContainer" parent="PageMargin/Page/Body/LeftColumn"]
+layout_mode = 2
+mouse_filter = 1
+theme_override_styles/panel = SubResource("StyleCard")
+
+[node name="MapTypeMargin" type="MarginContainer" parent="PageMargin/Page/Body/LeftColumn/MapTypeCard"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 22
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 22
+theme_override_constants/margin_bottom = 20
+
+[node name="MapTypeColumn" type="VBoxContainer" parent="PageMargin/Page/Body/LeftColumn/MapTypeCard/MapTypeMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="MapTypeTitle" type="Label" parent="PageMargin/Page/Body/LeftColumn/MapTypeCard/MapTypeMargin/MapTypeColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.847, 0.722, 0.451, 1)
+theme_override_font_sizes/font_size = 13
+text = "HARİTA TÜRÜ"
+
+[node name="MapTypeRow" type="HBoxContainer" parent="PageMargin/Page/Body/LeftColumn/MapTypeCard/MapTypeMargin/MapTypeColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="MapTypePreview" type="Control" parent="PageMargin/Page/Body/LeftColumn/MapTypeCard/MapTypeMargin/MapTypeColumn/MapTypeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(190, 108)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+script = ExtResource("2_preview")
+
+[node name="MapTypeInfo" type="VBoxContainer" parent="PageMargin/Page/Body/LeftColumn/MapTypeCard/MapTypeMargin/MapTypeColumn/MapTypeRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="MapTypeName" type="Label" parent="PageMargin/Page/Body/LeftColumn/MapTypeCard/MapTypeMargin/MapTypeColumn/MapTypeRow/MapTypeInfo"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.957, 0.867, 0.635, 1)
+theme_override_font_sizes/font_size = 18
+text = "Mainland"
+
+[node name="MapTypeTagsRow" type="HFlowContainer" parent="PageMargin/Page/Body/LeftColumn/MapTypeCard/MapTypeMargin/MapTypeColumn/MapTypeRow/MapTypeInfo"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 4
+
+[node name="MapTypeDescription" type="Label" parent="PageMargin/Page/Body/LeftColumn/MapTypeCard/MapTypeMargin/MapTypeColumn/MapTypeRow/MapTypeInfo"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.72, 0.77, 0.82, 0.95)
+theme_override_font_sizes/font_size = 12
+text = ""
+autowrap_mode = 3
+
+[node name="MapTypeButton" type="Button" parent="PageMargin/Page/Body/LeftColumn/MapTypeCard/MapTypeMargin/MapTypeColumn/MapTypeRow/MapTypeInfo"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(150, 34)
+layout_mode = 2
+size_flags_horizontal = 0
+focus_mode = 2
+text = "Harita Seç"
 
 [node name="RightColumn" type="VBoxContainer" parent="PageMargin/Page/Body"]
 layout_mode = 2
@@ -364,7 +446,7 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.91, 0.92, 0.9, 1)
 theme_override_font_sizes/font_size = 14
-text = "Map: 2 Players  ·  Seed: Random (rolled at match start)"
+text = "Map: 2 Players  ·  Harita Türü: Mainland  ·  Seed: Random (rolled at match start)"
 autowrap_mode = 3
 
 [node name="SummaryNote" type="Label" parent="PageMargin/Page/Body/RightColumn/SummaryCard/SummaryMargin/SummaryColumn"]
