@@ -93,6 +93,47 @@
          spatial hash, slide/stop, gather/attack reach compatibility, ships/fish/animals exempt,
          depleted nodes free; `test_natural_obstacles_world.gd`, `natural_obstacles.md`).
 
+## 0a. Lowest-score-first priority queue (Rev 13 — user rule: focus least-scoring parts first)
+
+Full scores: 9 RTS multiplayer **38** (w10) · 18 Release readiness **45** (w4) · 3 Combat **52** (w6) ·
+7 Objectives/match flow **55** (w6) · 14 Onboarding/help **55** (w3) · 5 Command & control **62** (w6) ·
+4 Hero RPG **70** (w6) · 6 AI **70** (w8) · 16 Accessibility **70** (w3) · 15 Audio **72** (w3) ·
+13 Menus **74** (w5) · 1 Economy **78** (w6) · 10 Dedicated server **78** (w5) · 2 Construction **82** (w6) ·
+12 UI design **82** (w5) · 8 Content **89** (w6) · 17 Engineering **90** (w6) · 11 Visual **98** (w6).
+
+- [ ] **cat 9 = 38 (LOWEST, weight 10):**
+  - **NET-SYNC** (`ses_d464717f3ffernNJM53O1mIUpL`, launched): fog/interest-filtered per-viewer replication
+    (never leak hidden enemy positions), compact quantized/delta snapshots under MTU budget (~1.2–1.4 KB),
+    client reconstruction/ack/keyframe resync, room settings/command/event coverage incl hero skills/recall/
+    mount/livestock/upgrades/gates, multiplayer E2E, docs. Target 38 → 50+.
+  - **NET-LOBBY** (`ses_d4646e38bffemS8abzDRw3AGgV`, launched): 8-slot online skirmish lobby UI (roster/teams/
+    nations/AI/ready/host map+seed+starting age+rules/chat/start/leave) wired to `SkirmishRoomClient`/server
+    browser, tests/shots/doc. Target 38 → 60+ with NET-MATCH.
+  - **NEXT after NET-SYNC/LOBBY: NET-MATCH** — network skirmish match scene consuming `SkirmishRoomClient`
+    snapshots/events (map/world presentation, interpolation, local HUD, fog-respecting rendering, command input
+    routing), 2–4p E2E, reconnect resume; target cat 9 → 75+.
+- [ ] **cat 18 = 45: RELEASE-EXPORT** (`ses_d464746dfffeuNrUCVbtuKhexV`, launched): export presets Linux/Windows/
+      headless server, export+smoke scripts, template 4.8 handling, BuildInfo version stamp, README clean-checkout
+      quick start, release docs; target 45 → 70+.
+- [ ] **cat 3 = 52: COMBAT-TACTICS commit gate** (in flight, verify/split-commit): P1-01 combat wiring, AoE2
+      balance, walls/gates/upgrades, tile-grid + square collision/building pass-through, livestock/sheep split,
+      paid recall, starting-age/hero hooks, natural obstacles, reachability A*, wild animals, fishing, mountain
+      blocking; update stale fixtures; target 52 → 80+.
+- [ ] **cat 7 = 55: MATCH-FLOW-HUD** (`ses_d471bcca3ffe7N5dt3NVgDyPT2`, launched): territory score/timer/site
+      HUD + minimap markers, result overlay reason+stats, surrender confirm, clean rematch/return-to-menu;
+      target 55 → 75+ (world resign/stats snippets to COMBAT if missing).
+- [ ] **cat 14 = 55: ONBOARDING follow-up** (`ses_d468d67c2ffevPF29XCdfgWi9n`, launched): update Help copy for
+      fish/1×1 trees+wood/single gold+stone/mountains/deer+boar/hero mount/fog/health bars, add `toggle_help` (F1)
+      to rebinding, dynamic pause footer key; target 55 → 65+.
+- [ ] **cat 5 = 62: COMMAND-LAYER** (launch after COMBAT world free): attack-move R, shift queued orders + queue
+      strip, patrol, formations line/column/wedge/loose, under-attack minimap ping; target 62 → 80+.
+- [ ] Then cat 4/6/16 (70): hero RPG XP/level/relics + abilities; AI-DIFFICULTY (difficulty option + planner/
+      counter/field/defense/site/hero recall/AI fishing?); accessibility follow-ups (world palette cues,
+      text_size coverage, hero VFX/hint reduced motion, mouse capture).
+- [ ] Then cat 15 Audio 72 (hero skill/heal/mount/recall SFX, positional ambience), cat 13 Menus 74, cat 1 Economy 78
+      (worker repair/cancel/retarget), cat 10 Dedicated 78 (lobby/network match integration), cat 2 Construction 82
+      (cancel/repair once), cat 12 UI 82.
+
 ## 0b. Scoring-derived new tasks (rev 7 — highest leverage by category gap)
 
 - [ ] **COMBAT-TACTICS commit gate (P0, lifts cats 3/2/6/8/17):** verify & split-commit the
@@ -230,3 +271,4 @@
 | 11 | 07:00 | 68.9 | + BUILDING-SHAKE wild animal animation `c4e1b8c` (deer/boar 18 tests, 56 shots); in flight: building pass-through, single gold/stone higher value, wood stack 1x1 tile, fog explored visibility + move beyond vision, hero horse animation |
 | 12 | 07:30 | 69.2 | + FOG-EXPLORATION `5566f16` (AoE2 explored scenery/static resources visible dimmed, enemies/animals visible-only; instant refresh/UV; 22 fog tests, 4 exploration tests, 5 shot groups); remaining: COMBAT live-animal explored guard snippet, map/world commits for integration tests |
 | 13 | 08:00 | 69.4 | + HERO-CAM hero warhorse animation `f98effc` (9 tests, shots; 66/66 hero batch); pending COMBAT world hooks for HEAD integration tests |
+| 13 | 08:15 | 69.4 | priority reset: lowest-first queue (cat 9=38 → NET-SYNC/NET-LOBBY; cat 18=45 → RELEASE-EXPORT; cat 7=55 → MATCH-FLOW-HUD; cat 14=55 → ONBOARDING follow-up; cat 3=52 COMBAT gate); full 18-row score reported every turn |
