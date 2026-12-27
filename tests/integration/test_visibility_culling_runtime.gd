@@ -104,9 +104,9 @@ func _soldiers(world: SkirmishWorld, player_id: int = PLAYER) -> Array[SkirmishU
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -123,7 +123,7 @@ func _sorted_resource_nodes(world: SkirmishWorld, kind: StringName) -> Array[Res
 
 
 func _camera_focus(world: SkirmishWorld) -> Vector3:
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	if camp != null and is_instance_valid(camp):
 		return camp.global_position
 	var buildings: Array[BuildingEntity] = world.get_buildings(PLAYER)
@@ -497,8 +497,8 @@ func test_offscreen_building_production_continues_while_culled() -> void:
 	var culler: VisibilityCullingController = _make_culler(camera, world, map)
 	var animations: SkirmishAnimationController = _make_animations(world)
 	animations.set_visibility_provider(culler.is_position_visible)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
-	assert_not_null(camp, "player campfire exists")
+	var camp: BuildingEntity = _town_center(world, PLAYER)
+	assert_not_null(camp, "player town center exists")
 	if camp == null:
 		return
 	var far_spot: Vector3 = _ground(map, 18.0, 15.0)
@@ -507,8 +507,8 @@ func test_offscreen_building_production_continues_while_culled() -> void:
 	var pop_before: int = int(world.get_population(PLAYER)["used"])
 	var wood_before: int = int(world.get_player_resources(PLAYER)["wood"])
 	culler.update_now()
-	assert_true(culler.is_entity_culled(camp.entity_id), "off-screen campfire culled")
-	assert_false(camp.get_visual_root().is_visible_in_tree(), "campfire VisualRoot hidden")
+	assert_true(culler.is_entity_culled(camp.entity_id), "off-screen town center culled")
+	assert_false(camp.get_visual_root().is_visible_in_tree(), "town center VisualRoot hidden")
 	var train_result: Dictionary = world.request_train(PLAYER, camp.entity_id, &"unit.worker")
 	assert_true(bool(train_result["ok"]), "train request accepted while building is culled")
 	var produced: Array[SkirmishUnitEntity] = []
@@ -557,6 +557,17 @@ func test_vfx_hook_skips_offscreen_spawns_and_advances_existing_effects() -> voi
 	var camera: Camera3D = _make_camera(focus)
 	var culler: VisibilityCullingController = _make_culler(camera, world, map)
 	var vfx: BattlefieldVfxController = _make_vfx(world)
+	# Starters are Town Centers; spawn a forward Campfire beside it for embers.
+	var starter_tc: BuildingEntity = _town_center(world, PLAYER)
+	assert_not_null(starter_tc, "player town center exists")
+	if starter_tc == null:
+		return
+	var campfire_pos: Vector3 = starter_tc.global_position + Vector3(5.0, 0.0, 2.0)
+	campfire_pos.y = map.get_ground_height(campfire_pos)
+	var player_camp: BuildingEntity = world._spawn_building(PLAYER, &"building.campfire", campfire_pos, true) as BuildingEntity
+	assert_not_null(player_camp, "forward campfire spawned")
+	if player_camp == null:
+		return
 	assert_false(vfx.has_visibility_provider(), "provider unset by default")
 	vfx.set_visibility_provider(culler.is_position_visible)
 	culler.update_now()
@@ -572,11 +583,6 @@ func test_vfx_hook_skips_offscreen_spawns_and_advances_existing_effects() -> voi
 	var fight_b: Vector3 = _ground(map, 17.5, 16.0)
 	player_militia.global_position = fight_a
 	enemy_militia.global_position = fight_b
-	# Park the enemy campfire far from the fight so no second campfire emits
-	# embers while we check the culled player campfire.
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
-	if enemy_camp != null:
-		enemy_camp.global_position = _ground(map, -18.0, 15.0)
 	assert_true(world.request_attack(PLAYER, [player_militia.entity_id], enemy_militia.entity_id), "attack order accepted")
 	culler.update_now()
 	assert_true(culler.is_entity_culled(player_militia.entity_id), "attacker off-screen")
@@ -604,9 +610,7 @@ func test_vfx_hook_skips_offscreen_spawns_and_advances_existing_effects() -> voi
 	var embers_before_pan: int = vfx.get_total_spawned(&"campfire_ember")
 	_focus_camera(camera, fight_a, OUTWARD_CAM_OFFSET)
 	culler.update_now()
-	assert_true(culler.is_entity_culled(_campfire(world, PLAYER).entity_id), "campfire culled after pan")
-	if enemy_camp != null:
-		assert_true(culler.is_entity_culled(enemy_camp.entity_id), "enemy campfire culled after pan")
+	assert_true(culler.is_entity_culled(player_camp.entity_id), "campfire culled after pan")
 	for _i: int in range(40):
 		world.advance(0.05)
 		vfx.advance(0.05)

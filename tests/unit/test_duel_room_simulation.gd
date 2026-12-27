@@ -18,6 +18,13 @@ func _make_sim(room_id: String, slot_peers: Dictionary) -> Dictionary:
 	return {"sim": sim, "log": log}
 
 
+func _max_health_map(sim: DuelRoomSimulation) -> Dictionary:
+	return {
+		1: sim.get_hero(1).get_hero_state().get_max_health(),
+		2: sim.get_hero(2).get_hero_state().get_max_health(),
+	}
+
+
 func _feedback_messages(log: Dictionary, peer_id: int) -> Array[String]:
 	var messages: Array[String] = []
 	for entry: Variant in log["feedback"] as Array:
@@ -66,7 +73,7 @@ func test_configure_and_invalid_intents() -> void:
 	assert_greater(float((log["snapshots"] as Array).size()), 0.0, "snapshots should be produced at 20 Hz")
 	var first: Dictionary = (log["snapshots"] as Array)[0] as Dictionary
 	assert_eq(first["room"], "room-9")
-	var parsed: Dictionary = DuelSnapshot.parse(first["snapshot"], {1: 100.0, 2: 100.0})
+	var parsed: Dictionary = DuelSnapshot.parse(first["snapshot"], _max_health_map(sim))
 	assert_false(parsed.is_empty())
 	assert_true((parsed["heroes"] as Dictionary).has(1) and (parsed["heroes"] as Dictionary).has(2))
 	sim.shutdown()
@@ -110,12 +117,13 @@ func test_move_bounds_attack_ko_snapshots_and_final_once() -> void:
 	assert_true(_feedback_messages(log, 20).has("Crimson Knight attacks Knight!"))
 
 	var knight_state: HeroState = sim.get_hero(1).get_hero_state()
+	var knight_max: float = knight_state.get_max_health()
 	var damaged: bool = await _wait_until(func() -> bool:
-		return knight_state.get_current_health() < 100.0
+		return knight_state.get_current_health() < knight_max
 	, MAX_WAIT_FRAMES)
 	assert_true(damaged, "attack should damage the opponent through CombatService")
 	if damaged:
-		assert_almost_eq(knight_state.get_current_health(), 82.0, 0.01, "first hit damage should be 18")
+		assert_almost_eq(knight_state.get_current_health(), knight_max - 18.0, 0.01, "first hit damage should be 18")
 	assert_true(_feedback_messages(log, 10).has("Crimson Knight hits Knight for 18 damage."))
 	# Attacking after death is rejected for the dead attacker / dead target.
 	var ended: bool = await _wait_until(func() -> bool:
@@ -130,12 +138,13 @@ func test_move_bounds_attack_ko_snapshots_and_final_once() -> void:
 	var finished_entry: Dictionary = (log["finished"] as Array)[0] as Dictionary
 	assert_eq(finished_entry["room"], "room-1")
 	assert_eq(finished_entry["winner"], 2)
-	var final_parsed: Dictionary = DuelSnapshot.parse(finished_entry["final"], {1: 100.0, 2: 100.0})
+	var final_max: Dictionary = _max_health_map(sim)
+	var final_parsed: Dictionary = DuelSnapshot.parse(finished_entry["final"], final_max)
 	assert_false(final_parsed.is_empty(), "final snapshot must satisfy DuelSnapshot.parse")
 	if not final_parsed.is_empty():
 		var heroes: Dictionary = final_parsed["heroes"] as Dictionary
 		assert_almost_eq(float((heroes[1] as Dictionary)["health"]), 0.0, 0.01)
-		assert_almost_eq(float((heroes[2] as Dictionary)["health"]), 100.0, 0.01)
+		assert_almost_eq(float((heroes[2] as Dictionary)["health"]), float(final_max[2]), 0.01)
 	# Every emitted room snapshot must satisfy the shared snapshot contract.
 	var snapshots: Array = log["snapshots"] as Array
 	assert_greater(float(snapshots.size()), 10.0)
@@ -143,7 +152,7 @@ func test_move_bounds_attack_ko_snapshots_and_final_once() -> void:
 	for entry: Variant in snapshots:
 		var item: Dictionary = entry as Dictionary
 		assert_eq(item["room"], "room-1")
-		var parsed: Dictionary = DuelSnapshot.parse(item["snapshot"], {1: 100.0, 2: 100.0})
+		var parsed: Dictionary = DuelSnapshot.parse(item["snapshot"], final_max)
 		assert_false(parsed.is_empty(), "snapshot must parse")
 		if parsed.is_empty():
 			continue
@@ -208,14 +217,14 @@ func test_two_simultaneous_rooms_do_not_cross_target() -> void:
 	for entry: Variant in b_entries:
 		assert_eq((entry as Dictionary)["room"], "room-2")
 	var a_last: Dictionary = a_entries[a_entries.size() - 1] as Dictionary
-	var parsed_a: Dictionary = DuelSnapshot.parse(a_last["snapshot"], {1: 100.0, 2: 100.0})
+	var parsed_a: Dictionary = DuelSnapshot.parse(a_last["snapshot"], _max_health_map(sim_a))
 	assert_false(parsed_a.is_empty())
 	var a_pos_after: Vector3 = ((parsed_a["heroes"] as Dictionary)[1] as Dictionary)["position"] as Vector3
 	assert_greater(CombatRules.flat_distance(a_pos_after, a_hero.global_position), -1.0)
 	# Room A's match can finish without touching room B.
 	sim_a.auto_tick = false
 	var opponent_state: HeroState = a_opponent.get_hero_state()
-	for _hit: int in range(10):
+	for _hit: int in range(40):
 		opponent_state.apply_damage(25.0)
 		if sim_a.is_finished():
 			break
@@ -251,16 +260,17 @@ func test_pause_freezes_simulation_and_rejects_intents() -> void:
 	assert_false(sim.is_finished())
 	# capture_snapshot still works while frozen and satisfies the contract.
 	var captured: Dictionary = sim.capture_snapshot()
-	var parsed: Dictionary = DuelSnapshot.parse(captured, {1: 100.0, 2: 100.0})
+	var max_map: Dictionary = _max_health_map(sim)
+	var parsed: Dictionary = DuelSnapshot.parse(captured, max_map)
 	assert_false(parsed.is_empty())
 	assert_eq(int(parsed["seq"]), 1)
-	assert_almost_eq(float(((parsed["heroes"] as Dictionary)[1] as Dictionary)["health"]), 100.0)
+	assert_almost_eq(float(((parsed["heroes"] as Dictionary)[1] as Dictionary)["health"]), float(max_map[1]))
 	# Resuming continues the same authoritative state and sequence.
 	sim.set_paused(false)
 	assert_false(sim.is_paused())
 	sim.advance(0.05)
 	assert_eq((log["snapshots"] as Array).size(), 1, "resume emits the next snapshot")
-	var resumed: Dictionary = DuelSnapshot.parse(((log["snapshots"] as Array)[0] as Dictionary)["snapshot"], {1: 100.0, 2: 100.0})
+	var resumed: Dictionary = DuelSnapshot.parse(((log["snapshots"] as Array)[0] as Dictionary)["snapshot"], max_map)
 	assert_eq(int(resumed["seq"]), 2)
 	var pos_after: Vector3 = sim.get_hero(1).global_position
 	assert_almost_eq(pos_after.x, pos_one.x, 0.001)
@@ -316,8 +326,9 @@ func test_ai_takeover_slot_acts_and_player_intents_rejected() -> void:
 	# AI decisions step only through advance(delta): it chases and damages slot 1.
 	sim.auto_tick = true
 	var state_one: HeroState = hero_one.get_hero_state()
+	var state_one_max: float = state_one.get_max_health()
 	var damaged: bool = await _wait_until(func() -> bool:
-		return state_one.get_current_health() < 100.0
+		return state_one.get_current_health() < state_one_max
 	, MAX_WAIT_FRAMES * 2)
 	assert_true(damaged, "AI takeover should acquire and hit the opponent")
 	if not damaged:

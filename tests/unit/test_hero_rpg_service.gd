@@ -334,7 +334,7 @@ func test_hero_entity_hook_applies_relic_speed_and_level_health() -> void:
 	assert_almost_eq(float(hero.get_relic_bonuses()["move_speed_multiplier"]), 0.08)
 	assert_true(bool(hero.grant_hero_xp(100)["ok"]))
 	assert_eq(hero.get_rpg_level(), 2)
-	assert_almost_eq(hero.get_effective_max_health(), 112.0)
+	assert_almost_eq(hero.get_effective_max_health(), (hero.definition as HeroDefinition).max_health + 12.0, 0.001, "two levels add +12 health over the authored maximum")
 	assert_almost_eq(float(hero.get_command_aura_modifiers()["radius"]), 6.0)
 	hero.detach_rpg_service()
 	assert_eq(hero.get_rpg_level(), 0)

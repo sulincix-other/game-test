@@ -226,7 +226,7 @@ func test_duel_hud_panels_portraits_bars_and_chips_are_styled() -> void:
 	state.apply_damage(60.0)
 	await _wait_frames(1)
 	assert_eq(state_label.text, "ALIVE", "wounded hero still alive")
-	state.apply_damage(100.0)
+	state.apply_damage(1000.0)
 	await _wait_frames(1)
 	assert_eq(state_label.text, "FALLEN", "dead hero shows fallen pill")
 	var fallen_style: StyleBox = state_label.get_theme_stylebox("normal")

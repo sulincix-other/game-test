@@ -9,7 +9,7 @@ const EXPECTED_IDS: Array[StringName] = [
 	&"ability.incendiary_volley",
 	&"ability.frost_field",
 	&"ability.shield_wall",
-	&"ability.command_aura",
+	&"ability.campfire_warmth", &"ability.command_aura",
 	&"ability.siege_sunder",
 ]
 

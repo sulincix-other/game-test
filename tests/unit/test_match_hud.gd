@@ -152,24 +152,24 @@ func test_enemy_panel_binds_updates_health_and_stays_visible_through_death() -> 
 	assert_true(panel.visible, "show_enemy keeps the card visible")
 	assert_true(panel.get_bound_state() == enemy_state, "enemy card bound to enemy HeroState")
 	assert_eq(panel.get_displayed_hero_name(), "Knight", "enemy display name from definition")
-	assert_eq(panel.get_health_text(), "100 / 100", "enemy starts at full health")
-	assert_almost_eq(panel.get_health_bar_value(), 100.0)
-	assert_almost_eq(panel.get_health_bar_max(), 100.0)
+	assert_eq(panel.get_health_text(), "520 / 520", "enemy starts at full health")
+	assert_almost_eq(panel.get_health_bar_value(), 520.0)
+	assert_almost_eq(panel.get_health_bar_max(), 520.0)
 
 	enemy_state.apply_damage(30.0)
 	await _wait_frames(1)
 	assert_true(panel.visible, "enemy card stays visible while wounded")
-	assert_eq(panel.get_health_text(), "70 / 100", "health_changed updates enemy card")
-	assert_almost_eq(panel.get_health_bar_value(), 70.0)
-	assert_almost_eq(enemy_state.get_current_health(), 70.0, 0.001, "HUD must not mutate enemy state")
+	assert_eq(panel.get_health_text(), "490 / 520", "health_changed updates enemy card")
+	assert_almost_eq(panel.get_health_bar_value(), 490.0)
+	assert_almost_eq(enemy_state.get_current_health(), 490.0, 0.001, "HUD must not mutate enemy state")
 
-	enemy_state.apply_damage(500.0)
+	enemy_state.apply_damage(600.0)
 	await _wait_frames(1)
 	assert_false(enemy_state.is_alive(), "enemy state is dead")
 	assert_true(panel.visible, "enemy card remains visible when the enemy dies")
 	assert_eq(panel.get_health_text(), "Fallen", "dead enemy shows Fallen")
 	assert_almost_eq(panel.get_health_bar_value(), 0.0, 0.001, "dead enemy bar at 0")
-	assert_almost_eq(panel.get_health_bar_max(), 100.0, 0.001, "dead enemy bar keeps max")
+	assert_almost_eq(panel.get_health_bar_max(), 520.0, 0.001, "dead enemy bar keeps max")
 	var hint_panel: Control = hud.get_node_or_null("%HintPanel") as Control
 	assert_true(hint_panel != null and hint_panel.visible, "enemy death must not affect the player hint state")
 
@@ -178,10 +178,10 @@ func test_enemy_panel_binds_updates_health_and_stays_visible_through_death() -> 
 	var other_state: HeroState = other_enemy.get_hero_state()
 	hud.show_enemy(other_enemy)
 	await _wait_frames(1)
-	assert_eq(panel.get_health_text(), "100 / 100", "rebinding shows the new enemy at full health")
+	assert_eq(panel.get_health_text(), "520 / 520", "rebinding shows the new enemy at full health")
 	enemy_state.apply_damage(10.0)
 	await _wait_frames(1)
-	assert_eq(panel.get_health_text(), "100 / 100", "damage to the old enemy no longer changes the card")
+	assert_eq(panel.get_health_text(), "520 / 520", "damage to the old enemy no longer changes the card")
 
 	hud.clear_enemy()
 	await _wait_frames(1)
@@ -196,7 +196,7 @@ func test_enemy_panel_binds_updates_health_and_stays_visible_through_death() -> 
 	hud.show_enemy(other_enemy)
 	await _wait_frames(1)
 	assert_true(panel.visible, "show_enemy after clear_enemy shows the card again")
-	assert_eq(panel.get_health_text(), "80 / 100", "re-showing reads current enemy health")
+	assert_eq(panel.get_health_text(), "500 / 520", "re-showing reads current enemy health")
 	assert_true(hud.get_enemy_panel() == panel, "enemy panel reference is stable")
 
 	hud.show_enemy(null)
@@ -233,7 +233,7 @@ func test_team_style_updates_accent_and_subtitle_before_and_after_bind() -> void
 	await _wait_frames(1)
 	assert_eq(panel.get_subtitle_text(), ENEMY_SUBTITLE, "style survives bind_state")
 	assert_eq(accent_rect.color, ENEMY_ACCENT, "accent survives bind_state")
-	assert_eq(panel.get_health_text(), "100 / 100", "health still binds after styling")
+	assert_eq(panel.get_health_text(), "520 / 520", "health still binds after styling")
 
 	# set_team_style works after bind_state without disturbing health.
 	panel.set_team_style(Color(0.294, 0.565, 0.902, 1.0), "ALLY  ·  TEAM BLUE")
@@ -242,7 +242,7 @@ func test_team_style_updates_accent_and_subtitle_before_and_after_bind() -> void
 	assert_true(panel.get_bound_state() == state, "restyling does not unbind")
 	state.apply_damage(25.0)
 	await _wait_frames(1)
-	assert_eq(panel.get_health_text(), "75 / 100", "restyled panel still follows health")
+	assert_eq(panel.get_health_text(), "495 / 520", "restyled panel still follows health")
 
 	# In the HUD, EnemyPanel is crimson/enemy and HeroPanel stays blue/hero.
 	var hud: MatchHud = await _spawn_hud()
@@ -407,12 +407,12 @@ func test_hint_hero_and_feedback_contract_still_works() -> void:
 	await _wait_frames(1)
 	assert_true(hero_panel.visible and not hint_panel.visible, "show_hero swaps hint for hero card")
 	assert_eq(hero_panel.get_displayed_hero_name(), "Knight", "hero display name")
-	assert_eq(hero_panel.get_health_text(), "100 / 100", "hero full HP string")
-	assert_almost_eq(hero_panel.get_health_bar_value(), 100.0)
+	assert_eq(hero_panel.get_health_text(), "520 / 520", "hero full HP string")
+	assert_almost_eq(hero_panel.get_health_bar_value(), 520.0)
 	state.apply_damage(25.0)
 	await _wait_frames(1)
-	assert_eq(hero_panel.get_health_text(), "75 / 100", "hero health follows authoritative damage")
-	assert_almost_eq(hero_panel.get_health_bar_value(), 75.0)
+	assert_eq(hero_panel.get_health_text(), "495 / 520", "hero health follows authoritative damage")
+	assert_almost_eq(hero_panel.get_health_bar_value(), 495.0)
 
 	# Hero card consumes clicks/wheel; open space passes through.
 	probe.reset()
