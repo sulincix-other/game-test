@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Exports every Bannerfall release artifact into build/.
+#
+# Usage: tools/export_all.sh [linux] [windows] [server]
+#   With no arguments exports all three presets. Individual targets:
+#   linux -> build/Bannerfall.x86_64, windows -> build/Bannerfall.exe,
+#   server -> build/BannerfallServer.x86_64.
+# Env: GODOT_BIN, PROJECT_DIR, BF_SKIP_IMPORT=1 (skip headless --import).
+# Exit: 0 all requested targets exported | 1 a target failed |
+#       2 tool/config error | 3 matching export templates missing (nothing exported).
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/export_common.sh
+source "$SCRIPT_DIR/export_common.sh"
+
+TARGETS=("$@")
+if [ "${#TARGETS[@]}" -eq 0 ]; then
+	TARGETS=(linux windows server)
+fi
+
+REQUIRED_TEMPLATES=()
+for target in "${TARGETS[@]}"; do
+	case "$target" in
+		linux)
+			REQUIRED_TEMPLATES+=(linux_release.x86_64 linux_debug.x86_64)
+			;;
+		windows)
+			REQUIRED_TEMPLATES+=(windows_release_x86_64.exe windows_debug_x86_64.exe \
+				windows_release_x86_64_console.exe windows_debug_x86_64_console.exe)
+			;;
+		server)
+			REQUIRED_TEMPLATES+=(linux_release.x86_64 linux_debug.x86_64)
+			;;
+		*)
+			bf_err "ERROR: unknown export target '$target' (expected: linux, windows, server)"
+			exit "$BF_EXIT_USAGE"
+			;;
+	esac
+done
+
+bf_init
+bf_print_header "Export all (${TARGETS[*]})"
+bf_require_templates "${REQUIRED_TEMPLATES[@]}"
+bf_import_project
+
+FAILED=0
+for target in "${TARGETS[@]}"; do
+	script="$SCRIPT_DIR/export_${target}.sh"
+	if [ "$target" = "server" ]; then
+		script="$SCRIPT_DIR/export_dedicated_server.sh"
+	fi
+	status=0
+	BF_SKIP_IMPORT=1 bash "$script" || status=$?
+	if [ "$status" -ne 0 ]; then
+		FAILED=$((FAILED + 1))
+		bf_err "TARGET FAILED: $target (exit $status)"
+	fi
+done
+
+bf_log ""
+bf_log "== Export summary =="
+if [ "$FAILED" -eq 0 ]; then
+	for target in "${TARGETS[@]}"; do
+		case "$target" in
+			linux) bf_print_artifact "build/Bannerfall.x86_64" ;;
+			windows) bf_print_artifact "build/Bannerfall.exe" ;;
+			server) bf_print_artifact "build/BannerfallServer.x86_64" ;;
+		esac
+	done
+	bf_log "All requested exports succeeded. Next: tools/release_smoke.sh"
+	exit "$BF_EXIT_OK"
+fi
+
+bf_err "$FAILED export target(s) failed. Logs: build/logs/"
+exit "$BF_EXIT_FAIL"

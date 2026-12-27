@@ -210,9 +210,7 @@ func _restore_menu_focus(button: Button) -> void:
 ## Removes keyboard/gamepad focus from the menu buttons while a modal overlay
 ## is open so Enter/Space cannot activate a hidden menu action underneath.
 func _set_menu_buttons_blocked(blocked: bool) -> void:
-	for button: Button in [
-		_skirmish_button, _online_rooms_button, _quit_button, _settings_button, _help_button,
-	]:
+	for button: Button in [_skirmish_button, _online_rooms_button, _quit_button, _settings_button, _help_button]:
 		if button != null and is_instance_valid(button):
 			button.focus_mode = Control.FOCUS_NONE if blocked else Control.FOCUS_ALL
 
@@ -460,6 +458,8 @@ func _ensure_refs() -> void:
 		_settings_button = get_node_or_null(^"PageMargin/Page/TopBar/SettingsButton") as Button
 	_help_button = get_node_or_null(^"%HelpButton") as Button
 	_status_label = get_node_or_null(^"%StatusLabel") as Label
+	var version_label: Label = get_node_or_null(^"PageMargin/Page/TopBar/VersionLabel") as Label
+	if version_label != null: version_label.text = BuildInfo.menu_version_text()
 	if _skirmish_button == null or _online_rooms_button == null or _quit_button == null or _status_label == null:
 		push_error("MainMenu: required button/status nodes are missing from main_menu.tscn.")
 		return
@@ -483,6 +483,11 @@ func _process_launch_arguments() -> void:
 ## (including the "none" action).
 func apply_launch_args(args: PackedStringArray) -> bool:
 	_ensure_refs()
+	# Dedicated-server exports carry the `dedicated_server` feature (export_presets.cfg) and skip the menu;
+	# their user args (--port/--max-rooms/--ready-file) belong to DedicatedServerConfig, not the menu parser.
+	if BuildInfo.is_dedicated_server_build():
+		call_deferred("_navigate", SCENE_DEDICATED_SERVER)
+		return true
 	var parsed: Dictionary = parse_launch_args(args)
 	var error: String = String(parsed.get("error", ""))
 	if not error.is_empty():
@@ -751,9 +756,7 @@ func _draw_side_scenery(width: float, height: float) -> void:
 		Vector2(0.0, height * 0.66), Vector2(width * 0.055, height * 0.585), Vector2(width * 0.115, height * 0.66),
 		Vector2(width * 0.145, height * 0.80), Vector2(width * 0.12, height), Vector2(0.0, height),
 	]), ground)
-	for spec: Array in [
-		[0.028, 0.79, 0.30], [0.060, 0.75, 0.24], [0.091, 0.80, 0.19], [0.113, 0.885, 0.265], [0.047, 0.90, 0.34],
-	]:
+	for spec: Array in [[0.028, 0.79, 0.30], [0.060, 0.75, 0.24], [0.091, 0.80, 0.19], [0.113, 0.885, 0.265], [0.047, 0.90, 0.34]]:
 		_draw_pine(width * float(spec[0]), height * float(spec[1]), height * float(spec[2]), pine_dark if int(float(spec[0]) * 100) % 2 == 0 else pine_near, rng)
 	_draw_banner_pole(width * 0.070, height * 0.72, height * 0.19, Color(0.263, 0.514, 0.804, 0.95), 1.0, rng)
 	# Right bank: slope, pines and a crimson pennant.

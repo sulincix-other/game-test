@@ -2,9 +2,14 @@
 .godot/
 *.translation
 
-# Exported builds and logs
+# Exported builds and logs (tools/export_*.sh write to build/)
 build/
 dist/
+*.pck
+Bannerfall.x86_64
+BannerfallServer.x86_64
+Bannerfall.exe
+Bannerfall.console.exe
 *.log
 *.tmp
 

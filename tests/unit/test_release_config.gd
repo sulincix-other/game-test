@@ -1,0 +1,275 @@
+extends "res://tests/framework/test_case.gd"
+## Release readiness configuration checks (scorecard category 18).
+##
+## Verifies export_presets.cfg (three presets, platforms, outputs, filters),
+## tools/export_*.sh + tools/release_smoke.sh (existence, executable bit, bash -n
+## syntax, preset/path consistency), BuildInfo metadata, .gitignore coverage and
+## release documentation. No test needs network access or installed export
+## templates; template availability is checked by the export scripts (exit 3).
+
+const PRESETS_PATH: String = "res://export_presets.cfg"
+const LINUX_PRESET: String = "Linux Client"
+const WINDOWS_PRESET: String = "Windows Client"
+const SERVER_PRESET: String = "Linux Dedicated Server"
+const LINUX_OUTPUT: String = "build/Bannerfall.x86_64"
+const WINDOWS_OUTPUT: String = "build/Bannerfall.exe"
+const SERVER_OUTPUT: String = "build/BannerfallServer.x86_64"
+const MAIN_MENU_SCENE: String = "res://scenes/menus/main_menu.tscn"
+const DEDICATED_SERVER_SCENE: String = "res://scenes/server/dedicated_server.tscn"
+const EXPECTED_VERSION: String = "0.1.0"
+const REQUIRED_EXCLUDES: Array[String] = [
+	"tests/*", "docs/*", "tools/*", "source_archives/*", "*.md", "AGENTS.md", "export_presets.cfg",
+]
+const REQUIRED_KEPT_PREFIXES: Array[String] = ["data/", "scenes/", "scripts/", "assets/"]
+const EXPORT_SCRIPTS: Array[String] = [
+	"res://tools/export_linux.sh",
+	"res://tools/export_windows.sh",
+	"res://tools/export_dedicated_server.sh",
+	"res://tools/export_all.sh",
+	"res://tools/release_smoke.sh",
+]
+
+
+func _read_text(path: String) -> String:
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return ""
+	var text: String = file.get_as_text()
+	file.close()
+	return text
+
+
+func _contains(haystack: String, needle: String, label: String) -> void:
+	assert_true(haystack.contains(needle), "%s must contain '%s'" % [label, needle])
+
+
+func _comma_list(value: Variant) -> Array[String]:
+	var result: Array[String] = []
+	for raw: String in str(value).split(","):
+		var item: String = raw.strip_edges()
+		if not item.is_empty():
+			result.append(item)
+	return result
+
+
+func _find_preset_section(presets: ConfigFile, preset_name: String) -> String:
+	for raw_section: String in presets.get_sections():
+		if raw_section.begins_with("preset.") and not raw_section.ends_with(".options"):
+			if str(presets.get_value(raw_section, "name", "")) == preset_name:
+				return raw_section
+	return ""
+
+
+func _preset_specs() -> Array[Dictionary]:
+	var specs: Array[Dictionary] = [
+		{"name": LINUX_PRESET, "platform": "Linux", "path": LINUX_OUTPUT, "runnable": true, "dedicated": false, "features": ""},
+		{"name": WINDOWS_PRESET, "platform": "Windows Desktop", "path": WINDOWS_OUTPUT, "runnable": false, "dedicated": false, "features": ""},
+		{"name": SERVER_PRESET, "platform": "Linux", "path": SERVER_OUTPUT, "runnable": false, "dedicated": true, "features": "dedicated_server"},
+	]
+	return specs
+
+
+func test_export_presets_define_three_valid_presets() -> void:
+	var presets: ConfigFile = ConfigFile.new()
+	var error: Error = presets.load(PRESETS_PATH)
+	assert_eq(error, OK, "export_presets.cfg must parse")
+	if error != OK:
+		return
+	var names: Array[String] = []
+	for raw_section: String in presets.get_sections():
+		if raw_section.begins_with("preset.") and not raw_section.ends_with(".options"):
+			names.append(str(presets.get_value(raw_section, "name", "")))
+	names.sort()
+	var expected_names: Array[String] = [LINUX_PRESET, SERVER_PRESET, WINDOWS_PRESET]
+	expected_names.sort()
+	assert_eq(names, expected_names, "export_presets.cfg must define exactly the three release presets")
+
+	for spec: Dictionary in _preset_specs():
+		var preset_name: String = String(spec["name"])
+		var section: String = _find_preset_section(presets, preset_name)
+		assert_true(not section.is_empty(), "preset '%s' must exist" % preset_name)
+		if section.is_empty():
+			continue
+		var options: String = section + ".options"
+		assert_true(presets.has_section(options), "%s must exist" % options)
+		assert_eq(presets.get_value(section, "platform", ""), spec["platform"], "%s platform" % preset_name)
+		assert_eq(presets.get_value(section, "export_path", ""), spec["path"], "%s export_path" % preset_name)
+		assert_eq(presets.get_value(section, "runnable", true), spec["runnable"], "%s runnable" % preset_name)
+		assert_eq(presets.get_value(section, "dedicated_server", true), spec["dedicated"], "%s dedicated_server" % preset_name)
+		var features: String = String(spec["features"])
+		assert_eq(String(presets.get_value(section, "custom_features", "x")), features, "%s custom_features" % preset_name)
+		assert_eq(presets.get_value(section, "export_filter", ""), "all_resources", "%s export_filter" % preset_name)
+		assert_eq(presets.get_value(section, "script_export_mode", -1), 2, "%s script_export_mode" % preset_name)
+		assert_eq(presets.get_value(section, "encrypt_pck", true), false, "%s encrypt_pck" % preset_name)
+		assert_eq(presets.get_value(section, "encrypt_directory", true), false, "%s encrypt_directory" % preset_name)
+		assert_eq(presets.get_value(options, "binary_format/architecture", ""), "x86_64", "%s architecture" % preset_name)
+		assert_eq(presets.get_value(options, "binary_format/embed_pck", false), true, "%s embed_pck" % preset_name)
+		assert_eq(presets.get_value(options, "custom_template/debug", "x"), "", "%s uses built-in debug template" % preset_name)
+		assert_eq(presets.get_value(options, "custom_template/release", "x"), "", "%s uses built-in release template" % preset_name)
+		assert_false(presets.has_section_key(options, "application/run/main_scene"),
+			"%s must not set application/run/main_scene (not a Godot 4.8 export option)" % preset_name)
+
+		var excludes: Array[String] = _comma_list(presets.get_value(section, "exclude_filter", ""))
+		for required: String in REQUIRED_EXCLUDES:
+			assert_true(excludes.has(required), "%s exclude_filter must contain '%s'" % [preset_name, required])
+		for excluded: String in excludes:
+			for kept: String in REQUIRED_KEPT_PREFIXES:
+				assert_false(excluded.begins_with(kept), "%s exclude_filter must not exclude '%s'" % [preset_name, excluded])
+
+		if preset_name == WINDOWS_PRESET:
+			assert_eq(presets.get_value(options, "application/modify_resources", true), false,
+				"Windows preset exports deterministically without rcedit")
+			assert_eq(presets.get_value(options, "application/product_name", ""), "Bannerfall", "Windows product_name")
+			assert_true(not String(presets.get_value(options, "application/file_description", "")).is_empty(), "Windows file_description")
+
+
+func test_dedicated_server_and_menu_hooks_match_presets() -> void:
+	assert_eq(ProjectSettings.get_setting("application/run/main_scene", ""), MAIN_MENU_SCENE, "project main scene stays the menu")
+	assert_true(ResourceLoader.exists(MAIN_MENU_SCENE), "main menu scene must exist")
+	assert_true(ResourceLoader.exists(DEDICATED_SERVER_SCENE), "dedicated server scene must exist")
+	var menu_source: String = _read_text("res://scripts/presentation/menus/main_menu.gd")
+	_contains(menu_source, "BuildInfo.is_dedicated_server_build()", "main_menu.gd dedicated-server feature route")
+	_contains(menu_source, "BuildInfo.menu_version_text()", "main_menu.gd version stamp hook")
+	_contains(menu_source, "SCENE_DEDICATED_SERVER", "main_menu.gd server scene constant")
+	assert_less_equal(float(menu_source.find("BuildInfo.is_dedicated_server_build()")), float(menu_source.find("parse_launch_args(args)")),
+		"dedicated-server feature route must run before the menu argument parser")
+	_contains(menu_source, 'PageMargin/Page/TopBar/VersionLabel', "main_menu.gd version label path")
+	assert_true(not BuildInfo.summary().is_empty(), "BuildInfo global class must resolve")
+
+
+func test_export_scripts_are_executable_and_pass_bash_syntax() -> void:
+	for script_path: String in EXPORT_SCRIPTS:
+		assert_true(FileAccess.file_exists(script_path), "%s must exist" % script_path)
+		var abs_path: String = ProjectSettings.globalize_path(script_path)
+		var output: Array = []
+		var syntax_code: int = OS.execute("bash", PackedStringArray(["-n", abs_path]), output, true)
+		assert_eq(syntax_code, 0, "bash -n %s failed: %s" % [script_path, str(output)])
+		var exec_code: int = OS.execute("test", PackedStringArray(["-x", abs_path]), output, false)
+		assert_eq(exec_code, 0, "%s must be executable (chmod +x)" % script_path)
+		var text: String = _read_text(script_path)
+		assert_true(text.begins_with("#!/usr/bin/env bash"), "%s needs a bash shebang" % script_path)
+		_contains(text, "set -euo pipefail", script_path)
+		_contains(text, "export_common.sh", script_path)
+	var helper_path: String = "res://tools/export_common.sh"
+	assert_true(FileAccess.file_exists(helper_path), "tools/export_common.sh must exist")
+	var helper_abs: String = ProjectSettings.globalize_path(helper_path)
+	var helper_output: Array = []
+	assert_eq(OS.execute("bash", PackedStringArray(["-n", helper_abs]), helper_output, true), 0,
+		"bash -n export_common.sh failed: %s" % str(helper_output))
+
+
+func test_scripts_match_presets_and_cover_export_and_smoke_flow() -> void:
+	var helper: String = _read_text("res://tools/export_common.sh")
+	for needle: String in ["export_templates", "--export-release", "--export-pack", "BF_EXIT_NO_TEMPLATES=3", "BANNERFALL_BUILD_COMMIT"]:
+		_contains(helper, needle, "tools/export_common.sh")
+	var linux_script: String = _read_text("res://tools/export_linux.sh")
+	_contains(linux_script, '"Linux Client"', "tools/export_linux.sh")
+	_contains(linux_script, LINUX_OUTPUT, "tools/export_linux.sh")
+	_contains(linux_script, "linux_release.x86_64", "tools/export_linux.sh")
+	var windows_script: String = _read_text("res://tools/export_windows.sh")
+	_contains(windows_script, '"Windows Client"', "tools/export_windows.sh")
+	_contains(windows_script, WINDOWS_OUTPUT, "tools/export_windows.sh")
+	_contains(windows_script, "windows_release_x86_64.exe", "tools/export_windows.sh")
+	var server_script: String = _read_text("res://tools/export_dedicated_server.sh")
+	_contains(server_script, '"Linux Dedicated Server"', "tools/export_dedicated_server.sh")
+	_contains(server_script, SERVER_OUTPUT, "tools/export_dedicated_server.sh")
+	var all_script: String = _read_text("res://tools/export_all.sh")
+	_contains(all_script, "TARGETS=(linux windows server)", "tools/export_all.sh")
+	_contains(all_script, "export_dedicated_server.sh", "tools/export_all.sh")
+	var smoke: String = _read_text("res://tools/release_smoke.sh")
+	for needle: String in [
+		"--quit-after", "ready port=", "listening port=", "bf_export_pack", "export_linux.sh",
+		"export_dedicated_server.sh", "smoke_client_menu.log", "smoke_client_skirmish.log",
+		"smoke_server.log", "--skirmish", "BF_EXIT_NO_TEMPLATES",
+	]:
+		_contains(smoke, needle, "tools/release_smoke.sh")
+	for name: String in [LINUX_PRESET, WINDOWS_PRESET, SERVER_PRESET]:
+		_contains(smoke, name, "tools/release_smoke.sh (preset names)")
+
+
+func test_build_info_exposes_version_build_and_engine_fields() -> void:
+	var project_text: String = _read_text("res://project.godot")
+	_contains(project_text, 'config/version="%s"' % EXPECTED_VERSION, "project.godot")
+	_contains(project_text, 'run/main_scene="%s"' % MAIN_MENU_SCENE, "project.godot")
+	assert_eq(BuildInfo.version(), EXPECTED_VERSION, "BuildInfo.version reads application/config/version")
+	assert_eq(BuildInfo.version(), str(ProjectSettings.get_setting("application/config/version", "")))
+	assert_eq(BuildInfo.build_label(), BuildInfo.BUILD_LABEL, "BuildInfo.build_label falls back to BUILD_LABEL")
+	assert_true(not BuildInfo.build_label().is_empty(), "build label must not be empty")
+	var engine_info: Dictionary = Engine.get_version_info()
+	assert_eq(BuildInfo.godot_version(), str(engine_info.get("string", "")), "BuildInfo.godot_version matches Engine")
+	assert_true(BuildInfo.godot_version().begins_with("4.8"), "release builds target Godot 4.8")
+	var menu_text: String = BuildInfo.menu_version_text()
+	_contains(menu_text, "v%s" % EXPECTED_VERSION, "menu version text")
+	_contains(menu_text, BuildInfo.build_label().to_upper(), "menu version text")
+	var summary: String = BuildInfo.summary()
+	_contains(summary, "Bannerfall v%s" % EXPECTED_VERSION, "build summary")
+	_contains(summary, BuildInfo.godot_version(), "build summary")
+	_contains(summary, "commit ", "build summary")
+	assert_false(BuildInfo.is_dedicated_server_build(), "unit test run has no dedicated_server feature tag")
+	assert_false(BuildInfo.is_exported_build(), "unit test run uses the editor binary, not an exported pack")
+
+
+func test_build_info_commit_resolution_is_safe() -> void:
+	assert_eq(BuildInfo.normalize_commit("abc1234\n"), "abc1234", "trailing newline stripped")
+	assert_eq(BuildInfo.normalize_commit("  deadbeef  "), "deadbeef", "whitespace stripped")
+	assert_eq(BuildInfo.normalize_commit("abc123\ndef456"), "abc123", "first line wins")
+	assert_eq(BuildInfo.normalize_commit(""), "dev", "empty commit falls back")
+	assert_eq(BuildInfo.normalize_commit("not a sha"), "dev", "non-hex commit rejected")
+	assert_eq(BuildInfo.normalize_commit("ABC123"), "dev", "uppercase commit rejected")
+	assert_eq(BuildInfo.normalize_commit("a".repeat(41)), "dev", "overlong commit rejected")
+
+	var original_env: String = OS.get_environment(BuildInfo.COMMIT_ENV)
+	OS.set_environment(BuildInfo.COMMIT_ENV, "abc1234")
+	BuildInfo.reset_cache()
+	assert_eq(BuildInfo.commit_short(), "abc1234", "BANNERFALL_BUILD_COMMIT overrides git lookup")
+	OS.set_environment(BuildInfo.COMMIT_ENV, "bad commit")
+	BuildInfo.reset_cache()
+	assert_eq(BuildInfo.commit_short(), "dev", "invalid env override falls back to dev")
+	if original_env.is_empty():
+		OS.unset_environment(BuildInfo.COMMIT_ENV)
+	else:
+		OS.set_environment(BuildInfo.COMMIT_ENV, original_env)
+	BuildInfo.reset_cache()
+	var current: String = BuildInfo.commit_short()
+	assert_true(not current.is_empty(), "commit_short must never be empty")
+	assert_eq(BuildInfo.normalize_commit(current), current, "commit_short is 'dev' or lowercase hex")
+	_contains(BuildInfo.summary(), "commit %s" % current, "summary includes resolved commit")
+
+
+func test_gitignore_covers_build_outputs() -> void:
+	var gitignore: String = _read_text("res://.gitignore")
+	var patterns: Array[String] = []
+	for raw_line: String in gitignore.split("\n"):
+		var line: String = raw_line.strip_edges()
+		if not line.is_empty() and not line.begins_with("#"):
+			patterns.append(line)
+	for pattern: String in [".godot/", "build/", "*.pck", "Bannerfall.x86_64", "BannerfallServer.x86_64", "Bannerfall.exe"]:
+		assert_true(patterns.has(pattern), ".gitignore must list '%s'" % pattern)
+	for output_rel: String in [LINUX_OUTPUT, WINDOWS_OUTPUT, SERVER_OUTPUT]:
+		assert_true(output_rel.begins_with("build/"), "artifact %s must stay inside ignored build/" % output_rel)
+
+
+func test_readme_and_release_docs_cover_clean_checkout_flow() -> void:
+	var readme: String = _read_text("res://README.md")
+	assert_true(readme.length() > 1000, "README.md must be present")
+	for needle: String in [
+		"Godot 4.8", "Quick start", "--import", "--skirmish", "tools/start_dedicated_server.sh",
+		"tools/export_all.sh", "tools/release_smoke.sh", "docs/RELEASE.md",
+		"docs/integration/release_export.md", "Known limitations", "Windows", SERVER_OUTPUT,
+	]:
+		_contains(readme, needle, "README.md")
+	var release_doc: String = _read_text("res://docs/RELEASE.md")
+	assert_true(release_doc.length() > 1500, "docs/RELEASE.md must be present")
+	for needle: String in [
+		LINUX_PRESET, WINDOWS_PRESET, SERVER_PRESET, LINUX_OUTPUT, WINDOWS_OUTPUT, SERVER_OUTPUT,
+		"export_templates/4.8.stable", "Godot_v4.8-stable_export_templates.tpz",
+		"--headless -- --port=", "rcedit", "application/modify_resources", "--export-pack",
+		"tools/release_smoke.sh", "Exit codes", "Known limitations", "dedicated_server",
+	]:
+		_contains(release_doc, needle, "docs/RELEASE.md")
+	var integration_doc: String = _read_text("res://docs/integration/release_export.md")
+	assert_true(integration_doc.length() > 400, "docs/integration/release_export.md must be present")
+	for needle: String in [LINUX_PRESET, WINDOWS_PRESET, SERVER_PRESET, "test_release_config.gd", "tools/release_smoke.sh"]:
+		_contains(integration_doc, needle, "docs/integration/release_export.md")
+	var credits: String = _read_text("res://docs/ASSET_CREDITS.md")
+	assert_true(not credits.is_empty(), "docs/ASSET_CREDITS.md must remain present")
