@@ -640,27 +640,28 @@ func test_forest_zones_culled_when_camera_looks_away_and_scenery_ranges_applied(
 	var zones: Array[Dictionary] = map.get_forest_zones()
 	assert_greater(float(zones.size()), 0.0, "map has forest zones")
 	assert_eq(culler.get_volume_count(), zones.size(), "one culling volume per forest zone")
-	_focus_camera(camera, _ground(map, 0.0, 0.0))
-	culler.update_now()
-	assert_eq(culler.get_culled_volume_count(), 0, "all zones visible when camera looks at map centre")
+	# Frame each forest zone directly (zones spread across the whole 64x58 map).
 	for index: int in range(zones.size()):
-		var zone_node: Node3D = map.get_node("Forests/Forest_%d" % index) as Node3D
-		assert_true(zone_node.visible, "zone %d visible from centre" % index)
-	# Look away from the map (camera at the corner pointing outward): zones hidden.
-	camera.position = Vector3(20.0, 24.0, 17.0)
-	camera.look_at(Vector3(42.0, 6.0, 36.0), Vector3.UP)
+		var zone_center: Vector2 = zones[index]["center"] as Vector2
+		_focus_camera(camera, _ground(map, zone_center.x, zone_center.y))
+		culler.update_now()
+		var framed_zone: Node3D = map.get_node("Forests/Forest_%d" % index) as Node3D
+		assert_true(framed_zone.visible, "zone %d visible when camera frames it" % index)
+	# Look away from the map (camera parked past the +Z edge pointing outward): zones hidden.
+	camera.position = Vector3(0.0, 24.0, 60.0)
+	camera.look_at(Vector3(0.0, 6.0, 90.0), Vector3.UP)
 	culler.update_now()
 	assert_eq(culler.get_culled_volume_count(), zones.size(), "every forest zone culled when looking away")
 	for index: int in range(zones.size()):
 		var zone_node: Node3D = map.get_node("Forests/Forest_%d" % index) as Node3D
 		assert_false(zone_node.visible, "zone %d container hidden when off-screen" % index)
-	# Pan back to the centre: zone containers restored.
-	_focus_camera(camera, _ground(map, 0.0, 0.0))
-	culler.update_now()
-	assert_eq(culler.get_culled_volume_count(), 0, "zones restored when camera pans back")
+	# Pan back to each zone: zone containers restored.
 	for index: int in range(zones.size()):
-		var zone_node: Node3D = map.get_node("Forests/Forest_%d" % index) as Node3D
-		assert_true(zone_node.visible, "zone %d restored" % index)
+		var zone_center_back: Vector2 = zones[index]["center"] as Vector2
+		_focus_camera(camera, _ground(map, zone_center_back.x, zone_center_back.y))
+		culler.update_now()
+		var restored_zone: Node3D = map.get_node("Forests/Forest_%d" % index) as Node3D
+		assert_true(restored_zone.visible, "zone %d restored when panned back" % index)
 	# Runtime MultiMesh distance cutoffs (no env file edits).
 	var expected_ranges: Dictionary = {
 		"Dressing/GrassMultiMesh": 34.0,
@@ -715,6 +716,9 @@ func test_skirmish_match_culler_is_wired_and_culls_while_simulating() -> void:
 		return
 	world.set_ai_enabled(false)
 	world.set_physics_process(false)
+	# Fog of war is its own visibility layer (see fog presentation tests);
+	# disable it here so the camera frustum is the only culling input.
+	world.set_match_options({"fog_of_war_enabled": false})
 	culler.set_auto_process(false)
 	animations.set_auto_process(false)
 	vfx.set_auto_process(false)
@@ -725,10 +729,12 @@ func test_skirmish_match_culler_is_wired_and_culls_while_simulating() -> void:
 	assert_true(vfx.has_visibility_provider(), "VFX hook wired by SkirmishMatch")
 	assert_true(culler.get_parent() == match_scene, "culler is a child of the match")
 	assert_eq(culler.get_volume_count(), map.get_forest_zones().size(), "forest volumes auto-registered")
-	var enemy_militia: SkirmishUnitEntity = _soldiers(world, ENEMY)[0]
+	# Own unit: the match runs with fog of war, so an enemy outside vision would
+	# stay hidden by the fog visibility filter even after the camera pans to it.
+	var enemy_militia: SkirmishUnitEntity = _soldiers(world, PLAYER)[0]
 	var far_spot: Vector3 = _ground(map, 18.0, 15.0)
 	enemy_militia.global_position = far_spot
-	assert_true(world.request_move(ENEMY, [enemy_militia.entity_id], _ground(map, 6.0, 15.0)), "move order accepted")
+	assert_true(world.request_move(PLAYER, [enemy_militia.entity_id], _ground(map, 6.0, 15.0)), "move order accepted")
 	culler.update_now()
 	assert_true(culler.is_entity_culled(enemy_militia.entity_id), "far unit culled by match culler")
 	assert_false(enemy_militia.get_visual_root().is_visible_in_tree(), "far VisualRoot hidden")
