@@ -4,7 +4,7 @@ extends "res://tests/framework/test_case.gd"
 
 const AGE_DIR: String = "res://data/ages"
 const NEUTRAL_ORDER_BUILDINGS: Array[StringName] = [
-	&"building.campfire", &"building.resource_camp", &"building.barracks",
+	&"building.town_center", &"building.campfire", &"building.resource_camp", &"building.barracks",
 	&"building.archery_range", &"building.stable", &"building.blacksmith",
 	&"building.workshop",
 ]
@@ -16,7 +16,7 @@ const EXPECTED_AGES: Dictionary = {
 		"required": [], "pop": 0,
 		"units": ["unit.worker", "unit.militia", "unit.swordsman", "unit.spearman", "unit.archer",
 			"unit.crossbowman", "unit.cavalry", "unit.catapult", "unit.healer"],
-		"buildings": ["building.campfire", "building.resource_camp", "building.barracks",
+		"buildings": ["building.town_center", "building.campfire", "building.house", "building.resource_camp", "building.barracks",
 			"building.archery_range", "building.stable", "building.workshop",
 			"building.watchtower", "building.blacksmith", "building.healing_shrine",
 			"building.field"],
@@ -24,7 +24,7 @@ const EXPECTED_AGES: Dictionary = {
 		"perks": {},
 	},
 	&"age.feudal": {
-		"name": "Feudal Age", "order": 2, "cost": [190, 40, 0], "time": 48.0,
+		"name": "Feudal Age", "order": 2, "cost": [170, 30, 0], "time": 42.0,
 		"required": [], "pop": 5,
 		"units": ["unit.skirmisher", "unit.longbowman", "unit.scout", "unit.war_hound", "unit.banner_bearer",
 			"unit.rogue", "unit.mercenary", "unit.slinger", "unit.horse_archer", "unit.pikeman",
@@ -37,7 +37,7 @@ const EXPECTED_AGES: Dictionary = {
 		"perks": {"gather_rate_multiplier": 1.05},
 	},
 	&"age.castle": {
-		"name": "Castle Age", "order": 3, "cost": [130, 70, 140], "time": 45.0,
+		"name": "Castle Age", "order": 3, "cost": [110, 50, 100], "time": 38.0,
 		"required": ["building.barracks", "building.blacksmith"], "pop": 10,
 		"units": ["unit.man_at_arms", "unit.halberdier", "unit.berserker", "unit.lancer", "unit.ballista",
 			"unit.marksman", "unit.knight", "unit.royal_guard", "unit.battle_mage", "unit.alchemist",
@@ -52,7 +52,7 @@ const EXPECTED_AGES: Dictionary = {
 		"perks": {"gather_rate_multiplier": 1.05, "unit_health_multiplier": 1.10, "building_health_multiplier": 1.10},
 	},
 	&"age.imperial": {
-		"name": "Imperial Age", "order": 4, "cost": [240, 130, 300], "time": 70.0,
+		"name": "Imperial Age", "order": 4, "cost": [180, 90, 180], "time": 50.0,
 		"required": ["building.barracks", "building.blacksmith", "building.workshop"], "pop": 20,
 		"units": ["unit.paladin", "unit.champion", "unit.flagship", "unit.archmage", "unit.dragoon", "unit.legionnaire", "unit.warlord", "unit.bombard_galleon"],
 		"buildings": ["building.grand_bastion", "building.bazaar", "building.great_wall"],
@@ -209,7 +209,7 @@ func test_authored_age_definitions_load_and_validate() -> void:
 		assert_eq(perks.size(), 10, "perk key count of %s" % String(id))
 		assert_eq(perks, expected_perks, "perk effects of %s" % String(id))
 		assert_eq(definition.is_first_age(), id == &"age.outpost")
-		assert_eq(definition.host_building_id, &"building.campfire", "host_building_id of %s" % String(id))
+		assert_eq(definition.host_building_id, &"building.town_center", "host_building_id of %s" % String(id))
 	# Registry files match the authored directory one-to-one.
 	assert_eq(SkirmishContentRegistry.AGE_FILES.keys(), _ids(["age.outpost", "age.feudal", "age.castle", "age.imperial"]))
 
@@ -225,7 +225,7 @@ func test_registry_age_order_coverage_and_helpers() -> void:
 	assert_null(SkirmishContentRegistry.get_age_definition(&"age.missing"))
 	assert_eq(SkirmishContentRegistry.validate_ages(), PackedStringArray(), "authored age graph must validate cleanly")
 
-	# 60 shared units, 30 shared buildings and 20 technologies are each unlocked
+	# 60 shared units, 32 shared buildings and 20 technologies are each unlocked
 	# exactly once through age lists; nation-unique items unlock via nations.
 	var unit_defs: Dictionary = SkirmishContentRegistry.get_unit_definitions()
 	var building_defs: Dictionary = SkirmishContentRegistry.get_building_definitions()
@@ -236,7 +236,7 @@ func test_registry_age_order_coverage_and_helpers() -> void:
 		for item_id: StringName in age.unlocked_units + age.unlocked_buildings + age.unlocked_technologies:
 			unlock_counts[item_id] = int(unlock_counts.get(item_id, 0)) + 1
 	assert_eq(unit_defs.size(), 68)
-	assert_eq(building_defs.size(), 34)
+	assert_eq(building_defs.size(), 36)
 	assert_eq(tech_defs.size(), 20)
 	for unit_id: StringName in unit_defs.keys():
 		if NationRegistry.is_nation_unique_item(unit_id):
@@ -250,26 +250,28 @@ func test_registry_age_order_coverage_and_helpers() -> void:
 		assert_eq(int(unlock_counts.get(building_id, 0)), 1, "building %s unlocked exactly once" % String(building_id))
 	for tech_id: StringName in tech_defs.keys():
 		assert_eq(int(unlock_counts.get(tech_id, 0)), 1, "tech %s unlocked exactly once" % String(tech_id))
-	assert_eq(unlock_counts.size(), 60 + 30 + 20)
+	assert_eq(unlock_counts.size(), 60 + 32 + 20)
 
 	# Cumulative unlocked sets grow with age and reach the full roster at Castle.
 	var outpost: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(1)
 	assert_eq(outpost["units"].size(), 9)
-	assert_eq(outpost["buildings"].size(), 10)
+	assert_eq(outpost["buildings"].size(), 12)
 	assert_eq(outpost["technologies"].size(), 5)
 	var feudal: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(2)
 	assert_eq(feudal["units"].size(), 26)
-	assert_eq(feudal["buildings"].size(), 18)
+	assert_eq(feudal["buildings"].size(), 20)
 	assert_eq(feudal["technologies"].size(), 12)
 	var castle: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(3)
 	assert_eq(castle["units"].size(), 52)
-	assert_eq(castle["buildings"].size(), 27)
+	assert_eq(castle["buildings"].size(), 29)
 	assert_eq(castle["technologies"].size(), 17)
 	var imperial: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(4)
 	assert_eq(imperial["units"].size(), 60)
-	assert_eq(imperial["buildings"].size(), 30)
+	assert_eq(imperial["buildings"].size(), 32)
 	assert_eq(imperial["technologies"].size(), 20)
 	assert_true((SkirmishContentRegistry.get_unlocked_ids_up_to(0)["units"] as Array[StringName]).is_empty())
+	assert_true((outpost["buildings"] as Array[StringName]).has(&"building.town_center"))
+	assert_eq(SkirmishContentRegistry.get_unlocking_age_definition(&"building.town_center").age_id, &"age.outpost")
 	# Upgrade-only targets are unlocked in the same age as their upgrade source chain.
 	assert_true((feudal["buildings"] as Array[StringName]).has(&"building.guard_tower"))
 	assert_false((feudal["buildings"] as Array[StringName]).has(&"building.ballista_tower"))
@@ -553,7 +555,7 @@ func test_age_service_configures_and_reports_first_age() -> void:
 	sorted_service.configure_player(7)
 	assert_eq(sorted_service.get_current_age(7), &"age.outpost")
 	sorted_service.start_advance(7, [])
-	sorted_service.advance(48.0)
+	sorted_service.advance(42.0)
 	assert_eq(sorted_service.get_current_age(7), &"age.feudal")
 	sorted_service.configure_player(7)
 	assert_eq(sorted_service.get_current_age(7), &"age.feudal", "configure_player must preserve existing progress")
@@ -576,13 +578,13 @@ func test_age_service_advance_gating_requirements_and_perks() -> void:
 	assert_eq(service.start_advance(1, []), {"ok": false, "reason": &"advancing"})
 	assert_eq(_age_started_log().size(), 1, "rejected start must not emit again")
 	assert_almost_eq(service.get_advance_progress(1), 0.0, 0.00001)
-	assert_almost_eq(service.get_advance_remaining(1), 48.0, 0.00001)
-	service.advance(24.0)
+	assert_almost_eq(service.get_advance_remaining(1), 42.0, 0.00001)
+	service.advance(21.0)
 	assert_almost_eq(service.get_advance_progress(1), 0.5, 0.00001)
-	assert_almost_eq(service.get_advance_remaining(1), 24.0, 0.00001)
+	assert_almost_eq(service.get_advance_remaining(1), 21.0, 0.00001)
 	assert_eq(service.get_current_age(1), &"age.outpost", "current age must not change before completion")
 	assert_eq(_age_completed_log(), [])
-	service.advance(24.0)
+	service.advance(21.0)
 	assert_eq(service.get_current_age(1), &"age.feudal")
 	assert_eq(service.get_current_age_order(1), 2)
 	assert_false(service.is_advancing(1))
@@ -608,7 +610,7 @@ func test_age_service_advance_gating_requirements_and_perks() -> void:
 	var castle_requirements: Array[StringName] = _ids(["building.barracks", "building.blacksmith"])
 	assert_eq(service.can_start_advance(1, castle_requirements), {"ok": true, "reason": &"ok"})
 	assert_true(bool(service.start_advance(1, castle_requirements)["ok"]))
-	service.advance(44.0)
+	service.advance(37.0)
 	assert_eq(service.get_current_age(1), &"age.feudal")
 	service.advance(1.0)
 	assert_eq(service.get_current_age(1), &"age.castle")
@@ -624,7 +626,7 @@ func test_age_service_advance_gating_requirements_and_perks() -> void:
 	assert_true(bool(service.can_start_advance(1, imperial_requirements)["ok"]))
 	assert_true(bool(service.start_advance(1, imperial_requirements)["ok"]))
 	assert_eq(service.get_advancing_to(1), &"age.imperial")
-	service.advance(70.0)
+	service.advance(50.0)
 	assert_eq(service.get_current_age(1), &"age.imperial")
 	assert_eq(service.get_current_age_order(1), 4)
 	assert_eq(service.get_population_bonus(1), 20)
@@ -695,7 +697,7 @@ func test_age_service_advance_timing_signals_and_reset() -> void:
 	service.start_advance(1, _ids(["building.barracks", "building.blacksmith"]))
 	assert_true(service.is_advancing(1))
 	assert_eq(service.get_advancing_to(1), &"age.castle")
-	service.advance(22.5)
+	service.advance(19.0)
 	assert_almost_eq(service.get_advance_progress(1), 0.5, 0.00001)
 	var started_before: int = _age_started_log().size()
 	var completed_before: int = _age_completed_log().size()
@@ -705,7 +707,7 @@ func test_age_service_advance_timing_signals_and_reset() -> void:
 	assert_eq(service.get_advancing_to(1), &"")
 	assert_almost_eq(service.get_advance_progress(1), 0.0, 0.00001)
 	assert_almost_eq(service.get_advance_remaining(1), 0.0, 0.00001)
-	service.advance(30.0)
+	service.advance(40.0)
 	assert_eq(service.get_current_age(1), &"age.outpost")
 	assert_eq(_age_started_log().size(), started_before, "reset must not emit signals")
 	assert_eq(_age_completed_log().size(), completed_before, "reset must not emit signals")
@@ -724,7 +726,7 @@ func test_age_service_multi_player_and_two_phase_completion() -> void:
 	assert_false(service.is_advancing(2), "players advance independently")
 	assert_eq(service.get_advancing_to(2), &"")
 	assert_eq(service.get_current_age(2), &"age.outpost")
-	service.advance(48.0)
+	service.advance(42.0)
 	assert_eq(service.get_current_age(1), &"age.feudal")
 	assert_eq(service.get_current_age(2), &"age.outpost")
 	assert_eq(service.get_population_bonus(1), 5)
@@ -745,7 +747,7 @@ func test_age_service_multi_player_and_two_phase_completion() -> void:
 			chained[0] = true
 			service.start_advance(1, imperial_requirements)
 	)
-	service.advance(48.0)
+	service.advance(42.0)
 	assert_eq(_age_completed_log().slice(1), ["1:age.feudal>age.castle", "2:age.outpost>age.feudal"])
 	assert_eq(_age_completed_log().size(), 3, "each player completes once in the tick")
 	assert_true(chained[0])
@@ -754,7 +756,7 @@ func test_age_service_multi_player_and_two_phase_completion() -> void:
 	assert_almost_eq(service.get_advance_progress(1), 0.0, 0.00001, "new advance starts from zero")
 	assert_eq(service.get_current_age(2), &"age.feudal")
 	assert_false(service.is_advancing(2))
-	service.advance(70.0)
+	service.advance(50.0)
 	assert_eq(service.get_current_age(1), &"age.imperial")
 	assert_eq(service.get_population_bonus(1), 20)
 	assert_eq(service.get_population_bonus(2), 5)

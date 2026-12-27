@@ -96,6 +96,10 @@ const NEW_BUILDING_IDS: Array[StringName] = [
 ## Worker-tended Field: one per AI base, tended by up to two idle workers.
 const FIELD_BUILDING_ID: StringName = &"building.field"
 const MAX_FIELD_TENDING_WORKERS: int = 2
+## Population building "House" (+10 cap): added only near the pop cap, bounded.
+const HOUSE_BUILDING_ID: StringName = &"building.house"
+const MAX_AI_HOUSES: int = 4
+const HOUSE_POPULATION_BUFFER: int = 4
 ## Nation-unique building slots in after the first core plan entries
 ## (Barracks, Resource Camp, Market, Dock) once its unlock age is reached and
 ## it is affordable, before optional late-plan and wave-2 structures.
@@ -114,7 +118,11 @@ const MAX_MERCHANT_COGS: int = 2
 ## has run long enough to force a conclusion (prevents 5-minute razes that leave
 ## both sides stuck in Feudal without a settlement heart to age from).
 const TOWN_CENTER_ASSAULT_MIN_FIGHTERS: int = 8
-const TOWN_CENTER_ASSAULT_SECONDS: float = 600.0
+const TOWN_CENTER_ASSAULT_SECONDS: float = 420.0
+## Land fighters farther than this from a building target first receive a
+## routed move order (land-route planner), then attack once close; direct
+## attack steering can stall at lakes/rivers between them and the structure.
+const ATTACK_APPROACH_DISTANCE: float = 8.0
 
 var _world: SkirmishWorld = null
 var _player_id: int = 2
@@ -122,6 +130,9 @@ var _enabled: bool = true
 var _elapsed: float = 0.0
 var _decision_timer: float = 0.0
 var _attack_timer: float = ATTACK_INTERVAL_SECONDS
+var _attack_last_target_id: int = 0
+var _attack_last_target_health: float = -1.0
+var _attack_last_centroid: Vector3 = Vector3.INF
 var _drill_timer: float = DRILL_INTERVAL_SECONDS
 var _drill_rotation: int = 0
 var _train_rotation: int = 0
@@ -155,6 +166,9 @@ func reset_timers() -> void:
 	_elapsed = 0.0
 	_decision_timer = 0.0
 	_attack_timer = ATTACK_INTERVAL_SECONDS
+	_attack_last_target_id = 0
+	_attack_last_target_health = -1.0
+	_attack_last_centroid = Vector3.INF
 	_drill_timer = DRILL_INTERVAL_SECONDS
 	_drill_rotation = 0
 	_train_rotation = 0
@@ -236,6 +250,10 @@ func _run_economy_step() -> void:
 	if _try_start_dock_if_feudal():
 		return
 	if _is_saving_for_age():
+		# Buying one age-appropriate research before a long late-age saving
+		# stretch keeps the AI's tech tree from being starved completely.
+		if _should_take_saving_research():
+			_try_research()
 		return
 	if _needs_first_ship():
 		_try_train_ships()
@@ -289,6 +307,15 @@ func _is_saving_for_age() -> bool:
 		if not _has_building_or_site(required_id):
 			return false
 	return true
+
+
+## Allows at most one Castle-or-later research while the AI is saving for the
+## next age, so late-age hoarding does not leave the technology tree untouched.
+func _should_take_saving_research() -> bool:
+	var age_definition: AgeDefinition = _world.get_current_age_definition(_player_id)
+	if age_definition == null or age_definition.order < 3:
+		return false
+	return _world.get_researched_technologies(_player_id).is_empty()
 
 
 ## Starts an age advance once the next age is unlocked/affordable while keeping
@@ -382,14 +409,62 @@ func _run_attack_step() -> void:
 			ships.append(unit.entity_id)
 		else:
 			fighters.append(unit.entity_id)
-	if fighters.size() >= MIN_ATTACK_ARMY:
+	# A squad reduced to a single survivor still commits when the AI has lost
+	# its settlement heart or all workers; otherwise two lone survivors would
+	# idle forever in a cleaned-up endgame.
+	var commit_fighters: bool = fighters.size() >= MIN_ATTACK_ARMY
+	if not commit_fighters and fighters.size() >= 1:
+		commit_fighters = _get_own_town_center() == null or _own_workers().is_empty()
+	if commit_fighters:
 		var target: Node3D = _pick_attack_target()
 		if target != null:
-			_world.request_attack(_player_id, fighters, int(target.get("entity_id")))
+			var target_id: int = int(target.get("entity_id"))
+			var centroid: Vector3 = _fighters_centroid(fighters)
+			var target_health: float = (
+				float(target.call("get_health")) if target.has_method("get_health") else -1.0
+			)
+			var same_target: bool = target_id == _attack_last_target_id
+			var unmoved: bool = (
+				same_target and _attack_last_centroid.is_finite()
+				and _planar_distance(centroid, _attack_last_centroid) < 0.5
+			)
+			var undamaged: bool = (
+				same_target and _attack_last_target_health >= 0.0 and target_health >= 0.0
+				and target_health >= _attack_last_target_health - 0.01
+			)
+			var routed_approach: bool = (
+				target is BuildingEntity
+				and _planar_distance(centroid, target.global_position) > ATTACK_APPROACH_DISTANCE
+			)
+			# When direct attack steering stalls (no movement and no damage dealt,
+			# e.g. across a lake/river), route the squad with the land-route
+			# planner before attacking again.
+			if routed_approach or (unmoved and undamaged):
+				_world.request_move(_player_id, fighters, target.global_position)
+			else:
+				_world.request_attack(_player_id, fighters, target_id)
+			_attack_last_target_id = target_id
+			_attack_last_target_health = target_health
+			_attack_last_centroid = centroid
 	if not ships.is_empty():
 		var naval_target: Node3D = _pick_naval_attack_target()
 		if naval_target != null:
 			_world.request_attack(_player_id, ships, int(naval_target.get("entity_id")))
+
+
+## Planar centroid of the given living fighter ids (for approach checks).
+func _fighters_centroid(fighter_ids: Array[int]) -> Vector3:
+	var sum := Vector3.ZERO
+	var count: int = 0
+	for entity_id: int in fighter_ids:
+		var unit: SkirmishUnitEntity = _world.get_unit_by_id(entity_id)
+		if unit == null or not unit.is_alive():
+			continue
+		sum += unit.global_position
+		count += 1
+	if count <= 0:
+		return Vector3.ZERO
+	return sum / float(count)
 
 
 ## Sorted active hostile ids for this AI (empty when none remain).
@@ -1107,6 +1182,10 @@ func _try_start_construction() -> void:
 		and _try_start_building(builder, required_id)
 	):
 		return
+	# Near the population cap, add a bounded House before optional plan entries
+	# (+10 cap each); an unaffordable attempt falls through so the AI never stalls.
+	if _ai_wants_house_now() and _try_start_building(builder, HOUSE_BUILDING_ID):
+		return
 	var new_types_started: int = 0
 	for entry: Dictionary in BUILD_PLAN:
 		var building_id: StringName = entry["id"] as StringName
@@ -1137,6 +1216,21 @@ func _try_start_construction() -> void:
 			return
 		if is_wave2:
 			new_types_started += 1
+
+
+## True when the AI is within [constant HOUSE_POPULATION_BUFFER] of its
+## population cap, has not reached [constant MAX_AI_HOUSES] Houses/sites and
+## can build the data-driven +population_bonus House. Deterministic.
+func _ai_wants_house_now() -> bool:
+	var population: Dictionary = _world.get_population(_player_id)
+	if int(population["used"]) + HOUSE_POPULATION_BUFFER < int(population["cap"]):
+		return false
+	if _count_own_buildings(HOUSE_BUILDING_ID) >= MAX_AI_HOUSES:
+		return false
+	if not _world.is_building_unlocked(_player_id, HOUSE_BUILDING_ID):
+		return false
+	var definition: BuildingDefinition = _world.get_building_definition(HOUSE_BUILDING_ID)
+	return definition != null and definition.population_bonus > 0
 
 
 func _try_start_building(builder: SkirmishUnitEntity, building_id: StringName) -> bool:

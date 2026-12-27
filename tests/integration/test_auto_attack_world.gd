@@ -67,11 +67,37 @@ func _planar(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
+func _enemy_home(world: SkirmishWorld) -> Vector3:
+	var buildings: Array[BuildingEntity] = world.get_buildings(ENEMY)
+	if not buildings.is_empty():
+		return buildings[0].global_position
+	return Vector3.ZERO
+
+
+## Finds two navigable water points 3 m apart on the generated map (old map had
+## fixed pond coordinates; current Test Valley layout is different).
+func _naval_pair(world: SkirmishWorld) -> Array[Vector3]:
+	var definition: MapDefinition = world.get_map_definition()
+	if definition == null:
+		return []
+	var level: float = world.get_water_level()
+	var center: Vector2 = definition.water_center
+	for step: int in range(24):
+		var angle: float = TAU * float(step) / 24.0
+		var edge: float = TerrainShape.water_edge_radius(definition, angle)
+		for fraction: float in [0.45, 0.6, 0.3, 0.75]:
+			var a := Vector3(center.x + cos(angle) * edge * fraction, level, center.y + sin(angle) * edge * fraction)
+			var b := a + Vector3(3.0, 0.0, 0.0)
+			if world.is_naval_water_position(a.x, a.z, 1.0) and world.is_naval_water_position(b.x, b.z, 1.0):
+				return [a, b]
+	return []
+
+
 func test_idle_soldier_auto_attacks_in_vision_and_returns_after_kill() -> void:
 	var world: SkirmishWorld = await _create_world(OPTIONS_ON)
 	var militia: SkirmishUnitEntity = _first_unit(world, PLAYER, &"unit.militia")
 	var anchor: Vector3 = militia.global_position
-	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", Vector3(-2.2386, 0.0, -11.4135))
+	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", anchor + Vector3(0.0, 0.0, -4.0))
 	var enemy_id: int = enemy.entity_id
 	assert_true(world.is_entity_visible_to(PLAYER, enemy), "target visible via camp light")
 	_advance(world, 0.1)
@@ -97,13 +123,15 @@ func test_idle_soldier_auto_attacks_in_vision_and_returns_after_kill() -> void:
 func test_out_of_vision_and_worker_and_zero_damage_and_channeling_never_acquire() -> void:
 	var world: SkirmishWorld = await _create_world(OPTIONS_ON)
 	var militia: SkirmishUnitEntity = _first_unit(world, PLAYER, &"unit.militia")
-	var far_enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", Vector3(-2.2386, 0.0, -17.4))
+	var anchor: Vector3 = militia.global_position
+	# 11 m away: inside Town Center vision (15 m) but outside militia vision (9 m).
+	var far_enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", anchor + Vector3(0.0, 0.0, -11.0))
 	assert_true(world.is_entity_visible_to(PLAYER, far_enemy), "visible to player via camp")
 	_advance(world, 0.3)
 	assert_false(world.is_unit_auto_attacking(militia.entity_id), "outside own vision: no acquire")
 	assert_eq(militia.get_task(), SkirmishUnitEntity.TASK_IDLE)
 	assert_true(world.is_unit_auto_attacking(far_enemy.entity_id) == false, "workers never auto-attack")
-	far_enemy.global_position = Vector3(-20.5, 0.0, -16.0)
+	far_enemy.global_position = _enemy_home(world)
 	# Own worker next to an enemy soldier: the worker still must not auto-attack.
 	var worker: SkirmishUnitEntity = world.get_units(PLAYER)[0] as SkirmishUnitEntity
 	for unit: SkirmishUnitEntity in world.get_units(PLAYER):
@@ -114,20 +142,28 @@ func test_out_of_vision_and_worker_and_zero_damage_and_channeling_never_acquire(
 		world, ENEMY, &"unit.militia", Vector3(worker.global_position.x - 4.0, 0.0, worker.global_position.z)
 	)
 	assert_true(world.is_entity_visible_to(PLAYER, near_worker))
+	# Two ticks: the first refreshes fog visibility for the freshly spawned unit,
+	# the second lets the enemy soldier acquire its newly visible target.
+	_advance(world, 0.1)
 	_advance(world, 0.1)
 	assert_false(world.is_unit_auto_attacking(worker.entity_id), "worker never auto-attacks")
 	assert_eq(worker.get_task(), SkirmishUnitEntity.TASK_IDLE)
 	assert_true(world.is_unit_auto_attacking(near_worker.entity_id), "enemy soldier does auto-attack")
 	# Zero-damage fishing boat next to an enemy war galley.
-	var boat: SkirmishUnitEntity = _spawn(world, PLAYER, &"unit.fishing_boat", Vector3(4.64, 0.0, -8.77))
-	var galley: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.war_galley", Vector3(7.64, 0.0, -8.77))
+	var ships: Array[Vector3] = _naval_pair(world)
+	assert_eq(ships.size(), 2, "navigable water pair found on the map")
+	if ships.size() < 2:
+		return
+	var boat: SkirmishUnitEntity = _spawn(world, PLAYER, &"unit.fishing_boat", ships[0])
+	var galley: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.war_galley", ships[1])
+	_advance(world, 0.1)
 	_advance(world, 0.1)
 	assert_false(world.is_unit_auto_attacking(boat.entity_id), "zero-damage boat never auto-attacks")
 	assert_eq(boat.get_task(), SkirmishUnitEntity.TASK_IDLE)
 	assert_true(world.is_unit_auto_attacking(galley.entity_id), "enemy war galley acquires nearby boat")
 	# Channeling Priest must not auto-acquire even with an enemy in vision.
-	var priest: SkirmishUnitEntity = _spawn(world, PLAYER, &"unit.priest", Vector3(-12.0, 0.0, -7.0))
-	var target: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.militia", Vector3(-17.0, 0.0, -7.0))
+	var priest: SkirmishUnitEntity = _spawn(world, PLAYER, &"unit.priest", anchor + Vector3(4.0, 0.0, 3.0))
+	var target: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.militia", anchor + Vector3(9.0, 0.0, 3.0))
 	assert_true(world.request_convert_unit(PLAYER, priest.entity_id, target.entity_id), "channel started")
 	assert_true(world.is_priest_channeling(priest.entity_id))
 	_advance(world, 0.2)
@@ -139,7 +175,8 @@ func test_out_of_vision_and_worker_and_zero_damage_and_channeling_never_acquire(
 func test_disabled_option_is_legacy_neutral() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var militia: SkirmishUnitEntity = _first_unit(world, PLAYER, &"unit.militia")
-	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.militia", Vector3(-2.2386, 0.0, -11.4135))
+	var anchor: Vector3 = militia.global_position
+	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.militia", anchor + Vector3(0.0, 0.0, -4.0))
 	var hp: float = enemy.get_health()
 	_advance(world, 2.0)
 	assert_false(world.is_fog_enabled())
@@ -154,8 +191,9 @@ func test_disabled_option_is_legacy_neutral() -> void:
 func test_explicit_orders_clear_and_override_auto_attack() -> void:
 	var world: SkirmishWorld = await _create_world(OPTIONS_ON)
 	var militia: SkirmishUnitEntity = _first_unit(world, PLAYER, &"unit.militia")
-	var enemy_a: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", Vector3(-2.2386, 0.0, -11.4135))
-	var enemy_b: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", Vector3(-7.5, 0.0, -10.5))
+	var anchor: Vector3 = militia.global_position
+	var enemy_a: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", anchor + Vector3(0.0, 0.0, -4.0))
+	var enemy_b: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", anchor + Vector3(-5.3, 0.0, -3.1))
 	_advance(world, 0.1)
 	assert_eq(world.get_auto_attack_target_id(militia.entity_id), enemy_a.entity_id, "nearest target acquired")
 	assert_true(world.request_attack(PLAYER, [militia.entity_id] as Array[int], enemy_b.entity_id))
@@ -170,7 +208,7 @@ func test_explicit_orders_clear_and_override_auto_attack() -> void:
 	_advance(world, 0.1)
 	assert_eq(world.get_auto_attack_target_id(militia.entity_id), enemy_a.entity_id, "idle again re-acquires")
 	var hp_a: float = enemy_a.get_health()
-	assert_true(world.request_move(PLAYER, [militia.entity_id] as Array[int], Vector3(-12.0, 0.0, -7.0)))
+	assert_true(world.request_move(PLAYER, [militia.entity_id] as Array[int], anchor + Vector3(4.0, 0.0, 8.0)))
 	assert_false(world.is_unit_auto_attacking(militia.entity_id), "explicit move clears auto state")
 	_advance(world, 0.5)
 	assert_eq(militia.get_task(), SkirmishUnitEntity.TASK_MOVE, "move order not overridden")
@@ -182,11 +220,11 @@ func test_leash_drop_returns_unit_to_anchor() -> void:
 	var world: SkirmishWorld = await _create_world(OPTIONS_NO_FOG)
 	var militia: SkirmishUnitEntity = _first_unit(world, PLAYER, &"unit.militia")
 	var anchor: Vector3 = militia.global_position
-	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", Vector3(-2.2386, 0.0, -11.4135))
+	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", anchor + Vector3(0.0, 0.0, -4.0))
 	_advance(world, 1.0)
 	assert_true(world.is_unit_auto_attacking(militia.entity_id))
 	assert_greater(_planar(militia.global_position, anchor), 1.5, "chased away from anchor")
-	enemy.global_position = Vector3(-18.0, 0.0, -7.0)
+	enemy.global_position = anchor + Vector3(-14.0, 0.0, 0.0)
 	var hp: float = enemy.get_health()
 	_advance(world, 0.1)
 	assert_false(world.is_unit_auto_attacking(militia.entity_id), "out of leash drops auto state")
@@ -201,7 +239,7 @@ func test_target_hidden_by_fog_drops_auto_attack() -> void:
 	var world: SkirmishWorld = await _create_world(OPTIONS_ON)
 	var militia: SkirmishUnitEntity = _first_unit(world, PLAYER, &"unit.militia")
 	var anchor: Vector3 = militia.global_position
-	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", Vector3(-2.2386, 0.0, -11.4135))
+	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", anchor + Vector3(0.0, 0.0, -4.0))
 	_advance(world, 1.0)
 	assert_true(world.is_unit_auto_attacking(militia.entity_id))
 	assert_greater(_planar(militia.global_position, anchor), 1.5)
@@ -220,13 +258,18 @@ func test_target_hidden_by_fog_drops_auto_attack() -> void:
 func test_tie_break_and_naval_auto_attack() -> void:
 	var world: SkirmishWorld = await _create_world(OPTIONS_ON)
 	var militia: SkirmishUnitEntity = _first_unit(world, PLAYER, &"unit.militia")
-	var enemy_a: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", Vector3(-2.2386, 0.0, -12.4135))
-	var enemy_b: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", Vector3(-2.2386, 0.0, -2.4135))
+	var anchor: Vector3 = militia.global_position
+	var enemy_a: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", anchor + Vector3(0.0, 0.0, -5.0))
+	var enemy_b: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", anchor + Vector3(0.0, 0.0, 5.0))
 	assert_greater(float(enemy_b.entity_id), float(enemy_a.entity_id))
 	_advance(world, 0.1)
 	assert_eq(world.get_auto_attack_target_id(militia.entity_id), enemy_a.entity_id, "tie breaks on smaller id")
-	var own_ship: SkirmishUnitEntity = _spawn(world, PLAYER, &"unit.war_galley", Vector3(3.14, 0.0, -8.77))
-	var enemy_ship: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.war_galley", Vector3(6.14, 0.0, -8.77))
+	var ships: Array[Vector3] = _naval_pair(world)
+	assert_eq(ships.size(), 2, "navigable water pair found on the map")
+	if ships.size() < 2:
+		return
+	var own_ship: SkirmishUnitEntity = _spawn(world, PLAYER, &"unit.war_galley", ships[0])
+	var enemy_ship: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.war_galley", ships[1])
 	var hp: float = enemy_ship.get_health()
 	_advance(world, 1.3)
 	assert_true(world.is_unit_auto_attacking(own_ship.entity_id), "warship auto-attacks")
@@ -238,14 +281,15 @@ func test_tie_break_and_naval_auto_attack() -> void:
 func test_ownership_change_and_death_clear_auto_state() -> void:
 	var world: SkirmishWorld = await _create_world(OPTIONS_ON)
 	var militia: SkirmishUnitEntity = _first_unit(world, PLAYER, &"unit.militia")
-	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", Vector3(-2.2386, 0.0, -11.4135))
+	var anchor: Vector3 = militia.global_position
+	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", anchor + Vector3(0.0, 0.0, -4.0))
 	_advance(world, 0.1)
 	assert_true(world.is_unit_auto_attacking(militia.entity_id))
 	world._transfer_converted_owner(enemy, PLAYER)
 	_advance(world, 0.1)
 	assert_false(world.is_unit_auto_attacking(militia.entity_id), "friendly target drops auto state")
 	assert_eq(world.get_auto_attack_target_id(militia.entity_id), 0)
-	var second_enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", Vector3(-2.2386, 0.0, -11.4135))
+	var second_enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.worker", anchor + Vector3(0.0, 0.0, -4.0))
 	_advance(world, 0.1)
 	assert_true(world.is_unit_auto_attacking(militia.entity_id))
 	var militia_id: int = militia.entity_id

@@ -2,7 +2,7 @@
 
 This document records the **current rules, content, controls, and balance assumptions** of the prototype and the approved design baseline. `AGENTS.md` §1 remains the project-wide source of truth; when a deliberate design decision changes, update both `AGENTS.md` and this file.
 
-> **Status (truth reset 2026-12-27):** active prototype. Local **Skirmish vs AI** is playable end-to-end (nations, ages, economy, 34 buildings, 68 units, combat, stances, optional fog/auto-attack, win by destroying the enemy Campfire). A 1v1 **Duel** exists only on the headless dedicated duel server with **Online Rooms** (currently dedicated 1v1 duel rooms; the local Duel vs Computer and LAN listen-server duel modes were removed on 2026-12-27 — see `docs/integration/duel_removal.md`). **Skirmish multiplayer** (2–4 players, teams, lobby, seeded maps) is in progress (`docs/MAP_SIZES_PLAYERS_TEAMS_MULTIPLAYER_CONTRACT.md`) and not playable yet. **Team/global chat** is implemented in dedicated lobby rooms and duels; offline skirmish and skirmish-room chat hooks are ready but not wired into those scenes yet (`docs/TEAM_AND_GLOBAL_CHAT.md`). Only what is listed under "Implemented today" exists; "Design baseline" and items marked in progress are targets, not claims.
+> **Status (truth reset 2026-12-27):** active prototype. Local **Skirmish vs AI** is playable end-to-end (nations, ages, economy, 36 buildings, 68 units, combat, stances, optional fog/auto-attack, win by destroying the enemy Town Center). A 1v1 **Duel** exists only on the headless dedicated duel server with **Online Rooms** (currently dedicated 1v1 duel rooms; the local Duel vs Computer and LAN listen-server duel modes were removed on 2026-12-27 — see `docs/integration/duel_removal.md`). **Skirmish multiplayer** (2–4 players, teams, lobby, seeded maps) is in progress (`docs/MAP_SIZES_PLAYERS_TEAMS_MULTIPLAYER_CONTRACT.md`) and not playable yet. **Team/global chat** is implemented in dedicated lobby rooms and duels; offline skirmish and skirmish-room chat hooks are ready but not wired into those scenes yet (`docs/TEAM_AND_GLOBAL_CHAT.md`). Only what is listed under "Implemented today" exists; "Design baseline" and items marked in progress are targets, not claims.
 
 ## Design pillars
 
@@ -21,7 +21,7 @@ Readability, meaningful decisions over clicks, comeback potential, short feedbac
 
 | Mode | Scene | Players | Forces | Result |
 |---|---|---|---|---|
-| Skirmish vs AI | `scenes/menus/nation_select.tscn` (+ `scenes/menus/game_setup.tscn`) → `scenes/match/skirmish_match.tscn` | 1 human + 1 AI | Chosen nation vs enemy nation on a generated map (map size + seed from setup; authored Test Valley layout for direct scene loads) | Match-ended overlay when a Campfire falls; pause menu/rematch flow |
+| Skirmish vs AI | `scenes/menus/nation_select.tscn` (+ `scenes/menus/game_setup.tscn`) → `scenes/match/skirmish_match.tscn` | 1 human + 1 AI | Chosen nation vs enemy nation on a generated map (map size + seed from setup; authored Test Valley layout for direct scene loads) | Match-ended overlay when a Town Center falls; pause menu/rematch flow |
 | Online Rooms (Dedicated) | `scenes/multiplayer/server_browser.tscn` → `scenes/match/dedicated_duel.tscn` | Headless server runs rooms of 2 remote players | Knight vs Crimson Knight per room | Lobby, ready-up, rematch, reconnect/AI takeover, result overlay, lobby/duel chat; see `docs/DEDICATED_SERVER.md` |
 
 Online Rooms currently host **dedicated 1v1 duel rooms only**; skirmish multiplayer rooms are not available yet. The removed local **Duel vs Computer** (`scenes/match/prototype_match.tscn`) and **LAN Duel (Host / Join)** (`scenes/match/network_duel.tscn`) modes are documented for history in `docs/integration/duel_removal.md`; their client launch flags `--host`/`--join` are now rejected as unknown options.
@@ -32,7 +32,7 @@ The **main menu** (`scenes/menus/main_menu.tscn`) is the project's main scene. I
 
 - **Setup:** main menu → nation select (Aurelith Compact, Ironvale, Dunescar, Thornwood; `NationRegistry`, nation-unique buildings/units, strengths/weaknesses) → `SkirmishMatch` → authoritative `SkirmishWorld` with `SkirmishContentRegistry` loading all `.tres` content. Player id 1 vs AI id 2.
 - **Game Setup & map selection:** the nation-select header strip (`MatchSetupBar`) and the dedicated Game Setup page (`scenes/menus/game_setup.tscn`) hold all pre-match setup: map size (`MatchSetupState` + `MapSizePreset` chips 2P/4P/6P/8P/HUGE), terrain seed (fixed or Roll; stable across rematch restart) and the three match rules — Fog of War, map starts explored, Auto-attack. Rules are persisted in `GameSettings` and snapshotted on Start; the in-match Settings overlay only covers Display/Camera/Audio/Interface and **cannot change fog or match rules during a battle** (`SkirmishMatch._match_options` / `world.get_match_options()` are authoritative for the running match). Menu-started matches rebuild the map through `MapGenerator.generate_for_match(seed, size_id, player_count, base)`; see `docs/integration/game_setup.md`.
-- **Start:** each side begins with a Campfire and a small starting force (worker + militia). Campfire is the settlement heart (workers, age advances, drop-off) and the victory building.
+- **Start:** each side begins with a Town Center and a small starting force (worker + militia). The Town Center is the settlement heart (trains workers, hosts age advances, accepts all four resources, +15 pop) and the victory building; the Campfire is an Outpost support post (requires a Town Center) providing a heal aura and vision.
 - **Economy:** server-owned resources wood, stone, gold, food (plus iron/mana and extended trade/field income from later expansions). Workers gather trees/stone/gold/food sources (farms, hunting, fishing, fields), deliver to valid drop-offs, construct, repair and specialize (7 paid specializations with drawbacks, `SkirmishWorkerService`).
 - **Worker specializations:** server-authoritative one-time fee per Worker (`request_specialize_worker` spends atomically or rejects with `not_enough_resources`, no refund on rejected calls). Every profile has an advantage and an explicit drawback (`off_role_multiplier` + role build penalties):
 
@@ -47,13 +47,13 @@ The **main menu** (`scenes/menus/main_menu.tscn`) is the project's main scene. I
 | Scholar | 5 / 15 / 15 | +25% research speed | −20% gathering & build speed |
 
   Fees are weighted wood + stone + 2×gold: AI-used Farmer/Miner/Builder cost 40 so the unmodified AI can still afford two opening Workers and its first four specializations; the other profiles cost 50–55. Full contract, tradeoffs and pending HUD wiring are in `docs/integration/worker_specializations.md`.
-- **Construction & production:** 34 data-driven buildings placed via ghost preview/`SkirmishBuildPlacer`; `SkirmishWorld.request_place_building` validates ownership, cost, bounds, terrain/slope/water, overlap, shore/dock rules and deducts atomically. Buildings progress construction (staged construction visuals: foundation + scaffold → low walls → partial shell → full model at completion; `BuildingConstructionVisual`), can be upgraded, and host unit production (`SkirmishProductionService`), drill conversions to specializations, and building-hosted research/age advances. Ordered **Wooden Wall** placement supports single walls or drag-defined lines (`SkirmishBuildPlacer` + `WallLinePlanner`); the server places validated segments and workers build the chain sequentially. Buildings with `aura_ability_id` (**Healing Shrine**, **Dawnspire Sanctum**) show a translucent pulsing ground aura ring at the resolved ability radius (`BuildingAuraVisual`; cosmetic only). Building roles/prerequisite data are listed below; runtime prerequisite rejection in `request_place_building` and the AI gate are phase-2 in progress (P0-01).
+- **Construction & production:** 36 data-driven buildings placed via ghost preview/`SkirmishBuildPlacer`; `SkirmishWorld.request_place_building` validates ownership, cost, bounds, terrain/slope/water, overlap, shore/dock rules and deducts atomically. Buildings progress construction (staged construction visuals: foundation + scaffold → low walls → partial shell → full model at completion; `BuildingConstructionVisual`), can be upgraded, and host unit production (`SkirmishProductionService`), drill conversions to specializations, and building-hosted research/age advances. Ordered **Wooden Wall** placement supports single walls or drag-defined lines (`SkirmishBuildPlacer` + `WallLinePlanner`); the server places validated segments and workers build the chain sequentially. Buildings with `aura_ability_id` (**Healing Shrine**, **Dawnspire Sanctum**) show a translucent pulsing ground aura ring at the resolved ability radius (`BuildingAuraVisual`; cosmetic only). Building roles/prerequisite data are listed below; runtime prerequisite rejection in `request_place_building` and the AI gate are phase-2 in progress (P0-01).
 - **Technology & ages:** 4 ages (Outpost → Feudal → Castle → Imperial) and 20 technologies with prerequisites, building hosts and bonuses (`AgeService`, `TechnologyService`, `SkirmishTechBonuses`).
 - **Army & combat:** 68 unit definitions across infantry/ranged/cavalry/siege/naval/support roles with soft counters (`CounterRules`, `DamageMatrix`), combat stances (aggressive/defend/patrol/hold), auto-retaliation, priest conversion, abilities/relics data and services, plus optional fog of war and auto-attack match options in `SkirmishWorld`, snapshotted at Start from Game Setup (`SkirmishMatch._match_options` → `SkirmishWorld.configure(..., match_options)`), never read live from `GameSettings` during a match.
 - **Content systems:** 5 AI profiles (`SkirmishAiController` + `StrategicPlanner`, `ThreatAssessor`, `CounterProduction`), seasons/weather (`WorldSimService`), 5 map events, trade network, terrain effects. Some pure modules are delivered/tested but not yet ticked in the live world; status is tracked in `docs/integration/*.md`.
 - **Production rally points & worker delivery:** select own completed production buildings (no own units selected) and right-click ground to set a server-validated rally point (3D flag marker); newly produced units move there on spawn (naval producers need open water). Workers display `Carrying: N kind` in the status card plus world-space carry badges, and right-clicking an own drop-off building sends them to deposit and resume their previous gather/build task (`SkirmishWorkerService`, `docs/integration/rally_and_delivery.md`).
 - **Hero mode:** each player has a nation hero (respawns after 20 s). Press `T` to toggle a third-person action camera on the hero (WASD move, mouse look, LMB strike, wheel zoom, Sprint; RTS input is suspended and restored on exit) while simulation stays server-authoritative (`HeroThirdPersonController`, `HeroModeOverlay`).
-- **Victory:** destroying the enemy Campfire ends the match (`match_ended(winner_player_id)`); `SkirmishMatch` shows the result overlay. There is no territory capture, score or timer victory yet (P0-04).
+- **Victory:** destroying the enemy Town Center ends the match (`match_ended(winner_player_id)`); `SkirmishMatch` shows the result overlay. There is no territory capture, score or timer victory yet (P0-04).
 - **Not in skirmish yet:** attack-move/Shift queue input wiring (pure `OrderQueue`/`OrderRules` landed, P0-03), control groups (P1-07), offline skirmish chat UI hookup (`ChatPanel.configure_local` exists), skirmish multiplayer rooms (roster/diplomacy world layer landed in `SkirmishWorld`; dedicated rooms pending).
 
 ### Hero duel rules (shared simulation used by dedicated online rooms and retained unit tests)
@@ -115,7 +115,7 @@ All 26 bindings live in `project.godot` as InputMap actions.
 
 ### Current content
 
-180 data resources under `data/` (validated by `tools/content_validator.gd`): **68 units**, **34 buildings**, **20 technologies**, **4 ages**, **8 abilities**, **8 relics**, **7 worker specializations**, **4 nations**, **5 AI profiles**, **9 weather/seasons** (4 seasons + 5 weather), **5 map events**, **7 hero definitions**, **1 map**.
+183 data resources under `data/` (validated by `tools/content_validator.gd`): **68 units**, **36 buildings**, **20 technologies**, **4 ages**, **8 abilities**, **8 relics**, **7 worker specializations**, **4 nations**, **5 AI profiles**, **9 weather/seasons** (4 seasons + 5 weather), **5 map events**, **7 hero definitions**, **1 map**.
 
 | Content | ID | Data | Key values / notes |
 |---|---|---|---|
@@ -124,27 +124,29 @@ All 26 bindings live in `project.godot` as InputMap actions.
 | Crimson Knight (hero, duel slot 2) | `hero.crimson_knight` | `data/heroes/crimson_knight.tres` | 100 HP, 5.5 m/s, 18 damage, 1.9 m range, 0.9 s interval (mirrored Knight) |
 | Test Valley (map) | `map.test_valley` | `data/maps/test_valley.tres` | 48×44 m, 16 subdivisions, procedural terrain/water/props/biomes, playable bounds `Rect2(-22, -19, 44, 38)`, nav agent radius 0.75 m / height 2.0 m / max climb 0.5 m / max slope 30°, nav cell 0.25 m; `MapGenerator` supports seeded maps |
 | Nations | `aurelith`, `ironvale`, `dunescar`, `thornwood` | `data/nations/*.tres` | Strengths/weaknesses, unique building + two unique units each |
-| Ages | `age.outpost`, `age.feudal`, `age.castle`, `age.imperial` | `data/ages/*.tres` | Hosted at Campfire; unlock tiers for buildings/techs. Escalating advance costs/times (W/S/G, s): Outpost 0/0/0, 5 (free first age); Feudal 190/40/0, 48; Castle 130/70/140, 45; Imperial 240/130/300, 70 (weighted cost 240 → 498 → 1002; AI pacing audit in `docs/BALANCE_LOOP.md`) |
+| Ages | `age.outpost`, `age.feudal`, `age.castle`, `age.imperial` | `data/ages/*.tres` | Hosted at a completed Town Center (Campfire is an Outpost support post, not an age host); unlock tiers for buildings/units/techs. Escalating advance costs/times (W/S/G, s): Outpost 0/0/0, 5 (free first age); Feudal 170/30/0, 42; Castle 110/50/100, 38; Imperial 180/90/180, 50 (weighted cost 207.5 → 372.5 → 652.5; AI pacing audit in `docs/BALANCE_LOOP.md`) |
 | Units / buildings / techs / abilities / relics / worker specs | `unit.*`, `building.*`, `tech.*`, `ability.*`, `relic.*`, `worker.*` | `data/units/`, `data/buildings/`, ... | Skirmish content registry; see `docs/CODEBASE_MAP.md` §3 for every file |
 
 Heroes are used only by the dedicated duel rooms (and retained service tests); skirmish does not spawn a hero yet. Test Valley is generated at runtime and contains rocks, pines, water features, resource nodes and a runtime-baked navigation mesh; in dedicated duel rooms, the opposing duelist spawns 5 m past the map centre in line with the player spawn.
 
 #### Skirmish building roles & construction prerequisites (data + validation)
 
-The skirmish content registry (`data/buildings/*.tres`, 34 buildings) gives every building a unique,
+The skirmish content registry (`data/buildings/*.tres`, 36 buildings) gives every building a unique,
 data-declared role (`BuildingDefinition.role_summary`) and a construction prerequisite graph
 (`BuildingDefinition.prerequisite_buildings`). Details and runtime/UI/AI contract:
 [BUILDING_ROLES_AND_PREREQUISITES.md](BUILDING_ROLES_AND_PREREQUISITES.md).
 
-- **Starter root:** only **Campfire** (settlement heart: trains workers, hosts age advances, accepts
-  wood/stone/gold/food) can be built without a prerequisite.
+- **Starter root:** only **Town Center** (settlement heart: 1600 HP, 350 wood / 120 stone / 60 s,
+  +15 pop, trains workers, hosts age advances, accepts wood/stone/gold/food) can be built without a
+  prerequisite. **Campfire** is an Outpost support post (50 wood / 12 s, 260 HP, requires Town Center;
+  heal aura 3/s, vision 14; no pop, drop-off or training).
 - **Outpost Age tier:** Resource Camp (raw-material depot: wood/stone/gold only + economy research;
-  requires Campfire), Field (worker-tended crops; Campfire), Barracks (core melee infantry; Campfire),
-  Watchtower (early defense/vision; Campfire), Healing Shrine (heal aura + healer/banner bearer;
-  Campfire), Archery Range and Stable (require Barracks), Blacksmith (requires Resource Camp),
-  Workshop (light siege engines, requires Resource Camp + Barracks).
-- **Feudal Age tier:** Wooden Wall (Campfire) → Stone Wall (direct-build requires Wooden Wall),
-  Hunting Lodge and Farm (Campfire), Market and Dock (Resource Camp), Tavern (Market).
+  requires Town Center), Field (worker-tended crops; Town Center), Barracks (core melee infantry;
+  Town Center), Watchtower (early defense/vision; Town Center), Healing Shrine (heal aura + healer/banner bearer;
+  Town Center), House (pop cap; Town Center), Archery Range and Stable (require Barracks),
+  Blacksmith (requires Resource Camp), Workshop (light siege engines, requires Resource Camp + Barracks).
+- **Feudal Age tier:** Wooden Wall (Town Center) → Stone Wall (direct-build requires Wooden Wall),
+  Hunting Lodge and Farm (Town Center), Market and Dock (Resource Camp), Tavern (Market).
 - **Castle Age tier:** Siege Foundry (Workshop + Blacksmith), Command Post and Grand Armory (Barracks +
   Blacksmith), University (Market + Blacksmith), Monastery (Healing Shrine).
 - **Nation-unique:** Forgehold (Barracks), Dawnspire Sanctum (Healing Shrine), Wardengrove Lodge
@@ -152,7 +154,7 @@ data-declared role (`BuildingDefinition.role_summary`) and a construction prereq
 - **Upgrade-only (no direct build, empty prerequisites):** Bazaar (Market), Mill (Farm), Guard Tower →
   Ballista Tower → Grand Bastion (Watchtower line), Reinforced Wall → Great Wall (Stone Wall line),
   Shipyard (Dock).
-- **Distinctness:** Resource Camp no longer accepts food (Campfire stays the universal starter dropoff;
+- **Distinctness:** Resource Camp no longer accepts food (Town Center is the universal starter dropoff;
   food also goes to Dock, Hunting Lodge, Mill, Market, Wardengrove Lodge). Monastery has
   `heal_per_second = 0.0` — Healing Shrine is the heal-aura building; Monastery trains monks, war
   priests and priests (conversion/support).
@@ -178,13 +180,13 @@ The following targets come from `AGENTS.md` §1.2 and remain the long-term direc
 |---|---|---|
 | Camera / selection | RTS camera, click/box select, Shift add | Implemented |
 | Local construction & economy | Place buildings, workers gather/build, production | Implemented in local skirmish |
-| Permanent base | None; players establish forward settlements | Implemented (Campfire start only) |
+| Permanent base | None; players establish forward settlements | Implemented (Town Center start; Campfire is a late support post) |
 | Army orders | Move, attack, attack-move, defend, follow, retreat, hold | Partial: stances + orders live; attack-move/Shift queue/rally wiring pending (P0-03); follow/retreat/hold data exists |
 | Skirmish hero | Hero in skirmish with abilities/respawn | Not implemented (heroes only in dedicated duel rooms) |
 | Match length / modes | 8–15 min; 2v2 Conquest + FFA; 2–4 players first | In progress: 2–4 player roster/teams/lobby/skirmish network rooms (Agent M/W/U/N) |
-| Territory & victory | Capture sites, score, timer, highest score wins | Not implemented; current skirmish victory = destroy enemy Campfire (P0-04) |
+| Territory & victory | Capture sites, score, timer, highest score wins | Not implemented; current skirmish victory = destroy enemy Town Center (P0-04) |
 | Match flow | Countdown, resign, rematch, result stats | Duel rooms have ready/rematch; skirmish has pause/rematch only (P1-08) |
-| Content | Baseline 4 heroes, 8 units, 9 buildings | Data/content expanded to 68 units / 34 buildings / 4 nations / 4 ages / 20 techs / 8 abilities / 8 relics / 9 weather / 5 events |
+| Content | Baseline 4 heroes, 8 units, 9 buildings | Data/content expanded to 68 units / 36 buildings / 4 nations / 4 ages / 20 techs / 8 abilities / 8 relics / 9 weather / 5 events |
 | Visuals | Low-poly medieval fantasy, readable silhouettes | Procedural primitive placeholders only (no external assets yet) |
 | Scale target | Test 6–8 players before 12+ | Untested; current rooms are 1v1 duels |
 
@@ -194,7 +196,7 @@ The following targets come from `AGENTS.md` §1.2 and remain the long-term direc
 - **Army control:** formations (line, wedge, shield wall, loose) exist in pure `FormationRules` and `OrderRules` rally slots; attack-move, Shift-queued orders and rally points need world/input/HUD wiring (P0-03, design in `docs/integration/rts_command_layer.md`). Control groups/idle-worker cycle/under-attack alerts are P1-07.
 - **Economy & construction (local skirmish):** implemented with server-side validation in `SkirmishWorld`/`SkirmishWorkerService`/`SkirmishProductionService`; building prerequisites still need runtime rejection + AI gate + HUD tile reasons (P0-01).
 - **Heroes:** three hero definitions/scenes exist for dedicated duel rooms and tests (`HeroDefinition`). Ranger/Rogue/Commander, hero abilities in live play, ability trees/relic pickups in skirmish, and death/respawn rules for skirmish remain planned (pure `HeroProgression`/`HeroAbilityTree`/`RelicInventory`/`HeroRpgService` modules exist; `HeroRpgService` attachment is no longer wired into any playable duel scene after the local/LAN duel removal).
-- **Territory and victory:** capture objectives with stable IDs, radius, capture rate, contest rules, score and time limit are **not implemented** (P0-04). Current local skirmish victory = enemy Campfire destroyed; server alone decides the winner.
+- **Territory and victory:** capture objectives with stable IDs, radius, capture rate, contest rules, score and time limit are **not implemented** (P0-04). Current local skirmish victory = enemy Town Center destroyed; server alone decides the winner.
 - **Match flow:** dedicated duel rooms use lobby → ready-up → match → result overlay → rematch, with reconnect/AI takeover on transport drop. Full skirmish flow (`WaitingForPlayers → Lobby → Loading → Countdown → InProgress → Completed`) and resign/rematch/stats (P1-08) are planned with skirmish multiplayer (new 19:52 contract).
 - **Disconnects:** dedicated duel rooms pause on transport drop, hold the seat for a 60 s token-resume grace window, then hand the seat to server AI (`DuelAiController`); explicit leave forfeits ([MULTIPLAYER_RECONNECT.md](MULTIPLAYER_RECONNECT.md)). Unit/building handover and abandoned-match resolution for skirmish multiplayer remain **undecided** and must be centralized in match rules (tracked in [NETWORKING.md](NETWORKING.md)).
 
@@ -204,7 +206,7 @@ The following targets come from `AGENTS.md` §1.2 and remain the long-term direc
 - Current numbers are **placeholder prototype tuning**, not competitive balance:
   - Dedicated online duel rooms are intentionally symmetric (Knight vs Crimson Knight, identical stats) for fairness; AI takeover uses the same controller with its configured engage timing.
   - The retired local Duel vs Computer was asymmetric and player-favored (Knight 100 HP/18 dmg/0.9 s vs Vanguard 80 HP/12 dmg/1.1 s); the Vanguard values remain in data for tests and content validation only.
-  - Skirmish numbers come from the data files, `docs/BALANCE_REPORT.md` and `tools/balance_simulator.gd`; they have not been playtest-tuned for competitive 2–4 player matches.
+  - Skirmish numbers come from the data files, `docs/BALANCE_REPORT.md` and `tools/balance_simulator.gd`; they have not been playtest-tuned for competitive 2–4 player matches. The latest automated pass re-tuned the 15 unit cost outliers (0 composite outliers now) and the age cost/time curve (Feudal 170/30/0 42 s, Castle 110/50/100 38 s, Imperial 180/90/180 50 s on a Town Center host); measured AI pacing on the 64×58 Test Valley loop is in `docs/BALANCE_LOOP.md`.
 - Target match length (8–15 minutes, tuned around 12) and counter relationships apply to planned competitive modes; current local skirmish length depends on AI profile and data tuning.
 - Content definitions use stable IDs (`hero.knight`, `hero.vanguard`, `hero.crimson_knight`, `map.test_valley`, `unit.*`, `building.*`, `tech.*`, `age.*`, ...); display names are never identifiers.
 
