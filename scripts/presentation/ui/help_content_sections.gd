@@ -111,7 +111,7 @@ static func _section_economy() -> Dictionary:
 	cards.append(HelpContentBuilder._card("Resources", resource_rows,
 		"Gold and stone are single high-value nodes (home and contested), never multi-node clusters."))
 
-	var tile_text: String = HelpContentBuilder._format_number(MapBiomeProfile.TILE_SIZE)
+	var tile_text: String = HelpContentBuilder.get_tile_size_text()
 	var gathering_rows: Array[Dictionary] = [
 		HelpContentBuilder._row("Gathering", [], "Right-click a resource",
 			"Select Workers and right-click a tree, wood stack, stone node, gold node, berry bush, animal or carcass. Workers deliver to a completed Town Center or Resource Camp."),
@@ -337,7 +337,7 @@ static func _section_map() -> Dictionary:
 	var section: Dictionary = HelpContentBuilder._make_section(&"map")
 	var cards: Array[Dictionary] = section["cards"] as Array[Dictionary]
 
-	var tile_text: String = HelpContentBuilder._format_number(MapBiomeProfile.TILE_SIZE)
+	var tile_text: String = HelpContentBuilder.get_tile_size_text()
 	var fog_rows: Array[Dictionary] = [
 		HelpContentBuilder._row("Unexplored ground", [], "Pure black",
 			"Areas no unit or building has ever seen are pure black: terrain, scenery, resources and units are all hidden. Move a unit or building's vision into unexplored cells to explore them."),

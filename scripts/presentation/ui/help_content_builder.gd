@@ -464,6 +464,18 @@ static func _format_number(value: float) -> String:
 	return "%.1f" % value
 
 
+## Tile size text loaded from the map profile when present (fallback 1.1 m).
+static func get_tile_size_text() -> String:
+	var profile_path: String = "res://scripts/domain/maps/map_biome_profile.gd"
+	if ResourceLoader.exists(profile_path):
+		var script: Script = load(profile_path) as Script
+		if script != null:
+			var constants: Dictionary = script.get_script_constant_map()
+			if constants.has("TILE_SIZE"):
+				return _format_number(float(constants["TILE_SIZE"]))
+	return "1.1"
+
+
 static func _tick_suffix(definition: AbilityDefinition) -> String:
 	if definition.tick_interval > 0.0 and (definition.is_aura() or definition.duration > 0.0):
 		return "/s"
