@@ -63,6 +63,7 @@ var _animals: Dictionary = {}        # int entity_id -> AnimalRecord
 var _world_connections: Array = []   # [Signal, Callable]
 var _auto_process: bool = true
 var _visibility_provider: Callable = Callable()
+var _ambient_animator: BuildingAmbientAnimator = null
 
 
 func _ready() -> void:
@@ -149,6 +150,9 @@ func detach_all() -> void:
 			ProceduralAnimationBinder.detach(record.entity)
 		entity_detached.emit(entity_id)
 	_tracked.clear()
+	if _ambient_animator != null:
+		_ambient_animator.unregister_all()
+		_ambient_animator.reset()
 	_detach_all_animals()
 	for entry: Variant in _world_connections:
 		if entry is Array and (entry as Array).size() == 2:
@@ -177,6 +181,7 @@ func _on_entity_spawned(entity: Variant) -> void:
 
 func _on_entity_removed(entity_id: int) -> void:
 	_retire_animal(entity_id)
+	_ambient_unregister(entity_id)
 	var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
 	if record == null:
 		return
@@ -249,6 +254,36 @@ func get_world() -> Node3D:
 	return null
 
 
+## Ambient animator driving the constructed-building motions (mill sails, banners,
+## torches, smoke...). Created lazily; owned by this controller.
+func get_ambient_animator() -> BuildingAmbientAnimator:
+	if _ambient_animator == null:
+		_ambient_animator = BuildingAmbientAnimator.new()
+	return _ambient_animator
+
+
+func _ambient_unregister(entity_id: int) -> void:
+	if _ambient_animator != null:
+		_ambient_animator.unregister(entity_id)
+
+
+## Registers (or re-registers after a visual rebuild) the building's primary
+## model with the ambient animator. Presentation only; cheap per-tick check.
+func _ambient_sync_model(entity: Node3D, entity_id: int) -> void:
+	var ambient: BuildingAmbientAnimator = get_ambient_animator()
+	var model_root: Node3D = _read_building_model_root(entity)
+	if model_root == null:
+		return
+	if ambient.has_entity(entity_id) and ambient.get_model_root(entity_id) == model_root:
+		return
+	if ambient.has_entity(entity_id):
+		ambient.unregister(entity_id)
+	ambient.register(model_root, entity_id, _read_building_id(entity), _read_unit_model_key(entity))
+	# Sites and hidden/invalid buildings register inactive so they sit at rest.
+	if not _read_bool(entity, &"is_constructed", true) or not entity.is_visible_in_tree():
+		ambient.set_entity_active(entity_id, false)
+
+
 ## Reconciles tracked entries with the world's current selectables: attaches
 ## animators to new units/buildings (ignoring resource nodes) and retires
 ## entries that vanished from the world without a signal. Safe when the world
@@ -291,11 +326,14 @@ func _drop_all_records() -> void:
 			record.animator.set_auto_process(true)
 		entity_detached.emit(entity_id)
 	_tracked.clear()
+	if _ambient_animator != null:
+		_ambient_animator.unregister_all()
 	_detach_all_animals()
 
 
 ## Retires a tracked entity that left the world without entity_removed.
 func _retire(entity_id: int) -> void:
+	_ambient_unregister(entity_id)
 	var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
 	if record == null:
 		return
@@ -316,6 +354,8 @@ func _ensure_tracked(entity: Node3D) -> void:
 	var existing: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
 	if existing != null:
 		if existing.entity == entity and existing.animator != null and is_instance_valid(existing.animator):
+			if existing.kind == KIND_BUILDING:
+				_ambient_sync_model(entity, entity_id)
 			return
 		# Entity id reused by a different node (e.g. a fresh world): retire old.
 		_retire(entity_id)
@@ -359,6 +399,8 @@ func _ensure_tracked(entity: Node3D) -> void:
 	record.seen_hit_count = animator.get_hit_pulse_count()
 	_update_worker_tool(record)
 	_tracked[entity_id] = record
+	if kind == KIND_BUILDING:
+		_ambient_sync_model(entity, entity_id)
 	entity_attached.emit(entity_id, animator)
 
 
@@ -378,23 +420,31 @@ func advance(delta: float) -> void:
 		if record.entity == null or not is_instance_valid(record.entity) \
 				or record.animator == null or not is_instance_valid(record.animator):
 			if record != null:
+				_ambient_unregister(entity_id)
 				_tracked.erase(entity_id)
 				entity_detached.emit(entity_id)
 			continue
 		if _visibility_provider.is_valid() and not _is_entity_visible(record.entity, record.kind):
+			if record.kind == KIND_BUILDING:
+				get_ambient_animator().set_entity_active(entity_id, false)
 			_sync_hidden_baseline(record, record.entity)
 			continue
 		_update_record(record, step)
 	_prune_dead_records()
+	get_ambient_animator().advance(step)
 	_advance_animals(step)
 
 
 func _update_record(record: TrackedEntity, step: float) -> void:
 	var entity: Node3D = record.entity
 	var animator: ProceduralAnimator = record.animator
+	if record.kind == KIND_BUILDING:
+		_ambient_sync_model(entity, record.entity_id)
 	if not _is_alive(entity):
 		# Death topple comes from HeroState/UnitState.died via the binder; this
 		# explicit notify covers states that died without emitting the signal.
+		if record.kind == KIND_BUILDING:
+			get_ambient_animator().set_entity_active(record.entity_id, false)
 		ProceduralAnimationBinder.notify_death(entity)
 		record.dead = true
 		animator.advance(step)
@@ -428,6 +478,13 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 			ProceduralAnimationBinder.notify_attack(entity)
 		record.last_cooldown = cooldown_now
 		record.last_task = task
+
+	if record.kind == KIND_BUILDING:
+		# Ambient motion only runs on finished, visible buildings (sites and
+		# hidden buildings stay at rest).
+		var constructed: bool = _read_bool(entity, &"is_constructed", true)
+		var rendered: bool = entity.is_visible_in_tree()
+		get_ambient_animator().set_entity_active(record.entity_id, constructed and rendered)
 
 	animator.advance(step)
 
@@ -521,6 +578,7 @@ func _prune_dead_records() -> void:
 			continue
 		if record.entity == null or not is_instance_valid(record.entity) \
 				or record.animator == null or not is_instance_valid(record.animator):
+			_ambient_unregister(entity_id)
 			_tracked.erase(entity_id)
 			entity_detached.emit(entity_id)
 
@@ -582,6 +640,35 @@ static func _read_unit_model_key(entity: Node) -> StringName:
 		if model_key != null and not String(str(model_key)).is_empty():
 			return StringName(str(model_key))
 	return &"unit"
+
+
+## Finished model root of a building (primary factory model under VisualRoot).
+static func _read_building_model_root(entity: Node) -> Node3D:
+	if entity == null or not is_instance_valid(entity):
+		return null
+	if entity.has_method("get_primary_model"):
+		var value: Variant = entity.call("get_primary_model")
+		if value is Node3D and is_instance_valid(value as Node3D):
+			return value as Node3D
+	var visual_root: Node3D = _read_unit_visual_root(entity)
+	if visual_root == null:
+		return null
+	for child: Node in visual_root.get_children():
+		if child is Node3D and is_instance_valid(child as Node3D) and String(child.name) != "Foundation":
+			return child as Node3D
+	return null
+
+
+## Data id of a building entity's definition (empty for non-buildings).
+static func _read_building_id(entity: Node) -> StringName:
+	if entity == null or not is_instance_valid(entity):
+		return &""
+	var definition: Variant = entity.get("definition")
+	if definition is Object and is_instance_valid(definition as Object):
+		var id_value: Variant = (definition as Object).get("building_id")
+		if id_value != null and not String(str(id_value)).is_empty():
+			return StringName(str(id_value))
+	return &""
 
 
 static func _read_entity_id(entity: Node) -> int:
