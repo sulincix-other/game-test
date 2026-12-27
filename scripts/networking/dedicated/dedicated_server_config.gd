@@ -12,7 +12,8 @@ const MAX_PORT: int = 65535
 const DEFAULT_MAX_ROOMS: int = 16
 const MIN_ROOMS: int = 1
 const MAX_ROOMS: int = 64
-const MAX_PLAYERS_PER_ROOM: int = 2
+const MAX_PLAYERS_PER_ROOM: int = 8
+const MIN_PLAYERS_PER_ROOM: int = 2
 const DEFAULT_ROOM_NAME: String = "Duel Room"
 const DEFAULT_SERVER_NAME: String = "Bannerfall Dedicated"
 const MAX_NAME_LENGTH: int = 32
@@ -33,7 +34,7 @@ var reconnect_grace_seconds: float = ReconnectPolicy.DEFAULT_GRACE_SECONDS
 func sanitize() -> void:
 	port = clampi(port, MIN_PORT, MAX_PORT)
 	max_rooms = clampi(max_rooms, MIN_ROOMS, MAX_ROOMS)
-	max_players_per_room = MAX_PLAYERS_PER_ROOM
+	max_players_per_room = clampi(max_players_per_room, MIN_PLAYERS_PER_ROOM, MAX_PLAYERS_PER_ROOM)
 	default_room_name = sanitize_label(default_room_name, DEFAULT_ROOM_NAME)
 	server_name = sanitize_label(server_name, DEFAULT_SERVER_NAME)
 	ready_file = _sanitize_path(ready_file)
@@ -77,6 +78,11 @@ static func from_user_args(args: PackedStringArray) -> DedicatedServerConfig:
 				if not has_inline:
 					index += 1
 				config.max_rooms = _parse_int_or(raw_rooms, DEFAULT_MAX_ROOMS)
+			"--max-players", "--max-players-per-room":
+				var raw_max_players: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.max_players_per_room = _parse_int_or(raw_max_players, MAX_PLAYERS_PER_ROOM)
 			"--ready-file":
 				var raw_file: String = value if has_inline else _next_value(args, index)
 				if not has_inline:

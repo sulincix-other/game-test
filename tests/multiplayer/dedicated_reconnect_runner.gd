@@ -168,6 +168,13 @@ func _hero_health(hero: HeroEntity) -> float:
 	return state.get_current_health() if state != null else -1.0
 
 
+func _hero_max_health(hero: HeroEntity) -> float:
+	if hero == null or not is_instance_valid(hero):
+		return 0.0
+	var state: HeroState = hero.get_hero_state()
+	return state.get_max_health() if state != null else 0.0
+
+
 func _flat_distance(a: Vector3, b: Vector3) -> float:
 	var dx: float = a.x - b.x
 	var dz: float = a.z - b.z
@@ -310,9 +317,10 @@ func _run_alpha() -> void:
 	print("MARKER alpha AI_TAKEOVER")
 
 	# 5) Match keeps running: AI hero chases and damages the idle human.
+	var knight_max_health: float = _hero_max_health(duel.get_knight())
 	var ai_acted: bool = await _wait_until(func() -> bool:
 		var moved: float = _flat_distance(duel.get_crimson_knight().global_position, ai_start)
-		return moved > 1.0 and _hero_health(duel.get_knight()) < 99.9
+		return moved > 1.0 and knight_max_health > 0.0 and _hero_health(duel.get_knight()) < knight_max_health - 0.01
 	, 25.0)
 	_check(ai_acted, "AI hero moves and damages alpha")
 	_check(client.get_last_snapshot_seq() > takeover_seq, "alpha snapshots continue after takeover")

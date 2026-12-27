@@ -36,7 +36,7 @@ var _bridge: DedicatedServerBridge = null
 var _registry: RoomRegistry = null
 var _peer: ENetMultiplayerPeer = null
 var _listening: bool = false
-var _simulations: Dictionary = {}   # room_id (String) -> DuelRoomSimulation
+var _simulations: Dictionary = {}   # room_id (String) -> DuelRoomSimulation | SkirmishRoomSimulation
 var _peer_names: Dictionary = {}    # peer_id (int) -> sanitized display name
 var _aborted: bool = false
 var _clock_ms: int = 0
@@ -52,7 +52,7 @@ func _ready() -> void:
 		_bridge = DedicatedServerBridge.new()
 		_bridge.name = "Bridge"
 		add_child(_bridge)
-	_registry = RoomRegistry.new(_config.max_rooms)
+	_registry = RoomRegistry.new(_config.max_rooms, _config.max_players_per_room)
 	_connect_bridge_signals()
 	if auto_start_network:
 		_start_network()
@@ -69,7 +69,7 @@ func _physics_process(delta: float) -> void:
 	if _simulations.is_empty():
 		return
 	for room_id: String in _simulations.keys():
-		var simulation: DuelRoomSimulation = _simulations.get(room_id) as DuelRoomSimulation
+		var simulation: Variant = _simulations.get(room_id)
 		if simulation == null or not is_instance_valid(simulation):
 			_simulations.erase(room_id)
 			continue
@@ -129,11 +129,31 @@ func is_listening() -> bool:
 	return _listening
 
 
+## Legacy accessor: returns the duel simulation for [param room_id] (null for
+## skirmish rooms or unknown ids). Internal handlers use [_get_room_sim].
 func get_simulation(room_id: String) -> DuelRoomSimulation:
-	var simulation: DuelRoomSimulation = _simulations.get(room_id) as DuelRoomSimulation
-	if simulation != null and is_instance_valid(simulation):
-		return simulation
+	var simulation: Variant = _simulations.get(room_id)
+	if simulation is DuelRoomSimulation and is_instance_valid(simulation):
+		return simulation as DuelRoomSimulation
 	return null
+
+
+func get_skirmish_simulation(room_id: String) -> SkirmishRoomSimulation:
+	var simulation: Variant = _simulations.get(room_id)
+	if simulation is SkirmishRoomSimulation and is_instance_valid(simulation):
+		return simulation as SkirmishRoomSimulation
+	return null
+
+
+func _get_room_sim(room_id: String) -> Variant:
+	var simulation: Variant = _simulations.get(room_id)
+	if simulation == null or not is_instance_valid(simulation):
+		return null
+	return simulation
+
+
+func _sim_max_slot(simulation: Variant) -> int:
+	return MatchRoster.MAX_SLOTS if simulation is SkirmishRoomSimulation else DuelRoomSimulation.SLOT_TWO
 
 
 func get_simulation_count() -> int:
@@ -277,6 +297,8 @@ func _connect_bridge_signals() -> void:
 	_bridge.resume_session_requested.connect(_on_resume_session_requested)
 	_bridge.chat_requested.connect(_on_chat_requested)
 	_bridge.chat_history_requested.connect(_on_chat_history_requested)
+	_bridge.room_settings_requested.connect(_on_room_settings_requested)
+	_bridge.skirmish_command_requested.connect(_on_skirmish_command_requested)
 	_bridge.request_rejected.connect(_on_bridge_request_rejected)
 
 
@@ -312,7 +334,7 @@ func _handle_match_disconnect(peer_id: int) -> Dictionary:
 	var slot: int = int(result["slot"])
 	var player: Dictionary = result.get("player", {}) as Dictionary
 	var player_name: String = String(player.get("name", _name_for_peer(peer_id)))
-	var simulation: DuelRoomSimulation = get_simulation(room_id)
+	var simulation: Variant = _get_room_sim(room_id)
 	if simulation != null:
 		simulation.set_paused(true)
 	var grace: float = ReconnectPolicy.sanitize_grace_seconds(_config.reconnect_grace_seconds if _config != null else ReconnectPolicy.DEFAULT_GRACE_SECONDS)
@@ -348,7 +370,7 @@ func _apply_ai_takeover(room_id: String, slot: int) -> Dictionary:
 		_pause_broadcast_ms.erase(room_id)
 		return registry_result
 	var ai_name: String = String(registry_result.get("name", ""))
-	var simulation: DuelRoomSimulation = get_simulation(room_id)
+	var simulation: Variant = _get_room_sim(room_id)
 	if simulation != null:
 		simulation.enable_ai_for_slot(slot)
 	var connected: Array = registry_result.get("connected_human_peers", []) as Array
@@ -414,7 +436,7 @@ func _on_resume_session_requested(new_peer_id: int, token: String, display_name:
 	if old_peer_id > 0 and old_peer_id != new_peer_id:
 		_peer_names.erase(old_peer_id)
 	_disconnect_deadlines.erase(_deadline_key(room_id, slot))
-	var simulation: DuelRoomSimulation = get_simulation(room_id)
+	var simulation: Variant = _get_room_sim(room_id)
 	var snapshot: Dictionary = {}
 	if simulation != null:
 		simulation.rebind_slot_peer(slot, new_peer_id)
@@ -551,7 +573,7 @@ func _handle_leave(peer_id: int) -> Dictionary:
 	var closed: bool = bool(result.get("closed", false))
 	var remaining: Array = result.get("remaining_peers", []) as Array
 	var forfeit_result_text: String = ""
-	var simulation: DuelRoomSimulation = get_simulation(room_id)
+	var simulation: Variant = _get_room_sim(room_id)
 	if closed or simulation != null:
 		# Explicit leave cancels any pending reconnect deadline for the room.
 		_clear_room_deadlines(room_id)
@@ -581,23 +603,35 @@ func _handle_leave(peer_id: int) -> Dictionary:
 
 
 func _start_room(room_id: String, slots: Dictionary, room_state: Dictionary) -> void:
-	if get_simulation(room_id) != null:
+	if _get_room_sim(room_id) != null:
 		return
 	# A fresh match never inherits stale pause/deadline bookkeeping.
 	_clear_room_deadlines(room_id)
 	_pause_broadcast_ms.erase(room_id)
-	var simulation := DuelRoomSimulation.new()
-	simulation.name = "RoomSim_%s" % room_id.replace("-", "_")
-	add_child(simulation)
-	_simulations[room_id] = simulation
-	# The registry reports peer_id -> slot; the simulation indexes slot -> peer_id.
 	var slot_peers: Dictionary = {}
+	var uses_skirmish: bool = _registry.room_uses_skirmish(room_id)
+	var max_slot: int = MatchRoster.MAX_SLOTS if uses_skirmish else DuelRoomSimulation.SLOT_TWO
 	for raw_peer: Variant in slots.keys():
 		var peer_id: int = int(raw_peer)
 		var slot: int = int(slots[raw_peer])
-		if peer_id > 0 and slot >= 1 and slot <= 2:
+		if peer_id > 0 and slot >= 1 and slot <= max_slot:
 			slot_peers[slot] = peer_id
-	simulation.configure(room_id, slot_peers, _on_simulation_snapshot, _on_simulation_finished, _on_simulation_feedback)
+	if uses_skirmish:
+		var roster: MatchRoster = _registry.get_roster(room_id)
+		var skirmish := SkirmishRoomSimulation.new()
+		skirmish.name = "RoomSim_%s" % room_id.replace("-", "_")
+		add_child(skirmish)
+		_simulations[room_id] = skirmish
+		skirmish.configure(
+			room_id, slot_peers, roster, _on_simulation_snapshot,
+			_on_simulation_event, _on_simulation_finished, _on_simulation_feedback
+		)
+	else:
+		var simulation := DuelRoomSimulation.new()
+		simulation.name = "RoomSim_%s" % room_id.replace("-", "_")
+		add_child(simulation)
+		_simulations[room_id] = simulation
+		simulation.configure(room_id, slot_peers, _on_simulation_snapshot, _on_simulation_finished, _on_simulation_feedback)
 	var connected: Array[int] = _registry.get_connected_peers(room_id)
 	for peer_id: int in connected:
 		_bridge.send_room_match_starting(peer_id, room_state)
@@ -611,14 +645,14 @@ func _start_room(room_id: String, slots: Dictionary, room_state: Dictionary) -> 
 
 
 func _on_simulation_snapshot(room_id: String, snapshot: Dictionary) -> void:
-	var simulation: DuelRoomSimulation = get_simulation(room_id)
+	var simulation: Variant = _get_room_sim(room_id)
 	if simulation == null:
 		return
 	# Paused or AI-taken slots receive nothing: remaining humans keep streaming
 	# while another seat is AI, and everyone waits silently while paused.
 	if simulation.is_paused():
 		return
-	for slot: int in [DuelRoomSimulation.SLOT_ONE, DuelRoomSimulation.SLOT_TWO]:
+	for slot: int in range(1, _sim_max_slot(simulation) + 1):
 		if simulation.is_ai_slot(slot):
 			continue
 		var peer_id: int = simulation.get_peer_for_slot(slot)
@@ -626,12 +660,63 @@ func _on_simulation_snapshot(room_id: String, snapshot: Dictionary) -> void:
 			_bridge.send_room_snapshot(peer_id, room_id, snapshot)
 
 
+func _on_simulation_event(room_id: String, events: Array) -> void:
+	var simulation: Variant = _get_room_sim(room_id)
+	if simulation == null or simulation.is_paused():
+		return
+	for slot: int in range(1, _sim_max_slot(simulation) + 1):
+		if simulation.is_ai_slot(slot):
+			continue
+		var peer_id: int = simulation.get_peer_for_slot(slot)
+		if peer_id > 0 and not events.is_empty():
+			_bridge.send_room_events(peer_id, events)
+
+
 func _on_simulation_feedback(peer_id: int, message: String, is_error: bool) -> void:
 	_bridge.send_room_feedback(peer_id, message, is_error)
 
 
+func _on_room_settings_requested(peer_id: int, settings: Dictionary) -> void:
+	if peer_id <= 0 or not _bridge.is_peer_known(peer_id):
+		return
+	var result: Dictionary = _registry.apply_room_settings(peer_id, settings)
+	if not bool(result.get("ok", false)):
+		_send_registry_error(peer_id, result.get("error", &""))
+		return
+	var room_id: String = _registry.get_room_id_for_peer(peer_id)
+	var room: Dictionary = result.get("room", {}) as Dictionary
+	for other: int in _registry.get_connected_peers(room_id):
+		_bridge.send_room_updated(other, room)
+	_broadcast_system_chat(room_id, "Room settings updated.")
+	_broadcast_room_list()
+	if _config != null and _config.verbose:
+		printerr("[dedicated] room settings updated room=%s" % room_id)
+
+
+func _on_skirmish_command_requested(peer_id: int, request: Dictionary) -> void:
+	if peer_id <= 0 or not _bridge.is_peer_known(peer_id):
+		return
+	var room_id: String = _registry.get_room_id_for_peer(peer_id)
+	if room_id.is_empty():
+		_bridge.send_lobby_error(peer_id, &"not_in_room", "Join a room first.")
+		return
+	var room: Dictionary = _registry.get_room_state(room_id)
+	if (room.get("state", &"") as StringName) != RoomRegistry.STATE_IN_MATCH:
+		_bridge.send_room_feedback(peer_id, "Match is not running.", true)
+		return
+	var simulation: SkirmishRoomSimulation = get_skirmish_simulation(room_id)
+	if simulation == null:
+		_bridge.send_room_feedback(peer_id, DuelRoomSimulation.INVALID_COMMAND_FEEDBACK, true)
+		return
+	var slot: int = simulation.get_slot_for_peer(peer_id)
+	if slot == 0:
+		_bridge.send_room_feedback(peer_id, DuelRoomSimulation.INVALID_COMMAND_FEEDBACK, true)
+		return
+	simulation.handle_command(slot, request)
+
+
 func _on_simulation_finished(room_id: String, winner_slot: int, final_snapshot: Dictionary) -> void:
-	var simulation: DuelRoomSimulation = _simulations.get(room_id) as DuelRoomSimulation
+	var simulation: Variant = _get_room_sim(room_id)
 	if simulation == null:
 		return
 	_simulations.erase(room_id)
@@ -765,6 +850,8 @@ func _route_match_intent(peer_id: int) -> Dictionary:
 		return {}
 	var simulation: DuelRoomSimulation = get_simulation(room_id)
 	if simulation == null:
+		if get_skirmish_simulation(room_id) != null:
+			_bridge.send_room_feedback(peer_id, DuelRoomSimulation.INVALID_COMMAND_FEEDBACK, true)
 		return {}
 	var slot: int = simulation.get_slot_for_peer(peer_id)
 	if slot == 0:
@@ -790,7 +877,7 @@ func _broadcast_room_list() -> void:
 
 
 func _free_simulation(room_id: String) -> void:
-	var simulation: DuelRoomSimulation = _simulations.get(room_id) as DuelRoomSimulation
+	var simulation: Variant = _simulations.get(room_id)
 	_simulations.erase(room_id)
 	if simulation != null and is_instance_valid(simulation):
 		simulation.shutdown()
@@ -837,10 +924,10 @@ func _broadcast_match_resumed(room_id: String, room_state: Dictionary) -> void:
 		_bridge.send_match_resumed(peer_id, room_state)
 
 
-func _broadcast_snapshot_to_connected(room_id: String, simulation: DuelRoomSimulation, snapshot: Dictionary) -> void:
+func _broadcast_snapshot_to_connected(room_id: String, simulation: Variant, snapshot: Dictionary) -> void:
 	if simulation == null or snapshot.is_empty():
 		return
-	for slot: int in [DuelRoomSimulation.SLOT_ONE, DuelRoomSimulation.SLOT_TWO]:
+	for slot: int in range(1, _sim_max_slot(simulation) + 1):
 		if simulation.is_ai_slot(slot):
 			continue
 		var peer_id: int = simulation.get_peer_for_slot(slot)
@@ -874,6 +961,14 @@ func _send_registry_error(peer_id: int, error_value: Variant) -> void:
 			message = "You are not in a room."
 		RoomRegistry.ERROR_NOT_IN_MATCH, RoomRegistry.ERROR_NOT_READY:
 			message = "Match is not running."
+		RoomRegistry.ERROR_NOT_HOST:
+			message = "Only the room host can change settings."
+		RoomRegistry.ERROR_INVALID_SETTINGS:
+			message = "Invalid room settings."
+		RoomRegistry.ERROR_CAPACITY_EXCEEDED:
+			message = "Map size exceeds the server player limit."
+		RoomRegistry.ERROR_SLOT_OCCUPIED:
+			message = "A human seat occupies that slot."
 		&"rate_limited":
 			message = "Too many requests - slow down."
 		&"invalid_payload":

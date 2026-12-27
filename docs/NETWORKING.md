@@ -219,3 +219,27 @@ A hostless headless server and online rooms are implemented; see [DEDICATED_SERV
 - ~~`scripts/presentation/match/network_duel.gd` / `scenes/match/network_duel.tscn`~~ — deleted 2026-12-27 with the LAN listen-server duel entry; see [`docs/integration/duel_removal.md`](integration/duel_removal.md).
 - `tests/unit/test_network_protocol.gd` — retained protocol unit tests (bridge/snapshot/rate limiter/launch config). ~~`tests/multiplayer/duel_network_runner.gd`, `tests/multiplayer/run_duel_network_test.sh`~~ — deleted with the mode; see [TESTING.md](TESTING.md) for the dedicated multi-process tests.
 - Dedicated mode: `scripts/networking/dedicated/*`, `scripts/domain/network/reconnect_policy.gd`, `scripts/ai/duel_ai_controller.gd`, `scripts/networking/{dedicated_room_client,room_chat_client,dedicated_connection_state}.gd`, `scripts/domain/chat/*`, `scripts/presentation/hud/{chat_panel,chat_panel_style,chat_panel_builder}.gd`, `scripts/presentation/menus/server_browser.gd`, `scripts/presentation/match/{dedicated_duel_client,duel_chat_controller,reconnect_overlay}.gd`, `scenes/server/dedicated_server.tscn`, `scenes/multiplayer/server_browser.tscn`, `scenes/match/dedicated_duel.tscn`, `scenes/bootstrap/chat_review.tscn`, `tools/start_dedicated_server.sh`, `tests/unit/test_dedicated_*.gd`, `tests/unit/test_room_registry.gd`, `tests/unit/test_duel_room_simulation.gd`, `tests/unit/test_reconnect_policy.gd`, `tests/unit/test_reconnect_overlay.gd`, `tests/unit/test_chat_*.gd`, `tests/integration/test_dedicated_reconnect_flow.gd`, `tests/integration/test_chat_*.gd`, `tests/multiplayer/dedicated_*`, `tests/multiplayer/chat_runner.gd`, `tests/multiplayer/run_chat_network_test.sh`, `docs/DEDICATED_SERVER.md`, `docs/MULTIPLAYER_RECONNECT.md`, `docs/TEAM_AND_GLOBAL_CHAT.md`, `docs/integration/multiplayer_reconnect.md`, `docs/integration/chat.md`.
+
+## Skirmish rooms (P0-05 server core, implemented)
+
+The dedicated server now supports authoritative 2–8 player skirmish rooms in
+addition to duel rooms; see [integration/skirmish_rooms.md](integration/skirmish_rooms.md)
+for the full RPC table, validation rules, lifecycle/reconnect policy, tests and
+lead integration snippets. Summary:
+
+- `RoomRegistry` keeps duel defaults (capacity 2) and supports map-size expansion
+  (2/4/6/8 seats clamped by server `max_players_per_room`), host-only atomic
+  room settings (seed, teams, nations, AI/open/closed seats, team cycling), AI
+  takeover for any slot of a live skirmish simulation, team ids for chat, and
+  derived room `mode`/`max_players`/`host_peer_id`/`roster` fields.
+- `DedicatedServerBridge` adds `submit_room_settings`, `submit_skirmish_command`
+  and reliable `room_skirmish_events`; `room_snapshot` also carries
+  `{kind:"skirmish", seq, tick, elapsed, players, entities, winner_player_id,
+  winner_team_id}` envelopes. Legacy duel routing stays duel-only.
+- `SkirmishRoomSimulation` (server) and `SkirmishRoomClient` (headless mirror)
+  implement the skirmish command/event/snapshot protocol with request-id
+  dedupe, stale detection, 20/s per-seat rate limiting, pause/resume, peer
+  rebind, AI takeover and a single server-authored result.
+- Presentation is intentionally not wired here (no lobby UI, HUD or network
+  skirmish match scene); `SkirmishRoomClient` is ready for the lead integration
+  described in the integration doc.

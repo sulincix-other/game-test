@@ -7,7 +7,7 @@ func test_defaults_are_safe() -> void:
 	config.sanitize()
 	assert_eq(config.port, 7000)
 	assert_eq(config.max_rooms, 16)
-	assert_eq(config.max_players_per_room, 2)
+	assert_eq(config.max_players_per_room, 8)
 	assert_eq(config.default_room_name, "Duel Room")
 	assert_eq(config.server_name, "Bannerfall Dedicated")
 	assert_eq(config.ready_file, "")
@@ -26,7 +26,10 @@ func test_sanitize_clamps_ranges_and_names() -> void:
 	config.sanitize()
 	assert_eq(config.port, 1024)
 	assert_eq(config.max_rooms, 64)
-	assert_eq(config.max_players_per_room, 2)
+	assert_eq(config.max_players_per_room, 8, "max players clamps to 8")
+	config.max_players_per_room = 1
+	config.sanitize()
+	assert_eq(config.max_players_per_room, 2, "max players clamps to 2")
 	assert_eq(config.default_room_name, "Duel Room")
 	assert_eq(config.server_name, "My Server Name")
 	assert_almost_eq(config.reconnect_grace_seconds, 60.0, 0.001, "non-positive grace falls back to default")
@@ -64,6 +67,10 @@ func test_from_user_args_parses_all_supported_flags() -> void:
 	assert_almost_eq(clamped_low.reconnect_grace_seconds, 5.0)
 	var clamped_high := DedicatedServerConfig.from_user_args(PackedStringArray(["--reconnect-timeout=999"]))
 	assert_almost_eq(clamped_high.reconnect_grace_seconds, 300.0)
+	var max_players := DedicatedServerConfig.from_user_args(PackedStringArray(["--max-players=6"]))
+	assert_eq(max_players.max_players_per_room, 6)
+	var max_players_high := DedicatedServerConfig.from_user_args(PackedStringArray(["--max-players", "20"]))
+	assert_eq(max_players_high.max_players_per_room, 8)
 
 
 func test_invalid_values_fall_back_to_defaults() -> void:

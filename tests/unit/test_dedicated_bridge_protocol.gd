@@ -84,7 +84,7 @@ func test_outgoing_wrappers_check_preconditions() -> void:
 	assert_eq(bridge.send_room_snapshot(7, "room-1", {}), ERR_INVALID_PARAMETER)
 	assert_eq(bridge.request_move(Vector3.ONE), ERR_UNCONFIGURED)
 	bridge.register_peer(7)
-	assert_eq(bridge.send_room_started(7, 3, {}), ERR_INVALID_PARAMETER)
+	assert_eq(bridge.send_room_started(7, 9, {}), ERR_INVALID_PARAMETER)
 	assert_eq(bridge.send_room_joined(7, {}, 0), ERR_INVALID_PARAMETER)
 	assert_eq(bridge.send_room_match_ended(7, 9, {}), ERR_INVALID_PARAMETER)
 	assert_eq(bridge.send_room_snapshot(7, "bad id", {}), ERR_INVALID_PARAMETER)
@@ -109,9 +109,9 @@ func test_room_summary_sanitizing_bounds_payload() -> void:
 	var dirty: Array = [{"room_id": "room-9", "name": "  Bad\u0001 Name  ", "state": &"in_match", "player_count": 99, "max_players": 99, "player_names": ["X".repeat(50), "Second", "Third"], "created_order": 3}]
 	var cleaned: Dictionary = DedicatedServerBridge._sanitize_room_list(dirty)[0]
 	assert_eq(cleaned["name"], "Bad Name")
-	assert_eq(cleaned["player_count"], 2)
-	assert_eq(cleaned["max_players"], 2)
-	assert_eq((cleaned["player_names"] as Array).size(), 2)
+	assert_eq(cleaned["player_count"], 8)
+	assert_eq(cleaned["max_players"], 8)
+	assert_eq((cleaned["player_names"] as Array).size(), 3)
 	assert_eq((cleaned["player_names"] as Array)[0].length(), 24)
 
 
@@ -150,7 +150,7 @@ func test_reconnect_message_wrappers_and_bounds() -> void:
 	assert_eq(bridge.send_session_token(7, ""), ERR_INVALID_PARAMETER)
 	assert_eq(bridge.send_match_resumed(7, {}), ERR_INVALID_PARAMETER)
 	assert_eq(bridge.send_player_replaced_by_ai(7, 0, "AI"), ERR_INVALID_PARAMETER)
-	assert_eq(bridge.send_player_replaced_by_ai(7, 3, "AI"), ERR_INVALID_PARAMETER)
+	assert_eq(bridge.send_player_replaced_by_ai(7, 9, "AI"), ERR_INVALID_PARAMETER)
 	assert_eq(bridge.send_resume_session_result(7, true, room_state, 1, {}, &"", ""), ERR_INVALID_PARAMETER)
 	assert_eq(bridge.send_resume_session_result(7, true, {}, 1, snapshot, &"", ""), ERR_INVALID_PARAMETER)
 	assert_eq(bridge.send_resume_session_result(7, true, room_state, 0, snapshot, &"", ""), ERR_INVALID_PARAMETER)

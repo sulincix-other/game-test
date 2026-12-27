@@ -385,3 +385,26 @@ enable server `[dedicated]` diagnostics.
   `docs/integration/multiplayer_reconnect.md` (skirmish integration hooks),
   `docs/integration/dedicated_server.md` (integration notes),
   `docs/NETWORKING.md` (listen-server protocol).
+
+## Skirmish rooms (P0-05 server core, implemented)
+
+Authoritative 2–8 player skirmish rooms are implemented in the dedicated
+server while the 1v1 duel flow remains unchanged. Details (RPC table, command
+validation, settings, lifecycle, reconnect policy, tests and pending UI/scene
+integration) are in [integration/skirmish_rooms.md](integration/skirmish_rooms.md).
+
+- New server modules: `scripts/networking/skirmish/skirmish_room_simulation.gd`,
+  `skirmish_snapshot.gd`; client mirror: `skirmish_room_client.gd`.
+- New dedicated helpers: `room_roster_support.gd`, `room_chat_relay.gd`,
+  `skirmish_bridge_sanitizer.gd`, `bridge_transport_guard.gd` (keeps the bridge
+  and registry within the script size budget).
+- New config: `max_players_per_room` (2..8, default 8; `--max-players` /
+  `--max-players-per-room`).
+- New ENet test: `tests/multiplayer/run_skirmish_room_test.sh` (headless server
+  + two headless clients + one AI slot; settings, ready-up, snapshots/events,
+  resource/entity convergence, forged command rejection, forfeit result).
+- Limitation: snapshot payloads are dictionary-based and can exceed the ENet
+  MTU once several seats are active (Godot logs an unreliable-packet size
+  warning); next optimization is compact/columnar snapshot encoding or
+  interest filtering. No lobby/HUD/network match scene wiring yet — see the
+  integration doc for lead snippets.

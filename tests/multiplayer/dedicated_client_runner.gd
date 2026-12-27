@@ -192,6 +192,17 @@ func _hero_health(hero: HeroEntity) -> float:
 	return state.get_current_health() if state != null else -1.0
 
 
+func _hero_max_health(hero: HeroEntity) -> float:
+	if hero == null or not is_instance_valid(hero):
+		return 0.0
+	var state: HeroState = hero.get_hero_state()
+	return state.get_max_health() if state != null else 0.0
+
+
+func _hero_at_full_health(hero: HeroEntity) -> bool:
+	return _hero_max_health(hero) > 0.0 and _hero_health(hero) >= _hero_max_health(hero) - 0.01
+
+
 func _flat_distance(a: Vector3, b: Vector3) -> float:
 	var dx: float = a.x - b.x
 	var dz: float = a.z - b.z
@@ -401,7 +412,7 @@ func _run_alpha() -> void:
 	# Beta kills the idle alpha hero with real server-side combat.
 	var ended: bool = await _wait_until(func() -> bool:
 		return duel.is_match_over()
-	, 35.0)
+	, 45.0)
 	if not _check(ended, "alpha sees match end after KO"):
 		return
 	_check(duel.get_winner_slot() == 2, "alpha match winner slot 2")
@@ -412,7 +423,7 @@ func _run_alpha() -> void:
 	_check(_phase_of_duel(duel) == DedicatedRoomClient.Phase.MATCH_OVER, "alpha client phase match_over")
 	_check(duel.get_client().get_match_winner_slot() == 2, "alpha client recorded winner slot 2")
 	_check(_hero_health(duel.get_knight()) <= 0.01, "alpha knight health replicated to 0")
-	_check(_hero_health(duel.get_crimson_knight()) > 99.0, "alpha sees beta health 100")
+	_check(_hero_at_full_health(duel.get_crimson_knight()), "alpha sees beta at full health")
 
 	# Enter on the result overlay -> rematch ready via submit_set_ready(true).
 	var old_id: int = duel.get_instance_id()
@@ -435,8 +446,8 @@ func _run_alpha() -> void:
 	_write_rematch_sync()
 	_check(_phase_of_duel(rematch_duel) == DedicatedRoomClient.Phase.IN_MATCH, "alpha rematch player phase in_match")
 	_check(not rematch_duel.get_hud().is_result_visible(), "alpha rematch result overlay hidden")
-	_check(_hero_health(rematch_duel.get_knight()) > 99.0, "alpha rematch hero at full health")
-	_check(_hero_health(rematch_duel.get_crimson_knight()) > 99.0, "alpha rematch opponent at full health")
+	_check(_hero_at_full_health(rematch_duel.get_knight()), "alpha rematch hero at full health")
+	_check(_hero_at_full_health(rematch_duel.get_crimson_knight()), "alpha rematch opponent at full health")
 	_check(rematch_duel.get_client().get_room_state().get("match_index", 0) == 2, "alpha rematch match_index 2")
 	print("MARKER alpha REMATCH_STARTED")
 
@@ -583,16 +594,17 @@ func _run_beta() -> void:
 	, 2.0)
 	_check(closed, "beta stays in attack range after stop")
 	_check(client.request_attack(1) == OK, "beta attack request accepted")
+	var remote_max_health: float = _hero_max_health(remote_hero)
 	var first_hit: bool = await _wait_until(func() -> bool:
-		return _hero_health(remote_hero) < 99.99
+		return remote_max_health > 0.0 and _hero_health(remote_hero) < remote_max_health - 0.01
 	, 5.0)
 	_check(first_hit, "beta sees first hit damage on alpha")
-	_check(_hero_health(local_hero) > 99.0, "beta hero stays undamaged")
+	_check(_hero_at_full_health(local_hero), "beta hero stays undamaged")
 	print("MARKER beta FIRST_HIT")
 
 	var ended: bool = await _wait_until(func() -> bool:
 		return duel.is_match_over()
-	, 25.0)
+	, 45.0)
 	if not _check(ended, "beta sees match end after KO"):
 		return
 	_check(duel.get_winner_slot() == 2, "beta match winner slot 2")
@@ -601,7 +613,7 @@ func _run_beta() -> void:
 	_check(_phase_of_duel(duel) == DedicatedRoomClient.Phase.MATCH_OVER, "beta client phase match_over")
 	_check(duel.get_client().get_match_winner_slot() == 2, "beta client recorded winner slot 2")
 	_check(_hero_health(remote_hero) <= 0.01, "beta sees alpha health 0")
-	_check(_hero_health(local_hero) > 99.0, "beta hero survives with full health")
+	_check(_hero_at_full_health(local_hero), "beta hero survives with full health")
 
 	# Rematch: Enter -> both ready -> server starts match 2 -> scene reloads fresh.
 	var old_id: int = duel.get_instance_id()
@@ -621,8 +633,8 @@ func _run_beta() -> void:
 	if not _check(rematch_live, "beta rematch receives fresh snapshots"):
 		return
 	_check(not rematch_duel.get_hud().is_result_visible(), "beta rematch result overlay hidden")
-	_check(_hero_health(rematch_duel.get_crimson_knight()) > 99.0, "beta rematch hero at full health")
-	_check(_hero_health(rematch_duel.get_knight()) > 99.0, "beta rematch opponent at full health")
+	_check(_hero_at_full_health(rematch_duel.get_crimson_knight()), "beta rematch hero at full health")
+	_check(_hero_at_full_health(rematch_duel.get_knight()), "beta rematch opponent at full health")
 	_check(rematch_duel.get_client().get_room_state().get("match_index", 0) == 2, "beta rematch match_index 2")
 	print("MARKER beta REMATCH_STARTED")
 	# Wait until alpha has entered the live rematch before leaving, so the

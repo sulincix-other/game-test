@@ -27,6 +27,8 @@ signal attack_requested(peer_id: int, target_slot: int)
 signal resume_session_requested(peer_id: int, token: String, display_name: String)
 signal chat_requested(peer_id: int, channel: StringName, text: String)
 signal chat_history_requested(peer_id: int)
+signal room_settings_requested(peer_id: int, settings: Dictionary)
+signal skirmish_command_requested(peer_id: int, request: Dictionary)
 signal request_rejected(peer_id: int, reason: StringName)
 
 # --- Client-side presentation signals (emitted only on clients) ----------------
@@ -52,10 +54,12 @@ signal resume_session_result_received(ok: bool, room_state: Dictionary, assigned
 signal chat_entries_received(entries: Array)
 signal chat_history_loaded(entries: Array)
 signal chat_notice(code: StringName, message: String)
+signal skirmish_events_received(events: Array)
 
 const SERVER_PEER_ID: int = 1
 const MIN_SLOT: int = 1
 const MAX_SLOT: int = 2
+const MAX_PLAYER_SLOTS: int = 8
 const DRAW_SLOT: int = 0
 const MAX_COORDINATE_ABS: float = 1024.0
 const MAX_FEEDBACK_LENGTH: int = 160
@@ -182,6 +186,14 @@ static func is_valid_target_slot(slot: int) -> bool:
 
 static func is_valid_winner_slot(slot: int) -> bool:
 	return slot >= DRAW_SLOT and slot <= MAX_SLOT
+
+
+static func is_valid_player_slot(slot: int) -> bool:
+	return slot >= MIN_SLOT and slot <= MAX_PLAYER_SLOTS
+
+
+static func is_valid_room_winner_slot(slot: int) -> bool:
+	return slot >= DRAW_SLOT and slot <= MAX_PLAYER_SLOTS
 
 
 static func is_valid_room_id(raw: String) -> bool:
@@ -319,6 +331,27 @@ func request_chat_history() -> Error:
 	return rpc_id(SERVER_PEER_ID, &"submit_chat_history")
 
 
+## Client side: host-only room settings request (map size, seed, teams, AI or
+## open/closed slots, nations). Shape/bounds checked locally and on server.
+func request_room_settings(settings: Dictionary) -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	var safe: Dictionary = SkirmishBridgeSanitizer.sanitize_settings(settings)
+	if safe.is_empty():
+		return ERR_INVALID_PARAMETER
+	return rpc_id(SERVER_PEER_ID, &"submit_room_settings", safe)
+
+
+## Client side: sends one skirmish command intent with a monotonic request id.
+func request_skirmish_command(request: Dictionary) -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	var safe: Dictionary = SkirmishBridgeSanitizer.sanitize_command(request)
+	if safe.is_empty():
+		return ERR_INVALID_PARAMETER
+	return rpc_id(SERVER_PEER_ID, &"submit_skirmish_command", safe)
+
+
 # --- RPCs: client -> server intents (any_peer, sender authenticated) -----------
 
 @rpc("any_peer", "call_remote", "reliable", 0)
@@ -451,6 +484,30 @@ func submit_chat_history() -> void:
 	chat_history_requested.emit(sender)
 
 
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_room_settings(settings: Dictionary) -> void:
+	var sender: int = _accept_lobby_request()
+	if sender == 0:
+		return
+	var safe: Dictionary = SkirmishBridgeSanitizer.sanitize_settings(settings)
+	if safe.is_empty():
+		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
+		return
+	room_settings_requested.emit(sender, safe)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_skirmish_command(request: Dictionary) -> void:
+	var sender: int = _accept_match_request()
+	if sender == 0:
+		return
+	var safe: Dictionary = SkirmishBridgeSanitizer.sanitize_command(request)
+	if safe.is_empty():
+		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
+		return
+	skirmish_command_requested.emit(sender, safe)
+
+
 # --- RPCs: server -> client events (authority only) ----------------------------
 
 @rpc("authority", "call_remote", "reliable", 0)
@@ -480,7 +537,7 @@ func lobby_error(code: StringName, message: String) -> void:
 func room_joined(room_state: Dictionary, assigned_slot: int) -> void:
 	if is_server_side():
 		return
-	if not is_valid_target_slot(assigned_slot) or not _is_room_state(room_state):
+	if not is_valid_player_slot(assigned_slot) or not BridgeTransportGuard.is_room_state(room_state):
 		return
 	room_joined_received.emit(room_state, assigned_slot)
 
@@ -489,7 +546,7 @@ func room_joined(room_state: Dictionary, assigned_slot: int) -> void:
 func room_updated(room_state: Dictionary) -> void:
 	if is_server_side():
 		return
-	if not _is_room_state(room_state):
+	if not BridgeTransportGuard.is_room_state(room_state):
 		return
 	room_updated_received.emit(room_state)
 
@@ -505,7 +562,7 @@ func room_left(reason: StringName) -> void:
 func room_match_starting(room_state: Dictionary) -> void:
 	if is_server_side():
 		return
-	if not _is_room_state(room_state):
+	if not BridgeTransportGuard.is_room_state(room_state):
 		return
 	match_starting_received.emit(room_state)
 
@@ -514,7 +571,7 @@ func room_match_starting(room_state: Dictionary) -> void:
 func room_started(assigned_slot: int, room_state: Dictionary) -> void:
 	if is_server_side():
 		return
-	if not is_valid_target_slot(assigned_slot) or not _is_room_state(room_state):
+	if not is_valid_player_slot(assigned_slot) or not BridgeTransportGuard.is_room_state(room_state):
 		return
 	match_started_received.emit(assigned_slot, room_state)
 
@@ -530,7 +587,7 @@ func room_feedback(message: String, is_error: bool) -> void:
 func room_match_ended(winner_slot: int, final_snapshot: Dictionary) -> void:
 	if is_server_side():
 		return
-	if not is_valid_winner_slot(winner_slot):
+	if not is_valid_room_winner_slot(winner_slot):
 		return
 	match_ended_received.emit(winner_slot, final_snapshot)
 
@@ -578,7 +635,7 @@ func match_paused(pause_state: Dictionary) -> void:
 func match_resumed(room_state: Dictionary) -> void:
 	if is_server_side():
 		return
-	if not _is_room_state(room_state):
+	if not BridgeTransportGuard.is_room_state(room_state):
 		return
 	match_resumed_received.emit(room_state)
 
@@ -587,7 +644,7 @@ func match_resumed(room_state: Dictionary) -> void:
 func player_replaced_by_ai(slot: int, player_name: String) -> void:
 	if is_server_side():
 		return
-	if not is_valid_target_slot(slot):
+	if not is_valid_player_slot(slot):
 		return
 	player_replaced_by_ai_received.emit(slot, RoomRegistry.sanitize_text(player_name, MAX_DISPLAY_NAME_LENGTH, "AI"))
 
@@ -597,9 +654,9 @@ func resume_session_result(ok: bool, room_state: Dictionary, assigned_slot: int,
 	if is_server_side():
 		return
 	if ok:
-		if not is_valid_target_slot(assigned_slot) or not _is_room_state(room_state):
+		if not is_valid_player_slot(assigned_slot) or not BridgeTransportGuard.is_room_state(room_state):
 			return
-		if DuelSnapshot.parse(snapshot).is_empty():
+		if DuelSnapshot.parse(snapshot).is_empty() and SkirmishSnapshot.parse(snapshot).is_empty():
 			return
 		resume_session_result_received.emit(true, room_state, assigned_slot, snapshot, &"", "")
 		return
@@ -639,6 +696,18 @@ func chat_notice_received(code: StringName, message: String) -> void:
 	chat_notice.emit(safe_code, bounded)
 
 
+## Reliable skirmish event batch (building placed/completed, unit trained,
+## research/age, player eliminated, match ended). Sanitized again on receipt.
+@rpc("authority", "call_remote", "reliable", 0)
+func room_skirmish_events(events: Array) -> void:
+	if is_server_side():
+		return
+	var safe: Array = SkirmishBridgeSanitizer.sanitize_events(events)
+	if safe.is_empty():
+		return
+	skirmish_events_received.emit(safe)
+
+
 # --- Server -> client senders (called by DedicatedServer) ----------------------
 
 func send_lobby_welcome(peer_id: int, rooms: Array, server_name: String) -> Error:
@@ -663,7 +732,7 @@ func send_lobby_error(peer_id: int, code: StringName, message: String) -> Error:
 
 
 func send_room_joined(peer_id: int, room_state: Dictionary, assigned_slot: int) -> Error:
-	if not is_valid_target_slot(assigned_slot):
+	if not is_valid_player_slot(assigned_slot) or not BridgeTransportGuard.is_room_state(room_state):
 		return ERR_INVALID_PARAMETER
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
@@ -693,11 +762,13 @@ func send_room_match_starting(peer_id: int, room_state: Dictionary) -> Error:
 
 
 func send_room_started(peer_id: int, assigned_slot: int, room_state: Dictionary) -> Error:
-	if not is_valid_target_slot(assigned_slot):
+	if not is_valid_player_slot(assigned_slot):
 		return ERR_INVALID_PARAMETER
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
 		return error
+	if not BridgeTransportGuard.is_room_state(room_state):
+		return ERR_INVALID_PARAMETER
 	return rpc_id(peer_id, &"room_started", assigned_slot, room_state)
 
 
@@ -709,7 +780,7 @@ func send_room_feedback(peer_id: int, message: String, is_error: bool) -> Error:
 
 
 func send_room_match_ended(peer_id: int, winner_slot: int, final_snapshot: Dictionary) -> Error:
-	if not is_valid_winner_slot(winner_slot):
+	if not is_valid_room_winner_slot(winner_slot):
 		return ERR_INVALID_PARAMETER
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
@@ -720,12 +791,23 @@ func send_room_match_ended(peer_id: int, winner_slot: int, final_snapshot: Dicti
 func send_room_snapshot(peer_id: int, room_id: String, snapshot: Dictionary) -> Error:
 	if not is_valid_room_id(room_id):
 		return ERR_INVALID_PARAMETER
-	if DuelSnapshot.parse(snapshot).is_empty():
+	if DuelSnapshot.parse(snapshot).is_empty() and SkirmishSnapshot.parse(snapshot).is_empty():
 		return ERR_INVALID_PARAMETER
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
 		return error
 	return rpc_id(peer_id, &"room_snapshot", room_id, snapshot)
+
+
+## Sends a bounded reliable skirmish event batch (sanitized before RPC).
+func send_room_events(peer_id: int, events: Array) -> Error:
+	var safe: Array = SkirmishBridgeSanitizer.sanitize_events(events)
+	if safe.is_empty():
+		return ERR_INVALID_PARAMETER
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"room_skirmish_events", safe)
 
 
 func send_room_closed(peer_id: int, reason: StringName) -> Error:
@@ -769,7 +851,7 @@ func send_match_resumed(peer_id: int, room_state: Dictionary) -> Error:
 
 
 func send_player_replaced_by_ai(peer_id: int, slot: int, player_name: String) -> Error:
-	if not is_valid_target_slot(slot):
+	if not is_valid_player_slot(slot):
 		return ERR_INVALID_PARAMETER
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
@@ -779,9 +861,9 @@ func send_player_replaced_by_ai(peer_id: int, slot: int, player_name: String) ->
 
 func send_resume_session_result(peer_id: int, ok: bool, room_state: Dictionary, assigned_slot: int, snapshot: Dictionary, error_code: StringName, message: String) -> Error:
 	if ok:
-		if not is_valid_target_slot(assigned_slot) or room_state.is_empty():
+		if not is_valid_player_slot(assigned_slot) or room_state.is_empty():
 			return ERR_INVALID_PARAMETER
-		if DuelSnapshot.parse(snapshot).is_empty():
+		if DuelSnapshot.parse(snapshot).is_empty() and SkirmishSnapshot.parse(snapshot).is_empty():
 			return ERR_INVALID_PARAMETER
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
@@ -829,59 +911,17 @@ func send_chat_notice(peer_id: int, code: StringName, message: String) -> Error:
 	return rpc_id(peer_id, &"chat_notice_received", _sanitize_chat_code(code), bounded)
 
 
-## Sanitizes a chat entries payload: non-dictionaries and malformed entries are
-## skipped, duplicates by positive id dropped and the list capped at the ring.
+## Sanitizes a chat entries payload (see [method SkirmishBridgeSanitizer.sanitize_chat_entries]).
 static func _sanitize_chat_entries(entries: Array) -> Array:
-	var safe: Array = []
-	var seen: Dictionary = {}
-	var limit: int = mini(entries.size(), ChatHistory.MAX_RAW_ENTRIES)
-	for index: int in range(limit):
-		var item: Variant = entries[index]
-		if not (item is Dictionary):
-			continue
-		var entry: Dictionary = ChatPolicy.sanitize_entry(item as Dictionary)
-		if entry.is_empty() or not ChatPolicy.is_valid_entry(entry):
-			continue
-		var entry_id: int = int(entry["id"])
-		if entry_id > 0:
-			if seen.has(entry_id):
-				continue
-			seen[entry_id] = true
-		if safe.size() >= ChatPolicy.MAX_HISTORY_ENTRIES:
-			break
-		safe.append(entry)
-	return safe
+	return SkirmishBridgeSanitizer.sanitize_chat_entries(entries)
 
 
 static func _sanitize_chat_code(code: Variant) -> StringName:
-	var raw: String = ""
-	if code is StringName or code is String:
-		raw = String(code).strip_edges().to_lower().substr(0, 32)
-	var clean: String = ""
-	for index: int in range(raw.length()):
-		var value: int = raw.unicode_at(index)
-		if (value >= 97 and value <= 122) or value == 95:
-			clean += String.chr(value)
-	return StringName(clean)
+	return SkirmishBridgeSanitizer.sanitize_chat_code(code)
 
 
 func _check_outbound_peer(peer_id: int) -> Error:
-	if not is_server_side():
-		return ERR_UNCONFIGURED
-	if peer_id <= 0 or peer_id == SERVER_PEER_ID:
-		return ERR_INVALID_PARAMETER
-	if not _known_peers.has(peer_id):
-		return ERR_UNAUTHORIZED
-	# Never call rpc_id for a peer that is not on the live transport: Godot
-	# logs an engine error for unknown peer ids.
-	if not multiplayer.has_multiplayer_peer() or multiplayer.multiplayer_peer == null:
-		return ERR_UNCONFIGURED
-	if multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
-		return ERR_UNCONFIGURED
-	var connected_peers: PackedInt32Array = multiplayer.get_peers()
-	if not connected_peers.has(peer_id):
-		return ERR_UNAUTHORIZED
-	return OK
+	return BridgeTransportGuard.check_outbound(self, _known_peers, peer_id)
 
 
 # --- Internal validation -------------------------------------------------------
@@ -931,43 +971,4 @@ func _now_seconds() -> float:
 
 ## Copies a room list into a bounded, key-whitelisted payload safe for clients.
 static func _sanitize_room_list(rooms: Array) -> Array:
-	var safe: Array = []
-	var limit: int = mini(rooms.size(), MAX_ROOMS_PAYLOAD)
-	for index: int in range(limit):
-		var entry: Variant = rooms[index]
-		if not (entry is Dictionary):
-			continue
-		safe.append(_sanitize_room_summary(entry as Dictionary))
-	return safe
-
-
-static func _sanitize_room_summary(source: Dictionary) -> Dictionary:
-	var names: Array = []
-	var raw_names: Variant = source.get("player_names", [])
-	if raw_names is Array:
-		for name_value: Variant in raw_names as Array:
-			if names.size() >= MAX_SLOT:
-				break
-			names.append(RoomRegistry.sanitize_text(str(name_value), MAX_DISPLAY_NAME_LENGTH, DEFAULT_DISPLAY_NAME))
-	var state_value: Variant = source.get("state", RoomRegistry.STATE_WAITING)
-	var state_name: StringName = state_value if state_value is StringName else StringName(str(state_value))
-	return {
-		"room_id": str(source.get("room_id", "")).substr(0, MAX_ROOM_ID_LENGTH),
-		"name": RoomRegistry.sanitize_text(str(source.get("name", "Room")), 32, "Room"),
-		"mode": &"duel",
-		"state": state_name,
-		"player_count": clampi(int(source.get("player_count", 0)), 0, MAX_SLOT),
-		"max_players": MAX_SLOT,
-		"player_names": names,
-		"created_order": int(source.get("created_order", 0)),
-	}
-
-
-static func _is_room_state(room_state: Dictionary) -> bool:
-	if not room_state.has("room_id") or not room_state.has("players") or not room_state.has("state"):
-		return false
-	if typeof(room_state["room_id"]) != TYPE_STRING:
-		return false
-	if not (room_state["players"] is Array):
-		return false
-	return not String(room_state["room_id"]).is_empty()
+	return SkirmishBridgeSanitizer.sanitize_room_list(rooms)
