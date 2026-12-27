@@ -34,6 +34,10 @@ const CONNECT_STEP: float = 1.0
 static func is_multi_layout(definition: MapDefinition) -> bool:
 	if definition == null:
 		return false
+	if definition.map_type_id != &"" and definition.map_type_id != &"mainland":
+		return true
+	if definition.has_ocean() or definition.has_ponds():
+		return true
 	return definition.spawn_points.size() > 2 or definition.map_size_id != MapSizePreset.ID_DUEL
 
 
@@ -63,6 +67,11 @@ static func prepare_template(template: MapDefinition, size_id: StringName, seed:
 	template.river_depth = 0.5
 	template.ford_points = PackedVector2Array()
 	template.ford_radius = MapGenerator.FORD_RADIUS
+	template.extra_water_centers = PackedVector2Array()
+	template.extra_water_radii = PackedFloat32Array()
+	template.land_centers = PackedVector2Array()
+	template.land_radii = PackedFloat32Array()
+	template.land_elevation = 0.35
 	template.ridge_centers = PackedVector2Array()
 	template.ridge_radius = 2.9
 	template.ridge_height = 0.65
@@ -345,9 +354,9 @@ static func _ridge_pair_ok(
 		for spawn: Vector2 in spawns:
 			if hill.distance_to(spawn) < 8.0:
 				return false
-		if hill.distance_to(definition.water_center) < definition.water_radius + definition.ridge_radius + 2.0:
+		if TerrainShape.water_distance(definition, hill.x, hill.y) < definition.ridge_radius + 2.0:
 			return false
-		if TerrainShape.river_distance(definition, hill.x, hill.y) < definition.river_width * 0.5 + definition.ridge_radius + 2.0:
+		if definition.river_points.size() >= 2 and TerrainShape.river_distance(definition, hill.x, hill.y) < definition.river_width * 0.5 + definition.ridge_radius + 2.0:
 			return false
 		for ford: Vector2 in definition.ford_points:
 			if hill.distance_to(ford) < definition.ford_radius + definition.ridge_radius + 1.5:
@@ -387,7 +396,7 @@ static func _generate_forests(
 		var placed: bool = false
 		var outward: Vector2 = origin - center
 		var base_angle: float = atan2(outward.y, outward.x) if outward.length_squared() > 0.01 else 0.0
-		var min_distance: float = radius + 4.0
+		var min_distance: float = radius + 5.2
 		for attempt: int in range(720):
 			var angle: float
 			if attempt < 420:
@@ -440,9 +449,13 @@ static func _forest_zone_ok(
 	if not bounds.grow(-(radius - 1.9)).has_point(candidate):
 		return false
 	for spawn: Vector2 in spawns:
-		if candidate.distance_to(spawn) < radius + 4.2:
+		if candidate.distance_to(spawn) < radius + 5.0:
 			return false
-	if candidate.distance_to(definition.water_center) < maxf(7.0, definition.water_radius + radius + 0.8):
+	if definition.water_radius > 0.0 and candidate.distance_to(definition.water_center) < maxf(7.0, definition.water_radius + radius + 0.8):
+		return false
+	if definition.has_ponds() and TerrainShape.pond_distance(definition, candidate.x, candidate.y) < radius + 1.8:
+		return false
+	if definition.has_ocean() and TerrainShape.water_distance(definition, candidate.x, candidate.y) < radius + 0.9:
 		return false
 	for index: int in range(existing_centers.size()):
 		if candidate.distance_to(existing_centers[index]) < maxf(9.0, radius + existing_radii[index] + 0.4):
@@ -597,9 +610,12 @@ static func build_resource_layout(definition: MapDefinition) -> Array[Dictionary
 	var center: Vector2 = bounds.position + bounds.size * 0.5
 	var zones: Array[Dictionary] = MapGenerator.get_forest_zones(definition)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("bannerfall.multi_layout.%d.%s.%d" % [
+	var seed_text: String = "bannerfall.multi_layout.%d.%s.%d" % [
 		definition.terrain_seed, String(definition.map_size_id), player_count,
-	])
+	]
+	if not definition.is_mainland_type():
+		seed_text += ".%s" % String(definition.map_type_id)
+	rng.seed = hash(seed_text)
 	var placed: Array[Vector2] = []
 	var trees_total: int = _scaled(8 * player_count, multiplier)
 	var stone_total: int = _scaled(2 * player_count, multiplier)
@@ -621,9 +637,10 @@ static func build_resource_layout(definition: MapDefinition) -> Array[Dictionary
 			grove_index += 1
 		for _sheep: int in range(3):
 			_place_near_spawn(result, placed, definition, spawn, spawns, rng, &"sheep", 4.2, 7.0, 110, 110)
-		_place_inner_ring(result, placed, definition, spawn, spawns, center, rng, &"berry", 5.5, 8.5, 320, 380)
-		_place_inner_ring(result, placed, definition, spawn, spawns, center, rng, &"stone", 7.0, 10.0, 450, 550)
-		_place_inner_ring(result, placed, definition, spawn, spawns, center, rng, &"gold", 8.5, 12.0, 500, 650)
+		var coast_level: float = -TerrainShape.ocean_distance(definition, spawn.x, spawn.y) if definition.has_ocean() else 999.0
+		_place_inner_ring(result, placed, definition, spawn, spawns, center, rng, &"berry", 5.5, minf(8.5, coast_level - 0.8), 320, 380)
+		_place_inner_ring(result, placed, definition, spawn, spawns, center, rng, &"stone", 7.0, minf(10.0, coast_level - 0.8), 450, 550)
+		_place_inner_ring(result, placed, definition, spawn, spawns, center, rng, &"gold", 8.5, minf(12.0, coast_level - 0.8), 500, 650)
 	_place_ring_items(result, placed, definition, spawns, center, ring_radius, rng, &"berry", berries_total - player_count, 0.5, 320, 380)
 	_place_ring_items(result, placed, definition, spawns, center, ring_radius, rng, &"stone", stone_total - player_count, 0.0, 450, 550)
 	_place_ring_items(result, placed, definition, spawns, center, ring_radius, rng, &"gold", gold_total - player_count, 0.25, 500, 650)
@@ -726,15 +743,22 @@ static func _place_grove(
 			angle = base_angle + sector + rng.randf_range(-0.6, 0.6)
 		else:
 			angle = rng.randf_range(0.0, TAU)
-		var distance: float = rng.randf_range(GROVE_SPAWN_RANGE.x, GROVE_SPAWN_RANGE.y)
+		var range_min: float = GROVE_SPAWN_RANGE.x
+		var range_max: float = GROVE_SPAWN_RANGE.y
+		if definition.has_ocean():
+			var coast_clearance: float = -TerrainShape.ocean_distance(definition, spawn.x, spawn.y)
+			range_max = clampf(coast_clearance - 2.8, 4.5, range_max)
+			range_min = minf(range_min, range_max)
+		var distance: float = rng.randf_range(range_min, range_max)
 		var anchor: Vector2 = spawn + Vector2(cos(angle), sin(angle)) * distance
 		var rotation: float = rng.randf_range(0.0, TAU)
 		var ring_step: float = TAU / float(maxi(size, 1))
+		var ring_radius: float = GROVE_RADIUS if size >= 3 else 1.35
 		var points: Array[Vector2] = []
 		var ok: bool = true
 		for index: int in range(size):
 			var point_angle: float = rotation + ring_step * float(index)
-			var point: Vector2 = anchor + Vector2(cos(point_angle), sin(point_angle)) * GROVE_RADIUS
+			var point: Vector2 = anchor + Vector2(cos(point_angle), sin(point_angle)) * ring_radius
 			if point.distance_to(spawn) > 19.8:
 				ok = false
 				break
@@ -855,6 +879,22 @@ static func _place_ring_items(
 	amount_max: int
 ) -> void:
 	for index: int in range(maxi(count, 0)):
+		if definition.has_ocean():
+			# Ocean maps: spread contested nodes across all islands.
+			var island_count: int = definition.land_centers.size()
+			var island_index: int = (index + int(round(phase * 8.0))) % maxi(island_count, 1)
+			var anchor: Vector2 = definition.land_centers[island_index]
+			var island_radius: float = definition.land_radii[island_index]
+			for attempt: int in range(360):
+				var angle: float = rng.randf_range(0.0, TAU)
+				var fraction: float = rng.randf_range(0.06, 0.62) if attempt < 280 else rng.randf_range(0.04, 0.78)
+				var candidate: Vector2 = anchor + Vector2(cos(angle), sin(angle)) * island_radius * fraction
+				if not _node_ok(definition, candidate, placed, spawns, SPAWN_CLEARANCE, NODE_SPACING):
+					continue
+				placed.append(candidate)
+				result.append({"kind": kind, "pos": candidate, "amount": rng.randi_range(amount_min, amount_max)})
+				break
+			continue
 		var base_angle: float = TAU * (float(index) + phase) / float(maxi(count, 1))
 		for attempt: int in range(320):
 			var angle: float = base_angle + rng.randf_range(-0.25, 0.25)
@@ -874,21 +914,56 @@ static func _place_fish(
 	rng: RandomNumberGenerator,
 	count: int
 ) -> void:
-	if definition.water_radius <= 0.0:
+	if definition.water_radius > 0.0:
+		var max_radius: float = definition.water_radius - 1.2
+		if max_radius <= 0.2:
+			return
+		for _index: int in range(count):
+			for attempt: int in range(900):
+				var angle: float = rng.randf_range(0.0, TAU)
+				var distance: float = sqrt(rng.randf()) * maxf(max_radius - 0.25, 0.1)
+				if attempt > 400:
+					distance = rng.randf_range(0.5, maxf(max_radius - 0.25, 0.6))
+				var candidate: Vector2 = definition.water_center + Vector2(cos(angle), sin(angle)) * distance
+				if candidate.distance_to(definition.water_center) > max_radius:
+					continue
+				if not TerrainShape.is_water(definition, candidate.x, candidate.y, 0.8):
+					continue
+				var too_close: bool = false
+				for other: Vector2 in placed:
+					if candidate.distance_to(other) < 2.3:
+						too_close = true
+						break
+				if too_close:
+					continue
+				placed.append(candidate)
+				result.append({"kind": &"fish", "pos": candidate, "amount": 400})
+				break
 		return
-	var max_radius: float = definition.water_radius - 1.2
-	if max_radius <= 0.2:
+	# Ponds / ocean archetypes: fish live in the nearest still water body.
+	if not definition.has_ocean() and not definition.has_ponds():
+		return
+	var usable: Rect2 = definition.playable_bounds.grow(-3.0)
+	if usable.size.x <= 2.0 or usable.size.y <= 2.0:
 		return
 	for _index: int in range(count):
 		for attempt: int in range(900):
-			var angle: float = rng.randf_range(0.0, TAU)
-			var distance: float = sqrt(rng.randf()) * maxf(max_radius - 0.25, 0.1)
-			if attempt > 400:
-				distance = rng.randf_range(0.5, maxf(max_radius - 0.25, 0.6))
-			var candidate: Vector2 = definition.water_center + Vector2(cos(angle), sin(angle)) * distance
-			if candidate.distance_to(definition.water_center) > max_radius:
+			var candidate: Vector2
+			if definition.has_ocean() and not definition.has_ponds():
+				candidate = Vector2(
+					rng.randf_range(usable.position.x, usable.end.x),
+					rng.randf_range(usable.position.y, usable.end.y)
+				)
+			else:
+				var pond_count: int = maxi(definition.extra_water_centers.size(), 1)
+				var pond_index: int = rng.randi_range(0, pond_count - 1)
+				var pond_radius: float = definition.extra_water_radii[pond_index] if pond_index < definition.extra_water_radii.size() else 3.0
+				var angle: float = rng.randf_range(0.0, TAU)
+				var distance: float = sqrt(rng.randf()) * maxf(pond_radius - 1.1, 0.4)
+				candidate = definition.extra_water_centers[pond_index] + Vector2(cos(angle), sin(angle)) * distance
+			if not TerrainShape.is_naval_water(definition, candidate.x, candidate.y, 0.75):
 				continue
-			if not TerrainShape.is_water(definition, candidate.x, candidate.y, 0.8):
+			if TerrainShape.is_river(definition, candidate.x, candidate.y):
 				continue
 			var too_close: bool = false
 			for other: Vector2 in placed:

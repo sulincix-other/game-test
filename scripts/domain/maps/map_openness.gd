@@ -29,8 +29,7 @@ static func central_plain_radius(definition: MapDefinition) -> float:
 ## forest canopy discs and ridge hill footprints. Bounds are not included.
 static func obstacle_clearance(definition: MapDefinition, point: Vector2, include_river: bool = true) -> float:
 	var clearance: float = INF
-	if definition.water_radius > 0.0:
-		clearance = minf(clearance, TerrainShape.water_distance(definition, point.x, point.y))
+	clearance = minf(clearance, TerrainShape.water_distance(definition, point.x, point.y))
 	if include_river and definition.river_points.size() >= 2:
 		if not TerrainShape.is_ford(definition, point.x, point.y):
 			clearance = minf(clearance, TerrainShape.river_distance(definition, point.x, point.y) - definition.river_width * 0.5)

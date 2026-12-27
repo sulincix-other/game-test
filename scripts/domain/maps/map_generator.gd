@@ -67,9 +67,26 @@ static func create_definition(seed: int, base: MapDefinition = null) -> MapDefin
 
 
 ## Generates a validated match map for [param size_id] and [param player_count]
-## (0 = preset capacity). Legacy duel + 2 players delegates to
-## [method create_definition] and stamps explicit two-player spawn data.
+## (0 = preset capacity) for the requested map archetype [param map_type_id].
+## Empty/unknown ids resolve to the default `mainland` open-field valley, whose
+## output is unchanged from the legacy generator.
 static func generate_for_match(
+	seed: int,
+	size_id: StringName,
+	player_count: int = 0,
+	base: MapDefinition = null,
+	map_type_id: StringName = &""
+) -> MapDefinition:
+	var archetype: MapArchetype = MapArchetypeRegistry.get_archetype(map_type_id)
+	if archetype == null:
+		return generate_mainland(seed, size_id, player_count, base)
+	return archetype.generate(seed, size_id, player_count, base)
+
+
+## Default `mainland` archetype generator: one lake, corner-cut river with wide
+## fords, one low ridge pair and edge-biased compact forests. Duel size
+## delegates to [method create_definition] and stamps explicit spawn data.
+static func generate_mainland(
 	seed: int, size_id: StringName, player_count: int = 0, base: MapDefinition = null
 ) -> MapDefinition:
 	var normalized: StringName = MapSizePreset.normalize(size_id)
@@ -80,6 +97,7 @@ static func generate_for_match(
 		var duel: MapDefinition = create_definition(seed, base)
 		duel.map_size_id = MapSizePreset.ID_DUEL
 		duel.player_capacity = 2
+		duel.map_type_id = MapArchetypeRegistry.DEFAULT_ID
 		duel.spawn_points = PackedVector2Array([duel.get_spawn_xz(0), duel.get_spawn_xz(1)])
 		return duel
 	var template: MapDefinition = base.duplicate(true) if base != null else _default_template()
@@ -180,6 +198,11 @@ static func _clear_layout(definition: MapDefinition) -> void:
 	definition.river_depth = 0.5
 	definition.ford_points = PackedVector2Array()
 	definition.ford_radius = FORD_RADIUS
+	definition.extra_water_centers = PackedVector2Array()
+	definition.extra_water_radii = PackedFloat32Array()
+	definition.land_centers = PackedVector2Array()
+	definition.land_radii = PackedFloat32Array()
+	definition.map_type_id = MapArchetypeRegistry.DEFAULT_ID
 	definition.ridge_centers = PackedVector2Array()
 	definition.ridge_radius = 3.2
 	definition.ridge_height = 1.9
@@ -490,7 +513,7 @@ static func _generate_forests(definition: MapDefinition, spawn: Vector2, opposin
 				angle = base_angle + rng.randf_range(-1.2, 1.2)
 			else:
 				angle = rng.randf_range(0.0, TAU)
-			var distance: float = rng.randf_range(radius + 2.8, radius + 6.2)
+			var distance: float = rng.randf_range(radius + 4.6, radius + 7.6)
 			var candidate: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
 			if not _forest_zone_ok(definition, candidate, radius, spawn, opposing, centers, radii, limits, edge_band):
 				continue
@@ -559,7 +582,7 @@ static func _forest_zone_ok(
 	# decorative tree ring fits (at most a tiny overhang is clipped).
 	if not bounds.grow(-(radius - 1.9)).has_point(candidate):
 		return false
-	if candidate.distance_to(spawn) < radius + 3.0 or candidate.distance_to(opposing) < radius + 3.0:
+	if candidate.distance_to(spawn) < radius + 4.8 or candidate.distance_to(opposing) < radius + 4.8:
 		return false
 	if candidate.distance_to(definition.water_center) < maxf(7.0, definition.water_radius + radius + 0.8):
 		return false

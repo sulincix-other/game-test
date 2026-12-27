@@ -10,11 +10,34 @@ func test_test_valley_definition_loads_and_is_valid() -> void:
 	if map == null:
 		return
 	assert_eq(map.map_id, &"map.test_valley")
-	assert_eq(map.ground_size, Vector2(48.0, 44.0))
-	assert_eq(map.playable_bounds, Rect2(-22.0, -19.0, 44.0, 38.0))
+	assert_eq(map.map_size_id, &"duel")
+	assert_eq(map.ground_size, Vector2(72.0, 66.0))
+	assert_eq(map.playable_bounds, Rect2(-32.0, -29.0, 64.0, 58.0))
 	assert_true(map.is_valid(), "test valley should validate: %s" % str(map.validate()))
 	var ground_rect := Rect2(-map.ground_size * 0.5, map.ground_size)
 	assert_true(ground_rect.encloses(map.playable_bounds), "playable bounds must stay on the ground")
+
+
+## Authored Test Valley is an open-field map: open central plain, compact
+## edge-biased woods, low off-centre ridges and wide multiple fords.
+func test_test_valley_is_open_field() -> void:
+	var map: MapDefinition = load(MAP_PATH) as MapDefinition
+	if map == null:
+		return
+	assert_eq(map.ford_points.size(), MapGenerator.ford_count_for_preset(MapSizePreset.ID_DUEL), "duel has 2 fords")
+	assert_true(map.ford_radius >= 2.6, "duel fords are wide")
+	assert_true(map.ridge_centers.size() == 2 and map.pass_points.size() == 1, "one low ridge pair")
+	assert_true(map.ridge_height <= 0.75 + 0.001 and map.ridge_radius <= 3.2 + 0.001, "ridge is low and compact")
+	assert_eq(map.forest_centers.size(), MapGenerator.TREE_ZONE_COUNT, "duel keeps 3 forest zones")
+	for radius: float in map.forest_radii:
+		assert_true(radius <= 4.8 + 0.001, "forest zones are compact (%.2f)" % radius)
+	var metrics: Dictionary = MapOpenness.metrics(map)
+	assert_greater(float(metrics["open_area_fraction"]), 0.87, "test valley open area")
+	assert_greater(float(metrics["central_plain_open_fraction"]), 0.999, "central plain fully open")
+	assert_greater(float(metrics["min_spawn_lane_width"]), 6.0, "wide spawn lane")
+	assert_true(float(metrics["forest_coverage_fraction"]) < 0.06, "forests stay a small fraction")
+	assert_eq(int(metrics["ford_count"]), 2, "metric sees 2 fords")
+	assert_almost_eq(float(metrics["min_ford_width"]), map.ford_radius * 2.0, 0.001, "ford width metric")
 
 
 func test_map_definition_validation_rejects_bad_layouts() -> void:

@@ -81,7 +81,7 @@ func test_generate_for_match_works_with_authored_base() -> void:
 	var generated: MapDefinition = MapGenerator.generate_for_match(9001, &"huge", 8, base)
 	assert_eq(MapGenerator.validate_multiplayer_definition(generated), PackedStringArray(), "huge from authored base validates")
 	assert_eq(generated.spawn_points.size(), 8)
-	assert_true(generated.water_radius >= 5.5 and generated.water_radius <= 7.0, "huge lake radius 5.5..7.0")
+	assert_true(generated.water_radius >= 5.2 and generated.water_radius <= 6.4, "huge lake radius 5.2..6.4")
 	assert_eq(generated.nav_cell_size, base.nav_cell_size, "nav settings inherited from base")
 	assert_eq(base.spawn_points.size(), 0, "base definition untouched")
 
@@ -123,39 +123,58 @@ func _assert_map_invariants(definition: MapDefinition, label: String) -> void:
 			assert_greater(spawn.distance_to(spawns[other]), 8.0, "%s spawns %d/%d >= 8 m" % [label, index, other])
 		for ridge: Vector2 in definition.ridge_centers:
 			assert_greater(spawn.distance_to(ridge), definition.ridge_radius * 0.5 + 2.5, "%s spawn %d clear of ridge core" % [label, index])
+	var plain_radius: float = MapOpenness.central_plain_radius(definition)
 	var off_center: float = definition.water_center.distance_to(center)
-	assert_greater(off_center, 2.0, "%s lake off-center" % label)
+	assert_greater(off_center, plain_radius + definition.water_radius, "%s lake outside central plain" % label)
 	var huge: bool = size_id == &"huge"
 	if huge:
-		assert_true(definition.water_radius >= 5.5 and definition.water_radius <= 7.0, "%s huge lake radius" % label)
+		assert_true(definition.water_radius >= 5.2 and definition.water_radius <= 6.4, "%s huge lake radius" % label)
 	else:
 		assert_true(definition.water_radius >= 4.2 and definition.water_radius <= 5.2, "%s lake radius" % label)
 	assert_true(bounds.grow(-(definition.water_radius + 0.5)).has_point(definition.water_center), "%s lake inside bounds" % label)
 	for spawn: Vector2 in spawns:
-		assert_greater(definition.water_center.distance_to(spawn), ring_radius * 0.45, "%s lake avoids spawn zone" % label)
+		assert_greater(definition.water_center.distance_to(spawn), definition.water_radius + 8.0, "%s lake avoids spawn zone" % label)
 	assert_true(definition.river_points.size() >= 3, "%s river polyline" % label)
 	var river_start: Vector2 = definition.river_points[0]
 	var river_end: Vector2 = definition.river_points[definition.river_points.size() - 1]
 	assert_less_equal(_edge_distance(bounds, river_start), 0.1, "%s river starts on edge" % label)
 	assert_less_equal(_edge_distance(bounds, river_end), 0.1, "%s river ends on edge" % label)
 	assert_greater(river_start.distance_to(river_end), minf(bounds.size.x, bounds.size.y) * 0.4, "%s river spans map" % label)
-	assert_true(definition.ford_points.size() >= 2 and definition.ford_points.size() <= 4, "%s 2-4 fords" % label)
-	for ford: Vector2 in definition.ford_points:
+	assert_eq(definition.ford_points.size(), MapGenerator.ford_count_for_preset(size_id), "%s ford count" % label)
+	assert_true(definition.ford_radius >= 2.6, "%s fords widened" % label)
+	var min_ford_gap: float = definition.ford_radius * 2.0
+	for ford_index: int in range(definition.ford_points.size()):
+		var ford: Vector2 = definition.ford_points[ford_index]
 		assert_less_equal(TerrainShape.river_distance(definition, ford.x, ford.y), 0.05, "%s ford on centerline" % label)
 		assert_true(TerrainShape.is_ford(definition, ford.x, ford.y), "%s ford flag" % label)
 		assert_false(TerrainShape.is_water(definition, ford.x, ford.y, 0.0), "%s ford walkable" % label)
 		assert_true(bounds.grow(-2.0).has_point(ford), "%s ford inside bounds" % label)
-	assert_true(definition.ridge_centers.size() >= 2 and definition.ridge_centers.size() % 2 == 0, "%s ridge pairs" % label)
+		for other_index: int in range(ford_index + 1, definition.ford_points.size()):
+			assert_true(ford.distance_to(definition.ford_points[other_index]) >= min_ford_gap - 0.01, "%s fords spaced apart" % label)
+	assert_true(definition.ridge_centers.size() >= 2 and definition.ridge_centers.size() <= 4, "%s 1-2 ridge pairs" % label)
+	assert_true(definition.ridge_centers.size() % 2 == 0, "%s ridge pairs even" % label)
+	assert_true(definition.ridge_radius >= 2.6 - 0.001 and definition.ridge_radius <= 3.2 + 0.001, "%s ridge radius compact" % label)
+	assert_true(definition.ridge_height >= 0.55 - 0.001 and definition.ridge_height <= 0.75 + 0.001, "%s ridge height low" % label)
+	for ridge: Vector2 in definition.ridge_centers:
+		assert_greater(ridge.distance_to(center), plain_radius + definition.ridge_radius, "%s ridge outside central plain" % label)
 	assert_eq(definition.pass_points.size(), definition.ridge_centers.size() / 2, "%s one pass per pair" % label)
 	for pair_index: int in range(definition.pass_points.size()):
 		var c1: Vector2 = definition.ridge_centers[pair_index * 2]
 		var c2: Vector2 = definition.ridge_centers[pair_index * 2 + 1]
 		var gap: float = c1.distance_to(c2) - definition.ridge_radius * 2.0
-		assert_true(gap >= 2.6 - 0.001, "%s ridge pair %d gap %.2f" % [label, pair_index, gap])
+		assert_true(gap >= 5.0 - 0.001, "%s ridge pair %d gap %.2f" % [label, pair_index, gap])
 		var pass_point: Vector2 = definition.pass_points[pair_index]
 		assert_false(TerrainShape.is_water(definition, pass_point.x, pass_point.y, 0.0), "%s pass dry" % label)
 		for spawn: Vector2 in spawns:
 			assert_greater(pass_point.distance_to(spawn), 4.4, "%s pass clear of spawns" % label)
+	assert_eq(definition.forest_centers.size(), spawns.size(), "%s one edge forest per spawn" % label)
+	var edge_band: float = minf(bounds.size.x, bounds.size.y) * 0.36
+	for index: int in range(definition.forest_centers.size()):
+		var forest_center: Vector2 = definition.forest_centers[index]
+		var forest_radius: float = definition.forest_radii[index]
+		assert_true(forest_radius <= 4.8 + 0.001, "%s forest %d compact radius" % [label, index])
+		assert_greater(forest_center.distance_to(center), plain_radius + forest_radius, "%s forest %d outside central plain" % [label, index])
+		assert_less_equal(_edge_distance(bounds, forest_center), edge_band + 0.01, "%s forest %d edge-biased" % [label, index])
 	for spawn: Vector2 in spawns:
 		var nearest_forest: float = INF
 		for forest_center: Vector2 in definition.forest_centers:
@@ -178,7 +197,7 @@ func _assert_layout(definition: MapDefinition, layout: Array[Dictionary], label:
 		&"sheep": 3 * count,
 		&"deer": int(ceil(float(count) * multiplier)),
 		&"boar": int(ceil(float(count) * multiplier)),
-		&"fish": 5 if size_id == &"huge" else 3,
+		&"fish": MultiplayerMapBuilder.fish_total(multiplier),
 	}
 	var counts: Dictionary = {}
 	var positions: Array[Vector2] = []
@@ -314,8 +333,58 @@ func _expected_total(size_id: StringName, count: int) -> int:
 	var total: int = int(ceil(8.0 * float(count) * mult)) + 2 * count + 3 * count
 	total += int(ceil(float(count) * mult)) * 2
 	total += int(ceil(2.0 * float(count) * mult)) * 3
-	total += 5 if size_id == &"huge" else 3
+	total += MultiplayerMapBuilder.fish_total(mult)
 	return total
+
+
+## Open-field pass: per-preset openness thresholds over full-capacity maps.
+func test_open_field_metrics_meet_preset_thresholds() -> void:
+	var min_open: Dictionary = {
+		&"four": 0.90, &"six": 0.91, &"eight": 0.92, &"huge": 0.94,
+	}
+	for size_id: StringName in SWEEP_PRESETS:
+		var capacity: int = MapSizePreset.get_capacity(size_id)
+		for seed_value: int in [1, 317, 9001]:
+			var definition: MapDefinition = MapGenerator.generate_for_match(seed_value, size_id, capacity)
+			var label: String = "%s seed %d" % [String(size_id), seed_value]
+			var metrics: Dictionary = MapOpenness.metrics(definition)
+			assert_greater(float(metrics["open_area_fraction"]), float(min_open[size_id]), "%s open area" % label)
+			assert_greater(float(metrics["central_plain_open_fraction"]), 0.999, "%s central plain open" % label)
+			assert_greater(float(metrics["min_spawn_lane_width"]), 6.0, "%s spawn lane width" % label)
+			assert_true(float(metrics["forest_coverage_fraction"]) < 0.05, "%s forest coverage" % label)
+			assert_true(float(metrics["constricted_fraction"]) < 0.15, "%s constricted area small" % label)
+			assert_true(float(metrics["blocked_fraction"]) < 0.06, "%s blocked water small" % label)
+			assert_true(float(metrics["cover_fraction"]) < 0.08, "%s cover small" % label)
+			assert_eq(int(metrics["ford_count"]), MapGenerator.ford_count_for_preset(size_id), "%s metric ford count" % label)
+			assert_greater(float(metrics["min_ford_width"]), 5.0, "%s wide fords" % label)
+			assert_eq(int(metrics["forest_zone_count"]), capacity, "%s one zone per spawn" % label)
+			var pairs: Array = metrics["pair_lane_widths"] as Array
+			assert_eq(pairs.size(), capacity * (capacity - 1) / 2, "%s every spawn pair measured" % label)
+
+
+## Every preset keeps at least the legacy resource counts and scales up with size.
+func test_resource_multipliers_never_reduce_counts() -> void:
+	var legacy_multiplier: float = 1.0
+	for size_id: StringName in SWEEP_PRESETS:
+		var preset: Dictionary = MapSizePreset.get_preset(size_id)
+		var mult: float = float(preset["resource_multiplier"])
+		assert_greater(mult, legacy_multiplier, "%s multiplier above legacy" % String(size_id))
+		var capacity: int = MapSizePreset.get_capacity(size_id)
+		for kind: StringName in [&"tree", &"stone", &"gold", &"berry", &"deer", &"boar"]:
+			var base: int = capacity * 8 if kind == &"tree" else (capacity * 2 if kind in [&"stone", &"gold", &"berry"] else capacity)
+			assert_true(
+				MultiplayerMapBuilder._scaled(base, mult) >= MultiplayerMapBuilder._scaled(base, legacy_multiplier),
+				"%s %s count not reduced" % [String(size_id), String(kind)]
+			)
+	var duel: MapDefinition = MapGenerator.create_definition(317)
+	var layout: Array[Dictionary] = MapGenerator.build_resource_layout(duel)
+	assert_eq(layout.size(), MapGenerator.NODE_TOTAL, "duel keeps full legacy node total (55)")
+	var trees: int = 0
+	for entry: Dictionary in layout:
+		if entry["kind"] as StringName == &"tree":
+			trees += 1
+	assert_eq(trees, 24, "duel keeps 24 trees (8 per zone)")
+	assert_eq(duel.forest_centers.size(), 3, "duel keeps 3 forest zones")
 
 
 func _edge_distance(rect: Rect2, point: Vector2) -> float:

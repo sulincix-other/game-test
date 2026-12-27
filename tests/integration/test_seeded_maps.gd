@@ -64,9 +64,55 @@ func _land_layout_positions(definition: MapDefinition) -> Array[Vector2]:
 	return result
 
 
+func _segment_crosses_river(definition: MapDefinition, a: Vector2, b: Vector2) -> bool:
+	var delta: Vector2 = b - a
+	var steps: int = maxi(int(ceil(delta.length() / 0.25)), 1)
+	for index: int in range(1, steps):
+		var point: Vector2 = a + delta * (float(index) / float(steps))
+		if TerrainShape.is_river(definition, point.x, point.y):
+			return true
+	return false
+
+
+## Dry landing spot just across the river from a ford whose straight line from
+## [param from] crosses river water (requires that ford crossing).
+func _ford_side_target(definition: MapDefinition, from: Vector2) -> Vector2:
+	var points: PackedVector2Array = definition.river_points
+	var bounds: Rect2 = definition.playable_bounds.grow(-1.6)
+	var half: float = definition.river_width * 0.5
+	for ford: Vector2 in definition.ford_points:
+		var best_tangent := Vector2.RIGHT
+		var best_distance: float = INF
+		for index: int in range(points.size() - 1):
+			var a: Vector2 = points[index]
+			var b: Vector2 = points[index + 1]
+			var ab: Vector2 = b - a
+			var length_sq: float = ab.length_squared()
+			var t: float = 0.0 if length_sq <= 0.0001 else clampf((ford - a).dot(ab) / length_sq, 0.0, 1.0)
+			var closest: Vector2 = a + ab * t
+			var distance: float = ford.distance_to(closest)
+			if distance < best_distance and length_sq > 0.0001:
+				best_distance = distance
+				best_tangent = ab.normalized()
+		var normal := Vector2(-best_tangent.y, best_tangent.x)
+		for extra: float in [half + 2.6, half + 3.6, half + 5.0, half + 1.8]:
+			for sign_value: float in [1.0, -1.0]:
+				var candidate: Vector2 = ford + normal * sign_value * extra
+				if not bounds.has_point(candidate):
+					continue
+				if TerrainShape.is_water(definition, candidate.x, candidate.y, 0.0) or TerrainShape.is_ford(definition, candidate.x, candidate.y):
+					continue
+				if _segment_crosses_river(definition, from, candidate):
+					return candidate
+	return Vector2.INF
+
+
 ## First dry resource position whose straight line from [param from] crosses
 ## river water (not a ford or the lake), i.e. requires a ford crossing.
 func _find_across_river_target(definition: MapDefinition, from: Vector2) -> Vector2:
+	var ford_target: Vector2 = _ford_side_target(definition, from)
+	if is_finite(ford_target.x):
+		return ford_target
 	for pos: Vector2 in _land_layout_positions(definition):
 		var delta: Vector2 = pos - from
 		var distance: float = delta.length()
@@ -81,6 +127,24 @@ func _find_across_river_target(definition: MapDefinition, from: Vector2) -> Vect
 				break
 		if crosses_river:
 			return pos
+	# Open-field maps corner-cut the river; fall back to any dry landing spot
+	# on the far side whose straight line from [param from] crosses river water.
+	var bounds: Rect2 = definition.playable_bounds.grow(-2.0)
+	var z: float = bounds.position.y
+	while z <= bounds.end.y:
+		var x: float = bounds.position.x
+		while x <= bounds.end.x:
+			var candidate := Vector2(x, z)
+			var delta: Vector2 = candidate - from
+			var distance: float = delta.length()
+			if distance >= 8.0 and not TerrainShape.is_water(definition, x, z, 0.0) and not TerrainShape.is_ford(definition, x, z):
+				var steps: int = maxi(int(ceil(distance / 0.25)), 1)
+				for index: int in range(1, steps):
+					var point: Vector2 = from + delta * (float(index) / float(steps))
+					if TerrainShape.is_river(definition, point.x, point.y):
+						return candidate
+			x += 1.0
+		z += 1.0
 	return Vector2.INF
 
 
@@ -173,7 +237,7 @@ func test_authored_scene_water_nodes_and_navigation_through_fords() -> void:
 	assert_true(sampled >= 10, "sampled at least 10 land nodes")
 	assert_greater(float(reached) / float(sampled), 0.799, ">= 80%% of land sample paths reachable (%d/%d)" % [reached, sampled])
 	var river_target: Vector2 = _find_across_river_target(definition, Vector2(spawn.x, spawn.z))
-	assert_true(is_finite(river_target.x), "found a resource across the river")
+	assert_true(is_finite(river_target.x), "found a dry target across the river")
 	if not is_finite(river_target.x):
 		return
 	var target_vec := Vector3(river_target.x, 0.0, river_target.y)

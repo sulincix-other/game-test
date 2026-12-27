@@ -19,6 +19,8 @@ extends Resource
 ## two-spawn behavior (`spawn_position` + `opposing_spawn`/mirror formula).
 @export var spawn_points: PackedVector2Array = []
 @export var map_size_id: StringName = &"duel"
+## Map archetype id (`mainland`, `ponds`, `island`, `sea`, `oasis`).
+@export var map_type_id: StringName = &"mainland"
 @export_range(2, 8, 1) var player_capacity: int = 2
 @export_range(0.1, 5.0, 0.05) var nav_agent_radius: float = 0.75
 @export_range(0.5, 5.0, 0.1) var nav_agent_height: float = 2.0
@@ -37,6 +39,17 @@ extends Resource
 @export var river_depth: float = 0.5
 @export var ford_points: PackedVector2Array = []
 @export var ford_radius: float = 1.8
+
+# --- Archetype ponds & ocean islands ----------------------------------------
+## Extra ponds (ponds / oasis archetypes); radii parallel to centers.
+@export var extra_water_centers: PackedVector2Array = []
+@export var extra_water_radii: PackedFloat32Array = []
+## Ocean islands: when non-empty, land is the union of these discs and
+## everything outside them is ocean flooded to `water_level`.
+@export var land_centers: PackedVector2Array = []
+@export var land_radii: PackedFloat32Array = []
+## Island plateau height above `water_level` (0.35 -> top at y = 0.0).
+@export_range(0.05, 3.0, 0.05) var land_elevation: float = 0.35
 
 # --- Ridges and passes ------------------------------------------------------
 @export var ridge_centers: PackedVector2Array = []
@@ -89,6 +102,7 @@ func validate() -> PackedStringArray:
 	if nav_cell_size <= 0.0 or nav_cell_height <= 0.0:
 		errors.append("navigation cell dimensions must be positive.")
 	_validate_water(ground_rect, errors)
+	_validate_archetype_water(ground_rect, errors)
 	_validate_ridges(ground_rect, errors)
 	_validate_layout_points(ground_rect, errors)
 	_validate_forests(errors)
@@ -102,11 +116,92 @@ func is_valid() -> bool:
 
 
 func has_water() -> bool:
-	return water_radius > 0.0 or river_points.size() >= 2
+	return water_radius > 0.0 or river_points.size() >= 2 or has_ponds() or has_ocean()
 
 
 func has_river() -> bool:
 	return river_points.size() >= 2
+
+
+## True when extra ponds are configured (parallel centers/radii).
+func has_ponds() -> bool:
+	return extra_water_centers.size() > 0 and extra_water_centers.size() == extra_water_radii.size()
+
+
+## True when terrain outside `land_centers` discs is ocean.
+func has_ocean() -> bool:
+	return land_centers.size() > 0 and land_centers.size() == land_radii.size()
+
+
+## True when this is the default open-field valley archetype.
+func is_mainland_type() -> bool:
+	return map_type_id == &"" or map_type_id == &"mainland"
+
+
+## Still water bodies for presentation/query consumers. Main lake = `lake`,
+## extra ponds = `pond`, plus one `ocean` entry (with `islands` count) when the
+## map has ocean.
+func get_water_bodies() -> Array[Dictionary]:
+	var bodies: Array[Dictionary] = []
+	if water_radius > 0.0:
+		bodies.append({"kind": &"lake", "center": water_center, "radius": water_radius})
+	if has_ponds():
+		for index: int in range(extra_water_centers.size()):
+			bodies.append({
+				"kind": &"pond",
+				"center": extra_water_centers[index],
+				"radius": extra_water_radii[index],
+			})
+	if has_ocean():
+		var center: Vector2 = playable_bounds.position + playable_bounds.size * 0.5
+		bodies.append({
+			"kind": &"ocean",
+			"center": center,
+			"radius": 0.0,
+			"islands": land_centers.size(),
+		})
+	return bodies
+
+
+## Land discs (islands) of an ocean map: `{center, radius}` entries.
+func get_land_bodies() -> Array[Dictionary]:
+	var bodies: Array[Dictionary] = []
+	if not has_ocean():
+		return bodies
+	for index: int in range(land_centers.size()):
+		bodies.append({"center": land_centers[index], "radius": land_radii[index]})
+	return bodies
+
+
+func _validate_archetype_water(ground_rect: Rect2, errors: PackedStringArray) -> void:
+	if not MapArchetypeRegistry.get_ids().has(map_type_id):
+		errors.append("map_type_id must be a known map archetype.")
+	if extra_water_centers.size() != extra_water_radii.size():
+		errors.append("extra_water_radii must match extra_water_centers length.")
+	if extra_water_centers.size() > 12:
+		errors.append("at most 12 extra ponds are supported.")
+	for index: int in range(mini(extra_water_centers.size(), extra_water_radii.size())):
+		var radius: float = extra_water_radii[index]
+		if radius <= 0.0 or radius > 30.0:
+			errors.append("extra_water_radii must be within 0..30.")
+			break
+		if not ground_rect.has_point(extra_water_centers[index]):
+			errors.append("extra_water_centers must stay inside ground_size.")
+			break
+	if land_centers.size() != land_radii.size():
+		errors.append("land_radii must match land_centers length.")
+	if land_centers.size() > 16:
+		errors.append("at most 16 ocean islands are supported.")
+	for index: int in range(mini(land_centers.size(), land_radii.size())):
+		var radius: float = land_radii[index]
+		if radius < 1.0 or radius > 120.0:
+			errors.append("land_radii must be within 1..120.")
+			break
+		if not playable_bounds.has_point(land_centers[index]):
+			errors.append("land_centers must stay inside playable_bounds.")
+			break
+	if not is_finite(land_elevation) or land_elevation <= 0.0:
+		errors.append("land_elevation must be positive.")
 
 
 func _validate_water(ground_rect: Rect2, errors: PackedStringArray) -> void:

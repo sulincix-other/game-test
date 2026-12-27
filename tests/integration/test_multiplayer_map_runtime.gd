@@ -175,5 +175,5 @@ func _expected_node_count(size_id: StringName, count: int) -> int:
 	var total: int = int(ceil(8.0 * float(count) * mult)) + 2 * count + 3 * count
 	total += int(ceil(float(count) * mult)) * 2
 	total += int(ceil(2.0 * float(count) * mult)) * 3
-	total += 5 if size_id == &"huge" else 3
+	total += MultiplayerMapBuilder.fish_total(mult)
 	return total

@@ -57,6 +57,14 @@ func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	return null
 
 
+## Root building that can currently train workers (town center; legacy campfire).
+func _worker_trainer(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+	for building: BuildingEntity in world.get_buildings(player_id):
+		if building.definition != null and building.definition.trains.has(&"unit.worker"):
+			return building
+	return _campfire(world, player_id)
+
+
 func _workers(world: SkirmishWorld, player_id: int) -> Array[SkirmishUnitEntity]:
 	var result: Array[SkirmishUnitEntity] = []
 	for unit: SkirmishUnitEntity in world.get_units(player_id):
@@ -781,11 +789,11 @@ func test_per_player_ai_economies_and_nation_resolution() -> void:
 	for player_id: int in [1, 2, 3, 4]:
 		res_before[player_id] = world.get_player_resources(player_id).duplicate()
 	# Human player 1 spends only from its own wallet.
-	var camp1: BuildingEntity = _campfire(world, 1)
+	var camp1: BuildingEntity = _worker_trainer(world, 1)
 	assert_not_null(camp1)
 	if camp1 != null:
 		var train: Dictionary = world.request_train(1, camp1.entity_id, &"unit.worker")
-		assert_true(bool(train.get("ok", false)), "player 1 trains worker from campfire")
+		assert_true(bool(train.get("ok", false)), "player 1 trains worker from its root building")
 		var res1_after: Dictionary = world.get_player_resources(1)
 		assert_true(
 			_resource_total(res1_after) < _resource_total(res_before[1] as Dictionary),

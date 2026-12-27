@@ -13,11 +13,17 @@ is the single table for selectable sizes. Playable bounds are always
 
 | id | label | short | max players | ground | playable | ring radius | subdivisions | resource mult |
 |---|---|---|---|---|---|---|---|---|
-| `duel` | 2 Players | 2P | 2 | 48×44 | 44×38 | 11.5 | 24 | 1.0 |
-| `four` | 4 Players | 4P | 4 | 68×64 | 64×58 | 19.0 | 32 | 1.0 |
-| `six` | 6 Players | 6P | 6 | 84×78 | 78×72 | 24.5 | 40 | 1.0 |
-| `eight` | 8 Players | 8P | 8 | 100×92 | 94×86 | 31.0 | 48 | 1.0 |
-| `huge` | Huge (Devasa) | HUGE | 8 | 132×124 | 124×116 | 42.0 | 64 | 1.5 |
+| `duel` | 2 Players | 2P | 2 | 72×66 | 64×58 | 18.5 | 32 | 1.0 |
+| `four` | 4 Players | 4P | 4 | 90×82 | 82×74 | 26.0 | 40 | 1.25 |
+| `six` | 6 Players | 6P | 6 | 110×100 | 102×92 | 33.5 | 48 | 1.5 |
+| `eight` | 8 Players | 8P | 8 | 136×124 | 126×114 | 42.5 | 60 | 1.75 |
+| `huge` | Huge (Devasa) | HUGE | 8 | 176×162 | 164×150 | 56.0 | 80 | 2.0 |
+
+Open-field pass: every preset grew ~25–50% linearly over the legacy table
+(playable area > 1.5×), and `resource_multiplier` rises monotonically with map
+size (1.0 → 1.25 → 1.5 → 1.75 → 2.0) so larger maps never reduce node counts.
+The `duel` footprint equals the authored `Test Valley` map (64×58 playable on
+72×66 ground). Preset IDs and the public API are unchanged.
 
 Each preset dictionary has keys: `id`, `label`, `short_label`, `description`,
 `max_players`, `ground_size`, `playable_size`, `ring_radius`, `subdivisions`,
@@ -55,35 +61,44 @@ Helpers: `get_spawn_count()` (explicit size, else 2) and
 - `duel` (always 2 players) delegates to `create_definition(seed, base)` and stamps
   `map_size_id = &"duel"`, `player_capacity = 2`, `spawn_points = [spawn, opposing]`.
   Its resource layout stays byte-identical to the legacy 55-node layout.
-- Other presets resize a duplicated `base` (or the default test-valley template) to
-  the preset footprint/subdivisions and scale hill height ~+15% per size step.
+- Other presets resize a duplicated `base` (or the preset template derived from
+  `MapSizePreset` duel) to the preset footprint/subdivisions and scale hill
+  height gently (~+8% per size step, base 0.85 m) to stay gentle and open.
   Each attempt seeds a private RNG from `"bannerfall.map.multi.<seed>.<size>.<count>.<attempt>"`
   and retries deterministically up to 12 times until `MapDefinition.validate()`
   and `validate_multiplayer_definition()` are both empty.
 - Stamps `map_id = &"generated_<size>"`, `display_name = "Test Valley"`,
   `spawn_position = spawn 0`, `opposing_spawn = spawn 1`, biome/theme as today.
 
-Generation rules (`MultiplayerMapBuilder`):
+Generation rules (`MultiplayerMapBuilder`) — open-field layout:
 
+- **Central battle plain**: radius `min(playable.x, playable.y) * 0.16`
+  (`MapOpenness.central_plain_radius`). No lake, forest canopy or ridge hill may
+  intersect this disc, keeping the centre dry and open for field battles.
 - **Spawns**: `player_count` points evenly spaced on an ellipse (`ring_radius`
   scaled by playable aspect) around the playable center with seeded rotation and
   small jitter, slot order = ring order, inside playable bounds inset 2.5 m, dry,
   pairwise ≥ 8 m.
-- **Lake**: off-center, radius 4.2–5.2 (huge 5.5–7.0), inside bounds, ≥
-  `ring_radius * 0.45 + radius` from every spawn.
-- **River**: edge-to-edge 4-point polyline clear of spawns and the lake; 2–4 fords
-  on the centerline (walkable, spaced, clear of lake/spawns). A 1 m grid flood fill
-  over dry/ford samples (ridge cores blocked) verifies every spawn reaches every
-  other spawn before a candidate is accepted.
-- **Ridges**: 1–3 flanking pairs with 3.5–4.6 m surface gaps (≥ 2.6 m) around pass
-  points, away from spawns, lake, river and fords.
-- **Forests**: one home zone per spawn (center 9–14.6 m away, radius 4.6–5.6),
-  dry choppable core, non-overlapping, themes cycled from the legacy 3-theme pick.
+- **Lake**: offset outside the central plain, radius 4.2–5.2 (huge 5.2–6.4),
+  inside bounds, centre ≥ `radius + 9.5 m` from every spawn.
+- **River**: corner-cut 4-point polyline joining two adjacent map edges (so it
+  never splits the central plain), spans ≥ 0.4 × short playable side, clear of
+  spawns/lake. Fords on the centerline: 3 for four/six, 4 for eight/huge, all
+  `ford_radius = 2.8 m` (wide crossings, spaced ≥ `2 * ford_radius + 0.8 m`).
+  A 1 m grid flood fill over dry/ford samples (ridge cores blocked) verifies
+  every spawn reaches every other spawn before a candidate is accepted.
+- **Ridges**: exactly one low flanking pair, radius 2.6–3.2 m, height 0.55–0.75 m,
+  surface pass gap 6.5–8.5 m (≥ 5.0 m), offset outside the central plain, away
+  from spawns, lake, river and fords.
+- **Forests**: one compact edge-biased zone per spawn (radius 3.9–4.5 m, centre
+  inside the outer 34% edge band, outside the central plain, ≥ 5 m + radius from
+  spawns, dry, non-overlapping), themes cycled from the legacy 3-theme pick.
 
 Validation: `MapGenerator.validate_multiplayer_definition(definition)` (implemented
 by `MultiplayerMapValidator`) returns `PackedStringArray` errors covering capacity,
-spawns, lake, river, fords, ridges/passes, forest-per-spawn, resource counts/kinds,
-amounts, spacing, dry land, bounds inset and connectivity.
+spawns, lake, river, fords, ridges/passes, forest-per-spawn, open-field rules
+(central plain exclusion, ridge low/compact/gap, compact edge-biased forests),
+resource counts/kinds, amounts, spacing, dry land, bounds inset and connectivity.
 
 ### Multi-spawn resource layout
 
@@ -102,18 +117,24 @@ Per-player cluster around every spawn:
 
 Contested center ring: the remaining berries/stone/gold plus all deer and boars,
 evenly phased around the map center and scaled by `resource_multiplier`. Fish sit
-in the lake (3; huge 5).
+in the lake (`MultiplayerMapBuilder.fish_total(mult) = max(3, ceil(3 × mult))`).
 
-Totals (mult 1.0; huge ×1.5 rounded up for trees/stone/gold/berries/deer/boar):
+Totals (N = player count, `m = resource_multiplier`; `ceil` for
+trees/stone/gold/berries/deer/boar/fish):
 
-| kind | general N players | huge (mult 1.5) |
-|---|---|---|
-| tree | 8N | 12N |
-| wood | 2N | 2N |
-| stone / gold / berry | 2N each | 3N each |
-| sheep | 3N | 3N |
-| deer / boar | N each | ceil(1.5N) each |
-| fish | 3 | 5 |
+| kind | general formula | four (m 1.25, N=4) | six (m 1.5, N=6) | eight (m 1.75, N=8) | huge (m 2.0, N=8) |
+|---|---|---|---|---|---|
+| tree | ceil(8N·m) | 40 | 72 | 112 | 128 |
+| wood | 2N | 8 | 12 | 16 | 16 |
+| stone / gold / berry | ceil(2N·m) each | 10 each | 18 each | 28 each | 32 each |
+| sheep | 3N | 12 | 18 | 24 | 24 |
+| deer / boar | ceil(N·m) each | 5 each | 9 each | 14 each | 16 each |
+| fish | max(3, ceil(3m)) | 4 | 5 | 6 | 6 |
+
+Legacy baselines (all presets at multiplier 1.0): tree 8N, wood 2N, stone/gold/
+berry 2N each, sheep 3N, deer/boar N each, fish 3. Every preset keeps ≥ the
+legacy count for its player count and strictly more for larger maps. Total layout
+sizes at full capacity: four 104, six 179, eight 270, huge 302 nodes.
 
 Hard rules enforced by generator + validator: all nodes dry land (fish in lake),
 inside playable bounds inset 1.2 m, pairwise ≥ 2.2 m (grove trees ≥ 2.4 m and
@@ -258,8 +279,50 @@ lowest human player id.
 Integration details, hand-off notes for Phase 3/4 and test commands live in
 `docs/integration/map_sizes_rosters.md`.
 
+## 6b. Open-field metrics (`MapOpenness`) and map archetypes
+
+`scripts/domain/maps/map_openness.gd` is a pure, deterministic metrics helper
+over `MapDefinition` (no scene/renderer dependency). Sampled grid over
+`playable_bounds` (step = max(1.25, long side / 52)):
+
+- `open_area_fraction`, `blocked_fraction` (hard water: lake, ponds, ocean,
+  river; fords excluded), `cover_fraction` (forest canopy + ridge discs),
+  `constricted_fraction` (open cells with obstacle clearance < 2.5 m),
+  `central_plain_open_fraction` (open share inside
+  `central_plain_radius = min(playable.x, playable.y) * 0.16`),
+  `forest_coverage_fraction`, `forest_zone_count`, `ford_count`,
+  `min_ford_width`, `plain_radius`.
+- `min_spawn_lane_width` / `pair_lane_widths`: widest obstacle-free corridor
+  between every spawn pair (maximin clearance path via descending-clearance
+  union-find; the river itself is not a lane obstacle). Ocean maps report 0
+  across disconnected islands by design.
+
+Measured on mainland (`seed in {1, 317, 9001}`, full capacity): four open
+>= 0.923, six >= 0.934, eight >= 0.948, huge >= 0.967, central plain 1.0,
+min lane >= 8.8 m, forest <= 0.041, constricted <= 0.099, blocked <= 0.028,
+cover <= 0.047. Duel seeds 1..9001: open 0.896-0.907, lane 8.1-9.9 m, forest
+0.043-0.049. Authored Test Valley (seed 317): open 0.907, lane 9.8 m,
+forest 0.048. Test thresholds in `test_open_field_metrics_meet_preset_thresholds`:
+multi open > 0.90/0.91/0.92/0.94 (four/six/eight/huge), plain > 0.999,
+lane > 6.0, forest < 0.05, constricted < 0.15, blocked < 0.06, cover < 0.08,
+min ford width > 5.0, forest zones == capacity; duel open > 0.87, plain >
+0.999, lane > 6.0, forest < 0.06.
+
+Modular map generation **types** (archetypes) live in
+`scripts/domain/maps/map_archetype.gd` + `map_archetype_registry.gd` +
+`scripts/domain/maps/archetypes/*`; `MapGenerator.generate_for_match(seed,
+size_id, player_count, base, map_type_id)` dispatches through the registry
+(empty/unknown -> `mainland`, output unchanged). `MapDefinition` adds
+`map_type_id`, `extra_water_centers/radii`, `land_centers/radii`,
+`land_elevation`, `has_ocean()`, `get_water_bodies()`. See
+`docs/integration/map_archetypes.md` for the contract, per-archetype rules,
+adding a new type, screenshots and lead hand-off notes.
+
 ## 7. Tests
 
+- `tests/integration/test_map_archetypes.gd` (registry contract, dispatch,
+  all archetypes x presets validation, determinism, land/water/fish rules,
+  ocean/pond heights, open-field preservation, MapDefinition validation)
 - `tests/unit/test_map_size_presets.gd`
 - `tests/unit/test_multiplayer_map_generation.gd` (determinism, sanitization,
   authored base, full sweep four/six/eight/huge × seeds {1,2,3,7,24,317,9001} ×

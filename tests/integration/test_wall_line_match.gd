@@ -208,8 +208,27 @@ func test_wall_drag_places_chained_line_and_keeps_wall_mode_active() -> void:
 		assert_not_null(definition)
 		if definition != null:
 			assert_eq(definition.building_id, WALL_ID)
-	# Second run without re-entering the mode: a plain click still places one wall.
-	var single: Dictionary = controller.place_active_building(end_screen)
+	# Second run without re-entering the mode: a plain click on a clear spot
+	# offset from the placed chain still places one wall.
+	var single_screen := Vector2(-1.0, -1.0)
+	for radius: float in [28.0, 48.0, 72.0, 104.0, 144.0, 196.0, 256.0]:
+		for step: int in range(16):
+			var angle: float = TAU * float(step) / 16.0
+			var candidate: Vector2 = end_screen + Vector2(cos(angle), sin(angle)) * radius
+			candidate = Vector2(clampf(candidate.x, 40.0, 1560.0), clampf(candidate.y, 40.0, 860.0))
+			if controller.pick_entity(candidate) != null:
+				continue
+			var preview: Dictionary = placer.update_preview(candidate)
+			if bool(preview.get("ok", false)):
+				single_screen = candidate
+				break
+		if single_screen.x >= 0.0:
+			break
+	assert_true(single_screen.x >= 0.0, "found a clear spot offset from the placed chain")
+	if single_screen.x < 0.0:
+		placer.cancel(false)
+		return
+	var single: Dictionary = controller.place_active_building(single_screen)
 	assert_true(bool(single.get("ok", false)), "single confirm still works from the kept-open mode")
 	assert_false(placer.is_active(), "single placement exits build mode as before")
 	placer.cancel(false)
