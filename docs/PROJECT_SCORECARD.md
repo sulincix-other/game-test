@@ -105,6 +105,7 @@ Each category reaches 100 only when every exit criterion is met, tested and docu
 ## Execution waves
 
 - **Wave 1 (in flight at snapshot):** UI-POLISH, FOW-VISION, HERO-CAM, BALANCE, CURSOR, POPULATION, BUILDING-ANIM.
+- **User-request add-ons (22:45–22:55):** IDLE-SELECT (idle-worker key `.` + control groups Ctrl+1..5 + select-all-army F2/Ctrl+A, P1-07 subset); UI-POLISH addendum (vertical resource column beside minimap with hover tooltips: production rate + worker counts; idle-worker button/count); BUILDING-ANIM relaunched with name-convention + decorator strategy.
 - **Wave 2 (launched 22:35):** TERRITORY (P0-04 world/domain + tests; HUD wiring deferred), SKIRMISH-NET (P0-05 server core: room simulation, protocol, lobby registry, ENet test), AUDIO-MUSIC (music/ambience/SFX inside audio service), VALIDATOR-PERF (P1-11 + P2-06 + P2-07).
 - **Wave 3 (after world file frees):** COMBAT-TACTICS (P1-01) + HERO-ABILITIES (P1-03, after combat), COMMAND-LAYER (P0-03/P1-02/P1-07), WORKER-TASKS (P1-06), AI-DIFFICULTY (P1-05).
 - **Wave 4 (after UI-POLISH lands menus/HUD):** onboarding/help overlay + key rebinding + accessibility, HUD wiring for territory/hero/queue/difficulty, offline roster setup UI (contract §5), skirmish network client + lobby UI (contract §4/§6 client), result stats/resign/countdown (P1-08).
