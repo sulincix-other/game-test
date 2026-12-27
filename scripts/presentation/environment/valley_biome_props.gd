@@ -9,12 +9,18 @@ extends RefCounted
 static var _meshes: Dictionary = {}
 
 static func face(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Color, normal: Vector3 = Vector3.ZERO) -> void:
+	var cross: Vector3 = (b - a).cross(c - a)
+	if cross.length_squared() < 0.0000001:
+		return
 	var n: Vector3 = normal
 	if n == Vector3.ZERO:
-		n = (b - a).cross(c - a)
-		if n.length_squared() < 0.0000001:
-			return
-		n = n.normalized()
+		n = cross.normalized()
+	# Godot front faces wind clockwise, so (b - a) x (c - a) must point opposite
+	# the authored normal for double-sided materials to light the visible side.
+	if cross.dot(n) > 0.0:
+		var swap: Vector3 = b
+		b = c
+		c = swap
 	var linear: Color = col.srgb_to_linear()
 	surface.set_normal(n)
 	surface.set_color(linear)
@@ -193,7 +199,7 @@ static func lily_pad_mesh() -> ArrayMesh:
 		var a1: float = 0.35 + (TAU - 0.7) * float(i + 1) / float(segments)
 		var p0: Vector3 = center + Vector3(cos(a0), 0.0, sin(a0)) * radius
 		var p1: Vector3 = center + Vector3(cos(a1), 0.0, sin(a1)) * radius
-		face(surface, center, p1, p0, dark.lerp(light, 0.35 + 0.25 * float(i % 2)), Vector3.UP)
+		face(surface, center, p0, p1, dark.lerp(light, 0.35 + 0.25 * float(i % 2)), Vector3.UP)
 		face(surface, center + (p0 - center) * 0.55, p0, p1, light, Vector3.UP)
 	for k: int in range(5):
 		var fa: float = TAU * float(k) / 5.0 + 0.4
@@ -221,9 +227,54 @@ static func clover_patch_mesh() -> ArrayMesh:
 		for k: int in range(6):
 			var a0: float = rot + TAU * float(k) / 6.0
 			var a1: float = rot + TAU * float(k + 1) / 6.0
-			face(surface, c, c + Vector3(cos(a1), 0.0, sin(a1)) * r, c + Vector3(cos(a0), 0.0, sin(a0)) * r, col.lightened(0.05 * float(k % 2)), Vector3.UP)
+			face(surface, c, c + Vector3(cos(a0), 0.0, sin(a0)) * r, c + Vector3(cos(a1), 0.0, sin(a1)) * r, col.lightened(0.05 * float(k % 2)), Vector3.UP)
 	var mesh: ArrayMesh = surface.commit()
 	_meshes["clover_patch"] = mesh
+	return mesh
+
+## Small trampled-earth soil patch: irregular flattened disc with a darker rim
+## and lighter worn centre, matching the AoE2 dirt-patch ground language.
+static func soil_patch_mesh(variant: int) -> ArrayMesh:
+	var key: String = "soil_patch:%d" % posmod(variant, 4)
+	if _meshes.has(key):
+		return _meshes[key] as ArrayMesh
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4409 + posmod(variant, 4) * 173
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segments: int = 12
+	var phase_a: float = rng.randf() * TAU
+	var phase_b: float = rng.randf() * TAU
+	var lobes: Array[float] = []
+	for i: int in range(segments):
+		var angle: float = TAU * float(i) / float(segments)
+		lobes.append(1.0 + 0.16 * sin(2.0 * angle + phase_a) + 0.09 * sin(3.0 * angle + phase_b))
+	var rim := Color("#4d3c27")
+	var mid := Color("#6b5637")
+	var centre := Color("#806a45")
+	var radii: Array[float] = [0.0, 0.48, 0.80, 1.0]
+	var lifts: Array[float] = [0.032, 0.03, 0.018, 0.0]
+	var tones: Array[Color] = [centre, mid, mid.lerp(rim, 0.52), rim]
+	for ring_index: int in range(radii.size() - 1):
+		var r0: float = radii[ring_index]
+		var r1: float = radii[ring_index + 1]
+		var c0: Color = tones[ring_index]
+		var c1: Color = tones[ring_index + 1]
+		for i: int in range(segments):
+			var j: int = (i + 1) % segments
+			var a0: float = TAU * float(i) / float(segments)
+			var a1: float = TAU * float(j) / float(segments)
+			var p0: Vector3 = Vector3(cos(a0), 0.0, sin(a0)) * r0 * lobes[i] + Vector3.UP * lifts[ring_index]
+			var p1: Vector3 = Vector3(cos(a1), 0.0, sin(a1)) * r0 * lobes[j] + Vector3.UP * lifts[ring_index]
+			var q0: Vector3 = Vector3(cos(a0), 0.0, sin(a0)) * r1 * lobes[i] + Vector3.UP * lifts[ring_index + 1]
+			var q1: Vector3 = Vector3(cos(a1), 0.0, sin(a1)) * r1 * lobes[j] + Vector3.UP * lifts[ring_index + 1]
+			if ring_index == 0:
+				face(surface, Vector3.UP * lifts[0], q0, q1, c0, Vector3.UP)
+			else:
+				face(surface, p0, q0, q1, c0.lerp(c1, 0.55), Vector3.UP)
+				face(surface, p0, q1, p1, c0.lerp(c1, 0.25), Vector3.UP)
+	var mesh: ArrayMesh = surface.commit()
+	_meshes[key] = mesh
 	return mesh
 
 ## Wildflower stems (green) and blooms (white, instance-tinted) share transforms.

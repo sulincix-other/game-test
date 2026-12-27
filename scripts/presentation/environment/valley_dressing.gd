@@ -310,9 +310,21 @@ static func _build_pebbles(definition: MapDefinition, root: Node3D) -> void:
 	rng.seed = int(definition.terrain_seed) * 256 + 9173
 	var placed: int = 0
 	var attempts: int = 0
-	while placed < PEBBLE_COUNT and attempts < 1200:
+	var pending: Array[Vector2] = []
+	while placed < PEBBLE_COUNT and attempts < 1800:
 		attempts += 1
-		var spot: Vector2 = _pebble_spot(definition, rng)
+		var spot: Vector2
+		if pending.is_empty():
+			# Pebble clusters: one path/obstacle seed plus 2-4 nearby siblings so
+			# road edges and grove floors read as worn clusters, not even scatter.
+			var seed_spot: Vector2 = _pebble_spot(definition, rng)
+			spot = seed_spot
+			var siblings: int = rng.randi_range(2, 4)
+			for _s: int in range(siblings):
+				var angle: float = rng.randf() * TAU
+				pending.append(seed_spot + Vector2(cos(angle), sin(angle)) * rng.randf_range(0.28, 0.95))
+		else:
+			spot = pending.pop_back()
 		var x: float = clampf(spot.x, -23.6, 23.6)
 		var z: float = clampf(spot.y, -21.6, 21.6)
 		if _in_clearing(definition, x, z) and _path_distance(x, z) > 1.2:

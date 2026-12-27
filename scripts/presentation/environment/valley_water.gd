@@ -25,8 +25,9 @@ const RIDGE_SPAWN_CLEARANCE: float = 3.7
 # Water palette (authored in sRGB, stored linear in vertex colours).
 const LAKE_DEEP: Color = Color("#216b87"); const LAKE_DEEP_MID: Color = Color("#2b7d96")
 const LAKE_MID: Color = Color("#35899d"); const LAKE_MID_SHALLOW: Color = Color("#4399a1")
-const LAKE_SHALLOW: Color = Color("#5fa8a8"); const LAKE_EDGE: Color = Color("#7fbcb3")
-const LAKE_SKIRT_A: Color = Color("#9bcfc4"); const LAKE_SKIRT_B: Color = Color("#b1d9cd")
+const LAKE_SHALLOW: Color = Color("#5cb7b1"); const LAKE_EDGE: Color = Color("#7ccbbd")
+const LAKE_TURQUOISE: Color = Color("#72d0c3"); const LAKE_SKIRT_A: Color = Color("#a2d9c9")
+const LAKE_SKIRT_B: Color = Color("#b8e2d2")
 const FOAM_BRIGHT: Color = Color("#f2faf6"); const FOAM_SOFT: Color = Color("#cfeae3")
 const RIVER_DEEP: Color = Color("#1c6179"); const RIVER_MID: Color = Color("#2c7a8f")
 const RIVER_MID_SHALLOW: Color = Color("#418c97"); const RIVER_SHALLOW: Color = Color("#5da3a3")
@@ -225,8 +226,8 @@ static func _build_lake(container: Node3D, definition: MapDefinition, spawns: Ar
 	var y: float = definition.water_level
 	var center: Vector2 = definition.water_center
 	var phase: float = float(seed_value % 977) * 0.017 + float(definition.terrain_seed % 577) * 0.011
-	var ring_alpha: Array[float] = [0.9, 0.87, 0.83, 0.76, 0.62, 0.4, 0.17, 0.0]
-	var ring_colors: Array[Color] = [LAKE_DEEP, LAKE_DEEP_MID, LAKE_MID, LAKE_MID_SHALLOW, LAKE_SHALLOW, LAKE_EDGE, LAKE_SKIRT_A, LAKE_SKIRT_B]
+	var ring_alpha: Array[float] = [0.92, 0.88, 0.83, 0.77, 0.66, 0.52, 0.34, 0.16, 0.0]
+	var ring_colors: Array[Color] = [LAKE_DEEP, LAKE_DEEP_MID, LAKE_MID, LAKE_MID_SHALLOW, LAKE_SHALLOW, LAKE_TURQUOISE, LAKE_EDGE, LAKE_SKIRT_A, LAKE_SKIRT_B]
 	var ring_pts: Array = []
 	var shore_radii: Array[float] = []
 	for i: int in range(LAKE_SEGMENTS):
@@ -234,7 +235,9 @@ static func _build_lake(container: Node3D, definition: MapDefinition, spawns: Ar
 		var edge: float = TerrainShape.water_edge_radius(definition, angle)
 		var shore: float = _lake_shoreline_radius(definition, angle, edge)
 		shore_radii.append(shore)
-		var radii: Array[float] = [edge * 0.3, edge * 0.56, edge * 0.75, edge * 0.9, edge, edge + 0.4, maxf(edge + 2.35, shore + 0.3)]
+		# Extra concentric shallow bands (0.86/0.94 edge) widen the readable
+		# turquoise shore shallows before the bright edge and translucent skirt.
+		var radii: Array[float] = [edge * 0.28, edge * 0.54, edge * 0.74, edge * 0.86, edge * 0.94, edge, edge + 0.42, maxf(edge + 2.45, shore + 0.3)]
 		var dir := Vector2(cos(angle), sin(angle))
 		var column: Array[Vector3] = []
 		for ring_index: int in range(radii.size()):
@@ -273,14 +276,14 @@ static func _build_lake(container: Node3D, definition: MapDefinition, spawns: Ar
 		var angle_mid: float = (angle_a + angle_b) * 0.5
 		var mask: float = clampf(0.5 + 0.5 * sin(angle_mid * 7.0 + phase * 2.1), 0.0, 1.0)
 		mask *= clampf(0.62 + 0.38 * sin(angle_mid * 13.0 - phase * 1.7), 0.0, 1.0)
-		if mask < 0.16:
+		if mask < 0.1:
 			continue
 		var shore_a: float = shore_radii[i]
 		var shore_b: float = shore_radii[j]
 		var dir_a := Vector2(cos(angle_a), sin(angle_a))
 		var dir_b := Vector2(cos(angle_b), sin(angle_b))
-		var in_a: float = maxf(shore_a - 0.32, 0.3)
-		var in_b: float = maxf(shore_b - 0.32, 0.3)
+		var in_a: float = maxf(shore_a - 0.40, 0.3)
+		var in_b: float = maxf(shore_b - 0.40, 0.3)
 		var p_ai: Vector3 = Vector3(center.x + dir_a.x * in_a, foam_y, center.y + dir_a.y * in_a)
 		var p_bi: Vector3 = Vector3(center.x + dir_b.x * in_b, foam_y, center.y + dir_b.y * in_b)
 		var p_ao: Vector3 = Vector3(center.x + dir_a.x * (shore_a - 0.01), foam_y, center.y + dir_a.y * (shore_a - 0.01))
@@ -289,6 +292,19 @@ static func _build_lake(container: Node3D, definition: MapDefinition, spawns: Ar
 		var c_out: Color = _with_alpha(FOAM_BRIGHT, 0.58 * mask)
 		_up_tri(foam, p_ai, p_ao, p_bo, c_in, c_out, c_out)
 		_up_tri(foam, p_ai, p_bo, p_bi, c_in, c_out, c_in)
+		# Broken inner lace ring gives the shoreline a layered, lapping foam edge.
+		var lace_a: float = maxf(shore_a - 0.82, 0.3)
+		var lace_b: float = maxf(shore_b - 0.82, 0.3)
+		var lace_in_a: float = maxf(shore_a - 0.64, 0.3)
+		var lace_in_b: float = maxf(shore_b - 0.64, 0.3)
+		var p_li0: Vector3 = Vector3(center.x + dir_a.x * lace_a, foam_y, center.y + dir_a.y * lace_a)
+		var p_li1: Vector3 = Vector3(center.x + dir_b.x * lace_b, foam_y, center.y + dir_b.y * lace_b)
+		var p_lo0: Vector3 = Vector3(center.x + dir_a.x * lace_in_a, foam_y, center.y + dir_a.y * lace_in_a)
+		var p_lo1: Vector3 = Vector3(center.x + dir_b.x * lace_in_b, foam_y, center.y + dir_b.y * lace_in_b)
+		var c_lace0: Color = _with_alpha(FOAM_SOFT, 0.03 * mask)
+		var c_lace1: Color = _with_alpha(FOAM_BRIGHT, 0.20 * mask)
+		_up_tri(foam, p_li0, p_lo0, p_lo1, c_lace0, c_lace1, c_lace1)
+		_up_tri(foam, p_li0, p_lo1, p_li1, c_lace0, c_lace1, c_lace0)
 	_add_mesh_node(container, "LakeWater", surface, water_material())
 	_add_mesh_node(container, "LakeFoam", foam, water_material())
 	_build_lake_dressing(container, definition, spawns, seed_value, shore_radii)
@@ -384,9 +400,9 @@ static func _build_lake_dressing(container: Node3D, definition: MapDefinition, s
 	var reed_surface := SurfaceTool.new()
 	reed_surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var reed_clusters: int = 0
-	var reed_attempts: int = 14
+	var reed_attempts: int = 18
 	for attempt: int in range(reed_attempts):
-		if reed_clusters >= 7:
+		if reed_clusters >= 10:
 			break
 		var angle: float = TAU * float(attempt) / float(reed_attempts) + rng.randf_range(-0.16, 0.16)
 		var idx: int = posmod(int(round(angle / TAU * float(LAKE_SEGMENTS))), LAKE_SEGMENTS)
@@ -443,6 +459,19 @@ static func _build_lake_dressing(container: Node3D, definition: MapDefinition, s
 		var radius: float = rng.randf_range(0.26, 0.44)
 		var rock_y: float = definition.water_level + radius * 0.06
 		_add_rock_blob(rock_surface, Vector3(spot.x, rock_y, spot.y), radius, Vector3(1.15, 0.82, 0.95), rng.randi_range(0, 999), STONE_WET, STONE_MID, STONE_LIGHT, 0.18, true)
+		# Companion stones hug each anchor boulder so shore rocks read as a
+		# clustered outcrop instead of isolated dots.
+		for companion: int in range(2):
+			var c_angle: float = rng.randf() * TAU
+			var c_dist: float = radius + rng.randf_range(0.18, 0.42)
+			var c_spot: Vector2 = spot + Vector2(cos(c_angle), sin(c_angle)) * c_dist
+			var c_radius: float = radius * rng.randf_range(0.42, 0.64)
+			var c_y: float = definition.water_level + c_radius * (0.08 if companion == 0 else -0.05)
+			_add_rock_blob(
+				rock_surface, Vector3(c_spot.x, c_y, c_spot.y), c_radius,
+				Vector3(1.15, 0.68 if companion == 0 else 0.82, 0.98),
+				rng.randi_range(0, 999), STONE_WET, STONE_MID, STONE_LIGHT, 0.2, companion == 0
+			)
 		var pebble_offset: Vector2 = spot + Vector2(rng.randf_range(-0.45, 0.45), rng.randf_range(-0.45, 0.45))
 		if TerrainShape.height_at(definition, pebble_offset.x, pebble_offset.y) < definition.water_level - 0.02:
 			_add_rock_blob(rock_surface, Vector3(pebble_offset.x, definition.water_level + 0.03, pebble_offset.y), radius * 0.45, Vector3(1.1, 0.7, 1.0), rng.randi_range(0, 999), STONE_WET, STONE_MID, STONE_LIGHT, 0.2, false)

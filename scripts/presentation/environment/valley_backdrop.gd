@@ -11,6 +11,9 @@ extends RefCounted
 ##   hazy hills -> horizon skirt).
 ## - BackdropTreeLine: dense mixed conifer + broadleaf belt 3.6-92 m outside
 ##   the border, seated on ground_height_at.
+## - BackdropForestWall: darker, taller silhouette wall (hedge + three staggered
+##   conifer/broadleaf rows 10-35 m outside the border) layered behind the tree
+##   belt so the map edge reads as a deep forest mass, not a sparse line.
 ## - BackdropPeaks / BackdropSnowCaps: two layered far mountain ridges
 ##   88-260 m outside the border, hazy blue-grey with snow on the tallest.
 ## - BackdropClouds: exactly 7 low-poly clouds in the sky ring.
@@ -60,6 +63,18 @@ const CONIFER_DARK: Array[Color] = [Color("#24553a"), Color("#28593c"), Color("#
 const CONIFER_TIP: Array[Color] = [Color("#4f7f48"), Color("#56874b"), Color("#5d8f4e"), Color("#649750")]
 const BROADLEAF_GREEN: Array[Color] = [Color("#37713f"), Color("#428045"), Color("#4f8d49"), Color("#5d984d")]
 const BROADLEAF_ACCENT: Array[Color] = [Color("#b9773a"), Color("#c98d3f"), Color("#d1a04a"), Color("#8fae55")]
+## Dark forest-wall palette: shadow masses stay below the remap floor, while
+## canopy tips span enough luminance for biome remapping to stay colourful.
+const WALL_DARK: Array[Color] = [Color("#162c20"), Color("#1a3326"), Color("#1e3b2c"), Color("#223f31")]
+const WALL_HEDGE: Array[Color] = [Color("#1c3829"), Color("#214030"), Color("#264a37"), Color("#2c5340")]
+const WALL_TIP: Array[Color] = [
+	Color("#4d7c64"), Color("#588870"), Color("#64957b"), Color("#70a287"),
+	Color("#7eae94"), Color("#8cbba1"), Color("#999f6a"), Color("#c2a367"),
+]
+const WALL_TRUNK: Color = Color("#231e18")
+const WALL_HEDGE_OFFSET: float = 10.4
+const WALL_ROW_OFFSETS: Array[float] = [15.0, 22.5, 32.0]
+const WALL_ROW_HEIGHTS: Array[Vector2] = [Vector2(7.0, 10.0), Vector2(9.0, 12.5), Vector2(11.0, 15.5)]
 const PEAK_BASE: Color = Color("#5b7482")
 const PEAK_NEAR: Color = Color("#6f8b99")
 const PEAK_FAR: Color = Color("#8aa0ad")
@@ -75,6 +90,7 @@ static func build(definition: MapDefinition, parent: Node3D) -> Node3D:
 	root.name = "Backdrop"
 	parent.add_child(root)
 	_build_hills(definition, root)
+	_build_forest_wall(definition, root)
 	_build_treeline(definition, root)
 	_build_peaks(definition, root)
 	_build_clouds(definition, root)
@@ -629,6 +645,91 @@ static func _add_belt_tree(
 		return
 	var far_sides: int = 5 if offset < 74.0 else 4
 	_add_blob(vertices, normals, colors, base + Vector3(0.0, height * 0.54, 0.0), spread, 1.12, far_sides, yaw, leaf)
+
+
+# --- Dark edge forest wall --------------------------------------------------
+
+static func _wall_tip_color(rng: RandomNumberGenerator) -> Color:
+	var index: int = rng.randi_range(0, WALL_TIP.size() - 1)
+	return WALL_TIP[index]
+
+
+## Low dark hedge clump closing gaps at the foot of the forest wall.
+static func _add_wall_hedge(
+	vertices: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray,
+	rng: RandomNumberGenerator, base: Vector3, radius: float
+) -> void:
+	var col: Color = WALL_HEDGE[rng.randi_range(0, WALL_HEDGE.size() - 1)]
+	_add_blob(vertices, normals, colors, base + Vector3(0.0, radius * 0.48, 0.0), radius, 0.72, 5, rng.randf() * TAU, col)
+
+
+## Two-tier dark conifer silhouette whose apex tips catch golden-hour rim light.
+static func _add_wall_conifer(
+	vertices: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray,
+	rng: RandomNumberGenerator, base: Vector3, height: float, spread: float, far_t: float
+) -> void:
+	var yaw: float = rng.randf() * TAU
+	var dark: Color = WALL_DARK[rng.randi_range(0, WALL_DARK.size() - 1)]
+	var sides: int = 5 if far_t < 0.5 else 4
+	if far_t < 0.34 and rng.randf() < 0.45:
+		_add_trunk(vertices, normals, colors, base, height * 0.16, clampf(height * 0.032, 0.12, 0.26), 3, yaw)
+	_add_cone_tier(vertices, normals, colors, base, spread, height * 0.68, sides, yaw, dark, _wall_tip_color(rng))
+	_add_cone_tier(
+		vertices, normals, colors, base + Vector3(0.0, height * 0.40, 0.0),
+		spread * 0.60, height * 0.60, sides, yaw + 0.55, dark, _wall_tip_color(rng)
+	)
+
+
+## Rounded dark broadleaf crown layered into the wall for silhouette variety.
+static func _add_wall_broadleaf(
+	vertices: PackedVector3Array, normals: PackedVector3Array, colors: PackedColorArray,
+	rng: RandomNumberGenerator, base: Vector3, height: float, spread: float, far_t: float
+) -> void:
+	var yaw: float = rng.randf() * TAU
+	var dark: Color = WALL_DARK[rng.randi_range(0, WALL_DARK.size() - 1)]
+	var sides: int = 5 if far_t < 0.5 else 4
+	if far_t < 0.6:
+		_add_trunk(vertices, normals, colors, base, height * 0.44, clampf(height * 0.038, 0.14, 0.3), 3, yaw)
+	_add_blob(vertices, normals, colors, base + Vector3(0.0, height * 0.64, 0.0), spread, 0.92, sides, yaw, dark)
+	var side_angle: float = rng.randf() * TAU
+	var side_offset := Vector3(cos(side_angle), 0.0, sin(side_angle)) * spread * 0.52
+	var second_col: Color = WALL_HEDGE[rng.randi_range(0, WALL_HEDGE.size() - 1)]
+	_add_blob(vertices, normals, colors, base + side_offset + Vector3(0.0, height * 0.50, 0.0), spread * 0.64, 0.86, maxi(sides - 1, 4), yaw + 0.8, second_col)
+
+
+static func _build_forest_wall(definition: MapDefinition, root: Node3D) -> void:
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(definition.terrain_seed) * 53 + 11
+	var perimeter: float = 2.0 * (definition.ground_size.x + definition.ground_size.y)
+	# Continuous low hedge at the base reads as a dark understory line.
+	var hedge_count: int = clampi(int(round(perimeter / 3.1)), 56, 230)
+	for i: int in range(hedge_count):
+		var theta: float = TAU * (float(i) + rng.randf_range(-0.24, 0.24)) / float(hedge_count)
+		var offset: float = WALL_HEDGE_OFFSET + rng.randf_range(-1.3, 1.8)
+		var point: Vector2 = _border_point(definition, theta, offset)
+		var base := Vector3(point.x, ground_height_at(definition, point.x, point.y) - 0.3, point.y)
+		_add_wall_hedge(vertices, normals, colors, rng, base, rng.randf_range(2.0, 3.4))
+	# Three staggered silhouette rows behind the playable tree belt.
+	for row: int in range(WALL_ROW_OFFSETS.size()):
+		var far_t: float = float(row) / float(maxi(WALL_ROW_OFFSETS.size() - 1, 1))
+		var band: Vector2 = WALL_ROW_HEIGHTS[row]
+		var spacing: float = lerpf(2.7, 3.5, far_t)
+		var row_count: int = clampi(int(round(perimeter / spacing)), 56, 240)
+		for i: int in range(row_count):
+			var theta: float = TAU * (float(i) + rng.randf_range(-0.3, 0.3)) / float(row_count)
+			var offset: float = lerpf(WALL_ROW_OFFSETS[row], WALL_ROW_OFFSETS[row] + 2.0, far_t) + rng.randf_range(-2.1, 2.3)
+			var point: Vector2 = _border_point(definition, theta, offset)
+			var base := Vector3(point.x, ground_height_at(definition, point.x, point.y) - 0.35, point.y)
+			var height: float = rng.randf_range(band.x, band.y)
+			var spread: float = height * rng.randf_range(0.31, 0.39)
+			if rng.randf() < lerpf(0.78, 0.9, far_t):
+				_add_wall_conifer(vertices, normals, colors, rng, base, height, spread, far_t)
+			else:
+				_add_wall_broadleaf(vertices, normals, colors, rng, base, height, spread, far_t)
+	root.add_child(_mesh_node("BackdropForestWall", _commit_arrays(vertices, normals, colors), _scenery_material(&"BackdropForestWallMaterial")))
 
 
 # --- Far mountain ridges & snow caps ---------------------------------------

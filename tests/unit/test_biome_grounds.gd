@@ -32,6 +32,7 @@ const PROP_PREFIXES: Dictionary = {
 		"wildflower_clusters": ["WildflowerStemsMultiMesh", "WildflowerBloomsMultiMesh"],
 		"clover_patches": ["CloverPatchMultiMesh"],
 		"meadow_bushes": ["MeadowBush_"],
+		"soil_patches": ["SoilPatch_"],
 	},
 	&"forest": {
 		"ferns": ["FernMultiMesh"],
@@ -41,6 +42,7 @@ const PROP_PREFIXES: Dictionary = {
 		"mossy_boulders": ["MossBoulder_"],
 		"bushes": ["BushB_"],
 		"flowers": ["FlowerBMultiMesh"],
+		"soil_patches": ["SoilPatch_"],
 	},
 	&"desert": {
 		"cacti": ["Cactus_"],
@@ -50,6 +52,7 @@ const PROP_PREFIXES: Dictionary = {
 		"sandstone": ["Sandstone_"],
 		"bones": ["Bone_"],
 		"pebbles": ["PebbleMultiMesh"],
+		"soil_patches": ["SoilPatch_"],
 	},
 	&"swamp": {
 		"reeds": ["Reed_"],
@@ -60,6 +63,7 @@ const PROP_PREFIXES: Dictionary = {
 		"lily_pads": ["LilyPadMultiMesh"],
 		"roots": ["Root_"],
 		"mushrooms": ["Mushroom_"],
+		"soil_patches": ["SoilPatch_"],
 	},
 }
 const REMOVED_GRASS_NODES: Array[String] = ["GrassMultiMesh", "GrassTuftsMultiMesh", "DuneGrassMultiMesh"]

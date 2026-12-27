@@ -75,50 +75,46 @@ void fragment() {
 	float spec = specular_base;
 
 	if (pattern_id == 0) {
-		float drift = g_fbm(p * 0.14 + vec2(1.7, 4.2));
-		float broad = g_fbm(p * 0.052 + vec2(9.3, 2.1));
-		float warm_patch = smoothstep(0.44, 0.72, g_fbm(p * 0.085 + vec2(4.4, 8.6)));
-		float cool_patch = smoothstep(0.48, 0.76, g_fbm(p * 0.07 + vec2(12.7, 3.9)));
-		// Smooth painterly grass wash: keeps painted camp/trail earth from the
-		// vertex colours while dissolving the hard per-cell diamond facets.
-		vec3 grass = mix(vec3(0.055, 0.185, 0.055), vec3(0.135, 0.3, 0.085), smoothstep(0.28, 0.72, drift));
-		grass = mix(grass, vec3(0.34, 0.34, 0.1), warm_patch * 0.34);
-		grass = mix(grass, vec3(0.05, 0.2, 0.12), cool_patch * 0.34);
-		grass *= mix(0.82, 1.14, broad);
-		float earthy_raw = smoothstep(-0.015, 0.075, base.r - base.g);
-		float boundary_n = g_fbm(p * 0.41 + vec2(5.3, 8.8));
-		float earthiness = smoothstep(0.3, 0.7, earthy_raw * 0.78 + boundary_n * 0.36 - 0.05);
+		float drift = g_fbm(p * 0.13 + vec2(1.7, 4.2));
+		float broad = g_fbm(p * 0.048 + vec2(9.3, 2.1));
+		float warm_patch = smoothstep(0.42, 0.72, g_fbm(p * 0.075 + vec2(4.4, 8.6)));
+		float cool_patch = smoothstep(0.46, 0.76, g_fbm(p * 0.064 + vec2(12.7, 3.9)));
+		float sun_sweep = smoothstep(0.50, 0.80, g_fbm(p * 0.058 + vec2(19.2, 6.5)));
+		// Broad painterly grass colour zones (no per-pixel speckle): hand-painted
+		// warm/cool fields with soft organic borders and a golden-hour light sweep.
+		vec3 grass = mix(vec3(0.055, 0.185, 0.055), vec3(0.135, 0.30, 0.085), smoothstep(0.26, 0.74, drift));
+		grass = mix(grass, vec3(0.33, 0.33, 0.10), warm_patch * 0.32);
+		grass = mix(grass, vec3(0.05, 0.20, 0.12), cool_patch * 0.30);
+		grass = mix(grass, vec3(0.37, 0.35, 0.13), sun_sweep * 0.18);
+		grass *= mix(0.84, 1.13, broad);
+		// Authored camp clearings and trails arrive through warm vertex colours;
+		// they are feathered against noise so earth meets grass organically.
+		float earthy_raw = smoothstep(-0.015, 0.062, base.r - base.g);
+		float boundary_n = g_fbm(p * 0.36 + vec2(5.3, 8.8));
+		float earthiness = smoothstep(0.24, 0.66, earthy_raw * 0.86 + boundary_n * 0.34 - 0.04);
 		float lum = 0.86 + 0.16 * dot(base, vec3(0.35, 0.55, 0.2));
-		vec3 dirt = mix(vec3(0.27, 0.2, 0.105), vec3(0.4, 0.31, 0.16), g_fbm(p * 0.31 + vec2(8.1, 1.7)));
+		float dirt_detail = g_fbm(p * 0.27 + vec2(8.1, 1.7));
+		vec3 dirt = mix(vec3(0.27, 0.20, 0.105), vec3(0.41, 0.32, 0.165), dirt_detail);
 		dirt *= mix(0.86, 1.12, broad);
 		col = mix(grass * lum, dirt * lum, earthiness);
+		// Distinct small dirt/earth wear patches: soft centre, feathered rim and
+		// a faint sunlit edge so they read as trampled ground, not noise.
+		float soil_field = g_fbm(p * 0.095 + vec2(15.4, 2.7)) * 0.76 + g_fbm(p * 0.24 + vec2(3.9, 11.2)) * 0.24;
+		float soil_zone = smoothstep(0.60, 0.72, soil_field) * (1.0 - earthiness);
+		float soil_rim = smoothstep(0.54, 0.60, soil_field) * (1.0 - smoothstep(0.60, 0.67, soil_field)) * (1.0 - earthiness);
+		col = mix(col, col * 1.12 + vec3(0.02, 0.018, 0.008), soil_rim * pattern_strength * 0.45);
+		vec3 soil = mix(vec3(0.24, 0.17, 0.09), vec3(0.37, 0.28, 0.145), dirt_detail) * mix(0.9, 1.1, broad);
+		col = mix(col, soil, clamp(soil_zone * pattern_strength * 0.62, 0.0, 0.55));
+		// Soft wind-combed grass shading: elongated low-frequency washes replace
+		// blade streaks and tip/dot stipple so the meadow stays painterly at zoom.
 		vec2 rp = vec2(p.x * 0.82 - p.y * 0.57, p.x * 0.57 + p.y * 0.82);
-		float blade_fade = 1.0 - smoothstep(0.22, 0.65, foot * 1.9);
-		float blades = g_noise(vec2(rp.x * 1.9, rp.y * 0.42) + vec2(0.3, 1.1));
-		float blades2 = g_noise(vec2(rp.x * 3.1 + 4.0, rp.y * 0.62));
-		float streak = smoothstep(0.56, 0.76, blades) * 0.75 + smoothstep(0.60, 0.80, blades2) * 0.45;
-		col = mix(col, col * vec3(1.22, 1.15, 0.80) + vec3(0.010, 0.016, 0.0), clamp(streak, 0.0, 1.0) * blade_fade * pattern_strength * 0.85);
-		float clump = 1.0 - smoothstep(0.36, 0.58, g_fbm(p * 0.36 + vec2(5.1, 2.7)));
-		col *= mix(1.0, 0.86, clump * pattern_strength * 0.8);
-		vec2 qp = vec2(rp.x * 0.97 + rp.y * 0.24, -rp.x * 0.24 + rp.y * 0.97);
-		float tip_fade = 1.0 - smoothstep(0.20, 0.62, foot * 6.5);
-		float tip_n = g_noise(qp * 6.5 + vec2(2.3, 5.1)) * 0.6 + g_noise(qp * 11.0 + vec2(7.9, 1.2)) * 0.4;
-		float tips = smoothstep(0.62, 0.80, tip_n) * tip_fade;
-		float dot_n = g_noise(qp * 3.2 + vec2(7.3, 1.9)) * 0.55 + g_noise(qp * 6.3 + vec2(1.1, 8.4)) * 0.45;
-		float dots = smoothstep(0.60, 0.78, dot_n) * (1.0 - earthiness);
-		col = mix(col, tint_light.rgb, tips * pattern_strength * 0.42 + dots * pattern_strength * 0.34);
-		// Sparse wildflower flecks (cream + butter yellow) only near the camera.
-		float fleck_fade = 1.0 - smoothstep(0.03, 0.1, foot);
-		vec2 fp = p * 3.4;
-		vec2 fi = floor(fp);
-		vec2 ff = fract(fp);
-		float fh = g_hash(fi + vec2(31.7, 11.3));
-		float fh2 = g_hash(fi + vec2(7.1, 43.9));
-		float fcluster = smoothstep(0.6, 0.8, g_fbm(p * 0.19 + vec2(17.0, 6.2)));
-		vec2 fjit = vec2(0.3 + 0.4 * fh2, 0.3 + 0.4 * g_hash(fi + vec2(5.3, 19.4)));
-		float fleck = (1.0 - smoothstep(0.05, 0.14, length(ff - fjit))) * step(0.72, fh) * fcluster * fleck_fade * (1.0 - earthiness);
-		vec3 fleck_col = mix(vec3(0.92, 0.88, 0.66), vec3(1.0, 0.78, 0.24), step(0.7, fh2));
-		col = mix(col, fleck_col, clamp(fleck, 0.0, 1.0) * 0.75 * (1.0 - earthiness));
+		float comb = g_fbm(vec2(rp.x * 0.34, rp.y * 0.82) + vec2(5.1, 2.7));
+		float comb_light = smoothstep(0.48, 0.78, comb) * pattern_strength * (1.0 - earthiness * 0.8);
+		col = mix(col, col * vec3(1.10, 1.06, 0.88) + tint_light.rgb * 0.035, comb_light * 0.55);
+		float swale = g_fbm(p * 0.21 + vec2(6.4, 2.2));
+		col *= mix(0.93, 1.06, swale);
+		float clump = 1.0 - smoothstep(0.34, 0.58, g_fbm(p * 0.30 + vec2(5.1, 2.7)));
+		col *= mix(1.0, 0.90, clump * pattern_strength * 0.7);
 	} else if (pattern_id == 1) {
 		// Painterly forest floor: deep moss greens and warm duff drifts replace
 		// raw per-triangle vertex colours while authored trails stay earthy.
@@ -175,11 +171,15 @@ void fragment() {
 		float fine_r = sin(phase * 2.0 + 0.7);
 		col = mix(col, col * 1.09 + tint_light.rgb * 0.055, clamp(crest + smoothstep(0.3, 0.9, fine_r) * 0.25, 0.0, 1.0) * ripple_strength * ripple_fade * 0.72);
 		col = mix(col, col * 0.82 + tint_dark.rgb * 0.03, trough * ripple_strength * ripple_fade * 0.6);
-		float grain_fade = 1.0 - smoothstep(0.35, 1.0, foot * 17.0);
-		float g_light = smoothstep(0.64, 0.80, g_noise(p * 17.0 + vec2(3.1, 8.4))) * grain_fade;
-		float g_dark = smoothstep(0.62, 0.78, g_noise(p * 27.0 + vec2(9.2, 1.7))) * grain_fade;
-		col = mix(col, tint_light.rgb, g_light * grain_strength * 0.18);
-		col = mix(col, col * 0.86, g_dark * grain_strength * 0.24);
+		// Soft wind-combed sand sheen and broad dune drifts (no high-frequency
+		// stipple): elongated fbm bands keep the desert reading as painted sand.
+		float wind_band = g_fbm(vec2(p.x * 0.18 + p.y * 0.09, p.y * 0.42) + vec2(3.1, 8.4));
+		float g_light = smoothstep(0.52, 0.80, wind_band);
+		float g_shadow = 1.0 - smoothstep(0.22, 0.48, wind_band);
+		col = mix(col, tint_light.rgb, g_light * grain_strength * 0.16);
+		col = mix(col, col * 0.90, g_shadow * grain_strength * 0.22);
+		float dune_drift = g_fbm(p * 0.045 + vec2(9.7, 2.6));
+		col *= mix(0.94, 1.07, dune_drift);
 	} else {
 		float pool_noise = g_fbm(p * 0.16 + vec2(3.3, 7.7)) * 0.6 + g_fbm(p * 0.34 + vec2(6.1, 1.2)) * 0.4;
 		float pool = smoothstep(0.44, 0.60, pool_noise);
@@ -333,19 +333,19 @@ static func _ensure_catalog() -> void:
 	}
 	_specs = {
 		BIOME_MEADOW: {
-			"wildflower_clusters": 30, "clover_patches": 26, "meadow_bushes": 8,
+			"wildflower_clusters": 30, "clover_patches": 26, "meadow_bushes": 8, "soil_patches": 8,
 		},
 		BIOME_FOREST: {
 			"ferns": 84, "mushrooms": 44, "fallen_logs": 6, "leaf_litter": 72, "mossy_boulders": 14,
-			"bushes": 20, "flowers": 14,
+			"bushes": 20, "flowers": 14, "soil_patches": 8,
 		},
 		BIOME_DESERT: {
 			"cacti": 16, "barrel_cacti": 26, "dry_shrubs": 46, "tumbleweeds": 10,
-			"sandstone": 24, "bones": 10, "pebbles": 60,
+			"sandstone": 24, "bones": 10, "pebbles": 60, "soil_patches": 6,
 		},
 		BIOME_SWAMP: {
 			"reeds": 74, "cattails": 44, "puddles": 28, "moss_clumps": 40, "dead_trees": 12,
-			"lily_pads": 30, "roots": 18, "mushrooms": 18,
+			"lily_pads": 30, "roots": 18, "mushrooms": 18, "soil_patches": 7,
 		},
 	}
 
@@ -629,7 +629,8 @@ static func _apply_backdrop_tint(map: Node3D, biome: StringName, palette: Dictio
 		return
 	var data: Dictionary = palette["backdrop"] as Dictionary
 	var gradients: Dictionary = {
-		"BackdropHills": data["hills"], "BackdropTreeLine": data["trees"], "BackdropPeaks": data["peaks"],
+		"BackdropHills": data["hills"], "BackdropForestWall": data["trees"],
+		"BackdropTreeLine": data["trees"], "BackdropPeaks": data["peaks"],
 	}
 	for node_name: String in gradients.keys():
 		var mesh: MeshInstance3D = backdrop.get_node_or_null(node_name) as MeshInstance3D

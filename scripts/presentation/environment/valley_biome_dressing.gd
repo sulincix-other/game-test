@@ -263,6 +263,85 @@ static func _scatter(ctx: Ctx, count: int, radius: float, cfg: Dictionary) -> Ar
 			spots.append(spot)
 	return spots
 
+## Noise/density-style clustered scatter: each valid cluster seed (chosen with the
+## same clearance rules as `_spot_ok`) anchors a tight family of members around it.
+## Leftover points attach to existing clusters so no isolated outriggers appear;
+## plain `_scatter` is only the empty-map fallback.
+static func _scatter_clustered(ctx: Ctx, count: int, radius: float, cfg: Dictionary, group_min: int = 3, group_max: int = 6, spread_min: float = 0.35, spread_max: float = 1.2) -> Array[Vector2]:
+	var spots: Array[Vector2] = []
+	var seed_cfg: Dictionary = cfg.duplicate()
+	seed_cfg["attempts"] = int(cfg.get("cluster_attempts", 48))
+	var min_gap: float = maxf(radius * 0.55, 0.08)
+	var guard: int = 0
+	while spots.size() < count and guard < count * 12:
+		guard += 1
+		var remaining: int = count - spots.size()
+		if remaining < group_min and not spots.is_empty():
+			break
+		var center: Vector2 = _spot_ok(ctx, ctx.rng, radius, seed_cfg)
+		if not is_finite(center.x):
+			break
+		if not _cluster_spacing_ok(spots, center, min_gap):
+			continue
+		spots.append(center)
+		var want: int = mini(ctx.rng.randi_range(group_min, group_max), remaining) - 1
+		for _member: int in range(want):
+			var p: Vector2 = _cluster_member(ctx, spots, center, radius, cfg, min_gap, spread_min, spread_max)
+			if is_finite(p.x):
+				spots.append(p)
+	if spots.size() < count:
+		if spots.is_empty():
+			spots.append_array(_scatter(ctx, count, radius, cfg))
+		else:
+			var anchors: Array[Vector2] = spots.duplicate()
+			var attempts: int = 0
+			while spots.size() < count and attempts < count * 24:
+				attempts += 1
+				var anchor: Vector2 = anchors[ctx.rng.randi_range(0, anchors.size() - 1)]
+				var p: Vector2 = _cluster_member(ctx, spots, anchor, radius, cfg, min_gap, spread_min, spread_max)
+				if is_finite(p.x):
+					spots.append(p)
+			if spots.size() < count:
+				spots.append_array(_scatter(ctx, count - spots.size(), radius, cfg))
+	return spots
+
+static func _cluster_member(ctx: Ctx, spots: Array[Vector2], center: Vector2, radius: float, cfg: Dictionary, min_gap: float, spread_min: float, spread_max: float) -> Vector2:
+	var low: float = maxf(spread_min, min_gap)
+	var high: float = maxf(spread_max, low + 0.05)
+	for _try: int in range(12):
+		var angle: float = ctx.rng.randf() * TAU
+		var dist: float = ctx.rng.randf_range(low, high)
+		var p: Vector2 = center + Vector2(cos(angle), sin(angle)) * dist
+		if not _point_allowed(ctx, p, radius, cfg):
+			continue
+		if not _cluster_spacing_ok(spots, p, min_gap):
+			continue
+		return p
+	return Vector2(INF, INF)
+
+static func _cluster_spacing_ok(spots: Array[Vector2], p: Vector2, min_dist: float) -> bool:
+	var min_sq: float = min_dist * min_dist
+	for existing: Vector2 in spots:
+		if existing.distance_squared_to(p) < min_sq:
+			return false
+	return true
+
+## Small trampled soil wear patches blend scattered dressing into the painted
+## ground (dirt/water-side wear, no grass-tuft layers).
+static func _add_soil_patches(ctx: Ctx, root: Node3D, count: int) -> void:
+	var spots: Array[Vector2] = _scatter_clustered(ctx, count, 0.32, {"trail_clear": 1.2, "water_clear": 1.0, "obstacles": false}, 2, 4, 0.45, 1.55)
+	var mat: StandardMaterial3D = _vertex_mat(true, 0.96)
+	for i: int in range(spots.size()):
+		var p: Vector2 = spots[i]
+		var r: float = ctx.rng.randf_range(0.46, 0.9)
+		var normal: Vector3 = _ground_normal(ctx.definition, p.x, p.y)
+		var node: MeshInstance3D = _add_mesh(
+			root, "SoilPatch_%02d" % (i + 1), ValleyBiomeProps.soil_patch_mesh(i), mat,
+			_ground(ctx.definition, p.x, p.y) + normal * 0.022, 0.0, Vector3.ONE, false)
+		var yaw: float = ctx.rng.randf() * TAU
+		var basis: Basis = Basis(Quaternion(Vector3.UP, normal)) * Basis(Vector3.UP, yaw)
+		node.transform.basis = basis.scaled(Vector3(r, 1.0, r * 0.82))
+
 static func _ground(def: MapDefinition, x: float, z: float) -> Vector3:
 	return Vector3(x, TerrainShape.height_at(def, x, z), z)
 
@@ -595,7 +674,13 @@ static func _root_mesh(seed_value: int) -> ArrayMesh:
 static func _mm_transforms(ctx: Ctx, count: int, radius: float, cfg: Dictionary, s_min: float, s_max: float, lift: float) -> Array[Transform3D]:
 	var rng := ctx.rng
 	var out: Array[Transform3D] = []
-	for p: Vector2 in _scatter(ctx, count, radius, cfg):
+	var spots: Array[Vector2]
+	if cfg.has("cluster"):
+		var c: Array = cfg["cluster"] as Array
+		spots = _scatter_clustered(ctx, count, radius, cfg, int(c[0]), int(c[1]), float(c[2]), float(c[3]))
+	else:
+		spots = _scatter(ctx, count, radius, cfg)
+	for p: Vector2 in spots:
 		var s: float = rng.randf_range(s_min, s_max)
 		var basis: Basis = Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.85, 1.15), s))
 		out.append(Transform3D(basis, _ground(ctx.definition, p.x, p.y) + Vector3.UP * lift))
@@ -612,7 +697,7 @@ static func _build_meadow(ctx: Ctx, root: Node3D) -> void:
 	var rng := ctx.rng
 	var def := ctx.definition
 	var vmat: StandardMaterial3D = _vertex_mat(true)
-	var flower_spots: Array[Vector2] = _scatter(ctx, int(spec["wildflower_clusters"]), 0.35, {"trail_clear": 1.0, "obstacles": false})
+	var flower_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["wildflower_clusters"]), 0.35, {"trail_clear": 1.0, "obstacles": false}, 3, 6, 0.4, 1.25)
 	var flowers: Array[Color] = [Color("#f7f1e2"), Color("#f2cf4a"), Color("#b697e6"), Color("#ee9cb4"), Color("#8fc0ea"), Color("#e8685a")]
 	var stem_xf: Array[Transform3D] = []
 	var bloom_xf: Array[Transform3D] = []
@@ -627,7 +712,7 @@ static func _build_meadow(ctx: Ctx, root: Node3D) -> void:
 		bloom_cols.append(flowers[rng.randi_range(0, flowers.size() - 1)])
 	_add_multimesh(root, "WildflowerStemsMultiMesh", ValleyBiomeProps.wildflower_mesh(false), vmat, stem_xf, white_cols, false)
 	_add_multimesh(root, "WildflowerBloomsMultiMesh", ValleyBiomeProps.wildflower_mesh(true), vmat, bloom_xf, bloom_cols, false)
-	var clover_spots: Array[Vector2] = _scatter(ctx, int(spec["clover_patches"]), 0.3, {"trail_clear": 0.9, "obstacles": false})
+	var clover_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["clover_patches"]), 0.3, {"trail_clear": 0.9, "obstacles": false}, 3, 5, 0.35, 1.1)
 	var clover_xf: Array[Transform3D] = []
 	var clover_cols: Array[Color] = []
 	for p: Vector2 in clover_spots:
@@ -636,22 +721,23 @@ static func _build_meadow(ctx: Ctx, root: Node3D) -> void:
 		clover_cols.append(Color(1.0, rng.randf_range(0.94, 1.05), rng.randf_range(0.85, 0.98)))
 	_add_multimesh(root, "CloverPatchMultiMesh", ValleyBiomeProps.clover_patch_mesh(), vmat, clover_xf, clover_cols, false)
 	var bush_mats: Array[StandardMaterial3D] = [_mat(Color("#376631")), _mat(Color("#437a3a")), _mat(Color("#4f8a42"))]
-	var bush_spots: Array[Vector2] = _scatter(ctx, int(spec["meadow_bushes"]), 0.75, {"trail_clear": 1.7, "water_clear": 0.8})
+	var bush_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["meadow_bushes"]), 0.75, {"trail_clear": 1.7, "water_clear": 0.8}, 1, 2, 0.85, 1.8)
 	for i: int in range(bush_spots.size()):
 		var p: Vector2 = bush_spots[i]
 		var s: float = rng.randf_range(0.5, 0.82)
 		var pos: Vector3 = _ground(def, p.x, p.y) + Vector3.UP * s * 0.5
 		_add_mesh(root, "MeadowBush_%02d" % (i + 1), _icosa(1.0, i + 3), bush_mats[i % bush_mats.size()], pos, rng.randf() * TAU, Vector3(s, s * 0.72, s * rng.randf_range(0.85, 1.15)), true)
+	_add_soil_patches(ctx, root, int(spec["soil_patches"]))
 
 static func _build_forest(ctx: Ctx, root: Node3D) -> void:
 	var spec: Dictionary = ValleyGround.get_dressing_spec(&"forest")
 	var rng := ctx.rng
 	var def := ctx.definition
 	var vmat: StandardMaterial3D = _vertex_mat(true)
-	_add_multimesh(root, "FernMultiMesh", ValleyBiomeProps.fern_mesh(), vmat, _mm_transforms(ctx, int(spec["ferns"]), 0.35, {"forest_bias": 0.68, "trail_clear": 0.9, "water_clear": 0.5, "obstacles": false}, 0.8, 1.45, 0.0), _mm_colors(ctx, int(spec["ferns"]), Color(0.85, 0.92, 0.78), Color(1.05, 1.08, 0.95)), false)
-	_add_multimesh(root, "LeafLitterMultiMesh", ValleyBiomeProps.leaf_patch_mesh(), vmat, _mm_transforms(ctx, int(spec["leaf_litter"]), 0.4, {"forest_bias": 0.62, "trail_clear": 0.7, "water_clear": 0.5, "spawn_clear": 4.3, "obstacles": false}, 0.85, 1.55, 0.014), _mm_colors(ctx, int(spec["leaf_litter"]), Color(0.8, 0.72, 0.62), Color(1.05, 1.0, 0.92)), false)
-	_add_multimesh(root, "FlowerBMultiMesh", ValleyBiomeProps.wood_flower_mesh(), vmat, _mm_transforms(ctx, int(spec["flowers"]), 0.3, {"forest_bias": 0.55, "trail_clear": 0.8, "water_clear": 0.5, "obstacles": false}, 0.9, 1.35, 0.0), _mm_colors(ctx, int(spec["flowers"]), Color(0.86, 0.86, 0.86), Color(1.02, 1.02, 1.02)), false)
-	var mushroom_spots: Array[Vector2] = _scatter(ctx, int(spec["mushrooms"]), 0.25, {"forest_bias": 0.72, "trail_clear": 0.75, "water_clear": 0.5, "obstacles": false})
+	_add_multimesh(root, "FernMultiMesh", ValleyBiomeProps.fern_mesh(), vmat, _mm_transforms(ctx, int(spec["ferns"]), 0.35, {"forest_bias": 0.68, "trail_clear": 0.9, "water_clear": 0.5, "obstacles": false, "cluster": [4, 8, 0.5, 1.9]}, 0.8, 1.45, 0.0), _mm_colors(ctx, int(spec["ferns"]), Color(0.85, 0.92, 0.78), Color(1.05, 1.08, 0.95)), false)
+	_add_multimesh(root, "LeafLitterMultiMesh", ValleyBiomeProps.leaf_patch_mesh(), vmat, _mm_transforms(ctx, int(spec["leaf_litter"]), 0.4, {"forest_bias": 0.62, "trail_clear": 0.7, "water_clear": 0.5, "spawn_clear": 4.3, "obstacles": false, "cluster": [4, 7, 0.55, 2.0]}, 0.85, 1.55, 0.014), _mm_colors(ctx, int(spec["leaf_litter"]), Color(0.8, 0.72, 0.62), Color(1.05, 1.0, 0.92)), false)
+	_add_multimesh(root, "FlowerBMultiMesh", ValleyBiomeProps.wood_flower_mesh(), vmat, _mm_transforms(ctx, int(spec["flowers"]), 0.3, {"forest_bias": 0.55, "trail_clear": 0.8, "water_clear": 0.5, "obstacles": false, "cluster": [2, 4, 0.3, 1.0]}, 0.9, 1.35, 0.0), _mm_colors(ctx, int(spec["flowers"]), Color(0.86, 0.86, 0.86), Color(1.02, 1.02, 1.02)), false)
+	var mushroom_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["mushrooms"]), 0.25, {"forest_bias": 0.72, "trail_clear": 0.75, "water_clear": 0.5, "obstacles": false}, 2, 5, 0.24, 0.9)
 	for i: int in range(mushroom_spots.size()):
 		var p: Vector2 = mushroom_spots[i]
 		var s: float = rng.randf_range(0.9, 1.5)
@@ -665,7 +751,7 @@ static func _build_forest(ctx: Ctx, root: Node3D) -> void:
 		_add_obstacle(ctx, Vector3(p.x, 0.0, p.y), 1.2)
 	var rock_mats: Array[StandardMaterial3D] = [_mat(Color("#59604f")), _mat(Color("#4b5344")), _mat(Color("#666d5c"))]
 	var moss_mats: Array[StandardMaterial3D] = [_mat(Color("#4a6b31")), _mat(Color("#3c5a28")), _mat(Color("#587c3a"))]
-	var rock_spots: Array[Vector2] = _scatter(ctx, int(spec["mossy_boulders"]), 0.95, {"forest_bias": 0.4, "trail_clear": 1.7, "water_clear": 0.8, "attempts": 130})
+	var rock_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["mossy_boulders"]), 0.95, {"forest_bias": 0.4, "trail_clear": 1.7, "water_clear": 0.8, "attempts": 130}, 1, 2, 1.25, 2.1)
 	for i: int in range(rock_spots.size()):
 		var p: Vector2 = rock_spots[i]
 		var s: float = rng.randf_range(0.55, 1.05)
@@ -679,18 +765,19 @@ static func _build_forest(ctx: Ctx, root: Node3D) -> void:
 		_add_mesh(holder, "MossCap", _icosa(1.0, i + 13), moss_mats[i % moss_mats.size()], Vector3(-s * 0.06, s * 0.88, 0.0), 0.0, Vector3(s * 0.82, s * 0.32, s * 0.78), false)
 		_add_mesh(holder, "MossSide", _icosa(1.0, i + 17), moss_mats[(i + 1) % moss_mats.size()], Vector3(s * 0.62, s * 0.44, s * 0.18), 0.0, Vector3(s * 0.34, s * 0.16, s * 0.36), false)
 		_add_obstacle(ctx, Vector3(p.x, 0.0, p.y), 0.8 * s + 0.2)
-	var bush_spots: Array[Vector2] = _scatter(ctx, int(spec["bushes"]), 0.8, {"forest_bias": 0.3, "trail_clear": 1.5, "water_clear": 0.7})
+	var bush_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["bushes"]), 0.8, {"forest_bias": 0.3, "trail_clear": 1.5, "water_clear": 0.7}, 2, 3, 0.85, 1.8)
 	for i: int in range(bush_spots.size()):
 		var p: Vector2 = bush_spots[i]
 		var s: float = rng.randf_range(0.6, 0.95)
 		_add_mesh(root, "BushB_%02d" % (i + 1), _icosa(1.0, i + 21), _mat(Color("#2a5230").lerp(Color("#3e7038"), rng.randf() * 0.7)), _ground(def, p.x, p.y) + Vector3.UP * s * 0.46, rng.randf() * TAU, Vector3(s, s * 0.75, s), true)
+	_add_soil_patches(ctx, root, int(spec["soil_patches"]))
 
 static func _build_desert(ctx: Ctx, root: Node3D) -> void:
 	var spec: Dictionary = ValleyGround.get_dressing_spec(&"desert")
 	var rng := ctx.rng
 	var def := ctx.definition
 	var vmat: StandardMaterial3D = _vertex_mat(true)
-	var cactus_spots: Array[Vector2] = _scatter(ctx, int(spec["cacti"]), 0.7, {"trail_clear": 1.9, "water_clear": 0.9, "attempts": 130})
+	var cactus_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["cacti"]), 0.7, {"trail_clear": 1.9, "water_clear": 0.9, "attempts": 130}, 1, 3, 1.1, 2.2)
 	for i: int in range(cactus_spots.size()):
 		var p: Vector2 = cactus_spots[i]
 		var s: float = rng.randf_range(0.85, 1.25)
@@ -698,7 +785,7 @@ static func _build_desert(ctx: Ctx, root: Node3D) -> void:
 		_add_obstacle(ctx, Vector3(p.x, 0.0, p.y), 0.5)
 	var barrel_mats: Array[StandardMaterial3D] = [_mat(Color("#3c6a50")), _mat(Color("#46765a")), _mat(Color("#34604a"))]
 	var blossom_mats: Array[StandardMaterial3D] = [_mat(Color("#f0a3b8")), _mat(Color("#f5d36a")), _mat(Color("#ee7f6a"))]
-	var barrel_spots: Array[Vector2] = _scatter(ctx, int(spec["barrel_cacti"]), 0.4, {"trail_clear": 1.15, "water_clear": 0.7, "obstacles": false, "attempts": 120})
+	var barrel_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["barrel_cacti"]), 0.4, {"trail_clear": 1.15, "water_clear": 0.7, "obstacles": false, "attempts": 120}, 2, 4, 0.42, 1.35)
 	for i: int in range(barrel_spots.size()):
 		var p: Vector2 = barrel_spots[i]
 		var s: float = rng.randf_range(0.75, 1.3)
@@ -708,18 +795,18 @@ static func _build_desert(ctx: Ctx, root: Node3D) -> void:
 		root.add_child(holder)
 		_add_mesh(holder, "Body", _icosa(0.3, i + 2), barrel_mats[i % barrel_mats.size()], Vector3(0.0, 0.2 * s, 0.0), rng.randf() * TAU, Vector3(s, s * 0.95, s), true)
 		_add_mesh(holder, "Blossom", _icosa(0.075, 0), blossom_mats[i % blossom_mats.size()], Vector3(0.03 * s, 0.46 * s, 0.02 * s), 0.0, Vector3(s, s * 0.6, s), false)
-	var shrub_spots: Array[Vector2] = _scatter(ctx, int(spec["dry_shrubs"]), 0.45, {"trail_clear": 1.1, "water_clear": 0.7, "obstacles": false})
+	var shrub_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["dry_shrubs"]), 0.45, {"trail_clear": 1.1, "water_clear": 0.7, "obstacles": false}, 3, 6, 0.45, 1.5)
 	for i: int in range(shrub_spots.size()):
 		var p: Vector2 = shrub_spots[i]
 		var s: float = rng.randf_range(0.8, 1.35)
 		_add_mesh(root, "DryShrub_%02d" % (i + 1), _twig_mesh(i % 6, false), vmat, _ground(def, p.x, p.y), rng.randf() * TAU, Vector3(s, s, s), false)
-	var tumble_spots: Array[Vector2] = _scatter(ctx, int(spec["tumbleweeds"]), 0.5, {"trail_clear": 1.0, "water_clear": 0.9, "obstacles": false})
+	var tumble_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["tumbleweeds"]), 0.5, {"trail_clear": 1.0, "water_clear": 0.9, "obstacles": false}, 1, 2, 0.9, 1.8)
 	for i: int in range(tumble_spots.size()):
 		var p: Vector2 = tumble_spots[i]
 		var s: float = rng.randf_range(0.85, 1.25)
 		_add_mesh(root, "Tumbleweed_%02d" % (i + 1), _twig_mesh(i % 4 + 20, true), vmat, _ground(def, p.x, p.y), rng.randf() * TAU, Vector3(s, s, s), true)
 	var strata: Array[StandardMaterial3D] = [_mat(Color("#dea873")), _mat(Color("#cd9460")), _mat(Color("#eabf8a")), _mat(Color("#bc8559")), _mat(Color("#f1d0a4"))]
-	var rock_spots: Array[Vector2] = _scatter(ctx, int(spec["sandstone"]), 0.95, {"trail_clear": 2.0, "water_clear": 1.1, "attempts": 150})
+	var rock_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["sandstone"]), 0.95, {"trail_clear": 2.0, "water_clear": 1.1, "attempts": 150}, 1, 2, 1.35, 2.4)
 	for i: int in range(rock_spots.size()):
 		var p: Vector2 = rock_spots[i]
 		var s: float = rng.randf_range(0.55, 1.25)
@@ -735,7 +822,7 @@ static func _build_desert(ctx: Ctx, root: Node3D) -> void:
 		_add_obstacle(ctx, Vector3(p.x, 0.0, p.y), s * 0.9 + 0.2)
 	var bone_mat: StandardMaterial3D = _mat(Color("#ece4cf"), 0.8)
 	var bone_dark: StandardMaterial3D = _mat(Color("#3a2f26"), 0.9)
-	var bone_spots: Array[Vector2] = _scatter(ctx, int(spec["bones"]), 0.3, {"trail_clear": 0.95, "water_clear": 0.7, "obstacles": false})
+	var bone_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["bones"]), 0.3, {"trail_clear": 0.95, "water_clear": 0.7, "obstacles": false}, 1, 2, 0.55, 1.2)
 	for i: int in range(bone_spots.size()):
 		var p: Vector2 = bone_spots[i]
 		var s: float = rng.randf_range(0.85, 1.2)
@@ -759,7 +846,7 @@ static func _build_desert(ctx: Ctx, root: Node3D) -> void:
 			for k: int in range(3):
 				var rnode: MeshInstance3D = _add_mesh(holder, "Rib_%d" % (k + 1), rib, bone_mat, Vector3(0.0, 0.06, (float(k) - 1.0) * 0.24 * s), 0.0, Vector3(s, s * 1.25, s), false)
 				rnode.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-	var pebble_spots: Array[Vector2] = _scatter(ctx, int(spec["pebbles"]), 0.2, {"trail_clear": 0.8, "water_clear": 0.6, "obstacles": false})
+	var pebble_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["pebbles"]), 0.2, {"trail_clear": 0.8, "water_clear": 0.6, "obstacles": false}, 4, 7, 0.32, 1.15)
 	var peb_xf: Array[Transform3D] = []
 	var peb_cols: Array[Color] = []
 	var pebble_mats: Array[Color] = [Color("#c89a68"), Color("#b4814f"), Color("#d8b284"), Color("#9c6c46")]
@@ -769,6 +856,7 @@ static func _build_desert(ctx: Ctx, root: Node3D) -> void:
 		var c: Color = pebble_mats[rng.randi_range(0, pebble_mats.size() - 1)]
 		peb_cols.append(c)
 	_add_multimesh(root, "PebbleMultiMesh", _icosa(1.0, 6), _mat(Color.WHITE), peb_xf, peb_cols, false)
+	_add_soil_patches(ctx, root, int(spec["soil_patches"]))
 
 static func _puddle_water_mat() -> ShaderMaterial:
 	if _materials.has("puddle_water"):
@@ -784,17 +872,17 @@ static func _build_swamp(ctx: Ctx, root: Node3D) -> void:
 	var def := ctx.definition
 	var vmat: StandardMaterial3D = _vertex_mat(true)
 	var shore_cfg: Dictionary = {"mode": "shore", "trail_clear": 1.0, "obstacles": false, "attempts": 110, "center_radius": 0.0}
-	var reed_spots: Array[Vector2] = _scatter(ctx, int(spec["reeds"]), 0.42, shore_cfg)
+	var reed_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["reeds"]), 0.42, shore_cfg, 4, 7, 0.32, 1.25)
 	for i: int in range(reed_spots.size()):
 		var p: Vector2 = reed_spots[i]
 		var s: float = rng.randf_range(0.85, 1.3)
 		_add_mesh(root, "Reed_%02d" % (i + 1), ValleyBiomeProps.reed_mesh(i % 5, false), vmat, _ground(def, p.x, p.y), rng.randf() * TAU, Vector3(s, s, s), false)
-	var cattail_spots: Array[Vector2] = _scatter(ctx, int(spec["cattails"]), 0.42, shore_cfg)
+	var cattail_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["cattails"]), 0.42, shore_cfg, 3, 5, 0.32, 1.1)
 	for i: int in range(cattail_spots.size()):
 		var p: Vector2 = cattail_spots[i]
 		var s: float = rng.randf_range(0.85, 1.25)
 		_add_mesh(root, "Cattail_%02d" % (i + 1), ValleyBiomeProps.reed_mesh(i % 5 + 10, true), vmat, _ground(def, p.x, p.y), rng.randf() * TAU, Vector3(s, s, s), false)
-	var puddle_spots: Array[Vector2] = _scatter(ctx, int(spec["puddles"]), 1.0, {"mode": "dry", "trail_clear": 1.5, "flatness": 0.975, "attempts": 170})
+	var puddle_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["puddles"]), 1.0, {"mode": "dry", "trail_clear": 1.5, "flatness": 0.975, "attempts": 170}, 2, 3, 1.52, 2.45)
 	var water_mat: ShaderMaterial = _puddle_water_mat()
 	for i: int in range(puddle_spots.size()):
 		var p: Vector2 = puddle_spots[i]
@@ -810,18 +898,18 @@ static func _build_swamp(ctx: Ctx, root: Node3D) -> void:
 		_add_mesh(holder, "Water", ValleyBiomeProps.puddle_mesh(variant), water_mat, Vector3.ZERO, 0.0, Vector3(r, 1.0, r * squash), false)
 		_add_obstacle(ctx, Vector3(p.x, 0.0, p.y), r * 0.8)
 	var moss_mats: Array[StandardMaterial3D] = [_mat(Color("#3e5a2c")), _mat(Color("#496933")), _mat(Color("#557a3c")), _mat(Color("#344d26"))]
-	var moss_spots: Array[Vector2] = _scatter(ctx, int(spec["moss_clumps"]), 0.4, {"trail_clear": 1.0, "water_clear": 0.6, "obstacles": false})
+	var moss_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["moss_clumps"]), 0.4, {"trail_clear": 1.0, "water_clear": 0.6, "obstacles": false}, 3, 5, 0.38, 1.3)
 	for i: int in range(moss_spots.size()):
 		var p: Vector2 = moss_spots[i]
 		var s: float = rng.randf_range(0.32, 0.6)
 		_add_mesh(root, "MossClump_%02d" % (i + 1), _icosa(1.0, i + 4), moss_mats[i % moss_mats.size()], _ground(def, p.x, p.y) + Vector3.UP * s * 0.16, rng.randf() * TAU, Vector3(s, s * 0.42, s * rng.randf_range(0.8, 1.15)), false)
-	var tree_spots: Array[Vector2] = _scatter(ctx, int(spec["dead_trees"]), 1.15, {"trail_clear": 2.3, "water_clear": 1.15, "attempts": 170})
+	var tree_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["dead_trees"]), 1.15, {"trail_clear": 2.3, "water_clear": 1.15, "attempts": 170}, 1, 2, 1.65, 2.8)
 	for i: int in range(tree_spots.size()):
 		var p: Vector2 = tree_spots[i]
 		var s: float = rng.randf_range(0.9, 1.2)
 		_add_mesh(root, "DeadTree_%02d" % (i + 1), _dead_tree_mesh(i % 6), vmat, _ground(def, p.x, p.y), rng.randf() * TAU, Vector3(s, s, s), true)
 		_add_obstacle(ctx, Vector3(p.x, 0.0, p.y), 1.1)
-	var pad_spots: Array[Vector2] = _scatter(ctx, int(spec["lily_pads"]), 0.35, {"mode": "water", "trail_clear": 0.0, "obstacles": false, "attempts": 90})
+	var pad_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["lily_pads"]), 0.35, {"mode": "water", "trail_clear": 0.0, "obstacles": false, "attempts": 90}, 2, 4, 0.35, 1.15)
 	var pad_xf: Array[Transform3D] = []
 	var pad_cols: Array[Color] = []
 	var pad_y: float = def.water_level + 0.022
@@ -830,13 +918,14 @@ static func _build_swamp(ctx: Ctx, root: Node3D) -> void:
 		pad_xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, 1.0, s)), Vector3(p.x, pad_y, p.y)))
 		pad_cols.append(Color(rng.randf_range(0.82, 1.02), rng.randf_range(0.9, 1.05), rng.randf_range(0.82, 0.98)))
 	_add_multimesh(root, "LilyPadMultiMesh", ValleyBiomeProps.lily_pad_mesh(), vmat, pad_xf, pad_cols, false)
-	var root_spots: Array[Vector2] = _scatter(ctx, int(spec["roots"]), 0.6, {"trail_clear": 1.3, "water_clear": 0.8, "obstacles": false})
+	var root_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["roots"]), 0.6, {"trail_clear": 1.3, "water_clear": 0.8, "obstacles": false}, 1, 2, 1.0, 1.9)
 	for i: int in range(root_spots.size()):
 		var p: Vector2 = root_spots[i]
 		var s: float = rng.randf_range(0.85, 1.25)
 		_add_mesh(root, "Root_%02d" % (i + 1), _root_mesh(i % 5), vmat, _ground(def, p.x, p.y), rng.randf() * TAU, Vector3(s, s, s), true)
-	var shroom_spots: Array[Vector2] = _scatter(ctx, int(spec["mushrooms"]), 0.28, {"trail_clear": 0.85, "water_clear": 0.5, "obstacles": false})
+	var shroom_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["mushrooms"]), 0.28, {"trail_clear": 0.85, "water_clear": 0.5, "obstacles": false}, 2, 3, 0.25, 0.85)
 	for i: int in range(shroom_spots.size()):
 		var p: Vector2 = shroom_spots[i]
 		var s: float = rng.randf_range(1.0, 1.55)
 		_add_mesh(root, "Mushroom_%02d" % (i + 1), _mushroom_mesh(i % 5 + 20, 2 + i % 2), vmat, _ground(def, p.x, p.y), rng.randf() * TAU, Vector3(s, s, s), false)
+	_add_soil_patches(ctx, root, int(spec["soil_patches"]))

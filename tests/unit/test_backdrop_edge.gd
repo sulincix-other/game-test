@@ -7,7 +7,7 @@ extends "res://tests/framework/test_case.gd"
 const MAP_PATH: String = "res://data/maps/test_valley.tres"
 const SIZES: Array[StringName] = [&"duel", &"four", &"huge"]
 const REMAP_BIOMES: Array[StringName] = [&"forest", &"desert", &"swamp"]
-const GRADIENT_NODES: Array[String] = ["BackdropHills", "BackdropTreeLine", "BackdropPeaks"]
+const GRADIENT_NODES: Array[String] = ["BackdropHills", "BackdropForestWall", "BackdropTreeLine", "BackdropPeaks"]
 
 
 func _definition_for(size_id: StringName) -> MapDefinition:
