@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 16 — snapshot **71.9 / 100** (projected ~93–96 after COMBAT/MAP/NET commits land).
+> regenerates this file. Rev 17 — snapshot **73.2 / 100** (projected ~94–97 after COMBAT/MAP/NET-SYNC/NET-MATCH commits land).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -275,3 +275,4 @@ Full scores: 9 RTS multiplayer **38** (w10) · 18 Release readiness **45** (w4) 
 | 14 | 08:55 | 69.5 | + MAP-DOCS `AOE2_VISUAL_REFERENCE.md` + `aoe2_visual_layout.md` (33 shot index, sourced tables, final map values; balance rerun pending COMBAT/map commit) |
 | 15 | 09:25 | 70.3 | + RELEASE-EXPORT `ca833df` (3 presets, real exports 77/105/77 MB, client+server smoke PASS, BuildInfo/README/RELEASE docs; 20/20 tests); cat 18 47→66, eng 91→92 |
 | 16 | 10:15 | 71.9 | + `f426618` MATCH-FLOW-HUD/chat-focus/health-bars/ONBOARDING follow-up (cat 7 55→72, 12 82→85, 14 55→64, 16 70→71, 17 92→93); new trader Market/Bazaar + half-gold request routed |
+| 17 | 10:45 | 73.2 | + NET-LOBBY `c50535d` (8-slot online skirmish lobby UI, 20 tests, 8 shots; cat 9 38→48, cat 10 78→82, cat 13 74→77); next NET-MATCH handoff + NET-SYNC |
