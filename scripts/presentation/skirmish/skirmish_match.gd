@@ -666,6 +666,8 @@ func _set_menu_paused(paused: bool) -> void:
 		_hero_ranged_fx.set_auto_process(not paused)
 	if _hero_skill_vfx != null and is_instance_valid(_hero_skill_vfx):
 		_hero_skill_vfx.set_auto_process(not paused)
+	if _hero_mount_presenter != null and is_instance_valid(_hero_mount_presenter):
+		_hero_mount_presenter.set_auto_process(not paused)
 	if _visibility_culler != null and is_instance_valid(_visibility_culler):
 		_visibility_culler.set_auto_process(not paused)
 	if _fog_controller != null and is_instance_valid(_fog_controller):

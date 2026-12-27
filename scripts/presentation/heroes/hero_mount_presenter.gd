@@ -22,18 +22,52 @@ var _connections: Array = []
 ## player_id -> {hero: SkirmishUnitEntity, visual_root: Node3D, horse: Node3D, lifted: Array[Dictionary]}
 var _mounted: Dictionary = {}
 var _sync_elapsed: float = 0.0
+## player_id -> HeroMountAnimator (one per mounted hero, bound to MountHorse).
+var _animators: Dictionary = {}
+var _auto_process: bool = true
 
 
 func _ready() -> void:
-	set_process(true)
+	set_process(_auto_process)
 
 
 func _process(delta: float) -> void:
+	if _auto_process:
+		advance(delta)
+
+
+## Enables or disables automatic per-frame gait/idle animation (tests and the
+## pause hook drive [method advance] deterministically while disabled).
+func set_auto_process(enabled: bool) -> void:
+	_auto_process = enabled
+	set_process(enabled)
+
+
+func is_auto_processing() -> bool:
+	return _auto_process
+
+
+## Advances every mounted horse's animation by [param delta] seconds and runs
+## the mount-state sync poll. Deterministic: the same delta + hero motion
+## sequence produces identical poses.
+func advance(delta: float) -> void:
+	if not is_finite(delta) or delta <= 0.0:
+		return
 	if not _mounted.is_empty() or _world != null:
 		_sync_elapsed += delta
 		if _sync_elapsed >= SYNC_INTERVAL:
 			_sync_elapsed = 0.0
 			sync_now()
+	for raw_pid: Variant in _mounted.keys():
+		_advance_player(int(raw_pid), delta)
+
+
+## Animator bound to [param player_id]'s horse (null when not mounted).
+func get_animator(player_id: int) -> HeroMountAnimator:
+	var raw: Variant = _animators.get(player_id)
+	if raw is HeroMountAnimator:
+		return raw as HeroMountAnimator
+	return null
 
 
 ## Binds the presenter to the live world and syncs current mount states.
@@ -128,48 +162,65 @@ func detach() -> void:
 	_world = null
 
 
-## Builds the primitive warhorse (faces +Z, hooves at y = 0, saddle ~1.6 m).
+## Builds the primitive warhorse (faces +Z, hooves at y = 0, saddle ~1.6 m)
+## with joint pivots for [HeroMountAnimator]: `Body` (barrel, gear, rider legs),
+## `NeckHead` (+ `EarL`/`EarR`), `TailPivot` and four `QuadLeg*` leg pivots at
+## the shoulder/hip (top of each leg). Pivot groups rest at zero rotation.
 static func build_horse_model() -> Node3D:
 	var root := Node3D.new()
 	root.name = "WarhorseModel"
-	# Horse body: bay barrel, arched neck, head, muzzle, ears, eyes, mane, tail and hooves.
-	PlaceholderPalette.box(root, &"horse_bay", Vector3(0.62, 0.64, 1.45), Vector3(0.0, 1.15, 0.0))
-	PlaceholderPalette.box(root, &"horse_bay", Vector3(0.36, 0.74, 0.42), Vector3(0.0, 1.55, 0.58), Vector3(25.0, 0.0, 0.0))
-	PlaceholderPalette.box(root, &"horse_bay", Vector3(0.28, 0.30, 0.56), Vector3(0.0, 1.93, 0.88), Vector3(18.0, 0.0, 0.0))
-	PlaceholderPalette.box(root, &"horse_dark", Vector3(0.22, 0.20, 0.26), Vector3(0.0, 1.82, 1.12), Vector3(18.0, 0.0, 0.0))
+	var body: Node3D = PlaceholderPalette.group(root, "Body")
+	PlaceholderPalette.box(body, &"horse_bay", Vector3(0.62, 0.64, 1.45), Vector3(0.0, 1.15, 0.0))
+	# Team-tinted caparison with gold border, chest barding and side panels.
+	PlaceholderPalette.box(body, &"team_blue", Vector3(0.68, 0.08, 0.64), Vector3(0.0, 1.51, -0.02))
+	PlaceholderPalette.box(body, &"gold", Vector3(0.74, 0.06, 0.70), Vector3(0.0, 1.465, -0.02))
+	PlaceholderPalette.box(body, &"gold", Vector3(0.76, 0.06, 0.10), Vector3(0.0, 1.45, 0.33))
+	PlaceholderPalette.box(body, &"gold", Vector3(0.76, 0.06, 0.10), Vector3(0.0, 1.45, -0.37))
+	PlaceholderPalette.box(body, &"team_blue", Vector3(0.66, 0.44, 0.08), Vector3(0.0, 1.12, 0.74))
+	PlaceholderPalette.box(body, &"gold", Vector3(0.68, 0.42, 0.075), Vector3(0.0, 1.13, 0.79))
+	PlaceholderPalette.box(body, &"gold_bright", Vector3(0.16, 0.16, 0.05), Vector3(0.0, 1.14, 0.83), Vector3(0.0, 0.0, 45.0))
+	for side: float in [-1.0, 1.0]:
+		PlaceholderPalette.box(body, &"team_blue_dark", Vector3(0.06, 0.44, 0.48), Vector3(side * 0.37, 1.22, -0.02))
+		PlaceholderPalette.box(body, &"gold", Vector3(0.065, 0.06, 0.50), Vector3(side * 0.37, 1.46, -0.02))
+	# Saddle, pommel, cantle, stirrups and bedroll.
+	PlaceholderPalette.box(body, &"leather_dark", Vector3(0.40, 0.10, 0.52), Vector3(0.0, 1.56, -0.04))
+	PlaceholderPalette.box(body, &"gold", Vector3(0.44, 0.05, 0.58), Vector3(0.0, 1.505, -0.04))
+	PlaceholderPalette.box(body, &"leather_dark", Vector3(0.10, 0.22, 0.10), Vector3(0.0, 1.66, 0.24))
+	PlaceholderPalette.box(body, &"leather_dark", Vector3(0.34, 0.24, 0.09), Vector3(0.0, 1.66, -0.34))
+	PlaceholderPalette.sphere(body, &"gold_bright", 0.05, 0.09, Vector3(0.0, 1.79, 0.24))
+	PlaceholderPalette.box(body, &"cloth_cream", Vector3(0.30, 0.12, 0.20), Vector3(0.0, 1.64, -0.44), Vector3(12.0, 0.0, 0.0))
+	# Gripping rider legs (thigh + boot) astride the barrel, pivoting at the hip.
+	for side: float in [-1.0, 1.0]:
+		PlaceholderPalette.box(body, &"leather_dark", Vector3(0.045, 0.50, 0.07), Vector3(side * 0.36, 1.22, 0.02))
+		PlaceholderPalette.torus(body, &"steel_dark", 0.07, 0.11, Vector3(side * 0.37, 0.96, 0.02), Vector3(0.0, 0.0, 90.0), 8, 4)
+		var rider_leg: Node3D = PlaceholderPalette.group(body, "RiderLegLeft" if side < 0.0 else "RiderLegRight", Vector3(side * 0.40, 1.36, -0.02))
+		PlaceholderPalette.box(rider_leg, &"team_blue_dark", Vector3(0.15, 0.52, 0.22), Vector3(0.0, -0.24, 0.0))
+		PlaceholderPalette.box(rider_leg, &"iron_dark", Vector3(0.17, 0.18, 0.30), Vector3(0.0, -0.47, 0.04))
+	# Neck/head pivot at the base of the neck: neck, head, muzzle, mane, ears, eyes and reins.
+	var neck: Node3D = PlaceholderPalette.group(body, "NeckHead", Vector3(0.0, 1.42, 0.42))
+	PlaceholderPalette.box(neck, &"horse_bay", Vector3(0.36, 0.74, 0.42), Vector3(0.0, 0.13, 0.16), Vector3(25.0, 0.0, 0.0))
+	PlaceholderPalette.box(neck, &"horse_bay", Vector3(0.28, 0.30, 0.56), Vector3(0.0, 0.51, 0.46), Vector3(18.0, 0.0, 0.0))
+	PlaceholderPalette.box(neck, &"horse_dark", Vector3(0.22, 0.20, 0.26), Vector3(0.0, 0.40, 0.70), Vector3(18.0, 0.0, 0.0))
+	PlaceholderPalette.box(neck, &"hair_dark", Vector3(0.10, 0.66, 0.20), Vector3(0.0, 0.28, 0.06), Vector3(25.0, 0.0, 0.0))
 	for ear_side: float in [-1.0, 1.0]:
-		PlaceholderPalette.prism(root, &"horse_bay", Vector3(0.08, 0.16, 0.07), Vector3(ear_side * 0.09, 2.12, 0.78), Vector3(-10.0, 0.0, ear_side * -8.0))
-		PlaceholderPalette.sphere(root, &"hair_dark", 0.05, 0.08, Vector3(ear_side * 0.135, 1.98, 0.99))
-		PlaceholderPalette.sphere(root, &"hair_dark", 0.045, 0.07, Vector3(ear_side * 0.095, 1.85, 1.23))
-	PlaceholderPalette.box(root, &"hair_dark", Vector3(0.10, 0.66, 0.20), Vector3(0.0, 1.70, 0.48), Vector3(25.0, 0.0, 0.0))
-	PlaceholderPalette.box(root, &"hair_dark", Vector3(0.12, 0.56, 0.14), Vector3(0.0, 1.02, -0.80), Vector3(-18.0, 0.0, 0.0))
+		var ear: Node3D = PlaceholderPalette.group(neck, "EarL" if ear_side < 0.0 else "EarR", Vector3(ear_side * 0.09, 0.70, 0.36))
+		PlaceholderPalette.prism(ear, &"horse_bay", Vector3(0.08, 0.16, 0.07), Vector3.ZERO, Vector3(-10.0, 0.0, ear_side * -8.0))
+		PlaceholderPalette.sphere(neck, &"hair_dark", 0.05, 0.08, Vector3(ear_side * 0.135, 0.56, 0.57))
+		PlaceholderPalette.sphere(neck, &"hair_dark", 0.045, 0.07, Vector3(ear_side * 0.095, 0.43, 0.81))
+		PlaceholderPalette.box(neck, &"leather", Vector3(0.03, 0.04, 0.52), Vector3(ear_side * 0.22, 0.38, 0.28), Vector3(18.0, 0.0, 0.0))
+	# Tail pivot at the dock.
+	var tail: Node3D = PlaceholderPalette.group(body, "TailPivot", Vector3(0.0, 1.28, -0.72))
+	PlaceholderPalette.box(tail, &"hair_dark", Vector3(0.12, 0.56, 0.14), Vector3(0.0, -0.26, -0.08), Vector3(-18.0, 0.0, 0.0))
+	# Four leg pivots at shoulder/hip (top of each leg) so legs swing from the body.
 	for side: float in [-1.0, 1.0]:
 		for end_z: float in [-0.52, 0.52]:
-			PlaceholderPalette.box(root, &"horse_bay", Vector3(0.17, 0.84, 0.19), Vector3(side * 0.20, 0.42, end_z))
-			PlaceholderPalette.box(root, &"horse_dark", Vector3(0.185, 0.40, 0.205), Vector3(side * 0.20, 0.25, end_z))
-			PlaceholderPalette.box(root, &"steel_dark", Vector3(0.21, 0.12, 0.23), Vector3(side * 0.20, 0.06, end_z + 0.02))
-	# Team-tinted caparison with gold border, chest barding and side panels.
-	PlaceholderPalette.box(root, &"team_blue", Vector3(0.68, 0.08, 0.64), Vector3(0.0, 1.51, -0.02))
-	PlaceholderPalette.box(root, &"gold", Vector3(0.74, 0.06, 0.70), Vector3(0.0, 1.465, -0.02))
-	PlaceholderPalette.box(root, &"gold", Vector3(0.76, 0.06, 0.10), Vector3(0.0, 1.45, 0.33))
-	PlaceholderPalette.box(root, &"gold", Vector3(0.76, 0.06, 0.10), Vector3(0.0, 1.45, -0.37))
-	PlaceholderPalette.box(root, &"team_blue", Vector3(0.66, 0.44, 0.08), Vector3(0.0, 1.12, 0.74))
-	PlaceholderPalette.box(root, &"gold", Vector3(0.68, 0.42, 0.075), Vector3(0.0, 1.13, 0.79))
-	PlaceholderPalette.box(root, &"gold_bright", Vector3(0.16, 0.16, 0.05), Vector3(0.0, 1.14, 0.83), Vector3(0.0, 0.0, 45.0))
-	for side: float in [-1.0, 1.0]:
-		PlaceholderPalette.box(root, &"team_blue_dark", Vector3(0.06, 0.44, 0.48), Vector3(side * 0.37, 1.22, -0.02))
-		PlaceholderPalette.box(root, &"gold", Vector3(0.065, 0.06, 0.50), Vector3(side * 0.37, 1.46, -0.02))
-	# Empty saddle, pommel, cantle, stirrups, reins and bedroll.
-	PlaceholderPalette.box(root, &"leather_dark", Vector3(0.40, 0.10, 0.52), Vector3(0.0, 1.56, -0.04))
-	PlaceholderPalette.box(root, &"gold", Vector3(0.44, 0.05, 0.58), Vector3(0.0, 1.505, -0.04))
-	PlaceholderPalette.box(root, &"leather_dark", Vector3(0.10, 0.22, 0.10), Vector3(0.0, 1.66, 0.24))
-	PlaceholderPalette.box(root, &"leather_dark", Vector3(0.34, 0.24, 0.09), Vector3(0.0, 1.66, -0.34))
-	PlaceholderPalette.sphere(root, &"gold_bright", 0.05, 0.09, Vector3(0.0, 1.79, 0.24))
-	for side: float in [-1.0, 1.0]:
-		PlaceholderPalette.box(root, &"leather_dark", Vector3(0.045, 0.50, 0.07), Vector3(side * 0.36, 1.22, 0.02))
-		PlaceholderPalette.torus(root, &"steel_dark", 0.07, 0.11, Vector3(side * 0.37, 0.96, 0.02), Vector3(0.0, 0.0, 90.0), 8, 4)
-		PlaceholderPalette.box(root, &"leather", Vector3(0.03, 0.04, 0.52), Vector3(side * 0.22, 1.80, 0.70), Vector3(18.0, 0.0, 0.0))
-	PlaceholderPalette.box(root, &"cloth_cream", Vector3(0.30, 0.12, 0.20), Vector3(0.0, 1.64, -0.44), Vector3(12.0, 0.0, 0.0))
+			var leg_name: String = "QuadLeg"
+			leg_name += ("F" if end_z > 0.0 else "R")
+			leg_name += ("L" if side < 0.0 else "R")
+			var leg: Node3D = PlaceholderPalette.group(body, leg_name, Vector3(side * 0.20, 0.84, end_z))
+			PlaceholderPalette.box(leg, &"horse_bay", Vector3(0.17, 0.84, 0.19), Vector3(0.0, -0.42, 0.0))
+			PlaceholderPalette.box(leg, &"horse_dark", Vector3(0.185, 0.40, 0.205), Vector3(0.0, -0.59, 0.0))
+			PlaceholderPalette.box(leg, &"steel_dark", Vector3(0.21, 0.12, 0.23), Vector3(0.0, -0.78, 0.02))
 	return root
 
 
@@ -201,12 +252,17 @@ func _mount_player(player_id: int) -> bool:
 	visual_root.set_meta(META_REST, rest_map)
 	TeamColorApplier.apply_to_hero(visual_root, _resolve_team_color(player_id))
 	_mounted[player_id] = {"hero": hero, "visual_root": visual_root, "horse": horse, "lifted": lifted}
+	var animator := HeroMountAnimator.new()
+	animator.bind(horse, _resolve_reference_speed(hero))
+	animator.play_mount_transition()
+	_animators[player_id] = animator
 	return true
 
 
 func _dismount_player(player_id: int) -> void:
 	var state: Variant = _mounted.get(player_id)
 	_mounted.erase(player_id)
+	_animators.erase(player_id)
 	if not (state is Dictionary):
 		return
 	var lifted: Variant = (state as Dictionary).get("lifted")
@@ -241,6 +297,32 @@ func _restore_stale_horse(visual_root: Node3D) -> void:
 				if node is Node3D and is_instance_valid(node):
 					(node as Node3D).position = (rest_map as Dictionary).get(node, Vector3.ZERO) as Vector3
 		visual_root.remove_meta(META_REST)
+
+
+func _advance_player(player_id: int, delta: float) -> void:
+	var state: Variant = _mounted.get(player_id)
+	var animator: HeroMountAnimator = get_animator(player_id)
+	if not (state is Dictionary) or animator == null:
+		return
+	var hero: Variant = (state as Dictionary).get("hero")
+	if not (hero is Node3D) or not is_instance_valid(hero):
+		return
+	var hero_node: Node3D = hero as Node3D
+	var alive: bool = true
+	if hero_node.has_method("is_alive"):
+		alive = bool(hero_node.call("is_alive"))
+	animator.advance(delta, hero_node.global_position, hero_node.rotation.y, alive, _resolve_reference_speed(hero_node))
+
+
+func _resolve_reference_speed(hero: Node3D) -> float:
+	if hero == null or not is_instance_valid(hero) or not hero.has_method("get_move_speed"):
+		return 0.0
+	var raw: Variant = hero.call("get_move_speed")
+	if raw is float or raw is int:
+		var value: float = float(raw)
+		if is_finite(value) and value >= UnitGaitRules.MIN_REFERENCE_SPEED:
+			return value
+	return 0.0
 
 
 func _get_hero(player_id: int) -> SkirmishUnitEntity:
@@ -287,6 +369,7 @@ func _on_hero_spawned(player_id: int, _hero: Variant = null) -> void:
 	# here (its mount flag may still describe the previous hero until its tick).
 	_dismount_player(player_id)
 	_mounted.erase(player_id)
+	_animators.erase(player_id)
 
 
 func _on_hero_died(player_id: int, _hero_id: Variant = null) -> void:

@@ -217,3 +217,14 @@ Output directory `/tmp/opencode/hero_features/`, log `shot.log`:
 - `test_hero_ranged_attack.gd` (1 failing building-damage test) and
   `test_skirmish_match.gd` failures remain read-only concurrent-agent drift,
   unrelated to the files above.
+
+## Mount animation follow-up (2026-12-28 01:20–01:50)
+
+The static 47-mesh `MountHorse` is superseded by a 51-mesh jointed rig
+(`Body`, `NeckHead` + `EarL/R`, `TailPivot`, `QuadLegFL/FR/RL/RR`,
+`RiderLegLeft/Right`) animated by `hero_mount_animator.gd`: breathing/nod/
+tail-sway/ear-twitch idle, displacement-driven diagonal-pair walk/trot/canter/
+gallop, turn lean and a 0.25 s mount rear/hop/land settle. Presenter file grew
+to 399 lines; rider lift, dedupe, team tint, death/recall cleanup and the
+`get_horse` / `is_mounted` APIs are unchanged. Details, thresholds, tests and
+rendered shots: `docs/integration/hero_mount_animation.md`.
