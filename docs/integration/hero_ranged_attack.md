@@ -326,3 +326,39 @@ slot reuse, mid-flight persistence, resolution/zero-travel landing, invalid delt
    is aim-cone + range + fog visibility).
 4. Damage type is carried in `shot.damage_type` but `_apply_damage_to_entity` is type-agnostic
    today (same as melee); if typed armour mitigation lands later, the hook already centralises it.
+
+## 9. HERO-CAM follow-up status (2026-12-27 23:30)
+
+§4 is implemented on the live repo; full file/behaviour details and rendered
+evidence are in `docs/integration/hero_ranged_ui.md`.
+
+- §4.1 controller: RMB hold (`hero_ranged_aim`) enters/leaves ranged aim and
+  suppresses the melee scan; LMB (`hero_attack`) calls `perform_ranged_attack()`
+  while aiming else melee. The controller sends only `_get_camera_forward()` to
+  `world.request_hero_ranged_attack(player_id, hero.entity_id, aim)`, emits
+  `ranged_shot_fired(result)` / `ranged_shot_resolved(shot)` (service
+  `shot_resolved` re-emitted for the local owner while in hero mode) and maps
+  failure reasons to toasts (`cooldown`, `ranged_disabled`, `invalid_aim`,
+  `invalid_hero`, `match_inactive`).
+- §4.2 overlay: amber ranged reticle (`CrosshairControl`) + aim chip panel
+  `"Aim: RMB · Shoot: LMB"`, ranged status line `"Range %d m · <kind> ·
+  Ready|Reloading %.1fs"`, hit (`Hit for N`, gold flash) / miss (`Missed.`,
+  muted flash, throttled 0.6 s) on `shot_resolved`; launch `attack_performed`
+  no longer pre-flashes. `CONTROLS_TEXT` updated with `RMB Aim · LMB Shoot /
+  Strike`.
+- §4.3 match wiring: `HeroRangedProjectileFx` child (`HeroRangedProjectileFx`)
+  created after the tree-felling FX, bound via `_configure_hero_ranged_fx()`
+  from `_ready` and `refresh_hud()` (idempotent via a `bound_world` meta so HUD
+  refreshes keep in-flight shots; `configure(null)` when the world is gone),
+  paused/resumed in `_set_menu_paused`, exposed as `get_hero_ranged_fx()`.
+- Tests: `tests/integration/test_hero_mode.gd` 8/8 PASS (2 new ranged tests:
+  aim/reticle/chip/LMB routing/cooldown toast, and real-target hit/miss with
+  pooled FX). `test_hero_ranged_rules.gd` 11/11 PASS.
+  `test_hero_ranged_attack.gd` 7/8: `test_enemy_building_in_aim_cone_is_targeted_and_damaged`
+  now fails read-only with `Expected 432.0, got 441.0` because
+  `_apply_damage_to_entity` runs the combat resolver's damage-type/armour
+  matrix (18 raw -> 9 vs fortified barracks) while the test still expects raw
+  damage — item 4 above is now partly superseded; the test expectation needs
+  an owner update.
+- Screenshots: `/tmp/opencode/hero_ranged_ui/01_idle_status.png` ..
+  `07_reloaded_ready.png` (`/tmp/opencode/hero_ranged_ui_shots.gd`, DISPLAY=:2).

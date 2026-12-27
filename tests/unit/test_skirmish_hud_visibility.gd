@@ -446,23 +446,19 @@ func test_combat_log_pages_inside_menu_and_auto_closes_on_selection_change() -> 
 	assert_true(hud.close_secondary_panel(), "Esc helper closes log")
 	assert_false(hud.is_combat_log_open())
 	assert_false(hud.close_secondary_panel(), "second close reports nothing open")
-	# Optional input-action bridge: when the project defines toggle_combat_log,
-	# the HUD's _input opens/closes the log (the removed button's replacement).
+	# Input-action bridge: the project defines toggle_combat_log on L, so the
+	# HUD's _input opens/closes the log (the removed button's replacement).
+	assert_true(InputMap.has_action(&"toggle_combat_log"), "toggle_combat_log action is defined in project settings")
+	assert_true(InputMap.action_get_events(&"toggle_combat_log").size() > 0, "toggle_combat_log has a bound key")
 	var key_event := InputEventKey.new()
 	key_event.physical_keycode = KEY_L
 	key_event.pressed = true
 	get_scene_tree().root.push_input(key_event)
 	await get_scene_tree().process_frame
-	assert_false(hud.is_combat_log_open(), "unbound L key does nothing while no action exists")
-	InputMap.add_action(&"toggle_combat_log")
-	InputMap.action_add_event(&"toggle_combat_log", key_event)
-	get_scene_tree().root.push_input(key_event)
-	await get_scene_tree().process_frame
-	assert_true(hud.is_combat_log_open(), "toggle_combat_log action opens the log through _input")
+	assert_true(hud.is_combat_log_open(), "L opens the log through the toggle_combat_log action")
 	get_scene_tree().root.push_input(key_event)
 	await get_scene_tree().process_frame
 	assert_false(hud.is_combat_log_open(), "toggle_combat_log action closes the log again")
-	InputMap.erase_action(&"toggle_combat_log")
 
 
 func test_wheel_over_menu_turns_page_and_is_consumed() -> void:

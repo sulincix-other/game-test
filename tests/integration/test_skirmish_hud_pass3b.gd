@@ -462,9 +462,9 @@ func test_combat_log_paged_toggle_wheel_and_world_feedback() -> void:
 	await wait_physics_frames(3)
 	for removed_name: String in ["CombatLogButton", "HelpToggleTile", "HudToggleTile"]:
 		assert_null(hud.find_child(removed_name, true, false), "bottom-right button %s is removed from the HUD" % removed_name)
-	# The bottom-right log button is gone; the optional toggle_combat_log input
-	# action bridge opens the log inside the CommandMenu.
-	InputMap.add_action(&"toggle_combat_log")
+	# The bottom-right log button is gone; the project-defined toggle_combat_log
+	# input action bridge (L) opens the log inside the CommandMenu.
+	assert_true(InputMap.has_action(&"toggle_combat_log"), "toggle_combat_log action is defined in project settings")
 	await _press_input_action(&"toggle_combat_log")
 	assert_true(hud.is_combat_log_open(), "toggle_combat_log action opens the log section")
 	assert_true(menu.is_visible_in_tree(), "log renders inside the integrated CommandMenu")
@@ -523,7 +523,6 @@ func test_combat_log_paged_toggle_wheel_and_world_feedback() -> void:
 	await _press_input_action(&"toggle_combat_log")
 	assert_true(hud.is_combat_log_open(), "toggle_combat_log action reopens the section")
 	assert_eq(menu.get_all_tile_ids().size(), 8, "reopened log keeps the latest 8 entries")
-	InputMap.erase_action(&"toggle_combat_log")
 	hud.set_combat_log_open(false)
 	await wait_physics_frames(2)
 

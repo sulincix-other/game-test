@@ -34,6 +34,9 @@ var _hero_overlay: HeroModeOverlay = null
 var _animations: SkirmishAnimationController = null
 var _vfx: BattlefieldVfxController = null
 var _tree_fx: TreeFellingFxController = null
+var _hero_ranged_fx: HeroRangedProjectileFx = null
+var _hero_mount_presenter: HeroMountPresenter = null
+var _hero_skill_vfx: HeroSkillVfx = null
 var _visibility_culler: VisibilityCullingController = null
 var _fog_controller: FogOfWarController = null
 var _fog_presenter: FogVisibilityPresenter = null
@@ -120,6 +123,15 @@ func _ready() -> void:
 	_tree_fx = TreeFellingFxController.new()
 	_tree_fx.name = "TreeFellingFx"
 	add_child(_tree_fx)
+	_hero_ranged_fx = HeroRangedProjectileFx.new()
+	_hero_ranged_fx.name = "HeroRangedProjectileFx"
+	add_child(_hero_ranged_fx)
+	_hero_mount_presenter = HeroMountPresenter.new()
+	_hero_mount_presenter.name = "HeroMountPresenter"
+	add_child(_hero_mount_presenter)
+	_hero_skill_vfx = HeroSkillVfx.new()
+	_hero_skill_vfx.name = "HeroSkillVfx"
+	add_child(_hero_skill_vfx)
 	_visibility_culler = VisibilityCullingController.new()
 	_visibility_culler.name = "VisibilityCulling"
 	add_child(_visibility_culler)
@@ -151,7 +163,9 @@ func _ready() -> void:
 	_hud.hud_toggle_button_pressed.connect(_on_hud_toggle_button_pressed)
 	_hud.research_requested.connect(_on_research_requested)
 	_hud.age_advance_requested.connect(_on_age_advance_requested)
-	_hud.upgrade_requested.connect(_on_upgrade_requested)
+	_hud.upgrade_option_requested.connect(_on_upgrade_option_requested)
+	_hud.hero_recall_requested.connect(_on_hero_recall_requested)
+	_hud.hero_skill_requested.connect(_on_hero_skill_requested)
 	_hud.combat_log_toggled.connect(_on_combat_log_toggled)
 	_hud.research_panel_toggled.connect(_on_research_panel_toggled)
 	# Nation outcomes come from MatchSetupState (nation select / CLI flags).
@@ -212,6 +226,8 @@ func _ready() -> void:
 	_configure_animations()
 	_configure_vfx()
 	_configure_tree_fx()
+	_configure_hero_ranged_fx()
+	_configure_hero_skills_fx()
 	_configure_visibility_culling()
 	_configure_fog_of_war()
 	_configure_minimap()
@@ -463,6 +479,8 @@ func is_backend_ready() -> bool:
 func refresh_hud() -> void:
 	_configure_vfx()
 	_configure_tree_fx()
+	_configure_hero_ranged_fx()
+	_configure_hero_skills_fx()
 	_configure_visibility_culling()
 	_configure_fog_of_war()
 	_sync_initial_state()
@@ -472,9 +490,25 @@ func get_tree_fx() -> TreeFellingFxController:
 	return _tree_fx
 
 
+func get_hero_ranged_fx() -> HeroRangedProjectileFx:
+	return _hero_ranged_fx
+
+
+func get_hero_mount_presenter() -> HeroMountPresenter:
+	return _hero_mount_presenter
+
+
+func get_hero_skill_vfx() -> HeroSkillVfx:
+	return _hero_skill_vfx
+
+
 func _exit_tree() -> void:
 	if _tree_fx != null and is_instance_valid(_tree_fx):
 		_tree_fx.detach()
+	if _hero_mount_presenter != null and is_instance_valid(_hero_mount_presenter):
+		_hero_mount_presenter.detach()
+	if _hero_skill_vfx != null and is_instance_valid(_hero_skill_vfx):
+		_hero_skill_vfx.detach()
 	if _combat_log_provider != null:
 		_combat_log_provider.detach()
 	if _threat_provider != null:
@@ -628,6 +662,10 @@ func _set_menu_paused(paused: bool) -> void:
 		_vfx.set_auto_process(not paused)
 	if _tree_fx != null and is_instance_valid(_tree_fx):
 		_tree_fx.set_auto_process(not paused)
+	if _hero_ranged_fx != null and is_instance_valid(_hero_ranged_fx):
+		_hero_ranged_fx.set_auto_process(not paused)
+	if _hero_skill_vfx != null and is_instance_valid(_hero_skill_vfx):
+		_hero_skill_vfx.set_auto_process(not paused)
 	if _visibility_culler != null and is_instance_valid(_visibility_culler):
 		_visibility_culler.set_auto_process(not paused)
 	if _fog_controller != null and is_instance_valid(_fog_controller):
@@ -737,6 +775,43 @@ func _configure_tree_fx() -> void:
 	_tree_fx.configure(_world)
 
 
+## Binds the pooled hero ranged projectile FX to the started world (idempotent
+## per world so a HUD refresh never clears in-flight shots).
+func _configure_hero_ranged_fx() -> void:
+	if _hero_ranged_fx == null or not is_instance_valid(_hero_ranged_fx):
+		return
+	var has_bound: bool = _hero_ranged_fx.has_meta(&"bound_world")
+	var bound_world: Variant = _hero_ranged_fx.get_meta(&"bound_world") if has_bound else null
+	if _world == null or not is_instance_valid(_world):
+		if has_bound:
+			_hero_ranged_fx.remove_meta(&"bound_world")
+			_hero_ranged_fx.configure(null)
+		return
+	if has_bound and bound_world == _world:
+		return
+	_hero_ranged_fx.set_meta(&"bound_world", _world)
+	_hero_ranged_fx.configure(_world)
+
+
+## Binds the mount presenter and pooled hero skill VFX to the live world
+## (idempotent per world so a HUD refresh never resets active effects).
+func _configure_hero_skills_fx() -> void:
+	for fx_node: Node in [_hero_mount_presenter, _hero_skill_vfx]:
+		if fx_node == null or not is_instance_valid(fx_node):
+			continue
+		var has_bound: bool = fx_node.has_meta(&"bound_world")
+		var bound_world: Variant = fx_node.get_meta(&"bound_world") if has_bound else null
+		if _world == null or not is_instance_valid(_world):
+			if has_bound:
+				fx_node.remove_meta(&"bound_world")
+				fx_node.call("configure", null)
+			continue
+		if has_bound and bound_world == _world:
+			continue
+		fx_node.set_meta(&"bound_world", _world)
+		fx_node.call("configure", _world)
+
+
 ## Binds the presentation-only culling controller to the live camera, world and
 ## map (auto-registers forest zones and scenery MultiMesh ranges) and hands its
 ## frustum predicate to the animation/VFX hooks. Called after the world starts
@@ -831,6 +906,11 @@ func _on_world_visibility_updated(player_id: int) -> void:
 
 func _setup_providers() -> void:
 	_combat_log_provider = CombatLogProvider.new(64)
+	# Enemy actions must never reach the local combat log: only events that
+	# concern LOCAL_PLAYER_ID (owner fields or resolved entity owners) and
+	# global world topics are stored. Resolved lazily at event time.
+	_combat_log_provider.set_local_player_id(LOCAL_PLAYER_ID)
+	_combat_log_provider.set_entity_owner_resolver(_resolve_entity_owner_player_id)
 	var bounds := Rect2(-22.0, -19.0, 44.0, 38.0)
 	var bounds_raw: Variant = _world_call(&"get_bounds", [])
 	if bounds_raw is Rect2 and (bounds_raw as Rect2).size.x > 0.0 and (bounds_raw as Rect2).size.y > 0.0:
@@ -886,6 +966,10 @@ func _connect_world_signals() -> void:
 		[&"rally_point_changed", _on_world_rally_point_changed],
 		[&"unit_converted", _on_world_unit_converted],
 		[&"unit_conversion_reverted", _on_world_unit_conversion_reverted],
+		[&"hero_died", _on_world_hero_died],
+		[&"hero_spawned", _on_world_hero_spawned],
+		[&"hero_skill_used", _on_world_hero_skill_used],
+		[&"hero_mount_changed", _on_world_hero_mount_changed],
 	]
 	for binding: Array in bindings:
 		var signal_name: StringName = binding[0]
@@ -999,8 +1083,32 @@ func _on_world_entity_removed(_entity_id: int) -> void:
 	_refresh_hud(true)
 
 
+## Best-effort owner id for world signal payloads; null/freed/missing -> -1.
+func _entity_owner_player_id(entity: Variant) -> int:
+	if entity == null or not (entity is Object) or not is_instance_valid(entity as Object):
+		return -1
+	var raw_owner: Variant = (entity as Object).get("owner_player_id")
+	if (raw_owner is int or raw_owner is float) and not (raw_owner is bool):
+		return int(raw_owner)
+	return -1
+
+
+## Combat-log entity-owner resolver: resolves entity ids at event time via the
+## authoritative world; freed/missing/ownerless entities return -1 (unknown).
+func _resolve_entity_owner_player_id(entity_id: int) -> int:
+	if entity_id <= 0 or _world == null or not is_instance_valid(_world):
+		return -1
+	var raw_entity: Variant = _world_call(&"get_entity_by_id", [entity_id])
+	return _entity_owner_player_id(raw_entity)
+
+
 func _on_world_building_completed(building: Variant) -> void:
 	if _match_over:
+		return
+	# Only the local player's own completions toast and enter the log; enemy
+	# and AI construction stays silent while the HUD still refreshes.
+	if _entity_owner_player_id(building) != LOCAL_PLAYER_ID:
+		_refresh_hud(true)
 		return
 	var display_name: String = "Building"
 	if building != null and is_instance_valid(building):
@@ -1012,6 +1120,10 @@ func _on_world_building_completed(building: Variant) -> void:
 
 func _on_world_unit_trained(unit: Variant) -> void:
 	if _match_over:
+		return
+	# Enemy/AI training never shows a toast or log entry for the local player.
+	if _entity_owner_player_id(unit) != LOCAL_PLAYER_ID:
+		_refresh_hud(true)
 		return
 	var display_name: String = "Unit"
 	if unit != null and is_instance_valid(unit):
@@ -1242,13 +1354,105 @@ func _on_research_requested(tech_id: StringName) -> void:
 	_refresh_hud(true)
 
 
-func _on_upgrade_requested(building_entity_id: int) -> void:
+func _on_upgrade_option_requested(building_entity_id: int, target_id: StringName = &"") -> void:
 	if _match_over or building_entity_id <= 0:
 		return
-	var result: Variant = _world_call(&"request_upgrade_building", [LOCAL_PLAYER_ID, building_entity_id])
+	var args: Array = [LOCAL_PLAYER_ID, building_entity_id]
+	if target_id != &"" and _world_accepts_upgrade_target():
+		args.append(target_id)
+	var result: Variant = _world_call(&"request_upgrade_building", args)
 	if not (result is Dictionary):
 		_on_feedback("Cannot upgrade that building.", true)
 	_refresh_hud(true)
+
+
+## Town Center Hero tab recall request: the server validates the fallen hero,
+## completed Town Center, space and cost and deducts atomically. Success
+## feedback arrives through the world `feedback` signal.
+func _on_hero_recall_requested() -> void:
+	if _match_over:
+		return
+	var raw: Variant = _world_call(&"request_recall_hero", [LOCAL_PLAYER_ID])
+	if not (raw is Dictionary):
+		_hud.show_feedback(SkirmishHudFormat.describe_reason(&"town_center_required"), true)
+		return
+	var result: Dictionary = raw as Dictionary
+	if not bool(result.get("ok", false)):
+		var reason: StringName = StringName(str(result.get("reason", &"")))
+		_hud.show_feedback(SkirmishHudFormat.describe_reason(reason), true)
+	_refresh_hud(true)
+
+
+func _on_world_hero_died(player_id: int, _hero_id: StringName) -> void:
+	if player_id != LOCAL_PLAYER_ID or _match_over:
+		return
+	_refresh_hud(true)
+
+
+func _on_world_hero_spawned(player_id: int, _hero: Variant) -> void:
+	if player_id != LOCAL_PLAYER_ID or _match_over:
+		return
+	_refresh_hud(true)
+
+
+## Hero tab skill press: the authoritative world validates cooldown, range and
+## targets and applies the effect; success feedback arrives via `feedback`.
+## Zero target position/direction lets the world aim Hawkeye Volley 8 m ahead
+## of the hero.
+func _on_hero_skill_requested(ability_id: StringName) -> void:
+	if _match_over or ability_id == &"":
+		return
+	var raw: Variant = _world_call(&"request_hero_skill", [
+		LOCAL_PLAYER_ID, ability_id, Vector3.ZERO, Vector3.ZERO,
+	])
+	if not (raw is Dictionary):
+		_hud.show_feedback(SkirmishHudFormat.describe_reason(&"unknown_skill"), true)
+		_refresh_hud(true)
+		return
+	var result: Dictionary = raw as Dictionary
+	if not bool(result.get("ok", false)):
+		var reason: StringName = StringName(str(result.get("reason", &"")))
+		_hud.show_feedback(SkirmishHudFormat.describe_reason(reason), true)
+	_refresh_hud(true)
+
+
+func _on_world_hero_skill_used(payload: Dictionary) -> void:
+	if _match_over:
+		return
+	var player_id: int = int(payload.get("player_id", LOCAL_PLAYER_ID))
+	if player_id != LOCAL_PLAYER_ID:
+		return
+	_refresh_hud(true)
+
+
+func _on_world_hero_mount_changed(player_id: int, _mounted: bool) -> void:
+	if player_id != LOCAL_PLAYER_ID or _match_over:
+		return
+	_refresh_hud(true)
+
+
+## Legacy entry point (one-argument upgrade requests always pick the primary
+## option). Kept so existing callers and tests keep working.
+func _on_upgrade_requested(building_entity_id: int) -> void:
+	_on_upgrade_option_requested(building_entity_id, &"")
+
+
+## True when the world accepts the optional target_id third argument (the
+## multi-option contract exposes get_upgrade_options alongside it).
+func _world_accepts_upgrade_target() -> bool:
+	if _world == null or not is_instance_valid(_world):
+		return false
+	if _world.has_method(&"get_upgrade_options"):
+		return true
+	for raw_info: Variant in _world.get_method_list():
+		if not (raw_info is Dictionary):
+			continue
+		var info: Dictionary = raw_info as Dictionary
+		if StringName(str(info.get("name", ""))) != &"request_upgrade_building":
+			continue
+		var args: Variant = info.get("args", [])
+		return args is Array and (args as Array).size() >= 3
+	return false
 
 
 func _on_combat_log_toggled(_open: bool) -> void:
@@ -1705,6 +1909,7 @@ func _build_selection_context(
 		"kind": kind_text,
 		"owner": owner_key,
 		"context_key": "%s:%d:%d" % [kind_text, entity_id, selected_count],
+		"entity_id": entity_id,
 		"icon_key": icon_key,
 		"kicker": kicker,
 		"title": display_name if selected_count <= 1 else "%s ×%d" % [display_name, selected_count],
@@ -1742,6 +1947,20 @@ func _sync_upgrade_option(primary: Variant) -> void:
 		_hud.hide_upgrade_option()
 		return
 	var entity_id: int = int(primary.get("entity_id"))
+	var upgrading: bool = primary.has_method("is_upgrading") and bool(primary.call("is_upgrading"))
+	var upgrade_progress: float = 0.0
+	if primary.has_method("get_upgrade_progress"):
+		upgrade_progress = float(primary.call("get_upgrade_progress"))
+	if _world != null and is_instance_valid(_world) and _world.has_method(&"get_upgrade_options"):
+		var options_raw: Variant = _world_call(&"get_upgrade_options", [entity_id, LOCAL_PLAYER_ID])
+		if options_raw is Array and not (options_raw as Array).is_empty():
+			var active_target_id: StringName = &""
+			if primary.has_method("get_upgrade_target_id"):
+				active_target_id = StringName(str(primary.call("get_upgrade_target_id")))
+			_hud.show_upgrade_options(
+				entity_id, options_raw as Array, upgrading, upgrade_progress, active_target_id
+			)
+			return
 	var target: Variant = _world_call(&"get_upgrade_target_definition", [entity_id])
 	if target == null:
 		_hud.hide_upgrade_option()
@@ -1749,23 +1968,26 @@ func _sync_upgrade_option(primary: Variant) -> void:
 	var target_name: String = str(target.get("display_name")).strip_edges()
 	if target_name.is_empty():
 		target_name = "Upgrade"
+	var target_id: StringName = StringName(str(target.get("building_id")))
 	var cost_raw: Variant = _world_call(&"get_upgrade_cost", [entity_id])
 	var cost: Dictionary = cost_raw as Dictionary if cost_raw is Dictionary else {}
 	if cost.is_empty() and target.has_method("get_cost"):
 		var target_cost: Variant = target.call("get_cost")
 		if target_cost is Dictionary:
 			cost = target_cost as Dictionary
-	var upgrading: bool = primary.has_method("is_upgrading") and bool(primary.call("is_upgrading"))
-	var upgrade_progress: float = 0.0
-	if primary.has_method("get_upgrade_progress"):
-		upgrade_progress = float(primary.call("get_upgrade_progress"))
+	var upgrade_time: float = -1.0
+	var time_raw: Variant = _world_call(&"get_upgrade_time", [entity_id])
+	if time_raw is float or time_raw is int:
+		upgrade_time = maxf(float(time_raw), 0.0)
 	var reason_text: String = ""
 	if not upgrading:
 		var validation_raw: Variant = _world_call(&"can_upgrade_building", [LOCAL_PLAYER_ID, entity_id])
 		if validation_raw is Dictionary and not bool((validation_raw as Dictionary).get("ok", false)):
 			var reason: StringName = StringName(str((validation_raw as Dictionary).get("reason", &"")))
 			reason_text = SkirmishHudFormat.describe_reason(reason)
-	_hud.show_upgrade_option(entity_id, target_name, cost, upgrading, upgrade_progress, reason_text)
+	_hud.show_upgrade_option(
+		entity_id, target_name, cost, upgrading, upgrade_progress, reason_text, target_id, upgrade_time
+	)
 
 
 func _enemy_counter_hint(entity: Variant) -> String:
