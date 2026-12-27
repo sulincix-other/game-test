@@ -11,6 +11,9 @@ const EXPECTED_IDS: Array[StringName] = [
 	&"ability.shield_wall",
 	&"ability.campfire_warmth", &"ability.command_aura",
 	&"ability.siege_sunder",
+	&"ability.warhorse", &"ability.mend_allies", &"ability.call_retinue",
+	&"ability.dawn_benediction", &"ability.sandstorm", &"ability.iron_oath",
+	&"ability.hawkeye_volley",
 ]
 
 
@@ -214,6 +217,73 @@ func test_ability_validation_rejects_invalid_definitions() -> void:
 	active_self.tick_interval = 0.0
 	active_self.radius = 0.0
 	assert_true(active_self.is_valid(), "self-target instant heals need no radius: %s" % str(active_self.validate()))
+
+
+func test_hero_skill_abilities_are_seeded_for_hero_skill_service() -> void:
+	var warhorse: AbilityDefinition = _load_ability("warhorse")
+	assert_not_null(warhorse)
+	if warhorse != null:
+		assert_eq(warhorse.effect_id, &"mount")
+		assert_true(AbilityDefinition.STATE_EFFECTS.has(warhorse.effect_id))
+		assert_almost_eq(warhorse.move_speed_multiplier, 1.45)
+		assert_almost_eq(warhorse.cooldown, 2.0)
+		assert_almost_eq(warhorse.radius, 0.0)
+		assert_eq(warhorse.target_type, &"self")
+		assert_true(warhorse.has_stat_modifiers())
+	var mend: AbilityDefinition = _load_ability("mend_allies")
+	if mend != null:
+		assert_eq(mend.effect_id, &"heal")
+		assert_eq(mend.target_filter, &"allies")
+		assert_almost_eq(mend.radius, 6.0)
+		assert_almost_eq(mend.heal_per_tick, 35.0)
+		assert_almost_eq(mend.cooldown, 18.0)
+		assert_false(mend.is_ticking())
+	var retinue: AbilityDefinition = _load_ability("call_retinue")
+	if retinue != null:
+		assert_eq(retinue.effect_id, &"retinue")
+		assert_true(AbilityDefinition.STATE_EFFECTS.has(retinue.effect_id))
+		assert_almost_eq(retinue.radius, 10.0)
+		assert_almost_eq(retinue.cooldown, 12.0)
+		assert_true(retinue.is_valid(), "state effects satisfy the at-least-one-effect rule")
+	var benediction: AbilityDefinition = _load_ability("dawn_benediction")
+	if benediction != null:
+		assert_eq(benediction.effect_id, &"benediction")
+		assert_almost_eq(benediction.radius, 8.0)
+		assert_almost_eq(benediction.heal_per_tick, 70.0)
+		assert_almost_eq(benediction.cooldown, 30.0)
+	var sandstorm: AbilityDefinition = _load_ability("sandstorm")
+	if sandstorm != null:
+		assert_eq(sandstorm.effect_id, &"sandstorm")
+		assert_eq(sandstorm.damage_type, &"pierce")
+		assert_almost_eq(sandstorm.radius, 6.0)
+		assert_almost_eq(sandstorm.damage_per_tick, 40.0)
+		assert_almost_eq(sandstorm.cooldown, 25.0)
+	var oath: AbilityDefinition = _load_ability("iron_oath")
+	if oath != null:
+		assert_eq(oath.effect_id, &"iron_oath")
+		assert_almost_eq(oath.radius, 6.0)
+		assert_almost_eq(oath.secondary_radius, 5.0)
+		assert_almost_eq(oath.heal_per_tick, 35.0)
+		assert_almost_eq(oath.damage_per_tick, 25.0)
+		assert_almost_eq(oath.cooldown, 28.0)
+	var volley: AbilityDefinition = _load_ability("hawkeye_volley")
+	if volley != null:
+		assert_eq(volley.effect_id, &"hawkeye_volley")
+		assert_eq(volley.target_type, &"ground")
+		assert_almost_eq(volley.cast_range, 14.0)
+		assert_almost_eq(volley.radius, 3.5)
+		assert_almost_eq(volley.damage_per_tick, 50.0)
+		assert_almost_eq(volley.cooldown, 22.0)
+	var bad_secondary: AbilityDefinition = warhorse.duplicate(true) as AbilityDefinition if warhorse != null else AbilityDefinition.new()
+	bad_secondary.secondary_radius = -1.0
+	assert_false(bad_secondary.is_valid(), "negative secondary_radius is rejected")
+	var state_only: AbilityDefinition = AbilityDefinition.new()
+	state_only.ability_id = &"ability.state_fixture"
+	state_only.display_name = "State Fixture"
+	state_only.effect_id = &"retinue"
+	assert_true(state_only.is_valid(), "retinue effect needs no numeric magnitude")
+	state_only.effect_id = &"none"
+	assert_false(state_only.is_valid(), "none effect still needs a magnitude")
 
 
 func test_defaults_and_helpers() -> void:

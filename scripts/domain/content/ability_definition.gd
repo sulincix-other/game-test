@@ -10,7 +10,11 @@ const VALID_TARGET_TYPES: Array[StringName] = [&"self", &"ally", &"enemy", &"gro
 const VALID_TARGET_FILTERS: Array[StringName] = [&"allies", &"enemies", &"self", &"all"]
 const VALID_EFFECTS: Array[StringName] = [
 	&"none", &"heal", &"poison", &"burn", &"slow", &"shield_wall", &"morale", &"command", &"sunder",
+	&"mount", &"retinue", &"benediction", &"sandstorm", &"iron_oath", &"hawkeye_volley",
 ]
+## Effects fully described by `effect_id` alone (hero skill toggles/musters that
+## carry no numeric magnitude): they satisfy the "at least one effect" rule.
+const STATE_EFFECTS: Array[StringName] = [&"mount", &"retinue"]
 const DEFAULT_DAMAGE_TYPE: StringName = &"magic"
 
 @export var ability_id: StringName = &""
@@ -25,6 +29,8 @@ const DEFAULT_DAMAGE_TYPE: StringName = &"magic"
 ## Stable effect key published in `ability_effect` payloads (heal, poison, burn, slow, ...).
 @export var effect_id: StringName = &"none"
 @export_range(0.0, 40.0, 0.1) var radius: float = 0.0
+## Optional second area (e.g. Iron Oath: ally heal radius vs enemy damage radius).
+@export_range(0.0, 40.0, 0.1) var secondary_radius: float = 0.0
 @export_range(0.0, 40.0, 0.1) var cast_range: float = 0.0
 @export_range(0.0, 600.0, 0.1) var cooldown: float = 0.0
 @export_range(0.0, 120.0, 0.1) var duration: float = 0.0
@@ -118,6 +124,8 @@ func validate() -> PackedStringArray:
 		errors.append("damage_type must be one of %s." % str(DamageMatrix.DAMAGE_TYPES))
 	if radius < 0.0 or not is_finite(radius):
 		errors.append("radius must be non-negative.")
+	if secondary_radius < 0.0 or not is_finite(secondary_radius):
+		errors.append("secondary_radius must be non-negative.")
 	if cast_range < 0.0 or not is_finite(cast_range):
 		errors.append("cast_range must be non-negative.")
 	if cooldown < 0.0 or not is_finite(cooldown):
@@ -157,7 +165,8 @@ func is_valid() -> bool:
 
 func _has_any_effect() -> bool:
 	return (
-		heal_per_tick > 0.0
+		STATE_EFFECTS.has(effect_id)
+		or heal_per_tick > 0.0
 		or damage_per_tick > 0.0
 		or siege_damage > 0.0
 		or not is_zero_approx(morale_delta)

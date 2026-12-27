@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="AbilityDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ability_definition.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+ability_id = &"ability.iron_oath"
+display_name = "Iron Oath"
+description = "Ironvale steel answers the hero's oath: nearby allies are healed while closer enemies are struck down."
+kind = &"active"
+target_type = &"area"
+target_filter = &"all"
+effect_id = &"iron_oath"
+radius = 6.0
+secondary_radius = 5.0
+cast_range = 0.0
+cooldown = 28.0
+duration = 0.0
+tick_interval = 0.0
+damage_type = &"pierce"
+damage_per_tick = 25.0
+siege_damage = 0.0
+heal_per_tick = 35.0
+morale_delta = 0.0
+morale_per_tick = 0.0
+damage_multiplier = 1.0
+damage_taken_multiplier = 1.0
+move_speed_multiplier = 1.0
+range_bonus = 0.0
+icon_path = ""
+tags = Array[StringName]([&"heal", &"damage", &"pierce", &"aoe", &"hero_skill", &"nation", &"ironvale"])
+enabled = true

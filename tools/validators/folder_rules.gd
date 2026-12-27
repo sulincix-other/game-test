@@ -182,6 +182,8 @@ func _validate_ability(validator: Object, report: Dictionary, record: Dictionary
 
 
 func _ability_has_effect(record: Dictionary) -> bool:
+	if AbilityDefinition.STATE_EFFECTS.has(StringName(_text(record, "effect_id"))):
+		return true
 	if _number(record, "heal_per_tick", 0.0) > 0.0:
 		return true
 	if _number(record, "damage_per_tick", 0.0) > 0.0:
@@ -417,8 +419,9 @@ func _validate_hero(validator: Object, report: Dictionary, record: Dictionary) -
 		"attack_range": 1.8, "attack_interval": 1.0, "vision_range": 12.0, "max_level": 10.0,
 		"base_xp_to_level": 100.0, "xp_growth_multiplier": 1.35,
 	})
-	_check_non_negative(validator, report, record, prefix, ["command_aura_radius", "command_aura_morale_bonus", "relic_slots", "ranged_damage"], {
+	_check_non_negative(validator, report, record, prefix, ["command_aura_radius", "command_aura_morale_bonus", "relic_slots", "ranged_damage", "recall_cost_gold", "recall_cost_food"], {
 		"command_aura_radius": 6.0, "command_aura_morale_bonus": 8.0, "relic_slots": 3.0,
+		"recall_cost_gold": 150.0, "recall_cost_food": 100.0,
 	})
 	var aura_multiplier: float = _number(record, "command_aura_damage_multiplier", 1.05)
 	if not is_finite(aura_multiplier) or aura_multiplier < 1.0:

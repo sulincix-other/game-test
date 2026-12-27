@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="AbilityDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ability_definition.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+ability_id = &"ability.hawkeye_volley"
+display_name = "Hawkeye Volley"
+description = "Thornwood archers loose a guided volley at a marked spot, skewering every enemy caught in the burst."
+kind = &"active"
+target_type = &"ground"
+target_filter = &"enemies"
+effect_id = &"hawkeye_volley"
+radius = 3.5
+secondary_radius = 0.0
+cast_range = 14.0
+cooldown = 22.0
+duration = 0.0
+tick_interval = 0.0
+damage_type = &"pierce"
+damage_per_tick = 50.0
+siege_damage = 0.0
+heal_per_tick = 0.0
+morale_delta = 0.0
+morale_per_tick = 0.0
+damage_multiplier = 1.0
+damage_taken_multiplier = 1.0
+move_speed_multiplier = 1.0
+range_bonus = 0.0
+icon_path = ""
+tags = Array[StringName]([&"damage", &"pierce", &"volley", &"hero_skill", &"nation", &"thornwood"])
+enabled = true

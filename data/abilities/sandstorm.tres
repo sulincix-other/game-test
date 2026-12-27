@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="AbilityDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ability_definition.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+ability_id = &"ability.sandstorm"
+display_name = "Sandstorm"
+description = "Dunescar winds whip piercing sand across every enemy near the hero, tearing through armour."
+kind = &"active"
+target_type = &"area"
+target_filter = &"enemies"
+effect_id = &"sandstorm"
+radius = 6.0
+secondary_radius = 0.0
+cast_range = 0.0
+cooldown = 25.0
+duration = 0.0
+tick_interval = 0.0
+damage_type = &"pierce"
+damage_per_tick = 40.0
+siege_damage = 0.0
+heal_per_tick = 0.0
+morale_delta = 0.0
+morale_per_tick = 0.0
+damage_multiplier = 1.0
+damage_taken_multiplier = 1.0
+move_speed_multiplier = 1.0
+range_bonus = 0.0
+icon_path = ""
+tags = Array[StringName]([&"damage", &"pierce", &"aoe", &"hero_skill", &"nation", &"dunescar"])
+enabled = true
