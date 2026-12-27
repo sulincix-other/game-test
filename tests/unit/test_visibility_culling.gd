@@ -506,7 +506,7 @@ func _make_fake_map() -> FakeMap:
 	var dressing := Node3D.new()
 	dressing.name = "Dressing"
 	map.add_child(dressing)
-	for node_name: String in ["GrassMultiMesh", "FlowerMultiMesh", "PebbleMultiMesh", "BushMultiMesh", "EdgePineMultiMesh"]:
+	for node_name: String in ["FlowerMultiMesh", "PebbleMultiMesh", "BushMultiMesh", "EdgePineMultiMesh"]:
 		var multimesh := MultiMeshInstance3D.new()
 		multimesh.name = node_name
 		dressing.add_child(multimesh)
@@ -578,7 +578,7 @@ func test_auto_register_environment_forest_zones_and_multimesh_ranges() -> void:
 	# MultiMesh distance cutoffs (runtime properties, backdrop untouched).
 	var dressing: Node = map.get_node("Dressing")
 	var expected: Dictionary = {
-		"GrassMultiMesh": 34.0, "FlowerMultiMesh": 34.0, "PebbleMultiMesh": 30.0,
+		"FlowerMultiMesh": 34.0, "PebbleMultiMesh": 30.0,
 		"BushMultiMesh": 40.0, "EdgePineMultiMesh": 46.0,
 	}
 	for node_name: String in expected.keys():
@@ -587,12 +587,20 @@ func test_auto_register_environment_forest_zones_and_multimesh_ranges() -> void:
 		assert_almost_eq(mm.visibility_range_end_margin, 2.0, 0.001, "%s range margin" % node_name)
 	var backdrop: MultiMeshInstance3D = dressing.get_node("BackdropMultiMesh") as MultiMeshInstance3D
 	assert_almost_eq(backdrop.visibility_range_end, 0.0, 0.001, "backdrop MultiMesh untouched")
+	# Removed grass multimesh no longer gets a range entry.
+	var removed_grass: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	removed_grass.name = "GrassMultiMesh"
+	dressing.add_child(removed_grass)
+	culler.auto_register_environment(map)
+	assert_almost_eq(removed_grass.visibility_range_end, 0.0, 0.001, "GrassMultiMesh no longer in range table")
+	removed_grass.free()
+	culler.auto_register_environment(map)
 	# Idempotent re-registration keeps the same records and does not duplicate nodes.
-	var mm_grass: MultiMeshInstance3D = dressing.get_node("GrassMultiMesh") as MultiMeshInstance3D
-	mm_grass.visibility_range_end = 12.0
+	var mm_flowers: MultiMeshInstance3D = dressing.get_node("FlowerMultiMesh") as MultiMeshInstance3D
+	mm_flowers.visibility_range_end = 12.0
 	culler.auto_register_environment(map)
 	assert_eq(culler.get_volume_count(), 2, "idempotent re-registration")
-	assert_almost_eq(mm_grass.visibility_range_end, 34.0, 0.001, "range re-applied idempotently")
+	assert_almost_eq(mm_flowers.visibility_range_end, 34.0, 0.001, "range re-applied idempotently")
 	culler.update_now()
 	assert_true(zone_b.visible, "camera-facing zone stays visible after re-registration")
 	assert_false(zone_a.visible, "away-facing zone re-culled after re-registration")

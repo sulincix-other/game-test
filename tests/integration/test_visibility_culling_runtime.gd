@@ -663,8 +663,10 @@ func test_forest_zones_culled_when_camera_looks_away_and_scenery_ranges_applied(
 		var restored_zone: Node3D = map.get_node("Forests/Forest_%d" % index) as Node3D
 		assert_true(restored_zone.visible, "zone %d restored when panned back" % index)
 	# Runtime MultiMesh distance cutoffs (no env file edits).
+	assert_null(map.get_node_or_null("Dressing/GrassMultiMesh"), "removed default grass layer absent")
+	assert_null(map.get_node_or_null("BiomeDressing/GrassTuftsMultiMesh"), "removed biome grass layer absent")
+	assert_null(map.get_node_or_null("BiomeDressing/DuneGrassMultiMesh"), "removed dune grass layer absent")
 	var expected_ranges: Dictionary = {
-		"Dressing/GrassMultiMesh": 34.0,
 		"Dressing/FlowerMultiMesh": 34.0,
 		"Dressing/PebbleMultiMesh": 30.0,
 		"Dressing/BushMultiMesh": 40.0,

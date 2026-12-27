@@ -333,19 +333,19 @@ static func _ensure_catalog() -> void:
 	}
 	_specs = {
 		BIOME_MEADOW: {
-			"grass_tufts": 190, "wildflower_clusters": 30, "clover_patches": 26, "meadow_bushes": 8,
+			"wildflower_clusters": 30, "clover_patches": 26, "meadow_bushes": 8,
 		},
 		BIOME_FOREST: {
 			"ferns": 84, "mushrooms": 44, "fallen_logs": 6, "leaf_litter": 72, "mossy_boulders": 14,
-			"bushes": 20, "flowers": 14, "grass_tufts": 150,
+			"bushes": 20, "flowers": 14,
 		},
 		BIOME_DESERT: {
 			"cacti": 16, "barrel_cacti": 26, "dry_shrubs": 46, "tumbleweeds": 10,
-			"sandstone": 24, "bones": 10, "dune_grass": 170, "pebbles": 60,
+			"sandstone": 24, "bones": 10, "pebbles": 60,
 		},
 		BIOME_SWAMP: {
 			"reeds": 74, "cattails": 44, "puddles": 28, "moss_clumps": 40, "dead_trees": 12,
-			"lily_pads": 30, "roots": 18, "mushrooms": 18, "grass_tufts": 60,
+			"lily_pads": 30, "roots": 18, "mushrooms": 18,
 		},
 	}
 

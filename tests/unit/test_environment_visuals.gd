@@ -130,7 +130,7 @@ func test_valley_map_keeps_gameplay_geometry_and_adds_dressing_and_backdrop() ->
 		_collect_collision_objects(container, colliders)
 		assert_eq(colliders.size(), 0, "%s has no collision objects" % String(container.name))
 	var mm_expectations: Dictionary = {
-		"GrassMultiMesh": [300, false], "FlowerMultiMesh": [55, false],
+		"FlowerMultiMesh": [55, false],
 		"PebbleMultiMesh": [75, false], "BushMultiMesh": [25, true],
 		"EdgePineMultiMesh": [20, true],
 	}
@@ -147,12 +147,17 @@ func test_valley_map_keeps_gameplay_geometry_and_adds_dressing_and_backdrop() ->
 			assert_true(mm_node.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "%s casts shadows" % node_name)
 		else:
 			assert_eq(mm_node.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "%s casts no shadow" % node_name)
-	# Grass tufts stay inside the terrain footprint.
-	var grass: MultiMeshInstance3D = dressing.get_node("GrassMultiMesh") as MultiMeshInstance3D
-	for i: int in range(grass.multimesh.visible_instance_count):
-		var origin: Vector3 = grass.multimesh.get_instance_transform(i).origin
-		assert_less_equal(absf(origin.x), 24.0, "grass inside terrain x")
-		assert_less_equal(absf(origin.z), 22.0, "grass inside terrain z")
+	# Ground grass-tuft layer is removed; surviving flat dressing stays in footprint.
+	assert_null(dressing.get_node_or_null("GrassMultiMesh"), "GrassMultiMesh grass tuft layer removed")
+	assert_null(dressing.get_node_or_null("GrassTuftsMultiMesh"), "GrassTuftsMultiMesh absent from default dressing")
+	for flat_name: String in ["FlowerMultiMesh", "PebbleMultiMesh"]:
+		var flat: MultiMeshInstance3D = dressing.get_node_or_null(flat_name) as MultiMeshInstance3D
+		if flat == null:
+			continue
+		for i: int in range(flat.multimesh.visible_instance_count):
+			var origin: Vector3 = flat.multimesh.get_instance_transform(i).origin
+			assert_less_equal(absf(origin.x), 24.0, "%s inside terrain x" % flat_name)
+			assert_less_equal(absf(origin.z), 22.0, "%s inside terrain z" % flat_name)
 	for i: int in range(8):
 		assert_not_null(dressing.get_node_or_null("Broadleaf_%02d" % (i + 1)), "Broadleaf_%02d exists" % (i + 1))
 	for i: int in range(3):

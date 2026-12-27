@@ -45,7 +45,6 @@ const KIND_RESOURCE: StringName = &"resource"
 const KIND_TREE: StringName = &"tree"
 ## Runtime distance cutoffs for decorative MultiMesh scenery (metres).
 const MULTIMESH_RANGES: Dictionary = {
-	"GrassMultiMesh": 34.0,
 	"FlowerMultiMesh": 34.0,
 	"PebbleMultiMesh": 30.0,
 	"BushMultiMesh": 40.0,
@@ -118,6 +117,7 @@ var _hero_profile_active: bool = false
 var _sun: DirectionalLight3D = null
 var _sun_original_shadow_distance: float = -1.0
 var _detail_lod_parts: int = 0
+var _detail_lod_enabled: bool = true
 var _entity_lod_roots: Dictionary = {}   # int visual_root instance id -> true
 
 
@@ -300,6 +300,37 @@ func set_view_mode(mode: StringName) -> void:
 ## Number of tree parts stamped with size-based detail ranges (diagnostics).
 func get_detail_lod_part_count() -> int:
 	return _detail_lod_parts
+
+
+## Toggles the size-based tree detail LOD at runtime (profiling / A-B tests).
+## Disabling restores every stamped part to its authored range; enabling
+## re-stamps the map forests and the tree entities already tracked.
+func set_detail_lod_enabled(enabled: bool) -> void:
+	if _detail_lod_enabled == enabled:
+		return
+	_detail_lod_enabled = enabled
+	_entity_lod_roots.clear()
+	if not enabled:
+		_restore_all_detail_lod()
+		_detail_lod_parts = 0
+		return
+	if _map != null and is_instance_valid(_map):
+		_detail_lod_parts = SceneryDetailLod.apply_to_forests(_map)
+	for record: EntityRecord in _entities.values():
+		if record != null and record.entity != null and is_instance_valid(record.entity):
+			_apply_entity_detail_lod(record.entity, record.visual_root)
+
+
+func is_detail_lod_enabled() -> bool:
+	return _detail_lod_enabled
+
+
+func _restore_all_detail_lod() -> void:
+	for root_node: Node in [_map, _world]:
+		if root_node == null or not is_instance_valid(root_node):
+			continue
+		for node: Node in root_node.find_children("*", "MeshInstance3D", true, false):
+			SceneryDetailLod.restore_part(node as MeshInstance3D)
 
 
 func _apply_hero_scene_profile(active: bool) -> void:
@@ -737,12 +768,14 @@ func auto_register_environment(map: Node3D) -> void:
 	_register_forest_zones(map)
 	_configure_multimesh_ranges(map)
 	# Size-based detail ranges on decorative forest trees (once per configure).
-	_detail_lod_parts = SceneryDetailLod.apply_to_forests(map)
+	_detail_lod_parts = SceneryDetailLod.apply_to_forests(map) if _detail_lod_enabled else 0
 
 
 ## Tree resource entities share the dense placeholder tree models: stamp the
 ## same size-based detail ranges on their VisualRoot (cached per root).
 func _apply_entity_detail_lod(entity: Node3D, visual_root: Node3D) -> void:
+	if not _detail_lod_enabled:
+		return
 	if entity == null or not is_instance_valid(entity):
 		return
 	if visual_root == null or not is_instance_valid(visual_root):

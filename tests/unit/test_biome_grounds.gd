@@ -11,13 +11,13 @@ const TRAIL_POINTS: Array[Vector2] = [
 ]
 const HIDDEN_PATHS: Dictionary = {
 	&"meadow": [],
-	&"forest": ["Dressing/FlowerMultiMesh", "Dressing/GrassMultiMesh"],
+	&"forest": ["Dressing/FlowerMultiMesh"],
 	&"desert": [
-		"Dressing/GrassMultiMesh", "Dressing/FlowerMultiMesh", "Dressing/BushMultiMesh",
+		"Dressing/FlowerMultiMesh", "Dressing/BushMultiMesh",
 		"Dressing/EdgePineMultiMesh", "Forests",
 	],
 	&"swamp": [
-		"Dressing/GrassMultiMesh", "Dressing/FlowerMultiMesh", "Dressing/EdgePineMultiMesh",
+		"Dressing/FlowerMultiMesh", "Dressing/EdgePineMultiMesh",
 		"Forests",
 	],
 }
@@ -29,7 +29,6 @@ const HIDDEN_PREFIXES: Dictionary = {
 }
 const PROP_PREFIXES: Dictionary = {
 	&"meadow": {
-		"grass_tufts": ["GrassTuftsMultiMesh"],
 		"wildflower_clusters": ["WildflowerStemsMultiMesh", "WildflowerBloomsMultiMesh"],
 		"clover_patches": ["CloverPatchMultiMesh"],
 		"meadow_bushes": ["MeadowBush_"],
@@ -42,7 +41,6 @@ const PROP_PREFIXES: Dictionary = {
 		"mossy_boulders": ["MossBoulder_"],
 		"bushes": ["BushB_"],
 		"flowers": ["FlowerBMultiMesh"],
-		"grass_tufts": ["GrassTuftsMultiMesh"],
 	},
 	&"desert": {
 		"cacti": ["Cactus_"],
@@ -51,7 +49,6 @@ const PROP_PREFIXES: Dictionary = {
 		"tumbleweeds": ["Tumbleweed_"],
 		"sandstone": ["Sandstone_"],
 		"bones": ["Bone_"],
-		"dune_grass": ["DuneGrassMultiMesh"],
 		"pebbles": ["PebbleMultiMesh"],
 	},
 	&"swamp": {
@@ -63,8 +60,34 @@ const PROP_PREFIXES: Dictionary = {
 		"lily_pads": ["LilyPadMultiMesh"],
 		"roots": ["Root_"],
 		"mushrooms": ["Mushroom_"],
-		"grass_tufts": ["GrassTuftsMultiMesh"],
 	},
+}
+const REMOVED_GRASS_NODES: Array[String] = ["GrassMultiMesh", "GrassTuftsMultiMesh", "DuneGrassMultiMesh"]
+const REMOVED_GRASS_SPEC_KEYS: Array[String] = ["grass_tufts", "dune_grass"]
+const SURVIVING_SURFACE: Dictionary = {
+	&"meadow": [
+		"Dressing/FlowerMultiMesh", "Dressing/PebbleMultiMesh", "Dressing/BushMultiMesh",
+		"Dressing/EdgePineMultiMesh", "BiomeDressing/WildflowerStemsMultiMesh",
+		"BiomeDressing/WildflowerBloomsMultiMesh", "BiomeDressing/CloverPatchMultiMesh",
+		"BiomeDressing/MeadowBush_01",
+	],
+	&"forest": [
+		"Dressing/PebbleMultiMesh", "Dressing/BushMultiMesh", "Dressing/EdgePineMultiMesh",
+		"BiomeDressing/FernMultiMesh", "BiomeDressing/LeafLitterMultiMesh",
+		"BiomeDressing/FlowerBMultiMesh", "BiomeDressing/Mushroom_01",
+		"BiomeDressing/FallenLogB_01", "BiomeDressing/MossBoulder_01", "BiomeDressing/BushB_01",
+	],
+	&"desert": [
+		"Dressing/PebbleMultiMesh", "BiomeDressing/Cactus_01", "BiomeDressing/BarrelCactus_01",
+		"BiomeDressing/DryShrub_01", "BiomeDressing/Tumbleweed_01",
+		"BiomeDressing/Sandstone_01", "BiomeDressing/Bone_01", "BiomeDressing/PebbleMultiMesh",
+	],
+	&"swamp": [
+		"Dressing/PebbleMultiMesh", "Dressing/BushMultiMesh", "Dressing/EdgePineMultiMesh",
+		"BiomeDressing/Reed_01", "BiomeDressing/Cattail_01", "BiomeDressing/Puddle_01",
+		"BiomeDressing/MossClump_01", "BiomeDressing/DeadTree_01",
+		"BiomeDressing/LilyPadMultiMesh", "BiomeDressing/Root_01", "BiomeDressing/Mushroom_01",
+	],
 }
 
 
@@ -222,7 +245,7 @@ func test_palettes_and_specs_are_complete_and_distinct() -> void:
 		for key: String in ["hills", "trees", "peaks", "cloud"]:
 			assert_true(backdrop.has(key), "%s backdrop.%s" % [biome, key])
 		var spec: Dictionary = ValleyGround.get_dressing_spec(biome)
-		assert_greater(float(spec.size()), 3.0, "%s has biome props" % biome)
+		assert_true(spec.size() >= 3, "%s has biome props" % biome)
 		for key: String in spec.keys():
 			assert_greater(float(spec[key]), 0.0, "%s spec.%s positive" % [biome, key])
 	for i: int in range(BIOMES.size()):
@@ -318,6 +341,11 @@ func test_dressing_counts_match_specs() -> void:
 			continue
 		assert_eq(bd.get_meta(&"biome_id"), biome)
 		var spec: Dictionary = ValleyGround.get_dressing_spec(biome)
+		for removed_key: String in REMOVED_GRASS_SPEC_KEYS:
+			assert_false(spec.has(removed_key), "%s spec drops %s" % [biome, removed_key])
+			assert_eq(int(spec.get(removed_key, 0)), 0, "%s spec has no grass scatter (%s)" % [biome, removed_key])
+		for removed_node: String in REMOVED_GRASS_NODES:
+			assert_null(bd.get_node_or_null(removed_node), "%s BiomeDressing has no %s" % [biome, removed_node])
 		var table: Dictionary = PROP_PREFIXES[biome] as Dictionary
 		assert_eq(table.size(), spec.size(), "%s prop prefix table covers every spec key" % biome)
 		for key: String in spec.keys():
@@ -340,6 +368,30 @@ func test_dressing_counts_match_specs() -> void:
 					assert_eq(nodes.size(), expected, "%s %s node count" % [biome, key])
 		for child: Node in bd.get_children():
 			assert_true(child is Node3D, "%s %s is scene node" % [biome, String(child.name)])
+
+
+func test_grass_tuft_layers_are_removed_for_every_biome() -> void:
+	var map: TestValleyMap = await _spawn_map()
+	var definition: MapDefinition = map.get_definition()
+	for biome: StringName in BIOMES:
+		ValleyGround.apply_to_map(map, definition, biome)
+		for removed_name: String in REMOVED_GRASS_NODES:
+			assert_null(map.get_node_or_null("Dressing/%s" % removed_name), "%s Dressing has no %s" % [biome, removed_name])
+			assert_null(map.get_node_or_null("BiomeDressing/%s" % removed_name), "%s BiomeDressing has no %s" % [biome, removed_name])
+			assert_eq(map.find_children(removed_name, "MultiMeshInstance3D", true, false).size(), 0, "%s map has no %s anywhere" % [biome, removed_name])
+		var spec: Dictionary = ValleyGround.get_dressing_spec(biome)
+		for removed_key: String in REMOVED_GRASS_SPEC_KEYS:
+			assert_false(spec.has(removed_key), "%s spec has no %s" % [biome, removed_key])
+		for path: String in SURVIVING_SURFACE[biome] as Array:
+			assert_not_null(map.get_node_or_null(path), "%s keeps surviving dressing %s" % [biome, path])
+		var terrain: MeshInstance3D = _find_terrain(map)
+		assert_not_null(terrain, "%s terrain mesh stays" % biome)
+		if terrain != null:
+			var shader_mat: ShaderMaterial = terrain.material_override as ShaderMaterial
+			assert_not_null(shader_mat, "%s keeps painted ground shader" % biome)
+			if shader_mat != null:
+				var expected_pattern: int = int((ValleyGround.get_palette(biome)["pattern"] as Dictionary)["id"])
+				assert_eq(int(shader_mat.get_shader_parameter("pattern_id")), expected_pattern, "%s ground shader pattern intact" % biome)
 
 
 func test_default_dressing_visibility_is_toggled_not_deleted() -> void:
@@ -374,8 +426,8 @@ func test_default_dressing_visibility_is_toggled_not_deleted() -> void:
 		if biome == &"meadow":
 			assert_eq(hidden_count, 0, "meadow hides no Dressing children")
 		if biome == &"forest":
-			assert_eq(hidden_count, 2, "forest hides grass and flower multimeshes")
-		assert_not_null(dressing.get_node_or_null("GrassMultiMesh"), "default grass node kept (%s)" % biome)
+			assert_eq(hidden_count, 1, "forest hides the default flower multimesh")
+		assert_null(dressing.get_node_or_null("GrassMultiMesh"), "default grass node removed (%s)" % biome)
 		assert_not_null(dressing.get_node_or_null("FlowerMultiMesh"), "default flower node kept (%s)" % biome)
 		assert_eq(dressing.get_child_count(), default_children, "default Dressing children never removed (%s)" % biome)
 	var pebbles: Node3D = dressing.get_node_or_null("PebbleMultiMesh") as Node3D

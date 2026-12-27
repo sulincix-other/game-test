@@ -14,13 +14,13 @@ const TRAIL_POINTS: Array[Vector2] = [
 ]
 const HIDE_BY_BIOME: Dictionary = {
 	&"meadow": [],
-	&"forest": ["Dressing/FlowerMultiMesh", "Dressing/GrassMultiMesh"],
+	&"forest": ["Dressing/FlowerMultiMesh"],
 	&"desert": [
-		"Dressing/GrassMultiMesh", "Dressing/FlowerMultiMesh", "Dressing/BushMultiMesh",
+		"Dressing/FlowerMultiMesh", "Dressing/BushMultiMesh",
 		"Dressing/EdgePineMultiMesh", "Forests",
 	],
 	&"swamp": [
-		"Dressing/GrassMultiMesh", "Dressing/FlowerMultiMesh", "Dressing/EdgePineMultiMesh",
+		"Dressing/FlowerMultiMesh", "Dressing/EdgePineMultiMesh",
 		"Forests",
 	],
 }
@@ -363,31 +363,6 @@ static func _vertex_mat(double_sided: bool = true, rough: float = 0.88) -> Stand
 	_materials[key] = material
 	return material
 
-static func _tuft_mesh(blades: int, height: float, spread: float, base_col: Color, tip_col: Color, seed_value: float, key: String) -> ArrayMesh:
-	if _meshes.has(key):
-		return _meshes[key] as ArrayMesh
-	var rng := RandomNumberGenerator.new()
-	rng.seed = int(seed_value * 977.0) + blades * 13 + int(height * 100.0)
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i: int in range(blades):
-		var angle: float = TAU * float(i) / float(blades) + rng.randf_range(-0.35, 0.35)
-		var lean: float = rng.randf_range(0.25, 0.75)
-		var h: float = height * rng.randf_range(0.75, 1.15)
-		var dir := Vector3(cos(angle), 0.0, sin(angle))
-		var side := Vector3(-sin(angle), 0.0, cos(angle))
-		var base: Vector3 = dir * spread * rng.randf_range(0.0, 0.35)
-		var mid: Vector3 = base + dir * (spread * lean * 0.55) + Vector3.UP * (h * 0.58)
-		var tip: Vector3 = base + dir * (spread * lean) + Vector3.UP * h
-		var w: float = 0.055 + spread * 0.04
-		var up_n: Vector3 = (Vector3.UP + dir * 0.3).normalized()
-		ValleyBiomeProps.face(surface, base - side * w, base + side * w, mid + side * w * 0.7, base_col.lerp(tip_col, 0.45), up_n)
-		ValleyBiomeProps.face(surface, base - side * w, mid + side * w * 0.7, mid - side * w * 0.7, base_col.lerp(tip_col, 0.5), up_n)
-		ValleyBiomeProps.face(surface, mid - side * w * 0.7, mid + side * w * 0.7, tip, tip_col, up_n)
-	var mesh: ArrayMesh = surface.commit()
-	_meshes[key] = mesh
-	return mesh
-
 ## Saguaro-style cactus: rounded trunk + upturned arms + small crown flower.
 static func _cactus_mesh(seed_value: int, flowering: bool) -> ArrayMesh:
 	var key: String = "cactus:%d:%s" % [seed_value, str(flowering)]
@@ -637,15 +612,6 @@ static func _build_meadow(ctx: Ctx, root: Node3D) -> void:
 	var rng := ctx.rng
 	var def := ctx.definition
 	var vmat: StandardMaterial3D = _vertex_mat(true)
-	var tuft: ArrayMesh = _tuft_mesh(6, 0.42, 0.3, Color("#3f6e33"), Color("#9fbf62"), 3.0, "meadow_tuft")
-	var spots: Array[Vector2] = _scatter(ctx, int(spec["grass_tufts"]), 0.25, {"trail_clear": 0.9, "obstacles": false})
-	var xf: Array[Transform3D] = []
-	var cols: Array[Color] = []
-	for p: Vector2 in spots:
-		var s: float = rng.randf_range(0.8, 1.35)
-		xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.85, 1.25), s)), _ground(def, p.x, p.y)))
-		cols.append(Color(1.0, rng.randf_range(0.92, 1.05), rng.randf_range(0.8, 0.95)))
-	_add_multimesh(root, "GrassTuftsMultiMesh", tuft, vmat, xf, cols, false)
 	var flower_spots: Array[Vector2] = _scatter(ctx, int(spec["wildflower_clusters"]), 0.35, {"trail_clear": 1.0, "obstacles": false})
 	var flowers: Array[Color] = [Color("#f7f1e2"), Color("#f2cf4a"), Color("#b697e6"), Color("#ee9cb4"), Color("#8fc0ea"), Color("#e8685a")]
 	var stem_xf: Array[Transform3D] = []
@@ -683,7 +649,6 @@ static func _build_forest(ctx: Ctx, root: Node3D) -> void:
 	var def := ctx.definition
 	var vmat: StandardMaterial3D = _vertex_mat(true)
 	_add_multimesh(root, "FernMultiMesh", ValleyBiomeProps.fern_mesh(), vmat, _mm_transforms(ctx, int(spec["ferns"]), 0.35, {"forest_bias": 0.68, "trail_clear": 0.9, "water_clear": 0.5, "obstacles": false}, 0.8, 1.45, 0.0), _mm_colors(ctx, int(spec["ferns"]), Color(0.85, 0.92, 0.78), Color(1.05, 1.08, 0.95)), false)
-	_add_multimesh(root, "GrassTuftsMultiMesh", _tuft_mesh(6, 0.38, 0.28, Color("#2f5a2c"), Color("#6f9a4c"), 5.0, "forest_tuft"), vmat, _mm_transforms(ctx, int(spec["grass_tufts"]), 0.22, {"forest_bias": 0.35, "trail_clear": 0.8, "water_clear": 0.5, "obstacles": false}, 0.75, 1.2, 0.0), _mm_colors(ctx, int(spec["grass_tufts"]), Color(0.82, 0.9, 0.8), Color(0.98, 1.02, 0.95)), false)
 	_add_multimesh(root, "LeafLitterMultiMesh", ValleyBiomeProps.leaf_patch_mesh(), vmat, _mm_transforms(ctx, int(spec["leaf_litter"]), 0.4, {"forest_bias": 0.62, "trail_clear": 0.7, "water_clear": 0.5, "spawn_clear": 4.3, "obstacles": false}, 0.85, 1.55, 0.014), _mm_colors(ctx, int(spec["leaf_litter"]), Color(0.8, 0.72, 0.62), Color(1.05, 1.0, 0.92)), false)
 	_add_multimesh(root, "FlowerBMultiMesh", ValleyBiomeProps.wood_flower_mesh(), vmat, _mm_transforms(ctx, int(spec["flowers"]), 0.3, {"forest_bias": 0.55, "trail_clear": 0.8, "water_clear": 0.5, "obstacles": false}, 0.9, 1.35, 0.0), _mm_colors(ctx, int(spec["flowers"]), Color(0.86, 0.86, 0.86), Color(1.02, 1.02, 1.02)), false)
 	var mushroom_spots: Array[Vector2] = _scatter(ctx, int(spec["mushrooms"]), 0.25, {"forest_bias": 0.72, "trail_clear": 0.75, "water_clear": 0.5, "obstacles": false})
@@ -794,8 +759,6 @@ static func _build_desert(ctx: Ctx, root: Node3D) -> void:
 			for k: int in range(3):
 				var rnode: MeshInstance3D = _add_mesh(holder, "Rib_%d" % (k + 1), rib, bone_mat, Vector3(0.0, 0.06, (float(k) - 1.0) * 0.24 * s), 0.0, Vector3(s, s * 1.25, s), false)
 				rnode.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-	var dune_mesh: ArrayMesh = _tuft_mesh(7, 0.5, 0.32, Color("#a8925a"), Color("#ecdcae"), 9.0, "dune_tuft")
-	_add_multimesh(root, "DuneGrassMultiMesh", dune_mesh, vmat, _mm_transforms(ctx, int(spec["dune_grass"]), 0.28, {"trail_clear": 0.85, "water_clear": 0.8, "obstacles": false}, 0.8, 1.4, 0.0), _mm_colors(ctx, int(spec["dune_grass"]), Color(0.88, 0.82, 0.7), Color(1.05, 1.02, 0.9)), false)
 	var pebble_spots: Array[Vector2] = _scatter(ctx, int(spec["pebbles"]), 0.2, {"trail_clear": 0.8, "water_clear": 0.6, "obstacles": false})
 	var peb_xf: Array[Transform3D] = []
 	var peb_cols: Array[Color] = []
@@ -877,5 +840,3 @@ static func _build_swamp(ctx: Ctx, root: Node3D) -> void:
 		var p: Vector2 = shroom_spots[i]
 		var s: float = rng.randf_range(1.0, 1.55)
 		_add_mesh(root, "Mushroom_%02d" % (i + 1), _mushroom_mesh(i % 5 + 20, 2 + i % 2), vmat, _ground(def, p.x, p.y), rng.randf() * TAU, Vector3(s, s, s), false)
-	var sedge: ArrayMesh = _tuft_mesh(6, 0.45, 0.3, Color("#3a4f2c"), Color("#7a8a4a"), 7.0, "swamp_tuft")
-	_add_multimesh(root, "GrassTuftsMultiMesh", sedge, vmat, _mm_transforms(ctx, int(spec["grass_tufts"]), 0.25, {"trail_clear": 0.9, "water_clear": 0.55, "obstacles": false}, 0.8, 1.3, 0.0), _mm_colors(ctx, int(spec["grass_tufts"]), Color(0.8, 0.88, 0.76), Color(0.98, 1.02, 0.9)), false)

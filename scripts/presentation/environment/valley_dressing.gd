@@ -6,7 +6,6 @@ extends RefCounted
 ## no physics bodies. Existing colliding props (Rock_NN, Pine_NN) keep their
 ## bodies and shapes untouched and only receive richer child visuals from here.
 
-const GRASS_TUFT_COUNT: int = 520
 const FLOWER_COUNT: int = 96
 const PEBBLE_COUNT: int = 112
 const BUSH_COUNT: int = 40
@@ -44,9 +43,6 @@ const PINE_LIGHT: Color = Color("#2a5e3e")
 const CANOPY_DARK: Color = Color("#2c552e")
 const CANOPY_MID: Color = Color("#426f37")
 const CANOPY_LIGHT: Color = Color("#628e42")
-const TUFT_COLORS: Array[Color] = [
-	Color("#4f7d38"), Color("#628f40"), Color("#447134"), Color("#7a8f46"), Color("#3c682f"),
-]
 const FLOWER_COLORS: Array[Color] = [
 	Color("#f4f1e6"), Color("#f0cc4a"), Color("#a98bd8"), Color("#e893a8"), Color("#8fb8e2"), Color("#dc5f50"),
 ]
@@ -179,7 +175,6 @@ static func build(definition: MapDefinition, parent: Node3D) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Dressing"
 	parent.add_child(root)
-	_build_grass(definition, root)
 	_build_flowers(definition, root)
 	_build_pebbles(definition, root)
 	_build_bushes(definition, root)
@@ -230,52 +225,6 @@ static func _new_multimesh(mesh: Mesh, material: Material, count: int, node_name
 	if not cast_shadow:
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return instance
-
-
-static func _tuft_mesh() -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for b: int in range(3):
-		var ang: float = float(b) * TAU / 3.0 + 0.35
-		var dir := Vector3(cos(ang), 0.0, sin(ang))
-		var side := Vector3(-sin(ang), 0.0, cos(ang)) * 0.085
-		var base: Vector3 = dir * 0.05
-		var tip: Vector3 = base + dir * 0.2 + Vector3(0.0, 1.0, 0.0)
-		var mid_l: Vector3 = base + side - dir * 0.02 + Vector3(0.0, 0.5, 0.0)
-		var mid_r: Vector3 = base - side - dir * 0.02 + Vector3(0.0, 0.5, 0.0)
-		for tri: Array in [[base + side, base - side, mid_r], [base + side, mid_r, mid_l], [mid_l, mid_r, tip]]:
-			for v: Vector3 in tri:
-				var shade: float = 0.52 + 0.48 * clampf(v.y, 0.0, 1.0)
-				surface.set_color(Color(shade, shade, shade, 1.0))
-				surface.add_vertex(v)
-	return surface.commit()
-
-
-static func _build_grass(definition: MapDefinition, root: Node3D) -> void:
-	var mm_node: MultiMeshInstance3D = _new_multimesh(_tuft_mesh(), mat(Color.WHITE, true, 1.0, true), GRASS_TUFT_COUNT, "GrassMultiMesh", false)
-	var mm: MultiMesh = mm_node.multimesh
-	var rng := RandomNumberGenerator.new()
-	rng.seed = int(definition.terrain_seed) * 64 + 20261
-	var placed: int = 0
-	var attempts: int = 0
-	while placed < GRASS_TUFT_COUNT and attempts < 8000:
-		attempts += 1
-		var x: float = rng.randf_range(-23.2, 23.2)
-		var z: float = rng.randf_range(-21.2, 21.2)
-		if _in_clearing(definition, x, z) or _near_obstacle(x, z, 1.25):
-			continue
-		if _path_distance(x, z) < 1.05 and rng.randf() < 0.85:
-			continue
-		if 0.5 + 0.5 * sin(x * 0.9 + 0.7) * cos(z * 0.8 - 0.4) < 0.26 and rng.randf() < 0.65:
-			continue
-		var s: float = rng.randf_range(0.42, 0.8)
-		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.85, 1.35), s))
-		mm.set_instance_transform(placed, Transform3D(basis, Vector3(x, TerrainShape.height_at(definition, x, z) - 0.02, z)))
-		var tint: Color = TUFT_COLORS[rng.randi_range(0, TUFT_COLORS.size() - 1)].lerp(TUFT_COLORS[rng.randi_range(0, TUFT_COLORS.size() - 1)], rng.randf() * 0.6)
-		mm.set_instance_color(placed, tint.lightened(rng.randf_range(-0.06, 0.08)))
-		placed += 1
-	mm.visible_instance_count = placed
-	root.add_child(mm_node)
 
 
 static func _flower_mesh() -> ArrayMesh:
