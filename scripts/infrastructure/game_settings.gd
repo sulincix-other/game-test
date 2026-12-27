@@ -27,6 +27,7 @@ const DEFAULT_VALUES: Dictionary = {
 	&"auto_attack_enabled": true,
 	&"fog_of_war_enabled": true,
 	&"fog_start_explored": false,
+	&"starting_age_id": "age.outpost",
 	&"master_volume": 100,
 	&"music_volume": 100,
 	&"sfx_volume": 100,
@@ -44,6 +45,7 @@ const KEYS: Array[StringName] = [
 	&"auto_attack_enabled",
 	&"fog_of_war_enabled",
 	&"fog_start_explored",
+	&"starting_age_id",
 	&"master_volume",
 	&"music_volume",
 	&"sfx_volume",
@@ -53,16 +55,40 @@ const MATCH_OPTION_KEYS: Array[StringName] = [
 	&"auto_attack_enabled",
 	&"fog_of_war_enabled",
 	&"fog_start_explored",
+	&"starting_age_id",
 ]
+
+## Persisted setup-only "Starting Age" rule: one of [constant STARTING_AGE_IDS]
+## stored as its String id ("age.outpost" by default). It lives in KEYS /
+## DEFAULT_VALUES / MATCH_OPTION_KEYS so the Settings overlay reset/edit paths
+## keep skipping it, but it is an id choice rather than a boolean toggle.
+const STARTING_AGE_KEY: StringName = &"starting_age_id"
+const STARTING_AGE_DEFAULT_ID: StringName = &"age.outpost"
+const STARTING_AGE_IDS: Array[StringName] = [
+	&"age.outpost", &"age.feudal", &"age.castle", &"age.imperial",
+]
+const STARTING_AGE_LABELS: Dictionary = {
+	&"age.outpost": "Outpost Age",
+	&"age.feudal": "Feudal Age",
+	&"age.castle": "Castle Age",
+	&"age.imperial": "Imperial Age",
+}
 
 ## Non-persisted territory/match-clock rule defaults (P0-04). These are never
 ## written to settings.cfg and never appear in KEYS/DEFAULT_VALUES/get_snapshot,
-## so the 14 persisted keys stay untouched. Pass them to SkirmishWorld via
+## so the 15 persisted keys stay untouched. Pass them to SkirmishWorld via
 ## configure(..., options) to activate territory control.
 const TERRITORY_MATCH_OPTIONS: Dictionary = {
 	"territory_enabled": true,
 	"match_time_limit_seconds": 900,
 	"score_target": 600,
+}
+
+## Non-persisted combat-tactics option defaults (P1-01). Morale/rout stays off
+## unless a caller explicitly opts in, keeping legacy damage/balance behavior.
+## Never persisted: not in KEYS, DEFAULT_VALUES or get_snapshot().
+const COMBAT_TACTICS_MATCH_OPTIONS: Dictionary = {
+	"combat_morale_enabled": false,
 }
 
 const VOLUME_KEYS: Array[StringName] = [
@@ -157,22 +183,28 @@ static func get_snapshot() -> Dictionary:
 	return _values.duplicate(true)
 
 
-## Match-start rules consumed by the skirmish wiring (see docs/integration/
-## match_start_settings.md). Returns the validated legacy boolean rules; pass
-## [param include_territory] = true to append the non-persisted territory keys
-## (see [method get_territory_match_options]). The default stays the exact
-## three-key bool dictionary so existing setup snapshots/tests are unchanged.
-static func get_match_options(include_territory: bool = false) -> Dictionary:
+## Setup-only match rules consumed by the skirmish wiring. Returns the
+## validated setup dictionary: the three legacy booleans plus the validated
+## starting age id String ("starting_age_id", see [method get_starting_age_id]
+## and docs/integration/starting_age.md); pass [param include_territory] = true
+## to append the non-persisted territory keys and [param include_combat] = true
+## to append the non-persisted combat-tactics keys.
+static func get_match_options(include_territory: bool = false, include_combat: bool = false) -> Dictionary:
 	_ensure_defaults()
 	var options: Dictionary = {
 		"auto_attack_enabled": bool(_values.get(&"auto_attack_enabled", true)),
 		"fog_of_war_enabled": bool(_values.get(&"fog_of_war_enabled", true)),
 		"fog_start_explored": bool(_values.get(&"fog_start_explored", false)),
+		"starting_age_id": String(get_starting_age_id()),
 	}
 	if include_territory:
 		var territory: Dictionary = get_territory_match_options()
 		for key: Variant in territory.keys():
 			options[key] = territory[key]
+	if include_combat:
+		var combat: Dictionary = get_combat_tactics_match_options()
+		for key: Variant in combat.keys():
+			options[key] = combat[key]
 	return options
 
 
@@ -180,6 +212,46 @@ static func get_match_options(include_territory: bool = false) -> Dictionary:
 ## {territory_enabled: true, match_time_limit_seconds: 900, score_target: 600}.
 static func get_territory_match_options() -> Dictionary:
 	return TERRITORY_MATCH_OPTIONS.duplicate(true)
+
+
+## Non-persisted combat-tactics option keys for SkirmishWorld.configure(options):
+## {combat_morale_enabled: false}. Legacy callers keep morale off unless opted in.
+static func get_combat_tactics_match_options() -> Dictionary:
+	return COMBAT_TACTICS_MATCH_OPTIONS.duplicate(true)
+
+
+## Current validated starting age id (always one of [constant STARTING_AGE_IDS];
+## Outpost Age by default).
+static func get_starting_age_id() -> StringName:
+	_ensure_defaults()
+	return normalize_starting_age_id(_values.get(STARTING_AGE_KEY, "age.outpost"))
+
+
+## Normalizes [param value] (String or StringName naming a valid age) to a
+## [constant STARTING_AGE_IDS] id; anything else falls back to Outpost Age.
+static func normalize_starting_age_id(value: Variant) -> StringName:
+	if typeof(value) == TYPE_STRING or typeof(value) == TYPE_STRING_NAME:
+		var age_id: StringName = StringName(String(value))
+		if STARTING_AGE_IDS.has(age_id):
+			return age_id
+	return STARTING_AGE_DEFAULT_ID
+
+
+## True when [param value] is a String/StringName naming a valid starting age.
+static func is_valid_starting_age_id(value: Variant) -> bool:
+	if typeof(value) != TYPE_STRING and typeof(value) != TYPE_STRING_NAME:
+		return false
+	return STARTING_AGE_IDS.has(StringName(String(value)))
+
+
+## Display label for a starting-age id (unknown/empty ids show Outpost Age).
+static func get_starting_age_label(value: Variant = &"") -> String:
+	return String(STARTING_AGE_LABELS.get(normalize_starting_age_id(value), "Outpost Age"))
+
+
+## True when [param key] is the persisted starting-age setup rule.
+static func is_starting_age_key(key: StringName) -> bool:
+	return key == STARTING_AGE_KEY
 
 
 ## Applies display-only settings to the engine. Safe no-op on headless servers
@@ -217,7 +289,7 @@ static func is_toggle_key(key: StringName) -> bool:
 	return (
 		key == &"vsync_enabled" or key == &"camera_edge_pan"
 		or key == &"show_controls_in_match" or key == &"start_hud_visible"
-		or MATCH_OPTION_KEYS.has(key)
+		or (MATCH_OPTION_KEYS.has(key) and key != STARTING_AGE_KEY)
 	)
 
 
@@ -250,6 +322,8 @@ static func _sanitize(key: StringName, value: Variant) -> Variant:
 				if is_finite(volume_float):
 					return clampi(int(roundf(volume_float)), VOLUME_MIN, VOLUME_MAX)
 			return fallback
+		&"starting_age_id":
+			return String(normalize_starting_age_id(value))
 		_:
 			if typeof(value) == TYPE_BOOL:
 				return value

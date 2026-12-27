@@ -32,6 +32,8 @@ class PlayerAgeState:
 var _ages: Array[AgeDefinition] = []      # sorted by order ascending
 var _players: Dictionary = {}             # int player_id -> PlayerAgeState
 var _auto_process: bool = false
+var _starting_index: int = 0              # index in _ages every new player starts at
+var _starting_id: StringName = &""        # canonical starting age id (&"" = first age)
 
 
 func _ready() -> void:
@@ -44,10 +46,18 @@ func _physics_process(delta: float) -> void:
 
 ## Installs [param age_definitions] (Array of [AgeDefinition] or Dictionary
 ## id -> definition), sorted by [member AgeDefinition.order] ascending, and
-## clears all per-player state.
-func configure(age_definitions: Variant) -> void:
+## clears all per-player state. [param starting_age_id] optionally selects the
+## age every newly configured/reset player starts in (empty or unknown falls
+## back to the lowest-order age); when omitted, a previously selected starting
+## age is kept if it still exists in the new definitions.
+func configure(age_definitions: Variant, starting_age_id: StringName = &"") -> void:
 	_ages.clear()
 	_players.clear()
+	_starting_index = 0
+	var requested_id: StringName = starting_age_id
+	if String(requested_id).is_empty():
+		requested_id = _starting_id
+	_starting_id = &""
 	if age_definitions == null:
 		return
 	var definitions: Array[AgeDefinition] = []
@@ -70,6 +80,42 @@ func configure(age_definitions: Variant) -> void:
 			definitions[cursor] = swap
 			cursor -= 1
 	_ages = definitions
+	if _ages.is_empty():
+		return
+	var resolved_index: int = _find_age_index(requested_id)
+	if resolved_index < 0:
+		return
+	_starting_index = resolved_index
+	_starting_id = _ages[_starting_index].age_id
+
+
+## Selects the age newly configured/reset players start in. Validates against
+## the configured ages, so call it after [method configure]. Unknown/empty ids
+## return false and keep the current selection. Players already configured keep
+## their progress (use [method reset_player] to restart them at the new age).
+func set_starting_age(age_id: StringName) -> bool:
+	if _ages.is_empty():
+		return false
+	var index: int = _find_age_index(age_id)
+	if index < 0:
+		return false
+	_starting_index = index
+	_starting_id = _ages[index].age_id
+	return true
+
+
+## Resolved starting age id (&"" when no ages are configured).
+func get_starting_age() -> StringName:
+	if _ages.is_empty():
+		return &""
+	return _ages[clampi(_starting_index, 0, _ages.size() - 1)].age_id
+
+
+## Order of the configured starting age (0 when no ages are configured).
+func get_starting_age_order() -> int:
+	if _ages.is_empty():
+		return 0
+	return _ages[clampi(_starting_index, 0, _ages.size() - 1)].order
 
 
 func set_auto_process(enabled: bool) -> void:
@@ -81,16 +127,17 @@ func is_auto_process() -> bool:
 	return _auto_process
 
 
-## Initializes the first age for [param player_id]. Idempotent: existing
-## progress is preserved.
+## Initializes [param player_id] at the configured starting age (first age by
+## default). Idempotent: existing progress is preserved.
 func configure_player(player_id: int) -> void:
 	if not _players.has(player_id):
-		_players[player_id] = PlayerAgeState.new()
+		_players[player_id] = _make_player_state()
 
 
-## Returns [param player_id] to the first age and discards any active advance.
+## Returns [param player_id] to the configured starting age and discards any
+## active advance.
 func reset_player(player_id: int) -> void:
-	_players[player_id] = PlayerAgeState.new()
+	_players[player_id] = _make_player_state()
 
 
 func get_current_age(player_id: int) -> StringName:
@@ -290,8 +337,26 @@ func _ensure_state(player_id: int) -> PlayerAgeState:
 func _current_index(player_id: int) -> int:
 	var state: PlayerAgeState = _get_state(player_id)
 	if state == null:
-		return 0
+		if _ages.is_empty():
+			return 0
+		return clampi(_starting_index, 0, _ages.size() - 1)
 	return clampi(state.current_index, 0, maxi(_ages.size() - 1, 0))
+
+
+func _make_player_state() -> PlayerAgeState:
+	var state := PlayerAgeState.new()
+	if not _ages.is_empty():
+		state.current_index = clampi(_starting_index, 0, _ages.size() - 1)
+	return state
+
+
+func _find_age_index(age_id: StringName) -> int:
+	if String(age_id).is_empty():
+		return -1
+	for index: int in range(_ages.size()):
+		if _ages[index].age_id == age_id:
+			return index
+	return -1
 
 
 func _get_advancing_target(player_id: int) -> AgeDefinition:

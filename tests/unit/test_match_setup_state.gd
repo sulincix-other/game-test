@@ -200,6 +200,7 @@ func test_map_size_seed_and_rule_snapshot_flow_through_configure_and_consume() -
 	assert_eq(MatchSetupState.get_map_seed(), 0, "default seed is Random (0)")
 	assert_eq(MatchSetupState.get_match_options_snapshot(), {
 		"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
+		"starting_age_id": "age.outpost",
 	} as Dictionary, "no snapshot falls back to current GameSettings match options")
 	MatchSetupState.configure(
 		&"nation.aurelith", &"random", 4242, &"eight",
@@ -212,12 +213,14 @@ func test_map_size_seed_and_rule_snapshot_flow_through_configure_and_consume() -
 	assert_eq(resolved["map_size_id"], &"eight")
 	assert_eq(resolved["options"], {
 		"auto_attack_enabled": false, "fog_of_war_enabled": false, "fog_start_explored": true,
+		"starting_age_id": "age.outpost",
 	} as Dictionary)
 	var consumed: Dictionary = MatchSetupState.consume()
 	assert_eq(consumed["map_size_id"], &"eight", "consume carries map size")
 	assert_eq(int(consumed["seed"]), 4242, "consume carries the concrete seed")
 	assert_eq(consumed["options"], {
 		"auto_attack_enabled": false, "fog_of_war_enabled": false, "fog_start_explored": true,
+		"starting_age_id": "age.outpost",
 	} as Dictionary)
 	# Returned options are a defensive copy; mutating them cannot alter state.
 	(consumed["options"] as Dictionary)["fog_of_war_enabled"] = true
@@ -243,6 +246,7 @@ func test_rule_snapshot_freezes_at_start_against_later_settings_edits() -> void:
 	var first: Dictionary = MatchSetupState.consume()
 	assert_eq(first["options"], {
 		"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
+		"starting_age_id": "age.outpost",
 	} as Dictionary, "running match keeps the snapshot taken at Start")
 	var second: Dictionary = MatchSetupState.consume()
 	assert_eq(second["options"], first["options"], "restart reuses the frozen snapshot")
@@ -252,6 +256,7 @@ func test_rule_snapshot_freezes_at_start_against_later_settings_edits() -> void:
 	var next: Dictionary = MatchSetupState.consume()
 	assert_eq(next["options"], {
 		"auto_attack_enabled": false, "fog_of_war_enabled": false, "fog_start_explored": true,
+		"starting_age_id": "age.outpost",
 	} as Dictionary, "next match snapshots the edited rules")
 	# Standalone consume (no setup) freezes the rules on first read too.
 	MatchSetupState.reset()
@@ -285,6 +290,7 @@ func test_map_size_and_seed_setters_validate_and_configure_sanitizes() -> void:
 	assert_eq(MatchSetupState.random_seed, MatchRoster.MAX_SEED, "oversized seed clamps to MAX_SEED")
 	assert_eq(MatchSetupState.sanitize_options({"fog_of_war_enabled": "yes", "auto_attack_enabled": 0}), {
 		"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
+		"starting_age_id": "age.outpost",
 	} as Dictionary, "non-bool options fall back to defaults")
 
 
@@ -299,6 +305,7 @@ func test_resolve_match_plan_is_pure_valid_and_feeds_map_generator() -> void:
 	assert_eq(int(plan["seed"]), 9876)
 	assert_eq(plan["options"], {
 		"auto_attack_enabled": true, "fog_of_war_enabled": false, "fog_start_explored": true,
+		"starting_age_id": "age.outpost",
 	} as Dictionary, "plan sanitizes options and drops extras")
 	assert_eq(MatchSetupState.get_map_size_id(), &"six", "planner does not mutate stored map size")
 	assert_eq(MatchSetupState.get_map_seed(), 55, "planner does not mutate stored seed")
@@ -308,6 +315,7 @@ func test_resolve_match_plan_is_pure_valid_and_feeds_map_generator() -> void:
 	assert_less_equal(float(int(invalid["seed"])), float(MatchRoster.MAX_SEED), "random seed within MAX_SEED")
 	assert_eq(invalid["options"], {
 		"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
+		"starting_age_id": "age.outpost",
 	} as Dictionary, "empty options use defaults")
 	var clamped: Dictionary = MatchSetupState.resolve_match_plan(&"duel", MatchRoster.MAX_SEED + 10, {})
 	assert_eq(int(clamped["seed"]), MatchRoster.MAX_SEED, "oversized seed clamps")
@@ -391,3 +399,62 @@ func test_plan_map_type_feeds_map_generator_deterministically() -> void:
 		assert_not_null(def, "generator handles archetype %s" % String(entry_id))
 		if def != null:
 			assert_eq(def.map_type_id, entry_id, "definition reports archetype %s" % String(entry_id))
+
+
+func test_starting_age_option_is_sanitized_snapshotted_and_carried() -> void:
+	assert_eq(MatchSetupState.OPTION_KEYS.size(), 4, "three bool rules plus starting_age_id")
+	assert_true(MatchSetupState.OPTION_KEYS.has(&"starting_age_id"))
+	assert_eq(MatchSetupState.OPTION_DEFAULTS.get("starting_age_id"), "age.outpost")
+	# sanitize_options: valid String/StringName normalized to a String id.
+	assert_eq(MatchSetupState.sanitize_options({"starting_age_id": "age.castle"}).get("starting_age_id"), "age.castle")
+	var from_name: Dictionary = MatchSetupState.sanitize_options({"starting_age_id": &"age.imperial"})
+	assert_eq(from_name.get("starting_age_id"), "age.imperial", "StringName age accepted")
+	assert_eq(typeof(from_name.get("starting_age_id")), TYPE_STRING)
+	assert_eq(from_name.size(), 4, "clean option dict still has exactly four keys")
+	# Invalid, unknown, wrong-type and missing values fall back to Outpost.
+	for bad: Variant in ["age.bronze", "", &"", 3, null, true, ["age.feudal"]]:
+		assert_eq(
+			MatchSetupState.sanitize_options({"starting_age_id": bad}).get("starting_age_id"),
+			"age.outpost", "invalid starting age %s falls back" % str(bad)
+		)
+	assert_eq(MatchSetupState.sanitize_options({}).get("starting_age_id"), "age.outpost")
+	assert_eq(
+		MatchSetupState.sanitize_options({"starting_age_id": "age.feudal", "extra_key": 1}).size(), 4,
+		"extra keys are still dropped"
+	)
+	# configure() with explicit options carries the starting age through resolve/consume.
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 4242, &"duel", {
+		"fog_of_war_enabled": true, "starting_age_id": &"age.castle",
+	})
+	var resolved: Dictionary = MatchSetupState.resolve_and_store()
+	assert_eq(resolved["options"].get("starting_age_id"), "age.castle", "resolve_and_store carries starting age")
+	var consumed: Dictionary = MatchSetupState.consume()
+	assert_eq(consumed["options"].get("starting_age_id"), "age.castle", "consume carries starting age")
+	assert_eq(MatchSetupState.consume()["options"].get("starting_age_id"), "age.castle", "restart keeps snapshot")
+	# Empty options snapshot the current GameSettings starting age and freeze it.
+	GameSettings.set_value(&"starting_age_id", &"age.feudal")
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 77)
+	GameSettings.set_value(&"starting_age_id", &"age.imperial")
+	assert_eq(MatchSetupState.consume()["options"].get("starting_age_id"), "age.feudal",
+		"starting age is frozen at Start against later GameSettings edits")
+	assert_eq(MatchSetupState.get_match_options_snapshot().get("starting_age_id"), "age.feudal")
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 78)
+	assert_eq(MatchSetupState.consume()["options"].get("starting_age_id"), "age.imperial",
+		"next match snapshots the edited starting age")
+	# Standalone consume freezes the current GameSettings starting age too.
+	MatchSetupState.reset()
+	GameSettings.set_value(&"starting_age_id", &"age.castle")
+	assert_eq(MatchSetupState.consume()["options"].get("starting_age_id"), "age.castle")
+	GameSettings.set_value(&"starting_age_id", &"age.outpost")
+	assert_eq(MatchSetupState.consume()["options"].get("starting_age_id"), "age.castle", "standalone snapshot frozen")
+	# resolve_match_plan is pure and validates the starting age.
+	var plan: Dictionary = MatchSetupState.resolve_match_plan(
+		&"four", 55, {"starting_age_id": &"age.feudal", "extra": 1}
+	)
+	assert_eq(plan.size(), 4, "plan still exposes exactly four keys")
+	assert_eq(plan["options"].get("starting_age_id"), "age.feudal", "planner carries valid starting age")
+	assert_eq(plan["options"].size(), 4, "planner drops extras")
+	var invalid_plan: Dictionary = MatchSetupState.resolve_match_plan(&"duel", 55, {"starting_age_id": "age.bronze"})
+	assert_eq(invalid_plan["options"].get("starting_age_id"), "age.outpost", "planner normalizes unknown age")
+	var default_plan: Dictionary = MatchSetupState.resolve_match_plan(&"duel", 55, {})
+	assert_eq(default_plan["options"].get("starting_age_id"), "age.outpost", "planner defaults to Outpost")

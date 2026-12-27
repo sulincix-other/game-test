@@ -803,3 +803,150 @@ func test_age_service_auto_process_ticks_only_when_enabled() -> void:
 	assert_eq(service.get_current_age(2), &"age.second")
 
 
+
+
+func test_age_service_starting_age_selection_defaults_and_reset() -> void:
+	var empty_service: AgeService = _make_age_service([])
+	assert_eq(empty_service.get_starting_age(), &"", "no ages -> empty starting age")
+	assert_eq(empty_service.get_starting_age_order(), 0)
+	assert_false(empty_service.set_starting_age(&"age.feudal"), "cannot select a starting age without ages")
+	assert_eq(empty_service.get_starting_age(), &"")
+
+	var service: AgeService = _make_age_service(SkirmishContentRegistry.get_age_definitions())
+	assert_eq(service.get_starting_age(), &"age.outpost", "default starting age stays the first age")
+	assert_eq(service.get_starting_age_order(), 1)
+	assert_eq(service.get_current_age(9), &"age.outpost", "unconfigured player reports the default starting age")
+	assert_false(service.set_starting_age(&""), "empty starting age rejected")
+	assert_false(service.set_starting_age(&"age.bronze"), "unknown starting age rejected")
+	assert_eq(service.get_starting_age(), &"age.outpost", "rejected ids leave the starting age unchanged")
+	assert_true(service.set_starting_age(&"age.feudal"), "valid starting age accepted")
+	assert_eq(service.get_starting_age(), &"age.feudal")
+	assert_eq(service.get_starting_age_order(), 2)
+
+	service.configure_player(1)
+	assert_eq(service.get_current_age(1), &"age.feudal", "configure_player starts at the selected age")
+	assert_eq(service.get_current_age_order(1), 2)
+	assert_eq(service.get_next_age_definition(1).age_id, &"age.castle", "next age after Feudal is Castle")
+	assert_false(service.is_advancing(1), "no advance is in progress at match start")
+	assert_eq(service.get_advancing_to(1), &"")
+	assert_eq(service.get_population_bonus(1), 5, "Feudal population bonus applies from the start")
+	assert_almost_eq(
+		float(service.get_perk_effects(1)["gather_rate_multiplier"]), 1.05, 0.00001,
+		"Feudal perks apply from the start"
+	)
+	# Selecting a new starting age does not touch players already configured.
+	assert_true(service.set_starting_age(&"age.castle"))
+	service.configure_player(1)
+	assert_eq(service.get_current_age(1), &"age.feudal", "configure_player keeps existing progress")
+	service.configure_player(2)
+	assert_eq(service.get_current_age(2), &"age.castle", "new players start at the new starting age")
+	assert_eq(service.get_population_bonus(2), 10)
+	var castle_perks: Dictionary = service.get_perk_effects(2)
+	assert_almost_eq(float(castle_perks["unit_health_multiplier"]), 1.10, 0.00001)
+	assert_almost_eq(float(castle_perks["building_health_multiplier"]), 1.10, 0.00001)
+	# reset_player returns to the configured starting age, not index 0.
+	service.reset_player(1)
+	assert_eq(service.get_current_age(1), &"age.castle", "reset_player resets to the starting age")
+	service.reset_player(42)
+	assert_eq(service.get_current_age(42), &"age.castle", "reset_player works for unknown ids at the starting age")
+	# Default (Outpost) behavior is unchanged when no starting age is selected.
+	var defaults: AgeService = _make_age_service(SkirmishContentRegistry.get_age_definitions())
+	defaults.configure_player(5)
+	assert_eq(defaults.get_current_age(5), &"age.outpost")
+	assert_eq(defaults.get_starting_age(), &"age.outpost")
+	defaults.reset_player(5)
+	assert_eq(defaults.get_current_age(5), &"age.outpost")
+
+
+func test_age_service_advance_from_starting_age_gates_next_age_and_max() -> void:
+	var ages: Dictionary = SkirmishContentRegistry.get_age_definitions()
+	var castle_time: float = (ages[&"age.castle"] as AgeDefinition).advance_time_seconds
+	var imperial_time: float = (ages[&"age.imperial"] as AgeDefinition).advance_time_seconds
+	var service: AgeService = _make_age_service(ages)
+	assert_true(service.set_starting_age(&"age.feudal"))
+	service.configure_player(1)
+	var castle_requirements: Array[StringName] = _ids(["building.barracks", "building.blacksmith"])
+	# Feudal start gates the next advance against Castle requirements.
+	assert_eq(service.can_start_advance(1, []), {"ok": false, "reason": &"missing_building"})
+	assert_eq(service.can_start_advance(1, _ids(["building.barracks"])), {"ok": false, "reason": &"missing_building"})
+	assert_eq(service.start_advance(1, []), {"ok": false, "reason": &"missing_building"})
+	assert_false(service.is_advancing(1))
+	assert_eq(service.get_current_age(1), &"age.feudal")
+	assert_eq(service.can_start_advance(1, castle_requirements), {"ok": true, "reason": &"ok"})
+	assert_eq(service.start_advance(1, castle_requirements), {"ok": true, "reason": &"ok"})
+	assert_eq(_age_started_log(), ["1:age.castle"], "advance starts toward Castle, not Feudal")
+	assert_eq(service.get_advancing_to(1), &"age.castle")
+	assert_almost_eq(service.get_advance_remaining(1), castle_time, 0.00001)
+	service.advance(castle_time)
+	assert_eq(service.get_current_age(1), &"age.castle")
+	assert_eq(_age_completed_log(), ["1:age.feudal>age.castle"], "completion reports Feudal -> Castle")
+	assert_eq(service.get_population_bonus(1), 10)
+
+	# Castle -> Imperial requires the workshop as well.
+	var imperial_requirements: Array[StringName] = _ids(
+		["building.barracks", "building.blacksmith", "building.workshop"]
+	)
+	assert_eq(service.can_start_advance(1, castle_requirements), {"ok": false, "reason": &"missing_building"})
+	assert_eq(service.start_advance(1, castle_requirements), {"ok": false, "reason": &"missing_building"})
+	assert_true(bool(service.start_advance(1, imperial_requirements)["ok"]))
+	service.advance(imperial_time)
+	assert_eq(service.get_current_age(1), &"age.imperial")
+	assert_eq(service.get_population_bonus(1), 20)
+	assert_eq(service.get_next_age_definition(1), null)
+	assert_eq(service.can_start_advance(1, imperial_requirements), {"ok": false, "reason": &"max_age"})
+
+	# Starting at the final age: max age immediately, no advance possible.
+	var imperial_service: AgeService = _make_age_service(ages)
+	assert_true(imperial_service.set_starting_age(&"age.imperial"))
+	imperial_service.configure_player(1)
+	assert_eq(imperial_service.get_current_age(1), &"age.imperial")
+	assert_eq(imperial_service.get_current_age_order(1), 4)
+	assert_eq(imperial_service.get_population_bonus(1), 20)
+	assert_eq(imperial_service.get_next_age_definition(1), null)
+	assert_eq(imperial_service.can_start_advance(1, imperial_requirements), {"ok": false, "reason": &"max_age"})
+	assert_eq(imperial_service.start_advance(1, imperial_requirements), {"ok": false, "reason": &"max_age"})
+	assert_eq(_age_started_log(), [], "imperial start never emits an advance start")
+
+
+func test_age_service_configure_starting_age_param_and_revalidation() -> void:
+	var ages: Dictionary = SkirmishContentRegistry.get_age_definitions()
+	var service := AgeService.new()
+	add_root_node(service)
+	service.configure(ages, &"age.castle")
+	assert_eq(service.get_starting_age(), &"age.castle", "configure(ages, id) selects the starting age")
+	assert_eq(service.get_starting_age_order(), 3)
+	service.configure_player(1)
+	assert_eq(service.get_current_age(1), &"age.castle", "players start at configure() starting age")
+
+	# Unknown configure id falls back to the first age.
+	service.configure(ages, &"age.bogus")
+	assert_eq(service.get_starting_age(), &"age.outpost", "unknown configure id falls back to Outpost")
+	service.configure_player(1)
+	assert_eq(service.get_current_age(1), &"age.outpost")
+
+	# Re-configuring without an id keeps a valid previous starting age...
+	service.configure(ages, &"age.feudal")
+	service.configure(ages)
+	assert_eq(service.get_starting_age(), &"age.feudal", "configure(ages) keeps a valid previous starting age")
+	service.configure_player(1)
+	assert_eq(service.get_current_age(1), &"age.feudal")
+	# ...and re-validates it against the new definitions (missing -> first age).
+	var reduced: Array[AgeDefinition] = [ages[&"age.outpost"] as AgeDefinition]
+	service.configure(reduced)
+	assert_eq(service.get_starting_age(), &"age.outpost", "starting age re-validated when definitions change")
+	service.configure_player(1)
+	assert_eq(service.get_current_age(1), &"age.outpost")
+
+	# set_starting_age after configure works through the same validation.
+	service.configure(ages)
+	assert_false(service.set_starting_age(&"age.unknown"))
+	assert_true(service.set_starting_age(&"age.imperial"))
+	assert_eq(service.get_starting_age(), &"age.imperial")
+	assert_eq(service.get_starting_age_order(), 4)
+
+	# configure(null) clears to the unconfigured state.
+	service.configure(null)
+	assert_eq(service.get_starting_age(), &"")
+	assert_eq(service.get_starting_age_order(), 0)
+	assert_eq(service.get_current_age(1), &"")
+	assert_false(service.set_starting_age(&"age.feudal"), "set_starting_age fails after configure(null)")

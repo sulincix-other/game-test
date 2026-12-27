@@ -22,14 +22,16 @@ extends RefCounted
 const DEFAULT_MAP_SIZE: StringName = &"duel"
 ## Map archetype id (MapArchetypeRegistry id; normalized to mainland by default).
 const DEFAULT_MAP_TYPE: StringName = &"mainland"
-## Validated defaults for the three setup-only match rules.
+## Validated defaults for the setup-only match rules: the three boolean rules
+## plus the starting age id String (see docs/integration/starting_age.md).
 const OPTION_DEFAULTS: Dictionary = {
 	"auto_attack_enabled": true,
 	"fog_of_war_enabled": true,
 	"fog_start_explored": false,
+	"starting_age_id": "age.outpost",
 }
 const OPTION_KEYS: Array[StringName] = [
-	&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored",
+	&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored", &"starting_age_id",
 ]
 
 ## Raw choices from the selection screen (&"" or &"random" means random roll).
@@ -52,7 +54,8 @@ static var map_size_id: StringName = DEFAULT_MAP_SIZE
 ## nation select, Game Setup and map select all mirror the same pending setup.
 static var map_type_id: StringName = DEFAULT_MAP_TYPE
 ## Frozen match-rule snapshot taken at Start ({auto_attack_enabled,
-## fog_of_war_enabled, fog_start_explored}); empty before any setup/consume.
+## fog_of_war_enabled, fog_start_explored, starting_age_id}); empty before any
+## setup/consume.
 static var match_options_snapshot: Dictionary = {}
 
 
@@ -94,8 +97,10 @@ static func sanitize_seed(p_seed: int) -> int:
 	return mini(p_seed, MatchRoster.MAX_SEED)
 
 
-## Pure copy of the three match-rule booleans; missing or non-bool entries fall
-## back to [constant OPTION_DEFAULTS]. Extra keys are dropped.
+## Pure copy of the setup-only match options: the three rule booleans plus the
+## validated starting age id String. Missing, wrong-type or unknown entries
+## fall back to [constant OPTION_DEFAULTS] (starting age -> "age.outpost").
+## Extra keys are dropped.
 static func sanitize_options(p_options: Dictionary) -> Dictionary:
 	var clean: Dictionary = {}
 	for key: StringName in OPTION_KEYS:
@@ -105,7 +110,12 @@ static func sanitize_options(p_options: Dictionary) -> Dictionary:
 			raw = p_options[text_key]
 		elif p_options.has(key):
 			raw = p_options[key]
-		if typeof(raw) == TYPE_BOOL:
+		if key == GameSettings.STARTING_AGE_KEY:
+			if GameSettings.is_valid_starting_age_id(raw):
+				clean[text_key] = String(GameSettings.normalize_starting_age_id(raw))
+			else:
+				clean[text_key] = String(OPTION_DEFAULTS.get(text_key, "age.outpost"))
+		elif typeof(raw) == TYPE_BOOL:
 			clean[text_key] = raw
 		else:
 			clean[text_key] = bool(OPTION_DEFAULTS.get(text_key, false))
@@ -117,7 +127,8 @@ static func sanitize_options(p_options: Dictionary) -> Dictionary:
 ## Seed 0 (Random) draws a fresh positive seed. [param p_map_type_id] defaults
 ## to the registry default archetype so 3-argument callers stay compatible.
 ## Result keys: size_id (valid MapSizePreset id), seed (int 1..MAX_SEED),
-## options (validated bool dict), map_type_id (valid MapArchetypeRegistry id).
+## options (validated setup-only option dict), map_type_id (valid
+## MapArchetypeRegistry id).
 static func resolve_match_plan(
 	p_size_id: StringName = &"",
 	p_seed: int = 0,

@@ -27,10 +27,11 @@ func test_defaults_and_snapshot_contract() -> void:
 		&"window_mode", &"vsync_enabled", &"camera_pan_speed", &"camera_edge_pan",
 		&"camera_zoom_speed", &"camera_rotate_speed", &"show_controls_in_match",
 		&"start_hud_visible", &"auto_attack_enabled", &"fog_of_war_enabled",
-		&"fog_start_explored", &"master_volume", &"music_volume", &"sfx_volume",
+		&"fog_start_explored", &"starting_age_id", &"master_volume", &"music_volume",
+		&"sfx_volume",
 	]
 	var snapshot: Dictionary = GameSettings.get_snapshot()
-	assert_eq(snapshot.size(), expected_keys.size(), "snapshot exposes the 14 settings")
+	assert_eq(snapshot.size(), expected_keys.size(), "snapshot exposes all 15 settings")
 	assert_eq(GameSettings.KEYS.size(), expected_keys.size(), "KEYS lists every setting")
 	for key: StringName in expected_keys:
 		assert_true(GameSettings.KEYS.has(key), "KEYS has %s" % key)
@@ -51,6 +52,29 @@ func test_defaults_and_snapshot_contract() -> void:
 	assert_true(GameSettings.is_toggle_key(&"auto_attack_enabled"))
 	assert_true(GameSettings.is_toggle_key(&"fog_of_war_enabled"))
 	assert_true(GameSettings.is_toggle_key(&"fog_start_explored"))
+	assert_eq(GameSettings.get_value(&"starting_age_id"), "age.outpost", "starting age default is Outpost stored as String")
+	assert_eq(GameSettings.get_starting_age_id(), &"age.outpost", "starting age getter returns StringName")
+	assert_true(GameSettings.is_starting_age_key(&"starting_age_id"))
+	assert_false(GameSettings.is_starting_age_key(&"fog_of_war_enabled"))
+	assert_false(GameSettings.is_toggle_key(&"starting_age_id"), "starting age is an id choice, not a bool toggle")
+	assert_eq(GameSettings.STARTING_AGE_IDS, [
+		&"age.outpost", &"age.feudal", &"age.castle", &"age.imperial",
+	] as Array[StringName], "starting age ids in progression order")
+	assert_eq(GameSettings.STARTING_AGE_DEFAULT_ID, &"age.outpost")
+	assert_eq(GameSettings.get_starting_age_label(&"age.outpost"), "Outpost Age")
+	assert_eq(GameSettings.get_starting_age_label(&"age.feudal"), "Feudal Age")
+	assert_eq(GameSettings.get_starting_age_label(&"age.castle"), "Castle Age")
+	assert_eq(GameSettings.get_starting_age_label(&"age.imperial"), "Imperial Age")
+	assert_eq(GameSettings.get_starting_age_label(&"age.bogus"), "Outpost Age", "unknown label falls back")
+	assert_true(GameSettings.is_valid_starting_age_id(&"age.castle"))
+	assert_true(GameSettings.is_valid_starting_age_id("age.feudal"), "String accepted")
+	assert_false(GameSettings.is_valid_starting_age_id("age.bronze"))
+	assert_false(GameSettings.is_valid_starting_age_id(2))
+	assert_false(GameSettings.is_valid_starting_age_id(null))
+	assert_eq(GameSettings.normalize_starting_age_id(&"age.imperial"), &"age.imperial")
+	assert_eq(GameSettings.normalize_starting_age_id("age.castle"), &"age.castle")
+	assert_eq(GameSettings.normalize_starting_age_id("nonsense"), &"age.outpost")
+	assert_eq(GameSettings.normalize_starting_age_id(99), &"age.outpost")
 	assert_eq(GameSettings.get_value(&"master_volume"), 100, "master volume default 100")
 	assert_eq(GameSettings.get_value(&"music_volume"), 100, "music volume default 100")
 	assert_eq(GameSettings.get_value(&"sfx_volume"), 100, "sfx volume default 100")
@@ -107,6 +131,18 @@ func test_set_value_clamps_and_invalid_falls_back() -> void:
 	assert_eq(GameSettings.get_value(&"fog_start_explored"), true)
 	assert_true(GameSettings.set_value(&"fog_start_explored", 1))
 	assert_eq(GameSettings.get_value(&"fog_start_explored"), false, "non-bool falls back to default")
+	assert_true(GameSettings.set_value(&"starting_age_id", &"age.feudal"), "StringName age accepted")
+	assert_eq(GameSettings.get_value(&"starting_age_id"), "age.feudal", "stored as String")
+	assert_eq(GameSettings.get_starting_age_id(), &"age.feudal")
+	assert_true(GameSettings.set_value(&"starting_age_id", "age.castle"), "String age accepted")
+	assert_eq(GameSettings.get_starting_age_id(), &"age.castle")
+	assert_true(GameSettings.set_value(&"starting_age_id", "age.bronze"), "invalid age still sets")
+	assert_eq(GameSettings.get_value(&"starting_age_id"), "age.outpost", "unknown age id falls back to Outpost")
+	assert_true(GameSettings.set_value(&"starting_age_id", &"age.imperial"))
+	assert_true(GameSettings.set_value(&"starting_age_id", 3), "wrong-type age sets default")
+	assert_eq(GameSettings.get_starting_age_id(), &"age.outpost", "non-string age falls back to Outpost")
+	assert_true(GameSettings.set_value(&"starting_age_id", null))
+	assert_eq(GameSettings.get_value(&"starting_age_id"), "age.outpost", "null age falls back to Outpost")
 	assert_true(GameSettings.set_value(&"master_volume", 55), "volume accepts int")
 	assert_eq(GameSettings.get_value(&"master_volume"), 55)
 	assert_true(GameSettings.set_value(&"music_volume", 42.6), "volume rounds float")
@@ -135,6 +171,7 @@ func test_save_load_round_trip_and_invalid_file_entries() -> void:
 	GameSettings.set_value(&"auto_attack_enabled", false)
 	GameSettings.set_value(&"fog_of_war_enabled", false)
 	GameSettings.set_value(&"fog_start_explored", true)
+	GameSettings.set_value(&"starting_age_id", "age.imperial")
 	GameSettings.set_value(&"master_volume", 80)
 	GameSettings.set_value(&"music_volume", 35)
 	GameSettings.set_value(&"sfx_volume", 60)
@@ -154,6 +191,8 @@ func test_save_load_round_trip_and_invalid_file_entries() -> void:
 	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), false)
 	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), false)
 	assert_eq(GameSettings.get_value(&"fog_start_explored"), true)
+	assert_eq(GameSettings.get_value(&"starting_age_id"), "age.imperial", "starting age survives save/load")
+	assert_eq(GameSettings.get_starting_age_id(), &"age.imperial")
 	assert_eq(GameSettings.get_value(&"master_volume"), 80)
 	assert_eq(GameSettings.get_value(&"music_volume"), 35)
 	assert_eq(GameSettings.get_value(&"sfx_volume"), 60)
@@ -171,6 +210,7 @@ func test_save_load_round_trip_and_invalid_file_entries() -> void:
 	config.set_value(&"settings", "auto_attack_enabled", 0)
 	config.set_value(&"settings", "fog_of_war_enabled", "yes")
 	config.set_value(&"settings", "fog_start_explored", 1)
+	config.set_value(&"settings", "starting_age_id", "age.atlantis")
 	config.set_value(&"settings", "master_volume", 140)
 	config.set_value(&"settings", "music_volume", -5)
 	config.set_value(&"settings", "sfx_volume", "loud")
@@ -188,6 +228,7 @@ func test_save_load_round_trip_and_invalid_file_entries() -> void:
 	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), true, "invalid match bool falls back")
 	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), true, "invalid match bool falls back")
 	assert_eq(GameSettings.get_value(&"fog_start_explored"), false, "invalid match bool falls back")
+	assert_eq(GameSettings.get_value(&"starting_age_id"), "age.outpost", "invalid starting age falls back to Outpost")
 	assert_eq(GameSettings.get_value(&"master_volume"), 100, "file volume clamps high")
 	assert_eq(GameSettings.get_value(&"music_volume"), 0, "file volume clamps low")
 	assert_eq(GameSettings.get_value(&"sfx_volume"), 100, "invalid file volume falls back")
@@ -201,6 +242,7 @@ func test_reset_defaults_restores_memory_file_and_applies() -> void:
 	GameSettings.set_value(&"auto_attack_enabled", false)
 	GameSettings.set_value(&"fog_of_war_enabled", false)
 	GameSettings.set_value(&"fog_start_explored", true)
+	GameSettings.set_value(&"starting_age_id", "age.castle")
 	GameSettings.set_value(&"master_volume", 25)
 	GameSettings.set_value(&"music_volume", 0)
 	GameSettings.set_value(&"sfx_volume", 70)
@@ -212,13 +254,16 @@ func test_reset_defaults_restores_memory_file_and_applies() -> void:
 	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), true, "reset restores auto-attack ON")
 	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), true, "reset restores fog ON")
 	assert_eq(GameSettings.get_value(&"fog_start_explored"), false, "reset restores unexplored start")
+	assert_eq(GameSettings.get_value(&"starting_age_id"), "age.outpost", "reset restores Outpost starting age")
 	assert_eq(GameSettings.get_value(&"master_volume"), 100, "reset restores master volume")
 	assert_eq(GameSettings.get_value(&"music_volume"), 100, "reset restores music volume")
 	assert_eq(GameSettings.get_value(&"sfx_volume"), 100, "reset restores sfx volume")
 	# Reset persisted the match-rule defaults as well.
 	GameSettings.set_value(&"fog_of_war_enabled", false)
+	GameSettings.set_value(&"starting_age_id", "age.feudal")
 	assert_true(GameSettings.load_settings(TEMP_PATH))
 	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), true, "reset persisted match rules")
+	assert_eq(GameSettings.get_value(&"starting_age_id"), "age.outpost", "reset persisted Outpost starting age")
 	# The reset was persisted: reloading the same file stays at defaults.
 	GameSettings.set_value(&"camera_pan_speed", 0.5)
 	assert_true(GameSettings.load_settings(TEMP_PATH))
@@ -227,27 +272,69 @@ func test_reset_defaults_restores_memory_file_and_applies() -> void:
 
 func test_get_match_options_returns_validated_booleans() -> void:
 	var defaults: Dictionary = GameSettings.get_match_options()
-	assert_eq(defaults.size(), 3, "match options expose exactly three keys")
+	assert_eq(defaults.size(), 4, "match options expose the three rule booleans plus starting_age_id")
 	assert_eq(defaults.get("auto_attack_enabled"), true)
 	assert_eq(defaults.get("fog_of_war_enabled"), true)
 	assert_eq(defaults.get("fog_start_explored"), false)
+	assert_eq(defaults.get("starting_age_id"), "age.outpost", "default starting age id")
+	assert_eq(typeof(defaults.get("starting_age_id")), TYPE_STRING, "starting age is a validated String")
 	for key: Variant in defaults.keys():
+		if String(key) == "starting_age_id":
+			continue
 		assert_eq(typeof(defaults[key]), TYPE_BOOL, "match option %s is a bool" % String(key))
 	GameSettings.set_value(&"auto_attack_enabled", false)
 	GameSettings.set_value(&"fog_of_war_enabled", false)
 	GameSettings.set_value(&"fog_start_explored", true)
+	GameSettings.set_value(&"starting_age_id", &"age.castle")
 	var changed: Dictionary = GameSettings.get_match_options()
 	assert_eq(changed.get("auto_attack_enabled"), false)
 	assert_eq(changed.get("fog_of_war_enabled"), false)
 	assert_eq(changed.get("fog_start_explored"), true)
+	assert_eq(changed.get("starting_age_id"), "age.castle")
 	assert_eq(changed.get("window_mode", "absent"), "absent", "options exclude non-match settings")
 	changed["fog_of_war_enabled"] = true
+	changed["starting_age_id"] = "age.imperial"
 	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), false, "options dictionary is isolated")
+	assert_eq(GameSettings.get_starting_age_id(), &"age.castle", "starting age option is a copy")
+	# Optional non-persisted groups keep their legacy append behavior.
+	var territory: Dictionary = GameSettings.get_match_options(true)
+	assert_eq(territory.size(), defaults.size() + 3, "territory adds its three keys")
+	assert_eq(territory.get("territory_enabled"), true)
+	assert_false(territory.has("combat_morale_enabled"), "combat stays opt-in")
+	var combat: Dictionary = GameSettings.get_match_options(false, true)
+	assert_eq(combat.get("combat_morale_enabled"), false)
+	assert_false(combat.has("territory_enabled"))
+	var both: Dictionary = GameSettings.get_match_options(true, true)
+	assert_eq(both.get("starting_age_id"), "age.castle", "starting age survives optional groups")
+	assert_true(both.has("territory_enabled") and both.has("combat_morale_enabled"))
 	GameSettings.reset_defaults(TEMP_PATH)
 	var restored: Dictionary = GameSettings.get_match_options()
 	assert_eq(restored.get("auto_attack_enabled"), true)
 	assert_eq(restored.get("fog_of_war_enabled"), true)
 	assert_eq(restored.get("fog_start_explored"), false)
+	assert_eq(restored.get("starting_age_id"), "age.outpost", "reset restores Outpost starting age")
+
+
+func test_match_option_keys_and_starting_age_helpers() -> void:
+	assert_eq(GameSettings.MATCH_OPTION_KEYS.size(), 4, "four setup-only match option keys")
+	for key: StringName in [
+		&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored", &"starting_age_id",
+	]:
+		assert_true(GameSettings.MATCH_OPTION_KEYS.has(key), "MATCH_OPTION_KEYS lists %s" % String(key))
+		assert_true(GameSettings.KEYS.has(key), "KEYS lists %s" % String(key))
+		assert_true(GameSettings.DEFAULT_VALUES.has(key), "DEFAULT_VALUES lists %s" % String(key))
+	assert_eq(typeof(GameSettings.DEFAULT_VALUES[&"starting_age_id"]), TYPE_STRING, "stored default is String")
+	assert_eq(GameSettings.DEFAULT_VALUES[&"starting_age_id"], "age.outpost")
+	for age_id: StringName in GameSettings.STARTING_AGE_IDS:
+		assert_true(GameSettings.is_valid_starting_age_id(age_id), "%s is valid" % String(age_id))
+		assert_false(GameSettings.get_starting_age_label(age_id).is_empty(), "label exists for %s" % String(age_id))
+		assert_true(GameSettings.set_value(&"starting_age_id", age_id), "set %s" % String(age_id))
+		assert_eq(GameSettings.get_starting_age_id(), age_id, "getter returns %s" % String(age_id))
+		assert_eq(GameSettings.get_match_options().get("starting_age_id"), String(age_id))
+	# A fresh dictionary copy is returned every call.
+	var options: Dictionary = GameSettings.get_match_options()
+	options["starting_age_id"] = "mutated"
+	assert_eq(GameSettings.get_match_options().get("starting_age_id"), "age.imperial", "match options are fresh copies")
 
 
 func test_apply_to_engine_is_headless_safe() -> void:
