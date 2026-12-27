@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 13 — snapshot **69.4 / 100** (projected ~90–93 after COMBAT/MAP/ENV commits land).
+> regenerates this file. Rev 14 — snapshot **69.5 / 100** (projected ~91–94 after COMBAT/MAP/ENV/NET commits land).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -272,3 +272,4 @@ Full scores: 9 RTS multiplayer **38** (w10) · 18 Release readiness **45** (w4) 
 | 12 | 07:30 | 69.2 | + FOG-EXPLORATION `5566f16` (AoE2 explored scenery/static resources visible dimmed, enemies/animals visible-only; instant refresh/UV; 22 fog tests, 4 exploration tests, 5 shot groups); remaining: COMBAT live-animal explored guard snippet, map/world commits for integration tests |
 | 13 | 08:00 | 69.4 | + HERO-CAM hero warhorse animation `f98effc` (9 tests, shots; 66/66 hero batch); pending COMBAT world hooks for HEAD integration tests |
 | 13 | 08:15 | 69.4 | priority reset: lowest-first queue (cat 9=38 → NET-SYNC/NET-LOBBY; cat 18=45 → RELEASE-EXPORT; cat 7=55 → MATCH-FLOW-HUD; cat 14=55 → ONBOARDING follow-up; cat 3=52 COMBAT gate); full 18-row score reported every turn |
+| 14 | 08:55 | 69.5 | + MAP-DOCS `AOE2_VISUAL_REFERENCE.md` + `aoe2_visual_layout.md` (33 shot index, sourced tables, final map values; balance rerun pending COMBAT/map commit) |
