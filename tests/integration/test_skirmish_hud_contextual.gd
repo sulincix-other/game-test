@@ -25,6 +25,10 @@ func _spawn_match() -> SkirmishMatch:
 	var world: Variant = match_scene.get_world()
 	if world != null and world.has_method("set_ai_enabled"):
 		world.call("set_ai_enabled", false)
+	# Enemy selection fixtures sit across the larger map: reveal them by
+	# disabling fog for this HUD-context test.
+	if world != null and world.has_method("set_match_options"):
+		world.call("set_match_options", {"fog_of_war_enabled": false})
 	if world != null and world.has_method("set_physics_process"):
 		world.call("set_physics_process", false)
 	match_scene.get_camera_rig().edge_pan_enabled = false
