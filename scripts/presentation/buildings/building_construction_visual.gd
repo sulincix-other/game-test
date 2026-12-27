@@ -216,7 +216,8 @@ func _build_stages() -> void:
 	var stage1: Node3D = _create_stage_node(STAGE_NODE_NAMES[1])
 	_add_ground_pad(stage1, _extent_x, _extent_z)
 	_add_partial_walls(stage1)
-	_add_scaffold_frame(stage1, _extent_x - 0.16, _extent_z - 0.16, _scaffold_height, true)
+	# Walls raise the scaffold one course above stage 0 so progress reads as growth.
+	_add_scaffold_frame(stage1, _extent_x - 0.16, _extent_z - 0.16, _scaffold_height + 0.30, true)
 	_stage_nodes.append(stage1)
 	var stage2: Node3D = _create_stage_node(STAGE_NODE_NAMES[2])
 	_add_ground_pad(stage2, _extent_x, _extent_z)

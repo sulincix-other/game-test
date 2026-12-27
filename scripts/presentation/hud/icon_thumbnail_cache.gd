@@ -42,8 +42,17 @@ static func resolve_icon_spec(icon_key: StringName, definition: Variant = null) 
 			return {}
 		return {"kind": &"model", "key": model_key, "category": &"building", "source_key": icon_key}
 	if String(icon_key).begins_with("unit."):
-		if PlaceholderModelFactory.is_known_key(icon_key):
-			return {"kind": &"model", "key": icon_key, "category": &"unit", "source_key": icon_key}
+		var unit_model: StringName = icon_key
+		if definition is Dictionary:
+			var raw_key: String = str((definition as Dictionary).get("model_key", ""))
+			if not raw_key.is_empty():
+				unit_model = StringName(raw_key)
+		elif definition is Object:
+			var raw_prop: Variant = (definition as Object).get("model_key")
+			if raw_prop != null and not str(raw_prop).is_empty():
+				unit_model = StringName(str(raw_prop))
+		if PlaceholderModelFactory.is_known_key(unit_model):
+			return {"kind": &"model", "key": unit_model, "category": &"unit", "source_key": icon_key}
 		return _prop_spec(icon_key, &"unit")
 	if PlaceholderModelFactory.is_known_key(icon_key):
 		return {"kind": &"model", "key": icon_key, "category": &"building", "source_key": icon_key}

@@ -235,7 +235,7 @@ func get_map_size_description_text() -> String:
 ## leaves MatchSetupState untouched and shows the validation message.
 func commit_seed_text(text: String) -> bool:
 	_ensure_refs()
-	var parsed: Dictionary = NationSelect.parse_seed_text(text)
+	var parsed: Dictionary = MatchSetupBar.parse_seed_text(text)
 	if not bool(parsed["valid"]):
 		_set_seed_error(String(parsed["message"]))
 		return false

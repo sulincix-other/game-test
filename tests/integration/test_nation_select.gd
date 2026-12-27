@@ -7,9 +7,6 @@ extends "res://tests/framework/test_case.gd"
 const SCENE_SELECT: String = "res://scenes/menus/nation_select.tscn"
 const CARD_SHORTS: Array[StringName] = [&"aurelith", &"ironvale", &"thornwood", &"dunescar", &"random"]
 const ENEMY_SHORTS: Array[StringName] = [&"random", &"aurelith", &"ironvale", &"thornwood", &"dunescar"]
-const START_SETTING_KEYS: Array[StringName] = [
-	&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored",
-]
 const TEMP_SETTINGS_PATH: String = "user://test_nation_select_settings.cfg"
 const MISSING_SETTINGS_PATH: String = "user://__missing_nation_select_settings.cfg"
 
@@ -213,81 +210,117 @@ func test_scene_builds_nation_cards_enemy_buttons_and_defaults() -> void:
 	assert_false((select.get_node(^"%DetailRandomNote") as Label).visible)
 
 
-func test_start_setting_chips_load_toggle_persist_and_emit() -> void:
-	# Pre-existing persisted values are reflected on ready.
+func test_setup_summary_mirrors_game_settings_read_only() -> void:
 	GameSettings.set_value(&"auto_attack_enabled", false)
 	GameSettings.set_value(&"fog_of_war_enabled", false)
 	GameSettings.set_value(&"fog_start_explored", true)
 	var select: NationSelect = await _spawn_select()
 	if select == null:
 		return
-	var auto_chip: Button = select.get_start_setting_button(&"auto_attack_enabled")
-	var fog_chip: Button = select.get_start_setting_button(&"fog_of_war_enabled")
-	var explored_chip: Button = select.get_start_setting_button(&"fog_start_explored")
-	assert_not_null(auto_chip, "auto-attack chip exists")
-	assert_not_null(fog_chip, "fog chip exists")
-	assert_not_null(explored_chip, "explored chip exists")
-	if auto_chip == null or fog_chip == null or explored_chip == null:
-		return
 	var screen_text: String = _collect_text(select)
-	assert_true(screen_text.contains("START SETTINGS"), "pre-match screen labels Start Settings")
-	assert_eq(auto_chip.text, "✕ Auto-attack", "off chip shows cross + label")
-	assert_eq(fog_chip.text, "✕ Fog of War", "off chip shows cross + label")
-	assert_eq(explored_chip.text, "✓ Map starts explored", "on chip shows check + label")
-	assert_false(auto_chip.button_pressed, "auto chip pressed state mirrors Off")
-	assert_false(fog_chip.button_pressed, "fog chip pressed state mirrors Off")
-	assert_true(explored_chip.button_pressed, "explored chip pressed state mirrors On")
-	assert_true(auto_chip.tooltip_text.contains("vision"), "auto chip carries helper tooltip")
-	assert_true(fog_chip.tooltip_text.contains("dimmed"), "fog chip carries helper tooltip")
-	assert_true(explored_chip.tooltip_text.contains("whole map"), "explored chip carries helper tooltip")
-	assert_eq(select.get_start_setting_keys(), START_SETTING_KEYS as Array[StringName], "chip keys mirror GameSettings")
-	var events: Array = []
-	select.start_setting_changed.connect(func(key: StringName, value: Variant) -> void:
-		events.append([key, value])
-	)
-	# Real mouse click on a chip flips GameSettings, saves, refreshes and emits.
-	await _click_control(auto_chip)
-	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), true, "auto-attack chip click updates GameSettings")
-	assert_eq(auto_chip.text, "✓ Auto-attack", "auto chip label refreshed")
-	assert_true(auto_chip.button_pressed, "auto chip pressed state refreshed")
-	assert_eq(events.size(), 1, "click emitted start_setting_changed once")
-	assert_eq(events[0], [&"auto_attack_enabled", true] as Array)
-	assert_true(FileAccess.file_exists(TEMP_SETTINGS_PATH), "chip click auto-saved settings")
-	# API path toggles the remaining rules and persists each change.
-	assert_true(select.press_start_setting(&"fog_of_war_enabled"))
-	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), true)
-	assert_eq(fog_chip.text, "✓ Fog of War")
-	assert_eq(events[events.size() - 1], [&"fog_of_war_enabled", true] as Array)
-	assert_true(select.press_start_setting(&"fog_start_explored"))
-	assert_eq(GameSettings.get_value(&"fog_start_explored"), false)
-	assert_eq(explored_chip.text, "✕ Map starts explored")
-	assert_eq(events[events.size() - 1], [&"fog_start_explored", false] as Array)
-	var options: Dictionary = GameSettings.get_match_options()
-	assert_eq(options.get("auto_attack_enabled"), true)
-	assert_eq(options.get("fog_of_war_enabled"), true)
-	assert_eq(options.get("fog_start_explored"), false)
-	var config := ConfigFile.new()
-	assert_eq(config.load(TEMP_SETTINGS_PATH), OK)
-	assert_eq(bool(config.get_value(&"settings", "auto_attack_enabled", false)), true, "auto saved")
-	assert_eq(bool(config.get_value(&"settings", "fog_of_war_enabled", false)), true, "fog saved")
-	assert_eq(bool(config.get_value(&"settings", "fog_start_explored", true)), false, "explored saved")
-	# Round-trip: clearing memory and reloading the saved file keeps the values.
-	GameSettings.load_settings(MISSING_SETTINGS_PATH)
-	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), true, "defaults before reload")
-	assert_true(GameSettings.load_settings(TEMP_SETTINGS_PATH), "saved settings reload")
-	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), true)
-	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), true)
-	assert_eq(GameSettings.get_value(&"fog_start_explored"), false)
-	# Unknown keys are ignored and do not emit or touch GameSettings.
-	var count_before: int = events.size()
-	assert_null(select.get_start_setting_button(&"bogus_setting"), "unknown key has no chip")
-	assert_false(select.press_start_setting(&"bogus_setting"), "unknown key rejected")
-	assert_eq(events.size(), count_before, "unknown key does not emit")
-	# Nation selection behavior stays intact around the chips.
-	assert_eq(select.get_selected_player_choice(), &"nation.aurelith")
-	assert_eq(select.get_enemy_choice(), &"random")
-	assert_true(select.select_player_choice(&"ironvale"))
-	assert_eq(select.get_selected_player_choice(), &"nation.ironvale")
+	assert_true(screen_text.contains("MATCH SETUP"), "pre-match screen labels Match Setup")
+	assert_true(screen_text.contains("Game Setup"), "Game Setup button is visible")
+	assert_false(screen_text.contains("START SETTINGS"), "old start-settings caption removed")
+	for key: StringName in [&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored"]:
+		assert_null(select.find_child("StartSetting_%s" % String(key), true, false), "old chip %s removed" % key)
+	var summary: String = select.get_setup_summary_text()
+	assert_eq(summary, "Fog of War: Off  ·  Explored start: On  ·  Auto-attack: Off")
+	assert_eq((select.get_node(^"%SetupSummaryLabel") as Label).text, summary)
+	assert_false(select.has_method(&"press_start_setting"), "nation select no longer toggles rules directly")
+	assert_false(select.has_method(&"get_start_setting_button"), "old chip getter removed")
+	# Summary is read-only here: it mirrors GameSettings and refreshes on demand.
+	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), false, "summary does not change settings")
+	GameSettings.set_value(&"fog_of_war_enabled", true)
+	select.refresh_setup_summary()
+	assert_eq(select.get_setup_summary_text(), "Fog of War: On  ·  Explored start: On  ·  Auto-attack: Off")
+
+
+func test_map_size_and_seed_controls_update_match_setup_state() -> void:
+	var select: NationSelect = await _spawn_select()
+	if select == null:
+		return
+	assert_eq(select.get_map_size_ids(), MapSizePreset.all_ids(), "offers every existing map size")
+	assert_eq(MatchSetupState.get_map_size_id(), &"duel", "default map size is current duel")
+	for size_id: StringName in MapSizePreset.all_ids():
+		var chip: Button = select.get_map_size_button(size_id)
+		assert_not_null(chip, "map size chip %s exists" % String(size_id))
+		if chip != null:
+			assert_eq(chip.text, MapSizePreset.get_short_label(size_id))
+			assert_true(chip.is_visible_in_tree())
+	assert_true(select.get_map_size_button(&"duel").button_pressed, "duel chip selected by default")
+	assert_null(select.get_map_size_button(&"gigantic"), "unknown size has no chip")
+	# Real mouse click selects a size and persists it in MatchSetupState.
+	await _click_control(select.get_map_size_button(&"four"))
+	assert_eq(MatchSetupState.get_map_size_id(), &"four", "click selects 4P map size")
+	assert_true(select.get_map_size_button(&"four").button_pressed)
+	assert_false(select.get_map_size_button(&"duel").button_pressed)
+	assert_true(select.press_map_size(&"huge"))
+	assert_eq(MatchSetupState.get_map_size_id(), &"huge")
+	assert_true(select.get_map_size_button(&"huge").button_pressed)
+	assert_false(select.press_map_size(&"gigantic"), "unknown map size rejected")
+	assert_eq(MatchSetupState.get_map_size_id(), &"huge", "rejected size keeps selection")
+	# Seed control: empty = Random by default, positive ints accepted, invalid rejected.
+	var seed_input: LineEdit = select.get_seed_input()
+	var roll_button: Button = select.get_seed_roll_button()
+	assert_not_null(seed_input, "seed input exists")
+	assert_not_null(roll_button, "seed roll button exists")
+	if seed_input == null or roll_button == null:
+		return
+	assert_eq(seed_input.text, "", "Random default shows empty field")
+	assert_eq(seed_input.placeholder_text, "Random")
+	assert_eq(MatchSetupState.get_map_seed(), 0, "Random default seed is 0 in MatchSetupState")
+	assert_true(select.commit_seed_text("4242"), "valid positive seed accepted")
+	assert_eq(MatchSetupState.get_map_seed(), 4242)
+	assert_eq(seed_input.text, "4242")
+	assert_true(select.commit_seed_text(" 77 "), "whitespace trimmed")
+	assert_eq(MatchSetupState.get_map_seed(), 77)
+	for invalid: String in ["abc", "0", "-5", "12.5", "99999999999"]:
+		assert_false(select.commit_seed_text(invalid), "invalid seed '%s' rejected" % invalid)
+		assert_eq(MatchSetupState.get_map_seed(), 77, "invalid seed keeps stored value")
+		assert_eq(seed_input.text, "77", "invalid seed reverts field")
+		assert_true(seed_input.tooltip_text.contains("Seed must be"), "invalid seed explains the rule")
+	# Real mouse click on Roll draws a concrete positive seed and shows it.
+	await _click_control(roll_button)
+	var rolled: int = MatchSetupState.get_map_seed()
+	assert_greater(float(rolled), 0.0, "Roll stores a positive seed")
+	assert_less_equal(float(rolled), float(MatchRoster.MAX_SEED), "Roll within MAX_SEED")
+	assert_eq(seed_input.text, str(rolled), "Roll fills the field")
+	# Submitting text through the LineEdit signal path commits it.
+	seed_input.text = "31337"
+	seed_input.text_submitted.emit("31337")
+	assert_eq(MatchSetupState.get_map_seed(), 31337, "text_submitted commits the seed")
+	# Clearing the field and submitting switches back to Random (0).
+	seed_input.text = ""
+	seed_input.text_submitted.emit("")
+	assert_eq(MatchSetupState.get_map_seed(), 0, "empty submit returns to Random")
+	assert_eq(seed_input.text, "")
+	# parse_seed_text is the shared pure validator.
+	assert_eq(MatchSetupBar.parse_seed_text(""), {"valid": true, "seed": 0, "message": ""})
+	assert_eq(MatchSetupBar.parse_seed_text("Random"), {"valid": true, "seed": 0, "message": ""})
+	assert_eq(MatchSetupBar.parse_seed_text("2147483647")["seed"], 2147483647)
+	assert_eq(MatchSetupBar.parse_seed_text("2147483648")["valid"], false)
+
+
+func test_game_setup_button_emits_and_navigates() -> void:
+	var select: NationSelect = await _spawn_select()
+	if select == null:
+		return
+	var setup_requests: Array[int] = [0]
+	var navigations: Array[String] = []
+	select.game_setup_requested.connect(func() -> void: setup_requests[0] += 1)
+	select.navigation_requested.connect(func(scene_path: String) -> void: navigations.append(scene_path))
+	var button: Button = select.get_game_setup_button()
+	assert_not_null(button, "Game Setup button exists")
+	if button == null:
+		return
+	await _click_control(button)
+	assert_eq(int(setup_requests[0]), 1, "real click emits game_setup_requested once")
+	assert_eq(navigations.size(), 1)
+	assert_eq(navigations[0], NationSelect.SCENE_GAME_SETUP, "navigates to Game Setup page")
+	assert_eq(NationSelect.SCENE_GAME_SETUP, "res://scenes/menus/game_setup.tscn")
+	assert_true(select.is_inside_tree(), "navigation disabled keeps the screen loaded")
+	assert_true(select.press_game_setup())
+	assert_eq(int(setup_requests[0]), 2, "API path emits too")
 
 
 func test_real_mouse_clicks_select_cards_and_update_detail() -> void:
@@ -412,6 +445,10 @@ func test_random_choices_start_resolves_stores_and_emits_request() -> void:
 	assert_true(bool(consumed["enemy_rolled"]))
 	assert_true(bool(consumed["had_setup"]))
 	assert_false(MatchSetupState.has_pending)
+	assert_eq(consumed["map_size_id"], &"duel", "default map size carried to match")
+	assert_eq(consumed["options"], {
+		"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
+	} as Dictionary, "default match rules snapshotted at Start")
 
 
 func test_explicit_selection_start_stores_exact_ids() -> void:
@@ -421,6 +458,11 @@ func test_explicit_selection_start_stores_exact_ids() -> void:
 	var started: Array = []
 	select.start_requested.connect(func(player_id: StringName, enemy_id: StringName) -> void:
 		started.append([player_id, enemy_id]))
+	assert_true(select.press_map_size(&"four"), "select 4P map size")
+	assert_true(select.commit_seed_text("31337"), "enter fixed seed")
+	GameSettings.set_value(&"fog_of_war_enabled", true)
+	GameSettings.set_value(&"fog_start_explored", true)
+	GameSettings.set_value(&"auto_attack_enabled", false)
 	await _click_control(select.get_nation_card(&"ironvale"))
 	await _click_control(select.get_enemy_button(&"dunescar"))
 	assert_eq(select.get_selected_player_choice(), &"nation.ironvale")
@@ -437,6 +479,19 @@ func test_explicit_selection_start_stores_exact_ids() -> void:
 	assert_true(MatchSetupState.has_pending)
 	assert_false(select.get_status_text().contains("fates rolled"))
 	assert_true(select.get_status_text().contains("Ironvale Clans vs Dunescar Nomads"))
+	assert_true(select.get_status_text().contains("4 Players · Seed 31337"), "status shows map size and seed")
+	assert_eq(MatchSetupState.map_size_id, &"four", "chosen map size stored at Start")
+	assert_eq(MatchSetupState.random_seed, 31337, "chosen seed stored at Start")
+	var expected_options: Dictionary = {
+		"auto_attack_enabled": false, "fog_of_war_enabled": true, "fog_start_explored": true,
+	}
+	assert_eq(MatchSetupState.match_options_snapshot, expected_options, "match rules snapshotted at Start")
+	GameSettings.set_value(&"fog_of_war_enabled", false)
+	GameSettings.set_value(&"auto_attack_enabled", true)
+	var consumed_after_edit: Dictionary = MatchSetupState.consume()
+	assert_eq(consumed_after_edit["map_size_id"], &"four")
+	assert_eq(int(consumed_after_edit["seed"]), 31337)
+	assert_eq(consumed_after_edit["options"], expected_options, "later settings edits cannot alter the started match")
 	# Explicit player + random enemy marks only the enemy as rolled.
 	await _click_control(select.get_enemy_button(&"random"))
 	await _click_control(select.get_start_button())
@@ -566,27 +621,56 @@ func _assert_layout_clean(viewport: Vector2i) -> void:
 	var enemy_value: Label = select.get_node(^"%EnemyValue") as Label
 	assert_true(enemy_value.get_global_rect().size.x + 1.5 >= enemy_value.get_minimum_size().x,
 		"%s enemy value not truncated" % tag)
-	# Start Settings chips: inside header/viewport, not overlapping or truncated.
+	# Header match-setup controls: inside header/viewport, not overlapping/clipped.
 	var header: Control = select.get_node(^"PageMargin/Page/Header") as Control
 	var header_rect: Rect2 = header.get_global_rect()
-	var chip_rects: Array[Rect2] = []
-	for key: StringName in START_SETTING_KEYS:
-		var chip: Button = select.get_start_setting_button(key)
-		assert_not_null(chip, "%s start setting chip %s exists" % [tag, String(key)])
-		if chip == null:
-			continue
-		assert_true(chip.is_visible_in_tree(), "%s chip %s visible" % [tag, String(key)])
-		var rect: Rect2 = chip.get_global_rect()
-		assert_true(_rect_inside(rect, viewport_rect), "%s chip %s inside viewport %s" % [tag, String(key), str(rect)])
-		assert_true(_rect_inside(rect, header_rect), "%s chip %s inside header %s" % [tag, String(key), str(rect)])
+	var header_text: Control = select.get_node(^"PageMargin/Page/Header/HeaderText") as Control
+	var start_settings: Control = select.get_node(^"PageMargin/Page/Header/StartSettings") as Control
+	assert_not_null(start_settings, "%s header setup panel exists" % tag)
+	var setup_panel_rect: Rect2 = start_settings.get_global_rect()
+	assert_true(_rect_inside(setup_panel_rect, header_rect), "%s setup panel inside header" % tag)
+	assert_true(header_text.get_global_rect().end.x <= setup_panel_rect.position.x + 0.5,
+		"%s header title/subtitle do not overlap setup panel" % tag)
+	var setup_controls: Array[Control] = []
+	var game_setup_button: Button = select.get_game_setup_button()
+	assert_not_null(game_setup_button, "%s Game Setup button exists" % tag)
+	if game_setup_button != null:
+		setup_controls.append(game_setup_button)
+	for size_id: StringName in MapSizePreset.all_ids():
+		var chip: Button = select.get_map_size_button(size_id)
+		assert_not_null(chip, "%s map size chip %s exists" % [tag, String(size_id)])
+		if chip != null:
+			setup_controls.append(chip)
+	var seed_input: LineEdit = select.get_seed_input()
+	var roll_button: Button = select.get_seed_roll_button()
+	assert_not_null(seed_input, "%s seed input exists" % tag)
+	assert_not_null(roll_button, "%s seed roll button exists" % tag)
+	if seed_input != null:
+		setup_controls.append(seed_input)
+	if roll_button != null:
+		setup_controls.append(roll_button)
+	var summary_label: Label = select.get_node(^"%SetupSummaryLabel") as Label
+	assert_not_null(summary_label, "%s setup summary label exists" % tag)
+	if summary_label != null:
+		setup_controls.append(summary_label)
+	var control_rects: Array[Rect2] = []
+	for control: Control in setup_controls:
+		assert_true(control.is_visible_in_tree(), "%s setup control %s visible" % [tag, control.name])
+		var rect: Rect2 = control.get_global_rect()
+		assert_true(_rect_inside(rect, viewport_rect), "%s setup control %s inside viewport %s" % [tag, control.name, str(rect)])
+		assert_true(_rect_inside(rect, header_rect), "%s setup control %s inside header %s" % [tag, control.name, str(rect)])
+		assert_true(_rect_inside(rect, setup_panel_rect), "%s setup control %s inside setup panel" % [tag, control.name])
 		assert_true(physical_rect.grow(1.0).encloses(Rect2(rect.position * stretch, rect.size * stretch)),
-			"%s chip %s fits physical window" % [tag, String(key)])
-		assert_true(rect.size.x + 1.5 >= chip.get_minimum_size().x,
-			"%s chip %s text not truncated (%.1f >= %.1f)" % [tag, String(key), rect.size.x, chip.get_minimum_size().x])
-		assert_true(rect.size.y + 1.5 >= chip.get_minimum_size().y, "%s chip %s height fits" % [tag, String(key)])
-		for other: Rect2 in chip_rects:
-			assert_false(rect.intersects(other), "%s chip %s overlaps another chip" % [tag, String(key)])
-		chip_rects.append(rect)
+			"%s setup control %s fits physical window" % [tag, control.name])
+		assert_true(rect.size.x + 1.5 >= control.get_minimum_size().x,
+			"%s setup control %s text not truncated (%.1f >= %.1f)" % [tag, control.name, rect.size.x, control.get_minimum_size().x])
+		if control is Label:
+			var label_control: Label = control as Label
+			assert_true(rect.size.y + 1.5 >= label_control.get_minimum_size().y, "%s summary label height fits" % tag)
+		for other: Rect2 in control_rects:
+			assert_false(rect.intersects(other), "%s setup control %s overlaps another control" % [tag, control.name])
+		control_rects.append(rect)
+	assert_true(_rect_inside(summary_label.get_global_rect(), setup_panel_rect), "%s summary inside setup panel" % tag)
 	var body: Control = select.get_node(^"PageMargin/Page/Body") as Control
 	assert_false(header_rect.intersects(body.get_global_rect()), "%s header/chips do not overlap the body" % tag)
 	# A selected non-default nation (full roster + text) still fits the panel.

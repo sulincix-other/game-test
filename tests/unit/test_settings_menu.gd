@@ -127,21 +127,32 @@ func test_game_tab_widgets_apply_emit_and_persist() -> void:
 	_collect_labels(overlay, labels)
 	var joined: String = "\n".join(labels)
 	for text: String in [
-		"SETTINGS", "DISPLAY", "CAMERA", "AUDIO", "INTERFACE", "MATCH RULES", "Window mode", "VSync",
+		"SETTINGS", "DISPLAY", "CAMERA", "AUDIO", "INTERFACE", "Window mode", "VSync",
 		"Pan speed", "Edge pan", "Zoom speed", "Rotate speed",
 		"Master volume", "Music volume", "SFX volume", "100%",
 		"Show controls card in match", "Start match with HUD visible",
 		"Persistent control hints in the top-right of the skirmish HUD",
-		"Auto-attack", "Fog of war", "Map starts explored",
-		"Idle soldiers engage enemy units within vision.",
-		"Hide areas outside your vision; explored ground stays dimmed.",
-		"Reveal the whole map at start (enemies still need vision).",
-		"Match rules apply when the next match starts.",
+		"Match rules live in Game Setup.",
 		"Changes are saved automatically.", "Windowed", "Fullscreen",
 		"Reset defaults", "Done", "×1.00",
 	]:
 		assert_true(joined.contains(text), "Game tab exposes '%s'" % text)
+	# Setup-only match rules were removed from the shared/in-match overlay.
+	for banned: String in [
+		"MATCH RULES", "Auto-attack", "Fog of war", "Fog of War", "Map starts explored",
+		"Idle soldiers engage enemy units within vision.",
+		"Hide areas outside your vision; explored ground stays dimmed.",
+		"Reveal the whole map at start (enemies still need vision).",
+		"Match rules apply when the next match starts.",
+	]:
+		assert_false(joined.contains(banned), "Game tab must not expose match rule text '%s'" % banned)
+	assert_null(_find_named(overlay, "Group_MatchRules"), "MATCH RULES card is gone")
+	for key: StringName in GameSettings.MATCH_OPTION_KEYS:
+		assert_null(overlay.get_setting_control(key), "no overlay row for setup-only key %s" % key)
+		assert_null(_find_named(overlay, "Toggle_%s" % String(key)), "no overlay toggle for setup-only key %s" % key)
 	for key: StringName in GameSettings.KEYS:
+		if GameSettings.MATCH_OPTION_KEYS.has(key):
+			continue
 		assert_not_null(overlay.get_setting_control(key), "widget row exists for %s" % key)
 	assert_not_null(_find_named(overlay, "Slider_camera_pan_speed"), "pan slider exists")
 	assert_not_null(_find_named(overlay, "Slider_camera_zoom_speed"), "zoom slider exists")
@@ -154,9 +165,6 @@ func test_game_tab_widgets_apply_emit_and_persist() -> void:
 	assert_not_null(_find_named(overlay, "Toggle_camera_edge_pan"), "edge pan toggle exists")
 	assert_not_null(_find_named(overlay, "Toggle_show_controls_in_match"), "controls card toggle exists")
 	assert_not_null(_find_named(overlay, "Toggle_start_hud_visible"), "start HUD toggle exists")
-	assert_not_null(_find_named(overlay, "Toggle_auto_attack_enabled"), "auto-attack toggle exists")
-	assert_not_null(_find_named(overlay, "Toggle_fog_of_war_enabled"), "fog toggle exists")
-	assert_not_null(_find_named(overlay, "Toggle_fog_start_explored"), "start explored toggle exists")
 	assert_not_null(_find_named(overlay, "WindowedButton"), "Windowed segment exists")
 	assert_not_null(_find_named(overlay, "FullscreenButton"), "Fullscreen segment exists")
 
@@ -181,28 +189,14 @@ func test_game_tab_widgets_apply_emit_and_persist() -> void:
 	assert_true(overlay.press_setting(&"start_hud_visible"))
 	assert_eq(GameSettings.get_value(&"start_hud_visible"), false)
 
-	# MATCH RULES toggles: flip, emit, refresh label and persist.
-	var auto_toggle: Button = _find_named(overlay, "Toggle_auto_attack_enabled") as Button
-	var fog_toggle: Button = _find_named(overlay, "Toggle_fog_of_war_enabled") as Button
-	var explored_toggle: Button = _find_named(overlay, "Toggle_fog_start_explored") as Button
-	assert_eq(auto_toggle.text, "On", "auto-attack starts On")
-	assert_eq(fog_toggle.text, "On", "fog starts On")
-	assert_eq(explored_toggle.text, "Off", "start explored starts Off")
-	assert_true(overlay.press_setting(&"auto_attack_enabled"))
-	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), false)
-	assert_eq(changes[changes.size() - 1][0], &"auto_attack_enabled")
-	assert_eq(changes[changes.size() - 1][1], false)
-	assert_eq(auto_toggle.text, "Off", "auto-attack label reflects Off")
-	assert_true(overlay.press_setting(&"fog_of_war_enabled"))
-	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), false)
-	assert_eq(changes[changes.size() - 1][0], &"fog_of_war_enabled")
-	assert_eq(changes[changes.size() - 1][1], false)
-	assert_eq(fog_toggle.text, "Off", "fog label reflects Off")
-	assert_true(overlay.press_setting(&"fog_start_explored"))
-	assert_eq(GameSettings.get_value(&"fog_start_explored"), true)
-	assert_eq(changes[changes.size() - 1][0], &"fog_start_explored")
-	assert_eq(changes[changes.size() - 1][1], true)
-	assert_eq(explored_toggle.text, "On", "start explored label reflects On")
+	# Setup-only match rules cannot be changed through the overlay API either.
+	var match_events_before: int = changes.size()
+	for key: StringName in GameSettings.MATCH_OPTION_KEYS:
+		assert_false(overlay.press_setting(key), "overlay refuses to toggle setup-only key %s" % key)
+	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), true, "auto-attack untouched by overlay")
+	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), true, "fog untouched by overlay")
+	assert_eq(GameSettings.get_value(&"fog_start_explored"), false, "start explored untouched by overlay")
+	assert_eq(changes.size(), match_events_before, "no setting_changed emitted for match rules")
 
 	assert_true(overlay.set_slider_value(&"camera_pan_speed", 1.5))
 	assert_almost_eq(float(GameSettings.get_value(&"camera_pan_speed")), 1.5, 0.001)
@@ -242,16 +236,20 @@ func test_game_tab_widgets_apply_emit_and_persist() -> void:
 	assert_eq(bool(config.get_value(&"settings", "vsync_enabled", false)), bool(GameSettings.get_value(&"vsync_enabled")))
 	assert_almost_eq(float(config.get_value(&"settings", "camera_pan_speed", 0.0)), 1.25, 0.001)
 	assert_eq(bool(config.get_value(&"settings", "show_controls_in_match", false)), true)
-	assert_eq(bool(config.get_value(&"settings", "auto_attack_enabled", true)), false, "auto-attack persisted")
-	assert_eq(bool(config.get_value(&"settings", "fog_of_war_enabled", true)), false, "fog persisted")
-	assert_eq(bool(config.get_value(&"settings", "fog_start_explored", false)), true, "explored persisted")
+	assert_eq(bool(config.get_value(&"settings", "auto_attack_enabled", false)), true, "match rules untouched in file")
+	assert_eq(bool(config.get_value(&"settings", "fog_of_war_enabled", false)), true, "fog untouched in file")
+	assert_eq(bool(config.get_value(&"settings", "fog_start_explored", true)), false, "explored untouched in file")
 
 
-func test_reset_defaults_button_restores_everything() -> void:
+func test_reset_defaults_button_restores_overlay_settings_and_keeps_match_rules() -> void:
 	var overlay: SettingsOverlay = await _spawn_overlay()
 	if overlay == null:
 		return
 	overlay.open()
+	# Setup-only match rules are owned by the Game Setup page, not this overlay.
+	GameSettings.set_value(&"auto_attack_enabled", false)
+	GameSettings.set_value(&"fog_of_war_enabled", false)
+	GameSettings.set_value(&"fog_start_explored", true)
 	overlay.press_setting(&"window_mode")
 	overlay.press_setting(&"vsync_enabled")
 	overlay.set_slider_value(&"camera_pan_speed", 1.9)
@@ -260,9 +258,6 @@ func test_reset_defaults_button_restores_everything() -> void:
 	overlay.set_slider_value(&"camera_rotate_speed", 1.8)
 	overlay.press_setting(&"show_controls_in_match")
 	overlay.press_setting(&"start_hud_visible")
-	overlay.press_setting(&"auto_attack_enabled")
-	overlay.press_setting(&"fog_of_war_enabled")
-	overlay.press_setting(&"fog_start_explored")
 	overlay.set_slider_value(&"master_volume", 30)
 	overlay.set_slider_value(&"music_volume", 0)
 	overlay.set_slider_value(&"sfx_volume", 65)
@@ -273,17 +268,21 @@ func test_reset_defaults_button_restores_everything() -> void:
 	(overlay.get_node(^"%ResetButton") as Button).pressed.emit()
 	var snapshot: Dictionary = GameSettings.get_snapshot()
 	for key: StringName in GameSettings.KEYS:
+		if GameSettings.MATCH_OPTION_KEYS.has(key):
+			assert_eq(snapshot[key], GameSettings.get_value(key), "%s untouched by overlay reset" % key)
+			assert_false(reset_events.has(key), "reset never emits setting_changed for setup-only %s" % key)
+			continue
 		assert_eq(snapshot[key], GameSettings.DEFAULT_VALUES[key], "%s restored to default" % key)
 		assert_true(reset_events.has(key), "reset emits setting_changed for changed %s" % key)
+	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), false, "auto-attack kept by overlay reset")
+	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), false, "fog kept by overlay reset")
+	assert_eq(GameSettings.get_value(&"fog_start_explored"), true, "explored start kept by overlay reset")
 	var pan_label: Label = _find_named(overlay, "Value_camera_pan_speed") as Label
 	if pan_label != null:
 		assert_eq(pan_label.text, "×1.00", "slider label refreshed after reset")
 	var controls_toggle: Button = _find_named(overlay, "Toggle_show_controls_in_match") as Button
 	if controls_toggle != null:
 		assert_eq(controls_toggle.text, "Off", "toggle refreshed after reset")
-	assert_eq((_find_named(overlay, "Toggle_auto_attack_enabled") as Button).text, "On", "auto-attack reset to On")
-	assert_eq((_find_named(overlay, "Toggle_fog_of_war_enabled") as Button).text, "On", "fog reset to On")
-	assert_eq((_find_named(overlay, "Toggle_fog_start_explored") as Button).text, "Off", "explored reset to Off")
 	assert_eq((_find_named(overlay, "Value_master_volume") as Label).text, "100%", "master volume label reset")
 	assert_eq((_find_named(overlay, "Value_music_volume") as Label).text, "100%", "music volume label reset")
 	assert_eq((_find_named(overlay, "Value_sfx_volume") as Label).text, "100%", "sfx volume label reset")
@@ -293,15 +292,20 @@ func test_reset_defaults_button_restores_everything() -> void:
 	var config := ConfigFile.new()
 	assert_eq(config.load(TEMP_PATH), OK)
 	assert_almost_eq(float(config.get_value(&"settings", "camera_pan_speed", 0.0)), 1.0, 0.001, "reset persisted")
-	assert_eq(bool(config.get_value(&"settings", "auto_attack_enabled", false)), true, "reset persisted auto-attack")
-	assert_eq(bool(config.get_value(&"settings", "fog_of_war_enabled", false)), true, "reset persisted fog")
-	assert_eq(bool(config.get_value(&"settings", "fog_start_explored", true)), false, "reset persisted explored")
+	assert_eq(bool(config.get_value(&"settings", "auto_attack_enabled", true)), false, "match rule kept in file")
+	assert_eq(bool(config.get_value(&"settings", "fog_of_war_enabled", true)), false, "fog kept in file")
+	assert_eq(bool(config.get_value(&"settings", "fog_start_explored", false)), true, "explored kept in file")
 	assert_eq(int(config.get_value(&"settings", "master_volume", -1)), 100, "reset persisted master volume")
 	assert_eq(int(config.get_value(&"settings", "music_volume", -1)), 100, "reset persisted music volume")
 	assert_eq(int(config.get_value(&"settings", "sfx_volume", -1)), 100, "reset persisted sfx volume")
+	# The full GameSettings reset API still restores match-rule defaults.
+	GameSettings.reset_defaults(TEMP_PATH)
+	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), true)
+	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), true)
+	assert_eq(GameSettings.get_value(&"fog_start_explored"), false)
 
 
-func test_match_rules_group_layout_fits_without_scrolling_or_clipping() -> void:
+func test_game_tab_without_match_rules_fits_without_scrolling_or_clipping() -> void:
 	var overlay: SettingsOverlay = await _spawn_overlay()
 	if overlay == null:
 		return
@@ -309,47 +313,30 @@ func test_match_rules_group_layout_fits_without_scrolling_or_clipping() -> void:
 	await wait_physics_frames(2)
 	var panel: Control = overlay.get_node(^"Root/Center/PanelBorder") as Control
 	var game_tab: ScrollContainer = overlay.get_node(^"%GameTab") as ScrollContainer
-	var card: Control = _find_named(overlay, "Group_MatchRules") as Control
-	assert_not_null(card, "MATCH RULES group card exists")
-	if card == null:
-		return
-	var card_rect: Rect2 = card.get_global_rect()
-	var panel_rect: Rect2 = panel.get_global_rect()
-	var tab_rect: Rect2 = game_tab.get_global_rect()
-	assert_true(panel_rect.encloses(card_rect), "MATCH RULES card inside panel (%s)" % card_rect)
-	assert_true(tab_rect.grow(1.5).encloses(card_rect), "MATCH RULES card fully visible without scroll (%s vs %s)" % [card_rect, tab_rect])
 	var left: Control = overlay.get_node(^"%GameGroups") as Control
 	var right: Control = overlay.get_node(^"%GameGroupsRight") as Control
+	var panel_rect: Rect2 = panel.get_global_rect()
+	var tab_rect: Rect2 = game_tab.get_global_rect()
 	assert_not_null(left, "left game column exists")
 	assert_not_null(right, "right game column exists")
 	assert_false(left.get_global_rect().intersects(right.get_global_rect()), "game columns do not overlap")
 	for group_node: Control in [left, right]:
 		assert_true(tab_rect.grow(1.5).encloses(group_node.get_global_rect()), "game column fits tab without scroll (%s)" % group_node.get_global_rect())
-	var helpers: Dictionary = {
-		&"auto_attack_enabled": "Idle soldiers engage enemy units within vision.",
-		&"fog_of_war_enabled": "Hide areas outside your vision; explored ground stays dimmed.",
-		&"fog_start_explored": "Reveal the whole map at start (enemies still need vision).",
-	}
-	for key: StringName in helpers.keys():
+		assert_true(panel_rect.grow(1.0).encloses(group_node.get_global_rect()), "game column inside panel")
+	assert_eq(right.get_child_count(), 1, "right column hosts only the INTERFACE card")
+	assert_not_null(_find_named(overlay, "Group_Interface"), "INTERFACE card exists")
+	assert_eq(left.get_child_count(), 3, "left column hosts DISPLAY, CAMERA and AUDIO")
+	assert_eq(tab_rect.grow(1.5).encloses(right.get_global_rect()), true, "INTERFACE card fully visible without scroll")
+	for key: StringName in GameSettings.KEYS:
+		if GameSettings.MATCH_OPTION_KEYS.has(key):
+			continue
 		var row: Control = overlay.get_setting_control(key)
 		assert_not_null(row, "row exists for %s" % key)
 		if row == null:
 			continue
 		var row_rect: Rect2 = row.get_global_rect()
-		assert_true(card_rect.grow(1.0).encloses(row_rect), "row %s inside MATCH RULES card" % key)
-		var helper_label: Label = _find_named(row, "Helper") as Label
-		assert_not_null(helper_label, "helper label exists for %s" % key)
-		if helper_label != null:
-			assert_eq(helper_label.text, String(helpers[key]), "helper text for %s" % key)
-			var helper_rect: Rect2 = helper_label.get_global_rect()
-			assert_true(card_rect.grow(1.0).encloses(helper_rect), "helper for %s not clipped" % key)
-			assert_true(helper_rect.size.x + 1.5 >= helper_label.get_minimum_size().x, "helper for %s not truncated" % key)
-			assert_true(helper_rect.size.y + 1.5 >= helper_label.get_minimum_size().y, "helper for %s has full height" % key)
-		var toggle: Button = _find_named(row, "Toggle_%s" % String(key)) as Button
-		assert_not_null(toggle, "toggle exists for %s" % key)
-		if toggle != null:
-			assert_true(row_rect.grow(1.0).encloses(toggle.get_global_rect()), "toggle for %s inside row" % key)
-	# No vertical scroll is needed: the tab content fits the viewport.
+		assert_true(panel_rect.grow(1.0).encloses(row_rect), "row %s inside panel" % key)
+		assert_true(tab_rect.grow(1.5).encloses(row_rect), "row %s fully visible without scroll" % key)
 	await get_scene_tree().process_frame
 	assert_eq(game_tab.scroll_vertical, 0, "Game tab does not need vertical scroll")
 	# 1280x720 physical window keeps the scaled logical panel inside the window.
@@ -364,12 +351,12 @@ func test_match_rules_group_layout_fits_without_scrolling_or_clipping() -> void:
 	panel_rect = panel.get_global_rect()
 	var physical := Rect2(panel_rect.position * pixel_scale, panel_rect.size * pixel_scale)
 	assert_true(Rect2(0, 0, float(tree.root.size.x), float(tree.root.size.y)).grow(1.0).encloses(physical), "panel fits 1280x720 (%s)" % physical)
-	var card_1280: Rect2 = card.get_global_rect()
-	assert_true(tab_rect.grow(1.5).encloses(card_1280), "MATCH RULES card fits Game tab at 1280x720")
-	assert_true(Rect2(0, 0, 1600, 900).grow(1.0).encloses(card_1280), "MATCH RULES card inside 1600x900 logical canvas")
+	assert_true(tab_rect.grow(1.5).encloses(right.get_global_rect()), "INTERFACE card fits Game tab at 1280x720")
+	assert_true(Rect2(0, 0, 1600, 900).grow(1.0).encloses(left.get_global_rect()), "game groups inside 1600x900 logical canvas")
 	tree.root.size = previous_size
 	await tree.process_frame
 	await tree.process_frame
+
 
 func test_controls_tab_rows_cover_required_actions_from_input_map() -> void:
 	var overlay: SettingsOverlay = await _spawn_overlay()

@@ -174,6 +174,7 @@ layout_mode = 2
 size_flags_vertical = 3
 mouse_filter = 1
 theme_override_constants/separation = 16
+alignment = 1
 
 [node name="RulesCard" type="PanelContainer" parent="PageMargin/Page/Body"]
 layout_mode = 2
@@ -296,7 +297,7 @@ custom_minimum_size = Vector2(220, 36)
 layout_mode = 2
 size_flags_horizontal = 3
 focus_mode = 2
-placeholder_text = "Random"
+placeholder_text = "e.g. 4242"
 max_length = 10
 select_all_on_focus = true
 
@@ -319,7 +320,7 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.66, 0.72, 0.79, 0.94)
 theme_override_font_sizes/font_size = 12
-text = "Leave empty or press Random to roll a fresh seed when the match starts. Or enter a whole number from 1 to 2147483647."
+text = "Leave empty or press Random to draw a fresh seed when the match starts. Press Roll to pick a random seed now, or type a whole number from 1 to 2147483647."
 autowrap_mode = 3
 
 [node name="SeedErrorLabel" type="Label" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn"]

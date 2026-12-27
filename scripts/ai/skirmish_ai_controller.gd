@@ -219,15 +219,18 @@ func advance(delta: float) -> void:
 
 
 func _run_economy_step() -> void:
-	_assign_worker_specializations()
 	_assign_idle_workers()
 	_assign_idle_boats()
 	_assign_builders_to_unfinished()
 	_try_rebuild_campfire()
 	_try_age_progression()
+	_assign_worker_specializations()
 	if _try_start_dock_if_feudal():
 		return
 	if _is_saving_for_age():
+		return
+	if _needs_first_ship():
+		_try_train_ships()
 		return
 	if _is_saving_for_merchant_cog():
 		_try_train_ships()
@@ -369,8 +372,20 @@ func _hostile_player_ids() -> Array[int]:
 	return ids
 
 
-## Warships prefer hostile ships, then the nearest hostile campfire, then the
-## nearest hostile building/unit on shore. Deterministic sorted player order.
+## True once the AI has an assault force or late-match fallback timer to raze a
+## Campfire; before that fighters concentrate on outlying buildings and units.
+func _can_assault_campfire() -> bool:
+	if _elapsed >= CAMPFIRE_ASSAULT_SECONDS:
+		return true
+	var fighters: int = 0
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit.is_alive() and not unit.is_worker() and not unit.is_naval():
+			fighters += 1
+	return fighters >= CAMPFIRE_ASSAULT_MIN_FIGHTERS
+
+
+## Warships prefer hostile ships, then a Campfire once the assault gate opens,
+## then the nearest hostile non-campfire building; never an early campfire rush.
 func _pick_naval_attack_target() -> Node3D:
 	var best: Node3D = null
 	var best_distance: float = INF
@@ -388,12 +403,15 @@ func _pick_naval_attack_target() -> Node3D:
 					best = unit
 	if best != null:
 		return best
+	if _can_assault_campfire():
+		for hostile_id: int in hostiles:
+			for building: BuildingEntity in _world.get_buildings(hostile_id):
+				if building.definition != null and building.definition.building_id == &"building.campfire":
+					return building
 	for hostile_id: int in hostiles:
 		for building: BuildingEntity in _world.get_buildings(hostile_id):
 			if building.definition != null and building.definition.building_id == &"building.campfire":
-				return building
-	for hostile_id: int in hostiles:
-		for building: BuildingEntity in _world.get_buildings(hostile_id):
+				continue
 			var building_distance: float = _planar_distance(building.global_position, _get_own_campfire_position())
 			if building_distance < best_distance:
 				best_distance = building_distance
@@ -405,16 +423,20 @@ func _pick_naval_attack_target() -> Node3D:
 
 func _pick_attack_target() -> Node3D:
 	var hostiles: Array[int] = _hostile_player_ids()
+	if _can_assault_campfire():
+		for hostile_id: int in hostiles:
+			for building: BuildingEntity in _world.get_buildings(hostile_id):
+				if building.definition != null and building.definition.building_id == &"building.campfire":
+					return building
+	var best: Node3D = null
+	var best_distance: float = INF
+	var origin: Vector3 = _get_own_campfire_position()
+	# Outlying hostile buildings first: razing these pressures the opponent
+	# without ending the match before either side can age up.
 	for hostile_id: int in hostiles:
 		for building: BuildingEntity in _world.get_buildings(hostile_id):
 			if building.definition != null and building.definition.building_id == &"building.campfire":
-				return building
-	var best: Node3D = null
-	var best_distance: float = INF
-	var camp: BuildingEntity = _get_own_campfire()
-	var origin: Vector3 = camp.global_position if camp != null else Vector3.ZERO
-	for hostile_id: int in hostiles:
-		for building: BuildingEntity in _world.get_buildings(hostile_id):
+				continue
 			var distance: float = _planar_distance(building.global_position, origin)
 			if distance < best_distance:
 				best_distance = distance
@@ -423,6 +445,8 @@ func _pick_attack_target() -> Node3D:
 		return best
 	for hostile_id: int in hostiles:
 		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+			if not unit.is_alive():
+				continue
 			var unit_distance: float = _planar_distance(unit.global_position, origin)
 			if unit_distance < best_distance:
 				best_distance = unit_distance
@@ -453,6 +477,8 @@ func _assign_worker_specializations() -> void:
 				unspecialized.append(worker)
 	for worker: SkirmishUnitEntity in unspecialized:
 		var spec_id: StringName = _next_specialization_id(miner_count, farmer_count, builder_count)
+		if _should_defer_specialization_fee(spec_id):
+			continue
 		var result: Dictionary = _world.request_specialize_worker(_player_id, worker.entity_id, spec_id)
 		if not bool(result.get("ok", false)):
 			continue
@@ -463,6 +489,32 @@ func _assign_worker_specializations() -> void:
 				farmer_count += 1
 			SPECIALIZATION_BUILDER:
 				builder_count += 1
+
+
+## Budget guard: never let a specialization fee eat into a resource total
+## that already covers the next age's requirement, and pause new fees while an
+## age advance is running (so the new age starts with its stock intact).
+func _should_defer_specialization_fee(spec_id: StringName) -> bool:
+	if _world.is_advancing_age(_player_id):
+		return true
+	var spec_def: WorkerSpecializationDefinition = _world.get_worker_specialization_definition(spec_id)
+	if spec_def == null or not spec_def.has_cost():
+		return false
+	var next_definition: AgeDefinition = _world.get_next_age_definition(_player_id)
+	if next_definition == null:
+		return false
+	var fee: Dictionary = spec_def.get_cost()
+	var age_cost: Dictionary = next_definition.get_advance_cost()
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	for raw_kind: Variant in fee.keys():
+		var kind: StringName = StringName(String(raw_kind))
+		var needed: int = maxi(int(age_cost.get(kind, 0)), 0)
+		if needed <= 0:
+			continue
+		var stock: int = int(resources.get(kind, 0))
+		if stock >= needed and stock - maxi(int(fee[raw_kind]), 0) < needed:
+			return true
+	return false
 
 
 func _next_specialization_id(miner_count: int, farmer_count: int, builder_count: int) -> StringName:
@@ -857,13 +909,31 @@ func _assign_builders_to_unfinished() -> void:
 ## a valid shoreline spot, start one Dock before optional saving/plans. Returns
 ## true while the AI is actively rushing its Dock chain (prerequisite + Dock)
 ## so optional spending does not starve the reserved resources.
+## Opportunistic Feudal dock: starts only when no other site is unfinished,
+## never while an age is being banked/advanced, and never ahead of age-required
+## Barracks/Blacksmith once those exist. If the Dock's own prerequisite
+## (Resource Camp) had to be started first, the AI holds optional
+## spending until the Dock exists so the naval opening is not starved.
 func _try_start_dock_if_feudal() -> bool:
 	if not _world.has_water():
 		_dock_rush_active = false
 		return false
 	if not _world.is_building_unlocked(_player_id, &"building.dock"):
+		_dock_rush_active = false
 		return false
 	if _count_own_buildings(&"building.dock") > 0:
+		_dock_rush_active = false
+		return false
+	if _is_saving_for_age():
+		_dock_rush_active = false
+		return false
+	if (
+		_required_building_for_next_age() != &""
+		and (
+			_count_own_buildings(&"building.barracks") > 0
+			or _count_own_buildings(&"building.blacksmith") > 0
+		)
+	):
 		_dock_rush_active = false
 		return false
 	for building: BuildingEntity in _world.get_buildings(_player_id):
@@ -877,18 +947,33 @@ func _try_start_dock_if_feudal() -> bool:
 	if builder == null:
 		return _dock_rush_active
 	if not _can_afford_building(resolved_id):
-		if not _dock_rush_active:
-			return false
-		return is_finite(_find_placement(resolved_id).x)
+		if _dock_rush_active and is_finite(_find_placement(resolved_id).x):
+			return true
+		return false
 	if not is_finite(_find_placement(resolved_id).x):
 		_dock_rush_active = false
 		return false
-	_dock_rush_active = true
 	if _try_start_building(builder, &"building.dock"):
-		if resolved_id == &"building.dock":
-			_dock_rush_active = false
+		_dock_rush_active = resolved_id != &"building.dock"
 		return true
 	return _dock_rush_active
+
+
+## Rebuilds a destroyed Campfire at the recorded home position (age advances
+## and worker training require it). Called before age-saving returns so the AI
+## can recover even while it was banking for an age.
+func _try_rebuild_campfire() -> void:
+	var camp: BuildingEntity = _get_own_campfire()
+	if camp != null:
+		if not is_finite(_home_position.x):
+			_home_position = camp.global_position
+		return
+	if not is_finite(_home_position.x):
+		return
+	var builder: SkirmishUnitEntity = _pick_builder_worker()
+	if builder == null:
+		return
+	_try_start_building(builder, &"building.campfire")
 
 
 func _try_start_construction() -> void:
@@ -900,6 +985,12 @@ func _try_start_construction() -> void:
 	var builder: SkirmishUnitEntity = _pick_builder_worker()
 	if builder == null:
 		return
+	# A nation-unique building whose prerequisites are already complete (e.g.
+	# Forgehold after Barracks) is claimed before optional plan entries; its
+	# trainable unique unit then comes online early in Feudal.
+	if _wants_nation_unique_building():
+		if _try_start_building(builder, _nation_unique_building_id()):
+			return
 	# Age-requirement buildings (Blacksmith for Castle, Workshop for Imperial)
 	# jump ahead of the regular plan so the AI can advance as soon as affordable.
 	var required_id: StringName = _required_building_for_next_age()
@@ -1083,14 +1174,17 @@ func _has_constructed_military_production() -> bool:
 func _find_placement(building_id: StringName) -> Vector3:
 	var definition: BuildingDefinition = _world.get_building_definition(building_id)
 	var camp: BuildingEntity = _get_own_campfire()
-	if definition == null or camp == null:
+	if definition == null:
+		return Vector3(INF, 0.0, 0.0)
+	if camp == null and not is_finite(_home_position.x):
 		return Vector3(INF, 0.0, 0.0)
 	if definition.requires_water:
 		return _find_dock_placement(definition)
 	var bounds: Rect2 = _world.get_bounds()
-	var center: Vector3 = camp.global_position
+	var center: Vector3 = camp.global_position if camp != null else _home_position
+	var center_radius: float = camp.get_footprint_radius() if camp != null else _campfire_footprint_radius()
 	for ring_extra: float in PLACEMENT_RADII:
-		var radius: float = camp.get_footprint_radius() + definition.get_footprint_radius() + ring_extra
+		var radius: float = center_radius + definition.get_footprint_radius() + ring_extra
 		for step: int in range(PLACEMENT_ANGLE_STEPS):
 			var angle: float = TAU * float(step) / float(PLACEMENT_ANGLE_STEPS)
 			var candidate := Vector3(center.x + cos(angle) * radius, 0.0, center.z + sin(angle) * radius)
@@ -1408,6 +1502,18 @@ func _pending_merchant_cog_definition() -> UnitDefinition:
 	return cog_def
 
 
+## First ship priority: once a Dock is up and no Fishing Boat exists or is
+## queued, hold optional spending until that first ship is started so barracks
+## and tech costs cannot starve the naval opening.
+func _needs_first_ship() -> bool:
+	var dock: BuildingEntity = _constructed_dock_or_shipyard()
+	if dock == null or _count_fishing_boats() > 0:
+		return false
+	if _world.get_production_queue(dock.entity_id).has(&"unit.fishing_boat"):
+		return false
+	return _world.get_unit_definition(&"unit.fishing_boat") != null
+
+
 ## True while optional AI spending is paused so the next Merchant Cog can be
 ## afforded (workers keep gathering, so core economy is not starved).
 func _is_saving_for_merchant_cog() -> bool:
@@ -1511,7 +1617,15 @@ func _wants_nation_unique_building() -> bool:
 	var unique_id: StringName = _nation_unique_building_id()
 	if unique_id == &"" or _count_own_buildings(unique_id) >= 1:
 		return false
-	return _world.is_building_unlocked(_player_id, unique_id)
+	if not _world.is_building_unlocked(_player_id, unique_id):
+		return false
+	# Only claim the unique slot when its prerequisites are already done; never
+	# detour the core Barracks/Blacksmith age plan into an optional unique chain.
+	if _world.has_method("get_missing_prerequisites"):
+		var raw_missing: Variant = _world.call("get_missing_prerequisites", _player_id, unique_id)
+		if raw_missing is Array and not (raw_missing as Array).is_empty():
+			return false
+	return true
 
 
 func _next_planned_building_id() -> StringName:
@@ -1605,7 +1719,14 @@ func _own_workers() -> Array[SkirmishUnitEntity]:
 
 func _get_own_campfire_position() -> Vector3:
 	var camp: BuildingEntity = _get_own_campfire()
-	return camp.global_position if camp != null else Vector3.ZERO
+	if camp != null:
+		return camp.global_position
+	return _home_position if is_finite(_home_position.x) else Vector3.ZERO
+
+
+func _campfire_footprint_radius() -> float:
+	var definition: BuildingDefinition = _world.get_building_definition(&"building.campfire")
+	return definition.get_footprint_radius() if definition != null else 1.6
 
 
 func _get_own_campfire() -> BuildingEntity:

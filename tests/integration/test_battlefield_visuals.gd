@@ -87,6 +87,24 @@ func _advance_player_to_feudal(world: SkirmishWorld, player_id: int) -> void:
 		return
 	if StringName(world.call("get_current_age", player_id)) != &"age.outpost":
 		return
+	# Data-driven top-up: cover the authored next-age cost plus a small test
+	# budget so building-visual tests can still afford their structures after
+	# the age advance spends wood/stone/gold.
+	var cost: Dictionary = {}
+	if world.has_method("get_age_advance_cost"):
+		cost = world.call("get_age_advance_cost", player_id) as Dictionary
+	elif world.has_method("get_next_age_definition"):
+		var next_age: AgeDefinition = world.call("get_next_age_definition", player_id) as AgeDefinition
+		if next_age != null:
+			cost = next_age.get_advance_cost()
+	var current: Dictionary = world.get_player_resources(player_id)
+	var reserve: Dictionary = {"wood": 200, "stone": 100, "gold": 50}
+	for raw_kind: Variant in reserve.keys():
+		var kind: StringName = StringName(String(raw_kind))
+		var needed: int = int(cost.get(kind, 0)) + int(reserve[raw_kind])
+		var deficit: int = needed - int(current.get(kind, 0))
+		if deficit > 0:
+			world.deposit_resource(player_id, kind, deficit)
 	var request: Dictionary = world.call("request_advance_age", player_id) as Dictionary
 	assert_true(bool(request.get("ok", false)), "advance to Feudal requested: %s" % str(request.get("reason", &"")))
 	if not bool(request.get("ok", false)):

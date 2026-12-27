@@ -1,13 +1,19 @@
 extends "res://tests/framework/test_case.gd"
 ## Unit checks for MatchSetupState: configure/resolve/consume/reset flow,
-## deterministic seeded random rolls, invalid fallbacks and standalone defaults.
+## deterministic seeded random rolls, invalid fallbacks and standalone defaults,
+## plus map size / seed / match-rule snapshot and the pure resolve_match_plan.
+
+const MISSING_SETTINGS_PATH: String = "user://__missing_match_setup_state.cfg"
+
 
 func before_each() -> void:
 	MatchSetupState.reset()
+	GameSettings.load_settings(MISSING_SETTINGS_PATH)
 
 
 func after_each() -> void:
 	MatchSetupState.reset()
+	GameSettings.load_settings(MISSING_SETTINGS_PATH)
 
 
 func test_standalone_defaults_without_setup() -> void:
@@ -187,3 +193,128 @@ func test_reset_restores_standalone_state() -> void:
 	assert_false(bool(consumed["had_setup"]), "reset clears pending setup and resolution")
 	assert_false(bool(consumed["player_rolled"]))
 	assert_false(bool(consumed["enemy_rolled"]))
+
+
+func test_map_size_seed_and_rule_snapshot_flow_through_configure_and_consume() -> void:
+	assert_eq(MatchSetupState.get_map_size_id(), &"duel", "default map size is duel")
+	assert_eq(MatchSetupState.get_map_seed(), 0, "default seed is Random (0)")
+	assert_eq(MatchSetupState.get_match_options_snapshot(), {
+		"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
+	} as Dictionary, "no snapshot falls back to current GameSettings match options")
+	MatchSetupState.configure(
+		&"nation.aurelith", &"random", 4242, &"eight",
+		{"fog_of_war_enabled": false, "fog_start_explored": true, "auto_attack_enabled": false}
+	)
+	assert_eq(MatchSetupState.get_map_size_id(), &"eight")
+	assert_eq(MatchSetupState.get_map_seed(), 4242)
+	var resolved: Dictionary = MatchSetupState.resolve_and_store()
+	assert_eq(int(resolved["seed"]), 4242)
+	assert_eq(resolved["map_size_id"], &"eight")
+	assert_eq(resolved["options"], {
+		"auto_attack_enabled": false, "fog_of_war_enabled": false, "fog_start_explored": true,
+	} as Dictionary)
+	var consumed: Dictionary = MatchSetupState.consume()
+	assert_eq(consumed["map_size_id"], &"eight", "consume carries map size")
+	assert_eq(int(consumed["seed"]), 4242, "consume carries the concrete seed")
+	assert_eq(consumed["options"], {
+		"auto_attack_enabled": false, "fog_of_war_enabled": false, "fog_start_explored": true,
+	} as Dictionary)
+	# Returned options are a defensive copy; mutating them cannot alter state.
+	(consumed["options"] as Dictionary)["fog_of_war_enabled"] = true
+	assert_eq(bool(MatchSetupState.consume()["options"]["fog_of_war_enabled"]), false, "snapshot is isolated")
+	# Random seed (0) is rolled once at resolve and stays stable for restart.
+	MatchSetupState.configure(&"nation.thornwood", &"nation.dunescar", 0, &"four")
+	var rolled: Dictionary = MatchSetupState.resolve_and_store()
+	assert_greater(float(int(rolled["seed"])), 0.0, "random seed resolves to a positive seed")
+	assert_less_equal(float(int(rolled["seed"])), float(MatchRoster.MAX_SEED), "seed within MAX_SEED")
+	assert_eq(rolled["map_size_id"], &"four")
+	assert_eq(int(MatchSetupState.consume()["seed"]), int(rolled["seed"]), "restart keeps resolved seed")
+
+
+func test_rule_snapshot_freezes_at_start_against_later_settings_edits() -> void:
+	GameSettings.set_value(&"fog_of_war_enabled", true)
+	GameSettings.set_value(&"fog_start_explored", false)
+	GameSettings.set_value(&"auto_attack_enabled", true)
+	# Empty options argument snapshots the current GameSettings match rules.
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale")
+	GameSettings.set_value(&"fog_of_war_enabled", false)
+	GameSettings.set_value(&"fog_start_explored", true)
+	GameSettings.set_value(&"auto_attack_enabled", false)
+	var first: Dictionary = MatchSetupState.consume()
+	assert_eq(first["options"], {
+		"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
+	} as Dictionary, "running match keeps the snapshot taken at Start")
+	var second: Dictionary = MatchSetupState.consume()
+	assert_eq(second["options"], first["options"], "restart reuses the frozen snapshot")
+	assert_eq(MatchSetupState.get_match_options_snapshot(), first["options"], "getter exposes frozen snapshot")
+	# A new configure (next match start) snapshots the new GameSettings values.
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale")
+	var next: Dictionary = MatchSetupState.consume()
+	assert_eq(next["options"], {
+		"auto_attack_enabled": false, "fog_of_war_enabled": false, "fog_start_explored": true,
+	} as Dictionary, "next match snapshots the edited rules")
+	# Standalone consume (no setup) freezes the rules on first read too.
+	MatchSetupState.reset()
+	GameSettings.set_value(&"fog_of_war_enabled", true)
+	var standalone: Dictionary = MatchSetupState.consume()
+	assert_eq(bool(standalone["options"]["fog_of_war_enabled"]), true)
+	assert_eq(standalone["map_size_id"], &"duel", "standalone defaults to duel map size")
+	GameSettings.set_value(&"fog_of_war_enabled", false)
+	assert_eq(bool(MatchSetupState.consume()["options"]["fog_of_war_enabled"]), true, "standalone snapshot is frozen")
+
+
+func test_map_size_and_seed_setters_validate_and_configure_sanitizes() -> void:
+	assert_eq(MatchSetupState.get_map_size_id(), &"duel")
+	assert_false(MatchSetupState.set_map_size(&"gigantic"), "unknown map size rejected")
+	assert_eq(MatchSetupState.get_map_size_id(), &"duel", "rejected map size keeps previous")
+	assert_true(MatchSetupState.set_map_size(&"huge"))
+	assert_eq(MatchSetupState.get_map_size_id(), &"huge")
+	assert_false(MatchSetupState.set_map_seed(-1), "negative seed rejected")
+	assert_false(MatchSetupState.set_map_seed(MatchRoster.MAX_SEED + 1), "oversized seed rejected")
+	assert_eq(MatchSetupState.get_map_seed(), 0, "rejected seeds keep previous value")
+	assert_true(MatchSetupState.set_map_seed(777))
+	assert_eq(MatchSetupState.get_map_seed(), 777)
+	assert_true(MatchSetupState.set_map_seed(0), "0 selects Random")
+	assert_eq(MatchSetupState.get_map_seed(), 0)
+	# configure with empty map size keeps the stored size; invalid normalizes to duel.
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", -9, &"")
+	assert_eq(MatchSetupState.get_map_size_id(), &"huge", "empty map size keeps stored size")
+	assert_eq(MatchSetupState.random_seed, 0, "negative seed sanitizes to Random")
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", MatchRoster.MAX_SEED + 500, &"bogus")
+	assert_eq(MatchSetupState.get_map_size_id(), &"duel", "invalid map size normalizes to duel")
+	assert_eq(MatchSetupState.random_seed, MatchRoster.MAX_SEED, "oversized seed clamps to MAX_SEED")
+	assert_eq(MatchSetupState.sanitize_options({"fog_of_war_enabled": "yes", "auto_attack_enabled": 0}), {
+		"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
+	} as Dictionary, "non-bool options fall back to defaults")
+
+
+func test_resolve_match_plan_is_pure_valid_and_feeds_map_generator() -> void:
+	MatchSetupState.set_map_size(&"six")
+	MatchSetupState.set_map_seed(55)
+	var plan: Dictionary = MatchSetupState.resolve_match_plan(
+		&"four", 9876, {"fog_of_war_enabled": false, "auto_attack_enabled": "yes", "fog_start_explored": true, "extra": 1}
+	)
+	assert_eq(plan.size(), 3, "plan exposes exactly size_id, seed, options")
+	assert_eq(plan["size_id"], &"four")
+	assert_eq(int(plan["seed"]), 9876)
+	assert_eq(plan["options"], {
+		"auto_attack_enabled": true, "fog_of_war_enabled": false, "fog_start_explored": true,
+	} as Dictionary, "plan sanitizes options and drops extras")
+	assert_eq(MatchSetupState.get_map_size_id(), &"six", "planner does not mutate stored map size")
+	assert_eq(MatchSetupState.get_map_seed(), 55, "planner does not mutate stored seed")
+	var invalid: Dictionary = MatchSetupState.resolve_match_plan(&"gigantic", -4, {})
+	assert_eq(invalid["size_id"], &"duel", "invalid size normalizes to duel")
+	assert_greater(float(int(invalid["seed"])), 0.0, "zero/negative seed draws a positive seed")
+	assert_less_equal(float(int(invalid["seed"])), float(MatchRoster.MAX_SEED), "random seed within MAX_SEED")
+	assert_eq(invalid["options"], {
+		"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
+	} as Dictionary, "empty options use defaults")
+	var clamped: Dictionary = MatchSetupState.resolve_match_plan(&"duel", MatchRoster.MAX_SEED + 10, {})
+	assert_eq(int(clamped["seed"]), MatchRoster.MAX_SEED, "oversized seed clamps")
+	# The resolved plan feeds MapGenerator.generate_for_match deterministically.
+	var first_def: MapDefinition = MapGenerator.generate_for_match(int(plan["seed"]), plan["size_id"] as StringName, 2)
+	var second_def: MapDefinition = MapGenerator.generate_for_match(int(plan["seed"]), plan["size_id"] as StringName, 2)
+	assert_eq(first_def.terrain_seed, 9876, "terrain_seed carries the plan seed")
+	assert_eq(first_def.map_size_id, &"four", "definition carries the plan size")
+	assert_eq(first_def.spawn_points, second_def.spawn_points, "same plan seed yields the same spawns")
+	assert_eq(first_def.ground_size, second_def.ground_size, "same plan seed yields the same bounds")

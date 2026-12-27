@@ -2085,6 +2085,20 @@ func test_spawn_position_avoids_completed_walls() -> void:
 			var wall_guess := Vector3(candidate.x + wall_offset, 0.0, candidate.z)
 			if not bool(world.can_place_building(PLAYER, &"building.wooden_wall", wall_guess, false)["ok"]):
 				continue
+			# Sheep wander up to 4 m from home; skip building spots near live
+			# sheep so one cannot drift onto the wall site during construction.
+			var near_sheep: bool = false
+			for node: ResourceNodeEntity in world.get_resource_nodes():
+				if not node.is_alive() or node.resource_kind != &"sheep":
+					continue
+				if (
+					_planar(node.global_position, wall_guess) < 5.0
+					or _planar(node.global_position, candidate) < 5.0
+				):
+					near_sheep = true
+					break
+			if near_sheep:
+				continue
 			barracks_pos = candidate
 			wall_pos = wall_guess
 			break
