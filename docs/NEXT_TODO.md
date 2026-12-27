@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 7 — snapshot **67.2 / 100** (projected ~84–88 after COMBAT/BUILDING-SHAKE/MAP wave commits land).
+> regenerates this file. Rev 8 — snapshot **67.4 / 100** (projected ~84–88 after COMBAT/MAP/ONBOARDING/ACCESSIBILITY commits land).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -224,3 +224,4 @@
 | 5 | 02:45 | 64.4 | + CAMERA-ZOOM `a19b60d` (14/14), AI-HERO `8079c85` (8/8), STARTING-AGE sim/settings `37c9bb8`, chore `6a705cf`; big verified wave in flight (BUILDING-SHAKE, ENV-AOE2, UI-POLISH, HERO-CAM, HERO-SKILLS, COMBAT-TACTICS, MAP-RECOVERY) |
 | 6 | 03:20 | 65.0 | + visibility/detail-LOD fix + 60 m ranges `4bae4cb` (HEAD clean), ENV ground/water/backdrop `f660d11` (27/27), HERO-SKILLS service/rules/data `22f1010` (validator 16 abilities, 35/35); MAP-RECOVERY cancelled → MAP-FINISH relaunched; mountains/elevations + unit reachability fixed queued |
 | 7 | 04:40 | 67.2 | + TERRAIN-FEATURES `5173284` (mountains/hills 12 tests+shots), UI-POLISH `cb392da` (HUD cleanup/log filter/recall+skill tabs/icons/theme/map-select; 50/50 HEAD UI), minimap/preview terrain `c6eda0c`, HERO-CAM `6b8e692` (camera/cutout/ranged/skill bar/mount/VFX); scoring-derived new tasks: ONBOARDING-HELP, ACCESSIBILITY-SETTINGS, MATCH-FLOW-HUD, SKIRMISH-NET CLIENT+LOBBY, RELEASE-EXPORT, AUDIO-FEEDBACK |
+| 8 | 05:05 | 67.4 | + BUILDING-SHAKE `5baee57` (no building shake, no construction growth/pop, cavalry+unit walk gait; 61/61 anim tests, clean HEAD 39/39); scorer rev 8 |
