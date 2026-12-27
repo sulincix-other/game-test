@@ -426,9 +426,9 @@ func _workers(world: SkirmishWorld, player_id: int = PLAYER) -> Array[SkirmishUn
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -536,13 +536,13 @@ func test_controller_variation_two_same_type_units_differ_slightly_and_stay_pres
 			assert_true(model_run_b.scale.is_equal_approx(_expected_model_scale(desc_run_b)), "identical run B model scale deterministic")
 
 	# Buildings are untouched by unit variation.
-	var camp: BuildingEntity = _campfire(world_a, PLAYER)
-	assert_not_null(camp, "player campfire exists")
+	var camp: BuildingEntity = _town_center(world_a, PLAYER)
+	assert_not_null(camp, "player town center exists")
 	if camp != null:
 		var camp_root: Node3D = camp.get_visual_root()
 		assert_true(UnitVariation.get_applied_variation(camp_root).is_empty(), "buildings receive no variation")
 		var camp_model: Node3D = _visual_model_child(camp_root)
-		assert_not_null(camp_model, "campfire model exists")
+		assert_not_null(camp_model, "town center model exists")
 		if camp_model != null:
 			assert_true(camp_model.scale.is_equal_approx(Vector3.ONE), "building model scale untouched")
 			assert_eq(camp_model.rotation.y, 0.0, "building model yaw untouched")

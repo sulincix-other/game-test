@@ -235,8 +235,11 @@ func test_attach_to_building_construction_pop_and_death() -> void:
 
 	animator.advance(0.2)
 	assert_eq(animator.get_mode(), ProceduralAnimator.Mode.BUILD)
-	assert_true(animator.get_limb_rotation_offset(&"arm_r").x < -0.1, "hammering pose while building")
-	assert_almost_eq(animator.get_root_position_offset().y, -0.035 * (0.5 - 0.5 * cos(0.2 * 9.5)), 0.0001, "hammer bob")
+	assert_true(animator.get_limb_rotation_offset(&"arm_r").x < -0.1, "hammering limb pose while building")
+	assert_eq(animator.get_root_position_offset(), Vector3.ZERO, "construction site does not bob")
+	assert_eq(animator.get_root_rotation_offset(), Vector3.ZERO, "construction site does not rock or wobble")
+	assert_almost_eq(building.visual_root.position.y, 0.25, 0.0001, "VisualRoot stays level while building")
+	assert_almost_eq(building.visual_root.rotation.x, 0.0, 0.0001, "VisualRoot stays unrotated while building")
 	assert_almost_eq(building.visual_root.scale.x, 1.2 * 0.35, 0.0001)
 
 	building.construction_progress = 0.5

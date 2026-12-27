@@ -100,6 +100,7 @@ static func attach_to_building(building: Node, auto_process: bool = true) -> Pro
 	var animator: ProceduralAnimator = _create_animator(building, auto_process, _entity_base_scale(building))
 	animator.set_meta(META_ROLE, ROLE_BUILDING)
 	animator.set_idle_bob_enabled(false)
+	animator.set_build_root_motion_enabled(false)
 	_connect_state_signals(animator, building, &"get_state")
 	animator.set_meta(META_CONSTRUCTED, _read_bool(building, &"is_constructed", true))
 	animator.set_sync_hook(func() -> void: _sync_building(building, animator))

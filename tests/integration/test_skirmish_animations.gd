@@ -253,13 +253,14 @@ func test_worker_gather_build_and_building_construction_animation() -> void:
 	controller.advance(0.1)
 	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.BUILD, "build task drives BUILD")
 	assert_eq(controller.get_animator_for(workers[1].entity_id).get_mode(), ProceduralAnimator.Mode.BUILD)
-	assert_eq(site_anim.get_mode(), ProceduralAnimator.Mode.BUILD, "construction site hammering mode")
+	assert_eq(site_anim.get_mode(), ProceduralAnimator.Mode.BUILD, "construction site build mode")
 	assert_almost_eq(site_anim.get_scale_factor(), ProceduralAnimationBinder.MIN_CONSTRUCTION_SCALE, 0.0001, "site starts at minimum scale")
 	var base_scale: Vector3 = site_visual.scale / site_anim.get_scale_factor()
 	assert_true(base_scale.is_equal_approx(Vector3.ONE), "finished base scale is full (1,1,1), never the 0.35 spawn squash")
 	controller.advance(0.2)
 	assert_true(worker_anim.get_limb_rotation_offset(&"arm_r").x < -0.2, "builder hammering pose")
-	assert_true(absf(site_anim.get_root_position_offset().y) > 0.002, "site construction bob plays")
+	assert_eq(site_anim.get_root_position_offset(), Vector3.ZERO, "site construction bob is removed")
+	assert_eq(site_anim.get_root_rotation_offset(), Vector3.ZERO, "site construction wobble is removed")
 
 	var saw_growth: bool = false
 	guard = 0

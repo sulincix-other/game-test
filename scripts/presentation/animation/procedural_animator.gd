@@ -65,6 +65,7 @@ var _pop_timer: float = 0.0
 var _scale_factor: float = 1.0
 var _speed_scale: float = 1.0
 var _idle_bob_scale: float = 1.0
+var _build_root_motion_enabled: bool = true
 var _phase_offset: float = 0.0
 var _sync_hook: Callable = Callable()
 var _root_pos_offset: Vector3 = Vector3.ZERO
@@ -360,6 +361,13 @@ func get_scale_factor() -> float:
 ## Buildings pass false so their idle pose is perfectly static.
 func set_idle_bob_enabled(enabled: bool) -> void:
 	_idle_bob_scale = 1.0 if enabled else 0.0
+	_apply_pose()
+
+
+## Buildings pass false so an unfinished construction site never bobs or rocks
+## while it is in BUILD mode (workers keep their hammering root motion).
+func set_build_root_motion_enabled(enabled: bool) -> void:
+	_build_root_motion_enabled = enabled
 	_apply_pose()
 
 
@@ -663,8 +671,9 @@ func _pose_build(t: float) -> void:
 		return
 	var hammer: float = 0.5 - 0.5 * cos(t * 9.5)
 	var tap: float = sin(t * 9.5)
-	_root_pos_offset.y += -0.035 * hammer
-	_root_rot_offset.x += 0.10 * hammer
+	if _build_root_motion_enabled:
+		_root_pos_offset.y += -0.035 * hammer
+		_root_rot_offset.x += 0.10 * hammer
 	_add_limb_rot(&"arm_r", Vector3(-0.85 * hammer + 0.10 * tap, 0.0, -0.10 * hammer))
 	_add_limb_rot(&"arm_l", Vector3(-0.45 * hammer, 0.0, 0.12 * hammer))
 	_add_limb_rot(&"tool", Vector3(-0.35 * hammer + 0.20 * tap, 0.0, 0.0))
