@@ -79,9 +79,9 @@ func _worker_ids(world: SkirmishWorld, player_id: int = PLAYER) -> Array[int]:
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -111,14 +111,14 @@ func _find_open_position(
 	return Vector3(INF, 0.0, 0.0)
 
 
-## Free spot found with the prerequisite-free root Campfire as probe building.
+## Free spot found with the prerequisite-free root Town Center as probe building.
 func _find_free_spot(world: SkirmishWorld, player_id: int, center: Vector3) -> Vector3:
 	for ring: int in range(1, 14):
 		for slot: int in range(12):
 			var angle: float = TAU * float(slot) / 12.0
 			var radius: float = 1.5 * float(ring)
 			var candidate := Vector3(center.x + cos(angle) * radius, 0.0, center.z + sin(angle) * radius)
-			if bool(world.can_place_building(player_id, &"building.campfire", candidate, false)["ok"]):
+			if bool(world.can_place_building(player_id, &"building.town_center", candidate, false)["ok"]):
 				return candidate
 	return Vector3(INF, 0.0, 0.0)
 
@@ -143,7 +143,7 @@ func test_missing_prerequisite_blocks_build_spends_nothing_and_reports_feedback(
 	var world: SkirmishWorld = await _create_world()
 	_top_up(world)
 	var worker_ids: Array[int] = _worker_ids(world)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var spot: Vector3 = _find_free_spot(world, PLAYER, camp.global_position)
 	assert_true(is_finite(spot.x), "free spot near camp")
 	var feedbacks: Array = []
@@ -188,7 +188,7 @@ func test_missing_prerequisite_blocks_build_spends_nothing_and_reports_feedback(
 func test_own_completed_prerequisite_allows_build_and_site_does_not_count() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_top_up(world)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var workers: Array[int] = _worker_ids(world)
 	var barracks_spot: Vector3 = _find_open_position(world, PLAYER, &"building.barracks", camp.global_position)
 	assert_true(is_finite(barracks_spot.x), "barracks spot")
@@ -238,8 +238,8 @@ func test_own_completed_prerequisite_allows_build_and_site_does_not_count() -> v
 func test_enemy_prerequisite_does_not_count_and_destroyed_prerequisite_reblocks() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_top_up(world)
-	var player_camp: BuildingEntity = _campfire(world, PLAYER)
-	var enemy_camp: BuildingEntity = _campfire(world, ENEMY)
+	var player_camp: BuildingEntity = _town_center(world, PLAYER)
+	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	PrerequisiteFixture.ensure_building(world, ENEMY, &"building.resource_camp", enemy_camp.global_position)
 	assert_true(PrerequisiteFixture.has_completed(world, ENEMY, &"building.resource_camp"), "enemy resource camp exists")
 	assert_eq(world.get_missing_prerequisites(PLAYER, &"building.blacksmith"), [&"building.resource_camp"], "enemy prerequisite does not count for player")
@@ -299,7 +299,7 @@ func test_enemy_prerequisite_does_not_count_and_destroyed_prerequisite_reblocks(
 
 func test_can_build_building_reason_precedence_and_missing_lists() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	assert_eq(world.can_build_building(PLAYER, &"building.nope", false), {
 		"ok": false, "reason": &"unknown_building", "missing_prerequisites": [],
 	})
@@ -336,13 +336,15 @@ func test_can_build_building_reason_precedence_and_missing_lists() -> void:
 	assert_eq(world.get_building_prerequisites(&"building.workshop"), [&"building.resource_camp", &"building.barracks"])
 	assert_eq(world.get_building_prerequisites(&"building.siege_foundry"), [&"building.workshop", &"building.blacksmith"])
 	assert_eq(world.get_building_prerequisites(&"building.command_post"), [&"building.barracks", &"building.blacksmith"])
-	assert_true(world.get_building_prerequisites(&"building.campfire").is_empty(), "root campfire has no prerequisites")
+	assert_true(world.get_building_prerequisites(&"building.town_center").is_empty(), "root town center has no prerequisites")
+	assert_eq(world.get_building_prerequisites(&"building.campfire"), [&"building.town_center"] as Array[StringName], "campfire outpost requires the town center")
 	assert_true(world.get_building_prerequisites(&"building.unknown").is_empty(), "unknown building has no prerequisites")
 	assert_eq(world.get_missing_prerequisites(PLAYER, &"building.command_post"), [&"building.barracks", &"building.blacksmith"])
 	assert_eq(world.get_missing_prerequisites(PLAYER, &"building.workshop"), [&"building.resource_camp", &"building.barracks"], "definition order preserved")
 	assert_false(world.has_building_prerequisites(PLAYER, &"building.workshop"))
 	assert_true(world.has_building_prerequisites(PLAYER, &"building.resource_camp"), "starter campfire satisfies resource camp")
-	assert_true(world.has_building_prerequisites(PLAYER, &"building.campfire"))
+	assert_true(world.has_building_prerequisites(PLAYER, &"building.campfire"), "starter town center unlocks the campfire outpost")
+	assert_true(world.has_building_prerequisites(PLAYER, &"building.town_center"), "root town center is always satisfied")
 	PrerequisiteFixture.ensure_building(world, PLAYER, &"building.resource_camp", camp.global_position)
 	assert_eq(world.get_missing_prerequisites(PLAYER, &"building.workshop"), [&"building.barracks"])
 	PrerequisiteFixture.ensure_building(world, PLAYER, &"building.barracks", camp.global_position)
@@ -352,7 +354,7 @@ func test_can_build_building_reason_precedence_and_missing_lists() -> void:
 	})
 	# Match over is the highest-priority reason, before unknown/prerequisite/cost.
 	var world2: SkirmishWorld = await _create_world()
-	var enemy_camp: BuildingEntity = _campfire(world2, ENEMY)
+	var enemy_camp: BuildingEntity = _town_center(world2, ENEMY)
 	enemy_camp.get_state().apply_damage(enemy_camp.get_max_health())
 	assert_true(world2.is_match_over(), "destroying the enemy campfire ends the match")
 	assert_eq(world2.can_build_building(PLAYER, &"building.nope", false), {
@@ -366,7 +368,7 @@ func test_can_build_building_reason_precedence_and_missing_lists() -> void:
 func test_can_place_building_carries_missing_prerequisites_and_checks_gate_first() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_top_up(world)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var expected_missing: Dictionary = {
 		"ok": false,
 		"reason": &"missing_prerequisite",
@@ -417,7 +419,7 @@ func test_upgrade_path_unchanged_and_stone_wall_direct_build_needs_wooden_wall()
 	_force_advance_age(world, PLAYER, 2)
 	assert_eq(world.get_current_age(PLAYER), &"age.feudal")
 	_top_up(world)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	assert_eq(world.get_building_prerequisites(&"building.stone_wall"), [&"building.wooden_wall"])
 	assert_true(world.get_building_prerequisites(&"building.reinforced_wall").is_empty(), "upgrade-only tier keeps empty prerequisites")
 	assert_eq(world.can_build_building(PLAYER, &"building.stone_wall", false), {
@@ -488,7 +490,7 @@ func test_building_role_summaries_are_non_empty_unique_and_unknown_empty() -> vo
 	var ids: Array[StringName] = world.get_buildable_building_ids()
 	for upgrade_only: StringName in UPGRADE_ONLY_IDS:
 		ids.append(upgrade_only)
-	assert_eq(ids.size(), 34, "every authored building definition covered")
+	assert_eq(ids.size(), 35, "every authored building definition covered")
 	var seen: Dictionary = {}
 	for building_id: StringName in ids:
 		var summary: String = world.get_building_role_summary(building_id)
@@ -502,7 +504,7 @@ func test_building_role_summaries_are_non_empty_unique_and_unknown_empty() -> vo
 
 func test_fresh_world_offer_matrix_matches_prerequisite_graph() -> void:
 	var world: SkirmishWorld = await _create_world()
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
 	assert_not_null(camp, "starter campfire exists")
 	if camp == null:
 		return
@@ -528,31 +530,31 @@ func test_fresh_world_offer_matrix_matches_prerequisite_graph() -> void:
 		unlocked_offers += 1
 		var prerequisites: Array[StringName] = world.get_building_prerequisites(building_id)
 		var missing: Array[StringName] = world.get_missing_prerequisites(PLAYER, building_id)
-		if building_id == &"building.campfire":
-			assert_true(prerequisites.is_empty(), "campfire is the prerequisite root")
-			assert_true(missing.is_empty(), "campfire has no missing prerequisites")
+		if building_id == &"building.town_center":
+			assert_true(prerequisites.is_empty(), "town center is the prerequisite root")
+			assert_true(missing.is_empty(), "town center has no missing prerequisites")
 			var camp_spot: Vector3 = _find_open_position(world, PLAYER, building_id, camp.global_position)
-			assert_true(is_finite(camp_spot.x), "campfire spot available")
-			assert_eq(world.can_place_building(PLAYER, building_id, camp_spot, true), {
+			assert_true(is_finite(camp_spot.x), "town center spot available")
+			assert_eq(world.can_place_building(PLAYER, building_id, camp_spot, false), {
 				"ok": true, "reason": &"ok", "missing_prerequisites": [],
-			}, "campfire placeable with starting resources")
+			}, "root town center placeable without prerequisite blocks")
 			continue
 		assert_false(prerequisites.is_empty(), "%s non-root has authored prerequisites" % String(building_id))
 		# Fresh world owns only the starter campfire, so every other authored
 		# prerequisite is missing while campfire prerequisites are satisfied.
 		var expected_missing: Array[StringName] = []
 		for prerequisite_id: StringName in prerequisites:
-			if prerequisite_id != &"building.campfire":
+			if prerequisite_id != &"building.town_center":
 				expected_missing.append(prerequisite_id)
 		assert_eq(missing, expected_missing, "%s fresh missing list" % String(building_id))
 		assert_eq(world.has_building_prerequisites(PLAYER, building_id), missing.is_empty(), "%s has_building_prerequisites" % String(building_id))
 		if missing.is_empty():
-			assert_eq(prerequisites, [&"building.campfire"] as Array[StringName], "%s satisfied via starter campfire only" % String(building_id))
+			assert_eq(prerequisites, [&"building.town_center"] as Array[StringName], "%s satisfied via starter town center only" % String(building_id))
 			var spot: Vector3 = _find_open_position(world, PLAYER, building_id, camp.global_position)
 			assert_true(is_finite(spot.x), "%s spot available" % String(building_id))
 			assert_eq(world.can_place_building(PLAYER, building_id, spot, false), {
 				"ok": true, "reason": &"ok", "missing_prerequisites": [],
-			}, "%s placeable after starter campfire" % String(building_id))
+			}, "%s placeable after starter town center" % String(building_id))
 		else:
 			blocked_offers += 1
 			assert_eq(world.can_build_building(PLAYER, building_id, false), {

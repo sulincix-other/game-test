@@ -4,7 +4,7 @@ extends "res://tests/framework/test_case.gd"
 
 const ValidatorScript: GDScript = preload("res://tools/content_validator.gd")
 
-const ROOT: StringName = &"building.campfire"
+const ROOT: StringName = &"building.town_center"
 
 const EXPECTED_CHAINS: Dictionary = {
 	&"building.workshop": [&"building.resource_camp", &"building.barracks"],
@@ -87,7 +87,7 @@ func _root_and_hall() -> Array[BuildingDefinition]:
 
 func test_shipped_building_graph_is_valid_and_complete() -> void:
 	var buildings: Dictionary = SkirmishContentRegistry.get_building_definitions()
-	assert_eq(buildings.size(), 34, "all authored buildings load")
+	assert_eq(buildings.size(), 35, "all authored buildings load")
 	var errors: PackedStringArray = SkirmishContentRegistry.get_building_prerequisite_errors(buildings)
 	assert_eq(errors, PackedStringArray(), "shipped prerequisite graph errors: %s" % str(errors))
 	assert_eq(SkirmishContentRegistry.validate_building_tree(), PackedStringArray(), "building tree errors")
@@ -118,8 +118,8 @@ func test_shipped_building_graph_is_valid_and_complete() -> void:
 			assert_not_null(prerequisite_age, "%s has unlocking age" % String(prerequisite_id))
 			if dependent_age != null and prerequisite_age != null:
 				assert_less_equal(float(prerequisite_age.order), float(dependent_age.order), "%s prerequisite %s age order" % [String(building_id), String(prerequisite_id)])
-	assert_eq(roots, [ROOT] as Array[StringName], "campfire is the only root")
-	assert_eq(role_summaries.size(), 34, "all role summaries unique")
+	assert_eq(roots, [ROOT] as Array[StringName], "town center is the only root")
+	assert_eq(role_summaries.size(), 35, "all role summaries unique")
 
 
 func test_specific_prerequisite_chains_match_contract() -> void:
@@ -134,13 +134,13 @@ func test_specific_prerequisite_chains_match_contract() -> void:
 		for raw_expected: Variant in EXPECTED_CHAINS[building_id] as Array:
 			expected.append(raw_expected as StringName)
 		assert_eq(definition.prerequisite_buildings, expected, "%s prerequisites" % String(building_id))
-	var campfire: BuildingDefinition = buildings[ROOT] as BuildingDefinition
-	assert_true(campfire.buildable)
-	assert_true(campfire.prerequisite_buildings.is_empty(), "campfire is the starter root")
-	assert_false(campfire.has_prerequisites())
-	assert_eq(campfire.get_prerequisites(), [] as Array[StringName])
-	for building_id: StringName in [&"building.resource_camp", &"building.field", &"building.barracks", &"building.watchtower", &"building.healing_shrine", &"building.hunting_lodge", &"building.wooden_wall", &"building.farm"]:
-		assert_eq((buildings[building_id] as BuildingDefinition).prerequisite_buildings, [ROOT] as Array[StringName], "%s requires campfire" % String(building_id))
+	var town_center: BuildingDefinition = buildings[ROOT] as BuildingDefinition
+	assert_true(town_center.buildable)
+	assert_true(town_center.prerequisite_buildings.is_empty(), "town center is the starter root")
+	assert_false(town_center.has_prerequisites())
+	assert_eq(town_center.get_prerequisites(), [] as Array[StringName])
+	for building_id: StringName in [&"building.campfire", &"building.resource_camp", &"building.field", &"building.barracks", &"building.watchtower", &"building.healing_shrine", &"building.hunting_lodge", &"building.wooden_wall", &"building.farm"]:
+		assert_eq((buildings[building_id] as BuildingDefinition).prerequisite_buildings, [ROOT] as Array[StringName], "%s requires town center" % String(building_id))
 	for upgrade_only: StringName in UPGRADE_ONLY_IDS:
 		var definition: BuildingDefinition = buildings[upgrade_only] as BuildingDefinition
 		assert_false(definition.buildable, "%s upgrade-only" % String(upgrade_only))
@@ -180,7 +180,7 @@ func test_prerequisite_validator_rejects_missing_or_invalid_entries() -> void:
 	var no_root_errors: PackedStringArray = SkirmishContentRegistry.get_building_prerequisite_errors(
 		_graph([_synth(&"building.hall", true, "Hall.", [] as Array[StringName])])
 	)
-	assert_true(" ".join(no_root_errors).contains("root building 'building.campfire' is missing."), str(no_root_errors))
+	assert_true(" ".join(no_root_errors).contains("root building 'building.town_center' is missing."), str(no_root_errors))
 	var no_prereq: BuildingDefinition = _synth(&"building.orphan", true, "Orphan hall.", [] as Array[StringName])
 	var orphan_errors: PackedStringArray = SkirmishContentRegistry.get_building_prerequisite_errors(
 		_graph([root, no_prereq])
@@ -190,7 +190,7 @@ func test_prerequisite_validator_rejects_missing_or_invalid_entries() -> void:
 	var rooted_errors: PackedStringArray = SkirmishContentRegistry.get_building_prerequisite_errors(
 		_graph([rooted, _synth(&"building.hall", true, "Hall.", [] as Array[StringName])])
 	)
-	assert_true(" ".join(rooted_errors).contains("root building 'building.campfire' must not declare prerequisites."), str(rooted_errors))
+	assert_true(" ".join(rooted_errors).contains("root building 'building.town_center' must not declare prerequisites."), str(rooted_errors))
 	var unknown: BuildingDefinition = _synth(&"building.hall", true, "Hall.", [ROOT, &"building.ghost"] as Array[StringName])
 	var unknown_errors: PackedStringArray = SkirmishContentRegistry.get_building_prerequisite_errors(
 		_graph([root, unknown])
@@ -211,7 +211,7 @@ func test_prerequisite_validator_rejects_missing_or_invalid_entries() -> void:
 	var dup_errors: PackedStringArray = SkirmishContentRegistry.get_building_prerequisite_errors(
 		_graph([root, dup_dep])
 	)
-	assert_true(" ".join(dup_errors).contains("building.hall lists duplicate prerequisite 'building.campfire'."), str(dup_errors))
+	assert_true(" ".join(dup_errors).contains("building.hall lists duplicate prerequisite 'building.town_center'."), str(dup_errors))
 
 
 func test_prerequisite_validator_detects_cycles() -> void:
@@ -264,11 +264,11 @@ func test_role_summaries_must_be_non_empty_and_unique() -> void:
 		_graph([root, unique_hall])
 	)
 	assert_eq(clean_errors, PackedStringArray(), "unique role summaries pass: %s" % str(clean_errors))
-	var duplicate: BuildingDefinition = _synth(&"building.dup", true, "  root CAMP.  ", [ROOT] as Array[StringName])
+	var duplicate: BuildingDefinition = _synth(&"building.zdup", true, "  root CAMP.  ", [ROOT] as Array[StringName])
 	var duplicate_errors: PackedStringArray = SkirmishContentRegistry.get_building_prerequisite_errors(
 		_graph([root, unique_hall, duplicate])
 	)
-	assert_true(" ".join(duplicate_errors).contains("building.dup reuses the role_summary of 'building.campfire'."), str(duplicate_errors))
+	assert_true(" ".join(duplicate_errors).contains("building.zdup reuses the role_summary of 'building.town_center'."), str(duplicate_errors))
 	var blank: BuildingDefinition = _synth(&"building.blank", true, "   ", [ROOT] as Array[StringName])
 	var blank_errors: PackedStringArray = SkirmishContentRegistry.get_building_prerequisite_errors(
 		_graph([root, unique_hall, blank])
@@ -278,21 +278,26 @@ func test_role_summaries_must_be_non_empty_and_unique() -> void:
 
 func test_distinctness_data_resource_camp_and_monastery() -> void:
 	var resource_camp: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.resource_camp")
-	var campfire: BuildingDefinition = SkirmishContentRegistry.get_building_definition(ROOT)
+	var town_center: BuildingDefinition = SkirmishContentRegistry.get_building_definition(ROOT)
+	var campfire: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.campfire")
 	var monastery: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.monastery")
 	var shrine: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.healing_shrine")
 	assert_not_null(resource_camp)
+	assert_not_null(town_center)
 	assert_not_null(campfire)
 	assert_not_null(monastery)
 	assert_not_null(shrine)
-	if resource_camp == null or campfire == null or monastery == null or shrine == null:
+	if resource_camp == null or town_center == null or campfire == null or monastery == null or shrine == null:
 		return
 	assert_eq(resource_camp.dropoff_kinds, [&"wood", &"stone", &"gold"] as Array[StringName], "resource camp is the raw-material depot")
 	assert_true(resource_camp.accepts_dropoff(&"wood"))
 	assert_true(resource_camp.accepts_dropoff(&"stone"))
 	assert_true(resource_camp.accepts_dropoff(&"gold"))
 	assert_false(resource_camp.accepts_dropoff(&"food"), "resource camp no longer accepts food")
-	assert_true(campfire.accepts_dropoff(&"food"), "campfire stays the universal starter dropoff")
+	assert_true(town_center.accepts_dropoff(&"food"), "town center is the universal starter dropoff")
+	assert_true(town_center.accepts_dropoff(&"wood"), "town center accepts wood")
+	assert_false(campfire.accepts_dropoff(&"food"), "campfire outpost is not a dropoff")
+	assert_false(campfire.trains.has(&"unit.worker"), "campfire outpost does not train workers")
 	assert_almost_eq(monastery.heal_per_second, 0.0, 0.0001, "monastery is not a heal aura building")
 	assert_almost_eq(shrine.heal_per_second, 4.0, 0.0001, "healing shrine keeps the heal aura")
 	assert_true(monastery.trains.has(&"unit.priest"), "monastery trains priests")

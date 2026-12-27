@@ -270,4 +270,4 @@ func test_authored_age_and_technology_conditions_stay_compatible() -> void:
 	var unlocked: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(4)
 	assert_eq((unlocked["technologies"] as Array).size(), 20)
 	assert_eq((unlocked["units"] as Array).size(), 60)
-	assert_eq((unlocked["buildings"] as Array).size(), 30)
+	assert_eq((unlocked["buildings"] as Array).size(), 31)

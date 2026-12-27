@@ -122,15 +122,19 @@ func test_resource_node_kinds_display_model_keys_and_radii() -> void:
 	assert_eq(ResourceNodeEntity.DEER_FLEE_STOP_RANGE, 5.0)
 	assert_eq(ResourceNodeEntity.BOAR_ATTACK_RANGE, 1.8)
 	assert_eq(ResourceNodeEntity.BOAR_DAMAGE, 6.0)
-	var camp: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.campfire")
+	var town_center: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.town_center")
+	var campfire: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.campfire")
 	var camp_resource: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.resource_camp")
 	var market: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.market")
 	var dock: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.dock")
-	for building: BuildingDefinition in [camp, market, dock]:
+	for building: BuildingDefinition in [town_center, market, dock]:
 		assert_not_null(building)
 		if building != null:
 			assert_true(building.accepts_dropoff(&"food"), "%s accepts food" % String(building.building_id))
-	# Resource Camp is the raw-material depot only; food goes to Campfire/Dock/Market.
+	assert_not_null(campfire)
+	if campfire != null:
+		assert_false(campfire.accepts_dropoff(&"food"), "campfire outpost is not a food dropoff")
+	# Resource Camp is the raw-material depot only; food goes to Town Center/Dock/Market.
 	assert_not_null(camp_resource)
 	if camp_resource != null:
 		assert_false(camp_resource.accepts_dropoff(&"food"), "resource camp does not accept food")

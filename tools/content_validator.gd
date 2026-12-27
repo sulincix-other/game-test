@@ -775,10 +775,10 @@ func _check_age_unlocks(report: Dictionary, age_id: String, path: String, label:
 
 
 ## Runs the registry building prerequisite/role-summary graph validation over
-## loaded BuildingDefinition records. Partial fixtures without the campfire
-## root are skipped because they do not describe a complete construction graph.
+## loaded BuildingDefinition records. Partial fixtures without the registry
+## root building are skipped because they do not describe a complete graph.
 func _report_building_prerequisites(report: Dictionary, building_ids: Dictionary) -> void:
-	if not building_ids.has("building.campfire"):
+	if not building_ids.has(String(SkirmishContentRegistry.ROOT_BUILDING_ID)):
 		return
 	var definitions: Dictionary = {}
 	for raw_id: Variant in building_ids.keys():

@@ -17,7 +17,7 @@ func test_ship_definitions_load_validate_and_match_contract_table() -> void:
 	var expected: Dictionary = {
 		&"unit.fishing_boat": [&"unit.fishing_boat", "Fishing Boat", &"worker", 110.0, 4.2, 0.0, 1.5, 1.5, 50, 0, 20, 0, 12.0, 1],
 		&"unit.war_galley": [&"unit.war_galley", "War Galley", &"naval", 260.0, 5.0, 20.0, 7.0, 1.15, 90, 0, 40, 20, 22.0, 2],
-		&"unit.ram_ship": [&"unit.ram_ship", "Ram Ship", &"naval", 340.0, 5.6, 32.0, 1.6, 1.5, 80, 0, 30, 15, 20.0, 2],
+		&"unit.ram_ship": [&"unit.ram_ship", "Ram Ship", &"naval", 340.0, 5.6, 32.0, 1.6, 1.5, 150, 0, 55, 25, 20.0, 2],
 		&"unit.fire_ship": [&"unit.fire_ship", "Fire Ship", &"naval", 190.0, 5.8, 14.0, 4.2, 0.8, 95, 0, 50, 30, 24.0, 2],
 		&"unit.flagship": [&"unit.flagship", "Flagship", &"naval", 480.0, 4.6, 36.0, 8.0, 1.3, 140, 0, 80, 40, 32.0, 3],
 		&"unit.scout_skiff": [&"unit.scout_skiff", "Scout Skiff", &"naval", 130.0, 7.4, 9.0, 5.5, 1.0, 60, 0, 20, 10, 12.0, 1],
@@ -102,9 +102,9 @@ func test_dock_definition_requires_water_trains_ships_and_drops_food() -> void:
 	assert_eq(dock.trains, [&"unit.fishing_boat", &"unit.war_galley", &"unit.scout_skiff", &"unit.merchant_cog", &"unit.ram_ship", &"unit.fire_ship", &"unit.ballista_galley", &"unit.turtle_ship", &"unit.flagship"] as Array[StringName])
 	assert_eq(dock.dropoff_kinds, [&"food"] as Array[StringName])
 	assert_true(dock.accepts_dropoff(&"food"))
-	var camp: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.campfire")
-	assert_false(camp.requires_water, "legacy buildings default to not requiring water")
-	assert_true(camp.accepts_dropoff(&"food"), "Campfire accepts food")
+	var town_center: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.town_center")
+	assert_false(town_center.requires_water, "legacy buildings default to not requiring water")
+	assert_true(town_center.accepts_dropoff(&"food"), "Town Center accepts food")
 
 
 func test_age_unlocks_include_dock_and_ships_per_contract() -> void:

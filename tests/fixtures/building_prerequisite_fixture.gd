@@ -6,9 +6,9 @@ extends RefCounted
 ## enforcing prerequisites. Reads the authored graph from the building
 ## definition and spawns through the world's existing `_spawn_building` helper.
 
-const PROBE_BUILDING_ID: StringName = &"building.campfire"
-const SPOT_RING_START: float = 4.0
-const SPOT_RING_STEP: float = 1.8
+const PROBE_BUILDING_ID: StringName = &"building.town_center"
+const SPOT_RING_START: float = 6.0
+const SPOT_RING_STEP: float = 3.2
 const SPOT_RING_COUNT: int = 10
 const SPOT_ANGLE_STEPS: int = 16
 
@@ -86,7 +86,7 @@ static func ensure_building(
 
 
 ## Nearest spot around [param anchor] that passes the world's placement check
-## for the root Campfire (always prerequisite-free), or INF when none exists.
+## for the root Town Center (always prerequisite-free), or INF when none exists.
 static func _free_spot(world: SkirmishWorld, player_id: int, anchor: Vector3) -> Vector3:
 	for ring: int in range(SPOT_RING_COUNT):
 		var radius: float = SPOT_RING_START + SPOT_RING_STEP * float(ring)
