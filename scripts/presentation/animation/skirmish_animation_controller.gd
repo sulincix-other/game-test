@@ -60,6 +60,7 @@ class AnimalRecord:
 var _world: Node3D = null
 var _tracked: Dictionary = {}        # int entity_id -> TrackedEntity
 var _animals: Dictionary = {}        # int entity_id -> AnimalRecord
+var _wild_tracker: WildAnimalTracker = null
 var _world_connections: Array = []   # [Signal, Callable]
 var _auto_process: bool = true
 var _visibility_provider: Callable = Callable()
@@ -95,10 +96,14 @@ func is_auto_processing() -> bool:
 ## keeps the original behavior. Pass an empty Callable to clear.
 func set_visibility_provider(provider: Callable) -> void:
 	_visibility_provider = provider
+	if _wild_tracker != null:
+		_wild_tracker.set_visibility_provider(provider)
 
 
 func clear_visibility_provider() -> void:
 	_visibility_provider = Callable()
+	if _wild_tracker != null:
+		_wild_tracker.clear_visibility_provider()
 
 
 func has_visibility_provider() -> bool:
@@ -181,6 +186,8 @@ func _on_entity_spawned(entity: Variant) -> void:
 
 func _on_entity_removed(entity_id: int) -> void:
 	_retire_animal(entity_id)
+	if _wild_tracker != null:
+		_wild_tracker.retire(entity_id)
 	_ambient_unregister(entity_id)
 	var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
 	if record == null:
@@ -248,6 +255,26 @@ func get_tracked_animal_count() -> int:
 	return count
 
 
+## Deer/boar animator bound to a tracked wild node (null when untracked; a
+## carcass swap can leave a valid but unbound animator, so check is_bound()).
+func get_wild_animal_animator_for(entity_id: int) -> WildAnimalAnimator:
+	return _get_wild_tracker().get_animator_for(entity_id)
+
+
+## Number of valid deer/boar nodes currently tracked (alive or carcass). Kept
+## apart from get_tracked_animal_count(), which counts sheep only.
+func get_tracked_wild_animal_count() -> int:
+	return _get_wild_tracker().get_tracked_count()
+
+
+func _get_wild_tracker() -> WildAnimalTracker:
+	if _wild_tracker == null:
+		_wild_tracker = WildAnimalTracker.new()
+		if _visibility_provider.is_valid():
+			_wild_tracker.set_visibility_provider(_visibility_provider)
+	return _wild_tracker
+
+
 func get_world() -> Node3D:
 	if _world != null and is_instance_valid(_world):
 		return _world
@@ -313,10 +340,13 @@ func refresh_from_world() -> void:
 		if not seen.has(entity_id):
 			_retire(entity_id)
 	_refresh_animals(selectables as Array)
+	var wild_candidates: Array = (selectables as Array).duplicate()
 	if _world.has_method("get_resource_nodes"):
 		var nodes_value: Variant = _world.call("get_resource_nodes")
 		if nodes_value is Array:
 			_discover_animals(nodes_value as Array)
+			wild_candidates.append_array(nodes_value as Array)
+	_get_wild_tracker().refresh(wild_candidates)
 
 
 func _drop_all_records() -> void:
@@ -521,6 +551,7 @@ func _update_worker_tool(record: TrackedEntity) -> void:
 ## Forwards world harvest strikes to the matching worker's strike-synced cycle
 ## (tree chop, animal slaughter). Purely presentation timing.
 func _on_harvest_strike(node_id: int, _kind: StringName, _strike_kind: StringName, _hits_done: int, _hits_total: int, _ground_pos: Vector3) -> void:
+	_get_wild_tracker().notify_struck(node_id)
 	for entity_id: int in _tracked.keys():
 		var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
 		if record == null or record.kind != KIND_UNIT or record.entity == null or not is_instance_valid(record.entity):
@@ -884,6 +915,7 @@ func _advance_animals(step: float) -> void:
 			if record.entity.has_method("get_behavior_speed_ratio"):
 				ratio = float(record.entity.call("get_behavior_speed_ratio"))
 		record.animator.advance(step, mode, moving, ratio)
+	_get_wild_tracker().advance(step)
 
 
 func _retire_animal(entity_id: int) -> void:
@@ -915,3 +947,5 @@ func _detach_all_animals() -> void:
 		var record: AnimalRecord = _animals[entity_id] as AnimalRecord
 		_disconnect_animal(record)
 	_animals.clear()
+	if _wild_tracker != null:
+		_wild_tracker.detach_all()

@@ -710,39 +710,50 @@ static func _build_sheep() -> Node3D:
 
 static func _build_deer() -> Node3D:
 	var root := CharacterModelFactory._new_root("DeerResourceModel")
+	# Pivoted stag facing +Z: body bob/tilt, neck/head peck, four hip-pivoted
+	# legs and a tail swish. Rest transforms, meshes and bounds are unchanged.
+	var body_pivot_pos := Vector3(0.0, 0.82, 0.0)
+	var body := PlaceholderPalette.group(root, "body", body_pivot_pos)
 	# Stag body facing +Z: deer coat barrel, pale belly and rump patch.
-	PlaceholderPalette.sphere(root, &"deer_coat", 0.30, 0.58, Vector3(0.0, 0.86, -0.06), Vector3.ZERO, 9, 5)
-	PlaceholderPalette.sphere(root, &"deer_coat", 0.26, 0.52, Vector3(0.0, 0.88, 0.34), Vector3.ZERO, 8, 4)
-	PlaceholderPalette.sphere(root, &"deer_coat", 0.27, 0.54, Vector3(0.0, 0.84, -0.42), Vector3.ZERO, 8, 4)
-	PlaceholderPalette.sphere(root, &"cloth_cream", 0.20, 0.40, Vector3(0.0, 0.68, 0.02), Vector3.ZERO, 8, 4)
-	PlaceholderPalette.sphere(root, &"cloth_white", 0.14, 0.28, Vector3(0.0, 0.80, -0.62), Vector3.ZERO, 7, 3)
-	# Four slender legs with dark hooves and pale inner socks.
+	PlaceholderPalette.sphere(body, &"deer_coat", 0.30, 0.58, Vector3(0.0, 0.86, -0.06) - body_pivot_pos, Vector3.ZERO, 9, 5)
+	PlaceholderPalette.sphere(body, &"deer_coat", 0.26, 0.52, Vector3(0.0, 0.88, 0.34) - body_pivot_pos, Vector3.ZERO, 8, 4)
+	PlaceholderPalette.sphere(body, &"deer_coat", 0.27, 0.54, Vector3(0.0, 0.84, -0.42) - body_pivot_pos, Vector3.ZERO, 8, 4)
+	PlaceholderPalette.sphere(body, &"cloth_cream", 0.20, 0.40, Vector3(0.0, 0.68, 0.02) - body_pivot_pos, Vector3.ZERO, 8, 4)
+	PlaceholderPalette.sphere(body, &"cloth_white", 0.14, 0.28, Vector3(0.0, 0.80, -0.62) - body_pivot_pos, Vector3.ZERO, 7, 3)
+	# Four slender legs with dark hooves and pale inner socks, hinged at the hip.
 	for leg_x: float in [-0.17, 0.17]:
 		for leg_z: float in [-0.42, 0.30]:
-			PlaceholderPalette.box(root, &"deer_coat", Vector3(0.085, 0.52, 0.10), Vector3(leg_x, 0.38, leg_z), Vector3(leg_z * 5.0, 0.0, 0.0))
-			PlaceholderPalette.box(root, &"cloth_cream", Vector3(0.07, 0.18, 0.08), Vector3(leg_x, 0.26, leg_z))
-			PlaceholderPalette.box(root, &"boar_dark", Vector3(0.095, 0.09, 0.14), Vector3(leg_x, 0.045, leg_z + 0.01))
-	# Upright neck, wedge head, muzzle, dark nose, eyes and ears.
-	PlaceholderPalette.box(root, &"deer_coat", Vector3(0.22, 0.46, 0.26), Vector3(0.0, 1.20, 0.52), Vector3(24.0, 0.0, 0.0))
-	PlaceholderPalette.box(root, &"cloth_cream", Vector3(0.15, 0.30, 0.06), Vector3(0.0, 1.16, 0.66), Vector3(24.0, 0.0, 0.0))
-	PlaceholderPalette.sphere(root, &"deer_coat", 0.15, 0.28, Vector3(0.0, 1.40, 0.66), Vector3.ZERO, 8, 4)
-	PlaceholderPalette.box(root, &"team_blue", Vector3(0.25, 0.07, 0.07), Vector3(0.0, 1.33, 0.52), Vector3(24.0, 0.0, 0.0))
-	PlaceholderPalette.box(root, &"team_blue_light", Vector3(0.09, 0.08, 0.04), Vector3(0.0, 1.31, 0.57), Vector3(24.0, 0.0, 0.0))
-	PlaceholderPalette.box(root, &"deer_coat", Vector3(0.15, 0.15, 0.24), Vector3(0.0, 1.34, 0.84), Vector3(14.0, 0.0, 0.0))
-	PlaceholderPalette.sphere(root, &"soot", 0.055, 0.10, Vector3(0.0, 1.32, 0.97), Vector3.ZERO, 6, 3)
+			var leg_name: String = "leg_" + ("f" if leg_z > 0.0 else "r") + ("l" if leg_x < 0.0 else "r")
+			var hip_pos := Vector3(leg_x, 0.64, leg_z)
+			var leg := PlaceholderPalette.group(root, leg_name, hip_pos)
+			PlaceholderPalette.box(leg, &"deer_coat", Vector3(0.085, 0.52, 0.10), Vector3(leg_x, 0.38, leg_z) - hip_pos, Vector3(leg_z * 5.0, 0.0, 0.0))
+			PlaceholderPalette.box(leg, &"cloth_cream", Vector3(0.07, 0.18, 0.08), Vector3(leg_x, 0.26, leg_z) - hip_pos)
+			PlaceholderPalette.box(leg, &"boar_dark", Vector3(0.095, 0.09, 0.14), Vector3(leg_x, 0.045, leg_z + 0.01) - hip_pos)
+	# Upright neck, wedge head, muzzle, dark nose, eyes and ears on a head pivot.
+	var head_world := Vector3(0.0, 1.02, 0.40)
+	var head := PlaceholderPalette.group(body, "head", head_world - body_pivot_pos)
+	PlaceholderPalette.box(head, &"deer_coat", Vector3(0.22, 0.46, 0.26), Vector3(0.0, 1.20, 0.52) - head_world, Vector3(24.0, 0.0, 0.0))
+	PlaceholderPalette.box(head, &"cloth_cream", Vector3(0.15, 0.30, 0.06), Vector3(0.0, 1.16, 0.66) - head_world, Vector3(24.0, 0.0, 0.0))
+	PlaceholderPalette.sphere(head, &"deer_coat", 0.15, 0.28, Vector3(0.0, 1.40, 0.66) - head_world, Vector3.ZERO, 8, 4)
+	PlaceholderPalette.box(head, &"team_blue", Vector3(0.25, 0.07, 0.07), Vector3(0.0, 1.33, 0.52) - head_world, Vector3(24.0, 0.0, 0.0))
+	PlaceholderPalette.box(head, &"team_blue_light", Vector3(0.09, 0.08, 0.04), Vector3(0.0, 1.31, 0.57) - head_world, Vector3(24.0, 0.0, 0.0))
+	PlaceholderPalette.box(head, &"deer_coat", Vector3(0.15, 0.15, 0.24), Vector3(0.0, 1.34, 0.84) - head_world, Vector3(14.0, 0.0, 0.0))
+	PlaceholderPalette.sphere(head, &"soot", 0.055, 0.10, Vector3(0.0, 1.32, 0.97) - head_world, Vector3.ZERO, 6, 3)
 	for side: float in [-1.0, 1.0]:
-		PlaceholderPalette.sphere(root, &"hair_dark", 0.032, 0.055, Vector3(side * 0.10, 1.43, 0.75), Vector3.ZERO, 5, 2)
-		PlaceholderPalette.prism(root, &"deer_coat", Vector3(0.11, 0.22, 0.05), Vector3(side * 0.20, 1.53, 0.58), Vector3(-18.0, 0.0, side * -38.0))
-		PlaceholderPalette.prism(root, &"cloth_cream", Vector3(0.06, 0.15, 0.045), Vector3(side * 0.21, 1.53, 0.59), Vector3(-18.0, 0.0, side * -38.0))
+		PlaceholderPalette.sphere(head, &"hair_dark", 0.032, 0.055, Vector3(side * 0.10, 1.43, 0.75) - head_world, Vector3.ZERO, 5, 2)
+		PlaceholderPalette.prism(head, &"deer_coat", Vector3(0.11, 0.22, 0.05), Vector3(side * 0.20, 1.53, 0.58) - head_world, Vector3(-18.0, 0.0, side * -38.0))
+		PlaceholderPalette.prism(head, &"cloth_cream", Vector3(0.06, 0.15, 0.045), Vector3(side * 0.21, 1.53, 0.59) - head_world, Vector3(-18.0, 0.0, side * -38.0))
 	# Proud branching antlers: tan main beams with three tines each.
 	for side: float in [-1.0, 1.0]:
-		PlaceholderPalette.cylinder(root, &"bone", 0.026, 0.038, 0.26, Vector3(side * 0.13, 1.56, 0.50), Vector3(-8.0, 0.0, side * -26.0), 6)
-		PlaceholderPalette.cylinder(root, &"bone", 0.020, 0.030, 0.26, Vector3(side * 0.26, 1.65, 0.45), Vector3(-8.0, 0.0, side * -56.0), 6)
-		PlaceholderPalette.cylinder(root, &"bone", 0.016, 0.024, 0.20, Vector3(side * 0.37, 1.66, 0.55), Vector3(30.0, 0.0, side * -16.0), 5)
-		PlaceholderPalette.cylinder(root, &"bone", 0.016, 0.024, 0.18, Vector3(side * 0.30, 1.68, 0.26), Vector3(-40.0, 0.0, side * 4.0), 5)
-		PlaceholderPalette.cylinder(root, &"bone", 0.014, 0.020, 0.16, Vector3(side * 0.23, 1.62, 0.30), Vector3(-44.0, 0.0, side * 12.0), 5)
-	# White tail tuft, grass clump and fallen leaves.
-	PlaceholderPalette.sphere(root, &"cloth_white", 0.08, 0.15, Vector3(0.0, 0.98, -0.68), Vector3(28.0, 0.0, 0.0), 6, 3)
+		PlaceholderPalette.cylinder(head, &"bone", 0.026, 0.038, 0.26, Vector3(side * 0.13, 1.56, 0.50) - head_world, Vector3(-8.0, 0.0, side * -26.0), 6)
+		PlaceholderPalette.cylinder(head, &"bone", 0.020, 0.030, 0.26, Vector3(side * 0.26, 1.65, 0.45) - head_world, Vector3(-8.0, 0.0, side * -56.0), 6)
+		PlaceholderPalette.cylinder(head, &"bone", 0.016, 0.024, 0.20, Vector3(side * 0.37, 1.66, 0.55) - head_world, Vector3(30.0, 0.0, side * -16.0), 5)
+		PlaceholderPalette.cylinder(head, &"bone", 0.016, 0.024, 0.18, Vector3(side * 0.30, 1.68, 0.26) - head_world, Vector3(-40.0, 0.0, side * 4.0), 5)
+		PlaceholderPalette.cylinder(head, &"bone", 0.014, 0.020, 0.16, Vector3(side * 0.23, 1.62, 0.30) - head_world, Vector3(-44.0, 0.0, side * 12.0), 5)
+	# White tail tuft on its own pivot, grass clump and fallen leaves.
+	var tail_world := Vector3(0.0, 0.98, -0.68)
+	var tail := PlaceholderPalette.group(body, "tail", tail_world - body_pivot_pos)
+	PlaceholderPalette.sphere(tail, &"cloth_white", 0.08, 0.15, Vector3.ZERO, Vector3(28.0, 0.0, 0.0), 6, 3)
 	for grass_i: int in range(5):
 		var gx: float = -0.44 + 0.22 * float(grass_i)
 		PlaceholderPalette.prism(root, &"forest_light" if grass_i % 2 == 0 else &"leaf_green", Vector3(0.09, 0.22, 0.05), Vector3(gx, 0.09, 0.62 - 0.08 * float(grass_i % 2)), Vector3(0.0, 0.0, 12.0 - 6.0 * float(grass_i)))
@@ -751,34 +762,45 @@ static func _build_deer() -> Node3D:
 
 static func _build_boar() -> Node3D:
 	var root := CharacterModelFactory._new_root("BoarResourceModel")
+	# Pivoted boar facing +Z: body shake/lean, rooting head with tusks, short
+	# heavy legs hinged at the shoulder and a curly tail. Rest pose preserved.
+	var body_pivot_pos := Vector3(0.0, 0.62, 0.0)
+	var body := PlaceholderPalette.group(root, "body", body_pivot_pos)
 	# Stocky barrel body, bristling back ridge and shaggy shoulder hump.
-	PlaceholderPalette.sphere(root, &"boar_dark", 0.36, 0.66, Vector3(0.0, 0.62, -0.06), Vector3.ZERO, 9, 5)
-	PlaceholderPalette.sphere(root, &"boar_dark", 0.32, 0.62, Vector3(0.0, 0.66, 0.36), Vector3.ZERO, 9, 4)
-	PlaceholderPalette.sphere(root, &"boar_dark", 0.28, 0.52, Vector3(0.0, 0.56, -0.40), Vector3.ZERO, 8, 4)
-	PlaceholderPalette.sphere(root, &"cloth_brown", 0.20, 0.42, Vector3(0.0, 0.50, 0.02), Vector3.ZERO, 8, 4)
+	PlaceholderPalette.sphere(body, &"boar_dark", 0.36, 0.66, Vector3(0.0, 0.62, -0.06) - body_pivot_pos, Vector3.ZERO, 9, 5)
+	PlaceholderPalette.sphere(body, &"boar_dark", 0.32, 0.62, Vector3(0.0, 0.66, 0.36) - body_pivot_pos, Vector3.ZERO, 9, 4)
+	PlaceholderPalette.sphere(body, &"boar_dark", 0.28, 0.52, Vector3(0.0, 0.56, -0.40) - body_pivot_pos, Vector3.ZERO, 8, 4)
+	PlaceholderPalette.sphere(body, &"cloth_brown", 0.20, 0.42, Vector3(0.0, 0.50, 0.02) - body_pivot_pos, Vector3.ZERO, 8, 4)
 	for ridge_i: int in range(5):
 		var rz: float = -0.40 + 0.18 * float(ridge_i)
-		PlaceholderPalette.prism(root, &"hair_dark", Vector3(0.11, 0.22, 0.13), Vector3(0.0, 0.92 - 0.03 * absf(float(ridge_i) - 2.0), rz), Vector3(-28.0, 0.0, 0.0))
+		PlaceholderPalette.prism(body, &"hair_dark", Vector3(0.11, 0.22, 0.13), Vector3(0.0, 0.92 - 0.03 * absf(float(ridge_i) - 2.0), rz) - body_pivot_pos, Vector3(-28.0, 0.0, 0.0))
 	# Short sturdy legs with split dark hooves; mud caked on the hocks.
 	for leg_x: float in [-0.24, 0.24]:
 		for leg_z: float in [-0.36, 0.32]:
-			PlaceholderPalette.box(root, &"boar_dark", Vector3(0.14, 0.34, 0.15), Vector3(leg_x, 0.22, leg_z))
-			PlaceholderPalette.box(root, &"hair_dark", Vector3(0.15, 0.10, 0.17), Vector3(leg_x, 0.05, leg_z + 0.01))
-			PlaceholderPalette.sphere(root, &"cloth_brown", 0.07, 0.10, Vector3(leg_x, 0.14, leg_z + 0.04), Vector3.ZERO, 6, 2)
-	# Wedge head, elongated snout disc, tusks, small ears and red eyes.
-	PlaceholderPalette.box(root, &"team_blue", Vector3(0.34, 0.07, 0.09), Vector3(0.0, 0.76, 0.45))
-	PlaceholderPalette.box(root, &"team_blue_light", Vector3(0.12, 0.08, 0.04), Vector3(0.0, 0.76, 0.50))
-	PlaceholderPalette.prism(root, &"boar_dark", Vector3(0.42, 0.44, 0.50), Vector3(0.0, 0.72, 0.66), Vector3(90.0, 0.0, 0.0))
-	PlaceholderPalette.box(root, &"boar_dark", Vector3(0.30, 0.28, 0.34), Vector3(0.0, 0.68, 0.87), Vector3(10.0, 0.0, 0.0))
-	PlaceholderPalette.box(root, &"cloth_brown", Vector3(0.36, 0.30, 0.16), Vector3(0.0, 0.68, 0.98), Vector3(10.0, 0.0, 0.0))
-	PlaceholderPalette.cylinder(root, &"hair_dark", 0.13, 0.15, 0.06, Vector3(0.0, 0.66, 1.05), Vector3(90.0, 0.0, 0.0), 9)
-	PlaceholderPalette.sphere(root, &"soot", 0.055, 0.06, Vector3(0.0, 0.67, 1.09), Vector3.ZERO, 6, 2)
+			var leg_name: String = "leg_" + ("f" if leg_z > 0.0 else "r") + ("l" if leg_x < 0.0 else "r")
+			var hip_pos := Vector3(leg_x, 0.40, leg_z)
+			var leg := PlaceholderPalette.group(root, leg_name, hip_pos)
+			PlaceholderPalette.box(leg, &"boar_dark", Vector3(0.14, 0.34, 0.15), Vector3(leg_x, 0.22, leg_z) - hip_pos)
+			PlaceholderPalette.box(leg, &"hair_dark", Vector3(0.15, 0.10, 0.17), Vector3(leg_x, 0.05, leg_z + 0.01) - hip_pos)
+			PlaceholderPalette.sphere(leg, &"cloth_brown", 0.07, 0.10, Vector3(leg_x, 0.14, leg_z + 0.04) - hip_pos, Vector3.ZERO, 6, 2)
+	# Wedge head, elongated snout disc, tusks, small ears and red eyes on head pivot.
+	var head_world := Vector3(0.0, 0.70, 0.42)
+	var head := PlaceholderPalette.group(body, "head", head_world - body_pivot_pos)
+	PlaceholderPalette.box(head, &"team_blue", Vector3(0.34, 0.07, 0.09), Vector3(0.0, 0.76, 0.45) - head_world)
+	PlaceholderPalette.box(head, &"team_blue_light", Vector3(0.12, 0.08, 0.04), Vector3(0.0, 0.76, 0.50) - head_world)
+	PlaceholderPalette.prism(head, &"boar_dark", Vector3(0.42, 0.44, 0.50), Vector3(0.0, 0.72, 0.66) - head_world, Vector3(90.0, 0.0, 0.0))
+	PlaceholderPalette.box(head, &"boar_dark", Vector3(0.30, 0.28, 0.34), Vector3(0.0, 0.68, 0.87) - head_world, Vector3(10.0, 0.0, 0.0))
+	PlaceholderPalette.box(head, &"cloth_brown", Vector3(0.36, 0.30, 0.16), Vector3(0.0, 0.68, 0.98) - head_world, Vector3(10.0, 0.0, 0.0))
+	PlaceholderPalette.cylinder(head, &"hair_dark", 0.13, 0.15, 0.06, Vector3(0.0, 0.66, 1.05) - head_world, Vector3(90.0, 0.0, 0.0), 9)
+	PlaceholderPalette.sphere(head, &"soot", 0.055, 0.06, Vector3(0.0, 0.67, 1.09) - head_world, Vector3.ZERO, 6, 2)
 	for side: float in [-1.0, 1.0]:
-		PlaceholderPalette.prism(root, &"cloth_white", Vector3(0.08, 0.26, 0.07), Vector3(side * 0.17, 0.63, 0.94), Vector3(22.0, 0.0, side * 24.0))
-		PlaceholderPalette.sphere(root, &"ember_red", 0.035, 0.06, Vector3(side * 0.15, 0.84, 0.72), Vector3.ZERO, 5, 2)
-		PlaceholderPalette.prism(root, &"hair_dark", Vector3(0.13, 0.22, 0.07), Vector3(side * 0.20, 0.95, 0.55), Vector3(-16.0, 0.0, side * -34.0))
-	# Curly tail, mud wallow puddle and tufts of marsh grass.
-	PlaceholderPalette.torus(root, &"boar_dark", 0.055, 0.105, Vector3(0.0, 0.68, -0.64), Vector3(0.0, 0.0, 90.0), 8, 4)
+		PlaceholderPalette.prism(head, &"cloth_white", Vector3(0.08, 0.26, 0.07), Vector3(side * 0.17, 0.63, 0.94) - head_world, Vector3(22.0, 0.0, side * 24.0))
+		PlaceholderPalette.sphere(head, &"ember_red", 0.035, 0.06, Vector3(side * 0.15, 0.84, 0.72) - head_world, Vector3.ZERO, 5, 2)
+		PlaceholderPalette.prism(head, &"hair_dark", Vector3(0.13, 0.22, 0.07), Vector3(side * 0.20, 0.95, 0.55) - head_world, Vector3(-16.0, 0.0, side * -34.0))
+	# Curly tail on its own pivot, mud wallow puddle and tufts of marsh grass.
+	var tail_world := Vector3(0.0, 0.68, -0.64)
+	var tail := PlaceholderPalette.group(body, "tail", tail_world - body_pivot_pos)
+	PlaceholderPalette.torus(tail, &"boar_dark", 0.055, 0.105, Vector3.ZERO, Vector3(0.0, 0.0, 90.0), 8, 4)
 	PlaceholderPalette.cylinder(root, &"cloth_brown", 0.36, 0.42, 0.05, Vector3(0.46, 0.025, 0.24), Vector3.ZERO, 10)
 	PlaceholderPalette.cylinder(root, &"water_light", 0.24, 0.26, 0.02, Vector3(0.46, 0.055, 0.24), Vector3.ZERO, 10)
 	for grass_i: int in range(4):
