@@ -8,7 +8,10 @@ extends Control
 ## scene only sends intents through [DedicatedRoomClient] and renders replicated
 ## lobby state; the server owns rooms, slots, ready-up and match start.
 
+signal navigation_requested(scene_path: String)
+
 const DUEL_SCENE_PATH: String = "res://scenes/match/dedicated_duel.tscn"
+const LOBBY_SCENE_PATH: String = "res://scenes/menus/skirmish_lobby.tscn"
 const MENU_SCENE_PATH: String = "res://scenes/menus/main_menu.tscn"
 const DEFAULT_ADDRESS: String = "127.0.0.1"
 const DEFAULT_PORT_TEXT: String = "7000"
@@ -27,6 +30,10 @@ const COLOR_ERROR := Color(1.0, 0.655, 0.596, 1.0)
 const COLOR_OK := Color(0.72, 0.86, 0.62, 1.0)
 
 @onready var _bridge: DedicatedServerBridge = $Bridge as DedicatedServerBridge
+
+## Public test/automation switch: when false, lobby navigation only prepares
+## the launch hand-off and emits navigation_requested.
+var navigation_enabled: bool = true
 
 var _client: DedicatedRoomClient = null
 var _leaving_to_scene: bool = false
@@ -51,6 +58,8 @@ var _room_list_box: VBoxContainer = null
 var _empty_label: Label = null
 var _create_input: LineEdit = null
 var _create_button: Button = null
+var _create_skirmish_button: Button = null
+var _skirmish_hint_label: Label = null
 var _refresh_button: Button = null
 var _lobby_name_label: Label = null
 var _lobby_state_label: Label = null
@@ -187,6 +196,34 @@ func press_leave_room() -> void:
 
 func press_back_to_menu() -> void:
 	_leave_to_menu()
+
+
+## Skirmish lobby entry points (host/port/player name come from the
+## connection card; the lobby scene opens its own fresh connection).
+func get_create_skirmish_button() -> Button:
+	return _create_skirmish_button
+
+
+func press_create_skirmish_room(room_name: String = "") -> bool:
+	if _create_input != null and not room_name.is_empty():
+		_create_input.text = room_name
+	return open_create_skirmish_lobby()
+
+
+func open_create_skirmish_lobby() -> bool:
+	var room_name: String = _create_input.text.strip_edges() if _create_input != null else ""
+	return _go_to_lobby("create", "", room_name)
+
+
+func open_join_skirmish_lobby(room_id: String) -> bool:
+	if not DedicatedServerBridge.is_valid_room_id(room_id):
+		_show_error("Could not join that room.")
+		return false
+	return _go_to_lobby("join", room_id, "")
+
+
+func create_browser_room_row_for_test(summary: Dictionary) -> Control:
+	return _build_room_row(summary)
 
 
 # --- UI construction -----------------------------------------------------------
@@ -352,6 +389,23 @@ func _build_browser_box() -> VBoxContainer:
 	_style_button(_create_button, true)
 	_create_button.pressed.connect(_on_create_pressed)
 	create_row.add_child(_create_button)
+	var skirmish_row := HBoxContainer.new()
+	skirmish_row.name = "SkirmishRow"
+	skirmish_row.add_theme_constant_override("separation", 12)
+	box.add_child(skirmish_row)
+	_skirmish_hint_label = _label("Up to 8 seats with teams, AI commanders, nations and match settings.", 13, COLOR_MUTED)
+	_skirmish_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_skirmish_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_skirmish_hint_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	skirmish_row.add_child(_skirmish_hint_label)
+	_create_skirmish_button = Button.new()
+	_create_skirmish_button.name = "CreateSkirmishButton"
+	_create_skirmish_button.text = "Create Skirmish Room"
+	_create_skirmish_button.tooltip_text = "Open the 8-seat skirmish lobby on this server."
+	_create_skirmish_button.custom_minimum_size = Vector2(230, 42)
+	_style_button(_create_skirmish_button, false)
+	_create_skirmish_button.pressed.connect(_on_create_skirmish_pressed)
+	skirmish_row.add_child(_create_skirmish_button)
 	return box
 
 
@@ -555,11 +609,76 @@ func _on_create_pressed() -> void:
 func _join_room(room_id: String) -> void:
 	if _client == null:
 		return
+	if _is_skirmish_summary(room_id):
+		open_join_skirmish_lobby(room_id)
+		return
 	_shown_error = ""
 	var error: Error = _client.request_join_room(room_id)
 	if error != OK:
 		_show_error("Could not join that room.")
 	_refresh_view()
+
+
+func _on_create_skirmish_pressed() -> void:
+	open_create_skirmish_lobby()
+
+
+func _validated_launch_params() -> Dictionary:
+	var params: Dictionary = ServerBrowserLobbyActions.validate_launch_fields(_address_input.text, _port_input.text, _name_input.text)
+	if bool(params["ok"]):
+		_name_input.text = String(params["player_name"])
+	return params
+
+
+func _go_to_lobby(action: String, room_id: String, room_name: String) -> bool:
+	var params: Dictionary = _validated_launch_params()
+	if not bool(params.get("ok", false)):
+		_show_error(String(params.get("error", "Check the connection fields.")))
+		return false
+	_shown_error = ""
+	_last_feedback = ""
+	SkirmishLobby.prepare_launch(action, String(params["address"]), int(params["port"]), String(params["player_name"]), room_name, room_id)
+	DedicatedConnectionState.reset()
+	DedicatedConnectionState.address = String(params["address"])
+	DedicatedConnectionState.port = int(params["port"])
+	DedicatedConnectionState.player_name = String(params["player_name"])
+	_leaving_to_scene = false
+	_transition_pending = false
+	if _client != null and _client.get_phase() != DedicatedRoomClient.Phase.DISCONNECTED:
+		_client.disconnect_from_server()
+	navigation_requested.emit(LOBBY_SCENE_PATH)
+	if not navigation_enabled:
+		return true
+	if not is_inside_tree():
+		return false
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return false
+	var error: Error = tree.change_scene_to_file(LOBBY_SCENE_PATH)
+	if error != OK:
+		_show_error("Could not open the skirmish lobby (error %d)." % int(error))
+		return false
+	return true
+
+
+func _summary_for_room(room_id: String) -> Dictionary:
+	if _client == null:
+		return {}
+	for raw: Variant in _client.get_rooms():
+		if not (raw is Dictionary):
+			continue
+		var summary: Dictionary = raw as Dictionary
+		if String(summary.get("room_id", "")) == room_id:
+			return summary
+	return {}
+
+
+static func static_is_skirmish_summary(summary: Dictionary) -> bool:
+	return ServerBrowserLobbyActions.is_skirmish_summary(summary)
+
+
+func _is_skirmish_summary(room_id: String) -> bool:
+	return static_is_skirmish_summary(_summary_for_room(room_id))
 
 
 func _on_ready_pressed() -> void:
@@ -820,32 +939,16 @@ func _build_room_row(summary: Dictionary) -> Control:
 	var room_name: String = String(summary.get("name", "Room"))
 	text_box.add_child(_label("%s" % room_name, 19, COLOR_CREAM, &"HeadingLabel"))
 	var state_name: StringName = summary.get("state", &"waiting") as StringName
-	var state_text: String = "Waiting"
-	if state_name == RoomRegistry.STATE_IN_MATCH:
-		state_text = "In match"
-	elif state_name == RoomRegistry.STATE_FINISHED:
-		state_text = "Rematch"
-	var names: Array = summary.get("player_names", []) as Array
-	var names_text: String = ", ".join(PackedStringArray(names))
-	var detail: String = "%d/%d players · %s" % [int(summary.get("player_count", 0)), int(summary.get("max_players", 2)), state_text]
-	if not names_text.is_empty():
-		detail += "  —  %s" % names_text
-	text_box.add_child(_label(detail, 14, COLOR_MUTED))
+	var state_text: String = ServerBrowserLobbyActions.room_state_text(state_name)
+	text_box.add_child(_label(ServerBrowserLobbyActions.room_detail_text(summary, state_text), 14, COLOR_MUTED))
 	line.add_child(text_box)
 	var join_button := Button.new()
 	join_button.custom_minimum_size = Vector2(120, 42)
 	join_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_style_button(join_button, false)
-	var count: int = int(summary.get("player_count", 0))
-	var max_players: int = int(summary.get("max_players", 2))
-	if state_name == RoomRegistry.STATE_IN_MATCH:
-		join_button.text = "In match"
-		join_button.disabled = true
-	elif count >= max_players:
-		join_button.text = "Full"
-		join_button.disabled = true
-	else:
-		join_button.text = "Join"
+	join_button.text = ServerBrowserLobbyActions.room_button_text(summary)
+	join_button.disabled = ServerBrowserLobbyActions.room_button_disabled(summary)
+	if not join_button.disabled:
 		join_button.pressed.connect(_join_room.bind(room_id))
 	line.add_child(join_button)
 	return row
@@ -857,17 +960,7 @@ func _show_error(message: String) -> void:
 
 
 func _parse_port(raw: String) -> int:
-	var trimmed: String = raw.strip_edges()
-	if trimmed.is_empty() or trimmed.length() > 5:
-		return -1
-	for index: int in range(trimmed.length()):
-		var code: int = trimmed.unicode_at(index)
-		if code < 48 or code > 57:
-			return -1
-	var port: int = trimmed.to_int()
-	if port < PORT_MIN or port > PORT_MAX:
-		return -1
-	return port
+	return ServerBrowserLobbyActions.parse_port(raw)
 
 
 func _room_has_slot(room_state: Dictionary, slot: int) -> bool:
