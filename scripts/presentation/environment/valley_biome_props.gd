@@ -261,3 +261,67 @@ static func wildflower_mesh(blooms: bool) -> ArrayMesh:
 	var mesh: ArrayMesh = surface.commit()
 	_meshes[key] = mesh
 	return mesh
+
+## Organic feathered puddle disc: lobed polygon with concentric rings whose
+## vertex alpha fades from opaque murky water at the centre to a transparent
+## damp-earth rim, so puddles blend into the swamp floor without a hard edge.
+static func puddle_mesh(variant: int) -> ArrayMesh:
+	var key: String = "puddle:%d" % (variant % 4)
+	if _meshes.has(key):
+		return _meshes[key] as ArrayMesh
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6113 + (variant % 4) * 271
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segments: int = 18
+	var phase_a: float = rng.randf() * TAU
+	var phase_b: float = rng.randf() * TAU
+	var lobes: Array[float] = []
+	for i: int in range(segments):
+		var angle: float = TAU * float(i) / float(segments)
+		lobes.append(1.0 + 0.15 * sin(2.0 * angle + phase_a) + 0.08 * sin(3.0 * angle + phase_b) + 0.04 * sin(5.0 * angle - phase_a))
+	var radii: Array[float] = [0.0, 0.4, 0.7, 0.86, 0.96, 1.0]
+	var alphas: Array[float] = [1.0, 0.92, 0.74, 0.42, 0.18, 0.0]
+	var deep := Color("#24443a")
+	var shallow := Color("#45654f")
+	var earth := Color("#514b37")
+	var tones: Array[Color] = [deep, deep.lerp(shallow, 0.45), shallow, shallow.lerp(earth, 0.55), earth, earth]
+	var rings: Array = []
+	for ring_index: int in range(radii.size()):
+		var ring: Array[Vector3] = []
+		var r: float = radii[ring_index]
+		for i: int in range(segments):
+			var angle: float = TAU * float(i) / float(segments)
+			var reach: float = r * lobes[i]
+			var lift: float = 0.012 * (1.0 - r) if ring_index < 4 else 0.0
+			ring.append(Vector3(cos(angle) * reach, lift, sin(angle) * reach))
+		rings.append(ring)
+	for ring_index: int in range(radii.size() - 1):
+		var col_a: Color = _puddle_color(tones[ring_index], alphas[ring_index])
+		var col_b: Color = _puddle_color(tones[ring_index + 1], alphas[ring_index + 1])
+		var inner: Array[Vector3] = rings[ring_index] as Array[Vector3]
+		var outer: Array[Vector3] = rings[ring_index + 1] as Array[Vector3]
+		for i: int in range(segments):
+			var j: int = (i + 1) % segments
+			if ring_index == 0:
+				_puddle_tri(surface, Vector3.ZERO, outer[i], outer[j], col_a, col_b, col_b)
+			else:
+				_puddle_tri(surface, inner[i], outer[i], outer[j], col_a, col_b, col_b)
+				_puddle_tri(surface, inner[i], outer[j], inner[j], col_a, col_b, col_a)
+	var mesh: ArrayMesh = surface.commit()
+	_meshes[key] = mesh
+	return mesh
+
+static func _puddle_color(srgb: Color, alpha: float) -> Color:
+	var linear: Color = srgb.srgb_to_linear()
+	linear.a = alpha
+	return linear
+
+static func _puddle_tri(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color) -> void:
+	surface.set_normal(Vector3.UP)
+	surface.set_color(ca)
+	surface.add_vertex(a)
+	surface.set_color(cb)
+	surface.add_vertex(b)
+	surface.set_color(cc)
+	surface.add_vertex(c)

@@ -55,6 +55,19 @@ const MULTIMESH_RANGES: Dictionary = {
 const SELECTION_INDICATOR_NAME: StringName = &"SelectionIndicator"
 const VISUAL_ROOT_NAME: StringName = &"VisualRoot"
 const FORESTS_NODE_NAME: StringName = &"Forests"
+## View profiles: RTS top-down rig (default) vs third-person hero camera.
+const VIEW_MODE_RTS: StringName = &"rts"
+const VIEW_MODE_HERO: StringName = &"hero"
+## Meta/name stamped by HeroThirdPersonController on its Camera3D so the
+## culler can switch profiles without a match.gd patch.
+const HERO_CAMERA_META: StringName = &"hero_camera"
+const HERO_CAMERA_NAME: StringName = &"HeroCamera"
+const HERO_SUN_NAME: StringName = &"Sun"
+## Hero mode looks across the whole valley and turns fast: refresh more often.
+const HERO_REFRESH_INTERVAL: float = 0.1
+## Hero-mode shadow reach (metres): close-up framing never shows the 85 m RTS
+## shadow box, but every caster inside it costs draw calls in the shadow pass.
+const HERO_SHADOW_MAX_DISTANCE: float = 60.0
 
 
 class EntityRecord:
@@ -100,6 +113,12 @@ var _update_count: int = 0
 var _visibility_provider: Callable = Callable()
 var _entity_filter: Callable = Callable()
 var _position_filter: Callable = Callable()
+var _view_mode: StringName = VIEW_MODE_RTS
+var _hero_profile_active: bool = false
+var _sun: DirectionalLight3D = null
+var _sun_original_shadow_distance: float = -1.0
+var _detail_lod_parts: int = 0
+var _entity_lod_roots: Dictionary = {}   # int visual_root instance id -> true
 
 
 func _ready() -> void:
@@ -110,13 +129,20 @@ func _process(delta: float) -> void:
 	if not _auto_process or not _enabled:
 		return
 	_elapsed += maxf(delta, 0.0)
-	if _elapsed < _refresh_interval:
+	if _elapsed < _effective_refresh_interval():
 		return
 	_elapsed = 0.0
 	update_now()
 
 
+func _effective_refresh_interval() -> float:
+	if _hero_profile_active:
+		return minf(_refresh_interval, HERO_REFRESH_INTERVAL)
+	return _refresh_interval
+
+
 func _exit_tree() -> void:
+	_apply_hero_scene_profile(false)
 	_restore_all_hidden()
 	_entities.clear()
 	_volumes.clear()
@@ -134,6 +160,7 @@ func _exit_tree() -> void:
 func configure(camera: Camera3D, world: Node3D = null, map: Node3D = null) -> void:
 	_restore_all_hidden()
 	_disconnect_world_signals()
+	_apply_hero_scene_profile(false)
 	_entities.clear()
 	_volumes.clear()
 	_culled_ids.clear()
@@ -157,6 +184,10 @@ func configure(camera: Camera3D, world: Node3D = null, map: Node3D = null) -> vo
 		auto_register_environment(map)
 	else:
 		_map = null
+	var hero_camera: bool = camera != null and is_instance_valid(camera) and (
+		camera.has_meta(HERO_CAMERA_META) or camera.name == StringName(HERO_CAMERA_NAME))
+	_view_mode = VIEW_MODE_RTS
+	set_view_mode(VIEW_MODE_HERO if hero_camera else VIEW_MODE_RTS)
 	set_process(_auto_process and _enabled)
 
 
@@ -246,6 +277,62 @@ func get_map() -> Node3D:
 	if _map != null and is_instance_valid(_map):
 		return _map
 	return null
+
+
+## Active view profile: [constant VIEW_MODE_RTS] or [constant VIEW_MODE_HERO].
+func get_view_mode() -> StringName:
+	return _view_mode
+
+
+func is_hero_profile_active() -> bool:
+	return _hero_profile_active
+
+
+## Selects the view quality profile. [constant VIEW_MODE_HERO] shortens the sun
+## shadow reach and refreshes culling faster (close-up valley view); the RTS
+## profile restores the authored lighting values. Idempotent and safe without a
+## map/light.
+func set_view_mode(mode: StringName) -> void:
+	_view_mode = VIEW_MODE_HERO if mode == VIEW_MODE_HERO else VIEW_MODE_RTS
+	_apply_hero_scene_profile(_view_mode == VIEW_MODE_HERO)
+
+
+## Number of tree parts stamped with size-based detail ranges (diagnostics).
+func get_detail_lod_part_count() -> int:
+	return _detail_lod_parts
+
+
+func _apply_hero_scene_profile(active: bool) -> void:
+	if _hero_profile_active == active:
+		return
+	_hero_profile_active = active
+	_elapsed = 0.0
+	var sun: DirectionalLight3D = _resolve_sun_light()
+	if sun == null:
+		return
+	if active:
+		if _sun_original_shadow_distance < 0.0:
+			_sun_original_shadow_distance = sun.directional_shadow_max_distance
+		sun.directional_shadow_max_distance = minf(_sun_original_shadow_distance, HERO_SHADOW_MAX_DISTANCE)
+	elif _sun_original_shadow_distance >= 0.0:
+		sun.directional_shadow_max_distance = _sun_original_shadow_distance
+
+
+func _resolve_sun_light() -> DirectionalLight3D:
+	if _sun != null and is_instance_valid(_sun):
+		return _sun
+	_sun = null
+	if _map == null or not is_instance_valid(_map):
+		return null
+	var parent: Node = _map.get_parent()
+	if parent == null:
+		return null
+	var candidate: Node = parent.get_node_or_null(NodePath(String(HERO_SUN_NAME)))
+	if candidate == null:
+		candidate = parent.find_child(String(HERO_SUN_NAME), true, false)
+	if candidate is DirectionalLight3D:
+		_sun = candidate as DirectionalLight3D
+	return _sun
 
 
 # --- Deterministic update -----------------------------------------------------
@@ -484,6 +571,7 @@ func _track_entity(entity: Node3D, entity_id: int) -> void:
 	record.indicator_resolved = true
 	record.radius = _compute_entity_radius(entity)
 	_entities[entity_id] = record
+	_apply_entity_detail_lod(entity, record.visual_root)
 
 
 func _drop_entity(entity_id: int) -> void:
@@ -538,6 +626,7 @@ func _refresh_entity_nodes(record: EntityRecord) -> void:
 				record.visual_root.visible = record.visual_prev_visible
 			record.visual_root = fresh_root
 			record.radius = _compute_entity_radius(entity)
+			_apply_entity_detail_lod(entity, fresh_root)
 			if record.culled and fresh_root != null:
 				record.visual_prev_visible = fresh_root.visible
 				fresh_root.visible = false
@@ -647,6 +736,26 @@ func auto_register_environment(map: Node3D) -> void:
 	_map = map
 	_register_forest_zones(map)
 	_configure_multimesh_ranges(map)
+	# Size-based detail ranges on decorative forest trees (once per configure).
+	_detail_lod_parts = SceneryDetailLod.apply_to_forests(map)
+
+
+## Tree resource entities share the dense placeholder tree models: stamp the
+## same size-based detail ranges on their VisualRoot (cached per root).
+func _apply_entity_detail_lod(entity: Node3D, visual_root: Node3D) -> void:
+	if entity == null or not is_instance_valid(entity):
+		return
+	if visual_root == null or not is_instance_valid(visual_root):
+		return
+	if _classify_kind(entity) != KIND_TREE:
+		return
+	var root_id: int = int(visual_root.get_instance_id())
+	if _entity_lod_roots.has(root_id):
+		return
+	if _entity_lod_roots.size() > 4096:
+		_entity_lod_roots.clear()
+	SceneryDetailLod.apply_to_subtree(visual_root)
+	_entity_lod_roots[root_id] = true
 
 
 func _register_forest_zones(map: Node3D) -> void:

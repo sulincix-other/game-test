@@ -76,7 +76,22 @@ void fragment() {
 
 	if (pattern_id == 0) {
 		float drift = g_fbm(p * 0.14 + vec2(1.7, 4.2));
-		col *= mix(0.91, 1.07, drift);
+		float broad = g_fbm(p * 0.052 + vec2(9.3, 2.1));
+		float warm_patch = smoothstep(0.44, 0.72, g_fbm(p * 0.085 + vec2(4.4, 8.6)));
+		float cool_patch = smoothstep(0.48, 0.76, g_fbm(p * 0.07 + vec2(12.7, 3.9)));
+		// Smooth painterly grass wash: keeps painted camp/trail earth from the
+		// vertex colours while dissolving the hard per-cell diamond facets.
+		vec3 grass = mix(vec3(0.055, 0.185, 0.055), vec3(0.135, 0.3, 0.085), smoothstep(0.28, 0.72, drift));
+		grass = mix(grass, vec3(0.34, 0.34, 0.1), warm_patch * 0.34);
+		grass = mix(grass, vec3(0.05, 0.2, 0.12), cool_patch * 0.34);
+		grass *= mix(0.82, 1.14, broad);
+		float earthy_raw = smoothstep(-0.015, 0.075, base.r - base.g);
+		float boundary_n = g_fbm(p * 0.41 + vec2(5.3, 8.8));
+		float earthiness = smoothstep(0.3, 0.7, earthy_raw * 0.78 + boundary_n * 0.36 - 0.05);
+		float lum = 0.86 + 0.16 * dot(base, vec3(0.35, 0.55, 0.2));
+		vec3 dirt = mix(vec3(0.27, 0.2, 0.105), vec3(0.4, 0.31, 0.16), g_fbm(p * 0.31 + vec2(8.1, 1.7)));
+		dirt *= mix(0.86, 1.12, broad);
+		col = mix(grass * lum, dirt * lum, earthiness);
 		vec2 rp = vec2(p.x * 0.82 - p.y * 0.57, p.x * 0.57 + p.y * 0.82);
 		float blade_fade = 1.0 - smoothstep(0.22, 0.65, foot * 1.9);
 		float blades = g_noise(vec2(rp.x * 1.9, rp.y * 0.42) + vec2(0.3, 1.1));
@@ -84,35 +99,68 @@ void fragment() {
 		float streak = smoothstep(0.56, 0.76, blades) * 0.75 + smoothstep(0.60, 0.80, blades2) * 0.45;
 		col = mix(col, col * vec3(1.22, 1.15, 0.80) + vec3(0.010, 0.016, 0.0), clamp(streak, 0.0, 1.0) * blade_fade * pattern_strength * 0.85);
 		float clump = 1.0 - smoothstep(0.36, 0.58, g_fbm(p * 0.36 + vec2(5.1, 2.7)));
-		col *= mix(1.0, 0.87, clump * pattern_strength * 0.8);
+		col *= mix(1.0, 0.86, clump * pattern_strength * 0.8);
 		vec2 qp = vec2(rp.x * 0.97 + rp.y * 0.24, -rp.x * 0.24 + rp.y * 0.97);
 		float tip_fade = 1.0 - smoothstep(0.20, 0.62, foot * 6.5);
 		float tip_n = g_noise(qp * 6.5 + vec2(2.3, 5.1)) * 0.6 + g_noise(qp * 11.0 + vec2(7.9, 1.2)) * 0.4;
 		float tips = smoothstep(0.62, 0.80, tip_n) * tip_fade;
 		float dot_n = g_noise(qp * 3.2 + vec2(7.3, 1.9)) * 0.55 + g_noise(qp * 6.3 + vec2(1.1, 8.4)) * 0.45;
-		float dots = smoothstep(0.60, 0.78, dot_n);
-		col = mix(col, tint_light.rgb, tips * pattern_strength * 0.52 + dots * pattern_strength * 0.3);
+		float dots = smoothstep(0.60, 0.78, dot_n) * (1.0 - earthiness);
+		col = mix(col, tint_light.rgb, tips * pattern_strength * 0.42 + dots * pattern_strength * 0.34);
+		// Sparse wildflower flecks (cream + butter yellow) only near the camera.
+		float fleck_fade = 1.0 - smoothstep(0.03, 0.1, foot);
+		vec2 fp = p * 3.4;
+		vec2 fi = floor(fp);
+		vec2 ff = fract(fp);
+		float fh = g_hash(fi + vec2(31.7, 11.3));
+		float fh2 = g_hash(fi + vec2(7.1, 43.9));
+		float fcluster = smoothstep(0.6, 0.8, g_fbm(p * 0.19 + vec2(17.0, 6.2)));
+		vec2 fjit = vec2(0.3 + 0.4 * fh2, 0.3 + 0.4 * g_hash(fi + vec2(5.3, 19.4)));
+		float fleck = (1.0 - smoothstep(0.05, 0.14, length(ff - fjit))) * step(0.72, fh) * fcluster * fleck_fade * (1.0 - earthiness);
+		vec3 fleck_col = mix(vec3(0.92, 0.88, 0.66), vec3(1.0, 0.78, 0.24), step(0.7, fh2));
+		col = mix(col, fleck_col, clamp(fleck, 0.0, 1.0) * 0.75 * (1.0 - earthiness));
 	} else if (pattern_id == 1) {
-		float mottle = smoothstep(0.36, 0.68, g_fbm(p * 0.17 + vec2(2.3, 8.1)));
-		col = mix(col, col * vec3(0.80, 1.05, 0.76) + tint_accent.rgb * 0.055, mottle * pattern_strength);
-		float damp = smoothstep(0.48, 0.72, g_fbm(p * 0.29 + vec2(8.1, 1.4)));
-		col *= mix(1.0, 0.74, damp * wetness * pattern_strength * 1.5);
-		float dapple = g_fbm(p * 0.085 + vec2(0.7, 0.1));
-		col *= mix(0.92, 1.10, dapple);
-		vec2 lp = p * 2.7;
+		// Painterly forest floor: deep moss greens and warm duff drifts replace
+		// raw per-triangle vertex colours while authored trails stay earthy.
+		float drift = g_fbm(p * 0.13 + vec2(3.7, 8.2));
+		float broad = g_fbm(p * 0.05 + vec2(6.1, 1.9));
+		float duff_patch = smoothstep(0.4, 0.72, g_fbm(p * 0.095 + vec2(11.4, 4.6)));
+		float moss_patch = smoothstep(0.42, 0.74, g_fbm(p * 0.075 + vec2(2.8, 9.5)));
+		vec3 moss = mix(vec3(0.042, 0.115, 0.05), vec3(0.1, 0.205, 0.075), smoothstep(0.3, 0.72, drift));
+		moss = mix(moss, tint_accent.rgb * 0.5, moss_patch * 0.26);
+		vec3 duff = mix(vec3(0.15, 0.1, 0.048), vec3(0.24, 0.165, 0.08), g_fbm(p * 0.27 + vec2(5.9, 2.4)));
+		float duff_mix = clamp(duff_patch * (0.38 + 0.34 * pattern_strength), 0.0, 0.78);
+		vec3 floor_col = mix(moss, duff, duff_mix);
+		float earthy_raw = smoothstep(-0.005, 0.085, base.r - base.g);
+		float boundary_n = g_fbm(p * 0.43 + vec2(5.3, 8.8));
+		float earthiness = smoothstep(0.32, 0.7, earthy_raw * 0.8 + boundary_n * 0.34 - 0.04);
+		float lum = 0.84 + 0.18 * dot(base, vec3(0.4, 0.5, 0.2));
+		vec3 dirt = mix(vec3(0.2, 0.145, 0.07), vec3(0.32, 0.24, 0.12), g_fbm(p * 0.3 + vec2(8.1, 1.7)));
+		dirt *= mix(0.86, 1.12, broad);
+		col = mix(floor_col * lum, dirt * lum, earthiness);
+		// Soft dappled canopy light pools.
+		float dapple = g_fbm(p * 0.075 + vec2(0.7, 0.1));
+		col *= mix(0.88, 1.13, smoothstep(0.3, 0.72, dapple));
+		// Leaf-litter drifts: warped, clustered warm flecks that thin out with
+		// distance and vanish on trails instead of a uniform polka-dot grid.
+		vec2 lp = vec2(p.x * 0.9 - p.y * 0.44, p.x * 0.44 + p.y * 0.9) * 2.1;
+		lp += vec2(g_fbm(p * 0.5 + vec2(3.2, 7.1)), g_fbm(p * 0.5 + vec2(8.6, 1.3))) * 1.35;
 		vec2 li = floor(lp);
 		vec2 lf = fract(lp);
 		float lh = g_hash(li + vec2(17.3, 5.1));
 		float lh2 = g_hash(li + vec2(3.7, 29.4));
-		float cluster = smoothstep(0.36, 0.62, g_fbm(p * 0.23 + vec2(11.0, 4.5)));
-		float present = step(mix(0.86, 0.42, cluster), lh);
-		vec2 ljit = vec2(0.28 + 0.44 * lh2, 0.28 + 0.44 * g_hash(li + vec2(9.1, 2.2)));
-		float lrad = 0.14 + 0.12 * lh2;
-		float leaf_fade = 1.0 - smoothstep(0.30, 0.85, foot * 2.7);
-		float leaf = (1.0 - smoothstep(lrad * 0.5, lrad, length(lf - ljit))) * present * leaf_fade;
-		vec3 leaf_col = mix(tint_light.rgb, tint_dark.rgb * 1.55 + vec3(0.08, 0.05, 0.02), step(0.55, lh2));
-		col = mix(col, leaf_col, leaf * litter_strength * 0.8);
-		rough = mix(roughness_base, 0.62, damp * wetness * 0.5);
+		float cluster = smoothstep(0.46, 0.7, g_fbm(p * 0.21 + vec2(11.0, 4.5)));
+		float present = step(mix(0.94, 0.55, cluster), lh);
+		vec2 ljit = vec2(0.26 + 0.48 * lh2, 0.26 + 0.48 * g_hash(li + vec2(9.1, 2.2)));
+		float lrad = 0.12 + 0.1 * lh2;
+		float leaf_fade = 1.0 - smoothstep(0.28, 0.8, foot * 2.4);
+		float leaf = (1.0 - smoothstep(lrad * 0.45, lrad, length(lf - ljit))) * present * cluster * leaf_fade * (1.0 - earthiness);
+		vec3 leaf_col = mix(tint_light.rgb, tint_dark.rgb * 1.5 + vec3(0.07, 0.05, 0.02), step(0.55, lh2));
+		col = mix(col, leaf_col, leaf * litter_strength * 0.62);
+		// Damp hollows with a faint sheen.
+		float damp = smoothstep(0.5, 0.74, g_fbm(p * 0.29 + vec2(8.1, 1.4)));
+		col *= mix(1.0, 0.8, damp * wetness * pattern_strength);
+		rough = mix(roughness_base, 0.6, damp * wetness * 0.5);
 	} else if (pattern_id == 2) {
 		col *= mix(0.94, 1.06, g_fbm(p * 0.075 + vec2(2.2, 6.4)));
 		col = mix(col, tint_accent.rgb, smoothstep(0.55, 0.85, g_fbm(p * 0.16 + vec2(9.0, 3.3))) * 0.16);
@@ -243,9 +291,9 @@ static func _ensure_catalog() -> void:
 		BIOME_FOREST: _palette(
 			Color("#2c4a2e"), Color("#3f6337"), Color("#59683a"), Color("#4c7a3c"),
 			Color("#4a3a28"), Color("#665134"), Color("#5c6355"), Color("#263f36"),
-			Color("#1f4f4c"), Color("#0d2429"), Color(0.6, 0.72, 0.66), 0.0042,
-			Color(0.15, 0.34, 0.58), Color(0.76, 0.86, 0.8), Color(0.9, 0.95, 0.82), 1.0,
-			Color(0.52, 0.66, 0.7), 0.42, 1.08, 0.96,
+			Color("#1f4f4c"), Color("#0d2429"), Color(0.8, 0.76, 0.62), 0.0034,
+			Color(0.13, 0.32, 0.68), Color(0.96, 0.82, 0.62), Color(1.0, 0.85, 0.64), 1.16,
+			Color(0.5, 0.62, 0.66), 0.46, 1.12, 1.0,
 			{"id": 1, "strength": 0.72, "ripple": 0.0, "grain": 0.0, "freckle": 0.0,
 			"litter": 0.68, "wetness": 0.6, "moss": 0.0, "roughness": 0.9, "specular": 0.32,
 			"tint_light": Color("#a8703a"), "tint_accent": Color("#7fae4e"), "tint_dark": Color("#2e2116")},
@@ -257,9 +305,9 @@ static func _ensure_catalog() -> void:
 		BIOME_DESERT: _palette(
 			Color("#bf9d6c"), Color("#d1b486"), Color("#e4cd9f"), Color("#c4ab76"),
 			Color("#a9845c"), Color("#d2b88b"), Color("#b28763"), Color("#4f7c78"),
-			Color("#2b7d8a"), Color("#155468"), Color(0.94, 0.82, 0.64), 0.0028,
-			Color(0.34, 0.56, 0.82), Color(0.98, 0.86, 0.68), Color(1.0, 0.9, 0.74), 0.96,
-			Color(0.8, 0.72, 0.62), 0.5, 1.04, 0.97,
+			Color("#2b7d8a"), Color("#155468"), Color(0.94, 0.82, 0.63), 0.003,
+			Color(0.2, 0.43, 0.78), Color(0.99, 0.86, 0.66), Color(1.0, 0.86, 0.64), 1.24,
+			Color(0.72, 0.7, 0.65), 0.5, 1.1, 1.0,
 			{"id": 2, "strength": 0.55, "ripple": 0.9, "grain": 0.52, "freckle": 0.0,
 			"litter": 0.0, "wetness": 0.0, "moss": 0.0, "roughness": 0.88, "specular": 0.36,
 			"tint_light": Color("#f2e4c2"), "tint_accent": Color("#c99a6a"), "tint_dark": Color("#8a6444")},
@@ -271,9 +319,9 @@ static func _ensure_catalog() -> void:
 		BIOME_SWAMP: _palette(
 			Color("#313d2b"), Color("#3e4b30"), Color("#565a38"), Color("#3a5733"),
 			Color("#332a22"), Color("#4f4230"), Color("#474c42"), Color("#243630"),
-			Color("#1d3d35"), Color("#0a1b1c"), Color(0.49, 0.61, 0.5), 0.0052,
-			Color(0.2, 0.32, 0.32), Color(0.62, 0.73, 0.6), Color(0.88, 0.94, 0.78), 0.88,
-			Color(0.49, 0.6, 0.5), 0.4, 1.04, 0.92,
+			Color("#1d3d35"), Color("#0a1b1c"), Color(0.72, 0.73, 0.58), 0.0032,
+			Color(0.13, 0.31, 0.6), Color(0.95, 0.8, 0.58), Color(1.0, 0.85, 0.64), 1.1,
+			Color(0.5, 0.62, 0.62), 0.48, 1.12, 1.0,
 			{"id": 3, "strength": 0.82, "ripple": 0.0, "grain": 0.0, "freckle": 0.55,
 			"litter": 0.0, "wetness": 0.9, "moss": 0.8, "roughness": 0.74, "specular": 0.34,
 			"tint_light": Color("#a3ad6c"), "tint_accent": Color("#55732f"), "tint_dark": Color("#1c291c")},

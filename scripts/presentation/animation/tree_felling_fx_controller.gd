@@ -435,8 +435,8 @@ func _spawn_dust_puff(
 ) -> void:
 	if ghost == null or ghost.dust_root == null or not is_instance_valid(ghost.dust_root):
 		return
-	var puff_mesh: Mesh = _get_quad_mesh("puff", Vector2(0.55, 0.55))
-	var puff_mat: StandardMaterial3D = _get_material("dust", COLOR_DUST)
+	var puff_mesh: Mesh = _get_quad_mesh("puff", Vector2(0.62, 0.62))
+	var puff_mat: ShaderMaterial = _get_dust_material()
 	var tag_salt: int = 401 if tag == &"dust_impact" else 301
 	for index: int in range(count):
 		var node := MeshInstance3D.new()
@@ -658,6 +658,25 @@ func _get_material(key: String, color: Color) -> StandardMaterial3D:
 			material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 			material.billboard_keep_scale = true
 	_materials[key] = material
+	return material
+
+
+## Soft wispy billboard dust (shared VFX particle shader) so felling dust reads
+## as a feathered cloud instead of hard opaque squares.
+func _get_dust_material() -> ShaderMaterial:
+	if _materials.has("dust_shader"):
+		return _materials["dust_shader"] as ShaderMaterial
+	var material := ShaderMaterial.new()
+	material.resource_name = "tree_felling_dust"
+	var shader: Shader = load("res://scripts/presentation/effects/vfx_particle.gdshader") as Shader
+	if shader != null:
+		material.shader = shader
+	material.set_shader_parameter("tint", Color(COLOR_DUST.r, COLOR_DUST.g, COLOR_DUST.b, 1.0))
+	material.set_shader_parameter("intensity", 1.0)
+	material.set_shader_parameter("softness", 1.7)
+	material.set_shader_parameter("hot_core", 0.12)
+	material.set_shader_parameter("wisp", 0.78)
+	_materials["dust_shader"] = material
 	return material
 
 

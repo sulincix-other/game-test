@@ -69,10 +69,14 @@ static func build(parent_node: Node3D, definition: MapDefinition, seed_value: in
 		_build_river(container, definition, spawns, seed_value)
 	var ford_count: int = _build_fords(container, definition, spawns, seed_value)
 	var ridge_count: int = _build_ridges_and_pass(container, definition, spawns, seed_value)
+	var pond_count: int = _build_ponds(container, definition, spawns, seed_value) if definition.has_ponds() else 0
+	var has_ocean: bool = _build_ocean(container, definition) if definition.has_ocean() else false
 	container.set_meta("has_lake", has_lake)
 	container.set_meta("has_river", has_river)
 	container.set_meta("ford_count", ford_count)
 	container.set_meta("ridge_count", ridge_count)
+	container.set_meta("pond_count", pond_count)
+	container.set_meta("has_ocean", has_ocean)
 	return container
 static func _acquire_container(parent_node: Node3D) -> Node3D:
 	var container: Node3D = null
@@ -143,102 +147,14 @@ static func _with_alpha(color: Color, alpha: float) -> Color:
 static func _hash01(value: float) -> float:
 	var x: float = sin(value * 12.9898 + 4.1414) * 43758.5453
 	return x - floor(x)
-# --- Shared materials -------------------------------------------------------
-const WATER_SHADER_CODE: String = """
-shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_disabled, specular_schlick_ggx;
-uniform float ripple_speed = 0.42;
-uniform float ripple_scale = 0.78;
-uniform float ripple_strength : hint_range(0.0, 0.6) = 0.18;
-uniform float glint_threshold : hint_range(0.3, 0.95) = 0.7;
-uniform float glint_strength : hint_range(0.0, 1.0) = 0.22;
-uniform float emission_boost : hint_range(0.0, 0.6) = 0.075;
-varying vec3 world_pos;
-float water_hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-float water_noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = water_hash(i);
-	float b = water_hash(i + vec2(1.0, 0.0));
-	float c = water_hash(i + vec2(0.0, 1.0));
-	float d = water_hash(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-float water_fbm(vec2 p) {
-	float sum = water_noise(p) * 0.62;
-	sum += water_noise(p * 2.07 + vec2(3.1, 7.4)) * 0.38;
-	return sum;
-}
-void vertex() {
-	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-}
-void fragment() {
-	vec2 p = world_pos.xz;
-	float t = TIME * ripple_speed;
-	float w1 = water_fbm(p * ripple_scale + vec2(t * 0.55, t * 0.32));
-	float w2 = water_fbm(p * ripple_scale * 2.6 + vec2(-t * 0.38, t * 0.6) + vec2(11.3, 5.7));
-	float wave = w1 * 0.62 + w2 * 0.38;
-	vec3 tint = COLOR.rgb;
-	float alpha = COLOR.a;
-	float body = smoothstep(0.0, 0.55, alpha);
-	float ripple_mod = (wave - 0.5) * 2.0;
-	ALBEDO = tint * (1.0 + ripple_strength * ripple_mod * (0.35 + 0.65 * body));
-	ALPHA = clamp(alpha * (0.95 + 0.07 * wave), 0.0, 1.0);
-	ROUGHNESS = 0.16;
-	METALLIC = 0.0;
-	SPECULAR = 0.42;
-	float glint = smoothstep(glint_threshold, glint_threshold + 0.14, wave + (w2 - 0.5) * 0.5);
-	EMISSION = tint * emission_boost + vec3(1.0, 0.97, 0.88) * glint * glint_strength * body;
-	NORMAL = normalize(NORMAL + vec3((w1 - 0.5) * 0.32, (w2 - 0.5) * 0.24, 0.0));
-}
-"""
-## Shared ripple material. Falls back to a vertex-coloured StandardMaterial3D
-## when a ShaderMaterial cannot be created.
+# --- Shared materials (implementations live in WaterMaterial) ----------------
 static func water_material() -> Material:
-	if _materials.has(&"water"):
-		return _materials[&"water"] as Material
-	var shader := Shader.new()
-	var material: Material = null
-	if shader != null:
-		shader.code = WATER_SHADER_CODE
-		if not shader.code.is_empty():
-			var shader_material := ShaderMaterial.new()
-			shader_material.shader = shader
-			shader_material.render_priority = 2
-			material = shader_material
-	if material == null:
-		var fallback := StandardMaterial3D.new()
-		fallback.albedo_color = Color.WHITE
-		fallback.vertex_color_use_as_albedo = true
-		fallback.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		fallback.roughness = 0.18
-		fallback.metallic = 0.0
-		fallback.emission_enabled = true
-		fallback.emission = Color(0.04, 0.12, 0.15)
-		fallback.emission_energy_multiplier = 0.25
-		fallback.cull_mode = BaseMaterial3D.CULL_DISABLED
-		fallback.render_priority = 2
-		material = fallback
-	_materials[&"water"] = material
-	return material
-## Opaque vertex-coloured material shared by every dressing mesh.
+	return WaterMaterial.water_material()
 static func vertex_material() -> StandardMaterial3D:
-	if _materials.has(&"vertex"):
-		return _materials[&"vertex"] as StandardMaterial3D
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color.WHITE
-	material.vertex_color_use_as_albedo = true
-	material.roughness = 0.92
-	material.metallic = 0.0
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_materials[&"vertex"] = material
-	return material
-## Translucent vertex-coloured fallback shared by non-water overlays if needed.
+	return WaterMaterial.vertex_material()
 static func clear_water_material_cache() -> void:
-	_materials.clear()
+	WaterMaterial.clear_water_material_cache()
+
 # --- Mesh helpers -----------------------------------------------------------
 ## Adds a flat-shaded triangle whose normal faces away from [param outward_from].
 ## Colours are authored in sRGB and stored linear (alpha preserved).
@@ -750,239 +666,191 @@ static func _build_river_banks(container: Node3D, definition: MapDefinition, spa
 	if pieces > 0:
 		_add_mesh_node(container, "RiverBanks", surface, vertex_material())
 	container.set_meta("river_bank_pieces", pieces)
-# --- Fords ------------------------------------------------------------------
-static func _ford_cross_dir(definition: MapDefinition, ford: Vector2) -> Vector2:
-	var points: PackedVector2Array = definition.river_points
-	var best_tangent := Vector2.RIGHT
-	var best_dist: float = INF
-	for index: int in range(points.size() - 1):
-		var a: Vector2 = points[index]
-		var b: Vector2 = points[index + 1]
-		var ab: Vector2 = b - a
-		var length_sq: float = ab.length_squared()
-		if length_sq <= 0.000001:
-			continue
-		var t: float = clampf((ford - a).dot(ab) / length_sq, 0.0, 1.0)
-		var dist: float = ford.distance_to(a + ab * t)
-		if dist < best_dist:
-			best_dist = dist
-			best_tangent = ab.normalized()
-	return Vector2(-best_tangent.y, best_tangent.x)
-static func _add_ford_shallows(parent: Node3D, definition: MapDefinition, node_name: String, ford: Vector2, index: int, rng: RandomNumberGenerator) -> void:
-	var radius: float = maxf(definition.ford_radius, 0.6)
-	var cross_dir: Vector2 = _ford_cross_dir(definition, ford)
-	var flow_dir: Vector2 = Vector2(-cross_dir.y, cross_dir.x)
-	var half_cross: float = radius * 1.12
-	var half_flow: float = maxf(radius * 0.98, definition.river_width * 0.5 + 0.72)
-	var y: float = definition.water_level + FORD_SURFACE_LIFT
-	var phase: float = rng.randf() * TAU
-	var segments: int = 24
-	var rings: Array[float] = [0.0, 0.55, 0.86, 1.0, 1.06, 1.15]
-	var ring_alpha: Array[float] = [0.58, 0.52, 0.4, 0.24, 0.08, 0.0]
-	var a_col: Color = FORD_SAND.lightened(0.08).lerp(FORD_AQUA, 0.22)
-	var b_col: Color = FORD_SAND.lightened(0.06).lerp(FORD_AQUA, 0.52)
-	var ring_colors: Array[Color] = [a_col, a_col, b_col, FORD_AQUA, FORD_AQUA.lightened(0.18), FORD_AQUA.lightened(0.3)]
+# --- Ponds (extra_water_* archetypes) ----------------------------------------
+const POND_SEGMENTS: int = 48
+const POND_DEEP: Color = Color("#145a7c"); const POND_MID: Color = Color("#297c95")
+const POND_SHALLOW: Color = Color("#4fa0a8"); const POND_EDGE: Color = Color("#84c2bd")
+static func _build_ponds(container: Node3D, definition: MapDefinition, spawns: Array[Vector2], seed_value: int) -> int:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var rims: Array = []
-	for ring_index: int in range(1, rings.size()):
-		var ring: Array[Vector3] = []
-		for i: int in range(segments):
-			var angle: float = TAU * float(i) / float(segments)
-			var lobe: float = 0.93 + 0.08 * sin(angle * 3.0 + phase) + 0.045 * sin(angle * 5.0 - phase * 1.6 + float(index))
-			var local_x: float = cos(angle) * half_cross * float(rings[ring_index]) * lobe
-			var local_z: float = sin(angle) * half_flow * float(rings[ring_index]) * lobe
-			var p: Vector2 = ford + cross_dir * local_x + flow_dir * local_z
-			ring.append(Vector3(p.x, y, p.y))
-		rims.append(ring)
-	var hub_vec: Vector2 = ford
-	var hub := Vector3(hub_vec.x, y, hub_vec.y)
-	for ring_index: int in range(rims.size()):
-		var col_a: Color = _with_alpha(ring_colors[ring_index], float(ring_alpha[ring_index]))
-		var col_b: Color = _with_alpha(ring_colors[ring_index + 1], float(ring_alpha[ring_index + 1]))
-		for i: int in range(segments):
-			var j: int = (i + 1) % segments
-			if ring_index == 0:
-				_up_tri(surface, hub, rims[0][i], rims[0][j], col_b, col_b, col_b)
-			else:
-				_up_tri(surface, rims[ring_index - 1][i], rims[ring_index][i], rims[ring_index][j], col_a, col_b, col_b)
-				_up_tri(surface, rims[ring_index - 1][i], rims[ring_index][j], rims[ring_index - 1][j], col_a, col_b, col_a)
-	_add_mesh_node(parent, node_name, surface, water_material())
-static func _build_fords(container: Node3D, definition: MapDefinition, spawns: Array[Vector2], seed_value: int) -> int:
-	if definition.ford_points.is_empty():
-		return 0
+	var foam := SurfaceTool.new()
+	foam.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lilies := SurfaceTool.new()
+	lilies.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var reeds := SurfaceTool.new()
+	reeds.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = int(seed_value) * 2654435 + 13033
-	var ford_root := Node3D.new()
-	ford_root.name = "Fords"
-	container.add_child(ford_root)
-	var stone_surface := SurfaceTool.new()
-	stone_surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var stones_total: int = 0
+	rng.seed = int(seed_value) * 2654435 + 4513
+	var y: float = definition.water_level
+	var ring_alpha: Array[float] = [0.9, 0.87, 0.82, 0.72, 0.56, 0.34, 0.12, 0.0]
+	var ring_colors: Array[Color] = [POND_DEEP, POND_MID, POND_MID.lerp(POND_SHALLOW, 0.5), POND_SHALLOW, POND_EDGE, POND_EDGE.lightened(0.15), FOAM_SOFT, FOAM_SOFT]
 	var built: int = 0
-	for index: int in range(definition.ford_points.size()):
-		var ford: Vector2 = definition.ford_points[index]
-		if not ford.is_finite():
+	var pad_count: int = 0
+	var reed_count: int = 0
+	for pond_index: int in range(definition.extra_water_centers.size()):
+		var center: Vector2 = definition.extra_water_centers[pond_index]
+		var base_radius: float = definition.extra_water_radii[pond_index]
+		if not center.is_finite() or not is_finite(base_radius) or base_radius <= 0.1:
 			continue
-		var radius: float = clampf(definition.ford_radius, 0.5, 4.0)
-		var ford_ok: bool = _clear_of_spawns(ford, spawns, SPAWN_CLEARANCE + radius * 1.35)
-		if ford_ok:
-			_add_ford_shallows(ford_root, definition, "FordShallows_%02d" % (index + 1), ford, index, rng)
-			built += 1
-		var cross_dir: Vector2 = _ford_cross_dir(definition, ford)
-		var flow_dir := Vector2(-cross_dir.y, cross_dir.x)
-		# Low sandy sandbars peeking above the shallow crossing.
-		for bar_index: int in range(3):
-			var bar_side: float = -1.0 if bar_index == 0 else 1.0
-			var bar_along: float = rng.randf_range(0.45, 0.85) * radius * bar_side if bar_index < 2 else rng.randf_range(-0.3, 0.3)
-			var bar_lateral: float = rng.randf_range(-0.55, 0.55) if bar_index < 2 else rng.randf_range(-0.45, 0.45)
-			var bar_spot: Vector2 = ford + cross_dir * (bar_along + bar_lateral) + flow_dir * rng.randf_range(-0.35, 0.35)
-			if not _clear_of_spawns(bar_spot, spawns, SPAWN_CLEARANCE + 1.1):
+		var ring_pts: Array = []
+		for i: int in range(POND_SEGMENTS):
+			var angle: float = TAU * float(i) / float(POND_SEGMENTS)
+			var edge: float = TerrainShape.pond_edge_radius(definition, pond_index, angle)
+			var radii: Array[float] = [edge * 0.3, edge * 0.56, edge * 0.76, edge * 0.9, edge, edge + 0.42, maxf(edge + 1.35, 1.2)]
+			var dir := Vector2(cos(angle), sin(angle))
+			var column: Array[Vector3] = []
+			for ring_index: int in range(radii.size()):
+				var p: Vector2 = center + dir * radii[ring_index]
+				column.append(Vector3(p.x, y, p.y))
+			ring_pts.append(column)
+		var hub := Vector3(center.x, y, center.y)
+		var hub_color: Color = _with_alpha(_tint(POND_DEEP, 0.97), float(ring_alpha[0]))
+		for ring_index: int in range(ring_pts[0].size()):
+			var col_a: Color = ring_colors[ring_index]
+			var col_b: Color = ring_colors[ring_index + 1]
+			var alpha_a: float = float(ring_alpha[ring_index])
+			var alpha_b: float = float(ring_alpha[ring_index + 1])
+			for i: int in range(POND_SEGMENTS):
+				var j: int = (i + 1) % POND_SEGMENTS
+				var c_a: Color = _with_alpha(col_a, alpha_a)
+				var c_b: Color = _with_alpha(col_b, alpha_b)
+				if ring_index == 0:
+					_up_tri(surface, hub, ring_pts[i][0], ring_pts[j][0], hub_color, c_b, c_b)
+				else:
+					var a0: Vector3 = ring_pts[i][ring_index - 1]
+					var a1: Vector3 = ring_pts[i][ring_index]
+					var b0: Vector3 = ring_pts[j][ring_index - 1]
+					var b1: Vector3 = ring_pts[j][ring_index]
+					_up_tri(surface, a0, a1, b1, c_a, c_b, c_b)
+					_up_tri(surface, a0, b1, b0, c_a, c_b, c_a)
+		# Broken foam rim + bank dressing for this pond.
+		var foam_y: float = y + LAKE_FOAM_OFFSET
+		for i: int in range(POND_SEGMENTS):
+			var j: int = (i + 1) % POND_SEGMENTS
+			var angle_a: float = TAU * float(i) / float(POND_SEGMENTS)
+			var angle_b: float = TAU * float(j) / float(POND_SEGMENTS)
+			var angle_mid: float = (angle_a + angle_b) * 0.5
+			var mask: float = clampf(0.5 + 0.5 * sin(angle_mid * 6.0 + float(pond_index) * 1.9), 0.0, 1.0)
+			mask *= clampf(0.62 + 0.38 * sin(angle_mid * 12.0 - float(pond_index) * 1.1), 0.0, 1.0)
+			if mask < 0.2:
 				continue
-			var bar_radius: float = rng.randf_range(0.34, 0.54)
-			var bar_tint: float = rng.randf_range(0.96, 1.06)
-			_add_rock_blob(stone_surface, Vector3(bar_spot.x, definition.water_level + 0.065, bar_spot.y), bar_radius, Vector3(1.25, 0.1, 0.88), rng.randi_range(0, 999), _tint(FORD_SAND, bar_tint * 0.9), _tint(FORD_SAND.lightened(0.1), bar_tint), _tint(FORD_SAND.lightened(0.3), bar_tint), 0.12, false)
-			stones_total += 1
-		# A stepping line of protruding stones across the channel.
-		var stone_count: int = rng.randi_range(5, 7)
-		for stone_index: int in range(stone_count):
-			var along: float = (float(stone_index) - float(stone_count - 1) * 0.5) * (radius * 0.5)
-			var drift: float = rng.randf_range(-0.2, 0.2)
-			var spot: Vector2 = ford + cross_dir * along + flow_dir * drift
-			if not _clear_of_spawns(spot, spawns, SPAWN_CLEARANCE + 0.55):
+			var edge_a: float = TerrainShape.pond_edge_radius(definition, pond_index, angle_a)
+			var edge_b: float = TerrainShape.pond_edge_radius(definition, pond_index, angle_b)
+			var dir_a := Vector2(cos(angle_a), sin(angle_a))
+			var dir_b := Vector2(cos(angle_b), sin(angle_b))
+			var in_a: float = maxf(edge_a - 0.26, 0.15)
+			var in_b: float = maxf(edge_b - 0.26, 0.15)
+			var p_ai := Vector3(center.x + dir_a.x * in_a, foam_y, center.y + dir_a.y * in_a)
+			var p_bi := Vector3(center.x + dir_b.x * in_b, foam_y, center.y + dir_b.y * in_b)
+			var p_ao := Vector3(center.x + dir_a.x * edge_a, foam_y, center.y + dir_a.y * edge_a)
+			var p_bo := Vector3(center.x + dir_b.x * edge_b, foam_y, center.y + dir_b.y * edge_b)
+			var c_in: Color = _with_alpha(FOAM_SOFT, 0.05 * mask)
+			var c_out: Color = _with_alpha(FOAM_BRIGHT, 0.52 * mask)
+			_up_tri(foam, p_ai, p_ao, p_bo, c_in, c_out, c_out)
+			_up_tri(foam, p_ai, p_bo, p_bi, c_in, c_out, c_in)
+		for _pad: int in range(3):
+			var pad_angle: float = rng.randf() * TAU
+			var pad_spot: Vector2 = center + Vector2(cos(pad_angle), sin(pad_angle)) * TerrainShape.pond_edge_radius(definition, pond_index, pad_angle) * rng.randf_range(0.3, 0.66)
+			if TerrainShape.height_at(definition, pad_spot.x, pad_spot.y) > y - 0.05 or not _clear_of_spawns(pad_spot, spawns, SPAWN_CLEARANCE):
 				continue
-			var stone_radius: float = rng.randf_range(0.2, 0.31)
-			var center_y: float = definition.water_level + 0.05 + stone_radius * 0.2
-			var col_tint: float = rng.randf_range(0.98, 1.1)
-			_add_rock_blob(stone_surface, Vector3(spot.x, center_y, spot.y), stone_radius, Vector3(1.2, 0.62, 0.94), rng.randi_range(0, 999), STONE_MID, _tint(STONE_LIGHT, col_tint), _tint(STONE_LIGHT.lightened(0.14), col_tint), 0.15, false)
-			stones_total += 1
-		for pebble_index: int in range(5):
-			var angle: float = rng.randf() * TAU
-			var spot: Vector2 = ford + Vector2(cos(angle), sin(angle)) * radius * rng.randf_range(0.6, 0.98)
-			if not _clear_of_spawns(spot, spawns, SPAWN_CLEARANCE + 0.6):
+			_add_lily_pad(lilies, definition, pad_spot, rng)
+			pad_count += 1
+		for _reed: int in range(3):
+			var reed_angle: float = rng.randf() * TAU
+			var shore: float = TerrainShape.pond_edge_radius(definition, pond_index, reed_angle)
+			var reed_spot: Vector2 = center + Vector2(cos(reed_angle), sin(reed_angle)) * (shore + rng.randf_range(-0.18, 0.12))
+			if TerrainShape.height_at(definition, reed_spot.x, reed_spot.y) > y + 0.35 or not _clear_of_spawns(reed_spot, spawns, SPAWN_CLEARANCE):
 				continue
-			_add_pebble_cluster(stone_surface, definition, spot, rng.randi_range(1, 2), rng)
-			stones_total += 1
-	if stones_total > 0:
-		_add_mesh_node(ford_root, "FordStones", stone_surface, vertex_material())
-	container.set_meta("ford_stone_groups", stones_total)
+			if _add_reed_cluster(reeds, definition, reed_spot, rng) > 0:
+				reed_count += 1
+		built += 1
+	if built == 0:
+		return 0
+	_add_mesh_node(container, "PondWater", surface, water_material())
+	_add_mesh_node(container, "PondFoam", foam, water_material())
+	if pad_count > 0:
+		_add_mesh_node(container, "PondLilies", lilies, vertex_material())
+	if reed_count > 0:
+		_add_mesh_node(container, "PondReeds", reeds, vertex_material())
 	return built
-# --- Ridges & pass trail ----------------------------------------------------
-static func _build_pass_trail(container: Node3D, definition: MapDefinition, spawns: Array[Vector2], rng: RandomNumberGenerator) -> void:
-	if definition.pass_points.is_empty():
-		return
+# --- Ocean (island/sea archetypes) -------------------------------------------
+const OCEAN_CELL: float = 4.0
+const OCEAN_MAX_DIVISIONS: int = 40
+const OCEAN_DEEP: Color = Color("#16537d"); const OCEAN_MID: Color = Color("#22719a")
+const OCEAN_SHALLOW: Color = Color("#3d9cae"); const OCEAN_COAST: Color = Color("#66bdb8")
+const OCEAN_DEEP_ALPHA: float = 0.95
+const OCEAN_COAST_ALPHA: float = 0.72
+static func _ocean_vertex_color(definition: MapDefinition, x: float, z: float) -> Color:
+	var ocean_d: float = TerrainShape.ocean_distance(definition, x, z)
+	var coast: float = 1.0 - smoothstep(0.0, 2.6, ocean_d)
+	var mid: float = 1.0 - smoothstep(0.8, 7.0, ocean_d)
+	var col: Color = OCEAN_DEEP.lerp(OCEAN_MID, mid)
+	col = col.lerp(OCEAN_SHALLOW, clampf(coast * 1.2, 0.0, 1.0))
+	col = col.lerp(OCEAN_COAST, clampf((coast - 0.55) * 1.8, 0.0, 1.0))
+	return _with_alpha(col, lerpf(OCEAN_DEEP_ALPHA, OCEAN_COAST_ALPHA, coast))
+static func _build_ocean(container: Node3D, definition: MapDefinition) -> bool:
+	var size: Vector2 = definition.ground_size
+	if size.x <= 0.1 or size.y <= 0.1:
+		return false
+	var half: Vector2 = size * 0.5
+	var cols: int = clampi(int(ceil(size.x / OCEAN_CELL)), 8, OCEAN_MAX_DIVISIONS)
+	var rows: int = clampi(int(ceil(size.y / OCEAN_CELL)), 8, OCEAN_MAX_DIVISIONS)
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var pieces: int = 0
-	for pass_index: int in range(definition.pass_points.size()):
-		var pass_point: Vector2 = definition.pass_points[pass_index]
-		if not pass_point.is_finite() or not _clear_of_spawns(pass_point, spawns, SPAWN_CLEARANCE + 0.3):
+	var y: float = definition.water_level
+	var grid: Array = []
+	for iz: int in range(rows + 1):
+		var row: Array = []
+		var z: float = -half.y + size.y * float(iz) / float(rows)
+		for ix: int in range(cols + 1):
+			var x: float = -half.x + size.x * float(ix) / float(cols)
+			row.append({"p": Vector3(x, y, z), "c": _ocean_vertex_color(definition, x, z)})
+		grid.append(row)
+	for iz: int in range(rows):
+		for ix: int in range(cols):
+			var p00: Dictionary = grid[iz][ix] as Dictionary
+			var p10: Dictionary = grid[iz][ix + 1] as Dictionary
+			var p01: Dictionary = grid[iz + 1][ix] as Dictionary
+			var p11: Dictionary = grid[iz + 1][ix + 1] as Dictionary
+			_up_tri(surface, p00["p"] as Vector3, p10["p"] as Vector3, p01["p"] as Vector3, p00["c"] as Color, p10["c"] as Color, p01["c"] as Color)
+			_up_tri(surface, p10["p"] as Vector3, p11["p"] as Vector3, p01["p"] as Vector3, p10["c"] as Color, p11["c"] as Color, p01["c"] as Color)
+	_add_mesh_node(container, "OceanWater", surface, water_material())
+	# Lapping shore foam rings around every island coastline.
+	var foam := SurfaceTool.new()
+	foam.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs: int = 64
+	var foam_y: float = y + LAKE_FOAM_OFFSET
+	for island: int in range(definition.land_centers.size()):
+		var center: Vector2 = definition.land_centers[island]
+		if not center.is_finite():
 			continue
-		if TerrainShape.is_water(definition, pass_point.x, pass_point.y, -0.2):
-			continue
-		var pass_ground: float = TerrainShape.height_at(definition, pass_point.x, pass_point.y)
-		if not is_finite(pass_ground) or pass_ground < definition.water_level - 0.4:
-			continue
-		var corridor := Vector2(0.86, 0.51)
-		var nearest_ridge := Vector2(INF, INF)
-		for ridge: Vector2 in definition.ridge_centers:
-			if ridge.is_finite() and (not nearest_ridge.is_finite() or pass_point.distance_to(ridge) < pass_point.distance_to(nearest_ridge)):
-				nearest_ridge = ridge
-		if nearest_ridge.is_finite():
-			var delta: Vector2 = pass_point - nearest_ridge
-			if delta.length_squared() > 0.04:
-				corridor = Vector2(-delta.y, delta.x).normalized()
-		var lateral: Vector2 = Vector2(-corridor.y, corridor.x)
-		var steps: int = 8
-		var half_len: float = 2.1
-		var left: Array[Vector3] = []
-		var right: Array[Vector3] = []
-		var mid: Array[Vector3] = []
-		var valid: bool = true
-		for step: int in range(steps + 1):
-			var t: float = -half_len + 2.0 * half_len * float(step) / float(steps)
-			var wobble: float = sin(t * 1.3 + float(pass_index) * 2.1) * 0.24
-			var center2: Vector2 = pass_point + corridor * t + lateral * wobble
-			var half_w: float = 0.44 + 0.11 * sin(t * 1.8 + 0.7) + 0.04 * sin(t * 4.3)
-			var p_left: Vector2 = center2 - lateral * half_w + corridor * rng.randf_range(-0.08, 0.08)
-			var p_right: Vector2 = center2 + lateral * half_w + corridor * rng.randf_range(-0.08, 0.08)
-			if not _clear_of_spawns(p_left, spawns, SPAWN_CLEARANCE + 0.3) or not _clear_of_spawns(p_right, spawns, SPAWN_CLEARANCE + 0.3) or not _clear_of_spawns(center2, spawns, SPAWN_CLEARANCE + 0.3):
-				valid = false
-				break
-			if TerrainShape.is_water(definition, p_left.x, p_left.y, -0.35) or TerrainShape.is_water(definition, p_right.x, p_right.y, -0.35):
-				valid = false
-				break
-			left.append(Vector3(p_left.x, TerrainShape.height_at(definition, p_left.x, p_left.y) + 0.06, p_left.y))
-			right.append(Vector3(p_right.x, TerrainShape.height_at(definition, p_right.x, p_right.y) + 0.06, p_right.y))
-			mid.append(Vector3(center2.x, TerrainShape.height_at(definition, center2.x, center2.y) + 0.07, center2.y))
-		if not valid:
-			continue
-		for step: int in range(steps):
-			var c_l0: Color = _tint(TRAIL_DARK, rng.randf_range(0.92, 1.06))
-			var c_l1: Color = _tint(TRAIL_LIGHT, rng.randf_range(0.94, 1.06))
-			var c_e0: Color = _tint(TRAIL_EARTH, rng.randf_range(0.94, 1.06))
-			var c_e1: Color = _tint(TRAIL_EARTH, rng.randf_range(0.94, 1.06))
-			_up_tri(surface, left[step], mid[step], mid[step + 1], c_l0, c_l1, c_l1)
-			_up_tri(surface, left[step], mid[step + 1], left[step + 1], c_l0, c_l1, c_e0)
-			_up_tri(surface, mid[step], right[step], right[step + 1], c_l1, c_e0, c_e1)
-			_up_tri(surface, mid[step], right[step + 1], mid[step + 1], c_l1, c_e1, c_l1)
-		pieces += 1
-	if pieces > 0:
-		_add_mesh_node(container, "PassTrail", surface, vertex_material())
-	container.set_meta("pass_trail_pieces", pieces)
-static func _build_ridges_and_pass(container: Node3D, definition: MapDefinition, spawns: Array[Vector2], seed_value: int) -> int:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = int(seed_value) * 2654435 + 16061
-	var ridge_count: int = 0
-	if not definition.ridge_centers.is_empty():
-		var surface := SurfaceTool.new()
-		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var rocks: int = 0
-		var ridge_radius: float = maxf(definition.ridge_radius, 0.8)
-		for ridge: Vector2 in definition.ridge_centers:
-			if not ridge.is_finite():
+		for i: int in range(segs):
+			var j: int = (i + 1) % segs
+			var angle_a: float = TAU * float(i) / float(segs)
+			var angle_b: float = TAU * float(j) / float(segs)
+			var angle_mid: float = (angle_a + angle_b) * 0.5
+			var mask: float = clampf(0.55 + 0.45 * sin(angle_mid * 6.0 + float(island) * 1.3), 0.0, 1.0)
+			mask *= clampf(0.66 + 0.34 * sin(angle_mid * 11.0 - float(island) * 0.7), 0.0, 1.0)
+			if mask < 0.2:
 				continue
-			var away := Vector2.RIGHT
-			var nearest_pass := Vector2(INF, INF)
-			for pass_point: Vector2 in definition.pass_points:
-				if pass_point.is_finite() and (not nearest_pass.is_finite() or ridge.distance_to(pass_point) < ridge.distance_to(nearest_pass)):
-					nearest_pass = pass_point
-			if nearest_pass.is_finite():
-				var delta: Vector2 = ridge - nearest_pass
-				if delta.length_squared() > 0.04:
-					away = delta.normalized()
-			var perp: Vector2 = Vector2(-away.y, away.x)
-			for cluster: int in range(5):
-				var u: float = (float(cluster) + 0.5) / 5.0 * 2.0 - 1.0
-				var back: float = 0.24 + 0.34 * (1.0 - absf(u)) + rng.randf_range(-0.06, 0.06)
-				var spot: Vector2 = ridge + (away * back + perp * u * 0.64) * ridge_radius
-				if not _clear_of_spawns(spot, spawns, RIDGE_SPAWN_CLEARANCE + 1.7) or not definition.playable_bounds.grow(-0.8).has_point(spot):
-					continue
-				var near_pass: bool = false
-				for pass_point: Vector2 in definition.pass_points:
-					if spot.distance_to(pass_point) < 2.0:
-						near_pass = true
-						break
-				if near_pass or TerrainShape.is_water(definition, spot.x, spot.y, -0.45):
-					continue
-				var ground: float = TerrainShape.height_at(definition, spot.x, spot.y)
-				if ground < definition.water_level + 0.06 and definition.water_radius > 0.0:
-					continue
-				var base_radius: float = rng.randf_range(0.5, 0.78) * clampf(ridge_radius / 2.9, 0.8, 1.35)
-				_add_rock_blob(surface, Vector3(spot.x, ground + base_radius * 0.46, spot.y), base_radius, Vector3(1.22, 0.62, 0.98), rng.randi_range(0, 999), STONE_MID, STONE_LIGHT, STONE_LIGHT.lightened(0.05), 0.12, true)
-				rocks += 1
-				for _chunk: int in range(rng.randi_range(1, 2)):
-					var sub_angle: float = rng.randf() * TAU
-					var sub_spot: Vector2 = spot + Vector2(cos(sub_angle), sin(sub_angle)) * base_radius * rng.randf_range(0.95, 1.45)
-					if not _clear_of_spawns(sub_spot, spawns, RIDGE_SPAWN_CLEARANCE + 1.1) or TerrainShape.is_water(definition, sub_spot.x, sub_spot.y, -0.45):
-						continue
-					var sub_ground: float = TerrainShape.height_at(definition, sub_spot.x, sub_spot.y)
-					var sub_radius: float = base_radius * rng.randf_range(0.45, 0.62)
-					_add_rock_blob(surface, Vector3(sub_spot.x, sub_ground + sub_radius * 0.32, sub_spot.y), sub_radius, Vector3(1.15, 0.68, 1.0), rng.randi_range(0, 999), STONE_MID, STONE_LIGHT, STONE_LIGHT.lightened(0.05), 0.14, true)
-					rocks += 1
-			ridge_count += 1
-		if rocks > 0:
-			_add_mesh_node(container, "RidgeOutcrops", surface, vertex_material())
-		container.set_meta("ridge_rock_count", rocks)
-	_build_pass_trail(container, definition, spawns, rng)
-	return ridge_count
+			var edge_a: float = TerrainShape.land_edge_radius(definition, island, angle_a)
+			var edge_b: float = TerrainShape.land_edge_radius(definition, island, angle_b)
+			var dir_a := Vector2(cos(angle_a), sin(angle_a))
+			var dir_b := Vector2(cos(angle_b), sin(angle_b))
+			var p_ai := Vector3(center.x + dir_a.x * (edge_a + 0.04), foam_y, center.y + dir_a.y * (edge_a + 0.04))
+			var p_ao := Vector3(center.x + dir_a.x * (edge_a + 0.46), foam_y, center.y + dir_a.y * (edge_a + 0.46))
+			var p_bi := Vector3(center.x + dir_b.x * (edge_b + 0.04), foam_y, center.y + dir_b.y * (edge_b + 0.04))
+			var p_bo := Vector3(center.x + dir_b.x * (edge_b + 0.46), foam_y, center.y + dir_b.y * (edge_b + 0.46))
+			var c_in: Color = _with_alpha(FOAM_BRIGHT, 0.62 * mask)
+			var c_out: Color = _with_alpha(FOAM_SOFT, 0.05 * mask)
+			_up_tri(foam, p_ai, p_ao, p_bo, c_in, c_out, c_out)
+			_up_tri(foam, p_ai, p_bo, p_bi, c_in, c_out, c_in)
+	_add_mesh_node(container, "OceanFoam", foam, water_material())
+	return true
+# --- Fords ------------------------------------------------------------------
+static func _build_fords(container: Node3D, definition: MapDefinition, spawns: Array[Vector2], seed_value: int) -> int:
+	return WaterFords.build(container, definition, spawns, seed_value)
+
+# --- Ridges & pass trail ----------------------------------------------------
+static func _build_ridges_and_pass(container: Node3D, definition: MapDefinition, spawns: Array[Vector2], seed_value: int) -> int:
+	return WaterRidgeDressing.build(container, definition, spawns, seed_value)

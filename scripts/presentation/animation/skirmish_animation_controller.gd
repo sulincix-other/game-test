@@ -38,6 +38,10 @@ class TrackedEntity:
 	var seen_hit_count: int = 0
 	var has_tool_kind: bool = false
 	var last_tool_kind: StringName = &""
+	var has_work_state: bool = false
+	var last_work_state: int = WorkerWorkAnimator.State.NONE
+	var last_work_target_id: int = -1
+	var work_strike_pending: bool = false
 
 
 ## One live/dead sheep resource node tracked for [SheepAnimator]. Kept apart
@@ -132,6 +136,7 @@ func configure(world: Node3D) -> void:
 	_connect_world_signal(&"entity_spawned", _on_entity_spawned)
 	_connect_world_signal(&"entity_removed", _on_entity_removed)
 	_connect_world_signal(&"unit_trained", _on_entity_spawned)
+	_connect_world_signal(&"harvest_strike", _on_harvest_strike)
 	refresh_from_world()
 
 
@@ -398,6 +403,7 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 	# 1. Mode mapping (units only; buildings are fully handled by their binder).
 	if record.kind == KIND_UNIT:
 		_update_worker_tool(record)
+		_update_worker_work_state(record)
 		var desired: int = _desired_unit_mode(entity)
 		if animator.get_mode() != desired:
 			animator.set_mode(desired)
@@ -448,6 +454,63 @@ func _update_worker_tool(record: TrackedEntity) -> void:
 	record.has_tool_kind = true
 	record.last_tool_kind = kind
 	record.animator.set_tool_kind(kind)
+
+
+## Forwards world harvest strikes to the matching worker's strike-synced cycle
+## (tree chop, animal slaughter). Purely presentation timing.
+func _on_harvest_strike(node_id: int, _kind: StringName, _strike_kind: StringName, _hits_done: int, _hits_total: int, _ground_pos: Vector3) -> void:
+	for entity_id: int in _tracked.keys():
+		var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
+		if record == null or record.kind != KIND_UNIT or record.entity == null or not is_instance_valid(record.entity):
+			continue
+		if not record.has_work_state:
+			continue
+		var target_id: int = _read_int(record.entity, &"get_task_target_id", -1)
+		if target_id == node_id:
+			record.work_strike_pending = true
+
+
+## Live worker work sub-state sync (presentation only): resolves the worker's
+## current activity from read-only getters and pushes it to the animator so
+## travel, chop, mine, forage, farm, slaughter, build and carry poses differ
+## while GATHER / BUILD modes stay unchanged.
+func _update_worker_work_state(record: TrackedEntity) -> void:
+	if _world == null or not is_instance_valid(_world):
+		return
+	if record.animator == null or not is_instance_valid(record.animator):
+		return
+	var entity: Node3D = record.entity
+	var is_worker: bool = entity != null and is_instance_valid(entity) and entity.has_method("is_worker") and bool(entity.call("is_worker"))
+	if not is_worker:
+		if record.last_work_state != WorkerWorkAnimator.State.NONE:
+			record.has_work_state = true
+			record.last_work_state = WorkerWorkAnimator.State.NONE
+			record.last_work_target_id = -1
+			record.work_strike_pending = false
+			record.animator.set_worker_work_state(WorkerWorkAnimator.State.NONE)
+			record.animator.clear_work_facing_target()
+		return
+	var state: int = WorkerWorkAnimator.resolve_state(entity, _world)
+	var target_id: int = _read_int(entity, &"get_task_target_id", 0)
+	var state_changed: bool = state != record.last_work_state or (state != WorkerWorkAnimator.State.NONE and target_id != record.last_work_target_id)
+	if state_changed:
+		if state == record.last_work_state:
+			record.animator.restart_worker_work_cycle()
+		else:
+			record.animator.set_worker_work_state(state)
+		record.last_work_state = state
+		record.last_work_target_id = target_id
+		record.work_strike_pending = false
+	record.has_work_state = true
+	var facing: Dictionary = WorkerWorkAnimator.resolve_work_facing(entity, _world, state)
+	if bool(facing.get("has_target", false)):
+		record.animator.set_work_facing_target(float(facing.get("yaw", 0.0)))
+	else:
+		record.animator.clear_work_facing_target()
+	if record.work_strike_pending:
+		record.work_strike_pending = false
+		if WorkerWorkAnimator.is_strike_synced(state):
+			record.animator.notify_worker_strike()
 
 
 func _prune_dead_records() -> void:
@@ -561,6 +624,15 @@ static func _read_float(source: Object, method: StringName, fallback: float) -> 
 	var value: Variant = source.call(method)
 	if value is float or value is int:
 		return float(value)
+	return fallback
+
+
+static func _read_int(source: Object, method: StringName, fallback: int) -> int:
+	if source == null or not is_instance_valid(source) or not source.has_method(method):
+		return fallback
+	var value: Variant = source.call(method)
+	if value is int or value is float:
+		return int(value)
 	return fallback
 
 

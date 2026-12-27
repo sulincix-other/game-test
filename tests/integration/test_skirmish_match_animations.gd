@@ -40,11 +40,17 @@ func _militia(world: SkirmishWorld, player_id: int = PLAYER) -> SkirmishUnitEnti
 	return null
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+## Home base building for the player: town center, or the legacy campfire.
+func _home_building(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+	var fallback: BuildingEntity = null
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building == null or building.definition == null:
+			continue
+		if building.definition.building_id == &"building.town_center":
 			return building
-	return null
+		if building.definition.building_id == &"building.campfire":
+			fallback = building
+	return fallback
 
 
 func _nearest_resource_node(world: SkirmishWorld, from: Vector3, kind: StringName = &"") -> ResourceNodeEntity:
@@ -119,18 +125,24 @@ func test_match_wires_animations_for_gather_move_attack_death_without_gameplay_w
 	assert_eq(controller.get_tracked_count(), _expected_tracked(world), "tracks every unit and building in the match")
 	assert_true(world.get_selectables().size() > controller.get_tracked_count(), "resource nodes stay untracked")
 
+	# Animation wiring is independent of fog of war: keep every entity visible
+	# so the scripted teleport-and-attack sequence is not gated by vision ticks.
+	world.set_match_options({"fog_of_war_enabled": false})
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	var militia: SkirmishUnitEntity = _militia(world, PLAYER)
 	var enemy_militia: SkirmishUnitEntity = _militia(world, ENEMY)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _home_building(world, PLAYER)
 	var worker_anim: ProceduralAnimator = controller.get_animator_for(worker.entity_id)
 	var militia_anim: ProceduralAnimator = controller.get_animator_for(militia.entity_id)
 	var enemy_anim: ProceduralAnimator = controller.get_animator_for(enemy_militia.entity_id)
+	assert_not_null(camp, "home building exists")
+	if camp == null:
+		return
 	var camp_anim: ProceduralAnimator = controller.get_animator_for(camp.entity_id)
 	assert_not_null(worker_anim, "worker animator exists")
 	assert_not_null(militia_anim, "militia animator exists")
 	assert_not_null(enemy_anim, "enemy animator exists")
-	assert_not_null(camp_anim, "campfire animator exists")
+	assert_not_null(camp_anim, "home building animator exists")
 	if worker_anim == null or militia_anim == null or enemy_anim == null or camp_anim == null:
 		return
 	assert_false(worker_anim.is_processing(), "controller is the single clock for tracked animators")
@@ -145,10 +157,24 @@ func test_match_wires_animations_for_gather_move_attack_death_without_gameplay_w
 	controller.advance(0.5)
 	_assert_snapshot_unchanged(worker, worker_snap, "visual-only advance worker")
 	_assert_snapshot_unchanged(militia, militia_snap, "visual-only advance militia")
-	_assert_snapshot_unchanged(camp, camp_snap, "visual-only advance campfire")
+	_assert_snapshot_unchanged(camp, camp_snap, "visual-only advance home building")
 	assert_eq(world.get_player_resources(PLAYER), resources_snap, "resources untouched by animation")
 
 	# Gather: request_gather drives GATHER while the real economy loop runs.
+	# Make sure a wood drop-off exists even if the home building does not accept wood.
+	var has_wood_dropoff: bool = false
+	for building: BuildingEntity in world.get_buildings(PLAYER):
+		if building != null and building.definition != null and building.is_alive() and building.is_constructed() and building.definition.accepts_dropoff(&"wood"):
+			has_wood_dropoff = true
+			break
+	if not has_wood_dropoff:
+		var dropoff: BuildingEntity = world.call(
+			"_spawn_building", PLAYER, &"building.resource_camp",
+			camp.global_position + Vector3(4.5, 0.0, 0.0), true
+		) as BuildingEntity
+		assert_not_null(dropoff, "wood drop-off spawned for the gather loop")
+		world.advance(0.05)
+		controller.advance(0.05)
 	var node: ResourceNodeEntity = _nearest_resource_node(world, worker.global_position, &"wood")
 	assert_not_null(node)
 	if node == null:

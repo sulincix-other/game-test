@@ -472,3 +472,147 @@ func test_empty_bad_definitions_and_idempotent_rebuild_are_safe() -> void:
 	var cleared: Node3D = ValleyWater.build(holder_c, empty_def, 77)
 	assert_eq(cleared, built_c, "container reused when switching to an empty definition")
 	assert_eq(cleared.get_child_count(), 0, "stale water geometry is freed on rebuild")
+
+
+func _make_pond_definition() -> MapDefinition:
+	var definition := _make_definition()
+	definition.map_type_id = &"ponds"
+	definition.water_radius = 0.0
+	definition.river_points = PackedVector2Array()
+	definition.ford_points = PackedVector2Array()
+	definition.ridge_centers = PackedVector2Array()
+	definition.pass_points = PackedVector2Array()
+	definition.extra_water_centers = PackedVector2Array([Vector2(-13.0, -9.0), Vector2(8.0, -10.0)])
+	definition.extra_water_radii = PackedFloat32Array([2.4, 1.9])
+	return definition
+
+
+func _make_ocean_definition() -> MapDefinition:
+	var definition := _make_definition()
+	definition.map_type_id = &"island"
+	definition.water_radius = 0.0
+	definition.river_points = PackedVector2Array()
+	definition.ford_points = PackedVector2Array()
+	definition.ridge_centers = PackedVector2Array()
+	definition.pass_points = PackedVector2Array()
+	definition.land_centers = PackedVector2Array([Vector2(-8.0, 1.0), Vector2(9.0, -2.0)])
+	definition.land_radii = PackedFloat32Array([7.5, 6.5])
+	return definition
+
+
+func test_ponds_archetype_builds_water_foam_and_shore_dressing() -> void:
+	var definition: MapDefinition = _make_pond_definition()
+	var holder: Node3D = _new_holder()
+	var water: Node3D = ValleyWater.build(holder, definition, 321)
+	assert_not_null(water, "pond container built")
+	if water == null:
+		return
+	assert_eq(int(water.get_meta("pond_count", 0)), 2, "both ponds reported")
+	assert_false(bool(water.get_meta("has_ocean", true)), "pond map is not flagged as ocean")
+	var pond_water: MeshInstance3D = _mesh_node(water, "PondWater")
+	assert_not_null(pond_water, "PondWater mesh exists")
+	if pond_water == null:
+		return
+	assert_true(pond_water.material_override is ShaderMaterial, "pond water uses the ripple shader")
+	assert_greater(float(_vertices(pond_water).size()), 200.0, "pond mesh has dense rings")
+	var max_y_error: float = 0.0
+	for vertex: Vector3 in _vertices(pond_water):
+		max_y_error = maxf(max_y_error, absf(vertex.y - definition.water_level))
+	assert_less_equal(max_y_error, 0.001, "pond surface sits on water_level")
+	var colors: PackedColorArray = _colors(pond_water)
+	assert_eq(colors.size(), _vertices(pond_water).size(), "pond vertices carry depth/alpha colours")
+	var min_alpha: float = 1.0
+	var max_alpha: float = 0.0
+	for c: Color in colors:
+		min_alpha = minf(min_alpha, c.a)
+		max_alpha = maxf(max_alpha, c.a)
+	assert_true(min_alpha < 0.2, "pond rim feathers to transparent")
+	assert_greater(max_alpha, 0.85, "pond centre stays deep and opaque")
+	var foam: MeshInstance3D = _mesh_node(water, "PondFoam")
+	assert_not_null(foam, "PondFoam rim exists")
+	if foam != null:
+		assert_greater(float(_vertices(foam).size()), 20.0, "pond foam has segments")
+	assert_null(_mesh_node(water, "OceanWater"), "pond map has no ocean plane")
+	assert_null(_mesh_node(water, "LakeWater"), "pond map has no main lake mesh")
+	# Rebuild is deterministic and replaces pond nodes instead of duplicating.
+	var first_signature: String = _signature(pond_water as Node)
+	ValleyWater.build(holder, definition, 321)
+	var third: Node3D = ValleyWater.build(holder, definition, 321)
+	assert_eq(_signature(_mesh_node(third, "PondWater") as Node), first_signature, "pond rebuild stays deterministic")
+	var pond_nodes: int = 0
+	for node: Node in third.get_children():
+		if String(node.name).begins_with("Pond"):
+			pond_nodes += 1
+	assert_true(pond_nodes >= 2, "pond water and foam rebuilt without duplication")
+	var water_nodes: int = 0
+	for node: Node in third.get_children():
+		if String(node.name) == "PondWater":
+			water_nodes += 1
+	assert_eq(water_nodes, 1, "only one pond water mesh after rebuild")
+
+
+func test_ocean_archetype_builds_sea_plane_and_island_foam() -> void:
+	var definition: MapDefinition = _make_ocean_definition()
+	var holder: Node3D = _new_holder()
+	var water: Node3D = ValleyWater.build(holder, definition, 77)
+	assert_not_null(water, "ocean container built")
+	if water == null:
+		return
+	assert_true(bool(water.get_meta("has_ocean", false)), "ocean flag set on container")
+	assert_eq(int(water.get_meta("pond_count", -1)), 0, "no ponds on island map")
+	var ocean: MeshInstance3D = _mesh_node(water, "OceanWater")
+	assert_not_null(ocean, "OceanWater mesh exists")
+	if ocean == null:
+		return
+	assert_true(ocean.material_override is ShaderMaterial, "ocean uses the shared water shader")
+	var vertices: PackedVector3Array = _vertices(ocean)
+	var colors: PackedColorArray = _colors(ocean)
+	assert_eq(colors.size(), vertices.size(), "ocean vertices carry depth colours")
+	assert_greater(float(vertices.size()), 200.0, "ocean plane is subdivided")
+	var half: Vector2 = definition.ground_size * 0.5
+	var min_x: float = INF
+	var max_x: float = -INF
+	var min_z: float = INF
+	var max_z: float = -INF
+	var y_error: float = 0.0
+	for vertex: Vector3 in vertices:
+		min_x = minf(min_x, vertex.x)
+		max_x = maxf(max_x, vertex.x)
+		min_z = minf(min_z, vertex.z)
+		max_z = maxf(max_z, vertex.z)
+		y_error = maxf(y_error, absf(vertex.y - definition.water_level))
+	assert_almost_eq(min_x, -half.x, 0.01, "ocean covers west edge")
+	assert_almost_eq(max_x, half.x, 0.01, "ocean covers east edge")
+	assert_almost_eq(min_z, -half.y, 0.01, "ocean covers north edge")
+	assert_almost_eq(max_z, half.y, 0.01, "ocean covers south edge")
+	assert_less_equal(y_error, 0.001, "ocean plane sits at water_level")
+	# Open-sea vertices are deep/opaque; vertices next to a coast are lighter/turquoise.
+	var deep_seen: bool = false
+	var coast_seen: bool = false
+	for index: int in range(vertices.size()):
+		var v: Vector3 = vertices[index]
+		var ocean_d: float = TerrainShape.ocean_distance(definition, v.x, v.z)
+		var c: Color = colors[index]
+		if ocean_d > 5.0 and c.a > 0.9:
+			deep_seen = true
+		if ocean_d > 0.0 and ocean_d < 1.4 and c.a < 0.8 and c.g > 0.35:
+			coast_seen = true
+	assert_true(deep_seen, "deep sea vertices stay dark and opaque")
+	assert_true(coast_seen, "coastal vertices lighten toward turquoise")
+	var foam: MeshInstance3D = _mesh_node(water, "OceanFoam")
+	assert_not_null(foam, "OceanFoam exists")
+	if foam != null:
+		var foam_vertices: PackedVector3Array = _vertices(foam)
+		assert_greater(float(foam_vertices.size()), 40.0, "island coastline foam has segments")
+		var foam_y_error: float = 0.0
+		for vertex: Vector3 in foam_vertices:
+			foam_y_error = maxf(foam_y_error, absf(vertex.y - (definition.water_level + 0.028)))
+		assert_less_equal(foam_y_error, 0.01, "ocean foam rides just above the sea plane")
+	assert_null(_mesh_node(water, "LakeLilies"), "no lake dressing floats in the ocean")
+	var rebuilt: Node3D = ValleyWater.build(holder, definition, 77)
+	assert_not_null(_mesh_node(rebuilt, "OceanWater"), "ocean rebuild keeps the sea plane")
+	var ocean_count: int = 0
+	for node: Node in rebuilt.get_children():
+		if String(node.name) == "OceanWater":
+			ocean_count += 1
+	assert_eq(ocean_count, 1, "only one ocean plane after rebuild")

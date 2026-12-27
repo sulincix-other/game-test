@@ -56,11 +56,17 @@ func _floor_units(world: SkirmishWorld, player_id: int = PLAYER) -> Array[Skirmi
 	return result
 
 
-func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+## Home base building for the player: town center, or the legacy campfire.
+func _home_building(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+	var fallback: BuildingEntity = null
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building == null or building.definition == null:
+			continue
+		if building.definition.building_id == &"building.town_center":
 			return building
-	return null
+		if building.definition.building_id == &"building.campfire":
+			fallback = building
+	return fallback
 
 
 func _wood_node(world: SkirmishWorld) -> ResourceNodeEntity:
@@ -116,13 +122,16 @@ func test_controller_attaches_units_and_buildings_and_ignores_resource_nodes() -
 
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	var militia: SkirmishUnitEntity = _floor_units(world)[0]
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _home_building(world, PLAYER)
 	var worker_anim: ProceduralAnimator = controller.get_animator_for(worker.entity_id)
 	var militia_anim: ProceduralAnimator = controller.get_animator_for(militia.entity_id)
+	assert_not_null(camp, "player home building exists")
+	if camp == null:
+		return
 	var camp_anim: ProceduralAnimator = controller.get_animator_for(camp.entity_id)
 	assert_not_null(worker_anim, "worker animator attached")
 	assert_not_null(militia_anim, "soldier animator attached")
-	assert_not_null(camp_anim, "campfire animator attached")
+	assert_not_null(camp_anim, "home building animator attached")
 	if worker_anim == null or militia_anim == null or camp_anim == null:
 		return
 	assert_eq(worker_anim.get_host(), worker)
@@ -178,6 +187,15 @@ func test_worker_gather_build_and_building_construction_animation() -> void:
 	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.IDLE)
 
 	# Gather: task gather/deliver drives GATHER while the worker cycles wood.
+	# The campfire is not a drop-off; make sure the player owns one that takes wood.
+	var wood_start_camp: BuildingEntity = _home_building(world, PLAYER)
+	if _dropoff_building(world, &"wood") == null and wood_start_camp != null:
+		var dropoff: BuildingEntity = world.call(
+			"_spawn_building", PLAYER, &"building.resource_camp",
+			wood_start_camp.global_position + Vector3(4.5, 0.0, 0.0), true
+		) as BuildingEntity
+		assert_not_null(dropoff, "wood drop-off available for the delivery leg")
+		controller.advance(0.05)
 	var starting_wood: int = int(world.get_player_resources(PLAYER)["wood"])
 	assert_true(world.request_gather(PLAYER, [worker.entity_id], wood_node.entity_id))
 	world.advance(0.1)
@@ -210,7 +228,7 @@ func test_worker_gather_build_and_building_construction_animation() -> void:
 
 	# Build: request_build spawns a site, attaches its animator, workers hammer
 	# and the site scales up during construction then pops on completion.
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _home_building(world, PLAYER)
 	PrerequisiteFixture.ensure_prerequisites(world, PLAYER, &"building.barracks", camp.global_position)
 	var site_pos: Vector3 = _find_open_position(world, &"building.barracks", camp.global_position)
 	assert_true(is_finite(site_pos.x), "found open barracks position")
@@ -358,7 +376,10 @@ func test_attack_pulses_hit_recoil_death_cleanup_and_building_recoil() -> void:
 	assert_eq(controller.get_tracked_count(), tracked_before - 1, "controller stays consistent after freed entity")
 
 	# Building recoil: a living building whose health drops plays hit recoil.
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _home_building(world, PLAYER)
+	assert_not_null(camp, "player home building exists for recoil check")
+	if camp == null:
+		return
 	var camp_anim: ProceduralAnimator = controller.get_animator_for(camp.entity_id)
 	assert_not_null(camp_anim)
 	if camp_anim != null:
@@ -376,7 +397,7 @@ func test_attack_pulses_hit_recoil_death_cleanup_and_building_recoil() -> void:
 func test_trained_unit_auto_attaches_move_mode_and_world_restart_is_safe() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var controller: SkirmishAnimationController = _make_controller(world)
-	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp: BuildingEntity = _home_building(world, PLAYER)
 	var militia: SkirmishUnitEntity = _floor_units(world, PLAYER)[0]
 	var militia_id: int = militia.entity_id
 	var militia_anim: ProceduralAnimator = controller.get_animator_for(militia.entity_id)
@@ -390,7 +411,18 @@ func test_trained_unit_auto_attaches_move_mode_and_world_restart_is_safe() -> vo
 		trained.append(unit)
 		trained_had_animator.append(controller.get_animator_for(unit.entity_id) != null))
 
-	var train_result: Dictionary = world.request_train(PLAYER, camp.entity_id, &"unit.worker")
+	# Workers are trained at a town center; spawn one next to the camp if the
+	# match setup only placed a campfire.
+	var trainer: BuildingEntity = _worker_trainer(world, PLAYER)
+	if trainer == null:
+		trainer = world.call(
+			"_spawn_building", PLAYER, &"building.town_center",
+			camp.global_position + Vector3(6.0, 0.0, 0.0), true
+		) as BuildingEntity
+		assert_not_null(trainer, "worker trainer available")
+		controller.advance(0.05)
+		tracked_before = controller.get_tracked_count()
+	var train_result: Dictionary = world.request_train(PLAYER, trainer.entity_id, &"unit.worker")
 	assert_true(bool(train_result["ok"]), "training request accepted: %s" % String(train_result.get("reason", "")))
 	var guard: int = 0
 	while trained.is_empty() and guard < 120:
@@ -472,3 +504,160 @@ func test_trained_unit_auto_attaches_move_mode_and_world_restart_is_safe() -> vo
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
 	assert_false(is_instance_valid(controller), "controller freed cleanly")
+
+
+func _resource_node_of_kind(world: SkirmishWorld, kind: StringName) -> ResourceNodeEntity:
+	for node: ResourceNodeEntity in world.get_resource_nodes():
+		if node.resource_kind == kind and node.is_alive() and node.get_remaining() > 0:
+			return node
+	return null
+
+
+func _worker_trainer(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+	for building: BuildingEntity in world.get_buildings(player_id):
+		if building == null or building.definition == null:
+			continue
+		if building.is_alive() and building.is_constructed() and building.definition.trains.has(&"unit.worker"):
+			return building
+	return null
+
+
+func _dropoff_building(world: SkirmishWorld, kind: StringName) -> BuildingEntity:
+	for building: BuildingEntity in world.get_buildings(PLAYER):
+		if building == null or building.definition == null:
+			continue
+		if building.is_alive() and building.is_constructed() and building.definition.accepts_dropoff(kind):
+			return building
+	return null
+
+
+## Worker work sub-states through the real world + controller: travel stride on
+## the way to a tree, chop at the trunk with facing assist + harvest-strike
+## phase sync, mining loop on stone, carry pose while delivering, and a clean
+## return to idle/legacy when stopped. Presentation only: host yaw never moves.
+func test_worker_work_substates_travel_chop_strike_facing_mine_carry_and_stop() -> void:
+	var world: SkirmishWorld = await _create_world()
+	var controller: SkirmishAnimationController = _make_controller(world)
+	var worker: SkirmishUnitEntity = _workers(world)[0]
+	var worker_anim: ProceduralAnimator = controller.get_animator_for(worker.entity_id)
+	var tree: ResourceNodeEntity = _resource_node_of_kind(world, &"tree")
+	assert_not_null(worker_anim)
+	assert_not_null(tree)
+	if worker_anim == null or tree == null:
+		return
+	assert_eq(worker_anim.get_worker_work_state(), WorkerWorkAnimator.State.NONE, "idle worker starts without a work sub-state")
+	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.IDLE)
+
+	# 1. Gather order on a standing tree: GATHER mode while walking (TRAVEL), then CHOP at the trunk.
+	assert_true(world.request_gather(PLAYER, [worker.entity_id], tree.entity_id), "gather request accepted")
+	world.advance(0.1)
+	controller.advance(0.1)
+	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.GATHER, "gather drives GATHER mode")
+	if worker.get_gather_phase() == SkirmishUnitEntity.PHASE_TO_NODE:
+		assert_eq(worker_anim.get_worker_work_state(), WorkerWorkAnimator.State.TRAVEL, "walking to the tree uses the travel stride state")
+		assert_false(worker_anim.has_work_facing_target(), "travel does not lock facing")
+	var guard: int = 0
+	while worker.get_gather_phase() != SkirmishUnitEntity.PHASE_HARVEST and guard < 900:
+		world.advance(0.05)
+		controller.advance(0.05)
+		guard += 1
+		if worker.get_gather_phase() != SkirmishUnitEntity.PHASE_HARVEST:
+			assert_eq(worker_anim.get_worker_work_state(), WorkerWorkAnimator.State.TRAVEL, "still travelling while walking to the tree")
+			assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.GATHER, "walking to gather stays in GATHER mode")
+	assert_eq(worker.get_gather_phase(), SkirmishUnitEntity.PHASE_HARVEST, "worker reached the tree")
+	assert_true(guard > 1, "worker had to walk to the tree")
+	world.advance(0.05)
+	controller.advance(0.05)
+	assert_eq(worker_anim.get_worker_work_state(), WorkerWorkAnimator.State.CHOP, "stationary tree harvest drives the chop loop")
+
+	# 2. Presentation-only facing assist aims the visual root at the trunk.
+	var host_yaw_at_tree: float = worker.global_rotation.y
+	for _i: int in range(16):
+		controller.advance(0.05)
+	var to_tree: Vector3 = tree.global_position - worker.global_position
+	var wanted_yaw: float = atan2(to_tree.x, to_tree.z)
+	var visual_yaw: float = worker.global_rotation.y + worker_anim.get_facing_yaw_offset()
+	assert_true(worker_anim.has_work_facing_target(), "chopping sets a work facing target")
+	assert_almost_eq(wrapf(visual_yaw - wanted_yaw, -PI, PI), 0.0, 0.15, "visual root turns to face the trunk")
+	assert_almost_eq(worker.global_rotation.y, host_yaw_at_tree, 0.0001, "facing assist never writes the gameplay yaw")
+
+	# 3. World harvest strikes snap the chop cycle to its impact phase.
+	var strike_counter: Array[int] = [0]
+	var on_strike: Callable = func(_node_id: int, _kind: StringName, _strike_kind: StringName, _hits_done: int, _hits_total: int, _ground_pos: Vector3) -> void:
+		strike_counter[0] = int(strike_counter[0]) + 1
+	world.harvest_strike.connect(on_strike)
+	var synced: bool = false
+	guard = 0
+	while guard < 60 and not synced and worker.get_worker_task() == &"gather":
+		var before: int = int(strike_counter[0])
+		world.advance(0.05)
+		var struck: bool = int(strike_counter[0]) > before
+		controller.advance(0.05)
+		guard += 1
+		if struck and worker_anim.get_worker_work_state() == WorkerWorkAnimator.State.CHOP:
+			synced = true
+			var since_impact: float = fposmod(worker_anim.get_work_phase() - WorkerWorkAnimator.CHOP_IMPACT, 1.0)
+			assert_true(since_impact <= 0.05 / WorkerWorkAnimator.CHOP_PERIOD + 0.002, "world harvest strike snaps the chop phase to impact (offset %.4f)" % since_impact)
+	world.harvest_strike.disconnect(on_strike)
+	assert_true(synced, "observed a strike-synced chop frame")
+
+	# 4. Stop clears the sub-state, facing target and returns to legacy idle.
+	assert_true(world.request_stop(PLAYER, [worker.entity_id]), "stop accepted")
+	world.advance(0.05)
+	controller.advance(0.05)
+	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "stopped worker idles")
+	assert_eq(worker_anim.get_worker_work_state(), WorkerWorkAnimator.State.NONE, "stopped worker clears the work sub-state")
+	assert_false(worker_anim.has_work_facing_target(), "stopped worker drops the facing target")
+	worker.clear_carried()
+
+	# 5. Stone node: travelling then the free-running mining loop.
+	var stone: ResourceNodeEntity = _resource_node_of_kind(world, &"stone")
+	assert_not_null(stone, "test map exposes a stone node")
+	if stone == null:
+		return
+	assert_true(world.request_gather(PLAYER, [worker.entity_id], stone.entity_id), "stone gather request accepted")
+	guard = 0
+	while worker.get_gather_phase() != SkirmishUnitEntity.PHASE_HARVEST and guard < 1200:
+		world.advance(0.05)
+		controller.advance(0.05)
+		guard += 1
+	assert_eq(worker.get_gather_phase(), SkirmishUnitEntity.PHASE_HARVEST, "worker reached the stone node")
+	world.advance(0.05)
+	controller.advance(0.05)
+	assert_eq(worker_anim.get_worker_work_state(), WorkerWorkAnimator.State.MINE, "stationary stone harvest drives the mining loop")
+	assert_true(worker_anim.has_work_facing_target(), "mining also faces its node")
+	var mine_phase_before: float = worker_anim.get_work_phase()
+	for _i: int in range(4):
+		world.advance(0.05)
+		controller.advance(0.05)
+	assert_true(absf(wrapf(worker_anim.get_work_phase() - mine_phase_before, -0.5, 0.5)) > 0.05, "mining work cycle advances while harvesting")
+	assert_greater(absf(worker_anim.get_root_rotation_offset().x), 0.02, "mining pose leans the torso")
+
+	# 6. Loaded delivery uses the carry stride pose, not chop, and keeps walking yaw.
+	assert_true(world.request_stop(PLAYER, [worker.entity_id]), "stop before delivery setup")
+	world.advance(0.05)
+	controller.advance(0.05)
+	var dropoff: BuildingEntity = _dropoff_building(world, &"gold")
+	if dropoff == null:
+		dropoff = world.call("_spawn_building", PLAYER, &"building.resource_camp", stone.global_position + Vector3(4.0, 0.0, 0.0), true) as BuildingEntity
+	assert_not_null(dropoff, "world has or accepts a gold drop-off")
+	if dropoff == null:
+		return
+	worker.set_carried(&"gold", 10)
+	worker.order_deliver(stone.entity_id, dropoff.entity_id)
+	world.advance(0.05)
+	controller.advance(0.05)
+	var saw_carry: bool = worker.get_worker_task() == &"deliver"
+	if saw_carry:
+		assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.GATHER, "delivering stays in GATHER mode")
+		assert_eq(worker_anim.get_worker_work_state(), WorkerWorkAnimator.State.CARRY, "loaded delivery drives the carry pose")
+		assert_false(worker_anim.has_work_facing_target(), "carry keeps movement facing")
+		var leg_before_carry: Vector3 = worker_anim.get_limb_rotation_offset(&"leg_l")
+		for _i: int in range(4):
+			world.advance(0.05)
+			controller.advance(0.05)
+		if worker.get_worker_task() == &"deliver":
+			assert_eq(worker_anim.get_worker_work_state(), WorkerWorkAnimator.State.CARRY, "still carrying on the way to the drop-off")
+			assert_true(worker_anim.get_limb_rotation_offset(&"leg_l") != leg_before_carry, "carry stride animates the legs")
+			assert_true(worker_anim.get_limb_rotation_offset(&"arm_r").x < -0.5, "carry slings the tool arm instead of chopping")
+	assert_true(saw_carry, "deliver task observed")

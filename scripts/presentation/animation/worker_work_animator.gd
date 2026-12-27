@@ -103,6 +103,39 @@ static func resolve_work_state(target_kind: StringName, moving: bool) -> int:
 			return State.NONE
 
 
+## Resolves the world-space yaw a worker should face while performing
+## [param state] ({"has_target": bool, "yaw": float}). Only active work states
+## aim at their harvest/construction target; travel/carry keep movement facing.
+static func resolve_work_facing(unit: Node, world: Node3D, state: int) -> Dictionary:
+	if not is_work_state(state):
+		return {"has_target": false, "yaw": 0.0}
+	if unit == null or not is_instance_valid(unit) or not (unit is Node3D):
+		return {"has_target": false, "yaw": 0.0}
+	if world == null or not is_instance_valid(world) or not world.has_method("get_resource_node_by_id"):
+		return {"has_target": false, "yaw": 0.0}
+	if not unit.has_method("get_task_target_id"):
+		return {"has_target": false, "yaw": 0.0}
+	var target_id: int = _read_int(unit, &"get_task_target_id")
+	if target_id == 0:
+		return {"has_target": false, "yaw": 0.0}
+	var target: Variant = world.call("get_resource_node_by_id", target_id)
+	if not (target is Node3D) or not is_instance_valid(target as Node3D):
+		target = null
+		if world.has_method("get_building_by_id"):
+			var building: Variant = world.call("get_building_by_id", target_id)
+			if building is Node3D and is_instance_valid(building as Node3D):
+				target = building
+	if not (target is Node3D) or not is_instance_valid(target as Node3D):
+		return {"has_target": false, "yaw": 0.0}
+	var unit_node: Node3D = unit as Node3D
+	var target_node: Node3D = target as Node3D
+	var dx: float = target_node.global_position.x - unit_node.global_position.x
+	var dz: float = target_node.global_position.z - unit_node.global_position.z
+	if absf(dx) < 0.0001 and absf(dz) < 0.0001:
+		return {"has_target": false, "yaw": 0.0}
+	return {"has_target": true, "yaw": atan2(dx, dz)}
+
+
 static func state_name(state: int) -> StringName:
 	return STATE_NAMES.get(state, &"none") as StringName
 
@@ -184,10 +217,10 @@ static func _at_build_target(unit: Node, world: Node3D) -> bool:
 	if target_id == 0:
 		return false
 	var building: Variant = world.call("get_building_by_id", target_id)
-	if not (building is Object) or not is_instance_valid(building as Object):
+	if not (building is Node3D) or not is_instance_valid(building as Node3D):
 		return not _read_bool(unit, &"is_moving")
 	var node3d: Node3D = building as Node3D
-	if not unit.has_method("get_global_position") or not node3d.is_inside_tree():
+	if not (unit is Node3D) or not node3d.is_inside_tree():
 		return not _read_bool(unit, &"is_moving")
 	var unit_node: Node3D = unit as Node3D
 	var radius: float = 1.2
@@ -299,20 +332,20 @@ static func _pose_chop(a: ProceduralAnimator, p: float) -> void:
 	a._add_root_pos(Vector3(0.0, 0.025, -0.08) * wind)
 	a._add_root_rot(Vector3(-0.20, 0.0, 0.035) * wind)
 	a._add_limb_rot(&"arm_r", Vector3(-0.94, 0.0, -0.08) * wind)
-	a._add_limb_rot(&"arm_l", Vector3(-0.66, 0.0, 0.32) * wind)
+	a._add_limb_rot(&"arm_l", Vector3(-0.78, 0.0, 0.52) * wind)
 	a._add_limb_rot(&"leg_l", Vector3(0.04, 0.0, 0.0) * wind)
 	a._add_limb_rot(&"leg_r", Vector3(0.10, 0.0, 0.0) * wind)
 	a._add_limb_rot(&"head", Vector3(-0.08, 0.0, 0.0) * wind)
 	a._add_limb_rot(&"tool", Vector3(-0.30, 0.0, 0.0) * wind)
 	# Impact: axe drives down into the trunk, torso folds forward, knees bend.
-	a._add_root_pos(Vector3(0.02, -0.085, 0.33) * down)
-	a._add_root_rot(Vector3(0.36, 0.0, -0.055) * down)
-	a._add_limb_rot(&"arm_r", Vector3(1.28, 0.05, -0.20) * down)
-	a._add_limb_rot(&"arm_l", Vector3(-0.62, 0.0, 0.34) * down)
-	a._add_limb_rot(&"leg_l", Vector3(-0.20, 0.0, 0.0) * down)
-	a._add_limb_rot(&"leg_r", Vector3(0.16, 0.0, 0.0) * down)
-	a._add_limb_rot(&"head", Vector3(0.18, 0.0, 0.0) * down)
-	a._add_limb_rot(&"tool", Vector3(0.34, 0.0, 0.0) * down)
+	a._add_root_pos(Vector3(0.015, -0.05, 0.22) * down)
+	a._add_root_rot(Vector3(0.27, 0.0, -0.03) * down)
+	a._add_limb_rot(&"arm_r", Vector3(0.95, 0.04, -0.26) * down)
+	a._add_limb_rot(&"arm_l", Vector3(-0.58, 0.0, 0.38) * down)
+	a._add_limb_rot(&"leg_l", Vector3(-0.18, 0.0, 0.0) * down)
+	a._add_limb_rot(&"leg_r", Vector3(0.14, 0.0, 0.0) * down)
+	a._add_limb_rot(&"head", Vector3(0.15, 0.0, 0.0) * down)
+	a._add_limb_rot(&"tool", Vector3(0.30, 0.0, 0.0) * down)
 
 
 ## Overhead pickaxe mining: wrist turned so the pick tips sit in the swing
@@ -321,26 +354,188 @@ static func _pose_mine(a: ProceduralAnimator, p: float) -> void:
 	var wind: float = smoothstep(0.0, 0.46, p) * (1.0 - smoothstep(0.58, MINE_IMPACT, p))
 	var down: float = smoothstep(0.58, MINE_IMPACT, p) * (1.0 - smoothstep(MINE_IMPACT, 1.0, p))
 	var breathe: float = sin(p * TAU)
-	a._add_root_pos(Vector3(0.0, -0.055 + 0.012 * breathe, 0.04))
-	a._add_root_rot(Vector3(0.10, 0.0, 0.015 * breathe))
-	a._add_limb_rot(&"arm_r", Vector3(-0.52, 0.95, -0.28))
-	a._add_limb_rot(&"arm_l", Vector3(-0.58, -0.25, 0.34))
-	a._add_limb_rot(&"leg_l", Vector3(-0.16, 0.0, 0.0))
-	a._add_limb_rot(&"leg_r", Vector3(0.14, 0.0, 0.0))
+	a._add_root_pos(Vector3(0.0, -0.06 + 0.012 * breathe, 0.03))
+	a._add_root_rot(Vector3(0.12, 0.0, 0.015 * breathe))
+	a._add_limb_rot(&"arm_r", Vector3(-0.62, 0.12, -0.26))
+	a._add_limb_rot(&"arm_l", Vector3(-0.42, 0.0, 0.24))
+	a._add_limb_rot(&"leg_l", Vector3(-0.15, 0.0, 0.0))
+	a._add_limb_rot(&"leg_r", Vector3(0.13, 0.0, 0.0))
 	a._add_limb_rot(&"head", Vector3(0.10, 0.0, 0.0))
 	a._add_limb_rot(&"tool", Vector3(-0.12, 0.0, 0.0))
-	a._add_root_pos(Vector3(0.0, 0.03, -0.08) * wind)
-	a._add_root_rot(Vector3(-0.22, 0.0, 0.04) * wind)
-	a._add_limb_rot(&"arm_r", Vector3(-0.92, -0.10, -0.04) * wind)
-	a._add_limb_rot(&"arm_l", Vector3(-0.56, 0.10, 0.26) * wind)
+	a._add_root_pos(Vector3(0.0, 0.042, -0.075) * wind)
+	a._add_root_rot(Vector3(-0.28, 0.0, 0.035) * wind)
+	a._add_limb_rot(&"arm_r", Vector3(-1.22, 0.0, -0.02) * wind)
+	a._add_limb_rot(&"arm_l", Vector3(-0.84, 0.0, 0.38) * wind)
 	a._add_limb_rot(&"leg_r", Vector3(0.10, 0.0, 0.0) * wind)
 	a._add_limb_rot(&"head", Vector3(-0.06, 0.0, 0.0) * wind)
-	a._add_limb_rot(&"tool", Vector3(-0.32, 0.0, 0.0) * wind)
-	a._add_root_pos(Vector3(0.02, -0.10, 0.28) * down)
-	a._add_root_rot(Vector3(0.38, 0.0, -0.06) * down)
-	a._add_limb_rot(&"arm_r", Vector3(1.22, -0.05, -0.16) * down)
-	a._add_limb_rot(&"arm_l", Vector3(-0.48, 0.15, 0.30) * down)
-	a._add_limb_rot(&"leg_l", Vector3(-0.22, 0.0, 0.0) * down)
+	a._add_limb_rot(&"tool", Vector3(-0.48, 0.0, 0.0) * wind)
+	a._add_root_pos(Vector3(0.015, -0.055, 0.17) * down)
+	a._add_root_rot(Vector3(0.32, 0.0, -0.035) * down)
+	a._add_limb_rot(&"arm_r", Vector3(0.96, 0.0, -0.16) * down)
+	a._add_limb_rot(&"arm_l", Vector3(-0.50, 0.0, 0.34) * down)
+	a._add_limb_rot(&"leg_l", Vector3(-0.18, 0.0, 0.0) * down)
 	a._add_limb_rot(&"leg_r", Vector3(0.14, 0.0, 0.0) * down)
-	a._add_limb_rot(&"head", Vector3(0.20, 0.0, 0.0) * down)
-	a._add_limb_rot(&"tool", Vector3(0.36, 0.0, 0.0) * down)
+	a._add_limb_rot(&"head", Vector3(0.16, 0.0, 0.0) * down)
+	a._add_limb_rot(&"tool", Vector3(0.32, 0.0, 0.0) * down)
+
+
+## Berry foraging: low crouch, offhand reaches into the bush while the sickle
+## hooks and sweeps a cluster back toward the basket.
+static func _pose_forage(a: ProceduralAnimator, p: float) -> void:
+	var wind: float = smoothstep(0.0, 0.42, p) * (1.0 - smoothstep(0.48, FORAGE_IMPACT, p))
+	var swipe: float = smoothstep(0.42, FORAGE_IMPACT, p) * (1.0 - smoothstep(0.68, 0.95, p))
+	var pluck: float = sin(p * TAU * 2.0) * 0.04
+	a._add_root_pos(Vector3(0.0, -0.22 + 0.012 * sin(p * TAU), 0.07))
+	a._add_root_rot(Vector3(0.42, 0.0, 0.02 * sin(p * TAU)))
+	a._add_limb_rot(&"arm_r", Vector3(-0.82, 0.35, -0.34))
+	a._add_limb_rot(&"arm_l", Vector3(-1.04, 0.0, 0.44))
+	a._add_limb_rot(&"leg_l", Vector3(-0.42, 0.0, 0.0))
+	a._add_limb_rot(&"leg_r", Vector3(0.34, 0.0, 0.0))
+	a._add_limb_rot(&"head", Vector3(0.14, 0.0, 0.0))
+	a._add_limb_rot(&"tool", Vector3(-0.08, 0.0, 0.0))
+	a._add_root_pos(Vector3(-0.015, 0.03, -0.03) * wind)
+	a._add_root_rot(Vector3(-0.07, 0.0, -0.025) * wind)
+	a._add_limb_rot(&"arm_r", Vector3(-0.44, 0.05, -0.22) * wind)
+	a._add_limb_rot(&"arm_l", Vector3(-0.18, 0.0, 0.05) * wind)
+	a._add_limb_rot(&"head", Vector3(-0.05, 0.0, 0.0) * wind)
+	a._add_limb_rot(&"tool", Vector3(-0.16, 0.0, 0.0) * wind)
+	a._add_root_pos(Vector3(0.02, -0.05, 0.06) * swipe)
+	a._add_root_rot(Vector3(0.10, 0.0, 0.035) * swipe)
+	a._add_limb_rot(&"arm_r", Vector3(0.58, -0.12, 0.46) * swipe)
+	a._add_limb_rot(&"arm_l", Vector3(0.22 + pluck, 0.0, -0.24) * swipe)
+	a._add_limb_rot(&"leg_l", Vector3(-0.06, 0.0, 0.0) * swipe)
+	a._add_limb_rot(&"head", Vector3(0.10, 0.0, 0.0) * swipe)
+	a._add_limb_rot(&"tool", Vector3(0.24, 0.0, 0.0) * swipe)
+
+
+## Hoeing a field: two-handed overhead hoe raise then a strong pull down and
+## back toward the farmer with a clear forward lean.
+static func _pose_farm(a: ProceduralAnimator, p: float) -> void:
+	var wind: float = smoothstep(0.0, 0.36, p) * (1.0 - smoothstep(0.40, FARM_IMPACT, p))
+	var down: float = smoothstep(0.40, FARM_IMPACT, p) * (1.0 - smoothstep(FARM_IMPACT, 0.94, p))
+	a._add_root_pos(Vector3(0.0, -0.055 + 0.012 * sin(p * TAU), 0.03))
+	a._add_root_rot(Vector3(0.14, 0.0, 0.0))
+	a._add_limb_rot(&"arm_r", Vector3(-1.00, -0.55, -0.30))
+	a._add_limb_rot(&"arm_l", Vector3(-0.92, 0.0, 0.36))
+	a._add_limb_rot(&"leg_l", Vector3(-0.18, 0.0, 0.0))
+	a._add_limb_rot(&"leg_r", Vector3(0.16, 0.0, 0.0))
+	a._add_limb_rot(&"head", Vector3(0.12, 0.0, 0.0))
+	a._add_limb_rot(&"tool", Vector3(-0.08, 0.0, 0.0))
+	a._add_root_pos(Vector3(0.0, 0.04, -0.055) * wind)
+	a._add_root_rot(Vector3(-0.18, 0.0, 0.03) * wind)
+	a._add_limb_rot(&"arm_r", Vector3(-0.50, 0.0, -0.08) * wind)
+	a._add_limb_rot(&"arm_l", Vector3(-0.42, 0.0, 0.12) * wind)
+	a._add_limb_rot(&"leg_r", Vector3(0.08, 0.0, 0.0) * wind)
+	a._add_limb_rot(&"head", Vector3(-0.06, 0.0, 0.0) * wind)
+	a._add_limb_rot(&"tool", Vector3(-0.26, 0.0, 0.0) * wind)
+	a._add_root_pos(Vector3(0.015, -0.10, 0.11) * down)
+	a._add_root_rot(Vector3(0.30, 0.0, -0.045) * down)
+	a._add_limb_rot(&"arm_r", Vector3(0.92, 0.10, -0.12) * down)
+	a._add_limb_rot(&"arm_l", Vector3(0.72, 0.0, 0.08) * down)
+	a._add_limb_rot(&"leg_l", Vector3(-0.18, 0.0, 0.0) * down)
+	a._add_limb_rot(&"leg_r", Vector3(0.12, 0.0, 0.0) * down)
+	a._add_limb_rot(&"head", Vector3(0.16, 0.0, 0.0) * down)
+	a._add_limb_rot(&"tool", Vector3(0.32, 0.0, 0.0) * down)
+
+
+## Butchering / slaughter: crouched forward lunge, offhand steadies the animal
+## while the knife cocks and drives a short, fast cut down at carcass height.
+static func _pose_slaughter(a: ProceduralAnimator, p: float) -> void:
+	var wind: float = smoothstep(0.0, 0.46, p) * (1.0 - smoothstep(0.58, SLAUGHTER_IMPACT, p))
+	var down: float = smoothstep(0.58, SLAUGHTER_IMPACT, p) * (1.0 - smoothstep(SLAUGHTER_IMPACT, 1.0, p))
+	a._add_root_pos(Vector3(0.0, -0.13, 0.06))
+	a._add_root_rot(Vector3(0.34, 0.0, 0.012 * sin(p * TAU)))
+	a._add_limb_rot(&"arm_r", Vector3(-0.86, 0.25, -0.36))
+	a._add_limb_rot(&"arm_l", Vector3(-1.04, 0.0, 0.42))
+	a._add_limb_rot(&"leg_l", Vector3(-0.32, 0.0, 0.0))
+	a._add_limb_rot(&"leg_r", Vector3(0.26, 0.0, 0.0))
+	a._add_limb_rot(&"head", Vector3(0.16, 0.0, 0.0))
+	a._add_limb_rot(&"tool", Vector3(-0.10, 0.0, 0.0))
+	a._add_root_pos(Vector3(0.0, 0.025, -0.04) * wind)
+	a._add_root_rot(Vector3(-0.10, 0.0, 0.0) * wind)
+	a._add_limb_rot(&"arm_r", Vector3(-0.38, -0.05, -0.14) * wind)
+	a._add_limb_rot(&"arm_l", Vector3(-0.08, 0.0, 0.03) * wind)
+	a._add_limb_rot(&"head", Vector3(-0.04, 0.0, 0.0) * wind)
+	a._add_limb_rot(&"tool", Vector3(-0.22, 0.0, 0.0) * wind)
+	a._add_root_pos(Vector3(0.01, -0.045, 0.09) * down)
+	a._add_root_rot(Vector3(0.15, 0.0, -0.03) * down)
+	a._add_limb_rot(&"arm_r", Vector3(0.58, 0.05, 0.18) * down)
+	a._add_limb_rot(&"arm_l", Vector3(0.16, 0.0, -0.10) * down)
+	a._add_limb_rot(&"leg_l", Vector3(-0.08, 0.0, 0.0) * down)
+	a._add_limb_rot(&"head", Vector3(0.09, 0.0, 0.0) * down)
+	a._add_limb_rot(&"tool", Vector3(0.26, 0.0, 0.0) * down)
+
+
+## Construction / repair hammering: braced leaning stance, hammer cocks by the
+## shoulder then drives forward into the work face with a knee-bend bounce.
+static func _pose_build(a: ProceduralAnimator, p: float) -> void:
+	var wind: float = smoothstep(0.0, 0.26, p) * (1.0 - smoothstep(0.30, BUILD_IMPACT, p))
+	var hit: float = smoothstep(0.30, BUILD_IMPACT, p) * (1.0 - smoothstep(BUILD_IMPACT, 0.98, p))
+	var settle: float = sin(p * TAU)
+	a._add_root_pos(Vector3(0.0, -0.03 + 0.008 * settle, 0.025))
+	a._add_root_rot(Vector3(0.12, 0.0, 0.012 * settle))
+	a._add_limb_rot(&"arm_r", Vector3(-0.58, 0.0, -0.30))
+	a._add_limb_rot(&"arm_l", Vector3(-0.48, 0.0, 0.28))
+	a._add_limb_rot(&"leg_l", Vector3(-0.10, 0.0, 0.0))
+	a._add_limb_rot(&"leg_r", Vector3(0.10, 0.0, 0.0))
+	a._add_limb_rot(&"tool", Vector3(-0.10, 0.0, 0.0))
+	a._add_root_pos(Vector3(0.0, 0.028, -0.035) * wind)
+	a._add_root_rot(Vector3(-0.09, 0.0, 0.025) * wind)
+	a._add_limb_rot(&"arm_r", Vector3(-0.62, 0.0, -0.06) * wind)
+	a._add_limb_rot(&"arm_l", Vector3(-0.16, 0.0, 0.08) * wind)
+	a._add_limb_rot(&"head", Vector3(-0.04, 0.0, 0.0) * wind)
+	a._add_limb_rot(&"tool", Vector3(-0.22, 0.0, 0.0) * wind)
+	a._add_root_pos(Vector3(0.015, -0.06, 0.12) * hit)
+	a._add_root_rot(Vector3(0.17, 0.0, -0.035) * hit)
+	a._add_limb_rot(&"arm_r", Vector3(0.94, 0.05, 0.02) * hit)
+	a._add_limb_rot(&"arm_l", Vector3(0.25, 0.0, 0.08) * hit)
+	a._add_limb_rot(&"leg_l", Vector3(-0.10, 0.0, 0.0) * hit)
+	a._add_limb_rot(&"leg_r", Vector3(0.06, 0.0, 0.0) * hit)
+	a._add_limb_rot(&"head", Vector3(0.09, 0.0, 0.0) * hit)
+	a._add_limb_rot(&"tool", Vector3(0.26, 0.0, 0.0) * hit)
+
+
+## Deliver / carrying pose: offhand cradles the load against the chest, the
+## tool hand rests the axe/pick slung over the right shoulder, and the worker
+## trots with a damped stride, shoulder sway and a heavier crouch when loaded.
+static func _pose_carry(a: ProceduralAnimator, stride: float, speed_scale: float, heavy: bool) -> void:
+	var speed: float = clampf(speed_scale, 0.3, 1.6)
+	var swing: float = sin(stride)
+	var bob: float = absf(swing)
+	var sway: float = sin(stride * 0.5 + 0.4)
+	var weight: float = 1.35 if heavy else 1.0
+	a._add_root_pos(Vector3(0.018 * swing * speed, (0.045 * bob * speed) - (0.045 if heavy else 0.0), 0.0))
+	a._add_root_rot(Vector3(0.07 + (0.04 if heavy else 0.0), 0.0, 0.045 * sway * speed * weight))
+	a._add_limb_rot(&"leg_l", Vector3(0.48 * swing * speed, 0.0, 0.0))
+	a._add_limb_rot(&"leg_r", Vector3(-0.48 * swing * speed, 0.0, 0.0))
+	a._add_limb_rot(&"arm_l", Vector3(-0.98 - 0.05 * weight + 0.05 * swing * speed, 0.0, 0.50))
+	a._add_limb_rot(&"arm_r", Vector3(-1.26 - 0.05 * weight - 0.04 * swing * speed, 0.06, -0.24))
+	a._add_limb_rot(&"head", Vector3(0.06 + 0.02 * swing * speed, 0.0, -0.03 * sway * speed))
+	a._add_limb_rot(&"tool", Vector3(-0.12 + 0.05 * swing * speed, 0.0, 0.0))
+
+
+## Shore fishing: two-handed rod held forward with a slow cast-and-reel sway.
+static func _pose_fish(a: ProceduralAnimator, p: float) -> void:
+	var s: float = p * TAU
+	var sn: float = sin(s)
+	var cs: float = cos(s)
+	var cast: float = maxf(0.0, sin(s)) * 0.5
+	a._add_root_pos(Vector3(0.0, 0.01 * sn - 0.02 * cast, 0.035 * sn))
+	a._add_root_rot(Vector3(-0.03 + 0.05 * cs + 0.06 * cast, 0.0, 0.02 * sn))
+	a._add_limb_rot(&"arm_r", Vector3(-1.02 - 0.30 * cs - 0.22 * cast, 0.20 * sn, -0.22 + 0.16 * sn))
+	a._add_limb_rot(&"arm_l", Vector3(-0.92 - 0.12 * cos(s + 0.6), 0.0, 0.34 + 0.10 * sn))
+	a._add_limb_rot(&"leg_l", Vector3(0.06, 0.0, 0.0))
+	a._add_limb_rot(&"leg_r", Vector3(-0.06, 0.0, 0.0))
+	a._add_limb_rot(&"tool", Vector3(-0.15 * sn, 0.0, 0.0))
+
+
+## Studying a scroll or ledger held up in front with a slow reading nod.
+static func _pose_study(a: ProceduralAnimator, p: float) -> void:
+	var s: float = p * TAU
+	var sn: float = sin(s)
+	a._add_root_pos(Vector3(0.0, 0.008 * sn, 0.0))
+	a._add_root_rot(Vector3(0.05 + 0.025 * sn, 0.0, 0.0))
+	a._add_limb_rot(&"arm_r", Vector3(-1.28 - 0.05 * sn, 0.0, -0.28))
+	a._add_limb_rot(&"arm_l", Vector3(-1.12 - 0.04 * sin(s + 0.8), 0.0, 0.30))
+	a._add_limb_rot(&"head", Vector3(0.14 + 0.05 * sn, 0.0, 0.0))
+	a._add_limb_rot(&"tool", Vector3(0.04 * sn, 0.0, 0.0))

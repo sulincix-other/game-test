@@ -17,6 +17,7 @@ extends Node
 signal effect_spawned(kind: StringName)
 
 const MAX_ACTIVE_EFFECTS: int = 96
+const PARTICLE_SHADER_PATH: String = "res://scripts/presentation/effects/vfx_particle.gdshader"
 const KIND_PROJECTILE: StringName = &"projectile"
 const KIND_TOWER_SHOT: StringName = &"tower_shot"
 const KIND_HIT_SPARK: StringName = &"hit_spark"
@@ -29,7 +30,7 @@ const GATHER_PERIOD: float = 0.45
 const AMBIENT_PERIOD: float = 1.2
 const ARROW_MIN_DURATION: float = 0.12
 const ARROW_MAX_DURATION: float = 0.18
-const HIT_SPARK_DURATION: float = 0.18
+const HIT_SPARK_DURATION: float = 0.24
 const DEATH_PUFF_DURATION: float = 0.4
 const GATHER_CHIP_DURATION: float = 0.35
 const HEAL_MOTE_DURATION: float = 1.0
@@ -95,6 +96,7 @@ var _effects: Array[EffectRecord] = []
 var _spawned_counts: Dictionary = {}   # StringName -> int
 var _materials: Dictionary = {}
 var _meshes: Dictionary = {}
+var _particle_shader: Shader = null
 var _container: Node3D = null
 var _auto_process: bool = true
 var _serial: int = 0
@@ -681,11 +683,11 @@ func _spawn_hit_spark_at(pos: Vector3, color: Color, scale_mul: float) -> void:
 	effect.behavior = &"burst"
 	effect.duration = HIT_SPARK_DURATION * (0.9 + 0.2 * _hash01(serial, 3))
 	effect.root = _new_effect_root(effect.kind)
-	var count: int = 4
+	var count: int = 5
 	var base_angle: float = _hash01(serial, 7) * TAU
 	for index: int in range(count):
 		var angle: float = base_angle + TAU * float(index) / float(count) + (_hash01(serial, 11 + index) - 0.5) * 0.5
-		var speed: float = (1.6 + 1.2 * _hash01(serial, 21 + index)) * scale_mul
+		var speed: float = (1.9 + 1.4 * _hash01(serial, 21 + index)) * scale_mul
 		var dir: Vector3 = Vector3(cos(angle), 0.35 + 0.5 * _hash01(serial, 31 + index), sin(angle)).normalized()
 		var part_scale: float = (0.8 + 0.5 * _hash01(serial, 41 + index)) * scale_mul
 		var part: Dictionary = _add_part(effect, &"spark", color, pos, part_scale)
@@ -829,7 +831,7 @@ func _add_part(
 ) -> Dictionary:
 	var node: MeshInstance3D = MeshInstance3D.new()
 	node.mesh = _get_mesh(shape)
-	node.material_override = _get_material(color, _is_billboard_shape(shape))
+	node.material_override = _get_material(color, _is_billboard_shape(shape), shape)
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.position = pos
 	node.scale = Vector3.ONE * part_scale
@@ -871,19 +873,19 @@ func _get_mesh(shape: StringName) -> Mesh:
 			mesh = chip_box
 		&"spark":
 			var spark_quad := QuadMesh.new()
-			spark_quad.size = Vector2(0.2, 0.2)
+			spark_quad.size = Vector2(0.34, 0.34)
 			mesh = spark_quad
 		&"puff":
 			var puff_quad := QuadMesh.new()
-			puff_quad.size = Vector2(0.42, 0.42)
+			puff_quad.size = Vector2(0.78, 0.78)
 			mesh = puff_quad
 		&"mote":
 			var mote_quad := QuadMesh.new()
-			mote_quad.size = Vector2(0.13, 0.13)
+			mote_quad.size = Vector2(0.24, 0.24)
 			mesh = mote_quad
 		&"smoke":
 			var smoke_quad := QuadMesh.new()
-			smoke_quad.size = Vector2(0.38, 0.38)
+			smoke_quad.size = Vector2(0.84, 0.84)
 			mesh = smoke_quad
 		_:
 			var fallback := BoxMesh.new()
@@ -893,10 +895,15 @@ func _get_mesh(shape: StringName) -> Mesh:
 	return mesh
 
 
-func _get_material(color: Color, billboard: bool) -> StandardMaterial3D:
-	var key: String = color.to_html(true) + ("_b" if billboard else "_m")
+func _get_material(color: Color, billboard: bool, shape: StringName = &"") -> Material:
+	var key: String = color.to_html(true) + ("_b_" + String(shape) if billboard else "_m")
 	if _materials.has(key):
-		return _materials[key] as StandardMaterial3D
+		return _materials[key] as Material
+	if billboard:
+		var particle: ShaderMaterial = _build_particle_material(color, shape)
+		if particle != null:
+			_materials[key] = particle
+			return particle
 	var material: StandardMaterial3D = StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.albedo_color = color
@@ -910,6 +917,45 @@ func _get_material(color: Color, billboard: bool) -> StandardMaterial3D:
 		material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 		material.billboard_keep_scale = true
 	_materials[key] = material
+	return material
+
+
+func _build_particle_material(color: Color, shape: StringName) -> ShaderMaterial:
+	if _particle_shader == null:
+		_particle_shader = load(PARTICLE_SHADER_PATH) as Shader
+	if _particle_shader == null:
+		return null
+	var material := ShaderMaterial.new()
+	material.shader = _particle_shader
+	material.render_priority = 1
+	material.set_shader_parameter("tint", color)
+	var intensity: float = 1.65
+	var hot_core: float = 0.5
+	var softness: float = 1.0
+	var wisp: float = 0.0
+	match shape:
+		&"spark":
+			intensity = 2.0
+			hot_core = 0.62
+			softness = 1.05
+		&"mote":
+			intensity = 1.75
+			hot_core = 0.52
+			softness = 1.0
+		&"puff":
+			intensity = 1.12
+			hot_core = 0.12
+			softness = 1.45
+			wisp = 0.35
+		&"smoke":
+			intensity = 1.05
+			hot_core = 0.04
+			softness = 1.3
+			wisp = 1.0
+	material.set_shader_parameter("intensity", intensity)
+	material.set_shader_parameter("hot_core", hot_core)
+	material.set_shader_parameter("softness", softness)
+	material.set_shader_parameter("wisp", wisp)
 	return material
 
 

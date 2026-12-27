@@ -228,6 +228,7 @@ static func _point_allowed(ctx: Ctx, p: Vector2, radius: float, cfg: Dictionary)
 	var river_d: float = TerrainShape.river_distance(def, p.x, p.y)
 	var river_edge: float = def.river_width * 0.5
 	var has_lake: bool = def.water_radius > 0.0
+	var has_still: bool = has_lake or def.has_ponds() or def.has_ocean()
 	var has_river: bool = def.river_points.size() >= 2
 	if mode == "water":
 		return has_lake and lake_d < -0.4 - radius * 0.3 and lake_d > -2.4 - radius
@@ -235,13 +236,15 @@ static func _point_allowed(ctx: Ctx, p: Vector2, radius: float, cfg: Dictionary)
 		var lake_ok: bool = has_lake and lake_d > -0.1 and lake_d < 1.3
 		var river_ok_inner: bool = has_river and river_d > river_edge - 0.45 and river_d < river_edge + 1.1
 		return lake_ok or river_ok_inner
-	var water_clear: float = float(cfg.get("water_clear", 0.45))
-	if has_lake and lake_d < water_clear + radius * 0.6:
+	# `water_distance` already folds in lake, ponds and ocean, so biome props stay
+	# on dry land for every map archetype (ponds, oasis, island, sea).
+	var water_clear: float = float(cfg.get("water_clear", 0.7))
+	if has_still and lake_d < water_clear + radius * 0.7:
 		return false
 	if has_river and river_d < river_edge + water_clear + radius * 0.6:
 		return false
 	if mode == "dry":
-		if has_lake and lake_d < 1.8 + radius:
+		if has_still and lake_d < 1.8 + radius:
 			return false
 		if has_river and river_d < river_edge + 1.8 + radius:
 			return false
@@ -804,19 +807,11 @@ static func _build_desert(ctx: Ctx, root: Node3D) -> void:
 		peb_cols.append(c)
 	_add_multimesh(root, "PebbleMultiMesh", _icosa(1.0, 6), _mat(Color.WHITE), peb_xf, peb_cols, false)
 
-static func _puddle_water_mat() -> StandardMaterial3D:
+static func _puddle_water_mat() -> ShaderMaterial:
 	if _materials.has("puddle_water"):
-		return _materials["puddle_water"] as StandardMaterial3D
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.075, 0.2, 0.2, 0.82)
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.roughness = 0.12
-	material.metallic = 0.18
-	material.metallic_specular = 0.7
-	material.emission_enabled = true
-	material.emission = Color(0.035, 0.1, 0.095)
-	material.emission_energy_multiplier = 0.35
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		return _materials["puddle_water"] as ShaderMaterial
+	var material := ShaderMaterial.new()
+	material.shader = load("res://scripts/presentation/environment/puddle_water.gdshader") as Shader
 	_materials["puddle_water"] = material
 	return material
 
@@ -837,8 +832,7 @@ static func _build_swamp(ctx: Ctx, root: Node3D) -> void:
 		var s: float = rng.randf_range(0.85, 1.25)
 		_add_mesh(root, "Cattail_%02d" % (i + 1), ValleyBiomeProps.reed_mesh(i % 5 + 10, true), vmat, _ground(def, p.x, p.y), rng.randf() * TAU, Vector3(s, s, s), false)
 	var puddle_spots: Array[Vector2] = _scatter(ctx, int(spec["puddles"]), 1.0, {"mode": "dry", "trail_clear": 1.5, "flatness": 0.975, "attempts": 170})
-	var rim_mat: StandardMaterial3D = _mat(Color("#2a2219"), 0.75, 0.55)
-	var water_mat: StandardMaterial3D = _puddle_water_mat()
+	var water_mat: ShaderMaterial = _puddle_water_mat()
 	for i: int in range(puddle_spots.size()):
 		var p: Vector2 = puddle_spots[i]
 		var r: float = rng.randf_range(0.65, 1.55)
@@ -846,23 +840,11 @@ static func _build_swamp(ctx: Ctx, root: Node3D) -> void:
 		var basis: Basis = Basis(Quaternion(Vector3.UP, normal)) * Basis(Vector3.UP, rng.randf() * TAU)
 		var holder := Node3D.new()
 		holder.name = "Puddle_%02d" % (i + 1)
-		holder.transform = Transform3D(basis, _ground(def, p.x, p.y) + normal * 0.025)
+		holder.transform = Transform3D(basis, _ground(def, p.x, p.y) + normal * 0.03)
 		root.add_child(holder)
-		var rim_mesh := CylinderMesh.new()
-		rim_mesh.top_radius = r * 1.1
-		rim_mesh.bottom_radius = r * 0.98
-		rim_mesh.height = 0.014
-		rim_mesh.radial_segments = 12
-		rim_mesh.rings = 0
 		var squash: float = rng.randf_range(0.72, 1.0)
-		_add_mesh(holder, "Rim", rim_mesh, rim_mat, Vector3(0.0, 0.002, 0.0), 0.0, Vector3(1.0, 1.0, squash), false)
-		var water_mesh := CylinderMesh.new()
-		water_mesh.top_radius = r
-		water_mesh.bottom_radius = r
-		water_mesh.height = 0.012
-		water_mesh.radial_segments = 14
-		water_mesh.rings = 0
-		_add_mesh(holder, "Water", water_mesh, water_mat, Vector3(0.0, 0.014, 0.0), 0.0, Vector3(1.0, 1.0, squash), false)
+		var variant: int = rng.randi_range(0, 3)
+		_add_mesh(holder, "Water", ValleyBiomeProps.puddle_mesh(variant), water_mat, Vector3.ZERO, 0.0, Vector3(r, 1.0, r * squash), false)
 		_add_obstacle(ctx, Vector3(p.x, 0.0, p.y), r * 0.8)
 	var moss_mats: Array[StandardMaterial3D] = [_mat(Color("#3e5a2c")), _mat(Color("#496933")), _mat(Color("#557a3c")), _mat(Color("#344d26"))]
 	var moss_spots: Array[Vector2] = _scatter(ctx, int(spec["moss_clumps"]), 0.4, {"trail_clear": 1.0, "water_clear": 0.6, "obstacles": false})

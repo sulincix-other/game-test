@@ -75,6 +75,10 @@ var _offhand_kind: StringName = &"none"
 var _tool_kind: StringName = &"generic"
 var _worker_state: int = 0
 var _work_phase: float = 0.0
+var _facing_offset_y: float = 0.0
+var _has_facing_target: bool = false
+var _facing_target_yaw: float = 0.0
+var _applied_facing_offset_y: float = 0.0
 
 
 func _init() -> void:
@@ -233,7 +237,25 @@ func advance(delta: float) -> void:
 	_attack_timer = maxf(_attack_timer - step, 0.0)
 	_hit_timer = maxf(_hit_timer - step, 0.0)
 	_pop_timer = maxf(_pop_timer - step, 0.0)
+	_advance_facing_offset(step)
 	_apply_pose()
+
+
+func _advance_facing_offset(step: float) -> void:
+	var host_yaw: float = 0.0
+	var parent_node: Node = get_parent()
+	if parent_node is Node3D and is_instance_valid(parent_node):
+		host_yaw = (parent_node as Node3D).global_rotation.y
+	var target: float = 0.0
+	if _has_facing_target:
+		target = wrapf(_facing_target_yaw - host_yaw, -PI, PI)
+	if is_zero_approx(target) and is_zero_approx(_facing_offset_y):
+		_facing_offset_y = 0.0
+		return
+	var rate: float = 1.0 - exp(-step * (14.0 if _has_facing_target else 10.0))
+	_facing_offset_y = lerp_angle(_facing_offset_y, target, clampf(rate, 0.0, 1.0))
+	if absf(_facing_offset_y) < 0.0005 and is_zero_approx(target):
+		_facing_offset_y = 0.0
 
 
 ## One-shot attack swing overlay (windup, lunge, recover). Ignored while dead.
@@ -285,6 +307,9 @@ func reset() -> void:
 	_scale_factor = 1.0
 	_worker_state = WorkerWorkAnimator.State.NONE
 	_work_phase = 0.0
+	_facing_offset_y = 0.0
+	_has_facing_target = false
+	_facing_target_yaw = 0.0
 	_apply_pose()
 	if changed:
 		mode_changed.emit(Mode.IDLE)
@@ -294,10 +319,11 @@ func reset() -> void:
 func restore_base_pose() -> void:
 	_clear_offsets()
 	if _visual_root != null and is_instance_valid(_visual_root):
-		var yaw: float = _visual_root.rotation.y
+		var yaw: float = _visual_root.rotation.y - _applied_facing_offset_y
 		_visual_root.position = _root_base_pos
 		_visual_root.rotation = Vector3(_root_base_rot.x, yaw, _root_base_rot.z)
 		_visual_root.scale = _root_base_scale
+	_applied_facing_offset_y = 0.0
 	for slot: StringName in LIMB_SLOTS:
 		var limb: Limb = _limbs.get(slot) as Limb
 		if limb != null and limb.node != null and is_instance_valid(limb.node):
@@ -380,12 +406,41 @@ func set_worker_work_state(state: int, first_strike_delay: float = -1.0) -> void
 	_apply_pose()
 
 
+## Restarts the active work cycle from its ready pose (new target / fresh
+## assignment) without changing the sub-state.
+func restart_worker_work_cycle(first_strike_delay: float = -1.0) -> void:
+	_work_phase = WorkerWorkAnimator.initial_phase(_worker_state, first_strike_delay)
+	_apply_pose()
+
+
 func get_worker_work_state() -> int:
 	return _worker_state
 
 
 func get_work_phase() -> float:
 	return _work_phase
+
+
+## Presentation-only facing assist: turns VisualRoot toward a world-space yaw
+## while working (leaving the host entity's gameplay yaw untouched). Cleared
+## with [method clear_work_facing_target] so the local yaw relaxes to base.
+func set_work_facing_target(world_yaw: float) -> void:
+	if not is_finite(world_yaw):
+		return
+	_has_facing_target = true
+	_facing_target_yaw = world_yaw
+
+
+func clear_work_facing_target() -> void:
+	_has_facing_target = false
+
+
+func get_facing_yaw_offset() -> float:
+	return _facing_offset_y
+
+
+func has_work_facing_target() -> bool:
+	return _has_facing_target
 
 
 ## Snaps a strike-synced work cycle to its impact pose (called when the world
@@ -894,14 +949,16 @@ func _pose_dead(t: float) -> void:
 
 func _apply_transforms() -> void:
 	if _visual_root != null and is_instance_valid(_visual_root):
-		# Yaw stays owned by the host's facing/presentation code.
-		var current_yaw: float = _visual_root.rotation.y
+		# Yaw stays owned by the host's facing/presentation code; only our own
+		# temporary work-facing offset is layered on top and tracked.
+		var current_yaw: float = _visual_root.rotation.y - _applied_facing_offset_y
 		_visual_root.position = _root_base_pos + _root_pos_offset
 		_visual_root.rotation = Vector3(
 			_root_base_rot.x + _root_rot_offset.x,
-			current_yaw,
+			current_yaw + _facing_offset_y,
 			_root_base_rot.z + _root_rot_offset.z
 		)
+		_applied_facing_offset_y = _facing_offset_y
 		var pop: float = 1.0
 		if _pop_timer > 0.0:
 			var pp: float = 1.0 - _pop_timer / POP_DURATION
