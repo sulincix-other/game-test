@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 8 — snapshot **67.4 / 100** (projected ~84–88 after COMBAT/MAP/ONBOARDING/ACCESSIBILITY commits land).
+> regenerates this file. Rev 9 — snapshot **67.8 / 100** (projected ~86–89 after COMBAT/MAP/ONBOARDING commits land).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -106,7 +106,7 @@
       ages, counters, objective, hero skills 1–4, sheep carry/slaughter, mountains/terrain) from
       main menu, pause and first match (H/menu; HUD help tile removed), first-match hint cards,
       data-driven "what & why" tooltips for units/buildings/techs/abilities; target 25 → 60+.
-- [ ] **NEW ACCESSIBILITY-SETTINGS (cat 16 = 56):** persisted key rebinding capture with
+- [~] **ACCESSIBILITY-SETTINGS core verified `c1d9716`** (see scorecard rev 9); remaining follow-ups: world/entity palette cues, text_size coverage outside theme, hero VFX/hint reduced motion, mouse-button capture, HUD toast/cue + test_accessibility_options pending ONBOARDING HUD commit. Original scope: persisted key rebinding capture with
       conflict detection + reset defaults (from InputMap, live update), UI scale / text size option
       with layout tests at presets, colorblind-safe team/selection/validity shapes/patterns beyond
       colour, reduced camera shake/toast duration/motion options; target 56 → 75+.
@@ -225,3 +225,4 @@
 | 6 | 03:20 | 65.0 | + visibility/detail-LOD fix + 60 m ranges `4bae4cb` (HEAD clean), ENV ground/water/backdrop `f660d11` (27/27), HERO-SKILLS service/rules/data `22f1010` (validator 16 abilities, 35/35); MAP-RECOVERY cancelled → MAP-FINISH relaunched; mountains/elevations + unit reachability fixed queued |
 | 7 | 04:40 | 67.2 | + TERRAIN-FEATURES `5173284` (mountains/hills 12 tests+shots), UI-POLISH `cb392da` (HUD cleanup/log filter/recall+skill tabs/icons/theme/map-select; 50/50 HEAD UI), minimap/preview terrain `c6eda0c`, HERO-CAM `6b8e692` (camera/cutout/ranged/skill bar/mount/VFX); scoring-derived new tasks: ONBOARDING-HELP, ACCESSIBILITY-SETTINGS, MATCH-FLOW-HUD, SKIRMISH-NET CLIENT+LOBBY, RELEASE-EXPORT, AUDIO-FEEDBACK |
 | 8 | 05:05 | 67.4 | + BUILDING-SHAKE `5baee57` (no building shake, no construction growth/pop, cavalry+unit walk gait; 61/61 anim tests, clean HEAD 39/39); scorer rev 8 |
+| 9 | 05:25 | 67.8 | + ACCESSIBILITY-SETTINGS core `c1d9716` (21 keys, rebinding service+UI, scale/text/colorblind/reduced-motion; 93/93, hygiene 4/4, clean HEAD 50/50); new follow-ups from scoring: world palette cues, text_size coverage, hero VFX/hint reduced motion, mouse capture |
