@@ -19,6 +19,8 @@ extends RefCounted
 const DEFAULT_DATA_ROOT: String = "res://data"
 const REGISTRY_SCAN_ROOT: String = "res://scripts"
 const MODEL_FACTORY_PATH: String = "res://scripts/presentation/content/placeholder_model_factory.gd"
+const FOLDER_RULES_SCRIPT: GDScript = preload("res://tools/validators/folder_rules.gd")
+const REACHABILITY_SCRIPT: GDScript = preload("res://tools/validators/reachability.gd")
 
 const KIND_ID_FIELDS: Dictionary = {
 	"unit": "unit_id",
@@ -34,6 +36,7 @@ const KIND_ID_FIELDS: Dictionary = {
 	"event": "event_id",
 	"ai_profile": "profile_id",
 	"nation": "nation_id",
+	"capture_site": "capture_site_id",
 }
 
 const FOLDER_KINDS: Dictionary = {
@@ -50,6 +53,7 @@ const FOLDER_KINDS: Dictionary = {
 	"events": "event",
 	"ai_profiles": "ai_profile",
 	"nations": "nation",
+	"territory": "capture_site",
 }
 
 const ID_FIELD_TO_KIND: Dictionary = {
@@ -68,6 +72,8 @@ const ID_FIELD_TO_KIND: Dictionary = {
 	"event_id": "event",
 	"profile_id": "ai_profile",
 	"ai_profile_id": "ai_profile",
+	"capture_site_id": "capture_site",
+	"site_id": "capture_site",
 }
 
 const PREFIX_KINDS: Dictionary = {
@@ -87,6 +93,8 @@ const PREFIX_KINDS: Dictionary = {
 	"ai_profile": "ai_profile",
 	"profile": "ai_profile",
 	"nation": "nation",
+	"capture_site": "capture_site",
+	"site": "capture_site",
 }
 
 const SCRIPT_KINDS: Dictionary = {
@@ -104,10 +112,13 @@ const SCRIPT_KINDS: Dictionary = {
 	"event": "event",
 	"ai_profile": "ai_profile",
 	"nation": "nation",
+	"capture_site": "capture_site",
 }
 
 var _model_keys: Dictionary = {}
 var _model_keys_loaded: bool = false
+var _folder_rules: RefCounted = null
+var _reachability: RefCounted = null
 
 
 ## Full scan of [param data_root]: raw ext_resource checks, load checks, registry
@@ -131,7 +142,7 @@ func validate_all(data_root: String = DEFAULT_DATA_ROOT) -> Dictionary:
 		records.append({"path": path, "resource": resource})
 
 	var registry_maps: Array = _filter_registry_maps(_collect_registry_maps(), data_root)
-	var report: Dictionary = validate_loaded(records, registry_maps)
+	var report: Dictionary = validate_loaded(records, registry_maps, REACHABILITY_SCRIPT.collect_ai_plan_options())
 	# Merge raw text findings ahead of the semantic findings.
 	for finding: Dictionary in raw_findings:
 		_add_finding(report, finding.severity, finding.code, finding.message, finding.path)
@@ -311,7 +322,9 @@ func _registry_expected_kind(constant_name: String) -> String:
 ##   "path"/"source", "kind" and "validate_errors" (Array of simulated validate() errors).
 ## [param registry_maps] mirrors [method _collect_registry_maps] entries:
 ## {"name", "source", "kind", "entries": {id: "res://data/...tres"}}.
-func validate_loaded(resources: Array, registry_maps: Array = []) -> Dictionary:
+## [param options] is optional; "ai_build_plan_ids" (Array or null) enables the
+## AI build-plan reachability check, "skip_semantic" stays reserved.
+func validate_loaded(resources: Array, registry_maps: Array = [], options: Dictionary = {}) -> Dictionary:
 	var report: Dictionary = _new_report()
 	var records: Array = []
 	for index: int in range(resources.size()):
@@ -356,6 +369,12 @@ func validate_loaded(resources: Array, registry_maps: Array = []) -> Dictionary:
 			elif not _model_keys.has(model_key):
 				_add(report, "error", "unknown_model_key", "model_key '%s' is unknown to PlaceholderModelFactory" % model_key, path)
 	_report_references(report, records, ids_by_kind)
+	if _folder_rules == null:
+		_folder_rules = FOLDER_RULES_SCRIPT.new()
+	_folder_rules.call("validate", self, report, records, ids_by_kind)
+	if _reachability == null:
+		_reachability = REACHABILITY_SCRIPT.new()
+	_reachability.call("validate", self, report, records, ids_by_kind, options)
 	_report_registries(report, records, registry_maps)
 	_finalize_report(report, records)
 	return report
@@ -630,7 +649,9 @@ func _report_references(report: Dictionary, records: Array, ids_by_kind: Diction
 	_report_cycles(report, tech_graph, "tech_cycle", "cyclic tech prerequisites", tech_ids)
 	_report_cycles(report, upgrade_graph, "building_upgrade_cycle", "cyclic building upgrade chain", building_ids)
 	_report_building_prerequisites(report, building_ids)
-	var nation_item_owner: Dictionary = _report_nation_references(report, records, ids_by_kind)
+	if _reachability == null:
+		_reachability = REACHABILITY_SCRIPT.new()
+	var nation_item_owner: Dictionary = _reachability.call("report_nation_references", self, report, records, ids_by_kind)
 	if age_ids.is_empty():
 		return
 	var unlock_owner: Dictionary = {}
@@ -670,6 +691,21 @@ func _report_references(report: Dictionary, records: Array, ids_by_kind: Diction
 			continue
 		if int(age_order_by_id.get(host_age, 0)) > int(age_order_by_id.get(tech_age, 0)):
 			_add(report, "error", "host_building_unlocks_late", "technology '%s' host building '%s' unlocks in age '%s' later than the technology's age '%s'" % [tech_id, host_building, host_age, tech_age], record["path"])
+	# Buildings reachable through an upgrades_to chain from an age-unlocked one
+	# are buildable and must not be reported as missing an age unlock.
+	var upgrade_reachable: Dictionary = {}
+	for building_id: String in building_ids.keys():
+		if unlock_owner.has(building_id):
+			upgrade_reachable[building_id] = true
+	var upgrade_changed: bool = true
+	while upgrade_changed:
+		upgrade_changed = false
+		for source_id: Variant in upgrade_reachable.keys():
+			for raw_target: Variant in (upgrade_graph.get(String(source_id), []) as Array):
+				var target_id: String = String(raw_target)
+				if building_ids.has(target_id) and not upgrade_reachable.has(target_id):
+					upgrade_reachable[target_id] = true
+					upgrade_changed = true
 	var coverage: Array = [
 		["unit", unit_ids], ["building", building_ids], ["technology", tech_ids],
 	]
@@ -682,72 +718,11 @@ func _report_references(report: Dictionary, records: Array, ids_by_kind: Diction
 					_add(report, "error", "nation_item_in_age_list", "%s '%s' is nation-unique (nation '%s') and must not be unlocked by age '%s'" % [
 						label, item_id, String(nation_item_owner[item_id]), String(unlock_owner[item_id]),
 					], String((known[item_id] as Dictionary).get("path", "")))
+			elif label == "building" and upgrade_reachable.has(item_id):
+				continue
 			elif not nation_item_owner.has(item_id):
 				var owner_path: String = String((known[item_id] as Dictionary).get("path", ""))
 				_add(report, "error", "age_unlock_missing", "%s '%s' is not unlocked by any age" % [label, item_id], owner_path)
-
-
-func _report_nation_references(report: Dictionary, records: Array, ids_by_kind: Dictionary) -> Dictionary:
-	var unit_ids: Dictionary = ids_by_kind.get("unit", {})
-	var building_ids: Dictionary = ids_by_kind.get("building", {})
-	var age_ids: Dictionary = ids_by_kind.get("age", {})
-	var nation_item_owner: Dictionary = {}
-	for record: Dictionary in records:
-		if record["kind"] != "nation" or record["id"] == "":
-			continue
-		var nation_id: String = record["id"]
-		var nation_path: String = record["path"]
-		var hero_value: Variant = _field(record, "hero_id")
-		if hero_value != null and not String(hero_value).strip_edges().is_empty():
-			var hero_text: String = String(hero_value).strip_edges()
-			var hero_ids: Dictionary = ids_by_kind.get("hero", {})
-			if not hero_ids.has(hero_text):
-				_add(report, "error", "unknown_nation_hero", "nation '%s' hero_id references unknown hero '%s'" % [nation_id, hero_text], nation_path)
-		var unlock_raw: Variant = _field(record, "unique_unlock_ages")
-		var unlock_map: Dictionary = unlock_raw if unlock_raw is Dictionary else {}
-		if unlock_raw != null and not (unlock_raw is Dictionary):
-			_add(report, "error", "nation_unlock_ages_invalid", "nation '%s' unique_unlock_ages must be a Dictionary" % nation_id, nation_path)
-		var declared: Dictionary = {}
-		for field_name: String in ["unique_units", "unique_buildings"]:
-			var is_unit: bool = field_name == "unique_units"
-			var known: Dictionary = unit_ids if is_unit else building_ids
-			var label: String = "unit" if is_unit else "building"
-			for item_id: String in _id_list(record, field_name):
-				declared[item_id] = true
-				if not known.has(item_id):
-					_add(report, "error", "unknown_nation_item", "nation '%s' %s references unknown %s '%s'" % [nation_id, field_name, label, item_id], nation_path)
-				if not _dictionary_has_key_text(unlock_map, item_id):
-					_add(report, "error", "nation_unlock_age_missing", "nation '%s' %s '%s' has no unique_unlock_ages entry" % [nation_id, label, item_id], nation_path)
-				if nation_item_owner.has(item_id) and String(nation_item_owner[item_id]) != nation_id:
-					_add(report, "error", "nation_item_duplicate", "%s '%s' is claimed by both nation '%s' and '%s'" % [label, item_id, String(nation_item_owner[item_id]), nation_id], nation_path)
-				else:
-					nation_item_owner[item_id] = nation_id
-		for raw_key: Variant in unlock_map.keys():
-			var item_key: String = String(raw_key)
-			var age_key: String = String(unlock_map[raw_key]).strip_edges()
-			var item_is_unit: bool = unit_ids.has(item_key)
-			var item_known: bool = item_is_unit or building_ids.has(item_key)
-			var label_text: String = "unit" if item_is_unit else "building"
-			if not item_known:
-				_add(report, "error", "unknown_nation_item", "nation '%s' unique_unlock_ages references unknown item '%s'" % [nation_id, item_key], nation_path)
-			elif not declared.has(item_key):
-				_add(report, "error", "nation_unlock_item_undeclared", "nation '%s' unique_unlock_ages lists '%s' which is missing from its unique lists" % [nation_id, item_key], nation_path)
-			if not age_ids.has(age_key):
-				_add(report, "error", "unknown_nation_unlock_age", "nation '%s' unique_unlock_ages['%s'] references unknown age '%s'" % [nation_id, item_key, age_key], nation_path)
-			if item_known and not nation_item_owner.has(item_key):
-				nation_item_owner[item_key] = nation_id
-			elif item_known and String(nation_item_owner[item_key]) != nation_id:
-				_add(report, "error", "nation_item_duplicate", "%s '%s' is claimed by both nation '%s' and '%s'" % [label_text, item_key, String(nation_item_owner[item_key]), nation_id], nation_path)
-	return nation_item_owner
-
-
-func _dictionary_has_key_text(table: Dictionary, key_text: String) -> bool:
-	if table.has(key_text):
-		return true
-	for raw_key: Variant in table.keys():
-		if String(raw_key) == key_text:
-			return true
-	return false
 
 
 func _check_optional_reference(report: Dictionary, record: Dictionary, label: String, ref_id: String, known: Dictionary, field_name: String) -> void:
@@ -924,7 +899,10 @@ func _report_registries(report: Dictionary, records: Array, registry_maps: Array
 	var uncovered_keys: Array = folder_counts.keys()
 	uncovered_keys.sort()
 	for folder: String in uncovered_keys:
-		_add(report, "warning", "uncovered_folder", "content folder %s is not covered by any registry (%d resource(s) validated with basic checks)" % [folder, int(folder_counts[folder])], folder)
+		if FOLDER_RULES_SCRIPT.is_semantic_folder(folder):
+			_add(report, "info", "semantic_coverage", "folder %s is covered by built-in semantic validation (%d resource(s))" % [folder, int(folder_counts[folder])], "")
+		else:
+			_add(report, "warning", "uncovered_folder", "content folder %s is not covered by any registry (%d resource(s) validated with basic checks)" % [folder, int(folder_counts[folder])], folder)
 
 
 func _load_model_keys() -> bool:
@@ -961,6 +939,14 @@ func format_report(report: Dictionary) -> String:
 	for kind: Variant in kind_keys:
 		kind_parts.append("%s=%d" % [String(kind), int(by_kind[kind])])
 	lines.append("By kind: %s" % ", ".join(kind_parts))
+	var folders: Dictionary = report.get("folders", {})
+	var folder_keys: Array = folders.keys()
+	folder_keys.sort()
+	var folder_parts: PackedStringArray = PackedStringArray()
+	for folder: Variant in folder_keys:
+		var folder_info: Dictionary = folders[folder]
+		folder_parts.append("%s=%d" % [String(folder).trim_prefix("res://data/"), int(folder_info.get("count", 0))])
+	lines.append("By folder: %s" % ", ".join(folder_parts))
 	var findings: Array = report.get("findings", [])
 	var error_count: int = 0
 	var warning_count: int = 0

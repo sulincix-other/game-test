@@ -1,0 +1,268 @@
+{
+  "baseline": {
+    "monitor_memory_static_mb": 89.62,
+    "node_count": 1,
+    "object_count": 1699,
+    "static_memory_mb": 89.62,
+    "static_memory_peak_mb": 174.08
+  },
+  "budgets": {
+    "client_frame_avg_ms": 16.6666666666667,
+    "client_frame_p95_ms": 16.6666666666667,
+    "server_tick_avg_ms": 33.3,
+    "server_tick_p95_ms": 33.3,
+    "snapshot_bytes": 16384.0
+  },
+  "engine": {
+    "hash": "6b1d9928daae3867beddb1110a99468b4b09cf34",
+    "version": "4.8-stable (official)"
+  },
+  "hardware": {
+    "cpu_count": 24,
+    "cpu_model": "AMD Ryzen 9 5900X 12-Core Processor",
+    "display_driver": "headless",
+    "os": "Linux"
+  },
+  "markdown_table": "| Scenario | Status | Samples | Avg ms | P50 ms | P95 ms | Max ms | Budget ms | Verdict |\n|---|---|---|---|---|---|---|---|---|\n| world_2p | ok | 90 | 20.971 | 20.550 | 22.224 | 39.632 | 33.300 | pass |\n| world_4p | ok | 45 | 54.975 | 54.365 | 57.472 | 64.221 | 33.300 | fail |\n| world_8p | ok | 30 | 152.665 | 151.153 | 168.457 | 179.906 | 33.300 | fail |\n| match_scene_2p | ok | 300 | 2.376 | 1.348 | 4.613 | 20.031 | 16.667 | pass |",
+  "results": [
+    {
+      "budget_ms": 33.3,
+      "delta_seconds": 0.0333333333333333,
+      "entities": {
+        "buildings": 12,
+        "resource_nodes": 55,
+        "total": 121,
+        "units": 54
+      },
+      "id": "world_2p",
+      "kind": "world",
+      "match_options": {
+        "ai_enabled": true,
+        "auto_attack_enabled": true,
+        "fog_of_war_enabled": true
+      },
+      "match_over_during_run": false,
+      "memory": {
+        "delta_static_memory_mb": 86.65,
+        "monitor_memory_static_mb": 176.27,
+        "node_count": 11037,
+        "object_count": 22782,
+        "static_memory_mb": 176.27,
+        "static_memory_peak_mb": 176.29
+      },
+      "players": 2,
+      "setup_ms": 1943.58,
+      "size_id": "duel",
+      "spawned_buildings_per_player": 5,
+      "spawned_units_per_player": 24,
+      "status": "ok",
+      "ticks": 90,
+      "timing": {
+        "avg_ms": 20.971,
+        "count": 90,
+        "max_ms": 39.632,
+        "min_ms": 19.708,
+        "p50_ms": 20.55,
+        "p95_ms": 22.224,
+        "total_ms": 1887.415
+      },
+      "verdict": "pass",
+      "warmup_ticks": 10
+    },
+    {
+      "budget_ms": 33.3,
+      "delta_seconds": 0.0333333333333333,
+      "entities": {
+        "buildings": 20,
+        "resource_nodes": 104,
+        "total": 200,
+        "units": 76
+      },
+      "id": "world_4p",
+      "kind": "world",
+      "match_options": {
+        "ai_enabled": true,
+        "auto_attack_enabled": true,
+        "fog_of_war_enabled": true
+      },
+      "match_over_during_run": false,
+      "memory": {
+        "delta_static_memory_mb": 120.85,
+        "monitor_memory_static_mb": 225.18,
+        "node_count": 18014,
+        "object_count": 36185,
+        "static_memory_mb": 225.18,
+        "static_memory_peak_mb": 225.41
+      },
+      "players": 4,
+      "setup_ms": 2139.07,
+      "size_id": "four",
+      "spawned_buildings_per_player": 4,
+      "spawned_units_per_player": 16,
+      "status": "ok",
+      "ticks": 45,
+      "timing": {
+        "avg_ms": 54.975,
+        "count": 45,
+        "max_ms": 64.221,
+        "min_ms": 52.364,
+        "p50_ms": 54.365,
+        "p95_ms": 57.472,
+        "total_ms": 2473.896
+      },
+      "verdict": "fail",
+      "warmup_ticks": 5
+    },
+    {
+      "budget_ms": 33.3,
+      "delta_seconds": 0.0333333333333333,
+      "entities": {
+        "buildings": 40,
+        "resource_nodes": 270,
+        "total": 430,
+        "units": 120
+      },
+      "id": "world_8p",
+      "kind": "world",
+      "match_options": {
+        "ai_enabled": true,
+        "auto_attack_enabled": true,
+        "fog_of_war_enabled": true
+      },
+      "match_over_during_run": false,
+      "memory": {
+        "delta_static_memory_mb": 248.08,
+        "monitor_memory_static_mb": 357.99,
+        "node_count": 36799,
+        "object_count": 71982,
+        "static_memory_mb": 357.99,
+        "static_memory_peak_mb": 358.54
+      },
+      "players": 8,
+      "setup_ms": 3817.84,
+      "size_id": "eight",
+      "snapshot": {
+        "budget_bytes": 16384,
+        "build_ms": {
+          "avg_ms": 1.31,
+          "count": 20,
+          "max_ms": 1.639,
+          "min_ms": 1.244,
+          "p50_ms": 1.282,
+          "p95_ms": 1.458,
+          "total_ms": 26.197
+        },
+        "encoded_entities": 160,
+        "input_entities": 160,
+        "json_bytes": 26560,
+        "json_verdict": "fail",
+        "note": "SkirmishSnapshot.build (caps at MAX_ENTITIES=512); wire_bytes = var_to_bytes(snapshot) RPC variant encoding estimate, json_bytes = JSON.stringify diagnostic; ENet/transport framing excluded",
+        "players": 8,
+        "verdict": "fail",
+        "wire_bytes": 49472
+      },
+      "spawned_buildings_per_player": 4,
+      "spawned_units_per_player": 12,
+      "status": "ok",
+      "ticks": 30,
+      "timing": {
+        "avg_ms": 152.665,
+        "count": 30,
+        "max_ms": 179.906,
+        "min_ms": 144.456,
+        "p50_ms": 151.153,
+        "p95_ms": 168.457,
+        "total_ms": 4579.964
+      },
+      "verdict": "fail",
+      "warmup_ticks": 5
+    },
+    {
+      "boot_ms": 3919.52,
+      "budget_ms": 16.6666666666667,
+      "delta_seconds": 0.0333333333333333,
+      "entities": {
+        "buildings": 3,
+        "resource_nodes": 55,
+        "total": 67,
+        "units": 9
+      },
+      "frames": 300,
+      "id": "match_scene_2p",
+      "kind": "scene",
+      "memory": {
+        "delta_static_memory_mb": 80.68,
+        "monitor_memory_static_mb": 204.93,
+        "node_count": 5952,
+        "object_count": 16603,
+        "static_memory_mb": 204.93,
+        "static_memory_peak_mb": 359.45
+      },
+      "note": "frame = SkirmishWorld.advance(1/30) + SkirmishMatch._process(delta); render/raster excluded (headless); boot_ms includes instantiate + 2 frames",
+      "players": 2,
+      "status": "ok",
+      "timing": {
+        "avg_ms": 2.376,
+        "count": 300,
+        "max_ms": 20.031,
+        "min_ms": 0.977,
+        "p50_ms": 1.348,
+        "p95_ms": 4.613,
+        "total_ms": 712.725
+      },
+      "tree_nodes": 5942,
+      "verdict": "pass",
+      "warmup_frames": 10
+    }
+  ],
+  "rows": [
+    {
+      "avg_ms": 20.971,
+      "budget_ms": 33.3,
+      "max_ms": 39.632,
+      "p50_ms": 20.55,
+      "p95_ms": 22.224,
+      "samples": 90,
+      "scenario": "world_2p",
+      "status": "ok",
+      "verdict": "pass"
+    },
+    {
+      "avg_ms": 54.975,
+      "budget_ms": 33.3,
+      "max_ms": 64.221,
+      "p50_ms": 54.365,
+      "p95_ms": 57.472,
+      "samples": 45,
+      "scenario": "world_4p",
+      "status": "ok",
+      "verdict": "fail"
+    },
+    {
+      "avg_ms": 152.665,
+      "budget_ms": 33.3,
+      "max_ms": 179.906,
+      "p50_ms": 151.153,
+      "p95_ms": 168.457,
+      "samples": 30,
+      "scenario": "world_8p",
+      "status": "ok",
+      "verdict": "fail"
+    },
+    {
+      "avg_ms": 2.376,
+      "budget_ms": 16.6666666666667,
+      "max_ms": 20.031,
+      "p50_ms": 1.348,
+      "p95_ms": 4.613,
+      "samples": 300,
+      "scenario": "match_scene_2p",
+      "status": "ok",
+      "verdict": "pass"
+    }
+  ],
+  "settings": {
+    "tick_scale": 1.0
+  },
+  "timestamp": "2026-12-27T19:38:29"
+}

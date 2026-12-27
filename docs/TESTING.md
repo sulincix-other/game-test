@@ -97,6 +97,13 @@ bash /home/a/test/game/tests/multiplayer/run_chat_network_test.sh
 - [ ] In a room, each client selects/moves/attacks only its own Knight/Crimson Knight; clicking HUD/chat/overlay never selects or orders; out-of-bounds rejected with feedback; damage/death/result replicate; reconnect-resume and AI takeover behave as documented in `MULTIPLAYER_RECONNECT.md`.
 - [ ] CLI shortcuts `--skirmish`, `--gallery`, `--dedicated-server [--port --max-rooms --ready-file --verbose]` work as documented; `--host`/`--join` and bare `--port` are rejected with an error.
 
+## Performance benchmarks and visual screenshot harness
+
+- **Content validator:** `godot --headless --path . --script res://tools/run_content_validation.gd` (exit 0 = pass). Covers all `res://data` folders including semantic checks for abilities, AI profiles, events, heroes, maps, relics and weather plus unit/building/AI-plan reachability. The report prints `By kind:` / `By folder:` counts.
+- **Performance baseline (P2-06):** `godot --headless --path . --script res://tools/run_perf_benchmarks.gd` writes `docs/performance/bench_latest.json` and prints a markdown table (`PERF_OUT_JSON`, `PERF_TICK_SCALE`, `PERF_SKIP_SCENE` override defaults). Measured numbers, budgets and limitations live in `docs/PERFORMANCE_BASELINE.md`; soft budget misses are reported as verdicts and do not fail the exit code.
+- **Visual screenshots (P2-07):** with a display, `DISPLAY=:0 godot --path . --script res://tools/capture_screenshots.gd` captures main menu, nation select, game setup, settings overlay, content gallery and skirmish HUD to `/tmp/opencode/bannerfall_screens` (`BANNERFALL_SHOT_DIR` overrides). Headless runs print `SCREENSHOTS_SKIPPED` and exit 0. Captures are advisory artifacts for the manual visual checklist in `docs/integration/validator_perf.md`; there are no pixel-diff assertions.
+- **Related headless suites:** `tests/unit/test_content_validator.gd`, `tests/unit/test_qa_content_integrity.gd`, `tests/unit/test_perf_bench.gd`, plus existing model/icon/gallery coverage (`test_content_models.gd`, `test_all_icon_thumbnails.gd`, `test_relic_gallery_provider.gd`).
+
 ## Adding tests
 
 - Put pure domain/application/networking tests in `tests/unit/test_<name>.gd` and scene-level interaction tests in `tests/integration/test_<name>.gd`. Suites extend `tests/framework/test_case.gd`, expose `test_*` methods, and are picked up automatically by `run_tests.gd` (no registration). Use `reset_test_state` to clear static caches (e.g. `GameSettings` save-path override / buses).

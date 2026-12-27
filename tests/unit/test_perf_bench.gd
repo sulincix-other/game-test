@@ -1,0 +1,127 @@
+extends "res://tests/framework/test_case.gd"
+## Pure aggregation/config/budget math for tools/bench_lib.gd (P2-06).
+## No scene is booted here; the full benchmark is run via
+## tools/run_perf_benchmarks.gd and recorded in docs/PERFORMANCE_BASELINE.md.
+
+const BenchLib: GDScript = preload("res://tools/bench_lib.gd")
+
+
+func test_percentile_handles_single_pair_and_bounds() -> void:
+	assert_almost_eq(BenchLib.percentile([], 0.95), 0.0, 0.0001, "empty percentile is 0")
+	assert_almost_eq(BenchLib.percentile([7.5], 0.95), 7.5, 0.0001, "single sample returns itself")
+	var samples: Array[float] = [40.0, 10.0, 30.0, 20.0]
+	assert_almost_eq(BenchLib.percentile(samples, 0.5), 25.0, 0.0001, "median interpolates between 20 and 30")
+	assert_almost_eq(BenchLib.percentile(samples, 0.0), 10.0, 0.0001, "p0 is min")
+	assert_almost_eq(BenchLib.percentile(samples, 1.0), 40.0, 0.0001, "p100 is max")
+	assert_almost_eq(BenchLib.percentile(samples, 0.95), 38.5, 0.0001, "p95 interpolates near max")
+	assert_eq(samples[0], 40.0, "percentile does not mutate caller array")
+
+
+func test_summarize_fields_and_order_independence() -> void:
+	var first: Array[float] = [5.0, 1.0, 3.0, 2.0, 4.0]
+	var second: Array[float] = [4.0, 2.0, 5.0, 1.0, 3.0]
+	var a: Dictionary = BenchLib.summarize(first)
+	var b: Dictionary = BenchLib.summarize(second)
+	assert_eq(int(a["count"]), 5, "count")
+	assert_almost_eq(float(a["avg_ms"]), 3.0, 0.0001, "avg")
+	assert_almost_eq(float(a["min_ms"]), 1.0, 0.0001, "min")
+	assert_almost_eq(float(a["p50_ms"]), 3.0, 0.0001, "p50")
+	assert_almost_eq(float(a["p95_ms"]), 4.8, 0.0001, "p95")
+	assert_almost_eq(float(a["max_ms"]), 5.0, 0.0001, "max")
+	assert_almost_eq(float(a["total_ms"]), 15.0, 0.0001, "total")
+	assert_almost_eq(float(a["avg_ms"]), float(b["avg_ms"]), 0.0001, "avg order independent")
+	assert_almost_eq(float(a["p95_ms"]), float(b["p95_ms"]), 0.0001, "p95 order independent")
+	var empty: Dictionary = BenchLib.summarize([])
+	assert_eq(int(empty["count"]), 0, "empty summary count")
+	assert_almost_eq(float(empty["avg_ms"]), 0.0, 0.0001, "empty summary avg")
+
+
+func test_budget_evaluation_pass_fail_unknown() -> void:
+	var within: Dictionary = BenchLib.summarize([10.0, 12.0, 14.0])
+	assert_eq(BenchLib.evaluate_budget(within, 33.3), "pass", "avg and p95 under budget")
+	var avg_over: Dictionary = BenchLib.summarize([10.0, 50.0, 60.0])
+	assert_eq(BenchLib.evaluate_budget(avg_over, 33.3), "fail", "avg and p95 over budget")
+	var spike: Dictionary = BenchLib.summarize([5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 90.0])
+	assert_less_equal(float(spike["avg_ms"]), 33.3, "spike avg stays under budget")
+	assert_eq(BenchLib.evaluate_budget(spike, 33.3), "fail", "p95 spike fails even when avg is under budget")
+	assert_eq(BenchLib.evaluate_budget({"count": 3, "avg_ms": NAN, "p95_ms": 1.0}, 33.3), "unknown", "non-finite summary is unknown")
+	assert_eq(BenchLib.evaluate_budget(BenchLib.summarize([]), 33.3), "unknown", "empty sample is unknown")
+	assert_eq(BenchLib.evaluate_budget(within, 0.0), "unknown", "non-positive budget is unknown")
+	assert_eq(BenchLib.evaluate_budget(within, NAN), "unknown", "NaN budget is unknown")
+
+
+func test_value_budget_handles_invalid_numbers() -> void:
+	assert_eq(BenchLib.evaluate_value_budget(8000.0, 16384.0), "pass", "under value budget")
+	assert_eq(BenchLib.evaluate_value_budget(16384.0, 16384.0), "pass", "equal to budget passes")
+	assert_eq(BenchLib.evaluate_value_budget(26560.0, 16384.0), "fail", "over value budget")
+	assert_eq(BenchLib.evaluate_value_budget(-1.0, 16384.0), "unknown", "negative value unknown")
+	assert_eq(BenchLib.evaluate_value_budget(INF, 16384.0), "unknown", "infinite value unknown")
+	assert_eq(BenchLib.evaluate_value_budget(10.0, 0.0), "unknown", "zero budget unknown")
+
+
+func test_round_metric_and_markdown_table() -> void:
+	assert_almost_eq(BenchLib.round_metric(12.34567, 3), 12.346, 0.0001, "rounds to 3 decimals")
+	assert_almost_eq(BenchLib.round_metric(12.34567, 2), 12.35, 0.0001, "rounds to 2 decimals")
+	assert_almost_eq(BenchLib.round_metric(NAN, 3), 0.0, 0.0001, "non-finite rounds to 0")
+	var rows: Array = [
+		{"scenario": "world_2p", "status": "ok", "samples": 10, "avg_ms": 12.5, "p50_ms": 12.0,
+			"p95_ms": 15.0, "max_ms": 20.0, "budget_ms": 33.3, "verdict": "pass"},
+		{"scenario": "world_8p", "status": "ok", "samples": 5, "avg_ms": 150.0, "p50_ms": 149.0,
+			"p95_ms": 160.0, "max_ms": 170.0, "budget_ms": 33.3, "verdict": "fail"},
+		{"scenario": "missing", "status": "unavailable", "verdict": "unknown"},
+	]
+	var table: String = BenchLib.build_markdown_table(rows)
+	var lines: PackedStringArray = table.split("\n")
+	assert_eq(lines.size(), 5, "header + separator + 3 rows")
+	assert_true(lines[0].contains("| Scenario | Status |"), "header present")
+	assert_true(lines[2].contains("| world_2p | ok | 10 | 12.500 | 12.000 | 15.000 | 20.000 | 33.300 | pass |"), "pass row formatted: %s" % lines[2])
+	assert_true(lines[3].contains("| world_8p | ok | 5 | 150.000 | 149.000 | 160.000 | 170.000 | 33.300 | fail |"), "fail row formatted: %s" % lines[3])
+	assert_true(lines[4].contains("| missing | unavailable | 0 | 0.000 |"), "missing row keeps unknown verdict: %s" % lines[4])
+	assert_true(lines[4].ends_with("| unknown |"), "missing verdict is unknown")
+
+
+func test_build_scenarios_applies_scale_and_skips() -> void:
+	var defaults: Array[Dictionary] = BenchLib.build_scenarios()
+	assert_true(defaults.size() >= 4, "default matrix includes 2/4/8 player and scene scenarios")
+	var ids: Array[String] = []
+	for scenario: Dictionary in defaults:
+		ids.append(String(scenario["id"]))
+	assert_true(ids.has("world_2p") and ids.has("world_4p") and ids.has("world_8p"), "2/4/8 player matrix present: %s" % str(ids))
+	assert_true(ids.has("match_scene_2p"), "scene scenario present")
+	var half: Array[Dictionary] = BenchLib.build_scenarios(0.5, false)
+	for index: int in range(defaults.size()):
+		var original: Dictionary = defaults[index]
+		var scaled: Dictionary = half[index]
+		if original.has("ticks"):
+			assert_eq(int(scaled["ticks"]), int(round(float(original["ticks"]) * 0.5)), "ticks scaled")
+			assert_true(int(scaled["warmup_ticks"]) >= 1, "warmup never drops below 1 tick")
+		if original.has("frames"):
+			assert_eq(int(scaled["frames"]), int(round(float(original["frames"]) * 0.5)), "frames scaled")
+	var tiny: Array[Dictionary] = BenchLib.build_scenarios(0.0001, false)
+	var floor_scale: Array[Dictionary] = BenchLib.build_scenarios(0.05, false)
+	for index: int in range(tiny.size()):
+		var tiny_scenario: Dictionary = tiny[index]
+		var floor_scenario: Dictionary = floor_scale[index]
+		if tiny_scenario.has("ticks"):
+			assert_eq(int(tiny_scenario["ticks"]), int(floor_scenario["ticks"]), "tiny scale clamps to the 0.05 floor")
+			assert_true(int(tiny_scenario["ticks"]) >= 1, "ticks never drop below 1")
+		if tiny_scenario.has("frames"):
+			assert_eq(int(tiny_scenario["frames"]), int(floor_scenario["frames"]), "tiny scale clamps frames to the 0.05 floor")
+			assert_true(int(tiny_scenario["frames"]) >= 1, "frames never drop below 1")
+	var no_scene: Array[Dictionary] = BenchLib.build_scenarios(1.0, true)
+	for scenario: Dictionary in no_scene:
+		assert_false(String(scenario.get("kind", "")) == "scene", "skip_scene drops scene scenario")
+	assert_true(no_scene.size() == defaults.size() - 1, "only the scene scenario is dropped")
+	assert_eq(int((BenchLib.build_scenarios(1.0, false)[0] as Dictionary)["ticks"]), int((BenchLib.SCENARIOS[0] as Dictionary)["ticks"]), "defaults are not mutated")
+
+
+func test_benchmark_constants_match_server_budget() -> void:
+	assert_almost_eq(BenchLib.SERVER_TICK_HZ, 30.0, 0.0001, "30 Hz server target")
+	assert_almost_eq(BenchLib.SERVER_TICK_BUDGET_MS, 1000.0 / BenchLib.SERVER_TICK_HZ, 0.05, "budget derives from tick rate")
+	assert_almost_eq(BenchLib.TICK_DELTA, 1.0 / 30.0, 0.00001, "tick delta matches 30 Hz")
+	assert_almost_eq(BenchLib.CLIENT_FRAME_BUDGET_MS, 1000.0 / 60.0, 0.05, "client budget derives from 60 FPS")
+	assert_true((BenchLib.BUDGETS as Dictionary).has("server_tick_avg_ms"), "server avg budget configured")
+	assert_true((BenchLib.BUDGETS as Dictionary).has("server_tick_p95_ms"), "server p95 budget configured")
+	assert_true((BenchLib.BUDGETS as Dictionary).has("snapshot_bytes"), "snapshot byte budget configured")
+	assert_true(BenchLib.UNIT_CYCLE.size() >= 4, "unit cycle covers multiple unit types")
+	assert_true(BenchLib.BUILDING_CYCLE.size() >= 4, "building cycle covers multiple building types")
