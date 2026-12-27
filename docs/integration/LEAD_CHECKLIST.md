@@ -332,3 +332,9 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 ## RALLY status 21:40
 - [x] Doc `docs/integration/rally_and_delivery.md` landed (21:32): rally point (server validated, 3D flag marker, produced units move on spawn, naval land/water rules), worker Carrying line + world-space carry badges, right-click drop-off delivery with resume; wall placement banner mentions drag line. Wall chain guard still present (world line 2751 + worker service).
 - [x] Lead ran rally suites `test_rally_point_world` + `test_rally_and_delivery_match` → 9/9 green. Waiting for RALLY's formal completion message before applying SETUP match snippet.
+
+
+## 21:37 NEW USER REQUEST: "gölge shader ve ışıklandırmaları iyileştir. ekran görüntüsü alarak puanla ve 10/10 olana kadar devam et. Oyunun genel olarak görselliğini arttırmaya çalış."
+- Routed as follow-up to ATMOSPHERE agent (`ses_d47408ebdffe56wqvRVP9xSlnx`) since it owns scenes/match/skirmish_match.tscn env/sun, scripts/presentation/environment/*, effects/*, content model factories and docs/ATMOSPHERE_REVIEW.md.
+- Requested: 10-category scorecard must explicitly include "Shadow quality & grounding" (directional shadow settings/splits/bias/blur/fade, contact shadow shader under units/buildings/trees, no acne/peter-panning/popping) + "Lighting & sky mood" (tonemap/ambient/SSAO/glow/fog); custom contact shadow shader under scripts/presentation/effects/; shadow max distance scaled to growing maps; overall visual boost; keep hero-mode perf acceptable (HERO-CAM); re-shoot every round into /tmp/opencode/atmosphere/.
+- Agent already editing scene + valley_ground/water/backdrop (21:35-21:36); baseline shots 22 in /tmp/opencode/atmosphere/. Final combined re-shoot after other agents land.
