@@ -10,11 +10,11 @@ description = "Your camp grows into a feudal holding. A modest wood-and-stone ou
 order = 2
 host_building_id = &"building.campfire"
 resource_cost = {
-"wood": 190,
-"stone": 40,
+"wood": 170,
+"stone": 30,
 "gold": 0
 }
-research_time = 48.0
+research_time = 40.0
 min_buildings = 0
 required_techs = Array[StringName]([])
 required_buildings = Array[StringName]([])

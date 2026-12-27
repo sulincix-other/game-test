@@ -6,15 +6,15 @@
 script = ExtResource("1_definition")
 age_id = &"age.imperial"
 display_name = "Imperial Age"
-description = "An empire at full strength. The costliest advance demands heavy wood, stone and gold: population +20, melee and ranged damage +10%, unit health +20%, building health +15%, tower damage +10%, training 15% faster and gathering +10%."
+description = "The costliest crown: a major wood, stone and gold commitment that raises population by 20 and grants the strongest army, economy and fortification bonuses."
 order = 4
 host_building_id = &"building.campfire"
 resource_cost = {
-"wood": 240,
-"stone": 130,
-"gold": 300
+"wood": 180,
+"stone": 90,
+"gold": 180
 }
-research_time = 70.0
+research_time = 50.0
 min_buildings = 0
 required_techs = Array[StringName]([])
 required_buildings = Array[StringName]([&"building.barracks", &"building.blacksmith", &"building.workshop"])

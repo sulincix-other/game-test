@@ -552,12 +552,12 @@ func _refresh_map_sizes() -> void:
 			button.add_theme_color_override(color_name, font_color)
 	if _map_size_description != null:
 		var preset: Dictionary = MapSizePreset.get_preset(current)
-		var text: String = "%s — %s Up to %d players" % [
+		var text: String = "%s — %s Capacity: up to %d players" % [
 			MapSizePreset.get_label(current), String(preset.get("description", "")), MapSizePreset.get_capacity(current),
 		]
 		var multiplier: float = float(preset.get("resource_multiplier", 1.0))
 		if not is_equal_approx(multiplier, 1.0):
-			text += " · resource yield ×%.1f" % multiplier
+			text += " · Resource yield ×%.1f" % multiplier
 		_map_size_description.text = text + "."
 
 

@@ -6,15 +6,15 @@
 script = ExtResource("1_definition")
 age_id = &"age.castle"
 display_name = "Castle Age"
-description = "Fortified barracks and blacksmiths support professional armies. This gold-heavy advance raises population by 10, gives units and buildings 10% more health and lets workers gather 5% faster."
+description = "A fortified seat of power. A balanced wood, stone and gold investment raises population by 10, toughens units and buildings by 10%, and unlocks castle-tier troops."
 order = 3
 host_building_id = &"building.campfire"
 resource_cost = {
-"wood": 130,
-"stone": 70,
-"gold": 140
+"wood": 110,
+"stone": 50,
+"gold": 100
 }
-research_time = 45.0
+research_time = 38.0
 min_buildings = 0
 required_techs = Array[StringName]([])
 required_buildings = Array[StringName]([&"building.barracks", &"building.blacksmith"])

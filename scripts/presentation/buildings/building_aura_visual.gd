@@ -16,7 +16,7 @@ const ABILITY_PATHS: Dictionary = {
 	&"ability.command_aura": "res://data/abilities/command_aura.tres",
 }
 const DEFAULT_RADIUS: float = 5.0
-const RING_THICKNESS: float = 0.16
+const RING_THICKNESS: float = 0.17
 const RING_OUTER_OVERHANG: float = 0.0
 const DISC_INSET: float = 0.05
 const DISC_Y: float = 0.05
@@ -24,8 +24,8 @@ const RING_Y: float = 0.07
 const INNER_RING_RATIO: float = 0.5
 const INNER_RING_HALF_WIDTH: float = 0.055
 const PILLAR_SEGMENTS: int = 3
-const PILLAR_BOTTOM_RADIUS: float = 0.72
-const PILLAR_TOP_RADIUS: float = 0.30
+const PILLAR_BOTTOM_RADIUS: float = 0.82
+const PILLAR_TOP_RADIUS: float = 0.34
 const PILLAR_MIN_HEIGHT: float = 3.2
 const PILLAR_TOP_MARGIN: float = 1.6
 const MOTE_COUNT: int = 5
@@ -36,15 +36,15 @@ const DISC_ALPHA_MIN: float = 0.07
 const DISC_ALPHA_MAX: float = 0.17
 const RING_ALPHA_MIN: float = 0.55
 const RING_ALPHA_MAX: float = 0.95
-const PILLAR_ALPHA_TOP: float = 0.04
-const PILLAR_ALPHA_BOTTOM: float = 0.16
+const PILLAR_ALPHA_TOP: float = 0.055
+const PILLAR_ALPHA_BOTTOM: float = 0.22
 const PILLAR_PULSE_MIN: float = 0.72
 const PILLAR_PULSE_MAX: float = 1.18
 const RING_SCALE_MIN: float = 0.985
 const RING_SCALE_MAX: float = 1.015
-const HEAL_COLOR: Color = Color("#7ff09a")
-const COMMAND_COLOR: Color = Color("#f6c654")
-const DEFAULT_COLOR: Color = Color("#8fd0ff")
+const HEAL_COLOR: Color = Color("#3ddc78")
+const COMMAND_COLOR: Color = Color("#ffb43a")
+const DEFAULT_COLOR: Color = Color("#6fb9ff")
 
 static var _ability_cache: Dictionary = {}
 
@@ -356,8 +356,10 @@ func _rebuild_geometry(ability_id: StringName) -> void:
 	var building_height: float = _read_building_height()
 	_pillar_height = clampf(maxf(building_height, PILLAR_MIN_HEIGHT) + PILLAR_TOP_MARGIN, PILLAR_MIN_HEIGHT + 1.0, 9.5)
 	_mote_orbit = clampf(_read_footprint_radius() + 0.95, 1.6, _radius * 0.6)
-	_fill_material = _make_material("building_aura_fill", _color)
-	_ring_material = _make_material("building_aura_ring", _color)
+	_fill_material = _make_material("building_aura_fill", _color, true)
+	# The ring uses alpha-mix (not additive) so its hue stays saturated green /
+	# gold on bright grass instead of washing out to white.
+	_ring_material = _make_material("building_aura_ring", _color, false)
 	_build_ring_geometry()
 	_build_pillar_geometry()
 	_build_motes()
@@ -367,16 +369,16 @@ func _rebuild_geometry(ability_id: StringName) -> void:
 	_apply_pulse(0.5)
 
 
-func _make_material(res_name: String, color: Color) -> StandardMaterial3D:
+func _make_material(res_name: String, color: Color, additive: bool) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.resource_name = res_name
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD if additive else BaseMaterial3D.BLEND_MODE_MIX
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.albedo_color = Color(color.r, color.g, color.b, 0.5)
 	material.disable_receive_shadows = true
-	material.render_priority = 2
+	material.render_priority = 3
 	return material
 
 
@@ -432,7 +434,7 @@ func _build_pillar_geometry() -> void:
 		mesh.rings = 1
 		mesh.cap_top = index == PILLAR_SEGMENTS - 1
 		mesh.cap_bottom = index == 0
-		var material: StandardMaterial3D = _make_material("building_aura_pillar", _color)
+		var material: StandardMaterial3D = _make_material("building_aura_pillar", _color, true)
 		material.render_priority = 1
 		_pillar_materials.append(material)
 		var alpha: float = lerpf(PILLAR_ALPHA_BOTTOM, PILLAR_ALPHA_TOP, (t0 + t1) * 0.5)
