@@ -62,7 +62,11 @@ var _refs_ready: bool = false
 
 
 func _ready() -> void:
+	theme = BannerfallTheme.get_theme()
 	_ensure_refs()
+	var menu_music := MenuMusicController.new()
+	menu_music.name = MenuMusicController.NODE_NAME
+	add_child(menu_music)
 	if _refs_ready:
 		_build_player_cards()
 		_build_enemy_buttons()
@@ -456,11 +460,11 @@ func _build_player_cards() -> void:
 		title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		title_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		header.add_child(title_box)
-		title_box.add_child(_make_label(definition.display_name, 19, COLOR_BRASS_BRIGHT))
+		title_box.add_child(_make_label(definition.display_name, 19, COLOR_BRASS_BRIGHT, &"HeadingLabel"))
 		var motto_label: Label = _make_label("\"%s\"" % definition.motto, 12, Color(0.8, 0.74, 0.58, 0.95))
 		motto_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		title_box.add_child(motto_label)
-		var marker: Label = _make_label("SELECTED", 10, COLOR_BRASS_BRIGHT)
+		var marker: Label = _make_label("SELECTED", 10, COLOR_BRASS_BRIGHT, &"KickerLabel")
 		marker.custom_minimum_size = Vector2(56, 0)
 		marker.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		marker.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -471,14 +475,14 @@ func _build_player_cards() -> void:
 		var traits: VBoxContainer = _make_vbox(1)
 		traits.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		column.add_child(traits)
-		traits.add_child(_make_label("STRENGTHS", 10, COLOR_GOOD))
+		traits.add_child(_make_label("STRENGTHS", 10, COLOR_GOOD, &"KickerLabel"))
 		for line: String in definition.strengths:
 			traits.add_child(_make_trait_row(line, COLOR_GOOD, 12))
 		var gap: Control = Control.new()
 		gap.custom_minimum_size = Vector2(0, 4)
 		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		traits.add_child(gap)
-		traits.add_child(_make_label("WEAKNESSES", 10, COLOR_BAD))
+		traits.add_child(_make_label("WEAKNESSES", 10, COLOR_BAD, &"KickerLabel"))
 		for line: String in definition.weaknesses:
 			traits.add_child(_make_trait_row(line, COLOR_BAD, 12))
 	# Random card: horizontal strip.
@@ -500,9 +504,9 @@ func _build_player_cards() -> void:
 		text_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		text_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(text_box)
-		text_box.add_child(_make_label("Random", 19, COLOR_BRASS_BRIGHT))
+		text_box.add_child(_make_label("Random", 19, COLOR_BRASS_BRIGHT, &"HeadingLabel"))
 		text_box.add_child(_make_label("Surprise me — the fates choose.", 13, Color(0.8, 0.82, 0.84, 0.95)))
-		var random_marker: Label = _make_label("SELECTED", 10, COLOR_BRASS_BRIGHT)
+		var random_marker: Label = _make_label("SELECTED", 10, COLOR_BRASS_BRIGHT, &"KickerLabel")
 		random_marker.custom_minimum_size = Vector2(56, 0)
 		random_marker.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		random_marker.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -669,7 +673,7 @@ func _make_roster_row(badge: String, caption: String, title: String, age_name: S
 	text_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	text_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(text_box)
-	text_box.add_child(_make_label(caption, 10, Color(0.74, 0.69, 0.56, 0.95)))
+	text_box.add_child(_make_label(caption, 10, Color(0.74, 0.69, 0.56, 0.95), &"KickerLabel"))
 	var value_row: HBoxContainer = _make_hbox(8)
 	text_box.add_child(value_row)
 	var title_label: Label = _make_label(title, 14, COLOR_TEXT)
@@ -767,9 +771,11 @@ func _make_trait_row(text: String, color: Color, font_size: int) -> HBoxContaine
 	return row
 
 
-func _make_label(text: String, font_size: int, color: Color) -> Label:
+func _make_label(text: String, font_size: int, color: Color, variation: StringName = &"") -> Label:
 	var label := Label.new()
 	label.text = text
+	if not variation.is_empty():
+		label.theme_type_variation = variation
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)

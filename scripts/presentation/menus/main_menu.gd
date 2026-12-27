@@ -47,7 +47,11 @@ const DESIGN_SIZE := Vector2(1600.0, 900.0)
 
 
 func _ready() -> void:
+	theme = BannerfallTheme.get_theme()
 	GameSettings.ensure_loaded()
+	var menu_music := MenuMusicController.new()
+	menu_music.name = MenuMusicController.NODE_NAME
+	add_child(menu_music)
 	_ensure_refs()
 	_setup_settings_overlay()
 	_apply_status_view()

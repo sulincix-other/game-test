@@ -299,6 +299,7 @@ mouse_filter = 1
 theme_override_constants/separation = 8
 
 [node name="VersionLabel" type="Label" parent="PageMargin/Page/TopBar"]
+theme_type_variation = &"KickerLabel"
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
@@ -350,6 +351,7 @@ theme_override_constants/separation = 1
 alignment = 1
 
 [node name="TitleLabel" type="Label" parent="PageMargin/Page/Header"]
+theme_type_variation = &"HeroTitleLabel"
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.957, 0.867, 0.635, 1)
@@ -362,6 +364,7 @@ text = "BANNERFALL"
 horizontal_alignment = 1
 
 [node name="SubtitleLabel" type="Label" parent="PageMargin/Page/Header"]
+theme_type_variation = &"SubtitleLabel"
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.8, 0.832, 0.875, 0.95)
@@ -427,6 +430,7 @@ mouse_filter = 2
 theme_override_constants/separation = 0
 
 [node name="SingleKicker" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishHeadingBox"]
+theme_type_variation = &"KickerLabel"
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.847, 0.722, 0.451, 1)
@@ -434,6 +438,7 @@ theme_override_font_sizes/font_size = 12
 text = "SINGLE-PLAYER  ·  SKIRMISH"
 
 [node name="SingleHeading" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishHeadingBox"]
+theme_type_variation = &"HeadingLabel"
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.945, 0.925, 0.875, 1)
@@ -446,7 +451,7 @@ mouse_filter = 2
 theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
 theme_override_constants/line_spacing = 2
 theme_override_font_sizes/font_size = 14
-text = "Age of Empires-style economy and army: chop forests for wood, gather stone, gold and food, raise a camp, train an army and destroy the enemy Campfire."
+text = "Age of Empires-style economy and army: chop forests for wood, gather stone, gold and food, raise a camp, train an army and destroy the enemy Town Center."
 autowrap_mode = 3
 
 [node name="SkirmishButton" type="Button" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
@@ -503,6 +508,7 @@ mouse_filter = 2
 theme_override_constants/separation = 0
 
 [node name="MultiKicker" type="Label" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow/MultiHeadingBox"]
+theme_type_variation = &"KickerLabel"
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.847, 0.722, 0.451, 1)
@@ -510,6 +516,7 @@ theme_override_font_sizes/font_size = 12
 text = "MULTIPLAYER  ·  ONLINE ROOMS"
 
 [node name="MultiHeading" type="Label" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow/MultiHeadingBox"]
+theme_type_variation = &"HeadingLabel"
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.945, 0.925, 0.875, 1)
@@ -546,6 +553,7 @@ layout_mode = 2
 mouse_filter = 2
 
 [node name="StatusLabel" type="Label" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/StatusSlot"]
+theme_type_variation = &"StrongLabel"
 unique_name_in_owner = true
 visible = false
 layout_mode = 1
@@ -574,6 +582,7 @@ theme_override_constants/margin_right = 24
 theme_override_constants/margin_bottom = 8
 
 [node name="FooterHintLabel" type="Label" parent="PageMargin/Page/FooterPanel/FooterMargin"]
+theme_type_variation = &"MutedLabel"
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2

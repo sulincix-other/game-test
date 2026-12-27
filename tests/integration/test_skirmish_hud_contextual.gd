@@ -317,19 +317,20 @@ func test_constructed_buildings_construction_progress_tabs_and_death_cleanup() -
 		assert_false(menu.get_header_status_label().text.strip_edges().is_empty(), "Field shows a status line (%s)" % menu.get_header_status_label().text)
 		assert_false(hud.is_train_panel_visible(), "Field hides Train page")
 		assert_false(hud.is_build_bar_visible(), "Field hides Build page")
-	# Campfire trains Workers and hosts Age: Train + Age.
+	# Starting Town Center trains Workers and hosts Age: Train + Age.
 	var own_buildings: Array = world.call("get_buildings", PLAYER)
-	var campfire: Variant = null
+	var town_center: Variant = null
 	for building: Variant in own_buildings:
 		var definition: Variant = building.call("get_definition") if building != null and is_instance_valid(building) else null
-		if definition != null and StringName(str(definition.get("building_id"))) == &"building.campfire":
-			campfire = building
+		if definition != null and StringName(str(definition.get("building_id"))) == &"building.town_center":
+			town_center = building
 			break
-	assert_not_null(campfire, "own Campfire exists")
-	if campfire != null:
-		await _select(match_scene, campfire)
-		assert_eq(menu.get_tab_ids(), [&"train", &"age"], "Campfire tabs are Train + Age")
-		assert_false(menu.get_tab_ids().has(&"research"), "Campfire hosts no technologies")
+	assert_not_null(town_center, "own Town Center exists")
+	if town_center != null:
+		await _select(match_scene, town_center)
+		assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero"].slice(0, menu.get_tab_ids().size()), "Town Center tabs start with Train + Age and may add Hero recall")
+		assert_true(menu.get_tab_ids().has(&"train") and menu.get_tab_ids().has(&"age"), "Town Center exposes Train and Age tabs")
+		assert_false(menu.get_tab_ids().has(&"research"), "Town Center hosts no technologies in Outpost Age")
 	# Watchtower exposes only its Upgrade tab.
 	var tower: Variant = _place_building(world, &"building.watchtower")
 	assert_not_null(tower, "Watchtower placed")
@@ -355,7 +356,7 @@ func test_constructed_buildings_construction_progress_tabs_and_death_cleanup() -
 	if not enemy_buildings.is_empty():
 		var enemy_camp: Variant = enemy_buildings[0]
 		await _select(match_scene, enemy_camp)
-		assert_true(menu.is_visible_in_tree(), "enemy Campfire selected")
+		assert_true(menu.is_visible_in_tree(), "enemy Town Center selected")
 		enemy_camp.call("get_state").call("apply_damage", 100000.0)
 		world.call("advance", 0.2)
 		selection.prune_invalid()
@@ -386,26 +387,21 @@ func _assert_band(hud: SkirmishHud, menu: SkirmishCommandMenu, viewport: Vector2
 	assert_true(menu.is_visible_in_tree(), "%s: CommandMenu visible for layout check" % label)
 	assert_true(viewport_rect.encloses(menu_rect), "%s: menu fits viewport (%s)" % [label, menu_rect])
 	assert_almost_eq(menu_rect.position.x, minimap_rect.end.x + 10.0, 0.6, "%s: menu starts 10 px right of minimap" % label)
-	assert_almost_eq(menu_rect.end.x, viewport.x - 20.0 - 44.0 - 8.0, 0.6, "%s: menu ends before the 44 px right slot" % label)
+	assert_almost_eq(menu_rect.end.x, viewport.x - 20.0, 0.6, "%s: menu ends at the 20 px right margin" % label)
 	assert_almost_eq(menu_rect.position.y, minimap_rect.position.y, 0.6, "%s: menu top aligns with minimap top" % label)
 	assert_almost_eq(menu_rect.end.y, minimap_rect.end.y, 0.6, "%s: menu bottom aligns with minimap bottom" % label)
 	assert_almost_eq(menu_rect.size.y, minimap_rect.size.y, 0.6, "%s: menu shares minimap height" % label)
 	assert_false(menu_rect.intersects(minimap_rect), "%s: menu never overlaps minimap" % label)
-	var title_rect: Rect2 = (hud.get_node(^"Root/TitleCard") as Control).get_global_rect()
-	var resource_rect: Rect2 = (hud.get_node(^"Root/ResourceBar") as Control).get_global_rect()
-	assert_false(menu_rect.intersects(title_rect), "%s: menu clear of TitleCard" % label)
-	assert_false(menu_rect.intersects(resource_rect), "%s: menu clear of ResourceBar" % label)
+	for other: Control in [hud.get_match_strip(), hud.get_top_right_bar(), hud.get_resource_column()]:
+		assert_not_null(other, "%s: %s exists" % [label, other.name if other != null else "HUD card"])
+		if other != null:
+			assert_false(menu_rect.intersects(other.get_global_rect()), "%s: menu clear of %s" % [label, other.name])
 	var toast: Control = hud.get_node(^"%FeedbackToast") as Control
 	if toast.visible:
 		assert_false(menu_rect.intersects(toast.get_global_rect()), "%s: menu clear of FeedbackToast" % label)
-	for slot: Control in [hud.get_combat_log_button(), hud.get_help_toggle_button(), hud.get_hud_toggle_button()]:
-		assert_not_null(slot, "%s: in-band slot button exists" % label)
-		if slot == null:
-			continue
-		var slot_rect: Rect2 = slot.get_global_rect()
-		assert_true(viewport_rect.encloses(slot_rect), "%s: %s inside viewport" % [label, slot.name])
-		assert_true(slot_rect.position.x >= menu_rect.end.x - 0.5, "%s: %s sits in the right slot" % [label, slot.name])
-		assert_false(menu_rect.intersects(slot_rect), "%s: %s never overlaps menu" % [label, slot.name])
+	for removed_name: String in ["CombatLogButton", "HelpToggleTile", "HudToggleTile"]:
+		assert_null(hud.find_child(removed_name, true, false), "%s: bottom-right button %s is absent" % [label, removed_name])
+	assert_false(hud._is_point_over_visible_card(Vector2(viewport.x - 6.0, viewport.y - 10.0)), "%s: bottom-right corner stays clean" % label)
 	assert_true(menu_rect.encloses(menu.get_tiles_grid().get_global_rect()), "%s: tiles grid inside menu" % label)
 	for tab_id: StringName in menu.get_tab_ids():
 		var tab_button: Button = menu.get_tab_button(tab_id)

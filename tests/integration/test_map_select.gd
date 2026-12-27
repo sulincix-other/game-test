@@ -98,6 +98,18 @@ func _push_button(position: Vector2, button: MouseButton, pressed: bool) -> void
 	get_scene_tree().root.push_input(event)
 
 
+func _push_motion(position: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = position
+	motion.global_position = position
+	get_scene_tree().root.push_input(motion)
+
+
+func _wait_frames(count: int = 3) -> void:
+	for _index: int in range(count):
+		await get_scene_tree().process_frame
+
+
 func _real_click(position: Vector2) -> void:
 	var window: Window = get_scene_tree().root
 	var motion := InputEventMouseMotion.new()
@@ -193,7 +205,7 @@ func test_cards_match_registry_archetypes() -> void:
 	assert_eq(screen.get_card_ids(), ids, "cards follow registry order")
 	assert_eq(screen.get_card_count(), ids.size(), "one card per archetype")
 	assert_true(ids.size() >= 1, "at least one archetype available")
-	assert_true(screen.get_title_text().contains("Harita"), "title names the map picker")
+	assert_true(screen.get_title_text().contains("Map"), "title names the map picker")
 	assert_false(screen.get_subtitle_text().is_empty(), "subtitle explains the picker")
 	assert_true(screen.get_footer_hint_text().contains(MatchSetupState.get_map_type_label()),
 		"footer hint shows the current selection")
@@ -433,13 +445,13 @@ func test_game_setup_opens_map_select_and_reflects_selection() -> void:
 		return
 	var default_label: String = MapTypeCatalog.get_label(MatchSetupState.get_map_type_id())
 	var type_button: Button = page.get_map_type_button()
-	assert_not_null(type_button, "Game Setup exposes Harita Seç button")
+	assert_not_null(type_button, "Game Setup exposes Select Map button")
 	if type_button == null:
 		return
-	assert_eq(type_button.text, "Harita Seç", "map type button label")
+	assert_eq(type_button.text, "Select Map", "map type button label")
 	assert_eq(page.get_map_type_name_text(), default_label, "Game Setup shows current type label")
 	assert_not_null(page.get_map_type_preview(), "Game Setup shows mini preview")
-	assert_true(page.get_summary_text().contains("Harita Türü: %s" % default_label), "summary shows map type")
+	assert_true(page.get_summary_text().contains("Map Type: %s" % default_label), "summary shows map type")
 	var opens: Array[int] = []
 	var navs: Array[String] = []
 	page.map_select_requested.connect(func() -> void:
@@ -447,8 +459,8 @@ func test_game_setup_opens_map_select_and_reflects_selection() -> void:
 	page.navigation_requested.connect(func(scene_path: String) -> void:
 		navs.append(scene_path))
 	await _click_control(type_button)
-	assert_eq(opens.size(), 1, "Harita Seç click emits map_select_requested")
-	assert_eq(navs.size(), 1, "Harita Seç requests map select scene")
+	assert_eq(opens.size(), 1, "Select Map click emits map_select_requested")
+	assert_eq(navs.size(), 1, "Select Map requests map select scene")
 	if not navs.is_empty():
 		assert_eq(navs[0], "res://scenes/menus/map_select.tscn", "opens map_select.tscn")
 	assert_true(page.is_inside_tree(), "navigation disabled keeps Game Setup loaded")
@@ -466,7 +478,7 @@ func test_game_setup_opens_map_select_and_reflects_selection() -> void:
 	if reopened == null:
 		return
 	assert_eq(reopened.get_map_type_name_text(), target_label, "Game Setup reflects chosen type label")
-	assert_true(reopened.get_summary_text().contains("Harita Türü: %s" % target_label),
+	assert_true(reopened.get_summary_text().contains("Map Type: %s" % target_label),
 		"summary reflects chosen type")
 	var preview: MapPreview = reopened.get_map_type_preview()
 	assert_not_null(preview)
@@ -482,7 +494,7 @@ func test_game_setup_opens_map_select_and_reflects_selection() -> void:
 	var select: NationSelect = await _spawn_control(SCENE_SELECT) as NationSelect
 	if select == null:
 		return
-	assert_true(select.get_setup_summary_text().contains("Harita Türü: %s" % target_label),
+	assert_true(select.get_setup_summary_text().contains("Map Type: %s" % target_label),
 		"nation select summary mirrors map type")
 	assert_true(select.press_start(), "Start proceeds with chosen map type")
 	assert_true(select.get_status_text().contains(target_label), "status line names the map type")
@@ -586,3 +598,296 @@ func _assert_layout_clean(viewport: Vector2i) -> void:
 					"%s card label '%s' width %.1f < min %.1f" % [tag, label.text.left(24), lrect.size.x, lmin.x])
 				assert_true(lrect.size.y + 1.5 >= lmin.y,
 					"%s card label '%s' height %.1f < min %.1f" % [tag, label.text.left(24), lrect.size.y, lmin.y])
+
+
+# --- Hero detail panel, card states and keyboard preview ---------------------
+
+func test_hero_detail_panel_and_card_states() -> void:
+	MatchSetupState.reset()
+	var screen: MapSelect = await _spawn_map_select()
+	if screen == null:
+		return
+	var ids: Array[StringName] = MapTypeCatalog.get_ids()
+	var selected_id: StringName = screen.get_selected_type_id()
+	var hero_panel: Control = screen.get_hero_panel()
+	assert_not_null(hero_panel, "hero detail panel exists")
+	if hero_panel == null:
+		return
+	assert_true(hero_panel.is_visible_in_tree(), "hero panel visible")
+	var hero_preview: MapPreview = screen.get_hero_preview()
+	assert_not_null(hero_preview, "hero preview exists")
+	if hero_preview != null:
+		assert_true(hero_preview.is_visible_in_tree(), "hero preview visible")
+		var hrect: Rect2 = hero_preview.get_global_rect()
+		assert_true(hrect.size.x > 300.0 and hrect.size.y > 200.0, "hero preview is large %s" % str(hrect.size))
+		assert_true(hero_panel.get_global_rect().encloses(hrect), "hero preview sits inside hero panel")
+		assert_eq(hero_preview.get_model(), MapPreview.build_draw_model(MapTypeCatalog.get_preview(selected_id)),
+			"hero preview shows the selected archetype")
+		assert_true(hero_preview.is_selected_state(), "hero preview flagged selected for current choice")
+		assert_true(hero_preview.ambient_motion, "hero preview animates gently")
+	assert_eq(screen.get_hero_type_id(), selected_id, "hero starts on the pending selection")
+	assert_eq(screen.get_hero_title_text(), MapTypeCatalog.get_label(selected_id), "hero title matches label")
+	var expected_desc: String = MapTypeCatalog.get_description(selected_id).strip_edges()
+	if not expected_desc.is_empty():
+		assert_eq(screen.get_hero_description_text(), expected_desc, "hero description matches registry")
+	var hero_model: Dictionary = MapPreview.build_draw_model(MapTypeCatalog.get_preview(selected_id))
+	assert_true(screen.get_hero_players_text().begins_with("Recommended: "), "hero names recommended players")
+	assert_true(screen.get_hero_players_text().ends_with(hero_model["recommended_players"] as String),
+		"hero player count comes from the preview model")
+	var chip_texts: Array[String] = screen.get_hero_chip_texts()
+	assert_true(chip_texts.has(hero_model["biome_label"] as String), "hero shows biome chip")
+	for tag: String in MapTypeCatalog.get_tags(selected_id):
+		var cleaned: String = tag.strip_edges()
+		if not cleaned.is_empty():
+			assert_true(chip_texts.has(cleaned), "hero chip lists tag %s" % cleaned)
+	var select_button: Button = screen.get_hero_select_button()
+	assert_not_null(select_button, "hero Select button exists")
+	if select_button != null:
+		assert_true(hero_panel.get_global_rect().encloses(select_button.get_global_rect()), "Select button inside hero panel")
+		assert_false(select_button.disabled, "hero Select button is enabled")
+		assert_eq(select_button.focus_mode, Control.FOCUS_ALL, "hero Select button is keyboard focusable")
+	assert_eq(screen.get_hero_select_button_text(), MapSelect.HERO_BUTTON_SELECTED_TEXT, "selected type shows Selected")
+	assert_true(screen.is_hero_selected_state(), "hero selected state mirrors MatchSetupState")
+	var state_badge: Label = screen.get_hero_state_badge()
+	assert_not_null(state_badge, "hero state badge exists")
+	if state_badge != null:
+		assert_true(state_badge.is_visible_in_tree(), "selected hero shows badge")
+	assert_true(screen.get_picker_count_text().contains(str(ids.size())), "picker count names registry size")
+	for map_type_id: StringName in ids:
+		var card: Button = screen.get_card(map_type_id)
+		assert_not_null(card)
+		if card == null:
+			continue
+		assert_false(card.disabled, "card %s is not a disabled placeholder" % String(map_type_id))
+		assert_eq(card.focus_mode, Control.FOCUS_ALL, "card %s accepts keyboard focus" % String(map_type_id))
+		assert_true(card.is_visible_in_tree(), "card %s visible" % String(map_type_id))
+		assert_eq(card.tooltip_text, "", "card tooltip removed to keep the picker uncluttered")
+		var preview: MapPreview = screen.get_card_preview(map_type_id)
+		var model: Dictionary = preview.get_model() if preview != null else {}
+		assert_eq(model.get("has_data", false), true, "card %s preview has archetype data" % String(map_type_id))
+		assert_true((model.get("shoreline", []) as Array).size() >= 1, "card %s preview has shoreline" % String(map_type_id))
+		assert_true((model.get("forests", []) as Array).size() >= 1, "card %s preview has forests" % String(map_type_id))
+		assert_true((model.get("markers", []) as Array).size() >= 2, "card %s preview has markers" % String(map_type_id))
+	var selected_card: Button = screen.get_card(selected_id)
+	var selected_preview: MapPreview = screen.get_card_preview(selected_id)
+	if selected_card != null:
+		assert_true(selected_card.button_pressed, "selected card is highlighted")
+		var selected_badge: Label = _first_label(selected_card, "SelectedBadge")
+		assert_not_null(selected_badge, "selected card has badge")
+		if selected_badge != null:
+			assert_true(selected_badge.is_visible_in_tree(), "selected card badge visible")
+	if selected_preview != null:
+		assert_true(selected_preview.is_selected_state(), "selected card preview flagged selected")
+	# Hovering another card previews it in the hero panel without changing the
+	# pending selection; leaving the card keeps the preview (sticky detail pane).
+	var alt_id: StringName = _alternate_type_id()
+	var alt_card: Button = screen.get_card(alt_id)
+	assert_not_null(alt_card)
+	if alt_card == null:
+		return
+	var scroll: ScrollContainer = screen.get_node(^"%CardsScroll") as ScrollContainer
+	scroll.ensure_control_visible(alt_card)
+	await _wait_frames(3)
+	var hover_pos: Vector2 = alt_card.get_global_rect().get_center()
+	_push_motion(hover_pos)
+	await _wait_frames(4)
+	assert_eq(screen.get_hero_type_id(), alt_id, "hovering a card previews it in the hero panel")
+	assert_eq(screen.get_hero_select_button_text(), MapSelect.HERO_BUTTON_SELECT_TEXT, "previewed card offers Select")
+	assert_false(screen.is_hero_selected_state(), "previewed card is not marked as the current selection")
+	if state_badge != null:
+		assert_false(state_badge.is_visible_in_tree(), "badge hidden while previewing another card")
+	if hero_preview != null:
+		assert_eq(hero_preview.get_model(), MapPreview.build_draw_model(MapTypeCatalog.get_preview(alt_id)),
+			"hero preview shows hovered archetype")
+		assert_false(hero_preview.is_selected_state(), "hero ring clears while previewing another card")
+	var alt_preview: MapPreview = screen.get_card_preview(alt_id)
+	if alt_preview != null:
+		assert_true(alt_preview.is_hover_state(), "hovered card preview flagged hovered")
+		assert_false(alt_preview.is_selected_state(), "hovered card is not flagged selected")
+	if selected_preview != null:
+		assert_true(selected_preview.is_selected_state(), "selected card stays marked during preview")
+	_push_motion(Vector2(4.0, 4.0))
+	await _wait_frames(4)
+	assert_eq(screen.get_hero_type_id(), alt_id, "detail pane keeps the previewed card after hover ends")
+	if alt_preview != null:
+		assert_false(alt_preview.is_hover_state(), "hover flag clears when the pointer leaves")
+	assert_eq(MatchSetupState.get_map_type_id(), selected_id, "hover never changes the pending selection")
+	assert_true(screen.preview_card(alt_id), "preview_card accepts a known archetype")
+	assert_false(screen.preview_card(&"definitely_not_a_map_type"), "preview_card rejects unknown ids")
+	var selections: Array[StringName] = []
+	var navigations: Array[String] = []
+	screen.selection_made.connect(func(map_type_id: StringName) -> void:
+		selections.append(map_type_id))
+	screen.navigation_requested.connect(func(scene_path: String) -> void:
+		navigations.append(scene_path))
+	if select_button != null:
+		await _click_control(select_button)
+	assert_eq(MatchSetupState.get_map_type_id(), alt_id, "hero Select button commits the previewed archetype")
+	assert_eq(selections.size(), 1, "hero Select emits selection_made once")
+	if not selections.is_empty():
+		assert_eq(selections[0], alt_id, "hero Select emits the previewed archetype")
+	assert_eq(navigations.size(), 1, "hero Select returns to Game Setup")
+	if not navigations.is_empty():
+		assert_eq(navigations[0], MapSelect.SCENE_GAME_SETUP, "hero Select navigates to Game Setup")
+	assert_eq(screen.get_hero_select_button_text(), MapSelect.HERO_BUTTON_SELECTED_TEXT, "button flips to Selected")
+	assert_true(screen.is_hero_selected_state(), "hero selected state follows new selection")
+	if state_badge != null:
+		assert_true(state_badge.is_visible_in_tree(), "badge visible after selecting")
+	if alt_card != null:
+		assert_true(alt_card.button_pressed, "newly selected card highlighted")
+	var alt_badge: Label = _first_label(alt_card, "SelectedBadge")
+	if alt_badge != null:
+		assert_true(alt_badge.is_visible_in_tree(), "newly selected card badge visible")
+	if selected_card != null:
+		assert_false(selected_card.button_pressed, "previous card unhighlighted")
+	var all_text: String = _collect_text(screen)
+	assert_false(all_text.contains("..."), "screen copy never uses ASCII ellipsis truncation")
+	assert_false(all_text.contains("…"), "screen copy never uses an ellipsis character")
+	assert_true(screen.get_hero_type_id() == alt_id, "hero remains on committed card")
+
+
+func test_keyboard_arrows_preview_cards_and_enter_selects() -> void:
+	MatchSetupState.reset()
+	var screen: MapSelect = await _spawn_map_select()
+	if screen == null:
+		return
+	var ids: Array[StringName] = MapTypeCatalog.get_ids()
+	assert_true(ids.size() >= 1, "registry has archetypes")
+	if ids.is_empty():
+		return
+	var first_id: StringName = ids[0]
+	var first_card: Button = screen.get_card(first_id)
+	first_card.grab_focus()
+	await _wait_frames(3)
+	assert_eq(get_scene_tree().root.gui_get_focus_owner(), first_card, "first card receives focus")
+	if ids.size() >= 2:
+		await _push_key(KEY_RIGHT)
+		var second_card: Button = screen.get_card(ids[1])
+		assert_eq(get_scene_tree().root.gui_get_focus_owner(), second_card, "Right arrow moves focus to the next card")
+		assert_eq(screen.get_hero_type_id(), ids[1], "focused card previews in hero panel")
+		var second_preview: MapPreview = screen.get_card_preview(ids[1])
+		if second_preview != null:
+			assert_true(second_preview.is_focus_state(), "focused card preview flagged focused")
+	if ids.size() >= 4:
+		await _push_key(KEY_DOWN)
+		var below_card: Button = screen.get_card(ids[3])
+		assert_eq(get_scene_tree().root.gui_get_focus_owner(), below_card, "Down arrow moves focus to the next row")
+		assert_eq(screen.get_hero_type_id(), ids[3], "hero follows keyboard focus down")
+		await _push_key(KEY_LEFT)
+		var left_card: Button = screen.get_card(ids[2])
+		assert_eq(get_scene_tree().root.gui_get_focus_owner(), left_card, "Left arrow moves focus back a column")
+		assert_eq(screen.get_hero_type_id(), ids[2], "hero follows keyboard focus left")
+		await _push_key(KEY_UP)
+		assert_eq(get_scene_tree().root.gui_get_focus_owner(), first_card, "Up arrow returns to the first row")
+		assert_eq(screen.get_hero_type_id(), first_id, "hero follows keyboard focus up")
+		await _push_key(KEY_RIGHT)
+	var target_id: StringName = ids[1] if ids.size() >= 2 else ids[0]
+	var target_card: Button = screen.get_card(target_id)
+	target_card.grab_focus()
+	await _wait_frames(3)
+	var selections: Array[StringName] = []
+	var navigations: Array[String] = []
+	screen.selection_made.connect(func(map_type_id: StringName) -> void:
+		selections.append(map_type_id))
+	screen.navigation_requested.connect(func(scene_path: String) -> void:
+		navigations.append(scene_path))
+	await _push_key(KEY_ENTER)
+	assert_eq(MatchSetupState.get_map_type_id(), target_id, "Enter commits the focused card")
+	assert_eq(selections.size(), 1, "Enter emits selection_made once")
+	if not selections.is_empty():
+		assert_eq(selections[0], target_id, "Enter emits the focused archetype")
+	assert_eq(navigations.size(), 1, "Enter returns to Game Setup")
+	if not navigations.is_empty():
+		assert_eq(navigations[0], MapSelect.SCENE_GAME_SETUP, "Enter navigates to Game Setup")
+	assert_eq(screen.get_hero_type_id(), target_id, "hero shows the committed card")
+	assert_true(screen.is_hero_selected_state(), "hero reports selected state after Enter")
+	assert_eq(screen.get_hero_select_button_text(), MapSelect.HERO_BUTTON_SELECTED_TEXT, "hero button flips to Selected")
+
+
+func test_grid_budget_scrolls_for_many_cards_without_overlap() -> void:
+	for viewport: Vector2i in [Vector2i(1600, 900), Vector2i(1280, 720)]:
+		await _assert_grid_budget(viewport)
+
+
+func _assert_grid_budget(viewport: Vector2i) -> void:
+	MatchSetupState.reset()
+	var screen: MapSelect = await _spawn_map_select(viewport)
+	if screen == null:
+		return
+	var tag: String = "%dx%d" % [viewport.x, viewport.y]
+	var scroll: ScrollContainer = screen.get_node(^"%CardsScroll") as ScrollContainer
+	var grid: GridContainer = screen.get_node(^"%CardsGrid") as GridContainer
+	var hero_panel: Control = screen.get_hero_panel()
+	var footer: Control = screen.get_node(^"PageMargin/Page/Footer") as Control
+	assert_eq(grid.columns, MapSelect.COLUMNS, "%s picker uses two columns" % tag)
+	assert_true(scroll.follow_focus, "%s scroll follows keyboard focus" % tag)
+	assert_eq(scroll.horizontal_scroll_mode, ScrollContainer.SCROLL_MODE_DISABLED, "%s no horizontal scroll" % tag)
+	var scroll_rect: Rect2 = scroll.get_global_rect()
+	assert_true(scroll_rect.end.y <= footer.get_global_rect().position.y + 0.5, "%s card area stays above footer" % tag)
+	assert_true(scroll_rect.position.x >= hero_panel.get_global_rect().end.x - 0.5, "%s card area stays right of hero panel" % tag)
+	assert_false(scroll_rect.intersects(hero_panel.get_global_rect()), "%s card area avoids hero panel" % tag)
+	var rects: Array[Rect2] = []
+	var ids: Array[StringName] = screen.get_card_ids()
+	for map_type_id: StringName in ids:
+		var card: Button = screen.get_card(map_type_id)
+		if card == null:
+			continue
+		var rect: Rect2 = card.get_global_rect()
+		assert_true(rect.size.x >= 160.0, "%s card %s keeps readable width" % [tag, String(map_type_id)])
+		assert_true(rect.size.y + 0.5 >= MapSelect.CARD_MIN_HEIGHT, "%s card %s keeps minimum height" % [tag, String(map_type_id)])
+		for other: Rect2 in rects:
+			assert_false(rect.intersects(other), "%s card %s overlaps another card" % [tag, String(map_type_id)])
+		rects.append(rect)
+	# Twelve archetypes fit into six scrollable rows instead of clipping.
+	var rows_twelve: int = ceili(12.0 / float(MapSelect.COLUMNS))
+	var needed_twelve: float = float(rows_twelve) * MapSelect.CARD_MIN_HEIGHT + float(rows_twelve - 1) * float(MapSelect.CARD_SEPARATION)
+	assert_true(needed_twelve > scroll_rect.size.y, "%s 12-archetype grid needs scrolling rather than clipping" % tag)
+	var rows_five: int = ceili(5.0 / float(MapSelect.COLUMNS))
+	var needed_five: float = float(rows_five) * MapSelect.CARD_MIN_HEIGHT + float(rows_five - 1) * float(MapSelect.CARD_SEPARATION)
+	assert_true(needed_five <= scroll_rect.size.y, "%s 5-archetype grid fits without scrolling" % tag)
+	var grid_min: Vector2 = grid.get_combined_minimum_size()
+	var bar: VScrollBar = scroll.get_v_scroll_bar()
+	if grid_min.y <= scroll_rect.size.y + 1.0:
+		assert_true(bar.max_value <= bar.page + 1.0, "%s no hidden vertical overflow when grid fits" % tag)
+	else:
+		assert_true(bar.max_value > bar.page + 1.0, "%s scrollbar active when grid exceeds the card area" % tag)
+		assert_true(scroll_rect.size.x >= grid_min.x + bar.size.x - 1.0 or grid_min.x <= scroll_rect.size.x,
+			"%s grid width fits scroll viewport" % tag)
+		scroll.scroll_vertical = int(bar.max_value)
+		await _wait_frames(3)
+		var last_card: Button = screen.get_card(ids[ids.size() - 1])
+		if last_card != null:
+			var last_rect: Rect2 = last_card.get_global_rect()
+			assert_true(last_rect.end.y <= scroll_rect.end.y + 2.0, "%s last card reachable by scrolling" % tag)
+			assert_true(last_rect.position.y >= scroll_rect.position.y - 2.0, "%s last card fully visible at scroll end" % tag)
+		scroll.scroll_vertical = 0
+		await _wait_frames(2)
+
+
+func test_game_setup_map_card_preview_uses_upgraded_layers() -> void:
+	var page: GameSetup = await _spawn_control(SCENE_SETUP) as GameSetup
+	if page == null:
+		return
+	var preview: MapPreview = page.get_map_type_preview()
+	assert_not_null(preview, "Game Setup map card preview exists")
+	if preview == null:
+		return
+	var type_id: StringName = MatchSetupState.get_map_type_id()
+	var expected: Dictionary = MapPreview.build_draw_model(MapTypeCatalog.get_preview(type_id))
+	assert_eq(preview.get_model(), expected, "Game Setup preview model shows current archetype")
+	assert_true((expected["shoreline"] as Array).size() >= 1, "Game Setup preview draws shorelines")
+	assert_true((expected["forests"] as Array).size() >= 1, "Game Setup preview draws forests")
+	assert_true((expected["markers"] as Array).size() >= 2, "Game Setup preview draws markers")
+	var rect: Rect2 = preview.get_global_rect()
+	assert_true(rect.size.x >= 200.0 and rect.size.y >= 110.0, "Game Setup preview is large enough %s" % str(rect.size))
+	var card: Control = page.get_node(^"PageMargin/Page/Body/LeftColumn/MapTypeCard") as Control
+	assert_true(card.get_global_rect().encloses(rect), "preview stays inside the map type card")
+	var target_id: StringName = _alternate_type_id()
+	if MatchSetupState.set_map_type(target_id):
+		var reopened: GameSetup = await _spawn_control(SCENE_SETUP) as GameSetup
+		if reopened != null:
+			var reopened_preview: MapPreview = reopened.get_map_type_preview()
+			assert_not_null(reopened_preview)
+			if reopened_preview != null:
+				assert_eq(reopened_preview.get_model(), MapPreview.build_draw_model(MapTypeCatalog.get_preview(target_id)),
+					"Game Setup preview redraws the chosen archetype")

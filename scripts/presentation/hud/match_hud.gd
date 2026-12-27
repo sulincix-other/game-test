@@ -52,6 +52,7 @@ var _toast_error_style: StyleBox
 
 
 func _ready() -> void:
+	($Root as Control).theme = BannerfallTheme.get_theme()
 	_enemy_panel.set_team_style(ENEMY_ACCENT, ENEMY_SUBTITLE_TEXT)
 	_capture_toast_styles()
 	_apply_map_subtitle()

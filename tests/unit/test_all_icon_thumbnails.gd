@@ -11,7 +11,7 @@ extends "res://tests/framework/test_case.gd"
 const HUD_SCENE_PATH: String = "res://scenes/ui/skirmish_hud.tscn"
 
 const BUILDABLE_IDS: Array[StringName] = [
-	&"building.campfire", &"building.resource_camp", &"building.barracks",
+	&"building.campfire", &"building.house", &"building.resource_camp", &"building.barracks",
 	&"building.archery_range", &"building.stable", &"building.workshop",
 	&"building.watchtower", &"building.blacksmith", &"building.healing_shrine",
 	&"building.wooden_wall", &"building.stone_wall", &"building.market",
@@ -183,7 +183,10 @@ func _assert_name_under_render(button: Button, label: Label, render: TextureRect
 	assert_true(tile_rect.encloses(label.get_global_rect()), "%s: name label inside tile" % context)
 	assert_true(label.get_global_rect().position.y >= render.get_global_rect().end.y - 0.5, "%s: name sits beneath the render" % context)
 	assert_true(label.get_global_rect().size.y >= 12.0, "%s: name row is tall enough to read" % context)
-	assert_true(label.clip_text, "%s: long names clip with ellipsis instead of overflowing" % context)
+	assert_false(label.clip_text, "%s: name label never clips its text" % context)
+	assert_eq(label.text_overrun_behavior, TextServer.OVERRUN_NO_TRIMMING, "%s: name label never abbreviates" % context)
+	assert_eq(label.autowrap_mode, TextServer.AUTOWRAP_WORD_SMART, "%s: name label wraps long names" % context)
+	assert_true(label.get_visible_line_count() >= label.get_line_count(), "%s: every name line stays visible" % context)
 	assert_not_null(render.texture, "%s: render slot has a texture" % context)
 	assert_false(button.tooltip_text.strip_edges().is_empty(), "%s: tile keeps its tooltip" % context)
 

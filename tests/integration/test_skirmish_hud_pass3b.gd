@@ -10,8 +10,12 @@ const ENEMY: int = 2
 const VIEWPORT_RECT := Rect2(0.0, 0.0, 1600.0, 900.0)
 
 
-func _spawn_match() -> SkirmishMatch:
+func _spawn_match(options: Dictionary = {}) -> SkirmishMatch:
 	MatchSetupState.reset()
+	var spawn_options: Dictionary = {"fog_of_war_enabled": false}
+	for key: Variant in options.keys():
+		spawn_options[key] = options[key]
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 317, &"duel", spawn_options)
 	var packed: PackedScene = load(MATCH_SCENE_PATH) as PackedScene
 	var match_scene: SkirmishMatch = packed.instantiate() as SkirmishMatch
 	add_root_node(match_scene)
@@ -54,6 +58,14 @@ func _real_click(position: Vector2) -> void:
 
 func _click_control(control: Control) -> void:
 	await _real_click(control.get_global_rect().get_center())
+
+
+func _press_input_action(action_name: StringName) -> void:
+	var event := InputEventAction.new()
+	event.action = action_name
+	event.pressed = true
+	get_scene_tree().root.push_input(event)
+	await get_scene_tree().process_frame
 
 
 func _real_wheel(position: Vector2, button: MouseButton) -> void:
@@ -214,12 +226,12 @@ func test_match_wires_seed_subtitle_nations_minimap_water_audio_and_providers() 
 	assert_false(hud.is_combat_log_open(), "combat log closed at match start")
 	var menu: SkirmishCommandMenu = hud.get_command_menu()
 	assert_false(menu.is_visible_in_tree(), "CommandMenu hidden at match start (clean HUD)")
-	# The Campfire hosts Train + Age; research is hosted by other buildings only.
-	var campfire: Variant = _owned_building(world, &"building.campfire")
-	assert_not_null(campfire, "player starts with a Campfire")
-	await _selected_one(match_scene, campfire)
-	assert_eq(menu.get_tab_ids(), [&"train", &"age"], "Campfire hosts Train and Age tabs only")
-	assert_false(menu.get_tab_ids().has(&"research"), "no global research panel/tab on the Campfire")
+	# The starting Town Center hosts Train + Age; research is hosted by other buildings only.
+	var town_center: Variant = _owned_building(world, &"building.town_center")
+	assert_not_null(town_center, "player starts with a Town Center")
+	await _selected_one(match_scene, town_center)
+	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero"], "Town Center hosts Train, Age and Hero recall tabs")
+	assert_false(menu.get_tab_ids().has(&"research"), "no global research panel/tab on the Town Center")
 	assert_false(hud.is_controls_card_visible(), "controls help is folded away by default")
 
 
@@ -274,7 +286,7 @@ func test_research_flow_hosted_real_clicks_progress_completion_and_esc() -> void
 	assert_true(elapsed > 0.0, "research completes through world.advance")
 	match_scene.refresh_hud()
 	await wait_physics_frames(2)
-	assert_true(hud.get_feedback_text().contains("Agriculture research complete."), "completion feedback shown")
+	assert_true(hud.get_feedback_text().contains("Agriculture research complete."), "completion feedback shown (%s)" % hud.get_feedback_text())
 	assert_eq(hud.get_active_research_text(), "", "active label clears when research completes")
 	row = menu.get_tile_button("tech.agriculture")
 	var done_badge: Label = _tile_badge(menu, "tech.agriculture")
@@ -313,11 +325,12 @@ func test_age_advance_real_click_progress_completion_and_icon() -> void:
 	var world: Variant = match_scene.get_world()
 	var hud: SkirmishHud = match_scene.get_hud()
 	var menu: SkirmishCommandMenu = hud.get_command_menu()
-	var campfire: Variant = _owned_building(world, &"building.campfire")
-	await _selected_one(match_scene, campfire)
+	var town_center: Variant = _owned_building(world, &"building.town_center")
+	assert_not_null(town_center, "player starts with a Town Center for the age flow")
+	await _selected_one(match_scene, town_center)
 	await _click_control(menu.get_tab_button(&"age"))
 	await wait_physics_frames(2)
-	assert_eq(menu.get_active_tab(), &"age", "Age tab active on the Campfire")
+	assert_eq(menu.get_active_tab(), &"age", "Age tab active on the Town Center")
 	var age_button: Button = menu.get_tile_button(hud.get_age_tile_id())
 	assert_not_null(age_button, "next-age tile exists")
 	var outpost_texture: Texture2D = SkirmishHudIcons.get_icon(hud.get_age_icon_key())
@@ -433,7 +446,7 @@ func test_enemy_selection_counter_hints_and_safe_fallback() -> void:
 			assert_true(building_status.contains("Counter with: "), "building hint uses the counter prefix")
 		assert_false(hud.is_upgrade_option_visible(), "enemy building has no upgrade button")
 		assert_false(menu.get_tab_ids().has(&"upgrade"), "enemy building exposes no Upgrade tab")
-		assert_true(hud.get_selection_title().contains("Campfire"), "enemy campfire selection title")
+		assert_true(hud.get_selection_title().contains("Town Center"), "enemy Town Center selection title (%s)" % hud.get_selection_title())
 
 
 func test_combat_log_paged_toggle_wheel_and_world_feedback() -> void:
@@ -443,20 +456,26 @@ func test_combat_log_paged_toggle_wheel_and_world_feedback() -> void:
 	var menu: SkirmishCommandMenu = hud.get_command_menu()
 	var rig: RtsCameraController = match_scene.get_camera_rig()
 	assert_false(hud.is_combat_log_open(), "combat log closed by default")
-	EventBus.publish(&"combat_hit", {"attacker_id": 3, "target_id": 9, "damage": 24.0, "position": Vector3.ZERO})
+	EventBus.publish(&"combat_hit", {"attacker_id": 3, "target_id": 9, "damage": 24.0, "position": Vector3.ZERO, "target_owner_player_id": PLAYER})
 	EventBus.publish(&"map_event_started", {"event_id": &"event_storm", "position": Vector3(2.0, 0.0, 3.0), "severity": 0.75, "duration": 12.0, "label": "Storm"})
 	match_scene.refresh_hud()
 	await wait_physics_frames(3)
-	var log_button: Button = hud.get_combat_log_button()
-	await _click_control(log_button)
-	assert_true(hud.is_combat_log_open(), "real click on the in-band Log button opens the log section")
+	for removed_name: String in ["CombatLogButton", "HelpToggleTile", "HudToggleTile"]:
+		assert_null(hud.find_child(removed_name, true, false), "bottom-right button %s is removed from the HUD" % removed_name)
+	# The bottom-right log button is gone; the optional toggle_combat_log input
+	# action bridge opens the log inside the CommandMenu.
+	InputMap.add_action(&"toggle_combat_log")
+	await _press_input_action(&"toggle_combat_log")
+	assert_true(hud.is_combat_log_open(), "toggle_combat_log action opens the log section")
 	assert_true(menu.is_visible_in_tree(), "log renders inside the integrated CommandMenu")
 	assert_eq(menu.get_context(), &"log", "log overrides the menu context")
 	assert_eq(menu.get_view().get("mode", ""), "list", "log uses compact list rows")
 	var menu_rect: Rect2 = menu.get_global_rect()
 	assert_true(VIEWPORT_RECT.encloses(menu_rect), "log section fits inside the minimap band (%s)" % menu_rect)
-	var resource_rect: Rect2 = (hud.get_node(^"Root/ResourceBar") as Control).get_global_rect()
-	assert_false(menu_rect.intersects(resource_rect), "log section clear of the resource bar")
+	var column_rect: Rect2 = hud.get_resource_column().get_global_rect()
+	assert_false(menu_rect.intersects(column_rect), "log section clear of the minimap resource column")
+	var strip_rect: Rect2 = hud.get_match_strip().get_global_rect()
+	assert_false(menu_rect.intersects(strip_rect), "log section clear of the objective strip")
 	var texts: Array[String] = hud.get_combat_log_entry_texts()
 	assert_true(_any_contains(texts, "hits Entity 9"), "combat hit text logged (%s)" % str(texts))
 	assert_true(_any_contains(texts, "event_storm"), "map event text logged (%s)" % str(texts))
@@ -476,7 +495,7 @@ func test_combat_log_paged_toggle_wheel_and_world_feedback() -> void:
 	newest_label = newest_row.find_child("RowLabel", true, false) as Label
 	assert_true(newest_label != null and newest_label.text.contains("Unknown technology."), "live feedback becomes the newest row")
 	for index: int in range(12):
-		EventBus.publish(&"combat_hit", {"attacker_id": 3, "target_id": 9 + index, "damage": 10.0, "position": Vector3.ZERO})
+		EventBus.publish(&"combat_hit", {"attacker_id": 3, "target_id": 9 + index, "damage": 10.0, "position": Vector3.ZERO, "target_owner_player_id": PLAYER})
 	match_scene.refresh_hud()
 	await wait_physics_frames(3)
 	texts = hud.get_combat_log_entry_texts()
@@ -497,13 +516,14 @@ func test_combat_log_paged_toggle_wheel_and_world_feedback() -> void:
 	await _real_wheel(center, MOUSE_BUTTON_WHEEL_UP)
 	assert_eq(menu.get_page(), 0, "wheel up returns to the newest rows")
 	assert_almost_eq(float(rig.get("_distance_target")), zoom_before, 0.001, "wheel up over the menu does not zoom")
-	# Toggling the Log button closes the section and restores the clean HUD.
-	await _click_control(log_button)
-	assert_false(hud.is_combat_log_open(), "Log button toggles the log section closed")
+	# Toggling the input action closes the section and restores the clean HUD.
+	await _press_input_action(&"toggle_combat_log")
+	assert_false(hud.is_combat_log_open(), "toggle_combat_log action closes the log section")
 	assert_false(menu.is_visible_in_tree(), "clean HUD hides the menu once the log closes")
-	await _click_control(log_button)
-	assert_true(hud.is_combat_log_open(), "Log button reopens the section")
+	await _press_input_action(&"toggle_combat_log")
+	assert_true(hud.is_combat_log_open(), "toggle_combat_log action reopens the section")
 	assert_eq(menu.get_all_tile_ids().size(), 8, "reopened log keeps the latest 8 entries")
+	InputMap.erase_action(&"toggle_combat_log")
 	hud.set_combat_log_open(false)
 	await wait_physics_frames(2)
 

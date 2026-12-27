@@ -131,7 +131,7 @@ func test_game_tab_widgets_apply_emit_and_persist() -> void:
 		"Pan speed", "Edge pan", "Zoom speed", "Rotate speed",
 		"Master volume", "Music volume", "SFX volume", "100%",
 		"Show controls card in match", "Start match with HUD visible",
-		"Persistent control hints in the top-right of the skirmish HUD",
+		"Persistent control hints in the skirmish command menu",
 		"Match rules live in Game Setup.",
 		"Changes are saved automatically.", "Windowed", "Fullscreen",
 		"Reset defaults", "Done", "×1.00",

@@ -8,6 +8,17 @@ Follow-up pass (building tiles): tiles are 72x80 with a 3D building render in pl
 building glyph and the building's name written under every tile. See
 `docs/integration/hud_building_tiles.md` and section 2.1 below.
 
+Follow-up pass (all-3D icons + premium upgrade tile): every grid tile category now uses a cached
+3D thumbnail (buildings, units, worker specs, tech/research, ages, upgrade target, multi selection)
+and the upgrade tile has a warm gold frame, corner brackets, chevron badge, `UPGRADE` tag and a
+larger render slot. See `docs/integration/all_3d_icons.md` and section 2.1 below.
+
+Follow-up pass (Town Center + Campfire outpost): `building.town_center` is now the settlement root
+and heads the Build page (3D keep thumbnail, 350w 120s, lock dims until affordable); `building.campfire`
+is the second tile (50w rest/heal outpost, requires Town Center, no train/drop-off/age tabs). The
+Age tab and HUD age host now resolve to Town Center; the Campfire selection card shows `Heals 3/s`
+with a warm orange ground aura. See `docs/integration/town_center_and_campfire.md`.
+
 ## 1. Layout
 
 One `CommandMenu` (`PanelContainer` -> `SkirmishCommandMenu`) is docked in the bottom band to the
@@ -59,9 +70,9 @@ CommandMenu (PanelContainer, SkirmishCommandMenu)
   px, plus 8 px margins = 214 px minimum inside the fixed 216 px band.
 - Tile anatomy (`Tile_<id>`, 72x80, `Button.icon = null`, `Button.text = ""`):
   - `TileRender` (`TextureRect`, 68x47 at top, `EXPAND_IGNORE_SIZE`, `KEEP_ASPECT_CENTERED`,
-    linear+mipmaps, mouse ignore): cached 3D building thumbnail for building tiles, otherwise the
-    2D `SkirmishHudIcons` glyph. 2D fallback is used while a capture is pending and in
-    headless/dummy renderers.
+    linear+mipmaps, mouse ignore): cached 3D thumbnail for every tile category (building/unit
+    models or procedural icon props); 2D `SkirmishHudIcons` glyph while a capture is pending and
+    in headless/dummy renderers. Upgrade tiles use a taller 68x50 slot.
   - `NameLabel` (`Label`, 70x13 directly under the render, 9 px, centred, clip + ellipsis):
     `tile.name` - building `definition.display_name` (e.g. `Barracks`, `Resource Camp`), or the
     unit/tech/age/spec name on non-building tiles. Long building names (`Dawnspire Sanctum`,
@@ -71,6 +82,13 @@ CommandMenu (PanelContainer, SkirmishCommandMenu)
     (3 costs), 7/7/1 (4 costs), 6/6/1 fallback; separation is `(n-1) * sep`.
   - Overlays: `BadgeLabel` (`●` placing, `×N` multi count, `38%` progress, `✓` researched,
     `MAX`), `MiniBar` profile bar, grey `LockIcon` on dimmed tiles.
+  - Upgrade tile (`action == "upgrade"` / `id == "upgrade"`): same 72x80 footprint with a 68x50
+    render slot, a 70x12 `NameLabel` at y 50..62, plus `UpgradeAura` (warm radial glow),
+    `UpgradeDecor` (drawn gold frame, corner brackets, top `UPGRADE` pill, chevron badge),
+    `UpgradeTag` (`UPGRADE` label) and `CostBacking`. Styles come from
+    `SkirmishCommandMenuTiles.upgrade_styleboxes()` (gold/amber border + glow; green for
+    active/researched/disabled variants). While a state badge (`62%`, `✓`) is shown the tag pill
+    hides so text never overlaps.
 - Tiles carry no paragraph text; cost/description/block reason live in the tooltip built by
   `SkirmishHudFormat.format_tile_tooltip` (which still starts with the display name).
 - Tile geometry/visual construction lives in `SkirmishCommandMenuTiles`
@@ -90,37 +108,46 @@ CommandMenu (PanelContainer, SkirmishCommandMenu)
   Train+Research+Age, etc.).
 - Styles live in `SkirmishCommandMenuStyles.build()` (`skirmish_command_menu_styles.gd`).
 
-### 2.1 Building 3D thumbnails
+### 2.1 3D icon thumbnails (all tile categories)
 
-`BuildingThumbnailCache` (`scripts/presentation/hud/building_thumbnail_cache.gd`, a `Node` child
-of the HUD named `BuildingThumbnails`, exposed by `SkirmishHud.get_building_thumbnail_cache()`
-and bound to the menu via `SkirmishCommandMenu.set_thumbnail_cache(cache)`) renders each
-building's real `PlaceholderModelFactory` model offscreen and caches a transparent 128-class
-square `ImageTexture` per building id:
+`IconThumbnailCache` (`scripts/presentation/hud/icon_thumbnail_cache.gd`, `extends
+BuildingThumbnailCache`; HUD child `IconThumbnails`, exposed by
+`SkirmishHud.get_building_thumbnail_cache()` and bound via
+`SkirmishCommandMenu.set_thumbnail_cache(cache)`) renders every command-menu icon category
+offscreen and caches a transparent square `ImageTexture` per icon key:
 
-- Capture: batched (`MAX_BATCH = 8`) offscreen `SubViewport`s (128x128, `transparent_bg`,
-  `own_world_3d`, `UPDATE_ONCE`, MSAA 2X), fixed 3/4 view (yaw 35, pitch 26, fov 30, fill 0.88)
-  framed from the model AABB, neutral ambient + key/fill/rim lights, read after
-  `RenderingServer.frame_post_draw`, cropped to the used rect + 4 px margin into a square
-  transparent canvas, mipmapped, viewport/model freed immediately.
-- API: `get_texture(building_id, definition = null)`, `preload_building`,
-  `clear`, `is_available`, `has_texture`, `is_pending`, `get_cached_count`,
-  `get_pending_count`, signal `thumbnail_ready(building_id)`; pure helpers
-  `resolve_model_key`, `compute_view_basis`, `compute_framing`, `compute_crop_layout`,
-  `is_used_rect_valid`, `compute_model_bounds`, `aabb_corners`, `texture_from_render`.
+- Sources (`IconThumbnailCache.resolve_icon_spec(key, definition)`): `building.*` structure
+  models, `unit.*`/`hero.*` character models (definition `model_key` first), `resource.*` real
+  world resource models when present, and procedural props from `IconPropFactory` /
+  `IconPropEmblemFactory` for worker specs (`worker.*` = real worker model + tool accent),
+  all 20 `tech.*`, 4 `age.*`, 15 `action.*`, 3 `stance.*` and abstract resource keys. Unknown
+  top-level keys return `{}` and keep the 2D icon.
+- Capture: batched (`MAX_BATCH = 8`) 160x160 `SubViewport`s (`transparent_bg`, `own_world_3d`,
+  `UPDATE_ONCE`, MSAA 2X), category framing (building yaw 35/pitch 25/fill 0.92; unit 28/18/0.94;
+  prop 32/22/0.90), fov 30, neutral ambient + key/fill/rim lights, read after
+  `RenderingServer.frame_post_draw`, cropped to used rect + 4 px margin, mipmapped, viewport and
+  model freed immediately.
+- Base `BuildingThumbnailCache` keeps its public API, static helpers (`resolve_model_key`,
+  `compute_view_basis`, `compute_framing`, `compute_crop_layout`, `is_used_rect_valid`,
+  `compute_model_bounds`, `aabb_corners`, `texture_from_render`), 128 px default and rejects
+  non-`building.*` keys; new virtual seams `_resolve_spec`, `_build_model`, `_thumbnail_size`,
+  `_view_params`, `_viewport_node_name` let the subclass generalize it.
+- API: `get_texture(icon_key, definition = null)`, `preload_building`, `clear`, `is_available`,
+  `has_texture`, `is_pending`, `get_cached_count`, `get_pending_count`, signal
+  `thumbnail_ready(icon_key)`.
 - Headless / dummy renderer / `render_enabled = false`: `is_available()` is false,
-  `get_texture` returns null without creating viewports or logging, and tiles keep the 2D
-  `SkirmishHudIcons` building glyph.
-- Wiring: building tiles carry `"building_id"` and resolve `cache.get_texture(...)` before the
-  2D fallback; the upgrade tile maps its target display name to a building id
-  (`SkirmishHud._building_id_for_display_name`, e.g. `Guard Tower` -> `building.guard_tower`);
-  building header/status icons (`icon_key` = `building.*`) use the same cache.
+  `get_texture` returns null without creating viewports or logging, and every tile keeps the 2D
+  `SkirmishHudIcons` glyph.
+- Wiring: `_tile_render_texture(tile)` resolves the tile's `building_id` meta (build/upgrade)
+  else its `icon_key`; `_resolve_icon_texture(key)` does the same for header, status and list-row
+  (`RowIcon`) icons. The upgrade tile maps its target display name to a building id
+  (`SkirmishHud._building_id_for_display_name`, e.g. `Guard Tower` -> `building.guard_tower`).
   `SkirmishHud.configure(world)` preloads the 23 buildable buildings; `thumbnail_ready`
-  re-applies the header, status strip and current page tiles so renders swap in without a tile
-  rebuild. Non-building tiles (units, drills, specs, techs, ages, multi summaries) always keep
-  their 2D icon and still show the name row.
+  re-applies header, status strip and current page tiles/rows so renders swap in without a tile
+  rebuild. Micro-glyphs (cost strip, 16 px tab icons, pager, lock cue) stay 2D.
 
-Full details, measurements and limitations: `docs/integration/hud_building_tiles.md`.
+Full details, measurements and limitations: `docs/integration/hud_building_tiles.md` and
+`docs/integration/all_3d_icons.md`.
 
 ## 3. Paging and wheel
 
@@ -143,8 +170,8 @@ context. Empty selection hides the menu (`is_command_menu_visible() == false`).
 | Selection | Kicker / tabs | Content |
 |---|---|---|
 | None (and overlay closed) | menu hidden | - |
-| Own worker (or mixed selection containing an own worker) | `Your Worker`; tabs `build`, `worker` | Build: real pageable tiles from `world.get_buildable_building_ids_for_player(1)` (22 shared + own nation unique; 23 with Field for baseline nations); click starts placement (selected tile stays bright and clicking again cancels). Worker: specialization tiles (cost badges when the specialization definition has a cost) + Barracks drill tiles from the worker snapshot. |
-| Own constructed building | `Your Building`; tabs only as applicable: `train` (if it trains), `research` (only techs from `world.get_technologies_for_building(building_id)`), `age` (only when `world.get_age_host_building_id(1) == building_id`, i.e. Campfire; `age:max` badge at final age), `upgrade` (if an upgrade option exists) | Train: unit tiles, queue count/progress on tile + strip. Research: host building's techs with researched `✓`, active progress bar + %, available, or dim. Age: next-age tile with cost badges, `Ready: <Age>`, `Advancing NN% · Ns`, or short block reason. Upgrade: icon + cost + `Requires a later age` when locked. |
+| Own worker (or mixed selection containing an own worker) | `Your Worker`; tabs `build`, `worker` | Build: real pageable tiles from `world.get_buildable_building_ids_for_player(1)` (23 shared + own nation unique; 24 with Field for baseline nations); click starts placement (selected tile stays bright and clicking again cancels). Worker: specialization tiles (cost badges when the specialization definition has a cost) + Barracks drill tiles from the worker snapshot. |
+| Own constructed building | `Your Building`; tabs only as applicable: `train` (if it trains), `research` (only techs from `world.get_technologies_for_building(building_id)`), `age` (only when `world.get_age_host_building_id(1) == building_id`, i.e. Town Center; `age:max` badge at final age), `upgrade` (if an upgrade option exists) | Train: unit tiles, queue count/progress on tile + strip. Research: host building's techs with researched `✓`, active progress bar + %, available, or dim. Age: next-age tile with cost badges, `Ready: <Age>`, `Advancing NN% · Ns`, or short block reason. Upgrade: premium gold tile (larger 3D target render, gold frame/glow, corner brackets, chevron badge, `UPGRADE` tag, cost backing) + cost + `Requires a later age` when locked; dimmed/locked keeps the name/tag readable. |
 | Own building under construction | `Your Building`; no tabs | identity card + build progress rows/bar (`Under construction`). |
 | Own unit / hero | `Your Unit`; no tabs | identity card: header icon/name/HP/status + body rows for remaining status lines (e.g. `Counter with: Archer`), focus button. |
 | Own multi-selection (no worker) | `Your Units`; no tabs | paged `multi:N` icon+count tiles (`×N` badge, overflow `+K more` beyond 16), detail `N selected`, header `N units · <composition>`. |
@@ -167,7 +194,9 @@ be used right now:
 - Visual: `button.disabled = true`, `modulate = (0.60, 0.63, 0.68, 1.0)`, grey `LockIcon`
   visible. The render/icon, name row and cost badges remain legible (alpha 1.0; dimming comes
   from the tile modulate only). Selected build tile and active/researched tiles stay bright.
-  Researched = green `✓` tile; active = green border + `%` badge + progress bar.
+  Researched = green `✓` tile; active = green border + `%` badge + progress bar. On upgrade
+  tiles the warm gold frame, corner brackets, chevron badge and label alpha stay intact while
+  dimmed; the `UPGRADE` tag pill yields when a `%`/`✓` badge occupies the top row.
 - Clicking/pressing a dimmed tile (`_on_tile_button_pressed`, `press_*` helpers, real GUI clicks)
   emits nothing and starts no placement.
 - Tooltip carries the short block reason plus the normal name/cost/description and optional role
@@ -178,7 +207,7 @@ be used right now:
   Feudal Age` (via `get_unlocking_age_definition`); build prerequisites -> `Requires Resource
   Camp, Barracks`; train -> cost / `Population cap reached` / `Queue full` / unlock age; research
   -> cost / `Requires <prereq>` / `Requires <host>` / `Research in progress` / unlock age; age ->
-  cost / `Requires Barracks, Blacksmith` / missing Campfire / `Advancing`; upgrade -> cost /
+  cost / `Requires Barracks, Blacksmith` / missing Town Center / `Advancing`; upgrade -> cost /
   `Requires a later age`; worker specialize/drill -> cost / unlock age (age-locked drills show
   the lock and ignore clicks).
 
@@ -196,12 +225,19 @@ preferred via `_world_call` with definition fallbacks.
 `drill_button_pressed`, `specialize_button_pressed`, `focus_button_pressed`,
 `hud_visibility_changed`, `hud_toggle_button_pressed`, `research_requested`,
 `age_advance_requested`, `upgrade_requested`, `research_panel_toggled`, `combat_log_toggled`.
-Building-tiles pass additions: `SkirmishHud.get_building_thumbnail_cache()`;
+Building-tiles / all-3D pass additions: `SkirmishHud.get_building_thumbnail_cache()` (returns the
+`IconThumbnailCache` instance through the base type);
 `SkirmishCommandMenu.get_tile_name_label(tile_id)`, `get_tile_render(tile_id)`,
 `get_thumbnail_cache()`, `set_thumbnail_cache(cache)`; tile buttons expose
 the tile `meta` dict verbatim (building tiles carry their definition id under `building_id`;
 drill tiles carry the host building entity id under `building_id`; other tiles have no
-`building_id` meta).
+`building_id` meta). Upgrade tile children: `UpgradeAura`, `UpgradeDecor` (method
+`set_tag_visible(bool)`), `UpgradeTag` (text `UPGRADE`), `CostBacking`.
+`IconThumbnailCache.resolve_icon_spec(icon_key, definition = null) -> Dictionary`,
+`IconThumbnailCache.has_3d_source(icon_key, definition = null) -> bool`,
+`IconPropFactory.resolve_prop(key)`, `handles_key(key)`, `build(prop_key, variant = 0)`,
+`add_pedestal(...)`, `SkirmishCommandMenuTiles.is_upgrade_tile(tile)`,
+`upgrade_styleboxes(normal_key)`.
 Legacy helpers kept where meaningful: `set_selection_context`, `set_selection_summary` /
 `clear_selection_summary`, `set_selection_chips`, `get_command_menu`, `is_command_menu_visible`,
 `is_build_bar_visible`, `get_build_button_ids` / `get_build_button` / `press_build_button` /
@@ -231,6 +267,12 @@ gone (there are no scroll containers).
   2D fallback), dimmed/locked/unaffordable names readable, non-building tiles keep 2D icons +
   names, building tiles/header swap to 3D thumbnails on `thumbnail_ready`, upgrade tile resolves
   `Guard Tower` render + name.
+- `tests/unit/test_all_icon_thumbnails.gd` (5 tests) - 3D source resolution for every tile
+  category, `IconPropFactory` builds meshes for all 59 prop keys + category fallbacks, fake
+  `IconThumbnailCache` swaps worker/train/research/age/multi tiles + header to 3D stubs, premium
+  upgrade anatomy (aura/decor/tag/cost backing, taller render, gold glowing frame, locked +
+  in-progress states, tag yields to badge) with meta/name/cost contract, disabled-cache 2D
+  fallback for non-building tiles.
 - `tests/unit/test_skirmish_hud_visibility.gd` (10 tests) - empty/hidden, legacy card, worker
   tabs, dim/click-ignored/brighten, log section, result overlay.
 - `tests/unit/test_skirmish_hud_pass3b.gd` (3) - card body rows, header truncation, counter hints.
@@ -252,6 +294,13 @@ gone (there are no scroll containers).
   resolutions = 16 PNGs: worker_build1, worker_build2, worker_build1_dimmed_all, worker_tab,
   barracks_research, blacksmith_research, age_card, watchtower_upgrade), captured by
   `/tmp/opencode/vis_building_tiles.gd`; see `docs/integration/hud_building_tiles.md` section 5.
+- Screenshots (all-3D icons + premium upgrade pass): `/tmp/opencode/all_3d_icons/` - build_p1,
+  build_p2, worker_tab, barracks_train, barracks_research, research_states, age_campfire,
+  upgrade_ready, upgrade_locked, upgrade_progress, multi_selection at 1600x900 and 1280x720
+  (with 2x menu crops and 4x upgrade/age grid crops) plus full-resolution galleries for all
+  buildings (27), units (68), tech/age/specs (31) and actions/resources (28) with 0 missing
+  thumbnails; captured by `/tmp/opencode/icon3d_shots.gd` and `/tmp/opencode/icon3d_extra.gd`;
+  see `docs/integration/all_3d_icons.md` section 5.
 
 ## 8. Known limitations
 
@@ -265,6 +314,8 @@ gone (there are no scroll containers).
   stay on one row inside the 68 px strip.
 - Building name rows are 9 px; `Dawnspire Sanctum` and `Wardengrove Lodge` visually ellipsize
   (`Dawnspire Sa...`) while the full name stays in tooltip/detail/header.
-- 3D building thumbnails are neutral-lit offscreen renders cached per session (no disk cache);
-  headless/dummy renderers fall back to the 2D building glyph. See
-  `docs/integration/hud_building_tiles.md` section 6.
+- 3D thumbnails for all categories are neutral-lit offscreen renders cached per session (no
+  disk cache); tech/age/action/stance/abstract-resource icons are procedural primitive emblems.
+  Headless/dummy renderers fall back to the 2D glyphs; cost-strip badges, tab icons, pager and
+  lock cue stay 2D. See `docs/integration/hud_building_tiles.md` section 6 and
+  `docs/integration/all_3d_icons.md` section 6.

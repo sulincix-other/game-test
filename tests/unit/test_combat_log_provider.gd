@@ -170,9 +170,8 @@ func test_manual_entries_clock_and_truncation() -> void:
 	EventBus.publish(&"combat_log", {"text": "No known category", "category": &"mystery"})
 	assert_eq(provider.get_last_entry()["category"], CombatLogProvider.CATEGORY_GENERAL)
 	var long_text: String = "x".repeat(400)
-	var truncated: Dictionary = provider.add_entry(long_text)
-	assert_eq(String(truncated["text"]).length(), CombatLogProvider.MAX_TEXT_LENGTH)
-	assert_true(String(truncated["text"]).ends_with("..."))
+	var full_entry: Dictionary = provider.add_entry(long_text)
+	assert_eq(String(full_entry["text"]), long_text, "long entries keep their full text without abbreviation")
 
 
 func test_format_event_is_null_safe_for_every_topic() -> void:
@@ -201,4 +200,118 @@ func test_detach_stops_entries_until_reattached() -> void:
 	EventBus.publish(&"combat_log", {"text": "Received", "category": &"general"})
 	assert_eq(provider.get_count(), 1)
 	assert_eq(String(provider.get_last_entry()["text"]), "Received")
+	provider.detach()
+
+
+func _owner_resolver(owners: Dictionary, calls: Array[int] = []) -> Callable:
+	return func(entity_id: int) -> int:
+		calls.append(entity_id)
+		return int(owners.get(entity_id, -1))
+
+
+func test_visibility_filter_default_is_off_and_manual_entries_ignore_it() -> void:
+	var provider := CombatLogProvider.new()
+	assert_false(provider.is_visibility_filter_enabled(), "fresh provider has no visibility filter")
+	assert_eq(provider.get_local_player_id(), 0, "no local player configured by default")
+	assert_false(provider.has_entity_owner_resolver(), "no resolver by default")
+	EventBus.publish(&"combat_hit", {"attacker_id": 20, "target_id": 30, "damage": 5.0})
+	EventBus.publish(&"combat_hit", {"attacker_id": 10, "target_id": 30, "damage": 5.0})
+	assert_eq(provider.get_count(), 2, "default provider stores every event")
+	provider.set_local_player_id(1)
+	provider.set_entity_owner_resolver(_owner_resolver({10: 1, 20: 2}))
+	provider.set_event_visibility_filter(func(_topic: StringName, _payload: Dictionary) -> bool: return false)
+	assert_true(provider.is_visibility_filter_enabled(), "filter active once configured")
+	provider.add_entry("Manual line", &"general")
+	assert_eq(String(provider.get_last_entry()["text"]), "Manual line", "manual add_entry ignores the visibility filter")
+	provider.detach()
+
+
+func test_visibility_filter_combat_rules_enemy_and_global_events() -> void:
+	var provider := CombatLogProvider.new()
+	var calls: Array[int] = []
+	provider.set_local_player_id(1)
+	provider.set_entity_owner_resolver(_owner_resolver({
+		101: 1, 102: 1, 103: 1, 201: 2, 202: 2,
+	}, calls))
+	# Enemy-only actions are dropped on arrival.
+	EventBus.publish(&"combat_hit", {"attacker_id": 201, "target_id": 202, "damage": 10.0, "target_owner_player_id": 2})
+	EventBus.publish(&"combat_hit", {"attacker_id": 202, "target_id": 201, "damage": 10.0})
+	EventBus.publish(&"combat_hit", {"attacker_id": 201, "target_id": 999, "damage": 10.0, "target_owner_player_id": 0})
+	EventBus.publish(&"unit_died", {"entity_id": 202, "owner_player_id": 2, "kind": &"unit"})
+	EventBus.publish(&"ability_cast", {"caster_id": 201, "ability_id": &"ability.fireball", "target_id": 202})
+	EventBus.publish(&"ability_effect", {"caster_id": 201, "target_id": 202, "ability_id": &"ability.fireball", "effect": &"burn", "amount": 4.0})
+	EventBus.publish(&"morale_changed", {"unit_id": 202, "owner_player_id": 2, "morale": 0.4, "state": &"shaken"})
+	EventBus.publish(&"unit_routed", {"unit_id": 202, "owner_player_id": 2, "state": &"routed"})
+	EventBus.publish(&"formation_changed", {"player_id": 2, "formation": &"wedge"})
+	EventBus.publish(&"hero_xp_gained", {"hero_id": &"hero.knight", "player_id": 2, "amount": 25, "total_xp": 25})
+	EventBus.publish(&"hero_leveled_up", {"hero_id": &"hero.knight", "player_id": 2, "level": 2})
+	EventBus.publish(&"relic_acquired", {"hero_id": 201, "relic_id": &"relic.sunstone", "player_id": 2})
+	EventBus.publish(&"unit_trained", {"player_id": 2, "unit_id": &"unit.archer", "entity_id": 202})
+	EventBus.publish(&"building_completed", {"player_id": 2, "building_id": &"building.barracks", "entity_id": 203})
+	EventBus.publish(&"terrain_effect_applied", {"entity_id": 201, "effect": &"mud", "multiplier": 0.8})
+	assert_eq(provider.get_count(), 0, "enemy-only and enemy-vs-neutral events never enter the log")
+	assert_eq(provider.get_sequence_count(), 0, "dropped events do not advance the sequence counter")
+	# Local player's events are kept: enemy hitting us, us hitting enemy, losses.
+	EventBus.publish(&"combat_hit", {"attacker_id": 201, "target_id": 101, "damage": 10.0, "target_owner_player_id": 1})
+	EventBus.publish(&"combat_hit", {"attacker_id": 101, "target_id": 201, "damage": 10.0})
+	EventBus.publish(&"combat_hit", {"attacker_id": 201, "target_id": 102, "damage": 10.0})
+	EventBus.publish(&"unit_died", {"entity_id": 101, "owner_player_id": 1, "kind": &"unit"})
+	EventBus.publish(&"unit_died", {"entity_id": 201, "owner_player_id": 2, "kind": &"unit", "killer_id": 103})
+	EventBus.publish(&"ability_cast", {"caster_id": 103, "ability_id": &"ability.rally_cry", "target_id": 101})
+	EventBus.publish(&"morale_changed", {"unit_id": 101, "owner_player_id": 1, "morale": 0.5, "state": &"shaken"})
+	EventBus.publish(&"unit_trained", {"player_id": 1, "unit_id": &"unit.archer", "entity_id": 777})
+	EventBus.publish(&"building_completed", {"player_id": 1, "building_id": &"building.barracks", "entity_id": 778})
+	EventBus.publish(&"hero_xp_gained", {"hero_id": &"hero.knight", "player_id": 1, "amount": 25, "total_xp": 25})
+	EventBus.publish(&"relic_acquired", {"hero_id": &"hero.knight", "relic_id": &"relic.sunstone", "player_id": 1})
+	EventBus.publish(&"terrain_effect_applied", {"entity_id": 101, "effect": &"mud", "multiplier": 0.8})
+	assert_eq(provider.get_count(), 12, "every local-concerning event is kept")
+	assert_eq(provider.get_entries({"topics": [&"unit_trained"]}).size(), 1, "own training kept, enemy training dropped")
+	assert_eq(provider.get_entries({"topics": [&"building_completed"]}).size(), 1, "own completion kept, enemy completion dropped")
+	assert_true(String(provider.get_last_entry()["text"]).contains("terrain"), "own terrain effect kept")
+	# Unknown ownership is excluded for player-scoped topics.
+	EventBus.publish(&"combat_hit", {"attacker_id": 500, "target_id": 501, "damage": 3.0})
+	EventBus.publish(&"unit_died", {"entity_id": 500, "kind": &"unit"})
+	EventBus.publish(&"unit_died", {"entity_id": 0, "owner_player_id": 0, "kind": &"unit"})
+	EventBus.publish(&"ability_cast", {"caster_id": 500, "ability_id": &"ability.fireball"})
+	EventBus.publish(&"counter_hint", {"attacker_id": &"unit.spearman", "target_id": &"unit.cavalry", "text": "Spearman counters Cavalry"})
+	assert_eq(provider.get_count(), 12, "unresolved ownership is dropped safely")
+	# Global world topics are always kept and never call the resolver.
+	calls.clear()
+	EventBus.publish(&"weather_changed", {"weather_id": &"weather.rain", "season": &"autumn", "modifiers": {}})
+	EventBus.publish(&"season_changed", {"season": &"winter", "index": 3})
+	EventBus.publish(&"map_event_started", {"event_id": &"event.bandit_raid", "kind": &"raid", "position": Vector3(4, 0, -6), "payload": {}})
+	EventBus.publish(&"map_event_ended", {"event_id": &"event.bandit_raid"})
+	EventBus.publish(&"trade_route_updated", {"route_id": &"route.north", "price_multiplier": 1.2})
+	EventBus.publish(&"diplomacy_changed", {"player_id": 2, "other_player_id": 3, "state": &"war"})
+	EventBus.publish(&"terrain_effect_applied", {"effect": &"fog", "multiplier": 0.9})
+	EventBus.publish(&"combat_log", {"text": "World announcement", "category": &"event"})
+	assert_eq(provider.get_count(), 20, "global topics and ownerless custom lines stay visible")
+	assert_eq(calls.size(), 0, "resolver is never called for global topics")
+	provider.set_local_player_id(0)
+	EventBus.publish(&"combat_hit", {"attacker_id": 201, "target_id": 202, "damage": 1.0})
+	assert_eq(provider.get_count(), 21, "clearing the local player disables the ownership filter")
+	provider.detach()
+
+
+func test_visibility_filter_custom_predicate_and_missing_resolver() -> void:
+	var provider := CombatLogProvider.new()
+	provider.set_local_player_id(1)
+	EventBus.publish(&"unit_trained", {"player_id": 1, "unit_id": &"unit.militia"})
+	EventBus.publish(&"unit_trained", {"player_id": 2, "unit_id": &"unit.archer"})
+	assert_eq(provider.get_count(), 1, "owner field alone filters without a resolver")
+	EventBus.publish(&"combat_hit", {"attacker_id": 101, "target_id": 201, "damage": 5.0})
+	assert_eq(provider.get_count(), 1, "entity-based events need a resolver to prove ownership")
+	provider.set_entity_owner_resolver(_owner_resolver({101: 1, 201: 2}))
+	provider.set_event_visibility_filter(func(topic: StringName, payload: Dictionary) -> bool:
+		return topic != &"unit_trained" and int(payload.get("attacker_id", 0)) != 0)
+	EventBus.publish(&"unit_trained", {"player_id": 1, "unit_id": &"unit.militia"})
+	EventBus.publish(&"weather_changed", {"weather_id": &"weather.rain"})
+	EventBus.publish(&"combat_hit", {"attacker_id": 101, "target_id": 201, "damage": 5.0})
+	assert_eq(provider.get_count(), 2, "custom predicate runs after (and can drop) built-in results")
+	provider.set_event_visibility_filter(Callable())
+	assert_false(provider.is_visibility_filter_enabled() == false, "ownership filter still enabled")
+	EventBus.publish(&"unit_trained", {"player_id": 1, "unit_id": &"unit.militia"})
+	assert_eq(provider.get_count(), 3, "clearing the custom predicate restores built-in filtering")
+	provider.set_local_player_id(0)
+	assert_false(provider.is_visibility_filter_enabled(), "no filter configured once cleared")
 	provider.detach()

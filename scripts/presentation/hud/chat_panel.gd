@@ -20,8 +20,8 @@ const DEFAULT_PANEL_SIZE: Vector2 = ChatPanelStyle.DEFAULT_PANEL_SIZE
 const SCREEN_MARGIN: float = ChatPanelStyle.SCREEN_MARGIN
 const UNREAD_CAP: int = 9
 const NOTICE_DURATION_SECONDS: float = 2.0
-const PLACEHOLDER_GLOBAL: String = "Message all…"
-const PLACEHOLDER_TEAM: String = "Message team…"
+const PLACEHOLDER_GLOBAL: String = "Message all"
+const PLACEHOLDER_TEAM: String = "Message team"
 const PLACEHOLDER_UNAVAILABLE: String = "Chat unavailable"
 const TOOLTIP_TEAM_UNAVAILABLE: String = "No allies in this match."
 const TOOLTIP_ALL: String = "Message everyone."
@@ -76,6 +76,7 @@ var _local_slot: int = 0
 var _local_team_id: int = 0
 var _has_team: bool = false
 var _embedded: bool = false
+var _log_only: bool = false
 var _line_limit: int = MAX_VISIBLE_LINES
 var _next_local_id: int = 1
 var _channel: StringName = ChatPolicy.CHANNEL_GLOBAL
@@ -92,6 +93,7 @@ var _has_toggle_rect: bool = false
 var _panel: PanelContainer
 var _log_clip: Control
 var _log_box: VBoxContainer
+var _input_row: Control
 var _input_edit: LineEdit
 var _send_button: Button
 var _toggle_button: Button
@@ -143,6 +145,25 @@ func configure_local(team_available: bool = false, local_slot: int = 1, local_te
 	configure(local_slot, team_available, [])
 	_local_team_id = maxi(local_team_id, 0)
 	_next_local_id = 1
+
+
+## Log-only companion mode for hosts that own a compact external input box
+## (skirmish top-right chat): the opened window hides its own input row and
+## never grabs keyboard focus. Text can still be submitted via [method set_text]
+## + [method submit_current_text] from the host box.
+func set_log_only(enabled: bool) -> void:
+	_ensure_ui()
+	_log_only = enabled
+	_input_row.visible = not enabled
+	_key_hint.visible = not enabled
+	for channel_key: Variant in _channel_buttons.keys():
+		(_channel_buttons[channel_key] as Button).visible = not enabled
+	if enabled:
+		_toggle_button.visible = false
+
+
+func is_log_only() -> bool:
+	return _log_only
 
 
 ## Configures the panel as an always-visible embedded card (lobby): no toggle
@@ -317,7 +338,7 @@ func set_input_enabled(enabled: bool) -> void:
 func open_chat() -> void:
 	_ensure_ui()
 	if _is_open:
-		if _input_enabled and not _embedded:
+		if _input_enabled and not _embedded and not _log_only:
 			_input_edit.grab_focus()
 		return
 	_is_open = true
@@ -325,7 +346,7 @@ func open_chat() -> void:
 	_toggle_button.visible = false
 	_refresh_unread_badge()
 	_apply_layout()
-	if _input_enabled:
+	if _input_enabled and not _log_only:
 		_input_edit.grab_focus()
 	chat_opened.emit()
 
@@ -338,7 +359,7 @@ func close_chat() -> void:
 	if _input_edit.has_focus():
 		_input_edit.release_focus()
 	_panel.visible = false
-	_toggle_button.visible = true
+	_toggle_button.visible = not _log_only
 	_refresh_unread_badge()
 	_apply_layout()
 	chat_closed.emit()
@@ -760,6 +781,7 @@ func _ensure_ui() -> void:
 	column.add_child(log_parts["root"] as Control)
 
 	var input_parts: Dictionary = ChatPanelBuilder.build_input_row()
+	_input_row = input_parts["root"] as Control
 	_input_edit = input_parts["input_edit"] as LineEdit
 	_send_button = input_parts["send_button"] as Button
 	_input_edit.text_submitted.connect(_on_text_submitted)

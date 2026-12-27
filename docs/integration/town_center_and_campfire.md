@@ -79,232 +79,129 @@ Verified in tree: all four ages set
 `data/ages/outpost.tres` line 22 starts `unlocked_buildings` with
 `&"building.town_center"`. `test_ages.gd` passes with these files.
 
-### 3.3 `scripts/application/services/skirmish_world.gd` — PENDING (world owner)
+### 3.3 `scripts/application/services/skirmish_world.gd` — APPLIED
 
-Anchors as of line numbers in the current file (re-anchor by symbol before applying).
+Applied by lead at 22:01:42:
+- `_spawn_starting_force` (line 878): spawns `building.town_center`; workers at
+  `Vector3(3.4, 0.0, 1.9 * side)` and militia at
+  `Vector3(3.8, 0.0, -1.2 + 1.2 * index)`, clear of the 4.8 m plinth.
+- `_on_building_died` (lines 4496-4510): `was_town_center` /
+  `building.town_center` decides legacy 2p victory; extra Campfires no longer
+  end the match.
+- `HERO_SPAWN_OFFSET` (lines 109-110): `Vector3(-4.4, 0.0, -3.2)`.
 
-**Patch A — starting settlement (`_spawn_starting_force`, lines 868-877):**
+`test_town_center_world.gd` is 5/5 green against the patched world. No further
+world edits are needed.
 
-```gdscript
-func _spawn_starting_force(player_id: int, base_position: Vector3) -> void:
--	_spawn_building(player_id, &"building.campfire", base_position, true)
-+	_spawn_building(player_id, &"building.town_center", base_position, true)
-	for index: int in range(STARTING_WORKERS):
-		var side: float = 1.0 if index % 2 == 0 else -1.0
--		var worker_pos: Vector3 = base_position + Vector3(2.5, 0.0, 1.7 * side)
-+		# 4.8 m Town Center footprint: start workers just outside the plinth.
-+		var worker_pos: Vector3 = base_position + Vector3(3.4, 0.0, 1.9 * side)
-		_spawn_unit(player_id, &"unit.worker", worker_pos)
-	for index: int in range(STARTING_MILITIA):
--		var militia_pos: Vector3 = base_position + Vector3(3.6, 0.0, -1.2 + 1.2 * float(index))
-+		var militia_pos: Vector3 = base_position + Vector3(3.8, 0.0, -1.2 + 1.2 * float(index))
-		_spawn_unit(player_id, &"unit.militia", militia_pos)
-```
+## 4. Non-owned tests — status and remaining fixes
 
-**Patch B — victory ownership (`_on_building_died`, lines 4484-4496):**
+Verified after the world patch landed: `test_town_center_world.gd` 5/5 green.
+Unit suites passing without edits: `test_content_models`,
+`test_skirmish_definitions`, `test_ages`, `test_all_icon_thumbnails`,
+`test_hud_building_tiles`, `test_skirmish_hud_icons`,
+`test_skirmish_hud_pass3b` (unit), `test_building_grounding`,
+`test_skirmish_tech_bonuses`, `test_technology_tree`,
+`test_technology_service`, `test_technology_graph_v2`, `test_skirmish_ages`.
 
-```gdscript
--	var was_campfire: bool = (
--		building.definition != null and building.definition.building_id == &"building.campfire"
--	)
-+	var was_town_center: bool = (
-+		building.definition != null and building.definition.building_id == &"building.town_center"
-+	)
-	var owner_id: int = building.owner_player_id
-	building.queue_free()
-	_refresh_eliminations_and_victory()
--	# Legacy no-roster 2-player matches keep the original campfire-destruction
-+	# Legacy no-roster 2-player matches keep the original town-center-destruction
-	# victory rule so existing 2p behavior stays identical. Roster/team worlds
-	# use strict last-team-with-entities elimination above.
--	if was_campfire and _roster == null and _is_match_live():
-+	if was_town_center and _roster == null and _is_match_live():
-		var legacy_winner: int = get_opposing_player_id(owner_id)
-		if legacy_winner > 0:
-			_end_match(legacy_winner)
-```
+Already migrated by other owners (no action needed): `test_nation_world.gd`,
+`test_building_progression.gd`, `test_skirmish_world.gd`,
+`test_skirmish_animations.gd`, `test_skirmish_match_animations.gd`,
+`test_multiplayer_world.gd`, `test_seeded_maps.gd` (they now look up
+`building.town_center`; re-run after the patch).
 
-**Patch C (recommended) — hero spawn clearing a 4.8 m footprint (lines 107-108):**
+### 4.1 Unit tests still failing (verified, current line numbers)
 
-```gdscript
--## Hero spawn offset behind the player's campfire (clear of workers/militia).
--const HERO_SPAWN_OFFSET: Vector3 = Vector3(-3.0, 0.0, -2.4)
-+## Hero spawn offset behind the player's Town Center (clear of plinth/workers/militia).
-+const HERO_SPAWN_OFFSET: Vector3 = Vector3(-4.4, 0.0, -3.2)
-```
+- `tests/unit/test_skirmish_hud_roster.gd:198` — expects `"Need 150 wood"` for
+  Campfire; change to `"Need 50 wood"`. Optional: prepend
+  `&"building.town_center"` to `PLAYER_BUILDABLE_IDS` (line 10) to cover the
+  new first tile (the test uses a stub list, so not required for green).
+- `tests/unit/test_skirmish_hud_visibility.gd:226-228,239-241` — stub models
+  old Campfire (Trains Worker + Age host). Change stub id/name to
+  `&"building.town_center"` / `"Town Center"`; expected tile `["unit.worker"]`
+  stays. Optionally add a Campfire stub assertion (no tabs).
+- `tests/unit/test_building_prerequisites.gd` (6 failures):
+  - line 7 `ROOT = &"building.campfire"` -> `&"building.town_center"`.
+  - lines 90/122: `34` -> `35`.
+  - lines 137-143: root assertions target `building.town_center`; add
+    `campfire.prerequisite_buildings == [ROOT]`; the dependent list
+    (`resource_camp`, `field`, `barracks`, `watchtower`, `healing_shrine`,
+    `hunting_lodge`, `wooden_wall`, `farm`) asserts `[ROOT]` (now TC), and
+    Campfire requires TC.
+  - validator error strings at lines ~183, ~193, ~214, ~271 now interpolate
+    `'building.town_center'` (line 214 duplicate prereq uses `ROOT`; line 271
+    duplicate role_summary matches root -> `'building.town_center'`).
+  - `test_distinctness_...` line 294 auto-passes once ROOT=TC (loads ROOT into
+    var `campfire`); clean up by asserting TC accepts food dropoff and
+    Campfire rejects dropoff.
+- `tests/unit/test_food_resource.gd:125-136` — loop `[camp, market, dock]`
+  expects food dropoff; switch to `[town_center, market, dock]` and assert
+  Campfire rejects food.
+- `tests/unit/test_progression_conditions.gd:273` — unlocked buildings `30` ->
+  `31` (Outpost list gained `building.town_center`).
+- `tests/unit/test_naval.gd:105-108` — `camp.accepts_dropoff(&"food")` ->
+  `town_center`; assert Campfire rejects. (The ship-cost mismatch in
+  `test_ship_definitions_...` is unrelated: `data/units/*ship*.tres` costs were
+  changed by another pass at 21:28.)
 
-After patches A/B, `test_town_center_world.gd` should pass all 5 tests; before
-them its 4 world tests fail on `player Town Center present` (data test passes).
-No other `building.campfire` references remain in `skirmish_world.gd` besides
-the optional comment on line 107.
+### 4.2 Integration tests still needing edits
 
-## 4. Non-owned tests — breakages and concrete fixes
+Fresh grep shows `building.campfire` starter lookups remain in:
+`test_fog_of_war_world.gd:44` (`_camp`; also vision `13.0` -> `15.0` at line
+115 and probe distances calibrated to 13 m, Campfire is now 14 m),
+`test_harvest_world.gd:55`, `test_rally_point_world.gd:48` (+ line 379 message
+and line 422 far Campfire), `test_rally_and_delivery_match.gd:49`,
+`test_resource_variety.gd:80`, `test_skirmish_field.gd:56`,
+`test_worker_tool_rig.gd:117`, `test_sheep_domestication_world.gd:170`,
+`test_battlefield_vfx.gd:66` (keep line 386 campfire stress spawns),
+`test_priest_conversion_world.gd:68` (`_origin`),
+`test_visibility_culling_runtime.gd:107`,
+`test_building_prerequisites_world.gd:82,121,339-360,531-555` plus
+`tests/fixtures/building_prerequisite_fixture.gd:9,10-11` (ring `4.0/1.8` ->
+`6.0/3.2`). Replace starter lookup id with `building.town_center` (helper
+rename optional) and re-run: they otherwise return `null` or hit
+`not_dropoff` / `cannot_train`.
 
-Owned tests (`test_content_models.gd`, `test_skirmish_definitions.gd`,
-`test_ages.gd`, `test_town_center_world.gd`) are already updated. The 61 other
-test files that mention `campfire` mostly keep working (campfire still exists
-and still renders), but the following groups need edits by their owners.
-Line numbers are current as of this pass.
+HUD/menu integration expectations:
+- `test_integrated_command_menu.gd:298-316,519-545` — expects Campfire to host
+  Train + Age; switch building lookups/assertions to `building.town_center`
+  (or assert Campfire tabs are empty). The research/real-click tests failing
+  with `missing_prerequisite building.town_center` should clear on re-run now
+  that the world patch landed.
+- `test_skirmish_hud_pass3b.gd` (integration) lines 218-233, 316+ — same
+  Campfire Train/Age -> Town Center change; re-check
+  `test_enemy_selection...` and `test_audio_pause...` after switching lookups.
+- `test_skirmish_hud_contextual.gd:325,434` — starter lookup -> town_center;
+  line 201 Campfire tile click should clear after the world patch.
+- `test_qa_hud_real_clicks.gd:74-85` — no edit needed once world patch ran
+  (Campfire tile unlocked by starter TC).
+- `test_skirmish_match.gd` — helper `_campfire` lines 67-70 -> town_center;
+  population `10` -> `15` at lines 192, 1073, 1515; `150w` -> `50w` and
+  Campfire Train+Age/train-panel assertions at lines 208, 236-237, 256-314,
+  1006, 1047-1073, 1550-1551, 2427-2436; result strings lines 773-775 now say
+  `enemy Town Center` / `Your Town Center` / `Both settlements`; destruction
+  labels lines 311-315, 636-641, 715-718.
+- `test_skirmish_world.gd`, `test_nation_world.gd`,
+  `test_building_progression.gd`, `test_multiplayer_world.gd`,
+  `test_skirmish_ages.gd` — already migrated; re-run after patch.
 
-### 4.1 Starting-building lookups (`building.campfire` -> `building.town_center`)
 
-Every helper that finds the player's starting building by
-`building_id == &"building.campfire"` returns `null` once Patch A lands.
-Replace the id with `&"building.town_center"` (keep the helper name or rename
-to `_town_center`) and update any dependent expectations:
+### 4.3 Post-patch re-run snapshot (22:06)
 
-- `tests/integration/test_fog_of_war_world.gd:44` (`_camp`), and line 115
-  vision `13.0` -> `15.0` (plus optionally assert campfire = 14.0).
-- `tests/integration/test_skirmish_animations.gd:61`
-- `tests/integration/test_skirmish_match_animations.gd:45`
-- `tests/integration/test_visibility_culling_runtime.gd:109`
-- `tests/integration/test_harvest_world.gd:55`
-- `tests/integration/test_resource_variety.gd:80`
-- `tests/integration/test_seeded_maps.gd:216`
-- `tests/integration/test_skirmish_field.gd:58`
-- `tests/integration/test_worker_tool_rig.gd:119`
-- `tests/integration/test_sheep_domestication_world.gd:172`
-- `tests/integration/test_rally_point_world.gd:48`
-- `tests/integration/test_rally_and_delivery_match.gd:49`
-- `tests/integration/test_priest_conversion_world.gd:68,151`
-- `tests/integration/test_multiplayer_world.gd:55,816`
-- `tests/integration/test_skirmish_hud_contextual.gd:325,434`
-- `tests/integration/test_battlefield_vfx.gd:68` (campfire line 386 spawns an
-  extra campfire deliberately; keep that one)
-- `tests/integration/test_skirmish_match.gd:70`
-- `tests/integration/test_building_prerequisites_world.gd:84` (rename helper
-  `_campfire` -> `_town_center`; see 4.4 for prerequisite assertions)
-- `tests/unit/test_unit_variation.gd:431`
-- `tests/unit/test_ship_expansion.gd:352`
-
-Some tests iterate `get_buildings` and pick the first building rather than
-filtering by id; those keep working once the starting building is the Town
-Center, but review minimap/visual expectations that assumed a 3.2 m campfire
-footprint (Town Center is 4.8 m).
-
-### 4.2 HUD / command-menu / icon tests
-
-- `tests/integration/test_skirmish_match.gd`
-  - line 70: starting finder -> `building.town_center`.
-  - lines 236-237 and 1550-1551: `get_build_button_text(&"building.campfire")`
-    expected `"150w"` -> `"50w"`; add Town Center assertions
-    (`"Town Center"` and `"350w 120s"`).
-  - line 636 comment only (`Destroy the enemy Campfire` -> Town Center).
-- `tests/unit/test_skirmish_hud_roster.gd`
-  - `PLAYER_BUILDABLE_IDS` (line 10): prepend `&"building.town_center"`
-    (23 -> 24 tiles, page 2 tile count 7 -> 8, two page dots stay: 16 + 8).
-  - line 197 tooltip `Need 150 wood` -> `Need 50 wood` (campfire cost 50).
-  - later prerequisite-gate cases that assume campfire is the root/free tile
-    should use Town Center for root and expect Campfire to require it.
-- `tests/unit/test_hud_building_tiles.gd` and
-  `tests/unit/test_all_icon_thumbnails.gd`: prepend `&"building.town_center"`
-  to `BUILDABLE_IDS` (lines 11-18 / 13-20); `rows.size()` 23 -> 24; page-2
-  counts and lock/dim expectations shift accordingly. Campfire stays tile 2,
-  now 50w and unlocked when Town Center exists.
-- `tests/unit/test_skirmish_hud_icons.gd`: add `&"building.town_center"` to
-  `BUILDING_KEYS` (line 26) so the new glyph is covered.
-- `tests/unit/test_skirmish_hud_pass3b.gd`: `age_host` stub line 25 and line
-  272 `&"building.campfire"` -> `&"building.town_center"` (HUD fallback/age
-  host is Town Center). Stub selection context at lines 247-249 still models a
-  Campfire that trains workers; switch it to Town Center or assert the new
-  Campfire card (no tabs, `Heals 3/s` row).
-- `tests/unit/test_skirmish_hud_visibility.gd:226-228`: stub context uses
-  campfire with `trains: [unit.worker]`; change building id to Town Center (or
-  drop `trains` for campfire).
-- `tests/unit/test_skirmish_hud_roster.gd` lines 169-211 and
-  `tests/unit/test_all_icon_thumbnails.gd` lines 390-407 select/open campfire
-  tiles: still valid (campfire tile remains on page 1), only cost text changes.
-- `tests/integration/test_qa_hud_real_clicks.gd` lines 74-85 click the campfire
-  tile: still valid (50w is affordable at start; tile stays page-1 index 2),
-  no change expected after Patch A.
-- `tests/integration/test_integrated_command_menu.gd:298-316,519-545` and
-  `tests/integration/test_skirmish_hud_pass3b.gd:218-233,316`: these assert
-  Campfire owns Train + Age tabs and trains a Worker. Change `_owned_building`
-  lookups to `&"building.town_center"` (and helper/messages to Town Center);
-  Campfire now has no tabs. If a Campfire tab check is desired, assert
-  `menu.get_tab_ids().is_empty()` for campfire.
-
-### 4.3 Unit data / tech / age / model rosters
-
-- `tests/unit/test_building_prerequisites.gd` (pins old root):
-  - line 7 `const ROOT = &"building.campfire"` -> `&"building.town_center"`.
-  - lines 90/122: `buildings.size()` and `role_summaries.size()` 34 -> 35.
-  - lines 137-143: replace campfire root assertions with
-    `buildings[&"building.town_center"]` root and assert
-    `buildings[&"building.campfire"].prerequisite_buildings == [&"building.town_center"]`;
-    the dependent list changes from `[ROOT]` to `[&"building.town_center"]`
-    (and only Campfire needs `[ROOT]`).
-  - error-message string expectations at lines 183, 193, 214, 271 now say
-    `'building.town_center'` instead of `'building.campfire'` (they interpolate
-    `ROOT` for some, hard-coded id for line 214 / role-summary duplicate).
-- `tests/unit/test_skirmish_tech_bonuses.gd:7,557`: add
-  `&"building.town_center"` to the core building lists; line 164 campfire stat
-  test remains valid; line 543 (`can_start_advance` with only campfire) still
-  returns `missing_building` (it checks Barracks/Blacksmith), optional rename.
-- `tests/unit/test_technology_tree.gd:455-510` and
-  `tests/unit/test_technology_service.gd:113,212`: prepend
-  `"building.town_center"` to the building lists; expectations unchanged
-  (techs require Resource Camp/Barracks/etc., not Campfire).
-- `tests/unit/test_technology_graph_v2.gd:196`: add
-  `"building.town_center": true` to the owned-buildings map (Campfire optional).
-- `tests/unit/test_naval.gd:105-108` and
-  `tests/unit/test_food_resource.gd:125-136`: Campfire no longer accepts food;
-  switch the `accepts_dropoff(&"food")` assertions to
-  `building.town_center` and assert Campfire rejects it.
-- `tests/unit/test_skirmish_ages.gd` was already updated by the age owner
-  (line 192 includes Town Center, outpost size 11).
-- `tests/unit/test_building_grounding.gd`: no break (Campfire stays skipped);
-  recommended to add `&"building.town_center"` to the supported loop at line 143
-  and assert `is_supported(&"building.town_center", tc_def)` is true.
-- `tests/unit/test_skirmish_definitions.gd`, `test_ages.gd`,
-  `test_content_models.gd` are owned and already updated.
-- Tests that only use `building.campfire` as a model/visual sample
-  (`test_team_colors`, `test_rubble_visual`, `test_building_damage_visual`,
-  `test_skirmish_fortifications`, `test_environment_visuals`,
-  `test_building_thumbnail_cache`, `test_skirmish_hud_icons`,
-  `test_pause_menu`, `test_strategic_planner`, `test_progression_conditions`)
-  keep working; optionally add Town Center coverage.
-
-### 4.4 Fixtures and integration prerequisite / world tests
-
-- `tests/fixtures/building_prerequisite_fixture.gd`:
-  - line 9 `PROBE_BUILDING_ID` -> `&"building.town_center"` (Campfire now
-    requires Town Center, so placement probes using it would fail the
-    prerequisite/missing-prereq path).
-  - `SPOT_RING_START = 4.0` -> `6.0` and `SPOT_RING_STEP = 1.8` -> `3.2`
-    (Town Center footprint radius 2.4 + source building/half extents + gap;
-    the old ring overlaps the 4.8 m Town Center).
-  - doc comments mention root Campfire -> root Town Center.
-- `tests/integration/test_building_prerequisites_world.gd`:
-  - line 84 helper -> `building.town_center` (rename `_campfire`).
-  - line 121 free-spot probe -> `&"building.town_center"` with a larger ring
-    (same spacing fix as fixture).
-  - lines 339-350: expect `get_building_prerequisites(&"building.town_center")`
-    empty, `get_building_prerequisites(&"building.campfire") == [&"building.town_center"]`,
-    starting Town Center satisfies Campfire/Resource Camp/Barracks.
-  - lines 531,545,550: build-offer matrix: Campfire now lists missing
-    `[building.town_center]` when unsatisfied; other dependents expect
-    `[&"building.town_center"]` satisfied by starter Town Center.
-  - line 356: helper now returns Town Center, so destroying it still ends the
-    legacy match (update message strings).
-- `tests/integration/test_building_entity_foundation.gd`: no break (Campfire
-  stays in `NO_FOUNDATION_IDS`); optionally add `building.town_center` to
-  `SAMPLE_BUILDING_IDS` to lock its foundation plinth.
-- `tests/integration/test_building_construction_stages.gd:260,312`: Campfire
-  stays a valid sample; optionally add `building.town_center` to the
-  representative list.
-- `tests/integration/test_nation_world.gd:337`: shared building list for tech
-  hosts works as-is (campfire still exists); add Town Center if testing age host.
-- `tests/integration/test_skirmish_world.gd:1918`: build/placement request
-  matrix includes `building.campfire`; with Patch A Town Center satisfies it,
-  but add `town_center` to the affordability/cap list if the test opens the
-  build menu or asserts buildable counts (26 -> 27).
-- Any test asserting the HUD objective/result strings updated in
-  `skirmish_hud_format.gd` / `skirmish_hud.tscn`: none found by grep at pass
-  time, but the new strings are `Destroy the enemy Town Center (red) · protect
-  your own`, `The enemy Town Center has fallen. Test Valley is yours.`,
-  `Your Town Center has fallen. The enemy holds Test Valley.`,
-  `Build a Town Center or Resource Camp.` and `Town Center hosts age advance`.
+Owners are migrating tests concurrently (`test_rally_point_world.gd` updated
+22:05 and now passes; `test_qa_hud_real_clicks.gd`, `test_building_upgrade_tab`
+and `test_research_flow` in `test_skirmish_hud_pass3b.gd` now pass).
+Post-patch batch: 47 tests, 13 failed. Remaining failures in that batch:
+- `test_fog_of_war_world.gd` (2): `_camp` -> town_center; recalibrate probes
+  and vision 13 -> 15 (Campfire 14).
+- `test_harvest_world.gd` (1): `_campfire` helper -> town_center
+  (`global_position` on null at line 373).
+- `test_building_prerequisites_world.gd` (3 failures + script errors at lines
+  147/346/377): root TC, count 34 -> 35, fixture ring spacing.
+- `test_integrated_command_menu.gd` (2): Campfire Train+Age -> Town Center
+  lookups (lines 298, 519).
+- `test_skirmish_hud_pass3b.gd` (4): `_owned_building(&"building.campfire")`
+  at lines 218/316 and enemy-camp/training lookups -> Town Center.
+- `test_skirmish_hud_contextual.gd` (1): `_campfire` lookups at lines 325/434.
 
 ## 5. Rendered verification (`/tmp/opencode/town_center/`, 1600x900, DISPLAY=:2)
 
@@ -332,10 +229,10 @@ the real `SkirmishWorld._spawn_building` path and drives the real
   settlement: hero in foreground, Town Center behind, Campfire aura and
   resting units to the right, hero HUD bar visible.
 
-Note: the start-vision/RTS/hero shots were rendered by spawning the Town
-Center directly in the harness because `skirmish_world.gd` Patch A was still
-pending at capture time; after the patch the real start produces the same
-settlement without harness spawning.
+All shots were re-rendered after the world patch landed (run5, DISPLAY=:2):
+the settlement shots use the real world-spawned starting Town Center, workers
+and militia (no harness spawning for the starter); the forward Campfire is
+spawned through `SkirmishWorld._spawn_building` for heal-aura staging.
 
 ## 6. Validation commands
 
@@ -354,7 +251,12 @@ SUITES="res://tests/unit/test_content_models.gd,res://tests/unit/test_skirmish_d
   --path /home/a/test/game --script /tmp/opencode/run_suite.gd
 ```
 
-See the pass report for exact pass/fail counts and the known pending failures
-(`test_town_center_world.gd` world tests fail until `skirmish_world.gd`
-Patches A/B land; hygiene check is run last so concurrent agent edits do not
-pollute the result).
+Wrap-up results: content validator PASSED (0 errors, 6 warnings); headless
+import clean; `test_town_center_world.gd` 5/5 green; owned unit suites
+(`test_content_models.gd`, `test_skirmish_definitions.gd`, `test_ages.gd`)
+green; `test_all_icon_thumbnails`, `test_hud_building_tiles`,
+`test_skirmish_hud_icons`, `test_skirmish_hud_pass3b` (unit),
+`test_building_grounding`, `test_skirmish_tech_bonuses`,
+`test_technology_tree`, `test_technology_service`, `test_technology_graph_v2`,
+`test_skirmish_ages` green; `test_code_hygiene.gd` 4/4 green (run last).
+Latest unit batch: 132 tests, 12 failed, all in non-owned tests listed in 4.1.

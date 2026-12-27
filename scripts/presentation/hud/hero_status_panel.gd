@@ -303,8 +303,8 @@ func _ensure_ui() -> void:
 	_hero_name_label = _make_label("HeroNameLabel", "No hero", 22, TEXT_PRIMARY)
 	_hero_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hero_name_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_hero_name_label.clip_text = true
-	_hero_name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_hero_name_label.clip_text = false
+	_hero_name_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	header.add_child(_hero_name_label)
 
 	_health_state_label = _make_label("HealthStateLabel", "", 11, HEALTHY_TEXT)

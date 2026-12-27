@@ -34,6 +34,11 @@ static func build() -> Dictionary:
 	return styles
 
 
+## Public flat-style factory shared with [SkirmishCommandMenu] bars/dots.
+static func make_flat(bg: Color, border: Color, width: float, radius: int = 4) -> StyleBoxFlat:
+	return _flat(bg, border, width, radius)
+
+
 static func _flat(bg: Color, border: Color, width: float, radius: int = 4) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = bg

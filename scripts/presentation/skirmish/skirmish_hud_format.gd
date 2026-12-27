@@ -406,6 +406,32 @@ static func describe_reason(reason: StringName) -> String:
 			return "That building is already upgrading."
 		&"no_upgrade":
 			return "That building has no upgrade."
+		&"heroes_disabled":
+			return "Heroes are not enabled in this match."
+		&"hero_alive":
+			return "Your hero is still alive."
+		&"no_fallen_hero":
+			return "Your hero has not fallen."
+		&"town_center_required":
+			return "A completed Town Center is required to recall your hero."
+		&"no_space":
+			return "No free space beside the Town Center."
+		&"eliminated":
+			return "Your nation has been eliminated."
+		&"match_inactive":
+			return "The match is not active."
+		&"no_hero":
+			return "No hero available."
+		&"hero_dead":
+			return "Your hero has fallen."
+		&"unknown_skill":
+			return "Unknown hero skill."
+		&"on_cooldown":
+			return "Skill is on cooldown."
+		&"out_of_range":
+			return "Target is out of range."
+		&"no_targets":
+			return "No targets in range."
 	if String(reason).is_empty():
 		return "Order rejected."
 	return "Order rejected (%s)." % String(reason)
@@ -474,14 +500,14 @@ static func format_progress_caption(progress: float, remaining: float = 0.0) -> 
 	return "%d%%" % percent
 
 
-## Short header status line: keeps only the first non-empty line, trimmed.
-static func first_line(text: String, max_chars: int = 28) -> String:
+## Short header status line: keeps only the first non-empty line, trimmed and
+## in full. The [param _max_chars] argument is kept for call-site compatibility;
+## labels wrap or expand instead of truncating text.
+static func first_line(text: String, _max_chars: int = 28) -> String:
 	for raw_line: String in text.split("\n"):
 		var line: String = raw_line.strip_edges()
 		if line.is_empty():
 			continue
-		if max_chars > 0 and line.length() > max_chars:
-			return line.substr(0, max_chars - 1).strip_edges() + "…"
 		return line
 	return ""
 

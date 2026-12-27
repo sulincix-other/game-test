@@ -127,6 +127,7 @@ mouse_filter = 2
 theme_override_constants/separation = 1
 
 [node name="GameTitleLabel" type="Label" parent="Root/TitleCard/TitleMargin/TitleColumn"]
+theme_type_variation = &"HudTitleLabel"
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.945, 0.859, 0.624, 1)
@@ -565,6 +566,7 @@ mouse_filter = 2
 color = Color(0.78, 0.635, 0.353, 0.62)
 
 [node name="ResultTitleLabel" type="Label" parent="Root/ResultOverlay/ResultCenter/ResultPanel/ResultMargin/ResultColumn"]
+theme_type_variation = &"ResultTitleLabel"
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -594,6 +596,7 @@ mouse_filter = 2
 color = Color(0.78, 0.635, 0.353, 0.35)
 
 [node name="ResultPromptLabel" type="Label" parent="Root/ResultOverlay/ResultCenter/ResultPanel/ResultMargin/ResultColumn"]
+theme_type_variation = &"SubtitleLabel"
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2

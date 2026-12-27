@@ -251,6 +251,7 @@ mouse_filter = 2
 theme_override_constants/separation = 0
 
 [node name="TitleLabel" type="Label" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Header/TitleBox"]
+theme_type_variation = &"ScreenTitleLabel"
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.957, 0.867, 0.635, 1)
@@ -258,6 +259,7 @@ theme_override_font_sizes/font_size = 26
 text = "SETTINGS"
 
 [node name="SubtitleLabel" type="Label" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Header/TitleBox"]
+theme_type_variation = &"SubtitleLabel"
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.639, 0.686, 0.741, 0.9)

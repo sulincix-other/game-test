@@ -12,12 +12,25 @@ signal drill_button_pressed(building_entity_id: int, unit_id: StringName)
 signal specialize_button_pressed(specialization_id: StringName)
 signal focus_button_pressed()
 signal hud_visibility_changed(visible: bool)
+## Legacy intent signal kept for SkirmishMatch wiring; no on-screen toggle
+## button emits it anymore (H / F10 use the `toggle_hud` input action).
 signal hud_toggle_button_pressed()
 signal research_requested(tech_id: StringName)
 signal age_advance_requested()
 signal upgrade_requested(building_entity_id: int)
+## Fired alongside [signal upgrade_requested] with the chosen option's target
+## building id so the match can route multi-option conversions (walls to gates
+## or towers). Empty [param target_id] means "primary option".
+signal upgrade_option_requested(building_entity_id: int, target_id: StringName)
+## Emitted when the Town Center Hero tab's recall tile is pressed. The match
+## forwards it to the authoritative world (which validates and deducts cost).
+signal hero_recall_requested()
+## Emitted when a Hero tab skill tile is pressed with the skill's ability id.
+signal hero_skill_requested(ability_id: StringName)
 signal research_panel_toggled(open: bool)
 signal combat_log_toggled(open: bool)
+signal menu_requested()
+signal chat_message_submitted(channel: StringName, text: String)
 
 const DEFAULT_MAP_SUBTITLE: String = "Test Valley #317 | Aurelith vs Ironvale | Skirmish"
 const MAX_COMBAT_LOG_ENTRIES: int = 8
@@ -25,16 +38,41 @@ const FEEDBACK_DURATION_SECONDS: float = 3.0
 const NO_SELECTION_TITLE: String = "No selection"
 const NO_SELECTION_STATUS: String = "Left-click a unit, building or resource node. Shift+drag box-selects."
 const HUD_HIDDEN_HINT_TEXT: String = "HUD hidden — H / F10 to show"
-const HUD_TOGGLE_BUTTON_TEXT: String = "Hide HUD (H)"
 const FOCUS_BUTTON_TEXT: String = "Focus selection (Space)"
-const COMBAT_LOG_BUTTON_TEXT: String = "Combat log"
-const HELP_BUTTON_TEXT: String = "Controls help"
 const DEFAULT_BOTTOM_BAND_HEIGHT: float = 216.0
 const DEFAULT_BOTTOM_MARGIN: float = 20.0
 const BAND_GAP: float = 10.0
-const RIGHT_SLOT_WIDTH: float = 44.0
-const RIGHT_SLOT_GAP: float = 8.0
-const SLOT_BUTTON_GAP: float = 4.0
+const RESOURCE_COLUMN_WIDTH: float = 168.0
+const IDLE_BUTTON_HEIGHT: float = 32.0
+const IDLE_BUTTON_GAP: float = 6.0
+const TOOLTIP_GAP: float = 8.0
+const RESOURCE_INSIGHTS_INTERVAL: float = 0.5
+const OBJECTIVE_TEXT: String = "Destroy the enemy Town Center (red)"
+const MENU_BUTTON_TEXT: String = "Menu"
+const MENU_BUTTON_TOOLTIP: String = "Menu (Esc)"
+const CHAT_PLACEHOLDER: String = "Message all"
+const CHAT_UNAVAILABLE_PLACEHOLDER: String = "Chat unavailable"
+const CHAT_INPUT_TOOLTIP: String = "Message all — Enter to send, Esc to cancel"
+const CHAT_SEND_BUTTON_TEXT: String = "Send"
+const CHAT_SEND_BUTTON_TOOLTIP: String = "Send message (Enter)"
+const CHAT_LOG_BUTTON_TEXT: String = "Chat"
+const CHAT_LOG_BUTTON_TOOLTIP: String = "Toggle chat log"
+const CHAT_SYSTEM_LINE: String = "Local skirmish chat. AI opponents do not reply."
+const LOCAL_PLAYER_NAME: String = "Player"
+const TOP_RIGHT_BAR_WIDTH: float = 400.0
+const CHAT_PANEL_WIDTH: float = 380.0
+const CHAT_PANEL_MIN_HEIGHT: float = 112.0
+const CHAT_PANEL_MAX_HEIGHT: float = 240.0
+const CHAT_PANEL_BASE_HEIGHT: float = 78.0
+const CHAT_PANEL_LINE_HEIGHT: float = 18.0
+const CHAT_PANEL_NOTICE_HEIGHT: float = 18.0
+const CHAT_PANEL_GAP: float = 8.0
+const RESOURCE_ROW_LABELS: Dictionary = {
+	&"wood": "Wood",
+	&"stone": "Stone",
+	&"gold": "Gold",
+	&"food": "Food",
+}
 const CONTROLS_ROWS_PER_PAGE: int = 4
 const TOAST_NORMAL_TEXT := Color(0.949, 0.863, 0.596, 1.0)
 const TOAST_ERROR_TEXT := Color(1.0, 0.655, 0.596, 1.0)
@@ -71,32 +109,45 @@ const CONTROLS_HELP_ROWS: Array[Dictionary] = [
 ]
 
 @onready var _root: Control = $Root
-@onready var _title_card: PanelContainer = $Root/TitleCard
-@onready var _resource_bar: PanelContainer = $Root/ResourceBar
+@onready var _match_strip: PanelContainer = %MatchStrip
+@onready var _objective_kicker: Label = %ObjectiveKicker
+@onready var _objective_label: Label = %ObjectiveLabel
+@onready var _top_right_bar: HBoxContainer = %TopRightBar
+@onready var _menu_button: Button = %MenuButton
+@onready var _chat_box: PanelContainer = %ChatBox
+@onready var _chat_glyph: TextureRect = %ChatGlyph
+@onready var _chat_input: LineEdit = %ChatInput
+@onready var _chat_send_button: Button = %ChatSendButton
+@onready var _chat_log_button: Button = %ChatLogButton
+@onready var _chat_unread_badge: Label = %ChatUnreadBadge
 @onready var _feedback_toast: PanelContainer = %FeedbackToast
 @onready var _feedback_label: Label = %FeedbackLabel
-@onready var _combat_log_button: Button = %CombatLogButton
-@onready var _help_toggle_button: Button = %HelpToggleTile
-@onready var _hud_toggle_button: Button = %HudToggleTile
 @onready var _command_menu: SkirmishCommandMenu = %CommandMenu
 @onready var _minimap: SkirmishMinimap = %Minimap
 @onready var _result_overlay: Control = %ResultOverlay
 @onready var _result_title_label: Label = %ResultTitleLabel
 @onready var _result_message_label: Label = %ResultMessageLabel
 @onready var _result_prompt_label: Label = %ResultPromptLabel
-@onready var _map_subtitle_label: Label = %MapSubtitleLabel
-@onready var _wood_icon: TextureRect = %WoodIcon
-@onready var _stone_icon: TextureRect = %StoneIcon
-@onready var _gold_icon: TextureRect = %GoldIcon
-@onready var _food_icon: TextureRect = %FoodIcon
-@onready var _population_icon: TextureRect = %PopulationIcon
-@onready var _wood_label: Label = %WoodLabel
-@onready var _stone_label: Label = %StoneLabel
-@onready var _gold_label: Label = %GoldLabel
-@onready var _food_label: Label = %FoodLabel
-@onready var _population_label: Label = %PopulationLabel
 @onready var _hud_hidden_hint: PanelContainer = %HudHiddenHint
 @onready var _hud_hidden_hint_label: Label = %HudHiddenHintLabel
+@onready var _resource_column: PanelContainer = %ResourceColumn
+@onready var _column_wood_icon: TextureRect = %ColumnWoodIcon
+@onready var _column_stone_icon: TextureRect = %ColumnStoneIcon
+@onready var _column_gold_icon: TextureRect = %ColumnGoldIcon
+@onready var _column_food_icon: TextureRect = %ColumnFoodIcon
+@onready var _column_wood_value: Label = %ColumnWoodValue
+@onready var _column_stone_value: Label = %ColumnStoneValue
+@onready var _column_gold_value: Label = %ColumnGoldValue
+@onready var _column_food_value: Label = %ColumnFoodValue
+@onready var _column_population_icon: TextureRect = %ColumnPopulationIcon
+@onready var _column_population_value: Label = %ColumnPopulationValue
+@onready var _resource_row_wood: HBoxContainer = %ResourceRowWood
+@onready var _resource_row_stone: HBoxContainer = %ResourceRowStone
+@onready var _resource_row_gold: HBoxContainer = %ResourceRowGold
+@onready var _resource_row_food: HBoxContainer = %ResourceRowFood
+@onready var _idle_workers_button: Button = %IdleWorkersButton
+@onready var _resource_tooltip: PanelContainer = %ResourceTooltip
+@onready var _resource_tooltip_label: Label = %ResourceTooltipLabel
 
 
 var _world: Node3D = null
@@ -104,7 +155,7 @@ var _building_thumbnails: IconThumbnailCache = null
 var _hud_visible: bool = true
 var _input_blocked: bool = false
 var _controls_visible: bool = false
-var _map_subtitle_text: String = DEFAULT_MAP_SUBTITLE
+var _map_name_text: String = DEFAULT_MAP_SUBTITLE
 var _wood_value: int = 0
 var _stone_value: int = 0
 var _gold_value: int = 0
@@ -156,6 +207,9 @@ var _upgrade_tooltip: String = ""
 var _upgrade_reason: String = ""
 var _upgrade_upgrading: bool = false
 var _upgrade_progress: float = 0.0
+var _upgrade_options: Array[Dictionary] = []
+var _upgrade_active_target_id: StringName = &""
+var _upgrade_tile_options: Dictionary = {}
 var _combat_log_open: bool = false
 var _combat_log_entry_texts: Array[String] = []
 var _combat_log_entry_categories: Array[StringName] = []
@@ -170,15 +224,35 @@ var _toast_normal_style: StyleBox = null
 var _toast_error_style: StyleBox = null
 var _active_tab: StringName = &""
 var _menu_context_key: String = ""
+var _resource_rates: ResourceHudRates = ResourceHudRates.new()
+var _local_player_id: int = 1
+var _hero_skill_refresh_signature: String = ""
+var _input_controller: Object = null
+var _hovered_resource_kind: StringName = &""
+var _hovered_idle_button: bool = false
+var _idle_click_additive: bool = false
+var _idle_worker_count: int = 0
+var _worker_counts_cache: Dictionary = {}
+var _insights_accumulator: float = 0.0
+var _resource_rows: Dictionary = {}
+var _chat_panel: ChatPanel = null
+var _chat_client: Object = null
+var _chat_local_slot: int = 1
+var _chat_local_team_id: int = 0
+var _chat_local_name: String = LOCAL_PLAYER_NAME
+var _chat_team_available: bool = false
+var _chat_unread_count: int = 0
 
 
 func _ready() -> void:
+	_root.theme = BannerfallTheme.get_theme()
 	_toast_normal_style = _feedback_toast.get_theme_stylebox("panel")
 	_toast_error_style = _make_toast_style()
 	_feedback_toast.visible = false
 	_result_overlay.visible = false
 	_hud_hidden_hint.visible = false
-	_setup_icons()
+	_setup_resource_column()
+	_setup_top_bar()
 	_building_thumbnails = IconThumbnailCache.new()
 	_building_thumbnails.name = "IconThumbnails"
 	add_child(_building_thumbnails)
@@ -186,12 +260,9 @@ func _ready() -> void:
 	_command_menu.tile_pressed.connect(_on_menu_tile_pressed)
 	_command_menu.tab_selected.connect(_on_menu_tab_selected)
 	_command_menu.focus_pressed.connect(_on_focus_button_pressed)
-	_combat_log_button.pressed.connect(_on_combat_log_button_pressed)
-	_help_toggle_button.pressed.connect(_on_help_toggle_button_pressed)
-	_hud_toggle_button.pressed.connect(_on_hud_toggle_button_pressed)
 	_minimap.resized.connect(_apply_bottom_band_layout)
 	_root.resized.connect(_apply_bottom_band_layout)
-	_apply_map_subtitle()
+	_objective_label.text = OBJECTIVE_TEXT
 	_apply_resource_view()
 	_apply_population_view()
 	_apply_feedback_view()
@@ -199,6 +270,7 @@ func _ready() -> void:
 	_apply_hud_visibility_view()
 	_apply_bottom_band_layout.call_deferred()
 	_refresh_command_menu()
+	refresh_resource_insights()
 	if _world != null:
 		_preload_building_thumbnails()
 
@@ -210,6 +282,7 @@ func configure(world: Node3D) -> void:
 	if is_node_ready():
 		_apply_bottom_band_layout()
 		_refresh_command_menu()
+		refresh_resource_insights()
 		_preload_building_thumbnails()
 
 
@@ -236,54 +309,32 @@ func _make_toast_style() -> StyleBox:
 	return style if style != null else _toast_normal_style
 
 
-func _setup_icons() -> void:
-	_wood_icon.texture = SkirmishHudIcons.get_icon(&"resource.wood")
-	_stone_icon.texture = SkirmishHudIcons.get_icon(&"resource.stone")
-	_gold_icon.texture = SkirmishHudIcons.get_icon(&"resource.gold")
-	_food_icon.texture = SkirmishHudIcons.get_icon(&"resource.food")
-	_population_icon.texture = SkirmishHudIcons.get_icon(&"resource.population")
-	for button: Button in [_combat_log_button, _help_toggle_button, _hud_toggle_button]:
-		_style_slot_button(button)
-	_combat_log_button.icon = SkirmishHudIcons.get_icon(&"action.log")
-	_combat_log_button.tooltip_text = COMBAT_LOG_BUTTON_TEXT
-	_help_toggle_button.icon = SkirmishHudIcons.get_icon(&"action.help")
-	_help_toggle_button.tooltip_text = HELP_BUTTON_TEXT
-	_hud_toggle_button.icon = SkirmishHudIcons.get_icon(&"action.hud_toggle")
-	_hud_toggle_button.tooltip_text = HUD_TOGGLE_BUTTON_TEXT
-
-
-func _style_slot_button(button: Button) -> void:
-	button.focus_mode = Control.FOCUS_NONE
-	button.mouse_filter = Control.MOUSE_FILTER_STOP
-	button.expand_icon = true
-	button.text = ""
-	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var normal := _make_style(Color(0.086, 0.106, 0.137, 0.95), Color(0.792, 0.635, 0.353, 0.45), 1.0, 5, 4.0)
-	var hover := _make_style(Color(0.157, 0.190, 0.239, 1.0), Color(0.961, 0.855, 0.612, 0.95), 2.0, 6, 4.0)
-	var pressed := _make_style(Color(0.243, 0.208, 0.129, 1.0), Color(1.0, 0.878, 0.510, 1.0), 2.0, 6, 4.0)
-	button.add_theme_stylebox_override("normal", normal)
-	button.add_theme_stylebox_override("hover", hover)
-	button.add_theme_stylebox_override("pressed", pressed)
-	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-
-
-func _make_style(bg: Color, border: Color, width: float, radius: int, pad: float) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = bg
-	style.border_color = border
-	style.border_width_left = int(width)
-	style.border_width_top = int(width)
-	style.border_width_right = int(width)
-	style.border_width_bottom = int(width)
-	style.corner_radius_top_left = radius
-	style.corner_radius_top_right = radius
-	style.corner_radius_bottom_left = radius
-	style.corner_radius_bottom_right = radius
-	style.content_margin_left = pad
-	style.content_margin_right = pad
-	style.content_margin_top = pad
-	style.content_margin_bottom = pad
-	return style
+func _setup_resource_column() -> void:
+	_column_wood_icon.texture = SkirmishHudIcons.get_icon(&"resource.wood")
+	_column_stone_icon.texture = SkirmishHudIcons.get_icon(&"resource.stone")
+	_column_gold_icon.texture = SkirmishHudIcons.get_icon(&"resource.gold")
+	_column_food_icon.texture = SkirmishHudIcons.get_icon(&"resource.food")
+	_column_population_icon.texture = SkirmishHudIcons.get_icon(&"resource.population")
+	_resource_rows = {
+		&"wood": {"row": _resource_row_wood, "value": _column_wood_value},
+		&"stone": {"row": _resource_row_stone, "value": _column_stone_value},
+		&"gold": {"row": _resource_row_gold, "value": _column_gold_value},
+		&"food": {"row": _resource_row_food, "value": _column_food_value},
+	}
+	for kind: StringName in ResourceHudRates.RESOURCE_ORDER:
+		var entry: Dictionary = _resource_rows[kind] as Dictionary
+		var row: Control = entry["row"] as Control
+		row.mouse_filter = Control.MOUSE_FILTER_STOP
+		row.mouse_default_cursor_shape = Control.CURSOR_HELP
+		row.mouse_entered.connect(_on_resource_row_mouse_entered.bind(kind))
+		row.mouse_exited.connect(_on_resource_row_mouse_exited.bind(kind))
+	_idle_workers_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_idle_workers_button.pressed.connect(_on_idle_workers_button_pressed)
+	_idle_workers_button.gui_input.connect(_on_idle_workers_button_gui_input)
+	_idle_workers_button.mouse_entered.connect(_on_idle_workers_button_mouse_entered)
+	_idle_workers_button.mouse_exited.connect(_on_idle_workers_button_mouse_exited)
+	_resource_tooltip.visible = false
+	_resource_tooltip_label.text = ""
 
 
 # --- Input protection --------------------------------------------------------
@@ -291,12 +342,22 @@ func _make_style(bg: Color, border: Color, width: float, radius: int, pad: float
 func _input(event: InputEvent) -> void:
 	if not is_node_ready() or _input_blocked or not _hud_visible:
 		return
+	if event is InputEventKey or event is InputEventAction:
+		_handle_shortcut_input(event)
+		return
 	if event is InputEventMouseMotion and _result_visible:
 		get_viewport().set_input_as_handled()
 		return
 	if not (event is InputEventMouseButton):
 		return
 	var mouse_event: InputEventMouseButton = event as InputEventMouseButton
+	if (
+		mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_LEFT
+		and _chat_input != null and _chat_input.has_focus()
+		and not _is_point_over_chat_ui(mouse_event.position)
+	):
+		_chat_input.release_focus()
+		_close_chat_log(true)
 	if _result_visible:
 		get_viewport().set_input_as_handled()
 		return
@@ -316,6 +377,21 @@ func _input(event: InputEvent) -> void:
 	if _is_event_over_visible_card(mouse_event):
 		if _is_event_over_gui_control(mouse_event):
 			return
+		get_viewport().set_input_as_handled()
+
+
+## Optional input-action bridge for the combat log: the bottom-right toggle
+## button is gone, so the log is opened through the `toggle_combat_log` action
+## when the project defines it (and through [method toggle_combat_log]
+## directly). Inert otherwise, and never steals keys from chat typing or the
+## result overlay.
+func _handle_shortcut_input(event: InputEvent) -> void:
+	if _result_visible or not InputMap.has_action(&"toggle_combat_log"):
+		return
+	if _chat_input != null and _chat_input.has_focus():
+		return
+	if event.is_action_pressed(&"toggle_combat_log"):
+		toggle_combat_log()
 		get_viewport().set_input_as_handled()
 
 
@@ -364,16 +440,39 @@ func _is_point_over_visible_card(point: Vector2) -> bool:
 	if not _hud_visible:
 		return false
 	for card: Control in [
-		_title_card, _resource_bar, _command_menu, _minimap, _combat_log_button,
-		_help_toggle_button, _hud_toggle_button, _feedback_toast, _result_overlay,
+		_match_strip, _top_right_bar, _command_menu, _minimap, _feedback_toast,
+		_result_overlay, _resource_column, _idle_workers_button,
 	]:
 		if card != null and card.is_visible_in_tree() and card.get_global_rect().has_point(point):
+			return true
+	if _chat_panel != null and _chat_panel.is_open():
+		var panel_rect: Rect2 = _chat_panel.get_panel_rect()
+		if panel_rect.has_area() and panel_rect.has_point(point):
 			return true
 	return false
 
 
 func _is_point_over_minimap(point: Vector2) -> bool:
 	return _minimap != null and _minimap.is_visible_in_tree() and _minimap.get_global_rect().has_point(point)
+
+
+func _is_point_over_chat_ui(point: Vector2) -> bool:
+	if _is_point_over_chat_ui_canvas(point):
+		return true
+	var viewport: Viewport = get_viewport()
+	if viewport == null or viewport.get_visible_rect().has_point(point):
+		return false
+	return _is_point_over_chat_ui_canvas(viewport.get_final_transform() * point)
+
+
+func _is_point_over_chat_ui_canvas(point: Vector2) -> bool:
+	if _chat_box != null and _chat_box.is_visible_in_tree() and _chat_box.get_global_rect().has_point(point):
+		return true
+	if _chat_panel != null and _chat_panel.is_open():
+		var panel_rect: Rect2 = _chat_panel.get_panel_rect()
+		if panel_rect.has_area() and panel_rect.has_point(point):
+			return true
+	return false
 
 
 # --- Minimap-band layout -----------------------------------------------------
@@ -413,63 +512,95 @@ func _apply_bottom_band_layout() -> void:
 	var band_height: float = minimap_rect.size.y
 	var band_top_offset: float = minimap_rect.position.y - viewport_size.y
 	if _command_menu != null:
-		var slot_left: float = viewport_size.x - 20.0 - RIGHT_SLOT_WIDTH
 		var menu_left: float = minimap_rect.end.x + BAND_GAP
-		var menu_right: float = slot_left - RIGHT_SLOT_GAP
+		var menu_right: float = viewport_size.x - DEFAULT_BOTTOM_MARGIN
 		_command_menu.offset_left = menu_left
 		_command_menu.offset_right = menu_right
 		_command_menu.offset_top = band_top_offset
 		_command_menu.offset_bottom = band_top_offset + band_height
 		_command_menu.custom_minimum_size = Vector2(maxf(menu_right - menu_left, 0.0), band_height)
-	# In-band right slot: log toggle, help toggle, HUD toggle stacked top-down.
-	var slot_buttons: Array[Button] = [_combat_log_button, _help_toggle_button, _hud_toggle_button]
-	for index: int in range(slot_buttons.size()):
-		var button: Button = slot_buttons[index]
-		if button == null:
-			continue
-		var top_y: float = minimap_rect.position.y + float(index) * (RIGHT_SLOT_WIDTH + SLOT_BUTTON_GAP)
-		button.offset_left = -(20.0 + RIGHT_SLOT_WIDTH)
-		button.offset_right = -20.0
-		button.offset_top = top_y - viewport_size.y
-		button.offset_bottom = top_y - viewport_size.y + RIGHT_SLOT_WIDTH
+	_apply_resource_stack_layout(minimap_rect, viewport_size)
 	_apply_top_band_layout()
 
 
-## Wraps the map/nation subtitle onto a second line on narrow viewports so the
-## TitleCard never collides with the centred ResourceBar (e.g. 1280x720).
-func _apply_top_band_layout() -> void:
-	if not is_node_ready() or _title_card == null or _resource_bar == null or _map_subtitle_label == null:
+## Stacks the resource column and idle-worker button directly above the
+## minimap, sharing its left edge. Above-minimap placement keeps the minimap
+## pinned bottom-left and the CommandMenu pinned 10 px right of the minimap.
+func _apply_resource_stack_layout(minimap_rect: Rect2, viewport_size: Vector2) -> void:
+	if _resource_column == null or _idle_workers_button == null:
 		return
-	var viewport_width: float = get_viewport_size().x
-	var resource_width: float = maxf(_resource_bar.size.x, _resource_bar.get_combined_minimum_size().x)
-	var resource_left: float = viewport_width * 0.5 - resource_width * 0.5
-	var max_title_width: float = maxf(resource_left - 12.0 - 20.0, 180.0)
-	var natural: float = 0.0
-	var font: Font = _map_subtitle_label.get_theme_font(&"font")
-	if font != null:
-		var font_size: int = _map_subtitle_label.get_theme_font_size(&"font_size")
-		natural = font.get_string_size(_map_subtitle_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size).x
-	var wrap: bool = natural + 34.0 > max_title_width
-	_title_card.custom_minimum_size.x = max_title_width if wrap else 0.0
-	_map_subtitle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
-	_map_subtitle_label.custom_minimum_size.x = max_title_width - 34.0 if wrap else 0.0
+	var column_left: float = minimap_rect.position.x
+	var column_right: float = column_left + RESOURCE_COLUMN_WIDTH
+	var stack_bottom: float = minimap_rect.position.y - BAND_GAP
+	var idle_top: float = stack_bottom - IDLE_BUTTON_HEIGHT
+	_idle_workers_button.offset_left = column_left
+	_idle_workers_button.offset_right = column_right
+	_idle_workers_button.offset_top = idle_top - viewport_size.y
+	_idle_workers_button.offset_bottom = stack_bottom - viewport_size.y
+	_idle_workers_button.custom_minimum_size = Vector2(RESOURCE_COLUMN_WIDTH, IDLE_BUTTON_HEIGHT)
+	var column_bottom: float = idle_top - IDLE_BUTTON_GAP
+	var column_height: float = _resource_column.get_combined_minimum_size().y
+	if column_height <= 0.0:
+		column_height = maxf(_resource_column.offset_bottom - _resource_column.offset_top, 0.0)
+	_resource_column.offset_left = column_left
+	_resource_column.offset_right = column_right
+	_resource_column.offset_top = column_bottom - column_height - viewport_size.y
+	_resource_column.offset_bottom = column_bottom - viewport_size.y
+	_resource_column.custom_minimum_size = Vector2(RESOURCE_COLUMN_WIDTH, column_height)
+
+
+## Keeps the top-right chat log docked under the top-right bar and sizes the
+## centred objective strip so it never collides with the top-right controls.
+func _apply_top_band_layout() -> void:
+	if not is_node_ready() or _top_right_bar == null:
+		return
+	var viewport_size: Vector2 = get_viewport_size()
+	var bar_min: Vector2 = _top_right_bar.get_combined_minimum_size()
+	var bar_width: float = maxf(bar_min.x, TOP_RIGHT_BAR_WIDTH)
+	var bar_height: float = maxf(bar_min.y, 36.0)
+	_top_right_bar.offset_left = -(20.0 + bar_width)
+	_top_right_bar.offset_right = -20.0
+	var bar_left: float = viewport_size.x - 20.0 - bar_width
+	var bar_bottom: float = 16.0 + bar_height
+	if _match_strip != null:
+		var available_width: float = maxf((bar_left - 16.0 - viewport_size.x * 0.5) * 2.0, 160.0)
+		if _objective_kicker != null:
+			_objective_kicker.visible = true
+			if _match_strip.get_combined_minimum_size().x > available_width:
+				_objective_kicker.visible = false
+		var strip_width: float = _match_strip.get_combined_minimum_size().x
+		if strip_width <= 0.0:
+			strip_width = 410.0
+		_match_strip.offset_left = -strip_width * 0.5
+		_match_strip.offset_right = strip_width * 0.5
+	if _chat_panel != null:
+		var panel_width: float = minf(CHAT_PANEL_WIDTH, maxf(viewport_size.x - 40.0, 240.0))
+		var panel_top: float = bar_bottom + CHAT_PANEL_GAP
+		var max_height: float = minf(CHAT_PANEL_MAX_HEIGHT, maxf(viewport_size.y - panel_top - 20.0, 160.0))
+		var line_count: int = maxi(_chat_panel.get_rendered_lines().size(), 1)
+		var desired_height: float = CHAT_PANEL_BASE_HEIGHT + float(line_count) * CHAT_PANEL_LINE_HEIGHT
+		var notice_label: Label = _chat_panel.get_notice_label()
+		if notice_label != null and notice_label.is_visible_in_tree() and not notice_label.text.is_empty():
+			desired_height += CHAT_PANEL_NOTICE_HEIGHT
+		var panel_height: float = clampf(desired_height, CHAT_PANEL_MIN_HEIGHT, max_height)
+		_chat_panel.set_band_rect(Rect2(viewport_size.x - 20.0 - panel_width, panel_top, panel_width, panel_height))
 
 
 # --- Map / resources / population --------------------------------------------
 
+## Match metadata is kept for hosts/tools but no longer rendered as a title or
+## subtitle card in the live HUD.
 func set_map_name(map_name: String) -> void:
-	_map_subtitle_text = map_name if not map_name.strip_edges().is_empty() else DEFAULT_MAP_SUBTITLE
-	_apply_map_subtitle()
+	_map_name_text = map_name if not map_name.strip_edges().is_empty() else DEFAULT_MAP_SUBTITLE
+
+
+## Compatibility alias for hosts that call the older subtitle name.
+func set_map_subtitle(map_name: String) -> void:
+	set_map_name(map_name)
 
 
 func get_map_name() -> String:
-	return _map_subtitle_text
-
-
-func _apply_map_subtitle() -> void:
-	if _map_subtitle_label != null:
-		_map_subtitle_label.text = _map_subtitle_text
-	_apply_top_band_layout()
+	return _map_name_text
 
 
 func update_resources(wood: int, stone: int, gold: int, food: int = -1) -> void:
@@ -479,6 +610,12 @@ func update_resources(wood: int, stone: int, gold: int, food: int = -1) -> void:
 	if food >= 0:
 		_food_value = maxi(food, 0)
 	_resource_text = SkirmishHudFormat.format_resources(_wood_value, _stone_value, _gold_value, food)
+	var wallet: Dictionary = {
+		&"wood": _wood_value, &"stone": _stone_value, &"gold": _gold_value,
+	}
+	if food >= 0:
+		wallet[&"food"] = _food_value
+	_resource_rates.sample_wallet(_now_seconds(), wallet)
 	_apply_resource_view()
 	_refresh_command_menu()
 
@@ -486,6 +623,7 @@ func update_resources(wood: int, stone: int, gold: int, food: int = -1) -> void:
 func update_food(food: int) -> void:
 	_food_value = maxi(food, 0)
 	_resource_text = SkirmishHudFormat.format_resources(_wood_value, _stone_value, _gold_value, _food_value)
+	_resource_rates.sample_resource(_now_seconds(), &"food", _food_value)
 	_apply_resource_view()
 	_refresh_command_menu()
 
@@ -503,17 +641,32 @@ func update_population(used: int, cap: int) -> void:
 
 
 func _apply_resource_view() -> void:
-	if _wood_label == null:
-		return
-	_wood_label.text = "Wood %d" % _wood_value
-	_stone_label.text = "Stone %d" % _stone_value
-	_gold_label.text = "Gold %d" % _gold_value
-	_food_label.text = "Food %d" % _food_value
+	for kind: StringName in ResourceHudRates.RESOURCE_ORDER:
+		if not _resource_rows.has(kind):
+			continue
+		var entry: Dictionary = _resource_rows[kind] as Dictionary
+		var value_label: Label = entry.get("value") as Label
+		if value_label != null:
+			value_label.text = str(_resource_value_for(kind))
+
+
+func _resource_value_for(kind: StringName) -> int:
+	match kind:
+		&"wood":
+			return _wood_value
+		&"stone":
+			return _stone_value
+		&"gold":
+			return _gold_value
+		&"food":
+			return _food_value
+		_:
+			return 0
 
 
 func _apply_population_view() -> void:
-	if _population_label != null:
-		_population_label.text = _population_text
+	if _column_population_value != null:
+		_column_population_value.text = "%d / %d" % [_population_used, _population_cap]
 
 
 func get_resource_text() -> String:
@@ -567,23 +720,12 @@ func get_hud_hidden_hint_text() -> String:
 	return HUD_HIDDEN_HINT_TEXT
 
 
-func get_hud_toggle_button() -> Button:
-	return _hud_toggle_button
-
-
-func get_hud_toggle_button_text() -> String:
-	return HUD_TOGGLE_BUTTON_TEXT
-
-
-func press_hud_toggle_button() -> bool:
-	if not is_node_ready() or _hud_toggle_button == null:
-		return false
-	_hud_toggle_button.pressed.emit()
-	return true
-
-
 func set_input_blocked(blocked: bool) -> void:
 	_input_blocked = blocked
+	if blocked:
+		_clear_resource_hover()
+		_close_chat_log(true)
+	_refresh_chat_input_state()
 
 
 func set_controls_visible(visible_now: bool) -> void:
@@ -599,22 +741,27 @@ func is_controls_card_visible() -> bool:
 	return _controls_visible
 
 
-func get_help_toggle_button() -> Button:
-	return _help_toggle_button
-
-
 func _apply_hud_visibility_view() -> void:
 	_root.visible = _hud_visible
 	_hud_hidden_hint.visible = not _hud_visible
 	if not _hud_visible:
 		_root.visible = false
+		_clear_resource_hover()
+		_close_chat_log(true)
+		_refresh_chat_input_state()
 		return
 	_apply_result_view()
+	_refresh_chat_input_state()
+	refresh_resource_insights()
 
 
 func _apply_result_view() -> void:
 	if _result_overlay == null:
 		return
+	if _result_visible:
+		_clear_resource_hover()
+		_close_chat_log(true)
+	_refresh_chat_input_state()
 	_result_overlay.visible = _hud_visible and _result_visible
 	_result_title_label.text = _result_title
 	_result_message_label.text = _result_message
@@ -626,14 +773,6 @@ func _apply_result_view() -> void:
 	elif upper.contains("DEFEAT") or upper.contains("LOSS"):
 		color = RESULT_LOSS_COLOR
 	_result_title_label.add_theme_color_override("font_color", color)
-
-
-func _on_hud_toggle_button_pressed() -> void:
-	hud_toggle_button_pressed.emit()
-
-
-func _on_help_toggle_button_pressed() -> void:
-	set_controls_visible(not _controls_visible)
 
 
 # --- Selection summary / context ---------------------------------------------
@@ -862,6 +1001,64 @@ func get_tile_button(tile_id: String) -> Button:
 
 func get_tile_tooltip(tile_id: String) -> String:
 	return _command_menu.get_tile_tooltip(tile_id) if is_node_ready() else ""
+
+
+func get_tile_data(tile_id: String) -> Dictionary:
+	if not is_node_ready() or not is_instance_valid(_command_menu):
+		return {}
+	return _command_menu.get_tile_data(tile_id)
+
+
+## Active hero skill tab id (&"hero") when an own nation hero is selected
+## and the Hero tab is exposed; &"" otherwise.
+func get_hero_skill_active_tab_id() -> StringName:
+	if not is_node_ready() or not is_instance_valid(_command_menu):
+		return &""
+	if _command_menu.get_context() != &"hero":
+		return &""
+	if _command_menu.get_tab_ids().has(&"hero"):
+		return &"hero"
+	return &""
+
+
+## Tile ids of the hero skill tiles currently shown on the Hero tab, in
+## world order (empty when no hero skill tab is displayed).
+func get_hero_skill_tile_ids() -> Array[String]:
+	var ids: Array[String] = []
+	if not is_node_ready() or not is_instance_valid(_command_menu):
+		return ids
+	var tiles_raw: Variant = _command_menu.get_view().get("tiles", [])
+	if tiles_raw is Array:
+		for tile: Variant in tiles_raw as Array:
+			if tile is Dictionary and StringName(str((tile as Dictionary).get("action", &""))) == &"hero_skill":
+				ids.append(str((tile as Dictionary).get("id", "")))
+	return ids
+
+
+## Ability id encoded in a "hero_skill:<ability_id>" tile id.
+func get_hero_skill_tile_ability_id(tile_id: String) -> StringName:
+	if not tile_id.begins_with("hero_skill:"):
+		return &""
+	var data: Dictionary = get_tile_data(tile_id)
+	if not data.is_empty() and StringName(str(data.get("ability_id", &""))) != &"":
+		return StringName(str(data.get("ability_id", &"")))
+	return StringName(tile_id.trim_prefix("hero_skill:"))
+
+
+## Tile id of the Town Center hero recall tile ("recall_hero") when the
+## current own completed Town Center view exposes the Hero tab, else "".
+func get_hero_recall_tile_id() -> String:
+	if not is_node_ready() or not is_instance_valid(_command_menu):
+		return ""
+	if _command_menu.get_context() != &"building":
+		return ""
+	if _command_menu.get_tile_button("recall_hero") != null:
+		return "recall_hero"
+	var tabs: Array[Dictionary] = _building_tabs(_selected_building_info())
+	for tab: Dictionary in tabs:
+		if StringName(str(tab.get("id", &""))) == &"hero":
+			return "recall_hero"
+	return ""
 
 
 func get_building_cost(building_id: StringName) -> Dictionary:
@@ -1185,45 +1382,82 @@ func get_active_research_text() -> String:
 
 # --- Building upgrade (shown only in the selected building's Upgrade tab) ----
 
+## Legacy single-option entry point (also used before the world exposes
+## [code]get_upgrade_options[/code]). [param target_id] and [param time_seconds]
+## are optional so existing callers keep working; when omitted the target id is
+## resolved from the display name and the time from the world.
 func show_upgrade_option(
 	building_entity_id: int,
 	target_name: String,
 	cost: Dictionary,
 	upgrading: bool = false,
 	progress: float = 0.0,
-	reason_text: String = ""
+	reason_text: String = "",
+	target_id: StringName = &"",
+	time_seconds: float = -1.0
 ) -> void:
-	if building_entity_id <= 0 or target_name.strip_edges().is_empty() or not _selection_present:
+	var cleaned_name: String = target_name.strip_edges()
+	if building_entity_id <= 0 or cleaned_name.is_empty() or not _selection_present:
 		hide_upgrade_option()
 		return
-	_upgrade_visible = true
-	_upgrade_entity_id = building_entity_id
-	_upgrade_target_name = target_name.strip_edges()
-	_upgrade_cost = cost.duplicate(true)
-	_upgrade_upgrading = upgrading
-	_upgrade_progress = clampf(progress, 0.0, 1.0)
-	_upgrade_reason = reason_text.strip_edges()
-	if upgrading:
-		_upgrade_text = "Upgrading → %s  %d%%" % [
-			_upgrade_target_name, int(round(_upgrade_progress * 100.0)),
-		]
-		_upgrade_tooltip = "Upgrade to %s in progress." % _upgrade_target_name
-	else:
-		_upgrade_text = "Upgrade → %s (%s)" % [
-			_upgrade_target_name, SkirmishHudFormat.format_compact_cost(_upgrade_cost),
-		]
-		_upgrade_tooltip = "Upgrade to %s — %s" % [
-			_upgrade_target_name, SkirmishHudFormat.format_cost(_upgrade_cost),
-		]
-		if not _upgrade_reason.is_empty():
-			_upgrade_tooltip = "%s  ·  %s" % [_upgrade_tooltip, _upgrade_reason]
-	_refresh_command_menu()
+	var resolved_target_id: StringName = target_id
+	if resolved_target_id == &"":
+		resolved_target_id = _building_id_for_display_name(cleaned_name)
+	var resolved_time: float = time_seconds
+	if resolved_time < 0.0:
+		resolved_time = _upgrade_time_from_world(building_entity_id)
+	var cleaned_reason: String = reason_text.strip_edges()
+	var entry: Dictionary = {
+		"option_id": resolved_target_id if resolved_target_id != &"" else cleaned_name,
+		"target_id": resolved_target_id,
+		"name": cleaned_name,
+		"cost": cost.duplicate(true),
+		"time": maxf(resolved_time, 0.0),
+		"available": cleaned_reason.is_empty(),
+		"reason": &"",
+		"reason_text": cleaned_reason,
+		"legacy": true,
+	}
+	_apply_upgrade_state(building_entity_id, [entry], upgrading, progress, resolved_target_id)
+
+
+## Multi-option entry point for worlds exposing [code]get_upgrade_options[/code]
+## (stone walls list gate and tower conversions, wooden walls list gate only).
+## Each entry follows the world contract: option_id, target_id, name, cost,
+## time, available, reason. Malformed entries are skipped.
+func show_upgrade_options(
+	building_entity_id: int,
+	options: Array,
+	upgrading: bool = false,
+	progress: float = 0.0,
+	active_target_id: StringName = &""
+) -> void:
+	if building_entity_id <= 0 or not _selection_present:
+		hide_upgrade_option()
+		return
+	var entries: Array[Dictionary] = []
+	for raw: Variant in options:
+		if not (raw is Dictionary):
+			continue
+		var entry: Dictionary = _normalize_upgrade_option(raw as Dictionary)
+		if not entry.is_empty():
+			entries.append(entry)
+	if entries.is_empty():
+		hide_upgrade_option()
+		return
+	_apply_upgrade_state(building_entity_id, entries, upgrading, progress, active_target_id)
 
 
 func hide_upgrade_option() -> void:
-	var changed: bool = _upgrade_visible or _upgrade_entity_id != 0
+	var changed: bool = (
+		_upgrade_visible or _upgrade_entity_id != 0
+		or not _upgrade_options.is_empty() or not _upgrade_tile_options.is_empty()
+	)
 	_upgrade_visible = false
 	_upgrade_entity_id = 0
+	_upgrade_options.clear()
+	_upgrade_tile_options.clear()
+	_upgrade_active_target_id = &""
 	if changed:
 		_refresh_command_menu()
 
@@ -1254,6 +1488,115 @@ func press_upgrade_button() -> bool:
 	return true
 
 
+## Tile ids of the currently rendered upgrade options ("upgrade" is always the
+## primary option; extra options use "upgrade:<option key>").
+func get_upgrade_tile_ids() -> Array[String]:
+	var ids: Array[String] = []
+	for tile_id: Variant in _upgrade_tile_options.keys():
+		ids.append(String(tile_id))
+	return ids
+
+
+func get_upgrade_tile_target_id(tile_id: String = "upgrade") -> StringName:
+	var option: Dictionary = _upgrade_tile_options.get(tile_id, {}) as Dictionary
+	return option.get("target_id", &"") as StringName
+
+
+func get_upgrade_option_count() -> int:
+	return _upgrade_tile_options.size()
+
+
+func get_upgrade_tile_text(tile_id: String = "upgrade") -> String:
+	var option: Dictionary = _upgrade_tile_options.get(tile_id, {}) as Dictionary
+	if option.is_empty():
+		return _upgrade_text
+	if _upgrade_upgrading and _is_active_upgrade_option(option):
+		return "Upgrading → %s  %d%%" % [
+			str(option.get("name", "Upgrade")), int(round(_upgrade_progress * 100.0)),
+		]
+	return "Upgrade → %s (%s)" % [
+		str(option.get("name", "Upgrade")),
+		SkirmishHudFormat.format_compact_cost(option.get("cost", {}) as Dictionary),
+	]
+
+
+func _normalize_upgrade_option(raw: Dictionary) -> Dictionary:
+	var target_id: StringName = StringName(str(raw.get("target_id", &"")))
+	var option_id: StringName = StringName(str(raw.get("option_id", &"")))
+	var target_name: String = str(raw.get("name", raw.get("display_name", ""))).strip_edges()
+	if target_name.is_empty() and target_id != &"":
+		target_name = _building_display_name(target_id)
+	if target_name.is_empty():
+		return {}
+	var raw_cost: Variant = raw.get("cost", {})
+	var cost: Dictionary = (raw_cost as Dictionary) if raw_cost is Dictionary else {}
+	var raw_time: Variant = raw.get("time", raw.get("time_seconds", 0.0))
+	var time_seconds: float = 0.0
+	if raw_time is float or raw_time is int:
+		time_seconds = maxf(float(raw_time), 0.0)
+	var raw_reason: Variant = raw.get("reason", &"")
+	var reason_code: StringName = StringName(str(raw_reason)) if raw_reason != null else &""
+	if reason_code == &"ok":
+		reason_code = &""
+	return {
+		"option_id": option_id if option_id != &"" else target_id,
+		"target_id": target_id,
+		"name": target_name,
+		"cost": cost.duplicate(true),
+		"time": time_seconds,
+		"available": bool(raw.get("available", true)),
+		"reason": reason_code,
+		"reason_text": str(raw.get("reason_text", "")).strip_edges(),
+		"legacy": false,
+	}
+
+
+func _apply_upgrade_state(
+	building_entity_id: int,
+	entries: Array[Dictionary],
+	upgrading: bool,
+	progress: float,
+	active_target_id: StringName
+) -> void:
+	_upgrade_visible = true
+	_upgrade_entity_id = building_entity_id
+	_upgrade_options = entries.duplicate(true)
+	_upgrade_upgrading = upgrading
+	_upgrade_progress = clampf(progress, 0.0, 1.0)
+	_upgrade_active_target_id = active_target_id
+	var primary: Dictionary = _upgrade_options[0]
+	_upgrade_target_name = str(primary.get("name", "Upgrade"))
+	_upgrade_cost = (primary.get("cost", {}) as Dictionary).duplicate(true)
+	var primary_reason: String = str(primary.get("reason_text", "")).strip_edges()
+	if primary_reason.is_empty() and not bool(primary.get("available", true)):
+		primary_reason = _upgrade_reason_text(
+			primary.get("reason", &"") as StringName, ""
+		).trim_suffix(".")
+	_upgrade_reason = primary_reason
+	if upgrading:
+		_upgrade_text = "Upgrading → %s  %d%%" % [
+			_upgrade_target_name, int(round(_upgrade_progress * 100.0)),
+		]
+		_upgrade_tooltip = "Upgrade to %s in progress." % _upgrade_target_name
+	else:
+		_upgrade_text = "Upgrade → %s (%s)" % [
+			_upgrade_target_name, SkirmishHudFormat.format_compact_cost(_upgrade_cost),
+		]
+		_upgrade_tooltip = "Upgrade to %s — %s" % [
+			_upgrade_target_name, SkirmishHudFormat.format_cost(_upgrade_cost),
+		]
+		if not _upgrade_reason.is_empty():
+			_upgrade_tooltip = "%s  ·  %s" % [_upgrade_tooltip, _upgrade_reason]
+	_refresh_command_menu()
+
+
+func _upgrade_time_from_world(building_entity_id: int) -> float:
+	var raw_time: Variant = _world_call(&"get_upgrade_time", [building_entity_id])
+	if raw_time is float or raw_time is int:
+		return maxf(float(raw_time), 0.0)
+	return 0.0
+
+
 # --- Combat log (paged inside the CommandMenu) -------------------------------
 
 ## Replaces the combat-log entries (keeps the newest 8).
@@ -1281,10 +1624,6 @@ func update_combat_log(entries: Array) -> void:
 		_refresh_command_menu()
 
 
-func get_combat_log_button() -> Button:
-	return _combat_log_button
-
-
 func is_combat_log_open() -> bool:
 	return _combat_log_open
 
@@ -1295,6 +1634,7 @@ func set_combat_log_open(open: bool) -> void:
 	_combat_log_open = open
 	if open:
 		_controls_visible = false
+		_close_chat_log(true)
 	_refresh_command_menu()
 	combat_log_toggled.emit(_combat_log_open)
 
@@ -1305,6 +1645,9 @@ func toggle_combat_log() -> bool:
 
 
 func close_secondary_panel() -> bool:
+	if _is_chat_log_open():
+		_close_chat_log(true)
+		return true
 	if _combat_log_open:
 		set_combat_log_open(false)
 		return true
@@ -1318,17 +1661,6 @@ func close_research_panel() -> bool:
 
 func get_combat_log_entry_texts() -> Array[String]:
 	return _combat_log_entry_texts.duplicate()
-
-
-func press_combat_log_button() -> bool:
-	if not is_node_ready() or _combat_log_button == null:
-		return false
-	_combat_log_button.pressed.emit()
-	return true
-
-
-func _on_combat_log_button_pressed() -> void:
-	toggle_combat_log()
 
 
 # --- Focus button / feedback / result ----------------------------------------
@@ -1470,6 +1802,8 @@ func _resolve_context() -> StringName:
 		return &"card"
 	if kind == "multi":
 		return &"multi"
+	if _is_own_hero_selected() and not _hero_skill_entries().is_empty():
+		return &"hero"
 	if not ctx.is_empty():
 		return &"card"
 	if _build_menu_available:
@@ -1610,6 +1944,8 @@ func _building_tabs(info: Dictionary) -> Array[Dictionary]:
 	var entity_id: int = int(info.get("entity_id", 0))
 	if _upgrade_visible and (_upgrade_entity_id == entity_id or entity_id <= 0):
 		tabs.append(_make_tab(&"upgrade", &"action.upgrade", "Upgrade"))
+	if building_id == &"building.town_center" and _hero_recall_supported():
+		tabs.append(_make_tab(&"hero", &"action.recall_hero", "Hero"))
 	if _controls_visible:
 		tabs.append(_make_tab(&"controls", &"action.help", "Controls"))
 	return tabs
@@ -1656,6 +1992,8 @@ func _build_menu_view() -> Dictionary:
 		return _fill_worker_view(view)
 	if context == &"building":
 		return _fill_building_view(view)
+	if context == &"hero":
+		return _fill_hero_view(view)
 	if context == &"multi":
 		return _fill_multi_view(view)
 	if context == &"building_progress":
@@ -1812,9 +2150,101 @@ func _fill_building_view(view: Dictionary) -> Dictionary:
 		return _fill_age_tab(view, info)
 	if tab == &"upgrade":
 		return _fill_upgrade_tab(view, info)
+	if tab == &"hero":
+		return _fill_hero_recall_tab(view, info)
 	if tab == &"controls":
 		return _fill_controls_view(view)
 	return _fill_building_card(view, info)
+
+
+func _hero_recall_supported() -> bool:
+	return _world != null and is_instance_valid(_world) and _world.has_method(&"can_recall_hero")
+
+
+func _hero_recall_snapshot() -> Dictionary:
+	var raw: Variant = _world_call(&"can_recall_hero", [_local_player_id])
+	if raw is Dictionary:
+		return raw as Dictionary
+	return {}
+
+
+func _hero_recall_cost(raw: Variant) -> Dictionary:
+	var cost: Dictionary = {}
+	if raw is Dictionary:
+		for kind: String in ["gold", "food"]:
+			var amount: int = int((raw as Dictionary).get(kind, 0))
+			if amount > 0:
+				cost[kind] = amount
+	return cost
+
+
+func _hero_recall_missing_text(missing: Variant, cost: Dictionary) -> String:
+	var parts: Array[String] = []
+	if missing is Dictionary:
+		for kind: String in ["gold", "food"]:
+			var amount: int = int((missing as Dictionary).get(kind, 0))
+			if amount > 0:
+				parts.append("%d %s" % [amount, kind])
+	if parts.is_empty():
+		return _not_enough_text(cost)
+	return "Need %s" % ", ".join(parts)
+
+
+func _fill_hero_recall_tab(view: Dictionary, info: Dictionary) -> Dictionary:
+	var snapshot: Dictionary = _hero_recall_snapshot()
+	if snapshot.is_empty():
+		return _fill_building_card(view, info)
+	var tile_id: String = "recall_hero"
+	var ok: bool = bool(snapshot.get("ok", false))
+	var reason: StringName = StringName(str(snapshot.get("reason", &"")))
+	var hero_name: String = str(snapshot.get("hero_name", "")).strip_edges()
+	if hero_name.is_empty():
+		hero_name = "Hero"
+	var cost: Dictionary = _hero_recall_cost(snapshot.get("cost", {}))
+	var missing: Variant = snapshot.get("missing", {})
+	var title: String = "%s Recall" % hero_name
+	var state_text: String = ""
+	if ok:
+		state_text = "Recall to Town Center"
+	else:
+		match reason:
+			&"hero_alive":
+				state_text = "Hero is alive"
+			&"no_fallen_hero":
+				state_text = "No fallen hero"
+			&"not_enough_resources":
+				state_text = _hero_recall_missing_text(missing, cost)
+			_:
+				state_text = SkirmishHudFormat.describe_reason(reason).trim_suffix(".")
+				if state_text.is_empty():
+					state_text = "Unavailable"
+	var dim: bool = not ok
+	var description: String = "Recall your fallen hero beside your Town Center."
+	var tooltip: String = SkirmishHudFormat.format_tile_tooltip(title, cost, description, state_text)
+	var tile: Dictionary = {
+		"id": tile_id, "action": &"recall_hero", "icon_key": &"action.recall_hero",
+		"name": title, "cost": cost, "cost_text": SkirmishHudFormat.format_compact_cost(cost),
+		"meta": {
+			"hero_id": snapshot.get("hero_id", &""),
+			"town_center_id": int(snapshot.get("town_center_id", 0)),
+			"entity_id": int(info.get("entity_id", 0)),
+		},
+		"state": "normal", "dim": dim, "disabled": dim, "progress": -1.0, "badge": "",
+		"tooltip": tooltip, "state_text": state_text, "hint": "",
+	}
+	view["mode"] = "grid"
+	view["tiles"] = [tile]
+	view["list_key"] = "%s|hero|%s" % [str(view.get("context_key", "")), tile_id]
+	view["detail"] = {
+		"title": title, "cost": cost, "state": state_text,
+		"hint": "Recalls your fallen hero at the Town Center",
+	}
+	view["status"] = {
+		"icon_key": &"action.recall_hero", "progress": -1.0,
+		"text": SkirmishHudFormat.first_line(state_text, 36), "tooltip": state_text,
+		"emphasis": ok,
+	}
+	return view
 
 
 func _fill_building_card(view: Dictionary, info: Dictionary) -> Dictionary:
@@ -2122,51 +2552,227 @@ func _fill_age_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 
 
 func _fill_upgrade_tab(view: Dictionary, info: Dictionary) -> Dictionary:
+	var entries: Array[Dictionary] = _resolve_upgrade_entries(info)
+	if entries.is_empty():
+		var fallback_name: String = _upgrade_target_name.strip_edges()
+		if not fallback_name.is_empty():
+			var fallback_target: StringName = _building_id_for_display_name(fallback_name)
+			entries.append({
+				"option_id": fallback_target if fallback_target != &"" else fallback_name,
+				"target_id": fallback_target, "name": fallback_name,
+				"cost": _upgrade_cost.duplicate(true), "time": 0.0,
+				"available": _upgrade_reason.is_empty(), "reason": &"",
+				"reason_text": _upgrade_reason, "legacy": true,
+			})
+	var entity_id: int = int(info.get("entity_id", 0))
+	if entity_id <= 0:
+		entity_id = _upgrade_entity_id
+	_upgrade_tile_options.clear()
+	var tiles: Array[Dictionary] = []
+	var tile_ids: Array[String] = []
+	var tile_names: Array[String] = []
+	var used_ids: Array[String] = []
+	var primary_state_text: String = ""
+	var active_state_text: String = ""
+	var any_clickable: bool = false
+	for index: int in range(entries.size()):
+		var option: Dictionary = entries[index].duplicate(true)
+		var tile_id: String = "upgrade"
+		if index > 0:
+			tile_id = _upgrade_option_tile_id(option, index, used_ids)
+		used_ids.append(tile_id)
+		_upgrade_tile_options[tile_id] = option
+		var tile: Dictionary = _build_upgrade_tile(option, tile_id, entity_id)
+		if index == 0:
+			primary_state_text = str(tile.get("state_text", ""))
+		if _upgrade_upgrading and _is_active_upgrade_option(option):
+			active_state_text = str(tile.get("state_text", ""))
+		if not bool(tile.get("dim", false)) and not bool(tile.get("disabled", false)):
+			any_clickable = true
+		tile_ids.append(tile_id)
+		tile_names.append(str(option.get("name", "Upgrade")))
+		tiles.append(tile)
+	var primary: Dictionary = entries[0] if not entries.is_empty() else {}
+	var primary_name: String = str(primary.get("name", _upgrade_target_name))
+	var primary_cost: Dictionary = (primary.get("cost", _upgrade_cost) as Dictionary)
+	var primary_target_id: StringName = primary.get("target_id", &"") as StringName
+	if primary_target_id == &"":
+		primary_target_id = _building_id_for_display_name(primary_name)
+	var detail_state: String = primary_state_text
+	var status_text: String = primary_state_text
+	if tiles.size() > 1:
+		if _upgrade_upgrading:
+			if not active_state_text.is_empty():
+				detail_state = active_state_text
+				status_text = active_state_text
+		elif any_clickable:
+			detail_state = "Choose an upgrade"
+			status_text = "Choose an upgrade"
+	view["mode"] = "grid"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|upgrade|%s" % [str(view.get("context_key", "")), "|".join(tile_ids)]
+	view["detail"] = {
+		"title": "Upgrade: %s" % primary_name, "cost": primary_cost,
+		"state": detail_state, "hint": "Upgrades this building in place",
+	}
+	view["status"] = {
+		"icon_key": &"action.upgrade",
+		"progress": _upgrade_progress if _upgrade_upgrading else -1.0,
+		"text": SkirmishHudFormat.first_line(status_text, 36), "tooltip": status_text,
+		"emphasis": _upgrade_upgrading,
+	}
+	return view
+
+
+func _build_upgrade_tile(option: Dictionary, tile_id: String, entity_id: int) -> Dictionary:
+	var target_name: String = str(option.get("name", "Upgrade")).strip_edges()
+	if target_name.is_empty():
+		target_name = "Upgrade"
+	var option_id: StringName = option.get("option_id", &"") as StringName
+	var target_id: StringName = option.get("target_id", &"") as StringName
+	if target_id == &"":
+		target_id = _building_id_for_display_name(target_name)
+	var cost: Dictionary = (option.get("cost", {}) as Dictionary).duplicate(true)
+	var time_seconds: float = float(option.get("time", 0.0))
 	var state: String = "normal"
 	var dim: bool = false
 	var disabled: bool = false
 	var progress: float = -1.0
 	var badge: String = ""
 	var state_text: String = ""
-	if _upgrade_upgrading:
+	if _upgrade_upgrading and _is_active_upgrade_option(option):
 		state = "active"
 		disabled = true
 		progress = _upgrade_progress
 		badge = "%d%%" % int(round(_upgrade_progress * 100.0))
 		state_text = "Upgrading — %s" % SkirmishHudFormat.format_progress_caption(_upgrade_progress)
-	elif not _upgrade_reason.is_empty():
+	elif _upgrade_upgrading:
 		dim = true
-		state_text = _upgrade_reason.trim_suffix(".")
-	elif not _can_afford(_upgrade_cost):
-		dim = true
-		state_text = _not_enough_text(_upgrade_cost)
+		state_text = "Upgrade in progress"
 	else:
-		state_text = "Click to upgrade"
-	var target_name: String = _upgrade_target_name if not _upgrade_target_name.is_empty() else "Upgrade"
-	var target_building_id: StringName = _building_id_for_display_name(target_name)
-	var tile: Dictionary = {
-		"id": "upgrade", "action": &"upgrade", "icon_key": &"action.upgrade", "name": target_name,
-		"building_id": target_building_id,
-		"meta": {"building_id": target_building_id, "building_entity_id": int(info.get("entity_id", 0))},
-		"cost": _upgrade_cost, "state": state, "dim": dim, "disabled": disabled, "progress": progress,
+		if not bool(option.get("available", true)):
+			var reason_code: StringName = option.get("reason", &"") as StringName
+			var reason_text: String = str(option.get("reason_text", "")).strip_edges()
+			if not (reason_code == &"not_enough_resources" and _can_afford(cost)):
+				dim = true
+				state_text = _upgrade_reason_text(reason_code, reason_text).trim_suffix(".")
+				if state_text.is_empty():
+					state_text = "Unavailable"
+		if state_text.is_empty():
+			if not _can_afford(cost):
+				dim = true
+				state_text = _not_enough_text(cost)
+			else:
+				state_text = "Click to upgrade"
+	var description: String = "Upgrade this building."
+	if time_seconds > 0.0:
+		description = "Upgrade this building in %ds." % int(ceilf(time_seconds))
+	var icon_key: StringName = _upgrade_icon_key(target_id, target_name)
+	return {
+		"id": tile_id, "action": &"upgrade", "icon_key": icon_key, "name": target_name,
+		"building_id": target_id, "target_id": target_id, "option_id": option_id, "time": time_seconds,
+		"meta": {
+			"building_id": target_id, "building_entity_id": entity_id,
+			"target_id": target_id, "option_id": option_id, "upgrade_tile_id": tile_id,
+		},
+		"cost": cost, "state": state, "dim": dim, "disabled": disabled, "progress": progress,
 		"badge": badge,
-		"tooltip": SkirmishHudFormat.format_tile_tooltip("Upgrade to %s" % target_name, _upgrade_cost, "Upgrade this building.", state_text),
+		"tooltip": SkirmishHudFormat.format_tile_tooltip(
+			"Upgrade to %s" % target_name, cost, description, state_text
+		),
 		"state_text": state_text, "hint": "",
 	}
-	view["mode"] = "grid"
-	view["tiles"] = [tile]
-	view["list_key"] = "%s|upgrade|%s" % [str(view.get("context_key", "")), target_name]
-	view["detail"] = {
-		"title": "Upgrade: %s" % target_name, "cost": _upgrade_cost,
-		"state": state_text, "hint": "Upgrades this building in place",
-	}
-	view["status"] = {
-		"icon_key": &"action.upgrade",
-		"progress": _upgrade_progress if _upgrade_upgrading else -1.0,
-		"text": SkirmishHudFormat.first_line(state_text, 36), "tooltip": state_text,
-		"emphasis": _upgrade_upgrading,
-	}
-	return view
+
+
+func _resolve_upgrade_entries(info: Dictionary) -> Array[Dictionary]:
+	var entity_id: int = int(info.get("entity_id", 0))
+	if entity_id <= 0:
+		entity_id = _upgrade_entity_id
+	if not _upgrade_options.is_empty():
+		var entries: Array[Dictionary] = _upgrade_options.duplicate(true)
+		var legacy_single: bool = entries.size() == 1 and bool(entries[0].get("legacy", false))
+		if legacy_single and _world_has_upgrade_options() and entity_id > 0:
+			var live_options: Array[Dictionary] = _fetch_world_upgrade_options(entity_id)
+			if not live_options.is_empty():
+				return live_options
+		return entries
+	if _world_has_upgrade_options() and entity_id > 0:
+		return _fetch_world_upgrade_options(entity_id)
+	return []
+
+
+func _world_has_upgrade_options() -> bool:
+	return _world != null and is_instance_valid(_world) and _world.has_method(&"get_upgrade_options")
+
+
+func _fetch_world_upgrade_options(entity_id: int) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	var raw_options: Variant = _world_call(&"get_upgrade_options", [entity_id, 1])
+	if not (raw_options is Array):
+		return entries
+	for raw: Variant in raw_options as Array:
+		if not (raw is Dictionary):
+			continue
+		var entry: Dictionary = _normalize_upgrade_option(raw as Dictionary)
+		if not entry.is_empty():
+			entries.append(entry)
+	return entries
+
+
+func _upgrade_option_tile_id(option: Dictionary, index: int, used_ids: Array[String]) -> String:
+	var key: String = str(option.get("option_id", "")).strip_edges()
+	if key.is_empty():
+		key = str(option.get("target_id", "")).strip_edges()
+	key = key.trim_prefix("building.")
+	key = SkirmishCommandMenuTiles.sanitize_id(key)
+	if key.is_empty():
+		key = str(index)
+	var candidate: String = "upgrade:%s" % key
+	var suffix: int = 2
+	while used_ids.has(candidate) or candidate == "upgrade":
+		candidate = "upgrade:%s_%d" % [key, suffix]
+		suffix += 1
+	return candidate
+
+
+func _is_active_upgrade_option(option: Dictionary) -> bool:
+	if _upgrade_options.is_empty():
+		return false
+	var target_id: StringName = option.get("target_id", &"") as StringName
+	if _upgrade_active_target_id != &"":
+		return target_id == _upgrade_active_target_id
+	var primary: Dictionary = _upgrade_options[0]
+	if target_id != (primary.get("target_id", &"") as StringName):
+		return false
+	return str(option.get("option_id", "")) == str(primary.get("option_id", ""))
+
+
+func _upgrade_reason_text(reason_code: StringName, fallback_text: String = "") -> String:
+	if reason_code == &"not_constructed":
+		return "Finish construction first"
+	if reason_code == &"not_enough_resources":
+		return "Not enough resources"
+	if reason_code == &"":
+		return fallback_text
+	var described: String = SkirmishHudFormat.describe_reason(reason_code)
+	if described.begins_with("Order rejected"):
+		if not fallback_text.is_empty():
+			return fallback_text
+		return String(reason_code).capitalize().replace("_", " ")
+	if not fallback_text.is_empty() and described == "OK":
+		return fallback_text
+	return described
+
+
+func _upgrade_icon_key(target_id: StringName, target_name: String) -> StringName:
+	if target_id != &"" and SkirmishHudIcons.is_known_key(target_id):
+		return target_id
+	var lowered: String = target_name.to_lower()
+	if lowered.contains("gate"):
+		return &"action.upgrade_gate"
+	if lowered.contains("tower") or lowered.contains("bastion"):
+		return &"action.upgrade_tower"
+	return &"action.upgrade"
 
 
 func _fill_multi_view(view: Dictionary) -> Dictionary:
@@ -2231,6 +2837,190 @@ func _card_body_lines(raw_status: String, fallback: String) -> Array[String]:
 	if lines.size() > 1:
 		lines.remove_at(0)
 	return lines
+
+
+func _hero_skills_supported() -> bool:
+	return _world != null and is_instance_valid(_world) and _world.has_method(&"get_hero_skills")
+
+
+## Selected entity id when the selection holds exactly one own living nation
+## hero (the world's hero for the local player); 0 otherwise.
+func _selection_hero_entity_id() -> int:
+	if not _hero_skills_supported():
+		return 0
+	var ctx: Dictionary = _selection_ctx
+	if ctx.is_empty():
+		return 0
+	if str(ctx.get("kind", "")) != "unit" or str(ctx.get("owner", "")) != "own":
+		return 0
+	if bool(ctx.get("has_own_worker", false)):
+		return 0
+	var selected_id: int = int(ctx.get("entity_id", 0))
+	if selected_id <= 0:
+		return 0
+	var hero_raw: Variant = _world_call(&"get_hero_unit", [_local_player_id])
+	if hero_raw == null or not (hero_raw is Object) or not is_instance_valid(hero_raw as Object):
+		return 0
+	if int((hero_raw as Object).get("entity_id")) != selected_id:
+		return 0
+	return selected_id
+
+
+func _is_own_hero_selected() -> bool:
+	return _selection_hero_entity_id() > 0
+
+
+func _hero_skill_entries() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	var raw: Variant = _world_call(&"get_hero_skills", [_local_player_id])
+	if raw is Array:
+		for entry: Variant in raw as Array:
+			if entry is Dictionary:
+				entries.append((entry as Dictionary).duplicate(true))
+	return entries
+
+
+func _hero_mounted() -> bool:
+	var raw: Variant = _world_call(&"is_hero_mounted", [_local_player_id])
+	return raw is bool and bool(raw)
+
+
+func _hero_skill_signature(entries: Array[Dictionary], mounted: bool) -> String:
+	var parts: Array[String] = []
+	for entry: Dictionary in entries:
+		parts.append("%s|%s|%s|%s|%s" % [
+			str(entry.get("ability_id", &"")),
+			"1" if bool(entry.get("ready", false)) else "0",
+			str(maxi(1, int(ceilf(float(entry.get("cooldown_remaining", 0.0)))))),
+			str(entry.get("reason", &"")),
+			str(entry.get("display_name", "")),
+		])
+	parts.append("mounted:1" if mounted else "mounted:0")
+	return ";".join(parts)
+
+
+func _hero_tabs() -> Array[Dictionary]:
+	var tabs: Array[Dictionary] = [_make_tab(&"hero", &"action.hero", "Hero")]
+	if _controls_visible:
+		tabs.append(_make_tab(&"controls", &"action.help", "Controls"))
+	return tabs
+
+
+func _fill_hero_view(view: Dictionary) -> Dictionary:
+	var skills: Array[Dictionary] = _hero_skill_entries()
+	if skills.is_empty():
+		return _fill_card_view(view)
+	var tabs: Array[Dictionary] = _hero_tabs()
+	var ids: Array[StringName] = _tab_ids(tabs)
+	var tab: StringName = _active_tab
+	if not ids.has(tab) or (tab == &"controls" and not _controls_visible):
+		tab = &"hero"
+	view["tabs"] = tabs
+	view["active_tab"] = tab
+	view["context_key"] = _context_key_for(&"hero")
+	if tab == &"controls":
+		return _fill_controls_view(view)
+	return _fill_hero_skills_tab(view, skills)
+
+
+func _build_hero_skill_tile(entry: Dictionary, mounted: bool) -> Dictionary:
+	var ability_id: StringName = StringName(str(entry.get("ability_id", &"")))
+	var display_name: String = str(entry.get("display_name", "")).strip_edges()
+	if display_name.is_empty():
+		display_name = String(ability_id)
+	var description: String = str(entry.get("description", "")).strip_edges()
+	var kind: String = str(entry.get("kind", "active"))
+	var cooldown: float = maxf(float(entry.get("cooldown", 0.0)), 0.0)
+	var remaining: float = maxf(float(entry.get("cooldown_remaining", 0.0)), 0.0)
+	var ready: bool = bool(entry.get("ready", false))
+	var reason: StringName = StringName(str(entry.get("reason", &"")))
+	var icon_raw: StringName = StringName(str(entry.get("icon_key", &"")))
+	var icon_key: StringName = icon_raw if icon_raw != &"" else ability_id
+	var is_warhorse: bool = ability_id == &"ability.warhorse" or kind == "toggle"
+	var tile_id: String = "hero_skill:%s" % String(ability_id)
+	var tile_name: String = "Dismount" if (is_warhorse and mounted) else display_name
+	var dim: bool = false
+	var disabled: bool = false
+	var badge: String = ""
+	var state_text: String = ""
+	if remaining > 0.0:
+		var seconds: int = maxi(1, int(ceilf(remaining)))
+		dim = true
+		disabled = true
+		badge = "%ds" % seconds
+		state_text = "On cooldown — %ds" % seconds
+	elif not ready:
+		dim = true
+		disabled = true
+		state_text = SkirmishHudFormat.describe_reason(reason).trim_suffix(".")
+		if state_text.is_empty():
+			state_text = "Unavailable"
+	elif is_warhorse:
+		state_text = "Mounted — click to dismount" if mounted else "Click to ride"
+	else:
+		state_text = "Ready"
+	var tip_lines: Array[String] = [display_name]
+	if not description.is_empty():
+		tip_lines.append(description)
+	if cooldown > 0.0:
+		tip_lines.append("Cooldown: %ds" % maxi(1, int(ceilf(cooldown))))
+	if not state_text.is_empty():
+		tip_lines.append(state_text)
+	return {
+		"id": tile_id, "action": &"hero_skill", "icon_key": icon_key, "name": tile_name,
+		"ability_id": ability_id, "cost": {}, "state": "normal",
+		"dim": dim, "disabled": disabled, "progress": -1.0, "badge": badge,
+		"meta": {"ability_id": ability_id, "tile_id": tile_id},
+		"tooltip": "\n".join(tip_lines), "state_text": state_text, "hint": "",
+	}
+
+
+func _fill_hero_skills_tab(view: Dictionary, skills: Array[Dictionary]) -> Dictionary:
+	var mounted: bool = _hero_mounted()
+	var tiles: Array[Dictionary] = []
+	var tile_ids: Array[String] = []
+	var ready_count: int = 0
+	for entry: Dictionary in skills:
+		var tile: Dictionary = _build_hero_skill_tile(entry, mounted)
+		if bool(entry.get("ready", false)):
+			ready_count += 1
+		tiles.append(tile)
+		tile_ids.append(str(tile.get("id", "")))
+	var summary: String = "%d/%d skills ready" % [ready_count, skills.size()]
+	if mounted:
+		summary += " · Mounted"
+	_hero_skill_refresh_signature = _hero_skill_signature(skills, mounted)
+	view["mode"] = "grid"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|hero_skills|%s|%s" % [
+		str(view.get("context_key", "")), "|".join(tile_ids),
+		"mounted" if mounted else "foot",
+	]
+	view["detail"] = {
+		"title": "Hero Skills", "cost": {}, "state": summary,
+		"hint": "Nation hero abilities",
+	}
+	view["status"] = {
+		"icon_key": &"action.hero", "progress": -1.0,
+		"text": SkirmishHudFormat.first_line(summary, 36), "tooltip": summary,
+		"emphasis": ready_count > 0,
+	}
+	return view
+
+
+func _refresh_hero_skill_tiles_if_changed() -> void:
+	if not is_node_ready() or not is_instance_valid(_command_menu):
+		return
+	if not _is_own_hero_selected():
+		_hero_skill_refresh_signature = ""
+		return
+	var entries: Array[Dictionary] = _hero_skill_entries()
+	var mounted: bool = _hero_mounted()
+	var signature: String = _hero_skill_signature(entries, mounted)
+	if signature == _hero_skill_refresh_signature:
+		return
+	_hero_skill_refresh_signature = signature
+	_refresh_command_menu()
 
 
 func _fill_card_view(view: Dictionary) -> Dictionary:
@@ -2329,9 +3119,21 @@ func _on_menu_tile_pressed(action: StringName, tile_id: String) -> void:
 			research_requested.emit(StringName(tile_id))
 		&"age":
 			age_advance_requested.emit()
+		&"recall_hero":
+			hero_recall_requested.emit()
+		&"hero_skill":
+			var ability_id: StringName = get_hero_skill_tile_ability_id(tile_id)
+			if ability_id != &"":
+				hero_skill_requested.emit(ability_id)
 		&"upgrade":
 			if _upgrade_entity_id > 0:
+				var option: Dictionary = _upgrade_tile_options.get(tile_id, {}) as Dictionary
+				var target_id: StringName = option.get("target_id", &"") as StringName
+				if target_id == &"" and tile_id == "upgrade":
+					var primary: Dictionary = _upgrade_tile_options.get("upgrade", {}) as Dictionary
+					target_id = primary.get("target_id", &"") as StringName
 				upgrade_requested.emit(_upgrade_entity_id)
+				upgrade_option_requested.emit(_upgrade_entity_id, target_id)
 
 
 func _on_menu_tab_selected(tab_id: StringName) -> void:
@@ -2667,3 +3469,657 @@ func _is_object_alive(candidate: Variant) -> bool:
 	if object.has_method("is_alive"):
 		return bool(object.call("is_alive"))
 	return true
+
+
+# --- Minimap-side resource column & idle workers -----------------------------
+
+func _process(delta: float) -> void:
+	if not is_node_ready():
+		return
+	_insights_accumulator += maxf(delta, 0.0)
+	if _insights_accumulator < RESOURCE_INSIGHTS_INTERVAL:
+		return
+	_insights_accumulator = 0.0
+	refresh_resource_insights()
+
+
+## Binds the selection input controller so the idle-worker button can call its
+## idle-selection API (duck-typed for compatibility with older controllers).
+func set_input_controller(controller: Object) -> void:
+	_input_controller = controller
+	refresh_resource_insights()
+
+
+func set_local_player_id(player_id: int) -> void:
+	_local_player_id = player_id
+	refresh_resource_insights()
+
+
+func get_local_player_id() -> int:
+	return _local_player_id
+
+
+## Drops the rolling production-rate samples (fresh baseline on the next
+## wallet update) and refreshes the idle/worker insights immediately.
+func reset_resource_rates() -> void:
+	_resource_rates.reset()
+	_worker_counts_cache = {}
+	refresh_resource_insights()
+
+
+## Re-reads live idle-worker and worker-breakdown state and refreshes the
+## hovered tooltip when one is open. Safe to call manually in tests.
+func refresh_resource_insights() -> void:
+	if not is_node_ready() or _idle_workers_button == null:
+		return
+	_refresh_idle_worker_button()
+	_worker_counts_cache = _compute_worker_counts()
+	if _hovered_resource_kind != &"" or _hovered_idle_button:
+		if _can_show_resource_tooltips():
+			_show_tooltip_for_hover(_now_seconds())
+		else:
+			_hide_resource_tooltip()
+	elif _resource_tooltip.visible:
+		_hide_resource_tooltip()
+	_refresh_hero_skill_tiles_if_changed()
+
+
+func _refresh_idle_worker_button() -> void:
+	_idle_worker_count = _compute_idle_worker_count()
+	_idle_workers_button.text = ResourceHudRates.format_idle_button(_idle_worker_count)
+	_idle_workers_button.disabled = _idle_worker_count <= 0
+	_idle_workers_button.mouse_default_cursor_shape = (
+		Control.CURSOR_ARROW if _idle_worker_count <= 0 else Control.CURSOR_POINTING_HAND
+	)
+
+
+func _compute_idle_worker_count() -> int:
+	if _input_controller != null and is_instance_valid(_input_controller):
+		if _input_controller.has_method(&"get_idle_worker_count"):
+			var raw: Variant = _input_controller.call(&"get_idle_worker_count")
+			if raw is int or raw is float:
+				return maxi(int(raw), 0)
+			return 0
+	if _world != null and is_instance_valid(_world):
+		return ResourceHudRates.count_idle_workers(_world, _local_player_id)
+	return 0
+
+
+func _compute_worker_counts() -> Dictionary:
+	if _world != null and is_instance_valid(_world):
+		return ResourceHudRates.collect_worker_counts(_world, _local_player_id)
+	return ResourceHudRates.empty_worker_counts()
+
+
+func _now_seconds() -> float:
+	return float(Time.get_ticks_msec()) / 1000.0
+
+
+func _resource_row_control(kind: StringName) -> Control:
+	if not _resource_rows.has(kind):
+		return null
+	var entry: Dictionary = _resource_rows[kind] as Dictionary
+	return entry.get("row") as Control
+
+
+func _apply_row_hover_visual(kind: StringName, hovered: bool) -> void:
+	var row: Control = _resource_row_control(kind)
+	if row == null:
+		return
+	row.modulate = Color(1.16, 1.12, 1.02, 1.0) if hovered else Color.WHITE
+
+
+func _can_show_resource_tooltips() -> bool:
+	return _hud_visible and not _input_blocked and not _result_visible and _root != null and _root.visible
+
+
+func _clear_resource_hover() -> void:
+	if not is_node_ready():
+		return
+	if _hovered_resource_kind != &"":
+		_apply_row_hover_visual(_hovered_resource_kind, false)
+	_hovered_resource_kind = &""
+	_hovered_idle_button = false
+	_hide_resource_tooltip()
+
+
+func _hide_resource_tooltip() -> void:
+	if _resource_tooltip != null and _resource_tooltip.visible:
+		_resource_tooltip.visible = false
+	if _resource_tooltip_label != null:
+		_resource_tooltip_label.text = ""
+
+
+func _on_resource_row_mouse_entered(kind: StringName) -> void:
+	if not is_node_ready() or not ResourceHudRates.RESOURCE_LABELS.has(kind):
+		return
+	if _hovered_resource_kind != &"" and _hovered_resource_kind != kind:
+		_apply_row_hover_visual(_hovered_resource_kind, false)
+	_hovered_resource_kind = kind
+	_hovered_idle_button = false
+	_apply_row_hover_visual(kind, true)
+	refresh_resource_insights()
+
+
+func _on_resource_row_mouse_exited(kind: StringName) -> void:
+	if _hovered_resource_kind != kind:
+		return
+	_hovered_resource_kind = &""
+	_apply_row_hover_visual(kind, false)
+	if not _hovered_idle_button:
+		_hide_resource_tooltip()
+
+
+func _on_idle_workers_button_mouse_entered() -> void:
+	if not is_node_ready():
+		return
+	if _hovered_resource_kind != &"":
+		_apply_row_hover_visual(_hovered_resource_kind, false)
+		_hovered_resource_kind = &""
+	_hovered_idle_button = true
+	refresh_resource_insights()
+
+
+func _on_idle_workers_button_mouse_exited() -> void:
+	if not _hovered_idle_button:
+		return
+	_hovered_idle_button = false
+	_hide_resource_tooltip()
+
+
+func _on_idle_workers_button_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mouse_event: InputEventMouseButton = event as InputEventMouseButton
+		if mouse_event.button_index == MOUSE_BUTTON_LEFT and mouse_event.pressed:
+			_idle_click_additive = mouse_event.shift_pressed or Input.is_key_pressed(KEY_SHIFT)
+
+
+func _on_idle_workers_button_pressed() -> void:
+	var additive: bool = (
+		_idle_click_additive
+		or Input.is_key_pressed(KEY_SHIFT)
+		or Input.is_action_pressed(&"add_to_selection")
+	)
+	_idle_click_additive = false
+	press_idle_workers_button(additive)
+
+
+## Simulates/invokes the idle-worker button action. Additive (Shift+click)
+## selects every idle worker; a plain press selects the next one.
+func press_idle_workers_button(additive: bool = false) -> bool:
+	if not is_node_ready() or _idle_workers_button == null:
+		return false
+	_refresh_idle_worker_button()
+	if _idle_worker_count <= 0:
+		return false
+	var selected: bool = _select_idle_workers_via_controller(additive)
+	refresh_resource_insights()
+	return selected
+
+
+func _select_idle_workers_via_controller(additive: bool) -> bool:
+	if _input_controller == null or not is_instance_valid(_input_controller):
+		return false
+	var method_name: StringName = &"select_all_idle_workers" if additive else &"select_next_idle_worker"
+	if not _input_controller.has_method(method_name):
+		method_name = &"select_next_idle_worker" if _input_controller.has_method(&"select_next_idle_worker") else &""
+	if method_name == &"":
+		return false
+	var result: Variant = _input_controller.call(method_name)
+	if result is bool:
+		return result as bool
+	return true
+
+
+func _show_tooltip_for_hover(now_seconds: float) -> void:
+	if _resource_tooltip == null or _resource_tooltip_label == null:
+		return
+	var text: String = ""
+	var anchor_rect := Rect2()
+	var anchor_right: float = 0.0
+	if _hovered_resource_kind != &"":
+		var rate: float = _resource_rates.get_rate_per_minute(_hovered_resource_kind, now_seconds)
+		text = ResourceHudRates.format_tooltip(_hovered_resource_kind, rate, _worker_counts_cache)
+		var row: Control = _resource_row_control(_hovered_resource_kind)
+		if row != null:
+			anchor_rect = row.get_global_rect()
+		if _resource_column != null:
+			anchor_right = _resource_column.get_global_rect().end.x
+		else:
+			anchor_right = anchor_rect.end.x
+	elif _hovered_idle_button and _idle_workers_button != null:
+		text = ResourceHudRates.IDLE_TOOLTIP_TEXT
+		anchor_rect = _idle_workers_button.get_global_rect()
+		anchor_right = anchor_rect.end.x
+	if text.is_empty():
+		_hide_resource_tooltip()
+		return
+	_resource_tooltip_label.text = text
+	_resource_tooltip.visible = true
+	_resource_tooltip.reset_size()
+	var tip_size: Vector2 = _resource_tooltip.get_combined_minimum_size()
+	var viewport_size: Vector2 = get_viewport_size()
+	var x: float = anchor_right + TOOLTIP_GAP
+	x = clampf(x, 8.0, maxf(viewport_size.x - tip_size.x - 8.0, 8.0))
+	var y: float = anchor_rect.position.y + (anchor_rect.size.y - tip_size.y) * 0.5
+	y = clampf(y, 8.0, maxf(viewport_size.y - tip_size.y - 8.0, 8.0))
+	_resource_tooltip.global_position = Vector2(roundf(x), roundf(y))
+	_resource_tooltip.size = tip_size
+
+
+# --- Resource column / idle button queries -----------------------------------
+
+func get_resource_column() -> Control:
+	return _resource_column
+
+
+func get_resource_row(kind: StringName) -> Control:
+	return _resource_row_control(kind)
+
+
+func get_idle_workers_button() -> Button:
+	return _idle_workers_button
+
+
+func get_idle_workers_text() -> String:
+	return _idle_workers_button.text if _idle_workers_button != null else ""
+
+
+func get_idle_worker_count() -> int:
+	return _idle_worker_count
+
+
+func get_idle_workers_tooltip_text() -> String:
+	return ResourceHudRates.IDLE_TOOLTIP_TEXT
+
+
+func get_resource_tooltip() -> Control:
+	return _resource_tooltip
+
+
+func get_resource_tooltip_label() -> Label:
+	return _resource_tooltip_label
+
+
+func is_resource_tooltip_visible() -> bool:
+	return _resource_tooltip != null and _resource_tooltip.visible
+
+
+func get_resource_tooltip_text(kind: StringName) -> String:
+	var rate: float = _resource_rates.get_rate_per_minute(kind, _now_seconds())
+	return ResourceHudRates.format_tooltip(kind, rate, _compute_worker_counts())
+
+
+func get_resource_rate_per_minute(kind: StringName, now_seconds: float = -1.0) -> float:
+	var now: float = _now_seconds() if now_seconds < 0.0 else now_seconds
+	return _resource_rates.get_rate_per_minute(kind, now)
+
+
+func get_column_value_text(kind: StringName) -> String:
+	if not _resource_rows.has(kind):
+		return ""
+	var entry: Dictionary = _resource_rows[kind] as Dictionary
+	var label: Label = entry.get("value") as Label
+	return label.text if label != null else ""
+
+
+# --- Top-right bar: menu button + compact chat box ---------------------------
+
+func _setup_top_bar() -> void:
+	_menu_button.text = MENU_BUTTON_TEXT
+	_menu_button.tooltip_text = MENU_BUTTON_TOOLTIP
+	_menu_button.focus_mode = Control.FOCUS_ALL
+	_menu_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_menu_button.pressed.connect(_on_menu_button_pressed)
+	_chat_glyph.texture = SkirmishHudIcons.get_icon(&"action.chat")
+	BannerfallTheme.apply_line_edit(_chat_input, 13)
+	for state: String in ["normal", "focus"]:
+		var box: StyleBoxFlat = _chat_input.get_theme_stylebox(state) as StyleBoxFlat
+		if box != null:
+			var compact: StyleBoxFlat = box.duplicate() as StyleBoxFlat
+			compact.content_margin_left = 8.0
+			compact.content_margin_right = 8.0
+			compact.content_margin_top = 3.0
+			compact.content_margin_bottom = 3.0
+			_chat_input.add_theme_stylebox_override(state, compact)
+	_chat_input.placeholder_text = CHAT_PLACEHOLDER
+	_chat_input.tooltip_text = CHAT_INPUT_TOOLTIP
+	_chat_input.max_length = ChatPolicy.MAX_MESSAGE_LENGTH
+	_chat_input.text_submitted.connect(_on_chat_input_submitted)
+	_chat_input.gui_input.connect(_on_chat_input_gui_input)
+	_chat_input.focus_entered.connect(_on_chat_input_focus_entered)
+	_chat_send_button.text = CHAT_SEND_BUTTON_TEXT
+	_chat_send_button.tooltip_text = CHAT_SEND_BUTTON_TOOLTIP
+	_chat_send_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_chat_send_button.pressed.connect(_on_chat_send_button_pressed)
+	_chat_log_button.text = CHAT_LOG_BUTTON_TEXT
+	_chat_log_button.tooltip_text = CHAT_LOG_BUTTON_TOOLTIP
+	_chat_log_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_chat_log_button.pressed.connect(_on_chat_log_button_pressed)
+	_chat_unread_badge.visible = false
+	_setup_chat_panel()
+
+
+func _setup_chat_panel() -> void:
+	_chat_panel = ChatPanel.new()
+	_chat_panel.name = "ChatPanel"
+	_root.add_child(_chat_panel)
+	_chat_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root.move_child(_chat_panel, _result_overlay.get_index())
+	_chat_panel.set_log_only(true)
+	_chat_panel.configure_local(false, 1, 0)
+	_chat_panel.get_toggle_button().visible = false
+	_chat_panel.set_process_input(false)
+	_chat_panel.set_process_unhandled_key_input(false)
+	_chat_panel.message_submitted.connect(_on_chat_message_submitted)
+	_chat_panel.chat_closed.connect(_on_chat_panel_closed)
+	_chat_panel.append_system(CHAT_SYSTEM_LINE)
+
+
+func _on_menu_button_pressed() -> void:
+	_close_chat_log(true)
+	menu_requested.emit()
+	var host: Node = get_parent()
+	if host != null and host.has_method("open_pause_menu"):
+		host.call("open_pause_menu")
+
+
+func press_menu_button() -> bool:
+	if not is_node_ready() or _menu_button == null:
+		return false
+	_menu_button.pressed.emit()
+	return true
+
+
+func _on_chat_send_button_pressed() -> void:
+	_submit_compact_chat()
+
+
+func _on_chat_log_button_pressed() -> void:
+	if _is_chat_log_open():
+		_close_chat_log(true)
+		return
+	_open_chat_log()
+	if _is_chat_input_editable() and not _chat_input.has_focus():
+		_chat_input.grab_focus()
+
+
+func _on_chat_input_focus_entered() -> void:
+	if _is_chat_input_editable():
+		_open_chat_log()
+		_chat_input.grab_focus()
+
+
+func _on_chat_input_gui_input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var key_event: InputEventKey = event as InputEventKey
+	if not key_event.pressed or key_event.echo:
+		return
+	if key_event.keycode == KEY_ESCAPE or key_event.physical_keycode == KEY_ESCAPE:
+		_chat_input.accept_event()
+		_chat_input.release_focus()
+		_close_chat_log(true)
+
+
+func _on_chat_input_submitted(_text: String) -> void:
+	_submit_compact_chat()
+
+
+func _submit_compact_chat() -> bool:
+	if _chat_panel == null or not _is_chat_input_editable():
+		return false
+	_chat_panel.set_text(_chat_input.text)
+	var result: Dictionary = _chat_panel.submit_current_text()
+	var ok: bool = bool(result.get("ok", false))
+	if ok:
+		_chat_input.text = ""
+	_open_chat_log()
+	_apply_top_band_layout()
+	return ok
+
+
+func _on_chat_message_submitted(channel: StringName, text: String) -> void:
+	chat_message_submitted.emit(channel, text)
+	if _chat_client != null and is_instance_valid(_chat_client) and _chat_client.has_method("send_chat"):
+		_chat_client.call("send_chat", channel, text)
+		_sync_chat_from_client()
+		return
+	if _chat_panel == null:
+		return
+	var entry: Dictionary = ChatPolicy.make_entry(
+		0, channel, _chat_local_slot, _chat_local_name, _chat_local_team_id,
+		text, int(Time.get_ticks_msec())
+	)
+	_chat_panel.append_local_entry(entry)
+	if _is_chat_log_open():
+		_apply_top_band_layout()
+
+
+func _on_chat_panel_closed() -> void:
+	if _chat_input != null and _chat_input.has_focus():
+		_chat_input.release_focus()
+	_refresh_chat_unread_badge()
+
+
+func _open_chat_log() -> void:
+	if _chat_panel == null or not _hud_visible or _input_blocked or _result_visible:
+		return
+	var was_open: bool = _chat_panel.is_open()
+	if not was_open:
+		_chat_panel.open_chat()
+	if not was_open and _chat_client != null and is_instance_valid(_chat_client) and _chat_client.has_method("mark_chat_read"):
+		_chat_client.call("mark_chat_read")
+		_chat_unread_count = 0
+	_apply_top_band_layout()
+	_refresh_chat_unread_badge()
+
+
+func _close_chat_log(release_focus: bool = false) -> void:
+	if _chat_panel != null and _chat_panel.is_open():
+		_chat_panel.close_chat()
+	if release_focus and _chat_input != null and _chat_input.has_focus():
+		_chat_input.release_focus()
+	_refresh_chat_unread_badge()
+
+
+func _is_chat_log_open() -> bool:
+	return _chat_panel != null and _chat_panel.is_open()
+
+
+func _is_chat_input_editable() -> bool:
+	if _chat_input == null or not _hud_visible or _input_blocked or _result_visible:
+		return false
+	if _chat_client != null and is_instance_valid(_chat_client) and _chat_client.has_method("can_use_chat"):
+		return bool(_chat_client.call("can_use_chat"))
+	return true
+
+
+func _refresh_chat_input_state() -> void:
+	if _chat_input == null or _chat_send_button == null:
+		return
+	var enabled: bool = _is_chat_input_editable()
+	_chat_input.editable = enabled
+	_chat_input.focus_mode = Control.FOCUS_CLICK if enabled else Control.FOCUS_NONE
+	_chat_send_button.disabled = not enabled
+	var client_unavailable: bool = (
+		_chat_client != null and is_instance_valid(_chat_client)
+		and _chat_client.has_method("can_use_chat") and not bool(_chat_client.call("can_use_chat"))
+	)
+	_chat_input.placeholder_text = CHAT_UNAVAILABLE_PLACEHOLDER if client_unavailable else CHAT_PLACEHOLDER
+	if _chat_panel != null:
+		_chat_panel.set_input_enabled(enabled)
+	_chat_input.mouse_default_cursor_shape = Control.CURSOR_IBEAM if enabled else Control.CURSOR_ARROW
+
+
+func _refresh_chat_unread_badge() -> void:
+	if _chat_unread_badge == null or _chat_log_button == null:
+		return
+	var show_badge: bool = _chat_unread_count > 0 and not _is_chat_log_open()
+	_chat_unread_badge.visible = show_badge
+	_chat_unread_badge.text = "9+" if _chat_unread_count > 9 else str(_chat_unread_count)
+	if _chat_unread_count > 0:
+		_chat_log_button.tooltip_text = "%s — %d unread" % [CHAT_LOG_BUTTON_TOOLTIP, _chat_unread_count]
+	else:
+		_chat_log_button.tooltip_text = CHAT_LOG_BUTTON_TOOLTIP
+
+
+## Binds a server-authoritative chat client (DedicatedRoomClient shape:
+## send_chat, can_use_chat, get_chat_entries, get_unread_chat_count,
+## mark_chat_read, has_team_ally, chat_changed, chat_notice). Pass null to
+## return to the offline local echo used by Skirmish vs AI.
+func configure_chat(chat_client: Object, local_slot: int = 1, local_team_id: int = 0, local_player_name: String = LOCAL_PLAYER_NAME) -> void:
+	if _chat_panel == null:
+		return
+	if _chat_client != null and is_instance_valid(_chat_client):
+		var changed_cb := Callable(self, "_on_chat_client_changed")
+		var notice_cb := Callable(self, "_on_chat_client_notice")
+		if _chat_client.has_signal("chat_changed") and _chat_client.is_connected("chat_changed", changed_cb):
+			_chat_client.disconnect("chat_changed", changed_cb)
+		if _chat_client.has_signal("chat_notice") and _chat_client.is_connected("chat_notice", notice_cb):
+			_chat_client.disconnect("chat_notice", notice_cb)
+	_chat_client = chat_client
+	_chat_local_slot = maxi(local_slot, 0)
+	_chat_local_team_id = maxi(local_team_id, 0)
+	_chat_local_name = local_player_name if not local_player_name.strip_edges().is_empty() else LOCAL_PLAYER_NAME
+	_chat_team_available = false
+	if _chat_client != null and is_instance_valid(_chat_client):
+		if _chat_client.has_method("has_team_ally"):
+			_chat_team_available = bool(_chat_client.call("has_team_ally"))
+		var changed_cb: Callable = Callable(self, "_on_chat_client_changed")
+		var notice_cb: Callable = Callable(self, "_on_chat_client_notice")
+		if _chat_client.has_signal("chat_changed") and not _chat_client.is_connected("chat_changed", changed_cb):
+			_chat_client.connect("chat_changed", changed_cb)
+		if _chat_client.has_signal("chat_notice") and not _chat_client.is_connected("chat_notice", notice_cb):
+			_chat_client.connect("chat_notice", notice_cb)
+	_chat_unread_count = 0
+	_chat_panel.configure_local(_chat_team_available, maxi(_chat_local_slot, 1), _chat_local_team_id)
+	if _chat_client == null:
+		_chat_panel.set_entries([])
+		_chat_panel.append_system(CHAT_SYSTEM_LINE)
+	else:
+		_sync_chat_from_client()
+	_refresh_chat_input_state()
+	_refresh_chat_unread_badge()
+
+
+func _sync_chat_from_client() -> void:
+	if _chat_panel == null or _chat_client == null or not is_instance_valid(_chat_client):
+		return
+	var raw_entries: Variant = _chat_client.call("get_chat_entries") if _chat_client.has_method("get_chat_entries") else []
+	var entries: Array[Dictionary] = []
+	if raw_entries is Array:
+		for item: Variant in raw_entries as Array:
+			if item is Dictionary:
+				entries.append(item as Dictionary)
+	_chat_panel.set_entries(entries, _chat_local_team_id)
+	if _chat_client.has_method("get_unread_chat_count"):
+		_chat_unread_count = maxi(int(_chat_client.call("get_unread_chat_count")), 0)
+	if _is_chat_log_open() and _chat_client.has_method("mark_chat_read"):
+		_chat_client.call("mark_chat_read")
+		_chat_unread_count = 0
+	if _is_chat_log_open():
+		_apply_top_band_layout()
+	_refresh_chat_input_state()
+	_refresh_chat_unread_badge()
+
+
+func _on_chat_client_changed() -> void:
+	_sync_chat_from_client()
+
+
+func _on_chat_client_notice(message: String) -> void:
+	if _chat_panel != null and not message.is_empty():
+		_chat_panel.set_notice(message)
+		if _is_chat_log_open():
+			_apply_top_band_layout()
+
+
+# --- Top-right / chat query API ----------------------------------------------
+
+func get_match_strip() -> Control:
+	return _match_strip
+
+
+func get_objective_label() -> Label:
+	return _objective_label
+
+
+func get_objective_text() -> String:
+	return OBJECTIVE_TEXT
+
+
+func get_top_right_bar() -> Control:
+	return _top_right_bar
+
+
+func get_menu_button() -> Button:
+	return _menu_button
+
+
+func get_menu_button_text() -> String:
+	return MENU_BUTTON_TEXT
+
+
+func get_menu_button_tooltip() -> String:
+	return MENU_BUTTON_TOOLTIP
+
+
+func get_chat_box() -> Control:
+	return _chat_box
+
+
+func get_chat_input() -> LineEdit:
+	return _chat_input
+
+
+func get_chat_send_button() -> Button:
+	return _chat_send_button
+
+
+func get_chat_log_button() -> Button:
+	return _chat_log_button
+
+
+func get_chat_unread_badge() -> Label:
+	return _chat_unread_badge
+
+
+func get_chat_panel() -> ChatPanel:
+	return _chat_panel
+
+
+func is_chat_log_open() -> bool:
+	return _is_chat_log_open()
+
+
+func is_chat_input_editable() -> bool:
+	return _is_chat_input_editable()
+
+
+func is_chat_input_focused() -> bool:
+	return _chat_input != null and _chat_input.has_focus()
+
+
+func get_chat_input_text() -> String:
+	return _chat_input.text if _chat_input != null else ""
+
+
+func set_chat_input_text(text: String) -> void:
+	if _chat_input != null:
+		_chat_input.text = text.left(ChatPolicy.MAX_MESSAGE_LENGTH)
+
+
+func press_chat_send_button() -> bool:
+	if not is_node_ready() or _chat_send_button == null or _chat_send_button.disabled:
+		return false
+	_chat_send_button.pressed.emit()
+	return true
+
+
+func get_chat_rendered_lines() -> Array[String]:
+	return _chat_panel.get_rendered_lines() if _chat_panel != null else []
+
+
+func get_chat_unread_count() -> int:
+	return _chat_unread_count

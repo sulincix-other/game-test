@@ -11,6 +11,14 @@ const TEMP_SETTINGS_PATH: String = "user://test_game_setup_page_settings.cfg"
 const MISSING_SETTINGS_PATH: String = "user://__missing_game_setup_page_settings.cfg"
 const DEFAULT_OPTIONS: Dictionary = {
 	"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
+	"starting_age_id": "age.outpost",
+}
+const RULE_TOGGLE_KEYS: Array[StringName] = [
+	&"fog_of_war_enabled", &"fog_start_explored", &"auto_attack_enabled",
+]
+const DEFAULT_STARTING_AGE_LABELS: Dictionary = {
+	&"age.outpost": "Outpost Age", &"age.feudal": "Feudal Age",
+	&"age.castle": "Castle Age", &"age.imperial": "Imperial Age",
 }
 
 const BASE_SIZE: Vector2i = Vector2i(1600, 900)
@@ -174,6 +182,13 @@ func _read_saved_bool(key: StringName) -> bool:
 	return bool(config.get_value(&"settings", String(key), false))
 
 
+func _read_saved_string(key: StringName) -> String:
+	var config := ConfigFile.new()
+	var error: Error = config.load(TEMP_SETTINGS_PATH)
+	assert_eq(error, OK, "settings file exists after save")
+	return String(config.get_value(&"settings", String(key), ""))
+
+
 # --- Scene content ----------------------------------------------------------
 
 func test_scene_builds_rules_map_sizes_seed_and_summary() -> void:
@@ -184,6 +199,8 @@ func test_scene_builds_rules_map_sizes_seed_and_summary() -> void:
 	for text: String in [
 		"Game Setup", "MATCH RULES", "BATTLEFIELD", "MATCH SUMMARY",
 		"Fog of War", "Map starts explored", "Auto-attack",
+		"Starting Age", "Begin the match in this age.",
+		"Outpost Age", "Feudal Age", "Castle Age", "Imperial Age",
 		"Hide areas outside your vision; explored ground stays dimmed.",
 		"Reveal the whole map at start (enemies still need vision). Applies while Fog of War is on.",
 		"Idle soldiers engage enemy units within vision.",
@@ -191,10 +208,32 @@ func test_scene_builds_rules_map_sizes_seed_and_summary() -> void:
 	]:
 		assert_true(screen_text.contains(text), "Game Setup exposes '%s'" % text)
 	var option_keys: Array[StringName] = page.get_option_keys()
-	assert_eq(option_keys.size(), GameSettings.MATCH_OPTION_KEYS.size(), "one toggle per setup-only rule")
-	for key: StringName in GameSettings.MATCH_OPTION_KEYS:
-		assert_true(option_keys.has(key), "option key %s exposed" % String(key))
-	for key: StringName in GameSettings.MATCH_OPTION_KEYS:
+	assert_eq(option_keys, RULE_TOGGLE_KEYS, "one toggle per boolean setup-only rule")
+	for key: StringName in RULE_TOGGLE_KEYS:
+		assert_true(GameSettings.MATCH_OPTION_KEYS.has(key), "MATCH_OPTION_KEYS lists %s" % String(key))
+	assert_true(GameSettings.MATCH_OPTION_KEYS.has(&"starting_age_id"), "MATCH_OPTION_KEYS lists starting_age_id")
+	assert_eq(GameSettings.MATCH_OPTION_KEYS.size(), option_keys.size() + 1, "three toggles + starting age")
+	# Starting Age selector row: 4 age buttons, default Outpost selected.
+	assert_not_null(page.find_child("Row_starting_age_id", true, false), "starting age row card exists")
+	assert_not_null(page.find_child("StartingAgeRow", true, false), "starting age chips row exists")
+	assert_eq(page.get_starting_age_ids(), GameSettings.STARTING_AGE_IDS, "offers every valid starting age id")
+	var age_buttons: Dictionary = page.get_starting_age_buttons()
+	assert_eq(age_buttons.size(), 4, "four starting age buttons")
+	assert_eq(page.get_starting_age_id(), &"age.outpost", "default starting age id is Outpost")
+	for age_id: StringName in GameSettings.STARTING_AGE_IDS:
+		var age_button: Button = page.get_starting_age_button(age_id)
+		assert_not_null(age_button, "starting age button %s exists" % String(age_id))
+		if age_button == null:
+			continue
+		assert_true(age_button.is_visible_in_tree())
+		assert_true(age_button.toggle_mode)
+		assert_eq(age_button.text, String(DEFAULT_STARTING_AGE_LABELS[age_id]), "label for %s" % String(age_id))
+		assert_eq(age_button.button_pressed, age_id == &"age.outpost", "only Outpost selected by default")
+		var suffix: String = String(age_id).get_slice(".", 1)
+		assert_eq(page.find_child("StartingAge_%s" % suffix, true, false), age_button,
+			"named starting age button %s exists" % suffix)
+	assert_null(page.get_starting_age_button(&"age.bronze"), "unknown starting age returns null")
+	for key: StringName in RULE_TOGGLE_KEYS:
 		var toggle: Button = page.get_option_toggle(key)
 		assert_not_null(toggle, "toggle row %s exists" % String(key))
 		if toggle == null:
@@ -228,15 +267,81 @@ func test_scene_builds_rules_map_sizes_seed_and_summary() -> void:
 		assert_eq(seed_input.max_length, 10)
 	assert_eq(page.get_seed_error_text(), "", "no seed error initially")
 	assert_eq(page.get_map_type_name_text(), MatchSetupState.get_map_type_label(), "map type card shows current label")
-	assert_eq(page.get_map_type_button().text, "Harita Seç", "map type card has select button")
+	assert_eq(page.get_map_type_button().text, "Select Map", "map type card has select button")
 	assert_not_null(page.get_map_type_preview(), "map type card has procedural preview")
 	var summary: String = page.get_summary_text()
-	assert_true(summary.contains("Harita Türü: %s" % MatchSetupState.get_map_type_label()), "summary shows map type")
+	assert_true(summary.contains("Map Type: %s" % MatchSetupState.get_map_type_label()), "summary shows map type")
 	assert_true(summary.contains("Map: 2 Players"), "summary shows map size")
 	assert_true(summary.contains("Seed: Random (rolled at match start)"), "summary shows random seed")
 	assert_true(summary.contains("Fog of War: On"), "summary shows fog")
 	assert_true(summary.contains("Map starts explored: Off"), "summary shows explored")
 	assert_true(summary.contains("Auto-attack: On"), "summary shows auto-attack")
+	assert_true(summary.contains("Starting Age: Outpost Age"), "summary shows starting age")
+
+
+# --- Starting Age selector --------------------------------------------------
+
+func test_starting_age_selector_persists_emits_refreshes_and_stays_frozen() -> void:
+	# Snapshot a running match first: page edits must not alter it.
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 321, &"duel", DEFAULT_OPTIONS)
+	var page: GameSetup = await _spawn_setup()
+	if page == null:
+		return
+	var events: Array = []
+	page.option_changed.connect(func(key: StringName, value: Variant) -> void:
+		events.append([key, value])
+	)
+	# Real mouse click on Feudal Age selects it.
+	await _click_control(page.get_starting_age_button(&"age.feudal"))
+	assert_eq(page.get_starting_age_id(), &"age.feudal", "click selects Feudal Age")
+	assert_eq(GameSettings.get_starting_age_id(), &"age.feudal")
+	assert_eq(GameSettings.get_value(&"starting_age_id"), "age.feudal", "stored as String id")
+	var feudal_button: Button = page.get_starting_age_button(&"age.feudal")
+	assert_true(feudal_button.button_pressed, "Feudal chip highlighted")
+	assert_eq(feudal_button.text, "Feudal Age")
+	assert_false(page.get_starting_age_button(&"age.outpost").button_pressed, "Outpost highlight cleared")
+	assert_eq(_read_saved_string(&"starting_age_id"), "age.feudal", "starting age change persisted to disk")
+	assert_eq(events.size(), 1, "one option_changed emitted")
+	assert_eq(events[0][0], &"starting_age_id")
+	assert_eq(String(events[0][1]), "age.feudal")
+	assert_true(page.get_summary_text().contains("Starting Age: Feudal Age"), "summary reflects Feudal Age")
+	# Public API cycles through Castle / Imperial / back to Outpost.
+	assert_true(page.press_starting_age(&"age.castle"))
+	assert_eq(page.get_starting_age_id(), &"age.castle")
+	assert_true(page.get_starting_age_button(&"age.castle").button_pressed)
+	assert_false(feudal_button.button_pressed)
+	assert_eq(_read_saved_string(&"starting_age_id"), "age.castle")
+	assert_true(page.get_summary_text().contains("Starting Age: Castle Age"))
+	assert_true(page.press_starting_age(&"age.imperial"))
+	assert_true(page.get_starting_age_button(&"age.imperial").button_pressed)
+	assert_true(page.get_summary_text().contains("Starting Age: Imperial Age"))
+	assert_eq(events.size(), 3, "each selection emits one option_changed")
+	assert_eq(String(events[2][1]), "age.imperial")
+	assert_true(page.press_starting_age(&"age.outpost"))
+	assert_eq(page.get_starting_age_id(), &"age.outpost")
+	assert_true(page.get_starting_age_button(&"age.outpost").button_pressed)
+	assert_true(page.get_summary_text().contains("Starting Age: Outpost Age"))
+	# Unknown ids are rejected and never write settings or emit.
+	assert_false(page.press_starting_age(&"age.bronze"), "unknown age rejected")
+	assert_eq(page.get_starting_age_id(), &"age.outpost", "rejected age keeps selection")
+	assert_eq(events.size(), 4, "rejected age emits nothing")
+	assert_true(page.press_starting_age(&"age.imperial"))
+	# The already-started match keeps its Start-time snapshot.
+	var consumed: Dictionary = MatchSetupState.consume()
+	assert_eq(consumed["options"], DEFAULT_OPTIONS, "running snapshot untouched by Game Setup starting age edits")
+	assert_eq(MatchSetupState.consume()["options"], DEFAULT_OPTIONS)
+	# A fresh page instance restores the persisted selection.
+	var second: GameSetup = await _spawn_setup()
+	if second == null:
+		return
+	assert_eq(second.get_starting_age_id(), &"age.imperial", "reopened page reads persisted starting age")
+	assert_true(second.get_starting_age_button(&"age.imperial").button_pressed, "reopened page highlights persisted age")
+	assert_false(second.get_starting_age_button(&"age.outpost").button_pressed)
+	assert_true(second.get_summary_text().contains("Starting Age: Imperial Age"))
+	# A fresh GameSettings load (new process) restores the persisted value too.
+	GameSettings.load_settings(TEMP_SETTINGS_PATH)
+	assert_eq(GameSettings.get_starting_age_id(), &"age.imperial", "starting age survives a reload from disk")
+	assert_eq(GameSettings.get_match_options().get("starting_age_id"), "age.imperial")
 
 
 # --- Rule toggles -----------------------------------------------------------
@@ -281,6 +386,7 @@ func test_rule_toggles_persist_emit_and_leave_running_snapshot_alone() -> void:
 	assert_eq(events.size(), 3, "rejected key emits nothing")
 	assert_eq(GameSettings.get_match_options(), {
 		"auto_attack_enabled": false, "fog_of_war_enabled": false, "fog_start_explored": true,
+		"starting_age_id": "age.outpost",
 	} as Dictionary)
 	# The already-started match keeps its Start-time snapshot.
 	var consumed: Dictionary = MatchSetupState.consume()
@@ -291,6 +397,7 @@ func test_rule_toggles_persist_emit_and_leave_running_snapshot_alone() -> void:
 	GameSettings.load_settings(TEMP_SETTINGS_PATH)
 	assert_eq(GameSettings.get_match_options(), {
 		"auto_attack_enabled": false, "fog_of_war_enabled": false, "fog_start_explored": true,
+		"starting_age_id": "age.outpost",
 	} as Dictionary, "rules survive a reload from disk")
 
 
@@ -459,6 +566,7 @@ func test_nation_select_and_game_setup_share_pending_setup() -> void:
 		return
 	assert_true(page.press_option(&"fog_of_war_enabled"), "fog default On -> Off")
 	assert_true(page.press_option(&"fog_start_explored"), "explored default Off -> On")
+	assert_true(page.press_starting_age(&"age.castle"), "starting age set to Castle")
 	assert_true(page.press_map_size(&"six"))
 	assert_true(page.commit_seed_text("24680"))
 	await cleanup_root_nodes()
@@ -480,6 +588,7 @@ func test_nation_select_and_game_setup_share_pending_setup() -> void:
 	assert_true(summary.contains("Fog of War: Off"), "summary mirrors fog off")
 	assert_true(summary.contains("Explored start: On"), "summary mirrors explored on")
 	assert_true(summary.contains("Auto-attack: On"), "summary mirrors auto-attack on")
+	assert_true(summary.contains("Starting Age: Castle Age"), "summary mirrors starting age")
 	# Edit from the nation select header, then reopen Game Setup and verify mirror.
 	assert_true(select.press_map_size(&"eight"))
 	assert_true(select.commit_seed_text("1357"))
@@ -491,6 +600,8 @@ func test_nation_select_and_game_setup_share_pending_setup() -> void:
 	assert_eq(reopened.get_seed_input().text, "1357", "Game Setup mirrors nation select seed")
 	assert_eq(reopened.get_option_toggle(&"auto_attack_enabled").button_pressed, false, "Game Setup mirrors auto-attack")
 	assert_eq(reopened.get_option_toggle(&"auto_attack_enabled").text, "Off")
+	assert_eq(reopened.get_starting_age_id(), &"age.castle", "Game Setup mirrors starting age")
+	assert_true(reopened.get_starting_age_button(&"age.castle").button_pressed)
 	# Starting from nation select snapshots the shared pending setup.
 	await cleanup_root_nodes()
 	var starter: NationSelect = packed.instantiate() as NationSelect
@@ -503,7 +614,8 @@ func test_nation_select_and_game_setup_share_pending_setup() -> void:
 	assert_eq(int(consumed["seed"]), 1357, "Start carries Game Setup seed")
 	assert_eq(consumed["options"], {
 		"auto_attack_enabled": false, "fog_of_war_enabled": false, "fog_start_explored": true,
-	} as Dictionary, "Start snapshots Game Setup match rules")
+		"starting_age_id": "age.castle",
+	} as Dictionary, "Start snapshots Game Setup match rules and starting age")
 
 
 # --- Layout -----------------------------------------------------------------
@@ -562,8 +674,10 @@ func _assert_layout_clean(viewport: Vector2i) -> void:
 		assert_false(footer_hint.get_global_rect().intersects(back_button.get_global_rect()),
 			"%s footer hint does not overlap Back button" % tag)
 	var controls: Array[Control] = []
-	for key: StringName in GameSettings.MATCH_OPTION_KEYS:
+	for key: StringName in page.get_option_keys():
 		controls.append(page.get_option_toggle(key))
+	for age_id: StringName in GameSettings.STARTING_AGE_IDS:
+		controls.append(page.get_starting_age_button(age_id))
 	for size_id: StringName in MapSizePreset.all_ids():
 		controls.append(page.get_map_size_button(size_id))
 	controls.append(page.get_seed_input())

@@ -9,6 +9,9 @@ const REMOVED_PANELS: Array[String] = [
 	"BuildBar", "TrainPanel", "WorkerPanel", "SelectionPanel", "ProgressionCard",
 	"ResearchOverlay", "CombatLogPanel", "ControlsCard",
 ]
+const REMOVED_BOTTOM_RIGHT_BUTTONS: Array[String] = [
+	"CombatLogButton", "HelpToggleTile", "HudToggleTile",
+]
 
 
 class StubBuilding extends Node:
@@ -116,8 +119,6 @@ func test_default_visible_hint_hidden_and_controls_help_in_menu() -> void:
 
 func test_hud_visibility_toggle_restore_hint_and_toggle_signal() -> void:
 	var hud: SkirmishHud = await _spawn_hud()
-	var pressed_count: Array[int] = [0]
-	hud.hud_toggle_button_pressed.connect(func() -> void: pressed_count[0] += 1)
 	var emitted_visibility: Array[bool] = []
 	hud.hud_visibility_changed.connect(func(visible_now: bool) -> void: emitted_visibility.append(visible_now))
 	hud.set_hud_visible(false)
@@ -125,14 +126,17 @@ func test_hud_visibility_toggle_restore_hint_and_toggle_signal() -> void:
 	assert_false((hud.get_node(^"Root") as Control).visible, "Root hidden")
 	assert_true(hud.get_hud_hidden_hint().visible, "restore hint shown while hidden")
 	assert_eq(hud.get_hud_root().mouse_filter, Control.MOUSE_FILTER_IGNORE, "root never swallows world input")
-	assert_true(hud.press_hud_toggle_button(), "toggle tile is pressable while hidden")
-	assert_eq(pressed_count[0], 1, "toggle tile emits intent signal")
+	# No on-screen toggle button exists anymore; the HUD toggles through
+	# toggle_hud() (driven by the toggle_hud input action in SkirmishMatch).
+	for removed_name: String in REMOVED_BOTTOM_RIGHT_BUTTONS:
+		assert_null(hud.find_child(removed_name, true, false), "%s is removed from the HUD tree" % removed_name)
 	assert_true(hud.toggle_hud(), "toggle restores HUD")
 	assert_true(hud.is_hud_visible())
 	assert_true((hud.get_node(^"Root") as Control).visible)
 	assert_false(hud.get_hud_hidden_hint().visible, "hint hides again")
 	assert_eq(emitted_visibility, [false, true], "visibility signal mirrors changes")
-	assert_true(hud.get_hud_toggle_button_text().contains("Hide HUD"), "toggle tooltip text kept")
+	assert_false(hud.toggle_hud(), "toggle_hud returns the new hidden state")
+	assert_true(hud.toggle_hud(), "toggle_hud restores the HUD again")
 
 
 func test_scene_structure_single_menu_no_scroll_containers_no_legacy_panels() -> void:
@@ -143,24 +147,34 @@ func test_scene_structure_single_menu_no_scroll_containers_no_legacy_panels() ->
 		assert_false(text.contains("ScrollContainer"), "no ScrollContainer nodes in skirmish_hud.tscn")
 		for removed: String in REMOVED_PANELS:
 			assert_false(text.contains("name=\"%s\"" % removed), "removed panel %s stays deleted" % removed)
+		for removed_button: String in REMOVED_BOTTOM_RIGHT_BUTTONS:
+			assert_false(text.contains("name=\"%s\"" % removed_button), "bottom-right button %s stays deleted" % removed_button)
 		assert_true(text.contains("name=\"CommandMenu\""), "integrated CommandMenu node exists")
 	var hud: SkirmishHud = await _spawn_hud()
 	assert_true(hud.find_children("*", "ScrollContainer", true, false).is_empty(), "no ScrollContainer instances at runtime")
 	for removed: String in REMOVED_PANELS:
 		assert_null(hud.find_child(removed, true, false), "removed panel %s is not in the tree" % removed)
+	for removed_button: String in REMOVED_BOTTOM_RIGHT_BUTTONS:
+		assert_null(hud.find_child(removed_button, true, false), "bottom-right button %s is not in the tree" % removed_button)
+		assert_null(hud.get_node_or_null("Root/%s" % removed_button), "bottom-right slot %s has no node" % removed_button)
 	var menu_count: int = 0
 	for child: Node in (hud.get_node(^"Root") as Control).get_children():
 		if child is SkirmishCommandMenu:
 			menu_count += 1
 	assert_eq(menu_count, 1, "exactly one CommandMenu panel drives all actions")
-	var title_card: Control = hud.get_node(^"Root/TitleCard") as Control
-	var resource_bar: Control = hud.get_node(^"Root/ResourceBar") as Control
+	assert_null(hud.get_node_or_null(^"Root/TitleCard"), "top-left title card removed")
+	assert_null(hud.get_node_or_null(^"Root/ResourceBar"), "top resource bar removed")
+	var match_strip: Control = hud.get_match_strip()
+	var top_right: Control = hud.get_top_right_bar()
+	var resource_column: Control = hud.get_resource_column()
 	var toast: Control = hud.get_node(^"%FeedbackToast") as Control
 	var minimap: Control = hud.get_node(^"%Minimap") as Control
-	assert_true(title_card.visible and resource_bar.visible and minimap.visible, "status HUD pieces stay visible")
+	assert_true(match_strip.visible and top_right.visible and resource_column.visible and minimap.visible, "status HUD pieces stay visible")
+	assert_true(hud.get_menu_button().visible, "top-right menu button visible")
+	assert_true(hud.get_chat_box().visible, "top-right chat box visible")
 	assert_false(toast.visible, "toast hidden until feedback")
-	assert_not_null(hud.get_combat_log_button(), "in-band combat log toggle exists")
-	assert_not_null(hud.get_help_toggle_button(), "in-band help toggle exists")
+	for removed_button: String in REMOVED_BOTTOM_RIGHT_BUTTONS:
+		assert_null(hud.find_child(removed_button, true, false), "no bottom-right %s button" % removed_button)
 
 
 func test_empty_selection_hides_menu_and_legacy_selection_card() -> void:
@@ -223,9 +237,9 @@ func test_building_hosted_progression_and_upgrade_tiles() -> void:
 	hud.upgrade_requested.connect(func(entity_id: int) -> void: upgrade_requests.append(entity_id))
 	var stub := StubBuilding.new()
 	stub.entity_id = 1
-	stub.definition = {"building_id": &"building.campfire", "display_name": "Campfire", "trains": [&"unit.worker"]}
+	stub.definition = {"building_id": &"building.town_center", "display_name": "Town Center", "trains": [&"unit.worker"]}
 	add_root_node(stub)
-	hud.set_selection_context(_building_context(&"building.campfire", 1))
+	hud.set_selection_context(_building_context(&"building.town_center", 1))
 	hud.show_train_options(stub)
 	hud.update_age_status({
 		"current_age_id": &"age.outpost", "current_age_name": "Outpost Age",
@@ -236,9 +250,9 @@ func test_building_hosted_progression_and_upgrade_tiles() -> void:
 	})
 	await get_scene_tree().process_frame
 	assert_eq(menu.get_context(), &"building")
-	assert_eq(menu.get_tab_ids(), [&"train", &"age"], "Campfire shows Train and Age tabs only")
+	assert_eq(menu.get_tab_ids(), [&"train", &"age"], "Town Center shows Train and Age tabs only")
 	assert_eq(menu.get_active_tab(), &"train", "Train is the default building tab")
-	assert_eq(menu.get_all_tile_ids(), ["unit.worker"], "Campfire trains Workers")
+	assert_eq(menu.get_all_tile_ids(), ["unit.worker"], "Town Center trains Workers")
 	menu.tab_selected.emit(&"age")
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
@@ -400,7 +414,7 @@ func test_combat_log_pages_inside_menu_and_auto_closes_on_selection_change() -> 
 	var toggles: Array[bool] = []
 	hud.combat_log_toggled.connect(func(open: bool) -> void: toggles.append(open))
 	assert_false(hud.is_combat_log_open(), "log starts closed")
-	assert_true(hud.press_combat_log_button(), "in-band log button pressable with no selection")
+	assert_true(hud.toggle_combat_log(), "log toggle API opens the log without a selection")
 	await get_scene_tree().process_frame
 	assert_true(hud.is_combat_log_open(), "log opens inside the menu without a selection")
 	assert_true(menu.is_visible_in_tree(), "menu shows the log section")
@@ -432,6 +446,23 @@ func test_combat_log_pages_inside_menu_and_auto_closes_on_selection_change() -> 
 	assert_true(hud.close_secondary_panel(), "Esc helper closes log")
 	assert_false(hud.is_combat_log_open())
 	assert_false(hud.close_secondary_panel(), "second close reports nothing open")
+	# Optional input-action bridge: when the project defines toggle_combat_log,
+	# the HUD's _input opens/closes the log (the removed button's replacement).
+	var key_event := InputEventKey.new()
+	key_event.physical_keycode = KEY_L
+	key_event.pressed = true
+	get_scene_tree().root.push_input(key_event)
+	await get_scene_tree().process_frame
+	assert_false(hud.is_combat_log_open(), "unbound L key does nothing while no action exists")
+	InputMap.add_action(&"toggle_combat_log")
+	InputMap.action_add_event(&"toggle_combat_log", key_event)
+	get_scene_tree().root.push_input(key_event)
+	await get_scene_tree().process_frame
+	assert_true(hud.is_combat_log_open(), "toggle_combat_log action opens the log through _input")
+	get_scene_tree().root.push_input(key_event)
+	await get_scene_tree().process_frame
+	assert_false(hud.is_combat_log_open(), "toggle_combat_log action closes the log again")
+	InputMap.erase_action(&"toggle_combat_log")
 
 
 func test_wheel_over_menu_turns_page_and_is_consumed() -> void:

@@ -10,8 +10,11 @@ const PLAYER: int = 1
 const ENEMY: int = 2
 
 
-func _spawn_match() -> SkirmishMatch:
-	MatchSetupState.reset()
+func _spawn_match(options: Dictionary = {}) -> SkirmishMatch:
+	if options.is_empty():
+		MatchSetupState.reset()
+	else:
+		MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 4242, &"duel", options)
 	var packed: PackedScene = load(MATCH_SCENE_PATH) as PackedScene
 	assert_not_null(packed, "skirmish_match.tscn must load")
 	var match_scene: SkirmishMatch = packed.instantiate() as SkirmishMatch
@@ -148,8 +151,8 @@ func _all_visible_band_controls_inside(hud: SkirmishHud, menu: SkirmishCommandMe
 		if button != null and button.is_visible_in_tree():
 			var tile_rect: Rect2 = button.get_global_rect()
 			assert_true(menu_rect.encloses(tile_rect), "%s: tile %s inside menu" % [label, tile_id])
-			assert_almost_eq(button.size.x, 72.0, 0.6, "%s: tile %s is 72 px wide" % [label, tile_id])
-			assert_almost_eq(button.size.y, 80.0, 0.6, "%s: tile %s is 72x80 with a name row" % [label, tile_id])
+			assert_true(button.size.x >= 72.0 - 0.6, "%s: tile %s is at least 72 px wide" % [label, tile_id])
+			assert_almost_eq(button.size.y, 84.0, 0.6, "%s: tile %s is at least 72x84 with a wrapping name row" % [label, tile_id])
 			var render: TextureRect = button.get_node_or_null(^"TileRender") as TextureRect
 			var name_label: Label = button.get_node_or_null(^"NameLabel") as Label
 			assert_true(render != null, "%s: tile %s has a render slot" % [label, tile_id])
@@ -159,6 +162,9 @@ func _all_visible_band_controls_inside(hud: SkirmishHud, menu: SkirmishCommandMe
 				assert_true(tile_rect.encloses(name_label.get_global_rect()), "%s: tile %s name inside tile" % [label, tile_id])
 				assert_true(name_label.visible and not name_label.text.strip_edges().is_empty(), "%s: tile %s shows its name" % [label, tile_id])
 				assert_true(name_label.get_global_rect().position.y >= render.get_global_rect().end.y - 0.5, "%s: tile %s name sits under the render" % [label, tile_id])
+				assert_false(name_label.clip_text, "%s: tile %s name label never clips its text" % [label, tile_id])
+				assert_eq(name_label.text_overrun_behavior, TextServer.OVERRUN_NO_TRIMMING, "%s: tile %s name never abbreviates" % [label, tile_id])
+				assert_true(name_label.get_visible_line_count() >= name_label.get_line_count(), "%s: tile %s shows every name line" % [label, tile_id])
 	for tab_id: StringName in menu.get_tab_ids():
 		var tab_button: Button = menu.get_tab_button(tab_id)
 		if tab_button != null and tab_button.is_visible_in_tree():
@@ -169,10 +175,9 @@ func _all_visible_band_controls_inside(hud: SkirmishHud, menu: SkirmishCommandMe
 	var status_bar: ProgressBar = menu.get_status_progress_bar()
 	if status_bar != null:
 		assert_true(menu_rect.encloses(status_bar.get_global_rect()), "%s: status bar inside menu" % label)
-	for slot: Control in [hud.get_combat_log_button(), hud.get_help_toggle_button(), hud.get_hud_toggle_button()]:
-		if slot != null and slot.is_visible_in_tree():
-			assert_true(viewport_rect.encloses(slot.get_global_rect()), "%s: %s inside viewport" % [label, slot.name])
-			assert_true(not menu_rect.intersects(slot.get_global_rect()), "%s: %s never overlaps menu" % [label, slot.name])
+	for removed_name: String in ["CombatLogButton", "HelpToggleTile", "HudToggleTile"]:
+		assert_null(hud.find_child(removed_name, true, false), "%s: removed bottom-right button %s is absent" % [label, removed_name])
+	assert_true(viewport_rect.encloses(menu_rect), "%s: CommandMenu stays inside the viewport" % label)
 
 
 func test_single_menu_band_geometry_at_1600x900_and_1280x720() -> void:
@@ -191,25 +196,24 @@ func test_single_menu_band_geometry_at_1600x900_and_1280x720() -> void:
 	assert_true(menu.is_visible_in_tree(), "selecting a Worker opens the CommandMenu")
 	var minimap_rect: Rect2 = minimap.get_global_rect()
 	var menu_rect: Rect2 = menu.get_global_rect()
-	var expected_right: float = viewport_rect.size.x - 20.0 - 44.0 - 8.0
+	var expected_right: float = viewport_rect.size.x - 20.0
 	assert_almost_eq(menu_rect.position.x, minimap_rect.end.x + 10.0, 0.5, "menu starts 10 px right of minimap")
-	assert_almost_eq(menu_rect.end.x, expected_right, 0.5, "menu ends before the 44 px in-band slot")
+	assert_almost_eq(menu_rect.end.x, expected_right, 0.5, "menu ends at the 20 px right margin with no right slot")
 	assert_almost_eq(menu_rect.position.y, minimap_rect.position.y, 0.5, "menu top aligns with minimap top")
 	assert_almost_eq(menu_rect.end.y, minimap_rect.end.y, 0.5, "menu bottom aligns with minimap bottom")
 	assert_almost_eq(menu_rect.size.y, minimap_rect.size.y, 0.5, "menu height equals minimap height")
 	assert_almost_eq(minimap_rect.size.y, 216.0, 0.5, "minimap band is 216 px tall")
 	assert_false(menu_rect.intersects(minimap_rect), "menu never overlaps the minimap")
-	var log_button: Button = hud.get_combat_log_button()
-	var help_button: Button = hud.get_help_toggle_button()
-	var hud_button: Button = hud.get_hud_toggle_button()
-	assert_true(log_button.get_global_rect().position.x >= menu_rect.end.x, "log toggle sits in the right in-band slot")
-	assert_true(viewport_rect.encloses(log_button.get_global_rect()), "log toggle inside viewport")
-	assert_true(viewport_rect.encloses(help_button.get_global_rect()), "help toggle inside viewport")
-	assert_true(viewport_rect.encloses(hud_button.get_global_rect()), "HUD toggle inside viewport")
-	assert_true(log_button.get_global_rect().position.y >= minimap_rect.position.y, "slot starts at minimap top")
-	assert_true(hud_button.get_global_rect().end.y <= minimap_rect.end.y, "slot stays inside the minimap band")
-	for other: Control in [hud.get_node(^"Root/TitleCard") as Control, hud.get_node(^"Root/ResourceBar") as Control]:
-		assert_false(menu_rect.intersects(other.get_global_rect()), "menu never overlaps %s" % other.name)
+	# The bottom-right buttons are gone: the menu reaches the right margin and
+	# the old slot corner is no longer a HUD card.
+	for removed_name: String in ["CombatLogButton", "HelpToggleTile", "HudToggleTile"]:
+		assert_null(hud.find_child(removed_name, true, false), "bottom-right button %s removed from the HUD" % removed_name)
+	assert_false(hud._is_point_over_visible_card(Vector2(1594.0, 888.0)), "bottom-right corner is clean world space")
+	assert_true(hud._is_point_over_visible_card(menu_rect.get_center()), "CommandMenu still consumes clicks inside its band")
+	for other: Control in [hud.get_match_strip(), hud.get_top_right_bar(), hud.get_resource_column(), hud.get_idle_workers_button()]:
+		assert_not_null(other, "top/bottom band card exists")
+		if other != null:
+			assert_false(menu_rect.intersects(other.get_global_rect()), "menu never overlaps %s" % other.name)
 	var toast: Control = hud.get_node(^"%FeedbackToast") as Control
 	hud.show_feedback("Geometry toast", false)
 	await get_scene_tree().process_frame
@@ -235,7 +239,7 @@ func test_single_menu_band_geometry_at_1600x900_and_1280x720() -> void:
 	var minimap_small: Rect2 = minimap.get_global_rect()
 	var menu_small: Rect2 = menu.get_global_rect()
 	assert_almost_eq(menu_small.position.x, minimap_small.end.x + 10.0, 0.5, "1280x720: menu starts 10 px right of minimap")
-	assert_almost_eq(menu_small.end.x, 1280.0 - 20.0 - 44.0 - 8.0, 0.5, "1280x720: menu ends before right slot")
+	assert_almost_eq(menu_small.end.x, 1280.0 - 20.0, 0.5, "1280x720: menu ends at the 20 px right margin")
 	assert_almost_eq(menu_small.position.y, 720.0 - 20.0 - 216.0, 0.5, "1280x720: menu top at minimap top")
 	assert_almost_eq(menu_small.end.y, 700.0, 0.5, "1280x720: menu bottom at minimap bottom")
 	assert_almost_eq(menu_small.size.y, 216.0, 0.5, "1280x720: band height stays 216")
@@ -250,7 +254,9 @@ func test_single_menu_band_geometry_at_1600x900_and_1280x720() -> void:
 
 
 func test_context_switching_between_worker_building_unit_multi_enemy_node_and_log() -> void:
-	var match_scene: SkirmishMatch = await _spawn_match()
+	# Fog is disabled so far-away enemy units and resource nodes are selectable
+	# for inspection on this screen.
+	var match_scene: SkirmishMatch = await _spawn_match({"fog_of_war_enabled": false})
 	var world: Variant = match_scene.get_world()
 	var hud: SkirmishHud = match_scene.get_hud()
 	var menu: SkirmishCommandMenu = hud.get_command_menu()
@@ -294,15 +300,15 @@ func test_context_switching_between_worker_building_unit_multi_enemy_node_and_lo
 	assert_eq(icon_rect.texture, SkirmishHudIcons.get_icon(&"unit.militia"), "header shows unit icon")
 	for info_id: String in menu.get_all_tile_ids():
 		assert_true(info_id.begins_with("info:"), "card only shows info rows, never action tiles")
-	# Own constructed building (Campfire) -> Train + Age, never foreign tiles.
-	var campfire: Variant = _owned_building(world, &"building.campfire")
-	assert_not_null(campfire, "player owns a Campfire")
-	await _select(match_scene, [campfire])
+	# Own constructed building (Town Center) -> Train + Age, never foreign tiles.
+	var town_center: Variant = _owned_building(world, &"building.town_center")
+	assert_not_null(town_center, "player owns a Town Center")
+	await _select(match_scene, [town_center])
 	assert_eq(menu.get_context(), &"building", "own constructed building opens building context")
-	assert_eq(menu.get_tab_ids(), [&"train", &"age"], "Campfire tabs: Train + Age")
-	assert_false(menu.get_tab_ids().has(&"research"), "Campfire hosts no technologies")
+	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero"], "Town Center tabs: Train + Age + Hero recall")
+	assert_false(menu.get_tab_ids().has(&"research"), "Town Center hosts no technologies in Outpost Age")
 	assert_eq(menu.get_active_tab(), &"train", "Train is the default building tab")
-	assert_eq(menu.get_all_tile_ids(), ["unit.worker"], "Campfire train page lists Worker")
+	assert_eq(menu.get_all_tile_ids(), ["unit.worker"], "Town Center train page lists Worker")
 	assert_false(menu.get_all_tile_ids().has("age:age.feudal"), "Age tile never leaks into the Train tab")
 	menu.tab_selected.emit(&"age")
 	await get_scene_tree().process_frame
@@ -516,10 +522,10 @@ func test_campfire_age_page_real_click_progress_and_train_queue() -> void:
 	var world: Variant = match_scene.get_world()
 	var hud: SkirmishHud = match_scene.get_hud()
 	var menu: SkirmishCommandMenu = hud.get_command_menu()
-	var campfire: Variant = _owned_building(world, &"building.campfire")
-	assert_not_null(campfire, "player starts with a Campfire")
-	await _select(match_scene, [campfire])
-	assert_eq(menu.get_tab_ids(), [&"train", &"age"], "Campfire hosts Train + Age tabs")
+	var town_center: Variant = _owned_building(world, &"building.town_center")
+	assert_not_null(town_center, "player starts with a Town Center")
+	await _select(match_scene, [town_center])
+	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero"], "Town Center hosts Train + Age + Hero recall tabs")
 	# Real click on the Age tab shows the next-age tile.
 	await _click_control(menu.get_tab_button(&"age"))
 	await wait_physics_frames(2)
@@ -570,8 +576,8 @@ func test_campfire_age_page_real_click_progress_and_train_queue() -> void:
 	assert_false(menu.get_status_progress_bar().visible, "no age progress pill on unit card")
 	assert_false(menu.get_status_label().text.contains("Advancing"), "no age status text on unit card")
 	assert_false(menu.get_tab_ids().has(&"age"), "unit card has no Age tab")
-	# Back to Campfire: default tab is Train again; Age tab keeps live progress.
-	await _select(match_scene, [campfire])
+	# Back to Town Center: default tab is Train again; Age tab keeps live progress.
+	await _select(match_scene, [town_center])
 	assert_eq(menu.get_active_tab(), &"train", "reselection returns to default Train tab")
 	await _click_control(menu.get_tab_button(&"age"))
 	await wait_physics_frames(2)
@@ -597,11 +603,11 @@ func test_campfire_age_page_real_click_progress_and_train_queue() -> void:
 	await wait_physics_frames(2)
 	assert_eq(menu.get_active_tab(), &"train", "Train tab active")
 	var worker_button: Button = menu.get_tile_button("unit.worker")
-	assert_not_null(worker_button, "Campfire Worker train tile present")
+	assert_not_null(worker_button, "Town Center Worker train tile present")
 	var wood_before_train: int = int((world.call("get_player_resources", PLAYER) as Dictionary).get("wood", 0))
 	if not worker_button.disabled:
 		await _click_control(worker_button)
-		var queue_raw: Variant = world.call("get_production_queue_entries", int(campfire.get("entity_id")))
+		var queue_raw: Variant = world.call("get_production_queue_entries", int(town_center.get("entity_id")))
 		assert_true(queue_raw is Array and not (queue_raw as Array).is_empty(), "real click queues a Worker")
 		assert_eq(wood_before_train - int((world.call("get_player_resources", PLAYER) as Dictionary).get("wood", 0)), 50, "Worker training spent 50 wood")
 		world.call("advance", 2.0)

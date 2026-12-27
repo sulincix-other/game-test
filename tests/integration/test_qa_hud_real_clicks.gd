@@ -87,20 +87,31 @@ func test_real_mouse_click_on_build_tile_starts_placement() -> void:
 	)
 
 
-func test_real_mouse_click_on_hud_toggle_tile_hides_and_restores_hud() -> void:
+func _push_action(action_name: StringName) -> void:
+	var event := InputEventAction.new()
+	event.action = action_name
+	event.pressed = true
+	get_scene_tree().root.push_input(event)
+
+
+func test_bottom_right_buttons_removed_and_toggle_hud_action_still_works() -> void:
 	var match_scene: SkirmishMatch = await _spawn_match()
 	if match_scene == null:
 		return
 	var hud: SkirmishHud = match_scene.get_hud()
-	var toggle_button: Button = hud.get_hud_toggle_button()
-	assert_not_null(toggle_button, "HUD toggle tile exists")
-	if toggle_button == null:
-		return
+	for removed_name: String in ["CombatLogButton", "HelpToggleTile", "HudToggleTile"]:
+		assert_null(hud.find_child(removed_name, true, false), "bottom-right button %s removed" % removed_name)
 	assert_true(match_scene.is_hud_visible(), "HUD starts visible")
-	await _real_click(toggle_button.get_global_rect().get_center())
-	assert_false(match_scene.is_hud_visible(), "real mouse click on the HUD toggle tile hides the HUD")
-	match_scene.set_hud_visible(true)
+	var viewport_size: Vector2 = get_scene_tree().root.get_visible_rect().size
+	var old_log_button_center := Vector2(viewport_size.x - 42.0, viewport_size.y - 214.0)
+	await _real_click(old_log_button_center)
+	assert_true(match_scene.is_hud_visible(), "real click on the old bottom-right slot no longer hides the HUD")
+	_push_action(&"toggle_hud")
 	await get_scene_tree().process_frame
+	assert_false(match_scene.is_hud_visible(), "toggle_hud action hides the HUD through the input layer")
+	_push_action(&"toggle_hud")
+	await get_scene_tree().process_frame
+	assert_true(match_scene.is_hud_visible(), "toggle_hud action restores the HUD")
 
 
 func test_real_mouse_click_on_dimmed_tile_is_ignored_and_pager_click_turns_page() -> void:

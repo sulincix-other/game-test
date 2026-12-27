@@ -1,6 +1,26 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://scripts/presentation/menus/map_select.gd" id="1_mapselect"]
+[ext_resource type="Script" path="res://scripts/presentation/menus/map_preview.gd" id="2_preview"]
+
+[sub_resource type="StyleBoxFlat" id="StyleHeroPanel"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(0.055, 0.08, 0.112, 0.97)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.8, 0.655, 0.37, 0.5)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+shadow_color = Color(0, 0, 0, 0.45)
+shadow_size = 16
+shadow_offset = Vector2(0, 5)
 
 [sub_resource type="StyleBoxFlat" id="StyleBackNormal"]
 content_margin_left = 26.0
@@ -91,12 +111,13 @@ mouse_filter = 2
 theme_override_constants/separation = 8
 
 [node name="KickerLabel" type="Label" parent="PageMargin/Page/TopBar"]
+theme_type_variation = &"KickerLabel"
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.9)
 theme_override_font_sizes/font_size = 12
-text = "BANNERFALL  ·  HARİTA SEÇİMİ"
+text = "BANNERFALL  ·  MAP SELECT"
 
 [node name="TopSpacer" type="Control" parent="PageMargin/Page/TopBar"]
 layout_mode = 2
@@ -104,12 +125,13 @@ size_flags_horizontal = 3
 mouse_filter = 2
 
 [node name="TopHintLabel" type="Label" parent="PageMargin/Page/TopBar"]
+theme_type_variation = &"MutedLabel"
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.62, 0.68, 0.74, 0.85)
 theme_override_font_sizes/font_size = 12
-text = "Esc — Vazgeç"
+text = "Esc — Back"
 
 [node name="Header" type="HBoxContainer" parent="PageMargin/Page"]
 layout_mode = 2
@@ -124,6 +146,7 @@ mouse_filter = 2
 theme_override_constants/separation = 2
 
 [node name="TitleLabel" type="Label" parent="PageMargin/Page/Header/HeaderText"]
+theme_type_variation = &"ScreenTitleLabel"
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -133,48 +156,213 @@ theme_override_constants/shadow_offset_x = 0
 theme_override_constants/shadow_offset_y = 3
 theme_override_constants/shadow_outline_size = 5
 theme_override_font_sizes/font_size = 36
-text = "Harita Türü Seç"
+text = "Select Map Type"
 
 [node name="SubtitleLabel" type="Label" parent="PageMargin/Page/Header/HeaderText"]
+theme_type_variation = &"SubtitleLabel"
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.78, 0.815, 0.86, 0.95)
 theme_override_font_sizes/font_size = 15
-text = "Sonraki maçın harita yapısını seç — adalı, göletli, denizli ve daha fazlası. Seçim hemen kaydedilir ve Harita Kurulumu'na yansır."
+text = "Choose the terrain layout for the next match. Your choice is saved and applied in Game Setup."
 
 [node name="HeaderNote" type="Label" parent="PageMargin/Page/Header"]
+theme_type_variation = &"KickerLabel"
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.9)
 theme_override_font_sizes/font_size = 11
-text = "SONRAKİ MAÇ"
+text = "NEXT MATCH"
 horizontal_alignment = 2
 
-[node name="Body" type="VBoxContainer" parent="PageMargin/Page"]
+[node name="Body" type="HBoxContainer" parent="PageMargin/Page"]
 layout_mode = 2
 size_flags_vertical = 3
 mouse_filter = 1
+theme_override_constants/separation = 24
+
+[node name="HeroPanel" type="PanelContainer" parent="PageMargin/Page/Body"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(560, 0)
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 1
+theme_override_styles/panel = SubResource("StyleHeroPanel")
+
+[node name="HeroMargin" type="MarginContainer" parent="PageMargin/Page/Body/HeroPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 16
+
+[node name="HeroColumn" type="VBoxContainer" parent="PageMargin/Page/Body/HeroPanel/HeroMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="HeroTopRow" type="HBoxContainer" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn"]
+layout_mode = 2
+mouse_filter = 2
 theme_override_constants/separation = 8
 
-[node name="CardsScroll" type="ScrollContainer" parent="PageMargin/Page/Body"]
+[node name="HeroKicker" type="Label" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn/HeroTopRow"]
+theme_type_variation = &"KickerLabel"
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.92)
+theme_override_font_sizes/font_size = 12
+text = "MAP PREVIEW"
+
+[node name="HeroTopSpacer" type="Control" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn/HeroTopRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="HeroPlayersLabel" type="Label" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn/HeroTopRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.7, 0.76, 0.82, 0.95)
+theme_override_font_sizes/font_size = 12
+text = "Recommended: 2-4 players"
+horizontal_alignment = 2
+
+[node name="HeroPreview" type="Control" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 280)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+mouse_filter = 2
+script = ExtResource("2_preview")
+
+[node name="HeroTitleRow" type="HBoxContainer" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="HeroTitleLabel" type="Label" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn/HeroTitleRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.957, 0.867, 0.635, 1)
+theme_override_font_sizes/font_size = 28
+text = "Mainland Valley"
+vertical_alignment = 1
+
+[node name="HeroStateBadge" type="Label" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn/HeroTitleRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.08, 0.1, 0.13, 1)
+theme_override_font_sizes/font_size = 10
+text = "SELECTED"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="HeroDescription" type="Label" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.8, 0.83, 0.87, 0.96)
+theme_override_font_sizes/font_size = 14
+text = "Open central plain with a lake, corner river and wide fords."
+autowrap_mode = 3
+
+[node name="HeroChips" type="HFlowContainer" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/h_separation = 6
+theme_override_constants/v_separation = 6
+
+[node name="HeroFooter" type="HBoxContainer" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="HeroFooterHint" type="Label" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn/HeroFooter"]
+theme_type_variation = &"MutedLabel"
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.62, 0.68, 0.74, 0.9)
+theme_override_font_sizes/font_size = 12
+text = "Hover a card to preview it here."
+autowrap_mode = 3
+
+[node name="HeroSelectButton" type="Button" parent="PageMargin/Page/Body/HeroPanel/HeroMargin/HeroColumn/HeroFooter"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(210, 46)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 2
+text = "Select"
+
+[node name="PickerColumn" type="VBoxContainer" parent="PageMargin/Page/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_override_constants/separation = 8
+
+[node name="PickerHeader" type="HBoxContainer" parent="PageMargin/Page/Body/PickerColumn"]
+custom_minimum_size = Vector2(0, 20)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="PickerKicker" type="Label" parent="PageMargin/Page/Body/PickerColumn/PickerHeader"]
+theme_type_variation = &"KickerLabel"
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.92)
+theme_override_font_sizes/font_size = 12
+text = "MAP TYPES"
+
+[node name="PickerSpacer" type="Control" parent="PageMargin/Page/Body/PickerColumn/PickerHeader"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="PickerCountLabel" type="Label" parent="PageMargin/Page/Body/PickerColumn/PickerHeader"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.66, 0.72, 0.78, 0.9)
+theme_override_font_sizes/font_size = 12
+text = "5 available"
+horizontal_alignment = 2
+
+[node name="CardsScroll" type="ScrollContainer" parent="PageMargin/Page/Body/PickerColumn"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
+follow_focus = true
 horizontal_scroll_mode = 0
 
-[node name="CardsGrid" type="GridContainer" parent="PageMargin/Page/Body/CardsScroll"]
+[node name="CardsGrid" type="GridContainer" parent="PageMargin/Page/Body/PickerColumn/CardsScroll"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-size_flags_vertical = 3
-theme_override_constants/h_separation = 14
-theme_override_constants/v_separation = 14
-columns = 3
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 12
+columns = 2
 
-[node name="EmptyLabel" type="Label" parent="PageMargin/Page/Body"]
+[node name="EmptyLabel" type="Label" parent="PageMargin/Page/Body/PickerColumn"]
+theme_type_variation = &"MutedLabel"
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
@@ -182,7 +370,7 @@ size_flags_vertical = 3
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.7, 0.75, 0.8, 0.95)
 theme_override_font_sizes/font_size = 16
-text = "Kullanılabilir harita türü bulunamadı."
+text = "No map types available."
 horizontal_alignment = 1
 vertical_alignment = 1
 
@@ -200,7 +388,7 @@ size_flags_vertical = 4
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.78, 0.82, 0.86, 0.96)
 theme_override_font_sizes/font_size = 14
-text = "Bir karta tıkla veya Enter'a bas — seçim kaydedilir ve Harita Kurulumu'na dönülür."
+text = "Click a card or press Enter — your choice is saved and you return to Game Setup."
 autowrap_mode = 3
 
 [node name="BackButton" type="Button" parent="PageMargin/Page/Footer"]
@@ -218,4 +406,4 @@ theme_override_styles/normal = SubResource("StyleBackNormal")
 theme_override_styles/hover = SubResource("StyleBackHover")
 theme_override_styles/pressed = SubResource("StyleBackPressed")
 theme_override_styles/focus = SubResource("StyleBackHover")
-text = "Vazgeç"
+text = "Back"

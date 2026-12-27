@@ -20,7 +20,6 @@ const CATEGORIES: Array[StringName] = [
 ]
 const DEFAULT_CAPACITY: int = 64
 const MAX_CAPACITY: int = 512
-const MAX_TEXT_LENGTH: int = 160
 const TOPIC_CATEGORIES: Dictionary = {
 	&"combat_hit": CATEGORY_COMBAT,
 	&"unit_died": CATEGORY_COMBAT,
@@ -53,6 +52,28 @@ const SUBSCRIBED_TOPICS: Array[StringName] = [
 	&"combat_log",
 ]
 const ENTITY_KEYS: Array[String] = ["entity_id", "target_id", "unit_id", "hero_id", "caster_id", "attacker_id", "player_id"]
+## World-wide topics with no owner: always visible once a viewer filter is
+## active, and the entity owner resolver is never called for them.
+const GLOBAL_TOPICS: Array[StringName] = [
+	&"weather_changed", &"season_changed", &"map_event_started", &"map_event_ended",
+	&"trade_route_updated", &"diplomacy_changed",
+]
+## Payload keys that name the owning player of the event or its participants.
+## Any of these equal to the configured local player id includes the event.
+const OWNER_PLAYER_KEYS: Array[String] = [
+	"player_id", "owner_player_id", "target_owner_player_id", "attacker_player_id",
+	"caster_player_id", "killer_player_id", "to_player_id", "from_player_id",
+	"converter_player_id", "source_player_id",
+]
+## Payload keys that reference an entity id resolved to its owner at event
+## time through the configured resolver. Any local-owned entity includes the
+## event (for `combat_hit` that means attacker OR target; for `unit_died` the
+## dead unit or its killer).
+const OWNER_ENTITY_KEYS: Array[String] = [
+	"attacker_id", "target_id", "entity_id", "unit_id", "hero_id", "caster_id",
+	"source_id", "priest_id", "killer_id", "killer_entity_id", "shooter_id",
+	"actor_id", "converter_id", "building_entity_id",
+]
 
 var _capacity: int = DEFAULT_CAPACITY
 var _entries: Array[Dictionary] = []
@@ -60,6 +81,9 @@ var _subscriptions: Array[Dictionary] = []
 var _sequence: int = 0
 var _clock: float = 0.0
 var _attached: bool = false
+var _local_player_id: int = 0
+var _entity_owner_resolver: Callable = Callable()
+var _event_visibility_filter: Callable = Callable()
 
 
 func _init(capacity: int = DEFAULT_CAPACITY) -> void:
@@ -98,7 +122,7 @@ func advance(delta: float) -> void:
 
 ## Appends a manual entry (also used by `combat_log` topic payloads).
 func add_entry(text: String, category: StringName = CATEGORY_GENERAL, entity_id: int = 0) -> Dictionary:
-	var clean_text: String = _truncate(text.strip_edges())
+	var clean_text: String = text.strip_edges()
 	if clean_text.is_empty():
 		return {}
 	var resolved_category: StringName = category if CATEGORIES.has(category) else CATEGORY_GENERAL
@@ -162,6 +186,101 @@ func set_capacity(capacity: int) -> void:
 ## Total entries ever recorded (sequence counter, survives clear()).
 func get_sequence_count() -> int:
 	return _sequence
+
+
+# --- Optional viewer visibility filter (opt-in; default off) ------------------
+
+## Enables the built-in ownership visibility filter for [param player_id]
+## (must be > 0); pass 0 to disable it and restore the unfiltered default.
+## Only events that concern the local player or true global world topics are
+## stored; enemy/neutral-only events and events whose ownership cannot be
+## determined are dropped on arrival (before formatting and before the ring
+## buffer, so sequence numbers only advance for visible entries).
+func set_local_player_id(player_id: int) -> void:
+	_local_player_id = maxi(player_id, 0)
+
+
+func get_local_player_id() -> int:
+	return _local_player_id
+
+
+## Callable(entity_id: int) -> int returning the owning player id of a live
+## entity at event time, or <= 0 / -1 when unknown/freed. Resolved lazily for
+## player-scoped topics carrying numeric entity ids; never called for global
+## topics or when an owner field already matches the local player. Pass an
+## empty Callable to clear.
+func set_entity_owner_resolver(resolver: Callable) -> void:
+	_entity_owner_resolver = resolver
+
+
+func has_entity_owner_resolver() -> bool:
+	return _entity_owner_resolver.is_valid()
+
+
+## Optional extra predicate `(topic: StringName, payload: Dictionary) -> bool`
+## applied after the built-in ownership check; returning false drops the
+## event. Pass an empty Callable to clear. Manual [method add_entry] calls are
+## never filtered.
+func set_event_visibility_filter(filter: Callable) -> void:
+	_event_visibility_filter = filter
+
+
+func is_visibility_filter_enabled() -> bool:
+	return _local_player_id > 0 or _event_visibility_filter.is_valid()
+
+
+## True when an arriving [param topic]/[param payload] event may be stored and
+## shown to the configured viewer. With no local player id and no custom
+## filter every event is included (backward-compatible default).
+func should_include_event(topic: StringName, payload: Dictionary) -> bool:
+	if _local_player_id > 0 and not _passes_ownership_filter(topic, payload):
+		return false
+	if _event_visibility_filter.is_valid():
+		return bool(_event_visibility_filter.call(topic, payload))
+	return true
+
+
+func _passes_ownership_filter(topic: StringName, payload: Dictionary) -> bool:
+	var data: Dictionary = payload if payload != null else {}
+	if GLOBAL_TOPICS.has(topic):
+		return true
+	if topic == &"terrain_effect_applied" and not _has_numeric_entity_ref(data):
+		return true
+	if topic == &"combat_log" and not _has_owner_field(data) and not _has_numeric_entity_ref(data):
+		return true
+	for key: String in OWNER_PLAYER_KEYS:
+		var raw_owner: Variant = data.get(key, null)
+		if (raw_owner is int or raw_owner is float) and not (raw_owner is bool):
+			if int(raw_owner) == _local_player_id:
+				return true
+	if not _entity_owner_resolver.is_valid():
+		return false
+	for key: String in OWNER_ENTITY_KEYS:
+		var raw_id: Variant = data.get(key, null)
+		if not (raw_id is int or raw_id is float) or raw_id is bool:
+			continue
+		var entity_id: int = int(raw_id)
+		if entity_id <= 0:
+			continue
+		var resolved: Variant = _entity_owner_resolver.call(entity_id)
+		if (resolved is int or resolved is float) and not (resolved is bool) and int(resolved) == _local_player_id:
+			return true
+	return false
+
+
+static func _has_owner_field(data: Dictionary) -> bool:
+	for key: String in OWNER_PLAYER_KEYS:
+		if data.has(key):
+			return true
+	return false
+
+
+static func _has_numeric_entity_ref(data: Dictionary) -> bool:
+	for key: String in OWNER_ENTITY_KEYS:
+		var raw_id: Variant = data.get(key, null)
+		if (raw_id is int or raw_id is float) and not (raw_id is bool) and int(raw_id) > 0:
+			return true
+	return false
 
 
 ## Display clock in seconds (advanced by [method advance]).
@@ -265,12 +384,12 @@ static func format_event(topic: StringName, payload: Dictionary) -> Dictionary:
 				category = custom_category
 		_:
 			text = "%s event" % String(topic)
-	if not text.is_empty():
-		text = _truncate(text)
 	return {"text": text, "category": category, "entity_id": entity_id}
 
 
 func _on_topic_event(payload: Dictionary, topic: StringName) -> void:
+	if not should_include_event(topic, payload):
+		return
 	var formatted: Dictionary = format_event(topic, payload)
 	if String(formatted.get("text", "")).is_empty():
 		return
@@ -400,8 +519,3 @@ static func _num(value: float) -> String:
 		return "%d" % int(round(value))
 	return "%.1f" % value
 
-
-static func _truncate(text: String) -> String:
-	if text.length() <= MAX_TEXT_LENGTH:
-		return text
-	return text.substr(0, MAX_TEXT_LENGTH - 3) + "..."

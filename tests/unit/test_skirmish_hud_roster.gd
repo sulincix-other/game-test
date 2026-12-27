@@ -114,8 +114,8 @@ func test_build_roster_from_world_pages_icon_tiles_and_no_foreign_tiles() -> voi
 	assert_eq(menu.get_tile_ids().size(), 16, "first page holds 8x2 tiles")
 	var first_button: Button = hud.get_build_button(&"building.barracks")
 	assert_not_null(first_button, "Barracks tile on first page")
-	assert_almost_eq(first_button.size.x, 72.0, 0.5, "tile is 72 px wide")
-	assert_almost_eq(first_button.size.y, 80.0, 0.5, "tile is 72x80 (render slot + name row)")
+	assert_true(first_button.size.x >= 72.0 - 0.5, "tile is at least 72 px wide")
+	assert_almost_eq(first_button.size.y, 84.0, 0.5, "tile is at least 72x84 (render slot + wrapping name row)")
 	assert_null(first_button.icon, "tile no longer uses the 2D Button.icon channel")
 	var render: TextureRect = first_button.get_node_or_null(^"TileRender") as TextureRect
 	assert_not_null(render, "tile has a dedicated render slot")
@@ -131,6 +131,8 @@ func test_build_roster_from_world_pages_icon_tiles_and_no_foreign_tiles() -> voi
 		assert_true(menu.get_tile_name_label("building.barracks") == tile_name_label, "menu exposes the tile name label")
 		assert_true(tile_name_label.get_global_rect().position.y >= render.get_global_rect().end.y - 0.5, "name label sits below the render slot")
 		assert_true(first_button.get_global_rect().encloses(tile_name_label.get_global_rect()), "name label stays inside the tile")
+		assert_false(tile_name_label.clip_text, "tile name label never clips its text")
+		assert_true(tile_name_label.get_visible_line_count() >= tile_name_label.get_line_count(), "tile shows every name line")
 	assert_eq(first_button.get_meta(&"building_id", &""), &"building.barracks", "tile carries its building id")
 	assert_eq(first_button.text, "", "tile has no paragraph text")
 	var strip: HFlowContainer = first_button.get_node_or_null(^"CostStrip") as HFlowContainer
@@ -194,8 +196,13 @@ func test_build_tiles_dim_when_unaffordable_ignore_clicks_and_brighten_live() ->
 	var lock_icon: TextureRect = camp_button.get_node_or_null(^"LockIcon") as TextureRect
 	assert_true(lock_icon != null and lock_icon.visible, "dimmed tile shows grey lock cue")
 	assert_false(camp_button.modulate.is_equal_approx(Color(1, 1, 1, 1)), "dim state differs from normal")
+	var campfire_definition: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.campfire")
+	assert_not_null(campfire_definition, "campfire definition is registered")
 	var tip: String = menu.get_tile_tooltip("building.campfire")
-	assert_true(tip.contains("Need 150 wood"), "tooltip carries short block reason")
+	assert_true(
+		tip.contains("Need %d wood" % campfire_definition.wood_cost),
+		"tooltip carries short block reason: %s" % tip
+	)
 	assert_false(hud.press_build_button(&"building.campfire"), "dimmed tile ignores click")
 	assert_eq(clicked.size(), 0, "no build request emitted from dimmed click")
 	hud.update_resources(200, 0, 0, 0)

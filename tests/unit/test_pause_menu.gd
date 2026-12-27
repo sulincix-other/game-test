@@ -403,15 +403,15 @@ func test_restart_main_menu_signals_and_game_over_pause() -> void:
 
 	# Game over: pause can still open/close, result stays, restart still works.
 	var world: Variant = match_scene.get_world()
-	var enemy_camp: Variant = null
+	var enemy_town_center: Variant = null
 	for building: Variant in world.call("get_buildings", ENEMY):
 		var definition: Variant = building.get("definition")
-		if definition != null and StringName(str(definition.get("building_id"))) == &"building.campfire":
-			enemy_camp = building
-	assert_not_null(enemy_camp, "enemy campfire exists")
-	if enemy_camp == null:
+		if definition != null and StringName(str(definition.get("building_id"))) == &"building.town_center":
+			enemy_town_center = building
+	assert_not_null(enemy_town_center, "enemy town center exists")
+	if enemy_town_center == null:
 		return
-	enemy_camp.call("get_state").call("apply_damage", 100000.0)
+	enemy_town_center.call("get_state").call("apply_damage", 100000.0)
 	await wait_physics_frames(2)
 	assert_true(match_scene.is_match_over(), "match ends")
 	var hud: SkirmishHud = match_scene.get_hud()

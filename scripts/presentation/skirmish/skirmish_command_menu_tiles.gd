@@ -3,31 +3,100 @@ extends RefCounted
 ## Grid-tile factory and cost-badge helpers for [SkirmishCommandMenu].
 ##
 ## Keeps the menu script inside its size budget and owns the tile layout
-## constants: 72 x 80 px grid tiles show a 47 px render slot ([code]TileRender[/code]:
-## cached 3D building thumbnail or 2D icon fallback), a 9 px name row directly
-## beneath it ([code]NameLabel[/code]) and a single-row cost strip at the bottom.
+## constants: grid tiles are 76-80 x 84 px and widen (or wrap their name onto
+## a second line) so every label shows its full text. Each tile shows a
+## render slot ([code]TileRender[/code]: cached 3D thumbnail or 2D icon
+## fallback), a wrapping 9 px name row ([code]NameLabel[/code]) beneath it and
+## a single-row cost strip at the bottom.
 
 const RENDER_INSET_X: float = 2.0
 const RENDER_TOP: float = 1.0
-const RENDER_BOTTOM: float = 48.0
-const NAME_TOP: float = 48.0
-const NAME_BOTTOM: float = 61.0
+const RENDER_BOTTOM_SINGLE: float = 42.0
+const RENDER_BOTTOM_WRAPPED: float = 38.0
 const NAME_FONT_SIZE: int = 9
-const COST_STRIP_TOP: float = -16.0
+## Height kept clear under the name label for the cost strip.
+const COST_BAND_HEIGHT: float = 16.0
+const COST_STRIP_TOP: float = -15.0
 const COST_STRIP_BOTTOM: float = -2.0
 const COST_MAX_WIDTH: float = 68.0
+const NAME_INSET_X: float = 2.0
 const NAME_COLOR := Color(0.945, 0.925, 0.875, 1.0)
 const BADGE_COLOR := Color(0.961, 0.855, 0.612, 1.0)
 const COST_TEXT_COLOR := Color(0.96, 0.90, 0.72, 1.0)
 const UPGRADE_RENDER_TOP: float = 0.0
-const UPGRADE_RENDER_BOTTOM: float = 50.0
-const UPGRADE_NAME_TOP: float = 50.0
-const UPGRADE_NAME_BOTTOM: float = 62.0
+const UPGRADE_RENDER_BOTTOM_SINGLE: float = 42.0
+const UPGRADE_RENDER_BOTTOM_WRAPPED: float = 38.0
 const UPGRADE_TAG_TEXT := "UPGRADE"
 const UPGRADE_GOLD := Color(1.0, 0.84, 0.46, 1.0)
 const UPGRADE_GOLD_BRIGHT := Color(1.0, 0.94, 0.72, 1.0)
 const UPGRADE_BG := Color(0.176, 0.129, 0.075, 1.0)
 const UPGRADE_BORDER := Color(0.96, 0.76, 0.36, 1.0)
+## Uniform tile width band: tiles stay 76-80 px wide so the grid feels steady
+## across tabs and pages; names that do not fit wrap onto a second line
+## instead of being abbreviated with an ellipsis.
+const MIN_TILE_WIDTH: float = 76.0
+const MAX_TILE_WIDTH: float = 80.0
+const TILE_HEIGHT: float = 84.0
+
+
+## Measures one page of tiles against the width available for the grid.
+## Tiles grow within [constant MIN_TILE_WIDTH]..[constant MAX_TILE_WIDTH] to
+## fit names on one line and switch to the two-line name template when the
+## viewport is too narrow for every name on the page.
+## Returns {"tile_width": float, "tile_height": float, "wrapped": bool}.
+static func measure_page_layout(
+	tiles: Array[Dictionary], font: Font, grid_available_width: float, columns: int, column_gap: int
+) -> Dictionary:
+	var real_font: Font = font if font != null else ThemeDB.fallback_font
+	var safe_columns: int = maxi(columns, 1)
+	var usable_width: float = grid_available_width - float(column_gap * (safe_columns - 1))
+	var max_column_width: float = maxf(floorf(usable_width / float(safe_columns)), MIN_TILE_WIDTH)
+	var widest_natural: float = MIN_TILE_WIDTH
+	for tile: Dictionary in tiles:
+		var natural: float = _single_line_width(real_font, tile_name(tile)) + NAME_INSET_X * 2.0 + 4.0
+		widest_natural = maxf(widest_natural, ceilf(natural))
+	var tile_width: float = clampf(widest_natural, MIN_TILE_WIDTH, minf(MAX_TILE_WIDTH, max_column_width))
+	var text_width: float = tile_width - NAME_INSET_X * 2.0 - 1.0
+	var wrapped: bool = false
+	for tile: Dictionary in tiles:
+		if _single_line_width(real_font, tile_name(tile)) > text_width:
+			wrapped = true
+			break
+	return {"tile_width": tile_width, "tile_height": TILE_HEIGHT, "wrapped": wrapped}
+
+
+## Tile width for a grid laid out at [param grid_width] with [param columns].
+static func tile_width_for_grid(grid_width: float, columns: int, gap: int) -> float:
+	var grid_w: float = grid_width - float(gap * (maxi(columns, 1) - 1))
+	return maxf(grid_w / float(maxi(columns, 1)), MIN_TILE_WIDTH)
+
+
+## Height a list row needs for its full text wrapped at [param text_width].
+static func list_row_height(
+	tile: Dictionary, font: Font, content_width: float, min_height: float, font_size: int
+) -> float:
+	var real_font: Font = font if font != null else ThemeDB.fallback_font
+	var text: String = str(tile.get("text", tile.get("name", tile.get("id", ""))))
+	var reserved: float = 14.0
+	if not str(tile.get("key_text", "")).is_empty():
+		reserved += 42.0 + 7.0
+	if StringName(str(tile.get("icon_key", &""))) != &"":
+		reserved += 20.0 + 7.0
+	var text_width: float = maxf(content_width - reserved, 80.0)
+	var text_size: Vector2 = real_font.get_multiline_string_size(
+		text, HORIZONTAL_ALIGNMENT_LEFT, text_width, font_size
+	)
+	return maxf(min_height, ceilf(text_size.y) + 6.0)
+
+
+## Display name for a tile dictionary (falls back to text, then id).
+static func tile_name(tile: Dictionary) -> String:
+	var raw: String = str(tile.get("name", tile.get("text", tile.get("id", ""))))
+	return raw.strip_edges()
+
+
+static func _single_line_width(font: Font, text: String) -> float:
+	return font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, NAME_FONT_SIZE).x
 
 
 ## True for the special upgrade tile (premium gold frame, larger render slot).
@@ -110,9 +179,10 @@ static func sanitize_id(raw: String) -> String:
 	return raw.replace(".", "_").replace(":", "_").replace("|", "_").replace(" ", "_").strip_edges()
 
 
-## Builds one grid tile button with render slot, name row, cost strip, badge,
-## progress bar and lock cue. Styleboxes are applied by the menu on refresh.
-static func create_tile_button(tile: Dictionary, size: Vector2) -> Button:
+## Builds one grid tile button with render slot, wrapping name row, cost strip,
+## badge, progress bar and lock cue. Styleboxes are applied by the menu on
+## refresh. [param wrapped] selects the taller two-line name template.
+static func create_tile_button(tile: Dictionary, size: Vector2, wrapped: bool = false) -> Button:
 	var tile_id: String = str(tile.get("id", ""))
 	var button := Button.new()
 	button.name = "Tile_%s" % sanitize_id(tile_id)
@@ -125,11 +195,18 @@ static func create_tile_button(tile: Dictionary, size: Vector2) -> Button:
 	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	var icon_key: StringName = StringName(str(tile.get("icon_key", &"generic")))
 	var upgrade: bool = is_upgrade_tile(tile)
+	var render_top: float = UPGRADE_RENDER_TOP if upgrade else RENDER_TOP
+	var render_bottom: float = 0.0
+	if upgrade:
+		render_bottom = UPGRADE_RENDER_BOTTOM_WRAPPED if wrapped else UPGRADE_RENDER_BOTTOM_SINGLE
+	else:
+		render_bottom = RENDER_BOTTOM_WRAPPED if wrapped else RENDER_BOTTOM_SINGLE
 	if upgrade:
 		var aura := UpgradeTileBackdrop.new()
 		aura.name = "UpgradeAura"
 		aura.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		aura.set_anchors_preset(Control.PRESET_FULL_RECT)
+		aura.render_bottom = render_bottom
 		button.add_child(aura)
 	var render := TextureRect.new()
 	render.name = "TileRender"
@@ -142,29 +219,31 @@ static func create_tile_button(tile: Dictionary, size: Vector2) -> Button:
 	render.anchor_right = 1.0
 	render.anchor_bottom = 0.0
 	render.offset_left = RENDER_INSET_X
-	render.offset_top = UPGRADE_RENDER_TOP if upgrade else RENDER_TOP
+	render.offset_top = render_top
 	render.offset_right = -RENDER_INSET_X
-	render.offset_bottom = UPGRADE_RENDER_BOTTOM if upgrade else RENDER_BOTTOM
+	render.offset_bottom = render_bottom
 	render.texture = SkirmishHudIcons.get_icon(icon_key)
 	button.add_child(render)
 	var name_label := _make_label("NameLabel", NAME_FONT_SIZE, UPGRADE_GOLD_BRIGHT if upgrade else NAME_COLOR)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name_label.anchor_left = 0.0
 	name_label.anchor_top = 0.0
 	name_label.anchor_right = 1.0
-	name_label.anchor_bottom = 0.0
-	name_label.offset_left = 1.0
-	name_label.offset_top = UPGRADE_NAME_TOP if upgrade else NAME_TOP
-	name_label.offset_right = -1.0
-	name_label.offset_bottom = UPGRADE_NAME_BOTTOM if upgrade else NAME_BOTTOM
-	name_label.text = str(tile.get("name", tile_id))
+	name_label.anchor_bottom = 1.0
+	name_label.offset_left = NAME_INSET_X
+	name_label.offset_top = render_bottom
+	name_label.offset_right = -NAME_INSET_X
+	name_label.offset_bottom = -COST_BAND_HEIGHT
+	name_label.text = tile_name(tile)
 	button.add_child(name_label)
 	if upgrade:
 		var decor := UpgradeTileDecor.new()
 		decor.name = "UpgradeDecor"
 		decor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		decor.set_anchors_preset(Control.PRESET_FULL_RECT)
+		decor.render_bottom = render_bottom
 		button.add_child(decor)
 		var tag := _make_label("UpgradeTag", 6, UPGRADE_GOLD_BRIGHT)
 		tag.anchor_left = 1.0
@@ -249,7 +328,7 @@ static func create_tile_button(tile: Dictionary, size: Vector2) -> Button:
 
 ## Fills the tile cost strip with resource-icon + number mini-badges in one row
 ## using the widest style from [constant COST_STRIP_STYLES] that fits 68 px.
-static func fill_cost_strip(strip: HFlowContainer, cost: Dictionary, font: Font) -> void:
+static func fill_cost_strip(strip: HFlowContainer, cost: Dictionary, font: Font, max_width: float = COST_MAX_WIDTH) -> void:
 	if strip == null:
 		return
 	_clear_children(strip)
@@ -260,7 +339,7 @@ static func fill_cost_strip(strip: HFlowContainer, cost: Dictionary, font: Font)
 	var real_font: Font = font if font != null else ThemeDB.fallback_font
 	var style: Dictionary = {}
 	for candidate: Dictionary in COST_STRIP_STYLES:
-		if cost_strip_fits(entries, real_font, float(candidate["icon"]), int(candidate["font"]), int(candidate["sep"]), COST_MAX_WIDTH):
+		if cost_strip_fits(entries, real_font, float(candidate["icon"]), int(candidate["font"]), int(candidate["sep"]), max_width):
 			style = candidate
 			break
 	if style.is_empty():
@@ -329,8 +408,8 @@ static func _make_label(node_name: String, font_size: int, color: Color) -> Labe
 	var label := Label.new()
 	label.name = node_name
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.clip_text = true
-	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.clip_text = false
+	label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
@@ -385,12 +464,14 @@ static func _upgrade_cost_backing() -> StyleBoxFlat:
 
 ## Warm radial halo drawn behind the upgrade render so the model sits in a glow.
 class UpgradeTileBackdrop extends Control:
+	var render_bottom: float = RENDER_BOTTOM_SINGLE
+
 	func _draw() -> void:
-		var center := Vector2(size.x * 0.5, 25.0)
+		var center := Vector2(size.x * 0.5, (render_bottom + RENDER_TOP) * 0.5)
 		draw_circle(center, 28.0, Color(1.0, 0.72, 0.28, 0.10))
 		draw_circle(center, 20.0, Color(1.0, 0.80, 0.40, 0.13))
 		draw_circle(center, 12.0, Color(1.0, 0.90, 0.62, 0.14))
-		draw_rect(Rect2(2.0, 1.0, size.x - 4.0, 48.0), Color(1.0, 0.80, 0.42, 0.05), true)
+		draw_rect(Rect2(2.0, RENDER_TOP, size.x - 4.0, render_bottom - RENDER_TOP), Color(1.0, 0.80, 0.42, 0.05), true)
 
 
 ## Gold frame, corner brackets, chevron badge and UPGRADE tag pill overlay.
@@ -398,6 +479,7 @@ class UpgradeTileBackdrop extends Control:
 ## active/researched upgrade tiles never stack text on top of each other.
 class UpgradeTileDecor extends Control:
 	var show_tag: bool = true
+	var render_bottom: float = RENDER_BOTTOM_SINGLE
 
 	func set_tag_visible(tag_visible: bool) -> void:
 		if show_tag == tag_visible:
@@ -430,12 +512,12 @@ class UpgradeTileDecor extends Control:
 			draw_rect(pill, Color(1.0, 0.82, 0.42, 0.85), false, 1.0)
 			draw_line(Vector2(pill.position.x + 4.0, pill.position.y + 1.5), Vector2(pill.end.x - 4.0, pill.position.y + 1.5), Color(1.0, 0.95, 0.74, 0.35), 1.0, true)
 		# Up-chevron badge in the lower-left render corner.
-		var badge_center := Vector2(12.0, 39.0)
+		var badge_center := Vector2(12.0, render_bottom - 3.0)
 		draw_circle(badge_center, 8.5, Color(0.10, 0.066, 0.025, 0.94))
 		draw_arc(badge_center, 8.0, 0.0, TAU, 20, gold, 1.5, true)
 		for dy: float in [1.6, -2.4]:
 			draw_polyline(PackedVector2Array([
-				Vector2(8.4, 39.4 + dy), Vector2(12.0, 35.8 + dy), Vector2(15.6, 39.4 + dy),
+				badge_center + Vector2(-3.6, 0.4 + dy), badge_center + Vector2(0.0, -3.2 + dy), badge_center + Vector2(3.6, 0.4 + dy),
 			]), bright, 1.8, true)
 
 

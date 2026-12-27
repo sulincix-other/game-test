@@ -20,7 +20,7 @@ const SLIDER_STEP: float = 0.05
 const VOLUME_MIN: float = 0.0
 const VOLUME_MAX: float = 100.0
 const VOLUME_STEP: float = 1.0
-const HELPER_CONTROLS_CARD: String = "Persistent control hints in the top-right of the skirmish HUD"
+const HELPER_CONTROLS_CARD: String = "Persistent control hints in the skirmish command menu"
 const CONTROLS_NOTE: String = "Right-click = context command (move, gather, attack, build, rally)"
 const EDGE_PAN_NOTE: String = "Move cursor to screen edge"
 const EDGE_PAN_STATE_NOTE: String = "On/Off in Settings"
@@ -319,6 +319,7 @@ func _ensure_built() -> void:
 	if _built or not is_node_ready():
 		return
 	_built = true
+	_root.theme = BannerfallTheme.get_theme()
 	_style_chrome()
 	_build_game_tab()
 	_build_controls_tab()
@@ -332,26 +333,8 @@ func _ensure_built() -> void:
 
 
 func _style_chrome() -> void:
-	var secondary := _make_button_style(
-		Color(0.092, 0.12, 0.16, 1.0), Color(0.78, 0.635, 0.353, 0.45), 6, 18, 8, 18, 8
-	)
-	var secondary_hover := _make_button_style(
-		Color(0.13, 0.17, 0.22, 1.0), Color(0.86, 0.72, 0.44, 0.85), 6, 18, 8, 18, 8
-	)
-	var secondary_pressed := _make_button_style(
-		Color(0.075, 0.098, 0.13, 1.0), Color(0.9, 0.78, 0.5, 0.9), 6, 18, 8, 18, 8
-	)
-	var focus := _make_outline_style(Color(0.98, 0.88, 0.62, 0.9), 7, 2)
-	for button: Button in [_reset_button]:
-		button.add_theme_stylebox_override("normal", secondary)
-		button.add_theme_stylebox_override("hover", secondary_hover)
-		button.add_theme_stylebox_override("pressed", secondary_pressed)
-		button.add_theme_stylebox_override("focus", focus)
-		button.add_theme_color_override("font_color", Color(0.88, 0.86, 0.8, 0.96))
-		button.add_theme_color_override("font_hover_color", Color(0.98, 0.93, 0.8, 1.0))
-		button.add_theme_color_override("font_pressed_color", Color(0.96, 0.88, 0.68, 1.0))
-		button.add_theme_color_override("font_focus_color", Color(0.96, 0.9, 0.76, 1.0))
-		button.add_theme_font_size_override("font_size", 14)
+	if _reset_button != null:
+		BannerfallTheme.apply_button_role(_reset_button, &"GhostButton", 14)
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 
 
@@ -367,9 +350,9 @@ func _build_game_tab() -> void:
 		var margin := MarginContainer.new()
 		margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		margin.add_theme_constant_override("margin_left", 16)
-		margin.add_theme_constant_override("margin_top", 9)
+		margin.add_theme_constant_override("margin_top", 7)
 		margin.add_theme_constant_override("margin_right", 16)
-		margin.add_theme_constant_override("margin_bottom", 10)
+		margin.add_theme_constant_override("margin_bottom", 7)
 		card.add_child(margin)
 		var column := VBoxContainer.new()
 		column.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -378,9 +361,8 @@ func _build_game_tab() -> void:
 		var title := Label.new()
 		title.name = "GroupTitle"
 		title.text = String(group_spec["title"])
+		title.theme_type_variation = &"KickerLabel"
 		title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		title.add_theme_color_override("font_color", Color(0.847, 0.722, 0.451, 1.0))
-		title.add_theme_font_size_override("font_size", 12)
 		column.add_child(title)
 		for row_spec: Dictionary in group_spec["rows"] as Array:
 			column.add_child(_build_game_row(row_spec))
@@ -792,85 +774,33 @@ func _make_button_style(
 	return style
 
 
-func _make_outline_style(color: Color, radius: int, width: int) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.draw_center = false
-	style.border_color = color
-	style.border_width_left = width
-	style.border_width_top = width
-	style.border_width_right = width
-	style.border_width_bottom = width
-	style.corner_radius_top_left = radius
-	style.corner_radius_top_right = radius
-	style.corner_radius_bottom_left = radius
-	style.corner_radius_bottom_right = radius
-	return style
-
-
 func _make_group_style() -> StyleBoxFlat:
-	var style := _make_button_style(
-		Color(0.042, 0.056, 0.078, 0.82), Color(0.78, 0.635, 0.353, 0.2), 7, 0, 0, 0, 0
+	return BannerfallTheme.panel_box(
+		Color(0.042, 0.056, 0.078, 0.82),
+		Color(BannerfallTheme.BRASS.r, BannerfallTheme.BRASS.g, BannerfallTheme.BRASS.b, 0.22),
+		8
 	)
-	return style
 
 
 func _apply_toggle_style(button: Button, _enabled: bool) -> void:
-	var off := _make_button_style(
-		Color(0.086, 0.112, 0.15, 1.0), Color(0.78, 0.635, 0.353, 0.38), 6, 14, 5, 14, 5
-	)
-	var off_hover := _make_button_style(
-		Color(0.12, 0.155, 0.2, 1.0), Color(0.84, 0.71, 0.44, 0.75), 6, 14, 5, 14, 5
-	)
-	var on := _make_button_style(
-		Color(0.33, 0.41, 0.24, 1.0), Color(0.76, 0.84, 0.5, 0.9), 6, 14, 5, 14, 5
-	)
-	var on_hover := _make_button_style(
-		Color(0.38, 0.47, 0.28, 1.0), Color(0.86, 0.92, 0.62, 0.95), 6, 14, 5, 14, 5
-	)
-	button.add_theme_stylebox_override("normal", off)
-	button.add_theme_stylebox_override("hover", off_hover)
-	button.add_theme_stylebox_override("pressed", on)
-	button.add_theme_stylebox_override("hover_pressed", on_hover)
-	button.add_theme_stylebox_override("focus", _make_outline_style(Color(0.98, 0.88, 0.62, 0.85), 6, 1))
-	button.add_theme_color_override("font_color", Color(0.8, 0.83, 0.86, 0.94))
-	button.add_theme_color_override("font_hover_color", Color(0.95, 0.92, 0.84, 1.0))
-	button.add_theme_color_override("font_pressed_color", Color(0.95, 0.97, 0.86, 1.0))
-	button.add_theme_color_override("font_hover_pressed_color", Color(1.0, 1.0, 0.92, 1.0))
-	button.add_theme_color_override("font_focus_color", Color(0.92, 0.92, 0.86, 1.0))
+	BannerfallTheme.apply_button_role(button, &"ToggleButton")
 
 
 func _style_segment_button(button: Button) -> void:
-	var normal := _make_button_style(
-		Color(0.078, 0.102, 0.138, 1.0), Color(0.78, 0.635, 0.353, 0.32), 5, 14, 5, 14, 5
-	)
-	var hover := _make_button_style(
-		Color(0.11, 0.145, 0.19, 1.0), Color(0.84, 0.71, 0.44, 0.7), 5, 14, 5, 14, 5
-	)
-	var pressed := _make_button_style(
-		Color(0.78, 0.63, 0.35, 1.0), Color(0.94, 0.83, 0.56, 0.95), 5, 14, 5, 14, 5
-	)
-	button.add_theme_stylebox_override("normal", normal)
-	button.add_theme_stylebox_override("hover", hover)
-	button.add_theme_stylebox_override("pressed", pressed)
-	button.add_theme_stylebox_override("hover_pressed", pressed)
-	button.add_theme_stylebox_override("focus", _make_outline_style(Color(0.98, 0.88, 0.62, 0.9), 5, 1))
-	button.add_theme_color_override("font_color", Color(0.78, 0.82, 0.86, 0.95))
-	button.add_theme_color_override("font_hover_color", Color(0.96, 0.93, 0.84, 1.0))
-	button.add_theme_color_override("font_pressed_color", Color(0.11, 0.082, 0.035, 1.0))
-	button.add_theme_color_override("font_hover_pressed_color", Color(0.09, 0.065, 0.025, 1.0))
-	button.add_theme_color_override("font_focus_color", Color(0.9, 0.9, 0.86, 1.0))
+	BannerfallTheme.apply_button_role(button, &"TabButton")
 
 
 func _style_slider(slider: HSlider) -> void:
-	var track := _make_button_style(
-		Color(0.026, 0.038, 0.056, 0.96), Color(0.78, 0.635, 0.353, 0.32), 3, 0, 3, 0, 3
-	)
-	var fill := _make_button_style(
-		Color(0.62, 0.51, 0.29, 0.95), Color(0.82, 0.7, 0.44, 0.85), 3, 0, 3, 0, 3
-	)
-	var fill_hi := _make_button_style(
-		Color(0.78, 0.64, 0.37, 1.0), Color(0.94, 0.83, 0.56, 0.95), 3, 0, 3, 0, 3
-	)
+	var brass: Color = BannerfallTheme.BRASS
+	var track := BannerfallTheme.panel_box(Color(0.026, 0.038, 0.056, 0.96), Color(brass.r, brass.g, brass.b, 0.32), 4)
+	track.content_margin_top = 3.0
+	track.content_margin_bottom = 3.0
+	var fill := BannerfallTheme.panel_box(Color(0.62, 0.51, 0.29, 0.95), Color(0.82, 0.70, 0.44, 0.85), 4)
+	fill.content_margin_top = 3.0
+	fill.content_margin_bottom = 3.0
+	var fill_hi := BannerfallTheme.panel_box(BannerfallTheme.GOLD, BannerfallTheme.GOLD_HOVER, 4)
+	fill_hi.content_margin_top = 3.0
+	fill_hi.content_margin_bottom = 3.0
 	slider.add_theme_stylebox_override("slider", track)
 	slider.add_theme_stylebox_override("grabber_area", fill)
 	slider.add_theme_stylebox_override("grabber_area_highlight", fill_hi)

@@ -176,7 +176,8 @@ static func build_notice_row() -> Dictionary:
 	label.name = "NoticeLabel"
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.custom_minimum_size = Vector2(0.0, 14.0)
-	label.clip_text = true
+	label.clip_text = false
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.add_theme_font_size_override("font_size", 11)
 	label.add_theme_color_override("font_color", ChatPanelStyle.NOTICE_COLOR)
 	label.visible = false

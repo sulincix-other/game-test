@@ -63,6 +63,7 @@ var _lobby_chat: ChatPanel = null
 
 
 func _ready() -> void:
+	theme = BannerfallTheme.get_theme()
 	var bridge: DedicatedServerBridge = get_node_or_null(^"Bridge") as DedicatedServerBridge
 	if bridge == null:
 		bridge = DedicatedServerBridge.new()
@@ -75,6 +76,9 @@ func _ready() -> void:
 	_connect_signals()
 	_adopt_or_reset()
 	_refresh_view()
+	var menu_music := MenuMusicController.new()
+	menu_music.name = MenuMusicController.NODE_NAME
+	add_child(menu_music)
 
 
 func _exit_tree() -> void:
@@ -91,7 +95,7 @@ func _process(delta: float) -> void:
 		return
 	_client.tick(delta)
 	if _client.get_phase() == DedicatedRoomClient.Phase.CONNECTING:
-		_status_label.text = "Connecting to %s:%d..." % [_client.get_address(), _client.get_port()]
+		_status_label.text = "Connecting to %s:%d" % [_client.get_address(), _client.get_port()]
 
 
 # --- Public API (used by tests/automation) -------------------------------------
@@ -224,8 +228,8 @@ func _build_header() -> Control:
 	var title_box := VBoxContainer.new()
 	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_box.add_theme_constant_override("separation", 0)
-	title_box.add_child(_label("MULTIPLAYER  ·  DEDICATED SERVER", 12, COLOR_BRASS))
-	title_box.add_child(_label("Online Rooms", 30, COLOR_CREAM))
+	title_box.add_child(_label("MULTIPLAYER  ·  DEDICATED SERVER", 12, COLOR_BRASS, &"KickerLabel"))
+	title_box.add_child(_label("Online Rooms", 30, COLOR_CREAM, &"ScreenTitleLabel"))
 	header.add_child(title_box)
 	_server_label = _label("Not connected", 14, COLOR_MUTED)
 	_server_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -249,7 +253,7 @@ func _build_connection_card() -> Control:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 9)
 	margin.add_child(column)
-	column.add_child(_label("CONNECTION", 13, COLOR_BRASS))
+	column.add_child(_label("CONNECTION", 13, COLOR_BRASS, &"KickerLabel"))
 	column.add_child(_label("Server address", 12, COLOR_BRASS.lerp(COLOR_CREAM, 0.35)))
 	_address_input = _line_edit("127.0.0.1", "192.168.1.20 or hostname", 64)
 	column.add_child(_address_input)
@@ -313,7 +317,7 @@ func _build_browser_box() -> VBoxContainer:
 	box.add_theme_constant_override("separation", 10)
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 12)
-	var heading := _label("OPEN ROOMS", 13, COLOR_BRASS)
+	var heading := _label("OPEN ROOMS", 13, COLOR_BRASS, &"KickerLabel")
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
 	_refresh_button = Button.new()
@@ -356,8 +360,8 @@ func _build_lobby_box() -> VBoxContainer:
 	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 12)
 	box.visible = false
-	box.add_child(_label("ROOM LOBBY", 13, COLOR_BRASS))
-	_lobby_name_label = _label("Room", 26, COLOR_CREAM)
+	box.add_child(_label("ROOM LOBBY", 13, COLOR_BRASS, &"KickerLabel"))
+	_lobby_name_label = _label("Room", 26, COLOR_CREAM, &"HeadingLabel")
 	box.add_child(_lobby_name_label)
 	_lobby_state_label = _label("Waiting for players", 14, COLOR_MUTED)
 	box.add_child(_lobby_state_label)
@@ -406,9 +410,11 @@ func _build_lobby_box() -> VBoxContainer:
 	return box
 
 
-func _label(text: String, font_size: int, color: Color) -> Label:
+func _label(text: String, font_size: int, color: Color, variation: StringName = &"") -> Label:
 	var label := Label.new()
 	label.text = text
+	if not variation.is_empty():
+		label.theme_type_variation = variation
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
@@ -424,16 +430,7 @@ func _margin(left: int, top: int, right: int, bottom: int) -> MarginContainer:
 
 
 func _panel_style(fill: Color, border: Color, radius: int) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = fill
-	style.border_color = border
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(radius)
-	style.content_margin_left = 0.0
-	style.content_margin_top = 0.0
-	style.content_margin_right = 0.0
-	style.content_margin_bottom = 0.0
-	return style
+	return BannerfallTheme.panel_box(fill, border, radius, 1, 10 if radius >= 10 else 4, 3.0)
 
 
 func _line_edit(initial: String, placeholder: String, max_length: int) -> LineEdit:
@@ -442,67 +439,12 @@ func _line_edit(initial: String, placeholder: String, max_length: int) -> LineEd
 	edit.placeholder_text = placeholder
 	edit.max_length = max_length
 	edit.custom_minimum_size = Vector2(0, 44)
-	edit.add_theme_font_size_override("font_size", 17)
-	edit.add_theme_color_override("font_color", COLOR_CREAM)
-	edit.add_theme_color_override("font_placeholder_color", Color(0.52, 0.58, 0.64, 0.8))
-	edit.add_theme_color_override("caret_color", COLOR_BRASS)
-	var normal := _panel_style(Color(0.07, 0.098, 0.132, 1.0), COLOR_BRASS_SOFT, 7)
-	normal.set_content_margin_all(10.0)
-	normal.content_margin_left = 12.0
-	normal.content_margin_right = 12.0
-	edit.add_theme_stylebox_override("normal", normal)
-	var focus := _panel_style(Color(0.08, 0.11, 0.15, 1.0), COLOR_BRASS, 7)
-	focus.set_content_margin_all(10.0)
-	focus.content_margin_left = 12.0
-	focus.content_margin_right = 12.0
-	focus.set_border_width_all(2)
-	edit.add_theme_stylebox_override("focus", focus)
+	BannerfallTheme.apply_line_edit(edit, 17)
 	return edit
 
 
 func _style_button(button: Button, primary: bool) -> void:
-	button.add_theme_font_size_override("font_size", 17)
-	var normal: StyleBoxFlat
-	var hover: StyleBoxFlat
-	var pressed: StyleBoxFlat
-	if primary:
-		normal = _button_style(Color(0.858, 0.714, 0.42, 1.0), Color(0.99, 0.92, 0.74, 0.95))
-		hover = _button_style(Color(0.945, 0.812, 0.518, 1.0), Color(1.0, 0.96, 0.84, 1.0))
-		pressed = _button_style(Color(0.733, 0.596, 0.337, 1.0), Color(0.98, 0.9, 0.7, 0.95))
-		button.add_theme_color_override("font_color", Color(0.09, 0.075, 0.04, 1.0))
-		button.add_theme_color_override("font_hover_color", Color(0.06, 0.05, 0.02, 1.0))
-		button.add_theme_color_override("font_pressed_color", Color(0.08, 0.065, 0.03, 1.0))
-		button.add_theme_color_override("font_focus_color", Color(0.07, 0.055, 0.02, 1.0))
-		button.add_theme_color_override("font_disabled_color", Color(0.32, 0.28, 0.2, 0.9))
-	else:
-		normal = _button_style(Color(0.106, 0.149, 0.196, 1.0), COLOR_BRASS_SOFT)
-		hover = _button_style(Color(0.153, 0.208, 0.271, 1.0), Color(0.949, 0.839, 0.588, 0.95))
-		pressed = _button_style(Color(0.075, 0.106, 0.145, 1.0), Color(0.88, 0.75, 0.49, 1.0))
-		button.add_theme_color_override("font_color", COLOR_CREAM)
-		button.add_theme_color_override("font_hover_color", Color(0.98, 0.93, 0.8, 1.0))
-		button.add_theme_color_override("font_pressed_color", Color(0.949, 0.855, 0.6, 1.0))
-		button.add_theme_color_override("font_focus_color", Color(0.98, 0.93, 0.8, 1.0))
-		button.add_theme_color_override("font_disabled_color", Color(0.5, 0.54, 0.58, 0.8))
-	button.add_theme_stylebox_override("normal", normal)
-	button.add_theme_stylebox_override("hover", hover)
-	button.add_theme_stylebox_override("pressed", pressed)
-	button.add_theme_stylebox_override("disabled", _button_style(Color(0.08, 0.1, 0.13, 0.7), Color(0.4, 0.4, 0.42, 0.4)))
-	var focus_style := StyleBoxFlat.new()
-	focus_style.draw_center = false
-	focus_style.set_border_width_all(2)
-	focus_style.border_color = Color(0.98, 0.88, 0.63, 0.95)
-	focus_style.set_corner_radius_all(9)
-	focus_style.set_expand_margin_all(3.0)
-	button.add_theme_stylebox_override("focus", focus_style)
-
-
-func _button_style(fill: Color, border: Color) -> StyleBoxFlat:
-	var style := _panel_style(fill, border, 8)
-	style.content_margin_left = 16.0
-	style.content_margin_right = 16.0
-	style.content_margin_top = 8.0
-	style.content_margin_bottom = 8.0
-	return style
+	BannerfallTheme.apply_button_role(button, &"PrimaryButton" if primary else &"GhostButton", 17)
 
 
 func _fill_default_fields() -> void:
@@ -749,15 +691,15 @@ func _status_text_for(phase: DedicatedRoomClient.Phase) -> String:
 		DedicatedRoomClient.Phase.DISCONNECTED:
 			return "Not connected."
 		DedicatedRoomClient.Phase.CONNECTING:
-			return "Connecting to %s:%d..." % [_client.get_address(), _client.get_port()]
+			return "Connecting to %s:%d" % [_client.get_address(), _client.get_port()]
 		DedicatedRoomClient.Phase.CONNECTED:
-			return "Connected — loading rooms..."
+			return "Connected — loading rooms"
 		DedicatedRoomClient.Phase.IN_LOBBY:
 			return "Connected to %s as %s." % [_client.get_server_name(), _client.get_player_name()]
 		DedicatedRoomClient.Phase.IN_ROOM:
 			return "Connected to %s as %s." % [_client.get_server_name(), _client.get_player_name()]
 		DedicatedRoomClient.Phase.IN_MATCH:
-			return "Match starting..."
+			return "Starting the match"
 		DedicatedRoomClient.Phase.MATCH_OVER:
 			return "Match finished."
 		DedicatedRoomClient.Phase.FAILED:
@@ -789,7 +731,7 @@ func _refresh_lobby(room: Dictionary) -> void:
 		panel.modulate = Color(1.0, 1.0, 1.0, 1.0)
 		var is_local: bool = slot == local_slot
 		var ready: bool = bool(entry.get("ready", false))
-		var ready_text: String = "Ready ✓" if ready else "…"
+		var ready_text: String = "Ready" if ready else "Not Ready"
 		var you_text: String = " (You)" if is_local else ""
 		label.text = "Slot %d — %s%s — %s" % [slot, String(entry.get("name", "Player")), you_text, ready_text]
 		label.add_theme_color_override("font_color", COLOR_OK if ready else COLOR_CREAM)
@@ -876,7 +818,7 @@ func _build_room_row(summary: Dictionary) -> Control:
 	text_box.add_theme_constant_override("separation", 2)
 	var room_id: String = String(summary.get("room_id", ""))
 	var room_name: String = String(summary.get("name", "Room"))
-	text_box.add_child(_label("%s" % room_name, 19, COLOR_CREAM))
+	text_box.add_child(_label("%s" % room_name, 19, COLOR_CREAM, &"HeadingLabel"))
 	var state_name: StringName = summary.get("state", &"waiting") as StringName
 	var state_text: String = "Waiting"
 	if state_name == RoomRegistry.STATE_IN_MATCH:

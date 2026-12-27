@@ -156,7 +156,11 @@ func _snapshot_tile(menu: SkirmishCommandMenu, tile_id: String) -> Dictionary:
 		"label_visible": label != null and label.is_visible_in_tree(),
 		"label_text": label.text if label != null else "",
 		"label_rect": label.get_global_rect() if label != null else Rect2(),
-		"label_clip": label.clip_text if label != null else false,
+		"label_clip": label.clip_text if label != null else true,
+		"label_overrun": label.text_overrun_behavior if label != null else TextServer.OVERRUN_TRIM_ELLIPSIS,
+		"label_wrap": label.autowrap_mode if label != null else TextServer.AUTOWRAP_OFF,
+		"label_visible_lines": label.get_visible_line_count() if label != null else 0,
+		"label_total_lines": label.get_line_count() if label != null else 0,
 		"label_font_size": label.get_theme_font_size("font_size") if label != null else 0,
 		"label_alpha": float(label.get_theme_color("font_color").a) if label != null else 0.0,
 		"render_visible": render != null and render.is_visible_in_tree(),
@@ -203,7 +207,11 @@ func _assert_snapshot_name(row: Dictionary, expected_text: String, context: Stri
 	assert_true(tile_rect.encloses(label_rect), "%s: name label inside tile" % context)
 	assert_true(label_rect.position.y >= render_rect.end.y - 0.5, "%s: name sits beneath the render" % context)
 	assert_true(label_rect.size.y >= 12.0, "%s: name row is tall enough to read" % context)
-	assert_true(bool(row["label_clip"]), "%s: long names clip with ellipsis instead of overflowing" % context)
+	assert_false(bool(row["label_clip"]), "%s: name label never clips its text" % context)
+	assert_eq(int(row["label_overrun"]), TextServer.OVERRUN_NO_TRIMMING, "%s: name label never abbreviates" % context)
+	assert_eq(int(row["label_wrap"]), TextServer.AUTOWRAP_WORD_SMART, "%s: name label wraps long names" % context)
+	assert_true(int(row["label_total_lines"]) >= 1, "%s: name label lays out its line" % context)
+	assert_true(int(row["label_visible_lines"]) >= int(row["label_total_lines"]), "%s: every name line stays visible" % context)
 	assert_not_null(row["render_texture"], "%s: render slot has a texture" % context)
 	assert_false(str(row["tooltip"]).strip_edges().is_empty(), "%s: tile keeps its tooltip" % context)
 	assert_false(str(row["button_tooltip"]).strip_edges().is_empty(), "%s: button tooltip stays set" % context)
@@ -222,7 +230,11 @@ func _assert_name_under_render(button: Button, label: Label, render: TextureRect
 	assert_true(tile_rect.encloses(label.get_global_rect()), "%s: name label inside tile" % context)
 	assert_true(label.get_global_rect().position.y >= render.get_global_rect().end.y - 0.5, "%s: name sits beneath the render" % context)
 	assert_true(label.get_global_rect().size.y >= 12.0, "%s: name row is tall enough to read" % context)
-	assert_true(label.clip_text, "%s: long names clip with ellipsis instead of overflowing" % context)
+	assert_false(label.clip_text, "%s: name label never clips its text" % context)
+	assert_eq(label.text_overrun_behavior, TextServer.OVERRUN_NO_TRIMMING, "%s: name label never abbreviates" % context)
+	assert_eq(label.autowrap_mode, TextServer.AUTOWRAP_WORD_SMART, "%s: name label wraps long names" % context)
+	assert_true(label.get_line_count() >= 1, "%s: name label lays out its line" % context)
+	assert_true(label.get_visible_line_count() >= label.get_line_count(), "%s: every name line stays visible" % context)
 	assert_not_null(render.texture, "%s: render slot has a texture" % context)
 	assert_false(button.tooltip_text.strip_edges().is_empty(), "%s: tile keeps its tooltip" % context)
 
@@ -249,8 +261,8 @@ func test_build_page_tiles_have_names_and_headless_icon_fallback() -> void:
 		if not (bool(row["has_button"]) and bool(row["has_render"])):
 			continue
 		var tile_size: Vector2 = row["tile_size"] as Vector2
-		assert_almost_eq(tile_size.x, 72.0, 0.5, "%s: tile is 72 px wide" % tile_id)
-		assert_almost_eq(tile_size.y, 80.0, 0.5, "%s: tile is 72x80" % tile_id)
+		assert_true(tile_size.x >= 72.0 - 0.5, "%s: tile is at least 72 px wide (got %.1f)" % [tile_id, tile_size.x])
+		assert_almost_eq(tile_size.y, 84.0, 0.5, "%s: tile is at least 72x84 with a wrapping name row" % tile_id)
 		assert_null(row["button_icon"], "%s: tile does not use Button.icon" % tile_id)
 		assert_eq(str(row["button_text"]), "", "%s: tile carries no paragraph text" % tile_id)
 		assert_eq(row["building_meta"], building_id, "%s: tile carries its building id" % tile_id)
@@ -258,7 +270,7 @@ func test_build_page_tiles_have_names_and_headless_icon_fallback() -> void:
 		assert_eq(int(row["render_mouse_filter"]), Control.MOUSE_FILTER_IGNORE, "%s: render slot ignores mouse" % tile_id)
 		assert_true(str(row["tooltip"]).contains(expected_name), "%s: tooltip names the building" % tile_id)
 		assert_eq(int(row["label_font_size"]), 9, "%s: name row uses the compact 9 px font" % tile_id)
-	# Long names stay intact in the label text (visual ellipsis is render-side).
+	# Long names stay intact in the label text and wrap instead of abbreviating.
 	var long_row: Dictionary = {}
 	for row: Dictionary in rows:
 		if str(row["id"]) == "building.dawnspire_sanctum":
@@ -267,6 +279,8 @@ func test_build_page_tiles_have_names_and_headless_icon_fallback() -> void:
 	assert_false(long_row.is_empty(), "Dawnspire Sanctum tile exists on page 2")
 	if not long_row.is_empty():
 		assert_eq(str(long_row["label_text"]), "Dawnspire Sanctum", "long building names are not truncated in the label data")
+		assert_false(bool(long_row["label_clip"]), "long building names are never clipped")
+		assert_true(int(long_row["label_visible_lines"]) >= 1, "long building names stay fully visible")
 		assert_true(str(long_row["tooltip"]).contains("Dawnspire Sanctum"), "long name stays recoverable via tooltip")
 
 

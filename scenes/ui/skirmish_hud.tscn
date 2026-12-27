@@ -77,167 +77,148 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="TitleCard" type="PanelContainer" parent="Root"]
-layout_mode = 1
-offset_left = 20.0
-offset_top = 20.0
-offset_right = 20.0
-offset_bottom = 20.0
-mouse_filter = 0
-theme_override_styles/panel = SubResource("StyleCard")
-
-[node name="TitleMargin" type="MarginContainer" parent="Root/TitleCard"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/margin_left = 16
-theme_override_constants/margin_top = 8
-theme_override_constants/margin_right = 18
-theme_override_constants/margin_bottom = 8
-
-[node name="TitleColumn" type="VBoxContainer" parent="Root/TitleCard/TitleMargin"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 1
-
-[node name="GameTitleLabel" type="Label" parent="Root/TitleCard/TitleMargin/TitleColumn"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.925, 0.827, 0.573, 1)
-theme_override_font_sizes/font_size = 18
-text = "BANNERFALL"
-
-[node name="MapSubtitleLabel" type="Label" parent="Root/TitleCard/TitleMargin/TitleColumn"]
+[node name="MatchStrip" type="PanelContainer" parent="Root"]
 unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.71, 0.765, 0.82, 0.95)
-theme_override_font_sizes/font_size = 12
-text = "Test Valley #317 | Aurelith vs Ironvale | Skirmish"
-
-[node name="ResourceBar" type="PanelContainer" parent="Root"]
 layout_mode = 1
 anchors_preset = 5
 anchor_left = 0.5
 anchor_right = 0.5
-offset_left = -270.0
-offset_top = 20.0
-offset_right = 270.0
-offset_bottom = 20.0
+offset_left = -205.0
+offset_top = 16.0
+offset_right = 205.0
+offset_bottom = 48.0
 grow_horizontal = 2
-mouse_filter = 0
-theme_override_styles/panel = SubResource("StyleCard")
+mouse_filter = 2
+theme_type_variation = &"HudPanel"
 
-[node name="ResourceMargin" type="MarginContainer" parent="Root/ResourceBar"]
+[node name="StripMargin" type="MarginContainer" parent="Root/MatchStrip"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/margin_left = 18
-theme_override_constants/margin_top = 8
-theme_override_constants/margin_right = 18
-theme_override_constants/margin_bottom = 8
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 5
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 5
 
-[node name="ResourceColumn" type="VBoxContainer" parent="Root/ResourceBar/ResourceMargin"]
+[node name="StripRow" type="HBoxContainer" parent="Root/MatchStrip/StripMargin"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/separation = 2
-
-[node name="ResourceRow" type="HBoxContainer" parent="Root/ResourceBar/ResourceMargin/ResourceColumn"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 7
+theme_override_constants/separation = 8
 alignment = 1
 
-[node name="WoodIcon" type="TextureRect" parent="Root/ResourceBar/ResourceMargin/ResourceColumn/ResourceRow"]
+[node name="ObjectiveKicker" type="Label" parent="Root/MatchStrip/StripMargin/StripRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(18, 18)
+theme_type_variation = &"KickerLabel"
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.882, 0.753, 0.49, 0.95)
+theme_override_font_sizes/font_size = 10
+text = "OBJECTIVE"
+vertical_alignment = 1
+
+[node name="ObjectiveLabel" type="Label" parent="Root/MatchStrip/StripMargin/StripRow"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.898, 0.88, 0.82, 0.96)
+theme_override_font_sizes/font_size = 13
+text = "Destroy the enemy Town Center (red)"
+vertical_alignment = 1
+
+[node name="TopRightBar" type="HBoxContainer" parent="Root"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -420.0
+offset_top = 16.0
+offset_right = -20.0
+offset_bottom = 52.0
+grow_horizontal = 0
+mouse_filter = 2
+theme_override_constants/separation = 8
+alignment = 2
+
+[node name="ChatBox" type="PanelContainer" parent="Root/TopRightBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(288, 36)
+layout_mode = 2
+mouse_filter = 0
+theme_type_variation = &"HudPanel"
+
+[node name="ChatMargin" type="MarginContainer" parent="Root/TopRightBar/ChatBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 4
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_bottom = 4
+
+[node name="ChatRow" type="HBoxContainer" parent="Root/TopRightBar/ChatBox/ChatMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="ChatGlyph" type="TextureRect" parent="Root/TopRightBar/ChatBox/ChatMargin/ChatRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(16, 16)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
 
-[node name="WoodLabel" type="Label" parent="Root/ResourceBar/ResourceMargin/ResourceColumn/ResourceRow"]
+[node name="ChatInput" type="LineEdit" parent="Root/TopRightBar/ChatBox/ChatMargin/ChatRow"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(132, 26)
 layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.949, 0.855, 0.6, 1)
-theme_override_font_sizes/font_size = 16
-text = "Wood 0"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+focus_mode = 2
+max_length = 160
+placeholder_text = "Message all"
+tooltip_text = "Message all — Enter to send, Esc to cancel"
 
-[node name="StoneIcon" type="TextureRect" parent="Root/ResourceBar/ResourceMargin/ResourceColumn/ResourceRow"]
+[node name="ChatSendButton" type="Button" parent="Root/TopRightBar/ChatBox/ChatMargin/ChatRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(18, 18)
+custom_minimum_size = Vector2(0, 26)
 layout_mode = 2
 size_flags_vertical = 4
-mouse_filter = 2
-expand_mode = 1
-stretch_mode = 5
+focus_mode = 0
+theme_type_variation = &"GhostButton"
+theme_override_font_sizes/font_size = 12
+text = "Send"
+tooltip_text = "Send message (Enter)"
 
-[node name="StoneLabel" type="Label" parent="Root/ResourceBar/ResourceMargin/ResourceColumn/ResourceRow"]
+[node name="ChatLogButton" type="Button" parent="Root/TopRightBar/ChatBox/ChatMargin/ChatRow"]
 unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.82, 0.84, 0.86, 1)
-theme_override_font_sizes/font_size = 16
-text = "Stone 0"
-
-[node name="GoldIcon" type="TextureRect" parent="Root/ResourceBar/ResourceMargin/ResourceColumn/ResourceRow"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(18, 18)
+custom_minimum_size = Vector2(0, 26)
 layout_mode = 2
 size_flags_vertical = 4
-mouse_filter = 2
-expand_mode = 1
-stretch_mode = 5
+focus_mode = 0
+theme_type_variation = &"GhostButton"
+theme_override_font_sizes/font_size = 12
+text = "Chat"
+tooltip_text = "Toggle chat log"
 
-[node name="GoldLabel" type="Label" parent="Root/ResourceBar/ResourceMargin/ResourceColumn/ResourceRow"]
+[node name="ChatUnreadBadge" type="Label" parent="Root/TopRightBar/ChatBox/ChatMargin/ChatRow"]
 unique_name_in_owner = true
+visible = false
 layout_mode = 2
 mouse_filter = 2
-theme_override_colors/font_color = Color(0.96, 0.83, 0.45, 1)
-theme_override_font_sizes/font_size = 16
-text = "Gold 0"
-
-[node name="FoodIcon" type="TextureRect" parent="Root/ResourceBar/ResourceMargin/ResourceColumn/ResourceRow"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(18, 18)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-expand_mode = 1
-stretch_mode = 5
-
-[node name="FoodLabel" type="Label" parent="Root/ResourceBar/ResourceMargin/ResourceColumn/ResourceRow"]
-unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.945, 0.8, 0.56, 1)
-theme_override_font_sizes/font_size = 16
-text = "Food 0"
-
-[node name="PopulationIcon" type="TextureRect" parent="Root/ResourceBar/ResourceMargin/ResourceColumn/ResourceRow"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(18, 18)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-expand_mode = 1
-stretch_mode = 5
-
-[node name="PopulationLabel" type="Label" parent="Root/ResourceBar/ResourceMargin/ResourceColumn/ResourceRow"]
-unique_name_in_owner = true
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.933, 0.914, 0.863, 1)
-theme_override_font_sizes/font_size = 16
-text = "Population 0 / 0"
-
-[node name="ResourceSubLabel" type="Label" parent="Root/ResourceBar/ResourceMargin/ResourceColumn"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.678, 0.722, 0.776, 0.9)
+theme_override_colors/font_color = Color(1, 0.953, 0.89, 1)
 theme_override_font_sizes/font_size = 11
-text = "Destroy the enemy Town Center (red) · protect your own"
-horizontal_alignment = 1
+text = "0"
+vertical_alignment = 1
+
+[node name="MenuButton" type="Button" parent="Root/TopRightBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(88, 36)
+layout_mode = 2
+size_flags_vertical = 1
+theme_type_variation = &"GhostButton"
+text = "Menu"
+tooltip_text = "Menu (Esc)"
 
 [node name="FeedbackToast" type="PanelContainer" parent="Root"]
 unique_name_in_owner = true
@@ -302,66 +283,270 @@ anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 230.0
 offset_top = -236.0
-offset_right = 1528.0
+offset_right = 1580.0
 offset_bottom = -20.0
 grow_horizontal = 1
 grow_vertical = 0
 mouse_filter = 0
 script = ExtResource("3_menu")
 
-[node name="CombatLogButton" type="Button" parent="Root"]
+[node name="ResourceColumn" type="PanelContainer" parent="Root"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(44, 44)
+custom_minimum_size = Vector2(168, 0)
 layout_mode = 1
-anchors_preset = 3
-anchor_left = 1.0
+anchors_preset = 2
 anchor_top = 1.0
-anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -64.0
-offset_top = -236.0
-offset_right = -20.0
-offset_bottom = -192.0
-grow_horizontal = 0
+offset_left = 20.0
+offset_top = -476.0
+offset_right = 188.0
+offset_bottom = -330.0
+grow_horizontal = 1
 grow_vertical = 0
-focus_mode = 0
-tooltip_text = "Combat log"
+theme_type_variation = &"HudPanel"
 
-[node name="HelpToggleTile" type="Button" parent="Root"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(44, 44)
-layout_mode = 1
-anchors_preset = 3
-anchor_left = 1.0
-anchor_top = 1.0
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = -64.0
-offset_top = -188.0
-offset_right = -20.0
-offset_bottom = -144.0
-grow_horizontal = 0
-grow_vertical = 0
-focus_mode = 0
-tooltip_text = "Controls help"
+[node name="ColumnMargin" type="MarginContainer" parent="Root/ResourceColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_bottom = 9
 
-[node name="HudToggleTile" type="Button" parent="Root"]
+[node name="ColumnStack" type="VBoxContainer" parent="Root/ResourceColumn/ColumnMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="ColumnHeader" type="Label" parent="Root/ResourceColumn/ColumnMargin/ColumnStack"]
+theme_type_variation = &"KickerLabel"
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.882, 0.753, 0.49, 0.95)
+theme_override_font_sizes/font_size = 10
+text = "STOCKPILE"
+
+[node name="ResourceRowWood" type="HBoxContainer" parent="Root/ResourceColumn/ColumnMargin/ColumnStack"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(44, 44)
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ColumnWoodIcon" type="TextureRect" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowWood"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="ColumnWoodName" type="Label" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowWood"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.814, 0.847, 0.878, 0.96)
+theme_override_font_sizes/font_size = 14
+text = "Wood"
+vertical_alignment = 1
+
+[node name="ColumnWoodValue" type="Label" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowWood"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(50, 0)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.949, 0.855, 0.6, 1)
+theme_override_font_sizes/font_size = 15
+text = "0"
+horizontal_alignment = 2
+
+[node name="ResourceRowStone" type="HBoxContainer" parent="Root/ResourceColumn/ColumnMargin/ColumnStack"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ColumnStoneIcon" type="TextureRect" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowStone"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="ColumnStoneName" type="Label" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowStone"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.814, 0.847, 0.878, 0.96)
+theme_override_font_sizes/font_size = 14
+text = "Stone"
+vertical_alignment = 1
+
+[node name="ColumnStoneValue" type="Label" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowStone"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(50, 0)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.84, 0.86, 1)
+theme_override_font_sizes/font_size = 15
+text = "0"
+horizontal_alignment = 2
+
+[node name="ResourceRowGold" type="HBoxContainer" parent="Root/ResourceColumn/ColumnMargin/ColumnStack"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ColumnGoldIcon" type="TextureRect" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowGold"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="ColumnGoldName" type="Label" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowGold"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.814, 0.847, 0.878, 0.96)
+theme_override_font_sizes/font_size = 14
+text = "Gold"
+vertical_alignment = 1
+
+[node name="ColumnGoldValue" type="Label" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowGold"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(50, 0)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.96, 0.83, 0.45, 1)
+theme_override_font_sizes/font_size = 15
+text = "0"
+horizontal_alignment = 2
+
+[node name="ResourceRowFood" type="HBoxContainer" parent="Root/ResourceColumn/ColumnMargin/ColumnStack"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="ColumnFoodIcon" type="TextureRect" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowFood"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="ColumnFoodName" type="Label" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowFood"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.814, 0.847, 0.878, 0.96)
+theme_override_font_sizes/font_size = 14
+text = "Food"
+vertical_alignment = 1
+
+[node name="ColumnFoodValue" type="Label" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowFood"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(50, 0)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.945, 0.8, 0.56, 1)
+theme_override_font_sizes/font_size = 15
+text = "0"
+horizontal_alignment = 2
+
+[node name="ResourceRowPopulation" type="HBoxContainer" parent="Root/ResourceColumn/ColumnMargin/ColumnStack"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="ColumnPopulationIcon" type="TextureRect" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowPopulation"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="ColumnPopulationName" type="Label" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowPopulation"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.814, 0.847, 0.878, 0.96)
+theme_override_font_sizes/font_size = 14
+text = "Pop"
+vertical_alignment = 1
+
+[node name="ColumnPopulationValue" type="Label" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowPopulation"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(50, 0)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.933, 0.914, 0.863, 1)
+theme_override_font_sizes/font_size = 15
+text = "0 / 0"
+horizontal_alignment = 2
+
+[node name="IdleWorkersButton" type="Button" parent="Root"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(168, 32)
 layout_mode = 1
-anchors_preset = 3
-anchor_left = 1.0
+anchors_preset = 2
 anchor_top = 1.0
-anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -64.0
-offset_top = -140.0
-offset_right = -20.0
-offset_bottom = -96.0
-grow_horizontal = 0
+offset_left = 20.0
+offset_top = -284.0
+offset_right = 188.0
+offset_bottom = -252.0
+grow_horizontal = 1
 grow_vertical = 0
 focus_mode = 0
-tooltip_text = "Hide HUD (H)"
+theme_type_variation = &"GhostButton"
+theme_override_font_sizes/font_size = 13
+disabled = true
+text = "Idle workers: 0"
+
+[node name="ResourceTooltip" type="PanelContainer" parent="Root"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+offset_left = 196.0
+offset_top = 320.0
+offset_right = 556.0
+offset_bottom = 356.0
+mouse_filter = 2
+theme_type_variation = &"HudPanel"
+
+[node name="TooltipMargin" type="MarginContainer" parent="Root/ResourceTooltip"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_top = 7
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_bottom = 8
+
+[node name="ResourceTooltipLabel" type="Label" parent="Root/ResourceTooltip/TooltipMargin"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.945, 0.925, 0.875, 1)
+theme_override_font_sizes/font_size = 13
+text = ""
 
 [node name="ResultOverlay" type="Control" parent="Root"]
 unique_name_in_owner = true
@@ -415,6 +600,7 @@ theme_override_constants/separation = 10
 alignment = 1
 
 [node name="ResultKickerLabel" type="Label" parent="Root/ResultOverlay/ResultCenter/ResultPanel/ResultMargin/ResultColumn"]
+theme_type_variation = &"KickerLabel"
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.847, 0.722, 0.451, 1)
@@ -423,6 +609,7 @@ text = "SKIRMISH COMPLETE"
 horizontal_alignment = 1
 
 [node name="ResultTitleLabel" type="Label" parent="Root/ResultOverlay/ResultCenter/ResultPanel/ResultMargin/ResultColumn"]
+theme_type_variation = &"ResultTitleLabel"
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -449,6 +636,7 @@ mouse_filter = 2
 color = Color(0.78, 0.635, 0.353, 0.35)
 
 [node name="ResultPromptLabel" type="Label" parent="Root/ResultOverlay/ResultCenter/ResultPanel/ResultMargin/ResultColumn"]
+theme_type_variation = &"SubtitleLabel"
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2
@@ -484,6 +672,7 @@ theme_override_constants/margin_right = 16
 theme_override_constants/margin_bottom = 6
 
 [node name="HudHiddenHintLabel" type="Label" parent="HudHiddenHint/HintMargin"]
+theme_type_variation = &"MutedLabel"
 unique_name_in_owner = true
 layout_mode = 2
 mouse_filter = 2

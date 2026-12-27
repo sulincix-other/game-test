@@ -45,7 +45,7 @@ const RESOURCE_KEYS: Array[StringName] = [
 const OTHER_KEYS: Array[StringName] = [
 	&"action.build", &"action.train", &"action.drill", &"action.specialize",
 	&"action.focus", &"action.stop", &"action.research", &"action.upgrade",
-	&"action.hud_toggle",
+	&"action.hud_toggle", &"action.chat", &"action.menu",
 	&"specialization.worker.farmer", &"specialization.worker.miner",
 	&"specialization.worker.builder",
 	&"stance.aggressive", &"stance.defend", &"stance.patrol",
@@ -240,3 +240,28 @@ func test_regeneration_is_deterministic_and_cache_resets() -> void:
 	for key: StringName in keys:
 		assert_eq(_image_hash(SkirmishHudIcons.get_icon(key)), int(before[key]), "%s deterministic" % key)
 	assert_eq(SkirmishHudIcons.get_cached_icon_count(), keys.size())
+
+
+
+func test_top_bar_action_glyphs_are_distinct_and_known() -> void:
+	SkirmishHudIcons.clear_cache()
+	var fallback_hash: int = _image_hash(SkirmishHudIcons.get_icon(&"mystery.widget"))
+	var seen: Dictionary = {}
+	for key: StringName in [&"action.chat", &"action.menu"]:
+		assert_true(SkirmishHudIcons.is_known_key(key), "%s is a known key" % key)
+		var texture: Texture2D = SkirmishHudIcons.get_icon(key)
+		_assert_48_rgba(texture, String(key))
+		assert_not_null(texture, "%s texture exists" % key)
+		if texture == null:
+			continue
+		var data_hash: int = _image_hash(texture)
+		assert_true(data_hash != fallback_hash, "%s must not use the generic fallback" % key)
+		assert_false(seen.has(data_hash), "%s duplicates glyph pixels of %s" % [key, seen.get(data_hash, "")])
+		seen[data_hash] = key
+		var image: Image = texture.get_image()
+		var filled: int = 0
+		for y: int in range(48):
+			for x: int in range(48):
+				if image.get_pixel(x, y).a > 0.5:
+					filled += 1
+		assert_greater(float(filled), 60.0, "%s glyph should have visible pixels" % key)

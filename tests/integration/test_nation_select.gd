@@ -253,8 +253,8 @@ func test_setup_summary_mirrors_game_settings_read_only() -> void:
 	for key: StringName in [&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored"]:
 		assert_null(select.find_child("StartSetting_%s" % String(key), true, false), "old chip %s removed" % key)
 	var summary: String = select.get_setup_summary_text()
-	assert_eq(summary, "Harita Türü: %s  ·  Fog of War: Off  ·  Explored start: On  ·  Auto-attack: Off" % MatchSetupState.get_map_type_label())
-	assert_true(summary.begins_with("Harita Türü: "), "summary leads with the map type label")
+	assert_eq(summary, "Map Type: %s  ·  Fog of War: Off  ·  Explored start: On  ·  Auto-attack: Off  ·  Starting Age: Outpost Age" % MatchSetupState.get_map_type_label())
+	assert_true(summary.begins_with("Map Type: "), "summary leads with the map type label")
 	assert_eq((select.get_node(^"%SetupSummaryLabel") as Label).text, summary)
 	assert_false(select.has_method(&"press_start_setting"), "nation select no longer toggles rules directly")
 	assert_false(select.has_method(&"get_start_setting_button"), "old chip getter removed")
@@ -262,7 +262,15 @@ func test_setup_summary_mirrors_game_settings_read_only() -> void:
 	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), false, "summary does not change settings")
 	GameSettings.set_value(&"fog_of_war_enabled", true)
 	select.refresh_setup_summary()
-	assert_eq(select.get_setup_summary_text(), "Harita Türü: %s  ·  Fog of War: On  ·  Explored start: On  ·  Auto-attack: Off" % MatchSetupState.get_map_type_label())
+	assert_eq(select.get_setup_summary_text(), "Map Type: %s  ·  Fog of War: On  ·  Explored start: On  ·  Auto-attack: Off  ·  Starting Age: Outpost Age" % MatchSetupState.get_map_type_label())
+	# Starting age mirrors GameSettings read-only and refreshes on demand.
+	GameSettings.set_value(&"starting_age_id", &"age.castle")
+	assert_eq(GameSettings.get_starting_age_id(), &"age.castle", "summary does not change starting age")
+	assert_true(select.get_setup_summary_text().contains("Starting Age: Outpost Age"), "summary refreshes on demand")
+	select.refresh_setup_summary()
+	assert_eq(select.get_setup_summary_text(), "Map Type: %s  ·  Fog of War: On  ·  Explored start: On  ·  Auto-attack: Off  ·  Starting Age: Castle Age" % MatchSetupState.get_map_type_label())
+	GameSettings.set_value(&"starting_age_id", &"age.outpost")
+	select.refresh_setup_summary()
 
 
 func test_map_size_and_seed_controls_update_match_setup_state() -> void:
@@ -478,6 +486,7 @@ func test_random_choices_start_resolves_stores_and_emits_request() -> void:
 	assert_eq(consumed["map_size_id"], &"duel", "default map size carried to match")
 	assert_eq(consumed["options"], {
 		"auto_attack_enabled": true, "fog_of_war_enabled": true, "fog_start_explored": false,
+		"starting_age_id": "age.outpost",
 	} as Dictionary, "default match rules snapshotted at Start")
 
 
@@ -493,6 +502,7 @@ func test_explicit_selection_start_stores_exact_ids() -> void:
 	GameSettings.set_value(&"fog_of_war_enabled", true)
 	GameSettings.set_value(&"fog_start_explored", true)
 	GameSettings.set_value(&"auto_attack_enabled", false)
+	GameSettings.set_value(&"starting_age_id", &"age.feudal")
 	await _click_control(select.get_nation_card(&"ironvale"))
 	await _click_control(select.get_enemy_button(&"dunescar"))
 	assert_eq(select.get_selected_player_choice(), &"nation.ironvale")
@@ -517,10 +527,12 @@ func test_explicit_selection_start_stores_exact_ids() -> void:
 	assert_eq(MatchSetupState.map_type_id, MapTypeCatalog.normalize(MatchSetupState.map_type_id), "chosen map type stored at Start")
 	var expected_options: Dictionary = {
 		"auto_attack_enabled": false, "fog_of_war_enabled": true, "fog_start_explored": true,
+		"starting_age_id": "age.feudal",
 	}
 	assert_eq(MatchSetupState.match_options_snapshot, expected_options, "match rules snapshotted at Start")
 	GameSettings.set_value(&"fog_of_war_enabled", false)
 	GameSettings.set_value(&"auto_attack_enabled", true)
+	GameSettings.set_value(&"starting_age_id", &"age.imperial")
 	var consumed_after_edit: Dictionary = MatchSetupState.consume()
 	assert_eq(consumed_after_edit["map_size_id"], &"four")
 	assert_eq(consumed_after_edit["map_type_id"], MatchSetupState.get_map_type_id(), "Start carries the map type")

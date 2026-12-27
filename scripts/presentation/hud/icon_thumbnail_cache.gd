@@ -55,7 +55,8 @@ static func resolve_icon_spec(icon_key: StringName, definition: Variant = null) 
 			return {"kind": &"model", "key": unit_model, "category": &"unit", "source_key": icon_key}
 		return _prop_spec(icon_key, &"unit")
 	if PlaceholderModelFactory.is_known_key(icon_key):
-		return {"kind": &"model", "key": icon_key, "category": &"building", "source_key": icon_key}
+		var known_category: StringName = &"unit" if String(icon_key).begins_with("hero.") else &"building"
+		return {"kind": &"model", "key": icon_key, "category": known_category, "source_key": icon_key}
 	if IconPropFactory.handles_key(icon_key):
 		return _prop_spec(icon_key, &"prop")
 	return {}

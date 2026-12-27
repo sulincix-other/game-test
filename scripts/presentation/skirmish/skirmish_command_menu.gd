@@ -2,30 +2,35 @@ class_name SkirmishCommandMenu
 extends PanelContainer
 ## Integrated paged in-match command menu (pass 3e + building tiles): one panel
 ## docked right of the minimap inside its 216 px band. Paged, no ScrollContainer:
-## identity header, icon tabs, fixed 8x2 grid (72x80 tiles: 3D building render or
-## 2D icon + name row + cost strip) or 4-row list, pager + status strip.
-## Presentation only: tile presses emit [signal tile_pressed].
+## identity header, icon tabs, 8x2 grid (at least 72x84 tiles that widen or wrap
+## their name row so every label shows its full text: 3D building render or 2D
+## icon + wrapping name row + cost strip) or 4-row list with wrapping rows,
+## pager + status strip. Presentation only: tile presses emit [signal tile_pressed].
 
 signal tile_pressed(action: StringName, id: String)
 signal tab_selected(tab_id: StringName)
 signal focus_pressed()
 
 const MENU_STYLES: Script = preload("res://scripts/presentation/skirmish/skirmish_command_menu_styles.gd")
-const TILE_SIZE: Vector2 = Vector2(72.0, 80.0)
-const TILE_GAP: int = 5
+const TILE_GAP: int = 4
 const TILE_ROW_GAP: int = 4
 const GRID_COLUMNS: int = 8
 const PAGE_ROWS: int = 2
 const PAGE_SIZE: int = 16
 const LIST_PAGE_SIZE: int = 4
 const LIST_ROW_HEIGHT: float = 32.0
-const HEADER_WIDTH: float = 214.0
-const GRID_HEIGHT: float = 164.0
-const GRID_WIDTH: float = 611.0
+const LIST_ROW_FONT_SIZE: int = 11
+const HEADER_WIDTH: float = 196.0
+const GRID_HEIGHT: float = 172.0
+const GRID_MIN_WIDTH: float = 636.0
+const DETAIL_MIN_WIDTH: float = 96.0
+const BODY_SEPARATION: int = 8
 const TOP_BAR_HEIGHT: float = 22.0
-const STATUS_ROW_HEIGHT: float = 16.0
-const CONTENT_SEPARATION: int = 2
-const PANEL_MARGIN_Y: int = 4
+const STATUS_ROW_HEIGHT: float = 14.0
+const CONTENT_SEPARATION: int = 1
+const PANEL_MARGIN_Y: int = 2
+const MENU_MARGIN_X: int = 10
+const ROW_SEPARATION: int = 10
 const SOFT_TEXT := Color(0.729, 0.780, 0.839, 0.96)
 const MAIN_TEXT := Color(0.945, 0.925, 0.875, 1.0)
 const GOLD_TEXT := Color(0.961, 0.855, 0.612, 1.0)
@@ -45,6 +50,7 @@ var _tab_buttons: Dictionary = {}
 var _tab_ids: Array[StringName] = []
 var _tabs_signature: String = ""
 var _styles: Dictionary = {}
+var _tile_grid_width: float = GRID_MIN_WIDTH
 var _thumbnail_cache: BuildingThumbnailCache = null
 
 var _header_icon: TextureRect = null
@@ -77,42 +83,30 @@ func _ready() -> void:
 	_ensure_styles()
 	add_theme_stylebox_override("panel", _styles["panel"])
 	_build_ui()
+	resized.connect(_on_menu_resized)
 	_apply_view()
-
-func _make_flat(bg: Color, border: Color, width: float, radius: int = 4) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = bg
-	style.border_color = border
-	style.border_width_left = int(width)
-	style.border_width_top = int(width)
-	style.border_width_right = int(width)
-	style.border_width_bottom = int(width)
-	style.corner_radius_top_left = radius
-	style.corner_radius_top_right = radius
-	style.corner_radius_bottom_left = radius
-	style.corner_radius_bottom_right = radius
-	style.anti_aliasing = true
-	return style
 
 func _ensure_styles() -> void:
 	if _styles.is_empty():
 		_styles = MENU_STYLES.build()
 
-func _make_label(node_name: String, font_size: int, color: Color, clip: bool = true) -> Label:
+func _make_label(node_name: String, font_size: int, color: Color, _reserved: bool = false) -> Label:
 	var label := Label.new()
 	label.name = node_name
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.clip_text = clip
-	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if clip else TextServer.OVERRUN_NO_TRIMMING
+	label.clip_text = false
+	label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 
-func _enable_wrap(label: Label, max_lines: int) -> void:
+## Labels wrap onto as many lines as the full text needs; nothing is clipped
+## with an ellipsis or hidden behind a line cap.
+func _enable_wrap(label: Label, _max_lines: int = -1) -> void:
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.clip_text = false
 	label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-	label.max_lines_visible = max_lines
+	label.max_lines_visible = -1
 
 func _make_bar(node_name: String, height: float, fill: Color) -> ProgressBar:
 	var bar := ProgressBar.new()
@@ -123,8 +117,8 @@ func _make_bar(node_name: String, height: float, fill: Color) -> ProgressBar:
 	bar.max_value = 1.0
 	bar.value = 1.0
 	bar.custom_minimum_size = Vector2(0.0, height)
-	var bg := _make_flat(Color(0.035, 0.045, 0.063, 0.95), Color(0.792, 0.635, 0.353, 0.35), 1.0, 3)
-	var fg := _make_flat(fill, Color(0.0, 0.0, 0.0, 0.0), 0.0, 2)
+	var bg := SkirmishCommandMenuStyles.make_flat(Color(0.035, 0.045, 0.063, 0.95), Color(0.792, 0.635, 0.353, 0.35), 1.0, 3)
+	var fg := SkirmishCommandMenuStyles.make_flat(fill, Color(0.0, 0.0, 0.0, 0.0), 0.0, 2)
 	bar.add_theme_stylebox_override("background", bg)
 	bar.add_theme_stylebox_override("fill", fg)
 	return bar
@@ -150,15 +144,15 @@ func _build_ui() -> void:
 	var margin := MarginContainer.new()
 	margin.name = "MenuMargin"
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	margin.add_theme_constant_override("margin_left", 10)
+	margin.add_theme_constant_override("margin_left", MENU_MARGIN_X)
 	margin.add_theme_constant_override("margin_top", PANEL_MARGIN_Y)
-	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_right", MENU_MARGIN_X)
 	margin.add_theme_constant_override("margin_bottom", PANEL_MARGIN_Y)
 	add_child(margin)
 	var row := HBoxContainer.new()
 	row.name = "MenuRow"
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", ROW_SEPARATION)
 	margin.add_child(row)
 	row.add_child(_build_header())
 	row.add_child(_build_content())
@@ -190,14 +184,18 @@ func _build_header() -> VBoxContainer:
 	text_column.add_theme_constant_override("separation", 0)
 	top.add_child(text_column)
 	_header_kicker = _make_label("HeaderKicker", 9, GOLD_TEXT)
+	_enable_wrap(_header_kicker)
 	text_column.add_child(_header_kicker)
 	_header_name = _make_label("HeaderName", 15, MAIN_TEXT)
+	_enable_wrap(_header_name)
 	text_column.add_child(_header_name)
 	_header_hp_bar = _make_bar("HeaderHPBar", 9.0, Color(0.62, 0.82, 0.42, 1.0))
 	header.add_child(_header_hp_bar)
 	_header_hp_label = _make_label("HeaderHPLabel", 10, SOFT_TEXT)
+	_enable_wrap(_header_hp_label)
 	header.add_child(_header_hp_label)
 	_header_status = _make_label("HeaderStatus", 10, MUTED_TEXT)
+	_enable_wrap(_header_status)
 	header.add_child(_header_status)
 	var spacer := Control.new()
 	spacer.name = "HeaderSpacer"
@@ -263,13 +261,14 @@ func _build_top_bar() -> HBoxContainer:
 func _build_body() -> HBoxContainer:
 	var body := HBoxContainer.new()
 	body.name = "Body"
-	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.mouse_filter = Control.MOUSE_FILTER_PASS
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 8)
+	body.add_theme_constant_override("separation", BODY_SEPARATION)
 	_tiles_grid = GridContainer.new()
 	_tiles_grid.name = "TilesGrid"
 	_tiles_grid.columns = GRID_COLUMNS
-	_tiles_grid.custom_minimum_size = Vector2(GRID_WIDTH, GRID_HEIGHT)
+	_tiles_grid.custom_minimum_size = Vector2(GRID_MIN_WIDTH, GRID_HEIGHT)
+	_tiles_grid.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_tiles_grid.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_tiles_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tiles_grid.add_theme_constant_override("h_separation", TILE_GAP)
@@ -296,9 +295,9 @@ func _build_body() -> HBoxContainer:
 	var detail_margin := MarginContainer.new()
 	detail_margin.name = "DetailMargin"
 	detail_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	detail_margin.add_theme_constant_override("margin_left", 7)
+	detail_margin.add_theme_constant_override("margin_left", 5)
 	detail_margin.add_theme_constant_override("margin_top", 5)
-	detail_margin.add_theme_constant_override("margin_right", 7)
+	detail_margin.add_theme_constant_override("margin_right", 5)
 	detail_margin.add_theme_constant_override("margin_bottom", 5)
 	_detail_panel.add_child(detail_margin)
 	var detail_box := VBoxContainer.new()
@@ -331,7 +330,7 @@ func _build_status_row() -> HBoxContainer:
 	row.add_theme_constant_override("separation", 6)
 	_status_icon = TextureRect.new()
 	_status_icon.name = "StatusIcon"
-	_status_icon.custom_minimum_size = Vector2(16.0, 16.0)
+	_status_icon.custom_minimum_size = Vector2(14.0, 14.0)
 	_status_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_status_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_status_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -342,6 +341,8 @@ func _build_status_row() -> HBoxContainer:
 	row.add_child(_status_bar)
 	_status_label = _make_label("StatusLabel", 10, SOFT_TEXT)
 	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	row.add_child(_status_label)
 	return row
 
@@ -608,7 +609,7 @@ func _apply_pager() -> void:
 		dot.custom_minimum_size = Vector2(7.0, 7.0)
 		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var dot_color: Color = GOLD_TEXT if index == _page_index else Color(0.30, 0.36, 0.44, 0.9)
-		dot.add_theme_stylebox_override("panel", _make_flat(dot_color, Color(0, 0, 0, 0), 0.0, 4))
+		dot.add_theme_stylebox_override("panel", SkirmishCommandMenuStyles.make_flat(dot_color, Color(0, 0, 0, 0), 0.0, 4))
 		_page_dots.add_child(dot)
 
 func _apply_status() -> void:
@@ -628,6 +629,35 @@ func _apply_status() -> void:
 	row.visible = not text.is_empty() or icon_key != &"" or progress >= 0.0
 	var color: Color = MAIN_TEXT if bool(status.get("emphasis", false)) else SOFT_TEXT
 	_status_label.add_theme_color_override("font_color", color)
+
+## Width available to the right-hand content column (tabs, grid, detail).
+## Capped by the HUD band width (viewport minus minimap and right slot) so the
+## panel never inflates its own minimum width past the band while measuring.
+func _content_width() -> float:
+	var menu_width: float = size.x
+	var viewport_width: float = 1600.0
+	if is_inside_tree():
+		viewport_width = get_viewport_rect().size.x
+	var band_width: float = maxf(viewport_width - 302.0, 600.0)
+	if menu_width < 100.0 or menu_width > band_width:
+		menu_width = band_width
+	return maxf(menu_width - float(MENU_MARGIN_X * 2) - HEADER_WIDTH - float(ROW_SEPARATION), 360.0)
+
+
+## Width available for the tile grid after reserving the hover detail panel.
+func _grid_available_width() -> float:
+	return maxf(_content_width() - DETAIL_MIN_WIDTH - float(BODY_SEPARATION), GRID_MIN_WIDTH)
+
+
+func _label_font() -> Font:
+	return get_theme_font(&"font", &"Label")
+
+
+func _on_menu_resized() -> void:
+	if not is_node_ready():
+		return
+	_apply_body()
+
 
 func _apply_body() -> void:
 	var list_mode: bool = is_list_mode()
@@ -649,8 +679,16 @@ func _apply_body() -> void:
 			var tile: Dictionary = all_tiles[index] as Dictionary
 			page_tiles.append(tile)
 			ids.append(str(tile.get("id", "")))
-	var signature: String = "%s|%d|%s|%s" % [
+	var tile_layout: Dictionary = {"tile_width": SkirmishCommandMenuTiles.MIN_TILE_WIDTH, "wrapped": false}
+	if not list_mode and not page_tiles.is_empty():
+		tile_layout = SkirmishCommandMenuTiles.measure_page_layout(
+			page_tiles, _label_font(), _grid_available_width(), GRID_COLUMNS, TILE_GAP
+		)
+	var tile_width: float = float(tile_layout["tile_width"])
+	var wrapped: bool = bool(tile_layout["wrapped"])
+	var signature: String = "%s|%d|%s|%s|%d|%s" % [
 		str(_view.get("context_key", "")), _page_index, "list" if list_mode else "grid", ",".join(ids),
+		int(round(tile_width)), "wrap" if wrapped else "single",
 	]
 	if signature != _tiles_signature or (not ids.is_empty() and not _tile_buttons.has(ids[0])):
 		_tiles_signature = signature
@@ -658,6 +696,8 @@ func _apply_body() -> void:
 		_clear_children(_tiles_grid)
 		_clear_children(_text_list)
 		_tile_ids_page = ids.duplicate()
+		_tile_grid_width = tile_width * float(GRID_COLUMNS) + float(TILE_GAP * (GRID_COLUMNS - 1))
+		_tiles_grid.custom_minimum_size = Vector2(_tile_grid_width, GRID_HEIGHT)
 		for tile: Dictionary in page_tiles:
 			var tile_id: String = str(tile.get("id", ""))
 			if list_mode:
@@ -665,15 +705,20 @@ func _apply_body() -> void:
 				_text_list.add_child(row)
 				_tile_buttons[tile_id] = row
 			else:
-				var button: Button = _create_tile_button(tile)
+				var button: Button = _create_tile_button(tile, tile_width, wrapped)
 				_tiles_grid.add_child(button)
 				_tile_buttons[tile_id] = button
-	for tile: Dictionary in page_tiles:
-		_apply_tile_visual(tile)
+	if list_mode:
+		for tile: Dictionary in page_tiles:
+			_apply_tile_visual(tile)
+	else:
+		_apply_tile_visuals(page_tiles, tile_width)
 
-func _create_tile_button(tile: Dictionary) -> Button:
+
+func _create_tile_button(tile: Dictionary, tile_width: float, wrapped: bool) -> Button:
 	var tile_id: String = str(tile.get("id", ""))
-	var button: Button = SkirmishCommandMenuTiles.create_tile_button(tile, TILE_SIZE)
+	var size := Vector2(tile_width, SkirmishCommandMenuTiles.TILE_HEIGHT)
+	var button: Button = SkirmishCommandMenuTiles.create_tile_button(tile, size, wrapped)
 	button.pressed.connect(_on_tile_button_pressed.bind(tile_id))
 	button.mouse_entered.connect(_on_tile_hovered.bind(tile_id))
 	button.mouse_exited.connect(_on_tile_unhovered.bind(tile_id))
@@ -686,7 +731,7 @@ func _create_list_row(tile: Dictionary) -> Button:
 	button.name = "Row_%s" % SkirmishCommandMenuTiles.sanitize_id(tile_id)
 	button.focus_mode = Control.FOCUS_NONE
 	button.mouse_filter = Control.MOUSE_FILTER_STOP
-	button.custom_minimum_size = Vector2(0.0, LIST_ROW_HEIGHT)
+	button.custom_minimum_size = Vector2(0.0, _list_row_height(tile))
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.clip_contents = true
 	button.text = ""
@@ -733,20 +778,29 @@ func _create_list_row(tile: Dictionary) -> Button:
 		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.texture = SkirmishHudIcons.get_icon(icon_key)
+		icon.texture = _resolve_icon_texture(icon_key)
 		box.add_child(icon)
-	var label: Label = _make_label("RowLabel", 11, MAIN_TEXT)
+	var label: Label = _make_label("RowLabel", LIST_ROW_FONT_SIZE, MAIN_TEXT)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.text = str(tile.get("text", tile.get("name", tile_id)))
-	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var raw_color: Variant = tile.get("text_color", null)
 	if raw_color is Color:
 		label.add_theme_color_override("font_color", raw_color as Color)
 	box.add_child(label)
 	return button
 
-func _apply_tile_visual(tile: Dictionary) -> void:
+func _list_row_height(tile: Dictionary) -> float:
+	return SkirmishCommandMenuTiles.list_row_height(tile, _label_font(), _content_width(), LIST_ROW_HEIGHT, LIST_ROW_FONT_SIZE)
+
+
+func _apply_tile_visuals(page_tiles: Array[Dictionary], tile_width: float) -> void:
+	for tile: Dictionary in page_tiles:
+		_apply_tile_visual(tile, tile_width)
+
+
+func _apply_tile_visual(tile: Dictionary, tile_width: float = 0.0) -> void:
 	var tile_id: String = str(tile.get("id", ""))
 	var button: Button = _tile_buttons.get(tile_id) as Button
 	if button == null:
@@ -762,6 +816,10 @@ func _apply_tile_visual(tile: Dictionary) -> void:
 			button.set_meta(StringName(str(meta_key)), (raw_meta as Dictionary)[meta_key])
 	if is_list_mode():
 		button.disabled = false
+		var row_icon: TextureRect = button.get_node_or_null(^"RowIcon") as TextureRect
+		var row_icon_key: StringName = StringName(str(tile.get("icon_key", &"")))
+		if row_icon != null and row_icon_key != &"":
+			row_icon.texture = _resolve_icon_texture(row_icon_key)
 		button.modulate = Color(0.62, 0.66, 0.72, 1.0) if dim else Color(1.0, 1.0, 1.0, 1.0)
 		return
 	var dimmed: bool = (dim or state == "locked") and state != "active" and state != "researched"
@@ -771,7 +829,7 @@ func _apply_tile_visual(tile: Dictionary) -> void:
 		render.texture = _tile_render_texture(tile)
 	var name_label: Label = button.get_node_or_null(^"NameLabel") as Label
 	if name_label != null:
-		name_label.text = str(tile.get("name", tile_id))
+		name_label.text = SkirmishCommandMenuTiles.tile_name(tile)
 	var normal_key: String = "tile_normal"
 	if state == "active":
 		normal_key = "tile_active"
@@ -798,7 +856,8 @@ func _apply_tile_visual(tile: Dictionary) -> void:
 		lock_icon.visible = dimmed
 	var strip: HFlowContainer = button.get_node_or_null(^"CostStrip") as HFlowContainer
 	var raw_cost: Variant = tile.get("cost", {})
-	SkirmishCommandMenuTiles.fill_cost_strip(strip, raw_cost as Dictionary if raw_cost is Dictionary else {}, get_theme_font(&"font", &"Label"))
+	var strip_width: float = maxf((tile_width if tile_width > 0.0 else SkirmishCommandMenuTiles.MIN_TILE_WIDTH) - 4.0, 20.0)
+	SkirmishCommandMenuTiles.fill_cost_strip(strip, raw_cost as Dictionary if raw_cost is Dictionary else {}, _label_font(), strip_width)
 	var badge: Label = button.get_node_or_null(^"BadgeLabel") as Label
 	if badge != null:
 		badge.text = str(tile.get("badge", ""))
@@ -862,7 +921,11 @@ func _on_thumbnail_ready(_building_id: StringName) -> void:
 	_apply_status()
 	for tile_id: String in _tile_ids_page:
 		if _tile_data_by_id.has(tile_id):
-			_apply_tile_visual(_tile_data_by_id[tile_id] as Dictionary)
+			_apply_tile_visual(_tile_data_by_id[tile_id] as Dictionary, _current_tile_width())
+
+func _current_tile_width() -> float:
+	return SkirmishCommandMenuTiles.tile_width_for_grid(_tiles_grid.custom_minimum_size.x, GRID_COLUMNS, TILE_GAP)
+
 
 func _apply_detail() -> void:
 	if _detail_panel == null:
