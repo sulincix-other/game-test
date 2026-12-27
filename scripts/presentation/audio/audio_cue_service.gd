@@ -41,6 +41,44 @@ const CUE_THREAT_UPDATED: StringName = &"cue.threat_updated"
 const CUE_TECH_TREE_REFRESHED: StringName = &"cue.tech_tree_refreshed"
 const CUE_COUNTER_HINT: StringName = &"cue.counter_hint"
 const CUE_COMBAT_LOG: StringName = &"cue.combat_log"
+const CUE_AGE_ADVANCED: StringName = &"cue.age_advanced"
+const CUE_RESEARCH_COMPLETED: StringName = &"cue.research_completed"
+const CUE_BUILDING_PLACED: StringName = &"cue.building_placed"
+const CUE_UNDER_ATTACK: StringName = &"cue.under_attack"
+const CUE_SITE_CAPTURED: StringName = &"cue.site_captured"
+const CUE_UI_CLICK: StringName = &"cue.ui_click"
+const CUE_UI_DENY: StringName = &"cue.ui_deny"
+const CUE_VICTORY: StringName = &"cue.match_victory"
+const CUE_DEFEAT: StringName = &"cue.match_defeat"
+
+## Local player id used by the skirmish match (presentation mirror only).
+const LOCAL_PLAYER_ID: int = 1
+## Topics that count as combat activity for the music intensity layer.
+const COMBAT_TOPICS: Array[StringName] = [
+	&"combat_hit", &"ability_cast", &"ability_effect", &"unit_died", &"unit_routed",
+	&"hero_leveled_up", &"map_event_started", &"under_attack",
+]
+## World signals connected defensively when the parent exposes get_world().
+const WORLD_SIGNAL_HOOKS: Array[StringName] = [
+	&"age_advanced", &"research_completed", &"building_completed", &"entity_spawned",
+	&"match_ended", &"capture_site_owner_changed", &"feedback", &"hero_died",
+	&"player_eliminated",
+]
+const STATE_POLL_INTERVAL: float = 0.5
+const UNDER_ATTACK_COOLDOWN: float = 5.0
+const DENY_COOLDOWN: float = 0.15
+const WATER_ARCHETYPE_LEVEL: float = 1.0
+const WATER_FEATURE_LEVEL: float = 0.8
+const CAMPFIRE_BUILDING_ID: StringName = &"building.campfire"
+const CAMPFIRE_LEVEL: float = 1.0
+const SETTLEMENT_LEVEL: float = 0.4
+const EMITTER_TOPIC_AGE: StringName = &"age_advanced"
+const EMITTER_TOPIC_RESEARCH: StringName = &"research_completed"
+const EMITTER_TOPIC_PLACED: StringName = &"building_placed"
+const EMITTER_TOPIC_UNDER_ATTACK: StringName = &"under_attack"
+const EMITTER_TOPIC_CAPTURED: StringName = &"site_captured"
+const EMITTER_TOPIC_VICTORY: StringName = &"match_victory"
+const EMITTER_TOPIC_DEFEAT: StringName = &"match_defeat"
 
 ## EventBus topic -> deterministic cue id.
 const TOPIC_TO_CUE: Dictionary = {
@@ -67,6 +105,15 @@ const TOPIC_TO_CUE: Dictionary = {
 	&"tech_tree_refreshed": CUE_TECH_TREE_REFRESHED,
 	&"counter_hint": CUE_COUNTER_HINT,
 	&"combat_log": CUE_COMBAT_LOG,
+	&"age_advanced": CUE_AGE_ADVANCED,
+	&"research_completed": CUE_RESEARCH_COMPLETED,
+	&"building_placed": CUE_BUILDING_PLACED,
+	&"under_attack": CUE_UNDER_ATTACK,
+	&"site_captured": CUE_SITE_CAPTURED,
+	&"ui_click": CUE_UI_CLICK,
+	&"ui_deny": CUE_UI_DENY,
+	&"match_victory": CUE_VICTORY,
+	&"match_defeat": CUE_DEFEAT,
 }
 const SUBSCRIBED_TOPICS: Array[StringName] = [
 	&"combat_hit", &"unit_died", &"unit_trained", &"building_completed", &"ability_cast",
@@ -75,6 +122,8 @@ const SUBSCRIBED_TOPICS: Array[StringName] = [
 	&"season_changed", &"terrain_effect_applied", &"trade_route_updated",
 	&"diplomacy_changed", &"map_event_started", &"map_event_ended", &"threat_updated",
 	&"tech_tree_refreshed", &"counter_hint", &"combat_log",
+	&"age_advanced", &"research_completed", &"building_placed", &"under_attack",
+	&"site_captured", &"ui_click", &"ui_deny", &"match_victory", &"match_defeat",
 ]
 
 static var _cue_table: Dictionary = {}
@@ -93,6 +142,17 @@ var _clock: float = 0.0
 var _volume_offset_db: float = 0.0
 var _total_played: int = 0
 var _auto_process: bool = false
+var _music: MusicDirector = null
+var _ambience: AmbienceDirector = null
+var _children_ready: bool = false
+var _world: Object = null
+var _world_connections: Array[Dictionary] = []
+var _poll_remaining: float = 0.0
+var _under_attack_remaining: float = 0.0
+var _deny_remaining: float = 0.0
+var _result_handled: bool = false
+var _water_level: float = 0.0
+var _campfire_level: float = 0.0
 
 
 func _init() -> void:
@@ -100,9 +160,19 @@ func _init() -> void:
 	set_process(false)
 
 
+func _ready() -> void:
+	_ensure_directors()
+	_bind_world()
+	_poll_remaining = 0.0
+	_sync_ambience_from_world(true)
+	if _enabled:
+		_start_match_audio()
+
+
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_PREDELETE and _attached:
-		detach()
+	if what == NOTIFICATION_PREDELETE:
+		if _attached or _children_ready or not _world_connections.is_empty():
+			detach()
 
 
 func _process(delta: float) -> void:
@@ -121,12 +191,18 @@ func attach() -> void:
 	_attached = true
 
 
-## Unsubscribes from every topic and releases voices.
+## Unsubscribes from every topic, releases voices and stops music/ambience.
 func detach() -> void:
 	for entry: Dictionary in _subscriptions:
 		EventBus.unsubscribe(entry["topic"] as StringName, entry["callback"] as Callable)
 	_subscriptions.clear()
 	_attached = false
+	_disconnect_world()
+	if _music != null and is_instance_valid(_music):
+		_music.detach()
+	if _ambience != null and is_instance_valid(_ambience):
+		_ambience.detach()
+	stop_all()
 
 
 func is_attached() -> bool:
@@ -139,15 +215,26 @@ func set_enabled(enabled: bool) -> void:
 	_enabled = enabled
 	if not enabled:
 		stop_all()
+		if _children_ready:
+			_music.set_paused(false)
+			_music.stop_all()
+			_ambience.stop_all()
+	elif _children_ready and is_inside_tree():
+		_start_match_audio()
 
 
 func is_enabled() -> bool:
 	return _enabled
 
 
+## Enables/disables automatic advancing. While disabled (pause menu) the
+## music/ambience beds are ducked and their crossfades freeze.
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
 	set_process(enabled)
+	if _children_ready:
+		_music.set_paused(not enabled)
+		_ambience.set_paused(not enabled)
 
 
 func is_auto_processing() -> bool:
@@ -174,6 +261,7 @@ func advance(delta: float) -> void:
 		_voice_remaining[index] = maxf(_voice_remaining[index] - delta, 0.0)
 		if _voice_remaining[index] <= 0.0 and index < _voices.size() and is_instance_valid(_voices[index]):
 			_voices[index].stop()
+	_advance_audio(delta)
 
 
 ## Stops every voice immediately.
@@ -236,7 +324,8 @@ func play_cue(cue_id: StringName, position: Variant = null) -> bool:
 	var duration: float = float(definition.get("duration", 0.1))
 	_voice_remaining[voice_index] = duration
 	_voice_cues[voice_index] = cue_id
-	player.play()
+	if player.is_inside_tree():
+		player.play()
 	_total_played += 1
 	_played_counts[cue_id] = int(_played_counts.get(cue_id, 0)) + 1
 	var cue_position: Vector3 = position as Vector3 if position is Vector3 else Vector3.ZERO
@@ -384,7 +473,404 @@ func _acquire_voice() -> int:
 func _on_topic_event(payload: Dictionary, topic: StringName) -> void:
 	if not _enabled:
 		return
-	play_cue_for_topic(topic, payload)
+	if not play_cue_for_topic(topic, payload):
+		return
+	_apply_topic_audio_effects(topic, payload)
+	_maybe_trigger_under_attack(payload)
+
+
+# --- Music + ambience integration (driven by the service lifecycle) ---------
+
+
+## Child [MusicDirector] created on enter-tree (null before _ready).
+func get_music_director() -> MusicDirector:
+	return _music
+
+
+## Child [AmbienceDirector] created on enter-tree (null before _ready).
+func get_ambience_director() -> AmbienceDirector:
+	return _ambience
+
+
+## True once the MusicDirector/AmbienceDirector children exist.
+func has_directors() -> bool:
+	return _children_ready and _music != null and is_instance_valid(_music) and _ambience != null and is_instance_valid(_ambience)
+
+
+## Current ambience water target last computed from world/map state.
+func get_water_level() -> float:
+	return _water_level
+
+
+## Current ambience campfire target last computed from owned buildings.
+func get_campfire_level() -> float:
+	return _campfire_level
+
+
+## True once victory/defeat has been resolved for this match.
+func is_result_handled() -> bool:
+	return _result_handled
+
+
+## Convenience: plays the UI click cue (`cue.ui_click`).
+func play_ui_click() -> bool:
+	return play_cue(CUE_UI_CLICK)
+
+
+## Convenience: plays the UI deny/error cue (`cue.ui_deny`, throttled).
+func play_ui_deny() -> bool:
+	if _deny_remaining > 0.0:
+		return false
+	_deny_remaining = DENY_COOLDOWN
+	return play_cue(CUE_UI_DENY)
+
+
+func _ensure_directors() -> void:
+	if _children_ready and _music != null and is_instance_valid(_music) and _ambience != null and is_instance_valid(_ambience):
+		return
+	_children_ready = false
+	_music = MusicDirector.new()
+	_music.name = "MusicDirector"
+	add_child(_music)
+	_music.set_auto_process(false)
+	_ambience = AmbienceDirector.new()
+	_ambience.name = "AmbienceDirector"
+	add_child(_ambience)
+	_ambience.set_auto_process(false)
+	_children_ready = true
+
+
+func _start_match_audio() -> void:
+	if not _children_ready:
+		return
+	_music.set_paused(false)
+	_music.start_match_music()
+	_ambience.set_paused(false)
+	_ambience.start_ambience()
+	_ambience.set_wind_level(1.0)
+	_sync_ambience_from_world(false)
+
+
+func _advance_audio(delta: float) -> void:
+	if not _children_ready:
+		return
+	_under_attack_remaining = maxf(_under_attack_remaining - delta, 0.0)
+	_deny_remaining = maxf(_deny_remaining - delta, 0.0)
+	_music.advance(delta)
+	_ambience.advance(delta)
+	_poll_remaining -= delta
+	if _poll_remaining <= 0.0:
+		_poll_remaining = STATE_POLL_INTERVAL
+		_poll_world_state()
+
+
+func _bind_world() -> void:
+	_disconnect_world()
+	var parent: Node = get_parent()
+	if parent == null or not parent.has_method("get_world"):
+		return
+	var raw_world: Variant = parent.call("get_world")
+	if raw_world == null or not (raw_world is Object):
+		return
+	var world_object: Object = raw_world as Object
+	if not is_instance_valid(world_object):
+		return
+	_world = world_object
+	for signal_name: StringName in WORLD_SIGNAL_HOOKS:
+		if not _world.has_signal(signal_name):
+			continue
+		var callback: Callable = Callable(self, "_on_world_" + String(signal_name))
+		if _world.connect(signal_name, callback) == OK:
+			_world_connections.append({"signal": signal_name, "callback": callback})
+
+
+func _disconnect_world() -> void:
+	if _world != null and is_instance_valid(_world):
+		for entry: Dictionary in _world_connections:
+			var signal_name: StringName = entry["signal"] as StringName
+			var callback: Callable = entry["callback"] as Callable
+			if _world.has_signal(signal_name) and _world.is_connected(signal_name, callback):
+				_world.disconnect(signal_name, callback)
+	_world_connections.clear()
+	_world = null
+
+
+## World signal handlers (connected only when the parent exposes get_world()).
+func _on_world_age_advanced(player_id: int, _previous_age_id: StringName, _new_age_id: StringName) -> void:
+	if not _enabled or not _children_ready or player_id != LOCAL_PLAYER_ID:
+		return
+	if play_cue(CUE_AGE_ADVANCED):
+		_apply_topic_audio_effects(EMITTER_TOPIC_AGE, {"player_id": LOCAL_PLAYER_ID})
+
+
+func _on_world_research_completed(player_id: int, _tech_id: StringName) -> void:
+	if not _enabled or not _children_ready or player_id != LOCAL_PLAYER_ID:
+		return
+	if play_cue(CUE_RESEARCH_COMPLETED):
+		_apply_topic_audio_effects(EMITTER_TOPIC_RESEARCH, {"player_id": LOCAL_PLAYER_ID})
+
+
+func _on_world_building_completed(building: Variant) -> void:
+	if not _enabled or not _children_ready:
+		return
+	if _owner_of(building as Object) == LOCAL_PLAYER_ID:
+		play_cue(CUE_BUILDING_COMPLETED, _entity_position(building as Object))
+
+
+func _on_world_entity_spawned(entity: Variant) -> void:
+	if not _enabled or not _children_ready:
+		return
+	_handle_entity_spawned(entity as Object)
+
+
+func _on_world_match_ended(winner_player_id: int) -> void:
+	if not _enabled or not _children_ready:
+		return
+	_handle_match_ended(winner_player_id)
+
+
+func _on_world_capture_site_owner_changed(_site_id: StringName, owner_team: int, capturing_team: int) -> void:
+	if not _enabled or not _children_ready:
+		return
+	_handle_site_owner_changed(owner_team, capturing_team)
+
+
+func _on_world_feedback(player_id: int, _message: String, is_error: bool) -> void:
+	if not _enabled or not _children_ready:
+		return
+	_handle_feedback(player_id, is_error)
+
+
+func _on_world_hero_died(_player_id: int, _hero_id: StringName) -> void:
+	if not _enabled or not _children_ready:
+		return
+	_music.register_combat_event(1.0)
+
+
+func _on_world_player_eliminated(_player_id: int) -> void:
+	if not _enabled or not _children_ready:
+		return
+	_music.register_combat_event(1.0)
+
+
+func _apply_topic_audio_effects(topic: StringName, payload: Dictionary) -> void:
+	if not _children_ready:
+		return
+	if COMBAT_TOPICS.has(topic):
+		_music.register_combat_event(1.0)
+	match topic:
+		EMITTER_TOPIC_AGE:
+			if _int_arg(payload.get("player_id", LOCAL_PLAYER_ID), LOCAL_PLAYER_ID) == LOCAL_PLAYER_ID:
+				_music.play_sting(MusicDirector.TRACK_AGE_UP)
+		EMITTER_TOPIC_RESEARCH:
+			if _int_arg(payload.get("player_id", LOCAL_PLAYER_ID), LOCAL_PLAYER_ID) == LOCAL_PLAYER_ID:
+				_music.play_sting(MusicDirector.TRACK_RESEARCH)
+		EMITTER_TOPIC_CAPTURED:
+			_music.register_combat_event(0.5)
+		EMITTER_TOPIC_VICTORY:
+			if not _result_handled:
+				_result_handled = true
+				_music.play_sting(MusicDirector.TRACK_VICTORY)
+		EMITTER_TOPIC_DEFEAT:
+			if not _result_handled:
+				_result_handled = true
+				_music.play_sting(MusicDirector.TRACK_DEFEAT)
+
+
+func _maybe_trigger_under_attack(payload: Dictionary) -> void:
+	if _under_attack_remaining > 0.0 or _world == null or not is_instance_valid(_world):
+		return
+	if not payload.has("target_id") or not payload.has("attacker_id"):
+		return
+	if not _world.has_method("get_entity_by_id"):
+		return
+	var target: Variant = _world.call("get_entity_by_id", _int_arg(payload.get("target_id"), 0))
+	var attacker: Variant = _world.call("get_entity_by_id", _int_arg(payload.get("attacker_id"), 0))
+	if target == null or attacker == null:
+		return
+	if not (target is Object) or not (attacker is Object):
+		return
+	if _owner_of(target as Object) != LOCAL_PLAYER_ID or _owner_of(attacker as Object) == LOCAL_PLAYER_ID:
+		return
+	_under_attack_remaining = UNDER_ATTACK_COOLDOWN
+	play_cue(CUE_UNDER_ATTACK, _entity_position(target as Object))
+
+
+func _handle_entity_spawned(entity: Object) -> void:
+	if entity == null or not is_instance_valid(entity):
+		return
+	if not entity.has_method("is_constructed") or bool(entity.call("is_constructed")):
+		return
+	if _owner_of(entity) != LOCAL_PLAYER_ID:
+		return
+	play_cue(CUE_BUILDING_PLACED, _entity_position(entity))
+
+
+func _handle_match_ended(winner_player_id: int) -> void:
+	if _result_handled:
+		return
+	_result_handled = true
+	if winner_player_id <= 0:
+		# Draw: no victory/defeat sting; simply release the match beds.
+		_music.stop_all()
+		return
+	if _is_local_victory(winner_player_id):
+		play_cue(CUE_VICTORY)
+		_music.play_sting(MusicDirector.TRACK_VICTORY)
+	else:
+		play_cue(CUE_DEFEAT)
+		_music.play_sting(MusicDirector.TRACK_DEFEAT)
+
+
+func _handle_site_owner_changed(owner_team: int, capturing_team: int) -> void:
+	var local_team: int = _local_team_id()
+	if owner_team <= 0 or owner_team != local_team or capturing_team != local_team:
+		return
+	if play_cue(CUE_SITE_CAPTURED):
+		_apply_topic_audio_effects(EMITTER_TOPIC_CAPTURED, {})
+
+
+func _handle_feedback(player_id: int, is_error: bool) -> void:
+	if player_id != LOCAL_PLAYER_ID or not is_error:
+		return
+	play_ui_deny()
+
+
+func _local_team_id() -> int:
+	if _world != null and is_instance_valid(_world) and _world.has_method("get_player_team"):
+		return _int_arg(_world.call("get_player_team", LOCAL_PLAYER_ID), LOCAL_PLAYER_ID)
+	return LOCAL_PLAYER_ID
+
+
+func _is_local_victory(winner_player_id: int) -> bool:
+	if winner_player_id <= 0:
+		return false
+	if winner_player_id == LOCAL_PLAYER_ID:
+		return true
+	if _world == null or not is_instance_valid(_world):
+		return false
+	if not _world.has_method("get_active_player_ids") or not _world.has_method("get_player_team"):
+		return false
+	var active_raw: Variant = _world.call("get_active_player_ids")
+	if not (active_raw is Array) or not (active_raw as Array).has(winner_player_id):
+		return false
+	return _int_arg(_world.call("get_player_team", winner_player_id), -1) == _local_team_id()
+
+
+## Polls the world for ambience targets and result fallback. [param snap]
+## applies level changes immediately (initial sync) instead of fading.
+func _sync_ambience_from_world(snap: bool) -> void:
+	if not _children_ready:
+		return
+	_water_level = _detect_water_level()
+	_campfire_level = _detect_campfire_level()
+	_ambience.set_water_level(_water_level)
+	_ambience.set_campfire_level(_campfire_level)
+	if snap:
+		_ambience.snap_levels()
+
+
+func _poll_world_state() -> void:
+	if _world == null or not is_instance_valid(_world):
+		_bind_world()
+	if _world != null and is_instance_valid(_world):
+		_sync_ambience_from_world(false)
+	_check_result_fallback()
+
+
+func _detect_water_level() -> float:
+	if _world == null or not is_instance_valid(_world):
+		return 0.0
+	if _world.has_method("get_map_definition"):
+		var map_definition: Variant = _world.call("get_map_definition")
+		if map_definition != null and map_definition is Object:
+			var map_object: Object = map_definition as Object
+			var type_raw: Variant = map_object.get("map_type_id")
+			var type_id: StringName = StringName(type_raw) if type_raw != null else &""
+			if type_id == &"sea" or type_id == &"island":
+				return WATER_ARCHETYPE_LEVEL
+			if map_object.has_method("has_water") and bool(map_object.call("has_water")):
+				return WATER_FEATURE_LEVEL
+			return 0.0
+	if _world.has_method("get_water_bounds"):
+		var bounds: Variant = _world.call("get_water_bounds")
+		if bounds is Rect2 and (bounds as Rect2).size.x > 0.0 and (bounds as Rect2).size.y > 0.0:
+			return WATER_FEATURE_LEVEL
+	return 0.0
+
+
+func _detect_campfire_level() -> float:
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_buildings"):
+		return 0.0
+	var raw: Variant = _world.call("get_buildings", LOCAL_PLAYER_ID)
+	if not (raw is Array):
+		return 0.0
+	var owned: int = 0
+	var has_campfire: bool = false
+	for item: Variant in raw as Array:
+		if item == null or not (item is Object) or not is_instance_valid(item as Object):
+			continue
+		owned += 1
+		if _building_id_of(item as Object) == CAMPFIRE_BUILDING_ID:
+			has_campfire = true
+	if has_campfire:
+		return CAMPFIRE_LEVEL
+	return SETTLEMENT_LEVEL if owned > 0 else 0.0
+
+
+func _check_result_fallback() -> void:
+	if _result_handled:
+		return
+	var parent: Node = get_parent()
+	if parent == null or not parent.has_method("get_winner_player_id"):
+		return
+	var winner_raw: Variant = parent.call("get_winner_player_id")
+	if not (winner_raw is int or winner_raw is float):
+		return
+	var winner: int = int(winner_raw)
+	if parent.has_method("is_match_over"):
+		if not bool(parent.call("is_match_over")):
+			return
+	elif winner <= 0:
+		return
+	_handle_match_ended(winner)
+
+
+func _entity_position(entity: Object) -> Variant:
+	if entity == null or not is_instance_valid(entity) or not (entity is Node3D):
+		return null
+	var node: Node3D = entity as Node3D
+	return node.global_position if node.is_inside_tree() else node.position
+
+
+func _owner_of(entity: Object) -> int:
+	if entity == null or not is_instance_valid(entity):
+		return -1
+	return _int_arg(entity.get("owner_player_id"), -1)
+
+
+func _building_id_of(entity: Object) -> StringName:
+	if entity == null or not is_instance_valid(entity):
+		return &""
+	var definition: Variant = entity.get("definition")
+	if definition == null and entity.has_method("get_definition"):
+		definition = entity.call("get_definition")
+	var raw_id: Variant = null
+	if definition is Object and is_instance_valid(definition as Object):
+		raw_id = (definition as Object).get("building_id")
+	elif definition is Dictionary:
+		raw_id = (definition as Dictionary).get("building_id")
+	if raw_id is StringName:
+		return raw_id as StringName
+	if raw_id is String:
+		return StringName(raw_id)
+	return &""
+
+
+static func _int_arg(value: Variant, fallback: int) -> int:
+	if value is int or value is float:
+		return int(value)
+	return fallback
 
 
 static func _get_cue_table() -> Dictionary:
@@ -429,4 +915,13 @@ static func _build_cue_table() -> Dictionary:
 		CUE_TECH_TREE_REFRESHED: _cue(&"tech_tree_refreshed", &"triangle", 523.25, 659.25, 0.14, -12.0, 2, 0.0, 8.0),
 		CUE_COUNTER_HINT: _cue(&"counter_hint", &"sine", 880.0, 880.0, 0.07, -12.0, 2, 0.0, 9.0),
 		CUE_COMBAT_LOG: _cue(&"combat_log", &"triangle", 440.0, 440.0, 0.06, -16.0, 1, 0.0, 10.0),
+		CUE_AGE_ADVANCED: _cue(&"age_advanced", &"triangle", 392.0, 783.99, 0.7, -6.0, 5, 0.0, 2.5),
+		CUE_RESEARCH_COMPLETED: _cue(&"research_completed", &"sine", 659.25, 987.77, 0.42, -9.0, 4, 0.0, 3.5),
+		CUE_BUILDING_PLACED: _cue(&"building_placed", &"triangle", 196.0, 261.63, 0.2, -9.0, 3, 0.1, 7.0),
+		CUE_UNDER_ATTACK: _cue(&"under_attack", &"square", 466.16, 349.23, 0.5, -7.0, 5, 0.05, 2.0),
+		CUE_SITE_CAPTURED: _cue(&"site_captured", &"triangle", 523.25, 783.99, 0.5, -7.0, 4, 0.0, 3.0),
+		CUE_UI_CLICK: _cue(&"ui_click", &"triangle", 880.0, 880.0, 0.045, -15.0, 1, 0.0, 14.0),
+		CUE_UI_DENY: _cue(&"ui_deny", &"square", 220.0, 155.56, 0.16, -11.0, 2, 0.1, 9.0),
+		CUE_VICTORY: _cue(&"match_victory", &"triangle", 523.25, 1046.5, 0.8, -5.0, 6, 0.0, 1.8),
+		CUE_DEFEAT: _cue(&"match_defeat", &"saw", 349.23, 130.81, 0.9, -6.0, 6, 0.0, 1.6),
 	}
