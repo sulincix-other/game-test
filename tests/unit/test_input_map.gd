@@ -10,6 +10,7 @@ const REQUIRED_ACTIONS: Array[StringName] = [
 	&"attack_move", &"group_1", &"group_2", &"group_3", &"group_4", &"group_5",
 	&"toggle_build_menu", &"cancel_action",
 	&"focus_selection", &"cycle_stance", &"toggle_hud",
+	&"select_idle_worker", &"select_all_army",
 ]
 
 
@@ -56,6 +57,17 @@ func test_order_and_misc_bindings_match_default_input_events() -> void:
 	_assert_key(KEY_V, &"cycle_stance")
 	_assert_key(KEY_H, &"toggle_hud")
 	_assert_key(KEY_F10, &"toggle_hud")
+	_assert_key(KEY_PERIOD, &"select_idle_worker")
+	_assert_key(KEY_F2, &"select_all_army")
+	_assert_ctrl_key(KEY_A, &"select_all_army")
+
+
+func test_select_all_army_ctrl_a_requires_ctrl() -> void:
+	var plain := InputEventKey.new()
+	plain.physical_keycode = KEY_A
+	plain.pressed = true
+	assert_false(InputMap.event_is_action(plain, &"select_all_army"), "plain A stays camera_pan_left only")
+	assert_true(InputMap.event_is_action(plain, &"camera_pan_left"), "plain A keeps panning the camera")
 
 
 func test_unmapped_input_does_not_trigger_actions() -> void:
@@ -71,6 +83,14 @@ func _assert_key(keycode: Key, action: StringName) -> void:
 	event.physical_keycode = keycode
 	event.pressed = true
 	assert_true(InputMap.event_is_action(event, action), "%s should trigger %s" % [OS.get_keycode_string(keycode), String(action)])
+
+
+func _assert_ctrl_key(keycode: Key, action: StringName) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = keycode
+	event.ctrl_pressed = true
+	event.pressed = true
+	assert_true(InputMap.event_is_action(event, action), "Ctrl+%s should trigger %s" % [OS.get_keycode_string(keycode), String(action)])
 
 
 func _assert_mouse(button: MouseButton, action: StringName) -> void:

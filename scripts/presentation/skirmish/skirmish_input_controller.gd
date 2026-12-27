@@ -9,10 +9,6 @@ extends Node
 
 signal feedback(message: String, is_error: bool)
 
-const PICK_MIN_PIXEL_RADIUS: float = 22.0
-const PICK_PADDING_PIXELS: float = 8.0
-const PICK_MIN_HEIGHT_OFFSET: float = 0.45
-const PICK_MAX_HEIGHT_OFFSET: float = 1.5
 const BOX_DRAG_THRESHOLD: float = 8.0
 const DOUBLE_CLICK_SECONDS: float = 0.4
 const BOX_FILL_COLOR := Color(0.847, 0.722, 0.451, 0.16)
@@ -36,6 +32,7 @@ var _selection_box_layer: CanvasLayer = null
 var _selection_box: Control = null
 var _last_click_entity: Variant = null
 var _last_click_time_ms: int = -100000
+var _hotkeys: SkirmishSelectionHotkeys = SkirmishSelectionHotkeys.new()
 
 
 func configure(
@@ -56,6 +53,8 @@ func configure(
 	_local_player_id = local_player_id
 	if _selection != null and _selection.has_method("set_visibility_context"):
 		_selection.call("set_visibility_context", _world, _local_player_id)
+	if _selection != null:
+		_selection.selection_changed.connect(func() -> void: _hotkeys.sync_selection(_selected_entity_ids()))
 
 
 func set_commands_enabled(enabled: bool) -> void:
@@ -126,6 +125,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("stop"):
 		handle_stop()
+		_consume_event()
+		return
+	if _handle_selection_hotkey(event):
 		_consume_event()
 
 
@@ -262,36 +264,10 @@ func focus_selection() -> bool:
 
 ## Own living units sharing the clicked unit's definition on the visible screen.
 func select_same_type_on_screen(entity: Variant) -> Array:
-	var result: Array = []
-	if not _is_valid_object(entity):
-		return result
-	var target_type: StringName = _unit_type_id(entity)
-	var target_name: String = ""
-	if target_type == &"" and entity.has_method("get_display_name"):
-		target_name = str(entity.call("get_display_name"))
 	var viewport_rect := Rect2(Vector2.ZERO, Vector2(1600.0, 900.0))
 	if is_inside_tree() and get_viewport() != null:
 		viewport_rect = get_viewport().get_visible_rect()
-	for unit: Variant in _own_units():
-		if not _is_valid_object(unit):
-			continue
-		if unit.has_method("is_alive") and not bool(unit.call("is_alive")):
-			continue
-		var same: bool = false
-		if target_type != &"":
-			same = _unit_type_id(unit) == target_type
-		elif not target_name.is_empty() and unit.has_method("get_display_name"):
-			same = str(unit.call("get_display_name")) == target_name
-		if not same:
-			continue
-		if _camera == null or not is_instance_valid(_camera) or not _camera.is_inside_tree():
-			continue
-		var center: Vector3 = get_pick_point(unit)
-		if _camera.is_position_behind(center):
-			continue
-		if viewport_rect.has_point(_camera.unproject_position(center)):
-			result.append(unit)
-	return result
+	return SkirmishPicking.same_type_on_screen(entity, _own_units(), _camera, viewport_rect)
 
 
 ## Double-click on an own unit: select all same-type own units on screen + focus.
@@ -465,6 +441,160 @@ func handle_stop() -> void:
 	feedback.emit("Units stopped.", false)
 
 
+# --- Selection hotkeys (P1-07) ----------------------------------------------
+
+## Idle-worker (`.` / Shift+`.`), all-army (F2 / Ctrl+A) and Ctrl/Shift+1..5
+## control-group hotkeys. Returns true when the event was consumed.
+func _handle_selection_hotkey(event: InputEvent) -> bool:
+	var plan: Dictionary = SkirmishSelectionHotkeys.plan_hotkey(event)
+	var kind: StringName = plan.get("kind", &"")
+	if kind == &"":
+		return false
+	if kind == &"army_echo" or (kind == &"army" and bool(plan.get("ctrl", false))):
+		# Ctrl+A also matches the polled camera_pan_left action while held.
+		Input.action_release(&"camera_pan_left")
+	if kind == &"army_echo":
+		return true
+	var additive: bool = bool(plan.get("additive", false))
+	var group: int = int(plan.get("group", 0))
+	match kind:
+		&"idle_next": select_next_idle_worker()
+		&"idle_all": select_all_idle_workers()
+		&"army": select_all_army(additive)
+		&"group_assign": assign_control_group(group)
+		&"group_add": add_to_control_group(group)
+		&"group_recall": recall_control_group(group, additive)
+	return true
+
+
+## `.`: single-selects and focuses the next idle worker; Shift+`.` selects all.
+func select_next_idle_worker() -> bool:
+	return _select_idle_workers(false)
+
+
+func select_all_idle_workers() -> bool:
+	return _select_idle_workers(true)
+
+
+func get_idle_worker_ids() -> Array[int]:
+	return SkirmishSelectionHotkeys.collect_idle_worker_ids(_own_units(), _local_player_id)
+
+
+func get_idle_worker_count() -> int:
+	return get_idle_worker_ids().size()
+
+
+func get_idle_cycle_index() -> int:
+	_hotkeys.sync_selection(_selected_entity_ids())
+	return _hotkeys.get_live_idle_cycle_index(get_idle_worker_ids())
+
+
+## F2 / Ctrl+A: selects all own living non-worker units (hero included).
+func select_all_army(additive: bool = false) -> bool:
+	if not _commands_enabled or _selection == null:
+		return false
+	var units: Array = _own_units()
+	var army_ids: Array[int] = SkirmishSelectionHotkeys.collect_army_ids(units, _local_player_id)
+	if army_ids.is_empty():
+		feedback.emit(SkirmishSelectionHotkeys.MSG_NO_SOLDIERS, true)
+		return false
+	var entities: Array = SkirmishSelectionHotkeys.entities_with_ids(units, army_ids)
+	_selection.select_many(entities, additive)
+	feedback.emit(SkirmishSelectionHotkeys.soldiers_message(entities.size()), false)
+	return true
+
+
+## Ctrl+1..5: stores the selected own units/buildings in [param group] (replace).
+func assign_control_group(group: int) -> bool:
+	return _store_control_group(group, false)
+
+
+## Ctrl+Shift+1..5: appends the selected own units/buildings to [param group].
+func add_to_control_group(group: int) -> bool:
+	return _store_control_group(group, true)
+
+
+## 1..5: recalls [param group] (pruning dead/lost members); Shift adds the
+## members to the current selection; a double-tap centers the camera on them.
+func recall_control_group(group: int, additive: bool = false) -> bool:
+	if not _commands_enabled or _selection == null or not ControlGroups.is_valid_group(group):
+		return false
+	var by_id: Dictionary = SkirmishSelectionHotkeys.own_entities_by_id(_world, _local_player_id)
+	var living_ids: Array[int] = []
+	for raw_id: Variant in by_id.keys():
+		living_ids.append(int(raw_id))
+	var now: float = float(Time.get_ticks_msec()) / 1000.0
+	var result: Dictionary = _hotkeys.recall_group(group, living_ids, now, not additive)
+	var entities: Array = []
+	for member_id: int in result.get("ids", [] as Array[int]) as Array[int]:
+		if by_id.has(member_id):
+			entities.append(by_id[member_id])
+	if not bool(result.get("ok", false)) or entities.is_empty():
+		feedback.emit(SkirmishSelectionHotkeys.group_empty_message(group), true)
+		return false
+	_selection.select_many(entities, additive)
+	if bool(result.get("double_tap", false)) and not additive:
+		focus_selection()
+	feedback.emit(SkirmishSelectionHotkeys.group_recall_message(group, entities.size(), additive), false)
+	return true
+
+
+func get_control_group_ids(group: int) -> Array[int]:
+	return _hotkeys.get_group_ids(group)
+
+
+func get_control_group_count(group: int) -> int:
+	return _hotkeys.get_group_count(group)
+
+
+func _select_idle_workers(all_workers: bool) -> bool:
+	if not _commands_enabled or _selection == null:
+		return false
+	var units: Array = _own_units()
+	var idle_ids: Array[int] = SkirmishSelectionHotkeys.collect_idle_worker_ids(units, _local_player_id)
+	if idle_ids.is_empty():
+		_hotkeys.reset_idle_cycle()
+		feedback.emit(SkirmishSelectionHotkeys.MSG_NO_IDLE, true)
+		return false
+	if all_workers:
+		_selection.select_many(SkirmishSelectionHotkeys.entities_with_ids(units, idle_ids), false)
+		_hotkeys.reset_idle_cycle()
+		feedback.emit(SkirmishSelectionHotkeys.idle_all_message(idle_ids.size()), false)
+		return true
+	var worker_id: int = _hotkeys.advance_idle_cycle(idle_ids, _selected_entity_ids())
+	var worker: Variant = SkirmishSelectionHotkeys.find_entity(units, worker_id)
+	if worker == null:
+		return false
+	_selection.select_only(worker)
+	focus_selection()
+	feedback.emit(SkirmishSelectionHotkeys.idle_single_message(idle_ids.size()), false)
+	return true
+
+
+func _store_control_group(group: int, append_to_group: bool) -> bool:
+	if not _commands_enabled or _selection == null or not ControlGroups.is_valid_group(group):
+		return false
+	var ids: Array[int] = SkirmishSelection.collect_entity_ids(_selection.get_owned(_local_player_id))
+	if ids.is_empty():
+		feedback.emit(SkirmishSelectionHotkeys.MSG_NOTHING_TO_ASSIGN, true)
+		return false
+	var stored: bool = (
+		_hotkeys.add_units_to_group(group, ids) if append_to_group
+		else _hotkeys.assign_group(group, ids)
+	)
+	if not stored:
+		return false
+	var count: int = _hotkeys.get_group_count(group)
+	feedback.emit(SkirmishSelectionHotkeys.group_store_message(group, count, append_to_group), false)
+	return true
+
+
+func _selected_entity_ids() -> Array[int]:
+	if _selection == null:
+		return [] as Array[int]
+	return SkirmishSelection.collect_entity_ids(_selection.get_selected())
+
+
 # --- Build placement ---------------------------------------------------------
 
 ## Enters placement mode when at least one own Worker is selected.
@@ -544,61 +674,18 @@ func _finish_wall_drag_release(screen_position: Vector2) -> void:
 
 ## World-space point used to project an entity to the screen.
 func get_pick_point(entity: Variant) -> Vector3:
-	if not _is_valid_object(entity):
-		return Vector3.ZERO
-	var base: Vector3 = entity.global_position
-	var radius: float = 0.6
-	if entity.has_method("get_selection_radius"):
-		radius = float(entity.call("get_selection_radius"))
-	return base + Vector3(0.0, clampf(radius * 0.65, PICK_MIN_HEIGHT_OFFSET, PICK_MAX_HEIGHT_OFFSET), 0.0)
+	return SkirmishPicking.pick_point(entity)
 
 
 ## Screen position of an entity's pick point (used by tests and automation).
 func get_entity_screen_point(entity: Variant) -> Vector2:
-	if _camera == null or not is_instance_valid(_camera) or not _camera.is_inside_tree():
-		return Vector2.ZERO
-	if not _is_valid_object(entity):
-		return Vector2.ZERO
-	return _camera.unproject_position(get_pick_point(entity))
+	return SkirmishPicking.entity_screen_point(_camera, entity)
 
 
 ## Returns the selectable entity nearest `screen_position` within a pixel
 ## threshold derived from its selection radius, or null.
 func pick_entity(screen_position: Vector2) -> Variant:
-	if _camera == null or not is_instance_valid(_camera) or not _camera.is_inside_tree():
-		return null
-	var best: Variant = null
-	var best_score: float = INF
-	var best_camera_distance: float = INF
-	var camera_origin: Vector3 = _camera.global_position
-	for entity: Variant in _get_selectables():
-		if not _is_valid_object(entity):
-			continue
-		if not entity.has_method("is_selectable") or not bool(entity.call("is_selectable")):
-			continue
-		if not _is_entity_visible(entity):
-			continue
-		var center: Vector3 = get_pick_point(entity)
-		if _camera.is_position_behind(center):
-			continue
-		var screen: Vector2 = _camera.unproject_position(center)
-		var pixel_distance: float = screen.distance_to(screen_position)
-		var radius: float = 0.6
-		if entity.has_method("get_selection_radius"):
-			radius = float(entity.call("get_selection_radius"))
-		var pixel_radius: float = _project_radius_pixels(center, radius)
-		var threshold: float = maxf(PICK_MIN_PIXEL_RADIUS, pixel_radius + PICK_PADDING_PIXELS)
-		if pixel_distance > threshold:
-			continue
-		# Smallest normalized hit wins (cursor nearest a small entity's centre);
-		# ties go to the entity closer to the camera.
-		var score: float = pixel_distance / threshold
-		var camera_distance: float = camera_origin.distance_squared_to(center)
-		if score < best_score - 0.0005 or (absf(score - best_score) <= 0.0005 and camera_distance < best_camera_distance):
-			best = entity
-			best_score = score
-			best_camera_distance = camera_distance
-	return best
+	return SkirmishPicking.pick_entity(_camera, screen_position, _get_selectables(), _is_entity_visible)
 
 
 # --- Order helpers -----------------------------------------------------------
@@ -812,36 +899,8 @@ func _get_selectables() -> Array:
 	return []
 
 
-func _project_radius_pixels(center: Vector3, radius: float) -> float:
-	var screen_center: Vector2 = _camera.unproject_position(center)
-	var right: Vector3 = _camera.global_transform.basis.x.normalized()
-	var edge: Vector3 = center + right * maxf(radius, 0.1)
-	if _camera.is_position_behind(edge):
-		return 0.0
-	return absf(_camera.unproject_position(edge).x - screen_center.x)
-
-
 func _pick_ground(screen_position: Vector2) -> Dictionary:
-	if _picker != null and is_instance_valid(_picker):
-		var pick: WorldPicker.GroundPickResult = _picker.pick_ground(screen_position)
-		if pick != null and pick.has_hit:
-			var hit_position: Vector3 = pick.world_position
-			if _map != null and is_instance_valid(_map) and _map.has_method("get_ground_height"):
-				hit_position.y = float(_map.call("get_ground_height", hit_position))
-			return {"hit": true, "position": hit_position}
-	if _camera == null or not is_instance_valid(_camera) or not _camera.is_inside_tree():
-		return {"hit": false}
-	var origin: Vector3 = _camera.project_ray_origin(screen_position)
-	var direction: Vector3 = _camera.project_ray_normal(screen_position)
-	if direction.y >= -0.001:
-		return {"hit": false}
-	var distance: float = -origin.y / direction.y
-	if distance <= 0.0:
-		return {"hit": false}
-	var point: Vector3 = origin + direction * distance
-	if _map != null and is_instance_valid(_map) and _map.has_method("get_ground_height"):
-		point.y = float(_map.call("get_ground_height", point))
-	return {"hit": true, "position": point}
+	return SkirmishPicking.pick_ground(_picker, _map, _camera, screen_position)
 
 
 func _screen_position_from_event(event: InputEvent) -> Vector2:
@@ -912,59 +971,15 @@ func _draw_selection_box(box: Control) -> void:
 
 
 func _collect_units_in_screen_rect(rect: Rect2) -> Array:
-	var units: Array = []
-	if _camera == null or not is_instance_valid(_camera) or not _camera.is_inside_tree():
-		return units
-	for unit: Variant in _own_units():
-		if not _is_valid_object(unit):
-			continue
-		if unit.has_method("is_alive") and not bool(unit.call("is_alive")):
-			continue
-		if unit.has_method("is_selectable") and not bool(unit.call("is_selectable")):
-			continue
-		if not _is_entity_visible(unit):
-			continue
-		var center: Vector3 = get_pick_point(unit)
-		if _camera.is_position_behind(center):
-			continue
-		if rect.has_point(_camera.unproject_position(center)):
-			units.append(unit)
-	return units
+	return SkirmishPicking.units_in_screen_rect(rect, _own_units(), _camera, _is_entity_visible)
 
 
 func _own_units() -> Array:
-	var result: Array = []
 	if _world_has("get_units"):
 		var raw: Variant = _world.call("get_units", _local_player_id)
 		if raw is Array:
-			for entity: Variant in raw as Array:
-				if (
-					_is_valid_object(entity)
-					and StringName(entity.get_entity_kind()) == &"unit"
-					and int(entity.owner_player_id) == _local_player_id
-				):
-					result.append(entity)
-			return result
-	for entity: Variant in _get_selectables():
-		if (
-			_is_valid_object(entity)
-			and StringName(entity.get_entity_kind()) == &"unit"
-			and int(entity.owner_player_id) == _local_player_id
-		):
-			result.append(entity)
-	return result
-
-
-func _unit_type_id(unit: Variant) -> StringName:
-	if not _is_valid_object(unit) or not unit.has_method("get_definition"):
-		return &""
-	var definition: Variant = unit.call("get_definition")
-	if definition == null:
-		return &""
-	var unit_id: Variant = definition.get("unit_id")
-	if unit_id == null:
-		return &""
-	return StringName(str(unit_id))
+			return SkirmishSelectionHotkeys.filter_own_units(raw as Array, _local_player_id)
+	return SkirmishSelectionHotkeys.filter_own_units(_get_selectables(), _local_player_id)
 
 
 func _resolve_camera_rig() -> Node:

@@ -1,0 +1,193 @@
+class_name SkirmishPicking
+extends RefCounted
+## Pure screen-space picking helpers for skirmish entities (presentation only).
+##
+## Gameplay truth stays on the server; these helpers only project authoritative
+## positions to viewport pixels so the input controller can turn clicks into
+## entity candidates. No scene-tree lookups, selection or world mutation happen
+## here, so the same code path is easy to reuse and reason about.
+
+const PICK_MIN_PIXEL_RADIUS: float = 22.0
+const PICK_PADDING_PIXELS: float = 8.0
+const PICK_MIN_HEIGHT_OFFSET: float = 0.45
+const PICK_MAX_HEIGHT_OFFSET: float = 1.5
+
+
+## World-space point used to project an entity to the screen.
+static func pick_point(entity: Variant) -> Vector3:
+	if not _is_valid_object(entity):
+		return Vector3.ZERO
+	var base: Vector3 = entity.global_position
+	var radius: float = 0.6
+	if entity.has_method("get_selection_radius"):
+		radius = float(entity.call("get_selection_radius"))
+	return base + Vector3(
+		0.0, clampf(radius * 0.65, PICK_MIN_HEIGHT_OFFSET, PICK_MAX_HEIGHT_OFFSET), 0.0
+	)
+
+
+## Screen position of an entity's pick point.
+static func entity_screen_point(camera: Camera3D, entity: Variant) -> Vector2:
+	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree():
+		return Vector2.ZERO
+	if not _is_valid_object(entity):
+		return Vector2.ZERO
+	return camera.unproject_position(pick_point(entity))
+
+
+static func project_radius_pixels(camera: Camera3D, center: Vector3, radius: float) -> float:
+	var screen_center: Vector2 = camera.unproject_position(center)
+	var right: Vector3 = camera.global_transform.basis.x.normalized()
+	var edge: Vector3 = center + right * maxf(radius, 0.1)
+	if camera.is_position_behind(edge):
+		return 0.0
+	return absf(camera.unproject_position(edge).x - screen_center.x)
+
+
+## Returns the selectable entity nearest [param screen_position] within a pixel
+## threshold derived from its selection radius, or null. [param visible_check]
+## receives an entity and returns false when fog of war hides it.
+static func pick_entity(
+	camera: Camera3D, screen_position: Vector2, selectables: Array, visible_check: Callable
+) -> Variant:
+	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree():
+		return null
+	var best: Variant = null
+	var best_score: float = INF
+	var best_camera_distance: float = INF
+	var camera_origin: Vector3 = camera.global_position
+	for entity: Variant in selectables:
+		if not _is_valid_object(entity):
+			continue
+		if not entity.has_method("is_selectable") or not bool(entity.call("is_selectable")):
+			continue
+		if visible_check.is_valid() and not bool(visible_check.call(entity)):
+			continue
+		var center: Vector3 = pick_point(entity)
+		if camera.is_position_behind(center):
+			continue
+		var screen: Vector2 = camera.unproject_position(center)
+		var pixel_distance: float = screen.distance_to(screen_position)
+		var radius: float = 0.6
+		if entity.has_method("get_selection_radius"):
+			radius = float(entity.call("get_selection_radius"))
+		var pixel_radius: float = project_radius_pixels(camera, center, radius)
+		var threshold: float = maxf(PICK_MIN_PIXEL_RADIUS, pixel_radius + PICK_PADDING_PIXELS)
+		if pixel_distance > threshold:
+			continue
+		# Smallest normalized hit wins (cursor nearest a small entity's centre);
+		# ties go to the entity closer to the camera.
+		var score: float = pixel_distance / threshold
+		var camera_distance: float = camera_origin.distance_squared_to(center)
+		if score < best_score - 0.0005 or (
+			absf(score - best_score) <= 0.0005 and camera_distance < best_camera_distance
+		):
+			best = entity
+			best_score = score
+			best_camera_distance = camera_distance
+	return best
+
+
+## Own living units sharing [param entity]'s definition type on the visible screen.
+static func same_type_on_screen(
+	entity: Variant, own_units: Array, camera: Camera3D, viewport_rect: Rect2
+) -> Array:
+	var result: Array = []
+	if not _is_valid_object(entity):
+		return result
+	var target_type: StringName = unit_type_id(entity)
+	var target_name: String = ""
+	if target_type == &"" and entity.has_method("get_display_name"):
+		target_name = str(entity.call("get_display_name"))
+	for unit: Variant in own_units:
+		if not _is_valid_object(unit):
+			continue
+		if unit.has_method("is_alive") and not bool(unit.call("is_alive")):
+			continue
+		var same: bool = false
+		if target_type != &"":
+			same = unit_type_id(unit) == target_type
+		elif not target_name.is_empty() and unit.has_method("get_display_name"):
+			same = str(unit.call("get_display_name")) == target_name
+		if not same:
+			continue
+		if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree():
+			continue
+		var center: Vector3 = pick_point(unit)
+		if camera.is_position_behind(center):
+			continue
+		if viewport_rect.has_point(camera.unproject_position(center)):
+			result.append(unit)
+	return result
+
+
+static func unit_type_id(unit: Variant) -> StringName:
+	if not _is_valid_object(unit) or not unit.has_method("get_definition"):
+		return &""
+	var definition: Variant = unit.call("get_definition")
+	if definition == null:
+		return &""
+	var unit_id: Variant = definition.get("unit_id")
+	if unit_id == null:
+		return &""
+	return StringName(str(unit_id))
+
+
+## Own living units inside [param rect] in viewport pixels (box selection).
+static func units_in_screen_rect(
+	rect: Rect2, own_units: Array, camera: Camera3D, visible_check: Callable
+) -> Array:
+	var units: Array = []
+	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree():
+		return units
+	for unit: Variant in own_units:
+		if not _is_valid_object(unit):
+			continue
+		if unit.has_method("is_alive") and not bool(unit.call("is_alive")):
+			continue
+		if unit.has_method("is_selectable") and not bool(unit.call("is_selectable")):
+			continue
+		if visible_check.is_valid() and not bool(visible_check.call(unit)):
+			continue
+		var center: Vector3 = pick_point(unit)
+		if camera.is_position_behind(center):
+			continue
+		if rect.has_point(camera.unproject_position(center)):
+			units.append(unit)
+	return units
+
+
+## Ground point under [param screen_position]: {hit, position}. Prefers the
+## picker raycast when available, then falls back to the y=0 plane, and snaps to
+## the map's ground height when the map exposes get_ground_height.
+static func pick_ground(
+	picker: WorldPicker, map: Node3D, camera: Camera3D, screen_position: Vector2
+) -> Dictionary:
+	if picker != null and is_instance_valid(picker):
+		var pick: WorldPicker.GroundPickResult = picker.pick_ground(screen_position)
+		if pick != null and pick.has_hit:
+			var hit_position: Vector3 = pick.world_position
+			if map != null and is_instance_valid(map) and map.has_method("get_ground_height"):
+				hit_position.y = float(map.call("get_ground_height", hit_position))
+			return {"hit": true, "position": hit_position}
+	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree():
+		return {"hit": false}
+	var origin: Vector3 = camera.project_ray_origin(screen_position)
+	var direction: Vector3 = camera.project_ray_normal(screen_position)
+	if direction.y >= -0.001:
+		return {"hit": false}
+	var distance: float = -origin.y / direction.y
+	if distance <= 0.0:
+		return {"hit": false}
+	var point: Vector3 = origin + direction * distance
+	if map != null and is_instance_valid(map) and map.has_method("get_ground_height"):
+		point.y = float(map.call("get_ground_height", point))
+	return {"hit": true, "position": point}
+
+
+static func _is_valid_object(value: Variant) -> bool:
+	if value == null:
+		return false
+	if typeof(value) == TYPE_OBJECT:
+		return is_instance_valid(value)
+	return false
