@@ -53,6 +53,10 @@ var _skill_bar: HeroSkillBar = null
 var _mounted_chip_panel: PanelContainer = null
 var _mounted_chip_label: Label = null
 var _ranged_aiming: bool = false
+var _aim_marker: HeroAimMarker = null
+var _aim_readout_label: Label = null
+var _aim_readout_cache: String = ""
+var _aim_marker_state: StringName = &"neutral"
 var _ranged_status_cache: String = ""
 var _miss_feedback_cooldown: float = 0.0
 var _ignore_next_attack_flash: bool = false
@@ -103,6 +107,7 @@ func configure(world: Node, controller: HeroThirdPersonController, local_player_
 			if _crosshair != null and _crosshair.has_method("set_target_in_reach"):
 				_crosshair.call("set_target_in_reach", _controller.get_aim_target() > 0)
 			_ranged_aiming = false
+			_aim_marker_state = &"neutral"
 			_apply_ranged_aim_visuals()
 	_ensure_built()
 	_refresh()
@@ -175,6 +180,15 @@ func is_aim_chip_visible() -> bool:
 
 func get_aim_chip_text() -> String:
 	return _aim_chip_label.text if _aim_chip_label != null else ""
+
+func get_ranged_aim_readout_text() -> String:
+	return _aim_readout_label.text if _aim_readout_label != null and _aim_readout_label.visible else ""
+func is_ranged_aim_marker_visible() -> bool:
+	return _aim_marker != null and _aim_marker.visible and _hero_root != null and _hero_root.visible
+func get_ranged_aim_marker_state() -> StringName:
+	return _aim_marker_state
+func get_ranged_aim_marker_screen_position() -> Vector2:
+	return _aim_marker.size * 0.5 + _aim_marker.position if _aim_marker != null else Vector2.ZERO
 
 
 ## True while the hero-mode skill bar (keys 1-4) is on screen with slots.
@@ -254,6 +268,8 @@ func _process(delta: float) -> void:
 		_apply_crosshair_flash()
 	if _miss_feedback_cooldown > 0.0:
 		_miss_feedback_cooldown = maxf(_miss_feedback_cooldown - delta, 0.0)
+	if _ranged_aiming:
+		_update_ranged_aim_marker()
 	_poll_elapsed += maxf(delta, 0.0)
 	if _poll_elapsed >= POLL_INTERVAL:
 		_poll_elapsed = 0.0
@@ -326,6 +342,31 @@ func _apply_ranged_aim_visuals() -> void:
 		_crosshair.call("set_ranged_aim", _ranged_aiming)
 	if _aim_chip_panel != null:
 		_aim_chip_panel.visible = _ranged_aiming
+	_update_ranged_aim_marker()
+
+func _update_ranged_aim_marker() -> void:
+	if _aim_marker == null or _aim_readout_label == null:
+		return
+	var aiming: bool = _ranged_aiming and _controller != null and is_instance_valid(_controller) and _controller.is_hero_mode_active() and _hero_root != null and _hero_root.visible
+	if not aiming:
+		_aim_marker.visible = false
+		_aim_readout_label.visible = false
+		return
+	var info: Dictionary = _controller.get_ranged_aim_info()
+	var readout: String = HeroAimMarker.format_readout(info)
+	if _aim_readout_cache != readout:
+		_aim_readout_cache = readout
+		_aim_readout_label.text = readout
+	_aim_readout_label.visible = not readout.is_empty()
+	var camera: Camera3D = _controller.get_camera()
+	var point: Vector3 = info.get("aim_point", Vector3.ZERO) as Vector3
+	var marker_visible: bool = bool(info.get("valid", false)) and camera != null and not camera.is_position_behind(point)
+	_aim_marker_state = StringName(info.get("state", &"neutral")) if bool(info.get("valid", false)) else &"neutral"
+	_aim_marker.set_state(_aim_marker_state)
+	if marker_visible:
+		var screen: Vector2 = camera.unproject_position(point)
+		_aim_marker.position = screen - _aim_marker.size * 0.5
+	_aim_marker.visible = marker_visible
 
 
 func _apply_crosshair_flash() -> void:
@@ -341,6 +382,8 @@ func _refresh() -> void:
 	var hero: SkirmishUnitEntity = _get_hero_unit() if heroes_enabled else null
 	var hud_visible: bool = heroes_enabled and active and hero != null
 	_set_visible_if_changed(_hero_root, hud_visible)
+	if not hud_visible:
+		_update_ranged_aim_marker()
 	if hero != null:
 		_last_hero_name = hero.get_display_name()
 	# Only the fallen-hero Town Center recall notice uses the bottom-centre
@@ -684,10 +727,10 @@ func _build_hero_hud(panel_style: StyleBoxFlat) -> void:
 	_aim_chip_panel.anchor_right = 0.5
 	_aim_chip_panel.anchor_top = 0.5
 	_aim_chip_panel.anchor_bottom = 0.5
-	_aim_chip_panel.offset_left = -112.0
-	_aim_chip_panel.offset_right = 112.0
-	_aim_chip_panel.offset_top = 30.0
-	_aim_chip_panel.offset_bottom = 58.0
+	_aim_chip_panel.offset_left = 58.0
+	_aim_chip_panel.offset_right = 282.0
+	_aim_chip_panel.offset_top = -14.0
+	_aim_chip_panel.offset_bottom = 14.0
 	_aim_chip_panel.visible = false
 	_hero_root.add_child(_aim_chip_panel)
 	_aim_chip_label = Label.new()
@@ -699,6 +742,28 @@ func _build_hero_hud(panel_style: StyleBoxFlat) -> void:
 	_aim_chip_label.add_theme_font_size_override("font_size", 13)
 	_aim_chip_label.add_theme_color_override("font_color", GOLD_COLOR)
 	_aim_chip_panel.add_child(_aim_chip_label)
+
+	_aim_readout_label = Label.new()
+	_aim_readout_label.name = "AimReadout"
+	_aim_readout_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_aim_readout_label.anchor_left = 0.5
+	_aim_readout_label.anchor_right = 0.5
+	_aim_readout_label.anchor_top = 0.5
+	_aim_readout_label.anchor_bottom = 0.5
+	_aim_readout_label.offset_left = 48.0
+	_aim_readout_label.offset_right = 448.0
+	_aim_readout_label.offset_top = 17.0
+	_aim_readout_label.offset_bottom = 39.0
+	_aim_readout_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_aim_readout_label.add_theme_font_size_override("font_size", 13)
+	_aim_readout_label.add_theme_color_override("font_color", GOLD_COLOR)
+	_aim_readout_label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.95))
+	_aim_readout_label.add_theme_constant_override("outline_size", 4)
+	_aim_readout_label.visible = false
+	_hero_root.add_child(_aim_readout_label)
+	_aim_marker = HeroAimMarker.new()
+	_aim_marker.name = "AimMarker"
+	_hero_root.add_child(_aim_marker)
 
 	_skill_bar = HeroSkillBar.new()
 	_skill_bar.name = "SkillBar"

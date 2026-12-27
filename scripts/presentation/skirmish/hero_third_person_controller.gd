@@ -93,9 +93,6 @@ const OCCLUSION_LIFT_RELAX_SPEED: float = 3.5
 ## boom against the hero's back (Compatibility renderer has no dither fade).
 const CUTOUT_LENS_MARGIN: float = 0.55
 const CUTOUT_SEGMENT_INSET: float = 0.35
-## Minimum sightline stretch inside an occluder whose footprint already
-## covers the hero pivot before the canopy counts as blocking.
-const CUTOUT_INSIDE_MIN_LENGTH: float = 1.5
 const OCCLUDER_KINDS: Array[StringName] = [&"tree", &"stone", &"gold", &"berry", &"wood"]
 const FORESTS_NODE_NAME: StringName = &"Forests"
 const DECOR_DRESSING_NODE_NAME: StringName = &"Dressing"
@@ -136,6 +133,7 @@ var _occlusion_lift: float = 0.0
 var _cutout_parts: Dictionary = {}   # int occluder key -> Array[Node3D] parts hidden by the hero camera
 var _ranged_aiming: bool = false
 var _ranged_service: HeroRangedAttackService = null
+var _ranged_aim_info: Dictionary = {}
 
 
 func _ready() -> void:
@@ -208,6 +206,25 @@ func get_aim_target() -> int:
 func is_ranged_aiming() -> bool:
 	return _ranged_aiming
 
+func get_ranged_aim_info() -> Dictionary:
+	return _ranged_aim_info.duplicate()
+func get_ranged_aim_point() -> Vector3:
+	return _ranged_aim_info.get("aim_point", Vector3.ZERO) as Vector3
+func get_ranged_aim_distance() -> float:
+	return float(_ranged_aim_info.get("aim_distance", 0.0))
+func get_ranged_max_range() -> float:
+	return float(_ranged_aim_info.get("max_range", 0.0))
+func get_ranged_target_id() -> int:
+	return int(_ranged_aim_info.get("target_entity_id", 0))
+func get_ranged_target_name() -> String:
+	return String(_ranged_aim_info.get("target_name", ""))
+func is_ranged_target_in_range() -> bool:
+	return bool(_ranged_aim_info.get("target_in_range", false))
+func is_ranged_aim_clamped() -> bool:
+	return bool(_ranged_aim_info.get("clamped", false))
+func is_ranged_aim_valid() -> bool:
+	return bool(_ranged_aim_info.get("valid", false))
+
 
 ## Toggles hero mode; returns the new active state.
 func toggle_hero_mode() -> bool:
@@ -247,6 +264,7 @@ func enter_hero_mode() -> bool:
 	_refresh_camera_occluders(hero.global_position)
 	_sprinting_moving = false
 	_ranged_aiming = false
+	_ranged_aim_info = {}
 	_connect_ranged_service()
 	_suspend_rts_rig(true)
 	_ensure_camera()
@@ -335,6 +353,10 @@ func set_ranged_aiming(active: bool) -> void:
 		# The melee lock and the ranged reticle are mutually exclusive.
 		_current_aim_target = 0
 		aim_target_changed.emit(0)
+	if not active:
+		_ranged_aim_info = {}
+	elif _active and _controls_enabled:
+		_refresh_ranged_aim(_get_hero_unit())
 	ranged_aim_changed.emit(active)
 
 
@@ -351,7 +373,13 @@ func perform_ranged_attack() -> Dictionary:
 	if not _world.has_method("request_hero_ranged_attack"):
 		return {}
 	var result: Dictionary = {}
-	var raw: Variant = _world.call("request_hero_ranged_attack", _local_player_id, hero.entity_id, _get_camera_forward())
+	_refresh_ranged_aim(hero)
+	if not bool(_ranged_aim_info.get("valid", false)):
+		_handle_ranged_failure({"reason": SkirmishHeroRangedRules.REASON_INVALID_AIM})
+		return {}
+	var send_direction: Vector3 = _ranged_aim_info.get("raw_aim_direction", _ranged_aim_info.get("aim_direction", Vector3.ZERO)) as Vector3
+	var send_distance: float = float(_ranged_aim_info.get("raw_aim_distance", _ranged_aim_info.get("aim_distance", -1.0)))
+	var raw: Variant = _world.call("request_hero_ranged_attack", _local_player_id, hero.entity_id, send_direction, send_distance)
 	if raw is Dictionary:
 		result = raw as Dictionary
 	if not bool(result.get("ok", false)):
@@ -481,6 +509,7 @@ func _physics_process(delta: float) -> void:
 	if _ranged_aiming:
 		# Ranged reticle replaces the melee lock while RMB is held.
 		_aim_scan_elapsed = 0.0
+		_refresh_ranged_aim(hero)
 	else:
 		_aim_scan_elapsed += delta
 		if _aim_scan_elapsed >= AIM_SCAN_INTERVAL:
@@ -503,6 +532,15 @@ func _process(delta: float) -> void:
 		return
 	_hero = hero
 	_update_camera_transform(hero, delta)
+	if _ranged_aiming:
+		_refresh_ranged_aim(hero)
+
+
+func _refresh_ranged_aim(hero: SkirmishUnitEntity) -> void:
+	var definition: HeroDefinition = null
+	if _world != null and is_instance_valid(_world) and _world.has_method("get_player_hero_definition"):
+		definition = _world.call("get_player_hero_definition", _local_player_id) as HeroDefinition
+	_ranged_aim_info = HeroRangedAimSolver.resolve(_world, _map, _camera, hero, definition, _local_player_id)
 
 
 ## Skill ability ids (keys 1..4) in hero-HUD slot order; [] without a hero.
@@ -649,7 +687,7 @@ func _update_foliage_cutouts(camera_position: Vector3) -> void:
 			var key: int = int(occluder.get("key", 0))
 			if key <= 0:
 				continue
-			var blocks: bool = _ray_occluder_distance(_pivot, direction, max_t, occluder) >= 0.0
+			var blocks: bool = HeroCameraOcclusionMath.ray_occluder_distance(_pivot, direction, max_t, occluder) >= 0.0
 			if not blocks:
 				var center: Vector2 = occluder.get("center", Vector2.ZERO)
 				var radius: float = float(occluder.get("radius", OCCLUDER_MIN_RADIUS))
@@ -746,41 +784,6 @@ func _resolve_boom_distance(pivot: Vector3, desired: Vector3, full_length: float
 	return clampf(allowed, MIN_COLLISION_DISTANCE, full_length)
 
 
-## Entry distance along a ray (origin + dir * t) into a vertical occluder
-## cylinder, or -1 when the ray misses / passes above or below. When the origin
-## already sits inside the canopy footprint (large tree crowns can cover the
-## hero) the sightline counts as blocked only if it stays inside for a
-## meaningful stretch, so a tree merely behind the hero does not pop out.
-func _ray_occluder_distance(origin: Vector3, dir: Vector3, max_t: float, occluder: Dictionary) -> float:
-	var center: Vector2 = occluder.get("center", Vector2.ZERO)
-	var radius: float = maxf(float(occluder.get("radius", OCCLUDER_MIN_RADIUS)), OCCLUDER_MIN_RADIUS)
-	var ox: float = origin.x - center.x
-	var oz: float = origin.z - center.y
-	var a: float = dir.x * dir.x + dir.z * dir.z
-	if a < 0.000001:
-		return -1.0
-	var c_term: float = ox * ox + oz * oz - radius * radius
-	var b: float = 2.0 * (ox * dir.x + oz * dir.z)
-	var disc: float = b * b - 4.0 * a * c_term
-	if disc < 0.0:
-		return -1.0
-	if c_term <= 0.0:
-		var exit_t: float = minf((-b + sqrt(disc)) / (2.0 * a), max_t)
-		if exit_t < CUTOUT_INSIDE_MIN_LENGTH:
-			return -1.0
-		var exit_y: float = origin.y + dir.y * exit_t
-		if exit_y < float(occluder.get("min_y", -INF)) or exit_y > float(occluder.get("max_y", INF)):
-			return -1.0
-		return 0.0
-	var t: float = (-b - sqrt(disc)) / (2.0 * a)
-	if t < 0.0 or t > max_t:
-		return -1.0
-	var y: float = origin.y + dir.y * t
-	if y < float(occluder.get("min_y", -INF)) or y > float(occluder.get("max_y", INF)):
-		return -1.0
-	return t
-
-
 ## Rebuilds the nearby non-colliding camera occluder list from resource nodes
 ## and decorative forest trees. Cached extents keep the 4 Hz refresh cheap.
 func _refresh_camera_occluders(hero_position: Vector3) -> void:
@@ -800,7 +803,7 @@ func _refresh_camera_occluders(hero_position: Vector3) -> void:
 				continue
 			if resource.has_method("is_alive") and not bool(resource.call("is_alive")):
 				continue
-			if _planar_distance(resource.global_position, hero_position) > OCCLUDER_RANGE:
+			if Vector2(resource.global_position.x - hero_position.x, resource.global_position.z - hero_position.z).length() > OCCLUDER_RANGE:
 				continue
 			var visual: Node3D = resource.call("get_visual_root") as Node3D if resource.has_method("get_visual_root") else null
 			_append_occluder(resource, visual)
@@ -814,7 +817,7 @@ func _refresh_camera_occluders(hero_position: Vector3) -> void:
 					var decor: Node3D = child as Node3D
 					if not decor.is_visible_in_tree():
 						continue
-					if _planar_distance(decor.global_position, hero_position) > OCCLUDER_RANGE:
+					if Vector2(decor.global_position.x - hero_position.x, decor.global_position.z - hero_position.z).length() > OCCLUDER_RANGE:
 						continue
 					_append_occluder(decor, decor)
 		# Map dressing broadleaf trees are big non-colliding canopies.
@@ -826,7 +829,7 @@ func _refresh_camera_occluders(hero_position: Vector3) -> void:
 				var broadleaf: Node3D = child as Node3D
 				if not broadleaf.is_visible_in_tree():
 					continue
-				if _planar_distance(broadleaf.global_position, hero_position) > OCCLUDER_RANGE:
+				if Vector2(broadleaf.global_position.x - hero_position.x, broadleaf.global_position.z - hero_position.z).length() > OCCLUDER_RANGE:
 					continue
 				_append_occluder(broadleaf, broadleaf)
 
@@ -889,10 +892,6 @@ static func _is_decor_tree(node_name: String) -> bool:
 		if node_name.begins_with(prefix):
 			return true
 	return false
-
-
-static func _planar_distance(a: Vector3, b: Vector3) -> float:
-	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
 ## Keeps the camera above the analytic terrain (ground clamp + mid-boom lift).

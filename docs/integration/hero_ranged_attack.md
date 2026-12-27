@@ -362,3 +362,30 @@ evidence are in `docs/integration/hero_ranged_ui.md`.
   an owner update.
 - Screenshots: `/tmp/opencode/hero_ranged_ui/01_idle_status.png` ..
   `07_reloaded_ready.png` (`/tmp/opencode/hero_ranged_ui_shots.gd`, DISPLAY=:2).
+
+## 10. Ballistics follow-up (2026-12-28)
+
+The flat linear shot described in sections 1–9 is superseded by the
+gravity-driven exact-crosshair ballistic shot. Full details are in
+`docs/integration/hero_ballistics.md`. Summary of contract changes:
+
+- `request_fire(player, hero, aim_direction, aim_distance)` accepts either
+  legacy flat intent or exact-intent (`aim_direction` = hero→aim-point
+  displacement in metres, `aim_distance` = its horizontal length). Exact intent
+  selects only a hostile whose hit volume contains the reconstructed point and
+  lands at that exact point; legacy flat intent uses strict aim-line body-disc
+  intersection instead of the old aim cone.
+- Shots carry `from`, `to`, `aim_point`, `launch_velocity`, `gravity`,
+  `launch_angle_degrees`, `arc_height`, `apex_height`, `travel_time`,
+  `clamped_range`, `exact_aim`, `hit_kind`, `target_name`; tests and FX read
+  these fields (FX falls back to the old formula for old shot dicts).
+- `solve_ballistic_launch(from, to, speed, gravity, prefer_high_arc)` and
+  `ARROW_GRAVITY = 14.0` live in `SkirmishHeroRangedRules`; launch speed comes
+  from `HeroDefinition.ranged_projectile_speed`.
+- World's 4-arg `_select_target` call remains compatible for the siege
+  pre-check; the optional 6th `aim_distance` argument and suggested world
+  one-liner are documented in `hero_ballistics.md` ("World hook note").
+- `tests/integration/test_hero_ranged_attack.gd` updated: target/building tests
+  use exact crosshair intent, damage expectation no longer hard-codes the old
+  raw amount against the damage matrix, and the dead-hero match-over check no
+  longer relies on automatic respawn. 8/8 PASS.

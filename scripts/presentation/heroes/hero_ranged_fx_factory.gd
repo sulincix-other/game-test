@@ -65,8 +65,8 @@ static func build_trail_mesh(kind: StringName) -> MeshInstance3D:
 ## Builds an additive impact flash sphere (pooled, scaled/faded by the FX node).
 static func build_impact_mesh() -> MeshInstance3D:
 	var sphere := SphereMesh.new()
-	sphere.radius = 0.16
-	sphere.height = 0.32
+	sphere.radius = 0.32
+	sphere.height = 0.64
 	sphere.radial_segments = 8
 	sphere.rings = 4
 	sphere.material = _make_glow_material(IMPACT_COLOR_HIT, 0.9, 0.9)

@@ -16,8 +16,8 @@ const IMPACT_POOL_SIZE: int = 8
 const IMPACT_DURATION: float = 0.28
 const TRAIL_ALPHA_START: float = 0.42
 const TRAIL_ALPHA_END: float = 0.16
-const IMPACT_SCALE_START: float = 0.45
-const IMPACT_SCALE_END: float = 1.7
+const IMPACT_SCALE_START: float = 0.55
+const IMPACT_SCALE_END: float = 1.9
 
 var _world: Node = null
 var _service: HeroRangedAttackService = null
@@ -32,6 +32,8 @@ var _flying_ids: Dictionary = {}
 ## shot_id -> hit flag reported by shot_resolved before the visual landed.
 var _resolved_hits: Dictionary = {}
 var _impact_slots: Array[Dictionary] = []
+var _last_impact_position: Vector3 = Vector3.ZERO
+var _last_impact_hit: bool = false
 
 
 func _ready() -> void:
@@ -76,6 +78,28 @@ func get_pool_size(kind: StringName) -> int:
 	if not _pools.has(kind):
 		return 0
 	return (_pools[kind] as Array).size()
+
+func get_active_visual_position(shot_id: int) -> Vector3:
+	for slot: Dictionary in _active:
+		if int(slot["shot_id"]) == shot_id:
+			return (slot["visual"] as Node3D).global_position
+	return Vector3.ZERO
+func get_active_visual_forward(shot_id: int) -> Vector3:
+	for slot: Dictionary in _active:
+		if int(slot["shot_id"]) == shot_id:
+			return -(slot["visual"] as Node3D).global_transform.basis.z
+	return Vector3.ZERO
+func get_last_impact_position() -> Vector3:
+	return _last_impact_position
+
+func get_last_impact_hit() -> bool:
+	return _last_impact_hit
+
+func has_active_impact() -> bool:
+	for impact: Dictionary in _impact_slots:
+		if bool(impact.get("active", false)):
+			return true
+	return false
 
 
 ## Hides every projectile/impact and clears flight bookkeeping (keeps pools).
@@ -164,6 +188,9 @@ func _ensure_pools() -> void:
 				"elapsed": 0.0,
 				"travel_time": 0.0,
 				"arc_height": 0.0,
+				"launch_velocity": Vector3.ZERO,
+				"gravity": 0.0,
+				"ballistic": false,
 				"prev_position": Vector3.ZERO,
 				"hit": false,
 				"resolved": false,
@@ -201,6 +228,12 @@ func _on_shot_fired(shot: Dictionary) -> void:
 	slot["elapsed"] = 0.0
 	slot["travel_time"] = travel_time
 	slot["arc_height"] = SkirmishHeroRangedRules.get_arc_height(kind, from, to)
+	var launch_velocity: Vector3 = shot.get("launch_velocity", Vector3.ZERO) as Vector3
+	var gravity: float = float(shot.get("gravity", 0.0))
+	var ballistic: bool = launch_velocity.length_squared() > 0.000001 and gravity > 0.0
+	slot["launch_velocity"] = launch_velocity
+	slot["gravity"] = gravity
+	slot["ballistic"] = ballistic
 	slot["prev_position"] = from
 	slot["hit"] = bool(shot.get("hit", int(shot.get("target_entity_id", 0)) > 0))
 	slot["resolved"] = false
@@ -210,7 +243,10 @@ func _on_shot_fired(shot: Dictionary) -> void:
 	visual.visible = true
 	visual.global_position = from
 	trail_material.albedo_color.a = TRAIL_ALPHA_START
-	_face_toward(visual, from, to)
+	if ballistic:
+		_face_direction(visual, launch_velocity)
+	else:
+		_face_toward(visual, from, to)
 	_active.append(slot)
 
 
@@ -246,12 +282,18 @@ func _advance_projectiles(delta: float) -> void:
 			_spawn_impact(to, hit)
 		else:
 			var from: Vector3 = slot["from"] as Vector3
-			var arc: float = float(slot["arc_height"])
-			var position: Vector3 = SkirmishHeroRangedRules.compute_flight_position(
-				from, to, elapsed, travel_time, arc
-			)
 			var visual: Node3D = slot["visual"] as Node3D
-			_place_visual(visual, slot["prev_position"] as Vector3, position)
+			var position: Vector3 = Vector3.ZERO
+			if bool(slot["ballistic"]):
+				var launch: Vector3 = slot["launch_velocity"] as Vector3
+				var gravity: float = float(slot["gravity"])
+				position = SkirmishHeroRangedRules.compute_ballistic_position(from, launch, gravity, elapsed)
+				visual.global_position = position
+				_face_direction(visual, SkirmishHeroRangedRules.compute_ballistic_velocity(launch, gravity, elapsed))
+			else:
+				var arc: float = float(slot["arc_height"])
+				position = SkirmishHeroRangedRules.compute_flight_position(from, to, elapsed, travel_time, arc)
+				_place_visual(visual, slot["prev_position"] as Vector3, position)
 			slot["prev_position"] = position
 			var progress: float = clampf(elapsed / travel_time, 0.0, 1.0) if travel_time > 0.0 else 1.0
 			var trail_material: StandardMaterial3D = slot["trail_material"] as StandardMaterial3D
@@ -265,6 +307,14 @@ func _place_visual(visual: Node3D, previous: Vector3, current: Vector3) -> void:
 	if direction.length_squared() <= 0.000001:
 		return
 	_face_toward(visual, current, current + direction)
+
+
+func _face_direction(visual: Node3D, direction: Vector3) -> void:
+	if direction.length_squared() <= 0.000001:
+		return
+	if absf(direction.normalized().y) > 0.995:
+		return
+	visual.look_at(visual.global_position + direction, Vector3.UP)
 
 
 ## Orients [param visual] so its -Z nose points from [param origin] toward
@@ -341,6 +391,8 @@ func _spawn_impact(position: Vector3, hit: bool) -> void:
 	chosen["active"] = true
 	chosen["elapsed"] = 0.0
 	chosen["hit"] = hit
+	_last_impact_position = position
+	_last_impact_hit = hit
 	var mesh: MeshInstance3D = chosen["mesh"] as MeshInstance3D
 	var material: StandardMaterial3D = chosen["material"] as StandardMaterial3D
 	var color: Color = (

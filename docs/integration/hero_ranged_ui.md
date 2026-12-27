@@ -121,3 +121,29 @@ visible while the hero is dead and hero mode is inactive) and the
 `MountedChip` (hero card column, below the health bar) do not overlap the
 notice: the skill bar is hidden outside hero mode. See
 `docs/integration/hero_skills_presentation.md`.
+
+## Ballistics follow-up (2026-12-28)
+
+Reticle/overlay additions (details and rendered shots in
+`docs/integration/hero_ballistics.md`):
+
+- `AimMarker` (`HeroAimMarker` Control) is projected to the controller's exact
+  world `aim_point`: gold neutral, red-orange target lock, dim blue-grey
+  clamped lock bar. Hidden when RMB aim is released, HUD hidden or RTS view
+  active.
+- `AimReadout` Label shows `"<dist> / <max> m  ·  arc <deg>°"`, or
+  `"<Target>  ·  <dist> / <max> m  ·  arc <deg>°"` for target lock, or
+  `"Max range <N> m  ·  arc <deg>°"` when clamped. It has a dark outline.
+- `AimChip` and `AimReadout` moved to the right of the reticle (chip offset
+  58..282 × -14..14; readout 48..448 × 17..39, left aligned) so the centre
+  projectile flight path is clear. Chip text and ranged status line remain
+  unchanged; existing hit/miss toasts and crosshair flash still apply.
+- Controller getters for tests/UI: `get_ranged_aim_info()`,
+  `get_ranged_aim_point()`, `get_ranged_aim_distance()`,
+  `get_ranged_max_range()`, `get_ranged_target_id()`, `get_ranged_target_name()`,
+  `is_ranged_target_in_range()`, `is_ranged_aim_clamped()`,
+  `is_ranged_aim_valid()`. Overlay getters:
+  `get_ranged_aim_readout_text()`, `is_ranged_aim_marker_visible()`,
+  `get_ranged_aim_marker_state()`, `get_ranged_aim_marker_screen_position()`.
+- Rendered evidence: `/tmp/opencode/hero_ballistics/01..06` (neutral reticle,
+  enemy lock, mid-arc frames/contact sheet, impact at marker, clamped state).

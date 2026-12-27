@@ -13,6 +13,8 @@ signal shot_fired(shot: Dictionary)
 signal shot_resolved(shot: Dictionary)
 
 const SHOT_SOURCE_KEY: String = "_source_entity"
+## Extra tolerance (m) for a target still standing near the arrow's landing point.
+const TARGET_IMPACT_TOLERANCE: float = 0.45
 
 var _world: Node = null
 ## hero_entity_id -> remaining cooldown seconds.
@@ -41,28 +43,26 @@ func reset() -> void:
 ## Full-shaped failure result so callers never branch on missing keys.
 static func build_failure_result(reason: StringName, cooldown_remaining: float = 0.0) -> Dictionary:
 	return {
-		"ok": false,
-		"reason": reason,
+		"ok": false, "reason": reason,
 		"cooldown_remaining": maxf(cooldown_remaining, 0.0) if is_finite(cooldown_remaining) else 0.0,
-		"target_entity_id": 0,
-		"impact_point": Vector3.ZERO,
-		"travel_time": 0.0,
-		"damage": 0.0,
-		"projectile_kind": &"",
-		"shot_id": 0,
+		"target_entity_id": 0, "target_name": "", "impact_point": Vector3.ZERO,
+		"aim_point": Vector3.ZERO, "to": Vector3.ZERO, "from": Vector3.ZERO, "travel_time": 0.0,
+		"damage": 0.0, "projectile_kind": &"", "shot_id": 0, "hit": false,
+		"hit_kind": &"", "clamped_range": false, "exact_aim": false,
+		"launch_velocity": Vector3.ZERO, "gravity": SkirmishHeroRangedRules.ARROW_GRAVITY,
+		"launch_angle_degrees": 0.0, "arc_height": 0.0, "speed": 0.0,
+		"max_range": 0.0, "aim_distance": 0.0,
 	}
 
 
 # --- Requests ---------------------------------------------------------------
 
 ## Validates and starts one aimed shot for [param player_id]'s hero.
-## [param aim_direction] is flattened to XZ; [param aim_distance] <= 0 means
-## "fly to maximum range" (a miss still fires and resolves, ok = true).
+## Exact crosshair intent: raw [param aim_direction] is the hero->aim-point
+## displacement in metres and [param aim_distance] is its horizontal length.
+## Legacy flat intent (unit direction, optional distance) stays supported.
 func request_fire(
-	player_id: int,
-	hero_entity_id: int,
-	aim_direction: Vector3,
-	aim_distance: float = -1.0
+	player_id: int, hero_entity_id: int, aim_direction: Vector3, aim_distance: float = -1.0
 ) -> Dictionary:
 	if not _is_match_live():
 		return build_failure_result(SkirmishHeroRangedRules.REASON_MATCH_INACTIVE)
@@ -76,32 +76,74 @@ func request_fire(
 	if not SkirmishHeroRangedRules.is_ready(remaining):
 		return build_failure_result(SkirmishHeroRangedRules.REASON_COOLDOWN, remaining)
 	var aim: Vector3 = SkirmishHeroRangedRules.sanitize_aim_direction(aim_direction)
-	if aim == Vector3.ZERO:
+	if aim == Vector3.ZERO or not is_finite(aim_direction.y):
 		return build_failure_result(SkirmishHeroRangedRules.REASON_INVALID_AIM, remaining)
-
 	var origin: Vector3 = hero.global_position
-	var shot_origin: Vector3 = SkirmishHeroRangedRules.get_shot_origin(origin, aim)
-	var target_entity_id: int = _select_target(player_id, hero, origin, aim, definition)
-	var target: Node3D = null
+	var mounted: bool = _is_hero_mounted(player_id)
+	var shot_origin: Vector3 = SkirmishHeroRangedRules.get_shot_origin(origin, aim, mounted)
+	var exact: bool = SkirmishHeroRangedRules.is_exact_aim_intent(aim_direction, aim_distance)
+	var target_entity_id: int = 0
+	var target_name: String = ""
 	var impact_point: Vector3 = Vector3.ZERO
-	if target_entity_id > 0:
-		target = _get_entity(target_entity_id)
-		var height: float = (
-			SkirmishHeroRangedRules.IMPACT_HEIGHT_BUILDING
-			if target is BuildingEntity
-			else SkirmishHeroRangedRules.IMPACT_HEIGHT_UNIT
+	var clamped_range: bool = false
+	var hit_kind: StringName = &"aim_point"
+	if exact:
+		var requested: float = SkirmishHeroRangedRules.planar_distance(origin, origin + aim_direction)
+		impact_point = SkirmishHeroRangedRules.reconstruct_aim_point(
+			origin, aim_direction, aim_distance, definition.ranged_range
 		)
-		impact_point = SkirmishHeroRangedRules.compute_target_impact(target.global_position, height)
+		clamped_range = requested > definition.ranged_range + 0.001
+		var target_id: int = _select_crosshair_target(player_id, impact_point, definition.ranged_range, origin)
+		if target_id > 0:
+			target_entity_id = target_id
+			hit_kind = &"entity"
+			var target_node: Node3D = _get_entity(target_id)
+			if target_node != null and target_node.has_method("get_display_name"):
+				target_name = String(target_node.call("get_display_name"))
 	else:
-		var distance: float = SkirmishHeroRangedRules.sanitize_aim_distance(
-			aim_distance, definition.ranged_range
-		)
-		var down_range_origin := Vector3(origin.x, shot_origin.y, origin.z)
-		impact_point = SkirmishHeroRangedRules.compute_miss_impact(down_range_origin, aim, distance)
-	var travel_distance: float = SkirmishHeroRangedRules.planar_distance(shot_origin, impact_point)
-	var travel_time: float = SkirmishHeroRangedRules.compute_travel_time(
-		travel_distance, definition.ranged_projectile_speed
+		target_entity_id = _select_target(player_id, hero, origin, aim, definition)
+		if target_entity_id > 0:
+			hit_kind = &"entity"
+			var target_node: Node3D = _get_entity(target_entity_id)
+			if target_node != null:
+				if target_node.has_method("get_display_name"):
+					target_name = String(target_node.call("get_display_name"))
+				var height: float = (
+					SkirmishHeroRangedRules.IMPACT_HEIGHT_BUILDING
+					if target_node is BuildingEntity else SkirmishHeroRangedRules.IMPACT_HEIGHT_UNIT
+				)
+				impact_point = SkirmishHeroRangedRules.compute_target_impact(target_node.global_position, height)
+		else:
+			var distance: float = SkirmishHeroRangedRules.sanitize_aim_distance(
+				aim_distance, definition.ranged_range
+			)
+			var down_range_origin := Vector3(origin.x, shot_origin.y, origin.z)
+			impact_point = SkirmishHeroRangedRules.compute_miss_impact(down_range_origin, aim, distance)
+			hit_kind = &"ground"
+	# Ballistic solution; unreachable targets clamp back along the shot line.
+	var flat_shot: Vector3 = SkirmishHeroRangedRules.sanitize_aim_direction(impact_point - shot_origin)
+	if flat_shot == Vector3.ZERO:
+		flat_shot = aim
+	var elevation: float = rad_to_deg(atan2(
+		impact_point.y - shot_origin.y,
+		maxf(SkirmishHeroRangedRules.planar_distance(shot_origin, impact_point), 0.001)
+	))
+	var prefer_high: bool = elevation >= SkirmishHeroRangedRules.HIGH_ARC_ELEVATION_DEGREES
+	var ballistics: Dictionary = SkirmishHeroRangedRules.solve_ballistic_launch(
+		shot_origin, impact_point, definition.ranged_projectile_speed,
+		SkirmishHeroRangedRules.ARROW_GRAVITY, prefer_high
 	)
+	if not bool(ballistics.get("valid", false)):
+		var clamped_ballistic: Dictionary = _clamp_to_reachable(
+			shot_origin, impact_point, definition.ranged_projectile_speed
+		)
+		impact_point = clamped_ballistic.get("point", impact_point) as Vector3
+		ballistics = clamped_ballistic.get("solution", ballistics) as Dictionary
+		target_entity_id = 0
+		target_name = ""
+		clamped_range = true
+		hit_kind = &"ground"
+	var travel_time: float = float(ballistics.get("travel_time", 0.0))
 	var kind: StringName = SkirmishHeroRangedRules.resolve_projectile_kind(definition)
 	var shot_id: int = _next_shot_id
 	_next_shot_id += 1
@@ -110,62 +152,135 @@ func request_fire(
 	if hero.is_inside_tree():
 		hero.rotation.y = SkirmishHeroRangedRules.get_facing_yaw(aim)
 	var shot: Dictionary = {
-		"shot_id": shot_id,
-		"owner_player_id": player_id,
-		"hero_entity_id": hero_entity_id,
-		"kind": kind,
-		"projectile_kind": kind,
-		"damage": definition.ranged_damage,
-		"damage_type": definition.ranged_damage_type,
-		"target_entity_id": target_entity_id,
-		"from": shot_origin,
-		"to": impact_point,
-		"aim_direction": aim,
+		"shot_id": shot_id, "owner_player_id": player_id, "hero_entity_id": hero_entity_id,
+		"kind": kind, "projectile_kind": kind, "damage": definition.ranged_damage,
+		"damage_type": definition.ranged_damage_type, "target_entity_id": target_entity_id,
+		"target_name": target_name, "from": shot_origin, "to": impact_point,
+		"aim_point": impact_point, "aim_direction": aim, "intent_direction": aim_direction,
 		"speed": definition.ranged_projectile_speed,
-		"travel_time": travel_time,
-		"elapsed": 0.0,
-		"hit": target_entity_id > 0,
-		"resolved": false,
-		"applied_damage": 0.0,
-		SHOT_SOURCE_KEY: hero,
+		"launch_velocity": ballistics.get("launch_velocity", Vector3.ZERO) as Vector3,
+		"gravity": float(ballistics.get("gravity", SkirmishHeroRangedRules.ARROW_GRAVITY)),
+		"launch_angle_degrees": float(ballistics.get("launch_angle_degrees", 0.0)),
+		"arc_height": float(ballistics.get("arc_height", 0.0)),
+		"apex_height": float(ballistics.get("apex_height", 0.0)),
+		"travel_time": travel_time, "max_range": definition.ranged_range,
+		"aim_distance": SkirmishHeroRangedRules.planar_distance(origin, impact_point),
+		"clamped_range": clamped_range, "exact_aim": exact, "hit_kind": hit_kind,
+		"elapsed": 0.0, "hit": target_entity_id > 0, "resolved": false,
+		"applied_damage": 0.0, SHOT_SOURCE_KEY: hero,
 	}
 	_shots.append(shot)
 	shot_fired.emit(_public_shot(shot))
 	return {
-		"ok": true,
-		"reason": &"",
-		"cooldown_remaining": definition.ranged_interval,
-		"target_entity_id": target_entity_id,
-		"impact_point": impact_point,
-		"travel_time": travel_time,
-		"damage": definition.ranged_damage,
-		"projectile_kind": kind,
-		"shot_id": shot_id,
+		"ok": true, "reason": &"", "cooldown_remaining": definition.ranged_interval,
+		"target_entity_id": target_entity_id, "target_name": target_name,
+		"impact_point": impact_point, "aim_point": impact_point, "to": impact_point, "from": shot_origin,
+		"travel_time": travel_time, "damage": definition.ranged_damage,
+		"projectile_kind": kind, "shot_id": shot_id, "hit": target_entity_id > 0,
+		"hit_kind": hit_kind, "clamped_range": clamped_range, "exact_aim": exact,
+		"launch_velocity": shot["launch_velocity"], "gravity": shot["gravity"],
+		"launch_angle_degrees": shot["launch_angle_degrees"], "arc_height": shot["arc_height"],
+		"speed": definition.ranged_projectile_speed, "max_range": definition.ranged_range,
+		"aim_distance": shot["aim_distance"],
 	}
 
 
+## Clamps an unreachable aim point back along the shot line to the largest
+## reachable distance at the fixed launch speed (clamped_range = true).
+func _clamp_to_reachable(from: Vector3, to: Vector3, speed: float) -> Dictionary:
+	var best_scale: float = 0.0
+	var best_solution: Dictionary = {}
+	var low: float = 0.0
+	var high: float = 1.0
+	for _i: int in range(48):
+		var mid: float = (low + high) * 0.5
+		var candidate: Vector3 = from + (to - from) * mid
+		var solved: Dictionary = SkirmishHeroRangedRules.solve_ballistic_launch(
+			from, candidate, speed, SkirmishHeroRangedRules.ARROW_GRAVITY
+		)
+		if bool(solved.get("valid", false)):
+			best_scale = mid
+			best_solution = solved
+			low = mid
+		else:
+			high = mid
+	return {
+		"point": from + (to - from) * best_scale,
+		"solution": best_solution,
+	}
+
+
+## Strict crosshair target for the world siege pre-check. Without exact intent
+## data it selects the hostile whose body disc intersects the aim line. When
+## called with raw exact intent (aim_direction, aim_distance) by an updated
+## world hook it reuses the exact crosshair point.
 func _select_target(
-	player_id: int, hero: SkirmishUnitEntity, origin: Vector3, aim: Vector3, definition: HeroDefinition
+	player_id: int, hero: SkirmishUnitEntity, origin: Vector3, aim: Vector3,
+	definition: HeroDefinition, aim_distance: float = -1.0
 ) -> int:
+	if SkirmishHeroRangedRules.is_exact_aim_intent(aim, aim_distance):
+		var point: Vector3 = SkirmishHeroRangedRules.reconstruct_aim_point(
+			origin, aim, aim_distance, definition.ranged_range
+		)
+		return _select_crosshair_target(player_id, point, definition.ranged_range, origin)
 	var candidates: Array[Dictionary] = []
 	for entity: Node3D in _collect_hostile_entities(player_id):
 		if entity == hero or not is_instance_valid(entity):
 			continue
 		var entity_id: int = _get_entity_id(entity)
-		if entity_id <= 0:
-			continue
-		if not _is_hostile_target(player_id, entity):
+		if entity_id <= 0 or not _is_hostile_target(player_id, entity):
 			continue
 		if not _is_visible_to(player_id, entity):
 			continue
 		candidates.append({
-			"entity_id": entity_id,
-			"position": entity.global_position,
+			"entity_id": entity_id, "position": entity.global_position,
 			"radius": _get_target_radius(entity),
 		})
-	return SkirmishHeroRangedRules.select_target(
-		candidates, origin, aim, definition.ranged_range, definition.ranged_aim_cone_degrees
+	return SkirmishHeroRangedRules.select_line_target(
+		candidates, origin, aim, definition.ranged_range
 	)
+
+
+## Hostile entity whose shared hit volume contains [param point] (exact reticle).
+func _select_crosshair_target(
+	player_id: int, point: Vector3, max_range: float, origin: Vector3
+) -> int:
+	if SkirmishHeroRangedRules.planar_distance(origin, point) > max_range + 0.001:
+		return 0
+	var candidates: Array[Dictionary] = []
+	for entity: Node3D in _collect_hostile_entities(player_id):
+		if not is_instance_valid(entity) or not _is_hostile_target(player_id, entity):
+			continue
+		if not _is_visible_to(player_id, entity):
+			continue
+		var volume: Dictionary = build_entity_hit_volume(entity, _get_entity_id(entity))
+		if volume.is_empty():
+			continue
+		candidates.append(volume)
+	return SkirmishHeroRangedRules.select_crosshair_target(candidates, point)
+
+
+## Shared hit volume profile for units (cylinder) and buildings (oriented box).
+static func build_entity_hit_volume(entity: Node3D, entity_id: int = 0) -> Dictionary:
+	if entity == null or not is_instance_valid(entity):
+		return {}
+	var id: int = entity_id
+	if id <= 0 and entity.get("entity_id") is int:
+		id = int(entity.get("entity_id"))
+	if entity is BuildingEntity:
+		var building: BuildingEntity = entity as BuildingEntity
+		var half := Vector2(1.0, 1.0)
+		if building.has_method("get_footprint_half_extents"):
+			half = building.call("get_footprint_half_extents") as Vector2
+		else:
+			half = Vector2.ONE * building.get_footprint_radius()
+		return SkirmishHeroRangedRules.make_building_volume(
+			id, building.global_position, half, building.rotation.y
+		)
+	var radius: float = SkirmishHeroRangedRules.DEFAULT_HIT_RADIUS
+	if entity.has_method("get_selection_radius"):
+		radius = maxf(float(entity.call("get_selection_radius")), 0.25)
+	return SkirmishHeroRangedRules.make_unit_volume(id, entity.global_position, radius)
 
 
 ## Hostile units and buildings gathered from the world's public getters, in a
@@ -236,7 +351,12 @@ func _resolve_shot(shot: Dictionary) -> void:
 	var hit: bool = false
 	if target_id > 0 and _is_match_live():
 		var target: Node3D = _get_entity(target_id)
-		if target != null and _is_hostile_target(player_id, target) and _target_alive(target):
+		var landing: Vector3 = shot.get("to", Vector3.ZERO) as Vector3
+		var near_landing: bool = false
+		if target != null:
+			var volume: Dictionary = build_entity_hit_volume(target, target_id)
+			near_landing = SkirmishHeroRangedRules.point_in_volume(landing, volume, TARGET_IMPACT_TOLERANCE)
+		if target != null and near_landing and _is_hostile_target(player_id, target) and _target_alive(target):
 			var amount: float = float(shot.get("damage", 0.0))
 			var raw_source: Variant = shot.get(SHOT_SOURCE_KEY)
 			var source: Node3D = raw_source as Node3D if raw_source is Node3D else null
@@ -412,5 +532,11 @@ func _get_target_radius(entity: Node3D) -> float:
 	if entity.has_method("get_footprint_radius"):
 		return maxf(float(entity.call("get_footprint_radius")), 0.0)
 	if entity.has_method("get_selection_radius"):
-		return maxf(float(entity.call("get_selection_radius")) * 0.5, 0.0)
-	return SkirmishHeroRangedRules.DEFAULT_TARGET_RADIUS
+		return maxf(float(entity.call("get_selection_radius")), 0.0)
+	return SkirmishHeroRangedRules.DEFAULT_HIT_RADIUS
+
+
+func _is_hero_mounted(player_id: int) -> bool:
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("is_hero_mounted"):
+		return false
+	return bool(_world.call("is_hero_mounted", player_id))
