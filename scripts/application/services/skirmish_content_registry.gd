@@ -83,6 +83,7 @@ const UNIT_FILES: Dictionary = {
 const BUILDING_FILES: Dictionary = {
 	&"building.town_center": "res://data/buildings/town_center.tres",
 	&"building.campfire": "res://data/buildings/campfire.tres",
+	&"building.house": "res://data/buildings/house.tres",
 	&"building.resource_camp": "res://data/buildings/resource_camp.tres",
 	&"building.barracks": "res://data/buildings/barracks.tres",
 	&"building.archery_range": "res://data/buildings/archery_range.tres",

@@ -19,6 +19,8 @@ static func build(key: StringName) -> Node3D:
 	if BuildingCoreHallFactory.handles(key):
 		return BuildingCoreHallFactory.build(key)
 	match key:
+		&"building.house":
+			return HouseStructureFactory.build()
 		&"building.campfire":
 			return _build_campfire()
 		&"building.barracks":

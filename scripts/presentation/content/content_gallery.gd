@@ -1,7 +1,7 @@
 class_name ContentGallery
 extends Node3D
 ## Standalone low-poly showroom that showcases every placeholder model built by
-## PlaceholderModelFactory (120 exhibits in 5 sections across 10 rows).
+## PlaceholderModelFactory (121 exhibits in 5 sections across 10 rows).
 ## Presentation only: no gameplay logic, no collision, no external assets. Run:
 ##   godot --path . res://scenes/bootstrap/content_gallery.tscn
 ##
@@ -9,7 +9,7 @@ extends Node3D
 ## rows auto-space in depth so each row sits clear of the label band in front
 ## of it, section headings get their own reserved band above the first row of
 ## each section, and labels scale with depth to keep a fixed apparent NDC
-## height. The whole 120-model poster stays readable and overlap-free at 1600x900.
+## height. The whole 121-model poster stays readable and overlap-free at 1600x900.
 
 const SECTION_HEROES := "HEROES"
 const SECTION_UNITS := "UNITS"
@@ -50,7 +50,7 @@ const SHIP_ORDER: Array[StringName] = [
 	&"unit.turtle_ship", &"unit.bombard_galleon",
 ]
 const BUILDING_ORDER: Array[StringName] = [
-	&"building.town_center", &"building.resource_camp", &"building.campfire", &"building.healing_shrine", &"building.blacksmith",
+	&"building.town_center", &"building.resource_camp", &"building.campfire", &"building.house", &"building.healing_shrine", &"building.blacksmith",
 	&"building.barracks", &"building.archery_range", &"building.workshop", &"building.stable",
 	&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
 	&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall",
@@ -82,7 +82,7 @@ const ROW_BUILDINGS_2: Array[StringName] = [
 ]
 const ROW_BUILDINGS_3: Array[StringName] = [
 	&"building.shipyard", &"building.caravanserai", &"building.stable", &"building.archery_range", &"building.resource_camp",
-	&"building.hunting_lodge", &"building.bazaar", &"building.dock",
+	&"building.hunting_lodge", &"building.house", &"building.bazaar", &"building.dock",
 ]
 const ROW_BUILDINGS_4: Array[StringName] = [
 	&"building.farm", &"building.field", &"building.market", &"building.great_wall", &"building.reinforced_wall",

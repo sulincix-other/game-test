@@ -9,7 +9,7 @@ extends Node3D
 ## Optional args: --view=three_quarter|front|side|top, --az=<deg>, --no_labels.
 
 const BUILDING_KEYS: Array[StringName] = [
-	&"building.town_center", &"building.resource_camp", &"building.campfire", &"building.healing_shrine", &"building.blacksmith",
+	&"building.town_center", &"building.resource_camp", &"building.campfire", &"building.house", &"building.healing_shrine", &"building.blacksmith",
 	&"building.barracks", &"building.archery_range", &"building.workshop", &"building.stable",
 	&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
 	&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall",
