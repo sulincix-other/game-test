@@ -2510,8 +2510,9 @@ func request_build_wall_line(
 		for worker: SkirmishUnitEntity in workers:
 			_clear_auto_attack(worker.entity_id)
 			_drop_carried_sheep(worker)
-		var builder: SkirmishUnitEntity = workers[placed_sites.size() % workers.size()]
-		_worker_service.assign_build(builder, building)
+		if placed_sites.size() < workers.size():
+			var builder: SkirmishUnitEntity = workers[placed_sites.size() % workers.size()]
+			_worker_service.assign_build(builder, building)
 		placed_sites.append(building)
 		_accumulate_spent_cost(spent, cost)
 	result["placed"] = placed_sites

@@ -268,11 +268,12 @@ func test_request_validation_rejects_non_walls_lock_and_bad_workers() -> void:
 	# Locked age (Outpost): walls are Feudal, so the whole batch is rejected up front.
 	var fresh: SkirmishWorld = await _create_world()
 	_stock(fresh, PLAYER, 400, 200, 100)
+	var fresh_wood_before: int = _wood(fresh)
 	var locked_positions: Array[Vector3] = [Vector3(fresh.get_bounds().get_center().x, 0.0, fresh.get_bounds().get_center().y)]
 	var locked: Dictionary = fresh.request_build_wall_line(PLAYER, _worker_ids(fresh), WALL_ID, locked_positions)
 	assert_false(bool(locked.get("ok", true)), "walls are age-locked in Outpost")
 	assert_eq(StringName(locked.get("reason", &"")), &"age_locked")
-	assert_eq(_wood(fresh), 400, "rejected batch spends nothing")
+	assert_eq(_wood(fresh), fresh_wood_before, "rejected batch spends nothing")
 	var world: SkirmishWorld = await _prepare_wall_world()
 	var start: Vector3 = _find_line_start(world, 2)
 	var positions: Array[Vector3] = _line_positions(start, 2)

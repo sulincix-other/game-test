@@ -283,3 +283,30 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 ## Hero match patch APPLIED 21:05 (skirmish_match.gd; wall placer/input/match already applied 20:58)
 - [x] `skirmish_match.gd` 2126 ln, `--import` + `--check-only` clean; `test_skirmish_match` + `test_pause_menu` + `test_code_hygiene` 32 tests 0 failed.
+
+
+## Agent M phase 2 REPORTED 21:09, world patches APPLIED 21:12
+- [x] Agent M: roster multiplayer world + per-player AI + allied-safe combat/vision + elimination/victory; `test_multiplayer_world.gd` (7); world 5016 ln after lead patches.
+- [x] Lead applied in order: `/tmp/opencode/hero_world_patch.py`, `wall_line_world_patch.py`, `sheep_world_patch.py` to `skirmish_world.gd`; `--import` + `--check-only` clean.
+- [x] Hero match patch applied to `skirmish_match.gd` (2126 ln). Wall placer/input/match patches applied 20:58.
+- [x] `test_hero_mode.gd` + `test_wall_line_match.gd`: 9 tests 0 failed. `test_nation_hero_world.gd`: 8 tests 0 failed (fixed signal connect order + `_ground_height_at`). `test_wall_line_match`: `_ground_height_at` call fixed. `WallLinePlanner.MAX_WALL_LINE_SEGMENTS` alias added.
+- [x] `test_code_hygiene` green; `skirmish_match` 23/23 (after data-driven age cap 70 s); `test_integrated_command_menu` 5/5, `test_skirmish_hud_pass3b` integration 7/7 (data-driven age/upgrade costs).
+- [x] Wall chain single-worker bug fixed 21:22: `request_build_wall_line` only calls `assign_build` for a worker's first site; remaining sites go through `_wall_chain_queues`/`_continue_wall_chains` (previously last site got assigned, breaking sequential order).
+- [x] `test_fog_of_war_world.gd` DEFAULT_OPTIONS updated with `heroes_enabled: false`; `test_wall_line_building` locked-batch wood expectation data-driven (was hard-coded 400, start wood 200).
+- [ ] PENDING: verify `test_wall_line_building.gd` after fix + full world regression batch (rerun post-RALLY to avoid concurrent edits).
+- [x] Hero screenshots taken 21:20 (`/tmp/opencode/hero_mode/01..05*.png`, inspected 01 + 04).
+- [ ] Wall screenshots harness `/tmp/opencode/shot_wall_line.gd` launched 21:20 (running).
+- [x] Docs: `docs/integration/hero_mode.md`, `docs/integration/ordered_walls.md` created; GAME_DESIGN/TESTING updates pending (avoid concurrent Balance edits).
+
+## Git (user request 21:21 "arada git commit ve git push yap")
+- [x] Repo `/home/a/test/game/.git` has no commits; initial commit `88122e6` created (all files, `.godot/` ignored).
+- [ ] `git push` fails: no remote configured (`git remote -v` empty). Need remote URL from user; commit periodically in the meantime.
+
+## NEW USER REQUEST WAVE (21:19-21:21) — 6 agents launched
+- RALLY `ses_d474549dbffetwTvNSMNMntQea`: rally points (select building + RMB ground → produced units move there) + worker inventory display + RMB drop-off deliver. Owns skirmish_world.gd, skirmish_input_controller.gd, skirmish_match.gd, skirmish_worker_service.gd, new scripts/tests, docs/integration/rally_and_delivery.md.
+- VISUALS `ses_d47453a81ffeNaIJfxhhA0fdJA`: aura visuals for has_aura() buildings + staged construction models changing with progress. Owns building_entity.gd + new presentation scripts/tests, docs/integration/building_visuals_aura_construction.md.
+- ANIM `ses_d47452a13ffeB6O6Gjh7SYOU9o`: worker work animations fix, screenshot-verified to 10/10. Owns procedural_animator.gd (<=1000, extract), skirmish_animation_controller.gd, worker_tool_rig.gd, new worker_work_animator.gd, docs/integration/worker_work_animations.md.
+- ICONS `ses_d47450d7cffe4Gx2nngKr0PjNZ`: all command-menu icons 3D-rendered + prettier upgrade tiles. Owns building_thumbnail_cache.gd, new icon cache, skirmish_command_menu_tiles.gd, skirmish_command_menu.gd, skirmish_hud.gd, skirmish_hud_icons.gd, HUD tests, docs/integration/all_3d_icons.md.
+- SETUP `ses_d4744f3f4ffekBvZHhotwJjinc`: game setup settings page (fog only there, not changeable in-match) + map size & seed on nation select. Owns nation_select*, new game_setup scene/script, game_settings.gd, match_setup_state.gd, settings_overlay.gd, main_menu if needed, tests, docs/integration/game_setup.md; match snippet for lead (skirmish_match.gd owned by RALLY).
+- BALANCE `ses_d476cad88ffeGIUVWvvbguflhV` (resumed): user "çağ geçme ve asker üretim maliyetlerini düzelt" — tune age costs + unit production costs + AI pacing + remaining red tests (test_battlefield_visuals, test_nation_world, test_skirmish_naval, test_spawn_position_avoids_completed_walls). Owns data/ages, data/units costs, skirmish_ai_controller.gd, balance tools/tests/docs.
+- Lead next: wait for RALLY -> apply SETUP match snippet + verify hero/wall regressions; verify each agent's tests+shots; docs GAME_DESIGN/TESTING; QA round 3; commits.

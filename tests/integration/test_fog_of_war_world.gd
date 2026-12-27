@@ -7,6 +7,7 @@ const DEFAULT_OPTIONS: Dictionary = {
 	"auto_attack_enabled": false,
 	"fog_of_war_enabled": false,
 	"fog_start_explored": false,
+	"heroes_enabled": false,
 }
 
 
