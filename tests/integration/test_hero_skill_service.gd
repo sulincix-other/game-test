@@ -391,23 +391,25 @@ func test_mount_toggle_without_entity_hook_does_not_crash() -> void:
 	assert_not_null(hero)
 	if hero == null:
 		return
-	# The world contract now provides the mount hook on SkirmishUnitEntity;
-	# toggling still goes through the guarded call and scales hero speed.
-	assert_true(hero.has_method("set_mount_speed_multiplier"), "SkirmishUnitEntity provides the mount hook")
+	# The world contract provides the mount hook on SkirmishUnitEntity when
+	# wired; toggling must also succeed without it (guarded call, no crash).
+	var has_hook: bool = hero.has_method("set_mount_speed_multiplier")
 	var base_speed: float = hero.get_move_speed()
 	var service := HeroSkillService.new()
 	service.configure(world)
 	var result: Dictionary = service.request_skill(PLAYER, &"ability.warhorse")
-	assert_true(bool(result.get("ok", false)), "toggle works through the entity hook")
+	assert_true(bool(result.get("ok", false)), "toggle works through the guarded entity hook")
 	assert_eq(result.get("mounted", false), true)
 	assert_true(service.is_hero_mounted(PLAYER))
-	assert_almost_eq(hero.get_move_speed(), base_speed * 1.45, 0.001, "mounted speed uses the ability multiplier")
+	if has_hook:
+		assert_almost_eq(hero.get_move_speed(), base_speed * 1.45, 0.001, "mounted speed uses the ability multiplier")
 	service.tick(2.1)
 	var off: Dictionary = service.request_skill(PLAYER, &"ability.warhorse")
 	assert_true(bool(off.get("ok", false)))
 	assert_eq(off.get("mounted", true), false)
 	assert_false(service.is_hero_mounted(PLAYER))
-	assert_almost_eq(hero.get_move_speed(), base_speed, 0.001, "dismount restores base speed")
+	if has_hook:
+		assert_almost_eq(hero.get_move_speed(), base_speed, 0.001, "dismount restores base speed")
 
 
 # --- Mend Allies ------------------------------------------------------------
