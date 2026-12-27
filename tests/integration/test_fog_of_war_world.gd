@@ -41,7 +41,7 @@ func _create_world(options: Dictionary = {}) -> SkirmishWorld:
 
 func _camp(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	for building: BuildingEntity in world.get_buildings(player_id):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
 
@@ -112,7 +112,7 @@ func test_unexplored_start_lights_camp_and_hides_distant_enemy() -> void:
 	assert_true(world.is_entity_visible_to(ENEMY, enemy_militia))
 	assert_eq(world.get_visible_enemy_unit_ids(PLAYER).size(), 0, "no enemy units visible at start")
 	assert_almost_eq(world.get_entity_vision_range(own_militia), 9.0, 0.001)
-	assert_almost_eq(world.get_entity_vision_range(own_camp), 13.0, 0.001)
+	assert_almost_eq(world.get_entity_vision_range(own_camp), 15.0, 0.001)
 	assert_almost_eq(world.get_entity_vision_range(null), 0.0, 0.001)
 	assert_false(world.is_entity_visible_to(PLAYER, null))
 	assert_false(world.is_entity_visible_to(PLAYER, 999999))
@@ -158,17 +158,19 @@ func test_move_reveals_and_leaving_dims_to_explored() -> void:
 	var world: SkirmishWorld = await _create_world({"fog_of_war_enabled": true})
 	var militia: SkirmishUnitEntity = _first_unit(world, PLAYER, &"unit.militia")
 	var start: Vector3 = militia.global_position
-	var probe := Vector3(-20.94, 0.0, -14.98)
+	# Outside the starter town center (vision 15) + hero/worker coverage.
+	var far_post := Vector3(-2.0, 0.0, -24.0)
+	var probe := Vector3(-1.0, 0.0, -26.0)
 	assert_eq(world.get_fog_state_at(PLAYER, probe), FogGrid.STATE_UNEXPLORED, "probe unexplored at start")
-	assert_true(world.request_move(PLAYER, [militia.entity_id] as Array[int], Vector3(-18.0, 0.0, -14.0)))
-	_advance(world, 4.0)
-	assert_less_equal(_planar(militia.global_position, Vector3(-18.0, 0.0, -14.0)), 0.5, "militia reached far post")
+	assert_true(world.request_move(PLAYER, [militia.entity_id] as Array[int], far_post))
+	_advance(world, 8.0)
+	assert_less_equal(_planar(militia.global_position, far_post), 0.5, "militia reached far post")
 	assert_eq(militia.get_task(), SkirmishUnitEntity.TASK_IDLE)
 	assert_eq(world.get_fog_state_at(PLAYER, probe), FogGrid.STATE_VISIBLE, "moving unit reveals new area")
 	assert_true(world.is_position_visible_to(PLAYER, probe))
 	assert_true(world.is_position_explored_to(PLAYER, probe))
 	assert_true(world.request_move(PLAYER, [militia.entity_id] as Array[int], start))
-	_advance(world, 5.0)
+	_advance(world, 8.0)
 	assert_less_equal(_planar(militia.global_position, start), 0.5, "militia returned")
 	assert_eq(world.get_fog_state_at(PLAYER, probe), FogGrid.STATE_EXPLORED, "abandoned area dims to explored")
 	assert_true(world.is_position_explored_to(PLAYER, probe))
@@ -180,8 +182,10 @@ func test_enemy_hidden_until_vision_reaches_it() -> void:
 	var world: SkirmishWorld = await _create_world({"fog_of_war_enabled": true})
 	var militia: SkirmishUnitEntity = _first_unit(world, PLAYER, &"unit.militia")
 	var enemy_camp: BuildingEntity = _camp(world, ENEMY)
+	var enemy_pos := Vector3(0.0, 0.0, -25.0)
+	var scout_post := Vector3(4.0, 0.0, -20.0)
 	var enemy: SkirmishUnitEntity = world._spawn_unit(
-		ENEMY, &"unit.militia", Vector3(-20.5, 0.0, -16.0)
+		ENEMY, &"unit.militia", enemy_pos
 	) as SkirmishUnitEntity
 	assert_not_null(enemy)
 	assert_false(world.is_position_visible_to(PLAYER, enemy.global_position), "spawn hidden")
@@ -189,9 +193,9 @@ func test_enemy_hidden_until_vision_reaches_it() -> void:
 	assert_false(world.is_entity_visible_to(PLAYER, enemy))
 	assert_false(world.get_visible_enemy_unit_ids(PLAYER).has(enemy.entity_id))
 	assert_false(world.is_entity_visible_to(PLAYER, enemy_camp), "enemy building hidden")
-	assert_true(world.request_move(PLAYER, [militia.entity_id] as Array[int], Vector3(-15.0, 0.0, -13.0)))
-	_advance(world, 4.0)
-	assert_less_equal(_planar(militia.global_position, Vector3(-15.0, 0.0, -13.0)), 0.5, "scout arrived")
+	assert_true(world.request_move(PLAYER, [militia.entity_id] as Array[int], scout_post))
+	_advance(world, 7.0)
+	assert_less_equal(_planar(militia.global_position, scout_post), 0.5, "scout arrived")
 	assert_true(world.is_position_visible_to(PLAYER, enemy.global_position), "enemy position revealed")
 	assert_true(world.is_position_explored_to(PLAYER, enemy.global_position))
 	assert_true(world.is_entity_visible_to(PLAYER, enemy), "enemy now visible")
@@ -238,7 +242,7 @@ func test_fog_start_explored_marks_all_explored_and_camp_visible() -> void:
 	assert_false(world.is_entity_visible_to(PLAYER, enemy_militia))
 	assert_eq(world.get_visible_enemy_unit_ids(PLAYER).size(), 0)
 	assert_eq(world.get_fog_state_at(PLAYER, own_camp.global_position), FogGrid.STATE_VISIBLE, "camp lit over explored")
-	assert_eq(grid.get_state_at(Vector3(-21.0, 0.0, -18.0)), FogGrid.STATE_EXPLORED, "far corner remembered")
+	assert_eq(grid.get_state_at(Vector3(28.0, 0.0, 25.0)), FogGrid.STATE_EXPLORED, "far corner remembered")
 	assert_true(world.is_entity_visible_to(PLAYER, own_camp), "own camp visible")
 	assert_true(world.is_entity_visible_to(PLAYER, _first_unit(world, PLAYER, &"unit.militia")))
 

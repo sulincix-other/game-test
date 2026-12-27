@@ -6,11 +6,20 @@ const PLAYABLE: Rect2 = Rect2(0.0, 0.0, 20.0, 20.0)
 
 
 class StubMap extends Node3D:
+	var water_enabled: bool = false
+	var water_surface_y: float = 0.0
+
 	func get_playable_bounds() -> Rect2:
 		return PLAYABLE
 
 	func get_ground_height(world_position: Vector3) -> float:
 		return world_position.x * 0.1 + world_position.z * 0.05
+
+	func has_water() -> bool:
+		return water_enabled
+
+	func get_water_surface_y() -> float:
+		return water_surface_y
 
 
 class FogStubWorld extends Node3D:
@@ -38,6 +47,8 @@ class FogStubWorld extends Node3D:
 	func get_selectables() -> Array[Node3D]:
 		return selectables.duplicate()
 
+	var allied_ids: Array[int] = []
+
 	func is_entity_visible_to(player_id: int, entity_or_id: Variant) -> bool:
 		if not fog_enabled:
 			return true
@@ -45,8 +56,13 @@ class FogStubWorld extends Node3D:
 			var node: Node3D = entity_or_id as Node3D
 			var owner_raw: Variant = node.get("owner_player_id")
 			var owner_id: int = int(owner_raw) if owner_raw != null else 0
+			if owner_id > 0 and owner_id != player_id and allied_ids.has(owner_id):
+				return true
 			return service.is_entity_visible(player_id, owner_id, node.global_position)
 		return service.is_position_visible(player_id, Vector3(0.0, 0.0, 0.0))
+
+	func get_allied_player_ids(player_id: int) -> Array[int]:
+		return allied_ids.duplicate()
 
 	func is_position_visible_to(player_id: int, world_position: Vector3) -> bool:
 		return service.is_position_visible(player_id, world_position)
@@ -96,6 +112,11 @@ class StubEntity extends Node3D:
 	var selectable: bool = true
 	var visual_root: Node3D = null
 	var indicator: Node3D = null
+	var definition: BuildingDefinition = null
+	var constructed: bool = true
+	var construction_progress: float = 1.0
+	var health: float = 100.0
+	var max_health: float = 100.0
 
 	func _init() -> void:
 		visual_root = Node3D.new()
@@ -138,6 +159,24 @@ class StubEntity extends Node3D:
 	func get_display_name() -> String:
 		return "Stub"
 
+	func get_definition() -> BuildingDefinition:
+		return definition
+
+	func is_constructed() -> bool:
+		return constructed
+
+	func get_construction_progress() -> float:
+		return construction_progress
+
+	func get_health() -> float:
+		return health
+
+	func get_max_health() -> float:
+		return max_health
+
+	func get_footprint_radius() -> float:
+		return definition.get_footprint_radius() if definition != null else 1.0
+
 
 func _make_controller(world: FogStubWorld, map: StubMap) -> FogOfWarController:
 	var controller := FogOfWarController.new()
@@ -163,6 +202,8 @@ func test_overlay_mesh_follows_terrain_bounds_and_material() -> void:
 	var world := FogStubWorld.new()
 	add_root_node(world)
 	var map := StubMap.new()
+	map.water_enabled = true
+	map.water_surface_y = 1.2
 	add_root_node(map)
 	var controller: FogOfWarController = _make_controller(world, map)
 	assert_true(controller.is_active(), "fog enabled by world")
@@ -187,17 +228,42 @@ func test_overlay_mesh_follows_terrain_bounds_and_material() -> void:
 	assert_eq(indices.size(), cols * rows * 6, "two triangles per quad")
 	for probe: int in [0, cols / 2, cols, (cols + 1) * rows + 3, vertices.size() - 1]:
 		var vertex: Vector3 = vertices[probe]
-		var expected_y: float = map.get_ground_height(Vector3(vertex.x, 0.0, vertex.z)) + FogOfWarController.OVERLAY_HEIGHT_OFFSET
-		assert_almost_eq(vertex.y, expected_y, 0.001, "vertex follows terrain + offset")
+		var ground_y: float = map.get_ground_height(Vector3(vertex.x, 0.0, vertex.z))
+		var expected_y: float = maxf(ground_y, map.get_water_surface_y()) + FogOfWarController.OVERLAY_HEIGHT_OFFSET
+		assert_almost_eq(vertex.y, expected_y, 0.001, "vertex follows terrain/water + offset")
 		assert_almost_eq(normals[probe].y, 1.0, 0.001, "up-facing normal")
 		assert_almost_eq(normals[probe].x, 0.0, 0.001)
 		assert_almost_eq(normals[probe].z, 0.0, 0.001)
-		assert_true(uvs[probe].x >= 0.0 and uvs[probe].x <= 1.0 and uvs[probe].y >= 0.0 and uvs[probe].y <= 1.0, "uv normalized")
+		# UVs span the FogGrid bounds (playable), not the grown overlay margin.
+		var expected_uv := Vector2(
+			(vertex.x - PLAYABLE.position.x) / PLAYABLE.size.x,
+			(vertex.z - PLAYABLE.position.y) / PLAYABLE.size.y
+		)
+		assert_almost_eq(uvs[probe].x, expected_uv.x, 0.001, "uv aligns with grid bounds x")
+		assert_almost_eq(uvs[probe].y, expected_uv.y, 0.001, "uv aligns with grid bounds z")
 	assert_true(expected_bounds.has_point(Vector2(vertices[0].x, vertices[0].z)), "first vertex inside overlay bounds")
+	assert_eq(controller.get_uv_bounds(), PLAYABLE, "uv bounds equal grid bounds")
+	var water_raised: bool = false
+	for vertex: Vector3 in vertices:
+		var ground_y: float = map.get_ground_height(Vector3(vertex.x, 0.0, vertex.z))
+		if ground_y < map.get_water_surface_y() and is_equal_approx(vertex.y, map.get_water_surface_y() + FogOfWarController.OVERLAY_HEIGHT_OFFSET):
+			water_raised = true
+			break
+	assert_true(water_raised, "low terrain over water is raised to water surface")
 	assert_true(overlay.material_override is ShaderMaterial, "shader material applied")
 	var material: ShaderMaterial = overlay.material_override as ShaderMaterial
 	assert_not_null(material.shader, "overlay shader loaded")
-	assert_eq(material.render_priority, 1, "drawn above ground")
+	assert_greater(material.render_priority, 2.0, "drawn after transparent water/aura layers")
+	assert_true((material.shader as Shader).code.contains("fog_disabled"), "shader ignores scene fog haze")
+	var unexplored: Color = material.get_shader_parameter("unexplored_color") as Color
+	var explored: Color = material.get_shader_parameter("explored_color") as Color
+	assert_almost_eq(unexplored.r, 0.0, 0.001, "unexplored pure black R")
+	assert_almost_eq(unexplored.g, 0.0, 0.001, "unexplored pure black G")
+	assert_almost_eq(unexplored.b, 0.0, 0.001, "unexplored pure black B")
+	assert_almost_eq(unexplored.a, 1.0, 0.001, "unexplored fully opaque")
+	assert_true(explored.a > 0.0 and explored.a < 1.0, "explored veil translucent")
+	assert_true(explored.r + explored.g + explored.b < 0.6, "explored veil dark but readable")
+	assert_true(explored.get_luminance() > 0.05, "explored veil distinct from pure black")
 
 
 func test_texture_maps_visible_explored_unexplored_and_caches_revision() -> void:
@@ -523,3 +589,239 @@ func test_input_controller_pick_and_attack_guard_hidden_enemies() -> void:
 	var rect := Rect2(Vector2(-2000.0, -2000.0), Vector2(4000.0, 4000.0))
 	var boxed: Array = controller._collect_units_in_screen_rect(rect)
 	assert_true(boxed.has(own), "own unit box-selectable")
+
+
+func _building_definition() -> BuildingDefinition:
+	var definition := BuildingDefinition.new()
+	definition.building_id = &"building.barracks"
+	definition.model_key = &"building.barracks"
+	definition.footprint = Vector2(3.0, 3.0)
+	definition.max_health = 800.0
+	return definition
+
+
+func _scenery_mesh(node_name: String, local_position: Vector3, size: Vector3 = Vector3.ONE) -> MeshInstance3D:
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = node_name
+	var box := BoxMesh.new()
+	box.size = size
+	mesh_instance.mesh = box
+	mesh_instance.position = local_position
+	return mesh_instance
+
+
+func _make_scenery_map() -> StubMap:
+	var map := StubMap.new()
+	add_root_node(map)
+	var dressing := Node3D.new()
+	dressing.name = "Dressing"
+	map.add_child(dressing)
+	var broadleaf := Node3D.new()
+	broadleaf.name = "Broadleaf_01"
+	broadleaf.position = Vector3(15.0, 0.0, 15.0)
+	dressing.add_child(broadleaf)
+	broadleaf.add_child(_scenery_mesh("Canopy", Vector3(0.0, 2.0, 0.0), Vector3(2.0, 3.0, 2.0)))
+	# MultiMesh: one instance in the visible cell, one in the far fog cell.
+	var mm_instance := MultiMeshInstance3D.new()
+	mm_instance.name = "GrassMultiMesh"
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.mesh = BoxMesh.new()
+	multimesh.instance_count = 2
+	multimesh.set_instance_transform(0, Transform3D(Basis.IDENTITY, Vector3(2.0, 0.0, 2.0)))
+	multimesh.set_instance_transform(1, Transform3D(Basis.IDENTITY, Vector3(18.0, 0.0, 18.0)))
+	mm_instance.multimesh = multimesh
+	dressing.add_child(mm_instance)
+	# NavigationRegion3D: TerrainBody must never hide; Pine_01 is scenery.
+	var nav := NavigationRegion3D.new()
+	nav.name = "NavigationRegion3D"
+	map.add_child(nav)
+	var terrain_body := StaticBody3D.new()
+	terrain_body.name = "TerrainBody"
+	nav.add_child(terrain_body)
+	terrain_body.add_child(_scenery_mesh("TerrainMesh", Vector3.ZERO, Vector3(20.0, 0.1, 20.0)))
+	var pine := StaticBody3D.new()
+	pine.name = "Pine_01"
+	pine.position = Vector3(16.0, 0.0, 16.0)
+	nav.add_child(pine)
+	pine.add_child(_scenery_mesh("Trunk", Vector3(0.0, 1.0, 0.0), Vector3(0.4, 2.0, 0.4)))
+	# WaterPolish: flat water surface stays, prop cluster hides.
+	var water := Node3D.new()
+	water.name = "WaterPolish"
+	map.add_child(water)
+	var lake_water := _scenery_mesh("LakeWater", Vector3.ZERO, Vector3(18.0, 0.01, 18.0))
+	water.add_child(lake_water)
+	var lake_rocks := _scenery_mesh("LakeRocks", Vector3(15.0, 0.0, 15.0), Vector3(1.0, 1.0, 1.0))
+	water.add_child(lake_rocks)
+	var backdrop := _scenery_mesh("Backdrop", Vector3.ZERO, Vector3(60.0, 10.0, 60.0))
+	map.add_child(backdrop)
+	return map
+
+
+func test_presenter_ghosts_last_seen_building_and_destroyed_unseen() -> void:
+	var world := FogStubWorld.new()
+	add_root_node(world)
+	var map := StubMap.new()
+	add_root_node(map)
+	world.reveal(1, Vector3(3.0, 0.0, 3.0), 4.0)
+	var definition: BuildingDefinition = _building_definition()
+	var building: StubEntity = _add_entity(world, 201, 2, Vector3(3.0, 0.0, 3.0), &"building")
+	building.definition = definition
+	building.constructed = false
+	building.construction_progress = 0.5
+	building.max_health = 800.0
+	building.health = 400.0
+	var presenter := FogVisibilityPresenter.new()
+	assert_true(presenter.is_auto_processing(), "auto-process default on")
+	add_root_node(presenter)
+	presenter.configure(world, map, 1)
+	presenter.set_auto_process(false)
+	presenter.update_now()
+	assert_true(presenter.is_active())
+	assert_true(presenter.has_snapshot(201), "visible hostile building captured")
+	assert_false(presenter.has_ghost(201), "no ghost while currently visible")
+	assert_false(presenter.is_entity_hidden_by_fog(building), "visible building not fog-hidden")
+	# Leaving vision turns the live building into a frozen last-seen ghost.
+	world.reveal(1, Vector3(18.0, 0.0, 18.0), 1.0)
+	presenter.update_now()
+	assert_true(presenter.is_entity_hidden_by_fog(building), "out-of-sight building fog-hidden")
+	assert_true(presenter.has_ghost(201), "ghost shown while explored-not-visible")
+	var ghost: FogBuildingGhost = presenter.get_ghost(201)
+	assert_not_null(ghost)
+	assert_true(ghost.is_built(), "ghost visual built")
+	assert_eq(ghost.owner_player_id, 2, "ghost keeps owner")
+	assert_eq(ghost.definition, definition, "ghost keeps definition")
+	assert_almost_eq(ghost.get_construction_progress(), 0.5, 0.001, "ghost keeps progress")
+	assert_false(ghost.is_constructed(), "ghost keeps under-construction state")
+	assert_almost_eq(ghost.get_health(), 400.0, 0.001, "ghost keeps health")
+	assert_true(ghost.global_position.is_equal_approx(Vector3(3.0, 0.0, 3.0)), "ghost at last-seen position")
+	assert_false(ghost.is_processing(), "ghost does not tick")
+	# Live building changes while unseen must not update the frozen ghost.
+	building.constructed = true
+	building.construction_progress = 1.0
+	building.health = 800.0
+	building.rotation.y = 0.75
+	presenter.update_now()
+	assert_almost_eq(ghost.get_construction_progress(), 0.5, 0.001, "ghost frozen progress")
+	assert_false(ghost.is_constructed(), "ghost frozen construction state")
+	assert_almost_eq(ghost.get_health(), 400.0, 0.001, "ghost frozen health")
+	# Re-scouting removes the ghost and refreshes the snapshot from live state.
+	world.reveal(1, Vector3(3.0, 0.0, 3.0), 4.0)
+	presenter.update_now()
+	assert_false(presenter.has_ghost(201), "ghost removed once re-scouted")
+	assert_true(presenter.has_snapshot(201), "snapshot refreshed")
+	# Hide again -> new ghost shows the updated last-seen state.
+	world.reveal(1, Vector3(18.0, 0.0, 18.0), 1.0)
+	presenter.update_now()
+	var ghost_updated: FogBuildingGhost = presenter.get_ghost(201)
+	assert_not_null(ghost_updated, "updated ghost shown")
+	assert_true(ghost_updated.is_constructed(), "updated ghost constructed")
+	assert_almost_eq(ghost_updated.get_health(), 800.0, 0.001, "updated ghost health")
+	assert_almost_eq(ghost_updated.rotation.y, 0.75, 0.001, "updated ghost rotation")
+	# Destroyed while unseen: ghost persists until the cell is re-scouted.
+	world.selectables.erase(building)
+	world.entity_removed.emit(201)
+	assert_true(presenter.has_ghost(201), "destroyed-unseen ghost persists")
+	assert_true(presenter.is_snapshot_destroyed_unseen(201), "snapshot flagged destroyed unseen")
+	presenter.update_now()
+	assert_true(presenter.has_ghost(201), "ghost still persists without vision")
+	world.reveal(1, Vector3(3.0, 0.0, 3.0), 4.0)
+	presenter.update_now()
+	assert_false(presenter.has_ghost(201), "ghost cleared on re-scout")
+	assert_false(presenter.has_snapshot(201), "destroyed snapshot cleared on re-scout")
+	# Destroyed while visible: no ghost is kept.
+	var visible_building: StubEntity = _add_entity(world, 202, 2, Vector3(3.0, 0.0, 3.0), &"building")
+	visible_building.definition = definition
+	visible_building.health = 800.0
+	visible_building.max_health = 800.0
+	presenter.update_now()
+	assert_true(presenter.has_snapshot(202), "second building seen")
+	world.selectables.erase(visible_building)
+	world.entity_removed.emit(202)
+	presenter.update_now()
+	assert_false(presenter.has_ghost(202), "witnessed destruction leaves no ghost")
+	assert_false(presenter.has_snapshot(202), "witnessed destruction clears snapshot")
+	# Fog disabled clears everything and ignores hostile buildings.
+	var hidden_building: StubEntity = _add_entity(world, 203, 2, Vector3(18.0, 0.0, 18.0), &"building")
+	hidden_building.definition = definition
+	presenter.update_now()
+	world.fog_enabled = false
+	presenter.update_now()
+	assert_false(presenter.is_active(), "fog off -> presenter inactive")
+	assert_eq(presenter.get_ghost_count(), 0, "fog off removes ghosts")
+	assert_eq(presenter.get_seen_count(), 0, "fog off clears snapshots")
+	assert_false(presenter.is_entity_hidden_by_fog(hidden_building), "fog off hides nothing")
+
+
+func test_presenter_ignores_own_and_allied_buildings() -> void:
+	var world := FogStubWorld.new()
+	add_root_node(world)
+	world.allied_ids = [3]
+	var map := StubMap.new()
+	add_root_node(map)
+	world.reveal(1, Vector3(2.0, 0.0, 2.0), 3.0)
+	var definition: BuildingDefinition = _building_definition()
+	var own: StubEntity = _add_entity(world, 301, 1, Vector3(18.0, 0.0, 18.0), &"building")
+	own.definition = definition
+	var ally: StubEntity = _add_entity(world, 302, 3, Vector3(18.0, 0.0, 18.0), &"building")
+	ally.definition = definition
+	var presenter := FogVisibilityPresenter.new()
+	add_root_node(presenter)
+	presenter.configure(world, map, 1)
+	presenter.set_auto_process(false)
+	presenter.update_now()
+	assert_eq(presenter.get_ghost_count(), 0, "no ghost for own/allied buildings")
+	assert_false(presenter.has_snapshot(301), "own building not snapshotted")
+	assert_false(presenter.has_snapshot(302), "allied building not snapshotted")
+
+
+func test_presenter_hides_static_scenery_and_multimesh_instances() -> void:
+	var world := FogStubWorld.new()
+	add_root_node(world)
+	var map: StubMap = _make_scenery_map()
+	world.reveal(1, Vector3(3.0, 0.0, 3.0), 4.0)
+	var presenter := FogVisibilityPresenter.new()
+	add_root_node(presenter)
+	presenter.configure(world, map, 1)
+	presenter.set_auto_process(false)
+	presenter.update_now()
+	var canopy: MeshInstance3D = map.get_node("Dressing/Broadleaf_01/Canopy") as MeshInstance3D
+	var trunk: MeshInstance3D = map.get_node("NavigationRegion3D/Pine_01/Trunk") as MeshInstance3D
+	var terrain: MeshInstance3D = map.get_node("NavigationRegion3D/TerrainBody/TerrainMesh") as MeshInstance3D
+	var lake_water: MeshInstance3D = map.get_node("WaterPolish/LakeWater") as MeshInstance3D
+	var lake_rocks: MeshInstance3D = map.get_node("WaterPolish/LakeRocks") as MeshInstance3D
+	var backdrop: MeshInstance3D = map.get_node("Backdrop") as MeshInstance3D
+	var mm: MultiMeshInstance3D = map.get_node("Dressing/GrassMultiMesh") as MultiMeshInstance3D
+	assert_true(terrain.visible, "terrain mesh never hidden")
+	assert_true(lake_water.visible, "merged lake surface never hidden")
+	assert_true(backdrop.visible, "backdrop untouched")
+	assert_false(canopy.visible, "unexplored tree hidden")
+	assert_false(trunk.visible, "unexplored pine hidden")
+	assert_false(lake_rocks.visible, "unexplored water prop cluster hidden")
+	assert_greater(float(presenter.get_hidden_scenery_group_count()), 0.0, "scenery groups hidden")
+	assert_eq(presenter.get_multimesh_track_count(), 1, "decoration multimesh tracked")
+	assert_true(mm.multimesh != null, "multimesh node kept")
+	# Reveal all scenery anchors: groups and multimesh restore cleanly.
+	world.service.begin_update()
+	world.service.add_vision_source(1, Vector3(3.0, 0.0, 3.0), 4.0)
+	world.service.add_vision_source(1, Vector3(15.0, 0.0, 15.0), 4.0)
+	world.service.add_vision_source(1, Vector3(16.0, 0.0, 16.0), 4.0)
+	world.service.add_vision_source(1, Vector3(18.0, 0.0, 18.0), 2.0)
+	world.service.commit_update()
+	presenter.update_now()
+	assert_true(canopy.visible, "revealed tree restored")
+	assert_true(trunk.visible, "revealed pine restored")
+	assert_true(lake_rocks.visible, "revealed water props restored")
+	assert_eq(presenter.get_hidden_scenery_group_count(), 0, "no hidden scenery in vision")
+	# Explored-not-visible hides static scenery again; fog off restores all.
+	world.reveal(1, Vector3(3.0, 0.0, 3.0), 4.0)
+	presenter.update_now()
+	assert_false(canopy.visible, "explored tree hidden under veil")
+	assert_greater(float(presenter.get_hidden_scenery_group_count()), 0.0, "explored scenery hidden")
+	world.fog_enabled = false
+	presenter.update_now()
+	assert_true(canopy.visible, "fog off restores tree")
+	assert_true(trunk.visible, "fog off restores pine")
+	assert_true(lake_rocks.visible, "fog off restores water props")
+	assert_eq(presenter.get_hidden_scenery_group_count(), 0, "fog off unhides all scenery")
+	assert_eq(presenter.get_hidden_multimesh_instance_count(), 0, "fog off restores all multimesh instances")

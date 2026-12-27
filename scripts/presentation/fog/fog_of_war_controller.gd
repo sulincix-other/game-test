@@ -5,9 +5,14 @@ extends Node3D
 ## Builds a terrain-following, unshaded transparent mesh over the map's playable
 ## bounds (+ small margin) and drives it with an ImageTexture generated from the
 ## viewer's authoritative [FogGrid] (read through
-## world.get_visibility_service().get_grid(player_id)). The controller never
-## mutates gameplay state, adds no collision and consumes no input. When fog is
-## disabled by the world (or the world has no fog API) the overlay hides.
+## world.get_visibility_service().get_grid(player_id)). Vertex heights follow
+## the higher of ground and water surface so lakes, rivers and ocean archetypes
+## are covered too. Mesh UVs map world XZ onto the grid bounds (not the mesh
+## margin), and the shader renders outside-grid margin as unexplored black.
+##
+## The controller never mutates gameplay state, adds no collision and consumes
+## no input. When fog is disabled by the world (or the world has no fog API) the
+## overlay hides.
 ##
 ## Deterministic stepping: [method update_now] performs one refresh; with
 ## auto-process enabled `_process` refreshes every refresh interval seconds.
@@ -16,13 +21,16 @@ extends Node3D
 const SHADER_PATH: String = "res://scripts/presentation/fog/fog_of_war_overlay.gdshader"
 const OVERLAY_HEIGHT_OFFSET: float = 0.22
 const OVERLAY_MARGIN: float = 6.0
-const OVERLAY_CELL_SIZE: float = 2.0
-const MAX_OVERLAY_COLS: int = 128
-const MAX_OVERLAY_ROWS: int = 128
+const OVERLAY_CELL_SIZE: float = 1.0
+const MAX_OVERLAY_COLS: int = 256
+const MAX_OVERLAY_ROWS: int = 256
 const DEFAULT_REFRESH_INTERVAL: float = 0.1
 const MIN_REFRESH_INTERVAL: float = 0.01
 const MAX_REFRESH_INTERVAL: float = 10.0
 const OVERLAY_NODE_NAME: StringName = &"FogOverlay"
+## Unexplored: fully opaque pure black. Explored: dark translucent veil.
+const UNEXPLORED_COLOR: Color = Color(0.0, 0.0, 0.0, 1.0)
+const EXPLORED_COLOR: Color = Color(0.10, 0.13, 0.19, 0.42)
 
 var _world: Node3D = null
 var _map: Node3D = null
@@ -40,6 +48,7 @@ var _refresh_interval: float = DEFAULT_REFRESH_INTERVAL
 var _elapsed: float = 0.0
 var _overlay_bounds: Rect2 = Rect2()
 var _playable_bounds: Rect2 = Rect2()
+var _uv_bounds: Rect2 = Rect2()
 var _overlay_cols: int = 0
 var _overlay_rows: int = 0
 var _overlay_visible: bool = false
@@ -60,8 +69,8 @@ func _process(delta: float) -> void:
 
 
 ## Binds the controller to the skirmish [param world] (fog queries), [param map]
-## (playable bounds + ground heights) and local [param player_id]. Rebuilds the
-## overlay mesh and performs an immediate refresh.
+## (playable bounds + ground/water heights) and local [param player_id].
+## Rebuilds the overlay mesh and performs an immediate refresh.
 func configure(world: Node3D, map: Node3D, player_id: int = 1) -> void:
 	_world = world if world != null and is_instance_valid(world) else null
 	_map = map if map != null and is_instance_valid(map) else null
@@ -108,6 +117,11 @@ func get_overlay_bounds() -> Rect2:
 
 func get_playable_bounds() -> Rect2:
 	return _playable_bounds
+
+
+## Bounds the overlay texture UVs are normalized against (FogGrid bounds).
+func get_uv_bounds() -> Rect2:
+	return _uv_bounds
 
 
 func get_overlay_cols() -> int:
@@ -171,6 +185,7 @@ func update_now() -> void:
 	if grid == null or _overlay == null or _material == null:
 		_hide_overlay()
 		return
+	_sync_uv_bounds(grid)
 	var grid_id: int = grid.get_instance_id()
 	if _texture == null or grid_id != _last_grid_id or grid.get_revision() != _last_revision:
 		_rebuild_texture(grid)
@@ -208,6 +223,19 @@ func _resolve_grid() -> FogGrid:
 	return null
 
 
+## Rebuilds the overlay mesh when the grid bounds differ from the UV bounds the
+## mesh was built for (e.g. a world configured with bounds other than the map's).
+func _sync_uv_bounds(grid: FogGrid) -> void:
+	var grid_bounds: Rect2 = grid.get_bounds()
+	if grid_bounds.size.x <= 0.0 or grid_bounds.size.y <= 0.0:
+		return
+	if grid_bounds.is_equal_approx(_uv_bounds):
+		return
+	_uv_bounds = grid_bounds
+	if _overlay != null and _overlay.mesh != null and _overlay_cols > 0 and _overlay_rows > 0:
+		_overlay.mesh = _build_ground_mesh(_overlay_bounds, _overlay_cols, _overlay_rows)
+
+
 func _build_overlay() -> void:
 	if _overlay != null and is_instance_valid(_overlay):
 		if _overlay.get_parent() == self:
@@ -217,6 +245,7 @@ func _build_overlay() -> void:
 	_material = null
 	_overlay_bounds = Rect2()
 	_playable_bounds = Rect2()
+	_uv_bounds = Rect2()
 	_overlay_cols = 0
 	_overlay_rows = 0
 	if _map == null or not is_instance_valid(_map):
@@ -230,6 +259,12 @@ func _build_overlay() -> void:
 	if playable.size.x <= 0.0 or playable.size.y <= 0.0:
 		return
 	_playable_bounds = playable
+	_uv_bounds = playable
+	var grid: FogGrid = _resolve_grid()
+	if grid != null:
+		var grid_bounds: Rect2 = grid.get_bounds()
+		if grid_bounds.size.x > 0.0 and grid_bounds.size.y > 0.0:
+			_uv_bounds = grid_bounds
 	_overlay_bounds = playable.grow(OVERLAY_MARGIN)
 	_overlay_cols = clampi(int(ceil(_overlay_bounds.size.x / OVERLAY_CELL_SIZE)), 2, MAX_OVERLAY_COLS)
 	_overlay_rows = clampi(int(ceil(_overlay_bounds.size.y / OVERLAY_CELL_SIZE)), 2, MAX_OVERLAY_ROWS)
@@ -245,7 +280,12 @@ func _build_overlay() -> void:
 	var shader: Shader = load(SHADER_PATH) as Shader
 	if shader != null:
 		_material.shader = shader
-	_material.render_priority = 1
+	_material.set_shader_parameter("unexplored_color", UNEXPLORED_COLOR)
+	_material.set_shader_parameter("explored_color", EXPLORED_COLOR)
+	_material.set_shader_parameter("visible_alpha", 0.0)
+	# Drawn after every transparent water/aura/VFX layer so the shroud always
+	# owns non-visible terrain, lakes and ocean surfaces.
+	_material.render_priority = 50
 	instance.material_override = _material
 	instance.visible = false
 	add_child(instance)
@@ -260,17 +300,25 @@ func _build_ground_mesh(bounds: Rect2, cols: int, rows: int) -> ArrayMesh:
 	vertices.resize((cols + 1) * (rows + 1))
 	normals.resize((cols + 1) * (rows + 1))
 	uvs.resize((cols + 1) * (rows + 1))
+	var uv_origin: Vector2 = _uv_bounds.position
+	var uv_size: Vector2 = _uv_bounds.size
 	for iz: int in range(rows + 1):
 		var tz: float = float(iz) / float(rows)
 		var z: float = bounds.position.y + tz * bounds.size.y
 		for ix: int in range(cols + 1):
 			var tx: float = float(ix) / float(cols)
 			var x: float = bounds.position.x + tx * bounds.size.x
-			var y: float = _sample_ground_height(x, z) + OVERLAY_HEIGHT_OFFSET
+			var y: float = _sample_surface_height(x, z) + OVERLAY_HEIGHT_OFFSET
 			var index: int = ix + iz * (cols + 1)
 			vertices[index] = Vector3(x, y, z)
 			normals[index] = Vector3.UP
-			uvs[index] = Vector2(tx, tz)
+			# UV spans the FogGrid bounds, not the grown overlay bounds, so the
+			# texture lines up with authoritative cells; the shader treats
+			# coordinates outside [0, 1] (the margin) as unexplored black.
+			uvs[index] = Vector2(
+				(x - uv_origin.x) / uv_size.x,
+				(z - uv_origin.y) / uv_size.y
+			)
 	for iz: int in range(rows):
 		for ix: int in range(cols):
 			var top_left: int = ix + iz * (cols + 1)
@@ -289,6 +337,14 @@ func _build_ground_mesh(bounds: Rect2, cols: int, rows: int) -> ArrayMesh:
 	return mesh
 
 
+## Terrain height, raised to the water surface when the map has water so lakes,
+## rivers and ocean archetypes are covered by the shroud.
+func _sample_surface_height(x: float, z: float) -> float:
+	var ground: float = _sample_ground_height(x, z)
+	var water: float = _sample_water_surface_height()
+	return maxf(ground, water) if is_finite(water) else ground
+
+
 func _sample_ground_height(x: float, z: float) -> float:
 	if _map == null or not is_instance_valid(_map) or not _map.has_method("get_ground_height"):
 		return 0.0
@@ -296,6 +352,21 @@ func _sample_ground_height(x: float, z: float) -> float:
 	if (raw is float or raw is int) and is_finite(float(raw)):
 		return float(raw)
 	return 0.0
+
+
+func _sample_water_surface_height() -> float:
+	if _map == null or not is_instance_valid(_map):
+		return -INF
+	if _map.has_method("has_water"):
+		var has_water_raw: Variant = _map.call("has_water")
+		if has_water_raw is bool and not bool(has_water_raw):
+			return -INF
+	if not _map.has_method("get_water_surface_y"):
+		return -INF
+	var raw: Variant = _map.call("get_water_surface_y")
+	if (raw is float or raw is int) and is_finite(float(raw)):
+		return float(raw)
+	return -INF
 
 
 func _rebuild_texture(grid: FogGrid) -> void:
