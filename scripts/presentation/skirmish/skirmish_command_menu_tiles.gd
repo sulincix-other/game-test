@@ -166,14 +166,14 @@ static func create_tile_button(tile: Dictionary, size: Vector2) -> Button:
 		decor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		decor.set_anchors_preset(Control.PRESET_FULL_RECT)
 		button.add_child(decor)
-		var tag := _make_label("UpgradeTag", 7, UPGRADE_GOLD_BRIGHT)
+		var tag := _make_label("UpgradeTag", 6, UPGRADE_GOLD_BRIGHT)
 		tag.anchor_left = 1.0
 		tag.anchor_top = 0.0
 		tag.anchor_right = 1.0
 		tag.anchor_bottom = 0.0
-		tag.offset_left = -47.0
+		tag.offset_left = -53.0
 		tag.offset_top = 2.0
-		tag.offset_right = -5.0
+		tag.offset_right = -17.0
 		tag.offset_bottom = 12.0
 		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -365,6 +365,67 @@ static func _make_bar(node_name: String, height: float) -> ProgressBar:
 	bar.add_theme_stylebox_override("background", bg)
 	bar.add_theme_stylebox_override("fill", fg)
 	return bar
+
+
+static func _upgrade_cost_backing() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.075, 0.052, 0.024, 0.86)
+	style.border_color = Color(0.92, 0.73, 0.36, 0.55)
+	style.border_width_left = 1
+	style.border_width_top = 1
+	style.border_width_right = 1
+	style.border_width_bottom = 1
+	style.corner_radius_top_left = 3
+	style.corner_radius_top_right = 3
+	style.corner_radius_bottom_left = 3
+	style.corner_radius_bottom_right = 3
+	style.anti_aliasing = true
+	return style
+
+
+## Warm radial halo drawn behind the upgrade render so the model sits in a glow.
+class UpgradeTileBackdrop extends Control:
+	func _draw() -> void:
+		var center := Vector2(size.x * 0.5, 25.0)
+		draw_circle(center, 28.0, Color(1.0, 0.72, 0.28, 0.10))
+		draw_circle(center, 20.0, Color(1.0, 0.80, 0.40, 0.13))
+		draw_circle(center, 12.0, Color(1.0, 0.90, 0.62, 0.14))
+		draw_rect(Rect2(2.0, 1.0, size.x - 4.0, 48.0), Color(1.0, 0.80, 0.42, 0.05), true)
+
+
+## Gold frame, corner brackets, chevron badge and UPGRADE tag pill overlay.
+class UpgradeTileDecor extends Control:
+	func _draw() -> void:
+		var w: float = size.x
+		var h: float = size.y
+		var gold := Color(1.0, 0.82, 0.42, 0.92)
+		var bright := Color(1.0, 0.95, 0.74, 1.0)
+		var soft := Color(1.0, 0.80, 0.40, 0.45)
+		draw_rect(Rect2(1.5, 1.5, w - 3.0, h - 3.0), soft, false, 1.0)
+		# Bright corner brackets (L-shaped accent strokes).
+		var arm: float = 9.0
+		var inset: float = 2.0
+		draw_line(Vector2(inset, inset + arm), Vector2(inset, inset), bright, 2.0, true)
+		draw_line(Vector2(inset, inset), Vector2(inset + arm, inset), bright, 2.0, true)
+		draw_line(Vector2(w - inset - arm, inset), Vector2(w - inset, inset), bright, 2.0, true)
+		draw_line(Vector2(w - inset, inset), Vector2(w - inset, inset + arm), bright, 2.0, true)
+		draw_line(Vector2(inset, h - inset - arm), Vector2(inset, h - inset), gold, 2.0, true)
+		draw_line(Vector2(inset, h - inset), Vector2(inset + arm, h - inset), gold, 2.0, true)
+		draw_line(Vector2(w - inset - arm, h - inset), Vector2(w - inset, h - inset), gold, 2.0, true)
+		draw_line(Vector2(w - inset, h - inset - arm), Vector2(w - inset, h - inset), gold, 2.0, true)
+		# Tag pill behind the UPGRADE label (top centre, clear of lock/badge).
+		var pill := Rect2(w * 0.5 - 18.0, 1.5, 36.0, 10.5)
+		draw_rect(pill, Color(0.085, 0.055, 0.022, 0.86), true)
+		draw_rect(pill, Color(1.0, 0.82, 0.42, 0.85), false, 1.0)
+		draw_line(Vector2(pill.position.x + 4.0, pill.position.y + 1.5), Vector2(pill.end.x - 4.0, pill.position.y + 1.5), Color(1.0, 0.95, 0.74, 0.35), 1.0, true)
+		# Up-chevron badge in the lower-left render corner.
+		var badge_center := Vector2(12.0, 39.0)
+		draw_circle(badge_center, 8.5, Color(0.10, 0.066, 0.025, 0.94))
+		draw_arc(badge_center, 8.0, 0.0, TAU, 20, gold, 1.5, true)
+		for dy: float in [1.6, -2.4]:
+			draw_polyline(PackedVector2Array([
+				Vector2(8.4, 39.4 + dy), Vector2(12.0, 35.8 + dy), Vector2(15.6, 39.4 + dy),
+			]), bright, 1.8, true)
 
 
 static func _clear_children(node: Node) -> void:

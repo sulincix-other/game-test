@@ -1,0 +1,406 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/menus/game_setup.gd" id="1_setup"]
+
+[sub_resource type="StyleBoxFlat" id="StyleCard"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(0.055, 0.08, 0.112, 0.97)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.8, 0.655, 0.37, 0.5)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+shadow_color = Color(0, 0, 0, 0.45)
+shadow_size = 16
+shadow_offset = Vector2(0, 5)
+
+[sub_resource type="StyleBoxFlat" id="StyleBackNormal"]
+content_margin_left = 26.0
+content_margin_top = 10.0
+content_margin_right = 26.0
+content_margin_bottom = 11.0
+bg_color = Color(0.79, 0.64, 0.35, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.98, 0.91, 0.72, 0.92)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+shadow_color = Color(0, 0, 0, 0.35)
+shadow_size = 8
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="StyleBoxFlat" id="StyleBackHover"]
+content_margin_left = 26.0
+content_margin_top = 10.0
+content_margin_right = 26.0
+content_margin_bottom = 11.0
+bg_color = Color(0.9, 0.76, 0.45, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 0.96, 0.82, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+shadow_color = Color(0, 0, 0, 0.4)
+shadow_size = 10
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="StyleBoxFlat" id="StyleBackPressed"]
+content_margin_left = 26.0
+content_margin_top = 10.0
+content_margin_right = 26.0
+content_margin_bottom = 11.0
+bg_color = Color(0.66, 0.52, 0.27, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.98, 0.91, 0.72, 0.92)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="GameSetup" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 1
+script = ExtResource("1_setup")
+
+[node name="PageMargin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 44
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 44
+theme_override_constants/margin_bottom = 20
+
+[node name="Page" type="VBoxContainer" parent="PageMargin"]
+layout_mode = 2
+mouse_filter = 1
+theme_override_constants/separation = 10
+
+[node name="TopBar" type="HBoxContainer" parent="PageMargin/Page"]
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="KickerLabel" type="Label" parent="PageMargin/Page/TopBar"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.9)
+theme_override_font_sizes/font_size = 12
+text = "BANNERFALL  ·  SKIRMISH SETUP"
+
+[node name="TopSpacer" type="Control" parent="PageMargin/Page/TopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="TopHintLabel" type="Label" parent="PageMargin/Page/TopBar"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.62, 0.68, 0.74, 0.85)
+theme_override_font_sizes/font_size = 12
+text = "Esc — Back to Nation Select"
+
+[node name="Header" type="HBoxContainer" parent="PageMargin/Page"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 16
+
+[node name="HeaderText" type="VBoxContainer" parent="PageMargin/Page/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="TitleLabel" type="Label" parent="PageMargin/Page/Header/HeaderText"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.957, 0.867, 0.635, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.6)
+theme_override_constants/shadow_offset_x = 0
+theme_override_constants/shadow_offset_y = 3
+theme_override_constants/shadow_outline_size = 5
+theme_override_font_sizes/font_size = 36
+text = "Game Setup"
+
+[node name="SubtitleLabel" type="Label" parent="PageMargin/Page/Header/HeaderText"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.78, 0.815, 0.86, 0.95)
+theme_override_font_sizes/font_size = 15
+text = "Match rules, map size and seed — chosen before the battle and locked in once the match starts."
+
+[node name="HeaderNote" type="Label" parent="PageMargin/Page/Header"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.9)
+theme_override_font_sizes/font_size = 11
+text = "PRE-MATCH ONLY"
+horizontal_alignment = 2
+
+[node name="Body" type="HBoxContainer" parent="PageMargin/Page"]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 1
+theme_override_constants/separation = 16
+
+[node name="RulesCard" type="PanelContainer" parent="PageMargin/Page/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 0
+mouse_filter = 1
+theme_override_styles/panel = SubResource("StyleCard")
+
+[node name="RulesMargin" type="MarginContainer" parent="PageMargin/Page/Body/RulesCard"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 22
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 22
+theme_override_constants/margin_bottom = 20
+
+[node name="RulesColumn" type="VBoxContainer" parent="PageMargin/Page/Body/RulesCard/RulesMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="RulesTitle" type="Label" parent="PageMargin/Page/Body/RulesCard/RulesMargin/RulesColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.847, 0.722, 0.451, 1)
+theme_override_font_sizes/font_size = 13
+text = "MATCH RULES"
+
+[node name="RulesIntro" type="Label" parent="PageMargin/Page/Body/RulesCard/RulesMargin/RulesColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.72, 0.77, 0.82, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "Setup-only options for the next battle. They cannot be changed from the in-match Settings overlay."
+autowrap_mode = 3
+
+[node name="OptionsColumn" type="VBoxContainer" parent="PageMargin/Page/Body/RulesCard/RulesMargin/RulesColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="RulesNote" type="Label" parent="PageMargin/Page/Body/RulesCard/RulesMargin/RulesColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.64, 0.7, 0.76, 0.92)
+theme_override_font_sizes/font_size = 12
+text = "Saved automatically. Changes are snapshotted when a match starts, so later edits never alter a running battle."
+autowrap_mode = 3
+
+[node name="RightColumn" type="VBoxContainer" parent="PageMargin/Page/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 0
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="BattlefieldCard" type="PanelContainer" parent="PageMargin/Page/Body/RightColumn"]
+layout_mode = 2
+mouse_filter = 1
+theme_override_styles/panel = SubResource("StyleCard")
+
+[node name="BattlefieldMargin" type="MarginContainer" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 22
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 22
+theme_override_constants/margin_bottom = 20
+
+[node name="BattlefieldColumn" type="VBoxContainer" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="BattlefieldTitle" type="Label" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.847, 0.722, 0.451, 1)
+theme_override_font_sizes/font_size = 13
+text = "BATTLEFIELD"
+
+[node name="MapSizeHeader" type="Label" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.84, 0.86, 0.95)
+theme_override_font_sizes/font_size = 14
+text = "Map size"
+
+[node name="MapSizeRow" type="HBoxContainer" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="MapSizeDescription" type="Label" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.66, 0.72, 0.79, 0.94)
+theme_override_font_sizes/font_size = 12
+text = "2 Players — Compact duel valley for two rival camps. Up to 2 players."
+autowrap_mode = 3
+
+[node name="SeedHeader" type="Label" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.84, 0.86, 0.95)
+theme_override_font_sizes/font_size = 14
+text = "Map seed"
+
+[node name="SeedRow" type="HBoxContainer" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="SeedInput" type="LineEdit" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn/SeedRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 36)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 2
+placeholder_text = "Random"
+max_length = 10
+select_all_on_focus = true
+
+[node name="SeedRandomButton" type="Button" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn/SeedRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(92, 36)
+layout_mode = 2
+focus_mode = 2
+text = "Random"
+
+[node name="SeedRollButton" type="Button" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn/SeedRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(76, 36)
+layout_mode = 2
+focus_mode = 2
+text = "Roll"
+
+[node name="SeedHelp" type="Label" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.66, 0.72, 0.79, 0.94)
+theme_override_font_sizes/font_size = 12
+text = "Leave empty or press Random to roll a fresh seed when the match starts. Or enter a whole number from 1 to 2147483647."
+autowrap_mode = 3
+
+[node name="SeedErrorLabel" type="Label" parent="PageMargin/Page/Body/RightColumn/BattlefieldCard/BattlefieldMargin/BattlefieldColumn"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 18)
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.96, 0.64, 0.54, 1)
+theme_override_font_sizes/font_size = 12
+text = ""
+autowrap_mode = 3
+
+[node name="SummaryCard" type="PanelContainer" parent="PageMargin/Page/Body/RightColumn"]
+layout_mode = 2
+mouse_filter = 1
+theme_override_styles/panel = SubResource("StyleCard")
+
+[node name="SummaryMargin" type="MarginContainer" parent="PageMargin/Page/Body/RightColumn/SummaryCard"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 22
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 22
+theme_override_constants/margin_bottom = 18
+
+[node name="SummaryColumn" type="VBoxContainer" parent="PageMargin/Page/Body/RightColumn/SummaryCard/SummaryMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="SummaryTitle" type="Label" parent="PageMargin/Page/Body/RightColumn/SummaryCard/SummaryMargin/SummaryColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.847, 0.722, 0.451, 1)
+theme_override_font_sizes/font_size = 13
+text = "MATCH SUMMARY"
+
+[node name="SummaryLabel" type="Label" parent="PageMargin/Page/Body/RightColumn/SummaryCard/SummaryMargin/SummaryColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.91, 0.92, 0.9, 1)
+theme_override_font_sizes/font_size = 14
+text = "Map: 2 Players  ·  Seed: Random (rolled at match start)"
+autowrap_mode = 3
+
+[node name="SummaryNote" type="Label" parent="PageMargin/Page/Body/RightColumn/SummaryCard/SummaryMargin/SummaryColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.64, 0.7, 0.76, 0.92)
+theme_override_font_sizes/font_size = 12
+text = "Locked in when the match starts — later edits only apply to the following match."
+autowrap_mode = 3
+
+[node name="Footer" type="HBoxContainer" parent="PageMargin/Page"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="FooterHint" type="Label" parent="PageMargin/Page/Footer"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.78, 0.82, 0.86, 0.96)
+theme_override_font_sizes/font_size = 14
+text = "Match rules and map settings are checked again on the nation select screen before you start."
+
+[node name="BackButton" type="Button" parent="PageMargin/Page/Footer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(260, 48)
+layout_mode = 2
+focus_mode = 2
+theme_override_colors/font_color = Color(0.07, 0.09, 0.12, 1)
+theme_override_colors/font_hover_color = Color(0.05, 0.07, 0.1, 1)
+theme_override_colors/font_pressed_color = Color(0.05, 0.07, 0.1, 1)
+theme_override_colors/font_focus_color = Color(0.05, 0.07, 0.1, 1)
+theme_override_font_sizes/font_size = 16
+theme_override_styles/normal = SubResource("StyleBackNormal")
+theme_override_styles/hover = SubResource("StyleBackHover")
+theme_override_styles/pressed = SubResource("StyleBackPressed")
+theme_override_styles/focus = SubResource("StyleBackHover")
+text = "Back to Nation Select"

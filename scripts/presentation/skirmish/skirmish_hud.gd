@@ -100,7 +100,7 @@ const CONTROLS_HELP_ROWS: Array[Dictionary] = [
 
 
 var _world: Node3D = null
-var _building_thumbnails: BuildingThumbnailCache = null
+var _building_thumbnails: IconThumbnailCache = null
 var _hud_visible: bool = true
 var _input_blocked: bool = false
 var _controls_visible: bool = false
@@ -179,8 +179,8 @@ func _ready() -> void:
 	_result_overlay.visible = false
 	_hud_hidden_hint.visible = false
 	_setup_icons()
-	_building_thumbnails = BuildingThumbnailCache.new()
-	_building_thumbnails.name = "BuildingThumbnails"
+	_building_thumbnails = IconThumbnailCache.new()
+	_building_thumbnails.name = "IconThumbnails"
 	add_child(_building_thumbnails)
 	_command_menu.set_thumbnail_cache(_building_thumbnails)
 	_command_menu.tile_pressed.connect(_on_menu_tile_pressed)

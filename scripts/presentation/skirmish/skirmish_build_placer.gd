@@ -92,7 +92,13 @@ func begin(building_id: StringName) -> bool:
 	var display_name: String = str(definition.get("display_name")).strip_edges()
 	if display_name.is_empty():
 		display_name = String(SkirmishHudFormat.BUILDING_DISPLAY_NAMES.get(building_id, String(building_id)))
-	feedback.emit("Placing %s — left-click valid ground, right-click or Esc to cancel." % display_name, false)
+	if is_wall_placement():
+		feedback.emit(
+			"Placing %s — left-click one wall or drag a line, right-click or Esc to cancel." % display_name,
+			false
+		)
+	else:
+		feedback.emit("Placing %s — left-click valid ground, right-click or Esc to cancel." % display_name, false)
 	return true
 
 

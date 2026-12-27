@@ -345,13 +345,13 @@ max_length = 10
 alignment = 1
 select_all_on_focus = true
 
-[node name="SeedRandomButton" type="Button" parent="PageMargin/Page/Header/StartSettings/SetupControlsRow"]
+[node name="SeedRollButton" type="Button" parent="PageMargin/Page/Header/StartSettings/SetupControlsRow"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 28)
 layout_mode = 2
 size_flags_vertical = 4
 focus_mode = 2
-text = "Random"
+text = "Roll"
 
 [node name="SetupSummaryLabel" type="Label" parent="PageMargin/Page/Header/StartSettings"]
 unique_name_in_owner = true

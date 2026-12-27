@@ -56,11 +56,11 @@ const TOWER_TIER_IDS: Array[StringName] = [
 const BUILD_PLAN: Array[Dictionary] = [
 	{"id": &"building.resource_camp", "count": 1},
 	{"id": &"building.barracks", "count": 1},
+	{"id": &"building.blacksmith", "count": 1},
+	{"id": &"building.workshop", "count": 1},
 	{"id": &"building.market", "count": 1},
 	{"id": &"building.dock", "count": 1},
 	{"id": &"building.archery_range", "count": 1},
-	{"id": &"building.blacksmith", "count": 1},
-	{"id": &"building.workshop", "count": 1},
 	{"id": &"building.siege_foundry", "count": 1},
 	{"id": &"building.command_post", "count": 1},
 	{"id": &"building.university", "count": 1},
@@ -96,7 +96,7 @@ const MAX_FIELD_TENDING_WORKERS: int = 2
 ## Nation-unique building slots in after the first core plan entries
 ## (Barracks, Resource Camp, Market, Dock) once its unlock age is reached and
 ## it is affordable, before optional late-plan and wave-2 structures.
-const NATION_UNIQUE_PLAN_ANCHOR: StringName = &"building.archery_range"
+const NATION_UNIQUE_PLAN_ANCHOR: StringName = &"building.blacksmith"
 const DOCK_SHORE_RING_OFFSET: float = 1.9
 const DOCK_SHORE_ANGLE_STEPS: int = 16
 const WARSHIP_IDS: Array[StringName] = [
@@ -106,6 +106,12 @@ const WARSHIP_IDS: Array[StringName] = [
 ## Armed trade ships the AI keeps afloat (trained only when the dock/shipyard lists them).
 const MERCHANT_COG_ID: StringName = &"unit.merchant_cog"
 const MAX_MERCHANT_COGS: int = 2
+## Campfire assault gate: fighters first destroy outlying buildings/units. They
+## only switch to the enemy Campfire once a real assault force exists or the
+## match has run long enough to force a conclusion (prevents 5-minute razes
+## that leave both sides stuck in Feudal without a Campfire to age from).
+const CAMPFIRE_ASSAULT_MIN_FIGHTERS: int = 8
+const CAMPFIRE_ASSAULT_SECONDS: float = 540.0
 
 var _world: SkirmishWorld = null
 var _player_id: int = 2
@@ -121,6 +127,7 @@ var _saving_drill_spent: bool = false
 var _ship_rotation: int = 0
 var _dock_rush_active: bool = false
 var _conversion_timer: float = CONVERSION_INTERVAL_SECONDS
+var _home_position: Vector3 = Vector3.INF
 
 
 func configure(world: SkirmishWorld, player_id: int = 2) -> void:
@@ -153,6 +160,10 @@ func reset_timers() -> void:
 	_ship_rotation = 0
 	_dock_rush_active = false
 	_conversion_timer = CONVERSION_INTERVAL_SECONDS
+	_home_position = Vector3.INF
+	var camp: BuildingEntity = _get_own_campfire()
+	if camp != null:
+		_home_position = camp.global_position
 
 
 ## Advances AI timers/decisions by [param delta] seconds. Called by the world
@@ -212,6 +223,7 @@ func _run_economy_step() -> void:
 	_assign_idle_workers()
 	_assign_idle_boats()
 	_assign_builders_to_unfinished()
+	_try_rebuild_campfire()
 	_try_age_progression()
 	if _try_start_dock_if_feudal():
 		return

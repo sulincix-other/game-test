@@ -28,6 +28,7 @@ blocks_movement = false
 upgrades_to = &""
 requires_water = false
 armor_type = &"fortified"
+aura_ability_id = &"ability.healing_aura"
 vision_range = 13.0
 role_summary = "Aurelith sanctum training the unique Dawnblade and Luminarch with a healing aura."
 prerequisite_buildings = Array[StringName]([&"building.healing_shrine"])

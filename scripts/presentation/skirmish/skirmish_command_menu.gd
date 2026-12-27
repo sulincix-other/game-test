@@ -781,10 +781,17 @@ func _apply_tile_visual(tile: Dictionary) -> void:
 		normal_key = "tile_selected"
 	elif dimmed or disabled:
 		normal_key = "tile_disabled"
-	button.add_theme_stylebox_override("normal", _styles[normal_key])
-	button.add_theme_stylebox_override("hover", _styles[normal_key] if normal_key != "tile_normal" else _styles["tile_hover"])
-	button.add_theme_stylebox_override("pressed", _styles["tile_pressed"])
-	button.add_theme_stylebox_override("disabled", _styles[normal_key])
+	if SkirmishCommandMenuTiles.is_upgrade_tile(tile):
+		var up_styles: Dictionary = SkirmishCommandMenuTiles.upgrade_styleboxes(normal_key)
+		button.add_theme_stylebox_override("normal", up_styles["normal"])
+		button.add_theme_stylebox_override("hover", up_styles["hover"])
+		button.add_theme_stylebox_override("pressed", up_styles["pressed"])
+		button.add_theme_stylebox_override("disabled", up_styles["disabled"])
+	else:
+		button.add_theme_stylebox_override("normal", _styles[normal_key])
+		button.add_theme_stylebox_override("hover", _styles[normal_key] if normal_key != "tile_normal" else _styles["tile_hover"])
+		button.add_theme_stylebox_override("pressed", _styles["tile_pressed"])
+		button.add_theme_stylebox_override("disabled", _styles[normal_key])
 	button.modulate = Color(0.60, 0.63, 0.68, 1.0) if dimmed else Color(1.0, 1.0, 1.0, 1.0)
 	var lock_icon: TextureRect = button.get_node_or_null(^"LockIcon") as TextureRect
 	if lock_icon != null:
@@ -809,31 +816,29 @@ func _apply_tile_visual(tile: Dictionary) -> void:
 		if bar.visible:
 			bar.value = clampf(progress, 0.0, 1.0)
 
-## Icon-key texture: cached 3D thumbnail for building keys (deferring a capture
-## when possible), else the 2D [SkirmishHudIcons] glyph.
+## Icon-key texture: cached 3D thumbnail for any icon category (deferring a
+## capture when possible), else the 2D [SkirmishHudIcons] glyph.
 func _resolve_icon_texture(icon_key: StringName) -> Texture2D:
 	if icon_key == &"":
 		return null
-	var definition: BuildingDefinition = _building_definition(icon_key)
-	if definition != null and _thumbnail_cache != null:
-		var thumbnail: Texture2D = _thumbnail_cache.get_texture(icon_key, definition)
+	if _thumbnail_cache != null:
+		var thumbnail: Texture2D = _thumbnail_cache.get_texture(icon_key, _building_definition(icon_key))
 		if thumbnail != null:
 			return thumbnail
 	return SkirmishHudIcons.get_icon(icon_key)
 
-## Tile render slot texture: building tiles prefer the cached 3D thumbnail of
-## their `building_id` (or building icon key) and fall back to the 2D icon.
+## Tile render slot texture: every tile category prefers its cached 3D
+## thumbnail (building/unit models or icon props) and falls back to the 2D icon.
 func _tile_render_texture(tile: Dictionary) -> Texture2D:
-	var building_id: StringName = StringName(str(tile.get("building_id", &"")))
-	if building_id == &"":
-		building_id = StringName(str(tile.get("icon_key", &"")))
-	if _thumbnail_cache != null:
-		var definition: BuildingDefinition = _building_definition(building_id)
-		if definition != null:
-			var thumbnail: Texture2D = _thumbnail_cache.get_texture(building_id, definition)
-			if thumbnail != null:
-				return thumbnail
-	return SkirmishHudIcons.get_icon(StringName(str(tile.get("icon_key", &"generic"))))
+	var icon_key: StringName = StringName(str(tile.get("icon_key", &"generic")))
+	var source_key: StringName = StringName(str(tile.get("building_id", &"")))
+	if source_key == &"":
+		source_key = icon_key
+	if source_key != &"" and _thumbnail_cache != null:
+		var thumbnail: Texture2D = _thumbnail_cache.get_texture(source_key, _building_definition(source_key))
+		if thumbnail != null:
+			return thumbnail
+	return SkirmishHudIcons.get_icon(icon_key)
 
 func _building_definition(item_id: StringName) -> BuildingDefinition:
 	if item_id == &"" or not String(item_id).begins_with("building."):

@@ -78,7 +78,7 @@ var _map_size_normal_style: StyleBoxFlat = null
 var _map_size_hover_style: StyleBoxFlat = null
 var _map_size_selected_style: StyleBoxFlat = null
 var _seed_input: LineEdit = null
-var _seed_random_button: Button = null
+var _seed_roll_button: Button = null
 var _seed_normal_style: StyleBoxFlat = null
 var _seed_focus_style: StyleBoxFlat = null
 var _seed_error_style: StyleBoxFlat = null
@@ -301,9 +301,9 @@ func get_seed_input() -> LineEdit:
 	return _seed_input
 
 
-func get_seed_random_button() -> Button:
+func get_seed_roll_button() -> Button:
 	_ensure_refs()
-	return _seed_random_button
+	return _seed_roll_button
 
 
 ## Parses seed text: empty/"Random" = 0 (rolled at Start), else 1..SEED_MAX.
@@ -435,7 +435,7 @@ func _ensure_refs() -> void:
 	_setup_summary_label = get_node_or_null(^"%SetupSummaryLabel") as Label
 	_map_size_row = get_node_or_null(^"%MapSizeRow") as HBoxContainer
 	_seed_input = get_node_or_null(^"%SeedInput") as LineEdit
-	_seed_random_button = get_node_or_null(^"%SeedRandomButton") as Button
+	_seed_roll_button = get_node_or_null(^"%SeedRollButton") as Button
 	for short_id: StringName in NATION_SHORTS:
 		var card: Button = get_node_or_null(NodePath("%%NationCard_%s" % String(short_id))) as Button
 		if card != null:
@@ -453,7 +453,7 @@ func _ensure_refs() -> void:
 		and _detail_roster != null and _status_label != null and _start_button != null
 		and _back_button != null and _card_buttons.size() == 5 and _enemy_buttons.size() == 5
 		and _game_setup_button != null and _setup_summary_label != null and _map_size_row != null
-		and _seed_input != null and _seed_random_button != null
+		and _seed_input != null and _seed_roll_button != null
 	)
 	if not _refs_ready:
 		push_error("NationSelect: required nodes are missing from nation_select.tscn.")
@@ -480,8 +480,8 @@ func _connect_signals() -> void:
 		_seed_input.focus_exited.connect(_on_seed_focus_exited)
 	if not _seed_input.text_changed.is_connected(_on_seed_text_changed):
 		_seed_input.text_changed.connect(_on_seed_text_changed)
-	if not _seed_random_button.pressed.is_connected(_on_seed_random_pressed):
-		_seed_random_button.pressed.connect(_on_seed_random_pressed)
+	if not _seed_roll_button.pressed.is_connected(_on_seed_random_pressed):
+		_seed_roll_button.pressed.connect(_on_seed_random_pressed)
 
 
 func _on_game_setup_pressed() -> void:
@@ -718,14 +718,14 @@ func _build_setup_controls() -> void:
 	_seed_input.add_theme_color_override("font_color", COLOR_TEXT)
 	_seed_input.add_theme_color_override("font_placeholder_color", Color(0.66, 0.71, 0.76, 0.9))
 	_seed_input.add_theme_color_override("caret_color", COLOR_BRASS_BRIGHT)
-	_seed_random_button.add_theme_font_size_override("font_size", 12)
-	_seed_random_button.add_theme_stylebox_override("normal", _map_size_normal_style)
-	_seed_random_button.add_theme_stylebox_override("hover", _map_size_hover_style)
-	_seed_random_button.add_theme_stylebox_override("pressed", _map_size_selected_style)
-	_seed_random_button.add_theme_stylebox_override("focus", _seed_focus_style)
+	_seed_roll_button.add_theme_font_size_override("font_size", 12)
+	_seed_roll_button.add_theme_stylebox_override("normal", _map_size_normal_style)
+	_seed_roll_button.add_theme_stylebox_override("hover", _map_size_hover_style)
+	_seed_roll_button.add_theme_stylebox_override("pressed", _map_size_selected_style)
+	_seed_roll_button.add_theme_stylebox_override("focus", _seed_focus_style)
 	for color_name: String in ["font_color", "font_hover_color", "font_focus_color"]:
-		_seed_random_button.add_theme_color_override(color_name, Color(0.88, 0.9, 0.92, 1.0))
-	_seed_random_button.add_theme_color_override("font_pressed_color", Color(0.08, 0.1, 0.13, 1.0))
+		_seed_roll_button.add_theme_color_override(color_name, Color(0.88, 0.9, 0.92, 1.0))
+	_seed_roll_button.add_theme_color_override("font_pressed_color", Color(0.08, 0.1, 0.13, 1.0))
 
 
 func _refresh_map_size_buttons() -> void:

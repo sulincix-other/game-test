@@ -121,7 +121,9 @@ static func resolve_model_key(building_id: StringName, definition: Variant) -> S
 			key = StringName(str(raw))
 	if key == &"":
 		key = building_id
-	if key == &"" or not PlaceholderModelFactory.is_known_key(key):
+	# Building cache only accepts building.* structure keys; unit/prop icon keys
+	# are resolved by the IconThumbnailCache subclass instead.
+	if key == &"" or not String(key).begins_with("building.") or not PlaceholderModelFactory.is_known_key(key):
 		return &""
 	return key
 

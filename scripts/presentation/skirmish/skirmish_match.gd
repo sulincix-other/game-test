@@ -35,6 +35,8 @@ var _animations: SkirmishAnimationController = null
 var _vfx: BattlefieldVfxController = null
 var _tree_fx: TreeFellingFxController = null
 var _visibility_culler: VisibilityCullingController = null
+var _rally_marker: SkirmishRallyMarker = null
+var _carry_indicators: SkirmishCarryIndicators = null
 var _backend_ready: bool = false
 var _match_over: bool = false
 var _winner_player_id: int = 0
@@ -106,6 +108,13 @@ func _ready() -> void:
 	_visibility_culler = VisibilityCullingController.new()
 	_visibility_culler.name = "VisibilityCulling"
 	add_child(_visibility_culler)
+	_rally_marker = SkirmishRallyMarker.new()
+	_rally_marker.name = "RallyMarker"
+	add_child(_rally_marker)
+	_carry_indicators = SkirmishCarryIndicators.new()
+	_carry_indicators.name = "CarryIndicators"
+	add_child(_carry_indicators)
+	_carry_indicators.configure(_world, LOCAL_PLAYER_ID)
 
 	_selection.selection_changed.connect(_on_selection_changed)
 	_build_placer.placement_mode_changed.connect(_on_placement_mode_changed)
@@ -295,6 +304,16 @@ func get_visibility_culler() -> VisibilityCullingController:
 	if _visibility_culler != null and is_instance_valid(_visibility_culler):
 		return _visibility_culler
 	return null
+
+
+## 3D rally flag shown for the selected own production building (presentation only).
+func get_rally_marker() -> SkirmishRallyMarker:
+	return _rally_marker
+
+
+## World-space carried-resource badges above own Workers (presentation only).
+func get_carry_indicators() -> SkirmishCarryIndicators:
+	return _carry_indicators
 
 
 func get_minimap() -> SkirmishMinimap:
@@ -704,6 +723,7 @@ func _connect_world_signals() -> void:
 		[&"age_advance_started", _on_world_age_advance_started],
 		[&"age_advanced", _on_world_age_advanced],
 		[&"building_upgraded", _on_world_building_upgraded],
+		[&"rally_point_changed", _on_world_rally_point_changed],
 		[&"unit_converted", _on_world_unit_converted],
 		[&"unit_conversion_reverted", _on_world_unit_conversion_reverted],
 	]
@@ -769,6 +789,10 @@ func _on_world_population_changed(player_id: int, used: int, cap: int) -> void:
 		return
 	_population = {"used": used, "cap": cap}
 	_hud.update_population(used, cap)
+
+
+func _on_world_rally_point_changed(_building_entity_id: int, _rally_point: Vector3) -> void:
+	_refresh_rally_marker()
 
 
 func _on_world_feedback(player_id: int, message: String, is_error: bool) -> void:
@@ -877,6 +901,10 @@ func _on_world_match_ended(winner_player_id: int) -> void:
 		_build_placer.cancel(false)
 	if _selection != null:
 		_selection.clear()
+	if _rally_marker != null:
+		_rally_marker.hide_marker()
+	if _carry_indicators != null:
+		_carry_indicators.clear_all()
 	_train_panel_signature = "0"
 	_selected_building_for_train = null
 	_worker_panel_signature = "0"
@@ -904,6 +932,7 @@ func _on_selection_changed() -> void:
 	_refresh_selection_card()
 	_sync_train_panel(true)
 	_sync_worker_panel(true)
+	_refresh_rally_marker()
 	_refresh_minimap()
 	if (
 		_build_placer != null and _build_placer.is_active()
@@ -1126,6 +1155,9 @@ func _sync_initial_state() -> void:
 	_update_build_hint()
 	_sync_progression()
 	_sync_combat_log()
+	_refresh_rally_marker()
+	if _carry_indicators != null:
+		_carry_indicators.refresh()
 	_refresh_minimap()
 
 
@@ -1141,7 +1173,40 @@ func _refresh_hud(force_train_panel: bool) -> void:
 	_update_build_hint()
 	_sync_progression()
 	_sync_combat_log()
+	_refresh_rally_marker()
+	if _carry_indicators != null:
+		_carry_indicators.refresh()
 	_refresh_minimap()
+
+
+## Shows the 3D rally flag on the first selected own completed production
+## building that has a stored server rally point; hidden otherwise (no
+## selection, match over, destroyed building, unset rally point).
+func _refresh_rally_marker() -> void:
+	if _rally_marker == null:
+		return
+	if _match_over or _selection == null or _world == null or not is_instance_valid(_world):
+		_rally_marker.hide_marker()
+		return
+	if not _world.has_method("has_rally_point") or not _world.has_method("get_rally_point"):
+		_rally_marker.hide_marker()
+		return
+	var team_color: Color = TeamColors.get_team_color(LOCAL_PLAYER_ID)
+	for building: Variant in _selection.get_owned_buildings(LOCAL_PLAYER_ID):
+		if building == null or typeof(building) != TYPE_OBJECT or not is_instance_valid(building):
+			continue
+		if not bool(building.call("is_alive")) or not bool(building.call("is_constructed")):
+			continue
+		if not SkirmishOrderRouter.is_production_building(building):
+			continue
+		var entity_id: int = int(building.get("entity_id"))
+		if not bool(_world.call("has_rally_point", entity_id)):
+			continue
+		var raw: Variant = _world.call("get_rally_point", entity_id)
+		if raw is Vector3 and (raw as Vector3).is_finite():
+			_rally_marker.show_at(raw as Vector3, team_color, entity_id)
+			return
+	_rally_marker.hide_marker()
 
 
 func _sync_progression() -> void:
@@ -1596,6 +1661,7 @@ func _apply_multi_selection_card(units: Array, has_own_worker: bool = false) -> 
 	var ids: Array[String] = []
 	var total_current: float = 0.0
 	var total_max: float = 0.0
+	var cargo: Dictionary = {}
 	for unit: Variant in units:
 		if unit == null or typeof(unit) != TYPE_OBJECT or not is_instance_valid(unit):
 			continue
@@ -1611,6 +1677,10 @@ func _apply_multi_selection_card(units: Array, has_own_worker: bool = false) -> 
 			role = StringName(str(definition.get("role")))
 		if bool(unit.call("is_worker")):
 			role = &"worker"
+			var carried_kind: StringName = StringName(str(unit.call("get_carried_kind")))
+			var carried_amount: int = int(unit.call("get_carried_amount"))
+			if carried_amount > 0 and carried_kind != &"":
+				cargo[carried_kind] = int(cargo.get(carried_kind, 0)) + carried_amount
 		roles.append(String(role).capitalize() if role != &"" else "Unit")
 		ids.append(str(int(unit.get("entity_id"))))
 		var icon_key: StringName = unit_id
@@ -1629,6 +1699,9 @@ func _apply_multi_selection_card(units: Array, has_own_worker: bool = false) -> 
 	var title: String = SkirmishHudFormat.format_multi_selection_title(names)
 	var health: String = "HP %s" % SkirmishHudFormat.format_health(total_current, total_max)
 	var status: String = "%s\nRight-click ground to move all  ·  Space — Focus selection" % SkirmishHudFormat.format_role_mix(roles)
+	var cargo_text: String = SkirmishOrderRouter.format_cargo_summary(cargo)
+	if not cargo_text.is_empty():
+		status = "%s\nCarrying: %s" % [status, cargo_text]
 	var overflow: int = maxi(units.size() - 16, 0)
 	var header_icon: StringName = &"action.focus"
 	if chips.size() == 1:
@@ -1715,6 +1788,8 @@ func _building_status_text(entity: Variant) -> String:
 			for unit_id: Variant in trains as Array:
 				names.append(_unit_display_name(StringName(str(unit_id))))
 			extras.append("Trains: %s" % ", ".join(names))
+			if _selection_has_rally_point(entity):
+				extras.append("Rally point set — right-click ground to move it")
 		var attack_damage: float = float(definition.get("attack_damage"))
 		if attack_damage > 0.0:
 			extras.append("Defense %d dmg" % int(round(attack_damage)))
@@ -1754,12 +1829,29 @@ func _field_status_line(entity: Variant, definition: Variant) -> String:
 	return "Field: %d/%d food  ·  Right-click with Workers to tend" % [remaining, capacity]
 
 
+## True when [param entity] is an own completed production building with a
+## stored server rally point.
+func _selection_has_rally_point(entity: Variant) -> bool:
+	if entity == null or typeof(entity) != TYPE_OBJECT or not is_instance_valid(entity):
+		return false
+	if int(entity.get("owner_player_id")) != LOCAL_PLAYER_ID:
+		return false
+	if not SkirmishOrderRouter.is_production_building(entity):
+		return false
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("has_rally_point"):
+		return false
+	return bool(_world.call("has_rally_point", int(entity.get("entity_id"))))
+
+
 func _unit_status_text(entity: Variant) -> String:
 	if bool(entity.call("is_worker")):
 		var task: StringName = StringName(str(entity.call("get_worker_task")))
 		var carried_kind: StringName = StringName(str(entity.call("get_carried_kind")))
 		var carried_amount: int = int(entity.call("get_carried_amount"))
 		var worker_status: String = SkirmishHudFormat.format_worker_status(task, carried_kind, carried_amount)
+		var carrying_line: String = SkirmishOrderRouter.format_carrying_line(carried_kind, carried_amount)
+		if not carrying_line.is_empty():
+			worker_status = "%s\n%s" % [carrying_line, worker_status]
 		if _worker_specialization(entity).is_empty():
 			return worker_status
 		var tradeoff: String = _worker_specialization_tradeoff_text(entity)

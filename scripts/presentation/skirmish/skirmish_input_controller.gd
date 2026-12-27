@@ -358,8 +358,9 @@ func handle_cancel() -> void:
 
 # --- Contextual right click --------------------------------------------------
 
-## Right-click: cancel build mode, or issue gather / attack / build / move orders
-## for the selected own units depending on the entity under the cursor.
+## Right-click: cancel build mode, or issue gather / deliver / field / build /
+## attack / move orders for selected own units. With no own units selected, own
+## buildings instead receive a rally-point order on the ground under the cursor.
 func handle_command(screen_position: Vector2) -> void:
 	if not _commands_enabled:
 		return
@@ -370,6 +371,8 @@ func handle_command(screen_position: Vector2) -> void:
 		return
 	var own_units: Array = _selection.get_owned_units(_local_player_id)
 	if own_units.is_empty():
+		if _try_command_building_rally(screen_position):
+			return
 		feedback.emit("Select your own units first.", true)
 		return
 	var unit_ids: Array[int] = SkirmishSelection.collect_entity_ids(own_units)
@@ -421,6 +424,17 @@ func handle_command(screen_position: Vector2) -> void:
 			and not worker_ids.is_empty()
 		):
 			_request_assign_build(worker_ids, target)
+			return
+		# Completed own drop-off (Campfire, Resource Camp, Dock, ...) + Workers:
+		# deliver whatever they carry there (the world rejects empty cargo).
+		if (
+			target_kind == &"building"
+			and target_owner == _local_player_id
+			and bool(target.is_constructed())
+			and not worker_ids.is_empty()
+			and SkirmishOrderRouter.is_dropoff_building(target)
+		):
+			_request_deliver_resources(worker_ids, target)
 			return
 	# Otherwise move toward the ground point (or the clicked entity's ground spot).
 	var destination: Dictionary = _pick_ground(screen_position)
@@ -704,6 +718,48 @@ func _request_work_field(worker_ids: Array[int], building: Variant) -> void:
 		feedback.emit("Workers sent to tend the %s." % String(building.get_display_name()), false)
 	else:
 		feedback.emit("Those Workers cannot tend that field.", true)
+
+
+## No own units selected: right-click ground sets the rally point of every
+## selected own building (the world validates ownership/construction/production
+## and reports why non-production buildings are rejected). Returns false when no
+## own building is selected so the caller keeps its "select units" feedback.
+func _try_command_building_rally(screen_position: Vector2) -> bool:
+	var own_buildings: Array = _selection.get_owned_buildings(_local_player_id)
+	if own_buildings.is_empty():
+		return false
+	if not _world_has("request_set_rally_point"):
+		feedback.emit("Skirmish world is not ready.", true)
+		return true
+	var destination: Dictionary = _pick_ground(screen_position)
+	if not bool(destination.get("hit", false)):
+		feedback.emit("Cannot set a rally point there.", true)
+		return true
+	var building_ids: Array[int] = SkirmishSelection.collect_entity_ids(own_buildings)
+	var position: Vector3 = destination.get("position", Vector3.ZERO) as Vector3
+	var raw: Variant = _world.call("request_set_rally_point", _local_player_id, building_ids, position)
+	var result: Dictionary = raw as Dictionary if raw is Dictionary else {}
+	var ok: bool = bool(result.get("ok", false))
+	var message: String = str(result.get("message", "")).strip_edges()
+	if message.is_empty():
+		message = "Rally point set." if ok else "Cannot set a rally point there."
+	feedback.emit(message, not ok)
+	return true
+
+
+func _request_deliver_resources(worker_ids: Array[int], building: Variant) -> void:
+	if not _world_has("request_deliver_resources"):
+		feedback.emit("Skirmish world is not ready.", true)
+		return
+	var raw: Variant = _world.call(
+		"request_deliver_resources", _local_player_id, worker_ids, int(building.entity_id)
+	)
+	var result: Dictionary = raw as Dictionary if raw is Dictionary else {}
+	var ok: bool = bool(result.get("ok", false))
+	var message: String = str(result.get("message", "")).strip_edges()
+	if message.is_empty():
+		message = "Workers delivering resources." if ok else "Those Workers cannot deliver there."
+	feedback.emit(message, not ok)
 
 
 func _request_move(unit_ids: Array[int], destination: Vector3) -> void:

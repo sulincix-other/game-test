@@ -28,6 +28,13 @@ var _upgrade_progress: float = 0.0
 var _upgrade_target: BuildingDefinition = null
 var _selected: bool = false
 var _visual_root: Node3D = null
+var _primary_model: Node3D = null
+var _foundation: Node3D = null
+var _construction_visual: BuildingConstructionVisual = null
+var _aura_visual: BuildingAuraVisual = null
+## Counter-scale applied to owned VisualRoot content while the root is squashed
+## (construction progress or animator scale) so staged visuals stay full-size.
+var _content_scale: Vector3 = Vector3.ZERO
 var _selection_indicator: MeshInstance3D = null
 var _damage_visual: BuildingDamageVisual = null
 ## Resolved stat overrides from technology/age effects (empty = definition stats).
@@ -61,6 +68,10 @@ func setup(
 func _ready() -> void:
 	_ensure_visuals()
 	_update_construction_visual()
+
+
+func _process(_delta: float) -> void:
+	_sync_content_counter_scale()
 
 
 func get_state() -> UnitState:
@@ -267,6 +278,27 @@ func get_visual_root() -> Node3D:
 	return _visual_root
 
 
+## Finished building model node under VisualRoot (or fallback primitive).
+func get_primary_model() -> Node3D:
+	if _primary_model != null and is_instance_valid(_primary_model):
+		return _primary_model
+	return null
+
+
+## Presentation-only staged construction visual (always a VisualRoot child).
+func get_construction_visual() -> BuildingConstructionVisual:
+	if _construction_visual != null and is_instance_valid(_construction_visual):
+		return _construction_visual
+	return null
+
+
+## Presentation-only aura visual; null for buildings without an aura ability.
+func get_aura_visual() -> BuildingAuraVisual:
+	if _aura_visual != null and is_instance_valid(_aura_visual):
+		return _aura_visual
+	return null
+
+
 ## Scale the VisualRoot has once construction completes (pop settled). The
 ## procedural animator captures this as its base scale instead of the live
 ## squashed scale seen while the site is still growing; otherwise a site built
@@ -305,6 +337,7 @@ func ensure_field_state(ready: bool) -> void:
 	else:
 		_field_state.reset_for_construction()
 	_reapply_field_visual()
+	_refresh_aura_visual()
 
 
 ## Field runtime state, or null when this building is not a Field.
@@ -320,6 +353,7 @@ func apply_field_visual(state: StringName) -> void:
 	var crops_visible: bool = state == FieldState.STATE_READY
 	_set_field_group_visible(_visual_root, "FieldCrops", crops_visible)
 	_set_field_group_visible(_visual_root, "FieldStubble", not crops_visible)
+	_refresh_aura_visual()
 
 
 func _reapply_field_visual() -> void:
@@ -340,12 +374,9 @@ func _ensure_visuals() -> void:
 	_visual_root = Node3D.new()
 	_visual_root.name = "VisualRoot"
 	add_child(_visual_root)
-	var model: Node3D = PlaceholderModelFactory.build_model(definition.model_key)
-	if model != null:
-		_visual_root.add_child(model)
-	else:
-		_visual_root.add_child(_build_fallback_visual())
-	_insert_foundation(model)
+	_primary_model = _build_primary_model()
+	_visual_root.add_child(_primary_model)
+	_insert_foundation(_primary_model)
 	_selection_indicator = SkirmishSelectionIndicator.create(get_footprint_radius() + 0.15, 0.1)
 	add_child(_selection_indicator)
 	if _selected:
@@ -353,6 +384,16 @@ func _ensure_visuals() -> void:
 	_apply_team_visuals()
 	_ensure_damage_visual()
 	_reapply_field_visual()
+	_ensure_construction_visual()
+	_ensure_aura_visual()
+
+
+## Builds the finished model (factory output) or the primitive fallback.
+func _build_primary_model() -> Node3D:
+	var model: Node3D = PlaceholderModelFactory.build_model(definition.model_key)
+	if model != null:
+		return model
+	return _build_fallback_visual()
 
 
 ## Presentation-only: team-colored accents, footprint disc and building banner.
@@ -389,12 +430,13 @@ func _rebuild_visuals() -> void:
 		for child: Node in _visual_root.get_children():
 			_visual_root.remove_child(child)
 			child.queue_free()
-		var model: Node3D = PlaceholderModelFactory.build_model(definition.model_key)
-		if model != null:
-			_visual_root.add_child(model)
-		else:
-			_visual_root.add_child(_build_fallback_visual())
-		_insert_foundation(model)
+		_primary_model = null
+		_foundation = null
+		_construction_visual = null
+		_content_scale = Vector3.ZERO
+		_primary_model = _build_primary_model()
+		_visual_root.add_child(_primary_model)
+		_insert_foundation(_primary_model)
 		_visual_root.scale = Vector3.ONE
 	if _selection_indicator != null and is_instance_valid(_selection_indicator):
 		remove_child(_selection_indicator)
@@ -409,6 +451,9 @@ func _rebuild_visuals() -> void:
 	if damage_visual != null:
 		damage_visual.refresh_for_definition()
 	_reapply_field_visual()
+	_ensure_construction_visual()
+	_ensure_aura_visual()
+	_update_construction_visual()
 
 
 ## Presentation-only: inserts the neutral stone [code]Foundation[/code] plinth
@@ -429,6 +474,7 @@ func _insert_foundation(model: Node3D) -> void:
 		return
 	_visual_root.add_child(foundation)
 	_visual_root.move_child(foundation, 0)
+	_foundation = foundation
 
 
 func _build_fallback_visual() -> MeshInstance3D:
@@ -450,3 +496,70 @@ func _update_construction_visual() -> void:
 	if _visual_root == null:
 		return
 	_visual_root.scale = get_visual_rest_scale()
+	if _construction_visual != null and is_instance_valid(_construction_visual):
+		_construction_visual.update_state(_construction_progress, _constructed)
+	_refresh_aura_visual()
+	# The root squash is kept for legacy contracts/animator scale sync; owned
+	# content counter-scales so staged visuals render at full size.
+	_content_scale = Vector3.ZERO
+	_sync_content_counter_scale()
+	set_process(not _constructed and is_alive())
+
+
+## Creates the staged construction visual under VisualRoot (after team visuals
+## so its partial-shell duplicate picks up team-tinted materials).
+func _ensure_construction_visual() -> void:
+	if _visual_root == null or definition == null:
+		return
+	if _construction_visual == null or not is_instance_valid(_construction_visual):
+		_construction_visual = BuildingConstructionVisual.new()
+		_construction_visual.name = BuildingConstructionVisual.NODE_NAME
+		_visual_root.add_child(_construction_visual)
+	_construction_visual.configure(_primary_model, definition)
+
+
+## Creates/updates or removes the aura visual for the current definition.
+func _ensure_aura_visual() -> void:
+	if definition == null or not definition.has_aura():
+		if _aura_visual != null and is_instance_valid(_aura_visual):
+			_aura_visual.configure(self)
+		return
+	if _aura_visual == null or not is_instance_valid(_aura_visual):
+		_aura_visual = BuildingAuraVisual.attach(self)
+	else:
+		_aura_visual.configure(self)
+
+
+func _refresh_aura_visual() -> void:
+	if _aura_visual != null and is_instance_valid(_aura_visual):
+		_aura_visual.refresh()
+
+
+## Keeps owned content at world scale 1 while VisualRoot is squashed (progress
+## squash or the building animator's construction scale). Completed buildings
+## and their pop use plain scale 1 so the animator pop applies normally.
+func _sync_content_counter_scale() -> void:
+	if _visual_root == null:
+		return
+	var target: Vector3 = Vector3.ONE
+	if not _constructed:
+		var root_scale: Vector3 = _visual_root.scale
+		if not root_scale.is_equal_approx(Vector3.ZERO):
+			target = Vector3(
+				1.0 / maxf(absf(root_scale.x), 0.01),
+				1.0 / maxf(absf(root_scale.y), 0.01),
+				1.0 / maxf(absf(root_scale.z), 0.01)
+			)
+	if target.is_equal_approx(_content_scale):
+		return
+	_content_scale = target
+	_apply_content_scale(target)
+
+
+func _apply_content_scale(scale_value: Vector3) -> void:
+	if _primary_model != null and is_instance_valid(_primary_model):
+		_primary_model.scale = scale_value
+	if _foundation != null and is_instance_valid(_foundation):
+		_foundation.scale = scale_value
+	if _construction_visual != null and is_instance_valid(_construction_visual):
+		_construction_visual.scale = scale_value
