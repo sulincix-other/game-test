@@ -2,8 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 6 — snapshot **65.0 / 100** (projected ~85–89 after the verified
-> in-flight wave lands).
+> regenerates this file. Rev 7 — snapshot **67.2 / 100** (projected ~84–88 after COMBAT/BUILDING-SHAKE/MAP wave commits land).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -93,6 +92,44 @@
      13. Natural obstacles impassable for land units (resource node wood/stone/gold/berry radii,
          spatial hash, slide/stop, gather/attack reach compatibility, ships/fish/animals exempt,
          depleted nodes free; `test_natural_obstacles_world.gd`, `natural_obstacles.md`).
+
+## 0b. Scoring-derived new tasks (rev 7 — highest leverage by category gap)
+
+- [ ] **COMBAT-TACTICS commit gate (P0, lifts cats 3/2/6/8/17):** verify & split-commit the
+      in-flight mega slice as soon as the agent reports: P1-01 combat wiring (`skirmish_combat_resolver.gd`,
+      DamageMatrix etc.), AoE2 balance (`AOE2_BALANCE_REFERENCE.md`, 5/5 loop, stale fixtures),
+      rotated walls/siege-only, wall gates, multi-option upgrades, tile-grid + square collision,
+      livestock move + sheep slaughter/carry split, paid TC hero recall world, starting age world,
+      hero-skill world hooks, natural obstacles, unit reachability A* pathfinding, mountain
+      blocking/slope placement + route blockers. Then update fixtures listed in §4.
+- [ ] **NEW ONBOARDING-HELP (cat 14 = 25, lowest):** help/codex overlay (controls, economy,
+      ages, counters, objective, hero skills 1–4, sheep carry/slaughter, mountains/terrain) from
+      main menu, pause and first match (H/menu; HUD help tile removed), first-match hint cards,
+      data-driven "what & why" tooltips for units/buildings/techs/abilities; target 25 → 60+.
+- [ ] **NEW ACCESSIBILITY-SETTINGS (cat 16 = 56):** persisted key rebinding capture with
+      conflict detection + reset defaults (from InputMap, live update), UI scale / text size option
+      with layout tests at presets, colorblind-safe team/selection/validity shapes/patterns beyond
+      colour, reduced camera shake/toast duration/motion options; target 56 → 75+.
+- [ ] **NEW MATCH-FLOW-HUD (cat 7 = 55, cat 12):** territory site/timer/score panel + site
+      markers/minimap, result overlay with reason + stats (duration, gathered, trained, lost,
+      sites), countdown phase blocking commands, resign/surrender, clean rematch reset/return to
+      menu, order queue strip; target 55 → 75+ (needs COMBAT territory/result events committed).
+- [ ] **NEW SKIRMISH-NET CLIENT + LOBBY (cat 9 = 38, weight 10 — biggest lever):** lobby 8 slots,
+      host controls (size/seed/players/teams/AI/nations/starting age), network match scene
+      (DedicatedRoomClient + SkirmishRoomClient, interpolation, local HUD, fog-respecting
+      snapshots), 2–4p E2E ENet test, forged/duplicate rejection matrix, RTS reconnect+chat E2E,
+      interest management/delta snapshot budget (4.3 KB > MTU); target 38 → 65+.
+- [ ] **NEW RELEASE-EXPORT (cat 18 = 45):** export presets for Linux + Windows client and headless
+      dedicated server (Godot 4.8 templates issue documented/pinned), `tools/export_*.sh`,
+      packaged build smoke (menu, skirmish, dedicated room), version/build stamp, final README
+      quick-start from clean checkout, cross-platform notes, known limitations; target 45 → 75+.
+- [ ] **NEW AUDIO-FEEDBACK follow-up (cat 15 = 72):** hero skill/heal/mount/recall SFX cues,
+      mount/retinue audio, verify menu music in all menus, positional ambience/pause ducking;
+      target 72 → 82+.
+- [ ] **NEW COMMAND-LAYER + WORKER-TASKS + AI-DIFFICULTY** (existing §1 items; cats 5/1/2/6) —
+      attack-move, shift queue strip, patrol, formations; repair/cancel/refund/auto-retarget;
+      difficulty selector persisted + AI counter/field/defense/site/hero recall; targets
+      5: 62→80, 1: 78→88, 2: 82→90, 6: 70→85.
 
 ## 1. Wave 3 remainder (gameplay depth — one writer per hot file)
 
@@ -186,3 +223,4 @@
 | 4 | 23:45 | 63.7 | + SKIRMISH-NET core verified `c16d453` (77/77 lead-run net unit/reconnect suites, ENet scripts), scorecard table fixed |
 | 5 | 02:45 | 64.4 | + CAMERA-ZOOM `a19b60d` (14/14), AI-HERO `8079c85` (8/8), STARTING-AGE sim/settings `37c9bb8`, chore `6a705cf`; big verified wave in flight (BUILDING-SHAKE, ENV-AOE2, UI-POLISH, HERO-CAM, HERO-SKILLS, COMBAT-TACTICS, MAP-RECOVERY) |
 | 6 | 03:20 | 65.0 | + visibility/detail-LOD fix + 60 m ranges `4bae4cb` (HEAD clean), ENV ground/water/backdrop `f660d11` (27/27), HERO-SKILLS service/rules/data `22f1010` (validator 16 abilities, 35/35); MAP-RECOVERY cancelled → MAP-FINISH relaunched; mountains/elevations + unit reachability fixed queued |
+| 7 | 04:40 | 67.2 | + TERRAIN-FEATURES `5173284` (mountains/hills 12 tests+shots), UI-POLISH `cb392da` (HUD cleanup/log filter/recall+skill tabs/icons/theme/map-select; 50/50 HEAD UI), minimap/preview terrain `c6eda0c`, HERO-CAM `6b8e692` (camera/cutout/ranged/skill bar/mount/VFX); scoring-derived new tasks: ONBOARDING-HELP, ACCESSIBILITY-SETTINGS, MATCH-FLOW-HUD, SKIRMISH-NET CLIENT+LOBBY, RELEASE-EXPORT, AUDIO-FEEDBACK |
