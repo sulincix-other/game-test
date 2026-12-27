@@ -29,6 +29,22 @@ const TEAM_COLORS: Array[Color] = [
 ]
 const FOREST_KINDS: Array[StringName] = [&"forest", &"woods", &"trees", &"woodland", &"grove"]
 const RIDGE_KINDS: Array[StringName] = [&"ridge", &"mountain", &"mountains", &"highlands", &"hill", &"hills", &"contour"]
+const MOUNTAIN_KINDS: Array[StringName] = [&"mountain", &"mountains", &"peak", &"peaks"]
+const HILL_KINDS: Array[StringName] = [&"hill", &"hills"]
+const SNOW_CAP_MIN_HEIGHT: float = 6.0
+const MOUNTAIN_CORE_FRACTION: float = 0.78
+const DEFAULT_MOUNTAIN_HEIGHT: float = 7.0
+const DEFAULT_HILL_HEIGHT: float = 1.5
+const PREVIEW_EXTENT: float = 0.92
+const MOUNTAIN_SKIRT_COLOR: Color = Color(0.435, 0.416, 0.373, 0.84)
+const MOUNTAIN_CORE_COLOR: Color = Color(0.337, 0.361, 0.4, 0.97)
+const MOUNTAIN_RIM_COLOR: Color = Color(0.2, 0.216, 0.239, 0.95)
+const MOUNTAIN_LIGHT_FACE_COLOR: Color = Color(0.56, 0.6, 0.65, 0.55)
+const MOUNTAIN_DARK_FACE_COLOR: Color = Color(0.2, 0.22, 0.26, 0.5)
+const MOUNTAIN_SNOW_COLOR: Color = Color(0.933, 0.949, 0.957, 0.96)
+const HILL_FILL_COLOR: Color = Color(0.81, 0.878, 0.627, 0.3)
+const HILL_HIGHLIGHT_COLOR: Color = Color(0.93, 0.96, 0.8, 0.24)
+const HILL_RIM_COLOR: Color = Color(0.902, 0.925, 0.776, 0.5)
 const PATH_KINDS: Array[StringName] = [&"path", &"road", &"trade_route", &"trade"]
 const RIVER_KINDS: Array[StringName] = [&"river", &"stream", &"creek"]
 const LAKE_KINDS: Array[StringName] = [&"lake", &"pond", &"water"]
@@ -165,6 +181,27 @@ static func build_draw_model(preview: Dictionary) -> Dictionary:
 					"center": feature["center"] as Vector2,
 					"radius": clampf(float(feature["radius"]), MIN_RADIUS, POND_MAX_RADIUS),
 				})
+	var mountains: Array[Dictionary] = _read_terrain_entries(
+		preview, "mountain", "mountains", DEFAULT_MOUNTAIN_HEIGHT, true
+	)
+	var hills: Array[Dictionary] = _read_terrain_entries(
+		preview, "hill", "hills", DEFAULT_HILL_HEIGHT, false
+	)
+	for feature: Dictionary in features:
+		if not bool(feature["has_center"]):
+			continue
+		var fkind_terrain: StringName = feature["kind"] as StringName
+		var feature_height: float = float(feature.get("height", 0.0))
+		if MOUNTAIN_KINDS.has(fkind_terrain):
+			mountains.append(_make_terrain_entry(
+				feature["center"] as Vector2, float(feature["radius"]),
+				feature_height if feature_height > 0.0 else DEFAULT_MOUNTAIN_HEIGHT, true
+			))
+		elif HILL_KINDS.has(fkind_terrain):
+			hills.append(_make_terrain_entry(
+				feature["center"] as Vector2, float(feature["radius"]),
+				feature_height if feature_height > 0.0 else DEFAULT_HILL_HEIGHT, false
+			))
 	var extra_forests: Array[Dictionary] = _read_shapes(preview.get("forests"))
 	var forests: Array[Dictionary] = _derive_forests(land, extra_forests, features, kind)
 	var contours: Array[Dictionary] = _derive_contours(land, features, kind)
@@ -199,6 +236,8 @@ static func build_draw_model(preview: Dictionary) -> Dictionary:
 		"water_color": water_color,
 		"shoreline": shoreline,
 		"forests": forests,
+		"mountains": mountains,
+		"hills": hills,
 		"contours": contours,
 		"features": features,
 		"starts": starts,
@@ -265,6 +304,87 @@ static func _read_shapes(raw: Variant) -> Array[Dictionary]:
 	return shapes
 
 
+## Reads mountain/hill preview data from parallel `*_centers`/`*_radii`/
+## `*_heights` arrays (Array or packed arrays) and from an optional list of
+## `{center, radius, height}` dictionaries. Heights fall back to the kind
+## default when omitted; entries validate and clamp defensively.
+static func _read_terrain_entries(
+	preview: Dictionary, prefix: String, list_key: String, default_height: float, is_mountain: bool
+) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	var centers: Array = _variant_to_array(preview.get(prefix + "_centers", null))
+	var radii: Array = _variant_to_array(preview.get(prefix + "_radii", null))
+	var heights: Array = _variant_to_array(preview.get(prefix + "_heights", null))
+	var count: int = mini(centers.size(), radii.size())
+	for index: int in range(count):
+		var center_raw: Variant = centers[index]
+		var radius_raw: Variant = radii[index]
+		if not (center_raw is Vector2):
+			continue
+		if not (radius_raw is float or radius_raw is int):
+			continue
+		var height: float = default_height
+		if index < heights.size() and (heights[index] is float or heights[index] is int):
+			height = float(heights[index])
+		entries.append(_make_terrain_entry(center_raw as Vector2, float(radius_raw), height, is_mountain))
+	var list_raw: Variant = preview.get(list_key, null)
+	if list_raw is Array:
+		for entry: Variant in (list_raw as Array):
+			if not (entry is Dictionary):
+				continue
+			var data: Dictionary = entry as Dictionary
+			var center_value: Variant = data.get("center", data.get("position", null))
+			var radius_value: Variant = data.get("radius", data.get("size", null))
+			if not (center_value is Vector2):
+				continue
+			if not (radius_value is float or radius_value is int):
+				continue
+			var height_value: Variant = data.get("height", default_height)
+			var height: float = float(height_value) if height_value is float or height_value is int else default_height
+			entries.append(_make_terrain_entry(center_value as Vector2, float(radius_value), height, is_mountain))
+	return entries
+
+
+static func _make_terrain_entry(
+	center: Vector2, radius: float, height: float, is_mountain: bool
+) -> Dictionary:
+	var clamped_center: Vector2 = _clamp_point(center)
+	var clamped_radius: float = clampf(radius, MIN_RADIUS, MAX_RADIUS)
+	var clamped_height: float = clampf(height, 0.0, 30.0)
+	if is_mountain:
+		return {
+			"center": clamped_center,
+			"radius": clamped_radius,
+			"core_radius": clamped_radius * MOUNTAIN_CORE_FRACTION,
+			"height": clamped_height,
+			"has_snow": clamped_height >= SNOW_CAP_MIN_HEIGHT,
+		}
+	return {
+		"center": clamped_center,
+		"radius": clamped_radius,
+		"height": clamped_height,
+	}
+
+
+static func _variant_to_array(raw: Variant) -> Array:
+	var result: Array = []
+	if raw is Array:
+		return raw as Array
+	if raw is PackedVector2Array:
+		for point: Vector2 in (raw as PackedVector2Array):
+			result.append(point)
+	elif raw is PackedFloat32Array:
+		for value: float in (raw as PackedFloat32Array):
+			result.append(value)
+	elif raw is PackedFloat64Array:
+		for value: float in (raw as PackedFloat64Array):
+			result.append(value)
+	elif raw is PackedInt32Array:
+		for value: int in (raw as PackedInt32Array):
+			result.append(float(value))
+	return result
+
+
 static func _read_river(raw: Variant) -> PackedVector2Array:
 	var points: PackedVector2Array = PackedVector2Array()
 	if raw is PackedVector2Array:
@@ -316,16 +436,21 @@ static func _read_features(raw: Variant) -> Array[Dictionary]:
 			points = _read_river(data.get(key, null))
 			if points.size() >= 2:
 				break
-		features.append(_make_feature(kind, center, has_center, radius, points))
+		var height: float = 0.0
+		var raw_height: Variant = data.get("height", null)
+		if raw_height is float or raw_height is int:
+			height = clampf(float(raw_height), 0.0, 30.0)
+		features.append(_make_feature(kind, center, has_center, radius, points, height))
 	return features
 
 
 static func _make_feature(
-	kind: StringName, center: Vector2, has_center: bool, radius: float, points: PackedVector2Array
+	kind: StringName, center: Vector2, has_center: bool, radius: float,
+	points: PackedVector2Array, height: float = 0.0
 ) -> Dictionary:
 	return {
 		"kind": kind, "center": center, "has_center": has_center,
-		"radius": radius, "points": points,
+		"radius": radius, "points": points, "height": height,
 	}
 
 
@@ -507,3 +632,106 @@ static func _derive_contours(
 				"alpha": 0.32,
 			})
 	return contours
+
+
+## Builds a normalized preview dictionary from a [MapDefinition] so the
+## procedural preview can render a concrete map layout (ocean islands, lake,
+## ponds, river, starts and mountain/hill fields) without the archetype
+## registry. Legacy definitions with empty feature arrays keep the plain look.
+static func preview_from_definition(definition: MapDefinition) -> Dictionary:
+	if definition == null:
+		return {}
+	var bounds: Rect2 = _preview_bounds(definition)
+	var preview: Dictionary = {
+		"kind": definition.map_type_id,
+		"biome": definition.biome,
+	}
+	if definition.has_ocean():
+		var islands: Array[Dictionary] = []
+		for index: int in range(mini(definition.land_centers.size(), definition.land_radii.size())):
+			islands.append({
+				"center": _preview_point(definition.land_centers[index], bounds),
+				"radius": _preview_radius(definition.land_radii[index], bounds),
+			})
+		preview["water"] = [{"center": Vector2.ZERO, "radius": 1.35}]
+		preview["land"] = islands
+	else:
+		preview["land"] = [{"center": Vector2.ZERO, "radius": PREVIEW_EXTENT}]
+	var water: Array[Dictionary] = []
+	if definition.water_radius > 0.0:
+		water.append({
+			"center": _preview_point(definition.water_center, bounds),
+			"radius": _preview_radius(definition.water_radius, bounds),
+		})
+	for index: int in range(mini(definition.extra_water_centers.size(), definition.extra_water_radii.size())):
+		water.append({
+			"center": _preview_point(definition.extra_water_centers[index], bounds),
+			"radius": _preview_radius(definition.extra_water_radii[index], bounds),
+		})
+	if not water.is_empty() and not preview.has("water"):
+		preview["water"] = water
+	if definition.has_river():
+		var river := PackedVector2Array()
+		for point: Vector2 in definition.river_points:
+			river.append(_preview_point(point, bounds))
+		preview["river"] = river
+	var starts: Array[Vector2] = []
+	if definition.spawn_points.size() >= 2:
+		for point: Vector2 in definition.spawn_points:
+			starts.append(_preview_point(point, bounds))
+	else:
+		starts.append(_preview_point(Vector2(definition.spawn_position.x, definition.spawn_position.z), bounds))
+		if definition.opposing_spawn != Vector3.ZERO:
+			starts.append(_preview_point(Vector2(definition.opposing_spawn.x, definition.opposing_spawn.z), bounds))
+	if not starts.is_empty():
+		preview["starts"] = starts
+	var mountain_count: int = TerrainShape.mountain_count(definition)
+	if mountain_count > 0:
+		var centers := PackedVector2Array()
+		var radii := PackedFloat32Array()
+		var heights := PackedFloat32Array()
+		for index: int in range(mountain_count):
+			centers.append(_preview_point(definition.mountain_centers[index], bounds))
+			radii.append(_preview_radius(definition.mountain_radii[index], bounds))
+			heights.append(definition.mountain_heights[index])
+		preview["mountain_centers"] = centers
+		preview["mountain_radii"] = radii
+		preview["mountain_heights"] = heights
+	var hill_count: int = TerrainShape.hill_count(definition)
+	if hill_count > 0:
+		var hill_centers := PackedVector2Array()
+		var hill_radii := PackedFloat32Array()
+		var hill_heights := PackedFloat32Array()
+		for index: int in range(hill_count):
+			hill_centers.append(_preview_point(definition.hill_centers[index], bounds))
+			hill_radii.append(_preview_radius(definition.hill_radii[index], bounds))
+			hill_heights.append(definition.hill_heights[index])
+		preview["hill_centers"] = hill_centers
+		preview["hill_radii"] = hill_radii
+		preview["hill_heights"] = hill_heights
+	return preview
+
+
+static func _preview_bounds(definition: MapDefinition) -> Rect2:
+	var bounds: Rect2 = definition.playable_bounds
+	if bounds.size.x > 0.0 and bounds.size.y > 0.0:
+		return bounds
+	var ground: Vector2 = definition.ground_size
+	if ground.x > 0.0 and ground.y > 0.0:
+		return Rect2(-ground * 0.5, ground)
+	return Rect2(-22.0, -19.0, 44.0, 38.0)
+
+
+static func _preview_point(world_xz: Vector2, bounds: Rect2) -> Vector2:
+	var half: Vector2 = bounds.size * 0.5
+	var center: Vector2 = bounds.position + half
+	return _clamp_point(Vector2(
+		(world_xz.x - center.x) / maxf(half.x, 0.001) * PREVIEW_EXTENT,
+		(world_xz.y - center.y) / maxf(half.y, 0.001) * PREVIEW_EXTENT
+	))
+
+
+static func _preview_radius(world_radius: float, bounds: Rect2) -> float:
+	var half: Vector2 = bounds.size * 0.5
+	var mean_half: float = maxf((half.x + half.y) * 0.5, 0.001)
+	return clampf(world_radius / mean_half * PREVIEW_EXTENT, MIN_RADIUS, MAX_RADIUS)

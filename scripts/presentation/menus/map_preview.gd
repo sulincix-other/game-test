@@ -20,6 +20,15 @@ const TEAM_COLORS: Array[Color] = MapPreviewModel.TEAM_COLORS
 const RIDGE_KINDS: Array[StringName] = MapPreviewModel.RIDGE_KINDS
 const MARSH_KINDS: Array[StringName] = MapPreviewModel.MARSH_KINDS
 const RESOURCE_KINDS: Array[StringName] = MapPreviewModel.RESOURCE_KINDS
+const MOUNTAIN_SKIRT_COLOR: Color = MapPreviewModel.MOUNTAIN_SKIRT_COLOR
+const MOUNTAIN_CORE_COLOR: Color = MapPreviewModel.MOUNTAIN_CORE_COLOR
+const MOUNTAIN_RIM_COLOR: Color = MapPreviewModel.MOUNTAIN_RIM_COLOR
+const MOUNTAIN_LIGHT_FACE_COLOR: Color = MapPreviewModel.MOUNTAIN_LIGHT_FACE_COLOR
+const MOUNTAIN_DARK_FACE_COLOR: Color = MapPreviewModel.MOUNTAIN_DARK_FACE_COLOR
+const MOUNTAIN_SNOW_COLOR: Color = MapPreviewModel.MOUNTAIN_SNOW_COLOR
+const HILL_FILL_COLOR: Color = MapPreviewModel.HILL_FILL_COLOR
+const HILL_HIGHLIGHT_COLOR: Color = MapPreviewModel.HILL_HIGHLIGHT_COLOR
+const HILL_RIM_COLOR: Color = MapPreviewModel.HILL_RIM_COLOR
 
 var _model: Dictionary = {}
 var _has_model: bool = false
@@ -97,6 +106,12 @@ func set_preview(preview: Dictionary) -> void:
 func set_preview_for_type(map_type_id: StringName) -> void:
 	set_preview(MapTypeCatalog.get_preview(map_type_id))
 	tooltip_text = MapTypeCatalog.get_label(map_type_id)
+
+
+## Loads a preview built from a concrete [MapDefinition] (mountains, hills,
+## water, starts and biome) without touching the archetype registry.
+func set_preview_definition(definition: MapDefinition) -> void:
+	set_preview(MapPreviewModel.preview_from_definition(definition))
 
 
 func get_model() -> Dictionary:
@@ -250,6 +265,10 @@ func _draw() -> void:
 	for entry: Variant in (model["paths"] as Array):
 		var path_points: PackedVector2Array = entry
 		_draw_path(inner, path_points)
+	for entry: Variant in (model["hills"] as Array):
+		_draw_hill(inner, entry as Dictionary)
+	for entry: Variant in (model["mountains"] as Array):
+		_draw_mountain(inner, entry as Dictionary)
 	for entry: Variant in (model["features"] as Array):
 		_draw_feature_over(inner, entry as Dictionary)
 	for entry: Variant in (model["markers"] as Array):
@@ -722,3 +741,78 @@ func _draw_interaction(rect: Rect2, radius: float, accent: Color) -> void:
 		var gold: Color = accent.lerp(Color(1.0, 0.9, 0.62, 1.0), 0.55)
 		_stroke_round_rect(rect.grow(-3.0 * selected), maxf(radius - 2.0, 2.0), Color(gold.r, gold.g, gold.b, 0.18 * selected), 3.0)
 		_stroke_round_rect(rect.grow(-0.5), radius, Color(gold.r, gold.g, gold.b, 0.95 * selected), 2.2)
+
+
+func _draw_hill(rect: Rect2, hill: Dictionary) -> void:
+	var map_center: Vector2 = hill["center"] as Vector2
+	var center: Vector2 = _to_pixel(rect, map_center)
+	var radius: float = _to_radius(rect, float(hill["radius"]))
+	if radius < 1.2:
+		return
+	var unit: float = _unit(rect)
+	var seed: int = _shape_seed(map_center, 211)
+	draw_colored_polygon(
+		_blob_points(center + Vector2(0.6, 0.9) * unit, radius * 1.02, seed, 0.06),
+		Color(0.02, 0.04, 0.03, 0.22)
+	)
+	draw_colored_polygon(_blob_points(center, radius, seed, 0.06), HILL_FILL_COLOR)
+	draw_colored_polygon(
+		_blob_points(center + Vector2(-radius * 0.12, -radius * 0.14), radius * 0.6, seed + 1, 0.08),
+		HILL_HIGHLIGHT_COLOR
+	)
+	draw_arc(center, radius * 0.94, PI * 0.82, PI * 1.92, 18, HILL_RIM_COLOR, maxf(1.0, 1.3 * unit), true)
+	draw_arc(
+		center + Vector2(0.0, unit), radius * 0.9, 0.12, PI * 0.82, 14,
+		Color(0.0, 0.0, 0.0, 0.16), maxf(1.0, 1.0 * unit), true
+	)
+
+
+func _draw_mountain(rect: Rect2, mountain: Dictionary) -> void:
+	var map_center: Vector2 = mountain["center"] as Vector2
+	var center: Vector2 = _to_pixel(rect, map_center)
+	var outer: float = _to_radius(rect, float(mountain["radius"]))
+	var core: float = _to_radius(rect, float(mountain["core_radius"]))
+	if outer < 1.4:
+		return
+	core = maxf(core, outer * 0.45)
+	var unit: float = _unit(rect)
+	var seed: int = _shape_seed(map_center, 173)
+	draw_colored_polygon(
+		_blob_points(center + Vector2(core * 0.16, core * 0.22), outer * 1.02, seed, 0.1),
+		Color(0.03, 0.04, 0.05, 0.3)
+	)
+	draw_colored_polygon(_blob_points(center, outer, seed, 0.12), MOUNTAIN_SKIRT_COLOR)
+	var core_blob: PackedVector2Array = _blob_points(center, core, seed + 5, 0.14)
+	draw_colored_polygon(core_blob, MOUNTAIN_CORE_COLOR)
+	var tip: Vector2 = center + Vector2(-core * 0.08, -core * 0.92)
+	var mid_foot: Vector2 = center + Vector2(core * 0.04, core * 0.56)
+	draw_colored_polygon(
+		PackedVector2Array([center + Vector2(-core * 0.72, core * 0.44), tip, mid_foot]),
+		MOUNTAIN_LIGHT_FACE_COLOR
+	)
+	draw_colored_polygon(
+		PackedVector2Array([mid_foot, tip, center + Vector2(core * 0.74, core * 0.46)]),
+		MOUNTAIN_DARK_FACE_COLOR
+	)
+	draw_polyline(_closed_points(core_blob), MOUNTAIN_RIM_COLOR, maxf(1.0, 1.25 * unit), true)
+	if not bool(mountain["has_snow"]):
+		draw_circle(
+			tip + Vector2(core * 0.14, core * 0.24),
+			maxf(0.9, core * 0.08),
+			Color(1.0, 1.0, 1.0, 0.24), true, -1.0, true
+		)
+		return
+	var snow := PackedVector2Array([
+		tip,
+		center + Vector2(core * 0.3, -core * 0.3),
+		center + Vector2(core * 0.14, -core * 0.18),
+		center + Vector2(core * 0.02, -core * 0.32),
+		center + Vector2(-core * 0.16, -core * 0.16),
+		center + Vector2(-core * 0.34, -core * 0.34),
+	])
+	draw_colored_polygon(snow, MOUNTAIN_SNOW_COLOR)
+	draw_circle(
+		center + Vector2(-core * 0.06, -core * 0.62),
+		maxf(1.0, core * 0.1),
+		Color(1.0, 1.0, 1.0, 0.92), true, -1.0, true
+	)

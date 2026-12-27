@@ -155,6 +155,30 @@ func get_water_feature_counts() -> Dictionary:
 	return counts
 
 
+func has_terrain_feature_rendering() -> bool:
+	return not get_terrain_feature_shapes().is_empty()
+
+
+func get_terrain_feature_counts() -> Dictionary:
+	var counts: Dictionary = {"mountains": 0, "hills": 0, "snow_caps": 0}
+	for shape: Dictionary in get_terrain_feature_shapes():
+		var kind: StringName = shape.get("kind", &"") as StringName
+		if kind == &"mountain":
+			counts["mountains"] = int(counts["mountains"]) + 1
+			if bool(shape.get("has_snow", false)):
+				counts["snow_caps"] = int(counts["snow_caps"]) + 1
+		elif kind == &"hill":
+			counts["hills"] = int(counts["hills"]) + 1
+	return counts
+
+
+func get_terrain_feature_shapes(definition: MapDefinition = null) -> Array[Dictionary]:
+	if definition == null:
+		_resolve_map_definition()
+		definition = _map_definition
+	return MinimapTerrainLayer.build_shapes(definition, _water_bounds(), get_map_rect())
+
+
 func get_pulse_time() -> float:
 	return _pulse_time
 
@@ -744,6 +768,8 @@ func _draw_terrain(map: Rect2) -> void:
 		draw_circle(center, 4.2, Color("#2f4632"))
 		draw_circle(center + Vector2(-1.4, -1.5), 2.3, Color("#42603f"))
 		draw_circle(center + Vector2(4.2, -0.8), 2.9, Color("#354d35"))
+	# Mountains and hills sit above decorative terrain, below fog and blips.
+	MinimapTerrainLayer.draw(self, get_terrain_feature_shapes())
 	# Faint grid.
 	for index: int in range(1, 4):
 		var fx: float = map.position.x + map.size.x * float(index) / 4.0
