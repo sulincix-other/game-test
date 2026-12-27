@@ -12,6 +12,8 @@ class FakeSkirmishBridge extends DedicatedServerBridge:
 	var sent_settings: Array[Dictionary] = []
 	var sent_ready: Array[bool] = []
 	var sent_leave: int = 0
+	var sent_acks: Array[int] = []
+	var sent_resyncs: int = 0
 
 	func is_connected_client() -> bool:
 		return true
@@ -38,6 +40,18 @@ class FakeSkirmishBridge extends DedicatedServerBridge:
 		sent_leave += 1
 		return OK
 
+	func request_skirmish_ack(room_id: String, seq: int) -> Error:
+		if room_id.is_empty() or seq <= 0:
+			return ERR_INVALID_PARAMETER
+		sent_acks.append(seq)
+		return OK
+
+	func request_skirmish_resync(room_id: String) -> Error:
+		if room_id.is_empty():
+			return ERR_INVALID_PARAMETER
+		sent_resyncs += 1
+		return OK
+
 
 func _roster() -> MatchRoster:
 	var roster: MatchRoster = MatchRoster.create_lobby(100, "Alice", MapSizePreset.ID_FOUR)
@@ -48,18 +62,105 @@ func _roster() -> MatchRoster:
 	return roster
 
 
-func _make_sim(roster: MatchRoster = null) -> Dictionary:
+## Minimal in-test viewer mirror: reassembles chunks and applies compact
+## full/delta frames for one slot (independent of SkirmishRoomClient).
+class TestMirror extends RefCounted:
+	var history: Dictionary = {}
+	var latest: Dictionary = {}
+	var players: Dictionary = {}
+	var entities: Dictionary = {}
+	var sites: Dictionary = {}
+	var resources: Dictionary = {}
+	var last_seq: int = 0
+
+	func accept(frames_by_slot: Dictionary, slot: int) -> Dictionary:
+		var envelopes: Variant = frames_by_slot.get(slot, null)
+		if not (envelopes is Array) or (envelopes as Array).is_empty():
+			return {}
+		var parts: Array = []
+		var meta: Dictionary = {}
+		for raw: Variant in envelopes as Array:
+			var frame: Dictionary = SkirmishWire.validate_envelope(raw)
+			if frame.is_empty():
+				return {}
+			if meta.is_empty():
+				meta = frame
+				parts.resize(int(frame["chunk_count"]))
+			parts[int(frame["chunk_index"])] = frame["payload"]
+		var payload := PackedByteArray()
+		for part: Variant in parts:
+			if part == null:
+				return {}
+			payload.append_array(part as PackedByteArray)
+		if int(meta["seq"]) <= last_seq:
+			return {}
+		var delta: bool = bool(meta["delta"])
+		var base: Dictionary = {}
+		if delta:
+			var base_seq: int = int(meta["base_seq"])
+			if not history.has(base_seq):
+				return {}
+			base = history[base_seq] as Dictionary
+		var decoded: Dictionary = SkirmishWire.decode_payload(meta, payload, base)
+		if not bool(decoded.get("ok", false)):
+			return {}
+		var state: Dictionary = decoded["state"] as Dictionary
+		players = state["players"] as Dictionary
+		entities = state["entities"] as Dictionary
+		sites = state["sites"] as Dictionary
+		for raw_node: Variant in state["resource_upserts"] as Array:
+			var node: Dictionary = raw_node as Dictionary
+			resources[int(node["id"])] = node.duplicate(true)
+		for raw_id: Variant in state["resource_removals"] as Array:
+			resources.erase(int(raw_id))
+		last_seq = int(meta["seq"])
+		history[last_seq] = {"players": players, "entities": entities, "sites": sites}
+		var list: Array = []
+		for raw_entity: Variant in entities.values():
+			list.append((raw_entity as Dictionary).duplicate(true))
+		list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["id"]) < int(b["id"]))
+		var resource_list: Array = []
+		for raw_node: Variant in resources.values():
+			resource_list.append((raw_node as Dictionary).duplicate(true))
+		resource_list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["id"]) < int(b["id"]))
+		var site_list: Array = []
+		for raw_site: Variant in sites.values():
+			site_list.append((raw_site as Dictionary).duplicate(true))
+		latest = {
+			"kind": "skirmish", "seq": last_seq, "tick": int(meta["tick"]),
+			"elapsed": float(meta["elapsed"]), "players": players.duplicate(true),
+			"entities": list, "resources": resource_list, "sites": site_list,
+			"winner_player_id": int(meta["winner_player"]),
+			"winner_team_id": int(meta["winner_team"]), "you_slot": int(meta["viewer"]),
+		}
+		return latest
+
+
+func _make_sim(roster: MatchRoster = null, match_options: Dictionary = {}, slot_peers: Dictionary = {}) -> Dictionary:
 	var sim := SkirmishRoomSimulation.new()
 	add_root_node(sim)
-	var log: Dictionary = {"snapshots": [], "events": [], "finished": [], "feedback": []}
+	var log: Dictionary = {
+		"snapshots": [], "frames": [], "events": [], "finished": [], "feedback": [],
+	}
+	var mirror := TestMirror.new()
+	log["mirror"] = mirror
 	var used_roster: MatchRoster = roster if roster != null else _roster()
+	var used_peers: Dictionary = slot_peers if not slot_peers.is_empty() else {1: 100, 2: 200}
 	sim.configure(
-		ROOM_ID, {1: 100, 2: 200}, used_roster,
-		func(rid: String, snapshot: Dictionary) -> void: log["snapshots"].append({"room": rid, "snapshot": snapshot}),
-		func(rid: String, events: Array) -> void: log["events"].append({"room": rid, "events": events}),
+		ROOM_ID, used_peers, used_roster,
+		func(rid: String, frames_by_slot: Dictionary) -> void:
+			log["frames"].append({"room": rid, "frames": frames_by_slot})
+			var decoded: Dictionary = mirror.accept(frames_by_slot, 1)
+			if not decoded.is_empty():
+				log["snapshots"].append({"room": rid, "snapshot": decoded}),
+		func(rid: String, batches_by_slot: Dictionary) -> void:
+			for batch: Variant in batches_by_slot.get(1, []) as Array:
+				log["events"].append({"room": rid, "events": batch}),
 		func(rid: String, winner: int, final_snapshot: Dictionary) -> void: log["finished"].append({"room": rid, "winner": winner, "final": final_snapshot}),
-		func(peer: int, message: String, is_error: bool) -> void: log["feedback"].append({"peer": peer, "message": message, "is_error": is_error})
+		func(peer: int, message: String, is_error: bool) -> void: log["feedback"].append({"peer": peer, "message": message, "is_error": is_error}),
+		match_options
 	)
+	# Decode the initial frames only when tests advance the simulation.
 	return {"sim": sim, "log": log}
 
 
@@ -207,6 +308,18 @@ func test_event_codec_covers_every_type_and_rejects_malformed() -> void:
 		_event(9, &"player_eliminated", {"player_id": 3}),
 		_event(10, &"match_ended", {"winner_player_id": 1, "winner_team_id": 2}),
 		_event(11, &"capture", {"player_id": 2, "zone_id": &"site.keep", "team_id": 2}),
+		_event(12, &"building_upgraded", {"entity_id": 5, "owner": 1, "previous_id": &"building.tower", "new_id": &"building.guard_tower"}),
+		_event(13, &"worker_specialized", {"entity_id": 6, "owner": 1, "specialization_id": &"spec.miner"}),
+		_event(14, &"hero_spawned", {"entity_id": 7, "owner": 1, "hero_id": &"hero.knight"}),
+		_event(15, &"hero_died", {"owner": 1, "hero_id": &"hero.knight"}),
+		_event(16, &"hero_skill_used", {"owner": 1, "ability_id": &"ability.warhorse"}),
+		_event(17, &"hero_mount_changed", {"owner": 1, "mounted": true}),
+		_event(18, &"wall_breached", {"entity_id": 8, "owner": 2}),
+		_event(19, &"tree_felled", {"node_id": 9, "x": 1.004, "y": 0.0, "z": -2.0}),
+		_event(20, &"animal_killed", {"node_id": 10, "kind": &"deer", "x": 2.0, "y": 0.0, "z": 3.0}),
+		_event(21, &"livestock_owner_changed", {"sheep_id": 11, "previous_owner": 0, "new_owner": 2}),
+		_event(22, &"site_captured", {"site_id": &"site.keep", "owner_team": 2, "capturing_team": 2}),
+		_event(23, &"unit_converted", {"entity_id": 12, "from_owner": 2, "to_owner": 1}),
 	]
 	var seen_types: Array[StringName] = []
 	for raw: Dictionary in valid:
@@ -241,6 +354,14 @@ func test_event_codec_covers_every_type_and_rejects_malformed() -> void:
 		_event(1, &"age_advanced", {"owner": 1, "previous_age_id": &"age.outpost"}),
 		_event(1, &"match_ended", {"winner_player_id": 9, "winner_team_id": 0}),
 		_event(1, &"capture", {"player_id": 1, "zone_id": &"site.keep", "team_id": 1, "extra": 1}),
+		_event(1, &"building_upgraded", {"entity_id": 5, "owner": 1, "previous_id": &"building.tower"}),
+		_event(1, &"hero_spawned", {"entity_id": 0, "owner": 1, "hero_id": &"hero.knight"}),
+		_event(1, &"hero_mount_changed", {"owner": 1, "mounted": 1}),
+		_event(1, &"tree_felled", {"node_id": 9, "x": NAN, "y": 0.0, "z": 0.0}),
+		_event(1, &"animal_killed", {"node_id": 9, "kind": &"deer", "x": 0.0, "y": 0.0, "z": 0.0, "extra": 1}),
+		_event(1, &"livestock_owner_changed", {"sheep_id": 11, "previous_owner": 0, "new_owner": 9}),
+		_event(1, &"site_captured", {"site_id": &"", "owner_team": 0, "capturing_team": 0}),
+		_event(1, &"unit_converted", {"entity_id": 12, "from_owner": 0, "to_owner": 1}),
 	]
 	for raw: Variant in bad:
 		assert_true(SkirmishSnapshot.sanitize_event(raw).is_empty(), "should reject event %s" % str(raw))
@@ -288,14 +409,17 @@ func test_configure_slots_snapshots_pause_and_shutdown() -> void:
 	var first: Dictionary = snapshots[0] as Dictionary
 	assert_eq(first["room"], ROOM_ID)
 	var snap: Dictionary = first["snapshot"] as Dictionary
-	var parsed: Dictionary = SkirmishSnapshot.parse(snap)
-	assert_false(parsed.is_empty(), "server snapshot must pass the strict client codec")
+	# Slot-1 compact frame decoded by the in-test mirror (fog off here, so
+	# enemies inside the interest radius are included).
+	var parsed: Dictionary = snap
+	assert_false(parsed.is_empty(), "server compact frame must decode cleanly")
 	assert_eq(parsed["seq"], 1)
 	assert_eq(parsed["tick"], 1)
 	assert_false((parsed["players"] as Dictionary).has(4))
 	assert_true((parsed["players"] as Dictionary).has(1) and (parsed["players"] as Dictionary).has(2) and (parsed["players"] as Dictionary).has(3))
 	var entities: Array = parsed["entities"] as Array
-	assert_true(entities.size() >= 12, "3 active players each spawn units + town center")
+	assert_true(entities.size() >= 4, "viewer always receives own units + town center")
+	assert_eq(parsed["you_slot"], 1, "frame carries the viewer slot")
 	var last_id: int = 0
 	for raw: Variant in entities:
 		var entity: Dictionary = raw as Dictionary
@@ -511,12 +635,15 @@ func test_commands_build_train_research_and_advance_age() -> void:
 	assert_true(placement.is_finite(), "a campfire spot exists near the town center")
 	# Build: one cost deduction, building_placed event, construction snapshot.
 	var buildings_before: int = world.get_buildings(1).size()
+	var campfire_cost: Dictionary = world.get_building_definition(&"building.campfire").get_cost()
+	var campfire_wood: int = int(campfire_cost.get("wood", 0))
+	var wood_start: int = int(world.get_player_resources(1)["wood"])
 	assert_true(sim.handle_command(1, {
 		"request_id": 1, "action": "build", "worker_ids": [worker_id],
 		"building_id": &"building.campfire", "position": placement,
 	}))
 	assert_eq(world.get_buildings(1).size(), buildings_before + 1)
-	assert_eq(int(world.get_player_resources(1)["wood"]), 150)
+	assert_eq(int(world.get_player_resources(1)["wood"]), wood_start - campfire_wood)
 	assert_eq(_event_types(log), [&"building_placed"] as Array[StringName])
 	var placed_event: Dictionary = _all_events(log)[0]
 	assert_eq(placed_event["owner"], 1)
@@ -537,23 +664,31 @@ func test_commands_build_train_research_and_advance_age() -> void:
 		"building_id": &"building.campfire", "position": placement,
 	}))
 	assert_eq(world.get_buildings(1).size(), buildings_before + 1)
-	assert_eq(int(world.get_player_resources(1)["wood"]), 150)
+	assert_eq(int(world.get_player_resources(1)["wood"]), wood_start - campfire_wood)
 	assert_eq((log["events"] as Array).size(), events_before)
 	# Train: accepted once; slot 2 cannot train from slot 1's town center.
 	assert_false(sim.handle_command(2, {
 		"request_id": 1, "action": "train", "building_entity_id": tc.entity_id, "unit_id": &"unit.worker",
 	}))
 	var units_before: int = world.get_units(1).size()
+	# Worker cost is nation-dependent (get_unit_cost), so compare every wallet key.
+	var worker_cost: Dictionary = world.get_unit_cost(1, &"unit.worker")
+	var res_before_train: Dictionary = world.get_player_resources(1).duplicate(true)
 	assert_true(sim.handle_command(1, {
 		"request_id": 2, "action": "train", "building_entity_id": tc.entity_id, "unit_id": &"unit.worker",
 	}))
-	assert_eq(int(world.get_player_resources(1)["wood"]), 100)
+	var res_after_train: Dictionary = world.get_player_resources(1)
+	for key: String in ["wood", "stone", "gold", "food"]:
+		assert_eq(
+			int(res_after_train[key]), int(res_before_train[key]) - int(worker_cost.get(key, 0)),
+			"%s deducted by worker cost" % key
+		)
 	assert_eq(world.get_production_queue(tc.entity_id).size(), 1)
 	assert_false(sim.handle_command(1, {
 		"request_id": 2, "action": "train", "building_entity_id": tc.entity_id, "unit_id": &"unit.worker",
 	}))
 	assert_eq(world.get_production_queue(tc.entity_id).size(), 1)
-	assert_eq(int(world.get_player_resources(1)["wood"]), 100)
+	assert_eq(world.get_player_resources(1), res_after_train, "duplicate request id does not spend again")
 	# Advance time in small steps: training completes and queues unit_trained.
 	for _step: int in range(45):
 		sim.advance(0.2)
@@ -566,13 +701,21 @@ func test_commands_build_train_research_and_advance_age() -> void:
 	var last_feedback: Dictionary = _feedback(log, 100).back() as Dictionary
 	assert_true(bool(last_feedback["is_error"]))
 	assert_true(String(last_feedback["message"]) != SkirmishRoomSimulation.INVALID_COMMAND_FEEDBACK)
-	# Advance age (grant wood so the age cost is affordable after build/train).
-	world.grant_territory_income(1, {"wood": 200})
-	var wood_before: int = int(world.get_player_resources(1)["wood"])
-	var stone_before: int = int(world.get_player_resources(1)["stone"])
+	# Advance age (grant enough of every resource for the current age cost).
+	var age_cost: Dictionary = world.get_age_advance_cost(1)
+	world.grant_territory_income(1, {
+		"wood": int(age_cost.get("wood", 0)) + 50, "stone": int(age_cost.get("stone", 0)) + 50,
+		"gold": int(age_cost.get("gold", 0)) + 50, "food": int(age_cost.get("food", 0)) + 50,
+	})
+	var res_before: Dictionary = world.get_player_resources(1).duplicate()
 	assert_true(sim.handle_command(1, {"request_id": 4, "action": "advance_age"}))
-	assert_true(int(world.get_player_resources(1)["wood"]) < wood_before)
-	assert_true(int(world.get_player_resources(1)["stone"]) < stone_before)
+	var res_after: Dictionary = world.get_player_resources(1)
+	var cost_spent: bool = false
+	for key: String in ["wood", "stone", "gold", "food"]:
+		if int(age_cost.get(key, 0)) > 0:
+			assert_true(int(res_after.get(key, 0)) < int(res_before.get(key, 0)), "%s spent on age advance" % key)
+			cost_spent = true
+	assert_true(cost_spent, "age advance has a positive cost")
 	assert_true(_event_types(log).has(&"age_advance_started"))
 	var age_event: Dictionary = {}
 	for event: Dictionary in _all_events(log):
@@ -641,9 +784,10 @@ func test_rebind_peer_and_ai_takeover_for_any_slot() -> void:
 	assert_eq(sim.get_peer_for_slot(1), 0)
 	assert_false(sim.rebind_slot_peer(1, 203))
 	assert_false(sim.handle_command(1, {"request_id": 1, "action": "stop", "entity_ids": [_find_worker(sim.get_world(), 1)]}))
-	# Advancing with takeover AI controllers stays stable.
+	# Advancing with takeover AI controllers stays stable; with every seat AI
+	# there is no human viewer left, so no streamed frames are emitted.
 	sim.advance(0.1)
-	assert_true((log["snapshots"] as Array).size() > 0)
+	assert_eq((log["snapshots"] as Array).size(), 0)
 	assert_false(sim.is_finished())
 
 

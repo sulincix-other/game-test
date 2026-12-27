@@ -29,6 +29,8 @@ var _events: Array[Dictionary] = []
 var _feedback: Array[Dictionary] = []
 var _finished: Array[Dictionary] = []
 var _match_started: int = 0
+var _saw_enemy_one: bool = false
+var _pause_events: Array[bool] = []
 
 
 func _initialize() -> void:
@@ -66,6 +68,14 @@ func _run() -> void:
 	_skirmish.match_started.connect(func(_state: Dictionary, _slot: int) -> void: _match_started += 1)
 	_skirmish.match_finished.connect(func(winner: int, team: int, snapshot: Dictionary) -> void:
 		_finished.append({"winner": winner, "team": team, "snapshot": snapshot})
+	)
+	_skirmish.snapshot_accepted.connect(func(snapshot: Dictionary) -> void:
+		for raw: Variant in snapshot.get("entities", []) as Array:
+			if int((raw as Dictionary).get("owner", 0)) == 1:
+				_saw_enemy_one = true
+	)
+	_skirmish.pause_changed.connect(func(paused: bool, _state: Dictionary) -> void:
+		_pause_events.append(paused)
 	)
 	var player_name: String = "Alpha" if _role == "alpha" else "Beta"
 	_check(_room_client.connect_to_server(_address, _port, player_name) == OK, "connect request")
@@ -148,6 +158,13 @@ func _settings_applied() -> bool:
 		return false
 	if str((slots[3] as Dictionary).get("kind", "")) != "closed":
 		return false
+	var options: Dictionary = _skirmish.get_room_state().get("match_options", {}) as Dictionary
+	if not bool(options.get("fog_of_war_enabled", false)):
+		return false
+	if not bool(options.get("heroes_enabled", false)):
+		return false
+	if str(options.get("starting_age_id", "")) != "age.outpost":
+		return false
 	return _player_count(_skirmish.get_room_state()) == 2
 
 
@@ -182,6 +199,55 @@ func _owned_entity_count(owner_id: int) -> int:
 	return count
 
 
+func _find_hero(owner_id: int) -> Dictionary:
+	for entity: Dictionary in _snapshot_entities():
+		if int(entity.get("owner", 0)) != owner_id:
+			continue
+		if String(entity.get("def_id", "")).begins_with("hero."):
+			return entity
+	return {}
+
+
+func _nearest_resource_node(origin: Vector3, kinds: Array[StringName]) -> Dictionary:
+	var best: Dictionary = {}
+	var best_distance: float = INF
+	for raw: Variant in _skirmish.get_resource_nodes():
+		var node: Dictionary = raw as Dictionary
+		if not kinds.has(node.get("kind", &"") as StringName):
+			continue
+		var dx: float = float(node.get("x", 0.0)) - origin.x
+		var dz: float = float(node.get("z", 0.0)) - origin.z
+		var distance: float = dx * dx + dz * dz
+		if distance < best_distance:
+			best_distance = distance
+			best = node
+	return best
+
+
+func _drop_transport(client: DedicatedRoomClient) -> bool:
+	if client == null or client.get_bridge() == null:
+		return false
+	var multiplayer: MultiplayerAPI = client.get_bridge().multiplayer
+	if multiplayer == null or not multiplayer.has_multiplayer_peer():
+		return false
+	var peer: MultiplayerPeer = multiplayer.multiplayer_peer
+	if peer == null:
+		return false
+	peer.close()
+	return true
+
+
+func _event_count(event_type: StringName, owner_id: int = -1) -> int:
+	var count: int = 0
+	for event: Dictionary in _events:
+		if (event.get("type", &"") as StringName) != event_type:
+			continue
+		if owner_id >= 0 and int(event.get("owner", -1)) != owner_id:
+			continue
+		count += 1
+	return count
+
+
 func _event_seen(event_type: StringName, entity_id: int = 0) -> bool:
 	for event: Dictionary in _events:
 		if (event.get("type", &"") as StringName) != event_type:
@@ -209,6 +275,9 @@ func _run_alpha() -> void:
 		return
 	var settings: Dictionary = {
 		"map_size": "four", "seed": SETTINGS_SEED, "team_mode": "two_teams",
+		"fog_of_war_enabled": true, "heroes_enabled": true,
+		"starting_age_id": "age.outpost", "auto_attack_enabled": false,
+		"territory_enabled": false,
 		"slots": {
 			1: {"team_id": 1, "nation_id": "nation.aurelith"},
 			2: {"team_id": 2},
@@ -242,49 +311,74 @@ func _run_alpha() -> void:
 
 func _run_match_alpha() -> void:
 	var have_initial: bool = await _wait_until(func() -> bool:
-		return not _find_entity(1, &"building").is_empty() \
-			and not _find_entity(1, &"unit", &"unit.worker").is_empty() \
-			and not _skirmish.get_player_state(1).is_empty(), 6000)
-	_check(have_initial, "initial snapshot with host town center and worker")
+		return not _find_entity(1, &"building").is_empty() 			and not _find_entity(1, &"unit", &"unit.worker").is_empty() 			and not _find_hero(1).is_empty() 			and not _skirmish.get_player_state(1).is_empty(), 8000)
+	_check(have_initial, "initial snapshot with host town center, worker and hero")
 	if not have_initial:
 		return
 	var players: Dictionary = _skirmish.get_last_snapshot().get("players", {}) as Dictionary
 	_check(players.has(1) and players.has(2) and players.has(3), "snapshot contains all 3 active seats")
 	_check(not players.has(4), "closed seat absent from snapshot")
+	_check(_skirmish.get_viewer_slot() == 1, "compact frame viewer slot is 1")
 	var initial_ids: Array[int] = []
 	for entity: Dictionary in _snapshot_entities():
 		initial_ids.append(int(entity["id"]))
 	var tc: Dictionary = _find_entity(1, &"building")
 	var worker: Dictionary = _find_entity(1, &"unit", &"unit.worker")
-	var fighter: Dictionary = _find_entity(1, &"unit", &"", [int(worker["id"])])
+	var hero: Dictionary = _find_hero(1)
 	var initial_p1_entities: int = _owned_entity_count(1)
-	_check(not fighter.is_empty(), "host has a second unit to move")
 	_check(int(_skirmish.get_player_state(1).get("wood", 0)) >= 50, "host starts with wood for a worker")
+	# Hero mount toggle intent (heroes_enabled from host settings).
+	var mount_req: int = _skirmish.request_hero_toggle_mount(int(hero["id"]))
+	_check(mount_req > 0, "hero toggle mount command sent")
+	var mounted: bool = await _wait_until(func() -> bool: return _event_count(&"hero_mount_changed", 1) >= 1, 4000)
+	_check(mounted, "hero_mount_changed event received by host")
+	if mounted:
+		print("MARKER alpha HERO_MOUNTED")
+	# Move + gather intents.
+	var wallet_before_train: Dictionary = _skirmish.get_player_state(1)
 	_check(_skirmish.request_train(int(tc["id"]), &"unit.worker") > 0, "train worker command sent")
-	if not fighter.is_empty():
-		var dest := Vector3(float(fighter["x"]) + 3.0, 0.0, float(fighter["z"]) + 3.0)
-		_check(_skirmish.request_move([int(fighter["id"])], dest) > 0, "move command sent")
+	var worker_pos := Vector3(float(worker["x"]), 0.0, float(worker["z"]))
+	var dest: Vector3 = worker_pos + Vector3(2.0, 0.0, 1.0)
+	_check(_skirmish.request_move([int(worker["id"])], dest) > 0, "move command sent")
+	var gather_node: Dictionary = _nearest_resource_node(
+		Vector3(float(tc["x"]), 0.0, float(tc["z"])), [&"tree", &"wood", &"berry"] as Array[StringName]
+	)
+	_check(not gather_node.is_empty(), "explored resource nodes streamed to host")
+	if not gather_node.is_empty():
+		_check(_skirmish.request_gather([int(worker["id"])], int(gather_node["id"])) > 0, "gather command sent")
+		var gathering: bool = await _wait_until(func() -> bool:
+			var entry: Dictionary = _skirmish.get_entity_state(int(worker["id"]))
+			return not entry.is_empty() and (entry.get("state", &"idle") as StringName) != &"idle", 4000)
+		_check(gathering, "gather intent applied to worker task in snapshot stream")
 	var appeared: bool = await _wait_until(func() -> bool:
-		return not _find_entity(1, &"unit", &"unit.worker", initial_ids).is_empty(), 18000)
+		return not _find_entity(1, &"unit", &"unit.worker", initial_ids).is_empty(), 20000)
 	_check(appeared, "trained worker appeared in snapshot stream")
 	if not appeared:
 		return
 	var trained_id: int = int(_find_entity(1, &"unit", &"unit.worker", initial_ids)["id"])
 	var converged: bool = await _wait_until(func() -> bool:
-		return int(_skirmish.get_player_state(1).get("wood", -1)) == 150 \
+		return _skirmish.get_player_state(1) != wallet_before_train \
 			and _owned_entity_count(1) == initial_p1_entities + 1, 4000)
-	_check(converged, "resource deduction and trained unit converged on host")
-	_check(int(_skirmish.get_player_state(1).get("stone", -1)) == 100, "stone unchanged on host")
+	_check(converged, "nation worker cost deducted and trained unit converged on host")
 	_check(_event_seen(&"unit_trained", trained_id), "unit_trained event received by host")
-	var trained_events: int = 0
-	for event: Dictionary in _events:
-		if (event["type"] as StringName) == &"unit_trained" and int(event.get("owner", 0)) == 1:
-			trained_events += 1
-	_check(trained_events == 1, "exactly one host training event")
-	print("MARKER alpha STATE wood=%d trained_id=%d p1_entities=%d" % [
-		int(_skirmish.get_player_state(1)["wood"]), trained_id, _owned_entity_count(1),
+	_check(_event_count(&"unit_trained", 1) == 1, "exactly one host training event")
+	var stats: Dictionary = _skirmish.get_sync_stats()
+	_check(int(stats.get("keyframes", 0)) >= 1, "host received keyframes")
+	_check(int(stats.get("deltas", 0)) >= 1, "host received deltas after ack")
+	_check(int(stats.get("max_frame_bytes", 99999)) <= SkirmishWire.MAX_FRAME_BYTES, "host compact frames within MTU chunk budget")
+	_check(int(stats.get("resync_requests", 0)) == 0, "host stream needed no resync")
+	_check(_skirmish.get_resource_node_count() > 0, "host mirror tracks explored resource nodes")
+	print("MARKER alpha SYNC keyframes=%d deltas=%d max_frame=%d resources=%d" % [
+		int(stats.get("keyframes", 0)), int(stats.get("deltas", 0)),
+		int(stats.get("max_frame_bytes", 0)), _skirmish.get_resource_node_count(),
 	])
-	var finished_ok: bool = await _wait_until(func() -> bool: return _finished.size() >= 1, 25000)
+	var state_age: StringName = _skirmish.get_player_state(1).get("age", &"") as StringName
+	print("MARKER alpha STATE wood=%d age=%s" % [int(_skirmish.get_player_state(1)["wood"]), String(state_age)])
+	# Beta's reconnect briefly pauses the room; alpha must see pause + resume.
+	var pause_seen: bool = await _wait_until(func() -> bool:
+		return _pause_events.has(true) and _pause_events.has(false), 15000)
+	_check(pause_seen, "host observed pause and resume around beta reconnect")
+	var finished_ok: bool = await _wait_until(func() -> bool: return _finished.size() >= 1, 30000)
 	_check(finished_ok, "forfeit result delivered to host")
 	if not finished_ok:
 		return
@@ -294,7 +388,7 @@ func _run_match_alpha() -> void:
 	var final_snapshot: Dictionary = _skirmish.get_final_snapshot()
 	_check(not final_snapshot.is_empty(), "final snapshot parsed")
 	var final_players: Dictionary = final_snapshot.get("players", {}) as Dictionary
-	_check(int((final_players.get(1, {}) as Dictionary).get("wood", -1)) == 150, "final snapshot keeps host resources")
+	_check(final_players.has(1) and final_players.has(2), "final snapshot keeps global player entries")
 	var final_ids: Array[int] = []
 	for raw: Variant in final_snapshot.get("entities", []) as Array:
 		if raw is Dictionary:
@@ -358,57 +452,103 @@ func _run_beta() -> void:
 
 func _run_match_beta() -> void:
 	var have_initial: bool = await _wait_until(func() -> bool:
-		return not _find_entity(1, &"building").is_empty() \
-			and not _find_entity(1, &"unit", &"unit.worker").is_empty() \
-			and not _find_entity(2, &"unit", &"unit.worker").is_empty(), 6000)
-	_check(have_initial, "beta initial snapshot contains all seats' entities")
+		return not _find_entity(2, &"building").is_empty() 			and not _find_entity(2, &"unit", &"unit.worker").is_empty() 			and not _find_entity(3, &"building").is_empty(), 8000)
+	_check(have_initial, "beta initial snapshot contains own and allied AI entities")
 	if not have_initial:
 		return
-	var initial_ids: Array[int] = []
-	for entity: Dictionary in _snapshot_entities():
-		initial_ids.append(int(entity["id"]))
-	var alpha_tc: Dictionary = _find_entity(1, &"building")
-	var alpha_worker: Dictionary = _find_entity(1, &"unit", &"unit.worker")
+	await _wait_ms(800)
+	_check(_find_entity(1, &"building").is_empty() and _find_entity(1, &"unit").is_empty(), "fog hides enemy slot-1 entities from beta mirror")
+	_check(not _saw_enemy_one, "beta never received slot-1 entities in snapshot stream")
+	if not _saw_enemy_one:
+		print("MARKER beta FOG_HIDDEN")
+	var players: Dictionary = _skirmish.get_last_snapshot().get("players", {}) as Dictionary
+	_check(players.has(1) and players.has(2) and players.has(3), "beta receives global economy/score for all seats")
 	var own_worker: Dictionary = _find_entity(2, &"unit", &"unit.worker")
-	var initial_p1_entities: int = _owned_entity_count(1)
+	var ai_tc: Dictionary = _find_entity(3, &"building")
 	var roster: MatchRoster = MatchRoster.from_dict(_skirmish.get_roster())
 	_check(roster.get_team_id(1) == 1 and roster.get_team_id(2) == 2 and roster.get_team_id(3) == 2, "beta roster teams")
-	var appeared: bool = await _wait_until(func() -> bool:
-		return not _find_entity(1, &"unit", &"unit.worker", initial_ids).is_empty() \
-			and _owned_entity_count(1) == initial_p1_entities + 1, 18000)
-	_check(appeared, "trained worker converged on beta mirror")
-	if not appeared:
-		return
-	var trained_id: int = int(_find_entity(1, &"unit", &"unit.worker", initial_ids)["id"])
-	_check(int(_skirmish.get_player_state(1).get("wood", -1)) == 150, "beta sees host wood 150")
-	_check(_event_seen(&"unit_trained", trained_id), "unit_trained event received by beta")
-	print("MARKER beta STATE wood=%d trained_id=%d p1_entities=%d" % [
-		int(_skirmish.get_player_state(1)["wood"]), trained_id, _owned_entity_count(1),
-	])
+	await _wait_ms(700)
+	var host_wallet: Dictionary = _skirmish.get_player_state(1)
+	_check(
+		not host_wallet.is_empty() and host_wallet.has("wood") and host_wallet.has("age") and host_wallet.has("score"),
+		"beta sees host economy/age/score through global player state"
+	)
+	_check(_event_count(&"unit_trained", 1) == 0, "enemy unit_trained event filtered under fog")
+	_check(_find_entity(1, &"unit", &"unit.worker").is_empty(), "host trained worker stays hidden from beta")
+	var stats_before: Dictionary = _skirmish.get_sync_stats()
+	_check(int(stats_before.get("keyframes", 0)) >= 1 and int(stats_before.get("deltas", 0)) >= 1, "beta received keyframe + delta frames")
+	_check(int(stats_before.get("max_frame_bytes", 99999)) <= SkirmishWire.MAX_FRAME_BYTES, "beta compact frames within MTU chunk budget")
+	_check(_skirmish.get_viewer_slot() == 2, "beta frame viewer slot is 2")
+	var state_age: StringName = _skirmish.get_player_state(1).get("age", &"") as StringName
+	print("MARKER beta STATE wood=%d age=%s" % [int(_skirmish.get_player_state(1)["wood"]), String(state_age)])
+	# Forged commands: local extra key, raw RPC with player_id, valid-schema ownership forgery.
 	var next_before: int = _skirmish.get_next_request_id()
 	_check(
-		_skirmish.send_action(&"stop", {"entity_ids": [int(alpha_worker["id"])], "player_id": 1}) == 0,
+		_skirmish.send_action(&"stop", {"entity_ids": [int(own_worker["id"])], "player_id": 1}) == 0,
 		"forged local command rejected"
 	)
 	_check(_skirmish.get_next_request_id() == next_before, "rejected local command consumes no request id")
 	var feedback_before: int = _feedback.size()
 	_bridge.rpc_id(DedicatedServerBridge.SERVER_PEER_ID, &"submit_skirmish_command", {
-		"request_id": 900, "action": "stop", "entity_ids": [int(alpha_worker["id"])], "player_id": 1,
+		"request_id": 900, "action": "stop", "entity_ids": [int(own_worker["id"])], "player_id": 1,
 	})
 	var forged_rejected: bool = await _wait_until(func() -> bool:
-		return _feedback.size() > feedback_before \
-			and bool((_feedback[_feedback.size() - 1] as Dictionary)["is_error"]), 4000)
+		return _feedback.size() > feedback_before 			and bool((_feedback[_feedback.size() - 1] as Dictionary)["is_error"]), 4000)
 	_check(forged_rejected, "forged command rejected with error feedback")
 	if forged_rejected:
 		var last: Dictionary = _feedback[_feedback.size() - 1]
 		_check(String(last["message"]) == INVALID_COMMAND_TEXT, "forged command error message")
-	var forge_train_req: int = _skirmish.request_train(int(alpha_tc["id"]), &"unit.worker")
+	var own_wallet_before: Dictionary = _skirmish.get_player_state(2)
+	var host_wallet_before: Dictionary = _skirmish.get_player_state(1)
+	var own_entities_before: int = _owned_entity_count(2)
+	var forge_train_req: int = _skirmish.request_train(int(ai_tc["id"]), &"unit.worker")
 	_check(forge_train_req > 0, "forged ownership command dispatched")
 	var stop_req: int = _skirmish.request_stop([int(own_worker["id"])])
 	_check(stop_req > 0 and stop_req > forge_train_req, "valid command keeps monotonic request id")
-	await _wait_ms(400)
-	_check(int(_skirmish.get_player_state(1).get("wood", -1)) == 150, "forged train did not spend host resources")
-	_check(_owned_entity_count(1) == initial_p1_entities + 1, "forged train spawned nothing")
+	await _wait_ms(500)
+	_check(_skirmish.get_player_state(2) == own_wallet_before, "forged train did not spend beta resources")
+	_check(_owned_entity_count(2) == own_entities_before, "forged train spawned nothing for beta")
+	_check(_skirmish.get_player_state(1) == host_wallet_before, "forged train did not spend host resources")
+	# Reconnect: abrupt transport drop -> auto-reconnect -> fog-filtered legacy resume snapshot + compact stream resumes.
+	await _wait_ms(300)
+	var seq_before: int = _skirmish.get_last_snapshot_seq()
+	var before_reconnect: Dictionary = _skirmish.get_sync_stats()
+	_check(_drop_transport(_room_client), "beta closes transport peer abruptly")
+	var reconnecting: bool = await _wait_until(func() -> bool: return _room_client.is_reconnecting(), 5000)
+	_check(reconnecting, "beta client enters auto-reconnect")
+	var resumed: bool = await _wait_until(func() -> bool:
+		return not _room_client.is_reconnecting() 			and _room_client.get_resume_status() == &"resumed" 			and _skirmish.is_in_match() 			and _skirmish.get_last_snapshot_seq() > seq_before 			and int(_skirmish.get_sync_stats().get("legacy_frames", 0)) > int(before_reconnect.get("legacy_frames", 0)), 14000)
+	_check(resumed, "beta auto-reconnects and applies filtered full resume snapshot")
+	if resumed:
+		var post_resume: bool = await _wait_until(func() -> bool:
+			return not _skirmish.is_paused() and _skirmish.can_issue_commands() 				and int(_skirmish.get_sync_stats().get("keyframes", 0)) > int(before_reconnect.get("keyframes", 0)), 5000)
+		_check(post_resume, "beta compact stream resumes with a keyframe after reconnect")
+		_check(_skirmish.get_local_slot() == 2, "beta resumed same slot 2")
+		_check(_find_entity(1, &"unit").is_empty() and _find_entity(1, &"building").is_empty(), "beta post-reconnect state stays fog-filtered")
+		_check(not _saw_enemy_one, "beta never saw slot-1 entities across reconnect")
+		if post_resume:
+			print("MARKER beta RECONNECTED seq=%d" % _skirmish.get_last_snapshot_seq())
+	# Rate limit: burst commands until the server sends slow-down feedback.
+	await _wait_ms(1100)
+	var burst_sent: int = 0
+	for _index: int in range(28):
+		if _skirmish.request_stop([int(own_worker["id"])]) > 0:
+			burst_sent += 1
+	var throttled: bool = await _wait_until(func() -> bool:
+		for entry: Dictionary in _feedback:
+			if String(entry.get("message", "")) == "Too many commands - slow down.":
+				return true
+		return false, 5000)
+	_check(burst_sent >= 20, "burst commands dispatched with monotonic ids")
+	_check(throttled, "rate limiter rejects burst with slow-down feedback")
+	if throttled:
+		print("MARKER beta RATE_LIMITED")
+	# Stay seated past alpha's 8 s worker training (the trained enemy worker is
+	# hidden by fog, so beta waits on wall clock rather than snapshot state).
+	await _wait_ms(9500)
+	_check(_find_entity(1, &"unit", &"unit.worker").is_empty(), "trained enemy worker stays hidden after completion")
+	_check(_event_count(&"unit_trained", 1) == 0, "completed enemy training event still filtered")
+	_check(_skirmish.can_issue_commands(), "beta can still issue commands before leaving")
 	_check(_skirmish.request_leave() == OK, "beta leave request")
 	var left: bool = await _wait_until(
 		func() -> bool: return _skirmish.get_room_id().is_empty() and not _skirmish.is_in_match(), 5000

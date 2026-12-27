@@ -1,0 +1,668 @@
+class_name SkirmishWire
+extends RefCounted
+## Compact binary wire codec for fog-filtered skirmish snapshots.
+##
+## A snapshot is sent as an envelope `{"kind": "skirmish2", "v": 1, "f": frame}`
+## where `f` is a bounded binary chunk. Large frames are split into chunks that
+## share one sequence header and are reassembled by the client before applying.
+## Full frames (keyframes) describe the whole viewer state; delta frames
+## describe changes against `base_seq` (the last snapshot the viewer acked).
+## Positions are fixed-point 0.05 m (int16), health 0.25 HP (uint16),
+## construction percent (uint8) and ids are indexed through a per-frame string
+## table. Every length, index and value is range-checked: malformed payloads
+## return error dictionaries and never partially apply.
+
+const ENVELOPE_KIND: String = "skirmish2"
+const ENVELOPE_VERSION: int = 1
+const ENVELOPE_KEYS: Array[String] = ["kind", "v", "f"]
+const MAGIC: int = 0x53
+const WIRE_VERSION: int = 1
+const HEADER_BYTES: int = 24
+const MAX_CHUNK_BYTES: int = 1040
+const MAX_FRAME_BYTES: int = HEADER_BYTES + MAX_CHUNK_BYTES
+const MAX_CHUNKS: int = 16
+const MAX_PLAYERS: int = 8
+const MAX_ENTITIES: int = 512
+const MAX_STRINGS: int = 64
+const MAX_STRING_LENGTH: int = 64
+const MAX_RES_UPSERTS: int = 32
+const MAX_RES_REMOVALS: int = 32
+const MAX_SITES: int = 8
+const MAX_ID: int = 2147483647
+const MAX_COORD: float = 1024.0
+const MAX_HEALTH: float = 16383.75
+const MAX_ELAPSED_DS: int = 100000000
+const MAX_STAT: int = 100000000
+const MAX_REMAINING: int = 65535
+const POS_QUANTUM: float = 0.05
+const HEALTH_QUANTUM: float = 0.25
+const POS_BIAS: int = 32768
+const FLAG_DELTA: int = 1
+const FLAG_WINNER: int = 2
+const FLAG_TERRITORY: int = 4
+const FLAG_RESERVED: int = 0xF8
+const RESOURCE_KIND_CODES: Array[StringName] = [
+	&"tree", &"wood", &"stone", &"gold", &"berry", &"sheep", &"deer", &"boar", &"fish",
+]
+const ENTITY_KINDS: Array[StringName] = [&"unit", &"building"]
+
+
+class ByteReader extends RefCounted:
+	var data: PackedByteArray
+	var pos: int = 0
+
+	func _init(p_data: PackedByteArray) -> void:
+		data = p_data
+
+	func remaining() -> int:
+		return data.size() - pos
+
+	func read_u8() -> int:
+		if pos < 0 or remaining() < 1:
+			pos = -1
+			return -1
+		var value: int = data.decode_u8(pos)
+		pos += 1
+		return value
+
+	func read_u16() -> int:
+		if pos < 0 or remaining() < 2:
+			pos = -1
+			return -1
+		var value: int = data.decode_u16(pos)
+		pos += 2
+		return value
+
+	func read_u32() -> int:
+		if pos < 0 or remaining() < 4:
+			pos = -1
+			return -1
+		var value: int = data.decode_u32(pos)
+		pos += 4
+		return value
+
+	## ULEB128 up to 31 bits; returns -1 on overflow or overlong input.
+	func read_varint() -> int:
+		var value: int = 0
+		var shift: int = 0
+		for _index: int in range(5):
+			var byte: int = read_u8()
+			if byte < 0:
+				return -1
+			value |= (byte & 0x7F) << shift
+			if (byte & 0x80) == 0:
+				if value > MAX_ID:
+					return -1
+				return value
+			shift += 7
+		pos = -1
+		return -1
+
+	func read_text(length: int) -> String:
+		if pos < 0 or length <= 0 or remaining() < length:
+			pos = -1
+			return ""
+		var text: String = ""
+		for index: int in range(length):
+			text += String.chr(data.decode_u8(pos + index))
+		pos += length
+		return text
+
+
+static func quantize_position(value: float) -> float:
+	if not is_finite(value):
+		return 0.0
+	return snappedf(clampf(value, -MAX_COORD, MAX_COORD), POS_QUANTUM)
+
+
+static func position_to_q(value: float) -> int:
+	if not is_finite(value):
+		return 0
+	return clampi(int(roundf(clampf(value, -MAX_COORD, MAX_COORD) * 20.0)), -32767, 32767)
+
+
+static func q_to_position(raw: int) -> float:
+	return float(clampf(float(raw) * POS_QUANTUM, -MAX_COORD, MAX_COORD))
+
+
+static func health_to_q(value: float) -> int:
+	if not is_finite(value):
+		return 0
+	return clampi(int(roundf(clampf(value, 0.0, MAX_HEALTH) * 4.0)), 0, 65535)
+
+
+static func q_to_health(raw: int) -> float:
+	return snappedf(clampf(float(raw) * HEALTH_QUANTUM, 0.0, MAX_HEALTH), HEALTH_QUANTUM)
+
+
+static func construction_to_byte(value: float) -> int:
+	if not is_finite(value):
+		return 0
+	return clampi(int(roundf(clampf(value, 0.0, 1.0) * 100.0)), 0, 100)
+
+
+static func byte_to_construction(raw: int) -> float:
+	return snappedf(clampf(float(raw) / 100.0, 0.0, 1.0), 0.01)
+
+
+static func is_compact_envelope(raw: Variant) -> bool:
+	if not (raw is Dictionary):
+		return false
+	var source: Dictionary = raw as Dictionary
+	return typeof(source.get("kind", null)) == TYPE_STRING and String(source["kind"]) == ENVELOPE_KIND
+
+
+## Strict header/envelope validation without needing a delta baseline. Returns
+## the parsed metadata and chunk payload, or `{}` for malformed/oversized input.
+static func validate_envelope(raw: Variant) -> Dictionary:
+	if not (raw is Dictionary):
+		return {}
+	var source: Dictionary = raw as Dictionary
+	if source.size() != ENVELOPE_KEYS.size():
+		return {}
+	for key: String in ENVELOPE_KEYS:
+		if not source.has(key):
+			return {}
+	if typeof(source["kind"]) != TYPE_STRING or String(source["kind"]) != ENVELOPE_KIND:
+		return {}
+	if typeof(source["v"]) != TYPE_INT or int(source["v"]) != ENVELOPE_VERSION:
+		return {}
+	if not (source["f"] is PackedByteArray):
+		return {}
+	var frame: PackedByteArray = source["f"] as PackedByteArray
+	if frame.size() < HEADER_BYTES or frame.size() > MAX_FRAME_BYTES:
+		return {}
+	var meta: Dictionary = _parse_header(frame)
+	if meta.is_empty():
+		return {}
+	var payload: PackedByteArray = frame.slice(HEADER_BYTES)
+	meta["payload"] = payload
+	meta["frame_bytes"] = frame.size()
+	return meta
+
+
+static func _parse_header(frame: PackedByteArray) -> Dictionary:
+	var reader := ByteReader.new(frame)
+	if reader.read_u8() != MAGIC or reader.read_u8() != WIRE_VERSION:
+		return {}
+	var flags: int = reader.read_u8()
+	if (flags & FLAG_RESERVED) != 0:
+		return {}
+	var viewer: int = reader.read_u8()
+	var seq: int = reader.read_u32()
+	var tick: int = reader.read_u32()
+	var elapsed_ds: int = reader.read_u32()
+	var base_seq: int = reader.read_u32()
+	var chunk_index: int = reader.read_u8()
+	var chunk_count: int = reader.read_u8()
+	var winner_player: int = reader.read_u8()
+	var winner_team: int = reader.read_u8()
+	if reader.pos != HEADER_BYTES:
+		return {}
+	if viewer < 0 or viewer > MAX_PLAYERS or seq < 1 or seq > MAX_ID:
+		return {}
+	if tick < 0 or tick > MAX_ID or elapsed_ds < 0 or elapsed_ds > MAX_ELAPSED_DS:
+		return {}
+	if base_seq > MAX_ID or winner_player > MAX_PLAYERS or winner_team > MAX_PLAYERS:
+		return {}
+	var delta: bool = (flags & FLAG_DELTA) != 0
+	if delta and (base_seq < 1 or base_seq >= seq):
+		return {}
+	if not delta and base_seq != 0:
+		return {}
+	if chunk_count < 1 or chunk_count > MAX_CHUNKS or chunk_index < 0 or chunk_index >= chunk_count:
+		return {}
+	var has_winner: bool = (flags & FLAG_WINNER) != 0
+	if not has_winner and (winner_player != 0 or winner_team != 0):
+		return {}
+	if not has_winner:
+		winner_player = 0
+		winner_team = 0
+	return {
+		"delta": delta, "viewer": viewer, "seq": seq, "tick": tick,
+		"elapsed": float(elapsed_ds) * 0.1, "base_seq": base_seq,
+		"chunk_index": chunk_index, "chunk_count": chunk_count,
+		"winner_player": winner_player, "winner_team": winner_team,
+		"has_winner": has_winner, "territory": (flags & FLAG_TERRITORY) != 0,
+	}
+
+
+## Encodes a full (empty base) or delta viewer state into 1..MAX_CHUNKS
+## envelopes. `meta` carries seq, tick, elapsed, viewer, winner ids, territory
+## flag, base_seq plus `resource_upserts` / `resource_removals`. Returns [] when
+## the frame cannot be represented (oversized).
+static func encode(meta: Dictionary, new_state: Dictionary, base_state: Dictionary) -> Array[Dictionary]:
+	var delta: bool = not base_state.is_empty()
+	var payload: PackedByteArray = _encode_payload(meta, new_state, base_state, delta)
+	if payload.size() > MAX_CHUNK_BYTES * MAX_CHUNKS:
+		return [] as Array[Dictionary]
+	var chunk_count: int = maxi(1, ceili(float(payload.size()) / float(MAX_CHUNK_BYTES)))
+	var envelopes: Array[Dictionary] = []
+	for chunk_index: int in range(chunk_count):
+		var start: int = chunk_index * MAX_CHUNK_BYTES
+		var end: int = mini(start + MAX_CHUNK_BYTES, payload.size())
+		var chunk: PackedByteArray = payload.slice(start, end) if start < end else PackedByteArray()
+		var frame: PackedByteArray = _encode_header(meta, delta, chunk_index, chunk_count, chunk)
+		envelopes.append({"kind": ENVELOPE_KIND, "v": ENVELOPE_VERSION, "f": frame})
+	return envelopes
+
+
+static func _encode_header(
+	meta: Dictionary, delta: bool, chunk_index: int, chunk_count: int, chunk: PackedByteArray
+) -> PackedByteArray:
+	var flags: int = FLAG_DELTA if delta else 0
+	var winner_player: int = clampi(int(meta.get("winner_player", 0)), 0, MAX_PLAYERS)
+	var winner_team: int = clampi(int(meta.get("winner_team", 0)), 0, MAX_PLAYERS)
+	if bool(meta.get("has_winner", false)) and (winner_player > 0 or winner_team > 0):
+		flags |= FLAG_WINNER
+	else:
+		winner_player = 0
+		winner_team = 0
+	if bool(meta.get("territory", false)):
+		flags |= FLAG_TERRITORY
+	var elapsed: float = float(meta.get("elapsed", 0.0))
+	if not is_finite(elapsed) or elapsed < 0.0:
+		elapsed = 0.0
+	var elapsed_ds: int = clampi(int(roundf(elapsed * 10.0)), 0, MAX_ELAPSED_DS)
+	var seq: int = clampi(int(meta.get("seq", 1)), 1, MAX_ID)
+	var base_seq: int = int(meta.get("base_seq", 0)) if delta else 0
+	if delta:
+		base_seq = clampi(base_seq, 1, maxi(seq - 1, 1))
+	var buf := StreamPeerBuffer.new()
+	buf.put_u8(MAGIC)
+	buf.put_u8(WIRE_VERSION)
+	buf.put_u8(flags)
+	buf.put_u8(clampi(int(meta.get("viewer", 0)), 0, MAX_PLAYERS))
+	buf.put_u32(seq)
+	buf.put_u32(clampi(int(meta.get("tick", 0)), 0, MAX_ID))
+	buf.put_u32(elapsed_ds)
+	buf.put_u32(base_seq)
+	buf.put_u8(chunk_index)
+	buf.put_u8(chunk_count)
+	buf.put_u8(winner_player)
+	buf.put_u8(winner_team)
+	buf.put_data(chunk)
+	return buf.data_array
+
+
+static func _encode_payload(
+	meta: Dictionary, new_state: Dictionary, base_state: Dictionary, delta: bool
+) -> PackedByteArray:
+	var players: Dictionary = _normalize_players(new_state.get("players", {}))
+	var base_players: Dictionary = _normalize_players(base_state.get("players", {}))
+	var entities: Dictionary = _normalize_entities(new_state.get("entities", {}))
+	var base_entities: Dictionary = _normalize_entities(base_state.get("entities", {}))
+	var sites: Dictionary = _normalize_sites(new_state.get("sites", {}))
+	var base_sites: Dictionary = _normalize_sites(base_state.get("sites", {}))
+	var territory: bool = bool(meta.get("territory", false))
+	# --- diff plans ---
+	var player_ids: Array[int] = []
+	for raw_id: Variant in players.keys():
+		var pid: int = int(raw_id)
+		if delta and base_players.has(pid) and _player_equal(players[pid] as Dictionary, base_players[pid] as Dictionary):
+			continue
+		player_ids.append(pid)
+	player_ids.sort()
+	var full_entities: Array[Dictionary] = []
+	var update_ops: Array[Dictionary] = []
+	var removed_entities: Array[int] = []
+	var entity_ids: Array = entities.keys()
+	entity_ids.sort()
+	for raw_id: Variant in entity_ids:
+		var eid: int = int(raw_id)
+		var entry: Dictionary = entities[eid] as Dictionary
+		if not delta or not base_entities.has(eid):
+			full_entities.append(entry)
+			continue
+		var base_entry: Dictionary = base_entities[eid] as Dictionary
+		if _identity_changed(entry, base_entry):
+			full_entities.append(entry)
+			continue
+		var mask: int = 0
+		if (
+			int(entry["xq"]) != int(base_entry["xq"]) or int(entry["yq"]) != int(base_entry["yq"])
+			or int(entry["zq"]) != int(base_entry["zq"])
+		):
+			mask |= 1
+		if int(entry["hq"]) != int(base_entry["hq"]) or int(entry["mq"]) != int(base_entry["mq"]):
+			mask |= 2
+		if (entry["state"] as StringName) != (base_entry["state"] as StringName):
+			mask |= 4
+		if int(entry["cbyte"]) != int(base_entry["cbyte"]):
+			mask |= 8
+		if mask != 0:
+			update_ops.append({"id": eid, "mask": mask, "entry": entry})
+	if delta:
+		var base_ids: Array = base_entities.keys()
+		base_ids.sort()
+		for raw_id: Variant in base_ids:
+			if not entities.has(int(raw_id)):
+				removed_entities.append(int(raw_id))
+	var site_ids: Array[String] = []
+	for raw_site: Variant in sites.keys():
+		var sid: String = String(raw_site)
+		if delta and base_sites.has(sid) and _site_equal(sites[sid] as Dictionary, base_sites[sid] as Dictionary):
+			continue
+		site_ids.append(sid)
+	site_ids.sort()
+	# --- string table ---
+	var strings: Dictionary = {}
+	for pid: int in player_ids:
+		strings[String((players[pid] as Dictionary)["age"])] = true
+	for entry: Dictionary in full_entities:
+		strings[String(entry["def_id"])] = true
+		strings[String(entry["state"])] = true
+	for op: Dictionary in update_ops:
+		if (int(op["mask"]) & 4) != 0:
+			strings[String((op["entry"] as Dictionary)["state"])] = true
+	for sid: String in site_ids:
+		strings[sid] = true
+	var table: Array[String] = []
+	for key: String in strings.keys():
+		if not key.is_empty():
+			table.append(key)
+	table.sort()
+	if table.size() > MAX_STRINGS:
+		table.resize(MAX_STRINGS)
+	var index_of: Dictionary = {}
+	for index: int in range(table.size()):
+		index_of[table[index]] = index
+	var buf := StreamPeerBuffer.new()
+	# 1. string table
+	buf.put_u8(table.size())
+	for text: String in table:
+		var bytes: PackedByteArray = text.to_ascii_buffer()
+		buf.put_u8(bytes.size())
+		buf.put_data(bytes)
+	# 2. players
+	buf.put_u8(player_ids.size())
+	for pid: int in player_ids:
+		var p: Dictionary = players[pid] as Dictionary
+		buf.put_u8(pid)
+		buf.put_u32(int(p["wood"]))
+		buf.put_u32(int(p["stone"]))
+		buf.put_u32(int(p["gold"]))
+		buf.put_u32(int(p["food"]))
+		buf.put_u32(int(p["score"]))
+		buf.put_u8(int(index_of.get(String(p["age"]), 0)) if not String(p["age"]).is_empty() else 0)
+		buf.put_u8(1 if bool(p["eliminated"]) else 0)
+	# 3. entities
+	if not delta:
+		buf.put_u16(full_entities.size())
+		for entry: Dictionary in full_entities:
+			_write_full_entity(buf, entry, index_of)
+	else:
+		buf.put_u16(full_entities.size())
+		for entry: Dictionary in full_entities:
+			_write_full_entity(buf, entry, index_of)
+		buf.put_u16(update_ops.size())
+		for op: Dictionary in update_ops:
+			var entry: Dictionary = op["entry"] as Dictionary
+			var mask: int = int(op["mask"])
+			_write_varint(buf, int(op["id"]))
+			buf.put_u8(mask)
+			if (mask & 1) != 0:
+				_write_position(buf, entry)
+			if (mask & 2) != 0:
+				buf.put_u16(int(entry["hq"]))
+				buf.put_u16(int(entry["mq"]))
+			if (mask & 4) != 0:
+				buf.put_u8(int(index_of.get(String(entry["state"]), 0)))
+			if (mask & 8) != 0:
+				buf.put_u8(int(entry["cbyte"]))
+		buf.put_u16(removed_entities.size())
+		for eid: int in removed_entities:
+			_write_varint(buf, eid)
+	# 4. resources (idempotent upserts/removals relative to the viewer's cache)
+	var upserts: Array[Dictionary] = _normalize_resources(meta.get("resource_upserts", []))
+	buf.put_u8(upserts.size())
+	for node: Dictionary in upserts:
+		_write_varint(buf, int(node["id"]))
+		buf.put_u8(int(node["kind_code"]))
+		buf.put_u16(int(node["xq"]) + POS_BIAS)
+		buf.put_u16(int(node["yq"]) + POS_BIAS)
+		buf.put_u16(int(node["zq"]) + POS_BIAS)
+		buf.put_u16(int(node["remaining"]))
+		buf.put_u8(int(node["flags"]))
+	var removals: Array[int] = _normalize_resource_removals(meta.get("resource_removals", []), upserts)
+	buf.put_u8(removals.size())
+	for rid: int in removals:
+		_write_varint(buf, rid)
+	# 5. sites (territory objectives; global, never fog filtered)
+	if territory:
+		buf.put_u8(site_ids.size())
+		for sid: String in site_ids:
+			var site: Dictionary = sites[sid] as Dictionary
+			buf.put_u8(int(index_of.get(sid, 0)))
+			buf.put_u8(int(site["owner_team"]))
+			buf.put_u8(int(site["capturing_team"]))
+			buf.put_u8(int(site["progress_byte"]))
+			buf.put_u8(1 if bool(site["contested"]) else 0)
+			buf.put_u16(int(site["xq"]) + POS_BIAS)
+			buf.put_u16(int(site["zq"]) + POS_BIAS)
+	return buf.data_array
+
+
+static func _write_full_entity(buf: StreamPeerBuffer, entry: Dictionary, index_of: Dictionary) -> void:
+	buf.put_u8(1 if bool(entry["building"]) else 0)
+	_write_varint(buf, int(entry["id"]))
+	buf.put_u8(int(entry["owner"]))
+	buf.put_u8(int(index_of.get(String(entry["def_id"]), 0)))
+	buf.put_u8(int(index_of.get(String(entry["state"]), 0)))
+	_write_position(buf, entry)
+	buf.put_u16(int(entry["hq"]))
+	buf.put_u16(int(entry["mq"]))
+	buf.put_u8(int(entry["cbyte"]))
+
+
+static func _write_position(buf: StreamPeerBuffer, entry: Dictionary) -> void:
+	buf.put_u16(int(entry["xq"]) + POS_BIAS)
+	buf.put_u16(int(entry["yq"]) + POS_BIAS)
+	buf.put_u16(int(entry["zq"]) + POS_BIAS)
+
+
+static func _write_varint(buf: StreamPeerBuffer, value: int) -> void:
+	var remaining: int = clampi(value, 0, MAX_ID)
+	while true:
+		var byte: int = remaining & 0x7F
+		remaining >>= 7
+		if remaining > 0:
+			buf.put_u8(byte | 0x80)
+		else:
+			buf.put_u8(byte)
+			return
+
+
+static func _clean_text(raw: Variant, max_length: int = MAX_STRING_LENGTH) -> String:
+	var text: String = ""
+	if raw is String or raw is StringName:
+		text = String(raw).strip_edges().to_lower()
+	if text.length() > max_length:
+		text = text.substr(0, max_length)
+	var cleaned: String = ""
+	for index: int in range(text.length()):
+		var code: int = text.unicode_at(index)
+		var ok: bool = (code >= 97 and code <= 122) or (code >= 48 and code <= 57) or code == 46 or code == 95 or code == 45
+		if ok:
+			cleaned += String.chr(code)
+	return cleaned
+
+
+static func _normalize_players(raw: Variant) -> Dictionary:
+	var result: Dictionary = {}
+	if not (raw is Dictionary):
+		return result
+	for raw_key: Variant in (raw as Dictionary).keys():
+		var pid: int = int(raw_key)
+		if pid < 1 or pid > MAX_PLAYERS or result.has(pid):
+			continue
+		var entry_value: Variant = (raw as Dictionary)[raw_key]
+		if not (entry_value is Dictionary):
+			continue
+		var entry: Dictionary = entry_value as Dictionary
+		result[pid] = {
+			"wood": clampi(int(entry.get("wood", 0)), 0, MAX_STAT),
+			"stone": clampi(int(entry.get("stone", 0)), 0, MAX_STAT),
+			"gold": clampi(int(entry.get("gold", 0)), 0, MAX_STAT),
+			"food": clampi(int(entry.get("food", 0)), 0, MAX_STAT),
+			"age": StringName(_clean_text(entry.get("age", &""))),
+			"score": clampi(int(entry.get("score", 0)), 0, MAX_STAT),
+			"eliminated": bool(entry.get("eliminated", false)),
+		}
+	return result
+
+
+static func _entity_entries(raw: Variant) -> Array:
+	var entries: Array = []
+	if raw is Dictionary:
+		for value: Variant in (raw as Dictionary).values():
+			entries.append(value)
+	elif raw is Array:
+		entries.assign(raw as Array)
+	return entries
+
+
+static func _normalize_entities(raw: Variant) -> Dictionary:
+	var result: Dictionary = {}
+	for item: Variant in _entity_entries(raw):
+		if not (item is Dictionary):
+			continue
+		var e: Dictionary = item as Dictionary
+		var eid: int = int(e.get("id", 0))
+		if eid < 1 or eid > MAX_ID or result.has(eid):
+			continue
+		var def_id: String = _clean_text(e.get("def_id", &""))
+		if def_id.is_empty():
+			continue
+		var state_text: String = _clean_text(e.get("state", &"idle"))
+		if state_text.is_empty():
+			state_text = "idle"
+		var kind_text: String = _clean_text(e.get("kind", &"unit"))
+		var owner: int = clampi(int(e.get("owner", 0)), 0, MAX_PLAYERS)
+		var mq: int = maxi(1, health_to_q(float(e.get("max_health", 1.0))))
+		var hq: int = clampi(health_to_q(float(e.get("health", 0.0))), 0, mq)
+		result[eid] = {
+			"id": eid, "building": kind_text == "building", "owner": owner,
+			"def_id": StringName(def_id), "state": StringName(state_text),
+			"xq": position_to_q(float(e.get("x", 0.0))),
+			"yq": position_to_q(float(e.get("y", 0.0))),
+			"zq": position_to_q(float(e.get("z", 0.0))),
+			"hq": hq, "mq": mq, "cbyte": construction_to_byte(float(e.get("construction", 1.0))),
+		}
+	return result
+
+
+static func _site_entries(raw: Variant) -> Array:
+	var entries: Array = []
+	if raw is Dictionary:
+		for value: Variant in (raw as Dictionary).values():
+			entries.append(value)
+	elif raw is Array:
+		entries.assign(raw as Array)
+	return entries
+
+
+static func _normalize_sites(raw: Variant) -> Dictionary:
+	var result: Dictionary = {}
+	for item: Variant in _site_entries(raw):
+		if not (item is Dictionary):
+			continue
+		var s: Dictionary = item as Dictionary
+		var sid: String = _clean_text(s.get("site_id", &""))
+		if sid.is_empty() or result.has(sid):
+			continue
+		result[sid] = {
+			"site_id": StringName(sid),
+			"xq": position_to_q(float(s.get("x", 0.0))),
+			"zq": position_to_q(float(s.get("z", 0.0))),
+			"owner_team": clampi(int(s.get("owner_team", 0)), 0, MAX_PLAYERS),
+			"capturing_team": clampi(int(s.get("capturing_team", 0)), 0, MAX_PLAYERS),
+			"progress_byte": clampi(int(roundf(clampf(float(s.get("progress", 0.0)), 0.0, 1.0) * 100.0)), 0, 100),
+			"contested": bool(s.get("contested", false)),
+		}
+	return result
+
+
+static func _resource_kind_code(kind_value: Variant) -> int:
+	var kind: StringName = StringName(_clean_text(kind_value))
+	return RESOURCE_KIND_CODES.find(kind)
+
+
+static func _normalize_resources(raw: Variant) -> Array[Dictionary]:
+	var by_id: Dictionary = {}
+	if raw is Array:
+		for item: Variant in raw as Array:
+			if not (item is Dictionary):
+				continue
+			var node: Dictionary = item as Dictionary
+			var nid: int = int(node.get("id", 0))
+			if nid < 1 or nid > MAX_ID or by_id.has(nid):
+				continue
+			var kind_code: int = _resource_kind_code(node.get("kind", &""))
+			if kind_code < 0:
+				continue
+			var flags: int = clampi(int(node.get("owner", 0)), 0, MAX_PLAYERS)
+			if bool(node.get("carried", false)):
+				flags |= 0x10
+			by_id[nid] = {
+				"id": nid, "kind_code": kind_code,
+				"xq": position_to_q(float(node.get("x", 0.0))),
+				"yq": position_to_q(float(node.get("y", 0.0))),
+				"zq": position_to_q(float(node.get("z", 0.0))),
+				"remaining": clampi(int(node.get("remaining", 0)), 0, MAX_REMAINING),
+				"flags": flags,
+			}
+	var ids: Array = by_id.keys()
+	ids.sort()
+	var result: Array[Dictionary] = []
+	for raw_id: Variant in ids:
+		if result.size() >= MAX_RES_UPSERTS:
+			break
+		result.append(by_id[int(raw_id)] as Dictionary)
+	return result
+
+
+static func _normalize_resource_removals(raw: Variant, upserts: Array[Dictionary]) -> Array[int]:
+	var present: Dictionary = {}
+	for node: Dictionary in upserts:
+		present[int(node["id"])] = true
+	var unique: Dictionary = {}
+	if raw is Array:
+		for item: Variant in raw as Array:
+			var rid: int = int(item)
+			if rid >= 1 and rid <= MAX_ID and not present.has(rid):
+				unique[rid] = true
+	var ids: Array = unique.keys()
+	ids.sort()
+	var result: Array[int] = []
+	for raw_id: Variant in ids:
+		if result.size() >= MAX_RES_REMOVALS:
+			break
+		result.append(int(raw_id))
+	return result
+
+
+static func _player_equal(a: Dictionary, b: Dictionary) -> bool:
+	for key: String in ["wood", "stone", "gold", "food", "score", "eliminated", "age"]:
+		if a[key] != b[key]:
+			return false
+	return true
+
+
+static func _identity_changed(a: Dictionary, b: Dictionary) -> bool:
+	return (
+		bool(a["building"]) != bool(b["building"]) or int(a["owner"]) != int(b["owner"])
+		or (a["def_id"] as StringName) != (b["def_id"] as StringName)
+	)
+
+
+static func _site_equal(a: Dictionary, b: Dictionary) -> bool:
+	for key: String in ["xq", "zq", "owner_team", "capturing_team", "progress_byte", "contested"]:
+		if a[key] != b[key]:
+			return false
+	return true
+
+
+## Delegates payload decoding to [SkirmishWireDecode] (keeps files small).
+static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_state: Dictionary) -> Dictionary:
+	return SkirmishWireDecode.decode_payload(meta, payload, base_state)

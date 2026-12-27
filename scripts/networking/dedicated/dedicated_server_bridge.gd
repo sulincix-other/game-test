@@ -29,6 +29,8 @@ signal chat_requested(peer_id: int, channel: StringName, text: String)
 signal chat_history_requested(peer_id: int)
 signal room_settings_requested(peer_id: int, settings: Dictionary)
 signal skirmish_command_requested(peer_id: int, request: Dictionary)
+signal skirmish_ack_requested(peer_id: int, room_id: String, seq: int)
+signal skirmish_resync_requested(peer_id: int, room_id: String)
 signal request_rejected(peer_id: int, reason: StringName)
 
 # --- Client-side presentation signals (emitted only on clients) ----------------
@@ -352,6 +354,20 @@ func request_skirmish_command(request: Dictionary) -> Error:
 	return rpc_id(SERVER_PEER_ID, &"submit_skirmish_command", safe)
 
 
+## Client side: acknowledges an applied compact snapshot sequence (unreliable).
+func request_skirmish_ack(room_id: String, seq: int) -> Error:
+	if not is_connected_client() or not is_valid_room_id(room_id) or seq <= 0 or seq > SkirmishSnapshot.MAX_ID:
+		return ERR_INVALID_PARAMETER
+	return rpc_id(SERVER_PEER_ID, &"submit_skirmish_ack", room_id, seq)
+
+
+## Client side: asks the server for a keyframe after a missing delta baseline.
+func request_skirmish_resync(room_id: String) -> Error:
+	if not is_connected_client() or not is_valid_room_id(room_id):
+		return ERR_INVALID_PARAMETER
+	return rpc_id(SERVER_PEER_ID, &"submit_skirmish_resync", room_id)
+
+
 # --- RPCs: client -> server intents (any_peer, sender authenticated) -----------
 
 @rpc("any_peer", "call_remote", "reliable", 0)
@@ -508,6 +524,24 @@ func submit_skirmish_command(request: Dictionary) -> void:
 	skirmish_command_requested.emit(sender, safe)
 
 
+@rpc("any_peer", "call_remote", "unreliable_ordered", 1)
+func submit_skirmish_ack(room_id: String, seq: int) -> void:
+	if not is_server_side() or not is_valid_room_id(room_id) or seq <= 0 or seq > SkirmishSnapshot.MAX_ID:
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if sender > 0:
+		skirmish_ack_requested.emit(sender, room_id, seq)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_skirmish_resync(room_id: String) -> void:
+	if not is_server_side() or not is_valid_room_id(room_id):
+		return
+	var sender: int = _accept_match_request()
+	if sender > 0:
+		skirmish_resync_requested.emit(sender, room_id)
+
+
 # --- RPCs: server -> client events (authority only) ----------------------------
 
 @rpc("authority", "call_remote", "reliable", 0)
@@ -516,14 +550,14 @@ func lobby_welcome(peer_id: int, rooms: Array, server_name: String) -> void:
 		return
 	if peer_id <= 0:
 		return
-	welcome_received.emit(peer_id, _sanitize_room_list(rooms), RoomRegistry.sanitize_text(server_name, 32, "Dedicated Server"))
+	welcome_received.emit(peer_id, SkirmishBridgeSanitizer.sanitize_room_list(rooms), RoomRegistry.sanitize_text(server_name, 32, "Dedicated Server"))
 
 
 @rpc("authority", "call_remote", "reliable", 0)
 func lobby_rooms(rooms: Array) -> void:
 	if is_server_side():
 		return
-	rooms_received.emit(_sanitize_room_list(rooms))
+	rooms_received.emit(SkirmishBridgeSanitizer.sanitize_room_list(rooms))
 
 
 @rpc("authority", "call_remote", "reliable", 0)
@@ -670,7 +704,7 @@ func resume_session_result(ok: bool, room_state: Dictionary, assigned_slot: int,
 func chat_received(entries: Array) -> void:
 	if is_server_side():
 		return
-	var safe: Array = _sanitize_chat_entries(entries)
+	var safe: Array = SkirmishBridgeSanitizer.sanitize_chat_entries(entries)
 	if safe.is_empty():
 		return
 	chat_entries_received.emit(safe)
@@ -681,7 +715,7 @@ func chat_received(entries: Array) -> void:
 func chat_history_received(entries: Array) -> void:
 	if is_server_side():
 		return
-	chat_history_loaded.emit(_sanitize_chat_entries(entries))
+	chat_history_loaded.emit(SkirmishBridgeSanitizer.sanitize_chat_entries(entries))
 
 
 ## Short chat feedback notice (rate limited, no allies, empty, invalid channel).
@@ -689,7 +723,7 @@ func chat_history_received(entries: Array) -> void:
 func chat_notice_received(code: StringName, message: String) -> void:
 	if is_server_side():
 		return
-	var safe_code: StringName = _sanitize_chat_code(code)
+	var safe_code: StringName = SkirmishBridgeSanitizer.sanitize_chat_code(code)
 	var bounded: String = ChatPolicy.sanitize_limited(message, ChatPolicy.MAX_SYSTEM_LENGTH)
 	if bounded.is_empty():
 		return
@@ -714,14 +748,14 @@ func send_lobby_welcome(peer_id: int, rooms: Array, server_name: String) -> Erro
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
 		return error
-	return rpc_id(peer_id, &"lobby_welcome", peer_id, _sanitize_room_list(rooms), RoomRegistry.sanitize_text(server_name, 32, "Dedicated Server"))
+	return rpc_id(peer_id, &"lobby_welcome", peer_id, SkirmishBridgeSanitizer.sanitize_room_list(rooms), RoomRegistry.sanitize_text(server_name, 32, "Dedicated Server"))
 
 
 func send_lobby_rooms(peer_id: int, rooms: Array) -> Error:
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
 		return error
-	return rpc_id(peer_id, &"lobby_rooms", _sanitize_room_list(rooms))
+	return rpc_id(peer_id, &"lobby_rooms", SkirmishBridgeSanitizer.sanitize_room_list(rooms))
 
 
 func send_lobby_error(peer_id: int, code: StringName, message: String) -> Error:
@@ -791,7 +825,7 @@ func send_room_match_ended(peer_id: int, winner_slot: int, final_snapshot: Dicti
 func send_room_snapshot(peer_id: int, room_id: String, snapshot: Dictionary) -> Error:
 	if not is_valid_room_id(room_id):
 		return ERR_INVALID_PARAMETER
-	if DuelSnapshot.parse(snapshot).is_empty() and SkirmishSnapshot.parse(snapshot).is_empty():
+	if DuelSnapshot.parse(snapshot).is_empty() and SkirmishSnapshot.parse_wire(snapshot).is_empty():
 		return ERR_INVALID_PARAMETER
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
@@ -883,7 +917,7 @@ func send_chat_entry(peer_id: int, entry: Dictionary) -> Error:
 
 ## Sends a bounded batch of sanitized chat entries (live delivery).
 func send_chat_entries(peer_id: int, entries: Array) -> Error:
-	var safe: Array = _sanitize_chat_entries(entries)
+	var safe: Array = SkirmishBridgeSanitizer.sanitize_chat_entries(entries)
 	if safe.is_empty():
 		return ERR_INVALID_PARAMETER
 	var error: Error = _check_outbound_peer(peer_id)
@@ -897,7 +931,7 @@ func send_chat_history(peer_id: int, entries: Array) -> Error:
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
 		return error
-	return rpc_id(peer_id, &"chat_history_received", _sanitize_chat_entries(entries))
+	return rpc_id(peer_id, &"chat_history_received", SkirmishBridgeSanitizer.sanitize_chat_entries(entries))
 
 
 ## Sends a short chat notice; empty messages are rejected before any RPC.
@@ -908,20 +942,13 @@ func send_chat_notice(peer_id: int, code: StringName, message: String) -> Error:
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
 		return error
-	return rpc_id(peer_id, &"chat_notice_received", _sanitize_chat_code(code), bounded)
+	return rpc_id(peer_id, &"chat_notice_received", SkirmishBridgeSanitizer.sanitize_chat_code(code), bounded)
 
 
-## Sanitizes a chat entries payload (see [method SkirmishBridgeSanitizer.sanitize_chat_entries]).
-static func _sanitize_chat_entries(entries: Array) -> Array:
-	return SkirmishBridgeSanitizer.sanitize_chat_entries(entries)
-
-
-static func _sanitize_chat_code(code: Variant) -> StringName:
-	return SkirmishBridgeSanitizer.sanitize_chat_code(code)
-
-
-func _check_outbound_peer(peer_id: int) -> Error:
-	return BridgeTransportGuard.check_outbound(self, _known_peers, peer_id)
+static func _sanitize_chat_entries(entries: Array) -> Array: return SkirmishBridgeSanitizer.sanitize_chat_entries(entries)
+static func _sanitize_chat_code(code: Variant) -> StringName: return SkirmishBridgeSanitizer.sanitize_chat_code(code)
+static func _sanitize_room_list(rooms: Array) -> Array: return SkirmishBridgeSanitizer.sanitize_room_list(rooms)
+func _check_outbound_peer(peer_id: int) -> Error: return BridgeTransportGuard.check_outbound(self, _known_peers, peer_id)
 
 
 # --- Internal validation -------------------------------------------------------
@@ -965,10 +992,6 @@ func _notify_rejected(sender: int, reason: StringName) -> void:
 	request_rejected.emit(sender, reason)
 
 
-func _now_seconds() -> float:
-	return float(Time.get_ticks_msec()) / 1000.0
+func _now_seconds() -> float: return float(Time.get_ticks_msec()) / 1000.0
 
 
-## Copies a room list into a bounded, key-whitelisted payload safe for clients.
-static func _sanitize_room_list(rooms: Array) -> Array:
-	return SkirmishBridgeSanitizer.sanitize_room_list(rooms)

@@ -304,3 +304,58 @@ both duel and skirmish rooms; `DedicatedRoomClient` still handles
 `room_updated`/`room_started`/chat/reconnect, and the skirmish scene should
 adopt the persistent peer and call `_skirmish.configure(bridge)`.
 
+
+---
+
+## NET-SYNC update — compact fog-filtered replication (supersedes wire limitations above)
+
+**Status: implemented; see `docs/integration/network_sync.md` for the full contract, format and measurements.**
+
+The P0-05 server core above is unchanged in lifecycle/commands/events, but the
+snapshot wire described in the earlier sections has been upgraded:
+
+- **Per-viewer snapshots replace broadcast snapshots.** `SkirmishRoomSimulation`
+  now emits `on_snapshot(room_id, {slot: [envelope...]})` and
+  `on_event(room_id, {slot: [[events...], ...]})`; `DedicatedServer` routes each
+  slot's envelopes/batches to that peer only (`room_snapshot` accepts compact
+  envelopes via `SkirmishSnapshot.parse_wire`). The 2-arg callback shapes are
+  the only breaking change for harnesses/tests (unit + E2E tests updated).
+- **Fog/interest filtering**: own/allied entities always; enemies only per
+  world fog visibility (or 55 m interest radius when fog is off); resource nodes
+  only when explored/visible (fog on); players/sites global; enemy-private
+  events filtered per viewer. Hidden enemy positions are absent from serialized
+  frame bytes (tested).
+- **Compact chunked delta codec**: `{"kind":"skirmish2","v":1,"f":PackedByteArray}`
+  binary frames (0.05 m / 0.25 HP / 1% quantization, string table, delta
+  updates/removals, resource stream, sites), chunked under 1064 B so each RPC
+  packet stays under ENet MTU. Budgets (RPC arg bytes incl. room id):
+  2p duel 2944 → **496 B** keyframe / **232 B** delta; 4p 5656 → **752/232 B**;
+  8p 11108 → **856/236 B**; 8p huge 11088 → **780/232 B**; 112-entity 8p stress
+  = 2 chunks, max **1168 B**, small delta **204 B**.
+- **Ack/keyframe/resync**: client acks applied compact frames
+  (`submit_skirmish_ack`, unreliable_ordered); deltas are computed against the
+  last acked state; periodic keyframes every 20 snapshots; missing baseline
+  triggers `submit_skirmish_resync` (reliable, throttled) → full keyframe.
+  Reconnect/late join uses `capture_snapshot_for_slot(slot)` (fog-filtered
+  legacy `SkirmishSnapshot.parse` full snapshot) + keyframe reset for that
+  viewer (`rebind_slot_peer` resets sync).
+- **Settings**: host room settings now also accept `starting_age_id`,
+  `fog_of_war_enabled`, `fog_start_explored`, `auto_attack_enabled`,
+  `heroes_enabled`, `combat_morale_enabled`, `territory_enabled`,
+  `territory_time_limit`, `territory_score_target`; stored in room
+  `match_options` and passed to `SkirmishWorld.configure`.
+- **Commands**: 28 actions via `SkirmishCommandCodec` (adds wall line, upgrade
+  building with `target_id`, specialize/drill worker, rally set/clear, assign
+  build/work field, livestock move/stop/carry, embark/land, convert, hero
+  move/attack/ranged/skill, recall hero, mount toggle).
+- **Events**: 12 new reliable event types (building_upgraded,
+  worker_specialized, hero_spawned/died/skill_used/mount_changed, wall_breached,
+  tree_felled, animal_killed, livestock_owner_changed, site_captured,
+  unit_converted) with per-viewer audience filtering, batch ≤ 5.
+- **Resume/final snapshots** remain legacy `SkirmishSnapshot.parse` format and
+  are now viewer-filtered per recipient.
+- The earlier "Snapshot wire size" and "no fog/vision filtering" limitations are
+  resolved for compact streaming; remaining limitations (DedicatedRoomClient
+  `_finish_reconnect_success` slot > 2 guard, `_accept_snapshot` duel-only parse,
+  resource streaming cadence, 55 m fog-off radius) are listed in
+  `network_sync.md`.

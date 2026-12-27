@@ -299,6 +299,8 @@ func _connect_bridge_signals() -> void:
 	_bridge.chat_history_requested.connect(_on_chat_history_requested)
 	_bridge.room_settings_requested.connect(_on_room_settings_requested)
 	_bridge.skirmish_command_requested.connect(_on_skirmish_command_requested)
+	_bridge.skirmish_ack_requested.connect(_on_skirmish_ack_requested)
+	_bridge.skirmish_resync_requested.connect(_on_skirmish_resync_requested)
 	_bridge.request_rejected.connect(_on_bridge_request_rejected)
 
 
@@ -441,7 +443,10 @@ func _on_resume_session_requested(new_peer_id: int, token: String, display_name:
 	if simulation != null:
 		simulation.rebind_slot_peer(slot, new_peer_id)
 		if not simulation.is_finished():
-			snapshot = simulation.capture_snapshot()
+			snapshot = (
+				simulation.capture_snapshot_for_slot(slot)
+				if simulation is SkirmishRoomSimulation else simulation.capture_snapshot()
+			)
 	_bridge.send_resume_session_result(new_peer_id, true, room_state, slot, snapshot, &"", "")
 	if is_room_waiting_for_reconnect(room_id):
 		_broadcast_pause_state(room_id)
@@ -579,10 +584,13 @@ func _handle_leave(peer_id: int) -> Dictionary:
 		_clear_room_deadlines(room_id)
 		_pause_broadcast_ms.erase(room_id)
 		var final_snapshot: Dictionary = {}
-		if simulation != null and not simulation.is_finished():
-			final_snapshot = simulation.capture_snapshot()
 		var forfeit_peer: int = int(result.get("forfeit_winner_peer_id", 0))
 		var forfeit_slot: int = int(result.get("forfeit_winner_slot", 0))
+		if simulation != null and not simulation.is_finished():
+			final_snapshot = (
+				(simulation as SkirmishRoomSimulation).capture_snapshot_for_slot(forfeit_slot)
+				if simulation is SkirmishRoomSimulation else simulation.capture_snapshot()
+			)
 		if not closed and forfeit_peer > 0 and forfeit_slot > 0:
 			# Explicit leave mid-match is a forfeit: announce the result in chat
 			# like any other match end before the leave line.
@@ -624,7 +632,8 @@ func _start_room(room_id: String, slots: Dictionary, room_state: Dictionary) -> 
 		_simulations[room_id] = skirmish
 		skirmish.configure(
 			room_id, slot_peers, roster, _on_simulation_snapshot,
-			_on_simulation_event, _on_simulation_finished, _on_simulation_feedback
+			_on_simulation_event, _on_simulation_finished, _on_simulation_feedback,
+			_registry.get_match_options(room_id)
 		)
 	else:
 		var simulation := DuelRoomSimulation.new()
@@ -652,24 +661,41 @@ func _on_simulation_snapshot(room_id: String, snapshot: Dictionary) -> void:
 	# while another seat is AI, and everyone waits silently while paused.
 	if simulation.is_paused():
 		return
+	var skirmish: SkirmishRoomSimulation = get_skirmish_simulation(room_id)
 	for slot: int in range(1, _sim_max_slot(simulation) + 1):
 		if simulation.is_ai_slot(slot):
 			continue
 		var peer_id: int = simulation.get_peer_for_slot(slot)
-		if peer_id > 0:
+		if peer_id <= 0:
+			continue
+		if skirmish != null:
+			# Per-viewer fog-filtered compact envelopes (1..N chunks per tick).
+			for envelope: Variant in snapshot.get(slot, []) as Array:
+				if envelope is Dictionary:
+					_bridge.send_room_snapshot(peer_id, room_id, envelope as Dictionary)
+		else:
 			_bridge.send_room_snapshot(peer_id, room_id, snapshot)
 
 
-func _on_simulation_event(room_id: String, events: Array) -> void:
+func _on_simulation_event(room_id: String, events: Variant) -> void:
 	var simulation: Variant = _get_room_sim(room_id)
 	if simulation == null or simulation.is_paused():
 		return
+	var skirmish: SkirmishRoomSimulation = get_skirmish_simulation(room_id)
+	var batches_by_slot: Dictionary = (events as Dictionary) if events is Dictionary else {}
 	for slot: int in range(1, _sim_max_slot(simulation) + 1):
 		if simulation.is_ai_slot(slot):
 			continue
 		var peer_id: int = simulation.get_peer_for_slot(slot)
-		if peer_id > 0 and not events.is_empty():
-			_bridge.send_room_events(peer_id, events)
+		if peer_id <= 0:
+			continue
+		if skirmish != null:
+			# Per-viewer filtered event batches (≤ MAX_EVENTS_PER_PACKET each).
+			for batch: Variant in batches_by_slot.get(slot, []) as Array:
+				if batch is Array and not (batch as Array).is_empty():
+					_bridge.send_room_events(peer_id, batch as Array)
+		elif events is Array and not (events as Array).is_empty():
+			_bridge.send_room_events(peer_id, events as Array)
 
 
 func _on_simulation_feedback(peer_id: int, message: String, is_error: bool) -> void:
@@ -715,6 +741,24 @@ func _on_skirmish_command_requested(peer_id: int, request: Dictionary) -> void:
 	simulation.handle_command(slot, request)
 
 
+func _on_skirmish_ack_requested(peer_id: int, room_id: String, seq: int) -> void:
+	var simulation: SkirmishRoomSimulation = get_skirmish_simulation(room_id)
+	if peer_id <= 0 or simulation == null or _registry.get_room_id_for_peer(peer_id) != room_id:
+		return
+	var slot: int = simulation.get_slot_for_peer(peer_id)
+	if slot > 0:
+		simulation.handle_ack(slot, seq)
+
+
+func _on_skirmish_resync_requested(peer_id: int, room_id: String) -> void:
+	var simulation: SkirmishRoomSimulation = get_skirmish_simulation(room_id)
+	if peer_id <= 0 or simulation == null or _registry.get_room_id_for_peer(peer_id) != room_id:
+		return
+	var slot: int = simulation.get_slot_for_peer(peer_id)
+	if slot > 0:
+		simulation.handle_resync(slot)
+
+
 func _on_simulation_finished(room_id: String, winner_slot: int, final_snapshot: Dictionary) -> void:
 	var simulation: Variant = _get_room_sim(room_id)
 	if simulation == null:
@@ -727,7 +771,12 @@ func _on_simulation_finished(room_id: String, winner_slot: int, final_snapshot: 
 	# AI-taken seats were just released by finish_match; send the result to the
 	# connected human peers that remain seated (AI slots get no RPC).
 	for peer_id: int in _registry.get_connected_peers(room_id):
-		_bridge.send_room_match_ended(peer_id, winner_slot, final_snapshot)
+		var peer_final: Dictionary = final_snapshot
+		if simulation is SkirmishRoomSimulation:
+			var viewer_slot: int = (simulation as SkirmishRoomSimulation).get_slot_for_peer(peer_id)
+			if viewer_slot > 0:
+				peer_final = (simulation as SkirmishRoomSimulation).capture_snapshot_for_slot(viewer_slot)
+		_bridge.send_room_match_ended(peer_id, winner_slot, peer_final)
 	if not result_text.is_empty() and _registry.has_room(room_id):
 		_broadcast_system_chat(room_id, result_text)
 	_broadcast_room_list()
@@ -927,6 +976,12 @@ func _broadcast_match_resumed(room_id: String, room_state: Dictionary) -> void:
 func _broadcast_snapshot_to_connected(room_id: String, simulation: Variant, snapshot: Dictionary) -> void:
 	if simulation == null or snapshot.is_empty():
 		return
+	if simulation is SkirmishRoomSimulation:
+		# Skirmish viewers keep their own fog-filtered streams: on resume/AI
+		# takeover force a keyframe for everyone instead of broadcasting one
+		# unfiltered legacy snapshot.
+		(simulation as SkirmishRoomSimulation).request_keyframe_all()
+		return
 	for slot: int in range(1, _sim_max_slot(simulation) + 1):
 		if simulation.is_ai_slot(slot):
 			continue
@@ -941,36 +996,4 @@ func _name_for_peer(peer_id: int) -> String:
 
 func _send_registry_error(peer_id: int, error_value: Variant) -> void:
 	var code: StringName = error_value if error_value is StringName else StringName(str(error_value))
-	var message: String = "Request rejected."
-	match code:
-		RoomRegistry.ERROR_ALREADY_IN_ROOM:
-			message = "You are already in a room."
-		RoomRegistry.ERROR_MAX_ROOMS:
-			message = "Server is full - too many rooms."
-		RoomRegistry.ERROR_INVALID_NAME:
-			message = "Invalid room name."
-		RoomRegistry.ERROR_INVALID_PEER:
-			message = "Invalid player."
-		RoomRegistry.ERROR_NOT_FOUND:
-			message = "Room not found."
-		RoomRegistry.ERROR_FULL:
-			message = "Room is full."
-		RoomRegistry.ERROR_ROOM_IN_MATCH:
-			message = "Room is already in a match."
-		RoomRegistry.ERROR_NOT_IN_ROOM:
-			message = "You are not in a room."
-		RoomRegistry.ERROR_NOT_IN_MATCH, RoomRegistry.ERROR_NOT_READY:
-			message = "Match is not running."
-		RoomRegistry.ERROR_NOT_HOST:
-			message = "Only the room host can change settings."
-		RoomRegistry.ERROR_INVALID_SETTINGS:
-			message = "Invalid room settings."
-		RoomRegistry.ERROR_CAPACITY_EXCEEDED:
-			message = "Map size exceeds the server player limit."
-		RoomRegistry.ERROR_SLOT_OCCUPIED:
-			message = "A human seat occupies that slot."
-		&"rate_limited":
-			message = "Too many requests - slow down."
-		&"invalid_payload":
-			message = "Invalid request."
-	_bridge.send_lobby_error(peer_id, code, message)
+	_bridge.send_lobby_error(peer_id, code, RoomRosterSupport.registry_error_message(code))

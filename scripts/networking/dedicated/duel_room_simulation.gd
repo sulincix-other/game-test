@@ -371,10 +371,8 @@ func shutdown() -> void:
 			_match_service.match_ended.disconnect(_on_match_ended)
 	# When the server is being torn down its children are already out of the
 	# tree but still owned by the locked parent; defer instead of freeing now.
-	if is_inside_tree() or get_parent() != null:
-		queue_free()
-	else:
-		free()
+	# queue_free() is safe for detached nodes too (and resolves in exported builds).
+	queue_free()
 
 
 # --- Internals -----------------------------------------------------------------

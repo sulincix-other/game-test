@@ -9,6 +9,7 @@ extends RefCounted
 ## malformed, oversized, non-finite or unexpected payload.
 
 const KIND: String = "skirmish"
+const KIND_COMPACT: String = SkirmishWire.ENVELOPE_KIND
 const MAX_PLAYERS: int = 8
 const MAX_ENTITIES: int = 512
 const MAX_EVENTS_PER_PACKET: int = 16
@@ -33,8 +34,13 @@ const EVENT_TYPES: Array[StringName] = [
 	&"building_placed", &"building_completed", &"unit_trained", &"entity_removed",
 	&"research_started", &"research_completed", &"age_advance_started", &"age_advanced",
 	&"player_eliminated", &"match_ended", &"capture",
+	&"building_upgraded", &"worker_specialized", &"hero_spawned", &"hero_died",
+	&"hero_skill_used", &"hero_mount_changed", &"wall_breached", &"tree_felled",
+	&"animal_killed", &"livestock_owner_changed", &"site_captured", &"unit_converted",
 ]
 const EVENT_MAX_KEYS: int = 10
+## Newer event payloads never carry more than this many keys.
+const ENTITY_EVENT_ALLOWED: Array[String] = ["seq", "tick", "type", "entity_id", "owner", "def_id"]
 
 
 static func quantize_position(value: float) -> float:
@@ -135,9 +141,30 @@ static func build(
 	}
 
 
-## True when [param raw] looks like a skirmish snapshot envelope.
+## True when [param raw] looks like a skirmish snapshot envelope (legacy full
+## dictionary or compact binary envelope).
 static func is_skirmish_snapshot(raw: Dictionary) -> bool:
-	return String(raw.get("kind", "")) == KIND
+	var kind_value: Variant = raw.get("kind", "")
+	if typeof(kind_value) != TYPE_STRING:
+		return false
+	var kind: String = String(kind_value)
+	return kind == KIND or kind == KIND_COMPACT
+
+
+## Validates either envelope shape without needing a delta baseline. Legacy
+## snapshots return {kind: "skirmish", ...parsed}; compact frames return their
+## header metadata + chunk payload; malformed input returns `{}`.
+static func parse_wire(raw: Variant) -> Dictionary:
+	if not (raw is Dictionary):
+		return {}
+	var source: Dictionary = raw as Dictionary
+	if typeof(source.get("kind", null)) == TYPE_STRING and String(source["kind"]) == KIND_COMPACT:
+		return SkirmishWire.validate_envelope(source)
+	var legacy: Dictionary = parse(source)
+	if legacy.is_empty():
+		return {}
+	legacy["kind"] = KIND
+	return legacy
 
 
 ## Strict validation. Returns a normalized copy (canonical types) or `{}`.
@@ -258,6 +285,127 @@ static func sanitize_event(raw: Variant) -> Dictionary:
 			out["player_id"] = capturer
 			out["zone_id"] = zone_text
 			out["team_id"] = _read_int(source.get("team_id", 0), 0, MAX_PLAYERS)
+		&"building_upgraded":
+			if not _only_keys(source, ["seq", "tick", "type", "entity_id", "owner", "previous_id", "new_id"]):
+				return {}
+			var upgraded_id: int = _read_int(source.get("entity_id", 0), 1, MAX_ID)
+			var upgraded_owner: int = _read_int(source.get("owner", 0), 1, MAX_PLAYERS)
+			var previous_id: StringName = _read_id(source.get("previous_id", &""))
+			var new_id: StringName = _read_id(source.get("new_id", &""))
+			if upgraded_id <= 0 or upgraded_owner <= 0 or String(previous_id).is_empty() or String(new_id).is_empty():
+				return {}
+			out["entity_id"] = upgraded_id
+			out["owner"] = upgraded_owner
+			out["previous_id"] = previous_id
+			out["new_id"] = new_id
+		&"worker_specialized":
+			if not _only_keys(source, ["seq", "tick", "type", "entity_id", "owner", "specialization_id"]):
+				return {}
+			var spec_entity: int = _read_int(source.get("entity_id", 0), 1, MAX_ID)
+			var spec_owner: int = _read_int(source.get("owner", 0), 1, MAX_PLAYERS)
+			var specialization_id: StringName = _read_id(source.get("specialization_id", &""))
+			if spec_entity <= 0 or spec_owner <= 0 or String(specialization_id).is_empty():
+				return {}
+			out["entity_id"] = spec_entity
+			out["owner"] = spec_owner
+			out["specialization_id"] = specialization_id
+		&"hero_spawned":
+			if not _only_keys(source, ["seq", "tick", "type", "entity_id", "owner", "hero_id"]):
+				return {}
+			var hero_entity: int = _read_int(source.get("entity_id", 0), 1, MAX_ID)
+			var hero_owner: int = _read_int(source.get("owner", 0), 1, MAX_PLAYERS)
+			var hero_id_text: StringName = _read_id(source.get("hero_id", &""))
+			if hero_entity <= 0 or hero_owner <= 0 or String(hero_id_text).is_empty():
+				return {}
+			out["entity_id"] = hero_entity
+			out["owner"] = hero_owner
+			out["hero_id"] = hero_id_text
+		&"hero_died", &"hero_skill_used":
+			var hero_key: String = "hero_id" if event_type == &"hero_died" else "ability_id"
+			if not _only_keys(source, ["seq", "tick", "type", "owner", hero_key]):
+				return {}
+			var hero_event_owner: int = _read_int(source.get("owner", 0), 1, MAX_PLAYERS)
+			var hero_text: StringName = _read_id(source.get(hero_key, &""))
+			if hero_event_owner <= 0 or String(hero_text).is_empty():
+				return {}
+			out["owner"] = hero_event_owner
+			out[hero_key] = hero_text
+		&"hero_mount_changed":
+			if not _only_keys(source, ["seq", "tick", "type", "owner", "mounted"]):
+				return {}
+			var mount_owner: int = _read_int(source.get("owner", 0), 1, MAX_PLAYERS)
+			if mount_owner <= 0 or typeof(source.get("mounted", null)) != TYPE_BOOL:
+				return {}
+			out["owner"] = mount_owner
+			out["mounted"] = bool(source["mounted"])
+		&"wall_breached":
+			if not _only_keys(source, ["seq", "tick", "type", "entity_id", "owner"]):
+				return {}
+			var wall_id: int = _read_int(source.get("entity_id", 0), 1, MAX_ID)
+			var wall_owner: int = _read_int(source.get("owner", 0), 0, MAX_PLAYERS)
+			if wall_id <= 0 or wall_owner < 0:
+				return {}
+			out["entity_id"] = wall_id
+			out["owner"] = wall_owner
+		&"tree_felled", &"animal_killed":
+			return _sanitize_node_event(source, out, event_type)
+		&"livestock_owner_changed":
+			if not _only_keys(source, ["seq", "tick", "type", "sheep_id", "previous_owner", "new_owner"]):
+				return {}
+			var sheep_id: int = _read_int(source.get("sheep_id", 0), 1, MAX_ID)
+			var previous_owner: int = _read_int(source.get("previous_owner", 0), 0, MAX_PLAYERS)
+			var new_owner: int = _read_int(source.get("new_owner", 0), 0, MAX_PLAYERS)
+			if sheep_id <= 0 or previous_owner < 0 or new_owner < 0:
+				return {}
+			out["sheep_id"] = sheep_id
+			out["previous_owner"] = previous_owner
+			out["new_owner"] = new_owner
+		&"site_captured":
+			if not _only_keys(source, ["seq", "tick", "type", "site_id", "owner_team", "capturing_team"]):
+				return {}
+			var site_id: StringName = _read_id(source.get("site_id", &""))
+			var site_owner: int = _read_int(source.get("owner_team", 0), 0, MAX_PLAYERS)
+			var site_capturer: int = _read_int(source.get("capturing_team", 0), 0, MAX_PLAYERS)
+			if String(site_id).is_empty() or site_owner < 0 or site_capturer < 0:
+				return {}
+			out["site_id"] = site_id
+			out["owner_team"] = site_owner
+			out["capturing_team"] = site_capturer
+		&"unit_converted":
+			if not _only_keys(source, ["seq", "tick", "type", "entity_id", "from_owner", "to_owner"]):
+				return {}
+			var converted_id: int = _read_int(source.get("entity_id", 0), 1, MAX_ID)
+			var from_owner: int = _read_int(source.get("from_owner", 0), 1, MAX_PLAYERS)
+			var to_owner: int = _read_int(source.get("to_owner", 0), 1, MAX_PLAYERS)
+			if converted_id <= 0 or from_owner <= 0 or to_owner <= 0:
+				return {}
+			out["entity_id"] = converted_id
+			out["from_owner"] = from_owner
+			out["to_owner"] = to_owner
+	return out
+
+
+static func _sanitize_node_event(source: Dictionary, out: Dictionary, event_type: StringName) -> Dictionary:
+	var allowed: Array[String] = ["seq", "tick", "type", "node_id", "x", "y", "z"]
+	if event_type == &"animal_killed":
+		allowed.append("kind")
+	if not _only_keys(source, allowed):
+		return {}
+	var node_id: int = _read_int(source.get("node_id", 0), 1, MAX_ID)
+	var x: float = _read_float(source.get("x", NAN), -MAX_COORD, MAX_COORD)
+	var y: float = _read_float(source.get("y", NAN), -MAX_COORD, MAX_COORD)
+	var z: float = _read_float(source.get("z", NAN), -MAX_COORD, MAX_COORD)
+	if node_id <= 0 or is_nan(x) or is_nan(y) or is_nan(z):
+		return {}
+	out["node_id"] = node_id
+	out["x"] = quantize_position(x)
+	out["y"] = quantize_position(y)
+	out["z"] = quantize_position(z)
+	if event_type == &"animal_killed":
+		var kind_text: StringName = _read_id(source.get("kind", &""))
+		if String(kind_text).is_empty():
+			return {}
+		out["kind"] = kind_text
 	return out
 
 

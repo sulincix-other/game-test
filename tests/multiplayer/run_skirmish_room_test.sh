@@ -178,6 +178,13 @@ fi
 if ! grep -q "MARKER beta LEFT" "$BETA_LOG" 2>/dev/null; then
 	echo "MARKER shell FAIL missing beta LEFT marker"; STATUS=1
 fi
+for marker in "MARKER alpha HERO_MOUNTED" "MARKER alpha SYNC " "MARKER beta FOG_HIDDEN" "MARKER beta RECONNECTED" "MARKER beta RATE_LIMITED"; do
+	log="$ALPHA_LOG"
+	case "$marker" in *beta*) log="$BETA_LOG" ;; esac
+	if ! grep -q "$marker" "$log" 2>/dev/null; then
+		echo "MARKER shell FAIL missing '$marker' marker"; STATUS=1
+	fi
+done
 ALPHA_STATE="$(grep -m1 '^MARKER alpha STATE ' "$ALPHA_LOG" 2>/dev/null | sed 's/^MARKER alpha STATE //')"
 BETA_STATE="$(grep -m1 '^MARKER beta STATE ' "$BETA_LOG" 2>/dev/null | sed 's/^MARKER beta STATE //')"
 if [ -z "$ALPHA_STATE" ] || [ "$ALPHA_STATE" != "$BETA_STATE" ]; then

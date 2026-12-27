@@ -12,6 +12,81 @@ const ERROR_ROOM_IN_MATCH: StringName = &"room_in_match"
 const ERROR_SLOT_OCCUPIED: StringName = &"slot_occupied"
 const ERROR_CAPACITY_EXCEEDED: StringName = &"capacity_exceeded"
 const MAX_SETTINGS_KEYS: int = 32
+const OPTION_DEFAULTS: Dictionary = {
+	"starting_age_id": "age.outpost",
+	"fog_of_war_enabled": false,
+	"fog_start_explored": false,
+	"auto_attack_enabled": false,
+	"heroes_enabled": false,
+	"combat_morale_enabled": false,
+	"territory_enabled": false,
+	"match_time_limit_seconds": 900.0,
+	"score_target": 600.0,
+}
+const SETTING_BOOL_OPTIONS: Dictionary = {
+	"fog_of_war_enabled": "fog_of_war_enabled",
+	"fog_start_explored": "fog_start_explored",
+	"auto_attack_enabled": "auto_attack_enabled",
+	"heroes_enabled": "heroes_enabled",
+	"combat_morale_enabled": "combat_morale_enabled",
+	"territory_enabled": "territory_enabled",
+}
+const SETTING_NUMBER_OPTIONS: Dictionary = {
+	"territory_time_limit": "match_time_limit_seconds",
+	"territory_score_target": "score_target",
+}
+const OPTION_SETTING_KEYS: Array[String] = [
+	"starting_age_id", "fog_of_war_enabled", "fog_start_explored",
+	"auto_attack_enabled", "heroes_enabled", "combat_morale_enabled",
+	"territory_enabled", "territory_time_limit", "territory_score_target",
+]
+
+
+## Effective room match options (defaults merged with host choices); keys match
+## SkirmishWorld.configure(match_options).
+static func public_match_options(room: Dictionary) -> Dictionary:
+	var result: Dictionary = OPTION_DEFAULTS.duplicate(true)
+	var stored: Variant = room.get("match_options", {})
+	if stored is Dictionary:
+		for raw_key: Variant in (stored as Dictionary).keys():
+			var key: String = String(raw_key)
+			if result.has(key):
+				result[key] = (stored as Dictionary)[raw_key]
+	return result
+
+
+## Validates the match-option subset of a settings patch. Returns
+## {ok: true, options: {world_key: value}} or {ok: false}.
+static func sanitize_option_patch(fields: Dictionary) -> Dictionary:
+	var options: Dictionary = {}
+	for setting_key: String in OPTION_SETTING_KEYS:
+		if not fields.has(setting_key):
+			continue
+		var raw: Variant = fields[setting_key]
+		if setting_key == "starting_age_id":
+			if not (raw is String or raw is StringName):
+				return {"ok": false}
+			var age_id: StringName = StringName(String(raw).strip_edges().to_lower())
+			if SkirmishContentRegistry.get_age_definition(age_id) == null:
+				return {"ok": false}
+			options["starting_age_id"] = String(age_id)
+			continue
+		if SETTING_BOOL_OPTIONS.has(setting_key):
+			if typeof(raw) != TYPE_BOOL:
+				return {"ok": false}
+			options[String(SETTING_BOOL_OPTIONS[setting_key])] = bool(raw)
+			continue
+		if SETTING_NUMBER_OPTIONS.has(setting_key):
+			if typeof(raw) != TYPE_INT and typeof(raw) != TYPE_FLOAT:
+				return {"ok": false}
+			var numeric: float = float(raw)
+			if not is_finite(numeric):
+				return {"ok": false}
+			if setting_key == "territory_time_limit":
+				options["match_time_limit_seconds"] = TerritoryVictoryRules.sanitize_time_limit(numeric)
+			else:
+				options["score_target"] = TerritoryVictoryRules.sanitize_score_target(numeric)
+	return {"ok": true, "options": options}
 
 
 static func make_slot(kind: StringName) -> Dictionary:
@@ -297,6 +372,7 @@ static func build_summary(room: Dictionary) -> Dictionary:
 	else:
 		for player_entry: Variant in players:
 			player_names.append(String((player_entry as Dictionary)["name"]))
+	var options: Dictionary = public_match_options(room)
 	return {
 		"room_id": String(room.get("room_id", "")),
 		"name": String(room.get("name", "")),
@@ -308,6 +384,9 @@ static func build_summary(room: Dictionary) -> Dictionary:
 		"host_peer_id": int(room.get("host_peer_id", room.get("owner_peer_id", 0))),
 		"size_id": String(roster.size_id) if roster != null else "duel",
 		"created_order": int(room.get("created_order", 0)),
+		"starting_age_id": String(options.get("starting_age_id", "age.outpost")),
+		"fog_of_war_enabled": bool(options.get("fog_of_war_enabled", false)),
+		"heroes_enabled": bool(options.get("heroes_enabled", false)),
 	}
 
 
@@ -362,9 +441,13 @@ static func apply_settings(room: Dictionary, max_players_cap: int, settings: Dic
 		"map_size", "size_id", "seed", "team_mode", "slots",
 		"add_ai", "remove_ai", "cycle_team",
 	]
+	allowed_keys.append_array(OPTION_SETTING_KEYS)
 	for key: String in fields.keys():
 		if not allowed_keys.has(key):
 			return _fail(ERROR_INVALID_SETTINGS)
+	var option_patch: Dictionary = sanitize_option_patch(fields)
+	if not bool(option_patch.get("ok", false)):
+		return _fail(ERROR_INVALID_SETTINGS)
 	var size_value: Variant = fields.get("map_size", fields.get("size_id", null))
 	if size_value != null:
 		var size_id: StringName = _norm_text_name(size_value)
@@ -427,6 +510,11 @@ static func apply_settings(room: Dictionary, max_players_cap: int, settings: Dic
 			return _fail(ERROR_INVALID_SETTINGS)
 	room["roster"] = candidate
 	room["max_players"] = candidate.get_capacity()
+	var merged_options: Dictionary = public_match_options(room)
+	var patch: Dictionary = option_patch.get("options", {}) as Dictionary
+	for raw_option: Variant in patch.keys():
+		merged_options[String(raw_option)] = patch[raw_option]
+	room["match_options"] = merged_options
 	sync_from_players(room)
 	return {"ok": true, "error": &""}
 
@@ -481,3 +569,38 @@ static func _apply_slot_settings(candidate: MatchRoster, raw_slots: Variant) -> 
 			if not ["kind", "nation_id", "team_id", "cycle_team"].has(field):
 				return _fail(ERROR_INVALID_SETTINGS)
 	return {"ok": true, "error": &"", "team_requests": pending_teams}
+
+## Human-readable lobby/registry rejection text for [param code].
+static func registry_error_message(code: StringName) -> String:
+	match code:
+		RoomRegistry.ERROR_ALREADY_IN_ROOM:
+			return "You are already in a room."
+		RoomRegistry.ERROR_MAX_ROOMS:
+			return "Server is full - too many rooms."
+		RoomRegistry.ERROR_INVALID_NAME:
+			return "Invalid room name."
+		RoomRegistry.ERROR_INVALID_PEER:
+			return "Invalid player."
+		RoomRegistry.ERROR_NOT_FOUND:
+			return "Room not found."
+		RoomRegistry.ERROR_FULL:
+			return "Room is full."
+		RoomRegistry.ERROR_ROOM_IN_MATCH:
+			return "Room is already in a match."
+		RoomRegistry.ERROR_NOT_IN_ROOM:
+			return "You are not in a room."
+		RoomRegistry.ERROR_NOT_IN_MATCH, RoomRegistry.ERROR_NOT_READY:
+			return "Match is not running."
+		RoomRegistry.ERROR_NOT_HOST:
+			return "Only the room host can change settings."
+		RoomRegistry.ERROR_INVALID_SETTINGS:
+			return "Invalid room settings."
+		RoomRegistry.ERROR_CAPACITY_EXCEEDED:
+			return "Map size exceeds the server player limit."
+		RoomRegistry.ERROR_SLOT_OCCUPIED:
+			return "A human seat occupies that slot."
+		&"rate_limited":
+			return "Too many requests - slow down."
+		&"invalid_payload":
+			return "Invalid request."
+	return "Request rejected."

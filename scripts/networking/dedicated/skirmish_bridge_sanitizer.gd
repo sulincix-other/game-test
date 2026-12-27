@@ -14,20 +14,6 @@ const MAX_SETTINGS_TEXT: int = 32
 const MAX_SLOTS_KEYS: int = 8
 const MAX_SLOT_FIELDS: int = 8
 const MAX_ENTITY_IDS: int = 64
-const MAX_ID_TEXT: int = 64
-const MAX_COMMAND_KEYS: int = 8
-const MAX_COORD: float = 1024.0
-const MAX_ID: int = 2147483647
-const ACTION_FIELDS: Dictionary = {
-	"move": ["entity_ids", "destination"],
-	"stop": ["entity_ids"],
-	"attack": ["unit_ids", "target_entity_id"],
-	"gather": ["worker_ids", "node_entity_id"],
-	"build": ["worker_ids", "building_id", "position"],
-	"train": ["building_entity_id", "unit_id"],
-	"research": ["tech_id"],
-	"advance_age": [],
-}
 
 
 static func sanitize_room_list(rooms: Array) -> Array:
@@ -69,6 +55,9 @@ static func sanitize_room_summary(source: Dictionary) -> Dictionary:
 		"host_peer_id": maxi(int(source.get("host_peer_id", 0)), 0),
 		"size_id": RoomRegistry.sanitize_text(str(source.get("size_id", "duel")), 16, "duel"),
 		"created_order": int(source.get("created_order", 0)),
+		"starting_age_id": RoomRegistry.sanitize_text(str(source.get("starting_age_id", "age.outpost")), 32, "age.outpost"),
+		"fog_of_war_enabled": bool(source.get("fog_of_war_enabled", false)),
+		"heroes_enabled": bool(source.get("heroes_enabled", false)),
 	}
 
 
@@ -80,6 +69,9 @@ static func sanitize_settings(raw: Dictionary) -> Dictionary:
 	var allowed: Array[String] = [
 		"map_size", "size_id", "seed", "team_mode", "slots",
 		"add_ai", "remove_ai", "cycle_team",
+		"starting_age_id", "fog_of_war_enabled", "fog_start_explored",
+		"auto_attack_enabled", "heroes_enabled", "combat_morale_enabled",
+		"territory_enabled", "territory_time_limit", "territory_score_target",
 	]
 	var out: Dictionary = {}
 	for raw_key: Variant in raw.keys():
@@ -103,6 +95,21 @@ static func sanitize_settings(raw: Dictionary) -> Dictionary:
 			return {}
 	if out.has("add_ai") and typeof(out["add_ai"]) != TYPE_BOOL:
 		return {}
+	for key: String in ["fog_of_war_enabled", "fog_start_explored", "auto_attack_enabled", "heroes_enabled", "combat_morale_enabled", "territory_enabled"]:
+		if out.has(key) and typeof(out[key]) != TYPE_BOOL:
+			return {}
+	if out.has("starting_age_id"):
+		var age_text: String = _bounded_text(out["starting_age_id"], MAX_SETTINGS_TEXT)
+		if age_text.is_empty():
+			return {}
+		out["starting_age_id"] = age_text
+	for key: String in ["territory_time_limit", "territory_score_target"]:
+		if out.has(key):
+			if typeof(out[key]) != TYPE_INT and typeof(out[key]) != TYPE_FLOAT:
+				return {}
+			var numeric: float = float(out[key])
+			if not is_finite(numeric) or numeric <= 0.0:
+				return {}
 	for key: String in ["remove_ai", "cycle_team"]:
 		if out.has(key):
 			var slot: int = _slot_number(out[key])
@@ -194,124 +201,10 @@ static func _int_in_range(raw: Variant, minimum: int, maximum: int) -> int:
 	return value if value >= minimum and value <= maximum else -1
 
 
-## Wire gate for skirmish command intents: builds a normalized copy or {}.
+## Wire gate for skirmish command intents: delegates to the shared strict
+## [SkirmishCommandCodec] allowlist (every action) and returns {} when invalid.
 static func sanitize_command(raw: Dictionary) -> Dictionary:
-	if raw.is_empty() or raw.size() > MAX_COMMAND_KEYS:
-		return {}
-	var fields: Dictionary = {}
-	for raw_key: Variant in raw.keys():
-		if not (raw_key is String or raw_key is StringName):
-			return {}
-		var key: String = String(raw_key)
-		if fields.has(key):
-			return {}
-		fields[key] = raw[raw_key]
-	var request_id: int = _int_in_range(fields.get("request_id", null), 1, MAX_ID)
-	if request_id <= 0:
-		return {}
-	var action_text: String = _bounded_text(fields.get("action", null), 32).to_lower()
-	if action_text.is_empty() or not ACTION_FIELDS.has(action_text):
-		return {}
-	var expected: Array = ACTION_FIELDS[action_text] as Array
-	var allowed: Array = ["request_id", "action"]
-	allowed.append_array(expected)
-	for key: String in fields.keys():
-		if not allowed.has(key):
-			return {}
-	var out: Dictionary = {"request_id": request_id, "action": StringName(action_text)}
-	match action_text:
-		"move":
-			var ids: Variant = _ids_array(fields.get("entity_ids", null))
-			if ids == null:
-				return {}
-			var destination: Variant = _bounded_vector(fields.get("destination", null))
-			if destination == null:
-				return {}
-			out["entity_ids"] = ids
-			out["destination"] = destination
-		"stop":
-			var stop_ids: Variant = _ids_array(fields.get("entity_ids", null))
-			if stop_ids == null:
-				return {}
-			out["entity_ids"] = stop_ids
-		"attack":
-			var attack_ids: Variant = _ids_array(fields.get("unit_ids", null))
-			var target_id: int = _int_in_range(fields.get("target_entity_id", null), 1, MAX_ID)
-			if attack_ids == null or target_id <= 0:
-				return {}
-			out["unit_ids"] = attack_ids
-			out["target_entity_id"] = target_id
-		"gather":
-			var gather_ids: Variant = _ids_array(fields.get("worker_ids", null))
-			var node_id: int = _int_in_range(fields.get("node_entity_id", null), 1, MAX_ID)
-			if gather_ids == null or node_id <= 0:
-				return {}
-			out["worker_ids"] = gather_ids
-			out["node_entity_id"] = node_id
-		"build":
-			var build_ids: Variant = _ids_array(fields.get("worker_ids", null))
-			var building_id: StringName = _clean_id(fields.get("building_id", null))
-			var position: Variant = _bounded_vector(fields.get("position", null))
-			if build_ids == null or String(building_id).is_empty() or position == null:
-				return {}
-			out["worker_ids"] = build_ids
-			out["building_id"] = building_id
-			out["position"] = position
-		"train":
-			var building_entity_id: int = _int_in_range(fields.get("building_entity_id", null), 1, MAX_ID)
-			var unit_id: StringName = _clean_id(fields.get("unit_id", null))
-			if building_entity_id <= 0 or String(unit_id).is_empty():
-				return {}
-			out["building_entity_id"] = building_entity_id
-			out["unit_id"] = unit_id
-		"research":
-			var tech_id: StringName = _clean_id(fields.get("tech_id", null))
-			if String(tech_id).is_empty():
-				return {}
-			out["tech_id"] = tech_id
-		"advance_age":
-			pass
-	return out
-
-
-static func _ids_array(raw: Variant) -> Variant:
-	if not (raw is Array):
-		return null
-	var source: Array = raw as Array
-	if source.is_empty() or source.size() > MAX_ENTITY_IDS:
-		return null
-	var ids: Array[int] = []
-	for item: Variant in source:
-		var entity_id: int = _int_in_range(item, 1, MAX_ID)
-		if entity_id <= 0:
-			return null
-		ids.append(entity_id)
-	return ids
-
-
-static func _bounded_vector(raw: Variant) -> Variant:
-	if not (raw is Vector3):
-		return null
-	var value: Vector3 = raw as Vector3
-	if not value.is_finite():
-		return null
-	if absf(value.x) > MAX_COORD or absf(value.y) > MAX_COORD or absf(value.z) > MAX_COORD:
-		return null
-	return value
-
-
-static func _clean_id(raw: Variant) -> StringName:
-	if not (raw is String or raw is StringName):
-		return &""
-	var text: String = String(raw).strip_edges().to_lower()
-	if text.is_empty() or text.length() > MAX_ID_TEXT:
-		return &""
-	for index: int in range(text.length()):
-		var code: int = text.unicode_at(index)
-		var ok: bool = (code >= 97 and code <= 122) or (code >= 48 and code <= 57) or code == 46 or code == 95 or code == 45
-		if not ok:
-			return &""
-	return StringName(text)
+	return SkirmishCommandCodec.sanitize(raw)
 
 
 ## Sanitizes chat entries: non-dictionaries and malformed entries are skipped,

@@ -604,6 +604,15 @@ func get_roster(room_id: String) -> MatchRoster:
 	return roster.duplicate_roster()
 
 
+## Effective world match options chosen by the host (fog, auto-attack, heroes,
+## starting age, territory rules, combat morale) with defaults filled in.
+func get_match_options(room_id: String) -> Dictionary:
+	var room: Dictionary = _rooms.get(room_id, {}) as Dictionary
+	if room.is_empty():
+		return {}
+	return RoomRosterSupport.public_match_options(room)
+
+
 ## True when the room's active roster needs SkirmishRoomSimulation.
 func room_uses_skirmish(room_id: String) -> bool:
 	var room: Dictionary = _rooms.get(room_id, {}) as Dictionary
@@ -787,9 +796,10 @@ func get_room_state(room_id: String) -> Dictionary:
 		"owner_peer_id": int(room["owner_peer_id"]),
 		"host_peer_id": int(room.get("host_peer_id", room["owner_peer_id"])),
 		"roster": RoomRosterSupport.public_roster_dict(room),
-		"created_order": int(room["created_order"]),
+		"match_options": RoomRosterSupport.public_match_options(room),
 		"match_index": int(room["match_index"]),
 		"last_winner_slot": int(room["last_winner_slot"]),
+		"created_order": int(room["created_order"]),
 	}
 
 

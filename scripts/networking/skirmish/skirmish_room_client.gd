@@ -42,6 +42,19 @@ var _last_feedback_error: bool = false
 var _feedback_count: int = 0
 var _local_ai_slot: int = 0
 var _ai_takeover_name: String = ""
+## Compact snapshot mirror state (rebuilt from full/delta frames).
+var _viewer_slot: int = 0
+var _entity_cache: Dictionary = {}
+var _players_cache: Dictionary = {}
+var _resource_cache: Dictionary = {}
+var _sites_cache: Dictionary = {}
+var _state_history: Dictionary = {}
+var _state_history_order: Array[int] = []
+var _chunks: Dictionary = {}
+var _last_resync_ms: int = -10000
+var _sync_stats: Dictionary = {}
+const STATE_HISTORY_SIZE: int = 16
+const RESYNC_COOLDOWN_MS: int = 500
 
 
 ## Wires this helper to the scene's bridge node (must be inside the tree).
@@ -174,6 +187,110 @@ func request_advance_age() -> int:
 	return send_action(&"advance_age", {})
 
 
+func request_build_wall_line(worker_ids: Array, building_id: StringName, positions: Array, yaws: Array = []) -> int:
+	var params: Dictionary = {"worker_ids": worker_ids, "building_id": building_id, "positions": positions}
+	if not yaws.is_empty():
+		params["yaws"] = yaws
+	return send_action(&"build_wall_line", params)
+
+
+func request_upgrade_building(building_entity_id: int, target_id: StringName = &"") -> int:
+	var params: Dictionary = {"building_entity_id": building_entity_id}
+	if String(target_id) != "":
+		params["target_id"] = target_id
+	return send_action(&"upgrade_building", params)
+
+
+func request_specialize_worker(worker_entity_id: int, specialization_id: StringName) -> int:
+	return send_action(&"specialize_worker", {
+		"worker_entity_id": worker_entity_id, "specialization_id": specialization_id,
+	})
+
+
+func request_drill_worker(worker_entity_id: int, building_entity_id: int, unit_id: StringName) -> int:
+	return send_action(&"drill_worker", {
+		"worker_entity_id": worker_entity_id, "building_entity_id": building_entity_id, "unit_id": unit_id,
+	})
+
+
+func request_set_rally(building_ids: Array, position: Vector3) -> int:
+	return send_action(&"set_rally", {"building_ids": building_ids, "position": position})
+
+
+func request_clear_rally(building_ids: Array) -> int:
+	return send_action(&"clear_rally", {"building_ids": building_ids})
+
+
+func request_assign_build(worker_ids: Array, building_entity_id: int) -> int:
+	return send_action(&"assign_build", {"worker_ids": worker_ids, "building_entity_id": building_entity_id})
+
+
+func request_work_field(worker_ids: Array, building_entity_id: int) -> int:
+	return send_action(&"work_field", {"worker_ids": worker_ids, "building_entity_id": building_entity_id})
+
+
+func request_move_livestock(sheep_ids: Array, destination: Vector3) -> int:
+	return send_action(&"move_livestock", {"sheep_ids": sheep_ids, "destination": destination})
+
+
+func request_stop_livestock(sheep_ids: Array) -> int:
+	return send_action(&"stop_livestock", {"sheep_ids": sheep_ids})
+
+
+func request_carry_sheep(worker_ids: Array, sheep_entity_id: int) -> int:
+	return send_action(&"carry_sheep", {"worker_ids": worker_ids, "sheep_entity_id": sheep_entity_id})
+
+
+func request_embark(ship_entity_id: int, unit_entity_id: int) -> int:
+	return send_action(&"embark", {"ship_entity_id": ship_entity_id, "unit_entity_id": unit_entity_id})
+
+
+func request_land(ship_entity_id: int, target_position: Vector3) -> int:
+	return send_action(&"land", {"ship_entity_id": ship_entity_id, "target_position": target_position})
+
+
+func request_convert(priest_entity_id: int, target_entity_id: int) -> int:
+	return send_action(&"convert", {"priest_entity_id": priest_entity_id, "target_entity_id": target_entity_id})
+
+
+func request_hero_move(hero_entity_id: int, move_direction: Vector3, delta: float, look_direction: Vector3 = Vector3.ZERO, sprint: bool = false) -> int:
+	return send_action(&"hero_move", {
+		"hero_entity_id": hero_entity_id, "move_direction": move_direction, "delta": delta,
+		"look_direction": look_direction, "sprint": sprint,
+	})
+
+
+func request_hero_attack(hero_entity_id: int, target_entity_id: int) -> int:
+	return send_action(&"hero_attack", {"hero_entity_id": hero_entity_id, "target_entity_id": target_entity_id})
+
+
+func request_hero_ranged_attack(hero_entity_id: int, aim_direction: Vector3, aim_distance: float = -1.0) -> int:
+	var params: Dictionary = {"hero_entity_id": hero_entity_id, "aim_direction": aim_direction}
+	if aim_distance >= 0.0:
+		params["aim_distance"] = aim_distance
+	return send_action(&"hero_ranged_attack", params)
+
+
+func request_hero_skill(ability_id: StringName, target_position: Vector3 = Vector3.ZERO, aim_direction: Vector3 = Vector3.ZERO) -> int:
+	var params: Dictionary = {"ability_id": ability_id}
+	if target_position != Vector3.ZERO:
+		params["target_position"] = target_position
+	if aim_direction != Vector3.ZERO:
+		params["aim_direction"] = aim_direction
+	return send_action(&"hero_skill", params)
+
+
+func request_recall_hero() -> int:
+	return send_action(&"recall_hero", {})
+
+
+func request_hero_toggle_mount(hero_entity_id: int = 0) -> int:
+	var params: Dictionary = {}
+	if hero_entity_id > 0:
+		params["hero_entity_id"] = hero_entity_id
+	return send_action(&"hero_toggle_mount", params)
+
+
 # --- Mirror state getters ------------------------------------------------------
 
 func is_in_match() -> bool:
@@ -258,6 +375,39 @@ func get_entity_count() -> int:
 	return (_last_snapshot.get("entities", []) as Array).size()
 
 
+## Viewer slot encoded in compact frames (0 before the first frame).
+func get_viewer_slot() -> int:
+	return _viewer_slot
+
+
+## Last known resource nodes for this viewer's explored/visible area, sorted by id.
+func get_resource_nodes() -> Array[Dictionary]:
+	var ids: Array = _resource_cache.keys()
+	ids.sort()
+	var out: Array[Dictionary] = []
+	for raw_id: Variant in ids:
+		out.append((_resource_cache[raw_id] as Dictionary).duplicate(true))
+	return out
+
+
+func get_resource_node_count() -> int:
+	return _resource_cache.size()
+
+
+## Territory capture sites (global), sorted by site id.
+func get_sites() -> Array[Dictionary]:
+	var ids: Array = _sites_cache.keys()
+	ids.sort()
+	var out: Array[Dictionary] = []
+	for raw_id: Variant in ids:
+		out.append((_sites_cache[raw_id] as Dictionary).duplicate(true))
+	return out
+
+
+func get_sync_stats() -> Dictionary:
+	return _sync_stats.duplicate(true)
+
+
 ## Returns queued reliable events (FIFO, copies) and clears the queue.
 func take_events() -> Array[Dictionary]:
 	var drained: Array[Dictionary] = _queued_events.duplicate(true)
@@ -334,6 +484,21 @@ func _reset_match_state() -> void:
 	_final_snapshot = {}
 	_local_ai_slot = 0
 	_ai_takeover_name = ""
+	_viewer_slot = 0
+	_entity_cache.clear()
+	_players_cache.clear()
+	_resource_cache.clear()
+	_sites_cache.clear()
+	_state_history.clear()
+	_state_history_order.clear()
+	_chunks.clear()
+	_last_resync_ms = -10000
+	_sync_stats = {
+		"legacy_frames": 0, "keyframes": 0, "deltas": 0, "chunks": 0,
+		"duplicate_frames": 0, "stale_frames": 0, "missing_base": 0,
+		"invalid_frames": 0, "resync_requests": 0, "last_frame_bytes": 0,
+		"max_frame_bytes": 0,
+	}
 
 
 func _on_room_joined_received(room_state: Dictionary, assigned_slot: int) -> void:
@@ -383,22 +548,214 @@ func _on_snapshot_received(room_id: String, snapshot: Dictionary) -> void:
 	snapshot_accepted.emit(accepted.duplicate(true))
 
 
-## Validates room id + strictly increasing seq via [SkirmishSnapshot.parse].
+## Validates room id + sequence and applies legacy full or compact full/delta
+## frames: chunk reassembly, base lookup in the state history, resource cache
+## upserts/removals, ack and resync request when a delta baseline is missing.
 func _accept_snapshot(room_id: String, snapshot: Dictionary) -> Dictionary:
 	if not _in_match and not _match_over:
 		return {}
 	var expected_room: String = get_room_id()
 	if expected_room.is_empty() or room_id != expected_room:
 		return {}
+	var kind_value: Variant = snapshot.get("kind", null)
+	if typeof(kind_value) == TYPE_STRING and String(kind_value) == SkirmishSnapshot.KIND_COMPACT:
+		return _accept_compact_frame(snapshot)
+	return _accept_legacy_snapshot(snapshot)
+
+
+func _accept_legacy_snapshot(snapshot: Dictionary) -> Dictionary:
 	var parsed: Dictionary = SkirmishSnapshot.parse(snapshot)
 	if parsed.is_empty():
 		return {}
 	var seq: int = int(parsed["seq"])
 	if seq <= _last_snapshot_seq:
+		_bump_stat("stale_frames")
 		return {}
+	_entity_cache = {}
+	for raw: Variant in parsed["entities"] as Array:
+		var entry: Dictionary = raw as Dictionary
+		_entity_cache[int(entry["id"])] = entry.duplicate(true)
+	_players_cache = (parsed["players"] as Dictionary).duplicate(true)
+	_sites_cache = {}
+	_resource_cache = {}
+	_state_history.clear()
+	_state_history_order.clear()
+	_chunks.clear()
+	_store_client_history(seq)
+	_viewer_slot = _local_slot
 	_last_snapshot_seq = seq
-	_last_snapshot = parsed
-	return parsed
+	_bump_stat("legacy_frames")
+	_last_snapshot = _materialize_snapshot(parsed, _local_slot)
+	return _last_snapshot
+
+
+func _accept_compact_frame(envelope: Dictionary) -> Dictionary:
+	var meta: Dictionary = SkirmishWire.validate_envelope(envelope)
+	if meta.is_empty():
+		_bump_stat("invalid_frames")
+		return {}
+	if _local_slot > 0 and int(meta["viewer"]) != _local_slot:
+		_bump_stat("invalid_frames")
+		return {}
+	var frame_bytes: int = (envelope["f"] as PackedByteArray).size()
+	_sync_stats["last_frame_bytes"] = frame_bytes
+	_sync_stats["max_frame_bytes"] = maxi(int(_sync_stats.get("max_frame_bytes", 0)), frame_bytes)
+	var seq: int = int(meta["seq"])
+	if seq <= _last_snapshot_seq:
+		_chunks.erase(seq)
+		_bump_stat("duplicate_frames" if _last_snapshot_seq == seq else "stale_frames")
+		return {}
+	var complete: Dictionary = _collect_chunks(meta)
+	if complete.is_empty():
+		return {}
+	var payload: PackedByteArray = complete["payload"] as PackedByteArray
+	var delta: bool = bool(complete["delta"])
+	var base_state: Dictionary = {}
+	if delta:
+		var base_seq: int = int(complete["base_seq"])
+		if base_seq == _last_snapshot_seq:
+			base_state = {"players": _players_cache, "entities": _entity_cache, "sites": _sites_cache}
+		elif _state_history.has(base_seq):
+			base_state = _state_history[base_seq] as Dictionary
+		else:
+			_bump_stat("missing_base")
+			_request_resync()
+			return {}
+	var decoded: Dictionary = SkirmishWire.decode_payload(complete, payload, base_state)
+	if not bool(decoded.get("ok", false)):
+		if (decoded.get("error", &"") as StringName) == &"missing_base":
+			_bump_stat("missing_base")
+			_request_resync()
+		else:
+			_bump_stat("invalid_frames")
+		return {}
+	var state: Dictionary = decoded["state"] as Dictionary
+	_players_cache = state["players"] as Dictionary
+	_entity_cache = state["entities"] as Dictionary
+	_sites_cache = state["sites"] as Dictionary
+	for raw_node: Variant in state["resource_upserts"] as Array:
+		var node: Dictionary = raw_node as Dictionary
+		_resource_cache[int(node["id"])] = node.duplicate(true)
+	for raw_id: Variant in state["resource_removals"] as Array:
+		_resource_cache.erase(int(raw_id))
+	_viewer_slot = int(complete["viewer"])
+	_last_snapshot_seq = seq
+	_store_client_history(seq)
+	_bump_stat("deltas" if delta else "keyframes")
+	var header: Dictionary = {
+		"seq": seq, "tick": int(complete["tick"]), "elapsed": float(complete["elapsed"]),
+		"winner_player_id": int(complete["winner_player"]),
+		"winner_team_id": int(complete["winner_team"]),
+	}
+	_last_snapshot = _materialize_snapshot(header, _viewer_slot)
+	_send_ack(seq)
+	return _last_snapshot
+
+
+func _collect_chunks(meta: Dictionary) -> Dictionary:
+	var seq: int = int(meta["seq"])
+	var count: int = int(meta["chunk_count"])
+	if count <= 1:
+		if int(meta["chunk_index"]) != 0:
+			_bump_stat("invalid_frames")
+			return {}
+		return meta
+	var entry: Dictionary = _chunks.get(seq, {}) as Dictionary
+	if (
+		entry.is_empty() or int(entry.get("count", 0)) != count
+		or bool(entry.get("delta", false)) != bool(meta["delta"])
+		or int(entry.get("base_seq", -1)) != int(meta["base_seq"])
+		or int(entry.get("viewer", -1)) != int(meta["viewer"])
+	):
+		entry = {
+			"count": count, "parts": [], "delta": bool(meta["delta"]),
+			"base_seq": int(meta["base_seq"]), "viewer": int(meta["viewer"]), "meta": meta,
+		}
+		var fresh_parts: Array = entry["parts"] as Array
+		fresh_parts.resize(count)
+		_chunks[seq] = entry
+	var parts: Array = entry["parts"] as Array
+	parts[int(meta["chunk_index"])] = meta["payload"]
+	_bump_stat("chunks")
+	for index: int in range(count):
+		if parts[index] == null:
+			return {}
+	var payload := PackedByteArray()
+	for index: int in range(count):
+		payload.append_array(parts[index] as PackedByteArray)
+	_chunks.erase(seq)
+	for raw_key: Variant in _chunks.keys():
+		if int(raw_key) < seq - 8:
+			_chunks.erase(raw_key)
+	var complete: Dictionary = (entry["meta"] as Dictionary).duplicate()
+	complete["payload"] = payload
+	return complete
+
+
+func _store_client_history(seq: int) -> void:
+	if not _state_history.has(seq):
+		_state_history_order.append(seq)
+	_state_history[seq] = {"players": _players_cache, "entities": _entity_cache, "sites": _sites_cache}
+	while _state_history_order.size() > STATE_HISTORY_SIZE:
+		var oldest: int = int(_state_history_order.pop_front())
+		_state_history.erase(oldest)
+
+
+func _materialize_snapshot(header: Dictionary, viewer: int) -> Dictionary:
+	var entities: Array = []
+	for entry: Variant in _entity_cache.values():
+		entities.append((entry as Dictionary).duplicate(true))
+	entities.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a["id"]) < int(b["id"])
+	)
+	var resources: Array = []
+	for entry: Variant in _resource_cache.values():
+		resources.append((entry as Dictionary).duplicate(true))
+	resources.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a["id"]) < int(b["id"])
+	)
+	var sites: Array = []
+	for entry: Variant in _sites_cache.values():
+		sites.append((entry as Dictionary).duplicate(true))
+	sites.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return String(a["site_id"]) < String(b["site_id"])
+	)
+	return {
+		"kind": "skirmish", "seq": int(header["seq"]), "tick": int(header["tick"]),
+		"elapsed": snappedf(float(header["elapsed"]), 0.1),
+		"players": _players_cache.duplicate(true), "entities": entities,
+		"resources": resources, "sites": sites,
+		"winner_player_id": int(header.get("winner_player_id", 0)),
+		"winner_team_id": int(header.get("winner_team_id", 0)),
+		"you_slot": viewer,
+	}
+
+
+func _send_ack(seq: int) -> void:
+	if not _bridge_active() or not _bridge.is_connected_client():
+		return
+	var room_id: String = get_room_id()
+	if room_id.is_empty():
+		return
+	_bridge.request_skirmish_ack(room_id, seq)
+
+
+func _request_resync() -> void:
+	if not _bridge_active() or not _bridge.is_connected_client():
+		return
+	var room_id: String = get_room_id()
+	if room_id.is_empty():
+		return
+	var now_ms: int = Time.get_ticks_msec()
+	if now_ms - _last_resync_ms < RESYNC_COOLDOWN_MS:
+		return
+	_last_resync_ms = now_ms
+	_bump_stat("resync_requests")
+	_bridge.request_skirmish_resync(room_id)
+
+
+func _bump_stat(key: String) -> void:
+	_sync_stats[key] = int(_sync_stats.get(key, 0)) + 1
 
 
 func _on_skirmish_events(events: Array) -> void:

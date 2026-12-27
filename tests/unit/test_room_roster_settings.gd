@@ -431,3 +431,74 @@ func test_sanitizer_settings_and_command_matrix() -> void:
 	assert_eq(train["unit_id"], &"unit.militia")
 	var age: Dictionary = SkirmishBridgeSanitizer.sanitize_command({"request_id": 9, "action": "advance_age"})
 	assert_eq(age.keys().size(), 2)
+
+
+func test_match_options_settings_sanitize_and_room_state() -> void:
+	var age_ids: Array[StringName] = SkirmishContentRegistry.get_age_ids()
+	assert_true(age_ids.size() >= 2)
+	var selected_age: String = String(age_ids[age_ids.size() - 1])
+	var registry := RoomRegistry.new(4, 8)
+	registry.create_room(10, "Alice", "Options")
+	assert_true(registry.apply_room_settings(10, {"map_size": "four"}).get("ok", false))
+	var defaults: Dictionary = registry.get_match_options("room-1")
+	assert_eq(defaults["starting_age_id"], "age.outpost")
+	assert_eq(defaults["fog_of_war_enabled"], false, "fog defaults off (legacy behavior)")
+	assert_eq(defaults["heroes_enabled"], false)
+	var options_request: Dictionary = {
+		"starting_age_id": selected_age, "fog_of_war_enabled": true,
+		"fog_start_explored": true, "auto_attack_enabled": true, "heroes_enabled": true,
+		"combat_morale_enabled": true, "territory_enabled": true,
+		"territory_time_limit": 600, "territory_score_target": 450,
+	}
+	var result: Dictionary = registry.apply_room_settings(10, options_request)
+	assert_true(bool(result.get("ok", false)), "valid match options accepted: %s" % str(result))
+	var applied: Dictionary = registry.get_match_options("room-1")
+	assert_eq(applied["starting_age_id"], selected_age)
+	assert_eq(applied["fog_of_war_enabled"], true)
+	assert_eq(applied["fog_start_explored"], true)
+	assert_eq(applied["auto_attack_enabled"], true)
+	assert_eq(applied["heroes_enabled"], true)
+	assert_eq(applied["combat_morale_enabled"], true)
+	assert_eq(applied["territory_enabled"], true)
+	assert_almost_eq(float(applied["match_time_limit_seconds"]), 600.0)
+	assert_almost_eq(float(applied["score_target"]), 450.0)
+	var state: Dictionary = registry.get_room_state("room-1")
+	assert_eq((state["match_options"] as Dictionary)["heroes_enabled"], true, "room state exposes match options")
+	var summary: Dictionary = registry.get_room_summaries()[0]
+	assert_eq(summary["starting_age_id"], selected_age)
+	assert_eq(summary["fog_of_war_enabled"], true)
+	assert_eq(summary["heroes_enabled"], true)
+	var safe_summary: Dictionary = SkirmishBridgeSanitizer.sanitize_room_summary(summary)
+	assert_eq(safe_summary["starting_age_id"], selected_age)
+	assert_eq(safe_summary["fog_of_war_enabled"], true)
+	assert_eq(safe_summary["heroes_enabled"], true)
+	# Boolean/number/string wire gates reject wrong types without dropping keys silently.
+	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"fog_of_war_enabled": 1}).size() > 0)
+	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"starting_age_id": ""}).size() > 0)
+	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"territory_time_limit": "600"}).size() > 0)
+	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"territory_score_target": -5}).size() > 0)
+	var wire: Dictionary = SkirmishBridgeSanitizer.sanitize_settings({
+		"starting_age_id": "Age.Outpost", "fog_of_war_enabled": true,
+		"territory_time_limit": 300, "territory_score_target": 100,
+	})
+	assert_false(wire.is_empty())
+	assert_eq(wire["fog_of_war_enabled"], true)
+	# Semantic validation rejects bad values atomically: previous options survive.
+	for bad_patch: Dictionary in [
+		{"starting_age_id": "age.does_not_exist"},
+		{"fog_of_war_enabled": "yes"},
+		{"heroes_enabled": 1},
+		{"territory_time_limit": "fast"},
+		{"territory_time_limit": NAN},
+	]:
+		var rejected: Dictionary = registry.apply_room_settings(10, bad_patch)
+		assert_false(bool(rejected.get("ok", false)), "rejects %s" % str(bad_patch))
+		assert_eq(rejected.get("error"), RoomRegistry.ERROR_INVALID_SETTINGS)
+	assert_eq(registry.get_match_options("room-1")["fog_of_war_enabled"], true, "options unchanged after rejected patches")
+	assert_eq(registry.get_match_options("room-1")["starting_age_id"], selected_age)
+	# Defaults-only room still exposes every key to the simulation.
+	var h1: Dictionary = registry.create_room(20, "Bob", "Defaults")
+	assert_true(bool(h1.get("ok", false)))
+	var fresh: Dictionary = registry.get_match_options(String((h1["room"] as Dictionary)["room_id"]))
+	for key: String in RoomRosterSupport.OPTION_DEFAULTS.keys():
+		assert_true(fresh.has(key), "default options contain %s" % key)
