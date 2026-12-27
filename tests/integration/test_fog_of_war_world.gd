@@ -8,6 +8,7 @@ const DEFAULT_OPTIONS: Dictionary = {
 	"fog_of_war_enabled": false,
 	"fog_start_explored": false,
 	"heroes_enabled": false,
+	"starting_age_id": "age.outpost",
 }
 
 
@@ -266,8 +267,10 @@ func test_request_attack_rejects_hidden_target_with_feedback() -> void:
 	assert_true(messages.has("Target is hidden by fog of war."), "fog rejection feedback: %s" % str(messages))
 	assert_true(errors.has(true), "rejection is flagged as error")
 	messages.clear()
+	var own_camp: BuildingEntity = _camp(world, PLAYER)
+	assert_not_null(own_camp, "own starting Town Center present")
 	var visible_enemy: SkirmishUnitEntity = world._spawn_unit(
-		ENEMY, &"unit.worker", Vector3(-7.0, 0.0, -9.5)
+		ENEMY, &"unit.worker", own_camp.global_position + Vector3(2.5, 0.0, 2.5)
 	) as SkirmishUnitEntity
 	assert_not_null(visible_enemy)
 	assert_true(world.is_entity_visible_to(PLAYER, visible_enemy), "nearby enemy visible via camp")

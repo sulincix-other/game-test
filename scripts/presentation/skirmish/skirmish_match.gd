@@ -832,10 +832,19 @@ func _configure_visibility_culling() -> void:
 			func(entity: Node3D) -> bool:
 				if world.has_method("is_fog_enabled") and not bool(world.call("is_fog_enabled")):
 					return true
-				return bool(world.call("is_entity_visible_to", viewer_id, entity)),
+				# Fog entity rule (AoE2-like): own/allied/visible entities show;
+				# hostile units & live animals need current vision; neutral static
+				# resources stay drawn once EXPLORED (hidden only while UNEXPLORED).
+				if _fog_presenter != null and is_instance_valid(_fog_presenter) and _fog_presenter.is_active():
+					return not _fog_presenter.is_entity_hidden_by_fog(entity)
+				return not FogVisibilityPresenter.is_entity_hidden_by_fog_rule(
+					world, viewer_id, entity
+				),
 			func(position: Vector3) -> bool:
 				if world.has_method("is_fog_enabled") and not bool(world.call("is_fog_enabled")):
 					return true
+				# Position filter stays "currently VISIBLE": animations and VFX
+				# anchored in explored cells must not leak unseen enemy activity.
 				return bool(world.call("is_position_visible_to", viewer_id, position))
 		)
 	else:
@@ -880,6 +889,10 @@ func _configure_fog_of_war() -> void:
 		_fog_bound_world = _world
 		_fog_bound_map = _map
 		_fog_bound_player_id = LOCAL_PLAYER_ID
+		# The presenter is now bound: re-run the culler so its fog entity filter
+		# reflects the initial explored/visible state immediately.
+		if _visibility_culler != null and is_instance_valid(_visibility_culler):
+			_visibility_culler.update_now()
 	if _fog_controller != null and is_instance_valid(_fog_controller):
 		_fog_controller.set_auto_process(not _menu_paused)
 		_fog_controller.update_now()

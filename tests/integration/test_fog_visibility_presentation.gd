@@ -126,7 +126,7 @@ func _make_filtered_culler(world: SkirmishWorld, map: TestValleyMap) -> Visibili
 		func(entity: Node3D) -> bool:
 			if not world.is_fog_enabled():
 				return true
-			return bool(world.call("is_entity_visible_to", viewer_id, entity)),
+			return not FogVisibilityPresenter.is_entity_hidden_by_fog_rule(world, viewer_id, entity),
 		func(position: Vector3) -> bool:
 			if not world.is_fog_enabled():
 				return true
@@ -289,21 +289,55 @@ func test_culler_filters_hide_enemy_units_and_neutral_resources() -> void:
 	assert_true(visible_enemy.get_visual_root().visible, "visible enemy visuals on")
 	assert_true(culler.is_entity_culled(hidden_enemy.entity_id), "fogged enemy unit culled")
 	assert_false(hidden_enemy.get_visual_root().visible, "fogged enemy visuals off")
-	# Neutral resource nodes follow the same VISIBLE-cell rule.
+	# Neutral static resource nodes: shown while VISIBLE or EXPLORED, hidden only
+	# while UNEXPLORED. Live animals follow unit visibility (hidden in explored).
 	var visible_resource: ResourceNodeEntity = null
 	var hidden_resource: ResourceNodeEntity = null
 	for node: ResourceNodeEntity in world.get_resource_nodes():
+		if node.is_live_animal():
+			continue
 		if world.is_position_visible_to(PLAYER, node.global_position):
 			if visible_resource == null:
 				visible_resource = node
 		elif hidden_resource == null:
 			hidden_resource = node
-	assert_not_null(visible_resource, "visible resource node near camp")
-	assert_not_null(hidden_resource, "hidden resource node in fog")
+	assert_not_null(visible_resource, "visible static resource node near camp")
+	assert_not_null(hidden_resource, "unexplored static resource node in fog")
+	assert_false(world.is_position_explored_to(PLAYER, hidden_resource.global_position), "hidden resource starts unexplored")
 	culler.update_now()
 	assert_false(culler.is_entity_culled(visible_resource.entity_id), "visible neutral rendered")
 	assert_true(culler.is_entity_culled(hidden_resource.entity_id), "unexplored neutral culled")
 	assert_false(hidden_resource.get_visual_root().visible, "unexplored neutral visuals off")
+	# Scout the far resource's cell, then drop vision: now EXPLORED -> stays drawn.
+	_reveal_manual(world, hidden_resource.global_position, 6.0)
+	_advance(world, 0.2)
+	assert_eq(world.get_fog_state_at(PLAYER, hidden_resource.global_position), FogGrid.STATE_EXPLORED, "far resource cell explored")
+	culler.update_now()
+	assert_false(culler.is_entity_culled(hidden_resource.entity_id), "explored static resource stays rendered")
+	assert_true(hidden_resource.get_visual_root().visible, "explored static resource visuals on")
+	# A live animal placed in the same explored-not-visible cell stays hidden.
+	var explored_animal: ResourceNodeEntity = world._spawn_resource_node(
+		&"sheep", 1, Vector2(hidden_resource.global_position.x + 1.5, hidden_resource.global_position.z + 1.5)
+	) as ResourceNodeEntity
+	assert_not_null(explored_animal, "sheep spawned in explored cell")
+	assert_true(explored_animal.is_live_animal(), "spawned sheep is a live animal")
+	assert_true(world.is_position_explored_to(PLAYER, explored_animal.global_position), "sheep cell explored")
+	assert_false(world.is_position_visible_to(PLAYER, explored_animal.global_position), "sheep cell not currently visible")
+	# An enemy unit placed in the explored cell is hidden too.
+	var explored_enemy: SkirmishUnitEntity = world._spawn_unit(
+		ENEMY, &"unit.militia", Vector3(hidden_resource.global_position.x - 1.5, 0.0, hidden_resource.global_position.z - 1.5)
+	) as SkirmishUnitEntity
+	culler.update_now()
+	assert_true(culler.is_entity_culled(explored_animal.entity_id), "explored live animal fog-culled")
+	assert_false(explored_animal.get_visual_root().visible, "explored live animal visuals off")
+	assert_true(culler.is_entity_culled(explored_enemy.entity_id), "enemy unit in explored fog culled")
+	assert_false(explored_enemy.get_visual_root().visible, "enemy unit in explored fog visuals off")
+	# Re-scout the cell: both the animal and the enemy become visible again.
+	_reveal_manual(world, hidden_resource.global_position, 8.0)
+	culler.update_now()
+	assert_false(culler.is_entity_culled(explored_animal.entity_id), "re-scouted animal rendered")
+	assert_false(culler.is_entity_culled(explored_enemy.entity_id), "re-scouted enemy rendered")
+	_advance(world, 0.2)
 	# Position filter rejects fogged ground and accepts lit ground.
 	assert_true(culler.is_position_visible(own_tc.global_position), "lit ground passes filter")
 	assert_false(culler.is_position_visible(hidden_enemy.global_position), "fogged ground rejected")

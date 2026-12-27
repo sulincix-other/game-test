@@ -109,6 +109,7 @@ class StubEntity extends Node3D:
 	var entity_kind: StringName = &"unit"
 	var selected: bool = false
 	var resource_kind: StringName = &""
+	var live_animal: bool = false
 	var selectable: bool = true
 	var visual_root: Node3D = null
 	var indicator: Node3D = null
@@ -155,6 +156,9 @@ class StubEntity extends Node3D:
 
 	func is_worker() -> bool:
 		return false
+
+	func is_live_animal() -> bool:
+		return live_animal
 
 	func get_display_name() -> String:
 		return "Stub"
@@ -621,15 +625,17 @@ func _make_scenery_map() -> StubMap:
 	broadleaf.position = Vector3(15.0, 0.0, 15.0)
 	dressing.add_child(broadleaf)
 	broadleaf.add_child(_scenery_mesh("Canopy", Vector3(0.0, 2.0, 0.0), Vector3(2.0, 3.0, 2.0)))
-	# MultiMesh: one instance in the visible cell, one in the far fog cell.
+	# MultiMesh: one visible-cell, one mid-map (becomes explored), one far corner
+	# instance that stays unexplored while the mid-map disc is scouted.
 	var mm_instance := MultiMeshInstance3D.new()
 	mm_instance.name = "GrassMultiMesh"
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	multimesh.mesh = BoxMesh.new()
-	multimesh.instance_count = 2
+	multimesh.instance_count = 3
 	multimesh.set_instance_transform(0, Transform3D(Basis.IDENTITY, Vector3(2.0, 0.0, 2.0)))
-	multimesh.set_instance_transform(1, Transform3D(Basis.IDENTITY, Vector3(18.0, 0.0, 18.0)))
+	multimesh.set_instance_transform(1, Transform3D(Basis.IDENTITY, Vector3(15.0, 0.0, 15.0)))
+	multimesh.set_instance_transform(2, Transform3D(Basis.IDENTITY, Vector3(18.0, 0.0, 18.0)))
 	mm_instance.multimesh = multimesh
 	dressing.add_child(mm_instance)
 	# NavigationRegion3D: TerrainBody must never hide; Pine_01 is scenery.
@@ -776,6 +782,8 @@ func test_presenter_ignores_own_and_allied_buildings() -> void:
 
 
 func test_presenter_hides_static_scenery_and_multimesh_instances() -> void:
+	# AoE2-like fog scenery rule: hidden only while UNEXPLORED; once a cell is
+	# EXPLORED scenery stays drawn under the translucent veil; VISIBLE is fully lit.
 	var world := FogStubWorld.new()
 	add_root_node(world)
 	var map: StubMap = _make_scenery_map()
@@ -795,33 +803,233 @@ func test_presenter_hides_static_scenery_and_multimesh_instances() -> void:
 	assert_true(terrain.visible, "terrain mesh never hidden")
 	assert_true(lake_water.visible, "merged lake surface never hidden")
 	assert_true(backdrop.visible, "backdrop untouched")
+	# Unexplored cells: scenery hidden behind the pure black shroud.
 	assert_false(canopy.visible, "unexplored tree hidden")
 	assert_false(trunk.visible, "unexplored pine hidden")
 	assert_false(lake_rocks.visible, "unexplored water prop cluster hidden")
-	assert_greater(float(presenter.get_hidden_scenery_group_count()), 0.0, "scenery groups hidden")
+	assert_greater(float(presenter.get_hidden_scenery_group_count()), 0.0, "unexplored scenery groups hidden")
+	assert_eq(presenter.get_shown_scenery_group_count(), presenter.get_scenery_group_count() - presenter.get_hidden_scenery_group_count(), "shown = total - hidden")
 	assert_eq(presenter.get_multimesh_track_count(), 1, "decoration multimesh tracked")
+	assert_eq(presenter.get_total_multimesh_instance_count(), 3, "three multimesh instances tracked")
+	# Headless MultiMesh reads identity transforms, so per-instance anchor
+	# partitioning is verified by rendered shots; here bookkeeping must add up.
+	assert_eq(
+		presenter.get_hidden_multimesh_instance_count() + presenter.get_shown_multimesh_instance_count(),
+		presenter.get_total_multimesh_instance_count(),
+		"hidden + shown multimesh instances = total"
+	)
 	assert_true(mm.multimesh != null, "multimesh node kept")
-	# Reveal all scenery anchors: groups and multimesh restore cleanly.
+	# Scout the mid-map anchors: they become VISIBLE and draw.
 	world.service.begin_update()
-	world.service.add_vision_source(1, Vector3(3.0, 0.0, 3.0), 4.0)
-	world.service.add_vision_source(1, Vector3(15.0, 0.0, 15.0), 4.0)
-	world.service.add_vision_source(1, Vector3(16.0, 0.0, 16.0), 4.0)
-	world.service.add_vision_source(1, Vector3(18.0, 0.0, 18.0), 2.0)
+	world.service.add_vision_source(1, Vector3(15.0, 0.0, 15.0), 2.2)
+	world.service.add_vision_source(1, Vector3(16.0, 0.0, 16.0), 2.2)
 	world.service.commit_update()
 	presenter.update_now()
-	assert_true(canopy.visible, "revealed tree restored")
-	assert_true(trunk.visible, "revealed pine restored")
-	assert_true(lake_rocks.visible, "revealed water props restored")
-	assert_eq(presenter.get_hidden_scenery_group_count(), 0, "no hidden scenery in vision")
-	# Explored-not-visible hides static scenery again; fog off restores all.
+	assert_true(canopy.visible, "visible tree restored")
+	assert_true(trunk.visible, "visible pine restored")
+	assert_true(lake_rocks.visible, "visible water props restored")
+	# Drop the mid-map vision: those cells dim to EXPLORED, scenery STAYS drawn
+	# under the veil (only the still-unexplored corner instance stays hidden).
 	world.reveal(1, Vector3(3.0, 0.0, 3.0), 4.0)
 	presenter.update_now()
-	assert_false(canopy.visible, "explored tree hidden under veil")
-	assert_greater(float(presenter.get_hidden_scenery_group_count()), 0.0, "explored scenery hidden")
+	assert_eq(world.service.get_state_at(1, Vector3(15.0, 0.0, 15.0)), FogGrid.STATE_EXPLORED, "mid-map cell explored")
+	assert_true(canopy.visible, "explored tree stays visible under veil")
+	assert_true(trunk.visible, "explored pine stays visible under veil")
+	assert_true(lake_rocks.visible, "explored water props stay visible under veil")
+	assert_eq(presenter.get_hidden_scenery_group_count(), 0, "no explored scenery hidden")
+	assert_eq(presenter.get_shown_scenery_group_count(), presenter.get_scenery_group_count(), "all explored/visible scenery drawn")
+	assert_eq(
+		presenter.get_hidden_multimesh_instance_count() + presenter.get_shown_multimesh_instance_count(),
+		presenter.get_total_multimesh_instance_count(),
+		"multimesh bookkeeping stays consistent in explored/visible cells"
+	)
+	# Reveal the remaining corner: every multimesh instance ends up drawn.
+	world.reveal(1, Vector3(18.5, 0.0, 18.5), 2.0)
+	presenter.update_now()
+	assert_eq(presenter.get_hidden_multimesh_instance_count(), 0, "all multimesh instances drawn once explored")
+	assert_eq(presenter.get_shown_multimesh_instance_count(), 3, "every explored/visible instance drawn")
+	# Leaving an explored area keeps its scenery drawn (explored state persists).
+	world.reveal(1, Vector3(3.0, 0.0, 3.0), 4.0)
+	presenter.update_now()
+	assert_true(canopy.visible, "tree still drawn after leaving (explored)")
+	assert_true(trunk.visible, "pine still drawn after leaving (explored)")
+	assert_eq(presenter.get_hidden_multimesh_instance_count(), 0, "no multimesh instance hidden once explored")
+	# Fog off restores everything untouched.
 	world.fog_enabled = false
 	presenter.update_now()
-	assert_true(canopy.visible, "fog off restores tree")
-	assert_true(trunk.visible, "fog off restores pine")
-	assert_true(lake_rocks.visible, "fog off restores water props")
+	assert_true(canopy.visible, "fog off keeps tree visible")
+	assert_true(trunk.visible, "fog off keeps pine visible")
+	assert_true(lake_rocks.visible, "fog off keeps water props visible")
 	assert_eq(presenter.get_hidden_scenery_group_count(), 0, "fog off unhides all scenery")
 	assert_eq(presenter.get_hidden_multimesh_instance_count(), 0, "fog off restores all multimesh instances")
+
+
+func test_presenter_entity_fog_rules_explored_static_resources_vs_enemies_and_animals() -> void:
+	var world := FogStubWorld.new()
+	add_root_node(world)
+	var map := StubMap.new()
+	add_root_node(map)
+	# (2,2) VISIBLE, (10,10) EXPLORED (scouted then left), (18,18) UNEXPLORED.
+	world.reveal(1, Vector3(10.0, 0.0, 10.0), 2.5)
+	world.reveal(1, Vector3(2.0, 0.0, 2.0), 4.0)
+	var presenter := FogVisibilityPresenter.new()
+	add_root_node(presenter)
+	presenter.configure(world, map, 1)
+	presenter.set_auto_process(false)
+	presenter.update_now()
+	var controller: FogOfWarController = _make_controller(world, map)
+	var own: StubEntity = _add_entity(world, 401, 1, Vector3(18.0, 0.0, 18.0))
+	var explored_enemy: StubEntity = _add_entity(world, 402, 2, Vector3(10.0, 0.0, 10.0))
+	var unexplored_enemy: StubEntity = _add_entity(world, 403, 2, Vector3(18.0, 0.0, 18.0))
+	var visible_enemy: StubEntity = _add_entity(world, 404, 2, Vector3(2.0, 0.0, 2.0))
+	var visible_gold: StubEntity = _add_entity(world, 405, 0, Vector3(2.0, 0.0, 2.0), &"resource_node")
+	visible_gold.resource_kind = &"gold"
+	var explored_stone: StubEntity = _add_entity(world, 406, 0, Vector3(10.0, 0.0, 10.0), &"resource_node")
+	explored_stone.resource_kind = &"stone"
+	var unexplored_tree: StubEntity = _add_entity(world, 407, 0, Vector3(18.0, 0.0, 18.0), &"resource_node")
+	unexplored_tree.resource_kind = &"tree"
+	var explored_sheep: StubEntity = _add_entity(world, 408, 0, Vector3(10.0, 0.0, 10.0), &"resource_node")
+	explored_sheep.resource_kind = &"sheep"
+	explored_sheep.live_animal = true
+	var visible_sheep: StubEntity = _add_entity(world, 409, 0, Vector3(2.0, 0.0, 2.0), &"resource_node")
+	visible_sheep.resource_kind = &"sheep"
+	visible_sheep.live_animal = true
+	var explored_carcass: StubEntity = _add_entity(world, 410, 0, Vector3(10.0, 0.0, 10.0), &"resource_node")
+	explored_carcass.resource_kind = &"deer"
+	explored_carcass.live_animal = false
+	assert_eq(world.service.get_state_at(1, Vector3(10.0, 0.0, 10.0)), FogGrid.STATE_EXPLORED, "precondition: mid cell explored")
+	assert_eq(world.service.get_state_at(1, Vector3(18.0, 0.0, 18.0)), FogGrid.STATE_UNEXPLORED, "precondition: corner cell unexplored")
+	assert_false(presenter.is_entity_hidden_by_fog(own), "own entity never hidden even in unexplored fog")
+	assert_false(presenter.is_entity_hidden_by_fog(visible_enemy), "visible enemy shown")
+	assert_true(presenter.is_entity_hidden_by_fog(explored_enemy), "enemy in explored fog hidden (not visible)")
+	assert_true(presenter.is_entity_hidden_by_fog(unexplored_enemy), "enemy in unexplored fog hidden")
+	assert_false(presenter.is_entity_hidden_by_fog(visible_gold), "visible static resource shown")
+	assert_false(presenter.is_entity_hidden_by_fog(explored_stone), "explored static resource stays visible")
+	assert_false(presenter.is_entity_hidden_by_fog(explored_carcass), "explored carcass counts as static resource")
+	assert_true(presenter.is_entity_hidden_by_fog(unexplored_tree), "unexplored static resource hidden")
+	assert_true(presenter.is_entity_hidden_by_fog(explored_sheep), "live animal in explored fog hidden")
+	assert_false(presenter.is_entity_hidden_by_fog(visible_sheep), "live animal in vision shown")
+	assert_false(controller.is_entity_hidden_by_fog(explored_stone), "controller rule: explored static resource visible")
+	assert_true(controller.is_entity_hidden_by_fog(explored_enemy), "controller rule: enemy hidden in explored")
+	assert_true(controller.is_entity_hidden_by_fog(explored_sheep), "controller rule: live animal hidden in explored")
+	assert_true(FogVisibilityPresenter.is_entity_hidden_by_fog_rule(world, 1, explored_enemy), "static rule matches explored enemy")
+	assert_false(FogVisibilityPresenter.is_entity_hidden_by_fog_rule(world, 1, explored_stone), "static rule matches explored static resource")
+	assert_true(FogVisibilityPresenter.is_neutral_static_resource(explored_stone), "stone is a neutral static resource")
+	assert_false(FogVisibilityPresenter.is_neutral_static_resource(explored_sheep), "live animal is not a static resource")
+	assert_true(FogVisibilityPresenter.is_live_animal_entity(explored_sheep), "live animal detected")
+	# Fog off: nothing is hidden regardless of cell state.
+	world.fog_enabled = false
+	presenter.update_now()
+	assert_false(presenter.is_entity_hidden_by_fog(explored_enemy), "fog off shows hidden enemy")
+	assert_false(presenter.is_entity_hidden_by_fog(unexplored_tree), "fog off shows unexplored tree")
+	assert_false(presenter.is_entity_hidden_by_fog(explored_sheep), "fog off shows animal")
+	assert_false(controller.is_entity_hidden_by_fog(explored_enemy), "fog off controller hides nothing")
+
+
+func _overhead_camera(focus: Vector3) -> Camera3D:
+	var camera := Camera3D.new()
+	camera.fov = 75.0
+	camera.near = 0.2
+	camera.far = 300.0
+	add_root_node(camera)
+	camera.position = focus + Vector3(0.0, 80.0, 0.5)
+	camera.look_at(focus, Vector3.FORWARD)
+	camera.current = true
+	return camera
+
+
+func test_culler_keeps_explored_static_resources_and_hides_explored_enemies_and_animals() -> void:
+	var world := FogStubWorld.new()
+	add_root_node(world)
+	world.reveal(1, Vector3(10.0, 0.0, 10.0), 2.5)
+	world.reveal(1, Vector3(2.0, 0.0, 2.0), 4.0)
+	var controller: FogOfWarController = _make_controller(world, StubMap.new())
+	var camera: Camera3D = _overhead_camera(Vector3(10.0, 0.0, 10.0))
+	var culler := VisibilityCullingController.new()
+	add_root_node(culler)
+	culler.set_auto_process(false)
+	culler.configure(camera, world, null)
+	culler.set_visibility_filter(
+		func(entity: Node3D) -> bool: return not controller.is_entity_hidden_by_fog(entity),
+		func(position: Vector3) -> bool: return world.is_position_visible_to(1, position)
+	)
+	var explored_stone: StubEntity = _add_entity(world, 501, 0, Vector3(10.0, 0.0, 10.0), &"resource_node")
+	explored_stone.resource_kind = &"stone"
+	var explored_enemy: StubEntity = _add_entity(world, 502, 2, Vector3(10.5, 0.0, 10.0))
+	var explored_sheep: StubEntity = _add_entity(world, 503, 0, Vector3(9.5, 0.0, 10.0), &"resource_node")
+	explored_sheep.resource_kind = &"sheep"
+	explored_sheep.live_animal = true
+	var unexplored_tree: StubEntity = _add_entity(world, 504, 0, Vector3(18.0, 0.0, 18.0), &"resource_node")
+	unexplored_tree.resource_kind = &"tree"
+	var visible_gold: StubEntity = _add_entity(world, 505, 0, Vector3(2.0, 0.0, 2.0), &"resource_node")
+	visible_gold.resource_kind = &"gold"
+	culler.update_now()
+	assert_false(culler.is_entity_culled(explored_stone.entity_id), "explored static resource not fog-culled")
+	assert_true(explored_stone.visual_root.visible, "explored static resource visuals drawn")
+	assert_true(culler.is_entity_culled(explored_enemy.entity_id), "explored enemy unit fog-culled")
+	assert_false(explored_enemy.visual_root.visible, "explored enemy visuals hidden")
+	assert_true(culler.is_entity_culled(explored_sheep.entity_id), "explored live animal fog-culled")
+	assert_false(explored_sheep.visual_root.visible, "explored live animal visuals hidden")
+	assert_true(culler.is_entity_culled(unexplored_tree.entity_id), "unexplored static resource fog-culled")
+	assert_false(unexplored_tree.visual_root.visible, "unexplored resource visuals hidden")
+	assert_false(culler.is_entity_culled(visible_gold.entity_id), "visible static resource drawn")
+	assert_false(culler.is_position_visible(explored_stone.global_position), "position filter stays visible-only for VFX safety")
+	# Re-scouting restores the hidden enemy/animal.
+	world.reveal(1, Vector3(10.0, 0.0, 10.0), 2.5)
+	culler.update_now()
+	assert_false(culler.is_entity_culled(explored_enemy.entity_id), "re-scouted enemy restored")
+	assert_false(culler.is_entity_culled(explored_sheep.entity_id), "re-scouted animal restored")
+	assert_true(explored_enemy.visual_root.visible, "re-scouted enemy visuals on")
+
+
+func test_input_unexplored_ground_right_click_moves_even_with_hidden_entities_under_cursor() -> void:
+	var world := FogStubWorld.new()
+	add_root_node(world)
+	var camera := Camera3D.new()
+	add_root_node(camera)
+	camera.fov = 45.0
+	camera.position = Vector3(0.0, 12.0, 16.0)
+	camera.rotation_degrees = Vector3(-55.0, 0.0, 0.0)
+	camera.current = true
+	var worker: StubEntity = _add_entity(world, 601, 1, Vector3(-8.0, 0.0, 0.0))
+	# Hidden neutral static resource + hidden enemy sit on the unexplored target.
+	var hidden_stone: StubEntity = _add_entity(world, 602, 0, Vector3(0.0, 0.0, 0.0), &"resource_node")
+	hidden_stone.resource_kind = &"stone"
+	var hidden_enemy: StubEntity = _add_entity(world, 603, 2, Vector3(0.2, 0.0, 0.0))
+	world.reveal(1, Vector3(-8.0, 0.0, 0.0), 3.0)
+	var selection: SkirmishSelection = _make_selection(world)
+	var controller := SkirmishInputController.new()
+	add_root_node(controller)
+	controller.configure(world, camera, null, null, selection, null, 1)
+	var feedback_log: Array[Dictionary] = []
+	controller.feedback.connect(func(message: String, is_error: bool) -> void:
+		feedback_log.append({"message": message, "is_error": is_error})
+	)
+	selection.select_only(worker)
+	var origin_screen: Vector2 = camera.unproject_position(Vector3(0.0, 0.0, 0.0))
+	assert_null(controller.pick_entity(origin_screen), "hidden resource/enemy under cursor not pickable")
+	controller.handle_command(origin_screen)
+	assert_eq(world.move_calls.size(), 1, "unexplored ground right-click issues a move order")
+	assert_eq(world.attack_calls.size(), 0, "no attack order for hidden enemy")
+	var destination: Vector3 = world.move_calls[0].get("destination", Vector3.INF) as Vector3
+	assert_true(destination.distance_to(Vector3(0.0, 0.0, 0.0)) < 0.25, "move destination is the clicked ground point")
+	for entry: Dictionary in feedback_log:
+		assert_false(str(entry.get("message", "")).contains("hidden by fog of war"), "no fog rejection for unexplored ground move")
+	# Explored-not-visible: static resource stays targetable, hidden enemy is ignored
+	# so right-clicking its ground spot still issues a move order.
+	var explored_enemy: StubEntity = _add_entity(world, 604, 2, Vector3(4.0, 0.0, 0.0))
+	world.reveal(1, Vector3(4.0, 0.0, 0.0), 2.0)
+	world.reveal(1, Vector3(0.0, 0.0, 0.0), 2.0)
+	world.reveal(1, Vector3(-8.0, 0.0, 0.0), 3.0)
+	assert_eq(world.service.get_state_at(1, Vector3(4.0, 0.0, 0.0)), FogGrid.STATE_EXPLORED, "enemy cell explored")
+	assert_eq(world.service.get_state_at(1, Vector3(0.0, 0.0, 0.0)), FogGrid.STATE_EXPLORED, "resource cell explored")
+	var enemy_screen: Vector2 = camera.unproject_position(Vector3(4.0, 0.0, 0.0))
+	assert_null(controller.pick_entity(enemy_screen), "explored-fog enemy not pickable")
+	world.move_calls.clear()
+	feedback_log.clear()
+	controller.handle_command(enemy_screen)
+	assert_eq(world.move_calls.size(), 1, "right-click over explored-fog enemy falls through to ground move")
+	assert_true((world.move_calls[0].get("destination", Vector3.INF) as Vector3).distance_to(Vector3(4.0, 0.0, 0.0)) < 0.25, "moved toward clicked ground under hidden enemy")
+	for entry: Dictionary in feedback_log:
+		assert_false(str(entry.get("message", "")).contains("hidden by fog of war"), "no fog rejection for explored ground move")
+	assert_eq(controller.pick_entity(origin_screen), hidden_stone, "explored static resource remains hoverable/inspectable")

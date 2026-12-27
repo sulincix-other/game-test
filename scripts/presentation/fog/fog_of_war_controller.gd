@@ -15,8 +15,11 @@ extends Node3D
 ## overlay hides.
 ##
 ## Deterministic stepping: [method update_now] performs one refresh; with
-## auto-process enabled `_process` refreshes every refresh interval seconds.
-## Pause handling: callers set [method set_auto_process] false while paused.
+## auto-process enabled `_process` refreshes every refresh interval seconds and
+## the bound world's `visibility_updated` signal triggers an immediate refresh
+## for the bound viewer. Pause handling: callers set [method set_auto_process]
+## false while paused. A map `map_ready` rebuild re-aligns the overlay mesh to
+## the rebuilt playable bounds and regenerates the texture on the next pass.
 
 const SHADER_PATH: String = "res://scripts/presentation/fog/fog_of_war_overlay.gdshader"
 const OVERLAY_HEIGHT_OFFSET: float = 0.22
@@ -52,6 +55,8 @@ var _uv_bounds: Rect2 = Rect2()
 var _overlay_cols: int = 0
 var _overlay_rows: int = 0
 var _overlay_visible: bool = false
+var _world_connections: Array = []
+var _map_signal_connected: bool = false
 
 
 func _ready() -> void:
@@ -68,10 +73,16 @@ func _process(delta: float) -> void:
 	update_now()
 
 
+func _exit_tree() -> void:
+	_disconnect_signals()
+
+
 ## Binds the controller to the skirmish [param world] (fog queries), [param map]
 ## (playable bounds + ground/water heights) and local [param player_id].
-## Rebuilds the overlay mesh and performs an immediate refresh.
+## Rebuilds the overlay mesh, subscribes to visibility/map revisions and
+## performs an immediate refresh.
 func configure(world: Node3D, map: Node3D, player_id: int = 1) -> void:
+	_disconnect_signals()
 	_world = world if world != null and is_instance_valid(world) else null
 	_map = map if map != null and is_instance_valid(map) else null
 	_player_id = player_id
@@ -80,6 +91,7 @@ func configure(world: Node3D, map: Node3D, player_id: int = 1) -> void:
 	_texture = null
 	_image = null
 	_build_overlay()
+	_connect_signals()
 	update_now()
 
 
@@ -163,15 +175,17 @@ func is_active() -> bool:
 
 
 ## True when [param entity] should be hidden from the local viewer by fog.
+## Uses the same explored-aware rule as [FogVisibilityPresenter]: hostile units
+## and live animals need current vision; neutral static resources stay shown in
+## explored cells; own/allied entities are never hidden.
 func is_entity_hidden_by_fog(entity: Variant) -> bool:
 	if not is_active():
 		return false
-	if entity == null or not is_instance_valid(entity):
-		return false
-	if _world == null or not _world.has_method("is_entity_visible_to"):
-		return false
-	var raw: Variant = _world.call("is_entity_visible_to", _player_id, entity)
-	return raw is bool and not bool(raw)
+	var grid: FogGrid = _resolve_grid()
+	var usable_grid: FogGrid = grid if grid != null and grid.is_configured() else null
+	return FogVisibilityPresenter.is_entity_hidden_by_fog_rule(
+		_world, _player_id, entity, usable_grid
+	)
 
 
 ## Refreshes overlay visibility and (only when the grid revision changed)
@@ -223,15 +237,31 @@ func _resolve_grid() -> FogGrid:
 	return null
 
 
-## Rebuilds the overlay mesh when the grid bounds differ from the UV bounds the
-## mesh was built for (e.g. a world configured with bounds other than the map's).
+## Rebuilds the overlay mesh when the grid bounds or the map's playable bounds
+## differ from what the mesh was built for (e.g. a world configured with bounds
+## other than the map's, or an in-place map rebuild with new bounds).
 func _sync_uv_bounds(grid: FogGrid) -> void:
 	var grid_bounds: Rect2 = grid.get_bounds()
 	if grid_bounds.size.x <= 0.0 or grid_bounds.size.y <= 0.0:
 		return
-	if grid_bounds.is_equal_approx(_uv_bounds):
+	var playable: Rect2 = _playable_bounds
+	if _map != null and is_instance_valid(_map) and _map.has_method("get_playable_bounds"):
+		var bounds_raw: Variant = _map.call("get_playable_bounds")
+		if bounds_raw is Rect2:
+			var candidate: Rect2 = bounds_raw as Rect2
+			if candidate.size.x > 0.0 and candidate.size.y > 0.0:
+				playable = candidate
+	var playable_changed: bool = not playable.is_equal_approx(_playable_bounds)
+	var grid_changed: bool = not grid_bounds.is_equal_approx(_uv_bounds)
+	if not playable_changed and not grid_changed:
 		return
+	_playable_bounds = playable
 	_uv_bounds = grid_bounds
+	if not playable_changed:
+		return
+	_overlay_bounds = playable.grow(OVERLAY_MARGIN)
+	_overlay_cols = clampi(int(ceil(_overlay_bounds.size.x / OVERLAY_CELL_SIZE)), 2, MAX_OVERLAY_COLS)
+	_overlay_rows = clampi(int(ceil(_overlay_bounds.size.y / OVERLAY_CELL_SIZE)), 2, MAX_OVERLAY_ROWS)
 	if _overlay != null and _overlay.mesh != null and _overlay_cols > 0 and _overlay_rows > 0:
 		_overlay.mesh = _build_ground_mesh(_overlay_bounds, _overlay_cols, _overlay_rows)
 
@@ -367,6 +397,63 @@ func _sample_water_surface_height() -> float:
 	if (raw is float or raw is int) and is_finite(float(raw)):
 		return float(raw)
 	return -INF
+
+
+# --- Signals ------------------------------------------------------------------
+
+func _connect_signals() -> void:
+	if _world != null and is_instance_valid(_world) and _world.has_signal(&"visibility_updated"):
+		var vis_sig: Signal = Signal(_world, &"visibility_updated")
+		if not vis_sig.is_connected(_on_visibility_updated):
+			vis_sig.connect(_on_visibility_updated)
+			_world_connections.append([vis_sig, Callable(_on_visibility_updated)])
+	if _map != null and is_instance_valid(_map) and _map.has_signal(&"map_ready"):
+		var map_sig: Signal = Signal(_map, &"map_ready")
+		if not map_sig.is_connected(_on_map_ready):
+			map_sig.connect(_on_map_ready)
+			_map_signal_connected = true
+
+
+func _disconnect_signals() -> void:
+	for entry: Variant in _world_connections:
+		if not (entry is Array) or (entry as Array).size() < 2:
+			continue
+		var parts: Array = entry as Array
+		var sig: Signal = parts[0] as Signal
+		var callback: Callable = parts[1] as Callable
+		if (
+			_world != null and is_instance_valid(_world) and sig.get_object() == _world
+			and callback.is_valid() and sig.is_connected(callback)
+		):
+			sig.disconnect(callback)
+	_world_connections.clear()
+	if (
+		_map_signal_connected and _map != null and is_instance_valid(_map)
+		and _map.has_signal(&"map_ready")
+	):
+		var map_sig: Signal = Signal(_map, &"map_ready")
+		if map_sig.is_connected(_on_map_ready):
+			map_sig.disconnect(_on_map_ready)
+	_map_signal_connected = false
+
+
+## Immediate overlay refresh when the bound viewer's fog grid revision changes.
+func _on_visibility_updated(viewer_id: int) -> void:
+	if viewer_id != _player_id:
+		return
+	if _auto_process and is_active():
+		update_now()
+
+
+## In-place map rebuild: drop cached texture + rebuild the terrain-following
+## overlay mesh for the rebuilt playable bounds on the next refresh.
+func _on_map_ready() -> void:
+	_last_revision = -1
+	_last_grid_id = 0
+	_texture = null
+	_image = null
+	if _auto_process and is_active():
+		update_now()
 
 
 func _rebuild_texture(grid: FogGrid) -> void:

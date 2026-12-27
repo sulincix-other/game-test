@@ -8,10 +8,14 @@ extends Node3D
 ##   and out of sight, ghost persists if the building was destroyed unseen until
 ##   the cell is re-scouted. Own/allied buildings are never touched.
 ## - Static map scenery (forests, dressing, rocks, water props, banners and
-##   decoration MultiMesh instances) is hidden in any cell that is not currently
-##   VISIBLE so nothing bright pokes through the black shroud / dark veil.
-## - Enemy/neutral units (including resource nodes) are hidden by the culling
-##   controller's fog entity filter, which delegates to [method is_entity_hidden_by_fog].
+##   decoration MultiMesh instances) is hidden only while its anchor cell is
+##   UNEXPLORED. Explored cells keep scenery visible under the translucent
+##   explored veil and currently VISIBLE cells are fully lit (AoE2-like).
+## - Entity rule ([method is_entity_hidden_by_fog]): own/allied and currently
+##   visible entities are shown; hostile units/live buildings are hidden unless
+##   VISIBLE; neutral static resource nodes stay visible once EXPLORED (hidden
+##   only while UNEXPLORED); neutral live animals and other units are hidden
+##   unless VISIBLE.
 ##
 ## Never writes gameplay state, adds no collision and consumes no input. When
 ## fog is disabled by the world everything is restored. Stepping is deterministic
@@ -92,6 +96,7 @@ var _scenery_dirty: bool = true
 var _scenery_map_id: int = 0
 var _hidden_group_count: int = 0
 var _hidden_multimesh_count: int = 0
+var _multimesh_instance_total: int = 0
 var _update_count: int = 0
 var _auto_process: bool = true
 var _refresh_interval: float = DEFAULT_REFRESH_INTERVAL
@@ -197,16 +202,50 @@ func get_scenery_group_count() -> int:
 	return _scenery_groups.size()
 
 
+## Scenery groups hidden because their anchor cell is UNEXPLORED.
 func get_hidden_scenery_group_count() -> int:
 	return _hidden_group_count
+
+
+## Scenery groups left drawn in explored/visible cells (total - hidden).
+func get_shown_scenery_group_count() -> int:
+	return maxi(_scenery_groups.size() - _hidden_group_count, 0)
+
+
+## World-space anchors of scenery groups currently drawn (explored/visible).
+func get_shown_scenery_group_anchors() -> Array[Vector3]:
+	var result: Array[Vector3] = []
+	for group: SceneryGroup in _scenery_groups:
+		if not group.hidden:
+			result.append(group.anchor)
+	return result
+
+
+## World-space anchors of scenery groups hidden behind unexplored fog.
+func get_hidden_scenery_group_anchors() -> Array[Vector3]:
+	var result: Array[Vector3] = []
+	for group: SceneryGroup in _scenery_groups:
+		if group.hidden:
+			result.append(group.anchor)
+	return result
 
 
 func get_multimesh_track_count() -> int:
 	return _scenery_multimeshes.size()
 
 
+## Multimesh decoration instances hidden because their anchor cell is UNEXPLORED.
 func get_hidden_multimesh_instance_count() -> int:
 	return _hidden_multimesh_count
+
+
+func get_total_multimesh_instance_count() -> int:
+	return _multimesh_instance_total
+
+
+## Multimesh decoration instances left drawn in explored/visible cells.
+func get_shown_multimesh_instance_count() -> int:
+	return maxi(_multimesh_instance_total - _hidden_multimesh_count, 0)
 
 
 ## True when the world reports fog of war enabled.
@@ -218,20 +257,85 @@ func is_active() -> bool:
 
 
 ## True when [param entity] should be hidden from the local viewer by fog.
+## AoE2-like rule:
+## - Own/allied entities are never hidden.
+## - Currently VISIBLE entities are never hidden.
+## - Hostile units and live buildings are hidden outside current vision (ghosts
+##   replace hostile buildings in explored cells).
+## - Neutral static resource nodes (trees, stone, gold, berries, fish, wood
+##   stacks, carcasses) stay visible in EXPLORED cells; hidden only while
+##   UNEXPLORED.
+## - Neutral live animals and all other units are hidden unless currently VISIBLE.
 func is_entity_hidden_by_fog(entity: Variant) -> bool:
 	if not is_active():
 		return false
-	if entity == null or not is_instance_valid(entity):
-		return false
-	if _world == null or not _world.has_method("is_entity_visible_to"):
-		return false
-	var raw: Variant = _world.call("is_entity_visible_to", _player_id, entity)
-	return raw is bool and not bool(raw)
+	if _grid == null or not _grid.is_configured():
+		_resolve_grid()
+	var grid: FogGrid = _grid if _grid != null and _grid.is_configured() else null
+	return is_entity_hidden_by_fog_rule(_world, _player_id, entity, grid)
 
 
 ## Inverse of [method is_entity_hidden_by_fog] (culling entity filter hook).
 func is_entity_visible_for_viewer(entity: Variant) -> bool:
 	return not is_entity_hidden_by_fog(entity)
+
+
+## Static, duck-typed fog rule shared with [FogOfWarController] and the match
+## culling filter. [param grid] is optional; without it explored state comes
+## from the world's `is_position_explored_to` query. Worlds without any fog API
+## never hide anything.
+static func is_entity_hidden_by_fog_rule(
+	world: Object,
+	player_id: int,
+	entity: Variant,
+	grid: FogGrid = null
+) -> bool:
+	if world == null or not is_instance_valid(world) or not _fog_enabled_static(world):
+		return false
+	if entity == null or not is_instance_valid(entity) or not (entity is Node3D):
+		return false
+	var node: Node3D = entity as Node3D
+	var owner_id: int = _read_owner_id_static(node)
+	if owner_id > 0 and (owner_id == player_id or _is_allied_static(world, player_id, owner_id)):
+		return false
+	if _is_entity_currently_visible_static(world, player_id, node):
+		return false
+	if owner_id > 0:
+		return true
+	if is_neutral_static_resource(node):
+		return not _is_position_known_static(world, player_id, node.global_position, grid)
+	return true
+
+
+## True when [param entity] is a neutral static world resource that stays
+## visible once its cell is EXPLORED (trees, stone, gold, iron, berries, fish,
+## wood stacks, logs, carcasses). Live animals and units return false.
+static func is_neutral_static_resource(entity: Variant) -> bool:
+	if entity == null or not is_instance_valid(entity) or not (entity is Node3D):
+		return false
+	if not _is_resource_entity_static(entity as Node3D):
+		return false
+	return not is_live_animal_entity(entity)
+
+
+## True for living animals (sheep/deer/boar) that follow unit visibility rules.
+static func is_live_animal_entity(entity: Variant) -> bool:
+	if entity == null or not is_instance_valid(entity) or not (entity is Object):
+		return false
+	var obj: Object = entity as Object
+	if obj.has_method("is_live_animal"):
+		var raw: Variant = obj.call("is_live_animal")
+		if raw is bool:
+			return bool(raw)
+	if obj.has_method("is_animal_kind"):
+		var animal_raw: Variant = obj.call("is_animal_kind")
+		if animal_raw is bool and bool(animal_raw):
+			if obj.has_method("get_stage"):
+				var stage_raw: Variant = obj.call("get_stage")
+				if StringName(str(stage_raw)) == &"carcass":
+					return false
+			return true
+	return false
 
 
 ## Runs one presentation pass: refreshes ghosts/snapshots, handles destroyed
@@ -283,6 +387,23 @@ func _is_position_visible(position: Vector3) -> bool:
 		var raw: Variant = _world.call("is_position_visible_to", _player_id, position)
 		return raw is bool and bool(raw)
 	return false
+
+
+## True when [param position] is EXPLORED or VISIBLE (cell was discovered).
+func _is_position_explored(position: Vector3) -> bool:
+	if _grid != null and _grid.is_configured():
+		return _grid.is_explored_at(position)
+	if _world != null and is_instance_valid(_world) and _world.has_method("is_position_explored_to"):
+		var raw: Variant = _world.call("is_position_explored_to", _player_id, position)
+		if raw is bool:
+			return bool(raw)
+	# Legacy worlds without an explored query keep the visible-only fallback.
+	return _is_position_visible(position)
+
+
+## True when scenery at [param position] must be drawn (explored or visible).
+func _is_position_known(position: Vector3) -> bool:
+	return _is_position_visible(position) or _is_position_explored(position)
 
 
 func _is_entity_visible(entity: Node3D) -> bool:
@@ -552,6 +673,7 @@ func _rebuild_scenery_cache() -> void:
 	_restore_all_scenery()
 	_scenery_groups.clear()
 	_scenery_multimeshes.clear()
+	_multimesh_instance_total = 0
 	_scenery_dirty = false
 	_scenery_map_id = 0
 	if _map == null or not is_instance_valid(_map):
@@ -660,12 +782,14 @@ func _add_scenery_multimesh(node: MultiMeshInstance3D) -> void:
 		var instance_xform: Transform3D = mm.get_instance_transform(index)
 		record.anchors[index] = node_xform * instance_xform.origin
 	_scenery_multimeshes.append(record)
+	_multimesh_instance_total += count
 
 
+## Scenery is hidden only when its anchor cell is UNEXPLORED: explored cells
+## keep static scenery drawn under the translucent veil, visible cells stay lit.
 func _update_scenery_fog() -> void:
 	for group: SceneryGroup in _scenery_groups:
-		var visible_now: bool = _is_position_visible(group.anchor)
-		if visible_now:
+		if _is_position_known(group.anchor):
 			_restore_scenery_group(group)
 		else:
 			_hide_scenery_group(group)
@@ -703,7 +827,7 @@ func _update_scenery_multimesh(record: SceneryMultiMesh) -> void:
 	var mm: MultiMesh = record.node.multimesh
 	var count: int = mini(record.anchors.size(), mm.instance_count)
 	for index: int in range(count):
-		var hidden_now: bool = not _is_position_visible(record.anchors[index])
+		var hidden_now: bool = not _is_position_known(record.anchors[index])
 		var already_hidden: bool = record.hidden_indices.has(index)
 		if hidden_now and not already_hidden:
 			var original: Transform3D = mm.get_instance_transform(index)
@@ -731,6 +855,81 @@ func _restore_all_scenery() -> void:
 				mm.set_instance_transform(index, record.hidden_indices[raw_index] as Transform3D)
 		record.hidden_indices.clear()
 	_hidden_multimesh_count = 0
+
+
+# --- Static duck-typed rule helpers -------------------------------------------
+
+static func _fog_enabled_static(world: Object) -> bool:
+	if world == null or not is_instance_valid(world):
+		return false
+	if not world.has_method("is_fog_enabled"):
+		return false
+	var raw: Variant = world.call("is_fog_enabled")
+	return raw is bool and bool(raw)
+
+
+static func _read_owner_id_static(entity: Object) -> int:
+	var raw: Variant = entity.get("owner_player_id")
+	if raw is int or raw is float:
+		return int(raw)
+	return 0
+
+
+static func _is_allied_static(world: Object, player_id: int, owner_id: int) -> bool:
+	if not world.has_method("get_allied_player_ids"):
+		return false
+	var raw: Variant = world.call("get_allied_player_ids", player_id)
+	return raw is Array and (raw as Array).has(owner_id)
+
+
+static func _is_entity_currently_visible_static(
+	world: Object, player_id: int, node: Node3D
+) -> bool:
+	if world.has_method("is_entity_visible_to"):
+		var raw: Variant = world.call("is_entity_visible_to", player_id, node)
+		if raw is bool:
+			return bool(raw)
+	if world.has_method("is_position_visible_to"):
+		var pos_raw: Variant = world.call("is_position_visible_to", player_id, node.global_position)
+		if pos_raw is bool:
+			return bool(pos_raw)
+	return true
+
+
+static func _is_resource_entity_static(node: Node3D) -> bool:
+	if node.has_method("get_entity_kind"):
+		var kind_raw: Variant = node.call("get_entity_kind")
+		var kind: StringName = StringName(str(kind_raw)) if kind_raw != null else &""
+		if kind == &"resource_node" or kind == &"resource":
+			return true
+	var resource_kind: StringName = &""
+	if node.has_method("get_resource_kind"):
+		var rk_raw: Variant = node.call("get_resource_kind")
+		if rk_raw != null:
+			resource_kind = StringName(str(rk_raw))
+	else:
+		var prop_raw: Variant = node.get("resource_kind")
+		if prop_raw is StringName or prop_raw is String:
+			resource_kind = StringName(str(prop_raw))
+	return resource_kind != &""
+
+
+## True when [param position] is EXPLORED or VISIBLE for [param player_id].
+static func _is_position_known_static(
+	world: Object, player_id: int, position: Vector3, grid: FogGrid = null
+) -> bool:
+	if grid != null and grid.is_configured():
+		return grid.is_explored_at(position)
+	if world.has_method("is_position_visible_to"):
+		var visible_raw: Variant = world.call("is_position_visible_to", player_id, position)
+		if visible_raw is bool and bool(visible_raw):
+			return true
+	if world.has_method("is_position_explored_to"):
+		var explored_raw: Variant = world.call("is_position_explored_to", player_id, position)
+		if explored_raw is bool:
+			return bool(explored_raw)
+	# Legacy worlds without an explored query keep the visible-only fallback.
+	return false
 
 
 # --- Signals ------------------------------------------------------------------
