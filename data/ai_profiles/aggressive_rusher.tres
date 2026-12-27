@@ -1,0 +1,47 @@
+[gd_resource type="Resource" script_class="AiProfileDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ai_profile_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+profile_id = &"ai_profile.aggressive_rusher"
+display_name = "Aggressive Rusher"
+description = "Early pressure profile: cheap fast armies, early attack timings, low patience for booming."
+tags = Array[StringName]([&"rush", &"land"])
+aggression = 0.95
+defense = 0.2
+economy = 0.45
+naval = 0.1
+magic = 0.1
+age_advance_priority = 0.35
+build_priorities = Array[StringName]([&"building.barracks", &"building.resource_camp", &"building.archery_range", &"building.tavern", &"building.blacksmith", &"building.market"])
+train_priorities = Array[StringName]([&"unit.militia", &"unit.spearman", &"unit.archer", &"unit.swordsman", &"unit.cavalry"])
+preferred_units = Array[StringName]([&"unit.militia", &"unit.spearman", &"unit.berserker", &"unit.cavalry"])
+preferred_buildings = Array[StringName]([&"building.barracks", &"building.archery_range"])
+attack_timings = Array[float]([55.0, 165.0, 330.0, 510.0])
+attack_advantage_threshold = 0.95
+siege_advantage_threshold = 1.35
+retreat_loss_ratio = 0.6
+retreat_health_ratio = 0.22
+retreat_morale_threshold = 18.0
+defend_threat_threshold = 0.6
+resource_priorities = {
+&"food": 1.35,
+&"gold": 0.95,
+&"iron": 0.6,
+&"mana": 0.2,
+&"stone": 0.45,
+&"wood": 1.25
+}
+counter_weights = {
+&"cavalry": 1.15,
+&"infantry": 1.15,
+&"ranged": 1.1,
+&"siege": 0.8,
+&"support": 0.85,
+&"unit.militia": 1.2,
+&"unit.spearman": 1.25,
+&"unit.berserker": 1.2
+}
+target_workers = 3
+max_ships = 0

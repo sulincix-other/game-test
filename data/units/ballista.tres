@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.ballista"
+display_name = "Ballista"
+role = &"siege"
+model_key = &"unit.ballista"
+max_health = 130.0
+move_speed = 2.4
+attack_damage = 55.0
+attack_range = 10.0
+attack_interval = 3.2
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 110
+stone_cost = 0
+gold_cost = 70
+train_time_seconds = 30.0
+population_cost = 2
+vision_range = 10.0

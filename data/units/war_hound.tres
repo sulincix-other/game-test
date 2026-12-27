@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.war_hound"
+display_name = "War Hound"
+role = &"infantry"
+model_key = &"unit.war_hound"
+max_health = 45.0
+move_speed = 7.6
+attack_damage = 8.0
+attack_range = 1.4
+attack_interval = 0.7
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 20
+stone_cost = 0
+gold_cost = 20
+train_time_seconds = 7.0
+population_cost = 1
+vision_range = 14.0

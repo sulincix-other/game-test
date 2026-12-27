@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="WorkerSpecializationDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/worker_specialization_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+specialization_id = &"worker.builder"
+display_name = "Builder"
+description = "Leads construction crews: builds 80% faster, but gathers all resources 30% slower."
+bonus_resources = Array[StringName]([])
+gather_rate_multiplier = 1.0
+build_speed_multiplier = 1.8
+off_role_multiplier = 0.7
+gold_income_multiplier = 1.0
+research_speed_multiplier = 1.0
+trade_bonus_multiplier = 1.0
+wood_cost = 10
+stone_cost = 10
+gold_cost = 10

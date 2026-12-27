@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="TechnologyDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/technology_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+tech_id = &"tech.iron_weapons"
+display_name = "Iron Weapons"
+description = "Forged iron arms further increase melee unit damage by 25%."
+tier = 2
+prerequisite_techs = Array[StringName]([&"tech.bronze_weapons"])
+required_techs = Array[StringName]([])
+unlocked_units = Array[StringName]([])
+unlocked_buildings = Array[StringName]([])
+required_building = &"building.blacksmith"
+resource_cost = {
+"wood": 100,
+"stone": 0,
+"gold": 60
+}
+research_time = 22.0
+stat_modifiers = {
+"melee_damage_multiplier": 1.25
+}

@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="MapEventDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/map_event_definition.gd" id="1_def"]
+
+[resource]
+script = ExtResource("1_def")
+event_id = &"event.bandit_raid"
+display_name = "Bandit Raid"
+description = "Raiders descend on a contested camp: defeat them for a bounty."
+event_kind = &"bandit_raid"
+weight = 1.50
+duration_seconds = 50.0
+cooldown_seconds = 75.0
+min_start_seconds = 25.0
+repeatable = true
+spawn_radius = 7.0
+effects = {"spawn_units": "bandit_raider", "unit_count": 4, "reward_gold": 60, "reward_food": 15, "threat_level": 0.60}
+tags = Array[StringName]([&"event", &"combat", &"raid"])

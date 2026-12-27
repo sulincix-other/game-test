@@ -1,0 +1,490 @@
+class_name ThreatAssessor
+extends RefCounted
+## Real-time threat assessment for one AI player.
+##
+## Consumes lightweight snapshots (own entities + enemy units) and produces a
+## global smoothed threat level in 0..1, clustered hotspots sorted by severity
+## and EventBus `threat_updated` publications for HUD/minimap providers.
+## Pure rule logic: no scene tree, camera or UI dependencies. Deterministic:
+## enemies are clustered by ascending id and hotspots are tie-broken by threat,
+## enemy value and position so identical snapshots yield identical results.
+
+const TOPIC_THREAT_UPDATED: StringName = &"threat_updated"
+const DEFAULT_THREAT_RADIUS: float = 26.0
+const DEFAULT_HOTSPOT_RADIUS: float = 7.0
+const DEFAULT_REFERENCE_ARMY_VALUE: float = 120.0
+const DEFAULT_SMOOTHING: float = 0.7
+const DEFAULT_DECAY_RATE: float = 0.35
+const DEFAULT_MAX_HOTSPOTS: int = 6
+const DEFAULT_OWN_UNIT_VALUE: float = 30.0
+const DEFAULT_OWN_BUILDING_VALUE: float = 60.0
+const WORKER_VALUE_FACTOR: float = 0.4
+const PROXIMITY_FLOOR: float = 0.45
+const MIN_DROP_THRESHOLD: float = 0.005
+const COST_VALUE_WEIGHTS: Dictionary = {
+	"wood": 1.0, "stone": 1.25, "gold": 2.0, "food": 1.25, "iron": 2.5, "mana": 3.0,
+}
+
+var _player_id: int = 0
+var _threat_radius: float = DEFAULT_THREAT_RADIUS
+var _hotspot_radius: float = DEFAULT_HOTSPOT_RADIUS
+var _reference_army_value: float = DEFAULT_REFERENCE_ARMY_VALUE
+var _smoothing: float = DEFAULT_SMOOTHING
+var _decay_rate: float = DEFAULT_DECAY_RATE
+var _max_hotspots: int = DEFAULT_MAX_HOTSPOTS
+var _publish_enabled: bool = true
+var _publish_only_on_change: bool = false
+var _threat_level: float = 0.0
+var _raw_threat_level: float = 0.0
+var _hotspots: Array[Dictionary] = []
+var _evaluation_count: int = 0
+var _last_published_level: float = -1.0
+
+
+## Configures the assessed player and tuning options. Supported option keys:
+## threat_radius, hotspot_radius, reference_army_value, smoothing (0..1),
+## decay_rate, max_hotspots, publish_enabled, publish_only_on_change.
+func configure(player_id: int, options: Dictionary = {}) -> void:
+	_player_id = player_id
+	_threat_radius = maxf(float(options.get("threat_radius", DEFAULT_THREAT_RADIUS)), 0.1)
+	_hotspot_radius = maxf(float(options.get("hotspot_radius", DEFAULT_HOTSPOT_RADIUS)), 0.1)
+	_reference_army_value = maxf(
+		float(options.get("reference_army_value", DEFAULT_REFERENCE_ARMY_VALUE)), 0.0
+	)
+	_smoothing = clampf(float(options.get("smoothing", DEFAULT_SMOOTHING)), 0.0, 1.0)
+	_decay_rate = maxf(float(options.get("decay_rate", DEFAULT_DECAY_RATE)), 0.0)
+	_max_hotspots = maxi(int(options.get("max_hotspots", DEFAULT_MAX_HOTSPOTS)), 1)
+	_publish_enabled = bool(options.get("publish_enabled", true))
+	_publish_only_on_change = bool(options.get("publish_only_on_change", false))
+	reset()
+
+
+func get_player_id() -> int:
+	return _player_id
+
+
+func get_threat_level() -> float:
+	return _threat_level
+
+
+func get_raw_threat_level() -> float:
+	return _raw_threat_level
+
+
+func get_hotspots() -> Array[Dictionary]:
+	return _hotspots.duplicate(true)
+
+
+func get_evaluation_count() -> int:
+	return _evaluation_count
+
+
+func set_publish_enabled(enabled: bool) -> void:
+	_publish_enabled = enabled
+
+
+func is_publish_enabled() -> bool:
+	return _publish_enabled
+
+
+func reset() -> void:
+	_threat_level = 0.0
+	_raw_threat_level = 0.0
+	_hotspots.clear()
+	_evaluation_count = 0
+	_last_published_level = -1.0
+
+
+## Evaluates [param snapshot] and returns
+## `{threat_level, raw_threat_level, hotspots, enemy_value_near, enemy_value_total,
+##   hotspot_count, evaluated}`. Snapshot keys:
+## - `own_entities`: Array of `{id, position: Vector3, kind, value?, is_worker?}`
+## - `enemy_units`: Array of `{id, unit_id, position: Vector3, value?, definition?,
+##   role?, tags?, is_worker?}`
+## - optional `own_base_position: Vector3` used when no own entities exist.
+func evaluate(snapshot: Dictionary) -> Dictionary:
+	var own_entities: Array = snapshot.get("own_entities", []) as Array
+	var enemy_units: Array = snapshot.get("enemy_units", []) as Array
+	var base_position: Variant = snapshot.get("own_base_position", null)
+	var own_points: Array[Dictionary] = _collect_own_points(own_entities, base_position)
+	var candidates: Array[Dictionary] = _collect_enemy_candidates(enemy_units, own_points)
+	var clusters: Array[Dictionary] = _cluster_enemies(candidates, own_points)
+	var hotspots: Array[Dictionary] = _finalize_hotspots(clusters, own_points)
+	_apply_global_threat(hotspots)
+	_evaluation_count += 1
+	_publish_if_needed()
+	return {
+		"threat_level": _threat_level,
+		"raw_threat_level": _raw_threat_level,
+		"hotspots": _hotspots.duplicate(true),
+		"enemy_value_near": _sum_enemy_value(candidates),
+		"enemy_value_total": _sum_raw_enemy_value(enemy_units),
+		"hotspot_count": _hotspots.size(),
+	}
+
+
+## Decays threat toward zero while no fresh evaluation reports enemies.
+## Returns the new smoothed threat level.
+func advance(delta: float) -> float:
+	if delta <= 0.0 or not is_finite(delta):
+		return _threat_level
+	var drop: float = _decay_rate * delta
+	_threat_level = clampf(_threat_level - drop, 0.0, 1.0)
+	_raw_threat_level = clampf(_raw_threat_level - drop, 0.0, 1.0)
+	if _threat_level <= MIN_DROP_THRESHOLD and _raw_threat_level <= MIN_DROP_THRESHOLD:
+		_threat_level = 0.0
+		_raw_threat_level = 0.0
+	for hotspot: Dictionary in _hotspots:
+		hotspot["threat"] = clampf(float(hotspot.get("threat", 0.0)) - drop, 0.0, 1.0)
+	_hotspots = _hotspots.filter(func(entry: Dictionary) -> bool:
+		return float(entry.get("threat", 0.0)) > MIN_DROP_THRESHOLD)
+	return _threat_level
+
+
+func is_under_threat(threshold: float = 0.5) -> bool:
+	return _threat_level >= threshold
+
+
+## Highest-threat hotspot as a fresh Dictionary, or an empty Dictionary.
+func get_highest_threat_hotspot() -> Dictionary:
+	if _hotspots.is_empty():
+		return {}
+	return _hotspots[0].duplicate(true)
+
+
+## Threat contributed by hotspots within [param radius] of [param position].
+func get_threat_at(position: Vector3, radius: float = -1.0) -> float:
+	var effective_radius: float = radius if radius > 0.0 else _hotspot_radius
+	var combined: float = 0.0
+	for hotspot: Dictionary in _hotspots:
+		var hotspot_position: Vector3 = hotspot.get("position", Vector3.ZERO) as Vector3
+		if _planar_distance(hotspot_position, position) > effective_radius:
+			continue
+		combined = 1.0 - (1.0 - combined) * (1.0 - clampf(float(hotspot.get("threat", 0.0)), 0.0, 1.0))
+	return combined
+
+
+## Estimated combat value of a unit from explicit value, definition stats or
+## weighted cost. Works with UnitDefinition duck-typing (`get_cost`, fields).
+static func estimate_unit_value(entry: Dictionary) -> float:
+	var explicit: Variant = entry.get("value", null)
+	if explicit != null and float(explicit) > 0.0:
+		return float(explicit)
+	var definition: Variant = entry.get("definition", null)
+	var cost: Dictionary = {}
+	var health: float = 0.0
+	var damage: float = 0.0
+	if definition != null and definition is Object:
+		var cost_value: Variant = (definition as Object).call("get_cost")
+		if cost_value is Dictionary:
+			cost = cost_value as Dictionary
+		health = float((definition as Object).get("max_health"))
+		damage = float((definition as Object).get("attack_damage"))
+	if cost.is_empty() and entry.get("cost", null) is Dictionary:
+		cost = entry.get("cost", {}) as Dictionary
+	var weighted: float = 0.0
+	for raw_kind: Variant in cost.keys():
+		weighted += float(COST_VALUE_WEIGHTS.get(String(raw_kind), 1.0)) * float(cost[raw_kind])
+	return maxf(15.0, 15.0 + weighted * 0.5 + health * 0.15 + damage * 1.5)
+
+
+## Duck-typed convenience adapter for SkirmishWorld: collects own units and
+## buildings plus every enemy unit for [param enemy_player_ids] and evaluates.
+func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Dictionary:
+	if world == null:
+		return evaluate({})
+	var snapshot: Dictionary = {"own_entities": [], "enemy_units": []}
+	var own_entities: Array = snapshot["own_entities"] as Array
+	var base_position: Variant = null
+	for raw: Variant in _world_list(world, "get_units", _player_id):
+		if raw is Object:
+			var unit: Object = raw as Object
+			var definition: Variant = _entity_definition(unit)
+			var is_worker: bool = bool(unit.call("is_worker")) if unit.has_method("is_worker") else false
+			own_entities.append({
+				"id": _entity_id(unit), "position": _entity_position(unit), "kind": &"unit",
+				"definition": definition, "is_worker": is_worker,
+			})
+	for raw: Variant in _world_list(world, "get_buildings", _player_id):
+		if not (raw is Object):
+			continue
+		var building: Object = raw as Object
+		var building_id: StringName = _definition_id(_entity_definition(building))
+		own_entities.append({
+			"id": _entity_id(building), "position": _entity_position(building),
+			"kind": &"building",
+		})
+		if building_id == &"building.campfire" and base_position == null:
+			base_position = _entity_position(building)
+	var enemies: Array = snapshot["enemy_units"] as Array
+	for enemy_player_id: int in enemy_player_ids:
+		if enemy_player_id == _player_id:
+			continue
+		for raw: Variant in _world_list(world, "get_units", enemy_player_id):
+			if not (raw is Object):
+				continue
+			var enemy: Object = raw as Object
+			var definition: Variant = _entity_definition(enemy)
+			var entry: Dictionary = {
+				"id": _entity_id(enemy), "position": _entity_position(enemy),
+				"unit_id": _definition_id(definition), "definition": definition,
+			}
+			if definition != null and definition is Object:
+				entry["role"] = (definition as Object).get("role")
+				entry["tags"] = (definition as Object).get("tags")
+			if enemy.has_method("is_worker") and bool(enemy.call("is_worker")):
+				entry["is_worker"] = true
+			enemies.append(entry)
+	if base_position != null:
+		snapshot["own_base_position"] = base_position
+	return evaluate(snapshot)
+
+
+func _collect_own_points(own_entities: Array, base_position: Variant) -> Array[Dictionary]:
+	var points: Array[Dictionary] = []
+	for raw: Variant in own_entities:
+		if not (raw is Dictionary):
+			continue
+		var entry: Dictionary = raw as Dictionary
+		var kind: StringName = StringName(String(entry.get("kind", &"unit")))
+		var value: float = float(entry.get("value", -1.0))
+		if value <= 0.0:
+			if kind == &"building":
+				value = DEFAULT_OWN_BUILDING_VALUE
+			else:
+				value = estimate_unit_value(entry) * WORKER_VALUE_FACTOR if bool(
+					entry.get("is_worker", false)
+				) else DEFAULT_OWN_UNIT_VALUE
+		points.append({
+			"id": int(entry.get("id", 0)),
+			"position": _to_vector3(entry.get("position", Vector3.ZERO)),
+			"kind": kind,
+			"value": value,
+		})
+	if points.is_empty() and base_position is Vector3:
+		points.append({
+			"id": 0, "position": base_position as Vector3, "kind": &"base", "value": 0.0,
+		})
+	return points
+
+
+func _collect_enemy_candidates(
+	enemy_units: Array, own_points: Array[Dictionary]
+) -> Array[Dictionary]:
+	var candidates: Array[Dictionary] = []
+	if own_points.is_empty():
+		return candidates
+	for raw: Variant in enemy_units:
+		if not (raw is Dictionary):
+			continue
+		var entry: Dictionary = raw as Dictionary
+		var position: Vector3 = _to_vector3(entry.get("position", Vector3.ZERO))
+		var nearest_distance: float = INF
+		for point: Dictionary in own_points:
+			nearest_distance = minf(nearest_distance, _planar_distance(position, point["position"] as Vector3))
+		if nearest_distance > _threat_radius:
+			continue
+		var proximity: float = clampf(1.0 - nearest_distance / _threat_radius, 0.0, 1.0)
+		var value: float = estimate_unit_value(entry)
+		if bool(entry.get("is_worker", false)):
+			value *= WORKER_VALUE_FACTOR
+		var tags: Array[StringName] = []
+		var raw_tags: Variant = entry.get("tags", null)
+		if raw_tags is Array:
+			for tag: Variant in raw_tags as Array:
+				tags.append(StringName(String(tag)))
+		var unit_id: StringName = StringName(String(entry.get("unit_id", &"")))
+		if unit_id == &"" and entry.get("definition", null) != null:
+			unit_id = _definition_id(entry.get("definition", null))
+		candidates.append({
+			"id": int(entry.get("id", 0)),
+			"unit_id": unit_id,
+			"role": StringName(String(entry.get("role", &""))),
+			"tags": tags,
+			"position": position,
+			"value": value,
+			"proximity": proximity,
+			"nearest_distance": nearest_distance,
+		})
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["id"]) != int(b["id"]):
+			return int(a["id"]) < int(b["id"])
+		return String(a["unit_id"]) < String(b["unit_id"]))
+	return candidates
+
+
+func _cluster_enemies(
+	candidates: Array[Dictionary], own_points: Array[Dictionary]
+) -> Array[Dictionary]:
+	var clusters: Array[Dictionary] = []
+	for candidate: Dictionary in candidates:
+		var position: Vector3 = candidate["position"] as Vector3
+		var best_index: int = -1
+		var best_distance: float = _hotspot_radius
+		for index: int in range(clusters.size()):
+			var anchor: Vector3 = clusters[index]["anchor"] as Vector3
+			var distance: float = _planar_distance(position, anchor)
+			if distance <= best_distance:
+				best_distance = distance
+				best_index = index
+		if best_index < 0:
+			clusters.append({"anchor": position, "members": [candidate] as Array[Dictionary]})
+		else:
+			(clusters[best_index]["members"] as Array[Dictionary]).append(candidate)
+	return clusters
+
+
+func _finalize_hotspots(
+	clusters: Array[Dictionary], own_points: Array[Dictionary]
+) -> Array[Dictionary]:
+	var hotspots: Array[Dictionary] = []
+	for cluster: Dictionary in clusters:
+		var members: Array[Dictionary] = cluster["members"] as Array[Dictionary]
+		if members.is_empty():
+			continue
+		var centroid: Vector3 = Vector3.ZERO
+		var enemy_value: float = 0.0
+		var enemy_ids: Array[int] = []
+		var unit_ids: Dictionary = {}
+		var roles: Dictionary = {}
+		var tags: Dictionary = {}
+		for member: Dictionary in members:
+			centroid += member["position"] as Vector3
+			enemy_value += float(member["value"])
+			enemy_ids.append(int(member["id"]))
+			var unit_id: StringName = member["unit_id"] as StringName
+			unit_ids[unit_id] = int(unit_ids.get(unit_id, 0)) + 1
+			var role: StringName = member["role"] as StringName
+			if role != &"":
+				roles[role] = float(roles.get(role, 0.0)) + float(member["value"])
+			for tag: StringName in member["tags"] as Array[StringName]:
+				tags[tag] = float(tags.get(tag, 0.0)) + float(member["value"])
+		centroid /= float(members.size())
+		enemy_ids.sort()
+		var nearest_distance: float = INF
+		var target_entity_id: int = 0
+		var own_near_value: float = 0.0
+		for point: Dictionary in own_points:
+			var own_position: Vector3 = point["position"] as Vector3
+			var distance: float = _planar_distance(centroid, own_position)
+			if distance < nearest_distance:
+				nearest_distance = distance
+				target_entity_id = int(point["id"])
+			if distance <= _hotspot_radius * 1.5:
+				own_near_value += float(point["value"])
+		var proximity: float = clampf(1.0 - nearest_distance / _threat_radius, 0.0, 1.0)
+		var ratio: float = enemy_value / maxf(own_near_value + _reference_army_value, 0.001)
+		var threat: float = clampf(ratio * (PROXIMITY_FLOOR + (1.0 - PROXIMITY_FLOOR) * proximity), 0.0, 1.0)
+		hotspots.append({
+			"position": centroid,
+			"threat": threat,
+			"enemy_value": enemy_value,
+			"enemy_count": members.size(),
+			"nearest_distance": nearest_distance,
+			"target_entity_id": target_entity_id,
+			"enemy_ids": enemy_ids,
+			"unit_ids": unit_ids,
+			"roles": roles,
+			"tags": tags,
+		})
+	hotspots.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var threat_a: float = float(a["threat"])
+		var threat_b: float = float(b["threat"])
+		if absf(threat_a - threat_b) > 0.0001:
+			return threat_a > threat_b
+		var value_a: float = float(a["enemy_value"])
+		var value_b: float = float(b["enemy_value"])
+		if absf(value_a - value_b) > 0.0001:
+			return value_a > value_b
+		var pos_a: Vector3 = a["position"] as Vector3
+		var pos_b: Vector3 = b["position"] as Vector3
+		if absf(pos_a.x - pos_b.x) > 0.0001:
+			return pos_a.x < pos_b.x
+		return pos_a.z < pos_b.z)
+	if hotspots.size() > _max_hotspots:
+		hotspots.resize(_max_hotspots)
+	return hotspots
+
+
+func _apply_global_threat(hotspots: Array[Dictionary]) -> void:
+	var raw: float = 0.0
+	for hotspot: Dictionary in hotspots:
+		raw = 1.0 - (1.0 - raw) * (1.0 - clampf(float(hotspot["threat"]), 0.0, 1.0))
+	_raw_threat_level = clampf(raw, 0.0, 1.0)
+	_threat_level = clampf(lerpf(_threat_level, _raw_threat_level, _smoothing), 0.0, 1.0)
+	_hotspots = hotspots
+
+
+func _publish_if_needed() -> void:
+	if not _publish_enabled:
+		return
+	if _publish_only_on_change and _last_published_level >= 0.0:
+		if absf(_threat_level - _last_published_level) < MIN_DROP_THRESHOLD:
+			return
+	_last_published_level = _threat_level
+	EventBus.publish(TOPIC_THREAT_UPDATED, {
+		"player_id": _player_id,
+		"threat_level": _threat_level,
+		"threats": _hotspots.duplicate(true),
+		"raw_threat_level": _raw_threat_level,
+		"hotspot_count": _hotspots.size(),
+	})
+
+
+func _sum_enemy_value(candidates: Array[Dictionary]) -> float:
+	var total: float = 0.0
+	for candidate: Dictionary in candidates:
+		total += float(candidate["value"])
+	return total
+
+
+func _sum_raw_enemy_value(enemy_units: Array) -> float:
+	var total: float = 0.0
+	for raw: Variant in enemy_units:
+		if raw is Dictionary:
+			total += estimate_unit_value(raw as Dictionary)
+	return total
+
+
+func _world_list(world: Object, method: StringName, player_id: int) -> Array:
+	if not world.has_method(method):
+		return []
+	var value: Variant = world.call(method, player_id)
+	return value as Array if value is Array else []
+
+
+func _entity_definition(entity: Object) -> Variant:
+	if entity.has_method("get_definition"):
+		return entity.call("get_definition")
+	var value: Variant = entity.get("definition")
+	return value
+
+
+func _definition_id(definition: Variant) -> StringName:
+	if definition == null or not (definition is Object):
+		return &""
+	var value: Variant = (definition as Object).get("unit_id")
+	if value is StringName and String(value) != "":
+		return value as StringName
+	value = (definition as Object).get("building_id")
+	return value as StringName if value is StringName else &""
+
+
+func _entity_id(entity: Object) -> int:
+	var value: Variant = entity.get("entity_id")
+	return int(value) if value != null else 0
+
+
+func _entity_position(entity: Object) -> Vector3:
+	if entity is Node3D:
+		return (entity as Node3D).global_position
+	var value: Variant = entity.get("global_position")
+	return value as Vector3 if value is Vector3 else Vector3.ZERO
+
+
+func _to_vector3(value: Variant) -> Vector3:
+	return value as Vector3 if value is Vector3 else Vector3.ZERO
+
+
+func _planar_distance(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()

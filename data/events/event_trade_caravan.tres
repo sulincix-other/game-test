@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="MapEventDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/map_event_definition.gd" id="1_def"]
+
+[resource]
+script = ExtResource("1_def")
+event_id = &"event.trade_caravan"
+display_name = "Trade Caravan"
+description = "A caravan opens a temporary market: local trade prices improve while it stays."
+event_kind = &"trade_caravan"
+weight = 1.20
+duration_seconds = 60.0
+cooldown_seconds = 70.0
+min_start_seconds = 20.0
+repeatable = true
+spawn_radius = 4.0
+effects = {"price_bonus_multiplier": 1.15, "escort_units": 2, "goods": ["gold", "food"], "reward_gold": 25}
+tags = Array[StringName]([&"event", &"economy", &"trade"])

@@ -1,0 +1,1626 @@
+class_name SkirmishAiController
+extends Node
+## Intent-only skirmish AI controller for one configured player slot.
+##
+## The controller never mutates state directly: every order goes through the
+## same public SkirmishWorld.request_* intents available to human players, so
+## costs, ownership, population and placement rules are enforced equally.
+## Decisions run after a short opening delay and then once per second.
+
+const INITIAL_DELAY_SECONDS: float = 2.0
+const DECISION_INTERVAL_SECONDS: float = 1.0
+const ATTACK_INTERVAL_SECONDS: float = 9.0
+const MAX_WORKERS: int = 5
+const TARGET_WORKERS: int = 4
+const MIN_ATTACK_ARMY: int = 2
+const MIN_ARMY_BEFORE_SAVING: int = 2
+const MAX_QUEUE_PER_BUILDING: int = 2
+const PLACEMENT_RADII: Array[float] = [1.5, 4.0, 6.5, 9.5, 13.0, 17.0]
+const PLACEMENT_ANGLE_STEPS: int = 24
+const DRILL_INTERVAL_SECONDS: float = 12.0
+const DRILL_RETRY_SECONDS: float = 1.0
+const MIN_WORKERS_FOR_DRILL: int = 3
+const MIN_WORKERS_TO_KEEP: int = 2
+const MIN_WORKERS_FOR_SPECIALIZATION: int = 2
+const SPECIALIZATION_MINER: StringName = &"worker.miner"
+const SPECIALIZATION_FARMER: StringName = &"worker.farmer"
+const SPECIALIZATION_BUILDER: StringName = &"worker.builder"
+const MAX_PRIESTS: int = 2
+const CONVERSION_INTERVAL_SECONDS: float = 1.0
+const PRIEST_UNIT_ID: StringName = &"unit.priest"
+const MAX_TOWERS: int = 2
+const WATCHTOWER_MIN_WOOD: int = 120
+const WATCHTOWER_MIN_STONE: int = 80
+## Technology/age decisions start after the opening economy is established so
+## early scouting/specialization behaviour stays deterministic.
+const RESEARCH_START_SECONDS: float = 14.0
+const AGE_START_SECONDS: float = 14.0
+## Small reserves the AI keeps when spending on research or an age advance.
+const AGE_RESERVE_WOOD: int = 5
+const AGE_RESERVE_GOLD: int = 5
+const RESEARCH_RESERVE_WOOD: int = 0
+const RESEARCH_RESERVE_GOLD: int = 0
+## Deterministic research priority; unavailable/locked techs are skipped.
+const RESEARCH_PRIORITY: Array[StringName] = [
+	&"tech.agriculture", &"tech.bronze_weapons", &"tech.toolmaking", &"tech.iron_weapons",
+	&"tech.fletching", &"tech.bodkin_arrow", &"tech.masonry", &"tech.husbandry",
+	&"tech.conscription", &"tech.scale_armor", &"tech.veteran_arms", &"tech.volley_tactics",
+	&"tech.castle_engineering", &"tech.imperial_guard", &"tech.imperial_logistics",
+]
+const TOWER_TIER_IDS: Array[StringName] = [
+	&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
+	&"building.grand_bastion",
+]
+
+## Desired building counts in priority order (first affordable is started).
+const BUILD_PLAN: Array[Dictionary] = [
+	{"id": &"building.resource_camp", "count": 1},
+	{"id": &"building.barracks", "count": 1},
+	{"id": &"building.market", "count": 1},
+	{"id": &"building.dock", "count": 1},
+	{"id": &"building.archery_range", "count": 1},
+	{"id": &"building.blacksmith", "count": 1},
+	{"id": &"building.workshop", "count": 1},
+	{"id": &"building.siege_foundry", "count": 1},
+	{"id": &"building.command_post", "count": 1},
+	{"id": &"building.university", "count": 1},
+	{"id": &"building.tavern", "count": 1},
+	{"id": &"building.stable", "count": 1},
+	{"id": &"building.healing_shrine", "count": 1},
+	# Roster wave 2 additions come after the core economy/military plan so they
+	# never starve it. Construction starts at most one site per decision cycle,
+	# which bounds new building types started per cycle well below two.
+	{"id": &"building.farm", "count": 1},
+	{"id": &"building.field", "count": 1},
+	{"id": &"building.hunting_lodge", "count": 1},
+	{"id": &"building.grand_armory", "count": 1},
+	{"id": &"building.monastery", "count": 1},
+]
+
+const RESOURCE_KIND_ORDER: Array[StringName] = [&"wood", &"stone", &"gold", &"food"]
+const FOOD_GATHER_THRESHOLD: int = 150
+const MAX_SHIPS: int = 4
+## Deterministic economy upgrade preference (target age and cost validated by world).
+const ECONOMY_UPGRADE_SOURCES: Array[StringName] = [
+	&"building.farm", &"building.market", &"building.dock", &"building.reinforced_wall",
+]
+const MAX_NEW_BUILDING_TYPES_PER_CYCLE: int = 2
+## Roster wave 2 structures (bounded per decision cycle in construction).
+const NEW_BUILDING_IDS: Array[StringName] = [
+	&"building.farm", &"building.field", &"building.hunting_lodge", &"building.grand_armory",
+	&"building.monastery",
+]
+## Worker-tended Field: one per AI base, tended by up to two idle workers.
+const FIELD_BUILDING_ID: StringName = &"building.field"
+const MAX_FIELD_TENDING_WORKERS: int = 2
+## Nation-unique building slots in after the first core plan entries
+## (Barracks, Resource Camp, Market, Dock) once its unlock age is reached and
+## it is affordable, before optional late-plan and wave-2 structures.
+const NATION_UNIQUE_PLAN_ANCHOR: StringName = &"building.archery_range"
+const DOCK_SHORE_RING_OFFSET: float = 1.9
+const DOCK_SHORE_ANGLE_STEPS: int = 16
+const WARSHIP_IDS: Array[StringName] = [
+	&"unit.war_galley", &"unit.scout_skiff", &"unit.ram_ship", &"unit.fire_ship",
+	&"unit.ballista_galley", &"unit.turtle_ship", &"unit.flagship", &"unit.bombard_galleon",
+]
+## Armed trade ships the AI keeps afloat (trained only when the dock/shipyard lists them).
+const MERCHANT_COG_ID: StringName = &"unit.merchant_cog"
+const MAX_MERCHANT_COGS: int = 2
+
+var _world: SkirmishWorld = null
+var _player_id: int = 2
+var _enabled: bool = true
+var _elapsed: float = 0.0
+var _decision_timer: float = 0.0
+var _attack_timer: float = ATTACK_INTERVAL_SECONDS
+var _drill_timer: float = DRILL_INTERVAL_SECONDS
+var _drill_rotation: int = 0
+var _train_rotation: int = 0
+var _specialize_alternation: int = 0
+var _saving_drill_spent: bool = false
+var _ship_rotation: int = 0
+var _dock_rush_active: bool = false
+var _conversion_timer: float = CONVERSION_INTERVAL_SECONDS
+
+
+func configure(world: SkirmishWorld, player_id: int = 2) -> void:
+	_world = world
+	_player_id = player_id if player_id > 0 else 2
+	reset_timers()
+
+
+func get_player_id() -> int:
+	return _player_id
+
+
+func set_enabled(enabled: bool) -> void:
+	_enabled = enabled
+
+
+func is_enabled() -> bool:
+	return _enabled
+
+
+func reset_timers() -> void:
+	_elapsed = 0.0
+	_decision_timer = 0.0
+	_attack_timer = ATTACK_INTERVAL_SECONDS
+	_drill_timer = DRILL_INTERVAL_SECONDS
+	_drill_rotation = 0
+	_train_rotation = 0
+	_specialize_alternation = 0
+	_saving_drill_spent = false
+	_ship_rotation = 0
+	_dock_rush_active = false
+	_conversion_timer = CONVERSION_INTERVAL_SECONDS
+
+
+## Advances AI timers/decisions by [param delta] seconds. Called by the world
+## tick and directly by tests for deterministic stepping.
+func advance(delta: float) -> void:
+	if not _enabled or _world == null or delta <= 0.0 or not is_finite(delta):
+		return
+	if not _world.is_match_started() or _world.is_match_over():
+		return
+	_elapsed += delta
+	if _elapsed <= INITIAL_DELAY_SECONDS:
+		return
+	var active_delta: float = delta
+	if _elapsed - delta < INITIAL_DELAY_SECONDS:
+		active_delta = _elapsed - INITIAL_DELAY_SECONDS
+	_decision_timer -= active_delta
+	_attack_timer -= active_delta
+	_drill_timer -= active_delta
+	var iterations: int = 0
+	while _decision_timer <= 0.0 and iterations < 64:
+		iterations += 1
+		_decision_timer += DECISION_INTERVAL_SECONDS
+		_run_economy_step()
+		if _world.is_match_over():
+			return
+		var saving_for_age: bool = _is_saving_for_age()
+		var holding_building: bool = (
+			not saving_for_age and _is_post_outpost() and _should_hold_for_building()
+		)
+		var holding_drill: bool = saving_for_age or holding_building
+		if not holding_drill:
+			_saving_drill_spent = false
+		if _drill_timer <= 0.0:
+			if holding_drill and _saving_drill_spent:
+				pass
+			elif _try_drill_worker():
+				if holding_drill:
+					_saving_drill_spent = true
+				_drill_timer = DRILL_INTERVAL_SECONDS
+			else:
+				_drill_timer = DRILL_RETRY_SECONDS
+		if _attack_timer <= 0.0:
+			_attack_timer = maxf(_attack_timer + ATTACK_INTERVAL_SECONDS, ATTACK_INTERVAL_SECONDS)
+			_run_attack_step()
+			if _world.is_match_over():
+				return
+	if _decision_timer < 0.0:
+		_decision_timer = 0.0
+	_conversion_timer -= active_delta
+	if _conversion_timer <= 0.0:
+		_conversion_timer = CONVERSION_INTERVAL_SECONDS
+		_run_conversion_step()
+
+
+func _run_economy_step() -> void:
+	_assign_worker_specializations()
+	_assign_idle_workers()
+	_assign_idle_boats()
+	_assign_builders_to_unfinished()
+	_try_age_progression()
+	if _try_start_dock_if_feudal():
+		return
+	if _is_saving_for_age():
+		return
+	if _is_saving_for_merchant_cog():
+		_try_train_ships()
+		return
+	_try_start_construction()
+	_try_research()
+	_try_train_units()
+	_try_train_ships()
+	_try_fortifications()
+	_try_upgrade_economy_buildings()
+
+
+## True while the AI should hold optional spending to afford the next age
+## advance (once the economy is running and required buildings exist or are
+## already under construction). Workers keep gathering/building in the meantime.
+func _is_saving_for_age() -> bool:
+	if _elapsed < AGE_START_SECONDS:
+		return false
+	var next_definition: AgeDefinition = _world.get_next_age_definition(_player_id)
+	if next_definition == null:
+		return false
+	# While an advance is already running, hold optional spending so the new age
+	# starts with resources available for its first research/units.
+	if _world.is_advancing_age(_player_id):
+		return true
+	for required_id: StringName in next_definition.required_buildings:
+		if not _has_building_or_site(required_id):
+			return false
+	return true
+
+
+## Starts an age advance once the next age is unlocked/affordable while keeping
+## a small army reserve. Missing required buildings are handled by
+## [method _required_building_for_next_age] via the construction plan.
+func _try_age_progression() -> void:
+	if _elapsed < AGE_START_SECONDS:
+		return
+	if _world.is_advancing_age(_player_id):
+		return
+	var next_definition: AgeDefinition = _world.get_next_age_definition(_player_id)
+	if next_definition == null:
+		return
+	for required_id: StringName in next_definition.required_buildings:
+		if not _has_building_or_site(required_id):
+			return
+	var check: Dictionary = _world.can_advance_age(_player_id)
+	if not bool(check.get("ok", false)):
+		return
+	var cost: Dictionary = _world.get_age_advance_cost(_player_id)
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	if int(resources.get("wood", 0)) - int(cost.get("wood", 0)) < AGE_RESERVE_WOOD:
+		return
+	if int(resources.get("gold", 0)) - int(cost.get("gold", 0)) < AGE_RESERVE_GOLD:
+		return
+	if int(resources.get("stone", 0)) < int(cost.get("stone", 0)):
+		return
+	_world.request_advance_age(_player_id)
+
+
+## Starts the highest-priority available research the AI can afford while
+## keeping a small reserve. Deterministic: fixed priority list, no randomness.
+func _try_research() -> void:
+	if _elapsed < RESEARCH_START_SECONDS:
+		return
+	if _world.get_active_research(_player_id) != &"":
+		return
+	var available: Array[StringName] = _world.get_available_research_ids(_player_id)
+	if available.is_empty():
+		return
+	for tech_id: StringName in RESEARCH_PRIORITY:
+		if not available.has(tech_id):
+			continue
+		var definition: TechnologyDefinition = _world.get_technology_definition(tech_id)
+		if definition == null:
+			continue
+		var cost: Dictionary = definition.get_cost()
+		var resources: Dictionary = _world.get_player_resources(_player_id)
+		if int(resources.get("wood", 0)) - int(cost.get("wood", 0)) < RESEARCH_RESERVE_WOOD:
+			continue
+		if int(resources.get("stone", 0)) < int(cost.get("stone", 0)):
+			continue
+		if int(resources.get("gold", 0)) - int(cost.get("gold", 0)) < RESEARCH_RESERVE_GOLD:
+			continue
+		if bool(_world.request_research(_player_id, tech_id).get("ok", false)):
+			return
+
+
+## First required building of the next age that has neither a completed
+## building nor a construction site yet, or &"" when none is missing.
+func _required_building_for_next_age() -> StringName:
+	var next_definition: AgeDefinition = _world.get_next_age_definition(_player_id)
+	if next_definition == null:
+		return &""
+	for required_id: StringName in next_definition.required_buildings:
+		if not _has_building_or_site(required_id):
+			return required_id
+	return &""
+
+
+func _has_building_or_site(building_id: StringName) -> bool:
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if building.definition != null and building.definition.building_id == building_id:
+			return true
+	return false
+
+
+func _run_attack_step() -> void:
+	var fighters: Array[int] = []
+	var ships: Array[int] = []
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if not unit.is_alive() or unit.is_worker():
+			continue
+		# A channeling Priest stays put so attack orders never break its channel.
+		if (
+			unit.definition != null and unit.definition.can_convert
+			and _world.is_priest_channeling(unit.entity_id)
+		):
+			continue
+		if unit.is_naval():
+			ships.append(unit.entity_id)
+		else:
+			fighters.append(unit.entity_id)
+	if fighters.size() >= MIN_ATTACK_ARMY:
+		var target: Node3D = _pick_attack_target()
+		if target != null:
+			_world.request_attack(_player_id, fighters, int(target.get("entity_id")))
+	if not ships.is_empty():
+		var naval_target: Node3D = _pick_naval_attack_target()
+		if naval_target != null:
+			_world.request_attack(_player_id, ships, int(naval_target.get("entity_id")))
+
+
+## Sorted active hostile ids for this AI (empty when none remain).
+func _hostile_player_ids() -> Array[int]:
+	if _world == null:
+		return []
+	var ids: Array[int] = _world.get_hostile_player_ids(_player_id)
+	ids.sort()
+	return ids
+
+
+## Warships prefer hostile ships, then the nearest hostile campfire, then the
+## nearest hostile building/unit on shore. Deterministic sorted player order.
+func _pick_naval_attack_target() -> Node3D:
+	var best: Node3D = null
+	var best_distance: float = INF
+	var hostiles: Array[int] = _hostile_player_ids()
+	for hostile_id: int in hostiles:
+		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+			if not unit.is_alive() or not unit.is_naval():
+				continue
+			for own: SkirmishUnitEntity in _world.get_units(_player_id):
+				if not own.is_naval():
+					continue
+				var distance: float = _planar_distance(unit.global_position, own.global_position)
+				if distance < best_distance:
+					best_distance = distance
+					best = unit
+	if best != null:
+		return best
+	for hostile_id: int in hostiles:
+		for building: BuildingEntity in _world.get_buildings(hostile_id):
+			if building.definition != null and building.definition.building_id == &"building.campfire":
+				return building
+	for hostile_id: int in hostiles:
+		for building: BuildingEntity in _world.get_buildings(hostile_id):
+			var building_distance: float = _planar_distance(building.global_position, _get_own_campfire_position())
+			if building_distance < best_distance:
+				best_distance = building_distance
+				best = building
+	if best != null:
+		return best
+	return _pick_attack_target()
+
+
+func _pick_attack_target() -> Node3D:
+	var hostiles: Array[int] = _hostile_player_ids()
+	for hostile_id: int in hostiles:
+		for building: BuildingEntity in _world.get_buildings(hostile_id):
+			if building.definition != null and building.definition.building_id == &"building.campfire":
+				return building
+	var best: Node3D = null
+	var best_distance: float = INF
+	var camp: BuildingEntity = _get_own_campfire()
+	var origin: Vector3 = camp.global_position if camp != null else Vector3.ZERO
+	for hostile_id: int in hostiles:
+		for building: BuildingEntity in _world.get_buildings(hostile_id):
+			var distance: float = _planar_distance(building.global_position, origin)
+			if distance < best_distance:
+				best_distance = distance
+				best = building
+	if best != null:
+		return best
+	for hostile_id: int in hostiles:
+		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+			var unit_distance: float = _planar_distance(unit.global_position, origin)
+			if unit_distance < best_distance:
+				best_distance = unit_distance
+				best = unit
+	return best
+
+
+## Specializes AI Workers deterministically once at least two exist: first the
+## Miner, second the Farmer, third the Builder (with 3+ Workers), then
+## alternating Farmer/Miner for every further Worker. Free and non-destructive.
+func _assign_worker_specializations() -> void:
+	var workers: Array[SkirmishUnitEntity] = _own_workers()
+	if workers.size() < MIN_WORKERS_FOR_SPECIALIZATION:
+		return
+	var miner_count: int = 0
+	var farmer_count: int = 0
+	var builder_count: int = 0
+	var unspecialized: Array[SkirmishUnitEntity] = []
+	for worker: SkirmishUnitEntity in workers:
+		match worker.get_specialization():
+			SPECIALIZATION_MINER:
+				miner_count += 1
+			SPECIALIZATION_FARMER:
+				farmer_count += 1
+			SPECIALIZATION_BUILDER:
+				builder_count += 1
+			_:
+				unspecialized.append(worker)
+	for worker: SkirmishUnitEntity in unspecialized:
+		var spec_id: StringName = _next_specialization_id(miner_count, farmer_count, builder_count)
+		var result: Dictionary = _world.request_specialize_worker(_player_id, worker.entity_id, spec_id)
+		if not bool(result.get("ok", false)):
+			continue
+		match spec_id:
+			SPECIALIZATION_MINER:
+				miner_count += 1
+			SPECIALIZATION_FARMER:
+				farmer_count += 1
+			SPECIALIZATION_BUILDER:
+				builder_count += 1
+
+
+func _next_specialization_id(miner_count: int, farmer_count: int, builder_count: int) -> StringName:
+	if miner_count == 0:
+		return SPECIALIZATION_MINER
+	if farmer_count == 0:
+		return SPECIALIZATION_FARMER
+	if builder_count == 0:
+		return SPECIALIZATION_BUILDER
+	var spec_id: StringName = (
+		SPECIALIZATION_FARMER if _specialize_alternation % 2 == 0 else SPECIALIZATION_MINER
+	)
+	_specialize_alternation += 1
+	return spec_id
+
+
+## Naval workers (fishing boats) only ever take fish nodes; fish deliver to any
+## food drop-off (Dock/Campfire) through the normal worker service.
+func _assign_idle_boats() -> void:
+	var fish_nodes: Array[ResourceNodeEntity] = []
+	for node: ResourceNodeEntity in _world.get_resource_nodes():
+		if node.is_alive() and node.get_remaining() > 0 and node.is_naval_kind():
+			fish_nodes.append(node)
+	if fish_nodes.is_empty():
+		return
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if not unit.is_alive() or not unit.is_worker() or not unit.is_naval():
+			continue
+		var task: StringName = unit.get_worker_task()
+		if task == SkirmishUnitEntity.TASK_GATHER or task == SkirmishUnitEntity.TASK_DELIVER:
+			var current: ResourceNodeEntity = _world.get_resource_node_by_id(unit.get_task_target_id())
+			if current != null and current.is_alive() and current.get_remaining() > 0 and current.is_naval_kind():
+				continue
+		var best: ResourceNodeEntity = null
+		var best_distance: float = INF
+		for node: ResourceNodeEntity in fish_nodes:
+			var distance: float = _planar_distance(node.global_position, unit.global_position)
+			if distance < best_distance:
+				best_distance = distance
+				best = node
+		if best == null:
+			continue
+		var ids: Array[int] = [unit.entity_id]
+		_world.request_gather(_player_id, ids, best.entity_id)
+
+
+func _assign_idle_workers() -> void:
+	var workers: Array[SkirmishUnitEntity] = _own_workers()
+	if workers.is_empty():
+		return
+	var nodes: Array[ResourceNodeEntity] = _world.get_resource_nodes()
+	if nodes.is_empty():
+		return
+	var desired: Dictionary = _desired_worker_distribution(workers.size())
+	var assigned: Dictionary = {&"wood": 0, &"stone": 0, &"gold": 0}
+	var idle_workers: Array[SkirmishUnitEntity] = []
+	for worker: SkirmishUnitEntity in workers:
+		var task: StringName = worker.get_worker_task()
+		if task == SkirmishUnitEntity.TASK_GATHER or task == SkirmishUnitEntity.TASK_DELIVER:
+			var node: ResourceNodeEntity = _world.get_resource_node_by_id(worker.get_task_target_id())
+			if (
+				node != null and node.is_alive() and node.get_remaining() > 0
+				and not node.is_naval_kind() and not _is_hostile_owned_live_sheep(node)
+			):
+				var gathered: StringName = _gather_category(node)
+				assigned[gathered] = int(assigned.get(gathered, 0)) + 1
+				continue
+			if _is_tended_field_target(worker.get_task_target_id()):
+				continue
+			idle_workers.append(worker)
+		elif task == SkirmishUnitEntity.TASK_IDLE or task == SkirmishUnitEntity.TASK_MOVE:
+			idle_workers.append(worker)
+	var field_slots: Dictionary = _ready_field_slots()
+	for worker: SkirmishUnitEntity in idle_workers:
+		if _assign_worker_to_field(worker, field_slots):
+			continue
+		var kind: StringName = _pick_needed_kind(worker, assigned, desired, nodes)
+		if kind == &"":
+			continue
+		var node: ResourceNodeEntity = _pick_node_of_kind(nodes, kind, worker.global_position)
+		if node == null:
+			continue
+		var ids: Array[int] = [worker.entity_id]
+		if _world.request_gather(_player_id, ids, node.entity_id):
+			assigned[kind] = int(assigned.get(kind, 0)) + 1
+	for kind: StringName in RESOURCE_KIND_ORDER:
+		var deficit: int = int(desired.get(kind, 0)) - int(assigned.get(kind, 0))
+		if deficit > 0 and _has_node_of_kind(nodes, kind):
+			_rebalance_gatherer(kind, assigned, desired, nodes)
+
+
+## Field is an optional economy add-on: the AI only starts one once it is past
+## the Outpost age, has completed at least one research and holds a wood surplus
+## so early economy/military/research pacing is unchanged.
+func _ai_wants_field_now() -> bool:
+	if not _is_post_outpost():
+		return false
+	if _world.get_researched_technologies(_player_id).is_empty():
+		return false
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	return int(resources.get("wood", 0)) >= 110
+
+
+## True when [param target_id] is a living constructed own Field (a worker whose
+## gather/deliver target is a field is employed, not idle).
+func _is_tended_field_target(target_id: int) -> bool:
+	var building: BuildingEntity = _world.get_building_by_id(target_id)
+	return (
+		building != null and building.is_alive() and building.is_constructed()
+		and building.is_field() and building.owner_player_id == _player_id
+	)
+
+
+## Remaining tending slots per ready own Field entity_id (max 2 each).
+func _ready_field_slots() -> Dictionary:
+	var slots: Dictionary = {}
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not _is_tended_field_target(building.entity_id):
+			continue
+		var state: FieldState = building.get_field_state()
+		if state == null or not state.is_ready() or state.get_remaining() <= 0:
+			continue
+		slots[building.entity_id] = MAX_FIELD_TENDING_WORKERS
+	for worker: SkirmishUnitEntity in _own_workers():
+		var task: StringName = worker.get_worker_task()
+		if task != SkirmishUnitEntity.TASK_GATHER and task != SkirmishUnitEntity.TASK_DELIVER:
+			continue
+		var target_id: int = worker.get_task_target_id()
+		if slots.has(target_id):
+			slots[target_id] = maxi(int(slots[target_id]) - 1, 0)
+	return slots
+
+
+func _assign_worker_to_field(worker: SkirmishUnitEntity, field_slots: Dictionary) -> bool:
+	for field_id: int in field_slots.keys():
+		if int(field_slots[field_id]) <= 0:
+			continue
+		var ids: Array[int] = [worker.entity_id]
+		if _world.request_work_field(_player_id, ids, field_id):
+			field_slots[field_id] = int(field_slots[field_id]) - 1
+			return true
+	return false
+
+
+## Moves one gatherer off an over-staffed kind onto [param kind] when its
+## specialization permits it, so stone/gold keep flowing as the plan advances.
+func _rebalance_gatherer(
+	kind: StringName, assigned: Dictionary, desired: Dictionary, nodes: Array[ResourceNodeEntity]
+) -> bool:
+	for worker: SkirmishUnitEntity in _own_workers():
+		var task: StringName = worker.get_worker_task()
+		if task != SkirmishUnitEntity.TASK_GATHER and task != SkirmishUnitEntity.TASK_DELIVER:
+			continue
+		var node: ResourceNodeEntity = _world.get_resource_node_by_id(worker.get_task_target_id())
+		if node == null or not node.is_alive() or node.get_remaining() <= 0:
+			continue
+		if node.is_naval_kind():
+			continue
+		var current_kind: StringName = _gather_category(node)
+		if current_kind == kind:
+			continue
+		if int(assigned.get(current_kind, 0)) <= int(desired.get(current_kind, 0)):
+			continue
+		var spec_def: WorkerSpecializationDefinition = worker.get_specialization_definition()
+		if (
+			spec_def != null and not spec_def.bonus_resources.is_empty()
+			and not _specialty_supports_kind(spec_def, kind)
+		):
+			continue
+		var target_node: ResourceNodeEntity = _pick_node_of_kind(nodes, kind, worker.global_position)
+		if target_node == null:
+			continue
+		var ids: Array[int] = [worker.entity_id]
+		if _world.request_gather(_player_id, ids, target_node.entity_id):
+			assigned[current_kind] = int(assigned.get(current_kind, 0)) - 1
+			assigned[kind] = int(assigned.get(kind, 0)) + 1
+			return true
+	return false
+
+
+func _desired_worker_distribution(worker_count: int) -> Dictionary:
+	# Early workers favour wood (almost every structure needs it); once four
+	# workers exist, one each is kept on stone and gold for advanced buildings.
+	# While food is below the target reserve one worker forages sheep/berries
+	# (or hunts) so food-cost units and ships can be trained.
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	var wants_food: bool = int(resources.get("food", 0)) < FOOD_GATHER_THRESHOLD
+	if worker_count <= 1:
+		return {&"wood": maxi(worker_count, 1), &"stone": 0, &"gold": 0, &"food": 0}
+	if worker_count == 2:
+		if wants_food:
+			return {&"wood": 1, &"stone": 0, &"gold": 0, &"food": 1}
+		return {&"wood": 2, &"stone": 0, &"gold": 0, &"food": 0}
+	if worker_count == 3:
+		if wants_food:
+			return {&"wood": 1, &"stone": 0, &"gold": 1, &"food": 1}
+		return {&"wood": 2, &"stone": 0, &"gold": 1, &"food": 0}
+	if wants_food:
+		return {&"wood": maxi(worker_count - 3, 1), &"stone": 1, &"gold": 1, &"food": 1}
+	# Four or more workers keep one Miner on stone and one on gold while the
+	# rest feed wood, which every advanced structure and unit needs.
+	return {&"wood": maxi(worker_count - 2, 1), &"stone": 1, &"gold": 1, &"food": 0}
+
+
+func _specialty_supports_kind(spec_def: WorkerSpecializationDefinition, kind: StringName) -> bool:
+	if spec_def.bonus_resources.has(kind):
+		return true
+	if kind == &"wood":
+		return spec_def.bonus_resources.has(&"tree")
+	if kind == &"food":
+		for food_kind: StringName in [&"berry", &"sheep", &"deer", &"boar"]:
+			if spec_def.bonus_resources.has(food_kind):
+				return true
+	return false
+
+
+func _pick_needed_kind(
+	worker: SkirmishUnitEntity,
+	assigned: Dictionary,
+	desired: Dictionary,
+	nodes: Array[ResourceNodeEntity]
+) -> StringName:
+	var carried: StringName = worker.get_carried_kind()
+	if worker.get_carried_amount() > 0 and carried != &"" and _has_node_of_kind(nodes, carried):
+		return carried
+	var spec_def: WorkerSpecializationDefinition = worker.get_specialization_definition()
+	if spec_def != null:
+		var specialty_kind: StringName = _pick_specialty_kind(spec_def, assigned, desired, nodes)
+		if specialty_kind != &"":
+			return specialty_kind
+		if not spec_def.bonus_resources.is_empty():
+			# Specialists never take unsupported work just to fill a deficit;
+			# gatherers without a matching slot stay idle for the next rebalance.
+			return &""
+	var best_kind: StringName = &""
+	var best_deficit: int = 0
+	for kind: StringName in RESOURCE_KIND_ORDER:
+		var deficit: int = int(desired.get(kind, 0)) - int(assigned.get(kind, 0))
+		if deficit > best_deficit and _has_node_of_kind(nodes, kind):
+			best_deficit = deficit
+			best_kind = kind
+	return best_kind
+
+
+## Specialty-matched node preference: picks the supported kind (Farmers: wood
+## or food; Miners: stone/gold; Builders: none) that is most behind target.
+## Returns &"" when no supported kind has a deficit so general deficit logic
+## can still fill other slots with the worker.
+func _pick_specialty_kind(
+	spec_def: WorkerSpecializationDefinition,
+	assigned: Dictionary,
+	desired: Dictionary,
+	nodes: Array[ResourceNodeEntity]
+) -> StringName:
+	if spec_def.bonus_resources.is_empty():
+		return &""
+	var best_kind: StringName = &""
+	var best_deficit: int = 0
+	for kind: StringName in RESOURCE_KIND_ORDER:
+		if not _specialty_supports_kind(spec_def, kind) or not _has_node_of_kind(nodes, kind):
+			continue
+		var deficit: int = int(desired.get(kind, 0)) - int(assigned.get(kind, 0))
+		if deficit <= 0:
+			continue
+		var fewer_assigned: bool = (
+			best_kind != &"" and int(assigned.get(kind, 0)) < int(assigned.get(best_kind, 0))
+		)
+		if deficit > best_deficit or (deficit == best_deficit and fewer_assigned):
+			best_deficit = deficit
+			best_kind = kind
+	return best_kind
+
+
+## Resource category used for AI worker planning: trees map to their gathered
+## kind (wood) and all food-yielding nodes collapse into `food`.
+func _gather_category(node: ResourceNodeEntity) -> StringName:
+	if node.is_naval_kind():
+		return &"fish"
+	var gathered: StringName = node.get_gathered_kind()
+	match gathered:
+		&"berry", &"sheep", &"deer", &"boar":
+			return &"food"
+	return gathered
+
+
+func _node_matches_kind(node: ResourceNodeEntity, kind: StringName) -> bool:
+	if kind == &"fish":
+		return node.is_naval_kind()
+	if node.is_naval_kind():
+		return false
+	if _is_hostile_owned_live_sheep(node):
+		return false
+	return _gather_category(node) == kind
+
+
+## True when [param node] is a live sheep owned by a player hostile to the AI.
+## Neutral/own/allied live sheep and every carcass stay valid gather targets.
+func _is_hostile_owned_live_sheep(node: ResourceNodeEntity) -> bool:
+	if node == null or node.resource_kind != &"sheep":
+		return false
+	if node.get_stage() != ResourceNodeEntity.STAGE_ALIVE:
+		return false
+	var owner_id: int = node.get_owner_player_id()
+	if owner_id == 0 or owner_id == _player_id:
+		return false
+	if _world != null and _world.has_method("is_hostile"):
+		return bool(_world.call("is_hostile", _player_id, owner_id))
+	return owner_id != _player_id
+
+
+func _has_node_of_kind(nodes: Array[ResourceNodeEntity], kind: StringName) -> bool:
+	for node: ResourceNodeEntity in nodes:
+		if _node_matches_kind(node, kind) and node.get_remaining() > 0 and node.is_alive():
+			return true
+	return false
+
+
+func _pick_node_of_kind(
+	nodes: Array[ResourceNodeEntity], kind: StringName, from: Vector3
+) -> ResourceNodeEntity:
+	# Food-gatherers prefer docile sheep/berry bushes, then deer, then boar.
+	if kind == &"food":
+		for allowed: Array[StringName] in [
+			[&"sheep", &"berry"] as Array[StringName],
+			[&"deer"] as Array[StringName],
+			[&"boar"] as Array[StringName],
+		]:
+			var pick: ResourceNodeEntity = _nearest_node_matching(nodes, allowed, from)
+			if pick != null:
+				return pick
+		return null
+	var best: ResourceNodeEntity = null
+	var best_distance: float = INF
+	for node: ResourceNodeEntity in nodes:
+		if not _node_matches_kind(node, kind) or not node.is_alive() or node.get_remaining() <= 0:
+			continue
+		var distance: float = _planar_distance(node.global_position, from)
+		if distance < best_distance:
+			best_distance = distance
+			best = node
+	return best
+
+
+func _nearest_node_matching(
+	nodes: Array[ResourceNodeEntity], kinds: Array[StringName], from: Vector3
+) -> ResourceNodeEntity:
+	var best: ResourceNodeEntity = null
+	var best_distance: float = INF
+	for node: ResourceNodeEntity in nodes:
+		if not node.is_alive() or node.get_remaining() <= 0 or node.is_naval_kind():
+			continue
+		if _is_hostile_owned_live_sheep(node):
+			continue
+		if not kinds.has(node.resource_kind):
+			continue
+		var distance: float = _planar_distance(node.global_position, from)
+		if distance < best_distance:
+			best_distance = distance
+			best = node
+	return best
+
+
+func _assign_builders_to_unfinished() -> void:
+	var unfinished: Array[BuildingEntity] = []
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed():
+			unfinished.append(building)
+	if unfinished.is_empty():
+		return
+	var building: BuildingEntity = unfinished[0]
+	var builder: SkirmishUnitEntity = _pick_builder_worker()
+	if builder == null:
+		return
+	for worker: SkirmishUnitEntity in _own_workers():
+		if worker.get_worker_task() != SkirmishUnitEntity.TASK_BUILD:
+			continue
+		# Once a dedicated Builder exists, add it to the crew even if a
+		# non-specialized Worker already started the site.
+		if (
+			worker.get_task_target_id() == building.entity_id
+			and worker.get_specialization() != SPECIALIZATION_BUILDER
+			and builder.get_specialization() == SPECIALIZATION_BUILDER
+		):
+			var crew_ids: Array[int] = [builder.entity_id]
+			_world.request_assign_build(_player_id, crew_ids, building.entity_id)
+		return
+	var ids: Array[int] = [builder.entity_id]
+	_world.request_assign_build(_player_id, ids, building.entity_id)
+
+
+## Feudal naval milestone: once a Dock is unlocked and the map has a lake with
+## a valid shoreline spot, start one Dock before optional saving/plans. Returns
+## true while the AI is actively rushing its Dock chain (prerequisite + Dock)
+## so optional spending does not starve the reserved resources.
+func _try_start_dock_if_feudal() -> bool:
+	if not _world.has_water():
+		_dock_rush_active = false
+		return false
+	if not _world.is_building_unlocked(_player_id, &"building.dock"):
+		return false
+	if _count_own_buildings(&"building.dock") > 0:
+		_dock_rush_active = false
+		return false
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed():
+			return _dock_rush_active
+	var resolved_id: StringName = _resolve_prerequisite_building(&"building.dock")
+	if resolved_id == &"":
+		_dock_rush_active = false
+		return false
+	var builder: SkirmishUnitEntity = _pick_builder_worker()
+	if builder == null:
+		return _dock_rush_active
+	if not _can_afford_building(resolved_id):
+		if not _dock_rush_active:
+			return false
+		return is_finite(_find_placement(resolved_id).x)
+	if not is_finite(_find_placement(resolved_id).x):
+		_dock_rush_active = false
+		return false
+	_dock_rush_active = true
+	if _try_start_building(builder, &"building.dock"):
+		if resolved_id == &"building.dock":
+			_dock_rush_active = false
+		return true
+	return _dock_rush_active
+
+
+func _try_start_construction() -> void:
+	if _get_own_campfire() == null:
+		return
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed():
+			return
+	var builder: SkirmishUnitEntity = _pick_builder_worker()
+	if builder == null:
+		return
+	# Age-requirement buildings (Blacksmith for Castle, Workshop for Imperial)
+	# jump ahead of the regular plan so the AI can advance as soon as affordable.
+	var required_id: StringName = _required_building_for_next_age()
+	if (
+		required_id != &""
+		and _world.is_building_unlocked(_player_id, required_id)
+		and _try_start_building(builder, required_id)
+	):
+		return
+	var new_types_started: int = 0
+	for entry: Dictionary in BUILD_PLAN:
+		var building_id: StringName = entry["id"] as StringName
+		if building_id == NATION_UNIQUE_PLAN_ANCHOR and _wants_nation_unique_building():
+			if _try_start_building(builder, _nation_unique_building_id()):
+				return
+		var target_count: int = int(entry["count"])
+		if _count_own_buildings(building_id) >= target_count:
+			continue
+		if not _world.is_building_unlocked(_player_id, building_id):
+			continue
+		if building_id == FIELD_BUILDING_ID and not _ai_wants_field_now():
+			continue
+		var is_wave2: bool = NEW_BUILDING_IDS.has(building_id)
+		if is_wave2 and new_types_started >= MAX_NEW_BUILDING_TYPES_PER_CYCLE:
+			continue
+		# Bank for the first incomplete plan entry (or its missing prerequisite)
+		# instead of skipping ahead to cheaper later entries: keeps the core
+		# build order deterministic and lets prerequisites resolve in sequence.
+		var resolved_id: StringName = _resolve_prerequisite_building(building_id)
+		if resolved_id == &"":
+			continue
+		if not _can_afford_building(resolved_id):
+			if is_finite(_find_placement(resolved_id).x):
+				return
+			continue
+		if _try_start_building(builder, resolved_id):
+			return
+		if is_wave2:
+			new_types_started += 1
+
+
+func _try_start_building(builder: SkirmishUnitEntity, building_id: StringName) -> bool:
+	var resolved_id: StringName = _resolve_prerequisite_building(building_id)
+	if resolved_id == &"":
+		return false
+	var definition: BuildingDefinition = _world.get_building_definition(resolved_id)
+	if definition == null:
+		return false
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	if not _can_afford_cost(definition.get_cost(), resources):
+		return false
+	var placement: Vector3 = _find_placement(resolved_id)
+	if not is_finite(placement.x):
+		return false
+	var ids: Array[int] = [builder.entity_id]
+	var result: Dictionary = _world.request_build(_player_id, ids, resolved_id, placement)
+	return bool(result.get("ok", false))
+
+
+## True when the AI's current resources afford [param building_id]'s cost.
+func _can_afford_building(building_id: StringName) -> bool:
+	var definition: BuildingDefinition = _world.get_building_definition(building_id)
+	if definition == null:
+		return false
+	return _can_afford_cost(definition.get_cost(), _world.get_player_resources(_player_id))
+
+
+## Resolves [param building_id] to the first missing prerequisite (recursively,
+## definition order) so the AI completes prerequisites before their dependent,
+## or [param building_id] itself when every prerequisite is already completed.
+## Returns &"" while a needed prerequisite is not yet age/nation unlocked or
+## the world does not expose prerequisite queries (pre-enforcement worlds).
+func _resolve_prerequisite_building(building_id: StringName) -> StringName:
+	if (
+		_world == null
+		or building_id == &""
+		or not _world.has_method("get_missing_prerequisites")
+	):
+		return building_id
+	var current_id: StringName = building_id
+	for _step: int in range(12):
+		var raw_missing: Variant = _world.call("get_missing_prerequisites", _player_id, current_id)
+		if not (raw_missing is Array):
+			return current_id
+		var missing: Array[StringName] = []
+		for raw_id: Variant in raw_missing as Array:
+			missing.append(StringName(raw_id))
+		if missing.is_empty():
+			return current_id
+		var next_id: StringName = missing[0]
+		if next_id == &"" or not _world.is_building_unlocked(_player_id, next_id):
+			return &""
+		current_id = next_id
+	return &""
+
+
+## Fortification priorities after economy/military: upgrade own Watchtowers /
+## Guard Towers in place when affordable, then add a Watchtower (max 2) once a
+## constructed Barracks or Archery Range exists and resources are plentiful.
+## The AI never builds walls, so it can never wall in its own units.
+func _try_fortifications() -> void:
+	if _try_upgrade_towers():
+		return
+	_try_build_extra_watchtower()
+
+
+func _try_upgrade_towers() -> bool:
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed() or building.is_upgrading() or building.definition == null:
+			continue
+		if not TOWER_TIER_IDS.has(building.definition.building_id):
+			continue
+		if building.definition.upgrades_to == &"":
+			continue
+		var check: Dictionary = _world.can_upgrade_building(_player_id, building.entity_id)
+		if not bool(check.get("ok", false)):
+			continue
+		var result: Dictionary = _world.request_upgrade_building(_player_id, building.entity_id)
+		if bool(result.get("ok", false)):
+			return true
+	return false
+
+
+## Upgrades completed economy buildings through their authored chain
+## (farm->mill, market->bazaar, dock->shipyard, reinforced_wall->great_wall)
+## when the target age is unlocked and resources are affordable. One upgrade
+## per decision cycle keeps spending deterministic and bounded.
+func _try_upgrade_economy_buildings() -> bool:
+	for source_id: StringName in ECONOMY_UPGRADE_SOURCES:
+		for building: BuildingEntity in _world.get_buildings(_player_id):
+			if not building.is_alive() or not building.is_constructed() or building.is_upgrading():
+				continue
+			if building.definition == null or building.definition.building_id != source_id:
+				continue
+			if building.definition.upgrades_to == &"":
+				continue
+			var check: Dictionary = _world.can_upgrade_building(_player_id, building.entity_id)
+			if not bool(check.get("ok", false)):
+				continue
+			var result: Dictionary = _world.request_upgrade_building(_player_id, building.entity_id)
+			if bool(result.get("ok", false)):
+				return true
+	return false
+
+
+func _try_build_extra_watchtower() -> bool:
+	if _count_towers() >= MAX_TOWERS:
+		return false
+	if not _has_constructed_military_production():
+		return false
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	if (
+		int(resources.get("wood", 0)) < WATCHTOWER_MIN_WOOD
+		or int(resources.get("stone", 0)) < WATCHTOWER_MIN_STONE
+	):
+		return false
+	var builder: SkirmishUnitEntity = _pick_builder_worker()
+	if builder == null:
+		return false
+	return _try_start_building(builder, &"building.watchtower")
+
+
+func _count_towers() -> int:
+	var count: int = 0
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if building.is_alive() and building.definition != null and TOWER_TIER_IDS.has(building.definition.building_id):
+			count += 1
+	return count
+
+
+func _has_constructed_military_production() -> bool:
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed() or building.definition == null:
+			continue
+		var building_id: StringName = building.definition.building_id
+		if building_id == &"building.barracks" or building_id == &"building.archery_range":
+			return true
+	return false
+
+
+func _find_placement(building_id: StringName) -> Vector3:
+	var definition: BuildingDefinition = _world.get_building_definition(building_id)
+	var camp: BuildingEntity = _get_own_campfire()
+	if definition == null or camp == null:
+		return Vector3(INF, 0.0, 0.0)
+	if definition.requires_water:
+		return _find_dock_placement(definition)
+	var bounds: Rect2 = _world.get_bounds()
+	var center: Vector3 = camp.global_position
+	for ring_extra: float in PLACEMENT_RADII:
+		var radius: float = camp.get_footprint_radius() + definition.get_footprint_radius() + ring_extra
+		for step: int in range(PLACEMENT_ANGLE_STEPS):
+			var angle: float = TAU * float(step) / float(PLACEMENT_ANGLE_STEPS)
+			var candidate := Vector3(center.x + cos(angle) * radius, 0.0, center.z + sin(angle) * radius)
+			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
+				continue
+			var check: Dictionary = _world.can_place_building(_player_id, building_id, candidate, false)
+			if bool(check.get("ok", false)):
+				return candidate
+	return Vector3(INF, 0.0, 0.0)
+
+
+## Samples a 16-point shoreline ring around the lake (at water_radius + 1.9,
+## falling back to the organic shoreline + 1.9) and returns the first spot
+## passing full placement validation. Both sides of the lake are tried outward
+## from the direction of the AI campfire.
+func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
+	if not _world.has_water():
+		return Vector3(INF, 0.0, 0.0)
+	var map_definition: MapDefinition = _world.get_map_definition()
+	if map_definition == null or map_definition.water_radius <= 0.0:
+		return Vector3(INF, 0.0, 0.0)
+	var water_center: Vector2 = map_definition.water_center
+	var base_angle: float = 0.0
+	var camp: BuildingEntity = _get_own_campfire()
+	if camp != null:
+		base_angle = atan2(camp.global_position.z - water_center.y, camp.global_position.x - water_center.x)
+	var bounds: Rect2 = _world.get_bounds()
+	for step: int in range(DOCK_SHORE_ANGLE_STEPS):
+		var half_step: int = (step + 1) / 2
+		var signed_step: int = half_step if step % 2 == 1 else -half_step
+		var angle: float = base_angle + TAU * float(signed_step) / float(DOCK_SHORE_ANGLE_STEPS)
+		var direction := Vector2(cos(angle), sin(angle))
+		var edge_radius: float = TerrainShape.water_edge_radius(map_definition, angle)
+		for ring_radius: float in [
+			map_definition.water_radius + DOCK_SHORE_RING_OFFSET,
+			edge_radius + DOCK_SHORE_RING_OFFSET,
+		]:
+			var candidate_vec: Vector2 = water_center + direction * ring_radius
+			if not bounds.has_point(candidate_vec):
+				continue
+			var candidate := Vector3(candidate_vec.x, 0.0, candidate_vec.y)
+			var check: Dictionary = _world.can_place_building(
+				_player_id, definition.building_id, candidate, false
+			)
+			if bool(check.get("ok", false)):
+				return candidate
+	return Vector3(INF, 0.0, 0.0)
+
+
+func _try_train_units() -> void:
+	var workers_count: int = _own_workers().size()
+	var campfire: BuildingEntity = _get_own_campfire()
+	var worker_goal: int = TARGET_WORKERS if workers_count <= MIN_WORKERS_TO_KEEP else MIN_WORKERS_FOR_DRILL
+	if _is_post_outpost():
+		worker_goal = MAX_WORKERS
+	var holding: bool = _is_post_outpost() and _should_hold_for_building()
+	if (
+		campfire != null and workers_count < worker_goal
+		and _queue_length(campfire) < MAX_QUEUE_PER_BUILDING
+	):
+		var worker_result: Dictionary = _world.request_train(_player_id, campfire.entity_id, &"unit.worker")
+		if bool(worker_result.get("ok", false)):
+			workers_count += 1
+	# Build a small strike force before banking for the next planned structure.
+	var fighters: int = _count_fighters()
+	if (_should_save_for_construction() or holding) and fighters >= MIN_ARMY_BEFORE_SAVING:
+		# Priests are capped at MAX_PRIESTS, so keep training them while saving.
+		_try_train_priest()
+		return
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed() or building.definition == null:
+			continue
+		if building.definition.building_id == &"building.campfire":
+			continue
+		if (
+			building.definition.building_id == &"building.dock"
+			or building.definition.building_id == &"building.shipyard"
+		):
+			continue
+		if _queue_length(building) >= MAX_QUEUE_PER_BUILDING:
+			continue
+		var candidates: Array[StringName] = []
+		for unit_id: StringName in building.definition.trains:
+			# Priests are capped and trained separately in _try_train_priest.
+			if unit_id == PRIEST_UNIT_ID:
+				continue
+			if _world.is_unit_unlocked(_player_id, unit_id):
+				candidates.append(unit_id)
+		if candidates.is_empty():
+			continue
+		# Rotate through every trainable unit so the AI fields a diverse army
+		# while still falling back to whatever it can currently afford. Food
+		# (and every other resource) is checked up front so the rotation skips
+		# unaffordable wave-2 units deterministically instead of stalling.
+		var resources: Dictionary = _world.get_player_resources(_player_id)
+		var start: int = _train_rotation % candidates.size()
+		for offset: int in range(candidates.size()):
+			var candidate_id: StringName = candidates[(start + offset) % candidates.size()]
+			var candidate_def: UnitDefinition = _world.get_unit_definition(candidate_id)
+			if candidate_def == null or not _can_afford_cost(candidate_def.get_cost(), resources):
+				continue
+			var result: Dictionary = _world.request_train(_player_id, building.entity_id, candidate_id)
+			if bool(result.get("ok", false)):
+				_train_rotation += 1
+				break
+	_try_train_priest()
+
+
+## Trains Priests from a constructed Monastery (Castle age unlock) until the
+## AI owns [constant MAX_PRIESTS] living or queued Priests and can afford one.
+func _try_train_priest() -> void:
+	if not _world.is_unit_unlocked(_player_id, PRIEST_UNIT_ID):
+		return
+	var definition: UnitDefinition = _world.get_unit_definition(PRIEST_UNIT_ID)
+	if definition == null:
+		return
+	var priest_total: int = 0
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit.is_alive() and unit.definition != null and unit.definition.unit_id == PRIEST_UNIT_ID:
+			priest_total += 1
+	if priest_total >= MAX_PRIESTS:
+		return
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed() or building.definition == null:
+			continue
+		if building.definition.building_id != &"building.monastery":
+			continue
+		if not building.definition.trains.has(PRIEST_UNIT_ID):
+			continue
+		if _queue_length(building) >= MAX_QUEUE_PER_BUILDING:
+			continue
+		for entry: Dictionary in _world.get_production_queue_entries(building.entity_id):
+			if StringName(entry.get("unit_id", &"")) == PRIEST_UNIT_ID:
+				priest_total += 1
+		if priest_total >= MAX_PRIESTS:
+			return
+		var resources: Dictionary = _world.get_player_resources(_player_id)
+		if not _can_afford_cost(definition.get_cost(), resources):
+			return
+		var result: Dictionary = _world.request_train(_player_id, building.entity_id, PRIEST_UNIT_ID)
+		if bool(result.get("ok", false)):
+			return
+
+
+## Deterministic conversion tick (~1 s simulated): every living, ready AI Priest
+## converts the nearest eligible enemy unit in range (ties: lowest entity id).
+func _run_conversion_step() -> void:
+	var service: ConversionService = _world.get_conversion_service()
+	if service == null:
+		return
+	var priests: Array[SkirmishUnitEntity] = []
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit == null or not unit.is_alive() or unit.definition == null:
+			continue
+		if not unit.definition.can_convert or service.is_channeling(unit.entity_id):
+			continue
+		priests.append(unit)
+	if priests.is_empty():
+		return
+	priests.sort_custom(func(a: SkirmishUnitEntity, b: SkirmishUnitEntity) -> bool:
+		return a.entity_id < b.entity_id
+	)
+	var candidates: Array[SkirmishUnitEntity] = []
+	for hostile_id: int in _hostile_player_ids():
+		candidates.append_array(_world.get_units(hostile_id))
+	candidates.sort_custom(func(a: SkirmishUnitEntity, b: SkirmishUnitEntity) -> bool:
+		return a.entity_id < b.entity_id
+	)
+	for priest: SkirmishUnitEntity in priests:
+		if service.get_cooldown_remaining(priest.entity_id) > 0.0:
+			continue
+		if _world.is_priest_channeling(priest.entity_id):
+			continue
+		var target_id: int = _pick_conversion_target(priest, candidates, service)
+		if target_id <= 0:
+			continue
+		_world.request_convert_unit(_player_id, priest.entity_id, target_id)
+
+
+func _pick_conversion_target(
+	priest: SkirmishUnitEntity,
+	candidates: Array[SkirmishUnitEntity],
+	service: ConversionService
+) -> int:
+	var definition: UnitDefinition = priest.definition
+	if definition == null:
+		return 0
+	var best_id: int = 0
+	var best_distance: float = INF
+	for target: SkirmishUnitEntity in candidates:
+		if target == null or not target.is_alive():
+			continue
+		if target.owner_player_id == _player_id or target.owner_player_id <= 0:
+			continue
+		if not _world.is_hostile(_player_id, target.owner_player_id):
+			continue
+		if not ConversionRules.is_convertible_unit(target.definition):
+			continue
+		if service.is_converted(target.entity_id):
+			continue
+		if not ConversionRules.is_within_range(
+			priest.global_position, target.global_position, definition.conversion_range
+		):
+			continue
+		var distance: float = _planar_distance(priest.global_position, target.global_position)
+		if distance < best_distance - 0.0001:
+			best_distance = distance
+			best_id = target.entity_id
+	return best_id
+
+
+## Trains one fishing boat first, then rotates affordable warships from a
+## constructed Dock until the fleet cap is reached.
+func _try_train_ships() -> void:
+	var dock: BuildingEntity = null
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if (
+			building.is_constructed() and building.definition != null
+			and (
+				building.definition.building_id == &"building.dock"
+				or building.definition.building_id == &"building.shipyard"
+			)
+		):
+			dock = building
+			break
+	if dock == null or dock.definition == null:
+		return
+	if _queue_length(dock) >= MAX_QUEUE_PER_BUILDING:
+		return
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	var queued: Array[StringName] = _world.get_production_queue(dock.entity_id)
+	if _count_fishing_boats() == 0 and not queued.has(&"unit.fishing_boat"):
+		var boat_def: UnitDefinition = _world.get_unit_definition(&"unit.fishing_boat")
+		if boat_def == null or _can_afford_cost(boat_def.get_cost(), resources):
+			var boat_result: Dictionary = _world.request_train(_player_id, dock.entity_id, &"unit.fishing_boat")
+			if bool(boat_result.get("ok", false)):
+				return
+	# Merchant Cog: armed trade income after the first fishing boat, capped at two,
+	# never queued twice; while a cog is pending the AI saves for it before warships.
+	var cog_def: UnitDefinition = _pending_merchant_cog_definition()
+	if cog_def != null:
+		if _can_afford_cost(cog_def.get_cost(), resources):
+			var cog_result: Dictionary = _world.request_train(_player_id, dock.entity_id, MERCHANT_COG_ID)
+			if bool(cog_result.get("ok", false)):
+				return
+		return
+	# Merchant cogs are trade vessels and do not consume the warship fleet cap.
+	if _count_ships() - _count_merchant_cogs() >= MAX_SHIPS:
+		return
+	var candidates: Array[StringName] = []
+	for unit_id: StringName in WARSHIP_IDS:
+		if not dock.definition.trains.has(unit_id) or not _world.is_unit_unlocked(_player_id, unit_id):
+			continue
+		var ship_def: UnitDefinition = _world.get_unit_definition(unit_id)
+		if ship_def != null and _can_afford_cost(ship_def.get_cost(), resources):
+			candidates.append(unit_id)
+	if candidates.is_empty():
+		return
+	var start: int = _ship_rotation % candidates.size()
+	for offset: int in range(candidates.size()):
+		var candidate_id: StringName = candidates[(start + offset) % candidates.size()]
+		var result: Dictionary = _world.request_train(_player_id, dock.entity_id, candidate_id)
+		if bool(result.get("ok", false)):
+			_ship_rotation += 1
+			return
+
+
+func _count_ships() -> int:
+	var count: int = 0
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit.is_alive() and unit.is_naval():
+			count += 1
+	return count
+
+
+func _count_fishing_boats() -> int:
+	var count: int = 0
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit.is_alive() and unit.is_naval() and unit.is_worker():
+			count += 1
+	return count
+
+
+## First constructed Dock/Shipyard owned by the AI (null when none exists yet).
+func _constructed_dock_or_shipyard() -> BuildingEntity:
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed() or building.definition == null:
+			continue
+		if (
+			building.definition.building_id == &"building.dock"
+			or building.definition.building_id == &"building.shipyard"
+		):
+			return building
+	return null
+
+
+## Merchant Cog definition when the AI still wants one (fishing boat afloat,
+## trainer lists the cog, unit unlocked, fewer than two cogs, none queued, pop room).
+func _pending_merchant_cog_definition() -> UnitDefinition:
+	if _count_fishing_boats() == 0 or _count_merchant_cogs() >= MAX_MERCHANT_COGS:
+		return null
+	var dock: BuildingEntity = _constructed_dock_or_shipyard()
+	if dock == null or dock.definition == null or not dock.definition.trains.has(MERCHANT_COG_ID):
+		return null
+	if not _world.is_unit_unlocked(_player_id, MERCHANT_COG_ID):
+		return null
+	if _world.get_production_queue(dock.entity_id).has(MERCHANT_COG_ID):
+		return null
+	var cog_def: UnitDefinition = _world.get_unit_definition(MERCHANT_COG_ID)
+	if cog_def == null:
+		return null
+	var population: Dictionary = _world.get_population(_player_id)
+	if int(population["used"]) + cog_def.population_cost > int(population["cap"]):
+		return null
+	return cog_def
+
+
+## True while optional AI spending is paused so the next Merchant Cog can be
+## afforded (workers keep gathering, so core economy is not starved).
+func _is_saving_for_merchant_cog() -> bool:
+	var cog_def: UnitDefinition = _pending_merchant_cog_definition()
+	if cog_def == null:
+		return false
+	return not _can_afford_cost(cog_def.get_cost(), _world.get_player_resources(_player_id))
+
+
+func _count_merchant_cogs() -> int:
+	var count: int = 0
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit.is_alive() and unit.definition != null and unit.definition.unit_id == MERCHANT_COG_ID:
+			count += 1
+	return count
+
+
+func _try_drill_worker() -> bool:
+	var workers: Array[SkirmishUnitEntity] = _own_workers()
+	if workers.size() < MIN_WORKERS_FOR_DRILL:
+		return false
+	var candidates: Array[Dictionary] = []
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed() or building.definition == null:
+			continue
+		if building.definition.requires_water:
+			continue
+		for unit_id: StringName in building.definition.trains:
+			var definition: UnitDefinition = _world.get_unit_definition(unit_id)
+			if definition == null or definition.is_worker() or definition.is_naval():
+				continue
+			if not _world.is_unit_unlocked(_player_id, unit_id):
+				continue
+			candidates.append({"building": building, "unit_id": unit_id})
+	if candidates.is_empty():
+		return false
+	var worker: SkirmishUnitEntity = _pick_drill_worker(workers)
+	if worker == null:
+		return false
+	var count: int = candidates.size()
+	var start: int = _drill_rotation % count
+	for offset: int in range(count):
+		var candidate: Dictionary = candidates[(start + offset) % count]
+		var building: BuildingEntity = candidate["building"] as BuildingEntity
+		var unit_id: StringName = candidate["unit_id"] as StringName
+		var check: Dictionary = _world.can_drill_worker(_player_id, worker.entity_id, building.entity_id, unit_id)
+		if not bool(check.get("ok", false)):
+			continue
+		var result: Dictionary = _world.request_drill_worker(_player_id, worker.entity_id, building.entity_id, unit_id)
+		if bool(result.get("ok", false)):
+			_drill_rotation += 1
+			return true
+	return false
+
+
+func _pick_drill_worker(workers: Array[SkirmishUnitEntity]) -> SkirmishUnitEntity:
+	# Prefer an idle Worker so gathering lines stay intact; never pull a Worker
+	# off an active construction site. Among gatherers, convert a Builder before
+	# a Farmer/Miner so food/wood/gold income is preserved.
+	var fallback: SkirmishUnitEntity = null
+	var builder_fallback: SkirmishUnitEntity = null
+	for worker: SkirmishUnitEntity in workers:
+		var task: StringName = worker.get_worker_task()
+		if task == SkirmishUnitEntity.TASK_IDLE or task == SkirmishUnitEntity.TASK_MOVE:
+			return worker
+		if task == SkirmishUnitEntity.TASK_BUILD:
+			continue
+		if worker.get_specialization() == SPECIALIZATION_BUILDER:
+			builder_fallback = worker
+		elif fallback == null:
+			fallback = worker
+	if builder_fallback != null:
+		return builder_fallback
+	return fallback
+
+
+func _queue_length(building: BuildingEntity) -> int:
+	return _world.get_production_queue(building.entity_id).size()
+
+
+func _count_fighters() -> int:
+	var count: int = 0
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if not unit.is_worker() and unit.is_alive():
+			count += 1
+	return count
+
+
+## Nation-unique building owned by the AI's assigned nation (first entry), or
+## &"" when the nation has none / no nation is active on the world.
+func _nation_unique_building_id() -> StringName:
+	var nation: NationDefinition = _world.get_player_nation(_player_id)
+	if nation == null or nation.unique_buildings.is_empty():
+		return &""
+	return nation.unique_buildings[0]
+
+
+## True while the AI still wants one copy of its nation-unique building and its
+## unlock age has been reached (unconfigured worlds never unlock nation items).
+func _wants_nation_unique_building() -> bool:
+	var unique_id: StringName = _nation_unique_building_id()
+	if unique_id == &"" or _count_own_buildings(unique_id) >= 1:
+		return false
+	return _world.is_building_unlocked(_player_id, unique_id)
+
+
+func _next_planned_building_id() -> StringName:
+	for entry: Dictionary in BUILD_PLAN:
+		var building_id: StringName = entry["id"] as StringName
+		if building_id == NATION_UNIQUE_PLAN_ANCHOR and _wants_nation_unique_building():
+			return _resolve_prerequisite_building(_nation_unique_building_id())
+		if _count_own_buildings(building_id) >= int(entry["count"]):
+			continue
+		if not _world.is_building_unlocked(_player_id, building_id):
+			continue
+		if building_id == FIELD_BUILDING_ID and not _ai_wants_field_now():
+			continue
+		return _resolve_prerequisite_building(building_id)
+	if _wants_nation_unique_building():
+		return _resolve_prerequisite_building(_nation_unique_building_id())
+	return &""
+
+
+## Next building the construction step would try (age-required first, then the
+## first incomplete unlocked plan entry), or &"" when nothing is pending.
+func _pending_building_id() -> StringName:
+	if _get_own_campfire() == null:
+		return &""
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed():
+			return &""
+	var required_id: StringName = _required_building_for_next_age()
+	if required_id != &"" and _world.is_building_unlocked(_player_id, required_id):
+		return _resolve_prerequisite_building(required_id)
+	return _next_planned_building_id()
+
+
+## True when the AI is banking resources toward an age-unlocked pending
+## building; optional workers/drills/training are held so it can be afforded.
+func _should_hold_for_building() -> bool:
+	var pending_id: StringName = _pending_building_id()
+	if pending_id == &"":
+		return false
+	var definition: BuildingDefinition = _world.get_building_definition(pending_id)
+	if definition == null or not is_finite(_find_placement(pending_id).x):
+		return false
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	return not _can_afford_cost(definition.get_cost(), resources)
+
+
+## Generic resource-cost check covering wood/stone/gold/food (missing keys = 0).
+func _can_afford_cost(cost: Dictionary, resources: Dictionary) -> bool:
+	for raw_kind: Variant in cost.keys():
+		var kind: StringName = StringName(String(raw_kind))
+		var needed: int = maxi(int(cost[raw_kind]), 0)
+		if int(resources.get(kind, 0)) < needed:
+			return false
+	return true
+
+
+func _is_post_outpost() -> bool:
+	var age_definition: AgeDefinition = _world.get_current_age_definition(_player_id)
+	return age_definition != null and age_definition.order >= 2
+
+
+func _should_save_for_construction() -> bool:
+	var next_id: StringName = _next_planned_building_id()
+	if next_id == &"":
+		return false
+	var definition: BuildingDefinition = _world.get_building_definition(next_id)
+	if definition == null or not is_finite(_find_placement(next_id).x):
+		return false
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	return not _can_afford_cost(definition.get_cost(), resources)
+
+
+## Prefers a Builder-specialized Worker for construction, else the first one.
+func _pick_builder_worker() -> SkirmishUnitEntity:
+	var workers: Array[SkirmishUnitEntity] = _own_workers()
+	if workers.is_empty():
+		return null
+	for worker: SkirmishUnitEntity in workers:
+		if worker.get_specialization() == SPECIALIZATION_BUILDER:
+			return worker
+	return workers[0]
+
+
+func _own_workers() -> Array[SkirmishUnitEntity]:
+	var result: Array[SkirmishUnitEntity] = []
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit.is_alive() and unit.is_worker() and not unit.is_naval():
+			result.append(unit)
+	return result
+
+
+func _get_own_campfire_position() -> Vector3:
+	var camp: BuildingEntity = _get_own_campfire()
+	return camp.global_position if camp != null else Vector3.ZERO
+
+
+func _get_own_campfire() -> BuildingEntity:
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if building.definition != null and building.definition.building_id == &"building.campfire":
+			return building
+	return null
+
+
+func _count_own_buildings(building_id: StringName) -> int:
+	# Any tower tier satisfies the single planned Watchtower (never rebuild it
+	# after it upgrades); _try_build_extra_watchtower caps the total at two.
+	if building_id == &"building.watchtower":
+		return _count_towers()
+	var count: int = 0
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if building.definition == null:
+			continue
+		var current_id: StringName = building.definition.building_id
+		if current_id == building_id:
+			count += 1
+		elif building_id == &"building.dock" and current_id == &"building.shipyard":
+			count += 1
+		elif building_id == &"building.farm" and current_id == &"building.mill":
+			count += 1
+	return count
+
+
+func _planar_distance(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()

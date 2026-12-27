@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.stone_wall"
+display_name = "Stone Wall"
+model_key = &"building.stone_wall"
+max_health = 480.0
+footprint = Vector2(2.0, 2.0)
+wood_cost = 20
+stone_cost = 20
+gold_cost = 0
+build_time_seconds = 8.0
+population_bonus = 0
+dropoff_kinds = Array[StringName]([])
+trains = Array[StringName]([])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+buildable = true
+blocks_movement = true
+upgrades_to = &"building.reinforced_wall"
+vision_range = 6.0
+role_summary = "Stone wall buildable after a Wooden Wall that upgrades to Reinforced Wall."
+prerequisite_buildings = Array[StringName]([&"building.wooden_wall"])

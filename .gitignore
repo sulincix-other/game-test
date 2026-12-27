@@ -1,0 +1,16 @@
+# Godot 4 import cache and editor state
+.godot/
+*.translation
+
+# Exported builds and logs
+build/
+dist/
+*.log
+*.tmp
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

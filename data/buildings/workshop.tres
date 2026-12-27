@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.workshop"
+display_name = "Workshop"
+model_key = &"building.workshop"
+max_health = 450.0
+footprint = Vector2(2.8, 2.8)
+wood_cost = 120
+stone_cost = 60
+gold_cost = 30
+build_time_seconds = 26.0
+population_bonus = 5
+dropoff_kinds = Array[StringName]([])
+trains = Array[StringName]([&"unit.catapult", &"unit.ballista", &"unit.scorpion"])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+vision_range = 10.0
+role_summary = "Siege workshop for light siege engines, engineering research and the Imperial Age requirement."
+prerequisite_buildings = Array[StringName]([&"building.resource_camp", &"building.barracks"])

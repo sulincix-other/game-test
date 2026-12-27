@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="AbilityDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ability_definition.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+ability_id = &"ability.frost_field"
+display_name = "Frost Field"
+description = "An icy field that chills enemies, slowing their movement and seeping cold damage."
+kind = &"active"
+target_type = &"ground"
+target_filter = &"enemies"
+effect_id = &"slow"
+radius = 3.5
+cast_range = 7.5
+cooldown = 15.0
+duration = 5.0
+tick_interval = 1.0
+damage_type = &"magic"
+damage_per_tick = 2.0
+siege_damage = 0.0
+heal_per_tick = 0.0
+morale_delta = 0.0
+morale_per_tick = 0.0
+damage_multiplier = 1.0
+damage_taken_multiplier = 1.0
+move_speed_multiplier = 0.6
+range_bonus = 0.0
+icon_path = ""
+tags = Array[StringName]([&"frost", &"slow", &"area"])
+enabled = true

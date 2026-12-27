@@ -1,0 +1,164 @@
+class_name DedicatedServerConfig
+extends RefCounted
+## Launch configuration for the headless dedicated server.
+##
+## Values come from user arguments after `--` (see [method from_user_args]) and
+## are always clamped to safe ranges by [method sanitize]. The config holds no
+## runtime state and performs no I/O.
+
+const DEFAULT_PORT: int = 7000
+const MIN_PORT: int = 1024
+const MAX_PORT: int = 65535
+const DEFAULT_MAX_ROOMS: int = 16
+const MIN_ROOMS: int = 1
+const MAX_ROOMS: int = 64
+const MAX_PLAYERS_PER_ROOM: int = 2
+const DEFAULT_ROOM_NAME: String = "Duel Room"
+const DEFAULT_SERVER_NAME: String = "Bannerfall Dedicated"
+const MAX_NAME_LENGTH: int = 32
+const MAX_ARG_LENGTH: int = 256
+const ENV_RECONNECT_GRACE: String = "DEDICATED_RECONNECT_GRACE"
+
+var port: int = DEFAULT_PORT
+var max_rooms: int = DEFAULT_MAX_ROOMS
+var max_players_per_room: int = MAX_PLAYERS_PER_ROOM
+var default_room_name: String = DEFAULT_ROOM_NAME
+var server_name: String = DEFAULT_SERVER_NAME
+var ready_file: String = ""
+var verbose: bool = false
+var reconnect_grace_seconds: float = ReconnectPolicy.DEFAULT_GRACE_SECONDS
+
+
+## Clamps every field into its supported range and normalizes text fields.
+func sanitize() -> void:
+	port = clampi(port, MIN_PORT, MAX_PORT)
+	max_rooms = clampi(max_rooms, MIN_ROOMS, MAX_ROOMS)
+	max_players_per_room = MAX_PLAYERS_PER_ROOM
+	default_room_name = sanitize_label(default_room_name, DEFAULT_ROOM_NAME)
+	server_name = sanitize_label(server_name, DEFAULT_SERVER_NAME)
+	ready_file = _sanitize_path(ready_file)
+	reconnect_grace_seconds = ReconnectPolicy.sanitize_grace_seconds(reconnect_grace_seconds)
+
+
+## True when [param args] asks the process to run as a dedicated server.
+static func is_dedicated_server_requested(args: PackedStringArray) -> bool:
+	for arg: String in args:
+		if arg == "--dedicated-server":
+			return true
+	return false
+
+
+## Parses user arguments (`OS.get_cmdline_user_args()`). Unknown flags are
+## ignored; invalid values fall back to defaults so the server always boots.
+static func from_user_args(args: PackedStringArray) -> DedicatedServerConfig:
+	var config := DedicatedServerConfig.new()
+	var env_grace: String = OS.get_environment(ENV_RECONNECT_GRACE).strip_edges()
+	if not env_grace.is_empty():
+		config.reconnect_grace_seconds = ReconnectPolicy.sanitize_grace_seconds(_parse_float_or(env_grace, 0.0))
+	var index: int = 0
+	while index < args.size():
+		var arg: String = args[index]
+		var key: String = arg
+		var value: String = ""
+		var has_inline: bool = false
+		var equals_index: int = arg.find("=")
+		if arg.begins_with("--") and equals_index > 2:
+			key = arg.substr(0, equals_index)
+			value = arg.substr(equals_index + 1)
+			has_inline = true
+		match key:
+			"--port":
+				var raw_port: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.port = _parse_int_or(raw_port, DEFAULT_PORT)
+			"--max-rooms":
+				var raw_rooms: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.max_rooms = _parse_int_or(raw_rooms, DEFAULT_MAX_ROOMS)
+			"--ready-file":
+				var raw_file: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.ready_file = raw_file.substr(0, MAX_ARG_LENGTH)
+			"--server-name":
+				var raw_name: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.server_name = sanitize_label(raw_name, DEFAULT_SERVER_NAME)
+			"--reconnect-timeout":
+				var raw_grace: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				var parsed_grace: float = _parse_float_or(raw_grace, 0.0)
+				if parsed_grace > 0.0:
+					config.reconnect_grace_seconds = parsed_grace
+			"--verbose":
+				config.verbose = true
+		index += 1
+	config.sanitize()
+	return config
+
+
+## Trims, strips control characters, collapses whitespace and clamps length.
+static func sanitize_label(raw: String, fallback: String) -> String:
+	var filtered: String = ""
+	var pending_space: bool = false
+	var limit: int = MAX_NAME_LENGTH
+	for index: int in range(raw.length()):
+		var code: int = raw.unicode_at(index)
+		if code < 32 or code == 127:
+			pending_space = filtered.length() > 0
+			continue
+		if code == 32 or code == 9 or code == 10 or code == 13:
+			pending_space = filtered.length() > 0
+			continue
+		if pending_space and filtered.length() < limit:
+			filtered += " "
+		pending_space = false
+		if filtered.length() >= limit:
+			break
+		filtered += String.chr(code)
+	var cleaned: String = filtered.strip_edges()
+	if cleaned.is_empty():
+		return fallback
+	return cleaned
+
+
+static func _next_value(args: PackedStringArray, index: int) -> String:
+	if index + 1 >= args.size() or args[index + 1].begins_with("--"):
+		return ""
+	return args[index + 1]
+
+
+static func _parse_float_or(raw: String, fallback: float) -> float:
+	var trimmed: String = raw.strip_edges()
+	if trimmed.is_empty() or trimmed.length() > 16:
+		return fallback
+	if not trimmed.is_valid_float():
+		return fallback
+	var parsed: float = trimmed.to_float()
+	if not is_finite(parsed) or parsed <= 0.0:
+		return fallback
+	return parsed
+
+
+static func _parse_int_or(raw: String, fallback: int) -> int:
+	var trimmed: String = raw.strip_edges()
+	if trimmed.is_empty() or trimmed.length() > 8:
+		return fallback
+	for index: int in range(trimmed.length()):
+		var code: int = trimmed.unicode_at(index)
+		if code < 48 or code > 57:
+			return fallback
+	return trimmed.to_int()
+
+
+static func _sanitize_path(raw: String) -> String:
+	var cleaned: String = ""
+	for index: int in range(raw.length()):
+		var code: int = raw.unicode_at(index)
+		if code >= 32 and code != 127:
+			cleaned += String.chr(code)
+	return cleaned.strip_edges()

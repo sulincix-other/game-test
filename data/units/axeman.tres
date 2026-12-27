@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.axeman"
+display_name = "Axeman"
+role = &"infantry"
+model_key = &"unit.axeman"
+max_health = 95.0
+move_speed = 5.0
+attack_damage = 15.0
+attack_range = 1.7
+attack_interval = 1.15
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 45
+stone_cost = 0
+gold_cost = 15
+food_cost = 5
+train_time_seconds = 13.0
+population_cost = 1
+movement_domain = &"land"
+damage_type = &"slash"
+armor_type = &"medium"
+vision_range = 9.0

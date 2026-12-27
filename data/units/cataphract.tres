@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.cataphract"
+display_name = "Cataphract"
+role = &"cavalry"
+model_key = &"unit.cataphract"
+max_health = 265.0
+move_speed = 5.7
+attack_damage = 25.0
+attack_range = 2.0
+attack_interval = 1.4
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 120
+stone_cost = 0
+gold_cost = 75
+food_cost = 20
+train_time_seconds = 28.0
+population_cost = 2
+movement_domain = &"land"
+damage_type = &"slash"
+armor_type = &"heavy"
+vision_range = 12.0

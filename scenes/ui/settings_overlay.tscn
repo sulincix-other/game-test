@@ -1,0 +1,446 @@
+[gd_scene load_steps=13 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/ui/settings_overlay.gd" id="1_settings"]
+
+[sub_resource type="StyleBoxFlat" id="StylePanelOuter"]
+bg_color = Color(0.02, 0.03, 0.048, 0.97)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.55)
+corner_radius_top_left = 13
+corner_radius_top_right = 13
+corner_radius_bottom_right = 13
+corner_radius_bottom_left = 13
+shadow_color = Color(0, 0, 0, 0.55)
+shadow_size = 26
+shadow_offset = Vector2(0, 8)
+
+[sub_resource type="StyleBoxFlat" id="StylePanelInner"]
+bg_color = Color(0.058, 0.075, 0.102, 0.98)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.82, 0.69, 0.43, 0.78)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleCloseNormal"]
+content_margin_left = 10.0
+content_margin_top = 4.0
+content_margin_right = 10.0
+content_margin_bottom = 6.0
+bg_color = Color(0.086, 0.114, 0.153, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.38)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleCloseHover"]
+content_margin_left = 10.0
+content_margin_top = 4.0
+content_margin_right = 10.0
+content_margin_bottom = 6.0
+bg_color = Color(0.22, 0.105, 0.095, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.9, 0.52, 0.44, 0.85)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleTabNormal"]
+content_margin_left = 22.0
+content_margin_top = 6.0
+content_margin_right = 22.0
+content_margin_bottom = 8.0
+bg_color = Color(0.043, 0.058, 0.082, 0.9)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.22)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleTabHover"]
+content_margin_left = 22.0
+content_margin_top = 6.0
+content_margin_right = 22.0
+content_margin_bottom = 8.0
+bg_color = Color(0.09, 0.118, 0.156, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.5)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleTabPressed"]
+content_margin_left = 22.0
+content_margin_top = 6.0
+content_margin_right = 22.0
+content_margin_bottom = 8.0
+bg_color = Color(0.196, 0.157, 0.086, 0.95)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 2
+border_color = Color(0.87, 0.72, 0.42, 0.95)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StylePrimaryNormal"]
+content_margin_left = 26.0
+content_margin_top = 9.0
+content_margin_right = 26.0
+content_margin_bottom = 9.0
+bg_color = Color(0.78, 0.63, 0.35, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 2
+border_color = Color(0.93, 0.82, 0.55, 0.95)
+corner_radius_top_left = 7
+corner_radius_top_right = 7
+corner_radius_bottom_right = 7
+corner_radius_bottom_left = 7
+shadow_color = Color(0.1, 0.06, 0.01, 0.45)
+shadow_size = 8
+shadow_offset = Vector2(0, 2)
+
+[sub_resource type="StyleBoxFlat" id="StylePrimaryHover"]
+content_margin_left = 26.0
+content_margin_top = 9.0
+content_margin_right = 26.0
+content_margin_bottom = 9.0
+bg_color = Color(0.88, 0.735, 0.45, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 2
+border_color = Color(0.98, 0.9, 0.66, 1)
+corner_radius_top_left = 7
+corner_radius_top_right = 7
+corner_radius_bottom_right = 7
+corner_radius_bottom_left = 7
+
+[sub_resource type="StyleBoxFlat" id="StylePrimaryPressed"]
+content_margin_left = 26.0
+content_margin_top = 9.0
+content_margin_right = 26.0
+content_margin_bottom = 9.0
+bg_color = Color(0.66, 0.52, 0.28, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 2
+border_color = Color(0.86, 0.74, 0.48, 0.95)
+corner_radius_top_left = 7
+corner_radius_top_right = 7
+corner_radius_bottom_right = 7
+corner_radius_bottom_left = 7
+
+[sub_resource type="StyleBoxFlat" id="StyleButtonFocus"]
+draw_center = false
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.98, 0.88, 0.62, 0.95)
+corner_radius_top_left = 7
+corner_radius_top_right = 7
+corner_radius_bottom_right = 7
+corner_radius_bottom_left = 7
+
+[sub_resource type="StyleBoxEmpty" id="StyleEmpty"]
+
+[node name="SettingsOverlay" type="CanvasLayer"]
+layer = 40
+script = ExtResource("1_settings")
+
+[node name="Root" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="Backdrop" type="ColorRect" parent="Root"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+color = Color(0.012, 0.02, 0.035, 0.72)
+
+[node name="Center" type="CenterContainer" parent="Root"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="PanelBorder" type="PanelContainer" parent="Root/Center"]
+custom_minimum_size = Vector2(1140, 700)
+layout_mode = 2
+mouse_filter = 0
+theme_override_styles/panel = SubResource("StylePanelOuter")
+
+[node name="BorderMargin" type="MarginContainer" parent="Root/Center/PanelBorder"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 5
+theme_override_constants/margin_top = 5
+theme_override_constants/margin_right = 5
+theme_override_constants/margin_bottom = 5
+
+[node name="Panel" type="PanelContainer" parent="Root/Center/PanelBorder/BorderMargin"]
+layout_mode = 2
+mouse_filter = 0
+theme_override_styles/panel = SubResource("StylePanelInner")
+
+[node name="PanelMargin" type="MarginContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 28
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 28
+theme_override_constants/margin_bottom = 16
+
+[node name="Column" type="VBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Header" type="HBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+custom_minimum_size = Vector2(0, 46)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="TitleBox" type="VBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="TitleLabel" type="Label" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Header/TitleBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.957, 0.867, 0.635, 1)
+theme_override_font_sizes/font_size = 26
+text = "SETTINGS"
+
+[node name="SubtitleLabel" type="Label" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Header/TitleBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.639, 0.686, 0.741, 0.9)
+theme_override_font_sizes/font_size = 12
+text = "Display, camera, audio, interface and match rules — applied instantly and saved automatically"
+
+[node name="CloseButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(38, 34)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 2
+theme_override_colors/font_color = Color(0.86, 0.84, 0.78, 1)
+theme_override_colors/font_hover_color = Color(1, 0.88, 0.84, 1)
+theme_override_colors/font_pressed_color = Color(0.98, 0.78, 0.72, 1)
+theme_override_font_sizes/font_size = 16
+theme_override_styles/normal = SubResource("StyleCloseNormal")
+theme_override_styles/hover = SubResource("StyleCloseHover")
+theme_override_styles/pressed = SubResource("StyleCloseHover")
+theme_override_styles/focus = SubResource("StyleButtonFocus")
+text = "✕"
+tooltip_text = "Close settings (Esc)"
+
+[node name="HeaderRule" type="ColorRect" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.78, 0.635, 0.353, 0.32)
+
+[node name="TabBar" type="HBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="GameTabButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/TabBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(128, 38)
+layout_mode = 2
+focus_mode = 2
+theme_override_colors/font_color = Color(0.76, 0.8, 0.84, 1)
+theme_override_colors/font_hover_color = Color(0.97, 0.92, 0.8, 1)
+theme_override_colors/font_pressed_color = Color(0.98, 0.9, 0.7, 1)
+theme_override_colors/font_focus_color = Color(0.97, 0.92, 0.8, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleTabNormal")
+theme_override_styles/hover = SubResource("StyleTabHover")
+theme_override_styles/pressed = SubResource("StyleTabPressed")
+theme_override_styles/focus = SubResource("StyleEmpty")
+toggle_mode = true
+button_pressed = true
+text = "Game"
+
+[node name="ControlsTabButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/TabBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(128, 38)
+layout_mode = 2
+focus_mode = 2
+theme_override_colors/font_color = Color(0.76, 0.8, 0.84, 1)
+theme_override_colors/font_hover_color = Color(0.97, 0.92, 0.8, 1)
+theme_override_colors/font_pressed_color = Color(0.98, 0.9, 0.7, 1)
+theme_override_colors/font_focus_color = Color(0.97, 0.92, 0.8, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleTabNormal")
+theme_override_styles/hover = SubResource("StyleTabHover")
+theme_override_styles/pressed = SubResource("StyleTabPressed")
+theme_override_styles/focus = SubResource("StyleEmpty")
+toggle_mode = true
+text = "Controls"
+
+[node name="TabContent" type="VBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+custom_minimum_size = Vector2(0, 468)
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="GameTab" type="ScrollContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/TabContent"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 1
+horizontal_scroll_mode = 0
+
+[node name="GameColumns" type="HBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/TabContent/GameTab"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+mouse_filter = 2
+theme_override_constants/separation = 22
+
+[node name="GameGroups" type="VBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/TabContent/GameTab/GameColumns"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="GameGroupsRight" type="VBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/TabContent/GameTab/GameColumns"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="ControlsTab" type="ScrollContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/TabContent"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 1
+horizontal_scroll_mode = 0
+
+[node name="ControlsColumns" type="HBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/TabContent/ControlsTab"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 22
+
+[node name="ControlsLeftColumn" type="VBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/TabContent/ControlsTab/ControlsColumns"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="ControlsRightColumn" type="VBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/TabContent/ControlsTab/ControlsColumns"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="FooterRule" type="ColorRect" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.78, 0.635, 0.353, 0.26)
+
+[node name="Footer" type="HBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="ResetButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Footer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(150, 38)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Reset defaults"
+
+[node name="FooterSpacer" type="Control" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Footer"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="HintLabel" type="Label" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Footer"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.639, 0.686, 0.741, 0.85)
+theme_override_font_sizes/font_size = 12
+text = "Changes are saved automatically."
+
+[node name="DoneButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Footer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(132, 38)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 2
+theme_override_colors/font_color = Color(0.11, 0.082, 0.035, 1)
+theme_override_colors/font_hover_color = Color(0.09, 0.065, 0.025, 1)
+theme_override_colors/font_pressed_color = Color(0.09, 0.065, 0.025, 1)
+theme_override_colors/font_focus_color = Color(0.11, 0.082, 0.035, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StylePrimaryNormal")
+theme_override_styles/hover = SubResource("StylePrimaryHover")
+theme_override_styles/pressed = SubResource("StylePrimaryPressed")
+theme_override_styles/focus = SubResource("StyleButtonFocus")
+text = "Done"

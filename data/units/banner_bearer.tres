@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.banner_bearer"
+display_name = "Banner Bearer"
+role = &"support"
+model_key = &"unit.banner_bearer"
+max_health = 70.0
+move_speed = 4.6
+attack_damage = 6.0
+attack_range = 1.6
+attack_interval = 1.2
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 45
+stone_cost = 0
+gold_cost = 30
+train_time_seconds = 15.0
+population_cost = 1
+vision_range = 10.0

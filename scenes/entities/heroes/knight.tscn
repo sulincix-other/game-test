@@ -1,0 +1,277 @@
+[gd_scene load_steps=34 format=3]
+
+[ext_resource type="Script" path="res://scripts/entities/hero/hero_entity.gd" id="1_hero"]
+[ext_resource type="Resource" path="res://data/heroes/knight.tres" id="2_definition"]
+
+[sub_resource type="StandardMaterial3D" id="mat_tabard"]
+albedo_color = Color(0.13, 0.35, 0.74, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="mat_blue_dark"]
+albedo_color = Color(0.09, 0.2, 0.42, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="mat_gold"]
+albedo_color = Color(0.92, 0.7, 0.22, 1)
+metallic = 0.5
+roughness = 0.35
+
+[sub_resource type="StandardMaterial3D" id="mat_steel"]
+albedo_color = Color(0.72, 0.76, 0.8, 1)
+metallic = 0.7
+roughness = 0.32
+
+[sub_resource type="StandardMaterial3D" id="mat_steel_dark"]
+albedo_color = Color(0.3, 0.34, 0.4, 1)
+metallic = 0.55
+roughness = 0.5
+
+[sub_resource type="StandardMaterial3D" id="mat_leather"]
+albedo_color = Color(0.33, 0.22, 0.14, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="mat_dark"]
+albedo_color = Color(0.05, 0.06, 0.08, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="mat_selection"]
+albedo_color = Color(1, 0.82, 0.25, 1)
+roughness = 0.4
+emission_enabled = true
+emission = Color(1, 0.75, 0.2, 1)
+emission_energy_multiplier = 0.8
+
+[sub_resource type="BoxMesh" id="mesh_boot"]
+material = SubResource("mat_steel_dark")
+size = Vector3(0.2, 0.16, 0.32)
+
+[sub_resource type="BoxMesh" id="mesh_leg"]
+material = SubResource("mat_steel_dark")
+size = Vector3(0.17, 0.46, 0.2)
+
+[sub_resource type="CylinderMesh" id="mesh_skirt"]
+material = SubResource("mat_tabard")
+top_radius = 0.3
+bottom_radius = 0.44
+height = 0.4
+radial_segments = 6
+rings = 0
+
+[sub_resource type="CylinderMesh" id="mesh_skirt_trim"]
+material = SubResource("mat_gold")
+top_radius = 0.445
+bottom_radius = 0.47
+height = 0.07
+radial_segments = 6
+rings = 0
+
+[sub_resource type="BoxMesh" id="mesh_torso"]
+material = SubResource("mat_tabard")
+size = Vector3(0.5, 0.5, 0.32)
+
+[sub_resource type="BoxMesh" id="mesh_chest_plate"]
+material = SubResource("mat_steel")
+size = Vector3(0.54, 0.2, 0.36)
+
+[sub_resource type="BoxMesh" id="mesh_stripe"]
+material = SubResource("mat_gold")
+size = Vector3(0.09, 0.46, 0.03)
+
+[sub_resource type="BoxMesh" id="mesh_belt"]
+material = SubResource("mat_leather")
+size = Vector3(0.53, 0.08, 0.35)
+
+[sub_resource type="SphereMesh" id="mesh_pauldron"]
+material = SubResource("mat_steel")
+radius = 0.17
+height = 0.28
+radial_segments = 8
+rings = 4
+
+[sub_resource type="BoxMesh" id="mesh_arm"]
+material = SubResource("mat_blue_dark")
+size = Vector3(0.15, 0.42, 0.17)
+
+[sub_resource type="BoxMesh" id="mesh_gauntlet"]
+material = SubResource("mat_steel_dark")
+size = Vector3(0.17, 0.14, 0.18)
+
+[sub_resource type="SphereMesh" id="mesh_helmet"]
+material = SubResource("mat_steel")
+radius = 0.195
+height = 0.39
+radial_segments = 8
+rings = 5
+
+[sub_resource type="BoxMesh" id="mesh_visor"]
+material = SubResource("mat_dark")
+size = Vector3(0.26, 0.07, 0.12)
+
+[sub_resource type="BoxMesh" id="mesh_crest"]
+material = SubResource("mat_gold")
+size = Vector3(0.06, 0.16, 0.36)
+
+[sub_resource type="BoxMesh" id="mesh_shield_face"]
+material = SubResource("mat_tabard")
+size = Vector3(0.46, 0.58, 0.08)
+
+[sub_resource type="BoxMesh" id="mesh_shield_trim"]
+material = SubResource("mat_gold")
+size = Vector3(0.56, 0.68, 0.06)
+
+[sub_resource type="SphereMesh" id="mesh_shield_boss"]
+material = SubResource("mat_gold")
+radius = 0.09
+height = 0.18
+radial_segments = 8
+rings = 4
+
+[sub_resource type="BoxMesh" id="mesh_blade"]
+material = SubResource("mat_steel")
+size = Vector3(0.07, 0.8, 0.025)
+
+[sub_resource type="BoxMesh" id="mesh_guard"]
+material = SubResource("mat_gold")
+size = Vector3(0.24, 0.06, 0.07)
+
+[sub_resource type="BoxMesh" id="mesh_grip"]
+material = SubResource("mat_leather")
+size = Vector3(0.05, 0.18, 0.05)
+
+[sub_resource type="CapsuleShape3D" id="shape_body"]
+radius = 0.45
+height = 1.8
+
+[sub_resource type="TorusMesh" id="mesh_selection"]
+material = SubResource("mat_selection")
+inner_radius = 0.62
+outer_radius = 0.82
+rings = 24
+ring_segments = 8
+
+[node name="Knight" type="CharacterBody3D"]
+collision_layer = 2
+collision_mask = 1
+floor_snap_length = 0.3
+script = ExtResource("1_hero")
+definition = ExtResource("2_definition")
+owner_peer_id = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("shape_body")
+
+[node name="NavigationAgent3D" type="NavigationAgent3D" parent="."]
+path_desired_distance = 0.5
+target_desired_distance = 0.35
+radius = 0.45
+height = 1.8
+avoidance_enabled = false
+
+[node name="SelectionIndicator" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.03, 0)
+cast_shadow = 0
+visible = false
+mesh = SubResource("mesh_selection")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+
+[node name="BootL" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.14, 0.08, -0.03)
+mesh = SubResource("mesh_boot")
+
+[node name="BootR" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.14, 0.08, -0.03)
+mesh = SubResource("mesh_boot")
+
+[node name="LegL" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.14, 0.39, 0)
+mesh = SubResource("mesh_leg")
+
+[node name="LegR" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.14, 0.39, 0)
+mesh = SubResource("mesh_leg")
+
+[node name="Skirt" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.76, 0)
+mesh = SubResource("mesh_skirt")
+
+[node name="SkirtTrim" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.595, 0)
+mesh = SubResource("mesh_skirt_trim")
+
+[node name="Torso" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)
+mesh = SubResource("mesh_torso")
+
+[node name="ChestPlate" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.36, 0)
+mesh = SubResource("mesh_chest_plate")
+
+[node name="TabardStripe" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.19, -0.172)
+mesh = SubResource("mesh_stripe")
+
+[node name="Belt" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0, 0)
+mesh = SubResource("mesh_belt")
+
+[node name="PauldronL" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.34, 1.37, 0)
+mesh = SubResource("mesh_pauldron")
+
+[node name="PauldronR" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.34, 1.37, 0)
+mesh = SubResource("mesh_pauldron")
+
+[node name="ArmL" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.35, 1.1, 0)
+mesh = SubResource("mesh_arm")
+
+[node name="ArmR" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.35, 1.1, 0)
+mesh = SubResource("mesh_arm")
+
+[node name="GauntletL" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.36, 0.85, -0.04)
+mesh = SubResource("mesh_gauntlet")
+
+[node name="GauntletR" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.38, 0.85, -0.06)
+mesh = SubResource("mesh_gauntlet")
+
+[node name="Helmet" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
+mesh = SubResource("mesh_helmet")
+
+[node name="Visor" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, -0.165)
+mesh = SubResource("mesh_visor")
+
+[node name="Crest" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.84, 0)
+mesh = SubResource("mesh_crest")
+
+[node name="ShieldTrim" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.42, 1.05, -0.12)
+mesh = SubResource("mesh_shield_trim")
+
+[node name="ShieldFace" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.42, 1.05, -0.15)
+mesh = SubResource("mesh_shield_face")
+
+[node name="ShieldBoss" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.42, 1.07, -0.21)
+mesh = SubResource("mesh_shield_boss")
+
+[node name="SwordGrip" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.44, 0.85, -0.12)
+mesh = SubResource("mesh_grip")
+
+[node name="SwordGuard" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.44, 0.96, -0.12)
+mesh = SubResource("mesh_guard")
+
+[node name="SwordBlade" type="MeshInstance3D" parent="VisualRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.44, 1.37, -0.12)
+mesh = SubResource("mesh_blade")

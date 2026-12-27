@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="AbilityDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ability_definition.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+ability_id = &"ability.incendiary_volley"
+display_name = "Incendiary Volley"
+description = "Fire arrows rain onto an area, burning enemies for several seconds."
+kind = &"active"
+target_type = &"ground"
+target_filter = &"enemies"
+effect_id = &"burn"
+radius = 3.0
+cast_range = 9.0
+cooldown = 16.0
+duration = 4.0
+tick_interval = 1.0
+damage_type = &"fire"
+damage_per_tick = 6.0
+siege_damage = 0.0
+heal_per_tick = 0.0
+morale_delta = 0.0
+morale_per_tick = 0.0
+damage_multiplier = 1.0
+damage_taken_multiplier = 1.0
+move_speed_multiplier = 1.0
+range_bonus = 0.0
+icon_path = ""
+tags = Array[StringName]([&"fire", &"dot", &"area"])
+enabled = true

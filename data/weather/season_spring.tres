@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="WeatherDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/weather_definition.gd" id="1_def"]
+
+[resource]
+script = ExtResource("1_def")
+weather_id = &"season.spring"
+display_name = "Spring"
+description = "Meltwater and fresh growth: gathering is slightly faster."
+category = &"season"
+season_order = 0
+duration_seconds = 0.0
+weight = 0.0
+move_speed_multiplier = 1.00
+vision_range_multiplier = 1.00
+ranged_range_multiplier = 1.00
+fire_damage_multiplier = 1.00
+food_consumption_multiplier = 1.00
+gather_rate_multiplier = 1.05
+tags = Array[StringName]([&"season", &"spring"])

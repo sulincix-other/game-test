@@ -1,0 +1,47 @@
+[gd_resource type="Resource" script_class="AiProfileDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ai_profile_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+profile_id = &"ai_profile.turtle_defender"
+display_name = "Turtle Defender"
+description = "Fortifies first: towers, walls and a defensive army that counter-attacks only with a clear advantage."
+tags = Array[StringName]([&"turtle", &"defensive", &"land"])
+aggression = 0.2
+defense = 0.95
+economy = 0.55
+naval = 0.15
+magic = 0.25
+age_advance_priority = 0.5
+build_priorities = Array[StringName]([&"building.barracks", &"building.resource_camp", &"building.watchtower", &"building.archery_range", &"building.stone_wall", &"building.blacksmith", &"building.healing_shrine", &"building.guard_tower"])
+train_priorities = Array[StringName]([&"unit.spearman", &"unit.archer", &"unit.pikeman", &"unit.crossbowman", &"unit.halberdier", &"unit.catapult"])
+preferred_units = Array[StringName]([&"unit.spearman", &"unit.archer", &"unit.pikeman", &"unit.crossbowman", &"unit.halberdier"])
+preferred_buildings = Array[StringName]([&"building.watchtower", &"building.guard_tower", &"building.stone_wall", &"building.healing_shrine"])
+attack_timings = Array[float]([420.0, 660.0, 900.0])
+attack_advantage_threshold = 1.65
+siege_advantage_threshold = 2.0
+retreat_loss_ratio = 0.3
+retreat_health_ratio = 0.45
+retreat_morale_threshold = 40.0
+defend_threat_threshold = 0.3
+resource_priorities = {
+&"food": 1.05,
+&"gold": 0.9,
+&"iron": 0.95,
+&"mana": 0.3,
+&"stone": 1.55,
+&"wood": 1.15
+}
+counter_weights = {
+&"building.watchtower": 1.3,
+&"cavalry": 0.85,
+&"infantry": 1.1,
+&"ranged": 1.2,
+&"siege": 0.85,
+&"unit.archer": 1.2,
+&"unit.pikeman": 1.2,
+&"unit.spearman": 1.25
+}
+target_workers = 5
+max_ships = 1

@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.foot_knight"
+display_name = "Foot Knight"
+role = &"infantry"
+model_key = &"unit.foot_knight"
+max_health = 195.0
+move_speed = 4.6
+attack_damage = 21.0
+attack_range = 1.8
+attack_interval = 1.3
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 90
+stone_cost = 0
+gold_cost = 50
+food_cost = 15
+train_time_seconds = 22.0
+population_cost = 2
+movement_domain = &"land"
+damage_type = &"slash"
+armor_type = &"heavy"
+vision_range = 9.0

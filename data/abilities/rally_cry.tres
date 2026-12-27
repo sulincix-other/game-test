@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="AbilityDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ability_definition.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+ability_id = &"ability.rally_cry"
+display_name = "Rally Cry"
+description = "A stirring shout that restores allied morale and briefly strengthens their attacks."
+kind = &"active"
+target_type = &"area"
+target_filter = &"allies"
+effect_id = &"morale"
+radius = 6.0
+cast_range = 0.0
+cooldown = 18.0
+duration = 6.0
+tick_interval = 0.0
+damage_type = &"magic"
+damage_per_tick = 0.0
+siege_damage = 0.0
+heal_per_tick = 0.0
+morale_delta = 25.0
+morale_per_tick = 0.0
+damage_multiplier = 1.1
+damage_taken_multiplier = 1.0
+move_speed_multiplier = 1.0
+range_bonus = 0.0
+icon_path = ""
+tags = Array[StringName]([&"morale", &"command", &"buff"])
+enabled = true

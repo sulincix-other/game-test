@@ -1,0 +1,2669 @@
+class_name SkirmishHud
+extends CanvasLayer
+## Skirmish HUD (pass 3e): status HUD (title, resources, minimap, toast,
+## restore hint, result overlay) plus ONE integrated paged CommandMenu docked
+## in the minimap band. Presentation only: the HUD emits intent signals and
+## SkirmishMatch forwards them to the authoritative world. No ScrollContainer
+## and no menu above the minimap top.
+
+signal build_button_pressed(building_id: StringName)
+signal train_button_pressed(unit_id: StringName)
+signal drill_button_pressed(building_entity_id: int, unit_id: StringName)
+signal specialize_button_pressed(specialization_id: StringName)
+signal focus_button_pressed()
+signal hud_visibility_changed(visible: bool)
+signal hud_toggle_button_pressed()
+signal research_requested(tech_id: StringName)
+signal age_advance_requested()
+signal upgrade_requested(building_entity_id: int)
+signal research_panel_toggled(open: bool)
+signal combat_log_toggled(open: bool)
+
+const DEFAULT_MAP_SUBTITLE: String = "Test Valley #317 | Aurelith vs Ironvale | Skirmish"
+const MAX_COMBAT_LOG_ENTRIES: int = 8
+const FEEDBACK_DURATION_SECONDS: float = 3.0
+const NO_SELECTION_TITLE: String = "No selection"
+const NO_SELECTION_STATUS: String = "Left-click a unit, building or resource node. Shift+drag box-selects."
+const HUD_HIDDEN_HINT_TEXT: String = "HUD hidden — H / F10 to show"
+const HUD_TOGGLE_BUTTON_TEXT: String = "Hide HUD (H)"
+const FOCUS_BUTTON_TEXT: String = "Focus selection (Space)"
+const COMBAT_LOG_BUTTON_TEXT: String = "Combat log"
+const HELP_BUTTON_TEXT: String = "Controls help"
+const DEFAULT_BOTTOM_BAND_HEIGHT: float = 216.0
+const DEFAULT_BOTTOM_MARGIN: float = 20.0
+const BAND_GAP: float = 10.0
+const RIGHT_SLOT_WIDTH: float = 44.0
+const RIGHT_SLOT_GAP: float = 8.0
+const SLOT_BUTTON_GAP: float = 4.0
+const CONTROLS_ROWS_PER_PAGE: int = 4
+const TOAST_NORMAL_TEXT := Color(0.949, 0.863, 0.596, 1.0)
+const TOAST_ERROR_TEXT := Color(1.0, 0.655, 0.596, 1.0)
+const RESULT_WIN_COLOR := Color(0.843, 0.871, 0.506, 1.0)
+const RESULT_LOSS_COLOR := Color(0.902, 0.361, 0.318, 1.0)
+const RESULT_DRAW_COLOR := Color(0.949, 0.855, 0.6, 1.0)
+const COMBAT_LOG_CATEGORY_COLORS: Dictionary = {
+	&"combat": Color(0.95, 0.62, 0.45, 1.0),
+	&"building": Color(0.86, 0.82, 0.58, 1.0),
+	&"economy": Color(0.72, 0.86, 0.55, 1.0),
+	&"age": Color(0.72, 0.74, 0.95, 1.0),
+	&"research": Color(0.66, 0.82, 0.95, 1.0),
+	&"general": Color(0.80, 0.84, 0.88, 1.0),
+}
+const COMBAT_LOG_CATEGORY_ICONS: Dictionary = {
+	&"combat": &"action.stop",
+	&"building": &"action.build",
+	&"economy": &"resource.wood",
+	&"age": &"age.outpost",
+	&"research": &"action.research",
+	&"general": &"action.log",
+}
+const CONTROLS_HELP_ROWS: Array[Dictionary] = [
+	{"key": "LMB", "icon": &"action.focus", "text": "Select / command", "tooltip": "Left-click: select a unit, building or resource node. Right-click: move or attack."},
+	{"key": "Shift", "icon": &"action.train", "text": "Add / queue", "tooltip": "Shift+click or Shift+drag adds to the selection and queues orders."},
+	{"key": "A", "icon": &"action.stop", "text": "Attack-move", "tooltip": "Attack-move: advance and engage enemies on the way."},
+	{"key": "S", "icon": &"action.stop", "text": "Stop", "tooltip": "Stop the current order."},
+	{"key": "Esc", "icon": &"action.close", "text": "Cancel / Esc — Menu", "tooltip": "Cancel placement or close the open panel; otherwise opens the pause menu."},
+	{"key": "R", "icon": &"action.prev", "text": "Restart match", "tooltip": "Restart the skirmish after the match ends."},
+	{"key": "Drag", "icon": &"action.focus", "text": "Box select", "tooltip": "Drag a box to select your units."},
+	{"key": "Space", "icon": &"action.focus", "text": "Focus selection", "tooltip": "Center the camera on the current selection."},
+	{"key": "H / F10", "icon": &"action.hud_toggle", "text": "Toggle HUD", "tooltip": "Hide or restore the HUD (H or F10)."},
+	{"key": "Wheel", "icon": &"action.next", "text": "Menu pages / zoom", "tooltip": "Mouse wheel over the command menu flips pages; over the world it zooms the camera."},
+]
+
+@onready var _root: Control = $Root
+@onready var _title_card: PanelContainer = $Root/TitleCard
+@onready var _resource_bar: PanelContainer = $Root/ResourceBar
+@onready var _feedback_toast: PanelContainer = %FeedbackToast
+@onready var _feedback_label: Label = %FeedbackLabel
+@onready var _combat_log_button: Button = %CombatLogButton
+@onready var _help_toggle_button: Button = %HelpToggleTile
+@onready var _hud_toggle_button: Button = %HudToggleTile
+@onready var _command_menu: SkirmishCommandMenu = %CommandMenu
+@onready var _minimap: SkirmishMinimap = %Minimap
+@onready var _result_overlay: Control = %ResultOverlay
+@onready var _result_title_label: Label = %ResultTitleLabel
+@onready var _result_message_label: Label = %ResultMessageLabel
+@onready var _result_prompt_label: Label = %ResultPromptLabel
+@onready var _map_subtitle_label: Label = %MapSubtitleLabel
+@onready var _wood_icon: TextureRect = %WoodIcon
+@onready var _stone_icon: TextureRect = %StoneIcon
+@onready var _gold_icon: TextureRect = %GoldIcon
+@onready var _food_icon: TextureRect = %FoodIcon
+@onready var _population_icon: TextureRect = %PopulationIcon
+@onready var _wood_label: Label = %WoodLabel
+@onready var _stone_label: Label = %StoneLabel
+@onready var _gold_label: Label = %GoldLabel
+@onready var _food_label: Label = %FoodLabel
+@onready var _population_label: Label = %PopulationLabel
+@onready var _hud_hidden_hint: PanelContainer = %HudHiddenHint
+@onready var _hud_hidden_hint_label: Label = %HudHiddenHintLabel
+
+
+var _world: Node3D = null
+var _building_thumbnails: BuildingThumbnailCache = null
+var _hud_visible: bool = true
+var _input_blocked: bool = false
+var _controls_visible: bool = false
+var _map_subtitle_text: String = DEFAULT_MAP_SUBTITLE
+var _wood_value: int = 0
+var _stone_value: int = 0
+var _gold_value: int = 0
+var _food_value: int = 0
+var _population_used: int = 0
+var _population_cap: int = 0
+var _resource_text: String = "Wood 0    Stone 0    Gold 0"
+var _population_text: String = "Population 0 / 0"
+var _selection_present: bool = false
+var _selection_ctx: Dictionary = {}
+var _selection_title: String = NO_SELECTION_TITLE
+var _selection_health: String = ""
+var _selection_status: String = NO_SELECTION_STATUS
+var _selection_chips: Array = []
+var _selection_overflow: int = 0
+var _build_menu_available: bool = false
+var _build_mode_id: StringName = &""
+var _build_hint_text: String = ""
+var _spec_options: Array[Dictionary] = []
+var _drill_options: Array[Dictionary] = []
+var _train_building: Variant = null
+var _train_ids: Array[StringName] = []
+var _train_queue: Array = []
+var _train_progress: float = 0.0
+var _train_queue_text: String = "Queue empty"
+var _research_entries: Array[Dictionary] = []
+var _research_active_id: StringName = &""
+var _research_active_name: String = ""
+var _research_active_progress: float = 0.0
+var _research_active_remaining: float = 0.0
+var _current_age_id: StringName = &"age.outpost"
+var _current_age_name: String = "Outpost Age"
+var _next_age_id: StringName = &""
+var _next_age_name: String = ""
+var _age_advancing: bool = false
+var _age_progress: float = 0.0
+var _age_remaining: float = 0.0
+var _age_cost_text: String = ""
+var _age_cost: Dictionary = {}
+var _age_block_text: String = ""
+var _age_can_advance: bool = false
+var _age_advance_visible: bool = true
+var _upgrade_visible: bool = false
+var _upgrade_entity_id: int = 0
+var _upgrade_text: String = "Upgrade"
+var _upgrade_target_name: String = "Upgrade"
+var _upgrade_cost: Dictionary = {}
+var _upgrade_tooltip: String = ""
+var _upgrade_reason: String = ""
+var _upgrade_upgrading: bool = false
+var _upgrade_progress: float = 0.0
+var _combat_log_open: bool = false
+var _combat_log_entry_texts: Array[String] = []
+var _combat_log_entry_categories: Array[StringName] = []
+var _feedback_text: String = ""
+var _feedback_is_error: bool = false
+var _feedback_sequence: int = 0
+var _result_visible: bool = false
+var _result_title: String = ""
+var _result_message: String = ""
+var _result_prompt_text: String = SkirmishHudFormat.RESULT_PROMPT_TEXT
+var _toast_normal_style: StyleBox = null
+var _toast_error_style: StyleBox = null
+var _active_tab: StringName = &""
+var _menu_context_key: String = ""
+
+
+func _ready() -> void:
+	_toast_normal_style = _feedback_toast.get_theme_stylebox("panel")
+	_toast_error_style = _make_toast_style()
+	_feedback_toast.visible = false
+	_result_overlay.visible = false
+	_hud_hidden_hint.visible = false
+	_setup_icons()
+	_building_thumbnails = BuildingThumbnailCache.new()
+	_building_thumbnails.name = "BuildingThumbnails"
+	add_child(_building_thumbnails)
+	_command_menu.set_thumbnail_cache(_building_thumbnails)
+	_command_menu.tile_pressed.connect(_on_menu_tile_pressed)
+	_command_menu.tab_selected.connect(_on_menu_tab_selected)
+	_command_menu.focus_pressed.connect(_on_focus_button_pressed)
+	_combat_log_button.pressed.connect(_on_combat_log_button_pressed)
+	_help_toggle_button.pressed.connect(_on_help_toggle_button_pressed)
+	_hud_toggle_button.pressed.connect(_on_hud_toggle_button_pressed)
+	_minimap.resized.connect(_apply_bottom_band_layout)
+	_root.resized.connect(_apply_bottom_band_layout)
+	_apply_map_subtitle()
+	_apply_resource_view()
+	_apply_population_view()
+	_apply_feedback_view()
+	_apply_result_view()
+	_apply_hud_visibility_view()
+	_apply_bottom_band_layout.call_deferred()
+	_refresh_command_menu()
+	if _world != null:
+		_preload_building_thumbnails()
+
+
+## Binds the HUD to the skirmish world facade for definition lookups. Safe to
+## call before or after _ready().
+func configure(world: Node3D) -> void:
+	_world = world
+	if is_node_ready():
+		_apply_bottom_band_layout()
+		_refresh_command_menu()
+		_preload_building_thumbnails()
+
+
+## Shared 3D building thumbnail cache (null before _ready()).
+func get_building_thumbnail_cache() -> BuildingThumbnailCache:
+	return _building_thumbnails
+
+
+## Warms the 3D thumbnail cache for the player's buildable roster so opening the
+## build page swaps in renders without a visible capture delay. No-op headless.
+func _preload_building_thumbnails() -> void:
+	if _building_thumbnails == null or not _building_thumbnails.is_available():
+		return
+	for building_id: StringName in _resolve_buildable_ids():
+		var definition: Variant = _lookup_definition(&"get_building_definition", building_id)
+		_building_thumbnails.preload_building(building_id, definition)
+
+
+func _make_toast_style() -> StyleBox:
+	var style: StyleBoxFlat = (_toast_normal_style as StyleBoxFlat).duplicate() as StyleBoxFlat
+	if style != null:
+		style.bg_color = Color(0.165, 0.075, 0.071, 0.95)
+		style.border_color = Color(0.878, 0.337, 0.294, 0.92)
+	return style if style != null else _toast_normal_style
+
+
+func _setup_icons() -> void:
+	_wood_icon.texture = SkirmishHudIcons.get_icon(&"resource.wood")
+	_stone_icon.texture = SkirmishHudIcons.get_icon(&"resource.stone")
+	_gold_icon.texture = SkirmishHudIcons.get_icon(&"resource.gold")
+	_food_icon.texture = SkirmishHudIcons.get_icon(&"resource.food")
+	_population_icon.texture = SkirmishHudIcons.get_icon(&"resource.population")
+	for button: Button in [_combat_log_button, _help_toggle_button, _hud_toggle_button]:
+		_style_slot_button(button)
+	_combat_log_button.icon = SkirmishHudIcons.get_icon(&"action.log")
+	_combat_log_button.tooltip_text = COMBAT_LOG_BUTTON_TEXT
+	_help_toggle_button.icon = SkirmishHudIcons.get_icon(&"action.help")
+	_help_toggle_button.tooltip_text = HELP_BUTTON_TEXT
+	_hud_toggle_button.icon = SkirmishHudIcons.get_icon(&"action.hud_toggle")
+	_hud_toggle_button.tooltip_text = HUD_TOGGLE_BUTTON_TEXT
+
+
+func _style_slot_button(button: Button) -> void:
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.expand_icon = true
+	button.text = ""
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var normal := _make_style(Color(0.086, 0.106, 0.137, 0.95), Color(0.792, 0.635, 0.353, 0.45), 1.0, 5, 4.0)
+	var hover := _make_style(Color(0.157, 0.190, 0.239, 1.0), Color(0.961, 0.855, 0.612, 0.95), 2.0, 6, 4.0)
+	var pressed := _make_style(Color(0.243, 0.208, 0.129, 1.0), Color(1.0, 0.878, 0.510, 1.0), 2.0, 6, 4.0)
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+
+
+func _make_style(bg: Color, border: Color, width: float, radius: int, pad: float) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.border_width_left = int(width)
+	style.border_width_top = int(width)
+	style.border_width_right = int(width)
+	style.border_width_bottom = int(width)
+	style.corner_radius_top_left = radius
+	style.corner_radius_top_right = radius
+	style.corner_radius_bottom_left = radius
+	style.corner_radius_bottom_right = radius
+	style.content_margin_left = pad
+	style.content_margin_right = pad
+	style.content_margin_top = pad
+	style.content_margin_bottom = pad
+	return style
+
+
+# --- Input protection --------------------------------------------------------
+
+func _input(event: InputEvent) -> void:
+	if not is_node_ready() or _input_blocked or not _hud_visible:
+		return
+	if event is InputEventMouseMotion and _result_visible:
+		get_viewport().set_input_as_handled()
+		return
+	if not (event is InputEventMouseButton):
+		return
+	var mouse_event: InputEventMouseButton = event as InputEventMouseButton
+	if _result_visible:
+		get_viewport().set_input_as_handled()
+		return
+	if _is_point_over_minimap(mouse_event.position):
+		return
+	if (
+		mouse_event.pressed
+		and (mouse_event.button_index == MOUSE_BUTTON_WHEEL_UP or mouse_event.button_index == MOUSE_BUTTON_WHEEL_DOWN)
+		and _command_menu.is_visible_in_tree()
+		and _command_menu.get_global_rect().has_point(mouse_event.position)
+	):
+		# Wheel over the integrated menu flips pages instead of zooming camera.
+		# Page flips are clamped, so consume the event even at the first/last page.
+		_command_menu.turn_page(-1 if mouse_event.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
+		get_viewport().set_input_as_handled()
+		return
+	if _is_event_over_visible_card(mouse_event):
+		if _is_event_over_gui_control(mouse_event):
+			return
+		get_viewport().set_input_as_handled()
+
+
+func _is_event_over_visible_card(mouse_event: InputEventMouseButton) -> bool:
+	if _is_point_over_visible_card(mouse_event.position):
+		return true
+	var viewport: Viewport = get_viewport()
+	if viewport == null or viewport.get_visible_rect().has_point(mouse_event.position):
+		return false
+	var canvas_position: Vector2 = viewport.get_final_transform() * mouse_event.position
+	return _is_point_over_visible_card(canvas_position)
+
+
+func _is_event_over_gui_control(mouse_event: InputEventMouseButton) -> bool:
+	if _classify_gui_target_at(_root, mouse_event.position) == 1:
+		return true
+	var viewport: Viewport = get_viewport()
+	if viewport == null:
+		return false
+	var canvas_position: Vector2 = viewport.get_final_transform() * mouse_event.position
+	if canvas_position.is_equal_approx(mouse_event.position):
+		return false
+	return _classify_gui_target_at(_root, canvas_position) == 1
+
+
+func _classify_gui_target_at(control: Control, point: Vector2) -> int:
+	if control == null or not is_instance_valid(control) or not control.is_visible_in_tree():
+		return 0
+	if not control.get_global_rect().has_point(point):
+		return 0
+	for child: Node in control.get_children():
+		if child is Control:
+			var child_kind: int = _classify_gui_target_at(child as Control, point)
+			if child_kind != 0:
+				return child_kind
+	if control.mouse_filter == Control.MOUSE_FILTER_IGNORE:
+		return 0
+	if control is BaseButton and (control as BaseButton).disabled:
+		return 2
+	if control.mouse_filter == Control.MOUSE_FILTER_STOP:
+		return 1
+	return 0
+
+
+func _is_point_over_visible_card(point: Vector2) -> bool:
+	if not _hud_visible:
+		return false
+	for card: Control in [
+		_title_card, _resource_bar, _command_menu, _minimap, _combat_log_button,
+		_help_toggle_button, _hud_toggle_button, _feedback_toast, _result_overlay,
+	]:
+		if card != null and card.is_visible_in_tree() and card.get_global_rect().has_point(point):
+			return true
+	return false
+
+
+func _is_point_over_minimap(point: Vector2) -> bool:
+	return _minimap != null and _minimap.is_visible_in_tree() and _minimap.get_global_rect().has_point(point)
+
+
+# --- Minimap-band layout -----------------------------------------------------
+
+func get_viewport_size() -> Vector2:
+	if is_node_ready() and get_viewport() != null:
+		return get_viewport().get_visible_rect().size
+	return Vector2(1600.0, 900.0)
+
+
+func get_bottom_band_metrics() -> Dictionary:
+	var viewport_size: Vector2 = get_viewport_size()
+	var minimap_rect := Rect2(
+		Vector2(20.0, viewport_size.y - DEFAULT_BOTTOM_MARGIN - DEFAULT_BOTTOM_BAND_HEIGHT),
+		Vector2(200.0, DEFAULT_BOTTOM_BAND_HEIGHT)
+	)
+	if is_node_ready() and _minimap != null and _minimap.size.x > 0.0 and _minimap.size.y > 0.0:
+		minimap_rect = _minimap.get_global_rect()
+	return {
+		"top": minimap_rect.position.y,
+		"bottom": minimap_rect.end.y,
+		"height": minimap_rect.size.y,
+		"bottom_margin": viewport_size.y - minimap_rect.end.y,
+		"left": minimap_rect.position.x,
+		"minimap_right": minimap_rect.end.x,
+	}
+
+
+func _apply_bottom_band_layout() -> void:
+	if not is_node_ready():
+		return
+	var viewport_size: Vector2 = get_viewport_size()
+	var minimap_rect: Rect2 = _minimap.get_global_rect() if _minimap.size.x > 0.0 else Rect2(
+		Vector2(20.0, viewport_size.y - DEFAULT_BOTTOM_MARGIN - DEFAULT_BOTTOM_BAND_HEIGHT),
+		Vector2(200.0, DEFAULT_BOTTOM_BAND_HEIGHT)
+	)
+	var band_height: float = minimap_rect.size.y
+	var band_top_offset: float = minimap_rect.position.y - viewport_size.y
+	if _command_menu != null:
+		var slot_left: float = viewport_size.x - 20.0 - RIGHT_SLOT_WIDTH
+		var menu_left: float = minimap_rect.end.x + BAND_GAP
+		var menu_right: float = slot_left - RIGHT_SLOT_GAP
+		_command_menu.offset_left = menu_left
+		_command_menu.offset_right = menu_right
+		_command_menu.offset_top = band_top_offset
+		_command_menu.offset_bottom = band_top_offset + band_height
+		_command_menu.custom_minimum_size = Vector2(maxf(menu_right - menu_left, 0.0), band_height)
+	# In-band right slot: log toggle, help toggle, HUD toggle stacked top-down.
+	var slot_buttons: Array[Button] = [_combat_log_button, _help_toggle_button, _hud_toggle_button]
+	for index: int in range(slot_buttons.size()):
+		var button: Button = slot_buttons[index]
+		if button == null:
+			continue
+		var top_y: float = minimap_rect.position.y + float(index) * (RIGHT_SLOT_WIDTH + SLOT_BUTTON_GAP)
+		button.offset_left = -(20.0 + RIGHT_SLOT_WIDTH)
+		button.offset_right = -20.0
+		button.offset_top = top_y - viewport_size.y
+		button.offset_bottom = top_y - viewport_size.y + RIGHT_SLOT_WIDTH
+	_apply_top_band_layout()
+
+
+## Wraps the map/nation subtitle onto a second line on narrow viewports so the
+## TitleCard never collides with the centred ResourceBar (e.g. 1280x720).
+func _apply_top_band_layout() -> void:
+	if not is_node_ready() or _title_card == null or _resource_bar == null or _map_subtitle_label == null:
+		return
+	var viewport_width: float = get_viewport_size().x
+	var resource_width: float = maxf(_resource_bar.size.x, _resource_bar.get_combined_minimum_size().x)
+	var resource_left: float = viewport_width * 0.5 - resource_width * 0.5
+	var max_title_width: float = maxf(resource_left - 12.0 - 20.0, 180.0)
+	var natural: float = 0.0
+	var font: Font = _map_subtitle_label.get_theme_font(&"font")
+	if font != null:
+		var font_size: int = _map_subtitle_label.get_theme_font_size(&"font_size")
+		natural = font.get_string_size(_map_subtitle_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size).x
+	var wrap: bool = natural + 34.0 > max_title_width
+	_title_card.custom_minimum_size.x = max_title_width if wrap else 0.0
+	_map_subtitle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
+	_map_subtitle_label.custom_minimum_size.x = max_title_width - 34.0 if wrap else 0.0
+
+
+# --- Map / resources / population --------------------------------------------
+
+func set_map_name(map_name: String) -> void:
+	_map_subtitle_text = map_name if not map_name.strip_edges().is_empty() else DEFAULT_MAP_SUBTITLE
+	_apply_map_subtitle()
+
+
+func get_map_name() -> String:
+	return _map_subtitle_text
+
+
+func _apply_map_subtitle() -> void:
+	if _map_subtitle_label != null:
+		_map_subtitle_label.text = _map_subtitle_text
+	_apply_top_band_layout()
+
+
+func update_resources(wood: int, stone: int, gold: int, food: int = -1) -> void:
+	_wood_value = maxi(wood, 0)
+	_stone_value = maxi(stone, 0)
+	_gold_value = maxi(gold, 0)
+	if food >= 0:
+		_food_value = maxi(food, 0)
+	_resource_text = SkirmishHudFormat.format_resources(_wood_value, _stone_value, _gold_value, food)
+	_apply_resource_view()
+	_refresh_command_menu()
+
+
+func update_food(food: int) -> void:
+	_food_value = maxi(food, 0)
+	_resource_text = SkirmishHudFormat.format_resources(_wood_value, _stone_value, _gold_value, _food_value)
+	_apply_resource_view()
+	_refresh_command_menu()
+
+
+func get_food_value() -> int:
+	return _food_value
+
+
+func update_population(used: int, cap: int) -> void:
+	_population_used = maxi(used, 0)
+	_population_cap = maxi(cap, 0)
+	_population_text = SkirmishHudFormat.format_population(_population_used, _population_cap)
+	_apply_population_view()
+	_refresh_command_menu()
+
+
+func _apply_resource_view() -> void:
+	if _wood_label == null:
+		return
+	_wood_label.text = "Wood %d" % _wood_value
+	_stone_label.text = "Stone %d" % _stone_value
+	_gold_label.text = "Gold %d" % _gold_value
+	_food_label.text = "Food %d" % _food_value
+
+
+func _apply_population_view() -> void:
+	if _population_label != null:
+		_population_label.text = _population_text
+
+
+func get_resource_text() -> String:
+	return _resource_text
+
+
+func get_population_text() -> String:
+	return _population_text
+
+
+func get_resource_icon_texture(resource_key: StringName) -> Texture2D:
+	return SkirmishHudIcons.get_icon(StringName("resource.%s" % String(resource_key)))
+
+
+func get_resource_icons() -> Dictionary:
+	var icons: Dictionary = {}
+	for key: StringName in [&"wood", &"stone", &"gold", &"food", &"population"]:
+		icons[key] = get_resource_icon_texture(key)
+	return icons
+
+
+# --- HUD visibility / controls toggles ---------------------------------------
+
+func set_hud_visible(visible_now: bool) -> void:
+	if _hud_visible == visible_now:
+		return
+	_hud_visible = visible_now
+	if is_node_ready():
+		_apply_hud_visibility_view()
+	hud_visibility_changed.emit(_hud_visible)
+
+
+func toggle_hud() -> bool:
+	set_hud_visible(not _hud_visible)
+	return _hud_visible
+
+
+func is_hud_visible() -> bool:
+	return _hud_visible
+
+
+func get_hud_root() -> Control:
+	return _root
+
+
+func get_hud_hidden_hint() -> Control:
+	return _hud_hidden_hint
+
+
+func get_hud_hidden_hint_text() -> String:
+	return HUD_HIDDEN_HINT_TEXT
+
+
+func get_hud_toggle_button() -> Button:
+	return _hud_toggle_button
+
+
+func get_hud_toggle_button_text() -> String:
+	return HUD_TOGGLE_BUTTON_TEXT
+
+
+func press_hud_toggle_button() -> bool:
+	if not is_node_ready() or _hud_toggle_button == null:
+		return false
+	_hud_toggle_button.pressed.emit()
+	return true
+
+
+func set_input_blocked(blocked: bool) -> void:
+	_input_blocked = blocked
+
+
+func set_controls_visible(visible_now: bool) -> void:
+	if _controls_visible == visible_now:
+		return
+	_controls_visible = visible_now
+	if visible_now:
+		_combat_log_open = false
+	_refresh_command_menu()
+
+
+func is_controls_card_visible() -> bool:
+	return _controls_visible
+
+
+func get_help_toggle_button() -> Button:
+	return _help_toggle_button
+
+
+func _apply_hud_visibility_view() -> void:
+	_root.visible = _hud_visible
+	_hud_hidden_hint.visible = not _hud_visible
+	if not _hud_visible:
+		_root.visible = false
+		return
+	_apply_result_view()
+
+
+func _apply_result_view() -> void:
+	if _result_overlay == null:
+		return
+	_result_overlay.visible = _hud_visible and _result_visible
+	_result_title_label.text = _result_title
+	_result_message_label.text = _result_message
+	_result_prompt_label.text = _result_prompt_text
+	var color: Color = RESULT_DRAW_COLOR
+	var upper: String = _result_title.to_upper()
+	if upper.contains("VICTORY") or upper.contains("WIN"):
+		color = RESULT_WIN_COLOR
+	elif upper.contains("DEFEAT") or upper.contains("LOSS"):
+		color = RESULT_LOSS_COLOR
+	_result_title_label.add_theme_color_override("font_color", color)
+
+
+func _on_hud_toggle_button_pressed() -> void:
+	hud_toggle_button_pressed.emit()
+
+
+func _on_help_toggle_button_pressed() -> void:
+	set_controls_visible(not _controls_visible)
+
+
+# --- Selection summary / context ---------------------------------------------
+
+## Legacy/simple selection API: title, health text and status text only.
+func set_selection_summary(title: String, health_text: String, status_text: String) -> void:
+	_selection_present = true
+	_selection_title = title if not title.strip_edges().is_empty() else NO_SELECTION_TITLE
+	_selection_health = health_text
+	_selection_status = status_text
+	_selection_ctx = {}
+	var next_key: String = "legacy:%s:%s" % [_selection_title, health_text]
+	if next_key != _menu_context_key:
+		_menu_context_key = next_key
+		_active_tab = &""
+	_refresh_command_menu()
+
+
+func clear_selection_summary() -> void:
+	_selection_present = false
+	_selection_ctx = {}
+	_selection_title = NO_SELECTION_TITLE
+	_selection_health = ""
+	_selection_status = NO_SELECTION_STATUS
+	_refresh_command_menu()
+
+
+## Rich selection snapshot from SkirmishMatch. Keys (all optional):
+## `empty`, `kind`, `owner`, `context_key`, `icon_key`, `kicker`, `title`,
+## `hp_current`, `hp_max`, `health_text`, `status`, `status_tooltip`,
+## `has_own_worker`, `building_id`, `building_entity_id`, `constructed`,
+## `build_progress`, `show_focus`, `chips` (Array of {icon_key, unit_id, label}).
+func set_selection_context(context: Dictionary) -> void:
+	_selection_ctx = context.duplicate(true)
+	_selection_present = not bool(_selection_ctx.get("empty", false))
+	if not _selection_present:
+		_selection_ctx = {}
+		_selection_title = NO_SELECTION_TITLE
+		_selection_health = ""
+		_selection_status = NO_SELECTION_STATUS
+		_selection_chips = []
+		_selection_overflow = 0
+	else:
+		_selection_title = str(_selection_ctx.get("title", _selection_title))
+		_selection_health = str(_selection_ctx.get("health_text", _selection_health))
+		_selection_status = str(_selection_ctx.get("status", _selection_status))
+		var raw_chips: Variant = _selection_ctx.get("chips", null)
+		if raw_chips is Array:
+			_selection_chips = (raw_chips as Array).duplicate()
+			_selection_overflow = int(_selection_ctx.get("chips_overflow", 0))
+	var next_key: String = str(_selection_ctx.get("context_key", "" if _selection_present else "empty"))
+	if next_key != _menu_context_key:
+		_menu_context_key = next_key
+		_active_tab = &""
+		if _combat_log_open:
+			_combat_log_open = false
+			combat_log_toggled.emit(false)
+	_refresh_command_menu()
+
+
+func get_selection_title() -> String:
+	return _selection_title
+
+
+func get_selection_health_text() -> String:
+	return _selection_health
+
+
+func get_selection_status_text() -> String:
+	return _selection_status
+
+
+func get_selection_text() -> String:
+	if not _selection_present:
+		return NO_SELECTION_TITLE
+	var parts: Array[String] = [_selection_title]
+	if not _selection_health.is_empty():
+		parts.append(_selection_health)
+	if not _selection_status.is_empty():
+		parts.append(_selection_status)
+	return "  ·  ".join(parts)
+
+
+func set_selection_chips(chips: Array, overflow: int = 0) -> void:
+	_selection_chips = chips.duplicate(true)
+	_selection_overflow = maxi(overflow, 0)
+	_refresh_command_menu()
+
+
+func get_selection_chips() -> Array[Control]:
+	var result: Array[Control] = []
+	if not is_node_ready():
+		return result
+	for index: int in range(_selection_chips.size()):
+		var button: Button = _command_menu.get_tile_button("multi:%d" % index)
+		if button != null:
+			result.append(button)
+	return result
+
+
+func get_selection_chip_count() -> int:
+	return _selection_chips.size()
+
+
+func get_selection_overflow_count() -> int:
+	return _selection_overflow
+
+
+func get_selection_chip_icon(unit_id: StringName) -> Texture2D:
+	return SkirmishHudIcons.get_icon(unit_id)
+
+
+# --- Build menu API ----------------------------------------------------------
+
+## Contextual build availability: true only while at least one own Worker is
+## selected and the match is live. Disabling clears an active build mode.
+func set_build_menu_available(available: bool) -> void:
+	if _build_menu_available == available:
+		return
+	_build_menu_available = available
+	if not available:
+		_build_mode_id = &""
+	_refresh_command_menu()
+
+
+func is_build_menu_available() -> bool:
+	return _build_menu_available
+
+
+func is_build_bar_visible() -> bool:
+	return is_node_ready() and _command_menu.is_visible_in_tree() and _command_menu.get_context() == &"worker"
+
+
+func get_command_menu() -> SkirmishCommandMenu:
+	return _command_menu
+
+
+func get_minimap() -> SkirmishMinimap:
+	return _minimap
+
+
+func is_command_menu_visible() -> bool:
+	return is_node_ready() and _command_menu.is_visible_in_tree()
+
+
+## Legacy alias: the integrated CommandMenu hosts the old selection panel.
+func is_selection_panel_visible() -> bool:
+	return is_command_menu_visible()
+
+
+func get_command_menu_context() -> StringName:
+	return _command_menu.get_context() if is_node_ready() else &""
+
+
+func get_active_tab() -> StringName:
+	if is_node_ready() and _command_menu != null:
+		var menu_tab: StringName = _command_menu.get_active_tab()
+		if menu_tab != &"":
+			return menu_tab
+	return _active_tab
+
+
+func select_command_tab(tab_id: StringName) -> void:
+	_active_tab = tab_id
+	_refresh_command_menu()
+
+
+func get_build_button_ids() -> Array[StringName]:
+	var ids: Array[StringName] = []
+	for tile_id: String in _command_menu.get_all_tile_ids():
+		if tile_id.begins_with("building."):
+			ids.append(StringName(tile_id))
+	return ids
+
+
+func get_build_button(building_id: StringName) -> Button:
+	if not is_node_ready():
+		return null
+	return _command_menu.get_tile_button(String(building_id))
+
+
+func press_build_button(building_id: StringName) -> bool:
+	var button: Button = get_build_button(building_id)
+	if button == null or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
+
+
+func set_build_mode_active(building_id: StringName) -> void:
+	_build_mode_id = building_id
+	_refresh_command_menu()
+
+
+func is_build_mode_active() -> bool:
+	return _build_mode_id != &""
+
+
+func get_build_mode_id() -> StringName:
+	return _build_mode_id
+
+
+func set_build_hint(text: String) -> void:
+	_build_hint_text = text
+	_refresh_command_menu()
+
+
+func get_build_hint_text() -> String:
+	return _build_hint_text
+
+
+## Legacy summary string ("Name\ncost") for the build tile; tiles themselves
+## are icon-first and carry cost mini-badges + tooltips.
+func get_build_button_text(building_id: StringName) -> String:
+	return SkirmishHudFormat.format_build_button_text(_building_display_name(building_id), get_building_cost(building_id))
+
+
+func get_train_button_text(unit_id: StringName) -> String:
+	var definition: Variant = _lookup_definition(&"get_unit_definition", unit_id)
+	return SkirmishHudFormat.format_train_button_text(_unit_display_name(unit_id), _definition_cost(definition))
+
+
+func get_tile_button(tile_id: String) -> Button:
+	return _command_menu.get_tile_button(tile_id) if is_node_ready() else null
+
+
+func get_tile_tooltip(tile_id: String) -> String:
+	return _command_menu.get_tile_tooltip(tile_id) if is_node_ready() else ""
+
+
+func get_building_cost(building_id: StringName) -> Dictionary:
+	var definition: Variant = _lookup_definition(&"get_building_definition", building_id)
+	if definition != null and definition.has_method("get_cost"):
+		var cost: Variant = definition.call("get_cost")
+		if cost is Dictionary:
+			return (cost as Dictionary).duplicate()
+	return {}
+
+
+# --- Train options -----------------------------------------------------------
+
+## Feeds the selected building's training roster; the Train tab appears only
+## for a constructed own building with a non-empty roster.
+func show_train_options(building: Variant) -> void:
+	var trains_list: Array[StringName] = []
+	if building != null and _is_object_alive(building) and bool(building.call("is_constructed")):
+		var definition: Variant = building.call("get_definition")
+		if definition != null:
+			var trains: Variant = definition.get("trains")
+			if trains is Array:
+				for unit_id: Variant in trains as Array:
+					var parsed_id: StringName = StringName(str(unit_id))
+					if _is_unit_ownable(parsed_id):
+						trains_list.append(parsed_id)
+	var changed: bool = building != _train_building or trains_list != _train_ids
+	_train_building = building
+	_train_ids = trains_list
+	if changed:
+		_train_queue = []
+		_train_progress = 0.0
+		_train_queue_text = "Queue empty"
+	_refresh_command_menu()
+
+
+## True for shared units and the local player's own nation-unique units.
+func _is_unit_ownable(unit_id: StringName) -> bool:
+	var owner_nation: NationDefinition = NationRegistry.get_item_owner_nation(unit_id)
+	if owner_nation == null:
+		return true
+	var own_raw: Variant = _world_call(&"get_player_nation_id", [1])
+	if own_raw == null:
+		return true
+	return StringName(str(own_raw)) == owner_nation.nation_id
+
+
+func get_train_button_ids() -> Array[StringName]:
+	return _train_ids.duplicate()
+
+
+func get_train_button(unit_id: StringName) -> Button:
+	if not is_node_ready():
+		return null
+	return _command_menu.get_tile_button(String(unit_id))
+
+
+func press_train_button(unit_id: StringName) -> bool:
+	var button: Button = get_train_button(unit_id)
+	if button == null or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
+
+
+func is_train_panel_visible() -> bool:
+	return is_node_ready() and _command_menu.is_visible_in_tree() and _command_menu.get_active_tab() == &"train"
+
+
+func update_training_queue(queue: Array, progress: float) -> void:
+	_train_queue = queue.duplicate(true)
+	_train_progress = clampf(progress, 0.0, 1.0) if not queue.is_empty() else 0.0
+	var names: Dictionary = {}
+	for unit_id: StringName in _train_ids:
+		names[unit_id] = _unit_display_name(unit_id)
+	_train_queue_text = SkirmishHudFormat.format_short_queue_text(_train_queue, _train_progress, names)
+	_refresh_command_menu()
+
+
+func get_queue_text() -> String:
+	return _train_queue_text
+
+
+func get_progress_value() -> float:
+	return _train_progress
+
+
+# --- Worker actions: specialization + drill ----------------------------------
+
+func show_worker_actions(spec_options: Array, drill_options: Array) -> void:
+	var next_specs: Array[Dictionary] = []
+	for option: Variant in spec_options:
+		if option is Dictionary:
+			next_specs.append((option as Dictionary).duplicate(true))
+	var next_drills: Array[Dictionary] = []
+	for option: Variant in drill_options:
+		if option is Dictionary:
+			next_drills.append((option as Dictionary).duplicate(true))
+	if next_specs == _spec_options and next_drills == _drill_options:
+		return
+	_spec_options = next_specs
+	_drill_options = next_drills
+	_refresh_command_menu()
+
+
+func get_specialize_button_ids() -> Array[StringName]:
+	var ids: Array[StringName] = []
+	for option: Dictionary in _spec_options:
+		ids.append(StringName(str(option.get("spec_id", &""))))
+	return ids
+
+
+func get_specialize_button(spec_id: StringName) -> Button:
+	if not is_node_ready():
+		return null
+	return _command_menu.get_tile_button("spec:%s" % String(spec_id))
+
+
+func press_specialize_button(spec_id: StringName) -> bool:
+	var button: Button = get_specialize_button(spec_id)
+	if button == null or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
+
+
+## Specialize tiles currently materialized on the active Worker page.
+func get_specialize_buttons() -> Array[Button]:
+	var buttons: Array[Button] = []
+	if not is_node_ready():
+		return buttons
+	for spec_id: StringName in get_specialize_button_ids():
+		var button: Button = get_specialize_button(spec_id)
+		if button != null:
+			buttons.append(button)
+	return buttons
+
+
+## Legacy label ("Farmer · +60% wood") from the live specialize options.
+func get_specialize_button_text(spec_id: StringName) -> String:
+	for option: Dictionary in _spec_options:
+		if StringName(str(option.get("spec_id", &""))) == spec_id:
+			return SkirmishHudFormat.format_specialize_button_text(
+				str(option.get("display_name", String(spec_id))),
+				str(option.get("bonus_summary", ""))
+			)
+	return ""
+
+
+## Drill tiles currently materialized on the active Worker page.
+func get_drill_buttons() -> Array[Button]:
+	var buttons: Array[Button] = []
+	if not is_node_ready():
+		return buttons
+	for option: Dictionary in _drill_options:
+		var button: Button = _command_menu.get_tile_button(_drill_tile_id(option))
+		if button != null:
+			buttons.append(button)
+	return buttons
+
+
+## Legacy label ("Drill Swordsman · Barracks (36 wood, 12 gold)") from options.
+func get_drill_button_text(building_entity_id: int, unit_id: StringName) -> String:
+	for option: Dictionary in _drill_options:
+		if int(option.get("building_entity_id", 0)) != building_entity_id:
+			continue
+		if StringName(str(option.get("unit_id", &""))) != unit_id:
+			continue
+		var raw_cost: Variant = option.get("cost", {})
+		var cost: Dictionary = raw_cost as Dictionary if raw_cost is Dictionary else {}
+		return SkirmishHudFormat.format_drill_button_text(
+			str(option.get("unit_name", String(unit_id))),
+			str(option.get("building_name", "")),
+			cost
+		)
+	return ""
+
+
+func _drill_tile_id(option: Dictionary) -> String:
+	return "drill:%d:%s" % [int(option.get("building_entity_id", 0)), String(option.get("unit_id", &""))]
+
+
+func get_drill_options() -> Array[Dictionary]:
+	return _drill_options.duplicate(true)
+
+
+func get_drill_button(building_entity_id: int, unit_id: StringName) -> Button:
+	if not is_node_ready():
+		return null
+	return _command_menu.get_tile_button("drill:%d:%s" % [building_entity_id, String(unit_id)])
+
+
+func press_drill_button(building_entity_id: int, unit_id: StringName) -> bool:
+	var button: Button = get_drill_button(building_entity_id, unit_id)
+	if button == null or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
+
+
+# --- Progression snapshots (building-hosted; no global controls) -------------
+
+func update_age_status(status: Dictionary) -> void:
+	var age_id: Variant = status.get("current_age_id", _current_age_id)
+	if age_id != null and StringName(str(age_id)) != &"":
+		_current_age_id = StringName(str(age_id))
+	var age_name: String = str(status.get("current_age_name", _current_age_name)).strip_edges()
+	if not age_name.is_empty():
+		_current_age_name = age_name
+	_next_age_id = StringName(str(status.get("next_age_id", String(_next_age_id))))
+	_next_age_name = str(status.get("next_age_name", _next_age_name)).strip_edges()
+	_age_advancing = bool(status.get("advancing", _age_advancing))
+	_age_progress = clampf(float(status.get("progress", _age_progress)), 0.0, 1.0)
+	_age_remaining = maxf(float(status.get("remaining", _age_remaining)), 0.0)
+	_age_cost_text = str(status.get("cost_text", _age_cost_text)).strip_edges()
+	var raw_cost: Variant = status.get("cost", null)
+	if raw_cost is Dictionary:
+		_age_cost = (raw_cost as Dictionary).duplicate()
+	elif _age_cost.is_empty() and not _age_cost_text.is_empty():
+		_age_cost = {}
+	_age_can_advance = bool(status.get("can_advance", _age_can_advance))
+	_age_block_text = str(status.get("block_reason_text", _age_block_text)).strip_edges()
+	if status.has("advance_visible"):
+		_age_advance_visible = bool(status.get("advance_visible"))
+	_refresh_command_menu()
+
+
+func get_current_age_name() -> String:
+	return _current_age_name
+
+
+func get_current_age_id() -> StringName:
+	return _current_age_id
+
+
+func get_next_age_name() -> String:
+	return _next_age_name
+
+
+func is_age_advancing() -> bool:
+	return _age_advancing
+
+
+func get_age_progress_value() -> float:
+	return _age_progress
+
+
+func get_age_icon_key() -> StringName:
+	if _next_age_id != &"" and SkirmishHudIcons.is_known_key(_next_age_id):
+		return _next_age_id
+	if _current_age_id != &"" and SkirmishHudIcons.is_known_key(_current_age_id):
+		return _current_age_id
+	return &"age.outpost"
+
+
+func press_age_button() -> bool:
+	if not is_node_ready():
+		return false
+	var tile_id: String = _age_tile_id()
+	var button: Button = _command_menu.get_tile_button(tile_id)
+	if button == null or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
+
+
+func current_age_button_text() -> String:
+	if _age_advancing:
+		var target_name: String = _next_age_name if not _next_age_name.is_empty() else "Advancing"
+		return "%s %d%%" % [target_name, int(round(_age_progress * 100.0))]
+	return _current_age_name
+
+
+func get_age_tile_id() -> String:
+	return _age_tile_id()
+
+
+func _age_tile_id() -> String:
+	if _next_age_id != &"":
+		return "age:%s" % String(_next_age_id)
+	return "age:max"
+
+
+## Research snapshot: `entries` each carry tech_id, display_name, description,
+## cost, cost_text, status (researched/active/available/locked), status_text,
+## host_building_id, icon_key. Research tiles are shown only inside the host
+## building's Research tab.
+func update_research_snapshot(snapshot: Dictionary) -> void:
+	_research_active_id = StringName(str(snapshot.get("active_id", &"")))
+	_research_active_name = str(snapshot.get("active_name", "")).strip_edges()
+	_research_active_progress = clampf(float(snapshot.get("active_progress", 0.0)), 0.0, 1.0)
+	_research_active_remaining = maxf(float(snapshot.get("active_remaining", 0.0)), 0.0)
+	var raw_entries: Variant = snapshot.get("entries", [])
+	_research_entries.clear()
+	if raw_entries is Array:
+		for raw_entry: Variant in raw_entries as Array:
+			if raw_entry is Dictionary:
+				_research_entries.append((raw_entry as Dictionary).duplicate(true))
+	_refresh_command_menu()
+
+
+func get_research_row_ids_for_building(building_id: StringName) -> Array[StringName]:
+	return _host_building_tech_ids(building_id)
+
+
+func press_research_tile(tech_id: StringName) -> bool:
+	if not is_node_ready():
+		return false
+	var button: Button = _command_menu.get_tile_button(String(tech_id))
+	if button == null or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
+
+
+func get_active_research_text() -> String:
+	if _research_active_id == &"":
+		return ""
+	return _research_active_name
+
+
+# --- Building upgrade (shown only in the selected building's Upgrade tab) ----
+
+func show_upgrade_option(
+	building_entity_id: int,
+	target_name: String,
+	cost: Dictionary,
+	upgrading: bool = false,
+	progress: float = 0.0,
+	reason_text: String = ""
+) -> void:
+	if building_entity_id <= 0 or target_name.strip_edges().is_empty() or not _selection_present:
+		hide_upgrade_option()
+		return
+	_upgrade_visible = true
+	_upgrade_entity_id = building_entity_id
+	_upgrade_target_name = target_name.strip_edges()
+	_upgrade_cost = cost.duplicate(true)
+	_upgrade_upgrading = upgrading
+	_upgrade_progress = clampf(progress, 0.0, 1.0)
+	_upgrade_reason = reason_text.strip_edges()
+	if upgrading:
+		_upgrade_text = "Upgrading → %s  %d%%" % [
+			_upgrade_target_name, int(round(_upgrade_progress * 100.0)),
+		]
+		_upgrade_tooltip = "Upgrade to %s in progress." % _upgrade_target_name
+	else:
+		_upgrade_text = "Upgrade → %s (%s)" % [
+			_upgrade_target_name, SkirmishHudFormat.format_compact_cost(_upgrade_cost),
+		]
+		_upgrade_tooltip = "Upgrade to %s — %s" % [
+			_upgrade_target_name, SkirmishHudFormat.format_cost(_upgrade_cost),
+		]
+		if not _upgrade_reason.is_empty():
+			_upgrade_tooltip = "%s  ·  %s" % [_upgrade_tooltip, _upgrade_reason]
+	_refresh_command_menu()
+
+
+func hide_upgrade_option() -> void:
+	var changed: bool = _upgrade_visible or _upgrade_entity_id != 0
+	_upgrade_visible = false
+	_upgrade_entity_id = 0
+	if changed:
+		_refresh_command_menu()
+
+
+func get_upgrade_button() -> Button:
+	if not is_node_ready():
+		return null
+	return _command_menu.get_tile_button("upgrade")
+
+
+func get_upgrade_button_text() -> String:
+	return _upgrade_text
+
+
+func get_upgrade_entity_id() -> int:
+	return _upgrade_entity_id if _upgrade_visible else 0
+
+
+func is_upgrade_option_visible() -> bool:
+	return _upgrade_visible
+
+
+func press_upgrade_button() -> bool:
+	var button: Button = get_upgrade_button()
+	if button == null or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
+
+
+# --- Combat log (paged inside the CommandMenu) -------------------------------
+
+## Replaces the combat-log entries (keeps the newest 8).
+func update_combat_log(entries: Array) -> void:
+	_combat_log_entry_texts.clear()
+	_combat_log_entry_categories.clear()
+	for raw_entry: Variant in entries:
+		if raw_entry is Dictionary:
+			var entry: Dictionary = raw_entry as Dictionary
+			var text: String = str(entry.get("text", "")).strip_edges()
+			if text.is_empty():
+				continue
+			_combat_log_entry_texts.append(text)
+			_combat_log_entry_categories.append(StringName(str(entry.get("category", &"general"))))
+		else:
+			var plain: String = str(raw_entry).strip_edges()
+			if plain.is_empty():
+				continue
+			_combat_log_entry_texts.append(plain)
+			_combat_log_entry_categories.append(&"general")
+	while _combat_log_entry_texts.size() > MAX_COMBAT_LOG_ENTRIES:
+		_combat_log_entry_texts.pop_front()
+		_combat_log_entry_categories.pop_front()
+	if _combat_log_open:
+		_refresh_command_menu()
+
+
+func get_combat_log_button() -> Button:
+	return _combat_log_button
+
+
+func is_combat_log_open() -> bool:
+	return _combat_log_open
+
+
+func set_combat_log_open(open: bool) -> void:
+	if _combat_log_open == open:
+		return
+	_combat_log_open = open
+	if open:
+		_controls_visible = false
+	_refresh_command_menu()
+	combat_log_toggled.emit(_combat_log_open)
+
+
+func toggle_combat_log() -> bool:
+	set_combat_log_open(not _combat_log_open)
+	return _combat_log_open
+
+
+func close_secondary_panel() -> bool:
+	if _combat_log_open:
+		set_combat_log_open(false)
+		return true
+	return false
+
+
+## Legacy compat: closes the in-menu combat log panel.
+func close_research_panel() -> bool:
+	return close_secondary_panel()
+
+
+func get_combat_log_entry_texts() -> Array[String]:
+	return _combat_log_entry_texts.duplicate()
+
+
+func press_combat_log_button() -> bool:
+	if not is_node_ready() or _combat_log_button == null:
+		return false
+	_combat_log_button.pressed.emit()
+	return true
+
+
+func _on_combat_log_button_pressed() -> void:
+	toggle_combat_log()
+
+
+# --- Focus button / feedback / result ----------------------------------------
+
+func get_focus_button() -> Button:
+	if not is_node_ready():
+		return null
+	return _command_menu.get_focus_button()
+
+
+func get_focus_button_text() -> String:
+	return FOCUS_BUTTON_TEXT
+
+
+func press_focus_button() -> bool:
+	var button: Button = get_focus_button()
+	if button == null or not button.visible or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
+
+
+func _on_focus_button_pressed() -> void:
+	focus_button_pressed.emit()
+
+
+func show_feedback(message: String, is_error: bool = false) -> void:
+	_feedback_sequence += 1
+	_feedback_text = message
+	_feedback_is_error = is_error
+	_apply_feedback_view()
+	if not message.is_empty():
+		_schedule_feedback_clear(_feedback_sequence)
+
+
+func _apply_feedback_view() -> void:
+	if _feedback_toast == null:
+		return
+	_feedback_toast.visible = not _feedback_text.is_empty()
+	_feedback_label.text = _feedback_text
+	_feedback_label.add_theme_color_override("font_color", TOAST_ERROR_TEXT if _feedback_is_error else TOAST_NORMAL_TEXT)
+	var style: StyleBox = _toast_error_style if _feedback_is_error else _toast_normal_style
+	if style != null:
+		_feedback_toast.add_theme_stylebox_override("panel", style)
+
+
+func get_feedback_text() -> String:
+	return _feedback_text
+
+
+func is_feedback_error() -> bool:
+	return _feedback_is_error
+
+
+func is_feedback_visible() -> bool:
+	return _feedback_toast != null and _feedback_toast.visible
+
+
+func _schedule_feedback_clear(sequence: int) -> void:
+	if not is_inside_tree():
+		return
+	var timer: SceneTreeTimer = get_tree().create_timer(FEEDBACK_DURATION_SECONDS)
+	timer.timeout.connect(_on_feedback_timeout.bind(sequence))
+
+
+func _on_feedback_timeout(sequence: int) -> void:
+	if sequence != _feedback_sequence:
+		return
+	if _feedback_is_error:
+		return
+	_feedback_text = ""
+	_apply_feedback_view()
+
+
+func show_result(title: String, message: String) -> void:
+	_result_visible = true
+	_result_title = title
+	_result_message = message
+	_result_prompt_text = SkirmishHudFormat.RESULT_PROMPT_TEXT
+	if is_node_ready():
+		_apply_result_view()
+
+
+func hide_result() -> void:
+	_result_visible = false
+	if is_node_ready():
+		_apply_result_view()
+
+
+func is_result_visible() -> bool:
+	return _result_visible
+
+
+func get_result_title() -> String:
+	return _result_title
+
+
+func get_result_message() -> String:
+	return _result_message
+
+
+func get_result_prompt_text() -> String:
+	return _result_prompt_text
+
+
+func get_result_overlay() -> Control:
+	return _result_overlay
+
+
+# --- Integrated CommandMenu view builder -------------------------------------
+
+func _refresh_command_menu() -> void:
+	if not is_node_ready() or not is_instance_valid(_command_menu):
+		return
+	var view: Dictionary = _build_menu_view()
+	_command_menu.visible = bool(view.get("visible", false))
+	_command_menu.set_view(view)
+
+
+func _resolve_context() -> StringName:
+	if _combat_log_open:
+		return &"log"
+	if not _selection_present:
+		return &"controls" if _controls_visible else &"hidden"
+	var ctx: Dictionary = _selection_ctx
+	var has_own_worker: bool = bool(ctx.get("has_own_worker", false))
+	if not ctx.has("has_own_worker") and _build_menu_available:
+		has_own_worker = _selection_ctx.is_empty()
+	if has_own_worker:
+		return &"worker"
+	var kind: String = str(ctx.get("kind", ""))
+	var owner: String = str(ctx.get("owner", ""))
+	if kind == "building" or (kind.is_empty() and not _train_ids.is_empty()):
+		if owner == "own" or (owner.is_empty() and ctx.is_empty()):
+			var constructed: bool = bool(ctx.get("constructed", true))
+			if not constructed:
+				return &"building_progress"
+			return &"building"
+		return &"card"
+	if kind == "multi":
+		return &"multi"
+	if not ctx.is_empty():
+		return &"card"
+	if _build_menu_available:
+		return &"worker"
+	if not _train_ids.is_empty():
+		return &"building"
+	return &"card"
+
+
+func _context_key_for(context: StringName) -> String:
+	var base: String = str(_selection_ctx.get("context_key", ""))
+	if base.is_empty():
+		base = "%s|%s|%s" % [String(context), _selection_title, String(_active_tab)]
+	return "%s|%s" % [String(context), base]
+
+
+func _selected_building_info() -> Dictionary:
+	var ctx: Dictionary = _selection_ctx
+	var info: Dictionary = {
+		"building_id": StringName(str(ctx.get("building_id", &""))),
+		"entity_id": int(ctx.get("building_entity_id", 0)),
+		"constructed": bool(ctx.get("constructed", true)),
+		"name": str(ctx.get("title", _selection_title)),
+	}
+	if info["building_id"] == &"" and _train_building != null and _is_object_alive(_train_building):
+		var definition: Variant = _train_building.call("get_definition")
+		if definition != null:
+			info["building_id"] = StringName(str(_def_get(definition, "building_id", &"")))
+			var parsed_name: String = str(_def_get(definition, "display_name", "")).strip_edges()
+			if not parsed_name.is_empty():
+				info["name"] = parsed_name
+		if info["entity_id"] == 0 and _train_building is Object:
+			var raw_id: Variant = _train_building.get("entity_id")
+			if raw_id is int or raw_id is float:
+				info["entity_id"] = int(raw_id)
+	return info
+
+
+func _build_header() -> Dictionary:
+	var ctx: Dictionary = _selection_ctx
+	var icon_key: StringName = StringName(str(ctx.get("icon_key", &"")))
+	var kicker: String = str(ctx.get("kicker", ""))
+	var header_name: String = str(ctx.get("title", _selection_title))
+	var hp_text: String = str(ctx.get("health_text", _selection_health))
+	var hp_current: float = float(ctx.get("hp_current", 0.0))
+	var hp_max: float = float(ctx.get("hp_max", 0.0))
+	var status: String = str(ctx.get("status", _selection_status))
+	if ctx.is_empty() and _selection_present and hp_max <= 0.0:
+		var legacy_numbers: Array[float] = _parse_health_numbers(_selection_health)
+		if legacy_numbers.size() >= 2:
+			hp_current = legacy_numbers[0]
+			hp_max = legacy_numbers[1]
+	var show_hp: bool = hp_max > 0.0
+	return {
+		"icon_key": icon_key,
+		"kicker": kicker,
+		"name": header_name,
+		"hp_current": hp_current,
+		"hp_max": hp_max,
+		"hp_text": hp_text,
+		"show_hp": show_hp,
+		"status": SkirmishHudFormat.first_line(status, 64),
+		"status_tooltip": status,
+		"show_focus": _selection_present,
+	}
+
+
+func _parse_health_numbers(text: String) -> Array[float]:
+	var out: Array[float] = []
+	var current: String = ""
+	for index: int in range(text.length()):
+		var ch: String = text.substr(index, 1)
+		if ch == "." or ch.is_valid_int():
+			current += ch
+		elif not current.is_empty():
+			out.append(float(current))
+			current = ""
+	if not current.is_empty():
+		out.append(float(current))
+	return out
+
+
+func _build_mode_header(icon_key: StringName, kicker: String, title: String, status: String) -> Dictionary:
+	return {
+		"icon_key": icon_key, "kicker": kicker, "name": title,
+		"hp_current": 0.0, "hp_max": 0.0, "hp_text": "", "show_hp": false,
+		"status": status, "status_tooltip": status, "show_focus": false,
+	}
+
+
+func _make_tab(tab_id: StringName, icon_key: StringName, tooltip: String) -> Dictionary:
+	return {"id": tab_id, "icon_key": icon_key, "tooltip": tooltip}
+
+
+func _controls_tab_button() -> Button:
+	return _command_menu.get_tab_button(&"controls")
+
+
+func _host_building_tech_ids(building_id: StringName) -> Array[StringName]:
+	var result: Array[StringName] = []
+	if building_id == &"":
+		return result
+	var raw: Variant = _world_call(&"get_technologies_for_building", [building_id])
+	if raw is Array:
+		for entry: Variant in raw as Array:
+			result.append(StringName(str(entry)))
+		return result
+	for entry: Dictionary in _research_entries:
+		var entry_host: StringName = StringName(str(entry.get("host_building_id", &"")))
+		if entry_host == building_id:
+			result.append(StringName(str(entry.get("tech_id", &""))))
+	return result
+
+
+func _age_host_building_id() -> StringName:
+	var raw: Variant = _world_call(&"get_age_host_building_id", [1])
+	if raw != null:
+		var host: StringName = StringName(str(raw))
+		if host != &"":
+			return host
+		if _next_age_name.is_empty() or not _age_advance_visible:
+			return &"building.campfire"
+		return &""
+	if _world == null:
+		return &"building.campfire"
+	return &"building.campfire"
+
+
+func _building_tabs(info: Dictionary) -> Array[Dictionary]:
+	var tabs: Array[Dictionary] = []
+	var building_id: StringName = StringName(str(info.get("building_id", &"")))
+	if not _train_ids.is_empty():
+		tabs.append(_make_tab(&"train", &"action.train", "Train"))
+	if not _host_building_tech_ids(building_id).is_empty():
+		tabs.append(_make_tab(&"research", &"action.research", "Research"))
+	if building_id != &"" and _age_host_building_id() == building_id:
+		tabs.append(_make_tab(&"age", get_age_icon_key(), "Age"))
+	var entity_id: int = int(info.get("entity_id", 0))
+	if _upgrade_visible and (_upgrade_entity_id == entity_id or entity_id <= 0):
+		tabs.append(_make_tab(&"upgrade", &"action.upgrade", "Upgrade"))
+	if _controls_visible:
+		tabs.append(_make_tab(&"controls", &"action.help", "Controls"))
+	return tabs
+
+
+func _worker_tabs() -> Array[Dictionary]:
+	var tabs: Array[Dictionary] = [
+		_make_tab(&"build", &"action.build", "Build"),
+		_make_tab(&"worker", &"action.specialize", "Worker"),
+	]
+	if _controls_visible:
+		tabs.append(_make_tab(&"controls", &"action.help", "Controls"))
+	return tabs
+
+
+func _build_menu_view() -> Dictionary:
+	var context: StringName = _resolve_context()
+	var view: Dictionary = {
+		"visible": context != &"hidden",
+		"context": context,
+		"context_key": _context_key_for(context),
+		"mode": "grid",
+		"header": {},
+		"tabs": [],
+		"active_tab": &"",
+		"tiles": [],
+		"list_key": "",
+		"detail": {},
+		"status": {},
+	}
+	if context == &"hidden":
+		view["header"] = {"icon_key": &"", "kicker": "", "name": "", "hp_text": "", "show_hp": false, "status": "", "show_focus": false}
+		return view
+	view["header"] = _build_header()
+	if context == &"log":
+		if not _selection_present:
+			view["header"] = _build_mode_header(&"action.log", "Skirmish", "Combat Log", "Newest first · Esc closes")
+		return _fill_log_view(view)
+	if context == &"controls":
+		if not _selection_present:
+			view["header"] = _build_mode_header(&"action.help", "Help", "Controls", "Keys and mouse shortcuts")
+		return _fill_controls_view(view)
+	if context == &"worker":
+		return _fill_worker_view(view)
+	if context == &"building":
+		return _fill_building_view(view)
+	if context == &"multi":
+		return _fill_multi_view(view)
+	if context == &"building_progress":
+		return _fill_building_progress_view(view)
+	return _fill_card_view(view)
+
+
+func _tab_ids(tabs: Array[Dictionary]) -> Array[StringName]:
+	var ids: Array[StringName] = []
+	for tab: Dictionary in tabs:
+		ids.append(StringName(str(tab.get("id", &""))))
+	return ids
+
+
+func _fill_worker_view(view: Dictionary) -> Dictionary:
+	var tabs: Array[Dictionary] = _worker_tabs()
+	var ids: Array[StringName] = _tab_ids(tabs)
+	var tab: StringName = _active_tab
+	if not ids.has(tab) or (tab == &"controls" and not _controls_visible):
+		tab = &"build"
+	view["tabs"] = tabs
+	view["active_tab"] = tab
+	if tab == &"worker":
+		return _fill_worker_tab(view)
+	if tab == &"controls":
+		return _fill_controls_view(view)
+	return _fill_build_tab(view)
+
+
+func _fill_build_tab(view: Dictionary) -> Dictionary:
+	var tiles: Array[Dictionary] = []
+	var ids: Array[StringName] = _resolve_buildable_ids()
+	for building_id: StringName in ids:
+		tiles.append(_make_build_tile(building_id))
+	view["mode"] = "grid"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|build|%s" % [str(view.get("context_key", "")), ",".join(_string_ids(ids))]
+	var active_name: String = ""
+	if _build_mode_id != &"":
+		active_name = _building_display_name(_build_mode_id)
+	var hint_line: String = SkirmishHudFormat.first_line(_build_hint_text, 44)
+	if _build_mode_id != &"":
+		view["detail"] = {
+			"title": active_name, "cost": get_building_cost(_build_mode_id),
+			"state": "Placing — click to cancel", "hint": "LMB place · Esc cancel",
+		}
+		view["status"] = {
+			"icon_key": _build_mode_id, "progress": -1.0,
+			"text": hint_line if not hint_line.is_empty() else "Placing %s" % active_name,
+			"tooltip": _build_hint_text, "emphasis": true,
+		}
+	else:
+		view["detail"] = {
+			"title": "Build", "cost": {}, "state": "Pick a building to place",
+			"hint": "Dimmed tiles need resources or an age",
+		}
+		view["status"] = {
+			"icon_key": &"action.build", "progress": -1.0,
+			"text": hint_line if not hint_line.is_empty() else "Pick a building to place",
+			"tooltip": _build_hint_text if not _build_hint_text.is_empty() else "Pick a building to place",
+		}
+	return view
+
+
+func _fill_worker_tab(view: Dictionary) -> Dictionary:
+	var tiles: Array[Dictionary] = []
+	var tile_ids: Array[String] = []
+	for option: Dictionary in _spec_options:
+		var spec_id: StringName = StringName(str(option.get("spec_id", &"")))
+		if spec_id == &"":
+			continue
+		var display_name: String = str(option.get("display_name", String(spec_id))).strip_edges()
+		var description: String = str(option.get("description", "")).strip_edges()
+		var bonus: String = str(option.get("bonus_summary", "")).strip_edges()
+		var drawback: String = str(option.get("drawback_summary", "")).strip_edges()
+		var terms: String = SkirmishHudFormat.format_specialization_terms(bonus, drawback)
+		var icon_key: StringName = spec_id if SkirmishHudIcons.is_known_key(spec_id) else StringName("specialization.%s" % String(spec_id))
+		var raw_cost: Variant = option.get("cost", {})
+		var cost: Dictionary = raw_cost as Dictionary if raw_cost is Dictionary else {}
+		var block: String = "" if _can_afford(cost) else _not_enough_text(cost)
+		var state_text: String = block if not block.is_empty() else (terms if not terms.is_empty() else "Click to specialize")
+		var tooltip_state: String = state_text if block.is_empty() else ("%s\n%s" % [terms, block] if not terms.is_empty() else block)
+		var tile_id: String = "spec:%s" % String(spec_id)
+		tile_ids.append(tile_id)
+		tiles.append({
+			"id": tile_id, "action": &"specialize", "icon_key": icon_key, "name": display_name,
+			"meta": {"specialization_id": spec_id},
+			"cost": cost, "state": "normal", "dim": not block.is_empty(), "disabled": false,
+			"tooltip": SkirmishHudFormat.format_tile_tooltip(display_name, cost, description, tooltip_state),
+			"state_text": state_text, "hint": terms if not block.is_empty() else "",
+		})
+	for option: Dictionary in _drill_options:
+		var building_entity_id: int = int(option.get("building_entity_id", 0))
+		var unit_id: StringName = StringName(str(option.get("unit_id", &"")))
+		if building_entity_id <= 0 or unit_id == &"":
+			continue
+		var unit_name: String = str(option.get("unit_name", String(unit_id))).strip_edges()
+		var building_name: String = str(option.get("building_name", str(option.get("building_id", "")))).strip_edges()
+		var raw_cost: Variant = option.get("cost", {})
+		var cost: Dictionary = raw_cost as Dictionary if raw_cost is Dictionary else {}
+		var block: String = ""
+		if not _bool_world_call(&"is_unit_unlocked", [1, unit_id], true):
+			block = _unlock_block_text(unit_id)
+		elif not _can_afford(cost):
+			block = _not_enough_text(cost)
+		var state_text: String = block if not block.is_empty() else "Drill at %s (%.1fs)" % [building_name, float(option.get("time", 0.0))]
+		var tile_id: String = "drill:%d:%s" % [building_entity_id, String(unit_id)]
+		tile_ids.append(tile_id)
+		tiles.append({
+			"id": tile_id, "action": &"drill", "icon_key": unit_id, "name": unit_name,
+			"meta": {"unit_id": unit_id, "building_id": building_entity_id, "building_entity_id": building_entity_id, "building_definition_id": StringName(str(option.get("building_id", &"")))},
+			"cost": cost, "state": "normal", "dim": not block.is_empty(), "disabled": false,
+			"tooltip": SkirmishHudFormat.format_tile_tooltip(unit_name, cost, "Drill at %s" % building_name, state_text),
+			"state_text": state_text, "hint": "",
+		})
+	view["mode"] = "grid"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|worker|%s" % [str(view.get("context_key", "")), ",".join(tile_ids)]
+	view["detail"] = {
+		"title": "Worker", "cost": {},
+		"state": "Specialize or drill" if not tiles.is_empty() else "No worker actions",
+		"hint": "Tiles dim until requirements are met",
+	}
+	view["status"] = {
+		"icon_key": &"action.specialize", "progress": -1.0,
+		"text": "Specialize / drill" if not tiles.is_empty() else "No worker actions yet",
+		"tooltip": "Specialize this Worker or drill a soldier at a military building.",
+	}
+	return view
+
+
+func _string_ids(ids: Array) -> Array[String]:
+	var out: Array[String] = []
+	for entry: Variant in ids:
+		out.append(str(entry))
+	return out
+
+
+func _fill_building_view(view: Dictionary) -> Dictionary:
+	var info: Dictionary = _selected_building_info()
+	var tabs: Array[Dictionary] = _building_tabs(info)
+	var ids: Array[StringName] = _tab_ids(tabs)
+	var tab: StringName = _active_tab
+	if not ids.has(tab) or (tab == &"controls" and not _controls_visible):
+		tab = &"" if ids.is_empty() else ids[0]
+	view["tabs"] = tabs
+	view["active_tab"] = tab
+	view["context_key"] = _context_key_for(&"building")
+	if tab == &"train":
+		return _fill_train_tab(view, info)
+	if tab == &"research":
+		return _fill_research_tab(view, info)
+	if tab == &"age":
+		return _fill_age_tab(view, info)
+	if tab == &"upgrade":
+		return _fill_upgrade_tab(view, info)
+	if tab == &"controls":
+		return _fill_controls_view(view)
+	return _fill_building_card(view, info)
+
+
+func _fill_building_card(view: Dictionary, info: Dictionary) -> Dictionary:
+	var ctx: Dictionary = _selection_ctx
+	var icon_key: StringName = StringName(str(ctx.get("icon_key", &"")))
+	var raw_status: String = str(ctx.get("status", _selection_status))
+	if raw_status.strip_edges().is_empty():
+		raw_status = _selection_status
+	var lines: Array[String] = _card_body_lines(raw_status, str(info.get("name", _selection_title)))
+	var rows: Array[Dictionary] = []
+	for index: int in range(lines.size()):
+		rows.append({
+			"id": "info:%d" % index, "action": &"", "icon_key": icon_key if icon_key != &"" else &"action.help",
+			"text": lines[index], "tooltip": lines[index], "key_text": "",
+			"state": "normal", "dim": false, "disabled": false,
+		})
+	view["mode"] = "list"
+	view["tiles"] = rows
+	view["list_key"] = "%s|card|%s" % [str(view.get("context_key", "")), "|".join(lines)]
+	view["detail"] = {}
+	view["status"] = {"icon_key": &"", "progress": -1.0, "text": "", "tooltip": raw_status}
+	return view
+
+
+func _fill_building_progress_view(view: Dictionary) -> Dictionary:
+	var ctx: Dictionary = _selection_ctx
+	var progress: float = clampf(float(ctx.get("build_progress", 0.0)), 0.0, 1.0)
+	var caption: String = "Under construction %s" % SkirmishHudFormat.format_progress_caption(progress)
+	var icon_key: StringName = StringName(str(ctx.get("icon_key", &"")))
+	var rows: Array[Dictionary] = [{
+		"id": "info:0", "action": &"", "icon_key": &"action.build",
+		"text": caption, "tooltip": caption, "key_text": "",
+		"state": "normal", "dim": false, "disabled": false,
+	}]
+	var hint_row: String = "Right-click with Workers to help build"
+	rows.append({
+		"id": "info:1", "action": &"", "icon_key": icon_key if icon_key != &"" else &"action.build",
+		"text": hint_row, "tooltip": hint_row, "key_text": "",
+		"state": "normal", "dim": false, "disabled": false,
+	})
+	view["mode"] = "list"
+	view["tiles"] = rows
+	view["list_key"] = "%s|build_progress" % str(view.get("context_key", ""))
+	view["detail"] = {}
+	view["status"] = {
+		"icon_key": &"action.build", "progress": progress, "text": caption,
+		"tooltip": caption, "emphasis": true,
+	}
+	return view
+
+
+func _fill_train_tab(view: Dictionary, info: Dictionary) -> Dictionary:
+	var tiles: Array[Dictionary] = []
+	var queue_ids: Array[StringName] = []
+	for raw_entry: Variant in _train_queue:
+		if raw_entry is Dictionary:
+			queue_ids.append(StringName(str((raw_entry as Dictionary).get("unit_id", &""))))
+		else:
+			queue_ids.append(StringName(str(raw_entry)))
+	var queue_limit: int = SkirmishProductionService.MAX_QUEUE_LENGTH
+	var queue_full: bool = _train_queue.size() >= queue_limit
+	var list_parts: Array[String] = []
+	var unit_names: Dictionary = {}
+	for unit_id: StringName in _train_ids:
+		var definition: Variant = _lookup_definition(&"get_unit_definition", unit_id)
+		var unit_name: String = _unit_display_name(unit_id)
+		unit_names[unit_id] = unit_name
+		var cost: Dictionary = _definition_cost(definition)
+		var description: String = _definition_text(definition, "description")
+		var pop_cost: int = int(definition.get("population_cost")) if definition != null else 1
+		var block: String = ""
+		if not _bool_world_call(&"is_unit_unlocked", [1, unit_id], true):
+			block = _unlock_block_text(unit_id)
+		elif not _can_afford(cost):
+			block = _not_enough_text(cost)
+		elif _population_capped_for(pop_cost):
+			block = "Population cap reached"
+		elif queue_full:
+			block = "Queue full"
+		var is_active: bool = not queue_ids.is_empty() and queue_ids[0] == unit_id
+		var queued_count: int = queue_ids.count(unit_id)
+		var state: String = "normal"
+		var dim: bool = false
+		var disabled: bool = false
+		var progress: float = -1.0
+		var badge: String = ""
+		if is_active:
+			state = "active"
+			disabled = true
+			progress = _train_progress
+			badge = "%d%%" % int(round(_train_progress * 100.0))
+			block = "Training — %s" % SkirmishHudFormat.format_progress_caption(_train_progress)
+		elif not block.is_empty():
+			dim = true
+		elif queued_count > 0:
+			badge = "×%d" % queued_count
+		var state_text: String = block if not block.is_empty() else "Click to train"
+		list_parts.append(String(unit_id))
+		tiles.append({
+			"id": String(unit_id), "action": &"train", "icon_key": unit_id, "name": unit_name,
+			"meta": {"unit_id": unit_id},
+			"cost": cost, "state": state, "dim": dim, "disabled": disabled, "progress": progress,
+			"badge": badge,
+			"tooltip": SkirmishHudFormat.format_tile_tooltip(unit_name, cost, description, state_text),
+			"state_text": state_text, "hint": "",
+		})
+	_train_queue_text = SkirmishHudFormat.format_short_queue_text(_train_queue, _train_progress, unit_names)
+	view["mode"] = "grid"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|train|%s" % [str(view.get("context_key", "")), ",".join(list_parts)]
+	view["detail"] = {
+		"title": "Train", "cost": {}, "state": "Queue %d/%d" % [_train_queue.size(), queue_limit],
+		"hint": "Dimmed tiles need resources, housing or queue space",
+	}
+	view["status"] = {
+		"icon_key": &"action.train",
+		"progress": _train_progress if not _train_queue.is_empty() else -1.0,
+		"text": _train_queue_text, "tooltip": _train_queue_text,
+		"emphasis": not _train_queue.is_empty(),
+	}
+	return view
+
+
+func _find_research_entry(tech_id: StringName) -> Dictionary:
+	for entry: Dictionary in _research_entries:
+		if StringName(str(entry.get("tech_id", &""))) == tech_id:
+			return entry
+	return {}
+
+
+func _synthesize_research_entry(tech_id: StringName) -> Dictionary:
+	var definition: Variant = _lookup_definition(&"get_technology_definition", tech_id)
+	if definition == null:
+		return {}
+	var display_name: String = str(_def_get(definition, "display_name", "")).strip_edges()
+	if display_name.is_empty():
+		display_name = String(tech_id)
+	var cost: Dictionary = _definition_cost(definition)
+	return {
+		"tech_id": tech_id, "display_name": display_name,
+		"description": str(_def_get(definition, "description", "")),
+		"cost": cost, "cost_text": SkirmishHudFormat.format_compact_cost(cost),
+		"status": &"locked", "status_text": "Unavailable", "host_building_id": tech_id,
+		"icon_key": tech_id,
+	}
+
+
+func _fill_research_tab(view: Dictionary, info: Dictionary) -> Dictionary:
+	var building_id: StringName = StringName(str(info.get("building_id", &"")))
+	var tech_ids: Array[StringName] = _host_building_tech_ids(building_id)
+	var tiles: Array[Dictionary] = []
+	var list_parts: Array[String] = []
+	var active_tech_id: StringName = &""
+	for tech_id: StringName in tech_ids:
+		if tech_id == &"":
+			continue
+		var entry: Dictionary = _find_research_entry(tech_id)
+		if entry.is_empty():
+			entry = _synthesize_research_entry(tech_id)
+		if entry.is_empty():
+			continue
+		var display_name: String = str(entry.get("display_name", String(tech_id))).strip_edges()
+		var description: String = str(entry.get("description", "")).strip_edges()
+		var raw_cost: Variant = entry.get("cost", {})
+		var cost: Dictionary = raw_cost as Dictionary if raw_cost is Dictionary else {}
+		var status: StringName = StringName(str(entry.get("status", &"locked")))
+		var status_text: String = str(entry.get("status_text", "")).strip_edges()
+		var is_active: bool = status == &"active" or tech_id == _research_active_id
+		var state: String = "normal"
+		var dim: bool = false
+		var disabled: bool = false
+		var progress: float = -1.0
+		var badge: String = ""
+		var state_text: String = ""
+		if status == &"researched":
+			state = "researched"
+			disabled = true
+			badge = "✓"
+			state_text = "Researched"
+		elif is_active:
+			state = "active"
+			disabled = true
+			active_tech_id = tech_id
+			progress = _research_active_progress
+			var caption: String = SkirmishHudFormat.format_progress_caption(_research_active_progress, _research_active_remaining)
+			badge = "%d%%" % int(round(_research_active_progress * 100.0))
+			state_text = "Researching — %s" % caption
+		elif status == &"available" and _can_afford(cost):
+			state_text = "Click to research"
+		else:
+			dim = true
+			if status == &"available":
+				state_text = _not_enough_text(cost)
+			elif not status_text.is_empty():
+				state_text = status_text.trim_suffix(".")
+			else:
+				state_text = "Locked"
+		list_parts.append(String(tech_id))
+		tiles.append({
+			"id": String(tech_id), "action": &"research", "icon_key": tech_id, "name": display_name,
+			"meta": {"tech_id": tech_id},
+			"cost": cost, "state": state, "dim": dim, "disabled": disabled, "progress": progress,
+			"badge": badge,
+			"tooltip": SkirmishHudFormat.format_tile_tooltip(display_name, cost, description, state_text),
+			"state_text": state_text, "hint": "",
+		})
+	view["mode"] = "grid"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|research|%s" % [str(view.get("context_key", "")), ",".join(list_parts)]
+	var building_name: String = str(info.get("name", "Building"))
+	view["detail"] = {
+		"title": "Research", "cost": {},
+		"state": SkirmishHudFormat.first_line("Host: %s" % building_name, 26),
+		"hint": "Only this building's technologies appear here",
+	}
+	if active_tech_id != &"":
+		var active_name: String = _research_active_name
+		if active_name.is_empty():
+			active_name = str((_find_research_entry(active_tech_id) as Dictionary).get("display_name", String(active_tech_id)))
+		var caption: String = SkirmishHudFormat.format_progress_caption(_research_active_progress, _research_active_remaining)
+		view["status"] = {
+			"icon_key": active_tech_id, "progress": _research_active_progress,
+			"text": "Researching %s" % caption,
+			"tooltip": "Researching %s — %s" % [active_name, caption], "emphasis": true,
+		}
+	else:
+		view["status"] = {
+			"icon_key": &"action.research", "progress": -1.0,
+			"text": "No active research" if not tiles.is_empty() else "No research here",
+			"tooltip": "Start a technology hosted by this building.",
+		}
+	return view
+
+
+func _fill_age_tab(view: Dictionary, info: Dictionary) -> Dictionary:
+	var max_age: bool = _next_age_name.is_empty() or not _age_advance_visible
+	var tile_id: String = _age_tile_id()
+	var age_name: String = _next_age_name if not _next_age_name.is_empty() else _current_age_name
+	var icon_key: StringName = _next_age_id if _next_age_id != &"" and SkirmishHudIcons.is_known_key(_next_age_id) else get_age_icon_key()
+	var state: String = "normal"
+	var dim: bool = false
+	var disabled: bool = false
+	var progress: float = -1.0
+	var badge: String = ""
+	var state_text: String = ""
+	if max_age:
+		state = "researched"
+		disabled = true
+		badge = "MAX"
+		state_text = "Highest age reached"
+	elif _age_advancing:
+		state = "active"
+		disabled = true
+		progress = _age_progress
+		badge = "%d%%" % int(round(_age_progress * 100.0))
+		state_text = "Advancing — %s" % SkirmishHudFormat.format_progress_caption(_age_progress, _age_remaining)
+	elif _age_can_advance:
+		state_text = "Click to advance"
+	else:
+		dim = true
+		state_text = _age_block_text if not _age_block_text.is_empty() else "Cannot advance yet"
+	var cost: Dictionary = {} if max_age else _age_cost
+	var title: String = "Final age: %s" % _current_age_name if max_age else "Advance to %s" % age_name
+	var description: String = "%s is the final age" % _current_age_name if max_age else "Leads to the next age with new unlocks."
+	var tile: Dictionary = {
+		"id": tile_id, "action": &"age", "icon_key": icon_key, "name": age_name,
+		"cost": cost, "state": state, "dim": dim, "disabled": disabled, "progress": progress,
+		"badge": badge,
+		"tooltip": SkirmishHudFormat.format_tile_tooltip(title, cost, description, state_text),
+		"state_text": state_text, "hint": "",
+	}
+	view["mode"] = "grid"
+	view["tiles"] = [tile]
+	view["list_key"] = "%s|age|%s" % [str(view.get("context_key", "")), tile_id]
+	view["detail"] = {
+		"title": age_name, "cost": cost,
+		"state": SkirmishHudFormat.first_line("Current: %s" % _current_age_name, 26),
+		"hint": "Campfire hosts age advance",
+	}
+	if max_age:
+		view["status"] = {
+			"icon_key": get_age_icon_key(), "progress": -1.0,
+			"text": "Highest age reached", "tooltip": _current_age_name,
+		}
+	elif _age_advancing:
+		var caption: String = SkirmishHudFormat.format_progress_caption(_age_progress, _age_remaining)
+		view["status"] = {
+			"icon_key": icon_key, "progress": _age_progress,
+			"text": "Advancing %s" % caption,
+			"tooltip": "Advancing to %s — %s" % [age_name, caption], "emphasis": true,
+		}
+	elif dim:
+		var reason: String = state_text
+		view["status"] = {
+			"icon_key": &"action.lock", "progress": -1.0,
+			"text": SkirmishHudFormat.first_line(reason, 34), "tooltip": reason,
+		}
+	else:
+		view["status"] = {
+			"icon_key": icon_key, "progress": -1.0,
+			"text": SkirmishHudFormat.first_line("Ready: %s" % age_name, 30),
+			"tooltip": "Advance to %s." % age_name, "emphasis": true,
+		}
+	return view
+
+
+func _fill_upgrade_tab(view: Dictionary, info: Dictionary) -> Dictionary:
+	var state: String = "normal"
+	var dim: bool = false
+	var disabled: bool = false
+	var progress: float = -1.0
+	var badge: String = ""
+	var state_text: String = ""
+	if _upgrade_upgrading:
+		state = "active"
+		disabled = true
+		progress = _upgrade_progress
+		badge = "%d%%" % int(round(_upgrade_progress * 100.0))
+		state_text = "Upgrading — %s" % SkirmishHudFormat.format_progress_caption(_upgrade_progress)
+	elif not _upgrade_reason.is_empty():
+		dim = true
+		state_text = _upgrade_reason.trim_suffix(".")
+	elif not _can_afford(_upgrade_cost):
+		dim = true
+		state_text = _not_enough_text(_upgrade_cost)
+	else:
+		state_text = "Click to upgrade"
+	var target_name: String = _upgrade_target_name if not _upgrade_target_name.is_empty() else "Upgrade"
+	var target_building_id: StringName = _building_id_for_display_name(target_name)
+	var tile: Dictionary = {
+		"id": "upgrade", "action": &"upgrade", "icon_key": &"action.upgrade", "name": target_name,
+		"building_id": target_building_id,
+		"meta": {"building_id": target_building_id, "building_entity_id": int(info.get("entity_id", 0))},
+		"cost": _upgrade_cost, "state": state, "dim": dim, "disabled": disabled, "progress": progress,
+		"badge": badge,
+		"tooltip": SkirmishHudFormat.format_tile_tooltip("Upgrade to %s" % target_name, _upgrade_cost, "Upgrade this building.", state_text),
+		"state_text": state_text, "hint": "",
+	}
+	view["mode"] = "grid"
+	view["tiles"] = [tile]
+	view["list_key"] = "%s|upgrade|%s" % [str(view.get("context_key", "")), target_name]
+	view["detail"] = {
+		"title": "Upgrade: %s" % target_name, "cost": _upgrade_cost,
+		"state": state_text, "hint": "Upgrades this building in place",
+	}
+	view["status"] = {
+		"icon_key": &"action.upgrade",
+		"progress": _upgrade_progress if _upgrade_upgrading else -1.0,
+		"text": SkirmishHudFormat.first_line(state_text, 36), "tooltip": state_text,
+		"emphasis": _upgrade_upgrading,
+	}
+	return view
+
+
+func _fill_multi_view(view: Dictionary) -> Dictionary:
+	var tiles: Array[Dictionary] = []
+	var list_parts: Array[String] = []
+	var max_tiles: int = 16
+	var chip_type_count: int = _selection_chips.size()
+	var total_units: int = 0
+	for index: int in range(chip_type_count):
+		var raw_chip: Variant = _selection_chips[index]
+		var chip: Dictionary = raw_chip as Dictionary if raw_chip is Dictionary else {}
+		var unit_id: StringName = StringName(str(chip.get("unit_id", &"")))
+		var label: String = str(chip.get("label", _unit_display_name(unit_id))).strip_edges()
+		var count: int = maxi(int(chip.get("count", 1)), 1)
+		total_units += count
+		var icon_key: StringName = StringName(str(chip.get("icon_key", unit_id)))
+		var tile_id: String = "multi:%d" % index
+		var badge: String = "×%d" % count if count > 1 else ""
+		var state_text: String = "%s ×%d" % [label, count] if count > 1 else label
+		list_parts.append("%s:%d" % [String(unit_id), count])
+		tiles.append({
+			"id": tile_id, "action": &"", "icon_key": icon_key, "name": label,
+			"meta": {"unit_id": unit_id, "count": count},
+			"cost": {}, "state": "selected", "dim": false, "disabled": true,
+			"badge": badge, "tooltip": "%s (%s)" % [state_text, "in selection"],
+			"state_text": state_text, "hint": "", "text": label,
+		})
+	var overflow: int = maxi(_selection_overflow, maxi(total_units - max_tiles, 0))
+	if overflow > 0:
+		list_parts.append("overflow:%d" % overflow)
+	view["mode"] = "grid"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|multi|%s|%d" % [str(view.get("context_key", "")), ",".join(list_parts), overflow]
+	var count_text: String = "%d selected" % total_units
+	if overflow > 0:
+		count_text = "%d selected (+%d more)" % [total_units, overflow]
+	view["detail"] = {
+		"title": "Selection", "cost": {}, "state": count_text,
+		"hint": "Right-click to order the whole group",
+	}
+	var status_line: String = str(_selection_ctx.get("status", _selection_status)).strip_edges()
+	if status_line.is_empty():
+		status_line = count_text
+	view["status"] = {
+		"icon_key": &"action.focus", "progress": -1.0,
+		"text": SkirmishHudFormat.first_line(status_line, 64),
+		"tooltip": str(_selection_ctx.get("status_tooltip", status_line)),
+	}
+	return view
+
+
+## Body rows for an identity card: every status line after the first, since
+## the identity header already shows the first line (tooltip has the full text).
+func _card_body_lines(raw_status: String, fallback: String) -> Array[String]:
+	var lines: Array[String] = []
+	for raw_line: String in raw_status.split("\n"):
+		var line: String = raw_line.strip_edges()
+		if not line.is_empty():
+			lines.append(line)
+	if lines.is_empty():
+		lines.append(fallback)
+	if lines.size() > 1:
+		lines.remove_at(0)
+	return lines
+
+
+func _fill_card_view(view: Dictionary) -> Dictionary:
+	var ctx: Dictionary = _selection_ctx
+	var icon_key: StringName = StringName(str(ctx.get("icon_key", &"")))
+	var raw_status: String = str(ctx.get("status", _selection_status))
+	var lines: Array[String] = _card_body_lines(raw_status, _selection_title)
+	var rows: Array[Dictionary] = []
+	for index: int in range(mini(lines.size(), 4)):
+		rows.append({
+			"id": "info:%d" % index, "action": &"",
+			"icon_key": icon_key if icon_key != &"" else &"action.help",
+			"text": lines[index], "tooltip": lines[index], "key_text": "",
+			"state": "normal", "dim": false, "disabled": false,
+		})
+	view["mode"] = "list"
+	view["tiles"] = rows
+	view["list_key"] = "%s|card|%s" % [str(view.get("context_key", "")), "|".join(lines)]
+	view["detail"] = {}
+	view["status"] = {"icon_key": &"", "progress": -1.0, "text": "", "tooltip": raw_status}
+	return view
+
+
+func _fill_log_view(view: Dictionary) -> Dictionary:
+	var tiles: Array[Dictionary] = []
+	var parts: Array[String] = []
+	var display_index: int = 0
+	for index: int in range(_combat_log_entry_texts.size() - 1, -1, -1):
+		var text: String = SkirmishHudFormat.first_line(_combat_log_entry_texts[index], 48)
+		var category: StringName = _combat_log_entry_categories[index]
+		var icon_key: StringName = StringName(str(COMBAT_LOG_CATEGORY_ICONS.get(category, &"action.log")))
+		var color: Color = COMBAT_LOG_CATEGORY_COLORS.get(category, Color(0.85, 0.87, 0.90, 1.0)) as Color
+		parts.append(text)
+		tiles.append({
+			"id": "log:%d" % display_index, "action": &"", "icon_key": icon_key,
+			"text": text, "tooltip": text, "key_text": "",
+			"state": "normal", "dim": false, "disabled": false,
+			"text_color": color,
+		})
+		display_index += 1
+	view["mode"] = "list"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|log|%d|%s" % [
+		str(view.get("context_key", "")), tiles.size(), "|".join(parts),
+	]
+	view["detail"] = {}
+	view["status"] = {
+		"icon_key": &"action.log", "progress": -1.0,
+		"text": "%d entries (newest first)" % tiles.size() if not tiles.is_empty() else "No combat log entries yet",
+		"tooltip": "Combat log — click the log button again or press Esc to close.",
+	}
+	return view
+
+
+func _fill_controls_view(view: Dictionary) -> Dictionary:
+	var tiles: Array[Dictionary] = []
+	var keys: Array[String] = []
+	for index: int in range(CONTROLS_HELP_ROWS.size()):
+		var row: Dictionary = CONTROLS_HELP_ROWS[index]
+		keys.append(str(row.get("key", "")))
+		tiles.append({
+			"id": "help:%d" % index, "action": &"",
+			"icon_key": StringName(str(row.get("icon", &"action.help"))),
+			"text": str(row.get("text", "")),
+			"tooltip": str(row.get("tooltip", row.get("text", ""))),
+			"key_text": str(row.get("key", "")),
+			"state": "normal", "dim": false, "disabled": false,
+		})
+	view["mode"] = "list"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|controls|%s" % [str(view.get("context_key", "")), ",".join(keys)]
+	view["detail"] = {}
+	view["status"] = {
+		"icon_key": &"action.help", "progress": -1.0,
+		"text": "Controls help", "tooltip": "Controls and shortcuts. Toggle via the ? button.",
+	}
+	return view
+
+
+# --- Menu interaction handlers -----------------------------------------------
+
+func _on_menu_tile_pressed(action: StringName, tile_id: String) -> void:
+	match action:
+		&"build":
+			build_button_pressed.emit(StringName(tile_id))
+		&"train":
+			train_button_pressed.emit(StringName(tile_id))
+		&"drill":
+			var parts: PackedStringArray = tile_id.split(":")
+			if parts.size() >= 3:
+				drill_button_pressed.emit(int(parts[1]), StringName(parts[2]))
+		&"specialize":
+			var spec_id: String = tile_id.trim_prefix("spec:")
+			specialize_button_pressed.emit(StringName(spec_id))
+		&"research":
+			research_requested.emit(StringName(tile_id))
+		&"age":
+			age_advance_requested.emit()
+		&"upgrade":
+			if _upgrade_entity_id > 0:
+				upgrade_requested.emit(_upgrade_entity_id)
+
+
+func _on_menu_tab_selected(tab_id: StringName) -> void:
+	if tab_id == &"":
+		return
+	_active_tab = tab_id
+	_refresh_command_menu()
+
+
+# --- Buildable roster / tile construction ------------------------------------
+
+func _resolve_buildable_ids() -> Array[StringName]:
+	var raw: Variant = _world_call(&"get_buildable_building_ids_for_player", [1])
+	if raw is Array and not (raw as Array).is_empty():
+		var ids: Array[StringName] = []
+		for entry: Variant in raw as Array:
+			var building_id: StringName = StringName(str(entry))
+			if building_id != &"":
+				ids.append(building_id)
+		return ids
+	var fallback: Array[StringName] = []
+	for building_id: StringName in SkirmishHudFormat.BUILDING_ORDER:
+		if _bool_world_call(&"is_building_unlocked", [1, building_id], true):
+			fallback.append(building_id)
+	return fallback
+
+
+func _make_build_tile(building_id: StringName) -> Dictionary:
+	var definition: Variant = _lookup_definition(&"get_building_definition", building_id)
+	var display_name: String = _building_display_name(building_id)
+	var cost: Dictionary = _definition_cost(definition)
+	var description: String = _definition_text(definition, "description")
+	var role_summary: String = _building_role_summary(building_id)
+	var selected: bool = _build_mode_id == building_id
+	var block: String = _build_block_text(building_id, cost)
+	var state: String = "selected" if selected else "normal"
+	var dim: bool = not block.is_empty() and not selected
+	var state_text: String = block if not block.is_empty() else ("Placing — click to cancel" if selected else "Click to place")
+	var hint: String = role_summary
+	if selected and not _build_hint_text.is_empty():
+		hint = _build_hint_text
+	var tooltip_description: String = description
+	if not role_summary.is_empty():
+		tooltip_description = "%s\n%s" % [description, role_summary] if not description.is_empty() else role_summary
+	return {
+		"id": String(building_id), "action": &"build", "icon_key": building_id, "name": display_name,
+		"building_id": building_id,
+		"meta": {"building_id": building_id},
+		"cost": cost, "state": state, "dim": dim, "disabled": false,
+		"badge": "●" if selected else "",
+		"tooltip": SkirmishHudFormat.format_tile_tooltip(display_name, cost, tooltip_description, state_text),
+		"state_text": state_text, "hint": hint,
+	}
+
+
+## Short block reason for a build tile, or empty when it can be placed now.
+## Prefers the authoritative world gate `can_build_building`; falls back to
+## age/unlock + affordability checks while the world helper is absent.
+func _build_block_text(building_id: StringName, cost: Dictionary) -> String:
+	if not _bool_world_call(&"is_building_unlocked", [1, building_id], true):
+		return _unlock_block_text(building_id)
+	var gate: Variant = _world_call(&"can_build_building", [1, building_id, true])
+	if gate is Dictionary:
+		var gate_dict: Dictionary = gate as Dictionary
+		if bool(gate_dict.get("ok", true)):
+			# World gate accepted (prereqs/age/nation/cost); keep the local
+			# affordability guard so HUD totals stay consistent.
+			if not _can_afford(cost):
+				return _not_enough_text(cost)
+			return ""
+		var reason: StringName = StringName(str(gate_dict.get("reason", &"")))
+		match reason:
+			&"missing_prerequisite":
+				var missing_text: String = _missing_prerequisite_text(gate_dict.get("missing_prerequisites", []))
+				if not missing_text.is_empty():
+					return missing_text
+				return "Prerequisites not met"
+			&"not_enough_resources":
+				return _not_enough_text(cost)
+			&"age_locked", &"nation_locked":
+				return _unlock_block_text(building_id)
+			&"unknown_building", &"not_buildable":
+				return "Unavailable"
+			&"match_over":
+				return "Match over"
+	if not _has_world_method(&"can_build_building"):
+		var fallback_missing: Array[StringName] = _fallback_missing_prerequisites(building_id)
+		if not fallback_missing.is_empty():
+			return _missing_prerequisite_text(fallback_missing)
+	if not _can_afford(cost):
+		return _not_enough_text(cost)
+	return ""
+
+
+## Fallback prerequisite check used until the world exposes can_build_building:
+## every prerequisite must be owned, alive and fully constructed.
+func _fallback_missing_prerequisites(building_id: StringName) -> Array[StringName]:
+	var definition: Variant = _lookup_definition(&"get_building_definition", building_id)
+	if definition == null:
+		return []
+	var raw_prereqs: Variant = _def_get(definition, "prerequisite_buildings", [])
+	if not (raw_prereqs is Array) or (raw_prereqs as Array).is_empty():
+		return []
+	var completed: Dictionary = {}
+	var raw_buildings: Variant = _world_call(&"get_buildings", [1])
+	if raw_buildings is Array:
+		for building: Variant in raw_buildings as Array:
+			if building == null or typeof(building) != TYPE_OBJECT or not is_instance_valid(building):
+				continue
+			if building.has_method("is_alive") and not bool(building.call("is_alive")):
+				continue
+			if building.has_method("is_constructed") and not bool(building.call("is_constructed")):
+				continue
+			var building_def: Variant = building.call("get_definition") if building.has_method("get_definition") else null
+			if building_def != null:
+				completed[StringName(str(_def_get(building_def, "building_id", &"")))] = true
+	var missing: Array[StringName] = []
+	for entry: Variant in raw_prereqs as Array:
+		var prereq_id: StringName = StringName(str(entry))
+		if prereq_id != &"" and not completed.has(prereq_id):
+			missing.append(prereq_id)
+	return missing
+
+
+func _missing_prerequisite_text(raw: Variant) -> String:
+	var names: Array[String] = []
+	if raw is Array:
+		for entry: Variant in raw as Array:
+			var building_id: StringName = StringName(str(entry))
+			if building_id != &"":
+				names.append(_building_display_name(building_id))
+	if names.is_empty():
+		return ""
+	return "Requires %s" % ", ".join(names)
+
+
+func _building_role_summary(building_id: StringName) -> String:
+	var raw: Variant = _world_call(&"get_building_role_summary", [building_id])
+	if raw is String and not (raw as String).strip_edges().is_empty():
+		return SkirmishHudFormat.first_line((raw as String).strip_edges(), 34)
+	var definition: Variant = _lookup_definition(&"get_building_definition", building_id)
+	if definition != null:
+		var summary: String = str(_def_get(definition, "role_summary", "")).strip_edges()
+		if not summary.is_empty():
+			return SkirmishHudFormat.first_line(summary, 34)
+	return ""
+
+
+func _building_display_name(building_id: StringName) -> String:
+	var definition: Variant = _lookup_definition(&"get_building_definition", building_id)
+	if definition != null:
+		var display_name: String = str(definition.get("display_name")).strip_edges()
+		if not display_name.is_empty():
+			return display_name
+	if SkirmishHudFormat.BUILDING_DISPLAY_NAMES.has(building_id):
+		return str(SkirmishHudFormat.BUILDING_DISPLAY_NAMES[building_id])
+	return String(building_id)
+
+
+func _unit_display_name(unit_id: StringName) -> String:
+	var definition: Variant = _lookup_definition(&"get_unit_definition", unit_id)
+	if definition != null:
+		var display_name: String = str(definition.get("display_name")).strip_edges()
+		if not display_name.is_empty():
+			return display_name
+	return SkirmishHudFormat.humanize_unit_id(unit_id)
+
+
+## Reverse map from a building display name (e.g. an upgrade target name such
+## as "Guard Tower") to its building id, or empty when nothing matches.
+func _building_id_for_display_name(display_name: String) -> StringName:
+	var wanted: String = display_name.strip_edges().to_lower()
+	if wanted.is_empty():
+		return &""
+	for building_id: StringName in SkirmishHudFormat.BUILDING_ORDER:
+		if _building_display_name(building_id).to_lower() == wanted:
+			return building_id
+	for building_id: StringName in SkirmishContentRegistry.get_building_ids():
+		if _building_display_name(building_id).to_lower() == wanted:
+			return building_id
+	return &""
+
+
+func _lookup_definition(method_name: StringName, content_id: StringName) -> Variant:
+	if content_id == &"":
+		return null
+	var raw: Variant = _world_call(method_name, [content_id])
+	if raw != null:
+		return raw
+	match method_name:
+		&"get_building_definition":
+			return SkirmishContentRegistry.get_building_definition(content_id)
+		&"get_unit_definition":
+			return SkirmishContentRegistry.get_unit_definition(content_id)
+		&"get_technology_definition":
+			return SkirmishContentRegistry.get_technology_definition(content_id)
+		&"get_age_definition":
+			return SkirmishContentRegistry.get_age_definition(content_id)
+	return null
+
+
+func _def_get(definition: Variant, key: String, fallback: Variant = null) -> Variant:
+	if definition == null:
+		return fallback
+	if definition is Dictionary:
+		return (definition as Dictionary).get(key, fallback)
+	var value: Variant = definition.get(key)
+	return value if value != null else fallback
+
+
+func _definition_cost(definition: Variant) -> Dictionary:
+	if definition == null:
+		return {}
+	if definition is Dictionary:
+		var dict: Dictionary = definition as Dictionary
+		var raw_dict_cost: Variant = dict.get("cost", null)
+		if raw_dict_cost is Dictionary:
+			return (raw_dict_cost as Dictionary).duplicate()
+		var built: Dictionary = {}
+		for kind: String in ["wood", "stone", "gold", "food"]:
+			var amount: int = int(dict.get("%s_cost" % kind, 0))
+			if amount > 0:
+				built[StringName(kind)] = amount
+		return built
+	if definition.has_method("get_cost"):
+		var raw: Variant = definition.call("get_cost")
+		if raw is Dictionary:
+			return (raw as Dictionary).duplicate()
+	var merged: Dictionary = {}
+	for prop: String in ["wood_cost", "stone_cost", "gold_cost", "food_cost"]:
+		var value: Variant = definition.get(prop)
+		if value is int or value is float:
+			if int(value) > 0:
+				merged[StringName(prop.trim_suffix("_cost"))] = int(value)
+	if not merged.is_empty():
+		return merged
+	var direct: Variant = definition.get("cost")
+	return (direct as Dictionary).duplicate() if direct is Dictionary else {}
+
+
+func _definition_text(definition: Variant, key: String) -> String:
+	var value: Variant = _def_get(definition, key, null)
+	return str(value).strip_edges() if value != null else ""
+
+
+# --- Affordability / unlock / world facade helpers ---------------------------
+
+func _owned_resource(kind: StringName) -> int:
+	match kind:
+		&"wood":
+			return _wood_value
+		&"stone":
+			return _stone_value
+		&"gold":
+			return _gold_value
+		&"food":
+			return _food_value
+	return 0
+
+
+func _can_afford(cost: Dictionary) -> bool:
+	for raw_kind: Variant in cost.keys():
+		var kind: StringName = StringName(str(raw_kind))
+		var amount: int = int(cost[raw_kind])
+		if amount <= 0:
+			continue
+		if kind == &"wood" or kind == &"stone" or kind == &"gold" or kind == &"food":
+			if amount > _owned_resource(kind):
+				return false
+		else:
+			# Unknown resource kinds (e.g. iron/mana) are never shown as dim
+			# unless the HUD tracks them; defer to the world gate.
+			continue
+	return true
+
+
+func _not_enough_text(cost: Dictionary) -> String:
+	var missing: Array[String] = []
+	var labels: Dictionary = {
+		&"wood": "wood", &"stone": "stone", &"gold": "gold", &"food": "food",
+	}
+	var order: Array[StringName] = [&"wood", &"stone", &"gold", &"food"]
+	for kind: StringName in order:
+		if not cost.has(kind):
+			continue
+		var need: int = int(cost[kind])
+		var have: int = _owned_resource(kind)
+		if need > have:
+			missing.append("%d %s" % [need - have, str(labels.get(kind, String(kind)))])
+	if missing.is_empty():
+		return "Not enough resources"
+	return "Need %s" % ", ".join(missing)
+
+
+func _unlock_block_text(item_id: StringName) -> String:
+	var unlocking_age: Variant = _world_call(&"get_unlocking_age_definition", [item_id])
+	if unlocking_age != null:
+		var age_name: String = str(unlocking_age.get("display_name")).strip_edges()
+		if not age_name.is_empty():
+			return "Requires %s" % age_name
+	return "Locked"
+
+
+func _population_capped_for(pop_cost: int) -> bool:
+	if _population_cap <= 0 and _population_used <= 0:
+		return false
+	return _population_used + maxi(pop_cost, 0) > _population_cap
+
+
+func _bool_world_call(method_name: StringName, args: Array, fallback: bool) -> bool:
+	var raw: Variant = _world_call(method_name, args)
+	if raw is bool:
+		return raw as bool
+	return fallback
+
+
+func _has_world_method(method_name: StringName) -> bool:
+	return _world != null and is_instance_valid(_world) and _world.has_method(method_name)
+
+
+func _world_call(method_name: StringName, args: Array = []) -> Variant:
+	if _world == null or not is_instance_valid(_world) or not _world.has_method(method_name):
+		return null
+	return _world.callv(method_name, args)
+
+
+func _is_object_alive(candidate: Variant) -> bool:
+	if candidate == null or not (candidate is Object):
+		return false
+	var object: Object = candidate as Object
+	if not is_instance_valid(object):
+		return false
+	if object.has_method("is_alive"):
+		return bool(object.call("is_alive"))
+	return true

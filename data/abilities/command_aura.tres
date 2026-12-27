@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="AbilityDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ability_definition.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+ability_id = &"ability.command_aura"
+display_name = "Command Aura"
+description = "A commander's presence that steadily heartens nearby allies and sharpens their attacks."
+kind = &"aura"
+target_type = &"area"
+target_filter = &"allies"
+effect_id = &"command"
+radius = 6.0
+cast_range = 0.0
+cooldown = 0.0
+duration = 0.0
+tick_interval = 0.5
+damage_type = &"magic"
+damage_per_tick = 0.0
+siege_damage = 0.0
+heal_per_tick = 0.0
+morale_delta = 0.0
+morale_per_tick = 2.0
+damage_multiplier = 1.05
+damage_taken_multiplier = 1.0
+move_speed_multiplier = 1.0
+range_bonus = 0.0
+icon_path = ""
+tags = Array[StringName]([&"aura", &"morale", &"command"])
+enabled = true

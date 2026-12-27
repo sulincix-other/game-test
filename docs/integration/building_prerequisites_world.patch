@@ -1,0 +1,183 @@
+--- a/scripts/application/services/skirmish_world.gd
++++ b/scripts/application/services/skirmish_world.gd
+@@ -1040,6 +1040,69 @@
+ 	return _building_definitions.get(building_id) as BuildingDefinition
+ 
+ 
++## Prerequisite building ids for [param building_id] in authored order.
++func get_building_prerequisites(building_id: StringName) -> Array[StringName]:
++	var definition: BuildingDefinition = get_building_definition(building_id)
++	if definition == null:
++		return []
++	return definition.get_prerequisites()
++
++
++## Prerequisites of [param building_id] not yet completed by [param player_id]
++## (own, alive, constructed buildings only; order preserved from the definition).
++func get_missing_prerequisites(player_id: int, building_id: StringName) -> Array[StringName]:
++	var missing: Array[StringName] = []
++	var definition: BuildingDefinition = get_building_definition(building_id)
++	if definition == null:
++		return missing
++	var completed: Dictionary = {}
++	for completed_id: StringName in _completed_building_ids(player_id):
++		completed[completed_id] = true
++	for prerequisite_id: StringName in definition.prerequisite_buildings:
++		if not completed.has(prerequisite_id):
++			missing.append(prerequisite_id)
++	return missing
++
++
++func has_building_prerequisites(player_id: int, building_id: StringName) -> bool:
++	return get_missing_prerequisites(player_id, building_id).is_empty()
++
++
++## Short unique role sentence for tooltips/selection (empty when unknown).
++func get_building_role_summary(building_id: StringName) -> String:
++	var definition: BuildingDefinition = get_building_definition(building_id)
++	return definition.role_summary if definition != null else ""
++
++
++## Side-effect-free construction gate. Reason precedence: match_over,
++## unknown_building, not_buildable, nation_locked/age_locked, missing_prerequisite,
++## not_enough_resources (only when include_cost). No position/terrain/worker checks.
++func can_build_building(player_id: int, building_id: StringName, include_cost: bool = true) -> Dictionary:
++	var missing: Array[StringName] = []
++	if not _is_match_live():
++		return {"ok": false, "reason": &"match_over", "missing_prerequisites": missing}
++	var definition: BuildingDefinition = get_building_definition(building_id)
++	if definition == null:
++		return {"ok": false, "reason": &"unknown_building", "missing_prerequisites": missing}
++	if not definition.buildable:
++		return {"ok": false, "reason": &"not_buildable", "missing_prerequisites": missing}
++	if not is_building_unlocked(player_id, building_id):
++		var lock_reason: StringName = _nation_lock_reason(player_id, building_id)
++		return {
++			"ok": false,
++			"reason": lock_reason if lock_reason != &"" else &"age_locked",
++			"missing_prerequisites": missing,
++		}
++	missing = get_missing_prerequisites(player_id, building_id)
++	if not missing.is_empty():
++		return {"ok": false, "reason": &"missing_prerequisite", "missing_prerequisites": missing}
++	if include_cost:
++		var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
++		if inventory == null or not inventory.can_afford_cost(definition.get_cost()):
++			return {"ok": false, "reason": &"not_enough_resources", "missing_prerequisites": missing}
++	return {"ok": true, "reason": &"ok", "missing_prerequisites": missing}
++
++
+ ## Buildable building ids in deterministic authored order (never upgrade-only).
+ func get_buildable_building_ids() -> Array[StringName]:
+ 	var ids: Array[StringName] = []
+@@ -1897,18 +1960,12 @@
+ 	position: Vector3,
+ 	include_cost: bool = true
+ ) -> Dictionary:
+-	if not _is_match_live():
+-		return {"ok": false, "reason": &"match_over"}
++	var early: Dictionary = can_build_building(player_id, building_id, false)
++	if not bool(early["ok"]):
++		return early
+ 	var definition: BuildingDefinition = get_building_definition(building_id)
+-	if definition == null:
+-		return {"ok": false, "reason": &"unknown_building"}
+-	if not definition.buildable:
+-		return {"ok": false, "reason": &"not_buildable"}
+-	if not is_building_unlocked(player_id, building_id):
+-		var lock_reason: StringName = _nation_lock_reason(player_id, building_id)
+-		return {"ok": false, "reason": lock_reason if lock_reason != &"" else &"age_locked"}
+ 	if not is_finite(position.x) or not is_finite(position.y) or not is_finite(position.z):
+-		return {"ok": false, "reason": &"out_of_bounds"}
++		return {"ok": false, "reason": &"out_of_bounds", "missing_prerequisites": [] as Array[StringName]}
+ 	var bounds: Rect2 = get_bounds()
+ 	var radius: float = definition.get_footprint_radius()
+ 	var xz := Vector2(position.x, position.z)
+@@ -1916,24 +1973,24 @@
+ 		xz.x < bounds.position.x + radius or xz.x > bounds.end.x - radius
+ 		or xz.y < bounds.position.y + radius or xz.y > bounds.end.y - radius
+ 	):
+-		return {"ok": false, "reason": &"out_of_bounds"}
++		return {"ok": false, "reason": &"out_of_bounds", "missing_prerequisites": [] as Array[StringName]}
+ 	var terrain_reason: StringName = _validate_building_terrain(definition, position)
+ 	if terrain_reason != &"":
+-		return {"ok": false, "reason": terrain_reason}
++		return {"ok": false, "reason": terrain_reason, "missing_prerequisites": [] as Array[StringName]}
+ 	for entity: Node3D in _entities.values():
+ 		if entity is BuildingEntity and (entity as BuildingEntity).is_alive():
+ 			var other_radius: float = (entity as BuildingEntity).get_footprint_radius()
+ 			if _planar_distance_xz(position, entity.position) < radius + other_radius + PLACEMENT_GAP:
+-				return {"ok": false, "reason": &"blocked"}
++				return {"ok": false, "reason": &"blocked", "missing_prerequisites": [] as Array[StringName]}
+ 		elif entity is ResourceNodeEntity and (entity as ResourceNodeEntity).is_alive():
+ 			var node_radius: float = (entity as ResourceNodeEntity).get_selection_radius()
+ 			if _planar_distance_xz(position, entity.position) < radius + node_radius + PLACEMENT_GAP:
+-				return {"ok": false, "reason": &"blocked"}
++				return {"ok": false, "reason": &"blocked", "missing_prerequisites": [] as Array[StringName]}
+ 	if include_cost:
+-		var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+-		if inventory == null or not inventory.can_afford_cost(definition.get_cost()):
+-			return {"ok": false, "reason": &"not_enough_resources"}
+-	return {"ok": true, "reason": &"ok"}
++		var cost_check: Dictionary = can_build_building(player_id, building_id, true)
++		if not bool(cost_check["ok"]):
++			return cost_check
++	return {"ok": true, "reason": &"ok", "missing_prerequisites": [] as Array[StringName]}
+ 
+ 
+ func request_build(
+@@ -1945,8 +2002,14 @@
+ 	var validation: Dictionary = can_place_building(player_id, building_id, position, true)
+ 	if not bool(validation["ok"]):
+ 		var reason: StringName = validation["reason"] as StringName
+-		_emit_feedback(player_id, _placement_error_message(reason, building_id), true)
+-		return {"ok": false, "reason": reason, "building": null}
++		var missing: Array[StringName] = []
++		if validation.has("missing_prerequisites"):
++			missing.assign(validation["missing_prerequisites"])
++		_emit_feedback(player_id, _placement_error_message(reason, building_id, missing), true)
++		var rejected: Dictionary = {"ok": false, "reason": reason, "building": null}
++		if not missing.is_empty():
++			rejected["missing_prerequisites"] = missing
++		return rejected
+ 	var definition: BuildingDefinition = get_building_definition(building_id)
+ 	var workers: Array[SkirmishUnitEntity] = _collect_owned_workers(player_id, worker_ids)
+ 	if workers.is_empty():
+@@ -3718,7 +3781,20 @@
+ 	return "Cannot advance age."
+ 
+ 
+-func _placement_error_message(reason: StringName, building_id: StringName = &"") -> String:
++## Public placement failure text for UI/placer feedback.
++func get_placement_error_message(
++	reason: StringName,
++	building_id: StringName = &"",
++	missing_prerequisites: Array[StringName] = []
++) -> String:
++	return _placement_error_message(reason, building_id, missing_prerequisites)
++
++
++func _placement_error_message(
++	reason: StringName,
++	building_id: StringName = &"",
++	missing_prerequisites: Array[StringName] = []
++) -> String:
+ 	match reason:
+ 		&"unknown_building":
+ 			return "Unknown building."
+@@ -3742,4 +3818,15 @@
+ 			return "This map has no water."
+ 		&"needs_shore":
+ 			return "Dock must be built on a shoreline."
++		&"missing_prerequisite":
++			var missing: Array[StringName] = missing_prerequisites
++			if missing.is_empty():
++				missing = get_building_prerequisites(building_id)
++			var names: PackedStringArray = PackedStringArray()
++			for prerequisite_id: StringName in missing:
++				var prerequisite_def: BuildingDefinition = get_building_definition(prerequisite_id)
++				names.append(prerequisite_def.display_name if prerequisite_def != null else String(prerequisite_id))
++			if not names.is_empty():
++				return "Requires %s." % ", ".join(names)
++			return "Requires a prerequisite building."
+ 	return "Cannot build there."

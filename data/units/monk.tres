@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.monk"
+display_name = "Monk"
+role = &"support"
+model_key = &"unit.monk"
+max_health = 75.0
+move_speed = 4.8
+attack_damage = 5.0
+attack_range = 1.5
+attack_interval = 1.6
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 60
+stone_cost = 0
+gold_cost = 50
+food_cost = 0
+train_time_seconds = 18.0
+population_cost = 1
+movement_domain = &"land"
+damage_type = &"blunt"
+armor_type = &"light"
+vision_range = 10.0

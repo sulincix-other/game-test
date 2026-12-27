@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.ballista_tower"
+display_name = "Ballista Tower"
+model_key = &"building.ballista_tower"
+max_health = 820.0
+footprint = Vector2(2.4, 2.4)
+wood_cost = 90
+stone_cost = 90
+gold_cost = 40
+build_time_seconds = 20.0
+population_bonus = 2
+dropoff_kinds = Array[StringName]([])
+trains = Array[StringName]([])
+attack_damage = 36.0
+attack_range = 10.5
+attack_interval = 0.9
+heal_per_second = 0.0
+buildable = false
+blocks_movement = false
+upgrades_to = &"building.grand_bastion"
+vision_range = 19.0
+role_summary = "Upgraded guard tower tier armed with a long-range ballista."
+prerequisite_buildings = Array[StringName]([])

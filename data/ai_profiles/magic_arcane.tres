@@ -1,0 +1,48 @@
+[gd_resource type="Resource" script_class="AiProfileDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ai_profile_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+profile_id = &"ai_profile.magic_arcane"
+display_name = "Magic Arcane"
+description = "Mana-hungry arcane profile: universities, shrines and spellcaster armies supporting heavy elite troops."
+tags = Array[StringName]([&"magic", &"arcane", &"land"])
+aggression = 0.5
+defense = 0.5
+economy = 0.6
+naval = 0.15
+magic = 0.97
+age_advance_priority = 0.8
+build_priorities = Array[StringName]([&"building.barracks", &"building.resource_camp", &"building.blacksmith", &"building.healing_shrine", &"building.archery_range", &"building.university", &"building.tavern", &"building.command_post"])
+train_priorities = Array[StringName]([&"unit.archer", &"unit.spearman", &"unit.battle_mage", &"unit.alchemist", &"unit.healer", &"unit.paladin"])
+preferred_units = Array[StringName]([&"unit.battle_mage", &"unit.alchemist", &"unit.healer", &"unit.paladin", &"unit.royal_guard"])
+preferred_buildings = Array[StringName]([&"building.university", &"building.healing_shrine", &"building.blacksmith"])
+attack_timings = Array[float]([240.0, 420.0, 660.0, 840.0])
+attack_advantage_threshold = 1.25
+siege_advantage_threshold = 1.6
+retreat_loss_ratio = 0.4
+retreat_health_ratio = 0.4
+retreat_morale_threshold = 32.0
+defend_threat_threshold = 0.4
+resource_priorities = {
+&"food": 0.9,
+&"gold": 1.35,
+&"iron": 0.5,
+&"mana": 1.65,
+&"stone": 0.7,
+&"wood": 0.95
+}
+counter_weights = {
+&"infantry": 1.05,
+&"magic": 1.35,
+&"ranged": 1.15,
+&"siege": 1.05,
+&"support": 1.2,
+&"unit.alchemist": 1.25,
+&"unit.battle_mage": 1.35,
+&"unit.healer": 1.15,
+&"unit.paladin": 1.15
+}
+target_workers = 5
+max_ships = 1

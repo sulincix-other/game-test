@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="AbilityDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ability_definition.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+ability_id = &"ability.shield_wall"
+display_name = "Shield Wall"
+description = "Allies lock shields, greatly reducing incoming damage at the cost of movement and attack speed."
+kind = &"active"
+target_type = &"area"
+target_filter = &"allies"
+effect_id = &"shield_wall"
+radius = 4.0
+cast_range = 0.0
+cooldown = 20.0
+duration = 6.0
+tick_interval = 0.0
+damage_type = &"blunt"
+damage_per_tick = 0.0
+siege_damage = 0.0
+heal_per_tick = 0.0
+morale_delta = 0.0
+morale_per_tick = 0.0
+damage_multiplier = 0.9
+damage_taken_multiplier = 0.6
+move_speed_multiplier = 0.5
+range_bonus = 0.0
+icon_path = ""
+tags = Array[StringName]([&"formation", &"defense", &"buff"])
+enabled = true

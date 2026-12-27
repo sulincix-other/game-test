@@ -1,0 +1,586 @@
+[gd_scene load_steps=18 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/menus/main_menu.gd" id="1_menu"]
+[ext_resource type="PackedScene" path="res://scenes/ui/settings_overlay.tscn" id="2_settings"]
+
+[sub_resource type="StyleBoxFlat" id="StyleCard"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(0.051, 0.071, 0.098, 0.94)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.52)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+shadow_color = Color(0, 0, 0, 0.48)
+shadow_size = 20
+shadow_offset = Vector2(0, 6)
+
+[sub_resource type="StyleBoxFlat" id="StyleCardSingle"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(0.055, 0.078, 0.106, 0.95)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.86, 0.76, 0.55, 0.66)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+shadow_color = Color(0, 0, 0, 0.52)
+shadow_size = 24
+shadow_offset = Vector2(0, 7)
+
+[sub_resource type="StyleBoxFlat" id="StyleFooter"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(0.039, 0.055, 0.078, 0.9)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.34)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+shadow_color = Color(0, 0, 0, 0.35)
+shadow_size = 10
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="StyleBoxFlat" id="StyleButtonNormal"]
+content_margin_left = 20.0
+content_margin_top = 12.0
+content_margin_right = 20.0
+content_margin_bottom = 12.0
+bg_color = Color(0.106, 0.149, 0.196, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.62)
+corner_radius_top_left = 7
+corner_radius_top_right = 7
+corner_radius_bottom_right = 7
+corner_radius_bottom_left = 7
+shadow_color = Color(0, 0, 0, 0.28)
+shadow_size = 4
+shadow_offset = Vector2(0, 2)
+
+[sub_resource type="StyleBoxFlat" id="StyleButtonHover"]
+content_margin_left = 20.0
+content_margin_top = 12.0
+content_margin_right = 20.0
+content_margin_bottom = 12.0
+bg_color = Color(0.153, 0.208, 0.271, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.949, 0.839, 0.588, 0.95)
+corner_radius_top_left = 7
+corner_radius_top_right = 7
+corner_radius_bottom_right = 7
+corner_radius_bottom_left = 7
+shadow_color = Color(0, 0, 0, 0.32)
+shadow_size = 6
+shadow_offset = Vector2(0, 2)
+
+[sub_resource type="StyleBoxFlat" id="StyleButtonPressed"]
+content_margin_left = 20.0
+content_margin_top = 12.0
+content_margin_right = 20.0
+content_margin_bottom = 12.0
+bg_color = Color(0.075, 0.106, 0.145, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.88, 0.75, 0.49, 1)
+corner_radius_top_left = 7
+corner_radius_top_right = 7
+corner_radius_bottom_right = 7
+corner_radius_bottom_left = 7
+
+[sub_resource type="StyleBoxFlat" id="StyleButtonFocus"]
+draw_center = false
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.98, 0.88, 0.63, 0.95)
+corner_radius_top_left = 9
+corner_radius_top_right = 9
+corner_radius_bottom_right = 9
+corner_radius_bottom_left = 9
+expand_margin_left = 3.0
+expand_margin_top = 3.0
+expand_margin_right = 3.0
+expand_margin_bottom = 3.0
+
+[sub_resource type="StyleBoxFlat" id="StylePrimaryNormal"]
+content_margin_left = 20.0
+content_margin_top = 12.0
+content_margin_right = 20.0
+content_margin_bottom = 12.0
+bg_color = Color(0.858, 0.714, 0.42, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.99, 0.92, 0.74, 0.95)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+shadow_color = Color(0.85, 0.62, 0.25, 0.3)
+shadow_size = 10
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="StyleBoxFlat" id="StylePrimaryHover"]
+content_margin_left = 20.0
+content_margin_top = 12.0
+content_margin_right = 20.0
+content_margin_bottom = 12.0
+bg_color = Color(0.945, 0.812, 0.518, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 0.96, 0.84, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+shadow_color = Color(0.9, 0.68, 0.3, 0.36)
+shadow_size = 12
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="StyleBoxFlat" id="StylePrimaryPressed"]
+content_margin_left = 20.0
+content_margin_top = 12.0
+content_margin_right = 20.0
+content_margin_bottom = 12.0
+bg_color = Color(0.733, 0.596, 0.337, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.98, 0.9, 0.7, 0.95)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleQuitNormal"]
+content_margin_left = 14.0
+content_margin_top = 8.0
+content_margin_right = 14.0
+content_margin_bottom = 8.0
+bg_color = Color(0.063, 0.086, 0.118, 0.85)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.42)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleQuitHover"]
+content_margin_left = 14.0
+content_margin_top = 8.0
+content_margin_right = 14.0
+content_margin_bottom = 8.0
+bg_color = Color(0.196, 0.094, 0.086, 0.95)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.9, 0.45, 0.38, 0.9)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleQuitPressed"]
+content_margin_left = 14.0
+content_margin_top = 8.0
+content_margin_right = 14.0
+content_margin_bottom = 8.0
+bg_color = Color(0.133, 0.063, 0.059, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.9, 0.45, 0.38, 0.9)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleSettingsHover"]
+content_margin_left = 14.0
+content_margin_top = 8.0
+content_margin_right = 14.0
+content_margin_bottom = 8.0
+bg_color = Color(0.145, 0.19, 0.245, 0.98)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.92, 0.79, 0.53, 0.9)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleSettingsPressed"]
+content_margin_left = 14.0
+content_margin_top = 8.0
+content_margin_right = 14.0
+content_margin_bottom = 8.0
+bg_color = Color(0.085, 0.112, 0.15, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.86, 0.74, 0.48, 0.95)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[node name="MainMenu" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 1
+script = ExtResource("1_menu")
+
+[node name="PageMargin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 56
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 56
+theme_override_constants/margin_bottom = 24
+
+[node name="Page" type="VBoxContainer" parent="PageMargin"]
+layout_mode = 2
+mouse_filter = 1
+theme_override_constants/separation = 12
+
+[node name="TopBar" type="HBoxContainer" parent="PageMargin/Page"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+mouse_filter = 1
+theme_override_constants/separation = 8
+
+[node name="VersionLabel" type="Label" parent="PageMargin/Page/TopBar"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.78, 0.71, 0.56, 0.9)
+theme_override_font_sizes/font_size = 12
+text = "FOUNDATION PROTOTYPE  ·  v0.1.0"
+
+[node name="TopSpacer" type="Control" parent="PageMargin/Page/TopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="SettingsButton" type="Button" parent="PageMargin/Page/TopBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 38)
+layout_mode = 2
+focus_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.86, 0.8, 1)
+theme_override_colors/font_hover_color = Color(0.99, 0.92, 0.76, 1)
+theme_override_colors/font_pressed_color = Color(0.96, 0.86, 0.64, 1)
+theme_override_colors/font_focus_color = Color(0.99, 0.92, 0.76, 1)
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleQuitNormal")
+theme_override_styles/hover = SubResource("StyleSettingsHover")
+theme_override_styles/pressed = SubResource("StyleSettingsPressed")
+theme_override_styles/focus = SubResource("StyleButtonFocus")
+text = "Settings"
+
+[node name="QuitButton" type="Button" parent="PageMargin/Page/TopBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 38)
+layout_mode = 2
+focus_mode = 2
+theme_override_colors/font_color = Color(0.8, 0.82, 0.84, 1)
+theme_override_colors/font_hover_color = Color(1, 0.84, 0.8, 1)
+theme_override_colors/font_pressed_color = Color(0.98, 0.72, 0.66, 1)
+theme_override_colors/font_focus_color = Color(1, 0.88, 0.82, 1)
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleQuitNormal")
+theme_override_styles/hover = SubResource("StyleQuitHover")
+theme_override_styles/pressed = SubResource("StyleQuitPressed")
+theme_override_styles/focus = SubResource("StyleButtonFocus")
+text = "Quit"
+
+[node name="Header" type="VBoxContainer" parent="PageMargin/Page"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 1
+alignment = 1
+
+[node name="TitleLabel" type="Label" parent="PageMargin/Page/Header"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.957, 0.867, 0.635, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.62)
+theme_override_constants/shadow_offset_x = 0
+theme_override_constants/shadow_offset_y = 4
+theme_override_constants/shadow_outline_size = 6
+theme_override_font_sizes/font_size = 72
+text = "BANNERFALL"
+horizontal_alignment = 1
+
+[node name="SubtitleLabel" type="Label" parent="PageMargin/Page/Header"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.8, 0.832, 0.875, 0.95)
+theme_override_font_sizes/font_size = 18
+text = "Hybrid RTS + Hero Action  ·  Foundation Prototype"
+horizontal_alignment = 1
+
+[node name="RuleMargin" type="MarginContainer" parent="PageMargin/Page/Header"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_top = 8
+
+[node name="RuleLine" type="ColorRect" parent="PageMargin/Page/Header/RuleMargin"]
+custom_minimum_size = Vector2(460, 2)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+color = Color(0.78, 0.635, 0.353, 0.5)
+
+[node name="Body" type="HBoxContainer" parent="PageMargin/Page"]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 1
+theme_override_constants/separation = 28
+alignment = 1
+
+[node name="SinglePlayerCard" type="PanelContainer" parent="PageMargin/Page/Body"]
+custom_minimum_size = Vector2(440, 0)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 1
+theme_override_styles/panel = SubResource("StyleCardSingle")
+
+[node name="SingleMargin" type="MarginContainer" parent="PageMargin/Page/Body/SinglePlayerCard"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 26
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 26
+theme_override_constants/margin_bottom = 20
+
+[node name="SingleColumn" type="VBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="SkirmishTopRow" type="HBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="SkirmishGlyphHost" type="Control" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow"]
+custom_minimum_size = Vector2(46, 46)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+
+[node name="SkirmishHeadingBox" type="VBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="SingleKicker" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishHeadingBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.847, 0.722, 0.451, 1)
+theme_override_font_sizes/font_size = 12
+text = "SINGLE-PLAYER  ·  SKIRMISH"
+
+[node name="SingleHeading" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishHeadingBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.945, 0.925, 0.875, 1)
+theme_override_font_sizes/font_size = 26
+text = "Skirmish vs AI"
+
+[node name="SkirmishDescription" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
+theme_override_constants/line_spacing = 2
+theme_override_font_sizes/font_size = 14
+text = "Age of Empires-style economy and army: chop forests for wood, gather stone, gold and food, raise a camp, train an army and destroy the enemy Campfire."
+autowrap_mode = 3
+
+[node name="SkirmishButton" type="Button" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 56)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.063, 0.082, 0.106, 1)
+theme_override_colors/font_hover_color = Color(0.063, 0.082, 0.106, 1)
+theme_override_colors/font_pressed_color = Color(0.063, 0.082, 0.106, 1)
+theme_override_colors/font_focus_color = Color(0.063, 0.082, 0.106, 1)
+theme_override_font_sizes/font_size = 21
+theme_override_styles/normal = SubResource("StylePrimaryNormal")
+theme_override_styles/hover = SubResource("StylePrimaryHover")
+theme_override_styles/pressed = SubResource("StylePrimaryPressed")
+theme_override_styles/focus = SubResource("StyleButtonFocus")
+text = "Skirmish vs AI"
+
+[node name="MultiplayerCard" type="PanelContainer" parent="PageMargin/Page/Body"]
+custom_minimum_size = Vector2(600, 0)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 1
+theme_override_styles/panel = SubResource("StyleCard")
+
+[node name="MultiMargin" type="MarginContainer" parent="PageMargin/Page/Body/MultiplayerCard"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 28
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 28
+theme_override_constants/margin_bottom = 22
+
+[node name="MultiColumn" type="VBoxContainer" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 9
+
+[node name="MultiTopRow" type="HBoxContainer" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="MultiGlyphHost" type="Control" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow"]
+custom_minimum_size = Vector2(46, 46)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+
+[node name="MultiHeadingBox" type="VBoxContainer" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="MultiKicker" type="Label" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow/MultiHeadingBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.847, 0.722, 0.451, 1)
+theme_override_font_sizes/font_size = 12
+text = "MULTIPLAYER  ·  ONLINE ROOMS"
+
+[node name="MultiHeading" type="Label" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow/MultiHeadingBox"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.945, 0.925, 0.875, 1)
+theme_override_font_sizes/font_size = 26
+text = "Online Rooms"
+
+[node name="MultiHelper" type="Label" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
+theme_override_constants/line_spacing = 3
+theme_override_font_sizes/font_size = 15
+text = "Browse 1v1 duel rooms hosted on dedicated servers. Skirmish multiplayer rooms are not available yet."
+autowrap_mode = 3
+
+[node name="OnlineRoomsButton" type="Button" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.945, 0.925, 0.875, 1)
+theme_override_colors/font_hover_color = Color(0.98, 0.93, 0.8, 1)
+theme_override_colors/font_pressed_color = Color(0.949, 0.855, 0.6, 1)
+theme_override_colors/font_focus_color = Color(0.98, 0.93, 0.8, 1)
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleButtonNormal")
+theme_override_styles/hover = SubResource("StyleButtonHover")
+theme_override_styles/pressed = SubResource("StyleButtonPressed")
+theme_override_styles/focus = SubResource("StyleButtonFocus")
+text = "Online Rooms — Dedicated Server"
+
+[node name="StatusSlot" type="Control" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn"]
+custom_minimum_size = Vector2(0, 22)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="StatusLabel" type="Label" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/StatusSlot"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.655, 0.596, 1)
+theme_override_font_sizes/font_size = 14
+autowrap_mode = 3
+
+[node name="FooterPanel" type="PanelContainer" parent="PageMargin/Page"]
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleFooter")
+
+[node name="FooterMargin" type="MarginContainer" parent="PageMargin/Page/FooterPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 8
+
+[node name="FooterHintLabel" type="Label" parent="PageMargin/Page/FooterPanel/FooterMargin"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.78, 0.74, 0.65, 0.92)
+theme_override_font_sizes/font_size = 13
+text = "Game settings & full control scheme — open Settings."
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="SettingsOverlay" parent="." instance=ExtResource("2_settings")]

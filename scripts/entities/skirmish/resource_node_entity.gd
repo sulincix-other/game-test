@@ -1,0 +1,996 @@
+class_name ResourceNodeEntity
+extends Node3D
+## Harvestable skirmish resource node (wood stack, tree, stone, gold, berry,
+## sheep, deer, boar or fish). Remaining amount is mutated only through
+## [method take] by SkirmishWorld worker ticks; visuals never affect rules.
+## Livestock (sheep): ownership/carry rules live in [LivestockRules], the
+## deterministic graze/walk/alert/flee cycle in [SheepBehavior]; the world
+## writes state fields, the entity stores them and drives its visuals/signals.
+
+signal owner_changed(node: ResourceNodeEntity, previous_owner: int, new_owner: int)
+signal visual_rebuilt(node: ResourceNodeEntity)
+
+const DEFAULT_SELECTION_RADIUS: float = 1.4
+const STAGE_INTACT: StringName = HarvestState.STAGE_INTACT
+const STAGE_ALIVE: StringName = HarvestState.STAGE_ALIVE
+const STAGE_STANDING: StringName = HarvestState.STAGE_STANDING
+const STAGE_CARCASS: StringName = HarvestState.STAGE_CARCASS
+const STAGE_REGROWING: StringName = HarvestState.STAGE_REGROWING
+const STAGE_FELLED: StringName = HarvestState.STAGE_FELLED
+
+const KIND_DISPLAY_NAMES: Dictionary = {
+	&"wood": "Wood Stack",
+	&"logs": "Log Pile",
+	&"tree": "Tree",
+	&"stone": "Stone",
+	&"gold": "Gold",
+	&"iron": "Iron Vein",
+	&"berry": "Berry Bush",
+	&"sheep": "Sheep",
+	&"deer": "Deer",
+	&"boar": "Wild Boar",
+	&"fish": "Fish Shoal",
+}
+const TREE_DISPLAY_NAMES: Dictionary = {
+	&"pine": "Pine Tree",
+	&"oak": "Oak Tree",
+	&"birch": "Birch Tree",
+	&"maple": "Maple Tree",
+}
+const SELECTION_RADII: Dictionary = {
+	&"wood": 1.4,
+	&"logs": 1.4,
+	&"iron": 1.4,
+	&"tree": 1.1,
+	&"stone": 1.4,
+	&"gold": 1.4,
+	&"berry": 1.2,
+	&"sheep": 0.8,
+	&"deer": 1.0,
+	&"boar": 1.1,
+	&"fish": 1.3,
+}
+const TREE_SELECTION_RADII: Dictionary = {
+	&"pine": 1.0,
+	&"oak": 1.3,
+	&"birch": 0.9,
+	&"maple": 1.15,
+}
+const SHEEP_WANDER_RADIUS: float = SheepBehavior.WANDER_RADIUS
+const SHEEP_WANDER_SPEED: float = SheepBehavior.WALK_SPEED
+const DEER_FLEE_TRIGGER_RANGE: float = 3.5
+const DEER_FLEE_STOP_RANGE: float = 5.0
+const DEER_FLEE_SPEED: float = 4.0
+const DEER_LEASH_RADIUS: float = 9.0
+const BOAR_ATTACK_INTERVAL: float = 1.4
+const BOAR_ATTACK_RANGE: float = 1.8
+const BOAR_DAMAGE: float = 6.0
+const TREE_SPECIES: Array[StringName] = [&"pine", &"oak", &"birch", &"maple"]
+
+var entity_id: int = 0
+var owner_player_id: int = 0
+var resource_kind: StringName = &"wood"
+var variant: StringName = &""
+
+var _max_amount: int = 0
+var _remaining: int = 0
+var _selected: bool = false
+var _visual_root: Node3D = null
+var _selection_indicator: MeshInstance3D = null
+var _home_position: Vector3 = Vector3.ZERO
+var _home_ready: bool = false
+var _sheep_behavior: SheepBehavior = null
+var _fleeing: bool = false
+var _boar_timer: float = 0.0
+var _behavior_distance: float = 0.0
+var _stage: StringName = STAGE_INTACT
+var _health: float = 0.0
+var _max_health: float = 0.0
+var _hit_progress: float = 0.0
+var _hits_done: int = 0
+var _hits_total: int = 0
+var _regrow_timer: float = 0.0
+var _kill_event_pending: bool = false
+var _regrow_event_pending: bool = false
+var _carried_by: Node3D = null
+var _carrier_entity_id: int = 0
+var _moving_this_tick: bool = false
+var _visual_carried: bool = false
+var _owner_tint_active: bool = false
+var _owner_color: Color = TeamColors.NEUTRAL_COLOR
+
+
+## Configures the node before it enters the tree. Call once per instance.
+## [param p_variant] selects the tree species (pine/oak/birch/maple); empty
+## falls back to pine for trees and is ignored for other kinds.
+func setup(
+	p_entity_id: int,
+	p_kind: StringName,
+	p_amount: int,
+	p_variant: StringName = &""
+) -> void:
+	entity_id = p_entity_id
+	owner_player_id = 0
+	resource_kind = p_kind
+	variant = p_variant
+	if resource_kind == &"tree" and variant == &"":
+		variant = &"pine"
+	_max_amount = maxi(p_amount, 0)
+	_remaining = _max_amount
+	_stage = HarvestState.get_initial_stage(resource_kind)
+	_hit_progress = 0.0
+	_hits_done = 0
+	_hits_total = 0
+	_regrow_timer = 0.0
+	_kill_event_pending = false
+	_regrow_event_pending = false
+	_carried_by = null
+	_carrier_entity_id = 0
+	_home_ready = false
+	_moving_this_tick = false
+	_visual_carried = false
+	_owner_tint_active = false
+	if _stage == STAGE_ALIVE:
+		_max_health = HarvestState.get_animal_max_health(resource_kind)
+		_health = _max_health
+		var strike_damage: float = HarvestState.get_animal_strike_damage(resource_kind)
+		_hits_total = int(ceilf(_max_health / strike_damage)) if strike_damage > 0.0 else 0
+	elif _stage == STAGE_STANDING:
+		_hits_total = HarvestState.get_tree_chop_hits(variant)
+	name = "ResourceNode_%d" % entity_id
+	_sheep_behavior = SheepBehavior.new(entity_id) if resource_kind == &"sheep" else null
+	_ensure_visuals()
+
+
+## Optional convenience setup used by callers that already know the spawn
+## position. The world also calls [method set_home_position] after positioning.
+func setup_with_home(
+	p_entity_id: int,
+	p_kind: StringName,
+	p_amount: int,
+	home_position: Vector3,
+	p_variant: StringName = &""
+) -> void:
+	setup(p_entity_id, p_kind, p_amount, p_variant)
+	set_home_position(home_position)
+
+
+func set_home_position(home_position: Vector3) -> void:
+	var initial: bool = not _home_ready
+	_home_position = home_position
+	_home_ready = true
+	if _sheep_behavior != null:
+		_sheep_behavior.reset_home(home_position, initial)
+
+
+func get_home_position() -> Vector3:
+	_ensure_home_ready()
+	return _home_position
+
+
+func _ensure_home_ready() -> void:
+	if _home_ready:
+		return
+	_home_position = global_position
+	_home_ready = true
+	if _sheep_behavior != null:
+		_sheep_behavior.reset_home(_home_position, true)
+
+
+func _ready() -> void:
+	_ensure_home_ready()
+	_ensure_visuals()
+
+
+func get_remaining() -> int:
+	return _remaining
+
+
+func get_max_amount() -> int:
+	return _max_amount
+
+
+## Removes up to [param amount] from the node and returns how much was taken.
+## Only directly harvestable nodes (intact stacks/minerals/fish/ripe berries and
+## dead carcasses) give resources; live animals, standing trees and regrowing
+## bushes yield nothing until their stage transition happens.
+func take(amount: int) -> int:
+	if amount <= 0 or _remaining <= 0 or not _can_take():
+		return 0
+	var taken: int = mini(amount, _remaining)
+	_remaining -= taken
+	if _remaining <= 0 and _selected:
+		set_selected(false)
+	return taken
+
+
+func _can_take() -> bool:
+	return _stage == STAGE_INTACT or _stage == STAGE_CARCASS
+
+
+func get_stage() -> StringName:
+	return _stage
+
+
+func is_animal_kind() -> bool:
+	return HarvestState.is_animal_kind(resource_kind)
+
+
+## True while the animal is still alive and must be slaughtered/hunted first.
+func is_live_animal() -> bool:
+	return _stage == STAGE_ALIVE and HarvestState.is_animal_kind(resource_kind)
+
+
+func is_carcass() -> bool:
+	return _stage == STAGE_CARCASS
+
+
+## Living game animals are valid combat targets for any player's units.
+func is_attackable_game() -> bool:
+	return is_live_animal() and _remaining > 0
+
+
+## True while a worker must perform pre-harvest work (chop/slaughter/hunt)
+## instead of directly collecting resources.
+func requires_harvest_work() -> bool:
+	if _stage == STAGE_ALIVE and HarvestState.is_animal_kind(resource_kind):
+		return true
+	return _stage == STAGE_STANDING and resource_kind == &"tree"
+
+
+## True after the final chop hit landed and before the world spawns the log pile.
+func awaiting_felling() -> bool:
+	return resource_kind == &"tree" and _stage == STAGE_FELLED
+
+
+## True for a ripe berry bush; depletion starts the regrow timer instead of
+## removing the entity.
+func can_regrow() -> bool:
+	return resource_kind == &"berry" and _stage == STAGE_INTACT
+
+
+## Potential yield still stored in the node (wood/meat/food amount).
+func get_yield_amount() -> int:
+	return _remaining
+
+
+## Pre-harvest / regrow progress in 0..1 for selection UI (0 when not applicable).
+func get_harvest_progress() -> float:
+	if _stage == STAGE_ALIVE and _max_health > 0.0:
+		return clampf(1.0 - _health / _max_health, 0.0, 1.0)
+	if _stage == STAGE_STANDING and _hits_total > 0:
+		return clampf(float(_hits_done) / float(_hits_total), 0.0, 1.0)
+	if _stage == STAGE_FELLED:
+		return 1.0
+	if _stage == STAGE_REGROWING:
+		var total: float = HarvestState.get_regrow_seconds(resource_kind)
+		if total > 0.0:
+			return clampf(1.0 - _regrow_timer / total, 0.0, 1.0)
+	return 0.0
+
+
+## Completed / total worker or combat hits for the current pre-harvest stage.
+func get_stage_hits() -> Vector2i:
+	return Vector2i(_hits_done, _hits_total)
+
+
+## Advances worker-driven pre-harvest work (slaughter/hunt/chop). Returns
+## `{strikes: int, killed: bool, felled: bool}`; `killed`/`felled` are true only
+## on the call that performed the transition. Safe with parallel workers.
+func apply_harvest_work(work_seconds: float) -> Dictionary:
+	var result: Dictionary = {"strikes": 0, "killed": false, "felled": false}
+	if work_seconds <= 0.0 or not is_finite(work_seconds) or not is_alive():
+		return result
+	if _stage == STAGE_ALIVE and HarvestState.is_animal_kind(resource_kind):
+		var interval: float = HarvestState.get_animal_strike_interval(resource_kind)
+		var damage: float = HarvestState.get_animal_strike_damage(resource_kind)
+		if interval <= 0.0 or damage <= 0.0:
+			return result
+		_hit_progress += work_seconds
+		while _hit_progress >= interval and _stage == STAGE_ALIVE:
+			_hit_progress -= interval
+			result["strikes"] = int(result["strikes"]) + 1
+			_hits_done = mini(_hits_done + 1, _hits_total)
+			_health = maxf(_health - damage, 0.0)
+			if _health <= 0.0:
+				_hits_done = _hits_total
+				_enter_carcass()
+				result["killed"] = true
+			elif resource_kind == &"sheep":
+				_startle_sheep()
+		if _stage != STAGE_ALIVE:
+			_hit_progress = 0.0
+		return result
+	if _stage == STAGE_STANDING and resource_kind == &"tree":
+		var chop_interval: float = HarvestState.TREE_CHOP_STRIKE_INTERVAL
+		if chop_interval <= 0.0 or _hits_total <= 0:
+			return result
+		_hit_progress += work_seconds
+		while _hit_progress >= chop_interval and _stage == STAGE_STANDING:
+			_hit_progress -= chop_interval
+			result["strikes"] = int(result["strikes"]) + 1
+			_hits_done = mini(_hits_done + 1, _hits_total)
+			if _hits_done >= _hits_total:
+				_stage = STAGE_FELLED
+				_hit_progress = 0.0
+				result["felled"] = true
+				break
+		return result
+	return result
+
+
+## Combat damage against a living animal. Returns true when this hit kills it
+## (alive -> carcass). Ignored for carcasses, trees, plants and nodes.
+func apply_damage(amount: float) -> bool:
+	if amount <= 0.0 or not is_finite(amount) or _stage != STAGE_ALIVE:
+		return false
+	if not HarvestState.is_animal_kind(resource_kind) or _remaining <= 0:
+		return false
+	_health = maxf(_health - amount, 0.0)
+	_hit_progress = 0.0
+	if _health > 0.0:
+		if resource_kind == &"sheep":
+			_startle_sheep()
+		return false
+	_hits_done = _hits_total
+	_enter_carcass()
+	return true
+
+
+func _enter_carcass() -> void:
+	_stage = STAGE_CARCASS
+	_health = 0.0
+	_hit_progress = 0.0
+	if _sheep_behavior != null:
+		_sheep_behavior.stop()
+	_fleeing = false
+	_moving_this_tick = false
+	_kill_event_pending = true
+	if _carried_by != null or _carrier_entity_id != 0:
+		clear_carried_by()
+	_refresh_visual()
+
+
+## One-shot death event flag consumed by the world when it reports the kill.
+func consume_kill_event() -> bool:
+	var pending: bool = _kill_event_pending
+	_kill_event_pending = false
+	return pending
+
+
+## Depleted berry bush: keeps the entity, starts regrowing. Returns false for
+## every other kind/stage (those deplete and are removed).
+func begin_regrow() -> bool:
+	if not can_regrow() or _remaining > 0:
+		return false
+	_stage = STAGE_REGROWING
+	_regrow_timer = HarvestState.get_regrow_seconds(resource_kind)
+	_hit_progress = 0.0
+	_refresh_visual()
+	return true
+
+
+func consume_regrow_event() -> bool:
+	var pending: bool = _regrow_event_pending
+	_regrow_event_pending = false
+	return pending
+
+
+func get_resource_kind() -> StringName:
+	return resource_kind
+
+
+## Resource kind actually carried/deposited when gathering from this node:
+## choppable trees and felled log piles yield wood, every other node yields
+## its own kind.
+func get_gathered_kind() -> StringName:
+	return HarvestState.get_gathered_kind(resource_kind)
+
+
+func get_variant() -> StringName:
+	return variant
+
+
+## Presentation model key matching PlaceholderModelFactory keys.
+func get_model_key() -> StringName:
+	var species: StringName = variant
+	if resource_kind == &"tree" and not TREE_SPECIES.has(species):
+		species = &"pine"
+	return HarvestState.get_model_key(resource_kind, species, _stage)
+
+
+func is_fellable() -> bool:
+	return resource_kind == &"tree"
+
+
+func is_domestic() -> bool:
+	return resource_kind == &"sheep"
+
+
+# --- Livestock ownership, carrying and behavior state (additive) ------------
+
+## Nation/player that owns this sheep (0 = neutral/wild).
+func get_owner_player_id() -> int:
+	return owner_player_id
+
+
+## Transfers livestock ownership. Emits [signal owner_changed] on change and
+## re-tints the owner-colored accents (player 0 restores the default blue).
+func set_owner_player_id(player_id: int) -> void:
+	var normalized: int = maxi(player_id, 0)
+	var previous: int = owner_player_id
+	if previous == normalized:
+		return
+	owner_player_id = normalized
+	_owner_tint_active = normalized > 0
+	if _owner_tint_active:
+		_owner_color = TeamColors.get_team_color(normalized)
+		_apply_owner_tint_to_model()
+	elif _visual_root != null:
+		_refresh_visual()
+	owner_changed.emit(self, previous, normalized)
+
+
+## Tints the owner-colored accents (team_blue / team_blue_light collar ribbons,
+## tags and base marker) with an explicit color via [TeamColorApplier].
+func set_owner_color(color: Color) -> void:
+	_owner_color = color
+	_owner_tint_active = true
+	if _visual_root == null:
+		_ensure_visuals()
+	else:
+		_apply_owner_tint_to_model()
+
+
+## Restores the default neutral team-blue palette materials and drops the
+## owner base marker (no-op when no tint was applied).
+func clear_owner_color() -> void:
+	if not _owner_tint_active:
+		return
+	_owner_tint_active = false
+	_refresh_visual()
+
+
+## Marks this live sheep as carried by [param carrier]. The world keeps the
+## node transform in sync with the carrier; the entity offsets its visual root
+## onto the carrier's shoulders and hides selection/wander.
+func set_carried_by(carrier: Node3D) -> void:
+	if carrier == null or not is_instance_valid(carrier):
+		return
+	if resource_kind != &"sheep" or not is_live_animal():
+		return
+	_carried_by = carrier
+	_carrier_entity_id = _read_entity_id(carrier)
+	if _sheep_behavior != null:
+		_sheep_behavior.cancel_walk()
+	if _visual_root == null:
+		_ensure_visuals()
+	set_selected(false)
+	_sync_carried_visuals()
+
+
+## Releases the carrier link (sheep set down, dropped or turned into a carcass).
+func clear_carried_by() -> void:
+	_carried_by = null
+	_carrier_entity_id = 0
+	_sync_carried_visuals()
+
+
+## Clears a carrier reference whose node was freed without clear_carried_by and
+## re-homes the sheep where it was last carried so it never treks back to an
+## old pickup spot.
+func _prune_stale_carrier() -> void:
+	if _carried_by != null and not is_instance_valid(_carried_by):
+		clear_carried_by()
+		set_home_position(global_position)
+	elif _carried_by == null and _visual_carried:
+		set_home_position(global_position)
+		_sync_carried_visuals()
+
+
+func is_carried() -> bool:
+	if _carried_by != null and not is_instance_valid(_carried_by):
+		_carried_by = null
+		_carrier_entity_id = 0
+	return _carried_by != null
+
+
+func get_carrier() -> Node3D:
+	return _carried_by if is_carried() else null
+
+
+func get_carrier_entity_id() -> int:
+	return _carrier_entity_id if is_carried() else 0
+
+
+## True when the sheep changed position on the last behavior tick (or the world
+## marked a carried sheep's carrier moving).
+func was_moving_this_tick() -> bool:
+	return _moving_this_tick
+
+
+## World hook for carried sheep: mirrors the carrier's movement into the gait.
+func set_moving_this_tick(moving: bool) -> void:
+	_moving_this_tick = moving
+
+
+## World hook: hit origin so panic flees away from it instead of at random.
+func note_threat(source_position: Vector3) -> void:
+	if resource_kind == &"sheep" and _sheep_behavior != null and is_live_animal():
+		_sheep_behavior.set_threat(source_position)
+
+
+## Gait speed relative to normal walk speed (0 idle, 1 walk, >1 flee).
+func get_behavior_speed_ratio() -> float:
+	return _sheep_behavior.get_speed_ratio() if _sheep_behavior != null else 0.0
+
+
+## True while a struck sheep is alert or bolting; ownership ticks should leave
+## such a sheep with its current owner so combat cannot flip it mid-fight.
+func is_sheep_distressed() -> bool:
+	if resource_kind != &"sheep" or _sheep_behavior == null or not is_live_animal():
+		return false
+	return _sheep_behavior.is_distressed()
+
+
+## Presentation mode: `graze`, `walk`, `alert` (struck), `flee` (bolting),
+## `carried`, `carcass`, or `idle` for every non-sheep resource node.
+func get_behavior_mode() -> StringName:
+	if resource_kind != &"sheep":
+		return &"idle"
+	if _stage == STAGE_CARCASS:
+		return &"carcass"
+	if _stage != STAGE_ALIVE:
+		return &"idle"
+	if is_carried():
+		return &"carried"
+	if _sheep_behavior != null:
+		return _sheep_behavior.get_mode()
+	if _moving_this_tick:
+		return &"walk"
+	return &"graze"
+
+
+func is_wild() -> bool:
+	return resource_kind == &"deer" or resource_kind == &"boar"
+
+
+func is_naval_kind() -> bool:
+	return resource_kind == &"fish"
+
+
+func get_entity_kind() -> StringName:
+	return &"resource_node"
+
+
+func get_display_name() -> String:
+	if resource_kind == &"tree":
+		var tree_name: Variant = TREE_DISPLAY_NAMES.get(variant)
+		if tree_name != null and _stage != STAGE_CARCASS:
+			return String(tree_name)
+	return HarvestState.get_display_name(resource_kind, variant, _stage)
+
+
+## Health bar value: living animals show their remaining hit points, every
+## other node (including carcasses, trees and regrowing bushes) shows the
+## remaining / maximum yield amount.
+func get_health() -> float:
+	if _stage == STAGE_ALIVE:
+		return _health
+	return float(_remaining)
+
+
+func get_max_health() -> float:
+	if _stage == STAGE_ALIVE:
+		return _max_health
+	return float(_max_amount)
+
+
+func is_alive() -> bool:
+	if _stage == STAGE_REGROWING or _stage == STAGE_FELLED:
+		return false
+	return _remaining > 0
+
+
+func is_selectable() -> bool:
+	return is_alive() and not is_carried()
+
+
+func get_selection_radius() -> float:
+	if resource_kind == &"tree":
+		var tree_radius: Variant = TREE_SELECTION_RADII.get(variant)
+		if tree_radius != null:
+			return float(tree_radius)
+	var radius: Variant = SELECTION_RADII.get(resource_kind)
+	if radius != null:
+		return float(radius)
+	return DEFAULT_SELECTION_RADIUS
+
+
+func set_selected(selected: bool) -> void:
+	_selected = selected and is_alive() and not is_carried()
+	if _selection_indicator != null:
+		_selection_indicator.visible = _selected
+
+
+func is_selected() -> bool:
+	return _selected
+
+
+func get_visual_root() -> Node3D:
+	return _visual_root
+
+
+## Deterministic per-node behavior ticked by the world before worker ticks.
+## [param units] is the array of living units (any owner); [param map_context]
+## optionally provides `bounds: Rect2`, `is_dry: Callable(x, z) -> bool` and
+## `ground_height: Callable(x, z) -> float`. Returns the damage dealt this tick
+## (boar attacks), 0 otherwise.
+func advance_behavior(delta: float, units: Array, map_context: Variant = null) -> int:
+	_moving_this_tick = false
+	_prune_stale_carrier()
+	if delta <= 0.0 or not is_finite(delta):
+		return 0
+	if _stage == STAGE_REGROWING:
+		_advance_berry(delta)
+		return 0
+	if not is_alive():
+		return 0
+	_ensure_home_ready()
+	# Carcasses are inert: only living animals wander, flee or fight back.
+	match resource_kind:
+		&"sheep":
+			if _stage == STAGE_ALIVE:
+				_advance_sheep(delta, units, map_context)
+		&"deer":
+			if _stage == STAGE_ALIVE:
+				_advance_deer(delta, units, map_context)
+		&"boar":
+			if _stage == STAGE_ALIVE:
+				return _advance_boar(delta, units)
+	return 0
+
+
+## Deterministic berry regrow: a picked-clean bush returns to full ripeness
+## after [constant HarvestState.REGROW_SECONDS]. Entities never disappear.
+func _advance_berry(delta: float) -> void:
+	_regrow_timer = maxf(_regrow_timer - delta, 0.0)
+	if _regrow_timer > 0.0:
+		return
+	_remaining = _max_amount
+	_stage = STAGE_INTACT
+	_regrow_event_pending = true
+	_refresh_visual()
+
+
+## Delegates to the pure [SheepBehavior] state machine (graze rest <-> walk
+## with yaw <-> alert -> flee); carried sheep follow their carrier only.
+func _advance_sheep(delta: float, units: Array, map_context: Variant) -> void:
+	if _sheep_behavior == null or is_carried():
+		return
+	if _sheep_behavior.is_distressed() and not _sheep_behavior.has_threat():
+		# Fallback when the attacker did not report via note_threat(): use the
+		# nearest living unit so a struck sheep still bolts away from danger.
+		var nearest: Variant = _nearest_living_unit(units)
+		if nearest != null and _planar_distance_xz(_unit_position(nearest), global_position) <= SheepBehavior.THREAT_DETECT_RADIUS:
+			_sheep_behavior.set_threat(_unit_position(nearest))
+	var context_ref: Variant = map_context
+	var walkable := func(x: float, z: float) -> bool:
+		return _position_allowed(x, z, context_ref)
+	var ground: Callable = Callable()
+	if map_context is Dictionary and (map_context as Dictionary).get("ground_height") is Callable:
+		ground = (map_context as Dictionary)["ground_height"] as Callable
+	var result: Dictionary = _sheep_behavior.advance(delta, global_position, rotation.y, walkable, ground)
+	if result.get("position") is Vector3:
+		global_position = result["position"] as Vector3
+	rotation.y = float(result.get("yaw", rotation.y))
+	_moving_this_tick = bool(result.get("moved", false))
+
+
+func _startle_sheep() -> void:
+	if _sheep_behavior != null and _stage == STAGE_ALIVE:
+		_sheep_behavior.startle()
+
+
+func _advance_deer(delta: float, units: Array, map_context: Variant) -> void:
+	var nearest: Variant = _nearest_living_unit(units)
+	var nearest_distance: float = INF
+	if nearest != null:
+		nearest_distance = _planar_distance_xz(_unit_position(nearest), global_position)
+	if _fleeing:
+		if nearest == null or nearest_distance > DEER_FLEE_STOP_RANGE:
+			_fleeing = false
+			return
+	else:
+		if nearest == null or nearest_distance > DEER_FLEE_TRIGGER_RANGE:
+			return
+		_fleeing = true
+	var away := Vector2(global_position.x - _unit_position(nearest).x, global_position.z - _unit_position(nearest).z)
+	var direction: Vector2
+	if away.length_squared() <= 0.0001:
+		direction = Vector2.RIGHT
+	else:
+		direction = away.normalized()
+	var step: float = DEER_FLEE_SPEED * delta
+	_try_move_deer(direction, step, map_context)
+
+
+func _try_move_deer(direction: Vector2, step: float, map_context: Variant) -> void:
+	var candidates: Array[Vector2] = [
+		direction * step,
+		Vector2(direction.x * step, 0.0),
+		Vector2(0.0, direction.y * step),
+	]
+	var home_flat := Vector2(_home_position.x, _home_position.z)
+	for move: Vector2 in candidates:
+		if move.length_squared() <= 0.000001:
+			continue
+		var next := Vector2(global_position.x + move.x, global_position.z + move.y)
+		if next.distance_to(home_flat) > DEER_LEASH_RADIUS:
+			continue
+		if not _position_allowed(next.x, next.y, map_context):
+			continue
+		global_position = Vector3(next.x, global_position.y, next.y)
+		_behavior_distance += move.length()
+		return
+
+
+func _advance_boar(delta: float, units: Array) -> int:
+	_boar_timer += delta
+	var dealt: int = 0
+	while _boar_timer >= BOAR_ATTACK_INTERVAL:
+		_boar_timer -= BOAR_ATTACK_INTERVAL
+		var target: Variant = _pick_boar_target(units)
+		if target == null:
+			continue
+		if _damage_unit(target, BOAR_DAMAGE):
+			dealt += int(BOAR_DAMAGE)
+	return dealt
+
+
+func _pick_boar_target(units: Array) -> Variant:
+	var best_any: Variant = null
+	var best_any_distance: float = BOAR_ATTACK_RANGE + 0.0001
+	var best_harvester: Variant = null
+	var best_harvester_distance: float = BOAR_ATTACK_RANGE + 0.0001
+	for unit: Variant in units:
+		if not _unit_alive(unit):
+			continue
+		var distance: float = _planar_distance_xz(_unit_position(unit), global_position)
+		if distance > BOAR_ATTACK_RANGE:
+			continue
+		if distance < best_any_distance:
+			best_any_distance = distance
+			best_any = unit
+		if _is_harvesting_this(unit) and distance < best_harvester_distance:
+			best_harvester_distance = distance
+			best_harvester = unit
+	if best_harvester != null:
+		return best_harvester
+	return best_any
+
+
+func _is_harvesting_this(unit: Variant) -> bool:
+	if not (unit is Object):
+		return false
+	var node: Object = unit as Object
+	if not node.has_method("get_task_target_id") or not node.has_method("get_worker_task"):
+		return false
+	var target_id: int = int(node.call("get_task_target_id"))
+	if target_id != entity_id:
+		return false
+	var task: StringName = StringName(String(node.call("get_worker_task")))
+	return task == &"gather" or task == &"deliver"
+
+
+func _damage_unit(unit: Variant, amount: float) -> bool:
+	if not (unit is Object):
+		return false
+	var node: Object = unit as Object
+	if not node.has_method("get_state"):
+		return false
+	var state: UnitState = node.call("get_state") as UnitState
+	if state == null or not state.is_alive():
+		return false
+	state.apply_damage(amount)
+	return true
+
+
+func _nearest_living_unit(units: Array) -> Variant:
+	var best: Variant = null
+	var best_distance: float = INF
+	for unit: Variant in units:
+		if not _unit_alive(unit):
+			continue
+		var distance: float = _planar_distance_xz(_unit_position(unit), global_position)
+		if distance < best_distance:
+			best_distance = distance
+			best = unit
+	return best
+
+
+func _unit_alive(unit: Variant) -> bool:
+	if not (unit is Object):
+		return false
+	var node: Object = unit as Object
+	if not node.has_method("is_alive"):
+		return false
+	return bool(node.call("is_alive"))
+
+
+func _unit_position(unit: Variant) -> Vector3:
+	if unit is Node3D:
+		return (unit as Node3D).global_position
+	return Vector3.ZERO
+
+
+func _position_allowed(x: float, z: float, map_context: Variant) -> bool:
+	if not is_finite(x) or not is_finite(z):
+		return false
+	if map_context is Dictionary:
+		var context: Dictionary = map_context as Dictionary
+		if context.has("bounds"):
+			var bounds: Rect2 = context["bounds"] as Rect2
+			if not bounds.grow(-0.15).has_point(Vector2(x, z)):
+				return false
+		var is_dry: Variant = context.get("is_dry")
+		if is_dry is Callable and not bool((is_dry as Callable).call(x, z)):
+			return false
+	return true
+
+
+func _planar_distance_xz(a: Vector3, b: Vector3) -> float:
+	return Vector2(a.x - b.x, a.z - b.z).length()
+
+
+func _ensure_visuals() -> void:
+	if _visual_root != null:
+		return
+	_visual_root = Node3D.new()
+	_visual_root.name = "VisualRoot"
+	add_child(_visual_root)
+	_rebuild_model()
+	_selection_indicator = SkirmishSelectionIndicator.create(get_selection_radius() * 0.8, 0.07)
+	add_child(_selection_indicator)
+	_sync_carried_visuals()
+
+
+## Swaps the model subtree when the harvest stage changes (alive -> carcass,
+## berry ripe -> regrowing -> ripe). Purely cosmetic; never touches rules.
+func _refresh_visual() -> void:
+	if _visual_root == null:
+		return
+	_rebuild_model()
+
+
+func _rebuild_model() -> void:
+	for child: Node in _visual_root.get_children():
+		_visual_root.remove_child(child)
+		child.queue_free()
+	var model: Node3D = null
+	var keys: Array[StringName] = []
+	if _stage == STAGE_REGROWING:
+		keys = []
+	elif _stage == STAGE_CARCASS:
+		keys = [get_model_key()]
+	elif resource_kind == &"tree":
+		keys = [get_model_key(), &"resource.tree"]
+	else:
+		keys = [get_model_key()]
+	for key: StringName in keys:
+		if PlaceholderModelFactory.is_known_key(key):
+			model = PlaceholderModelFactory.build_model(key)
+			if model != null:
+				break
+	if model == null and resource_kind == &"sheep" and _stage == STAGE_CARCASS:
+		# Rest-pose sheep carcass model instead of the generic fallback box.
+		model = SheepModelBuilder.build_carcass()
+	if model != null:
+		_visual_root.add_child(model)
+	else:
+		_visual_root.add_child(_build_fallback_visual())
+	_apply_owner_tint_to_model()
+	visual_rebuilt.emit(self)
+
+
+## Applies the owner color on the model subtree; neutral nodes keep the default
+## palette materials (restored by rebuilding on clear) and never gain a marker.
+func _apply_owner_tint_to_model() -> void:
+	if _visual_root != null and _owner_tint_active:
+		TeamColorApplier.apply_to_model(
+			_visual_root, _owner_color, get_selection_radius() + 0.1, false
+		)
+	_sync_carried_visuals()
+
+
+## Keeps the visual offset, owner ground marker and selection ring consistent
+## with the carried state.
+func _sync_carried_visuals() -> void:
+	var carried: bool = is_carried()
+	_visual_carried = carried and _visual_root != null
+	if _visual_root != null:
+		_visual_root.position = LivestockRules.get_carry_visual_offset() if carried else Vector3.ZERO
+		var marker: MeshInstance3D = TeamColorApplier.get_base_marker(_visual_root)
+		if marker != null:
+			marker.visible = not carried
+	if _selection_indicator != null:
+		_selection_indicator.visible = _selected and not carried
+
+
+static func _read_entity_id(source: Object) -> int:
+	if source == null or not is_instance_valid(source):
+		return 0
+	var value: Variant = source.call("get_entity_id") if source.has_method("get_entity_id") else source.get("entity_id")
+	return int(value) if value is int or value is float else 0
+
+
+func _build_fallback_visual() -> MeshInstance3D:
+	var palette_color: Color = Color("#8a6a44")
+	match resource_kind:
+		&"stone":
+			palette_color = Color("#8d8f92")
+		&"gold":
+			palette_color = Color("#d9b23c")
+		&"iron":
+			palette_color = Color("#7f8ea3")
+		&"berry":
+			palette_color = Color("#7a3d6b")
+		&"sheep":
+			palette_color = Color("#e8e2d2")
+		&"deer":
+			palette_color = Color("#8a5a34")
+		&"boar":
+			palette_color = Color("#4f3828")
+		&"fish":
+			palette_color = Color("#4fa3c7")
+		&"tree":
+			palette_color = Color("#3f7a3c")
+	var mesh: PrimitiveMesh
+	var y_offset: float = 0.45
+	if resource_kind == &"tree":
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.05
+		cone.bottom_radius = 0.85
+		cone.height = 2.6
+		cone.radial_segments = 6
+		mesh = cone
+		y_offset = 1.1
+	elif resource_kind == &"wood" or resource_kind == &"logs":
+		var box := BoxMesh.new()
+		box.size = Vector3(1.6, 0.5, 1.0)
+		if resource_kind == &"logs":
+			box.size = Vector3(1.9, 0.55, 1.15)
+		mesh = box
+		y_offset = 0.28
+	elif _stage == STAGE_CARCASS:
+		# Fallen animal placeholder: flattened, darker capsule-like box.
+		var carcass := BoxMesh.new()
+		carcass.size = Vector3(1.25, 0.34, 0.62)
+		mesh = carcass
+		palette_color = palette_color.darkened(0.35)
+		y_offset = 0.17
+	elif resource_kind == &"berry" and _stage == STAGE_REGROWING:
+		# Picked-clean bush: small dim twig cluster that regrows later.
+		var twig := CylinderMesh.new()
+		twig.top_radius = 0.08
+		twig.bottom_radius = 0.32
+		twig.height = 0.5
+		twig.radial_segments = 5
+		mesh = twig
+		palette_color = Color("#4a5a3a")
+		y_offset = 0.25
+	else:
+		var sphere := SphereMesh.new()
+		sphere.radius = 0.55
+		sphere.height = 1.1
+		sphere.radial_segments = 6
+		sphere.rings = 3
+		mesh = sphere
+	var material := StandardMaterial3D.new()
+	material.albedo_color = palette_color
+	var instance := MeshInstance3D.new()
+	instance.name = "FallbackVisual"
+	instance.mesh = mesh
+	instance.material_override = material
+	instance.position = Vector3(0.0, y_offset, 0.0)
+	return instance

@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.militia"
+display_name = "Militia"
+role = &"infantry"
+model_key = &"unit.militia"
+max_health = 60.0
+move_speed = 4.8
+attack_damage = 12.0
+attack_range = 1.6
+attack_interval = 1.1
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 40
+stone_cost = 0
+gold_cost = 10
+train_time_seconds = 10.0
+population_cost = 1
+vision_range = 9.0

@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="TechnologyDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/technology_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+tech_id = &"tech.engineering_corps"
+display_name = "Engineering Corps"
+description = "Trained engineers raise sturdier fortifications (8% building health) and ballista towers deal 5% more damage."
+tier = 3
+prerequisite_techs = Array[StringName]([&"tech.conscription"])
+required_techs = Array[StringName]([&"tech.masonry"])
+unlocked_units = Array[StringName]([])
+unlocked_buildings = Array[StringName]([&"building.ballista_tower", &"building.command_post"])
+required_building = &"building.workshop"
+resource_cost = {
+"wood": 100,
+"stone": 80,
+"gold": 40
+}
+research_time = 24.0
+stat_modifiers = {
+"building_health_multiplier": 1.08,
+"tower_damage_multiplier": 1.05
+}

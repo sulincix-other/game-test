@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="NationDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/nation_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+nation_id = &"nation.thornwood"
+hero_id = &"hero.thornwood_huntmaster"
+display_name = "Thornwood Wardens"
+description = "Silent keepers of the deep forest. Thornwood lives off timber and ambush, striking from the Wardengrove Lodges with hooded stalkers and stag-riding lancers."
+motto = "The forest looses, the arrow answers."
+primary_color = Color(0.3, 0.5, 0.26, 1)
+accent_color = Color(0.93, 0.66, 0.2, 1)
+strengths = Array[String](["+20% wood gathering", "+12% ranged damage", "Starts with +60 wood"])
+weaknesses = Array[String](["−10% building health", "−10% gold income"])
+unique_units = Array[StringName]([&"unit.thornstalker", &"unit.stagrider"])
+unique_buildings = Array[StringName]([&"building.wardengrove_lodge"])
+unique_unlock_ages = {
+&"unit.thornstalker": &"age.feudal",
+&"unit.stagrider": &"age.castle",
+&"building.wardengrove_lodge": &"age.feudal"
+}
+starting_resources = {
+&"wood": 60
+}
+gold_income_multiplier = 0.9
+food_income_multiplier = 1.0
+research_speed_multiplier = 1.0
+building_hp_multiplier = 0.9
+unit_hp_multiplier = 1.0
+unit_speed_multiplier = 1.0
+melee_damage_multiplier = 1.0
+ranged_damage_multiplier = 1.12
+cavalry_speed_multiplier = 1.0
+wood_gather_multiplier = 1.2
+stone_gather_multiplier = 1.0
+gold_gather_multiplier = 1.0
+food_gather_multiplier = 1.0

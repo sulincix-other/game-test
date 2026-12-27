@@ -1,0 +1,973 @@
+class_name DedicatedServerBridge
+extends Node
+## Single RPC boundary between dedicated-server clients and the headless server.
+##
+## Absolute RPC path: `/root/DedicatedServer/Bridge` — both the server scene and
+## the client scenes (browser + duel) use a root named `DedicatedServer` with a
+## child `Bridge` carrying this script. The bridge holds no gameplay rules: it
+## authenticates the sender from the transport (`multiplayer.get_remote_sender_id()`),
+## enforces per-peer lobby/match rate limits, validates payload shape and emits
+## plain signals. [DedicatedServer] maps accepted lobby intents to [RoomRegistry]
+## calls and in-match intents to the sender's [DuelRoomSimulation].
+##
+## Channel map:
+## - channel 0 (reliable): lobby/room lifecycle, match start/end, feedback
+## - channel 1 (unreliable_ordered): 20 Hz room snapshots
+
+# --- Server-side intent signals (emitted only on the server) -------------------
+signal hello_received(peer_id: int, display_name: String)
+signal room_list_requested(peer_id: int)
+signal create_room_requested(peer_id: int, room_name: String)
+signal join_room_requested(peer_id: int, room_id: String)
+signal leave_room_requested(peer_id: int)
+signal ready_requested(peer_id: int, ready: bool)
+signal move_requested(peer_id: int, destination: Vector3)
+signal stop_requested(peer_id: int)
+signal attack_requested(peer_id: int, target_slot: int)
+signal resume_session_requested(peer_id: int, token: String, display_name: String)
+signal chat_requested(peer_id: int, channel: StringName, text: String)
+signal chat_history_requested(peer_id: int)
+signal request_rejected(peer_id: int, reason: StringName)
+
+# --- Client-side presentation signals (emitted only on clients) ----------------
+signal welcome_received(peer_id: int, rooms: Array, server_name: String)
+signal rooms_received(rooms: Array)
+signal error_received(code: StringName, message: String)
+signal room_joined_received(room_state: Dictionary, assigned_slot: int)
+signal room_updated_received(room_state: Dictionary)
+signal room_left_received(reason: StringName)
+signal match_starting_received(room_state: Dictionary)
+signal match_started_received(assigned_slot: int, room_state: Dictionary)
+signal snapshot_received(room_id: String, snapshot: Dictionary)
+signal feedback_received(message: String, is_error: bool)
+signal match_ended_received(winner_slot: int, final_snapshot: Dictionary)
+signal room_closed_received(reason: StringName)
+signal notice_received(message: String)
+signal disconnected_from_server()
+signal session_token_received(token: String)
+signal match_paused_received(pause_state: Dictionary)
+signal match_resumed_received(room_state: Dictionary)
+signal player_replaced_by_ai_received(slot: int, player_name: String)
+signal resume_session_result_received(ok: bool, room_state: Dictionary, assigned_slot: int, snapshot: Dictionary, error_code: StringName, message: String)
+signal chat_entries_received(entries: Array)
+signal chat_history_loaded(entries: Array)
+signal chat_notice(code: StringName, message: String)
+
+const SERVER_PEER_ID: int = 1
+const MIN_SLOT: int = 1
+const MAX_SLOT: int = 2
+const DRAW_SLOT: int = 0
+const MAX_COORDINATE_ABS: float = 1024.0
+const MAX_FEEDBACK_LENGTH: int = 160
+const MAX_ERROR_MESSAGE_LENGTH: int = 160
+const MAX_NAME_INPUT_LENGTH: int = 128
+const MAX_DISPLAY_NAME_LENGTH: int = 24
+const MAX_ROOM_ID_LENGTH: int = 32
+const MAX_ROOM_NAME_INPUT_LENGTH: int = 128
+const MAX_ROOMS_PAYLOAD: int = 64
+const MAX_NOTICE_LENGTH: int = 160
+const MAX_TOKEN_LENGTH: int = 64
+const MAX_CHAT_CHANNEL_LENGTH: int = 16
+const LOBBY_REQUESTS_PER_SECOND: int = 10
+const MATCH_REQUESTS_PER_SECOND: int = 20
+const RATE_NOTICE_INTERVAL_MS: int = 1000
+const REASON_UNKNOWN_SENDER: StringName = &"unknown_sender"
+const REASON_RATE_LIMITED: StringName = &"rate_limited"
+const REASON_INVALID_PAYLOAD: StringName = &"invalid_payload"
+const DEFAULT_DISPLAY_NAME: String = "Player"
+
+var _lobby_limiter: CommandRateLimiter = CommandRateLimiter.new(LOBBY_REQUESTS_PER_SECOND, 1.0)
+var _match_limiter: CommandRateLimiter = CommandRateLimiter.new(MATCH_REQUESTS_PER_SECOND, 1.0)
+var _known_peers: Dictionary = {}        # peer_id -> true (connected via transport)
+var _last_rate_notice_ms: Dictionary = {}  # peer_id -> int
+var _chat_limiter: ChatRateLimiter = ChatRateLimiter.new()
+
+
+## Registers a transport-connected peer (server side). Clears its stale budgets.
+func register_peer(peer_id: int) -> void:
+	if peer_id <= 0 or peer_id == SERVER_PEER_ID:
+		return
+	_known_peers[peer_id] = true
+	_lobby_limiter.reset(peer_id)
+	_match_limiter.reset(peer_id)
+	_chat_limiter.reset_peer(peer_id)
+	_last_rate_notice_ms.erase(peer_id)
+
+
+## Forgets a disconnected peer and all its rate-limit state.
+func unregister_peer(peer_id: int) -> void:
+	_known_peers.erase(peer_id)
+	_lobby_limiter.reset(peer_id)
+	_match_limiter.reset(peer_id)
+	_chat_limiter.reset_peer(peer_id)
+	_last_rate_notice_ms.erase(peer_id)
+
+
+func is_peer_known(peer_id: int) -> bool:
+	return _known_peers.has(peer_id)
+
+
+## Forgets all transport state (call when the server stops or resets).
+func reset_transport_state() -> void:
+	_known_peers.clear()
+	_lobby_limiter.clear()
+	_match_limiter.clear()
+	_chat_limiter.reset()
+	_last_rate_notice_ms.clear()
+
+
+func get_lobby_rate_limiter() -> CommandRateLimiter:
+	return _lobby_limiter
+
+
+func get_match_rate_limiter() -> CommandRateLimiter:
+	return _match_limiter
+
+
+## Per-peer chat throttle state (reset on connect/disconnect/flood tests).
+func get_chat_rate_limiter() -> ChatRateLimiter:
+	return _chat_limiter
+
+
+## Client side: emits [signal disconnected_from_server] when the transport to
+## the dedicated server drops (called by [DedicatedRoomClient]).
+func notify_server_disconnected() -> void:
+	if is_server_side():
+		return
+	disconnected_from_server.emit()
+
+
+## True when this node is in the tree, a peer is assigned, and this process is
+## the multiplayer authority. Guards against `is_server()` being queried after
+## the peer was torn down (Godot logs an engine error without a peer).
+func is_server_side() -> bool:
+	if not is_inside_tree():
+		return false
+	var api: MultiplayerAPI = multiplayer
+	if api == null or not api.has_multiplayer_peer() or api.multiplayer_peer == null:
+		return false
+	return api.is_server()
+
+
+## True when a peer exists and reports an established connection.
+func is_network_connected() -> bool:
+	if not is_inside_tree() or not multiplayer.has_multiplayer_peer():
+		return false
+	var peer: MultiplayerPeer = multiplayer.multiplayer_peer
+	if peer == null:
+		return false
+	return peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+
+## True when this process is a connected, non-authoritative client.
+func is_connected_client() -> bool:
+	if not is_network_connected():
+		return false
+	return not multiplayer.is_server()
+
+
+# --- Payload validation helpers (pure, unit-testable) --------------------------
+
+static func is_bounded_vector(value: Vector3) -> bool:
+	if not value.is_finite():
+		return false
+	return absf(value.x) <= MAX_COORDINATE_ABS \
+		and absf(value.y) <= MAX_COORDINATE_ABS \
+		and absf(value.z) <= MAX_COORDINATE_ABS
+
+
+static func is_valid_target_slot(slot: int) -> bool:
+	return slot >= MIN_SLOT and slot <= MAX_SLOT
+
+
+static func is_valid_winner_slot(slot: int) -> bool:
+	return slot >= DRAW_SLOT and slot <= MAX_SLOT
+
+
+static func is_valid_room_id(raw: String) -> bool:
+	if raw.is_empty() or raw.length() > MAX_ROOM_ID_LENGTH:
+		return false
+	for index: int in range(raw.length()):
+		var code: int = raw.unicode_at(index)
+		var is_lower: bool = code >= 97 and code <= 122
+		var is_digit: bool = code >= 48 and code <= 57
+		var is_punct: bool = code == 45 or code == 95
+		if not (is_lower or is_digit or is_punct):
+			return false
+	return true
+
+
+static func is_acceptable_name_payload(raw: String) -> bool:
+	return raw.length() <= MAX_ROOM_NAME_INPUT_LENGTH
+
+
+## Trims, strips control chars, collapses whitespace and clamps to 24 chars.
+static func sanitize_display_name(raw: String) -> String:
+	return RoomRegistry.sanitize_text(raw, MAX_DISPLAY_NAME_LENGTH, DEFAULT_DISPLAY_NAME)
+
+
+static func clamp_feedback(message: String) -> String:
+	var cleaned: String = _strip_control(message)
+	if cleaned.length() > MAX_FEEDBACK_LENGTH:
+		return cleaned.substr(0, MAX_FEEDBACK_LENGTH)
+	return cleaned
+
+
+static func _strip_control(raw: String) -> String:
+	var result: String = ""
+	for index: int in range(raw.length()):
+		var code: int = raw.unicode_at(index)
+		if code >= 32 and code != 127:
+			result += String.chr(code)
+	return result
+
+
+# --- Client -> server senders (called by DedicatedRoomClient / scenes) ---------
+
+func request_hello(display_name: String) -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	var bounded: String = display_name.substr(0, MAX_NAME_INPUT_LENGTH)
+	return rpc_id(SERVER_PEER_ID, &"submit_hello", bounded)
+
+
+func request_room_list() -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	return rpc_id(SERVER_PEER_ID, &"submit_list_rooms")
+
+
+func request_create_room(room_name: String) -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	if room_name.length() > MAX_ROOM_NAME_INPUT_LENGTH:
+		return ERR_INVALID_PARAMETER
+	return rpc_id(SERVER_PEER_ID, &"submit_create_room", room_name)
+
+
+func request_join_room(room_id: String) -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	if not is_valid_room_id(room_id):
+		return ERR_INVALID_PARAMETER
+	return rpc_id(SERVER_PEER_ID, &"submit_join_room", room_id)
+
+
+func request_leave_room() -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	return rpc_id(SERVER_PEER_ID, &"submit_leave_room")
+
+
+func request_set_ready(ready: bool) -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	return rpc_id(SERVER_PEER_ID, &"submit_set_ready", ready)
+
+
+func request_move(destination: Vector3) -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	if not is_bounded_vector(destination):
+		return ERR_INVALID_PARAMETER
+	return rpc_id(SERVER_PEER_ID, &"submit_move", destination)
+
+
+func request_stop() -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	return rpc_id(SERVER_PEER_ID, &"submit_stop")
+
+
+func request_attack(target_slot: int) -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	if not is_valid_target_slot(target_slot):
+		return ERR_INVALID_PARAMETER
+	return rpc_id(SERVER_PEER_ID, &"submit_attack", target_slot)
+
+
+## Client side: asks the server to resume a reserved seat with [param token].
+## Allowed from any connected peer (including a freshly reconnected one).
+func request_resume_session(token: String, display_name: String) -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	if token.is_empty() or token.length() > MAX_TOKEN_LENGTH:
+		return ERR_INVALID_PARAMETER
+	var bounded_name: String = display_name.substr(0, MAX_NAME_INPUT_LENGTH)
+	return rpc_id(SERVER_PEER_ID, &"submit_resume_session", token, bounded_name)
+
+
+## Client side: asks the server to relay one chat line. Raw text longer than
+## ChatPolicy.MAX_RAW_LENGTH is rejected locally and again in the RPC handler.
+func request_chat(channel: StringName, text: String) -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	var raw_channel: String = String(channel)
+	if raw_channel.is_empty() or raw_channel.length() > MAX_CHAT_CHANNEL_LENGTH:
+		return ERR_INVALID_PARAMETER
+	if not ChatPolicy.is_acceptable_raw(text):
+		return ERR_INVALID_PARAMETER
+	return rpc_id(SERVER_PEER_ID, &"submit_chat", channel, text)
+
+
+## Client side: asks for a fresh receiver-filtered history snapshot (used when a
+## new scene adopts the persistent connection after a rematch hand-off).
+func request_chat_history() -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	return rpc_id(SERVER_PEER_ID, &"submit_chat_history")
+
+
+# --- RPCs: client -> server intents (any_peer, sender authenticated) -----------
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_hello(display_name: String) -> void:
+	var sender: int = _accept_lobby_request()
+	if sender == 0:
+		return
+	if display_name.length() > MAX_NAME_INPUT_LENGTH:
+		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
+		return
+	hello_received.emit(sender, sanitize_display_name(display_name))
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_list_rooms() -> void:
+	var sender: int = _accept_lobby_request()
+	if sender == 0:
+		return
+	room_list_requested.emit(sender)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_create_room(room_name: String) -> void:
+	var sender: int = _accept_lobby_request()
+	if sender == 0:
+		return
+	if not is_acceptable_name_payload(room_name):
+		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
+		return
+	create_room_requested.emit(sender, room_name)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_join_room(room_id: String) -> void:
+	var sender: int = _accept_lobby_request()
+	if sender == 0:
+		return
+	if not is_valid_room_id(room_id):
+		send_lobby_error(sender, &"not_found", "Room not found.")
+		return
+	join_room_requested.emit(sender, room_id)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_leave_room() -> void:
+	var sender: int = _accept_lobby_request()
+	if sender == 0:
+		return
+	leave_room_requested.emit(sender)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_set_ready(ready: bool) -> void:
+	var sender: int = _accept_lobby_request()
+	if sender == 0:
+		return
+	ready_requested.emit(sender, ready)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_move(destination: Vector3) -> void:
+	var sender: int = _accept_match_request()
+	if sender == 0:
+		return
+	if not is_bounded_vector(destination):
+		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
+		return
+	move_requested.emit(sender, destination)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_stop() -> void:
+	var sender: int = _accept_match_request()
+	if sender == 0:
+		return
+	stop_requested.emit(sender)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_attack(target_slot: int) -> void:
+	var sender: int = _accept_match_request()
+	if sender == 0:
+		return
+	if not is_valid_target_slot(target_slot):
+		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
+		return
+	attack_requested.emit(sender, target_slot)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_resume_session(token: String, display_name: String) -> void:
+	var sender: int = _accept_lobby_request()
+	if sender == 0:
+		return
+	if token.is_empty() or token.length() > MAX_TOKEN_LENGTH or display_name.length() > MAX_NAME_INPUT_LENGTH:
+		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
+		return
+	resume_session_requested.emit(sender, token, sanitize_display_name(display_name))
+
+
+## Client -> server chat intent. Authenticates the sender from the transport,
+## then bounds the payload shape/length; chat rate limiting and channel/team
+## validation stay in DedicatedServer/ChatRelay (authoritative). Malformed or
+## oversized payloads are dropped as invalid_payload before any sanitizing.
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_chat(channel: Variant, text: Variant) -> void:
+	if not is_server_side():
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 0 or sender == SERVER_PEER_ID or not _known_peers.has(sender):
+		return
+	if not (channel is StringName or channel is String) or not (text is String):
+		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
+		return
+	var raw_channel: String = String(channel)
+	var raw_text: String = text as String
+	if raw_channel.is_empty() or raw_channel.length() > MAX_CHAT_CHANNEL_LENGTH or not ChatPolicy.is_acceptable_raw(raw_text):
+		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
+		return
+	chat_requested.emit(sender, StringName(raw_channel), raw_text)
+
+
+## Client -> server history resync request (scene hand-off/rematch). Bounded by
+## the lobby limiter; the server only answers seated peers (filtered history).
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_chat_history() -> void:
+	var sender: int = _accept_lobby_request()
+	if sender == 0:
+		return
+	chat_history_requested.emit(sender)
+
+
+# --- RPCs: server -> client events (authority only) ----------------------------
+
+@rpc("authority", "call_remote", "reliable", 0)
+func lobby_welcome(peer_id: int, rooms: Array, server_name: String) -> void:
+	if is_server_side():
+		return
+	if peer_id <= 0:
+		return
+	welcome_received.emit(peer_id, _sanitize_room_list(rooms), RoomRegistry.sanitize_text(server_name, 32, "Dedicated Server"))
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func lobby_rooms(rooms: Array) -> void:
+	if is_server_side():
+		return
+	rooms_received.emit(_sanitize_room_list(rooms))
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func lobby_error(code: StringName, message: String) -> void:
+	if is_server_side():
+		return
+	error_received.emit(code, clamp_feedback(message))
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func room_joined(room_state: Dictionary, assigned_slot: int) -> void:
+	if is_server_side():
+		return
+	if not is_valid_target_slot(assigned_slot) or not _is_room_state(room_state):
+		return
+	room_joined_received.emit(room_state, assigned_slot)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func room_updated(room_state: Dictionary) -> void:
+	if is_server_side():
+		return
+	if not _is_room_state(room_state):
+		return
+	room_updated_received.emit(room_state)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func room_left(reason: StringName) -> void:
+	if is_server_side():
+		return
+	room_left_received.emit(reason)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func room_match_starting(room_state: Dictionary) -> void:
+	if is_server_side():
+		return
+	if not _is_room_state(room_state):
+		return
+	match_starting_received.emit(room_state)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func room_started(assigned_slot: int, room_state: Dictionary) -> void:
+	if is_server_side():
+		return
+	if not is_valid_target_slot(assigned_slot) or not _is_room_state(room_state):
+		return
+	match_started_received.emit(assigned_slot, room_state)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func room_feedback(message: String, is_error: bool) -> void:
+	if is_server_side():
+		return
+	feedback_received.emit(clamp_feedback(message), is_error)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func room_match_ended(winner_slot: int, final_snapshot: Dictionary) -> void:
+	if is_server_side():
+		return
+	if not is_valid_winner_slot(winner_slot):
+		return
+	match_ended_received.emit(winner_slot, final_snapshot)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func room_closed(reason: StringName) -> void:
+	if is_server_side():
+		return
+	room_closed_received.emit(reason)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func server_notice(message: String) -> void:
+	if is_server_side():
+		return
+	notice_received.emit(clamp_feedback(message))
+
+
+@rpc("authority", "call_remote", "unreliable_ordered", 1)
+func room_snapshot(room_id: String, snapshot: Dictionary) -> void:
+	if is_server_side():
+		return
+	if not is_valid_room_id(room_id):
+		return
+	snapshot_received.emit(room_id, snapshot)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func session_token(token: String) -> void:
+	if is_server_side():
+		return
+	if not ReconnectPolicy.is_valid_token(token):
+		return
+	session_token_received.emit(token)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func match_paused(pause_state: Dictionary) -> void:
+	if is_server_side():
+		return
+	match_paused_received.emit(ReconnectPolicy.sanitize_pause_state(pause_state))
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func match_resumed(room_state: Dictionary) -> void:
+	if is_server_side():
+		return
+	if not _is_room_state(room_state):
+		return
+	match_resumed_received.emit(room_state)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func player_replaced_by_ai(slot: int, player_name: String) -> void:
+	if is_server_side():
+		return
+	if not is_valid_target_slot(slot):
+		return
+	player_replaced_by_ai_received.emit(slot, RoomRegistry.sanitize_text(player_name, MAX_DISPLAY_NAME_LENGTH, "AI"))
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func resume_session_result(ok: bool, room_state: Dictionary, assigned_slot: int, snapshot: Dictionary, error_code: StringName, message: String) -> void:
+	if is_server_side():
+		return
+	if ok:
+		if not is_valid_target_slot(assigned_slot) or not _is_room_state(room_state):
+			return
+		if DuelSnapshot.parse(snapshot).is_empty():
+			return
+		resume_session_result_received.emit(true, room_state, assigned_slot, snapshot, &"", "")
+		return
+	var safe_code: StringName = error_code if error_code is StringName else StringName(str(error_code))
+	resume_session_result_received.emit(false, {}, 0, {}, safe_code, clamp_feedback(message))
+
+
+## Live chat delivery (usually one entry; the server only ever sends entries
+## this receiver is allowed to see). Every entry is re-sanitized client-side.
+@rpc("authority", "call_remote", "reliable", 0)
+func chat_received(entries: Array) -> void:
+	if is_server_side():
+		return
+	var safe: Array = _sanitize_chat_entries(entries)
+	if safe.is_empty():
+		return
+	chat_entries_received.emit(safe)
+
+
+## Receiver-filtered history snapshot (sent on join, match start and resume).
+@rpc("authority", "call_remote", "reliable", 0)
+func chat_history_received(entries: Array) -> void:
+	if is_server_side():
+		return
+	chat_history_loaded.emit(_sanitize_chat_entries(entries))
+
+
+## Short chat feedback notice (rate limited, no allies, empty, invalid channel).
+@rpc("authority", "call_remote", "reliable", 0)
+func chat_notice_received(code: StringName, message: String) -> void:
+	if is_server_side():
+		return
+	var safe_code: StringName = _sanitize_chat_code(code)
+	var bounded: String = ChatPolicy.sanitize_limited(message, ChatPolicy.MAX_SYSTEM_LENGTH)
+	if bounded.is_empty():
+		return
+	chat_notice.emit(safe_code, bounded)
+
+
+# --- Server -> client senders (called by DedicatedServer) ----------------------
+
+func send_lobby_welcome(peer_id: int, rooms: Array, server_name: String) -> Error:
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"lobby_welcome", peer_id, _sanitize_room_list(rooms), RoomRegistry.sanitize_text(server_name, 32, "Dedicated Server"))
+
+
+func send_lobby_rooms(peer_id: int, rooms: Array) -> Error:
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"lobby_rooms", _sanitize_room_list(rooms))
+
+
+func send_lobby_error(peer_id: int, code: StringName, message: String) -> Error:
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"lobby_error", code, clamp_feedback(message))
+
+
+func send_room_joined(peer_id: int, room_state: Dictionary, assigned_slot: int) -> Error:
+	if not is_valid_target_slot(assigned_slot):
+		return ERR_INVALID_PARAMETER
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"room_joined", room_state, assigned_slot)
+
+
+func send_room_updated(peer_id: int, room_state: Dictionary) -> Error:
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"room_updated", room_state)
+
+
+func send_room_left(peer_id: int, reason: StringName) -> Error:
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"room_left", reason)
+
+
+func send_room_match_starting(peer_id: int, room_state: Dictionary) -> Error:
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"room_match_starting", room_state)
+
+
+func send_room_started(peer_id: int, assigned_slot: int, room_state: Dictionary) -> Error:
+	if not is_valid_target_slot(assigned_slot):
+		return ERR_INVALID_PARAMETER
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"room_started", assigned_slot, room_state)
+
+
+func send_room_feedback(peer_id: int, message: String, is_error: bool) -> Error:
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"room_feedback", clamp_feedback(message), is_error)
+
+
+func send_room_match_ended(peer_id: int, winner_slot: int, final_snapshot: Dictionary) -> Error:
+	if not is_valid_winner_slot(winner_slot):
+		return ERR_INVALID_PARAMETER
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"room_match_ended", winner_slot, final_snapshot)
+
+
+func send_room_snapshot(peer_id: int, room_id: String, snapshot: Dictionary) -> Error:
+	if not is_valid_room_id(room_id):
+		return ERR_INVALID_PARAMETER
+	if DuelSnapshot.parse(snapshot).is_empty():
+		return ERR_INVALID_PARAMETER
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"room_snapshot", room_id, snapshot)
+
+
+func send_room_closed(peer_id: int, reason: StringName) -> Error:
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"room_closed", reason)
+
+
+func send_server_notice(peer_id: int, message: String) -> Error:
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"server_notice", clamp_feedback(message))
+
+
+func send_session_token(peer_id: int, token: String) -> Error:
+	if not ReconnectPolicy.is_valid_token(token):
+		return ERR_INVALID_PARAMETER
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"session_token", token)
+
+
+func send_match_paused(peer_id: int, pause_state: Dictionary) -> Error:
+	var safe: Dictionary = ReconnectPolicy.sanitize_pause_state(pause_state)
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"match_paused", safe)
+
+
+func send_match_resumed(peer_id: int, room_state: Dictionary) -> Error:
+	if room_state.is_empty():
+		return ERR_INVALID_PARAMETER
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"match_resumed", room_state)
+
+
+func send_player_replaced_by_ai(peer_id: int, slot: int, player_name: String) -> Error:
+	if not is_valid_target_slot(slot):
+		return ERR_INVALID_PARAMETER
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"player_replaced_by_ai", slot, RoomRegistry.sanitize_text(player_name, MAX_DISPLAY_NAME_LENGTH, "AI"))
+
+
+func send_resume_session_result(peer_id: int, ok: bool, room_state: Dictionary, assigned_slot: int, snapshot: Dictionary, error_code: StringName, message: String) -> Error:
+	if ok:
+		if not is_valid_target_slot(assigned_slot) or room_state.is_empty():
+			return ERR_INVALID_PARAMETER
+		if DuelSnapshot.parse(snapshot).is_empty():
+			return ERR_INVALID_PARAMETER
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	if ok:
+		return rpc_id(peer_id, &"resume_session_result", true, room_state, assigned_slot, snapshot, &"", "")
+	return rpc_id(peer_id, &"resume_session_result", false, {}, 0, {}, error_code, clamp_feedback(message))
+
+
+## Sends one sanitized chat entry to [param peer_id] (wrapped as a 1-item batch).
+func send_chat_entry(peer_id: int, entry: Dictionary) -> Error:
+	var safe: Dictionary = ChatPolicy.sanitize_entry(entry)
+	if safe.is_empty() or not ChatPolicy.is_valid_entry(safe):
+		return ERR_INVALID_PARAMETER
+	return send_chat_entries(peer_id, [safe])
+
+
+## Sends a bounded batch of sanitized chat entries (live delivery).
+func send_chat_entries(peer_id: int, entries: Array) -> Error:
+	var safe: Array = _sanitize_chat_entries(entries)
+	if safe.is_empty():
+		return ERR_INVALID_PARAMETER
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"chat_received", safe)
+
+
+## Sends the receiver-filtered chat history snapshot (≤ 60 entries).
+func send_chat_history(peer_id: int, entries: Array) -> Error:
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"chat_history_received", _sanitize_chat_entries(entries))
+
+
+## Sends a short chat notice; empty messages are rejected before any RPC.
+func send_chat_notice(peer_id: int, code: StringName, message: String) -> Error:
+	var bounded: String = ChatPolicy.sanitize_limited(message, ChatPolicy.MAX_SYSTEM_LENGTH)
+	if bounded.is_empty():
+		return ERR_INVALID_PARAMETER
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"chat_notice_received", _sanitize_chat_code(code), bounded)
+
+
+## Sanitizes a chat entries payload: non-dictionaries and malformed entries are
+## skipped, duplicates by positive id dropped and the list capped at the ring.
+static func _sanitize_chat_entries(entries: Array) -> Array:
+	var safe: Array = []
+	var seen: Dictionary = {}
+	var limit: int = mini(entries.size(), ChatHistory.MAX_RAW_ENTRIES)
+	for index: int in range(limit):
+		var item: Variant = entries[index]
+		if not (item is Dictionary):
+			continue
+		var entry: Dictionary = ChatPolicy.sanitize_entry(item as Dictionary)
+		if entry.is_empty() or not ChatPolicy.is_valid_entry(entry):
+			continue
+		var entry_id: int = int(entry["id"])
+		if entry_id > 0:
+			if seen.has(entry_id):
+				continue
+			seen[entry_id] = true
+		if safe.size() >= ChatPolicy.MAX_HISTORY_ENTRIES:
+			break
+		safe.append(entry)
+	return safe
+
+
+static func _sanitize_chat_code(code: Variant) -> StringName:
+	var raw: String = ""
+	if code is StringName or code is String:
+		raw = String(code).strip_edges().to_lower().substr(0, 32)
+	var clean: String = ""
+	for index: int in range(raw.length()):
+		var value: int = raw.unicode_at(index)
+		if (value >= 97 and value <= 122) or value == 95:
+			clean += String.chr(value)
+	return StringName(clean)
+
+
+func _check_outbound_peer(peer_id: int) -> Error:
+	if not is_server_side():
+		return ERR_UNCONFIGURED
+	if peer_id <= 0 or peer_id == SERVER_PEER_ID:
+		return ERR_INVALID_PARAMETER
+	if not _known_peers.has(peer_id):
+		return ERR_UNAUTHORIZED
+	# Never call rpc_id for a peer that is not on the live transport: Godot
+	# logs an engine error for unknown peer ids.
+	if not multiplayer.has_multiplayer_peer() or multiplayer.multiplayer_peer == null:
+		return ERR_UNCONFIGURED
+	if multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
+		return ERR_UNCONFIGURED
+	var connected_peers: PackedInt32Array = multiplayer.get_peers()
+	if not connected_peers.has(peer_id):
+		return ERR_UNAUTHORIZED
+	return OK
+
+
+# --- Internal validation -------------------------------------------------------
+
+## Server-side gate for lobby requests: server only, real remote sender,
+## transport-registered peer, lobby rate limit (10/s). Returns 0 to drop.
+func _accept_lobby_request() -> int:
+	return _accept_request(_lobby_limiter)
+
+
+## Server-side gate for in-match intents: match rate limit (20/s).
+func _accept_match_request() -> int:
+	return _accept_request(_match_limiter)
+
+
+func _accept_request(limiter: CommandRateLimiter) -> int:
+	if not is_server_side():
+		return 0
+	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 0 or sender == SERVER_PEER_ID:
+		return 0
+	if not _known_peers.has(sender):
+		return 0
+	if not limiter.allow(sender, _now_seconds()):
+		_notify_rejected(sender, REASON_RATE_LIMITED)
+		return 0
+	return sender
+
+
+## Emits [signal request_rejected] with a per-peer throttle on rate-limit
+## notices so a flood cannot amplify into feedback spam.
+func _notify_rejected(sender: int, reason: StringName) -> void:
+	if sender <= 0:
+		return
+	if reason == REASON_RATE_LIMITED:
+		var now_ms: int = Time.get_ticks_msec()
+		var last_ms: int = int(_last_rate_notice_ms.get(sender, -RATE_NOTICE_INTERVAL_MS))
+		if now_ms - last_ms < RATE_NOTICE_INTERVAL_MS:
+			return
+		_last_rate_notice_ms[sender] = now_ms
+	request_rejected.emit(sender, reason)
+
+
+func _now_seconds() -> float:
+	return float(Time.get_ticks_msec()) / 1000.0
+
+
+## Copies a room list into a bounded, key-whitelisted payload safe for clients.
+static func _sanitize_room_list(rooms: Array) -> Array:
+	var safe: Array = []
+	var limit: int = mini(rooms.size(), MAX_ROOMS_PAYLOAD)
+	for index: int in range(limit):
+		var entry: Variant = rooms[index]
+		if not (entry is Dictionary):
+			continue
+		safe.append(_sanitize_room_summary(entry as Dictionary))
+	return safe
+
+
+static func _sanitize_room_summary(source: Dictionary) -> Dictionary:
+	var names: Array = []
+	var raw_names: Variant = source.get("player_names", [])
+	if raw_names is Array:
+		for name_value: Variant in raw_names as Array:
+			if names.size() >= MAX_SLOT:
+				break
+			names.append(RoomRegistry.sanitize_text(str(name_value), MAX_DISPLAY_NAME_LENGTH, DEFAULT_DISPLAY_NAME))
+	var state_value: Variant = source.get("state", RoomRegistry.STATE_WAITING)
+	var state_name: StringName = state_value if state_value is StringName else StringName(str(state_value))
+	return {
+		"room_id": str(source.get("room_id", "")).substr(0, MAX_ROOM_ID_LENGTH),
+		"name": RoomRegistry.sanitize_text(str(source.get("name", "Room")), 32, "Room"),
+		"mode": &"duel",
+		"state": state_name,
+		"player_count": clampi(int(source.get("player_count", 0)), 0, MAX_SLOT),
+		"max_players": MAX_SLOT,
+		"player_names": names,
+		"created_order": int(source.get("created_order", 0)),
+	}
+
+
+static func _is_room_state(room_state: Dictionary) -> bool:
+	if not room_state.has("room_id") or not room_state.has("players") or not room_state.has("state"):
+		return false
+	if typeof(room_state["room_id"]) != TYPE_STRING:
+		return false
+	if not (room_state["players"] is Array):
+		return false
+	return not String(room_state["room_id"]).is_empty()

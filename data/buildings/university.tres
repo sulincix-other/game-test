@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.university"
+display_name = "University"
+model_key = &"building.university"
+max_health = 420.0
+footprint = Vector2(3.0, 3.0)
+wood_cost = 120
+stone_cost = 70
+gold_cost = 60
+food_cost = 0
+build_time_seconds = 26.0
+population_bonus = 2
+dropoff_kinds = Array[StringName]([])
+trains = Array[StringName]([&"unit.battle_mage", &"unit.alchemist", &"unit.archmage"])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+income_gold_per_second = 0.0
+buildable = true
+blocks_movement = false
+upgrades_to = &""
+vision_range = 10.0
+role_summary = "Arcane academy training battle mages, alchemists and archmages."
+prerequisite_buildings = Array[StringName]([&"building.market", &"building.blacksmith"])

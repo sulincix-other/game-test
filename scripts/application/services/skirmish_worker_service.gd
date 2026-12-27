@@ -1,0 +1,382 @@
+class_name SkirmishWorkerService
+extends RefCounted
+## Worker gather / deliver / build tick logic for one SkirmishWorld.
+##
+## The service never mutates inventories or buildings directly: it calls the
+## narrow internal hooks on the world that owns economy and entity lifecycle.
+
+const GATHER_REACH_MARGIN: float = 1.35
+const DROPOFF_REACH_MARGIN: float = 0.9
+const BUILD_REACH_MARGIN: float = 0.9
+## Ships delivering to a shoreline Dock cannot hug its centre; allow a wider
+## reach so the boat can unload from the nearest navigable water.
+const NAVAL_DROPOFF_REACH: float = 5.2
+## Arrival tolerance when consuming a planned dry-land route waypoint.
+const ROUTE_WAYPOINT_DISTANCE: float = 0.15
+
+var _world: SkirmishWorld = null
+var _route_targets: Dictionary = {}
+
+
+func configure(world: SkirmishWorld) -> void:
+	_world = world
+
+
+## Starts or refreshes the full gather loop for a worker (phase is reset so a
+## worker already carrying the same resource delivers first).
+func assign_gather(unit: SkirmishUnitEntity, node: ResourceNodeEntity) -> void:
+	unit.order_gather(node.entity_id)
+
+
+func assign_build(unit: SkirmishUnitEntity, building: BuildingEntity) -> void:
+	unit.order_build(building.entity_id)
+
+
+## Sends a Worker to tend a completed Field. Reuses the gather/deliver task and
+## carry loop with the building's entity id as the gather target.
+func assign_field(unit: SkirmishUnitEntity, building: BuildingEntity) -> void:
+	if unit == null or building == null:
+		return
+	unit.order_gather(building.entity_id)
+
+
+func tick_worker(unit: SkirmishUnitEntity, delta: float) -> void:
+	if _world == null or unit == null or not is_instance_valid(unit):
+		return
+	if not unit.is_alive() or not unit.is_worker():
+		return
+	match unit.get_worker_task():
+		SkirmishUnitEntity.TASK_GATHER, SkirmishUnitEntity.TASK_DELIVER:
+			_tick_gather_cycle(unit, delta)
+		SkirmishUnitEntity.TASK_BUILD:
+			_tick_build(unit, delta)
+
+
+func _tick_gather_cycle(unit: SkirmishUnitEntity, delta: float) -> void:
+	var phase: StringName = unit.get_gather_phase()
+	if phase == SkirmishUnitEntity.PHASE_TO_DROPOFF:
+		_tick_delivery(unit, delta)
+		return
+	_tick_gathering(unit, delta)
+
+
+func _tick_gathering(unit: SkirmishUnitEntity, delta: float) -> void:
+	var node_id: int = unit.get_task_target_id()
+	var node: ResourceNodeEntity = _world.get_resource_node_by_id(node_id)
+	if node != null and node.awaiting_felling():
+		# Safety net: the final chop landed but nobody converted the tree yet.
+		_world.handle_tree_felled(node)
+		node_id = unit.get_task_target_id()
+		node = _world.get_resource_node_by_id(node_id)
+	if node == null:
+		var field_building: BuildingEntity = _world.get_building_by_id(node_id)
+		if _is_own_field(field_building, unit.owner_player_id):
+			_tick_field_gathering(unit, field_building, delta)
+			return
+	if node == null or not node.is_alive():
+		if unit.get_carried_amount() > 0:
+			_begin_delivery(unit, node_id)
+		else:
+			unit.order_stop()
+		return
+	var gathered_kind: StringName = node.get_gathered_kind()
+	# Domain guard: ships only harvest fish, land workers never harvest fish.
+	if unit.definition != null and unit.definition.is_naval() != node.is_naval_kind():
+		unit.order_stop()
+		return
+	# Carrying a different resource kind: deliver it before harvesting this node.
+	var deposit_kind: StringName = _deposit_kind_for(node)
+	if unit.get_carried_amount() > 0 and unit.get_carried_kind() != deposit_kind:
+		_begin_delivery(unit, node_id)
+		return
+	var reach: float = GATHER_REACH_MARGIN + node.get_selection_radius() * 0.5
+	var planar: float = Vector2(
+		node.global_position.x - unit.global_position.x,
+		node.global_position.z - unit.global_position.z
+	).length()
+	if unit.get_gather_phase() == SkirmishUnitEntity.PHASE_HARVEST and planar > reach + 0.2:
+		# Mobile nodes (deer) may flee mid-harvest: chase the live position.
+		unit.set_gather_phase(SkirmishUnitEntity.PHASE_TO_NODE)
+	if unit.get_gather_phase() != SkirmishUnitEntity.PHASE_HARVEST:
+		_plan_route(unit, "gather:%d" % node.entity_id, node.global_position)
+		var arrived: bool = _advance_worker_to(unit, node.global_position, reach, delta)
+		if not arrived:
+			return
+		unit.set_gather_phase(SkirmishUnitEntity.PHASE_HARVEST)
+	if node.requires_harvest_work():
+		_perform_harvest_work(unit, node, delta)
+		return
+	_harvest(unit, node, delta)
+
+
+## Pre-harvest stage: the worker slaughters/hunts a living animal or chops a
+## standing tree. No resources are produced here; the node transitions to
+## carcass (butcherable) or felled (world spawns the log pile and retargets).
+func _perform_harvest_work(unit: SkirmishUnitEntity, node: ResourceNodeEntity, delta: float) -> void:
+	var definition: UnitDefinition = unit.definition
+	if definition == null:
+		unit.order_stop()
+		return
+	var rate_kind: StringName = node.get_gathered_kind()
+	var work_multiplier: float = unit.get_harvest_work_multiplier(rate_kind)
+	if work_multiplier <= 0.0:
+		unit.order_stop()
+		return
+	var outcome: Dictionary = node.apply_harvest_work(delta * work_multiplier)
+	var strikes: int = int(outcome.get("strikes", 0))
+	if strikes > 0:
+		_world.report_harvest_strikes(node, strikes)
+	if bool(outcome.get("killed", false)):
+		_world.handle_game_killed(node, false, unit.owner_player_id)
+	if bool(outcome.get("felled", false)):
+		# handle_tree_felled retargets every gatherer of this tree, including
+		# this unit, to the newly spawned log pile at the same position.
+		_world.handle_tree_felled(node)
+
+
+func _harvest(unit: SkirmishUnitEntity, node: ResourceNodeEntity, delta: float) -> void:
+	var definition: UnitDefinition = unit.definition
+	if definition == null or definition.carry_capacity <= 0:
+		unit.order_stop()
+		return
+	var gathered_kind: StringName = node.get_gathered_kind()
+	var gather_rate: float = unit.get_effective_gather_rate(gathered_kind) * _world.get_nation_gather_multiplier(unit.owner_player_id, gathered_kind)
+	if gather_rate <= 0.0:
+		unit.order_stop()
+		return
+	var room: int = definition.carry_capacity - unit.get_carried_amount()
+	var wanted: int = unit.accumulate_harvest(gather_rate, delta)
+	var amount: int = mini(mini(wanted, room), node.get_remaining())
+	if amount > 0:
+		var taken: int = node.take(amount)
+		if taken > 0:
+			unit.set_carried(_deposit_kind_for(node), unit.get_carried_amount() + taken)
+	if node.get_remaining() <= 0:
+		_world.handle_resource_node_depleted(node, unit.owner_player_id)
+	if unit.get_carried_amount() >= definition.carry_capacity:
+		_begin_delivery(unit, node.entity_id if node.is_alive() else 0)
+	elif not node.is_alive() or node.get_remaining() <= 0:
+		if unit.get_carried_amount() > 0:
+			_begin_delivery(unit, 0)
+		else:
+			unit.order_stop()
+
+
+## True when [param building] is a living, completed, owned Field.
+func _is_own_field(building: BuildingEntity, player_id: int) -> bool:
+	if building == null or not is_instance_valid(building):
+		return false
+	if not building.is_alive() or not building.is_constructed():
+		return false
+	if building.owner_player_id != player_id or not building.is_field():
+		return false
+	return building.get_field_state() != null
+
+
+## Worker tending loop for a completed Field: walk to the footprint edge, harvest
+## food from the field's finite store into the normal carry loop, deliver to the
+## nearest food drop-off and resume on the field while it is still ready.
+func _tick_field_gathering(unit: SkirmishUnitEntity, building: BuildingEntity, delta: float) -> void:
+	var field_state: FieldState = building.get_field_state()
+	if (
+		not _is_own_field(building, unit.owner_player_id) or field_state == null
+		or not field_state.is_ready() or field_state.get_remaining() <= 0
+	):
+		if unit.get_carried_amount() > 0:
+			_begin_delivery(unit, building.entity_id)
+		else:
+			unit.order_stop()
+		return
+	if unit.get_carried_amount() > 0 and unit.get_carried_kind() != &"food":
+		_begin_delivery(unit, building.entity_id)
+		return
+	var reach: float = building.get_footprint_radius() + 0.45
+	var planar: float = Vector2(
+		building.global_position.x - unit.global_position.x,
+		building.global_position.z - unit.global_position.z
+	).length()
+	if unit.get_gather_phase() == SkirmishUnitEntity.PHASE_HARVEST and planar > reach + 0.2:
+		unit.set_gather_phase(SkirmishUnitEntity.PHASE_TO_NODE)
+	if unit.get_gather_phase() != SkirmishUnitEntity.PHASE_HARVEST:
+		_plan_route(unit, "gather:%d" % building.entity_id, building.global_position)
+		var arrived: bool = _advance_worker_to(unit, building.global_position, reach, delta)
+		if not arrived:
+			return
+		unit.set_gather_phase(SkirmishUnitEntity.PHASE_HARVEST)
+	var definition: UnitDefinition = unit.definition
+	if definition == null or definition.carry_capacity <= 0:
+		unit.order_stop()
+		return
+	var rate: float = (
+		unit.get_effective_gather_rate(FieldState.WORK_KIND)
+		* _world.get_nation_gather_multiplier(unit.owner_player_id, FieldState.WORK_KIND)
+	)
+	if rate <= 0.0:
+		unit.order_stop()
+		return
+	var room: int = definition.carry_capacity - unit.get_carried_amount()
+	var wanted: int = unit.accumulate_harvest(rate, delta)
+	var amount: int = mini(mini(wanted, room), field_state.get_remaining())
+	if amount > 0:
+		var taken: int = field_state.take(amount)
+		if taken > 0:
+			unit.set_carried(&"food", unit.get_carried_amount() + taken)
+		if field_state.get_remaining() <= 0 and field_state.is_depleted():
+			_world.handle_field_depleted(building, unit.owner_player_id)
+	if unit.get_carried_amount() >= definition.carry_capacity:
+		_begin_delivery(unit, building.entity_id)
+	elif not field_state.is_ready():
+		if unit.get_carried_amount() > 0:
+			_begin_delivery(unit, building.entity_id)
+		else:
+			unit.order_stop()
+
+
+## Resource kind banked on delivery: berry/sheep/deer/boar/fish all yield
+## `food`, trees/log piles/stacks yield `wood` (via get_gathered_kind), others
+## stay as-is. Rule table lives in [HarvestState].
+static func _deposit_kind_for(node: ResourceNodeEntity) -> StringName:
+	return HarvestState.get_deposit_kind(node.get_gathered_kind())
+
+
+func _begin_delivery(unit: SkirmishUnitEntity, node_id: int) -> void:
+	var dropoff: BuildingEntity = _find_nearest_dropoff(
+		unit.owner_player_id, unit.get_carried_kind(), unit.global_position
+	)
+	if dropoff == null:
+		# No completed drop-off exists yet: keep the cargo and wait idle.
+		unit.order_stop()
+		return
+	unit.order_deliver(node_id, dropoff.entity_id)
+
+
+func _tick_delivery(unit: SkirmishUnitEntity, delta: float) -> void:
+	var dropoff: BuildingEntity = _world.get_building_by_id(unit.get_dropoff_id())
+	if not _is_valid_dropoff(dropoff, unit.owner_player_id, unit.get_carried_kind()):
+		dropoff = _find_nearest_dropoff(unit.owner_player_id, unit.get_carried_kind(), unit.global_position)
+		if dropoff == null:
+			unit.order_stop()
+			return
+		unit.set_dropoff_id(dropoff.entity_id)
+	var reach: float = dropoff.get_footprint_radius() + DROPOFF_REACH_MARGIN
+	if unit.definition != null and unit.definition.is_naval():
+		reach = maxf(reach, NAVAL_DROPOFF_REACH)
+	_plan_route(
+		unit, "deliver:%d:%d" % [dropoff.entity_id, unit.get_task_target_id()],
+		dropoff.global_position
+	)
+	var arrived: bool = _advance_worker_to(unit, dropoff.global_position, reach, delta)
+	if not arrived:
+		return
+	var kind: StringName = unit.get_carried_kind()
+	var amount: int = unit.get_carried_amount()
+	if amount > 0:
+		_world.deposit_resource(unit.owner_player_id, kind, amount)
+	unit.clear_carried()
+	var node_id: int = unit.get_task_target_id()
+	var node: ResourceNodeEntity = _world.get_resource_node_by_id(node_id)
+	if node != null and node.is_alive() and node.get_remaining() > 0:
+		unit.order_gather(node.entity_id)
+		return
+	var field_building: BuildingEntity = _world.get_building_by_id(node_id)
+	if (
+		_is_own_field(field_building, unit.owner_player_id)
+		and field_building.get_field_state().is_ready()
+		and field_building.get_field_state().get_remaining() > 0
+	):
+		unit.order_gather(field_building.entity_id)
+	else:
+		unit.order_stop()
+
+
+func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
+	var building: BuildingEntity = _world.get_building_by_id(unit.get_task_target_id())
+	if not _is_valid_build_target(building, unit.owner_player_id):
+		unit.order_stop()
+		return
+	var reach: float = building.get_footprint_radius() + BUILD_REACH_MARGIN
+	_plan_route(unit, "build:%d" % building.entity_id, building.global_position)
+	var arrived: bool = _advance_worker_to(unit, building.global_position, reach, delta)
+	if not arrived:
+		return
+	if unit.definition == null or building.definition == null:
+		unit.order_stop()
+		return
+	var progress: float = unit.get_effective_build_power() * delta / building.definition.build_time_seconds
+	if building.advance_construction(progress):
+		_world.handle_building_completed(building)
+		unit.order_stop()
+
+
+## Plans a dry-land detour around lake/river water once per target leg.
+func _plan_route(unit: SkirmishUnitEntity, key: String, target: Vector3) -> void:
+	if unit.has_move_via():
+		return
+	if unit.definition != null and unit.definition.is_naval():
+		return
+	var cached: Dictionary = _route_targets.get(unit.entity_id, {}) as Dictionary
+	if String(cached.get("key", "")) == key:
+		var cached_target: Variant = cached.get("target")
+		if cached_target is Vector3 and (cached_target as Vector3).distance_to(target) <= 0.6:
+			return
+	_route_targets[unit.entity_id] = {"key": key, "target": target}
+	var via: Array[Vector3] = _world.plan_land_route(
+		Vector2(unit.global_position.x, unit.global_position.z),
+		Vector2(target.x, target.z)
+	)
+	if not via.is_empty():
+		unit.set_move_via(via)
+
+
+func _advance_worker_to(
+	unit: SkirmishUnitEntity, target: Vector3, stop_distance: float, delta: float
+) -> bool:
+	if unit.has_move_via():
+		var waypoint: Vector3 = unit.peek_move_via()
+		if unit.advance_towards(waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
+			unit.pop_move_via()
+			if not unit.has_move_via():
+				_route_targets.erase(unit.entity_id)
+		_world.snap_unit_to_ground(unit)
+		if unit.has_move_via():
+			return false
+		var remaining: float = Vector2(
+			target.x - unit.global_position.x, target.z - unit.global_position.z
+		).length()
+		return remaining <= stop_distance
+	var arrived: bool = unit.advance_towards(target, stop_distance, delta)
+	_world.snap_unit_to_ground(unit)
+	return arrived
+
+
+func _find_nearest_dropoff(player_id: int, kind: StringName, from: Vector3) -> BuildingEntity:
+	var best: BuildingEntity = null
+	var best_distance: float = INF
+	for building: BuildingEntity in _world.get_buildings(player_id):
+		if not _is_valid_dropoff(building, player_id, kind):
+			continue
+		var distance: float = Vector2(
+			building.global_position.x - from.x, building.global_position.z - from.z
+		).length_squared()
+		if distance < best_distance:
+			best_distance = distance
+			best = building
+	return best
+
+
+func _is_valid_dropoff(building: BuildingEntity, player_id: int, kind: StringName) -> bool:
+	if building == null or not is_instance_valid(building):
+		return false
+	if not building.is_alive() or not building.is_constructed():
+		return false
+	if building.owner_player_id != player_id or building.definition == null:
+		return false
+	return building.definition.accepts_dropoff(kind)
+
+
+func _is_valid_build_target(building: BuildingEntity, player_id: int) -> bool:
+	if building == null or not is_instance_valid(building):
+		return false
+	if not building.is_alive() or building.is_constructed():
+		return false
+	return building.owner_player_id == player_id

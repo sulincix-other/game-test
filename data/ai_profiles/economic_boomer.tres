@@ -1,0 +1,46 @@
+[gd_resource type="Resource" script_class="AiProfileDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/ai_profile_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+profile_id = &"ai_profile.economic_boomer"
+display_name = "Economic Boomer"
+description = "Fast age advancement and a large worker economy before committing to a late, well-funded army."
+tags = Array[StringName]([&"boom", &"economy", &"land"])
+aggression = 0.3
+defense = 0.45
+economy = 0.98
+naval = 0.25
+magic = 0.3
+age_advance_priority = 0.95
+build_priorities = Array[StringName]([&"building.resource_camp", &"building.market", &"building.barracks", &"building.blacksmith", &"building.archery_range", &"building.healing_shrine", &"building.command_post"])
+train_priorities = Array[StringName]([&"unit.archer", &"unit.spearman", &"unit.knight", &"unit.crossbowman", &"unit.paladin"])
+preferred_units = Array[StringName]([&"unit.knight", &"unit.paladin", &"unit.crossbowman", &"unit.longbowman"])
+preferred_buildings = Array[StringName]([&"building.resource_camp", &"building.market", &"building.command_post"])
+attack_timings = Array[float]([480.0, 720.0, 960.0])
+attack_advantage_threshold = 1.45
+siege_advantage_threshold = 1.8
+retreat_loss_ratio = 0.45
+retreat_health_ratio = 0.35
+retreat_morale_threshold = 30.0
+defend_threat_threshold = 0.45
+resource_priorities = {
+&"food": 1.3,
+&"gold": 1.45,
+&"iron": 0.8,
+&"mana": 0.4,
+&"stone": 0.85,
+&"wood": 1.2
+}
+counter_weights = {
+&"cavalry": 1.1,
+&"infantry": 0.95,
+&"ranged": 1.0,
+&"siege": 0.9,
+&"support": 1.0,
+&"unit.knight": 1.2,
+&"unit.paladin": 1.2
+}
+target_workers = 7
+max_ships = 2

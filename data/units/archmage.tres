@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.archmage"
+display_name = "Archmage"
+role = &"ranged"
+model_key = &"unit.archmage"
+max_health = 115.0
+move_speed = 4.1
+attack_damage = 34.0
+attack_range = 7.0
+attack_interval = 1.6
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 110
+stone_cost = 0
+gold_cost = 120
+food_cost = 20
+train_time_seconds = 32.0
+population_cost = 2
+movement_domain = &"land"
+damage_type = &"magic"
+armor_type = &"ethereal"
+vision_range = 10.0

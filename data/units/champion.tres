@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.champion"
+display_name = "Champion"
+role = &"infantry"
+model_key = &"unit.champion"
+max_health = 320.0
+move_speed = 5.0
+attack_damage = 40.0
+attack_range = 1.9
+attack_interval = 1.15
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 130
+stone_cost = 0
+gold_cost = 90
+food_cost = 25
+train_time_seconds = 32.0
+population_cost = 3
+vision_range = 9.0

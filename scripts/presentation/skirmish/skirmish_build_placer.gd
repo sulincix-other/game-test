@@ -1,0 +1,725 @@
+class_name SkirmishBuildPlacer
+extends Node3D
+## Build placement mode: semi-transparent ghost preview, validation tint and
+## placement request. Presentation only: the world validates and spends.
+##
+## The world/definition objects are accessed dynamically (contract API) so this
+## node does not depend on backend class names at parse time.
+
+signal placement_mode_changed(active: bool, building_id: StringName)
+signal placement_succeeded(building: Variant, building_id: StringName)
+signal feedback(message: String, is_error: bool)
+## Emitted after a chained wall drag placed one or more construction sites.
+signal wall_line_placed(result: Dictionary)
+
+const GHOST_NODE_NAME: String = "BuildGhost"
+const FOOTPRINT_NODE_NAME: String = "BuildFootprint"
+const VALID_TINT: Color = Color(0.35, 0.92, 0.45, 0.55)
+const INVALID_TINT: Color = Color(0.95, 0.32, 0.26, 0.55)
+const FALLBACK_GHOST_HEIGHT: float = 1.4
+## Screen-pixel drag distance before a wall click becomes a wall line.
+const WALL_DRAG_THRESHOLD: float = 18.0
+const CHAIN_ROOT_NAME: String = "WallChainGhosts"
+const CHAIN_VALID_TINT: Color = Color(0.35, 0.92, 0.45, 0.55)
+const CHAIN_INVALID_TINT: Color = Color(0.95, 0.32, 0.26, 0.55)
+
+var _world: Node3D = null
+var _map: Node3D = null
+var _picker: WorldPicker = null
+var _camera: Camera3D = null
+var _local_player_id: int = 1
+var _mouse_tracking_enabled: bool = true
+
+var _active: bool = false
+var _building_id: StringName = &""
+var _definition: Variant = null
+var _ghost_root: Node3D = null
+var _ghost_material: StandardMaterial3D = null
+var _has_preview: bool = false
+var _last_ok: bool = false
+var _last_reason: StringName = &""
+var _last_position: Vector3 = Vector3.ZERO
+var _last_validation: Dictionary = {}
+var _wall_drag_pressed: bool = false
+var _wall_drag_active: bool = false
+var _wall_drag_origin: Vector2 = Vector2.ZERO
+var _chain_root: Node3D = null
+var _chain_positions: Array[Vector3] = []
+var _chain_valid_flags: Array[bool] = []
+var _chain_reasons: Array[StringName] = []
+var _chain_ghost_positions: Array[Vector3] = []
+var _chain_ghosts: Array[Node3D] = []
+var _chain_valid_material: StandardMaterial3D = null
+var _chain_invalid_material: StandardMaterial3D = null
+
+
+func configure(
+	world: Node3D,
+	map: Node3D,
+	picker: WorldPicker,
+	camera: Camera3D,
+	local_player_id: int = 1
+) -> void:
+	_world = world
+	_map = map
+	_picker = picker
+	_camera = camera
+	_local_player_id = local_player_id
+
+
+func set_mouse_tracking_enabled(enabled: bool) -> void:
+	_mouse_tracking_enabled = enabled
+
+
+## Enters placement mode for `building_id`. Returns false when the id is unknown
+## or the world is not available.
+func begin(building_id: StringName) -> bool:
+	var definition: Variant = _lookup_definition(building_id)
+	if definition == null:
+		feedback.emit(SkirmishHudFormat.describe_reason(&"unknown_building"), true)
+		return false
+	if _active:
+		_finish_mode()
+	_active = true
+	_building_id = building_id
+	_definition = definition
+	_has_preview = false
+	_last_ok = false
+	_last_reason = &""
+	_last_validation = {}
+	_create_ghost(definition)
+	placement_mode_changed.emit(true, building_id)
+	var display_name: String = str(definition.get("display_name")).strip_edges()
+	if display_name.is_empty():
+		display_name = String(SkirmishHudFormat.BUILDING_DISPLAY_NAMES.get(building_id, String(building_id)))
+	feedback.emit("Placing %s — left-click valid ground, right-click or Esc to cancel." % display_name, false)
+	return true
+
+
+## Cancels placement mode (right click / Esc). Frees the ghost preview.
+func cancel(announce: bool = true) -> void:
+	if not _active:
+		return
+	_finish_mode()
+	if announce:
+		feedback.emit("Placement cancelled.", false)
+
+
+## Re-evaluates the ghost at the ground point under `screen_position`.
+## Returns {"ok": bool, "reason": StringName, "position": Vector3}.
+func update_preview(screen_position: Vector2) -> Dictionary:
+	if not _active or _ghost_root == null:
+		return {"ok": false, "reason": &"not_placing", "position": Vector3.ZERO}
+	if _wall_drag_active:
+		return {"ok": false, "reason": &"chain_dragging", "position": _last_position}
+	var ground: Dictionary = _pick_ground(screen_position)
+	if not bool(ground.get("hit", false)):
+		_has_preview = false
+		_last_ok = false
+		_last_reason = &"no_ground"
+		_ghost_root.visible = false
+		_apply_tint(false)
+		return {"ok": false, "reason": _last_reason, "position": Vector3.ZERO}
+
+	var position: Vector3 = ground.get("position", Vector3.ZERO) as Vector3
+	_last_position = position
+	_has_preview = true
+	_ghost_root.position = Vector3(position.x, _ghost_anchor_y(position), position.z)
+	_ghost_root.visible = true
+	var result: Dictionary = _validate(position)
+	_last_validation = result
+	_last_ok = bool(result.get("ok", false))
+	_last_reason = StringName(result.get("reason", &"blocked"))
+	_apply_tint(_last_ok)
+	return {"ok": _last_ok, "reason": _last_reason, "position": position}
+
+
+## Attempts to place the building at `screen_position` with the given workers.
+## Returns the world's {"ok", "reason", "building"} result (plus "position").
+func confirm(screen_position: Vector2, worker_ids: Array[int]) -> Dictionary:
+	if not _active:
+		return {"ok": false, "reason": &"not_placing", "building": null}
+	if worker_ids.is_empty():
+		feedback.emit(SkirmishHudFormat.describe_reason(&"no_workers"), true)
+		return {"ok": false, "reason": &"no_workers", "building": null}
+	var preview: Dictionary = update_preview(screen_position)
+	var result: Dictionary = {"ok": false, "reason": preview.get("reason", &"blocked"), "building": null}
+	if not bool(preview.get("ok", false)):
+		var preview_reason: StringName = StringName(result.reason)
+		feedback.emit(_describe_failure(preview_reason, _last_validation), true)
+		return result
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("request_build"):
+		result.reason = &"no_world"
+		feedback.emit("Skirmish world is not ready.", true)
+		return result
+	var raw: Variant = _world.call("request_build", _local_player_id, worker_ids, _building_id, preview.position)
+	if raw is Dictionary:
+		result = raw as Dictionary
+	var ok: bool = bool(result.get("ok", false))
+	var reason: StringName = StringName(result.get("reason", &"ok" if ok else &"blocked"))
+	result["reason"] = reason
+	if not ok:
+		feedback.emit(_describe_failure(reason, result), true)
+		return result
+	var placed_id: StringName = _building_id
+	var placed_building: Variant = result.get("building")
+	_finish_mode()
+	result["building_id"] = placed_id
+	result["position"] = preview.position
+	placement_succeeded.emit(placed_building, placed_id)
+	return result
+
+
+## True when the active placement is a wall that supports chained lines.
+func is_wall_placement() -> bool:
+	return _active and WallLinePlanner.is_wall(_definition)
+
+
+## Starts tracking a left-button press on the ground while placing a wall.
+## Non-wall placements return false so the caller keeps single-click confirm.
+func begin_wall_drag(screen_position: Vector2) -> bool:
+	if not is_wall_placement():
+		return false
+	_wall_drag_pressed = true
+	_wall_drag_active = false
+	_wall_drag_origin = screen_position
+	_clear_chain()
+	return true
+
+
+func is_wall_drag_tracking() -> bool:
+	return _active and _wall_drag_pressed
+
+
+func is_wall_drag_dragging() -> bool:
+	return _active and _wall_drag_active
+
+
+func get_wall_drag_origin() -> Vector2:
+	return _wall_drag_origin
+
+
+## Clears the pending wall drag/chain preview without leaving placement mode.
+func cancel_wall_drag() -> void:
+	_wall_drag_pressed = false
+	_wall_drag_active = false
+	_clear_chain()
+
+
+## Updates the chain preview while the mouse is dragged with the wall tool.
+## Returns {"dragging", "positions", "valid", "valid_positions", "valid_count",
+## "total", "reason"}; below the drag threshold the chain stays empty.
+func update_wall_drag(screen_position: Vector2) -> Dictionary:
+	if not is_wall_drag_tracking():
+		return _empty_chain_result(false)
+	if _wall_drag_origin.distance_to(screen_position) <= WALL_DRAG_THRESHOLD:
+		_wall_drag_active = false
+		_clear_chain()
+		return _empty_chain_result(false)
+	_wall_drag_active = true
+	return preview_wall_chain(_wall_drag_origin, screen_position)
+
+
+## Plans and validates the wall line between two screen points, showing a ghost
+## model per segment (green valid / red invalid). Never spends resources.
+func preview_wall_chain(start_screen: Vector2, end_screen: Vector2) -> Dictionary:
+	if not is_wall_placement():
+		return _empty_chain_result(false)
+	var start_ground: Dictionary = _pick_ground(start_screen)
+	var end_ground: Dictionary = _pick_ground(end_screen)
+	if not bool(start_ground.get("hit", false)) or not bool(end_ground.get("hit", false)):
+		_clear_chain()
+		var missed: Dictionary = _empty_chain_result(true)
+		missed["reason"] = &"no_ground"
+		return missed
+	var start_position: Vector3 = start_ground.get("position", Vector3.ZERO) as Vector3
+	var end_position: Vector3 = end_ground.get("position", Vector3.ZERO) as Vector3
+	var spacing: float = WallLinePlanner.get_segment_spacing(_definition)
+	var centers: Array[Vector3] = WallLinePlanner.plan_centers(start_position, end_position, spacing)
+	_chain_positions = centers
+	_chain_valid_flags.clear()
+	_chain_reasons.clear()
+	var valid_positions: Array[Vector3] = []
+	for center: Vector3 in centers:
+		var validation: Dictionary = _validate(_wall_anchor_position(center))
+		var ok: bool = bool(validation.get("ok", false))
+		_chain_valid_flags.append(ok)
+		_chain_reasons.append(StringName(validation.get("reason", &"blocked")))
+		if ok:
+			valid_positions.append(center)
+	_rebuild_chain_ghosts(centers)
+	var overall_reason: StringName = &"ok"
+	if valid_positions.is_empty():
+		overall_reason = _chain_reasons[0] if not _chain_reasons.is_empty() else &"blocked"
+	return {
+		"dragging": true, "positions": centers, "valid": _chain_valid_flags.duplicate(),
+		"valid_positions": valid_positions, "valid_count": valid_positions.size(),
+		"total": centers.size(), "reason": overall_reason,
+	}
+
+
+## Confirms a wall line between two screen points: valid segments are sent to
+## the world as one batch (server validates and spends per segment). Placement
+## mode intentionally stays active afterwards so another run can be drawn; the
+## world's feedback summary is shown by the match layer.
+func confirm_wall_chain(start_screen: Vector2, end_screen: Vector2, worker_ids: Array[int]) -> Dictionary:
+	var failed: Dictionary = {"ok": false, "reason": &"not_placing", "placed": [], "placed_count": 0, "skipped": 0}
+	if not is_wall_placement():
+		return failed
+	if worker_ids.is_empty():
+		feedback.emit(SkirmishHudFormat.describe_reason(&"no_workers"), true)
+		failed["reason"] = &"no_workers"
+		return failed
+	var preview: Dictionary = preview_wall_chain(start_screen, end_screen)
+	var valid_positions: Array[Vector3] = []
+	var raw_valid: Variant = preview.get("valid_positions", [])
+	if raw_valid is Array:
+		valid_positions.assign(raw_valid)
+	if valid_positions.is_empty():
+		var preview_reason: StringName = StringName(preview.get("reason", &"blocked"))
+		if preview_reason == &"" or preview_reason == &"ok":
+			preview_reason = &"no_ground"
+		feedback.emit(_describe_failure(preview_reason, preview), true)
+		_wall_drag_pressed = false
+		_wall_drag_active = false
+		_clear_chain()
+		failed["reason"] = preview_reason
+		return failed
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("request_build_wall_line"):
+		feedback.emit("Skirmish world is not ready.", true)
+		failed["reason"] = &"no_world"
+		return failed
+	var raw: Variant = _world.call(
+		"request_build_wall_line", _local_player_id, worker_ids, _building_id, valid_positions
+	)
+	var result: Dictionary = {"ok": false, "reason": &"blocked", "placed": [], "placed_count": 0, "skipped": 0}
+	if raw is Dictionary:
+		result = raw as Dictionary
+	var ok: bool = bool(result.get("ok", false))
+	result["reason"] = StringName(result.get("reason", &"ok" if ok else &"blocked"))
+	_wall_drag_pressed = false
+	_wall_drag_active = false
+	_clear_chain()
+	if not ok:
+		return result
+	result["building_id"] = _building_id
+	result["total_planned"] = int(preview.get("total", valid_positions.size()))
+	wall_line_placed.emit(result)
+	return result
+
+
+func get_chain_root() -> Node3D:
+	return _chain_root
+
+
+func get_chain_positions() -> Array[Vector3]:
+	return _chain_positions.duplicate()
+
+
+func get_chain_valid_flags() -> Array[bool]:
+	return _chain_valid_flags.duplicate()
+
+
+func get_chain_ghost_count() -> int:
+	return _chain_ghosts.size()
+
+
+func is_active() -> bool:
+	return _active
+
+
+func get_active_building_id() -> StringName:
+	return _building_id if _active else &""
+
+
+func get_active_definition() -> Variant:
+	return _definition if _active else null
+
+
+func get_ghost_node() -> Node3D:
+	return _ghost_root
+
+
+func has_preview() -> bool:
+	return _active and _has_preview
+
+
+func is_preview_valid() -> bool:
+	return _active and _has_preview and _last_ok
+
+
+func get_last_reason() -> StringName:
+	return _last_reason
+
+
+func get_ghost_position() -> Vector3:
+	return _last_position
+
+
+func get_preview_tint_color() -> Color:
+	if _ghost_material == null:
+		return Color(0, 0, 0, 0)
+	return _ghost_material.albedo_color
+
+
+func _process(_delta: float) -> void:
+	if not _active or not _mouse_tracking_enabled or _wall_drag_active:
+		return
+	# Headless runs have no real pointer; tests drive update_preview() directly.
+	if DisplayServer.get_name() == "headless" or not is_inside_tree():
+		return
+	var viewport: Viewport = get_viewport()
+	if viewport == null:
+		return
+	if _ghost_root != null and viewport.gui_get_hovered_control() != null:
+		_ghost_root.visible = false
+		return
+	update_preview(viewport.get_mouse_position())
+
+
+func _finish_mode() -> void:
+	var finished_id: StringName = _building_id
+	_wall_drag_pressed = false
+	_wall_drag_active = false
+	_clear_chain()
+	_free_ghost()
+	_active = false
+	_building_id = &""
+	_definition = null
+	_has_preview = false
+	_last_ok = false
+	_last_reason = &""
+	_last_validation = {}
+	placement_mode_changed.emit(false, finished_id)
+
+
+func _lookup_definition(building_id: StringName) -> Variant:
+	if _world != null and is_instance_valid(_world) and _world.has_method("get_building_definition"):
+		var from_world: Variant = _world.call("get_building_definition", building_id)
+		if from_world != null:
+			return from_world
+	var registry_path: String = "res://scripts/application/services/skirmish_content_registry.gd"
+	if not ResourceLoader.exists(registry_path):
+		return null
+	var registry_script: Script = load(registry_path) as Script
+	if registry_script == null:
+		return null
+	return registry_script.call("get_building_definition", building_id)
+
+
+## Human-readable feedback for a rejected placement. Missing prerequisites show
+## the concrete names ("Requires Barracks.") via the world message when present
+## or by resolving the world/definition prerequisite ids locally.
+func _describe_failure(reason: StringName, result: Dictionary) -> String:
+	if reason == &"missing_prerequisite":
+		var missing: Array[StringName] = _missing_prerequisite_ids(result)
+		if _world != null and is_instance_valid(_world) and _world.has_method("get_placement_error_message"):
+			var text: String = String(
+				_world.call("get_placement_error_message", reason, _building_id, missing)
+			)
+			if not text.strip_edges().is_empty():
+				return text
+		if not missing.is_empty():
+			var names: PackedStringArray = PackedStringArray()
+			for prerequisite_id: StringName in missing:
+				names.append(_display_name_for_building(prerequisite_id))
+			return "Requires %s." % ", ".join(names)
+		return "Requires a prerequisite building."
+	return SkirmishHudFormat.describe_reason(reason)
+
+
+func _missing_prerequisite_ids(result: Dictionary) -> Array[StringName]:
+	var ids: Array[StringName] = []
+	var raw: Variant = result.get("missing_prerequisites", [])
+	if raw is Array:
+		for raw_id: Variant in raw as Array:
+			var missing_id: StringName = StringName(raw_id)
+			if missing_id != &"" and not ids.has(missing_id):
+				ids.append(missing_id)
+	if ids.is_empty() and _world != null and is_instance_valid(_world):
+		if _world.has_method("get_missing_prerequisites"):
+			var raw_missing: Variant = _world.call(
+				"get_missing_prerequisites", _local_player_id, _building_id
+			)
+			if raw_missing is Array:
+				for raw_id: Variant in raw_missing as Array:
+					var missing_id: StringName = StringName(raw_id)
+					if missing_id != &"" and not ids.has(missing_id):
+						ids.append(missing_id)
+	if ids.is_empty():
+		ids = _prerequisite_ids_for_active_building()
+	return ids
+
+
+func _prerequisite_ids_for_active_building() -> Array[StringName]:
+	var ids: Array[StringName] = []
+	if _definition == null:
+		return ids
+	var raw: Variant = null
+	if _definition.has_method("get_prerequisites"):
+		raw = _definition.call("get_prerequisites")
+	else:
+		raw = _definition.get("prerequisite_buildings")
+	if raw is Array:
+		for raw_id: Variant in raw as Array:
+			var prerequisite_id: StringName = StringName(raw_id)
+			if prerequisite_id != &"" and not ids.has(prerequisite_id):
+				ids.append(prerequisite_id)
+	return ids
+
+
+func _display_name_for_building(building_id: StringName) -> String:
+	var definition: Variant = _lookup_definition(building_id)
+	if definition != null:
+		var display_name: String = str(definition.get("display_name")).strip_edges()
+		if not display_name.is_empty():
+			return display_name
+	var fallback: String = String(
+		SkirmishHudFormat.BUILDING_DISPLAY_NAMES.get(building_id, String(building_id))
+	).strip_edges()
+	return fallback if not fallback.is_empty() else String(building_id)
+
+
+func _validate(position: Vector3) -> Dictionary:
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("can_place_building"):
+		return {"ok": false, "reason": &"no_world"}
+	var raw: Variant = _world.call("can_place_building", _local_player_id, _building_id, position)
+	if raw is Dictionary:
+		return raw as Dictionary
+	return {"ok": false, "reason": &"blocked"}
+
+
+func _pick_ground(screen_position: Vector2) -> Dictionary:
+	if _picker != null and is_instance_valid(_picker):
+		var pick: WorldPicker.GroundPickResult = _picker.pick_ground(screen_position)
+		if pick != null and pick.has_hit:
+			var hit_position: Vector3 = pick.world_position
+			if _map != null and is_instance_valid(_map) and _map.has_method("get_ground_height"):
+				hit_position.y = float(_map.call("get_ground_height", hit_position))
+			return {"hit": true, "position": hit_position}
+	# Fallback for frames where the terrain collider is not in the physics space yet.
+	if _camera == null or not is_instance_valid(_camera) or not _camera.is_inside_tree():
+		return {"hit": false}
+	var origin: Vector3 = _camera.project_ray_origin(screen_position)
+	var direction: Vector3 = _camera.project_ray_normal(screen_position)
+	if direction.y >= -0.001:
+		return {"hit": false}
+	var plane_y: float = 0.0
+	var distance: float = (plane_y - origin.y) / direction.y
+	if distance <= 0.0:
+		return {"hit": false}
+	var point: Vector3 = origin + direction * distance
+	if _map != null and is_instance_valid(_map) and _map.has_method("get_ground_height"):
+		point.y = float(_map.call("get_ground_height", point))
+	return {"hit": true, "position": point}
+
+
+func _create_ghost(definition: Variant) -> void:
+	_free_ghost()
+	_ghost_material = StandardMaterial3D.new()
+	_ghost_material.resource_name = "skirmish_build_ghost"
+	_ghost_material.albedo_color = VALID_TINT
+	_ghost_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ghost_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ghost_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_ghost_material.no_depth_test = false
+
+	_ghost_root = Node3D.new()
+	_ghost_root.name = GHOST_NODE_NAME
+	add_child(_ghost_root)
+
+	var model_key: StringName = StringName(str(definition.get("model_key")))
+	var model: Node3D = PlaceholderModelFactory.build_model(model_key)
+	if model == null:
+		model = _build_fallback_box(definition)
+	_ghost_root.add_child(model)
+	for mesh: MeshInstance3D in _collect_meshes(model):
+		mesh.material_override = _ghost_material
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	# Foundation preview (skip fields / water buildings / campfire) so the ghost
+	# shows the same stone plinth as the finished building.
+	if definition is BuildingDefinition:
+		var building_definition: BuildingDefinition = definition as BuildingDefinition
+		if BuildingGrounding.is_supported(building_definition.building_id, building_definition):
+			var bounds: AABB = BuildingGrounding.model_bounds(model)
+			var margin: float = BuildingGrounding.margin_for(building_definition)
+			var foundation: Node3D = BuildingGrounding.build_foundation(
+				bounds, building_definition.footprint, margin
+			)
+			_ghost_root.add_child(foundation)
+			_ghost_root.move_child(foundation, 0)
+			for mesh: MeshInstance3D in _collect_meshes(foundation):
+				mesh.material_override = _ghost_material
+				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var radius: float = 1.2
+	if definition.has_method("get_footprint_radius"):
+		radius = float(definition.call("get_footprint_radius"))
+	var footprint: Variant = definition.get("footprint")
+	if (radius <= 0.0) and footprint is Vector2:
+		radius = maxf((footprint as Vector2).x, (footprint as Vector2).y) * 0.5
+	radius = maxf(radius, 0.4)
+	var ring: MeshInstance3D = PlaceholderPalette.cylinder(
+		_ghost_root, &"stone", radius, radius, 0.05, Vector3(0.0, 0.06, 0.0), Vector3.ZERO, 24, FOOTPRINT_NODE_NAME
+	)
+	ring.material_override = _ghost_material
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ghost_root.visible = false
+
+
+## Matches SkirmishWorld's building anchor: highest of 9 footprint samples when
+## the map definition is available, otherwise the picked ground height.
+func _ghost_anchor_y(position: Vector3) -> float:
+	var map_definition: MapDefinition = null
+	if _map != null and is_instance_valid(_map) and _map.has_method("get_definition"):
+		map_definition = _map.call("get_definition") as MapDefinition
+	if map_definition == null:
+		return position.y
+	var footprint := Vector2(2.4, 2.4)
+	if _definition != null:
+		var footprint_variant: Variant = _definition.get("footprint")
+		if footprint_variant is Vector2:
+			footprint = footprint_variant as Vector2
+	return BuildingGrounding.sample_anchor_y(map_definition, position, footprint)
+
+
+func _build_fallback_box(definition: Variant) -> Node3D:
+	var box := Node3D.new()
+	box.name = "FallbackGhost"
+	var footprint: Variant = definition.get("footprint")
+	var size := Vector2(2.2, 2.2)
+	if footprint is Vector2:
+		size = footprint as Vector2
+	var mesh_instance := MeshInstance3D.new()
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = Vector3(size.x, FALLBACK_GHOST_HEIGHT, size.y)
+	mesh_instance.mesh = box_mesh
+	mesh_instance.position = Vector3(0.0, FALLBACK_GHOST_HEIGHT * 0.5, 0.0)
+	box.add_child(mesh_instance)
+	return box
+
+
+func _apply_tint(is_valid: bool) -> void:
+	if _ghost_material == null:
+		return
+	_ghost_material.albedo_color = VALID_TINT if is_valid else INVALID_TINT
+
+
+func _empty_chain_result(dragging: bool) -> Dictionary:
+	return {
+		"dragging": dragging, "positions": [] as Array[Vector3], "valid": [] as Array[bool],
+		"valid_positions": [] as Array[Vector3], "valid_count": 0, "total": 0, "reason": &"not_placing",
+	}
+
+
+func _wall_anchor_position(center: Vector3) -> Vector3:
+	return Vector3(center.x, _ghost_anchor_y(center), center.z)
+
+
+func _ensure_chain_materials() -> void:
+	if _chain_valid_material == null:
+		_chain_valid_material = _make_chain_material(CHAIN_VALID_TINT)
+	if _chain_invalid_material == null:
+		_chain_invalid_material = _make_chain_material(CHAIN_INVALID_TINT)
+
+
+func _make_chain_material(tint: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.resource_name = "skirmish_wall_chain_ghost"
+	material.albedo_color = tint
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return material
+
+
+func _rebuild_chain_ghosts(centers: Array[Vector3]) -> void:
+	if centers.size() == _chain_ghost_positions.size():
+		var same: bool = true
+		for index: int in range(centers.size()):
+			if not centers[index].is_equal_approx(_chain_ghost_positions[index]):
+				same = false
+				break
+		if same:
+			_apply_chain_tints()
+			return
+	_free_chain_ghosts()
+	_chain_ghost_positions = centers.duplicate()
+	if centers.is_empty():
+		return
+	_ensure_chain_materials()
+	if _chain_root == null:
+		_chain_root = Node3D.new()
+		_chain_root.name = CHAIN_ROOT_NAME
+		add_child(_chain_root)
+	var model_key: StringName = StringName(str(_definition.get("model_key")))
+	for center: Vector3 in centers:
+		var ghost := Node3D.new()
+		ghost.position = _wall_anchor_position(center)
+		_chain_root.add_child(ghost)
+		var model: Node3D = PlaceholderModelFactory.build_model(model_key)
+		if model == null:
+			model = _build_fallback_box(_definition)
+		ghost.add_child(model)
+		_chain_ghosts.append(ghost)
+	_apply_chain_tints()
+
+
+func _apply_chain_tints() -> void:
+	for index: int in range(_chain_ghosts.size()):
+		var ghost: Node3D = _chain_ghosts[index]
+		if ghost == null or not is_instance_valid(ghost):
+			continue
+		var valid: bool = index < _chain_valid_flags.size() and _chain_valid_flags[index]
+		var material: StandardMaterial3D = _chain_valid_material if valid else _chain_invalid_material
+		for mesh: MeshInstance3D in _collect_meshes(ghost):
+			mesh.material_override = material
+			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _ghost_root != null:
+		_ghost_root.visible = _chain_ghosts.is_empty()
+
+
+func _free_chain_ghosts() -> void:
+	for ghost: Node3D in _chain_ghosts:
+		if ghost != null and is_instance_valid(ghost):
+			if ghost.get_parent() != null:
+				ghost.get_parent().remove_child(ghost)
+			ghost.queue_free()
+	_chain_ghosts.clear()
+	_chain_ghost_positions.clear()
+	if _chain_root != null and is_instance_valid(_chain_root):
+		if _chain_root.get_parent() != null:
+			_chain_root.get_parent().remove_child(_chain_root)
+		_chain_root.queue_free()
+	_chain_root = null
+
+
+func _clear_chain() -> void:
+	_free_chain_ghosts()
+	_chain_positions.clear()
+	_chain_valid_flags.clear()
+	_chain_reasons.clear()
+
+
+func _free_ghost() -> void:
+	if _ghost_root != null and is_instance_valid(_ghost_root):
+		if _ghost_root.get_parent() != null:
+			_ghost_root.get_parent().remove_child(_ghost_root)
+		_ghost_root.queue_free()
+	_ghost_root = null
+	_ghost_material = null
+
+
+static func _collect_meshes(root: Node) -> Array[MeshInstance3D]:
+	var meshes: Array[MeshInstance3D] = []
+	if root == null:
+		return meshes
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		if node is MeshInstance3D:
+			meshes.append(node as MeshInstance3D)
+		for child: Node in node.get_children():
+			stack.append(child)
+	return meshes

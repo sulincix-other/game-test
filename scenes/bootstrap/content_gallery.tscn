@@ -1,0 +1,64 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/content/content_gallery.gd" id="1_gallery"]
+
+[node name="ContentGallery" type="Node3D"]
+script = ExtResource("1_gallery")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+
+[node name="KeyLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.8480481, 0.4059417, -0.34062555, 0, 0.64278764, 0.76604444, 0.52991927, -0.6496425, 0.5451148, 0, 0, 0)
+light_color = Color(1, 0.945098, 0.862745, 1)
+light_energy = 1.35
+shadow_enabled = true
+
+[node name="FillLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.7431448, -0.3545852, 0.56745493, 0, 0.8480481, 0.52991927, -0.6691306, -0.39380676, 0.63022256, 0, 0, 0)
+light_color = Color(0.737255, 0.823529, 0.917647, 1)
+light_energy = 0.42
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.8067995, 0.5908254, 0, -0.5908254, 0.8067995, 0, 24, 31.5)
+current = true
+fov = 42.0
+near = 0.2
+far = 140.0
+
+[node name="UI" type="CanvasLayer" parent="."]
+
+[node name="Title" type="Label" parent="UI"]
+offset_left = 36.0
+offset_top = 20.0
+offset_right = 1000.0
+offset_bottom = 60.0
+theme_override_colors/font_color = Color(0.968627, 0.843137, 0.478431, 1)
+theme_override_colors/font_outline_color = Color(0.0627451, 0.0862745, 0.109804, 1)
+theme_override_constants/outline_size = 8
+theme_override_font_sizes/font_size = 30
+text = "BANNERFALL  //  CONTENT GALLERY"
+
+[node name="Subtitle" type="Label" parent="UI"]
+offset_left = 38.0
+offset_top = 62.0
+offset_right = 1100.0
+offset_bottom = 88.0
+theme_override_colors/font_color = Color(0.847059, 0.878431, 0.898039, 1)
+theme_override_colors/font_outline_color = Color(0.0627451, 0.0862745, 0.109804, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 16
+text = "119 project-owned primitive placeholder models  ·  heroes, units, ships, buildings, resources  ·  no external assets"
+
+[node name="Hint" type="Label" parent="UI"]
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 38.0
+offset_top = -46.0
+offset_right = 1400.0
+offset_bottom = -20.0
+grow_vertical = 0
+theme_override_colors/font_color = Color(0.729412, 0.776471, 0.807843, 1)
+theme_override_colors/font_outline_color = Color(0.0627451, 0.0862745, 0.109804, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 15
+text = "Standalone showroom:  godot --path . res://scenes/bootstrap/content_gallery.tscn   ·   static overview of PlaceholderModelFactory output"

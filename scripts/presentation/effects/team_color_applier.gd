@@ -1,0 +1,370 @@
+class_name TeamColorApplier
+extends RefCounted
+## Presentation-only team coloring for primitive placeholder models.
+##
+## Palette team-blue materials (`placeholder_team_blue*`) are swapped for cached
+## per-(color, variant) tinted copies; the shared [PlaceholderPalette] cache is
+## never mutated. A ground [code]TeamBaseDisc[/code] (and optional
+## [code]TeamBanner[/code] for buildings) guarantees a readable team footprint.
+## All operations are idempotent and safe to call again after a visual rebuild.
+
+const PALETTE_TEAM_VARIANTS: Dictionary = {
+	"placeholder_team_blue": &"team_blue",
+	"placeholder_team_blue_dark": &"team_blue_dark",
+	"placeholder_team_blue_light": &"team_blue_light",
+}
+
+const TINT_PREFIX: String = "team_tint_"
+const MARKER_NAME: String = "TeamBaseDisc"
+const BANNER_NAME: String = "TeamBanner"
+const MARKER_HEIGHT: float = 0.05
+const MARKER_Y: float = 0.035
+const HERO_MARKER_RADIUS: float = 0.85
+const HERO_MARKER_Y: float = 0.04
+const MARKER_ALPHA: float = 0.8
+const MARKER_FILL_ALPHA: float = 0.12
+const MARKER_RIM_START: float = 0.8
+const BANNER_GOLD: Color = Color("#e2c06a")
+const BANNER_WOOD: Color = Color("#5a3c26")
+
+static var _tint_cache: Dictionary = {}
+static var _widget_cache: Dictionary = {}
+
+
+## Applies team color to [param visual_root]: recolors palette team meshes,
+## adds/updates the ground disc and optionally a building banner.
+## Returns the number of meshes recolored.
+static func apply_to_model(
+	visual_root: Node3D,
+	team_color: Color,
+	marker_radius: float = 0.6,
+	add_banner: bool = false,
+	banner_height: float = 1.9
+) -> int:
+	if visual_root == null:
+		return 0
+	var radius: float = maxf(marker_radius, 0.05) if is_finite(marker_radius) else 0.6
+	var recolored: int = _recolor_team_meshes(visual_root, team_color)
+	_upsert_base_marker(visual_root, team_color, radius, MARKER_Y)
+	if add_banner:
+		var height: float = maxf(banner_height, 0.6) if is_finite(banner_height) else 1.9
+		_upsert_banner(visual_root, team_color, radius, height)
+	return recolored
+
+
+## Hero helper: recolors any palette team-blue meshes and adds/updates a wide
+## team ring (radius ~0.85). Returns the number of meshes recolored.
+static func apply_to_hero(visual_root: Node3D, team_color: Color) -> int:
+	if visual_root == null:
+		return 0
+	var recolored: int = _recolor_team_meshes(visual_root, team_color)
+	_upsert_base_marker(visual_root, team_color, HERO_MARKER_RADIUS, HERO_MARKER_Y)
+	return recolored
+
+
+static func get_base_marker(visual_root: Node) -> MeshInstance3D:
+	if visual_root == null:
+		return null
+	return visual_root.find_child(MARKER_NAME, true, false) as MeshInstance3D
+
+
+static func get_banner(visual_root: Node) -> Node3D:
+	if visual_root == null:
+		return null
+	return visual_root.find_child(BANNER_NAME, true, false) as Node3D
+
+
+## Returns the albedo color of the mesh's material override (transparent black
+## when there is none).
+static func get_mesh_color(mesh_instance: MeshInstance3D) -> Color:
+	if mesh_instance == null:
+		return Color(0.0, 0.0, 0.0, 0.0)
+	var mat: StandardMaterial3D = mesh_instance.material_override as StandardMaterial3D
+	if mat == null:
+		return Color(0.0, 0.0, 0.0, 0.0)
+	return mat.albedo_color
+
+
+## Counts meshes currently using a cached team tint material.
+static func get_recolored_mesh_count(visual_root: Node) -> int:
+	if visual_root == null:
+		return 0
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(visual_root, meshes)
+	var total: int = 0
+	for mesh_instance: MeshInstance3D in meshes:
+		var mat: StandardMaterial3D = mesh_instance.material_override as StandardMaterial3D
+		if mat != null and mat.resource_name.begins_with(TINT_PREFIX):
+			total += 1
+	return total
+
+
+## Clears cached tinted/widget materials (tests and teardown only).
+static func clear_cached_tint_materials() -> void:
+	_tint_cache.clear()
+	_widget_cache.clear()
+
+
+static func _collect_meshes(node: Node, out: Array[MeshInstance3D]) -> void:
+	if node is MeshInstance3D:
+		out.append(node as MeshInstance3D)
+	for child: Node in node.get_children():
+		_collect_meshes(child, out)
+
+
+static func _team_variant_for_material_name(res_name: String) -> StringName:
+	if PALETTE_TEAM_VARIANTS.has(res_name):
+		return PALETTE_TEAM_VARIANTS[res_name] as StringName
+	if res_name.begins_with(TINT_PREFIX):
+		var restored: String = "placeholder_" + res_name.trim_prefix(TINT_PREFIX)
+		for palette_name: String in ["placeholder_team_blue_dark", "placeholder_team_blue_light", "placeholder_team_blue"]:
+			if restored.begins_with(palette_name):
+				return PALETTE_TEAM_VARIANTS[palette_name] as StringName
+	return &""
+
+
+static func _recolor_team_meshes(root: Node, team_color: Color) -> int:
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(root, meshes)
+	var recolored: int = 0
+	for mesh_instance: MeshInstance3D in meshes:
+		var mat: StandardMaterial3D = mesh_instance.material_override as StandardMaterial3D
+		if mat == null:
+			continue
+		var variant: StringName = _team_variant_for_material_name(mat.resource_name)
+		if variant == &"":
+			continue
+		mesh_instance.material_override = _get_tinted_material(team_color, variant)
+		recolored += 1
+	return recolored
+
+
+static func _get_tinted_material(team_color: Color, variant: StringName) -> StandardMaterial3D:
+	var key: String = "%s|%s" % [team_color.to_html(true), String(variant)]
+	var cached: StandardMaterial3D = _tint_cache.get(key) as StandardMaterial3D
+	if cached != null:
+		return cached
+	var tinted: StandardMaterial3D = PlaceholderPalette.material(variant).duplicate() as StandardMaterial3D
+	tinted.resource_name = "%s%s_%s" % [TINT_PREFIX, String(variant), team_color.to_html(true)]
+	match variant:
+		&"team_blue_dark":
+			tinted.albedo_color = TeamColors.get_team_dark(team_color)
+		&"team_blue_light":
+			tinted.albedo_color = TeamColors.get_team_light(team_color)
+		_:
+			tinted.albedo_color = team_color
+	_tint_cache[key] = tinted
+	return tinted
+
+
+static func _upsert_base_marker(visual_root: Node3D, team_color: Color, radius: float, y: float) -> void:
+	var marker: MeshInstance3D = get_base_marker(visual_root)
+	if marker == null:
+		marker = MeshInstance3D.new()
+		marker.name = MARKER_NAME
+		visual_root.add_child(marker)
+	var disc: CylinderMesh = marker.mesh as CylinderMesh
+	if disc == null:
+		disc = CylinderMesh.new()
+		marker.mesh = disc
+	disc.top_radius = radius
+	disc.bottom_radius = radius
+	disc.height = MARKER_HEIGHT
+	disc.radial_segments = 32
+	disc.rings = 0
+	marker.position = Vector3(0.0, y, 0.0)
+	marker.rotation = Vector3.ZERO
+	marker.scale = Vector3.ONE
+	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	marker.material_override = _get_widget_material("marker", team_color)
+
+
+static func _upsert_banner(visual_root: Node3D, team_color: Color, marker_radius: float, banner_height: float) -> void:
+	var banner: Node3D = get_banner(visual_root)
+	if banner == null:
+		banner = Node3D.new()
+		banner.name = BANNER_NAME
+		visual_root.add_child(banner)
+	banner.position = Vector3(marker_radius * 0.55, 0.0, -marker_radius * 0.35)
+	banner.rotation = Vector3(0.0, 0.0, deg_to_rad(-2.5))
+	banner.scale = Vector3.ONE
+	var wood: StandardMaterial3D = _get_pole_material()
+	var gold: StandardMaterial3D = _get_gold_material()
+	var pole: MeshInstance3D = _ensure_banner_mesh(banner, "Pole", "cylinder")
+	_update_cylinder(pole, 0.028, 0.05, banner_height, 6)
+	pole.position = Vector3(0.0, banner_height * 0.5, 0.0)
+	pole.material_override = wood
+	var finial: MeshInstance3D = _ensure_banner_mesh(banner, "Finial", "sphere")
+	var fin_mesh: SphereMesh = finial.mesh as SphereMesh
+	fin_mesh.radius = 0.075
+	fin_mesh.height = 0.17
+	fin_mesh.radial_segments = 6
+	fin_mesh.rings = 3
+	finial.position = Vector3(0.0, banner_height + 0.03, 0.0)
+	finial.material_override = gold
+	var crossbar: MeshInstance3D = _ensure_banner_mesh(banner, "Crossbar", "cylinder")
+	_update_cylinder(crossbar, 0.022, 0.022, 0.76, 6)
+	crossbar.position = Vector3(0.33, banner_height - 0.11, 0.01)
+	crossbar.rotation = Vector3(0.0, 0.0, PI * 0.5)
+	crossbar.material_override = wood
+	var cloth: MeshInstance3D = _ensure_banner_mesh(banner, "Cloth", "cloth")
+	cloth.position = Vector3(0.0, banner_height - 0.74, 0.0)
+	cloth.material_override = _get_widget_material("banner", team_color)
+	var fringe: MeshInstance3D = _ensure_banner_mesh(banner, "Fringe", "box")
+	var fringe_mesh: BoxMesh = fringe.mesh as BoxMesh
+	fringe_mesh.size = Vector3(0.64, 0.045, 0.04)
+	fringe.position = Vector3(0.40, banner_height - 0.695, 0.035)
+	fringe.rotation = Vector3(0.0, 0.0, deg_to_rad(2.5))
+	fringe.material_override = gold
+	var emblem: MeshInstance3D = _ensure_banner_mesh(banner, "Emblem", "box")
+	var emblem_mesh: BoxMesh = emblem.mesh as BoxMesh
+	emblem_mesh.size = Vector3(0.15, 0.15, 0.03)
+	emblem.position = Vector3(0.34, banner_height - 0.44, 0.11)
+	emblem.rotation = Vector3(0.0, 0.0, deg_to_rad(45.0))
+	emblem.material_override = gold
+
+
+static func _get_widget_material(kind: String, team_color: Color) -> StandardMaterial3D:
+	var key: String = "%s|%s" % [kind, team_color.to_html(true)]
+	var cached: StandardMaterial3D = _widget_cache.get(key) as StandardMaterial3D
+	if cached != null:
+		return cached
+	var mat := StandardMaterial3D.new()
+	mat.resource_name = "team_%s_%s" % [kind, team_color.to_html(true)]
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	if kind == "marker":
+		# Soft translucent fill + crisp rim from a radial gradient: the top cap
+		# UVs of CylinderMesh map the unit disc onto [0,0.5]x[0.5,1] (centre
+		# 0.25/0.75, radius 0.25) at any mesh radius, so one mesh covers both.
+		mat.albedo_color = Color(team_color.r, team_color.g, team_color.b, MARKER_ALPHA)
+		mat.albedo_texture = get_marker_texture()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	else:
+		mat.albedo_color = Color(team_color.r, team_color.g, team_color.b, 0.96)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.vertex_color_use_as_albedo = true
+		mat.emission_enabled = true
+		mat.emission = team_color
+		mat.emission_energy_multiplier = 0.35
+	_widget_cache[key] = mat
+	return mat
+
+
+## Radial alpha ramp shared by every team base marker: faint fill in the middle,
+## crisp team-coloured annulus near the rim, soft outer edge.
+static func get_marker_texture() -> GradientTexture2D:
+	var cached: GradientTexture2D = _widget_cache.get("marker_texture") as GradientTexture2D
+	if cached != null:
+		return cached
+	var gradient := Gradient.new()
+	gradient.offsets = PackedFloat32Array([0.0, 0.42, 0.70, MARKER_RIM_START, 0.87, 0.95, 1.0])
+	gradient.colors = PackedColorArray([
+		Color(1, 1, 1, MARKER_FILL_ALPHA),
+		Color(1, 1, 1, MARKER_FILL_ALPHA + 0.07),
+		Color(1, 1, 1, MARKER_FILL_ALPHA * 0.45),
+		Color(1, 1, 1, 0.82),
+		Color(1, 1, 1, 1.0),
+		Color(1, 1, 1, 0.92),
+		Color(1, 1, 1, 0.22),
+	])
+	var texture := GradientTexture2D.new()
+	texture.width = 128
+	texture.height = 128
+	texture.gradient = gradient
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.25, 0.75)
+	texture.fill_to = Vector2(0.5, 0.75)
+	texture.repeat = GradientTexture2D.REPEAT_NONE
+	_widget_cache["marker_texture"] = texture
+	return texture
+
+
+static func _ensure_banner_mesh(banner: Node3D, node_name: String, kind: String) -> MeshInstance3D:
+	var instance: MeshInstance3D = banner.get_node_or_null(node_name) as MeshInstance3D
+	if instance == null:
+		instance = MeshInstance3D.new()
+		instance.name = node_name
+		banner.add_child(instance)
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	match kind:
+		"cylinder":
+			if not (instance.mesh is CylinderMesh):
+				instance.mesh = CylinderMesh.new()
+				(instance.mesh as CylinderMesh).rings = 0
+		"sphere":
+			if not (instance.mesh is SphereMesh):
+				instance.mesh = SphereMesh.new()
+		"box":
+			if not (instance.mesh is BoxMesh):
+				instance.mesh = BoxMesh.new()
+		"cloth":
+			if not (instance.mesh is ArrayMesh):
+				instance.mesh = _build_cloth_mesh()
+	return instance
+
+
+static func _update_cylinder(instance: MeshInstance3D, top: float, bottom: float, height: float, segments: int) -> void:
+	var mesh: CylinderMesh = instance.mesh as CylinderMesh
+	mesh.top_radius = top
+	mesh.bottom_radius = bottom
+	mesh.height = height
+	mesh.radial_segments = segments
+	mesh.rings = 0
+
+
+## Swallowtail pennant with a gentle wave fold. Vertex colours shade the folds
+## while the material albedo stays the pure team colour.
+static func _build_cloth_mesh() -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top: float = 0.64
+	var bottom: float = 0.02
+	var cols: Array = [
+		[Vector3(0.04, top, 0.0), Vector3(0.05, 0.34, 0.03), Vector3(0.04, bottom, 0.0), 0.84],
+		[Vector3(0.39, top + 0.01, -0.055), Vector3(0.37, 0.35, -0.03), Vector3(0.39, bottom + 0.01, -0.055), 1.0],
+		[Vector3(0.78, top - 0.02, 0.03), Vector3(0.55, 0.34, 0.10), Vector3(0.74, bottom + 0.02, 0.03), 0.88],
+	]
+	for c: int in range(2):
+		var a: Array = cols[c]
+		var b: Array = cols[c + 1]
+		for tri: Array in [
+			[a[0], a[1], b[1], a[3], (a[3] + b[3]) * 0.5, b[3]],
+			[a[0], b[1], b[0], a[3], (a[3] + b[3]) * 0.5, b[3]],
+			[a[1], a[2], b[2], (a[3] + b[3]) * 0.5, a[3] * 0.82, (a[3] + b[3]) * 0.42],
+			[a[1], b[2], b[1], (a[3] + b[3]) * 0.5, (a[3] + b[3]) * 0.42, b[3] * 0.82],
+		]:
+			for i: int in range(3):
+				var shade: float = float(tri[3 + i])
+				surface.set_color(Color(shade, shade, shade, 1.0))
+				surface.add_vertex(tri[i] as Vector3)
+	return surface.commit()
+
+
+static func _get_pole_material() -> StandardMaterial3D:
+	var cached: StandardMaterial3D = _widget_cache.get("pole") as StandardMaterial3D
+	if cached != null:
+		return cached
+	var mat := StandardMaterial3D.new()
+	mat.resource_name = "team_banner_pole"
+	mat.albedo_color = BANNER_WOOD
+	mat.roughness = 0.85
+	mat.metallic = 0.0
+	_widget_cache["pole"] = mat
+	return mat
+
+
+static func _get_gold_material() -> StandardMaterial3D:
+	var cached: StandardMaterial3D = _widget_cache.get("banner_gold") as StandardMaterial3D
+	if cached != null:
+		return cached
+	var mat := StandardMaterial3D.new()
+	mat.resource_name = "team_banner_gold"
+	mat.albedo_color = BANNER_GOLD
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.emission_enabled = true
+	mat.emission = BANNER_GOLD
+	mat.emission_energy_multiplier = 0.25
+	_widget_cache["banner_gold"] = mat
+	return mat

@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="MapEventDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/map_event_definition.gd" id="1_def"]
+
+[resource]
+script = ExtResource("1_def")
+event_id = &"event.drought"
+display_name = "Drought"
+description = "Cracked fields raise food consumption and cut food gathering."
+event_kind = &"drought"
+weight = 1.00
+duration_seconds = 70.0
+cooldown_seconds = 90.0
+min_start_seconds = 35.0
+repeatable = true
+spawn_radius = 0.0
+effects = {"food_consumption_multiplier": 1.20, "gather_rate_multiplier": 0.90, "gather_food_multiplier": 0.75, "vision_range_multiplier": 1.00}
+tags = Array[StringName]([&"event", &"disaster", &"drought"])

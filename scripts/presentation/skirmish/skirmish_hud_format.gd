@@ -1,0 +1,485 @@
+class_name SkirmishHudFormat
+extends RefCounted
+## Pure text formatting helpers shared by the skirmish HUD, match wiring and tests.
+##
+## Presentation only: nothing here reads or mutates gameplay state.
+
+const RESOURCE_ORDER: Array[StringName] = [&"wood", &"stone", &"gold", &"food"]
+const RESOURCE_LABELS: Dictionary = {
+	&"wood": "Wood",
+	&"stone": "Stone",
+	&"gold": "Gold",
+	&"food": "Food",
+	&"berry": "Berry",
+	&"sheep": "Sheep",
+	&"deer": "Deer",
+	&"boar": "Boar",
+	&"fish": "Fish",
+}
+const COMPACT_SUFFIX: Dictionary = {
+	&"wood": "w",
+	&"stone": "s",
+	&"gold": "g",
+	&"food": "f",
+}
+
+## Build bar order and the canonical display names used when no definition is
+## available (the HUD prefers the live BuildingDefinition.display_name).
+const BUILDING_ORDER: Array[StringName] = [
+	&"building.campfire",
+	&"building.resource_camp",
+	&"building.barracks",
+	&"building.archery_range",
+	&"building.stable",
+	&"building.workshop",
+	&"building.watchtower",
+	&"building.blacksmith",
+	&"building.healing_shrine",
+	&"building.wooden_wall",
+	&"building.stone_wall",
+	&"building.market",
+	&"building.tavern",
+	&"building.siege_foundry",
+	&"building.command_post",
+	&"building.university",
+	&"building.dock",
+	&"building.field",
+]
+const BUILDING_DISPLAY_NAMES: Dictionary = {
+	&"building.campfire": "Campfire",
+	&"building.resource_camp": "Resource Camp",
+	&"building.barracks": "Barracks",
+	&"building.archery_range": "Archery Range",
+	&"building.stable": "Stable",
+	&"building.workshop": "Workshop",
+	&"building.watchtower": "Watchtower",
+	&"building.blacksmith": "Blacksmith",
+	&"building.healing_shrine": "Healing Shrine",
+	&"building.wooden_wall": "Wooden Wall",
+	&"building.stone_wall": "Stone Wall",
+	&"building.reinforced_wall": "Reinforced Wall",
+	&"building.guard_tower": "Guard Tower",
+	&"building.ballista_tower": "Ballista Tower",
+	&"building.market": "Market",
+	&"building.tavern": "Tavern",
+	&"building.siege_foundry": "Siege Foundry",
+	&"building.command_post": "Command Post",
+	&"building.university": "University",
+	&"building.grand_bastion": "Grand Bastion",
+	&"building.dock": "Dock",
+	&"building.field": "Field",
+}
+
+const RESULT_PROMPT_TEXT: String = "Press Enter to skirmish again"
+
+
+## "100 wood, 20 stone" (only non-zero entries, fixed wood/stone/gold/food order).
+static func format_cost(cost: Dictionary) -> String:
+	var parts: Array[String] = []
+	for kind: StringName in RESOURCE_ORDER:
+		var amount: int = int(cost.get(kind, cost.get(String(kind), 0)))
+		if amount > 0:
+			parts.append("%d %s" % [amount, String(RESOURCE_LABELS[kind]).to_lower()])
+	if parts.is_empty():
+		return "Free"
+	return ", ".join(parts)
+
+
+## "100w 20s 30g 10f" for compact build-bar buttons and tile badges.
+static func format_compact_cost(cost: Dictionary) -> String:
+	var parts: Array[String] = []
+	for kind: StringName in RESOURCE_ORDER:
+		var amount: int = int(cost.get(kind, cost.get(String(kind), 0)))
+		if amount > 0:
+			parts.append("%d%s" % [amount, String(COMPACT_SUFFIX[kind])])
+	if parts.is_empty():
+		return "Free"
+	return " ".join(parts)
+
+
+## "Wood 200    Stone 100    Gold 50    Food 100" when food is provided (>=
+## 0); the legacy three-resource call keeps its original three-pool text.
+static func format_resources(wood: int, stone: int, gold: int, food: int = -1) -> String:
+	var base: String = "Wood %d    Stone %d    Gold %d" % [
+		maxi(wood, 0), maxi(stone, 0), maxi(gold, 0),
+	]
+	if food < 0:
+		return base
+	return "%s    Food %d" % [base, maxi(food, 0)]
+
+
+static func format_population(used: int, cap: int) -> String:
+	return "Population %d / %d" % [maxi(used, 0), maxi(cap, 0)]
+
+
+static func format_train_button_text(unit_name: String, cost: Dictionary) -> String:
+	return "Train %s (%s)" % [unit_name, format_cost(cost)]
+
+
+static func format_build_button_text(building_name: String, cost: Dictionary) -> String:
+	return "%s\n%s" % [building_name, format_compact_cost(cost)]
+
+
+static func format_health(current: float, maximum: float) -> String:
+	if maximum <= 0.0:
+		return "-- / --"
+	return "%d / %d" % [int(round(maxf(current, 0.0))), int(round(maximum))]
+
+
+static func get_result_title(winner_player_id: int, local_player_id: int = 1) -> String:
+	if winner_player_id == 0:
+		return "DRAW"
+	return "VICTORY" if winner_player_id == local_player_id else "DEFEAT"
+
+
+static func get_result_message(winner_player_id: int, local_player_id: int = 1) -> String:
+	if winner_player_id == 0:
+		return "Both camps have fallen."
+	if winner_player_id == local_player_id:
+		return "The enemy Campfire has fallen. Test Valley is yours."
+	return "Your Campfire has fallen. The enemy holds Test Valley."
+
+
+## Worker task readout, including what the worker is carrying when relevant.
+static func format_worker_status(task: StringName, carried_kind: StringName, carried_amount: int) -> String:
+	var carry_text: String = ""
+	var kind_label: String = String(RESOURCE_LABELS.get(carried_kind, "")).to_lower()
+	if carried_amount > 0 and not kind_label.is_empty():
+		carry_text = " (carrying %d %s)" % [carried_amount, kind_label]
+	match task:
+		&"idle":
+			return "Idle" + carry_text
+		&"move":
+			return "Moving" + carry_text
+		&"gather":
+			if kind_label.is_empty():
+				return "Gathering" + carry_text
+			return "Gathering %s%s" % [kind_label, carry_text]
+		&"deliver":
+			return "Delivering%s" % carry_text
+		&"build":
+			return "Building%s" % carry_text
+		&"attack":
+			return "Fighting%s" % carry_text
+	if task == &"":
+		return "Idle" + carry_text
+	return String(task).capitalize() + carry_text
+
+
+static func format_role_status(role: StringName, attacking: bool) -> String:
+	var role_text: String = String(role).capitalize() if not String(role).is_empty() else "Unit"
+	if attacking:
+		return "%s  ·  Fighting" % role_text
+	return "%s  ·  Ready" % role_text
+
+
+static func format_building_status(constructed: bool, progress: float) -> String:
+	if constructed:
+		return "Operational"
+	return "Under construction %d%%" % int(clampf(progress, 0.0, 1.0) * 100.0)
+
+
+static func format_resource_node_status(kind: StringName, remaining: int, maximum: int) -> String:
+	var label: String = String(RESOURCE_LABELS.get(kind, String(kind).capitalize()))
+	return "%s deposit  ·  %d / %d remaining" % [label, maxi(remaining, 0), maxi(maximum, 0)]
+
+
+## Accepts legacy unit-id entries or queue entry dictionaries
+## `{"unit_id": StringName, "is_drill": bool}`; drill entries are marked "(drill)".
+static func format_queue_text(queue: Array, progress: float, unit_names: Dictionary = {}) -> String:
+	if queue.is_empty():
+		return "Queue empty"
+	var names: Array[String] = []
+	for entry: Variant in queue:
+		var unit_id: StringName = &""
+		var is_drill: bool = false
+		if entry is Dictionary:
+			var entry_dict: Dictionary = entry as Dictionary
+			unit_id = StringName(str(entry_dict.get("unit_id", &"")))
+			is_drill = bool(entry_dict.get("is_drill", false))
+		else:
+			unit_id = StringName(str(entry))
+		var label: String = String(unit_names.get(unit_id, humanize_unit_id(unit_id)))
+		if is_drill:
+			label = "%s (drill)" % label
+		names.append(label)
+	var head: String = "Training %s %d%%" % [names[0], int(clampf(progress, 0.0, 1.0) * 100.0)]
+	if names.size() > 1:
+		return "%s  ·  Queue: %s" % [head, ", ".join(names.slice(1))]
+	return head
+
+
+## "unit.man_at_arms" -> "Man At Arms" (fallback when no definition name exists).
+static func humanize_unit_id(unit_id: StringName) -> String:
+	var raw: String = String(unit_id).replace("unit.", "")
+	var words: Array[String] = []
+	for part: String in raw.split("_", false):
+		words.append(part.capitalize())
+	if words.is_empty():
+		return raw
+	return " ".join(words)
+
+
+## "Drill Swordsman · Barracks (36 wood, 12 gold)".
+static func format_drill_button_text(unit_name: String, building_name: String, drill_cost: Dictionary) -> String:
+	return "Drill %s · %s (%s)" % [unit_name, building_name, format_cost(drill_cost)]
+
+
+## "Farmer · +60% wood".
+static func format_specialize_button_text(display_name: String, bonus_summary: String) -> String:
+	var summary: String = bonus_summary.strip_edges()
+	if summary.is_empty():
+		return display_name
+	return "%s · %s" % [display_name, summary]
+
+
+## Fallback bonus text from definition fields when no authored summary exists.
+static func format_specialization_bonus(
+	bonus_resources: Array,
+	gather_rate_multiplier: float,
+	build_speed_multiplier: float
+) -> String:
+	var parts: Array[String] = []
+	if gather_rate_multiplier > 1.0 and not bonus_resources.is_empty():
+		var kinds: Array[String] = []
+		for kind: Variant in bonus_resources:
+			var kind_id: StringName = StringName(str(kind))
+			kinds.append(String(RESOURCE_LABELS.get(kind_id, String(kind_id))).to_lower())
+		var percent: int = int(round((gather_rate_multiplier - 1.0) * 100.0))
+		parts.append("+%d%% %s" % [percent, " & ".join(kinds)])
+	if build_speed_multiplier > 1.0:
+		var build_percent: int = int(round((build_speed_multiplier - 1.0) * 100.0))
+		parts.append("+%d%% build speed" % build_percent)
+	if parts.is_empty():
+		return "No bonus"
+	return " · ".join(parts)
+
+
+## Fallback drawback text from definition fields when no authored summary exists.
+static func format_specialization_drawback(
+	off_role_multiplier: float, build_speed_multiplier: float
+) -> String:
+	var parts: Array[String] = []
+	if is_finite(off_role_multiplier) and off_role_multiplier >= 0.0 and off_role_multiplier < 1.0:
+		parts.append("-%d%% other gathering" % int(round((1.0 - off_role_multiplier) * 100.0)))
+	if is_finite(build_speed_multiplier) and build_speed_multiplier > 0.0 and build_speed_multiplier < 1.0:
+		parts.append("-%d%% build speed" % int(round((1.0 - build_speed_multiplier) * 100.0)))
+	if parts.is_empty():
+		return "No drawback"
+	return " · ".join(parts)
+
+
+## "Advantage: +60% wood · Drawback: -20% other gathering · -25% build speed".
+static func format_specialization_terms(bonus_summary: String, drawback_summary: String) -> String:
+	var bonus: String = bonus_summary.strip_edges()
+	if bonus == "No bonus":
+		bonus = ""
+	var drawback: String = drawback_summary.strip_edges()
+	if drawback == "No drawback":
+		drawback = ""
+	var parts: Array[String] = []
+	if not bonus.is_empty():
+		parts.append("Advantage: %s" % bonus)
+	if not drawback.is_empty():
+		parts.append("Drawback: %s" % drawback)
+	return " · ".join(parts)
+
+
+## "Wood 1.28/s · Stone 0.80/s · Gold 0.80/s · Build 1.0x".
+static func format_effective_rates(
+	wood_rate: float, stone_rate: float, gold_rate: float, build_power: float
+) -> String:
+	return "Wood %.2f/s · Stone %.2f/s · Gold %.2f/s · Build %.1fx" % [
+		wood_rate, stone_rate, gold_rate, build_power,
+	]
+
+
+## "Swordsman ×2, Archer" (first-seen order; extra types collapsed to "+N more").
+static func format_composition(names: Array, max_types: int = 4) -> String:
+	var order: Array[String] = []
+	var counts: Dictionary = {}
+	for entry: Variant in names:
+		var label: String = str(entry).strip_edges()
+		if label.is_empty():
+			label = "Unit"
+		if not counts.has(label):
+			order.append(label)
+			counts[label] = 0
+		counts[label] = int(counts[label]) + 1
+	var parts: Array[String] = []
+	var limit: int = maxi(max_types, 1)
+	for index: int in range(order.size()):
+		if index >= limit:
+			break
+		var label: String = order[index]
+		var count: int = int(counts[label])
+		parts.append("%s ×%d" % [label, count] if count > 1 else label)
+	var remaining: int = order.size() - limit
+	if remaining > 0:
+		parts.append("+%d more" % remaining)
+	return ", ".join(parts)
+
+
+## "3 units · Swordsman ×2, Archer" for the multi-select card title.
+static func format_multi_selection_title(names: Array, max_types: int = 4) -> String:
+	var total: int = names.size()
+	var noun: String = "unit" if total == 1 else "units"
+	return "%d %s · %s" % [total, noun, format_composition(names, max_types)]
+
+
+## "Infantry ×2  ·  Ranged" role mix for the multi-select status line.
+static func format_role_mix(roles: Array) -> String:
+	var order: Array[String] = []
+	var counts: Dictionary = {}
+	for entry: Variant in roles:
+		var label: String = str(entry).strip_edges()
+		if label.is_empty():
+			label = "Unit"
+		if not counts.has(label):
+			order.append(label)
+			counts[label] = 0
+		counts[label] = int(counts[label]) + 1
+	var parts: Array[String] = []
+	for label: String in order:
+		var count: int = int(counts[label])
+		parts.append("%s ×%d" % [label, count] if count > 1 else label)
+	if parts.is_empty():
+		return "Selected"
+	return "  ·  ".join(parts)
+
+
+static func describe_reason(reason: StringName) -> String:
+	match reason:
+		&"ok":
+			return "OK"
+		&"unknown_building":
+			return "Unknown building."
+		&"out_of_bounds":
+			return "Cannot build outside the valley."
+		&"blocked":
+			return "Blocked by another structure or resource."
+		&"not_enough_resources":
+			return "Not enough resources."
+		&"match_over":
+			return "The match is already over."
+		&"not_owner":
+			return "That building belongs to the enemy."
+		&"not_constructed":
+			return "That building is not finished yet."
+		&"cannot_train":
+			return "That building cannot train this unit."
+		&"queue_full":
+			return "Production queue is full."
+		&"population_cap":
+			return "Population cap reached. Build a Campfire or Resource Camp."
+		&"no_workers", &"no_worker":
+			return "Select at least one Worker first."
+		&"not_placing":
+			return "No building is being placed."
+		&"no_target":
+			return "Nothing there."
+		&"not_worker":
+			return "Only Workers can do that."
+		&"unknown_specialization":
+			return "Unknown specialization."
+		&"already_specialized":
+			return "That Worker is already specialized."
+		&"max_age":
+			return "Already at the final age."
+		&"advancing":
+			return "Already advancing to the next age."
+		&"missing_building":
+			return "Required building is missing."
+		&"unknown_tech":
+			return "Unknown technology."
+		&"age_locked":
+			return "Requires a later age."
+		&"already_researched":
+			return "Already researched."
+		&"missing_prerequisite":
+			return "Prerequisites are not met."
+		&"research_in_progress":
+			return "Another research is already in progress."
+		&"already_upgrading":
+			return "That building is already upgrading."
+		&"no_upgrade":
+			return "That building has no upgrade."
+	if String(reason).is_empty():
+		return "Order rejected."
+	return "Order rejected (%s)." % String(reason)
+
+## Positive resource entries for compact cost badges (wood/stone/gold/food).
+static func get_cost_entries(cost: Dictionary) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	for kind: StringName in RESOURCE_ORDER:
+		var amount: int = int(cost.get(kind, cost.get(String(kind), 0)))
+		if amount > 0:
+			entries.append({"kind": kind, "amount": amount})
+			if entries.size() >= 4:
+				break
+	return entries
+
+
+## Multi-line tile/button tooltip: name, cost, description and block reason.
+static func format_tile_tooltip(
+	display_name: String,
+	cost: Dictionary,
+	description: String = "",
+	state_text: String = ""
+) -> String:
+	var lines: Array[String] = []
+	var title: String = display_name.strip_edges()
+	if not title.is_empty():
+		lines.append(title)
+	if cost != null and not cost.is_empty():
+		lines.append("Cost: %s" % format_cost(cost))
+	var clean_description: String = description.strip_edges()
+	if not clean_description.is_empty():
+		lines.append(clean_description)
+	var clean_state: String = state_text.strip_edges()
+	if not clean_state.is_empty():
+		lines.append(clean_state)
+	return "\n".join(lines)
+
+
+## Short queue/progress caption for the menu status strip (<= ~24 chars).
+static func format_short_queue_text(queue: Array, progress: float, unit_names: Dictionary = {}) -> String:
+	if queue.is_empty():
+		return "Queue empty"
+	var first_id: StringName = &""
+	var is_drill: bool = false
+	var first_entry: Variant = queue[0]
+	if first_entry is Dictionary:
+		var entry_dict: Dictionary = first_entry as Dictionary
+		first_id = StringName(str(entry_dict.get("unit_id", &"")))
+		is_drill = bool(entry_dict.get("is_drill", false))
+	else:
+		first_id = StringName(str(first_entry))
+	var label: String = String(unit_names.get(first_id, humanize_unit_id(first_id)))
+	if is_drill:
+		label = "%s drill" % label
+	var text: String = "%s %d%%" % [label, int(round(clampf(progress, 0.0, 1.0) * 100.0))]
+	if queue.size() > 1:
+		text = "%s  ×%d" % [text, queue.size()]
+	return text
+
+
+## Short active-progress caption: "42% · 18s" or "42%".
+static func format_progress_caption(progress: float, remaining: float = 0.0) -> String:
+	var percent: int = int(round(clampf(progress, 0.0, 1.0) * 100.0))
+	if remaining > 0.0:
+		return "%d%% · %ds" % [percent, int(ceil(remaining))]
+	return "%d%%" % percent
+
+
+## Short header status line: keeps only the first non-empty line, trimmed.
+static func first_line(text: String, max_chars: int = 28) -> String:
+	for raw_line: String in text.split("\n"):
+		var line: String = raw_line.strip_edges()
+		if line.is_empty():
+			continue
+		if max_chars > 0 and line.length() > max_chars:
+			return line.substr(0, max_chars - 1).strip_edges() + "…"
+		return line
+	return ""
+

@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="MapEventDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/map_event_definition.gd" id="1_def"]
+
+[resource]
+script = ExtResource("1_def")
+event_id = &"event.flood"
+display_name = "Flood"
+description = "Swollen fords and mud slow all movement and gathering."
+event_kind = &"flood"
+weight = 1.00
+duration_seconds = 55.0
+cooldown_seconds = 90.0
+min_start_seconds = 35.0
+repeatable = true
+spawn_radius = 0.0
+effects = {"move_speed_multiplier": 0.90, "ford_speed_multiplier": 0.70, "gather_rate_multiplier": 0.90, "swamp_slow_bonus": 0.10}
+tags = Array[StringName]([&"event", &"disaster", &"flood", &"wet"])

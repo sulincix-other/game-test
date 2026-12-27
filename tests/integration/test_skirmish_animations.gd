@@ -1,0 +1,474 @@
+extends "res://tests/framework/test_case.gd"
+## Headless integration tests for SkirmishAnimationController.
+## Real SkirmishWorld + TestValleyMap, AI disabled, fully deterministic via
+## world.advance() + controller.advance() (auto-process disabled in tests).
+
+const PLAYER: int = 1
+const ENEMY: int = 2
+const MAP_SCENE_PATH: String = "res://scenes/maps/test_valley.tscn"
+const PrerequisiteFixture = preload("res://tests/fixtures/building_prerequisite_fixture.gd")
+
+
+func _create_world() -> SkirmishWorld:
+	var map_scene: PackedScene = load(MAP_SCENE_PATH) as PackedScene
+	var map: TestValleyMap = map_scene.instantiate() as TestValleyMap
+	add_root_node(map)
+	await get_scene_tree().process_frame
+	var world := SkirmishWorld.new()
+	world.name = "TestSkirmishWorld"
+	add_root_node(world)
+	world.configure(map)
+	world.set_ai_enabled(false)
+	world.start_match()
+	world.set_physics_process(false)
+	return world
+
+
+func _make_controller(world: SkirmishWorld) -> SkirmishAnimationController:
+	var controller := SkirmishAnimationController.new()
+	controller.name = "SkirmishAnimations"
+	controller.set_auto_process(false)
+	add_root_node(controller)
+	controller.configure(world)
+	return controller
+
+
+func _ids(values: Array) -> Array[int]:
+	var result: Array[int] = []
+	for value: Variant in values:
+		result.append(int(value))
+	return result
+
+
+func _workers(world: SkirmishWorld, player_id: int = PLAYER) -> Array[SkirmishUnitEntity]:
+	var result: Array[SkirmishUnitEntity] = []
+	for unit: SkirmishUnitEntity in world.get_units(player_id):
+		if unit.is_worker():
+			result.append(unit)
+	return result
+
+
+func _floor_units(world: SkirmishWorld, player_id: int = PLAYER) -> Array[SkirmishUnitEntity]:
+	var result: Array[SkirmishUnitEntity] = []
+	for unit: SkirmishUnitEntity in world.get_units(player_id):
+		if not unit.is_worker():
+			result.append(unit)
+	return result
+
+
+func _campfire(world: SkirmishWorld, player_id: int) -> BuildingEntity:
+	for building: BuildingEntity in world.get_buildings(player_id):
+		if building.definition != null and building.definition.building_id == &"building.campfire":
+			return building
+	return null
+
+
+func _wood_node(world: SkirmishWorld) -> ResourceNodeEntity:
+	for node: ResourceNodeEntity in world.get_resource_nodes():
+		if node.resource_kind == &"wood":
+			return node
+	return null
+
+
+func _expected_tracked(world: SkirmishWorld) -> int:
+	return (
+		world.get_units(PLAYER).size() + world.get_units(ENEMY).size()
+		+ world.get_buildings(PLAYER).size() + world.get_buildings(ENEMY).size()
+	)
+
+
+func _find_open_position(world: SkirmishWorld, building_id: StringName, center: Vector3) -> Vector3:
+	for ring: int in range(1, 14):
+		for slot: int in range(12):
+			var angle: float = TAU * float(slot) / 12.0
+			var radius: float = 1.5 * float(ring)
+			var candidate := Vector3(center.x + cos(angle) * radius, 0.0, center.z + sin(angle) * radius)
+			if bool(world.can_place_building(PLAYER, building_id, candidate, false)["ok"]):
+				return candidate
+	return Vector3(INF, 0.0, 0.0)
+
+
+func _tick(world: SkirmishWorld, controller: SkirmishAnimationController, seconds: float, step: float = 0.1) -> void:
+	var remaining: float = seconds
+	while remaining > 0.0001:
+		var slice: float = minf(step, remaining)
+		world.advance(slice)
+		controller.advance(slice)
+		remaining -= slice
+
+
+func _animator_child_count(node: Node) -> int:
+	var count: int = 0
+	for child: Node in node.get_children():
+		if child is ProceduralAnimator:
+			count += 1
+	return count
+
+
+func test_controller_attaches_units_and_buildings_and_ignores_resource_nodes() -> void:
+	var world: SkirmishWorld = await _create_world()
+	var controller: SkirmishAnimationController = _make_controller(world)
+	var expected: int = _expected_tracked(world)
+	assert_greater(float(expected), 0.0)
+	assert_eq(controller.get_tracked_count(), expected, "tracks every unit and building")
+	assert_true(world.get_selectables().size() > expected, "resource nodes are selectable but not tracked")
+	assert_eq(controller.get_world(), world)
+
+	var worker: SkirmishUnitEntity = _workers(world)[0]
+	var militia: SkirmishUnitEntity = _floor_units(world)[0]
+	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var worker_anim: ProceduralAnimator = controller.get_animator_for(worker.entity_id)
+	var militia_anim: ProceduralAnimator = controller.get_animator_for(militia.entity_id)
+	var camp_anim: ProceduralAnimator = controller.get_animator_for(camp.entity_id)
+	assert_not_null(worker_anim, "worker animator attached")
+	assert_not_null(militia_anim, "soldier animator attached")
+	assert_not_null(camp_anim, "campfire animator attached")
+	if worker_anim == null or militia_anim == null or camp_anim == null:
+		return
+	assert_eq(worker_anim.get_host(), worker)
+	assert_eq(camp_anim.get_host(), camp)
+	assert_false(worker_anim.is_processing(), "controller owns the clock; animator auto-process disabled")
+	assert_false(camp_anim.is_processing())
+	assert_eq(_animator_child_count(worker), 1)
+	assert_eq(_animator_child_count(camp), 1)
+
+	var resource_node: ResourceNodeEntity = _wood_node(world)
+	assert_not_null(resource_node)
+	if resource_node != null:
+		assert_null(controller.get_animator_for(resource_node.entity_id), "resource nodes are ignored")
+		assert_eq(_animator_child_count(resource_node), 0)
+		assert_false(controller.get_tracked_ids().has(resource_node.entity_id))
+
+	controller.advance(0.1)
+	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "idle worker stays IDLE")
+	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "idle soldier stays IDLE")
+	assert_eq(camp_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "finished campfire idles")
+	assert_almost_eq(camp_anim.get_scale_factor(), 1.0, 0.0001)
+
+	controller.refresh_from_world()
+	assert_eq(controller.get_tracked_count(), expected, "refresh is idempotent")
+	assert_eq(_animator_child_count(worker), 1, "no duplicate animators")
+	controller.configure(world)
+	assert_eq(controller.get_tracked_count(), expected, "reconfigure keeps one animator per entity")
+	assert_eq(_animator_child_count(worker), 1)
+	assert_eq(_animator_child_count(camp), 1)
+	assert_not_null(controller.get_animator_for(worker.entity_id))
+	assert_null(controller.get_animator_for(999999), "unknown ids return null")
+
+
+func test_worker_gather_build_and_building_construction_animation() -> void:
+	var world: SkirmishWorld = await _create_world()
+	var controller: SkirmishAnimationController = _make_controller(world)
+	var workers: Array[SkirmishUnitEntity] = _workers(world)
+	var worker: SkirmishUnitEntity = workers[0]
+	var wood_node: ResourceNodeEntity = _wood_node(world)
+	var worker_anim: ProceduralAnimator = controller.get_animator_for(worker.entity_id)
+	assert_not_null(worker_anim)
+	assert_not_null(wood_node)
+	if worker_anim == null or wood_node == null:
+		return
+
+	# Visual-only advance never writes host transforms, health or orders.
+	var pos_before: Vector3 = worker.global_position
+	var health_before: float = worker.get_health()
+	controller.advance(0.4)
+	assert_true(worker.global_position.is_equal_approx(pos_before), "controller never moves a unit")
+	assert_almost_eq(worker.get_health(), health_before, 0.0001)
+	assert_eq(worker.get_worker_task(), &"idle")
+	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.IDLE)
+
+	# Gather: task gather/deliver drives GATHER while the worker cycles wood.
+	var starting_wood: int = int(world.get_player_resources(PLAYER)["wood"])
+	assert_true(world.request_gather(PLAYER, [worker.entity_id], wood_node.entity_id))
+	world.advance(0.1)
+	var pos_at_tick: Vector3 = worker.global_position
+	controller.advance(0.25)
+	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.GATHER, "gather task drives GATHER")
+	assert_true(worker_anim.get_limb_rotation_offset(&"arm_r").x < -0.3, "gather raises chopping arm")
+	assert_true(absf(worker_anim.get_limb_rotation_offset(&"tool").x) > 0.05, "gather moves the tool")
+	assert_true(worker.global_position.is_equal_approx(pos_at_tick), "controller advance does not move the worker")
+	assert_almost_eq(worker.get_health(), health_before, 0.0001)
+
+	var saw_deliver: bool = false
+	var guard: int = 0
+	while int(world.get_player_resources(PLAYER)["wood"]) == starting_wood and guard < 600:
+		world.advance(0.1)
+		var tick_pos: Vector3 = worker.global_position
+		controller.advance(0.1)
+		guard += 1
+		if worker.get_worker_task() == &"deliver":
+			saw_deliver = true
+		assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.GATHER, "gather and deliver both show work mode")
+		assert_true(worker.global_position.is_equal_approx(tick_pos), "controller tick never moves the worker")
+	assert_true(saw_deliver, "worker reached deliver task during the loop")
+	assert_eq(int(world.get_player_resources(PLAYER)["wood"]), starting_wood + 10, "gameplay gather loop still completes")
+
+	assert_true(world.request_stop(PLAYER, [worker.entity_id]))
+	controller.advance(0.1)
+	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "stopped worker idles")
+	assert_eq(worker_anim.get_limb_rotation_offset(&"arm_r"), Vector3.ZERO)
+
+	# Build: request_build spawns a site, attaches its animator, workers hammer
+	# and the site scales up during construction then pops on completion.
+	var camp: BuildingEntity = _campfire(world, PLAYER)
+	PrerequisiteFixture.ensure_prerequisites(world, PLAYER, &"building.barracks", camp.global_position)
+	var site_pos: Vector3 = _find_open_position(world, &"building.barracks", camp.global_position)
+	assert_true(is_finite(site_pos.x), "found open barracks position")
+	if not is_finite(site_pos.x):
+		return
+	var build_result: Dictionary = world.request_build(
+		PLAYER, _ids([workers[0].entity_id, workers[1].entity_id]), &"building.barracks", site_pos
+	)
+	assert_true(bool(build_result["ok"]), "request_build accepted: %s" % String(build_result.get("reason", "")))
+	var site: BuildingEntity = build_result["building"] as BuildingEntity
+	assert_not_null(site)
+	if site == null:
+		return
+	var site_anim: ProceduralAnimator = controller.get_animator_for(site.entity_id)
+	assert_not_null(site_anim, "new construction site is auto-attached via entity_spawned")
+	if site_anim == null:
+		return
+	var site_visual: Node3D = site.get_visual_root()
+	var site_pos_before: Vector3 = site.global_position
+	var site_health_before: float = site.get_health()
+
+	controller.advance(0.1)
+	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.BUILD, "build task drives BUILD")
+	assert_eq(controller.get_animator_for(workers[1].entity_id).get_mode(), ProceduralAnimator.Mode.BUILD)
+	assert_eq(site_anim.get_mode(), ProceduralAnimator.Mode.BUILD, "construction site hammering mode")
+	assert_almost_eq(site_anim.get_scale_factor(), ProceduralAnimationBinder.MIN_CONSTRUCTION_SCALE, 0.0001, "site starts at minimum scale")
+	var base_scale: Vector3 = site_visual.scale / site_anim.get_scale_factor()
+	assert_true(base_scale.is_equal_approx(Vector3.ONE), "finished base scale is full (1,1,1), never the 0.35 spawn squash")
+	controller.advance(0.2)
+	assert_true(worker_anim.get_limb_rotation_offset(&"arm_r").x < -0.2, "builder hammering pose")
+	assert_true(absf(site_anim.get_root_position_offset().y) > 0.002, "site construction bob plays")
+
+	var saw_growth: bool = false
+	guard = 0
+	while not site.is_constructed() and guard < 500:
+		world.advance(0.1)
+		controller.advance(0.1)
+		guard += 1
+		if site.is_constructed():
+			break
+		var progress: float = site.get_construction_progress()
+		var expected_scale: float = 0.35 + 0.65 * progress
+		assert_almost_eq(site_anim.get_scale_factor(), expected_scale, 0.002, "scale follows construction progress")
+		assert_almost_eq(site_visual.scale.x, base_scale.x * expected_scale, 0.003, "VisualRoot scaled during construction")
+		assert_almost_eq(site_visual.scale.y, expected_scale, 0.003, "VisualRoot height grows once from full scale (not 0.35x)")
+		if progress >= 0.25:
+			saw_growth = true
+			assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.BUILD, "workers keep hammering")
+	assert_true(site.is_constructed(), "construction completed")
+	assert_true(saw_growth, "observed scale growth mid-construction")
+	assert_eq(site_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "completed building idles")
+	assert_almost_eq(site_anim.get_scale_factor(), 1.0, 0.0001)
+	assert_true(site_anim.get_pop_remaining() > 0.0, "completion triggers spawn pop")
+	assert_true(site_visual.scale.x > base_scale.x, "pop overshoots base scale")
+	assert_eq(site.global_position, site_pos_before, "controller never moves the building")
+	assert_almost_eq(site.get_health(), site_health_before, 0.0001, "controller never changes health")
+	for _step: int in range(6):
+		controller.advance(0.1)
+	assert_almost_eq(site_anim.get_pop_remaining(), 0.0, 0.0001, "pop settles")
+	assert_almost_eq(site_visual.scale.x, base_scale.x, 0.0002, "VisualRoot returns to base scale")
+	assert_true(site_visual.scale.is_equal_approx(Vector3.ONE), "completed building settles at full height (1,1,1)")
+	assert_eq(site_anim.get_mode(), ProceduralAnimator.Mode.IDLE)
+	assert_eq(worker_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "builders idle after completion")
+	assert_eq(worker_anim.get_limb_rotation_offset(&"arm_r"), Vector3.ZERO)
+
+
+func test_attack_pulses_hit_recoil_death_cleanup_and_building_recoil() -> void:
+	var world: SkirmishWorld = await _create_world()
+	var controller: SkirmishAnimationController = _make_controller(world)
+	var militia: SkirmishUnitEntity = _floor_units(world, PLAYER)[0]
+	var enemy_militia: SkirmishUnitEntity = _floor_units(world, ENEMY)[0]
+	var militia_anim: ProceduralAnimator = controller.get_animator_for(militia.entity_id)
+	var enemy_anim: ProceduralAnimator = controller.get_animator_for(enemy_militia.entity_id)
+	assert_not_null(militia_anim)
+	assert_not_null(enemy_anim)
+	if militia_anim == null or enemy_anim == null:
+		return
+	var attack_pulses: Array[int] = [0]
+	var enemy_hits: Array[int] = [0]
+	militia_anim.attack_triggered.connect(func() -> void: attack_pulses[0] += 1)
+	enemy_anim.hit_triggered.connect(func() -> void: enemy_hits[0] += 1)
+
+	# Isolated soldiers on flat ground in melee reach (same setup as combat tests).
+	militia.global_position = Vector3(0.0, 0.0, 8.0)
+	enemy_militia.global_position = Vector3(0.0, 0.0, 11.5)
+	var enemy_id: int = enemy_militia.entity_id
+	var enemy_health: float = enemy_militia.get_health()
+	assert_true(world.request_attack(PLAYER, [militia.entity_id], enemy_id))
+	assert_eq(militia.get_worker_task(), &"attack")
+	controller.advance(0.1)
+	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.ATTACK, "attack task drives ATTACK mode")
+	assert_eq(enemy_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "idle defender stays IDLE")
+
+	var hit_tick_seen: bool = false
+	var guard: int = 0
+	while enemy_militia.get_health() >= enemy_health and guard < 80:
+		world.advance(0.1)
+		var militia_pos: Vector3 = militia.global_position
+		var enemy_pos: Vector3 = enemy_militia.global_position
+		var health_after_world: float = enemy_militia.get_health()
+		controller.advance(0.1)
+		guard += 1
+		assert_true(militia.global_position.is_equal_approx(militia_pos), "controller never moves attacker")
+		assert_true(enemy_militia.global_position.is_equal_approx(enemy_pos), "controller never moves target")
+		assert_almost_eq(enemy_militia.get_health(), health_after_world, 0.0001, "controller never changes health")
+		if enemy_militia.get_health() < enemy_health:
+			hit_tick_seen = true
+			assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.ATTACK)
+			assert_greater(float(attack_pulses[0]), 0.0, "cooldown jump pulses attack_triggered")
+			assert_greater(float(enemy_hits[0]), 0.0, "target health drop pulses hit_triggered")
+			assert_greater(enemy_anim.get_hit_oneshot_remaining(), 0.0, "target hit recoil is active after damage")
+			assert_true(enemy_anim.get_root_rotation_offset().x < -0.05, "hit recoil leans the target back")
+			assert_true(attack_pulses[0] <= 2, "exactly one attack pulse per swing")
+			assert_eq(enemy_hits[0], 1, "exactly one hit pulse per damage drop")
+	assert_true(hit_tick_seen, "militia landed its opening hit")
+	if not hit_tick_seen:
+		return
+	assert_almost_eq(enemy_militia.get_health(), enemy_health - militia.get_attack_damage(), 0.01, "first hit damage matches gameplay")
+
+	# Continue real combat until the defender dies.
+	var tracked_before: int = controller.get_tracked_count()
+	guard = 0
+	while enemy_militia.is_alive() and guard < 200:
+		world.advance(0.1)
+		controller.advance(0.1)
+		guard += 1
+	assert_false(enemy_militia.is_alive(), "defender dies through real combat ticks")
+	assert_eq(enemy_anim.get_mode(), ProceduralAnimator.Mode.DEAD, "death triggered immediately on removal")
+	assert_null(controller.get_animator_for(enemy_id), "dead entity no longer tracked")
+	assert_eq(controller.get_tracked_count(), tracked_before - 1, "tracked count drops on entity_removed")
+	var pulses_at_death: int = attack_pulses[0]
+	enemy_anim.advance(0.2)
+	assert_true(enemy_anim.get_root_rotation_offset().x > 0.05, "death fall progresses")
+	assert_true(enemy_anim.get_root_rotation_offset().x < ProceduralAnimator.FALL_ANGLE, "topple mid-fall")
+	enemy_anim.advance(1.2)
+	assert_almost_eq(enemy_anim.get_root_rotation_offset().x, ProceduralAnimator.FALL_ANGLE, 0.0001, "dead animator settles toppled")
+	assert_false(enemy_anim.is_animating())
+	controller.advance(0.1)
+	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "attacker idles when target dies")
+	assert_eq(attack_pulses[0], pulses_at_death, "no attack pulses after combat ends")
+	await get_scene_tree().process_frame
+	await get_scene_tree().process_frame
+	assert_false(is_instance_valid(enemy_militia), "removed entity was freed by the world")
+	controller.advance(0.1)
+	assert_eq(controller.get_tracked_count(), tracked_before - 1, "controller stays consistent after freed entity")
+
+	# Building recoil: a living building whose health drops plays hit recoil.
+	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var camp_anim: ProceduralAnimator = controller.get_animator_for(camp.entity_id)
+	assert_not_null(camp_anim)
+	if camp_anim != null:
+		var camp_hits: Array[int] = [0]
+		camp_anim.hit_triggered.connect(func() -> void: camp_hits[0] += 1)
+		camp.get_state().apply_damage(20.0)
+		controller.advance(0.1)
+		assert_eq(camp_hits[0], 1, "building health drop pulses hit_triggered")
+		assert_greater(camp_anim.get_hit_oneshot_remaining(), 0.0, "building hit recoil active")
+		assert_eq(camp_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "finished building stays IDLE with recoil overlay")
+		controller.advance(0.5)
+		assert_almost_eq(camp_anim.get_hit_oneshot_remaining(), 0.0, 0.0001, "building recoil decays")
+
+
+func test_trained_unit_auto_attaches_move_mode_and_world_restart_is_safe() -> void:
+	var world: SkirmishWorld = await _create_world()
+	var controller: SkirmishAnimationController = _make_controller(world)
+	var camp: BuildingEntity = _campfire(world, PLAYER)
+	var militia: SkirmishUnitEntity = _floor_units(world, PLAYER)[0]
+	var militia_id: int = militia.entity_id
+	var militia_anim: ProceduralAnimator = controller.get_animator_for(militia.entity_id)
+	assert_not_null(militia_anim)
+	if militia_anim == null:
+		return
+	var tracked_before: int = controller.get_tracked_count()
+	var trained: Array[SkirmishUnitEntity] = []
+	var trained_had_animator: Array[bool] = []
+	world.unit_trained.connect(func(unit: SkirmishUnitEntity) -> void:
+		trained.append(unit)
+		trained_had_animator.append(controller.get_animator_for(unit.entity_id) != null))
+
+	var train_result: Dictionary = world.request_train(PLAYER, camp.entity_id, &"unit.worker")
+	assert_true(bool(train_result["ok"]), "training request accepted: %s" % String(train_result.get("reason", "")))
+	var guard: int = 0
+	while trained.is_empty() and guard < 120:
+		world.advance(0.1)
+		controller.advance(0.1)
+		guard += 1
+	assert_eq(trained.size(), 1, "trained unit spawned through world ticks")
+	if trained.is_empty():
+		return
+	var new_unit: SkirmishUnitEntity = trained[0]
+	assert_true(trained_had_animator[0], "unit_trained emitted after entity_spawned attached the animator")
+	var new_anim: ProceduralAnimator = controller.get_animator_for(new_unit.entity_id)
+	assert_not_null(new_anim, "trained unit is tracked automatically")
+	if new_anim != null:
+		assert_eq(new_anim.get_host(), new_unit)
+		assert_false(new_anim.is_processing(), "controller drives trained unit animator")
+		assert_eq(new_anim.get_mode(), ProceduralAnimator.Mode.IDLE)
+		assert_eq(_animator_child_count(new_unit), 1)
+	assert_eq(controller.get_tracked_count(), tracked_before + 1, "tracked count grows with spawn")
+
+	# Move order: MOVE while travelling, IDLE on arrival, host motion untouched.
+	var bounds: Rect2 = world.get_bounds()
+	var destination: Vector3 = militia.global_position + Vector3(2.4, 0.0, 1.5)
+	destination.x = clampf(destination.x, bounds.position.x + 1.0, bounds.end.x - 1.0)
+	destination.z = clampf(destination.z, bounds.position.y + 1.0, bounds.end.y - 1.0)
+	var start_pos: Vector3 = militia.global_position
+	assert_true(world.request_move(PLAYER, [militia.entity_id], destination))
+	assert_eq(militia.get_worker_task(), &"move")
+	world.advance(0.1)
+	var pos_after_world: Vector3 = militia.global_position
+	controller.advance(0.1)
+	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.MOVE, "move task drives MOVE")
+	assert_true(absf(militia_anim.get_limb_rotation_offset(&"arm_l").x) > 0.1, "walk pose plays while travelling")
+	assert_true(militia.global_position.is_equal_approx(pos_after_world), "controller never writes unit position")
+	guard = 0
+	while militia.get_worker_task() == &"move" and guard < 200:
+		world.advance(0.1)
+		controller.advance(0.1)
+		guard += 1
+		if militia.get_worker_task() == &"move":
+			assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.MOVE, "still walking")
+	assert_eq(militia.get_worker_task(), &"idle", "unit arrived at destination")
+	assert_eq(militia_anim.get_mode(), ProceduralAnimator.Mode.IDLE, "arrived unit returns to IDLE")
+	assert_eq(militia_anim.get_limb_rotation_offset(&"arm_l"), Vector3.ZERO, "walk offsets reset on arrival")
+	assert_greater(Vector2(militia.global_position.x - start_pos.x, militia.global_position.z - start_pos.z).length(), 0.5, "gameplay movement still occurred")
+
+	# World freed underneath the controller: no errors, tracking drops cleanly.
+	world.queue_free()
+	await get_scene_tree().process_frame
+	await get_scene_tree().process_frame
+	controller.advance(0.1)
+	assert_eq(controller.get_tracked_count(), 0, "freeing the world clears tracking")
+	assert_null(controller.get_world())
+	assert_null(controller.get_animator_for(militia_id), "freed world entities are forgotten by id")
+
+	# Reuse the same controller on a fresh world (restart), then detach_all().
+	var world2: SkirmishWorld = await _create_world()
+	controller.configure(world2)
+	assert_eq(controller.get_tracked_count(), _expected_tracked(world2), "controller rebinds to a fresh world")
+	var worker2: SkirmishUnitEntity = _workers(world2)[0]
+	var worker2_anim: ProceduralAnimator = controller.get_animator_for(worker2.entity_id)
+	assert_not_null(worker2_anim)
+	if worker2_anim != null:
+		world2.advance(0.1)
+		controller.advance(0.3)
+		assert_greater(absf(worker2_anim.get_root_position_offset().y), 0.001, "fresh world animators tick")
+	controller.detach_all()
+	await get_scene_tree().process_frame
+	assert_eq(controller.get_tracked_count(), 0, "detach_all clears tracking")
+	assert_null(ProceduralAnimationBinder.get_animator(worker2), "detach_all removes animators")
+	assert_eq(_animator_child_count(worker2), 0)
+	assert_almost_eq((worker2.get_visual_root() as Node3D).rotation.x, 0.0, 0.0001, "VisualRoot base restored on detach")
+	controller.configure(world2)
+	assert_eq(controller.get_tracked_count(), _expected_tracked(world2), "reconfigure after detach_all works")
+	controller.detach_all()
+	assert_eq(controller.get_tracked_count(), 0)
+	controller.queue_free()
+	world2.queue_free()
+	await get_scene_tree().process_frame
+	await get_scene_tree().process_frame
+	assert_false(is_instance_valid(controller), "controller freed cleanly")

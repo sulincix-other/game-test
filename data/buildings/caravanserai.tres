@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.caravanserai"
+display_name = "Caravanserai"
+model_key = &"building.caravanserai"
+max_health = 440.0
+footprint = Vector2(2.8, 2.8)
+wood_cost = 90
+stone_cost = 30
+gold_cost = 40
+food_cost = 0
+build_time_seconds = 20.0
+population_bonus = 3
+dropoff_kinds = Array[StringName]([])
+trains = Array[StringName]([&"unit.dune_lancer", &"unit.sandcaller"])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+income_gold_per_second = 0.4
+income_food_per_second = 0.0
+buildable = true
+blocks_movement = false
+upgrades_to = &""
+requires_water = false
+armor_type = &"fortified"
+vision_range = 10.0
+role_summary = "Dunescar caravanserai training the unique Dune Lancer and Sandcaller with trade gold."
+prerequisite_buildings = Array[StringName]([&"building.market"])

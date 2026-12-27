@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.pikeman"
+display_name = "Pikeman"
+role = &"infantry"
+model_key = &"unit.pikeman"
+max_health = 95.0
+move_speed = 4.3
+attack_damage = 16.0
+attack_range = 3.0
+attack_interval = 1.45
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 55
+stone_cost = 0
+gold_cost = 25
+food_cost = 0
+train_time_seconds = 14.0
+population_cost = 1
+vision_range = 9.0

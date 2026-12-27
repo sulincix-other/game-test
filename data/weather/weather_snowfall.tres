@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="WeatherDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/weather_definition.gd" id="1_def"]
+
+[resource]
+script = ExtResource("1_def")
+weather_id = &"weather.snowfall"
+display_name = "Snowfall"
+description = "Heavy snow slows movement, cuts vision and raises food consumption."
+category = &"weather"
+season_order = 0
+duration_seconds = 40.0
+weight = 1.00
+move_speed_multiplier = 0.80
+vision_range_multiplier = 0.80
+ranged_range_multiplier = 0.95
+fire_damage_multiplier = 1.00
+food_consumption_multiplier = 1.15
+gather_rate_multiplier = 0.90
+tags = Array[StringName]([&"weather", &"snow", &"cold"])

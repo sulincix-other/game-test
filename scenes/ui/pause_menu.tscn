@@ -1,0 +1,171 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/ui/pause_menu.gd" id="1_pause"]
+
+[sub_resource type="StyleBoxFlat" id="StylePanelOuter"]
+bg_color = Color(0.02, 0.03, 0.048, 0.97)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.55)
+corner_radius_top_left = 13
+corner_radius_top_right = 13
+corner_radius_bottom_right = 13
+corner_radius_bottom_left = 13
+shadow_color = Color(0, 0, 0, 0.55)
+shadow_size = 26
+shadow_offset = Vector2(0, 8)
+
+[sub_resource type="StyleBoxFlat" id="StylePanelInner"]
+bg_color = Color(0.058, 0.075, 0.102, 0.99)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.82, 0.69, 0.43, 0.78)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="PauseMenu" type="CanvasLayer"]
+layer = 30
+script = ExtResource("1_pause")
+
+[node name="Root" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+
+[node name="Backdrop" type="ColorRect" parent="Root"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+color = Color(0.012, 0.02, 0.035, 0.68)
+
+[node name="Center" type="CenterContainer" parent="Root"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="PanelBorder" type="PanelContainer" parent="Root/Center"]
+custom_minimum_size = Vector2(460, 0)
+layout_mode = 2
+mouse_filter = 0
+theme_override_styles/panel = SubResource("StylePanelOuter")
+
+[node name="BorderMargin" type="MarginContainer" parent="Root/Center/PanelBorder"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 5
+theme_override_constants/margin_top = 5
+theme_override_constants/margin_right = 5
+theme_override_constants/margin_bottom = 5
+
+[node name="Panel" type="PanelContainer" parent="Root/Center/PanelBorder/BorderMargin"]
+layout_mode = 2
+mouse_filter = 0
+theme_override_styles/panel = SubResource("StylePanelInner")
+
+[node name="PanelMargin" type="MarginContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 30
+theme_override_constants/margin_top = 22
+theme_override_constants/margin_right = 30
+theme_override_constants/margin_bottom = 16
+
+[node name="Column" type="VBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="TitleLabel" type="Label" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.957, 0.867, 0.635, 1)
+theme_override_font_sizes/font_size = 28
+text = "PAUSED"
+horizontal_alignment = 1
+
+[node name="SubtitleLabel" type="Label" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.68, 0.74, 0.8, 0.92)
+theme_override_font_sizes/font_size = 13
+text = "Skirmish vs AI — Test Valley"
+horizontal_alignment = 1
+
+[node name="Rule" type="ColorRect" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.78, 0.635, 0.353, 0.32)
+
+[node name="Buttons" type="VBoxContainer" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="ResumeButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 46)
+layout_mode = 2
+focus_mode = 2
+text = "Resume"
+
+[node name="SettingsButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+focus_mode = 2
+text = "Settings"
+
+[node name="ControlsButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+focus_mode = 2
+text = "Controls"
+
+[node name="RestartButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+focus_mode = 2
+text = "Restart Skirmish"
+
+[node name="MainMenuButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+focus_mode = 2
+text = "Main Menu"
+
+[node name="FooterRule" type="ColorRect" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.78, 0.635, 0.353, 0.24)
+
+[node name="FooterHint" type="Label" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.7, 0.74, 0.79, 0.92)
+theme_override_font_sizes/font_size = 13
+text = "Esc — resume · H / F10 — toggle HUD"
+horizontal_alignment = 1

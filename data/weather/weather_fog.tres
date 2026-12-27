@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="WeatherDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/weather_definition.gd" id="1_def"]
+
+[resource]
+script = ExtResource("1_def")
+weather_id = &"weather.fog"
+display_name = "Fog"
+description = "Dense mist cuts vision range to 0.6 and slightly reduces ranged range."
+category = &"weather"
+season_order = 0
+duration_seconds = 35.0
+weight = 1.50
+move_speed_multiplier = 1.00
+vision_range_multiplier = 0.60
+ranged_range_multiplier = 0.90
+fire_damage_multiplier = 1.00
+food_consumption_multiplier = 1.00
+gather_rate_multiplier = 1.00
+tags = Array[StringName]([&"weather", &"fog", &"obscured"])

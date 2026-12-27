@@ -1,0 +1,259 @@
+extends "res://tests/framework/test_case.gd"
+## Balance-loop guardrails: AoE-style escalating age costs, pacing targets and
+## deterministic helpers in tools/balance_match_simulator.gd.
+
+const MatchSimulatorScript: GDScript = preload("res://tools/balance_match_simulator.gd")
+
+
+func _simulator() -> RefCounted:
+	return MatchSimulatorScript.new()
+
+
+func _ages_by_order() -> Array[AgeDefinition]:
+	var ages: Array[AgeDefinition] = []
+	for raw_age: Variant in SkirmishContentRegistry.get_age_definitions().values():
+		if raw_age is AgeDefinition:
+			ages.append(raw_age as AgeDefinition)
+	ages.sort_custom(func(a: AgeDefinition, b: AgeDefinition) -> bool: return a.order < b.order)
+	return ages
+
+
+func _age_cost(age: AgeDefinition) -> Dictionary:
+	var cost: Dictionary = age.get_advance_cost()
+	return {
+		"wood": int(cost.get("wood", 0)),
+		"stone": int(cost.get("stone", 0)),
+		"gold": int(cost.get("gold", 0)),
+	}
+
+
+func _ideal_aggregate() -> Dictionary:
+	return {
+		"scenarios": 2,
+		"finished": 2,
+		"median_duration": 720.0,
+		"mean_duration": 720.0,
+		"feudal": {"reached": 4, "total": 4, "median_seconds": 200.0},
+		"castle": {"reached": 4, "total": 4, "median_seconds": 450.0},
+		"imperial": {"reached": 2, "total": 4, "median_seconds": 700.0},
+		"first_feudal": 180.0,
+		"first_imperial": 700.0,
+	}
+
+
+func test_authored_age_costs_escalate_from_free_first_age() -> void:
+	var ages: Array[AgeDefinition] = _ages_by_order()
+	assert_eq(ages.size(), 4, "four authored ages")
+	var expected_ids: Array[StringName] = [&"age.outpost", &"age.feudal", &"age.castle", &"age.imperial"]
+	for index: int in range(ages.size()):
+		var age: AgeDefinition = ages[index]
+		assert_eq(age.age_id, expected_ids[index])
+		assert_eq(age.order, index + 1)
+		assert_eq(age.validate(), PackedStringArray(), "%s valid" % String(age.age_id))
+		assert_false(age.description.strip_edges().is_empty(), "%s has description" % String(age.age_id))
+		assert_true(is_finite(age.advance_time_seconds) and age.advance_time_seconds > 0.0)
+	assert_eq(_age_cost(ages[0]), {"wood": 0, "stone": 0, "gold": 0}, "first age is free")
+	var previous_weighted: float = 0.0
+	for index: int in range(1, ages.size()):
+		var age: AgeDefinition = ages[index]
+		var cost: Dictionary = _age_cost(age)
+		assert_true(int(cost["wood"]) > 0, "%s costs wood" % String(age.age_id))
+		assert_true(int(cost["stone"]) >= 0 and int(cost["gold"]) >= 0)
+		var weighted: float = float(MatchSimulatorScript.weighted_cost(cost))
+		assert_greater(weighted, previous_weighted, "%s weighted cost escalates" % String(age.age_id))
+		previous_weighted = weighted
+		assert_true(age.advance_time_seconds >= 30.0 and age.advance_time_seconds <= 90.0, "research time in 30-90 s band")
+	# Current target table: weighted 240 -> 497.5 -> 1002.5.
+	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[1]))), 240.0, 0.001)
+	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[2]))), 497.5, 0.001)
+	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[3]))), 1002.5, 0.001)
+
+
+func test_age_costs_guard_early_economy_and_escalate_by_resource() -> void:
+	var ages: Array[AgeDefinition] = _ages_by_order()
+	var feudal: Dictionary = _age_cost(ages[1])
+	var castle: Dictionary = _age_cost(ages[2])
+	var imperial: Dictionary = _age_cost(ages[3])
+	# Feudal must stay payable without gold and without more stone than the AI
+	# can bank while saving (starting 100 stone minus early specialization fees).
+	assert_eq(int(feudal["gold"]), 0, "Feudal paid without gold")
+	assert_less_equal(int(feudal["stone"]), 70, "Feudal stone leaves AI room to specialize workers")
+	assert_true(int(feudal["wood"]) >= 150 and int(feudal["wood"]) <= 220, "Feudal wood paces the 3-4 minute target")
+	# Castle and Imperial introduce gold; Imperial is heavier in every resource.
+	assert_greater(int(castle["gold"]), 0)
+	assert_greater(int(imperial["gold"]), int(castle["gold"]))
+	assert_true(int(imperial["wood"]) > int(castle["wood"]))
+	assert_true(int(imperial["stone"]) > int(castle["stone"]))
+	assert_true(int(imperial["gold"]) > int(castle["gold"]))
+
+
+func test_weighted_cost_and_format_helpers() -> void:
+	var simulator: RefCounted = _simulator()
+	assert_almost_eq(float(simulator.call("weighted_cost", {"wood": 100, "stone": 40, "gold": 20})), 190.0, 0.001)
+	assert_almost_eq(float(simulator.call("weighted_cost", {"food": 4, "gold": 3})), 11.0, 0.001)
+	assert_almost_eq(float(simulator.call("weighted_cost", {})), 0.0, 0.001)
+	assert_eq(String(simulator.call("format_time", -1.0)), "—")
+	assert_eq(String(simulator.call("format_time", 0.0)), "0:00")
+	assert_eq(String(simulator.call("format_time", 194.8)), "3:15")
+	assert_eq(String(simulator.call("format_time", 600.0)), "10:00")
+	assert_eq(String(simulator.call("format_time", 1080.0)), "18:00")
+	assert_eq(String(simulator.call("format_age_time", -1.0)), "—")
+	assert_eq(String(simulator.call("format_age_time", 194.8)), "3:15 (195s)")
+
+
+func test_default_and_quick_scenarios_cover_pacing_batch() -> void:
+	var simulator: RefCounted = _simulator()
+	var scenarios: Array = simulator.call("default_scenarios") as Array
+	var quick: Array = simulator.call("quick_scenarios") as Array
+	assert_eq(scenarios.size(), 5)
+	assert_eq(quick.size(), 2)
+	var names: Array[String] = []
+	for raw_scenario: Variant in scenarios:
+		var scenario: Dictionary = raw_scenario as Dictionary
+		var name: String = String(scenario.get("name", ""))
+		assert_false(name.is_empty())
+		assert_false(names.has(name), "unique scenario name %s" % name)
+		names.append(name)
+		var players: int = int(scenario.get("players", 0))
+		assert_true(players == 2 or players == 4)
+		var nations: Array = scenario.get("nations", []) as Array
+		assert_eq(nations.size(), players)
+		for raw_nation: Variant in nations:
+			assert_true(MatchSimulatorScript.ALL_NATIONS.has(String(raw_nation)), "known nation %s" % String(raw_nation))
+		if bool(scenario.get("authored_map", false)):
+			assert_eq(int(scenario.get("seed", -1)), 0)
+		else:
+			assert_greater(int(scenario.get("seed", 0)), 0)
+	for raw_quick: Variant in quick:
+		var quick_name: String = String((raw_quick as Dictionary).get("name", ""))
+		assert_true(names.has(quick_name), "quick scenario %s is in the default batch" % quick_name)
+	# Repeated calls are deterministic and scenario order stays fixed.
+	assert_eq(JSON.stringify(simulator.call("default_scenarios")), JSON.stringify(scenarios))
+	var by_name: Dictionary = {}
+	for raw_scenario: Variant in scenarios:
+		var scenario: Dictionary = raw_scenario as Dictionary
+		by_name[String(scenario["name"])] = scenario
+	assert_eq(String((by_name["four_seed7_ffa"] as Dictionary)["team_mode"]), "ffa")
+	assert_eq(String((by_name["four_seed11_2v2"] as Dictionary)["team_mode"]), "two_teams")
+
+
+func test_aggregate_results_computes_pacing_medians_and_flows() -> void:
+	var results: Array[Dictionary] = [
+		{
+			"duration": 600.0, "match_over": true,
+			"players": [
+				{"feudal": 180.0, "castle": 420.0, "imperial": -1.0,
+					"gained": {"wood": 100, "stone": 20, "gold": 30, "food": 10},
+					"spent": {"wood": 80, "stone": 10, "gold": 20, "food": 0},
+					"units_trained_by_id": {"unit.worker": 3, "unit.militia": 2}},
+				{"feudal": 220.0, "castle": -1.0, "imperial": -1.0,
+					"gained": {"wood": 50, "stone": 0, "gold": 10, "food": 0},
+					"spent": {"wood": 40, "stone": 0, "gold": 0, "food": 0},
+					"units_trained_by_id": {"unit.worker": 1}},
+			],
+		},
+		{
+			"duration": 900.0, "match_over": true,
+			"players": [
+				{"feudal": 240.0, "castle": 480.0, "imperial": 720.0,
+					"gained": {"wood": 0, "stone": 0, "gold": 0, "food": 0},
+					"spent": {"wood": 0, "stone": 0, "gold": 0, "food": 0},
+					"units_trained_by_id": {}},
+				{"feudal": -1.0, "castle": -1.0, "imperial": -1.0,
+					"gained": {"wood": 0, "stone": 0, "gold": 0, "food": 0},
+					"spent": {"wood": 0, "stone": 0, "gold": 0, "food": 0},
+					"units_trained_by_id": {}},
+			],
+		},
+		{
+			"duration": 1080.0, "match_over": false,
+			"players": [
+				{"feudal": -1.0, "castle": -1.0, "imperial": -1.0,
+					"gained": {"wood": 0, "stone": 0, "gold": 0, "food": 0},
+					"spent": {"wood": 0, "stone": 0, "gold": 0, "food": 0},
+					"units_trained_by_id": {}},
+				{"feudal": -1.0, "castle": -1.0, "imperial": -1.0,
+					"gained": {"wood": 0, "stone": 0, "gold": 0, "food": 0},
+					"spent": {"wood": 0, "stone": 0, "gold": 0, "food": 0},
+					"units_trained_by_id": {}},
+			],
+		},
+	]
+	var aggregate: Dictionary = MatchSimulatorScript.aggregate_results(results)
+	assert_eq(int(aggregate["scenarios"]), 3)
+	assert_eq(int(aggregate["finished"]), 2)
+	assert_eq(int(aggregate["player_runs"]), 6)
+	assert_almost_eq(float(aggregate["median_duration"]), 750.0, 0.001)
+	assert_almost_eq(float(aggregate["mean_duration"]), 750.0, 0.001)
+	assert_almost_eq(float(aggregate["mean_all_duration"]), 860.0, 0.001)
+	var feudal: Dictionary = aggregate["feudal"] as Dictionary
+	assert_eq(int(feudal["reached"]), 3)
+	assert_eq(int(feudal["total"]), 6)
+	assert_almost_eq(float(feudal["median_seconds"]), 220.0, 0.001)
+	assert_almost_eq(float(feudal["min_seconds"]), 180.0, 0.001)
+	assert_almost_eq(float(feudal["max_seconds"]), 240.0, 0.001)
+	var castle: Dictionary = aggregate["castle"] as Dictionary
+	assert_eq(int(castle["reached"]), 2)
+	assert_almost_eq(float(castle["median_seconds"]), 450.0, 0.001)
+	var imperial: Dictionary = aggregate["imperial"] as Dictionary
+	assert_eq(int(imperial["reached"]), 1)
+	assert_almost_eq(float(imperial["median_seconds"]), 720.0, 0.001)
+	assert_almost_eq(float(aggregate["first_feudal"]), 180.0, 0.001)
+	assert_almost_eq(float(aggregate["first_imperial"]), 720.0, 0.001)
+	var avg_gained: Dictionary = aggregate["avg_gained"] as Dictionary
+	assert_almost_eq(float(avg_gained["wood"]), 25.0, 0.001)
+	assert_almost_eq(float(avg_gained["gold"]), 40.0 / 6.0, 0.001)
+	var avg_spent: Dictionary = aggregate["avg_spent"] as Dictionary
+	assert_almost_eq(float(avg_spent["wood"]), 20.0, 0.001)
+	var trained: Dictionary = aggregate["units_trained_by_id"] as Dictionary
+	assert_eq(int(trained["unit.worker"]), 4)
+	assert_eq(int(trained["unit.militia"]), 2)
+
+
+func test_evaluate_targets_classifies_pass_fail_and_snowball() -> void:
+	var ideal: Dictionary = {"aggregate": _ideal_aggregate()}
+	var passed: Dictionary = MatchSimulatorScript.evaluate_targets(ideal)
+	assert_true(bool(passed["all_ok"]), "ideal batch passes every target")
+	var checks: Dictionary = passed["checks"] as Dictionary
+	for key: String in ["feudal", "castle", "imperial", "match_end"]:
+		assert_true(bool((checks[key] as Dictionary)["ok"]), "%s passes" % key)
+	var snowball: Dictionary = passed["snowball"] as Dictionary
+	assert_true(bool(snowball["ok"]))
+	assert_true(bool(snowball["costs_escalating"]), "current age costs escalate")
+
+	var stalled: Dictionary = {"aggregate": _ideal_aggregate()}
+	(stalled["aggregate"] as Dictionary)["finished"] = 1
+	(stalled["aggregate"] as Dictionary)["median_duration"] = 500.0
+	(stalled["aggregate"] as Dictionary)["castle"] = {"reached": 1, "total": 4, "median_seconds": 528.0}
+	(stalled["aggregate"] as Dictionary)["imperial"] = {"reached": 0, "total": 4, "median_seconds": 0.0}
+	var failed: Dictionary = MatchSimulatorScript.evaluate_targets(stalled)
+	assert_false(bool(failed["all_ok"]))
+	var failed_checks: Dictionary = failed["checks"] as Dictionary
+	assert_true(bool((failed_checks["feudal"] as Dictionary)["ok"]), "Feudal still passes")
+	assert_false(bool((failed_checks["castle"] as Dictionary)["ok"]), "8:48 is beyond 7-8 min")
+	assert_false(bool((failed_checks["imperial"] as Dictionary)["ok"]), "unreached Imperial fails")
+	assert_false(bool((failed_checks["match_end"] as Dictionary)["ok"]), "fast finish fails match target")
+
+	var early: Dictionary = {"aggregate": _ideal_aggregate()}
+	(early["aggregate"] as Dictionary)["first_feudal"] = 90.0
+	var runaway: Dictionary = MatchSimulatorScript.evaluate_targets(early)
+	assert_false(bool(runaway["all_ok"]))
+	assert_false(bool((runaway["snowball"] as Dictionary)["ok"]), "Feudal before 2:00 fails snowball guard")
+	assert_true(bool((runaway["checks"] as Dictionary)["feudal"]["ok"]), "median still in window")
+
+
+func test_build_markdown_renders_target_check_section() -> void:
+	var report: Dictionary = {
+		"count": 2,
+		"wall_time_seconds": 12.5,
+		"aggregate": _ideal_aggregate(),
+		"scenarios": [] as Array[Dictionary],
+	}
+	var markdown: String = MatchSimulatorScript.build_markdown(report)
+	assert_true(markdown.contains("# Bannerfall — AI Match Balance Simulation"))
+	assert_true(markdown.contains("## Target check"))
+	assert_true(markdown.contains("| Feudal | 3:00–4:00 | 3:20 (4/4 reached) | PASS |"))
+	assert_true(markdown.contains("| Castle | 7:00–8:00 | 7:30 (4/4 reached) | PASS |"))
+	assert_true(markdown.contains("| Imperial | 11:00–13:00 | 11:40 (2/4 reached) | PASS |"))
+	assert_true(markdown.contains("| Match end | 10:00–15:00 | 12:00 (2/2 finished) | PASS |"))
+	assert_true(markdown.contains("- Overall target check: PASS"))

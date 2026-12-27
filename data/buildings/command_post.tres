@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.command_post"
+display_name = "Command Post"
+model_key = &"building.command_post"
+max_health = 500.0
+footprint = Vector2(3.0, 3.0)
+wood_cost = 130
+stone_cost = 80
+gold_cost = 40
+food_cost = 0
+build_time_seconds = 24.0
+population_bonus = 5
+dropoff_kinds = Array[StringName]([])
+trains = Array[StringName]([&"unit.knight", &"unit.royal_guard", &"unit.paladin", &"unit.champion", &"unit.templar", &"unit.cataphract", &"unit.warlord"])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+income_gold_per_second = 0.0
+buildable = true
+blocks_movement = false
+upgrades_to = &""
+vision_range = 13.0
+role_summary = "Mounted and champion command hall training knights, paladins and warlords."
+prerequisite_buildings = Array[StringName]([&"building.barracks", &"building.blacksmith"])

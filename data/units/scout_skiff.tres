@@ -1,0 +1,35 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.scout_skiff"
+display_name = "Scout Skiff"
+role = &"naval"
+model_key = &"unit.scout_skiff"
+max_health = 130.0
+move_speed = 7.4
+attack_damage = 9.0
+attack_range = 5.5
+attack_interval = 1.0
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 60
+stone_cost = 0
+gold_cost = 20
+food_cost = 10
+iron_cost = 0
+mana_cost = 0
+train_time_seconds = 12.0
+population_cost = 1
+movement_domain = &"naval"
+damage_multiplier_vs_naval = 1.0
+damage_type = &"pierce"
+armor_type = &"light"
+bonus_damage_by_tag = {}
+ability_ids = Array[StringName]([])
+preferred_formation = &"loose"
+trade_gold_per_second = 0.0
+vision_range = 14.0

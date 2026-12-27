@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.catapult"
+display_name = "Catapult"
+role = &"siege"
+model_key = &"unit.catapult"
+max_health = 160.0
+move_speed = 2.6
+attack_damage = 45.0
+attack_range = 9.0
+attack_interval = 3.5
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 100
+stone_cost = 0
+gold_cost = 80
+train_time_seconds = 28.0
+population_cost = 1
+vision_range = 10.0

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="RelicDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/relic_definition.gd" id="1_relic"]
+
+[resource]
+script = ExtResource("1_relic")
+relic_id = &"relic.storm_feather"
+display_name = "Storm Feather"
+description = "A thunder-bird plume that steadies arrows and carries them a stride farther."
+acquisition = &"map_collectible"
+bonuses = {
+"ranged_range_bonus": 1.0
+}
+tags = Array[StringName]([&"ranged", &"range"])

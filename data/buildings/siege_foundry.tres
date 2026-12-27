@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.siege_foundry"
+display_name = "Siege Foundry"
+model_key = &"building.siege_foundry"
+max_health = 520.0
+footprint = Vector2(3.2, 3.2)
+wood_cost = 140
+stone_cost = 70
+gold_cost = 40
+food_cost = 0
+build_time_seconds = 26.0
+population_bonus = 5
+dropoff_kinds = Array[StringName]([])
+trains = Array[StringName]([&"unit.trebuchet", &"unit.battering_ram", &"unit.fire_thrower", &"unit.bombard"])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+income_gold_per_second = 0.0
+buildable = true
+blocks_movement = false
+upgrades_to = &""
+vision_range = 10.0
+role_summary = "Heavy siege foundry producing trebuchets, battering rams, fire throwers and bombards."
+prerequisite_buildings = Array[StringName]([&"building.workshop", &"building.blacksmith"])

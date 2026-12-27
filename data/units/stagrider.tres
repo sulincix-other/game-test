@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.stagrider"
+display_name = "Stagrider"
+role = &"cavalry"
+model_key = &"unit.stagrider"
+max_health = 155.0
+move_speed = 7.0
+attack_damage = 21.0
+attack_range = 1.9
+attack_interval = 1.25
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 95
+stone_cost = 0
+gold_cost = 50
+food_cost = 5
+iron_cost = 0
+mana_cost = 0
+train_time_seconds = 24.0
+population_cost = 2
+movement_domain = &"land"
+damage_type = &"pierce"
+armor_type = &"medium"
+preferred_formation = &"wedge"
+vision_range = 12.0

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="RelicDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/relic_definition.gd" id="1_relic"]
+
+[resource]
+script = ExtResource("1_relic")
+relic_id = &"relic.aegis_shard"
+display_name = "Aegis Shard"
+description = "Splinter of a temple guardian's shield, hardening every soldier's armor."
+acquisition = &"temple"
+bonuses = {
+"armor_multiplier": 0.1
+}
+tags = Array[StringName]([&"defense", &"armor"])

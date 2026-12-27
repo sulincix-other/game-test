@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.dawnspire_sanctum"
+display_name = "Dawnspire Sanctum"
+model_key = &"building.dawnspire_sanctum"
+max_health = 540.0
+footprint = Vector2(2.8, 2.8)
+wood_cost = 100
+stone_cost = 60
+gold_cost = 60
+food_cost = 0
+build_time_seconds = 24.0
+population_bonus = 3
+dropoff_kinds = Array[StringName]([])
+trains = Array[StringName]([&"unit.dawnblade", &"unit.luminarch"])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 2.0
+income_gold_per_second = 0.0
+income_food_per_second = 0.0
+buildable = true
+blocks_movement = false
+upgrades_to = &""
+requires_water = false
+armor_type = &"fortified"
+vision_range = 13.0
+role_summary = "Aurelith sanctum training the unique Dawnblade and Luminarch with a healing aura."
+prerequisite_buildings = Array[StringName]([&"building.healing_shrine"])

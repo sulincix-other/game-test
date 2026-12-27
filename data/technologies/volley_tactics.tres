@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="TechnologyDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/technology_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+tech_id = &"tech.volley_tactics"
+display_name = "Volley Tactics"
+description = "Coordinated arrow volleys increase ranged damage by 20% and extend range by 1.5 metres."
+tier = 3
+prerequisite_techs = Array[StringName]([&"tech.bodkin_arrow"])
+required_techs = Array[StringName]([])
+unlocked_units = Array[StringName]([])
+unlocked_buildings = Array[StringName]([])
+required_building = &"building.archery_range"
+resource_cost = {
+"wood": 90,
+"stone": 0,
+"gold": 60
+}
+research_time = 24.0
+stat_modifiers = {
+"ranged_damage_multiplier": 1.2,
+"ranged_range_bonus": 1.5
+}

@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.dock"
+display_name = "Dock"
+model_key = &"building.dock"
+max_health = 520.0
+footprint = Vector2(2.8, 2.0)
+wood_cost = 120
+stone_cost = 30
+gold_cost = 0
+food_cost = 0
+build_time_seconds = 20.0
+population_bonus = 4
+dropoff_kinds = Array[StringName]([&"food"])
+trains = Array[StringName]([&"unit.fishing_boat", &"unit.war_galley", &"unit.scout_skiff", &"unit.merchant_cog", &"unit.ram_ship", &"unit.fire_ship", &"unit.ballista_galley", &"unit.turtle_ship", &"unit.flagship"])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+income_gold_per_second = 0.0
+buildable = true
+blocks_movement = false
+upgrades_to = &"building.shipyard"
+requires_water = true
+vision_range = 11.0
+role_summary = "Coastal fishing port for ships and food dropoffs that upgrades into the Shipyard."
+prerequisite_buildings = Array[StringName]([&"building.resource_camp"])

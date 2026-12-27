@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="AgeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/age_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+age_id = &"age.feudal"
+display_name = "Feudal Age"
+description = "Your camp grows into a feudal holding. A modest wood-and-stone outlay, paid without gold, raises population by 5 and lets workers gather 5% faster."
+order = 2
+host_building_id = &"building.campfire"
+resource_cost = {
+"wood": 190,
+"stone": 40,
+"gold": 0
+}
+research_time = 48.0
+min_buildings = 0
+required_techs = Array[StringName]([])
+required_buildings = Array[StringName]([])
+unlocked_units = Array[StringName]([&"unit.skirmisher", &"unit.longbowman", &"unit.scout", &"unit.war_hound", &"unit.banner_bearer", &"unit.rogue", &"unit.mercenary", &"unit.slinger", &"unit.horse_archer", &"unit.pikeman", &"unit.fishing_boat", &"unit.war_galley", &"unit.hunter", &"unit.axeman", &"unit.outrider", &"unit.scout_skiff", &"unit.merchant_cog"])
+unlocked_buildings = Array[StringName]([&"building.wooden_wall", &"building.stone_wall", &"building.guard_tower", &"building.market", &"building.tavern", &"building.dock", &"building.hunting_lodge", &"building.farm"])
+unlocked_technologies = Array[StringName]([&"tech.toolmaking", &"tech.iron_weapons", &"tech.bodkin_arrow", &"tech.scale_armor", &"tech.conscription", &"tech.chain_mail", &"tech.hunting_tactics"])
+population_bonus = 5
+gather_rate_multiplier = 1.05
+build_speed_multiplier = 1.0
+melee_damage_multiplier = 1.0
+ranged_damage_multiplier = 1.0
+unit_health_multiplier = 1.0
+building_health_multiplier = 1.0
+tower_damage_multiplier = 1.0
+train_time_multiplier = 1.0
+ranged_range_bonus = 0.0

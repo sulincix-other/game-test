@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="TechnologyDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/technology_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+tech_id = &"tech.arms_mastery"
+display_name = "Arms Mastery"
+description = "Drilled men-at-arms and halberdiers join the line, hitting 8% harder in melee."
+tier = 3
+prerequisite_techs = Array[StringName]([&"tech.chain_mail"])
+required_techs = Array[StringName]([&"tech.toolmaking"])
+unlocked_units = Array[StringName]([&"unit.man_at_arms", &"unit.halberdier"])
+unlocked_buildings = Array[StringName]([])
+required_building = &"building.barracks"
+resource_cost = {
+"wood": 100,
+"stone": 40,
+"gold": 50
+}
+research_time = 24.0
+stat_modifiers = {
+"melee_damage_multiplier": 1.08
+}

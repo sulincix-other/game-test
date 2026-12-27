@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.luminarch"
+display_name = "Luminarch"
+role = &"ranged"
+model_key = &"unit.luminarch"
+max_health = 85.0
+move_speed = 4.8
+attack_damage = 24.0
+attack_range = 6.5
+attack_interval = 1.5
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 75
+stone_cost = 0
+gold_cost = 70
+food_cost = 0
+iron_cost = 0
+mana_cost = 0
+train_time_seconds = 24.0
+population_cost = 2
+movement_domain = &"land"
+damage_type = &"magic"
+armor_type = &"light"
+preferred_formation = &"loose"
+vision_range = 11.0

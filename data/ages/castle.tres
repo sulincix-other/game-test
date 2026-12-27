@@ -1,0 +1,33 @@
+[gd_resource type="Resource" script_class="AgeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/age_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+age_id = &"age.castle"
+display_name = "Castle Age"
+description = "Fortified barracks and blacksmiths support professional armies. This gold-heavy advance raises population by 10, gives units and buildings 10% more health and lets workers gather 5% faster."
+order = 3
+host_building_id = &"building.campfire"
+resource_cost = {
+"wood": 130,
+"stone": 70,
+"gold": 140
+}
+research_time = 45.0
+min_buildings = 0
+required_techs = Array[StringName]([])
+required_buildings = Array[StringName]([&"building.barracks", &"building.blacksmith"])
+unlocked_units = Array[StringName]([&"unit.man_at_arms", &"unit.halberdier", &"unit.berserker", &"unit.lancer", &"unit.ballista", &"unit.marksman", &"unit.knight", &"unit.royal_guard", &"unit.battle_mage", &"unit.alchemist", &"unit.trebuchet", &"unit.battering_ram", &"unit.fire_thrower", &"unit.ram_ship", &"unit.fire_ship", &"unit.foot_knight", &"unit.templar", &"unit.cataphract", &"unit.monk", &"unit.war_priest", &"unit.priest", &"unit.scorpion", &"unit.bombard", &"unit.assassin", &"unit.ballista_galley", &"unit.turtle_ship"])
+unlocked_buildings = Array[StringName]([&"building.reinforced_wall", &"building.ballista_tower", &"building.siege_foundry", &"building.command_post", &"building.university", &"building.grand_armory", &"building.monastery", &"building.mill", &"building.shipyard"])
+unlocked_technologies = Array[StringName]([&"tech.castle_engineering", &"tech.veteran_arms", &"tech.volley_tactics", &"tech.arms_mastery", &"tech.engineering_corps"])
+population_bonus = 10
+gather_rate_multiplier = 1.05
+build_speed_multiplier = 1.0
+melee_damage_multiplier = 1.0
+ranged_damage_multiplier = 1.0
+unit_health_multiplier = 1.1
+building_health_multiplier = 1.1
+tower_damage_multiplier = 1.0
+train_time_multiplier = 1.0
+ranged_range_bonus = 0.0

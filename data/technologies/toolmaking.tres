@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="TechnologyDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/technology_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+tech_id = &"tech.toolmaking"
+display_name = "Toolmaking"
+description = "Sturdier tools raise gathering by 10% and construction speed by 20%."
+tier = 2
+prerequisite_techs = Array[StringName]([&"tech.agriculture"])
+required_techs = Array[StringName]([])
+unlocked_units = Array[StringName]([])
+unlocked_buildings = Array[StringName]([])
+required_building = &"building.resource_camp"
+resource_cost = {
+"wood": 70,
+"stone": 0,
+"gold": 30
+}
+research_time = 16.0
+stat_modifiers = {
+"gather_rate_multiplier": 1.1,
+"build_speed_multiplier": 1.2
+}

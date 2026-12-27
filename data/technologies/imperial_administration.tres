@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="TechnologyDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/technology_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+tech_id = &"tech.imperial_administration"
+display_name = "Imperial Administration"
+description = "A professional bureaucracy gathers 8% faster and trains troops 8% faster, fielding champions and grand bastions."
+tier = 4
+prerequisite_techs = Array[StringName]([&"tech.conscription"])
+required_techs = Array[StringName]([&"tech.arms_mastery", &"tech.engineering_corps"])
+unlocked_units = Array[StringName]([&"unit.champion"])
+unlocked_buildings = Array[StringName]([&"building.grand_bastion"])
+required_building = &"building.resource_camp"
+resource_cost = {
+"wood": 140,
+"stone": 80,
+"gold": 80
+}
+research_time = 30.0
+stat_modifiers = {
+"gather_rate_multiplier": 1.08,
+"train_time_multiplier": 0.92
+}

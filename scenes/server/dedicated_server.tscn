@@ -1,0 +1,10 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/networking/dedicated/dedicated_server.gd" id="1_server"]
+[ext_resource type="Script" path="res://scripts/networking/dedicated/dedicated_server_bridge.gd" id="2_bridge"]
+
+[node name="DedicatedServer" type="Node3D"]
+script = ExtResource("1_server")
+
+[node name="Bridge" type="Node" parent="."]
+script = ExtResource("2_bridge")

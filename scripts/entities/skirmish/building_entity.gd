@@ -1,0 +1,452 @@
+class_name BuildingEntity
+extends StaticBody3D
+## Runtime skirmish building. Holds health, construction progress and visuals.
+##
+## Gameplay authority lives in SkirmishWorld; this entity only exposes state and
+## small mutation helpers ([method advance_construction], its [UnitState]).
+## No physics collider is added on purpose so ground picking raycasts are not
+## intercepted by building volumes.
+
+signal construction_completed()
+
+## Vertical (and uniform) squash applied to VisualRoot at 0% construction progress.
+const CONSTRUCTION_MIN_SCALE: float = 0.35
+const TEAM_FALLBACK_COLORS: Dictionary = {
+	1: Color("#3f7fbf"),
+	2: Color("#bf4a3f"),
+}
+
+var entity_id: int = 0
+var definition: BuildingDefinition = null
+var owner_player_id: int = 0
+
+var _state: UnitState = null
+var _constructed: bool = false
+var _construction_progress: float = 0.0
+var _upgrading: bool = false
+var _upgrade_progress: float = 0.0
+var _upgrade_target: BuildingDefinition = null
+var _selected: bool = false
+var _visual_root: Node3D = null
+var _selection_indicator: MeshInstance3D = null
+var _damage_visual: BuildingDamageVisual = null
+## Resolved stat overrides from technology/age effects (empty = definition stats).
+var _resolved_stats: Dictionary = {}
+## Pure runtime state for worker-tended Fields (null for every other building).
+var _field_state: FieldState = null
+
+
+## Configures the building before it enters the tree. Call once per instance.
+## [param p_stats] optionally carries resolved stats from
+## [method SkirmishTechBonuses.resolve_building_stats]; empty keeps base stats.
+func setup(
+	p_entity_id: int,
+	p_definition: BuildingDefinition,
+	p_owner_player_id: int,
+	p_constructed: bool = false,
+	p_stats: Dictionary = {}
+) -> void:
+	entity_id = p_entity_id
+	definition = p_definition
+	owner_player_id = p_owner_player_id
+	_resolved_stats = _sanitize_resolved_stats(p_stats)
+	_state = UnitState.new(owner_player_id, _base_max_health())
+	_constructed = p_constructed
+	_construction_progress = 1.0 if p_constructed else 0.0
+	name = "Building_%d" % entity_id
+	_ensure_visuals()
+	_update_construction_visual()
+
+
+func _ready() -> void:
+	_ensure_visuals()
+	_update_construction_visual()
+
+
+func get_state() -> UnitState:
+	return _state
+
+
+func get_definition() -> BuildingDefinition:
+	return definition
+
+
+func get_health() -> float:
+	return _state.get_current_health() if _state != null else 0.0
+
+
+func get_max_health() -> float:
+	return _state.get_max_health() if _state != null else 0.0
+
+
+## Effective attack damage for towers used by the world tower tick.
+func get_attack_damage() -> float:
+	if _resolved_stats.has("attack_damage"):
+		return float(_resolved_stats["attack_damage"])
+	return definition.attack_damage if definition != null else 0.0
+
+
+## Vision radius in metres (definition value; fallback 10.0 when unavailable
+## or invalid). Only alive, constructed buildings provide fog vision.
+func get_vision_range() -> float:
+	if definition == null:
+		return 10.0
+	var value: float = definition.vision_range
+	if not is_finite(value) or value < 0.0:
+		return 10.0
+	return value
+
+
+## Installs resolved stat overrides and rescales live health preserving the
+## current health ratio. Existing buildings are never killed or revived.
+func apply_resolved_stats(stats: Dictionary) -> void:
+	_resolved_stats = _sanitize_resolved_stats(stats)
+	if _state == null or not is_alive():
+		return
+	_state.rescale_max_health(_base_max_health(), true)
+
+
+func _base_max_health() -> float:
+	if _resolved_stats.has("max_health"):
+		return float(_resolved_stats["max_health"])
+	return definition.max_health if definition != null else 1.0
+
+
+func _sanitize_resolved_stats(stats: Dictionary) -> Dictionary:
+	var sanitized: Dictionary = {}
+	if stats.is_empty():
+		return sanitized
+	var health: Variant = stats.get("max_health")
+	if _is_valid_stat_number(health, 0.0, false):
+		sanitized["max_health"] = float(health)
+	var damage: Variant = stats.get("attack_damage")
+	if _is_valid_stat_number(damage, 0.0, true):
+		sanitized["attack_damage"] = float(damage)
+	return sanitized
+
+
+func _is_valid_stat_number(value: Variant, minimum: float, allow_equal: bool) -> bool:
+	var value_type: int = typeof(value)
+	if value_type != TYPE_FLOAT and value_type != TYPE_INT:
+		return false
+	var number: float = float(value)
+	if not is_finite(number):
+		return false
+	return number >= minimum if allow_equal else number > minimum
+
+
+func is_alive() -> bool:
+	return _state != null and _state.is_alive()
+
+
+func is_constructed() -> bool:
+	return _constructed
+
+
+func get_construction_progress() -> float:
+	return _construction_progress
+
+
+func get_footprint_radius() -> float:
+	if definition == null:
+		return 1.0
+	return definition.get_footprint_radius()
+
+
+## Advances construction by [param amount] (0..1 units of total progress).
+## Returns true when this call completed the building. Ignored once complete
+## or after death; excess progress beyond 100% is clamped away.
+func advance_construction(amount: float) -> bool:
+	if _constructed or not is_alive() or amount <= 0.0 or not is_finite(amount):
+		return false
+	_construction_progress = minf(_construction_progress + amount, 1.0)
+	if _construction_progress >= 1.0 - 0.00001:
+		_construction_progress = 1.0
+		_constructed = true
+		_update_construction_visual()
+		construction_completed.emit()
+		return true
+	_update_construction_visual()
+	return false
+
+
+# --- In-place upgrades ------------------------------------------------------
+
+func is_upgrading() -> bool:
+	return _upgrading
+
+
+func get_upgrade_progress() -> float:
+	return _upgrade_progress
+
+
+func get_upgrade_target_id() -> StringName:
+	return _upgrade_target.building_id if _upgrade_target != null else &""
+
+
+func get_upgrade_target_definition() -> BuildingDefinition:
+	return _upgrade_target
+
+
+## Starts an in-place upgrade to [param target_def]. Requires a completed, alive
+## building that is not already upgrading.
+func begin_upgrade(target_def: BuildingDefinition) -> bool:
+	if not _constructed or not is_alive() or _upgrading or target_def == null:
+		return false
+	_upgrade_target = target_def
+	_upgrading = true
+	_upgrade_progress = 0.0
+	return true
+
+
+## Advances upgrade progress by [param amount] (0..1 of total work). Returns
+## true when progress reaches 100% (clamped); the world then calls
+## [method complete_upgrade].
+func advance_upgrade(amount: float) -> bool:
+	if not _upgrading or not is_alive() or amount <= 0.0 or not is_finite(amount):
+		return false
+	_upgrade_progress = clampf(_upgrade_progress + amount, 0.0, 1.0)
+	return _upgrade_progress >= 1.0 - 0.00001
+
+
+## Drops an active upgrade without swapping tier or refunding cost.
+func cancel_upgrade() -> void:
+	_upgrading = false
+	_upgrade_progress = 0.0
+	_upgrade_target = null
+
+
+## Swaps in the upgrade target's definition, restores health to the new maximum
+## (resolved from [param p_stats] when provided, else the definition's base
+## stats), clears the upgrade state and rebuilds visuals for the new tier.
+func complete_upgrade(p_stats: Dictionary = {}) -> bool:
+	if not _upgrading or _upgrade_target == null or not is_alive():
+		return false
+	var target_def: BuildingDefinition = _upgrade_target
+	definition = target_def
+	_resolved_stats = _sanitize_resolved_stats(p_stats)
+	if _state != null:
+		_state.upgrade_max_health(_base_max_health(), true)
+	_upgrading = false
+	_upgrade_progress = 0.0
+	_upgrade_target = null
+	_field_state = null
+	_rebuild_visuals()
+	if definition.is_field():
+		ensure_field_state(true)
+	return true
+
+
+func get_entity_kind() -> StringName:
+	return &"building"
+
+
+func get_display_name() -> String:
+	return definition.display_name if definition != null else "Building"
+
+
+func get_selection_radius() -> float:
+	return get_footprint_radius()
+
+
+func is_selectable() -> bool:
+	return is_alive()
+
+
+func set_selected(selected: bool) -> void:
+	_selected = selected and is_alive()
+	if _selection_indicator != null:
+		_selection_indicator.visible = _selected
+
+
+func is_selected() -> bool:
+	return _selected
+
+
+func get_visual_root() -> Node3D:
+	return _visual_root
+
+
+## Scale the VisualRoot has once construction completes (pop settled). The
+## procedural animator captures this as its base scale instead of the live
+## squashed scale seen while the site is still growing; otherwise a site built
+## from 0% would finish at the 0.35 construction scale instead of full height.
+func get_visual_base_scale() -> Vector3:
+	return Vector3.ONE
+
+
+## VisualRoot scale the entity itself wants right now: construction squash while
+## the site is unfinished, full scale once constructed.
+func get_visual_rest_scale() -> Vector3:
+	var ratio: float = 1.0 if _constructed else _construction_progress
+	return Vector3(1.0, lerpf(CONSTRUCTION_MIN_SCALE, 1.0, clampf(ratio, 0.0, 1.0)), 1.0)
+
+
+# --- Worker-tended Field state ------------------------------------------------
+
+func is_field() -> bool:
+	return definition != null and definition.is_field()
+
+
+## Creates or re-initialises the Field state from the current definition.
+## [param ready] fills the field immediately (completed building); false resets
+## it to the pre-construction depleted state. Clears the state for non-fields.
+func ensure_field_state(ready: bool) -> void:
+	if not is_field():
+		_field_state = null
+		return
+	if _field_state == null:
+		_field_state = FieldState.new()
+	if not _field_state.configure(definition):
+		_field_state = null
+		return
+	if ready:
+		_field_state.fill()
+	else:
+		_field_state.reset_for_construction()
+	_reapply_field_visual()
+
+
+## Field runtime state, or null when this building is not a Field.
+func get_field_state() -> FieldState:
+	return _field_state
+
+
+## Toggles the `FieldCrops` (ready) and `FieldStubble` (not ready) model groups
+## anywhere under the visual root. No-op when the model has no such groups.
+func apply_field_visual(state: StringName) -> void:
+	if _visual_root == null:
+		return
+	var crops_visible: bool = state == FieldState.STATE_READY
+	_set_field_group_visible(_visual_root, "FieldCrops", crops_visible)
+	_set_field_group_visible(_visual_root, "FieldStubble", not crops_visible)
+
+
+func _reapply_field_visual() -> void:
+	if _field_state != null:
+		apply_field_visual(_field_state.get_state())
+
+
+func _set_field_group_visible(root: Node, group_name: String, visible_flag: bool) -> void:
+	for child: Node in root.get_children():
+		if child is Node3D and String(child.name) == group_name:
+			(child as Node3D).visible = visible_flag
+		_set_field_group_visible(child, group_name, visible_flag)
+
+
+func _ensure_visuals() -> void:
+	if _visual_root != null or definition == null:
+		return
+	_visual_root = Node3D.new()
+	_visual_root.name = "VisualRoot"
+	add_child(_visual_root)
+	var model: Node3D = PlaceholderModelFactory.build_model(definition.model_key)
+	if model != null:
+		_visual_root.add_child(model)
+	else:
+		_visual_root.add_child(_build_fallback_visual())
+	_insert_foundation(model)
+	_selection_indicator = SkirmishSelectionIndicator.create(get_footprint_radius() + 0.15, 0.1)
+	add_child(_selection_indicator)
+	if _selected:
+		_selection_indicator.visible = true
+	_apply_team_visuals()
+	_ensure_damage_visual()
+	_reapply_field_visual()
+
+
+## Presentation-only: team-colored accents, footprint disc and building banner.
+## Idempotent; safe to call again after a VisualRoot rebuild.
+func _apply_team_visuals() -> void:
+	if _visual_root == null:
+		return
+	TeamColorApplier.apply_to_model(
+		_visual_root,
+		TeamColors.get_team_color(owner_player_id),
+		get_footprint_radius() + 0.22,
+		true,
+		2.8
+	)
+
+
+func _ensure_damage_visual() -> BuildingDamageVisual:
+	if _damage_visual == null or not is_instance_valid(_damage_visual):
+		_damage_visual = BuildingDamageVisual.attach(self)
+	return _damage_visual
+
+
+## Presentation-only damage/burning/rubble controller attached to this building.
+func get_damage_visual() -> BuildingDamageVisual:
+	if _damage_visual != null and is_instance_valid(_damage_visual):
+		return _damage_visual
+	return null
+
+
+func _rebuild_visuals() -> void:
+	if _visual_root == null:
+		_ensure_visuals()
+	else:
+		for child: Node in _visual_root.get_children():
+			_visual_root.remove_child(child)
+			child.queue_free()
+		var model: Node3D = PlaceholderModelFactory.build_model(definition.model_key)
+		if model != null:
+			_visual_root.add_child(model)
+		else:
+			_visual_root.add_child(_build_fallback_visual())
+		_insert_foundation(model)
+		_visual_root.scale = Vector3.ONE
+	if _selection_indicator != null and is_instance_valid(_selection_indicator):
+		remove_child(_selection_indicator)
+		_selection_indicator.queue_free()
+	_selection_indicator = SkirmishSelectionIndicator.create(get_footprint_radius() + 0.15, 0.1)
+	add_child(_selection_indicator)
+	_selection_indicator.visible = _selected
+	# VisualRoot contents were replaced: re-apply team colors (disc/banner live
+	# under VisualRoot) and refresh damage/fire scaling for the new definition.
+	_apply_team_visuals()
+	var damage_visual: BuildingDamageVisual = _ensure_damage_visual()
+	if damage_visual != null:
+		damage_visual.refresh_for_definition()
+	_reapply_field_visual()
+
+
+## Presentation-only: inserts the neutral stone [code]Foundation[/code] plinth
+## (slab + deep skirt) as the first child of [code]VisualRoot[/code], sized from
+## the freshly built [param model] bounds and the definition footprint. Living
+## under VisualRoot means construction squash and building yaw apply to it, and
+## [_apply_team_visuals] never recolors its neutral stone material. Skipped for
+## unsupported definitions (fields, water buildings, campfires).
+func _insert_foundation(model: Node3D) -> void:
+	if _visual_root == null or definition == null:
+		return
+	if not BuildingGrounding.is_supported(definition.building_id, definition):
+		return
+	var bounds: AABB = BuildingGrounding.model_bounds(model) if model != null else AABB()
+	var margin: float = BuildingGrounding.margin_for(definition)
+	var foundation: Node3D = BuildingGrounding.build_foundation(bounds, definition.footprint, margin)
+	if foundation == null:
+		return
+	_visual_root.add_child(foundation)
+	_visual_root.move_child(foundation, 0)
+
+
+func _build_fallback_visual() -> MeshInstance3D:
+	var box := BoxMesh.new()
+	var footprint: Vector2 = definition.footprint if definition != null else Vector2(2.2, 2.2)
+	box.size = Vector3(footprint.x * 0.8, 2.2, footprint.y * 0.8)
+	var material := StandardMaterial3D.new()
+	var fallback_color: Color = TEAM_FALLBACK_COLORS.get(owner_player_id, Color("#8a8a8a")) as Color
+	material.albedo_color = fallback_color
+	var instance := MeshInstance3D.new()
+	instance.name = "FallbackVisual"
+	instance.mesh = box
+	instance.material_override = material
+	instance.position = Vector3(0.0, 1.1, 0.0)
+	return instance
+
+
+func _update_construction_visual() -> void:
+	if _visual_root == null:
+		return
+	_visual_root.scale = get_visual_rest_scale()

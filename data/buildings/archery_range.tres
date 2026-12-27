@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.archery_range"
+display_name = "Archery Range"
+model_key = &"building.archery_range"
+max_health = 450.0
+footprint = Vector2(2.4, 2.4)
+wood_cost = 90
+stone_cost = 30
+gold_cost = 0
+build_time_seconds = 20.0
+population_bonus = 5
+dropoff_kinds = Array[StringName]([])
+trains = Array[StringName]([&"unit.archer", &"unit.crossbowman", &"unit.skirmisher", &"unit.longbowman", &"unit.slinger", &"unit.marksman"])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+vision_range = 10.0
+role_summary = "Ranged unit range and host of archery research."
+prerequisite_buildings = Array[StringName]([&"building.barracks"])

@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.archer"
+display_name = "Archer"
+role = &"ranged"
+model_key = &"unit.archer"
+max_health = 55.0
+move_speed = 4.6
+attack_damage = 10.0
+attack_range = 7.0
+attack_interval = 1.4
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 35
+stone_cost = 0
+gold_cost = 25
+train_time_seconds = 14.0
+population_cost = 1
+vision_range = 11.0

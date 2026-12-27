@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="HeroDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/hero_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+hero_id = &"hero.dunescar_sandblade"
+display_name = "Dunescar Sandblade"
+max_health = 220.0
+move_speed = 6.4
+arrival_distance = 0.35
+attack_damage = 30.0
+attack_range = 1.8
+attack_interval = 0.85
+hero_class = &"rogue"
+ability_ids = Array[StringName]([&"ability.command_aura", &"ability.incendiary_volley", &"ability.poison_cloud", &"ability.rally_cry"])
+max_level = 10
+base_xp_to_level = 100
+xp_growth_multiplier = 1.35
+command_aura_radius = 5.5
+command_aura_morale_bonus = 6.0
+command_aura_damage_multiplier = 1.05
+relic_slots = 3
+starting_relic_ids = Array[StringName]([&"relic.storm_feather"])
+damage_type = &"pierce"
+armor_type = &"light"
+model_key = &"hero.rogue"
+vision_range = 12.0

@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.resource_camp"
+display_name = "Resource Camp"
+model_key = &"building.resource_camp"
+max_health = 350.0
+footprint = Vector2(2.4, 2.4)
+wood_cost = 80
+stone_cost = 0
+gold_cost = 0
+build_time_seconds = 15.0
+population_bonus = 5
+dropoff_kinds = Array[StringName]([&"wood", &"stone", &"gold"])
+trains = Array[StringName]([])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+vision_range = 10.0
+role_summary = "Raw-material depot for wood, stone and gold that hosts economy research."
+prerequisite_buildings = Array[StringName]([&"building.campfire"])

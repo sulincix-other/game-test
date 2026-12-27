@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.war_priest"
+display_name = "War Priest"
+role = &"support"
+model_key = &"unit.war_priest"
+max_health = 110.0
+move_speed = 4.6
+attack_damage = 12.0
+attack_range = 1.9
+attack_interval = 1.3
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 70
+stone_cost = 0
+gold_cost = 60
+food_cost = 0
+train_time_seconds = 21.0
+population_cost = 1
+movement_domain = &"land"
+damage_type = &"blunt"
+armor_type = &"medium"
+vision_range = 10.0

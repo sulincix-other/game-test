@@ -1,0 +1,83 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/skirmish/skirmish_match.gd" id="1_match"]
+[ext_resource type="PackedScene" path="res://scenes/maps/test_valley.tscn" id="2_map"]
+[ext_resource type="Script" path="res://scripts/presentation/camera/rts_camera_controller.gd" id="3_camera_rig"]
+[ext_resource type="Script" path="res://scripts/presentation/selection/world_picker.gd" id="4_world_picker"]
+[ext_resource type="Script" path="res://scripts/application/services/skirmish_world.gd" id="5_world"]
+[ext_resource type="PackedScene" path="res://scenes/ui/skirmish_hud.tscn" id="6_hud"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_valley"]
+sky_top_color = Color(0.2, 0.44, 0.78, 1)
+sky_horizon_color = Color(0.95, 0.83, 0.66, 1)
+sky_curve = 0.16
+sky_energy_multiplier = 1.05
+ground_bottom_color = Color(0.2, 0.26, 0.2, 1)
+ground_horizon_color = Color(0.74, 0.72, 0.6, 1)
+ground_curve = 0.08
+sun_angle_max = 28.0
+sun_curve = 0.1
+
+[sub_resource type="Sky" id="Sky_valley"]
+sky_material = SubResource("ProceduralSkyMaterial_valley")
+
+[sub_resource type="Environment" id="Environment_valley"]
+background_mode = 2
+sky = SubResource("Sky_valley")
+ambient_light_source = 3
+ambient_light_color = Color(0.62, 0.72, 0.86, 1)
+ambient_light_sky_contribution = 0.5
+ambient_light_energy = 0.4
+tonemap_mode = 3
+tonemap_exposure = 0.98
+tonemap_white = 1.1
+fog_enabled = true
+fog_light_color = Color(0.76, 0.8, 0.79, 1)
+fog_sun_scatter = 0.25
+fog_density = 0.0022
+fog_sky_affect = 0.1
+fog_aerial_perspective = 0.55
+adjustment_enabled = true
+adjustment_brightness = 0.98
+adjustment_contrast = 1.1
+adjustment_saturation = 1.16
+
+[node name="SkirmishMatch" type="Node3D"]
+script = ExtResource("1_match")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_valley")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-50, -36, 0)
+light_color = Color(1, 0.9, 0.74, 1)
+light_energy = 1.12
+shadow_enabled = true
+shadow_normal_bias = 1.2
+directional_shadow_max_distance = 85.0
+directional_shadow_blend_splits = true
+
+[node name="TestValley" parent="." instance=ExtResource("2_map")]
+
+[node name="CameraRig" type="Node3D" parent="."]
+position = Vector3(-8, 0, -6)
+script = ExtResource("3_camera_rig")
+min_distance = 12.0
+max_distance = 34.0
+starting_distance = 24.0
+starting_yaw_degrees = 35.0
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig"]
+current = true
+fov = 45.0
+near = 0.2
+far = 150.0
+
+[node name="WorldPicker" type="Node" parent="."]
+script = ExtResource("4_world_picker")
+
+[node name="SkirmishWorld" type="Node3D" parent="."]
+script = ExtResource("5_world")
+
+[node name="SkirmishHud" parent="." instance=ExtResource("6_hud")]
+unique_name_in_owner = true

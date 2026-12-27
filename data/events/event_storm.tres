@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="MapEventDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/map_event_definition.gd" id="1_def"]
+
+[resource]
+script = ExtResource("1_def")
+event_id = &"event.storm"
+display_name = "Great Storm"
+description = "A raging storm blankets the valley: vision, ranged range, fire damage and movement suffer."
+event_kind = &"storm"
+weight = 1.00
+duration_seconds = 40.0
+cooldown_seconds = 80.0
+min_start_seconds = 30.0
+repeatable = true
+spawn_radius = 0.0
+effects = {"vision_range_multiplier": 0.85, "ranged_range_multiplier": 0.85, "fire_damage_multiplier": 0.60, "move_speed_multiplier": 0.90}
+tags = Array[StringName]([&"event", &"disaster", &"storm"])

@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="MapDefinition" format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/map_definition.gd" id="1_0sohk"]
+
+[resource]
+script = ExtResource("1_0sohk")
+map_id = &"map.test_valley"
+display_name = "Test Valley"
+terrain_subdivisions = 24
+terrain_hill_height = 0.9
+spawn_position = Vector3(-5.8385706, 0, -6.2135286)
+water_center = Vector2(7.3013654, -7.6065273)
+water_radius = 5.054094
+river_points = PackedVector2Array(-22, -4.481058, -14.058317, 2.018435, -11.245949, 13.176565, -2.49058, 19)
+river_width = 2.6115608
+ford_points = PackedVector2Array(-13.588892, 3.88089, -10.749444, 13.506804)
+ridge_centers = PackedVector2Array(15.359791, -2.9345675, 17.373837, 8.998937)
+ridge_radius = 4.2320137
+ridge_height = 1.0024797
+pass_points = PackedVector2Array(16.366814, 3.0321846)
+opposing_spawn = Vector3(3.23505, 0, 5.372131)
+forest_centers = PackedVector2Array(-7.3865147, 7.187763, 11.489241, 9.191452, -15.770329, -6.2471776)
+forest_radii = PackedFloat32Array(5.9081526, 5.985701, 6.530207)
+forest_themes = PackedStringArray("birch", "pine", "oak")

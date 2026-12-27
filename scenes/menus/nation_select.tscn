@@ -1,0 +1,666 @@
+[gd_scene load_steps=16 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/menus/nation_select.gd" id="1_select"]
+[ext_resource type="Script" path="res://scripts/presentation/menus/nation_emblem.gd" id="2_emblem"]
+
+[sub_resource type="StyleBoxFlat" id="StyleDetailPanel"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(0.055, 0.08, 0.112, 0.97)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.8, 0.655, 0.37, 0.5)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
+shadow_color = Color(0, 0, 0, 0.45)
+shadow_size = 16
+shadow_offset = Vector2(0, 5)
+
+[sub_resource type="StyleBoxFlat" id="StyleEnemyPanel"]
+content_margin_left = 0.0
+content_margin_top = 0.0
+content_margin_right = 0.0
+content_margin_bottom = 0.0
+bg_color = Color(0.05, 0.072, 0.102, 0.95)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.36)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+shadow_color = Color(0, 0, 0, 0.3)
+shadow_size = 8
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="StyleBoxFlat" id="StyleEnemyNormal"]
+content_margin_left = 14.0
+content_margin_top = 7.0
+content_margin_right = 14.0
+content_margin_bottom = 7.0
+bg_color = Color(0.086, 0.118, 0.155, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.34)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleEnemyHover"]
+content_margin_left = 14.0
+content_margin_top = 7.0
+content_margin_right = 14.0
+content_margin_bottom = 7.0
+bg_color = Color(0.125, 0.165, 0.212, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.9, 0.76, 0.48, 0.85)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleEnemyPressed"]
+content_margin_left = 14.0
+content_margin_top = 7.0
+content_margin_right = 14.0
+content_margin_bottom = 7.0
+bg_color = Color(0.06, 0.085, 0.115, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.9, 0.76, 0.48, 0.85)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleBackNormal"]
+content_margin_left = 22.0
+content_margin_top = 10.0
+content_margin_right = 22.0
+content_margin_bottom = 10.0
+bg_color = Color(0.086, 0.12, 0.16, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.78, 0.635, 0.353, 0.55)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBackHover"]
+content_margin_left = 22.0
+content_margin_top = 10.0
+content_margin_right = 22.0
+content_margin_bottom = 10.0
+bg_color = Color(0.128, 0.17, 0.218, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.94, 0.8, 0.52, 0.9)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBackPressed"]
+content_margin_left = 22.0
+content_margin_top = 10.0
+content_margin_right = 22.0
+content_margin_bottom = 10.0
+bg_color = Color(0.06, 0.086, 0.118, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.94, 0.8, 0.52, 0.9)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleStartNormal"]
+content_margin_left = 28.0
+content_margin_top = 11.0
+content_margin_right = 28.0
+content_margin_bottom = 11.0
+bg_color = Color(0.79, 0.64, 0.35, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.98, 0.91, 0.72, 0.92)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+shadow_color = Color(0, 0, 0, 0.35)
+shadow_size = 8
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="StyleBoxFlat" id="StyleStartHover"]
+content_margin_left = 28.0
+content_margin_top = 11.0
+content_margin_right = 28.0
+content_margin_bottom = 11.0
+bg_color = Color(0.9, 0.76, 0.45, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 0.96, 0.82, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+shadow_color = Color(0, 0, 0, 0.4)
+shadow_size = 10
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="StyleBoxFlat" id="StyleStartPressed"]
+content_margin_left = 28.0
+content_margin_top = 11.0
+content_margin_right = 28.0
+content_margin_bottom = 11.0
+bg_color = Color(0.66, 0.52, 0.27, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.98, 0.91, 0.72, 0.92)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="NationSelect" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 1
+script = ExtResource("1_select")
+
+[node name="PageMargin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 44
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 44
+theme_override_constants/margin_bottom = 20
+
+[node name="Page" type="VBoxContainer" parent="PageMargin"]
+layout_mode = 2
+mouse_filter = 1
+theme_override_constants/separation = 8
+
+[node name="TopBar" type="HBoxContainer" parent="PageMargin/Page"]
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="KickerLabel" type="Label" parent="PageMargin/Page/TopBar"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.9)
+theme_override_font_sizes/font_size = 12
+text = "BANNERFALL  ·  SKIRMISH SETUP"
+
+[node name="TopSpacer" type="Control" parent="PageMargin/Page/TopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="TopHintLabel" type="Label" parent="PageMargin/Page/TopBar"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.62, 0.68, 0.74, 0.85)
+theme_override_font_sizes/font_size = 12
+text = "Esc — Back to Menu"
+
+[node name="Header" type="HBoxContainer" parent="PageMargin/Page"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 16
+
+[node name="HeaderText" type="VBoxContainer" parent="PageMargin/Page/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="TitleLabel" type="Label" parent="PageMargin/Page/Header/HeaderText"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.957, 0.867, 0.635, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.6)
+theme_override_constants/shadow_offset_x = 0
+theme_override_constants/shadow_offset_y = 3
+theme_override_constants/shadow_outline_size = 5
+theme_override_font_sizes/font_size = 36
+text = "Choose Your Nation"
+
+[node name="SubtitleLabel" type="Label" parent="PageMargin/Page/Header/HeaderText"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.78, 0.815, 0.86, 0.95)
+theme_override_font_sizes/font_size = 15
+text = "Four fictional nations, each with its own unique building, two unique units, strengths and weaknesses. Pick one — or let fate decide."
+
+[node name="StartSettings" type="VBoxContainer" parent="PageMargin/Page/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="StartSettingsCaption" type="Label" parent="PageMargin/Page/Header/StartSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.9)
+theme_override_font_sizes/font_size = 11
+text = "START SETTINGS  ·  APPLIED NEXT MATCH"
+horizontal_alignment = 2
+
+[node name="StartSettingsRow" type="HBoxContainer" parent="PageMargin/Page/Header/StartSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Body" type="HBoxContainer" parent="PageMargin/Page"]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 1
+theme_override_constants/separation = 16
+
+[node name="LeftColumn" type="VBoxContainer" parent="PageMargin/Page/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_stretch_ratio = 1.62
+mouse_filter = 1
+theme_override_constants/separation = 10
+
+[node name="PlayerGrid" type="GridContainer" parent="PageMargin/Page/Body/LeftColumn"]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 1
+theme_override_constants/h_separation = 10
+theme_override_constants/v_separation = 10
+columns = 2
+
+[node name="NationCard_aurelith" type="Button" parent="PageMargin/Page/Body/LeftColumn/PlayerGrid"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 240)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+focus_mode = 2
+text = ""
+
+[node name="NationCard_ironvale" type="Button" parent="PageMargin/Page/Body/LeftColumn/PlayerGrid"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 240)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+focus_mode = 2
+text = ""
+
+[node name="NationCard_thornwood" type="Button" parent="PageMargin/Page/Body/LeftColumn/PlayerGrid"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 240)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+focus_mode = 2
+text = ""
+
+[node name="NationCard_dunescar" type="Button" parent="PageMargin/Page/Body/LeftColumn/PlayerGrid"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 240)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+focus_mode = 2
+text = ""
+
+[node name="NationCard_random" type="Button" parent="PageMargin/Page/Body/LeftColumn"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 62)
+layout_mode = 2
+focus_mode = 2
+text = ""
+
+[node name="DetailPanel" type="PanelContainer" parent="PageMargin/Page/Body"]
+custom_minimum_size = Vector2(470, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("StyleDetailPanel")
+
+[node name="DetailMargin" type="MarginContainer" parent="PageMargin/Page/Body/DetailPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 14
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 14
+
+[node name="DetailColumn" type="VBoxContainer" parent="PageMargin/Page/Body/DetailPanel/DetailMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 7
+
+[node name="DetailHeader" type="HBoxContainer" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="DetailEmblem" type="Control" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailHeader"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(58, 66)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+script = ExtResource("2_emblem")
+
+[node name="DetailTitleBox" type="VBoxContainer" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailHeader"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="DetailKicker" type="Label" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailHeader/DetailTitleBox"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.72, 0.5, 0.95)
+theme_override_font_sizes/font_size = 11
+text = "YOUR NATION"
+
+[node name="DetailName" type="Label" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailHeader/DetailTitleBox"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.97, 0.93, 0.82, 1)
+theme_override_font_sizes/font_size = 25
+text = "Aurelith Compact"
+
+[node name="DetailMotto" type="Label" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailHeader/DetailTitleBox"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.86, 0.76, 0.54, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "\"Gold, lore and the long dawn.\""
+autowrap_mode = 2
+
+[node name="DetailDescription" type="Label" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.76, 0.8, 0.84, 0.96)
+theme_override_font_sizes/font_size = 13
+text = "Description"
+autowrap_mode = 2
+
+[node name="TraitRuleTop" type="ColorRect" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.78, 0.635, 0.353, 0.3)
+
+[node name="DetailNationInfo" type="VBoxContainer" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="StrengthsHeader" type="Label" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailNationInfo"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.72, 0.87, 0.58, 1)
+theme_override_font_sizes/font_size = 11
+text = "STRENGTHS"
+
+[node name="DetailStrengths" type="VBoxContainer" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailNationInfo"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="WeaknessesHeader" type="Label" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailNationInfo"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.96, 0.64, 0.54, 1)
+theme_override_font_sizes/font_size = 11
+text = "WEAKNESSES"
+
+[node name="DetailWeaknesses" type="VBoxContainer" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailNationInfo"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="TraitRuleRoster" type="ColorRect" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailNationInfo"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.78, 0.635, 0.353, 0.3)
+
+[node name="RosterHeader" type="Label" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailNationInfo"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.86, 0.76, 0.54, 1)
+theme_override_font_sizes/font_size = 11
+text = "UNIQUE ROSTER"
+
+[node name="DetailRoster" type="VBoxContainer" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn/DetailNationInfo"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="DetailRandomNote" type="Label" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.85, 0.88, 0.96)
+theme_override_font_sizes/font_size = 14
+text = "Random explanation"
+autowrap_mode = 2
+
+[node name="DetailSpacer" type="Control" parent="PageMargin/Page/Body/DetailPanel/DetailMargin/DetailColumn"]
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 2
+
+[node name="EnemyPanel" type="PanelContainer" parent="PageMargin/Page"]
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleEnemyPanel")
+
+[node name="EnemyMargin" type="MarginContainer" parent="PageMargin/Page/EnemyPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 8
+
+[node name="EnemyRow" type="HBoxContainer" parent="PageMargin/Page/EnemyPanel/EnemyMargin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="EnemyTitle" type="Label" parent="PageMargin/Page/EnemyPanel/EnemyMargin/EnemyRow"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.9, 0.8, 0.58, 1)
+theme_override_font_sizes/font_size = 14
+text = "Opponent (AI):"
+
+[node name="EnemyButton_random" type="Button" parent="PageMargin/Page/EnemyPanel/EnemyMargin/EnemyRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(92, 36)
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(0.9, 0.89, 0.84, 1)
+theme_override_colors/font_hover_color = Color(1, 0.95, 0.8, 1)
+theme_override_colors/font_pressed_color = Color(1, 0.93, 0.74, 1)
+theme_override_font_sizes/font_size = 13
+theme_override_styles/normal = SubResource("StyleEnemyNormal")
+theme_override_styles/hover = SubResource("StyleEnemyHover")
+theme_override_styles/pressed = SubResource("StyleEnemyPressed")
+text = "Random"
+
+[node name="EnemyButton_aurelith" type="Button" parent="PageMargin/Page/EnemyPanel/EnemyMargin/EnemyRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(92, 36)
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(0.9, 0.89, 0.84, 1)
+theme_override_colors/font_hover_color = Color(1, 0.95, 0.8, 1)
+theme_override_colors/font_pressed_color = Color(1, 0.93, 0.74, 1)
+theme_override_font_sizes/font_size = 13
+theme_override_styles/normal = SubResource("StyleEnemyNormal")
+theme_override_styles/hover = SubResource("StyleEnemyHover")
+theme_override_styles/pressed = SubResource("StyleEnemyPressed")
+text = "Aurelith"
+
+[node name="EnemyButton_ironvale" type="Button" parent="PageMargin/Page/EnemyPanel/EnemyMargin/EnemyRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(92, 36)
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(0.9, 0.89, 0.84, 1)
+theme_override_colors/font_hover_color = Color(1, 0.95, 0.8, 1)
+theme_override_colors/font_pressed_color = Color(1, 0.93, 0.74, 1)
+theme_override_font_sizes/font_size = 13
+theme_override_styles/normal = SubResource("StyleEnemyNormal")
+theme_override_styles/hover = SubResource("StyleEnemyHover")
+theme_override_styles/pressed = SubResource("StyleEnemyPressed")
+text = "Ironvale"
+
+[node name="EnemyButton_thornwood" type="Button" parent="PageMargin/Page/EnemyPanel/EnemyMargin/EnemyRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(92, 36)
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(0.9, 0.89, 0.84, 1)
+theme_override_colors/font_hover_color = Color(1, 0.95, 0.8, 1)
+theme_override_colors/font_pressed_color = Color(1, 0.93, 0.74, 1)
+theme_override_font_sizes/font_size = 13
+theme_override_styles/normal = SubResource("StyleEnemyNormal")
+theme_override_styles/hover = SubResource("StyleEnemyHover")
+theme_override_styles/pressed = SubResource("StyleEnemyPressed")
+text = "Thornwood"
+
+[node name="EnemyButton_dunescar" type="Button" parent="PageMargin/Page/EnemyPanel/EnemyMargin/EnemyRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(92, 36)
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(0.9, 0.89, 0.84, 1)
+theme_override_colors/font_hover_color = Color(1, 0.95, 0.8, 1)
+theme_override_colors/font_pressed_color = Color(1, 0.93, 0.74, 1)
+theme_override_font_sizes/font_size = 13
+theme_override_styles/normal = SubResource("StyleEnemyNormal")
+theme_override_styles/hover = SubResource("StyleEnemyHover")
+theme_override_styles/pressed = SubResource("StyleEnemyPressed")
+text = "Dunescar"
+
+[node name="EnemySpacer" type="Control" parent="PageMargin/Page/EnemyPanel/EnemyMargin/EnemyRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="EnemyValue" type="Label" parent="PageMargin/Page/EnemyPanel/EnemyMargin/EnemyRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.88, 0.9, 0.92, 1)
+theme_override_font_sizes/font_size = 14
+text = "Random — rolled when you start"
+horizontal_alignment = 2
+
+[node name="Footer" type="HBoxContainer" parent="PageMargin/Page"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="StatusLabel" type="Label" parent="PageMargin/Page/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.78, 0.82, 0.86, 0.96)
+theme_override_font_sizes/font_size = 14
+text = "Status"
+autowrap_mode = 2
+
+[node name="BackButton" type="Button" parent="PageMargin/Page/Footer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(170, 48)
+layout_mode = 2
+focus_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.88, 0.84, 1)
+theme_override_colors/font_hover_color = Color(1, 0.95, 0.82, 1)
+theme_override_colors/font_pressed_color = Color(0.96, 0.86, 0.64, 1)
+theme_override_font_sizes/font_size = 15
+theme_override_styles/normal = SubResource("StyleBackNormal")
+theme_override_styles/hover = SubResource("StyleBackHover")
+theme_override_styles/pressed = SubResource("StyleBackPressed")
+theme_override_styles/focus = SubResource("StyleBackHover")
+text = "Back to Menu"
+
+[node name="StartButton" type="Button" parent="PageMargin/Page/Footer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 48)
+layout_mode = 2
+focus_mode = 2
+theme_override_colors/font_color = Color(0.07, 0.09, 0.12, 1)
+theme_override_colors/font_hover_color = Color(0.05, 0.07, 0.1, 1)
+theme_override_colors/font_pressed_color = Color(0.05, 0.07, 0.1, 1)
+theme_override_colors/font_focus_color = Color(0.05, 0.07, 0.1, 1)
+theme_override_font_sizes/font_size = 17
+theme_override_styles/normal = SubResource("StyleStartNormal")
+theme_override_styles/hover = SubResource("StyleStartHover")
+theme_override_styles/pressed = SubResource("StyleStartPressed")
+theme_override_styles/focus = SubResource("StyleStartHover")
+text = "Start Skirmish"
