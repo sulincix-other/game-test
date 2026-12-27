@@ -49,6 +49,29 @@ func _assert_preview_contract(type_id: StringName, preview: Dictionary) -> void:
 			assert_true(radius > 0.0 and radius <= 1.2, "%s preview radius positive" % String(type_id))
 	if type_id == &"island" or type_id == &"sea":
 		assert_true((preview.get("land") as Array).size() >= 1, "%s preview shows land" % String(type_id))
+	# AoE2-referenced preview metadata (optional, backwards compatible).
+	var biome_value: Variant = preview.get("biome")
+	assert_true(biome_value is StringName and MapBiomeProfile.TREE_PROFILES.has(biome_value as StringName), "%s preview biome valid" % String(type_id))
+	assert_true(preview.get("biome_label") is String and not String(preview.get("biome_label")).is_empty(), "%s preview biome_label" % String(type_id))
+	assert_true(preview.get("land_color") is Color, "%s preview land_color is Color" % String(type_id))
+	assert_true(preview.get("water_color") is Color, "%s preview water_color is Color" % String(type_id))
+	var features_value: Variant = preview.get("features")
+	assert_true(features_value is Array and not (features_value as Array).is_empty(), "%s preview features non-empty" % String(type_id))
+	for feature: Variant in (features_value as Array):
+		assert_true(feature is String and not String(feature).is_empty(), "%s preview feature is String" % String(type_id))
+	assert_true(preview.get("recommended_players") is String and not String(preview.get("recommended_players")).is_empty(), "%s preview recommended_players" % String(type_id))
+	assert_eq(MapArchetypeRegistry.get_biome(type_id), biome_value as StringName, "%s registry biome accessor" % String(type_id))
+	assert_eq(MapArchetypeRegistry.get_biome_label(type_id), String(preview.get("biome_label")), "%s registry biome label accessor" % String(type_id))
+	assert_eq(MapArchetypeRegistry.get_land_color(type_id), preview.get("land_color") as Color, "%s registry land color accessor" % String(type_id))
+	assert_eq(MapArchetypeRegistry.get_water_color(type_id), preview.get("water_color") as Color, "%s registry water color accessor" % String(type_id))
+	assert_eq(MapArchetypeRegistry.get_recommended_players(type_id), String(preview.get("recommended_players")), "%s registry recommended players accessor" % String(type_id))
+	assert_eq(MapArchetypeRegistry.get_features(type_id).size(), (features_value as Array).size(), "%s registry features accessor" % String(type_id))
+	assert_eq(MapTypeCatalog.get_biome(type_id), biome_value as StringName, "%s catalog biome accessor" % String(type_id))
+	assert_eq(MapTypeCatalog.get_biome_label(type_id), String(preview.get("biome_label")), "%s catalog biome label accessor" % String(type_id))
+	assert_eq(MapTypeCatalog.get_land_color(type_id), preview.get("land_color") as Color, "%s catalog land color accessor" % String(type_id))
+	assert_eq(MapTypeCatalog.get_water_color(type_id), preview.get("water_color") as Color, "%s catalog water color accessor" % String(type_id))
+	assert_eq(MapTypeCatalog.get_recommended_players(type_id), String(preview.get("recommended_players")), "%s catalog recommended players accessor" % String(type_id))
+	assert_eq(MapTypeCatalog.get_features(type_id).size(), (features_value as Array).size(), "%s catalog features accessor" % String(type_id))
 
 
 func test_generate_dispatch_defaults_to_mainland() -> void:
@@ -107,11 +130,9 @@ func test_spawns_and_resources_respect_land_and_water() -> void:
 				assert_true(not TerrainShape.is_water(definition, spawn.x, spawn.y, 0.0), "%s spawn dry" % String(type_id))
 				assert_true(not TerrainShape.is_ford(definition, spawn.x, spawn.y), "%s spawn not ford" % String(type_id))
 			var layout: Array[Dictionary] = MapGenerator.build_resource_layout(definition)
-			var preset: Dictionary = MapSizePreset.get_preset(size_id)
-			var expected_total: int = _expected_total(size_id, count, float(preset["resource_multiplier"]))
-			if type_id == &"mainland" and size_id == &"duel":
-				expected_total = MapGenerator.NODE_TOTAL
+			var expected_total: int = MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(definition))
 			assert_eq(layout.size(), expected_total, "%s %s layout total" % [String(type_id), String(size_id)])
+			assert_false(MapGenerator.validate_multiplayer_definition(definition).size() > 0, "%s %s validates with layout contract" % [String(type_id), String(size_id)])
 			var fish: int = 0
 			var land: int = 0
 			for entry: Dictionary in layout:
@@ -126,20 +147,6 @@ func test_spawns_and_resources_respect_land_and_water() -> void:
 					assert_true(not TerrainShape.is_water(definition, pos.x, pos.y, 0.0), "%s %s node on dry land" % [String(type_id), String(kind)])
 					assert_true(definition.playable_bounds.grow(-1.2).has_point(pos), "%s %s node inside bounds" % [String(type_id), String(kind)])
 			assert_true(fish >= 3 and land > 0, "%s has both land and fish nodes" % String(type_id))
-
-
-func _expected_total(size_id: StringName, count: int, multiplier: float) -> int:
-	return (
-		MultiplayerMapBuilder._scaled(8 * count, multiplier)
-		+ 2 * count
-		+ MultiplayerMapBuilder._scaled(2 * count, multiplier)
-		+ MultiplayerMapBuilder._scaled(2 * count, multiplier)
-		+ MultiplayerMapBuilder._scaled(2 * count, multiplier)
-		+ 3 * count
-		+ MultiplayerMapBuilder._scaled(count, multiplier)
-		+ MultiplayerMapBuilder._scaled(count, multiplier)
-		+ MultiplayerMapBuilder.fish_total(multiplier)
-	)
 
 
 func test_ponds_and_oasis_water_shapes() -> void:
@@ -271,7 +278,8 @@ func test_ponds_and_oasis_and_island_stay_open_field() -> void:
 			var definition: MapDefinition = MapGenerator.generate_for_match(5, size_id, count, null, type_id)
 			var metrics: Dictionary = MapOpenness.metrics(definition)
 			assert_true(float(metrics["central_plain_open_fraction"]) > 0.995, "%s %s central plain open" % [String(type_id), String(size_id)])
-			assert_eq(int(metrics["forest_zone_count"]), count, "%s %s one forest zone per spawn" % [String(type_id), String(size_id)])
+			var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
+			assert_eq(int(metrics["forest_zone_count"]), MapBiomeProfile.zones_per_player(profile) * count, "%s %s woodline zones follow biome profile" % [String(type_id), String(size_id)])
 			if type_id == &"island":
 				assert_true(float(metrics["blocked_fraction"]) > 0.15, "island %s ocean blocks outer ring" % String(size_id))
 				assert_true(float(metrics["open_area_fraction"]) > 0.25, "island %s island interior open" % String(size_id))

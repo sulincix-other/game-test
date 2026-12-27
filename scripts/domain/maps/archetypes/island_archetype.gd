@@ -16,7 +16,7 @@ func get_description() -> String:
 
 
 func get_tags() -> PackedStringArray:
-	return PackedStringArray(["Ada", "Okyanus", "Karasal"])
+	return PackedStringArray(["Island", "Ocean", "Land"])
 
 
 func get_preview() -> Dictionary:
@@ -26,4 +26,10 @@ func get_preview() -> Dictionary:
 		"water": [{"center": Vector2(0.0, 0.0), "radius": 0.98}],
 		"river": PackedVector2Array(),
 		"accent": Color(0.24, 0.5, 0.66),
+		"biome": &"meadow",
+		"biome_label": "Meadow",
+		"land_color": Color(0.40, 0.64, 0.36),
+		"water_color": Color(0.17, 0.42, 0.66),
+		"features": ["One shared island", "Ocean ring", "Land-connected bases", "Three woodlines per base", "Contested center"],
+		"recommended_players": "2–8",
 	}

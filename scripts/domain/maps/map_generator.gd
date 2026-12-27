@@ -18,18 +18,47 @@ const SPECIES_AMOUNTS: Dictionary = {
 const TREE_SPECIES_COUNTS: Dictionary = {&"pine": 5, &"oak": 5, &"birch": 5, &"maple": 4}
 const MAX_ATTEMPTS: int = 8
 const LAND_INSET: float = 1.2
-const NODE_SPACING: float = 2.2
+const NODE_SPACING: float = 2.0
+const TREE_NODE_SPACING: float = 2.2
 const SPAWN_NODE_CLEARANCE: float = 3.0
 const TREE_SPAWN_CLEARANCE: float = 4.6
-const TREE_ZONE_COUNT: int = 3
+# --- AoE2-style starting layout (profile-driven, see MapBiomeProfile) ------
+# Tree counts and clump sizes vary per biome (desert << meadow < forest <
+# swamp); resources are scarce clustered landmarks: 1 tight home gold pile
+# (3 nodes), 1 small home stone pile (2 nodes), 1 six-bush berry patch,
+# 3 near + 1 far sheep, 1 boar, one 3-deer herd, 2 wood stacks, plus a small
+# sublinear number of contested neutral gold/stone clusters on the mid-map
+# ring (Bannerfall has no relic kind; contested mines take that role).
+const WOODLINE_ZONES_PER_PLAYER: int = 3
+const TREE_ZONE_COUNT: int = 6  # legacy alias: meadow duel = 3 zones x 2 spawns
 const TREES_PER_ZONE: int = 8
 const TREE_INNER_INSET: float = 1.0
-const NODE_TOTAL: int = 55
+const ZONE_RADIUS_MIN_SPACING: float = 8.8
+const STRAGGLERS_PER_PLAYER: int = 3
+const STRAGGLER_ZONE_MARGIN: float = 0.8
+const BERRY_PATCH_SIZE: int = MapBiomeProfile.BERRY_PATCH_SIZE
+const SHEEP_NEAR_COUNT: int = MapBiomeProfile.SHEEP_NEAR_COUNT
+const BOARS_PER_PLAYER: int = MapBiomeProfile.BOARS_PER_PLAYER
+const DEER_HERD_SIZE: int = MapBiomeProfile.DEER_HERD_SIZE
+const CLUSTER_LINK_SPACING: float = 2.26
+const CLUSTER_MAX_SPACING: float = 2.8
+const FISH_COUNT: int = 6
+# Meadow duel total (2 players): trees 54, wood 4 (2 per spawn on 1x1 tiles),
+# berry 12, sheep 8, boar 2, deer 6, gold 2 home + 1 contested single nodes,
+# stone 2 home + 1 contested single nodes, fish 6 (2 home per spawn + 2 shared
+# home + 2 contested shoals).
+const NODE_TOTAL: int = 98
+const EXTRA_CLUMP_NEAR_WATER_MAX: float = 7.0
+const EXTRA_CLUMP_NEAR_WATER_MIN: float = 0.7
 const LAKE_MIN_RADIUS: float = 4.2
 const LAKE_MAX_RADIUS: float = 5.2
 const RIVER_WIDTH_MIN: float = 2.6
 const RIVER_WIDTH_MAX: float = 3.2
 const FORD_RADIUS: float = 2.8
+## River/creek endpoints stop this far inside the playable (== ground) edge
+## so they never sit exactly on the black-void boundary while still reading as
+## crossing the map edge to edge (validators allow inset + 0.15 m tolerance).
+const RIVER_EDGE_INSET: float = 0.6
 const RIDGE_RADIUS_MIN: float = 2.6
 const RIDGE_RADIUS_MAX: float = 3.2
 const RIDGE_HEIGHT_MIN: float = 0.55
@@ -37,6 +66,7 @@ const RIDGE_HEIGHT_MAX: float = 0.75
 const RIDGE_GAP_MIN: float = 6.5
 const RIDGE_GAP_MAX: float = 8.5
 const FOREST_RADIUS_HOME: Vector2 = Vector2(3.9, 4.5)
+const FOREST_RADIUS_SIDE: Vector2 = Vector2(3.8, 4.3)
 const FOREST_RADIUS_EDGE: Vector2 = Vector2(4.2, 4.8)
 const FOREST_EDGE_BAND_FRACTION: float = 0.34
 const SPAWN_LAKE_CLEARANCE: float = 7.5
@@ -280,8 +310,11 @@ static func corner_river_points(bounds: Rect2, corner: int, leg_a: float, leg_b:
 	var corner_z: float = bounds.position.y if (corner == 0 or corner == 1) else bounds.end.y
 	var sign_x: float = 1.0 if corner_x == bounds.position.x else -1.0
 	var sign_z: float = 1.0 if corner_z == bounds.position.y else -1.0
-	var start := Vector2(corner_x, corner_z + sign_z * leg_a)
-	var finish := Vector2(corner_x + sign_x * leg_b, corner_z)
+	# Endpoints stop RIVER_EDGE_INSET inside the ground boundary (strictly
+	# inside the playable rect == full terrain ground now that the hidden rim
+	# is gone) while the channel still reaches the map edge visually.
+	var start := Vector2(corner_x + sign_x * RIVER_EDGE_INSET, corner_z + sign_z * leg_a)
+	var finish := Vector2(corner_x + sign_x * leg_b, corner_z + sign_z * RIVER_EDGE_INSET)
 	var delta: Vector2 = finish - start
 	var perp: Vector2 = Vector2(-delta.y, delta.x).normalized()
 	var inner: Rect2 = bounds.grow(-1.4)
@@ -492,6 +525,78 @@ static func _ridge_pair_ok(
 	return true
 
 
+## Angular offset (radians from the outward, away-from-centre direction) of a
+## spawn's two side woodlines. Narrows for high player counts so neighbouring
+## bases on a ring do not fight for the same edge band.
+static func woodline_side_fan(player_count: int) -> float:
+	return clampf(PI / float(maxi(player_count, 1)) * 0.72, 0.26, 1.15)
+
+
+## Distance range (from the spawn) for the side woodline centres of a zone
+## with [param radius]. Wide enough that the two side zones stay >= 9 m apart
+## even when the fan is narrow (8-player ring maps).
+static func woodline_side_distance(player_count: int, radius: float) -> Vector2:
+	var fan: float = woodline_side_fan(player_count)
+	var min_d: float = maxf(radius + 4.9, 9.4 / (2.0 * sin(fan)))
+	min_d = minf(min_d, 16.6)
+	return Vector2(min_d, minf(min_d + 2.4, 18.2))
+
+
+## Sector offsets (radians from outward) for the 3 woodlines: main, side A, side B.
+static func woodline_sector_offsets(player_count: int) -> Array[float]:
+	var fan: float = woodline_side_fan(player_count)
+	return [0.0, fan, -fan]
+
+
+## Places one woodline zone around [param origin] in [param sector_center]
+## (+/- sector_half) using [param check] as the validator.
+static func _try_place_woodline(
+	origin: Vector2,
+	outward_angle: float,
+	sector_offset: float,
+	radius: float,
+	is_main: bool,
+	player_count: int,
+	check: Callable,
+	rng: RandomNumberGenerator,
+	spawn_clearance: float = 4.8,
+	min_dist_offset: float = 4.8,
+	max_dist_offset: float = 6.6
+) -> Vector2:
+	for phase: int in range(4):
+		var sector_center: float = outward_angle + sector_offset
+		var sector_half: float = 0.5 if is_main else 0.34
+		var dist_range: Vector2
+		if is_main:
+			dist_range = Vector2(radius + min_dist_offset, radius + max_dist_offset)
+		else:
+			var side_range: Vector2 = woodline_side_distance(player_count, radius)
+			if spawn_clearance > 4.8:
+				side_range.x = maxf(side_range.x, radius + spawn_clearance + 0.2)
+				side_range.y = maxf(side_range.y, side_range.x + 2.2)
+			dist_range = side_range
+		var attempts: int = 240
+		if phase == 1:
+			sector_half = 0.9
+		elif phase == 2:
+			sector_half = PI
+			dist_range = Vector2(radius + min_dist_offset, radius + max_dist_offset + 3.0)
+		elif phase == 3:
+			attempts = 520
+			dist_range = Vector2(radius + maxf(spawn_clearance, min_dist_offset), radius + maxf(spawn_clearance, min_dist_offset) + 5.0)
+		for _attempt: int in range(attempts):
+			var angle: float
+			if phase < 2:
+				angle = sector_center + rng.randf_range(-sector_half, sector_half)
+			else:
+				angle = rng.randf_range(0.0, TAU)
+			var distance: float = rng.randf_range(dist_range.x, dist_range.y)
+			var candidate: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
+			if bool(check.call(candidate, radius)):
+				return candidate
+	return Vector2.INF
+
+
 static func _generate_forests(definition: MapDefinition, spawn: Vector2, opposing: Vector2, rng: RandomNumberGenerator) -> bool:
 	var bounds: Rect2 = definition.playable_bounds
 	var center: Vector2 = bounds.position + bounds.size * 0.5
@@ -501,47 +606,40 @@ static func _generate_forests(definition: MapDefinition, spawn: Vector2, opposin
 	var limits: Rect2 = bounds.grow(-2.5)
 	var short_side: float = minf(bounds.size.x, bounds.size.y)
 	var edge_band: float = short_side * FOREST_EDGE_BAND_FRACTION
-	for side: int in range(2):
-		var origin: Vector2 = home_targets[side]
-		var radius: float = rng.randf_range(FOREST_RADIUS_HOME.x, FOREST_RADIUS_HOME.y)
-		var placed: bool = false
-		var away: Vector2 = origin - center
-		var base_angle: float = atan2(away.y, away.x) if away.length_squared() > 0.0001 else float(side) * PI
-		for attempt: int in range(480):
-			var angle: float
-			if attempt < 300:
-				angle = base_angle + rng.randf_range(-1.2, 1.2)
-			else:
-				angle = rng.randf_range(0.0, TAU)
-			var distance: float = rng.randf_range(radius + 4.6, radius + 7.6)
-			var candidate: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
-			if not _forest_zone_ok(definition, candidate, radius, spawn, opposing, centers, radii, limits, edge_band):
+	var clearing: float = MapBiomeProfile.clearing_radius(definition)
+	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, &"mainland")
+	var zone_count: int = MapBiomeProfile.zones_per_player(profile)
+	var radius_scale: float = float(profile["zone_radius_scale"])
+	var offsets: Array[float] = woodline_sector_offsets(2)
+	# Pass 0 places every spawn's main woodline; pass 1 places the side
+	# woodlines and first fills any map quadrant still without a zone centroid
+	# (duel spawns sit on one diagonal, so without this NW/SE stayed bare).
+	for pass_index: int in range(2):
+		for zone_index: int in range(zone_count):
+			if (zone_index == 0) != (pass_index == 0):
 				continue
-			centers.append(candidate)
-			radii.append(radius)
-			placed = true
-			break
-		if not placed:
-			return false
-	var flank_radius: float = rng.randf_range(FOREST_RADIUS_EDGE.x, FOREST_RADIUS_EDGE.y)
-	var plain_radius: float = MapOpenness.central_plain_radius(definition)
-	var flank_placed: bool = false
-	for _attempt: int in range(1400):
-		var angle: float = rng.randf_range(0.0, TAU)
-		var min_reach: float = plain_radius + flank_radius + 0.6
-		var max_reach: float = short_side * 0.38
-		if max_reach <= min_reach:
-			continue
-		var distance: float = rng.randf_range(min_reach, max_reach)
-		var candidate: Vector2 = center + Vector2(cos(angle), sin(angle)) * distance
-		if not _forest_zone_ok(definition, candidate, flank_radius, spawn, opposing, centers, radii, limits, edge_band):
-			continue
-		centers.append(candidate)
-		radii.append(flank_radius)
-		flank_placed = true
-		break
-	if not flank_placed:
-		return false
+			for side: int in range(2):
+				var origin: Vector2 = home_targets[side]
+				var away: Vector2 = origin - center
+				var base_angle: float = atan2(away.y, away.x) if away.length_squared() > 0.0001 else float(side) * PI
+				var radius: float
+				if zone_index == 0:
+					radius = rng.randf_range(FOREST_RADIUS_HOME.x, FOREST_RADIUS_HOME.y) * radius_scale
+				else:
+					radius = rng.randf_range(FOREST_RADIUS_SIDE.x, FOREST_RADIUS_SIDE.y) * radius_scale
+				radius = clampf(radius, MapDefinition.MIN_FOREST_RADIUS + 0.01, FOREST_RADIUS_EDGE.y - 0.02)
+				var place_check := func(candidate: Vector2, zone_radius: float) -> bool:
+					return _forest_zone_ok(definition, candidate, zone_radius, spawn, opposing, centers, radii, limits, edge_band, ZONE_RADIUS_MIN_SPACING, clearing)
+				var candidate: Vector2 = Vector2.INF
+				if zone_index > 0:
+					candidate = _try_cover_uncovered_quadrant(definition, centers, center, edge_band, radius, place_check)
+				if candidate == Vector2.INF:
+					var offset: float = offsets[zone_index % offsets.size()] if zone_count > 1 else 0.0
+					candidate = _try_place_woodline(origin, base_angle, offset, radius, zone_index == 0, 2, place_check, rng, clearing, clearing + 0.2, clearing + 2.4)
+				if candidate == Vector2.INF:
+					return false
+				centers.append(candidate)
+				radii.append(radius)
 	var themes: Array[String] = _pick_forest_themes(definition.terrain_seed)
 	definition.forest_centers = PackedVector2Array()
 	definition.forest_radii = PackedFloat32Array()
@@ -549,10 +647,71 @@ static func _generate_forests(definition: MapDefinition, spawn: Vector2, opposin
 	for index: int in range(centers.size()):
 		definition.forest_centers.append(centers[index])
 		definition.forest_radii.append(radii[index])
-		definition.forest_themes.append(themes[index])
+		definition.forest_themes.append(themes[index % themes.size()])
 	if not _corridors_open(definition, spawn) or not _corridors_open(definition, opposing):
 		return false
 	return true
+
+
+# --- Quadrant coverage helpers (whole-map feature spread) -------------------
+
+## Quadrant index around [param center]: 0 NE(+x,+z), 1 NW(-x,+z), 2 SE(+x,-z), 3 SW(-x,-z).
+static func quadrant_of(point: Vector2, center: Vector2) -> int:
+	return (0 if point.x >= center.x else 1) + (0 if point.y >= center.y else 2)
+
+
+## Unit diagonal direction of [param quadrant] (see [method quadrant_of]).
+static func quadrant_dir(quadrant: int) -> Vector2:
+	var sx: float = 1.0 if (quadrant & 1) == 0 else -1.0
+	var sz: float = 1.0 if (quadrant & 2) == 0 else -1.0
+	return Vector2(sx, sz).normalized()
+
+
+## Map quadrants (ascending index) that hold no zone centroid in [param centers].
+static func uncovered_quadrants(centers: Array[Vector2], center: Vector2) -> Array[int]:
+	var covered: Dictionary = {}
+	for zone_center: Vector2 in centers:
+		covered[quadrant_of(zone_center, center)] = true
+	var open: Array[int] = []
+	for quadrant: int in range(4):
+		if not covered.has(quadrant):
+			open.append(quadrant)
+	return open
+
+
+## Deterministic local scan around the edge-band target of an uncovered
+## quadrant for a valid compact forest zone (caller's [param check] decides
+## validity). Returns Vector2.INF when no quadrant is uncovered or none fits.
+static func _try_cover_uncovered_quadrant(
+	definition: MapDefinition, centers: Array[Vector2], center: Vector2, edge_band: float, radius: float, check: Callable
+) -> Vector2:
+	var open: Array[int] = uncovered_quadrants(centers, center)
+	if open.is_empty():
+		return Vector2.INF
+	var half: Vector2 = definition.playable_bounds.size * 0.5
+	for quadrant: int in open:
+		var dir: Vector2 = quadrant_dir(quadrant)
+		var target: Vector2 = center + Vector2(dir.x * (half.x - edge_band * 0.56), dir.y * (half.y - edge_band * 0.56))
+		for span: float in [8.0, 16.0]:
+			var step: float = 1.0 if span <= 8.0 else 2.0
+			var best: Vector2 = Vector2.INF
+			var best_score: float = INF
+			var offset: float = -span
+			while offset <= span:
+				var offset_z: float = -span
+				while offset_z <= span:
+					var candidate: Vector2 = target + Vector2(offset, offset_z)
+					if quadrant_of(candidate, center) == quadrant and edge_depth(definition.playable_bounds, candidate) <= edge_band:
+						if bool(check.call(candidate, radius)):
+							var score: float = candidate.distance_squared_to(target)
+							if score < best_score:
+								best_score = score
+								best = candidate
+					offset_z += step
+				offset += step
+			if best != Vector2.INF:
+				return best
+	return Vector2.INF
 
 
 static func _forest_zone_ok(
@@ -564,7 +723,9 @@ static func _forest_zone_ok(
 	existing_centers: Array[Vector2],
 	existing_radii: Array[float],
 	limits: Rect2,
-	edge_band: float
+	edge_band: float,
+	min_zone_spacing: float = 9.0,
+	spawn_clearance: float = 4.8
 ) -> bool:
 	if not limits.has_point(candidate):
 		return false
@@ -582,12 +743,12 @@ static func _forest_zone_ok(
 	# decorative tree ring fits (at most a tiny overhang is clipped).
 	if not bounds.grow(-(radius - 1.9)).has_point(candidate):
 		return false
-	if candidate.distance_to(spawn) < radius + 4.8 or candidate.distance_to(opposing) < radius + 4.8:
+	if candidate.distance_to(spawn) < radius + spawn_clearance or candidate.distance_to(opposing) < radius + spawn_clearance:
 		return false
 	if candidate.distance_to(definition.water_center) < maxf(7.0, definition.water_radius + radius + 0.8):
 		return false
 	for index: int in range(existing_centers.size()):
-		if candidate.distance_to(existing_centers[index]) < maxf(9.0, radius + existing_radii[index] + 0.4):
+		if candidate.distance_to(existing_centers[index]) < maxf(min_zone_spacing, radius + existing_radii[index] + 0.3):
 			return false
 	# The compact choppable-tree core (radius <= 3.7 m) must sit on dry land,
 	# clear of ridge cores, pass pinch, fords, water and the playable inset.
@@ -645,7 +806,6 @@ static func get_forest_zones(definition: MapDefinition) -> Array[Dictionary]:
 	var zones: Array[Dictionary] = []
 	if definition == null:
 		return zones
-	var seed_value: int = absi(definition.terrain_seed)
 	for index: int in range(definition.forest_centers.size()):
 		var radius: float = 5.0
 		if index < definition.forest_radii.size():
@@ -657,48 +817,149 @@ static func get_forest_zones(definition: MapDefinition) -> Array[Dictionary]:
 				theme = parsed
 		else:
 			theme = StringName(_pick_forest_themes(definition.terrain_seed)[index % 3])
-		var species: Array[StringName] = [theme]
-		var primary_index: int = SPECIES_ORDER.find(theme)
-		var secondary: StringName = SPECIES_ORDER[(primary_index + 1 + (seed_value % 2)) % SPECIES_ORDER.size()]
-		if not species.has(secondary):
-			species.append(secondary)
-		if theme != &"maple" and not species.has(&"maple") and (seed_value + index * 3) % 5 == 0:
-			species.append(&"maple")
-		zones.append({
-			"center": definition.forest_centers[index],
-			"radius": radius,
-			"theme": theme,
-			"species": species,
-		})
+		zones.append(_forest_zone_dict(definition, index, definition.forest_centers[index], radius, theme))
+	# Legacy authored maps (e.g. data/maps/test_valley.tres) store fewer forest
+	# zones than the biome profile's woodline count needs. Synthesize
+	# deterministic supplemental woodlines without mutating the resource.
+	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
+	var zones_per_player: int = MapBiomeProfile.zones_per_player(profile)
+	var required: int = zones_per_player * definition.get_spawn_count()
+	if not zones.is_empty() and zones.size() < required:
+		for extra: Dictionary in _synthesize_woodline_zones(definition, zones, required, zones_per_player):
+			zones.append(extra)
 	return zones
+
+
+static func _forest_zone_dict(definition: MapDefinition, index: int, center: Vector2, radius: float, theme: StringName) -> Dictionary:
+	var seed_value: int = absi(definition.terrain_seed)
+	var species: Array[StringName] = [theme]
+	var primary_index: int = SPECIES_ORDER.find(theme)
+	var secondary: StringName = SPECIES_ORDER[(primary_index + 1 + (seed_value % 2)) % SPECIES_ORDER.size()]
+	if not species.has(secondary):
+		species.append(secondary)
+	if theme != &"maple" and not species.has(&"maple") and (seed_value + index * 3) % 5 == 0:
+		species.append(&"maple")
+	return {
+		"center": center,
+		"radius": radius,
+		"theme": theme,
+		"species": species,
+	}
+
+
+## Deterministic supplemental woodlines for definitions whose stored forest
+## zones are fewer than WOODLINE_ZONES_PER_PLAYER * spawn count (authored
+## Test Valley). Uses the same placement rules as generated duel maps.
+static func _synthesize_woodline_zones(
+	definition: MapDefinition, existing: Array[Dictionary], required: int, zones_per_player: int = WOODLINE_ZONES_PER_PLAYER
+) -> Array[Dictionary]:
+	var added: Array[Dictionary] = []
+	var centers: Array[Vector2] = []
+	var radii: Array[float] = []
+	for zone: Dictionary in existing:
+		centers.append(zone["center"] as Vector2)
+		radii.append(float(zone["radius"]))
+	var spawn_count: int = definition.get_spawn_count()
+	if spawn_count < 2:
+		return added
+	var spawns: Array[Vector2] = []
+	var spawn_list: Array[Vector2] = []
+	for index: int in range(spawn_count):
+		spawns.append(definition.get_spawn_xz(index))
+		spawn_list.append(definition.get_spawn_xz(index))
+	var bounds: Rect2 = definition.playable_bounds
+	var center: Vector2 = bounds.position + bounds.size * 0.5
+	var limits: Rect2 = bounds.grow(-2.5)
+	var edge_band: float = minf(bounds.size.x, bounds.size.y) * FOREST_EDGE_BAND_FRACTION
+	var seed_value: int = absi(definition.terrain_seed)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("bannerfall.woodline_supplement.%d" % seed_value)
+	var offsets: Array[float] = woodline_sector_offsets(spawn_count)
+	var themes: Array[String] = _pick_forest_themes(definition.terrain_seed)
+	for spawn_index: int in range(spawn_count):
+		var origin: Vector2 = spawns[spawn_index]
+		var assigned: Array[Vector2] = []
+		for zone: Dictionary in existing:
+			var zone_center: Vector2 = zone["center"] as Vector2
+			var nearest: int = 0
+			var nearest_distance: float = INF
+			for other_index: int in range(spawn_count):
+				var d: float = zone_center.distance_to(spawns[other_index])
+				if d < nearest_distance:
+					nearest_distance = d
+					nearest = other_index
+			if nearest == spawn_index:
+				assigned.append(zone_center)
+		for extra: Dictionary in added:
+			var extra_center: Vector2 = extra["center"] as Vector2
+			var nearest: int = 0
+			var nearest_distance: float = INF
+			for other_index: int in range(spawn_count):
+				var d: float = extra_center.distance_to(spawns[other_index])
+				if d < nearest_distance:
+					nearest_distance = d
+					nearest = other_index
+			if nearest == spawn_index:
+				assigned.append(extra_center)
+		var missing: int = zones_per_player - assigned.size()
+		if missing <= 0:
+			continue
+		var away: Vector2 = origin - center
+		var base_angle: float = atan2(away.y, away.x) if away.length_squared() > 0.0001 else 0.0
+		# Fill the emptiest angular sectors first.
+		var order: Array[int] = [0, 1, 2]
+		var angles_to_existing: Array[float] = []
+		for zone_center: Vector2 in assigned:
+			var delta: Vector2 = zone_center - origin
+			angles_to_existing.append(atan2(delta.y, delta.x))
+		order.sort_custom(func(a: int, b: int) -> bool:
+			return _sector_gap(base_angle + offsets[a], angles_to_existing) > _sector_gap(base_angle + offsets[b], angles_to_existing)
+		)
+		var placed_here: int = 0
+		for slot: int in range(order.size()):
+			if placed_here >= missing:
+				break
+			var sector_index: int = order[slot]
+			var radius: float = rng.randf_range(FOREST_RADIUS_HOME.x, FOREST_RADIUS_HOME.y) if sector_index == 0 else rng.randf_range(FOREST_RADIUS_SIDE.x, FOREST_RADIUS_SIDE.y)
+			var place_check := func(candidate: Vector2, zone_radius: float) -> bool:
+				for existing_spawn: Vector2 in spawn_list:
+					if existing_spawn.distance_to(candidate) < zone_radius + 4.8:
+						return false
+				for ridge: Vector2 in definition.ridge_centers:
+					if candidate.distance_to(ridge) < definition.ridge_radius + zone_radius + 0.6:
+						return false
+				return _forest_zone_ok(definition, candidate, zone_radius, spawns[0], spawns[1], centers, radii, limits, edge_band, 7.6)
+			var candidate: Vector2 = _try_place_woodline(origin, base_angle, offsets[sector_index], radius, sector_index == 0, spawn_count, place_check, rng)
+			if candidate == Vector2.INF:
+				continue
+			centers.append(candidate)
+			radii.append(radius)
+			var placed_delta: Vector2 = candidate - origin
+			angles_to_existing.append(atan2(placed_delta.y, placed_delta.x))
+			var index: int = existing.size() + added.size()
+			var zone: Dictionary = _forest_zone_dict(definition, index, candidate, radius, StringName(themes[index % themes.size()]))
+			added.append(zone)
+			placed_here += 1
+	return added
+
+
+static func _sector_gap(sector_angle: float, existing_angles: Array[float]) -> float:
+	if existing_angles.is_empty():
+		return PI
+	var best: float = PI
+	for angle: float in existing_angles:
+		var delta: float = absf(wrapf(sector_angle - angle, -PI, PI))
+		best = minf(best, delta)
+	return best
 
 
 ## Deterministic node layout derived from the definition alone. Always returns
 ## fresh dictionaries/arrays (safe for callers to mutate). Schema:
 ## `{kind: StringName, pos: Vector2, amount: int}` (+ `variant` for trees).
 static func build_resource_layout(definition: MapDefinition) -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
 	if definition == null:
-		return result
-	if MultiplayerMapBuilder.is_multi_layout(definition):
-		return MultiplayerMapBuilder.build_resource_layout(definition)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("bannerfall.layout.%d" % definition.terrain_seed)
-	var spawn := Vector2(definition.spawn_position.x, definition.spawn_position.z)
-	var opposing := _opposing_xz(definition)
-	var spawns: Array[Vector2] = [spawn, opposing]
-	var placed: Array[Vector2] = []
-	var zones: Array[Dictionary] = get_forest_zones(definition)
-	_place_trees(result, placed, definition, zones, spawns, rng)
-	_place_wood_stacks(result, placed, definition, zones, spawns, rng)
-	_place_stone(result, placed, definition, spawns, rng)
-	_place_gold(result, placed, definition, spawns, rng)
-	_place_berries(result, placed, definition, zones, spawns, rng)
-	_place_sheep(result, placed, definition, spawns, rng)
-	_place_deer(result, placed, definition, zones, spawns, rng)
-	_place_boars(result, placed, definition, zones, spawns, rng)
-	_place_fish(result, placed, definition, rng)
-	return result
+		return []
+	return MapResourceLayout.build(definition, get_forest_zones(definition))
 
 
 static func _opposing_xz(definition: MapDefinition) -> Vector2:
@@ -731,460 +992,6 @@ static func _tree_species_sequence(species: Array, rng: RandomNumberGenerator) -
 		sequence[index] = sequence[swap_index]
 		sequence[swap_index] = temp
 	return sequence
-
-
-static func _place_trees(
-	result: Array[Dictionary],
-	placed: Array[Vector2],
-	definition: MapDefinition,
-	zones: Array[Dictionary],
-	spawns: Array[Vector2],
-	rng: RandomNumberGenerator
-) -> void:
-	for zone_index: int in range(zones.size()):
-		var zone: Dictionary = zones[zone_index]
-		var center: Vector2 = zone["center"]
-		var radius: float = float(zone["radius"]) - TREE_INNER_INSET
-		var species: Array = zone["species"]
-		var sequence: Array[StringName] = _tree_species_sequence(species, rng)
-		# Prefer a compact cluster (centre + 7-ring) so the decorative canopy
-		# builder has room for its outer ring of non-choppable forest trees.
-		var zone_trees: Array[Vector2] = _fallback_tree_cluster(definition, center, radius, placed, spawns, zone_index)
-		if zone_trees.size() == TREES_PER_ZONE:
-			for point: Vector2 in zone_trees:
-				placed.append(point)
-		else:
-			zone_trees = []
-			for _slot: int in range(TREES_PER_ZONE):
-				var point: Vector2 = _pick_tree_position(definition, center, radius, zone_trees, placed, spawns, rng)
-				if point == Vector2.INF:
-					break
-				zone_trees.append(point)
-				placed.append(point)
-			if zone_trees.size() < TREES_PER_ZONE:
-				for leftover: Vector2 in zone_trees:
-					placed.erase(leftover)
-				zone_trees = _fallback_tree_cluster(definition, center, radius, placed, spawns, zone_index)
-				for point: Vector2 in zone_trees:
-					placed.append(point)
-		for slot: int in range(zone_trees.size()):
-			var variant: StringName = sequence[slot % sequence.size()]
-			var amount_range: Vector2i = SPECIES_AMOUNTS[variant] as Vector2i
-			result.append({
-				"kind": &"tree",
-				"pos": zone_trees[slot],
-				"amount": rng.randi_range(amount_range.x, amount_range.y),
-				"variant": variant,
-			})
-
-
-static func _pick_tree_position(
-	definition: MapDefinition,
-	center: Vector2,
-	radius: float,
-	zone_trees: Array[Vector2],
-	placed: Array[Vector2],
-	spawns: Array[Vector2],
-	rng: RandomNumberGenerator
-) -> Vector2:
-	for _attempt: int in range(320):
-		var angle: float = rng.randf_range(0.0, TAU)
-		var distance: float = sqrt(rng.randf()) * radius
-		var point: Vector2 = center + Vector2(cos(angle), sin(angle)) * distance
-		if _tree_spot_ok(definition, point, zone_trees, placed, spawns):
-			return point
-	return Vector2.INF
-
-
-static func _tree_spot_ok(
-	definition: MapDefinition,
-	point: Vector2,
-	zone_trees: Array[Vector2],
-	placed: Array[Vector2],
-	spawns: Array[Vector2]
-) -> bool:
-	if not _land_node_ok(definition, point, placed, spawns, TREE_SPAWN_CLEARANCE):
-		return false
-	var nearest_zone: float = INF
-	for tree: Vector2 in zone_trees:
-		var distance: float = point.distance_to(tree)
-		if distance < 2.4:
-			return false
-		nearest_zone = minf(nearest_zone, distance)
-	if not zone_trees.is_empty() and nearest_zone > 3.2:
-		return false
-	return true
-
-
-## Structured packing: centre + 7-ring first (compact cluster leaves an outer
-## ring for decorative trees), then an 8-ring fallback.
-static func _fallback_tree_cluster(
-	definition: MapDefinition,
-	center: Vector2,
-	radius: float,
-	placed: Array[Vector2],
-	spawns: Array[Vector2],
-	zone_index: int
-) -> Array[Vector2]:
-	var empty: Array[Vector2] = []
-	var ring_radius_min: float = 2.4 / (2.0 * sin(PI / 8.0)) + 0.06
-	var ring_radius_max: float = 3.2 / (2.0 * sin(PI / 8.0)) - 0.03
-	var ring7_min: float = 2.4 / (2.0 * sin(PI / 7.0)) + 0.06
-	var ring7_max: float = 3.17
-	var offsets: Array[Vector2] = [
-		Vector2.ZERO, Vector2(0.5, 0.0), Vector2(-0.5, 0.0), Vector2(0.0, 0.5),
-		Vector2(0.0, -0.5), Vector2(0.35, 0.35), Vector2(-0.35, 0.35),
-		Vector2(0.35, -0.35), Vector2(-0.35, -0.35),
-	]
-	for pattern: int in [1, 0]:
-		for fraction: float in [1.0, 0.9, 0.8, 0.7, 0.62]:
-			var ring_radius: float = minf(radius * fraction, radius)
-			if pattern == 0:
-				ring_radius = clampf(ring_radius, ring_radius_min, ring_radius_max)
-			else:
-				ring_radius = clampf(ring_radius, ring7_min, minf(maxf(radius - 0.4, ring7_min), ring7_max))
-				if ring_radius >= radius:
-					continue
-			for rotation_step: int in range(16):
-				var base_angle: float = TAU * float(rotation_step) / 16.0 + float(zone_index) * 0.37
-				for offset: Vector2 in offsets:
-					var cluster_center: Vector2 = center + offset
-					var points: Array[Vector2] = []
-					var valid: bool = true
-					var count: int = 8 if pattern == 0 else 7
-					if pattern == 1:
-						var center_point: Vector2 = cluster_center
-						if center_point.distance_to(center) > radius:
-							valid = false
-						elif not _tree_spot_ok(definition, center_point, empty, placed, spawns):
-							valid = false
-						else:
-							points.append(center_point)
-					if not valid:
-						continue
-					for index: int in range(count):
-						var angle: float = base_angle + TAU * float(index) / float(count)
-						var point: Vector2 = cluster_center + Vector2(cos(angle), sin(angle)) * ring_radius
-						if point.distance_to(center) > radius:
-							valid = false
-							break
-						if not _tree_spot_ok(definition, point, points, placed, spawns):
-							valid = false
-							break
-						points.append(point)
-					if valid and points.size() == TREES_PER_ZONE:
-						return points
-	return []
-
-
-static func _land_node_ok(
-	definition: MapDefinition,
-	point: Vector2,
-	placed: Array[Vector2],
-	spawns: Array[Vector2],
-	spawn_clearance: float = SPAWN_NODE_CLEARANCE
-) -> bool:
-	if not definition.playable_bounds.grow(-LAND_INSET).has_point(point):
-		return false
-	if TerrainShape.is_water(definition, point.x, point.y, 0.0):
-		return false
-	if TerrainShape.is_ford(definition, point.x, point.y):
-		return false
-	for ridge: Vector2 in definition.ridge_centers:
-		if point.distance_to(ridge) <= definition.ridge_radius * 0.5:
-			return false
-	for pass_point: Vector2 in definition.pass_points:
-		if point.distance_to(pass_point) < 1.1:
-			return false
-	for spawn: Vector2 in spawns:
-		if point.distance_to(spawn) < spawn_clearance:
-			return false
-	for other: Vector2 in placed:
-		if point.distance_to(other) < NODE_SPACING:
-			return false
-	return true
-
-
-static func _place_wood_stacks(
-	result: Array[Dictionary],
-	placed: Array[Vector2],
-	definition: MapDefinition,
-	zones: Array[Dictionary],
-	spawns: Array[Vector2],
-	rng: RandomNumberGenerator
-) -> void:
-	for side: int in range(2):
-		var origin: Vector2 = spawns[side]
-		var target: Vector2 = _nearest_zone_center(zones, origin, definition)
-		var toward: Vector2 = target - origin
-		var base_angle: float = atan2(toward.y, toward.x) if toward.length_squared() > 0.01 else float(side) * PI
-		for _stack: int in range(2):
-			for attempt: int in range(260):
-				var spread: float = 0.55 + float(attempt) * 0.004
-				var angle: float = base_angle + rng.randf_range(-spread, spread)
-				var distance: float = rng.randf_range(4.8, 8.6)
-				var candidate: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
-				if candidate.distance_to(origin) < 4.5 or candidate.distance_to(origin) > 8.9:
-					continue
-				if not _land_node_ok(definition, candidate, placed, spawns, 4.4):
-					continue
-				placed.append(candidate)
-				result.append({"kind": &"wood", "pos": candidate, "amount": rng.randi_range(110, 140)})
-				break
-
-
-static func _nearest_zone_center(zones: Array[Dictionary], from: Vector2, definition: MapDefinition) -> Vector2:
-	var best: Vector2 = definition.playable_bounds.position + definition.playable_bounds.size * 0.5
-	var best_distance: float = INF
-	for zone: Dictionary in zones:
-		var center: Vector2 = zone["center"]
-		var distance: float = from.distance_to(center)
-		if distance < best_distance:
-			best_distance = distance
-			best = center
-	return best
-
-
-static func _place_stone(
-	result: Array[Dictionary],
-	placed: Array[Vector2],
-	definition: MapDefinition,
-	spawns: Array[Vector2],
-	rng: RandomNumberGenerator
-) -> void:
-	var bounds: Rect2 = definition.playable_bounds
-	for index: int in range(4):
-		var point: Vector2 = _pick_stone_position(definition, placed, spawns, bounds, index, rng)
-		if point == Vector2.INF:
-			continue
-		placed.append(point)
-		result.append({"kind": &"stone", "pos": point, "amount": rng.randi_range(450, 550)})
-
-
-static func _pick_stone_position(
-	definition: MapDefinition,
-	placed: Array[Vector2],
-	spawns: Array[Vector2],
-	bounds: Rect2,
-	index: int,
-	rng: RandomNumberGenerator
-) -> Vector2:
-	var ridges: PackedVector2Array = definition.ridge_centers
-	for attempt: int in range(360):
-		var candidate: Vector2
-		if attempt < 160 and not ridges.is_empty() and index % 2 == 0:
-			var ridge: Vector2 = ridges[(index / 2) % ridges.size()]
-			var angle: float = rng.randf_range(0.0, TAU)
-			var distance: float = definition.ridge_radius * rng.randf_range(1.1, 1.7)
-			candidate = ridge + Vector2(cos(angle), sin(angle)) * distance
-		elif attempt < 240:
-			var side: int = (index + attempt) % 4
-			var along: float = rng.randf_range(0.1, 0.9)
-			if side == 0:
-				candidate = Vector2(bounds.position.x + 3.0, lerpf(bounds.position.y + 3.0, bounds.end.y - 3.0, along))
-			elif side == 1:
-				candidate = Vector2(bounds.end.x - 3.0, lerpf(bounds.position.y + 3.0, bounds.end.y - 3.0, along))
-			elif side == 2:
-				candidate = Vector2(lerpf(bounds.position.x + 3.0, bounds.end.x - 3.0, along), bounds.position.y + 3.0)
-			else:
-				candidate = Vector2(lerpf(bounds.position.x + 3.0, bounds.end.x - 3.0, along), bounds.end.y - 3.0)
-		else:
-			candidate = Vector2(
-				rng.randf_range(bounds.position.x + 2.4, bounds.end.x - 2.4),
-				rng.randf_range(bounds.position.y + 2.4, bounds.end.y - 2.4)
-			)
-		if _land_node_ok(definition, candidate, placed, spawns, 3.2):
-			return candidate
-	return Vector2.INF
-
-
-static func _place_gold(
-	result: Array[Dictionary],
-	placed: Array[Vector2],
-	definition: MapDefinition,
-	spawns: Array[Vector2],
-	rng: RandomNumberGenerator
-) -> void:
-	var bounds: Rect2 = definition.playable_bounds
-	var center: Vector2 = bounds.position + bounds.size * 0.5
-	for _index: int in range(4):
-		for _attempt: int in range(360):
-			var angle: float = rng.randf_range(0.0, TAU)
-			var distance: float = rng.randf_range(3.5, 13.0)
-			var candidate: Vector2 = center + Vector2(cos(angle), sin(angle)) * distance
-			if _land_node_ok(definition, candidate, placed, spawns, 3.6):
-				placed.append(candidate)
-				result.append({"kind": &"gold", "pos": candidate, "amount": rng.randi_range(500, 650)})
-				break
-
-
-static func _place_berries(
-	result: Array[Dictionary],
-	placed: Array[Vector2],
-	definition: MapDefinition,
-	zones: Array[Dictionary],
-	spawns: Array[Vector2],
-	rng: RandomNumberGenerator
-) -> void:
-	if zones.is_empty():
-		return
-	for index: int in range(4):
-		var point: Vector2 = Vector2.INF
-		for offset: int in range(zones.size()):
-			var zone: Dictionary = zones[(index + offset) % zones.size()]
-			var center: Vector2 = zone["center"]
-			var radius: float = float(zone["radius"])
-			for _attempt: int in range(240):
-				var angle: float = rng.randf_range(0.0, TAU)
-				var distance: float = radius + rng.randf_range(-0.8, 1.1)
-				var candidate: Vector2 = center + Vector2(cos(angle), sin(angle)) * distance
-				if _land_node_ok(definition, candidate, placed, spawns, 3.6):
-					point = candidate
-					break
-			if point != Vector2.INF:
-				break
-		if point == Vector2.INF:
-			continue
-		placed.append(point)
-		result.append({"kind": &"berry", "pos": point, "amount": rng.randi_range(320, 380)})
-
-
-static func _place_sheep(
-	result: Array[Dictionary],
-	placed: Array[Vector2],
-	definition: MapDefinition,
-	spawns: Array[Vector2],
-	rng: RandomNumberGenerator
-) -> void:
-	for side: int in range(2):
-		var origin: Vector2 = spawns[side]
-		for _sheep: int in range(3):
-			for attempt: int in range(360):
-				var angle: float = rng.randf_range(0.0, TAU)
-				var distance: float = rng.randf_range(4.2, 7.0) if attempt < 220 else rng.randf_range(4.0, 7.4)
-				var candidate: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
-				if not _land_node_ok(definition, candidate, placed, spawns, 4.0):
-					continue
-				placed.append(candidate)
-				result.append({"kind": &"sheep", "pos": candidate, "amount": 110})
-				break
-
-
-static func _place_deer(
-	result: Array[Dictionary],
-	placed: Array[Vector2],
-	definition: MapDefinition,
-	zones: Array[Dictionary],
-	spawns: Array[Vector2],
-	rng: RandomNumberGenerator
-) -> void:
-	var bounds: Rect2 = definition.playable_bounds
-	for _herd: int in range(2):
-		for _attempt: int in range(360):
-			var herd_center := Vector2(
-				rng.randf_range(bounds.position.x + 4.5, bounds.end.x - 4.5),
-				rng.randf_range(bounds.position.y + 4.5, bounds.end.y - 4.5)
-			)
-			if not _is_meadow(definition, herd_center, zones, spawns):
-				continue
-			var herd_angle: float = rng.randf_range(0.0, PI)
-			var offset := Vector2(cos(herd_angle), sin(herd_angle)) * 1.5
-			var p1: Vector2 = herd_center + offset
-			var p2: Vector2 = herd_center - offset
-			if not _land_node_ok(definition, p1, placed, spawns, 4.0):
-				continue
-			if p1.distance_to(p2) < NODE_SPACING or not _land_node_ok(definition, p2, placed, spawns, 4.0):
-				continue
-			if p2.distance_to(p1) < NODE_SPACING:
-				continue
-			placed.append(p1)
-			placed.append(p2)
-			result.append({"kind": &"deer", "pos": p1, "amount": 150})
-			result.append({"kind": &"deer", "pos": p2, "amount": 150})
-			break
-
-
-static func _is_meadow(
-	definition: MapDefinition, point: Vector2, zones: Array[Dictionary], spawns: Array[Vector2]
-) -> bool:
-	if TerrainShape.is_water(definition, point.x, point.y, -1.2) or TerrainShape.is_ford(definition, point.x, point.y):
-		return false
-	for spawn: Vector2 in spawns:
-		if point.distance_to(spawn) < 12.5:
-			return false
-	for ridge: Vector2 in definition.ridge_centers:
-		if point.distance_to(ridge) < definition.ridge_radius * 0.7:
-			return false
-	for zone: Dictionary in zones:
-		var zone_center: Vector2 = zone["center"]
-		if point.distance_to(zone_center) < float(zone["radius"]) + 1.2:
-			return false
-	return definition.playable_bounds.grow(-3.2).has_point(point)
-
-
-static func _place_boars(
-	result: Array[Dictionary],
-	placed: Array[Vector2],
-	definition: MapDefinition,
-	zones: Array[Dictionary],
-	spawns: Array[Vector2],
-	rng: RandomNumberGenerator
-) -> void:
-	if zones.is_empty():
-		return
-	for index: int in range(2):
-		var point: Vector2 = Vector2.INF
-		for offset: int in range(zones.size()):
-			var zone: Dictionary = zones[(zones.size() - 1 - index - offset + zones.size() * 2) % zones.size()]
-			var center: Vector2 = zone["center"]
-			var radius: float = float(zone["radius"])
-			for _attempt: int in range(260):
-				var angle: float = rng.randf_range(0.0, TAU)
-				var distance: float = radius + rng.randf_range(-0.5, 1.0)
-				var candidate: Vector2 = center + Vector2(cos(angle), sin(angle)) * distance
-				if _land_node_ok(definition, candidate, placed, spawns, 4.0):
-					point = candidate
-					break
-			if point != Vector2.INF:
-				break
-		if point == Vector2.INF:
-			continue
-		placed.append(point)
-		result.append({"kind": &"boar", "pos": point, "amount": 200})
-
-
-static func _place_fish(
-	result: Array[Dictionary],
-	placed: Array[Vector2],
-	definition: MapDefinition,
-	rng: RandomNumberGenerator
-) -> void:
-	if definition.water_radius <= 0.0:
-		return
-	var max_radius: float = definition.water_radius - 1.2
-	if max_radius <= 0.2:
-		return
-	for _index: int in range(3):
-		for attempt: int in range(600):
-			var angle: float = rng.randf_range(0.0, TAU)
-			var distance: float = sqrt(rng.randf()) * maxf(max_radius - 0.25, 0.1)
-			if attempt > 300:
-				distance = rng.randf_range(0.5, maxf(max_radius - 0.25, 0.6))
-			var candidate: Vector2 = definition.water_center + Vector2(cos(angle), sin(angle)) * distance
-			if candidate.distance_to(definition.water_center) > max_radius:
-				continue
-			if not TerrainShape.is_water(definition, candidate.x, candidate.y, 0.8):
-				continue
-			var too_close: bool = false
-			for other: Vector2 in placed:
-				if candidate.distance_to(other) < 2.3:
-					too_close = true
-					break
-			if too_close:
-				continue
-			placed.append(candidate)
-			result.append({"kind": &"fish", "pos": candidate, "amount": 400})
-			break
 
 
 ## Grid BFS for a >= 5 m wide dry open corridor from [param origin] to the
@@ -1273,21 +1080,21 @@ static func _layout_is_valid(definition: MapDefinition) -> bool:
 		return false
 	if definition.ridge_centers.size() < 2 or definition.pass_points.is_empty():
 		return false
-	if definition.forest_centers.size() != TREE_ZONE_COUNT:
+	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, &"mainland")
+	var expected_zones: int = MapBiomeProfile.zones_per_player(profile) * 2
+	if definition.forest_centers.size() != expected_zones:
 		return false
+	var expected: Dictionary = MapBiomeProfile.expected_counts(definition)
 	var layout: Array[Dictionary] = build_resource_layout(definition)
-	if layout.size() != NODE_TOTAL:
+	if layout.size() != MapResourceLayout.expected_total(expected):
 		return false
-	var tree_count: int = 0
-	var wood_count: int = 0
+	var counts: Dictionary = {}
 	for entry: Dictionary in layout:
 		var kind: StringName = entry["kind"] as StringName
-		if kind == &"tree":
-			tree_count += 1
-		elif kind == &"wood":
-			wood_count += 1
-	if tree_count != TREE_ZONE_COUNT * TREES_PER_ZONE or wood_count != 4:
-		return false
+		counts[kind] = int(counts.get(kind, 0)) + 1
+	for kind: StringName in expected.keys():
+		if int(counts.get(kind, 0)) != int(expected[kind]):
+			return false
 	if not _corridors_open(definition, Vector2(definition.spawn_position.x, definition.spawn_position.z)):
 		return false
 	var opposing: Vector2 = Vector2(definition.opposing_spawn.x, definition.opposing_spawn.z)

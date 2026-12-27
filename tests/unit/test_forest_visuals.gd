@@ -7,7 +7,7 @@ const KNOWN_SPECIES: Array[StringName] = [&"pine", &"oak", &"birch", &"maple"]
 const TREE_MIN_SPACING: float = 1.6
 const CHOP_CLEARANCE: float = 1.6
 const SPAWN_CLEARANCE: float = 4.2
-# Detailed `resource.tree_*` species placeholders build 41-56 meshes each, so a
+# Detailed `resource.tree_*` species placeholders build 35-50 meshes each, so a
 # zone (up to 16 trees + 3 saplings + floor/undergrowth/logs) can reach ~1.1k.
 const MAX_NODES_PER_ZONE: int = 1200
 
@@ -190,6 +190,21 @@ func test_forests_contain_no_collision_physics_or_navigation_nodes() -> void:
 	# Only visual node types are used.
 	for node: Node in _all_nodes(forests):
 		assert_true(node is Node3D, "%s is a Node3D visual" % String(node.name))
+	# Decorative tree models stay neutral: no ribbon or ring wraps any trunk.
+	for zone: Node in forests.get_children():
+		var zone_3d: Node3D = zone as Node3D
+		var tree_figs: Array[Node3D] = []
+		tree_figs.append_array(_tree_nodes(zone_3d))
+		tree_figs.append_array(_sapling_nodes(zone_3d))
+		for tree: Node3D in tree_figs:
+			for node: Node in _all_nodes(tree):
+				assert_true(String(node.name) != "Ribbon" and String(node.name) != "RibbonRemnant", "decorative tree has no ribbon node (%s)" % String(node.name))
+				if node is MeshInstance3D:
+					var part: MeshInstance3D = node as MeshInstance3D
+					assert_false(part.mesh is TorusMesh, "decorative tree has no torus band around its trunk")
+					assert_true(part.material_override != null, "decorative tree part keeps a palette material")
+					if part.material_override != null:
+						assert_false(String(part.material_override.resource_name).begins_with("placeholder_team_blue"), "decorative tree carries no team-blue ribbon material")
 
 
 func test_exclusions_choppables_spawns_bounds_and_water() -> void:

@@ -278,3 +278,195 @@ static func _pair_rows(pairs: Array, widths: PackedFloat32Array) -> Array:
 		var pair: Vector2i = pairs[index] as Vector2i
 		rows.append({"a": pair.x, "b": pair.y, "width": widths[index] if index < widths.size() else 0.0})
 	return rows
+
+
+# --- Buildable-space metrics ------------------------------------------------
+
+## Building footprints probed by the buildable-space metric (square half-extent
+## in metres): house 2.2x2.2, production 3.3x3.3, town center 4.4x4.4 tiles.
+const BUILDABLE_FOOTPRINT_HALF: float = 1.1
+const STRUCTURE_FOOTPRINT_HALF: float = 1.65
+const LARGE_FOOTPRINT_HALF: float = 2.2
+const BUILDING_OBSTACLE_MARGIN: float = 0.25
+const BUILDING_NODE_CLEARANCE: float = 0.8
+const BUILDABLE_NODE_GRID: float = 4.0
+const CLEARING_SAMPLE_STEP: float = 1.1
+const CLEARING_SLOT_STEP: float = 1.3
+
+
+## Effective base clearing radius for a spawn (compressed on compact ocean
+## spawn islands, otherwise [constant MapBiomeProfile.CLEARING_RADIUS]).
+static func spawn_clearing_radius(definition: MapDefinition, spawn: Vector2) -> float:
+	return MapBiomeProfile.effective_clearing_radius(definition, spawn)
+
+
+## Spatial hash of non-fish layout nodes for fast building-clearance queries.
+static func build_layout_grid(layout: Array[Dictionary]) -> Dictionary:
+	var grid: Dictionary = {}
+	for entry: Dictionary in layout:
+		if (entry["kind"] as StringName) == &"fish":
+			continue
+		var point: Vector2 = entry["pos"] as Vector2
+		var cell := Vector2i(int(floor(point.x / BUILDABLE_NODE_GRID)), int(floor(point.y / BUILDABLE_NODE_GRID)))
+		if not grid.has(cell):
+			grid[cell] = [] as Array[Vector2]
+		(grid[cell] as Array[Vector2]).append(point)
+	return grid
+
+
+## Signed clearance to hard building obstacles (water, river unless on a ford,
+## and ridge hills). Forest canopies are represented by their resource tree
+## nodes instead of the zone disc, so narrow buildable pockets inside a
+## woodline halo are not double-counted as blocked.
+static func building_obstacle_clearance(definition: MapDefinition, point: Vector2) -> float:
+	var clearance: float = TerrainShape.water_distance(definition, point.x, point.y)
+	if definition.river_points.size() >= 2 and not TerrainShape.is_ford(definition, point.x, point.y):
+		clearance = minf(clearance, TerrainShape.river_distance(definition, point.x, point.y) - definition.river_width * 0.5)
+	for center: Vector2 in definition.ridge_centers:
+		clearance = minf(clearance, point.distance_to(center) - definition.ridge_radius)
+	return clearance
+
+
+## True when a square building footprint centred at [param center] stays inside
+## the playable bounds and clears water, river, fords, ridge hills and resource
+## nodes (tree nodes cover their own woodline canopy). [param node_grid] may be prebuilt with
+## [method build_layout_grid]; when empty the layout is scanned directly.
+static func is_site_buildable(
+	definition: MapDefinition,
+	layout: Array[Dictionary],
+	center: Vector2,
+	half_extent: float,
+	node_grid: Dictionary = {}
+) -> bool:
+	if definition == null:
+		return false
+	if not definition.playable_bounds.grow(-(half_extent + 0.4)).has_point(center):
+		return false
+	var diagonal: float = half_extent * 1.41421356
+	if building_obstacle_clearance(definition, center) < diagonal + BUILDING_OBSTACLE_MARGIN:
+		for ox: float in [-half_extent, 0.0, half_extent]:
+			for oz: float in [-half_extent, 0.0, half_extent]:
+				var sample := Vector2(center.x + ox, center.y + oz)
+				if is_hard_blocked(definition, sample) or TerrainShape.is_ford(definition, sample.x, sample.y):
+					return false
+				if building_obstacle_clearance(definition, sample) < BUILDING_OBSTACLE_MARGIN:
+					return false
+	var reach: float = half_extent + BUILDING_NODE_CLEARANCE
+	if node_grid.is_empty():
+		for entry: Dictionary in layout:
+			if (entry["kind"] as StringName) == &"fish":
+				continue
+			var node_pos: Vector2 = entry["pos"] as Vector2
+			if absf(node_pos.x - center.x) < reach and absf(node_pos.y - center.y) < reach:
+				return false
+		return true
+	var cell := Vector2i(int(floor(center.x / BUILDABLE_NODE_GRID)), int(floor(center.y / BUILDABLE_NODE_GRID)))
+	for dx: int in range(-1, 2):
+		for dy: int in range(-1, 2):
+			var bucket: Variant = node_grid.get(Vector2i(cell.x + dx, cell.y + dy), null)
+			if bucket == null:
+				continue
+			for node_pos: Vector2 in (bucket as Array[Vector2]):
+				if absf(node_pos.x - center.x) < reach and absf(node_pos.y - center.y) < reach:
+					return false
+	return true
+
+
+## Buildable-space report. Keys: clearing_radii, clearing_open_fractions,
+## min_clearing_radius, min_clearing_open_fraction, clearing_build_slots,
+## min_clearing_build_slots, buildable_area_fraction,
+## structure_buildable_area_fraction, large_buildable_area_fraction,
+## center_buildable_fraction.
+static func buildable_space(definition: MapDefinition, layout: Array[Dictionary] = []) -> Dictionary:
+	var result: Dictionary = {
+		"clearing_radii": [] as Array[float],
+		"clearing_open_fractions": [] as Array[float],
+		"min_clearing_radius": 0.0,
+		"min_clearing_open_fraction": 0.0,
+		"clearing_build_slots": [] as Array[int],
+		"min_clearing_build_slots": 0,
+		"buildable_area_fraction": 0.0,
+		"structure_buildable_area_fraction": 0.0,
+		"large_buildable_area_fraction": 0.0,
+		"center_buildable_fraction": 0.0,
+	}
+	if definition == null:
+		return result
+	var nodes: Array[Dictionary] = layout if not layout.is_empty() else []
+	var node_grid: Dictionary = build_layout_grid(nodes)
+	var spawn_count: int = definition.get_spawn_count()
+	var radii: Array[float] = []
+	var open_fractions: Array[float] = []
+	var slots: Array[int] = []
+	var min_radius: float = INF
+	var min_open: float = INF
+	var min_slots: int = 2147483647
+	for spawn_index: int in range(spawn_count):
+		var spawn: Vector2 = definition.get_spawn_xz(spawn_index)
+		var radius: float = spawn_clearing_radius(definition, spawn)
+		radii.append(radius)
+		min_radius = minf(min_radius, radius)
+		var clearing_total: int = 0
+		var clearing_open: int = 0
+		var slot_total: int = 0
+		var slot_buildable: int = 0
+		var steps: int = maxi(int(floor(radius / CLEARING_SAMPLE_STEP)), 1)
+		for row: int in range(-steps, steps + 1):
+			for col: int in range(-steps, steps + 1):
+				var offset := Vector2(float(col) * CLEARING_SAMPLE_STEP, float(row) * CLEARING_SAMPLE_STEP)
+				if offset.length() > radius:
+					continue
+				clearing_total += 1
+				if is_site_buildable(definition, nodes, spawn + offset, BUILDABLE_FOOTPRINT_HALF, node_grid):
+					clearing_open += 1
+				if offset.length() <= radius - CLEARING_SLOT_STEP:
+					slot_total += 1
+					if is_site_buildable(definition, nodes, spawn + offset, STRUCTURE_FOOTPRINT_HALF, node_grid):
+						slot_buildable += 1
+		var open_fraction: float = float(clearing_open) / float(maxi(clearing_total, 1))
+		open_fractions.append(open_fraction)
+		slots.append(slot_buildable)
+		min_open = minf(min_open, open_fraction)
+		min_slots = mini(min_slots, slot_buildable)
+	result["clearing_radii"] = radii
+	result["clearing_open_fractions"] = open_fractions
+	result["min_clearing_radius"] = 0.0 if min_radius == INF else min_radius
+	result["min_clearing_open_fraction"] = 0.0 if min_open == INF else min_open
+	result["clearing_build_slots"] = slots
+	result["min_clearing_build_slots"] = 0 if min_slots == 2147483647 else min_slots
+	# Whole-map sample grid for small, production and town-center footprints.
+	var bounds: Rect2 = definition.playable_bounds
+	var plain_radius: float = central_plain_radius(definition)
+	var center: Vector2 = bounds.position + bounds.size * 0.5
+	var step: float = maxf(MIN_SAMPLE_STEP, maxf(bounds.size.x, bounds.size.y) / OPEN_SAMPLE_TARGET)
+	var cols: int = maxi(int(floor(bounds.size.x / step)), 1)
+	var rows: int = maxi(int(floor(bounds.size.y / step)), 1)
+	var total: int = 0
+	var small_ok: int = 0
+	var structure_ok: int = 0
+	var large_ok: int = 0
+	var plain_total: int = 0
+	var plain_ok: int = 0
+	for row: int in range(rows):
+		var z: float = bounds.position.y + (float(row) + 0.5) * step
+		for col: int in range(cols):
+			var x: float = bounds.position.x + (float(col) + 0.5) * step
+			var point := Vector2(x, z)
+			total += 1
+			var small: bool = is_site_buildable(definition, nodes, point, BUILDABLE_FOOTPRINT_HALF, node_grid)
+			if small:
+				small_ok += 1
+				if is_site_buildable(definition, nodes, point, STRUCTURE_FOOTPRINT_HALF, node_grid):
+					structure_ok += 1
+					if is_site_buildable(definition, nodes, point, LARGE_FOOTPRINT_HALF, node_grid):
+						large_ok += 1
+			if point.distance_to(center) <= plain_radius:
+				plain_total += 1
+				if is_site_buildable(definition, nodes, point, STRUCTURE_FOOTPRINT_HALF, node_grid):
+					plain_ok += 1
+	var inv_total: float = 1.0 / float(maxi(total, 1))
+	result["buildable_area_fraction"] = float(small_ok) * inv_total
+	result["structure_buildable_area_fraction"] = float(structure_ok) * inv_total
+	result["large_buildable_area_fraction"] = float(large_ok) * inv_total
+	result["center_buildable_fraction"] = float(plain_ok) / float(maxi(plain_total, 1))
+	return result

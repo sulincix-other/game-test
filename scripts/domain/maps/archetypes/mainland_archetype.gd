@@ -16,7 +16,7 @@ func get_description() -> String:
 
 
 func get_tags() -> PackedStringArray:
-	return PackedStringArray(["Ova", "Göl", "Nehir", "Geniş geçit"])
+	return PackedStringArray(["Plains", "Lake", "River", "Wide fords"])
 
 
 func get_preview() -> Dictionary:
@@ -28,6 +28,12 @@ func get_preview() -> Dictionary:
 			Vector2(0.86, -0.22), Vector2(0.62, -0.42), Vector2(0.74, -0.72), Vector2(0.5, -0.9),
 		]),
 		"accent": Color(0.42, 0.68, 0.44),
+		"biome": &"meadow",
+		"biome_label": "Meadow",
+		"land_color": Color(0.45, 0.66, 0.38),
+		"water_color": Color(0.27, 0.52, 0.72),
+		"features": ["Open central plain", "Lake and corner river", "Wide fords", "Three woodlines per base", "Contested mid-map gold"],
+		"recommended_players": "2–8",
 	}
 
 

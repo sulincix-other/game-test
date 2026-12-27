@@ -9,11 +9,11 @@ margin leaking through).
 
 | File | Change |
 |---|---|
-| `scripts/presentation/bounds/map_edge_void.gd` (new) | `MapEdgeVoid` presentation node: procedural black void ring around `playable_bounds`, hides map `Backdrop` and out-of-bounds scenery, rebuilds on map changes. Pure visuals (no collision, no `_process`). |
+| `scripts/presentation/bounds/map_edge_void.gd` | `MapEdgeVoid` presentation node: procedural black void ring around `playable_bounds`, hides map `Backdrop` and out-of-bounds scenery, rebuilds on map changes. Pure visuals (no collision, no `_process`). Flush path starts black directly on the terrain edge when `playable_bounds == ground rect` (`get_margin() == 0`, `is_flush() == true`); legacy hidden-rim margin cover path retained for synthetic/smaller-playable definitions. |
 | `scripts/application/services/skirmish_world.gd` | Authoritative bounds clamps: `clamp_entity_to_bounds()`, `enforce_world_bounds()`, clamped `request_hero_move_input`, `snap_unit_to_ground`, `_push_units_out_of_completed_wall`, spawn helpers (`_spawn_unit_with_definition`, `_spawn_resource_node`), `_tick_units` + `advance` enforcement. |
 | `scripts/application/services/skirmish_worker_service.gd` | Worker waypoint/direct movement clamps to `MOVE_BOUNDS_INSET` before snapping to ground. |
 | `scripts/presentation/skirmish/skirmish_match.gd` | Attaches `MapEdgeVoid` as a sibling of the map after backend config/start; `get_map_edge_void()` accessor. Preserved SETUP wiring untouched. |
-| `tests/integration/test_map_bounds_void.gd` (new) | 8 headless integration tests (input clamp, orders/chase/rally, long simulation incl. ship+sheep, placement/wall line rejection, void material/mesh contract, dynamic geometry presets, rebuild follow, camera edges). |
+| `tests/integration/test_map_bounds_void.gd` | 8 headless integration tests (input clamp, orders/chase/rally, long simulation incl. ship+sheep, placement/wall line rejection, void material/mesh contract, flush + legacy geometry presets, rebuild follow incl. flush↔legacy, camera edges). Updated for full-ground authored bounds (`world/map/void` bounds == ground rect, flush perimeter math, synthetic legacy margin path). |
 | `docs/integration/map_bounds_void.md` (new) | This document. |
 
 No edits were needed in `skirmish_input_controller.gd`, `skirmish_build_placer.gd`,
@@ -53,18 +53,35 @@ Clamp points:
   `TestValleyMap._clear_generated()` frees non-`NavigationRegion3D` map
   children on rebuild. `bind()` dynamically connects to the map's `map_ready`
   signal and rebuilds for the new definition.
-- **Geometry**: rectangular ring fan around `playable_bounds`; inner loop sits
-  exactly on the bounds perimeter (sampled every ~0.75 m), margin rings step
-  1 m out to `cover_offset = margin + 0.75` where `margin = max distance from
-  bounds to terrain ground edge`. Each perimeter sample height is the maximum
-  of `TerrainShape.height_at` along its outward ray up to the next ring, plus
-  0.045, and floored by `definition.water_level + 0.045` when the definition
-  has water (`has_water()` or non-empty `extra_water_radii`). Outer rings
-  continue at +[2, 5, 12, 30, 70, 160, 360, 800, 1600, 3200] m with a 0.015
-  slope so the black reaches the camera far-plane horizon (RTS and third-person
-  cameras both use far = 400). Nothing is hard-coded to Test Valley: all sizes,
-  bounds, water and terrain come from the `MapDefinition` (archetype-agnostic,
-  ready for ocean/island definitions).
+- **Flush geometry (authored baseline)**: every `MapSizePreset` and
+  `data/maps/test_valley.tres` now sets `playable_bounds = Rect2(-ground_size *
+  0.5, ground_size)` (`playable_size == ground_size`, no hidden rim). When the
+  raw rim `max distance from playable_bounds to the terrain ground edge` is
+  `<= FLUSH_MARGIN_EPSILON` (0.001 m), `MapEdgeVoid` builds the flush layout:
+  `get_margin() == 0.0`, `is_flush() == true`, inner loop exactly on the real
+  terrain edge (sampled every ~0.75 m), and outer rings starting immediately at
+  +2 m with no margin/cover ring or cover pad. `get_outer_extent()` is 3200 m.
+  Inner-loop heights sample `TerrainShape.height_at` at the perimeter point
+  (floored by `definition.water_level` when the definition has water), sunk by
+  `FLUSH_EDGE_SINK` (0.35 m) instead of lifted. The rendered terrain mesh is
+  piecewise linear between its grid vertices while `height_at` is analytic, so
+  the perimeter mesh edge can sit up to ~0.22 m above/below the sample; keeping
+  the void just below the edge guarantees the terrain silhouette always
+  occludes the seam, with no lifted-sheet slit showing sky/environment and no
+  background strip (verified in close-up renders and pixel scans). Outer rings
+  continue at +[2, 5, 12, 30, 70, 160, 360, 800, 1600, 3200] m, each rising by
+  `0.015 * base_offset` from the inner-ring heights, so the black reaches the
+  camera far-plane horizon (RTS and third-person cameras both use far = 400).
+  Nothing is hard-coded to Test Valley: all sizes, bounds, water and terrain
+  come from the `MapDefinition` (archetype-agnostic, ready for ocean/island
+  definitions).
+- **Legacy hidden-rim geometry**: definitions whose `playable_bounds` sit inside
+  a larger ground rect (raw rim > epsilon; kept for synthetic/legacy fixtures)
+  use the margin cover path: margin rings step 1 m out to `cover_offset = margin
+  + 0.75`; each ring height is the maximum of `TerrainShape.height_at` along
+  its outward ray up to the next ring plus `EDGE_EPSILON` (0.045 m), floored by
+  `water_level + 0.045` when wet; outer rings start at `cover_offset + 2 m` and
+  `get_outer_extent() == cover_offset + 3200`.
 - **Material**: `StandardMaterial3D`, `SHADING_MODE_UNSHADED`,
   `albedo_color = Color(0, 0, 0, 1)`, `disable_ambient_light`,
   `disable_fog` (scene fog would tint black), `disable_receive_shadows`,
@@ -81,9 +98,9 @@ Clamp points:
   plane. `NavigationRegion3D` (terrain/gameplay colliders) is never touched.
 - **API**: `MapEdgeVoid.attach(parent, map, definition = null)`,
   `bind(map, definition = null)`, `rebuild(definition = null)`,
-  `get_bounds()`, `get_outer_extent()`, `get_void_material()`,
-  `get_mesh_instance()`, `is_backdrop_hidden()`, `get_hidden_scenery_count()`,
-  `get_pruned_multimesh_instance_count()`.
+  `get_bounds()`, `get_margin()`, `is_flush()`, `get_outer_extent()`,
+  `get_void_material()`, `get_mesh_instance()`, `is_backdrop_hidden()`,
+  `get_hidden_scenery_count()`, `get_pruned_multimesh_instance_count()`.
   `SkirmishMatch.get_map_edge_void()` exposes the match instance.
 
 ### Notes for lead / future archetypes
@@ -121,20 +138,28 @@ Clamp points:
    placement/build beyond bounds rejected with no wood spent, wall line outside
    rejected, mixed line places 2 inside + skips 1 outside, rally rules.
 5. `test_match_void_is_black_unshaded_visual_only_and_hides_backdrop` — real
-   match scene: material flags, mesh/material wiring, no collision nodes, no
-   processing, `Backdrop` + `EdgePineMultiMesh` hidden, spawns/resources/camera
-   bounds regressions.
+   match scene: world/map/void bounds equal the full ground rect, void is flush
+   (`get_margin() == 0`, outer extent 3200), material flags, mesh/material
+   wiring, no collision nodes, no processing, `Backdrop` + `EdgePineMultiMesh`
+   hidden, spawns/resources/camera bounds regressions.
 6. `test_void_geometry_surrounds_full_perimeter_for_test_valley_and_generated_preset`
-   — Test Valley + generated `ID_FOUR` preset + synthetic smaller bounds: mesh
-   AABB reaches outer extent on all four sides, no vertex inside bounds, all
-   four perimeter edges covered, perimeter vertices never below terrain or
-   floating.
+   — authored Test Valley + generated `ID_FOUR` (both full-ground flush):
+   `is_flush()`, zero margin, inner-ring vertices exactly on the bounds
+   perimeter with `max(terrain, water_level) - FLUSH_EDGE_SINK` heights, no
+   vertex inside bounds, uniform ring count, outer rings starting at +2 m,
+   outer rise, AABB reaching outer extent on all four sides; legacy synthetic
+   Test Valley (4 m rim) + synthetic smaller bounds (4.5 m rim) verify margin
+   rings/cover offset and ray-cover heights; sub-epsilon rim still counts as
+   flush.
 7. `test_void_rebuilds_and_rehides_backdrop_when_map_definition_changes` —
-   `rebuild_for_definition` updates bounds/mesh and re-hides the new Backdrop
-   and edge pines.
-8. `test_hero_and_rts_cameras_stay_valid_at_map_edges` — RTS focus clamp and
-   third-person camera finite/above ground at all four edges; clean hero-mode
-   exit.
+   `rebuild_for_definition` updates full-ground flush bounds/mesh and re-hides
+   the new Backdrop and edge pines; rebuilding into a synthetic 4 m rim legacy
+   definition switches back to the margin cover path (`margin 4.0`, extent
+   `4.75 + 3200`).
+8. `test_hero_and_rts_cameras_stay_valid_at_map_edges` — RTS focus bounds equal
+   the full ground rect, clamping at all four edges/corners keeps the RTS
+   camera finite/current, and third-person camera stays finite/above ground at
+   all four edges; clean hero-mode exit.
 
 Run:
 
@@ -148,37 +173,59 @@ SUITES="res://tests/integration/test_map_bounds_void.gd" timeout 280 \
 
 ## Rendered verification
 
-Script: `/tmp/opencode/map_void_shots.gd` (DISPLAY=:2, 1600x900), PNGs in
-`/tmp/opencode/map_void/`:
+Script: `/tmp/opencode/map_void_flush_shots.gd` (DISPLAY=:2, 1600x900), PNGs in
+`/tmp/opencode/map_void_flush/`, run log `/tmp/opencode/map_void_flush_shots.log`.
+The harness runs the real authored match (Test Valley is now full-ground), turns
+fog-of-war off at runtime and hides the RTS HUD (`SkirmishHud` + its hidden-HUD
+hint) for the captures so the fog shroud and UI panels cannot mask the seam; the
+hero-mode overlay HUD stays visible in the third-person frames. No gameplay
+files are modified. Frames: 16 PNGs:
 
-- `01_rts_wide_overview.png` — whole map island on pure black.
+- `01_rts_wide_overview.png` — whole terrain on pure black, flush at every edge.
 - `02_rts_corner_nw.png`, `03_rts_corner_ne.png`, `04_rts_edge_north.png`,
   `04_rts_edge_east.png`, `04_rts_edge_south.png`, `04_rts_edge_west.png`,
   `05_rts_corner_se.png`, `06_rts_corner_sw.png` — RTS rig at all four edges
-  and corners at max zoom out.
+  and corners at max zoom (60 m); terrain ends directly against black with no
+  ground/backdrop strip.
 - `07_hero_north_outward.png`, `08_hero_east_outward.png`,
   `09_hero_south_outward.png`, `10_hero_west_outward.png` — third-person hero at
-  each edge looking outward (black to horizon, sky above).
-- `11_push_north_clamped.png`, `11_push_east_clamped.png`,
-  `11_push_south_clamped.png`, `11_push_west_clamped.png` — hero after 2.5 s of
-  sprint input pushing outward from 2.4 m inside; ends pinned on the inset
-  boundary (`max_outside ≈ 0`).
-- `12_edge_seam_closeup.png`, `13_edge_corner_closeup.png` — seam close-ups
-  (grass tufts/terrain cut cleanly at the void, no gap, no fog tint).
+  each edge looking outward (terrain meets black at the edge, black to horizon,
+  sky above). Logged sprint push results: hero ends pinned at
+  `end_inset ≈ -7.6e-7` on all four edges (`max_outside` within float noise).
+- `12_edge_seam_closeup.png`, `13_edge_corner_closeup.png`,
+  `14_edge_west_seam_closeup.png` — close-ups of the terrain/void seam. An
+  earlier lifted-sheet version showed a thin light grey/beige background slit
+  at the seam (terrain mesh interpolation vs `height_at` + `EDGE_EPSILON`);
+  after `FLUSH_EDGE_SINK` the seam is green-to-pure-black with no strip, and a
+  pixel scan of dedicated `north_void_on`, `north_close_void_on` and
+  `corner_close_void_on` frames (`/tmp/opencode/debug_seam/`) found 0
+  non-terrain transition pixels between black and grass.
+- Earlier pre-flush renders remain in `/tmp/opencode/map_void/` for comparison
+  only (legacy hidden-rim map).
 
 ## Regression status (this branch state)
 
-- `test_map_bounds_void.gd`: 8/8 pass. `test_code_hygiene.gd`: 4/4 pass.
-  `test_hero_mode.gd`: 6/6 pass.
-- The wider regression selection (112 tests) currently has failures that trace
-  to other agents' in-flight changes, not to bounds/void code:
-  - base-building migration: tests expect `building.town_center` while
-    `start_match()` still spawns `building.campfire` (breaks rally/delivery,
-    gather/deposit, HUD/train and population-cap assertions);
-  - age advance now requires a completed host building (`_tick_age_advance`),
-    so existing fixtures that force-advance the age stall with `advancing`
-    (wall-line tests and several `test_skirmish_world` cases);
-  - fog/hero/match assertions affected by the new starting town center layout.
-  No failing assertion or script error in that run points at
-  `map_edge_void.gd`, the bounds clamps, `enforce_world_bounds()` or the worker
-  clamp.
+- `tests/integration/test_map_bounds_void.gd`: 8/8 pass
+  (`/tmp/opencode/suite_map_bounds_void.log`).
+- Regression batch (`/tmp/opencode/suite_map_void_batch.log`):
+  `test_hero_mode.gd` 10/10, `test_hero_camera.gd` 8/8,
+  `test_camera_controller.gd` 14/14, `test_environment_visuals.gd` 3/3,
+  `test_map_archetypes.gd` 11/11 — 54 tests, 0 failed.
+- `tests/unit/test_code_hygiene.gd`: 4/4 pass, run last
+  (`/tmp/opencode/suite_code_hygiene.log`).
+- Rendered flush run (`/tmp/opencode/map_void_flush_shots.log`): authored
+  `test_valley` bounds `(-36, -33, 72, 66)` == ground rect, `void_margin=0.0`,
+  `void_flush=true`, `void_extent=3200.0`, `backdrop_hidden=true`,
+  `hidden_scenery=1`, `pruned_mm=0`; hero outward sprints stop at
+  `end_inset = -7.6e-7` on all four edges.
+- Content validator (`tools/run_content_validation.gd`,
+  `/tmp/opencode/content_validator_map_void.log`): 1 error, 0 warnings across
+  197 `.tres` files —
+  `[map_point_outside_ground] res://data/maps/test_valley.tres: map
+  'map.test_valley' layout points must stay inside ground_size`. With the
+  full-ground `ground_size = (72, 66)` landed by MAP-FINISH,
+  `river_points[0] = (36.0, -1.6108521)` sits exactly on
+  `ground_rect.end.x = 36`, which strict `Rect2.has_point` in
+  `tools/validators/folder_rules.gd` excludes (end edge is exclusive). Both
+  files are outside this task's ownership scope and were not edited; the map
+  itself still passes `MapDefinition.validate()` and all map/void tests above.

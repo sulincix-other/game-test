@@ -8,7 +8,9 @@ const MIN_SPAWN_SPACING: float = 8.0
 const SPAWN_WATER_CLEARANCE: float = 2.5
 const LAKE_SPAWN_CLEARANCE: float = 8.0
 const MIN_RIDGE_GAP: float = 5.0
-const EDGE_TOLERANCE: float = 0.15
+## River/creek endpoints are inset RIVER_EDGE_INSET (0.6 m) inside the
+## playable == ground edge; the tolerance adds 0.15 m on top of that inset.
+const EDGE_TOLERANCE: float = MapGenerator.RIVER_EDGE_INSET + 0.15
 const SPACING_TOLERANCE: float = 0.02
 
 
@@ -78,13 +80,13 @@ static func _validate_spawns(definition: MapDefinition, errors: PackedStringArra
 
 
 static func _validate_water(definition: MapDefinition, errors: PackedStringArray) -> void:
-	var huge: bool = definition.map_size_id == MapSizePreset.ID_HUGE
 	var bounds: Rect2 = definition.playable_bounds
 	var center: Vector2 = bounds.position + bounds.size * 0.5
-	var min_radius: float = MultiplayerMapBuilder.HUGE_LAKE_MIN if huge else MultiplayerMapBuilder.LAKE_MIN_RADIUS
-	var max_radius: float = MultiplayerMapBuilder.HUGE_LAKE_MAX if huge else MultiplayerMapBuilder.LAKE_MAX_RADIUS
+	var lake_range: Vector2 = MultiplayerMapBuilder.lake_radius_range(definition.map_size_id, definition.spawn_points.size())
+	var min_radius: float = lake_range.x
+	var max_radius: float = lake_range.y
 	if definition.water_radius < min_radius - 0.001 or definition.water_radius > max_radius + 0.001:
-		errors.append("lake radius must be within %.1f..%.1f." % [min_radius, max_radius])
+		errors.append("lake radius must be within %.2f..%.2f." % [min_radius, max_radius])
 	if not bounds.grow(-(definition.water_radius + 0.5)).has_point(definition.water_center):
 		errors.append("lake must stay inside playable_bounds.")
 	if definition.water_center.distance_to(center) < MapOpenness.central_plain_radius(definition) + definition.water_radius:
@@ -178,6 +180,10 @@ static func _validate_forests(definition: MapDefinition, errors: PackedStringArr
 	if definition.forest_centers.is_empty():
 		errors.append("at least one forest zone is required.")
 		return
+	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
+	var expected_zones: int = MapBiomeProfile.zones_per_player(profile) * definition.get_spawn_count()
+	if definition.forest_centers.size() != expected_zones:
+		errors.append("forest zone count must be %d for biome %s, got %d." % [expected_zones, String(definition.biome), definition.forest_centers.size()])
 	for spawn: Vector2 in definition.spawn_points:
 		var nearest: float = INF
 		for center: Vector2 in definition.forest_centers:
@@ -219,26 +225,15 @@ static func _validate_open_field(definition: MapDefinition, errors: PackedString
 
 static func _validate_layout(definition: MapDefinition, errors: PackedStringArray) -> void:
 	var preset: Dictionary = MapSizePreset.get_preset(definition.map_size_id)
-	var multiplier: float = float(preset["resource_multiplier"])
 	var ring_radius: float = float(preset["ring_radius"])
-	var count: int = definition.spawn_points.size()
-	var expected: Dictionary = {
-		&"tree": MultiplayerMapBuilder._scaled(8 * count, multiplier),
-		&"wood": 2 * count,
-		&"stone": MultiplayerMapBuilder._scaled(2 * count, multiplier),
-		&"gold": MultiplayerMapBuilder._scaled(2 * count, multiplier),
-		&"berry": MultiplayerMapBuilder._scaled(2 * count, multiplier),
-		&"sheep": 3 * count,
-		&"deer": MultiplayerMapBuilder._scaled(count, multiplier),
-		&"boar": MultiplayerMapBuilder._scaled(count, multiplier),
-		&"fish": MultiplayerMapBuilder.fish_total(multiplier),
-	}
+	var expected: Dictionary = MapBiomeProfile.expected_counts(definition)
 	var layout: Array[Dictionary] = MultiplayerMapBuilder.build_resource_layout(definition)
 	var counts: Dictionary = {}
 	var positions: Array[Vector2] = []
 	var kinds: Array[StringName] = []
 	var tree_indices: Array[int] = []
 	var usable: Rect2 = definition.playable_bounds.grow(-MultiplayerMapBuilder.LAND_INSET)
+	var tree_cells: Dictionary = {}
 	for entry: Dictionary in layout:
 		var kind: StringName = entry["kind"] as StringName
 		var pos: Vector2 = entry["pos"] as Vector2
@@ -270,8 +265,22 @@ static func _validate_layout(definition: MapDefinition, errors: PackedStringArra
 			if pos.distance_to(spawn) < 3.0 - 0.01:
 				errors.append("%s node %d must stay 3 m clear of spawns." % [String(kind), index])
 				break
+		if kind == &"tree" or kind == &"wood":
+			# Every tree and every wood stack owns one unique 1x1 tile cell.
+			if kind == &"tree":
+				tree_indices.append(index)
+			var occupant: String = String(kind)
+			var cell: Vector2i = MapBiomeProfile.tile_cell(pos)
+			if pos.distance_to(MapBiomeProfile.tile_center(cell)) > 0.01:
+				errors.append("%s node %d must sit on a 1x1 tile cell centre." % [occupant, index])
+			if tree_cells.has(cell):
+				errors.append("%s node %d shares the 1x1 tile cell %s with another tree/wood stack." % [occupant, index, str(cell)])
+			tree_cells[cell] = true
+			for corner: Vector2 in MapTreeLayout.tree_cell_corners(pos):
+				if not usable.has_point(corner) or TerrainShape.is_water(definition, corner.x, corner.y, 0.0) or TerrainShape.is_ford(definition, corner.x, corner.y):
+					errors.append("%s node %d 1x1 footprint cell must sit on dry land inside playable bounds." % [occupant, index])
+					break
 		if kind == &"tree":
-			tree_indices.append(index)
 			var variant: StringName = entry.get("variant", &"") as StringName
 			if not MapGenerator.SPECIES_ORDER.has(variant):
 				errors.append("tree node %d has an unknown species variant." % index)
@@ -284,8 +293,26 @@ static func _validate_layout(definition: MapDefinition, errors: PackedStringArra
 		var actual: int = int(counts.get(kind, 0))
 		if actual != int(expected[kind]):
 			errors.append("%s count must be %d, got %d." % [String(kind), int(expected[kind]), actual])
+	_validate_stock(definition, layout, errors)
 	_validate_spacing(positions, kinds, tree_indices, errors)
 	_validate_clusters(definition, layout, ring_radius, errors)
+
+
+static func _validate_stock(definition: MapDefinition, layout: Array[Dictionary], errors: PackedStringArray) -> void:
+	var gold_total: int = 0
+	var stone_total: int = 0
+	for entry: Dictionary in layout:
+		var kind: StringName = entry["kind"] as StringName
+		if kind == &"gold":
+			gold_total += int(entry["amount"])
+		elif kind == &"stone":
+			stone_total += int(entry["amount"])
+	var gold_bounds: Vector2i = MapBiomeProfile.gold_stock_bounds(definition)
+	if gold_total < gold_bounds.x or gold_total > gold_bounds.y:
+		errors.append("gold stock must be within %d..%d, got %d." % [gold_bounds.x, gold_bounds.y, gold_total])
+	var stone_bounds: Vector2i = MapBiomeProfile.stone_stock_bounds(definition)
+	if stone_total < stone_bounds.x or stone_total > stone_bounds.y:
+		errors.append("stone stock must be within %d..%d, got %d." % [stone_bounds.x, stone_bounds.y, stone_total])
 
 
 static func _validate_amount(kind: StringName, amount: int, index: int, errors: PackedStringArray) -> void:
@@ -296,9 +323,9 @@ static func _validate_amount(kind: StringName, amount: int, index: int, errors: 
 		&"sheep":
 			ok = amount == 110
 		&"stone":
-			ok = amount >= 450 and amount <= 550
+			ok = amount >= MapBiomeProfile.STONE_CONTESTED_AMOUNT.x and amount <= MapBiomeProfile.STONE_HOME_AMOUNT.y
 		&"gold":
-			ok = amount >= 500 and amount <= 650
+			ok = amount >= mini(MapBiomeProfile.GOLD_HOME_AMOUNT.x, MapBiomeProfile.GOLD_CONTESTED_AMOUNT.x) and amount <= maxi(MapBiomeProfile.GOLD_HOME_AMOUNT.y, MapBiomeProfile.GOLD_CONTESTED_AMOUNT.y)
 		&"berry":
 			ok = amount >= 320 and amount <= 380
 		&"deer":
@@ -317,27 +344,25 @@ static func _validate_spacing(
 	for first: int in range(positions.size()):
 		for second: int in range(first + 1, positions.size()):
 			var distance: float = positions[first].distance_to(positions[second])
-			if distance < MultiplayerMapBuilder.NODE_SPACING - SPACING_TOLERANCE:
-				errors.append("resource nodes %d and %d are closer than 2.2 m." % [first, second])
+			var first_tile: bool = kinds[first] == &"tree" or kinds[first] == &"wood"
+			var second_tile: bool = kinds[second] == &"tree" or kinds[second] == &"wood"
+			if first_tile and second_tile:
+				# Trees and wood stacks own adjacent 1x1 tile cells (>= 1.1 m).
+				if distance < MapResourceLayout.TREE_SPACING - SPACING_TOLERANCE:
+					errors.append("1x1 tile occupants %d (%s) and %d (%s) are closer than one tile (%.1f m)." % [first, String(kinds[first]), second, String(kinds[second]), MapResourceLayout.TREE_SPACING])
+					return
+			elif distance < MultiplayerMapBuilder.NODE_SPACING - SPACING_TOLERANCE:
+				errors.append("resource nodes %d and %d are closer than %.1f m." % [first, second, MultiplayerMapBuilder.NODE_SPACING])
 				return
-			var both_trees: bool = kinds[first] == &"tree" and kinds[second] == &"tree"
-			if both_trees and distance < 2.4 - SPACING_TOLERANCE:
-				errors.append("grove trees %d and %d are closer than 2.4 m." % [first, second])
-				return
-	for tree_index: int in tree_indices:
-		var nearest: float = INF
-		for other: int in tree_indices:
-			if other == tree_index:
-				continue
-			nearest = minf(nearest, positions[tree_index].distance_to(positions[other]))
-		if nearest > 3.05:
-			errors.append("tree node %d must sit in a compact grove (nearest tree > 3.0 m)." % tree_index)
-			return
+	if tree_indices.is_empty():
+		errors.append("layout must contain choppable trees.")
+		return
 
 
 static func _validate_clusters(
 	definition: MapDefinition, layout: Array[Dictionary], ring_radius: float, errors: PackedStringArray
 ) -> void:
+	var _unused_ring: float = ring_radius
 	for spawn_index: int in range(definition.spawn_points.size()):
 		var spawn: Vector2 = definition.spawn_points[spawn_index]
 		var wood: int = 0
@@ -346,31 +371,34 @@ static func _validate_clusters(
 		var berries: int = 0
 		var stone: int = 0
 		var gold: int = 0
-		var nearby_limit: float = maxf(12.0, ring_radius * 0.8) + 0.5
+		var limit: float = MapBiomeProfile.spawn_home_limit(definition, spawn)
+		var min_wood: float = minf(4.5, limit * 0.5)
 		for entry: Dictionary in layout:
 			var kind: StringName = entry["kind"] as StringName
 			var pos: Vector2 = entry["pos"] as Vector2
 			var distance: float = pos.distance_to(spawn)
-			if kind == &"wood" and distance >= 4.45 and distance <= 8.55:
+			if kind == &"wood" and distance >= min_wood and distance <= limit + 0.5:
 				wood += 1
 			elif kind == &"tree" and distance <= 20.01:
 				trees += 1
-			elif kind == &"sheep" and distance >= 4.0 and distance <= 7.5:
+			elif kind == &"sheep" and distance <= limit + 0.5:
 				sheep += 1
-			elif kind == &"berry" and distance <= nearby_limit:
+			elif kind == &"berry" and distance <= limit + 4.0:
 				berries += 1
-			elif kind == &"stone" and distance <= nearby_limit:
+			elif kind == &"stone" and distance <= limit + 0.5:
 				stone += 1
-			elif kind == &"gold" and distance <= nearby_limit:
+			elif kind == &"gold" and distance <= limit + 0.5:
 				gold += 1
-		if wood < 2:
-			errors.append("spawn %d needs 2 wood starter stacks within 4.5..8.5 m." % (spawn_index + 1))
+		if wood < MapBiomeProfile.WOOD_STACKS_PER_PLAYER:
+			errors.append("spawn %d needs %d wood starter stacks near its base." % [spawn_index + 1, MapBiomeProfile.WOOD_STACKS_PER_PLAYER])
 		if trees < 4:
-			errors.append("spawn %d needs a grove of at least 4 trees within 20 m." % (spawn_index + 1))
-		if sheep < 3:
-			errors.append("spawn %d needs 3 sheep nearby." % (spawn_index + 1))
-		if berries < 1 or stone < 1 or gold < 1:
-			errors.append("spawn %d needs berry, stone and gold in its fair cluster." % (spawn_index + 1))
+			errors.append("spawn %d needs a woodline of at least 4 trees within 20 m." % (spawn_index + 1))
+		if sheep < MapBiomeProfile.SHEEP_NEAR_COUNT + MapBiomeProfile.SHEEP_FAR_SINGLES:
+			errors.append("spawn %d needs %d sheep near its base." % [spawn_index + 1, MapBiomeProfile.SHEEP_NEAR_COUNT + MapBiomeProfile.SHEEP_FAR_SINGLES])
+		if berries < MapBiomeProfile.BERRY_PATCH_SIZE:
+			errors.append("spawn %d needs a %d-bush berry patch." % [spawn_index + 1, MapBiomeProfile.BERRY_PATCH_SIZE])
+		if stone < MapBiomeProfile.STONE_HOME_CLUSTER or gold < MapBiomeProfile.GOLD_HOME_CLUSTER:
+			errors.append("spawn %d needs its home gold and stone piles." % (spawn_index + 1))
 
 
 static func _edge_distance(rect: Rect2, point: Vector2) -> float:

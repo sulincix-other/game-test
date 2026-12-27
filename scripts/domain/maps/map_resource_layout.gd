@@ -1,0 +1,638 @@
+class_name MapResourceLayout
+extends RefCounted
+## Deterministic resource layout shared by duel ([MapGenerator]) and N-player
+## ([MultiplayerMapBuilder]) maps. Contract lives in [MapBiomeProfile].
+## Returns an empty array when any budgeted node cannot be placed so the
+## generator can retry with a fresh rng salt.
+
+const LAND_INSET: float = 1.2
+const NODE_SPACING: float = 2.0
+## Standing trees sit on the 1x1 tile lattice (MapBiomeProfile.TILE_SIZE
+## 1.1 m): adjacent cells are one tile apart and every tree owns a unique
+## 1.1 x 1.1 m footprint cell. Trees keep NODE_SPACING (2.0 m) from non-tree
+## resource nodes; non-tree clusters keep CLUSTER_LINK_SPACING.
+const TREE_SPACING: float = MapBiomeProfile.TILE_SIZE
+const CLUSTER_LINK_SPACING: float = 2.26
+const STRAGGLER_ZONE_MARGIN: float = 0.8
+const ZONE_TREES_PER_ZONE: int = 8
+const MAX_GROVE_REACH: float = 2.6
+const GRID_CELL: float = 2.6
+const TREE_CELL_HALF: float = MapBiomeProfile.TILE_SIZE * 0.5
+## Anchor search radius (in tile cells) around a forest zone centre for the
+## grid-aligned choppable woodline block.
+const ZONE_ANCHOR_SEARCH: int = 2
+
+static var last_failure: String = ""
+
+
+static func build(definition: MapDefinition, zones: Array[Dictionary]) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var expected: Dictionary = MapBiomeProfile.expected_counts(definition)
+	var players: int = maxi(definition.get_spawn_count(), 1)
+	var spawns: Array[Vector2] = []
+	for index: int in range(players):
+		spawns.append(definition.get_spawn_xz(index))
+	var bounds: Rect2 = definition.playable_bounds
+	var center: Vector2 = bounds.position + bounds.size * 0.5
+	var preset: Dictionary = MapSizePreset.get_preset(definition.map_size_id)
+	var ring_radius: float = float(preset["ring_radius"])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("bannerfall.layout.%d.%s.%d.%s" % [
+		definition.terrain_seed, String(definition.map_size_id), players,
+		String(MapArchetypeRegistry.normalize(definition.map_type_id)),
+	])
+	var placed: Array[Vector2] = []
+	var ctx := LayoutContext.new()
+	ctx.definition = definition
+	ctx.result = result
+	ctx.placed = placed
+	ctx.spawns = spawns
+	ctx.zones = zones
+	ctx.center = center
+	ctx.rng = rng
+	last_failure = ""
+	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
+	if not _place_zone_trees(ctx, profile):
+		last_failure = "zone_trees"
+		return []
+	if not _place_stragglers(ctx, profile, expected):
+		last_failure = "stragglers"
+		return []
+	var ocean: bool = definition.has_ocean()
+	if ocean and not _place_contested(ctx, expected, ring_radius):
+		# Ocean maps are cramped: stake the shared contested ring before home
+		# clusters fill the remaining land around each spawn.
+		last_failure = "contested"
+		return []
+	if not _place_berries(ctx, expected):
+		last_failure = "berries"
+		return []
+	if not _place_sheep(ctx, expected):
+		last_failure = "sheep"
+		return []
+	if not _place_home_piles(ctx, expected):
+		last_failure = "home_piles"
+		return []
+	if not _place_wood_stacks(ctx, expected):
+		last_failure = "wood_stacks"
+		return []
+	if not _place_deer_and_boar(ctx, expected):
+		last_failure = "deer_boar"
+		return []
+	if not ocean:
+		if not _place_contested(ctx, expected, ring_radius):
+			last_failure = "contested"
+			return []
+	# Scattered tree clumps are placed after every mandatory home resource so
+	# they fill leftover pockets instead of blocking berry/sheep/gold rings on
+	# cramped islands.
+	if not _place_extra_clumps(ctx, profile, expected):
+		last_failure = "extra_clumps"
+		return []
+	if not _place_fish(ctx, expected, float(preset["resource_multiplier"])):
+		last_failure = "fish"
+		return []
+	if result.size() != expected_total(expected):
+		last_failure = "total_mismatch"
+		return []
+	return result
+
+
+
+static func expected_total(expected: Dictionary) -> int:
+	var total: int = 0
+	for key: Variant in expected.keys():
+		total += int(expected[key])
+	return total
+
+
+class LayoutContext:
+	var definition: MapDefinition
+	var result: Array[Dictionary]
+	var placed: Array[Vector2]
+	var spawns: Array[Vector2]
+	var zones: Array[Dictionary]
+	var center: Vector2
+	var rng: RandomNumberGenerator
+	var grid: Dictionary = {}
+	var tree_grid: Dictionary = {}
+	var tree_cells: Dictionary = {}
+
+
+static func _is_small_island(ctx: LayoutContext, spawn: Vector2) -> bool:
+	return MapBiomeProfile.is_small_island_spawn(ctx.definition, spawn)
+
+
+## Maximum distance from [param spawn] home nodes may reach (small islands).
+static func _spawn_reach(ctx: LayoutContext, spawn: Vector2) -> float:
+	return MapBiomeProfile.clearing_reach(ctx.definition, spawn)
+
+
+## Effective inner clearing radius for [param spawn].
+static func _spawn_clearing(ctx: LayoutContext, spawn: Vector2) -> float:
+	return MapBiomeProfile.effective_clearing_radius(ctx.definition, spawn)
+
+
+## Maps a MapBiomeProfile band (offsets from the clearing radius) to absolute
+## distances from [param spawn], compressing on small islands.
+static func _adapt_band(ctx: LayoutContext, spawn: Vector2, band: Vector2, reserve: float = MAX_GROVE_REACH) -> Vector2:
+	var clearing: float = MapBiomeProfile.clearing_radius(ctx.definition)
+	var reach: float = _spawn_reach(ctx, spawn)
+	var inner: float = _spawn_clearing(ctx, spawn)
+	if reach == INF:
+		return Vector2(inner + band.x, inner + band.y)
+	var max_anchor: float = maxf(inner + 0.4, reach + 0.9 - reserve)
+	var available: float = maxf(max_anchor - inner, 0.4)
+	var scale: float = clampf(available / maxf(band.y, 0.1), 0.22, 1.0)
+	var lo: float = inner + band.x * scale
+	var hi: float = inner + band.y * scale
+	if hi > max_anchor:
+		hi = max_anchor
+		lo = minf(lo, maxf(inner + 0.2, hi - maxf(0.55, (band.y - band.x) * scale)))
+	return Vector2(maxf(lo, inner + 0.15), maxf(hi, lo + 0.2))
+
+
+## Distance kept clear around [param spawn]; small islands relax tree
+## clearance so the compact woodline ring still fits on tiny spawn islands.
+static func _spawn_limit(ctx: LayoutContext, spawn: Vector2, for_tree: bool) -> float:
+	var clearing: float = _spawn_clearing(ctx, spawn) + MapBiomeProfile.NODE_CLEARING_MARGIN
+	if _is_small_island(ctx, spawn) and for_tree:
+		return 2.2
+	clearing = maxf(clearing, 2.4 if for_tree else 2.8)
+	return clearing
+
+
+static func _grid_add(ctx: LayoutContext, point: Vector2, for_tree: bool = false) -> void:
+	ctx.placed.append(point)
+	var grid: Dictionary = ctx.tree_grid if for_tree else ctx.grid
+	var key := Vector2i(int(floor(point.x / GRID_CELL)), int(floor(point.y / GRID_CELL)))
+	if not grid.has(key):
+		grid[key] = [] as Array[Vector2]
+	(grid[key] as Array[Vector2]).append(point)
+
+
+## True when [param point] keeps [param spacing] from every node in [param grid].
+static func _grid_spacing_ok(grid: Dictionary, point: Vector2, spacing: float) -> bool:
+	var cell := Vector2i(int(floor(point.x / GRID_CELL)), int(floor(point.y / GRID_CELL)))
+	for dx: int in range(-1, 2):
+		for dy: int in range(-1, 2):
+			var bucket: Variant = grid.get(Vector2i(cell.x + dx, cell.y + dy), null)
+			if bucket == null:
+				continue
+			for other: Vector2 in (bucket as Array[Vector2]):
+				if point.distance_to(other) < spacing:
+					return false
+	return true
+
+
+static func _node_ok(
+	ctx: LayoutContext,
+	point: Vector2,
+	spacing: float,
+	avoid_zones: bool = true,
+	extra_points: Array[Vector2] = [],
+	for_tree: bool = false,
+	skip_spawns: bool = false
+) -> bool:
+	var definition: MapDefinition = ctx.definition
+	if not is_finite(point.x) or not is_finite(point.y):
+		return false
+	if not definition.playable_bounds.grow(-LAND_INSET).has_point(point):
+		return false
+	if TerrainShape.is_water(definition, point.x, point.y, 0.0):
+		return false
+	if TerrainShape.is_ford(definition, point.x, point.y):
+		return false
+	# Keep resource nodes and forest clumps outside mountain cores/skirts.
+	if TerrainShape.is_terrain_blocked(definition, point.x, point.y, -1.2):
+		return false
+	for ridge: Vector2 in definition.ridge_centers:
+		if point.distance_to(ridge) <= definition.ridge_radius * 0.5:
+			return false
+	for pass_point: Vector2 in definition.pass_points:
+		if point.distance_to(pass_point) < 1.2:
+			return false
+	if not skip_spawns:
+		for spawn: Vector2 in ctx.spawns:
+			if point.distance_to(spawn) < _spawn_limit(ctx, spawn, for_tree):
+				return false
+	if avoid_zones:
+		for zone: Dictionary in ctx.zones:
+			var zone_radius: float = float(zone["radius"])
+			if point.distance_to(zone["center"] as Vector2) < zone_radius - 0.3:
+				return false
+	# Trees check neighbours on their own 1x1 tile lattice (TREE_SPACING) and
+	# keep NODE_SPACING from non-tree nodes; non-tree nodes keep NODE_SPACING
+	# from every existing node (trees included).
+	if not _grid_spacing_ok(ctx.tree_grid if for_tree else ctx.grid, point, spacing):
+		return false
+	if not _grid_spacing_ok(ctx.grid if for_tree else ctx.tree_grid, point, spacing if not for_tree else NODE_SPACING):
+		return false
+	for other: Vector2 in extra_points:
+		if point.distance_to(other) < spacing:
+			return false
+	return true
+
+
+static func _place_zone_trees(ctx: LayoutContext, profile: Dictionary) -> bool:
+	if MapTreeLayout.place_zone_trees(ctx, profile):
+		return true
+	last_failure = "zone_trees"
+	return false
+
+
+static func _place_stragglers(ctx: LayoutContext, profile: Dictionary, expected: Dictionary) -> bool:
+	if MapTreeLayout.place_stragglers(ctx, profile, expected):
+		return true
+	last_failure = "stragglers"
+	return false
+
+
+static func _place_extra_clumps(ctx: LayoutContext, profile: Dictionary, expected: Dictionary) -> bool:
+	if MapTreeLayout.place_extra_clumps(ctx, profile, expected):
+		return true
+	last_failure = "extra_clumps"
+	return false
+
+
+static func _nearest_zone_angle(ctx: LayoutContext, origin: Vector2) -> float:
+	var best_angle: float = ctx.rng.randf_range(0.0, TAU)
+	var best_distance: float = INF
+	for zone: Dictionary in ctx.zones:
+		var zone_center: Vector2 = zone["center"] as Vector2
+		var distance: float = origin.distance_to(zone_center)
+		if distance < best_distance:
+			best_distance = distance
+			var delta: Vector2 = zone_center - origin
+			if delta.length_squared() > 0.0001:
+				best_angle = atan2(delta.y, delta.x)
+	return best_angle
+
+
+static func _cluster_reach(count: int) -> float:
+	if count <= 1:
+		return 0.0
+	return maxf(1.25, CLUSTER_LINK_SPACING / (2.0 * sin(PI / float(count))))
+
+
+static func _cluster_offsets(count: int, rotation: float) -> Array[Vector2]:
+	var offsets: Array[Vector2] = []
+	if count <= 1:
+		offsets.append(Vector2.ZERO)
+		return offsets
+	var radius: float = _cluster_reach(count)
+	for index: int in range(count):
+		var angle: float = rotation + TAU * float(index) / float(count)
+		offsets.append(Vector2(cos(angle), sin(angle)) * radius)
+	return offsets
+
+
+static func _try_cluster_at(
+	ctx: LayoutContext,
+	anchor: Vector2,
+	count: int,
+	kind: StringName,
+	amount_range: Vector2i,
+	avoid_zones: bool = true,
+	rotation: float = -1.0
+) -> bool:
+	var ring: float = _cluster_reach(count)
+	if ring > 0.0 and not ctx.definition.playable_bounds.grow(-LAND_INSET - ring).has_point(anchor):
+		return false
+	var wheel: float = rotation if rotation >= 0.0 else ctx.rng.randf_range(0.0, TAU)
+	var offsets: Array[Vector2] = _cluster_offsets(count, wheel)
+	var pending: Array[Vector2] = []
+	for offset: Vector2 in offsets:
+		var point: Vector2 = anchor + offset
+		if not _node_ok(ctx, point, NODE_SPACING, avoid_zones, pending):
+			return false
+		pending.append(point)
+	for point: Vector2 in pending:
+		_grid_add(ctx, point)
+		ctx.result.append({
+			"kind": kind,
+			"pos": point,
+			"amount": ctx.rng.randi_range(amount_range.x, amount_range.y),
+		})
+	return true
+
+
+static func _place_cluster(
+	ctx: LayoutContext,
+	origin: Vector2,
+	kind: StringName,
+	count: int,
+	band: Vector2,
+	amount_range: Vector2i,
+	bias_angle: float,
+	bias_half: float
+) -> bool:
+	var ring: float = _cluster_reach(count)
+	var avoid_zones: bool = not ctx.definition.has_ocean()
+	var adapted: Vector2 = _adapt_band(ctx, origin, band, ring)
+	var reach: float = _spawn_reach(ctx, origin)
+	# Keep the furthest node within the validator's home limit (limit + 0.5).
+	var max_anchor: float = INF if reach == INF else reach + 0.78 - ring
+	var clearing: float = _spawn_clearing(ctx, origin) + 0.35
+	if max_anchor != INF and max_anchor < clearing + 0.2:
+		return false
+	for phase: int in range(4):
+		var lo: float = adapted.x
+		var hi: float = adapted.y
+		if max_anchor != INF:
+			hi = minf(hi, max_anchor)
+			lo = minf(lo, maxf(clearing + 0.2, hi - 0.8))
+		if phase == 1:
+			hi = minf(hi + 3.0, max_anchor) if max_anchor != INF else hi + 3.0
+		elif phase == 2:
+			hi = minf(hi + 3.8, max_anchor) if max_anchor != INF else hi + 3.8
+		elif phase == 3:
+			lo = minf(clearing + 0.2, hi)
+			hi = maxf(hi, minf(hi + 2.0, max_anchor)) if max_anchor != INF else hi + 2.0
+		if hi < lo:
+			hi = lo
+		var attempts: int = 320 if phase < 2 else (420 if phase == 2 else (1600 if not avoid_zones else 760))
+		for _attempt: int in range(attempts):
+			var angle: float
+			if phase < 2:
+				angle = bias_angle + ctx.rng.randf_range(-bias_half, bias_half)
+			else:
+				angle = ctx.rng.randf_range(0.0, TAU)
+			var distance: float = ctx.rng.randf_range(lo, hi)
+			var anchor: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
+			if _try_cluster_at(ctx, anchor, count, kind, amount_range, avoid_zones):
+				return true
+	if not avoid_zones:
+		if _scan_cluster(ctx, origin, kind, count, amount_range, clearing, max_anchor, adapted):
+			return true
+	return false
+
+
+static func _scan_cluster(
+	ctx: LayoutContext,
+	origin: Vector2,
+	kind: StringName,
+	count: int,
+	amount_range: Vector2i,
+	clearing: float,
+	max_anchor: float,
+	adapted: Vector2
+) -> bool:
+	var lo: float = minf(clearing + 0.2, adapted.x)
+	var hi: float = maxf(adapted.y + 4.0, lo + 4.0)
+	if max_anchor != INF:
+		hi = minf(hi, max_anchor)
+		if hi < lo:
+			lo = maxf(clearing + 0.2, hi - 1.0)
+	hi = maxf(hi, lo)
+	var distance_steps: int = maxi(2, int(ceil((hi - lo) / 0.18)) + 1)
+	var rotations: int = 6 if count <= 3 else 12
+	for distance_i: int in range(distance_steps):
+		var distance: float = lerpf(lo, hi, float(distance_i) / float(maxi(distance_steps - 1, 1)))
+		for angle_i: int in range(96):
+			var angle: float = TAU * float(angle_i) / 96.0 + ctx.rng.randf_range(0.0, 0.02)
+			var anchor: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
+			for rotation_i: int in range(rotations):
+				var rotation: float = TAU * float(rotation_i) / float(rotations) + angle * 0.37
+				if _try_cluster_at(ctx, anchor, count, kind, amount_range, false, rotation):
+					return true
+	return false
+
+
+static func _place_single(
+	ctx: LayoutContext,
+	origin: Vector2,
+	kind: StringName,
+	band: Vector2,
+	amount_range: Vector2i,
+	bias_angle: float,
+	bias_half: float
+) -> bool:
+	var avoid_zones: bool = not ctx.definition.has_ocean()
+	var adapted: Vector2 = _adapt_band(ctx, origin, band, 0.0)
+	var reach: float = _spawn_reach(ctx, origin)
+	var max_anchor: float = INF if reach == INF else reach + 0.78
+	var clearing: float = _spawn_clearing(ctx, origin) + 0.35
+	if max_anchor != INF and max_anchor < clearing + 0.2:
+		return false
+	for phase: int in range(4):
+		var lo: float = adapted.x
+		var hi: float = adapted.y
+		if max_anchor != INF:
+			hi = minf(hi, max_anchor)
+			lo = minf(lo, maxf(clearing + 0.4, hi - 1.2))
+		if phase == 1:
+			hi = minf(hi + 3.0, max_anchor) if max_anchor != INF else hi + 3.0
+		elif phase == 2:
+			hi = minf(hi + 4.0, max_anchor) if max_anchor != INF else hi + 4.0
+		elif phase == 3:
+			lo = minf(clearing + 0.35, hi)
+			hi = maxf(hi, minf(hi + 1.6, max_anchor)) if max_anchor != INF else hi + 1.6
+		if hi < lo:
+			hi = lo
+		var attempts: int = 280 if phase < 2 else (420 if phase == 2 else 760)
+		for _attempt: int in range(attempts):
+			var angle: float
+			if phase < 2:
+				angle = bias_angle + ctx.rng.randf_range(-bias_half, bias_half)
+			else:
+				angle = ctx.rng.randf_range(0.0, TAU)
+			var distance: float = ctx.rng.randf_range(lo, hi)
+			var candidate: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
+			if not _node_ok(ctx, candidate, NODE_SPACING, avoid_zones):
+				continue
+			_grid_add(ctx, candidate)
+			ctx.result.append({
+				"kind": kind,
+				"pos": candidate,
+				"amount": ctx.rng.randi_range(amount_range.x, amount_range.y),
+			})
+			return true
+	return false
+
+
+static func _inward_angle(ctx: LayoutContext, origin: Vector2) -> float:
+	var toward: Vector2 = ctx.center - origin
+	return atan2(toward.y, toward.x) if toward.length_squared() > 0.0001 else 0.0
+
+
+static func _place_berries(ctx: LayoutContext, _expected: Dictionary) -> bool:
+	for side: int in range(ctx.spawns.size()):
+		var origin: Vector2 = ctx.spawns[side]
+		var inward: float = _inward_angle(ctx, origin)
+		var ok: bool = _place_cluster(
+			ctx, origin, &"berry", MapBiomeProfile.BERRY_PATCH_SIZE, MapBiomeProfile.BERRY_BAND,
+			MapBiomeProfile.BERRY_AMOUNT, inward + ctx.rng.randf_range(-0.5, 0.5), 0.85
+		)
+		if not ok:
+			return false
+	return true
+
+
+static func _place_sheep(ctx: LayoutContext, _expected: Dictionary) -> bool:
+	var amount := Vector2i(MapBiomeProfile.SHEEP_AMOUNT, MapBiomeProfile.SHEEP_AMOUNT)
+	for side: int in range(ctx.spawns.size()):
+		var origin: Vector2 = ctx.spawns[side]
+		var inward: float = _inward_angle(ctx, origin)
+		var side_sign: float = 1.0 if side % 2 == 0 else -1.0
+		var near_angle: float = inward + side_sign * ctx.rng.randf_range(0.9, 1.5)
+		if not _place_cluster(
+			ctx, origin, &"sheep", MapBiomeProfile.SHEEP_NEAR_COUNT, MapBiomeProfile.SHEEP_NEAR_BAND,
+			amount, near_angle, 0.55
+		):
+			return false
+		var far_angle: float = ctx.rng.randf_range(0.0, TAU)
+		if not _place_single(
+			ctx, origin, &"sheep", MapBiomeProfile.SHEEP_FAR_BAND, amount, far_angle, 0.6
+		):
+			return false
+	return true
+
+
+static func _place_home_piles(ctx: LayoutContext, _expected: Dictionary) -> bool:
+	for side: int in range(ctx.spawns.size()):
+		var origin: Vector2 = ctx.spawns[side]
+		var inward: float = _inward_angle(ctx, origin)
+		var side_sign: float = -1.0 if side % 2 == 0 else 1.0
+		# Single high-value home gold / stone deposits (no multi-node pile).
+		if not _place_single(
+			ctx, origin, &"gold", MapBiomeProfile.GOLD_HOME_BAND,
+			MapBiomeProfile.GOLD_HOME_AMOUNT, inward + side_sign * ctx.rng.randf_range(0.9, 1.5), 0.55
+		):
+			return false
+		if not _place_single(
+			ctx, origin, &"stone", MapBiomeProfile.STONE_HOME_BAND,
+			MapBiomeProfile.STONE_HOME_AMOUNT, inward - side_sign * ctx.rng.randf_range(0.9, 1.5), 0.55
+		):
+			return false
+	return true
+
+
+static func _place_wood_stacks(ctx: LayoutContext, _expected: Dictionary) -> bool:
+	if MapTreeLayout.place_wood_stacks(ctx):
+		return true
+	last_failure = "wood_stacks"
+	return false
+
+
+static func _place_deer_and_boar(ctx: LayoutContext, _expected: Dictionary) -> bool:
+	var deer_amount := Vector2i(MapBiomeProfile.DEER_AMOUNT, MapBiomeProfile.DEER_AMOUNT)
+	var boar_amount := Vector2i(MapBiomeProfile.BOAR_AMOUNT, MapBiomeProfile.BOAR_AMOUNT)
+	for side: int in range(ctx.spawns.size()):
+		var origin: Vector2 = ctx.spawns[side]
+		var inward: float = _inward_angle(ctx, origin)
+		if not _place_cluster(
+			ctx, origin, &"deer", MapBiomeProfile.DEER_HERD_SIZE, MapBiomeProfile.DEER_BAND,
+			deer_amount, inward + ctx.rng.randf_range(-1.1, 1.1), 1.2
+		):
+			return false
+		var boar_angle: float = _nearest_zone_angle(ctx, origin)
+		if ctx.rng.randf() < 0.5:
+			boar_angle = ctx.rng.randf_range(0.0, TAU)
+		if not _place_single(
+			ctx, origin, &"boar", MapBiomeProfile.BOAR_BAND, boar_amount, boar_angle, 0.6
+		):
+			return false
+	return true
+
+
+static func _place_contested(ctx: LayoutContext, _expected: Dictionary, ring_radius: float) -> bool:
+	var players: int = ctx.spawns.size()
+	var gold_clusters: int = MapBiomeProfile.contested_gold_clusters(players)
+	var stone_clusters: int = MapBiomeProfile.contested_stone_clusters(players)
+	var kinds: Array[StringName] = []
+	var gold_left: int = gold_clusters
+	var stone_left: int = stone_clusters
+	var total: int = gold_clusters + stone_clusters
+	for index: int in range(total):
+		if index % 2 == 0 and gold_left > 0:
+			kinds.append(&"gold")
+			gold_left -= 1
+		elif stone_left > 0:
+			kinds.append(&"stone")
+			stone_left -= 1
+		else:
+			kinds.append(&"gold")
+			gold_left -= 1
+	var sea_layout: bool = _has_small_island_spawn(ctx)
+	var mid_ring: float = maxf(ring_radius * MapBiomeProfile.CONTESTED_RING_FRACTION, 5.0)
+	for cluster_index: int in range(kinds.size()):
+		var kind: StringName = kinds[cluster_index]
+		var count: int = MapBiomeProfile.CONTESTED_GOLD_CLUSTER if kind == &"gold" else MapBiomeProfile.CONTESTED_STONE_CLUSTER
+		var amount: Vector2i = MapBiomeProfile.GOLD_CONTESTED_AMOUNT if kind == &"gold" else MapBiomeProfile.STONE_CONTESTED_AMOUNT
+		var placed: bool = false
+		if sea_layout:
+			placed = _place_sea_contested(ctx, cluster_index, count, kind, amount)
+		else:
+			# Spread contested neutral nodes across the least-covered map
+			# quadrants along their diagonals, tightly around mid_ring
+			# (<= 1.04x mid_ring) so every node stays in the central 0.35
+			# half-extent region and every quadrant gets neutral resources.
+			var order: Array[int] = _least_covered_quadrants(ctx)
+			var quadrant: int = order[0]
+			var direction: Vector2 = MapGenerator.quadrant_dir(quadrant)
+			var base_angle: float = atan2(direction.y, direction.x)
+			for attempt: int in range(720):
+				var angle: float = base_angle + ctx.rng.randf_range(-0.16, 0.16) if attempt < 420 else ctx.rng.randf_range(0.0, TAU)
+				var factor: float = ctx.rng.randf_range(0.82, 1.04) if attempt < 520 else ctx.rng.randf_range(0.45, 0.96)
+				var anchor: Vector2 = ctx.center + Vector2(cos(angle), sin(angle)) * mid_ring * factor
+				if _try_cluster_at(ctx, anchor, count, kind, amount):
+					placed = true
+					break
+		if not placed:
+			return false
+	return true
+
+
+## Map quadrants ordered by how few non-tree/non-fish nodes they already
+## hold (ascending, deterministic index tie-break); contested neutral nodes
+## pick from the front so every land quadrant gets resources.
+static func _least_covered_quadrants(ctx: LayoutContext) -> Array[int]:
+	var counts: Array[int] = [0, 0, 0, 0]
+	for entry: Dictionary in ctx.result:
+		var kind: StringName = entry["kind"] as StringName
+		if kind == &"tree" or kind == &"fish":
+			continue
+		counts[MapGenerator.quadrant_of(entry["pos"] as Vector2, ctx.center)] += 1
+	var order: Array[int] = [0, 1, 2, 3]
+	order.sort_custom(func(a: int, b: int) -> bool:
+		if counts[a] != counts[b]:
+			return counts[a] < counts[b]
+		return a < b
+	)
+	return order
+
+
+static func _has_small_island_spawn(ctx: LayoutContext) -> bool:
+	for spawn: Vector2 in ctx.spawns:
+		if _is_small_island(ctx, spawn):
+			return true
+	return false
+
+
+static func _place_sea_contested(
+	ctx: LayoutContext, cluster_index: int, count: int, kind: StringName, amount: Vector2i
+) -> bool:
+	var definition: MapDefinition = ctx.definition
+	var island_count: int = definition.land_centers.size()
+	if island_count <= 0:
+		return false
+	# Spawn islands first, then any central island (last land body).
+	var order: Array[int] = []
+	for index: int in range(island_count - 1, -1, -1):
+		order.append(index)
+	for attempt: int in range(island_count * 3):
+		var anchor_index: int = order[(cluster_index + attempt) % order.size()]
+		var island_center: Vector2 = definition.land_centers[anchor_index]
+		var island_radius: float = definition.land_radii[anchor_index]
+		for _step: int in range(260):
+			var angle: float = ctx.rng.randf_range(0.0, TAU)
+			var fraction: float = ctx.rng.randf_range(0.42, 0.74)
+			var anchor: Vector2 = island_center + Vector2(cos(angle), sin(angle)) * island_radius * fraction
+			if _try_cluster_at(ctx, anchor, count, kind, amount, false):
+				return true
+	return false
+
+
+static func _place_fish(ctx: LayoutContext, expected: Dictionary, multiplier: float) -> bool:
+	return MapFishLayout.place_fish(ctx, expected, multiplier)

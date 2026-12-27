@@ -102,6 +102,46 @@ static func get_preview(id: StringName) -> Dictionary:
 	return {}
 
 
+## Default biome id advertised by the archetype preview (optional metadata).
+static func get_biome(id: StringName) -> StringName:
+	var preview: Dictionary = get_preview(id)
+	var raw: Variant = preview.get("biome", &"meadow")
+	return StringName(String(raw)) if raw != null else &"meadow"
+
+
+static func get_biome_label(id: StringName) -> String:
+	var preview: Dictionary = get_preview(id)
+	var raw: Variant = preview.get("biome_label", "")
+	return String(raw) if raw is String or raw is StringName else ""
+
+
+static func get_features(id: StringName) -> PackedStringArray:
+	var result := PackedStringArray()
+	var raw: Variant = get_preview(id).get("features", [])
+	if raw is PackedStringArray:
+		return raw as PackedStringArray
+	if raw is Array:
+		for entry: Variant in (raw as Array):
+			if entry is String or entry is StringName:
+				result.append(String(entry))
+	return result
+
+
+static func get_recommended_players(id: StringName) -> String:
+	var raw: Variant = get_preview(id).get("recommended_players", "2–8")
+	return String(raw) if raw is String or raw is StringName else "2–8"
+
+
+static func get_land_color(id: StringName) -> Color:
+	var raw: Variant = get_preview(id).get("land_color", Color(0.45, 0.66, 0.38))
+	return raw as Color if raw is Color else Color(0.45, 0.66, 0.38)
+
+
+static func get_water_color(id: StringName) -> Color:
+	var raw: Variant = get_preview(id).get("water_color", Color(0.27, 0.52, 0.72))
+	return raw as Color if raw is Color else Color(0.27, 0.52, 0.72)
+
+
 static func _registry() -> Object:
 	if not _registry_resolved:
 		_registry_resolved = true

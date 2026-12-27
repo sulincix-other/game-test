@@ -4,23 +4,65 @@ extends RefCounted
 ##
 ## Keys: resource.tree_pine / tree_oak / tree_birch / tree_maple and resource.stump.
 ## Every tree rests on y = 0, faces +Z and carries a readable chopping marker at
-## trunk height: an axe-cut notch with pale exposed timber and a blue ribbon tied
-## around the bark (team-blue palette materials so TeamColorApplier recolors it).
+## trunk height: an axe-cut notch with pale exposed timber and wood chips; no
+## ribbon or ring wraps the trunk.
 ## Canopy silhouettes are distinct: conical layered pine, broad rounded oak,
 ## slender airy white-barked birch, warm autumn maple, and a low ringed stump.
+
+
+## AoE2-referenced tile-scale tree proportions (see MapBiomeProfile.TILE_SIZE =
+## 1.1 m, House footprint 2.2 m = 2x2 tiles): every tree occupies one 1x1 tile
+## footprint in the map layout, its trunk/root/base stays inside that 1.1 m
+## footprint, and the canopy overhangs it slightly like AoE2 sprites:
+## total height 3.0-4.5 m (pine tallest, maple/birch medium, oak broadest),
+## crown diameter 1.6-2.6 m (~1.5-2.4 tiles), trunk radius ~0.13-0.22 m.
+## Raw species builders below stay authored at legacy dimensions;
+## `_apply_proportions` scales the whole shape to the target height and widens
+## only the crown group across x/z.
+const TREE_TARGET_HEIGHT: Dictionary = {
+	&"resource.tree_pine": 4.4,
+	&"resource.tree_oak": 3.6,
+	&"resource.tree_birch": 4.2,
+	&"resource.tree_maple": 3.9,
+}
+const TREE_CROWN_GROUP: Dictionary = {
+	&"resource.tree_pine": &"BoughTiers",
+	&"resource.tree_oak": &"Crown",
+	&"resource.tree_birch": &"Canopy",
+	&"resource.tree_maple": &"AutumnCrown",
+}
+## Raw species crown/bounds widths (m) used to derive the horizontal crown scale.
+const TREE_RAW_HEIGHT: Dictionary = {
+	&"resource.tree_pine": 6.22,
+	&"resource.tree_oak": 5.31,
+	&"resource.tree_birch": 5.22,
+	&"resource.tree_maple": 5.33,
+}
+const TREE_RAW_WIDTH: Dictionary = {
+	&"resource.tree_pine": 1.32,
+	&"resource.tree_oak": 1.545,
+	&"resource.tree_birch": 1.10,
+	&"resource.tree_maple": 1.52,
+}
+const TREE_TARGET_WIDTH: Dictionary = {
+	&"resource.tree_pine": 2.1,
+	&"resource.tree_oak": 2.6,
+	&"resource.tree_birch": 1.8,
+	&"resource.tree_maple": 2.3,
+}
 
 
 ## Returns a new model for a forest key, or null when the key is not a tree/stump.
 static func build(key: StringName) -> Node3D:
 	match key:
 		&"resource.tree_pine":
-			return _build_tree_pine()
+			return _apply_proportions(_build_tree_pine(), key)
 		&"resource.tree_oak":
-			return _build_tree_oak()
+			return _apply_proportions(_build_tree_oak(), key)
 		&"resource.tree_birch":
-			return _build_tree_birch()
+			return _apply_proportions(_build_tree_birch(), key)
 		&"resource.tree_maple":
-			return _build_tree_maple()
+			return _apply_proportions(_build_tree_maple(), key)
 		&"resource.stump":
 			return _build_stump()
 		_:
@@ -28,18 +70,27 @@ static func build(key: StringName) -> Node3D:
 			return null
 
 
+## Wraps the raw species model so callers can still freely scale the returned
+## root (ValleyForests does): root stays unit-scale, an inner "Shape" child
+## carries the vertical scale and the crown group is widened across x/z only,
+## keeping trunk chopping markers at readable unit height.
+static func _apply_proportions(raw: Node3D, key: StringName) -> Node3D:
+	if raw == null:
+		return null
+	var height_scale: float = float(TREE_TARGET_HEIGHT[key]) / float(TREE_RAW_HEIGHT[key])
+	var width_scale: float = float(TREE_TARGET_WIDTH[key]) / (float(TREE_RAW_WIDTH[key]) * height_scale)
+	var crown: Node3D = raw.find_child(String(TREE_CROWN_GROUP[key]), true, false) as Node3D
+	if crown != null:
+		crown.scale = Vector3(crown.scale.x * width_scale, crown.scale.y, crown.scale.z * width_scale)
+	var outer := Node3D.new()
+	outer.name = raw.name
+	raw.name = "Shape"
+	raw.scale = Vector3.ONE * height_scale
+	outer.add_child(raw)
+	return outer
+
+
 # --- Shared chopping-marker helpers -----------------------------------------
-
-## Torus ribbon tied around the trunk with a knot and two hanging blue tails.
-static func _add_ribbon(root: Node3D, node_name: String, y: float, trunk_radius: float, side: float = 1.0) -> void:
-	var ribbon := PlaceholderPalette.group(root, node_name, Vector3(0.0, y, 0.0))
-	PlaceholderPalette.torus(ribbon, &"team_blue", trunk_radius + 0.01, trunk_radius + 0.06, Vector3.ZERO, Vector3.ZERO, 10, 4)
-	PlaceholderPalette.sphere(ribbon, &"team_blue_light", 0.055, 0.10, Vector3(0.0, 0.0, trunk_radius + 0.06), Vector3.ZERO, 6, 3)
-	PlaceholderPalette.box(ribbon, &"gold_bright", Vector3(0.07, 0.07, 0.035), Vector3(0.0, 0.0, trunk_radius + 0.105))
-	PlaceholderPalette.box(ribbon, &"team_blue", Vector3(0.08, 0.30, 0.03), Vector3(side * (trunk_radius * 0.42), -0.17, trunk_radius + 0.05), Vector3(-12.0, 0.0, side * -10.0))
-	PlaceholderPalette.box(ribbon, &"team_blue_light", Vector3(0.055, 0.22, 0.035), Vector3(side * (trunk_radius * 0.82), -0.13, trunk_radius + 0.04), Vector3(-14.0, 0.0, side * 14.0))
-	PlaceholderPalette.prism(ribbon, &"team_blue_dark", Vector3(0.08, 0.11, 0.03), Vector3(side * (trunk_radius * 0.42), -0.36, trunk_radius + 0.085), Vector3(0.0, 0.0, 180.0))
-
 
 ## Wedge-shaped axe cut on the trunk front: dark gash, pale timber faces and splinters.
 static func _add_axe_notch(root: Node3D, y: float, trunk_radius: float, side: float = -1.0) -> void:
@@ -75,9 +126,8 @@ static func _build_tree_pine() -> Node3D:
 		var ridge_angle: float = float(ridge[0])
 		var ridge_dir := Vector3(sin(deg_to_rad(ridge_angle)), 0.0, cos(deg_to_rad(ridge_angle)))
 		PlaceholderPalette.box(root, &"wood_dark", Vector3(0.07, 0.50, 0.05), ridge_dir * 0.265 + Vector3(0.0, float(ridge[1]), 0.0), Vector3(0.0, ridge_angle, 0.0))
-	# Choppable markers at eye-catching trunk height.
+	# Choppable notch and chips at eye-catching trunk height.
 	_add_axe_notch(root, 0.92, 0.27, -1.0)
-	_add_ribbon(root, "Ribbon", 0.62, 0.28, 1.0)
 	_add_chips(root, "Chips", Vector3.ZERO, [Vector3(0.34, 0.02, 0.42), Vector3(0.46, 0.02, 0.30), Vector3(-0.36, 0.02, 0.38)])
 	# Five layered conical bough tiers, dark base to bright crown tip.
 	var tiers: Array = [
@@ -125,7 +175,7 @@ static func _build_tree_oak() -> Node3D:
 	PlaceholderPalette.sphere(root, &"bark", 0.10, 0.18, Vector3(-0.24, 1.62, -0.08), Vector3.ZERO, 7, 3)
 	PlaceholderPalette.cylinder(root, &"bark", 0.09, 0.15, 1.40, Vector3(-0.42, 2.72, 0.0), Vector3(0.0, 0.0, 34.0), 7)
 	PlaceholderPalette.cylinder(root, &"bark", 0.08, 0.14, 1.30, Vector3(0.40, 2.74, 0.04), Vector3(0.0, 0.0, -32.0), 7)
-	_add_notch_and_ribbon(root, 0.95, 0.29)
+	_add_axe_notch(root, 0.95, 0.29, -1.0)
 	_add_chips(root, "Chips", Vector3.ZERO, [Vector3(0.44, 0.02, 0.46), Vector3(0.56, 0.02, 0.34), Vector3(-0.42, 0.02, 0.44)])
 	# Wide rounded crown: dark core lobes, mid-green body chunks, lit upper caps.
 	var crown := PlaceholderPalette.group(root, "Crown", Vector3.ZERO)
@@ -149,12 +199,6 @@ static func _build_tree_oak() -> Node3D:
 		PlaceholderPalette.sphere(crown, &"wood_light", 0.055, 0.12, acorn, Vector3.ZERO, 6, 3)
 		PlaceholderPalette.cylinder(crown, &"wood_dark", 0.065, 0.045, 0.05, acorn + Vector3(0.0, 0.055, 0.0), Vector3.ZERO, 6)
 	return root
-
-
-## Shared notch + ribbon pair used by oak, birch and maple.
-static func _add_notch_and_ribbon(root: Node3D, notch_y: float, trunk_radius: float) -> void:
-	_add_axe_notch(root, notch_y, trunk_radius, -1.0)
-	_add_ribbon(root, "Ribbon", notch_y - 0.30, trunk_radius, 1.0)
 
 
 # --- Birch: slender pale trunk, dark flecks, airy light canopy ---------------
@@ -184,7 +228,7 @@ static func _build_tree_birch() -> Node3D:
 	PlaceholderPalette.cylinder(root, &"birch_bark_dark", 0.035, 0.07, 1.20, Vector3(-0.20, 3.82, 0.06), Vector3(0.0, 0.0, 30.0), 6)
 	PlaceholderPalette.cylinder(root, &"birch_bark_dark", 0.03, 0.065, 1.10, Vector3(0.20, 3.70, -0.06), Vector3(0.0, 0.0, -32.0), 6)
 	PlaceholderPalette.cylinder(root, &"birch_bark", 0.025, 0.05, 0.86, Vector3(0.0, 3.56, 0.20), Vector3(-34.0, 0.0, 0.0), 6)
-	_add_notch_and_ribbon(root, 0.82, 0.145)
+	_add_axe_notch(root, 0.82, 0.145, -1.0)
 	_add_chips(root, "Chips", Vector3.ZERO, [Vector3(0.24, 0.02, 0.26), Vector3(0.34, 0.02, 0.14), Vector3(-0.22, 0.02, 0.24)])
 	# Airy light-green canopy clusters with bright sunlit tips.
 	var crown := PlaceholderPalette.group(root, "Canopy", Vector3.ZERO)
@@ -214,7 +258,7 @@ static func _build_tree_maple() -> Node3D:
 	PlaceholderPalette.box(root, &"wood_dark", Vector3(0.06, 0.36, 0.05), Vector3(-0.12, 1.80, -0.245), Vector3(0.0, 168.0, 0.0))
 	PlaceholderPalette.cylinder(root, &"bark", 0.07, 0.13, 1.10, Vector3(-0.30, 2.82, 0.02), Vector3(0.0, 0.0, 30.0), 6)
 	PlaceholderPalette.cylinder(root, &"bark", 0.07, 0.12, 1.05, Vector3(0.28, 2.84, -0.02), Vector3(0.0, 0.0, -28.0), 6)
-	_add_notch_and_ribbon(root, 0.90, 0.25)
+	_add_axe_notch(root, 0.90, 0.25, -1.0)
 	_add_chips(root, "Chips", Vector3.ZERO, [Vector3(0.38, 0.02, 0.38), Vector3(0.46, 0.02, 0.24), Vector3(-0.36, 0.02, 0.34)])
 	# Autumn crown: deep red core, orange body, gold and red upper chunks.
 	var crown := PlaceholderPalette.group(root, "AutumnCrown", Vector3.ZERO)
@@ -233,13 +277,14 @@ static func _build_tree_maple() -> Node3D:
 	]
 	for chunk: Array in chunks:
 		PlaceholderPalette.sphere(crown, chunk[5], float(chunk[3]), float(chunk[4]), Vector3(float(chunk[0]), float(chunk[1]), float(chunk[2])), Vector3.ZERO, 8, 4)
-	# Fallen autumn leaves around the roots.
+	# Fallen autumn leaves around the roots: kept on the root (not the widened
+	# crown group) so the ground footprint stays inside the tree's 1x1 tile.
 	for leaf: Array in [[0.34, 0.03, 0.44, &"maple_orange"], [-0.38, 0.03, 0.34, &"maple_red"], [0.10, 0.03, 0.52, &"maple_gold"], [-0.22, 0.03, -0.44, &"maple_orange"]]:
-		PlaceholderPalette.prism(crown, leaf[3], Vector3(0.14, 0.09, 0.035), Vector3(float(leaf[0]), float(leaf[1]), float(leaf[2])), Vector3(90.0, 0.0, 30.0))
+		PlaceholderPalette.prism(root, leaf[3], Vector3(0.14, 0.09, 0.035), Vector3(float(leaf[0]), float(leaf[1]), float(leaf[2])), Vector3(90.0, 0.0, 30.0))
 	return root
 
 
-# --- Stump: low felled trunk with growth rings, chips and ribbon remnant -----
+# --- Stump: low felled trunk with growth rings and chips ---------------------
 
 static func _build_stump() -> Node3D:
 	var root := CharacterModelFactory._new_root("StumpResourceModel")
@@ -270,12 +315,6 @@ static func _build_stump() -> Node3D:
 	PlaceholderPalette.box(cut, &"wood_dark", Vector3(0.20, 0.22, 0.09), Vector3.ZERO, Vector3(0.0, 0.0, 0.0))
 	PlaceholderPalette.box(cut, &"cut_wood", Vector3(0.19, 0.09, 0.055), Vector3(0.0, 0.075, 0.035), Vector3(22.0, 0.0, 0.0))
 	PlaceholderPalette.box(cut, &"cut_wood", Vector3(0.17, 0.085, 0.055), Vector3(0.0, -0.06, 0.04), Vector3(-26.0, 0.0, 0.0))
-	# Blue ribbon remnant knotted on a root, still readable at RTS zoom.
-	var ribbon := PlaceholderPalette.group(root, "RibbonRemnant", Vector3(-0.12, 0.19, 0.25))
-	PlaceholderPalette.box(ribbon, &"team_blue", Vector3(0.19, 0.07, 0.035), Vector3.ZERO)
-	PlaceholderPalette.sphere(ribbon, &"team_blue_light", 0.05, 0.09, Vector3(0.06, 0.0, 0.025), Vector3.ZERO, 6, 3)
-	PlaceholderPalette.box(ribbon, &"team_blue_dark", Vector3(0.055, 0.15, 0.03), Vector3(0.09, -0.085, 0.02), Vector3(0.0, 0.0, -18.0))
-	PlaceholderPalette.box(ribbon, &"team_blue_light", Vector3(0.045, 0.10, 0.032), Vector3(0.145, -0.06, 0.015), Vector3(0.0, 0.0, -28.0))
 	# Scattered wood chips and splinters.
 	_add_chips(root, "Chips", Vector3.ZERO, [Vector3(0.20, 0.02, 0.14), Vector3(0.23, 0.02, 0.02), Vector3(-0.22, 0.02, 0.09), Vector3(0.02, 0.02, -0.24), Vector3(-0.04, 0.02, 0.24)])
 	return root

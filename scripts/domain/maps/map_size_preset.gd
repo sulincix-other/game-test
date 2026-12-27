@@ -3,8 +3,10 @@ extends RefCounted
 ## Authored selectable match map sizes: 2/4/6/8 player valleys plus huge.
 ##
 ## Pure data table shared by the generator, offline setup UI, lobby, world and
-## tests. Every preset centers the ground at the origin; playable bounds are
-## `Rect2(-playable_size * 0.5, playable_size)`.
+## tests. Every preset centers the ground at the origin; the playable battlefield
+## is the full terrain ground (`playable_size == ground_size`, no hidden rim) so
+## playable bounds are `Rect2(-ground_size * 0.5, ground_size)` and the black
+## map void begins directly at the ground edge.
 
 const ID_DUEL: StringName = &"duel"
 const ID_FOUR: StringName = &"four"
@@ -21,7 +23,7 @@ const PRESETS: Dictionary = {
 		"description": "Open duel plain for two rival camps with wide flanking lanes.",
 		"max_players": 2,
 		"ground_size": Vector2(72.0, 66.0),
-		"playable_size": Vector2(64.0, 58.0),
+		"playable_size": Vector2(72.0, 66.0),
 		"ring_radius": 18.5,
 		"subdivisions": 32,
 		"resource_multiplier": 1.0,
@@ -34,7 +36,7 @@ const PRESETS: Dictionary = {
 		"description": "Broad open valley with room for four camps and wide fords.",
 		"max_players": 4,
 		"ground_size": Vector2(90.0, 82.0),
-		"playable_size": Vector2(82.0, 74.0),
+		"playable_size": Vector2(90.0, 82.0),
 		"ring_radius": 26.0,
 		"subdivisions": 40,
 		"resource_multiplier": 1.25,
@@ -47,7 +49,7 @@ const PRESETS: Dictionary = {
 		"description": "Sprawling open valley for six camps and multi-front warfare.",
 		"max_players": 6,
 		"ground_size": Vector2(110.0, 100.0),
-		"playable_size": Vector2(102.0, 92.0),
+		"playable_size": Vector2(110.0, 100.0),
 		"ring_radius": 33.5,
 		"subdivisions": 48,
 		"resource_multiplier": 1.5,
@@ -60,7 +62,7 @@ const PRESETS: Dictionary = {
 		"description": "Large open plain for eight camps and sweeping team battles.",
 		"max_players": 8,
 		"ground_size": Vector2(136.0, 124.0),
-		"playable_size": Vector2(126.0, 114.0),
+		"playable_size": Vector2(136.0, 124.0),
 		"ring_radius": 42.5,
 		"subdivisions": 60,
 		"resource_multiplier": 1.75,
@@ -68,12 +70,12 @@ const PRESETS: Dictionary = {
 	},
 	ID_HUGE: {
 		"id": ID_HUGE,
-		"label": "Huge (Devasa)",
+		"label": "Huge",
 		"short_label": "HUGE",
 		"description": "Massive open plain for up to eight players with 2.0x resources.",
 		"max_players": 8,
 		"ground_size": Vector2(176.0, 162.0),
-		"playable_size": Vector2(164.0, 150.0),
+		"playable_size": Vector2(176.0, 162.0),
 		"ring_radius": 56.0,
 		"subdivisions": 80,
 		"resource_multiplier": 2.0,

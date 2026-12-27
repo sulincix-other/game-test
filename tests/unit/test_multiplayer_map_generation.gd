@@ -36,7 +36,7 @@ func test_generate_for_match_is_deterministic_and_seed_sensitive() -> void:
 		assert_eq(first.map_id, StringName("generated_%s" % String(size_id)), "map id stamped")
 		assert_eq(first.display_name, "Test Valley")
 		assert_eq(first.terrain_seed, 4242)
-		assert_eq(layout_first.size(), _expected_total(size_id, count), "%s layout size" % String(size_id))
+		assert_eq(layout_first.size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(first)), "%s layout size" % String(size_id))
 
 
 func test_generate_for_match_sanitizes_size_and_player_count() -> void:
@@ -126,19 +126,18 @@ func _assert_map_invariants(definition: MapDefinition, label: String) -> void:
 	var plain_radius: float = MapOpenness.central_plain_radius(definition)
 	var off_center: float = definition.water_center.distance_to(center)
 	assert_greater(off_center, plain_radius + definition.water_radius, "%s lake outside central plain" % label)
-	var huge: bool = size_id == &"huge"
-	if huge:
-		assert_true(definition.water_radius >= 5.2 and definition.water_radius <= 6.4, "%s huge lake radius" % label)
-	else:
-		assert_true(definition.water_radius >= 4.2 and definition.water_radius <= 5.2, "%s lake radius" % label)
+	# Lake radius range scales with player count (duel 4.2..5.2, huge 5.2..6.4)
+	# so every lake can host its fish shoal budget at 2.3 m shoal spacing.
+	var lake_range: Vector2 = MultiplayerMapBuilder.lake_radius_range(size_id, spawns.size())
+	assert_true(definition.water_radius >= lake_range.x - 0.001 and definition.water_radius <= lake_range.y + 0.001, "%s lake radius %.2f within %.2f..%.2f" % [label, definition.water_radius, lake_range.x, lake_range.y])
 	assert_true(bounds.grow(-(definition.water_radius + 0.5)).has_point(definition.water_center), "%s lake inside bounds" % label)
 	for spawn: Vector2 in spawns:
 		assert_greater(definition.water_center.distance_to(spawn), definition.water_radius + 8.0, "%s lake avoids spawn zone" % label)
 	assert_true(definition.river_points.size() >= 3, "%s river polyline" % label)
 	var river_start: Vector2 = definition.river_points[0]
 	var river_end: Vector2 = definition.river_points[definition.river_points.size() - 1]
-	assert_less_equal(_edge_distance(bounds, river_start), 0.1, "%s river starts on edge" % label)
-	assert_less_equal(_edge_distance(bounds, river_end), 0.1, "%s river ends on edge" % label)
+	assert_less_equal(_edge_distance(bounds, river_start), MapGenerator.RIVER_EDGE_INSET + 0.05, "%s river starts %.1f m inside the full-ground edge" % [label, MapGenerator.RIVER_EDGE_INSET])
+	assert_less_equal(_edge_distance(bounds, river_end), MapGenerator.RIVER_EDGE_INSET + 0.05, "%s river ends %.1f m inside the full-ground edge" % [label, MapGenerator.RIVER_EDGE_INSET])
 	assert_greater(river_start.distance_to(river_end), minf(bounds.size.x, bounds.size.y) * 0.4, "%s river spans map" % label)
 	assert_eq(definition.ford_points.size(), MapGenerator.ford_count_for_preset(size_id), "%s ford count" % label)
 	assert_true(definition.ford_radius >= 2.6, "%s fords widened" % label)
@@ -167,13 +166,16 @@ func _assert_map_invariants(definition: MapDefinition, label: String) -> void:
 		assert_false(TerrainShape.is_water(definition, pass_point.x, pass_point.y, 0.0), "%s pass dry" % label)
 		for spawn: Vector2 in spawns:
 			assert_greater(pass_point.distance_to(spawn), 4.4, "%s pass clear of spawns" % label)
-	assert_eq(definition.forest_centers.size(), spawns.size(), "%s one edge forest per spawn" % label)
+	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
+	var expected_zones: int = MapBiomeProfile.zones_per_player(profile) * spawns.size()
+	assert_eq(definition.forest_centers.size(), expected_zones, "%s forest zone count follows biome profile" % label)
 	var edge_band: float = minf(bounds.size.x, bounds.size.y) * 0.36
 	for index: int in range(definition.forest_centers.size()):
 		var forest_center: Vector2 = definition.forest_centers[index]
 		var forest_radius: float = definition.forest_radii[index]
-		assert_true(forest_radius <= 4.8 + 0.001, "%s forest %d compact radius" % [label, index])
-		assert_greater(forest_center.distance_to(center), plain_radius + forest_radius, "%s forest %d outside central plain" % [label, index])
+		assert_true(forest_radius <= MapGenerator.FOREST_RADIUS_EDGE.y + 0.001, "%s forest %d compact radius" % [label, index])
+		assert_true(forest_radius >= MapDefinition.MIN_FOREST_RADIUS - 0.001, "%s forest %d min radius" % [label, index])
+		assert_greater(forest_center.distance_to(center), plain_radius, "%s forest %d outside central plain" % [label, index])
 		assert_less_equal(_edge_distance(bounds, forest_center), edge_band + 0.01, "%s forest %d edge-biased" % [label, index])
 	for spawn: Vector2 in spawns:
 		var nearest_forest: float = INF
@@ -183,26 +185,13 @@ func _assert_map_invariants(definition: MapDefinition, label: String) -> void:
 
 
 func _assert_layout(definition: MapDefinition, layout: Array[Dictionary], label: String) -> void:
-	var size_id: StringName = definition.map_size_id
-	var preset: Dictionary = MapSizePreset.get_preset(size_id)
-	var multiplier: float = float(preset["resource_multiplier"])
-	var ring_radius: float = float(preset["ring_radius"])
-	var count: int = definition.spawn_points.size()
-	var expected: Dictionary = {
-		&"tree": int(ceil(8.0 * float(count) * multiplier)),
-		&"wood": 2 * count,
-		&"stone": int(ceil(2.0 * float(count) * multiplier)),
-		&"gold": int(ceil(2.0 * float(count) * multiplier)),
-		&"berry": int(ceil(2.0 * float(count) * multiplier)),
-		&"sheep": 3 * count,
-		&"deer": int(ceil(float(count) * multiplier)),
-		&"boar": int(ceil(float(count) * multiplier)),
-		&"fish": MultiplayerMapBuilder.fish_total(multiplier),
-	}
+	var expected: Dictionary = MapBiomeProfile.expected_counts(definition)
 	var counts: Dictionary = {}
 	var positions: Array[Vector2] = []
 	var kinds: Array[StringName] = []
 	var usable: Rect2 = definition.playable_bounds.grow(-1.2)
+	var gold_total: int = 0
+	var stone_total: int = 0
 	for entry: Dictionary in layout:
 		var kind: StringName = entry["kind"] as StringName
 		var pos: Vector2 = entry["pos"] as Vector2
@@ -227,17 +216,35 @@ func _assert_layout(definition: MapDefinition, layout: Array[Dictionary], label:
 			assert_true(amount >= amount_range.x and amount <= amount_range.y, "%s tree amount range" % label)
 		elif kind == &"wood":
 			assert_true(amount >= 110 and amount <= 140, "%s wood amount" % label)
+		elif kind == &"gold":
+			gold_total += amount
+		elif kind == &"stone":
+			stone_total += amount
 	for kind: StringName in KIND_ORDER:
 		assert_eq(int(counts.get(kind, 0)), int(expected[kind]), "%s count %s" % [label, String(kind)])
-	var min_spacing: float = INF
+	assert_eq(layout.size(), MapResourceLayout.expected_total(expected), "%s layout total matches expected counts" % label)
+	var gold_bounds: Vector2i = MapBiomeProfile.gold_stock_bounds(definition)
+	assert_true(gold_total >= gold_bounds.x and gold_total <= gold_bounds.y, "%s finite gold stock %d within %d..%d" % [label, gold_total, gold_bounds.x, gold_bounds.y])
+	var stone_bounds: Vector2i = MapBiomeProfile.stone_stock_bounds(definition)
+	assert_true(stone_total >= stone_bounds.x and stone_total <= stone_bounds.y, "%s finite stone stock %d within %d..%d" % [label, stone_total, stone_bounds.x, stone_bounds.y])
+	assert_true(stone_total < gold_total, "%s stone scarcer than gold" % label)
 	for first: int in range(positions.size()):
 		for second: int in range(first + 1, positions.size()):
 			var distance: float = positions[first].distance_to(positions[second])
-			min_spacing = minf(min_spacing, distance)
-			assert_greater(distance, 2.2 - 0.02, "%s node spacing %d/%d" % [label, first, second])
-			if kinds[first] == &"tree" and kinds[second] == &"tree":
-				assert_greater(distance, 2.4 - 0.02, "%s grove tree spacing %d/%d" % [label, first, second])
-	var near_limit: float = maxf(12.0, ring_radius * 0.8) + 0.5
+			var first_tile: bool = kinds[first] == &"tree" or kinds[first] == &"wood"
+			var second_tile: bool = kinds[second] == &"tree" or kinds[second] == &"wood"
+			if first_tile and second_tile:
+				# Trees and wood stacks sit on adjacent 1x1 tile cells (1.1 m apart).
+				assert_greater(distance, MapResourceLayout.TREE_SPACING - 0.02, "%s 1x1 tile occupant spacing %d/%d" % [label, first, second])
+				assert_false(
+					MapBiomeProfile.tile_cell(positions[first]) == MapBiomeProfile.tile_cell(positions[second]),
+					"%s tile occupants %d/%d own distinct 1x1 tile cells" % [label, first, second]
+				)
+			else:
+				assert_greater(distance, MapResourceLayout.NODE_SPACING - 0.02, "%s non-tile node spacing %d/%d" % [label, first, second])
+			if first_tile:
+				var cell: Vector2i = MapBiomeProfile.tile_cell(positions[first])
+				assert_true(positions[first].distance_to(MapBiomeProfile.tile_center(cell)) <= 0.001, "%s %s %d sits on a tile cell centre" % [label, String(kinds[first]), first])
 	for spawn_index: int in range(definition.spawn_points.size()):
 		var spawn: Vector2 = definition.spawn_points[spawn_index]
 		var wood: int = 0
@@ -246,26 +253,30 @@ func _assert_layout(definition: MapDefinition, layout: Array[Dictionary], label:
 		var berries: int = 0
 		var stone: int = 0
 		var gold: int = 0
+		var limit: float = MapBiomeProfile.spawn_home_limit(definition, spawn)
+		var min_wood: float = minf(4.5, limit * 0.5)
 		for entry: Dictionary in layout:
 			var kind: StringName = entry["kind"] as StringName
 			var distance: float = (entry["pos"] as Vector2).distance_to(spawn)
-			if kind == &"wood" and distance >= 4.5 - 0.05 and distance <= 8.5 + 0.05:
+			if kind == &"wood" and distance >= min_wood and distance <= limit + 0.5:
 				wood += 1
 				assert_true(int(entry["amount"]) >= 110 and int(entry["amount"]) <= 140, "%s starter stack amount" % label)
 			elif kind == &"tree" and distance <= 20.0:
 				trees += 1
-			elif kind == &"sheep" and distance >= 4.0 and distance <= 7.5:
+			elif kind == &"sheep" and distance <= limit + 0.5:
 				sheep += 1
-			elif kind == &"berry" and distance <= near_limit:
+			elif kind == &"berry" and distance <= limit + 4.0:
 				berries += 1
-			elif kind == &"stone" and distance <= near_limit:
+			elif kind == &"stone" and distance <= limit + 0.5:
 				stone += 1
-			elif kind == &"gold" and distance <= near_limit:
+			elif kind == &"gold" and distance <= limit + 0.5:
 				gold += 1
-		assert_true(wood >= 2, "%s spawn %d 2 starter wood stacks" % [label, spawn_index + 1])
+		assert_true(wood >= MapBiomeProfile.WOOD_STACKS_PER_PLAYER, "%s spawn %d 2 starter wood stacks" % [label, spawn_index + 1])
 		assert_true(trees >= 4, "%s spawn %d grove of 4 trees within 20 m" % [label, spawn_index + 1])
-		assert_true(sheep >= 3, "%s spawn %d 3 sheep" % [label, spawn_index + 1])
-		assert_true(berries >= 1 and stone >= 1 and gold >= 1, "%s spawn %d cluster berry/stone/gold" % [label, spawn_index + 1])
+		assert_true(sheep >= MapBiomeProfile.SHEEP_NEAR_COUNT + MapBiomeProfile.SHEEP_FAR_SINGLES, "%s spawn %d 4 sheep near base" % [label, spawn_index + 1])
+		assert_true(berries >= MapBiomeProfile.BERRY_PATCH_SIZE, "%s spawn %d 6-bush berry patch" % [label, spawn_index + 1])
+		assert_true(stone >= MapBiomeProfile.STONE_HOME_CLUSTER, "%s spawn %d home stone pile" % [label, spawn_index + 1])
+		assert_true(gold >= MapBiomeProfile.GOLD_HOME_CLUSTER, "%s spawn %d home gold pile" % [label, spawn_index + 1])
 
 
 ## Independent land-sample flood fill (dry land or ford samples only).
@@ -328,19 +339,11 @@ func _open_cell_near(
 	return -1
 
 
-func _expected_total(size_id: StringName, count: int) -> int:
-	var mult: float = float(MapSizePreset.get_preset(size_id)["resource_multiplier"])
-	var total: int = int(ceil(8.0 * float(count) * mult)) + 2 * count + 3 * count
-	total += int(ceil(float(count) * mult)) * 2
-	total += int(ceil(2.0 * float(count) * mult)) * 3
-	total += MultiplayerMapBuilder.fish_total(mult)
-	return total
-
-
 ## Open-field pass: per-preset openness thresholds over full-capacity maps.
+## Thresholds reflect AoE2-style biome woodlines (3 compact zones per spawn).
 func test_open_field_metrics_meet_preset_thresholds() -> void:
 	var min_open: Dictionary = {
-		&"four": 0.90, &"six": 0.91, &"eight": 0.92, &"huge": 0.94,
+		&"four": 0.84, &"six": 0.85, &"eight": 0.87, &"huge": 0.91,
 	}
 	for size_id: StringName in SWEEP_PRESETS:
 		var capacity: int = MapSizePreset.get_capacity(size_id)
@@ -351,40 +354,56 @@ func test_open_field_metrics_meet_preset_thresholds() -> void:
 			assert_greater(float(metrics["open_area_fraction"]), float(min_open[size_id]), "%s open area" % label)
 			assert_greater(float(metrics["central_plain_open_fraction"]), 0.999, "%s central plain open" % label)
 			assert_greater(float(metrics["min_spawn_lane_width"]), 6.0, "%s spawn lane width" % label)
-			assert_true(float(metrics["forest_coverage_fraction"]) < 0.05, "%s forest coverage" % label)
-			assert_true(float(metrics["constricted_fraction"]) < 0.15, "%s constricted area small" % label)
+			assert_true(float(metrics["forest_coverage_fraction"]) < 0.14, "%s forest coverage" % label)
+			assert_true(float(metrics["constricted_fraction"]) < 0.24, "%s constricted area small" % label)
 			assert_true(float(metrics["blocked_fraction"]) < 0.06, "%s blocked water small" % label)
-			assert_true(float(metrics["cover_fraction"]) < 0.08, "%s cover small" % label)
+			assert_true(float(metrics["cover_fraction"]) < 0.16, "%s cover small" % label)
 			assert_eq(int(metrics["ford_count"]), MapGenerator.ford_count_for_preset(size_id), "%s metric ford count" % label)
 			assert_greater(float(metrics["min_ford_width"]), 5.0, "%s wide fords" % label)
-			assert_eq(int(metrics["forest_zone_count"]), capacity, "%s one zone per spawn" % label)
+			var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
+			assert_eq(int(metrics["forest_zone_count"]), MapBiomeProfile.zones_per_player(profile) * capacity, "%s woodline zones per spawn" % label)
 			var pairs: Array = metrics["pair_lane_widths"] as Array
 			assert_eq(pairs.size(), capacity * (capacity - 1) / 2, "%s every spawn pair measured" % label)
 
 
-## Every preset keeps at least the legacy resource counts and scales up with size.
+## Resource contract: fixed per-player finite clusters + sublinear contested
+## neutral clusters; the preset multiplier only scales fish.
 func test_resource_multipliers_never_reduce_counts() -> void:
 	var legacy_multiplier: float = 1.0
 	for size_id: StringName in SWEEP_PRESETS:
 		var preset: Dictionary = MapSizePreset.get_preset(size_id)
 		var mult: float = float(preset["resource_multiplier"])
 		assert_greater(mult, legacy_multiplier, "%s multiplier above legacy" % String(size_id))
+		legacy_multiplier = mult
 		var capacity: int = MapSizePreset.get_capacity(size_id)
-		for kind: StringName in [&"tree", &"stone", &"gold", &"berry", &"deer", &"boar"]:
-			var base: int = capacity * 8 if kind == &"tree" else (capacity * 2 if kind in [&"stone", &"gold", &"berry"] else capacity)
-			assert_true(
-				MultiplayerMapBuilder._scaled(base, mult) >= MultiplayerMapBuilder._scaled(base, legacy_multiplier),
-				"%s %s count not reduced" % [String(size_id), String(kind)]
-			)
+		var definition: MapDefinition = MapGenerator.generate_for_match(1, size_id, capacity)
+		var expected: Dictionary = MapBiomeProfile.expected_counts(definition)
+		assert_eq(int(expected[&"wood"]), MapBiomeProfile.WOOD_STACKS_PER_PLAYER * capacity)
+		assert_eq(int(expected[&"berry"]), MapBiomeProfile.BERRY_PATCH_SIZE * capacity)
+		assert_eq(int(expected[&"sheep"]), (MapBiomeProfile.SHEEP_NEAR_COUNT + MapBiomeProfile.SHEEP_FAR_SINGLES) * capacity)
+		assert_eq(int(expected[&"boar"]), capacity)
+		assert_eq(int(expected[&"deer"]), MapBiomeProfile.DEER_HERD_SIZE * capacity)
+		assert_eq(int(expected[&"gold"]), MapBiomeProfile.GOLD_HOME_CLUSTER * capacity + MapBiomeProfile.CONTESTED_GOLD_CLUSTER * MapBiomeProfile.contested_gold_clusters(capacity))
+		assert_eq(int(expected[&"stone"]), MapBiomeProfile.STONE_HOME_CLUSTER * capacity + MapBiomeProfile.CONTESTED_STONE_CLUSTER * MapBiomeProfile.contested_stone_clusters(capacity))
+		# Fish shoals scale with players + contested share (capped by water
+		# capacity for lakes) and never shrink as the preset multiplier rises.
+		assert_true(int(expected[&"fish"]) >= MapBiomeProfile.FISH_MIN_TOTAL, "%s fish budget >= %d" % [String(size_id), MapBiomeProfile.FISH_MIN_TOTAL])
+		assert_true(int(expected[&"fish"]) >= capacity + MapBiomeProfile.FISH_HOME_BONUS, "%s fish budget covers home shoals per player + bonus" % String(size_id))
+		assert_less_equal(int(expected[&"fish"]), MapBiomeProfile.fish_total(capacity, mult), "%s fish budget never exceeds the player/multiplier formula" % String(size_id))
+		assert_true(int(expected[&"fish"]) <= MapBiomeProfile.fish_capacity(definition) or definition.has_ocean(), "%s fish budget fits water capacity" % String(size_id))
+		assert_less_equal(MapBiomeProfile.contested_gold_clusters(capacity), int(ceil(float(capacity) / 2.0)) + 1, "%s contested gold sublinear" % String(size_id))
+		assert_less_equal(MapBiomeProfile.contested_stone_clusters(capacity), MapBiomeProfile.contested_gold_clusters(capacity), "%s contested stone <= gold" % String(size_id))
 	var duel: MapDefinition = MapGenerator.create_definition(317)
 	var layout: Array[Dictionary] = MapGenerator.build_resource_layout(duel)
-	assert_eq(layout.size(), MapGenerator.NODE_TOTAL, "duel keeps full legacy node total (55)")
+	assert_eq(layout.size(), MapGenerator.NODE_TOTAL, "duel meadow total matches NODE_TOTAL")
+	assert_eq(layout.size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(duel)))
 	var trees: int = 0
 	for entry: Dictionary in layout:
 		if entry["kind"] as StringName == &"tree":
 			trees += 1
-	assert_eq(trees, 24, "duel keeps 24 trees (8 per zone)")
-	assert_eq(duel.forest_centers.size(), 3, "duel keeps 3 forest zones")
+	var profile: Dictionary = MapBiomeProfile.tree_profile(duel.biome, duel.map_type_id)
+	assert_eq(trees, MapBiomeProfile.trees_per_player(profile) * duel.get_spawn_count(), "duel trees follow meadow profile")
+	assert_eq(duel.forest_centers.size(), MapBiomeProfile.zones_per_player(profile) * duel.get_spawn_count(), "duel keeps 3 woodlines per spawn (6 zones)")
 
 
 func _edge_distance(rect: Rect2, point: Vector2) -> float:

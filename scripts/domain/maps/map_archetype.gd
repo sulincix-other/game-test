@@ -32,9 +32,12 @@ func get_tags() -> PackedStringArray:
 ## Schematic preview for the UI. Contract:
 ## `{kind: StringName, land: Array[{center: Vector2, radius: float}],
 ##   water: Array[{center: Vector2, radius: float}],
-##   river: PackedVector2Array, accent: Color}`. All centers are normalized to
-## [-1, 1] (x, y), radii are fractions of the preview half-size, `river` is a
-## normalized polyline.
+##   river: PackedVector2Array, accent: Color, biome: StringName,
+##   biome_label: String, land_color: Color, water_color: Color,
+##   features: Array[String], recommended_players: String}`. All centers are
+## normalized to [-1, 1] (x, y), radii are fractions of the preview half-size,
+## `river` is a normalized polyline. The extra metadata keys are optional and
+## backwards compatible.
 func get_preview() -> Dictionary:
 	return {
 		"kind": &"mainland",
@@ -42,6 +45,12 @@ func get_preview() -> Dictionary:
 		"water": [],
 		"river": PackedVector2Array(),
 		"accent": Color(0.45, 0.72, 0.55),
+		"biome": &"meadow",
+		"biome_label": "Meadow",
+		"land_color": Color(0.45, 0.66, 0.38),
+		"water_color": Color(0.27, 0.52, 0.72),
+		"features": [],
+		"recommended_players": "2–8",
 	}
 
 

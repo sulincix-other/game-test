@@ -6,9 +6,15 @@ extends Node3D
 ## StandardMaterial3D and no collision body, so picking, navigation and
 ## gameplay never see it. The mesh is an expanding ring fan whose inner loop
 ## sits on the terrain edge at the playable bounds perimeter and whose outer
-## rings continue far past the RTS and third-person camera far planes. Margin
-## rings cover the terrain strip outside playable bounds (above the local
-## ground/water height) so no ground margin or water edge pokes through.
+## rings continue far past the RTS and third-person camera far planes.
+##
+## Flush maps (playable bounds == ground rect, the authored preset baseline)
+## start the black immediately on the terrain edge: the inner loop samples the
+## edge surface and sits FLUSH_EDGE_SINK below it so the terrain edge always
+## occludes the seam without a lifted-sheet gap, and outer rings begin at
+## OUTER_RING_OFFSETS[0] with no cover pad. Legacy/synthetic definitions whose
+## playable bounds sit inside a larger ground rect keep the margin cover rings
+## above the local ground/water height so no terrain strip pokes through.
 ## Attaching hides the map's Backdrop and presentation scenery outside bounds.
 
 const NODE_NAME: String = "MapEdgeVoid"
@@ -17,11 +23,19 @@ const MATERIAL_NAME: StringName = &"MapEdgeVoidMaterial"
 const BACKDROP_NODE_NAME: StringName = &"Backdrop"
 ## Target spacing between perimeter samples along each bounds edge (metres).
 const EDGE_SAMPLE_SPACING: float = 0.75
-## Lift above the sampled terrain/water surface so nothing z-fights the void.
+## Lift above the sampled terrain/water surface for legacy margin cover rings.
 const EDGE_EPSILON: float = 0.045
-## Ring spacing while covering the terrain margin outside the playable bounds.
+## Flush maps drop the inner loop this far below the analytic terrain/water
+## edge. The visible terrain mesh is piecewise linear between its grid vertices
+## and can sit up to ~0.22 m above/below analytic height_at on the perimeter;
+## keeping the void below the edge guarantees no background slit opens under
+## the sheet from any playable camera while still meeting the terrain silhouette.
+const FLUSH_EDGE_SINK: float = 0.35
+## Margin at or below this is treated as flush (playable == ground rect).
+const FLUSH_MARGIN_EPSILON: float = 0.001
+## Legacy-only ring spacing while covering a terrain margin outside bounds.
 const MARGIN_RING_STEP: float = 1.0
-## Extra outward cover past the terrain ground edge (hides mesh seams).
+## Legacy-only extra outward cover past a terrain ground edge (hides seams).
 const MARGIN_COVER_PAD: float = 0.75
 ## Distance between height samples along each outward perimeter ray.
 const RAY_SAMPLE_SPACING: float = 0.4
@@ -35,6 +49,8 @@ const SCENERY_BOUNDS_TOLERANCE: float = 0.05
 var _map: Node3D = null
 var _definition: MapDefinition = null
 var _bounds: Rect2 = Rect2()
+var _margin: float = 0.0
+var _flush: bool = false
 var _outer_extent: float = 0.0
 var _material: StandardMaterial3D = null
 var _mesh_instance: MeshInstance3D = null
@@ -71,14 +87,17 @@ func rebuild(definition: MapDefinition = null) -> void:
 	_restore_hidden_scenery()
 	_definition = _resolve_definition(definition)
 	_clear_mesh()
+	_bounds = Rect2()
+	_margin = 0.0
+	_flush = false
+	_outer_extent = 0.0
 	if _definition == null:
-		_bounds = Rect2()
-		_outer_extent = 0.0
 		return
 	_bounds = _definition.playable_bounds
 	if _bounds.size.x <= 0.0 or _bounds.size.y <= 0.0:
-		_outer_extent = 0.0
 		return
+	_margin = _compute_margin(_definition)
+	_flush = _margin <= 0.0
 	_outer_extent = _compute_outer_extent(_definition)
 	_material = _create_material()
 	_mesh_instance = MeshInstance3D.new()
@@ -95,6 +114,17 @@ func rebuild(definition: MapDefinition = null) -> void:
 ## Playable bounds the void surrounds.
 func get_bounds() -> Rect2:
 	return _bounds
+
+
+## Distance from playable bounds to the ground rect edge; 0.0 when flush.
+func get_margin() -> float:
+	return _margin
+
+
+## True when playable bounds coincide with the ground rect (no hidden rim);
+## the black void then begins directly on the terrain mesh edge.
+func is_flush() -> bool:
+	return _flush
 
 
 ## How far beyond the playable bounds perimeter the void mesh extends.
@@ -177,12 +207,15 @@ func _compute_margin(definition: MapDefinition) -> float:
 	var east: float = half.x - bounds.end.x
 	var north: float = bounds.position.y + half.y
 	var south: float = half.y - bounds.end.y
-	return maxf(maxf(west, east), maxf(north, south))
+	var raw: float = maxf(maxf(west, east), maxf(north, south))
+	if raw <= FLUSH_MARGIN_EPSILON:
+		return 0.0
+	return raw
 
 
 func _compute_outer_extent(definition: MapDefinition) -> float:
-	var margin: float = maxf(_compute_margin(definition), 0.0)
-	var cover: float = margin + MARGIN_COVER_PAD
+	var margin: float = _compute_margin(definition)
+	var cover: float = 0.0 if margin <= 0.0 else margin + MARGIN_COVER_PAD
 	return cover + OUTER_RING_OFFSETS[OUTER_RING_OFFSETS.size() - 1]
 
 
@@ -261,39 +294,58 @@ func _ray_cover_height(
 	return highest + EDGE_EPSILON
 
 
+## Flush-path edge sample: direct terrain height at the perimeter point (or
+## the still-water surface when the edge is wet) sunk by FLUSH_EDGE_SINK so
+## the void sits just beneath the terrain silhouette. No outward raycast or
+## margin cover is involved when playable == ground rect.
+func _flush_edge_height(definition: MapDefinition, point: Vector2) -> float:
+	var height: float = TerrainShape.height_at(definition, point.x, point.y)
+	if _definition_has_water(definition):
+		height = maxf(height, definition.water_level)
+	return height - FLUSH_EDGE_SINK
+
+
 func _build_mesh(definition: MapDefinition) -> ArrayMesh:
 	var bounds: Rect2 = definition.playable_bounds
 	var count_x: int = maxi(2, ceili(bounds.size.x / EDGE_SAMPLE_SPACING))
 	var count_z: int = maxi(2, ceili(bounds.size.y / EDGE_SAMPLE_SPACING))
-	var margin: float = maxf(_compute_margin(definition), 0.0)
-	var cover_offset: float = margin + MARGIN_COVER_PAD
-	var margin_offsets: Array[float] = _margin_ring_offsets(margin, cover_offset)
+	var margin: float = _compute_margin(definition)
+	var flush: bool = margin <= 0.0
+	var cover_offset: float = 0.0 if flush else margin + MARGIN_COVER_PAD
 	var all_offsets: Array[float] = [0.0]
-	for d: float in margin_offsets:
-		all_offsets.append(d)
+	if not flush:
+		var margin_offsets: Array[float] = _margin_ring_offsets(margin, cover_offset)
+		for d: float in margin_offsets:
+			all_offsets.append(d)
 	var floor_y: float = _water_floor(definition)
 	var normals: PackedVector2Array = _loop_normals(count_x, count_z)
 	var count: int = normals.size()
 	var vertices := PackedVector3Array()
 	var ring_heights: Array[PackedFloat32Array] = []
 	var cover_index: int = all_offsets.size() - 1
-	# Inner ring and terrain-margin rings: each ring covers the outward ray up to
-	# the next ring so linear quads never dip below the terrain mesh strip.
+	# Flush: inner loop sits directly on the terrain edge, just beneath the
+	# terrain mesh silhouette so no background slit opens at the seam.
+	# Legacy: inner ring and terrain-margin rings each cover the outward ray up
+	# to the next ring so linear quads never dip below the terrain mesh strip.
 	for ring_index: int in range(all_offsets.size()):
 		var offset: float = all_offsets[ring_index]
 		var points: PackedVector2Array = _loop_points(bounds, offset, count_x, count_z)
-		var cover_to: float = margin
-		if ring_index + 1 < all_offsets.size():
+		var cover_to: float = 0.0 if flush else margin
+		if not flush and ring_index + 1 < all_offsets.size():
 			cover_to = minf(margin, all_offsets[ring_index + 1])
 		var heights := PackedFloat32Array()
 		for i: int in range(count):
 			var p: Vector2 = points[i]
-			var h: float = _ray_cover_height(definition, p, normals[i], cover_to, floor_y)
+			var h: float = 0.0
+			if flush:
+				h = _flush_edge_height(definition, p)
+			else:
+				h = _ray_cover_height(definition, p, normals[i], cover_to, floor_y)
 			heights.append(h)
 			vertices.append(Vector3(p.x, h, p.y))
 		ring_heights.append(heights)
-	# Outer rings: continue from the cover ring and rise gently to fill the
-	# view out past the camera far planes.
+	# Outer rings: start immediately beyond the inner/cover ring (flush maps use
+	# OUTER_RING_OFFSETS[0] directly) and rise gently past the camera far planes.
 	var cover_heights: PackedFloat32Array = ring_heights[cover_index]
 	for base_offset: float in OUTER_RING_OFFSETS:
 		var outer_offset: float = cover_offset + base_offset

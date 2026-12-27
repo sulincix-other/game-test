@@ -252,7 +252,7 @@ func test_authored_scene_water_nodes_and_navigation_through_fords() -> void:
 	var world: SkirmishWorld = _create_world(map)
 	var expected: Array[Dictionary] = MapGenerator.build_resource_layout(definition)
 	var actual: Array[ResourceNodeEntity] = world.get_resource_nodes()
-	assert_eq(actual.size(), 55, "world spawns 55 resource nodes")
+	assert_eq(expected.size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(definition)), "layout matches biome/resource contract")
 	assert_eq(actual.size(), expected.size(), "world nodes match layout size")
 	for index: int in range(mini(actual.size(), expected.size())):
 		var entry: Dictionary = expected[index]
@@ -270,7 +270,8 @@ func test_authored_scene_water_nodes_and_navigation_through_fords() -> void:
 			assert_almost_eq(node.global_position.y, world.get_water_level(), 0.01)
 	assert_eq(map.get_generated_resource_layout(), expected, "map helper delegates to generator")
 	var zones: Array[Dictionary] = map.get_forest_zones()
-	assert_eq(zones.size(), 3, "three forest zones")
+	var zone_profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
+	assert_eq(zones.size(), MapBiomeProfile.zones_per_player(zone_profile) * definition.get_spawn_count(), "forest zones follow biome profile")
 	for zone: Dictionary in zones:
 		assert_true(zone.has("center") and zone.has("radius"), "zone exposes center/radius")
 
@@ -315,11 +316,20 @@ func test_land_unit_routes_via_ford_and_direct_water_move_is_blocked() -> void:
 	var target := Vector3(target_xz.x, 0.0, target_xz.y)
 	assert_true(world.request_move(PLAYER, [militia.entity_id] as Array[int], target), "land move across river accepted")
 	assert_true(militia.has_move_via(), "cross-river order assigns ford waypoints")
-	var via: Vector3 = militia.peek_move_via()
-	var via_ford_distance: float = INF
-	for ford: Vector2 in definition.ford_points:
-		via_ford_distance = minf(via_ford_distance, _planar2(Vector2(via.x, via.z), ford))
-	assert_less_equal(via_ford_distance, 0.25, "first waypoint is a ford center")
+	# The woodline blocks sit on 1x1 tile cells, so the route may first detour
+	# around a forest block before heading to a ford; at least one planned
+	# waypoint must approach a ford crossing within ford_radius + 1.5 m.
+	var planned: Array[Vector3] = world.plan_land_route(Vector2(spawn.x, spawn.z), target_xz)
+	assert_true(planned.size() >= 1, "cross-river route has waypoints")
+	var approaches_ford: bool = false
+	for waypoint: Vector3 in planned:
+		for ford: Vector2 in definition.ford_points:
+			if _planar2(Vector2(waypoint.x, waypoint.z), ford) <= definition.ford_radius + 1.5:
+				approaches_ford = true
+				break
+		if approaches_ford:
+			break
+	assert_true(approaches_ford, "planned route includes a waypoint approaching a ford crossing")
 	var min_ford_distance: float = INF
 	var arrived: bool = false
 	for _step: int in range(500):
@@ -360,7 +370,7 @@ func test_rebuild_for_definition_2027_replaces_content_and_restarts_world() -> v
 	var old_spawn: Vector3 = map.get_spawn_position()
 	var old_water: Vector2 = old_definition.water_center
 	var old_world: SkirmishWorld = _create_world(map)
-	assert_eq(old_world.get_resource_nodes().size(), 55)
+	assert_eq(old_world.get_resource_nodes().size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(old_definition)))
 	var new_definition: MapDefinition = MapGenerator.create_definition(2027)
 	assert_true(new_definition.validate().is_empty(), "seed 2027 validates")
 	map.rebuild_for_definition(new_definition)
@@ -380,15 +390,16 @@ func test_rebuild_for_definition_2027_replaces_content_and_restarts_world() -> v
 			surface_counts[key] = int(surface_counts.get(key, 0)) + 1
 	for expected_name: String in ["WaterSurface", "RiverSurface", "FordMarkers", "Forests"]:
 		assert_eq(int(surface_counts.get(expected_name, 0)), 1, "exactly one %s after rebuild" % expected_name)
-	assert_eq(map.get_forest_zones().size(), 3, "rebuilt forest zones present")
+	var rebuilt_profile: Dictionary = MapBiomeProfile.tree_profile(rebuilt.biome, rebuilt.map_type_id)
+	assert_eq(map.get_forest_zones().size(), MapBiomeProfile.zones_per_player(rebuilt_profile) * rebuilt.get_spawn_count(), "rebuilt forest zones present")
 	var layout: Array[Dictionary] = MapGenerator.build_resource_layout(rebuilt)
-	assert_eq(layout.size(), 55)
+	assert_eq(layout.size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(rebuilt)))
 	assert_eq(map.get_generated_resource_layout(), layout, "rebuilt layout helper matches generator")
 	old_world.queue_free()
 	await get_scene_tree().process_frame
 	var world: SkirmishWorld = _create_world(map)
 	var actual: Array[ResourceNodeEntity] = world.get_resource_nodes()
-	assert_eq(actual.size(), 55, "restarted world respawns 55 nodes")
+	assert_eq(actual.size(), layout.size(), "restarted world respawns full layout")
 	for index: int in range(mini(actual.size(), layout.size())):
 		var entry: Dictionary = layout[index]
 		var node: ResourceNodeEntity = actual[index]

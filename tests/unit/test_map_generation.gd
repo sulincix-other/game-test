@@ -41,7 +41,7 @@ func test_create_definition_is_deterministic_and_seed_sensitive() -> void:
 	layout_first[0]["amount"] = -99
 	layout_first.clear()
 	var layout_again: Array[Dictionary] = MapGenerator.build_resource_layout(first)
-	assert_eq(layout_again.size(), MapGenerator.NODE_TOTAL, "mutating layout does not leak into generator")
+	assert_eq(layout_again.size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(first)), "mutating layout does not leak into generator")
 
 
 func test_biome_field_validation_and_deterministic_assignment() -> void:
@@ -80,8 +80,10 @@ func test_generated_map_validity_sweep_including_water_ridges_and_layout() -> vo
 		assert_true(definition.river_points.size() >= 3, "seed %d river points" % seed_value)
 		var river_start: Vector2 = definition.river_points[0]
 		var river_end: Vector2 = definition.river_points[definition.river_points.size() - 1]
-		assert_less_equal(_edge_distance(definition.playable_bounds, river_start), 0.1, "seed %d river starts on map edge" % seed_value)
-		assert_less_equal(_edge_distance(definition.playable_bounds, river_end), 0.1, "seed %d river ends on map edge" % seed_value)
+		assert_less_equal(_edge_distance(definition.playable_bounds, river_start), MapGenerator.RIVER_EDGE_INSET + 0.05, "seed %d river starts near map edge (inset endpoint inside full ground)" % seed_value)
+		assert_true(Rect2(-definition.ground_size * 0.5, definition.ground_size).has_point(river_start), "seed %d river start strictly inside full ground" % seed_value)
+		assert_less_equal(_edge_distance(definition.playable_bounds, river_end), MapGenerator.RIVER_EDGE_INSET + 0.05, "seed %d river ends near map edge (inset endpoint inside full ground)" % seed_value)
+		assert_true(Rect2(-definition.ground_size * 0.5, definition.ground_size).has_point(river_end), "seed %d river end strictly inside full ground" % seed_value)
 		assert_greater(river_start.distance_to(river_end), 20.0, "seed %d river spans map" % seed_value)
 		assert_true(definition.ford_points.size() >= 1 and definition.ford_points.size() <= 2, "seed %d 1-2 fords" % seed_value)
 		for ford: Vector2 in definition.ford_points:
@@ -114,39 +116,73 @@ func test_generated_map_validity_sweep_including_water_ridges_and_layout() -> vo
 			assert_false(TerrainShape.is_water(definition, spawn_point.x, spawn_point.y), "seed %d spawn dry" % seed_value)
 			assert_greater(TerrainShape.water_distance(definition, spawn_point.x, spawn_point.y), 2.4, "seed %d spawn clear of lake" % seed_value)
 		var layout: Array[Dictionary] = MapGenerator.build_resource_layout(definition)
-		assert_eq(layout.size(), MapGenerator.NODE_TOTAL, "seed %d node total" % seed_value)
+		var expected_counts: Dictionary = MapBiomeProfile.expected_counts(definition)
+		assert_eq(layout.size(), MapResourceLayout.expected_total(expected_counts), "seed %d node total" % seed_value)
 		var counts: Dictionary = {}
 		var wood_near_spawn: Array[int] = [0, 0]
+		var sheep_near_spawn: Array[int] = [0, 0]
 		var positions: Array[Vector2] = []
+		var tree_flags: Array[bool] = []
+		var tree_positions: Array[Vector2] = []
+		var tile_positions: Array[Vector2] = []
+		var gold_total: int = 0
+		var stone_total: int = 0
 		for entry: Dictionary in layout:
 			var kind: StringName = entry["kind"] as StringName
 			counts[kind] = int(counts.get(kind, 0)) + 1
 			var pos: Vector2 = entry["pos"] as Vector2
 			positions.append(pos)
+			tree_flags.append(kind == &"tree" or kind == &"wood")
 			assert_true(definition.playable_bounds.grow(0.01).has_point(pos), "seed %d node %s in bounds" % [seed_value, String(kind)])
 			if kind == &"fish":
 				assert_true(TerrainShape.is_lake(definition, pos.x, pos.y), "seed %d fish in lake" % seed_value)
 			else:
 				assert_false(TerrainShape.is_water(definition, pos.x, pos.y), "seed %d %s dry" % [seed_value, String(kind)])
-			if kind == &"wood":
+			if kind == &"tree":
+				tree_positions.append(pos)
+				tile_positions.append(pos)
+			elif kind == &"wood":
+				tile_positions.append(pos)
 				for spawn_index: int in range(2):
-					if pos.distance_to(spawn_points[spawn_index]) <= 9.0:
+					if pos.distance_to(spawn_points[spawn_index]) <= _home_limit(definition, spawn_points[spawn_index]) + 0.5:
 						wood_near_spawn[spawn_index] += 1
-		assert_eq(int(counts.get(&"tree", 0)), 24)
-		assert_eq(int(counts.get(&"wood", 0)), 4)
-		assert_eq(int(counts.get(&"stone", 0)), 4)
-		assert_eq(int(counts.get(&"gold", 0)), 4)
-		assert_eq(int(counts.get(&"berry", 0)), 4)
-		assert_eq(int(counts.get(&"sheep", 0)), 6)
-		assert_eq(int(counts.get(&"deer", 0)), 4)
-		assert_eq(int(counts.get(&"boar", 0)), 2)
-		assert_eq(int(counts.get(&"fish", 0)), 3)
+			elif kind == &"sheep":
+				for spawn_index: int in range(2):
+					if pos.distance_to(spawn_points[spawn_index]) <= _home_limit(definition, spawn_points[spawn_index]) + 0.5:
+						sheep_near_spawn[spawn_index] += 1
+			elif kind == &"gold":
+				gold_total += int(entry["amount"])
+			elif kind == &"stone":
+				stone_total += int(entry["amount"])
+		for expected_kind: StringName in expected_counts.keys():
+			assert_eq(int(counts.get(expected_kind, 0)), int(expected_counts[expected_kind]), "seed %d count %s" % [seed_value, String(expected_kind)])
 		assert_true(wood_near_spawn[0] >= 2 and wood_near_spawn[1] >= 2, "seed %d >= 2 wood stacks near each spawn" % seed_value)
+		assert_true(sheep_near_spawn[0] >= 4 and sheep_near_spawn[1] >= 4, "seed %d 4 sheep near each spawn" % seed_value)
+		var gold_bounds: Vector2i = MapBiomeProfile.gold_stock_bounds(definition)
+		var stone_bounds: Vector2i = MapBiomeProfile.stone_stock_bounds(definition)
+		assert_true(gold_total >= gold_bounds.x and gold_total <= gold_bounds.y, "seed %d finite gold stock" % seed_value)
+		assert_true(stone_total >= stone_bounds.x and stone_total <= stone_bounds.y, "seed %d finite stone stock" % seed_value)
+		assert_true(stone_total < gold_total, "seed %d stone scarcer than gold" % seed_value)
+		# Trees occupy 1x1 tiles (adjacent cells are one 1.1 m tile apart); every
+		# other node pair (and every tree/non-tree pair) keeps 2.0 m spacing.
 		var minimum_spacing: float = INF
+		var minimum_tree_spacing: float = INF
 		for i: int in range(positions.size()):
 			for j: int in range(i + 1, positions.size()):
-				minimum_spacing = minf(minimum_spacing, positions[i].distance_to(positions[j]))
-		assert_greater(minimum_spacing, 2.15, "seed %d node spacing" % seed_value)
+				var spacing: float = positions[i].distance_to(positions[j])
+				if tree_flags[i] and tree_flags[j]:
+					minimum_tree_spacing = minf(minimum_tree_spacing, spacing)
+				else:
+					minimum_spacing = minf(minimum_spacing, spacing)
+		assert_greater(minimum_spacing, MapResourceLayout.NODE_SPACING - 0.02, "seed %d non-tree node spacing" % seed_value)
+		assert_greater(minimum_tree_spacing, MapResourceLayout.TREE_SPACING - 0.02, "seed %d tree cell spacing >= 1.1 m" % seed_value)
+		assert_eq(tree_positions.size(), int(expected_counts.get(&"tree", 0)), "seed %d tree count matches budget" % seed_value)
+		var tree_cells: Dictionary = {}
+		for tree_pos: Vector2 in tile_positions:
+			var cell: Vector2i = MapBiomeProfile.tile_cell(tree_pos)
+			assert_true(tree_pos.distance_to(MapBiomeProfile.tile_center(cell)) <= 0.001, "seed %d tree sits on a 1x1 tile cell centre" % seed_value)
+			assert_false(tree_cells.has(cell), "seed %d tree tile cell %s is unique" % [seed_value, str(cell)])
+			tree_cells[cell] = true
 
 
 func test_authored_test_valley_matches_seed_317_and_terrain_depths() -> void:
@@ -191,6 +227,10 @@ func test_authored_test_valley_matches_seed_317_and_terrain_depths() -> void:
 			deepest_river = minf(deepest_river, TerrainShape.height_at(authored, point.x, point.y))
 	assert_less_equal(deepest_river, authored.water_level - authored.river_depth + 0.15, "river channel reaches river bed")
 	assert_true(ford_height > deepest_river + 0.15, "ford bed stays above deep river bed")
+
+
+func _home_limit(definition: MapDefinition, spawn: Vector2) -> float:
+	return MapBiomeProfile.spawn_home_limit(definition, spawn)
 
 
 func designated_mid_index(definition: MapDefinition) -> int:

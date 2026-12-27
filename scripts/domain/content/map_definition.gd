@@ -219,6 +219,14 @@ func get_land_bodies() -> Array[Dictionary]:
 	return bodies
 
 
+## True when [param point] lies on or inside [param ground_rect]. The playable
+## battlefield now equals the full terrain ground, so river endpoints, fords
+## and layout points on the positive edges sit exactly on the ground boundary
+## (Rect2.has_point excludes the far edges).
+func _inside_ground(ground_rect: Rect2, point: Vector2) -> bool:
+	return ground_rect.grow(0.01).has_point(point)
+
+
 func _validate_archetype_water(ground_rect: Rect2, errors: PackedStringArray) -> void:
 	if not MapArchetypeRegistry.get_ids().has(map_type_id):
 		errors.append("map_type_id must be a known map archetype.")
@@ -231,7 +239,7 @@ func _validate_archetype_water(ground_rect: Rect2, errors: PackedStringArray) ->
 		if radius <= 0.0 or radius > 30.0:
 			errors.append("extra_water_radii must be within 0..30.")
 			break
-		if not ground_rect.has_point(extra_water_centers[index]):
+		if not _inside_ground(ground_rect, extra_water_centers[index]):
 			errors.append("extra_water_centers must stay inside ground_size.")
 			break
 	if land_centers.size() != land_radii.size():
@@ -255,12 +263,12 @@ func _validate_water(ground_rect: Rect2, errors: PackedStringArray) -> void:
 		errors.append("water_radius must not be negative.")
 	if water_depth < 0.0:
 		errors.append("water_depth must not be negative.")
-	if water_radius > 0.0 and not ground_rect.has_point(water_center):
+	if water_radius > 0.0 and not _inside_ground(ground_rect, water_center):
 		errors.append("water_center must be inside ground_size when water_radius is positive.")
 	if river_points.size() == 1:
 		errors.append("river_points needs at least 2 points when present.")
 	for point: Vector2 in river_points:
-		if not ground_rect.has_point(point):
+		if not _inside_ground(ground_rect, point):
 			errors.append("river_points must stay inside ground_size.")
 			break
 	if river_width <= 0.0:
@@ -270,7 +278,7 @@ func _validate_water(ground_rect: Rect2, errors: PackedStringArray) -> void:
 	if ford_radius <= 0.0:
 		errors.append("ford_radius must be positive.")
 	for point: Vector2 in ford_points:
-		if not ground_rect.has_point(point):
+		if not _inside_ground(ground_rect, point):
 			errors.append("ford_points must stay inside ground_size.")
 			break
 
@@ -281,11 +289,11 @@ func _validate_ridges(ground_rect: Rect2, errors: PackedStringArray) -> void:
 	if ridge_height < 0.0:
 		errors.append("ridge_height must not be negative.")
 	for point: Vector2 in ridge_centers:
-		if not ground_rect.has_point(point):
+		if not _inside_ground(ground_rect, point):
 			errors.append("ridge_centers must stay inside ground_size.")
 			break
 	for point: Vector2 in pass_points:
-		if not ground_rect.has_point(point):
+		if not _inside_ground(ground_rect, point):
 			errors.append("pass_points must stay inside ground_size.")
 			break
 
@@ -331,7 +339,7 @@ func _validate_feature_arrays(
 		if not is_finite(center.x) or not is_finite(center.y):
 			errors.append("%s_centers must be finite." % label)
 			break
-		if not ground_rect.has_point(center):
+		if not _inside_ground(ground_rect, center):
 			errors.append("%s_centers must stay inside ground_size." % label)
 			break
 		if not is_finite(radius) or radius < min_radius or radius > max_radius:

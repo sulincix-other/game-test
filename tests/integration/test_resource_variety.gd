@@ -397,14 +397,11 @@ func test_food_resource_spawn_variety_and_animal_world_behaviors() -> void:
 			assert_almost_eq(node.global_position.y, world.get_water_level(), 0.01)
 		else:
 			assert_false(world.is_water_position(node.global_position.x, node.global_position.z, 0.05), "%s dry" % String(kind))
-	assert_eq(world.get_resource_nodes().size(), 55, "full 55-node layout spawned")
-	assert_eq(int(counts.get(&"berry", 0)), 4)
-	assert_eq(int(counts.get(&"sheep", 0)), 6)
-	assert_eq(int(counts.get(&"deer", 0)), 4)
-	assert_eq(int(counts.get(&"boar", 0)), 2)
-	assert_eq(int(counts.get(&"fish", 0)), 3)
-	assert_eq(int(counts.get(&"tree", 0)), 24)
-	assert_eq(int(counts.get(&"wood", 0)), 4)
+	var definition: MapDefinition = world.get_map_definition()
+	var expected: Dictionary = MapBiomeProfile.expected_counts(definition)
+	assert_eq(world.get_resource_nodes().size(), MapResourceLayout.expected_total(expected), "full biome/resource contract layout spawned")
+	for expected_kind: StringName in expected.keys():
+		assert_eq(int(counts.get(expected_kind, 0)), int(expected[expected_kind]), "world spawns expected %s count" % String(expected_kind))
 	var expected_names: Dictionary = {
 		&"berry": "Berry Bush", &"sheep": "Sheep", &"deer": "Deer",
 		&"boar": "Wild Boar", &"fish": "Fish Shoal",

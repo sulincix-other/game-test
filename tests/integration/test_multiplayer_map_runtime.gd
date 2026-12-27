@@ -63,8 +63,9 @@ func test_duel_map_legacy_api_and_rebuild_are_unchanged() -> void:
 	assert_eq(map.get_spawn_position_for(2), spawns[1])
 	assert_eq(map.get_spawn_position_for(0), spawns[0], "player ids clamp to available spawns")
 	assert_eq(map.get_spawn_position_for(99), spawns[1])
-	assert_eq(map.get_generated_resource_layout().size(), MapGenerator.NODE_TOTAL, "duel keeps 55 nodes")
-	assert_eq(map.get_forest_zones().size(), 3, "duel keeps 3 forest zones")
+	assert_eq(map.get_generated_resource_layout().size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(definition)), "duel matches biome/resource contract total")
+	var authored_profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
+	assert_eq(map.get_forest_zones().size(), MapBiomeProfile.zones_per_player(authored_profile) * definition.get_spawn_count(), "duel keeps 3 woodlines per spawn (6 zones)")
 	var generated_duel: MapDefinition = MapGenerator.generate_for_match(2027, &"duel", 2)
 	assert_eq(generated_duel.spawn_points.size(), 2)
 	assert_eq(generated_duel.map_size_id, &"duel")
@@ -76,8 +77,9 @@ func test_duel_map_legacy_api_and_rebuild_are_unchanged() -> void:
 	var legacy_definition: MapDefinition = MapGenerator.create_definition(2027)
 	assert_eq(map.get_definition().terrain_seed, 2027)
 	assert_eq(map.get_generated_resource_layout(), MapGenerator.build_resource_layout(legacy_definition), "generated duel layout matches legacy")
-	assert_eq(map.get_generated_resource_layout().size(), MapGenerator.NODE_TOTAL)
-	assert_eq(map.get_forest_zones().size(), 3)
+	assert_eq(map.get_generated_resource_layout().size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(legacy_definition)))
+	var legacy_profile: Dictionary = MapBiomeProfile.tree_profile(legacy_definition.biome, legacy_definition.map_type_id)
+	assert_eq(map.get_forest_zones().size(), MapBiomeProfile.zones_per_player(legacy_profile) * legacy_definition.get_spawn_count())
 	var rebuilt_spawns: Array[Vector3] = map.get_spawn_positions()
 	assert_eq(rebuilt_spawns.size(), 2)
 	assert_almost_eq(_flat(rebuilt_spawns[0], map.get_spawn_position()), 0.0, 0.001)
@@ -127,10 +129,11 @@ func test_rebuild_for_multiplayer_presets_spawns_layout_and_world_nodes() -> voi
 		assert_true(nav_region.navigation_mesh != null and nav_region.navigation_mesh.get_polygon_count() > 0, "%s nav mesh baked" % label)
 		for node_name: String in ["WaterSurface", "RiverSurface", "FordMarkers", "Forests"]:
 			assert_not_null(map.get_node_or_null(node_name), "%s %s node exists" % [label, node_name])
-		assert_eq(map.get_forest_zones().size(), definition.get_spawn_count(), "%s one forest zone per spawn" % label)
+		var case_profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
+		assert_eq(map.get_forest_zones().size(), MapBiomeProfile.zones_per_player(case_profile) * definition.get_spawn_count(), "%s woodline zones follow biome profile" % label)
 		var layout: Array[Dictionary] = map.get_generated_resource_layout()
 		assert_eq(layout, MapGenerator.build_resource_layout(definition), "%s layout helper matches generator" % label)
-		assert_eq(layout.size(), _expected_node_count(size_id, player_count), "%s layout node total" % label)
+		assert_eq(layout.size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(definition)), "%s layout node total" % label)
 		var world := SkirmishWorld.new()
 		world.name = "MultiMapWorld_%s" % String(size_id)
 		add_root_node(world)
@@ -166,14 +169,6 @@ func test_rebuild_for_multiplayer_presets_spawns_layout_and_world_nodes() -> voi
 		map.rebuild_for_definition(authored)
 		await get_scene_tree().process_frame
 		assert_eq(map.get_spawn_positions().size(), 2)
-		assert_eq(map.get_generated_resource_layout().size(), MapGenerator.NODE_TOTAL)
-		assert_eq(map.get_forest_zones().size(), 3)
-
-
-func _expected_node_count(size_id: StringName, count: int) -> int:
-	var mult: float = float(MapSizePreset.get_preset(size_id)["resource_multiplier"])
-	var total: int = int(ceil(8.0 * float(count) * mult)) + 2 * count + 3 * count
-	total += int(ceil(float(count) * mult)) * 2
-	total += int(ceil(2.0 * float(count) * mult)) * 3
-	total += MultiplayerMapBuilder.fish_total(mult)
-	return total
+		assert_eq(map.get_generated_resource_layout().size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(authored)))
+		var authored_profile: Dictionary = MapBiomeProfile.tree_profile(authored.biome, authored.map_type_id)
+		assert_eq(map.get_forest_zones().size(), MapBiomeProfile.zones_per_player(authored_profile) * authored.get_spawn_count())

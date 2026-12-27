@@ -15,12 +15,12 @@ const POND_SPAWN_CLEARANCE: float = 5.5
 const POND_GAP: float = 1.6
 const POND_PLAIN_MARGIN: float = 0.6
 const CREEK_WIDTH: Vector2 = Vector2(2.0, 2.4)
-const ISLAND_RADIUS_FRACTION: float = 0.74
+const ISLAND_RADIUS_FRACTION: float = 0.83
 const ISLAND_SPAWN_RING_FRACTION: float = 0.52
 const ISLAND_FOREST_BAND: Vector2 = Vector2(0.63, 0.67)
 const ISLAND_FOREST_RADIUS: Vector2 = Vector2(3.85, 4.05)
-const SEA_ISLAND_RADIUS_FACTOR: float = 0.36
-const SEA_ISLAND_MIN_RADIUS: float = 11.3
+const SEA_ISLAND_RADIUS_FACTOR: float = 0.42
+const SEA_ISLAND_MIN_RADIUS: float = 13.0
 const SEA_ISLAND_MAX_RADIUS: float = 18.5
 const SEA_CENTRAL_CHANNEL: float = 3.0
 const SEA_CENTRAL_MIN_ROOM: float = 4.8
@@ -29,6 +29,7 @@ const SEA_FOREST_RADIUS: float = 3.85
 const SEA_FOREST_CLEARANCE: float = 2.2
 const SEA_FOREST_COAST: float = 4.7
 const SEA_FOREST_MIN_DISTANCE: float = 6.0
+const SEA_ISLAND_CHANNEL: float = 1.3
 
 
 static func generate(
@@ -83,8 +84,9 @@ static func try_generate(
 	definition.map_type_id = type_id
 	if archetype != null and not String(archetype.get_display_name()).is_empty():
 		definition.display_name = archetype.get_display_name()
-	if type_id == &"oasis":
-		definition.biome = &"desert"
+	var default_biome: StringName = MapBiomeProfile.default_biome(type_id)
+	if default_biome != &"":
+		definition.biome = default_biome
 	else:
 		definition.biome = MapGenerator.BIOME_ORDER[absi(seed * 3 + 1) % MapGenerator.BIOME_ORDER.size()]
 	var ok: bool = false
@@ -339,24 +341,34 @@ static func _build_sea(
 	var bounds: Rect2 = definition.playable_bounds
 	var center: Vector2 = bounds.position + bounds.size * 0.5
 	var half: Vector2 = bounds.size * 0.5
-	var spawns: PackedVector2Array = MultiplayerMapBuilder._pick_spawns(definition, ring_radius, player_count, rng)
-	if spawns.size() != player_count:
-		return false
 	definition.water_radius = 0.0
 	definition.river_points = PackedVector2Array()
 	definition.ford_points = PackedVector2Array()
 	definition.land_elevation = 0.35
-	var radius: float = clampf(ring_radius * SEA_ISLAND_RADIUS_FACTOR, SEA_ISLAND_MIN_RADIUS, SEA_ISLAND_MAX_RADIUS)
-	var edge_room: float = INF
-	for spawn: Vector2 in spawns:
-		edge_room = minf(edge_room, minf(half.x - absf(spawn.x), half.y - absf(spawn.y)) - 0.9)
-	radius = minf(radius, edge_room / 1.095)
-	var closest: float = INF
-	for first: int in range(spawns.size()):
-		for second: int in range(first + 1, spawns.size()):
-			closest = minf(closest, spawns[first].distance_to(spawns[second]))
-	radius = minf(radius, (closest - 3.2) * 0.5 / 1.095)
-	if radius < SEA_ISLAND_MIN_RADIUS - 0.05:
+	var spawns: PackedVector2Array = PackedVector2Array()
+	var radius: float = 0.0
+	# Best of several spawn rings: each spawn island must hold its base clearing,
+	# woodlines and the full finite resource set, so prefer the roomiest ring.
+	for _try: int in range(16):
+		var picked: PackedVector2Array = MultiplayerMapBuilder._pick_spawns(definition, ring_radius, player_count, rng)
+		if picked.size() != player_count:
+			continue
+		var candidate: float = clampf(ring_radius * SEA_ISLAND_RADIUS_FACTOR, SEA_ISLAND_MIN_RADIUS, SEA_ISLAND_MAX_RADIUS)
+		var edge_room: float = INF
+		for spawn: Vector2 in picked:
+			edge_room = minf(edge_room, minf(half.x - absf(spawn.x), half.y - absf(spawn.y)) - 0.9)
+		candidate = minf(candidate, edge_room / 1.095)
+		var closest: float = INF
+		for first: int in range(picked.size()):
+			for second: int in range(first + 1, picked.size()):
+				closest = minf(closest, picked[first].distance_to(picked[second]))
+		candidate = minf(candidate, (closest - SEA_ISLAND_CHANNEL) * 0.5 / 1.095)
+		if candidate > radius:
+			radius = candidate
+			spawns = picked
+			if radius >= SEA_ISLAND_MAX_RADIUS:
+				break
+	if spawns.size() != player_count or radius < SEA_ISLAND_MIN_RADIUS - 0.05:
 		return false
 	var centers := PackedVector2Array()
 	var radii := PackedFloat32Array()
@@ -366,6 +378,9 @@ static func _build_sea(
 	var room: float = ring_radius - radius - SEA_CENTRAL_CHANNEL
 	if room >= SEA_CENTRAL_MIN_ROOM:
 		var central_radius: float = minf(room - 0.8, SEA_CENTRAL_MAX_RADIUS)
+		central_radius = minf(central_radius, (minf(half.x, half.y) - 0.5) / 1.1)
+		for spawn: Vector2 in spawns:
+			central_radius = minf(central_radius, spawn.distance_to(center) / 1.06 - radius - 0.15)
 		if central_radius >= 3.5 and bounds.grow(-1.5).has_point(center):
 			centers.append(center)
 			radii.append(central_radius)
@@ -377,10 +392,10 @@ static func _build_sea(
 	return true
 
 
-# --- Ocean forest zones -----------------------------------------------------
-
-## Places one compact forest zone per spawn: on the coastal band of the shared
-## island (island archetype) or on each spawn's own island (sea archetype).
+## Places the biome profile's compact woodline zones per spawn (main + side/back
+## wedges; desert = one oasis clump), mirroring the mainland AoE2-style starts:
+## on the coastal band of the shared island (island) or on each spawn's own
+## island (sea).
 static func _island_forests(
 	definition: MapDefinition, spawns: PackedVector2Array, seed: int, rng: RandomNumberGenerator, sea: bool
 ) -> bool:
@@ -390,39 +405,53 @@ static func _island_forests(
 	var count: int = spawns.size()
 	var centers: Array[Vector2] = []
 	var radii: Array[float] = []
-	for index: int in range(count):
-		var spawn: Vector2 = spawns[index]
-		var placed: bool = false
-		var spawn_angle: float = atan2(spawn.y - center.y, spawn.x - center.x)
-		var own_radius: float = definition.land_radii[index] if sea and index < definition.land_radii.size() else land_radius
-		var anchor: Vector2 = spawn if sea else center
-		for attempt: int in range(960):
-			var radius: float = SEA_FOREST_RADIUS if sea else rng.randf_range(ISLAND_FOREST_RADIUS.x, ISLAND_FOREST_RADIUS.y)
-			var angle: float
-			var distance: float
-			if sea:
-				var d_min: float = maxf(SEA_FOREST_MIN_DISTANCE, own_radius * 0.46)
-				var d_max: float = own_radius * 0.99 - SEA_FOREST_COAST
-				if d_max < d_min:
-					break
-				angle = rng.randf_range(0.0, TAU)
-				distance = rng.randf_range(d_min, d_max)
-			else:
-				var spread: float = PI / float(maxi(count, 1)) * (0.95 if attempt < 480 else 1.6)
-				angle = spawn_angle + PI / float(maxi(count, 1)) + rng.randf_range(-spread, spread)
-				var band: Vector2 = ISLAND_FOREST_BAND if attempt < 520 else Vector2(0.55, 0.74)
-				distance = land_radius * rng.randf_range(band.x, band.y)
-			var candidate: Vector2 = anchor + Vector2(cos(angle), sin(angle)) * distance
-			if candidate.distance_to(spawn) > 19.4:
+	var clearing: float = MapBiomeProfile.clearing_radius(definition)
+	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
+	var zone_count: int = MapBiomeProfile.zones_per_player(profile)
+	var radius_scale: float = float(profile["zone_radius_scale"])
+	# Sea islets cluster the woodlines into one coastal arc (AoE2 back woods),
+	# leaving the rest of the small island open for the home resource ring.
+	var offsets: Array[float] = []
+	if sea:
+		offsets.assign([0.0, 1.26, -1.26])
+	else:
+		offsets = MapGenerator.woodline_sector_offsets(count)
+	# Two passes: main woodlines for every spawn first, then side woodlines.
+	# On the shared island a side woodline first fills any map quadrant that
+	# still has no zone centroid (duel spawns sit on one diagonal) so woods
+	# cover all four quadrants instead of only the spawn quadrants.
+	for pass_index: int in range(2):
+		for slot: int in range(zone_count):
+			if (slot == 0) != (pass_index == 0):
 				continue
-			if not _forest_zone_land_ok(definition, candidate, radius, spawns, centers, radii, sea):
-				continue
-			centers.append(candidate)
-			radii.append(radius)
-			placed = true
-			break
-		if not placed:
-			return false
+			for index: int in range(count):
+				var spawn: Vector2 = spawns[index]
+				var radius: float = SEA_FOREST_RADIUS if sea else rng.randf_range(ISLAND_FOREST_RADIUS.x, ISLAND_FOREST_RADIUS.y) * radius_scale
+				radius = clampf(radius, MapDefinition.MIN_FOREST_RADIUS + 0.01, MapGenerator.FOREST_RADIUS_EDGE.y - 0.02)
+				var reference: float = atan2(spawn.y - center.y, spawn.x - center.x)
+				var preferred: float = reference + offsets[slot % offsets.size()]
+				var d_min: float
+				var d_max: float
+				if sea:
+					var island_radius: float = definition.land_radii[index] if index < definition.land_radii.size() else land_radius
+					d_min = maxf(SEA_FOREST_MIN_DISTANCE, radius + SEA_FOREST_CLEARANCE)
+					d_max = island_radius * 0.99 - SEA_FOREST_COAST
+					if d_max < d_min - 0.001:
+						return false
+				else:
+					d_min = radius + clearing + 0.2
+					d_max = minf(clearing + radius + 8.0, maxf(land_radius - 1.5, d_min))
+				var candidate: Vector2 = Vector2.INF
+				if not sea and slot > 0:
+					candidate = _try_island_quadrant_zone(definition, centers, center, land_radius, radius, spawns, radii, clearing)
+				if candidate == Vector2.INF:
+					candidate = _find_island_zone(
+						definition, spawn, preferred, radius, d_min, d_max, spawns, centers, radii, sea, clearing
+					)
+				if candidate == Vector2.INF:
+					return false
+				centers.append(candidate)
+				radii.append(radius)
 	var themes: Array[String] = MapGenerator._pick_forest_themes(definition.terrain_seed)
 	definition.forest_centers = PackedVector2Array()
 	definition.forest_radii = PackedFloat32Array()
@@ -434,6 +463,127 @@ static func _island_forests(
 	return true
 
 
+## Scans around the coastal-band target of each uncovered map quadrant for a
+## valid shared-island forest zone; Vector2.INF when all quadrants already
+## hold a zone centroid or nothing fits.
+static func _try_island_quadrant_zone(
+	definition: MapDefinition, centers: Array[Vector2], map_center: Vector2, land_radius: float, radius: float,
+	spawns: PackedVector2Array, radii: Array[float], clearing: float
+) -> Vector2:
+	var open: Array[int] = MapGenerator.uncovered_quadrants(centers, map_center)
+	if open.is_empty():
+		return Vector2.INF
+	var bounds: Rect2 = definition.playable_bounds
+	for quadrant: int in open:
+		var target: Vector2 = map_center + MapGenerator.quadrant_dir(quadrant) * land_radius * 0.64
+		for span: float in [5.0, 11.0]:
+			var step: float = 0.8 if span <= 5.0 else 1.5
+			var best: Vector2 = Vector2.INF
+			var best_score: float = INF
+			var ox: float = -span
+			while ox <= span:
+				var oz: float = -span
+				while oz <= span:
+					var candidate: Vector2 = target + Vector2(ox, oz)
+					if MapGenerator.quadrant_of(candidate, map_center) == quadrant and bounds.grow(-2.0).has_point(candidate):
+						if _zone_cheap_ok(definition, candidate, radius, spawns, centers, radii, false, bounds, clearing) and _forest_zone_land_ok(definition, candidate, radius, spawns, centers, radii, false, clearing):
+							var score: float = candidate.distance_squared_to(target)
+							if score < best_score:
+								best_score = score
+								best = candidate
+					oz += step
+				ox += step
+			if best != Vector2.INF:
+				return best
+	return Vector2.INF
+
+
+## Deterministic polar best-candidate scan around [param spawn] for a valid
+## forest disc: among valid spots near the preferred direction/band it picks
+## the one that leaves the most room for the remaining woodlines.
+static func _find_island_zone(
+	definition: MapDefinition,
+	spawn: Vector2,
+	preferred_angle: float,
+	radius: float,
+	d_min: float,
+	d_max: float,
+	spawns: PackedVector2Array,
+	centers: Array[Vector2],
+	radii: Array[float],
+	sea: bool,
+	clearing: float = 5.0
+) -> Vector2:
+	var angle_step: float = 0.11
+	var distance_steps: int = maxi(1, int(ceil(maxf(d_max - d_min, 0.0) / 0.38)))
+	var bounds: Rect2 = definition.playable_bounds
+	var best: Vector2 = Vector2.INF
+	var best_score: float = -INF
+	var direction_weight: float = 8.0 if sea else 0.9
+	for window: int in range(2):
+		var half_window: float = (0.3 if sea else (1.3 if definition.has_ocean() else 0.85)) if window == 0 else PI + 0.1
+		var angle_steps: int = int(ceil(half_window / angle_step))
+		for d_step: int in range(distance_steps + 1):
+			var t: float = float(d_step) / float(maxi(distance_steps, 1))
+			var distance: float = lerpf(d_max, d_min, t) if sea else lerpf(d_min, d_max, t)
+			for a_step: int in range(-angle_steps, angle_steps + 1):
+				var delta: float = float(a_step) * angle_step
+				if absf(delta) > half_window:
+					continue
+				var candidate: Vector2 = spawn + Vector2(cos(preferred_angle + delta), sin(preferred_angle + delta)) * distance
+				if not _zone_cheap_ok(definition, candidate, radius, spawns, centers, radii, sea, bounds, clearing):
+					continue
+				if not _forest_zone_land_ok(definition, candidate, radius, spawns, centers, radii, sea, clearing):
+					continue
+				var nearest: float = 14.0
+				for existing: Vector2 in centers:
+					nearest = minf(nearest, candidate.distance_to(existing))
+				var score: float = nearest - direction_weight * absf(delta)
+				if not sea:
+					score -= 0.12 * (distance - d_min)
+				else:
+					score -= 0.05 * distance
+				if score > best_score:
+					best_score = score
+					best = candidate
+		if best != Vector2.INF:
+			return best
+	return Vector2.INF
+
+
+static func _zone_cheap_ok(
+	definition: MapDefinition,
+	candidate: Vector2,
+	radius: float,
+	spawns: PackedVector2Array,
+	centers: Array[Vector2],
+	radii: Array[float],
+	sea: bool,
+	bounds: Rect2,
+	clearing: float = 5.0
+) -> bool:
+	if not bounds.grow(-2.0).has_point(candidate):
+		return false
+	if TerrainShape.is_water(definition, candidate.x, candidate.y, 0.0):
+		return false
+	if TerrainShape.ocean_distance(definition, candidate.x, candidate.y) > -(radius - 0.9):
+		return false
+	if definition.has_ponds() and TerrainShape.pond_distance(definition, candidate.x, candidate.y) < radius * 0.6 + 0.8:
+		return false
+	var min_gap: float = radius + SEA_FOREST_CLEARANCE if sea else radius + clearing
+	for spawn: Vector2 in spawns:
+		if candidate.distance_to(spawn) < min_gap:
+			return false
+	for ridge: Vector2 in definition.ridge_centers:
+		if candidate.distance_to(ridge) < definition.ridge_radius + radius + 0.5:
+			return false
+	var zone_spacing: float = maxf(8.1, radius + SEA_FOREST_RADIUS + 0.3) if sea else 7.8
+	for index: int in range(centers.size()):
+		if candidate.distance_to(centers[index]) < maxf(zone_spacing, radius + radii[index] + 0.3):
+			return false
+	return true
+
+
 static func _forest_zone_land_ok(
 	definition: MapDefinition,
 	candidate: Vector2,
@@ -441,7 +591,8 @@ static func _forest_zone_land_ok(
 	spawns: PackedVector2Array,
 	existing_centers: Array[Vector2],
 	existing_radii: Array[float],
-	sea: bool
+	sea: bool,
+	clearing: float = 5.0
 ) -> bool:
 	var bounds: Rect2 = definition.playable_bounds
 	var map_center: Vector2 = bounds.position + bounds.size * 0.5
@@ -449,24 +600,29 @@ static func _forest_zone_land_ok(
 		return false
 	if TerrainShape.is_water(definition, candidate.x, candidate.y, 0.0):
 		return false
-	if TerrainShape.ocean_distance(definition, candidate.x, candidate.y) > -(radius + 1.0):
+	if TerrainShape.ocean_distance(definition, candidate.x, candidate.y) > -(radius - 0.9):
 		return false
 	if not sea and candidate.distance_to(map_center) < MapOpenness.central_plain_radius(definition) + radius + 0.4:
 		return false
 	for spawn: Vector2 in spawns:
-		var min_gap: float = radius + SEA_FOREST_CLEARANCE if sea else radius + 5.0
+		var min_gap: float = radius + SEA_FOREST_CLEARANCE if sea else radius + clearing
 		if candidate.distance_to(spawn) < min_gap:
 			return false
 	for ridge: Vector2 in definition.ridge_centers:
 		if candidate.distance_to(ridge) < definition.ridge_radius + radius + 0.6:
 			return false
+	var zone_spacing: float = maxf(8.1, radius + SEA_FOREST_RADIUS + 0.3) if sea else 7.8
 	for index: int in range(existing_centers.size()):
-		if candidate.distance_to(existing_centers[index]) < maxf(9.0, radius + existing_radii[index] + 0.4):
+		if candidate.distance_to(existing_centers[index]) < maxf(zone_spacing, radius + existing_radii[index] + 0.3):
 			return false
 	var allowed_bounds: Rect2 = bounds.grow(-1.2)
-	var ring_radii: Array[float] = [0.8, 1.8, 2.8, maxf(radius - 0.9, 3.6)]
-	if sea:
-		ring_radii = [0.8, 1.8, 2.6]
+	# Choppable trees sit within ~3.05 m of the zone centre (AoE2 compact
+	# woodline), so the dry-coast sample rings only need to cover that core.
+	var ring_radii: Array[float] = []
+	if sea or definition.has_ocean():
+		ring_radii.assign([0.8, 1.8, 2.6])
+	else:
+		ring_radii.assign([0.8, 1.8, 2.8, 3.05])
 	for ring: float in ring_radii:
 		for index: int in range(16):
 			var angle: float = TAU * float(index) / 16.0

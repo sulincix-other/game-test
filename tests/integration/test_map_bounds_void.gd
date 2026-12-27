@@ -80,6 +80,19 @@ func _center(bounds: Rect2) -> Vector2:
 	return bounds.position + bounds.size * 0.5
 
 
+func _ground_rect(definition: MapDefinition) -> Rect2:
+	return Rect2(-definition.ground_size * 0.5, definition.ground_size)
+
+
+func _raw_margin(definition: MapDefinition) -> float:
+	var half: Vector2 = definition.ground_size * 0.5
+	var bounds: Rect2 = definition.playable_bounds
+	return maxf(
+		maxf(bounds.position.x + half.x, half.x - bounds.end.x),
+		maxf(bounds.position.y + half.y, half.y - bounds.end.y)
+	)
+
+
 func _dry_land(world: SkirmishWorld, point: Vector2) -> bool:
 	return not bool(world.is_position_blocked_for_unit(point.x, point.y, UNIT_BODY_RADIUS, &"land"))
 
@@ -477,7 +490,9 @@ func test_out_of_bounds_placement_wall_line_and_rally_are_rejected() -> void:
 			break
 	assert_eq(inside_pair.size(), 2, "found two valid inside wall positions")
 	if inside_pair.size() == 2:
-		var mixed: Array[Vector3] = [inside_pair[0], beyond, inside_pair[1]]
+		# Out-of-bounds segment as the trailing tail: the two valid inside
+		# segments stay aligned and are placed, the outside tail is skipped.
+		var mixed: Array[Vector3] = [inside_pair[0], inside_pair[1], beyond]
 		var placed_result: Dictionary = world.request_build_wall_line(PLAYER, worker_ids, WALL_ID, mixed)
 		assert_true(bool(placed_result.get("ok", false)), "mixed wall line places valid segments")
 		assert_eq(int(placed_result.get("placed_count", 0)), 2, "two inside segments placed")
@@ -518,7 +533,18 @@ func test_match_void_is_black_unshaded_visual_only_and_hides_backdrop() -> void:
 	if void_node == null:
 		return
 	var bounds: Rect2 = world.call("get_bounds") as Rect2
+	var ground_rect: Rect2 = _ground_rect(map.definition)
+	assert_eq(bounds, ground_rect, "world bounds fill the authored ground rect (no hidden rim)")
+	assert_eq(map.get_playable_bounds(), ground_rect, "map playable bounds equal ground rect")
 	assert_eq(void_node.get_bounds(), bounds, "void uses world playable bounds")
+	assert_true(void_node.is_flush(), "authored Test Valley void uses the flush path")
+	assert_almost_eq(void_node.get_margin(), 0.0, 0.000001, "flush void has no hidden rim margin")
+	assert_almost_eq(
+		void_node.get_outer_extent(),
+		MapEdgeVoid.OUTER_RING_OFFSETS[MapEdgeVoid.OUTER_RING_OFFSETS.size() - 1],
+		0.001,
+		"flush void outer rings start directly at the terrain edge"
+	)
 	assert_eq(void_node.get_parent(), match_scene, "void is presentation sibling of the map")
 	assert_true(void_node.get_void_material() is StandardMaterial3D, "material is StandardMaterial3D")
 	var material: StandardMaterial3D = void_node.get_void_material()
@@ -585,17 +611,24 @@ func _assert_void_geometry(definition: MapDefinition, label: String) -> void:
 	var void_node: MapEdgeVoid = MapEdgeVoid.attach(holder, null, definition)
 	var bounds: Rect2 = definition.playable_bounds
 	assert_eq(void_node.get_bounds(), bounds, "%s: void bounds match definition" % label)
+	var raw_margin: float = _raw_margin(definition)
+	var expected_flush: bool = raw_margin <= MapEdgeVoid.FLUSH_MARGIN_EPSILON
+	assert_true(void_node.is_flush() == expected_flush, "%s: flush flag matches ground/playable relationship" % label)
+	if expected_flush:
+		assert_almost_eq(void_node.get_margin(), 0.0, 0.000001, "%s: flush margin is zero" % label)
+	else:
+		assert_almost_eq(void_node.get_margin(), raw_margin, 0.0001, "%s: legacy margin matches hidden ground rim" % label)
 	var mesh_node: MeshInstance3D = void_node.get_mesh_instance()
 	assert_not_null(mesh_node, "%s: void mesh instance" % label)
 	if mesh_node == null or mesh_node.mesh == null:
 		fail("%s: void mesh missing" % label)
 		return
+	var cover_offset: float = 0.0 if expected_flush else raw_margin + MapEdgeVoid.MARGIN_COVER_PAD
+	var outer_ring_count: int = MapEdgeVoid.OUTER_RING_OFFSETS.size()
+	var expected_outer_extent: float = cover_offset + MapEdgeVoid.OUTER_RING_OFFSETS[outer_ring_count - 1]
 	var outer_extent: float = void_node.get_outer_extent()
-	var ground_margin: float = maxf(
-		maxf(bounds.position.x + definition.ground_size.x * 0.5, definition.ground_size.x * 0.5 - bounds.end.x),
-		maxf(bounds.position.y + definition.ground_size.y * 0.5, definition.ground_size.y * 0.5 - bounds.end.y)
-	)
-	assert_greater(outer_extent, ground_margin + 1000.0, "%s: void extends far past terrain margin" % label)
+	assert_almost_eq(outer_extent, expected_outer_extent, 0.001, "%s: outer extent reaches horizon from cover edge" % label)
+	assert_greater(outer_extent, raw_margin + 1000.0, "%s: void extends far past terrain margin" % label)
 	var aabb: AABB = mesh_node.mesh.get_aabb()
 	assert_almost_eq(aabb.position.x, bounds.position.x - outer_extent, 0.05, "%s: AABB reaches west outer extent" % label)
 	assert_almost_eq(aabb.position.z, bounds.position.y - outer_extent, 0.05, "%s: AABB reaches north outer extent" % label)
@@ -604,61 +637,122 @@ func _assert_void_geometry(definition: MapDefinition, label: String) -> void:
 	var arrays: Array = mesh_node.mesh.surface_get_arrays(0)
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
 	assert_greater(float(vertices.size()), 100.0, "%s: void mesh has geometry" % label)
-	assert_false(bool(void_node.find_children("*", "CollisionObject3D", true, false).size() > 0), "visual only")
+	assert_true(void_node.find_children("*", "CollisionObject3D", true, false).is_empty(), "%s: visual only" % label)
+	var count_x: int = maxi(2, ceili(bounds.size.x / MapEdgeVoid.EDGE_SAMPLE_SPACING))
+	var count_z: int = maxi(2, ceili(bounds.size.y / MapEdgeVoid.EDGE_SAMPLE_SPACING))
+	var loop_count: int = (count_x + count_z) * 2
+	assert_greater(float(vertices.size()), float(loop_count), "%s: has inner loop plus outer rings" % label)
+	if vertices.size() <= loop_count:
+		return
+	assert_eq(vertices.size() % loop_count, 0, "%s: geometry is a ring fan with uniform loop counts" % label)
+	var ring_count: int = vertices.size() / loop_count
+	var cover_index: int = 0
+	var expected_ring_count: int = 1 + outer_ring_count
+	if not expected_flush:
+		# Legacy layout: inner ring + margin rings (last is cover) + outer rings.
+		var margin_rings: int = 0
+		var cursor: float = MapEdgeVoid.MARGIN_RING_STEP
+		while cursor < cover_offset - 0.01:
+			margin_rings += 1
+			cursor += MapEdgeVoid.MARGIN_RING_STEP
+		margin_rings += 1
+		cover_index = margin_rings
+		expected_ring_count += margin_rings
+	assert_eq(ring_count, expected_ring_count, "%s: ring count matches flush/legacy ring layout" % label)
 	var inside_count: int = 0
+	for vertex: Vector3 in vertices:
+		if bounds.grow(-0.001).has_point(Vector2(vertex.x, vertex.z)):
+			inside_count += 1
+	assert_eq(inside_count, 0, "%s: no void vertex lies inside playable bounds" % label)
 	var west: int = 0
 	var east: int = 0
 	var north: int = 0
 	var south: int = 0
-	var below_terrain: int = 0
-	var huge_lift: int = 0
-	for vertex: Vector3 in vertices:
-		var xz := Vector2(vertex.x, vertex.z)
-		if bounds.grow(-0.001).has_point(xz):
-			inside_count += 1
-		if is_equal_approx(vertex.x, bounds.position.x):
+	var perimeter_violations: int = 0
+	var height_violations: int = 0
+	for i: int in range(loop_count):
+		var vertex: Vector3 = vertices[i]
+		var on_west: bool = is_equal_approx(vertex.x, bounds.position.x)
+		var on_east: bool = is_equal_approx(vertex.x, bounds.end.x)
+		var on_north: bool = is_equal_approx(vertex.z, bounds.position.y)
+		var on_south: bool = is_equal_approx(vertex.z, bounds.end.y)
+		if not (on_west or on_east or on_north or on_south):
+			perimeter_violations += 1
+		if on_west:
 			west += 1
-		if is_equal_approx(vertex.x, bounds.end.x):
+		if on_east:
 			east += 1
-		if is_equal_approx(vertex.z, bounds.position.y):
+		if on_north:
 			north += 1
-		if is_equal_approx(vertex.z, bounds.end.y):
+		if on_south:
 			south += 1
-		if (
-			is_equal_approx(vertex.x, bounds.position.x) or is_equal_approx(vertex.x, bounds.end.x)
-			or is_equal_approx(vertex.z, bounds.position.y) or is_equal_approx(vertex.z, bounds.end.y)
-		):
-			var terrain_y: float = TerrainShape.height_at(definition, vertex.x, vertex.z)
-			if vertex.y < terrain_y - 0.001:
-				below_terrain += 1
-			if vertex.y > terrain_y + 2.5:
-				huge_lift += 1
-	assert_eq(inside_count, 0, "%s: no void vertex lies inside playable bounds" % label)
+		var terrain_y: float = TerrainShape.height_at(definition, vertex.x, vertex.z)
+		if definition.has_water():
+			terrain_y = maxf(terrain_y, definition.water_level)
+		if expected_flush:
+			# Flush inner loop samples the real perimeter edge, sunk by
+			# FLUSH_EDGE_SINK so the piecewise-linear terrain mesh edge always
+			# occludes the seam (no lifted sheet => no background slit).
+			if absf(vertex.y - (terrain_y - MapEdgeVoid.FLUSH_EDGE_SINK)) > 0.0005:
+				height_violations += 1
+		else:
+			# Legacy rings cover the hidden terrain rim from above (ray max + eps).
+			if vertex.y < terrain_y + MapEdgeVoid.EDGE_EPSILON - 0.0005:
+				height_violations += 1
+	assert_eq(perimeter_violations, 0, "%s: inner loop vertices sit exactly on the bounds perimeter" % label)
+	assert_eq(
+		height_violations, 0,
+		"%s: inner loop heights match the %s path" % [label, "flush" if expected_flush else "legacy"]
+	)
 	assert_greater(float(west), 0.0, "%s: west perimeter edge covered" % label)
 	assert_greater(float(east), 0.0, "%s: east perimeter edge covered" % label)
 	assert_greater(float(north), 0.0, "%s: north perimeter edge covered" % label)
 	assert_greater(float(south), 0.0, "%s: south perimeter edge covered" % label)
-	assert_eq(below_terrain, 0, "%s: perimeter void never dips under terrain" % label)
-	assert_eq(huge_lift, 0, "%s: perimeter void hugs terrain height" % label)
+	# Outer rings begin immediately past the real edge (flush) or past the
+	# legacy cover pad, rising gently from the inner/cover ring heights.
+	var first_outer_index: int = (cover_index + 1) * loop_count
+	var first_outer: Vector3 = vertices[first_outer_index]
+	var expected_outer_offset: float = cover_offset + MapEdgeVoid.OUTER_RING_OFFSETS[0]
+	assert_almost_eq(first_outer.x, bounds.position.x - expected_outer_offset, 0.001, "%s: outer ring starts at west outer offset" % label)
+	assert_almost_eq(first_outer.z, bounds.position.y - expected_outer_offset, 0.001, "%s: outer ring starts at north outer offset" % label)
+	var cover_height: float = vertices[cover_index * loop_count].y
+	assert_almost_eq(
+		first_outer.y,
+		cover_height + MapEdgeVoid.OUTER_RISE_SLOPE * MapEdgeVoid.OUTER_RING_OFFSETS[0],
+		0.001,
+		"%s: first outer ring rises from the inner/cover height" % label
+	)
 
 
 func test_void_geometry_surrounds_full_perimeter_for_test_valley_and_generated_preset() -> void:
 	var base: MapDefinition = load("res://data/maps/test_valley.tres") as MapDefinition
 	assert_not_null(base, "authored Test Valley definition loads")
-	_assert_void_geometry(base, "test_valley")
+	var base_ground: Rect2 = _ground_rect(base)
+	assert_eq(base.playable_bounds, base_ground, "authored Test Valley playable bounds fill ground rect")
+	_assert_void_geometry(base, "test_valley_flush")
 	var generated: MapDefinition = MapGenerator.generate_for_match(4242, MapSizePreset.ID_FOUR, 2, base)
 	assert_not_null(generated, "generated four-player definition")
 	if generated != null:
+		assert_eq(generated.playable_bounds, _ground_rect(generated), "generated four-player bounds fill ground rect")
 		assert_greater(
 			generated.playable_bounds.size.x, base.playable_bounds.size.x,
 			"generated preset is larger than Test Valley"
 		)
-		_assert_void_geometry(generated, "generated_four")
+		_assert_void_geometry(generated, "generated_four_flush")
+	# Synthetic legacy hidden-rim layout keeps the margin cover ring path.
+	var legacy: MapDefinition = base.duplicate(true) as MapDefinition
+	legacy.playable_bounds = Rect2(-32.0, -29.0, 64.0, 58.0)
+	assert_almost_eq(_raw_margin(legacy), 4.0, 0.0001, "legacy fixture has a 4 m hidden rim")
+	_assert_void_geometry(legacy, "legacy_test_valley")
 	# Synthetic smaller bounds prove the void reads bounds dynamically.
 	var synthetic: MapDefinition = base.duplicate(true) as MapDefinition
 	synthetic.playable_bounds = Rect2(-19.5, -15.5, 39.0, 31.0)
 	synthetic.ground_size = Vector2(48.0, 40.0)
-	_assert_void_geometry(synthetic, "synthetic_bounds")
+	_assert_void_geometry(synthetic, "synthetic_legacy_bounds")
+	# Sub-epsilon rim tacked onto the ground rect still counts as flush.
+	var near_flush: MapDefinition = base.duplicate(true) as MapDefinition
+	near_flush.playable_bounds = _ground_rect(near_flush).grow(-0.0004)
+	_assert_void_geometry(near_flush, "near_flush_tolerance")
 
 
 # --- 7) Void follows map rebuilds -------------------------------------------
@@ -669,7 +763,10 @@ func test_void_rebuilds_and_rehides_backdrop_when_map_definition_changes() -> vo
 	add_root_node(holder)
 	var void_node: MapEdgeVoid = MapEdgeVoid.attach(holder, map, map.definition)
 	assert_true(void_node.is_backdrop_hidden(), "authored map backdrop hidden")
-	var old_bounds: Rect2 = (map.definition as MapDefinition).playable_bounds
+	assert_true(void_node.is_flush(), "authored map void starts flush")
+	assert_almost_eq(void_node.get_margin(), 0.0, 0.000001, "authored map void margin zero")
+	var authored_definition: MapDefinition = map.definition
+	var old_bounds: Rect2 = authored_definition.playable_bounds
 	var generated: MapDefinition = MapGenerator.generate_for_match(
 		99, MapSizePreset.ID_FOUR, 2, map.definition
 	)
@@ -681,6 +778,8 @@ func test_void_rebuilds_and_rehides_backdrop_when_map_definition_changes() -> vo
 	await get_scene_tree().process_frame
 	assert_eq(void_node.get_bounds(), generated.playable_bounds, "void bounds follow rebuilt map")
 	assert_true(void_node.get_bounds().size.x != old_bounds.size.x, "bounds actually changed")
+	assert_true(void_node.is_flush(), "rebuilt full-ground map keeps flush void")
+	assert_almost_eq(void_node.get_margin(), 0.0, 0.000001, "rebuilt flush void margin zero")
 	var mesh_node: MeshInstance3D = void_node.get_mesh_instance()
 	assert_not_null(mesh_node, "void mesh rebuilt")
 	if mesh_node != null and mesh_node.mesh != null:
@@ -698,6 +797,21 @@ func test_void_rebuilds_and_rehides_backdrop_when_map_definition_changes() -> vo
 	var edge_pines: Node = map.get_node_or_null("Dressing/EdgePineMultiMesh")
 	if edge_pines is Node3D:
 		assert_false((edge_pines as Node3D).visible, "fresh out-of-bounds pines hidden after rebuild")
+	# Rebuilding into a synthetic legacy hidden-rim definition switches back to
+	# the margin cover path and updates margin/extent accordingly.
+	var legacy: MapDefinition = authored_definition.duplicate(true) as MapDefinition
+	legacy.playable_bounds = Rect2(-32.0, -29.0, 64.0, 58.0)
+	map.rebuild_for_definition(legacy)
+	await get_scene_tree().process_frame
+	await get_scene_tree().process_frame
+	assert_eq(void_node.get_bounds(), legacy.playable_bounds, "void bounds follow legacy rebuild")
+	assert_false(void_node.is_flush(), "legacy rebuild leaves flush mode")
+	assert_almost_eq(void_node.get_margin(), 4.0, 0.0001, "legacy rebuild margin follows hidden rim")
+	assert_almost_eq(
+		void_node.get_outer_extent(), 4.0 + MapEdgeVoid.MARGIN_COVER_PAD + 3200.0, 0.001,
+		"legacy rebuild extent includes margin cover"
+	)
+	assert_true(void_node.is_backdrop_hidden(), "void re-hid backdrop after legacy rebuild")
 
 
 # --- 8) Cameras at the edges ------------------------------------------------
@@ -707,8 +821,11 @@ func test_hero_and_rts_cameras_stay_valid_at_map_edges() -> void:
 	var world: Node3D = match_scene.get_world()
 	var map: TestValleyMap = match_scene.get_map()
 	var bounds: Rect2 = world.call("get_bounds") as Rect2
+	var ground_rect: Rect2 = _ground_rect(map.definition)
+	assert_eq(bounds, ground_rect, "match bounds reach the real ground rect for edge cameras")
 	var center: Vector2 = _center(bounds)
 	var rig: RtsCameraController = match_scene.get_camera_rig()
+	assert_eq(rig.focus_bounds, ground_rect, "RTS camera focus bounds cover the full ground rect")
 	rig.edge_pan_enabled = false
 	rig.pan_by_world_offset(Vector3(999.0, 0.0, 999.0))
 	for _i: int in range(30):
@@ -719,6 +836,28 @@ func test_hero_and_rts_cameras_stay_valid_at_map_edges() -> void:
 		and focus.z >= bounds.position.y - 0.001 and focus.z <= bounds.end.y + 0.001,
 		"RTS focus stays clamped inside bounds after panning (%.2f, %.2f)" % [focus.x, focus.z]
 	)
+	# Requesting each edge and corner clamps the RTS focus to the real map end
+	# and keeps the rig camera finite and current.
+	var rts_spots: Array[Vector3] = [
+		Vector3(bounds.position.x - 8.0, 0.0, bounds.position.y - 8.0),
+		Vector3(bounds.end.x + 8.0, 0.0, bounds.position.y - 8.0),
+		Vector3(bounds.position.x - 8.0, 0.0, bounds.end.y + 8.0),
+		Vector3(bounds.end.x + 8.0, 0.0, bounds.end.y + 8.0),
+		Vector3(center.x, 0.0, bounds.position.y - 8.0),
+		Vector3(bounds.end.x + 8.0, 0.0, center.y),
+		Vector3(center.x, 0.0, bounds.end.y + 8.0),
+		Vector3(bounds.position.x - 8.0, 0.0, center.y),
+	]
+	for spot: Vector3 in rts_spots:
+		rig.set_focus_immediate(spot)
+		var clamped: Vector3 = rig.get_focus_point()
+		assert_true(_inside(clamped, bounds, -0.001), "RTS focus clamps to bounds at edge request %s" % str(spot))
+		assert_almost_eq(clamped.x, clampf(spot.x, bounds.position.x, bounds.end.x), 0.001, "RTS focus X clamp")
+		assert_almost_eq(clamped.z, clampf(spot.z, bounds.position.y, bounds.end.y), 0.001, "RTS focus Z clamp")
+		var rts_cam: Camera3D = rig.get_camera()
+		assert_true(rts_cam.current, "RTS camera current at edge")
+		var rts_pos: Vector3 = rts_cam.global_position
+		assert_true(is_finite(rts_pos.x) and is_finite(rts_pos.y) and is_finite(rts_pos.z), "RTS camera finite at edge")
 	var hero: SkirmishUnitEntity = world.call("get_hero_unit", PLAYER) as SkirmishUnitEntity
 	assert_not_null(hero, "hero exists for third-person camera check")
 	if hero == null:

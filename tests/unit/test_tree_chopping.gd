@@ -9,7 +9,9 @@ func test_tree_species_display_names_model_keys_and_radii() -> void:
 	var expected_names: Dictionary = {
 		&"pine": "Pine Tree", &"oak": "Oak Tree", &"birch": "Birch Tree", &"maple": "Maple Tree",
 	}
-	var expected_radii: Dictionary = {&"pine": 1.0, &"oak": 1.3, &"birch": 0.9, &"maple": 1.15}
+	# COMBAT tile-fit radii: pick radius 0.6 m and trunk blocking radius 0.55 m
+	# match one 1x1 tile (MapBiomeProfile.TILE_SIZE 1.1 m, half = 0.55 m).
+	var expected_radii: Dictionary = {&"pine": 0.6, &"oak": 0.6, &"birch": 0.6, &"maple": 0.6}
 	assert_eq(ResourceNodeEntity.TREE_SPECIES, SPECIES_ORDER, "registry lists all four tree species")
 	for index: int in range(SPECIES_ORDER.size()):
 		var species: StringName = SPECIES_ORDER[index]
@@ -24,6 +26,8 @@ func test_tree_species_display_names_model_keys_and_radii() -> void:
 		assert_true(tree.is_fellable(), "tree is fellable")
 		assert_false(tree.is_naval_kind())
 		assert_almost_eq(tree.get_selection_radius(), float(expected_radii[species]), 0.0001, "radius %s" % String(species))
+		assert_almost_eq(tree.get_blocking_radius(), 0.55, 0.0001, "trunk blocking radius %s fits 1x1 tile" % String(species))
+		assert_less_equal(tree.get_blocking_radius(), MapBiomeProfile.TILE_SIZE * 0.5 + 0.001, "blocking radius within half a tile")
 		assert_true(tree.is_alive() and tree.is_selectable())
 	var fallback := ResourceNodeEntity.new()
 	fallback.setup(8010, &"tree", 150)
@@ -37,7 +41,8 @@ func test_tree_species_display_names_model_keys_and_radii() -> void:
 	assert_eq(stack.get_gathered_kind(), &"wood")
 	assert_eq(stack.get_model_key(), &"resource.wood")
 	assert_false(stack.is_fellable(), "wood stacks are not trees")
-	assert_almost_eq(stack.get_selection_radius(), 1.4, 0.0001)
+	assert_almost_eq(stack.get_selection_radius(), 0.6, 0.0001, "wood stack pick radius matches 1x1 tile")
+	assert_almost_eq(stack.get_blocking_radius(), 0.55, 0.0001, "wood stack blocking radius fits 1x1 tile")
 
 
 func test_authored_layout_trees_and_wood_stacks_respect_contract() -> void:
@@ -64,8 +69,12 @@ func test_authored_layout_trees_and_wood_stacks_respect_contract() -> void:
 			(tree_amounts[variant] as Array).append(amount)
 		elif kind == &"wood":
 			stack_positions.append(entry["pos"] as Vector2)
-	assert_eq(tree_entries.size(), 24, "24 choppable trees on the map")
-	assert_eq(stack_positions.size(), 4, "4 starter wood stacks")
+	# AoE2-style biome contract: one compact 8-tree woodline per zone (meadow
+	# duel = 3 zones per base x 2 bases) plus per-player stragglers.
+	var expected_trees: int = MapBiomeProfile.tree_budget(definition)
+	assert_eq(expected_trees, 54, "meadow duel budget = 6 zones x 8 trees + 6 stragglers")
+	assert_eq(tree_entries.size(), expected_trees, "all budgeted choppable trees are placed on the map")
+	assert_eq(stack_positions.size(), MapBiomeProfile.WOOD_STACKS_PER_PLAYER * spawn_points.size(), "2 starter wood stacks per spawn")
 	assert_eq(tree_amounts.size(), 4, "layout uses all four species")
 	for species: StringName in SPECIES_ORDER:
 		assert_true(tree_amounts.has(species), "species %s present" % String(species))
@@ -76,17 +85,23 @@ func test_authored_layout_trees_and_wood_stacks_respect_contract() -> void:
 				amount >= amount_range.x and amount <= amount_range.y,
 				"%s amount %d within %s" % [String(species), amount, str(amount_range)]
 			)
+	# Wood stacks sit on the ring just outside the flat buildable base clearing
+	# (clearing radius + WOOD_STACK_BAND in MapBiomeProfile).
+	var clearing: float = MapBiomeProfile.clearing_radius(definition) + MapBiomeProfile.NODE_CLEARING_MARGIN
+	var stack_min: float = MapBiomeProfile.clearing_radius(definition) + MapBiomeProfile.WOOD_STACK_BAND.x - 0.05
+	var stack_max: float = MapBiomeProfile.clearing_radius(definition) + MapBiomeProfile.WOOD_STACK_BAND.y + 0.05
 	for stack_position: Vector2 in stack_positions:
 		var nearest_spawn: float = INF
 		for spawn: Vector2 in spawn_points:
 			nearest_spawn = minf(nearest_spawn, stack_position.distance_to(spawn))
-		assert_less_equal(nearest_spawn, 9.0, "wood stack within 9 m of a spawn")
+		assert_true(nearest_spawn >= stack_min, "wood stack stays outside the base clearing (>= %.2f m)" % stack_min)
+		assert_less_equal(nearest_spawn, stack_max, "wood stack within the outer starter band (<= %.2f m)" % stack_max)
 	for spawn: Vector2 in spawn_points:
 		var nearby_stacks: int = 0
 		for stack_position: Vector2 in stack_positions:
-			if stack_position.distance_to(spawn) <= 9.0:
+			if stack_position.distance_to(spawn) >= clearing and stack_position.distance_to(spawn) <= stack_max:
 				nearby_stacks += 1
-		assert_true(nearby_stacks >= 2, "at least 2 wood stacks near spawn %s" % str(spawn))
+		assert_true(nearby_stacks >= MapBiomeProfile.WOOD_STACKS_PER_PLAYER, "at least 2 wood stacks near spawn %s" % str(spawn))
 
 
 func test_standing_tree_requires_chop_work_and_wood_stack_takes_directly() -> void:
