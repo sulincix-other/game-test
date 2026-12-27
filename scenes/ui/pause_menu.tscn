@@ -144,6 +144,13 @@ layout_mode = 2
 focus_mode = 2
 text = "Controls"
 
+[node name="HelpButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+focus_mode = 2
+text = "Help"
+
 [node name="RestartButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Buttons"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 40)
@@ -170,5 +177,5 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.7, 0.74, 0.79, 0.92)
 theme_override_font_sizes/font_size = 13
-text = "Esc — resume · H / F10 — toggle HUD"
+text = "Esc — resume · F1 — Help · H / F10 — toggle HUD"
 horizontal_alignment = 1

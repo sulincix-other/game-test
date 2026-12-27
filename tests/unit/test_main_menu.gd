@@ -132,33 +132,37 @@ func test_menu_builds_required_controls() -> void:
 	var online_rooms_button: Button = menu.get_node_or_null("%OnlineRoomsButton") as Button
 	var quit_button: Button = menu.get_node_or_null("%QuitButton") as Button
 	var settings_button: Button = menu.get_node_or_null("%SettingsButton") as Button
+	var help_button: Button = menu.get_node_or_null("%HelpButton") as Button
 	var status_label: Label = menu.get_node_or_null("%StatusLabel") as Label
 	var footer_hint: Label = menu.get_node_or_null("%FooterHintLabel") as Label
 	assert_not_null(skirmish_button, "%SkirmishButton must exist")
 	assert_not_null(online_rooms_button, "%OnlineRoomsButton must exist")
 	assert_not_null(quit_button, "%QuitButton must exist")
 	assert_not_null(settings_button, "%SettingsButton must exist")
+	assert_not_null(help_button, "%HelpButton must exist")
 	assert_not_null(status_label, "%StatusLabel must exist")
 	assert_not_null(footer_hint, "%FooterHintLabel must exist")
 	if skirmish_button == null or online_rooms_button == null or quit_button == null:
 		return
-	if settings_button == null or status_label == null or footer_hint == null:
+	if settings_button == null or help_button == null or status_label == null or footer_hint == null:
 		return
 
 	assert_eq(skirmish_button.text, "Skirmish vs AI")
 	assert_eq(online_rooms_button.text, "Online Rooms — Dedicated Server")
 	assert_eq(quit_button.text, "Quit")
 	assert_eq(settings_button.text, "Settings")
-	for button: Button in [skirmish_button, online_rooms_button, quit_button, settings_button]:
+	assert_eq(help_button.text, "Help")
+	for button: Button in [skirmish_button, online_rooms_button, quit_button, settings_button, help_button]:
 		assert_true(button.is_visible_in_tree(), "%s must be visible" % button.name)
 		assert_true(button.focus_mode != Control.FOCUS_NONE, "%s must accept keyboard focus" % button.name)
-	for button: Button in [skirmish_button, online_rooms_button, quit_button]:
+	for button: Button in [skirmish_button, online_rooms_button, quit_button, help_button]:
 		assert_true(button.custom_minimum_size.y >= 36.0, "%s needs an adequate target height" % button.name)
 	assert_true(skirmish_button.custom_minimum_size.y >= 52.0, "Primary CTA should be large")
 	assert_true(skirmish_button.get_theme_font_size("font_size") >= 20, "Primary CTA font should be large")
 	assert_true(online_rooms_button.get_theme_font_size("font_size") >= 16, "Online Rooms button font should be readable")
 	assert_eq(menu.get_node("PageMargin/Page/TopBar/QuitButton"), quit_button)
 	assert_eq(menu.get_node("PageMargin/Page/TopBar/SettingsButton"), settings_button)
+	assert_eq(menu.get_node("PageMargin/Page/TopBar/HelpButton"), help_button)
 
 	assert_false(status_label.visible, "StatusLabel is hidden when there is no message")
 	assert_eq(status_label.text, "")
@@ -195,9 +199,9 @@ func test_menu_builds_required_controls() -> void:
 	for removed_name: String in REMOVED_MENU_NODES:
 		assert_null(menu.find_child(removed_name, true, false), "%s must not exist" % removed_name)
 
-	# Clean layout: the permanent controls grid is gone; Settings owns the scheme.
+	# Clean layout: the permanent controls grid is gone; Settings and Help own the guides.
 	assert_null(menu.get_node_or_null("PageMargin/Page/FooterPanel/FooterMargin/FooterColumn/ControlsGrid"), "controls footer grid removed")
-	assert_eq(footer_hint.text, "Game settings & full control scheme — open Settings.")
+	assert_eq(footer_hint.text, "Settings & Help Codex — controls, economy, heroes and more.")
 	assert_true(footer_hint.is_visible_in_tree(), "footer hint visible")
 	assert_false(joined.contains("Select your hero"), "control scheme no longer shown permanently")
 

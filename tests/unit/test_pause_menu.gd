@@ -104,8 +104,8 @@ func test_pause_menu_scene_structure_signals_and_layout() -> void:
 	_collect_labels(menu, labels)
 	var joined: String = "\n".join(labels)
 	for text: String in [
-		"PAUSED", "Skirmish vs AI — Test Valley", "Resume", "Settings", "Controls",
-		"Restart Skirmish", "Main Menu", "Esc — resume · H / F10 — toggle HUD",
+		"PAUSED", "Skirmish vs AI — Test Valley", "Resume", "Settings", "Controls", "Help",
+		"Restart Skirmish", "Main Menu", "Esc — resume · F1 — Help · H / F10 — toggle HUD",
 	]:
 		assert_true(joined.contains(text), "pause menu shows '%s'" % text)
 	menu.set_subtitle("Greenvale — Skirmish vs AI")
@@ -132,7 +132,7 @@ func test_pause_menu_scene_structure_signals_and_layout() -> void:
 	var button_rects: Array[Rect2] = []
 	for button: Button in [
 		menu.get_resume_button(), menu.get_settings_button(), menu.get_controls_button(),
-		menu.get_restart_button(), menu.get_main_menu_button(),
+		menu.get_help_button(), menu.get_restart_button(), menu.get_main_menu_button(),
 	]:
 		assert_not_null(button, "pause button exists")
 		if button == null:

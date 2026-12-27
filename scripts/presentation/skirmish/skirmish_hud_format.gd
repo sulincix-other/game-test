@@ -60,6 +60,10 @@ const BUILDING_DISPLAY_NAMES: Dictionary = {
 	&"building.wooden_wall": "Wooden Wall",
 	&"building.stone_wall": "Stone Wall",
 	&"building.reinforced_wall": "Reinforced Wall",
+	&"building.wooden_gate": "Wooden Gate",
+	&"building.stone_gate": "Stone Gate",
+	&"building.reinforced_gate": "Reinforced Gate",
+	&"building.great_gate": "Great Gate",
 	&"building.guard_tower": "Guard Tower",
 	&"building.ballista_tower": "Ballista Tower",
 	&"building.market": "Market",
@@ -432,6 +436,10 @@ static func describe_reason(reason: StringName) -> String:
 			return "Target is out of range."
 		&"no_targets":
 			return "No targets in range."
+		&"needs_siege":
+			return "Siege weapons are required to attack stone fortifications."
+		&"invalid_option":
+			return "That upgrade is not available for this building."
 	if String(reason).is_empty():
 		return "Order rejected."
 	return "Order rejected (%s)." % String(reason)

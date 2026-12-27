@@ -31,10 +31,17 @@ signal research_panel_toggled(open: bool)
 signal combat_log_toggled(open: bool)
 signal menu_requested()
 signal chat_message_submitted(channel: StringName, text: String)
+## Fired when the Help Codex overlay opens (true) or closes (false) from the HUD.
+signal help_toggled(open: bool)
 
+const HELP_OVERLAY_SCENE_PATH: String = "res://scenes/ui/help_overlay.tscn"
+const ONBOARDING_HINT_WIDTH: float = 660.0
+const ONBOARDING_HINT_BOTTOM_OFFSET: float = 254.0
+const ONBOARDING_HINT_FADE_SECONDS: float = 0.18
 const DEFAULT_MAP_SUBTITLE: String = "Test Valley #317 | Aurelith vs Ironvale | Skirmish"
 const MAX_COMBAT_LOG_ENTRIES: int = 8
-const FEEDBACK_DURATION_SECONDS: float = 3.0
+const FEEDBACK_DURATION_SECONDS: float = 4.0
+const REDUCED_MOTION_TOAST_SECONDS: float = 2.0
 const NO_SELECTION_TITLE: String = "No selection"
 const NO_SELECTION_STATUS: String = "Left-click a unit, building or resource node. Shift+drag box-selects."
 const HUD_HIDDEN_HINT_TEXT: String = "HUD hidden — H / F10 to show"
@@ -150,6 +157,20 @@ const CONTROLS_HELP_ROWS: Array[Dictionary] = [
 @onready var _resource_tooltip_label: Label = %ResourceTooltipLabel
 
 
+## Public switch: tests or callers can disable first-match hints for a HUD.
+var onboarding_hints_enabled: bool = true
+
+var _help_overlay: HelpOverlay = null
+var _help_paused_tree: bool = false
+var _onboarding_hint_active: bool = false
+var _onboarding_hint_finished: bool = false
+var _onboarding_hint_index: int = 0
+var _onboarding_hint_pill: PanelContainer = null
+var _onboarding_hint_kicker: Label = null
+var _onboarding_hint_label: Label = null
+var _onboarding_hint_dots: Label = null
+var _onboarding_hint_tween: Tween = null
+
 var _world: Node3D = null
 var _building_thumbnails: IconThumbnailCache = null
 var _hud_visible: bool = true
@@ -222,6 +243,7 @@ var _result_message: String = ""
 var _result_prompt_text: String = SkirmishHudFormat.RESULT_PROMPT_TEXT
 var _toast_normal_style: StyleBox = null
 var _toast_error_style: StyleBox = null
+var _result_cue_label: Label = null
 var _active_tab: StringName = &""
 var _menu_context_key: String = ""
 var _resource_rates: ResourceHudRates = ResourceHudRates.new()
@@ -273,6 +295,7 @@ func _ready() -> void:
 	refresh_resource_insights()
 	if _world != null:
 		_preload_building_thumbnails()
+		_maybe_start_onboarding_hints()
 
 
 ## Binds the HUD to the skirmish world facade for definition lookups. Safe to
@@ -284,6 +307,7 @@ func configure(world: Node3D) -> void:
 		_refresh_command_menu()
 		refresh_resource_insights()
 		_preload_building_thumbnails()
+		_maybe_start_onboarding_hints()
 
 
 ## Shared 3D building thumbnail cache (null before _ready()).
@@ -386,13 +410,46 @@ func _input(event: InputEvent) -> void:
 ## directly). Inert otherwise, and never steals keys from chat typing or the
 ## result overlay.
 func _handle_shortcut_input(event: InputEvent) -> void:
+	var chat_focused: bool = _chat_input != null and _chat_input.has_focus()
+	# First-match hint card: Enter/click advances, Esc dismisses. Never steals
+	# keys while the chat box is focused or the result overlay is up.
+	if not chat_focused and not _result_visible and _onboarding_hint_active:
+		if _is_onboarding_confirm_event(event):
+			advance_onboarding_hint()
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("cancel_action"):
+			dismiss_onboarding_hints()
+			get_viewport().set_input_as_handled()
+			return
+	# Help Codex shortcut (toggle_help, F1 by default).
+	if not chat_focused and InputMap.has_action(&"toggle_help") and event.is_action_pressed(&"toggle_help"):
+		if is_help_open():
+			close_help()
+		else:
+			open_help()
+		get_viewport().set_input_as_handled()
+		return
 	if _result_visible or not InputMap.has_action(&"toggle_combat_log"):
 		return
-	if _chat_input != null and _chat_input.has_focus():
+	if chat_focused:
 		return
 	if event.is_action_pressed(&"toggle_combat_log"):
 		toggle_combat_log()
 		get_viewport().set_input_as_handled()
+
+
+func _is_onboarding_confirm_event(event: InputEvent) -> bool:
+	if event is InputEventKey:
+		var key_event: InputEventKey = event as InputEventKey
+		if not key_event.pressed or key_event.echo:
+			return false
+		var code: int = key_event.physical_keycode if key_event.physical_keycode != 0 else key_event.keycode
+		return code == KEY_ENTER or code == KEY_KP_ENTER
+	if event is InputEventAction:
+		var action_event: InputEventAction = event as InputEventAction
+		return action_event.pressed and (action_event.action == &"ui_accept" or action_event.action == &"ui_confirm")
+	return false
 
 
 func _is_event_over_visible_card(mouse_event: InputEventMouseButton) -> bool:
@@ -726,6 +783,7 @@ func set_input_blocked(blocked: bool) -> void:
 		_clear_resource_hover()
 		_close_chat_log(true)
 	_refresh_chat_input_state()
+	_sync_onboarding_hint_view()
 
 
 func set_controls_visible(visible_now: bool) -> void:
@@ -746,13 +804,17 @@ func _apply_hud_visibility_view() -> void:
 	_hud_hidden_hint.visible = not _hud_visible
 	if not _hud_visible:
 		_root.visible = false
+		if is_help_open():
+			close_help()
 		_clear_resource_hover()
 		_close_chat_log(true)
 		_refresh_chat_input_state()
+		_sync_onboarding_hint_view()
 		return
 	_apply_result_view()
 	_refresh_chat_input_state()
 	refresh_resource_insights()
+	_sync_onboarding_hint_view()
 
 
 func _apply_result_view() -> void:
@@ -766,13 +828,58 @@ func _apply_result_view() -> void:
 	_result_title_label.text = _result_title
 	_result_message_label.text = _result_message
 	_result_prompt_label.text = _result_prompt_text
-	var color: Color = RESULT_DRAW_COLOR
+	var outcome: StringName = &"draw"
 	var upper: String = _result_title.to_upper()
 	if upper.contains("VICTORY") or upper.contains("WIN"):
-		color = RESULT_WIN_COLOR
+		outcome = &"win"
 	elif upper.contains("DEFEAT") or upper.contains("LOSS"):
-		color = RESULT_LOSS_COLOR
+		outcome = &"loss"
+	var color: Color = AccessibilityPalette.result_color(outcome)
 	_result_title_label.add_theme_color_override("font_color", color)
+	_apply_result_cue(
+		AccessibilityPalette.result_glyph(outcome) if _result_visible and not _result_title.is_empty() else "",
+		color
+	)
+
+
+## Non-color cue glyph shown above the result title when a colorblind palette
+## is active (empty and hidden when colorblind_mode is off).
+func _apply_result_cue(glyph: String, color: Color) -> void:
+	if _result_cue_label == null and not glyph.is_empty():
+		var parent: Node = _result_title_label.get_parent()
+		if parent != null:
+			_result_cue_label = Label.new()
+			_result_cue_label.name = "ResultCueLabel"
+			_result_cue_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_result_cue_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			parent.add_child(_result_cue_label)
+			parent.move_child(_result_cue_label, 0)
+	if _result_cue_label == null:
+		return
+	_result_cue_label.text = glyph
+	_result_cue_label.visible = not glyph.is_empty()
+	_result_cue_label.add_theme_font_size_override("font_size", 24)
+	_result_cue_label.add_theme_color_override("font_color", color)
+
+
+## Non-color cue glyph for the feedback toast (or "" when colorblind_mode is off).
+func get_feedback_cue_glyph() -> String:
+	return AccessibilityPalette.toast_glyph(_feedback_is_error)
+
+
+## Effective feedback toast lifetime after reduced_motion is applied.
+func get_effective_toast_duration_seconds() -> float:
+	return GameSettings.get_effective_toast_seconds()
+
+
+## Accessibility team cue for the local player's selection chips: glyph,
+## shape token and palette color for [param team_id].
+func get_team_cue(team_id: int = 1) -> Dictionary:
+	return {
+		"glyph": AccessibilityPalette.team_glyph(team_id),
+		"shape": AccessibilityPalette.team_shape(team_id),
+		"color": AccessibilityPalette.team_color(team_id),
+	}
 
 
 # --- Selection summary / context ---------------------------------------------
@@ -1700,8 +1807,15 @@ func _apply_feedback_view() -> void:
 	if _feedback_toast == null:
 		return
 	_feedback_toast.visible = not _feedback_text.is_empty()
-	_feedback_label.text = _feedback_text
-	_feedback_label.add_theme_color_override("font_color", TOAST_ERROR_TEXT if _feedback_is_error else TOAST_NORMAL_TEXT)
+	var cue_glyph: String = AccessibilityPalette.toast_glyph(_feedback_is_error)
+	_feedback_label.text = (
+		_feedback_text if cue_glyph.is_empty() or _feedback_text.is_empty()
+		else "%s  %s" % [cue_glyph, _feedback_text]
+	)
+	var toast_color: Color = TOAST_ERROR_TEXT if _feedback_is_error else TOAST_NORMAL_TEXT
+	if AccessibilityPalette.cues_enabled():
+		toast_color = AccessibilityPalette.toast_color(_feedback_is_error)
+	_feedback_label.add_theme_color_override("font_color", toast_color)
 	var style: StyleBox = _toast_error_style if _feedback_is_error else _toast_normal_style
 	if style != null:
 		_feedback_toast.add_theme_stylebox_override("panel", style)
@@ -1722,7 +1836,10 @@ func is_feedback_visible() -> bool:
 func _schedule_feedback_clear(sequence: int) -> void:
 	if not is_inside_tree():
 		return
-	var timer: SceneTreeTimer = get_tree().create_timer(FEEDBACK_DURATION_SECONDS)
+	var duration: float = get_effective_toast_duration_seconds()
+	if GameSettings.is_reduced_motion():
+		duration = minf(duration, REDUCED_MOTION_TOAST_SECONDS)
+	var timer: SceneTreeTimer = get_tree().create_timer(duration)
 	timer.timeout.connect(_on_feedback_timeout.bind(sequence))
 
 
@@ -2792,13 +2909,17 @@ func _fill_multi_view(view: Dictionary) -> Dictionary:
 		var tile_id: String = "multi:%d" % index
 		var badge: String = "×%d" % count if count > 1 else ""
 		var state_text: String = "%s ×%d" % [label, count] if count > 1 else label
+		var team_glyph: String = AccessibilityPalette.team_glyph(1)
+		if not team_glyph.is_empty():
+			state_text = "%s %s" % [team_glyph, state_text]
 		list_parts.append("%s:%d" % [String(unit_id), count])
 		tiles.append({
 			"id": tile_id, "action": &"", "icon_key": icon_key, "name": label,
 			"meta": {"unit_id": unit_id, "count": count},
 			"cost": {}, "state": "selected", "dim": false, "disabled": true,
 			"badge": badge, "tooltip": "%s (%s)" % [state_text, "in selection"],
-			"state_text": state_text, "hint": "", "text": label,
+			"state_text": state_text, "hint": "", "text": state_text,
+			"cue_color": AccessibilityPalette.team_color(1),
 		})
 	var overflow: int = maxi(_selection_overflow, maxi(total_units - max_tiles, 0))
 	if overflow > 0:
@@ -4123,3 +4244,304 @@ func get_chat_rendered_lines() -> Array[String]:
 
 func get_chat_unread_count() -> int:
 	return _chat_unread_count
+
+
+# --- Help Codex overlay -------------------------------------------------------
+
+## Opens the Help Codex overlay above the HUD. While it is open the battle is
+## paused through the scene tree (restored on close unless the tree was already
+## paused), and the overlay itself consumes Esc and toggle_help to close.
+func open_help(section_id: StringName = &"") -> void:
+	if not is_node_ready():
+		return
+	_ensure_help_overlay()
+	if _help_overlay == null:
+		return
+	if _help_overlay.is_open():
+		_help_overlay.open(section_id)
+		return
+	_help_paused_tree = false
+	var tree: SceneTree = get_tree()
+	if tree != null and not tree.paused:
+		tree.paused = true
+		_help_paused_tree = true
+	_help_overlay.open(section_id)
+	help_toggled.emit(true)
+
+
+## Closes the Help Codex overlay and restores the tree pause state when the HUD
+## was the one that paused it.
+func close_help() -> void:
+	if _help_overlay != null and _help_overlay.is_open():
+		_help_overlay.close()
+	else:
+		_release_help_pause()
+
+
+func is_help_open() -> bool:
+	return _help_overlay != null and _help_overlay.is_open()
+
+
+func get_help_overlay() -> HelpOverlay:
+	_ensure_help_overlay()
+	return _help_overlay
+
+
+func _ensure_help_overlay() -> void:
+	if _help_overlay != null and is_instance_valid(_help_overlay):
+		return
+	if not is_node_ready():
+		return
+	var packed: PackedScene = load(HELP_OVERLAY_SCENE_PATH) as PackedScene
+	if packed == null:
+		return
+	_help_overlay = packed.instantiate() as HelpOverlay
+	if _help_overlay == null:
+		return
+	_help_overlay.name = "HelpOverlay"
+	add_child(_help_overlay)
+	if not _help_overlay.closed.is_connected(_on_help_closed):
+		_help_overlay.closed.connect(_on_help_closed)
+
+
+func _on_help_closed() -> void:
+	_release_help_pause()
+	help_toggled.emit(false)
+
+
+func _release_help_pause() -> void:
+	if not _help_paused_tree:
+		return
+	_help_paused_tree = false
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		tree.paused = false
+
+
+func _exit_tree() -> void:
+	_release_help_pause()
+	_kill_onboarding_hint_tween()
+
+
+# --- First-match onboarding hints ---------------------------------------------
+
+## Shows the first-match hint card when this profile has not completed the
+## sequence yet, the HUD is bound to a world and the environment is not
+## headless (tests force it with [method OnboardingHints.set_force_visible]).
+func maybe_show_first_match_hints() -> bool:
+	if _onboarding_hint_active:
+		return true
+	if _onboarding_hint_finished or not onboarding_hints_enabled:
+		return false
+	if _world == null or not is_node_ready():
+		return false
+	if OnboardingHints.should_skip_for_environment():
+		return false
+	if OnboardingHints.has_seen_first_match_hints():
+		_onboarding_hint_finished = true
+		return false
+	_begin_onboarding_hints()
+	return _onboarding_hint_active
+
+
+func _maybe_start_onboarding_hints() -> void:
+	maybe_show_first_match_hints()
+
+
+func _begin_onboarding_hints() -> void:
+	_onboarding_hint_index = 0
+	_onboarding_hint_active = true
+	_onboarding_hint_finished = false
+	_ensure_onboarding_hint_pill()
+	_refresh_onboarding_hint_view()
+	_animate_onboarding_hint_in()
+
+
+## Advances to the next hint; advancing past the last hint completes the
+## sequence and records the seen flag. Returns false when no hint is active.
+func advance_onboarding_hint() -> bool:
+	if not _onboarding_hint_active:
+		return false
+	var count: int = OnboardingHints.get_hint_count()
+	if _onboarding_hint_index + 1 >= count:
+		_finish_onboarding_hints()
+		return true
+	_onboarding_hint_index += 1
+	_refresh_onboarding_hint_view()
+	_animate_onboarding_hint_in()
+	return true
+
+
+## Dismisses the whole sequence (Esc, Skip or Dismiss) and records the seen
+## flag so the hints do not repeat for this profile.
+func dismiss_onboarding_hints() -> bool:
+	if not _onboarding_hint_active:
+		return false
+	_finish_onboarding_hints()
+	return true
+
+
+func is_onboarding_hint_active() -> bool:
+	return _onboarding_hint_active
+
+
+func is_onboarding_hint_visible() -> bool:
+	return _onboarding_hint_pill != null and _onboarding_hint_pill.visible
+
+
+func get_onboarding_hint_index() -> int:
+	return _onboarding_hint_index
+
+
+func get_onboarding_hint_count() -> int:
+	return OnboardingHints.get_hint_count()
+
+
+func get_onboarding_hint_text() -> String:
+	if not _onboarding_hint_active:
+		return ""
+	return OnboardingHints.get_hint(_onboarding_hint_index)
+
+
+func get_onboarding_hint_pill() -> Control:
+	return _onboarding_hint_pill
+
+
+func _finish_onboarding_hints() -> void:
+	_onboarding_hint_active = false
+	_onboarding_hint_finished = true
+	OnboardingHints.mark_first_match_hints_seen()
+	_sync_onboarding_hint_view()
+
+
+func _ensure_onboarding_hint_pill() -> void:
+	if _onboarding_hint_pill != null and is_instance_valid(_onboarding_hint_pill):
+		return
+	var pill := PanelContainer.new()
+	pill.name = "OnboardingHintPill"
+	pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	pill.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	pill.anchor_left = 0.5
+	pill.anchor_right = 0.5
+	pill.anchor_top = 1.0
+	pill.anchor_bottom = 1.0
+	var half_width: float = ONBOARDING_HINT_WIDTH * 0.5
+	pill.offset_left = -half_width
+	pill.offset_right = half_width
+	pill.offset_top = -ONBOARDING_HINT_BOTTOM_OFFSET
+	pill.offset_bottom = -ONBOARDING_HINT_BOTTOM_OFFSET
+	pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	pill.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	pill.custom_minimum_size = Vector2(ONBOARDING_HINT_WIDTH, 0.0)
+	pill.add_theme_stylebox_override(
+		"panel",
+		BannerfallTheme.panel_box(Color(0.045, 0.062, 0.086, 0.96), Color(0.82, 0.69, 0.43, 0.78), 10, 1, 10, 3.0)
+	)
+	pill.gui_input.connect(_on_onboarding_hint_gui_input)
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_top", 9)
+	margin.add_theme_constant_override("margin_right", 18)
+	margin.add_theme_constant_override("margin_bottom", 9)
+	pill.add_child(margin)
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 4)
+	margin.add_child(column)
+	var header := HBoxContainer.new()
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_theme_constant_override("separation", 8)
+	column.add_child(header)
+	_onboarding_hint_kicker = Label.new()
+	_onboarding_hint_kicker.name = "HintKicker"
+	_onboarding_hint_kicker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_onboarding_hint_kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_onboarding_hint_kicker.add_theme_font_override("font", BannerfallTheme.font(&"kicker"))
+	_onboarding_hint_kicker.add_theme_color_override("font_color", Color(0.882, 0.753, 0.49, 0.95))
+	_onboarding_hint_kicker.add_theme_font_size_override("font_size", 11)
+	header.add_child(_onboarding_hint_kicker)
+	var skip_button := Button.new()
+	skip_button.name = "HintDismissButton"
+	skip_button.text = "Dismiss (Esc)"
+	skip_button.focus_mode = Control.FOCUS_NONE
+	skip_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	skip_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	BannerfallTheme.apply_button_role(skip_button, &"GhostButton", 11)
+	skip_button.pressed.connect(dismiss_onboarding_hints)
+	header.add_child(skip_button)
+	_onboarding_hint_label = Label.new()
+	_onboarding_hint_label.name = "HintText"
+	_onboarding_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_onboarding_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_onboarding_hint_label.add_theme_color_override("font_color", Color(0.945, 0.925, 0.875, 1.0))
+	_onboarding_hint_label.add_theme_font_size_override("font_size", 15)
+	column.add_child(_onboarding_hint_label)
+	var footer := HBoxContainer.new()
+	footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	footer.add_theme_constant_override("separation", 8)
+	column.add_child(footer)
+	var interaction := Label.new()
+	interaction.name = "HintInteraction"
+	interaction.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	interaction.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	interaction.text = "Enter or click — next · Esc — dismiss"
+	interaction.add_theme_color_override("font_color", Color(0.64, 0.7, 0.76, 0.9))
+	interaction.add_theme_font_size_override("font_size", 11)
+	footer.add_child(interaction)
+	_onboarding_hint_dots = Label.new()
+	_onboarding_hint_dots.name = "HintCounter"
+	_onboarding_hint_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_onboarding_hint_dots.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
+	_onboarding_hint_dots.add_theme_font_size_override("font_size", 11)
+	footer.add_child(_onboarding_hint_dots)
+	_onboarding_hint_pill = pill
+	_onboarding_hint_pill.visible = false
+	_root.add_child(pill)
+
+
+func _refresh_onboarding_hint_view() -> void:
+	if _onboarding_hint_pill == null:
+		return
+	var hints: Array[String] = OnboardingHints.get_hints()
+	var count: int = hints.size()
+	if not _onboarding_hint_active or _onboarding_hint_index < 0 or _onboarding_hint_index >= count:
+		_sync_onboarding_hint_view()
+		return
+	_onboarding_hint_kicker.text = "FIRST MATCH TIP %d / %d" % [_onboarding_hint_index + 1, count]
+	_onboarding_hint_label.text = hints[_onboarding_hint_index]
+	_onboarding_hint_dots.text = "%d / %d" % [_onboarding_hint_index + 1, count]
+	_sync_onboarding_hint_view()
+
+
+func _sync_onboarding_hint_view() -> void:
+	if _onboarding_hint_pill == null or not is_instance_valid(_onboarding_hint_pill):
+		return
+	_onboarding_hint_pill.visible = _hud_visible and _onboarding_hint_active and not _input_blocked
+
+
+func _on_onboarding_hint_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mouse_event: InputEventMouseButton = event as InputEventMouseButton
+		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_LEFT:
+			advance_onboarding_hint()
+			if _onboarding_hint_pill != null:
+				_onboarding_hint_pill.accept_event()
+
+
+func _animate_onboarding_hint_in() -> void:
+	if _onboarding_hint_pill == null:
+		return
+	_kill_onboarding_hint_tween()
+	if OnboardingHints.is_reduce_motion_enabled() or not is_inside_tree():
+		_onboarding_hint_pill.modulate = Color(1.0, 1.0, 1.0, 1.0)
+		return
+	_onboarding_hint_pill.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	_onboarding_hint_tween = create_tween()
+	_onboarding_hint_tween.tween_property(_onboarding_hint_pill, "modulate:a", 1.0, ONBOARDING_HINT_FADE_SECONDS)
+
+
+func _kill_onboarding_hint_tween() -> void:
+	if _onboarding_hint_tween != null and _onboarding_hint_tween.is_valid():
+		_onboarding_hint_tween.kill()
+	_onboarding_hint_tween = null

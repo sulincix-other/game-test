@@ -1,7 +1,8 @@
-[gd_scene load_steps=18 format=3]
+[gd_scene load_steps=19 format=3]
 
 [ext_resource type="Script" path="res://scripts/presentation/menus/main_menu.gd" id="1_menu"]
 [ext_resource type="PackedScene" path="res://scenes/ui/settings_overlay.tscn" id="2_settings"]
+[ext_resource type="PackedScene" path="res://scenes/ui/help_overlay.tscn" id="3_help"]
 
 [sub_resource type="StyleBoxFlat" id="StyleCard"]
 content_margin_left = 0.0
@@ -312,6 +313,23 @@ layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
+[node name="HelpButton" type="Button" parent="PageMargin/Page/TopBar"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(108, 38)
+layout_mode = 2
+focus_mode = 2
+tooltip_text = "Open the Help Codex"
+theme_override_colors/font_color = Color(0.88, 0.86, 0.8, 1)
+theme_override_colors/font_hover_color = Color(0.99, 0.92, 0.76, 1)
+theme_override_colors/font_pressed_color = Color(0.96, 0.86, 0.64, 1)
+theme_override_colors/font_focus_color = Color(0.99, 0.92, 0.76, 1)
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleQuitNormal")
+theme_override_styles/hover = SubResource("StyleSettingsHover")
+theme_override_styles/pressed = SubResource("StyleSettingsPressed")
+theme_override_styles/focus = SubResource("StyleButtonFocus")
+text = "Help"
+
 [node name="SettingsButton" type="Button" parent="PageMargin/Page/TopBar"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(108, 38)
@@ -588,8 +606,10 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.78, 0.74, 0.65, 0.92)
 theme_override_font_sizes/font_size = 13
-text = "Game settings & full control scheme — open Settings."
+text = "Settings & Help Codex — controls, economy, heroes and more."
 horizontal_alignment = 1
 vertical_alignment = 1
 
 [node name="SettingsOverlay" parent="." instance=ExtResource("2_settings")]
+
+[node name="HelpOverlay" parent="." instance=ExtResource("3_help")]

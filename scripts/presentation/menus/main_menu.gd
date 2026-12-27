@@ -40,7 +40,9 @@ var _skirmish_button: Button
 var _online_rooms_button: Button
 var _quit_button: Button
 var _settings_button: Button
+var _help_button: Button
 var _settings_overlay: SettingsOverlay = null
+var _help_overlay: HelpOverlay = null
 var _status_label: Label
 
 const DESIGN_SIZE := Vector2(1600.0, 900.0)
@@ -54,6 +56,7 @@ func _ready() -> void:
 	add_child(menu_music)
 	_ensure_refs()
 	_setup_settings_overlay()
+	_setup_help_overlay()
 	_apply_status_view()
 	if _refs_ready:
 		_skirmish_button.grab_focus()
@@ -138,6 +141,8 @@ func select_server_rooms() -> bool:
 ## Opens the shared Settings overlay above the menu (blocking menu clicks).
 func open_settings(tab: StringName = &"game") -> void:
 	_ensure_refs()
+	if is_help_open():
+		close_help()
 	_setup_settings_overlay()
 	if _settings_overlay != null:
 		_settings_overlay.open(tab)
@@ -149,7 +154,7 @@ func close_settings() -> void:
 	if _settings_overlay != null:
 		_settings_overlay.close()
 	_set_menu_buttons_blocked(false)
-	_restore_settings_button_focus()
+	_restore_menu_focus(_settings_button)
 
 
 func is_settings_open() -> bool:
@@ -188,30 +193,79 @@ func _on_settings_pressed() -> void:
 
 
 func _on_settings_closed() -> void:
+	_restore_menu_focus(_settings_button)
+
+
+## Unblocks the menu buttons and returns keyboard focus to [param button].
+func _restore_menu_focus(button: Button) -> void:
 	# Unblock before grabbing focus: a FOCUS_NONE (or off-tree) control cannot
 	# take focus and Godot logs a warning if asked to.
 	_set_menu_buttons_blocked(false)
-	_restore_settings_button_focus()
-
-
-func _restore_settings_button_focus() -> void:
-	if _settings_button == null or not is_instance_valid(_settings_button):
+	if button == null or not is_instance_valid(button) or not button.is_inside_tree():
 		return
-	if not _settings_button.is_inside_tree() or not _settings_button.is_visible_in_tree():
-		return
-	if _settings_button.focus_mode == Control.FOCUS_NONE:
-		return
-	_settings_button.grab_focus()
+	if button.is_visible_in_tree() and button.focus_mode != Control.FOCUS_NONE:
+		button.grab_focus()
 
 
-## Removes keyboard/gamepad focus from the menu buttons while the modal overlay
+## Removes keyboard/gamepad focus from the menu buttons while a modal overlay
 ## is open so Enter/Space cannot activate a hidden menu action underneath.
 func _set_menu_buttons_blocked(blocked: bool) -> void:
 	for button: Button in [
-		_skirmish_button, _online_rooms_button, _quit_button, _settings_button,
+		_skirmish_button, _online_rooms_button, _quit_button, _settings_button, _help_button,
 	]:
 		if button != null and is_instance_valid(button):
 			button.focus_mode = Control.FOCUS_NONE if blocked else Control.FOCUS_ALL
+
+
+# Help Codex overlay ----------------------------------------------------------
+
+## Opens the Help Codex overlay above the menu (blocking menu clicks).
+func open_help(section: StringName = &"") -> void:
+	_ensure_refs()
+	if is_settings_open():
+		close_settings()
+	_setup_help_overlay()
+	if _help_overlay != null:
+		_help_overlay.open(section)
+		_set_menu_buttons_blocked(true)
+
+
+## Closes the Help Codex overlay (it emits closed when it was open).
+func close_help() -> void:
+	if _help_overlay != null:
+		_help_overlay.close()
+	_restore_menu_focus(_help_button)
+
+
+func is_help_open() -> bool:
+	return _help_overlay != null and _help_overlay.is_open()
+
+
+func get_help_overlay() -> HelpOverlay:
+	_setup_help_overlay()
+	return _help_overlay
+
+
+func get_help_button() -> Button:
+	_ensure_refs()
+	return _help_button
+
+
+func _setup_help_overlay() -> void:
+	if _help_overlay != null and is_instance_valid(_help_overlay):
+		return
+	_help_overlay = get_node_or_null(^"HelpOverlay") as HelpOverlay
+	if _help_overlay != null and not _help_overlay.closed.is_connected(_on_help_closed):
+		_help_overlay.closed.connect(_on_help_closed)
+
+
+func _on_help_pressed() -> void:
+	if not is_settings_open():
+		open_help(&"")
+
+
+func _on_help_closed() -> void:
+	_restore_menu_focus(_help_button)
 
 
 # ---------------------------------------------------------------------------
@@ -372,22 +426,23 @@ static func parse_launch_args(args: PackedStringArray) -> Dictionary:
 # Signal handlers
 # ---------------------------------------------------------------------------
 
+func _is_menu_overlay_open() -> bool:
+	return is_settings_open() or is_help_open()
+
+
 func _on_skirmish_pressed() -> void:
-	if is_settings_open():
-		return
-	select_skirmish()
+	if not _is_menu_overlay_open():
+		select_skirmish()
 
 
 func _on_online_rooms_pressed() -> void:
-	if is_settings_open():
-		return
-	select_server_rooms()
+	if not _is_menu_overlay_open():
+		select_server_rooms()
 
 
 func _on_quit_pressed() -> void:
-	if is_settings_open():
-		return
-	get_tree().quit()
+	if not _is_menu_overlay_open():
+		get_tree().quit()
 
 
 # ---------------------------------------------------------------------------
@@ -403,6 +458,7 @@ func _ensure_refs() -> void:
 	_settings_button = get_node_or_null(^"%SettingsButton") as Button
 	if _settings_button == null:
 		_settings_button = get_node_or_null(^"PageMargin/Page/TopBar/SettingsButton") as Button
+	_help_button = get_node_or_null(^"%HelpButton") as Button
 	_status_label = get_node_or_null(^"%StatusLabel") as Label
 	if _skirmish_button == null or _online_rooms_button == null or _quit_button == null or _status_label == null:
 		push_error("MainMenu: required button/status nodes are missing from main_menu.tscn.")
@@ -412,6 +468,8 @@ func _ensure_refs() -> void:
 	_quit_button.pressed.connect(_on_quit_pressed)
 	if _settings_button != null:
 		_settings_button.pressed.connect(_on_settings_pressed)
+	if _help_button != null:
+		_help_button.pressed.connect(_on_help_pressed)
 	_refs_ready = true
 
 
