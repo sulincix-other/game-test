@@ -18,6 +18,9 @@ signal population_changed(player_id: int, used: int, cap: int)
 signal entity_spawned(entity: Node3D)
 signal entity_removed(entity_id: int)
 signal building_completed(building: BuildingEntity)
+## Emitted when a production building's rally point is stored or cleared
+## (Vector3.INF = cleared).
+signal rally_point_changed(building_entity_id: int, rally_point: Vector3)
 signal unit_trained(unit: SkirmishUnitEntity)
 signal worker_specialized(worker: SkirmishUnitEntity, specialization_id: StringName)
 signal building_upgraded(building: BuildingEntity, previous_id: StringName, new_id: StringName)
@@ -101,6 +104,11 @@ const MATCH_OPTION_KEYS: Array[String] = [
 ]
 ## Hero spawn offset behind the player's campfire (clear of workers/militia).
 const HERO_SPAWN_OFFSET: Vector3 = Vector3(-3.0, 0.0, -2.4)
+## Lower-case resource names used in rally/delivery feedback messages.
+const RESOURCE_KIND_LABELS: Dictionary = {
+	&"wood": "wood", &"stone": "stone", &"gold": "gold", &"food": "food",
+	&"fish": "fish", &"iron": "iron", &"mana": "mana",
+}
 
 ## Legacy fallback resource layout (55 nodes: 24 trees, 4 wood stacks, 4 stone,
 ## 4 gold, 4 berry, 6 sheep, 4 deer, 2 boar, 3 fish). Used only when the map has
@@ -197,6 +205,8 @@ var _blocked_attack_time: Dictionary = {}
 var _wall_chain_queues: Dictionary = {}
 var _land_route_cache: Dictionary = {}
 var _livestock_tick_accum: float = 0.0
+## building entity_id -> validated rally point Vector3 for production buildings.
+var _rally_points: Dictionary = {}
 ## player_id -> remaining respawn seconds for a fallen nation hero.
 var _hero_respawn_timers: Dictionary = {}
 ## hero_id -> cached zero-population UnitDefinition adapted from HeroDefinition.
@@ -2348,6 +2358,234 @@ func get_field_state(building_entity_id: int) -> Dictionary:
 	return snapshot
 
 
+## Sets the rally point of one or more own, completed unit-producing buildings.
+## Land producers clamp Y to the terrain height; naval-only producers (Dock,
+## Shipyard) require navigable lake water and clamp Y to the water surface.
+## Atomic: any invalid building/position leaves every building unchanged.
+## Returns `{ok, reason, message, building_ids, position, naval}`; the caller
+## shows `message` as feedback (the request itself never emits a toast).
+func request_set_rally_point(
+	player_id: int, building_ids: Array[int], position: Vector3
+) -> Dictionary:
+	if not _is_match_live():
+		return _request_result(false, &"match_inactive", "The match is not running.")
+	if building_ids.is_empty():
+		return _request_result(false, &"no_buildings", "Select a production building first.")
+	if not position.is_finite():
+		return _request_result(false, &"invalid_position", "Cannot set a rally point there.")
+	var bounds: Rect2 = get_bounds()
+	if not bounds.has_point(Vector2(position.x, position.z)):
+		return _request_result(false, &"out_of_bounds", "Rally point is outside the battlefield.")
+	var buildings: Array[BuildingEntity] = []
+	var naval_producer: bool = false
+	for building_id: int in building_ids:
+		var building: BuildingEntity = get_building_by_id(building_id)
+		if building == null or not is_instance_valid(building) or not building.is_alive():
+			return _request_result(false, &"invalid_building", "That building is no longer available.")
+		if building.owner_player_id != player_id:
+			return _request_result(false, &"not_owned", "You can only set rally points for your own buildings.")
+		if not building.is_constructed():
+			return _request_result(false, &"not_constructed", "Finish construction before setting a rally point.")
+		if building.definition == null or building.definition.trains.is_empty():
+			return _request_result(
+				false, &"not_production", "%s does not train units." % building.get_display_name()
+			)
+		if buildings.is_empty():
+			naval_producer = _is_naval_producer(building.definition)
+		elif _is_naval_producer(building.definition) != naval_producer:
+			return _request_result(
+				false, &"mixed_producers", "Select land or naval production buildings, not both."
+			)
+		buildings.append(building)
+	var resolved: Vector3 = Vector3.INF
+	if naval_producer:
+		if not is_naval_water_position(position.x, position.z, SHIP_WATER_MARGIN):
+			return _request_result(false, &"naval_rally_needs_water", "Ships need a rally point on open water.")
+		resolved = Vector3(position.x, get_water_level(), position.z)
+	else:
+		var land_x: float = clampf(
+			position.x, bounds.position.x + MOVE_BOUNDS_INSET, bounds.end.x - MOVE_BOUNDS_INSET
+		)
+		var land_z: float = clampf(
+			position.z, bounds.position.y + MOVE_BOUNDS_INSET, bounds.end.y - MOVE_BOUNDS_INSET
+		)
+		resolved = Vector3(land_x, _ground_height_at(land_x, land_z), land_z)
+	var stored_ids: Array[int] = []
+	for building: BuildingEntity in buildings:
+		_rally_points[building.entity_id] = resolved
+		stored_ids.append(building.entity_id)
+		rally_point_changed.emit(building.entity_id, resolved)
+	var message: String = "Rally point set."
+	if stored_ids.size() > 1:
+		message = "Rally point set for %d buildings." % stored_ids.size()
+	elif naval_producer:
+		message = "Rally point set on water."
+	return {
+		"ok": true,
+		"reason": &"",
+		"message": message,
+		"building_ids": stored_ids,
+		"position": resolved,
+		"naval": naval_producer,
+	}
+
+
+## True when [param building_id] currently has a stored rally point.
+func has_rally_point(building_id: int) -> bool:
+	return _rally_points.has(building_id)
+
+
+## Stored rally point for [param building_id], or Vector3.INF when unset.
+func get_rally_point(building_id: int) -> Vector3:
+	var raw: Variant = _rally_points.get(building_id)
+	if raw is Vector3:
+		return raw as Vector3
+	return Vector3.INF
+
+
+## Removes the stored rally point of one building (no-op when unset).
+func clear_rally_point(building_id: int) -> void:
+	if not _rally_points.has(building_id):
+		return
+	_rally_points.erase(building_id)
+	rally_point_changed.emit(building_id, Vector3.INF)
+
+
+## Orders own alive Workers to carry their current cargo to [param building_id],
+## a completed own drop-off that accepts every carried resource kind. Workers
+## previously gathering or building resume that job after unloading when its
+## target is still valid; otherwise they stop idle. Workers carrying nothing are
+## left untouched; the request fails when no selected Worker carries anything.
+## Returns `{ok, reason, message, worker_ids, cargo, dropoff_id, delivered}`.
+## `delivered` is what was banked immediately (always 0: the deposit happens on
+## arrival through the normal worker tick). The request never emits a toast.
+func request_deliver_resources(
+	player_id: int, worker_ids: Array[int], building_id: int
+) -> Dictionary:
+	if not _is_match_live():
+		return _request_result(false, &"match_inactive", "The match is not running.")
+	var building: BuildingEntity = get_building_by_id(building_id)
+	if building == null or not is_instance_valid(building) or not building.is_alive():
+		return _request_result(false, &"invalid_building", "That drop-off building is no longer available.")
+	if building.owner_player_id != player_id:
+		return _request_result(false, &"not_owned", "You can only deliver to your own buildings.")
+	if not building.is_constructed():
+		return _request_result(false, &"not_constructed", "Finish construction before delivering there.")
+	if building.definition == null or building.definition.dropoff_kinds.is_empty():
+		return _request_result(
+			false, &"not_dropoff", "%s does not accept resources." % building.get_display_name()
+		)
+	if worker_ids.is_empty():
+		return _request_result(false, &"no_workers", "Select your own Workers first.")
+	var workers: Array[SkirmishUnitEntity] = []
+	for worker_id: int in worker_ids:
+		var worker: SkirmishUnitEntity = get_unit_by_id(worker_id)
+		if worker == null or not is_instance_valid(worker) or not worker.is_alive():
+			return _request_result(false, &"invalid_worker", "That Worker is no longer available.")
+		if worker.owner_player_id != player_id:
+			return _request_result(false, &"not_owned", "You can only command your own Workers.")
+		if not worker.is_worker():
+			return _request_result(false, &"not_worker", "Only Workers can deliver resources.")
+		workers.append(worker)
+	var carrying: Array[SkirmishUnitEntity] = []
+	var cargo: Dictionary = {}
+	for worker: SkirmishUnitEntity in workers:
+		var amount: int = worker.get_carried_amount()
+		if amount <= 0:
+			continue
+		var kind: StringName = worker.get_carried_kind()
+		if not building.definition.accepts_dropoff(kind):
+			return _request_result(
+				false, &"incompatible_cargo",
+				"%s does not accept %s." % [building.get_display_name(), _resource_kind_label(kind)]
+			)
+		carrying.append(worker)
+		cargo[kind] = int(cargo.get(kind, 0)) + amount
+	if carrying.is_empty():
+		return _request_result(false, &"nothing_carried", "Those Workers are not carrying any resources.")
+	var commanded_ids: Array[int] = []
+	var total: int = 0
+	for worker: SkirmishUnitEntity in carrying:
+		var resume_target_id: int = 0
+		var task: StringName = worker.get_worker_task()
+		if (
+			task == SkirmishUnitEntity.TASK_GATHER
+			or task == SkirmishUnitEntity.TASK_DELIVER
+			or task == SkirmishUnitEntity.TASK_BUILD
+		):
+			resume_target_id = worker.get_task_target_id()
+		_cancel_conversion_for_order(worker)
+		_clear_auto_attack(worker.entity_id)
+		_drop_carried_sheep(worker)
+		_worker_service.assign_deliver(worker, building, resume_target_id)
+		commanded_ids.append(worker.entity_id)
+		total += worker.get_carried_amount()
+	var message: String = "Workers delivering %d resources to %s." % [total, building.get_display_name()]
+	if cargo.size() == 1:
+		var only_kind: StringName = StringName(str(cargo.keys()[0]))
+		message = "Workers delivering %d %s to %s." % [
+			total, _resource_kind_label(only_kind), building.get_display_name()
+		]
+	return {
+		"ok": true,
+		"reason": &"",
+		"message": message,
+		"worker_ids": commanded_ids,
+		"cargo": cargo,
+		"dropoff_id": building.entity_id,
+		"delivered": 0,
+	}
+
+
+## Shared `{ok, reason, message}` shape for the request_*_ point/delivery APIs.
+static func _request_result(ok: bool, reason: StringName, message: String) -> Dictionary:
+	return {"ok": ok, "reason": reason, "message": message}
+
+
+## True when every unit trained by [param definition] is naval (Dock/Shipyard).
+func _is_naval_producer(definition: BuildingDefinition) -> bool:
+	if definition == null or definition.trains.is_empty():
+		return false
+	for unit_id: StringName in definition.trains:
+		var unit_definition: UnitDefinition = get_unit_definition(unit_id)
+		if unit_definition == null or not unit_definition.is_naval():
+			return false
+	return true
+
+
+func _resource_kind_label(kind: StringName) -> String:
+	return String(RESOURCE_KIND_LABELS.get(kind, String(kind)))
+
+
+## Sends a freshly produced unit to its building's stored rally point using the
+## same domain rules as request_move (ships stay on navigable water, land units
+## route over fords). Returns true when a move order was issued.
+func _apply_rally_point_to_unit(unit: SkirmishUnitEntity, building: BuildingEntity) -> bool:
+	if unit == null or building == null or not unit.is_alive():
+		return false
+	if not _rally_points.has(building.entity_id):
+		return false
+	var point: Vector3 = _rally_points[building.entity_id] as Vector3
+	if not point.is_finite() or not get_bounds().has_point(Vector2(point.x, point.z)):
+		return false
+	if unit.definition != null and unit.definition.is_naval():
+		if not is_naval_water_position(point.x, point.z, SHIP_WATER_MARGIN):
+			return false
+		var ship_target := Vector3(point.x, get_water_level(), point.z)
+		unit.order_move(_clamp_to_bounds(ship_target, MOVE_BOUNDS_INSET))
+		return true
+	var land_target := Vector3(point.x, _ground_height_at(point.x, point.z), point.z)
+	land_target = _clamp_to_bounds(land_target, MOVE_BOUNDS_INSET)
+	unit.order_move(land_target)
+	var via: Array[Vector3] = _ford_via_points(
+		Vector2(unit.global_position.x, unit.global_position.z),
+		Vector2(land_target.x, land_target.z)
+	)
+	if not via.is_empty():
+		unit.set_move_via(via)
+	return true
+
+
 func can_place_building(
 	player_id: int,
 	building_id: StringName,
@@ -3118,6 +3356,8 @@ func _tick_production(delta: float) -> void:
 		var unit: SkirmishUnitEntity = _spawn_unit(building.owner_player_id, unit_id, spawn_position)
 		if unit == null:
 			continue
+		# Newly produced units walk to the building's rally point when one is set.
+		_apply_rally_point_to_unit(unit, building)
 		_emit_population_changed(building.owner_player_id)
 		unit_trained.emit(unit)
 		if was_drill:
@@ -4222,6 +4462,9 @@ func _on_building_died(building: BuildingEntity) -> void:
 		return
 	_clear_attackers_of(building.entity_id)
 	_production_service.clear(building.entity_id)
+	if _rally_points.has(building.entity_id):
+		_rally_points.erase(building.entity_id)
+		rally_point_changed.emit(building.entity_id, Vector3.INF)
 	_tower_cooldowns.erase(building.entity_id)
 	_field_depletion_notified.erase(building.entity_id)
 	building.cancel_upgrade()

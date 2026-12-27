@@ -13,10 +13,13 @@ extends Control
 signal start_requested(player_nation_id: StringName, enemy_nation_id: StringName)
 signal back_requested()
 signal navigation_requested(scene_path: String)
-signal start_setting_changed(key: StringName, value: Variant)
+signal game_setup_requested()
 
 const SCENE_SKIRMISH: String = "res://scenes/match/skirmish_match.tscn"
 const SCENE_MAIN_MENU: String = "res://scenes/menus/main_menu.tscn"
+const SCENE_GAME_SETUP: String = "res://scenes/menus/game_setup.tscn"
+## Matches MatchRoster.MAX_SEED; seeds are positive 32-bit integers.
+const SEED_MAX: int = 2147483647
 const DESIGN_SIZE: Vector2 = Vector2(1600.0, 900.0)
 const RANDOM_CHOICE: StringName = &"random"
 const NATION_SHORTS: Array[StringName] = [&"aurelith", &"ironvale", &"thornwood", &"dunescar"]
@@ -31,21 +34,16 @@ const COLOR_GOOD: Color = Color(0.72, 0.87, 0.58, 1.0)
 const COLOR_BAD: Color = Color(0.96, 0.64, 0.54, 1.0)
 const COLOR_SELECTED_FILL: Color = Color(0.094, 0.126, 0.162, 1.0)
 
-## Match-start rule chips mirror the Settings overlay "MATCH RULES" group and
-## persist through [GameSettings]; changes apply when the next match starts.
-const START_SETTING_KEYS: Array[StringName] = [
-	&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored",
+## Read-only summary of the setup-only match rules (edited on Game Setup).
+const SUMMARY_OPTION_ORDER: Array[StringName] = [
+	&"fog_of_war_enabled", &"fog_start_explored", &"auto_attack_enabled",
 ]
-const START_SETTING_LABELS: Dictionary = {
-	&"auto_attack_enabled": "Auto-attack",
+const SUMMARY_OPTION_LABELS: Dictionary = {
 	&"fog_of_war_enabled": "Fog of War",
-	&"fog_start_explored": "Map starts explored",
+	&"fog_start_explored": "Explored start",
+	&"auto_attack_enabled": "Auto-attack",
 }
-const START_SETTING_TOOLTIPS: Dictionary = {
-	&"auto_attack_enabled": "Idle soldiers engage enemy units within vision.",
-	&"fog_of_war_enabled": "Hide areas outside your vision; explored ground stays dimmed.",
-	&"fog_start_explored": "Reveal the whole map at start (enemies still need vision).",
-}
+const SEED_ERROR_TOOLTIP: String = "Seed must be a whole number from 1 to 2147483647, or empty for Random."
 
 # Public test/automation switch: tests disable it so navigation only emits.
 var navigation_enabled: bool = true
@@ -72,8 +70,20 @@ var _status_label: Label = null
 var _enemy_value_label: Label = null
 var _start_button: Button = null
 var _back_button: Button = null
-var _start_setting_row: HBoxContainer = null
-var _start_setting_buttons: Dictionary = {}
+var _game_setup_button: Button = null
+var _setup_summary_label: Label = null
+var _map_size_row: HBoxContainer = null
+var _map_size_buttons: Dictionary = {}
+var _map_size_normal_style: StyleBoxFlat = null
+var _map_size_hover_style: StyleBoxFlat = null
+var _map_size_selected_style: StyleBoxFlat = null
+var _seed_input: LineEdit = null
+var _seed_random_button: Button = null
+var _seed_normal_style: StyleBoxFlat = null
+var _seed_focus_style: StyleBoxFlat = null
+var _seed_error_style: StyleBoxFlat = null
+var _seed_error_active: bool = false
+var _updating_seed_input: bool = false
 var _refs_ready: bool = false
 
 
@@ -82,11 +92,14 @@ func _ready() -> void:
 	if _refs_ready:
 		_build_player_cards()
 		_build_enemy_buttons()
-		_build_start_settings()
+		_build_setup_controls()
 		_connect_signals()
 		_apply_responsive_canvas()
 		select_player_choice(_player_choice)
 		select_enemy_choice(_enemy_choice)
+		_refresh_map_size_buttons()
+		_refresh_seed_input()
+		_refresh_setup_summary()
 		if _start_button != null:
 			_start_button.grab_focus()
 
@@ -185,7 +198,10 @@ func select_enemy_choice(id: StringName) -> bool:
 func press_start() -> bool:
 	if String(_player_choice).is_empty() or String(_enemy_choice).is_empty():
 		return false
-	MatchSetupState.configure(_player_choice, _enemy_choice)
+	# Snapshot the setup-only match rules + map size/seed at match start.
+	MatchSetupState.configure(
+		_player_choice, _enemy_choice, MatchSetupState.get_map_seed(), MatchSetupState.get_map_size_id()
+	)
 	var resolved: Dictionary = MatchSetupState.resolve_and_store()
 	var player_id: StringName = resolved["player_nation_id"] as StringName
 	var enemy_id: StringName = resolved["enemy_nation_id"] as StringName
@@ -197,8 +213,9 @@ func press_start() -> bool:
 	var roll_note: String = ""
 	if not rolled.is_empty():
 		roll_note = " The fates rolled %s." % " and ".join(PackedStringArray(rolled))
-	_status_text = "Starting skirmish — %s vs %s.%s" % [
+	_status_text = "Starting skirmish — %s vs %s.%s %s · Seed %d." % [
 		_nation_display_name(player_id), _nation_display_name(enemy_id), roll_note,
+		MapSizePreset.get_label(MatchSetupState.get_map_size_id()), int(resolved["seed"]),
 	]
 	if _status_label != null:
 		_status_label.text = _status_text
@@ -245,31 +262,104 @@ func get_status_text() -> String:
 	return _status_text
 
 
-## Toggle chip for a match-start setting key (null when unknown).
-func get_start_setting_button(key: StringName) -> Button:
+## Button that opens the dedicated pre-match Game Setup page.
+func get_game_setup_button() -> Button:
 	_ensure_refs()
-	if not START_SETTING_KEYS.has(key):
+	return _game_setup_button
+
+
+## Current read-only match-rule summary text shown in the header.
+func get_setup_summary_text() -> String:
+	_ensure_refs()
+	return _setup_summary_label.text if _setup_summary_label != null else ""
+
+
+## Map size chip for a MapSizePreset id (null when unknown).
+func get_map_size_button(size_id: StringName) -> Button:
+	_ensure_refs()
+	if not MapSizePreset.is_valid_size_id(size_id):
 		return null
-	return _start_setting_buttons.get(key, null) as Button
+	return _map_size_buttons.get(size_id, null) as Button
 
 
-func get_start_setting_keys() -> Array[StringName]:
-	return START_SETTING_KEYS.duplicate()
+func get_map_size_ids() -> Array[StringName]:
+	return MapSizePreset.all_ids()
 
 
-## Flips [param key] through [GameSettings], saves it and refreshes the chip.
-func press_start_setting(key: StringName) -> bool:
+## Stores the next match's map size in MatchSetupState and refreshes chips.
+func press_map_size(size_id: StringName) -> bool:
 	_ensure_refs()
-	if not START_SETTING_KEYS.has(key):
+	if not MatchSetupState.set_map_size(size_id):
 		return false
-	var next_value: bool = not bool(GameSettings.get_value(key))
-	if not GameSettings.set_value(key, next_value):
-		return false
-	var stored: bool = bool(GameSettings.get_value(key))
-	GameSettings.save_settings(GameSettings.get_save_path())
-	_refresh_start_settings()
-	start_setting_changed.emit(key, stored)
+	_refresh_map_size_buttons()
+	_refresh_setup_summary()
 	return true
+
+
+func get_seed_input() -> LineEdit:
+	_ensure_refs()
+	return _seed_input
+
+
+func get_seed_random_button() -> Button:
+	_ensure_refs()
+	return _seed_random_button
+
+
+## Parses seed text: empty/"Random" = 0 (rolled at Start), else 1..SEED_MAX.
+## Returns {"valid": bool, "seed": int, "message": String}.
+static func parse_seed_text(text: String) -> Dictionary:
+	var stripped: String = text.strip_edges()
+	if stripped.is_empty() or stripped.to_lower() == "random":
+		return {"valid": true, "seed": 0, "message": ""}
+	if not stripped.is_valid_int():
+		return {"valid": false, "seed": 0, "message": "Enter a whole number, or leave empty for Random."}
+	var value: int = stripped.to_int()
+	if value <= 0:
+		return {"valid": false, "seed": 0, "message": "Seed must be 1 or more (leave empty for Random)."}
+	if value > SEED_MAX:
+		return {"valid": false, "seed": 0, "message": "Seed must be %d or less." % SEED_MAX}
+	return {"valid": true, "seed": value, "message": ""}
+
+
+## Commits typed seed text into MatchSetupState; invalid text is rejected and
+## the field reverts to the stored value with an error outline.
+func commit_seed_text(text: String) -> bool:
+	_ensure_refs()
+	var parsed: Dictionary = parse_seed_text(text)
+	if not bool(parsed["valid"]):
+		_seed_error_active = true
+		_refresh_seed_input()
+		return false
+	MatchSetupState.set_map_seed(int(parsed["seed"]))
+	_seed_error_active = false
+	_refresh_seed_input()
+	_refresh_setup_summary()
+	return true
+
+
+## Switches the seed to Random (a fresh seed is drawn when the match starts).
+func press_seed_random() -> bool:
+	_ensure_refs()
+	MatchSetupState.set_map_seed(0)
+	_seed_error_active = false
+	_refresh_seed_input()
+	_refresh_setup_summary()
+	return true
+
+
+## Requests the Game Setup page (navigates there when navigation is enabled).
+func press_game_setup() -> bool:
+	_ensure_refs()
+	game_setup_requested.emit()
+	_navigate(SCENE_GAME_SETUP)
+	return true
+
+
+## Re-reads the match-rule summary (call after returning from Game Setup).
+func refresh_setup_summary() -> void:
+	_ensure_refs()
+	_refresh_setup_summary()
 
 
 ## Uniformly fits the 1600x900 design canvas into any viewport (letterboxing).
@@ -341,7 +431,11 @@ func _ensure_refs() -> void:
 	_enemy_value_label = get_node_or_null(^"%EnemyValue") as Label
 	_start_button = get_node_or_null(^"%StartButton") as Button
 	_back_button = get_node_or_null(^"%BackButton") as Button
-	_start_setting_row = get_node_or_null(^"%StartSettingsRow") as HBoxContainer
+	_game_setup_button = get_node_or_null(^"%GameSetupButton") as Button
+	_setup_summary_label = get_node_or_null(^"%SetupSummaryLabel") as Label
+	_map_size_row = get_node_or_null(^"%MapSizeRow") as HBoxContainer
+	_seed_input = get_node_or_null(^"%SeedInput") as LineEdit
+	_seed_random_button = get_node_or_null(^"%SeedRandomButton") as Button
 	for short_id: StringName in NATION_SHORTS:
 		var card: Button = get_node_or_null(NodePath("%%NationCard_%s" % String(short_id))) as Button
 		if card != null:
@@ -358,6 +452,8 @@ func _ensure_refs() -> void:
 		_detail_emblem != null and _detail_strengths != null and _detail_weaknesses != null
 		and _detail_roster != null and _status_label != null and _start_button != null
 		and _back_button != null and _card_buttons.size() == 5 and _enemy_buttons.size() == 5
+		and _game_setup_button != null and _setup_summary_label != null and _map_size_row != null
+		and _seed_input != null and _seed_random_button != null
 	)
 	if not _refs_ready:
 		push_error("NationSelect: required nodes are missing from nation_select.tscn.")
@@ -376,6 +472,44 @@ func _connect_signals() -> void:
 		_start_button.pressed.connect(_on_start_pressed)
 	if not _back_button.pressed.is_connected(_on_back_pressed):
 		_back_button.pressed.connect(_on_back_pressed)
+	if not _game_setup_button.pressed.is_connected(_on_game_setup_pressed):
+		_game_setup_button.pressed.connect(_on_game_setup_pressed)
+	if not _seed_input.text_submitted.is_connected(_on_seed_text_submitted):
+		_seed_input.text_submitted.connect(_on_seed_text_submitted)
+	if not _seed_input.focus_exited.is_connected(_on_seed_focus_exited):
+		_seed_input.focus_exited.connect(_on_seed_focus_exited)
+	if not _seed_input.text_changed.is_connected(_on_seed_text_changed):
+		_seed_input.text_changed.connect(_on_seed_text_changed)
+	if not _seed_random_button.pressed.is_connected(_on_seed_random_pressed):
+		_seed_random_button.pressed.connect(_on_seed_random_pressed)
+
+
+func _on_game_setup_pressed() -> void:
+	press_game_setup()
+
+
+func _on_seed_text_submitted(text: String) -> void:
+	commit_seed_text(text)
+
+
+func _on_seed_focus_exited() -> void:
+	if _seed_input != null:
+		commit_seed_text(_seed_input.text)
+
+
+func _on_seed_text_changed(_new_text: String) -> void:
+	if _updating_seed_input or not _seed_error_active:
+		return
+	_seed_error_active = false
+	_apply_seed_style()
+
+
+func _on_seed_random_pressed() -> void:
+	press_seed_random()
+
+
+func _on_map_size_pressed(size_id: StringName) -> void:
+	press_map_size(size_id)
 
 
 func _on_player_card_pressed(choice: StringName) -> void:
@@ -546,62 +680,107 @@ func _refresh_enemy_buttons() -> void:
 
 
 # ---------------------------------------------------------------------------
-# Start settings chips (mirror GameSettings match rules)
+# Match setup controls (map size + seed mirror MatchSetupState; rules summary
+# mirrors GameSettings; full options live on the Game Setup page)
 # ---------------------------------------------------------------------------
 
-func _build_start_settings() -> void:
-	if _start_setting_row == null:
-		return
-	_clear_children(_start_setting_row)
-	_start_setting_buttons.clear()
-	for key: StringName in START_SETTING_KEYS:
+func _build_setup_controls() -> void:
+	_map_size_normal_style = _make_chip_style(Color(0.086, 0.118, 0.155, 1.0), Color(0.78, 0.635, 0.353, 0.34))
+	_map_size_hover_style = _make_chip_style(Color(0.125, 0.165, 0.212, 1.0), Color(0.9, 0.76, 0.48, 0.85))
+	_map_size_selected_style = _make_chip_style(Color(0.79, 0.64, 0.35, 1.0), Color(0.98, 0.91, 0.72, 0.92))
+	_clear_children(_map_size_row)
+	_map_size_buttons.clear()
+	for size_id: StringName in MapSizePreset.all_ids():
 		var chip := Button.new()
-		chip.name = "StartSetting_%s" % String(key)
+		chip.name = "MapSize_%s" % String(size_id)
 		chip.toggle_mode = true
 		chip.focus_mode = Control.FOCUS_NONE
-		chip.custom_minimum_size = Vector2(0, 30)
-		chip.clip_text = false
-		chip.add_theme_font_size_override("font_size", 13)
-		chip.tooltip_text = String(START_SETTING_TOOLTIPS.get(key, ""))
-		chip.pressed.connect(_on_start_setting_pressed.bind(key))
-		_start_setting_row.add_child(chip)
-		_start_setting_buttons[key] = chip
-	_refresh_start_settings()
+		chip.custom_minimum_size = Vector2(0, 28)
+		chip.add_theme_font_size_override("font_size", 12)
+		chip.tooltip_text = "%s — %s" % [
+			MapSizePreset.get_label(size_id),
+			String((MapSizePreset.get_preset(size_id) as Dictionary).get("description", "")),
+		]
+		chip.pressed.connect(_on_map_size_pressed.bind(size_id))
+		_map_size_row.add_child(chip)
+		_map_size_buttons[size_id] = chip
+	_seed_normal_style = _make_seed_style(Color(0.05, 0.07, 0.1, 1.0), Color(0.78, 0.635, 0.353, 0.5))
+	_seed_focus_style = _make_seed_style(Color(0.06, 0.085, 0.12, 1.0), Color(0.94, 0.8, 0.52, 0.9))
+	_seed_error_style = _make_seed_style(Color(0.13, 0.055, 0.055, 1.0), Color(0.96, 0.64, 0.54, 0.95))
+	_game_setup_button.add_theme_stylebox_override("normal", _map_size_normal_style)
+	_game_setup_button.add_theme_stylebox_override("hover", _map_size_hover_style)
+	_game_setup_button.add_theme_stylebox_override("pressed", _map_size_selected_style)
+	_game_setup_button.add_theme_stylebox_override("focus", _seed_focus_style)
+	for color_name: String in ["font_color", "font_hover_color", "font_focus_color"]:
+		_game_setup_button.add_theme_color_override(color_name, COLOR_BRASS_BRIGHT)
+	_game_setup_button.add_theme_color_override("font_pressed_color", Color(0.08, 0.1, 0.13, 1.0))
+	_seed_input.add_theme_font_size_override("font_size", 13)
+	_seed_input.add_theme_color_override("font_color", COLOR_TEXT)
+	_seed_input.add_theme_color_override("font_placeholder_color", Color(0.66, 0.71, 0.76, 0.9))
+	_seed_input.add_theme_color_override("caret_color", COLOR_BRASS_BRIGHT)
+	_seed_random_button.add_theme_font_size_override("font_size", 12)
+	_seed_random_button.add_theme_stylebox_override("normal", _map_size_normal_style)
+	_seed_random_button.add_theme_stylebox_override("hover", _map_size_hover_style)
+	_seed_random_button.add_theme_stylebox_override("pressed", _map_size_selected_style)
+	_seed_random_button.add_theme_stylebox_override("focus", _seed_focus_style)
+	for color_name: String in ["font_color", "font_hover_color", "font_focus_color"]:
+		_seed_random_button.add_theme_color_override(color_name, Color(0.88, 0.9, 0.92, 1.0))
+	_seed_random_button.add_theme_color_override("font_pressed_color", Color(0.08, 0.1, 0.13, 1.0))
 
 
-func _refresh_start_settings() -> void:
-	for key: StringName in START_SETTING_KEYS:
-		var chip: Button = _start_setting_buttons.get(key, null) as Button
-		if chip == null:
-			continue
-		var enabled: bool = bool(GameSettings.get_value(key))
-		chip.set_pressed_no_signal(enabled)
-		var icon: String = "✓" if enabled else "✕"
-		chip.text = "%s %s" % [icon, String(START_SETTING_LABELS[key])]
-		_apply_start_setting_style(chip, enabled)
+func _refresh_map_size_buttons() -> void:
+	var current: StringName = MatchSetupState.get_map_size_id()
+	for key: Variant in _map_size_buttons.keys():
+		var size_id: StringName = key as StringName
+		var chip: Button = _map_size_buttons[size_id] as Button
+		var selected: bool = size_id == current
+		chip.set_pressed_no_signal(selected)
+		chip.text = MapSizePreset.get_short_label(size_id)
+		chip.add_theme_stylebox_override("normal", _map_size_selected_style if selected else _map_size_normal_style)
+		chip.add_theme_stylebox_override("hover", _map_size_selected_style if selected else _map_size_hover_style)
+		chip.add_theme_stylebox_override("pressed", _map_size_selected_style)
+		chip.add_theme_stylebox_override("hover_pressed", _map_size_selected_style)
+		chip.add_theme_stylebox_override("focus", _seed_focus_style)
+		var font_color: Color = Color(0.08, 0.1, 0.13, 1.0) if selected else Color(0.88, 0.9, 0.92, 1.0)
+		for color_name: String in [
+			"font_color", "font_hover_color", "font_pressed_color",
+			"font_hover_pressed_color", "font_focus_color",
+		]:
+			chip.add_theme_color_override(color_name, font_color)
 
 
-func _on_start_setting_pressed(key: StringName) -> void:
-	press_start_setting(key)
+func _refresh_seed_input() -> void:
+	if _seed_input == null:
+		return
+	var seed_value: int = MatchSetupState.get_map_seed()
+	_updating_seed_input = true
+	_seed_input.text = "" if seed_value <= 0 else str(seed_value)
+	_updating_seed_input = false
+	_seed_input.placeholder_text = "Random"
+	_seed_input.tooltip_text = String(SEED_ERROR_TOOLTIP) if _seed_error_active else "Map seed — leave empty for Random (rolled when the match starts)."
+	_apply_seed_style()
 
 
-func _apply_start_setting_style(chip: Button, enabled: bool) -> void:
-	var bg: Color = Color(0.33, 0.41, 0.24, 1.0) if enabled else Color(0.086, 0.118, 0.155, 1.0)
-	var border: Color = Color(0.76, 0.84, 0.5, 0.9) if enabled else Color(0.78, 0.635, 0.353, 0.38)
-	var hover_border: Color = Color(0.86, 0.92, 0.62, 0.95) if enabled else Color(0.9, 0.77, 0.48, 0.85)
-	var font_color: Color = Color(0.95, 0.97, 0.86, 1.0) if enabled else Color(0.82, 0.85, 0.88, 0.94)
-	for state: String in ["normal", "hover", "pressed", "hover_pressed"]:
-		var hovered: bool = state == "hover" or state == "hover_pressed"
-		chip.add_theme_stylebox_override(
-			state,
-			_make_chip_style(bg.lightened(0.06) if hovered else bg, hover_border if hovered else border)
-		)
-	chip.add_theme_stylebox_override("focus", _make_chip_style(Color(0, 0, 0, 0), Color(0.95, 0.84, 0.58, 0.9)))
-	for color_name: String in [
-		"font_color", "font_hover_color", "font_pressed_color",
-		"font_hover_pressed_color", "font_focus_color",
-	]:
-		chip.add_theme_color_override(color_name, font_color)
+func _apply_seed_style() -> void:
+	if _seed_input == null:
+		return
+	var normal: StyleBoxFlat = _seed_error_style if _seed_error_active else _seed_normal_style
+	var focus: StyleBoxFlat = _seed_error_style if _seed_error_active else _seed_focus_style
+	_seed_input.add_theme_stylebox_override("normal", normal)
+	_seed_input.add_theme_stylebox_override("focus", focus)
+	_seed_input.add_theme_stylebox_override("read_only", normal)
+
+
+func _refresh_setup_summary() -> void:
+	if _setup_summary_label == null:
+		return
+	var options: Dictionary = GameSettings.get_match_options()
+	var parts: PackedStringArray = PackedStringArray()
+	for key: StringName in SUMMARY_OPTION_ORDER:
+		var enabled: bool = bool(options.get(String(key), false))
+		parts.append("%s: %s" % [String(SUMMARY_OPTION_LABELS[key]), "On" if enabled else "Off"])
+	_setup_summary_label.text = "  ·  ".join(parts)
+	_setup_summary_label.tooltip_text = "Setup-only match rules. Change them on the Game Setup page; they lock in when the match starts."
 
 
 func _make_chip_style(bg: Color, border: Color) -> StyleBoxFlat:
@@ -610,10 +789,23 @@ func _make_chip_style(bg: Color, border: Color) -> StyleBoxFlat:
 	box.border_color = border
 	box.set_border_width_all(1)
 	box.set_corner_radius_all(7)
-	box.content_margin_left = 12.0
-	box.content_margin_right = 12.0
-	box.content_margin_top = 4.0
-	box.content_margin_bottom = 5.0
+	box.content_margin_left = 9.0
+	box.content_margin_right = 9.0
+	box.content_margin_top = 3.0
+	box.content_margin_bottom = 4.0
+	return box
+
+
+func _make_seed_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = bg
+	box.border_color = border
+	box.set_border_width_all(1)
+	box.set_corner_radius_all(6)
+	box.content_margin_left = 9.0
+	box.content_margin_right = 9.0
+	box.content_margin_top = 3.0
+	box.content_margin_bottom = 4.0
 	return box
 
 

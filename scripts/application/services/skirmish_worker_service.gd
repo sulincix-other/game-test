@@ -40,6 +40,19 @@ func assign_field(unit: SkirmishUnitEntity, building: BuildingEntity) -> void:
 	unit.order_gather(building.entity_id)
 
 
+## Sends a Worker to unload its carried resources at an explicit, player-chosen
+## drop-off [param building]. [param resume_target_id] is the resource node,
+## Field or construction site the worker resumes after unloading (0 = stop).
+func assign_deliver(
+	unit: SkirmishUnitEntity, building: BuildingEntity, resume_target_id: int = 0
+) -> void:
+	if unit == null or building == null:
+		return
+	# Drop any cached detour so the new drop-off leg plans its own route.
+	_route_targets.erase(unit.entity_id)
+	unit.order_deliver(maxi(resume_target_id, 0), building.entity_id)
+
+
 func tick_worker(unit: SkirmishUnitEntity, delta: float) -> void:
 	if _world == null or unit == null or not is_instance_valid(unit):
 		return
@@ -285,6 +298,9 @@ func _tick_delivery(unit: SkirmishUnitEntity, delta: float) -> void:
 		and field_building.get_field_state().get_remaining() > 0
 	):
 		unit.order_gather(field_building.entity_id)
+	elif _is_valid_build_target(field_building, unit.owner_player_id):
+		# Manual delivery interrupted construction: resume helping to build.
+		unit.order_build(field_building.entity_id)
 	else:
 		unit.order_stop()
 
@@ -305,6 +321,12 @@ func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
 	var progress: float = unit.get_effective_build_power() * delta / building.definition.build_time_seconds
 	if building.advance_construction(progress):
 		_world.handle_building_completed(building)
+		# Chained wall lines reassign this worker to the next site inside the hook.
+		if (
+			unit.get_worker_task() == SkirmishUnitEntity.TASK_BUILD
+			and unit.get_task_target_id() != building.entity_id
+		):
+			return
 		unit.order_stop()
 
 

@@ -240,16 +240,47 @@ func capture_viewport_texture(viewport: SubViewport) -> Texture2D:
 	return texture_from_render(viewport_texture.get_image())
 
 
+## Resolves a request into a capture spec dictionary; empty when the id has no
+## 3D source (fails fast, tile keeps its 2D fallback). Subclasses override this
+## to support more icon categories.
+func _resolve_spec(building_id: StringName, definition: Variant) -> Dictionary:
+	var model_key: StringName = resolve_model_key(building_id, definition)
+	if model_key == &"":
+		return {}
+	return {"kind": &"model", "key": model_key, "category": &"building"}
+
+
+## Builds the capture model for a spec (overridable for procedural icon props).
+func _build_model(spec: Dictionary) -> Node3D:
+	var model_key: StringName = StringName(str(spec.get("key", &"")))
+	if model_key == &"" or not PlaceholderModelFactory.is_known_key(model_key):
+		return null
+	return PlaceholderModelFactory.build_model(model_key)
+
+
+# Capture presentation seams (subclasses tune resolution/framing per category).
+func _thumbnail_size() -> int:
+	return THUMBNAIL_SIZE
+
+
+func _view_params(_spec: Dictionary) -> Vector3:
+	return Vector3(VIEW_YAW_DEG, VIEW_PITCH_DEG, FRAME_FILL)
+
+
+func _viewport_node_name() -> String:
+	return "BuildingThumbnailViewport"
+
+
 func _request(building_id: StringName, definition: Variant) -> void:
 	if not is_available() or not is_inside_tree():
 		return
 	if _cache.has(building_id) or _pending.has(building_id) or _failed.has(building_id):
 		return
-	var model_key: StringName = resolve_model_key(building_id, definition)
-	if model_key == &"":
+	var spec: Dictionary = _resolve_spec(building_id, definition)
+	if spec.is_empty():
 		_failed[building_id] = true
 		return
-	_pending[building_id] = model_key
+	_pending[building_id] = spec
 	_queue.append(building_id)
 	if not _batch_running:
 		_run_batch()
@@ -285,8 +316,9 @@ func _run_batch() -> void:
 func _render_batch(batch: Array[StringName]) -> void:
 	var viewports: Dictionary = {}
 	for id: StringName in batch:
-		var model_key: StringName = StringName(str(_pending.get(id, &"")))
-		var viewport: SubViewport = _create_viewport(model_key)
+		var raw_spec: Variant = _pending.get(id, {})
+		var spec: Dictionary = raw_spec as Dictionary if raw_spec is Dictionary else {}
+		var viewport: SubViewport = _create_viewport(spec)
 		if viewport != null:
 			viewports[id] = viewport
 	if viewports.is_empty():
@@ -307,16 +339,18 @@ func _render_batch(batch: Array[StringName]) -> void:
 			_cache[id] = texture
 
 
-func _create_viewport(model_key: StringName) -> SubViewport:
-	if model_key == &"" or not PlaceholderModelFactory.is_known_key(model_key):
+func _create_viewport(spec: Dictionary) -> SubViewport:
+	if spec.is_empty():
 		return null
-	var model: Node3D = PlaceholderModelFactory.build_model(model_key)
+	var model: Node3D = _build_model(spec)
 	if model == null:
 		return null
 	var bounds: AABB = compute_model_bounds(model)
+	var size_px: int = _thumbnail_size()
+	var view_params: Vector3 = _view_params(spec)
 	var viewport := SubViewport.new()
-	viewport.name = "BuildingThumbnailViewport"
-	viewport.size = Vector2i(THUMBNAIL_SIZE, THUMBNAIL_SIZE)
+	viewport.name = _viewport_node_name()
+	viewport.size = Vector2i(size_px, size_px)
 	viewport.transparent_bg = true
 	viewport.own_world_3d = true
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -334,7 +368,7 @@ func _create_viewport(model_key: StringName) -> SubViewport:
 	camera.near = CAMERA_NEAR
 	camera.far = CAMERA_FAR
 	camera.current = true
-	var framing: Dictionary = compute_framing(bounds, CAMERA_FOV_DEG, VIEW_YAW_DEG, VIEW_PITCH_DEG, FRAME_FILL)
+	var framing: Dictionary = compute_framing(bounds, CAMERA_FOV_DEG, view_params.x, view_params.y, view_params.z)
 	camera.transform = framing["transform"] as Transform3D
 	viewport.add_child(camera)
 	add_child(viewport)

@@ -5,6 +5,9 @@ extends CanvasLayer
 ## Presentation-only: every change goes through [GameSettings] (validate,
 ## apply, save) and the overlay reflects the stored values. The Controls tab is
 ## generated live from InputMap so key labels never drift from the bindings.
+## Setup-only match rules (fog of war, map starts explored, auto-attack) are
+## NOT editable here — they live on the pre-match Game Setup page, and Reset
+## defaults leaves them untouched so an in-match overlay can never alter them.
 
 signal closed()
 signal setting_changed(key: StringName, value: Variant)
@@ -22,14 +25,8 @@ const CONTROLS_NOTE: String = "Right-click = context command (move, gather, atta
 const EDGE_PAN_NOTE: String = "Move cursor to screen edge"
 const EDGE_PAN_STATE_NOTE: String = "On/Off in Settings"
 
-const HELPER_AUTO_ATTACK: String = "Idle soldiers engage enemy units within vision."
-const HELPER_FOG_OF_WAR: String = "Hide areas outside your vision; explored ground stays dimmed."
-const HELPER_FOG_EXPLORED: String = "Reveal the whole map at start (enemies still need vision)."
-const MATCH_RULES_NOTE: String = "Match rules apply when the next match starts."
-
 const TOGGLE_KEYS: Array[StringName] = [
 	&"vsync_enabled", &"camera_edge_pan", &"show_controls_in_match", &"start_hud_visible",
-	&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored",
 ]
 const SLIDER_KEYS: Array[StringName] = [
 	&"camera_pan_speed", &"camera_zoom_speed", &"camera_rotate_speed",
@@ -77,31 +74,6 @@ const GAME_GROUPS: Array[Dictionary] = [
 				"helper": HELPER_CONTROLS_CARD,
 			},
 			{"key": &"start_hud_visible", "kind": "toggle", "label": "Start match with HUD visible"},
-		],
-	},
-	{
-		"title": "MATCH RULES",
-		"column": 1,
-		"note": MATCH_RULES_NOTE,
-		"rows": [
-			{
-				"key": &"auto_attack_enabled",
-				"kind": "toggle",
-				"label": "Auto-attack",
-				"helper": HELPER_AUTO_ATTACK,
-			},
-			{
-				"key": &"fog_of_war_enabled",
-				"kind": "toggle",
-				"label": "Fog of war",
-				"helper": HELPER_FOG_OF_WAR,
-			},
-			{
-				"key": &"fog_start_explored",
-				"kind": "toggle",
-				"label": "Map starts explored",
-				"helper": HELPER_FOG_EXPLORED,
-			},
 		],
 	},
 ]
@@ -778,10 +750,20 @@ func _on_window_mode_pressed(mode: int) -> void:
 
 
 func _on_reset_pressed() -> void:
+	# Overlay-managed settings only: setup-only match rules (fog of war, map
+	# starts explored, auto-attack) belong to the Game Setup page and must stay
+	# untouched here, including when this overlay is opened in-match.
 	var before: Dictionary = GameSettings.get_snapshot()
-	GameSettings.reset_defaults(GameSettings.get_save_path())
+	for key: StringName in GameSettings.KEYS:
+		if GameSettings.MATCH_OPTION_KEYS.has(key):
+			continue
+		GameSettings.set_value(key, GameSettings.DEFAULT_VALUES[key])
+	GameSettings.apply_to_engine()
+	GameSettings.save_settings(GameSettings.get_save_path())
 	_refresh_from_settings()
 	for key: StringName in GameSettings.KEYS:
+		if GameSettings.MATCH_OPTION_KEYS.has(key):
+			continue
 		var value: Variant = GameSettings.get_value(key)
 		if before.get(key) != value:
 			setting_changed.emit(key, value)

@@ -274,7 +274,7 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.78, 0.815, 0.86, 0.95)
 theme_override_font_sizes/font_size = 15
-text = "Four fictional nations, each with its own unique building, two unique units, strengths and weaknesses. Pick one — or let fate decide."
+text = "Pick a nation — or let fate decide. Each brings a unique building, two unique units and its own traits."
 
 [node name="StartSettings" type="VBoxContainer" parent="PageMargin/Page/Header"]
 unique_name_in_owner = true
@@ -283,20 +283,84 @@ size_flags_vertical = 4
 mouse_filter = 2
 theme_override_constants/separation = 4
 
-[node name="StartSettingsCaption" type="Label" parent="PageMargin/Page/Header/StartSettings"]
+[node name="StartSettingsHeader" type="HBoxContainer" parent="PageMargin/Page/Header/StartSettings"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 10
+alignment = 2
+
+[node name="StartSettingsCaption" type="Label" parent="PageMargin/Page/Header/StartSettings/StartSettingsHeader"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_vertical = 4
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.9)
 theme_override_font_sizes/font_size = 11
-text = "START SETTINGS  ·  APPLIED NEXT MATCH"
-horizontal_alignment = 2
+text = "MATCH SETUP  ·  APPLIED NEXT MATCH"
 
-[node name="StartSettingsRow" type="HBoxContainer" parent="PageMargin/Page/Header/StartSettings"]
+[node name="GameSetupButton" type="Button" parent="PageMargin/Page/Header/StartSettings/StartSettingsHeader"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(104, 26)
+layout_mode = 2
+focus_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Game Setup"
+
+[node name="SetupControlsRow" type="HBoxContainer" parent="PageMargin/Page/Header/StartSettings"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/separation = 6
+
+[node name="MapSizeLabel" type="Label" parent="PageMargin/Page/Header/StartSettings/SetupControlsRow"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.9)
+theme_override_font_sizes/font_size = 11
+text = "MAP SIZE"
+
+[node name="MapSizeRow" type="HBoxContainer" parent="PageMargin/Page/Header/StartSettings/SetupControlsRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="SeedLabel" type="Label" parent="PageMargin/Page/Header/StartSettings/SetupControlsRow"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.82, 0.74, 0.55, 0.9)
+theme_override_font_sizes/font_size = 11
+text = "SEED"
+
+[node name="SeedInput" type="LineEdit" parent="PageMargin/Page/Header/StartSettings/SetupControlsRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(92, 28)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 2
+placeholder_text = "Random"
+max_length = 10
+alignment = 1
+select_all_on_focus = true
+
+[node name="SeedRandomButton" type="Button" parent="PageMargin/Page/Header/StartSettings/SetupControlsRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 28)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 2
+text = "Random"
+
+[node name="SetupSummaryLabel" type="Label" parent="PageMargin/Page/Header/StartSettings"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.72, 0.77, 0.82, 0.95)
+theme_override_font_sizes/font_size = 12
+text = "Fog of War: On  ·  Explored start: Off  ·  Auto-attack: On"
+horizontal_alignment = 2
 
 [node name="Body" type="HBoxContainer" parent="PageMargin/Page"]
 layout_mode = 2

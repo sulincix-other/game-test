@@ -293,9 +293,9 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 - [x] `test_code_hygiene` green; `skirmish_match` 23/23 (after data-driven age cap 70 s); `test_integrated_command_menu` 5/5, `test_skirmish_hud_pass3b` integration 7/7 (data-driven age/upgrade costs).
 - [x] Wall chain single-worker bug fixed 21:22: `request_build_wall_line` only calls `assign_build` for a worker's first site; remaining sites go through `_wall_chain_queues`/`_continue_wall_chains` (previously last site got assigned, breaking sequential order).
 - [x] `test_fog_of_war_world.gd` DEFAULT_OPTIONS updated with `heroes_enabled: false`; `test_wall_line_building` locked-batch wood expectation data-driven (was hard-coded 400, start wood 200).
-- [ ] PENDING: verify `test_wall_line_building.gd` after fix + full world regression batch (rerun post-RALLY to avoid concurrent edits).
+- [x] 21:25 wall chain fix verified: `test_wall_line_building.gd` 7/7 green (also fixed `_tick_build` in `skirmish_worker_service.gd` stopping the worker after `handle_building_completed` reassigned it to the next chain site). `test_fog_of_war_world.gd` 7/7 green.
 - [x] Hero screenshots taken 21:20 (`/tmp/opencode/hero_mode/01..05*.png`, inspected 01 + 04).
-- [ ] Wall screenshots harness `/tmp/opencode/shot_wall_line.gd` launched 21:20 (running).
+- [x] Wall screenshots taken 21:24 (`/tmp/opencode/wall_line/01_wall_drag_preview.png` 4 green ghosts, `04_wall_line_done.png` built chain; inspected). Minor: placement-start feedback banner still says old "left-click valid ground" wording for walls while detail hint says drag a line — polish after RALLY.
 - [x] Docs: `docs/integration/hero_mode.md`, `docs/integration/ordered_walls.md` created; GAME_DESIGN/TESTING updates pending (avoid concurrent Balance edits).
 
 ## Git (user request 21:21 "arada git commit ve git push yap")

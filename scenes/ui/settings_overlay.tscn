@@ -262,7 +262,7 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.639, 0.686, 0.741, 0.9)
 theme_override_font_sizes/font_size = 12
-text = "Display, camera, audio, interface and match rules — applied instantly and saved automatically"
+text = "Display, camera, audio and interface — applied instantly and saved automatically. Match rules live in Game Setup."
 
 [node name="CloseButton" type="Button" parent="Root/Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Header"]
 unique_name_in_owner = true

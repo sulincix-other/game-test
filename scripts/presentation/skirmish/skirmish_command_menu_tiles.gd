@@ -19,6 +19,81 @@ const COST_MAX_WIDTH: float = 68.0
 const NAME_COLOR := Color(0.945, 0.925, 0.875, 1.0)
 const BADGE_COLOR := Color(0.961, 0.855, 0.612, 1.0)
 const COST_TEXT_COLOR := Color(0.96, 0.90, 0.72, 1.0)
+const UPGRADE_RENDER_TOP: float = 0.0
+const UPGRADE_RENDER_BOTTOM: float = 50.0
+const UPGRADE_NAME_TOP: float = 50.0
+const UPGRADE_NAME_BOTTOM: float = 62.0
+const UPGRADE_TAG_TEXT := "UPGRADE"
+const UPGRADE_GOLD := Color(1.0, 0.84, 0.46, 1.0)
+const UPGRADE_GOLD_BRIGHT := Color(1.0, 0.94, 0.72, 1.0)
+const UPGRADE_BG := Color(0.176, 0.129, 0.075, 1.0)
+const UPGRADE_BORDER := Color(0.96, 0.76, 0.36, 1.0)
+
+
+## True for the special upgrade tile (premium gold frame, larger render slot).
+static func is_upgrade_tile(tile: Dictionary) -> bool:
+	return str(tile.get("action", "")) == "upgrade" or str(tile.get("id", "")) == "upgrade"
+
+
+## Styleboxes for the premium upgrade tile keyed by the menu's normal style key.
+static func upgrade_styleboxes(normal_key: String) -> Dictionary:
+	var normal: StyleBoxFlat = _upgrade_box(normal_key)
+	var hover: StyleBoxFlat = _upgrade_box("hover")
+	return {
+		"normal": normal,
+		"hover": hover if normal_key == "tile_normal" else normal,
+		"pressed": hover,
+		"disabled": _upgrade_box("tile_disabled") if normal_key == "tile_disabled" else normal,
+	}
+
+
+static func _upgrade_box(kind: String) -> StyleBoxFlat:
+	var bg: Color = UPGRADE_BG
+	var border: Color = UPGRADE_BORDER
+	var width: int = 2
+	var glow: int = 7
+	var glow_color := Color(1.0, 0.78, 0.34, 0.34)
+	match kind:
+		"hover", "tile_hover", "tile_selected":
+			bg = Color(0.243, 0.176, 0.094, 1.0)
+			border = UPGRADE_GOLD_BRIGHT
+			width = 2
+			glow = 9
+			glow_color = Color(1.0, 0.82, 0.40, 0.55)
+		"active", "tile_active":
+			bg = Color(0.196, 0.185, 0.118, 1.0)
+			border = Color(0.60, 0.92, 0.66, 1.0)
+			width = 2
+			glow = 6
+			glow_color = Color(0.62, 0.92, 0.60, 0.34)
+		"researched", "tile_researched":
+			bg = Color(0.150, 0.165, 0.098, 1.0)
+			border = Color(0.66, 0.86, 0.48, 0.95)
+			width = 2
+			glow = 4
+			glow_color = Color(0.72, 0.88, 0.50, 0.24)
+		"tile_disabled", "disabled":
+			bg = Color(0.118, 0.098, 0.070, 0.97)
+			border = Color(0.80, 0.64, 0.38, 0.62)
+			width = 1
+			glow = 4
+			glow_color = Color(1.0, 0.78, 0.34, 0.16)
+	var style := StyleBoxFlat.new()
+	style.bg_color = bg
+	style.border_color = border
+	style.border_width_left = width
+	style.border_width_top = width
+	style.border_width_right = width
+	style.border_width_bottom = width
+	style.corner_radius_top_left = 6
+	style.corner_radius_top_right = 6
+	style.corner_radius_bottom_left = 6
+	style.corner_radius_bottom_right = 6
+	style.anti_aliasing = true
+	style.shadow_color = glow_color
+	style.shadow_size = glow
+	style.shadow_offset = Vector2(0.0, 1.0)
+	return style
 
 ## Cost strip size cascade: (icon px, font px, separation px). The first entry
 ## that measures <= COST_MAX_WIDTH wins, so every tile keeps a single cost row.
@@ -49,6 +124,13 @@ static func create_tile_button(tile: Dictionary, size: Vector2) -> Button:
 	button.icon = null
 	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	var icon_key: StringName = StringName(str(tile.get("icon_key", &"generic")))
+	var upgrade: bool = is_upgrade_tile(tile)
+	if upgrade:
+		var aura := UpgradeTileBackdrop.new()
+		aura.name = "UpgradeAura"
+		aura.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		aura.set_anchors_preset(Control.PRESET_FULL_RECT)
+		button.add_child(aura)
 	var render := TextureRect.new()
 	render.name = "TileRender"
 	render.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -60,12 +142,12 @@ static func create_tile_button(tile: Dictionary, size: Vector2) -> Button:
 	render.anchor_right = 1.0
 	render.anchor_bottom = 0.0
 	render.offset_left = RENDER_INSET_X
-	render.offset_top = RENDER_TOP
+	render.offset_top = UPGRADE_RENDER_TOP if upgrade else RENDER_TOP
 	render.offset_right = -RENDER_INSET_X
-	render.offset_bottom = RENDER_BOTTOM
+	render.offset_bottom = UPGRADE_RENDER_BOTTOM if upgrade else RENDER_BOTTOM
 	render.texture = SkirmishHudIcons.get_icon(icon_key)
 	button.add_child(render)
-	var name_label := _make_label("NameLabel", NAME_FONT_SIZE, NAME_COLOR)
+	var name_label := _make_label("NameLabel", NAME_FONT_SIZE, UPGRADE_GOLD_BRIGHT if upgrade else NAME_COLOR)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	name_label.anchor_left = 0.0
@@ -73,11 +155,43 @@ static func create_tile_button(tile: Dictionary, size: Vector2) -> Button:
 	name_label.anchor_right = 1.0
 	name_label.anchor_bottom = 0.0
 	name_label.offset_left = 1.0
-	name_label.offset_top = NAME_TOP
+	name_label.offset_top = UPGRADE_NAME_TOP if upgrade else NAME_TOP
 	name_label.offset_right = -1.0
-	name_label.offset_bottom = NAME_BOTTOM
+	name_label.offset_bottom = UPGRADE_NAME_BOTTOM if upgrade else NAME_BOTTOM
 	name_label.text = str(tile.get("name", tile_id))
 	button.add_child(name_label)
+	if upgrade:
+		var decor := UpgradeTileDecor.new()
+		decor.name = "UpgradeDecor"
+		decor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		decor.set_anchors_preset(Control.PRESET_FULL_RECT)
+		button.add_child(decor)
+		var tag := _make_label("UpgradeTag", 7, UPGRADE_GOLD_BRIGHT)
+		tag.anchor_left = 1.0
+		tag.anchor_top = 0.0
+		tag.anchor_right = 1.0
+		tag.anchor_bottom = 0.0
+		tag.offset_left = -47.0
+		tag.offset_top = 2.0
+		tag.offset_right = -5.0
+		tag.offset_bottom = 12.0
+		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		tag.text = UPGRADE_TAG_TEXT
+		button.add_child(tag)
+		var cost_backing := Panel.new()
+		cost_backing.name = "CostBacking"
+		cost_backing.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cost_backing.anchor_left = 0.0
+		cost_backing.anchor_top = 1.0
+		cost_backing.anchor_right = 1.0
+		cost_backing.anchor_bottom = 1.0
+		cost_backing.offset_left = 2.0
+		cost_backing.offset_top = COST_STRIP_TOP - 1.0
+		cost_backing.offset_right = -2.0
+		cost_backing.offset_bottom = COST_STRIP_BOTTOM + 1.0
+		cost_backing.add_theme_stylebox_override("panel", _upgrade_cost_backing())
+		button.add_child(cost_backing)
 	var strip := HFlowContainer.new()
 	strip.name = "CostStrip"
 	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
