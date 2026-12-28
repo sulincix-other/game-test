@@ -160,6 +160,9 @@ static func _build_uncached(definition: MapDefinition, zones: Array[Dictionary])
 	if not _place_extra_clumps(ctx, profile, expected):
 		last_failure = "extra_clumps"
 		return []
+	if not _place_wild_groves(ctx, profile, expected):
+		last_failure = "wild_groves"
+		return []
 	if not _place_fish(ctx, expected, float(preset["resource_multiplier"])):
 		last_failure = "fish"
 		return []
@@ -357,6 +360,13 @@ static func _place_extra_clumps(ctx: LayoutContext, profile: Dictionary, expecte
 	if MapTreeLayout.place_extra_clumps(ctx, profile, expected):
 		return true
 	last_failure = "extra_clumps"
+	return false
+
+
+static func _place_wild_groves(ctx: LayoutContext, profile: Dictionary, expected: Dictionary) -> bool:
+	if MapTreeLayout.place_wild_groves(ctx, profile, expected):
+		return true
+	last_failure = "wild_groves"
 	return false
 
 
@@ -584,20 +594,25 @@ static func _place_sheep(ctx: LayoutContext, _expected: Dictionary) -> bool:
 		var near_angle: float = inward + side_sign * ctx.rng.randf_range(0.9, 1.5)
 		if not _place_near_sheep_cluster(ctx, origin, amount, near_angle, 0.55):
 			return false
-		var far_angle: float = ctx.rng.randf_range(0.0, TAU)
-		if not _place_single(
-			ctx, origin, &"sheep", MapBiomeProfile.SHEEP_FAR_BAND, amount, far_angle, 0.6
-		):
-			return false
+		# AoE2 Arabia reference: 2 distant sheep pairs beyond the base clearing.
+		var far_base_angle: float = ctx.rng.randf_range(0.0, TAU)
+		for pair_index: int in range(MapBiomeProfile.SHEEP_FAR_PAIRS):
+			var far_angle: float = far_base_angle + PI * float(pair_index)
+			if not _place_cluster(
+				ctx, origin, &"sheep", MapBiomeProfile.SHEEP_FAR_PAIR_SIZE,
+				MapBiomeProfile.SHEEP_FAR_BAND, amount, far_angle, 0.6
+			):
+				return false
 	return true
 
 
-## Places the 3-sheep home cluster at an absolute anchor distance from the
-## spawn camp so every cluster node (anchor + 1.305 m ring reach) stays inside
-## the 9 m livestock claim radius and auto-claims at match start. Nodes may sit
-## inside the visual spawn clearing (which is larger than the claim radius on
-## expanded maps) while keeping the hard >= 3.2 m spawn clearance and all
-## terrain/spacing/occupied-node rules.
+## Places the 4-sheep close cluster (AoE2 Arabia's 4 starting sheep) at an
+## absolute anchor distance from the spawn camp so every cluster node
+## (anchor + 1.598 m square ring reach) stays inside the 9 m livestock claim
+## radius and auto-claims at match start. Nodes may sit inside the visual spawn
+## clearing (which is larger than the claim radius on expanded maps) while
+## keeping the hard >= 3.2 m spawn clearance and all terrain/spacing/
+## occupied-node rules.
 static func _place_near_sheep_cluster(
 	ctx: LayoutContext, origin: Vector2, amount_range: Vector2i, bias_angle: float, bias_half: float
 ) -> bool:
@@ -630,14 +645,15 @@ static func _place_home_piles(ctx: LayoutContext, _expected: Dictionary) -> bool
 		var origin: Vector2 = ctx.spawns[side]
 		var inward: float = _inward_angle(ctx, origin)
 		var side_sign: float = -1.0 if side % 2 == 0 else 1.0
-		# Single high-value home gold / stone deposits (no multi-node pile).
-		if not _place_single(
-			ctx, origin, &"gold", MapBiomeProfile.GOLD_HOME_BAND,
+		# AoE2 Arabia-style multi-node home mine clusters: 3-node gold pile and
+		# 2-node stone pile, each kept together by _place_cluster's ring reserve.
+		if not _place_cluster(
+			ctx, origin, &"gold", MapBiomeProfile.GOLD_HOME_CLUSTER, MapBiomeProfile.GOLD_HOME_BAND,
 			MapBiomeProfile.GOLD_HOME_AMOUNT, inward + side_sign * ctx.rng.randf_range(0.9, 1.5), 0.55
 		):
 			return false
-		if not _place_single(
-			ctx, origin, &"stone", MapBiomeProfile.STONE_HOME_BAND,
+		if not _place_cluster(
+			ctx, origin, &"stone", MapBiomeProfile.STONE_HOME_CLUSTER, MapBiomeProfile.STONE_HOME_BAND,
 			MapBiomeProfile.STONE_HOME_AMOUNT, inward - side_sign * ctx.rng.randf_range(0.9, 1.5), 0.55
 		):
 			return false
@@ -662,13 +678,18 @@ static func _place_deer_and_boar(ctx: LayoutContext, _expected: Dictionary) -> b
 			deer_amount, inward + ctx.rng.randf_range(-1.1, 1.1), 1.2
 		):
 			return false
+		# 2 boars per player (AoE2 Arabia): place separate singles on opposing
+		# sides of the base, each validated against all existing nodes.
 		var boar_angle: float = _nearest_zone_angle(ctx, origin)
 		if ctx.rng.randf() < 0.5:
 			boar_angle = ctx.rng.randf_range(0.0, TAU)
-		if not _place_single(
-			ctx, origin, &"boar", MapBiomeProfile.BOAR_BAND, boar_amount, boar_angle, 0.6
-		):
-			return false
+		for boar_index: int in range(MapBiomeProfile.BOARS_PER_PLAYER):
+			var angle: float = boar_angle + PI * float(boar_index) / float(maxi(MapBiomeProfile.BOARS_PER_PLAYER, 1))
+			angle += ctx.rng.randf_range(-0.35, 0.35)
+			if not _place_single(
+				ctx, origin, &"boar", MapBiomeProfile.BOAR_BAND, boar_amount, angle, 0.6
+			):
+				return false
 	return true
 
 

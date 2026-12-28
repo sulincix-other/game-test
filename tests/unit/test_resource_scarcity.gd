@@ -10,26 +10,29 @@ extends "res://tests/framework/test_case.gd"
 ##   ocean (has_ocean): zone trees -> stragglers -> contested neutral gold/stone
 ##              -> berries -> sheep -> home piles -> wood stacks -> deer+boar
 ##              -> extra clumps -> fish
-## Gold and stone are SINGLE high-value deposits (MapBiomeProfile
-## GOLD_HOME_CLUSTER = STONE_HOME_CLUSTER = CONTESTED_GOLD_CLUSTER =
-## CONTESTED_STONE_CLUSTER = 1: home gold 1500-1800, contested gold 1300-1700,
-## home stone 950-1250, contested stone 750-1000; stone always lower value than
-## gold). Multi-node shapes are verified independently of order with an exact
-## cover over node positions: berry patches are regular hexagons with side
-## CLUSTER_LINK_SPACING (2.26 m), deer herds are equilateral triangles (2.26 m)
-## and near-sheep triples share the same 3-node geometry.
+## AoE2 Arabia-inspired density contract (MapBiomeProfile): 8 sheep per player
+## (4 near in a square cluster + 2 far pairs of 2), 2 boars, one 6-bush berry
+## patch, one 3-deer herd, 2 wood stacks, and multi-node mine clusters:
+## 3-node home gold (700-900/node -> 2100-2700), 2-node home stone
+## (550-700/node -> 1100-1400), 2-node contested gold (500-700/node) and
+## 2-node contested stone (320-450/node). Stone total always stays below gold
+## total. Multi-node shapes are verified independently of order with exact
+## covers / geometry: berry patches are regular hexagons with side
+## CLUSTER_LINK_SPACING (2.26 m), deer herds and 3-node gold clusters are
+## equilateral triangles (2.26 m), near-sheep quadruples form a square with
+## side 2.26 m, and 2-node stone/contested clusters and far sheep pairs are
+## compact pairs within NODE_SPACING..CLUSTER_MAX_SPACING.
 ##
 ## Fairness bounds (measured over all archetypes/presets/seeds and documented
 ## in the assertions below):
 ## - every home gold/stone deposit, sheep, boar and deer node stays within
 ##   `MapBiomeProfile.spawn_home_limit(spawn) + 0.5` m of its spawn; berries
 ##   within `spawn_home_limit + 4.0` m (validator contract).
-## - non-sea home gold deposits sit within base clearing + 11 m (measured max
-##   clearing + 8.0 m with single-node deposits); sea islets use their
-##   compressed coast limit instead.
+## - non-sea home gold mine clusters sit within base clearing + 11 m; sea
+##   islets use their compressed coast limit instead.
 ## - per-spawn home distance spread `(max - min) / max` across spawns of one
 ##   map stays within fair bounds per kind (see FAIR_* constants).
-## - contested neutral single deposits sit on the mid-map ring: distance from
+## - contested neutral mine clusters sit on the mid-map ring: distance from
 ##   the centre within `[0.30, 1.55] * mid_ring +/- 2.7 m` where
 ##   `mid_ring = max(ring_radius * MapBiomeProfile.CONTESTED_RING_FRACTION, 5)`;
 ##   on sea maps they sit on an island disc at 0.42..0.74 of its radius.
@@ -40,14 +43,13 @@ extends "res://tests/framework/test_case.gd"
 ##   naval-only by design).
 ## - trees AND wood stacks are 1x1-tile objects (TILE_SIZE 1.1 m): snapped to
 ##   tile centres, unique tile cells, >= 1.1 m between tile occupants, >= 2.0 m
-##   from other resource nodes; wood stacks carry WOOD_STACK_AMOUNT 110..140,
+##   from other resource nodes; wood stacks carry WOOD_STACK_AMOUNT 80..110,
 ##   compact blocking radius ~0.55 m and compact <= 1.15 m model.
 ##
-## Note on the "contested neutral gold nodes <= ceil(players / 2) + 1" target:
-## gold and stone are single high-value deposits (GOLD_HOME_CLUSTER =
-## STONE_HOME_CLUSTER = CONTESTED_GOLD_CLUSTER = CONTESTED_STONE_CLUSTER = 1),
-## so contested neutral gold SITES == NODES == contested_gold_clusters(p)
-## (p=2/4/6/8 -> 1/2/2/3), literally <= ceil(players / 2) + 1 and sublinear.
+## Note on the "contested neutral gold sites <= ceil(players / 2) + 1" target:
+## contested gold/stone mine clusters follow the sublinear site count
+## contested_gold_clusters(p) (p=2/4/6/8 -> 1/2/2/3) with 2 nodes per site,
+## literally <= ceil(players / 2) + 1 and sublinear in player count.
 ##
 ## Note on regeneration: gold/stone/tree/wood/huntable stock is finite and has
 ## zero regrow seconds; berry bushes alone regrow after HarvestState.REGROW_SECONDS
@@ -302,15 +304,42 @@ func _is_equilateral(nodes: Array, side: float, tol: float) -> bool:
 	return absf(a.distance_to(b) - side) <= tol and absf(b.distance_to(c) - side) <= tol and absf(a.distance_to(c) - side) <= tol
 
 
+## 4-node square ring (near-sheep cluster): every node sits side/sqrt(2)
+## from the centroid and the closest pair distance equals side.
+func _is_square(nodes: Array, side: float, tol: float) -> bool:
+	if nodes.size() != 4:
+		return false
+	var centroid := Vector2.ZERO
+	for node: Variant in nodes:
+		centroid += _pos(node as Dictionary)
+	centroid /= 4.0
+	var ring: float = side / sqrt(2.0)
+	var min_gap: float = INF
+	for i: int in range(4):
+		var first: Vector2 = _pos(nodes[i] as Dictionary)
+		if absf(first.distance_to(centroid) - ring) > tol:
+			return false
+		for j: int in range(i + 1, 4):
+			min_gap = minf(min_gap, first.distance_to(_pos(nodes[j] as Dictionary)))
+	return absf(min_gap - side) <= tol
+
+
+func _is_compact_pair(nodes: Array) -> bool:
+	if nodes.size() != 2:
+		return false
+	var gap: float = _pos(nodes[0] as Dictionary).distance_to(_pos(nodes[1] as Dictionary))
+	return gap >= MapResourceLayout.NODE_SPACING - 0.02 and gap <= MapGenerator.CLUSTER_MAX_SPACING + 0.02
+
+
 ## Labels layout nodes into per-spawn home groups and contested groups using
 ## the deterministic section order of MapResourceLayout.build.
-## Gold and stone are authored as SINGLE high-value deposits (MapBiomeProfile
-## GOLD_HOME_CLUSTER = STONE_HOME_CLUSTER = CONTESTED_*_CLUSTER = 1): home
-## deposits come per spawn in slot order (after contested on ocean maps, before
-## contested on land maps); contested neutral deposits are single nodes on the
-## mid-map ring. Berries (6-bush hexagon) and deer (3-herd) still use exact
-## geometric covers, sheep are 3-near + 1-far per spawn, boar 1 per spawn and
-## wood 2 starter stacks per spawn. Returns {} when counts disagree.
+## Gold and stone are authored as multi-node mine clusters (MapBiomeProfile
+## GOLD_HOME_CLUSTER=3, STONE_HOME_CLUSTER=2, CONTESTED_*_CLUSTER=2): home
+## clusters come per spawn in slot order (after contested on ocean maps, before
+## contested on land maps); contested neutral clusters sit on the mid-map ring.
+## Berries (6-bush hexagon) and deer (3-herd) use exact geometric covers; sheep
+## are 4-near + 2 far pairs per spawn, boars are 2 per spawn and wood 2 starter
+## stacks per spawn. Returns {} when counts disagree.
 func _labeled_piles(definition: MapDefinition, layout: Array[Dictionary]) -> Dictionary:
 	var players: int = definition.get_spawn_count()
 	var ocean: bool = definition.has_ocean()
@@ -341,17 +370,29 @@ func _labeled_piles(definition: MapDefinition, layout: Array[Dictionary]) -> Dic
 	var sheep_nodes: Array[Dictionary] = _kind(layout, &"sheep")
 	var boar_nodes: Array[Dictionary] = _kind(layout, &"boar")
 	var wood_nodes: Array[Dictionary] = _kind(layout, &"wood")
-	if sheep_nodes.size() != players * (MapBiomeProfile.SHEEP_NEAR_COUNT + MapBiomeProfile.SHEEP_FAR_SINGLES):
+	if sheep_nodes.size() != players * MapBiomeProfile.SHEEP_PER_PLAYER:
 		return {}
-	if boar_nodes.size() != players or wood_nodes.size() != players * MapBiomeProfile.WOOD_STACKS_PER_PLAYER:
+	if boar_nodes.size() != players * MapBiomeProfile.BOARS_PER_PLAYER or wood_nodes.size() != players * MapBiomeProfile.WOOD_STACKS_PER_PLAYER:
 		return {}
 	var sheep_near: Array = []
 	var sheep_far: Array = []
+	var sheep_far_pairs: Array = []
 	var wood: Array = []
+	var per_spawn_sheep: int = MapBiomeProfile.SHEEP_PER_PLAYER
 	for si: int in range(players):
-		sheep_near.append(sheep_nodes.slice(si * 4, si * 4 + 3))
-		sheep_far.append([sheep_nodes[si * 4 + 3]])
-		wood.append(wood_nodes.slice(si * 2, si * 2 + 2))
+		var base_sheep: int = si * per_spawn_sheep
+		sheep_near.append(sheep_nodes.slice(base_sheep, base_sheep + MapBiomeProfile.SHEEP_NEAR_COUNT))
+		var far_flat: Array = []
+		var far_pairs: Array = []
+		for pair_index: int in range(MapBiomeProfile.SHEEP_FAR_PAIRS):
+			var pair_start: int = base_sheep + MapBiomeProfile.SHEEP_NEAR_COUNT + pair_index * MapBiomeProfile.SHEEP_FAR_PAIR_SIZE
+			var pair: Array = sheep_nodes.slice(pair_start, pair_start + MapBiomeProfile.SHEEP_FAR_PAIR_SIZE)
+			far_pairs.append(pair)
+			for node: Variant in pair:
+				far_flat.append(node)
+		sheep_far.append(far_flat)
+		sheep_far_pairs.append(far_pairs)
+		wood.append(wood_nodes.slice(si * MapBiomeProfile.WOOD_STACKS_PER_PLAYER, (si + 1) * MapBiomeProfile.WOOD_STACKS_PER_PLAYER))
 	return {
 		"spawns": _spawns(definition),
 		"home_gold": _group_nodes(home_gold_nodes, gold_home_per),
@@ -362,7 +403,8 @@ func _labeled_piles(definition: MapDefinition, layout: Array[Dictionary]) -> Dic
 		"deer": deer_clusters,
 		"sheep_near": sheep_near,
 		"sheep_far": sheep_far,
-		"boar": boar_nodes,
+		"sheep_far_pairs": sheep_far_pairs,
+		"boar": _group_nodes(boar_nodes, MapBiomeProfile.BOARS_PER_PLAYER),
 		"wood": wood,
 	}
 
@@ -411,20 +453,19 @@ func test_cluster_geometry_and_counts_follow_aoe2_scarcity_contract() -> void:
 					counts[kind] = int(counts.get(kind, 0)) + 1
 				for kind: StringName in expected.keys():
 					assert_eq(int(counts.get(kind, 0)), int(expected[kind]), "%s count %s matches profile" % [label, String(kind)])
-				# Independent scarcity arithmetic: single-node home deposits per player
-				# (GOLD_HOME_CLUSTER / STONE_HOME_CLUSTER = 1) plus sublinear contested
-				# neutral single nodes (CONTESTED_*_CLUSTER = 1).
+				# Independent density arithmetic: multi-node home mine clusters per
+				# player plus sublinear contested neutral mine clusters.
 				var contested_gold_sites: int = MapBiomeProfile.contested_gold_clusters(players)
 				var contested_stone_sites: int = MapBiomeProfile.contested_stone_clusters(players)
-				assert_eq(int(counts.get(&"gold", 0)), players * MapBiomeProfile.GOLD_HOME_CLUSTER + contested_gold_sites * MapBiomeProfile.CONTESTED_GOLD_CLUSTER, "%s gold nodes = home deposits + contested neutral nodes" % label)
-				assert_eq(int(counts.get(&"stone", 0)), players * MapBiomeProfile.STONE_HOME_CLUSTER + contested_stone_sites * MapBiomeProfile.CONTESTED_STONE_CLUSTER, "%s stone nodes = home deposits + contested neutral nodes" % label)
+				assert_eq(int(counts.get(&"gold", 0)), players * MapBiomeProfile.GOLD_HOME_CLUSTER + contested_gold_sites * MapBiomeProfile.CONTESTED_GOLD_CLUSTER, "%s gold nodes = home clusters + contested neutral clusters" % label)
+				assert_eq(int(counts.get(&"stone", 0)), players * MapBiomeProfile.STONE_HOME_CLUSTER + contested_stone_sites * MapBiomeProfile.CONTESTED_STONE_CLUSTER, "%s stone nodes = home clusters + contested neutral clusters" % label)
 				assert_eq(int(counts.get(&"berry", 0)), players * MapBiomeProfile.BERRY_PATCH_SIZE, "%s one 6-bush patch per player" % label)
-				assert_eq(int(counts.get(&"sheep", 0)), players * (MapBiomeProfile.SHEEP_NEAR_COUNT + MapBiomeProfile.SHEEP_FAR_SINGLES), "%s sheep per player" % label)
-				assert_eq(int(counts.get(&"boar", 0)), players * MapBiomeProfile.BOARS_PER_PLAYER, "%s one boar per player" % label)
+				assert_eq(int(counts.get(&"sheep", 0)), players * MapBiomeProfile.SHEEP_PER_PLAYER, "%s 8 sheep per player (4 near + 2 far pairs)" % label)
+				assert_eq(int(counts.get(&"boar", 0)), players * MapBiomeProfile.BOARS_PER_PLAYER, "%s 2 boars per player" % label)
 				assert_eq(int(counts.get(&"deer", 0)), players * MapBiomeProfile.DEER_HERD_SIZE, "%s one 3-deer herd per player" % label)
 				assert_eq(int(counts.get(&"wood", 0)), players * MapBiomeProfile.WOOD_STACKS_PER_PLAYER, "%s two wood stacks per player" % label)
 				assert_true(int(expected.get(&"fish", 0)) >= 1, "%s fish budget positive (expected_counts drives fish shoals)" % label)
-				# Gold and stone are single high-value deposits (no multi-node piles).
+				# Gold and stone use AoE2-style multi-node mine clusters.
 				var gold_nodes: Array[Dictionary] = _kind(layout, &"gold")
 				assert_eq(gold_nodes.size(), players * MapBiomeProfile.GOLD_HOME_CLUSTER + contested_gold_sites * MapBiomeProfile.CONTESTED_GOLD_CLUSTER, "%s gold deposit nodes" % label)
 				var stone_nodes: Array[Dictionary] = _kind(layout, &"stone")
@@ -446,9 +487,23 @@ func test_cluster_geometry_and_counts_follow_aoe2_scarcity_contract() -> void:
 				if piles.is_empty():
 					continue
 				for si: int in range(players):
-					assert_true(_is_equilateral(piles["sheep_near"][si] as Array, LINK, CLUSTER_TOL), "%s near sheep p%d form a tight cluster" % [label, si])
-					assert_eq((piles["sheep_far"][si] as Array).size(), 1, "%s far sheep p%d is a single animal" % [label, si])
+					assert_true(_is_square(piles["sheep_near"][si] as Array, LINK, CLUSTER_TOL), "%s near sheep p%d form a 4-node square cluster" % [label, si])
+					var far_pairs: Array = piles["sheep_far_pairs"][si] as Array
+					assert_eq(far_pairs.size(), MapBiomeProfile.SHEEP_FAR_PAIRS, "%s far sheep p%d has 2 pairs" % [label, si])
+					for pair: Variant in far_pairs:
+						assert_true(_is_compact_pair(pair as Array), "%s far sheep pair p%d is compact" % [label, si])
+					assert_eq((piles["sheep_far"][si] as Array).size(), MapBiomeProfile.SHEEP_FAR_PAIRS * MapBiomeProfile.SHEEP_FAR_PAIR_SIZE, "%s far sheep p%d total" % [label, si])
+					assert_eq((piles["boar"][si] as Array).size(), MapBiomeProfile.BOARS_PER_PLAYER, "%s boars p%d" % [label, si])
+					assert_eq((piles["home_gold"][si] as Array).size(), MapBiomeProfile.GOLD_HOME_CLUSTER, "%s home gold cluster p%d" % [label, si])
+					assert_true(_is_equilateral(piles["home_gold"][si] as Array, LINK, CLUSTER_TOL), "%s home gold p%d forms a 3-node pile" % [label, si])
+					assert_true(_is_compact_pair(piles["home_stone"][si] as Array), "%s home stone p%d forms a 2-node pile" % [label, si])
 					assert_eq((piles["wood"][si] as Array).size(), MapBiomeProfile.WOOD_STACKS_PER_PLAYER, "%s wood stacks p%d" % [label, si])
+				for gold_cluster: Variant in piles["contested_gold"] as Array:
+					assert_eq((gold_cluster as Array).size(), MapBiomeProfile.CONTESTED_GOLD_CLUSTER, "%s contested gold cluster node count" % label)
+					assert_true(_is_compact_pair(gold_cluster as Array), "%s contested gold cluster is compact" % label)
+				for stone_cluster: Variant in piles["contested_stone"] as Array:
+					assert_eq((stone_cluster as Array).size(), MapBiomeProfile.CONTESTED_STONE_CLUSTER, "%s contested stone cluster node count" % label)
+					assert_true(_is_compact_pair(stone_cluster as Array), "%s contested stone cluster is compact" % label)
 				# Authored finite amount ranges per kind (gold/stone split checked below).
 				_assert_amount_range(layout, &"tree", 0, 1000, label)
 				_assert_amount_range(layout, &"wood", (MapBiomeProfile.WOOD_STACK_AMOUNT.x), MapBiomeProfile.WOOD_STACK_AMOUNT.y, label)
@@ -474,15 +529,23 @@ func _assert_amount_range(layout: Array[Dictionary], kind: StringName, low: int,
 
 
 func test_home_resources_are_scarce_finite_piles_near_each_spawn() -> void:
-	# Single high-value deposit contract (MapBiomeProfile): one home gold node
-	# (1500-1800), one home stone node (950-1250), single contested nodes; stone
+	# AoE2 Arabia-inspired density contract (MapBiomeProfile): 8 sheep (4 near +
+	# 2 far pairs), 2 boars, 6-bush berry patch, 3-deer herd, 2 wood stacks,
+	# 3-node home gold (700-900/node), 2-node home stone (550-700/node), 2-node
+	# contested gold (500-700/node) and stone (320-450/node) clusters; stone
 	# always lower value than gold.
-	assert_eq(MapBiomeProfile.GOLD_HOME_CLUSTER, 1, "home gold is a single high-value node per player")
-	assert_eq(MapBiomeProfile.STONE_HOME_CLUSTER, 1, "home stone is a single high-value node per player")
-	assert_eq(MapBiomeProfile.CONTESTED_GOLD_CLUSTER, 1, "contested gold is a single node per neutral site")
-	assert_eq(MapBiomeProfile.CONTESTED_STONE_CLUSTER, 1, "contested stone is a single node per neutral site")
-	assert_true(MapBiomeProfile.GOLD_HOME_AMOUNT.x > MapBiomeProfile.STONE_HOME_AMOUNT.y, "home gold deposit richer than home stone deposit")
-	assert_true(MapBiomeProfile.GOLD_CONTESTED_AMOUNT.x > MapBiomeProfile.STONE_CONTESTED_AMOUNT.y, "contested gold deposit richer than contested stone deposit")
+	assert_eq(MapBiomeProfile.SHEEP_PER_PLAYER, 8, "8 sheep per player (4 close + 2 pairs)")
+	assert_eq(MapBiomeProfile.SHEEP_NEAR_COUNT, 4, "4 close sheep per player")
+	assert_eq(MapBiomeProfile.SHEEP_FAR_PAIRS, 2, "2 far sheep pairs per player")
+	assert_eq(MapBiomeProfile.BOARS_PER_PLAYER, 2, "2 boars per player")
+	assert_eq(MapBiomeProfile.BERRY_PATCH_SIZE, 6, "6-bush berry patch per player")
+	assert_eq(MapBiomeProfile.DEER_HERD_SIZE, 3, "3-deer herd per player (AoE2 Arabia herds 3-4)")
+	assert_eq(MapBiomeProfile.GOLD_HOME_CLUSTER, 3, "home gold is a 3-node mine cluster per player")
+	assert_eq(MapBiomeProfile.STONE_HOME_CLUSTER, 2, "home stone is a 2-node mine cluster per player")
+	assert_eq(MapBiomeProfile.CONTESTED_GOLD_CLUSTER, 2, "contested gold is a 2-node mine cluster per neutral site")
+	assert_eq(MapBiomeProfile.CONTESTED_STONE_CLUSTER, 2, "contested stone is a 2-node mine cluster per neutral site")
+	assert_true(MapBiomeProfile.GOLD_HOME_AMOUNT.x * MapBiomeProfile.GOLD_HOME_CLUSTER > MapBiomeProfile.STONE_HOME_AMOUNT.y * MapBiomeProfile.STONE_HOME_CLUSTER, "home gold cluster richer than home stone cluster")
+	assert_true(MapBiomeProfile.GOLD_CONTESTED_AMOUNT.x * MapBiomeProfile.CONTESTED_GOLD_CLUSTER > MapBiomeProfile.STONE_CONTESTED_AMOUNT.y * MapBiomeProfile.CONTESTED_STONE_CLUSTER, "contested gold cluster richer than contested stone cluster")
 	for type_id: StringName in ARCHETYPES:
 		for size_id: StringName in MapSizePreset.all_ids():
 			var players: int = MapSizePreset.get_capacity(size_id)
@@ -509,10 +572,10 @@ func test_home_resources_are_scarce_finite_piles_near_each_spawn() -> void:
 					var home_limit: float = MapBiomeProfile.spawn_home_limit(definition, spawn)
 					var clearing: float = MapBiomeProfile.effective_clearing_radius(definition, spawn)
 					var tag: String = "%s spawn=%d" % [label, si]
-					# --- one home gold deposit per player (single high-value node)
+					# --- one 3-node home gold mine cluster per player
 					var gold: Array = piles["home_gold"][si] as Array
-					assert_eq(gold.size(), MapBiomeProfile.GOLD_HOME_CLUSTER, "%s home gold deposit node count" % tag)
-					assert_eq(gold.size(), 1, "%s home gold is one deposit per spawn" % tag)
+					assert_eq(gold.size(), MapBiomeProfile.GOLD_HOME_CLUSTER, "%s home gold cluster node count" % tag)
+					assert_true(_is_equilateral(gold, LINK, CLUSTER_TOL), "%s home gold cluster forms a 3-node pile" % tag)
 					assert_true(_max_distance(gold, spawn) <= home_limit + 0.5, "%s home gold max node distance %.2f <= spawn_home_limit+0.5 (%.2f)" % [tag, _max_distance(gold, spawn), home_limit + 0.5])
 					if type_id != &"sea":
 						assert_true(_centroid_distance(gold, spawn) <= clearing + HOME_GOLD_MAX_CLEARING_SLACK_NON_SEA, "%s home gold centroid %.2f within clearing %.1f + %.1f (measured drift on cramped maps)" % [tag, _centroid_distance(gold, spawn), clearing, HOME_GOLD_MAX_CLEARING_SLACK_NON_SEA])
@@ -524,10 +587,10 @@ func test_home_resources_are_scarce_finite_piles_near_each_spawn() -> void:
 						assert_true(amount >= MapBiomeProfile.GOLD_HOME_AMOUNT.x and amount <= MapBiomeProfile.GOLD_HOME_AMOUNT.y, "%s home gold amount %d within %s" % [tag, amount, str(MapBiomeProfile.GOLD_HOME_AMOUNT)])
 					var gold_bounds: Vector2i = MapBiomeProfile.GOLD_HOME_AMOUNT * MapBiomeProfile.GOLD_HOME_CLUSTER
 					assert_true(gold_stock >= gold_bounds.x and gold_stock <= gold_bounds.y, "%s home gold stock %d finite within %d..%d" % [tag, gold_stock, gold_bounds.x, gold_bounds.y])
-					# --- one small home stone deposit per player, lower value than gold
+					# --- one 2-node home stone mine cluster per player, lower value than gold
 					var stone: Array = piles["home_stone"][si] as Array
-					assert_eq(stone.size(), MapBiomeProfile.STONE_HOME_CLUSTER, "%s home stone deposit node count" % tag)
-					assert_eq(stone.size(), 1, "%s exactly one home stone deposit per spawn" % tag)
+					assert_eq(stone.size(), MapBiomeProfile.STONE_HOME_CLUSTER, "%s home stone cluster node count" % tag)
+					assert_true(_is_compact_pair(stone), "%s home stone cluster forms a 2-node pile" % tag)
 					assert_true(_max_distance(stone, spawn) <= home_limit + 0.5, "%s home stone max node distance %.2f <= spawn_home_limit+0.5" % [tag, _max_distance(stone, spawn)])
 					var stone_stock: int = 0
 					for node: Dictionary in stone:
@@ -540,20 +603,27 @@ func test_home_resources_are_scarce_finite_piles_near_each_spawn() -> void:
 					var berry: Array = piles["berries"][si] as Array
 					assert_eq(berry.size(), MapBiomeProfile.BERRY_PATCH_SIZE, "%s six-bush berry patch" % tag)
 					assert_true(_max_distance(berry, spawn) <= home_limit + 4.0, "%s berry patch max node distance %.2f <= spawn_home_limit+4.0" % [tag, _max_distance(berry, spawn)])
-					# --- 2..3 near sheep (authored 3) + at most one far single sheep
+					# --- 4 near sheep (AoE2 4 close sheep) + 2 far pairs of 2 sheep
 					var near_sheep: Array = piles["sheep_near"][si] as Array
 					var far_sheep: Array = piles["sheep_far"][si] as Array
-					assert_true(near_sheep.size() >= 2 and near_sheep.size() <= 3, "%s near sheep count %d within 2..3" % [tag, near_sheep.size()])
+					var far_pairs: Array = piles["sheep_far_pairs"][si] as Array
 					assert_eq(near_sheep.size(), MapBiomeProfile.SHEEP_NEAR_COUNT, "%s near sheep count matches authored" % tag)
-					assert_true(far_sheep.size() <= MapBiomeProfile.SHEEP_FAR_SINGLES, "%s at most one far single sheep" % tag)
-					assert_eq(far_sheep.size(), MapBiomeProfile.SHEEP_FAR_SINGLES, "%s far single sheep count" % tag)
+					assert_true(_is_square(near_sheep, LINK, CLUSTER_TOL), "%s near sheep form a 4-node square cluster" % tag)
+					assert_eq(far_pairs.size(), MapBiomeProfile.SHEEP_FAR_PAIRS, "%s far sheep pair count" % tag)
+					for pair: Variant in far_pairs:
+						assert_true(_is_compact_pair(pair as Array), "%s far sheep pair is compact" % tag)
+					assert_eq(far_sheep.size(), MapBiomeProfile.SHEEP_FAR_PAIRS * MapBiomeProfile.SHEEP_FAR_PAIR_SIZE, "%s far sheep count" % tag)
 					assert_true(_max_distance(near_sheep, spawn) <= home_limit + 0.5, "%s near sheep max distance %.2f <= spawn_home_limit+0.5" % [tag, _max_distance(near_sheep, spawn)])
-					var far_distance: float = _centroid_distance(far_sheep, spawn)
-					assert_true(far_distance <= home_limit + 0.5, "%s far sheep distance %.2f <= spawn_home_limit+0.5" % [tag, far_distance])
-					assert_true(far_distance >= clearing + 4.0, "%s far sheep sits beyond the near ring (%.2f >= clearing %.1f + 4.0)" % [tag, far_distance, clearing])
-					# --- one boar per player
-					var boar: Array = [piles["boar"][si]]
-					assert_true(_max_distance(boar, spawn) <= home_limit + 0.5, "%s boar distance %.2f <= spawn_home_limit+0.5" % [tag, _max_distance(boar, spawn)])
+					assert_true(_max_distance(far_sheep, spawn) <= home_limit + 0.5, "%s far sheep max distance %.2f <= spawn_home_limit+0.5" % [tag, _max_distance(far_sheep, spawn)])
+					for pair: Variant in far_pairs:
+						var pair_distance: float = _centroid_distance(pair as Array, spawn)
+						assert_true(pair_distance <= home_limit + 0.5, "%s far sheep pair distance %.2f <= spawn_home_limit+0.5" % [tag, pair_distance])
+						assert_true(pair_distance >= clearing + 4.0, "%s far sheep pair sits beyond the near ring (%.2f >= clearing %.1f + 4.0)" % [tag, pair_distance, clearing])
+					# --- two boars per player (AoE2 Arabia)
+					var boars: Array = piles["boar"][si] as Array
+					assert_eq(boars.size(), MapBiomeProfile.BOARS_PER_PLAYER, "%s boar count" % tag)
+					for boar_node: Dictionary in boars:
+						assert_true(_pos(boar_node).distance_to(spawn) <= home_limit + 0.5, "%s boar distance %.2f <= spawn_home_limit+0.5" % [tag, _pos(boar_node).distance_to(spawn)])
 					# --- one 3-deer herd (at least one map-wide; authored one per spawn)
 					var deer: Array = piles["deer"][si] as Array
 					assert_eq(deer.size(), MapBiomeProfile.DEER_HERD_SIZE, "%s 3-deer herd" % tag)
@@ -676,14 +746,27 @@ func test_home_resource_distances_are_fair_across_spawns() -> void:
 					var clusters: Array = piles[kind_key] as Array
 					for si: int in range(players):
 						var spawn: Vector2 = spawns[si] as Vector2
-						var distance: float = _centroid_distance(clusters[si] as Array, spawn)
-						assert_true(is_finite(distance), "%s %s p%d centroid finite" % [label, kind_key, si])
+						var distance: float = 0.0
+						if kind_key == "sheep_far":
+							# 2 far pairs sit on opposing sides; average node distance
+							# measures fair distance without cancelling out in a centroid.
+							var far_total: float = 0.0
+							for far_node: Variant in clusters[si] as Array:
+								far_total += _pos(far_node as Dictionary).distance_to(spawn)
+							distance = far_total / float(maxi((clusters[si] as Array).size(), 1))
+						else:
+							distance = _centroid_distance(clusters[si] as Array, spawn)
+						assert_true(is_finite(distance), "%s %s p%d distance finite" % [label, kind_key, si])
 						distances.append(distance)
 					var spread: float = _relative_spread(distances)
 					assert_true(spread <= float(fair_limits[kind_key]), "%s %s per-spawn centroid spread %.2f <= %.2f (distances=%s)" % [label, kind_key, spread, float(fair_limits[kind_key]), _fmt_distances(distances)])
 				var boar_distances: Array[float] = []
 				for si: int in range(players):
-					boar_distances.append(_centroid_distance([piles["boar"][si]], spawns[si] as Vector2))
+					var boar_group: Array = piles["boar"][si] as Array
+					var total_boar_distance: float = 0.0
+					for boar_node: Variant in boar_group:
+						total_boar_distance += _pos(boar_node as Dictionary).distance_to(spawns[si] as Vector2)
+					boar_distances.append(total_boar_distance / float(maxi(boar_group.size(), 1)))
 				var boar_spread: float = _relative_spread(boar_distances)
 				assert_true(boar_spread <= FAIR_BOAR_SPREAD, "%s boar per-spawn distance spread %.2f <= %.2f (distances=%s)" % [label, boar_spread, FAIR_BOAR_SPREAD, _fmt_distances(boar_distances)])
 				# --- spawn ring fairness and spacing
@@ -1031,8 +1114,9 @@ func test_biome_tree_density_and_species_proportions() -> void:
 				var outside_per_player: int = int(profile["stragglers"])
 				for clump_size: Variant in (profile["extra_clumps"] as Array):
 					outside_per_player += int(clump_size)
-				assert_eq(outside_trees, outside_per_player * players, "%s straggler + scattered clump tree budget matches profile" % label)
-				assert_eq(expected_trees, expected_zones * trees_per_zone + outside_per_player * players, "%s profile arithmetic: zone trees + stragglers/clumps" % label)
+				var wild_groves: int = MapBiomeProfile.wild_grove_count(definition, profile) * MapBiomeProfile.wild_grove_size(profile)
+				assert_eq(outside_trees, outside_per_player * players + wild_groves, "%s straggler + scattered clump + wild grove tree budget matches profile" % label)
+				assert_eq(expected_trees, expected_zones * trees_per_zone + outside_per_player * players + wild_groves, "%s profile arithmetic: zone trees + stragglers/clumps + wild groves" % label)
 				var bounds: Rect2 = definition.playable_bounds
 				var area_per_1000: float = (bounds.size.x * bounds.size.y) / 1000.0
 				if not per_player_by_biome.has(biome):
@@ -1041,7 +1125,12 @@ func test_biome_tree_density_and_species_proportions() -> void:
 				(per_player_by_biome[biome] as Array[float]).append(float(trees.size()) / float(players))
 				(density_by_biome[biome] as Array[float]).append(float(trees.size()) / area_per_1000)
 			if type_id == &"oasis":
-				assert_almost_eq(_mean(per_player_by_biome[&"desert"] as Array[float]), 26.0, 0.001, "oasis desert tree budget per player (expanded)")
+				var oasis_def: MapDefinition = (_entry(&"oasis", size_id, BIOME_SEEDS[0]) as Dictionary)["definition"] as MapDefinition
+				var oasis_profile: Dictionary = MapBiomeProfile.tree_profile(&"desert", &"oasis")
+				var oasis_players: int = oasis_def.get_spawn_count()
+				var oasis_wild_trees: int = MapBiomeProfile.wild_forest_zone_count(oasis_def, oasis_profile) * int(oasis_profile["trees_per_zone"]) + MapBiomeProfile.wild_grove_count(oasis_def, oasis_profile) * MapBiomeProfile.wild_grove_size(oasis_profile)
+				var expected_oasis_desert: float = float(MapBiomeProfile.trees_per_player(oasis_profile)) + float(oasis_wild_trees) / float(maxi(oasis_players, 1))
+				assert_almost_eq(_mean(per_player_by_biome[&"desert"] as Array[float]), expected_oasis_desert, 0.001, "oasis desert tree budget per player (expanded + wild groves/zones)")
 				continue
 			for required_biome: StringName in [&"meadow", &"forest", &"desert", &"swamp"]:
 				assert_true(per_player_by_biome.has(required_biome), "%s/%s sweep reaches biome %s" % [String(type_id), String(size_id), String(required_biome)])
@@ -1206,21 +1295,21 @@ func test_generation_performance_and_repeat_determinism() -> void:
 ## - Budget = expected_counts(def)[fish] = fish_budget(def) =
 ##   max(1, min(fish_total(players, multiplier), fish_capacity(def))).
 ##   fish_total = max(FISH_MIN_TOTAL=6, home_shoals + contested_shoals) with
-##   home_shoals = players + FISH_HOME_BONUS(2) and
-##   contested_shoals = max(1, ceil((FISH_CONTESTED_BASE + (players-1)/3) * mult)).
-##   Ocean maps are never capacity-capped (totals 6 / 10 / 13 / 17 / 18 for
-##   duel / four / six / eight / huge); small lakes/ponds may be capped by
-##   fish_capacity (e.g. mainland huge 13..18 depending on lake radius).
+##   home_shoals = players + FISH_HOME_BONUS(1) and
+##   contested_shoals = max(1, ceil((FISH_CONTESTED_BASE*2 + (players-1)/3) * mult)).
+##   Raw totals without neutral islands: 6 / 9 / 12 / 16 / 17 for duel / four /
+##   six / eight / huge; outer ocean maps add neutral-island shoals; small
+##   lakes/ponds are capped by fish_capacity at the 4.5 m shoal spacing.
 ## - Layout entries carry role=&"home"|&"contested" and spawn=slot|-1:
 ##   exactly 1 home shoal per spawn (spawn index 0..home_slots-1), FISH_HOME_BONUS
 ##   shared home shoals (spawn -1) and the remaining contested shoals (spawn -1).
 ## - Every authored water body (lake; every pond; the ocean) holds >= 1 shoal;
 ##   every shoal sits in is_naval_water (>= FISH_NAV_MARGIN 0.75 m inside),
 ##   never in a river, never over a mountain, inside playable bounds, spaced
-##   >= FISH_SPACING (2.3 m) from other fish and >= NODE_SPACING (2.0 m) from
+##   >= FISH_SPACING (4.5 m) from other fish and >= NODE_SPACING (2.0 m) from
 ##   land resource nodes, reachable by boat through connected navigable water
 ##   from a dockable shore cell (flood fill below).
-const FISH_SPACING_MIN: float = 2.3
+const FISH_SPACING_MIN: float = 4.5
 const FISH_MIN_TOTAL_EXPECTED: int = 6
 ## Home shoal proximity to its spawn: measured across archetypes/presets/seeds
 ## slack (= home fish distance to spawn - spawn distance to nearest water edge)
@@ -1228,7 +1317,7 @@ const FISH_MIN_TOTAL_EXPECTED: int = 6
 ## ponds, fish_d / coast_d max 1.55. Documented fair bounds below.
 const HOME_FISH_OFFSHORE_SLACK_MAX: float = 12.0
 const HOME_FISH_SHORE_MAX_OCEAN: float = 12.0
-const HOME_FISH_SHORE_MAX_LAND: float = 6.0
+const HOME_FISH_SHORE_MAX_LAND: float = 8.0
 const HOME_FISH_RATIO_MAX: float = 1.65
 const FAIR_HOME_FISH_RATIO_SPREAD: float = 0.45
 
@@ -1420,13 +1509,14 @@ func test_fish_shoals_populate_every_water_body_and_are_reachable_by_water() -> 
 					min_body = mini(min_body, body_counts[index])
 					assert_true(body_counts[index] >= 1, "%s water body %d of %d holds >= 1 fish shoal (counts=%s)" % [label, index, body_counts.size(), str(body_counts)])
 				assert_eq(body_sum, fish.size(), "%s every fish belongs to an authored water body (%s)" % [label, str(body_counts)])
-				# --- spacing: fish-fish >= 2.3 m, fish-land node >= 2.0 m
+				# --- spacing: fish-fish >= FISH_SPACING (4.5 m), fish-land node >= 2.0 m
 				var min_fish_gap: float = INF
 				for first: int in range(positions.size()):
 					for second: int in range(first + 1, positions.size()):
 						min_fish_gap = minf(min_fish_gap, positions[first].distance_to(positions[second]))
 				assert_true(min_fish_gap >= FISH_SPACING_MIN - 0.02, "%s fish shoal spacing %.3f >= %.1f m" % [label, min_fish_gap, FISH_SPACING_MIN])
-				assert_almost_eq(MapBiomeProfile.FISH_SPACING, FISH_SPACING_MIN, 0.001, "FISH_SPACING constant matches 2.3 m")
+				assert_almost_eq(MapBiomeProfile.FISH_SPACING, FISH_SPACING_MIN, 0.001, "FISH_SPACING constant matches 4.5 m")
+				assert_true(min_fish_gap >= 4.4, "%s fish shoals keep substantially wider spacing than the old 2.3 m packet spacing (min %.2f)" % [label, min_fish_gap])
 				var min_land_gap: float = INF
 				for item: Dictionary in layout:
 					if (item["kind"] as StringName) == &"fish":

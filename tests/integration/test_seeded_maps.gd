@@ -271,7 +271,7 @@ func test_authored_scene_water_nodes_and_navigation_through_fords() -> void:
 	assert_eq(map.get_generated_resource_layout(), expected, "map helper delegates to generator")
 	var zones: Array[Dictionary] = map.get_forest_zones()
 	var zone_profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
-	assert_eq(zones.size(), MapBiomeProfile.zones_per_player(zone_profile) * definition.get_spawn_count(), "forest zones follow biome profile")
+	assert_eq(zones.size(), MapBiomeProfile.expected_forest_zone_count(definition), "forest zones follow biome profile + wild zones")
 	for zone: Dictionary in zones:
 		assert_true(zone.has("center") and zone.has("radius"), "zone exposes center/radius")
 
@@ -391,7 +391,7 @@ func test_rebuild_for_definition_2027_replaces_content_and_restarts_world() -> v
 	for expected_name: String in ["WaterSurface", "RiverSurface", "FordMarkers", "Forests"]:
 		assert_eq(int(surface_counts.get(expected_name, 0)), 1, "exactly one %s after rebuild" % expected_name)
 	var rebuilt_profile: Dictionary = MapBiomeProfile.tree_profile(rebuilt.biome, rebuilt.map_type_id)
-	assert_eq(map.get_forest_zones().size(), MapBiomeProfile.zones_per_player(rebuilt_profile) * rebuilt.get_spawn_count(), "rebuilt forest zones present")
+	assert_eq(map.get_forest_zones().size(), MapBiomeProfile.expected_forest_zone_count(rebuilt), "rebuilt forest zones present")
 	var layout: Array[Dictionary] = MapGenerator.build_resource_layout(rebuilt)
 	assert_eq(layout.size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(rebuilt)))
 	assert_eq(map.get_generated_resource_layout(), layout, "rebuilt layout helper matches generator")

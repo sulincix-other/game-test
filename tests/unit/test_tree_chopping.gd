@@ -72,7 +72,7 @@ func test_authored_layout_trees_and_wood_stacks_respect_contract() -> void:
 	# AoE2-style biome contract: compact 16-tree woodlines per zone (expanded map)
 	# duel = 3 zones per base x 2 bases) plus per-player stragglers.
 	var expected_trees: int = MapBiomeProfile.tree_budget(definition)
-	assert_eq(expected_trees, 108, "meadow duel budget = 6 zones x 16 trees + 12 stragglers")
+	assert_eq(expected_trees, 152, "meadow duel budget = 8 zones x 16 trees + 12 stragglers + 2 wild grove pairs x 6")
 	assert_eq(tree_entries.size(), expected_trees, "all budgeted choppable trees are placed on the map")
 	assert_eq(stack_positions.size(), MapBiomeProfile.WOOD_STACKS_PER_PLAYER * spawn_points.size(), "2 starter wood stacks per spawn")
 	assert_eq(tree_amounts.size(), 4, "layout uses all four species")

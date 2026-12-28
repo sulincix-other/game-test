@@ -544,8 +544,8 @@ func _home_and_contested_positions(definition: MapDefinition, layout: Array[Dict
 		if not by_kind.has(kind):
 			by_kind[kind] = [] as Array[Dictionary]
 		(by_kind[kind] as Array[Dictionary]).append(entry)
-	var gold_count: int = MapBiomeProfile.contested_gold_clusters(players) * MapBiomeProfile.GOLD_HOME_CLUSTER
-	var stone_count: int = MapBiomeProfile.contested_stone_clusters(players) * MapBiomeProfile.STONE_HOME_CLUSTER
+	var gold_count: int = MapBiomeProfile.contested_gold_clusters(players) * MapBiomeProfile.CONTESTED_GOLD_CLUSTER
+	var stone_count: int = MapBiomeProfile.contested_stone_clusters(players) * MapBiomeProfile.CONTESTED_STONE_CLUSTER
 	var gold: Array[Dictionary] = by_kind.get(&"gold", [] as Array[Dictionary]) as Array[Dictionary]
 	var stone: Array[Dictionary] = by_kind.get(&"stone", [] as Array[Dictionary]) as Array[Dictionary]
 	var contested: Array[Vector2] = []
@@ -567,20 +567,28 @@ func _home_and_contested_positions(definition: MapDefinition, layout: Array[Dict
 	var boar: Array = by_kind.get(&"boar", []) as Array
 	var wood: Array = by_kind.get(&"wood", []) as Array
 	var home: Array = []
+	var gold_home_start: int = 0
+	var stone_home_start: int = 0
 	for si: int in range(players):
 		var nodes: Array[Vector2] = []
-		# Single-node resource contract: one high-value home gold and stone node per spawn.
-		nodes.append((home_gold[si] as Dictionary)["pos"] as Vector2)
-		nodes.append((home_stone[si] as Dictionary)["pos"] as Vector2)
-		for offset: int in range(6):
-			nodes.append((berries[si * 6 + offset] as Dictionary)["pos"] as Vector2)
-		for offset: int in range(4):
-			nodes.append((sheep[si * 4 + offset] as Dictionary)["pos"] as Vector2)
-		for offset: int in range(3):
-			nodes.append((deer[si * 3 + offset] as Dictionary)["pos"] as Vector2)
-		nodes.append((boar[si] as Dictionary)["pos"] as Vector2)
-		for offset: int in range(2):
-			nodes.append((wood[si * 2 + offset] as Dictionary)["pos"] as Vector2)
+		# AoE2-style cluster contract: multi-node home gold/stone mine clusters,
+		# 6-bush berry patch, 8 sheep, 3-deer herd, 2 boars and 2 wood stacks.
+		for offset: int in range(MapBiomeProfile.GOLD_HOME_CLUSTER):
+			nodes.append((home_gold[gold_home_start + offset] as Dictionary)["pos"] as Vector2)
+		gold_home_start += MapBiomeProfile.GOLD_HOME_CLUSTER
+		for offset: int in range(MapBiomeProfile.STONE_HOME_CLUSTER):
+			nodes.append((home_stone[stone_home_start + offset] as Dictionary)["pos"] as Vector2)
+		stone_home_start += MapBiomeProfile.STONE_HOME_CLUSTER
+		for offset: int in range(MapBiomeProfile.BERRY_PATCH_SIZE):
+			nodes.append((berries[si * MapBiomeProfile.BERRY_PATCH_SIZE + offset] as Dictionary)["pos"] as Vector2)
+		for offset: int in range(MapBiomeProfile.SHEEP_PER_PLAYER):
+			nodes.append((sheep[si * MapBiomeProfile.SHEEP_PER_PLAYER + offset] as Dictionary)["pos"] as Vector2)
+		for offset: int in range(MapBiomeProfile.DEER_HERD_SIZE):
+			nodes.append((deer[si * MapBiomeProfile.DEER_HERD_SIZE + offset] as Dictionary)["pos"] as Vector2)
+		for offset: int in range(MapBiomeProfile.BOARS_PER_PLAYER):
+			nodes.append((boar[si * MapBiomeProfile.BOARS_PER_PLAYER + offset] as Dictionary)["pos"] as Vector2)
+		for offset: int in range(MapBiomeProfile.WOOD_STACKS_PER_PLAYER):
+			nodes.append((wood[si * MapBiomeProfile.WOOD_STACKS_PER_PLAYER + offset] as Dictionary)["pos"] as Vector2)
 		home.append(nodes)
 	return {"home": home, "contested": contested}
 

@@ -9,11 +9,13 @@ extends RefCounted
 
 const SPECIES_ORDER: Array[StringName] = [&"pine", &"oak", &"birch", &"maple"]
 const BIOME_ORDER: Array[StringName] = [&"meadow", &"forest", &"desert", &"swamp"]
+## AoE2-like per-tree wood yields (AoE2 trees carry 100 wood; compact range
+## 95-135 keeps species identity while roughly matching the AoE2 tree budget).
 const SPECIES_AMOUNTS: Dictionary = {
-	&"pine": Vector2i(150, 180),
-	&"oak": Vector2i(180, 210),
-	&"birch": Vector2i(130, 155),
-	&"maple": Vector2i(160, 190),
+	&"pine": Vector2i(100, 120),
+	&"oak": Vector2i(110, 135),
+	&"birch": Vector2i(95, 115),
+	&"maple": Vector2i(110, 130),
 }
 const TREE_SPECIES_COUNTS: Dictionary = {&"pine": 5, &"oak": 5, &"birch": 5, &"maple": 4}
 const MAX_ATTEMPTS: int = 8
@@ -22,13 +24,13 @@ const NODE_SPACING: float = 2.0
 const TREE_NODE_SPACING: float = 2.2
 const SPAWN_NODE_CLEARANCE: float = 3.0
 const TREE_SPAWN_CLEARANCE: float = 4.6
-# --- AoE2-style starting layout (profile-driven, see MapBiomeProfile) ------
+# --- AoE2 Arabia-inspired starting layout (see MapBiomeProfile) -------------
 # Tree counts and clump sizes vary per biome (desert << meadow < forest <
-# swamp); resources are scarce clustered landmarks: 1 tight home gold pile
-# (3 nodes), 1 small home stone pile (2 nodes), 1 six-bush berry patch,
-# 3 near + 1 far sheep, 1 boar, one 3-deer herd, 2 wood stacks, plus a small
-# sublinear number of contested neutral gold/stone clusters on the mid-map
-# ring (Wars of Zurna has no relic kind; contested mines take that role).
+# swamp); home resources mirror AoE2 Arabia density: 8 sheep (4 close + 2 far
+# pairs), 2 boars, one 6-bush berry patch, one 3-deer herd, 2 wood stacks,
+# 3-node home gold + 2-node home stone mine clusters, plus sublinear contested
+# neutral gold/stone mine clusters (2 nodes each) on the mid-map ring (Wars of
+# Zurna has no relic kind; contested mines take that role).
 const WOODLINE_ZONES_PER_PLAYER: int = 3
 const TREE_ZONE_COUNT: int = 6  # legacy alias: meadow duel = 3 zones x 2 spawns
 const TREES_PER_ZONE: int = 8
@@ -42,12 +44,13 @@ const BOARS_PER_PLAYER: int = MapBiomeProfile.BOARS_PER_PLAYER
 const DEER_HERD_SIZE: int = MapBiomeProfile.DEER_HERD_SIZE
 const CLUSTER_LINK_SPACING: float = 2.26
 const CLUSTER_MAX_SPACING: float = 2.8
-const FISH_COUNT: int = 6
-# Meadow duel total (2 players): trees 54, wood 4 (2 per spawn on 1x1 tiles),
-# berry 12, sheep 8, boar 2, deer 6, gold 2 home + 1 contested single nodes,
-# stone 2 home + 1 contested single nodes, fish 6 (2 home per spawn + 2 shared
-# home + 2 contested shoals).
-const NODE_TOTAL: int = 158
+const FISH_COUNT: int = MapBiomeProfile.FISH_MIN_TOTAL
+# Meadow duel total (2 players): trees 152 (6 base woodlines + 2 wild
+# woodland zones = 8 zones x 16 + 12 stragglers + 2 wild grove pairs x 6),
+# wood 4 (2 per spawn on 1x1 tiles), berry 12, sheep 16, boar 4, deer 6,
+# gold 8 (2x3 home + 1x2 contested nodes), stone 6 (2x2 home + 1x2 contested
+# nodes), fish 6.
+const NODE_TOTAL: int = 214
 const EXTRA_CLUMP_NEAR_WATER_MAX: float = 7.0
 const EXTRA_CLUMP_NEAR_WATER_MIN: float = 0.7
 const LAKE_MIN_RADIUS: float = 4.2
@@ -650,6 +653,17 @@ static func _generate_forests(definition: MapDefinition, spawn: Vector2, opposin
 					return false
 				centers.append(candidate)
 				radii.append(radius)
+	# Mirror-symmetric neutral wild woodlands fill outer/mid map regions so
+	# expanded land maps do not leave large barren plains between bases.
+	var wild_check := func(candidate: Vector2, zone_radius: float) -> bool:
+		return _forest_zone_ok(definition, candidate, zone_radius, spawn, opposing, centers, radii, limits, edge_band, ZONE_RADIUS_MIN_SPACING, clearing)
+	# Use a dedicated deterministic RNG so terrain-feature placement streams
+	# (mountains/hills) stay stable independent of wild woodland count.
+	var wild_rng := RandomNumberGenerator.new()
+	wild_rng.seed = hash("bannerfall.wild_zones.%d.%s" % [definition.terrain_seed, String(definition.map_size_id)])
+	for _wild_pair: int in range(MapBiomeProfile.wild_forest_zone_pair_count(definition, profile)):
+		if not _try_place_wild_zone_pair(definition, centers, radii, center, limits, edge_band, clearing, wild_rng, wild_check):
+			return false
 	var themes: Array[String] = _pick_forest_themes(definition.terrain_seed)
 	definition.forest_centers = PackedVector2Array()
 	definition.forest_radii = PackedFloat32Array()
@@ -661,6 +675,112 @@ static func _generate_forests(definition: MapDefinition, spawn: Vector2, opposin
 	if not _corridors_open(definition, spawn) or not _corridors_open(definition, opposing):
 		return false
 	return true
+
+
+## Places one mirror-symmetric pair of neutral wild woodland zones at a
+## deterministic far-from-existing-zones candidate (fills empty quadrants).
+static func _try_place_wild_zone_pair(
+	definition: MapDefinition,
+	centers: Array[Vector2],
+	radii: Array[float],
+	center: Vector2,
+	limits: Rect2,
+	edge_band: float,
+	clearing: float,
+	rng: RandomNumberGenerator,
+	check: Callable
+) -> bool:
+	var bounds: Rect2 = definition.playable_bounds
+	var plain_radius: float = MapOpenness.central_plain_radius(definition)
+	var half: Vector2 = bounds.size * 0.5
+	var radius: float = rng.randf_range(MapBiomeProfile.WILD_ZONE_RADIUS_RANGE.x, MapBiomeProfile.WILD_ZONE_RADIUS_RANGE.y)
+	var best_candidate: Vector2 = Vector2.INF
+	var best_score: float = -INF
+	for attempt: int in range(240):
+		var angle: float = rng.randf_range(0.0, TAU)
+		var distance: float = rng.randf_range(plain_radius + radius + 0.6, minf(half.x, half.y) * 0.94)
+		var candidate: Vector2 = center + Vector2(cos(angle), sin(angle)) * distance
+		if not _wild_zone_quick_ok(definition, candidate, radius, center, limits, edge_band, clearing, centers, radii, plain_radius):
+			continue
+		var mirror: Vector2 = center * 2.0 - candidate
+		if not _wild_zone_quick_ok(definition, mirror, radius, center, limits, edge_band, clearing, centers, radii, plain_radius):
+			continue
+		if candidate.distance_to(mirror) < maxf(9.0, radius * 2.0 + 0.5):
+			continue
+		if not bool(check.call(candidate, radius)) or not bool(check.call(mirror, radius)):
+			continue
+		var score: float = _wild_zone_spread_score(candidate, mirror, centers)
+		if score > best_score:
+			best_score = score
+			best_candidate = candidate
+	if best_candidate == Vector2.INF:
+		# Deterministic grid fallback for cramped land maps: first valid pair.
+		var inset: float = maxf(radius - 1.9, 3.0)
+		var rect: Rect2 = bounds.grow(-inset)
+		var step: float = 4.0
+		var x: float = rect.position.x
+		while x <= rect.end.x and best_candidate == Vector2.INF:
+			var z: float = rect.position.y
+			while z <= rect.end.y:
+				var candidate := Vector2(x, z)
+				var mirror: Vector2 = center * 2.0 - candidate
+				if (
+					candidate.distance_to(mirror) >= maxf(9.0, radius * 2.0 + 0.5)
+					and _wild_zone_quick_ok(definition, candidate, radius, center, limits, edge_band, clearing, centers, radii, plain_radius)
+					and _wild_zone_quick_ok(definition, mirror, radius, center, limits, edge_band, clearing, centers, radii, plain_radius)
+					and bool(check.call(candidate, radius))
+					and bool(check.call(mirror, radius))
+				):
+					best_candidate = candidate
+					break
+				z += step
+			x += step
+	if best_candidate == Vector2.INF:
+		return false
+	centers.append(best_candidate)
+	radii.append(radius)
+	centers.append(center * 2.0 - best_candidate)
+	radii.append(radius)
+	return true
+
+
+static func _wild_zone_quick_ok(
+	definition: MapDefinition,
+	point: Vector2,
+	radius: float,
+	center: Vector2,
+	limits: Rect2,
+	edge_band: float,
+	clearing: float,
+	centers: Array[Vector2],
+	radii: Array[float],
+	plain_radius: float
+) -> bool:
+	if not limits.has_point(point):
+		return false
+	var bounds: Rect2 = definition.playable_bounds
+	if edge_depth(bounds, point) > edge_band:
+		return false
+	if point.distance_to(center) < plain_radius + radius + 0.5:
+		return false
+	if not bounds.grow(-(radius - 1.9)).has_point(point):
+		return false
+	if definition.water_radius > 0.0 and point.distance_to(definition.water_center) < maxf(7.0, definition.water_radius + radius + 0.8):
+		return false
+	for ridge: Vector2 in definition.ridge_centers:
+		if point.distance_to(ridge) < definition.ridge_radius + radius + 0.6:
+			return false
+	for index: int in range(centers.size()):
+		if point.distance_to(centers[index]) < maxf(9.0, radius + radii[index] + 0.3):
+			return false
+	return true
+
+
+static func _wild_zone_spread_score(candidate: Vector2, mirror: Vector2, centers: Array[Vector2]) -> float:
+	var nearest: float = INF
+	for existing: Vector2 in centers:
+		nearest = minf(nearest, minf(candidate.distance_to(existing), mirror.distance_to(existing)))
+	return nearest if nearest != INF else 0.0
 
 
 # --- Quadrant coverage helpers (whole-map feature spread) -------------------
@@ -1123,8 +1243,7 @@ static func _layout_is_valid(definition: MapDefinition) -> bool:
 		return false
 	if definition.ridge_centers.size() < 2 or definition.pass_points.is_empty():
 		return false
-	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, &"mainland")
-	var expected_zones: int = MapBiomeProfile.zones_per_player(profile) * 2
+	var expected_zones: int = MapBiomeProfile.expected_forest_zone_count(definition)
 	if definition.forest_centers.size() != expected_zones:
 		return false
 	var expected: Dictionary = MapBiomeProfile.expected_counts(definition)

@@ -1,9 +1,9 @@
-# Wars of Zurna — Next To-Do List (40-category rubric, Rev 72)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 73)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
-> Rev 72 — 40-category rubric, snapshot **95.4 / 100** (weighted 95.50); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 73 — 40-category rubric, snapshot **95.5 / 100** (weighted 95.57); full table + evidence in `docs/PROJECT_SCORECARD.md`.
 
 ## Priority queue (lowest score first)
 
@@ -22,12 +22,12 @@
 - [ ] **#36 Accessibility & settings** — score **94** (w3) · gap: screen reader, physical mobile text entry verification, 1280 min-text/contrast audit
 - [ ] **#13 Siege, fortifications & wall combat** — score **94** (w2) · gap: manual gate control, unit repair, deeper wall/gate/garrison UX
 - [ ] **#35 Audio, music & cue design** — score **94** (w2) · gap: CC0 sampled audio + crossfade/loop flags/fallback synth 44 tests; human listening pass, network completion audio parity, ambience variety
-- [ ] **#39 Testing, CI & verification discipline** — score **97** (w2) · gap: map-wave tests/backdrop threshold; release-config and external CI evidence
+- [ ] **#39 Testing, CI & verification discipline** — score **98** (w2) · gap: map-wave tests/backdrop threshold; release-config and external CI evidence
 - [ ] **#11 Hero action, skills & hero combat feel** — score **95** (w3) · gap: mounted vulnerability, ranged buff, bounded hero cam 58m/fog; mounted mesh swap, aimed ground-skill polish, hero audio cues, hero HUD in network match
 - [ ] **#19 Map navigation, reachability & playability** — score **95** (w2) · gap: verify map owner resource-density/openness/fish-spacing wave
 - [ ] **#24 Reconnect, AI takeover & session lifecycle** — score **95** (w2) · gap: live lobby rematch return, ENet real-scene handoff baseline bug, WAN/long soak, token transport security
 - [ ] **#26 Dedicated server runtime, scalability & hosting ops** — score **95** (w2) · gap: WebSocket wss reverse-proxy guide, server load/8-seat WS soak, remote ops/metrics exporter
-- [ ] **#1 Core resource gathering & worker economy** — score **96** (w3) · gap: remaining worker QoL/farm reseed/fish yield feedback; fish visual now 10/10 underwater target
+- [ ] **#1 Core resource gathering & worker economy** — score **97** (w3) · gap: remaining worker QoL/farm reseed/fish yield feedback; fish visual now 10/10 underwater target
 - [ ] **#12 Hero RPG progression & relic loop** — score **96** (w3) · gap: multi-relic network ownership, AI progression policy, inspect hero density
 - [ ] **#21 Server authority & command validation** — score **96** (w3) · gap: plant_sapling worker arrival/neutral validation; hosted CI/gameplay fuzz parity, authenticated ops model, bridge/server hardening proof
 - [ ] **#2 Trade, passive income & livestock conditions** — score **96** (w2) · gap: farm auto-reseed, overlapping aura style, livestock pen polish
@@ -39,10 +39,10 @@
 - [ ] **#14 Naval combat, transport & water playability** — score **97** (w2) · gap: naval balance loop coverage and AI sea full playability
 - [ ] **#3 Construction placement & fortification building** — score **98** (w3) · gap: manual bridge repair/ownership policy; wall-line UX edge cases
 - [ ] **#37 Runtime, network & map performance** — score **98** (w3) · gap: static model batching 92-building 12,695→3,833 meshes / 7.73ms + icon cache; 8p max tick, cold map prewarm, lazy-grid first query, Web/Android profile
-- [ ] **#20 World environments, biomes & atmosphere** — score **98** (w2) · gap: fog keeps ocean/pond water visible + minimap ocean layer + hero-cam depth fog; weather/event gameplay+VFX wiring, prop density polish, mounted mesh swap
+- [ ] **#20 World environments, biomes & atmosphere** — score **99** (w2) · gap: fog keeps ocean/pond water visible + minimap ocean layer + hero-cam depth fog; weather/event gameplay+VFX wiring, prop density polish, mounted mesh swap
 - [ ] **#30 VFX, animation & battlefield feedback** — score **98** (w2) · gap: mounted mesh swap/aimed ground-skill polish, hero audio
 - [ ] **#32 Menus, overlays & inspect presentation** — score **98** (w2) · gap: loading screen + settings cleanup; 131 gallery fit; screen reader/virtual keyboard, manual full keyboard/gamepad overlay E2E
-- [ ] **#40 Release readiness, documentation & packaging** — score **98** (w2) · gap: release blockers: old v1.0.0 tag target, gh-pages/Actions, Android signing/device, Windows runtime, WAN/TLS soak, human audio
+- [ ] **#40 Release readiness, documentation & packaging** — score **99** (w2) · gap: release blockers: old v1.0.0 tag target, gh-pages/Actions, Android signing/device, Windows runtime, WAN/TLS soak, human audio
 - [ ] **#18 Map generation variety & determinism** — score **99** (w3) · gap: heavy preview-metadata timing, continued archetype data expansion
 - [ ] **#23 Networked match state parity & shared HUD** — score **99** (w3) · gap: shared HUD/queue strip + worker-walk plant network path + behind-building markers; fish network animation, hero overlay in network match, 2-client visual E2E
 - [ ] **#29 Visual art direction, models & world dressing** — score **99** (w3) · gap: 131-model gallery/fish-only/single sheep/prerendered icons/behind markers; mounted mesh swap, weather VFX, final unified capture
@@ -51,5 +51,4 @@
 ## This wave next steps
 
 - [ ] Commit/push verified world-rules wave + realistic fish + hero sky (explicit paths only; leave map-domain wave unstaged).
-- [ ] Verify map resource-density/openness/fish-spacing wave and update `test_backdrop_edge` threshold/seed if needed.
-- [ ] External release blockers: refresh v1.0.0 tag target/release assets, Pages/Actions, Android signing/device, Windows runtime, WAN/TLS soak, human audio pass.
+- [ ] Hosted v1.0.0 tag/release refresh pending (not triggered in map wave pass). External release blockers: refresh v1.0.0 tag target/release assets, Pages/Actions, Android signing/device, Windows runtime, WAN/TLS soak, human audio pass.

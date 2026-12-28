@@ -30,7 +30,7 @@ func test_test_valley_is_open_field() -> void:
 	assert_true(map.ridge_centers.size() == 2 and map.pass_points.size() == 1, "one low ridge pair")
 	assert_true(map.ridge_height <= 0.75 + 0.001 and map.ridge_radius <= 6.4 + 0.001, "ridge is low and scaled with the expanded map")
 	var profile: Dictionary = MapBiomeProfile.tree_profile(map.biome, map.map_type_id)
-	assert_eq(map.forest_centers.size(), MapBiomeProfile.zones_per_player(profile) * map.get_spawn_count(), "duel keeps 3 woodline zones per spawn (6 total)")
+	assert_eq(map.forest_centers.size(), MapBiomeProfile.expected_forest_zone_count(map), "duel keeps 3 woodline zones per spawn + wild zones")
 	for radius: float in map.forest_radii:
 		assert_true(radius <= MapGenerator.FOREST_RADIUS_EDGE.y + 0.001, "forest zones stay compact on expanded map (%.2f)" % radius)
 	assert_true(map.has_mountains() and map.has_hills(), "authored valley carries mountains and hills")

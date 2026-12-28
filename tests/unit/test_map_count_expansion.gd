@@ -236,7 +236,7 @@ func test_authored_test_valley_remains_intact() -> void:
 	assert_eq(authored.playable_bounds, Rect2(-72.0, -66.0, 144.0, 132.0), "authored full-ground bounds")
 	assert_eq(authored.mountain_centers.size(), 2, "authored Test Valley has 2 peaks")
 	assert_eq(authored.hill_centers.size(), 2, "authored Test Valley has 2 hills")
-	assert_eq(authored.forest_centers.size(), 6, "authored Test Valley has 6 woodline zones")
+	assert_eq(authored.forest_centers.size(), MapBiomeProfile.expected_forest_zone_count(authored), "authored Test Valley has base woodline zones + wild zones")
 	var layout: Array[Dictionary] = MapGenerator.build_resource_layout(authored)
 	assert_eq(layout.size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(authored)), "authored layout matches resource contract")
 	assert_eq(MapOpenness.validate_open_space(authored, layout), PackedStringArray(), "authored Test Valley meets open-space thresholds")

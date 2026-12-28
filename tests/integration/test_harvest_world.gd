@@ -156,7 +156,7 @@ func test_sheep_slaughter_carcass_butcher_and_food_deposit() -> void:
 	assert_eq(sheep.get_display_name(), "Sheep Carcass")
 	assert_true(world.get_resource_nodes().has(sheep), "unharvested carcass stays in the world")
 	assert_eq(world.get_entity_by_id(sheep_id), sheep)
-	# Full butcher loop: carcass is emptied, removed once and all 110 meat banked.
+	# Full butcher loop: carcass is emptied, removed once and all AoE2 sheep meat banked.
 	# On depletion the Worker auto-retargets to the nearest same-kind food node;
 	# stop it right after the final carcass delivery so the yield stays exact.
 	_advance_until(world, func() -> bool: return removed.has(sheep_id), 3000)
@@ -302,14 +302,14 @@ func test_combat_kill_turns_sheep_into_persistent_carcass_then_worker_butchers()
 		assert_eq(kills[0], [sheep_id, &"sheep", true], "combat kill payload")
 	assert_true(feed.has("Sheep slain."), "combat kill feedback: %s" % str(feed))
 	assert_eq(militia.get_worker_task(), &"idle", "attackers stop once the animal is a carcass")
-	assert_eq(sheep.get_remaining(), 110, "combat kill keeps the full meat yield")
+	assert_eq(sheep.get_remaining(), MapBiomeProfile.SHEEP_AMOUNT, "combat kill keeps the full meat yield")
 	assert_eq(sheep.get_display_name(), "Sheep Carcass")
 	assert_true(world.get_entity_by_id(sheep_id) == sheep, "carcass stays registered")
 	assert_false(world.request_attack(PLAYER, _ids([militia.entity_id]), sheep.entity_id), "carcasses are not attack targets")
 	# Carcasses persist: no arbitrary decay while unharvested.
 	for _step: int in range(300):
 		world.advance(0.1)
-	assert_true(sheep.is_carcass() and sheep.is_alive() and sheep.get_remaining() == 110, "carcass persists after 30 s idle")
+	assert_true(sheep.is_carcass() and sheep.is_alive() and sheep.get_remaining() == MapBiomeProfile.SHEEP_AMOUNT, "carcass persists after 30 s idle")
 	# A worker can now butcher the combat carcass and bank food.
 	var start_food: int = int(world.get_player_resources(PLAYER)["food"])
 	worker.global_position = sheep.global_position + Vector3(1.2, 0.0, 0.0)
@@ -317,7 +317,7 @@ func test_combat_kill_turns_sheep_into_persistent_carcass_then_worker_butchers()
 	assert_true(world.request_gather(PLAYER, _ids([worker.entity_id]), sheep.entity_id), "carcass accepts gather order")
 	_advance_until(world, func() -> bool: return int(world.get_player_resources(PLAYER)["food"]) > start_food, 400)
 	assert_true(int(world.get_player_resources(PLAYER)["food"]) > start_food, "butchered combat carcass banks food")
-	assert_true(sheep.get_remaining() < 110, "butchering removes meat from the carcass")
+	assert_true(sheep.get_remaining() < MapBiomeProfile.SHEEP_AMOUNT, "butchering removes meat from the carcass")
 
 
 # --- Wild game: boar fights back, deer flees, both become carcasses ---------
@@ -346,7 +346,7 @@ func test_wild_boar_fights_back_while_hunted_and_deer_flees_before_dying() -> vo
 	assert_eq(boar.get_stage(), HarvestState.STAGE_CARCASS, "8 worker strikes kill the 80 HP boar")
 	assert_true(hunter.is_alive(), "worker survives the boar's counter-attacks")
 	assert_true(hunter.get_health() < start_health, "boar fought back while being hunted (hp %.1f)" % hunter.get_health())
-	assert_eq(boar.get_remaining(), 200, "boar carcass holds the full 200 meat")
+	assert_eq(boar.get_remaining(), MapBiomeProfile.BOAR_AMOUNT, "boar carcass holds the full AoE2 boar meat")
 	assert_eq(boar.get_display_name(), "Boar Carcass")
 	assert_less_equal(_planar(boar.global_position, boar_start), 0.001, "boar never moves from its home")
 	assert_eq(boar_kills.size(), 1)
@@ -374,7 +374,7 @@ func test_wild_boar_fights_back_while_hunted_and_deer_flees_before_dying() -> vo
 	assert_eq(deer.get_stage(), HarvestState.STAGE_CARCASS, "deer was hunted down at its leash")
 	assert_greater(max_flee, 1.0, "deer fled before being killed")
 	assert_eq(deer.get_display_name(), "Deer Carcass")
-	assert_eq(deer.get_remaining(), 150)
+	assert_eq(deer.get_remaining(), MapBiomeProfile.DEER_AMOUNT)
 	var carcass_pos: Vector3 = deer.global_position
 	for _step: int in range(15):
 		world.advance(0.1)
@@ -553,15 +553,16 @@ func test_parallel_workers_share_one_carcass_and_one_log_pile_without_double_yie
 	assert_eq(sheep.get_stage(), HarvestState.STAGE_CARCASS, "two workers felled the sheep together")
 	assert_eq(kills.size(), 1, "one slaughter event even with two workers")
 	_advance_until(world, func() -> bool: return removed.has(sheep_id), 3000)
-	_advance_until(world, func() -> bool: return int(world.get_player_resources(PLAYER)["food"]) >= start_food + 110, 1000)
+	_advance_until(world, func() -> bool: return int(world.get_player_resources(PLAYER)["food"]) >= start_food + MapBiomeProfile.SHEEP_AMOUNT, 1000)
 	world.request_stop(PLAYER, _ids([workers[0].entity_id, workers[1].entity_id]))
 	assert_eq(removed.count(sheep_id), 1, "carcass removed exactly once")
 	assert_eq(kills.size(), 1, "two butchers never cause a second kill event")
 	var food_gained: int = int(world.get_player_resources(PLAYER)["food"]) - start_food
-	assert_eq(food_gained, 110, "two butchers bank exactly the carcass meat (got %d)" % food_gained)
+	assert_eq(food_gained, MapBiomeProfile.SHEEP_AMOUNT, "two butchers bank exactly the carcass meat (got %d)" % food_gained)
 	for worker: SkirmishUnitEntity in workers:
 		assert_eq(worker.get_carried_amount(), 0, "butchers end empty after the carcass is gone")
-	# Two workers chop one tree, then both collect from the single log pile.
+	# One tree accepts exactly one chopper; once felled, both workers collect
+	# from the single shared log pile.
 	var tree: ResourceNodeEntity = _node_of_kind_near(world, &"tree", camp.global_position)
 	assert_not_null(tree)
 	if tree == null:
@@ -575,6 +576,8 @@ func test_parallel_workers_share_one_carcass_and_one_log_pile_without_double_yie
 		workers[index].global_position = tree.global_position + Vector3(1.1 + 0.4 * float(index), 0.0, 0.0)
 		world.snap_unit_to_ground(workers[index])
 	assert_true(world.request_gather(PLAYER, _ids([workers[0].entity_id, workers[1].entity_id]), tree_id))
+	assert_eq(workers[0].get_task_target_id(), tree_id, "closest worker is assigned to chop the tree")
+	assert_true(workers[1].get_task_target_id() != tree_id, "second worker is not assigned to the occupied tree")
 	_advance_until(world, func() -> bool: return world.get_entity_by_id(tree_id) == null, 400)
 	assert_eq(felled.size(), 1, "two choppers emit tree_felled once")
 	var logs: ResourceNodeEntity = null
@@ -588,7 +591,11 @@ func test_parallel_workers_share_one_carcass_and_one_log_pile_without_double_yie
 	assert_eq(_count_kind(world, &"logs"), 1, "parallel choppers spawn only one log pile")
 	assert_eq(logs.get_remaining(), tree_amount, "log pile keeps exactly the tree yield")
 	assert_eq(workers[0].get_task_target_id(), logs_id, "first chopper retargeted to log pile")
-	assert_eq(workers[1].get_task_target_id(), logs_id, "second chopper retargeted to log pile")
+	assert_true(workers[1].get_task_target_id() != logs_id, "idle second worker did not auto-retarget from the tree")
+	# Log piles are not trees: both workers can share the same pile.
+	assert_true(world.request_gather(PLAYER, _ids([workers[0].entity_id, workers[1].entity_id]), logs_id), "both workers ordered to the shared log pile")
+	assert_eq(workers[0].get_task_target_id(), logs_id, "first worker gathers logs")
+	assert_eq(workers[1].get_task_target_id(), logs_id, "second worker joins the log pile")
 	_advance_until(world, func() -> bool: return world.get_entity_by_id(logs_id) == null, 5000)
 	assert_null(world.get_entity_by_id(logs_id), "log pile depleted by both workers")
 	_advance_until(world, func() -> bool: return int(world.get_player_resources(PLAYER)["wood"]) >= start_wood + tree_amount, 1000)

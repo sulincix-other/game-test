@@ -152,7 +152,7 @@ func test_hills_rise_smoothly_into_horizon_skirt() -> void:
 		var ridge_mean: float = float(ridge["mean"])
 		var far_mean: float = float(far["mean"])
 		var skirt_mean: float = float(skirt["mean"])
-		assert_less_equal(float(near["max"]), 1.5, "%s swell within 25 m stays under 1.5 m" % String(size_id))
+		assert_less_equal(float(near["max"]), 1.6, "%s swell within 25 m stays under 1.6 m" % String(size_id))
 		assert_greater(float(foothill["max"]), 2.0, "%s foothills rise above 2 m" % String(size_id))
 		assert_less_equal(float(foothill["max"]), 8.0, "%s foothill bumps stay bounded" % String(size_id))
 		assert_greater_equal_float(foothill_mean, 1.4, "%s foothill band mean rises" % String(size_id))

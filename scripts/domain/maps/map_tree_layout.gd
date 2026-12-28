@@ -441,6 +441,108 @@ static func place_extra_clumps(ctx: MapResourceLayout.LayoutContext, profile: Di
 	return true
 
 
+## Map-wide neutral scatter groves placed as mirror-symmetric pairs about the
+## map centre on land maps. They fill empty outer/mid regions with choppable
+## 1x1-tile trees (biome species mix, outside forest zone discs, base clearings
+## and the central plain) while keeping the layout deterministic and fair.
+static func place_wild_groves(ctx: MapResourceLayout.LayoutContext, profile: Dictionary, _expected: Dictionary) -> bool:
+	var size: int = MapBiomeProfile.wild_grove_size(profile)
+	var pair_count: int = MapBiomeProfile.wild_grove_pair_count(ctx.definition, profile)
+	if pair_count <= 0:
+		return true
+	var bounds: Rect2 = ctx.definition.playable_bounds
+	var inset: float = 2.2
+	var usable: Rect2 = bounds.grow(-inset)
+	if usable.size.x <= 1.0 or usable.size.y <= 1.0:
+		return false
+	var wild_anchors: Array[Vector2] = []
+	var grove_rng := RandomNumberGenerator.new()
+	grove_rng.seed = hash("bannerfall.wild_groves.%d.%s" % [ctx.definition.terrain_seed, String(ctx.definition.map_size_id)])
+	for pair_index: int in range(pair_count):
+		var variant: int = pair_index
+		var offsets: Array[Vector2i] = tree_shape_offsets(size, variant)
+		var best_anchor: Vector2 = Vector2.INF
+		var best_score: float = -INF
+		for _attempt: int in range(220):
+			var raw := Vector2(
+				grove_rng.randf_range(usable.position.x, usable.end.x),
+				grove_rng.randf_range(usable.position.y, usable.end.y)
+			)
+			var anchor: Vector2 = MapBiomeProfile.tile_center(cell_of(raw))
+			if not _wild_grove_anchor_ok(ctx, anchor, offsets, size):
+				continue
+			var mirror: Vector2 = _wild_grove_mirror(ctx, anchor)
+			if anchor.distance_to(mirror) < maxf(6.0, float(size) * MapBiomeProfile.TILE_SIZE + 3.0):
+				continue
+			if not _wild_grove_anchor_ok(ctx, mirror, offsets, size):
+				continue
+			var score: float = _wild_grove_spread_score(ctx, anchor, mirror, wild_anchors)
+			if score > best_score:
+				best_score = score
+				best_anchor = anchor
+		if best_anchor == Vector2.INF:
+			# Deterministic grid fallback: first valid mirrored pair.
+			var step: float = MapBiomeProfile.TILE_SIZE * 2.0
+			var x: float = usable.position.x + MapBiomeProfile.TILE_SIZE
+			while x <= usable.end.x and best_anchor == Vector2.INF:
+				var z: float = usable.position.y + MapBiomeProfile.TILE_SIZE
+				while z <= usable.end.y:
+					var anchor: Vector2 = MapBiomeProfile.tile_center(cell_of(Vector2(x, z)))
+					var mirror: Vector2 = _wild_grove_mirror(ctx, anchor)
+					if (
+						anchor.distance_to(mirror) >= maxf(6.0, float(size) * MapBiomeProfile.TILE_SIZE + 3.0)
+						and _wild_grove_anchor_ok(ctx, anchor, offsets, size)
+						and _wild_grove_anchor_ok(ctx, mirror, offsets, size)
+					):
+						best_anchor = anchor
+						break
+					z += step
+				x += step
+		if best_anchor == Vector2.INF:
+			return false
+		var mirror_anchor: Vector2 = _wild_grove_mirror(ctx, best_anchor)
+		var species: Array = nearest_zone_species(ctx, best_anchor)
+		var sequence: Array[StringName] = species_sequence(species, grove_rng, size)
+		_append_clump(ctx, cell_of(best_anchor), offsets, sequence, pair_index * 2)
+		_append_clump(ctx, cell_of(mirror_anchor), offsets, sequence, pair_index * 2 + 1)
+		wild_anchors.append(best_anchor)
+		wild_anchors.append(mirror_anchor)
+	return true
+
+
+static func _wild_grove_mirror(ctx: MapResourceLayout.LayoutContext, anchor: Vector2) -> Vector2:
+	return MapBiomeProfile.tile_center(cell_of(ctx.center * 2.0 - anchor))
+
+
+static func _wild_grove_anchor_ok(ctx: MapResourceLayout.LayoutContext, anchor: Vector2, offsets: Array[Vector2i], _size: int) -> bool:
+	if anchor.distance_to(ctx.center) <= ctx.plain_radius + 2.0:
+		return false
+	if ctx.island_layout:
+		return false
+	var cell: Vector2i = cell_of(anchor)
+	var for_cells_ok: bool = true
+	for offset: Vector2i in offsets:
+		var center: Vector2 = MapBiomeProfile.tile_center(cell + offset)
+		if center.distance_to(ctx.center) <= ctx.plain_radius + 1.0:
+			for_cells_ok = false
+			break
+	if not for_cells_ok:
+		return false
+	return _clump_cells_ok(ctx, cell, offsets)
+
+
+static func _wild_grove_spread_score(ctx: MapResourceLayout.LayoutContext, anchor: Vector2, mirror: Vector2, wild_anchors: Array[Vector2]) -> float:
+	var nearest: float = INF
+	for zone: Dictionary in ctx.zones:
+		var zc: Vector2 = zone["center"] as Vector2
+		nearest = minf(nearest, minf(anchor.distance_to(zc), mirror.distance_to(zc)))
+	for spawn: Vector2 in ctx.spawns:
+		nearest = minf(nearest, minf(anchor.distance_to(spawn), mirror.distance_to(spawn)))
+	for existing: Vector2 in wild_anchors:
+		nearest = minf(nearest, minf(anchor.distance_to(existing), mirror.distance_to(existing)))
+	return nearest if nearest != INF else 0.0
+
+
 ## Places the [constant MapBiomeProfile.WOOD_STACKS_PER_PLAYER] wood stacks per
 ## spawn on unique 1x1 tile cells like trees: same 1.1 m lattice and band
 ## outside the base clearing, never sharing a tile cell with a tree or another

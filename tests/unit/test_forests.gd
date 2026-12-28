@@ -16,7 +16,7 @@ func test_forest_zones_and_choppable_trees_across_seeds() -> void:
 		var definition: MapDefinition = MapGenerator.create_definition(seed_value)
 		assert_true(definition.validate().is_empty(), "seed %d validates: %s" % [seed_value, str(definition.validate())])
 		var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
-		var expected_zones: int = MapBiomeProfile.zones_per_player(profile) * definition.get_spawn_count()
+		var expected_zones: int = MapBiomeProfile.expected_forest_zone_count(definition)
 		var zones: Array[Dictionary] = MapGenerator.get_forest_zones(definition)
 		assert_eq(zones.size(), expected_zones, "seed %d biome %s has %d forest zones" % [seed_value, String(definition.biome), expected_zones])
 		var bounds: Rect2 = definition.playable_bounds
@@ -96,7 +96,8 @@ func test_forest_zones_and_choppable_trees_across_seeds() -> void:
 		var per_player_outside: int = int(profile["stragglers"])
 		for clump_size: Variant in (profile["extra_clumps"] as Array):
 			per_player_outside += int(clump_size)
-		assert_eq(int(counts.get(&"tree", 0)) - zone_tree_total, per_player_outside * definition.get_spawn_count(), "seed %d stragglers + scattered clumps match biome profile" % seed_value)
+		var wild_groves: int = MapBiomeProfile.wild_grove_count(definition, profile) * MapBiomeProfile.wild_grove_size(profile)
+		assert_eq(int(counts.get(&"tree", 0)) - zone_tree_total, per_player_outside * definition.get_spawn_count() + wild_groves, "seed %d stragglers + scattered clumps + wild groves match profile" % seed_value)
 		# Every tree owns one unique 1x1 tile cell (MapBiomeProfile.TILE_SIZE
 		# 1.1 m): adjacent trees sit one tile apart; non-tree node pairs and
 		# tree/non-tree pairs keep 2.0 m spacing.

@@ -458,6 +458,15 @@ static func _generate_forests(
 					return false
 				centers.append(candidate)
 				radii.append(radius)
+	# Mirror-symmetric neutral wild woodlands fill outer/mid map regions on
+	# land maps so expanded maps do not leave large barren plains.
+	var wild_check := func(candidate: Vector2, zone_radius: float) -> bool:
+		return _forest_zone_ok(definition, candidate, zone_radius, spawns, centers, radii, limits, edge_band, 9.0, clearing)
+	var wild_rng := RandomNumberGenerator.new()
+	wild_rng.seed = hash("bannerfall.wild_zones.%d.%s" % [definition.terrain_seed, String(definition.map_size_id)])
+	for _wild_pair: int in range(MapBiomeProfile.wild_forest_zone_pair_count(definition, profile)):
+		if not MapGenerator._try_place_wild_zone_pair(definition, centers, radii, center, limits, edge_band, clearing, wild_rng, wild_check):
+			return false
 	var themes: Array[String] = MapGenerator._pick_forest_themes(definition.terrain_seed)
 	definition.forest_centers = PackedVector2Array()
 	definition.forest_radii = PackedFloat32Array()

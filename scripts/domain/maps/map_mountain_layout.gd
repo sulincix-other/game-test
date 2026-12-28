@@ -24,22 +24,22 @@ const SIZE_CONFIG: Dictionary = {
 	&"four": {
 		"pairs_min": 2, "pairs_max": 3,
 		"big_radius": Vector2(7.0, 8.2), "small_radius": Vector2(4.8, 5.9),
-		"hill_pairs": 2, "hill_radius": Vector2(5.8, 8.8),
+		"hill_pairs": 3, "hill_radius": Vector2(5.8, 8.8),
 	},
 	&"six": {
 		"pairs_min": 3, "pairs_max": 4,
 		"big_radius": Vector2(7.3, 8.5), "small_radius": Vector2(5.0, 6.1),
-		"hill_pairs": 2, "hill_radius": Vector2(6.0, 9.2),
+		"hill_pairs": 4, "hill_radius": Vector2(6.0, 9.2),
 	},
 	&"eight": {
 		"pairs_min": 4, "pairs_max": 5,
 		"big_radius": Vector2(7.5, 8.8), "small_radius": Vector2(5.0, 6.2),
-		"hill_pairs": 3, "hill_radius": Vector2(6.2, 9.6),
+		"hill_pairs": 5, "hill_radius": Vector2(6.2, 9.6),
 	},
 	&"huge": {
 		"pairs_min": 5, "pairs_max": 6,
 		"big_radius": Vector2(7.8, 9.2), "small_radius": Vector2(5.2, 6.4),
-		"hill_pairs": 4, "hill_radius": Vector2(6.4, 10.0),
+		"hill_pairs": 7, "hill_radius": Vector2(6.4, 10.0),
 	},
 }
 

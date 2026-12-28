@@ -4,19 +4,21 @@ extends RefCounted
 ##
 ## Budget ([MapBiomeProfile.fish_total]): one home shoal per player on the
 ## water side facing its spawn (lake shore / island coast / nearest pond),
-## 2 shared home-water shoals and 2..4 scaled contested shoals in central or
-## strategic water. Every authored water body (lake, ocean, each pond) gets at
-## least one shoal when it can host navigable water. Shoals sit only in
-## [method TerrainShape.is_naval_water] at the 0.75 m margin, never in rivers,
-## inside `playable_bounds.grow(-3)`, at least [constant FISH_SPACING] apart
-## and [constant NODE_SPACING] from land nodes, on water connected to a
-## dockable shore. Layout entries carry `role` (`home` / `contested`) and
-## `spawn` (home slot index, -1 for shared/contested shoals).
+## FISH_HOME_BONUS (1) shared home-water shoal and a small sublinear contested
+## share spread across central/strategic water. Every authored water body
+## (lake, ocean, each pond) gets at least one shoal when it can host navigable
+## water. Shoals sit only in [method TerrainShape.is_naval_water] at the
+## 0.75 m margin, never in rivers, inside `playable_bounds.grow(-3)`, at least
+## [constant FISH_SPACING] (4.5 m) apart and [constant NODE_SPACING] from land
+## nodes, on water connected to a dockable shore. Farthest-point packing keeps
+## shoals spread across each water body instead of packet-clustering along one
+## shore. Layout entries carry `role` (`home` / `contested`) and `spawn` (home
+## slot index, -1 for shared/contested shoals).
 
 const NAV_MARGIN: float = 0.75
 const FISH_SPACING: float = MapBiomeProfile.FISH_SPACING
 const PACK_WEIGHT: float = 3.0
-const PACK_NEAREST_CAP: float = 4.5
+const PACK_NEAREST_CAP: float = MapBiomeProfile.FISH_SPACING * 2.0
 const BOUNDS_INSET: float = 3.0
 const SCAN_STEP_WATER: float = 0.45
 const SCAN_STEP_OCEAN: float = 1.6
@@ -123,15 +125,18 @@ static func _nearest_fish_distance(point: Vector2, fish: Array[Vector2]) -> floa
 
 ## Picks the candidate minimising role score minus a farthest-point packing
 ## bonus, keeping [constant FISH_SPACING] from every placed shoal. The packing
-## term makes greedy placement fill concentric rings instead of clustering at
-## a pond/lake centre (first candidate wins ties: deterministic).
-static func _pick_fish(candidates: Array[Vector2], fish: Array[Vector2], score: Callable) -> Vector2:
+## term (weight > 0 for contested/shared/pond shoals) spreads greedy placement
+## across the whole water body instead of packet-clustering along one shore
+## (first candidate wins ties: deterministic).
+static func _pick_fish(candidates: Array[Vector2], fish: Array[Vector2], score: Callable, pack_weight: float = 0.0) -> Vector2:
 	var best: Vector2 = Vector2.INF
 	var best_score: float = INF
 	for point: Vector2 in candidates:
 		if not _spaced_from_fish(point, fish):
 			continue
 		var value: float = float(score.call(point))
+		if pack_weight > 0.0:
+			value -= _nearest_fish_distance(point, fish) * pack_weight
 		if value < best_score - 0.000001:
 			best_score = value
 			best = point
@@ -167,7 +172,9 @@ static func _place_lake(ctx: MapResourceLayout.LayoutContext, fish: Array[Vector
 		var point: Vector2 = _pick_fish(candidates, fish, func(p: Vector2) -> float:
 			var delta: Vector2 = p - center
 			var angle_penalty: float = absf(wrapf(atan2(delta.y, delta.x) - ideal_angle, -PI, PI))
-			return p.distance_to(spawn) + radius * 1.5 * angle_penalty
+			# Prefer the outer ring facing the spawn so home shoals stay near
+			# their dockable shore instead of falling back to deep lake centre.
+			return p.distance_to(spawn) + radius * 1.5 * angle_penalty - p.distance_to(center) * 0.9
 		)
 		if point == Vector2.INF:
 			return false
@@ -177,13 +184,17 @@ static func _place_lake(ctx: MapResourceLayout.LayoutContext, fish: Array[Vector
 	for index: int in range(bonus):
 		var want_angle: float = base_angle + TAU * float(index) / float(maxi(bonus, 1))
 		var ideal := center + Vector2(cos(want_angle), sin(want_angle)) * radius * 0.55
-		var point2: Vector2 = _pick_fish(candidates, fish, func(p: Vector2) -> float: return p.distance_to(ideal))
+		var point2: Vector2 = _pick_fish(candidates, fish, func(p: Vector2) -> float: return p.distance_to(ideal), 1.5)
 		if point2 == Vector2.INF:
 			return false
 		_append_fish(ctx, fish, point2, &"home", -1)
-	# 3) Contested shoals in the central lake water.
-	for _index: int in range(contested):
-		var point3: Vector2 = _pick_fish(candidates, fish, func(p: Vector2) -> float: return p.distance_to(center))
+	# 3) Contested shoals spread around the central lake ring (not a single
+	#    tight packet), packed away from every existing shoal.
+	var contested_ring: float = minf(radius * 0.45, MapBiomeProfile.FISH_SPACING * float(maxi(contested, 1)) / (2.0 * PI))
+	for index: int in range(contested):
+		var angle_c: float = base_angle + TAU * float(index) / float(maxi(contested, 1))
+		var ideal_c := center + Vector2(cos(angle_c), sin(angle_c)) * contested_ring
+		var point3: Vector2 = _pick_fish(candidates, fish, func(p: Vector2) -> float: return p.distance_to(ideal_c), PACK_WEIGHT)
 		if point3 == Vector2.INF:
 			return false
 		_append_fish(ctx, fish, point3, &"contested", -1)
@@ -368,7 +379,7 @@ static func _place_ponds(ctx: MapResourceLayout.LayoutContext, fish: Array[Vecto
 			var center2: Vector2 = body["center"] as Vector2
 			var toward: Vector2 = spawn - center2
 			var direction: Vector2 = toward.normalized() if toward.length_squared() > 0.0001 else Vector2.RIGHT
-			var ideal: Vector2 = center2 + direction * float(body["radius"]) * 0.55
+			var ideal: Vector2 = center2 + direction * float(body["radius"]) * 0.9
 			if _place_pond_fish(ctx, fish, body, &"home", slot, ideal):
 				placed_here = true
 				placed += 1
@@ -414,7 +425,7 @@ static func _place_ponds(ctx: MapResourceLayout.LayoutContext, fish: Array[Vecto
 static func _place_pond_fish(ctx: MapResourceLayout.LayoutContext, fish: Array[Vector2], body: Dictionary, role: StringName, spawn_slot: int, ideal: Vector2) -> bool:
 	var point: Vector2 = _pick_fish(body["candidates"] as Array[Vector2], fish, func(p: Vector2) -> float:
 		return p.distance_to(ideal)
-	)
+	, 1.5)
 	if point == Vector2.INF:
 		return false
 	_append_fish(ctx, fish, point, role, spawn_slot)

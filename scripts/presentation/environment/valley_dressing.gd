@@ -185,29 +185,71 @@ static func build(definition: MapDefinition, parent: Node3D) -> Node3D:
 	return root
 
 
-static func _in_clearing(definition: MapDefinition, x: float, z: float) -> bool:
-	var spawn: Vector3 = definition.spawn_position
-	if Vector2(x - spawn.x, z - spawn.z).length() < 4.4:
+## Dressing constants were authored on the legacy 72x66 valley; scale their
+## scatter footprint and counts with the playable area so expanded 4x maps get
+## dressing across the whole field instead of one small central patch.
+static func _legacy_scale(definition: MapDefinition) -> Vector2:
+	var size: Vector2 = definition.playable_bounds.size
+	return Vector2(maxf(size.x / 72.0, 1.0), maxf(size.y / 66.0, 1.0))
+
+
+static func _area_scale(definition: MapDefinition) -> float:
+	var scale: Vector2 = _legacy_scale(definition)
+	return maxf(1.0, scale.x * scale.y)
+
+
+static func _edge_scale(definition: MapDefinition) -> float:
+	var scale: Vector2 = _legacy_scale(definition)
+	return maxf(1.0, (scale.x + scale.y) * 0.5)
+
+
+static func _count_for(base: int, factor: float) -> int:
+	return maxi(base, int(round(float(base) * factor)))
+
+
+static func _scaled_point(definition: MapDefinition, point: Vector2) -> Vector2:
+	var scale: Vector2 = _legacy_scale(definition)
+	return Vector2(point.x * scale.x, point.y * scale.y)
+
+
+static func _half_extent(definition: MapDefinition) -> Vector2:
+	return definition.playable_bounds.size * 0.5
+
+
+static func _wet(definition: MapDefinition, x: float, z: float, margin: float = 0.4) -> bool:
+	if TerrainShape.is_water(definition, x, z, -margin):
 		return true
-	return Vector2(x - 4.0, z - 3.0).length() < 3.4
+	if TerrainShape.is_ford(definition, x, z):
+		return true
+	if definition.river_points.size() >= 2 and TerrainShape.river_distance(definition, x, z) < definition.river_width * 0.5 + margin * 0.5:
+		return true
+	return false
 
 
-static func _path_distance(x: float, z: float) -> float:
+static func _in_clearing(definition: MapDefinition, x: float, z: float) -> bool:
+	var point := Vector2(x, z)
+	for index: int in range(definition.get_spawn_count()):
+		if point.distance_to(definition.get_spawn_xz(index)) < 4.4:
+			return true
+	return false
+
+
+static func _path_distance(definition: MapDefinition, x: float, z: float) -> float:
 	var point := Vector2(x, z)
 	var best: float = INF
 	for i: int in range(PATH_POINTS.size() - 1):
-		var a: Vector2 = PATH_POINTS[i]
-		var b: Vector2 = PATH_POINTS[i + 1]
+		var a: Vector2 = _scaled_point(definition, PATH_POINTS[i])
+		var b: Vector2 = _scaled_point(definition, PATH_POINTS[i + 1])
 		var ab: Vector2 = b - a
 		var t: float = clampf((point - a).dot(ab) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
 		best = minf(best, point.distance_to(a + ab * t))
 	return best
 
 
-static func _near_obstacle(x: float, z: float, radius: float) -> bool:
+static func _near_obstacle(definition: MapDefinition, x: float, z: float, radius: float) -> bool:
 	var point := Vector2(x, z)
 	for obstacle: Vector2 in OBSTACLE_POINTS:
-		if point.distance_to(obstacle) < radius:
+		if point.distance_to(_scaled_point(definition, obstacle)) < radius:
 			return true
 	return false
 
@@ -254,29 +296,35 @@ static func _pick_flower_color(rng: RandomNumberGenerator) -> Color:
 
 
 static func _build_flowers(definition: MapDefinition, root: Node3D) -> void:
-	var mm_node: MultiMeshInstance3D = _new_multimesh(_flower_mesh(), mat(Color.WHITE, true, 1.0, true), FLOWER_COUNT, "FlowerMultiMesh", false)
+	var factor: float = _area_scale(definition)
+	var total: int = _count_for(FLOWER_COUNT, factor)
+	var mm_node: MultiMeshInstance3D = _new_multimesh(_flower_mesh(), mat(Color.WHITE, true, 1.0, true), total, "FlowerMultiMesh", false)
 	var mm: MultiMesh = mm_node.multimesh
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(definition.terrain_seed) * 128 + 4411
+	var half: Vector2 = _half_extent(definition)
+	var max_clusters: int = _count_for(22, factor)
 	var placed: int = 0
 	var clusters: int = 0
 	var attempts: int = 0
-	while placed < FLOWER_COUNT and clusters < 22 and attempts < 400:
+	while placed < total and clusters < max_clusters and attempts < max_clusters * 20:
 		attempts += 1
-		var cx: float = rng.randf_range(-21.0, 21.0)
-		var cz: float = rng.randf_range(-18.0, 18.0)
-		if _in_clearing(definition, cx, cz) or _near_obstacle(cx, cz, 1.6) or _path_distance(cx, cz) < 1.25:
+		var cx: float = rng.randf_range(-half.x + 2.5, half.x - 2.5)
+		var cz: float = rng.randf_range(-half.y + 2.5, half.y - 2.5)
+		if _in_clearing(definition, cx, cz) or _near_obstacle(definition, cx, cz, 1.6) or _path_distance(definition, cx, cz) < 1.25 or _wet(definition, cx, cz):
 			continue
 		clusters += 1
 		var main_color: Color = _pick_flower_color(rng)
 		var count: int = rng.randi_range(5, 8)
 		for i: int in range(count):
-			if placed >= FLOWER_COUNT:
+			if placed >= total:
 				break
 			var ang: float = rng.randf() * TAU
 			var r: float = rng.randf_range(0.0, 1.05)
-			var x: float = cx + cos(ang) * r
-			var z: float = cz + sin(ang) * r
+			var x: float = clampf(cx + cos(ang) * r, -half.x + 1.5, half.x - 1.5)
+			var z: float = clampf(cz + sin(ang) * r, -half.y + 1.5, half.y - 1.5)
+			if _wet(definition, x, z):
+				continue
 			var s: float = rng.randf_range(0.5, 0.84)
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s))
 			mm.set_instance_transform(placed, Transform3D(basis, Vector3(x, TerrainShape.height_at(definition, x, z) + 0.06 + s * 0.05, z)))
@@ -292,26 +340,31 @@ static func _pebble_spot(definition: MapDefinition, rng: RandomNumberGenerator) 
 	if roll < 0.45:
 		var seg: int = rng.randi_range(0, PATH_POINTS.size() - 2)
 		var t: float = rng.randf()
-		var p: Vector2 = PATH_POINTS[seg].lerp(PATH_POINTS[seg + 1], t)
-		var dir: Vector2 = (PATH_POINTS[seg + 1] - PATH_POINTS[seg]).normalized()
+		var a: Vector2 = _scaled_point(definition, PATH_POINTS[seg])
+		var b: Vector2 = _scaled_point(definition, PATH_POINTS[seg + 1])
+		var p: Vector2 = a.lerp(b, t)
+		var dir: Vector2 = (b - a).normalized()
 		var side := Vector2(-dir.y, dir.x) * (1.0 if rng.randf() < 0.5 else -1.0)
 		return p + side * rng.randf_range(0.9, 2.0)
 	if roll < 0.7:
-		var obs: Vector2 = OBSTACLE_POINTS[rng.randi_range(0, OBSTACLE_POINTS.size() - 1)]
+		var obs: Vector2 = _scaled_point(definition, OBSTACLE_POINTS[rng.randi_range(0, OBSTACLE_POINTS.size() - 1)])
 		var ang: float = rng.randf() * TAU
 		return obs + Vector2(cos(ang), sin(ang)) * rng.randf_range(0.9, 1.9)
-	return Vector2(rng.randf_range(-22.0, 22.0), rng.randf_range(-19.0, 19.0))
+	var half: Vector2 = _half_extent(definition)
+	return Vector2(rng.randf_range(-half.x + 2.0, half.x - 2.0), rng.randf_range(-half.y + 2.0, half.y - 2.0))
 
 
 static func _build_pebbles(definition: MapDefinition, root: Node3D) -> void:
-	var mm_node: MultiMeshInstance3D = _new_multimesh(icosa_mesh(0.5, 21), mat(Color.WHITE, true, 1.0, true), PEBBLE_COUNT, "PebbleMultiMesh", false)
+	var total: int = _count_for(PEBBLE_COUNT, _area_scale(definition))
+	var mm_node: MultiMeshInstance3D = _new_multimesh(icosa_mesh(0.5, 21), mat(Color.WHITE, true, 1.0, true), total, "PebbleMultiMesh", false)
 	var mm: MultiMesh = mm_node.multimesh
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(definition.terrain_seed) * 256 + 9173
+	var half: Vector2 = _half_extent(definition)
 	var placed: int = 0
 	var attempts: int = 0
 	var pending: Array[Vector2] = []
-	while placed < PEBBLE_COUNT and attempts < 1800:
+	while placed < total and attempts < total * 16:
 		attempts += 1
 		var spot: Vector2
 		if pending.is_empty():
@@ -325,9 +378,11 @@ static func _build_pebbles(definition: MapDefinition, root: Node3D) -> void:
 				pending.append(seed_spot + Vector2(cos(angle), sin(angle)) * rng.randf_range(0.28, 0.95))
 		else:
 			spot = pending.pop_back()
-		var x: float = clampf(spot.x, -23.6, 23.6)
-		var z: float = clampf(spot.y, -21.6, 21.6)
-		if _in_clearing(definition, x, z) and _path_distance(x, z) > 1.2:
+		var x: float = clampf(spot.x, -half.x + 1.5, half.x - 1.5)
+		var z: float = clampf(spot.y, -half.y + 1.5, half.y - 1.5)
+		if _in_clearing(definition, x, z) and _path_distance(definition, x, z) > 1.2:
+			continue
+		if _wet(definition, x, z):
 			continue
 		var s: float = rng.randf_range(0.16, 0.42)
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s * rng.randf_range(0.9, 1.3), s * 0.55, s))
@@ -340,28 +395,21 @@ static func _build_pebbles(definition: MapDefinition, root: Node3D) -> void:
 
 
 static func _build_bushes(definition: MapDefinition, root: Node3D) -> void:
-	var mm_node: MultiMeshInstance3D = _new_multimesh(icosa_mesh(0.58, 41), mat(Color.WHITE, true, 1.0, true), BUSH_COUNT, "BushMultiMesh", true)
+	var total: int = _count_for(BUSH_COUNT, _area_scale(definition))
+	var mm_node: MultiMeshInstance3D = _new_multimesh(icosa_mesh(0.58, 41), mat(Color.WHITE, true, 1.0, true), total, "BushMultiMesh", true)
 	var mm: MultiMesh = mm_node.multimesh
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(definition.terrain_seed) * 512 + 3301
+	var half: Vector2 = _half_extent(definition)
 	var placed: int = 0
 	var attempts: int = 0
-	while placed < BUSH_COUNT and attempts < 2000:
+	while placed < total and attempts < total * 24:
 		attempts += 1
-		var x: float = rng.randf_range(-23.4, 23.4)
-		var z: float = rng.randf_range(-21.4, 21.4)
-		var outside: bool = absf(x) > 22.0 or absf(z) > 19.0
-		if not outside:
-			if placed < 32 or _path_distance(x, z) < 1.6:
-				continue
-			var near_grove: bool = false
-			for i: int in range(6, 13):
-				if Vector2(x, z).distance_to(OBSTACLE_POINTS[i]) < 2.3 and Vector2(x, z).distance_to(OBSTACLE_POINTS[i]) > 1.35:
-					near_grove = true
-					break
-			if not near_grove:
-				continue
-		if _in_clearing(definition, x, z):
+		var x: float = rng.randf_range(-half.x + 2.2, half.x - 2.2)
+		var z: float = rng.randf_range(-half.y + 2.2, half.y - 2.2)
+		if _in_clearing(definition, x, z) or _path_distance(definition, x, z) < 1.6 or _wet(definition, x, z):
+			continue
+		if not _near_obstacle(definition, x, z, 2.3) and rng.randf() < 0.45:
 			continue
 		var s: float = rng.randf_range(0.6, 0.98)
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(1.15 * s, 0.85 * s, 1.05 * s))
@@ -396,7 +444,8 @@ static func _merged_pine_mesh() -> ArrayMesh:
 
 
 static func _build_edge_pines(definition: MapDefinition, root: Node3D) -> void:
-	var mm_node: MultiMeshInstance3D = _new_multimesh(_merged_pine_mesh(), mat(Color.WHITE, true, 1.0, true), EDGE_PINE_COUNT, "EdgePineMultiMesh", true)
+	var total: int = _count_for(EDGE_PINE_COUNT, _edge_scale(definition))
+	var mm_node: MultiMeshInstance3D = _new_multimesh(_merged_pine_mesh(), mat(Color.WHITE, true, 1.0, true), total, "EdgePineMultiMesh", true)
 	var mm: MultiMesh = mm_node.multimesh
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(definition.terrain_seed) * 1024 + 7717
@@ -404,7 +453,7 @@ static func _build_edge_pines(definition: MapDefinition, root: Node3D) -> void:
 	var bounds: Rect2 = definition.playable_bounds.grow(0.4)
 	var placed: int = 0
 	var attempts: int = 0
-	while placed < EDGE_PINE_COUNT and attempts < 600:
+	while placed < total and attempts < total * 18:
 		attempts += 1
 		var theta: float = rng.randf() * TAU
 		var r: float = ValleyBackdrop._border_distance(definition, theta) + rng.randf_range(-1.6, 7.5)
@@ -437,7 +486,7 @@ static func _build_broadleaf(definition: MapDefinition, root: Node3D) -> void:
 		[0.86, 29, Vector3(0.14, 3.86, 0.16), Vector3(1.0, 0.88, 1.0)],
 	]
 	for i: int in range(BROADLEAF_POSITIONS.size()):
-		var spot: Vector2 = BROADLEAF_POSITIONS[i]
+		var spot: Vector2 = _scaled_point(definition, BROADLEAF_POSITIONS[i])
 		var tree := Node3D.new()
 		tree.name = "Broadleaf_%02d" % (i + 1)
 		var s: float = 0.92 + 0.07 * float(i % 3)
@@ -462,7 +511,9 @@ static func _build_logs(definition: MapDefinition, root: Node3D) -> void:
 	var wood_end: StandardMaterial3D = mat(Color("#d4b27c"), false, 0.85)
 	var moss: StandardMaterial3D = mat(MOSS)
 	for i: int in range(LOG_POSITIONS.size()):
-		var spot: Vector3 = LOG_POSITIONS[i]
+		var raw_spot: Vector3 = LOG_POSITIONS[i]
+		var scaled_log: Vector2 = _scaled_point(definition, Vector2(raw_spot.x, raw_spot.z))
+		var spot := Vector3(scaled_log.x, raw_spot.y, scaled_log.y)
 		var log_node := Node3D.new()
 		log_node.name = "FallenLog_%02d" % (i + 1)
 		log_node.position = Vector3(spot.x, TerrainShape.height_at(definition, spot.x, spot.z), spot.z)
@@ -499,7 +550,9 @@ static func _build_ruins(definition: MapDefinition, root: Node3D) -> void:
 	var stone_dark: StandardMaterial3D = mat(ROCK_WARM)
 	var moss: StandardMaterial3D = mat(MOSS_DARK)
 	for i: int in range(RUIN_POSITIONS.size()):
-		var spot: Vector3 = RUIN_POSITIONS[i]
+		var raw_ruin: Vector3 = RUIN_POSITIONS[i]
+		var scaled_ruin: Vector2 = _scaled_point(definition, Vector2(raw_ruin.x, raw_ruin.z))
+		var spot := Vector3(scaled_ruin.x, raw_ruin.y, scaled_ruin.y)
 		var ruin := Node3D.new()
 		ruin.name = "RuinStones_%02d" % (i + 1)
 		ruin.position = Vector3(spot.x, TerrainShape.height_at(definition, spot.x, spot.z), spot.z)
@@ -519,9 +572,10 @@ static func _build_ruins(definition: MapDefinition, root: Node3D) -> void:
 	var wood: StandardMaterial3D = mat(Color("#7a5a3a"))
 	var wood_light: StandardMaterial3D = mat(Color("#96744c"))
 	var post_x: Array[float] = [-16.5, -15.0, -13.6, -12.1, -10.7, 10.4, 11.8, 13.2, 14.7, 16.0]
+	var fence_scale: Vector2 = _legacy_scale(definition)
 	for i: int in range(post_x.size()):
-		var x: float = post_x[i]
-		var z: float = 20.35 + 0.18 * sin(float(i) * 1.9)
+		var x: float = post_x[i] * fence_scale.x
+		var z: float = (20.35 + 0.18 * sin(float(i) * 1.9)) * fence_scale.y
 		var height: float = 0.86 + 0.16 * absf(sin(float(i) * 2.3 + 0.4))
 		var post := Node3D.new()
 		post.name = "FencePost_%02d" % (i + 1)
@@ -535,8 +589,8 @@ static func _build_ruins(definition: MapDefinition, root: Node3D) -> void:
 	for beam: Array in beams:
 		var a: int = int(beam[0])
 		var b: int = int(beam[1])
-		var mid := Vector3((post_x[a] + post_x[b]) * 0.5, 0.0, 20.45)
+		var mid := Vector3((post_x[a] + post_x[b]) * 0.5 * fence_scale.x, 0.0, 20.45 * fence_scale.y)
 		mid.y = TerrainShape.height_at(definition, mid.x, mid.z) + float(beam[2])
 		var rail := BoxMesh.new()
-		rail.size = Vector3(absf(post_x[b] - post_x[a]) + 0.2, 0.1, 0.08)
+		rail.size = Vector3(absf(post_x[b] - post_x[a]) * fence_scale.x + 0.2, 0.1, 0.08)
 		mesh_instance(root, "FenceRail_%02d" % (a + 1), rail, wood_light, mid, Vector3.ONE, Vector3(0.0, 0.0, 0.04 * (1.0 if a == 0 else -1.0)))

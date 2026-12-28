@@ -97,6 +97,28 @@ static func _apply_default_visibility(map: Node3D, biome: StringName) -> void:
 					(child as Node3D).visible = false
 					break
 
+## Biome prop budgets scale with playable land area relative to the authored
+## 144x132 duel valley so huge maps get proportional dressing across the whole
+## field instead of a sparse legacy count (authored map factor = 1.0).
+static func _density_scale(definition: MapDefinition) -> float:
+	if definition.has_ocean():
+		var land_area: float = 0.0
+		for radius: float in definition.land_radii:
+			land_area += PI * radius * radius
+		return clampf(land_area / 5654.87, 1.0, 4.0)
+	var area: float = definition.playable_bounds.size.x * definition.playable_bounds.size.y
+	return clampf(area / (144.0 * 132.0), 1.0, 6.0)
+
+
+static func _scaled_spec(ctx: Ctx, biome: StringName) -> Dictionary:
+	var spec: Dictionary = ValleyGround.get_dressing_spec(biome)
+	var scale: float = _density_scale(ctx.definition)
+	if scale > 1.001:
+		for key: String in spec.keys():
+			spec[key] = maxi(1, int(round(float(spec[key]) * scale)))
+	return spec
+
+
 static func _make_ctx(map: Node3D, definition: MapDefinition, biome: StringName) -> Ctx:
 	var ctx := Ctx.new()
 	ctx.definition = definition
@@ -693,7 +715,7 @@ static func _mm_colors(ctx: Ctx, count: int, col_a: Color, col_b: Color) -> Arra
 	return out
 
 static func _build_meadow(ctx: Ctx, root: Node3D) -> void:
-	var spec: Dictionary = ValleyGround.get_dressing_spec(&"meadow")
+	var spec: Dictionary = _scaled_spec(ctx, &"meadow")
 	var rng := ctx.rng
 	var def := ctx.definition
 	var vmat: StandardMaterial3D = _vertex_mat(true)
@@ -730,7 +752,7 @@ static func _build_meadow(ctx: Ctx, root: Node3D) -> void:
 	_add_soil_patches(ctx, root, int(spec["soil_patches"]))
 
 static func _build_forest(ctx: Ctx, root: Node3D) -> void:
-	var spec: Dictionary = ValleyGround.get_dressing_spec(&"forest")
+	var spec: Dictionary = _scaled_spec(ctx, &"forest")
 	var rng := ctx.rng
 	var def := ctx.definition
 	var vmat: StandardMaterial3D = _vertex_mat(true)
@@ -773,7 +795,7 @@ static func _build_forest(ctx: Ctx, root: Node3D) -> void:
 	_add_soil_patches(ctx, root, int(spec["soil_patches"]))
 
 static func _build_desert(ctx: Ctx, root: Node3D) -> void:
-	var spec: Dictionary = ValleyGround.get_dressing_spec(&"desert")
+	var spec: Dictionary = _scaled_spec(ctx, &"desert")
 	var rng := ctx.rng
 	var def := ctx.definition
 	var vmat: StandardMaterial3D = _vertex_mat(true)
@@ -867,7 +889,7 @@ static func _puddle_water_mat() -> ShaderMaterial:
 	return material
 
 static func _build_swamp(ctx: Ctx, root: Node3D) -> void:
-	var spec: Dictionary = ValleyGround.get_dressing_spec(&"swamp")
+	var spec: Dictionary = _scaled_spec(ctx, &"swamp")
 	var rng := ctx.rng
 	var def := ctx.definition
 	var vmat: StandardMaterial3D = _vertex_mat(true)

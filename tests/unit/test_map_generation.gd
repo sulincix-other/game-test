@@ -158,8 +158,8 @@ func test_generated_map_validity_sweep_including_water_ridges_and_layout() -> vo
 				stone_total += int(entry["amount"])
 		for expected_kind: StringName in expected_counts.keys():
 			assert_eq(int(counts.get(expected_kind, 0)), int(expected_counts[expected_kind]), "seed %d count %s" % [seed_value, String(expected_kind)])
-		assert_true(wood_near_spawn[0] >= 2 and wood_near_spawn[1] >= 2, "seed %d >= 2 wood stacks near each spawn" % seed_value)
-		assert_true(sheep_near_spawn[0] >= 4 and sheep_near_spawn[1] >= 4, "seed %d 4 sheep near each spawn" % seed_value)
+		assert_true(wood_near_spawn[0] >= MapBiomeProfile.WOOD_STACKS_PER_PLAYER and wood_near_spawn[1] >= MapBiomeProfile.WOOD_STACKS_PER_PLAYER, "seed %d >= 2 wood stacks near each spawn" % seed_value)
+		assert_true(sheep_near_spawn[0] >= MapBiomeProfile.SHEEP_PER_PLAYER and sheep_near_spawn[1] >= MapBiomeProfile.SHEEP_PER_PLAYER, "seed %d 8 sheep near each spawn" % seed_value)
 		var gold_bounds: Vector2i = MapBiomeProfile.gold_stock_bounds(definition)
 		var stone_bounds: Vector2i = MapBiomeProfile.stone_stock_bounds(definition)
 		assert_true(gold_total >= gold_bounds.x and gold_total <= gold_bounds.y, "seed %d finite gold stock" % seed_value)

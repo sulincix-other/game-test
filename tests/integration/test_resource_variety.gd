@@ -171,14 +171,15 @@ func test_food_inventory_signals_train_shortfall_and_drill_discount() -> void:
 	assert_eq(failed, {"ok": false, "reason": &"not_enough_resources"}, "food shortfall rejects train")
 	assert_eq(world.get_player_resources(PLAYER), before_short, "failed train spends nothing")
 	var worker: SkirmishUnitEntity = _workers(world, PLAYER)[0]
+	# Worker-only conversion rule: mercenary (a soldier) is never a valid drill target.
 	assert_eq(
 		world.can_drill_worker(PLAYER, worker.entity_id, tavern.entity_id, &"unit.mercenary"),
-		{"ok": false, "reason": &"not_enough_resources"},
-		"food shortfall rejects drill validation"
+		{"ok": false, "reason": &"cannot_train"},
+		"soldier drill target rejected"
 	)
 	assert_eq(
 		world.request_drill_worker(PLAYER, worker.entity_id, tavern.entity_id, &"unit.mercenary"),
-		{"ok": false, "reason": &"not_enough_resources"}
+		{"ok": false, "reason": &"cannot_train"}
 	)
 	assert_true(worker.is_alive(), "rejected drill keeps worker")
 	world.deposit_resource(PLAYER, &"food", 97)
@@ -194,21 +195,17 @@ func test_food_inventory_signals_train_shortfall_and_drill_discount() -> void:
 	assert_eq(int(before_train["gold"]) - int(after_train["gold"]), mercenary_gold)
 	_simulate(world, 11.0)
 	assert_true(trained.size() >= 1, "food-cost mercenary finishes training")
-	# Drill spends the discounted food amount once and returns to queue.
-	var before_drill: Dictionary = world.get_player_resources(PLAYER)
+	# Soldier conversion is rejected even with full resources: nothing is spent,
+	# the Worker stays alive and no drill queue entry is created.
+	var before_reject: Dictionary = world.get_player_resources(PLAYER)
 	var drill_worker: SkirmishUnitEntity = _workers(world, PLAYER)[0]
 	assert_eq(
 		world.request_drill_worker(PLAYER, drill_worker.entity_id, tavern.entity_id, &"unit.mercenary"),
-		{"ok": true, "reason": &"ok"}
+		{"ok": false, "reason": &"cannot_train"}
 	)
-	var after_drill: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(int(before_drill["food"]) - int(after_drill["food"]), ceili(float(mercenary_food) * 0.6), "drill deducts discounted food once")
-	assert_eq(int(before_drill["wood"]) - int(after_drill["wood"]), ceili(float(mercenary_wood) * 0.6))
-	assert_eq(int(before_drill["gold"]) - int(after_drill["gold"]), ceili(float(mercenary_gold) * 0.6))
-	assert_true(world.get_production_queue_entries(tavern.entity_id)[0]["is_drill"])
-	_simulate(world, 8.0)
-	assert_true(trained.size() >= 2, "drilled mercenary completes after discount duration")
-	assert_eq(trained[trained.size() - 1].definition.unit_id, &"unit.mercenary")
+	assert_eq(world.get_player_resources(PLAYER), before_reject, "rejected drill spends nothing")
+	assert_true(drill_worker.is_alive(), "rejected drill keeps worker")
+	assert_true(world.get_production_queue_entries(tavern.entity_id).is_empty(), "rejected drill queues nothing")
 
 
 func test_sheep_slaughter_and_berry_gather_deliver_food_to_town_center() -> void:
@@ -227,7 +224,7 @@ func test_sheep_slaughter_and_berry_gather_deliver_food_to_town_center() -> void
 	if sheep == null:
 		return
 	assert_eq(sheep.get_display_name(), "Sheep")
-	assert_eq(sheep.get_max_amount(), 110)
+	assert_eq(sheep.get_max_amount(), MapBiomeProfile.SHEEP_AMOUNT)
 	assert_eq(sheep.get_stage(), &"alive")
 	var food_before: int = int(world.get_player_resources(PLAYER)["food"])
 	var sheep_amount: int = sheep.get_remaining()
@@ -268,7 +265,7 @@ func test_sheep_slaughter_and_berry_gather_deliver_food_to_town_center() -> void
 	if berry == null:
 		return
 	assert_eq(berry.get_display_name(), "Berry Bush")
-	assert_true(berry.get_max_amount() >= 320 and berry.get_max_amount() <= 380, "berry amount in contract range")
+	assert_true(berry.get_max_amount() >= MapBiomeProfile.BERRY_AMOUNT.x and berry.get_max_amount() <= MapBiomeProfile.BERRY_AMOUNT.y, "berry amount in contract range")
 	var berry_before: int = berry.get_remaining()
 	var food_mid: int = int(world.get_player_resources(PLAYER)["food"])
 	assert_true(world.request_gather(PLAYER, _ids([worker.entity_id]), berry.entity_id), "worker ordered to berry bush")
@@ -423,7 +420,8 @@ func test_food_resource_spawn_variety_and_animal_world_behaviors() -> void:
 		&"boar": "Wild Boar", &"fish": "Fish Shoal",
 	}
 	var expected_amounts: Dictionary = {
-		&"sheep": 110, &"deer": 150, &"boar": 200, &"fish": 400,
+		&"sheep": MapBiomeProfile.SHEEP_AMOUNT, &"deer": MapBiomeProfile.DEER_AMOUNT,
+		&"boar": MapBiomeProfile.BOAR_AMOUNT, &"fish": MapBiomeProfile.FISH_AMOUNT,
 	}
 	for kind: StringName in expected_names.keys():
 		var sample: ResourceNodeEntity = (nodes_by_kind[kind] as Array)[0] as ResourceNodeEntity
@@ -431,7 +429,7 @@ func test_food_resource_spawn_variety_and_animal_world_behaviors() -> void:
 		if expected_amounts.has(kind):
 			assert_eq(sample.get_max_amount(), int(expected_amounts[kind]))
 		else:
-			assert_true(sample.get_max_amount() >= 320 and sample.get_max_amount() <= 380)
+			assert_true(sample.get_max_amount() >= MapBiomeProfile.BERRY_AMOUNT.x and sample.get_max_amount() <= MapBiomeProfile.BERRY_AMOUNT.y)
 	# Deer flees when a unit comes within 3.5 m and stays dry/in bounds.
 	var deer: ResourceNodeEntity = (nodes_by_kind[&"deer"] as Array)[0] as ResourceNodeEntity
 	var workers: Array[SkirmishUnitEntity] = _workers(world, PLAYER)

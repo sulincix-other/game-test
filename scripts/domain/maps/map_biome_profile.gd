@@ -7,13 +7,29 @@ extends RefCounted
 ## 1. Biome tree profiles: how many starting woodline clumps, stragglers and
 ##    scattered clumps each player gets in `meadow`, `forest`, `desert` and
 ##    `swamp` (plus archetype overrides such as small sea islets).
-## 2. Resource scarcity + buildable-space contract: one single high-value home
-##    gold node and one single home stone node per player, a single 6-bush
-##    berry patch, 3 near + 1 far sheep, 1 boar, one 3-deer herd, and a small
-##    sublinear number of single contested neutral gold/stone nodes on the
-##    mid-map ring (AoE2-inspired finite home mines -> expansion/contested
-##    gold mid-game). Wood stacks (2 per player) each occupy one 1x1 tile like
-##    a standing tree.
+## 2. Resource density + amounts referenced to Age of Empires II: Arabia
+##    (DE) starting bases, scaled to our compact maps and AoE-like costs:
+##    - 8 sheep per player: 4 close in a square cluster (inside the 9 m
+##      livestock claim radius) + 2 pairs beyond the clearing, 100 food each
+##      (AoE2: 4 close sheep + 2 distant pairs, 100 food each).
+##    - 2 boars per player, 340 food each (AoE2 boar).
+##    - One 6-bush hexagon berry patch per player, 120-130 food per bush
+##      (AoE2 forage bush 125).
+##    - One 3-deer herd per player, 140 food each (AoE2 Arabia herds are 3-4
+##      deer; kept at 3 for the equilateral herd shape and compact ring fit).
+##    - Multi-node mine clusters like AoE2 Arabia gold/stone piles: 3-node
+##      home gold (700-900 per node -> 2100-2700 total), 2-node home stone
+##      (550-700 per node -> 1100-1400 total), 2-node contested neutral gold
+##      clusters (500-700 per node) and 2-node contested stone clusters
+##      (320-450 per node) on the sublinear mid-map ring. Stone stays scarcer
+##      than gold and all mine stock is finite (no regrow; expansion/contested
+##      mines drive the mid-game like AoE2 Arabia).
+##    - 2 compact starter wood stacks per player on 1x1 tiles (80-110 wood
+##      each, roughly 1.5-2 AoE2 tree yields); standing trees yield 95-135 by
+##      species. Biome tree counts/clump layout stay unchanged (3 woodlines +
+##      stragglers).
+##    - Fish shoals yield 300 food each (down from 400) with a modestly
+##      reduced shoal budget (see FISH_* below).
 
 const BIOME_ORDER: Array[StringName] = [&"meadow", &"forest", &"desert", &"swamp"]
 
@@ -39,20 +55,37 @@ const TREE_PROFILES: Dictionary = {
 		# stragglers + 1 four-tree clump) scaled to the 2x expanded maps.
 		"zones": 2, "zone_radius_scale": 0.96, "trees_per_zone": 8,
 		"stragglers": 6, "extra_clumps": [4], "near_water": true,
+		"wild_zone_scale": 0.75, "wild_grove_scale": 0.75, "wild_grove_size": 4,
 	},
 	&"meadow": {
 		"zones": 3, "zone_radius_scale": 1.0, "trees_per_zone": 16,
 		"stragglers": 6, "extra_clumps": [], "near_water": false,
+		"wild_zone_scale": 1.0, "wild_grove_scale": 1.0, "wild_grove_size": 6,
 	},
 	&"forest": {
 		"zones": 3, "zone_radius_scale": 1.1, "trees_per_zone": 16,
 		"stragglers": 4, "extra_clumps": [10, 10, 10, 10], "near_water": false,
+		"wild_zone_scale": 1.5, "wild_grove_scale": 1.5, "wild_grove_size": 8,
 	},
 	&"swamp": {
 		"zones": 3, "zone_radius_scale": 1.05, "trees_per_zone": 16,
 		"stragglers": 4, "extra_clumps": [8, 8, 8, 8, 8, 8], "near_water": true,
+		"wild_zone_scale": 1.5, "wild_grove_scale": 1.5, "wild_grove_size": 8,
 	},
 }
+
+## Map-wide neutral wild woodland pairs (mirrored about the map centre) and
+## scattered neutral grove pairs that fill outer/mid map regions with
+## purposeful, choppable terrain instead of barren plains. Ocean archetypes
+## keep their compact island layout (0 wild features); scales live in
+## TREE_PROFILES so desert stays sparser than meadow < forest <= swamp.
+const WILD_ZONE_PAIR_BASE: Dictionary = {
+	&"duel": 1, &"four": 2, &"six": 3, &"eight": 5, &"huge": 8,
+}
+const WILD_GROVE_PAIR_BASE: Dictionary = {
+	&"duel": 1, &"four": 2, &"six": 3, &"eight": 5, &"huge": 8,
+}
+const WILD_ZONE_RADIUS_RANGE: Vector2 = Vector2(5.2, 6.2)
 
 ## Archetype overrides for the extra scattered clumps (ocean land is crowded:
 ## sea and the shared island keep at most one clump so home resource rings stay
@@ -93,47 +126,56 @@ const TREE_TILE_SIZE: float = TILE_SIZE
 ## Half diagonal of a tile cell (0.778 m); used to keep whole cells in bounds.
 const TILE_HALF_DIAGONAL: float = TILE_SIZE * 0.70710678
 
-# --- Resource scarcity contract (per player unless noted) -------------------
+# --- Resource density contract (AoE2 Arabia reference; per player) ----------
 const BERRY_PATCH_SIZE: int = 6
-const SHEEP_NEAR_COUNT: int = 3
-const SHEEP_FAR_SINGLES: int = 1
-const BOARS_PER_PLAYER: int = 1
+const SHEEP_NEAR_COUNT: int = 4
+const SHEEP_FAR_PAIRS: int = 2
+const SHEEP_FAR_PAIR_SIZE: int = 2
+const SHEEP_PER_PLAYER: int = SHEEP_NEAR_COUNT + SHEEP_FAR_PAIRS * SHEEP_FAR_PAIR_SIZE
+const BOARS_PER_PLAYER: int = 2
 const DEER_HERD_SIZE: int = 3
-## Gold and stone spawn as SINGLE high-value nodes (one home gold node and one
-## home stone node per player, plus single contested neutral nodes on the
-## mid-map ring) instead of clusters/piles. Values replace the old 3-node gold
-## piles (~1200-1440 home, 1260-1560 contested) and 2-node stone piles
-## (~520-640 home, 480-600 contested) with richer single deposits:
-##   home gold 1500-1800, contested gold 1300-1700,
-##   home stone 950-1250, contested stone 750-1000.
-const GOLD_HOME_CLUSTER: int = 1
-const STONE_HOME_CLUSTER: int = 1
-const CONTESTED_GOLD_CLUSTER: int = 1
-const CONTESTED_STONE_CLUSTER: int = 1
+## Gold and stone spawn as compact multi-node mine clusters (AoE2 Arabia piles)
+## instead of single high-value nodes: 3-node home gold (700-900/node ->
+## 2100-2700 home), 2-node home stone (550-700/node -> 1100-1400 home),
+## 2-node contested gold (500-700/node) and 2-node contested stone
+## (320-450/node). All mines are finite and never regrow; stone total stays
+## strictly below gold total on every map size.
+const GOLD_HOME_CLUSTER: int = 3
+const STONE_HOME_CLUSTER: int = 2
+const CONTESTED_GOLD_CLUSTER: int = 2
+const CONTESTED_STONE_CLUSTER: int = 2
 const WOOD_STACKS_PER_PLAYER: int = 2
 
-const GOLD_HOME_AMOUNT: Vector2i = Vector2i(1500, 1800)
-const GOLD_CONTESTED_AMOUNT: Vector2i = Vector2i(1300, 1700)
-const STONE_HOME_AMOUNT: Vector2i = Vector2i(950, 1250)
-const STONE_CONTESTED_AMOUNT: Vector2i = Vector2i(750, 1000)
-const BERRY_AMOUNT: Vector2i = Vector2i(320, 380)
-const SHEEP_AMOUNT: int = 110
-const BOAR_AMOUNT: int = 200
-const DEER_AMOUNT: int = 150
-const WOOD_STACK_AMOUNT: Vector2i = Vector2i(110, 140)
-const FISH_AMOUNT: int = 400
-## Fish shoal budget: every player gets one home shoal on its dockable
-## shore / lake side, plus a shared home-water bonus of 2 shoals, plus a
-## sublinear contested share (4 base scaled by resource multiplier + 1 per 3
-## extra players); neutral ocean islands add +1 shoal each. Base totals
-## (mainland): duel 12, four 12, six 16, eight 21, huge 22; ocean maps add
-## their neutral-island shoals. Every authored water body gets >= 1 shoal.
-const FISH_HOME_BONUS: int = 2
-const FISH_CONTESTED_BASE: int = 2
-const FISH_MIN_TOTAL: int = 12
+const GOLD_HOME_AMOUNT: Vector2i = Vector2i(700, 900)
+const GOLD_CONTESTED_AMOUNT: Vector2i = Vector2i(500, 700)
+const STONE_HOME_AMOUNT: Vector2i = Vector2i(550, 700)
+const STONE_CONTESTED_AMOUNT: Vector2i = Vector2i(320, 450)
+## Berry bushes yield 120-130 food (AoE2 forage bush 125) with the existing
+## harvest regrow timer as the forage-bush exception to finite nodes.
+const BERRY_AMOUNT: Vector2i = Vector2i(120, 130)
+const SHEEP_AMOUNT: int = 100
+const BOAR_AMOUNT: int = 340
+const DEER_AMOUNT: int = 140
+const WOOD_STACK_AMOUNT: Vector2i = Vector2i(80, 110)
+const FISH_AMOUNT: int = 300
+## Fish shoal budget (AoE2-style modest water food, reduced from the old dense
+## 12+ shoals @ 400): every player gets one home shoal on its dockable shore /
+## lake side, plus FISH_HOME_BONUS=1 shared home-water shoal, plus a sublinear
+## contested share ceil((FISH_CONTESTED_BASE*2 + (players-1)/3) * multiplier)
+## = ceil((2 + (players-1)/3) * mult); neutral ocean islands add +1 shoal each.
+## Raw totals without neutral islands: duel 6 (min), four 9, six 12, eight 16,
+## huge 17; capacity may cap small lakes/ponds. Every authored water body
+## still gets >= 1 shoal.
+const FISH_HOME_BONUS: int = 1
+const FISH_CONTESTED_BASE: int = 1
+const FISH_MIN_TOTAL: int = 6
 ## Minimum fish-to-fish spacing (m) and navigable-water margin (m) used by
-## [MapFishLayout]; shared with the capacity estimate below.
-const FISH_SPACING: float = 2.3
+## [MapFishLayout]; shared with the capacity estimate below. Raised from 2.3 m
+## to 4.5 m (2x wider) so shoals never spawn in tight overlapping packets
+## (user report); ponds >= 5.2 m radius still fit 5 spaced shoals and
+## lakes/ponds are capped by fish_capacity when the budget exceeds their
+## navigable area.
+const FISH_SPACING: float = 4.5
 const FISH_NAV_MARGIN: float = 0.75
 ## Worst-case shoreline wobble factor (1 - 0.07 - 0.04) for capacity estimates.
 const FISH_WOBBLE_MIN: float = 0.89
@@ -146,15 +188,17 @@ const OCEAN_FISH_CAPACITY: int = 999
 ## (except SHEEP_NEAR_BAND below, which is an absolute spawn-anchor distance).
 const WOOD_STACK_BAND: Vector2 = Vector2(2.6, 4.8)
 const BERRY_BAND: Vector2 = Vector2(3.7, 5.6)
-## Absolute anchor-distance band (metres from the spawn camp) for the 3-sheep
-## home cluster. The 3-node cluster ring reach (1.305 m) keeps every starter
-## sheep center 4.9..8.2 m from its spawn: inside LivestockRules.CLAIM_RADIUS
-## (9.0 m) so each nation auto-claims its home cluster at match start. The old
-## clearing-relative offset (3.1..4.2 beyond the 9-14.5 m expanded clearings)
-## pushed centers to 12.1..18.7 m and out of claim range.
+## Absolute anchor-distance band (metres from the spawn camp) for the 4-sheep
+## close cluster (AoE2 Arabia's 4 starting sheep). The 4-node square ring
+## reach (CLUSTER_LINK_SPACING / sqrt(2) ~= 1.598 m; max anchor 8.3 - ring)
+## keeps every starter sheep center 4.6..8.3 m from its spawn: inside
+## LivestockRules.CLAIM_RADIUS (9.0 m) so each nation auto-claims its home
+## cluster at match start, while the hard >= 3.2 m spawn clearance still holds.
 const SHEEP_NEAR_BAND: Vector2 = Vector2(6.2, 6.9)
-const SHEEP_NEAR_RING_REACH: float = 1.305
+const SHEEP_NEAR_RING_REACH: float = 1.598
 const SHEEP_NEAR_MIN_SPAWN_CLEARANCE: float = 3.2
+## Clearing-relative bands for the 2 far sheep pairs, 2 boars, 1 deer herd and
+## the home gold/stone mine clusters.
 const SHEEP_FAR_BAND: Vector2 = Vector2(6.6, 8.6)
 const GOLD_HOME_BAND: Vector2 = Vector2(3.0, 5.2)
 const STONE_HOME_BAND: Vector2 = Vector2(2.9, 4.8)
@@ -383,13 +427,47 @@ static func neutral_island_count(definition: MapDefinition) -> int:
 	return neutral_island_indices(definition).size()
 
 
-## Expected stored forest zone count: one woodline set per spawn plus one
-## neutral woodline per spawn-less ocean island.
+static func _wild_pair_count(definition: MapDefinition, profile: Dictionary, scale_key: String, base: Dictionary) -> int:
+	if definition == null or definition.has_ocean():
+		return 0
+	var size_id: StringName = MapSizePreset.normalize(definition.map_size_id)
+	var pair_base: int = int(base.get(size_id, 1))
+	var scale: float = float(profile.get(scale_key, 1.0))
+	return maxi(1, int(round(float(pair_base) * scale)))
+
+
+## Mirrored neutral wild woodland zone pairs on land maps (0 on ocean maps).
+static func wild_forest_zone_pair_count(definition: MapDefinition, profile: Dictionary = {}) -> int:
+	var resolved: Dictionary = profile if not profile.is_empty() else tree_profile(definition.biome, definition.map_type_id)
+	return _wild_pair_count(definition, resolved, "wild_zone_scale", WILD_ZONE_PAIR_BASE)
+
+
+static func wild_forest_zone_count(definition: MapDefinition, profile: Dictionary = {}) -> int:
+	return wild_forest_zone_pair_count(definition, profile) * 2
+
+
+## Mirrored neutral scatter-grove pairs on land maps (0 on ocean maps).
+static func wild_grove_pair_count(definition: MapDefinition, profile: Dictionary = {}) -> int:
+	var resolved: Dictionary = profile if not profile.is_empty() else tree_profile(definition.biome, definition.map_type_id)
+	return _wild_pair_count(definition, resolved, "wild_grove_scale", WILD_GROVE_PAIR_BASE)
+
+
+static func wild_grove_count(definition: MapDefinition, profile: Dictionary = {}) -> int:
+	return wild_grove_pair_count(definition, profile) * 2
+
+
+static func wild_grove_size(profile: Dictionary) -> int:
+	return maxi(int(profile.get("wild_grove_size", 4)), 2)
+
+
+## Expected stored forest zone count: one woodline set per spawn, one neutral
+## woodline per spawn-less ocean island, plus mirrored wild woodland zones on
+## land maps.
 static func expected_forest_zone_count(definition: MapDefinition) -> int:
 	if definition == null:
 		return 0
 	var profile: Dictionary = tree_profile(definition.biome, definition.map_type_id)
-	return zones_per_player(profile) * definition.get_spawn_count() + neutral_island_count(definition)
+	return zones_per_player(profile) * definition.get_spawn_count() + neutral_island_count(definition) + wild_forest_zone_count(definition, profile)
 
 
 ## Fish shoals a map layout places: the player/multiplier/neutral-island budget
@@ -418,11 +496,13 @@ static func expected_counts(definition: MapDefinition) -> Dictionary:
 	var gold_clusters: int = contested_gold_clusters(players)
 	var stone_clusters: int = contested_stone_clusters(players)
 	var neutral_zones: int = neutral_island_count(definition)
+	var wild_zones: int = wild_forest_zone_count(definition, profile)
+	var wild_groves: int = wild_grove_count(definition, profile) * wild_grove_size(profile)
 	return {
-		&"tree": (int(profile["zones"]) * players + neutral_zones) * int(profile["trees_per_zone"]) + (int(profile["stragglers"]) + _extra_clump_total(profile)) * players,
+		&"tree": (int(profile["zones"]) * players + neutral_zones + wild_zones) * int(profile["trees_per_zone"]) + (int(profile["stragglers"]) + _extra_clump_total(profile)) * players + wild_groves,
 		&"wood": WOOD_STACKS_PER_PLAYER * players,
 		&"berry": BERRY_PATCH_SIZE * players,
-		&"sheep": (SHEEP_NEAR_COUNT + SHEEP_FAR_SINGLES) * players,
+		&"sheep": SHEEP_PER_PLAYER * players,
 		&"boar": BOARS_PER_PLAYER * players,
 		&"deer": DEER_HERD_SIZE * players,
 		&"gold": GOLD_HOME_CLUSTER * players + CONTESTED_GOLD_CLUSTER * gold_clusters,

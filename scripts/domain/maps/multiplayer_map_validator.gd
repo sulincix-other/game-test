@@ -341,21 +341,21 @@ static func _validate_amount(kind: StringName, amount: int, index: int, errors: 
 	var ok: bool = true
 	match kind:
 		&"wood":
-			ok = amount >= 110 and amount <= 140
+			ok = amount >= MapBiomeProfile.WOOD_STACK_AMOUNT.x and amount <= MapBiomeProfile.WOOD_STACK_AMOUNT.y
 		&"sheep":
-			ok = amount == 110
+			ok = amount == MapBiomeProfile.SHEEP_AMOUNT
 		&"stone":
 			ok = amount >= MapBiomeProfile.STONE_CONTESTED_AMOUNT.x and amount <= MapBiomeProfile.STONE_HOME_AMOUNT.y
 		&"gold":
 			ok = amount >= mini(MapBiomeProfile.GOLD_HOME_AMOUNT.x, MapBiomeProfile.GOLD_CONTESTED_AMOUNT.x) and amount <= maxi(MapBiomeProfile.GOLD_HOME_AMOUNT.y, MapBiomeProfile.GOLD_CONTESTED_AMOUNT.y)
 		&"berry":
-			ok = amount >= 320 and amount <= 380
+			ok = amount >= MapBiomeProfile.BERRY_AMOUNT.x and amount <= MapBiomeProfile.BERRY_AMOUNT.y
 		&"deer":
-			ok = amount == 150
+			ok = amount == MapBiomeProfile.DEER_AMOUNT
 		&"boar":
-			ok = amount == 200
+			ok = amount == MapBiomeProfile.BOAR_AMOUNT
 		&"fish":
-			ok = amount == 400
+			ok = amount == MapBiomeProfile.FISH_AMOUNT
 	if not ok:
 		errors.append("%s node %d has invalid amount %d." % [String(kind), index, amount])
 
@@ -431,8 +431,8 @@ static func _validate_clusters(
 			errors.append("spawn %d needs %d wood starter stacks near its base." % [spawn_index + 1, MapBiomeProfile.WOOD_STACKS_PER_PLAYER])
 		if trees < 4:
 			errors.append("spawn %d needs a woodline of at least 4 trees within 20 m." % (spawn_index + 1))
-		if sheep < MapBiomeProfile.SHEEP_NEAR_COUNT + MapBiomeProfile.SHEEP_FAR_SINGLES:
-			errors.append("spawn %d needs %d sheep near its base." % [spawn_index + 1, MapBiomeProfile.SHEEP_NEAR_COUNT + MapBiomeProfile.SHEEP_FAR_SINGLES])
+		if sheep < MapBiomeProfile.SHEEP_PER_PLAYER:
+			errors.append("spawn %d needs %d sheep near its base." % [spawn_index + 1, MapBiomeProfile.SHEEP_PER_PLAYER])
 		if berries < MapBiomeProfile.BERRY_PATCH_SIZE:
 			errors.append("spawn %d needs a %d-bush berry patch." % [spawn_index + 1, MapBiomeProfile.BERRY_PATCH_SIZE])
 		if stone < MapBiomeProfile.STONE_HOME_CLUSTER or gold < MapBiomeProfile.GOLD_HOME_CLUSTER:

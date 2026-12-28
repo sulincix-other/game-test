@@ -255,7 +255,7 @@ func test_authored_test_valley_is_expanded_and_valid() -> void:
 	assert_eq(authored.terrain_subdivisions, 40, "authored terrain subdivisions")
 	assert_eq(authored.mountain_centers.size(), 2, "authored Test Valley has 2 peaks")
 	assert_eq(authored.hill_centers.size(), 2, "authored Test Valley has 2 hills")
-	assert_eq(authored.forest_centers.size(), 6, "authored canonical woodline zones")
+	assert_eq(authored.forest_centers.size(), MapBiomeProfile.expected_forest_zone_count(authored), "authored canonical woodline zones + wild zones")
 	for index: int in range(authored.mountain_centers.size()):
 		assert_true(TerrainShape.is_terrain_blocked(authored, authored.mountain_centers[index].x, authored.mountain_centers[index].y), "peak %d impassable" % index)
 		assert_true(authored.mountain_heights[index] >= 6.0 and authored.mountain_heights[index] <= 12.0, "peak %d snow-cap height" % index)
