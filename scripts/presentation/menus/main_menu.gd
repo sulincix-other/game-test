@@ -2,11 +2,11 @@ class_name MainMenu
 extends Control
 ## Presentation-only main menu for Bannerfall.
 ##
-## Lets the player start a local skirmish against the AI (the only
-## player-facing game mode), adjust Settings or Quit. Headless dedicated-server
-## tooling stays reachable through the --dedicated-server launch flag and the
-## dedicated_server export feature, never as a visible menu card. The menu only
-## emits navigation intent; it never owns gameplay state.
+## Lets the player start a local skirmish against the AI, open the online
+## Multiplayer server browser/lobby, adjust Settings or Quit. Headless
+## dedicated-server tooling stays reachable through the --dedicated-server
+## launch flag and the dedicated_server export feature. The menu only emits
+## navigation intent; it never owns gameplay state.
 ##
 ## Command-line shortcuts (arguments after `--`):
 ##   --skirmish [--nation=<id|random>] [--enemy-nation=<id|random>]
@@ -19,6 +19,7 @@ const SCENE_SKIRMISH: String = "res://scenes/match/skirmish_match.tscn"
 const SCENE_NATION_SELECT: String = "res://scenes/menus/nation_select.tscn"
 const SCENE_CONTENT_GALLERY: String = "res://scenes/bootstrap/content_gallery.tscn"
 const SCENE_DEDICATED_SERVER: String = "res://scenes/server/dedicated_server.tscn"
+const SCENE_SERVER_BROWSER: String = "res://scenes/multiplayer/server_browser.tscn"
 
 const ACTION_NONE: String = "none"
 const ACTION_SKIRMISH: String = "skirmish"
@@ -38,6 +39,7 @@ var _status_is_error: bool = false
 var _refs_ready: bool = false
 
 var _skirmish_button: Button
+var _multiplayer_button: Button
 var _quit_button: Button
 var _settings_button: Button
 var _help_button: Button
@@ -126,6 +128,14 @@ func select_skirmish() -> bool:
 	return true
 
 
+## Opens the online Multiplayer server browser (dedicated skirmish rooms/lobby).
+func select_multiplayer() -> bool:
+	_ensure_refs()
+	_clear_status()
+	_navigate(SCENE_SERVER_BROWSER)
+	return true
+
+
 # ---------------------------------------------------------------------------
 # Settings overlay
 # ---------------------------------------------------------------------------
@@ -202,7 +212,7 @@ func _restore_menu_focus(button: Button) -> void:
 ## Removes keyboard/gamepad focus from the menu buttons while a modal overlay
 ## is open so Enter/Space cannot activate a hidden menu action underneath.
 func _set_menu_buttons_blocked(blocked: bool) -> void:
-	for button: Button in [_skirmish_button, _quit_button, _settings_button, _help_button]:
+	for button: Button in [_skirmish_button, _multiplayer_button, _quit_button, _settings_button, _help_button]:
 		if button != null and is_instance_valid(button):
 			button.focus_mode = Control.FOCUS_NONE if blocked else Control.FOCUS_ALL
 
@@ -425,6 +435,11 @@ func _on_skirmish_pressed() -> void:
 		select_skirmish()
 
 
+func _on_multiplayer_pressed() -> void:
+	if not _is_menu_overlay_open():
+		select_multiplayer()
+
+
 func _on_quit_pressed() -> void:
 	if not _is_menu_overlay_open():
 		get_tree().quit()
@@ -438,6 +453,7 @@ func _ensure_refs() -> void:
 	if _refs_ready:
 		return
 	_skirmish_button = get_node_or_null(^"%SkirmishButton") as Button
+	_multiplayer_button = get_node_or_null(^"%MultiplayerButton") as Button
 	_quit_button = get_node_or_null(^"%QuitButton") as Button
 	_settings_button = get_node_or_null(^"%SettingsButton") as Button
 	if _settings_button == null:
@@ -450,6 +466,8 @@ func _ensure_refs() -> void:
 		push_error("MainMenu: required button/status nodes are missing from main_menu.tscn.")
 		return
 	_skirmish_button.pressed.connect(_on_skirmish_pressed)
+	if _multiplayer_button != null:
+		_multiplayer_button.pressed.connect(_on_multiplayer_pressed)
 	_quit_button.pressed.connect(_on_quit_pressed)
 	if _settings_button != null:
 		_settings_button.pressed.connect(_on_settings_pressed)

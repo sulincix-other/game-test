@@ -424,7 +424,7 @@ mouse_filter = 2
 theme_override_colors/font_color = Color(0.74, 0.78, 0.83, 0.96)
 theme_override_constants/line_spacing = 3
 theme_override_font_sizes/font_size = 15
-text = "Build a settlement from nothing: chop forests for wood, mine stone and gold, farm food, raise camps and barracks, train an army and destroy the enemy Town Center. Bannerfall currently offers Skirmish mode only."
+text = "Build a settlement from nothing: chop forests for wood, mine stone and gold, farm food, raise camps and barracks, train an army and destroy the enemy Town Center. Play locally against the AI or go online in Multiplayer."
 autowrap_mode = 3
 
 [node name="SkirmishDivider" type="ColorRect" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
@@ -659,12 +659,28 @@ theme_override_styles/pressed = SubResource("StylePrimaryPressed")
 theme_override_styles/focus = SubResource("StyleButtonFocus")
 text = "Skirmish vs AI"
 
+[node name="MultiplayerButton" type="Button" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+tooltip_text = "Browse or host online skirmish rooms"
+theme_override_colors/font_color = Color(0.94, 0.86, 0.68, 1)
+theme_override_colors/font_hover_color = Color(1, 0.94, 0.8, 1)
+theme_override_colors/font_pressed_color = Color(0.94, 0.86, 0.68, 1)
+theme_override_colors/font_focus_color = Color(1, 0.94, 0.8, 1)
+theme_override_font_sizes/font_size = 18
+theme_override_styles/normal = SubResource("StyleQuitNormal")
+theme_override_styles/hover = SubResource("StyleSettingsHover")
+theme_override_styles/pressed = SubResource("StyleSettingsPressed")
+theme_override_styles/focus = SubResource("StyleButtonFocus")
+text = "Multiplayer"
+
 [node name="SkirmishCaption" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.66, 0.69, 0.74, 0.92)
 theme_override_font_sizes/font_size = 13
-text = "Pick your nation on the next screen, then face the AI in a local match."
+text = "Skirmish vs AI is local; Multiplayer opens the online room browser and lobby."
 horizontal_alignment = 1
 
 [node name="StatusLabel" type="Label" parent="PageMargin/Page"]

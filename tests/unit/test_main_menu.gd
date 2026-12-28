@@ -135,30 +135,33 @@ func test_menu_builds_required_controls() -> void:
 		return
 
 	var skirmish_button: Button = menu.get_node_or_null("%SkirmishButton") as Button
+	var multiplayer_button: Button = menu.get_node_or_null("%MultiplayerButton") as Button
 	var quit_button: Button = menu.get_node_or_null("%QuitButton") as Button
 	var settings_button: Button = menu.get_node_or_null("%SettingsButton") as Button
 	var help_button: Button = menu.get_node_or_null("%HelpButton") as Button
 	var status_label: Label = menu.get_node_or_null("%StatusLabel") as Label
 	var footer_hint: Label = menu.get_node_or_null("%FooterHintLabel") as Label
 	assert_not_null(skirmish_button, "%SkirmishButton must exist")
+	assert_not_null(multiplayer_button, "%MultiplayerButton must exist")
 	assert_not_null(quit_button, "%QuitButton must exist")
 	assert_not_null(settings_button, "%SettingsButton must exist")
 	assert_not_null(help_button, "%HelpButton must exist")
 	assert_not_null(status_label, "%StatusLabel must exist")
 	assert_not_null(footer_hint, "%FooterHintLabel must exist")
-	if skirmish_button == null or quit_button == null:
+	if skirmish_button == null or multiplayer_button == null or quit_button == null:
 		return
 	if settings_button == null or help_button == null or status_label == null or footer_hint == null:
 		return
 
 	assert_eq(skirmish_button.text, "Skirmish vs AI")
+	assert_eq(multiplayer_button.text, "Multiplayer")
 	assert_eq(quit_button.text, "Quit")
 	assert_eq(settings_button.text, "Settings")
 	assert_eq(help_button.text, "Help")
-	for button: Button in [skirmish_button, quit_button, settings_button, help_button]:
+	for button: Button in [skirmish_button, multiplayer_button, quit_button, settings_button, help_button]:
 		assert_true(button.is_visible_in_tree(), "%s must be visible" % button.name)
 		assert_true(button.focus_mode != Control.FOCUS_NONE, "%s must accept keyboard focus" % button.name)
-	for button: Button in [skirmish_button, quit_button, help_button]:
+	for button: Button in [skirmish_button, multiplayer_button, quit_button, help_button]:
 		assert_true(button.custom_minimum_size.y >= 36.0, "%s needs an adequate target height" % button.name)
 	assert_true(skirmish_button.custom_minimum_size.y >= 52.0, "Primary CTA should be large")
 	assert_true(skirmish_button.get_theme_font_size("font_size") >= 20, "Primary CTA font should be large")
@@ -189,14 +192,15 @@ func test_menu_builds_required_controls() -> void:
 	assert_true(joined.contains("Skirmish vs AI"), "Skirmish heading present")
 	assert_true(joined.contains("SINGLE-PLAYER  ·  SKIRMISH"), "Skirmish kicker present")
 	assert_true(joined.contains("AVAILABLE NOW"), "Mode badge present")
-	assert_true(joined.contains("Bannerfall currently offers Skirmish mode only"), "Copy states Skirmish is the only mode")
+	assert_true(joined.contains("Play locally against the AI or go online in Multiplayer"), "Copy names local Skirmish and online Multiplayer")
 	for feature_title: String in FEATURE_TITLES:
 		assert_not_null(_find_label_with_text(menu, feature_title), "Feature bullet present: %s" % feature_title)
-	assert_null(menu.find_child("MultiplayerCard", true, false), "MultiplayerCard must not exist")
-	assert_null(menu.find_child("OnlineRoomsButton", true, false), "OnlineRoomsButton must not exist")
-	assert_null(menu.find_child("MultiGlyphHost", true, false), "Multiplayer glyph host must not exist")
-	for online_term: String in ["Online Rooms", "ONLINE ROOMS", "Dedicated Server", "MULTIPLAYER", "Browse 1v1 duel rooms"]:
-		assert_false(joined.contains(online_term), "Online Rooms copy must be gone: %s" % online_term)
+	assert_null(menu.find_child("MultiplayerCard", true, false), "Old MultiplayerCard must not exist")
+	assert_null(menu.find_child("OnlineRoomsButton", true, false), "Old OnlineRoomsButton must not exist")
+	assert_null(menu.find_child("MultiGlyphHost", true, false), "Old multiplayer glyph host must not exist")
+	assert_not_null(menu.get_node_or_null("PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/MultiplayerButton"), "Multiplayer button lives inside the mode card")
+	for online_term: String in ["Online Rooms", "ONLINE ROOMS", "Dedicated Server", "Browse 1v1 duel rooms"]:
+		assert_false(joined.contains(online_term), "Old Online Rooms copy must be gone: %s" % online_term)
 	for forbidden: String in [
 		"Host or Join a Duel", "LAN DUEL", "Duel vs Computer", "LOCAL 1v1",
 		"Host Multiplayer Duel", "Join Multiplayer Duel", "HOST ADDRESS", "PORT (",
@@ -251,6 +255,7 @@ func test_layout_fits_1600x900_without_overlap() -> void:
 		"%s/SkirmishFeatureGrid/FeatureFog" % card_prefix,
 		"%s/SkirmishFeatureGrid/FeatureMap" % card_prefix,
 		"%s/SkirmishButton" % card_prefix,
+		"%s/MultiplayerButton" % card_prefix,
 		"%s/SkirmishCaption" % card_prefix,
 		"PageMargin/Page/FooterPanel", "PageMargin/Page/FooterPanel/FooterMargin/FooterHintLabel",
 	]:
@@ -308,9 +313,14 @@ func test_layout_fits_1600x900_without_overlap() -> void:
 	assert_true(single_card.grow(RECT_EPSILON).encloses(skirmish_rect), "Skirmish button stays inside the card")
 	assert_true(skirmish_rect.size.y >= 48.0, "Skirmish button needs adequate height")
 	assert_true(skirmish_rect.size.x >= single_card.size.x - 120.0, "Skirmish CTA spans the wide card")
+	var multiplayer_rect: Rect2 = _global_rect(menu, "%s/MultiplayerButton" % card_prefix)
+	assert_true(single_card.grow(RECT_EPSILON).encloses(multiplayer_rect), "Multiplayer button stays inside the card")
+	assert_true(multiplayer_rect.size.y >= 44.0, "Multiplayer button needs adequate height")
+	assert_true(multiplayer_rect.size.x >= single_card.size.x - 120.0, "Multiplayer button spans the wide card")
+	assert_true(skirmish_rect.end.y <= multiplayer_rect.position.y + RECT_EPSILON, "Multiplayer sits below Skirmish CTA")
 	var caption_rect: Rect2 = _global_rect(menu, "%s/SkirmishCaption" % card_prefix)
 	assert_true(single_card.grow(RECT_EPSILON).encloses(caption_rect), "Caption stays inside the card")
-	assert_true(skirmish_rect.end.y <= caption_rect.position.y + RECT_EPSILON, "Caption sits below the CTA")
+	assert_true(multiplayer_rect.end.y <= caption_rect.position.y + RECT_EPSILON, "Caption sits below the Multiplayer button")
 
 
 func test_layout_fits_1280x720_without_overlap() -> void:
@@ -343,6 +353,7 @@ func test_layout_fits_1280x720_without_overlap() -> void:
 		"%s/SkirmishDescription" % card_prefix,
 		"%s/SkirmishFeatureGrid" % card_prefix,
 		"%s/SkirmishButton" % card_prefix,
+		"%s/MultiplayerButton" % card_prefix,
 		"%s/SkirmishCaption" % card_prefix,
 		"PageMargin/Page/FooterPanel/FooterMargin/FooterHintLabel",
 	]:
@@ -367,9 +378,11 @@ func test_layout_fits_1280x720_without_overlap() -> void:
 	assert_true(single_card.size.y >= 380.0 * expected_scale - RECT_EPSILON, "HD: hero card keeps its height")
 	assert_true(_global_rect(menu, "%s/SkirmishButton" % card_prefix).size.y >= 48.0 * expected_scale - RECT_EPSILON,
 		"HD: Skirmish CTA keeps a usable target height")
+	assert_true(_global_rect(menu, "%s/MultiplayerButton" % card_prefix).size.y >= 44.0 * expected_scale - RECT_EPSILON,
+		"HD: Multiplayer button keeps a usable target height")
 	var hd_grid: GridContainer = menu.get_node_or_null("%s/SkirmishFeatureGrid" % card_prefix) as GridContainer
 	assert_true(hd_grid != null and hd_grid.get_child_count() == 6, "HD: all six feature bullets stay rendered")
-	assert_null(menu.find_child("MultiplayerCard", true, false), "HD: no multiplayer card")
+	assert_null(menu.find_child("MultiplayerCard", true, false), "HD: old multiplayer card stays removed")
 	await _ensure_window_size(WINDOW_SIZE)
 
 
@@ -400,7 +413,13 @@ func test_skirmish_button_exists_and_fits_layout() -> void:
 	var joined: String = "\n".join(label_texts)
 	assert_true(joined.contains("Skirmish vs AI"), "Skirmish heading present")
 	assert_true(joined.contains("Build a settlement from nothing"), "Skirmish description explains the mode")
-	assert_true(joined.contains("Bannerfall currently offers Skirmish mode only"), "Description names Skirmish as the only mode")
+	assert_true(joined.contains("Play locally against the AI or go online in Multiplayer"), "Description names both local Skirmish and online Multiplayer")
+	var multiplayer_button: Button = menu.get_node_or_null("%MultiplayerButton") as Button
+	assert_not_null(multiplayer_button, "Multiplayer button exists beside Skirmish")
+	if multiplayer_button != null:
+		assert_true(multiplayer_button.is_visible_in_tree(), "Multiplayer button visible")
+		assert_eq(multiplayer_button.text, "Multiplayer")
+		assert_true(multiplayer_button.focus_mode != Control.FOCUS_NONE, "Multiplayer accepts keyboard focus")
 	var focus_owner: Control = menu.get_viewport().gui_get_focus_owner()
 	assert_eq(focus_owner, skirmish_button, "Skirmish vs AI keeps initial focus")
 
@@ -428,36 +447,43 @@ func test_select_skirmish_navigates_without_touching_network_config() -> void:
 	assert_eq(NetworkLaunchConfig.port, 9000)
 
 
-func test_online_rooms_entry_is_removed_and_backend_scenes_stay_internal() -> void:
+func test_multiplayer_button_opens_server_browser_and_backend_scenes_stay_available() -> void:
 	var menu: MainMenu = await _spawn_menu()
 	if menu == null:
 		return
-	# No Online Rooms card, button, glyph or navigation helper remains in the menu.
-	assert_null(menu.find_child("MultiplayerCard", true, false), "MultiplayerCard is gone")
-	assert_null(menu.find_child("OnlineRoomsButton", true, false), "OnlineRoomsButton is gone")
-	assert_null(menu.find_child("MultiGlyphHost", true, false), "Multiplayer glyph is gone")
+	# Old Online Rooms card/button/glyph stay gone; the new Multiplayer button replaces them.
+	assert_null(menu.find_child("MultiplayerCard", true, false), "Old MultiplayerCard is gone")
+	assert_null(menu.find_child("OnlineRoomsButton", true, false), "Old OnlineRoomsButton is gone")
+	assert_null(menu.find_child("MultiGlyphHost", true, false), "Old multiplayer glyph is gone")
 	assert_false(menu.has_method("select_server_rooms"), "MainMenu no longer exposes select_server_rooms")
 	var constants: Dictionary = (menu.get_script() as GDScript).get_script_constant_map()
-	assert_false(constants.has("SCENE_SERVER_BROWSER"), "MainMenu no longer references the server browser scene")
+	assert_true(constants.has("SCENE_SERVER_BROWSER"), "MainMenu references the server browser scene")
+	assert_eq(MainMenu.SCENE_SERVER_BROWSER, SERVER_BROWSER_SCENE_PATH)
 	var focusable: Array[String] = []
 	for node: Node in menu.find_children("*", "Button", true, false):
 		if (node as Button).is_visible_in_tree():
 			focusable.append(String(node.name))
 	focusable.sort()
-	assert_eq(focusable, ["HelpButton", "QuitButton", "SettingsButton", "SkirmishButton"] as Array[String],
-		"Only Skirmish, Help, Settings and Quit buttons are visible on the menu")
+	assert_eq(focusable, ["HelpButton", "MultiplayerButton", "QuitButton", "SettingsButton", "SkirmishButton"] as Array[String],
+		"Visible menu buttons: Skirmish, Multiplayer, Help, Settings and Quit")
 	assert_eq(menu.get_status_text(), "")
 	assert_false(menu.is_status_error())
-
-	# The dedicated-server scenes stay in the repository as internal tooling.
+	assert_true(menu.select_multiplayer(), "select_multiplayer is accepted")
+	assert_eq(_emitted_paths, [SERVER_BROWSER_SCENE_PATH] as Array[String], "Multiplayer opens the server browser")
+	_emitted_paths.clear()
+	var multiplayer_button: Button = menu.get_node("%MultiplayerButton") as Button
+	multiplayer_button.pressed.emit()
+	assert_eq(_emitted_paths, [SERVER_BROWSER_SCENE_PATH] as Array[String], "Multiplayer button opens the server browser")
+	# The multiplayer backend scenes stay present for the browser/lobby/match flow.
 	for internal_scene: String in [
 		SERVER_BROWSER_SCENE_PATH,
 		"res://scenes/menus/skirmish_lobby.tscn",
+		"res://scenes/match/network_skirmish_match.tscn",
 		DEDICATED_SERVER_SCENE_PATH,
 		"res://scenes/match/dedicated_duel.tscn",
 	]:
-		assert_true(ResourceLoader.exists(internal_scene), "Internal tooling scene still exists: %s" % internal_scene)
-	# Dedicated-server feature builds and the CLI flag still route without the menu card.
+		assert_true(ResourceLoader.exists(internal_scene), "Multiplayer scene still exists: %s" % internal_scene)
+	# Dedicated-server feature builds and the CLI flag still route as tooling.
 	var dedicated: Dictionary = MainMenu.parse_launch_args(PackedStringArray(["--dedicated-server", "--port=7123"]))
 	assert_eq(dedicated.action, MainMenu.ACTION_DEDICATED_SERVER, "--dedicated-server stays available as tooling")
 	assert_eq(MainMenu.SCENE_DEDICATED_SERVER, DEDICATED_SERVER_SCENE_PATH)
@@ -468,13 +494,14 @@ func test_keyboard_focus_order_covers_top_bar_controls_and_skirmish() -> void:
 	if menu == null:
 		return
 	var skirmish_button: Button = menu.get_node("%SkirmishButton") as Button
+	var multiplayer_button: Button = menu.get_node("%MultiplayerButton") as Button
 	var help_button: Button = menu.get_node("%HelpButton") as Button
 	var settings_button: Button = menu.get_node("%SettingsButton") as Button
 	var quit_button: Button = menu.get_node("%QuitButton") as Button
 	var viewport: Viewport = menu.get_viewport()
 	assert_eq(viewport.gui_get_focus_owner(), skirmish_button, "Skirmish CTA owns initial focus")
 	var visited: Array[Button] = [skirmish_button]
-	for _step: int in range(3):
+	for _step: int in range(4):
 		await _push_key(KEY_TAB)
 		var owner: Control = viewport.gui_get_focus_owner()
 		assert_true(owner is Button, "Tab focus lands on a menu button")
@@ -486,9 +513,10 @@ func test_keyboard_focus_order_covers_top_bar_controls_and_skirmish() -> void:
 	for button: Button in visited:
 		names.append(String(button.name))
 	names.sort()
-	var expected: Array[String] = ["HelpButton", "QuitButton", "SettingsButton", "SkirmishButton"]
+	var expected: Array[String] = ["HelpButton", "MultiplayerButton", "QuitButton", "SettingsButton", "SkirmishButton"]
 	expected.sort()
-	assert_eq(names, expected, "Tab reaches Help, Settings, Quit and Skirmish exactly once per cycle")
+	assert_eq(names, expected, "Tab reaches Help, Settings, Quit, Skirmish and Multiplayer exactly once per cycle")
+	assert_true(visited.has(multiplayer_button), "Multiplayer button is keyboard reachable")
 	assert_true(visited.has(help_button) and visited.has(settings_button) and visited.has(quit_button),
 		"Top-bar Help, Settings and Quit are keyboard reachable")
 	# Enter on the focused Skirmish CTA activates it.

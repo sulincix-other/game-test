@@ -195,13 +195,22 @@ func test_main_menu_has_no_online_rooms_entry_and_browser_stays_internal() -> vo
 	await wait_physics_frames(3)
 	var emitted: Array[String] = []
 	menu.navigation_requested.connect(func(scene_path: String) -> void: emitted.append(scene_path))
-	# Skirmish is the only player-facing mode: no Online Rooms card/button and
-	# no programmatic entry point on MainMenu.
-	assert_null(menu.find_child("MultiplayerCard", true, false), "MultiplayerCard removed")
-	assert_null(menu.find_child("OnlineRoomsButton", true, false), "OnlineRoomsButton removed")
-	assert_false(menu.has_method("select_server_rooms"), "MainMenu has no server browser navigation helper")
+	# Old Online Rooms card stays removed; the new Multiplayer button opens the
+	# server browser (host/join dedicated skirmish rooms and lobby).
+	assert_null(menu.find_child("MultiplayerCard", true, false), "Old MultiplayerCard removed")
+	assert_null(menu.find_child("OnlineRoomsButton", true, false), "Old OnlineRoomsButton removed")
+	assert_false(menu.has_method("select_server_rooms"), "Old select_server_rooms helper stays removed")
 	var constants: Dictionary = (menu.get_script() as GDScript).get_script_constant_map()
-	assert_false(constants.has("SCENE_SERVER_BROWSER"), "MainMenu does not reference the server browser scene")
+	assert_true(constants.has("SCENE_SERVER_BROWSER"), "MainMenu references the server browser scene")
+	assert_eq(MainMenu.SCENE_SERVER_BROWSER, "res://scenes/multiplayer/server_browser.tscn")
+	var multiplayer_button: Button = menu.get_node_or_null("%MultiplayerButton") as Button
+	assert_not_null(multiplayer_button, "MultiplayerButton exists")
+	if multiplayer_button != null:
+		DedicatedConnectionState.reset()
+		multiplayer_button.pressed.emit()
+		await wait_physics_frames(2)
+		assert_eq(emitted, [MainMenu.SCENE_SERVER_BROWSER] as Array[String], "Multiplayer opens the server browser")
+		emitted.clear()
 	# Clicking the Skirmish button still opens nation select with no network intent.
 	var skirmish_button: Button = menu.get_node_or_null("%SkirmishButton") as Button
 	assert_not_null(skirmish_button, "SkirmishButton stays the primary mode entry")

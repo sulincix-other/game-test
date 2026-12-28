@@ -93,10 +93,19 @@ func test_menu_ornaments_glyphs_and_style_hierarchy() -> void:
 		if glyph != null:
 			assert_greater(glyph.size.x, 30.0, "glyph has visible size")
 			assert_greater(glyph.size.y, 30.0, "glyph has visible height")
-	# Online Rooms card and its glyph are gone; only the Skirmish card remains.
-	assert_null(menu.get_node_or_null("PageMargin/Page/Body/MultiplayerCard"), "multiplayer card removed")
-	assert_null(menu.get_node_or_null("%OnlineRoomsButton"), "online rooms button removed")
+	# Old Online Rooms card and glyph are gone; the Skirmish card carries the
+	# local Skirmish CTA plus the Multiplayer option button.
+	assert_null(menu.get_node_or_null("PageMargin/Page/Body/MultiplayerCard"), "old multiplayer card removed")
+	assert_null(menu.get_node_or_null("%OnlineRoomsButton"), "old online rooms button removed")
 	assert_eq((menu.get_node("PageMargin/Page/Body") as Node).get_child_count(), 1, "Body holds a single mode card")
+	var multiplayer_button: Button = menu.get_node_or_null("%MultiplayerButton") as Button
+	assert_not_null(multiplayer_button, "Multiplayer button exists in the mode card")
+	if multiplayer_button != null:
+		assert_eq(multiplayer_button.text, "Multiplayer")
+		for state_name: String in ["normal", "hover", "pressed", "focus"]:
+			assert_true(multiplayer_button.get_theme_stylebox(state_name) is StyleBoxFlat, "Multiplayer has flat %s style" % state_name)
+		assert_true(multiplayer_button.is_visible_in_tree(), "Multiplayer button visible")
+		assert_true(multiplayer_button.get_theme_font_size("font_size") < (menu.get_node("%SkirmishButton") as Button).get_theme_font_size("font_size"), "Multiplayer stays secondary to the gold Skirmish CTA")
 	# Primary gold CTA vs slate secondary buttons.
 	var skirmish: Button = menu.get_node("%SkirmishButton") as Button
 	var quit_button: Button = menu.get_node("%QuitButton") as Button
