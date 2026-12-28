@@ -461,13 +461,7 @@ static func _footprint_text(definition: BuildingDefinition) -> String:
 
 
 static func _building_research_names(building_id: StringName) -> Array[String]:
-	var names: Array[String] = []
-	for tech_id: StringName in SkirmishContentRegistry.get_technology_ids():
-		var tech: TechnologyDefinition = SkirmishContentRegistry.get_technology_definition(tech_id)
-		if tech != null and tech.required_building == building_id:
-			names.append(InspectContentFormat.tech_name(tech_id))
-	return names
-
+	return InspectBuildingTierInfo.research_names(building_id)
 
 static func _building_function_rows(definition: BuildingDefinition) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
@@ -484,6 +478,7 @@ static func _building_function_rows(definition: BuildingDefinition) -> Array[Dic
 		train_names.append(InspectContentFormat.unit_name(unit_id))
 	if not train_names.is_empty():
 		rows.append(_row("Trains", ", ".join(train_names)))
+	rows.append_array(InspectBuildingTierInfo.function_rows(definition))
 	var research_names: Array[String] = _building_research_names(definition.building_id)
 	if not research_names.is_empty():
 		rows.append(_row("Researches", ", ".join(research_names)))
@@ -543,6 +538,7 @@ static func _build_building(building_id: StringName, target: Dictionary) -> Dict
 			upgrade_rows.append(_row("Status", upgrade_status))
 		sections.append(_section("upgrade", "UPGRADE", upgrade_rows, "Upgrades this building in place."))
 	var cost: Dictionary = InspectContentFormat.effective_cost(target, definition.get_cost())
+	var display_name: String = definition.display_name.strip_edges() if not definition.display_name.strip_edges().is_empty() else InspectContentFormat.building_name(building_id)
 	var prereq_names: Array[String] = []
 	for prereq_id: StringName in definition.prerequisite_buildings:
 		prereq_names.append(InspectContentFormat.building_name(prereq_id))
@@ -557,6 +553,7 @@ static func _build_building(building_id: StringName, target: Dictionary) -> Dict
 		_row("Age", InspectContentFormat.unlock_age_text(definition.building_id)),
 		_row("Nation", InspectContentFormat.owner_nation_name(definition.building_id)),
 	]
+	build_rows.append_array(InspectBuildingTierInfo.construction_rows(definition, display_name))
 	if not definition.tags.is_empty():
 		var tag_names: Array[String] = []
 		for tag: StringName in definition.tags:
@@ -584,11 +581,13 @@ static func _build_building(building_id: StringName, target: Dictionary) -> Dict
 			_row("Armor type", String(definition.armor_type).capitalize()),
 		]
 		sections.append(_section("defense", "DEFENSE", defense_rows))
-	var display_name: String = definition.display_name.strip_edges() if not definition.display_name.strip_edges().is_empty() else InspectContentFormat.building_name(building_id)
 	var summary: String = definition.role_summary.strip_edges()
 	if summary.is_empty():
 		summary = "%s is a %s structure." % [display_name, "buildable" if definition.buildable else "upgrade-only"]
 	var subtitle: String = "Building · %s" % ("Buildable" if definition.buildable else "Upgrade only")
+	var tier_subtitle: String = InspectBuildingTierInfo.subtitle(definition)
+	if not tier_subtitle.is_empty():
+		subtitle = "Building · %s" % tier_subtitle
 	return _page(
 		&"building", String(definition.building_id), "BUILDING", display_name, subtitle, summary,
 		definition.building_id, sections

@@ -1,8 +1,8 @@
 # Building Tiers — World / HUD / Inspect / AI Patch Snippets
 
-Bu dosya, `docs/integration/building_tiers.md` kapsamındaki kademe sisteminin
-ECONOMY-CONDITIONS çalışması bittikten sonra uygulanacak hazır entegrasyon
-snippet'lerini içerir. Kademe verisi, `BuildingDefinition.tier_level`, registry
+**DURUM: UYGULANDI (GARRISON-ALARM sonrası).** Bu dosya, `docs/integration/building_tiers.md`
+kapsamındaki kademe sistemi için hazırlanan ve artık uygulanmış entegrasyon
+snippet'lerini tarihsel referans olarak içerir. Kademe verisi, `BuildingDefinition.tier_level`, registry
 doğrulaması, `get_building_family_ids()`, bina görseli ve testler zaten
 uygulanmıştır; bu dosya yalnızca eşzamanlı sahiplenilmiş dosyalara dokunacak
 yamaları tarif eder.

@@ -41,7 +41,7 @@ const FAMILIES: Dictionary = {
 }
 
 
-func _create_world() -> SkirmishWorld:
+func _create_world(ai_enabled: bool = false) -> SkirmishWorld:
 	var map_scene: PackedScene = load("res://scenes/maps/test_valley.tscn") as PackedScene
 	var map: TestValleyMap = map_scene.instantiate() as TestValleyMap
 	add_root_node(map)
@@ -50,7 +50,7 @@ func _create_world() -> SkirmishWorld:
 	world.name = "BuildingTiersWorld"
 	add_root_node(world)
 	world.configure(map)
-	world.set_ai_enabled(false)
+	world.set_ai_enabled(ai_enabled)
 	world.start_match()
 	world.set_physics_process(false)
 	return world
@@ -75,22 +75,22 @@ func _clear_resources(world: SkirmishWorld, player_id: int = PLAYER) -> void:
 	inventory.spend(inventory.get_snapshot())
 
 
-func _force_age_order(world: SkirmishWorld, target_order: int) -> void:
-	_stock(world)
+func _force_age_order(world: SkirmishWorld, target_order: int, player_id: int = PLAYER) -> void:
+	_stock(world, player_id)
 	var age_service: AgeService = world.get_age_service()
 	var guard: int = 0
-	while age_service.get_current_age_order(PLAYER) < target_order and guard < 5:
+	while age_service.get_current_age_order(player_id) < target_order and guard < 5:
 		guard += 1
-		var next_age: AgeDefinition = age_service.get_next_age_definition(PLAYER)
+		var next_age: AgeDefinition = age_service.get_next_age_definition(player_id)
 		if next_age == null:
 			return
 		var completed: Array[StringName] = []
 		for required_id: StringName in next_age.required_buildings:
 			completed.append(required_id)
-		if not bool(age_service.start_advance(PLAYER, completed).get("ok", false)):
+		if not bool(age_service.start_advance(player_id, completed).get("ok", false)):
 			return
 		_simulate(world, next_age.advance_time_seconds + 0.2)
-	_stock(world)
+	_stock(world, player_id)
 
 
 func _find_open_spot(world: SkirmishWorld, building_id: StringName, clearance: float = 3.0) -> Vector3:
@@ -127,12 +127,14 @@ func _find_open_spot(world: SkirmishWorld, building_id: StringName, clearance: f
 	return Vector3.INF
 
 
-func _spawn(world: SkirmishWorld, building_id: StringName, constructed: bool = true) -> BuildingEntity:
+func _spawn(
+	world: SkirmishWorld, building_id: StringName, constructed: bool = true, player_id: int = PLAYER
+) -> BuildingEntity:
 	var spot: Vector3 = _find_open_spot(world, building_id)
 	assert_true(spot.is_finite(), "open spot for %s" % String(building_id))
 	if not spot.is_finite():
 		return null
-	var building: BuildingEntity = world._spawn_building(PLAYER, building_id, spot, constructed)
+	var building: BuildingEntity = world._spawn_building(player_id, building_id, spot, constructed)
 	assert_not_null(building, "%s spawned" % String(building_id))
 	return building
 
@@ -599,3 +601,206 @@ func test_archery_and_stable_instances_chain_independently() -> void:
 			_assert_train(world, first, unit_id, true, &"")
 			_assert_train(world, second, unit_id, false, &"cannot_train")
 		assert_eq(StringName(world.get_upgrade_options(second_id, PLAYER)[0]["target_id"]), tier3_id, "%s second can continue to elite" % String(base_id))
+
+
+func test_world_family_aware_requirements_research_and_age_advance() -> void:
+	var world: SkirmishWorld = await _create_world()
+	var families: Array = [
+		[&"building.barracks", &"building.barracks_veteran", &"building.barracks_elite"],
+		[&"building.archery_range", &"building.archery_range_veteran", &"building.archery_range_elite"],
+		[&"building.stable", &"building.stable_veteran", &"building.stable_elite"],
+	]
+	for raw_family: Variant in families:
+		var family: Array = raw_family as Array
+		var base_id: StringName = family[0] as StringName
+		var base_techs: Array[StringName] = world.get_technologies_for_building(base_id)
+		assert_false(base_techs.is_empty(), "%s hosts technologies" % String(base_id))
+		for raw_member: Variant in family:
+			var member_id: StringName = raw_member as StringName
+			assert_eq(world.get_technologies_for_building(member_id), base_techs, "%s lists family technologies" % String(member_id))
+	assert_true(world.get_technologies_for_building(&"building.barracks_elite").has(&"tech.conscription"), "Elite Barracks lists Conscription")
+	assert_true(world.get_technologies_for_building(&"building.archery_range_elite").has(&"tech.fletching"), "Elite Archery Range lists Fletching")
+	assert_true(world.get_technologies_for_building(&"building.stable_elite").has(&"tech.husbandry"), "Elite Stable lists Husbandry")
+	assert_false(world.get_technologies_for_building(&"building.barracks_elite").has(&"tech.fletching"), "cross-family tech never leaks")
+	assert_false(world.get_technologies_for_building(&"building.archery_range_elite").has(&"tech.conscription"), "cross-family tech never leaks")
+	assert_false(world.get_technologies_for_building(&"building.stable_elite").has(&"tech.fletching"), "cross-family tech never leaks")
+	assert_false(world.get_technologies_for_building(&"building.barracks_elite").has(&"tech.husbandry"), "cross-family tech never leaks")
+	# Direct TechnologyService family path (Fletching/Husbandry have no tech prereqs).
+	var tech_service: TechnologyService = world.get_technology_service()
+	for tiered_id: StringName in [&"building.archery_range_veteran", &"building.archery_range_elite"]:
+		assert_eq(tech_service.can_start_research(PLAYER, &"tech.fletching", [tiered_id]), {"ok": true, "reason": &"ok"}, "%s hosts Fletching" % String(tiered_id))
+	for tiered_id: StringName in [&"building.stable_veteran", &"building.stable_elite"]:
+		assert_eq(tech_service.can_start_research(PLAYER, &"tech.husbandry", [tiered_id]), {"ok": true, "reason": &"ok"}, "%s hosts Husbandry" % String(tiered_id))
+	for wrong_family_id: StringName in [&"building.barracks_elite", &"building.stable_elite"]:
+		assert_eq(tech_service.can_start_research(PLAYER, &"tech.fletching", [wrong_family_id]), {"ok": false, "reason": &"missing_building"}, "%s cannot host Fletching" % String(wrong_family_id))
+	for wrong_family_id: StringName in [&"building.barracks_elite", &"building.archery_range_elite"]:
+		assert_eq(tech_service.can_start_research(PLAYER, &"tech.husbandry", [wrong_family_id]), {"ok": false, "reason": &"missing_building"}, "%s cannot host Husbandry" % String(wrong_family_id))
+	# Feudal setup: direct AgeService Castle check accepts tier-family ids only.
+	_force_age_order(world, 2)
+	assert_eq(world.get_current_age(PLAYER), &"age.feudal")
+	var age_service: AgeService = world.get_age_service()
+	assert_eq(age_service.can_start_advance(PLAYER, [&"building.barracks_veteran", &"building.blacksmith"]), {"ok": true, "reason": &"ok"}, "Veteran Barracks satisfies Castle age requirement")
+	assert_eq(age_service.can_start_advance(PLAYER, [&"building.barracks_elite", &"building.blacksmith"]), {"ok": true, "reason": &"ok"}, "Elite Barracks satisfies Castle age requirement")
+	assert_eq(age_service.can_start_advance(PLAYER, [&"building.archery_range_elite", &"building.blacksmith"]), {"ok": false, "reason": &"missing_building"}, "Archery Range family never satisfies Barracks requirement")
+	assert_eq(age_service.can_start_advance(PLAYER, [&"building.stable_elite", &"building.blacksmith"]), {"ok": false, "reason": &"missing_building"}, "Stable family never satisfies Barracks requirement")
+	# World Castle advance with only an upgraded Barracks (no base Barracks entity).
+	_stock(world)
+	var barracks: BuildingEntity = _spawn(world, &"building.barracks")
+	var blacksmith: BuildingEntity = _spawn(world, &"building.blacksmith")
+	assert_not_null(barracks, "barracks spawned")
+	assert_not_null(blacksmith, "blacksmith spawned")
+	if barracks == null or blacksmith == null:
+		return
+	assert_eq(world.request_upgrade_building(PLAYER, barracks.entity_id), {"ok": true, "reason": &"ok"})
+	_simulate(world, world.get_upgrade_time(barracks.entity_id, &"building.barracks_veteran") + 0.2)
+	assert_eq(barracks.definition.building_id, &"building.barracks_veteran")
+	assert_eq(world.can_advance_age(PLAYER), {"ok": true, "reason": &"ok"}, "Veteran Barracks satisfies world Castle requirement")
+	var castle_age: AgeDefinition = world.get_next_age_definition(PLAYER)
+	assert_eq(world.request_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
+	_simulate(world, castle_age.advance_time_seconds + 0.2)
+	assert_eq(world.get_current_age(PLAYER), &"age.castle")
+	_stock(world)
+	assert_eq(world.request_upgrade_building(PLAYER, barracks.entity_id), {"ok": true, "reason": &"ok"})
+	_simulate(world, world.get_upgrade_time(barracks.entity_id, &"building.barracks_elite") + 0.2)
+	assert_eq(barracks.definition.building_id, &"building.barracks_elite")
+	var workshop: BuildingEntity = _spawn(world, &"building.workshop")
+	assert_not_null(workshop, "workshop spawned")
+	assert_eq(world.can_advance_age(PLAYER), {"ok": true, "reason": &"ok"}, "Elite Barracks satisfies world Imperial requirement")
+	assert_true(world.get_missing_prerequisites(PLAYER, &"building.archery_range").is_empty(), "Elite Barracks satisfies Archery Range prerequisite")
+	# Research Barracks-hosted Conscription from Elite Barracks with no base Barracks.
+	_stock(world)
+	assert_eq(world.request_research(PLAYER, &"tech.bronze_weapons"), {"ok": true, "reason": &"ok"})
+	_simulate(world, world.get_technology_definition(&"tech.bronze_weapons").research_time_seconds + 0.2)
+	assert_true(world.get_researched_technologies(PLAYER).has(&"tech.bronze_weapons"))
+	assert_eq(world.can_research(PLAYER, &"tech.conscription"), {"ok": true, "reason": &"ok"}, "Elite Barracks hosts Conscription")
+	assert_eq(world.request_research(PLAYER, &"tech.conscription"), {"ok": true, "reason": &"ok"})
+	_simulate(world, world.get_technology_definition(&"tech.conscription").research_time_seconds + 0.2)
+	assert_true(world.get_researched_technologies(PLAYER).has(&"tech.conscription"))
+	# Archery Range and Stable families likewise host their base research.
+	for spec: Array in [
+		[&"building.archery_range", &"tech.fletching"],
+		[&"building.stable", &"tech.husbandry"],
+	]:
+		var base_id: StringName = spec[0] as StringName
+		var tech_id: StringName = spec[1] as StringName
+		_stock(world)
+		var base_building: BuildingEntity = _spawn(world, base_id)
+		assert_not_null(base_building, "%s spawned" % String(base_id))
+		if base_building == null:
+			continue
+		for tier_target: StringName in [
+			SkirmishContentRegistry.get_building_definition(base_id).upgrades_to,
+			SkirmishContentRegistry.get_building_definition(SkirmishContentRegistry.get_building_definition(base_id).upgrades_to).upgrades_to,
+		]:
+			_stock(world)
+			assert_eq(world.request_upgrade_building(PLAYER, base_building.entity_id, tier_target), {"ok": true, "reason": &"ok"}, "%s upgrade %s" % [String(base_id), String(tier_target)])
+			_simulate(world, world.get_upgrade_time(base_building.entity_id, tier_target) + 0.2)
+		assert_true(String(base_building.definition.building_id).ends_with("_elite"), "%s reached Elite tier" % String(base_id))
+		_stock(world)
+		assert_eq(world.can_research(PLAYER, tech_id), {"ok": true, "reason": &"ok"}, "%s hosts %s" % [String(base_building.definition.building_id), String(tech_id)])
+		assert_eq(world.request_research(PLAYER, tech_id), {"ok": true, "reason": &"ok"})
+		_simulate(world, world.get_technology_definition(tech_id).research_time_seconds + 0.2)
+		assert_true(world.get_researched_technologies(PLAYER).has(tech_id), "%s researched from Elite tier" % String(tech_id))
+
+
+func _run_ai_until(world: SkirmishWorld, max_iterations: int, done: Callable) -> void:
+	var iterations: int = 0
+	while iterations < max_iterations and not world.is_match_over():
+		iterations += 1
+		world.advance(0.5)
+		if iterations % 20 == 0:
+			_stock(world, ENEMY)
+		if bool(done.call()):
+			return
+
+
+func _enemy_tier_for(world: SkirmishWorld, entity_id: int) -> int:
+	var building: BuildingEntity = world.get_building_by_id(entity_id)
+	if building == null or building.definition == null:
+		return 0
+	return building.definition.tier_level
+
+
+func test_ai_upgrades_production_buildings_and_trains_strong_units() -> void:
+	var world: SkirmishWorld = await _create_world()
+	_stock(world, PLAYER)
+	for building: BuildingEntity in world.get_buildings(PLAYER):
+		if building.definition != null and building.definition.building_id == &"building.town_center":
+			building.get_state().upgrade_max_health(10000000.0)
+	_force_age_order(world, 2, ENEMY)
+	assert_eq(world.get_current_age(ENEMY), &"age.feudal")
+	_clear_resources(world, ENEMY)
+	_stock(world, ENEMY)
+	var barracks: BuildingEntity = _spawn(world, &"building.barracks", true, ENEMY)
+	var archery: BuildingEntity = _spawn(world, &"building.archery_range", true, ENEMY)
+	var stable: BuildingEntity = _spawn(world, &"building.stable", true, ENEMY)
+	if barracks == null or archery == null or stable == null:
+		return
+	var tracked_ids: Array[int] = [barracks.entity_id, archery.entity_id, stable.entity_id]
+	var trained_units: Array[StringName] = []
+	world.unit_trained.connect(func(unit: SkirmishUnitEntity) -> void:
+		if unit.owner_player_id == ENEMY and unit.definition != null:
+			if not trained_units.has(unit.definition.unit_id):
+				trained_units.append(unit.definition.unit_id))
+	world.set_ai_enabled(true)
+	# Feudal: every base production building climbs to Veteran and trains its
+	# newly unlocked Feudal units (Swordsman, Crossbowman, Horse Archer/Outrider).
+	_run_ai_until(world, 400, func() -> bool:
+		if not (trained_units.has(&"unit.swordsman") and trained_units.has(&"unit.crossbowman") and (trained_units.has(&"unit.horse_archer") or trained_units.has(&"unit.outrider"))):
+			return false
+		for entity_id: int in tracked_ids:
+			if _enemy_tier_for(world, entity_id) < 2:
+				return false
+		return true)
+	for entity_id: int in tracked_ids:
+		assert_eq(_enemy_tier_for(world, entity_id), 2, "AI reached Veteran tier in Feudal")
+	assert_true(trained_units.has(&"unit.swordsman"), "AI trained Swordsman after Veteran Barracks, got %s" % str(trained_units))
+	assert_true(trained_units.has(&"unit.crossbowman"), "AI trained Crossbowman after Veteran Archery Range, got %s" % str(trained_units))
+	assert_true(trained_units.has(&"unit.horse_archer") or trained_units.has(&"unit.outrider"), "AI trained Veteran Stable unit, got %s" % str(trained_units))
+	# Castle: Barracks/Archery Range climb to Elite and train Man-at-Arms and
+	# Longbowman; Veteran Stable already unlocks Lancer at Castle.
+	world.set_ai_enabled(false)
+	_force_age_order(world, 3, ENEMY)
+	_clear_resources(world, ENEMY)
+	_stock(world, ENEMY)
+	world.set_ai_enabled(true)
+	_run_ai_until(world, 500, func() -> bool:
+		return (
+			trained_units.has(&"unit.man_at_arms")
+			and trained_units.has(&"unit.longbowman")
+			and trained_units.has(&"unit.lancer")
+			and _enemy_tier_for(world, tracked_ids[0]) == 3
+			and _enemy_tier_for(world, tracked_ids[1]) == 3
+		))
+	assert_eq(_enemy_tier_for(world, tracked_ids[0]), 3, "Elite Barracks reached in Castle")
+	assert_eq(_enemy_tier_for(world, tracked_ids[1]), 3, "Elite Archery Range reached in Castle")
+	assert_true(trained_units.has(&"unit.man_at_arms"), "AI trained Man-at-Arms, got %s" % str(trained_units))
+	assert_true(trained_units.has(&"unit.longbowman"), "AI trained Longbowman, got %s" % str(trained_units))
+	assert_true(trained_units.has(&"unit.lancer"), "AI trained Lancer, got %s" % str(trained_units))
+	# Imperial: Elite Stable unlocks Dragoon, so the AI upgrades the Stable and
+	# trains Dragoon.
+	world.set_ai_enabled(false)
+	_force_age_order(world, 4, ENEMY)
+	_clear_resources(world, ENEMY)
+	_stock(world, ENEMY)
+	world.set_ai_enabled(true)
+	_run_ai_until(world, 500, func() -> bool:
+		return (
+			trained_units.has(&"unit.dragoon")
+			and _enemy_tier_for(world, tracked_ids[2]) == 3
+		))
+	assert_false(world.is_match_over(), "bounded AI tier test stays live")
+	for entity_id: int in tracked_ids:
+		assert_eq(_enemy_tier_for(world, entity_id), 3, "AI upgraded every tiered production building to Elite")
+	assert_true(trained_units.has(&"unit.dragoon"), "AI trained Dragoon after Elite Stable, got %s" % str(trained_units))
+	# Family-aware AI helpers accept upgraded tiers and never double-count/replan them.
+	var ai_controller: SkirmishAiController = world.get_ai_controller(ENEMY)
+	assert_not_null(ai_controller, "AI controller exists")
+	if ai_controller != null:
+		assert_true(ai_controller._has_building_or_site(&"building.barracks"), "Elite Barracks satisfies AI building/age check")
+		assert_true(ai_controller._has_building_or_site(&"building.archery_range"), "Elite Archery Range satisfies AI building/age check")
+		assert_true(ai_controller._has_building_or_site(&"building.stable"), "Elite Stable satisfies AI building/age check")
+		assert_eq(ai_controller._count_own_buildings(&"building.barracks"), 1, "Elite Barracks counts as the single planned Barracks")
+		assert_eq(ai_controller._count_own_buildings(&"building.archery_range"), 1, "Elite Archery Range counts as the single planned Archery Range")
+		assert_eq(ai_controller._count_own_buildings(&"building.stable"), 1, "Elite Stable counts as the single planned Stable")
+		assert_true(ai_controller._has_constructed_military_production(), "Elite production buildings count as military production")

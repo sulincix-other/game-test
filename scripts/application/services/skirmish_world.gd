@@ -2458,9 +2458,14 @@ func get_technologies_for_building(building_id: StringName) -> Array[StringName]
 	var result: Array[StringName] = []
 	if String(building_id).strip_edges().is_empty():
 		return result
+	# Tiered buildings (Veteran/Elite Barracks, Archery Range, Stable) host the
+	# same technologies as their base family building.
+	var family_ids: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
+	if family_ids.is_empty():
+		family_ids.append(building_id)
 	for tech_id: StringName in get_technology_ids():
 		var definition: TechnologyDefinition = get_technology_definition(tech_id)
-		if definition != null and definition.required_building == building_id:
+		if definition != null and family_ids.has(definition.required_building):
 			result.append(tech_id)
 	result.sort_custom(func(a: StringName, b: StringName) -> bool:
 		var age_a: AgeDefinition = get_unlocking_age_definition(a)
@@ -4371,19 +4376,27 @@ func _completed_building_ids(player_id: int) -> Array[StringName]:
 	var ids: Array[StringName] = []
 	for building: BuildingEntity in get_buildings(player_id):
 		if building.is_constructed() and building.definition != null:
-			ids.append(building.definition.building_id)
+			for family_id: StringName in SkirmishContentRegistry.get_building_family_ids(building.definition.building_id):
+				if not ids.has(family_id):
+					ids.append(family_id)
+			if not ids.has(building.definition.building_id):
+				ids.append(building.definition.building_id)
 	return ids
 
 
-## True when [param player_id] owns an alive, constructed [param building_id].
+## True when [param player_id] owns an alive, constructed [param building_id]
+## or any primary-upgrade tier in its building family.
 func _has_completed_building(player_id: int, building_id: StringName) -> bool:
 	if String(building_id).strip_edges().is_empty():
 		return true
+	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
+	if family.is_empty():
+		family.append(building_id)
 	for building: BuildingEntity in get_buildings(player_id):
 		if (
 			building.is_constructed()
 			and building.definition != null
-			and building.definition.building_id == building_id
+			and family.has(building.definition.building_id)
 		):
 			return true
 	return false

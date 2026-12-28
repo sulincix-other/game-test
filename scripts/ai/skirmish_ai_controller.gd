@@ -91,6 +91,13 @@ const ECONOMY_UPGRADE_SOURCES: Array[StringName] = [
 	&"building.farm", &"building.market", &"building.dock", &"building.reinforced_wall",
 ]
 const MAX_NEW_BUILDING_TYPES_PER_CYCLE: int = 2
+## Base ids of the tiered production buildings (Tier I -> Veteran -> Elite).
+## The AI upgrades each constructed instance in place via the public
+## request_upgrade_building intent when the next tier is age-unlocked,
+## affordable, unlocks a currently trainable unit, and its queue is empty.
+const PRODUCTION_TIER_BASE_IDS: Array[StringName] = [
+	&"building.barracks", &"building.archery_range", &"building.stable",
+]
 ## Roster wave 2 structures (bounded per decision cycle in construction).
 const NEW_BUILDING_IDS: Array[StringName] = [
 	&"building.farm", &"building.field", &"building.hunting_lodge", &"building.grand_armory",
@@ -176,6 +183,10 @@ var _attack_last_centroid: Vector3 = Vector3.INF
 var _drill_timer: float = DRILL_INTERVAL_SECONDS
 var _drill_rotation: int = 0
 var _train_rotation: int = 0
+## Per-building deterministic training rotation keyed by entity id:
+## {"definition_id": StringName, "index": int}. Resets to the newest tier's
+## first added unit whenever the building's tier definition changes.
+var _building_train_rotations: Dictionary = {}
 var _specialize_alternation: int = 0
 var _saving_drill_spent: bool = false
 var _ship_rotation: int = 0
@@ -213,6 +224,7 @@ func reset_timers() -> void:
 	_drill_timer = DRILL_INTERVAL_SECONDS
 	_drill_rotation = 0
 	_train_rotation = 0
+	_building_train_rotations.clear()
 	_specialize_alternation = 0
 	_saving_drill_spent = false
 	_ship_rotation = 0
@@ -314,6 +326,7 @@ func _run_economy_step() -> void:
 	var saving_required: bool = _is_saving_for_required_building()
 	if not saving_required:
 		_try_research()
+		_try_upgrade_production_buildings()
 	# Units/workers keep training while banking for a required building: its
 	# internal holding logic stops extra fighters once a small guard exists.
 	_try_train_units()
@@ -442,8 +455,11 @@ func _required_building_for_next_age() -> StringName:
 
 
 func _has_building_or_site(building_id: StringName) -> bool:
+	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
+	if family.is_empty():
+		family.append(building_id)
 	for building: BuildingEntity in _world.get_buildings(_player_id):
-		if building.definition != null and building.definition.building_id == building_id:
+		if building.definition != null and family.has(building.definition.building_id):
 			return true
 	return false
 
@@ -638,7 +654,10 @@ func get_hero_defense_post_position() -> Vector3:
 	for building: BuildingEntity in _world.get_buildings(_player_id):
 		if not building.is_constructed() or building.definition == null:
 			continue
-		if HERO_DEFENSE_POST_BUILDING_IDS.has(building.definition.building_id):
+		if (
+			HERO_DEFENSE_POST_BUILDING_IDS.has(building.definition.building_id)
+			or _is_tiered_production_building(building.definition.building_id)
+		):
 			fallback = building
 			break
 	if fallback == null:
@@ -1986,6 +2005,79 @@ func _try_upgrade_economy_buildings() -> bool:
 	return false
 
 
+## True when [param building_id] belongs to one of the tiered production
+## building families (base, Veteran or Elite tier).
+func _is_tiered_production_building(building_id: StringName) -> bool:
+	for base_id: StringName in PRODUCTION_TIER_BASE_IDS:
+		var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(base_id)
+		if family.has(building_id) or base_id == building_id:
+			return true
+	return false
+
+
+## True when [param target_def] unlocks at least one unit for the AI's current
+## age that [param current_def] cannot train yet, so the upgrade is worthwhile.
+func _upgrade_unlocks_trainable_unit(
+	current_def: BuildingDefinition, target_def: BuildingDefinition
+) -> bool:
+	for unit_id: StringName in target_def.trains:
+		if current_def.trains.has(unit_id):
+			continue
+		if unit_id == PRIEST_UNIT_ID:
+			continue
+		if _world.get_unit_definition(unit_id) == null:
+			continue
+		if _world.is_unit_unlocked(_player_id, unit_id):
+			return true
+	return false
+
+
+## First candidate index unlocked by the building's current tier (relative to
+## the previous tier's trains); base tier (or missing previous tier) starts at 0.
+func _tier_added_start_index(
+	definition: BuildingDefinition, candidates: Array[StringName]
+) -> int:
+	if definition == null or definition.tier_level <= BuildingDefinition.MIN_TIER_LEVEL:
+		return 0
+	for raw_family_id: StringName in SkirmishContentRegistry.get_building_family_ids(definition.building_id):
+		var member: BuildingDefinition = SkirmishContentRegistry.get_building_definition(raw_family_id)
+		if member == null or member.tier_level != definition.tier_level - 1:
+			continue
+		for index: int in range(candidates.size()):
+			if not member.trains.has(candidates[index]):
+				return index
+		break
+	return 0
+
+
+## Upgrades one constructed Barracks / Archery Range / Stable in place to its
+## next tier (Veteran/Elite) when the target is age-unlocked and affordable,
+## unlocks a currently trainable unit, and the building's production queue is
+## empty. Each building instance follows its own tier chain; one upgrade per
+## decision cycle keeps spending deterministic and bounded (mirrors
+## [method _try_upgrade_economy_buildings]).
+func _try_upgrade_production_buildings() -> bool:
+	for base_id: StringName in PRODUCTION_TIER_BASE_IDS:
+		var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(base_id)
+		for building: BuildingEntity in _world.get_buildings(_player_id):
+			if not building.is_alive() or not building.is_constructed() or building.is_upgrading():
+				continue
+			if building.definition == null or not family.has(building.definition.building_id):
+				continue
+			if building.definition.upgrades_to == &"":
+				continue
+			var target_def: BuildingDefinition = _world.get_building_definition(building.definition.upgrades_to)
+			if target_def == null or not _upgrade_unlocks_trainable_unit(building.definition, target_def):
+				continue
+			var check: Dictionary = _world.can_upgrade_building(_player_id, building.entity_id)
+			if not bool(check.get("ok", false)):
+				continue
+			var result: Dictionary = _world.request_upgrade_building(_player_id, building.entity_id)
+			if bool(result.get("ok", false)):
+				return true
+	return false
+
+
 func _try_build_extra_watchtower() -> bool:
 	if _count_towers() >= MAX_TOWERS:
 		return false
@@ -2012,11 +2104,17 @@ func _count_towers() -> int:
 
 
 func _has_constructed_military_production() -> bool:
+	var production_family: Array[StringName] = []
+	for base_id: StringName in [&"building.barracks", &"building.archery_range"]:
+		var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(base_id)
+		if family.is_empty():
+			production_family.append(base_id)
+		else:
+			production_family.append_array(family)
 	for building: BuildingEntity in _world.get_buildings(_player_id):
 		if not building.is_constructed() or building.definition == null:
 			continue
-		var building_id: StringName = building.definition.building_id
-		if building_id == &"building.barracks" or building_id == &"building.archery_range":
+		if production_family.has(building.definition.building_id):
 			return true
 	return false
 
@@ -2204,7 +2302,7 @@ func _try_train_units() -> void:
 		_try_train_priest()
 		return
 	for building: BuildingEntity in _world.get_buildings(_player_id):
-		if not building.is_constructed() or building.definition == null:
+		if not building.is_constructed() or building.definition == null or building.is_upgrading():
 			continue
 		if building.definition.building_id == &"building.town_center":
 			continue
@@ -2228,8 +2326,20 @@ func _try_train_units() -> void:
 		# while still falling back to whatever it can currently afford. Food
 		# (and every other resource) is checked up front so the rotation skips
 		# unaffordable wave-2 units deterministically instead of stalling.
+		# Each building keeps its own rotation index; after an in-place tier
+		# upgrade the index resets to the newest tier's first added unit so
+		# strong units (Swordsman, Crossbowman, Lancer, Man-at-Arms, ...) are
+		# trained immediately instead of waiting for a full lower-tier cycle.
 		var resources: Dictionary = _world.get_player_resources(_player_id)
-		var start: int = _train_rotation % candidates.size()
+		var rotation_state: Dictionary = _building_train_rotations.get(building.entity_id, {}) as Dictionary
+		var start: int = 0
+		if (
+			not rotation_state.is_empty()
+			and StringName(rotation_state.get("definition_id", &"")) == building.definition.building_id
+		):
+			start = int(rotation_state.get("index", 0)) % candidates.size()
+		else:
+			start = _tier_added_start_index(building.definition, candidates) % candidates.size()
 		for offset: int in range(candidates.size()):
 			var candidate_id: StringName = candidates[(start + offset) % candidates.size()]
 			var candidate_def: UnitDefinition = _world.get_unit_definition(candidate_id)
@@ -2238,6 +2348,10 @@ func _try_train_units() -> void:
 			var result: Dictionary = _world.request_train(_player_id, building.entity_id, candidate_id)
 			if bool(result.get("ok", false)):
 				_train_rotation += 1
+				_building_train_rotations[building.entity_id] = {
+					"definition_id": building.definition.building_id,
+					"index": (start + offset + 1) % candidates.size(),
+				}
 				break
 	_try_train_priest()
 
@@ -2715,12 +2829,15 @@ func _count_own_buildings(building_id: StringName) -> int:
 	# after it upgrades); _try_build_extra_watchtower caps the total at two.
 	if building_id == &"building.watchtower":
 		return _count_towers()
+	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
+	if family.is_empty():
+		family.append(building_id)
 	var count: int = 0
 	for building: BuildingEntity in _world.get_buildings(_player_id):
 		if building.definition == null:
 			continue
 		var current_id: StringName = building.definition.building_id
-		if current_id == building_id:
+		if family.has(current_id):
 			count += 1
 		elif building_id == &"building.dock" and current_id == &"building.shipyard":
 			count += 1

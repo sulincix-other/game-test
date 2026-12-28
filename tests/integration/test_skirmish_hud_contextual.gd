@@ -285,7 +285,7 @@ func test_constructed_buildings_construction_progress_tabs_and_death_cleanup() -
 	var elapsed: float = _advance_until(world, func() -> bool: return bool(barracks.call("is_constructed")), 120.0)
 	assert_true(elapsed >= 0.0, "Barracks finishes construction")
 	await _select(match_scene, barracks)
-	assert_eq(menu.get_tab_ids(), [&"train", &"research"], "Barracks tabs are Train + Research")
+	assert_eq(menu.get_tab_ids(), [&"train", &"research", &"upgrade"], "Barracks tabs are Train + Research + Upgrade")
 	assert_eq(menu.get_active_tab(), &"train", "Train is the default building tab")
 	assert_greater(float(hud.get_train_button_ids().size()), 0.0, "Barracks exposes a non-empty train roster")
 	assert_false(menu.get_all_tile_ids().has("age:age.feudal"), "Age tile never leaks into Barracks")

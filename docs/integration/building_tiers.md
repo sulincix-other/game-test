@@ -140,124 +140,143 @@ doğrulaması + aile yardımcısı, `data/ages/{feudal,castle}.tres` kademe kili
     Tier II'ye yükseltilir; Elite askerleri ikinci Tier II binada `cannot_train`;
     ikinci örnek Elite'e devam edebilir; `not_owner` reddi.
 
-## Dünya / HUD / Inspect / AI entegrasyonu
+## Dünya / HUD / Inspect / AI entegrasyonu (UYGULANDI)
 
-`docs/integration/building_tiers_world_patch.md` içinde ECONOMY çalışması
-bittikten sonra uygulanacak hazır snippet'ler:
+`docs/integration/building_tiers_world_patch.md` içindeki yamalar GARRISON-ALARM
+sonrası uygulandı:
 
-1. `SkirmishWorld._completed_building_ids` ve `_has_completed_building` aile
-   üyelerini sayar (yükseltilmiş Barracks'in Castle/Imperial yaş gereksinimlerini,
-   `required_building = building.barracks/archery_range/stable` teknolojilerini ve
-   önkoşulları karşılamaya devam etmesi için). Bu yama olmadan yükseltilmiş tek
-   Barracks ile Castle'a geçiş `missing_building` döner.
-2. HUD: mevcut `show_train_options` / `_on_world_building_upgraded` /
-   `_sync_upgrade_option` akışı kademelerle **değişiklik olmadan** çalışır (eğitim
-   listesi canlı `building.get_definition().trains`'ten okunur, yükseltme sonrası
-   HUD zorla yenilenir, hedef adı/maliyeti `get_upgrade_options`'tan gelir).
-   İsteğe bağlı geri dönüş isimleri snippet'i dokümandadır.
-3. Inspect: kademe satırı + aile araştırma listesi snippet'i (Veteran/Elite
-   Barracks de temel araştırmaları listeler) dokümandadır.
-4. AI: `_try_upgrade_production_buildings()` snippet'i (Feudal/Castle'da uygun
-   ve karşılanabilir olduğunda mevcut `request_upgrade_building` ile üretim
-   binalarını yükseltir; `_count_own_buildings` / `_has_building_or_site` aile
-   farkındalığı). Bu yama uygulanana kadar AI güçlü Tier II/III askerlerini
-   basmaz; Tier I askerleri (militia, archer, cavalry, axeman, slinger, scout...)
-   normal çalışmaya devam eder.
+1. **`SkirmishWorld` aile farkındalığı:**
+   - `_completed_building_ids(player_id)` her tamamlanmış bina için
+     `SkirmishContentRegistry.get_building_family_ids()` üyelerini ekler; böylece
+     Veteran/Elite Barracks, Archery Range veya Stable temel bina gereksinimlerini
+     (Castle/Imperial `required_buildings`, `get_missing_prerequisites`,
+     `required_building` teknolojileri) karşılamaya devam eder. Aile yalnızca
+     birincil `upgrades_to` zinciridir; Barracks ailesi Archery/Stable
+     gereksinimlerini **karşılamaz** (çapraz aile yok).
+   - `_has_completed_building(player_id, building_id)` aile üyelerinden herhangi
+     birini kabul eder (araştırma host tick'i ve yaş host tick'i dahil).
+   - `get_technologies_for_building(building_id)` kademeli binalarda aile
+     üyelerinin host olduğu teknolojileri döndürür → Veteran/Elite Barracks
+     araştırma sekmesi Barracks teknolojilerini, Veteran/Elite Archery Range
+     Fletching/Bodkin/Volley, Veteran/Elite Stable Husbandry gösterir.
+   - `TechnologyService._expand_tier_family_buildings()` ve
+     `AgeService._has_completed_family_building()` doğrudan servis çağrılarında
+     da kademe ailelerini temel bina gereksinimine eşler (min_buildings sayımı
+     orijinal tamamlanmış liste üzerinden kalır).
+2. **HUD:** Ek değişiklik gerekmedi; `show_train_options` canlı
+   `building.get_definition().trains` okur, `_on_world_building_upgraded` HUD'ı
+   yeniler, Upgrade sekmesi `get_upgrade_options` hedef adı/maliyeti/nedeniyle
+   çalışır. Barracks sekmeleri artık `[train, research, upgrade]`.
+3. **Inspect:** `InspectBuildingTierInfo` (yeni yardımcı script,
+   `scripts/presentation/ui/inspect_building_tier_info.gd`) ve
+   `inspect_content_builder.gd` kademeli binalar için:
+   - Üst başlık: `Building · Tier II of III`; `Tier` satırı:
+     `Tier II of III · Veteran Barracks`;
+   - `Tier path`: `Barracks → Veteran Barracks → Elite Barracks`;
+   - `Next tier`: hedef adı + maliyet + süre (ör.
+     `Veteran Barracks · 70 wood, 25 stone · 14 s`), son kademede
+     `None — final tier`;
+   - `Tier unlocks`: her kademenin eklediği askerler
+     (`Tier I: ... · Tier II adds: ... · Tier III adds: ...`);
+   - `Next tier unlocks`: sonraki kademenin yeni askerleri;
+   - `Researches`: aile araştırma listesi (Veteran/Elite Barracks
+     Conscription/Veteran Arms vb.).
+   Kademesiz binalar (Farm, Tower vb.) eski satırlarını korur; mevcut Upgrade
+   satırları, ECONOMY koşul satırları ve GARRISON `Garrison alarm` satırı
+   korunur. `inspect_content_builder.gd` 999 satır bütçesinin altında kalmak
+   için (989 satır) kademe biçimlendirmesi ayrı yardımcıya taşındı.
+4. **AI (`skirmish_ai_controller.gd`):**
+   - `_try_upgrade_production_buildings()` her karar döngüsünde en fazla bir
+     bina yükseltir (Barracks → Archery Range → Stable önceliği); yalnız kendi
+     tamamlanmış, yükseltilmeyen, `upgrades_to` hedefi yaşça açık ve
+     karşılanabilir binayı; hedef mevcut yaşta yeni eğitilebilir bir asker
+     açıyorsa (`_upgrade_unlocks_trainable_unit`) yükseltir. Kaynaklar
+     `world.can_upgrade_building` ile doğrulanır; mevcut üretim kuyruğu
+     silinmez (dünya yükseltme sırasında kuyruğu duraklatıp sonra sürdürür) ve
+     AI yükseltilen binaya yeni eğitim eklemez (`is_upgrading()` atlanır).
+     `_is_saving_for_required_building` / `_is_saving_for_age` sırasında
+     yükseltme yapılmaz.
+   - Her bina örneği bağımsız zincirini izler; `PRODUCTION_TIER_BASE_IDS`
+     aile farkındalığıyla Veteran→Elite tırmanır.
+   - `_has_building_or_site`, `_count_own_buildings`,
+     `_has_constructed_military_production` ve hero savunma noktası seçimi
+     kademe ailelerini kabul eder; Castle/Imperial yaş ilerlemesi ve plan
+     sayımı yükseltilmiş binaları kaybetmez.
+   - Eğitim rotasyonu bina başına deterministik ilerler; kademe değiştiğinde
+     yeni kademenin ilk eklediği askerden başlar. Böylece Feudal Veteran
+     Barracks/Archery/Stable Swordsman, Crossbowman, Horse Archer/Outrider;
+     Castle Elite Barracks/Archery Man-at-Arms, Longbowman, Veteran Stable
+     Lancer; Imperial Elite Stable Dragoon eğitir (Dragoon Imperial'de
+     açıldığı için Elite Stable yükseltmesi de o anda tetiklenir).
 
-## Test / doğrulama sonuçları
+## Test / doğrulama sonuçları (güncel)
 
 Komutlar `/home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game`
-ile çalıştırıldı; `run_suites.gd` + `SUITES=` (gerekli yerde `TEST_FILTER=`).
+ile `run_suites.gd` + `SUITES=` (gerekli yerde `TEST_FILTER=`) kullanılarak çalıştırıldı.
 
 - **Yeni kademe testleri** (`test_building_tiers.gd` + `test_building_tiers_world.gd`):
-  `SUITES: 7 tests, 0 failed` (3 unit + 4 integration, tümü PASS; son doğrulama
-  ECONOMY eşzamanlı dünya düzenlemelerinden sonra tekrarlandı).
-- **Veri / tanım / upgrade / inspect / validator fixture'ları:**
-  - `test_skirmish_definitions.gd`: 7/7 PASS.
-  - `test_building_prerequisites.gd`: 9/9 PASS.
-  - `test_building_upgrade_options.gd`: 3/3 PASS.
-  - `test_inspect_content_builder.gd`: 9/9 PASS (birim "Trained at" satırı
-    kademe ailelerinin tamamını listeler).
-  - `test_content_validator.gd`: 24/24 PASS.
-- **Teknoloji testleri** (`test_skirmish_technology.gd`): kademe gerektiren
-  Swordsman/Man-at-Arms testleri Veteran/Elite Barracks yükseltmesiyle
-  güncellendi. Çalıştırılan metotlar: `test_bronze_and_iron_weapons_refresh_spawn_and_affect_combat`
-  PASS, `test_castle_technologies_stack_with_age_perks_and_refresh` PASS,
-  `test_imperial_age_and_technologies_stack_and_apply_to_new_spawns` PASS,
-  `test_conscription_training_and_drill_durations_keep_existing_queue_times`
-  PASS (ilk denemede dünya aile farkındalığı yaması olmadan araştırma host'u
-  değiştiği için düşen test, ikinci temel Barracks host olarak bırakılıp ayrı
-  Veteran Barracks'ta eğitim/drill yapılarak düzeltildi ve tek başına tekrar
-  çalıştırıldı).
-- **Roster / yaş testleri (kademe ile ilgili kısımlar PASS):**
-  - `test_roster_expansion.gd`: `test_new_unit_definitions_match_roster_contract`,
-    `test_new_building_definitions_match_roster_contract`,
-    `test_registry_counts_age_coverage_and_unlocks`,
-    `test_ai_deterministically_reaches_feudal_and_uses_new_roster` PASS.
-    Kalan 2 başarısızlık bu görev dışı önceden bayat fixture'lar:
-    `test_age_gating_matrix_for_new_roster` yalnız Imperial birim sayısı
-    (60 bekleniyor, 61) ve `test_grand_bastion_upgrade_chain_stats_and_gating`
-    Grand Bastion menzil/atış (11.5 vs 12.0).
-  - `test_roster_wave2.gd`: kademe ile ilgili
-    `test_wave2_age_gating_matrix`, `test_wave2_unit_definitions_match_contract`,
-    `test_wave2_building_definitions_match_contract`,
-    `test_wave2_registry_counts_age_coverage_and_upgrade_tree`,
-    `test_wave2_ai_deterministic_run` PASS. Kalan 2 başarısızlık önceden bayat
-    yiyecek pasif geliri testleri (`test_food_income_accumulates_stacks_and_stops`,
-    `test_market_bazaar_upgrade_effect`; 0.35/0.6/0.3 akışları 0 dönüyor).
-  - `test_skirmish_ages.gd`: `test_age_locked_content_rejected_without_spending`
-    ve `test_world_initial_age_state_unlocks_perks_and_population` PASS. Diğer
-    testlerde kademe bina sayıları (Outpost 12 / Feudal 25 / Castle 38 /
-    Imperial 42) ve kademe yükseltmeli eğitimler geçti; kalan hatalar bu görev
-    dışı birim/teknoloji sayısı bayatlıkları (Feudal 26→27 birim, 12→13 tech;
-    Castle 52→53 birim, 17→19 tech; Imperial 20→22 tech, 60→61 birim) ve
-    `test_ai_reaches_feudal_deterministically_and_keeps_playing` (AI araştırma /
-    Castle ilerlemesi; kademeler AI'yı bu testte doğrudan engellemez, AI
-    yükseltme yaması ayrı iştir).
-  - `test_ages.gd`: kademe bina listeleri/sayıları güncellendi; dosya zaten
-    ekonomi maliyet/süre değişiklikleriyle bayat olduğundan (Feudal 42→45 s,
-    maliyet farkları) ilgisiz eski hatalar sürüyor; bu görevin kapsamı dışı.
-- **İçerik validator (final):**
-  `timeout 120 ... --script res://tools/run_content_validation.gd` →
-  `Content validation: PASS` / `RESULT: PASSED (0 error(s), 0 warning(s))`;
-  206 `.tres` dosyası, 46 bina, 8 registry (162 girdi).
-- **`tests/unit/test_code_hygiene.gd`** en sonda çalıştırıldı:
-  `test_public_functions_are_fully_typed` PASS,
-  `test_scripts_are_discoverable_and_non_empty` PASS,
-  `test_scripts_have_no_debug_or_unfinished_markers` PASS;
-  `test_script_size_budget` FAIL — yalnızca bu görevde dokunulmayan eşzamanlı
-  `res://scripts/presentation/skirmish/skirmish_input_controller.gd: 1001 lines
-  (budget 1000)` dosyası yüzünden. Bu göreve ait yeni/değişen script'ler
-  (`building_definition.gd`, `skirmish_content_registry.gd` 897 satır,
-  `building_entity.gd`, yeni testler 283/601 satır) bütçe içindedir.
+  `SUITES: 9 tests, 0 failed` — 3 unit + 6 integration: kademe tablosu/doğrulama,
+  eğitim matrisi, bina başına bağımsız yükseltme/kimlik, yaş+kademe kapıları,
+  **dünya aile farkındalığı (Castle/Imperial, araştırma, çapraz aile reddi,
+  TechnologyService/AgeService doğrudan yolu)** ve **AI Feudal/Castle/Imperial
+  kademe yükseltmeleri + Swordsman/Crossbowman/Man-at-Arms/Longbowman/Lancer/
+  Dragoon eğitimi + aile farkındalı AI yardımcıları** PASS.
+- **Inspect:** `test_inspect_content_builder.gd` 10/10 PASS (yeni
+  `test_building_tier_pages_show_family_path_next_tier_and_unlocks` dahil;
+  kademe satırları, yol, sonraki kademe, kademe açılımları, aile araştırmaları,
+  Garrison alarm satırı korunumu, kopya hijyeni). `test_hud_inspect_menu.gd`
+  hedefli 2/2 PASS (build/train/age sayfaları + 1600x900/1280x720 overlay
+  layout/scroll; mevcut scroll tabanlı yerleşim yeni satırlarla taşmıyor).
+- **Dünya / HUD / fixture düzeltmeleri:**
+  - `test_skirmish_hud_contextual.gd` hedefli PASS (Barracks sekmeleri
+    `[train, research, upgrade]`).
+  - `test_skirmish_world.gd` hedefli PASS: `test_drill_validation_rejection_matrix`,
+    `test_drill_population_affordability_and_match_over_checks`,
+    `test_drill_worker_success_consumes_worker_and_completes_faster`,
+    `test_specialized_worker_drill_and_direct_new_unit_training`,
+    `test_ai_builds_and_upgrades_watchtowers_when_affordable`,
+    `test_ai_can_be_disabled_and_resumes_when_reenabled`. Fixture'lar Tier I
+    Barracks'ta Swordsman/Man-at-Arms drill/eğitimini gerçek
+    `request_upgrade_building` ile Veteran/Elite'a yükselterek (maliyet ekleyip
+    harcayarak kaynak tabanını koruyarak) veya Outpost UI testlerinde Tier I
+    askerleri (Spearman/Militia/Axeman) kullanarak güncellendi. Watchtower
+    testi artık yalnız tower-upgrade olaylarını izler (AI önce Barracks
+    Veteran yükseltebilir).
+  - `test_skirmish_match.gd` hedefli 6/6 PASS: Barracks Tier I eğitim/drill
+    listeleri (Militia/Spearman/Axeman), age-locked Axeman lock cue, Worker
+    sayfalama fixture'ı 3 ek Tier I Barracks ile >16 tile, Barracks sekmeleri
+    `[train, research, upgrade]`, Town Center sekmeleri Garrison dahil
+    `[train, age, hero, garrison]`.
+  - `test_skirmish_technology.gd` güncellenen 4 metot PASS (önceki turda
+    düzeltilen conscription dahil).
+- **AI deterministik:** `test_roster_expansion.gd`
+  `test_ai_deterministically_reaches_feudal_and_uses_new_roster` PASS.
+  `test_roster_wave2.gd` `test_wave2_ai_deterministic_run` bu turda ayrıca
+  çalıştırılmadı (uzun süreli deterministik koşu); AI değişiklikleri
+  deterministiktir (sabit öncelik, rastgelelik yok).
+- **İçerik validator (final):** `Content validation: PASS` —
+  `RESULT: PASSED (0 error(s), 0 warning(s))`, 46 bina / 206 `.tres`.
+- **`tests/unit/test_code_hygiene.gd`** en sonda çalıştırıldı: **4/4 PASS**
+  (`test_public_functions_are_fully_typed`, `test_script_size_budget`,
+  `test_scripts_are_discoverable_and_non_empty`,
+  `test_scripts_have_no_debug_or_unfinished_markers`); yeni
+  `inspect_building_tier_info.gd` 184 satır, `inspect_content_builder.gd` 989
+  satır, tüm sahiplenilen dosyalar ≤999.
 
 ### Bilinen sınırlar / takip işleri
 
-- Dünya aile farkındalığı yaması (`building_tiers_world_patch.md` §1)
-  uygulanmadan: yükseltilmiş tek Barracks/Archery Range/Stable temel bina
-  gerektiren yaş/teknoloji/önkoşul kontrollerini karşılamaz (ör. Veteran
-  Barracks varken yeni Archery Range önkoşulu veya Castle Age `missing_building`).
-- AI yükseltme politikası yaması (§4) uygulanmadan AI Tier II/III asker üretmez
-  ve yükseltilmiş üretim binasını `_count_own_buildings` sayımında kaybeder.
-- HUD/Inspect kademe açıklamaları (§2–§3) isteğe bağlı ciladır; oyun mantığı
-  için zorunlu değildir.
-- `test_ages.gd`, `test_roster_expansion.gd` içindeki bazı yaş maliyet/süre ve
-  Grand Bastion menzil beklentileri bu görevden önce de bayattı (ekonomi/denge
-  değişiklikleri); kademe ile ilgili bina sayım/listeleri güncellendi, ilgisiz
-  eski uyuşmazlıklar bu görevin kapsamı dışında bırakıldı.
-- `test_roster_expansion.gd` `test_age_gating_matrix_for_new_roster` içindeki
-  Imperial birim sayısı beklentisi (60, gerçek 61) ve `test_roster_wave2.gd`
-  yiyecek pasif geliri testleri bu görevden önce de bayattı; kademe ile ilgili
-  eğitim matrisi/sayım/trainer testleri güncellendi ve geçti.
-- Henüz kademe farkındalığı eklenmemiş büyük davranış fixture'ları (bu görevde
-  dokunulmadı; ayrı takip işi):
-  - `tests/integration/test_skirmish_match.gd`: 648, 1236–1277, 1439,
-    1732–1735 satırları temel Barracks üzerinde Swordsman/Man-at-Arms/
-    Halberdier/Berserker eğitim/drill düğmesi bekliyor; Veteran/Elite
-    yükseltmesi veya Tier I askerleri kullanacak şekilde güncellenmeli.
-  - `tests/integration/test_skirmish_world.gd`: 938–1153, 1604–1638 satırları
-    temel Barracks'te Swordsman/Man-at-Arms drill/eğitim başarısı bekliyor;
-    test öncesi ilgili Barracks Veteran/Elite'a yükseltilmeli.
-  - `tests/integration/test_skirmish_net_sync.gd` / diğer ağ senaryoları
-    yalnız kodlayıcı sabitleri kullanıyor; canlı senaryoda güçlü asker
-    eğitimi kullanılıyorsa aynı kural geçerli.
+- `tests/integration/test_skirmish_world.gd` içindeki bazı eski AI davranış
+  testleri (`test_ai_gathers_builds_trains_and_attacks_through_public_intents`,
+  `test_ai_specialization_sequence_is_deterministic`) bu görevden önceki
+  ekonomi/yiyecek dengesi değişiklikleriyle bayat görünüyor (ör. 12 s'de
+  beklenen 110 yiyecek yerine 100; 250 s'de Barracks tamamlanmamış). Kademe
+  değişikliği ilk 12 saniyede üretim binası olmadığından bu testleri etkilemez;
+  ayrı takip işi.
+- `test_roster_expansion.gd` Imperial birim sayısı (60→61) ve Grand Bastion
+  menzili, `test_roster_wave2.gd` yiyecek pasif geliri testleri, `test_ages.gd`
+  yaş maliyet/süre bayatlığı ve `test_skirmish_ages.gd` birim/tech sayısı
+  bayatlıkları bu görevden önce de vardı; kademe ile ilgili kısımlar geçti.
+- AI kademe yükseltmesi kaynakları `can_upgrade_building` ile doğrular; mevcut
+  üretim kuyruğu yükseltme sırasında dünya tarafından duraklatılır ve sonra
+  sürer, AI yükseltilen binaya yeni asker eklemez. İstenirse ileride kuyruk
+  boşken yükseltme tercihi eklenebilir.

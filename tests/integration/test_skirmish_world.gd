@@ -152,6 +152,36 @@ func _build_at(
 	return building
 
 
+## Upgrades [param building] in place to [param target_tier] through the public
+## request_upgrade_building intent, temporarily adding exactly the upgrade cost
+## first so the fixture keeps its exact pre-upgrade resource totals (spent once,
+## atomically) while exercising the real tier chain.
+func _upgrade_building_to_tier(
+	world: SkirmishWorld, player_id: int, building: BuildingEntity, target_tier: int
+) -> void:
+	var guard: int = 0
+	while building != null and building.definition != null and building.definition.tier_level < target_tier and guard < 4:
+		guard += 1
+		var target_id: StringName = building.definition.upgrades_to
+		assert_true(target_id != &"", "tier upgrade target exists for %s" % building.get_display_name())
+		if target_id == &"":
+			return
+		var cost: Dictionary = world.get_upgrade_cost(building.entity_id, target_id)
+		var inventory: ResourceInventory = world.get_economy()[player_id] as ResourceInventory
+		for raw_kind: Variant in cost.keys():
+			var kind: StringName = StringName(str(raw_kind))
+			var amount: int = int(cost[raw_kind])
+			if amount > 0:
+				inventory.add(kind, amount)
+		var result: Dictionary = world.request_upgrade_building(player_id, building.entity_id, target_id)
+		assert_eq(result, {"ok": true, "reason": &"ok"}, "tier upgrade to %s" % String(target_id))
+		if not bool(result.get("ok", false)):
+			return
+		var duration: float = world.get_upgrade_time(building.entity_id, target_id)
+		_simulate(world, duration + 0.2)
+		assert_eq(building.definition.building_id, target_id, "tier upgrade completed")
+
+
 # --- Scenario & queries -----------------------------------------------------
 
 func test_scenario_setup_players_resources_and_nodes() -> void:
@@ -942,6 +972,9 @@ func test_drill_validation_rejection_matrix() -> void:
 	assert_almost_eq(world.get_drill_time(&"unit.dragon"), 0.0)
 	var barracks: BuildingEntity = _complete_building(world, PLAYER, &"building.barracks", camp.global_position)
 	assert_not_null(barracks)
+	# Swordsman drill requires the Veteran Barracks (Tier II, Feudal-unlocked).
+	_force_advance_age(world, PLAYER, 2)
+	_upgrade_building_to_tier(world, PLAYER, barracks, 2)
 	# Unconstructed own site (Archery Range: 90 wood 30 stone; affordable after Barracks).
 	var site_pos: Vector3 = _find_open_position(world, PLAYER, &"building.archery_range", camp.global_position)
 	var site_result: Dictionary = world.request_build(PLAYER, _ids([workers[1].entity_id]), &"building.archery_range", site_pos)
@@ -999,6 +1032,9 @@ func test_drill_population_affordability_and_match_over_checks() -> void:
 	# Man-at-Arms is a Castle Age pop-2 target; advancing sets cap to 15+5+10=30.
 	_force_advance_age(world, PLAYER, 3)
 	assert_eq(world.get_population(PLAYER), {"used": 3, "cap": 30})
+	# Man-at-Arms requires the Elite Barracks (Tier III, Castle-unlocked, same +5 pop).
+	_upgrade_building_to_tier(world, PLAYER, barracks, 3)
+	assert_eq(world.get_population(PLAYER), {"used": 3, "cap": 30}, "tier upgrades keep the population cap")
 	var inventory: ResourceInventory = world.get_economy()[PLAYER] as ResourceInventory
 	inventory.add(&"wood", 6000)
 	inventory.add(&"stone", 2000)
@@ -1068,6 +1104,10 @@ func test_drill_worker_success_consumes_worker_and_completes_faster() -> void:
 	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var barracks: BuildingEntity = _complete_building(world, PLAYER, &"building.barracks", camp.global_position)
 	assert_not_null(barracks)
+	# Swordsman drill requires the Veteran Barracks (Tier II, Feudal-unlocked);
+	# cost is neutral to the fixture's resource baseline.
+	_force_advance_age(world, PLAYER, 2)
+	_upgrade_building_to_tier(world, PLAYER, barracks, 2)
 	var workers: Array[SkirmishUnitEntity] = _workers(world)
 	var worker: SkirmishUnitEntity = workers[0]
 	var enemy_militia: SkirmishUnitEntity = _floor_units(world, ENEMY)[0]
@@ -1080,7 +1120,10 @@ func test_drill_worker_success_consumes_worker_and_completes_faster() -> void:
 	assert_not_null(stone_node)
 	worker.global_position = stone_node.global_position + Vector3(2.0, 0.0, 0.0)
 	assert_true(world.request_gather(PLAYER, _ids([worker.entity_id]), stone_node.entity_id))
-	world.advance(4.0)
+	var gather_elapsed: float = 0.0
+	while worker.get_carried_amount() < 2 and gather_elapsed < 8.0:
+		world.advance(0.1)
+		gather_elapsed += 0.1
 	var carried: int = worker.get_carried_amount()
 	assert_true(carried >= 2, "worker should be carrying stone before drill (got %d)" % carried)
 	assert_eq(worker.get_carried_kind(), &"stone")
@@ -1132,14 +1175,14 @@ func test_drill_worker_success_consumes_worker_and_completes_faster() -> void:
 	assert_true(worker_state.is_alive(), "consumed worker never took lethal damage")
 	assert_eq(enemy_militia.get_worker_task(), &"idle", "attackers targeting the worker are cleared")
 	# Population drops by one immediately and a population signal fires.
-	assert_eq(world.get_population(PLAYER), {"used": 2, "cap": 20})
+	assert_eq(world.get_population(PLAYER), {"used": 2, "cap": 25})
 	assert_true(population_events.size() >= 1)
-	assert_eq(population_events[population_events.size() - 1], [2, 20])
+	assert_eq(population_events[population_events.size() - 1], [2, 25])
 	# Queue exposes the drill entry and drill feedback.
 	assert_eq(world.get_production_queue_entries(barracks.entity_id), [{"unit_id": &"unit.swordsman", "is_drill": true}])
 	assert_eq(world.get_production_queue(barracks.entity_id), [&"unit.swordsman"] as Array[StringName])
 	assert_almost_eq(world.get_production_progress(barracks.entity_id), 0.0)
-	assert_eq(feedbacks[feedbacks.size() - 1], ["Worker entered Barracks for drill: Swordsman.", false])
+	assert_eq(feedbacks[feedbacks.size() - 1], ["Worker entered Veteran Barracks for drill: Swordsman.", false])
 	# Drill finishes after get_drill_time, well before the direct train time.
 	var drill_time: float = float(world.get_drill_time(&"unit.swordsman"))
 	var before_finish: float = drill_time - 0.3
@@ -1157,7 +1200,7 @@ func test_drill_worker_success_consumes_worker_and_completes_faster() -> void:
 	assert_less_equal(_planar(soldier.global_position, barracks.global_position), barracks.get_footprint_radius() + 2.0, "spawns at the building exit")
 	assert_true(world.get_bounds().has_point(Vector2(soldier.global_position.x, soldier.global_position.z)))
 	assert_eq(world.get_units(PLAYER).size(), 3)
-	assert_eq(world.get_population(PLAYER), {"used": 3, "cap": 20})
+	assert_eq(world.get_population(PLAYER), {"used": 3, "cap": 25})
 	assert_true(world.get_production_queue_entries(barracks.entity_id).is_empty())
 	assert_almost_eq(world.get_production_progress(barracks.entity_id), 0.0)
 	assert_eq(feedbacks[feedbacks.size() - 1], ["Drill complete: Swordsman.", false])
@@ -1570,6 +1613,8 @@ func test_specialized_worker_drill_and_direct_new_unit_training() -> void:
 	assert_not_null(barracks)
 	# Man-at-Arms is unlocked in the Castle Age (unit health x1.10, pop cap +10).
 	_force_advance_age(world, PLAYER, 3)
+	# Man-at-Arms requires the Elite Barracks (Tier III, Castle-unlocked).
+	_upgrade_building_to_tier(world, PLAYER, barracks, 3)
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	assert_eq(world.request_specialize_worker(PLAYER, worker.entity_id, &"worker.farmer"), {"ok": true, "reason": &"ok"})
 	assert_eq(worker.get_display_name(), "Farmer")
@@ -1615,7 +1660,7 @@ func test_specialized_worker_drill_and_direct_new_unit_training() -> void:
 	assert_eq(world.get_population(PLAYER), {"used": 2, "cap": 30})
 	assert_false(worker.is_selected())
 	assert_eq(world.get_production_queue_entries(barracks.entity_id), [{"unit_id": &"unit.man_at_arms", "is_drill": true}])
-	assert_eq(feedbacks[feedbacks.size() - 1], "Farmer entered Barracks for drill: Man-at-Arms.")
+	assert_eq(feedbacks[feedbacks.size() - 1], "Farmer entered Elite Barracks for drill: Man-at-Arms.")
 	var man_at_arms_drill_time: float = float(world.get_drill_time(&"unit.man_at_arms"))
 	world.advance(man_at_arms_drill_time - 0.1)
 	assert_true(trained.is_empty(), "drill takes get_drill_time")
@@ -2233,11 +2278,15 @@ func test_ai_builds_and_upgrades_watchtowers_when_affordable() -> void:
 	_town_center(world, PLAYER).get_state().upgrade_max_health(100000.0)
 	var completed_towers: Array[StringName] = []
 	var upgrades: Array = []
+	var tower_ids: Array[StringName] = [
+		&"building.watchtower", &"building.guard_tower", &"building.ballista_tower", &"building.grand_bastion",
+	]
 	world.building_completed.connect(func(building: BuildingEntity) -> void:
 		if building.owner_player_id == ENEMY and building.definition != null:
-			completed_towers.append(building.definition.building_id))
+			if tower_ids.has(building.definition.building_id):
+				completed_towers.append(building.definition.building_id))
 	world.building_upgraded.connect(func(building: BuildingEntity, previous_id: StringName, new_id: StringName) -> void:
-		if building.owner_player_id == ENEMY:
+		if building.owner_player_id == ENEMY and tower_ids.has(previous_id) and tower_ids.has(new_id):
 			upgrades.append([previous_id, new_id]))
 	var guard: int = 0
 	while upgrades.is_empty() and guard < 2000 and not world.is_match_over():

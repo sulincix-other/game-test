@@ -120,6 +120,23 @@ func get_active_remaining(player_id: int) -> float:
 	return clampf(definition.research_time_seconds - state.elapsed, 0.0, definition.research_time_seconds)
 
 
+## Expands completed building ids with every tier in their primary upgrade
+## family so an upgraded Barracks/Archery Range/Stable satisfies its base
+## building's technology host requirement.
+func _expand_tier_family_buildings(completed_buildings: Array[StringName]) -> Array[StringName]:
+	var expanded: Array[StringName] = []
+	for building_id: StringName in completed_buildings:
+		var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
+		if family.is_empty():
+			if not expanded.has(building_id):
+				expanded.append(building_id)
+			continue
+		for family_id: StringName in family:
+			if not expanded.has(family_id):
+				expanded.append(family_id)
+	return expanded
+
+
 ## Gate for starting research. Rejects with &"research_in_progress" while any
 ## research is active, otherwise defers to [method TechnologyTree.can_research].
 func can_start_research(
@@ -135,7 +152,7 @@ func can_start_research(
 	var researched: Array[StringName] = []
 	if state != null:
 		researched = state.researched
-	return _tree.can_research(tech_id, researched, completed_buildings)
+	return _tree.can_research(tech_id, researched, _expand_tier_family_buildings(completed_buildings))
 
 
 ## Starts research when [method can_start_research] allows it. Emits

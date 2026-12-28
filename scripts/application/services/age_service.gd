@@ -221,7 +221,7 @@ func can_start_advance(
 		return {"ok": false, "reason": REASON_MAX_AGE}
 	var next_definition: AgeDefinition = _ages[next_index]
 	for required: StringName in next_definition.required_buildings:
-		if not completed_buildings.has(required):
+		if not _has_completed_family_building(completed_buildings, required):
 			return {"ok": false, "reason": REASON_MISSING_BUILDING}
 	if completed_buildings.size() < next_definition.min_buildings:
 		return {"ok": false, "reason": REASON_MIN_BUILDINGS}
@@ -229,6 +229,19 @@ func can_start_advance(
 		if not researched_techs.has(required_tech):
 			return {"ok": false, "reason": REASON_MISSING_TECH}
 	return {"ok": true, "reason": REASON_OK}
+
+
+## True when [param completed_buildings] contains [param required] directly or
+## any tier in its primary upgrade family (e.g. Veteran/Elite Barracks satisfy
+## a base Barracks age requirement).
+func _has_completed_family_building(completed_buildings: Array[StringName], required: StringName) -> bool:
+	if completed_buildings.has(required):
+		return true
+	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(required)
+	for family_id: StringName in family:
+		if completed_buildings.has(family_id):
+			return true
+	return false
 
 
 ## Starts advancing to the next age when [method can_start_advance] allows it.
