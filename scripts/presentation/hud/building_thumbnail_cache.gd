@@ -137,7 +137,9 @@ static func resolve_model_key(building_id: StringName, definition: Variant) -> S
 		key = building_id
 	# Building cache only accepts building.* structure keys; unit/prop icon keys
 	# are resolved by the IconThumbnailCache subclass instead.
-	if key == &"" or not String(key).begins_with("building.") or not PlaceholderModelFactory.is_known_key(key):
+	if key == &"" or not String(key).begins_with("building."):
+		return &""
+	if key != &"building.wooden_bridge" and not PlaceholderModelFactory.is_known_key(key):
 		return &""
 	return key
 
@@ -272,6 +274,8 @@ func _resolve_spec(building_id: StringName, definition: Variant) -> Dictionary:
 ## Builds the capture model for a spec (overridable for procedural icon props).
 func _build_model(spec: Dictionary) -> Node3D:
 	var model_key: StringName = StringName(str(spec.get("key", &"")))
+	if model_key == &"building.wooden_bridge":
+		return WoodenBridgeModel.build()
 	if model_key == &"" or not PlaceholderModelFactory.is_known_key(model_key):
 		return null
 	return PlaceholderModelFactory.build_model(model_key)

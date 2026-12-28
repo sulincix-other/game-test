@@ -20,15 +20,17 @@ const MAX_FISH: int = 8
 const MAX_RIPPLES: int = 6
 const MAX_SPLASHES: int = 6
 const GOLDEN_ANGLE: float = 2.39996323
-const ORBIT_ANGLE: float = 0.13
-const BOB_AMP: float = 0.055
-const BOB_WIGGLE: float = 0.012
-const PITCH_AMP: float = 0.16
-const BANK_AMP: float = 0.14
-const YAW_WIGGLE: float = 0.05
-const SCALE_PULSE: float = 0.025
-const TAIL_FLUTTER: float = 0.58
-const TAIL_LIFT: float = 0.09
+const ORBIT_ANGLE: float = 0.20
+const BOB_AMP: float = 0.045
+const BOB_WIGGLE: float = 0.010
+const PITCH_AMP: float = 0.12
+const BANK_AMP: float = 0.11
+const YAW_WIGGLE: float = 0.06
+const SCALE_PULSE: float = 0.022
+const TAIL_FLUTTER: float = 0.48
+const TAIL_LIFT: float = 0.08
+const PECTORAL_FLUTTER: float = 0.20
+const PECTORAL_SWEEP: float = 0.12
 const RIPPLE_PULSE: float = 0.08
 const SPLASH_SCALE_PULSE: float = 0.12
 const SPLASH_HEIGHT_PULSE: float = 0.24
@@ -39,6 +41,10 @@ var _time: float = 0.0
 var _seed_phase: float = 0.0
 var _fish: Array[Node3D] = []
 var _tails: Array[Node3D] = []
+var _pectorals: Array[Node3D] = []
+var _pectoral_rest_rot: Array[Vector3] = []
+var _pectoral_fish: Array[int] = []
+var _pectoral_side: Array[float] = []
 var _fish_rest_pos: Array[Vector3] = []
 var _fish_rest_rot: Array[Vector3] = []
 var _fish_rest_scale: Array[Vector3] = []
@@ -68,6 +74,15 @@ func bind(visual_root: Node3D, seed_value: int) -> bool:
 		var tail: Node3D = fish.find_child("Tail", true, false) as Node3D
 		_fish.append(fish)
 		_tails.append(tail)
+		for side: float in [1.0, -1.0]:
+			var fin: Node3D = fish.find_child(
+				"PectoralFinR" if side > 0.0 else "PectoralFinL", true, false
+			) as Node3D
+			if fin != null:
+				_pectorals.append(fin)
+				_pectoral_rest_rot.append(fin.rotation)
+				_pectoral_fish.append(index)
+				_pectoral_side.append(side)
 		_fish_rest_pos.append(fish.position)
 		_fish_rest_rot.append(fish.rotation)
 		_fish_rest_scale.append(fish.scale)
@@ -107,6 +122,10 @@ func unbind() -> void:
 	_apply_rest()
 	_fish.clear()
 	_tails.clear()
+	_pectorals.clear()
+	_pectoral_rest_rot.clear()
+	_pectoral_fish.clear()
+	_pectoral_side.clear()
 	_fish_rest_pos.clear()
 	_fish_rest_rot.clear()
 	_fish_rest_scale.clear()
@@ -165,6 +184,10 @@ func _apply_rest() -> void:
 		var tail: Node3D = _tails[index]
 		if tail != null and is_instance_valid(tail):
 			tail.rotation = _tail_rest_rot[index]
+	for index: int in range(_pectorals.size()):
+		var fin: Node3D = _pectorals[index]
+		if is_instance_valid(fin):
+			fin.rotation = _pectoral_rest_rot[index]
 	for index: int in range(_ripples.size()):
 		var ripple: Node3D = _ripples[index]
 		if is_instance_valid(ripple):
@@ -203,10 +226,25 @@ func _apply_pose() -> void:
 		if tail != null and is_instance_valid(tail):
 			var tail_rest: Vector3 = _tail_rest_rot[index]
 			tail.rotation = Vector3(
-				tail_rest.x + sin(p * 24.0 + 1.2) * TAIL_LIFT,
-				tail_rest.y + sin(p * 24.0) * TAIL_FLUTTER,
+				tail_rest.x + sin(p * 18.0 + 1.2) * TAIL_LIFT,
+				tail_rest.y + sin(p * 18.0) * TAIL_FLUTTER,
 				tail_rest.z
 			)
+	# Slow sculling of the paired pectoral fins keeps the school alive without
+	# the surfacing bob of a water-treading fish.
+	for index: int in range(_pectorals.size()):
+		var fin: Node3D = _pectorals[index]
+		if not is_instance_valid(fin):
+			continue
+		var owner_index: int = _pectoral_fish[index]
+		var fin_phase: float = phase + _fish_phase[owner_index] if owner_index < _fish_phase.size() else phase
+		var rest_fin: Vector3 = _pectoral_rest_rot[index]
+		var side: float = _pectoral_side[index]
+		fin.rotation = Vector3(
+			rest_fin.x + sin(fin_phase * 8.0 + 0.6) * PECTORAL_FLUTTER * side,
+			rest_fin.y + sin(fin_phase * 6.0) * PECTORAL_SWEEP * side,
+			rest_fin.z
+		)
 	for index: int in range(_ripples.size()):
 		var ripple: Node3D = _ripples[index]
 		if not is_instance_valid(ripple):

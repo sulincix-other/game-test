@@ -295,6 +295,8 @@ func _stage_init_core() -> bool:
 	_hud.repair_requested.connect(_on_repair_requested)
 	_hud.hero_recall_requested.connect(_on_hero_recall_requested)
 	_hud.garrison_alarm_requested.connect(_on_garrison_alarm_requested)
+	_hud.garrison_release_requested.connect(_on_garrison_release_requested)
+	_hud.ship_unload_requested.connect(_on_ship_unload_requested)
 	_hud.hero_skill_requested.connect(_on_hero_skill_requested)
 	_hud.result_rematch_requested.connect(_on_result_rematch_requested)
 	_hud.result_menu_requested.connect(return_to_main_menu)
@@ -2018,6 +2020,28 @@ func _on_garrison_alarm_requested(building_ids: Array[int]) -> void:
 	_sync_garrison_aura_layer()
 
 
+## Releases all occupants from the selected garrison building.
+func _on_garrison_release_requested(building_entity_id: int) -> void:
+	if _match_over or _world == null or not is_instance_valid(_world):
+		return
+	if not _world.has_method("request_release_garrison_occupants"):
+		return
+	_world.call("request_release_garrison_occupants", LOCAL_PLAYER_ID, building_entity_id)
+	_refresh_hud(true)
+	_sync_garrison_aura_layer()
+
+
+## AoE-style transport "Unload All" tile: lands all passengers at the nearest
+## safe shore/dock/ford through the authoritative world.
+func _on_ship_unload_requested(ship_entity_id: int) -> void:
+	if _match_over or _world == null or not is_instance_valid(_world):
+		return
+	if not _world.has_method("request_ship_unload"):
+		return
+	_world.call("request_ship_unload", LOCAL_PLAYER_ID, ship_entity_id)
+	_refresh_hud(true)
+
+
 ## Selection-only aura rings: hidden unless an own completed host is selected.
 func _sync_garrison_aura_layer() -> void:
 	if _garrison_aura_layer == null or not is_instance_valid(_garrison_aura_layer):
@@ -3219,11 +3243,33 @@ func _building_status_text(entity: Variant) -> String:
 		if int(entity.get("owner_player_id")) == LOCAL_PLAYER_ID:
 			var host_building_id: StringName = StringName(str(definition.get("building_id")))
 			if GarrisonCatalog.is_host(host_building_id):
-				var garrison_raw: Variant = _world_call(&"get_garrison_state", [int(entity.get("entity_id"))])
+				var host_entity_id: int = int(entity.get("entity_id"))
+				var garrison_raw: Variant = _world_call(&"get_garrison_state", [host_entity_id])
 				if garrison_raw is Dictionary:
 					var garrison_line: String = GarrisonAlarmRules.format_hud_status(garrison_raw as Dictionary)
 					if not garrison_line.is_empty():
 						extras.append(garrison_line)
+				if _world != null and is_instance_valid(_world) and _world.has_method("get_garrison_occupants"):
+					var occupants_raw: Variant = _world.call("get_garrison_occupants", host_entity_id)
+					if occupants_raw is Array and not (occupants_raw as Array).is_empty():
+						var occ_counts: Dictionary = {}
+						var occ_order: Array[String] = []
+						for raw_occ: Variant in occupants_raw as Array:
+							if not (raw_occ is Dictionary):
+								continue
+							var occ_name: String = str((raw_occ as Dictionary).get("display_name", "Unit"))
+							if not occ_counts.has(occ_name):
+								occ_counts[occ_name] = 0
+								occ_order.append(occ_name)
+							occ_counts[occ_name] = int(occ_counts[occ_name]) + 1
+						var occ_parts: Array[String] = []
+						for occ_name: String in occ_order:
+							occ_parts.append("%d × %s" % [int(occ_counts[occ_name]), occ_name])
+						if not occ_parts.is_empty():
+							extras.append("Inside: %s" % ", ".join(occ_parts))
+			var passive_line: String = _building_passive_rate_text(entity, definition)
+			if not passive_line.is_empty():
+				extras.append(passive_line)
 			var building_health: float = float(entity.call("get_health"))
 			var building_max_health: float = float(entity.call("get_max_health"))
 			if RepairRules.is_damaged(building_health, building_max_health):
@@ -3332,7 +3378,70 @@ func _unit_status_text(entity: Variant) -> String:
 	var cargo_line: String = _ship_cargo_status_text(entity, definition)
 	if not cargo_line.is_empty():
 		status = "%s\n%s" % [status, cargo_line]
+		var manifest: String = _ship_manifest_text(int(entity.get("entity_id")))
+		if not manifest.is_empty():
+			status = "%s\n%s" % [status, manifest]
 	return status
+
+
+func _ship_manifest_text(ship_entity_id: int) -> String:
+	if ship_entity_id <= 0 or _world == null or not is_instance_valid(_world):
+		return ""
+	if not _world.has_method("get_ship_cargo"):
+		return ""
+	var raw: Variant = _world.call("get_ship_cargo", ship_entity_id)
+	if not (raw is Array):
+		return ""
+	var counts: Dictionary = {}
+	var order: Array[StringName] = []
+	for entry: Variant in raw as Array:
+		if not (entry is Dictionary):
+			continue
+		var unit_id: StringName = StringName(str((entry as Dictionary).get("unit_id", &"")))
+		if unit_id == &"":
+			continue
+		if not counts.has(unit_id):
+			counts[unit_id] = 0
+			order.append(unit_id)
+		counts[unit_id] = int(counts[unit_id]) + 1
+	if order.is_empty():
+		return ""
+	var parts: Array[String] = []
+	for unit_id: StringName in order:
+		parts.append("%d × %s" % [int(counts[unit_id]), _unit_display_name(unit_id)])
+	return "Inside: %s" % ", ".join(parts)
+
+
+## Live passive production line for buildings with authored passive income
+## (Farm/Mill food aura, Market/Bazaar trade gold, etc.).
+func _building_passive_rate_text(entity: Variant, definition: Variant) -> String:
+	if definition == null or not definition.has_method("has_passive_income"):
+		return ""
+	if not bool(definition.call("has_passive_income")):
+		return ""
+	var building_id: StringName = StringName(str(definition.get("building_id")))
+	var resource_kind: StringName = PassiveIncomeRules.RESOURCE_FOOD
+	if float(definition.get("income_food_per_second")) <= 0.0:
+		resource_kind = PassiveIncomeRules.RESOURCE_GOLD
+	var entity_id: int = int(entity.get("entity_id"))
+	var row: Dictionary = {}
+	if _world != null and is_instance_valid(_world) and _world.has_method("get_passive_income_breakdown"):
+		var raw: Variant = _world.call("get_passive_income_breakdown", int(entity.get("owner_player_id")))
+		if raw is Dictionary:
+			var rows: Array = (raw as Dictionary).get("rows", []) as Array
+			row = PassiveIncomeRules.find_breakdown_row(
+				rows, PassiveIncomeRules.SOURCE_KIND_BUILDING, building_id, resource_kind, entity_id
+			)
+	if row.is_empty():
+		row = {
+			"resource_kind": resource_kind,
+			"effective_rate": 0.0,
+			"active": false,
+			"reason": PassiveIncomeRules.REASON_UNKNOWN_CONDITION,
+			"message": "Under construction",
+			"condition_text": "",
+		}
+	return "Production: %s" % PassiveIncomeRules.format_rate_line(resource_kind, row)
 
 
 ## "Cargo 3 / 8" (live dynamic capacity incl. researched tech bonus) for ships;
@@ -3662,7 +3771,15 @@ func _collect_drill_options() -> Array[Dictionary]:
 		for unit_entry: Variant in trains_raw as Array:
 			var unit_id: StringName = StringName(str(unit_entry))
 			var unit_def: Variant = _world_call(&"get_unit_definition", [unit_id])
-			if unit_def == null or _is_worker_unit_def(unit_def, unit_id):
+			# Worker drill conversions may only target distinct land worker
+			# types — never soldiers, ships or the generic Worker itself.
+			if unit_def == null or not _is_worker_unit_def(unit_def, unit_id):
+				continue
+			if unit_id == &"unit.worker":
+				continue
+			if unit_def.has_method("is_naval") and bool(unit_def.call("is_naval")):
+				continue
+			if StringName(str(unit_def.get("movement_domain"))) == &"naval":
 				continue
 			var unit_name: String = str(unit_def.get("display_name")).strip_edges()
 			if unit_name.is_empty():

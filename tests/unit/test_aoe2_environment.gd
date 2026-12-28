@@ -603,6 +603,8 @@ func test_environment_nodes_stay_in_fog_managed_containers() -> void:
 	var backdrop: Node = map.get_node_or_null("Backdrop")
 	assert_not_null(backdrop, "Backdrop exists")
 	if backdrop != null:
-		var wall: Node = backdrop.get_node_or_null("BackdropForestWall")
-		assert_not_null(wall, "Backdrop/BackdropForestWall stays under skipped Backdrop")
-		assert_true(wall is MeshInstance3D, "forest wall is a plain visual mesh")
+		# Non-resource backdrop trees are omitted with the other fake scenery;
+		# only hills, peaks and clouds stay under the fog-skipped Backdrop root.
+		assert_null(backdrop.get_node_or_null("BackdropForestWall"), "no fake backdrop forest wall")
+		assert_null(backdrop.get_node_or_null("BackdropTreeLine"), "no fake backdrop tree line")
+		assert_not_null(backdrop.get_node_or_null("BackdropHills"), "hills remain under Backdrop")

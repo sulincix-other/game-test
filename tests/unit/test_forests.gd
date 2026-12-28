@@ -148,35 +148,16 @@ func test_test_valley_forests_container_decorates_without_collisions() -> void:
 	if definition == null:
 		return
 	assert_eq(definition.biome, &"meadow", "authored map keeps meadow biome")
-	var expected_zones: int = MapBiomeProfile.zones_per_player(MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)) * definition.get_spawn_count()
 	var forests: Node3D = map.get_node_or_null("Forests") as Node3D
 	assert_not_null(forests, "Forests container exists")
 	if forests == null:
 		return
 	assert_true(bool(forests.get_meta("presentation_only", false)), "Forests is presentation-only")
-	assert_eq(int(forests.get_meta("zone_count", 0)), expected_zones, "all decorated forest zones present")
-	var choppables: Array[Vector2] = []
-	for entry: Dictionary in MapGenerator.build_resource_layout(definition):
-		if (entry["kind"] as StringName) == &"tree":
-			choppables.append(entry["pos"] as Vector2)
-	var zone_metas: Array[Dictionary] = _zones_of(forests)
-	assert_eq(zone_metas.size(), expected_zones, "one Forest_* zone node per zone")
-	var total_deco: int = 0
-	for zone_data: Dictionary in zone_metas:
-		var zone_root: Node3D = zone_data["node"] as Node3D
-		var zone_center: Vector2 = zone_data["center"] as Vector2
-		var decorative: int = int(zone_root.get_meta("decorative_tree_count", 0))
-		assert_true(decorative >= 0 and zone_root.get_child_count() > 0, "zone %s is decorated (got %d decorative trees)" % [String(zone_root.name), decorative])
-		total_deco += decorative
-		assert_false(zone_center == Vector2.INF, "zone center meta present")
-		for child: Node in zone_root.get_children():
-			assert_false(child is CollisionObject3D, "decorative forest child has no collision")
-		for node: Node in zone_root.find_children("DecoTree_*", "Node3D", true, false):
-			var world_xz: Variant = node.get_meta("world_xz", null)
-			if world_xz is Vector2:
-				for choppable: Vector2 in choppables:
-					assert_greater((world_xz as Vector2).distance_to(choppable), 1.4, "decorative tree clears choppables")
-	assert_true(int(forests.get_meta("tree_count", 0)) >= total_deco, "container aggregates decorative tree count")
+	# Standing trees are harvestable ResourceNodeEntity actors spawned by the
+	# world; the presentation Forests layer stays an empty non-colliding stub.
+	assert_eq(forests.get_child_count(), 0, "Forests carries no decorative fake trees")
+	for node: Node in forests.find_children("*", "CollisionObject3D", true, false):
+		assert_true(false, "Forests has no collision children (%s)" % String(node.name))
 	var nav_region: NavigationRegion3D = map.get_navigation_region()
 	assert_not_null(nav_region)
 	if nav_region != null:

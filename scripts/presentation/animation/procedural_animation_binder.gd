@@ -76,10 +76,13 @@ static func attach_to_unit(unit: Node, auto_process: bool = true) -> ProceduralA
 	var existing: ProceduralAnimator = get_animator(unit)
 	if existing != null:
 		return existing
-	var animator: ProceduralAnimator = _create_animator(unit, auto_process)
+	var naval_unit: bool = _is_naval_unit(unit)
+	var animator: ProceduralAnimator = _create_animator(
+		unit, auto_process, Vector3.ZERO, naval_unit
+	)
 	animator.set_meta(META_ROLE, ROLE_UNIT)
-	animator.set_idle_bob_enabled(true)
-	animator.set_displacement_gait_enabled(true)
+	animator.set_idle_bob_enabled(not naval_unit)
+	animator.set_displacement_gait_enabled(not naval_unit)
 	sync_equipment_kinds(animator, unit)
 	_connect_state_signals(animator, unit, &"get_state")
 	animator.set_sync_hook(func() -> void: _sync_unit(unit, animator))
@@ -212,6 +215,21 @@ static func sync_equipment_kinds(animator: ProceduralAnimator, entity: Node) -> 
 	return true
 
 
+static func _is_naval_unit(unit: Node) -> bool:
+	if unit == null or not is_instance_valid(unit):
+		return false
+	if unit.has_method("is_naval"):
+		return bool(unit.call("is_naval"))
+	if unit.has_method("get_definition"):
+		var via_method: Variant = unit.call("get_definition")
+		if via_method is UnitDefinition:
+			return (via_method as UnitDefinition).is_naval()
+	var raw: Variant = unit.get("definition")
+	if raw is UnitDefinition:
+		return (raw as UnitDefinition).is_naval()
+	return false
+
+
 static func _resolve_equipment_model_key(entity: Node, visual_root: Node3D) -> StringName:
 	if entity != null and is_instance_valid(entity):
 		if entity.has_method("get_model_key"):
@@ -253,9 +271,16 @@ static func _find_rig_model(visual_root: Node3D) -> Node3D:
 
 # --- Internal wiring ----------------------------------------------------------
 
-static func _create_animator(entity: Node, auto_process: bool, base_scale_override: Vector3 = Vector3.ZERO) -> ProceduralAnimator:
+static func _create_animator(
+	entity: Node,
+	auto_process: bool,
+	base_scale_override: Vector3 = Vector3.ZERO,
+	ship_mode: bool = false
+) -> ProceduralAnimator:
 	var animator: ProceduralAnimator = ProceduralAnimator.new()
 	animator.name = ANIMATOR_NAME
+	if ship_mode:
+		animator.set_ship_mode(true)
 	animator.configure(entity, null, base_scale_override)
 	animator.set_auto_process(false)
 	entity.add_child(animator)

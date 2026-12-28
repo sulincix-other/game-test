@@ -657,7 +657,10 @@ func _collect_drill_options() -> Array[Dictionary]:
 		var building_def: BuildingDefinition = definition as BuildingDefinition
 		for unit_id: StringName in building_def.trains:
 			var unit_def: UnitDefinition = _world.get_unit_definition(unit_id)
-			if unit_def == null or unit_id == &"unit.worker" or unit_def.role == &"worker":
+			# Only distinct land worker-type targets are valid drill options.
+			if unit_def == null or not unit_def.is_worker() or unit_def.is_naval():
+				continue
+			if unit_id == &"unit.worker":
 				continue
 			options.append({
 				"building_entity_id": building.entity_id,

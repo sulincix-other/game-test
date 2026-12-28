@@ -20,6 +20,8 @@ static func build(key: StringName) -> Node3D:
 			return BuildingFrontierModelsC.build_grand_bastion()
 		&"building.dock":
 			return BuildingFrontierModelsC.build_dock()
+		&"building.wooden_bridge":
+			return WoodenBridgeModel.build()
 		&"resource.berry":
 			return _build_berry()
 		&"resource.sheep":

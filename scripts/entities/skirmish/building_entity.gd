@@ -434,7 +434,11 @@ func _ensure_visuals() -> void:
 
 ## Builds the finished model (factory output) or the primitive fallback.
 func _build_primary_model() -> Node3D:
-	var model: Node3D = PlaceholderModelFactory.build_model(definition.model_key)
+	var model: Node3D = null
+	if definition.is_bridge:
+		model = WoodenBridgeModel.build()
+	else:
+		model = PlaceholderModelFactory.build_model(definition.model_key)
 	if model != null:
 		return model
 	return _build_fallback_visual()

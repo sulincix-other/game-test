@@ -181,18 +181,20 @@ func test_obstacle_duplicate_and_resource_stops_leave_no_interior_hole() -> void
 	assert_true(bool(world.request_build(PLAYER, workers, WALL_ID, line[obstacle_index]).get("ok", false)), "existing single wall tile placed at index 4")
 	var wood_before: int = int(world.get_player_resources(PLAYER).get("wood", -1))
 	var result: Dictionary = world.request_build_wall_line(PLAYER, workers, WALL_ID, line)
-	assert_true(bool(result.get("ok", false)), "contiguous prefix before obstacle placed")
-	assert_eq(int(result.get("placed_count", 0)), obstacle_index, "line stops at the occupied cell; no tiles placed past it")
-	assert_eq(int(result.get("skipped", -1)), 9 - obstacle_index, "occupied cell and tail count as not placed")
-	assert_eq(int(world.get_player_resources(PLAYER).get("wood", -1)), wood_before - obstacle_index * 2, "only the contiguous prefix is charged")
+	assert_true(bool(result.get("ok", false)), "valid tiles around the obstacle are placed")
+	assert_eq(int(result.get("placed_count", 0)), 8, "occupied cell is skipped; all eight valid tiles are placed")
+	assert_eq(int(result.get("skipped", -1)), 1, "only the occupied cell counts as not placed")
+	assert_eq(int(world.get_player_resources(PLAYER).get("wood", -1)), wood_before - 8 * 2, "every placed tile is charged")
 	var placed: Array = result.get("placed", []) as Array
-	for index: int in range(placed.size()):
-		var site: BuildingEntity = placed[index] as BuildingEntity
-		assert_almost_eq(site.global_position.x, line[index].x, 0.01, "placed prefix cell %d matches plan" % index)
-	# Duplicate/invalid first cell rejects the whole batch atomically.
+	assert_eq(placed.size(), 8, "placed sites match valid cell count")
+	for placed_index: int in range(placed.size()):
+		var plan_index: int = placed_index if placed_index < obstacle_index else placed_index + 1
+		var site: BuildingEntity = placed[placed_index] as BuildingEntity
+		assert_almost_eq(site.global_position.x, line[plan_index].x, 0.01, "placed tile %d matches plan cell %d" % [placed_index, plan_index])
+	# Re-requesting the already occupied cells places nothing and spends nothing.
 	var wood_after: int = int(world.get_player_resources(PLAYER).get("wood", -1))
 	var rejected: Dictionary = world.request_build_wall_line(PLAYER, workers, WALL_ID, [line[obstacle_index], line[obstacle_index + 1]] as Array[Vector3])
-	assert_false(bool(rejected.get("ok", true)), "line starting on an occupied cell is rejected")
+	assert_false(bool(rejected.get("ok", true)), "line of already occupied/blocked cells is rejected")
 	assert_eq(int(rejected.get("placed_count", -1)), 0)
 	assert_eq(int(world.get_player_resources(PLAYER).get("wood", -1)), wood_after, "rejected batch spends nothing")
 	# Resource stop places only the affordable contiguous prefix.

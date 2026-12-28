@@ -3569,7 +3569,9 @@ func _try_drill_worker() -> bool:
 			continue
 		for unit_id: StringName in building.definition.trains:
 			var definition: UnitDefinition = _world.get_unit_definition(unit_id)
-			if definition == null or definition.is_worker() or definition.is_naval():
+			# Never convert Workers into soldiers or ships; only distinct
+			# land worker-type targets are legal drill conversions.
+			if definition == null or not definition.is_worker() or definition.is_naval() or unit_id == &"unit.worker":
 				continue
 			if not _world.is_unit_unlocked(_player_id, unit_id):
 				continue

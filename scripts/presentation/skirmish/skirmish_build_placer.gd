@@ -245,9 +245,9 @@ func update_wall_drag(screen_position: Vector2) -> Dictionary:
 
 ## Plans and validates the tile wall line between two screen points: the drag
 ## snaps to 1.1 m tile cells and follows a 4-connected tile path, showing a
-## ghost per cell (green valid / red invalid). Never spends resources. Only
-## the contiguous valid prefix (starting at the first cell) is returned as
-## valid_positions/valid_yaws; an invalid interior cell stops the prefix.
+## ghost per cell (green valid / red invalid). Never spends resources. Every
+## valid cell is returned as valid_positions/valid_yaws (invalid tiles are
+## skipped so the buildable segments still form a wall).
 func preview_wall_chain(start_screen: Vector2, end_screen: Vector2) -> Dictionary:
 	if not is_wall_placement():
 		return _empty_chain_result(false)
@@ -268,9 +268,9 @@ func preview_wall_chain(start_screen: Vector2, end_screen: Vector2) -> Dictionar
 	_chain_yaws.clear()
 	_chain_valid_flags.clear()
 	_chain_reasons.clear()
-	var prefix_positions: Array[Vector3] = []
-	var prefix_yaws: Array[float] = []
-	var prefix_open: bool = true
+	var valid_positions: Array[Vector3] = []
+	var valid_yaws: Array[float] = []
+	var first_failure: StringName = &""
 	for segment: Dictionary in segments:
 		var cell: Vector2i = segment.get("cell", Vector2i.ZERO) as Vector2i
 		var center: Vector3 = segment.get("center", Vector3.ZERO) as Vector3
@@ -281,24 +281,25 @@ func preview_wall_chain(start_screen: Vector2, end_screen: Vector2) -> Dictionar
 		var validation: Dictionary = _validate(_wall_anchor_position(center, yaw), yaw)
 		var ok: bool = bool(validation.get("ok", false))
 		_chain_valid_flags.append(ok)
-		_chain_reasons.append(StringName(validation.get("reason", &"blocked")))
-		if ok and prefix_open:
-			prefix_positions.append(center)
-			prefix_yaws.append(yaw)
-		else:
-			prefix_open = false
+		var reason: StringName = StringName(validation.get("reason", &"blocked"))
+		_chain_reasons.append(reason)
+		if ok:
+			valid_positions.append(center)
+			valid_yaws.append(yaw)
+		elif first_failure == &"":
+			first_failure = reason
 	_rebuild_chain_ghosts(_chain_positions, _chain_yaws)
 	var overall_reason: StringName = &"ok"
-	if prefix_positions.is_empty():
-		overall_reason = _chain_reasons[0] if not _chain_reasons.is_empty() else &"blocked"
+	if valid_positions.is_empty():
+		overall_reason = first_failure if first_failure != &"" else &"blocked"
 	return {
 		"dragging": true, "positions": _chain_positions.duplicate(),
 		"cells": _chain_cells.duplicate(),
 		"yaws": _chain_yaws.duplicate(),
 		"valid": _chain_valid_flags.duplicate(),
-		"valid_positions": prefix_positions, "valid_yaws": prefix_yaws,
-		"valid_count": prefix_positions.size(), "total": _chain_positions.size(),
-		"prefix_stopped": prefix_positions.size() < _chain_positions.size(),
+		"valid_positions": valid_positions, "valid_yaws": valid_yaws,
+		"valid_count": valid_positions.size(), "total": _chain_positions.size(),
+		"prefix_stopped": valid_positions.size() < _chain_positions.size(),
 		"reason": overall_reason,
 	}
 
@@ -324,9 +325,8 @@ func confirm_wall_chain(start_screen: Vector2, end_screen: Vector2, worker_ids: 
 	var raw_valid_yaws: Variant = preview.get("valid_yaws", [])
 	if raw_valid_yaws is Array:
 		valid_yaws.assign(raw_valid_yaws)
-	# Tile walls are placed as one unbroken chain: only the contiguous valid
-	# prefix from the first planned cell is sent; the world stops at the first
-	# invalid cell as well (duplicate/blocked/resource stop).
+	# Send every valid tile cell; the server skips failing segments and builds
+	# every buildable cell (resource exhaustion still stops the tail).
 	if valid_positions.is_empty():
 		var preview_reason: StringName = StringName(preview.get("reason", &"blocked"))
 		if preview_reason == &"" or preview_reason == &"ok":

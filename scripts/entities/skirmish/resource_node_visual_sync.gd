@@ -73,7 +73,7 @@ static func sync_carried(node: ResourceNodeEntity) -> void:
 	var carried: bool = node.is_carried()
 	node._visual_carried = carried and node._visual_root != null
 	if node._visual_root != null:
-		node._visual_root.position = LivestockRules.get_carry_visual_offset() if carried else Vector3.ZERO
+		node._visual_root.position = LivestockRules.get_carry_visual_offset() if carried else _rest_visual_offset(node)
 		var marker: MeshInstance3D = TeamColorApplier.get_base_marker(node._visual_root)
 		if marker != null:
 			marker.visible = not carried
@@ -122,3 +122,12 @@ static func rebuild_model(node: ResourceNodeEntity) -> void:
 		node._visual_root.add_child(ResourceNodeFallbackModel.build(node.resource_kind, node._stage))
 	apply_owner_tint(node)
 	node.visual_rebuilt.emit(node)
+
+
+## Rest offset for the visual root: fish shoals sink below the water surface so
+## the school never breaks the waterline from any animation phase; all other
+## resources sit on their node origin.
+static func _rest_visual_offset(node: ResourceNodeEntity) -> Vector3:
+	if node != null and node.resource_kind == &"fish":
+		return FishShoalModel.get_submerge_offset()
+	return Vector3.ZERO

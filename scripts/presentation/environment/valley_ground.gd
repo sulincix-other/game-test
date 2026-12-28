@@ -376,7 +376,7 @@ static func _palette(
 		"terrain": {
 			"low": low, "mid": mid, "dry": dry, "lush": lush, "earth": earth, "trail": trail,
 			"rock": rock, "submerged": submerged,
-			"shore": trail.lightened(0.12), "bank": trail.darkened(0.05),
+			"shore": Color("#dcc790"), "bank": Color("#bfa679"),
 			"facet_bright": 0.15, "facet_warm": 0.05,
 		},
 		"water": {"shallow": water_shallow, "deep": water_deep},
@@ -480,17 +480,17 @@ static func _terrain_base_color(definition: Object, palette: Dictionary, cx: flo
 	var enemy_clearing: float = 1.0 - smoothstep(1.7, 3.5, enemy_offset.length())
 	var earth: Color = (terrain["earth"] as Color).lerp(terrain["dry"] as Color, 0.18 * patch_b)
 	col = col.lerp(earth, clampf(clearing * 0.85 + enemy_clearing * 0.62, 0.0, 0.9))
-	var water_radius: float = float(definition.get("water_radius"))
-	if water_radius > 0.0:
-		var lake_d: float = TerrainShape.water_distance(definition as MapDefinition, cx, cz)
-		var shore: float = 1.0 - smoothstep(0.2, 1.4, absf(lake_d))
-		col = col.lerp(terrain["shore"] as Color, shore * 0.55)
+	var has_water: bool = bool(definition.call("has_water")) if definition.has_method("has_water") else (float(definition.get("water_radius")) > 0.0)
+	if has_water:
+		var still_d: float = absf(TerrainShape.water_distance(definition as MapDefinition, cx, cz))
+		var shore: float = 1.0 - smoothstep(0.05, 1.85, still_d)
+		col = col.lerp(terrain["shore"] as Color, shore * 0.9)
 	var river_points: PackedVector2Array = definition.get("river_points") as PackedVector2Array
 	if river_points.size() >= 2:
 		var river_d: float = TerrainShape.river_distance(definition as MapDefinition, cx, cz)
 		var river_width: float = float(definition.get("river_width"))
-		var bank: float = 1.0 - smoothstep(river_width * 0.5 - 0.2, river_width * 0.5 + 1.2, river_d)
-		col = col.lerp(terrain["bank"] as Color, bank * 0.5)
+		var bank: float = 1.0 - smoothstep(river_width * 0.5 - 0.15, river_width * 0.5 + 1.55, river_d)
+		col = col.lerp(terrain["bank"] as Color, bank * 0.78)
 	var water_level: float = float(definition.get("water_level"))
 	var water_depth: float = float(definition.get("water_depth"))
 	var submerged: float = clampf((water_level - avg_y) / maxf(water_depth, 0.05), 0.0, 1.0)

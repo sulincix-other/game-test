@@ -1,0 +1,62 @@
+class_name UnitSpacingRules
+extends RefCounted
+## Pure, deterministic unit-to-unit spacing math (land soldiers and ships).
+##
+## Keeps body radii data-driven from [UnitDefinition] (role + hull health) so
+## infantry, cavalry, siege engines and ships never occupy the same water/land
+## space. The world owns position writes, blocker checks and spatial hashing.
+
+## Extra surface clearance added between two unit bodies.
+const SEPARATION_GAP: float = 0.06
+## Spatial hash cell size used by the world separation pass (metres).
+const GRID_CELL_SIZE: float = 3.0
+## Default land body radius for roles without a dedicated profile.
+const LAND_DEFAULT_RADIUS: float = 0.40
+const LAND_HERO_RADIUS: float = 0.50
+const LAND_CAVALRY_RADIUS: float = 0.62
+const LAND_SIEGE_RADIUS: float = 0.70
+const NAVAL_WORKER_RADIUS: float = 0.80
+const NAVAL_MIN_RADIUS: float = 0.82
+const NAVAL_MAX_RADIUS: float = 1.38
+## Reference hull health for scaling naval body radius (Flagship 560).
+const NAVAL_REFERENCE_HEALTH: float = 560.0
+
+
+static func body_radius(definition: UnitDefinition, is_hero: bool = false) -> float:
+	if definition == null:
+		return LAND_DEFAULT_RADIUS
+	if definition.is_naval():
+		if definition.role == &"worker":
+			return NAVAL_WORKER_RADIUS
+		var health_ratio: float = clampf(definition.max_health / NAVAL_REFERENCE_HEALTH, 0.0, 1.0)
+		return lerpf(NAVAL_MIN_RADIUS, NAVAL_MAX_RADIUS, health_ratio)
+	if is_hero:
+		return LAND_HERO_RADIUS
+	match definition.role:
+		&"cavalry":
+			return LAND_CAVALRY_RADIUS
+		&"siege":
+			return LAND_SIEGE_RADIUS
+		_:
+			return LAND_DEFAULT_RADIUS
+
+
+static func minimum_distance(
+	first_definition: UnitDefinition,
+	first_is_hero: bool,
+	second_definition: UnitDefinition,
+	second_is_hero: bool
+) -> float:
+	return (
+		body_radius(first_definition, first_is_hero)
+		+ body_radius(second_definition, second_is_hero)
+		+ SEPARATION_GAP
+	)
+
+
+## Deterministic unit direction used when two bodies share the exact centre.
+static func fallback_direction(first_id: int, second_id: int) -> Vector2:
+	var low: int = mini(first_id, second_id)
+	var high: int = maxi(first_id, second_id)
+	var angle: float = float(low * 37 + high * 19) * 0.6180339887
+	return Vector2(cos(angle), sin(angle))

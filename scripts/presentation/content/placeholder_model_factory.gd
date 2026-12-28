@@ -95,6 +95,12 @@ const CHARACTER_KEYS: Array[StringName] = [
 	&"unit.priest",
 ]
 
+## Bespoke structure models with dedicated builders (not counted in the
+## 131-model primitive placeholder gallery but valid building model keys).
+const BESPOKE_KEYS: Array[StringName] = [
+	&"building.wooden_bridge",
+]
+
 const STRUCTURE_KEYS: Array[StringName] = [
 	&"building.town_center",
 	&"building.campfire",
@@ -332,6 +338,9 @@ static func build_character_model(key: StringName) -> Node3D:
 
 ## Builds a building or resource node model. Returns null (with a warning) for unknown keys.
 static func build_structure_model(key: StringName) -> Node3D:
+	if BESPOKE_KEYS.has(key):
+		if key == &"building.wooden_bridge":
+			return WoodenBridgeModel.build()
 	if not STRUCTURE_KEYS.has(key):
 		push_warning("PlaceholderModelFactory: unknown structure model key '%s'." % String(key))
 		return null
@@ -356,7 +365,7 @@ static func build_structure_model(key: StringName) -> Node3D:
 
 
 static func is_known_key(key: StringName) -> bool:
-	return CHARACTER_KEYS.has(key) or STRUCTURE_KEYS.has(key)
+	return CHARACTER_KEYS.has(key) or STRUCTURE_KEYS.has(key) or BESPOKE_KEYS.has(key)
 
 
 static func get_all_keys() -> Array[StringName]:
@@ -374,7 +383,7 @@ static func get_display_name(key: StringName) -> String:
 static func build_model(key: StringName) -> Node3D:
 	if CHARACTER_KEYS.has(key):
 		return build_character_model(key)
-	if STRUCTURE_KEYS.has(key):
+	if BESPOKE_KEYS.has(key) or STRUCTURE_KEYS.has(key):
 		return build_structure_model(key)
 	push_warning("PlaceholderModelFactory: unknown model key '%s'." % String(key))
 	return null

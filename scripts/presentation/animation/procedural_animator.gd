@@ -87,7 +87,10 @@ var _facing_offset_y: float = 0.0
 var _has_facing_target: bool = false
 var _facing_target_yaw: float = 0.0
 var _applied_facing_offset_y: float = 0.0
-
+## Naval profile: hull stays level/steady (no fore-aft rocking/lunge) while
+## sails, flags, oars and crew carry the motion and combat feedback.
+var _ship_mode: bool = false
+var _ship_pose: ProceduralShipPose = ProceduralShipPose.new()
 func _init() -> void:
 	_clear_offsets()
 func _ready() -> void: set_process(auto_process)
@@ -115,6 +118,7 @@ func configure(host: Node, visual_root: Node3D = null, base_scale_override: Vect
 		resolved = _resolve_visual_root(host)
 	_visual_root = resolved
 	_limbs.clear()
+	_ship_pose.clear()
 	_gait = UnitGaitRules.Tracker.new() if _displacement_gait_enabled else null
 	if _visual_root != null:
 		_root_base_pos = _visual_root.position
@@ -123,6 +127,8 @@ func configure(host: Node, visual_root: Node3D = null, base_scale_override: Vect
 		if base_scale_override.x > 0.0 and base_scale_override.y > 0.0 and base_scale_override.z > 0.0:
 			_root_base_scale = base_scale_override
 		_discover_limbs(_visual_root)
+		if _ship_mode:
+			_ship_pose.discover(_visual_root)
 	reset()
 
 
@@ -137,8 +143,6 @@ static func _resolve_visual_root(host: Node) -> Node3D:
 	if child is Node3D and is_instance_valid(child):
 		return child as Node3D
 	return null
-
-
 func _discover_limbs(parent: Node) -> void:
 	# Rigged models (HandAttachmentRig applied) carry their equipment inside the
 	# arm anchors, so no separate `tool` slot exists: weapons follow arm pivots.
@@ -175,6 +179,22 @@ static func _make_limb(node: Node3D) -> Limb:
 	limb.base_rot = node.rotation
 	limb.base_scale = node.scale
 	return limb
+
+
+## Enables the naval ship presentation profile (hull steady; sails/oars/flags
+## and crew animate). Call before [method configure] to discover ship pivots.
+func set_ship_mode(enabled: bool) -> void:
+	_ship_mode = enabled
+	_ship_pose.clear()
+	if _ship_mode and _visual_root != null and is_instance_valid(_visual_root):
+		_ship_pose.discover(_visual_root)
+	_apply_pose()
+
+func is_ship_mode() -> bool:
+	return _ship_mode
+
+func get_ship_part_counts() -> Dictionary:
+	return _ship_pose.get_part_counts()
 
 
 ## Maps a node name to an animation slot. Case-insensitive and tolerant of the
@@ -217,7 +237,6 @@ func set_mode(mode: int) -> void:
 		_hit_timer = 0.0
 	mode_changed.emit(mode)
 	_apply_pose()
-
 func get_mode() -> int:
 	return _mode
 func get_mode_name() -> StringName:
@@ -250,8 +269,6 @@ func advance(delta: float) -> void:
 	_pop_timer = maxf(_pop_timer - step, 0.0)
 	_advance_facing_offset(step)
 	_apply_pose()
-
-
 func _advance_facing_offset(step: float) -> void:
 	var host_yaw: float = 0.0
 	var parent_node: Node = get_parent()
@@ -344,12 +361,11 @@ func restore_base_pose() -> void:
 			limb.node.position = limb.base_pos
 			limb.node.rotation = limb.base_rot
 			limb.node.scale = limb.base_scale
-
+	_ship_pose.restore()
 func set_sync_hook(hook: Callable) -> void:
 	_sync_hook = hook
 func clear_sync_hook() -> void:
 	_sync_hook = Callable()
-
 func set_speed_scale(scale: float) -> void:
 	_speed_scale = clampf(scale, 0.0, 2.5)
 
@@ -499,7 +515,6 @@ static func _normalize_kind(kind: StringName, fallback: StringName) -> StringNam
 	if text.is_empty() or text == "generic":
 		return fallback
 	return StringName(text)
-
 func _resolve_rig_model() -> Node3D:
 	if _visual_root == null or not is_instance_valid(_visual_root):
 		return null
@@ -573,26 +588,30 @@ func is_animating() -> bool:
 
 
 # --- Pose evaluation ---------------------------------------------------------
-
 func _clear_offsets() -> void:
 	_root_pos_offset = Vector3.ZERO
 	_root_rot_offset = Vector3.ZERO
 	_limb_offsets = {}
 	for slot: StringName in LIMB_SLOTS:
 		_limb_offsets[slot] = Vector3.ZERO
-
 func _add_limb_rot(slot: StringName, delta: Vector3) -> void:
 	_limb_offsets[slot] = (_limb_offsets.get(slot, Vector3.ZERO) as Vector3) + delta
-
 func _add_root_pos(delta: Vector3) -> void:
 	_root_pos_offset += delta
-
 func _add_root_rot(delta: Vector3) -> void:
 	_root_rot_offset += delta
 
-
 func _apply_pose() -> void:
 	_clear_offsets()
+	if _ship_mode and _mode != Mode.DEAD:
+		_ship_pose.apply_pose(
+			_mode_time + _phase_offset, _mode == Mode.ATTACK, _mode == Mode.MOVE,
+			_mode_time, _stride_phase,
+			(_gait.speed_ratio if _gait != null else _speed_scale),
+			_attack_timer, _hit_timer, _hit_recoil_enabled
+		)
+		_apply_transforms()
+		return
 	match _mode:
 		Mode.IDLE:
 			_pose_idle(_mode_time)
@@ -611,16 +630,12 @@ func _apply_pose() -> void:
 	if _hit_timer > 0.0 and _mode != Mode.DEAD and _hit_recoil_enabled:
 		_add_hit_pose(clampf(1.0 - _hit_timer / HIT_DURATION, 0.0, 1.0))
 	_apply_transforms()
-
 func _pose_idle(t: float) -> void:
 	var breathe: float = sin(t * BREATH_RATE + _phase_offset)
 	_root_pos_offset.y += breathe * BREATH_AMPLITUDE * _idle_bob_scale
 	_root_rot_offset.x += breathe * 0.006 * _idle_bob_scale
-
 func _effective_speed_scale() -> float:
 	return _gait.speed_ratio if _gait != null else _speed_scale
-
-
 func _pose_move() -> void:
 	if _gait != null:
 		UnitGaitRules.apply_move_pose(self, _stride_phase, _gait.speed_ratio, _move_swing_factors(), _limbs)
@@ -660,8 +675,6 @@ func _move_swing_factors() -> Vector2:
 	if _tool_kind != &"generic" and _weapon_kind == &"generic":
 		right = 0.45
 	return Vector2(left, right)
-
-
 func _pose_gather(t: float) -> void:
 	if WorkerWorkAnimator.apply_pose(self, _worker_state, _work_phase, _stride_phase, _tool_kind, _effective_speed_scale()):
 		return
@@ -675,8 +688,6 @@ func _pose_gather(t: float) -> void:
 	_add_limb_rot(&"arm_r", Vector3(-1.05 * raise, 0.0, 0.0))
 	_add_limb_rot(&"arm_l", Vector3(-0.30 * raise, 0.0, 0.0))
 	_add_limb_rot(&"tool", Vector3(-0.40 * raise + 0.25 * strike, 0.0, 0.0))
-
-
 func _pose_build(t: float) -> void:
 	if WorkerWorkAnimator.apply_pose(self, _worker_state, _work_phase, _stride_phase, _tool_kind, _effective_speed_scale()):
 		return
@@ -691,8 +702,6 @@ func _pose_build(t: float) -> void:
 	_add_limb_rot(&"arm_r", Vector3(-0.85 * hammer + 0.10 * tap, 0.0, -0.10 * hammer))
 	_add_limb_rot(&"arm_l", Vector3(-0.45 * hammer, 0.0, 0.12 * hammer))
 	_add_limb_rot(&"tool", Vector3(-0.35 * hammer + 0.20 * tap, 0.0, 0.0))
-
-
 func _add_attack_pose(p: float) -> void:
 	if _weapon_kind != &"generic" and POSED_WEAPON_KINDS.has(_weapon_kind):
 		_add_attack_weapon_pose(p, _weapon_kind, _offhand_kind)
@@ -755,7 +764,6 @@ func _offhand_hold_offsets(p: float, brace: Vector3) -> Vector3:
 	var hold: float = smoothstep(0.0, 0.25, p) * (1.0 - smoothstep(0.80, 1.0, p))
 	var settle: float = sin(p * TAU) * 0.02
 	return Vector3(brace.x * hold + settle, 0.0, brace.z * hold)
-
 func _attack_core_pose(p: float, kind: StringName) -> void:
 	match kind:
 		&"sword":
@@ -790,7 +798,6 @@ func _attack_core_pose(p: float, kind: StringName) -> void:
 			_attack_unarmed(p)
 		_:
 			pass
-
 func _attack_sword(p: float) -> void:
 	var wave: Vector2 = _attack_wave(p)
 	var windup: float = wave.x
@@ -801,7 +808,6 @@ func _attack_sword(p: float) -> void:
 	_add_limb_rot(&"arm_r", Vector3(-2.10 * windup - 0.80 * lunge, 0.20 * lunge, 0.50 * windup - 0.60 * lunge))
 	_add_limb_rot(&"arm_l", Vector3(-0.40 * windup - 0.45 * lunge, 0.0, 0.20 * windup + 0.25 * lunge))
 	_add_attack_legs(lunge, 1.0)
-
 func _attack_greatsword(p: float) -> void:
 	var wave: Vector2 = _attack_wave(p)
 	var windup: float = wave.x
@@ -824,7 +830,6 @@ func _attack_chop(p: float, up_r: float, down_r: float, z_wind_r: float, z_down_
 	_add_limb_rot(&"arm_r", Vector3(-up_r * windup - down_r * lunge, 0.0, z_wind_r * windup + z_down_r * lunge))
 	_add_limb_rot(&"arm_l", Vector3(-up_l * windup - down_l * lunge, 0.0, z_wind_l * windup + z_down_l * lunge))
 	_add_attack_legs(lunge, stride)
-
 func _attack_mace(p: float) -> void:
 	var wave: Vector2 = _attack_wave(p)
 	var windup: float = wave.x
@@ -920,7 +925,6 @@ func _attack_alternating(p: float, heavy: bool) -> void:
 	_add_limb_rot(&"arm_r", Vector3(0.28 * cock_r - 1.25 * stab_r * scale - 0.25 * cock_l - bias * (cock_r + cock_l), 0.25 * stab_r, -0.35 * stab_r * scale))
 	_add_limb_rot(&"arm_l", Vector3(0.28 * cock_l - 1.25 * stab_l * scale - 0.25 * cock_r - bias * (cock_r + cock_l), -0.25 * stab_l, 0.35 * stab_l * scale))
 	_add_attack_legs(stab_r + stab_l, 0.5 * scale)
-
 func _attack_unarmed(p: float) -> void:
 	var jab: float = _pulse(p, 0.14, 0.32, 0.66)
 	var cock: float = _pulse(p, 0.0, 0.14, 0.28)
@@ -931,7 +935,6 @@ func _attack_unarmed(p: float) -> void:
 	_add_limb_rot(&"arm_r", Vector3(0.30 * cock - 1.55 * jab, 0.0, -0.22 * jab))
 	_add_limb_rot(&"arm_l", Vector3(-0.55 * (jab + cock), 0.0, 0.30 * (jab + cock)))
 	_add_attack_legs(jab, 0.8)
-
 func _add_attack_weapon_pose(p: float, kind: StringName, offhand: StringName) -> void:
 	_attack_core_pose(p, kind)
 	# Offhand items stay braced and steady instead of swinging with the weapon.
@@ -942,7 +945,6 @@ func _add_attack_weapon_pose(p: float, kind: StringName, offhand: StringName) ->
 			_set_limb_rot(&"arm_l", _offhand_hold_offsets(p, Vector3(-0.50, 0.0, -0.10)))
 		&"banner":
 			_set_limb_rot(&"arm_l", _offhand_hold_offsets(p, Vector3(-0.18, 0.0, -0.06)))
-
 func _add_hit_pose(p: float) -> void:
 	var amp: float = sin(clampf(p, 0.0, 1.0) * PI)
 	_root_pos_offset.z += -0.11 * amp
@@ -951,8 +953,6 @@ func _add_hit_pose(p: float) -> void:
 	_add_limb_rot(&"head", Vector3(-0.30 * amp, 0.0, 0.0))
 	_add_limb_rot(&"arm_l", Vector3(0.25 * amp, 0.0, 0.30 * amp))
 	_add_limb_rot(&"arm_r", Vector3(0.20 * amp, 0.0, -0.30 * amp))
-
-
 func _pose_dead(t: float) -> void:
 	var fall: float = clampf(t / DEATH_FALL_DURATION, 0.0, 1.0)
 	var eased: float = fall * fall
@@ -965,7 +965,6 @@ func _pose_dead(t: float) -> void:
 	_add_limb_rot(&"arm_l", Vector3(0.0, 0.0, 0.45 * eased))
 	_add_limb_rot(&"arm_r", Vector3(0.0, 0.0, -0.45 * eased))
 	_add_limb_rot(&"head", Vector3(0.25 * eased, 0.0, 0.0))
-
 
 func _apply_transforms() -> void:
 	if _visual_root != null and is_instance_valid(_visual_root):

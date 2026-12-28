@@ -196,6 +196,8 @@ func _build_model(spec: Dictionary) -> Node3D:
 	var kind: StringName = StringName(str(spec.get("kind", &"model")))
 	var key: StringName = StringName(str(spec.get("key", &"")))
 	if kind == &"model":
+		if key == &"building.wooden_bridge":
+			return WoodenBridgeModel.build()
 		if not PlaceholderModelFactory.is_known_key(key):
 			return null
 		return PlaceholderModelFactory.build_model(key)

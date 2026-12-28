@@ -76,6 +76,9 @@ const MAX_TIER_LEVEL: int = 3
 ## True for shoreline buildings (Dock): placement requires a still water shore
 ## (lake, pond/oasis pool or ocean coast; rivers are not navigable).
 @export var requires_water: bool = false
+## True for neutral wooden pier bridges placed on navigable water: they block
+## ships and are ownerless once constructed (still destructible).
+@export var is_bridge: bool = false
 ## Armor class used by the damage matrix; legacy default fortified.
 @export var armor_type: StringName = &"fortified"
 ## Combat damage school for tower/defensive attacks; legacy default slash.

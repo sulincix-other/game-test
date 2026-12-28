@@ -149,10 +149,13 @@ func _build_mountains_step() -> void:
 	ValleyMountains.build(self, definition)
 
 func _build_backdrop_step() -> void:
-	ValleyBackdrop.build(definition, self)
+	# Resource-bearing trees are spawned as harvestable ResourceNodeEntity
+	# actors; backdrop treeline/forest walls are intentionally omitted so no
+	# non-resource tree silhouettes appear on the battlefield.
+	ValleyBackdrop.build(definition, self, false)
 
 func _build_dressing_step() -> void:
-	ValleyDressing.build(definition, self)
+	_ensure_clean_layer("Dressing")
 
 func _store_prepared_step() -> void:
 	MapPreparedCache.store(MapPreparedCache.key_for(definition), self)
@@ -292,8 +295,8 @@ func _rebuild_all() -> void:
 	_build_forests()
 	_build_ridge_dressing()
 	ValleyMountains.build(self, definition)
-	ValleyBackdrop.build(definition, self)
-	ValleyDressing.build(definition, self)
+	ValleyBackdrop.build(definition, self, false)
+	_ensure_clean_layer("Dressing")
 	_build_water_polish()
 	_bake_navigation()
 	_apply_biome_ground()
@@ -576,36 +579,12 @@ func _add_up_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) 
 # --- Props (kept as 18 named static bodies incl. TerrainBody) ---------------
 
 func _build_props() -> void:
-	_rock_material = _make_material(ROCK_COLOR, false)
-	_trunk_material = _make_material(TRUNK_COLOR, false)
-	_pine_dark_material = _make_material(PINE_DARK, false)
-	_pine_light_material = _make_material(PINE_LIGHT, false)
-	# Legacy prop coordinates were authored for a 72x66 valley; scale them to
-	# the active playable footprint so obstacles populate the whole expanded map.
+	# Only harvestable resource nodes may look like trees/rocks on the map.
+	# Decorative non-resource pines and boulders are intentionally omitted.
 	var prop_scale := Vector2(
 		maxf(definition.playable_bounds.size.x / 72.0, 1.0),
 		maxf(definition.playable_bounds.size.y / 66.0, 1.0)
 	)
-	var rock_positions: Array[Vector2] = [
-		Vector2(-2.5, 4.5) * prop_scale, Vector2(5.8, -4.2) * prop_scale, Vector2(11.5, 6.8) * prop_scale,
-		Vector2(-11.8, 8.5) * prop_scale, Vector2(14.5, 0.5) * prop_scale, Vector2(-4.8, -13.8) * prop_scale,
-	]
-	var rock_sizes: Array[float] = [1.1, 0.85, 1.35, 1.0, 0.8, 0.95]
-	var rock_yaws: Array[float] = [0.4, 1.3, 2.1, 0.9, 2.8, 1.7]
-	for index: int in range(rock_positions.size()):
-		var spot: Vector2 = _safe_prop_position(rock_positions[index], 1.3)
-		_add_rock(index + 1, spot, rock_sizes[index], rock_yaws[index])
-	var pine_positions: Array[Vector2] = [
-		Vector2(-13.8, 2.2) * prop_scale, Vector2(-16.0, 4.8) * prop_scale, Vector2(-11.2, 4.9) * prop_scale,
-		Vector2(12.8, -8.0) * prop_scale, Vector2(15.4, -5.2) * prop_scale, Vector2(16.2, -10.1) * prop_scale,
-		Vector2(0.4, -12.8) * prop_scale, Vector2(-2.2, -15.0) * prop_scale, Vector2(3.2, 12.6) * prop_scale,
-		Vector2(6.4, 14.2) * prop_scale, Vector2(10.4, 12.2) * prop_scale,
-	]
-	var pine_sizes: Array[float] = [1.0, 1.15, 0.9, 1.05, 1.2, 0.95, 1.0, 1.1, 1.0, 1.1, 0.9]
-	var pine_yaws: Array[float] = [0.2, 0.7, 0.4, 0.1, 0.5, 0.9, 0.3, 0.6, 0.15, 0.45, 0.8]
-	for index: int in range(pine_positions.size()):
-		var spot: Vector2 = _safe_prop_position(pine_positions[index], 1.4)
-		_add_pine(index + 1, spot, pine_sizes[index], pine_yaws[index])
 	_add_spawn_banner(_safe_prop_position(Vector2(-10.8, -4.4) * prop_scale, 1.2))
 
 
@@ -725,24 +704,27 @@ func _attach_mesh(parent: Node3D, mesh: Mesh, material: Material, local_position
 # --- Forests (presentation-only container) ---------------------------------
 
 func _build_forests() -> void:
-	var zones: Array[Dictionary] = get_forest_zones()
-	if zones.is_empty():
-		return
-	var choppables: Array[Vector2] = []
-	for entry: Dictionary in MapGenerator.build_resource_layout_shared(definition):
-		if (entry["kind"] as StringName) == &"tree":
-			choppables.append(entry["pos"] as Vector2)
-	var def_snapshot: MapDefinition = definition
-	var water_check := func(x: float, z: float) -> bool:
-		return _is_forest_forbidden(def_snapshot, x, z)
-	if ResourceLoader.exists(FORESTS_SCRIPT_PATH):
-		var forests_script: GDScript = load(FORESTS_SCRIPT_PATH) as GDScript
-		if forests_script != null:
-			forests_script.build(self, definition, zones, choppables, definition.terrain_seed, water_check)
-			if get_node_or_null("Forests") is Node3D:
-				return
-	_build_fallback_forests(zones, choppables)
+	# No decorative forest trees: every standing tree on the battlefield is a
+	# choppable ResourceNodeEntity spawned by SkirmishWorld. Keep an empty
+	# container so external layer lookups stay stable.
+	_ensure_clean_layer("Forests")
 
+
+func _ensure_clean_layer(layer_name: String) -> Node3D:
+	var existing: Node = get_node_or_null(layer_name)
+	if existing is Node3D and existing != null:
+		for child: Node in existing.get_children():
+			existing.remove_child(child)
+			child.free()
+		return existing as Node3D
+	if existing != null:
+		remove_child(existing)
+		existing.free()
+	var layer := Node3D.new()
+	layer.name = layer_name
+	layer.set_meta("presentation_only", true)
+	add_child(layer)
+	return layer
 
 func _is_forest_forbidden(map_def: MapDefinition, x: float, z: float) -> bool:
 	if map_def == null:
@@ -921,42 +903,11 @@ func _make_fallback_tree_visual(species: StringName) -> Node3D:
 # --- Ridge rocks & navigation ----------------------------------------------
 
 func _build_ridge_dressing() -> void:
+	# Ridge dressing rocks are non-harvestable and were removed with the other
+	# resource-lookalike props; ridges stay as pure terrain silhouettes.
 	if definition.ridge_centers.is_empty():
 		return
-	var root := Node3D.new()
-	root.name = "RidgeRocks"
-	add_child(root)
-	var material: StandardMaterial3D = _make_material(ROCK_COLOR.darkened(0.05), false)
-	var serial: int = 0
-	for ridge_index: int in range(definition.ridge_centers.size()):
-		var ridge: Vector2 = definition.ridge_centers[ridge_index]
-		var away := Vector2.RIGHT
-		if not definition.pass_points.is_empty():
-			var nearest_pass: Vector2 = definition.pass_points[ridge_index % definition.pass_points.size()]
-			var delta: Vector2 = ridge - nearest_pass
-			if delta.length_squared() > 0.01:
-				away = delta.normalized()
-		var perp := Vector2(-away.y, away.x)
-		for cluster: int in range(2):
-			for chunk: int in range(3):
-				serial += 1
-				var lateral: float = (float(chunk) - 1.0) * 0.75 + float(cluster) * 0.3
-				var offset: Vector2 = away * (0.35 + float(cluster) * 0.55) + perp * lateral
-				var spot: Vector2 = ridge + offset * definition.ridge_radius * 0.55
-				var rock_mesh := SphereMesh.new()
-				rock_mesh.radius = 0.5 + 0.14 * float(chunk % 2) + 0.1 * float(cluster)
-				rock_mesh.height = rock_mesh.radius * 1.25
-				rock_mesh.radial_segments = 5
-				rock_mesh.rings = 3
-				var node := MeshInstance3D.new()
-				node.name = "RidgeRock_%02d" % serial
-				node.mesh = rock_mesh
-				node.material_override = material
-				node.position = _ground_point(spot) + Vector3(0.0, rock_mesh.radius * 0.35, 0.0)
-				node.rotation.y = float(serial) * 0.73
-				node.scale = Vector3(1.2, 0.85, 1.0)
-				root.add_child(node)
-
+	_ensure_clean_layer("RidgeRocks")
 
 func _bake_navigation() -> void:
 	var nav_mesh := NavigationMesh.new()

@@ -915,7 +915,7 @@ func _load_model_keys() -> bool:
 	if script == null:
 		return false
 	var constants: Dictionary = script.get_script_constant_map()
-	for list_name: String in ["CHARACTER_KEYS", "STRUCTURE_KEYS", "RESOURCE_KEYS"]:
+	for list_name: String in ["CHARACTER_KEYS", "STRUCTURE_KEYS", "RESOURCE_KEYS", "BESPOKE_KEYS"]:
 		var values: Variant = constants.get(list_name)
 		if values is Array:
 			for raw_key: Variant in values:

@@ -57,6 +57,9 @@ static func is_valid_retarget_node(
 	if world.has_method("is_entity_visible_to"):
 		if not bool(world.call("is_entity_visible_to", player_id, node)):
 			return false
+	if node.resource_kind == &"tree" and world.has_method("is_tree_work_occupied"):
+		if bool(world.call("is_tree_work_occupied", node.entity_id, worker.entity_id)):
+			return false
 	if node.resource_kind == &"sheep" and node.get_stage() == ResourceNodeEntity.STAGE_ALIVE:
 		var sheep_owner: int = node.get_owner_player_id()
 		if sheep_owner != 0 and sheep_owner != player_id and not _same_team(world, player_id, sheep_owner):

@@ -124,6 +124,13 @@ func _tick_gathering(unit: SkirmishUnitEntity, delta: float) -> void:
 		else:
 			unit.order_stop()
 		return
+	if node.resource_kind == &"tree" and _world.is_tree_work_occupied(node.entity_id, unit.entity_id):
+		# Single-chopper rule: another Worker already owns this tree. Retarget
+		# to a free same-kind node when possible, otherwise stop cleanly.
+		if _try_retarget_gather(unit, node.entity_id, &"wood"):
+			return
+		unit.order_stop()
+		return
 	var gathered_kind: StringName = node.get_gathered_kind()
 	# Domain guard: ships only harvest fish, land workers never harvest fish.
 	if unit.definition != null and unit.definition.is_naval() != node.is_naval_kind():
@@ -496,10 +503,21 @@ func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
 	if not _is_valid_build_target(building, unit.owner_player_id):
 		unit.order_stop()
 		return
-	_plan_route(unit, "build:%d" % building.entity_id, building.global_position)
-	var arrived: bool = _advance_worker_to_building(unit, building, BUILD_REACH_MARGIN, delta)
-	if not arrived:
-		return
+	if building.definition != null and building.definition.is_bridge:
+		# Bridges sit on water: workers build from shore within a generous reach
+		# instead of pathing onto the water footprint.
+		var bridge_reach: float = 8.0
+		if _building_gap(building, unit.global_position) > bridge_reach:
+			_advance_with_sidestep(unit, building.global_position, 0.0, delta)
+			_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
+			_world.snap_unit_to_ground(unit)
+		if _building_gap(building, unit.global_position) > bridge_reach:
+			return
+	else:
+		_plan_route(unit, "build:%d" % building.entity_id, building.global_position)
+		var arrived: bool = _advance_worker_to_building(unit, building, BUILD_REACH_MARGIN, delta)
+		if not arrived:
+			return
 	if unit.definition == null or building.definition == null:
 		unit.order_stop()
 		return
@@ -528,6 +546,11 @@ func _tick_repair(unit: SkirmishUnitEntity, delta: float) -> void:
 	if not arrived:
 		return
 	_world.apply_repair_work(unit, building, delta)
+
+
+## Drops cached per-worker route leg targets (called when gate/open routes change).
+func clear_route_targets() -> void:
+	_route_targets.clear()
 
 
 ## Plans a detour around blockers once per target leg: the land route planner

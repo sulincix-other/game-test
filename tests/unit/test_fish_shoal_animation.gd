@@ -290,3 +290,48 @@ func test_controller_tracks_and_animates_fish_in_skirmish_world() -> void:
 	controller.detach_all()
 	assert_eq(controller.get_tracked_fish_count(), 0, "detach_all unregisters fish")
 	assert_true(_snapshots_equal(_pose_snapshot(visual_root), rest), "detach_all restores fish rest pose")
+
+
+func test_fish_nodes_and_network_views_submerge_below_water_surface() -> void:
+	var node := ResourceNodeEntity.new()
+	node.setup(777, &"fish", 400)
+	add_root_node(node)
+	var root: Node3D = node.get_visual_root()
+	assert_not_null(root, "fish resource node builds a visual root")
+	if root == null:
+		return
+	assert_almost_eq(root.position.y, -FishShoalModel.SUBMERGE_DEPTH, 0.0001,
+		"resource fish visual root is shifted below the water surface")
+	var view: NetworkEntityView = NetworkEntityView.create_for_resource(
+		{"id": 778, "kind": "fish", "owner": 0}, TeamColors.NEUTRAL_COLOR, false
+	)
+	add_root_node(view)
+	var view_root: Node3D = view.get_visual_root()
+	assert_not_null(view_root, "network fish view builds a visual root")
+	if view_root != null:
+		assert_almost_eq(view_root.position.y, -FishShoalModel.SUBMERGE_DEPTH, 0.0001,
+			"network fish view is shifted below the water surface")
+	var animator := FishShoalAnimator.new()
+	assert_true(animator.bind(root, 5), "animator binds the submerging fish root")
+	var highest: float = -999.0
+	for step: int in range(0, 121):
+		animator.reset_pose()
+		animator.advance(float(step) * 0.05)
+		highest = maxf(highest, _global_mesh_max_y(root))
+	assert_true(highest < -0.01,
+		"every fish mesh stays below water surface across the loop (highest=%.4f)" % highest)
+	animator.unbind()
+
+
+func _global_mesh_max_y(node: Node) -> float:
+	var best: float = -999.0
+	if node is MeshInstance3D:
+		var mesh_instance: MeshInstance3D = node as MeshInstance3D
+		if mesh_instance.mesh != null:
+			var aabb: AABB = mesh_instance.get_aabb()
+			for corner: int in range(8):
+				var world_point: Vector3 = mesh_instance.global_transform * aabb.get_endpoint(corner)
+				best = maxf(best, world_point.y)
+	for child: Node in node.get_children():
+		best = maxf(best, _global_mesh_max_y(child))
+	return best

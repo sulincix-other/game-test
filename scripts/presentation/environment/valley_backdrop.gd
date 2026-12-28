@@ -85,13 +85,14 @@ const CLOUD_COUNT: int = 7
 const SUN_DIR: Vector3 = Vector3(-0.55, 0.62, -0.56)
 
 
-static func build(definition: MapDefinition, parent: Node3D) -> Node3D:
+static func build(definition: MapDefinition, parent: Node3D, include_trees: bool = true) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Backdrop"
 	parent.add_child(root)
 	_build_hills(definition, root)
-	_build_forest_wall(definition, root)
-	_build_treeline(definition, root)
+	if include_trees:
+		_build_forest_wall(definition, root)
+		_build_treeline(definition, root)
 	_build_peaks(definition, root)
 	_build_clouds(definition, root)
 	return root

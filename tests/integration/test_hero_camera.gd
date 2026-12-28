@@ -554,6 +554,14 @@ func test_hero_camera_limits_view_distance_with_depth_fog_and_restores() -> void
 	var original_density: float = env.fog_density
 	var original_begin: float = env.fog_depth_begin
 	var original_end: float = env.fog_depth_end
+	var original_sky: Sky = env.sky
+	var original_sky_affect: float = env.fog_sky_affect
+	var original_aerial: float = env.fog_aerial_perspective
+	var original_ambient: float = env.ambient_light_energy
+	var original_fog_color: Color = env.fog_light_color
+	var edge_void: MapEdgeVoid = match_scene.get_map_edge_void()
+	assert_not_null(edge_void, "match has the map edge void node")
+	assert_true(edge_void == null or edge_void.visible, "RTS view keeps the map edge void visible")
 	assert_eq(culler.get_view_distance(), 0.0, "RTS view is unbounded")
 	assert_true(controller.enter_hero_mode())
 	await get_scene_tree().process_frame
@@ -567,6 +575,25 @@ func test_hero_camera_limits_view_distance_with_depth_fog_and_restores() -> void
 	assert_almost_eq(env.fog_density, 1.0, 0.001, "hero depth fog fully hides past its end")
 	assert_less_equal(env.fog_depth_end, VisibilityCullingController.HERO_VIEW_DISTANCE,
 		"fog ends inside the hero view bubble")
+	assert_true(env.fog_depth_end < VisibilityCullingController.HERO_VIEW_DISTANCE,
+		"hero fog fully veils the area before the hard culling bubble")
+	assert_true(env.fog_light_color.is_equal_approx(HeroViewSceneProfile.HERO_FOG_COLOR),
+		"hero fog uses the golden-hour mist colour")
+	assert_true(env.sky != original_sky, "hero mode installs its own sky resource")
+	assert_not_null(env.sky, "hero sky resource present")
+	if env.sky != null:
+		var sky_mat: ShaderMaterial = env.sky.sky_material as ShaderMaterial
+		assert_not_null(sky_mat, "hero sky uses the painterly golden-hour shader material")
+		if sky_mat != null:
+			var mist_uniform: Variant = sky_mat.get_shader_parameter("mist_color")
+			assert_true(mist_uniform is Color and (mist_uniform as Color).is_equal_approx(HeroViewSceneProfile.HERO_FOG_COLOR),
+				"hero sky horizon mist matches the fog colour")
+	assert_almost_eq(env.fog_sky_affect, 0.0, 0.001, "hero sky shader owns the horizon mist instead of global sky fog")
+	assert_almost_eq(env.fog_aerial_perspective, 0.0, 0.001, "hero fog keeps its authored mist colour")
+	assert_almost_eq(env.ambient_light_energy, HeroViewSceneProfile.HERO_AMBIENT_ENERGY, 0.001,
+		"hero sky brightness is balanced with calmer ambient light")
+	assert_true(edge_void == null or not edge_void.visible,
+		"hero mode hides the black map-edge void so the horizon dissolves into mist")
 	culler.update_now()
 	var forward: Vector3 = -cam.global_transform.basis.z
 	assert_true(culler.is_position_visible(cam.global_position + forward * 15.0, 0.0),
@@ -580,3 +607,9 @@ func test_hero_camera_limits_view_distance_with_depth_fog_and_restores() -> void
 	assert_almost_eq(env.fog_density, original_density, 0.0001, "original fog density restored")
 	assert_almost_eq(env.fog_depth_begin, original_begin, 0.0001, "original fog depth begin restored")
 	assert_almost_eq(env.fog_depth_end, original_end, 0.0001, "original fog depth end restored")
+	assert_eq(env.sky, original_sky, "RTS sky resource restored after hero mode")
+	assert_almost_eq(env.fog_sky_affect, original_sky_affect, 0.0001, "original sky fog affect restored")
+	assert_almost_eq(env.fog_aerial_perspective, original_aerial, 0.0001, "original aerial perspective restored")
+	assert_almost_eq(env.ambient_light_energy, original_ambient, 0.0001, "original ambient energy restored")
+	assert_true(env.fog_light_color.is_equal_approx(original_fog_color), "original fog colour restored")
+	assert_true(edge_void == null or edge_void.visible, "RTS restores the map edge void after hero mode")

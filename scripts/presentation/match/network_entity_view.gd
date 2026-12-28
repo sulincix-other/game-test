@@ -228,6 +228,8 @@ func _setup_resource(node: Dictionary, p_owner_color: Color, owned: bool) -> voi
 	if _model == null:
 		_model = ResourceNodeFallbackModel.build(resource_kind, &"alive")
 	_visual_root.add_child(_model)
+	if resource_kind == &"fish":
+		_visual_root.position = FishShoalModel.get_submerge_offset()
 	_radius = 0.55
 	pick_radius_px = 22.0
 	if owned and owner_player_id > 0:
@@ -235,6 +237,8 @@ func _setup_resource(node: Dictionary, p_owner_color: Color, owned: bool) -> voi
 
 
 func _build_model(model_key: StringName, kind: StringName) -> Node3D:
+	if model_key == &"building.wooden_bridge":
+		return WoodenBridgeModel.build()
 	if PlaceholderModelFactory.is_known_key(model_key):
 		var built: Node3D = PlaceholderModelFactory.build_model(model_key)
 		if built != null:

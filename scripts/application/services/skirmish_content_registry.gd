@@ -112,6 +112,7 @@ const BUILDING_FILES: Dictionary = {
 	&"building.university": "res://data/buildings/university.tres",
 	&"building.grand_bastion": "res://data/buildings/grand_bastion.tres",
 	&"building.dock": "res://data/buildings/dock.tres",
+	&"building.wooden_bridge": "res://data/buildings/wooden_bridge.tres",
 	&"building.farm": "res://data/buildings/farm.tres",
 	&"building.field": "res://data/buildings/field.tres",
 	&"building.mill": "res://data/buildings/mill.tres",

@@ -67,7 +67,7 @@ const KNOWN_KEYS: Array[StringName] = [
 	&"building.stone_wall", &"building.reinforced_wall",
 	&"building.market", &"building.tavern", &"building.siege_foundry",
 	&"building.command_post", &"building.university", &"building.grand_bastion",
-	&"building.dock",
+	&"building.dock", &"building.wooden_bridge",
 	# Resources.
 	&"resource.wood", &"resource.stone", &"resource.gold", &"resource.food",
 	&"resource.population", &"resource.berry", &"resource.sheep",
@@ -2185,6 +2185,13 @@ static func _draw_roster_building(img: Image, key: String) -> bool:
 			]), GOLD)
 			_rect(img, 23, 33, 2, 8, DARK)
 			_rect(img, 20, 21, 8, 6, GOLD)
+		"building.wooden_bridge":
+			_rect(img, 4, 21, 40, 5, WOOD)
+			_rect(img, 4, 27, 40, 3, Color("#b38a5a"))
+			for post_x: int in [8, 18, 28, 40]:
+				_rect(img, post_x - 2, 16, 4, 27, WOOD)
+			_line(img, Vector2(5, 17), Vector2(43, 17), Color("#c2a878"), 2.0)
+			_line(img, Vector2(5, 40), Vector2(43, 40), TEAL, 2.0)
 		"building.dock":
 			_rect(img, 8, 22, 32, 5, WOOD)
 			_rect(img, 12, 27, 4, 11, WOOD)

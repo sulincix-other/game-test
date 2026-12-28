@@ -6,11 +6,9 @@ const MAP_SCENE_PATH: String = "res://scenes/maps/test_valley.tscn"
 const MATCH_SCENE_PATHS: Array[String] = [
 	"res://scenes/match/skirmish_match.tscn",
 ]
-const STATIC_BODY_NAMES: Array[String] = [
-	"TerrainBody", "Rock_01", "Rock_02", "Rock_03", "Rock_04", "Rock_05", "Rock_06",
-	"Pine_01", "Pine_02", "Pine_03", "Pine_04", "Pine_05", "Pine_06", "Pine_07",
-	"Pine_08", "Pine_09", "Pine_10", "Pine_11",
-]
+## Non-resource trees/rocks were removed so only harvestable ResourceNodeEntity
+## actors look like scenery; TerrainBody is the sole static collider left.
+const STATIC_BODY_NAMES: Array[String] = ["TerrainBody"]
 
 
 func before_each() -> void:
@@ -110,21 +108,21 @@ func test_valley_map_keeps_gameplay_geometry_and_adds_dressing_and_backdrop() ->
 	for color: Color in colors:
 		distinct[color.to_rgba32()] = true
 	assert_greater(float(distinct.size()), 80.0, "terrain palette is varied")
-	# Collider invariants: only the original static bodies, all under nav region.
+	# Collider invariants: only TerrainBody remains under the nav region; every
+	# decorative rock/pine prop was removed so no lookalike non-resource scenery
+	# survives on the battlefield.
 	var all_bodies: Array[Node] = []
 	_collect_nodes_of_class(map, "StaticBody3D", all_bodies)
-	assert_eq(all_bodies.size(), STATIC_BODY_NAMES.size(), "no new static bodies were added")
+	assert_eq(all_bodies.size(), STATIC_BODY_NAMES.size(), "only TerrainBody is a static body")
 	for body: Node in all_bodies:
 		assert_true(STATIC_BODY_NAMES.has(String(body.name)), "unexpected static body %s" % String(body.name))
 		assert_eq(body.get_parent(), nav, "%s stays under NavigationRegion3D" % String(body.name))
-	for prop_name: String in ["Rock_01", "Pine_11"]:
-		var prop: StaticBody3D = nav.get_node_or_null(prop_name) as StaticBody3D
-		assert_not_null(prop, "%s obstacle preserved" % prop_name)
-		if prop != null:
-			assert_eq(prop.collision_layer, CollisionLayers.WORLD, "%s keeps world layer" % prop_name)
-			assert_not_null(prop.get_node_or_null("Collision"), "%s keeps collision shape" % prop_name)
+	for removed_prefix: String in ["Rock_", "Pine_", "RidgeRock_"]:
+		assert_true(nav.find_children(removed_prefix + "*", "", true, false).is_empty(),
+			"non-resource %s props removed" % removed_prefix)
 	assert_not_null(map.get_node_or_null("SpawnBanner"), "SpawnBanner preserved")
-	# Decorative containers carry zero physics bodies / shapes.
+	# Decorative containers carry zero physics bodies / shapes and no fake
+	# scenery; standing trees are spawned by SkirmishWorld as resources.
 	var dressing: Node3D = map.get_node_or_null("Dressing") as Node3D
 	var backdrop: Node3D = map.get_node_or_null("Backdrop") as Node3D
 	assert_not_null(dressing, "Dressing container exists")
@@ -135,44 +133,13 @@ func test_valley_map_keeps_gameplay_geometry_and_adds_dressing_and_backdrop() ->
 		var colliders: Array[Node] = []
 		_collect_collision_objects(container, colliders)
 		assert_eq(colliders.size(), 0, "%s has no collision objects" % String(container.name))
-	var mm_expectations: Dictionary = {
-		"FlowerMultiMesh": [55, false],
-		"PebbleMultiMesh": [75, false], "BushMultiMesh": [25, true],
-		"EdgePineMultiMesh": [20, true],
-	}
-	for node_name: String in mm_expectations.keys():
-		var mm_node: MultiMeshInstance3D = dressing.get_node_or_null(node_name) as MultiMeshInstance3D
-		assert_not_null(mm_node, "%s exists" % node_name)
-		if mm_node == null:
-			continue
-		_assert_instance_colors_visible(mm_node.multimesh, node_name)
-		var threshold: int = int(mm_expectations[node_name][0])
-		var visible_count: int = mm_node.multimesh.visible_instance_count if mm_node.multimesh.visible_instance_count >= 0 else mm_node.multimesh.instance_count
-		assert_greater(float(visible_count), float(threshold - 1), "%s instance count" % node_name)
-		if bool(mm_expectations[node_name][1]):
-			assert_true(mm_node.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "%s casts shadows" % node_name)
-		else:
-			assert_eq(mm_node.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "%s casts no shadow" % node_name)
-	# Ground grass-tuft layer is removed; surviving flat dressing stays in footprint.
-	assert_null(dressing.get_node_or_null("GrassMultiMesh"), "GrassMultiMesh grass tuft layer removed")
-	assert_null(dressing.get_node_or_null("GrassTuftsMultiMesh"), "GrassTuftsMultiMesh absent from default dressing")
-	for flat_name: String in ["FlowerMultiMesh", "PebbleMultiMesh"]:
-		var flat: MultiMeshInstance3D = dressing.get_node_or_null(flat_name) as MultiMeshInstance3D
-		if flat == null:
-			continue
-		for i: int in range(flat.multimesh.visible_instance_count):
-			var origin: Vector3 = flat.multimesh.get_instance_transform(i).origin
-			assert_less_equal(absf(origin.x), 24.0, "%s inside terrain x" % flat_name)
-			assert_less_equal(absf(origin.z), 22.0, "%s inside terrain z" % flat_name)
-	for i: int in range(8):
-		assert_not_null(dressing.get_node_or_null("Broadleaf_%02d" % (i + 1)), "Broadleaf_%02d exists" % (i + 1))
-	for i: int in range(3):
-		assert_not_null(dressing.get_node_or_null("FallenLog_%02d" % (i + 1)), "FallenLog_%02d exists" % (i + 1))
-		assert_not_null(dressing.get_node_or_null("RuinStones_%02d" % (i + 1)), "RuinStones_%02d exists" % (i + 1))
-	for i: int in range(10):
-		assert_not_null(dressing.get_node_or_null("FencePost_%02d" % (i + 1)), "FencePost_%02d exists" % (i + 1))
-	assert_not_null(dressing.get_node_or_null("FenceRail_01"), "fence rail exists")
-	# Backdrop: hills apron, tree line, peaks, snow caps and clouds.
+	assert_eq(dressing.get_child_count(), 0, "Dressing holds no non-resource props or multimeshes")
+	for banned_dressing: String in ["FlowerMultiMesh", "PebbleMultiMesh", "BushMultiMesh", "EdgePineMultiMesh", "Broadleaf_01", "FallenLog_01", "FencePost_01"]:
+		assert_null(dressing.get_node_or_null(banned_dressing), "%s removed" % banned_dressing)
+	# Backdrop: hills apron, peaks, snow caps and clouds remain; tree lines and
+	# forest wall silhouettes are omitted so no fake trees frame the battle.
+	assert_null(backdrop.get_node_or_null("BackdropTreeLine"), "BackdropTreeLine omitted")
+	assert_null(backdrop.get_node_or_null("BackdropForestWall"), "BackdropForestWall omitted")
 	var hills: MeshInstance3D = backdrop.get_node_or_null("BackdropHills") as MeshInstance3D
 	assert_not_null(hills, "BackdropHills exists")
 	if hills != null:
@@ -187,15 +154,6 @@ func test_valley_map_keeps_gameplay_geometry_and_adds_dressing_and_backdrop() ->
 			max_height = maxf(max_height, v.y)
 		assert_greater(max_radius, 80.0, "apron extends far past the terrain")
 		assert_greater(max_height, 8.0, "apron rises into distant hills")
-	var treeline: MeshInstance3D = backdrop.get_node_or_null("BackdropTreeLine") as MeshInstance3D
-	assert_not_null(treeline, "BackdropTreeLine exists")
-	if treeline != null:
-		var line_mesh: ArrayMesh = treeline.mesh as ArrayMesh
-		_assert_vertex_colors(line_mesh, "BackdropTreeLine")
-		var line_vertices: PackedVector3Array = line_mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-		assert_greater(float(line_vertices.size()), 2000.0, "tree line holds a dense ring of pines")
-		for v: Vector3 in line_vertices:
-			assert_greater(Vector2(v.x, v.z).length(), 20.0, "backdrop trees stay outside the playable field")
 	var peaks: MeshInstance3D = backdrop.get_node_or_null("BackdropPeaks") as MeshInstance3D
 	assert_not_null(peaks, "BackdropPeaks exists")
 	if peaks != null:
@@ -212,7 +170,6 @@ func test_valley_map_keeps_gameplay_geometry_and_adds_dressing_and_backdrop() ->
 	var clouds: Node3D = backdrop.get_node_or_null("BackdropClouds") as Node3D
 	assert_not_null(clouds, "BackdropClouds exists")
 	assert_eq(clouds.get_child_count(), 7, "seven low-poly clouds")
-
 
 func test_match_scenes_share_improved_sky_lighting_and_fog() -> void:
 	var expected_roots: Dictionary = {

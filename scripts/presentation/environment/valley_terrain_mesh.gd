@@ -10,6 +10,8 @@ const GRASS_DRY := Color("#9aa25f")
 const GRASS_LUSH := Color("#5d8a44")
 const EARTH := Color("#96794f")
 const EARTH_TRAIL := Color("#a68a5c")
+const BEACH_SAND := Color("#dcc790")
+const BEACH_WET := Color("#b59c6f")
 const ROCK_TINT := Color("#8f8471")
 const TRAIL_POINTS: Array[Vector2] = [
 	Vector2(-8.0, -6.0), Vector2(-5.2, -3.8), Vector2(-1.8, -1.2),
@@ -192,15 +194,17 @@ static func _terrain_color(definition: MapDefinition, cx: float, cz: float, h00:
 	var enemy_clearing: float = 1.0 - smoothstep(1.7, 3.5, enemy_offset.length())
 	var earth: Color = EARTH.lerp(GRASS_DRY, 0.18 * patch_b)
 	grass = grass.lerp(earth, clampf(clearing * 0.85 + enemy_clearing * 0.62, 0.0, 0.9))
-	# Sandy shoreline and wet river banks frame the water bodies.
-	if definition.water_radius > 0.0:
-		var lake_d: float = TerrainShape.water_distance(definition, cx, cz)
-		var shore: float = 1.0 - smoothstep(0.2, 1.4, absf(lake_d))
-		grass = grass.lerp(EARTH_TRAIL.lightened(0.12), shore * 0.55)
+	# Sandy beaches where every still water body meets the land, plus wide
+	# sandy river banks, so coastlines read clearly as shorelines.
+	if definition.has_water():
+		var still_d: float = absf(TerrainShape.water_distance(definition, cx, cz))
+		var shore: float = 1.0 - smoothstep(0.05, 1.85, still_d)
+		var sand: Color = BEACH_SAND.lerp(BEACH_WET, clampf(1.0 - still_d / 0.9, 0.0, 1.0))
+		grass = grass.lerp(sand, shore * 0.9)
 	if definition.river_points.size() >= 2:
 		var river_d: float = TerrainShape.river_distance(definition, cx, cz)
-		var bank: float = 1.0 - smoothstep(definition.river_width * 0.5 - 0.2, definition.river_width * 0.5 + 1.2, river_d)
-		grass = grass.lerp(EARTH_TRAIL.darkened(0.05), bank * 0.5)
+		var bank: float = 1.0 - smoothstep(definition.river_width * 0.5 - 0.15, definition.river_width * 0.5 + 1.55, river_d)
+		grass = grass.lerp(BEACH_SAND.lerp(BEACH_WET, 0.35), bank * 0.78)
 	var submerged: float = clampf(
 		(definition.water_level - average_height) / maxf(definition.water_depth, 0.05),
 		0.0,

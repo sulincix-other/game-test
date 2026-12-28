@@ -73,6 +73,7 @@ const BUILDING_DISPLAY_NAMES: Dictionary = {
 	&"building.university": "University",
 	&"building.grand_bastion": "Grand Bastion",
 	&"building.dock": "Dock",
+	&"building.wooden_bridge": "Wooden Bridge",
 	&"building.field": "Field",
 }
 

@@ -52,6 +52,8 @@ signal order_mode_requested(mode: StringName)
 signal formation_selected(formation: StringName)
 signal stance_selected(stance: StringName)
 signal order_stop_requested()
+signal ship_unload_requested(ship_entity_id: int)
+signal garrison_release_requested(building_entity_id: int)
 signal queue_cancel_index_requested(index: int)
 signal queue_cancel_last_requested()
 signal queue_clear_requested()
@@ -3051,13 +3053,13 @@ func _fill_worker_tab(view: Dictionary) -> Dictionary:
 	view["list_key"] = "%s|worker|%s" % [str(view.get("context_key", "")), ",".join(tile_ids)]
 	view["detail"] = {
 		"title": "Worker", "cost": {},
-		"state": "Specialize or drill" if not tiles.is_empty() else "No worker actions",
-		"hint": "Tiles dim until requirements are met",
+		"state": "Specialize or worker conversion" if not tiles.is_empty() else "No worker actions",
+		"hint": "Workers only convert into worker types",
 	}
 	view["status"] = {
 		"icon_key": &"action.specialize", "progress": -1.0,
-		"text": "Specialize / drill" if not tiles.is_empty() else "No worker actions yet",
-		"tooltip": "Specialize this Worker or drill a soldier at a military building.",
+		"text": "Specialize / worker conversion" if not tiles.is_empty() else "No worker actions yet",
+		"tooltip": "Specialize this Worker or convert it into a worker type (never a soldier).",
 	}
 	return view
 
@@ -3117,22 +3119,50 @@ func _fill_garrison_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 	var hotkey: String = KeyBindingService.get_primary_key_label(&"garrison_alarm")
 	var tooltip: String = GarrisonAlarmRules.format_tooltip(state, hotkey)
 	var status_text: String = GarrisonAlarmRules.format_hud_status(state)
+	var worker_count: int = int(state.get("worker_count", 0))
+	var occupant_rows: Array[Dictionary] = _garrison_occupant_rows(entity_id)
+	var occupant_summary: String = get_garrison_occupant_summary(entity_id)
+	if worker_count > 0 and not occupant_summary.is_empty():
+		status_text = "%s  ·  Inside: %s" % [status_text, occupant_summary]
 	var tiles: Array[Dictionary] = [{
 		"id": tile_id, "action": &"garrison_alarm", "icon_key": &"action.hud",
 		"name": label, "meta": {"host_entity_id": entity_id},
 		"cost": {}, "state": "normal", "dim": false, "disabled": false,
 		"tooltip": tooltip, "state_text": status_text, "hint": "", "key_text": hotkey,
 	}]
+	for occupant_row: Dictionary in occupant_rows:
+		var occ_unit_id: StringName = occupant_row.get("unit_id", &"") as StringName
+		var occ_count: int = int(occupant_row.get("count", 1))
+		var occ_name: String = str(occupant_row.get("name", "Unit"))
+		tiles.append({
+			"id": "garrison_occupant:%s" % String(occ_unit_id), "action": &"",
+			"icon_key": occ_unit_id if occ_unit_id != &"" else &"action.focus",
+			"name": occ_name, "meta": {"unit_id": occ_unit_id, "count": occ_count},
+			"cost": {}, "state": "selected", "dim": false, "disabled": true,
+			"badge": "×%d" % occ_count if occ_count > 1 else "",
+			"tooltip": "%s inside this building." % occ_name,
+			"state_text": "%d inside" % occ_count, "hint": "", "text": occ_name,
+		})
+	if worker_count > 0 and _has_world_method(&"request_release_garrison_occupants"):
+		var release_id: String = get_garrison_release_tile_id(entity_id)
+		tiles.append({
+			"id": release_id, "action": &"release_garrison", "icon_key": &"action.focus",
+			"name": "Release Occupants", "meta": {"host_entity_id": entity_id},
+			"cost": {}, "state": "normal", "dim": false, "disabled": false,
+			"badge": "×%d" % worker_count,
+			"tooltip": "Unload all %d occupant(s) from this building onto the battlefield." % worker_count,
+			"state_text": "Unload %d occupant(s)" % worker_count, "hint": "", "key_text": "",
+		})
 	view["mode"] = "grid"
 	view["tiles"] = tiles
-	view["list_key"] = "%s|garrison|%d|%s|%d|%s" % [
+	view["list_key"] = "%s|garrison|%d|%s|%d|%s|%s" % [
 		str(view.get("context_key", "")), entity_id, label,
-		int(state.get("worker_count", 0)), status_text,
+		worker_count, status_text, occupant_summary,
 	]
 	view["detail"] = {
 		"title": "Garrison", "cost": {},
 		"state": status_text,
-		"hint": "Shelters own Workers inside the effective aura (linked tower auras included).",
+		"hint": "Shelters own Workers inside the effective aura (linked tower auras included). Release Occupants unloads them on demand.",
 	}
 	view["status"] = {
 		"icon_key": &"action.hud", "progress": -1.0,
@@ -4283,6 +4313,103 @@ func _refresh_hero_skill_tiles_if_changed() -> void:
 	_on_menu_dirty()
 
 
+## "Inside: 2 × Militia, 1 × Archer" manifest for ship cargo.
+func _ship_cargo_manifest_text(ship_entity_id: int) -> String:
+	if ship_entity_id <= 0 or not _has_world_method(&"get_ship_cargo"):
+		return ""
+	var raw: Variant = _world_call(&"get_ship_cargo", [ship_entity_id])
+	if not (raw is Array):
+		return ""
+	var counts: Dictionary = {}
+	var order: Array[StringName] = []
+	for entry: Variant in raw as Array:
+		if not (entry is Dictionary):
+			continue
+		var unit_id: StringName = StringName(str((entry as Dictionary).get("unit_id", &"")))
+		if unit_id == &"":
+			continue
+		if not counts.has(unit_id):
+			counts[unit_id] = 0
+			order.append(unit_id)
+		counts[unit_id] = int(counts[unit_id]) + 1
+	if order.is_empty():
+		return ""
+	var parts: Array[String] = []
+	for unit_id: StringName in order:
+		parts.append("%d × %s" % [int(counts[unit_id]), _unit_display_name(unit_id)])
+	return "Inside: %s" % ", ".join(parts)
+
+
+func _garrison_occupant_rows(entity_id: int) -> Array[Dictionary]:
+	if entity_id <= 0 or not _has_world_method(&"get_garrison_occupants"):
+		return []
+	var raw: Variant = _world_call(&"get_garrison_occupants", [entity_id])
+	if not (raw is Array):
+		return []
+	var counts: Dictionary = {}
+	var order: Array[StringName] = []
+	for entry: Variant in raw as Array:
+		if not (entry is Dictionary):
+			continue
+		var unit_id: StringName = StringName(str((entry as Dictionary).get("unit_id", &"")))
+		if unit_id == &"":
+			continue
+		if not counts.has(unit_id):
+			counts[unit_id] = 0
+			order.append(unit_id)
+		counts[unit_id] = int(counts[unit_id]) + 1
+	var rows: Array[Dictionary] = []
+	for unit_id: StringName in order:
+		rows.append({"unit_id": unit_id, "name": _unit_display_name(unit_id), "count": int(counts[unit_id])})
+	return rows
+
+
+func get_ship_cargo_manifest_text(ship_entity_id: int) -> String:
+	return _ship_cargo_manifest_text(ship_entity_id)
+
+
+func get_ship_unload_button(ship_entity_id: int) -> Button:
+	if not is_node_ready() or ship_entity_id <= 0:
+		return null
+	return _command_menu.get_tile_button("unload_ship:%d" % ship_entity_id)
+
+
+func press_ship_unload_button(ship_entity_id: int) -> bool:
+	var button: Button = get_ship_unload_button(ship_entity_id)
+	if button == null or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
+
+
+func get_garrison_release_tile_id(building_entity_id: int) -> String:
+	return "release_garrison:%d" % building_entity_id
+
+
+func get_garrison_release_button(building_entity_id: int) -> Button:
+	if not is_node_ready() or building_entity_id <= 0:
+		return null
+	return _command_menu.get_tile_button(get_garrison_release_tile_id(building_entity_id))
+
+
+func press_garrison_release_tile(building_entity_id: int) -> bool:
+	if not is_node_ready() or building_entity_id <= 0:
+		return false
+	var button: Button = _command_menu.get_tile_button(get_garrison_release_tile_id(building_entity_id))
+	if button == null or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
+
+
+func get_garrison_occupant_summary(building_entity_id: int) -> String:
+	var rows: Array[Dictionary] = _garrison_occupant_rows(building_entity_id)
+	var parts: Array[String] = []
+	for row: Dictionary in rows:
+		parts.append("%d × %s" % [int(row.get("count", 1)), str(row.get("name", "Unit"))])
+	return ", ".join(parts)
+
+
 func _fill_card_view(view: Dictionary) -> Dictionary:
 	var ctx: Dictionary = _selection_ctx
 	var icon_key: StringName = StringName(str(ctx.get("icon_key", &"")))
@@ -4299,6 +4426,36 @@ func _fill_card_view(view: Dictionary) -> Dictionary:
 	var raw_status: String = str(ctx.get("status", _selection_status))
 	var lines: Array[String] = _card_body_lines(raw_status, _selection_title)
 	var rows: Array[Dictionary] = []
+	# Own ship carrying passengers: show an AoE-style cargo manifest and an
+	# explicit "Unload All" action tile.
+	var selected_entity_id: int = int(ctx.get("entity_id", 0))
+	var cargo_count: int = 0
+	if (
+		str(ctx.get("kind", "")) == "unit" and str(ctx.get("owner", "")) == "own"
+		and selected_entity_id > 0 and _has_world_method(&"get_ship_transport_capacity")
+		and _has_world_method(&"get_ship_passenger_count")
+	):
+		var capacity_check: int = int(_world_call(&"get_ship_transport_capacity", [selected_entity_id]))
+		if capacity_check > 0:
+			cargo_count = int(_world_call(&"get_ship_passenger_count", [selected_entity_id]))
+			if cargo_count > 0:
+				var manifest_text: String = _ship_cargo_manifest_text(selected_entity_id)
+				rows.append({
+					"id": "cargo_manifest", "action": &"",
+					"icon_key": icon_key if icon_key != &"" else &"action.focus",
+					"text": manifest_text if not manifest_text.is_empty() else "Inside: %d unit(s)" % cargo_count,
+					"tooltip": "Units currently aboard this ship (%d)." % cargo_count,
+					"key_text": "", "state": "normal", "dim": false, "disabled": true,
+				})
+				if _has_world_method(&"request_ship_unload"):
+					rows.append({
+						"id": "unload_ship:%d" % selected_entity_id, "action": &"unload_ship",
+						"icon_key": icon_key if icon_key != &"" else &"action.focus",
+						"name": "Unload All", "meta": {"ship_entity_id": selected_entity_id},
+						"text": "Unload All (%d)" % cargo_count,
+						"tooltip": "Unload every passenger at the nearest safe shore, dock or ford.",
+						"key_text": "", "state": "normal", "dim": false, "disabled": false,
+					})
 	# Context-cursor hints (transport embark/land/full) are list rows in card
 	# mode because the detail panel is hidden for list views.
 	var max_body: int = 4
@@ -4320,7 +4477,7 @@ func _fill_card_view(view: Dictionary) -> Dictionary:
 		})
 	view["mode"] = "list"
 	view["tiles"] = rows
-	view["list_key"] = "%s|card|%s|%s" % [str(view.get("context_key", "")), "|".join(lines), _context_hint_text]
+	view["list_key"] = "%s|card|%s|%s|%d" % [str(view.get("context_key", "")), "|".join(lines), _context_hint_text, cargo_count]
 	view["detail"] = {}
 	view["status"] = {"icon_key": &"", "progress": -1.0, "text": "", "tooltip": raw_status}
 	return view
@@ -4478,6 +4635,18 @@ func _on_menu_tile_pressed(action: StringName, tile_id: String) -> void:
 					target_id = primary.get("target_id", &"") as StringName
 				upgrade_requested.emit(_upgrade_entity_id)
 				upgrade_option_requested.emit(_upgrade_entity_id, target_id)
+		&"unload_ship":
+			var unload_tile: Dictionary = get_tile_data(tile_id)
+			var unload_meta: Dictionary = unload_tile.get("meta", {}) as Dictionary
+			var unload_ship_id: int = int(unload_meta.get("ship_entity_id", _selection_ctx.get("entity_id", 0)))
+			if unload_ship_id > 0:
+				ship_unload_requested.emit(unload_ship_id)
+		&"release_garrison":
+			var release_tile: Dictionary = get_tile_data(tile_id)
+			var release_meta: Dictionary = release_tile.get("meta", {}) as Dictionary
+			var release_host_id: int = int(release_meta.get("host_entity_id", _selection_ctx.get("building_entity_id", 0)))
+			if release_host_id > 0:
+				garrison_release_requested.emit(release_host_id)
 		&"cancel_construction":
 			var cancel_tile: Dictionary = get_tile_data(tile_id)
 			var cancel_meta: Dictionary = cancel_tile.get("meta", {}) as Dictionary

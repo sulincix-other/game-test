@@ -1,8 +1,8 @@
 extends "res://tests/framework/test_case.gd"
 ## Headless integration tests for tile-based chained wall placement in
-## SkirmishWorld: 1.1 m tile cells, contiguous-prefix placement (never skips an
-## interior cell), tile-to-tile joining, stop on blocked/duplicate/resource,
-## validation, 64 batch cap and sequential construction.
+## SkirmishWorld: 1.1 m tile cells, blocked/duplicate/disconnected tiles are
+## skipped while every buildable tile is placed, resource exhaustion stops the
+## chain, tile-to-tile joining, validation, 64 batch cap and sequential build.
 
 const PLAYER: int = 1
 const ENEMY: int = 2
@@ -232,21 +232,22 @@ func test_blocked_or_duplicate_cell_stops_line_without_interior_hole() -> void:
 	assert_true(bool(single.get("ok", false)), "existing single wall tile is placed first")
 	var wood_before: int = _wood(world)
 	var result: Dictionary = world.request_build_wall_line(PLAYER, worker_ids, WALL_ID, positions)
-	assert_true(bool(result.get("ok", false)), "contiguous prefix before the occupied cell is placed")
-	assert_eq(int(result.get("placed_count", 0)), 1, "placement stops at the occupied middle cell instead of skipping it")
-	assert_eq(int(result.get("skipped", -1)), 2, "occupied cell and tail beyond it are not placed")
-	assert_eq(_wood(world), wood_before - WALL_COST_WOOD, "only the one placed tile is charged")
+	assert_true(bool(result.get("ok", false)), "valid tiles around the occupied cell are placed")
+	assert_eq(int(result.get("placed_count", 0)), 2, "occupied middle cell is skipped, both valid tiles are placed")
+	assert_eq(int(result.get("skipped", -1)), 1, "only the occupied cell counts as not placed")
+	assert_eq(_wood(world), wood_before - 2 * WALL_COST_WOOD, "both placed tiles are charged")
 	var placed: Array = result.get("placed") as Array
-	assert_almost_eq((placed[0] as BuildingEntity).global_position.x, start.x, 0.01, "first cell is the line start")
-	# Duplicate/invalid FIRST cell rejects the whole line without skipping ahead.
-	var blocked_line: Array[Vector3] = [middle, positions[2]]
+	assert_almost_eq((placed[0] as BuildingEntity).global_position.x, start.x, 0.01, "first placed tile is the line start")
+	assert_almost_eq((placed[1] as BuildingEntity).global_position.x, positions[2].x, 0.01, "tail tile past the obstacle is placed")
+	# A line whose every requested cell is occupied still fails atomically.
+	var occupied_only: Array[Vector3] = [middle, positions[2]]
 	var wood_after: int = _wood(world)
-	var rejected: Dictionary = world.request_build_wall_line(PLAYER, worker_ids, WALL_ID, blocked_line)
-	assert_false(bool(rejected.get("ok", true)), "line starting on an occupied cell is rejected")
+	var rejected: Dictionary = world.request_build_wall_line(PLAYER, worker_ids, WALL_ID, occupied_only)
+	assert_false(bool(rejected.get("ok", true)), "line of only occupied cells is rejected")
 	assert_eq(StringName(rejected.get("reason", &"")), &"blocked")
 	assert_eq(int(rejected.get("placed_count", -1)), 0)
 	assert_eq(_wood(world), wood_after, "rejected line spends nothing")
-	# Out-of-bounds tail stops the chain after the contiguous prefix.
+	# Out-of-bounds tail is skipped; valid requested tiles are still placed.
 	var start2: Vector3 = _find_line_start(world, 2)
 	assert_true(start2.is_finite(), "map has room for a 2-tile line")
 	if not start2.is_finite():

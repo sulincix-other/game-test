@@ -311,6 +311,10 @@ var _gate_states: Dictionary = {}
 var _gate_progress: Dictionary = {}
 ## ship entity_id -> Array[Dictionary] of embarked land passengers.
 var _ship_passengers: Dictionary = {}
+## unit entity_id -> {ship_id, player_id} pending approach-then-embark order.
+var _pending_embarks: Dictionary = {}
+## Ghost spawn anchors where neutral resource bases were spawned in empty areas.
+var _ghost_resource_anchors: Array[Vector3] = []
 ## Garrison alarm (city raid): player_id -> { host_entity_id -> alarm state }.
 var _garrison_alarm_states: Dictionary = {}
 ## host_entity_id -> Array[Dictionary] saved worker snapshots (off battlefield).
@@ -502,6 +506,8 @@ func configure(
 	_resources_gathered.clear()
 	_combat_resolver.set_morale_enabled(false)
 	_ship_passengers.clear()
+	_pending_embarks.clear()
+	_ghost_resource_anchors.clear()
 	_garrison_alarm_states.clear()
 	_garrison_workers.clear()
 	_garrison_worker_hosts.clear()
@@ -856,6 +862,8 @@ func start_match() -> void:
 	_wall_breach_states.clear()
 	_sapling_planters.clear()
 	_ship_passengers.clear()
+	_pending_embarks.clear()
+	_ghost_resource_anchors.clear()
 	_garrison_alarm_states.clear()
 	_garrison_workers.clear()
 	_garrison_worker_hosts.clear()
@@ -1278,6 +1286,178 @@ func _spawn_resource_layout() -> void:
 			adjusted,
 			entry.get("variant", &"") as StringName
 		)
+	_spawn_ghost_player_economy()
+
+
+## Spawns neutral resource bases around unused potential player spawn slots on
+## oversized maps (e.g. a 2-player match on a four/six/eight-seat map) so empty
+## regions still generate resources as if a player occupied them.
+func _spawn_ghost_player_economy() -> void:
+	var definition: MapDefinition = get_map_definition()
+	if definition == null:
+		return
+	var capacity: int = clampi(definition.player_capacity, 2, 8)
+	var spawn_count: int = maxi(definition.get_spawn_count(), 1)
+	var used_slots: int = maxi(spawn_count, _active_player_ids.size())
+	if capacity <= used_slots:
+		return
+	var bounds: Rect2 = get_bounds()
+	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		return
+	var center: Vector2 = bounds.position + bounds.size * 0.5
+	var preset: Dictionary = MapSizePreset.get_preset(definition.map_size_id)
+	var ring_radius: float = float(preset.get("ring_radius", 0.0))
+	if ring_radius <= 0.0:
+		ring_radius = minf(bounds.size.x, bounds.size.y) * 0.31
+	var longest: float = maxf(bounds.size.x, bounds.size.y)
+	var radii := Vector2(
+		ring_radius * bounds.size.x / maxf(longest, 0.001),
+		ring_radius * bounds.size.y / maxf(longest, 0.001)
+	)
+	var existing_spawns: Array[Vector2] = []
+	for index: int in range(spawn_count):
+		existing_spawns.append(definition.get_spawn_xz(index))
+	for player_id: int in _active_player_ids:
+		var spawn: Vector3 = _spawn_position_for_player(player_id)
+		existing_spawns.append(Vector2(spawn.x, spawn.z))
+	var base_rotation: float = 0.0
+	if not existing_spawns.is_empty():
+		var delta0: Vector2 = existing_spawns[0] - center
+		base_rotation = atan2(delta0.y, delta0.x) if delta0.length_squared() > 0.0001 else 0.0
+	var ghost_slots: int = capacity - used_slots
+	var placed_anchors: Array[Vector2] = []
+	var slot_index: int = 0
+	for slot: int in range(capacity):
+		if placed_anchors.size() >= ghost_slots:
+			break
+		var angle: float = base_rotation + TAU * float(slot) / float(capacity)
+		var ideal: Vector2 = center + Vector2(cos(angle) * radii.x, sin(angle) * radii.y)
+		var too_close: bool = false
+		for existing: Vector2 in existing_spawns:
+			if ideal.distance_to(existing) < 6.0:
+				too_close = true
+				break
+		if too_close:
+			continue
+		var anchor: Vector2 = _find_ghost_anchor(ideal, bounds, existing_spawns, placed_anchors)
+		if anchor == Vector2.INF:
+			continue
+		placed_anchors.append(anchor)
+		_spawn_ghost_cluster(anchor, definition.terrain_seed + slot * 97 + slot_index)
+		_ghost_resource_anchors.append(Vector3(anchor.x, _ground_height_at(anchor.x, anchor.y), anchor.y))
+		slot_index += 1
+
+
+func _is_river_at_xz(x: float, z: float) -> bool:
+	var definition: MapDefinition = get_map_definition()
+	return definition != null and TerrainShape.is_river(definition, x, z)
+
+
+func _find_ghost_anchor(
+	ideal: Vector2, bounds: Rect2, existing_spawns: Array[Vector2], placed: Array[Vector2]
+) -> Vector2:
+	for ring: float in [0.0, 1.2, 2.4, 3.6, 4.8, 6.0]:
+		var steps: int = 1 if ring <= 0.0 else 12
+		for step: int in range(steps):
+			var angle: float = TAU * float(step) / float(steps)
+			var candidate: Vector2 = ideal + Vector2(cos(angle), sin(angle)) * ring
+			if not bounds.grow(-2.2).has_point(candidate):
+				continue
+			if is_water_position(candidate.x, candidate.y, 0.6):
+				continue
+			if _is_river_at_xz(candidate.x, candidate.y) or is_ford_at(candidate.x, candidate.y):
+				continue
+			if _is_mountain_blocked(candidate.x, candidate.y, 1.0):
+				continue
+			var ok: bool = true
+			for other: Vector2 in existing_spawns + placed:
+				if candidate.distance_to(other) < 7.0:
+					ok = false
+					break
+			if ok:
+				return candidate
+	return Vector2.INF
+
+
+func _spawn_ghost_cluster(anchor: Vector2, seed_value: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("bannerfall.ghost_base.%d.%d" % [int(anchor.x * 10.0), int(anchor.y * 10.0) ^ seed_value])
+	var base_angle: float = rng.randf_range(0.0, TAU)
+	_spawn_ghost_node(&"gold", rng.randi_range(MapBiomeProfile.GOLD_HOME_AMOUNT.x, MapBiomeProfile.GOLD_HOME_AMOUNT.y), anchor, base_angle + 0.0, 4.2)
+	_spawn_ghost_node(&"gold", rng.randi_range(MapBiomeProfile.GOLD_HOME_AMOUNT.x, MapBiomeProfile.GOLD_HOME_AMOUNT.y), anchor, base_angle + 0.62, 4.2)
+	_spawn_ghost_node(&"gold", rng.randi_range(MapBiomeProfile.GOLD_HOME_AMOUNT.x, MapBiomeProfile.GOLD_HOME_AMOUNT.y), anchor, base_angle - 0.62, 4.2)
+	_spawn_ghost_node(&"stone", rng.randi_range(MapBiomeProfile.STONE_HOME_AMOUNT.x, MapBiomeProfile.STONE_HOME_AMOUNT.y), anchor, base_angle + PI + 0.28, 4.0)
+	_spawn_ghost_node(&"stone", rng.randi_range(MapBiomeProfile.STONE_HOME_AMOUNT.x, MapBiomeProfile.STONE_HOME_AMOUNT.y), anchor, base_angle + PI - 0.28, 4.0)
+	for index: int in range(MapBiomeProfile.BERRY_PATCH_SIZE):
+		var berry_angle: float = base_angle + PI * 0.5 + TAU * float(index % 6) / 6.0
+		_spawn_ghost_node(&"berry", rng.randi_range(MapBiomeProfile.BERRY_AMOUNT.x, MapBiomeProfile.BERRY_AMOUNT.y), anchor, berry_angle, 3.4)
+	for index: int in range(MapBiomeProfile.WOOD_STACKS_PER_PLAYER):
+		var wood_angle: float = base_angle + (-1.15 if index == 0 else 1.15)
+		_spawn_ghost_node(&"wood", rng.randi_range(MapBiomeProfile.WOOD_STACK_AMOUNT.x, MapBiomeProfile.WOOD_STACK_AMOUNT.y), anchor, wood_angle, 2.8)
+	for index: int in range(2):
+		var sheep_angle: float = base_angle + (0.35 if index == 0 else -0.35)
+		_spawn_ghost_node(&"sheep", MapBiomeProfile.SHEEP_AMOUNT, anchor, sheep_angle, 6.0)
+	var tree_species: Array[StringName] = [&"pine", &"oak", &"birch", &"maple"]
+	for index: int in range(4):
+		var tree_angle: float = base_angle + 1.9 + TAU * float(index) / 4.0
+		_spawn_ghost_node(&"tree", rng.randi_range(95, 135), anchor, tree_angle, 5.4, tree_species[index % tree_species.size()])
+
+
+func _spawn_ghost_node(
+	kind: StringName,
+	amount: int,
+	anchor: Vector2,
+	angle: float,
+	radius: float,
+	variant: StringName = &""
+) -> void:
+	var desired: Vector2 = anchor + Vector2(cos(angle), sin(angle)) * radius
+	var spot: Vector2 = _find_ghost_resource_spot(kind, desired)
+	if spot == Vector2.INF:
+		return
+	_spawn_resource_node(kind, amount, spot, variant)
+
+
+func _find_ghost_resource_spot(kind: StringName, desired: Vector2) -> Vector2:
+	for ring: float in [0.0, 0.7, 1.4, 2.1, 2.8, 3.6]:
+		var stems: int = 1 if ring <= 0.0 else 10
+		for step: int in range(stems):
+			var angle: float = TAU * float(step) / float(stems)
+			var candidate: Vector2 = desired + Vector2(cos(angle), sin(angle)) * ring
+			if _ghost_resource_spot_ok(kind, candidate):
+				return candidate
+	return Vector2.INF
+
+
+func _ghost_resource_spot_ok(kind: StringName, candidate: Vector2) -> bool:
+	var bounds: Rect2 = get_bounds().grow(-(RESOURCE_BOUNDS_INSET + 0.5))
+	if not bounds.has_point(candidate):
+		return false
+	if kind == &"fish":
+		return is_naval_water_position(candidate.x, candidate.y, 0.8)
+	if is_water_position(candidate.x, candidate.y, 0.25):
+		return false
+	if _is_river_at_xz(candidate.x, candidate.y) or is_ford_at(candidate.x, candidate.y):
+		return false
+	if not _is_resource_position_dry(candidate.x, candidate.y):
+		return false
+	if _is_mountain_blocked(candidate.x, candidate.y, 0.6):
+		return false
+	var min_spacing: float = 1.35 if kind == &"tree" else 1.7
+	for entity: Node3D in _entities.values():
+		if not (entity is ResourceNodeEntity):
+			continue
+		var other: ResourceNodeEntity = entity as ResourceNodeEntity
+		if kind != &"fish" and _planar_distance_xz(
+			Vector3(candidate.x, 0.0, candidate.y), other.global_position
+		) < min_spacing:
+			return false
+	return true
+
+
+## Anchors of neutral ghost-player resource bases created in empty spawn areas.
+func get_ghost_resource_anchors() -> Array[Vector3]:
+	return _ghost_resource_anchors.duplicate()
 
 
 ## Deterministic spawn position for sheep/deer/boar: keeps [param map_position]
@@ -1376,6 +1556,8 @@ func _spawn_resource_node(
 ## Ground anchor for a building footprint: highest of 9 footprint samples (centre,
 ## 4 corners, 4 edge midpoints). The Foundation skirt (1.0 m) covers the rest.
 func _building_anchor_y(definition: BuildingDefinition, position: Vector3, yaw: float = 0.0) -> float:
+	if definition != null and definition.is_bridge:
+		return get_water_level()
 	var map_definition: MapDefinition = get_map_definition()
 	if definition == null or map_definition == null:
 		return _ground_height_at(position.x, position.z)
@@ -1438,6 +1620,8 @@ func _spawn_building(
 	_next_entity_id += 1
 	var stats: Dictionary = _resolve_building_stats_for(player_id, definition)
 	building.setup(building_entity_id, definition, player_id, constructed, stats)
+	if definition.is_bridge and constructed:
+		building.owner_player_id = 0
 	building.rotation.y = effective_yaw
 	building.position = Vector3(position.x, _building_anchor_y(definition, position, effective_yaw), position.z)
 	if definition.is_field():
@@ -1502,7 +1686,45 @@ func _set_gate_state(building: BuildingEntity, new_state: StringName, progress: 
 		# Only OPEN lets units through, so only transitions across OPEN change
 		# blocking; invalidate unconditionally so caches stay simple and safe.
 		_invalidate_routes()
+		if new_state == GATE_STATE_OPEN:
+			_replan_moving_land_units_for_open_gate(building)
 		gate_state_changed.emit(entity_id, previous, new_state)
+
+
+## Replans land move routes that were computed while a gate was closed so
+## units use the freshly opened gateway instead of walking the old detour.
+static func _world_unit_worker_task_uses_route(task: StringName) -> bool:
+	return (
+		task == SkirmishUnitEntity.TASK_GATHER or task == SkirmishUnitEntity.TASK_DELIVER
+		or task == SkirmishUnitEntity.TASK_BUILD or task == SkirmishUnitEntity.TASK_REPAIR
+		or task == SkirmishUnitEntity.TASK_PLANT
+	)
+
+
+func _replan_moving_land_units_for_open_gate(gate: BuildingEntity) -> void:
+	var gate_pos: Vector3 = gate.global_position
+	for entity: Node3D in _entities.values():
+		if not (entity is SkirmishUnitEntity):
+			continue
+		var unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+		if not unit.is_alive() or unit.is_naval():
+			continue
+		var task: StringName = unit.get_worker_task()
+		if task == SkirmishUnitEntity.TASK_ATTACK:
+			_attack_route_targets.erase(unit.entity_id)
+			_clear_attack_route(unit)
+			continue
+		if task != SkirmishUnitEntity.TASK_MOVE:
+			if unit.has_move_via() and _world_unit_worker_task_uses_route(task):
+				unit.set_move_via([] as Array[Vector3])
+				if _worker_service != null:
+					_worker_service.clear_route_targets()
+			continue
+		if not unit.has_move_via() and _planar_distance_xz(unit.global_position, gate_pos) > 16.0:
+			continue
+		if _planar_distance_xz(unit.global_position, gate_pos) > 28.0 and not unit.has_move_via():
+			continue
+		_replan_unit_route(unit)
 
 
 ## Friendly (same team) living unit within the gate trigger radius.
@@ -2994,8 +3216,13 @@ func request_move(
 		destination.x, destination.z, SHIP_WATER_MARGIN
 	)
 	if has_naval and not has_land and not destination_is_water:
-		_emit_feedback(player_id, "Ships can only move on water.", true)
-		return false
+		# Ships clicked onto land sail to the nearest navigable water point.
+		var nearest_water: Vector3 = find_nearest_naval_water_point(destination)
+		if nearest_water == Vector3.INF:
+			_emit_feedback(player_id, "No navigable water near that destination.", true)
+			return false
+		destination = nearest_water
+		destination_is_water = true
 	var chosen_formation: StringName = _resolve_order_formation(player_id, formation, units)
 	if chosen_formation == &"":
 		return false
@@ -3023,10 +3250,15 @@ func _order_group_move_unit(
 	_blocked_attack_time.erase(unit.entity_id)
 	if unit.definition != null and unit.definition.is_naval():
 		if not is_naval_water_position(target.x, target.z, SHIP_WATER_MARGIN):
-			if not is_naval_water_position(destination.x, destination.z, SHIP_WATER_MARGIN):
-				# Mixed group ordered onto land: keep ships where they are.
-				return false
-			target = destination
+			if is_naval_water_position(destination.x, destination.z, SHIP_WATER_MARGIN):
+				target = destination
+			else:
+				# Mixed group ordered onto land: each ship heads to the nearest
+				# navigable water point toward the click.
+				var nearest_water: Vector3 = find_nearest_naval_water_point(target)
+				if nearest_water == Vector3.INF:
+					return false
+				target = nearest_water
 		return _order_unit_move_with_route(unit, target, &"naval")
 	return _order_unit_move_with_route(unit, target, &"land")
 
@@ -3906,13 +4138,66 @@ func request_gather(player_id: int, worker_ids: Array[int], node_entity_id: int)
 			if not can_naval_reach(boat_point, fish_point):
 				_emit_feedback(player_id, "No water route to that fish shoal.", true)
 				return false
-	for worker: SkirmishUnitEntity in workers:
+	var assigned_workers: Array[SkirmishUnitEntity] = workers
+	if node.resource_kind == &"tree":
+		var requested_ids: Array[int] = []
+		for worker: SkirmishUnitEntity in workers:
+			requested_ids.append(worker.entity_id)
+		if _tree_worker_occupant_id(node.entity_id, requested_ids) != 0:
+			_emit_feedback(player_id, "A worker is already chopping this tree.", true)
+			return false
+		if workers.size() > 1:
+			# One tree = one chopper: keep the closest worker (or the one
+			# already assigned to this tree) and leave the others unchanged.
+			var chosen: SkirmishUnitEntity = null
+			for worker: SkirmishUnitEntity in workers:
+				if worker.get_task_target_id() == node.entity_id \
+						and (worker.get_worker_task() == SkirmishUnitEntity.TASK_GATHER \
+						or worker.get_worker_task() == SkirmishUnitEntity.TASK_DELIVER):
+					chosen = worker
+					break
+			if chosen == null:
+				var best_distance: float = INF
+				for worker: SkirmishUnitEntity in workers:
+					var distance: float = _planar_distance_xz(worker.global_position, node.global_position)
+					if chosen == null or distance < best_distance - 0.0001 \
+							or (absf(distance - best_distance) <= 0.0001 and worker.entity_id < chosen.entity_id):
+						chosen = worker
+						best_distance = distance
+			assigned_workers = [chosen] as Array[SkirmishUnitEntity]
+			_emit_feedback(player_id, "Only one worker can chop each tree.", false)
+	for worker: SkirmishUnitEntity in assigned_workers:
 		_cancel_conversion_for_order(worker)
 		_clear_auto_attack(worker.entity_id)
 		_clear_command_layer(worker.entity_id)
 		_drop_carried_sheep(worker)
 		_worker_service.assign_gather(worker, node)
 	return true
+
+
+## True when another living Worker is already assigned to chop [param node_entity_id].
+func is_tree_work_occupied(node_entity_id: int, excluding_worker_id: int = 0) -> bool:
+	if node_entity_id <= 0:
+		return false
+	var ignored: Array[int] = []
+	if excluding_worker_id > 0:
+		ignored.append(excluding_worker_id)
+	return _tree_worker_occupant_id(node_entity_id, ignored) != 0
+
+
+func _tree_worker_occupant_id(node_entity_id: int, ignored_ids: Array[int]) -> int:
+	for entity: Node3D in _entities.values():
+		if not (entity is SkirmishUnitEntity):
+			continue
+		var unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+		if not unit.is_alive() or ignored_ids.has(unit.entity_id):
+			continue
+		var task: StringName = unit.get_worker_task()
+		if task != SkirmishUnitEntity.TASK_GATHER and task != SkirmishUnitEntity.TASK_DELIVER:
+			continue
+		if unit.get_task_target_id() == node_entity_id:
+			return unit.entity_id
+	return 0
 
 
 ## Validates whether [param player_id] may plant a sapling at [param position].
@@ -4574,6 +4859,10 @@ func can_place_building(
 				}
 		elif entity is ResourceNodeEntity:
 			var node: ResourceNodeEntity = entity as ResourceNodeEntity
+			if definition.is_bridge and not node.blocks_land_movement():
+				# Bridges span open water: fish shoals and other non-blocking
+				# water resources do not prevent placement.
+				continue
 			if node.is_alive() and not node.is_carried():
 				var node_radius: float = node.get_selection_radius()
 				if FootprintCollision.circle_overlap(
@@ -4748,15 +5037,19 @@ func request_build_wall_line(
 			var prev_cell: Vector2i = BuildGrid.get_tile_at(snapped_positions[index - 1])
 			var cell: Vector2i = BuildGrid.get_tile_at(position)
 			if not WallLinePlanner.are_cells_edge_adjacent(prev_cell, cell):
+				# Skip disconnected points; still build every valid segment.
 				last_reason = &"not_contiguous"
-				break
+				continue
 		var segment_yaw: float = resolved_yaws[index] if index < resolved_yaws.size() else 0.0
 		var validation: Dictionary = can_place_building(player_id, building_id, position, true, segment_yaw)
 		if not bool(validation["ok"]):
 			last_reason = StringName(validation.get("reason", &"blocked"))
 			if last_reason == &"not_enough_resources":
 				stopped_for_resources = true
-			break
+				break
+			# Ignore failing wall tiles (blocked/occupied/out-of-bounds/too
+			# close) and continue placing every buildable segment in the drag.
+			continue
 		if inventory == null or not inventory.spend_cost(cost):
 			last_reason = &"not_enough_resources"
 			stopped_for_resources = true
@@ -5149,8 +5442,8 @@ func request_train(player_id: int, building_entity_id: int, unit_id: StringName)
 	return {"ok": true, "reason": &"ok"}
 
 
-## Side-effect-free validation for a Worker -> soldier drill conversion, using
-## the exact same order and reasons as [method request_drill_worker].
+## Side-effect-free validation for a Worker -> worker-type drill conversion,
+## using the exact same order and reasons as [method request_drill_worker].
 func can_drill_worker(
 	player_id: int,
 	worker_entity_id: int,
@@ -5172,7 +5465,9 @@ func can_drill_worker(
 	if not building.is_constructed() or building.definition == null:
 		return {"ok": false, "reason": &"not_constructed"}
 	var target: UnitDefinition = get_unit_definition(unit_id)
-	if target == null or target.is_worker() or target.is_naval() or not building.definition.trains.has(unit_id):
+	# Worker drill conversions may only target worker unit types: a Worker
+	# must never transform into a soldier, ship or other non-worker unit.
+	if target == null or not target.is_worker() or target.is_naval() or not building.definition.trains.has(unit_id):
 		return {"ok": false, "reason": &"cannot_train"}
 	if not is_unit_unlocked(player_id, unit_id):
 		return {"ok": false, "reason": &"age_locked"}
@@ -5187,10 +5482,10 @@ func can_drill_worker(
 	return {"ok": true, "reason": &"ok"}
 
 
-## Converts an existing Worker into a soldier at a constructed military
+## Converts an existing Worker into a worker-type unit at a constructed
 ## building: spends discounted cost, consumes the Worker (carried resources are
 ## returned to the owner), and enqueues a drill entry that finishes faster than
-## direct training.
+## direct training. Non-worker targets are always rejected.
 func request_drill_worker(
 	player_id: int,
 	worker_entity_id: int,
@@ -6633,6 +6928,7 @@ func _flush_income(player_id: int) -> void:
 
 
 func _tick_units(delta: float) -> void:
+	_tick_pending_embarks()
 	var units: Array[SkirmishUnitEntity] = []
 	for entity: Node3D in _entities.values():
 		if entity is SkirmishUnitEntity:
@@ -6676,6 +6972,8 @@ func _tick_units(delta: float) -> void:
 	# actively ordered unit never gets hijacked by idle auto-attack.
 	_tick_command_orders(units)
 	_advance_idle_order_queues(units)
+	# Presentation-visible body spacing: soldiers and ships never stack/overlap.
+	_resolve_unit_spacing(units)
 	# Server-authority safety net: no land unit may remain inside a completed
 	# solid building footprint (spawns, hero input, pushes or edits).
 	_resolve_units_inside_solid_buildings()
@@ -6686,6 +6984,109 @@ func _tick_units(delta: float) -> void:
 	_sync_carried_livestock_nodes(units)
 	if is_auto_attack_enabled():
 		_tick_auto_attack(units)
+
+
+## Deterministic pairwise separation for living land units and ships. Uses a
+## spatial hash so cost scales with nearby neighbours, pushes symmetric halves
+## apart on XZ, and respects blockers/bounds so units never clip or tunnel.
+func _resolve_unit_spacing(units: Array[SkirmishUnitEntity]) -> void:
+	var by_domain: Dictionary = {}
+	for unit: SkirmishUnitEntity in units:
+		if unit == null or not is_instance_valid(unit) or not unit.is_alive():
+			continue
+		if _conversion_service != null and _conversion_service.is_channeling(unit.entity_id):
+			continue
+		var domain: StringName = &"naval" if unit.is_naval() else &"land"
+		var domain_bucket: Array = by_domain.get(domain, []) as Array
+		if not by_domain.has(domain):
+			by_domain[domain] = domain_bucket
+		domain_bucket.append(unit)
+	for domain_key: Variant in by_domain.keys():
+		var domain: StringName = StringName(domain_key)
+		var list: Array = by_domain[domain_key] as Array
+		if list.size() < 2:
+			continue
+		var grid: Dictionary = {}
+		for item: Variant in list:
+			var unit: SkirmishUnitEntity = item as SkirmishUnitEntity
+			var cell := Vector2i(
+				floori(unit.global_position.x / UnitSpacingRules.GRID_CELL_SIZE),
+				floori(unit.global_position.z / UnitSpacingRules.GRID_CELL_SIZE)
+			)
+			var cell_bucket: Array = grid.get(cell, []) as Array
+			if not grid.has(cell):
+				grid[cell] = cell_bucket
+			cell_bucket.append(unit)
+		var deltas: Dictionary = {}
+		for item: Variant in list:
+			var unit: SkirmishUnitEntity = item as SkirmishUnitEntity
+			var unit_pos: Vector3 = unit.global_position
+			var cell := Vector2i(
+				floori(unit_pos.x / UnitSpacingRules.GRID_CELL_SIZE),
+				floori(unit_pos.z / UnitSpacingRules.GRID_CELL_SIZE)
+			)
+			var unit_radius: float = UnitSpacingRules.body_radius(unit.definition, unit.has_meta(&"is_hero"))
+			for dz: int in range(-1, 2):
+				for dx: int in range(-1, 2):
+					var other_bucket: Variant = grid.get(Vector2i(cell.x + dx, cell.y + dz))
+					if other_bucket == null:
+						continue
+					for other_item: Variant in other_bucket as Array:
+						var other: SkirmishUnitEntity = other_item as SkirmishUnitEntity
+						if other.entity_id <= unit.entity_id:
+							continue
+						var other_pos: Vector3 = other.global_position
+						var delta_x: float = other_pos.x - unit_pos.x
+						var delta_z: float = other_pos.z - unit_pos.z
+						var distance_sq: float = delta_x * delta_x + delta_z * delta_z
+						var other_radius: float = UnitSpacingRules.body_radius(other.definition, other.has_meta(&"is_hero"))
+						var min_dist: float = unit_radius + other_radius + UnitSpacingRules.SEPARATION_GAP
+						if distance_sq >= min_dist * min_dist:
+							continue
+						var distance: float = sqrt(distance_sq)
+						var direction: Vector2
+						if distance <= 0.0001:
+							direction = UnitSpacingRules.fallback_direction(unit.entity_id, other.entity_id)
+							distance = 0.0
+						else:
+							direction = Vector2(delta_x / distance, delta_z / distance)
+						var overlap: float = min_dist - distance
+						var push: Vector2 = direction * (overlap * 0.5)
+						deltas[unit.entity_id] = (deltas.get(unit.entity_id, Vector2.ZERO) as Vector2) - push
+						deltas[other.entity_id] = (deltas.get(other.entity_id, Vector2.ZERO) as Vector2) + push
+		if deltas.is_empty():
+			continue
+		var ids: Array = deltas.keys()
+		ids.sort()
+		for raw_id: Variant in ids:
+			var unit: SkirmishUnitEntity = get_unit_by_id(int(raw_id))
+			if unit == null or not unit.is_alive():
+				continue
+			var push_delta: Vector2 = deltas[raw_id] as Vector2
+			if push_delta.length_squared() <= 0.0000001:
+				continue
+			_apply_spacing_push(unit, push_delta, domain)
+
+
+func _apply_spacing_push(unit: SkirmishUnitEntity, delta: Vector2, domain: StringName) -> void:
+	var base := Vector2(unit.global_position.x, unit.global_position.z)
+	var candidates: Array[Vector2] = [
+		base + delta,
+		base + Vector2(delta.x, 0.0),
+		base + Vector2(0.0, delta.y),
+	]
+	for raw: Vector2 in candidates:
+		var candidate: Vector2 = _clamp_xz_to_bounds(raw, MOVE_BOUNDS_INSET)
+		if candidate.distance_squared_to(base) <= 0.0000001:
+			continue
+		if domain == &"naval":
+			if is_position_blocked_for_unit(candidate.x, candidate.y, UNIT_BODY_RADIUS, &"naval"):
+				continue
+		elif is_position_blocked_for_unit(candidate.x, candidate.y, UNIT_BODY_RADIUS, &"land"):
+			continue
+		unit.global_position = Vector3(candidate.x, unit.global_position.y, candidate.y)
+		snap_unit_to_ground(unit)
+		return
 
 
 ## Validates running auto-attacks (drop + return when the target died, became
@@ -7646,6 +8047,39 @@ func get_counter_advice_for_target(
 
 # --- Amphibious landings & transport (P1-01) --------------------------------
 
+## Deterministic nearest navigable-water point (ship click on land / embark).
+## Returns Vector3.INF when the map has no reachable naval water within range.
+func find_nearest_naval_water_point(target: Vector3, max_radius: float = 64.0) -> Vector3:
+	if not target.is_finite():
+		return Vector3.INF
+	var bounds: Rect2 = get_bounds()
+	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		return Vector3.INF
+	var center := Vector2(target.x, target.z)
+	if bounds.has_point(center) and is_naval_water_position(center.x, center.y, SHIP_WATER_MARGIN):
+		return Vector3(center.x, get_water_level(), center.y)
+	var ring: float = 0.35
+	while ring <= max_radius + 0.0001:
+		var steps: int = maxi(16, int(ceil(TAU * ring / 0.8)))
+		var best := Vector3.INF
+		var best_dist: float = INF
+		for step: int in range(steps):
+			var angle: float = TAU * float(step) / float(steps)
+			var candidate := center + Vector2(cos(angle), sin(angle)) * ring
+			if not bounds.has_point(candidate):
+				continue
+			if not is_naval_water_position(candidate.x, candidate.y, SHIP_WATER_MARGIN):
+				continue
+			var dist: float = candidate.distance_squared_to(center)
+			if best == Vector3.INF or dist < best_dist:
+				best = Vector3(candidate.x, get_water_level(), candidate.y)
+				best_dist = dist
+		if best != Vector3.INF:
+			return best
+		ring += 0.45
+	return Vector3.INF
+
+
 ## Nearest alive dock (any owner) whose interaction radius covers [param position].
 func _find_landing_dock_near(position: Vector3) -> BuildingEntity:
 	if not position.is_finite():
@@ -7917,7 +8351,106 @@ func request_embark_unit(
 	if _planar_distance_xz(unit.global_position, ship.global_position) > (
 		AmphibiousRules.DEFAULT_DOCK_INTERACTION_RADIUS + 0.0001
 	):
-		_emit_feedback(player_id, "Unit is too far from the ship to embark.", true)
+		return _order_embark_approach(player_id, ship, unit)
+	return _complete_embark_unit(player_id, ship, unit)
+
+
+## Sends both the ship and the land unit toward a shared shore meeting point,
+## then boards automatically once they are within dock interaction range.
+func _order_embark_approach(
+	player_id: int, ship: SkirmishUnitEntity, unit: SkirmishUnitEntity
+) -> bool:
+	var water_point: Vector3 = find_nearest_naval_water_point(unit.global_position)
+	if water_point == Vector3.INF:
+		water_point = find_nearest_naval_water_point(ship.global_position)
+	if water_point == Vector3.INF:
+		_emit_feedback(player_id, "No navigable water near that unit.", true)
+		return false
+	var land_point: Vector3 = _find_embark_land_point(water_point, unit.global_position)
+	if land_point == Vector3.INF:
+		_emit_feedback(player_id, "No shore landing spot near that unit.", true)
+		return false
+	_pending_embarks[unit.entity_id] = {"ship_id": ship.entity_id, "player_id": player_id}
+	var ship_goal: Vector3 = Vector3(water_point.x, get_water_level(), water_point.z)
+	var unit_goal: Vector3 = Vector3(land_point.x, _ground_height_at(land_point.x, land_point.z), land_point.z)
+	if _planar_distance_xz(ship.global_position, ship_goal) > 0.25:
+		_order_group_move_unit(ship, ship_goal, ship_goal)
+	if _planar_distance_xz(unit.global_position, unit_goal) > 0.25:
+		_order_group_move_unit(unit, unit_goal, unit_goal)
+	_emit_feedback(
+		player_id,
+		"%s is moving to board %s." % [unit.get_display_name(), ship.get_display_name()],
+		false
+	)
+	return true
+
+
+func _find_embark_land_point(water_point: Vector3, unit_position: Vector3) -> Vector3:
+	var center := Vector2(water_point.x, water_point.z)
+	var unit_xz := Vector2(unit_position.x, unit_position.z)
+	var bounds: Rect2 = get_bounds()
+	for ring: float in [1.2, 1.6, 2.0, 2.4, 2.8, 3.3, 3.9, 4.6]:
+		var best: Vector3 = Vector3.INF
+		var best_dist: float = INF
+		for step: int in range(24):
+			var angle: float = TAU * float(step) / 24.0
+			var candidate := center + Vector2(cos(angle), sin(angle)) * ring
+			if not bounds.has_point(candidate):
+				continue
+			if is_water_position(candidate.x, candidate.y, 0.0):
+				continue
+			if is_position_blocked_for_unit(candidate.x, candidate.y, UNIT_BODY_RADIUS, &"land"):
+				continue
+			var ground := Vector3(candidate.x, _ground_height_at(candidate.x, candidate.y), candidate.y)
+			var dist: float = candidate.distance_to(unit_xz)
+			if best == Vector3.INF or dist < best_dist:
+				best = ground
+				best_dist = dist
+		if best != Vector3.INF:
+			return best
+	# Fallback: nearest reachable dry point toward the unit from the shore.
+	var resolved: Vector3 = resolve_reachable_destination(
+		unit_xz, center + (unit_xz - center).normalized() * 2.4, UNIT_BODY_RADIUS, &"land"
+	)
+	if resolved != Vector3.ZERO and not is_position_blocked_for_unit(resolved.x, resolved.z, UNIT_BODY_RADIUS, &"land"):
+		return Vector3(resolved.x, _ground_height_at(resolved.x, resolved.z), resolved.z)
+	return Vector3.INF
+
+
+func _tick_pending_embarks() -> void:
+	if _pending_embarks.is_empty():
+		return
+	var ids: Array = _pending_embarks.keys()
+	ids.sort()
+	for raw_id: Variant in ids:
+		var unit_id: int = int(raw_id)
+		var pending: Dictionary = _pending_embarks.get(unit_id, {}) as Dictionary
+		var ship_id: int = int(pending.get("ship_id", 0))
+		var player_id: int = int(pending.get("player_id", 0))
+		var ship: SkirmishUnitEntity = get_unit_by_id(ship_id)
+		var unit: SkirmishUnitEntity = get_unit_by_id(unit_id)
+		if (
+			ship == null or unit == null or not ship.is_alive() or not unit.is_alive()
+			or ship.owner_player_id != player_id or unit.owner_player_id != player_id
+		):
+			_pending_embarks.erase(unit_id)
+			continue
+		if _planar_distance_xz(unit.global_position, ship.global_position) <= (
+			AmphibiousRules.DEFAULT_DOCK_INTERACTION_RADIUS + 0.0001
+		):
+			_pending_embarks.erase(unit_id)
+			_complete_embark_unit(player_id, ship, unit)
+
+
+func _complete_embark_unit(
+	player_id: int, ship: SkirmishUnitEntity, unit: SkirmishUnitEntity
+) -> bool:
+	var ship_entity_id: int = ship.entity_id
+	var unit_entity_id: int = unit.entity_id
+	var capacity: int = get_ship_transport_capacity(ship_entity_id)
+	var passenger_count: int = get_ship_passenger_count(ship_entity_id)
+	if capacity <= 0 or not TransportRules.can_board(passenger_count, capacity):
+		_emit_feedback(player_id, "That ship is already full (%d / %d)." % [passenger_count, capacity], true)
 		return false
 	var passengers: Array = _ship_passengers.get(ship_entity_id, []) as Array
 	if not _ship_passengers.has(ship_entity_id):
@@ -7945,6 +8478,90 @@ func request_embark_unit(
 		player_id, "%s embarked (%d / %d)." % [ship.get_display_name(), passenger_count + 1, capacity], false
 	)
 	return true
+
+
+## Age-of-Empires-style "Unload" action: lands every embarked passenger at an
+## explicit landing point or the nearest valid shore/dock/ford target.
+func request_ship_unload(
+	player_id: int, ship_entity_id: int, target_position: Vector3 = Vector3.INF
+) -> Dictionary:
+	if not _is_match_live():
+		return {"ok": false, "reason": &"match_over", "landed": 0, "passengers_remaining": 0}
+	var ship: SkirmishUnitEntity = get_unit_by_id(ship_entity_id)
+	if ship == null or not ship.is_alive() or ship.owner_player_id != player_id:
+		_emit_feedback(player_id, "Select an own ship to unload.", true)
+		return {"ok": false, "reason": &"invalid_ship", "landed": 0, "passengers_remaining": 0}
+	var remaining: int = get_ship_passenger_count(ship_entity_id)
+	if remaining <= 0:
+		_emit_feedback(player_id, "No passengers to unload.", true)
+		return {"ok": false, "reason": &"empty", "landed": 0, "passengers_remaining": 0}
+	var landing_pos: Vector3 = target_position
+	if not landing_pos.is_finite():
+		var target_info: Dictionary = get_ship_landing_target(ship_entity_id)
+		if not bool(target_info.get("ok", false)):
+			_emit_feedback(player_id, "No safe landing spot nearby.", true)
+			return {
+				"ok": false, "reason": &"no_landing", "landed": 0,
+				"passengers_remaining": remaining,
+			}
+		landing_pos = target_info.get("position", Vector3.INF) as Vector3
+	var landed: int = 0
+	while get_ship_passenger_count(ship_entity_id) > 0 and is_instance_valid(ship) and ship.is_alive():
+		var result: Dictionary = request_ship_landing(player_id, ship_entity_id, landing_pos)
+		if not bool(result.get("ok", false)):
+			break
+		landed += 1
+	if landed > 0:
+		_emit_feedback(player_id, "Unloaded %d unit(s)." % landed, false)
+	return {
+		"ok": landed > 0, "reason": &"ok" if landed > 0 else &"landing_failed",
+		"landed": landed, "passengers_remaining": get_ship_passenger_count(ship_entity_id),
+	}
+
+
+## Occupant snapshots for a garrison host building (empty for non-hosts).
+func get_garrison_occupants(building_entity_id: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var raw: Variant = _garrison_workers.get(building_entity_id, [])
+	if not (raw is Array):
+		return result
+	for entry: Variant in raw as Array:
+		if not (entry is Dictionary):
+			continue
+		var snapshot: Dictionary = (entry as Dictionary).duplicate(true)
+		var unit_id: StringName = StringName(str(snapshot.get("unit_id", &"")))
+		var definition: UnitDefinition = get_unit_definition(unit_id)
+		snapshot["display_name"] = definition.display_name if definition != null else String(unit_id)
+		result.append(snapshot)
+	return result
+
+
+## Releases every occupant from a garrison host into the battlefield (manual
+## "Unload"/"Release" button and AoE-style occupant panel).
+func request_release_garrison_occupants(player_id: int, building_entity_id: int) -> Dictionary:
+	if not _is_match_live():
+		return {"ok": false, "reason": &"match_over", "released": []}
+	if not is_active_player(player_id) or _eliminated_players.has(player_id):
+		return {"ok": false, "reason": &"invalid_player", "released": []}
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if (
+		building == null or not building.is_alive() or building.owner_player_id != player_id
+		or not _is_garrison_host_building(building, player_id)
+	):
+		_emit_feedback(player_id, "Select an own completed garrison building.", true)
+		return {"ok": false, "reason": &"no_hosts", "released": []}
+	var released: Array[int] = _release_garrison_host(player_id, building_entity_id, &"manual")
+	if released.is_empty():
+		_emit_feedback(player_id, "No occupants inside this building.", true)
+		return {"ok": false, "reason": &"empty", "released": released}
+	var states: Dictionary = _ensure_garrison_player_states(player_id)
+	var current: Dictionary = states.get(building_entity_id, GarrisonAlarmRules.create_alarm_state()) as Dictionary
+	if bool(current.get("active", false)):
+		states[building_entity_id] = GarrisonAlarmRules.release_alarm(current)
+		_garrison_alarm_states[player_id] = states
+		garrison_alarm_changed.emit(player_id, [building_entity_id] as Array[int], false)
+	_emit_feedback(player_id, "Released %d occupant(s)." % released.size(), false)
+	return {"ok": true, "reason": &"ok", "released": released}
 
 
 ## Lands the next embarked passenger (or the ship itself when empty) at a
@@ -8816,6 +9433,9 @@ func is_position_blocked_for_unit(
 	x: float, z: float, radius: float = UNIT_BODY_RADIUS, domain: StringName = &"land"
 ) -> bool:
 	if domain == &"naval":
+		_ensure_building_blocker_caches()
+		if _blocked_by_obb_flat(_all_blocker_obbs, x, z, radius):
+			return true
 		return not is_naval_water_position(x, z, SHIP_WATER_MARGIN)
 	return (
 		is_position_blocked_by_wall(x, z, radius)
@@ -9431,11 +10051,16 @@ func handle_building_completed(building: BuildingEntity) -> void:
 	if building == null or not is_instance_valid(building) or not building.is_alive():
 		return
 	_invalidate_routes()
+	var completion_owner: int = building.owner_player_id
 	var chain_builders: Array[SkirmishUnitEntity] = _collect_builders_of(building.entity_id)
 	_clear_builders_of(building.entity_id)
 	_push_units_out_of_completed_wall(building)
 	_continue_wall_chains(chain_builders, building.entity_id)
-	_emit_population_changed(building.owner_player_id)
+	if building.definition != null and building.definition.is_bridge:
+		# Bridges belong to nobody once finished (neutral, but destructible).
+		building.owner_player_id = 0
+		building.set_selected(false)
+	_emit_population_changed(completion_owner)
 	if building.is_field():
 		if building.get_field_state() == null:
 			building.ensure_field_state(true)
@@ -9445,7 +10070,7 @@ func handle_building_completed(building: BuildingEntity) -> void:
 			building.apply_field_visual(field_state.get_state())
 			_field_depletion_notified.erase(building.entity_id)
 	building_completed.emit(building)
-	_emit_feedback(building.owner_player_id, "%s completed." % building.get_display_name(), false)
+	_emit_feedback(completion_owner, "%s completed." % building.get_display_name(), false)
 
 
 func _on_unit_died(unit: SkirmishUnitEntity) -> void:
@@ -9521,8 +10146,9 @@ func _on_building_died(building: BuildingEntity) -> void:
 	building.set_selected(false)
 	_entities.erase(building.entity_id)
 	entity_removed.emit(building.entity_id)
-	_emit_population_changed(building.owner_player_id)
-	_apply_death_morale_shock(building_owner_id, building_position, building.entity_id, false)
+	if building.owner_player_id > 0:
+		_emit_population_changed(building.owner_player_id)
+		_apply_death_morale_shock(building_owner_id, building_position, building.entity_id, false)
 	var was_town_center: bool = (
 		building.definition != null and building.definition.building_id == &"building.town_center"
 	)
@@ -10875,6 +11501,10 @@ func _is_enemy_attack_target(target: Node3D, player_id: int) -> bool:
 		return true
 	if not (target is SkirmishUnitEntity or target is BuildingEntity):
 		return false
+	if target is BuildingEntity:
+		var target_building: BuildingEntity = target as BuildingEntity
+		if target_building.definition != null and target_building.definition.is_bridge:
+			return target_building.is_alive()
 	var owner_id: int = int(target.get("owner_player_id"))
 	if owner_id == 0 or owner_id == player_id:
 		return false
@@ -10993,6 +11623,16 @@ func _validate_building_terrain(
 	var z: float = position.z
 	var map_definition: MapDefinition = get_map_definition()
 	var offsets: Array[Vector2] = _footprint_sample_offsets(definition.footprint, yaw)
+	if definition.is_bridge:
+		# Wooden pier bridges are placed on navigable still water only.
+		if map_definition == null or not _map_has_navigable_water(map_definition):
+			return &"no_water"
+		if not is_naval_water_position(x, z, 0.05):
+			return &"invalid_terrain"
+		for offset: Vector2 in offsets:
+			if not is_naval_water_position(x + offset.x, z + offset.y, 0.05):
+				return &"invalid_terrain"
+		return &""
 	if definition.requires_water:
 		if not has_water() or map_definition == null:
 			return &"no_water"

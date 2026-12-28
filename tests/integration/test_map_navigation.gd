@@ -64,16 +64,15 @@ func test_static_props_are_navigation_obstacles() -> void:
 	if map == null:
 		return
 	var navigation_region: NavigationRegion3D = map.get_navigation_region()
-	var rock: StaticBody3D = navigation_region.get_node_or_null("Rock_01") as StaticBody3D
-	var pine: StaticBody3D = navigation_region.get_node_or_null("Pine_11") as StaticBody3D
-	assert_not_null(rock, "Rock_01 must be a static obstacle")
-	assert_not_null(pine, "Pine_11 must be a static obstacle")
-	if rock != null:
-		assert_eq(rock.collision_layer, CollisionLayers.WORLD)
-		assert_not_null(rock.get_node_or_null("Collision"), "rock needs a collision shape")
-	if pine != null:
-		assert_eq(pine.collision_layer, CollisionLayers.WORLD)
-		assert_not_null(pine.get_node_or_null("Collision"), "pine needs a collision shape")
+	var terrain: StaticBody3D = navigation_region.get_node_or_null("TerrainBody") as StaticBody3D
+	assert_not_null(terrain, "TerrainBody stays a static obstacle")
+	if terrain != null:
+		assert_eq(terrain.collision_layer, CollisionLayers.WORLD)
+		assert_not_null(terrain.get_node_or_null("TerrainCollision"), "terrain needs a collision shape")
+	# Non-resource rock/pine props were removed; every tree/rock obstacle on the
+	# field must be a harvestable ResourceNodeEntity spawned by SkirmishWorld.
+	for removed_name: String in ["Rock_01", "Pine_11"]:
+		assert_null(navigation_region.get_node_or_null(removed_name), "%s non-resource prop removed" % removed_name)
 	assert_not_null(map.get_node_or_null("SpawnBanner"), "spawn landmark banner must exist")
 
 

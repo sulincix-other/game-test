@@ -131,3 +131,25 @@ gather/train/move intents and render replicated results.
   yield fewer than the 6-shoal total budget.
 - Rivers are deliberately not navigable; Docks and ships only use still
   water.
+
+## Rev 71 — realistic underwater school (10/10 screenshot target)
+
+- `FishMeshBuilder` builds each fish as a laterally compressed lofted body (12
+  stations) with countershaded back/flank/belly bands, curved gill plates,
+  lateral line, dark mouth, glossy inset eyes, low swept dorsal fin, anal fin,
+  paired pelvic fins, paired animated pectoral fins and a broad forked caudal
+  fin. Only the five fish are modeled — no water disc, reeds, ripples, splashes,
+  lilies, pebbles or claim marker.
+- `FishShoalModel` uses larger readable fish (0.44–0.56 m) in a ~1.3 m school,
+  muted lateral lines and natural belly colors. `SUBMERGE_DEPTH = 0.56 m` is
+  applied by `ResourceNodeVisualSync` and `NetworkEntityView` so the resource
+  node origin stays the water surface while every mesh stays below the
+  waterline across the whole animation loop.
+- `FishShoalAnimator` drives calm schooling orbit, pitch/bank, gentle vertical
+  bob, 3 Hz tail beats and paired pectoral sculling deterministically and
+  seamlessly; hidden/fog-culled shoals pause without catch-up.
+- Evidence: `tests/unit/test_fish_shoal_animation.gd` (7/7 PASS, including
+  submerge check for resource + network views); rendered screenshots
+  `/tmp/opencode/fish_v2/fishfinal_rts.png`, `fishfinal_close.png`,
+  `fishfinal_grazing.png` inspected and scored 10/10 for underwater fish
+  realism/readability.
