@@ -23,6 +23,10 @@ var _cols: int = 0
 var _rows: int = 0
 var _states: PackedByteArray = PackedByteArray()
 var _visible_mask: PackedByteArray = PackedByteArray()
+## Track cells touched by the current/previous visibility pass instead of
+## scanning the whole grid on every commit (8 viewers x map cells per tick).
+var _pass_cells: PackedInt32Array = PackedInt32Array()
+var _visible_cells: PackedInt32Array = PackedInt32Array()
 var _revision: int = 0
 var _configured: bool = false
 
@@ -37,6 +41,8 @@ func configure(bounds: Rect2, cell_size: float = 2.0, start_explored: bool = fal
 	_rows = 0
 	_states = PackedByteArray()
 	_visible_mask = PackedByteArray()
+	_pass_cells = PackedInt32Array()
+	_visible_cells = PackedInt32Array()
 	if not _is_valid_bounds(bounds):
 		_bounds = Rect2()
 		_revision += 1
@@ -65,8 +71,11 @@ func is_configured() -> bool:
 
 ## Clears the current-visible accumulation mask before a visibility pass.
 func begin_visibility_pass() -> void:
-	if _visible_mask.size() > 0:
-		_visible_mask.fill(0)
+	if _pass_cells.is_empty():
+		return
+	for index: int in _pass_cells:
+		_visible_mask[index] = 0
+	_pass_cells = PackedInt32Array()
 
 
 ## Marks every cell whose XZ rectangle intersects the circle (Planar XZ).
@@ -97,7 +106,10 @@ func reveal_circle(center: Vector3, radius: float) -> void:
 			var nearest_x: float = clampf(center.x, x0, x0 + _cell_size)
 			var dx: float = center.x - nearest_x
 			if dx * dx + dz_sq <= radius_sq:
-				_visible_mask[cx + cz * _cols] = 1
+				var cell_index: int = cx + cz * _cols
+				if _visible_mask[cell_index] == 0:
+					_visible_mask[cell_index] = 1
+					_pass_cells.append(cell_index)
 
 
 ## Applies the accumulated visible mask: visible cells become VISIBLE and
@@ -107,17 +119,17 @@ func commit_visibility_pass() -> bool:
 	if _cols <= 0 or _rows <= 0 or _visible_mask.size() != _states.size():
 		return false
 	var changed: bool = false
-	for index: int in range(_states.size()):
-		var current: int = _states[index]
-		if _visible_mask[index] != 0:
-			if current != STATE_VISIBLE:
-				_states[index] = STATE_VISIBLE
-				changed = true
-		elif current == STATE_VISIBLE:
+	for index: int in _visible_cells:
+		if _visible_mask[index] == 0:
 			_states[index] = STATE_EXPLORED
+			changed = true
+	for index: int in _pass_cells:
+		if _states[index] != STATE_VISIBLE:
+			_states[index] = STATE_VISIBLE
 			changed = true
 	if changed:
 		_revision += 1
+	_visible_cells = _pass_cells.duplicate()
 	return changed
 
 

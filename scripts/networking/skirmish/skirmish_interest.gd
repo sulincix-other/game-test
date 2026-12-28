@@ -61,13 +61,18 @@ static func build_state(
 	var viewer_team: int = roster.get_team_id(viewer_slot) if viewer_slot > 0 else 0
 	var fog_enabled: bool = world.is_fog_enabled()
 	var anchor_positions: Array[Vector3] = []
+	var owner_snapshot: Dictionary = world.get_alive_entities_by_owner()
+	var units_by_owner: Dictionary = owner_snapshot.get("units", {}) as Dictionary
+	var buildings_by_owner: Dictionary = owner_snapshot.get("buildings", {}) as Dictionary
 	# Viewer-owned and allied alive entities are the interest anchors and are
 	# always replicated; enemy relevance is resolved before insertion.
 	for player_id: int in effective_players:
 		var allied: bool = player_id == viewer_slot or (
 			viewer_slot > 0 and viewer_team > 0 and roster.get_team_id(player_id) == viewer_team
 		)
-		for unit: SkirmishUnitEntity in world.get_units(player_id):
+		var player_units: Array = units_by_owner.get(player_id, []) as Array
+		for raw_unit: Variant in player_units:
+			var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
 			if unit == null or not is_instance_valid(unit) or not unit.is_alive() or unit.definition == null:
 				continue
 			if not _unit_relevant(world, roster, viewer_slot, viewer_team, allied, unit):
@@ -90,7 +95,9 @@ static func build_state(
 				"yaw": unit.global_rotation.y,
 				"mounted": world.is_hero_unit(unit) and world.is_hero_mounted(player_id),
 			}
-		for building: BuildingEntity in world.get_buildings(player_id):
+		var player_buildings: Array = buildings_by_owner.get(player_id, []) as Array
+		for raw_building: Variant in player_buildings:
+			var building: BuildingEntity = raw_building as BuildingEntity
 			if building == null or not is_instance_valid(building) or not building.is_alive() or building.definition == null:
 				continue
 			if not _unit_relevant(world, roster, viewer_slot, viewer_team, allied, building):
@@ -204,16 +211,20 @@ static func collect_resource_records(world: SkirmishWorld, viewer_slot: int) -> 
 	if world == null:
 		return result
 	var fog_enabled: bool = world.is_fog_enabled()
+	var ordered: bool = true
+	var last_id: int = -1
 	for node: ResourceNodeEntity in world.get_resource_nodes():
 		if node == null or not is_instance_valid(node) or not node.is_alive() or node.is_carried():
 			continue
 		var position: Vector3 = node.global_position
 		if fog_enabled and viewer_slot > 0:
-			if not (
-				world.is_position_explored_to(viewer_slot, position)
-				or world.is_position_visible_to(viewer_slot, position)
-			):
+			# FogGrid explored state includes currently VISIBLE cells, so the
+			# separate visible check was redundant; one grid lookup per node.
+			if not world.is_position_explored_to(viewer_slot, position):
 				continue
+		if node.entity_id < last_id:
+			ordered = false
+		last_id = node.entity_id
 		result.append({
 			"id": node.entity_id, "kind": node.resource_kind,
 			"x": SkirmishWire.quantize_position(position.x),
@@ -223,9 +234,10 @@ static func collect_resource_records(world: SkirmishWorld, viewer_slot: int) -> 
 			"owner": clampi(node.get_owner_player_id(), 0, 8),
 			"carried": node.is_carried(),
 		})
-	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return int(a["id"]) < int(b["id"])
-	)
+	if not ordered:
+		result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return int(a["id"]) < int(b["id"])
+		)
 	return result
 
 

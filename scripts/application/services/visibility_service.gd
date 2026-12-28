@@ -18,6 +18,10 @@ var _start_explored: bool = false
 var _bounds: Rect2 = Rect2()
 var _cell_size: float = DEFAULT_CELL_SIZE
 var _configured: bool = false
+## Last source list committed per viewer (id, XZ position, vision radius).
+## When unchanged the viewer grid would commit the exact same mask, so the
+## expensive rebuild/commit is skipped safely.
+var _last_sources: Dictionary = {}
 
 
 ## Configures (or reconfigures) viewer grids for [param bounds]. When
@@ -35,6 +39,7 @@ func configure(
 	_cell_size = cell_size if is_finite(cell_size) and cell_size > 0.0 else DEFAULT_CELL_SIZE
 	_configured = true
 	_viewer_ids = _sanitize_viewer_ids(viewer_ids)
+	_last_sources.clear()
 	_grids.clear()
 	for viewer_id: int in _viewer_ids:
 		var grid := FogGrid.new()
@@ -76,6 +81,9 @@ func get_cell_size() -> float:
 
 ## Clears the current-visible mask of every viewer grid. No-op when disabled.
 func begin_update() -> void:
+	# Manual passes (tests/tools) invalidate the world-source cache so the next
+	# update_from_world re-applies the authoritative sources.
+	_last_sources.clear()
 	if not _enabled or not _configured:
 		return
 	for viewer_id: int in _viewer_ids:
@@ -87,6 +95,7 @@ func begin_update() -> void:
 ## Adds a circular vision source for [param viewer_id]. Non-positive/non-finite
 ## radii and unknown viewers are ignored.
 func add_vision_source(viewer_id: int, position: Vector3, radius: float) -> void:
+	_last_sources.clear()
 	if not _enabled or not _configured:
 		return
 	if not is_finite(radius) or radius <= 0.0:
@@ -101,6 +110,7 @@ func add_vision_source(viewer_id: int, position: Vector3, radius: float) -> void
 
 ## Commits every viewer grid; true when any grid revision changed.
 func commit_update() -> bool:
+	_last_sources.clear()
 	if not _enabled or not _configured:
 		return false
 	var changed: bool = false
@@ -119,8 +129,11 @@ func update_from_world(world: Object) -> bool:
 		return false
 	if world == null or not is_instance_valid(world):
 		return false
-	begin_update()
+	var any_changed: bool = false
 	for viewer_id: int in _viewer_ids:
+		var grid: FogGrid = _grids.get(viewer_id, null) as FogGrid
+		if grid == null:
+			continue
 		var source_owners: Array[int] = [viewer_id]
 		if world.has_method("get_allied_player_ids"):
 			var raw_allies: Variant = world.call("get_allied_player_ids", viewer_id)
@@ -136,9 +149,37 @@ func update_from_world(world: Object) -> bool:
 		sources.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			return int(a.get("entity_id", 0)) < int(b.get("entity_id", 0))
 		)
+		var previous: Array = _last_sources.get(viewer_id, []) as Array
+		if _sources_equal(previous, sources):
+			continue
+		grid.begin_visibility_pass()
 		for source: Dictionary in sources:
-			add_vision_source(viewer_id, source.get("position", Vector3.ZERO) as Vector3, float(source.get("radius", 0.0)))
-	return commit_update()
+			var position: Vector3 = source.get("position", Vector3.ZERO) as Vector3
+			var radius: float = float(source.get("radius", 0.0))
+			if is_finite(radius) and radius > 0.0 and position.is_finite():
+				grid.reveal_circle(position, radius)
+		if grid.commit_visibility_pass():
+			any_changed = true
+		_last_sources[viewer_id] = sources
+	return any_changed
+
+
+static func _sources_equal(previous: Array, current: Array[Dictionary]) -> bool:
+	if previous.size() != current.size():
+		return false
+	for index: int in range(current.size()):
+		var prev: Dictionary = previous[index] as Dictionary
+		var next: Dictionary = current[index] as Dictionary
+		if int(prev.get("entity_id", 0)) != int(next.get("entity_id", 0)):
+			return false
+		var prev_pos: Vector3 = prev.get("position", Vector3.ZERO) as Vector3
+		var next_pos: Vector3 = next.get("position", Vector3.ZERO) as Vector3
+		# reveal_circle only reads XZ and radius; Y does not affect the grid.
+		if prev_pos.x != next_pos.x or prev_pos.z != next_pos.z:
+			return false
+		if float(prev.get("radius", 0.0)) != float(next.get("radius", 0.0)):
+			return false
+	return true
 
 
 func is_position_visible(viewer_id: int, pos: Vector3) -> bool:

@@ -1915,6 +1915,34 @@ func get_buildings(player_id: int) -> Array[BuildingEntity]:
 	return result
 
 
+## Alive units/buildings grouped by owner in one _entities pass. Used by
+## per-viewer snapshot extraction so each viewer no longer scans the whole
+## entity list once per player (8 players x 8 viewers).
+func get_alive_entities_by_owner() -> Dictionary:
+	var units_by_owner: Dictionary = {}
+	var buildings_by_owner: Dictionary = {}
+	for entity: Node3D in _entities.values():
+		if entity is SkirmishUnitEntity:
+			var unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+			if not unit.is_alive():
+				continue
+			var unit_owner: int = unit.owner_player_id
+			var unit_list: Array = units_by_owner.get(unit_owner, []) as Array
+			if not units_by_owner.has(unit_owner):
+				units_by_owner[unit_owner] = unit_list
+			unit_list.append(unit)
+		elif entity is BuildingEntity:
+			var building: BuildingEntity = entity as BuildingEntity
+			if not building.is_alive():
+				continue
+			var building_owner: int = building.owner_player_id
+			var building_list: Array = buildings_by_owner.get(building_owner, []) as Array
+			if not buildings_by_owner.has(building_owner):
+				buildings_by_owner[building_owner] = building_list
+			building_list.append(building)
+	return {"units": units_by_owner, "buildings": buildings_by_owner}
+
+
 func get_resource_nodes() -> Array[ResourceNodeEntity]:
 	var result: Array[ResourceNodeEntity] = []
 	for entity: Node3D in _entities.values():
@@ -3925,13 +3953,22 @@ func _collect_solid_blockers() -> Array[BuildingEntity]:
 func _push_overlapping_units_out(blockers: Array[BuildingEntity]) -> void:
 	if blockers.is_empty():
 		return
+	# Build each blocker OBB/AABB once per tick instead of once per unit pair
+	# (8p ~120 units x ~30 blockers used to rebuild OBB dictionaries every tick).
+	var obbs: Array = []
+	var obb_bounds: Array = []
+	var broad_reach: float = UNIT_BODY_RADIUS + 0.06
+	for building: BuildingEntity in blockers:
+		var obb: Dictionary = get_building_obb(building)
+		obbs.append(obb)
+		obb_bounds.append(FootprintCollision.obb_bounds(obb).grow(broad_reach))
 	for entity: Node3D in _entities.values():
 		if not (entity is SkirmishUnitEntity):
 			continue
 		var unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
 		if not unit.is_alive() or unit.is_naval():
 			continue
-		if _push_unit_out_of_solid_buildings(unit, blockers):
+		if _push_unit_out_of_solid_buildings(unit, blockers, obbs, obb_bounds):
 			snap_unit_to_ground(unit)
 
 
@@ -3950,7 +3987,8 @@ func _resolve_units_inside_solid_buildings() -> void:
 ## other solid footprint and inside the playable bounds, so adjacent walls or
 ## dense bases cannot ping-pong a unit between neighbours.
 func _push_unit_out_of_solid_buildings(
-	unit: SkirmishUnitEntity, blockers: Array[BuildingEntity]
+	unit: SkirmishUnitEntity, blockers: Array[BuildingEntity],
+	obbs: Array = [], obb_bounds: Array = []
 ) -> bool:
 	if unit == null or not is_instance_valid(unit):
 		return false
@@ -3958,12 +3996,21 @@ func _push_unit_out_of_solid_buildings(
 	var point := Vector2(unit.global_position.x, unit.global_position.z)
 	var current: Vector2 = point
 	var moved: bool = false
+	var use_cache: bool = obbs.size() == blockers.size() and obb_bounds.size() == blockers.size()
 	for _iteration: int in range(3):
 		var overlapping: BuildingEntity = null
-		for building: BuildingEntity in blockers:
+		for index: int in range(blockers.size()):
+			var building: BuildingEntity = blockers[index]
 			if not is_instance_valid(building):
 				continue
-			if FootprintCollision.circle_overlap(get_building_obb(building), current, margin):
+			var obb: Dictionary
+			if use_cache:
+				if not (obb_bounds[index] as Rect2).has_point(current):
+					continue
+				obb = obbs[index] as Dictionary
+			else:
+				obb = get_building_obb(building)
+			if FootprintCollision.circle_overlap(obb, current, margin):
 				overlapping = building
 				break
 		if overlapping == null:
@@ -4695,8 +4742,12 @@ func _tick_upgrades(delta: float) -> void:
 func _tick_income(delta: float) -> void:
 	if delta <= 0.0:
 		return
+	var trade_rates: Array[float] = []
 	for player_id: int in _active_player_ids:
 		var breakdown: Dictionary = get_passive_income_breakdown(player_id)
+		# Reuse this breakdown for the trade pass below instead of recomputing
+		# every player's snapshots a second time (8p ~4.5 ms/tick saved).
+		trade_rates.append(float(breakdown.get("trade_gold_per_second", 0.0)))
 		var gold_rate: float = float(breakdown.get("gold_per_second", 0.0))
 		if gold_rate > 0.0:
 			var gold_total: float = float(_income_accumulators.get(player_id, 0.0)) + gold_rate * delta
@@ -4721,7 +4772,24 @@ func _tick_income(delta: float) -> void:
 					_record_resources_gathered(player_id, ResourceInventory.FOOD, food_whole)
 			else:
 				_food_income_accumulators[player_id] = food_total
-	_tick_trade_income(delta)
+	for index: int in range(_active_player_ids.size()):
+		var trade_rate: float = trade_rates[index]
+		if trade_rate <= 0.0:
+			continue
+		var trade_player_id: int = _active_player_ids[index]
+		var trade_total: float = (
+			float(_unit_gold_income_accumulators.get(trade_player_id, 0.0)) + trade_rate * delta
+		)
+		var trade_whole: int = int(floor(trade_total))
+		if trade_whole > 0:
+			_unit_gold_income_accumulators[trade_player_id] = trade_total - float(trade_whole)
+			var trade_inventory: ResourceInventory = _economies.get(trade_player_id) as ResourceInventory
+			if trade_inventory != null:
+				trade_inventory.add(ResourceInventory.GOLD, trade_whole)
+				_record_resources_gathered(trade_player_id, ResourceInventory.GOLD, trade_whole)
+				gold_changed.emit(trade_player_id, trade_inventory.get_amount(ResourceInventory.GOLD))
+		else:
+			_unit_gold_income_accumulators[trade_player_id] = trade_total
 
 
 ## Advances every constructed, alive Field: depleted fields auto-spend wood to
@@ -4896,6 +4964,11 @@ func _tick_units(delta: float) -> void:
 ## hidden or left the leash), then lets idle combat units acquire the nearest
 ## visible hostile unit inside their own vision range.
 func _tick_auto_attack(units: Array[SkirmishUnitEntity]) -> void:
+	var fog_enabled: bool = is_fog_enabled()
+	# Visibility is per (owner, target) and constant during this tick; cache it
+	# so idle units of one owner share one pass instead of O(units x targets)
+	# service lookups.
+	var visibility_by_owner: Dictionary = {}
 	for unit: SkirmishUnitEntity in units:
 		if not is_instance_valid(unit):
 			continue
@@ -4917,8 +4990,13 @@ func _tick_auto_attack(units: Array[SkirmishUnitEntity]) -> void:
 			and unit.get_task() == SkirmishUnitEntity.TASK_ATTACK
 			and unit.get_task_target_id() == target_id
 			and AutoAttackRules.is_within_leash(anchor, target.global_position, vision)
-			and (not is_fog_enabled() or is_entity_visible_to(unit.owner_player_id, target))
 		)
+		if still_valid and fog_enabled:
+			var owner_id: int = unit.owner_player_id
+			var owner_cache: Dictionary = visibility_by_owner.get(owner_id, {}) as Dictionary
+			if not visibility_by_owner.has(owner_id):
+				visibility_by_owner[owner_id] = owner_cache
+			still_valid = _auto_visibility_cached(owner_id, target, owner_cache)
 		if still_valid:
 			continue
 		_clear_auto_attack(unit.entity_id)
@@ -4926,6 +5004,13 @@ func _tick_auto_attack(units: Array[SkirmishUnitEntity]) -> void:
 			request_move(unit.owner_player_id, [unit.entity_id] as Array[int], anchor)
 		else:
 			unit.order_stop()
+	# Owner-level candidate list is built once per owner per tick (targets are
+	# filtered by hostility/visibility independently of which unit is asking).
+	# First collect eligible idle units per owner for a conservative vision-range
+	# prefilter: targets farther than every asking unit's vision can never be
+	# selected, so they skip fog lookups entirely.
+	var acquisition_positions: Dictionary = {}
+	var acquisition_max_vision: Dictionary = {}
 	for unit: SkirmishUnitEntity in units:
 		if not is_instance_valid(unit) or not unit.is_alive():
 			continue
@@ -4938,19 +5023,68 @@ func _tick_auto_attack(units: Array[SkirmishUnitEntity]) -> void:
 		var vision: float = unit.get_vision_range()
 		if vision <= 0.0:
 			continue
-		var candidates: Array[Dictionary] = []
-		for other: SkirmishUnitEntity in units:
-			if other == unit or not is_instance_valid(other) or not other.is_alive():
-				continue
-			if not _is_enemy_attack_target(other, unit.owner_player_id):
-				continue
-			candidates.append({
-				"entity_id": other.entity_id,
-				"position": other.global_position,
-				"owner_player_id": other.owner_player_id,
-				"targetable": true,
-				"visible": not is_fog_enabled() or is_entity_visible_to(unit.owner_player_id, other),
-			})
+		var owner_id: int = unit.owner_player_id
+		var positions: Array = acquisition_positions.get(owner_id, []) as Array
+		if not acquisition_positions.has(owner_id):
+			acquisition_positions[owner_id] = positions
+		positions.append(Vector2(unit.global_position.x, unit.global_position.z))
+		acquisition_max_vision[owner_id] = maxf(
+			float(acquisition_max_vision.get(owner_id, 0.0)), vision
+		)
+	var hostile_cache: Dictionary = {}
+	var candidates_by_owner: Dictionary = {}
+	for unit: SkirmishUnitEntity in units:
+		if not is_instance_valid(unit) or not unit.is_alive():
+			continue
+		if _auto_attack_state.has(unit.entity_id):
+			continue
+		if unit.get_task() != SkirmishUnitEntity.TASK_IDLE:
+			continue
+		if not AutoAttackRules.can_auto_attack(unit, unit.is_worker(), is_priest_channeling(unit.entity_id)):
+			continue
+		var vision: float = unit.get_vision_range()
+		if vision <= 0.0:
+			continue
+		var owner_id: int = unit.owner_player_id
+		var candidates: Array[Dictionary]
+		if candidates_by_owner.has(owner_id):
+			candidates = candidates_by_owner[owner_id] as Array[Dictionary]
+		else:
+			candidates = []
+			var owner_cache: Dictionary = visibility_by_owner.get(owner_id, {}) as Dictionary
+			if not visibility_by_owner.has(owner_id):
+				visibility_by_owner[owner_id] = owner_cache
+			var reach: float = float(acquisition_max_vision.get(owner_id, vision)) + 0.0001
+			var reach_sq: float = reach * reach
+			var owner_positions: Array = acquisition_positions.get(owner_id, []) as Array
+			for other: SkirmishUnitEntity in units:
+				if not is_instance_valid(other) or not other.is_alive():
+					continue
+				var other_owner: int = other.owner_player_id
+				if other_owner == 0 or other_owner == owner_id:
+					continue
+				if not _auto_is_hostile(owner_id, other_owner, hostile_cache):
+					continue
+				var other_pos: Vector3 = other.global_position
+				var near: bool = false
+				for position: Vector2 in owner_positions:
+					var dx: float = other_pos.x - position.x
+					var dz: float = other_pos.z - position.y
+					if dx * dx + dz * dz <= reach_sq:
+						near = true
+						break
+				if not near:
+					continue
+				if fog_enabled and not _auto_visibility_cached(owner_id, other, owner_cache):
+					continue
+				candidates.append({
+					"entity_id": other.entity_id,
+					"position": other_pos,
+					"owner_player_id": other_owner,
+					"targetable": true,
+					"visible": true,
+				})
+			candidates_by_owner[owner_id] = candidates
 		var acquired_id: int = AutoAttackRules.select_target(candidates, unit.global_position, vision)
 		if acquired_id <= 0:
 			continue
@@ -4960,6 +5094,29 @@ func _tick_auto_attack(units: Array[SkirmishUnitEntity]) -> void:
 			"vision_range": vision,
 		}
 		unit.order_attack(acquired_id)
+
+
+## Cached per-(owner, target) visibility check for one auto-attack tick.
+## Targets here are always hostile units, so position visibility is exactly
+## equivalent to is_entity_visible_to (own/allied shortcuts never apply).
+func _auto_visibility_cached(owner_id: int, target: SkirmishUnitEntity, owner_cache: Dictionary) -> bool:
+	var target_id: int = target.entity_id
+	if owner_cache.has(target_id):
+		return bool(owner_cache[target_id])
+	var visible: bool = is_position_visible_to(owner_id, target.global_position)
+	owner_cache[target_id] = visible
+	return visible
+
+
+## Per-tick hostile-owner lookup cache for auto-attack candidate filtering.
+func _auto_is_hostile(owner_id: int, other_owner: int, hostile_cache: Dictionary) -> bool:
+	if hostile_cache.has(owner_id):
+		return (hostile_cache[owner_id] as Dictionary).has(other_owner)
+	var hostile_set: Dictionary = {}
+	for hostile_id: int in get_hostile_player_ids(owner_id):
+		hostile_set[hostile_id] = true
+	hostile_cache[owner_id] = hostile_set
+	return hostile_set.has(other_owner)
 
 
 func _tick_move_task(unit: SkirmishUnitEntity, delta: float) -> void:
@@ -6188,7 +6345,8 @@ func _startle_deer_herds(nodes: Array[ResourceNodeEntity], units: Array) -> void
 			continue
 		var best_pos: Vector3 = Vector3.ZERO
 		var found: bool = false
-		var best_distance: float = DeerBehavior.ALERT_RADIUS + 0.0001
+		var alert_limit: float = DeerBehavior.ALERT_RADIUS + 0.0001
+		var best_distance_sq: float = alert_limit * alert_limit
 		for raw_unit: Variant in units:
 			if not (raw_unit is SkirmishUnitEntity):
 				continue
@@ -6196,11 +6354,11 @@ func _startle_deer_herds(nodes: Array[ResourceNodeEntity], units: Array) -> void
 			if not unit.is_alive() or unit.is_naval():
 				continue
 			var unit_pos: Vector3 = unit.global_position
-			var distance: float = Vector2(
-				unit_pos.x - deer_pos.x, unit_pos.z - deer_pos.z
-			).length()
-			if distance <= best_distance:
-				best_distance = distance
+			var dx: float = unit_pos.x - deer_pos.x
+			var dz: float = unit_pos.z - deer_pos.z
+			var distance_sq: float = dx * dx + dz * dz
+			if distance_sq <= best_distance_sq:
+				best_distance_sq = distance_sq
 				best_pos = unit_pos
 				found = true
 		if found:
@@ -6221,10 +6379,10 @@ func _startle_deer_herds(nodes: Array[ResourceNodeEntity], units: Array) -> void
 					continue
 				var other_pos: Vector3 = other.global_position
 				var deer_pos: Vector3 = deer.global_position
-				var distance: float = Vector2(
-					other_pos.x - deer_pos.x, other_pos.z - deer_pos.z
-				).length()
-				if distance <= DeerBehavior.HERD_RADIUS:
+				var herd_dx: float = other_pos.x - deer_pos.x
+				var herd_dz: float = other_pos.z - deer_pos.z
+				var herd_limit: float = DeerBehavior.HERD_RADIUS
+				if herd_dx * herd_dx + herd_dz * herd_dz <= herd_limit * herd_limit:
 					threats[deer.entity_id] = threats[other.entity_id] as Vector3
 					changed = true
 					break
@@ -6239,9 +6397,17 @@ func _startle_deer_herds(nodes: Array[ResourceNodeEntity], units: Array) -> void
 ## harvester. Also sweeps nodes whose stage transition still needs world work.
 func _tick_resource_nodes(delta: float) -> void:
 	var nodes: Array[ResourceNodeEntity] = []
+	var animal_nodes: Array[ResourceNodeEntity] = []
+	var sheep_nodes: Array[ResourceNodeEntity] = []
 	for entity: Node3D in _entities.values():
 		if entity is ResourceNodeEntity:
-			nodes.append(entity as ResourceNodeEntity)
+			var resource_entity: ResourceNodeEntity = entity as ResourceNodeEntity
+			nodes.append(resource_entity)
+			var kind: StringName = resource_entity.resource_kind
+			if kind == &"sheep" or kind == &"deer" or kind == &"boar":
+				animal_nodes.append(resource_entity)
+				if kind == &"sheep":
+					sheep_nodes.append(resource_entity)
 	if nodes.is_empty():
 		return
 	var units: Array = []
@@ -6255,18 +6421,27 @@ func _tick_resource_nodes(delta: float) -> void:
 		"ground_height": Callable(self, "_ground_height_at"),
 		"plan_route": Callable(self, "plan_land_route"),
 	}
-	_startle_deer_herds(nodes, units)
+	_startle_deer_herds(animal_nodes, units)
 	for node: ResourceNodeEntity in nodes:
 		if not is_instance_valid(node):
 			continue
-		node.advance_behavior(delta, units, map_context)
-		if node.awaiting_felling():
-			handle_tree_felled(node)
-			continue
-		handle_game_killed(node, false, 0)
-		if node.consume_regrow_event():
-			_on_berry_bush_regrown(node)
-	_tick_livestock(delta, nodes, units)
+		var kind: StringName = node.resource_kind
+		if kind == &"sheep" or kind == &"deer" or kind == &"boar" or kind == &"berry" or kind == &"tree":
+			var stage: StringName = node.get_stage()
+			# Static trees/wood/stone/gold/fish and intact berries have no
+			# per-tick behavior; only animals and regrowing berries do.
+			if kind == &"sheep" or kind == &"deer" or kind == &"boar":
+				node.advance_behavior(delta, units, map_context)
+			elif kind == &"berry" and stage == ResourceNodeEntity.STAGE_REGROWING:
+				node.advance_behavior(delta, units, map_context)
+			if kind == &"tree" and stage == ResourceNodeEntity.STAGE_FELLED:
+				handle_tree_felled(node)
+				continue
+			if kind == &"sheep" or kind == &"deer" or kind == &"boar":
+				handle_game_killed(node, false, 0)
+			if kind == &"berry" and node.consume_regrow_event():
+				_on_berry_bush_regrown(node)
+	_tick_livestock(delta, sheep_nodes, units)
 
 
 ## Livestock pass: mirrors carried sheep onto their carrier every tick and, on
@@ -6280,6 +6455,27 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 		return
 	_livestock_tick_accum = 0.0
 	var player_ids: Array[int] = _livestock_player_ids()
+	# Snapshot owned alive building/unit positions once per ownership tick
+	# instead of rescanning every world entity per (sheep x player) pair
+	# (8p ownership spike used to add ~40-50 ms every 0.5 s).
+	var owned_positions: Dictionary = {}
+	for player_id: int in player_ids:
+		owned_positions[player_id] = [] as Array[Vector3]
+	for entity: Node3D in _entities.values():
+		if entity == null or not is_instance_valid(entity):
+			continue
+		if entity is BuildingEntity:
+			var owned_building: BuildingEntity = entity as BuildingEntity
+			if owned_building.is_alive() and owned_positions.has(owned_building.owner_player_id):
+				(owned_positions[owned_building.owner_player_id] as Array[Vector3]).append(
+					owned_building.global_position
+				)
+		elif entity is SkirmishUnitEntity:
+			var owned_unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+			if owned_unit.is_alive() and owned_positions.has(owned_unit.owner_player_id):
+				(owned_positions[owned_unit.owner_player_id] as Array[Vector3]).append(
+					owned_unit.global_position
+				)
 	for raw_node: Variant in nodes:
 		if not (raw_node is ResourceNodeEntity):
 			continue
@@ -6305,11 +6501,12 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 		if player_ids.is_empty():
 			continue
 		var distances: Dictionary = {}
+		var sheep_pos: Vector3 = sheep.global_position
 		for player_id: int in player_ids:
-			var nearest: float = _nearest_owned_livestock_distance(
-				player_id, sheep.global_position, sheep.entity_id
-			)
-			if nearest >= 0.0:
+			var nearest: float = INF
+			for owned_pos: Vector3 in (owned_positions[player_id] as Array[Vector3]):
+				nearest = minf(nearest, _planar_distance_xz(sheep_pos, owned_pos))
+			if is_finite(nearest):
 				distances[player_id] = nearest
 		var chosen: int = LivestockRules.choose_owner(sheep.get_owner_player_id(), distances)
 		if chosen != sheep.get_owner_player_id():
@@ -6670,6 +6867,8 @@ func _tick_towers(delta: float) -> void:
 	for entity: Node3D in _entities.values():
 		if entity is BuildingEntity:
 			buildings.append(entity as BuildingEntity)
+	var units_by_owner: Dictionary = {}
+	var have_units_cache: bool = false
 	for building: BuildingEntity in buildings:
 		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
 			continue
@@ -6681,8 +6880,20 @@ func _tick_towers(delta: float) -> void:
 		var cooldown: float = float(_tower_cooldowns.get(building.entity_id, 0.0))
 		if cooldown > 0.0:
 			continue
+		if not have_units_cache:
+			have_units_cache = true
+			for entity: Node3D in _entities.values():
+				if entity is SkirmishUnitEntity:
+					var owned_unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+					if not owned_unit.is_alive():
+						continue
+					var owner_id: int = owned_unit.owner_player_id
+					var owner_units: Array = units_by_owner.get(owner_id, []) as Array
+					if not units_by_owner.has(owner_id):
+						units_by_owner[owner_id] = owner_units
+					owner_units.append(owned_unit)
 		var target: SkirmishUnitEntity = _find_nearest_hostile_unit(
-			building.owner_player_id, building.global_position, definition.attack_range
+			building.owner_player_id, building.global_position, definition.attack_range, units_by_owner
 		)
 		if target == null:
 			continue
@@ -6711,11 +6922,21 @@ func _tick_healing(delta: float) -> void:
 				unit.get_state().heal(amount)
 
 
-func _find_nearest_hostile_unit(player_id: int, from: Vector3, max_range: float) -> SkirmishUnitEntity:
+func _find_nearest_hostile_unit(
+	player_id: int, from: Vector3, max_range: float, units_by_owner: Dictionary = {}
+) -> SkirmishUnitEntity:
 	var best: SkirmishUnitEntity = null
 	var best_distance: float = max_range + 0.0001
 	for hostile_id: int in get_hostile_player_ids(player_id):
-		for unit: SkirmishUnitEntity in get_units(hostile_id):
+		var hostile_units: Array
+		if units_by_owner.has(hostile_id):
+			hostile_units = units_by_owner[hostile_id] as Array
+		else:
+			hostile_units = get_units(hostile_id) as Array
+		for raw_unit: Variant in hostile_units:
+			var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
+			if not is_instance_valid(unit) or not unit.is_alive():
+				continue
 			var distance: float = _planar_distance_xz(unit.global_position, from)
 			if distance <= best_distance:
 				best_distance = distance

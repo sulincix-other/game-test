@@ -3,17 +3,21 @@
 Measured headless simulation, networking, pathfinding, map-prewarm and
 presentation baseline for the reference host below.
 
-> **Snapshot basis:** baseline/probe numbers below were measured on a clean
-> worktree at commit `26a8a8f` (`/tmp/opencode/perf_head`) with only the
-> PERF-BASELINE patch applied (route planner, `SkirmishViewSync` resource-op
-> ordering, `NetworkMatchMapCache` definition cache, benchmark harness).
-> `docs/performance/bench_latest.json` is the machine-readable artifact from
-> the final full run (`2026-12-28T05:37:09` UTC).
-> **MAP-ISLAND-EXPAND follow-up:** `scripts/domain/maps/**` is being changed by
-> the map agent (2× linear sizes / 4× area, islands). Map generation and
-> prewarm numbers here are for `26a8a8f` only and **must be re-measured once**
-> that work lands (same command, compare `map_generation_ms`,
-> `map_rebuild_ms`, `map_prewarm_4p`).
+> **Snapshot basis (latest):** the final numbers in `docs/performance/bench_latest.json`
+> and the "World-bound optimization pass" section were measured on a clean
+> worktree at commit `39fbaf1` (`/tmp/opencode/perf_world_head`) with the
+> PERF-WORLD patch applied (fog grid/visibility caching, auto-attack per-owner
+> candidate + vision prefilter, passive-income single breakdown, resource-node
+> tick filtering, tower unit snapshot, blocker OBB cache, livestock ownership
+> snapshot, interest owner snapshot + resource sort skip). Timestamp
+> `2026-12-28T07:42:26` UTC. The earlier PERF-BASELINE measurements at
+> `26a8a8f` (`/tmp/opencode/perf_head`) are retained below as the "before"
+> history.
+> **MAP-ISLAND-EXPAND follow-up:** `scripts/domain/maps/**` has uncommitted
+> map-agent changes in the main worktree, so map generation/rebuild/prewarm
+> numbers below are tied to `39fbaf1` maps only. **Re-measure once**
+> MAP-ISLAND-EXPAND lands with the same command (compare
+> `map_generation_ms`, `map_rebuild_ms`, `map_prewarm_4p`).
 
 - Artifact: `docs/performance/bench_latest.json`
 - Runner: `tools/run_perf_benchmarks.gd` (SceneTree script)
@@ -31,7 +35,7 @@ presentation baseline for the reference host below.
 | CPU | AMD Ryzen 9 5900X 12-Core Processor (24 logical CPUs) |
 | OS / display driver | Linux / `headless` |
 | Engine | Godot 4.8-stable (official), hash `6b1d9928daae3867beddb1110a99468b4b09cf34` |
-| Measured at (UTC) | 2026-12-28T05:37:09 (after run); 2026-12-28T05:18 baseline re-run |
+| Measured at (UTC) | 2026-12-28T07:42:26 (world-pass final run); 2026-12-28T05:37:09 (26a8a8f PERF baseline); 2026-12-28T05:18 (26a8a8f pre-patch rerun) |
 | Tick scale | 1.0 (full matrix, no scaling) |
 | Host note | Other agents were active in the main worktree; all published numbers were captured in the separate clean worktree `/tmp/opencode/perf_head` to avoid mid-run edits. Expect ±10–15% variance under shared load. |
 
@@ -72,7 +76,105 @@ separate opt-in command with explicit gates below.
 Verdicts: `pass` only when both avg and P95 are within budget; `fail` when
 either exceeds; `unknown` for unavailable/zero-sample/report-only rows.
 
-## Server tick: before vs after (tick_scale = 1.0)
+## World-bound optimization pass — final baseline (`39fbaf1` + PERF-WORLD)
+
+Applied in this pass (all behaviour-preserving; targeted tests below):
+
+- **Fog/visibility:** `FogGrid.begin_visibility_pass/reveal_circle/commit_visibility_pass`
+  track only pass/visible cells (no full-grid scan per viewer per tick);
+  `VisibilityService.update_from_world` caches each viewer's source
+  `(entity_id, XZ, radius)` list and skips the grid commit when unchanged;
+  manual `begin_update/add_vision_source/commit_update` passes invalidate the
+  cache so manual reveals still work; discrete spawn/death/construction/vision
+  changes alter the source list and apply immediately on the same tick.
+- **Auto-attack:** `_tick_auto_attack` builds one hostile/visible candidate
+  list per owner per tick, caches per-(owner,target) visibility once, filters
+  targets farther than every asking unit's max vision before any fog lookup,
+  caches hostile-owner sets, and uses direct position visibility for hostile
+  unit targets (exactly equivalent to `is_entity_visible_to` there). Every-tick
+  acquisition timing and deterministic target selection are unchanged.
+- **Income:** `_tick_income` reuses one `get_passive_income_breakdown` per
+  player for both passive and trade passes (exact same accumulator/signal
+  order), halving snapshot work.
+- **Resource nodes:** static trees/wood/stone/gold/fish/intact bushes skip
+  `advance_behavior` (no-op for them); animal/berry/tree events keep entity
+  order; livestock tick receives only sheep; deer startle uses squared
+  distances; livestock ownership snapshots owned entity positions once per
+  0.5 s ownership tick instead of scanning all entities per (sheep × player)
+  (removes the periodic ~45 ms spike).
+- **Towers/blockers:** `_tick_towers` snapshots alive units per owner once per
+  tick (still filters dead targets after each shot); unit push-out builds
+  blocker OBB/AABB once per tick with a conservative AABB prefilter.
+- **Network interest:** `SkirmishInterest.build_state` uses a new
+  `SkirmishWorld.get_alive_entities_by_owner()` single-pass owner snapshot;
+  `collect_resource_records` skips `sort_custom` when ids arrive sorted and
+  uses one explored lookup per node (explored includes VISIBLE).
+
+### Server tick (tick_scale = 1.0, same runner)
+
+| Scenario | Before: `26a8a8f` avg / P50 / P95 / max ms | Before verdict | After: `39fbaf1` avg / P50 / P95 / max ms | After verdict | Budget |
+|---|---|---|---|---|---|
+| `world_2p` (210 entities) | 23.838 / 22.781 / 23.895 / 77.722 | pass | **5.797 / 4.512 / 5.448 / 60.844** | **pass** | 33.3 |
+| `world_4p` (381 entities) | 59.877 / 59.769 / 64.068 / 67.540 | fail | **9.150 / 8.841 / 10.333 / 12.883** | **pass** | 33.3 |
+| `world_8p` (726 entities) | 169.201 / 166.385 / 190.551 / 211.063 | fail | **22.723 / 22.195 / 24.727 / 28.837** | **pass** | 33.3 |
+| `match_scene_2p` (headless frame) | 3.926 / 2.504 / 6.662 / 36.512 | pass | 4.273 / 2.765 / 7.270 / 36.953 | pass | 16.667 |
+
+Mid-pass checkpoints (same worktree, before remaining base-world/tower/resource
+fixes): 8p went 169.2 → 50.5 ms after fog/auto owner-cache, → 36.9 ms after
+blocker/income/resource fixes, → 22.7 ms after tower/auto-prefilter/livestock
+fixes. All three tick budgets now **PASS** (avg and P95).
+
+### Attribution after world pass (`probe_attrib.gd`, 8p eight, 20 ticks)
+
+| Variant | Before `26a8a8f` avg / P50 / P95 ms | Mid `39fbaf1` avg / P50 / P95 ms | Final avg / P50 / P95 / max ms |
+|---|---|---|---|
+| all on (fog + auto + AI) | 165.82 / 163.34 / 172.76 | 49.07 / 46.84 / 47.53 | **22.12 / 21.71 / 22.25 / 28.55** |
+| AI off | 167.79 / 164.92 / 168.06 | 48.98 / 46.63 / 47.49 | 22.32 / 21.87 / 22.54 / 28.69 |
+| Fog off | 97.45 / 94.75 / 101.47 | 47.87 / 45.56 / 46.36 | 20.03 / 19.65 / 20.20 / 26.40 |
+| Fog + auto off | 29.19 / 26.98 / 27.63 | 37.12 / 34.83 / 35.24 | 17.30 / 16.90 / 17.56 / 23.76 |
+| All off | 28.74 / 26.42 / 27.00 | 36.88 / 34.60 / 35.50 | 17.70 / 17.58 / 18.79 / 23.73 |
+
+Final 8p phase profile (`probe_phases.gd`, 30 ticks): `_tick_resource_nodes`
+~10.2 ms (live animal behaviour ~7 ms, livestock ~2.7 ms), `_tick_units`
+~5.4 ms, `_tick_income` ~4.65 ms, `_update_visibility` ~2.2 ms, final bound
+sweep ~1.2 ms, `_tick_towers` ~0.94 ms, all other phases <0.2 ms. AI is ~0 ms
+in this window. Remaining cost is now mostly live-animal behaviour and passive
+income snapshot construction, not fog/auto-attack.
+
+### Network frame build after world pass (`world_8p`)
+
+| Metric | Before `26a8a8f` | Final `39fbaf1` | Budget | Verdict |
+|---|---|---|---|---|
+| Keyframe build, all 8 viewers | 57.05 ms | **40.95 ms** (P95 41.14, max 41.16) | 50 ms | **pass** |
+| Delta build, all 8 viewers | 58.65 ms | **42.81 ms** (P95 43.24, max 43.31) | 50 ms | **pass** |
+| Combined frame build avg / P95 | 57.85 / 59.05 ms | **41.88 / 43.13 ms** | 50 ms | **pass** |
+| `build_state` all viewers | 33.43 ms | **23.20 ms** | — | — |
+| `collect_resource_records` all viewers | 16.97 ms | **11.36 ms** | — | — |
+| Max compact wire frame | 1,018 B | **1,018 B** | 1,064 B | **pass** |
+| Legacy full snapshot diagnostic | 49,500 B | 49,500 B | 16,384 B | fail (diagnostic only) |
+
+### Remaining limits / follow-ups after world pass
+
+- **Map prewarm deferred:** `TestValleyMap.rebuild_for_definition` still takes
+  3.2–7.4 s (`map_prewarm_4p` cold 5,921 ms, warm 3,197 ms on `39fbaf1` maps).
+  MAP-ISLAND-EXPAND is changing map sizes/generation in the main worktree; this
+  table must be refreshed after that work lands.
+- **Live animal behaviour** is the largest remaining tick phase (~7 ms at 8p).
+  Further optimization belongs in `ResourceNodeEntity`/behavior lambdas or
+  spatial staggering; not changed here to avoid altering animal timing.
+- **Long-run probe observation (outside the 30-tick benchmark window):** an
+  extended 60-tick 8p probe showed a 236 ms AI tick at tick 54 and a ~40 s
+  `_tick_units` spike at tick 55 (likely a mass order/route or AI wave event).
+  This is not in the measured 30-tick budget matrix and needs a dedicated
+  follow-up profile before release claims for longer matches.
+- Legacy full-snapshot diagnostic remains 3× over the old 16 KiB budget (rooms
+  stream compact chunks ≤1,064 B; we did not hide/remove the diagnostic).
+- `test_livestock_control.gd::test_request_move_livestock_validation_and_feedback`
+  and `test_skirmish_net_sync.gd::test_extended_command_codec_matrix` fail
+  identically on clean `39fbaf1` (pre-existing stale fixtures; verified with
+  single-method reruns on a clean worktree; not caused by this pass).
+
+## Historical `26a8a8f` baseline: server tick before vs after (tick_scale = 1.0)
 
 "Before" = clean `26a8a8f` with the previous runner (same host, baseline
 re-run). "After" = `26a8a8f` + PERF-BASELINE patch with the new runner.
@@ -154,9 +256,10 @@ Optimization applied: `skirmish_view_sync.gd::_fill_resource_ops` now computes
 nearest-anchor distance once per changed resource (decorate/sort) instead of
 rescanning all anchors inside every sort comparison, avoids a redundant
 record `duplicate()`, and defers `allowed_by_id` construction until removal
-checks are needed. Remaining ~50 ms is in `skirmish_interest.gd` (owned by the
-active HERO-RPG agent): `build_state` ~33 ms and `collect_resource_records`
-~17 ms. Proposed patch for that file after HERO-RPG settles:
+checks are needed. **Superseded by the world pass above:** final
+`build_state` is 23.20 ms and `collect_resource_records` 11.36 ms (owner
+snapshot + sort skip), bringing the 8-viewer frame build to 40.95 / 42.81 ms
+under the 50 ms budget. Historical proposed patch kept for reference:
 
 ```gdscript
 # collect_resource_records: skip the lambda sort when nodes already arrive in
@@ -211,7 +314,7 @@ planner). Real units also benefit from the world route cache; further gains
 would need a hierarchical/coarse-to-fine or JPS-class planner (not done here
 because of continuous edge-blocker correctness and scope).
 
-## Map generation, rebuild and lobby prewarm (commit `26a8a8f`, MAP follow-up pending)
+## Map generation, rebuild and lobby prewarm (commit `39fbaf1`, MAP follow-up pending)
 
 New runner breakdown (`map_generation_ms`, `map_rebuild_ms`,
 `world_configure_ms`; runner now assigns the generated definition before
@@ -220,11 +323,16 @@ built and thrown away first):
 
 | Scenario | `map_generation_ms` | `map_rebuild_ms` | `world_configure_ms` | `setup_ms` (new runner) | old-runner setup |
 |---|---|---|---|---|---|
-| `world_2p` | 632.1 | 1902.0 | 320.1 | 2854.6 | 4374.9 |
-| `world_4p` | 2779.8 | 3169.2 | 595.7 | 6545.0 | 8333.2 |
-| `world_8p` | 1221.1 | 7371.0 | 1477.7 | 10070.6 | 11804.3 |
-| `map_prewarm_4p` cold | included (generation + rebuild) = **5985.0 ms** | | | | |
-| `map_prewarm_4p` warm (cached definition) | **3190.6 ms** (rebuild only) | | | | |
+| `world_2p` | 648.1 | 1920.7 | 325.3 | 2894.1 | 4374.9 |
+| `world_4p` | 2767.7 | 3180.0 | 602.6 | 6550.3 | 8333.2 |
+| `world_8p` | 1195.0 | 7391.0 | 1491.7 | 10077.8 | 11804.3 |
+| `map_prewarm_4p` cold | included (generation + rebuild) = **5921.2 ms** | | | | |
+| `map_prewarm_4p` warm (cached definition) | **3196.5 ms** (rebuild only) | | | | |
+
+(These `39fbaf1` numbers are effectively unchanged from `26a8a8f`:
+632.1 / 1902.0 / 320.1 / 2854.6, 2779.8 / 3169.2 / 595.7 / 6545.0,
+1221.1 / 7371.0 / 1477.7 / 10070.6, cold 5985.0, warm 3190.6 — map code was
+not touched by this pass.)
 
 - `NetworkMatchMapCache.prepare_for_room` now caches up to 4 deterministic
   generated `MapDefinition`s by room signature (and the authored base template)
@@ -250,14 +358,14 @@ built and thrown away first):
 
 | Point | Static memory | Peak static | Nodes | Objects |
 |---|---|---|---|---|
-| Process baseline (before scenarios) | 104.21 MB | 218.85 MB | 1 | 1,737 |
-| After `world_2p` | 239.06 MB (+134.85) | 239.51 MB | 18,105 | 35,924 |
-| After `world_4p` | 332.63 MB (+208.17) | 332.82 MB | 32,126 | 62,469 |
-| After `world_8p` | 537.59 MB (+403.17) | 538.53 MB | 61,971 | 118,753 |
-| After `match_scene_2p` | 296.86 MB (+140.44) | 540.03 MB | 11,711 | 29,278 |
+| Process baseline (before scenarios) | 111.14 MB | 224.35 MB | 1 | 1,752 |
+| After `world_2p` | 245.95 MB (+134.81) | 246.40 MB | 18,105 | 35,966 |
+| After `world_4p` | 339.54 MB (+208.28) | 339.68 MB | 32,126 | 62,511 |
+| After `world_8p` | 544.55 MB (+403.33) | 545.49 MB | 61,971 | 118,795 |
+| After `match_scene_2p` | 306.73 MB (+143.51) | 546.99 MB | 11,850 | 29,604 |
 
 Static memory excludes GPU/VRAM and external allocations. Keep an eye on the
-8p ~538 MB peak as map sizes grow via MAP-ISLAND-EXPAND.
+8p ~545 MB peak as map sizes grow via MAP-ISLAND-EXPAND.
 
 ## CI-friendly regression gate
 
@@ -266,26 +374,33 @@ low-noise; known open world-bound misses are printed as warns, not hidden:
 
 | Gate | Rule | Latest artifact |
 |---|---|---|
-| `route_planner_p95` | status ok and P95 <= 250 ms | PASS (p95 149.48) |
+| `route_planner_p95` | status ok and P95 <= 250 ms | PASS (p95 146.55) |
 | `compact_frame_bytes` | 8p max compact wire frame <= 1,064 B | PASS (1,018 B) |
-| `world_2p_tick_p50_p95` | 2p P50 <= 33.3 ms and P95 <= 49.9 ms (1.5× graceful CI allowance) | PASS (p50 22.78, p95 23.90) |
-| Warnings (report-only) | 4p/8p tick over budget, legacy full snapshot >16 KiB diagnostic, map prewarm cold/warm | emitted |
+| `world_2p_tick_p50_p95` | 2p P50 <= 33.3 ms and P95 <= 49.9 ms (1.5× graceful CI allowance) | PASS (p50 4.51, p95 5.45) |
+| Warnings (report-only) | legacy full snapshot >16 KiB diagnostic, map prewarm cold/warm | emitted; 4p/8p tick warnings are now gone |
 
 Gate logic is pure in `BenchLib.evaluate_regression` and unit-tested in
 `tests/unit/test_perf_bench.gd` (pass/fail/warnings synthetic reports).
 
 ## Findings, remaining hot spots and limitations
 
-- **Resolved:** 2p world tick spike (lazy route grid) and 2p tick verdict;
-  route grid build 1.0–6.0 s; route query cost ~2–3×; view-sync resource sort
-  ~13 ms at 8p; legacy prebuilt map double-build in the benchmark; definition
-  regeneration on rematch/lobby re-entry (~2.8 s).
-- **Still failing (world-owned, measured honestly):** 4p tick 59.9 ms and 8p
-  tick 169.2 ms vs 33.3 ms; 8p compact net frame build ~57.8 ms vs 50 ms
-  (interest state extraction + resource collection in `skirmish_interest.gd`).
-  Fog ~41% and auto-attack ~41% of 8p tick; AI ~0%. Patch directions and
-  snippets are above; `skirmish_world.gd`/`skirmish_interest.gd` were not edited
-  by PERF-BASELINE because other agents own them actively.
+- **Resolved in the world pass:** 2p/4p/8p tick budgets all pass
+  (8p 22.72 ms avg / 24.73 ms P95 vs 33.3 ms); 8p net compact frame build
+  41.88 ms avg / 43.13 ms P95 vs 50 ms; fog visibility update 68 ms → ~2.2 ms;
+  auto-attack 68 ms → ~2.7 ms; periodic 0.5 s livestock ownership spike ~45 ms
+  removed; tower scan 5.3 ms → <1 ms; income 9.3 ms → 4.65 ms. Earlier
+  PERF-BASELINE resolved lazy route grid (grid build 1.0–6.0 s → ~0.1 ms),
+  route query ~2–3× faster, view-sync resource sort, benchmark map double-build,
+  and definition regeneration on rematch (~2.8 s saved).
+- **Previously failing, now passing:** the historical 4p/8p tick failures
+  (59.9 / 169.2 ms) and the 8p 57.8 ms net frame build were fixed in the world
+  pass above; numbers are kept in the historical tables for traceability.
+- **Remaining:** map prewarm/rebuild (3–7 s `TestValleyMap` rebuild and map
+  validation attempts; MAP-ISLAND-EXPAND follow-up re-measure required);
+  legacy full-snapshot diagnostic 49,500 B vs 16 KiB (rooms use ≤1,064 B compact
+  chunks); live-animal behaviour ~7 ms/8p tick; income breakdown ~4.65 ms;
+  long-run extended-probe spike (tick 54/55 beyond the 30-tick matrix) needs
+  dedicated follow-up.
 - **Map prewarm/build:** 3–7 s `TestValleyMap` rebuild and multi-attempt map
   validation remain; owned by map workstream / MAP-ISLAND-EXPAND follow-up.
 - **Headless limitation:** client frame numbers exclude GPU rasterization,
@@ -293,5 +408,6 @@ Gate logic is pure in `BenchLib.evaluate_regression` and unit-tested in
   load indicators only. Memory metrics are Godot static memory only.
 - **Scope/measurement:** one host, one process per run; concurrent agents in
   the main worktree were avoided by using `/tmp/opencode/perf_head` at
-  `26a8a8f` + PERF patch. Full matrix ~60 s; `PERF_FAST=1` ~20 s for quick
-  developer checks.
+  `26a8a8f` + PERF patch (historical) and `/tmp/opencode/perf_world_head` at
+  `39fbaf1` + PERF-WORLD patch (final). Full matrix ~60 s; `PERF_FAST=1` ~20 s
+  for quick developer checks.
