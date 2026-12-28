@@ -862,10 +862,6 @@ func test_ai_gathers_builds_trains_and_attacks_through_public_intents() -> void:
 	world.worker_specialized.connect(func(worker: SkirmishUnitEntity, spec_id: StringName) -> void:
 		if worker.owner_player_id == ENEMY:
 			ai_specialized.append([worker, spec_id]))
-	var ai_drills: Array[String] = []
-	world.feedback.connect(func(player_id: int, message: String, _is_error: bool) -> void:
-		if player_id == ENEMY and message.contains("for drill"):
-			ai_drills.append(message))
 	var ai_completed: Array[BuildingEntity] = []
 	world.building_completed.connect(func(building: BuildingEntity) -> void:
 		if building.owner_player_id == ENEMY:
@@ -875,9 +871,10 @@ func test_ai_gathers_builds_trains_and_attacks_through_public_intents() -> void:
 		if unit.owner_player_id == ENEMY:
 			ai_trained.append(unit))
 	# Deterministic AI pacing after BUILD_PLAN starts with the Resource Camp.
-	# Paid worker specializations shift the unmodified AI's early wood budget:
-	# Feudal ~158s, Barracks ~230s, first drill ~238s, trained units ~240s.
-	_simulate(world, 250.0)
+	# Age-bank food priority leaves the Builder as the early wood gatherer, so
+	# wood-only Barracks/Blacksmith and the first drill/units land later than
+	# the old 250 s probe (which predated the age-reserve economy fixes).
+	_simulate(world, 420.0)
 	var busy_workers: int = 0
 	for worker: SkirmishUnitEntity in _workers(world, ENEMY):
 		var task: StringName = worker.get_worker_task()
@@ -916,10 +913,15 @@ func test_ai_gathers_builds_trains_and_attacks_through_public_intents() -> void:
 		var node: ResourceNodeEntity = world.get_resource_node_by_id(worker.get_task_target_id())
 		if node != null and node.is_alive():
 			if spec_id == &"worker.miner":
-				assert_true(
-					node.get_gathered_kind() == &"stone" or node.get_gathered_kind() == &"gold",
-					"Miner prefers stone/gold, got %s" % String(node.resource_kind)
-				)
+				var miner_kind: StringName = node.get_gathered_kind()
+				if miner_kind != &"stone" and miner_kind != &"gold":
+					# Saturated gold/stone goals allow an off-role wood/food trip.
+					var miner_resources: Dictionary = world.get_player_resources(ENEMY)
+					assert_true(
+						int(miner_resources.get("gold", 0)) >= int(ai.call("_gold_stock_goal"))
+						and int(miner_resources.get("stone", 0)) >= SkirmishAiController.STONE_STOCK_GOAL,
+						"Miner off-role (%s) only once gold/stone goals are saturated" % String(miner_kind)
+					)
 			elif spec_id == &"worker.farmer":
 				var farmer_kind: StringName = node.get_gathered_kind()
 				var farmer_kinds: Array[StringName] = [&"wood", &"berry", &"sheep", &"deer", &"boar"]
@@ -932,10 +934,11 @@ func test_ai_gathers_builds_trains_and_attacks_through_public_intents() -> void:
 	assert_true(saw_miner, "AI fields a specialized Miner")
 	assert_true(saw_farmer, "AI fields a specialized Farmer")
 	assert_true(ai_trained.size() >= 1, "AI production continues after specialization")
-	assert_true(ai_drills.size() >= 1, "AI converts at least one Worker through drill, got %s" % str(ai_drills))
+	# Age-bank policy suppresses Worker-consuming drills while saving for the
+	# next age/core structure; drill validation lives in test_skirmish_drill.gd.
 	# AI keeps playing until the idle player's Town Center falls.
 	var guard: int = 0
-	while not world.is_match_over() and guard < 2000:
+	while not world.is_match_over() and guard < 9000:
 		world.advance(0.1)
 		guard += 1
 	assert_true(world.is_match_over(), "AI attacks and finishes an idle player")
@@ -1737,10 +1740,15 @@ func test_ai_specialization_sequence_is_deterministic() -> void:
 		assert_eq(world.get_player_resources(ENEMY), {"wood": 0, "stone": 70, "gold": 15, "food": 100})
 	# Workers beyond the first three alternate Farmer/Miner; every AI Worker
 	# stays specialized and production continues. The 4th Worker's Farmer fee
-	# (5 wood / 5 stone / 15 gold) waits for the first wood deposit, so allow
-	# 42 s total (current 4x map travel) before checking the bank and rotation.
-	_simulate(world, 30.0)
-	assert_greater(float(int(world.get_player_resources(ENEMY)["wood"])), 0.0, "first log pile deposit banked wood by 42s")
+	# (5 wood / 5 stone / 15 gold) waits for the first wood deposit; the Builder
+	# is the early wood gatherer while two Farmers bank food, so allow up to
+	# 60 s total (current 4x map travel) before checking the bank and rotation.
+	var extra_wait: float = 0.0
+	while extra_wait < 48.0 and int(world.get_player_resources(ENEMY)["wood"]) <= 0 and not world.is_match_over():
+		_simulate(world, 1.0)
+		extra_wait += 1.0
+	_simulate(world, 3.0)
+	assert_greater(float(int(world.get_player_resources(ENEMY)["wood"])), 0.0, "first log pile deposit banked wood within the extended 60s window")
 	var extra: Array[SkirmishUnitEntity] = _workers(world, ENEMY)
 	assert_true(extra.size() >= 2, "AI keeps producing Workers")
 	for worker: SkirmishUnitEntity in extra:

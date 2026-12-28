@@ -64,12 +64,12 @@ func test_authored_age_costs_escalate_from_free_first_age() -> void:
 		var weighted: float = float(MatchSimulatorScript.weighted_cost(cost))
 		assert_greater(weighted, previous_weighted, "%s weighted cost escalates" % String(age.age_id))
 		previous_weighted = weighted
-		assert_true(age.advance_time_seconds >= 30.0 and age.advance_time_seconds <= 90.0, "research time in 30-90 s band")
+		assert_true(age.advance_time_seconds >= 25.0 and age.advance_time_seconds <= 90.0, "research time in 25-90 s band")
 	# Current target table (food-priced Feudal/Castle/Imperial): weighted
-	# 250 food = 312.5 -> 70 gold + 180 food = 365 -> 180 gold + 240 food = 660.
+	# 250 food = 312.5 -> 70 gold + 150 food = 327.5 -> 75 gold + 185 food = 381.25.
 	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[1]))), 312.5, 0.001)
-	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[2]))), 365.0, 0.001)
-	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[3]))), 660.0, 0.001)
+	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[2]))), 327.5, 0.001)
+	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[3]))), 381.25, 0.001)
 
 
 func test_age_costs_guard_early_economy_and_escalate_by_resource() -> void:
@@ -250,6 +250,44 @@ func test_evaluate_targets_classifies_pass_fail_and_snowball() -> void:
 	assert_false(bool(runaway["all_ok"]))
 	assert_false(bool((runaway["snowball"] as Dictionary)["ok"]), "Feudal before 2:00 fails snowball guard")
 	assert_true(bool((runaway["checks"] as Dictionary)["feudal"]["ok"]), "median still in window")
+
+
+func test_wall_cap_defaults_keep_full_batch_honest_and_quick_bounded() -> void:
+	assert_almost_eq(float(MatchSimulatorScript.DEFAULT_WALL_CAP_SECONDS), 0.0, 0.001, "full batch has no wall-clock abort guard")
+	assert_greater(float(MatchSimulatorScript.QUICK_WALL_CAP_SECONDS), 0.0, "quick CI mode keeps a bounded guard")
+	var simulator: RefCounted = _simulator()
+	var full: Array = simulator.call("default_scenarios") as Array
+	for raw_scenario: Variant in full:
+		var scenario: Dictionary = raw_scenario as Dictionary
+		assert_false(scenario.has("wall_cap_seconds"), "full scenario %s uses unbounded measurement" % String(scenario.get("name", "")))
+	var quick: Array = simulator.call("quick_scenarios") as Array
+	assert_eq(quick.size(), 2)
+	for raw_quick: Variant in quick:
+		var quick_scenario: Dictionary = raw_quick as Dictionary
+		assert_almost_eq(
+			float(quick_scenario.get("wall_cap_seconds", -1.0)),
+			float(MatchSimulatorScript.QUICK_WALL_CAP_SECONDS), 0.001,
+			"quick scenario %s is wall-bounded" % String(quick_scenario.get("name", ""))
+		)
+
+
+func test_ai_research_priority_covers_every_technology_and_core_gates() -> void:
+	var definitions: Dictionary = SkirmishContentRegistry.get_technology_definitions()
+	assert_eq(definitions.size(), 22)
+	assert_eq(SkirmishAiController.RESEARCH_PRIORITY.size(), definitions.size(), "priority list covers every authored tech once")
+	for raw_tech_id: Variant in definitions.keys():
+		var tech_id: StringName = StringName(String(raw_tech_id))
+		assert_true(SkirmishAiController.RESEARCH_PRIORITY.has(tech_id), "AI research priority includes %s" % String(tech_id))
+	for required_id: StringName in [
+		&"building.resource_camp", &"building.barracks", &"building.blacksmith",
+		&"building.workshop", &"building.farm", &"building.field",
+	]:
+		assert_true(SkirmishAiController.CORE_ECONOMY_GATE_IDS.has(required_id), "core economy gate includes %s" % String(required_id))
+	assert_true(SkirmishAiController.AGE_START_SECONDS > 0.0)
+	assert_greater(float(SkirmishAiController.ARMY_GOAL_DURING_SAVE), 0.0)
+	assert_true(SkirmishAiController.STONE_STOCK_GOAL > 0)
+	assert_true(MatchSimulatorScript.DEFAULT_WALL_CAP_SECONDS <= 0.0)
+	assert_true(SkirmishAiController.CONCESSION_MIN_SECONDS >= 480.0)
 
 
 func test_build_markdown_renders_target_check_section() -> void:

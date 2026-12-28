@@ -27,6 +27,7 @@ const DRILL_RETRY_SECONDS: float = 1.0
 const DRILL_OPENING_DELAY_SECONDS: float = 140.0
 ## Core economy structures that must not be starved by optional Workers/army.
 const CORE_ECONOMY_GATE_IDS: Array[StringName] = [
+	&"building.resource_camp", &"building.barracks", &"building.blacksmith",
 	&"building.workshop", &"building.farm", &"building.field",
 ]
 const MIN_WORKERS_FOR_DRILL: int = 3
@@ -57,8 +58,10 @@ const RESEARCH_RESERVE_FOOD: int = 0
 const RESEARCH_PRIORITY: Array[StringName] = [
 	&"tech.agriculture", &"tech.bronze_weapons", &"tech.toolmaking", &"tech.iron_weapons",
 	&"tech.fletching", &"tech.bodkin_arrow", &"tech.masonry", &"tech.husbandry",
-	&"tech.conscription", &"tech.scale_armor", &"tech.veteran_arms", &"tech.volley_tactics",
-	&"tech.castle_engineering", &"tech.imperial_guard", &"tech.imperial_logistics",
+	&"tech.conscription", &"tech.scale_armor", &"tech.chain_mail", &"tech.hunting_tactics",
+	&"tech.veteran_arms", &"tech.volley_tactics", &"tech.arms_mastery", &"tech.castle_engineering",
+	&"tech.engineering_corps", &"tech.reinforced_transports", &"tech.armored_transports",
+	&"tech.imperial_guard", &"tech.imperial_logistics", &"tech.imperial_administration",
 ]
 const TOWER_TIER_IDS: Array[StringName] = [
 	&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
@@ -100,6 +103,8 @@ const BUILD_PLAN: Array[Dictionary] = [
 
 const RESOURCE_KIND_ORDER: Array[StringName] = [&"wood", &"stone", &"gold", &"food"]
 const FOOD_GATHER_THRESHOLD: int = 150
+## Stone stock at which Miners may switch to off-role wood/food gathering.
+const STONE_STOCK_GOAL: int = 150
 const MAX_SHIPS: int = 4
 ## Deterministic economy upgrade preference (target age and cost validated by world).
 const ECONOMY_UPGRADE_SOURCES: Array[StringName] = [
@@ -157,6 +162,9 @@ const MAX_MERCHANT_COGS: int = 2
 ## both sides stuck in Feudal without a settlement heart to age from).
 const TOWN_CENTER_ASSAULT_MIN_FIGHTERS: int = 8
 const TOWN_CENTER_ASSAULT_SECONDS: float = 360.0
+## Minimum match time before a permanently beaten AI (no Town Center, no
+## Workers and at most one fighter) may concede to an Imperial opponent.
+const CONCESSION_MIN_SECONDS: float = 480.0
 ## Land fighters farther than this from a building target first receive a
 ## routed move order (land-route planner), then attack once close; direct
 ## attack steering can stall at lakes/rivers between them and the structure.
@@ -203,7 +211,6 @@ var _train_rotation: int = 0
 ## first added unit whenever the building's tier definition changes.
 var _building_train_rotations: Dictionary = {}
 var _specialize_alternation: int = 0
-var _saving_drill_spent: bool = false
 var _ship_rotation: int = 0
 var _dock_rush_active: bool = false
 var _conversion_timer: float = CONVERSION_INTERVAL_SECONDS
@@ -248,7 +255,6 @@ func reset_timers() -> void:
 	_train_rotation = 0
 	_building_train_rotations.clear()
 	_specialize_alternation = 0
-	_saving_drill_spent = false
 	_ship_rotation = 0
 	_dock_rush_active = false
 	_conversion_timer = CONVERSION_INTERVAL_SECONDS
@@ -292,19 +298,18 @@ func advance(delta: float) -> void:
 			not saving_for_age and _is_post_outpost() and _should_hold_for_building()
 		)
 		var holding_drill: bool = saving_for_age or holding_building
-		if not holding_drill:
-			_saving_drill_spent = false
 		if _drill_timer <= 0.0:
-			if holding_drill and _saving_drill_spent:
-				pass
+			if holding_drill:
+				# Never convert a Worker away from an economy that is banking an
+				# age advance or a core structure: the lost gatherer and drill
+				# cost would delay the age bank.
+				_drill_timer = DRILL_RETRY_SECONDS
 			elif (
 				not _is_post_outpost()
 				and _elapsed < DRILL_OPENING_DELAY_SECONDS
 			):
 				_drill_timer = DRILL_RETRY_SECONDS
 			elif _try_drill_worker():
-				if holding_drill:
-					_saving_drill_spent = true
 				_drill_timer = DRILL_INTERVAL_SECONDS
 			else:
 				_drill_timer = DRILL_RETRY_SECONDS
@@ -326,6 +331,7 @@ func _run_economy_step() -> void:
 	_assign_idle_boats()
 	_assign_builders_to_unfinished()
 	_try_rebuild_town_center()
+	_try_concede_if_hopeless()
 	# Without a Town Center (and before a rebuild site exists) pause every optional
 	# spend so resources accumulate for the rebuild instead of leaking into
 	# ships/units/research.
@@ -474,7 +480,13 @@ func _try_research() -> void:
 			# A heavily fortified target switches the AI to economy/tech mode:
 			# its first research may dip into the age bank, then the age reserve
 			# applies again so repeated techs never stall the Castle/Imperial bank.
-			if not (_tc_too_tough and _world.get_researched_technologies(_player_id).is_empty()):
+			# Castle-or-later saving allows at most one fallback research when
+			# no technology has completed yet (no idle hoarding tech tree).
+			var fallback_research: bool = (
+				(_tc_too_tough and _world.get_researched_technologies(_player_id).is_empty())
+				or _should_take_saving_research()
+			)
+			if not fallback_research:
 				continue
 		if bool(_world.request_research(_player_id, tech_id).get("ok", false)):
 			return
@@ -1195,7 +1207,13 @@ func _should_defer_specialization_fee(spec_id: StringName) -> bool:
 		if needed <= 0:
 			continue
 		var stock: int = int(resources.get(kind, 0))
-		if stock >= needed and stock - maxi(int(fee[raw_kind]), 0) < needed:
+		# While banking the next age, a fee that consumes an age-cost resource
+		# must leave the full age requirement untouched instead of draining a
+		# still-incomplete bank.
+		if _is_saving_for_age() and not _world.is_advancing_age(_player_id):
+			if stock - maxi(int(fee[raw_kind]), 0) < needed:
+				return true
+		elif stock >= needed and stock - maxi(int(fee[raw_kind]), 0) < needed:
 			return true
 	return false
 
@@ -1474,6 +1492,7 @@ func _rebalance_gatherer(
 		if (
 			spec_def != null and not spec_def.bonus_resources.is_empty()
 			and not _specialty_supports_kind(spec_def, kind)
+			and not _specialty_saturated(spec_def)
 		):
 			continue
 		var target_node: ResourceNodeEntity = _pick_node_of_kind(nodes, kind, worker.global_position)
@@ -1500,7 +1519,19 @@ func _desired_worker_distribution(worker_count: int) -> Dictionary:
 		if worker.get_specialization() == SPECIALIZATION_MINER:
 			miner_count += 1
 	miner_count = mini(miner_count, worker_count)
-	var flex_count: int = worker_count - miner_count
+	var gold_slots: int = 0
+	var stone_slots: int = 0
+	if miner_count > 0:
+		var gold_goal: int = _gold_stock_goal()
+		# Put every Miner on gold while the gold age bank is still short; stone
+		# stock is already abundant for tier upgrades, so a second Miner on
+		# stone would only slow Castle/Imperial gold accumulation.
+		gold_slots = miner_count if int(resources.get("gold", 0)) < gold_goal else 0
+		gold_slots = clampi(gold_slots, 0, miner_count)
+		stone_slots = miner_count - gold_slots
+		if gold_slots == 0 and int(resources.get("stone", 0)) >= STONE_STOCK_GOAL:
+			stone_slots = 0
+	var flex_count: int = worker_count - gold_slots - stone_slots
 	var desired: Dictionary = {&"wood": 0, &"stone": 0, &"gold": 0, &"food": 0}
 	if worker_count <= 1:
 		desired[&"wood"] = maxi(worker_count, 1)
@@ -1533,7 +1564,10 @@ func _desired_worker_distribution(worker_count: int) -> Dictionary:
 	elif flex_count == 3:
 		if wants_food:
 			var wood_slots: int = 2
-			if _is_post_outpost():
+			if _is_saving_for_age() or _is_post_outpost():
+				# While banking a food-priced age advance keep two food
+				# gatherers; wood-only structures still finish from the one
+				# wood gatherer and construction bank.
 				wood_slots = 1
 			else:
 				var wood_need: int = _pending_wood_need()
@@ -1545,16 +1579,14 @@ func _desired_worker_distribution(worker_count: int) -> Dictionary:
 			desired[&"wood"] = 3
 	else:
 		if wants_food:
-			desired[&"food"] = 2
-			desired[&"wood"] = maxi(flex_count - 2, 2)
+			var food_slots: int = 3 if flex_count >= 5 else 2
+			desired[&"food"] = mini(food_slots, flex_count - 2)
+			desired[&"wood"] = maxi(flex_count - int(desired[&"food"]), 2)
 		else:
 			desired[&"wood"] = flex_count
 	if miner_count > 0:
-		var gold_goal: int = _gold_stock_goal()
-		var gold_slots: int = 1 if int(resources.get("gold", 0)) < gold_goal else 0
-		gold_slots = clampi(gold_slots, 0, miner_count)
 		desired[&"gold"] = gold_slots
-		desired[&"stone"] = miner_count - gold_slots
+		desired[&"stone"] = stone_slots
 	return _prioritize_worker_cost_gatherer(desired, worker_count, resources)
 
 
@@ -1686,6 +1718,20 @@ func _is_saving_for_next_age_food() -> bool:
 	return true
 
 
+## True when a Miner's supported resources (gold/stone) are both at or above
+## their stock goals, so the Miner may help with off-role wood/food gathering.
+func _specialty_saturated(spec_def: WorkerSpecializationDefinition) -> bool:
+	if spec_def == null or spec_def.bonus_resources.is_empty():
+		return false
+	if not (spec_def.bonus_resources.has(&"gold") or spec_def.bonus_resources.has(&"stone")):
+		return false
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	return (
+		int(resources.get("gold", 0)) >= _gold_stock_goal()
+		and int(resources.get("stone", 0)) >= STONE_STOCK_GOAL
+	)
+
+
 func _specialty_supports_kind(spec_def: WorkerSpecializationDefinition, kind: StringName) -> bool:
 	if spec_def.bonus_resources.has(kind):
 		return true
@@ -1712,7 +1758,7 @@ func _pick_needed_kind(
 		var specialty_kind: StringName = _pick_specialty_kind(spec_def, assigned, desired, nodes)
 		if specialty_kind != &"":
 			return specialty_kind
-		if not spec_def.bonus_resources.is_empty():
+		if not spec_def.bonus_resources.is_empty() and not _specialty_saturated(spec_def):
 			# Specialists never take unsupported work just to fill a deficit;
 			# gatherers without a matching slot stay idle for the next rebalance.
 			return &""
@@ -2494,6 +2540,11 @@ func _try_train_workers_early() -> void:
 		return
 	if _is_saving_for_required_building():
 		return
+	# Extra Workers are affordable while an age advance is already running (its
+	# cost is paid) but not while banking the next age advance: food-priced
+	# Workers would otherwise eat the age stockpile.
+	if _is_saving_for_age() and not _world.is_advancing_age(_player_id):
+		return
 	var pending_gate_id: StringName = _pending_building_id()
 	if (
 		(
@@ -2520,9 +2571,16 @@ func _try_train_units() -> void:
 	var core_pending: bool = _core_economy_building_pending_unaffordable()
 	# Build a small strike force before banking for the next planned structure.
 	var fighters: int = _count_fighters()
+	# While banking an age advance the age cost reserve is mandatory so Castle
+	# and Imperial actually complete instead of draining into endless
+	# replacement units. During an age advance every unit is affordable again
+	# through _can_spend_preserving_age().
+	var holding_for_age_or_core: bool = _is_saving_for_age() or _is_saving_for_required_building()
+	var saving_for_age: bool = holding_for_age_or_core and not _world.is_advancing_age(_player_id)
 	var army_under_goal: bool = (
 		fighters < ARMY_GOAL_DURING_SAVE
 		and _is_post_outpost()
+		and not holding_for_age_or_core
 		and not (_tc_too_tough and _own_age_order() < 4)
 	)
 	if (_should_save_for_construction() or holding) and fighters >= ARMY_GOAL_DURING_SAVE:
@@ -2575,6 +2633,8 @@ func _try_train_units() -> void:
 			if candidate_def == null or not _can_afford_cost(candidate_cost, resources):
 				continue
 			if core_pending and int(candidate_cost.get("wood", 0)) > 0:
+				continue
+			if saving_for_age:
 				continue
 			var reserve_ok: bool = _can_spend_preserving_age(candidate_cost)
 			if not army_under_goal and not reserve_ok:
@@ -3068,6 +3128,23 @@ func _can_spend_preserving_age(cost: Dictionary) -> bool:
 		if int(resources.get(kind, 0)) - spent < required_amount + cushion:
 			return false
 	return true
+
+
+## Concedes through the public surrender intent once recovery is impossible:
+## no Town Center, no Workers to rebuild it, at most one fighter, an opponent
+## already reached the Imperial Age and the match has passed the 8:00 mark.
+func _try_concede_if_hopeless() -> void:
+	if _world == null or _world.is_match_over() or _elapsed < CONCESSION_MIN_SECONDS:
+		return
+	if _get_own_town_center() != null or not _own_workers().is_empty():
+		return
+	if _count_fighters() > 1:
+		return
+	for hostile_id: int in _hostile_player_ids():
+		var hostile_age: AgeDefinition = _world.get_current_age_definition(hostile_id)
+		if hostile_age != null and hostile_age.order >= 4:
+			_world.request_resign(_player_id)
+			return
 
 
 func _is_post_outpost() -> bool:

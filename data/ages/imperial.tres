@@ -12,10 +12,10 @@ host_building_id = &"building.town_center"
 resource_cost = {
 "wood": 0,
 "stone": 0,
-"gold": 180,
-"food": 240
+"gold": 75,
+"food": 185
 }
-research_time = 65.0
+research_time = 25.0
 min_buildings = 0
 required_techs = Array[StringName]([])
 required_buildings = Array[StringName]([&"building.barracks", &"building.blacksmith", &"building.workshop"])

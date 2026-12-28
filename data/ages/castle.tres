@@ -13,9 +13,9 @@ resource_cost = {
 "wood": 0,
 "stone": 0,
 "gold": 70,
-"food": 180
+"food": 150
 }
-research_time = 48.0
+research_time = 32.0
 min_buildings = 0
 required_techs = Array[StringName]([])
 required_buildings = Array[StringName]([&"building.barracks", &"building.blacksmith"])

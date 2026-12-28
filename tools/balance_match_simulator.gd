@@ -18,11 +18,13 @@ extends RefCounted
 const MAP_SCENE_PATH: String = "res://scenes/maps/test_valley.tscn"
 const DEFAULT_DT: float = 0.1
 const DEFAULT_MAX_SECONDS: float = 1080.0
-## Per-scenario wall-clock guard (not a balance cap): 4x maps are much slower
-## per simulated second than the legacy 64x58 valley, so 90 s could abort a
-## legitimate 12-15 minute match mid-run. 180 s bounds a 5-scenario batch to
-## 15 min; override via --wall-cap=<sec>.
-const DEFAULT_WALL_CAP_SECONDS: float = 180.0
+## Per-scenario wall-clock guard. 0 disables the guard so the full measurement
+## batch always simulates to match end or the 18:00 simulation cap (4x maps
+## run ~0.08-0.16 s wall per simulated second after PERF-4X). `--quick` opts
+## into a bounded CI guard via QUICK_WALL_CAP_SECONDS; override explicitly with
+## --wall-cap=<sec> (0 disables).
+const DEFAULT_WALL_CAP_SECONDS: float = 0.0
+const QUICK_WALL_CAP_SECONDS: float = 120.0
 const DEFAULT_CHECKPOINT_TIMES: Array[float] = [180.0, 300.0, 480.0, 600.0, 720.0]
 const PEAK_SAMPLE_INTERVAL: float = 1.0
 const RESOURCE_KINDS: Array[String] = ["wood", "stone", "gold", "food"]
@@ -93,7 +95,12 @@ static func default_scenarios() -> Array[Dictionary]:
 ## Fast batch for iteration (two AI duels, authored + one seeded map).
 static func quick_scenarios() -> Array[Dictionary]:
 	var all: Array[Dictionary] = default_scenarios()
-	return [all[0], all[1]] as Array[Dictionary]
+	var quick: Array[Dictionary] = []
+	for index: int in range(2):
+		var scenario: Dictionary = (all[index] as Dictionary).duplicate(true)
+		scenario["wall_cap_seconds"] = QUICK_WALL_CAP_SECONDS
+		quick.append(scenario)
+	return quick
 
 
 ## Runs every scenario sequentially on [param tree] and returns a report.
@@ -171,7 +178,7 @@ func run_scenario(tree: SceneTree, scenario: Dictionary) -> Dictionary:
 			_peak_accum = 0.0
 			_sample_peaks(world)
 		_sample_checkpoints(world)
-		if (ticks % 50) == 0:
+		if wall_cap_seconds > 0.0 and (ticks % 50) == 0:
 			var wall_s: float = float(Time.get_ticks_msec() - started_ms) / 1000.0
 			if wall_s > wall_cap_seconds:
 				aborted_wall_cap = true

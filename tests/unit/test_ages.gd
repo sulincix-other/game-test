@@ -41,7 +41,7 @@ const EXPECTED_AGES: Dictionary = {
 	},
 	&"age.castle": {
 		"name": "Castle Age", "order": 3,
-		"cost": {"wood": 0, "stone": 0, "gold": 70, "food": 180}, "time": 48.0,
+		"cost": {"wood": 0, "stone": 0, "gold": 70, "food": 150}, "time": 32.0,
 		"required": ["building.barracks", "building.blacksmith"], "pop": 10,
 		"units": ["unit.man_at_arms", "unit.halberdier", "unit.berserker", "unit.lancer", "unit.ballista",
 			"unit.marksman", "unit.knight", "unit.royal_guard", "unit.battle_mage", "unit.alchemist",
@@ -59,7 +59,7 @@ const EXPECTED_AGES: Dictionary = {
 	},
 	&"age.imperial": {
 		"name": "Imperial Age", "order": 4,
-		"cost": {"wood": 0, "stone": 0, "gold": 180, "food": 240}, "time": 65.0,
+		"cost": {"wood": 0, "stone": 0, "gold": 75, "food": 185}, "time": 25.0,
 		"required": ["building.barracks", "building.blacksmith", "building.workshop"], "pop": 20,
 		"units": ["unit.paladin", "unit.champion", "unit.flagship", "unit.archmage", "unit.dragoon", "unit.legionnaire", "unit.warlord", "unit.bombard_galleon"],
 		"buildings": ["building.grand_bastion", "building.bazaar", "building.great_wall", "building.great_gate"],

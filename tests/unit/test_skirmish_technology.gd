@@ -904,11 +904,11 @@ func test_imperial_age_and_technologies_stack_and_apply_to_new_spawns() -> void:
 	assert_almost_eq(militia.get_health() / militia.get_max_health(), 0.5, 0.001)
 	var unit_count_before: int = world.get_units(PLAYER).size()
 	var building_count_before: int = world.get_buildings(PLAYER).size()
-	# Advance to Imperial Age (240 food, 180 gold, 65s).
+	# Advance to Imperial Age (185 food, 75 gold, 25s).
 	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	assert_eq(world.request_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 320, "food": 260})
-	_simulate(world, 65.2)
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 425, "food": 315})
+	_simulate(world, 25.2)
 	assert_eq(world.get_current_age(PLAYER), &"age.imperial")
 	assert_false(world.is_advancing_age(PLAYER))
 	# Imperial age perks alone: unit_health 1.20, building_health 1.15,

@@ -21,24 +21,26 @@
       },
       "team_mode": "ffa",
       "dt": 0.1,
-      "duration": 425.0,
-      "match_over": false,
-      "ticks": 4250,
-      "winner_player_id": 0,
-      "winner_team": 0,
-      "winner_nation": "",
-      "winner_age": "",
+      "duration": 636.1,
+      "match_over": true,
+      "ticks": 6361,
+      "winner_player_id": 2,
+      "winner_team": 2,
+      "winner_nation": "nation.aurelith",
+      "winner_age": "age.imperial",
       "players": [
         {
           "player_id": 1,
           "team": 1,
           "nation": "nation.aurelith",
           "ages": {
-            "age.feudal": 380.2
+            "age.feudal": 203.2,
+            "age.castle": 393.9,
+            "age.imperial": 553.8
           },
-          "feudal": 380.2,
-          "castle": -1.0,
-          "imperial": -1.0,
+          "feudal": 203.2,
+          "castle": 393.9,
+          "imperial": 553.8,
           "start_resources": {
             "wood": 200,
             "stone": 100,
@@ -46,67 +48,107 @@
             "food": 100
           },
           "gained": {
-            "wood": 341,
-            "stone": 100,
-            "gold": 190,
-            "food": 310
+            "wood": 425,
+            "stone": 165,
+            "gold": 279,
+            "food": 936
           },
           "spent": {
-            "wood": 505,
-            "stone": 55,
-            "gold": 224,
-            "food": 384
+            "wood": 623,
+            "stone": 75,
+            "gold": 298,
+            "food": 1010
           },
-          "units_trained": 10,
+          "units_trained": 12,
           "units_trained_by_id": {
-            "unit.worker": 2,
-            "unit.militia": 2,
-            "unit.archer": 6
+            "unit.worker": 4,
+            "unit.militia": 3,
+            "unit.axeman": 1,
+            "unit.spearman": 3,
+            "unit.scorpion": 1
           },
-          "units_lost": 7,
-          "buildings_completed": 4,
+          "units_lost": 14,
+          "buildings_completed": 6,
           "buildings_upgraded": 0,
-          "buildings_lost": 0,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 9,
-          "peak_pop_cap": 37,
-          "peak_army_value": 440,
+          "buildings_lost": 1,
+          "techs": [
+            "tech.agriculture"
+          ],
+          "tech_count": 1,
+          "peak_pop_used": 12,
+          "peak_pop_cap": 54,
+          "peak_army_value": 591,
           "checkpoints": {
             "180": {
               "t": 180.0,
               "at": 180.0,
               "age": "age.outpost",
               "pop_used": 5,
-              "pop_cap": 27,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
+              "pop_cap": 25,
+              "workers": 4,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 76,
-                "stone": 115,
-                "gold": 81,
-                "food": 136
+                "wood": 35,
+                "stone": 145,
+                "gold": 80,
+                "food": 20
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
-              "age": "age.outpost",
+              "age": "age.feudal",
               "pop_used": 7,
-              "pop_cap": 32,
-              "workers": 3,
-              "army_units": 4,
-              "army_value": 300,
-              "buildings": 5,
+              "pop_cap": 30,
+              "workers": 5,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 6,
-                "stone": 145,
-                "gold": 46,
-                "food": 216
+                "wood": 55,
+                "stone": 140,
+                "gold": 95,
+                "food": 135
+              }
+            },
+            "480": {
+              "t": 480.0,
+              "at": 480.0,
+              "age": "age.castle",
+              "pop_used": 9,
+              "pop_cap": 39,
+              "workers": 6,
+              "army_units": 3,
+              "army_value": 240,
+              "buildings": 6,
+              "techs": 1,
+              "resources": {
+                "wood": 45,
+                "stone": 165,
+                "gold": 94,
+                "food": 149
+              }
+            },
+            "600": {
+              "t": 600.0,
+              "at": 600.0,
+              "age": "age.imperial",
+              "pop_used": 7,
+              "pop_cap": 39,
+              "workers": 0,
+              "army_units": 7,
+              "army_value": 511,
+              "buildings": 6,
+              "techs": 1,
+              "resources": {
+                "wood": 2,
+                "stone": 190,
+                "gold": 81,
+                "food": 13
               }
             }
           }
@@ -116,11 +158,13 @@
           "team": 2,
           "nation": "nation.aurelith",
           "ages": {
-            "age.feudal": 293.2
+            "age.feudal": 180.2,
+            "age.castle": 376.9,
+            "age.imperial": 508.8
           },
-          "feudal": 293.2,
-          "castle": -1.0,
-          "imperial": -1.0,
+          "feudal": 180.2,
+          "castle": 376.9,
+          "imperial": 508.8,
           "start_resources": {
             "wood": 200,
             "stone": 100,
@@ -128,116 +172,156 @@
             "food": 100
           },
           "gained": {
-            "wood": 280,
-            "stone": 247,
-            "gold": 70,
-            "food": 388
+            "wood": 414,
+            "stone": 170,
+            "gold": 524,
+            "food": 1037
           },
           "spent": {
-            "wood": 480,
-            "stone": 70,
-            "gold": 99,
-            "food": 484
+            "wood": 601,
+            "stone": 90,
+            "gold": 375,
+            "food": 1110
           },
-          "units_trained": 6,
+          "units_trained": 15,
           "units_trained_by_id": {
-            "unit.worker": 3,
-            "unit.militia": 2,
-            "unit.axeman": 1
+            "unit.worker": 5,
+            "unit.militia": 4,
+            "unit.axeman": 3,
+            "unit.ballista": 1,
+            "unit.spearman": 2
           },
-          "units_lost": 4,
-          "buildings_completed": 5,
+          "units_lost": 6,
+          "buildings_completed": 6,
           "buildings_upgraded": 0,
           "buildings_lost": 0,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 6,
-          "peak_pop_cap": 39,
-          "peak_army_value": 160,
+          "techs": [
+            "tech.bronze_weapons"
+          ],
+          "tech_count": 1,
+          "peak_pop_used": 13,
+          "peak_pop_cap": 54,
+          "peak_army_value": 864,
           "checkpoints": {
             "180": {
               "t": 180.0,
               "at": 180.0,
               "age": "age.outpost",
-              "pop_used": 5,
-              "pop_cap": 27,
-              "workers": 3,
+              "pop_used": 6,
+              "pop_cap": 25,
+              "workers": 4,
               "army_units": 2,
               "army_value": 160,
-              "buildings": 4,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 65,
-                "stone": 115,
-                "gold": 81,
-                "food": 166
+                "wood": 35,
+                "stone": 144,
+                "gold": 65,
+                "food": 30
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
               "age": "age.feudal",
-              "pop_used": 5,
-              "pop_cap": 32,
-              "workers": 3,
+              "pop_used": 8,
+              "pop_cap": 30,
+              "workers": 6,
               "army_units": 2,
               "army_value": 160,
-              "buildings": 4,
+              "buildings": 3,
               "techs": 0,
               "resources": {
                 "wood": 0,
-                "stone": 185,
-                "gold": 81,
-                "food": 9
+                "stone": 134,
+                "gold": 80,
+                "food": 89
+              }
+            },
+            "480": {
+              "t": 480.0,
+              "at": 480.0,
+              "age": "age.castle",
+              "pop_used": 10,
+              "pop_cap": 39,
+              "workers": 7,
+              "army_units": 3,
+              "army_value": 240,
+              "buildings": 6,
+              "techs": 0,
+              "resources": {
+                "wood": 15,
+                "stone": 180,
+                "gold": 146,
+                "food": 178
+              }
+            },
+            "600": {
+              "t": 600.0,
+              "at": 600.0,
+              "age": "age.imperial",
+              "pop_used": 12,
+              "pop_cap": 54,
+              "workers": 2,
+              "army_units": 9,
+              "army_value": 784,
+              "buildings": 7,
+              "techs": 1,
+              "resources": {
+                "wood": 13,
+                "stone": 180,
+                "gold": 234,
+                "food": 15
               }
             }
           }
         }
       ],
-      "aborted_wall_cap": true,
+      "aborted_wall_cap": false,
       "final": {
         "1": {
-          "age": "age.feudal",
+          "age": "age.imperial",
           "eliminated": false,
-          "units_alive": 6,
-          "workers_alive": 3,
-          "army_units_alive": 3,
-          "army_value_alive": 220,
-          "buildings_alive": 5,
+          "units_alive": 1,
+          "workers_alive": 0,
+          "army_units_alive": 1,
+          "army_value_alive": 140,
+          "buildings_alive": 6,
           "resources": {
-            "wood": 36,
-            "stone": 145,
-            "gold": 66,
+            "wood": 2,
+            "stone": 190,
+            "gold": 81,
             "food": 26
           },
-          "tech_count": 0,
+          "tech_count": 1,
           "population": {
-            "used": 6,
-            "cap": 37
+            "used": 2,
+            "cap": 39
           }
         },
         "2": {
-          "age": "age.feudal",
+          "age": "age.imperial",
           "eliminated": false,
-          "units_alive": 5,
-          "workers_alive": 4,
-          "army_units_alive": 1,
-          "army_value_alive": 80,
-          "buildings_alive": 6,
+          "units_alive": 12,
+          "workers_alive": 2,
+          "army_units_alive": 10,
+          "army_value_alive": 864,
+          "buildings_alive": 7,
           "resources": {
-            "wood": 0,
-            "stone": 277,
-            "gold": 71,
-            "food": 4
+            "wood": 13,
+            "stone": 180,
+            "gold": 249,
+            "food": 27
           },
-          "tech_count": 0,
+          "tech_count": 1,
           "population": {
-            "used": 5,
-            "cap": 39
+            "used": 13,
+            "cap": 54
           }
         }
       },
-      "wall_time_seconds": 186.647
+      "wall_time_seconds": 83.828
     },
     {
       "scenario": "duel_seed101_mirror",
@@ -260,24 +344,26 @@
       },
       "team_mode": "ffa",
       "dt": 0.1,
-      "duration": 530.0,
-      "match_over": false,
-      "ticks": 5300,
-      "winner_player_id": 0,
-      "winner_team": 0,
-      "winner_nation": "",
-      "winner_age": "",
+      "duration": 660.1,
+      "match_over": true,
+      "ticks": 6601,
+      "winner_player_id": 1,
+      "winner_team": 1,
+      "winner_nation": "nation.aurelith",
+      "winner_age": "age.imperial",
       "players": [
         {
           "player_id": 1,
           "team": 1,
           "nation": "nation.aurelith",
           "ages": {
-            "age.feudal": 392.2
+            "age.feudal": 194.2,
+            "age.castle": 354.9,
+            "age.imperial": 541.8
           },
-          "feudal": 392.2,
-          "castle": -1.0,
-          "imperial": -1.0,
+          "feudal": 194.2,
+          "castle": 354.9,
+          "imperial": 541.8,
           "start_resources": {
             "wood": 200,
             "stone": 100,
@@ -285,87 +371,108 @@
             "food": 100
           },
           "gained": {
-            "wood": 480,
-            "stone": 195,
-            "gold": 280,
-            "food": 400
+            "wood": 662,
+            "stone": 166,
+            "gold": 365,
+            "food": 942
           },
           "spent": {
-            "wood": 680,
-            "stone": 70,
-            "gold": 349,
-            "food": 484
+            "wood": 847,
+            "stone": 110,
+            "gold": 336,
+            "food": 1036
           },
-          "units_trained": 16,
+          "units_trained": 13,
           "units_trained_by_id": {
-            "unit.worker": 3,
-            "unit.militia": 2,
-            "unit.archer": 9,
+            "unit.worker": 5,
+            "unit.militia": 1,
+            "unit.spearman": 4,
+            "unit.ballista": 1,
             "unit.axeman": 1,
-            "unit.slinger": 1
+            "unit.scorpion": 1
           },
-          "units_lost": 11,
-          "buildings_completed": 5,
-          "buildings_upgraded": 0,
+          "units_lost": 5,
+          "buildings_completed": 6,
+          "buildings_upgraded": 2,
           "buildings_lost": 0,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 8,
-          "peak_pop_cap": 39,
-          "peak_army_value": 370,
+          "techs": [
+            "tech.bronze_weapons"
+          ],
+          "tech_count": 1,
+          "peak_pop_used": 14,
+          "peak_pop_cap": 56,
+          "peak_army_value": 795,
           "checkpoints": {
             "180": {
               "t": 180.0,
               "at": 180.0,
               "age": "age.outpost",
               "pop_used": 5,
-              "pop_cap": 27,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
+              "pop_cap": 25,
+              "workers": 4,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 85,
-                "stone": 123,
-                "gold": 81,
-                "food": 136
+                "wood": 45,
+                "stone": 155,
+                "gold": 65,
+                "food": 0
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
-              "age": "age.outpost",
-              "pop_used": 7,
-              "pop_cap": 32,
-              "workers": 3,
-              "army_units": 4,
-              "army_value": 280,
-              "buildings": 5,
+              "age": "age.feudal",
+              "pop_used": 8,
+              "pop_cap": 30,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 15,
-                "stone": 140,
-                "gold": 41,
-                "food": 216
+                "wood": 55,
+                "stone": 155,
+                "gold": 80,
+                "food": 130
               }
             },
             "480": {
               "t": 480.0,
               "at": 480.0,
-              "age": "age.feudal",
-              "pop_used": 5,
-              "pop_cap": 37,
-              "workers": 4,
-              "army_units": 1,
-              "army_value": 80,
-              "buildings": 5,
-              "techs": 0,
+              "age": "age.castle",
+              "pop_used": 9,
+              "pop_cap": 44,
+              "workers": 6,
+              "army_units": 3,
+              "army_value": 224,
+              "buildings": 7,
+              "techs": 1,
               "resources": {
-                "wood": 15,
-                "stone": 185,
-                "gold": 41,
-                "food": 1
+                "wood": 35,
+                "stone": 146,
+                "gold": 87,
+                "food": 114
+              }
+            },
+            "600": {
+              "t": 600.0,
+              "at": 600.0,
+              "age": "age.imperial",
+              "pop_used": 12,
+              "pop_cap": 56,
+              "workers": 3,
+              "army_units": 8,
+              "army_value": 655,
+              "buildings": 7,
+              "techs": 1,
+              "resources": {
+                "wood": 31,
+                "stone": 166,
+                "gold": 100,
+                "food": 19
               }
             }
           }
@@ -375,11 +482,13 @@
           "team": 2,
           "nation": "nation.aurelith",
           "ages": {
-            "age.feudal": 318.2
+            "age.feudal": 227.2,
+            "age.castle": 413.9,
+            "age.imperial": 590.8
           },
-          "feudal": 318.2,
-          "castle": -1.0,
-          "imperial": -1.0,
+          "feudal": 227.2,
+          "castle": 413.9,
+          "imperial": 590.8,
           "start_resources": {
             "wood": 200,
             "stone": 100,
@@ -387,137 +496,154 @@
             "food": 100
           },
           "gained": {
-            "wood": 446,
-            "stone": 118,
-            "gold": 230,
-            "food": 430
+            "wood": 669,
+            "stone": 150,
+            "gold": 250,
+            "food": 881
           },
           "spent": {
-            "wood": 635,
-            "stone": 55,
-            "gold": 264,
-            "food": 509
+            "wood": 817,
+            "stone": 100,
+            "gold": 269,
+            "food": 940
           },
-          "units_trained": 15,
+          "units_trained": 9,
           "units_trained_by_id": {
-            "unit.worker": 2,
+            "unit.worker": 4,
             "unit.militia": 2,
-            "unit.archer": 7,
-            "unit.axeman": 1,
-            "unit.slinger": 2,
-            "unit.spearman": 1
+            "unit.spearman": 3
           },
           "units_lost": 11,
-          "buildings_completed": 5,
-          "buildings_upgraded": 0,
-          "buildings_lost": 0,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 9,
-          "peak_pop_cap": 39,
-          "peak_army_value": 393,
+          "buildings_completed": 7,
+          "buildings_upgraded": 2,
+          "buildings_lost": 1,
+          "techs": [
+            "tech.bronze_weapons"
+          ],
+          "tech_count": 1,
+          "peak_pop_used": 10,
+          "peak_pop_cap": 61,
+          "peak_army_value": 431,
           "checkpoints": {
             "180": {
               "t": 180.0,
               "at": 180.0,
               "age": "age.outpost",
               "pop_used": 5,
-              "pop_cap": 27,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
+              "pop_cap": 25,
+              "workers": 4,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 81,
-                "stone": 115,
-                "gold": 81,
-                "food": 166
+                "wood": 45,
+                "stone": 145,
+                "gold": 80,
+                "food": 240
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
-              "age": "age.outpost",
-              "pop_used": 6,
-              "pop_cap": 32,
-              "workers": 3,
-              "army_units": 3,
-              "army_value": 220,
-              "buildings": 5,
+              "age": "age.feudal",
+              "pop_used": 8,
+              "pop_cap": 30,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 1,
+                "wood": 19,
                 "stone": 135,
-                "gold": 31,
-                "food": 16
+                "gold": 80,
+                "food": 40
               }
             },
             "480": {
               "t": 480.0,
               "at": 480.0,
-              "age": "age.feudal",
+              "age": "age.castle",
               "pop_used": 9,
-              "pop_cap": 39,
-              "workers": 3,
-              "army_units": 6,
-              "army_value": 393,
-              "buildings": 6,
+              "pop_cap": 44,
+              "workers": 6,
+              "army_units": 3,
+              "army_value": 224,
+              "buildings": 7,
               "techs": 0,
               "resources": {
-                "wood": 11,
-                "stone": 135,
-                "gold": 81,
-                "food": 26
+                "wood": 39,
+                "stone": 150,
+                "gold": 65,
+                "food": 37
+              }
+            },
+            "600": {
+              "t": 600.0,
+              "at": 600.0,
+              "age": "age.imperial",
+              "pop_used": 9,
+              "pop_cap": 61,
+              "workers": 6,
+              "army_units": 3,
+              "army_value": 224,
+              "buildings": 8,
+              "techs": 1,
+              "resources": {
+                "wood": 29,
+                "stone": 150,
+                "gold": 50,
+                "food": 16
               }
             }
           }
         }
       ],
-      "aborted_wall_cap": true,
+      "aborted_wall_cap": false,
       "final": {
         "1": {
-          "age": "age.feudal",
+          "age": "age.imperial",
           "eliminated": false,
-          "units_alive": 8,
-          "workers_alive": 4,
-          "army_units_alive": 4,
-          "army_value_alive": 276,
-          "buildings_alive": 6,
+          "units_alive": 11,
+          "workers_alive": 2,
+          "army_units_alive": 9,
+          "army_value_alive": 795,
+          "buildings_alive": 7,
           "resources": {
-            "wood": 0,
-            "stone": 225,
-            "gold": 31,
-            "food": 16
+            "wood": 15,
+            "stone": 156,
+            "gold": 129,
+            "food": 6
           },
-          "tech_count": 0,
+          "tech_count": 1,
           "population": {
-            "used": 8,
-            "cap": 39
+            "used": 13,
+            "cap": 56
           }
         },
         "2": {
-          "age": "age.feudal",
+          "age": "age.imperial",
           "eliminated": false,
-          "units_alive": 7,
-          "workers_alive": 3,
-          "army_units_alive": 4,
-          "army_value_alive": 284,
-          "buildings_alive": 6,
+          "units_alive": 1,
+          "workers_alive": 0,
+          "army_units_alive": 1,
+          "army_value_alive": 64,
+          "buildings_alive": 7,
           "resources": {
-            "wood": 11,
-            "stone": 163,
-            "gold": 66,
-            "food": 21
+            "wood": 52,
+            "stone": 150,
+            "gold": 81,
+            "food": 41
           },
-          "tech_count": 0,
+          "tech_count": 1,
           "population": {
-            "used": 7,
-            "cap": 39
+            "used": 1,
+            "cap": 46
           }
         }
       },
-      "wall_time_seconds": 180.53
+      "wall_time_seconds": 82.148
     },
     {
       "scenario": "duel_seed202_nations",
@@ -540,24 +666,26 @@
       },
       "team_mode": "ffa",
       "dt": 0.1,
-      "duration": 550.0,
-      "match_over": false,
-      "ticks": 5500,
-      "winner_player_id": 0,
-      "winner_team": 0,
-      "winner_nation": "",
-      "winner_age": "",
+      "duration": 697.1,
+      "match_over": true,
+      "ticks": 6971,
+      "winner_player_id": 1,
+      "winner_team": 1,
+      "winner_nation": "nation.aurelith",
+      "winner_age": "age.imperial",
       "players": [
         {
           "player_id": 1,
           "team": 1,
           "nation": "nation.aurelith",
           "ages": {
-            "age.feudal": 430.2
+            "age.feudal": 207.2,
+            "age.castle": 387.9,
+            "age.imperial": 544.8
           },
-          "feudal": 430.2,
-          "castle": -1.0,
-          "imperial": -1.0,
+          "feudal": 207.2,
+          "castle": 387.9,
+          "imperial": 544.8,
           "start_resources": {
             "wood": 200,
             "stone": 100,
@@ -565,85 +693,108 @@
             "food": 100
           },
           "gained": {
-            "wood": 468,
-            "stone": 90,
-            "gold": 290,
-            "food": 250
+            "wood": 510,
+            "stone": 130,
+            "gold": 392,
+            "food": 848
           },
           "spent": {
-            "wood": 645,
-            "stone": 55,
-            "gold": 309,
-            "food": 344
+            "wood": 690,
+            "stone": 85,
+            "gold": 379,
+            "food": 929
           },
-          "units_trained": 13,
+          "units_trained": 12,
           "units_trained_by_id": {
-            "unit.worker": 2,
-            "unit.militia": 1,
-            "unit.archer": 10
+            "unit.worker": 5,
+            "unit.militia": 2,
+            "unit.scorpion": 2,
+            "unit.spearman": 1,
+            "unit.axeman": 1,
+            "unit.ballista": 1
           },
-          "units_lost": 13,
-          "buildings_completed": 5,
+          "units_lost": 7,
+          "buildings_completed": 6,
           "buildings_upgraded": 0,
-          "buildings_lost": 1,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 9,
-          "peak_pop_cap": 39,
-          "peak_army_value": 440,
+          "buildings_lost": 0,
+          "techs": [
+            "tech.bronze_weapons"
+          ],
+          "tech_count": 1,
+          "peak_pop_used": 11,
+          "peak_pop_cap": 54,
+          "peak_army_value": 664,
           "checkpoints": {
             "180": {
               "t": 180.0,
               "at": 180.0,
               "age": "age.outpost",
               "pop_used": 5,
-              "pop_cap": 27,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
+              "pop_cap": 25,
+              "workers": 4,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 83,
-                "stone": 115,
-                "gold": 81,
-                "food": 116
+                "wood": 45,
+                "stone": 145,
+                "gold": 80,
+                "food": 10
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
-              "age": "age.outpost",
+              "age": "age.feudal",
               "pop_used": 8,
-              "pop_cap": 32,
-              "workers": 3,
-              "army_units": 5,
-              "army_value": 370,
-              "buildings": 5,
+              "pop_cap": 30,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 3,
-                "stone": 135,
-                "gold": 31,
-                "food": 196
+                "wood": 55,
+                "stone": 145,
+                "gold": 70,
+                "food": 70
               }
             },
             "480": {
               "t": 480.0,
               "at": 480.0,
-              "age": "age.feudal",
-              "pop_used": 3,
-              "pop_cap": 37,
-              "workers": 3,
-              "army_units": 0,
-              "army_value": 0,
-              "buildings": 5,
+              "age": "age.castle",
+              "pop_used": 8,
+              "pop_cap": 39,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 6,
               "techs": 0,
               "resources": {
-                "wood": 53,
-                "stone": 135,
-                "gold": 66,
-                "food": 6
+                "wood": 85,
+                "stone": 155,
+                "gold": 80,
+                "food": 172
+              }
+            },
+            "600": {
+              "t": 600.0,
+              "at": 600.0,
+              "age": "age.imperial",
+              "pop_used": 9,
+              "pop_cap": 54,
+              "workers": 2,
+              "army_units": 6,
+              "army_value": 524,
+              "buildings": 7,
+              "techs": 1,
+              "resources": {
+                "wood": 1,
+                "stone": 155,
+                "gold": 57,
+                "food": 17
               }
             }
           }
@@ -653,11 +804,13 @@
           "team": 2,
           "nation": "nation.ironvale",
           "ages": {
-            "age.feudal": 302.0
+            "age.feudal": 166.0,
+            "age.castle": 373.0,
+            "age.imperial": 650.0
           },
-          "feudal": 302.0,
-          "castle": -1.0,
-          "imperial": -1.0,
+          "feudal": 166.0,
+          "castle": 373.0,
+          "imperial": 650.0,
           "start_resources": {
             "wood": 200,
             "stone": 150,
@@ -665,135 +818,155 @@
             "food": 100
           },
           "gained": {
-            "wood": 360,
-            "stone": 319,
-            "gold": 180,
-            "food": 600
+            "wood": 483,
+            "stone": 332,
+            "gold": 314,
+            "food": 799
           },
           "spent": {
-            "wood": 525,
-            "stone": 75,
-            "gold": 174,
-            "food": 679
+            "wood": 655,
+            "stone": 90,
+            "gold": 294,
+            "food": 874
           },
-          "units_trained": 14,
+          "units_trained": 8,
           "units_trained_by_id": {
-            "unit.worker": 4,
-            "unit.militia": 4,
-            "unit.spearman": 3,
-            "unit.axeman": 3
+            "unit.worker": 5,
+            "unit.militia": 2,
+            "unit.axeman": 1
           },
-          "units_lost": 6,
-          "buildings_completed": 4,
+          "units_lost": 11,
+          "buildings_completed": 6,
           "buildings_upgraded": 0,
-          "buildings_lost": 0,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 11,
-          "peak_pop_cap": 34,
-          "peak_army_value": 480,
+          "buildings_lost": 1,
+          "techs": [
+            "tech.bronze_weapons",
+            "tech.agriculture"
+          ],
+          "tech_count": 2,
+          "peak_pop_used": 9,
+          "peak_pop_cap": 54,
+          "peak_army_value": 320,
           "checkpoints": {
             "180": {
               "t": 180.0,
               "at": 180.0,
-              "age": "age.outpost",
-              "pop_used": 5,
+              "age": "age.feudal",
+              "pop_used": 6,
               "pop_cap": 25,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 3,
+              "workers": 5,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 2,
               "techs": 0,
               "resources": {
-                "wood": 15,
-                "stone": 105,
-                "gold": 81,
-                "food": 186
+                "wood": 55,
+                "stone": 125,
+                "gold": 90,
+                "food": 65
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
-              "age": "age.outpost",
+              "age": "age.feudal",
               "pop_used": 6,
-              "pop_cap": 27,
-              "workers": 4,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
+              "pop_cap": 30,
+              "workers": 5,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 10,
-                "stone": 160,
-                "gold": 81,
-                "food": 6
+                "wood": 55,
+                "stone": 167,
+                "gold": 115,
+                "food": 165
               }
             },
             "480": {
               "t": 480.0,
               "at": 480.0,
-              "age": "age.feudal",
-              "pop_used": 10,
-              "pop_cap": 32,
-              "workers": 5,
-              "army_units": 5,
-              "army_value": 368,
-              "buildings": 4,
+              "age": "age.castle",
+              "pop_used": 7,
+              "pop_cap": 39,
+              "workers": 6,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 6,
               "techs": 0,
               "resources": {
-                "wood": 55,
-                "stone": 344,
-                "gold": 81,
-                "food": 31
+                "wood": 5,
+                "stone": 252,
+                "gold": 89,
+                "food": 152
+              }
+            },
+            "600": {
+              "t": 600.0,
+              "at": 600.0,
+              "age": "age.castle",
+              "pop_used": 7,
+              "pop_cap": 39,
+              "workers": 6,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 6,
+              "techs": 0,
+              "resources": {
+                "wood": 85,
+                "stone": 372,
+                "gold": 89,
+                "food": 334
               }
             }
           }
         }
       ],
-      "aborted_wall_cap": true,
+      "aborted_wall_cap": false,
       "final": {
         "1": {
-          "age": "age.feudal",
+          "age": "age.imperial",
           "eliminated": false,
-          "units_alive": 3,
+          "units_alive": 8,
           "workers_alive": 2,
-          "army_units_alive": 1,
-          "army_value_alive": 70,
-          "buildings_alive": 5,
+          "army_units_alive": 6,
+          "army_value_alive": 664,
+          "buildings_alive": 7,
           "resources": {
-            "wood": 23,
-            "stone": 135,
-            "gold": 81,
-            "food": 6
+            "wood": 20,
+            "stone": 145,
+            "gold": 113,
+            "food": 19
           },
-          "tech_count": 0,
+          "tech_count": 1,
           "population": {
-            "used": 3,
-            "cap": 24
+            "used": 11,
+            "cap": 54
           }
         },
         "2": {
-          "age": "age.feudal",
+          "age": "age.imperial",
           "eliminated": false,
-          "units_alive": 11,
-          "workers_alive": 5,
-          "army_units_alive": 6,
-          "army_value_alive": 480,
-          "buildings_alive": 5,
+          "units_alive": 0,
+          "workers_alive": 0,
+          "army_units_alive": 0,
+          "army_value_alive": 0,
+          "buildings_alive": 6,
           "resources": {
-            "wood": 35,
-            "stone": 394,
-            "gold": 56,
-            "food": 21
+            "wood": 28,
+            "stone": 392,
+            "gold": 70,
+            "food": 25
           },
-          "tech_count": 0,
+          "tech_count": 2,
           "population": {
-            "used": 11,
-            "cap": 34
+            "used": 0,
+            "cap": 39
           }
         }
       },
-      "wall_time_seconds": 180.634
+      "wall_time_seconds": 108.268
     },
     {
       "scenario": "four_seed7_ffa",
@@ -816,21 +989,24 @@
       },
       "team_mode": "ffa",
       "dt": 0.1,
-      "duration": 345.0,
-      "match_over": false,
-      "ticks": 3450,
-      "winner_player_id": 0,
-      "winner_team": 0,
-      "winner_nation": "",
-      "winner_age": "",
+      "duration": 726.1,
+      "match_over": true,
+      "ticks": 7261,
+      "winner_player_id": 2,
+      "winner_team": 2,
+      "winner_nation": "nation.ironvale",
+      "winner_age": "age.imperial",
       "players": [
         {
           "player_id": 1,
           "team": 1,
           "nation": "nation.aurelith",
-          "ages": {},
-          "feudal": -1.0,
-          "castle": -1.0,
+          "ages": {
+            "age.feudal": 188.2,
+            "age.castle": 367.9
+          },
+          "feudal": 188.2,
+          "castle": 367.9,
           "imperial": -1.0,
           "start_resources": {
             "wood": 200,
@@ -839,67 +1015,122 @@
             "food": 100
           },
           "gained": {
-            "wood": 255,
-            "stone": 138,
-            "gold": 90,
-            "food": 100
+            "wood": 415,
+            "stone": 188,
+            "gold": 248,
+            "food": 777
           },
           "spent": {
-            "wood": 445,
-            "stone": 55,
-            "gold": 134,
-            "food": 94
+            "wood": 515,
+            "stone": 75,
+            "gold": 260,
+            "food": 825
           },
-          "units_trained": 6,
+          "units_trained": 5,
           "units_trained_by_id": {
-            "unit.worker": 2,
-            "unit.militia": 1,
-            "unit.archer": 3
+            "unit.worker": 4,
+            "unit.militia": 1
           },
-          "units_lost": 3,
-          "buildings_completed": 4,
+          "units_lost": 8,
+          "buildings_completed": 6,
           "buildings_upgraded": 0,
-          "buildings_lost": 0,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 7,
-          "peak_pop_cap": 32,
-          "peak_army_value": 290,
+          "buildings_lost": 1,
+          "techs": [
+            "tech.bronze_weapons"
+          ],
+          "tech_count": 1,
+          "peak_pop_used": 8,
+          "peak_pop_cap": 44,
+          "peak_army_value": 160,
           "checkpoints": {
             "180": {
               "t": 180.0,
               "at": 180.0,
               "age": "age.outpost",
               "pop_used": 5,
-              "pop_cap": 27,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
+              "pop_cap": 25,
+              "workers": 4,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 60,
-                "stone": 128,
-                "gold": 81,
-                "food": 106
+                "wood": 35,
+                "stone": 155,
+                "gold": 65,
+                "food": 10
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
-              "age": "age.outpost",
-              "pop_used": 5,
-              "pop_cap": 32,
-              "workers": 3,
+              "age": "age.feudal",
+              "pop_used": 7,
+              "pop_cap": 30,
+              "workers": 5,
               "army_units": 2,
-              "army_value": 150,
-              "buildings": 5,
+              "army_value": 160,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 0,
-                "stone": 183,
-                "gold": 51,
-                "food": 106
+                "wood": 65,
+                "stone": 158,
+                "gold": 95,
+                "food": 135
+              }
+            },
+            "480": {
+              "t": 480.0,
+              "at": 480.0,
+              "age": "age.castle",
+              "pop_used": 8,
+              "pop_cap": 39,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 6,
+              "techs": 0,
+              "resources": {
+                "wood": 28,
+                "stone": 193,
+                "gold": 88,
+                "food": 101
+              }
+            },
+            "600": {
+              "t": 600.0,
+              "at": 600.0,
+              "age": "age.castle",
+              "pop_used": 8,
+              "pop_cap": 29,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 6,
+              "techs": 1,
+              "resources": {
+                "wood": 28,
+                "stone": 213,
+                "gold": 8,
+                "food": 8
+              }
+            },
+            "720": {
+              "t": 720.0,
+              "at": 720.0,
+              "age": "age.castle",
+              "pop_used": 1,
+              "pop_cap": 29,
+              "workers": 1,
+              "army_units": 0,
+              "army_value": 0,
+              "buildings": 6,
+              "techs": 1,
+              "resources": {
+                "wood": 98,
+                "stone": 213,
+                "gold": 88,
+                "food": 50
               }
             }
           }
@@ -908,10 +1139,14 @@
           "player_id": 2,
           "team": 2,
           "nation": "nation.ironvale",
-          "ages": {},
-          "feudal": -1.0,
-          "castle": -1.0,
-          "imperial": -1.0,
+          "ages": {
+            "age.feudal": 196.0,
+            "age.castle": 381.0,
+            "age.imperial": 560.0
+          },
+          "feudal": 196.0,
+          "castle": 381.0,
+          "imperial": 560.0,
           "start_resources": {
             "wood": 200,
             "stone": 150,
@@ -919,67 +1154,127 @@
             "food": 100
           },
           "gained": {
-            "wood": 279,
-            "stone": 0,
-            "gold": 120,
-            "food": 110
+            "wood": 680,
+            "stone": 82,
+            "gold": 480,
+            "food": 799
           },
           "spent": {
-            "wood": 465,
-            "stone": 55,
-            "gold": 109,
-            "food": 54
+            "wood": 846,
+            "stone": 110,
+            "gold": 333,
+            "food": 869
           },
-          "units_trained": 5,
+          "units_trained": 12,
           "units_trained_by_id": {
-            "unit.worker": 2,
+            "unit.worker": 5,
             "unit.militia": 1,
-            "unit.archer": 2
+            "unit.pikeman": 2,
+            "unit.catapult": 1,
+            "unit.spearman": 1,
+            "unit.axeman": 1,
+            "unit.scorpion": 1
           },
-          "units_lost": 1,
-          "buildings_completed": 4,
-          "buildings_upgraded": 0,
-          "buildings_lost": 0,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 7,
-          "peak_pop_cap": 32,
-          "peak_army_value": 300,
+          "units_lost": 6,
+          "buildings_completed": 6,
+          "buildings_upgraded": 1,
+          "buildings_lost": 1,
+          "techs": [
+            "tech.bronze_weapons"
+          ],
+          "tech_count": 1,
+          "peak_pop_used": 10,
+          "peak_pop_cap": 54,
+          "peak_army_value": 699,
           "checkpoints": {
             "180": {
               "t": 180.0,
               "at": 180.0,
               "age": "age.outpost",
               "pop_used": 5,
-              "pop_cap": 27,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
+              "pop_cap": 25,
+              "workers": 4,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 34,
-                "stone": 95,
-                "gold": 71,
-                "food": 156
+                "wood": 15,
+                "stone": 155,
+                "gold": 80,
+                "food": 20
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
-              "age": "age.outpost",
-              "pop_used": 5,
-              "pop_cap": 32,
-              "workers": 3,
+              "age": "age.feudal",
+              "pop_used": 7,
+              "pop_cap": 30,
+              "workers": 5,
               "army_units": 2,
               "army_value": 160,
-              "buildings": 5,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 4,
-                "stone": 95,
-                "gold": 56,
-                "food": 156
+                "wood": 40,
+                "stone": 160,
+                "gold": 95,
+                "food": 90
+              }
+            },
+            "480": {
+              "t": 480.0,
+              "at": 480.0,
+              "age": "age.castle",
+              "pop_used": 8,
+              "pop_cap": 44,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 7,
+              "techs": 1,
+              "resources": {
+                "wood": 35,
+                "stone": 157,
+                "gold": 85,
+                "food": 106
+              }
+            },
+            "600": {
+              "t": 600.0,
+              "at": 600.0,
+              "age": "age.imperial",
+              "pop_used": 9,
+              "pop_cap": 54,
+              "workers": 3,
+              "army_units": 6,
+              "army_value": 559,
+              "buildings": 7,
+              "techs": 1,
+              "resources": {
+                "wood": 20,
+                "stone": 132,
+                "gold": 71,
+                "food": 15
+              }
+            },
+            "720": {
+              "t": 720.0,
+              "at": 720.0,
+              "age": "age.imperial",
+              "pop_used": 10,
+              "pop_cap": 39,
+              "workers": 2,
+              "army_units": 7,
+              "army_value": 699,
+              "buildings": 6,
+              "techs": 1,
+              "resources": {
+                "wood": 34,
+                "stone": 122,
+                "gold": 187,
+                "food": 28
               }
             }
           }
@@ -989,9 +1284,9 @@
           "team": 3,
           "nation": "nation.dunescar",
           "ages": {
-            "age.feudal": 243.0
+            "age.feudal": 195.0
           },
-          "feudal": 243.0,
+          "feudal": 195.0,
           "castle": -1.0,
           "imperial": -1.0,
           "start_resources": {
@@ -1001,115 +1296,35 @@
             "food": 150
           },
           "gained": {
-            "wood": 252,
-            "stone": 86,
-            "gold": 100,
-            "food": 320
+            "wood": 1030,
+            "stone": 0,
+            "gold": 70,
+            "food": 577
           },
           "spent": {
-            "wood": 435,
-            "stone": 55,
-            "gold": 74,
-            "food": 449
+            "wood": 1075,
+            "stone": 80,
+            "gold": 110,
+            "food": 500
           },
-          "units_trained": 5,
+          "units_trained": 4,
           "units_trained_by_id": {
             "unit.worker": 2,
             "unit.militia": 1,
-            "unit.spearman": 1,
-            "unit.axeman": 1
+            "unit.scout_skiff": 1
           },
-          "units_lost": 5,
-          "buildings_completed": 5,
-          "buildings_upgraded": 0,
-          "buildings_lost": 0,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 6,
-          "peak_pop_cap": 39,
-          "peak_army_value": 224,
-          "checkpoints": {
-            "180": {
-              "t": 180.0,
-              "at": 180.0,
-              "age": "age.outpost",
-              "pop_used": 5,
-              "pop_cap": 27,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
-              "techs": 0,
-              "resources": {
-                "wood": 77,
-                "stone": 65,
-                "gold": 81,
-                "food": 226
-              }
-            },
-            "300": {
-              "t": 300.0,
-              "at": 300.0,
-              "age": "age.feudal",
-              "pop_used": 4,
-              "pop_cap": 37,
-              "workers": 3,
-              "army_units": 1,
-              "army_value": 80,
-              "buildings": 5,
-              "techs": 0,
-              "resources": {
-                "wood": 37,
-                "stone": 125,
-                "gold": 81,
-                "food": 31
-              }
-            }
-          }
-        },
-        {
-          "player_id": 4,
-          "team": 4,
-          "nation": "nation.thornwood",
-          "ages": {
-            "age.feudal": 183.0
-          },
-          "feudal": 183.0,
-          "castle": -1.0,
-          "imperial": -1.0,
-          "start_resources": {
-            "wood": 260,
-            "stone": 100,
-            "gold": 50,
-            "food": 100
-          },
-          "gained": {
-            "wood": 320,
-            "stone": 225,
-            "gold": 160,
-            "food": 450
-          },
-          "spent": {
-            "wood": 580,
-            "stone": 90,
-            "gold": 154,
-            "food": 434
-          },
-          "units_trained": 10,
-          "units_trained_by_id": {
-            "unit.worker": 5,
-            "unit.militia": 3,
-            "unit.axeman": 2
-          },
-          "units_lost": 1,
-          "buildings_completed": 3,
-          "buildings_upgraded": 0,
-          "buildings_lost": 0,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 12,
-          "peak_pop_cap": 32,
-          "peak_army_value": 480,
+          "units_lost": 3,
+          "buildings_completed": 11,
+          "buildings_upgraded": 1,
+          "buildings_lost": 1,
+          "techs": [
+            "tech.agriculture",
+            "tech.husbandry"
+          ],
+          "tech_count": 2,
+          "peak_pop_used": 7,
+          "peak_pop_cap": 61,
+          "peak_army_value": 230,
           "checkpoints": {
             "180": {
               "t": 180.0,
@@ -1123,117 +1338,314 @@
               "buildings": 4,
               "techs": 0,
               "resources": {
-                "wood": 30,
-                "stone": 70,
-                "gold": 81,
-                "food": 26
+                "wood": 55,
+                "stone": 45,
+                "gold": 55,
+                "food": 10
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
               "age": "age.feudal",
-              "pop_used": 12,
-              "pop_cap": 32,
-              "workers": 6,
-              "army_units": 6,
-              "army_value": 480,
-              "buildings": 4,
+              "pop_used": 6,
+              "pop_cap": 34,
+              "workers": 4,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 6,
+              "techs": 0,
+              "resources": {
+                "wood": 45,
+                "stone": 45,
+                "gold": 55,
+                "food": 165
+              }
+            },
+            "480": {
+              "t": 480.0,
+              "at": 480.0,
+              "age": "age.feudal",
+              "pop_used": 6,
+              "pop_cap": 42,
+              "workers": 4,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 8,
+              "techs": 1,
+              "resources": {
+                "wood": 25,
+                "stone": 20,
+                "gold": 25,
+                "food": 188
+              }
+            },
+            "600": {
+              "t": 600.0,
+              "at": 600.0,
+              "age": "age.feudal",
+              "pop_used": 6,
+              "pop_cap": 57,
+              "workers": 4,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 11,
+              "techs": 2,
+              "resources": {
+                "wood": 75,
+                "stone": 20,
+                "gold": 25,
+                "food": 176
+              }
+            },
+            "720": {
+              "t": 720.0,
+              "at": 720.0,
+              "age": "age.feudal",
+              "pop_used": 4,
+              "pop_cap": 46,
+              "workers": 1,
+              "army_units": 3,
+              "army_value": 230,
+              "buildings": 11,
+              "techs": 2,
+              "resources": {
+                "wood": 155,
+                "stone": 20,
+                "gold": 10,
+                "food": 224
+              }
+            }
+          }
+        },
+        {
+          "player_id": 4,
+          "team": 4,
+          "nation": "nation.thornwood",
+          "ages": {
+            "age.feudal": 128.0,
+            "age.castle": 289.0,
+            "age.imperial": 494.0
+          },
+          "feudal": 128.0,
+          "castle": 289.0,
+          "imperial": 494.0,
+          "start_resources": {
+            "wood": 260,
+            "stone": 100,
+            "gold": 50,
+            "food": 100
+          },
+          "gained": {
+            "wood": 723,
+            "stone": 119,
+            "gold": 489,
+            "food": 742
+          },
+          "spent": {
+            "wood": 953,
+            "stone": 125,
+            "gold": 340,
+            "food": 826
+          },
+          "units_trained": 15,
+          "units_trained_by_id": {
+            "unit.worker": 7,
+            "unit.militia": 4,
+            "unit.spearman": 1,
+            "unit.axeman": 1,
+            "unit.scorpion": 1,
+            "unit.pikeman": 1
+          },
+          "units_lost": 11,
+          "buildings_completed": 6,
+          "buildings_upgraded": 1,
+          "buildings_lost": 1,
+          "techs": [
+            "tech.bronze_weapons"
+          ],
+          "tech_count": 1,
+          "peak_pop_used": 10,
+          "peak_pop_cap": 54,
+          "peak_army_value": 535,
+          "checkpoints": {
+            "180": {
+              "t": 180.0,
+              "at": 180.0,
+              "age": "age.feudal",
+              "pop_used": 7,
+              "pop_cap": 30,
+              "workers": 5,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 3,
               "techs": 0,
               "resources": {
                 "wood": 20,
-                "stone": 165,
-                "gold": 46,
-                "food": 46
+                "stone": 70,
+                "gold": 75,
+                "food": 110
+              }
+            },
+            "300": {
+              "t": 300.0,
+              "at": 300.0,
+              "age": "age.castle",
+              "pop_used": 8,
+              "pop_cap": 39,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 5,
+              "techs": 0,
+              "resources": {
+                "wood": 34,
+                "stone": 144,
+                "gold": 20,
+                "food": 30
+              }
+            },
+            "480": {
+              "t": 480.0,
+              "at": 480.0,
+              "age": "age.castle",
+              "pop_used": 8,
+              "pop_cap": 44,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 7,
+              "techs": 1,
+              "resources": {
+                "wood": 28,
+                "stone": 119,
+                "gold": 20,
+                "food": 16
+              }
+            },
+            "600": {
+              "t": 600.0,
+              "at": 600.0,
+              "age": "age.imperial",
+              "pop_used": 8,
+              "pop_cap": 54,
+              "workers": 2,
+              "army_units": 5,
+              "army_value": 455,
+              "buildings": 7,
+              "techs": 1,
+              "resources": {
+                "wood": 30,
+                "stone": 104,
+                "gold": 147,
+                "food": 15
+              }
+            },
+            "720": {
+              "t": 720.0,
+              "at": 720.0,
+              "age": "age.imperial",
+              "pop_used": 8,
+              "pop_cap": 39,
+              "workers": 1,
+              "army_units": 6,
+              "army_value": 535,
+              "buildings": 6,
+              "techs": 1,
+              "resources": {
+                "wood": 30,
+                "stone": 94,
+                "gold": 199,
+                "food": 14
               }
             }
           }
         }
       ],
-      "aborted_wall_cap": true,
+      "aborted_wall_cap": false,
       "final": {
         "1": {
-          "age": "age.outpost",
+          "age": "age.castle",
           "eliminated": false,
-          "units_alive": 6,
-          "workers_alive": 3,
-          "army_units_alive": 3,
-          "army_value_alive": 210,
-          "buildings_alive": 5,
+          "units_alive": 0,
+          "workers_alive": 0,
+          "army_units_alive": 0,
+          "army_value_alive": 0,
+          "buildings_alive": 6,
           "resources": {
-            "wood": 10,
-            "stone": 183,
-            "gold": 56,
-            "food": 106
+            "wood": 100,
+            "stone": 213,
+            "gold": 88,
+            "food": 52
           },
-          "tech_count": 0,
+          "tech_count": 1,
           "population": {
-            "used": 6,
-            "cap": 32
+            "used": 0,
+            "cap": 29
           }
         },
         "2": {
-          "age": "age.outpost",
+          "age": "age.imperial",
           "eliminated": false,
-          "units_alive": 7,
-          "workers_alive": 3,
-          "army_units_alive": 4,
-          "army_value_alive": 300,
-          "buildings_alive": 5,
+          "units_alive": 9,
+          "workers_alive": 2,
+          "army_units_alive": 7,
+          "army_value_alive": 699,
+          "buildings_alive": 6,
           "resources": {
-            "wood": 14,
-            "stone": 95,
-            "gold": 61,
-            "food": 156
+            "wood": 34,
+            "stone": 122,
+            "gold": 197,
+            "food": 30
           },
-          "tech_count": 0,
+          "tech_count": 1,
           "population": {
-            "used": 7,
-            "cap": 32
+            "used": 10,
+            "cap": 39
           }
         },
         "3": {
           "age": "age.feudal",
           "eliminated": false,
-          "units_alive": 3,
-          "workers_alive": 3,
-          "army_units_alive": 0,
-          "army_value_alive": 0,
-          "buildings_alive": 6,
+          "units_alive": 4,
+          "workers_alive": 1,
+          "army_units_alive": 3,
+          "army_value_alive": 230,
+          "buildings_alive": 11,
           "resources": {
-            "wood": 17,
-            "stone": 131,
-            "gold": 76,
-            "food": 21
+            "wood": 155,
+            "stone": 20,
+            "gold": 10,
+            "food": 227
           },
-          "tech_count": 0,
+          "tech_count": 2,
           "population": {
-            "used": 3,
-            "cap": 39
+            "used": 4,
+            "cap": 46
           }
         },
         "4": {
-          "age": "age.feudal",
+          "age": "age.imperial",
           "eliminated": false,
-          "units_alive": 12,
-          "workers_alive": 6,
+          "units_alive": 7,
+          "workers_alive": 1,
           "army_units_alive": 6,
-          "army_value_alive": 480,
-          "buildings_alive": 4,
+          "army_value_alive": 535,
+          "buildings_alive": 6,
           "resources": {
-            "wood": 0,
-            "stone": 235,
-            "gold": 56,
-            "food": 116
+            "wood": 30,
+            "stone": 94,
+            "gold": 199,
+            "food": 16
           },
-          "tech_count": 0,
+          "tech_count": 1,
           "population": {
-            "used": 12,
-            "cap": 32
+            "used": 8,
+            "cap": 39
           }
         }
       },
-      "wall_time_seconds": 180.354
+      "wall_time_seconds": 189.605
     },
     {
       "scenario": "four_seed11_2v2",
@@ -1256,23 +1668,24 @@
       },
       "team_mode": "two_teams",
       "dt": 0.1,
-      "duration": 610.0,
-      "match_over": false,
-      "ticks": 6100,
-      "winner_player_id": 0,
-      "winner_team": 0,
-      "winner_nation": "",
-      "winner_age": "",
+      "duration": 820.1,
+      "match_over": true,
+      "ticks": 8201,
+      "winner_player_id": 1,
+      "winner_team": 1,
+      "winner_nation": "nation.aurelith",
+      "winner_age": "age.castle",
       "players": [
         {
           "player_id": 1,
           "team": 1,
           "nation": "nation.aurelith",
           "ages": {
-            "age.feudal": 292.2
+            "age.feudal": 182.2,
+            "age.castle": 651.9
           },
-          "feudal": 292.2,
-          "castle": -1.0,
+          "feudal": 182.2,
+          "castle": 651.9,
           "imperial": -1.0,
           "start_resources": {
             "wood": 200,
@@ -1281,101 +1694,124 @@
             "food": 100
           },
           "gained": {
-            "wood": 280,
-            "stone": 380,
-            "gold": 30,
-            "food": 280
+            "wood": 339,
+            "stone": 187,
+            "gold": 211,
+            "food": 755
           },
           "spent": {
-            "wood": 385,
-            "stone": 55,
-            "gold": 50,
-            "food": 320
+            "wood": 405,
+            "stone": 90,
+            "gold": 215,
+            "food": 845
           },
-          "units_trained": 2,
+          "units_trained": 9,
           "units_trained_by_id": {
-            "unit.worker": 2
+            "unit.worker": 5,
+            "unit.militia": 2,
+            "unit.axeman": 2
           },
-          "units_lost": 5,
-          "buildings_completed": 5,
+          "units_lost": 10,
+          "buildings_completed": 3,
           "buildings_upgraded": 0,
           "buildings_lost": 1,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 5,
-          "peak_pop_cap": 34,
-          "peak_army_value": 80,
+          "techs": [
+            "tech.agriculture",
+            "tech.toolmaking"
+          ],
+          "tech_count": 2,
+          "peak_pop_used": 11,
+          "peak_pop_cap": 37,
+          "peak_army_value": 400,
           "checkpoints": {
             "180": {
               "t": 180.0,
               "at": 180.0,
               "age": "age.outpost",
-              "pop_used": 3,
+              "pop_used": 6,
               "pop_cap": 25,
-              "workers": 2,
-              "army_units": 1,
-              "army_value": 80,
+              "workers": 4,
+              "army_units": 2,
+              "army_value": 160,
               "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 65,
-                "stone": 165,
-                "gold": 80,
-                "food": 190
+                "wood": 35,
+                "stone": 155,
+                "gold": 65,
+                "food": 30
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
               "age": "age.feudal",
-              "pop_used": 3,
+              "pop_used": 5,
               "pop_cap": 30,
-              "workers": 2,
-              "army_units": 1,
-              "army_value": 80,
+              "workers": 3,
+              "army_units": 2,
+              "army_value": 160,
               "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 15,
-                "stone": 225,
-                "gold": 80,
-                "food": 0
+                "wood": 55,
+                "stone": 155,
+                "gold": 85,
+                "food": 180
               }
             },
             "480": {
               "t": 480.0,
               "at": 480.0,
               "age": "age.feudal",
-              "pop_used": 3,
-              "pop_cap": 34,
-              "workers": 2,
-              "army_units": 1,
-              "army_value": 80,
-              "buildings": 6,
+              "pop_used": 5,
+              "pop_cap": 30,
+              "workers": 3,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 35,
-                "stone": 345,
-                "gold": 80,
-                "food": 14
+                "wood": 55,
+                "stone": 155,
+                "gold": 85,
+                "food": 390
               }
             },
             "600": {
               "t": 600.0,
               "at": 600.0,
               "age": "age.feudal",
-              "pop_used": 0,
-              "pop_cap": 19,
-              "workers": 0,
-              "army_units": 0,
-              "army_value": 0,
-              "buildings": 5,
+              "pop_used": 8,
+              "pop_cap": 30,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 95,
-                "stone": 425,
-                "gold": 80,
-                "food": 56
+                "wood": 0,
+                "stone": 134,
+                "gold": 79,
+                "food": 370
+              }
+            },
+            "720": {
+              "t": 720.0,
+              "at": 720.0,
+              "age": "age.castle",
+              "pop_used": 11,
+              "pop_cap": 22,
+              "workers": 6,
+              "army_units": 5,
+              "army_value": 400,
+              "buildings": 3,
+              "techs": 2,
+              "resources": {
+                "wood": 80,
+                "stone": 177,
+                "gold": 96,
+                "food": 10
               }
             }
           }
@@ -1385,9 +1821,9 @@
           "team": 2,
           "nation": "nation.ironvale",
           "ages": {
-            "age.feudal": 303.0
+            "age.feudal": 160.0
           },
-          "feudal": 303.0,
+          "feudal": 160.0,
           "castle": -1.0,
           "imperial": -1.0,
           "start_resources": {
@@ -1397,103 +1833,124 @@
             "food": 100
           },
           "gained": {
-            "wood": 164,
-            "stone": 204,
-            "gold": 210,
-            "food": 570
+            "wood": 190,
+            "stone": 454,
+            "gold": 140,
+            "food": 484
           },
           "spent": {
-            "wood": 360,
+            "wood": 367,
             "stone": 55,
-            "gold": 179,
-            "food": 639
+            "gold": 102,
+            "food": 453
           },
-          "units_trained": 12,
+          "units_trained": 8,
           "units_trained_by_id": {
-            "unit.worker": 3,
-            "unit.militia": 5,
-            "unit.axeman": 4
+            "unit.worker": 4,
+            "unit.militia": 2,
+            "unit.spearman": 1,
+            "unit.axeman": 1
           },
-          "units_lost": 5,
-          "buildings_completed": 3,
+          "units_lost": 10,
+          "buildings_completed": 2,
           "buildings_upgraded": 0,
-          "buildings_lost": 0,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 10,
-          "peak_pop_cap": 32,
-          "peak_army_value": 480,
+          "buildings_lost": 1,
+          "techs": [
+            "tech.agriculture"
+          ],
+          "tech_count": 1,
+          "peak_pop_used": 7,
+          "peak_pop_cap": 30,
+          "peak_army_value": 224,
           "checkpoints": {
             "180": {
               "t": 180.0,
               "at": 180.0,
-              "age": "age.outpost",
+              "age": "age.feudal",
               "pop_used": 5,
-              "pop_cap": 27,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
-              "techs": 0,
+              "pop_cap": 25,
+              "workers": 4,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 2,
+              "techs": 1,
               "resources": {
-                "wood": 39,
-                "stone": 114,
-                "gold": 81,
-                "food": 186
+                "wood": 75,
+                "stone": 155,
+                "gold": 80,
+                "food": 60
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
-              "age": "age.outpost",
-              "pop_used": 6,
-              "pop_cap": 27,
-              "workers": 4,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
-              "techs": 0,
+              "age": "age.feudal",
+              "pop_used": 7,
+              "pop_cap": 25,
+              "workers": 6,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 2,
+              "techs": 1,
               "resources": {
-                "wood": 4,
-                "stone": 204,
-                "gold": 81,
-                "food": 11
+                "wood": 75,
+                "stone": 189,
+                "gold": 85,
+                "food": 224
               }
             },
             "480": {
               "t": 480.0,
               "at": 480.0,
               "age": "age.feudal",
-              "pop_used": 9,
-              "pop_cap": 32,
-              "workers": 4,
-              "army_units": 5,
-              "army_value": 400,
-              "buildings": 4,
-              "techs": 0,
+              "pop_used": 7,
+              "pop_cap": 30,
+              "workers": 6,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 3,
+              "techs": 1,
               "resources": {
-                "wood": 4,
-                "stone": 266,
-                "gold": 76,
-                "food": 21
+                "wood": 35,
+                "stone": 329,
+                "gold": 95,
+                "food": 224
               }
             },
             "600": {
               "t": 600.0,
               "at": 600.0,
               "age": "age.feudal",
-              "pop_used": 10,
-              "pop_cap": 32,
-              "workers": 4,
-              "army_units": 6,
-              "army_value": 480,
-              "buildings": 4,
-              "techs": 0,
+              "pop_used": 7,
+              "pop_cap": 30,
+              "workers": 6,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 3,
+              "techs": 1,
               "resources": {
-                "wood": 4,
-                "stone": 289,
-                "gold": 81,
-                "food": 31
+                "wood": 35,
+                "stone": 429,
+                "gold": 95,
+                "food": 224
+              }
+            },
+            "720": {
+              "t": 720.0,
+              "at": 720.0,
+              "age": "age.feudal",
+              "pop_used": 6,
+              "pop_cap": 15,
+              "workers": 5,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 2,
+              "techs": 1,
+              "resources": {
+                "wood": 35,
+                "stone": 529,
+                "gold": 86,
+                "food": 200
               }
             }
           }
@@ -1502,10 +1959,14 @@
           "player_id": 3,
           "team": 1,
           "nation": "nation.aurelith",
-          "ages": {},
-          "feudal": -1.0,
-          "castle": -1.0,
-          "imperial": -1.0,
+          "ages": {
+            "age.feudal": 191.2,
+            "age.castle": 362.9,
+            "age.imperial": 636.8
+          },
+          "feudal": 191.2,
+          "castle": 362.9,
+          "imperial": 636.8,
           "start_resources": {
             "wood": 200,
             "stone": 100,
@@ -1513,103 +1974,125 @@
             "food": 100
           },
           "gained": {
-            "wood": 276,
-            "stone": 93,
-            "gold": 40,
-            "food": 220
+            "wood": 450,
+            "stone": 211,
+            "gold": 341,
+            "food": 909
           },
           "spent": {
-            "wood": 445,
-            "stone": 55,
-            "gold": 134,
-            "food": 94
+            "wood": 650,
+            "stone": 75,
+            "gold": 333,
+            "food": 986
           },
-          "units_trained": 6,
+          "units_trained": 10,
           "units_trained_by_id": {
-            "unit.worker": 2,
-            "unit.militia": 1,
-            "unit.archer": 3
+            "unit.worker": 4,
+            "unit.militia": 2,
+            "unit.spearman": 2,
+            "unit.scorpion": 2
           },
           "units_lost": 9,
-          "buildings_completed": 4,
+          "buildings_completed": 6,
           "buildings_upgraded": 0,
-          "buildings_lost": 2,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 8,
-          "peak_pop_cap": 32,
-          "peak_army_value": 370,
+          "buildings_lost": 1,
+          "techs": [
+            "tech.bronze_weapons",
+            "tech.scale_armor"
+          ],
+          "tech_count": 2,
+          "peak_pop_used": 11,
+          "peak_pop_cap": 54,
+          "peak_army_value": 648,
           "checkpoints": {
             "180": {
               "t": 180.0,
               "at": 180.0,
               "age": "age.outpost",
               "pop_used": 5,
-              "pop_cap": 27,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
+              "pop_cap": 25,
+              "workers": 4,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 61,
-                "stone": 108,
-                "gold": 81,
-                "food": 136
+                "wood": 45,
+                "stone": 135,
+                "gold": 80,
+                "food": 40
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
-              "age": "age.outpost",
-              "pop_used": 6,
-              "pop_cap": 32,
-              "workers": 3,
-              "army_units": 3,
-              "army_value": 230,
-              "buildings": 5,
+              "age": "age.feudal",
+              "pop_used": 7,
+              "pop_cap": 30,
+              "workers": 5,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 3,
               "techs": 0,
               "resources": {
-                "wood": 1,
-                "stone": 138,
-                "gold": 31,
-                "food": 226
+                "wood": 60,
+                "stone": 160,
+                "gold": 95,
+                "food": 120
               }
             },
             "480": {
               "t": 480.0,
               "at": 480.0,
-              "age": "age.outpost",
-              "pop_used": 3,
-              "pop_cap": 32,
-              "workers": 3,
-              "army_units": 0,
-              "army_value": 0,
-              "buildings": 5,
+              "age": "age.castle",
+              "pop_used": 8,
+              "pop_cap": 39,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 6,
               "techs": 0,
               "resources": {
-                "wood": 31,
-                "stone": 138,
-                "gold": 6,
-                "food": 226
+                "wood": 15,
+                "stone": 196,
+                "gold": 91,
+                "food": 116
               }
             },
             "600": {
               "t": 600.0,
               "at": 600.0,
-              "age": "age.outpost",
-              "pop_used": 0,
-              "pop_cap": 17,
-              "workers": 0,
-              "army_units": 0,
-              "army_value": 0,
-              "buildings": 4,
+              "age": "age.castle",
+              "pop_used": 8,
+              "pop_cap": 39,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 6,
               "techs": 0,
               "resources": {
-                "wood": 31,
-                "stone": 138,
-                "gold": 6,
-                "food": 226
+                "wood": 95,
+                "stone": 236,
+                "gold": 91,
+                "food": 288
+              }
+            },
+            "720": {
+              "t": 720.0,
+              "at": 720.0,
+              "age": "age.imperial",
+              "pop_used": 9,
+              "pop_cap": 54,
+              "workers": 2,
+              "army_units": 6,
+              "army_value": 508,
+              "buildings": 7,
+              "techs": 2,
+              "resources": {
+                "wood": 45,
+                "stone": 236,
+                "gold": 108,
+                "food": 23
               }
             }
           }
@@ -1619,11 +2102,13 @@
           "team": 2,
           "nation": "nation.ironvale",
           "ages": {
-            "age.feudal": 328.0
+            "age.feudal": 186.0,
+            "age.castle": 416.0,
+            "age.imperial": 550.0
           },
-          "feudal": 328.0,
-          "castle": -1.0,
-          "imperial": -1.0,
+          "feudal": 186.0,
+          "castle": 416.0,
+          "imperial": 550.0,
           "start_resources": {
             "wood": 200,
             "stone": 150,
@@ -1631,32 +2116,34 @@
             "food": 100
           },
           "gained": {
-            "wood": 440,
-            "stone": 384,
-            "gold": 150,
-            "food": 610
+            "wood": 652,
+            "stone": 90,
+            "gold": 447,
+            "food": 830
           },
           "spent": {
-            "wood": 635,
-            "stone": 100,
-            "gold": 129,
-            "food": 559
+            "wood": 811,
+            "stone": 120,
+            "gold": 282,
+            "food": 900
           },
-          "units_trained": 11,
+          "units_trained": 13,
           "units_trained_by_id": {
-            "unit.worker": 4,
-            "unit.militia": 2,
+            "unit.worker": 6,
+            "unit.militia": 3,
             "unit.spearman": 3,
-            "unit.axeman": 2
+            "unit.axeman": 1
           },
-          "units_lost": 3,
-          "buildings_completed": 4,
-          "buildings_upgraded": 0,
-          "buildings_lost": 0,
-          "techs": [],
-          "tech_count": 0,
-          "peak_pop_used": 11,
-          "peak_pop_cap": 34,
+          "units_lost": 13,
+          "buildings_completed": 6,
+          "buildings_upgraded": 1,
+          "buildings_lost": 1,
+          "techs": [
+            "tech.agriculture"
+          ],
+          "tech_count": 1,
+          "peak_pop_used": 8,
+          "peak_pop_cap": 54,
           "peak_army_value": 448,
           "checkpoints": {
             "180": {
@@ -1664,217 +2151,238 @@
               "at": 180.0,
               "age": "age.outpost",
               "pop_used": 5,
-              "pop_cap": 25,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 3,
+              "pop_cap": 20,
+              "workers": 4,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 2,
               "techs": 0,
               "resources": {
-                "wood": 15,
-                "stone": 99,
-                "gold": 71,
-                "food": 166
+                "wood": 65,
+                "stone": 145,
+                "gold": 80,
+                "food": 0
               }
             },
             "300": {
               "t": 300.0,
               "at": 300.0,
-              "age": "age.outpost",
-              "pop_used": 5,
-              "pop_cap": 27,
-              "workers": 3,
-              "army_units": 2,
-              "army_value": 160,
-              "buildings": 4,
-              "techs": 0,
+              "age": "age.feudal",
+              "pop_used": 6,
+              "pop_cap": 25,
+              "workers": 5,
+              "army_units": 1,
+              "army_value": 80,
+              "buildings": 2,
+              "techs": 1,
               "resources": {
-                "wood": 50,
-                "stone": 169,
-                "gold": 81,
-                "food": 1
+                "wood": 75,
+                "stone": 170,
+                "gold": 90,
+                "food": 185
               }
             },
             "480": {
               "t": 480.0,
               "at": 480.0,
-              "age": "age.feudal",
-              "pop_used": 10,
-              "pop_cap": 34,
-              "workers": 5,
-              "army_units": 5,
-              "army_value": 368,
-              "buildings": 5,
-              "techs": 0,
+              "age": "age.castle",
+              "pop_used": 8,
+              "pop_cap": 39,
+              "workers": 6,
+              "army_units": 2,
+              "army_value": 160,
+              "buildings": 6,
+              "techs": 1,
               "resources": {
-                "wood": 15,
-                "stone": 349,
-                "gold": 76,
-                "food": 11
+                "wood": 73,
+                "stone": 165,
+                "gold": 90,
+                "food": 119
               }
             },
             "600": {
               "t": 600.0,
               "at": 600.0,
-              "age": "age.feudal",
-              "pop_used": 11,
-              "pop_cap": 34,
-              "workers": 5,
-              "army_units": 6,
-              "army_value": 448,
-              "buildings": 5,
-              "techs": 0,
+              "age": "age.imperial",
+              "pop_used": 7,
+              "pop_cap": 54,
+              "workers": 2,
+              "army_units": 5,
+              "army_value": 384,
+              "buildings": 7,
+              "techs": 1,
               "resources": {
-                "wood": 65,
-                "stone": 449,
-                "gold": 71,
-                "food": 131
+                "wood": 16,
+                "stone": 140,
+                "gold": 104,
+                "food": 1
+              }
+            },
+            "720": {
+              "t": 720.0,
+              "at": 720.0,
+              "age": "age.imperial",
+              "pop_used": 6,
+              "pop_cap": 54,
+              "workers": 3,
+              "army_units": 3,
+              "army_value": 224,
+              "buildings": 7,
+              "techs": 1,
+              "resources": {
+                "wood": 4,
+                "stone": 130,
+                "gold": 184,
+                "food": 5
               }
             }
           }
         }
       ],
-      "aborted_wall_cap": true,
+      "aborted_wall_cap": false,
       "final": {
         "1": {
-          "age": "age.feudal",
+          "age": "age.castle",
           "eliminated": false,
-          "units_alive": 0,
+          "units_alive": 2,
           "workers_alive": 0,
-          "army_units_alive": 0,
-          "army_value_alive": 0,
-          "buildings_alive": 5,
+          "army_units_alive": 2,
+          "army_value_alive": 160,
+          "buildings_alive": 3,
           "resources": {
-            "wood": 95,
-            "stone": 425,
-            "gold": 80,
-            "food": 60
+            "wood": 134,
+            "stone": 197,
+            "gold": 96,
+            "food": 10
           },
-          "tech_count": 0,
+          "tech_count": 2,
           "population": {
-            "used": 0,
-            "cap": 19
+            "used": 2,
+            "cap": 22
           }
         },
         "2": {
           "age": "age.feudal",
           "eliminated": false,
-          "units_alive": 10,
-          "workers_alive": 4,
-          "army_units_alive": 6,
-          "army_value_alive": 480,
-          "buildings_alive": 4,
+          "units_alive": 1,
+          "workers_alive": 0,
+          "army_units_alive": 1,
+          "army_value_alive": 64,
+          "buildings_alive": 2,
           "resources": {
-            "wood": 4,
-            "stone": 299,
-            "gold": 81,
-            "food": 31
+            "wood": 23,
+            "stone": 549,
+            "gold": 88,
+            "food": 131
           },
-          "tech_count": 0,
+          "tech_count": 1,
           "population": {
-            "used": 10,
-            "cap": 32
+            "used": 1,
+            "cap": 15
           }
         },
         "3": {
-          "age": "age.outpost",
+          "age": "age.imperial",
           "eliminated": false,
-          "units_alive": 0,
+          "units_alive": 4,
           "workers_alive": 0,
-          "army_units_alive": 0,
-          "army_value_alive": 0,
-          "buildings_alive": 3,
+          "army_units_alive": 4,
+          "army_value_alive": 348,
+          "buildings_alive": 6,
           "resources": {
-            "wood": 31,
-            "stone": 138,
-            "gold": 6,
-            "food": 226
+            "wood": 0,
+            "stone": 236,
+            "gold": 108,
+            "food": 23
           },
-          "tech_count": 0,
+          "tech_count": 2,
           "population": {
-            "used": 0,
-            "cap": 12
+            "used": 5,
+            "cap": 39
           }
         },
         "4": {
-          "age": "age.feudal",
+          "age": "age.imperial",
           "eliminated": false,
-          "units_alive": 11,
-          "workers_alive": 5,
-          "army_units_alive": 6,
-          "army_value_alive": 448,
-          "buildings_alive": 5,
+          "units_alive": 3,
+          "workers_alive": 0,
+          "army_units_alive": 3,
+          "army_value_alive": 240,
+          "buildings_alive": 6,
           "resources": {
-            "wood": 5,
-            "stone": 434,
-            "gold": 71,
-            "food": 151
+            "wood": 41,
+            "stone": 120,
+            "gold": 215,
+            "food": 30
           },
-          "tech_count": 0,
+          "tech_count": 1,
           "population": {
-            "used": 11,
-            "cap": 34
+            "used": 3,
+            "cap": 39
           }
         }
       },
-      "wall_time_seconds": 180.565
+      "wall_time_seconds": 190.241
     }
   ],
   "count": 5,
-  "wall_time_seconds": 909.288,
+  "wall_time_seconds": 654.695,
   "aggregate": {
     "scenarios": 5,
-    "finished": 0,
+    "finished": 5,
     "player_runs": 14,
-    "median_duration": 0.0,
-    "mean_duration": 0.0,
-    "mean_all_duration": 492.0,
+    "median_duration": 697.1,
+    "mean_duration": 707.9,
+    "mean_all_duration": 707.9,
     "feudal": {
-      "reached": 11,
+      "reached": 14,
       "total": 14,
-      "median_seconds": 303.0,
-      "mean_seconds": 315.018181818182,
-      "min_seconds": 183.0,
-      "max_seconds": 430.2
+      "median_seconds": 189.7,
+      "mean_seconds": 186.042857142857,
+      "min_seconds": 128.0,
+      "max_seconds": 227.2
     },
     "castle": {
-      "reached": 0,
+      "reached": 12,
       "total": 14,
-      "median_seconds": 0.0,
-      "mean_seconds": 0.0,
-      "min_seconds": -1.0,
-      "max_seconds": -1.0,
-      "within_target": 0
+      "median_seconds": 378.95,
+      "mean_seconds": 397.433333333333,
+      "min_seconds": 289.0,
+      "max_seconds": 651.9,
+      "within_target": 11
     },
     "imperial": {
-      "reached": 0,
+      "reached": 10,
       "total": 14,
-      "median_seconds": 0.0,
-      "mean_seconds": 0.0,
-      "min_seconds": -1.0,
-      "max_seconds": -1.0
+      "median_seconds": 551.9,
+      "mean_seconds": 563.08,
+      "min_seconds": 494.0,
+      "max_seconds": 650.0
     },
-    "first_feudal": 183.0,
-    "first_imperial": -1.0,
+    "first_feudal": 128.0,
+    "first_imperial": 494.0,
     "avg_gained": {
-      "wood": 331.5,
-      "stone": 184.214285714286,
-      "gold": 152.857142857143,
-      "food": 359.857142857143
+      "wood": 545.857142857143,
+      "stone": 174.571428571429,
+      "gold": 325.0,
+      "food": 808.285714285714
     },
     "avg_spent": {
-      "wood": 515.714285714286,
-      "stone": 64.2857142857143,
-      "gold": 170.142857142857,
-      "food": 394.785714285714
+      "wood": 703.928571428571,
+      "stone": 91.4285714285714,
+      "gold": 280.428571428571,
+      "food": 864.5
     },
     "units_trained_by_id": {
-      "unit.worker": 38,
-      "unit.militia": 27,
-      "unit.archer": 40,
-      "unit.axeman": 15,
-      "unit.slinger": 3,
-      "unit.spearman": 8
+      "unit.worker": 65,
+      "unit.militia": 30,
+      "unit.axeman": 13,
+      "unit.spearman": 21,
+      "unit.scorpion": 8,
+      "unit.ballista": 3,
+      "unit.pikeman": 3,
+      "unit.catapult": 1,
+      "unit.scout_skiff": 1
     }
   }
 }
