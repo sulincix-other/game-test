@@ -144,6 +144,26 @@ comes from live definitions and registries (`SkirmishContentRegistry`,
   drawback, build speed, gold income, research speed, trade bonus, status.
 - Resource node / multi selection / missing entries: readable fallback pages.
 
+## Character guide sections (wired)
+
+Unit and hero pages now append data-driven guide sections from
+`InspectCharacterGuide` (`scripts/presentation/ui/inspect_character_guide.gd`,
+helpers in `inspect_guide_format.gd`): `guide_actions` (command tiles/actions
+with building/skill chips), `guide_training` (hosts, prerequisites, cost, drill
+route), `guide_counters` (top 5 ranked counters from the damage matrix, tag
+bonuses and naval bonuses), `guide_counter_tips` (armour profile, weak/strong,
+range/speed, conversion, walls/towers, hero recall/relic drop) and
+`guide_upgrades` (age perks, applicable technologies, host upgrades, Worker
+specializations, transport capacity techs, hero relic options/army techs).
+HERO-RPG `progression` and `relics` sections stay ahead of the hero guide
+sections. The overlay renders optional section `chips` as wrapping tile panels
+(`HFlowContainer` of `InspectChip`) and optional row `tone` tints
+(`positive`/`warning`/`danger`/`muted`); existing sections without those keys
+are unchanged. Details: `docs/integration/inspect_character_guide.md` and
+`docs/integration/inspect_guide_hook.md`. Tests: `test_inspect_character_guide.gd`
+(7/7), `test_inspect_content_builder.gd` (9/9), `test_hero_rpg_hud.gd` (2/2),
+`test_hud_inspect_menu.gd` (4/4, guide headings/chips/overflow checks added).
+
 ## Overlay behavior (`InspectOverlay` + `SkirmishHud`)
 
 - Full-viewport modal: `CanvasLayer` layer 46 (> Help layer 45 and HUD),

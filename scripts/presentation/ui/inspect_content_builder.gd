@@ -290,6 +290,7 @@ static func _unit_extra_sections(definition: UnitDefinition, target: Dictionary)
 			drill_rows.append(_row("Status", drill_status))
 		if not drill_rows.is_empty():
 			sections.append(_section("drill", "DRILL TRAINING", drill_rows, str(drill.get("description", ""))))
+	sections.append_array(InspectCharacterGuide.build_unit_guide_sections(definition.unit_id, definition, target))
 	return sections
 
 
@@ -436,6 +437,7 @@ static func _build_hero(hero_id: StringName, target: Dictionary) -> Dictionary:
 		_row("Requires", "Your hero must be fallen and your Town Center must be completed."),
 	]
 	sections.append(_section("recall", "TOWN CENTER RECALL", recall_rows))
+	sections.append_array(InspectCharacterGuide.build_hero_guide_sections(hero.hero_id, hero, target))
 	var display_name: String = hero.display_name.strip_edges() if not hero.display_name.strip_edges().is_empty() else InspectContentFormat.humanize_id(String(hero_id))
 	var page: Dictionary = _page(
 		&"hero", String(hero.hero_id), "HERO · %s" % class_label.to_upper(), display_name,

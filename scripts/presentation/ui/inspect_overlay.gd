@@ -35,6 +35,12 @@ const DETAIL_COLOR := Color(0.69, 0.74, 0.80, 0.96)
 const TITLE_COLOR := Color(0.957, 0.867, 0.635, 1.0)
 const KICKER_COLOR := Color(0.882, 0.753, 0.49, 0.96)
 const SECTION_TITLE_COLOR := Color(0.925, 0.855, 0.686, 1.0)
+const CHIP_BG := Color(0.075, 0.096, 0.128, 0.95)
+const CHIP_BORDER := Color(0.792, 0.635, 0.353, 0.42)
+const TONE_POSITIVE_COLOR := Color(0.66, 0.90, 0.66, 1.0)
+const TONE_WARNING_COLOR := Color(1.0, 0.79, 0.56, 1.0)
+const TONE_DANGER_COLOR := Color(1.0, 0.62, 0.56, 1.0)
+const TONE_MUTED_COLOR := Color(0.62, 0.68, 0.74, 0.96)
 
 ## When false the parent handles cancel input itself.
 var handle_cancel_input: bool = true
@@ -536,12 +542,58 @@ func _build_section_card(section: Dictionary) -> Control:
 		note_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		note_label.text = note
 		column.add_child(note_label)
+	var raw_chips: Variant = section.get("chips", [])
+	if raw_chips is Array and not (raw_chips as Array).is_empty():
+		var chip_flow := HFlowContainer.new()
+		chip_flow.name = "SectionChips"
+		chip_flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		chip_flow.add_theme_constant_override("h_separation", 6)
+		chip_flow.add_theme_constant_override("v_separation", 6)
+		for raw_chip: Variant in raw_chips as Array:
+			var chip_text: String = str(raw_chip).strip_edges()
+			if not chip_text.is_empty():
+				chip_flow.add_child(_build_chip(chip_text))
+		if chip_flow.get_child_count() > 0:
+			column.add_child(chip_flow)
 	var raw_rows: Variant = section.get("rows", [])
 	if raw_rows is Array:
 		for raw_row: Variant in raw_rows as Array:
 			if raw_row is Dictionary:
 				column.add_child(_build_row(raw_row as Dictionary))
 	return card
+
+
+func _build_chip(text: String) -> Control:
+	var chip := PanelContainer.new()
+	chip.name = "InspectChip"
+	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var box: StyleBoxFlat = BannerfallTheme.panel_box(CHIP_BG, CHIP_BORDER, 6, 1)
+	box.content_margin_left = 8.0
+	box.content_margin_right = 8.0
+	box.content_margin_top = 3.0
+	box.content_margin_bottom = 3.0
+	chip.add_theme_stylebox_override("panel", box)
+	var label := _make_label("ChipLabel", 11, VALUE_COLOR)
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	chip.add_child(label)
+	return chip
+
+
+func _tone_color(tone: String) -> Color:
+	match tone:
+		"positive":
+			return TONE_POSITIVE_COLOR
+		"warning":
+			return TONE_WARNING_COLOR
+		"danger":
+			return TONE_DANGER_COLOR
+		"muted":
+			return TONE_MUTED_COLOR
+	return Color(0.0, 0.0, 0.0, 0.0)
 
 
 func _build_row(row: Dictionary) -> Control:
@@ -577,11 +629,19 @@ func _build_row(row: Dictionary) -> Control:
 	value.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	value_box.add_child(value)
 	var detail_text: String = str(row.get("detail", "")).strip_edges()
+	var detail_label: Label = null
 	if not detail_text.is_empty():
-		var detail := _make_label("RowDetail", 12, DETAIL_COLOR)
-		detail.text = detail_text
-		detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row_box.add_child(detail)
+		detail_label = _make_label("RowDetail", 12, DETAIL_COLOR)
+		detail_label.text = detail_text
+		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row_box.add_child(detail_label)
+	var tone: String = str(row.get("tone", "")).strip_edges()
+	var tone_color: Color = _tone_color(tone)
+	if tone_color.a > 0.0:
+		label.add_theme_color_override("font_color", tone_color.lerp(LABEL_COLOR, 0.30))
+		value.add_theme_color_override("font_color", tone_color)
+		if detail_label != null:
+			detail_label.add_theme_color_override("font_color", tone_color.lerp(DETAIL_COLOR, 0.45))
 	return row_box
 
 
