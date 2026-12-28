@@ -71,6 +71,15 @@ func are_commands_enabled() -> bool:
 	return _commands_enabled
 
 
+## Drops an in-progress left-press / box-select / wall-drag without issuing a
+## selection or order. Used by touch controls when a second finger turns the
+## primary touch into a multi-touch gesture or after a long-press command.
+func cancel_pointer_press() -> void:
+	_reset_box_state()
+	if _build_placer != null and _build_placer.is_wall_drag_tracking():
+		_build_placer.cancel_wall_drag()
+
+
 func get_local_owner_id() -> int:
 	return _local_player_id
 

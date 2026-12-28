@@ -53,6 +53,7 @@ var _income_aura_layer: IncomeAuraVisualLayer = null
 var _relic_visual_layer: RelicPickupVisualLayer = null
 var _territory_visuals: TerritorySiteVisualLayer = null
 var _cursor_controller: SkirmishCursorController = null
+var _touch_controls: SkirmishTouchControls = null
 var _map_edge_void: MapEdgeVoid = null
 var _backend_ready: bool = false
 var _match_over: bool = false
@@ -119,6 +120,10 @@ func _ready() -> void:
 	_cursor_controller.name = "SkirmishCursor"
 	add_child(_cursor_controller)
 	_cursor_controller.configure(_world, _selection, _input_controller, LOCAL_PLAYER_ID, _world_picker, camera)
+	_touch_controls = SkirmishTouchControls.new()
+	_touch_controls.name = "SkirmishTouch"
+	add_child(_touch_controls)
+	_touch_controls.configure(_input_controller, _camera_rig, Callable(self, "_is_touch_world_interactive"))
 	_hero_controller = HeroThirdPersonController.new()
 	_hero_controller.name = "HeroController"
 	add_child(_hero_controller)
@@ -441,6 +446,21 @@ func get_input_controller() -> SkirmishInputController:
 ## Presentation-only context mouse cursor controller (default/axe/pickaxe/...).
 func get_cursor_controller() -> SkirmishCursorController:
 	return _cursor_controller
+
+
+## Touch-first RTS gesture layer (long-press/two-finger command, pinch, pan).
+func get_touch_controls() -> SkirmishTouchControls:
+	return _touch_controls
+
+
+## Extra gate for world touch gestures: pause, match-over and the modal Help
+## overlay own input; commands-disabled already covers pause/hero/match-over.
+func _is_touch_world_interactive() -> bool:
+	if _menu_paused or _match_over:
+		return false
+	if _hud != null and _hud.is_help_open():
+		return false
+	return true
 
 
 func get_camera_rig() -> RtsCameraController:

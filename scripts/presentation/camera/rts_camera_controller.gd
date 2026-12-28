@@ -51,6 +51,7 @@ var _distance_target: float = 32.0
 var _yaw: float = 0.0
 var _dragging: bool = false
 var _initialized: bool = false
+var _edge_pan_suppressed: bool = false
 
 
 func _ready() -> void:
@@ -209,6 +210,17 @@ func is_edge_pan_active() -> bool:
 	return edge_pan_enabled and bool(GameSettings.get_value(&"camera_edge_pan"))
 
 
+## Touch input has no persistent pointer, so edge panning (which polls the
+## emulated mouse position) is suppressed once a touch device is in use.
+## Keyboard/WASD pan, wheel zoom and touch pan/pinch remain fully available.
+func set_edge_pan_suppressed(suppressed: bool) -> void:
+	_edge_pan_suppressed = suppressed
+
+
+func is_edge_pan_suppressed() -> bool:
+	return _edge_pan_suppressed
+
+
 ## Effective smoothing rate: 0 when reduced_motion is enabled, which snaps pan
 ## and zoom directly to their targets instead of easing toward them.
 func get_effective_smooth_speed() -> float:
@@ -351,7 +363,7 @@ func _pan_speed_multiplier() -> float:
 
 
 func _poll_edge_pan() -> Vector2:
-	if not is_edge_pan_active():
+	if not is_edge_pan_active() or _edge_pan_suppressed:
 		return Vector2.ZERO
 	if DisplayServer.get_name() == "headless":
 		return Vector2.ZERO
@@ -378,16 +390,23 @@ func _poll_edge_pan() -> Vector2:
 	return edge.limit_length(1.0)
 
 
-func _drag_pan_by_pixels(relative: Vector2) -> void:
-	if relative.is_zero_approx():
+## Pans the ground focus so world content follows a screen-space drag of
+## [param pixel_delta] (for example a two-finger pan centroid delta). Uses the
+## live yaw and zoom distance, and always clamps to [member focus_bounds].
+func pan_by_screen_pixels(pixel_delta: Vector2) -> void:
+	if pixel_delta.is_zero_approx():
 		return
 	_ensure_initialized()
-	# Content follows the cursor: dragging right moves the focus left, dragging
+	# Content follows the fingers: dragging right moves the focus left, dragging
 	# down moves the focus forward (toward the top of the screen).
 	var world_offset: Vector3 = (
-		-_yaw_right() * relative.x + _yaw_forward() * relative.y
+		-_yaw_right() * pixel_delta.x + _yaw_forward() * pixel_delta.y
 	) * drag_sensitivity * _distance_current
 	pan_by_world_offset(world_offset)
+
+
+func _drag_pan_by_pixels(relative: Vector2) -> void:
+	pan_by_screen_pixels(relative)
 
 
 func _consume_event() -> void:
