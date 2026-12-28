@@ -12,11 +12,11 @@ const EXPANSION_IDS: Array[StringName] = [
 ]
 ## [unit_id, name, hp, speed, dmg, range, interval, wood, stone, gold, food, train, pop, dmg_type, armor, vs_naval, trade]
 const TABLE: Array = [
-	[&"unit.scout_skiff", "Scout Skiff", 130.0, 7.4, 9.0, 5.5, 1.0, 60, 0, 20, 10, 12.0, 1, &"pierce", &"light", 1.0, 0.0],
-	[&"unit.merchant_cog", "Merchant Cog", 180.0, 4.8, 6.0, 4.5, 1.4, 70, 0, 35, 15, 18.0, 2, &"blunt", &"light", 1.0, 0.5],
-	[&"unit.ballista_galley", "Ballista Galley", 230.0, 4.5, 30.0, 10.5, 2.0, 110, 30, 60, 25, 28.0, 3, &"pierce", &"medium", 1.0, 0.0],
-	[&"unit.turtle_ship", "Turtle Ship", 460.0, 4.2, 24.0, 2.2, 1.4, 120, 50, 55, 25, 30.0, 3, &"blunt", &"heavy", 1.35, 0.0],
-	[&"unit.bombard_galleon", "Bombard Galleon", 420.0, 4.3, 44.0, 9.5, 2.4, 150, 60, 90, 40, 36.0, 4, &"siege", &"heavy", 1.0, 0.0],
+	[&"unit.scout_skiff", "Scout Skiff", 130.0, 7.4, 9.0, 5.5, 1.0, 40, 0, 15, 0, 11.0, 1, &"pierce", &"light", 1.0, 0.0],
+	[&"unit.merchant_cog", "Merchant Cog", 180.0, 4.8, 6.0, 4.5, 1.4, 50, 0, 20, 0, 16.0, 2, &"blunt", &"light", 1.0, 0.35],
+	[&"unit.ballista_galley", "Ballista Galley", 230.0, 4.5, 30.0, 10.5, 2.0, 85, 0, 45, 0, 26.0, 3, &"pierce", &"medium", 1.0, 0.0],
+	[&"unit.turtle_ship", "Turtle Ship", 460.0, 4.2, 24.0, 2.2, 1.4, 100, 0, 60, 0, 28.0, 3, &"blunt", &"heavy", 1.35, 0.0],
+	[&"unit.bombard_galleon", "Bombard Galleon", 420.0, 4.3, 44.0, 9.5, 2.4, 120, 0, 80, 0, 32.0, 4, &"siege", &"heavy", 1.0, 0.0],
 ]
 const DOCK_TRAINS: Array[StringName] = [
 	&"unit.fishing_boat", &"unit.transport_ship", &"unit.war_galley", &"unit.scout_skiff", &"unit.merchant_cog",
@@ -193,6 +193,15 @@ func test_dock_cannot_train_bombard_galleon_but_shipyard_accepts_it() -> void:
 	if dock == null or shipyard == null:
 		return
 	assert_true(world.is_unit_unlocked(PLAYER, &"unit.bombard_galleon"), "imperial unlocks Bombard Galleon")
+	# Dock/shipyard were spawned on dry fixed coordinates before map expansion;
+	# move them to valid shoreline sites so ship spawn checks can find water.
+	var dock_shore: Vector3 = _find_shore_dock_site(world, PLAYER)
+	var shipyard_shore: Vector3 = _find_shore_dock_site(world, PLAYER, [dock_shore])
+	assert_true(is_finite(dock_shore.x) and is_finite(shipyard_shore.x), "valid shoreline sites for dock and shipyard")
+	if not is_finite(dock_shore.x) or not is_finite(shipyard_shore.x):
+		return
+	dock.global_position = Vector3(dock_shore.x, dock.global_position.y, dock_shore.z)
+	shipyard.global_position = Vector3(shipyard_shore.x, shipyard.global_position.y, shipyard_shore.z)
 	var dock_result: Dictionary = world.request_train(PLAYER, dock.entity_id, &"unit.bombard_galleon")
 	assert_false(bool(dock_result.get("ok", false)), "dock rejects Bombard Galleon")
 	assert_eq(dock_result.get("reason"), &"cannot_train")
@@ -378,16 +387,17 @@ func test_models_and_gallery_include_five_new_ships() -> void:
 	assert_true(PlaceholderModelFactory.get_all_keys().size() >= 118, "at least the contract 118 gallery keys")
 
 
-func _find_shore_dock_site(world: SkirmishWorld) -> Vector3:
+func _find_shore_dock_site(world: SkirmishWorld, player_id: int = ENEMY, avoid: Array[Vector3] = []) -> Vector3:
 	var definition: MapDefinition = world.get_map_definition()
 	if definition == null:
 		return Vector3(INF, 0.0, 0.0)
 	var anchor: Vector3 = Vector3.ZERO
-	for building: BuildingEntity in world.get_buildings(ENEMY):
-		if building.definition != null and building.definition.building_id == &"building.campfire":
+	for building: BuildingEntity in world.get_buildings(player_id):
+		if building.definition != null and building.definition.building_id in [&"building.campfire", &"building.town_center"]:
 			anchor = building.global_position
-			break
-	PrerequisiteFixture.ensure_prerequisites(world, ENEMY, &"building.dock", anchor)
+			if building.definition.building_id == &"building.town_center":
+				break
+	PrerequisiteFixture.ensure_prerequisites(world, player_id, &"building.dock", anchor)
 	for offset: float in [1.5, 1.9, 2.3, 2.7]:
 		for step: int in range(48):
 			var angle: float = TAU * float(step) / 48.0
@@ -396,8 +406,15 @@ func _find_shore_dock_site(world: SkirmishWorld) -> Vector3:
 				definition.water_center.x + cos(angle) * radius, 0.0,
 				definition.water_center.y + sin(angle) * radius
 			)
-			var check: Dictionary = world.can_place_building(ENEMY, &"building.dock", candidate, false)
-			if bool(check.get("ok", false)):
+			var check: Dictionary = world.can_place_building(player_id, &"building.dock", candidate, false)
+			if not bool(check.get("ok", false)):
+				continue
+			var too_close: bool = false
+			for other: Vector3 in avoid:
+				if is_finite(other.x) and Vector2(candidate.x - other.x, candidate.z - other.z).length() < 5.0:
+					too_close = true
+					break
+			if not too_close:
 				return candidate
 	return Vector3(INF, 0.0, 0.0)
 

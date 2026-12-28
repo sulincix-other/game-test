@@ -107,6 +107,12 @@ const KNOWN_KEYS: Array[StringName] = [
 	&"unit.dune_lancer", &"unit.sandcaller",
 	&"building.field", &"building.dawnspire_sanctum", &"building.forgehold",
 	&"building.wardengrove_lodge", &"building.caravanserai",
+	# Building tier variants and wall gates.
+	&"building.barracks_veteran", &"building.barracks_elite",
+	&"building.archery_range_veteran", &"building.archery_range_elite",
+	&"building.stable_veteran", &"building.stable_elite",
+	&"building.wooden_gate", &"building.stone_gate",
+	&"building.reinforced_gate", &"building.great_gate",
 ]
 
 
@@ -576,6 +582,79 @@ static func _draw_building(img: Image, key: String) -> void:
 				Vector2(15, 18), Vector2(13, 9),
 			]), GOLD)
 			_rect(img, 21, 8, 6, 10, DARK)
+		"building.barracks_veteran":
+			_draw_building(img, "building.barracks")
+			_rect(img, 7, 4, 12, 3, STEEL)
+			_rect(img, 34, 4, 7, 3, STEEL)
+		"building.barracks_elite":
+			_draw_building(img, "building.barracks")
+			_rect(img, 7, 4, 12, 3, GOLD)
+			_disc(img, 24, 4, 2.6, GOLD)
+			_rect(img, 34, 4, 7, 3, GOLD)
+		"building.archery_range_veteran":
+			_draw_building(img, "building.archery_range")
+			_rect(img, 5, 40, 11, 3, STEEL)
+			_rect(img, 5, 35, 11, 3, STEEL)
+		"building.archery_range_elite":
+			_draw_building(img, "building.archery_range")
+			_rect(img, 5, 40, 11, 3, GOLD)
+			_disc(img, 10, 34, 3.0, GOLD)
+		"building.stable_veteran":
+			_draw_building(img, "building.stable")
+			_rect(img, 33, 39, 11, 3, STEEL)
+			_rect(img, 33, 34, 11, 3, STEEL)
+		"building.stable_elite":
+			_draw_building(img, "building.stable")
+			_rect(img, 33, 39, 11, 3, GOLD)
+			_disc(img, 38, 33, 3.0, GOLD)
+		"building.wooden_gate":
+			_rect(img, 8, 10, 32, 32, WOOD)
+			_rect(img, 13, 17, 9, 21, WOOD.lightened(0.15))
+			_rect(img, 26, 17, 9, 21, WOOD.lightened(0.15))
+			_frame(img, 8, 10, 32, 32, DARK, 2)
+			_line(img, Vector2(24, 12), Vector2(24, 40), DARK, 2.0)
+			_rect(img, 8, 8, 5, 6, WOOD.darkened(0.2))
+			_rect(img, 35, 8, 5, 6, WOOD.darkened(0.2))
+			_disc(img, 20, 28, 2.2, GOLD)
+			_disc(img, 28, 28, 2.2, GOLD)
+		"building.stone_gate":
+			_rect(img, 6, 12, 36, 30, STONE)
+			_frame(img, 6, 12, 36, 30, DARK, 2)
+			_rect(img, 7, 8, 6, 6, STONE)
+			_rect(img, 20, 8, 8, 6, STONE)
+			_rect(img, 35, 8, 6, 6, STONE)
+			_poly(img, PackedVector2Array([
+				Vector2(16, 42), Vector2(16, 27), Vector2(24, 19), Vector2(32, 27), Vector2(32, 42),
+			]), DARK)
+			_line(img, Vector2(21, 22), Vector2(21, 42), STEEL, 2.0)
+			_line(img, Vector2(24, 20), Vector2(24, 42), STEEL, 1.6)
+			_line(img, Vector2(27, 22), Vector2(27, 42), STEEL, 2.0)
+		"building.reinforced_gate":
+			_rect(img, 5, 13, 38, 29, STONE)
+			_frame(img, 5, 13, 38, 29, DARK, 2)
+			for crenel: int in range(4):
+				_rect(img, 6 + crenel * 10, 8, 6, 6, STONE)
+			_poly(img, PackedVector2Array([
+				Vector2(15, 42), Vector2(15, 28), Vector2(24, 20), Vector2(33, 28), Vector2(33, 42),
+			]), DARK)
+			_line(img, Vector2(20, 24), Vector2(20, 42), STEEL, 2.0)
+			_line(img, Vector2(24, 21), Vector2(24, 42), STEEL, 1.6)
+			_line(img, Vector2(28, 24), Vector2(28, 42), STEEL, 2.0)
+			_poly(img, PackedVector2Array([
+				Vector2(24, 3), Vector2(29, 7), Vector2(27, 12), Vector2(24, 14),
+				Vector2(21, 12), Vector2(19, 7),
+			]), GOLD)
+		"building.great_gate":
+			_rect(img, 4, 15, 40, 27, STONE)
+			_frame(img, 4, 15, 40, 27, GOLD, 1.6)
+			_poly(img, PackedVector2Array([Vector2(4, 16), Vector2(13, 5), Vector2(22, 16)]), RED)
+			_poly(img, PackedVector2Array([Vector2(26, 16), Vector2(35, 5), Vector2(44, 16)]), RED)
+			_poly(img, PackedVector2Array([
+				Vector2(17, 42), Vector2(17, 29), Vector2(24, 22), Vector2(31, 29), Vector2(31, 42),
+			]), DARK)
+			_line(img, Vector2(21, 26), Vector2(21, 42), GOLD, 1.8)
+			_line(img, Vector2(27, 26), Vector2(27, 42), GOLD, 1.8)
+			_disc(img, 24, 13, 3.0, GOLD)
 		_:
 			if not _draw_roster_building(img, key) and not _draw_expansion_building(img, key):
 				_draw_generic(img)

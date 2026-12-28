@@ -200,7 +200,10 @@ func test_request_move_livestock_validation_and_feedback() -> void:
 	assert_true(feed.has([PLAYER, "Move destination is outside the battlefield.", true]),
 		"out-of-bounds destination feedback")
 	# Carried sheep and carcasses cannot be driven.
-	assert_true(world.request_carry_sheep(PLAYER, _ids([_first_worker(world, PLAYER).entity_id]), own.entity_id))
+	var carrier_worker: SkirmishUnitEntity = _first_worker(world, PLAYER)
+	carrier_worker.global_position = own.global_position + Vector3(1.5, 0.0, 0.0)
+	world.snap_unit_to_ground(carrier_worker)
+	assert_true(world.request_carry_sheep(PLAYER, _ids([carrier_worker.entity_id]), own.entity_id))
 	var carried: bool = false
 	for _step: int in range(80):
 		world.advance(0.1)
@@ -210,7 +213,7 @@ func test_request_move_livestock_validation_and_feedback() -> void:
 	assert_true(carried, "worker picked up the sheep")
 	assert_false(world.request_move_livestock(PLAYER, _ids([own.entity_id]), target),
 		"carried sheep cannot be driven")
-	world.request_stop(PLAYER, _ids([_first_worker(world, PLAYER).entity_id]))
+	world.request_stop(PLAYER, _ids([carrier_worker.entity_id]))
 	assert_true(own.is_carried() == false or own.get_carrier() != null, "stop drops the carried sheep")
 	var carcass: ResourceNodeEntity = _spawn_sheep(world, arena + Vector3(-2.0, 0.0, -2.0), PLAYER)
 	world._apply_damage_to_entity(carcass, 9999.0, null)

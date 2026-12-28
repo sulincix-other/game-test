@@ -345,7 +345,18 @@ func test_request_move_and_stop_validate_and_spread_units() -> void:
 	assert_greater(_planar(targets[0], targets[2]), 0.8)
 	for target: Vector3 in targets:
 		assert_true(world.get_bounds().has_point(Vector2(target.x, target.z)))
-	_simulate(world, 8.0)
+	var travel_guard: float = 0.0
+	while travel_guard < 30.0:
+		var all_arrived: bool = true
+		for entity_id: int in ids:
+			var unit: SkirmishUnitEntity = world.get_unit_by_id(entity_id)
+			if unit.get_worker_task() != &"idle" or unit.is_moving():
+				all_arrived = false
+				break
+		if all_arrived:
+			break
+		world.advance(0.1)
+		travel_guard += 0.1
 	for index: int in range(ids.size()):
 		var unit: SkirmishUnitEntity = world.get_unit_by_id(ids[index])
 		assert_eq(unit.get_worker_task(), &"idle", "unit idles on arrival")
@@ -1240,9 +1251,9 @@ func test_farmer_and_miner_gather_faster_than_generic() -> void:
 	var generic_wood: Dictionary = await _gather_probe(&"", &"wood", 6.0)
 	var farmer_wood: Dictionary = await _gather_probe(&"worker.farmer", &"wood", 6.0)
 	var miner_wood: Dictionary = await _gather_probe(&"worker.miner", &"wood", 6.0)
-	var generic_stone: Dictionary = await _gather_probe(&"", &"stone", 6.0)
-	var farmer_stone: Dictionary = await _gather_probe(&"worker.farmer", &"stone", 6.0)
-	var miner_stone: Dictionary = await _gather_probe(&"worker.miner", &"stone", 6.0)
+	var generic_stone: Dictionary = await _gather_probe(&"", &"stone", 10.0)
+	var farmer_stone: Dictionary = await _gather_probe(&"worker.farmer", &"stone", 10.0)
+	var miner_stone: Dictionary = await _gather_probe(&"worker.miner", &"stone", 10.0)
 	var generic_gold: Dictionary = await _gather_probe(&"", &"gold", 6.0)
 	var miner_gold: Dictionary = await _gather_probe(&"worker.miner", &"gold", 6.0)
 	var builder_wood: Dictionary = await _gather_probe(&"worker.builder", &"wood", 6.0)
@@ -2028,12 +2039,13 @@ func test_wall_upgrade_chain_and_upgrade_only_rejected() -> void:
 	assert_almost_eq(world.get_upgrade_time(wall.entity_id), 0.0)
 	assert_eq(world.can_upgrade_building(PLAYER, wall.entity_id), {"ok": false, "reason": &"no_upgrade"})
 	assert_eq(world.request_upgrade_building(PLAYER, wall.entity_id), {"ok": false, "reason": &"no_upgrade"})
-	# Other authored buildings still carry no upgrade.
-	for building_id: StringName in [&"building.barracks", &"building.campfire", &"building.blacksmith"]:
+	# Tiered production buildings now upgrade; non-tier buildings still carry no upgrade.
+	for building_id: StringName in [&"building.campfire", &"building.blacksmith", &"building.house"]:
 		var definition: BuildingDefinition = world.get_building_definition(building_id)
 		assert_eq(definition.upgrades_to, &"")
 		assert_true(definition.buildable)
 		assert_false(definition.blocks_movement)
+	assert_eq(world.get_building_definition(&"building.barracks").upgrades_to, &"building.barracks_veteran")
 
 func test_destroyed_mid_upgrade_loses_upgrade_without_refund_or_signal() -> void:
 	var world: SkirmishWorld = await _create_world()

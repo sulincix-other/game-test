@@ -15,16 +15,16 @@ func test_ship_definitions_load_validate_and_match_contract_table() -> void:
 	assert_true(UnitDefinition.VALID_ROLES.has(&"naval"), "VALID_ROLES includes naval")
 	assert_eq(UnitDefinition.VALID_MOVEMENT_DOMAINS, [&"land", &"naval"] as Array[StringName])
 	var expected: Dictionary = {
-		&"unit.fishing_boat": [&"unit.fishing_boat", "Fishing Boat", &"worker", 110.0, 4.2, 0.0, 1.5, 1.5, 50, 0, 20, 0, 12.0, 1],
-		&"unit.war_galley": [&"unit.war_galley", "War Galley", &"naval", 260.0, 5.0, 20.0, 7.0, 1.15, 90, 0, 40, 20, 22.0, 2],
-		&"unit.ram_ship": [&"unit.ram_ship", "Ram Ship", &"naval", 340.0, 5.6, 32.0, 1.6, 1.5, 150, 0, 55, 25, 20.0, 2],
-		&"unit.fire_ship": [&"unit.fire_ship", "Fire Ship", &"naval", 190.0, 5.8, 14.0, 4.2, 0.8, 95, 0, 50, 30, 24.0, 2],
-		&"unit.flagship": [&"unit.flagship", "Flagship", &"naval", 480.0, 4.6, 36.0, 8.0, 1.3, 140, 0, 80, 40, 32.0, 3],
-		&"unit.scout_skiff": [&"unit.scout_skiff", "Scout Skiff", &"naval", 130.0, 7.4, 9.0, 5.5, 1.0, 60, 0, 20, 10, 12.0, 1],
-		&"unit.merchant_cog": [&"unit.merchant_cog", "Merchant Cog", &"naval", 180.0, 4.8, 6.0, 4.5, 1.4, 70, 0, 35, 15, 18.0, 2],
-		&"unit.ballista_galley": [&"unit.ballista_galley", "Ballista Galley", &"naval", 230.0, 4.5, 30.0, 10.5, 2.0, 110, 30, 60, 25, 28.0, 3],
-		&"unit.turtle_ship": [&"unit.turtle_ship", "Turtle Ship", &"naval", 460.0, 4.2, 24.0, 2.2, 1.4, 120, 50, 55, 25, 30.0, 3],
-		&"unit.bombard_galleon": [&"unit.bombard_galleon", "Bombard Galleon", &"naval", 420.0, 4.3, 44.0, 9.5, 2.4, 150, 60, 90, 40, 36.0, 4],
+		&"unit.fishing_boat": [&"unit.fishing_boat", "Fishing Boat", &"worker", 110.0, 4.2, 0.0, 1.5, 1.5, 50, 0, 0, 0, 11.0, 1],
+		&"unit.war_galley": [&"unit.war_galley", "War Galley", &"naval", 260.0, 5.0, 20.0, 7.0, 1.15, 70, 0, 35, 0, 20.0, 2],
+		&"unit.ram_ship": [&"unit.ram_ship", "Ram Ship", &"naval", 340.0, 5.6, 32.0, 1.6, 1.5, 90, 0, 40, 0, 20.0, 2],
+		&"unit.fire_ship": [&"unit.fire_ship", "Fire Ship", &"naval", 190.0, 5.8, 14.0, 4.2, 0.8, 65, 0, 40, 0, 22.0, 2],
+		&"unit.flagship": [&"unit.flagship", "Flagship", &"naval", 560.0, 4.6, 36.0, 8.0, 1.3, 110, 0, 70, 0, 30.0, 3],
+		&"unit.scout_skiff": [&"unit.scout_skiff", "Scout Skiff", &"naval", 130.0, 7.4, 9.0, 5.5, 1.0, 40, 0, 15, 0, 11.0, 1],
+		&"unit.merchant_cog": [&"unit.merchant_cog", "Merchant Cog", &"naval", 180.0, 4.8, 6.0, 4.5, 1.4, 50, 0, 20, 0, 16.0, 2],
+		&"unit.ballista_galley": [&"unit.ballista_galley", "Ballista Galley", &"naval", 230.0, 4.5, 30.0, 10.5, 2.0, 85, 0, 45, 0, 26.0, 3],
+		&"unit.turtle_ship": [&"unit.turtle_ship", "Turtle Ship", &"naval", 460.0, 4.2, 24.0, 2.2, 1.4, 100, 0, 60, 0, 28.0, 3],
+		&"unit.bombard_galleon": [&"unit.bombard_galleon", "Bombard Galleon", &"naval", 420.0, 4.3, 44.0, 9.5, 2.4, 120, 0, 80, 0, 32.0, 4],
 	}
 	for ship_id: StringName in SHIP_IDS:
 		var definition: UnitDefinition = units.get(ship_id) as UnitDefinition
@@ -91,11 +91,11 @@ func test_dock_definition_requires_water_trains_ships_and_drops_food() -> void:
 	assert_eq(dock.building_id, &"building.dock")
 	assert_eq(dock.display_name, "Dock")
 	assert_eq(dock.model_key, &"building.dock")
-	assert_almost_eq(dock.max_health, 520.0)
-	assert_eq(dock.footprint, Vector2(2.8, 2.0))
-	assert_eq(dock.get_cost(), {"wood": 120, "stone": 30, "gold": 0})
+	assert_almost_eq(dock.max_health, 480.0)
+	assert_eq(dock.footprint, Vector2(3.3, 2.2))
+	assert_eq(dock.get_cost(), {"wood": 100, "stone": 0, "gold": 0})
 	assert_eq(dock.get_cost().get("food", 0), 0)
-	assert_almost_eq(dock.build_time_seconds, 20.0)
+	assert_almost_eq(dock.build_time_seconds, 22.0)
 	assert_eq(dock.population_bonus, 4)
 	assert_true(dock.requires_water, "dock requires shoreline")
 	assert_true(dock.buildable)

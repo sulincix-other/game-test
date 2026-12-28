@@ -276,7 +276,7 @@ func test_kill_building_site_xp_levelup_stats_and_award_gates() -> void:
 	)
 	assert_eq(world.award_hero_xp(PLAYER, 25, &"refund").get("reason"), &"invalid_source")
 	assert_eq(world.award_hero_xp(PLAYER, 25, &"cheat").get("reason"), &"invalid_source")
-	assert_eq(world.award_hero_xp(99, 25, &"kill_unit").get("reason"), &"no_hero")
+	assert_eq(world.award_hero_xp(99, 25, &"kill_unit").get("reason"), &"eliminated", "inactive/unknown player ids reject as eliminated before hero lookup")
 	(world.get("_eliminated_players") as Dictionary)[PLAYER] = true
 	assert_eq(world.award_hero_xp(PLAYER, 25, &"objective").get("reason"), &"eliminated")
 	(world.get("_eliminated_players") as Dictionary).erase(PLAYER)

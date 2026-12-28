@@ -195,3 +195,47 @@ New executable script `tools/run_fast_checks.sh` (bash `set -euo pipefail`):
    filter, and the deferred balance loop (run once after HERO-RPG lands).
 4. Optionally run the manual `release-smoke` workflow dispatch once on GitHub to verify
    template download/fallback behavior in the hosted runner (not runnable locally as CI).
+
+## 8. Stale-fixture cleanup wave (2026-12-28, non-map suites)
+
+Every listed suite was captured ONCE in a baseline batch; only failing methods were rerun
+with `SUITES=... TEST_FILTER=... godot --headless --path . --script res://tests/run_suites.gd`.
+No map files/data/tests owned by `MAP-ARCHETYPES-CONFIG` were touched.
+
+| Suite / method | Initial failure (baseline) | Cause / fix | Status |
+|---|---|---|---|
+| `tests/unit/test_roster_expansion.gd::test_age_gating_matrix_for_new_roster` | Imperial unlocked units 60 vs 61 | Derive shared roster counts from registry minus nation-unique ids (61 units / 42 buildings). | **FIXED** (targeted rerun PASS) |
+| `tests/unit/test_roster_expansion.gd::test_grand_bastion_upgrade_chain_stats_and_gating` | Target HP 46.8 instead of 60 before range shot | Fixture placed target at tower +X, which could land inside Town Center defensive range on the expanded map. Target now placed outward along camp->tower axis using the definition's `attack_range` +/-0.5. | **FIXED** (targeted rerun PASS) |
+| `tests/unit/test_roster_wave2.gd` (11 tests) | None in baseline | Already fixed by earlier ECONOMY/roster work; no edit. | **VERIFIED PASS** (baseline only) |
+| `tests/unit/test_ages.gd` (5 methods) | Age costs/times 42/38/50, old wood/stone costs, missing gates in unlocked buildings | `EXPECTED_AGES` updated to current food-priced costs (`{food:250}`, `{gold:70,food:180}`, `{gold:180,food:240}`), times 45/48/65, Gate unlocks added; service timing tests derive `research_time` from definitions; checked helper grep count comment corrected. | **FIXED** (5/5 targeted rerun PASS) |
+| `tests/unit/test_skirmish_ages.gd::test_feudal_advance...`, `::test_castle_advance...`, `::test_imperial_advance...` | Counts 26/12, 52/17, 60/20 | Updated cumulative counts to 27/13, 53/19, 61/22; unlock checks include transport ship, expansion ships, gates, `tech.reinforced_transports`/`tech.armored_transports`. | **FIXED** (3/3 targeted rerun PASS) |
+| `tests/unit/test_skirmish_ages.gd::test_ai_reaches_feudal_deterministically_and_keeps_playing` | No research/Castle within 720 s | AI economy pacing/host plan issue; not weakened by lowering assertions. Deferred (see below). | **DEFERRED (AI/economy pacing)** |
+| `tests/unit/test_ship_expansion.gd::test_new_ship_definitions_match_contract_table` | Stale expansion ship costs/train times/trade | Table updated to current authored data (40/15/11s etc.; cog trade 0.35). | **FIXED** (targeted rerun PASS) |
+| `tests/unit/test_ship_expansion.gd::test_dock_cannot_train_bombard_galleon_but_shipyard_accepts_it` | `no_spawn_space` for dock/shipyard training | Fixed dry coordinates (1,1)/(4,1) replaced by valid shoreline sites found via `_find_shore_dock_site` (player-aware, avoids overlap). | **FIXED** (targeted rerun PASS) |
+| `tests/unit/test_naval.gd::test_ship_definitions_load_validate_and_match_contract_table` | Stale base/ship costs, flagship HP 480, iron/food columns | Expected table updated to current data (fishing boat 50w, war galley 70/35, ram 90/40, fire 65/40, flagship 560 HP/110/70/30s, expansion hulls). | **FIXED** (targeted rerun PASS) |
+| `tests/unit/test_naval.gd::test_dock_definition_requires_water_trains_ships_and_drops_food` | Dock HP 520 -> 480, footprint 2.8x2.0 -> 3.3x2.2, cost 120/30 -> 100/0, time 20 -> 22 | Expectations updated to current `data/buildings/dock.tres`; train list contract unchanged. | **FIXED** (targeted rerun PASS) |
+| `tests/unit/test_skirmish_hud_icons.gd::test_registry_content_keys_are_known_and_have_distinct_dedicated_icons` | 6 tier building keys + 4 gate keys missing/fallback-duplicate | **Production gap** in `scripts/presentation/skirmish/skirmish_hud_icons.gd`: added KNOWN_KEYS entries and dedicated procedural glyphs for Veteran/Elite Barracks/Archery Range/Stable and Wooden/Stone/Reinforced/Great Gates (test contract not weakened). | **FIXED (production presentation fix)** (targeted rerun PASS) |
+| `tests/unit/test_skirmish_drill.gd` (2 methods) | Old wood/gold drill costs, missing food keys, old train durations, food-only cheaper check | Cost/time expectations updated to current definitions; `get_drill_cost` checks all 4 resource kinds and food-only units for discount; production-service test derives militia duration from definition. | **FIXED** (2/2 targeted rerun PASS) |
+| `tests/integration/test_livestock_control.gd::test_request_move_livestock_validation_and_feedback` | Worker did not reach sheep within 8 s | Arena on expanded map is far from player spawn; fixture teleports the carrier worker next to the target sheep before the carry order. | **FIXED** (targeted rerun PASS) |
+| `tests/integration/test_skirmish_field.gd` (2 methods) | Field wood 50 vs 40 (and follow-on wood math) | Derived build/replant wood from `BuildingDefinition` and Farmer fee from specialization definition. | **FIXED** (2/2 targeted rerun PASS) |
+| `tests/integration/test_hero_rpg_world.gd::test_kill_building_site_xp_levelup_stats_and_award_gates` | Player 99 expected `no_hero`, got `eliminated` | Current gate precedence rejects inactive/unknown players as `eliminated` before hero lookup; expectation/message updated. | **FIXED** (targeted rerun PASS) |
+| `tests/integration/test_network_skirmish_match.gd::test_shared_hud_selection_commands_inspect_and_intents` | Wall line positions size 2 vs 3 | Tile-wall planner emits all cells between endpoints; assertion now compares sent positions to `input.get_wall_points()` (>2). | **FIXED** (targeted rerun PASS) |
+| `tests/integration/test_skirmish_net_sync.gd::test_extended_command_codec_matrix` | Matrix missing 29th action `garrison_alarm` | Added valid `garrison_alarm` request entry; codec unchanged. | **FIXED** (targeted rerun PASS) |
+| `tests/integration/test_skirmish_net_sync.gd::test_fog_interest_hides_enemy_bytes_and_reveals_scout` | Resource node not explored; scout reveals no enemy entity | Map/fog layout dependent; deferred to MAP wave. | **DEFERRED (map/fog)** |
+| `tests/integration/test_skirmish_world.gd::test_farmer_and_miner_gather_faster_than_generic` | 6 s stone probe rounded 3 vs 3 | Extended stone probe window to 10 s so the authored 0.8 vs 0.64 rate difference is measurable. | **FIXED** (targeted rerun PASS) |
+| `tests/integration/test_skirmish_world.gd::test_request_move_and_stop_validate_and_spread_units` | Units still moving after 8 s (expanded map distance) | Wait loop now advances until all units arrive (max 30 s) instead of fixed 8 s; arrival/spread assertions unchanged. | **FIXED** (targeted rerun PASS) |
+| `tests/integration/test_skirmish_world.gd::test_wall_upgrade_chain_and_upgrade_only_rejected` | Barracks expected `upgrades_to == ""` | Tiered Barracks now upgrades to `building.barracks_veteran`; non-tier examples switched to campfire/blacksmith/house and explicit Barracks tier assertion added. | **FIXED** (targeted rerun PASS) |
+| `tests/integration/test_nation_world.gd` (6 methods) | Stale building HP bases (500/520/unique), gathered stone exact counts, agriculture food cost, research timings, counter-tag damage on archer vs swordsman, Feudal sanctum probe position | HP derived from current building definitions; stone gather checks relative + cargo; research funding includes food and finish times derive from `research_time`; ranged damage derives from `CounterRules.get_counter_multiplier`; Feudal positions re-probed with actual 3.3 footprint sanctum. Also fixed `%` formatting typo in assertion message. | **FIXED** (6/6 targeted rerun PASS, no ERROR lines) |
+| `tests/integration/test_skirmish_world.gd::test_ai_gathers_builds_trains_and_attacks_through_public_intents` | AI completed only Resource Camp + Farm by 250 s; no Barracks/drill/attack | Map/economy/AI pacing dependent; no assertion weakening. Deferred to MAP/AI. | **DEFERRED (map/AI pacing)** |
+| `tests/integration/test_skirmish_world.gd::test_ai_specialization_sequence_is_deterministic` | 12 s resource snapshot mismatch (food 100 vs 110) | Map-distance/resource timing dependent. Deferred. | **DEFERRED (map/AI pacing)** |
+| `tests/integration/test_skirmish_world.gd::test_scenario_setup_players_resources_and_nodes` | Old 64x58 bounds, 1600 HP, 55 nodes, forest/tree counts | Map baseline/layout owned by MAP wave. Deferred. | **DEFERRED (map)** |
+| `tests/integration/test_skirmish_hud_contextual.gd`, `test_field_state.gd`, worker specialization suites, `test_skirmish_hud_roster.gd` | None in baseline | No edits needed. | **VERIFIED PASS (baseline only)** |
+
+Not rerun in this wave (map-owned/deferred; baseline not recaptured here):
+`test_skirmish_hud_resource_panel.gd` (seed/map name), `test_skirmish_match.gd` (minimap
+blip/bounds), `test_trader_delivery_world.gd` (worker stuck on map node/nav), plus all
+MAP-ARCHETYPES-CONFIG map suites. Exact baseline suite runs executed once this wave:
+unit group (14 declared paths, 13 loaded + 1 non-existent path in wrong folder) `92 tests,
+19 failed`; integration group A `40 tests, 7 failed`; integration group B `46 tests, 12 failed`.
+End-of-wave `tools/run_content_validation.gd` and `tests/unit/test_code_hygiene.gd` run once
+(last) — see handoff report for exact results.

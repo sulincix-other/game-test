@@ -495,8 +495,10 @@ func test_age_gating_matrix_for_new_roster() -> void:
 		var food_after: int = int(world.get_player_resources(PLAYER)["food"])
 		assert_eq(food_before - food_after, int(_unit_row(unit_id)["food"]), "food spent on %s" % String(unit_id))
 	assert_true(world.is_building_unlocked(PLAYER, &"building.grand_bastion"))
-	assert_eq(world.get_unlocked_unit_ids(PLAYER).size(), 60)
-	assert_eq(world.get_unlocked_building_ids(PLAYER).size(), 42)
+	var expected_shared_units: int = SkirmishContentRegistry.get_unit_definitions().size() - NationRegistry.get_all_unique_unit_ids().size()
+	var expected_shared_buildings: int = SkirmishContentRegistry.get_building_definitions().size() - NationRegistry.get_all_unique_building_ids().size()
+	assert_eq(world.get_unlocked_unit_ids(PLAYER).size(), expected_shared_units)
+	assert_eq(world.get_unlocked_building_ids(PLAYER).size(), expected_shared_buildings)
 func test_grand_bastion_upgrade_chain_stats_and_gating() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_advance_age_public(world, PLAYER, 3)
@@ -560,7 +562,18 @@ func test_grand_bastion_upgrade_chain_stats_and_gating() -> void:
 	assert_not_null(enemy_militia)
 	if enemy_militia == null:
 		return
-	enemy_militia.global_position = Vector3(tower.global_position.x + 12.0, enemy_militia.global_position.y, tower.global_position.z)
+	# Place the target outward from the camp along the camp->tower axis so it is
+	# not also inside the Town Center's defensive range.
+	var outward: Vector3 = tower.global_position - camp.global_position
+	outward.y = 0.0
+	if outward.length_squared() < 0.01:
+		outward = Vector3.RIGHT
+	outward = outward.normalized()
+	var bastion_range: float = float(grand_def.attack_range)
+	var out_of_range_pos: Vector3 = tower.global_position + outward * (bastion_range + 0.5)
+	var in_range_pos: Vector3 = tower.global_position + outward * (bastion_range - 0.5)
+	enemy_militia.global_position = Vector3(out_of_range_pos.x, enemy_militia.global_position.y, out_of_range_pos.z)
+	assert_almost_eq(enemy_militia.get_health(), enemy_militia.get_max_health(), 0.01, "target starts at full health")
 	var pop_before: Dictionary = world.get_population(PLAYER)
 	var start_res: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.request_upgrade_building(PLAYER, tower.entity_id), {"ok": true, "reason": &"ok"})
@@ -586,14 +599,15 @@ func test_grand_bastion_upgrade_chain_stats_and_gating() -> void:
 	assert_eq(int(pop_after["used"]), int(pop_before["used"]))
 	assert_eq(int(pop_after["cap"]), int(pop_before["cap"]) + 1, "Grand Bastion pop bonus +3 vs Ballista Tower +2")
 	world.advance(1.0)
-	assert_almost_eq(enemy_militia.get_health(), 60.0, 0.01, "Grand Bastion range 11.5 does not reach 12.0")
-	enemy_militia.global_position = Vector3(tower.global_position.x + 11.0, enemy_militia.global_position.y, tower.global_position.z)
+	var target_max_health: float = enemy_militia.get_max_health()
+	assert_almost_eq(enemy_militia.get_health(), target_max_health, 0.01, "Grand Bastion range %.1f does not reach %.1f" % [bastion_range, bastion_range + 0.5])
+	enemy_militia.global_position = Vector3(in_range_pos.x, enemy_militia.global_position.y, in_range_pos.z)
 	world.advance(0.1)
 	var expected_damage: float = float(expected_stats["attack_damage"])
 	assert_almost_eq(expected_damage, 50.6, 0.01, "46 base x1.1 Imperial tower damage")
-	assert_almost_eq(enemy_militia.get_health(), 60.0 - expected_damage, 0.01, "Grand Bastion fires 46 damage")
+	assert_almost_eq(enemy_militia.get_health(), target_max_health - expected_damage, 0.01, "Grand Bastion fires 46 damage")
 	world.advance(0.5)
-	assert_almost_eq(enemy_militia.get_health(), 60.0 - expected_damage, 0.01, "0.85s attack interval respected")
+	assert_almost_eq(enemy_militia.get_health(), target_max_health - expected_damage, 0.01, "0.85s attack interval respected")
 	world.advance(0.4)
 	assert_false(enemy_militia.is_alive(), "second shot kills the militia")
 
