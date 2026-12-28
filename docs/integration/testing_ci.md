@@ -277,3 +277,16 @@ Deferred / not run:
 End-of-wave checks (run once, last): `tools/run_content_validation.gd` → `RESULT: PASSED
 (0 error(s), 0 warning(s))`, 216 resources loaded, 9 registries (172 entries);
 `tests/unit/test_code_hygiene.gd` → `SUITES: 4 tests, 0 failed`.
+
+## 10. Map-generation sweep fixture decision (2026-12-31)
+
+`tests/unit/test_multiplayer_map_generation.gd` was carried uncommitted from the map-load
+performance wave. After MAP-ISLAND-EXPAND (4× area), the original all-presets × 7-seeds ×
+all-counts sweep became impractical (even the reduced single-seed/capacity version takes ~54 s;
+full sweep would take minutes per changed run). Decision: keep this suite as a fast
+representative sweep (one production seed 317 at capacity per preset + determinism, sanitize,
+authored-base, open-field and resource-multiplier checks), rename its sweep method honestly,
+update stale lake-radius comment (duel 8.4–10.4, huge 10.4–12.8), and rely on
+`test_map_count_expansion.gd` + `tests/integration/test_map_coverage.gd` for broad
+archetype/preset/count coverage. Targeted run of this suite once after comment/method-name
+update: **6/6 PASS in ~54 s**.
