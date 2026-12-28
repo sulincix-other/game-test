@@ -3,14 +3,14 @@
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı
 > analiz et." · test rule: run only targeted tests; when one fails, rerun **only the failing test**.
-> Rev 28 — expanded **28-category** rubric, snapshot **79.6 / 100** (see `docs/PROJECT_SCORECARD.md`).
+> Rev 29 — expanded **28-category** rubric, snapshot **80.1 / 100** (see `docs/PROJECT_SCORECARD.md`).
 
 ## 0a. Lowest-score-first priority queue (Rev 28)
 
-Scores: **#7 Hero RPG 55** · **#25 Performance 62** · **#28 Release/docs 64** · **#27 Testing/CI 66** ·
-**#23 Accessibility 68** · #8 AI 70 · #21 Audio 70 · #24 Controls 72 · #20 Onboarding 74 ·
-#22 Feedback 76 · #4 Balance 78 · #12 Lobby 78 · #14 Security 78 · #11 Network match 80 ·
-#26 Architecture 82 · #1/#5/#9/#19 84 · #2/#3/#6/#10/#16 86 · #13 88 · #18 90 · #15/#17 94.
+Scores: **#7 Hero RPG 55** · **#25 Performance 62** · **#27 Testing/CI 66** · **#23 Accessibility 68** ·
+#8 AI 70 · #21 Audio 70 · #24 Controls 72 · #20 Onboarding 74 · #22 Feedback 76 · #4 Balance 78 ·
+#12 Lobby 78 · #14 Security 78 · #11 Network match 80 · #26 Architecture 80 · #28 Release/docs 80 ·
+#1/#5/#9/#19 84 · #2/#3/#6/#10/#16 86 · #13 88 · #18 90 · #15/#17 94.
 
 ### Wave A — active (weakest first)
 
@@ -28,12 +28,7 @@ Scores: **#7 Hero RPG 55** · **#25 Performance 62** · **#28 Release/docs 64** 
   - Fix measured 4p/8p tick + snapshot budget failures; reduce map generation/lobby prewarm hitch (~3s);
     profile A* pathfinding at 100–200 units; add CI-friendly perf regression check/report.
   - No unverified claims; numbers + logs committed to docs.
-- [ ] **#28 RELEASE/DOCS (64, w3) — DOCS-TRUTH**
-  - Truth-reset README, docs/GAME_DESIGN.md, TECHNICAL_DESIGN.md, NETWORKING.md, TESTING.md; counts/systems
-    match repo (68 units, 40 buildings, 4 ages, 20 techs, 7 heroes, 16 abilities, 8 relics, unlimited matches,
-    28-cat rubric, unified HUD, Multiplayer button).
-  - Clean-checkout/quick-start verification (fresh worktree import + boot smoke), Windows runtime smoke
-    policy/CI path, release checklist/known limitations/changelog/versioning/signing decision.
+- [x] **#28 RELEASE/DOCS (64→80, w3) — DOCS-TRUTH COMPLETE `e56ec20`:** truth-reset core docs + RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG; clean-checkout import+boot PASS; `SMOKE_REBUILD=0` RELEASE SMOKE PASSED. Remaining to 100: Windows runtime smoke / CI release artifact pipeline, installer/signing docs finalized.
 - [ ] **#27 TESTING/CI (66, w3) — TEST-CI**
   - Fix known stale/failing fixtures (`test_auto_attack_world`, `test_skirmish_world`,
     `test_fog_exploration_world`, `test_skirmish_hud_resource_panel`, `test_skirmish_match`); rerun only failing
