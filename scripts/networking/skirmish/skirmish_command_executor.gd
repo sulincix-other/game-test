@@ -63,7 +63,7 @@ static func execute(world: SkirmishWorld, slot: int, action: StringName, params:
 			return bool(advanced.get("ok", false))
 		&"upgrade_building":
 			var upgraded: Dictionary = world.request_upgrade_building(
-				slot, int(params["building_entity_id"]), params["target_id"] as StringName
+				slot, int(params["building_entity_id"]), params.get("target_id", &"") as StringName
 			)
 			return bool(upgraded.get("ok", false))
 		&"cancel_construction":
@@ -155,7 +155,7 @@ static func execute(world: SkirmishWorld, slot: int, action: StringName, params:
 			var recalled: Dictionary = world.request_recall_hero(slot)
 			return bool(recalled.get("ok", false))
 		&"hero_toggle_mount":
-			var mount_result: Dictionary = world.request_hero_toggle_mount(slot, int(params["hero_entity_id"]))
+			var mount_result: Dictionary = world.request_hero_toggle_mount(slot, int(params.get("hero_entity_id", 0)))
 			return bool(mount_result.get("ok", false))
 		&"garrison_alarm":
 			var garrison_ids: Array[int] = []

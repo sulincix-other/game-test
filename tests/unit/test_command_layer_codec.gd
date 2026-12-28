@@ -27,7 +27,8 @@ func test_new_actions_sanitize_and_normalize_defaults() -> void:
 	var plain_move: Dictionary = SkirmishCommandCodec.sanitize(_req({
 		"action": "move", "entity_ids": [3], "destination": Vector3(1, 0, 3),
 	}))
-	assert_eq(plain_move.get("formation"), &"", "omitted formation defaults to empty (world preference)")
+	assert_eq(plain_move.get("formation", &""), &"", "omitted formation defaults to empty (world preference)")
+	assert_false(plain_move.has("formation"), "default formation key is omitted canonically")
 	assert_false(bool(plain_move.get("queued", true)), "omitted queued defaults to false")
 	var attack: Dictionary = SkirmishCommandCodec.sanitize(_req({
 		"action": "attack", "unit_ids": [3], "target_entity_id": 9, "queued": true,

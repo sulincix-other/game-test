@@ -50,6 +50,17 @@ static func is_valid_token(raw: String) -> bool:
 	return true
 
 
+## Constant-time comparison for already-validated reconnect tokens (avoids
+## short-circuit timing differences when diffing bearer tokens).
+static func tokens_equal(a: String, b: String) -> bool:
+	if a.length() != b.length():
+		return false
+	var diff: int = 0
+	for index: int in range(a.length()):
+		diff |= a.unicode_at(index) ^ b.unicode_at(index)
+	return diff == 0
+
+
 ## Absolute deadline (ms clock) for a grace window starting at [param now_ms].
 static func deadline_ms(now_ms: int, grace_seconds: float) -> int:
 	var grace: float = sanitize_grace_seconds(grace_seconds)

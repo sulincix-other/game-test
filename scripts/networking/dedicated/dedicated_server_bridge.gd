@@ -529,7 +529,7 @@ func submit_skirmish_ack(room_id: String, seq: int) -> void:
 	if not is_server_side() or not is_valid_room_id(room_id) or seq <= 0 or seq > SkirmishSnapshot.MAX_ID:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
-	if sender > 0:
+	if sender > 0 and is_peer_known(sender):
 		skirmish_ack_requested.emit(sender, room_id, seq)
 
 

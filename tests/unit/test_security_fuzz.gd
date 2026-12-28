@@ -745,6 +745,14 @@ func test_names_rooms_reconnect_pause_and_transport_guard_hardening() -> void:
 		assert_eq(registry.resume_session(bad_token, 30, "Mallory")["error"], RoomRegistry.ERROR_INVALID_TOKEN)
 	assert_eq(registry.resume_session(VALID_TOKEN, 0, "Mallory")["error"], RoomRegistry.ERROR_INVALID_PEER)
 	assert_eq(registry.resume_session(VALID_TOKEN, -1, "Mallory")["error"], RoomRegistry.ERROR_INVALID_PEER)
+	assert_true(ReconnectPolicy.tokens_equal(VALID_TOKEN, VALID_TOKEN))
+	assert_false(ReconnectPolicy.tokens_equal(VALID_TOKEN, ""))
+	assert_false(ReconnectPolicy.tokens_equal(VALID_TOKEN, VALID_TOKEN.substr(0, 31)))
+	for index: int in range(VALID_TOKEN.length()):
+		var replacement: String = "0" if VALID_TOKEN[index] != "0" else "1"
+		var variant: String = VALID_TOKEN.substr(0, index) + replacement + VALID_TOKEN.substr(index + 1)
+		assert_true(ReconnectPolicy.is_valid_token(variant))
+		assert_false(ReconnectPolicy.tokens_equal(VALID_TOKEN, variant), "token diff at index %d detected" % index)
 	var host_id: int = 11
 	var guest_join: Dictionary = registry.join_room(20, "Bob", String(room["room_id"]))
 	assert_true(bool(guest_join["ok"]))
@@ -772,6 +780,9 @@ func test_names_rooms_reconnect_pause_and_transport_guard_hardening() -> void:
 	assert_eq(registry.resume_session(token_b, 50, "Late")["error"], RoomRegistry.ERROR_RECONNECT_EXPIRED)
 	assert_false(registry.apply_ai_takeover(30).get("ok", false), "takeover cannot fire twice")
 	assert_eq(registry.resume_session(token_b, 50, "Late")["error"], RoomRegistry.ERROR_RECONNECT_EXPIRED)
+	# Expired tokens are cleared when the room finishes/closes (no room leak).
+	assert_true(registry.finish_match(String(room["room_id"]), host_id)["ok"])
+	assert_eq(registry.resume_session(token_b, 60, "AfterFinish")["error"], RoomRegistry.ERROR_INVALID_TOKEN)
 
 	# Pause-state defensive sanitizing: wrong types, non-finite clocks, control
 	# labels and oversized lists all truncate/clamp safely.
@@ -914,11 +925,14 @@ func test_dedicated_config_duel_bridge_ack_limiter_and_random_corpus() -> void:
 	add_root_node(server)
 	var ack_limiter: CommandRateLimiter = server.get_ack_rate_limiter()
 	assert_eq(ack_limiter.get_max_requests_per_second(), DedicatedServer.ACK_REQUESTS_PER_SECOND)
+	bridge.register_peer(7)
 	for index: int in range(DedicatedServer.ACK_REQUESTS_PER_SECOND + 10):
 		server._on_skirmish_ack_requested(7, "room-1", index + 1)
 	assert_eq(ack_limiter.get_recent_count(7, 0.0), DedicatedServer.ACK_REQUESTS_PER_SECOND)
 	server._on_skirmish_ack_requested(0, "room-1", 1)
 	assert_eq(ack_limiter.get_recent_count(0, 0.0), 0, "invalid peer never tracked")
+	server._on_skirmish_ack_requested(8, "room-1", 1)
+	assert_eq(ack_limiter.get_recent_count(8, 0.0), 0, "unknown peer never tracked")
 	server.advance_server_time(1.01)
 	server._on_skirmish_ack_requested(7, "room-1", 1000)
 	assert_true(ack_limiter.get_recent_count(7, 1.01) >= 1, "ack budget refills after window")

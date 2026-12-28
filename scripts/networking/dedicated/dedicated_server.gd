@@ -751,7 +751,7 @@ func _on_skirmish_command_requested(peer_id: int, request: Dictionary) -> void:
 
 
 func _on_skirmish_ack_requested(peer_id: int, room_id: String, seq: int) -> void:
-	if peer_id <= 0:
+	if peer_id <= 0 or not _bridge.is_peer_known(peer_id):
 		return
 	if not _ack_limiter.allow(peer_id, float(_clock_ms) / 1000.0):
 		return

@@ -303,7 +303,7 @@ func resume_session(token: String, new_peer_id: int, display_name: String = "") 
 			var player: Dictionary = player_entry as Dictionary
 			if bool(player["is_ai"]) or bool(player["connected"]):
 				continue
-			if String(player["reconnect_token"]) == token:
+			if ReconnectPolicy.tokens_equal(String(player["reconnect_token"]), token):
 				target_room = room
 				target_player = player
 				break
@@ -436,7 +436,7 @@ func get_room_for_token(token: String) -> Dictionary:
 		var room: Dictionary = entry as Dictionary
 		for player_entry: Variant in room["players"] as Array:
 			var player: Dictionary = player_entry as Dictionary
-			if not bool(player["is_ai"]) and String(player["reconnect_token"]) == token:
+			if not bool(player["is_ai"]) and ReconnectPolicy.tokens_equal(String(player["reconnect_token"]), token):
 				return {
 					"room_id": String(room["room_id"]), "slot": int(player["slot"]),
 					"peer_id": int(player["peer_id"]), "connected": bool(player["connected"]),
@@ -977,7 +977,7 @@ func _token_in_use(token: String) -> bool:
 	for entry: Variant in _rooms.values():
 		var room: Dictionary = entry as Dictionary
 		for player_entry: Variant in room["players"] as Array:
-			if String((player_entry as Dictionary)["reconnect_token"]) == token:
+			if ReconnectPolicy.tokens_equal(String((player_entry as Dictionary)["reconnect_token"]), token):
 				return true
 	return false
 

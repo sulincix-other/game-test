@@ -163,8 +163,6 @@ static func _fill_fields(action: StringName, fields: Dictionary, out: Dictionary
 				if String(target).is_empty():
 					return false
 				out["target_id"] = target
-			else:
-				out["target_id"] = &""
 			return true
 		&"cancel_construction", &"cancel_upgrade":
 			return _put_id(fields, out, "building_entity_id")
@@ -242,7 +240,8 @@ static func _fill_group_move(fields: Dictionary, out: Dictionary, ids_key: Strin
 		if not FormationRules.is_valid(parsed):
 			return false
 		formation = parsed
-	out["formation"] = formation
+	if not formation.is_empty():
+		out["formation"] = formation
 	return _put_queued(fields, out)
 
 
@@ -382,12 +381,11 @@ static func _fill_hero_skill(fields: Dictionary, out: Dictionary) -> bool:
 
 
 static func _fill_hero_mount(fields: Dictionary, out: Dictionary) -> bool:
-	var hero_id: int = 0
 	if fields.has("hero_entity_id"):
-		hero_id = _int_in_range(fields["hero_entity_id"], 1, MAX_ID)
+		var hero_id: int = _int_in_range(fields["hero_entity_id"], 1, MAX_ID)
 		if hero_id <= 0:
 			return false
-	out["hero_entity_id"] = hero_id
+		out["hero_entity_id"] = hero_id
 	return true
 
 
