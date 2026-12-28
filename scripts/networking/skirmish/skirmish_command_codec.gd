@@ -10,8 +10,8 @@ const MAX_ENTITY_IDS: int = 64
 const MAX_ID_TEXT: int = 64
 const MAX_COORD: float = 1024.0
 const MAX_ID: int = 2147483647
-const MAX_WALL_SEGMENTS: int = 24
-const MAX_POSITIONS: int = 24
+const MAX_WALL_SEGMENTS: int = 64
+const MAX_POSITIONS: int = 64
 const MAX_DIRECTION: float = 4.0
 ## Required keys per action (request_id + action are always required).
 const ACTION_FIELDS: Dictionary = {

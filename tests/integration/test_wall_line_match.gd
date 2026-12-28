@@ -7,8 +7,8 @@ extends "res://tests/framework/test_case.gd"
 const MATCH_SCENE_PATH: String = "res://scenes/match/skirmish_match.tscn"
 const PLAYER: int = 1
 const WALL_ID: StringName = &"building.wooden_wall"
-const WALL_COST_WOOD: int = 6
-const SEGMENT: float = 2.0
+const WALL_COST_WOOD: int = 2
+const SEGMENT: float = BuildGrid.TILE_SIZE
 const STEP: float = 0.1
 
 
@@ -96,24 +96,24 @@ func _select_worker_and_wall_tool(match_scene: SkirmishMatch) -> bool:
 
 func _find_line_start(world: Variant, count: int) -> Vector3:
 	var bounds: Rect2 = world.call("get_bounds") as Rect2
-	var span: float = SEGMENT * float(count - 1)
-	var z: float = bounds.position.y + 3.0
-	while z <= bounds.end.y - 3.0:
-		var x: float = bounds.position.x + 3.0
-		while x <= bounds.end.x - 3.0 - span:
+	var first_cell: Vector2i = BuildGrid.get_tile_at(Vector3(bounds.position.x, 0.0, bounds.position.y)) + Vector2i(1, 1)
+	var last_cell: Vector2i = BuildGrid.get_tile_at(Vector3(bounds.end.x, 0.0, bounds.end.y)) - Vector2i(1, 1)
+	for cell_z: int in range(first_cell.y, last_cell.y + 1):
+		for cell_x: int in range(first_cell.x, last_cell.x + 1):
 			var all_ok: bool = true
 			for index: int in range(count):
-				var point := Vector3(x + SEGMENT * float(index), 0.0, z)
-				var check: Dictionary = world.call("can_place_building", PLAYER, WALL_ID, point) as Dictionary
+				var cell := Vector2i(cell_x + index, cell_z)
+				if cell.x > last_cell.x:
+					all_ok = false
+					break
+				var center: Vector3 = WallLinePlanner.get_cell_center(cell, 0.0)
+				var check: Dictionary = world.call("can_place_building", PLAYER, WALL_ID, center, false) as Dictionary
 				if not bool(check.get("ok", false)):
 					all_ok = false
 					break
 			if all_ok:
-				return Vector3(x, 0.0, z)
-			x += 1.0
-		z += 1.0
+				return WallLinePlanner.get_cell_center(Vector2i(cell_x, cell_z), 0.0)
 	return Vector3.INF
-
 
 func _focus_line(match_scene: SkirmishMatch, start: Vector3, length: float) -> Array[Vector2]:
 	var rig: RtsCameraController = match_scene.get_camera_rig()
@@ -203,7 +203,7 @@ func test_wall_drag_places_chained_line_and_keeps_wall_mode_active() -> void:
 		var a: Vector3 = placed_sites[index - 1].global_position
 		var b: Vector3 = placed_sites[index].global_position
 		var gap: float = Vector2(b.x - a.x, b.z - a.z).length()
-		assert_almost_eq(gap, SEGMENT, 0.05, "line segments sit one footprint apart")
+		assert_almost_eq(gap, SEGMENT, 0.05, "line segments sit one 1.1 m tile cell apart")
 		var definition: BuildingDefinition = placed_sites[index].definition
 		assert_not_null(definition)
 		if definition != null:

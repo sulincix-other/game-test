@@ -246,9 +246,16 @@ func test_intent_builders_cover_all_actions_and_match_codec() -> void:
 	assert_true(NetworkMatchIntents.to_request(NetworkMatchIntents.build_move([1], Vector3.ZERO), 0).is_empty())
 	assert_true(NetworkMatchIntents.to_request({"action": &"teleport", "params": {}}, 9).is_empty())
 	assert_true(NetworkMatchIntents.to_request(NetworkMatchIntents.build_stop([1]), -3).is_empty())
-	# build_wall_line limit: 25 positions is rejected by the codec.
+	# build_wall_line limit: 65 positions is rejected by the 64-segment codec.
+	var max_positions: Array = []
+	for _i: int in range(WallLinePlanner.MAX_SEGMENTS):
+		max_positions.append(Vector3(1, 0, 1))
+	assert_false(
+		NetworkMatchIntents.to_request(NetworkMatchIntents.build_wall_line([1], &"building.wooden_wall", max_positions), 10).is_empty(),
+		"64 tile segments fit the codec batch cap"
+	)
 	var too_many: Array = []
-	for _i: int in range(25):
+	for _i: int in range(WallLinePlanner.MAX_SEGMENTS + 1):
 		too_many.append(Vector3(1, 0, 1))
 	assert_true(NetworkMatchIntents.to_request(NetworkMatchIntents.build_wall_line([1], &"building.wooden_wall", too_many), 10).is_empty())
 

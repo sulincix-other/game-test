@@ -514,7 +514,10 @@ func test_gate_closed_open_destroyed_and_unfinished_site_policies() -> void:
 	assert_true(world.is_position_blocked_by_wall(gate_center.x, gate_center.z, BODY), "closed gate blocks land bodies")
 	assert_eq(world.get_gate_state(gate.entity_id), SkirmishWorld.GATE_STATE_CLOSED, "gate starts closed")
 	var mover: SkirmishUnitEntity = world._spawn_unit(PLAYER, &"unit.militia", arena + Vector3(-4.0, 0.0, 0.0))
-	var trigger: SkirmishUnitEntity = world._spawn_unit(PLAYER, &"unit.worker", gate_center + Vector3(0.0, 0.0, 2.2))
+	var trigger: SkirmishUnitEntity = world._spawn_unit(
+		PLAYER, &"unit.worker",
+		gate_center + Vector3(0.0, 0.0, maxf(gate.definition.gate_trigger_radius - 0.4, 1.2))
+	)
 	assert_not_null(mover)
 	assert_not_null(trigger)
 	if mover == null or trigger == null:
@@ -571,15 +574,16 @@ func test_push_out_between_adjacent_walls_is_stable_and_bounds_safe() -> void:
 	assert_true(is_finite(arena.x), "open arena found")
 	if not is_finite(arena.x):
 		return
-	var first: BuildingEntity = world._spawn_building(PLAYER, WALL_ID, arena + Vector3(0.0, 0.0, -1.0), true, 0.0)
-	var second: BuildingEntity = world._spawn_building(PLAYER, WALL_ID, arena + Vector3(0.0, 0.0, 1.0), true, 0.0)
+	var half_tile: float = BuildGrid.TILE_SIZE * 0.5
+	var first: BuildingEntity = world._spawn_building(PLAYER, WALL_ID, arena + Vector3(0.0, 0.0, -half_tile), true, 0.0)
+	var second: BuildingEntity = world._spawn_building(PLAYER, WALL_ID, arena + Vector3(0.0, 0.0, half_tile), true, 0.0)
 	assert_not_null(first)
 	assert_not_null(second)
 	if first == null or second == null:
 		return
 	# Inside the second wall near the shared edge: the naive push toward -Z
 	# would land inside the first wall, so the nearest *free* exit is chosen.
-	var trapped: SkirmishUnitEntity = world._spawn_unit(PLAYER, &"unit.worker", arena + Vector3(0.0, 0.0, 0.85))
+	var trapped: SkirmishUnitEntity = world._spawn_unit(PLAYER, &"unit.worker", arena + Vector3(0.0, 0.0, half_tile * 0.6))
 	assert_not_null(trapped)
 	if trapped == null:
 		return

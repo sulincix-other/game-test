@@ -81,7 +81,7 @@ func test_building_definition_validation_and_dropoff() -> void:
 
 func test_registry_loads_all_nineteen_units_with_contract_stats() -> void:
 	var units: Dictionary = SkirmishContentRegistry.get_unit_definitions()
-	assert_eq(units.size(), 68)
+	assert_eq(units.size(), 69)
 	for unit_id: StringName in NEW_UNIT_IDS:
 		assert_true(units.has(unit_id), "missing new unit %s" % String(unit_id))
 		assert_true(SkirmishContentRegistry.UNIT_FILES.has(unit_id), "registry path missing for %s" % String(unit_id))
@@ -290,10 +290,10 @@ func test_fortification_buildings_match_contract_stats() -> void:
 		assert_almost_eq(definition.heal_per_second, 0.0)
 	var wooden: BuildingDefinition = buildings[&"building.wooden_wall"]
 	assert_eq(wooden.display_name, "Wooden Wall")
-	assert_almost_eq(wooden.max_health, 220.0)
-	assert_eq(wooden.footprint, Vector2(2.0, 2.0))
-	assert_eq(wooden.get_cost(), {"wood": 6, "stone": 0, "gold": 0})
-	assert_almost_eq(wooden.build_time_seconds, 4.0)
+	assert_almost_eq(wooden.max_health, 120.0)
+	assert_eq(wooden.footprint, Vector2(1.1, 1.1))
+	assert_eq(wooden.get_cost(), {"wood": 2, "stone": 0, "gold": 0})
+	assert_almost_eq(wooden.build_time_seconds, 1.5)
 	assert_eq(wooden.population_bonus, 0)
 	assert_almost_eq(wooden.attack_damage, 0.0)
 	assert_true(wooden.buildable)
@@ -302,10 +302,10 @@ func test_fortification_buildings_match_contract_stats() -> void:
 	assert_eq(wooden.upgrade_options, [] as Array[StringName])
 	var stone: BuildingDefinition = buildings[&"building.stone_wall"]
 	assert_eq(stone.display_name, "Stone Wall")
-	assert_almost_eq(stone.max_health, 480.0)
-	assert_eq(stone.footprint, Vector2(2.0, 2.0))
-	assert_eq(stone.get_cost(), {"wood": 0, "stone": 8, "gold": 0})
-	assert_almost_eq(stone.build_time_seconds, 7.0)
+	assert_almost_eq(stone.max_health, 260.0)
+	assert_eq(stone.footprint, Vector2(1.1, 1.1))
+	assert_eq(stone.get_cost(), {"wood": 0, "stone": 3, "gold": 0})
+	assert_almost_eq(stone.build_time_seconds, 2.5)
 	assert_eq(stone.population_bonus, 0)
 	assert_true(stone.buildable)
 	assert_true(stone.blocks_movement)
@@ -313,10 +313,10 @@ func test_fortification_buildings_match_contract_stats() -> void:
 	assert_eq(stone.upgrade_options, [&"building.watchtower"] as Array[StringName])
 	var reinforced: BuildingDefinition = buildings[&"building.reinforced_wall"]
 	assert_eq(reinforced.display_name, "Reinforced Wall")
-	assert_almost_eq(reinforced.max_health, 760.0)
-	assert_eq(reinforced.footprint, Vector2(2.0, 2.0))
-	assert_eq(reinforced.get_cost(), {"wood": 0, "stone": 12, "gold": 0})
-	assert_almost_eq(reinforced.build_time_seconds, 10.0)
+	assert_almost_eq(reinforced.max_health, 420.0)
+	assert_eq(reinforced.footprint, Vector2(1.1, 1.1))
+	assert_eq(reinforced.get_cost(), {"wood": 0, "stone": 4, "gold": 0})
+	assert_almost_eq(reinforced.build_time_seconds, 3.5)
 	assert_eq(reinforced.population_bonus, 0)
 	assert_true(reinforced.buildable)
 	assert_true(reinforced.blocks_movement)
@@ -324,10 +324,10 @@ func test_fortification_buildings_match_contract_stats() -> void:
 	assert_eq(reinforced.upgrade_options, [&"building.guard_tower"] as Array[StringName])
 	var great: BuildingDefinition = buildings[&"building.great_wall"]
 	assert_eq(great.display_name, "Great Wall")
-	assert_almost_eq(great.max_health, 1200.0)
-	assert_eq(great.footprint, Vector2(2.0, 2.0))
-	assert_eq(great.get_cost(), {"wood": 0, "stone": 16, "gold": 10})
-	assert_almost_eq(great.build_time_seconds, 12.0)
+	assert_almost_eq(great.max_health, 660.0)
+	assert_eq(great.footprint, Vector2(1.1, 1.1))
+	assert_eq(great.get_cost(), {"wood": 0, "stone": 5, "gold": 3})
+	assert_almost_eq(great.build_time_seconds, 4.0)
 	assert_eq(great.population_bonus, 0)
 	assert_true(great.buildable)
 	assert_true(great.blocks_movement)
@@ -335,17 +335,17 @@ func test_fortification_buildings_match_contract_stats() -> void:
 	assert_eq(great.upgrade_options, [&"building.grand_bastion"] as Array[StringName])
 	# Each wall converts into its matching gate; gates cannot upgrade further.
 	var gate_expectations: Dictionary = {
-		&"building.wooden_gate": ["Wooden Gate", 220.0, 20, 0, 0, 5.0],
-		&"building.stone_gate": ["Stone Gate", 480.0, 30, 20, 0, 8.0],
-		&"building.reinforced_gate": ["Reinforced Gate", 760.0, 35, 35, 10, 11.0],
-		&"building.great_gate": ["Great Gate", 1200.0, 40, 45, 15, 13.0],
+		&"building.wooden_gate": ["Wooden Gate", 120.0, 5, 0, 0, 2.0],
+		&"building.stone_gate": ["Stone Gate", 260.0, 8, 5, 0, 3.0],
+		&"building.reinforced_gate": ["Reinforced Gate", 420.0, 9, 9, 3, 4.0],
+		&"building.great_gate": ["Great Gate", 660.0, 10, 11, 4, 4.5],
 	}
 	for gate_id: StringName in gate_expectations.keys():
 		var gate: BuildingDefinition = buildings[gate_id] as BuildingDefinition
 		var expected: Array = gate_expectations[gate_id]
 		assert_eq(gate.display_name, String(expected[0]), "%s name" % String(gate_id))
 		assert_almost_eq(gate.max_health, float(expected[1]), 0.001, "%s hp" % String(gate_id))
-		assert_eq(gate.footprint, Vector2(2.0, 2.0), "%s footprint" % String(gate_id))
+		assert_eq(gate.footprint, Vector2(1.1, 1.1), "%s footprint" % String(gate_id))
 		assert_eq(gate.get_cost(), {
 			"wood": int(expected[2]), "stone": int(expected[3]), "gold": int(expected[4]),
 		}, "%s cost" % String(gate_id))

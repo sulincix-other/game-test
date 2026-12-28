@@ -329,9 +329,12 @@ func test_breached_and_destroyed_gate_keep_permanent_passage() -> void:
 		return
 	assert_true(world.is_position_blocked_by_wall(gate_pos.x, gate_pos.z, 0.35), "intact closed gate blocks")
 	var guard: int = 0
+	# Hit sized to the 1x1 tile gate HP so it crosses the 35% breach threshold
+	# while still standing (the old flat 25 hit was sized for 220 HP gates).
+	var breach_hit: float = gate.get_max_health() * 0.15
 	while gate.is_alive() and not world.is_wall_breached(gate_id) and guard < 40:
 		guard += 1
-		world._apply_damage_to_entity(gate, 25.0, ram)
+		world._apply_damage_to_entity(gate, breach_hit, ram)
 	assert_true(gate.is_alive(), "gate survives at breach threshold")
 	assert_true(world.is_wall_breached(gate_id), "gate is breached")
 	if gate.definition == null:

@@ -188,9 +188,9 @@ func test_world_options_contract_and_target_choice() -> void:
 	assert_eq(world.get_upgrade_target_definition(wall_id).building_id, &"building.stone_gate")
 	assert_eq(world.get_upgrade_target_definition(wall_id, &"building.watchtower").building_id, &"building.watchtower")
 	assert_null(world.get_upgrade_target_definition(wall_id, &"building.barracks"))
-	assert_eq(world.get_upgrade_cost(wall_id), {"wood": 30, "stone": 20, "gold": 0})
+	assert_eq(world.get_upgrade_cost(wall_id), {"wood": 8, "stone": 5, "gold": 0})
 	assert_eq(world.get_upgrade_cost(wall_id, &"building.watchtower"), {"wood": 25, "stone": 100, "gold": 0})
-	assert_almost_eq(world.get_upgrade_time(wall_id), 8.0, 0.001)
+	assert_almost_eq(world.get_upgrade_time(wall_id), 3.0, 0.001)
 	assert_almost_eq(world.get_upgrade_time(wall_id, &"building.watchtower"), 18.0, 0.001)
 	assert_true(bool(world.can_upgrade_building(PLAYER, wall_id).get("ok", false)), "legacy primary validation ok")
 	# Invalid option target is rejected without spending or starting.

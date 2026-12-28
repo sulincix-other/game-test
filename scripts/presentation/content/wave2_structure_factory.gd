@@ -21,7 +21,10 @@ static func build(key: StringName) -> Node3D:
 		&"building.bazaar":
 			return BuildingWave2ModelsC.build_bazaar()
 		&"building.great_wall":
-			return BuildingWave2ModelsC.build_great_wall()
+			# 2.12 m authored great wall chunk fitted into one 1.1 m tile cell.
+			return BuildingCoreFortFactory.fit_tile_cell(
+				BuildingWave2ModelsC.build_great_wall(), BuildingCoreFortFactory.GREAT_WALL_TILE_FIT
+			)
 		&"building.shipyard":
 			return BuildingWave2ModelsC.build_shipyard()
 		_:

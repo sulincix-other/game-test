@@ -3,31 +3,20 @@ extends RefCounted
 ## AoE2-style placement tile grid shared by the server, validator and ghost UI.
 ##
 ## The smallest tile is half the House footprint: House is 2.2 m wide, so one
-## tile is 1.1 m and House occupies 2x2 tiles. Every non-wall/gate building
-## footprint must be an integer tile multiple, and its placement center snaps
-## so the occupied tiles line up with the world tile lattice. Walls and gates
-## are exempt: they keep their own footprint/rotation and may join freely.
+## tile is 1.1 m and House occupies 2x2 tiles. Every building footprint must
+## be an integer tile multiple, and its placement center snaps so the occupied
+## tiles line up with the world tile lattice. Walls and gates are 1x1 tile
+## cells (1.1 x 1.1 m) on the same lattice, so adjacent wall cells share full
+## edges with zero gap.
 
 ## One placement tile edge in metres (House footprint 2.2 m / 2).
 const TILE_SIZE: float = 1.1
 const TILE_EPSILON: float = 0.001
 
 
-## True when [param definition] is a wall or gate and therefore exempt from the
-## tile-multiple footprint rule and placement snapping.
-static func is_exempt(definition: Variant) -> bool:
-	if definition == null:
-		return false
-	if definition is Object:
-		var obj: Object = definition as Object
-		var blocks: Variant = obj.get("blocks_movement")
-		if blocks is bool and bool(blocks):
-			return true
-		var gate: Variant = obj.get("is_gate")
-		if gate is bool and bool(gate):
-			return true
-		if obj.has_method("is_gate") and bool(obj.call("is_gate")):
-			return true
+## Legacy API kept so callers/tests can query the old wall/gate exemption.
+## Walls and gates are now regular 1x1 tile buildings, so nothing is exempt.
+static func is_exempt(_definition: Variant) -> bool:
 	return false
 
 
@@ -59,9 +48,9 @@ static func get_footprint_tiles(footprint: Vector2) -> Vector2i:
 	)
 
 
-## Footprint tiles for [param definition] (Vector2i.ZERO for walls/gates).
+## Footprint tiles for [param definition] (Vector2i.ZERO when no footprint).
 static func get_definition_tiles(definition: Variant) -> Vector2i:
-	if definition == null or is_exempt(definition) or not (definition is Object):
+	if definition == null or not (definition is Object):
 		return Vector2i.ZERO
 	var raw: Variant = (definition as Object).get("footprint")
 	if raw is Vector2:
@@ -70,7 +59,8 @@ static func get_definition_tiles(definition: Variant) -> Vector2i:
 
 
 ## Snaps [param position] so a building with [param footprint] covers whole
-## tiles on the world lattice; Y is preserved.
+## tiles on the world lattice; Y is preserved. A 1x1 footprint (walls/gates)
+## snaps to the exact center of the nearest tile cell.
 static func snap_position(position: Vector3, footprint: Vector2) -> Vector3:
 	if not is_finite(position.x) or not is_finite(position.z):
 		return position
@@ -86,9 +76,10 @@ static func snap_position(position: Vector3, footprint: Vector2) -> Vector3:
 	)
 
 
-## Snaps a placement for [param definition] (walls/gates keep exact position).
+## Snaps a placement for [param definition] (all buildings, including the
+## 1x1 tile walls and gates, snap to the 1.1 m lattice).
 static func snap_for_definition(definition: Variant, position: Vector3) -> Vector3:
-	if definition == null or is_exempt(definition):
+	if definition == null:
 		return position
 	var footprint := Vector2(2.2, 2.2)
 	if definition is Object:
@@ -96,6 +87,17 @@ static func snap_for_definition(definition: Variant, position: Vector3) -> Vecto
 		if raw is Vector2:
 			footprint = raw as Vector2
 	return snap_position(position, footprint)
+
+
+## Integer tile coordinate containing [param position] (nearest tile cell on
+## the lattice; tile (0, 0) spans [0, 1.1) x [0, 1.1) with center 0.55).
+static func get_tile_at(position: Vector3) -> Vector2i:
+	if not is_finite(position.x) or not is_finite(position.z):
+		return Vector2i.ZERO
+	return Vector2i(
+		int(floor(position.x / TILE_SIZE + 0.000001)),
+		int(floor(position.z / TILE_SIZE + 0.000001))
+	)
 
 
 ## Integer tile rectangle covered by a building centered at [param position].

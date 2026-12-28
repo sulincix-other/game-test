@@ -1,7 +1,7 @@
 extends "res://tests/framework/test_case.gd"
 ## Unit tests for the AoE2-style placement tile grid: 1.1 m tiles (half the
-## House footprint), whole-tile footprint requirements for normal buildings,
-## wall/gate exemption, lattice snapping and occupied-tile queries.
+## House footprint), whole-tile footprint requirements for every building
+## including 1x1 wall/gate tile cells, lattice snapping and tile queries.
 
 const TILE: float = 1.1
 
@@ -18,18 +18,15 @@ func test_tile_size_is_half_the_house_footprint() -> void:
 	assert_almost_eq(BuildGrid.get_definition_tiles(house).y, 2.0, 0.001)
 
 
-func test_every_non_wall_gate_building_has_whole_tile_footprint() -> void:
+func test_every_building_has_whole_tile_footprint_including_walls_and_gates() -> void:
 	var checked: int = 0
 	for raw_id: Variant in SkirmishContentRegistry.get_building_ids():
 		var building_id: StringName = StringName(raw_id)
 		var definition: BuildingDefinition = SkirmishContentRegistry.get_building_definition(building_id)
 		if definition == null:
 			continue
-		if BuildGrid.is_exempt(definition):
-			assert_true(definition.blocks_movement, "exempt building %s is wall/gate" % String(building_id))
-			assert_eq(BuildGrid.get_definition_tiles(definition), Vector2i.ZERO, "walls/gates have no tile footprint")
-			continue
 		checked += 1
+		assert_false(BuildGrid.is_exempt(definition), "%s is no longer tile-exempt" % String(building_id))
 		assert_true(
 			BuildGrid.is_normalized_footprint(definition.footprint),
 			"%s footprint %s must be a whole tile multiple" % [String(building_id), str(definition.footprint)]
@@ -37,10 +34,13 @@ func test_every_non_wall_gate_building_has_whole_tile_footprint() -> void:
 		var tiles: Vector2i = BuildGrid.get_footprint_tiles(definition.footprint)
 		assert_almost_eq(definition.footprint.x, float(tiles.x) * TILE, 0.01, "%s width" % String(building_id))
 		assert_almost_eq(definition.footprint.y, float(tiles.y) * TILE, 0.01, "%s depth" % String(building_id))
-	assert_greater(float(checked), 20.0, "most buildings still follow the grid")
+	assert_greater(float(checked), 20.0, "every building follows the tile grid")
 
 
-func test_walls_and_gates_are_exempt_and_keep_square_footprints() -> void:
+func test_walls_and_gates_are_1x1_tile_cells_snapped_to_tile_centers() -> void:
+	var raw := Vector3(1.73, 4.0, -2.41)
+	var expected_cell := BuildGrid.get_tile_at(raw)
+	var expected_center: Vector2 = BuildGrid.get_tile_center(expected_cell)
 	for wall_id: StringName in [
 		&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall", &"building.great_wall",
 		&"building.wooden_gate", &"building.stone_gate", &"building.reinforced_gate", &"building.great_gate",
@@ -49,10 +49,18 @@ func test_walls_and_gates_are_exempt_and_keep_square_footprints() -> void:
 		assert_not_null(definition, "%s loads" % String(wall_id))
 		if definition == null:
 			continue
-		assert_true(BuildGrid.is_exempt(definition), "%s is tile-exempt" % String(wall_id))
-		assert_almost_eq(definition.footprint.x, 2.0, 0.001, "%s stays 2 m wide" % String(wall_id))
-		assert_almost_eq(definition.footprint.y, 2.0, 0.001, "%s stays 2 m deep" % String(wall_id))
-		assert_false(BuildGrid.is_normalized_footprint(definition.footprint), "2.0 m is intentionally off-grid")
+		assert_false(BuildGrid.is_exempt(definition), "%s is a regular tile building" % String(wall_id))
+		assert_true(definition.blocks_movement, "%s still blocks movement" % String(wall_id))
+		assert_almost_eq(definition.footprint.x, TILE, 0.001, "%s is one tile wide" % String(wall_id))
+		assert_almost_eq(definition.footprint.y, TILE, 0.001, "%s is one tile deep" % String(wall_id))
+		assert_eq(BuildGrid.get_definition_tiles(definition), Vector2i(1, 1), "%s covers exactly 1x1 tiles" % String(wall_id))
+		assert_true(BuildGrid.is_normalized_footprint(definition.footprint))
+		var snapped: Vector3 = BuildGrid.snap_for_definition(definition, raw)
+		assert_almost_eq(snapped.x, expected_center.x, 0.0001, "%s snaps to tile center x" % String(wall_id))
+		assert_almost_eq(snapped.z, expected_center.y, 0.0001, "%s snaps to tile center z" % String(wall_id))
+		assert_almost_eq(snapped.y, raw.y, 0.0001, "y preserved")
+		assert_eq(BuildGrid.get_occupied_tiles(snapped, definition.footprint), [expected_cell] as Array[Vector2i], "%s claims exactly one cell" % String(wall_id))
+		assert_true(BuildGrid.snap_for_definition(definition, snapped).is_equal_approx(snapped), "wall snap is idempotent")
 
 
 func test_tile_multiple_and_normalization_helpers() -> void:
@@ -112,4 +120,21 @@ func test_snap_for_larger_footprints_and_exempt_definitions() -> void:
 	var wall: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.wooden_wall")
 	assert_not_null(wall)
 	if wall != null:
-		assert_true(BuildGrid.snap_for_definition(wall, raw).is_equal_approx(raw), "walls keep exact free placement")
+		var snapped_wall: Vector3 = BuildGrid.snap_for_definition(wall, raw)
+		var wall_center: Vector2 = BuildGrid.get_tile_center(BuildGrid.get_tile_at(raw))
+		assert_almost_eq(snapped_wall.x, wall_center.x, 0.0001, "tile walls snap like every other building")
+		assert_almost_eq(snapped_wall.z, wall_center.y, 0.0001)
+		assert_eq(BuildGrid.get_tile_rect(snapped_wall, wall.footprint), Rect2i(BuildGrid.get_tile_at(raw), Vector2i(1, 1)), "snapped wall covers one tile cell")
+
+
+func test_tile_at_center_and_bounds_roundtrip_including_negative_cells() -> void:
+	for cell: Vector2i in [Vector2i(0, 0), Vector2i(3, -2), Vector2i(-4, 5), Vector2i(-1, -1)]:
+		var center2: Vector2 = BuildGrid.get_tile_center(cell)
+		var bounds: Rect2 = BuildGrid.get_tile_bounds(cell)
+		assert_almost_eq(center2.x, bounds.position.x + TILE * 0.5, 0.0001)
+		assert_almost_eq(center2.y, bounds.position.y + TILE * 0.5, 0.0001)
+		assert_eq(BuildGrid.get_tile_at(Vector3(center2.x, 0.0, center2.y)), cell, "tile center maps back to its cell")
+		var near_corner := Vector3(bounds.position.x + 0.02, 0.0, bounds.position.y + 0.02)
+		assert_eq(BuildGrid.get_tile_at(near_corner), cell, "cell interior maps to its cell")
+		var rect: Rect2i = BuildGrid.get_tile_rect(Vector3(center2.x, 0.0, center2.y), Vector2(TILE, TILE))
+		assert_eq(rect, Rect2i(cell, Vector2i(1, 1)), "1x1 footprint occupies its own cell")

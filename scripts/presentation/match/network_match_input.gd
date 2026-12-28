@@ -14,12 +14,13 @@ signal command_sent(action: StringName, request_id: int)
 
 const DRAG_THRESHOLD_PX: float = 6.0
 const CONTROL_GROUP_COUNT: int = 5
-const MAX_WALL_POINTS: int = 24
+const MAX_WALL_POINTS: int = WallLinePlanner.MAX_SEGMENTS
 const GHOST_VALID_TRANSPARENCY: float = 0.42
 const GHOST_INVALID_TRANSPARENCY: float = 0.72
 const GHOST_VALID_COLOR: Color = Color(0.38, 0.85, 0.46, 0.55)
 const GHOST_INVALID_COLOR: Color = Color(0.92, 0.32, 0.28, 0.6)
-const WALL_LINE_MARKER_RADIUS: float = 0.38
+const WALL_LINE_MARKER_SIZE: float = 1.1
+const WALL_LINE_MARKER_HEIGHT: float = 0.05
 
 var _world_picker: WorldPicker = null
 var _camera: Camera3D = null
@@ -497,7 +498,7 @@ func begin_placement(building_id: StringName) -> bool:
 	_placing = true
 	_placement_building_id = building_id
 	_placement_definition = definition
-	_placement_wall_line = definition.blocks_movement and String(building_id).contains("wall")
+	_placement_wall_line = definition.buildable and WallLinePlanner.is_wall(definition)
 	_wall_points.clear()
 	_build_ghost(definition)
 	var start: Vector3 = _camera_rig.get_focus_point() if _camera_rig != null else Vector3.ZERO
@@ -517,12 +518,32 @@ func confirm_placement(position: Vector3) -> int:
 		feedback.emit("Cannot build there (%s)." % String(_placement_reason), true)
 		return 0
 	if _placement_wall_line:
-		if _wall_points.size() >= MAX_WALL_POINTS:
-			feedback.emit("Wall line is at its 24 segment limit.", true)
+		var target_cell: Vector2i = BuildGrid.get_tile_at(_placement_position)
+		var path_cells: Array[Vector2i] = []
+		if _wall_points.is_empty():
+			path_cells.append(target_cell)
+		else:
+			var tail: Vector3 = _wall_points[_wall_points.size() - 1]
+			var sampled: Array[Vector2i] = WallLinePlanner.plan_cells(tail, _placement_position)
+			for index: int in range(1, sampled.size()):
+				path_cells.append(sampled[index])
+		if path_cells.is_empty():
+			feedback.emit("That tile is already the end of the wall line.", true)
 			return 0
-		_wall_points.append(_placement_position)
-		_add_wall_marker(_placement_position)
-		feedback.emit("Wall point %d placed." % _wall_points.size(), false)
+		if _wall_points.size() + path_cells.size() > MAX_WALL_POINTS:
+			feedback.emit("Wall tile line is at its %d segment limit." % MAX_WALL_POINTS, true)
+			return 0
+		var y: float = _placement_position.y
+		for cell: Vector2i in path_cells:
+			var point: Vector3 = WallLinePlanner.get_cell_center(cell, y)
+			_wall_points.append(point)
+			_add_wall_marker(point)
+		feedback.emit(
+			"Wall tile path: %d segment%s (%d total)." % [
+				_wall_points.size(), "" if _wall_points.size() == 1 else "s", _wall_points.size()
+			],
+			false
+		)
 		return 0
 	var building_id: StringName = _placement_building_id
 	var request_id: int = issue_build(building_id, _placement_position)
@@ -532,7 +553,7 @@ func confirm_placement(position: Vector3) -> int:
 	return request_id
 
 
-## Sends the accumulated wall line (1..24 points) and leaves placement mode.
+## Sends the accumulated tile wall line (1..64 tile-cell centers).
 func finish_wall_line() -> int:
 	if not _placing or not _placement_wall_line:
 		return 0
@@ -542,7 +563,7 @@ func finish_wall_line() -> int:
 	var building_id: StringName = _placement_building_id
 	var request_id: int = issue_build_wall_line(building_id, _wall_points.duplicate())
 	if request_id > 0:
-		feedback.emit("Wall line order sent (%d segments)." % _wall_points.size(), false)
+		feedback.emit("Wall tile line order sent (%d segments)." % _wall_points.size(), false)
 		cancel_placement()
 	return request_id
 
@@ -588,7 +609,10 @@ func _build_ghost(definition: BuildingDefinition) -> void:
 	_set_ghost_transparency(model, GHOST_VALID_TRANSPARENCY)
 	_ghost_root.add_child(model)
 	var disc_mesh := CylinderMesh.new()
-	disc_mesh.top_radius = maxf(definition.footprint.x, definition.footprint.y) * 0.58
+	if _placement_wall_line:
+		disc_mesh.top_radius = maxf(definition.footprint.x, definition.footprint.y) * 0.5
+	else:
+		disc_mesh.top_radius = maxf(definition.footprint.x, definition.footprint.y) * 0.58
 	disc_mesh.bottom_radius = disc_mesh.top_radius
 	disc_mesh.height = 0.05
 	disc_mesh.radial_segments = 20
@@ -603,6 +627,17 @@ func _build_ghost(definition: BuildingDefinition) -> void:
 	disc.position = Vector3(0.0, 0.04, 0.0)
 	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_ghost_root.add_child(disc)
+	if _placement_wall_line:
+		# 1.1 m square tile plate matches the server tile cell under the ghost.
+		var plate_mesh := BoxMesh.new()
+		plate_mesh.size = Vector3(definition.footprint.x, WALL_LINE_MARKER_HEIGHT, definition.footprint.y)
+		var plate := MeshInstance3D.new()
+		plate.name = "WallTilePlate"
+		plate.mesh = plate_mesh
+		plate.material_override = _ghost_disc_material
+		plate.position = Vector3(0.0, 0.05, 0.0)
+		plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_ghost_root.add_child(plate)
 
 
 func _set_ghost_transparency(node: Node, transparency: float) -> void:
@@ -613,6 +648,9 @@ func _set_ghost_transparency(node: Node, transparency: float) -> void:
 
 
 func _update_ghost(position: Vector3) -> void:
+	if _placement_wall_line and _placement_definition != null:
+		# Tile walls snap to the nearest 1.1 m tile cell center like the server.
+		position = BuildGrid.snap_for_definition(_placement_definition, position)
 	_placement_position = position
 	if _ghost_root == null or not is_instance_valid(_ghost_root) or _placement_definition == null:
 		return
@@ -642,18 +680,15 @@ func _add_wall_marker(point: Vector3) -> void:
 		_wall_marker_root.name = "WallMarkers"
 		add_child(_wall_marker_root)
 	var marker := MeshInstance3D.new()
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = WALL_LINE_MARKER_RADIUS
-	mesh.bottom_radius = WALL_LINE_MARKER_RADIUS
-	mesh.height = 0.8
-	mesh.radial_segments = 8
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(WALL_LINE_MARKER_SIZE, WALL_LINE_MARKER_HEIGHT, WALL_LINE_MARKER_SIZE)
 	var material := StandardMaterial3D.new()
 	material.albedo_color = Color(0.86, 0.74, 0.42, 0.85)
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	marker.mesh = mesh
 	marker.material_override = material
 	var ground_y: float = _map.get_ground_height(point) if _map != null else point.y
-	marker.position = Vector3(point.x, ground_y + 0.4, point.z)
+	marker.position = Vector3(point.x, ground_y + 0.06, point.z)
 	_wall_marker_root.add_child(marker)
 
 

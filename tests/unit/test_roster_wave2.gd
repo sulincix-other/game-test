@@ -32,7 +32,7 @@ const W2_BUILDINGS: Array[Dictionary] = [
 	{"id": &"building.grand_armory", "name": "Grand Armory", "age": &"age.castle", "fp": Vector2(3.3, 3.3), "hp": 640, "wood": 110, "stone": 25, "gold": 20, "build": 24, "pop": 4, "iff": 0, "ig": 0, "buildable": true, "upgrades": &"", "dropoff": [], "trains": [&"unit.foot_knight", &"unit.legionnaire"], "heal": 0, "blocks": false, "water": false},
 	{"id": &"building.monastery", "name": "Monastery", "age": &"age.castle", "fp": Vector2(3.3, 3.3), "hp": 520, "wood": 110, "stone": 0, "gold": 20, "build": 24, "pop": 3, "iff": 0, "ig": 0, "buildable": true, "upgrades": &"", "dropoff": [], "trains": [&"unit.monk", &"unit.war_priest", &"unit.priest"], "heal": 0, "blocks": false, "water": false},
 	{"id": &"building.bazaar", "name": "Bazaar", "age": &"age.imperial", "fp": Vector2(2.2, 2.2), "hp": 600, "wood": 100, "stone": 0, "gold": 40, "build": 20, "pop": 4, "iff": 0, "ig": 0.5, "buildable": false, "upgrades": &"", "dropoff": [&"wood", &"stone", &"gold", &"food"], "trains": [], "heal": 0, "blocks": false, "water": false},
-	{"id": &"building.great_wall", "name": "Great Wall", "age": &"age.imperial", "fp": Vector2(2, 2), "hp": 1200, "wood": 0, "stone": 16, "gold": 10, "build": 12, "pop": 0, "iff": 0, "ig": 0, "buildable": true, "upgrades": &"building.great_gate", "dropoff": [], "trains": [], "heal": 0, "blocks": true, "water": false},
+	{"id": &"building.great_wall", "name": "Great Wall", "age": &"age.imperial", "fp": Vector2(1.1, 1.1), "hp": 660, "wood": 0, "stone": 5, "gold": 3, "build": 4, "pop": 0, "iff": 0, "ig": 0, "buildable": true, "upgrades": &"building.great_gate", "dropoff": [], "trains": [], "heal": 0, "blocks": true, "water": false},
 	{"id": &"building.shipyard", "name": "Shipyard", "age": &"age.castle", "fp": Vector2(3.3, 2.2), "hp": 620, "wood": 110, "stone": 0, "gold": 20, "build": 24, "pop": 6, "iff": 0.3, "ig": 0, "buildable": false, "upgrades": &"", "dropoff": [&"food"], "trains": [&"unit.fishing_boat", &"unit.war_galley", &"unit.scout_skiff", &"unit.merchant_cog", &"unit.ram_ship", &"unit.fire_ship", &"unit.ballista_galley", &"unit.turtle_ship", &"unit.flagship", &"unit.bombard_galleon"], "heal": 0, "blocks": false, "water": true},
 ]
 
@@ -529,21 +529,21 @@ func test_reinforced_wall_great_wall_upgrade_effect() -> void:
 	if wall == null:
 		return
 	assert_eq(wall.get_definition().building_id, &"building.reinforced_wall")
-	assert_almost_eq(wall.get_max_health(), 760.0 * 1.10, 0.01, "Reinforced Wall 760 x Castle 1.10")
+	assert_almost_eq(wall.get_max_health(), 420.0 * 1.10, 0.01, "Reinforced Wall 420 x Castle 1.10")
 	assert_true(wall.get_definition().blocks_movement)
 	var great_def: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.great_wall")
 	assert_not_null(great_def)
 	if great_def == null:
 		return
 	assert_true(great_def.buildable, "Great Wall is a directly buildable Imperial tier")
-	assert_almost_eq(great_def.max_health, 1200.0, 0.01)
+	assert_almost_eq(great_def.max_health, 660.0, 0.01)
 	assert_true(great_def.blocks_movement)
-	assert_eq(great_def.get_cost(), {"wood": 0, "stone": 16, "gold": 10})
-	assert_almost_eq(great_def.build_time_seconds, 12.0, 0.001)
+	assert_eq(great_def.get_cost(), {"wood": 0, "stone": 5, "gold": 3})
+	assert_almost_eq(great_def.build_time_seconds, 4.0, 0.001)
 	# Walls convert to gates (with a tower alternative); Great Wall -> Great Gate.
 	assert_eq(world.get_upgrade_target_definition(wall.entity_id).building_id, &"building.reinforced_gate")
-	assert_eq(world.get_upgrade_cost(wall.entity_id), {"wood": 35, "stone": 35, "gold": 10})
-	assert_almost_eq(world.get_upgrade_time(wall.entity_id), 11.0, 0.001)
+	assert_eq(world.get_upgrade_cost(wall.entity_id), {"wood": 9, "stone": 9, "gold": 3})
+	assert_almost_eq(world.get_upgrade_time(wall.entity_id), 4.0, 0.001)
 	assert_eq(
 		world.can_upgrade_building(PLAYER, wall.entity_id),
 		{"ok": true, "reason": &"ok", "target_id": &"building.reinforced_gate"},
@@ -559,8 +559,8 @@ func test_reinforced_wall_great_wall_upgrade_effect() -> void:
 	var castle_pop: Dictionary = world.get_population(PLAYER)
 	_top_up(world, PLAYER)
 	assert_eq(world.request_upgrade_building(PLAYER, wall2.entity_id), {"ok": true, "reason": &"ok"})
-	world.advance(10.9)
-	assert_true(wall2.is_upgrading(), "Reinforced Gate upgrade takes 11s")
+	world.advance(3.9)
+	assert_true(wall2.is_upgrading(), "Reinforced Gate upgrade takes 4s")
 	world.advance(0.2)
 	assert_false(wall2.is_upgrading())
 	assert_eq(wall2.get_definition().building_id, &"building.reinforced_gate")
@@ -571,23 +571,23 @@ func test_reinforced_wall_great_wall_upgrade_effect() -> void:
 	_advance_age_public(world, PLAYER, 4)
 	_top_up(world, PLAYER)
 	var pop_before: Dictionary = world.get_population(PLAYER)
-	assert_almost_eq(wall.get_max_health(), 760.0 * 1.15, 0.01, "Reinforced Wall rescales with Imperial 1.15")
+	assert_almost_eq(wall.get_max_health(), 420.0 * 1.15, 0.01, "Reinforced Wall rescales with Imperial 1.15")
 	assert_true(world.is_building_unlocked(PLAYER, &"building.great_wall"), "Great Wall unlocks in Imperial")
 	var great_wall: BuildingEntity = _complete_building(world, PLAYER, &"building.great_wall", camp.global_position)
 	assert_not_null(great_wall)
 	if great_wall == null:
 		return
 	assert_eq(great_wall.get_definition().building_id, &"building.great_wall")
-	assert_almost_eq(great_wall.get_max_health(), 1200.0 * 1.15, 0.01, "Great Wall 1200 x Imperial 1.15")
+	assert_almost_eq(great_wall.get_max_health(), 660.0 * 1.15, 0.01, "Great Wall 660 x Imperial 1.15")
 	assert_almost_eq(great_wall.get_health(), great_wall.get_max_health(), 0.01, "completed Great Wall starts full")
 	assert_true(great_wall.get_definition().blocks_movement)
 	assert_eq(world.get_upgrade_target_definition(great_wall.entity_id).building_id, &"building.great_gate")
-	assert_eq(world.get_upgrade_cost(great_wall.entity_id), {"wood": 40, "stone": 45, "gold": 15})
-	assert_almost_eq(world.get_upgrade_time(great_wall.entity_id), 13.0, 0.001)
+	assert_eq(world.get_upgrade_cost(great_wall.entity_id), {"wood": 10, "stone": 11, "gold": 4})
+	assert_almost_eq(world.get_upgrade_time(great_wall.entity_id), 4.5, 0.001)
 	_top_up(world, PLAYER)
 	assert_eq(world.request_upgrade_building(PLAYER, great_wall.entity_id), {"ok": true, "reason": &"ok"})
-	world.advance(12.9)
-	assert_true(great_wall.is_upgrading(), "Great Gate upgrade takes 13s")
+	world.advance(4.4)
+	assert_true(great_wall.is_upgrading(), "Great Gate upgrade takes 4.5s")
 	world.advance(0.2)
 	assert_false(great_wall.is_upgrading())
 	assert_eq(great_wall.get_definition().building_id, &"building.great_gate")

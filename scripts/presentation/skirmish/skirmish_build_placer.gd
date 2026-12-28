@@ -51,6 +51,7 @@ var _wall_drag_active: bool = false
 var _wall_drag_origin: Vector2 = Vector2.ZERO
 var _chain_root: Node3D = null
 var _chain_positions: Array[Vector3] = []
+var _chain_cells: Array[Vector2i] = []
 var _chain_valid_flags: Array[bool] = []
 var _chain_reasons: Array[StringName] = []
 var _chain_ghost_positions: Array[Vector3] = []
@@ -102,7 +103,7 @@ func begin(building_id: StringName) -> bool:
 		display_name = String(SkirmishHudFormat.BUILDING_DISPLAY_NAMES.get(building_id, String(building_id)))
 	if is_wall_placement():
 		feedback.emit(
-			"Placing %s — left-click one wall or drag a line, right-click or Esc to cancel." % display_name,
+			"Placing %s — left-click one 1.1 m wall tile or drag a tile line, right-click or Esc to cancel." % display_name,
 			false
 		)
 	else:
@@ -237,8 +238,11 @@ func update_wall_drag(screen_position: Vector2) -> Dictionary:
 	return preview_wall_chain(_wall_drag_origin, screen_position)
 
 
-## Plans and validates the wall line between two screen points, showing a ghost
-## model per segment (green valid / red invalid). Never spends resources.
+## Plans and validates the tile wall line between two screen points: the drag
+## snaps to 1.1 m tile cells and follows a 4-connected tile path, showing a
+## ghost per cell (green valid / red invalid). Never spends resources. Only
+## the contiguous valid prefix (starting at the first cell) is returned as
+## valid_positions/valid_yaws; an invalid interior cell stops the prefix.
 func preview_wall_chain(start_screen: Vector2, end_screen: Vector2) -> Dictionary:
 	if not is_wall_placement():
 		return _empty_chain_result(false)
@@ -251,36 +255,45 @@ func preview_wall_chain(start_screen: Vector2, end_screen: Vector2) -> Dictionar
 		return missed
 	var start_position: Vector3 = start_ground.get("position", Vector3.ZERO) as Vector3
 	var end_position: Vector3 = end_ground.get("position", Vector3.ZERO) as Vector3
-	var spacing: float = WallLinePlanner.get_segment_spacing(_definition)
-	var segments: Array[Dictionary] = WallLinePlanner.plan_segments(start_position, end_position, spacing)
+	var segments: Array[Dictionary] = WallLinePlanner.plan_segments(
+		start_position, end_position, WallLinePlanner.get_segment_spacing(_definition)
+	)
 	_chain_positions.clear()
+	_chain_cells.clear()
 	_chain_yaws.clear()
 	_chain_valid_flags.clear()
 	_chain_reasons.clear()
-	var valid_positions: Array[Vector3] = []
-	var valid_yaws: Array[float] = []
+	var prefix_positions: Array[Vector3] = []
+	var prefix_yaws: Array[float] = []
+	var prefix_open: bool = true
 	for segment: Dictionary in segments:
+		var cell: Vector2i = segment.get("cell", Vector2i.ZERO) as Vector2i
 		var center: Vector3 = segment.get("center", Vector3.ZERO) as Vector3
 		var yaw: float = float(segment.get("yaw", 0.0))
+		_chain_cells.append(cell)
 		_chain_positions.append(center)
 		_chain_yaws.append(yaw)
 		var validation: Dictionary = _validate(_wall_anchor_position(center, yaw), yaw)
 		var ok: bool = bool(validation.get("ok", false))
 		_chain_valid_flags.append(ok)
 		_chain_reasons.append(StringName(validation.get("reason", &"blocked")))
-		if ok:
-			valid_positions.append(center)
-			valid_yaws.append(yaw)
+		if ok and prefix_open:
+			prefix_positions.append(center)
+			prefix_yaws.append(yaw)
+		else:
+			prefix_open = false
 	_rebuild_chain_ghosts(_chain_positions, _chain_yaws)
 	var overall_reason: StringName = &"ok"
-	if valid_positions.is_empty():
+	if prefix_positions.is_empty():
 		overall_reason = _chain_reasons[0] if not _chain_reasons.is_empty() else &"blocked"
 	return {
 		"dragging": true, "positions": _chain_positions.duplicate(),
+		"cells": _chain_cells.duplicate(),
 		"yaws": _chain_yaws.duplicate(),
 		"valid": _chain_valid_flags.duplicate(),
-		"valid_positions": valid_positions, "valid_yaws": valid_yaws,
-		"valid_count": valid_positions.size(), "total": _chain_positions.size(),
+		"valid_positions": prefix_positions, "valid_yaws": prefix_yaws,
+		"valid_count": prefix_positions.size(), "total": _chain_positions.size(),
+		"prefix_stopped": prefix_positions.size() < _chain_positions.size(),
 		"reason": overall_reason,
 	}
 
@@ -306,6 +319,9 @@ func confirm_wall_chain(start_screen: Vector2, end_screen: Vector2, worker_ids: 
 	var raw_valid_yaws: Variant = preview.get("valid_yaws", [])
 	if raw_valid_yaws is Array:
 		valid_yaws.assign(raw_valid_yaws)
+	# Tile walls are placed as one unbroken chain: only the contiguous valid
+	# prefix from the first planned cell is sent; the world stops at the first
+	# invalid cell as well (duplicate/blocked/resource stop).
 	if valid_positions.is_empty():
 		var preview_reason: StringName = StringName(preview.get("reason", &"blocked"))
 		if preview_reason == &"" or preview_reason == &"ok":
@@ -345,6 +361,10 @@ func get_chain_root() -> Node3D:
 
 func get_chain_positions() -> Array[Vector3]:
 	return _chain_positions.duplicate()
+
+
+func get_chain_cells() -> Array[Vector2i]:
+	return _chain_cells.duplicate()
 
 
 func get_chain_valid_flags() -> Array[bool]:
@@ -703,8 +723,10 @@ func _apply_tint(is_valid: bool) -> void:
 
 func _empty_chain_result(dragging: bool) -> Dictionary:
 	return {
-		"dragging": dragging, "positions": [] as Array[Vector3], "valid": [] as Array[bool],
-		"valid_positions": [] as Array[Vector3], "valid_count": 0, "total": 0, "reason": &"not_placing",
+		"dragging": dragging, "positions": [] as Array[Vector3], "cells": [] as Array[Vector2i],
+		"yaws": [] as Array[float], "valid": [] as Array[bool],
+		"valid_positions": [] as Array[Vector3], "valid_yaws": [] as Array[float],
+		"valid_count": 0, "total": 0, "prefix_stopped": false, "reason": &"not_placing",
 	}
 
 
@@ -811,6 +833,7 @@ func _free_chain_ghosts() -> void:
 func _clear_chain() -> void:
 	_free_chain_ghosts()
 	_chain_positions.clear()
+	_chain_cells.clear()
 	_chain_valid_flags.clear()
 	_chain_reasons.clear()
 	_chain_yaws.clear()

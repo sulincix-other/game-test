@@ -226,7 +226,9 @@ func test_wall_siege_breach_threshold_opens_movement() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var pair: Array[Vector3] = _find_dry_pair(world, 1.7)
 	var wall_pos: Vector3 = pair[1]
-	var wall: BuildingEntity = world._spawn_building(ENEMY, &"building.wooden_wall", wall_pos, true)
+	# 1x1 tile walls have 120-660 HP; the great wall (660 HP) keeps the first
+	# ram hit above the 35% breach threshold so the breach transition is tested.
+	var wall: BuildingEntity = world._spawn_building(ENEMY, &"building.great_wall", wall_pos, true)
 	assert_not_null(wall)
 	if wall == null:
 		return
@@ -258,7 +260,7 @@ func test_wall_siege_breach_threshold_opens_movement() -> void:
 	assert_true(world.is_position_blocked_by_wall(wall_pos.x, wall_pos.z), "non-breached wall still blocks")
 	assert_eq(breach_events.size(), 0)
 	var guard: int = 0
-	while breach_events.is_empty() and wall.is_alive() and guard < 30:
+	while breach_events.is_empty() and wall.is_alive() and guard < 150:
 		world.advance(0.1)
 		guard += 1
 	assert_eq(breach_events.size(), 1, "wall_breached signal emitted once at threshold")

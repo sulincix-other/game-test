@@ -1,9 +1,9 @@
 extends "res://tests/framework/test_case.gd"
 ## Integration tests for the tile-grid placement and square/OBB footprint
-## collision rules in SkirmishWorld: snapped building centers, wall exemptions,
-## placement gap vs wall join tolerance, square-corner checks instead of circle
-## approximations, resource circle-vs-rect, rotated OBB world bounds, and
-## OBB-based unit push-out when a wall completes.
+## collision rules in SkirmishWorld: snapped building centers, 1x1 tile wall
+## cells, placement gap vs wall join tolerance, square-corner checks instead of
+## circle approximations, resource circle-vs-rect, rotated OBB world bounds,
+## and OBB-based unit push-out when a wall completes.
 
 const PLAYER: int = 1
 const STEP: float = 0.1
@@ -67,22 +67,26 @@ func _find_spot_with_probes(
 	probe_offsets: Array[Vector3],
 	yaw: float = 0.0
 ) -> Vector3:
+	var definition: BuildingDefinition = world.get_building_definition(building_id)
+	if definition == null:
+		return Vector3.INF
 	var bounds: Rect2 = world.get_bounds()
 	var z: float = bounds.position.y + 2.0
 	while z <= bounds.end.y - 2.0:
 		var x: float = bounds.position.x + 2.0
 		while x <= bounds.end.x - 2.0:
 			var candidate := Vector3(x, 0.0, z + 0.37)
+			var snapped: Vector3 = BuildGrid.snap_for_definition(definition, candidate)
 			var all_ok: bool = true
 			for offset: Vector3 in probe_offsets:
-				var probe: Vector3 = candidate + offset
+				var probe: Vector3 = snapped + offset
 				if not bool(
 					world.can_place_building(PLAYER, building_id, probe, false, yaw).get("ok", false)
 				):
 					all_ok = false
 					break
 			if all_ok:
-				return candidate
+				return snapped
 			x += 1.37
 		z += 1.37
 	return Vector3.INF
@@ -105,13 +109,15 @@ func test_request_build_snaps_to_tiles_and_walls_stay_exact() -> void:
 	if house_def == null or wall_def == null:
 		return
 	assert_false(BuildGrid.is_exempt(house_def), "house is a tile-grid building")
-	assert_true(BuildGrid.is_exempt(wall_def), "walls are exempt from tile snapping")
+	assert_false(BuildGrid.is_exempt(wall_def), "walls are no longer exempt from tile snapping")
 	assert_true(BuildGrid.is_normalized_footprint(house_def.footprint), "house footprint is whole tiles")
-	# Every buildable non-wall/gate footprint is a whole tile multiple.
+	assert_true(BuildGrid.is_normalized_footprint(wall_def.footprint), "wall footprint is a whole tile multiple")
+	assert_eq(BuildGrid.get_definition_tiles(wall_def), Vector2i(1, 1), "wall is a 1x1 tile cell")
+	# Every buildable footprint is a whole tile multiple.
 	var checked: int = 0
 	for raw_definition: Variant in SkirmishContentRegistry.get_building_definitions().values():
 		var definition: BuildingDefinition = raw_definition as BuildingDefinition
-		if definition == null or not definition.buildable or BuildGrid.is_exempt(definition):
+		if definition == null or not definition.buildable:
 			continue
 		checked += 1
 		assert_true(
@@ -161,6 +167,7 @@ func test_request_build_snaps_to_tiles_and_walls_stay_exact() -> void:
 	if not wall_spot.is_finite():
 		return
 	var exact_raw: Vector3 = wall_spot + Vector3(0.13, 0.0, -0.19)
+	var expected_wall: Vector3 = BuildGrid.snap_for_definition(wall_def, exact_raw)
 	var wall_result: Dictionary = world.request_build(
 		PLAYER, [worker.entity_id] as Array[int], WALL_ID, exact_raw
 	)
@@ -168,27 +175,23 @@ func test_request_build_snaps_to_tiles_and_walls_stay_exact() -> void:
 	var wall: BuildingEntity = wall_result.get("building") as BuildingEntity
 	assert_not_null(wall)
 	if wall != null:
-		assert_almost_eq(wall.global_position.x, exact_raw.x, 0.001, "wall x stays exact")
-		assert_almost_eq(wall.global_position.z, exact_raw.z, 0.001, "wall z stays exact")
-		assert_eq(BuildGrid.get_definition_tiles(wall_def), Vector2i.ZERO, "walls have no tile footprint")
+		assert_almost_eq(wall.global_position.x, expected_wall.x, 0.001, "wall x snaps to tile center")
+		assert_almost_eq(wall.global_position.z, expected_wall.z, 0.001, "wall z snaps to tile center")
+		assert_eq(BuildGrid.get_occupied_tiles(wall.global_position, wall_def.footprint), [BuildGrid.get_tile_at(expected_wall)] as Array[Vector2i], "wall covers exactly one tile cell")
+		assert_eq(BuildGrid.get_definition_tiles(wall_def), Vector2i(1, 1), "walls are 1x1 tile cells")
 
 
 func test_placement_gap_square_corners_and_wall_join_tolerance() -> void:
-	var house_half: float = 1.1
-	var wall_half: float = 1.0
-	var offsets: Array[Vector2] = [
+	var tile: float = BuildGrid.TILE_SIZE
+	var probe_offsets: Array[Vector2] = [
 		Vector2.ZERO,
-		Vector2(house_half + wall_half + PLACEMENT_GAP - 0.05, 0.0),
-		Vector2(house_half + wall_half + PLACEMENT_GAP + 0.05, 0.0),
-		Vector2(house_half + wall_half + 0.25, house_half + wall_half + 0.25),
-		Vector2(house_half + wall_half + PLACEMENT_GAP + 0.05, house_half + wall_half + PLACEMENT_GAP + 0.05),
-		Vector2(house_half + wall_half + 0.25, 3.1),
-		Vector2(-2.6, 0.0),
-		Vector2(0.0, 2.6),
+		Vector2(0.5 * tile, 0.0), Vector2(1.5 * tile, 0.0), Vector2(2.5 * tile, 0.0),
+		Vector2(0.5 * tile, 0.5 * tile), Vector2(2.5 * tile, 1.5 * tile), Vector2(2.5 * tile, 2.5 * tile),
+		Vector2(-0.5 * tile, 0.0), Vector2(0.0, -0.5 * tile),
 	]
 	var world: SkirmishWorld = await _create_world()
 	_force_imperial(world)
-	var spot: Vector3 = _find_spot_with_probes(world, WALL_ID, _offsets(offsets))
+	var spot: Vector3 = _find_spot_with_probes(world, HOUSE_ID, _offsets(probe_offsets))
 	assert_true(spot.is_finite(), "open area for gap/corner probes")
 	if not spot.is_finite():
 		return
@@ -196,33 +199,20 @@ func test_placement_gap_square_corners_and_wall_join_tolerance() -> void:
 	assert_not_null(house)
 	if house == null:
 		return
-	# Flat edge: ordinary buildings keep PLACEMENT_GAP of 0.4 m from walls.
-	var too_close: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, spot + Vector3(house_half + wall_half + PLACEMENT_GAP - 0.05, 0.0, 0.0), false
-	)
-	assert_false(bool(too_close.get("ok", true)), "wall 0.35 m from house edge is blocked")
-	assert_eq(StringName(too_close.get("reason", &"")), &"blocked")
-	var just_clear: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, spot + Vector3(house_half + wall_half + PLACEMENT_GAP + 0.05, 0.0, 0.0), false
-	)
-	assert_true(bool(just_clear.get("ok", false)), "wall 0.45 m from house edge is clear: %s" % str(just_clear))
-
-	# Square corner: axis gap 0.25 < 0.4 blocks even though the euclidean center
-	# distance (3.32 m) is far beyond a circle-radius approximation (2.5 m).
-	var corner_raw: Vector3 = spot + Vector3(house_half + wall_half + 0.25, 0.0, house_half + wall_half + 0.25)
-	var corner_blocked: Dictionary = world.can_place_building(PLAYER, WALL_ID, corner_raw, false)
-	assert_false(bool(corner_blocked.get("ok", true)), "diagonal placement with 0.25 m axis gap is blocked")
-	assert_eq(StringName(corner_blocked.get("reason", &"")), &"blocked")
-	var corner_clear: Dictionary = world.can_place_building(
-		PLAYER,
-		WALL_ID,
-		spot + Vector3(house_half + wall_half + PLACEMENT_GAP + 0.05, 0.0, house_half + wall_half + PLACEMENT_GAP + 0.05),
-		false
-	)
-	assert_true(bool(corner_clear.get("ok", false)), "diagonal placement past the 0.4 m square gap is clear: %s" % str(corner_clear))
-
-	# Walls join each other with the negative tolerance (edge-to-edge allowed).
-	var join_offsets: Array[Vector2] = [Vector2.ZERO, Vector2(2.0, 0.0), Vector2(1.9, 0.0), Vector2(-2.0, 0.0)]
+	var house_center: Vector3 = BuildGrid.snap_for_definition(world.get_building_definition(HOUSE_ID), spot)
+	# Tile wall cells are 1.1 m; House spans 2x2 tiles (half 1.1 m). The wall
+	# cells at +0.5 and +1.5 tiles touch/overlap the House (gap 0 < 0.4) and
+	# are blocked; the cell at +2.5 tiles leaves a full 1.1 m gap and is clear.
+	var touching: Dictionary = world.can_place_building(PLAYER, WALL_ID, house_center + Vector3(1.5 * tile, 0.0, 0.0), false)
+	assert_false(bool(touching.get("ok", true)), "wall tile with 0 m gap to house edge is blocked")
+	assert_eq(StringName(touching.get("reason", &"")), &"blocked")
+	var corner_touch: Dictionary = world.can_place_building(PLAYER, WALL_ID, house_center + Vector3(1.5 * tile, 0.0, 1.5 * tile), false)
+	assert_false(bool(corner_touch.get("ok", true)), "wall tile with 0 m gap at the house corner is blocked")
+	assert_eq(StringName(corner_touch.get("reason", &"")), &"blocked")
+	var corner_clear: Dictionary = world.can_place_building(PLAYER, WALL_ID, house_center + Vector3(2.5 * tile, 0.0, 2.5 * tile), false)
+	assert_true(bool(corner_clear.get("ok", false)), "wall tile past the 0.4 m gap diagonally is clear: %s" % str(corner_clear))
+	# Walls join each other edge-to-edge on adjacent 1.1 m tile cells.
+	var join_offsets: Array[Vector2] = [Vector2.ZERO, Vector2(tile, 0.0), Vector2(-tile, 0.0)]
 	var join_spot: Vector3 = _find_spot_with_probes(world, WALL_ID, _offsets(join_offsets))
 	assert_true(join_spot.is_finite(), "open area for wall join probes")
 	if not join_spot.is_finite():
@@ -232,32 +222,25 @@ func test_placement_gap_square_corners_and_wall_join_tolerance() -> void:
 	if first_wall == null:
 		return
 	var adjacent: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, join_spot + Vector3(2.0, 0.0, 0.0), false
+		PLAYER, WALL_ID, join_spot + Vector3(tile, 0.0, 0.0), false
 	)
-	assert_true(bool(adjacent.get("ok", false)), "walls join edge-to-edge at 2.0 m: %s" % str(adjacent))
-	var overlapping: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, join_spot + Vector3(1.9, 0.0, 0.0), false
-	)
-	assert_false(bool(overlapping.get("ok", true)), "walls overlapping by 0.1 m are blocked")
+	assert_true(bool(adjacent.get("ok", false)), "walls join edge-to-edge on adjacent 1.1 m tiles: %s" % str(adjacent))
+	var duplicate: Dictionary = world.can_place_building(PLAYER, WALL_ID, join_spot + Vector3(0.4, 0.0, 0.0), false)
+	assert_false(bool(duplicate.get("ok", true)), "a wall snapping onto the occupied tile cell is rejected")
+	assert_eq(StringName(duplicate.get("reason", &"")), &"blocked")
 
-
-func test_resource_node_uses_circle_against_rotated_rect_edge() -> void:
+func test_resource_node_uses_circle_against_tile_wall_edge() -> void:
+	var tile: float = BuildGrid.TILE_SIZE
+	var scan_offsets: Array[Vector3] = _offsets([
+		Vector2.ZERO, Vector2(tile, 0.0), Vector2(-tile, 0.0), Vector2(2.0 * tile, 0.0),
+		Vector2(-2.0 * tile, 0.0), Vector2(tile, tile), Vector2(-tile, tile),
+		Vector2(tile, -tile), Vector2(-tile, -tile), Vector2(2.0 * tile, 2.0 * tile),
+		Vector2(-2.0 * tile, 2.0 * tile),
+	])
 	var world: SkirmishWorld = await _create_world()
 	_force_imperial(world)
-	var assumed_radius: float = 1.4
-	var near_dx: float = 1.0 + assumed_radius + PLACEMENT_GAP - 0.1
-	var far_dx: float = 1.0 + assumed_radius + PLACEMENT_GAP + 0.2
-	var diag_blocked_d: float = 1.0 + (assumed_radius + PLACEMENT_GAP - 0.05) / sqrt(2.0)
-	var diag_clear_d: float = 1.0 + (assumed_radius + PLACEMENT_GAP + 0.15) / sqrt(2.0)
-	var scan_offsets: Array[Vector3] = _offsets([
-		Vector2.ZERO,
-		Vector2(far_dx, 0.0), Vector2(-far_dx, 0.0), Vector2(0.0, far_dx), Vector2(0.0, -far_dx),
-		Vector2(diag_clear_d, diag_clear_d), Vector2(-diag_clear_d, diag_clear_d),
-		Vector2(diag_clear_d, -diag_clear_d), Vector2(-diag_clear_d, -diag_clear_d),
-		Vector2(3.2, 3.2), Vector2(-3.2, 3.2),
-	])
 	var spot: Vector3 = _find_spot_with_probes(world, WALL_ID, scan_offsets)
-	assert_true(spot.is_finite(), "open area for resource circle-vs-rect probes")
+	assert_true(spot.is_finite(), "open area for resource circle-vs-tile probes")
 	if not spot.is_finite():
 		return
 	var node: ResourceNodeEntity = world._spawn_resource_node(&"wood", 200, Vector2(spot.x, spot.z))
@@ -266,32 +249,24 @@ func test_resource_node_uses_circle_against_rotated_rect_edge() -> void:
 		return
 	var radius: float = node.get_blocking_radius()
 	assert_true(radius > 0.5, "resource node has a positive blocking radius")
-	var blocked_dx: float = 1.0 + radius + PLACEMENT_GAP - 0.1
-	var clear_dx: float = 1.0 + radius + PLACEMENT_GAP + 0.2
 	var blocked_edge: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, spot + Vector3(blocked_dx, 0.0, 0.0), false
+		PLAYER, WALL_ID, spot + Vector3(tile, 0.0, 0.0), false
 	)
-	assert_false(bool(blocked_edge.get("ok", true)), "wall within 0.4 m of resource node edge is blocked")
+	assert_false(bool(blocked_edge.get("ok", true)), "adjacent tile wall overlapping the resource node circle is blocked")
 	assert_eq(StringName(blocked_edge.get("reason", &"")), &"blocked")
 	var clear_edge: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, spot + Vector3(clear_dx, 0.0, 0.0), false
+		PLAYER, WALL_ID, spot + Vector3(2.0 * tile, 0.0, 0.0), false
 	)
-	assert_true(bool(clear_edge.get("ok", false)), "wall past 0.4 m clearance from node edge is clear: %s" % str(clear_edge))
-	# Diagonal near the square corner: rect-edge distance is inside the circle
-	# grown by the gap, while the center distance is far outside the old
-	# center-to-center circle approximation.
-	var diag_blocked: float = 1.0 + (radius + PLACEMENT_GAP - 0.05) / sqrt(2.0)
-	var diag_clear: float = 1.0 + (radius + PLACEMENT_GAP + 0.15) / sqrt(2.0)
+	assert_true(bool(clear_edge.get("ok", false)), "wall tile past the node clearance is clear: %s" % str(clear_edge))
 	var corner_blocked: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, spot + Vector3(diag_blocked, 0.0, diag_blocked), false
+		PLAYER, WALL_ID, spot + Vector3(tile, 0.0, tile), false
 	)
-	assert_false(bool(corner_blocked.get("ok", true)), "circle overlapping the rect corner is blocked")
+	assert_false(bool(corner_blocked.get("ok", true)), "diagonal tile wall overlapping the node corner clearance is blocked")
 	assert_eq(StringName(corner_blocked.get("reason", &"")), &"blocked")
 	var corner_clear: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, spot + Vector3(diag_clear, 0.0, diag_clear), false
+		PLAYER, WALL_ID, spot + Vector3(2.0 * tile, 0.0, 2.0 * tile), false
 	)
-	assert_true(bool(corner_clear.get("ok", false)), "circle clear of the rect corner is allowed: %s" % str(corner_clear))
-
+	assert_true(bool(corner_clear.get("ok", false)), "diagonal tile wall clear of the node is allowed: %s" % str(corner_clear))
 
 func test_bounds_check_uses_full_and_rotated_obb_extents() -> void:
 	var world: SkirmishWorld = await _create_world()
@@ -299,45 +274,41 @@ func test_bounds_check_uses_full_and_rotated_obb_extents() -> void:
 	var bounds: Rect2 = world.get_bounds()
 	var mid_x: float = (bounds.position.x + bounds.end.x) * 0.5
 	var mid_z: float = (bounds.position.y + bounds.end.y) * 0.5
-	# Axis-aligned wall half extent is 1.0 on both axes.
-	var left_out: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, Vector3(bounds.position.x + 0.5, 0.0, mid_z), false, 0.0
+	var wall_def: BuildingDefinition = world.get_building_definition(WALL_ID)
+	assert_not_null(wall_def)
+	if wall_def == null:
+		return
+	# Far-outside raw positions snap only onto nearby tile cells and still fail bounds.
+	for out_raw: Vector3 in [
+		Vector3(bounds.position.x - 10.0, 0.0, mid_z),
+		Vector3(bounds.end.x + 10.0, 0.0, mid_z),
+		Vector3(mid_x, 0.0, bounds.position.y - 10.0),
+		Vector3(mid_x, 0.0, bounds.end.y + 10.0),
+	]:
+		var outside: Dictionary = world.can_place_building(PLAYER, WALL_ID, out_raw, false, 0.0)
+		assert_false(bool(outside.get("ok", true)), "wall outside bounds at %s rejected" % str(out_raw))
+		assert_eq(StringName(outside.get("reason", &"")), &"out_of_bounds")
+	# A tile center comfortably inside the left bound passes the bounds check.
+	var inside_center: Vector3 = BuildGrid.snap_for_definition(
+		wall_def, Vector3(bounds.position.x + 2.0, 0.0, mid_z)
 	)
-	assert_false(bool(left_out.get("ok", true)), "wall 0.5 m from left bound does not fit")
-	assert_eq(StringName(left_out.get("reason", &"")), &"out_of_bounds", "full 1.0 m half extent reported as out_of_bounds")
-	var right_out: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, Vector3(bounds.end.x - 0.5, 0.0, mid_z), false, 0.0
-	)
-	assert_eq(StringName(right_out.get("reason", &"")), &"out_of_bounds", "right bound checked too")
-	var top_out: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, Vector3(mid_x, 0.0, bounds.position.y + 0.5), false, 0.0
-	)
-	assert_eq(StringName(top_out.get("reason", &"")), &"out_of_bounds", "top bound checked too")
-	var bottom_out: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, Vector3(mid_x, 0.0, bounds.end.y - 0.5), false, 0.0
-	)
-	assert_eq(StringName(bottom_out.get("reason", &"")), &"out_of_bounds", "bottom bound checked too")
-	var left_inside: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, Vector3(bounds.position.x + 1.15, 0.0, mid_z), false, 0.0
-	)
+	var inside: Dictionary = world.can_place_building(PLAYER, WALL_ID, inside_center, false, 0.0)
 	assert_true(
-		StringName(left_inside.get("reason", &"")) != &"out_of_bounds",
-		"axis-aligned wall 1.15 m inside the bound passes the bounds check: %s" % str(left_inside)
+		StringName(inside.get("reason", &"")) != &"out_of_bounds",
+		"tile wall inside bounds passes the bounds check: %s" % str(inside)
 	)
-	# Rotated 45 degrees the wall's AABB half extent grows to 1.414 m, so a
-	# center 1.2 m inside the edge no longer fits even though yaw 0 does.
-	var rotated_out: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, Vector3(bounds.position.x + 1.2, 0.0, mid_z), false, PI * 0.25
-	)
-	assert_false(bool(rotated_out.get("ok", true)), "45-degree wall 1.2 m from bound exceeds bounds")
-	assert_eq(StringName(rotated_out.get("reason", &"")), &"out_of_bounds", "rotated OBB bounds checked")
-	var rotated_inside: Dictionary = world.can_place_building(
-		PLAYER, WALL_ID, Vector3(bounds.position.x + 1.5, 0.0, mid_z), false, PI * 0.25
-	)
-	assert_true(
-		StringName(rotated_inside.get("reason", &"")) != &"out_of_bounds",
-		"45-degree wall 1.5 m inside the bound passes the bounds check: %s" % str(rotated_inside)
-	)
+	# Synthetic edge probe: 0.60 m inside the left bound fits the axis-aligned
+	# 1.1 m tile wall (half 0.55 m) but not a 45-degree rotated wall whose AABB
+	# half extent grows to 0.55 * sqrt(2) = 0.778 m.
+	var edge_point := Vector3(bounds.position.x + 0.60, 0.0, mid_z)
+	var axis_obb: Dictionary = world._definition_obb(wall_def, edge_point, 0.0)
+	var rotated_obb: Dictionary = world._definition_obb(wall_def, edge_point, PI * 0.25)
+	var axis_bounds: Rect2 = FootprintCollision.obb_bounds(axis_obb)
+	var rotated_bounds: Rect2 = FootprintCollision.obb_bounds(rotated_obb)
+	assert_almost_eq(axis_bounds.size.x, BuildGrid.TILE_SIZE, 0.001, "axis tile wall AABB width is 1.1 m")
+	assert_true(rotated_bounds.size.x > BuildGrid.TILE_SIZE + 0.3, "45-degree wall AABB grows to ~1.56 m")
+	assert_true(world._placement_within_bounds(axis_obb), "axis wall 0.60 m from bound fits")
+	assert_false(world._placement_within_bounds(rotated_obb), "45-degree wall 0.60 m from bound exceeds bounds")
 	# House bounds use its full 2.2 m footprint half extents after grid snapping.
 	var house_def: BuildingDefinition = world.get_building_definition(HOUSE_ID)
 	assert_not_null(house_def)
@@ -362,7 +333,6 @@ func test_bounds_check_uses_full_and_rotated_obb_extents() -> void:
 				StringName(house_check.get("reason", &"")) != &"out_of_bounds",
 				"house fully inside bounds not rejected for bounds: %s" % str(house_check)
 			)
-
 
 func test_completed_wall_pushes_overlapping_units_out_along_obb() -> void:
 	var world: SkirmishWorld = await _create_world()
