@@ -583,14 +583,22 @@ func _handle_leave(peer_id: int) -> Dictionary:
 		# Explicit leave cancels any pending reconnect deadline for the room.
 		_clear_room_deadlines(room_id)
 		_pause_broadcast_ms.erase(room_id)
-		var final_snapshot: Dictionary = {}
 		var forfeit_peer: int = int(result.get("forfeit_winner_peer_id", 0))
 		var forfeit_slot: int = int(result.get("forfeit_winner_slot", 0))
+		var final_by_peer: Dictionary = {}
 		if simulation != null and not simulation.is_finished():
-			final_snapshot = (
-				(simulation as SkirmishRoomSimulation).capture_snapshot_for_slot(forfeit_slot)
-				if simulation is SkirmishRoomSimulation else simulation.capture_snapshot()
-			)
+			if simulation is SkirmishRoomSimulation:
+				# Every remaining connected human gets its own fog-filtered final
+				# snapshot (a 3+ human forfeit no longer notifies only the winner).
+				for raw_remaining: Variant in remaining:
+					var rem_peer: int = int(raw_remaining)
+					var rem_slot: int = simulation.get_slot_for_peer(rem_peer)
+					if rem_slot > 0:
+						final_by_peer[rem_peer] = (simulation as SkirmishRoomSimulation).capture_snapshot_for_slot(rem_slot)
+			else:
+				var duel_final: Dictionary = simulation.capture_snapshot()
+				for raw_remaining: Variant in remaining:
+					final_by_peer[int(raw_remaining)] = duel_final
 		if not closed and forfeit_peer > 0 and forfeit_slot > 0:
 			# Explicit leave mid-match is a forfeit: announce the result in chat
 			# like any other match end before the leave line.
@@ -598,8 +606,12 @@ func _handle_leave(peer_id: int) -> Dictionary:
 		_free_simulation(room_id)
 		if closed:
 			_registry.close_room(room_id)
-		if forfeit_peer > 0 and not final_snapshot.is_empty():
-			_bridge.send_room_match_ended(forfeit_peer, forfeit_slot, final_snapshot)
+		if forfeit_peer > 0:
+			for raw_remaining: Variant in remaining:
+				var rem_peer: int = int(raw_remaining)
+				var rem_snapshot: Dictionary = final_by_peer.get(rem_peer, {}) as Dictionary
+				if not rem_snapshot.is_empty():
+					_bridge.send_room_match_ended(rem_peer, forfeit_slot, rem_snapshot)
 	if not closed:
 		var room: Dictionary = result.get("room", {}) as Dictionary
 		for remaining_peer: Variant in remaining:
@@ -858,24 +870,7 @@ func _broadcast_chat_history_to_room(room_id: String) -> void:
 ## Post-match system line: duel winner name, team result for roster rooms or a
 ## draw. Evaluated before finish_match (which releases AI seats).
 func _match_result_chat_text(room_id: String, winner_slot: int) -> String:
-	var team_room: bool = _registry.is_team_room(room_id)
-	if winner_slot <= 0:
-		return "The match ended in a draw." if team_room else "The duel ended in a draw."
-	if team_room:
-		return "Team %d wins the match." % _registry.get_slot_team_id(room_id, winner_slot)
-	var winner_name: String = ""
-	var room: Dictionary = _registry.get_room_state(room_id)
-	for entry: Variant in room.get("players", []) as Array:
-		var player: Dictionary = entry as Dictionary
-		if int(player.get("slot", 0)) == winner_slot:
-			winner_name = String(player.get("name", ""))
-			break
-	if ReconnectPolicy.is_ai_name(winner_name):
-		var base_name: String = winner_name.substr(ReconnectPolicy.AI_NAME_PREFIX.length()).strip_edges()
-		return "AI (%s) wins the duel." % base_name
-	if winner_name.is_empty():
-		winner_name = "Player"
-	return "%s wins the duel." % winner_name
+	return RoomRosterSupport.match_result_chat_text(_registry, room_id, winner_slot)
 
 
 func _peer_name_in_room(room_id: String, peer_id: int) -> String:

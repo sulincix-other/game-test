@@ -114,6 +114,23 @@ func is_configured() -> bool:
 	return _bridge != null and is_instance_valid(_bridge)
 
 
+## Restores room + live match context after a scene handoff (the transport peer
+## is already seated and the match is running), without replaying a synthetic
+## match_started bridge signal. Validates room id, seat 1..8, roster and match
+## options before mutating the mirror; returns false and leaves the client
+## untouched on invalid input. Emits `match_started(room_state, local_slot)`
+## once after applying the context.
+func restore_match_context(room_state: Dictionary, local_slot: int) -> bool:
+	if not _bridge_active() or not SkirmishClientContext.is_valid(room_state, local_slot):
+		return false
+	_local_slot = local_slot
+	_reset_match_state()
+	_in_match = true
+	_apply_room_state(room_state)
+	match_started.emit(_room_state.duplicate(true), _local_slot)
+	return true
+
+
 # --- Requests ------------------------------------------------------------------
 
 ## Host-only: sends a room settings change (map size, seed, teams, AI slots,
@@ -363,6 +380,77 @@ func get_player_state(player_id: int) -> Dictionary:
 	return (players[player_id] as Dictionary).duplicate(true)
 
 
+## Player economy + extended progress state with stable keys (defaults filled
+## for legacy snapshots / players without semantic metadata).
+func get_player_economy_state(player_id: int) -> Dictionary:
+	var players: Dictionary = _last_snapshot.get("players", {}) as Dictionary
+	if not players.has(player_id):
+		return {}
+	var raw: Dictionary = players[player_id] as Dictionary
+	var entry: Dictionary = raw.duplicate(true)
+	entry["pop_used"] = int(raw.get("pop_used", 0))
+	entry["pop_cap"] = int(raw.get("pop_cap", 0))
+	entry["age_advancing"] = bool(raw.get("age_advancing", false))
+	entry["age_progress"] = float(raw.get("age_progress", 0.0))
+	entry["age_remaining"] = float(raw.get("age_remaining", 0.0))
+	entry["research_id"] = raw.get("research_id", &"") as StringName
+	entry["research_progress"] = float(raw.get("research_progress", 0.0))
+	entry["research_remaining"] = float(raw.get("research_remaining", 0.0))
+	return entry
+
+
+func get_population_state(player_id: int) -> Dictionary:
+	var entry: Dictionary = get_player_economy_state(player_id)
+	if entry.is_empty():
+		return {}
+	return {"used": int(entry["pop_used"]), "cap": int(entry["pop_cap"])}
+
+
+func get_age_progress(player_id: int) -> Dictionary:
+	var entry: Dictionary = get_player_economy_state(player_id)
+	if entry.is_empty():
+		return {}
+	var advancing: bool = bool(entry["age_advancing"])
+	return {
+		"age": entry.get("age", &"") as StringName, "advancing": advancing,
+		"progress": float(entry["age_progress"]) if advancing else 0.0,
+		"remaining": float(entry["age_remaining"]) if advancing else 0.0,
+	}
+
+
+func get_research_state(player_id: int) -> Dictionary:
+	var entry: Dictionary = get_player_economy_state(player_id)
+	if entry.is_empty():
+		return {}
+	var tech_id: StringName = entry["research_id"] as StringName
+	var active: bool = String(tech_id) != ""
+	return {
+		"active": active, "tech_id": tech_id,
+		"progress": float(entry["research_progress"]) if active else 0.0,
+		"remaining": float(entry["research_remaining"]) if active else 0.0,
+	}
+
+
+## Active research entries for HUD lists (empty or one {tech_id, progress, remaining}).
+func get_researches(player_id: int) -> Array[Dictionary]:
+	var state: Dictionary = get_research_state(player_id)
+	if state.is_empty() or not bool(state["active"]):
+		return [] as Array[Dictionary]
+	return [{"tech_id": state["tech_id"], "progress": state["progress"], "remaining": state["remaining"]}]
+
+
+## Building production queue summary from the mirror entity entry ("" / 0 when idle).
+func get_building_production_state(building_entity_id: int) -> Dictionary:
+	var entry: Dictionary = get_entity_state(building_entity_id)
+	if entry.is_empty() or (entry.get("kind", &"") as StringName) != &"building":
+		return {}
+	return {
+		"queue_count": int(entry.get("queue_count", 0)),
+		"queue_unit_id": entry.get("queue_unit_id", &"") as StringName,
+		"queue_progress": float(entry.get("queue_progress", 0.0)),
+	}
+
+
 func get_entity_state(entity_id: int) -> Dictionary:
 	for raw: Variant in _last_snapshot.get("entities", []) as Array:
 		var entry: Dictionary = raw as Dictionary
@@ -573,8 +661,14 @@ func _accept_legacy_snapshot(snapshot: Dictionary) -> Dictionary:
 		return {}
 	_entity_cache = {}
 	for raw: Variant in parsed["entities"] as Array:
-		var entry: Dictionary = raw as Dictionary
-		_entity_cache[int(entry["id"])] = entry.duplicate(true)
+		var entry: Dictionary = (raw as Dictionary).duplicate(true)
+		# Legacy snapshots omit the additive semantic fields: fill stable defaults.
+		entry["yaw"] = float(entry.get("yaw", 0.0))
+		entry["mounted"] = bool(entry.get("mounted", false))
+		entry["queue_count"] = int(entry.get("queue_count", 0))
+		entry["queue_unit_id"] = entry.get("queue_unit_id", &"") as StringName
+		entry["queue_progress"] = float(entry.get("queue_progress", 0.0))
+		_entity_cache[int(entry["id"])] = entry
 	_players_cache = (parsed["players"] as Dictionary).duplicate(true)
 	_sites_cache = {}
 	_resource_cache = {}

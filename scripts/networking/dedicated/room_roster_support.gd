@@ -14,6 +14,7 @@ const ERROR_CAPACITY_EXCEEDED: StringName = &"capacity_exceeded"
 const MAX_SETTINGS_KEYS: int = 32
 const OPTION_DEFAULTS: Dictionary = {
 	"starting_age_id": "age.outpost",
+	"map_type_id": "mainland",
 	"fog_of_war_enabled": false,
 	"fog_start_explored": false,
 	"auto_attack_enabled": false,
@@ -34,11 +35,14 @@ const SETTING_BOOL_OPTIONS: Dictionary = {
 const SETTING_NUMBER_OPTIONS: Dictionary = {
 	"territory_time_limit": "match_time_limit_seconds",
 	"territory_score_target": "score_target",
+	"match_time_limit_seconds": "match_time_limit_seconds",
+	"score_target": "score_target",
 }
 const OPTION_SETTING_KEYS: Array[String] = [
-	"starting_age_id", "fog_of_war_enabled", "fog_start_explored",
+	"starting_age_id", "map_type_id", "fog_of_war_enabled", "fog_start_explored",
 	"auto_attack_enabled", "heroes_enabled", "combat_morale_enabled",
 	"territory_enabled", "territory_time_limit", "territory_score_target",
+	"match_time_limit_seconds", "score_target",
 ]
 
 
@@ -63,6 +67,14 @@ static func sanitize_option_patch(fields: Dictionary) -> Dictionary:
 		if not fields.has(setting_key):
 			continue
 		var raw: Variant = fields[setting_key]
+		if setting_key == "map_type_id":
+			if not (raw is String or raw is StringName):
+				return {"ok": false}
+			var archetype_id: StringName = StringName(String(raw).strip_edges().to_lower())
+			if not MapArchetypeRegistry.is_valid_id(archetype_id):
+				return {"ok": false}
+			options["map_type_id"] = String(archetype_id)
+			continue
 		if setting_key == "starting_age_id":
 			if not (raw is String or raw is StringName):
 				return {"ok": false}
@@ -82,10 +94,11 @@ static func sanitize_option_patch(fields: Dictionary) -> Dictionary:
 			var numeric: float = float(raw)
 			if not is_finite(numeric):
 				return {"ok": false}
-			if setting_key == "territory_time_limit":
-				options["match_time_limit_seconds"] = TerritoryVictoryRules.sanitize_time_limit(numeric)
+			var option_key: String = String(SETTING_NUMBER_OPTIONS[setting_key])
+			if option_key == "match_time_limit_seconds":
+				options[option_key] = TerritoryVictoryRules.sanitize_time_limit(numeric)
 			else:
-				options["score_target"] = TerritoryVictoryRules.sanitize_score_target(numeric)
+				options[option_key] = TerritoryVictoryRules.sanitize_score_target(numeric)
 	return {"ok": true, "options": options}
 
 
@@ -385,6 +398,7 @@ static func build_summary(room: Dictionary) -> Dictionary:
 		"size_id": String(roster.size_id) if roster != null else "duel",
 		"created_order": int(room.get("created_order", 0)),
 		"starting_age_id": String(options.get("starting_age_id", "age.outpost")),
+		"map_type_id": String(options.get("map_type_id", "mainland")),
 		"fog_of_war_enabled": bool(options.get("fog_of_war_enabled", false)),
 		"heroes_enabled": bool(options.get("heroes_enabled", false)),
 	}
@@ -604,3 +618,25 @@ static func registry_error_message(code: StringName) -> String:
 		&"invalid_payload":
 			return "Invalid request."
 	return "Request rejected."
+
+
+## Result chat line for a finished/forfeited match (duel names or team win).
+static func match_result_chat_text(registry: RoomRegistry, room_id: String, winner_slot: int) -> String:
+	var team_room: bool = registry.is_team_room(room_id)
+	if winner_slot <= 0:
+		return "The match ended in a draw." if team_room else "The duel ended in a draw."
+	if team_room:
+		return "Team %d wins the match." % registry.get_slot_team_id(room_id, winner_slot)
+	var winner_name: String = ""
+	var room: Dictionary = registry.get_room_state(room_id)
+	for entry: Variant in room.get("players", []) as Array:
+		var player: Dictionary = entry as Dictionary
+		if int(player.get("slot", 0)) == winner_slot:
+			winner_name = String(player.get("name", ""))
+			break
+	if ReconnectPolicy.is_ai_name(winner_name):
+		var base_name: String = winner_name.substr(ReconnectPolicy.AI_NAME_PREFIX.length()).strip_edges()
+		return "AI (%s) wins the duel." % base_name
+	if winner_name.is_empty():
+		winner_name = "Player"
+	return "%s wins the duel." % winner_name

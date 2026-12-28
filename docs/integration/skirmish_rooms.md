@@ -364,3 +364,31 @@ snapshot wire described in the earlier sections has been upgraded:
   reconnects). Remaining limitations (resource streaming cadence, 55 m fog-off
   radius, explicit-leave result RPC to winner peer only) are listed in
   `network_sync.md`.
+
+
+---
+
+## NET-SYNC follow-up (NET-MATCH protocol gaps)
+
+- `SkirmishRoomClient.restore_match_context(room_state, local_slot) -> bool`
+  adopts a live room/match context in a fresh client (validated via
+  `SkirmishClientContext`: seat 1..8, room id, `state=="in_match"`, roster,
+  match options) and emits `match_started` once; no synthetic bridge signal.
+- Compact snapshots now carry additive semantic fields behind header flag bit3
+  `FLAG_EXTENDED`: building/unit `yaw` (uint8 0..2π), hero `mounted` flag,
+  building production queue summary (`queue_count`, `queue_unit_id`,
+  `queue_progress`), player meta (`pop_used`, `pop_cap`, `age_advancing`,
+  `age_progress`, `age_remaining`, `research_id`, `research_progress`,
+  `research_remaining`). Old frames without the flag decode defaults; delta
+  masks 16/32/64 update yaw/queue/mounted; meta diffs against acked base.
+  Client getters: `get_player_economy_state`, `get_population_state`,
+  `get_age_progress`, `get_research_state`, `get_researches`,
+  `get_building_production_state`. Keyframe RPC budgets: 2p 516 B, 4p 800 B,
+  8p eight 924 B, 8p huge 848 B (≤ 1064 B/frame, 3-chunk 112-entity stress
+  1168 B max RPC).
+- Explicit leave/forfeit in 3+ human rooms sends viewer-filtered final
+  snapshots and `room_match_ended` to every remaining connected human with the
+  same winner slot (2-player/duel behavior unchanged).
+- Host settings accept `map_type_id` (validated `MapArchetypeRegistry` ids,
+  default `mainland`) and lobby aliases `match_time_limit_seconds`/
+  `score_target`; the simulation generates the selected map archetype.

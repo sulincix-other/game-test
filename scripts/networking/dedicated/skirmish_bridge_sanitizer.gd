@@ -56,6 +56,7 @@ static func sanitize_room_summary(source: Dictionary) -> Dictionary:
 		"size_id": RoomRegistry.sanitize_text(str(source.get("size_id", "duel")), 16, "duel"),
 		"created_order": int(source.get("created_order", 0)),
 		"starting_age_id": RoomRegistry.sanitize_text(str(source.get("starting_age_id", "age.outpost")), 32, "age.outpost"),
+		"map_type_id": RoomRegistry.sanitize_text(str(source.get("map_type_id", "mainland")), 32, "mainland"),
 		"fog_of_war_enabled": bool(source.get("fog_of_war_enabled", false)),
 		"heroes_enabled": bool(source.get("heroes_enabled", false)),
 	}
@@ -69,9 +70,10 @@ static func sanitize_settings(raw: Dictionary) -> Dictionary:
 	var allowed: Array[String] = [
 		"map_size", "size_id", "seed", "team_mode", "slots",
 		"add_ai", "remove_ai", "cycle_team",
-		"starting_age_id", "fog_of_war_enabled", "fog_start_explored",
+		"starting_age_id", "map_type_id", "fog_of_war_enabled", "fog_start_explored",
 		"auto_attack_enabled", "heroes_enabled", "combat_morale_enabled",
 		"territory_enabled", "territory_time_limit", "territory_score_target",
+		"match_time_limit_seconds", "score_target",
 	]
 	var out: Dictionary = {}
 	for raw_key: Variant in raw.keys():
@@ -81,7 +83,7 @@ static func sanitize_settings(raw: Dictionary) -> Dictionary:
 		if not allowed.has(key) or out.has(key):
 			return {}
 		out[key] = raw[raw_key]
-	for key: String in ["map_size", "size_id", "team_mode"]:
+	for key: String in ["map_size", "size_id", "team_mode", "map_type_id"]:
 		if out.has(key):
 			var text: String = _bounded_text(out[key], MAX_SETTINGS_TEXT)
 			if text.is_empty():
@@ -103,7 +105,7 @@ static func sanitize_settings(raw: Dictionary) -> Dictionary:
 		if age_text.is_empty():
 			return {}
 		out["starting_age_id"] = age_text
-	for key: String in ["territory_time_limit", "territory_score_target"]:
+	for key: String in ["territory_time_limit", "territory_score_target", "match_time_limit_seconds", "score_target"]:
 		if out.has(key):
 			if typeof(out[key]) != TYPE_INT and typeof(out[key]) != TYPE_FLOAT:
 				return {}

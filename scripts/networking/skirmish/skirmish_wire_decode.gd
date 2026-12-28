@@ -20,6 +20,7 @@ static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_stat
 	if table_result == null:
 		return _decode_fail(&"bad_strings")
 	var table: Array = table_result as Array
+	var extended: bool = bool(meta.get("extended", false))
 	if delta and base_state.is_empty():
 		return _decode_fail(&"missing_base")
 	var base_players: Dictionary = SkirmishWire._normalize_players(base_state.get("players", {})) if delta else {}
@@ -53,7 +54,7 @@ static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_stat
 		if count < 0 or count > SkirmishWire.MAX_ENTITIES:
 			return _decode_fail(&"bad_entities")
 		for _index: int in range(count):
-			var entry: Variant = _read_full_entity(reader, table)
+			var entry: Variant = _read_full_entity(reader, table, extended)
 			if entry == null:
 				return _decode_fail(&"bad_entities")
 			added.append(entry as Dictionary)
@@ -62,7 +63,7 @@ static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_stat
 		if add_count < 0 or add_count > SkirmishWire.MAX_ENTITIES:
 			return _decode_fail(&"bad_entities")
 		for _index: int in range(add_count):
-			var entry: Variant = _read_full_entity(reader, table)
+			var entry: Variant = _read_full_entity(reader, table, extended)
 			if entry == null:
 				return _decode_fail(&"bad_entities")
 			added.append(entry as Dictionary)
@@ -70,7 +71,7 @@ static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_stat
 		if update_count < 0 or update_count > SkirmishWire.MAX_ENTITIES:
 			return _decode_fail(&"bad_entities")
 		for _index: int in range(update_count):
-			var update: Variant = _read_update(reader, table)
+			var update: Variant = _read_update(reader, table, extended)
 			if update == null:
 				return _decode_fail(&"bad_entities")
 			updates.append(update as Dictionary)
@@ -113,6 +114,16 @@ static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_stat
 			merged["state"] = update["state"]
 		if (mask & 8) != 0:
 			merged["cbyte"] = int(update["cbyte"])
+		if (mask & 16) != 0:
+			merged["yaw_q"] = int(update["yaw_q"])
+		if (mask & 64) != 0:
+			merged["mounted"] = bool(update["mounted"])
+		if (mask & 32) != 0:
+			if not bool(merged.get("building", false)):
+				return _decode_fail(&"bad_entities")
+			merged["queue_count"] = int(update["queue_count"])
+			merged["queue_unit_id"] = update["queue_unit_id"]
+			merged["queue_progress_byte"] = int(update["queue_progress_byte"])
 		entities[eid] = merged
 	if entities.size() > SkirmishWire.MAX_ENTITIES:
 		return _decode_fail(&"bad_entities")
@@ -156,6 +167,11 @@ static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_stat
 				return _decode_fail(&"bad_sites")
 			seen_sites[sid] = true
 			sites[sid] = site
+	# --- player meta (extended frames only): population, age progress, research ---
+	if extended:
+		var meta_result: bool = _read_player_meta(reader, table, players)
+		if not meta_result:
+			return _decode_fail(&"bad_player_meta")
 	if reader.pos < 0 or reader.remaining() != 0:
 		return _decode_fail(&"trailing_bytes")
 	var client_entities: Dictionary = {}
@@ -234,7 +250,7 @@ static func _read_position_q(reader: SkirmishWire.ByteReader) -> Vector3i:
 	return Vector3i(xq, yq, zq)
 
 
-static func _read_full_entity(reader: SkirmishWire.ByteReader, table: Array) -> Variant:
+static func _read_full_entity(reader: SkirmishWire.ByteReader, table: Array, extended: bool) -> Variant:
 	var flags: int = reader.read_u8()
 	var eid: int = reader.read_varint()
 	var owner: int = reader.read_u8()
@@ -244,8 +260,13 @@ static func _read_full_entity(reader: SkirmishWire.ByteReader, table: Array) -> 
 	var hq: int = reader.read_u16()
 	var mq: int = reader.read_u16()
 	var cbyte: int = reader.read_u8()
-	if reader.pos < 0 or flags < 0 or flags > 1:
+	if reader.pos < 0 or flags < 0:
 		return null
+	var allowed_flags: int = 3 if extended else 1
+	if (flags & ~allowed_flags) != 0:
+		return null
+	var building: bool = (flags & 1) != 0
+	var mounted: bool = extended and (flags & 2) != 0
 	if eid < 1 or eid > SkirmishWire.MAX_ID or owner < 0 or owner > SkirmishWire.MAX_PLAYERS:
 		return null
 	if absi(pos.x) > 20480:
@@ -256,17 +277,54 @@ static func _read_full_entity(reader: SkirmishWire.ByteReader, table: Array) -> 
 		return null
 	if mq < 1 or hq < 0 or hq > mq or cbyte < 0 or cbyte > 100:
 		return null
+	var yaw_q: int = 0
+	var queue_count: int = 0
+	var queue_unit: StringName = &""
+	var queue_progress: int = 0
+	if extended:
+		yaw_q = reader.read_u8()
+		if reader.pos < 0 or yaw_q < 0 or yaw_q > 255:
+			return null
+		if building:
+			var queue_result: Variant = _read_queue_fields(reader, table)
+			if queue_result == null:
+				return null
+			var queue: Dictionary = queue_result as Dictionary
+			queue_count = int(queue["count"])
+			queue_unit = queue["unit_id"] as StringName
+			queue_progress = int(queue["progress_byte"])
 	return {
-		"id": eid, "building": flags == 1, "owner": owner,
+		"id": eid, "building": building, "owner": owner,
 		"def_id": StringName(def_id), "state": StringName(state_text),
 		"xq": pos.x, "yq": pos.y, "zq": pos.z, "hq": hq, "mq": mq, "cbyte": cbyte,
+		"yaw_q": yaw_q, "mounted": mounted, "queue_count": queue_count,
+		"queue_unit_id": queue_unit, "queue_progress_byte": queue_progress,
 	}
 
 
-static func _read_update(reader: SkirmishWire.ByteReader, table: Array) -> Variant:
+static func _read_queue_fields(reader: SkirmishWire.ByteReader, table: Array) -> Variant:
+	var queue_count: int = reader.read_u8()
+	var unit_index: int = reader.read_u8()
+	var progress_raw: int = reader.read_u8()
+	if reader.pos < 0 or queue_count < 0 or queue_count > SkirmishWire.MAX_QUEUE_COUNT:
+		return null
+	if progress_raw < 0 or progress_raw > 100:
+		return null
+	if queue_count == 0:
+		if unit_index != 0 or progress_raw != 0:
+			return null
+		return {"count": 0, "unit_id": &"", "progress_byte": 0}
+	var unit_text: String = _table_text(table, unit_index)
+	if unit_text.is_empty():
+		return null
+	return {"count": queue_count, "unit_id": StringName(unit_text), "progress_byte": progress_raw}
+
+
+static func _read_update(reader: SkirmishWire.ByteReader, table: Array, extended: bool) -> Variant:
 	var eid: int = reader.read_varint()
 	var mask: int = reader.read_u8()
-	if reader.pos < 0 or eid < 1 or eid > SkirmishWire.MAX_ID or mask < 1 or mask > 15:
+	var max_mask: int = SkirmishWire.MAX_UPDATE_MASK if extended else 15
+	if reader.pos < 0 or eid < 1 or eid > SkirmishWire.MAX_ID or mask < 1 or mask > max_mask:
 		return null
 	var update: Dictionary = {"id": eid, "mask": mask}
 	if (mask & 1) != 0:
@@ -294,7 +352,76 @@ static func _read_update(reader: SkirmishWire.ByteReader, table: Array) -> Varia
 		if reader.pos < 0 or cbyte < 0 or cbyte > 100:
 			return null
 		update["cbyte"] = cbyte
+	if (mask & 16) != 0:
+		var yaw_q: int = reader.read_u8()
+		if reader.pos < 0 or yaw_q < 0 or yaw_q > 255:
+			return null
+		update["yaw_q"] = yaw_q
+	if (mask & 64) != 0:
+		var mounted_flag: int = reader.read_u8()
+		if reader.pos < 0 or mounted_flag < 0 or mounted_flag > 1:
+			return null
+		update["mounted"] = mounted_flag == 1
+	if (mask & 32) != 0:
+		var queue_result: Variant = _read_queue_fields(reader, table)
+		if queue_result == null:
+			return null
+		var queue: Dictionary = queue_result as Dictionary
+		update["queue_count"] = int(queue["count"])
+		update["queue_unit_id"] = queue["unit_id"]
+		update["queue_progress_byte"] = int(queue["progress_byte"])
 	return update
+
+
+static func _read_player_meta(reader: SkirmishWire.ByteReader, table: Array, players: Dictionary) -> bool:
+	var meta_count: int = reader.read_u8()
+	if meta_count < 0 or meta_count > SkirmishWire.MAX_PLAYERS:
+		return false
+	var seen: Dictionary = {}
+	for _index: int in range(meta_count):
+		var pid: int = reader.read_u8()
+		var pop_used: int = reader.read_varint()
+		var pop_cap: int = reader.read_varint()
+		var age_flags: int = reader.read_u8()
+		if reader.pos < 0 or pid < 1 or pid > SkirmishWire.MAX_PLAYERS or seen.has(pid) or not players.has(pid):
+			return false
+		if pop_used < 0 or pop_used > SkirmishWire.MAX_STAT or pop_cap < 0 or pop_cap > SkirmishWire.MAX_STAT:
+			return false
+		if age_flags < 0 or age_flags > 1:
+			return false
+		var entry: Dictionary = players[pid] as Dictionary
+		entry["pop_used"] = pop_used
+		entry["pop_cap"] = pop_cap
+		entry["age_advancing"] = age_flags == 1
+		entry["age_progress"] = 0.0
+		entry["age_remaining"] = 0.0
+		if age_flags == 1:
+			var age_progress_byte: int = reader.read_u8()
+			var age_remaining_ds: int = reader.read_u16()
+			if reader.pos < 0 or age_progress_byte < 0 or age_progress_byte > 100 or age_remaining_ds < 0:
+				return false
+			entry["age_progress"] = float(age_progress_byte) / 100.0
+			entry["age_remaining"] = float(age_remaining_ds) / 10.0
+		var research_flags: int = reader.read_u8()
+		if reader.pos < 0 or research_flags < 0 or research_flags > 1:
+			return false
+		entry["research_id"] = &""
+		entry["research_progress"] = 0.0
+		entry["research_remaining"] = 0.0
+		if research_flags == 1:
+			var research_index: int = reader.read_u8()
+			var research_progress_byte: int = reader.read_u8()
+			var research_remaining_ds: int = reader.read_u16()
+			if reader.pos < 0 or research_progress_byte < 0 or research_progress_byte > 100 or research_remaining_ds < 0:
+				return false
+			var research_text: String = _table_text(table, research_index)
+			if research_text.is_empty():
+				return false
+			entry["research_id"] = StringName(research_text)
+			entry["research_progress"] = float(research_progress_byte) / 100.0
+			entry["research_remaining"] = float(research_remaining_ds) / 10.0
+		seen[pid] = true
+	return true
 
 
 static func _read_resource(reader: SkirmishWire.ByteReader) -> Variant:
@@ -357,6 +484,11 @@ static func _entity_to_client(entry: Dictionary) -> Dictionary:
 		"max_health": SkirmishWire.q_to_health(int(entry["mq"])),
 		"state": entry["state"] as StringName,
 		"construction": SkirmishWire.byte_to_construction(int(entry["cbyte"])),
+		"yaw": SkirmishWire.q_to_yaw(int(entry.get("yaw_q", 0))),
+		"mounted": bool(entry.get("mounted", false)),
+		"queue_count": int(entry.get("queue_count", 0)),
+		"queue_unit_id": entry.get("queue_unit_id", &"") as StringName,
+		"queue_progress": SkirmishWire.byte_to_construction(int(entry.get("queue_progress_byte", 0))),
 	}
 
 
@@ -369,6 +501,14 @@ static func _players_to_client(players: Dictionary) -> Dictionary:
 			"gold": int(entry["gold"]), "food": int(entry["food"]),
 			"age": entry["age"] as StringName, "score": int(entry["score"]),
 			"eliminated": bool(entry["eliminated"]),
+			"pop_used": int(entry.get("pop_used", 0)),
+			"pop_cap": int(entry.get("pop_cap", 0)),
+			"age_advancing": bool(entry.get("age_advancing", false)),
+			"age_progress": float(entry.get("age_progress", 0.0)),
+			"age_remaining": float(entry.get("age_remaining", 0.0)),
+			"research_id": entry.get("research_id", &"") as StringName,
+			"research_progress": float(entry.get("research_progress", 0.0)),
+			"research_remaining": float(entry.get("research_remaining", 0.0)),
 		}
 	return result
 

@@ -576,3 +576,52 @@ func test_skirmish_slot_three_disconnect_reconnects_with_fog_filtered_snapshot()
 		if String(entry["kind"]) == "session_token":
 			continue
 		assert_false(str(entry["payload"]).contains(token_c), "token leaked in %s" % String(entry["kind"]))
+
+
+func test_skirmish_three_humans_explicit_leave_reports_result_to_all_remaining() -> void:
+	var ctx: Dictionary = _start_skirmish_four(10.0)
+	var server: DedicatedServer = ctx["server"] as DedicatedServer
+	var bridge: RecordingBridge = ctx["bridge"] as RecordingBridge
+	var registry: RoomRegistry = ctx["registry"] as RoomRegistry
+	var room_id: String = String(ctx["room_id"])
+	var sim: SkirmishRoomSimulation = ctx["sim"] as SkirmishRoomSimulation
+	assert_not_null(sim)
+	if sim == null:
+		return
+	sim.advance(0.1)
+	assert_true(_calls(bridge, "room_match_ended").is_empty())
+	# Peer 20 (slot 2) explicitly leaves mid-match -> forfeit to slot 1.
+	bridge.leave_room_requested.emit(20)
+	assert_eq(registry.get_room(room_id)["state"], &"waiting", "room returns to waiting after forfeit")
+	assert_null(server.get_skirmish_simulation(room_id), "simulation released after forfeit")
+	assert_eq(registry.get_room_id_for_peer(20), "", "leaver removed from room")
+	# Both remaining humans (winner slot 1 and third human slot 3) receive the
+	# result with their own fog-filtered final snapshot.
+	assert_true(_calls(bridge, "room_match_ended", 20).is_empty(), "leaver receives no result RPC")
+	var winner_results: Array[Dictionary] = _calls(bridge, "room_match_ended", 10)
+	var third_results: Array[Dictionary] = _calls(bridge, "room_match_ended", 30)
+	assert_eq(winner_results.size(), 1, "remaining human 1 receives match result")
+	assert_eq(third_results.size(), 1, "remaining human 3 receives match result even though it is not the forfeit winner")
+	for entry: Dictionary in [winner_results[0], third_results[0]]:
+		assert_eq(int(entry["winner_slot"]), 1, "consistent winner slot across remaining peers")
+	var winner_final: Dictionary = SkirmishSnapshot.parse(winner_results[0]["final_snapshot"] as Dictionary)
+	var third_final: Dictionary = SkirmishSnapshot.parse(third_results[0]["final_snapshot"] as Dictionary)
+	assert_false(winner_final.is_empty(), "winner final snapshot is a strict legacy skirmish snapshot")
+	assert_false(third_final.is_empty(), "third human final snapshot is a strict legacy skirmish snapshot")
+	assert_true((winner_final["entities"] as Array).size() >= 4)
+	assert_true((third_final["entities"] as Array).size() >= 4)
+	for raw: Variant in winner_final["entities"] as Array:
+		assert_eq(int((raw as Dictionary)["owner"]), 1, "winner final snapshot stays fog-filtered (own entities only, FFA)")
+	for raw: Variant in third_final["entities"] as Array:
+		assert_eq(int((raw as Dictionary)["owner"]), 3, "third human final snapshot stays fog-filtered for its own viewer")
+	var winner_players: Dictionary = winner_final["players"] as Dictionary
+	assert_true(winner_players.has(1) and winner_players.has(2) and winner_players.has(3) and winner_players.has(4), "final snapshot keeps global players")
+	# Remaining peers also receive room_updated returning to waiting.
+	for peer_id: int in [10, 30]:
+		var updated: Dictionary = _last_call(bridge, "room_updated", peer_id)
+		assert_false(updated.is_empty(), "room_updated sent to peer %d" % peer_id)
+		assert_eq((updated["room_state"] as Dictionary)["state"], &"waiting")
+		assert_true(_last_call(bridge, "match_resumed", peer_id).is_empty(), "no pause/resume on explicit leave")
+	# Winner peer (10) stays host/owner after the leaver is removed.
+	assert_eq(int(registry.get_host_peer_id(room_id)), 10)
+	assert_eq(registry.get_slot_for_peer(30), 3)

@@ -147,6 +147,16 @@ func _player_count(room: Dictionary) -> int:
 	return (room.get("players", []) as Array).size()
 
 
+## Core economy wallet only (population/age/research meta changes every tick
+## and must not be mistaken for resource spending in forged-command checks).
+func _core_wallet(player_id: int) -> Dictionary:
+	var state: Dictionary = _skirmish.get_player_state(player_id)
+	var out: Dictionary = {}
+	for key: String in ["wood", "stone", "gold", "food", "age", "score", "eliminated"]:
+		out[key] = state.get(key, null)
+	return out
+
+
 func _settings_expanded() -> bool:
 	var roster: Dictionary = _skirmish.get_roster()
 	if roster.is_empty() or int(roster.get("seed", -1)) != SETTINGS_SEED:
@@ -361,7 +371,7 @@ func _run_match_alpha() -> void:
 	if mounted:
 		print("MARKER alpha HERO_MOUNTED")
 	# Move + gather intents.
-	var wallet_before_train: Dictionary = _skirmish.get_player_state(1)
+	var wallet_before_train: Dictionary = _core_wallet(1)
 	_check(_skirmish.request_train(int(tc["id"]), &"unit.worker") > 0, "train worker command sent")
 	var worker_pos := Vector3(float(worker["x"]), 0.0, float(worker["z"]))
 	var dest: Vector3 = worker_pos + Vector3(2.0, 0.0, 1.0)
@@ -383,7 +393,7 @@ func _run_match_alpha() -> void:
 		return
 	var trained_id: int = int(_find_entity(1, &"unit", &"unit.worker", initial_ids)["id"])
 	var converged: bool = await _wait_until(func() -> bool:
-		return _skirmish.get_player_state(1) != wallet_before_train \
+		return _core_wallet(1) != wallet_before_train \
 			and _owned_entity_count(1) == initial_p1_entities + 1, 4000)
 	_check(converged, "nation worker cost deducted and trained unit converged on host")
 	_check(_event_seen(&"unit_trained", trained_id), "unit_trained event received by host")
@@ -399,7 +409,7 @@ func _run_match_alpha() -> void:
 		int(stats.get("max_frame_bytes", 0)), _skirmish.get_resource_node_count(),
 	])
 	var state_age: StringName = _skirmish.get_player_state(1).get("age", &"") as StringName
-	print("MARKER alpha STATE wood=%d age=%s" % [int(_skirmish.get_player_state(1)["wood"]), String(state_age)])
+	print("MARKER alpha STATE seed=%d age=%s" % [int(_skirmish.get_roster().get("seed", -1)), String(state_age)])
 	# Beta's reconnect briefly pauses the room; alpha must see pause + resume.
 	var pause_seen: bool = await _wait_until(func() -> bool:
 		return _pause_events.has(true) and _pause_events.has(false), 15000)
@@ -506,7 +516,7 @@ func _run_match_beta() -> void:
 	_check(int(stats_before.get("max_frame_bytes", 99999)) <= SkirmishWire.MAX_FRAME_BYTES, "beta compact frames within MTU chunk budget")
 	_check(_skirmish.get_viewer_slot() == 2, "beta frame viewer slot is 2")
 	var state_age: StringName = _skirmish.get_player_state(1).get("age", &"") as StringName
-	print("MARKER beta STATE wood=%d age=%s" % [int(_skirmish.get_player_state(1)["wood"]), String(state_age)])
+	print("MARKER beta STATE seed=%d age=%s" % [int(_skirmish.get_roster().get("seed", -1)), String(state_age)])
 	# Forged commands: local extra key, raw RPC with player_id, valid-schema ownership forgery.
 	var next_before: int = _skirmish.get_next_request_id()
 	_check(
@@ -529,17 +539,17 @@ func _run_match_beta() -> void:
 	var unpaused: bool = await _wait_until(func() -> bool:
 		return not _skirmish.is_paused() and _skirmish.can_issue_commands(), 10000)
 	_check(unpaused, "beta unpaused and command-ready before forged command checks")
-	var own_wallet_before: Dictionary = _skirmish.get_player_state(2)
-	var host_wallet_before: Dictionary = _skirmish.get_player_state(1)
+	var own_wallet_before: Dictionary = _core_wallet(2)
+	var host_wallet_before: Dictionary = _core_wallet(1)
 	var own_entities_before: int = _owned_entity_count(2)
 	var forge_train_req: int = _skirmish.request_train(int(ai_tc["id"]), &"unit.worker")
 	_check(forge_train_req > 0, "forged ownership command dispatched")
 	var stop_req: int = _skirmish.request_stop([int(own_worker["id"])])
 	_check(stop_req > 0 and stop_req > forge_train_req, "valid command keeps monotonic request id")
 	await _wait_ms(500)
-	_check(_skirmish.get_player_state(2) == own_wallet_before, "forged train did not spend beta resources")
+	_check(_core_wallet(2) == own_wallet_before, "forged train did not spend beta resources")
 	_check(_owned_entity_count(2) == own_entities_before, "forged train spawned nothing for beta")
-	_check(_skirmish.get_player_state(1) == host_wallet_before, "forged train did not spend host resources")
+	_check(_core_wallet(1) == host_wallet_before, "forged train did not spend host resources")
 	# Reconnect: abrupt transport drop -> auto-reconnect -> fog-filtered legacy resume snapshot + compact stream resumes.
 	await _wait_ms(300)
 	var seq_before: int = _skirmish.get_last_snapshot_seq()

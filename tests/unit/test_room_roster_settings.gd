@@ -502,3 +502,47 @@ func test_match_options_settings_sanitize_and_room_state() -> void:
 	var fresh: Dictionary = registry.get_match_options(String((h1["room"] as Dictionary)["room_id"]))
 	for key: String in RoomRosterSupport.OPTION_DEFAULTS.keys():
 		assert_true(fresh.has(key), "default options contain %s" % key)
+
+
+func test_map_type_and_lobby_rule_aliases_are_validated_and_public() -> void:
+	var registry := RoomRegistry.new(4, 8)
+	registry.create_room(10, "Alice", "MapType")
+	assert_true(registry.apply_room_settings(10, {"map_size": "four"}).get("ok", false))
+	assert_eq(registry.get_match_options("room-1")["map_type_id"], "mainland", "default map type is mainland")
+	assert_eq(registry.get_room_summaries()[0]["map_type_id"], "mainland")
+	var valid_ids: Array[String] = []
+	for archetype_id: StringName in MapArchetypeRegistry.get_ids():
+		valid_ids.append(String(archetype_id))
+	assert_true(valid_ids.has("mainland") and valid_ids.has("island"))
+	for map_type: String in ["island", "ponds", "oasis"]:
+		var res: Dictionary = registry.apply_room_settings(10, {"map_type_id": map_type})
+		assert_true(bool(res.get("ok", false)), "map_type_id %s accepted" % map_type)
+		assert_eq(registry.get_match_options("room-1")["map_type_id"], map_type)
+		assert_eq(registry.get_room_summaries()[0]["map_type_id"], map_type)
+		var state_opts: Dictionary = registry.get_room_state("room-1")["match_options"] as Dictionary
+		assert_eq(state_opts["map_type_id"], map_type, "room state advertises map_type_id for lobby capabilities")
+	# Invalid archetype rejected atomically; previous value survives.
+	var bad: Dictionary = registry.apply_room_settings(10, {"map_type_id": "atlantis"})
+	assert_false(bool(bad.get("ok", false)))
+	assert_eq(bad.get("error"), RoomRegistry.ERROR_INVALID_SETTINGS)
+	assert_eq(registry.get_match_options("room-1")["map_type_id"], "oasis")
+	assert_true(SkirmishBridgeSanitizer.sanitize_settings({"map_type_id": 5}).is_empty())
+	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"map_type_id": "island"}).is_empty())
+	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"map_type_id": ""}).is_empty() == false, "empty map type rejected on wire")
+	# Lobby-compatible rule aliases (match_time_limit_seconds / score_target) apply too.
+	var aliases: Dictionary = registry.apply_room_settings(10, {
+		"match_time_limit_seconds": 480, "score_target": 320,
+	})
+	assert_true(bool(aliases.get("ok", false)), "lobby rule aliases accepted: %s" % str(aliases))
+	var opts: Dictionary = registry.get_match_options("room-1")
+	assert_almost_eq(float(opts["match_time_limit_seconds"]), 480.0)
+	assert_almost_eq(float(opts["score_target"]), 320.0)
+	var wire_aliases: Dictionary = SkirmishBridgeSanitizer.sanitize_settings({
+		"match_time_limit_seconds": 600, "score_target": 700, "map_type_id": "island",
+	})
+	assert_false(wire_aliases.is_empty())
+	assert_true(SkirmishBridgeSanitizer.sanitize_settings({"match_time_limit_seconds": "600"}).is_empty())
+	assert_true(SkirmishBridgeSanitizer.sanitize_settings({"score_target": -1}).is_empty())
+	var summary: Dictionary = registry.get_room_summaries()[0]
+	var safe_summary: Dictionary = SkirmishBridgeSanitizer.sanitize_room_summary(summary)
+	assert_eq(safe_summary["map_type_id"], "oasis")

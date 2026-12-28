@@ -32,6 +32,7 @@ Duel rooms keep their existing snapshot format and RPC semantics.
 | `scripts/networking/dedicated_room_client_snapshots.gd` | Pure snapshot acceptance helper for `DedicatedRoomClient`: duel (`DuelSnapshot.parse`), legacy full skirmish (`SkirmishSnapshot.parse`) and compact skirmish envelopes (`SkirmishSnapshot.parse_wire` → header summary without payload); seat bound helper `1..MatchRoster.MAX_SLOTS`. |
 | `scripts/networking/dedicated_connection_state.gd` | Room context hand-off remembers/validates seats 1..8 (`has_room_context`, `remember_room` clamp to `MatchRoster.MAX_SLOTS`). |
 | `scripts/networking/dedicated_room_client.gd` | Seat-agnostic room context restore (1..8), snapshot acceptance delegate, resume/reconnect seat guard 1..8, skirmish resume snapshot stored in `get_last_resume_snapshot()`, active room-context slot refresh on join/match start (969 lines). |
+| `scripts/networking/skirmish/skirmish_client_context.gd` | Pure validation for `SkirmishRoomClient.restore_match_context`: room id, `state == "in_match"`, seat 1..8 human roster slot, roster fields (size/seed/team mode/slots), and known `match_options` types/ranges (age id, map archetype, bools, time/score limits); unknown future options ignored. |
 | `tests/unit/test_dedicated_room_client_seats.gd` | 4 tests: connection state 1–8 seat context; duel/skirmish-legacy/compact envelope acceptance; auto-reconnect + resume for slots 3 and 8 (resume snapshot stored, compact stream continues, slot 9 rejected); restore context slots 1–8 + invalid rejection + context slot refresh. |
 | `tests/multiplayer/skirmish_room_runner.gd` + `run_skirmish_room_test.sh` | E2E extended: 3 real clients (alpha slot 1, beta slot 2, gamma slot 3 human ally + closed slot 4): fog hiding, hero mount, gather, compact frame budget stats, forged command rejection, ownership forgery, abrupt-disconnect auto-reconnect + fog-filtered full resume snapshot for beta (slot 2) and gamma (slot 3, `DedicatedRoomClient` resume snapshot), rate-limit burst, forfeit. |
 
@@ -101,11 +102,17 @@ ack; every case single-chunk):
 
 | Scenario | Keyframe RPC max | Delta RPC max | Chunks | Active seats |
 |---|---|---|---|---|
-| 2 humans, `duel` map (`2p_duel`) | **496 B** | **232 B** | 1 | 2 |
-| 2 humans + 2 AI, `four` map (`4p_four`) | **752 B** | **232 B** | 1 | 4 |
-| 2 humans + 6 AI, `eight` map (`8p_eight`) | **856 B** | **236 B** | 1 | 8 |
-| 2 humans + 6 AI, `huge` map (`8p_huge`) | **780 B** | **232 B** | 1 | 8 |
-| Synthetic 8p × 14 entities = 112 entities + site | **1168 B** (2 chunks) | **204 B** (small delta) | 2 | 8 |
+| 2 humans, `duel` map (`2p_duel`) | **516 B** (was 496) | **232 B** | 1 | 2 |
+| 2 humans + 2 AI, `four` map (`4p_four`) | **800 B** (was 752) | **232 B** | 1 | 4 |
+| 2 humans + 6 AI, `eight` map (`8p_eight`) | **924 B** (was 856) | **236 B** | 1 | 8 |
+| 2 humans + 6 AI, `huge` map (`8p_huge`) | **848 B** (was 780) | **236 B** | 1 | 8 |
+| Synthetic 8p × 14 entities = 112 entities + site | **1168 B** (3 chunks; was 2) | **204 B** (small delta) | 3 | 8 |
+
+Extended semantic fields (yaw/mounted/queue/player meta) added +20 B (2p) to
++68 B (8p) per keyframe and 0–4 B per delta; every frame still respects the
+1064-byte chunk cap (`MAX_FRAME_BYTES`) and 8p huge worst-case stays at **848 B**
+RPC payload (< 1200 B target, < 1392 B ENet MTU). E2E 3-client 4-seat room
+measured `max_frame=489 B` (binary frame, ≤ 1064 B).
 
 Targets: ≤ ~1200 B for 2p duel, ≤ ~1400 B for 4–8p stress → met; all chunks
 bounded by `MAX_FRAME_BYTES = 1064 B` so a larger state chunks instead of
@@ -201,20 +208,129 @@ GODOT_BIN=/home/a/test/Godot_v4.8-stable_linux.x86_64 bash tools/release_smoke.s
 | Check | Result |
 |---|---|
 | `--import` | exit 0, 0 `SCRIPT ERROR` |
-| `tests/integration/test_skirmish_net_sync.gd` | `SUITES: 9 tests, 0 failed`; budget prints as table above |
+| `tests/integration/test_skirmish_net_sync.gd` | `SUITES: 14 tests, 0 failed`; budget prints as table above (added semantic fields round-trip/delta/legacy defaults/malformed, client semantic getters + legacy defaults, `restore_match_context` validation, world population/age-queue/hero-mount extraction, map archetype generation) |
 | `tests/unit/test_skirmish_room_simulation.gd` | `SUITES: 12 tests, 0 failed` |
-| `tests/unit/test_room_roster_settings.gd` | `SUITES: 12 tests, 0 failed` |
+| `tests/unit/test_room_roster_settings.gd` | `SUITES: 13 tests, 0 failed` (added `map_type_id` + lobby rule aliases validation/public options) |
 | `tests/unit/test_dedicated_bridge_protocol.gd` + `test_dedicated_server_config.gd` + `test_duel_room_simulation.gd` + `test_room_registry.gd` | pass (see final report) |
 | `tests/integration/test_chat_relay.gd` | `SUITES: 11 tests, 0 failed` |
-| `tests/integration/test_dedicated_reconnect_flow.gd` | `SUITES: 7 tests, 0 failed` (added skirmish slot 3 disconnect → resume on new peer: slot 3 preserved, fog-filtered legacy snapshot, compact keyframe stream resumes, no token leak) |
-| `tests/unit/test_dedicated_room_client_seats.gd` + `test_dedicated_ui_scenes.gd` + `test_reconnect_policy.gd` + `tests/integration/test_chat_ui_wiring.gd` | `SUITES: 22 tests, 0 failed` |
-| `tests/unit/test_skirmish_room_simulation.gd` + `test_room_roster_settings.gd` + `tests/integration/test_dedicated_reconnect_flow.gd` | `SUITES: 31 tests, 0 failed` |
-| `run_skirmish_room_test.sh` (port 47878, 3 real clients) | `MARKER shell result PASS`; alpha `PASS checks=45` (`HERO_MOUNTED`, `SYNC keyframes=13 deltas=154 max_frame=468 resources=55`, `STATE wood=200 age=age.outpost`, `RESULT winner=1 team=1`); beta `PASS checks=50` (`FOG_HIDDEN`, `RECONNECTED seq=32`, `RATE_LIMITED`, `LEFT`); gamma slot 3 `PASS checks=23` (`FOG_HIDDEN`, `RECONNECTED seq=14`, `DONE`); 0 error lines in server/alpha/beta/gamma logs |
+| `tests/integration/test_dedicated_reconnect_flow.gd` | `SUITES: 8 tests, 0 failed` (slot 3 reconnect + 3-human explicit leave forfeit → both remaining humans receive `room_match_ended` with consistent winner and own fog-filtered final snapshot) |
+| `tests/unit/test_room_roster_settings.gd` + `test_dedicated_room_client_seats.gd` + `tests/integration/test_dedicated_reconnect_flow.gd` | `SUITES: 25 tests, 0 failed` |
+| `tests/unit/test_skirmish_room_simulation.gd` | `SUITES: 12 tests, 0 failed` |
+| `tests/unit/test_dedicated_bridge_protocol.gd` + `test_dedicated_server_config.gd` + `test_duel_room_simulation.gd` + `test_room_registry.gd` | `SUITES: 37 tests, 0 failed` |
+| `run_skirmish_room_test.sh` (port 47883, 3 real clients) | `MARKER shell result PASS`; alpha `PASS checks=45` (`HERO_MOUNTED`, `SYNC keyframes=13 deltas=154 max_frame=489 resources=53`, `STATE seed=4242 age=age.outpost`, `RESULT winner=1 team=1`); beta `PASS checks=50` (`FOG_HIDDEN`, `RECONNECTED seq=32`, `RATE_LIMITED`, `LEFT`); gamma slot 3 `PASS checks=23` (`FOG_HIDDEN`, `RECONNECTED seq=14`, `DONE`); 0 error lines in server/alpha/beta/gamma logs. (Earlier dedicated/reconnect/chat E2E scripts and `release_smoke.sh` were not re-run for this follow-up per user test-budget rule; server boot/export path unchanged and the dedicated server booted in this E2E.) |
 | `run_dedicated_server_test.sh` (47863), `run_dedicated_reconnect_test.sh` (47864, duel 1–2 seat reconnect), `run_chat_network_test.sh` (47880) | `MARKER shell result PASS` each |
 | `tools/run_content_validation.gd` | `RESULT: PASSED (0 error(s), 0 warning(s))` |
 | `tools/export_dedicated_server.sh` | exit 0, `BannerfallServer.x86_64` 77M, 0 `SCRIPT ERROR`/`ERROR:` |
 | `tools/release_smoke.sh` | `RELEASE SMOKE PASSED` (exported client menu + skirmish + dedicated server 0 errors) |
 | `tests/unit/test_code_hygiene.gd` (last) | 3/4 pass; `test_script_size_budget` flags only unowned concurrent files `scripts/presentation/match/network_skirmish_match.gd` (1031 lines) and `scripts/presentation/menus/skirmish_lobby.gd` (1013 lines) — every NET-SYNC/room-client file is under the 1000-entry budget (`dedicated_room_client.gd` 969, `dedicated_room_client_snapshots.gd` 82, `dedicated_connection_state.gd` 65). |
+
+## Follow-up APIs (NET-MATCH protocol gaps)
+
+### 1. `SkirmishRoomClient.restore_match_context` (scene handoff)
+
+```gdscript
+var skirmish := SkirmishRoomClient.new()
+skirmish.configure(bridge)  # bridge already holds the adopted ENet peer
+if not skirmish.restore_match_context(room_state, local_slot):
+    return  # invalid/stale context: fall back to normal room flow
+# Mirror is now in-match for local_slot (1..8), roster+match_options applied,
+# snapshot cache/seq reset, ack/resync enabled, commands callable.
+# match_started(room_state, local_slot) was emitted once (safe to ignore).
+```
+
+Validation (`SkirmishClientContext.is_valid`): seat 1..8, non-empty room id
+(≤32 chars, no control chars/outer whitespace), `state == "in_match"`, roster
+dict with valid `size_id`, int `seed` 0..MAX_SEED, valid `team_mode`, `slots`
+array with a `human` entry at the local seat, and `match_options` (optional;
+when present must be a dict whose known keys have valid types/ranges: starting
+age id exists, `map_type_id` in `MapArchetypeRegistry`, bools strict bool,
+time limit 5..7200, score target 1..100000; unknown future keys ignored).
+Invalid input returns `false` and leaves the client untouched.
+
+### 2. Extended semantic snapshot fields (additive, flag bit3)
+
+Header flag bit3 (`FLAG_EXTENDED`) marks extended frames; new encoder always
+sets it, decoder accepts frames without it and fills zero/false/empty defaults.
+`legacy_format: true` in `SkirmishWire.encode` meta emits the pre-extension
+layout (used by backward-compatibility tests). Reserved header bits are now
+4..7 (`0xF0`).
+
+- **Entities:** entity flags bit1 = `mounted` (hero mount state; set only for
+  mounted heroes); full entries append `yaw` uint8 (`round(fposmod(yaw,TAU)/TAU
+  * 256)`, decode `q/256*TAU`, ~1.4° resolution, applies to units and
+  buildings, buildings use `building.get_yaw()`); buildings additionally append
+  production queue summary `queue_count` u8, `queue_unit_id` string-table idx
+  u8 (0 when empty), `queue_progress` u8 percent. Delta update mask adds bit4
+  `yaw`, bit5 `queue` (3 bytes), bit6 `mounted` (1 byte); bit7 reserved.
+  Mirrored entity keys: `yaw` (float rad), `mounted` (bool), `queue_count`
+  (int), `queue_unit_id` (StringName), `queue_progress` (float 0..1).
+- **Player meta section** (appended after sites in extended frames): count u8;
+  per changed player (keyframe = all active players, delta = meta changed vs
+  acked base): `player_id` u8, `pop_used` varint, `pop_cap` varint,
+  `age_flags` u8 (bit0 advancing), if advancing `age_progress` u8 percent +
+  `age_remaining` u16 deciseconds, `research_flags` u8 (bit0 active), if active
+  `research_id` string-table idx + `research_progress` u8 percent +
+  `research_remaining` u16 deciseconds. Mirrored player keys: `pop_used`,
+  `pop_cap`, `age_advancing`, `age_progress`, `age_remaining`, `research_id`,
+  `research_progress`, `research_remaining`.
+- **World extraction** (`SkirmishInterest.build_state`): `world.get_population`
+  (`used`/`cap`), `world.is_advancing_age`/`get_age_advance_progress`/
+  `get_age_advance_remaining`, `world.get_active_research`/
+  `get_research_progress`/`get_research_remaining`,
+  `world.get_production_queue_entries` (first unit id + count) /
+  `world.get_production_progress`, `building.get_yaw()`,
+  `world.is_hero_unit(unit) and world.is_hero_mounted(player_id)`. No world
+  API changes were required.
+- **Client getters** (`SkirmishRoomClient`):
+  - `get_player_economy_state(player_id)` → player dict with stable extended
+    keys (legacy snapshots/defaults: 0/0, false, 0.0, `&""`).
+  - `get_population_state(player_id)` → `{"used": int, "cap": int}`.
+  - `get_age_progress(player_id)` → `{"age", "advancing", "progress", "remaining"}`.
+  - `get_research_state(player_id)` → `{"active", "tech_id", "progress", "remaining"}`.
+  - `get_researches(player_id)` → `[]` or one `{tech_id, progress, remaining}`.
+  - `get_building_production_state(entity_id)` → `{"queue_count", "queue_unit_id", "queue_progress"}`.
+  - `get_entity_state(entity_id)` now includes `yaw/mounted/queue_*` (legacy
+    full snapshots normalized to defaults on accept).
+
+### 3. Multi-human explicit-leave forfeit
+
+`DedicatedServer._handle_leave` now captures a per-seat final snapshot for
+every remaining connected human before releasing the simulation (skirmish:
+`capture_snapshot_for_slot(remaining_slot)`, fog-filtered; duel:
+`capture_snapshot()`) and sends `room_match_ended(forfeit_winner_slot, snapshot)`
+to **all** remaining humans, not only the forfeit winner. Winner slot is
+identical for every recipient; each skirmish recipient's final snapshot only
+contains entities visible to that recipient's seat. Remaining peers still get
+`room_updated` (room back to `waiting`) and the result system chat line.
+2-player duel/skirmish forfeit behavior is unchanged (one remaining recipient).
+Reconnect/pause/resume and natural world-finish paths are untouched.
+
+### 4. `map_type_id` + lobby rule aliases
+
+Room settings now accept `map_type_id` (strictly one of
+`MapArchetypeRegistry.get_ids()`: `mainland` default, `ponds`, `island`, `sea`,
+`oasis`; invalid rejected with `invalid_settings`), exposed in
+`room_state["match_options"]["map_type_id"]` and room summaries
+(`map_type_id`). The simulation passes it to
+`MapGenerator.generate_for_match(seed, size_id, player_count, base, map_type_id)`
+and exposes `get_map_type_id()`. Lobby-compatible aliases
+`match_time_limit_seconds` and `score_target` are accepted in settings patches
+(alongside the existing `territory_time_limit`/`territory_score_target` names)
+so `LobbyRosterModel.supported_settings_keys(room_state)` — which reads
+`match_options` keys — emits patches the server accepts.
+
+**Snippet for NET-MATCH** (after lead relay): to build the same map as the
+server:
+
+```gdscript
+var options: Dictionary = room_state.get("match_options", {}) as Dictionary
+var map_type_id: StringName = StringName(String(options.get("map_type_id", "mainland")))
+var definition: MapDefinition = MapGenerator.generate_for_match(
+    roster.seed, roster.size_id, max(roster.get_player_count(), 2), base, map_type_id
+)
+# Server exposes SkirmishRoomSimulation.get_map_type_id(); the lobby already
+# renders/patches map_type_id once match_options advertises it.
+```
 
 ## Known limitations / integration notes
 
@@ -257,17 +373,13 @@ GODOT_BIN=/home/a/test/Godot_v4.8-stable_linux.x86_64 bash tools/release_smoke.s
   `territory_enabled`, `territory_time_limit`, `territory_score_target`) in
   `request_settings` and read them from `get_room_state()["match_options"]` /
   summary fields.
-- `skirmish_room_simulation.gd` 971 lines, `skirmish_room_client.gd` 835,
-  `skirmish_snapshot.gd` 577, `dedicated_server.gd` 999,
+- `skirmish_room_simulation.gd` 977 lines, `skirmish_room_client.gd` 929,
+  `skirmish_snapshot.gd` 577, `skirmish_wire.gd` 841,
+  `skirmish_wire_decode.gd` 528, `skirmish_interest.gd` 252,
+  `skirmish_client_context.gd` 112, `dedicated_server.gd` 994,
   `dedicated_server_bridge.gd` 997, `room_registry.gd` 979,
-  `dedicated_room_client.gd` 969, `dedicated_connection_state.gd` 65,
-  `dedicated_room_client_snapshots.gd` 82; helper splits keep every owned
-  script under the 999-line budget.
-- **Explicit-leave forfeit result RPC targets the winner peer only.** In a 3+
-  human room, when one player leaves mid-match, `DedicatedServer._handle_leave`
-  sends `room_match_ended` to the forfeit winner peer; other remaining humans
-  (e.g. the leaver's ally) observe `room_updated` returning to `waiting`
-  instead of a `match_finished` event. Reconnect/pause/resume and natural world
-  finishes notify every connected human. Lobby/network-match UI can refresh
-  from `room_updated`; a future change can send per-viewer final snapshots to
-  all remaining peers on explicit leave.
+  `room_roster_support.gd` 642, `dedicated_room_client.gd` 969,
+  `dedicated_connection_state.gd` 65, `dedicated_room_client_snapshots.gd` 82;
+  helper splits keep every owned script under the 999-line budget.
+- Explicit-leave forfeit now notifies **all** remaining humans (see follow-up
+  section 3); the earlier winner-only gap is resolved.

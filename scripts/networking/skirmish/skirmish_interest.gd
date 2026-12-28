@@ -30,11 +30,23 @@ static func build_state(
 		var wallet: Dictionary = world.get_player_resources(player_id)
 		var team_id: int = roster.get_team_id(player_id)
 		var score: int = int(round(world.get_team_score(team_id)))
+		var population: Dictionary = world.get_population(player_id)
+		var advancing: bool = world.is_advancing_age(player_id)
+		var research_id: StringName = world.get_active_research(player_id)
+		var researching: bool = String(research_id) != ""
 		players[player_id] = {
 			"wood": int(wallet.get("wood", 0)), "stone": int(wallet.get("stone", 0)),
 			"gold": int(wallet.get("gold", 0)), "food": int(wallet.get("food", 0)),
 			"age": world.get_current_age(player_id), "score": score,
 			"eliminated": world.is_player_eliminated(player_id),
+			"pop_used": int(population.get("used", 0)),
+			"pop_cap": int(population.get("cap", 0)),
+			"age_advancing": advancing,
+			"age_progress": world.get_age_advance_progress(player_id) if advancing else 0.0,
+			"age_remaining": world.get_age_advance_remaining(player_id) if advancing else 0.0,
+			"research_id": research_id,
+			"research_progress": world.get_research_progress(player_id) if researching else 0.0,
+			"research_remaining": world.get_research_remaining(player_id) if researching else 0.0,
 		}
 		effective_players.append(player_id)
 	var entities: Dictionary = {}
@@ -67,6 +79,8 @@ static func build_state(
 				"health": _clamp_health(unit.get_health(), unit.get_max_health()),
 				"max_health": _clamp_health(unit.get_max_health(), unit.get_max_health()),
 				"state": task, "construction": 1.0,
+				"yaw": unit.global_rotation.y,
+				"mounted": world.is_hero_unit(unit) and world.is_hero_mounted(player_id),
 			}
 		for building: BuildingEntity in world.get_buildings(player_id):
 			if building == null or not is_instance_valid(building) or not building.is_alive() or building.definition == null:
@@ -77,6 +91,16 @@ static func build_state(
 			if allied:
 				anchor_positions.append(position)
 			var complete: bool = building.is_constructed()
+			var queue_count: int = 0
+			var queue_unit: StringName = &""
+			var queue_progress: float = 0.0
+			var queue_entries: Array[Dictionary] = world.get_production_queue_entries(building.entity_id)
+			if not queue_entries.is_empty():
+				var first_unit: StringName = queue_entries[0].get("unit_id", &"") as StringName
+				if String(first_unit) != "":
+					queue_count = queue_entries.size()
+					queue_unit = first_unit
+					queue_progress = world.get_production_progress(building.entity_id)
 			entities[building.entity_id] = {
 				"id": building.entity_id, "kind": &"building", "owner": player_id,
 				"def_id": building.definition.building_id,
@@ -87,6 +111,9 @@ static func build_state(
 				"max_health": _clamp_health(building.get_max_health(), building.get_max_health()),
 				"state": &"complete" if complete else &"construction",
 				"construction": 1.0 if complete else building.get_construction_progress(),
+				"yaw": building.get_yaw(),
+				"queue_count": queue_count, "queue_unit_id": queue_unit,
+				"queue_progress": queue_progress,
 			}
 	# Fog-off interest cull is applied inside _unit_relevant via anchors; when
 	# the viewer has no own/allied entities (spectator/eliminated) all enemies

@@ -129,8 +129,9 @@ func _build_world() -> void:
 	_map.visible = false
 	var size_id: StringName = _roster.size_id
 	var player_count: int = maxi(_roster.get_player_count(), 2)
+	var map_type_id: StringName = StringName(String(_match_options.get("map_type_id", "mainland")))
 	var definition: MapDefinition = MapGenerator.generate_for_match(
-		_roster.seed, size_id, player_count, _map.definition
+		_roster.seed, size_id, player_count, _map.definition, map_type_id
 	)
 	_map.rebuild_for_definition(definition)
 	_world = SkirmishWorld.new()
@@ -859,6 +860,11 @@ func get_sync_stats(slot: int) -> Dictionary:
 
 func get_match_options() -> Dictionary:
 	return _match_options.duplicate(true)
+
+
+## Map archetype used to generate this room's world map (default "mainland").
+func get_map_type_id() -> StringName:
+	return StringName(String(_match_options.get("map_type_id", "mainland")))
 
 
 func get_room_id() -> String:

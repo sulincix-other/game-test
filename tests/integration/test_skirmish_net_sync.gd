@@ -1133,3 +1133,471 @@ func test_reconnect_resume_snapshot_and_rebind_keyframe() -> void:
 	idx1 = harness.pump(mirror1, 1, idx1)
 	assert_true(mirror1.last_seq >= resume_seq, "slot 1 stream continues across slot 2 reconnect")
 	assert_true(sim.get_sync_stats(2).get("needs_keyframe", true) == false)
+
+
+func _semantic_state() -> Dictionary:
+	return {
+		"players": {
+			1: {
+				"wood": 120, "stone": 60, "gold": 30, "food": 90, "age": &"age.feudal",
+				"score": 44, "eliminated": false,
+				"pop_used": 4, "pop_cap": 20, "age_advancing": true,
+				"age_progress": 0.37, "age_remaining": 42.6,
+				"research_id": &"tech.agriculture", "research_progress": 0.5,
+				"research_remaining": 12.3,
+			},
+			2: {
+				"wood": 200, "stone": 100, "gold": 50, "food": 100, "age": &"age.outpost",
+				"score": 0, "eliminated": false,
+				"pop_used": 0, "pop_cap": 10, "age_advancing": false,
+				"age_progress": 0.0, "age_remaining": 0.0,
+				"research_id": &"", "research_progress": 0.0, "research_remaining": 0.0,
+			},
+		},
+		"entities": {
+			101: {
+				"id": 101, "kind": &"building", "owner": 1, "def_id": &"building.barracks",
+				"x": 2.0, "y": 0.0, "z": 3.0, "health": 400.0, "max_health": 500.0,
+				"state": &"complete", "construction": 1.0, "yaw": 1.234,
+				"queue_count": 2, "queue_unit_id": &"unit.worker", "queue_progress": 0.42,
+			},
+			102: {
+				"id": 102, "kind": &"unit", "owner": 1, "def_id": &"hero.knight",
+				"x": -1.0, "y": 0.0, "z": 4.0, "health": 500.0, "max_health": 520.0,
+				"state": &"idle", "construction": 1.0, "yaw": 0.5, "mounted": true,
+			},
+			103: {
+				"id": 103, "kind": &"unit", "owner": 2, "def_id": &"unit.worker",
+				"x": 9.0, "y": 0.0, "z": -2.0, "health": 40.0, "max_health": 40.0,
+				"state": &"move", "construction": 1.0, "yaw": 0.0, "mounted": false,
+			},
+		},
+		"sites": {},
+	}
+
+
+func test_extended_semantic_fields_roundtrip_delta_and_backward_compat() -> void:
+	var state: Dictionary = _semantic_state()
+	var meta: Dictionary = {
+		"seq": 1, "tick": 1, "elapsed": 0.05, "viewer": 1, "has_winner": false,
+		"winner_player": 0, "winner_team": 0, "territory": false,
+		"resource_upserts": [], "resource_removals": [],
+	}
+	var envelopes: Array[Dictionary] = SkirmishWire.encode(meta, state, {})
+	assert_eq(envelopes.size(), 1)
+	var header: Dictionary = SkirmishWire.validate_envelope(envelopes[0])
+	assert_true(bool(header["extended"]), "new frames advertise additive semantic fields")
+	var decoded: Dictionary = SkirmishWire.decode_payload(header, header["payload"] as PackedByteArray, {})
+	assert_true(bool(decoded.get("ok", false)), "extended full frame decodes: %s" % str(decoded.get("error", &"")))
+	var out: Dictionary = decoded["state"] as Dictionary
+	var building: Dictionary = (out["entities"] as Dictionary)[101] as Dictionary
+	assert_almost_eq(float(building["yaw"]), 1.234, TAU / 512.0 + 0.002, "uint8 yaw quantization bound")
+	assert_eq(int(building["queue_count"]), 2)
+	assert_eq(building["queue_unit_id"], &"unit.worker")
+	assert_almost_eq(float(building["queue_progress"]), 0.42, 0.006, "1% queue progress")
+	var hero: Dictionary = (out["entities"] as Dictionary)[102] as Dictionary
+	assert_true(bool(hero["mounted"]), "hero mounted flag round-trips")
+	assert_almost_eq(float(hero["yaw"]), 0.5, TAU / 512.0 + 0.002)
+	assert_eq(int((out["entities"] as Dictionary)[103]["queue_count"]), 0)
+	assert_false(bool((out["entities"] as Dictionary)[103]["mounted"]))
+	var p1: Dictionary = (out["players"] as Dictionary)[1] as Dictionary
+	assert_eq(int(p1["pop_used"]), 4)
+	assert_eq(int(p1["pop_cap"]), 20)
+	assert_true(bool(p1["age_advancing"]))
+	assert_almost_eq(float(p1["age_progress"]), 0.37, 0.006)
+	assert_almost_eq(float(p1["age_remaining"]), 42.6, 0.06, "0.1 s remaining quantum")
+	assert_eq(p1["research_id"], &"tech.agriculture")
+	assert_almost_eq(float(p1["research_progress"]), 0.5, 0.006)
+	assert_almost_eq(float(p1["research_remaining"]), 12.3, 0.06)
+	var p2: Dictionary = (out["players"] as Dictionary)[2] as Dictionary
+	assert_eq(int(p2["pop_used"]), 0)
+	assert_eq(int(p2["pop_cap"]), 10)
+	assert_false(bool(p2["age_advancing"]))
+	assert_eq(p2["research_id"], &"")
+	var base: Dictionary = out
+	# Delta touching every extended mask: yaw, mounted, queue, player meta.
+	var next: Dictionary = state.duplicate(true)
+	(next["entities"] as Dictionary)[101]["yaw"] = 2.5
+	(next["entities"] as Dictionary)[101]["queue_unit_id"] = &"unit.militia"
+	(next["entities"] as Dictionary)[101]["queue_progress"] = 0.8
+	(next["entities"] as Dictionary)[102]["mounted"] = false
+	(next["entities"] as Dictionary)[103]["yaw"] = 1.0
+	(next["players"] as Dictionary)[1]["pop_used"] = 5
+	(next["players"] as Dictionary)[1]["age_remaining"] = 40.0
+	(next["players"] as Dictionary)[1]["research_remaining"] = 9.9
+	(next["players"] as Dictionary)[2]["pop_cap"] = 30
+	var delta_meta: Dictionary = meta.duplicate(true)
+	delta_meta["seq"] = 2
+	delta_meta["tick"] = 2
+	delta_meta["base_seq"] = 1
+	var delta_envs: Array[Dictionary] = SkirmishWire.encode(delta_meta, next, base)
+	assert_eq(delta_envs.size(), 1)
+	var d_header: Dictionary = SkirmishWire.validate_envelope(delta_envs[0])
+	assert_true(bool(d_header["delta"]) and bool(d_header["extended"]))
+	var delta_rpc: int = var_to_bytes(["room-1", delta_envs[0]]).size()
+	assert_less_equal(float(delta_rpc), 400.0, "extended delta stays compact")
+	var d_decoded: Dictionary = SkirmishWire.decode_payload(d_header, d_header["payload"] as PackedByteArray, base)
+	assert_true(bool(d_decoded.get("ok", false)), "extended delta decodes: %s" % str(d_decoded.get("error", &"")))
+	var merged: Dictionary = d_decoded["state"] as Dictionary
+	var mb: Dictionary = (merged["entities"] as Dictionary)[101] as Dictionary
+	assert_almost_eq(float(mb["yaw"]), 2.5, TAU / 512.0 + 0.002, "delta yaw applied")
+	assert_eq(mb["queue_unit_id"], &"unit.militia")
+	assert_almost_eq(float(mb["queue_progress"]), 0.8, 0.006)
+	assert_false(bool(((merged["entities"] as Dictionary)[102] as Dictionary)["mounted"]), "delta mounted applied")
+	assert_almost_eq(float(((merged["entities"] as Dictionary)[103] as Dictionary)["yaw"]), 1.0, TAU / 512.0 + 0.002, "unit yaw delta")
+	var mp1: Dictionary = (merged["players"] as Dictionary)[1] as Dictionary
+	assert_eq(int(mp1["pop_used"]), 5)
+	assert_almost_eq(float(mp1["age_remaining"]), 40.0, 0.06)
+	assert_almost_eq(float(mp1["research_remaining"]), 9.9, 0.06)
+	assert_almost_eq(float(mp1["age_progress"]), 0.37, 0.006, "unchanged meta preserved through delta")
+	var mp2: Dictionary = (merged["players"] as Dictionary)[2] as Dictionary
+	assert_eq(int(mp2["pop_cap"]), 30, "meta-only player change applied")
+	assert_eq(int(mp2["wood"]), 200, "core fields preserved for meta-only change")
+	# Legacy layout (pre-extension) still encodes/decodes and yields defaults.
+	var legacy_meta: Dictionary = meta.duplicate(true)
+	legacy_meta["legacy_format"] = true
+	var legacy_envs: Array[Dictionary] = SkirmishWire.encode(legacy_meta, state, {})
+	var legacy_header: Dictionary = SkirmishWire.validate_envelope(legacy_envs[0])
+	assert_false(bool(legacy_header["extended"]), "legacy_format omits FLAG_EXTENDED")
+	var legacy_decoded: Dictionary = SkirmishWire.decode_payload(legacy_header, legacy_header["payload"] as PackedByteArray, {})
+	assert_true(bool(legacy_decoded.get("ok", false)))
+	var legacy_state: Dictionary = legacy_decoded["state"] as Dictionary
+	var legacy_building: Dictionary = (legacy_state["entities"] as Dictionary)[101] as Dictionary
+	assert_almost_eq(float(legacy_building["yaw"]), 0.0, 0.0001, "old frame yaw defaults 0")
+	assert_eq(int(legacy_building["queue_count"]), 0)
+	assert_eq(legacy_building["queue_unit_id"], &"")
+	assert_false(bool(((legacy_state["entities"] as Dictionary)[102] as Dictionary)["mounted"]))
+	var legacy_p1: Dictionary = (legacy_state["players"] as Dictionary)[1] as Dictionary
+	assert_eq(int(legacy_p1["pop_used"]), 0)
+	assert_eq(int(legacy_p1["pop_cap"]), 0)
+	assert_false(bool(legacy_p1["age_advancing"]))
+	assert_almost_eq(float(legacy_p1["age_progress"]), 0.0, 0.0001)
+	assert_eq(legacy_p1["research_id"], &"")
+	assert_true((legacy_envs[0]["f"] as PackedByteArray).size() < (envelopes[0]["f"] as PackedByteArray).size(), "legacy layout is smaller")
+	# Strict malformed rejections for the extended sections.
+	var payload: PackedByteArray = header["payload"] as PackedByteArray
+	var trailing: PackedByteArray = payload.duplicate()
+	trailing.append(0)
+	assert_false(bool(SkirmishWire.decode_payload(header, trailing, {}).get("ok", false)), "trailing bytes rejected")
+	assert_false(bool(SkirmishWire.decode_payload(header, payload.slice(0, payload.size() - 3), {}).get("ok", false)), "truncated extended meta rejected")
+	# Player meta sits at the end: count(1) + player1(12) + player2(5) = 18 bytes.
+	var meta_start: int = payload.size() - 18
+	var bad_count: PackedByteArray = payload.duplicate()
+	bad_count[meta_start] = 250
+	assert_eq(SkirmishWire.decode_payload(header, bad_count, {}).get("error"), &"bad_player_meta", "oversized meta count rejected")
+	var bad_age_flags: PackedByteArray = payload.duplicate()
+	bad_age_flags[meta_start + 4] = 3  # count, pid, pop_used, pop_cap, then age flags
+	assert_eq(SkirmishWire.decode_payload(header, bad_age_flags, {}).get("error"), &"bad_player_meta", "bad age flags rejected")
+	var bad_research_progress: PackedByteArray = payload.duplicate()
+	bad_research_progress[meta_start + 10] = 200  # player1 research progress byte
+	assert_eq(SkirmishWire.decode_payload(header, bad_research_progress, {}).get("error"), &"bad_player_meta", "bad research progress rejected")
+	var bad_research_index: PackedByteArray = payload.duplicate()
+	bad_research_index[meta_start + 9] = 250  # player1 research string index
+	assert_eq(SkirmishWire.decode_payload(header, bad_research_index, {}).get("error"), &"bad_player_meta", "bad research string index rejected")
+	# Corrupt entity flags (bit2 reserved) in the full payload: first entity flag byte
+	# follows the string table; locate by scanning is brittle, so corrupt via legacy encode helper.
+	var bad_state: Dictionary = _semantic_state()
+	# Reserved flag bits are rejected when decoding a hand-built frame.
+	var hand_envs: Array[Dictionary] = SkirmishWire.encode(meta, bad_state, {})
+	var hand_frame: PackedByteArray = hand_envs[0]["f"] as PackedByteArray
+	var hand_header: Dictionary = SkirmishWire.validate_envelope(hand_envs[0])
+	var hand_payload: PackedByteArray = hand_header["payload"] as PackedByteArray
+	# Find the entity section start: string table count + entries, then players count+entries.
+	var cursor: int = 0
+	var string_count: int = hand_payload[cursor]
+	cursor += 1
+	for _index: int in range(string_count):
+		cursor += 1 + hand_payload[cursor]
+	cursor += 1  # player count
+	for _index: int in range(2):
+		cursor += 1 + 4 * 5 + 1 + 1
+	var bad_flags_payload: PackedByteArray = hand_payload.duplicate()
+	bad_flags_payload[cursor + 2] = 0x07  # entity count u16 (2 bytes) -> first entity flags byte
+	assert_eq(SkirmishWire.decode_payload(hand_header, bad_flags_payload, {}).get("error"), &"bad_entities", "reserved entity flag bits rejected")
+
+
+func _restore_room_state(slot: int = 5) -> Dictionary:
+	var slots: Array = []
+	for index: int in range(1, 9):
+		slots.append({
+			"kind": "human" if index <= 5 else "closed", "peer_id": 100 + index if index <= 5 else 0,
+			"name": "P%d" % index if index <= 5 else "", "nation_id": "", "team_id": index, "ready": false,
+		})
+	return {
+		"room_id": ROOM_ID, "name": "Restore", "mode": &"skirmish", "max_players": 8,
+		"state": &"in_match",
+		"players": [
+			{"peer_id": 101, "name": "P1", "slot": 1, "ready": true, "connected": true, "is_ai": false},
+			{"peer_id": 100 + slot, "name": "P%d" % slot, "slot": slot, "ready": true, "connected": true, "is_ai": false},
+		],
+		"owner_peer_id": 101, "host_peer_id": 101,
+		"roster": {"size_id": "eight", "seed": 7, "team_mode": "ffa", "slots": slots},
+		"match_options": {
+			"starting_age_id": "age.outpost", "map_type_id": "island",
+			"fog_of_war_enabled": true, "fog_start_explored": false,
+			"auto_attack_enabled": false, "heroes_enabled": true,
+			"combat_morale_enabled": false, "territory_enabled": false,
+			"match_time_limit_seconds": 600.0, "score_target": 450.0,
+		},
+	}
+
+
+func _make_bare_client() -> Dictionary:
+	var bridge := FakeNetBridge.new()
+	bridge.name = "Bridge"
+	add_root_node(bridge)
+	var client := SkirmishRoomClient.new()
+	var started: Array = []
+	client.match_started.connect(func(state: Dictionary, slot: int) -> void:
+		started.append({"state": state, "slot": slot})
+	)
+	client.configure(bridge)
+	return {"bridge": bridge, "client": client, "started": started}
+
+
+func test_restore_match_context_validates_and_adopts_without_bridge_replay() -> void:
+	var setup: Dictionary = _make_bare_client()
+	var bridge: FakeNetBridge = setup["bridge"] as FakeNetBridge
+	var client: SkirmishRoomClient = setup["client"] as SkirmishRoomClient
+	var started: Array = setup["started"] as Array
+	var state: Dictionary = _restore_room_state(5)
+	assert_true(client.restore_match_context(state, 5), "valid slot-5 context restored")
+	assert_eq(started.size(), 1, "match_started emitted exactly once")
+	var started_entry: Dictionary = started[0] as Dictionary
+	assert_eq(int(started_entry["slot"]), 5)
+	assert_eq(String((started_entry["state"] as Dictionary)["room_id"]), ROOM_ID)
+	assert_true(client.is_in_match())
+	assert_true(client.can_issue_commands())
+	assert_eq(client.get_local_slot(), 5)
+	assert_eq(client.get_room_id(), ROOM_ID)
+	assert_eq(int(client.get_roster()["seed"]), 7)
+	assert_eq(String(client.get_room_state()["match_options"]["map_type_id"]), "island")
+	assert_eq(client.request_stop([501]), 1, "restored client can issue commands immediately")
+	assert_eq(bridge.sent_commands.size(), 1)
+	assert_eq(bridge.sent_commands[0]["action"], &"stop")
+	# Every invalid context is rejected without mutating the client or emitting.
+	var before_slot: int = client.get_local_slot()
+	var before_count: int = started.size()
+	var invalid_cases: Array = []
+	invalid_cases.append([state, 0])
+	invalid_cases.append([state, 9])
+	invalid_cases.append([{}, 5])
+	var waiting: Dictionary = state.duplicate(true)
+	waiting["state"] = &"waiting"
+	invalid_cases.append([waiting, 5])
+	var bad_room: Dictionary = state.duplicate(true)
+	bad_room["room_id"] = ""
+	invalid_cases.append([bad_room, 5])
+	var bad_room2: Dictionary = state.duplicate(true)
+	bad_room2["room_id"] = " room-1"
+	invalid_cases.append([bad_room2, 5])
+	var no_roster: Dictionary = state.duplicate(true)
+	no_roster.erase("roster")
+	invalid_cases.append([no_roster, 5])
+	var bad_size: Dictionary = state.duplicate(true)
+	bad_size["roster"]["size_id"] = "giant"
+	invalid_cases.append([bad_size, 5])
+	var bad_seed: Dictionary = state.duplicate(true)
+	bad_seed["roster"]["seed"] = "7"
+	invalid_cases.append([bad_seed, 5])
+	var bad_seed2: Dictionary = state.duplicate(true)
+	bad_seed2["roster"]["seed"] = -1
+	invalid_cases.append([bad_seed2, 5])
+	var bad_mode: Dictionary = state.duplicate(true)
+	bad_mode["roster"]["team_mode"] = "bogus"
+	invalid_cases.append([bad_mode, 5])
+	var bad_slots: Dictionary = state.duplicate(true)
+	bad_slots["roster"]["slots"] = "nope"
+	invalid_cases.append([bad_slots, 5])
+	var short_slots: Dictionary = state.duplicate(true)
+	short_slots["roster"]["slots"] = (state["roster"]["slots"] as Array).slice(0, 4)
+	invalid_cases.append([short_slots, 5])
+	var ai_slot: Dictionary = state.duplicate(true)
+	ai_slot["roster"]["slots"][4]["kind"] = "ai"
+	invalid_cases.append([ai_slot, 5])
+	var open_slot: Dictionary = state.duplicate(true)
+	open_slot["roster"]["slots"][4]["kind"] = "open"
+	invalid_cases.append([open_slot, 5])
+	var bad_options_type: Dictionary = state.duplicate(true)
+	bad_options_type["match_options"] = "nope"
+	invalid_cases.append([bad_options_type, 5])
+	var bad_fog: Dictionary = state.duplicate(true)
+	bad_fog["match_options"]["fog_of_war_enabled"] = "yes"
+	invalid_cases.append([bad_fog, 5])
+	var bad_age: Dictionary = state.duplicate(true)
+	bad_age["match_options"]["starting_age_id"] = "age.does_not_exist"
+	invalid_cases.append([bad_age, 5])
+	var bad_map_type: Dictionary = state.duplicate(true)
+	bad_map_type["match_options"]["map_type_id"] = "atlantis"
+	invalid_cases.append([bad_map_type, 5])
+	var bad_clock: Dictionary = state.duplicate(true)
+	bad_clock["match_options"]["match_time_limit_seconds"] = 1.0
+	invalid_cases.append([bad_clock, 5])
+	var bad_score: Dictionary = state.duplicate(true)
+	bad_score["match_options"]["score_target"] = -5.0
+	invalid_cases.append([bad_score, 5])
+	for case: Array in invalid_cases:
+		assert_false(client.restore_match_context(case[0] as Dictionary, int(case[1])), "invalid context rejected: slot=%d keys=%s" % [int(case[1]), str((case[0] as Dictionary).keys())])
+	assert_eq(client.get_local_slot(), before_slot, "rejected restore leaves seat untouched")
+	assert_eq(started.size(), before_count, "rejected restore emits no match_started")
+	assert_true(client.is_in_match() and client.get_room_id() == ROOM_ID)
+	# Missing match_options is tolerated (legacy room state) and unknown keys ignored.
+	var legacy_state: Dictionary = state.duplicate(true)
+	legacy_state.erase("match_options")
+	var legacy_setup: Dictionary = _make_bare_client()
+	var legacy_client: SkirmishRoomClient = legacy_setup["client"] as SkirmishRoomClient
+	assert_true(legacy_client.restore_match_context(legacy_state, 3), "context without match_options still restores")
+	var unknown_opt: Dictionary = state.duplicate(true)
+	unknown_opt["match_options"]["future_option"] = 123
+	var opt_setup: Dictionary = _make_bare_client()
+	assert_true((opt_setup["client"] as SkirmishRoomClient).restore_match_context(unknown_opt, 4), "unknown future option ignored")
+	# Unconfigured client cannot restore.
+	var unconfigured := SkirmishRoomClient.new()
+	assert_false(unconfigured.restore_match_context(state, 5))
+
+
+func test_client_semantic_getters_extended_and_legacy_defaults() -> void:
+	var setup: Dictionary = _make_client(1)
+	var bridge: FakeNetBridge = setup["bridge"] as FakeNetBridge
+	var client: SkirmishRoomClient = setup["client"] as SkirmishRoomClient
+	var state: Dictionary = _semantic_state()
+	var meta: Dictionary = {
+		"seq": 1, "tick": 1, "elapsed": 0.05, "viewer": 1, "has_winner": false,
+		"winner_player": 0, "winner_team": 0, "territory": false,
+		"resource_upserts": [], "resource_removals": [],
+	}
+	var envelopes: Array[Dictionary] = SkirmishWire.encode(meta, state, {})
+	bridge.snapshot_received.emit(ROOM_ID, envelopes[0])
+	assert_eq(client.get_last_snapshot_seq(), 1)
+	var eco: Dictionary = client.get_player_economy_state(1)
+	assert_eq(int(eco["pop_used"]), 4)
+	assert_eq(int(eco["pop_cap"]), 20)
+	assert_true(bool(eco["age_advancing"]))
+	assert_almost_eq(float(eco["age_progress"]), 0.37, 0.006)
+	assert_almost_eq(float(eco["age_remaining"]), 42.6, 0.06)
+	assert_eq(eco["research_id"], &"tech.agriculture")
+	assert_eq(client.get_population_state(1), {"used": 4, "cap": 20})
+	assert_eq(client.get_population_state(2), {"used": 0, "cap": 10})
+	var age_state: Dictionary = client.get_age_progress(1)
+	assert_eq(age_state["age"], &"age.feudal")
+	assert_true(bool(age_state["advancing"]))
+	assert_almost_eq(float(age_state["progress"]), 0.37, 0.006)
+	assert_almost_eq(float(age_state["remaining"]), 42.6, 0.06)
+	assert_false(bool(client.get_age_progress(2)["advancing"]))
+	var research: Dictionary = client.get_research_state(1)
+	assert_true(bool(research["active"]))
+	assert_eq(research["tech_id"], &"tech.agriculture")
+	assert_almost_eq(float(research["progress"]), 0.5, 0.006)
+	assert_almost_eq(float(research["remaining"]), 12.3, 0.06)
+	assert_false(bool(client.get_research_state(2)["active"]))
+	assert_eq((client.get_researches(1) as Array).size(), 1)
+	assert_eq((client.get_researches(1)[0] as Dictionary)["tech_id"], &"tech.agriculture")
+	assert_true((client.get_researches(2) as Array).is_empty())
+	assert_true(client.get_player_economy_state(9).is_empty())
+	assert_true(client.get_population_state(9).is_empty())
+	assert_true(client.get_age_progress(9).is_empty())
+	assert_true(client.get_research_state(9).is_empty())
+	var building: Dictionary = client.get_entity_state(101)
+	assert_almost_eq(float(building["yaw"]), 1.234, TAU / 512.0 + 0.002, "building yaw delivered to mirror entity")
+	var production: Dictionary = client.get_building_production_state(101)
+	assert_eq(int(production["queue_count"]), 2)
+	assert_eq(production["queue_unit_id"], &"unit.worker")
+	assert_almost_eq(float(production["queue_progress"]), 0.42, 0.006)
+	assert_true(client.get_building_production_state(102).is_empty(), "non-building has no production state")
+	assert_true(bool(client.get_entity_state(102)["mounted"]), "hero mounted flag in mirror entity")
+	assert_false(bool(client.get_entity_state(103)["mounted"]))
+	# Legacy full snapshot (no semantic fields) yields stable defaults in getters.
+	var legacy_players: Dictionary = {
+		1: SkirmishSnapshot.make_player_entry(10, 20, 30, 40, &"age.outpost", 5, false),
+	}
+	var legacy_entities: Array = [SkirmishSnapshot.make_entity_entry(
+		201, &"building", 1, &"building.town_center", Vector3.ZERO, 500.0, 600.0, &"complete", 1.0
+	)]
+	var legacy: Dictionary = SkirmishSnapshot.build(2, 2, 0.1, legacy_players, legacy_entities)
+	bridge.snapshot_received.emit(ROOM_ID, legacy)
+	assert_eq(client.get_last_snapshot_seq(), 2, "legacy full snapshot accepted after compact frame")
+	var legacy_eco: Dictionary = client.get_player_economy_state(1)
+	assert_eq(int(legacy_eco["pop_used"]), 0)
+	assert_eq(int(legacy_eco["pop_cap"]), 0)
+	assert_false(bool(legacy_eco["age_advancing"]))
+	assert_almost_eq(float(legacy_eco["age_remaining"]), 0.0, 0.0001)
+	assert_eq(legacy_eco["research_id"], &"")
+	assert_false(bool(client.get_research_state(1)["active"]))
+	assert_true((client.get_researches(1) as Array).is_empty())
+	assert_eq(client.get_population_state(1), {"used": 0, "cap": 0})
+	assert_almost_eq(float(client.get_entity_state(201)["yaw"]), 0.0, 0.0001)
+	assert_eq(int(client.get_building_production_state(201)["queue_count"]), 0)
+
+
+func test_world_semantic_fields_population_age_queue_and_hero_mount() -> void:
+	var roster: MatchRoster = make_roster(MapSizePreset.ID_FOUR, [1, 2])
+	var harness := SyncHarness.new()
+	harness.make(roster, {1: 100, 2: 200}, {"heroes_enabled": true, "starting_age_id": "age.outpost"}, self)
+	var sim: SkirmishRoomSimulation = harness.sim
+	var world: SkirmishWorld = sim.get_world()
+	assert_eq(sim.get_map_type_id(), &"mainland", "default map archetype is mainland")
+	var mirror := ViewMirror.new()
+	var idx: int = 0
+	sim.advance(0.05)
+	idx = harness.pump(mirror, 1, idx)
+	var p1: Dictionary = (mirror.latest["players"] as Dictionary)[1] as Dictionary
+	var pop: Dictionary = world.get_population(1)
+	assert_eq(int(p1["pop_used"]), int(pop["used"]), "population used matches world")
+	assert_eq(int(p1["pop_cap"]), int(pop["cap"]), "population cap matches world")
+	assert_true(int(p1["pop_cap"]) > 0)
+	var hero: SkirmishUnitEntity = world.get_hero_unit(1)
+	assert_not_null(hero)
+	if hero == null:
+		return
+	assert_false(bool(((mirror.entities as Dictionary)[hero.entity_id] as Dictionary)["mounted"]))
+	# Hero mount toggle appears in the next compact frame.
+	assert_true(sim.handle_command(1, {"request_id": 1, "action": "hero_toggle_mount", "hero_entity_id": hero.entity_id}))
+	sim.advance(0.05)
+	idx = harness.pump(mirror, 1, idx)
+	assert_true(bool(((mirror.entities as Dictionary)[hero.entity_id] as Dictionary)["mounted"]), "hero mounted flag from world state")
+	# Training queues a unit: building queue summary appears and progresses.
+	var tc: BuildingEntity = world.get_buildings(1)[0] as BuildingEntity
+	assert_true(sim.handle_command(1, {"request_id": 2, "action": "train", "building_entity_id": tc.entity_id, "unit_id": &"unit.worker"}))
+	sim.advance(0.05)
+	idx = harness.pump(mirror, 1, idx)
+	var tc_entry: Dictionary = mirror.entities[tc.entity_id] as Dictionary
+	assert_eq(int(tc_entry["queue_count"]), 1, "queue count reflected in snapshot")
+	assert_eq(tc_entry["queue_unit_id"], &"unit.worker")
+	assert_almost_eq(float(tc_entry["queue_progress"]), world.get_production_progress(tc.entity_id), 0.006)
+	sim.advance(0.5)
+	idx = harness.pump(mirror, 1, idx)
+	var tc_later: Dictionary = mirror.entities[tc.entity_id] as Dictionary
+	assert_greater(float(tc_later["queue_progress"]), 0.0, "queue progress advances with world production")
+	# Age advance: meta carries advancing flag, progress and remaining seconds.
+	var age_cost: Dictionary = world.get_age_advance_cost(1)
+	world.grant_territory_income(1, {
+		"wood": int(age_cost.get("wood", 0)) + 50, "stone": int(age_cost.get("stone", 0)) + 50,
+		"gold": int(age_cost.get("gold", 0)) + 50, "food": int(age_cost.get("food", 0)) + 50,
+	})
+	assert_true(sim.handle_command(1, {"request_id": 3, "action": "advance_age"}))
+	sim.advance(0.05)
+	idx = harness.pump(mirror, 1, idx)
+	var p1_age: Dictionary = (mirror.latest["players"] as Dictionary)[1] as Dictionary
+	assert_true(bool(p1_age["age_advancing"]), "age advance flag in player meta")
+	assert_almost_eq(float(p1_age["age_progress"]), world.get_age_advance_progress(1), 0.006)
+	assert_almost_eq(float(p1_age["age_remaining"]), world.get_age_advance_remaining(1), 0.06)
+	assert_greater(float(p1_age["age_remaining"]), 0.0)
+	var remaining_before: float = float(p1_age["age_remaining"])
+	sim.advance(1.0)
+	idx = harness.pump(mirror, 1, idx)
+	var p1_age_later: Dictionary = (mirror.latest["players"] as Dictionary)[1] as Dictionary
+	assert_true(bool(p1_age_later["age_advancing"]))
+	assert_less_equal(float(p1_age_later["age_remaining"]), remaining_before, "age remaining counts down")
+
+
+func test_map_type_option_generates_requested_world_archetype() -> void:
+	var roster: MatchRoster = make_roster(MapSizePreset.ID_FOUR, [1, 2])
+	var harness := SyncHarness.new()
+	harness.make(roster, {1: 100, 2: 200}, {"map_type_id": "island"}, self)
+	var sim: SkirmishRoomSimulation = harness.sim
+	assert_eq(sim.get_map_type_id(), &"island")
+	var definition: MapDefinition = sim.get_world().get_map_definition()
+	assert_not_null(definition)
+	if definition != null:
+		assert_eq(definition.map_type_id, &"island", "world map uses the host-selected archetype")
+	assert_eq(sim.get_match_options()["map_type_id"], "island")

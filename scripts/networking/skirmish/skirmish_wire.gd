@@ -40,7 +40,24 @@ const POS_BIAS: int = 32768
 const FLAG_DELTA: int = 1
 const FLAG_WINNER: int = 2
 const FLAG_TERRITORY: int = 4
-const FLAG_RESERVED: int = 0xF8
+## Additive semantic fields: entity yaw/mounted/queue summary + player meta
+## (population, age-advance progress, active research). Frames without this bit
+## remain valid and decode with zero/false/empty defaults.
+const FLAG_EXTENDED: int = 8
+const FLAG_RESERVED: int = 0xF0
+const ENTITY_FLAG_BUILDING: int = 1
+const ENTITY_FLAG_MOUNTED: int = 2
+const UPDATE_MASK_POS: int = 1
+const UPDATE_MASK_HEALTH: int = 2
+const UPDATE_MASK_STATE: int = 4
+const UPDATE_MASK_CONSTRUCTION: int = 8
+const UPDATE_MASK_YAW: int = 16
+const UPDATE_MASK_QUEUE: int = 32
+const UPDATE_MASK_MOUNTED: int = 64
+const MAX_UPDATE_MASK: int = 127
+const MAX_REMAINING_DS: int = 65535
+const MAX_REMAINING_SECONDS: float = 6553.5
+const MAX_QUEUE_COUNT: int = 255
 const RESOURCE_KIND_CODES: Array[StringName] = [
 	&"tree", &"wood", &"stone", &"gold", &"berry", &"sheep", &"deer", &"boar", &"fish",
 ]
@@ -145,6 +162,28 @@ static func byte_to_construction(raw: int) -> float:
 	return snappedf(clampf(float(raw) / 100.0, 0.0, 1.0), 0.01)
 
 
+## Yaw quantization: uint8 (0..255) covers [0, TAU) at 2*pi/256 rad (~1.4 deg).
+static func yaw_to_q(value: float) -> int:
+	if not is_finite(value):
+		return 0
+	var wrapped: float = fposmod(value, TAU)
+	return clampi(int(roundf(wrapped / TAU * 256.0)), 0, 255)
+
+
+static func q_to_yaw(raw: int) -> float:
+	return snappedf(clampf(float(raw) / 256.0 * TAU, 0.0, TAU), 0.001)
+
+
+static func remaining_to_ds(seconds: float) -> int:
+	if not is_finite(seconds) or seconds <= 0.0:
+		return 0
+	return clampi(int(roundf(seconds * 10.0)), 0, MAX_REMAINING_DS)
+
+
+static func ds_to_remaining(raw: int) -> float:
+	return float(clampi(raw, 0, MAX_REMAINING_DS)) / 10.0
+
+
 static func is_compact_envelope(raw: Variant) -> bool:
 	if not (raw is Dictionary):
 		return false
@@ -224,6 +263,7 @@ static func _parse_header(frame: PackedByteArray) -> Dictionary:
 		"chunk_index": chunk_index, "chunk_count": chunk_count,
 		"winner_player": winner_player, "winner_team": winner_team,
 		"has_winner": has_winner, "territory": (flags & FLAG_TERRITORY) != 0,
+		"extended": (flags & FLAG_EXTENDED) != 0,
 	}
 
 
@@ -260,6 +300,11 @@ static func _encode_header(
 		winner_team = 0
 	if bool(meta.get("territory", false)):
 		flags |= FLAG_TERRITORY
+	# New frames always carry the additive semantic fields; decoders accept old
+	# frames without FLAG_EXTENDED and fill defaults. `legacy_format` emits the
+	# pre-extension layout (tests/backward compatibility).
+	if not bool(meta.get("legacy_format", false)):
+		flags |= FLAG_EXTENDED
 	var elapsed: float = float(meta.get("elapsed", 0.0))
 	if not is_finite(elapsed) or elapsed < 0.0:
 		elapsed = 0.0
@@ -295,14 +340,22 @@ static func _encode_payload(
 	var sites: Dictionary = _normalize_sites(new_state.get("sites", {}))
 	var base_sites: Dictionary = _normalize_sites(base_state.get("sites", {}))
 	var territory: bool = bool(meta.get("territory", false))
+	var extended: bool = not bool(meta.get("legacy_format", false))
 	# --- diff plans ---
 	var player_ids: Array[int] = []
+	var meta_ids: Array[int] = []
 	for raw_id: Variant in players.keys():
 		var pid: int = int(raw_id)
-		if delta and base_players.has(pid) and _player_equal(players[pid] as Dictionary, base_players[pid] as Dictionary):
+		var core_same: bool = delta and base_players.has(pid) \
+			and _player_equal(players[pid] as Dictionary, base_players[pid] as Dictionary)
+		if not core_same:
+			player_ids.append(pid)
+		if delta and base_players.has(pid) \
+				and _player_meta_equal(players[pid] as Dictionary, base_players[pid] as Dictionary):
 			continue
-		player_ids.append(pid)
+		meta_ids.append(pid)
 	player_ids.sort()
+	meta_ids.sort()
 	var full_entities: Array[Dictionary] = []
 	var update_ops: Array[Dictionary] = []
 	var removed_entities: Array[int] = []
@@ -323,13 +376,19 @@ static func _encode_payload(
 			int(entry["xq"]) != int(base_entry["xq"]) or int(entry["yq"]) != int(base_entry["yq"])
 			or int(entry["zq"]) != int(base_entry["zq"])
 		):
-			mask |= 1
+			mask |= UPDATE_MASK_POS
 		if int(entry["hq"]) != int(base_entry["hq"]) or int(entry["mq"]) != int(base_entry["mq"]):
-			mask |= 2
+			mask |= UPDATE_MASK_HEALTH
 		if (entry["state"] as StringName) != (base_entry["state"] as StringName):
-			mask |= 4
+			mask |= UPDATE_MASK_STATE
 		if int(entry["cbyte"]) != int(base_entry["cbyte"]):
-			mask |= 8
+			mask |= UPDATE_MASK_CONSTRUCTION
+		if extended and int(entry["yaw_q"]) != int(base_entry["yaw_q"]):
+			mask |= UPDATE_MASK_YAW
+		if extended and bool(entry["mounted"]) != bool(base_entry["mounted"]):
+			mask |= UPDATE_MASK_MOUNTED
+		if extended and bool(entry["building"]) and _queue_differs(entry, base_entry):
+			mask |= UPDATE_MASK_QUEUE
 		if mask != 0:
 			update_ops.append({"id": eid, "mask": mask, "entry": entry})
 	if delta:
@@ -349,12 +408,21 @@ static func _encode_payload(
 	var strings: Dictionary = {}
 	for pid: int in player_ids:
 		strings[String((players[pid] as Dictionary)["age"])] = true
+	if extended:
+		for pid: int in meta_ids:
+			strings[String((players[pid] as Dictionary)["research_id"])] = true
 	for entry: Dictionary in full_entities:
 		strings[String(entry["def_id"])] = true
 		strings[String(entry["state"])] = true
+		if extended and bool(entry["building"]) and int(entry["queue_count"]) > 0:
+			strings[String(entry["queue_unit_id"])] = true
 	for op: Dictionary in update_ops:
-		if (int(op["mask"]) & 4) != 0:
-			strings[String((op["entry"] as Dictionary)["state"])] = true
+		var entry: Dictionary = op["entry"] as Dictionary
+		var mask: int = int(op["mask"])
+		if (mask & UPDATE_MASK_STATE) != 0:
+			strings[String(entry["state"])] = true
+		if extended and (mask & UPDATE_MASK_QUEUE) != 0 and int(entry["queue_count"]) > 0:
+			strings[String(entry["queue_unit_id"])] = true
 	for sid: String in site_ids:
 		strings[sid] = true
 	var table: Array[String] = []
@@ -374,7 +442,7 @@ static func _encode_payload(
 		var bytes: PackedByteArray = text.to_ascii_buffer()
 		buf.put_u8(bytes.size())
 		buf.put_data(bytes)
-	# 2. players
+	# 2. players (core economy/age/score; meta lives in section 6)
 	buf.put_u8(player_ids.size())
 	for pid: int in player_ids:
 		var p: Dictionary = players[pid] as Dictionary
@@ -386,30 +454,36 @@ static func _encode_payload(
 		buf.put_u32(int(p["score"]))
 		buf.put_u8(int(index_of.get(String(p["age"]), 0)) if not String(p["age"]).is_empty() else 0)
 		buf.put_u8(1 if bool(p["eliminated"]) else 0)
-	# 3. entities
+	# 3. entities (extended: yaw, mounted flag, building queue summary)
 	if not delta:
 		buf.put_u16(full_entities.size())
 		for entry: Dictionary in full_entities:
-			_write_full_entity(buf, entry, index_of)
+			_write_full_entity(buf, entry, index_of, extended)
 	else:
 		buf.put_u16(full_entities.size())
 		for entry: Dictionary in full_entities:
-			_write_full_entity(buf, entry, index_of)
+			_write_full_entity(buf, entry, index_of, extended)
 		buf.put_u16(update_ops.size())
 		for op: Dictionary in update_ops:
 			var entry: Dictionary = op["entry"] as Dictionary
 			var mask: int = int(op["mask"])
 			_write_varint(buf, int(op["id"]))
 			buf.put_u8(mask)
-			if (mask & 1) != 0:
+			if (mask & UPDATE_MASK_POS) != 0:
 				_write_position(buf, entry)
-			if (mask & 2) != 0:
+			if (mask & UPDATE_MASK_HEALTH) != 0:
 				buf.put_u16(int(entry["hq"]))
 				buf.put_u16(int(entry["mq"]))
-			if (mask & 4) != 0:
+			if (mask & UPDATE_MASK_STATE) != 0:
 				buf.put_u8(int(index_of.get(String(entry["state"]), 0)))
-			if (mask & 8) != 0:
+			if (mask & UPDATE_MASK_CONSTRUCTION) != 0:
 				buf.put_u8(int(entry["cbyte"]))
+			if extended and (mask & UPDATE_MASK_YAW) != 0:
+				buf.put_u8(int(entry["yaw_q"]))
+			if extended and (mask & UPDATE_MASK_MOUNTED) != 0:
+				buf.put_u8(1 if bool(entry["mounted"]) else 0)
+			if extended and (mask & UPDATE_MASK_QUEUE) != 0:
+				_write_queue(buf, entry, index_of)
 		buf.put_u16(removed_entities.size())
 		for eid: int in removed_entities:
 			_write_varint(buf, eid)
@@ -440,11 +514,53 @@ static func _encode_payload(
 			buf.put_u8(1 if bool(site["contested"]) else 0)
 			buf.put_u16(int(site["xq"]) + POS_BIAS)
 			buf.put_u16(int(site["zq"]) + POS_BIAS)
+	if extended:
+		# 6. player meta: population, age-advance progress/remaining, active research
+		buf.put_u8(meta_ids.size())
+		for pid: int in meta_ids:
+			var p: Dictionary = players[pid] as Dictionary
+			buf.put_u8(pid)
+			_write_varint(buf, int(p["pop_used"]))
+			_write_varint(buf, int(p["pop_cap"]))
+			var advancing: bool = bool(p["age_advancing"])
+			buf.put_u8(1 if advancing else 0)
+			if advancing:
+				buf.put_u8(construction_to_byte(float(p["age_progress"])))
+				buf.put_u16(remaining_to_ds(float(p["age_remaining"])))
+			var research_id: String = String(p["research_id"])
+			var researching: bool = not research_id.is_empty()
+			buf.put_u8(1 if researching else 0)
+			if researching:
+				buf.put_u8(int(index_of.get(research_id, 0)))
+				buf.put_u8(construction_to_byte(float(p["research_progress"])))
+				buf.put_u16(remaining_to_ds(float(p["research_remaining"])))
 	return buf.data_array
 
 
-static func _write_full_entity(buf: StreamPeerBuffer, entry: Dictionary, index_of: Dictionary) -> void:
-	buf.put_u8(1 if bool(entry["building"]) else 0)
+static func _queue_differs(entry: Dictionary, base_entry: Dictionary) -> bool:
+	for key: String in ["queue_count", "queue_unit_id", "queue_progress_byte"]:
+		if entry[key] != base_entry[key]:
+			return true
+	return false
+
+
+static func _write_queue(buf: StreamPeerBuffer, entry: Dictionary, index_of: Dictionary) -> void:
+	var count: int = int(entry["queue_count"])
+	buf.put_u8(count)
+	if count > 0:
+		buf.put_u8(int(index_of.get(String(entry["queue_unit_id"]), 0)))
+		buf.put_u8(int(entry["queue_progress_byte"]))
+	else:
+		buf.put_u8(0)
+		buf.put_u8(0)
+
+
+static func _write_full_entity(buf: StreamPeerBuffer, entry: Dictionary, index_of: Dictionary, extended: bool) -> void:
+	var flags: int = ENTITY_FLAG_BUILDING if bool(entry["building"]) else 0
+	if extended and bool(entry["mounted"]):
+		flags |= ENTITY_FLAG_MOUNTED
+	var building: bool = bool(entry["building"])
+	buf.put_u8(flags)
 	_write_varint(buf, int(entry["id"]))
 	buf.put_u8(int(entry["owner"]))
 	buf.put_u8(int(index_of.get(String(entry["def_id"]), 0)))
@@ -453,6 +569,10 @@ static func _write_full_entity(buf: StreamPeerBuffer, entry: Dictionary, index_o
 	buf.put_u16(int(entry["hq"]))
 	buf.put_u16(int(entry["mq"]))
 	buf.put_u8(int(entry["cbyte"]))
+	if extended:
+		buf.put_u8(int(entry["yaw_q"]))
+		if building:
+			_write_queue(buf, entry, index_of)
 
 
 static func _write_position(buf: StreamPeerBuffer, entry: Dictionary) -> void:
@@ -500,6 +620,7 @@ static func _normalize_players(raw: Variant) -> Dictionary:
 		if not (entry_value is Dictionary):
 			continue
 		var entry: Dictionary = entry_value as Dictionary
+		var research_id: String = _clean_text(entry.get("research_id", &""))
 		result[pid] = {
 			"wood": clampi(int(entry.get("wood", 0)), 0, MAX_STAT),
 			"stone": clampi(int(entry.get("stone", 0)), 0, MAX_STAT),
@@ -508,8 +629,30 @@ static func _normalize_players(raw: Variant) -> Dictionary:
 			"age": StringName(_clean_text(entry.get("age", &""))),
 			"score": clampi(int(entry.get("score", 0)), 0, MAX_STAT),
 			"eliminated": bool(entry.get("eliminated", false)),
+			"pop_used": clampi(int(entry.get("pop_used", 0)), 0, MAX_STAT),
+			"pop_cap": clampi(int(entry.get("pop_cap", 0)), 0, MAX_STAT),
+			"age_advancing": bool(entry.get("age_advancing", false)),
+			"age_progress": _fraction(entry.get("age_progress", 0.0)),
+			"age_remaining": _remaining(entry.get("age_remaining", 0.0)),
+			"research_id": StringName(research_id),
+			"research_progress": _fraction(entry.get("research_progress", 0.0)),
+			"research_remaining": _remaining(entry.get("research_remaining", 0.0)),
 		}
 	return result
+
+
+static func _fraction(raw: Variant) -> float:
+	var value: float = float(raw) if (raw is int or raw is float) else 0.0
+	if not is_finite(value):
+		return 0.0
+	return clampf(value, 0.0, 1.0)
+
+
+static func _remaining(raw: Variant) -> float:
+	var value: float = float(raw) if (raw is int or raw is float) else 0.0
+	if not is_finite(value) or value <= 0.0:
+		return 0.0
+	return minf(value, MAX_REMAINING_SECONDS)
 
 
 static func _entity_entries(raw: Variant) -> Array:
@@ -541,13 +684,30 @@ static func _normalize_entities(raw: Variant) -> Dictionary:
 		var owner: int = clampi(int(e.get("owner", 0)), 0, MAX_PLAYERS)
 		var mq: int = maxi(1, health_to_q(float(e.get("max_health", 1.0))))
 		var hq: int = clampi(health_to_q(float(e.get("health", 0.0))), 0, mq)
+		var is_building: bool = kind_text == "building"
+		var queue_count: int = 0
+		var queue_unit: String = ""
+		var queue_progress: int = 0
+		if is_building:
+			queue_count = clampi(int(e.get("queue_count", 0)), 0, MAX_QUEUE_COUNT)
+			if queue_count > 0:
+				queue_unit = _clean_text(e.get("queue_unit_id", &""))
+				if queue_unit.is_empty():
+					queue_count = 0
+				else:
+					queue_progress = construction_to_byte(float(e.get("queue_progress", 0.0)))
 		result[eid] = {
-			"id": eid, "building": kind_text == "building", "owner": owner,
+			"id": eid, "building": is_building, "owner": owner,
 			"def_id": StringName(def_id), "state": StringName(state_text),
 			"xq": position_to_q(float(e.get("x", 0.0))),
 			"yq": position_to_q(float(e.get("y", 0.0))),
 			"zq": position_to_q(float(e.get("z", 0.0))),
 			"hq": hq, "mq": mq, "cbyte": construction_to_byte(float(e.get("construction", 1.0))),
+			"yaw_q": yaw_to_q(float(e.get("yaw", 0.0))),
+			"mounted": bool(e.get("mounted", false)),
+			"queue_count": queue_count,
+			"queue_unit_id": StringName(queue_unit),
+			"queue_progress_byte": queue_progress,
 		}
 	return result
 
@@ -647,6 +807,19 @@ static func _player_equal(a: Dictionary, b: Dictionary) -> bool:
 		if a[key] != b[key]:
 			return false
 	return true
+
+
+static func _player_meta_equal(a: Dictionary, b: Dictionary) -> bool:
+	for key: String in ["pop_used", "pop_cap", "age_advancing", "research_id"]:
+		if a[key] != b[key]:
+			return false
+	if construction_to_byte(float(a["age_progress"])) != construction_to_byte(float(b["age_progress"])):
+		return false
+	if remaining_to_ds(float(a["age_remaining"])) != remaining_to_ds(float(b["age_remaining"])):
+		return false
+	if construction_to_byte(float(a["research_progress"])) != construction_to_byte(float(b["research_progress"])):
+		return false
+	return remaining_to_ds(float(a["research_remaining"])) == remaining_to_ds(float(b["research_remaining"]))
 
 
 static func _identity_changed(a: Dictionary, b: Dictionary) -> bool:
