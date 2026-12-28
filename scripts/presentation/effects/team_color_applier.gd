@@ -410,9 +410,11 @@ static func _upsert_banner(
 		visual_root.add_child(banner)
 	var safe_tier: int = clampi(tier_level, 1, 3)
 	banner.set_meta(&"tier_level", safe_tier)
-	banner.position = Vector3(marker_radius * 0.55, 0.0, -marker_radius * 0.35)
+	# Front-right facade corner (models face +Z): readable at the default RTS
+	# camera instead of being swallowed by the roof from behind.
+	banner.position = Vector3(marker_radius * 1.08, 0.0, marker_radius * 1.0)
 	banner.rotation = Vector3(0.0, 0.0, deg_to_rad(-2.5))
-	var width_scale: float = 1.0 + 0.14 * float(safe_tier - 1)
+	var width_scale: float = 1.0 + 0.18 * float(safe_tier - 1)
 	banner.scale = Vector3(width_scale, 1.0, width_scale)
 	var wood: StandardMaterial3D = _get_pole_material()
 	var gold: StandardMaterial3D = _get_gold_material()
@@ -485,8 +487,10 @@ static func _upsert_tier_bands(
 			continue
 		band = _ensure_banner_mesh(banner, band_name, "box")
 		var band_mesh: BoxMesh = band.mesh as BoxMesh
-		band_mesh.size = Vector3(0.68, 0.15, 0.045)
-		band.position = Vector3(0.40, band_ys[index], 0.085)
+		# Bold gold rank chevron sitting proud of the cloth wave so it reads at
+		# RTS zoom; tier II shows 1 band, tier III shows 2.
+		band_mesh.size = Vector3(0.72, 0.16, 0.09)
+		band.position = Vector3(0.40, band_ys[index], 0.16)
 		band.rotation = Vector3.ZERO
 		band.visible = true
 		band.material_override = gold

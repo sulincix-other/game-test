@@ -297,7 +297,20 @@ func test_wall_gate_tier_visuals_and_ghost_edges() -> void:
 		assert_eq(entity.get_tier_level(), int(entry[2]), "tier level %s" % String(entry[0]))
 		assert_eq(TeamColorApplier.get_banner_tier_level(entity.get_visual_root()), int(entry[2]), "banner tier meta")
 		assert_eq(TeamColorApplier.get_banner_tier_mark_count(entity.get_visual_root()), int(entry[1]), "tier gold bands")
-		assert_not_null(TeamColorApplier.get_banner(entity.get_visual_root()), "tiered building banner exists")
+		var tier_banner: Node3D = TeamColorApplier.get_banner(entity.get_visual_root())
+		assert_not_null(tier_banner, "tiered building banner exists")
+		if tier_banner != null:
+			assert_greater(tier_banner.position.z, 0.0, "tier banner stands on the visible +Z facade side %s" % String(entry[0]))
+			assert_greater(tier_banner.position.x, 0.0, "tier banner clears the right facade corner %s" % String(entry[0]))
+			if int(entry[1]) > 0:
+				var band: MeshInstance3D = tier_banner.get_node_or_null("TierBand_0") as MeshInstance3D
+				assert_not_null(band, "tier II+ has a visible rank band %s" % String(entry[0]))
+				if band != null:
+					var band_mesh: BoxMesh = band.mesh as BoxMesh
+					assert_not_null(band_mesh, "rank band has a box mesh %s" % String(entry[0]))
+					if band_mesh != null:
+						assert_true(band_mesh.size.x >= 0.7 and band_mesh.size.y >= 0.15, "rank band is bold at RTS zoom %s" % String(entry[0]))
+					assert_true(band.position.z >= 0.14, "rank band sits proud of the cloth wave %s" % String(entry[0]))
 	# Enemy selection ring dark outline in cue mode only.
 	var enemy_ring: MeshInstance3D = SkirmishSelectionIndicator.create(1.0, 0.09, false, ENEMY)
 	assert_eq(SkirmishSelectionIndicator.get_ring_pattern(enemy_ring), "dashed", "enemy cue pattern")

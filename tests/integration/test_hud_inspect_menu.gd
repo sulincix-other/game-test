@@ -200,7 +200,8 @@ func _assert_inspect_layout(hud: SkirmishHud, context: String) -> void:
 		"%s: panel fits the viewport (%s in %s)" % [context, str(panel_rect), str(viewport_size)]
 	)
 	assert_true(panel_rect.size.x >= viewport_size.x - 64.0, "%s: panel is nearly full width: %s" % [context, str(panel_rect.size)])
-	assert_true(panel_rect.size.y >= viewport_size.y - 64.0, "%s: panel is nearly full height: %s" % [context, str(panel_rect.size)])
+	assert_true(panel_rect.size.y >= InspectOverlay.PANEL_MIN_HEIGHT - 1.0, "%s: panel keeps minimum readable height: %s" % [context, str(panel_rect.size)])
+	assert_true(panel_rect.size.y <= viewport_size.y - 36.0 + 1.0, "%s: panel fits the viewport: %s" % [context, str(panel_rect.size)])
 	assert_not_null(overlay.get_scroll(), "%s: content scroll exists" % context)
 	if overlay.get_scroll() != null:
 		assert_eq(overlay.get_scroll().horizontal_scroll_mode, ScrollContainer.SCROLL_MODE_DISABLED, "%s: no horizontal scroll" % context)

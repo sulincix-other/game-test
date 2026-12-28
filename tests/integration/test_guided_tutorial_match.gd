@@ -169,6 +169,80 @@ func _assert_panel_clear_of_hud(match_scene: SkirmishMatch, label: String) -> vo
 		assert_false(card_rect.intersects(toast.get_global_rect()), "%s: tutorial card avoids the feedback toast" % label)
 
 
+func _push_joy_button(button: int) -> void:
+	for pressed: bool in [true, false]:
+		var event := InputEventJoypadButton.new()
+		event.device = 0
+		event.button_index = button as JoyButton
+		event.pressed = pressed
+		get_scene_tree().root.push_input(event)
+		await get_scene_tree().process_frame
+
+
+func test_hidden_tutorial_panel_does_not_swallow_pause_gamepad_focus() -> void:
+	ControllerHintBar.reset_device_memory()
+	# Completed profile: mode inactive, CanvasLayer hidden, but the legacy view
+	# still leaves the card's own visible flag true. This was the P0 repro.
+	GuidedTutorialState.clear_progress()
+	assert_true(GuidedTutorialState.mark_completed())
+	var match_scene: SkirmishMatch = await _spawn_match()
+	if match_scene == null:
+		return
+	var panel: GuidedTutorialPanel = match_scene.get_guided_tutorial_panel()
+	var pause: PauseMenu = match_scene.get_pause_menu()
+	assert_not_null(panel, "tutorial panel exists")
+	assert_not_null(pause, "pause menu exists")
+	if panel != null and pause != null:
+		assert_eq(match_scene.get_guided_tutorial_mode(), &"inactive", "completed profile starts inactive")
+		assert_false(match_scene.is_guided_tutorial_visible(), "completed tutorial panel is hidden")
+		assert_true(panel.is_card_visible(), "legacy card visible flag stays true while hidden")
+		match_scene.open_pause_menu()
+		for _index: int in range(3):
+			await get_scene_tree().process_frame
+		assert_true(pause.is_open(), "pause menu open")
+		assert_true(get_scene_tree().root.gui_get_focus_owner() == pause.get_resume_button(), "Resume focused on pause open")
+		await _push_joy_button(JOY_BUTTON_DPAD_DOWN)
+		for _index: int in range(2):
+			await get_scene_tree().process_frame
+		assert_true(
+			get_scene_tree().root.gui_get_focus_owner() == pause.get_settings_button(),
+			"D-pad down moves pause focus to Settings despite hidden completed tutorial"
+		)
+		var hint_bar: ControllerHintBar = pause.get_overlay_root().get_node_or_null(ControllerHintBar.NODE_NAME) as ControllerHintBar
+		assert_not_null(hint_bar, "pause hint bar exists")
+		if hint_bar != null:
+			assert_true(hint_bar.is_hint_visible(), "controller hint pill shows after gamepad input")
+		assert_false(panel.is_tutorial_control_focused(), "hidden tutorial never owns focus")
+		match_scene.close_pause_menu()
+		_free_match(match_scene)
+	# Active fresh tutorial: pause hides it, so pause D-pad must still work.
+	ControllerHintBar.reset_device_memory()
+	GuidedTutorialState.clear_progress()
+	var fresh_match: SkirmishMatch = await _spawn_match()
+	if fresh_match == null:
+		return
+	var fresh_panel: GuidedTutorialPanel = fresh_match.get_guided_tutorial_panel()
+	var fresh_pause: PauseMenu = fresh_match.get_pause_menu()
+	assert_not_null(fresh_panel, "fresh tutorial panel exists")
+	assert_not_null(fresh_pause, "fresh pause menu exists")
+	if fresh_panel != null and fresh_pause != null:
+		assert_true(fresh_match.is_guided_tutorial_visible(), "fresh tutorial starts visible")
+		fresh_match.open_pause_menu()
+		for _index: int in range(3):
+			await get_scene_tree().process_frame
+		assert_false(fresh_panel.visible, "pause hides the tutorial layer")
+		await _push_joy_button(JOY_BUTTON_DPAD_DOWN)
+		for _index: int in range(2):
+			await get_scene_tree().process_frame
+		assert_true(
+			get_scene_tree().root.gui_get_focus_owner() == fresh_pause.get_settings_button(),
+			"D-pad navigates pause while the expanded tutorial is hidden"
+		)
+		fresh_match.close_pause_menu()
+		_free_match(fresh_match)
+	ControllerHintBar.reset_device_memory()
+
+
 func _free_match(match_scene: SkirmishMatch) -> void:
 	if match_scene == null or not is_instance_valid(match_scene):
 		return

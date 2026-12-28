@@ -70,6 +70,7 @@ var _footer_label: Label = null
 var _scroll_hint: Label = null
 var _done_button: Button = null
 var _fit_pending: bool = false
+var _last_fit_height: float = -1.0
 
 
 func _init() -> void:
@@ -324,6 +325,10 @@ func _ensure_built() -> void:
 	_footer = _build_footer()
 	column.add_child(_footer)
 	_wire_focus_cycle()
+	if not _summary_label.minimum_size_changed.is_connected(_on_content_minimum_changed):
+		_summary_label.minimum_size_changed.connect(_on_content_minimum_changed)
+	if not _sections_grid.minimum_size_changed.is_connected(_on_content_minimum_changed):
+		_sections_grid.minimum_size_changed.connect(_on_content_minimum_changed)
 	var viewport: Viewport = get_viewport()
 	if viewport != null and not viewport.size_changed.is_connected(_apply_responsive_size):
 		viewport.size_changed.connect(_apply_responsive_size)
@@ -337,6 +342,15 @@ func _on_theme_changed() -> void:
 	if _root != null:
 		BannerfallTheme.refresh_scaled_fonts(_root)
 	if _open:
+		_last_fit_height = -1.0
+		_schedule_fit()
+
+
+## Autowrap section cards only report their final minimum height after layout;
+## refit whenever the measured content changes.
+func _on_content_minimum_changed() -> void:
+	if _open:
+		_last_fit_height = -1.0
 		_schedule_fit()
 
 
@@ -503,6 +517,7 @@ func _apply_responsive_size() -> void:
 		_sections_grid.columns = _columns
 		# Leave room for panel margins and the wider always-visible scrollbar.
 		_sections_grid.custom_minimum_size.x = maxf(width - 2.0 * 34.0 - 18.0, 320.0)
+	_last_fit_height = -1.0
 	_schedule_fit()
 	_update_scroll_hint.call_deferred()
 
@@ -541,11 +556,17 @@ func _fit_panel_height() -> void:
 		else:
 			total += control.get_combined_minimum_size().y
 	total += float(maxi(visible_children - 1, 0)) * 10.0
-	# PanelMargin top/bottom (16 + 14) + outer border margin (5 + 5).
-	total += 16.0 + 14.0 + 10.0
+	# PanelMargin top/bottom (16 + 14) + outer border margin (5 + 5) +
+	# outer/inner panel border widths (1 + 1 + 1 + 1).
+	total += 16.0 + 14.0 + 10.0 + 4.0
 	var target_height: float = clampf(total, PANEL_MIN_HEIGHT, max_height)
 	_panel_border.custom_minimum_size = Vector2(width, target_height)
 	_update_scroll_hint.call_deferred()
+	# Newly added autowrap cards report inflated minimum heights until the first
+	# layout pass settles; reschedule until the measured target stabilizes.
+	if absf(target_height - _last_fit_height) > 0.5:
+		_last_fit_height = target_height
+		_schedule_fit()
 
 
 # --- Rendering ----------------------------------------------------------------
@@ -575,6 +596,7 @@ func _render_page() -> void:
 			"rows": [{"label": "Details", "value": "No further information is available for this entry.", "detail": "", "cost": {}}],
 		})
 		_sections_grid.add_child(empty_card)
+	_last_fit_height = -1.0
 	_schedule_fit()
 	_update_scroll_hint.call_deferred()
 
@@ -598,6 +620,11 @@ func _update_scroll_hint() -> void:
 		return
 	var overflow: float = bar.max_value - _scroll.size.y
 	var overflowing: bool = overflow > 2.0
+	# Keep SCROLL_MODE_SHOW_ALWAYS for discoverability, but fade the track out
+	# when the fitted panel already shows the whole page (nothing to scroll).
+	var bar_alpha: float = 1.0 if overflowing else 0.0
+	if not is_equal_approx(bar.modulate.a, bar_alpha):
+		bar.modulate.a = bar_alpha
 	_scroll_hint.visible = overflowing
 	if not overflowing:
 		return

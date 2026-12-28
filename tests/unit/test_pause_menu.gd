@@ -530,6 +530,44 @@ func test_pause_footer_and_help_overlay_reflect_rebound_help_key() -> void:
 
 
 
+func test_pause_footer_hides_keyboard_line_for_gamepad_and_keeps_hint_pill() -> void:
+	ControllerHintBar.reset_device_memory()
+	var menu: PauseMenu = await _spawn_pause_menu()
+	if menu == null:
+		return
+	menu.open()
+	await wait_physics_frames(1)
+	var footer: Label = menu.get_node_or_null(^"%FooterHint") as Label
+	var hints: ControllerHintBar = menu.get_overlay_root().get_node_or_null(ControllerHintBar.NODE_NAME) as ControllerHintBar
+	assert_not_null(footer, "FooterHint label exists")
+	assert_not_null(hints, "pause hosts the controller hint bar")
+	if footer == null or hints == null:
+		return
+	assert_true(footer.visible, "keyboard footer visible before any gamepad input")
+	for pressed: bool in [true, false]:
+		var joy := InputEventJoypadButton.new()
+		joy.device = 0
+		joy.button_index = JOY_BUTTON_DPAD_DOWN
+		joy.pressed = pressed
+		get_scene_tree().root.push_input(joy)
+		await get_scene_tree().process_frame
+	await get_scene_tree().process_frame
+	assert_false(footer.visible, "keyboard footer hidden on gamepad input")
+	assert_true(hints.is_hint_visible(), "controller hint pill stays visible on gamepad input")
+	var key := InputEventKey.new()
+	key.keycode = KEY_ESCAPE
+	key.physical_keycode = KEY_ESCAPE
+	key.pressed = true
+	get_scene_tree().root.push_input(key)
+	await get_scene_tree().process_frame
+	await get_scene_tree().process_frame
+	assert_true(footer.visible, "keyboard footer returns on keyboard input")
+	assert_false(hints.is_hint_visible(), "controller hint pill hides on keyboard input")
+	menu.close()
+	ControllerHintBar.reset_device_memory()
+	await cleanup_root_nodes()
+
+
 func test_surrender_button_availability_and_confirm_dialog() -> void:
 	var menu: PauseMenu = await _spawn_pause_menu()
 	if menu == null:

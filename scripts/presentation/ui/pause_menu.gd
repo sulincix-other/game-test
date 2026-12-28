@@ -118,6 +118,11 @@ func refresh_binding_hints() -> void:
 		var footer_text: String = _compute_footer_hint_text(help_key)
 		if _footer_hint_label.text != footer_text:
 			_footer_hint_label.text = footer_text
+		# Gamepad play relies on the controller hint pill; hide the keyboard
+		# footer line so both prompts never compete (mirrors the result panel).
+		var show_keyboard_hint: bool = not ControllerHintBar.is_gamepad_last_input()
+		if _footer_hint_label.visible != show_keyboard_hint:
+			_footer_hint_label.visible = show_keyboard_hint
 	if _help_button != null:
 		var tooltip: String = "Open the Help Codex (%s)" % help_key
 		if _help_button.tooltip_text != tooltip:

@@ -634,9 +634,12 @@ func _build_card(map_type_id: StringName) -> Button:
 	var description_text: String = MapTypeCatalog.get_description(map_type_id).strip_edges()
 	var description := _make_label(description_text, 13, COLOR_DIM)
 	description.name = "Description"
+	# Single-line card budget: trim on a word boundary with a visible ellipsis
+	# instead of clipping mid-word; the full sentence stays in the tooltip and
+	# in the hero detail panel.
 	description.autowrap_mode = TextServer.AUTOWRAP_OFF
 	description.clip_text = true
-	description.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	description.text_overrun_behavior = TextServer.OVERRUN_TRIM_WORD_ELLIPSIS
 	description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	description.tooltip_text = description_text
 	description.visible = not description_text.is_empty()

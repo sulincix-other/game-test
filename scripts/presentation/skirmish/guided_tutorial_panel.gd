@@ -64,16 +64,17 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventJoypadButton:
 		if (event as InputEventJoypadButton).pressed:
 			_set_gamepad_reachability(true)
-		elif _is_tutorial_focus_owner():
-			# Let the button's own ui_accept/ui_cancel handling run normally.
-			pass
-	else:
-		if event is InputEventJoypadMotion:
-			if absf((event as InputEventJoypadMotion).axis_value) > 0.4:
-				_set_gamepad_reachability(true)
-		elif event is InputEventKey or event is InputEventMouseButton:
-			if event.is_pressed():
-				_set_gamepad_reachability(false)
+	elif event is InputEventJoypadMotion:
+		if absf((event as InputEventJoypadMotion).axis_value) > 0.4:
+			_set_gamepad_reachability(true)
+	elif event is InputEventKey or event is InputEventMouseButton:
+		if event.is_pressed():
+			_set_gamepad_reachability(false)
+	# CanvasLayers hidden by SkirmishMatch still receive _input. Never grab,
+	# hold or swallow focus unless the panel is actually shown on screen.
+	if not _is_panel_visible_in_tree():
+		_release_tutorial_focus()
+		return
 	if not _gamepad_reachability:
 		return
 	if _is_tutorial_focus_owner() and event.is_action_pressed("ui_cancel"):
@@ -90,15 +91,28 @@ func _input(event: InputEvent) -> void:
 	)
 	if not focus_press:
 		return
-	if _card != null and _card.visible and _hide_button != null and _hide_button.visible:
+	if _is_control_visible_in_tree(_hide_button):
 		_hide_button.grab_focus()
 		get_viewport().set_input_as_handled()
-	elif _chip != null and _chip.visible:
+	elif _is_control_visible_in_tree(_chip):
 		_chip.grab_focus()
 		get_viewport().set_input_as_handled()
 
 
-func _is_tutorial_focus_owner() -> bool:
+## CanvasLayer has no is_visible_in_tree(); its root Control does and also
+## accounts for the layer's own `visible` flag once it is inside the tree.
+func _is_panel_visible_in_tree() -> bool:
+	if not is_inside_tree() or not visible:
+		return false
+	return _root != null and _root.is_visible_in_tree()
+
+
+func _is_control_visible_in_tree(control: Control) -> bool:
+	return control != null and _is_panel_visible_in_tree() and control.is_visible_in_tree()
+
+
+## Raw focus-owner check used for both reporting and cleanup while hidden.
+func _has_tutorial_focus() -> bool:
 	if not is_inside_tree():
 		return false
 	var viewport: Viewport = get_viewport()
@@ -110,11 +124,19 @@ func _is_tutorial_focus_owner() -> bool:
 	return owner == _hide_button or owner == _skip_button or owner == _chip
 
 
+func _is_tutorial_focus_owner() -> bool:
+	return _is_panel_visible_in_tree() and _has_tutorial_focus()
+
+
 func _release_tutorial_focus() -> void:
-	if _is_tutorial_focus_owner():
-		var owner: Control = get_viewport().gui_get_focus_owner()
-		if owner != null:
-			owner.release_focus()
+	if not _has_tutorial_focus():
+		return
+	var viewport: Viewport = get_viewport()
+	if viewport == null:
+		return
+	var owner: Control = viewport.gui_get_focus_owner()
+	if owner != null:
+		owner.release_focus()
 
 
 func _set_gamepad_reachability(active: bool) -> void:
@@ -421,6 +443,7 @@ func apply_view(view: Dictionary) -> void:
 			)
 		)
 		_apply_chip_style(CARD_BORDER_DONE if _completed else CARD_BORDER)
+		_release_hidden_focus()
 		return
 	_card.visible = false
 	if mode == &"collapsed" or mode == &"launcher":
@@ -431,8 +454,16 @@ func apply_view(view: Dictionary) -> void:
 			else "Open the guided tutorial"
 		)
 		_apply_chip_style(CARD_BORDER if mode == &"collapsed" else Color(0.72, 0.76, 0.80, 0.55))
+		_release_hidden_focus()
 		return
 	_chip.visible = false
+	_release_hidden_focus()
+
+
+## Drops focus owned by a tutorial control once its panel/control is hidden.
+func _release_hidden_focus() -> void:
+	if _has_tutorial_focus() and not _is_tutorial_focus_owner():
+		_release_tutorial_focus()
 
 
 func get_mode() -> StringName:

@@ -188,6 +188,71 @@ func test_guided_tutorial_panel_grows_targets_scales_text_and_accepts_gamepad_fo
 	await cleanup_root_nodes()
 
 
+func test_hidden_guided_tutorial_panel_releases_focus_and_does_not_capture_dpad() -> void:
+	ControllerHintBar.reset_device_memory()
+	var host := Control.new()
+	host.name = "HiddenTutorialHost"
+	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_root_node(host)
+	var pause_button := Button.new()
+	pause_button.name = "PauseProbeButton"
+	pause_button.focus_mode = Control.FOCUS_ALL
+	host.add_child(pause_button)
+	var panel := GuidedTutorialPanel.new()
+	host.add_child(panel)
+	await get_scene_tree().process_frame
+	panel.apply_view({
+		"mode": "expanded", "kicker": "GUIDED TUTORIAL", "title": "T", "instruction": "I",
+		"hint": "", "progress_visible": false,
+	})
+	await get_scene_tree().process_frame
+	var hide_button: Button = panel.get_hide_button()
+	# SkirmishMatch hides the whole CanvasLayer under pause/result/help while
+	# leaving the card's own visible flag set (e.g. completed profile).
+	panel.visible = false
+	pause_button.grab_focus()
+	panel._input(_make_joy_button(JOY_BUTTON_A))
+	var dpad := InputEventJoypadButton.new()
+	dpad.device = 0
+	dpad.button_index = JOY_BUTTON_DPAD_DOWN
+	dpad.pressed = true
+	panel._input(dpad)
+	assert_true(get_scene_tree().root.gui_get_focus_owner() == pause_button, "hidden tutorial leaves external pause focus untouched")
+	assert_false(panel.is_tutorial_control_focused(), "hidden tutorial reports no focus ownership")
+	assert_false(hide_button.has_focus(), "hidden Hide button never grabs focus")
+	# Visible tutorial still accepts D-pad focus on Hide and releases on B.
+	panel.visible = true
+	panel._input(dpad)
+	assert_true(hide_button.has_focus(), "visible tutorial still accepts D-pad focus")
+	assert_true(panel.is_tutorial_control_focused(), "visible tutorial reports focus ownership")
+	var cancel := InputEventJoypadButton.new()
+	cancel.device = 0
+	cancel.button_index = JOY_BUTTON_B
+	cancel.pressed = true
+	panel._input(cancel)
+	assert_false(panel.is_tutorial_control_focused(), "B releases tutorial focus")
+	# Hiding while Hide owns focus drops tutorial focus instead of holding it.
+	panel._input(_make_joy_button(JOY_BUTTON_A))
+	panel._input(dpad)
+	assert_true(hide_button.has_focus(), "Hide regains focus while visible")
+	panel.visible = false
+	panel._input(dpad)
+	assert_false(panel.is_tutorial_control_focused(), "hiding releases tutorial focus")
+	assert_false(get_scene_tree().root.gui_get_focus_owner() == hide_button, "hidden Hide never keeps focus")
+	# Collapsed launcher chip is D-pad reachable when the panel is shown.
+	panel.visible = true
+	panel.apply_view({"mode": "collapsed", "chip_text": "Tutorial"})
+	await get_scene_tree().process_frame
+	panel._input(_make_joy_button(JOY_BUTTON_A))
+	panel._input(dpad)
+	assert_true(panel.get_chip().has_focus(), "collapsed tutorial chip accepts D-pad focus when visible")
+	panel.visible = false
+	panel._input(dpad)
+	assert_false(panel.is_tutorial_control_focused(), "hidden collapsed panel releases chip focus")
+	ControllerHintBar.reset_device_memory()
+	await cleanup_root_nodes()
+
+
 func _first_meta_control(node: Node, want_button: bool) -> Control:
 	if want_button and node is Button and (node as Control).has_meta(&"base_font_size"):
 		return node as Control

@@ -13,15 +13,15 @@ extends Node3D
 ## gameplay state and never creates physics bodies/colliders.
 
 const NODE_NAME: String = "IncomeAuraVisualLayer"
-const FARM_COLOR: Color = Color("#f2cf63")
-const MILL_COLOR: Color = Color("#ff9f43")
+const FARM_COLOR: Color = Color("#f4d35e")
+const MILL_COLOR: Color = Color("#ff8a2b")
 const FIELD_HIGHLIGHT_COLOR: Color = Color("#ffe27a")
 const RING_THICKNESS: float = 0.16
-const MILL_INNER_RING_OFFSET: float = 0.34
-const MILL_INNER_THICKNESS: float = 0.07
+const MILL_INNER_RING_OFFSET: float = 0.42
+const MILL_INNER_THICKNESS: float = 0.10
 const RING_Y: float = 0.075
 const RING_ALPHA: float = 0.62
-const MILL_RING_ALPHA: float = 0.78
+const MILL_RING_ALPHA: float = 0.90
 const RING_SEGMENTS: int = 56
 const RING_SIDES: int = 6
 const FIELD_RING_RADIUS: float = 1.0
@@ -444,7 +444,7 @@ func _rebuild_visuals(ordered_anchor_ids: Array[int], ordered_field_ids: Array[i
 
 func _build_ring_node(anchor_id: int, radius: float, color: Color, is_mill: bool) -> MeshInstance3D:
 	var torus := TorusMesh.new()
-	torus.inner_radius = maxf(radius - (RING_THICKNESS * (1.2 if is_mill else 1.0)), 0.05)
+	torus.inner_radius = maxf(radius - (RING_THICKNESS * (1.5 if is_mill else 1.0)), 0.05)
 	torus.outer_radius = radius
 	torus.rings = RING_SEGMENTS
 	torus.ring_segments = RING_SIDES
@@ -466,7 +466,7 @@ func _build_ring_node(anchor_id: int, radius: float, color: Color, is_mill: bool
 		var inner := MeshInstance3D.new()
 		inner.name = "MillInnerRing"
 		inner.mesh = inner_mesh
-		inner.material_override = _make_emissive_material(color.lightened(0.18), 0.72, 0.55)
+		inner.material_override = _make_emissive_material(color.lightened(0.18), 0.86, 0.55)
 		inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		inner.position = Vector3(0.0, 0.004, 0.0)
 		instance.add_child(inner)

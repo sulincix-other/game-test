@@ -609,6 +609,55 @@ func _assert_layout_clean(viewport: Vector2i) -> void:
 					"%s card label '%s' height %.1f < min %.1f" % [tag, label.text.left(24), lrect.size.y, lmin.y])
 
 
+func test_card_descriptions_use_clean_word_ellipsis_and_keep_eight_cards_visible() -> void:
+	for viewport: Vector2i in [Vector2i(1600, 900), Vector2i(1280, 720)]:
+		var tag: String = "%dx%d" % [viewport.x, viewport.y]
+		var screen: MapSelect = await _spawn_map_select(viewport)
+		if screen == null:
+			return
+		var scroll: ScrollContainer = screen.get_node(^"%CardsScroll") as ScrollContainer
+		var scroll_rect: Rect2 = scroll.get_global_rect()
+		var fully_visible: int = 0
+		for map_type_id: StringName in screen.get_card_ids():
+			var card: Button = screen.get_card(map_type_id)
+			assert_not_null(card, "%s card %s exists" % [tag, String(map_type_id)])
+			if card == null:
+				continue
+			assert_almost_eq(card.size.y, MapSelect.CARD_MIN_HEIGHT, 1.0, "%s card %s keeps 156 px height" % [tag, String(map_type_id)])
+			var card_rect: Rect2 = card.get_global_rect()
+			var content_rect := Rect2(
+				card_rect.position,
+				card_rect.size - Vector2(0.0, float(MapSelect.CARD_PADDING))
+			)
+			if _rect_inside(content_rect, scroll_rect):
+				fully_visible += 1
+			var description: Label = _first_label(card, "Description")
+			var expected: String = MapTypeCatalog.get_description(map_type_id).strip_edges()
+			if expected.is_empty():
+				continue
+			assert_not_null(description, "%s card %s description exists" % [tag, String(map_type_id)])
+			if description == null:
+				continue
+			assert_eq(description.text, expected, "%s card %s keeps full description text" % [tag, String(map_type_id)])
+			assert_eq(description.tooltip_text, expected, "%s card %s tooltip carries full sentence" % [tag, String(map_type_id)])
+			assert_eq(description.autowrap_mode, TextServer.AUTOWRAP_OFF, "%s card %s description stays single-line" % [tag, String(map_type_id)])
+			assert_true(description.clip_text, "%s card %s description clips inside the card" % [tag, String(map_type_id)])
+			assert_eq(
+				description.text_overrun_behavior, TextServer.OVERRUN_TRIM_WORD_ELLIPSIS,
+				"%s card %s description trims on a word boundary with ellipsis" % [tag, String(map_type_id)]
+			)
+			var font: Font = description.get_theme_font("font")
+			var font_size: int = description.get_theme_font_size("font_size")
+			var text_width: float = font.get_string_size(expected, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+			var rect: Rect2 = description.get_global_rect()
+			assert_true(rect.size.y + 0.5 >= description.get_minimum_size().y, "%s card %s description row height fits" % [tag, String(map_type_id)])
+			if text_width > rect.size.x + 0.5:
+				assert_true(description.get_line_count() <= 1, "%s card %s overflowing description never spills to extra lines" % [tag, String(map_type_id)])
+			else:
+				assert_true(text_width <= rect.size.x + 0.5, "%s card %s full description fits when shorter than the row" % [tag, String(map_type_id)])
+		assert_true(fully_visible >= 8, "%s keeps at least 8 of %d cards fully visible (got %d)" % [tag, screen.get_card_ids().size(), fully_visible])
+
+
 # --- Hero detail panel, card states and keyboard preview ---------------------
 
 func test_hero_detail_panel_and_card_states() -> void:
