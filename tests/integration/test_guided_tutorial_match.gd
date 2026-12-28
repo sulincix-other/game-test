@@ -495,7 +495,7 @@ func test_collapse_skip_reopen_wiring_and_no_gameplay_mutation() -> void:
 	assert_false(GuidedTutorialState.is_skipped(), "reopen clears the persisted skip")
 	assert_eq(model.get_current_step_id(), &"gather_wood", "resumes at the kept step")
 	assert_eq(panel.get_title_label().text, "Gather 20 Wood")
-	assert_true(panel.get_card().get_global_rect().size.x <= GuidedTutorialPanel.WIDTH + 2.0, "card respects its compact width")
+	assert_true(panel.get_card().get_global_rect().size.x <= GuidedTutorialPanel.WIDTH + 2.0, "card respects its compact width (%s)" % str(panel.get_card().get_global_rect().size))
 
 	# Tutorial UI never touches resources, units, buildings or the match clock.
 	assert_eq(world.call("get_player_resources", PLAYER), resources_before, "tutorial UI leaves resources untouched")

@@ -142,6 +142,32 @@ static func get_skill_ids_for_hero(hero_id: StringName) -> Array[StringName]:
 	return ids
 
 
+## Display names of the active hero skill bar for [param hero_id] in HUD order
+## (single source with [method get_skill_ids_for_hero] and the Hero tab tiles).
+static func get_skill_display_names(hero_id: StringName) -> Array[String]:
+	var names: Array[String] = []
+	var definitions: Dictionary = load_skill_definitions()
+	for skill_id: StringName in get_skill_ids_for_hero(hero_id):
+		var definition: AbilityDefinition = definitions.get(skill_id) as AbilityDefinition
+		if definition != null and not definition.display_name.strip_edges().is_empty():
+			names.append(definition.display_name.strip_edges())
+		else:
+			names.append(String(skill_id))
+	return names
+
+
+## Wording for a hero's next class-ability unlock entry ({} -> ""). Kept
+## separate from the active skill bar so "Healing Aura (level 3)" reads as a
+## class ability, never as a new Hero-tab skill tile.
+static func format_class_unlock_text(entry: Dictionary) -> String:
+	if entry.is_empty():
+		return ""
+	var label: String = str(entry.get("display_name", "")).strip_edges()
+	if label.is_empty():
+		label = String(entry.get("ability_id", &""))
+	return "%s (level %d)" % [label, int(entry.get("unlock_level", 0))]
+
+
 ## Nation-specific skill for a nation hero id or a nation id (empty when none).
 static func get_nation_skill_id(hero_or_nation_id: StringName) -> StringName:
 	if NATION_HERO_SKILLS.has(hero_or_nation_id):

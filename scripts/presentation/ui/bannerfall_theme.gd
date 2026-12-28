@@ -153,17 +153,29 @@ static func button_box(
 	return box
 
 
-## Transparent focus ring drawn outside the control bounds.
-static func outline_box(color: Color, radius: int = 8, width: int = 2, expand: float = 2.0) -> StyleBoxFlat:
+## Transparent focus ring drawn outside the control bounds with a soft glow so
+## focused controls stay visible next to filled primary buttons.
+static func outline_box(
+	color: Color, radius: int = 8, width: int = 2, expand: float = 2.0,
+	fill: Color = Color.TRANSPARENT, glow: float = 5.0
+) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
-	box.draw_center = false
-	box.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+	box.draw_center = fill.a > 0.0
+	box.bg_color = fill
 	box.border_color = color
 	box.set_border_width_all(width)
 	box.set_corner_radius_all(radius)
 	if expand > 0.0:
 		box.set_expand_margin_all(expand)
+	if glow > 0.0:
+		box.shadow_color = Color(color.r, color.g, color.b, 0.45)
+		box.shadow_size = int(round(glow))
 	return box
+
+
+## Strong 3 px focus ring + glow + translucent fill used for every button role.
+static func focus_styles() -> StyleBoxFlat:
+	return outline_box(FOCUS, 10, 3, 3.5, Color(FOCUS.r, FOCUS.g, FOCUS.b, 0.18), 6.0)
 
 
 ## Shared style table for gold primary actions (Done, Resume, Connect, Start).
@@ -173,7 +185,7 @@ static func primary_styles() -> Dictionary:
 		"hover": button_box(GOLD_HOVER, Color(1.0, 0.96, 0.84, 1.0), 8, 18.0, 9.0, 2, 10),
 		"pressed": button_box(GOLD_PRESSED, Color(0.98, 0.90, 0.70, 0.95), 8, 18.0, 9.0, 1, 2),
 		"disabled": button_box(Color(0.20, 0.19, 0.16, 0.94), Color(0.64, 0.60, 0.50, 0.60), 8, 18.0, 9.0, 1, 0),
-		"focus": outline_box(FOCUS, 10, 2, 3.0),
+		"focus": outline_box(FOCUS, 10, 3, 3.5, Color(FOCUS.r, FOCUS.g, FOCUS.b, 0.22), 7.0),
 	}
 
 
@@ -194,7 +206,7 @@ static func ghost_styles() -> Dictionary:
 		"hover": button_box(Color(0.13, 0.17, 0.22, 1.0), Color(BRASS_BRIGHT.r, BRASS_BRIGHT.g, BRASS_BRIGHT.b, 0.90), 8, 18.0, 8.0, 2, 8),
 		"pressed": button_box(Color(0.055, 0.075, 0.10, 1.0), Color(GOLD.r, GOLD.g, GOLD.b, 0.90), 8, 18.0, 8.0, 1, 0),
 		"disabled": button_box(Color(0.11, 0.14, 0.18, 0.94), Color(0.56, 0.60, 0.66, 0.55), 8, 18.0, 8.0, 1, 0),
-		"focus": outline_box(FOCUS, 10, 2, 2.0),
+		"focus": focus_styles(),
 	}
 
 
@@ -216,7 +228,7 @@ static func toggle_styles() -> Dictionary:
 		"pressed": button_box(MOSS, MOSS_BORDER, 7, 14.0, 5.0, 2, 4),
 		"hover_pressed": button_box(MOSS_HOVER, Color(0.80, 0.94, 0.70, 1.0), 7, 14.0, 5.0, 2, 6),
 		"disabled": button_box(Color(0.11, 0.14, 0.18, 0.94), Color(0.56, 0.60, 0.66, 0.55), 7, 14.0, 5.0, 1, 0),
-		"focus": outline_box(FOCUS, 8, 2, 1.0),
+		"focus": focus_styles(),
 	}
 
 
@@ -239,7 +251,7 @@ static func tab_styles() -> Dictionary:
 		"pressed": button_box(Color(0.23, 0.195, 0.12, 1.0), Color(0.98, 0.87, 0.58, 0.95), 7, 18.0, 7.0, 2, 4),
 		"hover_pressed": button_box(Color(0.27, 0.23, 0.14, 1.0), BRASS_BRIGHT, 7, 18.0, 7.0, 2, 6),
 		"disabled": button_box(Color(0.11, 0.14, 0.18, 0.94), Color(0.56, 0.60, 0.66, 0.55), 7, 18.0, 7.0, 1, 0),
-		"focus": outline_box(FOCUS, 9, 2, 2.0),
+		"focus": focus_styles(),
 	}
 
 
@@ -358,16 +370,17 @@ static func _build_misc(theme: Theme) -> void:
 	theme.set_stylebox(&"grabber_area", &"HSlider", fill)
 	theme.set_stylebox(&"grabber_area_highlight", &"HSlider", fill_hi)
 
-	# Scrollbars
-	var scroll_track := panel_box(Color(0.030, 0.042, 0.060, 0.70), Color(0.0, 0.0, 0.0, 0.0), 4, 0)
-	scroll_track.content_margin_left = 3.0
-	scroll_track.content_margin_right = 3.0
-	var grabber := panel_box(Color(BRASS.r, BRASS.g, BRASS.b, 0.50), Color(0.0, 0.0, 0.0, 0.0), 4, 0)
-	grabber.content_margin_left = 3.0
-	grabber.content_margin_right = 3.0
-	var grabber_hi := panel_box(BRASS_BRIGHT, Color(0.0, 0.0, 0.0, 0.0), 4, 0)
-	grabber_hi.content_margin_left = 3.0
-	grabber_hi.content_margin_right = 3.0
+	# Scrollbars: always-visible, wider (10 px) track and a high-contrast brass
+	# grabber so overflow is discoverable in inspect, map select and lists.
+	var scroll_track := panel_box(Color(0.025, 0.036, 0.052, 0.88), Color(BRASS.r, BRASS.g, BRASS.b, 0.30), 5, 1)
+	scroll_track.content_margin_left = 5.0
+	scroll_track.content_margin_right = 5.0
+	var grabber := panel_box(Color(BRASS.r, BRASS.g, BRASS.b, 0.86), Color(BRASS_BRIGHT.r, BRASS_BRIGHT.g, BRASS_BRIGHT.b, 0.65), 5, 1)
+	grabber.content_margin_left = 5.0
+	grabber.content_margin_right = 5.0
+	var grabber_hi := panel_box(BRASS_BRIGHT, Color(1.0, 0.96, 0.84, 0.95), 5, 1)
+	grabber_hi.content_margin_left = 5.0
+	grabber_hi.content_margin_right = 5.0
 	for bar_type: StringName in [&"VScrollBar", &"HScrollBar"]:
 		theme.set_stylebox(&"scroll", bar_type, scroll_track)
 		theme.set_stylebox(&"grabber", bar_type, grabber)
@@ -440,7 +453,7 @@ static func _build_button_variations(theme: Theme) -> void:
 		"hover": button_box(Color(0.40, 0.15, 0.13, 1.0), Color(1.0, 0.72, 0.66, 0.95), 8, 18.0, 8.0, 2, 8),
 		"pressed": button_box(Color(0.20, 0.075, 0.07, 1.0), Color(0.92, 0.58, 0.52, 0.90), 8, 18.0, 8.0, 1, 0),
 		"disabled": button_box(Color(0.15, 0.12, 0.12, 0.94), Color(0.62, 0.52, 0.52, 0.55), 8, 18.0, 8.0, 1, 0),
-		"focus": outline_box(FOCUS, 10, 2, 2.0),
+		"focus": focus_styles(),
 	}
 	var danger_colors: Dictionary = {
 		"font_color": Color(0.965, 0.851, 0.831, 1.0),

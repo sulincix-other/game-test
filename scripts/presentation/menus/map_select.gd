@@ -31,10 +31,12 @@ const CARD_HOVER_BG: Color = Color(0.078, 0.105, 0.142, 0.99)
 const CARD_SELECTED_BG: Color = Color(0.082, 0.112, 0.15, 0.99)
 const CARD_SELECTED_HOVER_BG: Color = Color(0.1, 0.132, 0.172, 1.0)
 const COLUMNS: int = 2
-const CARD_MIN_HEIGHT: float = 196.0
-const CARD_PREVIEW_MIN_HEIGHT: float = 100.0
+## Compact cards keep four rows (8 of 10 archetypes) visible at 1600x900 and
+## 1280x720 while the fifth row peeks above the footer as a scroll affordance.
+const CARD_MIN_HEIGHT: float = 156.0
+const CARD_PREVIEW_MIN_HEIGHT: float = 62.0
 const CARD_SEPARATION: int = 12
-const CARD_PADDING: int = 10
+const CARD_PADDING: int = 8
 const DEFAULT_FOOTER_HINT: String = "Click a card or press Enter — your choice is saved and you return to Game Setup."
 const HERO_BUTTON_SELECT_TEXT: String = "Select"
 const HERO_BUTTON_SELECTED_TEXT: String = "Selected"
@@ -87,6 +89,7 @@ func _ready() -> void:
 	_connect_signals()
 	_apply_responsive_canvas()
 	_refresh_selection()
+	_update_scroll_affordance.call_deferred()
 	_focus_initial()
 	_play_entrance()
 
@@ -279,6 +282,19 @@ func get_picker_count_text() -> String:
 	return _picker_count.text if _picker_count != null else ""
 
 
+## Picker header label copy: total count plus how many cards still sit below
+## the visible scroll area.
+static func format_picker_count(total: int, more_below: int) -> String:
+	var base: String = PICKER_COUNT_FORMAT % maxi(total, 0)
+	if more_below <= 0:
+		return base
+	return "%s · %d more below ▾" % [base, more_below]
+
+
+func get_more_cards_below() -> int:
+	return _count_cards_below_view()
+
+
 ## Shows [param map_type_id] in the hero detail panel without selecting it.
 func preview_card(map_type_id: StringName) -> bool:
 	_ensure_refs()
@@ -408,6 +424,43 @@ func _connect_signals() -> void:
 		_back_button.pressed.connect(_on_back_pressed)
 	if _hero_select_button != null and not _hero_select_button.pressed.is_connected(_on_hero_select_pressed):
 		_hero_select_button.pressed.connect(_on_hero_select_pressed)
+	if _cards_scroll != null:
+		if not _cards_scroll.resized.is_connected(_update_scroll_affordance):
+			_cards_scroll.resized.connect(_update_scroll_affordance)
+		var bar: VScrollBar = _cards_scroll.get_v_scroll_bar()
+		if bar != null:
+			if not bar.value_changed.is_connected(_on_cards_scroll_changed):
+				bar.value_changed.connect(_on_cards_scroll_changed)
+			if not bar.changed.is_connected(_update_scroll_affordance):
+				bar.changed.connect(_update_scroll_affordance)
+
+
+func _on_cards_scroll_changed(_value: float) -> void:
+	_update_scroll_affordance()
+
+
+func _count_cards_below_view() -> int:
+	if _cards_scroll == null or _card_buttons.is_empty():
+		return 0
+	var scroll_rect: Rect2 = _cards_scroll.get_global_rect()
+	var count: int = 0
+	for key: Variant in _card_buttons.keys():
+		var card: Button = _card_buttons[key] as Button
+		if card == null or not card.is_visible_in_tree():
+			continue
+		var rect: Rect2 = card.get_global_rect()
+		if rect.end.y > scroll_rect.end.y + 2.0:
+			count += 1
+	return count
+
+
+func _update_scroll_affordance() -> void:
+	if not _refs_ready or _picker_count == null or _cards_scroll == null:
+		return
+	if _card_buttons.is_empty():
+		_picker_count.text = PICKER_COUNT_FORMAT % 0
+		return
+	_picker_count.text = format_picker_count(_card_buttons.size(), _count_cards_below_view())
 
 
 func _on_back_pressed() -> void:
@@ -520,8 +573,9 @@ func _build_cards() -> void:
 		_card_buttons[map_type_id] = card
 	_empty_label.visible = ids.is_empty()
 	_cards_scroll.visible = not ids.is_empty()
-	_picker_count.text = PICKER_COUNT_FORMAT % ids.size()
+	_picker_count.text = format_picker_count(ids.size(), 0)
 	_wire_focus_neighbors(ids)
+	_update_scroll_affordance.call_deferred()
 
 
 func _wire_focus_neighbors(ids: Array[StringName]) -> void:
@@ -565,7 +619,7 @@ func _build_card(map_type_id: StringName) -> Button:
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var column := VBoxContainer.new()
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_theme_constant_override("separation", 5)
+	column.add_theme_constant_override("separation", 4)
 	margin.add_child(column)
 	var preview := MapPreview.new()
 	preview.name = "Preview_%s" % String(map_type_id)
@@ -578,7 +632,7 @@ func _build_card(map_type_id: StringName) -> Button:
 	_card_previews[map_type_id] = preview
 	column.add_child(_build_title_row(map_type_id))
 	var description_text: String = MapTypeCatalog.get_description(map_type_id).strip_edges()
-	var description := _make_label(description_text, 12, COLOR_DIM)
+	var description := _make_label(description_text, 13, COLOR_DIM)
 	description.name = "Description"
 	description.autowrap_mode = TextServer.AUTOWRAP_OFF
 	description.clip_text = true
@@ -630,7 +684,7 @@ func _build_tag_row(tags: PackedStringArray) -> HFlowContainer:
 		var cleaned: String = tag.strip_edges()
 		if cleaned.is_empty():
 			continue
-		row.add_child(_make_chip(cleaned, false, 10))
+		row.add_child(_make_chip(cleaned, false, 11))
 	row.visible = row.get_child_count() > 0
 	return row
 
@@ -732,7 +786,7 @@ func _apply_card_style(card: Button) -> void:
 		CARD_BG, Color(0.78, 0.635, 0.37, 0.42), 1, 8
 	))
 	card.add_theme_stylebox_override("hover", _make_card_style(
-		CARD_HOVER_BG, Color(0.94, 0.8, 0.52, 0.85), 1, 12
+		CARD_HOVER_BG, Color(0.96, 0.84, 0.58, 0.96), 2, 14
 	))
 	card.add_theme_stylebox_override("pressed", _make_card_style(
 		CARD_SELECTED_BG, Color(0.98, 0.87, 0.58, 0.95), 2, 16

@@ -204,7 +204,7 @@ func _assert_inspect_layout(hud: SkirmishHud, context: String) -> void:
 	assert_not_null(overlay.get_scroll(), "%s: content scroll exists" % context)
 	if overlay.get_scroll() != null:
 		assert_eq(overlay.get_scroll().horizontal_scroll_mode, ScrollContainer.SCROLL_MODE_DISABLED, "%s: no horizontal scroll" % context)
-		assert_eq(overlay.get_scroll().vertical_scroll_mode, ScrollContainer.SCROLL_MODE_AUTO, "%s: vertical scroll when needed" % context)
+		assert_eq(overlay.get_scroll().vertical_scroll_mode, ScrollContainer.SCROLL_MODE_SHOW_ALWAYS, "%s: vertical scrollbar stays discoverable" % context)
 		assert_greater(overlay.get_scroll().size.y, 120.0, "%s: scroll area has usable height" % context)
 	var labels: Array[Label] = []
 	_collect_labels(root_control, labels)

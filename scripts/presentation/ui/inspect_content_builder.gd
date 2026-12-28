@@ -162,35 +162,6 @@ static func _missing_page(
 
 # --- Unit pages ---------------------------------------------------------------
 
-static func _selection_section(target: Dictionary) -> Dictionary:
-	var raw: Variant = target.get("selection", {})
-	if not (raw is Dictionary):
-		return {}
-	var selection: Dictionary = raw as Dictionary
-	if selection.is_empty():
-		return {}
-	var rows: Array[Dictionary] = []
-	var hp_max: float = float(selection.get("hp_max", 0.0))
-	var health_text: String = str(selection.get("health_text", "")).strip_edges()
-	if hp_max > 0.0 or not health_text.is_empty():
-		if health_text.is_empty():
-			health_text = "HP %s / %s" % [InspectContentFormat.fmt(float(selection.get("hp_current", 0.0))), InspectContentFormat.fmt(hp_max)]
-		rows.append(_row("Health", health_text))
-	var status: String = str(selection.get("status", "")).strip_edges()
-	if not status.is_empty():
-		rows.append(_row("Status", status))
-	var kicker: String = str(selection.get("kicker", "")).strip_edges()
-	if not kicker.is_empty():
-		rows.append(_row("Owner", kicker))
-	if StringName(str(selection.get("building_id", &""))) != &"" and not bool(selection.get("constructed", true)):
-		var progress: float = clampf(float(selection.get("build_progress", 0.0)), 0.0, 1.0)
-		rows.append(_row("Construction", SkirmishHudFormat.format_building_status(false, progress)))
-	InspectHeroRpgPages.append_selection_rows(selection, rows)
-	if rows.is_empty():
-		return {}
-	return _section("selection", "CURRENT SELECTION", rows)
-
-
 static func _bonus_damage_text(bonuses: Dictionary) -> String:
 	var parts: Array[String] = []
 	for raw_tag: Variant in bonuses.keys():
@@ -254,7 +225,6 @@ static func _unit_extra_sections(definition: UnitDefinition, target: Dictionary)
 		stat_rows.append(_row("Build power", "Cannot construct"))
 	if definition.movement_domain == &"naval":
 		stat_rows.append(_row("Movement domain", "Naval (water only)"))
-	stat_rows.append_array(InspectTransportInfo.transport_stat_rows(definition))
 	if definition.trade_gold_per_second > 0.0:
 		stat_rows.append(_row("Trade income", "+%s gold /s" % InspectContentFormat.fmt(definition.trade_gold_per_second),
 			PassiveIncomeRules.describe_condition(definition.trade_income_condition)))
@@ -304,9 +274,15 @@ static func _build_unit(unit_id: StringName, target: Dictionary) -> Dictionary:
 	if definition == null:
 		return _missing_page(&"unit", unit_id, target, "No definition is registered for this unit.")
 	var sections: Array[Dictionary] = []
-	var selection_section: Dictionary = _selection_section(target)
+	var selection_section: Dictionary = InspectContentFormat.build_selection_section(target)
 	if not selection_section.is_empty():
 		sections.append(selection_section)
+	var transport_rows: Array[Dictionary] = InspectTransportInfo.transport_stat_rows(definition)
+	if not transport_rows.is_empty():
+		sections.append(_section(
+			"transport", "CARGO & EMBARK", transport_rows,
+			"Unarmed transport: embark land non-siege units and land them on a shore, Dock or ford."
+		))
 	var cost: Dictionary = InspectContentFormat.effective_cost(target, definition.get_cost())
 	var role_label: String = str(ROLE_LABELS.get(definition.role, String(definition.role).capitalize()))
 	if InspectTransportInfo.is_transport_like(definition):
@@ -329,6 +305,7 @@ static func _build_unit(unit_id: StringName, target: Dictionary) -> Dictionary:
 	)
 	if definition.attack_damage <= 0.0:
 		combat_rows = InspectTransportInfo.unarmed_combat_rows(definition)
+	InspectContentFormat.apply_definition_health_detail(combat_rows, definition.max_health, target)
 	if not definition.tags.is_empty():
 		var tag_names: Array[String] = []
 		for tag: StringName in definition.tags:
@@ -405,7 +382,7 @@ static func _build_hero(hero_id: StringName, target: Dictionary) -> Dictionary:
 	var class_label: String = String(class_key).capitalize()
 	var class_description: String = str(HERO_CLASS_DESCRIPTIONS.get(class_key, "A skirmish hero class."))
 	var sections: Array[Dictionary] = []
-	var selection_section: Dictionary = _selection_section(target)
+	var selection_section: Dictionary = InspectContentFormat.build_selection_section(target)
 	if not selection_section.is_empty():
 		sections.append(selection_section)
 	var identity_rows: Array[Dictionary] = [
@@ -427,18 +404,35 @@ static func _build_hero(hero_id: StringName, target: Dictionary) -> Dictionary:
 		hero.max_health, hero.attack_damage, hero.damage_type, hero.armor_type,
 		hero.attack_range, hero.attack_interval, hero.move_speed, hero.vision_range
 	)
+	InspectContentFormat.apply_definition_health_detail(combat_rows, hero.max_health, target)
 	combat_rows.append(_row("Mount", _hero_mount_text(hero.hero_id), "Toggle the Warhorse skill to ride or dismount."))
 	combat_rows.append(_hero_ranged_row(hero))
 	sections.append(_section("combat", "COMBAT & MOUNT", combat_rows))
+	var skill_bar_ids: Array[StringName] = HeroSkillRules.get_skill_ids_for_hero(hero.hero_id)
 	var ability_rows: Array[Dictionary] = []
 	for ability_id: StringName in _hero_ability_ids(hero):
 		var ability: AbilityDefinition = InspectContentFormat.load_ability(ability_id)
-		if ability != null:
-			ability_rows.append(_row(ability.display_name, InspectContentFormat.ability_summary(ability), ability.description))
+		var ability_name: String = (
+			ability.display_name if ability != null
+			else InspectContentFormat.humanize_id(String(ability_id))
+		)
+		var ability_value: String = (
+			InspectContentFormat.ability_summary(ability) if ability != null
+			else String(ability_id)
+		)
+		var ability_detail: String = ability.description if ability != null else "Ability definition unavailable."
+		if skill_bar_ids.has(ability_id):
+			ability_detail = "Active hero skill (Hero tab, usable from level 1). %s" % ability_detail
 		else:
-			ability_rows.append(_row(InspectContentFormat.humanize_id(String(ability_id)), String(ability_id), "Ability definition unavailable."))
+			var unlock_level: int = InspectHeroRpgPages.class_unlock_level(hero, ability_id)
+			if unlock_level > 0:
+				ability_detail = "Class ability (unlocks at hero level %d). %s" % [unlock_level, ability_detail]
+		ability_rows.append(_row(ability_name, ability_value, ability_detail))
 	if not ability_rows.is_empty():
-		sections.append(_section("abilities", "HERO ABILITIES & SKILLS", ability_rows, "Abilities granted by this hero and the universal hero skills."))
+		sections.append(_section(
+			"abilities", "HERO ABILITIES & SKILLS", ability_rows,
+			"Active hero skills are usable from level 1 in the Hero tab; class abilities unlock as the hero levels up."
+		))
 	var recall_cost: Dictionary = hero.get_recall_cost()
 	var recall_rows: Array[Dictionary] = [
 		_row("Recall cost", InspectContentFormat.format_cost(recall_cost), "", recall_cost),
@@ -471,14 +465,14 @@ static func _footprint_text(definition: BuildingDefinition) -> String:
 static func _building_research_names(building_id: StringName) -> Array[String]:
 	return InspectBuildingTierInfo.research_names(building_id)
 
-static func _building_function_rows(definition: BuildingDefinition) -> Array[Dictionary]:
+static func _building_function_rows(definition: BuildingDefinition, target: Dictionary = {}) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	if not definition.dropoff_kinds.is_empty():
 		var kinds: Array[String] = []
 		for raw_kind: StringName in definition.dropoff_kinds:
 			kinds.append(InspectContentFormat.humanize_tag(String(raw_kind)))
 		rows.append(_row("Drop-off kinds", ", ".join(kinds)))
-	rows.append_array(InspectContentFormat.passive_income_function_rows(definition))
+	rows.append_array(InspectContentFormat.passive_income_function_rows(definition, InspectContentFormat.live_passive_income_from_target(target)))
 	if definition.heal_per_second > 0.0:
 		rows.append(_row("Healing", "+%s HP /s to nearby allies" % InspectContentFormat.fmt(definition.heal_per_second)))
 	var train_names: Array[String] = []
@@ -530,7 +524,7 @@ static func _build_building(building_id: StringName, target: Dictionary) -> Dict
 	if definition == null:
 		return _missing_page(&"building", building_id, target, "No definition is registered for this building.")
 	var sections: Array[Dictionary] = []
-	var selection_section: Dictionary = _selection_section(target)
+	var selection_section: Dictionary = InspectContentFormat.build_selection_section(target)
 	if not selection_section.is_empty():
 		sections.append(selection_section)
 	var upgrade_from_id: StringName = StringName(str(target.get("upgrade_from_id", &"")))
@@ -562,6 +556,7 @@ static func _build_building(building_id: StringName, target: Dictionary) -> Dict
 		_row("Nation", InspectContentFormat.owner_nation_name(definition.building_id)),
 	]
 	build_rows.append_array(InspectBuildingTierInfo.construction_rows(definition, display_name))
+	InspectContentFormat.apply_definition_health_detail(build_rows, definition.max_health, target)
 	if not definition.tags.is_empty():
 		var tag_names: Array[String] = []
 		for tag: StringName in definition.tags:
@@ -575,7 +570,7 @@ static func _build_building(building_id: StringName, target: Dictionary) -> Dict
 	if not definition.buildable:
 		build_rows.append(_row("Buildable", "No — upgrade-only structure."))
 	sections.append(_section("construction", "CONSTRUCTION & ATTRIBUTES", build_rows))
-	var function_rows: Array[Dictionary] = _building_function_rows(definition)
+	var function_rows: Array[Dictionary] = _building_function_rows(definition, target)
 	if not function_rows.is_empty():
 		sections.append(_section("functions", "FUNCTIONS & INCOME", function_rows))
 	if definition.attack_damage > 0.0:
@@ -952,7 +947,7 @@ static func _build_resource_page(target: Dictionary) -> Dictionary:
 		title_text = "Resource Node"
 	var icon_raw: StringName = StringName(str(selection.get("icon_key", &"resource.wood")))
 	var sections: Array[Dictionary] = []
-	var selection_section: Dictionary = _selection_section(target)
+	var selection_section: Dictionary = InspectContentFormat.build_selection_section(target)
 	if not selection_section.is_empty():
 		sections.append(selection_section)
 	sections.append(_section("gathering", "GATHERING", [
@@ -974,7 +969,7 @@ static func _build_selection_page(target: Dictionary) -> Dictionary:
 		title_text = "Selection"
 	var icon_raw: StringName = StringName(str(selection.get("icon_key", &"action.focus")))
 	var sections: Array[Dictionary] = []
-	var selection_section: Dictionary = _selection_section(target)
+	var selection_section: Dictionary = InspectContentFormat.build_selection_section(target)
 	if not selection_section.is_empty():
 		sections.append(selection_section)
 	var chips_raw: Variant = selection.get("chips", [])

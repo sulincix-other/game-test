@@ -298,8 +298,8 @@ static func transport_capacity_detail(definition: UnitDefinition, tech_names: Ar
 		var tech_name: String = tech_names[index] if index < tech_names.size() else "Transport upgrade"
 		parts.append("%s +%d" % [tech_name, bonus])
 	var upgrade_text: String = ", ".join(parts) if not parts.is_empty() else "No transport technologies authored"
-	return "Current capacity chain %s (%d base slots; %s; cap %d). Only land non-siege, non-hero units can board; heroes, siege weapons and ships cannot." % [
-		str(progression["chain"]), int(progression["base"]), upgrade_text, int(progression["max"]),
+	return "Upgrades: %s (cap %d slots). Only land non-siege, non-hero units can board; heroes, siege weapons and ships cannot." % [
+		upgrade_text, int(progression["max"]),
 	]
 
 
@@ -421,8 +421,7 @@ static func build_unit_upgrades_section(unit_id: StringName, definition: UnitDef
 		var base_capacity: int = TransportRules.get_base_capacity(definition)
 		rows.append(row(
 			"Transport capacity", "%d base slots (max %d)" % [base_capacity, TransportRules.MAX_TRANSPORT_CAPACITY],
-			"Researched transport technologies add slots additively: base %d, then +3 and +4. Only land non-siege, non-hero units can board."
-			% base_capacity,
+			"Researched transport technologies add slots up to the cap; each upgrade row below lists its bonus. Only land non-siege, non-hero units can board.",
 			{}, TONE_POSITIVE
 		))
 		for transport_row: Dictionary in transport_rows:

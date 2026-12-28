@@ -800,7 +800,8 @@ func test_formatting_copy_and_hud_tooltip_passive_lines() -> void:
 	var extended_tip: String = ResourceHudRates.format_tooltip(
 		&"food", 90.0, ResourceHudRates.empty_worker_counts(), food_lines
 	)
-	assert_true(extended_tip.begins_with(legacy_tip))
+	assert_eq(legacy_tip, "Food — +90 / min · no workers gathering", "3-arg tooltip unchanged")
+	assert_true(extended_tip.begins_with("Food — Gathering: +90 / min · 0 workers") or extended_tip.begins_with("Food — Gathering: +90 / min (no workers gathering)"), "extended tooltip labels gathering component (%s)" % extended_tip)
 	assert_true(extended_tip.contains("\nFarm:"))
 	var empty_lines: Array[String] = []
 	assert_eq(

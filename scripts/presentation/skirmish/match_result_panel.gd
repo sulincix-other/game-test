@@ -40,6 +40,8 @@ func _build() -> void:
 	_reason_label = Label.new()
 	_reason_label.name = "ReasonLabel"
 	_reason_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_reason_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_reason_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_reason_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	BannerfallTheme.apply_scaled_font(_reason_label, 15)
 	_reason_label.add_theme_color_override("font_color", COLOR_REASON)
@@ -47,6 +49,8 @@ func _build() -> void:
 	_winner_label = Label.new()
 	_winner_label.name = "WinnerLabel"
 	_winner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_winner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_winner_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_winner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	BannerfallTheme.apply_scaled_font(_winner_label, 13)
 	_winner_label.add_theme_color_override("font_color", COLOR_TEXT)
@@ -54,8 +58,10 @@ func _build() -> void:
 	_meta_label = Label.new()
 	_meta_label.name = "MetaLabel"
 	_meta_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_meta_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_meta_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_meta_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	BannerfallTheme.apply_scaled_font(_meta_label, 11)
+	BannerfallTheme.apply_scaled_font(_meta_label, 12)
 	_meta_label.add_theme_color_override("font_color", COLOR_MUTED)
 	add_child(_meta_label)
 	_stats_box = PanelContainer.new()
@@ -105,7 +111,7 @@ func _build() -> void:
 	_controller_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_controller_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_controller_hint.add_theme_color_override("font_color", Color(0.93, 0.86, 0.68, 0.95))
-	BannerfallTheme.apply_scaled_font(_controller_hint, 11)
+	BannerfallTheme.apply_scaled_font(_controller_hint, 12)
 	_controller_hint.visible = false
 	add_child(_controller_hint)
 	_rematch_button.focus_neighbor_right = _rematch_button.get_path_to(_return_button)

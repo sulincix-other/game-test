@@ -64,9 +64,12 @@ var _close_button: Button = null
 var _scroll: ScrollContainer = null
 var _content_margin: MarginContainer = null
 var _sections_grid: GridContainer = null
+var _column: VBoxContainer = null
+var _footer: HBoxContainer = null
 var _footer_label: Label = null
 var _scroll_hint: Label = null
 var _done_button: Button = null
+var _fit_pending: bool = false
 
 
 func _init() -> void:
@@ -310,6 +313,7 @@ func _ensure_built() -> void:
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_theme_constant_override("separation", 10)
 	panel_margin.add_child(column)
+	_column = column
 	column.add_child(_build_header())
 	column.add_child(_build_rule("HeaderRule"))
 	_summary_label = _make_label("SummaryLabel", 15, VALUE_COLOR)
@@ -317,12 +321,23 @@ func _ensure_built() -> void:
 	column.add_child(_summary_label)
 	column.add_child(_build_scroll())
 	column.add_child(_build_rule("FooterRule"))
-	column.add_child(_build_footer())
+	_footer = _build_footer()
+	column.add_child(_footer)
 	_wire_focus_cycle()
 	var viewport: Viewport = get_viewport()
 	if viewport != null and not viewport.size_changed.is_connected(_apply_responsive_size):
 		viewport.size_changed.connect(_apply_responsive_size)
+	var shared_theme: Theme = BannerfallTheme.get_theme()
+	if not shared_theme.changed.is_connected(_on_theme_changed):
+		shared_theme.changed.connect(_on_theme_changed)
 	_apply_responsive_size()
+
+
+func _on_theme_changed() -> void:
+	if _root != null:
+		BannerfallTheme.refresh_scaled_fonts(_root)
+	if _open:
+		_schedule_fit()
 
 
 func _build_header() -> HBoxContainer:
@@ -362,13 +377,13 @@ func _build_header() -> HBoxContainer:
 	title_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	title_box.add_theme_constant_override("separation", 1)
 	header.add_child(title_box)
-	_kicker_label = _make_label("KickerLabel", 11, KICKER_COLOR)
+	_kicker_label = _make_label("KickerLabel", 12, KICKER_COLOR)
 	_kicker_label.add_theme_font_override("font", BannerfallTheme.font(&"kicker"))
 	title_box.add_child(_kicker_label)
 	_title_label = _make_label("TitleLabel", 28, TITLE_COLOR)
 	_title_label.add_theme_font_override("font", BannerfallTheme.font(&"hero"))
 	title_box.add_child(_title_label)
-	_subtitle_label = _make_label("SubtitleLabel", 13, DETAIL_COLOR)
+	_subtitle_label = _make_label("SubtitleLabel", 14, DETAIL_COLOR)
 	title_box.add_child(_subtitle_label)
 	var actions := VBoxContainer.new()
 	actions.name = "HeaderActions"
@@ -415,8 +430,8 @@ func _build_scroll() -> ScrollContainer:
 	_content_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content_margin.add_theme_constant_override("margin_left", 2)
 	_content_margin.add_theme_constant_override("margin_top", 2)
-	_content_margin.add_theme_constant_override("margin_right", 10)
-	_content_margin.add_theme_constant_override("margin_bottom", 8)
+	_content_margin.add_theme_constant_override("margin_right", 12)
+	_content_margin.add_theme_constant_override("margin_bottom", 16)
 	_scroll.add_child(_content_margin)
 	_sections_grid = GridContainer.new()
 	_sections_grid.name = "SectionsGrid"
@@ -431,6 +446,8 @@ func _build_scroll() -> ScrollContainer:
 	var bar: VScrollBar = _scroll.get_v_scroll_bar()
 	if bar != null and not bar.value_changed.is_connected(_on_scroll_value_changed):
 		bar.value_changed.connect(_on_scroll_value_changed)
+	if bar != null and not bar.changed.is_connected(_on_scroll_range_changed):
+		bar.changed.connect(_on_scroll_range_changed)
 	return _scroll
 
 
@@ -439,18 +456,18 @@ func _build_footer() -> HBoxContainer:
 	footer.name = "Footer"
 	footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	footer.add_theme_constant_override("separation", 14)
-	_footer_label = _make_label("FooterHint", 11, DETAIL_COLOR)
+	_footer_label = _make_label("FooterHint", 12, DETAIL_COLOR)
 	_footer_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_footer_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	footer.add_child(_footer_label)
-	_scroll_hint = _make_label("ScrollHint", 11, KICKER_COLOR)
+	_scroll_hint = _make_label("ScrollHint", 12, KICKER_COLOR)
 	_scroll_hint.text = "Scroll for more ▾"
 	_scroll_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_scroll_hint.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_scroll_hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_scroll_hint.visible = false
 	footer.add_child(_scroll_hint)
-	var esc_label := _make_label("EscHint", 11, KICKER_COLOR)
+	var esc_label := _make_label("EscHint", 12, KICKER_COLOR)
 	esc_label.text = "Esc closes"
 	esc_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	esc_label.size_flags_horizontal = Control.SIZE_SHRINK_END
@@ -480,12 +497,54 @@ func _apply_responsive_size() -> void:
 	if is_inside_tree() and get_viewport() != null:
 		viewport_size = get_viewport().get_visible_rect().size
 	var width: float = maxf(viewport_size.x - VIEWPORT_MARGIN * 2.0, PANEL_MIN_WIDTH)
-	var height: float = maxf(viewport_size.y - VIEWPORT_MARGIN * 2.0, PANEL_MIN_HEIGHT)
-	_panel_border.custom_minimum_size = Vector2(width, height)
+	_panel_border.custom_minimum_size = Vector2(width, PANEL_MIN_HEIGHT)
 	_columns = 2 if width >= TWO_COLUMN_MIN_WIDTH else 1
 	if _sections_grid != null:
 		_sections_grid.columns = _columns
-		_sections_grid.custom_minimum_size.x = maxf(width - 2.0 * 34.0, 320.0)
+		# Leave room for panel margins and the wider always-visible scrollbar.
+		_sections_grid.custom_minimum_size.x = maxf(width - 2.0 * 34.0 - 18.0, 320.0)
+	_schedule_fit()
+	_update_scroll_hint.call_deferred()
+
+
+## Sparse pages (relic, market, tier pages) shrink to their content height
+## instead of leaving a large empty bottom; dense pages cap at the viewport and
+## scroll inside it. Width always stays full-size for stable reading columns.
+func _schedule_fit() -> void:
+	if _fit_pending:
+		return
+	_fit_pending = true
+	_fit_panel_height.call_deferred()
+
+
+func _fit_panel_height() -> void:
+	_fit_pending = false
+	if _panel_border == null or _column == null or _sections_grid == null or not _open:
+		return
+	var viewport_size := Vector2(1600.0, 900.0)
+	if is_inside_tree() and get_viewport() != null:
+		viewport_size = get_viewport().get_visible_rect().size
+	var max_height: float = maxf(viewport_size.y - VIEWPORT_MARGIN * 2.0, PANEL_MIN_HEIGHT)
+	var width: float = maxf(viewport_size.x - VIEWPORT_MARGIN * 2.0, PANEL_MIN_WIDTH)
+	var sections_height: float = maxf(_sections_grid.get_combined_minimum_size().y + 2.0 + 16.0, 64.0)
+	var total: float = 0.0
+	var visible_children: int = 0
+	for child: Node in _column.get_children():
+		if not (child is Control):
+			continue
+		var control: Control = child as Control
+		if not control.visible:
+			continue
+		visible_children += 1
+		if control == _scroll:
+			total += sections_height
+		else:
+			total += control.get_combined_minimum_size().y
+	total += float(maxi(visible_children - 1, 0)) * 10.0
+	# PanelMargin top/bottom (16 + 14) + outer border margin (5 + 5).
+	total += 16.0 + 14.0 + 10.0
+	var target_height: float = clampf(total, PANEL_MIN_HEIGHT, max_height)
+	_panel_border.custom_minimum_size = Vector2(width, target_height)
 	_update_scroll_hint.call_deferred()
 
 
@@ -516,10 +575,15 @@ func _render_page() -> void:
 			"rows": [{"label": "Details", "value": "No further information is available for this entry.", "detail": "", "cost": {}}],
 		})
 		_sections_grid.add_child(empty_card)
+	_schedule_fit()
 	_update_scroll_hint.call_deferred()
 
 
 func _on_scroll_value_changed(_value: float) -> void:
+	_update_scroll_hint()
+
+
+func _on_scroll_range_changed() -> void:
 	_update_scroll_hint()
 
 
@@ -579,14 +643,14 @@ func _build_section_card(section: Dictionary) -> Control:
 	accent.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	accent.color = Color(0.96, 0.78, 0.42, 0.92)
 	heading.add_child(accent)
-	var title_label := _make_label("SectionTitle", 12, SECTION_TITLE_COLOR)
+	var title_label := _make_label("SectionTitle", 13, SECTION_TITLE_COLOR)
 	title_label.add_theme_font_override("font", BannerfallTheme.font(&"kicker"))
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_label.text = str(section.get("title", "")).strip_edges().to_upper()
 	heading.add_child(title_label)
 	var note: String = str(section.get("note", "")).strip_edges()
 	if not note.is_empty():
-		var note_label := _make_label("SectionNote", 12, DETAIL_COLOR)
+		var note_label := _make_label("SectionNote", 13, DETAIL_COLOR)
 		note_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		note_label.text = note
 		column.add_child(note_label)
@@ -623,7 +687,7 @@ func _build_chip(text: String) -> Control:
 	box.content_margin_top = 3.0
 	box.content_margin_bottom = 3.0
 	chip.add_theme_stylebox_override("panel", box)
-	var label := _make_label("ChipLabel", 11, VALUE_COLOR)
+	var label := _make_label("ChipLabel", 12, VALUE_COLOR)
 	label.text = text
 	label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -656,7 +720,7 @@ func _build_row(row: Dictionary) -> Control:
 	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	line.add_theme_constant_override("separation", 8)
 	row_box.add_child(line)
-	var label := _make_label("RowLabel", 12, LABEL_COLOR)
+	var label := _make_label("RowLabel", 13, LABEL_COLOR)
 	label.text = str(row.get("label", ""))
 	label.custom_minimum_size = Vector2(ROW_LABEL_WIDTH, 0.0)
 	label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -671,7 +735,7 @@ func _build_row(row: Dictionary) -> Control:
 	var raw_cost: Variant = row.get("cost", {})
 	if raw_cost is Dictionary and not (raw_cost as Dictionary).is_empty():
 		_append_cost_icons(value_box, raw_cost as Dictionary)
-	var value := _make_label("RowValue", 13, VALUE_COLOR)
+	var value := _make_label("RowValue", 14, VALUE_COLOR)
 	value.text = str(row.get("value", ""))
 	value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	value.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -679,7 +743,7 @@ func _build_row(row: Dictionary) -> Control:
 	var detail_text: String = str(row.get("detail", "")).strip_edges()
 	var detail_label: Label = null
 	if not detail_text.is_empty():
-		detail_label = _make_label("RowDetail", 12, DETAIL_COLOR)
+		detail_label = _make_label("RowDetail", 13, DETAIL_COLOR)
 		detail_label.text = detail_text
 		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row_box.add_child(detail_label)

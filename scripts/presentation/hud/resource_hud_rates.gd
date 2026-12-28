@@ -147,12 +147,29 @@ static func format_tooltip(
 	var gathering: int = maxi(int(counts.get(GATHERING, 0)), 0)
 	var delivering: int = maxi(int(counts.get(DELIVERING, 0)), 0)
 	var total: int = maxi(int(counts.get(TOTAL, gathering + delivering)), gathering + delivering)
-	var head: String = "%s — %s" % [label, format_rate_per_minute(rate_per_minute)]
-	var body: String = "%s · no workers gathering" % head
+	var has_passive: bool = false
+	for raw_line: String in passive_lines:
+		if not raw_line.strip_edges().is_empty():
+			has_passive = true
+			break
+	# Without passive source lines the compact legacy line stays unchanged. With
+	# passive lines below, the head names the worker-gathering component so it
+	# never reads as if the resource produces nothing.
+	var head: String = (
+		"%s — Gathering: %s" % [label, format_rate_per_minute(rate_per_minute)]
+		if has_passive
+		else "%s — %s" % [label, format_rate_per_minute(rate_per_minute)]
+	)
+	var body: String = (
+		"%s (no workers gathering)" % head
+		if has_passive
+		else "%s · no workers gathering" % head
+	)
 	if total > 0:
 		var noun: String = "worker" if total == 1 else "workers"
-		body = "%s · %d %s (%d gathering, %d delivering)" % [head, total, noun, gathering, delivering]
-	if passive_lines.is_empty():
+		var separator: String = " · " if not has_passive else " · "
+		body = "%s%s%d %s (%d gathering, %d delivering)" % [head, separator, total, noun, gathering, delivering]
+	if not has_passive:
 		return body
 	var lines: PackedStringArray = PackedStringArray()
 	lines.append(body)

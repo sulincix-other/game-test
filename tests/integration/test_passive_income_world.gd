@@ -596,6 +596,6 @@ func test_breakdown_rows_totals_reset_hud_and_inspect_copy() -> void:
 	var tooltip: String = ResourceHudRates.format_tooltip(
 		&"food", 0.0, ResourceHudRates.empty_worker_counts(), active_lines
 	)
-	assert_true(tooltip.contains("Food — +0 / min"), "tooltip keeps rate head")
+	assert_true(tooltip.contains("Food — Gathering: +0 / min"), "tooltip labels gathering head when passive lines show")
 	assert_true(tooltip.contains("\nFarm: +"), "tooltip appends passive condition line")
 	assert_true(tooltip.contains("food/s"), "tooltip passive line includes rate")

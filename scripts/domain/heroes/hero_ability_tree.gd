@@ -302,6 +302,10 @@ func _build_entry(ability_id: StringName, unlock_level: int) -> Dictionary:
 		"display_name": display_name,
 		"description": description,
 		"kind": kind,
+		# Authored hero class abilities unlocked by level; distinct from the
+		# always-available active hero skill bar (HeroSkillRules).
+		"category": "class_ability",
+		"is_active_skill": false,
 	}
 
 

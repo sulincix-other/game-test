@@ -20,6 +20,8 @@ const TOP_OFFSET: float = 64.0
 const RIGHT_OFFSET: float = 18.0
 const CHIP_HEIGHT: float = 30.0
 const CHIP_MIN_WIDTH: float = 132.0
+## Comfortable touch/gamepad target for the Hide and Skip header buttons.
+const HEADER_BUTTON_MIN_SIZE: Vector2 = Vector2(48.0, 44.0)
 
 const COLOR_KICKER: Color = Color(0.882, 0.753, 0.49, 0.95)
 const COLOR_TITLE: Color = Color(0.945, 0.925, 0.875, 1.0)
@@ -46,11 +48,102 @@ var _hide_button: Button = null
 var _skip_button: Button = null
 var _mode: StringName = &"inactive"
 var _completed: bool = false
+var _gamepad_reachability: bool = false
 
 
 func _ready() -> void:
 	layer = LAYER
 	_build()
+	_set_gamepad_reachability(ControllerHintBar.is_gamepad_last_input())
+
+
+## Tracks the active input device like [ControllerHintBar]. Keyboard/mouse play
+## keeps Hide/Skip non-focusable (gameplay hotkeys are never stolen); once a
+## gamepad is active the header buttons and Tutorial chip become D-pad reachable.
+func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton:
+		if (event as InputEventJoypadButton).pressed:
+			_set_gamepad_reachability(true)
+		elif _is_tutorial_focus_owner():
+			# Let the button's own ui_accept/ui_cancel handling run normally.
+			pass
+	else:
+		if event is InputEventJoypadMotion:
+			if absf((event as InputEventJoypadMotion).axis_value) > 0.4:
+				_set_gamepad_reachability(true)
+		elif event is InputEventKey or event is InputEventMouseButton:
+			if event.is_pressed():
+				_set_gamepad_reachability(false)
+	if not _gamepad_reachability:
+		return
+	if _is_tutorial_focus_owner() and event.is_action_pressed("ui_cancel"):
+		_release_tutorial_focus()
+		get_viewport().set_input_as_handled()
+		return
+	if _is_tutorial_focus_owner():
+		return
+	var focus_press: bool = (
+		event.is_action_pressed("ui_focus_next")
+		or event.is_action_pressed("ui_down")
+		or event.is_action_pressed("ui_left")
+		or event.is_action_pressed("ui_right")
+	)
+	if not focus_press:
+		return
+	if _card != null and _card.visible and _hide_button != null and _hide_button.visible:
+		_hide_button.grab_focus()
+		get_viewport().set_input_as_handled()
+	elif _chip != null and _chip.visible:
+		_chip.grab_focus()
+		get_viewport().set_input_as_handled()
+
+
+func _is_tutorial_focus_owner() -> bool:
+	if not is_inside_tree():
+		return false
+	var viewport: Viewport = get_viewport()
+	if viewport == null:
+		return false
+	var owner: Control = viewport.gui_get_focus_owner()
+	if owner == null:
+		return false
+	return owner == _hide_button or owner == _skip_button or owner == _chip
+
+
+func _release_tutorial_focus() -> void:
+	if _is_tutorial_focus_owner():
+		var owner: Control = get_viewport().gui_get_focus_owner()
+		if owner != null:
+			owner.release_focus()
+
+
+func _set_gamepad_reachability(active: bool) -> void:
+	_gamepad_reachability = active
+	if not active:
+		_release_tutorial_focus()
+	_apply_focus_modes()
+
+
+func _apply_focus_modes() -> void:
+	var mode: Control.FocusMode = Control.FOCUS_ALL if _gamepad_reachability else Control.FOCUS_NONE
+	for button: Button in [_hide_button, _skip_button, _chip]:
+		if button != null:
+			button.focus_mode = mode
+	if _hide_button != null and _skip_button != null:
+		_hide_button.focus_neighbor_right = _hide_button.get_path_to(_skip_button)
+		_hide_button.focus_neighbor_left = _hide_button.get_path_to(_hide_button)
+		_skip_button.focus_neighbor_left = _skip_button.get_path_to(_hide_button)
+		_skip_button.focus_neighbor_right = _skip_button.get_path_to(_hide_button)
+
+
+## True when a gamepad was the last input device and tutorial controls are
+## focusable through D-pad navigation.
+func is_gamepad_reachable() -> bool:
+	return _gamepad_reachability
+
+
+func is_tutorial_control_focused() -> bool:
+	return _is_tutorial_focus_owner()
 
 
 func _build() -> void:
@@ -65,6 +158,7 @@ func _build() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.theme = BannerfallTheme.get_theme()
 	add_child(_root)
+	BannerfallTheme.bind_text_size_refresh(_root)
 
 	_card = PanelContainer.new()
 	_card.name = "TutorialCard"
@@ -113,7 +207,7 @@ func _build() -> void:
 	_kicker_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_kicker_label.add_theme_font_override("font", BannerfallTheme.font(&"kicker"))
 	_kicker_label.add_theme_color_override("font_color", COLOR_KICKER)
-	_kicker_label.add_theme_font_size_override("font_size", 10)
+	BannerfallTheme.apply_scaled_font(_kicker_label, 11)
 	_kicker_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_kicker_label.clip_text = false
 	_kicker_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
@@ -133,7 +227,7 @@ func _build() -> void:
 	_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_title_label.add_theme_font_override("font", BannerfallTheme.font(&"heading"))
 	_title_label.add_theme_color_override("font_color", COLOR_TITLE)
-	_title_label.add_theme_font_size_override("font_size", 17)
+	BannerfallTheme.apply_scaled_font(_title_label, 17)
 	column.add_child(_title_label)
 
 	_instruction_label = Label.new()
@@ -141,7 +235,7 @@ func _build() -> void:
 	_instruction_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_instruction_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_instruction_label.add_theme_color_override("font_color", COLOR_BODY)
-	_instruction_label.add_theme_font_size_override("font_size", 13)
+	BannerfallTheme.apply_scaled_font(_instruction_label, 14)
 	column.add_child(_instruction_label)
 
 	var progress_row := HBoxContainer.new()
@@ -164,7 +258,7 @@ func _build() -> void:
 	_progress_caption.text = "STEP PROGRESS"
 	_progress_caption.add_theme_font_override("font", BannerfallTheme.font(&"kicker"))
 	_progress_caption.add_theme_color_override("font_color", COLOR_MUTED)
-	_progress_caption.add_theme_font_size_override("font_size", 10)
+	BannerfallTheme.apply_scaled_font(_progress_caption, 11)
 	progress_stack.add_child(_progress_caption)
 
 	_progress_bar = ProgressBar.new()
@@ -188,7 +282,7 @@ func _build() -> void:
 	_progress_label.name = "TutorialProgressLabel"
 	_progress_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_progress_label.add_theme_color_override("font_color", COLOR_PROGRESS_TEXT)
-	_progress_label.add_theme_font_size_override("font_size", 12)
+	BannerfallTheme.apply_scaled_font(_progress_label, 13)
 	_progress_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_progress_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_progress_label.custom_minimum_size = Vector2(104.0, 0.0)
@@ -199,7 +293,7 @@ func _build() -> void:
 	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint_label.add_theme_color_override("font_color", COLOR_HINT)
-	_hint_label.add_theme_font_size_override("font_size", 11)
+	BannerfallTheme.apply_scaled_font(_hint_label, 12)
 	column.add_child(_hint_label)
 
 	_chip = Button.new()
@@ -219,7 +313,7 @@ func _build() -> void:
 	_chip.grow_vertical = Control.GROW_DIRECTION_END
 	_chip.custom_minimum_size = Vector2(CHIP_MIN_WIDTH, CHIP_HEIGHT)
 	_chip.add_theme_font_override("font", BannerfallTheme.font(&"button"))
-	_chip.add_theme_font_size_override("font_size", 12)
+	BannerfallTheme.apply_scaled_font(_chip, 12)
 	_chip.add_theme_color_override("font_color", Color(0.945, 0.925, 0.875, 1.0))
 	_chip.add_theme_color_override("font_hover_color", Color(1.0, 0.95, 0.84, 1.0))
 	_chip.add_theme_color_override("font_pressed_color", Color(0.96, 0.86, 0.61, 1.0))
@@ -240,22 +334,29 @@ func _make_header_button(node_name: String, label_text: String, tooltip: String)
 	button.focus_mode = Control.FOCUS_NONE
 	button.mouse_filter = Control.MOUSE_FILTER_STOP
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	button.custom_minimum_size = Vector2(0.0, 24.0)
-	BannerfallTheme.apply_button_role(button, &"GhostButton", 11)
+	button.custom_minimum_size = HEADER_BUTTON_MIN_SIZE
+	BannerfallTheme.apply_button_role(button, &"GhostButton", 12)
 	button.add_theme_font_override("font", BannerfallTheme.font(&"button"))
-	button.add_theme_color_override("font_color", Color(0.82, 0.74, 0.56, 0.95))
+	button.add_theme_color_override("font_color", Color(0.86, 0.79, 0.62, 0.98))
 	button.add_theme_color_override("font_hover_color", Color(1.0, 0.95, 0.84, 1.0))
 	button.add_theme_color_override("font_pressed_color", Color(0.96, 0.86, 0.61, 1.0))
+	button.add_theme_color_override("font_focus_color", Color(1.0, 0.95, 0.84, 1.0))
 	for state: String in ["normal", "hover", "pressed", "focus"]:
-		var box: StyleBoxFlat = BannerfallTheme.panel_box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 5, 0)
+		if state == "focus":
+			button.add_theme_stylebox_override("focus", BannerfallTheme.focus_styles())
+			continue
+		var box: StyleBoxFlat = BannerfallTheme.panel_box(
+			Color(0.08, 0.10, 0.13, 0.85), Color(0.82, 0.69, 0.43, 0.45), 5, 1
+		)
 		box.content_margin_left = 7.0
 		box.content_margin_right = 7.0
 		box.content_margin_top = 2.0
 		box.content_margin_bottom = 2.0
 		if state == "hover":
-			box.bg_color = Color(0.82, 0.69, 0.43, 0.16)
+			box.bg_color = Color(0.82, 0.69, 0.43, 0.22)
+			box.border_color = Color(0.96, 0.86, 0.61, 0.85)
 		elif state == "pressed":
-			box.bg_color = Color(0.82, 0.69, 0.43, 0.28)
+			box.bg_color = Color(0.82, 0.69, 0.43, 0.32)
 		button.add_theme_stylebox_override(state, box)
 	return button
 
@@ -264,6 +365,9 @@ func _apply_chip_style(border: Color) -> void:
 	if _chip == null:
 		return
 	for state: String in ["normal", "hover", "pressed", "focus"]:
+		if state == "focus":
+			_chip.add_theme_stylebox_override("focus", BannerfallTheme.focus_styles())
+			continue
 		var fill: Color = Color(0.045, 0.062, 0.086, 0.95)
 		var line: Color = border
 		if state == "hover":
@@ -284,6 +388,7 @@ func apply_view(view: Dictionary) -> void:
 		return
 	if not _built:
 		_build()
+	_set_gamepad_reachability(ControllerHintBar.is_gamepad_last_input())
 	var mode: StringName = StringName(str(view.get("mode", &"inactive")))
 	_mode = mode
 	_completed = bool(view.get("completed", false))

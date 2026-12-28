@@ -31,7 +31,11 @@ static var _relic_cache: Dictionary = {}
 
 
 ## Adds live hero level/XP/relic rows to the inspect CURRENT SELECTION section.
-static func append_selection_rows(selection: Dictionary, rows: Array[Dictionary]) -> void:
+## Relic rows only appear for hero selections (or when a hero level/relic field
+## is present); buildings, units and resource nodes never show "Relic: None".
+static func append_selection_rows(
+	selection: Dictionary, rows: Array[Dictionary], include_relic: bool = false
+) -> void:
 	if selection.is_empty():
 		return
 	var level: int = int(selection.get("hero_level", 0))
@@ -50,9 +54,16 @@ static func append_selection_rows(selection: Dictionary, rows: Array[Dictionary]
 		else:
 			rows.append(_row("Experience", "Max level"))
 		var next_unlock: String = str(selection.get("hero_next_unlock_text", "")).strip_edges()
-		rows.append(_row("Next unlock", next_unlock if not next_unlock.is_empty() else "None"))
+		rows.append(_row(
+			"Next unlock (class ability)",
+			next_unlock if not next_unlock.is_empty() else "None",
+			"Class ability unlocked through hero levels; active hero skills in the Hero tab are usable from level 1."
+		))
 	var relic_id: StringName = StringName(str(selection.get("hero_relic_id", &"")))
 	var relic_name: String = str(selection.get("hero_relic_name", "")).strip_edges()
+	var show_relic: bool = include_relic or level > 0 or relic_id != &"" or not relic_name.is_empty()
+	if not show_relic:
+		return
 	if relic_id != &"" or not relic_name.is_empty():
 		var summary: String = str(selection.get("hero_relic_summary", "")).strip_edges()
 		var value: String = relic_name if not relic_name.is_empty() else String(relic_id)
@@ -98,12 +109,24 @@ static func build_hero_sections(hero: HeroDefinition, target: Dictionary) -> Arr
 			HeroRpgRules.XP_SITE_CAPTURE, HeroRpgRules.XP_OBJECTIVE,
 		]
 	))
+	var active_skills_text: String = _active_skills_text(hero)
+	if not active_skills_text.is_empty():
+		progression_rows.append(_row(
+			"Active skill bar", active_skills_text,
+			"Active hero skills in the Hero tab, usable from level 1; level-ups unlock class abilities below."
+		))
 	var unlocks_text: String = _ability_unlocks_text(hero)
 	if not unlocks_text.is_empty():
-		progression_rows.append(_row("Ability unlocks", unlocks_text))
+		progression_rows.append(_row(
+			"Class ability unlocks", unlocks_text,
+			"Class abilities unlock through hero levels and are listed under HERO ABILITIES & SKILLS."
+		))
 	var next_unlock: String = str(selection.get("hero_next_unlock_text", "")).strip_edges()
 	if not next_unlock.is_empty():
-		progression_rows.append(_row("Next unlock", next_unlock))
+		progression_rows.append(_row(
+			"Next unlock (class ability)", next_unlock,
+			"Next class ability unlock; active hero skills are already usable from level 1."
+		))
 	sections.append(_section("progression", "HERO PROGRESSION", progression_rows))
 
 	var relic_rows: Array[Dictionary] = []
@@ -230,6 +253,17 @@ static func build_relic(relic_id: StringName, target: Dictionary) -> Dictionary:
 	return page
 
 
+## Unlock level of class ability [param ability_id] in [param hero]'s tree (0 absent).
+static func class_unlock_level(hero: HeroDefinition, ability_id: StringName) -> int:
+	if hero == null:
+		return 0
+	var tree := HeroAbilityTree.new()
+	tree.configure(hero)
+	if not tree.has_ability(ability_id):
+		return 0
+	return tree.get_unlock_level(ability_id)
+
+
 static func _ability_unlocks_text(hero: HeroDefinition) -> String:
 	if hero == null or hero.ability_ids.is_empty():
 		return ""
@@ -243,6 +277,24 @@ static func _ability_unlocks_text(hero: HeroDefinition) -> String:
 			name = String(entry.get("ability_id", &""))
 		parts.append("Level %d: %s" % [level, name])
 	return ", ".join(parts)
+
+
+## Active hero skill bar names in HUD order (HeroSkillRules single source of
+## truth: Warhorse, Mend Allies, Call Retinue, plus the nation skill).
+static func _active_skills_text(hero: HeroDefinition) -> String:
+	if hero == null:
+		return ""
+	var definitions: Dictionary = HeroSkillRules.load_skill_definitions()
+	var names: Array[String] = []
+	for skill_id: StringName in HeroSkillRules.get_skill_ids_for_hero(hero.hero_id):
+		var ability: AbilityDefinition = definitions.get(skill_id) as AbilityDefinition
+		var label: String = (
+			ability.display_name.strip_edges() if ability != null
+			else InspectContentFormat.humanize_id(String(skill_id))
+		)
+		if not label.is_empty():
+			names.append(label)
+	return ", ".join(names)
 
 
 static func _xp_table_text(hero: HeroDefinition) -> String:

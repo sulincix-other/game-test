@@ -110,14 +110,27 @@ func get_hero_progression(player_id: int) -> Dictionary:
 	var level: int = progression.get_level()
 	var unlocked: Array[StringName] = state.ability_tree.get_unlocked_abilities(level)
 	var next_unlock: Dictionary = {}
+	var class_unlock_entries: Array[Dictionary] = []
 	for entry: Dictionary in state.ability_tree.get_entries():
-		if int(entry.get("unlock_level", 0)) > level:
+		class_unlock_entries.append({
+			"ability_id": entry.get("ability_id", &"") as StringName,
+			"display_name": str(entry.get("display_name", "")),
+			"unlock_level": int(entry.get("unlock_level", 0)),
+			"category": "class_ability",
+			"is_active_skill": false,
+		})
+		if next_unlock.is_empty() and int(entry.get("unlock_level", 0)) > level:
 			next_unlock = {
 				"ability_id": entry.get("ability_id", &"") as StringName,
 				"display_name": str(entry.get("display_name", "")),
 				"unlock_level": int(entry.get("unlock_level", 0)),
+				"category": "class_ability",
+				"is_active_skill": false,
 			}
-			break
+	if not next_unlock.is_empty():
+		next_unlock["headline"] = "Next class unlock: %s" % HeroSkillRules.format_class_unlock_text(next_unlock)
+	var active_skill_ids: Array[StringName] = HeroSkillRules.get_skill_ids_for_hero(state.hero_id)
+	var active_skill_names: Array[String] = HeroSkillRules.get_skill_display_names(state.hero_id)
 	var primary_relic_id: StringName = &""
 	var relic_name: String = ""
 	var relic_summary: String = ""
@@ -141,6 +154,9 @@ func get_hero_progression(player_id: int) -> Dictionary:
 		"stat_bonuses": progression.get_level_bonuses(),
 		"unlocked_abilities": unlocked,
 		"next_unlock": next_unlock,
+		"class_unlock_entries": class_unlock_entries,
+		"active_skill_ids": active_skill_ids,
+		"active_skill_names": active_skill_names,
 		"relic_id": primary_relic_id,
 		"relic_name": relic_name,
 		"relic_summary": relic_summary,

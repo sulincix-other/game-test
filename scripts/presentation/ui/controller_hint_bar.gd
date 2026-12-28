@@ -33,11 +33,16 @@ static func attach(root: Control, hints: Array) -> ControllerHintBar:
 	bar.name = NODE_NAME
 	bar.set_hints(hints)
 	root.add_child(bar)
-	bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bar.offset_left = 0.0
-	bar.offset_right = 0.0
+	# Centred pill above the bottom safe edge instead of a full-width strip so
+	# it never covers corner HUD widgets (minimap, resource column) when the
+	# parent is a gameplay screen.
+	bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	bar.offset_left = -260.0
+	bar.offset_right = 260.0
 	bar.offset_top = -BAR_HEIGHT - 8.0
 	bar.offset_bottom = -8.0
+	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	return bar
 
 

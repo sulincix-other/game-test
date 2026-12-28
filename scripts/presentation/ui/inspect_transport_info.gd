@@ -18,11 +18,9 @@ static func _row(label: String, value: String, detail: String = "") -> Dictionar
 ## Accurate summary for troop transports / unarmed naval hulls; "" otherwise.
 static func summary_text(definition: UnitDefinition) -> String:
 	if is_transport_like(definition):
-		var progression: Dictionary = InspectGuideFormat.transport_capacity_progression(definition)
 		return (
 			"Unarmed non-siege troop transport. Embark land non-siege units, ferry them across water and land them on a shore, Dock or ford. "
-			+ "Cargo capacity %s slots (base %d, upgrades to %d); it cannot attack and does not fight."
-			% [str(progression["chain"]), int(progression["base"]), int(progression["max"])]
+			+ "It cannot attack and does not fight; cargo capacity and upgrades are listed below."
 		)
 	if definition.attack_damage <= 0.0 and definition.role == &"naval":
 		return "Unarmed naval vessel that cannot attack; it supports the fleet instead of fighting."
@@ -64,8 +62,9 @@ static func transport_stat_rows(definition: UnitDefinition) -> Array[Dictionary]
 	return [
 		_row(
 			"Cargo & embark", "%s land units" % str(progression["chain"]),
-			InspectGuideFormat.transport_capacity_detail(definition, tech_names)
-			+ " Cargo upgrades: base %s." % str(progression["chain"])
+			"Base %d slots. %s" % [
+				int(progression["base"]), InspectGuideFormat.transport_capacity_detail(definition, tech_names)
+			]
 		),
 		_row(
 			"Landing", "Shore, Dock or ford",

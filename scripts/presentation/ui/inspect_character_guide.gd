@@ -267,7 +267,7 @@ static func _append_military_actions(
 		for pair: Dictionary in bonus_pairs:
 			upgrade_names.append(str(pair["name"]))
 		rows.append(InspectGuideFormat.row(
-			"Cargo & embark", "%d land units base (capacity %s with upgrades)" % [int(progression["base"]), str(progression["chain"])],
+			"Cargo & embark", "%d land units base (up to %d with upgrades)" % [int(progression["base"]), int(progression["max"])],
 			InspectGuideFormat.transport_capacity_detail(definition, upgrade_names)
 		))
 		rows.append(InspectGuideFormat.row(
