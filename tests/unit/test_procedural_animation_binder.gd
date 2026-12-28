@@ -69,7 +69,7 @@ class DummyEntity:
 		health = 100.0
 
 
-class FakeCombatService:
+class FakeCombatEmitter:
 	extends Node
 	signal attack_order_accepted(attacker: Variant, target: Variant)
 	signal attack_resolved(attacker: Variant, target: Variant, damage: float)
@@ -350,7 +350,7 @@ func test_attach_to_building_never_scales_root_and_neutralizes_legacy_squash() -
 
 
 func test_combat_animation_feedback_pulses_attackers_and_targets() -> void:
-	var service: FakeCombatService = FakeCombatService.new()
+	var service: FakeCombatEmitter = FakeCombatEmitter.new()
 	add_root_node(service)
 	var hero: DummyEntity = _spawn_dummy()
 	var target: DummyEntity = _spawn_dummy()

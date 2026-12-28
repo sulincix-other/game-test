@@ -1,5 +1,5 @@
 extends "res://tests/framework/test_case.gd"
-## Presentation-only checks for ReconnectOverlay and its duel-scene wiring.
+## Presentation-only checks for ReconnectOverlay state/copy behavior.
 
 
 func test_overlay_api_states_and_auto_hide() -> void:
@@ -75,31 +75,3 @@ func test_overlay_api_states_and_auto_hide() -> void:
 	assert_eq(overlay.get_body_text(), "")
 	assert_eq(overlay.get_countdown_text(), "")
 	assert_eq(overlay.get_hint_text(), "")
-
-
-func test_duel_scene_exposes_hidden_overlay_and_defaults() -> void:
-	DedicatedConnectionState.reset()
-	var packed: PackedScene = load("res://scenes/match/dedicated_duel.tscn") as PackedScene
-	assert_not_null(packed)
-	if packed == null:
-		return
-	var duel: DedicatedDuelClient = packed.instantiate() as DedicatedDuelClient
-	add_root_node(duel)
-	await wait_physics_frames(2)
-	var overlay: ReconnectOverlay = duel.get_reconnect_overlay()
-	assert_not_null(overlay)
-	if overlay == null:
-		return
-	assert_eq(overlay, duel.get_node_or_null(^"ReconnectLayer/ReconnectOverlay"))
-	assert_eq(overlay.get_kind(), ReconnectOverlay.KIND_NONE)
-	assert_false(overlay.is_overlay_visible())
-	assert_false(duel.is_paused_for_reconnect())
-	assert_false(duel.is_reconnecting())
-	assert_false(duel.is_reconnect_failed())
-	var pause_state: Dictionary = duel.get_pause_state()
-	assert_false(bool(pause_state.get("paused", true)))
-	assert_true((pause_state.get("players", []) as Array).is_empty())
-	assert_eq(int(pause_state.get("min_remaining_ms", -1)), 0)
-	# The overlay must not swallow input while hidden.
-	assert_false(overlay.is_visible_in_tree())
-	DedicatedConnectionState.reset()

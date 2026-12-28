@@ -39,24 +39,20 @@ static func sanitize_room_summary(source: Dictionary) -> Dictionary:
 				break
 			names.append(RoomRegistry.sanitize_text(_safe_text(name_value, "", "Player"), MAX_DISPLAY_NAME_LENGTH, "Player"))
 	var state_name: StringName = _safe_state(source.get("state", RoomRegistry.STATE_WAITING))
-	var mode_value: Variant = source.get("mode", RoomRegistry.MODE_DUEL)
-	var mode_name: StringName = &"duel"
-	if mode_value is StringName or mode_value is String:
-		mode_name = StringName(String(mode_value))
-	if mode_name != &"skirmish":
-		mode_name = &"duel"
 	var max_players: int = clampi(_safe_int(source.get("max_players", 2), 2), 1, MAX_PLAYER_SLOTS)
 	var room_id: String = _clean_room_id(source.get("room_id", ""))
+	var raw_size: String = _safe_text(source.get("size_id", "duel"), "duel", "duel").strip_edges().to_lower()
+	var size_id: String = raw_size if MapSizePreset.is_valid_size_id(StringName(raw_size)) else "duel"
 	return {
 		"room_id": room_id,
 		"name": RoomRegistry.sanitize_text(_safe_text(source.get("name", "Room"), "Room", "Room"), 32, "Room"),
-		"mode": mode_name,
+		"mode": RoomRegistry.MODE_SKIRMISH,
 		"state": state_name,
 		"player_count": clampi(_safe_int(source.get("player_count", 0), 0), 0, max_players),
 		"max_players": max_players,
 		"player_names": names,
 		"host_peer_id": maxi(_safe_int(source.get("host_peer_id", 0), 0), 0),
-		"size_id": RoomRegistry.sanitize_text(_safe_text(source.get("size_id", "duel"), "duel", "duel"), 16, "duel"),
+		"size_id": size_id,
 		"created_order": maxi(_safe_int(source.get("created_order", 0), 0), 0),
 		"starting_age_id": RoomRegistry.sanitize_text(_safe_text(source.get("starting_age_id", "age.outpost"), "age.outpost", "age.outpost"), 32, "age.outpost"),
 		"map_type_id": RoomRegistry.sanitize_text(_safe_text(source.get("map_type_id", "mainland"), "mainland", "mainland"), 32, "mainland"),

@@ -37,7 +37,7 @@ func test_launch_arg_parsing_for_dedicated_server() -> void:
 	assert_false(String(MainMenu.parse_launch_args(PackedStringArray(["--nope"]))["error"]).is_empty())
 
 
-func test_connection_state_and_client_command_endpoint_helpers() -> void:
+func test_connection_state_and_room_context_helpers() -> void:
 	DedicatedConnectionState.reset()
 	assert_eq(DedicatedConnectionState.address, "127.0.0.1")
 	assert_eq(DedicatedConnectionState.port, 7000)
@@ -60,14 +60,6 @@ func test_connection_state_and_client_command_endpoint_helpers() -> void:
 	DedicatedConnectionState.reset()
 	assert_false(DedicatedConnectionState.has_room_context())
 	assert_eq(DedicatedConnectionState.server_name, "")
-	var endpoint := DedicatedClientCommandEndpoint.new()
-	assert_false(endpoint.request_move(null, Vector3.ZERO))
-	assert_false(endpoint.request_stop(null))
-	assert_false(endpoint.request_attack(null, null))
-	endpoint.cancel_attack(null)
-	endpoint.configure(null, 9)
-	assert_null(endpoint.get_client())
-	assert_eq(endpoint.get_local_slot(), 2, "slot is clamped to 1..2")
 
 
 func test_server_browser_defaults_and_input_validation() -> void:
@@ -84,12 +76,10 @@ func test_server_browser_defaults_and_input_validation() -> void:
 	assert_eq(browser.get_client().get_phase(), DedicatedRoomClient.Phase.DISCONNECTED)
 	assert_eq(browser.get_status_text(), "Not connected.")
 	assert_eq(browser.get_error_text(), "")
-	assert_true(browser.is_browser_visible() and not browser.is_lobby_visible())
+	assert_true(browser.is_browser_visible())
 	assert_true(browser.is_empty_state_visible())
 	assert_true(browser.get_room_row_ids().is_empty())
-	assert_eq(browser.get_slot_label_text(1), "Slot 1 — Empty")
-	assert_eq(browser.get_slot_label_text(2), "Slot 2 — Empty")
-	assert_eq(browser.get_slot_label_text(9), "")
+	assert_not_null(browser.get_create_skirmish_button())
 	assert_true(browser.get_bridge().is_connected_client() == false)
 
 	var address_edit: LineEdit = browser.get("_address_input") as LineEdit
@@ -123,62 +113,7 @@ func test_server_browser_defaults_and_input_validation() -> void:
 	# API no-ops while disconnected.
 	browser.press_disconnect()
 	browser.press_refresh()
-	browser.press_ready()
-	browser.press_leave_room()
 	assert_eq(browser.get_status_text(), "Not connected.")
-
-
-func test_dedicated_duel_direct_launch_overlay() -> void:
-	DedicatedConnectionState.reset()
-	var packed: PackedScene = load("res://scenes/match/dedicated_duel.tscn") as PackedScene
-	assert_not_null(packed)
-	if packed == null:
-		return
-	var duel: DedicatedDuelClient = packed.instantiate() as DedicatedDuelClient
-	add_root_node(duel)
-	await wait_physics_frames(2)
-	assert_eq(duel.name, "DedicatedServer")
-	assert_not_null(duel.get_bridge())
-	assert_eq(duel.get_bridge().get_path(), ^"/root/DedicatedServer/Bridge")
-	assert_not_null(duel.get_hud())
-	assert_not_null(duel.get_input_controller())
-	assert_not_null(duel.get_selection())
-	assert_not_null(duel.get_camera_rig())
-	assert_not_null(duel.get_world_picker())
-	assert_not_null(duel.get_map())
-	assert_null(duel.get_local_hero())
-	assert_null(duel.get_remote_hero())
-	assert_eq(duel.get_local_slot(), 0)
-	assert_false(duel.is_session_active())
-	assert_true(duel.is_match_over())
-	assert_false(duel.has_client_snapshot())
-	assert_false(duel.is_rematch_requested())
-	assert_false(duel.get_input_controller().are_commands_enabled())
-	assert_eq(duel.get_client().get_phase(), DedicatedRoomClient.Phase.DISCONNECTED)
-	var hud: MatchHud = duel.get_hud()
-	assert_true(hud.is_result_visible())
-	assert_eq(hud.get_result_title(), "Not connected to a server room")
-	assert_true(hud.get_result_message().contains("Online Rooms"))
-	assert_false(duel.get_knight().is_physics_processing())
-	assert_false(duel.get_crimson_knight().is_physics_processing())
-	assert_eq(duel.get_hero_for_slot(1), duel.get_knight())
-	assert_eq(duel.get_hero_for_slot(2), duel.get_crimson_knight())
-	assert_null(duel.get_hero_for_slot(3))
-	# Programmatic overlay actions are safe when the transport is absent.
-	duel.press_escape_on_result()
-	await wait_physics_frames(1)
-	assert_true(is_instance_valid(duel), "escape without Enter does not close the scene")
-	# Escape navigation switches the shared tree's current scene to the main
-	# menu. Track and free that instance (and clear current_scene) so later
-	# real-mouse click tests are not blocked by a lingering live MainMenu.
-	var navigated: Node = get_scene_tree().current_scene
-	if navigated != null and navigated != duel and is_instance_valid(navigated):
-		if not _root_nodes.has(navigated):
-			_root_nodes.append(navigated)
-		await cleanup_root_nodes()
-		if get_scene_tree().current_scene == navigated:
-			get_scene_tree().current_scene = null
-	DedicatedConnectionState.reset()
 
 
 func test_main_menu_has_no_online_rooms_entry_and_browser_stays_internal() -> void:
@@ -241,32 +176,28 @@ func test_main_menu_has_no_online_rooms_entry_and_browser_stays_internal() -> vo
 		if browser != null:
 			add_root_node(browser)
 			await wait_physics_frames(2)
-			assert_not_null(browser.get_lobby_chat(), "ServerBrowser keeps its lobby chat backend")
+			assert_not_null(browser.get_create_skirmish_button(), "ServerBrowser keeps the skirmish lobby entry")
 		DedicatedConnectionState.reset()
 
 
-func test_chat_controls_exist_on_lobby_and_duel_scenes() -> void:
+func test_chat_controls_exist_on_skirmish_lobby_scene() -> void:
 	DedicatedConnectionState.reset()
-	var browser_packed: PackedScene = load("res://scenes/multiplayer/server_browser.tscn") as PackedScene
-	assert_not_null(browser_packed)
-	if browser_packed != null:
-		var browser: ServerBrowser = browser_packed.instantiate() as ServerBrowser
-		add_root_node(browser)
-		var lobby_chat: ChatPanel = browser.get_lobby_chat()
-		assert_not_null(lobby_chat)
-		if lobby_chat != null:
-			assert_true(lobby_chat.is_embedded())
-			assert_eq(lobby_chat.get_line_limit(), 5)
-			assert_true(lobby_chat.is_open(), "embedded panel is always open")
-	var duel_packed: PackedScene = load("res://scenes/match/dedicated_duel.tscn") as PackedScene
-	assert_not_null(duel_packed)
-	if duel_packed != null:
-		var duel: DedicatedDuelClient = duel_packed.instantiate() as DedicatedDuelClient
-		add_root_node(duel)
-		var chat: ChatPanel = duel.get_chat_panel()
-		assert_not_null(chat)
-		if chat != null:
-			assert_false(chat.visible)
-			assert_false(duel.is_chat_input_available())
-	await wait_physics_frames(2)
+	SkirmishLobby.pending_launch = {}
+	var packed: PackedScene = load("res://scenes/menus/skirmish_lobby.tscn") as PackedScene
+	assert_not_null(packed)
+	if packed == null:
+		return
+	var lobby: SkirmishLobby = packed.instantiate() as SkirmishLobby
+	lobby.set_auto_connect(false)
+	lobby.navigation_enabled = false
+	add_root_node(lobby)
+	await wait_physics_frames(1)
+	var chat: ChatPanel = lobby.get_chat_panel()
+	assert_not_null(chat)
+	if chat != null:
+		assert_true(chat.is_embedded())
+		assert_eq(chat.get_line_limit(), 7)
+		assert_true(chat.is_open(), "embedded panel is always open")
+		assert_false(chat.get_input_line_edit().editable, "disconnected lobby chat disabled")
+	await wait_physics_frames(1)
 	DedicatedConnectionState.reset()

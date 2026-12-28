@@ -2,7 +2,7 @@ class_name DedicatedRoomClient
 extends RefCounted
 ## Client-side state machine for one dedicated-server connection.
 ##
-## Shared by the server browser and the dedicated duel scene. It owns the ENet
+## Shared by the online room scenes (browser, skirmish lobby, network match). It owns the ENet
 ## client peer, sends the hello/lobby/room/intent requests through
 ## [DedicatedServerBridge], tracks phase/rooms/room state/local slot and
 ## validates incoming room snapshots (room id + strictly increasing seq).
@@ -161,7 +161,7 @@ func adopt_persistent_connection(player_name: String) -> bool:
 		return false
 	_peer = existing
 	# Restore the endpoint so auto-reconnect dials the same server after a
-	# scene hand-off (the client instance is recreated for the duel scene).
+	# scene hand-off (the client instance is recreated for the next scene).
 	var saved_address: String = DedicatedConnectionState.address.strip_edges()
 	if not saved_address.is_empty() and saved_address.length() <= MAX_ADDRESS_LENGTH:
 		_address = saved_address
@@ -292,21 +292,6 @@ func request_rematch_ready() -> Error:
 	if _phase != Phase.MATCH_OVER:
 		return ERR_UNAVAILABLE
 	return request_set_ready(true)
-
-func request_move(destination: Vector3) -> Error:
-	if not can_issue_commands():
-		return ERR_UNCONFIGURED
-	return _bridge.request_move(destination)
-
-func request_stop() -> Error:
-	if not can_issue_commands():
-		return ERR_UNCONFIGURED
-	return _bridge.request_stop()
-
-func request_attack(target_slot: int) -> Error:
-	if not can_issue_commands():
-		return ERR_UNCONFIGURED
-	return _bridge.request_attack(target_slot)
 
 # --- Chat (server-authoritative relay; local state in RoomChatClient) ---------
 
@@ -694,10 +679,10 @@ func _accept_snapshot(room_id: String, snapshot: Dictionary) -> Dictionary:
 	var expected_room: String = String(_room_state.get("room_id", ""))
 	if expected_room.is_empty() or room_id != expected_room:
 		return {}
-	# Duel snapshots, full legacy skirmish snapshots (resume/final) and compact
-	# skirmish envelopes ("skirmish2", summarized header) are all accepted here;
-	# [SkirmishRoomClient] owns chunk reassembly/delta application for compact
-	# frames. Returns the parsed snapshot (or compact summary), {} when rejected.
+	# Full skirmish snapshots (resume/final) and compact skirmish envelopes
+	# ("skirmish2", summarized header) are accepted here; [SkirmishRoomClient]
+	# owns chunk reassembly/delta application for compact frames. Returns the
+	# parsed snapshot (or compact summary), {} when rejected.
 	var accepted: Dictionary = DedicatedRoomClientSnapshots.parse(snapshot)
 	if accepted.is_empty():
 		return {}

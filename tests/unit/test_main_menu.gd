@@ -32,13 +32,11 @@ var _emitted_paths: Array[String] = []
 
 
 func before_each() -> void:
-	NetworkLaunchConfig.reset()
 	MatchSetupState.reset()
 	_emitted_paths.clear()
 
 
 func after_each() -> void:
-	NetworkLaunchConfig.reset()
 	MatchSetupState.reset()
 	_emitted_paths.clear()
 
@@ -184,7 +182,11 @@ func test_menu_builds_required_controls() -> void:
 		var title_color: Color = title.get_theme_color("font_color")
 		assert_true(title_color.r > title_color.b, "Title should use the warm gold palette")
 	if subtitle != null:
-		assert_true(subtitle.text.contains("Foundation Prototype"), "Subtitle names the prototype")
+		assert_true(subtitle.text.contains("Release 1.0"), "Subtitle names the 1.0 release line")
+	var version_label: Label = menu.get_node_or_null("PageMargin/Page/TopBar/VersionLabel") as Label
+	assert_not_null(version_label, "Version label must exist")
+	if version_label != null:
+		assert_eq(version_label.text, "RELEASE  ·  v1.0.0", "Top-bar version stamp names the 1.0.0 release")
 
 	var label_texts: Array[String] = []
 	_collect_label_texts(menu, label_texts)
@@ -424,27 +426,20 @@ func test_skirmish_button_exists_and_fits_layout() -> void:
 	assert_eq(focus_owner, skirmish_button, "Skirmish vs AI keeps initial focus")
 
 
-func test_select_skirmish_navigates_without_touching_network_config() -> void:
+func test_select_skirmish_navigates_to_nation_select() -> void:
 	var menu: MainMenu = await _spawn_menu()
 	if menu == null:
 		return
-	NetworkLaunchConfig.configure_join("10.0.0.5", 8123)
 	assert_true(menu.select_skirmish(), "Skirmish should always be accepted")
 	assert_eq(_emitted_paths, [NATION_SELECT_SCENE_PATH] as Array[String], "Skirmish must open the nation select screen first")
-	assert_eq(NetworkLaunchConfig.mode, NetworkLaunchConfig.MODE_JOIN, "Skirmish must not reset network launch intent")
-	assert_eq(NetworkLaunchConfig.address, "10.0.0.5")
-	assert_eq(NetworkLaunchConfig.port, 8123)
 	assert_eq(menu.get_status_text(), "")
 	assert_false(menu.is_status_error())
 
-	# Pressing the real button behaves identically and keeps config intact.
-	NetworkLaunchConfig.configure_host(9000)
+	# Pressing the real button behaves identically.
 	_emitted_paths.clear()
 	var skirmish_button: Button = menu.get_node("%SkirmishButton") as Button
 	skirmish_button.pressed.emit()
 	assert_eq(_emitted_paths, [NATION_SELECT_SCENE_PATH] as Array[String], "Skirmish button opens nation select")
-	assert_eq(NetworkLaunchConfig.mode, NetworkLaunchConfig.MODE_HOST)
-	assert_eq(NetworkLaunchConfig.port, 9000)
 
 
 func test_multiplayer_button_opens_server_browser_and_backend_scenes_stay_available() -> void:
@@ -474,13 +469,13 @@ func test_multiplayer_button_opens_server_browser_and_backend_scenes_stay_availa
 	var multiplayer_button: Button = menu.get_node("%MultiplayerButton") as Button
 	multiplayer_button.pressed.emit()
 	assert_eq(_emitted_paths, [SERVER_BROWSER_SCENE_PATH] as Array[String], "Multiplayer button opens the server browser")
-	# The multiplayer backend scenes stay present for the browser/lobby/match flow.
+	# The multiplayer skirmish backend scenes stay present for the browser/lobby/match flow.
+	# Legacy 1v1 duel mode/scenes are removed in 1.0.0 (Skirmish-only product).
 	for internal_scene: String in [
 		SERVER_BROWSER_SCENE_PATH,
 		"res://scenes/menus/skirmish_lobby.tscn",
 		"res://scenes/match/network_skirmish_match.tscn",
 		DEDICATED_SERVER_SCENE_PATH,
-		"res://scenes/match/dedicated_duel.tscn",
 	]:
 		assert_true(ResourceLoader.exists(internal_scene), "Multiplayer scene still exists: %s" % internal_scene)
 	# Dedicated-server feature builds and the CLI flag still route as tooling.
@@ -638,8 +633,6 @@ func test_parse_port_text_shared_helper() -> void:
 
 
 func test_parse_launch_args_kept_flags_and_rejected_removed_flags() -> void:
-	NetworkLaunchConfig.configure_join("9.9.9.9", 7777)
-
 	var none: Dictionary = MainMenu.parse_launch_args(PackedStringArray())
 	assert_eq(none.action, MainMenu.ACTION_NONE)
 	assert_eq(none.address, "")
@@ -720,10 +713,6 @@ func test_parse_launch_args_kept_flags_and_rejected_removed_flags() -> void:
 		assert_eq(parsed.address, "")
 		assert_eq(parsed.port, 0)
 
-	# Parser is pure: every parse call above left the launch config untouched.
-	assert_eq(NetworkLaunchConfig.mode, NetworkLaunchConfig.MODE_JOIN)
-	assert_eq(NetworkLaunchConfig.address, "9.9.9.9")
-	assert_eq(NetworkLaunchConfig.port, 7777)
 
 
 func test_apply_launch_args_defers_navigation_and_shows_errors() -> void:
@@ -733,10 +722,8 @@ func test_apply_launch_args_defers_navigation_and_shows_errors() -> void:
 	var scene_before: Node = get_scene_tree().current_scene
 
 	# No flags: nothing happens.
-	NetworkLaunchConfig.configure_join("10.9.9.9", 7999)
 	assert_true(menu.apply_launch_args(PackedStringArray()))
 	await _wait_frames(2)
-	assert_eq(NetworkLaunchConfig.mode, NetworkLaunchConfig.MODE_JOIN, "'none' must not touch config")
 	assert_true(_emitted_paths.is_empty())
 	assert_eq(menu.get_status_text(), "")
 
@@ -777,8 +764,6 @@ func test_apply_launch_args_defers_navigation_and_shows_errors() -> void:
 		assert_eq(status_label.text, menu.get_status_text())
 		var error_color: Color = status_label.get_theme_color("font_color")
 		assert_true(error_color.r > error_color.g + 0.15, "Error status should be red-tinted")
-		assert_eq(NetworkLaunchConfig.mode, NetworkLaunchConfig.MODE_JOIN)
-		assert_eq(NetworkLaunchConfig.port, 7999)
 		await _wait_frames(2)
 		assert_true(_emitted_paths.is_empty(), "Invalid args must not navigate: %s" % str(bad_args))
 	assert_eq(get_scene_tree().current_scene, scene_before)
@@ -795,7 +780,6 @@ func test_apply_launch_args_defers_navigation_and_shows_errors() -> void:
 
 func test_skirmish_launch_flag_parses_and_navigates() -> void:
 	MatchSetupState.reset()
-	NetworkLaunchConfig.configure_join("10.2.2.2", 7666)
 	var parsed: Dictionary = MainMenu.parse_launch_args(PackedStringArray(["--skirmish"]))
 	assert_eq(parsed.action, MainMenu.ACTION_SKIRMISH)
 	assert_eq(parsed.address, "")
@@ -815,8 +799,6 @@ func test_skirmish_launch_flag_parses_and_navigates() -> void:
 		var bad: Dictionary = MainMenu.parse_launch_args(bad_args)
 		assert_eq(bad.action, MainMenu.ACTION_NONE, "Conflicting skirmish args rejected: %s" % str(bad_args))
 		assert_false(String(bad.error).is_empty(), "Conflicting skirmish args need an error: %s" % str(bad_args))
-	assert_eq(NetworkLaunchConfig.mode, NetworkLaunchConfig.MODE_JOIN, "Parser never mutates config")
-	assert_eq(NetworkLaunchConfig.port, 7666)
 
 	var menu: MainMenu = await _spawn_menu()
 	if menu == null:
@@ -825,8 +807,6 @@ func test_skirmish_launch_flag_parses_and_navigates() -> void:
 	assert_true(_emitted_paths.is_empty(), "Navigation is deferred until the menu tree is ready")
 	await _wait_frames(3)
 	assert_eq(_emitted_paths, [SKIRMISH_SCENE_PATH] as Array[String])
-	assert_eq(NetworkLaunchConfig.mode, NetworkLaunchConfig.MODE_JOIN, "Launch flag keeps network config untouched")
-	assert_eq(NetworkLaunchConfig.port, 7666)
 	assert_eq(menu.get_status_text(), "")
 
 	# Invalid combination shows an error and does not navigate.

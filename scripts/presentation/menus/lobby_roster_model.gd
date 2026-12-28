@@ -304,7 +304,7 @@ static func build_view(
 		"display_mode": display_mode,
 		"seed": roster.seed,
 		"seed_text": str(roster.seed),
-		"mode_badge": "SKIRMISH" if String(room_state.get("mode", &"skirmish")) == "skirmish" else "DUEL RULES",
+		"mode_badge": "SKIRMISH",
 		"roster_hint": String(start["hint"]),
 		"roster_hint_tone": String(start["tone"]),
 	}

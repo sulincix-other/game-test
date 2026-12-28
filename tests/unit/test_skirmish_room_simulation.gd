@@ -251,7 +251,7 @@ func test_snapshot_codec_roundtrip_bounds_and_rejections() -> void:
 	p.erase("players")
 	bad_payloads.append(p)
 	p = base.duplicate(true)
-	p["kind"] = "duel"
+	p["kind"] = "bogus"
 	bad_payloads.append(p)
 	for mutation: Array in [
 		["seq", 0], ["seq", 1.5], ["tick", -1], ["elapsed", NAN], ["elapsed", INF],

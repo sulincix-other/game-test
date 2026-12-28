@@ -1,25 +1,12 @@
 class_name ServerBrowserLobbyActions
 extends RefCounted
-## Pure helpers for [ServerBrowser]: skirmish-room classification, room-row
-## copy/button state and skirmish-lobby launch-field validation.
+## Pure helpers for [ServerBrowser]: skirmish-room row copy/button state,
+## filtering, quick-match planning and skirmish-lobby launch-field validation.
 
 const PORT_MIN: int = 1024
 const PORT_MAX: int = 65535
 const LOBBY_SCENE_PATH: String = "res://scenes/menus/skirmish_lobby.tscn"
-const FILTER_MODES: Array[String] = ["all", "joinable", "skirmish", "duel"]
-
-
-## True when a room summary needs the 8-seat lobby instead of the inline duel
-## flow (mode badge, capacity above 2 or any non-duel map size).
-static func is_skirmish_summary(summary: Dictionary) -> bool:
-	if summary.is_empty():
-		return false
-	if String(summary.get("mode", "duel")) == "skirmish":
-		return true
-	if int(summary.get("max_players", 2)) > 2:
-		return true
-	var size_id: String = String(summary.get("size_id", "duel"))
-	return not size_id.is_empty() and size_id != "duel"
+const FILTER_MODES: Array[String] = ["all", "joinable", "skirmish"]
 
 
 static func room_state_text(state_name: StringName) -> String:
@@ -31,9 +18,8 @@ static func room_state_text(state_name: StringName) -> String:
 
 
 static func room_detail_text(summary: Dictionary, state_text: String) -> String:
-	var mode_text: String = "Skirmish" if is_skirmish_summary(summary) else "Duel"
-	var detail: String = "%s · %d/%d players · %s" % [
-		mode_text, int(summary.get("player_count", 0)), int(summary.get("max_players", 2)), state_text,
+	var detail: String = "Skirmish · %d/%d players · %s" % [
+		int(summary.get("player_count", 0)), int(summary.get("max_players", 2)), state_text,
 	]
 	var names: Array = summary.get("player_names", []) as Array
 	var names_text: String = ", ".join(PackedStringArray(names))
@@ -46,7 +32,7 @@ static func room_button_text(summary: Dictionary) -> String:
 		return "In match"
 	if room_button_disabled(summary):
 		return "Full"
-	return "Open Lobby" if is_skirmish_summary(summary) else "Join"
+	return "Open Lobby"
 
 
 static func room_button_disabled(summary: Dictionary) -> bool:
@@ -63,8 +49,6 @@ static func filter_mode_label(mode: String) -> String:
 			return "Joinable"
 		"skirmish":
 			return "Skirmish"
-		"duel":
-			return "Duel"
 	return "All rooms"
 
 
@@ -134,8 +118,8 @@ static func empty_state_text(
 
 
 ## Quick Match target plan: prefer joinable skirmish rooms in waiting state,
-## then any joinable skirmish room, then waiting/joinable duel rooms. Falls back
-## to creating a skirmish room when nothing can be joined.
+## then any joinable skirmish room. Falls back to creating a skirmish room when
+## nothing can be joined.
 static func quick_match_plan(rooms: Array) -> Dictionary:
 	var best: Dictionary = {}
 	var best_score: int = -1
@@ -147,16 +131,15 @@ static func quick_match_plan(rooms: Array) -> Dictionary:
 			continue
 		if room_button_disabled(summary):
 			continue
-		var skirmish: bool = is_skirmish_summary(summary)
 		var waiting: bool = (summary.get("state", &"waiting") as StringName) == &"waiting"
-		var score: int = (2 if skirmish else 0) + (1 if waiting else 0)
+		var score: int = 1 if waiting else 0
 		if score > best_score:
 			best_score = score
 			best = summary
 	if best.is_empty():
 		return {"action": "create", "room_id": "", "room_name": ""}
 	return {
-		"action": "join_skirmish" if is_skirmish_summary(best) else "join_duel",
+		"action": "join_skirmish",
 		"room_id": String(best.get("room_id", "")),
 		"room_name": String(best.get("name", "")),
 	}
@@ -182,9 +165,7 @@ static func _matches_mode(summary: Dictionary, mode: String) -> bool:
 		"joinable":
 			return not room_button_disabled(summary)
 		"skirmish":
-			return is_skirmish_summary(summary)
-		"duel":
-			return not is_skirmish_summary(summary)
+			return true
 	return true
 
 
@@ -201,7 +182,7 @@ static func _matches_query(summary: Dictionary, tokens: Array[String]) -> bool:
 static func _summary_haystack(summary: Dictionary) -> String:
 	var parts: Array[String] = [
 		String(summary.get("name", "")), String(summary.get("room_id", "")),
-		"skirmish" if is_skirmish_summary(summary) else "duel",
+		"skirmish",
 		room_state_text(summary.get("state", &"waiting") as StringName),
 	]
 	var names: Array = summary.get("player_names", []) as Array

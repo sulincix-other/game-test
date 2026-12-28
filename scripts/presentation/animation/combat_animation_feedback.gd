@@ -1,9 +1,9 @@
 class_name CombatAnimationFeedback
 extends Node
-## Presentation-only bridge from CombatService signals to animator pulses.
+## Presentation-only bridge from combat signals to animator pulses.
 ##
-## Listens to `attack_order_accepted` and `attack_resolved` on a CombatService
-## (or any duck-typed emitter with the same signals) and calls
+## Listens to `attack_order_accepted` and `attack_resolved` on any combat
+## emitter with those signals and calls
 ## [method ProceduralAnimationBinder.notify_attack] / [method notify_hit].
 ## Building targets never shake: [method ProceduralAnimationBinder.notify_hit]
 ## returns false for building animators, so [signal hit_pulsed] is not emitted

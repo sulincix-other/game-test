@@ -47,34 +47,22 @@ func after_each() -> void:
 
 
 func _summary(
-	room_id: String, name_text: String, mode: String, state_name: String, count: int, cap: int, names: Array
+	room_id: String, name_text: String, state_name: String, count: int, cap: int, names: Array, size_id: String = "four"
 ) -> Dictionary:
 	return {
-		"room_id": room_id, "name": name_text, "mode": StringName(mode), "state": StringName(state_name),
-		"player_count": count, "max_players": cap, "player_names": names,
-		"size_id": "duel" if mode == "duel" else "four",
+		"room_id": room_id, "name": name_text, "mode": &"skirmish", "state": StringName(state_name),
+		"player_count": count, "max_players": cap, "player_names": names, "size_id": size_id,
 	}
 
 
 func _rooms() -> Array:
 	return [
-		_summary("room-1", "Alpha's Keep", "skirmish", "waiting", 2, 4, ["Alpha", "Bob"]),
-		_summary("room-2", "Duel Night", "duel", "waiting", 1, 2, ["Cara"]),
-		_summary("room-3", "Grand Host", "skirmish", "in_match", 8, 8, ["Dorn"]),
-		_summary("room-4", "Sparring Grounds", "duel", "waiting", 2, 2, ["Elin", "Fenn"]),
-		_summary("room-5", "Island Expedition", "skirmish", "waiting", 4, 8, ["Gale", "Haro"]),
+		_summary("room-1", "Alpha's Keep", "waiting", 2, 4, ["Alpha", "Bob"]),
+		_summary("room-2", "Green Valley", "waiting", 1, 2, ["Cara"], "duel"),
+		_summary("room-3", "Grand Host", "in_match", 8, 8, ["Dorn"], "eight"),
+		_summary("room-4", "Sparring Grounds", "waiting", 2, 2, ["Elin", "Fenn"], "duel"),
+		_summary("room-5", "Island Expedition", "waiting", 4, 8, ["Gale", "Haro"], "eight"),
 	]
-
-
-func _duel_room() -> Dictionary:
-	return {
-		"room_id": "room-1", "name": "Duel Night", "mode": &"duel", "max_players": 2,
-		"state": &"waiting", "owner_peer_id": 1, "host_peer_id": 1,
-		"players": [
-			{"peer_id": 1, "name": "Alpha", "slot": 1, "ready": false, "connected": true, "is_ai": false},
-			{"peer_id": 2, "name": "Bob", "slot": 2, "ready": false, "connected": true, "is_ai": false},
-		],
-	}
 
 
 func _mount_browser() -> Dictionary:
@@ -134,10 +122,10 @@ func test_browser_filter_empty_states_and_quick_match_join() -> void:
 	assert_false(quick.disabled)
 	assert_true(search.editable)
 	assert_true(filter.get_clear_button().disabled, "clear disabled while filter is empty")
-	browser.set_room_filter("duel", "all")
+	browser.set_room_filter("skirmish", "all")
 	await wait_physics_frames(1)
-	assert_eq(browser.get_room_row_ids(), ["room-2", "room-4"] as Array[String])
-	assert_eq(browser.get_filter_summary_text(), "2 of 5 rooms · 1 joinable")
+	assert_eq(browser.get_room_row_ids(), ["room-1", "room-2", "room-3", "room-4", "room-5"] as Array[String])
+	assert_eq(browser.get_filter_summary_text(), "5 of 5 rooms · 3 joinable")
 	assert_false(filter.get_clear_button().disabled)
 	search.text = "zzz"
 	search.text_changed.emit("zzz")
@@ -159,11 +147,12 @@ func test_browser_filter_empty_states_and_quick_match_join() -> void:
 	assert_eq(filter.get_mode(), "joinable")
 	assert_eq(browser.get_room_row_ids(), ["room-1", "room-2", "room-5"] as Array[String])
 	assert_eq(browser.get_filter_summary_text(), "3 of 5 rooms · 3 joinable")
-	mode_option.select(3)
-	mode_option.item_selected.emit(3)
+	mode_option.select(2)
+	mode_option.item_selected.emit(2)
 	await wait_physics_frames(1)
-	assert_eq(browser.get_room_row_ids(), ["room-2", "room-4"] as Array[String])
-	assert_eq(browser.get_filter_summary_text(), "2 of 5 rooms · 1 joinable")
+	assert_eq(filter.get_mode(), "skirmish")
+	assert_eq(browser.get_room_row_ids().size(), 5)
+	assert_eq(browser.get_filter_summary_text(), "5 of 5 rooms · 3 joinable")
 	filter.clear_filter()
 	await wait_physics_frames(1)
 	browser.press_quick_match()
@@ -179,8 +168,8 @@ func test_browser_quick_match_create_fallback_and_escape_levels() -> void:
 	var browser: ServerBrowser = mounted["browser"] as ServerBrowser
 	var bridge: FakeBridge = mounted["bridge"] as FakeBridge
 	bridge.welcome_received.emit(1, [
-		_summary("room-3", "Grand Host", "skirmish", "in_match", 8, 8, ["Dorn"]),
-		_summary("room-4", "Sparring Grounds", "duel", "waiting", 2, 2, ["Elin"]),
+		_summary("room-3", "Grand Host", "in_match", 8, 8, ["Dorn"], "eight"),
+		_summary("room-4", "Sparring Grounds", "waiting", 2, 2, ["Elin"], "duel"),
 	], "Test Server")
 	await wait_physics_frames(2)
 	var create_input: LineEdit = browser.get("_create_input") as LineEdit
@@ -189,19 +178,13 @@ func test_browser_quick_match_create_fallback_and_escape_levels() -> void:
 	assert_eq(String(SkirmishLobby.pending_launch.get("action", "")), "create")
 	assert_eq(String(SkirmishLobby.pending_launch.get("room_name", "")), "Pickup Table")
 	assert_eq(_navs, [LOBBY_PATH] as Array[String])
-	# Esc levels: text focus releases, room lobby leaves the room, browser backs to menu.
+	# Esc levels: text focus releases, then the browser backs to menu.
 	var second: Dictionary = await _mount_browser()
 	var browser2: ServerBrowser = second["browser"] as ServerBrowser
 	var bridge2: FakeBridge = second["bridge"] as FakeBridge
 	bridge2.welcome_received.emit(1, _rooms(), "Test Server")
-	bridge2.room_joined_received.emit(_duel_room(), 1)
 	await wait_physics_frames(2)
-	assert_true(browser2.is_lobby_visible(), "duel room opens the inline lobby")
-	browser2.press_escape()
-	assert_eq(bridge2.leave_requests, 1, "Esc in the inline room requests leave")
-	bridge2.room_left_received.emit(&"")
-	await wait_physics_frames(2)
-	assert_true(browser2.is_browser_visible(), "room_left returns to the room list")
+	assert_true(browser2.is_browser_visible())
 	assert_true(browser2.get_client().is_connected_phase())
 	var search2: LineEdit = browser2.get_filter_bar().get_search_input()
 	assert_true(search2.editable)
@@ -234,9 +217,9 @@ func test_browser_true_1280_layout_shows_all_five_rooms() -> void:
 	var filter: ServerBrowserFilterBar = browser.get_filter_bar()
 	assert_true(viewport_rect.encloses(filter.get_global_rect()))
 	assert_true(viewport_rect.encloses(browser.get_quick_match_button().get_global_rect()))
-	var create_button: Button = browser.get("_create_button") as Button
+	var create_input: LineEdit = browser.get("_create_input") as LineEdit
 	var skirmish_button: Button = browser.get_create_skirmish_button()
-	assert_true(viewport_rect.encloses(create_button.get_global_rect()))
+	assert_true(viewport_rect.encloses(create_input.get_global_rect()))
 	assert_true(viewport_rect.encloses(skirmish_button.get_global_rect()))
 	var list_box: VBoxContainer = browser.get("_room_list_box") as VBoxContainer
 	assert_eq(list_box.get_child_count(), 5)

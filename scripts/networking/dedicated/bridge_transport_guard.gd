@@ -7,32 +7,14 @@ extends RefCounted
 
 const SERVER_PEER_ID: int = 1
 const MIN_SLOT: int = 1
-const MAX_SLOT: int = 2
 const MAX_PLAYER_SLOTS: int = 8
 const DRAW_SLOT: int = 0
-const MAX_COORDINATE_ABS: float = 1024.0
 const MAX_FEEDBACK_LENGTH: int = 160
 const MAX_NAME_INPUT_LENGTH: int = 128
 const MAX_DISPLAY_NAME_LENGTH: int = 24
 const MAX_ROOM_ID_LENGTH: int = 32
 const MAX_ROOM_NAME_INPUT_LENGTH: int = 128
 const DEFAULT_DISPLAY_NAME: String = "Player"
-
-
-static func is_bounded_vector(value: Vector3) -> bool:
-	if not value.is_finite():
-		return false
-	return absf(value.x) <= MAX_COORDINATE_ABS \
-		and absf(value.y) <= MAX_COORDINATE_ABS \
-		and absf(value.z) <= MAX_COORDINATE_ABS
-
-
-static func is_valid_target_slot(slot: int) -> bool:
-	return slot >= MIN_SLOT and slot <= MAX_SLOT
-
-
-static func is_valid_winner_slot(slot: int) -> bool:
-	return slot >= DRAW_SLOT and slot <= MAX_SLOT
 
 
 static func is_valid_player_slot(slot: int) -> bool:

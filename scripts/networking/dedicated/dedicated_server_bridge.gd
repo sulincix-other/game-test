@@ -2,13 +2,14 @@ class_name DedicatedServerBridge
 extends Node
 ## Single RPC boundary between dedicated-server clients and the headless server.
 ##
-## Absolute RPC path: `/root/DedicatedServer/Bridge` — both the server scene and
-## the client scenes (browser + duel) use a root named `DedicatedServer` with a
-## child `Bridge` carrying this script. The bridge holds no gameplay rules: it
-## authenticates the sender from the transport (`multiplayer.get_remote_sender_id()`),
-## enforces per-peer lobby/match rate limits, validates payload shape and emits
-## plain signals. [DedicatedServer] maps accepted lobby intents to [RoomRegistry]
-## calls and in-match intents to the sender's [DuelRoomSimulation].
+## Absolute RPC path: `/root/DedicatedServer/Bridge` — the server scene and the
+## online room client scenes (browser + skirmish lobby + network match) use a
+## root named `DedicatedServer` with a child `Bridge` carrying this script. The
+## bridge holds no gameplay rules: it authenticates the sender from the transport
+## (`multiplayer.get_remote_sender_id()`), enforces per-peer lobby/match rate
+## limits, validates payload shape and emits plain signals. [DedicatedServer]
+## maps accepted lobby intents to [RoomRegistry] calls and in-match intents to
+## the sender's [SkirmishRoomSimulation].
 ##
 ## Channel map:
 ## - channel 0 (reliable): lobby/room lifecycle, match start/end, feedback
@@ -21,9 +22,6 @@ signal create_room_requested(peer_id: int, room_name: String)
 signal join_room_requested(peer_id: int, room_id: String)
 signal leave_room_requested(peer_id: int)
 signal ready_requested(peer_id: int, ready: bool)
-signal move_requested(peer_id: int, destination: Vector3)
-signal stop_requested(peer_id: int)
-signal attack_requested(peer_id: int, target_slot: int)
 signal resume_session_requested(peer_id: int, token: String, display_name: String)
 signal chat_requested(peer_id: int, channel: StringName, text: String)
 signal chat_history_requested(peer_id: int)
@@ -62,10 +60,8 @@ signal skirmish_events_received(events: Array)
 
 const SERVER_PEER_ID: int = 1
 const MIN_SLOT: int = 1
-const MAX_SLOT: int = 2
 const MAX_PLAYER_SLOTS: int = 8
 const DRAW_SLOT: int = 0
-const MAX_COORDINATE_ABS: float = 1024.0
 const MAX_FEEDBACK_LENGTH: int = 160
 const MAX_ERROR_MESSAGE_LENGTH: int = 160
 const MAX_NAME_INPUT_LENGTH: int = 128
@@ -168,12 +164,6 @@ func is_connected_client() -> bool:
 
 # --- Payload validation helpers (pure, unit-testable) --------------------------
 
-static func is_bounded_vector(value: Vector3) -> bool:
-	return BridgeTransportGuard.is_bounded_vector(value)
-static func is_valid_target_slot(slot: int) -> bool:
-	return BridgeTransportGuard.is_valid_target_slot(slot)
-static func is_valid_winner_slot(slot: int) -> bool:
-	return BridgeTransportGuard.is_valid_winner_slot(slot)
 static func is_valid_player_slot(slot: int) -> bool:
 	return BridgeTransportGuard.is_valid_player_slot(slot)
 static func is_valid_room_winner_slot(slot: int) -> bool:
@@ -223,25 +213,6 @@ func request_set_ready(ready: bool) -> Error:
 	if not is_connected_client():
 		return ERR_UNCONFIGURED
 	return rpc_id(SERVER_PEER_ID, &"submit_set_ready", ready)
-
-func request_move(destination: Vector3) -> Error:
-	if not is_connected_client():
-		return ERR_UNCONFIGURED
-	if not is_bounded_vector(destination):
-		return ERR_INVALID_PARAMETER
-	return rpc_id(SERVER_PEER_ID, &"submit_move", destination)
-
-func request_stop() -> Error:
-	if not is_connected_client():
-		return ERR_UNCONFIGURED
-	return rpc_id(SERVER_PEER_ID, &"submit_stop")
-
-func request_attack(target_slot: int) -> Error:
-	if not is_connected_client():
-		return ERR_UNCONFIGURED
-	if not is_valid_target_slot(target_slot):
-		return ERR_INVALID_PARAMETER
-	return rpc_id(SERVER_PEER_ID, &"submit_attack", target_slot)
 
 ## Client side: asks the server to resume a reserved seat with [param token].
 ## Allowed from any connected peer (including a freshly reconnected one).
@@ -373,33 +344,6 @@ func submit_set_ready(ready: bool) -> void:
 	if sender == 0:
 		return
 	ready_requested.emit(sender, ready)
-
-@rpc("any_peer", "call_remote", "reliable", 0)
-func submit_move(destination: Vector3) -> void:
-	var sender: int = _accept_match_request()
-	if sender == 0:
-		return
-	if not is_bounded_vector(destination):
-		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
-		return
-	move_requested.emit(sender, destination)
-
-@rpc("any_peer", "call_remote", "reliable", 0)
-func submit_stop() -> void:
-	var sender: int = _accept_match_request()
-	if sender == 0:
-		return
-	stop_requested.emit(sender)
-
-@rpc("any_peer", "call_remote", "reliable", 0)
-func submit_attack(target_slot: int) -> void:
-	var sender: int = _accept_match_request()
-	if sender == 0:
-		return
-	if not is_valid_target_slot(target_slot):
-		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
-		return
-	attack_requested.emit(sender, target_slot)
 
 @rpc("any_peer", "call_remote", "reliable", 0)
 func submit_resume_session(token: String, display_name: String) -> void:
@@ -633,7 +577,7 @@ func resume_session_result(ok: bool, room_state: Dictionary, assigned_slot: int,
 	if ok:
 		if not is_valid_player_slot(assigned_slot) or not BridgeTransportGuard.is_room_state(room_state):
 			return
-		if DuelSnapshot.parse(snapshot).is_empty() and SkirmishSnapshot.parse(snapshot).is_empty():
+		if SkirmishSnapshot.parse(snapshot).is_empty():
 			return
 		resume_session_result_received.emit(true, room_state, assigned_slot, snapshot, &"", "")
 		return
@@ -753,7 +697,7 @@ func send_room_match_ended(peer_id: int, winner_slot: int, final_snapshot: Dicti
 func send_room_snapshot(peer_id: int, room_id: String, snapshot: Dictionary) -> Error:
 	if not is_valid_room_id(room_id):
 		return ERR_INVALID_PARAMETER
-	if DuelSnapshot.parse(snapshot).is_empty() and SkirmishSnapshot.parse_wire(snapshot).is_empty():
+	if SkirmishSnapshot.parse_wire(snapshot).is_empty():
 		return ERR_INVALID_PARAMETER
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:
@@ -817,7 +761,7 @@ func send_resume_session_result(peer_id: int, ok: bool, room_state: Dictionary, 
 	if ok:
 		if not is_valid_player_slot(assigned_slot) or room_state.is_empty():
 			return ERR_INVALID_PARAMETER
-		if DuelSnapshot.parse(snapshot).is_empty() and SkirmishSnapshot.parse(snapshot).is_empty():
+		if SkirmishSnapshot.parse(snapshot).is_empty():
 			return ERR_INVALID_PARAMETER
 	var error: Error = _check_outbound_peer(peer_id)
 	if error != OK:

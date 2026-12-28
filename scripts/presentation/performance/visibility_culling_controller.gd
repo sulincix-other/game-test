@@ -479,8 +479,8 @@ func get_volume_count() -> int:
 	return _volumes.size()
 
 
-## Directly tracks [param entity] (e.g. duel heroes that have no world
-## registry). Returns the entity id used; manual records survive periodic
+## Directly tracks [param entity] that has no world registry entry. Returns the
+## entity id used; manual records survive periodic
 ## reconciliation until unregistered, reconfigured or freed.
 func register_entity_node(entity: Node3D, entity_id: int = 0) -> int:
 	if entity == null or not is_instance_valid(entity):

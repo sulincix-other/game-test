@@ -2,21 +2,20 @@ extends "res://tests/framework/test_case.gd"
 ## Unit tests for DedicatedServerBridge validation, rate limits and wrappers.
 
 
+func _valid_snapshot(seq: int = 1) -> Dictionary:
+	var players: Dictionary = {
+		1: SkirmishSnapshot.make_player_entry(200, 100, 50, 100, &"age.outpost", 10, false),
+	}
+	var entities: Array = [SkirmishSnapshot.make_entity_entry(
+		101, &"building", 1, &"building.town_center", Vector3.ZERO, 500.0, 600.0, &"idle", 1.0
+	)]
+	return SkirmishSnapshot.build(seq, seq, float(seq) * 0.1, players, entities)
+
+
 func test_payload_validation_helpers() -> void:
-	assert_true(DedicatedServerBridge.is_bounded_vector(Vector3(10.0, 0.0, -5.0)))
-	assert_false(DedicatedServerBridge.is_bounded_vector(Vector3(2000.0, 0.0, 0.0)))
-	var nan_vector := Vector3(NAN, 0.0, 0.0)
-	assert_false(DedicatedServerBridge.is_bounded_vector(nan_vector))
-	var inf_vector := Vector3(0.0, INF, 0.0)
-	assert_false(DedicatedServerBridge.is_bounded_vector(inf_vector))
-	assert_true(DedicatedServerBridge.is_valid_target_slot(1))
-	assert_true(DedicatedServerBridge.is_valid_target_slot(2))
-	assert_false(DedicatedServerBridge.is_valid_target_slot(0))
-	assert_false(DedicatedServerBridge.is_valid_target_slot(3))
-	assert_true(DedicatedServerBridge.is_valid_winner_slot(0))
-	assert_true(DedicatedServerBridge.is_valid_winner_slot(2))
-	assert_false(DedicatedServerBridge.is_valid_winner_slot(-1))
-	assert_false(DedicatedServerBridge.is_valid_winner_slot(3))
+	assert_true(DedicatedServerBridge.is_valid_player_slot(1))
+	assert_true(DedicatedServerBridge.is_valid_room_winner_slot(8))
+	assert_false(DedicatedServerBridge.is_valid_room_winner_slot(9))
 	assert_true(DedicatedServerBridge.is_valid_room_id("room-12"))
 	assert_true(DedicatedServerBridge.is_valid_room_id("a_b-9"))
 	assert_false(DedicatedServerBridge.is_valid_room_id(""))
@@ -24,7 +23,7 @@ func test_payload_validation_helpers() -> void:
 	assert_false(DedicatedServerBridge.is_valid_room_id("room 1"))
 	assert_false(DedicatedServerBridge.is_valid_room_id("x".repeat(33)))
 	assert_false(DedicatedServerBridge.is_acceptable_name_payload("\u0001".repeat(200)))
-	assert_true(DedicatedServerBridge.is_acceptable_name_payload("Friday Night Duel"))
+	assert_true(DedicatedServerBridge.is_acceptable_name_payload("Friday Night Skirmish"))
 
 
 func test_display_name_and_feedback_sanitizing() -> void:
@@ -62,16 +61,12 @@ func test_rate_limiters_use_expected_budgets() -> void:
 
 func test_outgoing_wrappers_check_preconditions() -> void:
 	var bridge := DedicatedServerBridge.new()
-	var valid_snapshot: Dictionary = DuelSnapshot.build(1, [
-		DuelSnapshot.make_hero_entry(1, Vector3.ZERO, 0.0, 100.0),
-		DuelSnapshot.make_hero_entry(2, Vector3.ONE, 0.0, 100.0),
-	])
+	var valid_snapshot: Dictionary = _valid_snapshot()
 	assert_eq(bridge.send_lobby_error(7, &"not_found", "x"), ERR_UNCONFIGURED)
 	assert_eq(bridge.send_room_started(7, 1, {}), ERR_UNCONFIGURED)
 	assert_eq(bridge.send_room_snapshot(7, "room-1", valid_snapshot), ERR_UNCONFIGURED)
 	assert_eq(bridge.request_hello("Alice"), ERR_UNCONFIGURED)
-	assert_eq(bridge.request_move(Vector3.ZERO), ERR_UNCONFIGURED)
-	assert_eq(bridge.request_attack(1), ERR_UNCONFIGURED)
+	assert_eq(bridge.request_skirmish_command({"request_id": 1, "action": "stop", "entity_ids": [1]}), ERR_UNCONFIGURED)
 	bridge.register_peer(0)
 	bridge.unregister_peer(1)
 	assert_false(bridge.is_peer_known(0))
@@ -82,7 +77,7 @@ func test_outgoing_wrappers_check_preconditions() -> void:
 	assert_eq(bridge.send_lobby_error(7, &"x", "y"), ERR_UNAUTHORIZED)
 	assert_eq(bridge.send_room_started(7, 1, {}), ERR_UNAUTHORIZED)
 	assert_eq(bridge.send_room_snapshot(7, "room-1", {}), ERR_INVALID_PARAMETER)
-	assert_eq(bridge.request_move(Vector3.ONE), ERR_UNCONFIGURED)
+	assert_eq(bridge.request_skirmish_command({"request_id": 1, "action": "stop", "entity_ids": [1]}), ERR_UNCONFIGURED)
 	bridge.register_peer(7)
 	assert_eq(bridge.send_room_started(7, 9, {}), ERR_INVALID_PARAMETER)
 	assert_eq(bridge.send_room_joined(7, {}, 0), ERR_INVALID_PARAMETER)
@@ -115,30 +110,25 @@ func test_room_summary_sanitizing_bounds_payload() -> void:
 	assert_eq((cleaned["player_names"] as Array)[0].length(), 24)
 
 
-func test_snapshot_contract_reused_for_room_snapshots() -> void:
-	var snapshot: Dictionary = DuelSnapshot.build(1, [
-		DuelSnapshot.make_hero_entry(1, Vector3(1.0, 0.0, 2.0), 0.5, 100.0),
-		DuelSnapshot.make_hero_entry(2, Vector3(-1.0, 0.0, -2.0), 3.0, 82.0),
-	])
-	var parsed: Dictionary = DuelSnapshot.parse(snapshot, {1: 100.0, 2: 100.0})
-	assert_eq(parsed["seq"], 1)
-	assert_eq((parsed["heroes"] as Dictionary).size(), 2)
-	assert_false(DuelSnapshot.parse({"seq": 1}).has("heroes"))
+func test_skirmish_snapshot_contract_reused_for_room_snapshots() -> void:
+	var snapshot: Dictionary = _valid_snapshot(4)
+	var parsed: Dictionary = SkirmishSnapshot.parse(snapshot)
+	assert_eq(int(parsed["seq"]), 4)
+	assert_eq((parsed["players"] as Dictionary).size(), 1)
+	assert_eq((parsed["entities"] as Array).size(), 1)
+	assert_true(SkirmishSnapshot.parse({"seq": 1}).is_empty())
 	var tampered: Dictionary = snapshot.duplicate(true)
 	tampered["extra"] = true
-	assert_true(DuelSnapshot.parse(tampered).is_empty())
+	assert_true(SkirmishSnapshot.parse(tampered).is_empty())
 
 
 func test_reconnect_message_wrappers_and_bounds() -> void:
 	var bridge := DedicatedServerBridge.new()
 	assert_eq(DedicatedServerBridge.MAX_TOKEN_LENGTH, 64)
 	var token: String = "0123456789abcdef0123456789abcdef"
-	var snapshot: Dictionary = DuelSnapshot.build(1, [
-		DuelSnapshot.make_hero_entry(1, Vector3.ZERO, 0.0, 100.0),
-		DuelSnapshot.make_hero_entry(2, Vector3.ONE, 0.0, 100.0),
-	])
+	var snapshot: Dictionary = _valid_snapshot()
 	var room_state: Dictionary = {
-		"room_id": "room-1", "name": "Duel", "mode": &"duel", "max_players": 2,
+		"room_id": "room-1", "name": "Skirmish", "mode": &"skirmish", "max_players": 2,
 		"state": &"in_match", "players": [], "owner_peer_id": 1,
 		"created_order": 1, "match_index": 1, "last_winner_slot": -1,
 	}

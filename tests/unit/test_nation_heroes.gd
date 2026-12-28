@@ -36,7 +36,7 @@ func test_nation_hero_catalog_lists_legacy_and_nation_heroes() -> void:
 	NationHeroCatalog.clear_cache()
 	var ids: Array[StringName] = NationHeroCatalog.get_hero_ids()
 	assert_eq(ids.size(), NationHeroCatalog.HERO_FILES.size(), "every registered hero file loads")
-	assert_true(ids.has(&"hero.knight"), "legacy duel hero stays available")
+	assert_true(ids.has(&"hero.knight"), "alternate hero definition stays available")
 	for nation_id: StringName in EXPECTED_NATION_HEROES.keys():
 		assert_true(ids.has(EXPECTED_NATION_HEROES[nation_id] as StringName))
 	assert_null(NationHeroCatalog.get_hero_definition(&"hero.unknown"))

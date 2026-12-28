@@ -12,7 +12,6 @@ const MISSING_PATH: String = "user://__missing_qa_menu_clicks.cfg"
 
 
 func before_each() -> void:
-	NetworkLaunchConfig.reset()
 	_delete_temp()
 	GameSettings.ensure_loaded(MISSING_PATH)
 	GameSettings.load_settings(MISSING_PATH)
@@ -23,7 +22,6 @@ func after_each() -> void:
 	GameSettings.set_save_path_override("")
 	_delete_temp()
 	GameSettings.load_settings(MISSING_PATH)
-	NetworkLaunchConfig.reset()
 
 
 func _delete_temp() -> void:

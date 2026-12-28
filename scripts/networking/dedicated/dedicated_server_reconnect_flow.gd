@@ -80,13 +80,12 @@ static func apply_ai_takeover(server: DedicatedServer, room_id: String, slot: in
 		server._broadcast_pause_state(room_id)
 	else:
 		var room_state: Dictionary = server._registry.get_room_state(room_id)
-		var resumed_snapshot: Dictionary = {}
-		if simulation != null and not simulation.is_finished():
-			simulation.set_paused(false)
-			resumed_snapshot = simulation.capture_snapshot()
+		var skirmish: SkirmishRoomSimulation = simulation as SkirmishRoomSimulation
+		if skirmish != null and not skirmish.is_finished():
+			skirmish.set_paused(false)
 			for peer_id: Variant in connected:
 				server._bridge.send_match_resumed(int(peer_id), room_state)
-			server._broadcast_snapshot_to_connected(room_id, simulation, resumed_snapshot)
+			server._request_skirmish_keyframes(skirmish)
 		server._pause_broadcast_ms.erase(room_id)
 	server._broadcast_room_list()
 	if server._config != null and server._config.verbose:
@@ -120,15 +119,12 @@ static func resume_session_requested(server: DedicatedServer, new_peer_id: int, 
 	if old_peer_id > 0 and old_peer_id != new_peer_id:
 		server._peer_names.erase(old_peer_id)
 	server._disconnect_deadlines.erase(server._deadline_key(room_id, slot))
-	var simulation: Variant = server._get_room_sim(room_id)
+	var simulation: SkirmishRoomSimulation = server.get_skirmish_simulation(room_id)
 	var snapshot: Dictionary = {}
 	if simulation != null:
 		simulation.rebind_slot_peer(slot, new_peer_id)
 		if not simulation.is_finished():
-			snapshot = (
-				simulation.capture_snapshot_for_slot(slot)
-				if simulation is SkirmishRoomSimulation else simulation.capture_snapshot()
-			)
+			snapshot = simulation.capture_snapshot_for_slot(slot)
 	server._bridge.send_resume_session_result(new_peer_id, true, room_state, slot, snapshot, &"", "")
 	server._ops.increment("reconnects")
 	server._ops.record_audit("session_resumed", {"actor": new_peer_id, "room": room_id, "slot": slot}, server._clock_ms)
@@ -139,7 +135,7 @@ static func resume_session_requested(server: DedicatedServer, new_peer_id: int, 
 		simulation.set_paused(false)
 		server._pause_broadcast_ms.erase(room_id)
 		server._broadcast_match_resumed(room_id, room_state)
-		server._broadcast_snapshot_to_connected(room_id, simulation, snapshot)
+		server._request_skirmish_keyframes(simulation)
 	server._broadcast_system_chat(room_id, "%s reconnected." % resumed_name)
 	server._send_chat_history(room_id, new_peer_id)
 	server._broadcast_room_updated_to_room(room_id)

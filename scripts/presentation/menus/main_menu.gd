@@ -301,7 +301,7 @@ static func parse_port_text(raw: String) -> int:
 ## Pure launch-argument parser. Never mutates MatchSetupState or the tree.
 ## Returns {"action": "none"|"skirmish"|"gallery"|"dedicated_server",
 ## "address": String, "port": int, "error": String}. On error, action is "none"
-## and error is set. The removed LAN duel flags `--host` and `--join` are
+## and error is set. The removed LAN flags `--host` and `--join` are
 ## rejected as unknown options.
 static func parse_launch_args(args: PackedStringArray) -> Dictionary:
 	var want_skirmish: bool = false

@@ -2,10 +2,10 @@ class_name ReconnectOverlay
 extends Control
 ## Full-screen reconnect / pause-on-disconnect overlay for online matches.
 ##
-## Presentation-only: [DedicatedDuelClient] (and later the skirmish network
-## client) tells it what to show from authoritative server events. It never
-## owns timers or decisions beyond the short auto-hide of AI takeover notices.
-## Dark panel + brass accents match the match HUD / pause menu styling.
+## Presentation-only: [NetworkSkirmishMatch] tells it what to show from
+## authoritative server events. It never owns timers or decisions beyond the
+## short auto-hide of AI takeover notices. Dark panel + brass accents match the
+## skirmish HUD / pause menu styling.
 
 const KIND_NONE: StringName = &""
 const KIND_SELF_RECONNECT: StringName = &"self_reconnect"

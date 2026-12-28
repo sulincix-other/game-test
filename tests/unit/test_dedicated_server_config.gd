@@ -8,7 +8,7 @@ func test_defaults_are_safe() -> void:
 	assert_eq(config.port, 7000)
 	assert_eq(config.max_rooms, 16)
 	assert_eq(config.max_players_per_room, 8)
-	assert_eq(config.default_room_name, "Duel Room")
+	assert_eq(config.default_room_name, "Skirmish Room")
 	assert_eq(config.server_name, "Bannerfall Dedicated")
 	assert_eq(config.ready_file, "")
 	assert_false(config.verbose)
@@ -30,7 +30,7 @@ func test_sanitize_clamps_ranges_and_names() -> void:
 	config.max_players_per_room = 1
 	config.sanitize()
 	assert_eq(config.max_players_per_room, 2, "max players clamps to 2")
-	assert_eq(config.default_room_name, "Duel Room")
+	assert_eq(config.default_room_name, "Skirmish Room")
 	assert_eq(config.server_name, "My Server Name")
 	assert_almost_eq(config.reconnect_grace_seconds, 60.0, 0.001, "non-positive grace falls back to default")
 	config.reconnect_grace_seconds = 2.0

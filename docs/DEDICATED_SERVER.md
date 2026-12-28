@@ -2,9 +2,9 @@
 
 Bannerfall ships a headless dedicated-server mode plus online rooms: a server
 process with no player slot accepts ENet clients, publishes a room browser, and
-runs independent authoritative rooms (1v1 duel rules and 2–8 player skirmish
-rooms) with settings, ready-up, chat, rematch, forfeit, leave, reconnect grace
-and server-side AI takeover. See [MULTIPLAYER_RECONNECT.md](MULTIPLAYER_RECONNECT.md)
+runs independent authoritative skirmish rooms (2–8 seats) with settings,
+ready-up, chat, rematch, forfeit, leave, reconnect grace and server-side AI
+takeover. See [MULTIPLAYER_RECONNECT.md](MULTIPLAYER_RECONNECT.md)
 for the reconnect policy and [integration/skirmish_rooms.md](integration/skirmish_rooms.md)
 for the skirmish command/snapshot protocol. Ops, moderation and security
 changes from this wave are detailed in
@@ -103,8 +103,6 @@ rejected with a visible error instead of silently hosting.
   transport checks, payload validators/sanitizers and room-state shape guard.
 - `scripts/networking/dedicated/skirmish_bridge_sanitizer.gd`: strict
   settings/command/event/chat-entry/room-summary sanitizers.
-- `scripts/networking/dedicated/duel_room_simulation.gd` (`DuelRoomSimulation`):
-  hidden authoritative 1v1 duel per room (scene-safe headless simulation).
 - `scripts/networking/skirmish/skirmish_room_simulation.gd`
   (`SkirmishRoomSimulation`): authoritative 2–8 seat skirmish simulation with
   per-viewer fog/team-filtered compact snapshots and AI seats.
@@ -116,10 +114,9 @@ rejected with a visible error instead of silently hosting.
   `scripts/networking/dedicated_connection_state.gd`: shared client state
   machine, skirmish mirror and scene hand-off state.
 - Client scenes: `scenes/multiplayer/server_browser.tscn`
-  (`ServerBrowser`), `scenes/menus/skirmish_lobby.tscn` (`SkirmishLobby`),
-  `scenes/match/network_skirmish_match.tscn` (`NetworkSkirmishMatch`) and
-  `scenes/match/dedicated_duel.tscn` (`DedicatedDuelClient`). All use a root
-  named `DedicatedServer` + child `Bridge` so RPC paths match the server.
+  (`ServerBrowser`), `scenes/menus/skirmish_lobby.tscn` (`SkirmishLobby`) and
+  `scenes/match/network_skirmish_match.tscn` (`NetworkSkirmishMatch`). All use
+  a root named `DedicatedServer` + child `Bridge` so RPC paths match the server.
 - `tools/start_dedicated_server.sh`, `tools/export_dedicated_server.sh` and
   the server export preset provide headless launch/packaging.
 
@@ -262,11 +259,11 @@ SUITES="res://tests/unit/test_room_moderation.gd,res://tests/unit/test_dedicated
 #   tests/integration/test_dedicated_reconnect_flow.gd / test_chat_relay.gd
 #   tests/integration/test_multiplayer_8seat_soak.gd (8-seat lobby/chat/commands/disconnect/forfeit)
 
-# Real multi-process ENet tests (server runner + client roles):
-DEDICATED_TEST_PORT=47860 DEDICATED_TEST_LOG_DIR=/tmp/opencode/ded_logs \
-  timeout 170 bash tests/multiplayer/run_dedicated_server_test.sh
-DEDICATED_RECONNECT_TEST_PORT=47862 DEDICATED_RECONNECT_LOG_DIR=/tmp/opencode/reconnect_net \
-  timeout 150 bash tests/multiplayer/run_dedicated_reconnect_test.sh
+# Real multi-process ENet tests (server runner + skirmish clients):
+SKIRMISH_TEST_PORT=47870 SKIRMISH_TEST_LOG_DIR=/tmp/opencode/skirmish_logs \
+  timeout 170 bash tests/multiplayer/run_skirmish_room_test.sh
+NET_MATCH_TEST_PORT=47891 NET_MATCH_TEST_LOG_DIR=/tmp/opencode/net_match_logs \
+  timeout 150 bash tests/multiplayer/run_network_skirmish_match_test.sh
 ```
 
 ## Limitations
@@ -288,7 +285,7 @@ DEDICATED_RECONNECT_TEST_PORT=47862 DEDICATED_RECONNECT_LOG_DIR=/tmp/opencode/re
 - No lag compensation/rollback; snapshots are unreliable 20 Hz with client
   interpolation and per-viewer compact fog/team filtering for skirmish rooms.
 - Windows/macOS runtime and real WAN/hosted-CI 8-seat soaks remain unverified
-  in this environment (real ENet harness covers local duel/skirmish roles).
+  in this environment (real ENet harness covers local skirmish rooms).
 
 ## Related files
 

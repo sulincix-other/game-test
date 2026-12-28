@@ -472,7 +472,7 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 	if record.kind == KIND_BUILDING:
 		_ambient_sync_model(entity, record.entity_id)
 	if not _is_alive(entity):
-		# Death topple comes from HeroState/UnitState.died via the binder; this
+		# Death topple comes from UnitState.died via the binder; this
 		# explicit notify covers states that died without emitting the signal.
 		if record.kind == KIND_BUILDING:
 			get_ambient_animator().set_entity_active(record.entity_id, false)

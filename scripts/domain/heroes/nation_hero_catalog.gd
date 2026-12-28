@@ -2,8 +2,8 @@ class_name NationHeroCatalog
 extends RefCounted
 ## Loads the authored [HeroDefinition] resources and resolves each nation's
 ## starting hero. [constant HERO_FILES] is the single source of truth for hero
-## data files (legacy duel heroes + the four nation heroes); nations point at
-## their hero through [member NationDefinition.hero_id].
+## data files (the four nation heroes plus alternate hero definitions); nations
+## point at their hero through [member NationDefinition.hero_id].
 
 const HERO_FILES: Dictionary = {
 	&"hero.aurelith_dawnmarshal": "res://data/heroes/aurelith_dawnmarshal.tres",

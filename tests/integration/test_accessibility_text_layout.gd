@@ -18,7 +18,6 @@ func before_each() -> void:
 	GameSettings.set_save_path_override(TEMP_SETTINGS_PATH)
 	ControllerHintBar.reset_device_memory()
 	MatchSetupState.reset()
-	NetworkLaunchConfig.reset()
 	BannerfallTheme.get_theme()
 
 
@@ -26,7 +25,6 @@ func after_each() -> void:
 	get_scene_tree().root.size = Vector2i(1600, 900)
 	ControllerHintBar.reset_device_memory()
 	MatchSetupState.reset()
-	NetworkLaunchConfig.reset()
 	GameSettings.set_save_path_override("")
 	GameSettings.load_settings(MISSING_PATH)
 	BannerfallTheme.get_theme()

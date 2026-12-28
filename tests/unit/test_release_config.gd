@@ -16,7 +16,8 @@ const WINDOWS_OUTPUT: String = "build/Bannerfall.exe"
 const SERVER_OUTPUT: String = "build/BannerfallServer.x86_64"
 const MAIN_MENU_SCENE: String = "res://scenes/menus/main_menu.tscn"
 const DEDICATED_SERVER_SCENE: String = "res://scenes/server/dedicated_server.tscn"
-const EXPECTED_VERSION: String = "0.1.0"
+const EXPECTED_VERSION: String = "1.0.0"
+const EXPECTED_WINDOWS_VERSION: String = "1.0.0.0"
 const REQUIRED_EXCLUDES: Array[String] = [
 	"tests/*", "docs/*", "tools/*", "source_archives/*", "*.md", "AGENTS.md", "export_presets.cfg",
 ]
@@ -123,6 +124,8 @@ func test_export_presets_define_three_valid_presets() -> void:
 			assert_eq(presets.get_value(options, "application/modify_resources", true), false,
 				"Windows preset exports deterministically without rcedit")
 			assert_eq(presets.get_value(options, "application/product_name", ""), "Bannerfall", "Windows product_name")
+			assert_eq(presets.get_value(options, "application/file_version", ""), EXPECTED_WINDOWS_VERSION, "Windows file_version")
+			assert_eq(presets.get_value(options, "application/product_version", ""), EXPECTED_WINDOWS_VERSION, "Windows product_version")
 			assert_true(not String(presets.get_value(options, "application/file_description", "")).is_empty(), "Windows file_description")
 
 
@@ -193,6 +196,7 @@ func test_scripts_match_presets_and_cover_export_and_smoke_flow() -> void:
 func test_build_info_exposes_version_build_and_engine_fields() -> void:
 	var project_text: String = _read_text("res://project.godot")
 	_contains(project_text, 'config/version="%s"' % EXPECTED_VERSION, "project.godot")
+	_contains(project_text, 'config/description="Competitive multiplayer hybrid RTS + hero action"', "project.godot product description")
 	_contains(project_text, 'run/main_scene="%s"' % MAIN_MENU_SCENE, "project.godot")
 	assert_eq(BuildInfo.version(), EXPECTED_VERSION, "BuildInfo.version reads application/config/version")
 	assert_eq(BuildInfo.version(), str(ProjectSettings.get_setting("application/config/version", "")))
@@ -204,8 +208,10 @@ func test_build_info_exposes_version_build_and_engine_fields() -> void:
 	var menu_text: String = BuildInfo.menu_version_text()
 	_contains(menu_text, "v%s" % EXPECTED_VERSION, "menu version text")
 	_contains(menu_text, BuildInfo.build_label().to_upper(), "menu version text")
+	assert_eq(menu_text, "RELEASE  ·  v%s" % EXPECTED_VERSION, "1.0.0 release menu stamp")
 	var summary: String = BuildInfo.summary()
 	_contains(summary, "Bannerfall v%s" % EXPECTED_VERSION, "build summary")
+	_contains(summary, "(release)", "build summary release label")
 	_contains(summary, BuildInfo.godot_version(), "build summary")
 	_contains(summary, "commit ", "build summary")
 	assert_false(BuildInfo.is_dedicated_server_build(), "unit test run has no dedicated_server feature tag")
@@ -291,7 +297,7 @@ func test_release_manifest_script_is_executable_and_checksum_ready() -> void:
 	for needle: String in [
 		"set -euo pipefail", "SHA256SUMS", "BUILD_INFO.txt", "sha256sum", "shasum -a 256",
 		"Bannerfall.x86_64", "BannerfallServer.x86_64", "Bannerfall.exe",
-		"BANNERFALL_BUILD_COMMIT", "sha256sum -c release/SHA256SUMS", "unsigned prototype build",
+		"BANNERFALL_BUILD_COMMIT", "sha256sum -c release/SHA256SUMS", "unsigned portable release build",
 	]:
 		_contains(script, needle, "tools/release_manifest.sh")
 	var all_script: String = _read_text("res://tools/export_all.sh")
@@ -342,8 +348,12 @@ func test_release_docs_cover_artifacts_truth_and_limitations() -> void:
 	]:
 		_contains(limits, needle, "docs/KNOWN_LIMITATIONS.md")
 	var changelog: String = _read_text("res://docs/CHANGELOG.md")
-	for needle: String in ["Unreleased", "0.1.0-prototype", "Keep a Changelog", "v0.1.0"]:
+	for needle: String in ["Unreleased after 1.0.0", "1.0.0", "release", "0.1.0-prototype", "Keep a Changelog", "v1.0.0"]:
 		_contains(changelog, needle, "docs/CHANGELOG.md")
+	var release_notes: String = _read_text("res://docs/RELEASE_NOTES_1.0.0.md")
+	assert_true(release_notes.length() > 800, "docs/RELEASE_NOTES_1.0.0.md must be present")
+	for needle: String in ["Bannerfall 1.0.0", "Skirmish vs AI", "Multiplayer", "Known limitations", "Windows"]:
+		_contains(release_notes, needle, "docs/RELEASE_NOTES_1.0.0.md")
 	var readiness: String = _read_text("res://docs/integration/release_readiness.md")
 	assert_true(readiness.length() > 600, "docs/integration/release_readiness.md must be present")
 	for needle: String in ["tools/release_manifest.sh", "release.yml", "Windows runtime", "/tmp/opencode/release_artifacts"]:

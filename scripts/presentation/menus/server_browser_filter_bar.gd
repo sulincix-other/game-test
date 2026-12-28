@@ -8,7 +8,7 @@ extends HBoxContainer
 
 signal filter_changed()
 
-const MODE_IDS: Array[String] = ["all", "joinable", "skirmish", "duel"]
+const MODE_IDS: Array[String] = ["all", "joinable", "skirmish"]
 
 var _search_input: LineEdit = null
 var _mode_option: OptionButton = null

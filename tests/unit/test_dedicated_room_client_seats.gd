@@ -1,8 +1,8 @@
 extends "res://tests/framework/test_case.gd"
 ## Seat-agnostic DedicatedRoomClient / DedicatedConnectionState tests:
-## room context for 2..8 seats, snapshot acceptance for duel (legacy),
-## skirmish legacy full (resume/final) and compact skirmish envelopes, and
-## reconnect/resume for skirmish slot 3+ while keeping duel behavior intact.
+## room context for 2..8 seats, snapshot acceptance for legacy full skirmish
+## (resume/final) and compact skirmish envelopes, and reconnect/resume for
+## skirmish slots 1..8 (including a 2-seat skirmish room).
 
 const ROOM_ID: String = "room-seats"
 const VALID_TOKEN: String = "0123456789abcdef0123456789abcdef"
@@ -95,13 +95,6 @@ func _compact_envelopes(seq: int, viewer: int, x: float = 1.0, base_state: Dicti
 	return SkirmishWire.encode(meta, state, base_state)
 
 
-func _duel_snapshot(seq: int) -> Dictionary:
-	return DuelSnapshot.build(seq, [
-		DuelSnapshot.make_hero_entry(1, Vector3(0.0, 0.0, 0.0), 0.0, 100.0),
-		DuelSnapshot.make_hero_entry(2, Vector3(2.0, 0.0, 1.0), 0.5, 100.0),
-	])
-
-
 func test_connection_state_room_context_supports_eight_seats() -> void:
 	DedicatedConnectionState.reset()
 	assert_false(DedicatedConnectionState.has_room_context())
@@ -127,7 +120,7 @@ func test_connection_state_room_context_supports_eight_seats() -> void:
 	assert_eq(DedicatedConnectionState.room_id, "")
 
 
-func test_room_client_accepts_duel_legacy_skirmish_and_compact_envelopes() -> void:
+func test_room_client_accepts_full_skirmish_and_compact_envelopes() -> void:
 	DedicatedConnectionState.reset()
 	var setup: Dictionary = _make_client()
 	var bridge: FakeSeatBridge = setup["bridge"] as FakeSeatBridge
@@ -140,21 +133,16 @@ func test_room_client_accepts_duel_legacy_skirmish_and_compact_envelopes() -> vo
 	bridge.match_started_received.emit(5, state)
 	assert_eq(client.get_phase(), DedicatedRoomClient.Phase.IN_MATCH)
 	assert_eq(client.get_local_slot(), 5)
-	# Legacy duel snapshot (2 heroes) still accepted.
-	bridge.snapshot_received.emit(ROOM_ID, _duel_snapshot(3))
-	assert_eq(client.get_last_snapshot_seq(), 3)
-	assert_true(client.get_last_snapshot().has("heroes"), "duel snapshot stored")
-	assert_eq((log["accepted"] as Array).size(), 1)
 	# Legacy full skirmish snapshot (resume/final format) accepted and stored.
 	var legacy: Dictionary = _skirmish_legacy(4, [3, 3, 3])
 	bridge.snapshot_received.emit(ROOM_ID, legacy)
 	assert_eq(client.get_last_snapshot_seq(), 4)
 	assert_eq(client.get_last_snapshot()["kind"], "skirmish")
 	assert_eq((client.get_last_snapshot()["entities"] as Array).size(), 3)
-	assert_eq((log["accepted"] as Array).size(), 2)
+	assert_eq((log["accepted"] as Array).size(), 1)
 	# Stale/duplicate skirmish snapshot ignored.
 	bridge.snapshot_received.emit(ROOM_ID, legacy)
-	assert_eq((log["accepted"] as Array).size(), 2)
+	assert_eq((log["accepted"] as Array).size(), 1)
 	# Compact skirmish envelopes accepted as validated header summaries.
 	var compact: Array[Dictionary] = _compact_envelopes(5, 5)
 	assert_false(compact.is_empty())
@@ -167,10 +155,10 @@ func test_room_client_accepts_duel_legacy_skirmish_and_compact_envelopes() -> vo
 	assert_false(bool(summary["delta"]))
 	assert_false(summary.has("payload"), "compact payload bytes are not retained by DedicatedRoomClient")
 	assert_less_equal(float(summary.keys().size()), 12.0)
-	assert_eq((log["accepted"] as Array).size(), 3)
+	assert_eq((log["accepted"] as Array).size(), 2)
 	# Duplicate compact frame ignored; malformed compact frame rejected.
 	bridge.snapshot_received.emit(ROOM_ID, compact[0])
-	assert_eq((log["accepted"] as Array).size(), 3)
+	assert_eq((log["accepted"] as Array).size(), 2)
 	var malformed: Dictionary = compact[0].duplicate(true)
 	var bad_frame: PackedByteArray = malformed["f"] as PackedByteArray
 	bad_frame[1] = 99
@@ -190,10 +178,10 @@ func test_room_client_accepts_duel_legacy_skirmish_and_compact_envelopes() -> vo
 	assert_true(bool(delta_summary["delta"]))
 	assert_eq(int(delta_summary["base_seq"]), 5)
 	# Wrong room id / unknown format still rejected.
-	bridge.snapshot_received.emit("other-room", _duel_snapshot(7))
+	bridge.snapshot_received.emit("other-room", _skirmish_legacy(7, [5, 5]))
 	bridge.snapshot_received.emit(ROOM_ID, {"kind": "bogus", "seq": 8})
 	assert_eq(client.get_last_snapshot_seq(), 6)
-	assert_eq((log["accepted"] as Array).size(), 4)
+	assert_eq((log["accepted"] as Array).size(), 3)
 
 
 func test_room_client_resume_reconnect_supports_slot3_to_8() -> void:
@@ -278,13 +266,13 @@ func test_restore_room_context_supports_slots_1_to_8_and_rejects_invalid() -> vo
 	assert_eq(bad_client.get_room_id(), "")
 	assert_eq(bad_client.get_phase(), DedicatedRoomClient.Phase.DISCONNECTED)
 	assert_eq(bad_bridge.chat_history_requests, 0)
-	# Duel 2-seat context still works unchanged (phase in_room for waiting).
-	var duel_setup: Dictionary = _make_client()
-	var duel_client: DedicatedRoomClient = duel_setup["client"] as DedicatedRoomClient
-	var duel_state: Dictionary = _room_state("room-duel", 2, &"in_match")
-	duel_client.restore_room_context(duel_state, 2)
-	assert_eq(duel_client.get_local_slot(), 2)
-	assert_eq(duel_client.get_phase(), DedicatedRoomClient.Phase.IN_MATCH)
+	# 2-seat skirmish room context still restores the same way.
+	var pair_setup: Dictionary = _make_client()
+	var pair_client: DedicatedRoomClient = pair_setup["client"] as DedicatedRoomClient
+	var pair_state: Dictionary = _room_state("room-pair", 2, &"in_match")
+	pair_client.restore_room_context(pair_state, 2)
+	assert_eq(pair_client.get_local_slot(), 2)
+	assert_eq(pair_client.get_phase(), DedicatedRoomClient.Phase.IN_MATCH)
 	# Context-aware slot updates while a handed-off room context is active.
 	var ctx_setup: Dictionary = _make_client()
 	var ctx_bridge: FakeSeatBridge = ctx_setup["bridge"] as FakeSeatBridge

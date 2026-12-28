@@ -21,13 +21,11 @@ func before_each() -> void:
 	KeyBindingService.reset_action(&"toggle_help")
 	ControllerHintBar.reset_device_memory()
 	MatchSetupState.reset()
-	NetworkLaunchConfig.reset()
 
 
 func after_each() -> void:
 	ControllerHintBar.reset_device_memory()
 	MatchSetupState.reset()
-	NetworkLaunchConfig.reset()
 	GameSettings.set_save_path_override("")
 	GameSettings.load_settings(MISSING_PATH)
 	KeyBindingService.reset_action(&"toggle_help")

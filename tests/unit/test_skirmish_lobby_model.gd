@@ -146,7 +146,7 @@ func test_start_readiness_progression_and_in_match_lock() -> void:
 	var two_slot_roster: Dictionary = _roster("duel", "auto", 7, [
 		_slot("human", HOST_PEER, "Alpha", "nation.aurelith", 1), _slot("open"),
 	])
-	var room: Dictionary = _room(two_slot_roster, [_player(HOST_PEER, "Alpha", 1, false)], HOST_PEER, &"waiting", &"duel")
+	var room: Dictionary = _room(two_slot_roster, [_player(HOST_PEER, "Alpha", 1, false)], HOST_PEER, &"waiting", &"skirmish")
 	var view: Dictionary = LobbyRosterModel.build_view(room, HOST_PEER, 1)
 	var start: Dictionary = view["start"] as Dictionary
 	assert_false(bool(start["structure_ok"]))
@@ -208,7 +208,7 @@ func test_start_readiness_progression_and_in_match_lock() -> void:
 
 func test_low_seat_capacity_two_and_closed_beyond_capacity() -> void:
 	var roster: Dictionary = _roster("duel", "auto", 3, [_slot("human", HOST_PEER, "Alpha", "nation.aurelith", 1), _slot("open")])
-	var room: Dictionary = _room(roster, [_player(HOST_PEER, "Alpha", 1, false)], HOST_PEER, &"waiting", &"duel")
+	var room: Dictionary = _room(roster, [_player(HOST_PEER, "Alpha", 1, false)], HOST_PEER, &"waiting", &"skirmish")
 	var view: Dictionary = LobbyRosterModel.build_view(room, HOST_PEER, 1)
 	var slots: Array = view["slots"] as Array
 	assert_eq(slots.size(), 8)
@@ -282,7 +282,7 @@ func test_team_modes_labels_and_player_count_gating() -> void:
 		_slot("human", HOST_PEER, "Alpha", "nation.aurelith", 1),
 		_slot("human", GUEST_PEER, "Beta", "nation.ironvale", 2),
 	])
-	var two_room: Dictionary = _room(two_active_roster, [_player(HOST_PEER, "Alpha", 1, false), _player(GUEST_PEER, "Beta", 2, false)], HOST_PEER, &"waiting", &"duel")
+	var two_room: Dictionary = _room(two_active_roster, [_player(HOST_PEER, "Alpha", 1, false), _player(GUEST_PEER, "Beta", 2, false)], HOST_PEER, &"waiting", &"skirmish")
 	assert_true(bool(LobbyRosterModel.build_settings_request(two_room, &"team_mode", {"mode": "two_teams"})["ok"]))
 	var three: Dictionary = LobbyRosterModel.build_settings_request(two_room, &"team_mode", {"mode": "three_teams"})
 	assert_false(bool(three["ok"]))

@@ -52,7 +52,7 @@ func get_channel() -> StringName:
 
 
 ## Selects the active channel. TEAM is refused while the local team has no
-## ally (1v1 duel, solo skirmish).
+## ally (solo team/FTA seat).
 func set_channel(channel: StringName) -> bool:
 	var resolved: StringName = ChatPolicy.normalize_channel(channel)
 	if resolved != ChatPolicy.CHANNEL_GLOBAL and resolved != ChatPolicy.CHANNEL_TEAM:
@@ -65,8 +65,8 @@ func set_channel(channel: StringName) -> bool:
 	return true
 
 
-## Duel rooms (no roster): own slot acts as team, so 1v1 has no ally. Team
-## rooms read team ids from room_state roster/team maps when present.
+## Solo-team rooms (no shared team): own slot acts as team, so there is no
+## ally. Team rooms read team ids from room_state roster/team maps when present.
 func get_local_team_id() -> int:
 	if _team_override >= 0:
 		return _team_override

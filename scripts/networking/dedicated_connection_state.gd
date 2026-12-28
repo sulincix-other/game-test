@@ -1,6 +1,7 @@
 class_name DedicatedConnectionState
 extends RefCounted
-## Tiny static hand-off between the server browser and the dedicated duel scene.
+## Tiny static hand-off between the online room scenes (browser, skirmish
+## lobby and network match).
 ##
 ## The ENet peer lives on the SceneTree's MultiplayerAPI, so it survives a
 ## `change_scene_to_file`; this state only carries the lobby/room context the
@@ -19,7 +20,7 @@ static var local_slot: int = 0
 static var room_state: Dictionary = {}
 static var connected_before_scene_change: bool = false
 ## Reconnect token issued by the server for the current seat. Kept across
-## scene changes so the duel client can auto-resume after a transport drop.
+## scene changes so the client can auto-resume after a transport drop.
 static var reconnect_token: String = ""
 
 
@@ -51,13 +52,13 @@ static func clear_token() -> void:
 	reconnect_token = ""
 
 
-## True when a room context was handed off from the browser scene (2-seat duel
-## or 2..8-seat skirmish room).
+## True when a room context was handed off from a previous scene (2..8-seat
+## skirmish room).
 static func has_room_context() -> bool:
 	return not room_id.is_empty() and local_slot >= 1 and local_slot <= MatchRoster.MAX_SLOTS
 
 
-## Stores the context before transitioning into the duel/skirmish match scene.
+## Stores the context before transitioning into the skirmish lobby/match scene.
 static func remember_room(state: Dictionary, slot: int) -> void:
 	room_state = state.duplicate(true)
 	room_id = String(state.get("room_id", ""))

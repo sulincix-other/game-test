@@ -3,7 +3,7 @@ extends "res://tests/framework/test_case.gd"
 ## real DedicatedServer + RoomRegistry + RecordingBridge (no ENet transport):
 ## 8-seat kick/transfer/rejoin cooldown/disconnect, drain notices & rejection/
 ## close, metrics counters, capped audit log, privacy log output and the
-## extracted room lifecycle (duel start/command/snapshot/forfeit).
+## extracted room lifecycle (skirmish start/command/snapshot/forfeit).
 
 const LOG_DIR: String = "/tmp/opencode/ops_integration_test"
 
@@ -293,44 +293,54 @@ func test_drain_rejects_new_rooms_keeps_existing_and_closes_with_reason() -> voi
 	await cleanup_root_nodes()
 
 
-func test_duel_room_flow_metrics_commands_snapshots_and_forfeit() -> void:
+func test_skirmish_room_flow_metrics_commands_snapshots_and_forfeit() -> void:
 	var ctx: Dictionary = _build_server([401, 402])
 	var server: DedicatedServer = ctx["server"] as DedicatedServer
 	var bridge: RecordingBridge = ctx["bridge"] as RecordingBridge
 	var registry: RoomRegistry = ctx["registry"] as RoomRegistry
-	bridge.create_room_requested.emit(401, "Duel Ops")
+	bridge.create_room_requested.emit(401, "Skirmish Ops")
 	bridge.join_room_requested.emit(402, "room-1")
 	bridge.sent.clear()
 	bridge.ready_requested.emit(401, true)
 	bridge.ready_requested.emit(402, true)
 	assert_eq(String(registry.get_room("room-1")["state"]), "in_match")
-	var sim: DuelRoomSimulation = server.get_simulation("room-1")
-	assert_not_null(sim, "duel room starts a DuelRoomSimulation")
+	assert_eq(String(registry.get_room("room-1")["mode"]), "skirmish")
+	var sim: SkirmishRoomSimulation = server.get_skirmish_simulation("room-1")
+	assert_not_null(sim, "room starts a SkirmishRoomSimulation")
 	assert_eq(server.get_metrics()["matches_started"], 1)
 	assert_eq(server.get_metrics()["rooms_in_match"], 1)
 	assert_eq(server.get_metrics()["simulations"], 1)
-	# Accepted duel intent + rejected intents feed counters.
-	server._on_move_requested(401, Vector3(2.0, 0.0, 0.0))
+	# Accepted skirmish intent + rejected intents feed counters.
+	server._on_skirmish_command_requested(401, {"request_id": 1, "action": &"stop", "entity_ids": [1]})
 	assert_eq(server.get_metrics()["commands_accepted"], 1)
-	server._on_move_requested(999, Vector3.ZERO)
-	server._on_skirmish_command_requested(401, {"action": &"stop"})
-	assert_eq(server.get_metrics()["commands_rejected"], 2)
-	# Advancing the simulation emits snapshots to both peers through the bridge.
+	_add_peer(ctx, 403, "Outsider")
+	bridge.register_peer(403)
+	server._on_skirmish_command_requested(403, {"request_id": 1, "action": &"stop", "entity_ids": [1]})
+	assert_eq(server.get_metrics()["commands_rejected"], 1)
+	# Advancing the simulation emits compact per-viewer snapshots to both peers.
 	if sim != null:
 		sim.advance(0.12)
 	assert_true(int(server.get_metrics()["snapshots_sent"]) >= 2, "snapshots streamed to both peers")
-	assert_true(_calls(bridge, "room_snapshot", 401).size() >= 1)
-	assert_true(_calls(bridge, "room_snapshot", 402).size() >= 1)
+	var snap_401: Array[Dictionary] = _calls(bridge, "room_snapshot", 401)
+	var snap_402: Array[Dictionary] = _calls(bridge, "room_snapshot", 402)
+	assert_true(snap_401.size() >= 1 and snap_402.size() >= 1)
+	if not snap_401.is_empty():
+		var hdr: Dictionary = SkirmishWire.validate_envelope((snap_401[0] as Dictionary)["snapshot"] as Dictionary)
+		assert_false(hdr.is_empty(), "streamed frame is a strict compact envelope")
+		assert_eq(int(hdr["viewer"]), 1)
 	# Explicit leave mid-match forfeits: opponent gets the result, sim freed.
 	bridge.leave_room_requested.emit(402)
 	var ended: Array[Dictionary] = _calls(bridge, "room_match_ended", 401)
 	assert_eq(ended.size(), 1)
 	assert_eq(int((ended[0] as Dictionary)["winner_slot"]), 1)
+	assert_false(SkirmishSnapshot.parse((ended[0] as Dictionary)["final_snapshot"]).is_empty(), "final snapshot is a strict skirmish snapshot")
 	assert_eq(server.get_simulation_count(), 0)
 	assert_eq(String(registry.get_room("room-1")["state"]), "waiting")
 	assert_eq(registry.get_connected_peers("room-1"), [401] as Array[int])
 	assert_eq(server.get_metrics()["leaves"], 1)
 	assert_eq(server.get_metrics()["simulations"], 0)
+	server._on_skirmish_command_requested(401, {"request_id": 2, "action": &"stop", "entity_ids": [1]})
+	assert_eq(server.get_metrics()["commands_rejected"], 2, "waiting-room command rejected")
 	var events: Array[String] = _audit_events(server)
 	assert_true(events.has("match_started"))
 	assert_true(events.has("room_leave"))

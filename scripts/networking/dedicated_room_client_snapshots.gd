@@ -2,7 +2,6 @@ class_name DedicatedRoomClientSnapshots
 extends RefCounted
 ## Pure snapshot acceptance helpers for [DedicatedRoomClient] (keeps the room
 ## client file small and seat-agnostic). Accepts:
-## - legacy duel snapshots (`DuelSnapshot.parse`, 2 seats);
 ## - legacy full skirmish snapshots (`SkirmishSnapshot.parse`, kind "skirmish")
 ##   used for resume/reconnect/final results and stored as resume snapshots;
 ## - compact skirmish envelopes (`SkirmishSnapshot.parse_wire`, kind
@@ -10,7 +9,6 @@ extends RefCounted
 ##   the binary payload (the [SkirmishRoomClient] mirror owns chunk reassembly
 ##   and delta application for those frames).
 
-const FORMAT_DUEL: StringName = &"duel"
 const FORMAT_SKIRMISH: StringName = &"skirmish"
 const FORMAT_SKIRMISH_COMPACT: StringName = &"skirmish2"
 
@@ -44,10 +42,7 @@ static func parse(raw: Variant) -> Dictionary:
 			"seq": int(parsed_skirmish["seq"]),
 			"snapshot": parsed_skirmish,
 		}
-	var parsed_duel: Dictionary = DuelSnapshot.parse(source)
-	if parsed_duel.is_empty():
-		return {}
-	return {"format": FORMAT_DUEL, "seq": int(parsed_duel["seq"]), "snapshot": parsed_duel}
+	return {}
 
 
 ## Small copy of validated compact header metadata (drops the binary payload).
@@ -77,6 +72,6 @@ static func is_compact_skirmish(result: Dictionary) -> bool:
 	return (result.get("format", &"") as StringName) == FORMAT_SKIRMISH_COMPACT
 
 
-## Seat bounds shared by duel (1..2) and skirmish (1..8) reconnect/restore paths.
+## Seat bounds shared by skirmish room (1..8) reconnect/restore paths.
 static func is_valid_seat(slot: int) -> bool:
 	return slot >= 1 and slot <= MatchRoster.MAX_SLOTS

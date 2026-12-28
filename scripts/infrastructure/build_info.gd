@@ -13,7 +13,7 @@ extends RefCounted
 const VERSION_SETTING: String = "application/config/version"
 const BUILD_LABEL_SETTING: String = "bannerfall/build_label"
 const VERSION_FALLBACK: String = "0.0.0"
-const BUILD_LABEL: String = "prototype"
+const BUILD_LABEL: String = "release"
 const COMMIT_FALLBACK: String = "dev"
 const COMMIT_ENV: String = "BANNERFALL_BUILD_COMMIT"
 const DEDICATED_SERVER_FEATURE: String = "dedicated_server"
@@ -23,13 +23,13 @@ static var _commit_cache: String = ""
 static var _commit_resolved: bool = false
 
 
-## Project version, e.g. "0.1.0".
+## Project version, e.g. "1.0.0".
 static func version() -> String:
 	var raw: String = str(ProjectSettings.get_setting(VERSION_SETTING, VERSION_FALLBACK)).strip_edges()
 	return raw if not raw.is_empty() else VERSION_FALLBACK
 
 
-## Release channel or milestone label, e.g. "prototype".
+## Release channel or milestone label, e.g. "release".
 static func build_label() -> String:
 	var raw: String = str(ProjectSettings.get_setting(BUILD_LABEL_SETTING, BUILD_LABEL)).strip_edges()
 	return raw if not raw.is_empty() else BUILD_LABEL
@@ -59,13 +59,13 @@ static func is_exported_build() -> bool:
 	return OS.has_feature("template")
 
 
-## Compact version label for the main menu top bar, e.g. "PROTOTYPE  ·  v0.1.0".
+## Compact version label for the main menu top bar, e.g. "RELEASE  ·  v1.0.0".
 static func menu_version_text() -> String:
 	return "%s  ·  v%s" % [build_label().to_upper(), version()]
 
 
 ## One-line stamp for logs and release smoke, e.g.
-## "Bannerfall v0.1.0 (prototype) | Godot 4.8.stable.official.6b1d9928d | commit dev".
+## "Bannerfall v1.0.0 (release) | Godot 4.8.stable.official.6b1d9928d | commit dev".
 static func summary() -> String:
 	return "Bannerfall v%s (%s) | Godot %s | commit %s" % [
 		version(), build_label(), godot_version(), commit_short(),

@@ -565,14 +565,14 @@ func test_bridge_sanitizer_settings_room_summary_and_chat_entries() -> void:
 	assert_eq(first["player_count"], 0)
 	assert_eq(first["host_peer_id"], 0)
 	assert_eq(first["created_order"], 0)
-	assert_eq(first["size_id"], "duel")
+	assert_eq(first["size_id"], "duel", "invalid size falls back to valid 2-player map size")
 	assert_eq(first["starting_age_id"], "bad")
 	assert_eq(first["map_type_id"], "x".repeat(32))
 	assert_eq(first["player_names"], ["A".repeat(24), "Player", "B C", "D E"] as Array)
 	var second: Dictionary = cleaned_list[1] as Dictionary
 	assert_eq(second["room_id"], "room-4")
 	assert_eq(second["state"], &"waiting")
-	assert_eq(second["mode"], &"duel")
+	assert_eq(second["mode"], &"skirmish")
 	var third: Dictionary = cleaned_list[2] as Dictionary
 	assert_eq(third["room_id"], "room-5")
 	assert_eq(third["state"], &"waiting")
@@ -852,9 +852,9 @@ func test_names_rooms_reconnect_pause_and_transport_guard_hardening() -> void:
 		)
 
 
-# --- Dedicated config, duel bridge, ack limiter, random wire mutations ---------
+# --- Dedicated config, ack limiter, random wire mutations ----------------------
 
-func test_dedicated_config_duel_bridge_ack_limiter_and_random_corpus() -> void:
+func test_dedicated_config_ack_limiter_and_random_corpus() -> void:
 	var defaults := DedicatedServerConfig.from_user_args(PackedStringArray([
 		"--port=0", "--max-rooms=-1", "--max-players=999", "--ready-file=",
 		"--reconnect-timeout=nan", "--server-name=\u0085\u202e",
@@ -900,20 +900,6 @@ func test_dedicated_config_duel_bridge_ack_limiter_and_random_corpus() -> void:
 		assert_eq(ready_file.get_as_text(), "ready port=7123 max_rooms=8\n")
 		ready_file.close()
 	DirAccess.remove_absolute(ready_path)
-
-	# Legacy duel bridge validates snapshots before touching transport.
-	var duel_bridge := DuelNetworkBridge.new()
-	assert_eq(duel_bridge.request_move(Vector3(NAN, 0.0, 0.0)), ERR_UNCONFIGURED)
-	assert_eq(duel_bridge.send_snapshot(7, {}), ERR_INVALID_PARAMETER)
-	assert_eq(duel_bridge.send_snapshot(7, {"seq": 1}), ERR_INVALID_PARAMETER)
-	assert_eq(duel_bridge.send_snapshot(7, _valid_snapshot()), ERR_INVALID_PARAMETER)
-	var valid_duel: Dictionary = DuelSnapshot.build(1, [
-		DuelSnapshot.make_hero_entry(1, Vector3.ZERO, 0.0, 100.0),
-		DuelSnapshot.make_hero_entry(2, Vector3.ONE, 0.0, 100.0),
-	])
-	assert_eq(duel_bridge.send_snapshot(7, valid_duel), ERR_UNCONFIGURED)
-	assert_eq(duel_bridge.send_snapshot(999, valid_duel), ERR_UNCONFIGURED)
-	duel_bridge.free()
 
 	# Dedicated server acks are throttled at ACK_REQUESTS_PER_SECOND per peer
 	# and refill after the 1s window; unknown/invalid acks fail closed.

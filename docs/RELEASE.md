@@ -1,6 +1,6 @@
 # Release, Export & Packaging
 
-This document covers producing, versioning, smoke-testing and publishing Bannerfall builds. Current version: **0.1.0** (`prototype`), engine **Godot 4.8 stable** (verified with `4.8.stable.official.6b1d9928d`). Historical truth reset 2026-12-28 against HEAD `5aa0160` (scorecard rev 50, 88.0/100); release commands/artifacts remain current, while project status/counts are synced in `README.md`/`KNOWN_LIMITATIONS.md` against HEAD `d3eca32` (runtime/data through `66650da`, scorecard Rev 61 91.4/100). Companion docs: [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) (artifact matrix, checksums, CI release workflow, rollback), [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) (gate + sign-off log), [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), [`CHANGELOG.md`](CHANGELOG.md), evidence in [`integration/release_readiness.md`](integration/release_readiness.md).
+This document covers producing, versioning, smoke-testing and publishing Bannerfall builds. Current version: **1.0.0** (`release`), engine **Godot 4.8 stable** (verified with `4.8.stable.official.6b1d9928d`). Release docs are synced against committed HEAD `b9aa354` (scorecard **Rev 67 — 92.8/100**, 40 categories, weighted 92.75); runtime/export/clean-clone evidence is historical `5aa0160` (2026-12-28) and was not repeated at `b9aa354` in this release-docs pass — rerun the checklist before tagging `v1.0.0`. Companion docs: [`RELEASE_NOTES_1.0.0.md`](RELEASE_NOTES_1.0.0.md), [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) (artifact matrix, checksums, CI release workflow, rollback), [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) (gate + sign-off log), [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), [`CHANGELOG.md`](CHANGELOG.md), evidence in [`integration/release_readiness.md`](integration/release_readiness.md) (historical release-engineering audit).
 
 ## 1. Requirements
 
@@ -8,31 +8,32 @@ This document covers producing, versioning, smoke-testing and publishing Bannerf
 - Export templates matching the engine version exactly: `$XDG_DATA_HOME/godot/export_templates/4.8.stable/` (default `~/.local/share/godot/export_templates/4.8.stable/`). Templates for another version (e.g. `4.1.3.stable`) cannot export 4.8 projects.
 - `bash`, `coreutils` (`stat`, `du`, `timeout`, `unzip`, `curl`, `sha256sum` or `shasum`), `python3` (optional, only picks a free TCP port for smoke).
 - Release builds write to `build/` (git-ignored); logs go to `build/logs/`; checksum manifest to `build/release/`. Templates/exported binaries/PCKs are never committed. `.gitignore` excludes `.godot/`, `build/`, `dist/`, exported binary names, `*.pck`, logs, editor noise.
-- No third-party assets/addons at HEAD (`docs/ASSET_CREDITS.md`): procedural models (126 keys), synthesized audio, self-authored SVG cursors only.
+- No third-party assets/addons at committed HEAD (`docs/ASSET_CREDITS.md`): procedural models (126 keys), synthesized audio, self-authored SVG cursors only.
 
 ## 2. Versioning policy, changelog & build stamp
 
-**Versioning:** Bannerfall uses **SemVer-style pre-release numbering** during the prototype: `MAJOR.MINOR.PATCH` with label `prototype` (shown `PROTOTYPE · v0.1.0`). While `MAJOR == 0` the game is pre-release: minor bumps (`0.x.0`) mark milestone/wave drops, patch bumps (`0.x.y`) mark verified fix/truth releases; breaking data-format/protocol changes may occur without a major bump. Current `project.godot` `config/version` stays **0.1.0** until the first tagged release; post-baseline work is tracked under `[Unreleased]` in `docs/CHANGELOG.md` (completed items are added there when landed/verified; do not bump version for unreleased commits). Release commits should be tagged `vX.Y.Z-prototype`; **no tags exist yet** at HEAD `5aa0160`.
+**Versioning:** Bannerfall uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) for product releases. **1.0.0** is the first product release (2026-12-31): no pre-release suffix, build label `release`, shown as `RELEASE  ·  v1.0.0`. Post-1.0 rules: breaking data-format/protocol or player-facing compatibility changes bump `MAJOR`; new content/features bump `MINOR`; verified fixes bump `PATCH` (pre-release suffixes such as `-rc.1` are allowed before a tagged release). `project.godot` `config/version` is **1.0.0**; completed post-1.0 work is tracked under `[Unreleased after 1.0.0]` in `docs/CHANGELOG.md` (do not bump version for unreleased commits). Recommended release tag: **`v1.0.0`**; **no git tags exist at HEAD `b9aa354`** (tagging/pushing is an owner action).
 
-**Changelog policy:** Keep a Changelog-style sections (`Added`/`Changed`/`Fixed`/`Known limitations`/`Verification`) with commit hashes and dated truth entries; one `[Unreleased]` section for work after the last recorded version; move to a version heading only when a release is cut and verified. Never claim uncommitted/in-progress work (e.g. command-layer/security/lobby workstreams in the working tree) as landed.
+**Changelog policy:** Keep a Changelog-style sections (`Added`/`Changed`/`Fixed`/`Known limitations`/`Verification`) with commit hashes and dated truth entries; one current `[Unreleased after 1.0.0]` section plus the latest released heading (`[1.0.0] — 2026-12-31`); historical pre-1.0 wave entries stay below as history. Move items to a version heading only when a release is cut and verified. Never claim uncommitted/in-progress worktree work (including active AI/UI waves) as landed.
 
 **Bump checklist (all in one release commit):**
-1. `project.godot` → `application/config/version` (`config/version`).
-2. `export_presets.cfg` → Windows preset `application/file_version` / `application/product_version` (`0.1.0.0` form; Linux presets carry no resource metadata because `modify_resources=false`).
-3. `tests/unit/test_release_config.gd` → `EXPECTED_VERSION`.
-4. `docs/RELEASE.md` (this document), `docs/RELEASE_ARTIFACTS.md` if artifact policy changes, `README.md` status/version, `docs/CHANGELOG.md` new entry (date, version, commit, verification results), `docs/RELEASE_CHECKLIST.md` sign-off log.
-5. Re-run import, targeted `test_release_config` + `test_main_menu`, `tools/export_all.sh`, `tools/release_manifest.sh`, `SMOKE_REBUILD=0 tools/release_smoke.sh`, and record evidence.
+1. `project.godot` → `application/config/version` (`config/version`) and product `config/description`.
+2. `export_presets.cfg` → Windows preset `application/file_version` / `application/product_version` (`1.0.0.0` form; Linux presets carry no resource metadata because `modify_resources=false`).
+3. `scripts/infrastructure/build_info.gd` → `BUILD_LABEL` / doc examples if the channel changes; `scenes/menus/main_menu.tscn` fallback `VersionLabel`/`SubtitleLabel`.
+4. `tests/unit/test_release_config.gd` → `EXPECTED_VERSION` (+ `EXPECTED_WINDOWS_VERSION`) and docs expectations; `tests/unit/test_main_menu.gd` version/subtitle expectation if wording changes.
+5. `docs/RELEASE.md` (this document), `docs/RELEASE_ARTIFACTS.md` if artifact policy changes, `docs/RELEASE_NOTES_<version>.md`, `README.md` status/version, `docs/CHANGELOG.md` new entry (date, version, commit, verification results), `docs/RELEASE_CHECKLIST.md` sign-off log, `docs/KNOWN_LIMITATIONS.md` truth refresh.
+6. Re-run import, targeted `test_release_config` + `test_main_menu`, validator/hygiene as applicable, `tools/export_all.sh`, `tools/release_manifest.sh`, `SMOKE_REBUILD=0 tools/release_smoke.sh` (or full `tools/release_smoke.sh`), and record evidence.
 
 **Build stamp:** `BuildInfo` (`scripts/infrastructure/build_info.gd`) is the read-only source for version metadata:
 
-| Field | Source | Example |
+| Field | Source | Example (1.0.0) |
 |---|---|---|
-| Version | `ProjectSettings` `application/config/version` | `0.1.0` |
-| Build label | `bannerfall/build_label` setting when present, else constant `BUILD_LABEL` (`prototype`) | `prototype` |
+| Version | `ProjectSettings` `application/config/version` (fallback `0.0.0`) | `1.0.0` |
+| Build label | `bannerfall/build_label` setting when present, else constant `BUILD_LABEL` (`release`) | `release` |
 | Engine | `Engine.get_version_info().string` | `4.8.stable.official.6b1d9928d` |
-| Commit | `BANNERFALL_BUILD_COMMIT` env var (normalized lowercase hex 4–40 chars), else `git rev-parse --short HEAD` when `.git` exists, else `dev` | `5aa0160` / `dev` |
+| Commit | `BANNERFALL_BUILD_COMMIT` env var (normalized lowercase hex 4–40 chars), else `git rev-parse --short HEAD` when `.git` exists, else `dev` | `b9aa354` / `dev` |
 
-- Main menu top-bar `VersionLabel` uses `BuildInfo.menu_version_text()` (`PROTOTYPE  ·  v0.1.0`); `BuildInfo.summary()` renders `Bannerfall v0.1.0 (prototype) | Godot <engine> | commit <commit>`.
+- Main menu top-bar `VersionLabel` uses `BuildInfo.menu_version_text()` (`RELEASE  ·  v1.0.0`) and falls back to the same text in `main_menu.tscn`; `BuildInfo.summary()` renders `Bannerfall v1.0.0 (release) | Godot <engine> | commit <commit>`.
 - Export scripts export `BANNERFALL_BUILD_COMMIT` from git when available; exported binaries contain no `.git`, so at runtime they report `dev` unless `BANNERFALL_BUILD_COMMIT` is set in the environment. `tools/release_manifest.sh` records the export commit in `BUILD_INFO.txt`.
 - `BuildInfo.is_dedicated_server_build()` checks the `dedicated_server` feature tag; `is_exported_build()` checks `template`. Tests call `BuildInfo.reset_cache()` after env changes.
 
@@ -41,7 +42,7 @@ This document covers producing, versioning, smoke-testing and publishing Bannerf
 | Preset | Platform | Output | Notes |
 |---|---|---|---|
 | `Linux Client` | `Linux` x86_64 | `build/Bannerfall.x86_64` | Single file, embedded PCK, runnable, main scene `res://scenes/menus/main_menu.tscn` |
-| `Windows Client` | `Windows Desktop` x86_64 | `build/Bannerfall.exe` | Single file, embedded PCK, `application/modify_resources=false` (no embedded icon/version resources, no `rcedit`), `runnable=false` |
+| `Windows Client` | `Windows Desktop` x86_64 | `build/Bannerfall.exe` | Single file, embedded PCK, `application/modify_resources=false` (no embedded icon/version resources, no `rcedit`; preset declares `file_version`/`product_version` `1.0.0.0` but Godot ignores them while resource modification is off), `runnable=false` |
 | `Linux Dedicated Server` | `Linux` x86_64 | `build/BannerfallServer.x86_64` | Single file, embedded PCK, `dedicated_server=true`, `custom_features="dedicated_server"` |
 
 Common settings: `export_filter="all_resources"`, `script_export_mode=2`, PCK encryption off, no custom templates, `binary_format/architecture="x86_64"`, `binary_format/embed_pck=true`. `exclude_filter="tests/*,docs/*,tools/*,source_archives/*,*.md,AGENTS.md,export_presets.cfg"` — tests/docs/tools/markdown are not shipped; `data/`, `scenes/`, `scripts/`, `assets/`, `project.godot`/compiled `project.binary` are kept. `application/run/main_scene` is **not** a Godot 4.8 export option; the dedicated-server build carries the `dedicated_server` feature tag and `MainMenu.apply_launch_args()` routes straight to `res://scenes/server/dedicated_server.tscn`, so its user args go directly to `DedicatedServerConfig`.
@@ -80,7 +81,7 @@ tools/export_windows.sh
 tools/export_dedicated_server.sh
 tools/export_all.sh server
 
-# Checksums + BUILD_INFO.txt -> build/release/
+# Checksums + BUILD_INFO.txt -> build/release/ (version 1.0.0, label release)
 tools/release_manifest.sh
 (cd build && sha256sum -c release/SHA256SUMS)
 
@@ -111,9 +112,9 @@ Each export script: resolves project root from its location, reads version/commi
 ./build/BannerfallServer.x86_64 --headless -- --port=7000 --max-rooms=16 --max-players=8 --ready-file=/tmp/bannerfall_ready --verbose
 ```
 
-Dedicated server user args (`DedicatedServerConfig`): `--port=N` (1024–65535, default 7000), `--max-rooms=M` (1–64, default 16), `--max-players=K` / `--max-players-per-room=K` (2–8, default 8), `--server-name=NAME` (≤32 sanitized), `--ready-file=PATH` (atomically writes `ready port=<p> max_rooms=<n>` after bind), `--reconnect-timeout=SECONDS` (default 60, clamped 5–300), `--verbose`. Bind failure exits 1. See `docs/DEDICATED_SERVER.md`; server hosts skirmish rooms (2–8 seats) reachable from **Multiplayer** browser plus legacy 1v1 duel rooms for compatibility/tests.
+Dedicated server user args (`DedicatedServerConfig`): `--port=N` (1024–65535, default 7000), `--max-rooms=M` (1–64, default 16), `--max-players=K` / `--max-players-per-room=K` (2–8, default 8), `--server-name=NAME` (≤32 sanitized), `--ready-file=PATH` (atomically writes `ready port=<p> max_rooms=<n>` after bind), `--reconnect-timeout=SECONDS` (default 60, clamped 5–300), `--kick-cooldown=SECONDS` (0–60, default 3, transient peer-id advisory), `--log-file=PATH` / `DEDICATED_LOG_FILE` (optional redacted event log), `--log-max-bytes`, `--log-max-backups`, `--verbose`. Bind failure exits 1. See `docs/DEDICATED_SERVER.md`; server hosts **skirmish rooms (2–8 seats)** reachable from **Multiplayer** browser. **1.0.0 is Skirmish-only:** legacy 1v1 duel mode/rooms and their legacy code/scenes/UI/tests are removed in the 1.0.0 productization wave.
 
-**Windows artifact:** `build/Bannerfall.exe` is a Windows x86_64 PE32+ GUI executable (embedded PCK). Run on Windows 10/11 x86_64; user arguments use the same `--` convention. It **cannot be executed on this Linux host** (no Wine); Windows runtime verification is a separate gate (§9/§10, `release.yml` advisory job, `RELEASE_CHECKLIST.md` §6).
+**Windows artifact:** `build/Bannerfall.exe` is a Windows x86_64 PE32+ GUI executable (embedded PCK). Run on Windows 10/11 x86_64; user arguments use the same `--` convention. It **cannot be executed on this Linux host** (no Wine); Windows runtime verification is a separate gate (§9/§10, `release.yml` advisory job, `RELEASE_CHECKLIST.md` §6). Because `application/modify_resources=false`, the `.exe` has no embedded icon/version resource despite the preset's `1.0.0.0` metadata fields.
 
 ## 7. Release smoke test
 
@@ -129,21 +130,21 @@ With matching templates installed, the script:
 4. Fails if any process exits non-zero or logs `SCRIPT ERROR`, `ERROR:`, `Parse Error`, `Compile Error`, `Failed to load`. Warnings (e.g. `WARNING: 2 ObjectDB instances were leaked at exit`) are counted/printed but do not fail.
 5. Prints `[PASS]`/`[FAIL]` lines, artifact sizes (incl. `Bannerfall.exe` presence note, never executed here) and log dir `build/logs/`.
 
-**Observed clean-checkout smoke (2026-12-28, fresh clone of HEAD `5aa0160` at `/tmp/opencode/release_artifacts/clean_checkout`, `SMOKE_REBUILD=0` after `tools/export_all.sh`):**
+**Observed clean-checkout smoke (2026-12-28, fresh clone of historical HEAD `5aa0160` at `/tmp/opencode/release_artifacts/clean_checkout`, `SMOKE_REBUILD=0` after `tools/export_all.sh`; not repeated at `b9aa354`):**
 - `[PASS] exported client main menu (exit 0, 45 frames, 0 errors, 1 warning line(s))`
 - `[PASS] exported client skirmish (exit 0, 180 frames, 0 errors, 1 warning line(s))`
 - `[PASS] exported dedicated server (ready 'ready port=33185 max_rooms=2' on port 33185, process alive until stopped, 0 errors)`
-- `RELEASE SMOKE PASSED`, exit 0. Artifacts: `Bannerfall.x86_64` 81,502,056 B; `BannerfallServer.x86_64` 81,502,136 B; `Bannerfall.exe` 110,218,856 B; checksums 3× OK. (The 1 warning line per client boot is the known headless `2 ObjectDB instances were leaked at exit` message; warnings are not failures.)
+- `RELEASE SMOKE PASSED`, exit 0. Historical artifact sizes: `Bannerfall.x86_64` 81,502,056 B; `BannerfallServer.x86_64` 81,502,136 B; `Bannerfall.exe` 110,218,856 B; checksums 3× OK. (The 1 warning line per client boot is the known headless `2 ObjectDB instances were leaked at exit` message; warnings are not failures.)
 
 **Missing-templates fallback:** prints template install help, runs headless import → `--export-pack "Linux Client" build/Bannerfall.pck` → PCK boot via editor binary `--main-pack` (menu + skirmish) → project dedicated server scene on free port; reports result and exits **3** so callers distinguish partial verification from a passing packaged smoke. `Windows Client` is exported by `tools/export_windows.sh`/`export_all.sh` but never executed by the Linux smoke script.
 
 ## 8. Clean checkout verification
 
-Verified 2026-12-28 on a fresh local clone of HEAD `5aa0160` under `/tmp/opencode/release_artifacts/clean_checkout` with no `.godot/` or `build/` directory (`docs/integration/release_readiness.md` has exact logs/commands):
+Verified 2026-12-28 on a fresh local clone of historical HEAD `5aa0160` under `/tmp/opencode/release_artifacts/clean_checkout` with no `.godot/` or `build/` directory (`docs/integration/release_readiness.md` has exact logs/commands). **Not repeated at 1.0.0 HEAD `b9aa354`** — rerun before tagging:
 
 ```bash
-git clone /home/a/test/game /tmp/opencode/release_artifacts/clean_checkout
-cd /tmp/opencode/release_artifacts/clean_checkout
+git clone /home/a/test/game /tmp/opencode/release_clean
+cd /tmp/opencode/release_clean
 timeout 120 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --import   # exit 0, 0 error lines
 timeout 60  /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --quit-after 30  # exit 0, 0 errors, only 2-ObjectDB warning
 tools/export_all.sh
@@ -154,49 +155,51 @@ SMOKE_REBUILD=0 tools/release_smoke.sh
 
 The README quick-start block uses the same clean-checkout import/boot/skirmish/dedicated-server/export/manifest/smoke commands.
 
-## 9. Cross-platform matrix and packaging decisions
+## 9. Cross-platform support matrix and packaging decisions (1.0.0)
 
-| Platform | Preset/build | Runtime verification | Policy |
+| Platform | Preset/build | Runtime verification | 1.0.0 policy |
 |---|---|---|---|
-| Linux x86_64 client | `Linux Client` → `build/Bannerfall.x86_64` | Exported + headless menu/skirmish smoke **PASS** (clean clone, 2026-12-28) | Primary verified target for v0.1.0 prototype |
-| Linux x86_64 dedicated server | `Linux Dedicated Server` → `build/BannerfallServer.x86_64` | Exported + headless ready-file/ENet bind/alive smoke **PASS** | Supported for LAN/self-hosted rooms; no admin/ops hardening yet |
-| Windows x86_64 client | `Windows Client` → `build/Bannerfall.exe` | Exported with official 4.8 template; **runtime smoke NOT run locally** (no Wine/Windows host); advisory `windows-smoke` job in `release.yml` untested | Exportable preview artifact only until a real Windows host/CI run passes; do not label Windows "verified" before then |
-| macOS | No preset | Not built | Out of scope for v0.1.0; would need macOS template, universal/arch packaging, Developer ID signing + notarization, runtime smoke |
+| Linux x86_64 client | `Linux Client` → `build/Bannerfall.x86_64` | Exported + headless menu/skirmish smoke **PASS** historically at `5aa0160` (2026-12-28); not rerun at `b9aa354` | **Primary supported release target**; rerun clean-checkout smoke before tagging |
+| Linux x86_64 dedicated server | `Linux Dedicated Server` → `build/BannerfallServer.x86_64` | Exported + headless ready-file/ENet bind/alive smoke **PASS** historically at `5aa0160` | **Supported for LAN/self-hosted community rooms**; no auth/TLS/per-IP limits/admin console (see `KNOWN_LIMITATIONS.md`) |
+| Windows x86_64 client | `Windows Client` → `build/Bannerfall.exe` | Exported with official 4.8 template; **runtime smoke NOT run locally** (no Wine/Windows host); advisory `windows-smoke` job in `release.yml` has no recorded pass | **Unsigned portable export, runtime-unverified**; do not label Windows verified before a recorded real-host/CI pass |
+| macOS | No preset | Not built | Out of scope for 1.0.0; needs macOS template, universal/arch packaging, Developer ID signing + notarization, runtime smoke |
 | Consoles | No preset | Not built | Out of scope; architecture does not block later porting, no SDK/certification planned |
 
-- **Windows metadata:** `application/modify_resources=false` keeps CLI exports deterministic on Linux without `rcedit`; Godot ignores other `application/*` metadata options when resource modification is off, so icon/version resources are **not** embedded even though `application/product_name`/`file_description`/version options exist. To embed them: install `rcedit`, point Godot's `rcedit` editor setting at it, set `application/modify_resources=true` in the `Windows Client` preset options, re-export.
-- **Installer / code signing / notarization / auto-updater / crash reporter / storefront packaging:** **not implemented; explicitly deferred/out of scope for v0.1.0 prototype.** Ship unsigned portable binaries; no installer, no Authenticode/Linux signing, no macOS notarization, no auto-updater/crash reporter. Full rationale, risk and revisit steps are in [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) §4. Revisit before public downloadable release: Windows runtime smoke pass + `rcedit` metadata decision + distribution format (zip vs installer) + cost/custody decision for a code-signing certificate stored only in CI secrets. macOS requires preset + Developer ID/notarization; Linux may add a tarball/AppImage/Flatpak wrapper if needed.
-- **Backup/rollback:** builds are reproducible from a commit + matching Godot 4.8 templates (`BUILD_INFO.txt`/`BANNERFALL_BUILD_COMMIT` stamp the commit); `build/` is git-ignored and not a source of truth. Keep previous release artifacts + checksums externally; rollback = redeploy previous tagged commit/artifact + matching server binary. No database/persistent server state (rooms/tokens/chat in-memory; client settings in `user://settings.cfg`, `keybinds.cfg`, `onboarding.cfg`, `guided_tutorial.cfg`). Release commits should be tagged; no tags existed at HEAD. Details: `RELEASE_ARTIFACTS.md` §5.
+- **Windows metadata:** `application/modify_resources=false` keeps CLI exports deterministic on Linux without `rcedit`; Godot ignores other `application/*` metadata options when resource modification is off, so icon/version resources are **not** embedded even though `application/product_name`/`file_description`/`file_version`/`product_version` (`1.0.0.0`) options exist. To embed them: install `rcedit`, point Godot's `rcedit` editor setting at it, set `application/modify_resources=true` in the `Windows Client` preset options, re-export.
+- **Installer / code signing / notarization / auto-updater / crash reporter / storefront packaging:** **not implemented; explicitly deferred for 1.0.0.** Distribution is a **portable unsigned release** (standalone binaries + `SHA256SUMS` + `BUILD_INFO.txt`); no installer, no Authenticode/Linux signing, no macOS notarization, no auto-updater/crash reporter/storefront upload. Full rationale, risk and revisit steps are in [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) §4. Post-1.0 roadmap: Windows runtime smoke pass + `rcedit` metadata decision + distribution format (zip vs installer) + cost/custody decision for a code-signing certificate stored only in CI secrets. macOS requires preset + Developer ID/notarization; Linux may add a tarball/AppImage/Flatpak wrapper if needed.
+- **Backup/rollback:** builds are reproducible from a commit + matching Godot 4.8 templates (`BUILD_INFO.txt`/`BANNERFALL_BUILD_COMMIT` stamp the commit); `build/` is git-ignored and not a source of truth. Keep previous release artifacts + checksums externally; rollback = redeploy previous tagged commit/artifact + matching server binary. No database/persistent server state (rooms/tokens/chat in-memory; client settings in `user://settings.cfg`, `keybinds.cfg`, `onboarding.cfg`, `guided_tutorial.cfg`). Details: `RELEASE_ARTIFACTS.md` §5.
 
 ## 10. Known limitations
 
-- Export templates must match engine version exactly; mismatched/missing templates exit 3 with instructions (release_smoke fallback PCK exit 3 is not a packaged pass).
+- Export templates must match engine version exactly; mismatched/missing templates exit 3 with instructions (`release_smoke.sh` fallback PCK exit 3 is not a packaged pass).
 - Exported builds report commit `dev` unless `BANNERFALL_BUILD_COMMIT` is set at runtime; `BUILD_INFO.txt` records the export commit.
 - Headless client boots log `WARNING: 2 ObjectDB instances were leaked at exit` (1 warning line); known, not a smoke failure.
-- **Windows runtime unverified locally** (no Wine); `build/Bannerfall.exe` is format-checked/presence-noted only. `release.yml` `windows-smoke` is advisory (`continue-on-error`) and awaits its first verified hosted run.
-- **Hosted CI runs not verified in repo records:** `.github/workflows/ci.yml` and `.github/workflows/release.yml` exist; YAML parses locally and `release.yml` commands were exercised in a clean clone, but no GitHub-hosted run log is recorded at HEAD. `release.yml` artifacts are GitHub Actions artifacts (14-day retention), not published releases.
+- **Windows runtime unverified locally** (no Wine); `build/Bannerfall.exe` is format-checked/presence-noted only and exports without embedded icon/version resources (`modify_resources=false`). `release.yml` `windows-smoke` is advisory (`continue-on-error`) and awaits its first verified hosted run.
+- **Hosted CI runs not verified in repo records:** `.github/workflows/ci.yml` and `.github/workflows/release.yml` exist; YAML parses locally and `release.yml` commands were exercised in a clean clone at `5aa0160`, but no GitHub-hosted run log is recorded at HEAD `b9aa354`. `release.yml` artifacts are GitHub Actions artifacts (14-day retention), not published releases.
 - `SMOKE_REBUILD=0` reuses whatever binaries are in `build/` (can be stale relative to HEAD); always re-export or verify checksums/export logs for a real release gate.
 - Smoke covers boot + dedicated-server bind only; it does not exercise gameplay, online room joins, Windows runtime, installer or signing.
-- Checkout has **355 headless suites** (217 unit + 138 integration) at HEAD `d3eca32` (runtime/data through `66650da`); full-suite green at HEAD is not demonstrated, hosted CI fast-gate job not yet observed on GitHub, balance loop has fresh **5/5 PASS** evidence after `66650da` (`docs/BALANCE_LOOP.md`/`docs/integration/balance_fix_ai.md`; AI `request_resign` concession caveat: all 5 finishes via `request_resign`, not elimination; other 9 archetypes/transport/garrison/command-layer AI/all 22 tech end-to-end effects untested), fixture sweep queued; no perf regression gate enforced in workflows.
-- Product/perf/networking/testing gaps live in [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md).
+- Committed checkout has **419 scripts / 23 scenes / 216 `.tres` / 366 headless suites** (223 unit + 143 integration) at HEAD `b9aa354`; a fresh full-suite green run at HEAD is **not demonstrated**; hosted CI fast-gate job not observed on GitHub; balance loop has fresh **5/5 PASS** evidence after `66650da` (`docs/BALANCE_LOOP.md`/`docs/integration/balance_fix_ai.md`) but all 5 finishes are AI `request_resign` concessions (not elimination; FFA/2v2 first-resign policy caveat); other 9 archetypes/transport/garrison/command-layer AI/all 22 tech end-to-end effects untested; perf gate is opt-in and not in workflows.
+- **Not distributed with installer/signing/auto-updater/crash reporter** (explicitly deferred); macOS/consoles out of scope.
+- Full product/perf/networking/testing gaps live in [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md); release summary in [`RELEASE_NOTES_1.0.0.md`](RELEASE_NOTES_1.0.0.md).
 
 ## 11. CI workflows & release pipeline
 
-Workflows exist in `.github/workflows/` (owned by release engineering; verified locally as YAML + real script commands; hosted runs unverified at HEAD):
+Workflows exist in `.github/workflows/` (release-engineering owned; verified locally as YAML + real script commands at `5aa0160`; hosted runs **unverified** at HEAD `b9aa354`):
 
-1. **`ci.yml`** (`push`, `pull_request`, `workflow_dispatch`): `fast-checks` job installs pinned Godot 4.8 stable, runs `bash -n` on export/release scripts, then `tools/run_fast_checks.sh` (import → validator → 12 explicit fast unit suites (102 tests observed in TEST-CI run) → shared-HUD parity integration → `test_code_hygiene.gd` last), uploads fast-check logs. Manual `release-smoke` job (`workflow_dispatch` input `run_release_smoke`) installs Linux templates optionally, runs `tools/release_smoke.sh`, accepts exit 3 only as the documented PCK fallback (prints notice), uploads `build/logs`.
+1. **`ci.yml`** (`push`, `pull_request`, `workflow_dispatch`): `fast-checks` job installs pinned Godot 4.8 stable, runs `bash -n` on export/release scripts, then `tools/run_fast_checks.sh` (import → validator → 12 explicit fast unit suites → shared-HUD parity integration → `test_code_hygiene.gd` last), uploads fast-check logs. Manual `release-smoke` job (`workflow_dispatch` input `run_release_smoke`) installs Linux templates optionally, runs `tools/release_smoke.sh`, accepts exit 3 only as the documented PCK fallback (prints notice), uploads `build/logs`.
 2. **`release.yml`** (`workflow_dispatch` with `run_windows_smoke` input, or `v*` tag pushes): `release-export` job (ubuntu-latest) installs required Linux+Windows 4.8.stable templates, runs `tools/export_all.sh` + `tools/release_manifest.sh` + checksum verification + `file`, uploads `bannerfall-release` (`Bannerfall.x86_64`, `BannerfallServer.x86_64`, `Bannerfall.exe`, `release/SHA256SUMS`, `release/BUILD_INFO.txt`, 14-day retention) and export logs. `linux-server-smoke` job downloads the release artifact, verifies checksums, runs `SMOKE_REBUILD=0 tools/release_smoke.sh`, uploads smoke logs. `windows-smoke` job (windows-latest, dispatch only, **advisory `continue-on-error`**) verifies SHA256 via PowerShell `Get-FileHash` and runs `Bannerfall.exe --headless --quit-after 45` + skirmish `--quit-after 180` on the downloaded `.exe`, uploading Windows logs. See [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) §3 for exact steps/outputs.
-3. **Local equivalent:** `tools/run_fast_checks.sh`, `tools/export_all.sh` → `tools/release_manifest.sh` → checksum verify → `SMOKE_REBUILD=0 tools/release_smoke.sh`, and targeted `SUITES="res://tests/unit/test_release_config.gd" ... --script res://tests/run_suites.gd`.
+3. **Local equivalent:** `tools/run_fast_checks.sh`, `tools/export_all.sh` → `tools/release_manifest.sh` → checksum verify → `SMOKE_REBUILD=0 tools/release_smoke.sh`, and targeted `SUITES="res://tests/unit/test_release_config.gd,res://tests/unit/test_main_menu.gd" ... --script res://tests/run_suites.gd`.
 
-**Artifact retention:** keep the last N release artifact sets (recommend 5) with checksums/manifest/logs outside git; never commit binaries/PCKs. **Version stamping:** pass `BANNERFALL_BUILD_COMMIT` at export (scripts/workflows do) and at runtime when needed; tag releases `vX.Y.Z-prototype`.
+**Artifact retention:** keep the last N release artifact sets (recommend 5) with checksums/manifest/logs outside git; never commit binaries/PCKs. **Version stamping:** pass `BANNERFALL_BUILD_COMMIT` at export (scripts/workflows do) and at runtime when needed; tag releases `vX.Y.Z` (recommended `v1.0.0`; no tags exist yet).
 
 ## 12. Related docs
 
+- [`RELEASE_NOTES_1.0.0.md`](RELEASE_NOTES_1.0.0.md) — player/operator-facing 1.0.0 release notes
 - [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) — artifacts, checksums, pipeline, installer/signing decision, retention/rollback
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-release gate checklist + sign-off log
-- [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md) — categorized known gaps
+- [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md) — authoritative 1.0.0 categorized gaps/product boundaries
 - [`CHANGELOG.md`](CHANGELOG.md) — versioning/changelog history
-- [`integration/release_readiness.md`](integration/release_readiness.md) — current truth audit + clean-clone verification evidence
+- [`integration/release_readiness.md`](integration/release_readiness.md) — historical release-engineering audit + clean-clone verification evidence
 - [`integration/release_export.md`](integration/release_export.md) — original export/smoke implementation record (historical)
 - [`integration/release_docs_truth.md`](integration/release_docs_truth.md) — earlier docs truth reset at `f7dad3a` (historical)
 - [`DEDICATED_SERVER.md`](DEDICATED_SERVER.md), [`NETWORKING.md`](NETWORKING.md), [`TESTING.md`](TESTING.md), [`ASSET_CREDITS.md`](ASSET_CREDITS.md)

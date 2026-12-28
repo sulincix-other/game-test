@@ -1,16 +1,16 @@
 class_name ServerBrowser
 extends Control
-## Presentation layer for the online room browser + room lobby.
+## Presentation layer for the online skirmish room browser.
 ##
 ## Root of `res://scenes/multiplayer/server_browser.tscn` is named
 ## `DedicatedServer` and carries a child `Bridge` ([DedicatedServerBridge]) so
 ## RPCs match the dedicated server's `/root/DedicatedServer/Bridge` path. The
-## scene only sends intents through [DedicatedRoomClient] and renders replicated
-## lobby state; the server owns rooms, slots, ready-up and match start.
+## scene lists rooms through [DedicatedRoomClient]; creating or joining a room
+## hands off to the skirmish lobby scene where the server owns slots, settings,
+## ready-up and match start.
 
 signal navigation_requested(scene_path: String)
 
-const DUEL_SCENE_PATH: String = "res://scenes/match/dedicated_duel.tscn"
 const LOBBY_SCENE_PATH: String = "res://scenes/menus/skirmish_lobby.tscn"
 const MENU_SCENE_PATH: String = "res://scenes/menus/main_menu.tscn"
 const DEFAULT_ADDRESS: String = "127.0.0.1"
@@ -36,12 +36,8 @@ const COLOR_OK := Color(0.72, 0.86, 0.62, 1.0)
 var navigation_enabled: bool = true
 
 var _client: DedicatedRoomClient = null
-var _leaving_to_scene: bool = false
-var _transition_pending: bool = false
 var _rooms_signature: String = ""
 var _shown_error: String = ""
-var _last_feedback: String = ""
-var _last_feedback_is_error: bool = false
 var _room_row_ids: Array[String] = []
 
 var _address_input: LineEdit = null
@@ -51,28 +47,17 @@ var _connect_button: Button = null
 var _filter_bar: ServerBrowserFilterBar = null
 var _quick_match_button: Button = null
 var _back_button: Button = null
-var _lobby_refs: Dictionary = {}
 var _status_label: Label = null
 var _error_label: Label = null
 var _server_label: Label = null
 var _tip_label: Label = null
 var _browser_box: VBoxContainer = null
-var _lobby_box: VBoxContainer = null
 var _room_list_box: VBoxContainer = null
 var _empty_label: Label = null
 var _create_input: LineEdit = null
-var _create_button: Button = null
 var _create_skirmish_button: Button = null
 var _skirmish_hint_label: Label = null
 var _refresh_button: Button = null
-var _lobby_name_label: Label = null
-var _lobby_state_label: Label = null
-var _slot_panels: Array[PanelContainer] = []
-var _slot_labels: Array[Label] = []
-var _ready_button: Button = null
-var _leave_button: Button = null
-var _lobby_feedback_label: Label = null
-var _lobby_chat: ChatPanel = null
 
 
 func _ready() -> void:
@@ -97,10 +82,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	if _client != null:
-		# Keep the ENet peer alive when transitioning into the duel scene.
-		_client.detach_transport_signals()
-		if not _leaving_to_scene and not _transition_pending:
-			_client.disconnect_from_server()
+		_client.disconnect_from_server()
 	_client = null
 
 
@@ -204,27 +186,12 @@ func press_escape() -> void:
 	_handle_escape()
 
 
-func is_lobby_visible() -> bool:
-	return _lobby_box != null and _lobby_box.visible
-
-
 func is_browser_visible() -> bool:
 	return _browser_box != null and _browser_box.visible
 
 
 func is_empty_state_visible() -> bool:
 	return _empty_label != null and _empty_label.visible
-
-
-## Lobby chat card (tests/screenshots).
-func get_lobby_chat() -> ChatPanel:
-	return _lobby_chat
-
-
-func get_slot_label_text(slot: int) -> String:
-	if slot < 1 or slot > _slot_labels.size():
-		return ""
-	return _slot_labels[slot - 1].text
 
 
 func press_connect() -> void:
@@ -241,22 +208,8 @@ func press_refresh() -> void:
 		_client.request_refresh_rooms()
 
 
-func press_create_room(room_name: String) -> void:
-	if _create_input != null:
-		_create_input.text = room_name
-	_on_create_pressed()
-
-
 func press_join_room(room_id: String) -> void:
 	_join_room(room_id)
-
-
-func press_ready() -> void:
-	_on_ready_pressed()
-
-
-func press_leave_room() -> void:
-	_on_leave_pressed()
 
 
 func press_back_to_menu() -> void:
@@ -418,8 +371,6 @@ func _build_content_card() -> Control:
 	margin.add_child(column)
 	_browser_box = _build_browser_box()
 	column.add_child(_browser_box)
-	_lobby_box = _build_lobby_box()
-	column.add_child(_lobby_box)
 	return card
 
 
@@ -470,17 +421,9 @@ func _build_browser_box() -> VBoxContainer:
 	box.add_child(create_row)
 	_create_input = _line_edit("", "Room name (optional)", 32)
 	_create_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_create_input.tooltip_text = "Optional name for the room you create. Press Enter to create."
+	_create_input.tooltip_text = "Optional name for the skirmish room you create. Press Enter to open the lobby."
 	_create_input.text_submitted.connect(_on_create_field_submitted)
 	create_row.add_child(_create_input)
-	_create_button = Button.new()
-	_create_button.name = "CreateRoomButton"
-	_create_button.text = "Create Room"
-	_create_button.tooltip_text = "Create a room on this server (Enter in the room name field)."
-	_create_button.custom_minimum_size = Vector2(170, 46)
-	_style_button(_create_button, true)
-	_create_button.pressed.connect(_on_create_pressed)
-	create_row.add_child(_create_button)
 	var skirmish_row := HBoxContainer.new()
 	skirmish_row.name = "SkirmishRow"
 	skirmish_row.add_theme_constant_override("separation", 12)
@@ -499,19 +442,6 @@ func _build_browser_box() -> VBoxContainer:
 	_create_skirmish_button.pressed.connect(_on_create_skirmish_pressed)
 	skirmish_row.add_child(_create_skirmish_button)
 	return box
-
-
-func _build_lobby_box() -> VBoxContainer:
-	_lobby_refs = ServerBrowserDuelLobby.build(_on_ready_pressed, _on_leave_pressed, _on_lobby_chat_submitted)
-	_lobby_name_label = _lobby_refs["name_label"] as Label
-	_lobby_state_label = _lobby_refs["state_label"] as Label
-	_lobby_feedback_label = _lobby_refs["feedback_label"] as Label
-	_lobby_chat = _lobby_refs["chat"] as ChatPanel
-	_ready_button = _lobby_refs["ready_button"] as Button
-	_leave_button = _lobby_refs["leave_button"] as Button
-	_slot_panels.assign(_lobby_refs["slot_panels"] as Array)
-	_slot_labels.assign(_lobby_refs["slot_labels"] as Array)
-	return _lobby_refs["box"] as VBoxContainer
 
 
 func _label(text: String, font_size: int, color: Color, variation: StringName = &"") -> Label:
@@ -561,16 +491,8 @@ func _fill_default_fields() -> void:
 
 func _connect_signals() -> void:
 	_client.state_changed.connect(_refresh_view)
-	_bridge.room_joined_received.connect(_on_room_joined_received)
-	_bridge.room_updated_received.connect(_on_room_updated_received)
-	_bridge.room_left_received.connect(_on_room_left_received)
-	_bridge.room_closed_received.connect(_on_room_left_received)
-	_bridge.match_started_received.connect(_on_match_started_received)
 	_bridge.rooms_received.connect(_on_rooms_received)
 	_bridge.error_received.connect(_on_error_received)
-	_bridge.feedback_received.connect(_on_feedback_received)
-	_client.chat_changed.connect(_on_client_chat_changed)
-	_client.chat_notice.connect(_on_client_chat_notice)
 
 
 func _adopt_or_reset() -> void:
@@ -583,9 +505,6 @@ func _adopt_or_reset() -> void:
 	_port_input.text = str(DedicatedConnectionState.port)
 	_name_input.text = DedicatedConnectionState.player_name
 	_client.set_server_name(DedicatedConnectionState.server_name)
-	if DedicatedConnectionState.has_room_context() \
-			and ServerBrowserLobbyActions.room_has_slot(DedicatedConnectionState.room_state, DedicatedConnectionState.local_slot):
-		_client.restore_room_context(DedicatedConnectionState.room_state, DedicatedConnectionState.local_slot)
 	_client.request_refresh_rooms()
 
 
@@ -604,7 +523,6 @@ func _on_connect_pressed() -> void:
 		_show_error("Port must be a whole number between %d and %d." % [PORT_MIN, PORT_MAX])
 		return
 	_shown_error = ""
-	_last_feedback = ""
 	var player_name: String = DedicatedServerBridge.sanitize_display_name(_name_input.text)
 	_name_input.text = player_name
 	DedicatedConnectionState.address = address
@@ -622,7 +540,6 @@ func _disconnect_locally() -> void:
 		return
 	_client.disconnect_from_server()
 	_shown_error = ""
-	_last_feedback = ""
 	_rooms_signature = ""
 	DedicatedConnectionState.connected_before_scene_change = false
 	_refresh_view()
@@ -633,8 +550,6 @@ func _leave_to_menu() -> void:
 		_client.disconnect_from_server()
 	DedicatedConnectionState.reset()
 	_rooms_signature = ""
-	_leaving_to_scene = false
-	_transition_pending = false
 	if navigation_enabled and is_inside_tree():
 		var tree: SceneTree = get_tree()
 		if tree != null:
@@ -651,8 +566,8 @@ func _on_connect_field_submitted(_text: String) -> void:
 
 
 func _on_create_field_submitted(_text: String) -> void:
-	if _create_button != null and not _create_button.disabled:
-		_on_create_pressed()
+	if _create_skirmish_button != null:
+		_on_create_skirmish_pressed()
 
 
 func _on_filter_changed() -> void:
@@ -670,13 +585,10 @@ func _on_quick_match_pressed() -> void:
 	_shown_error = ""
 	_refresh_view()
 	var plan: Dictionary = ServerBrowserLobbyActions.quick_match_plan(_client.get_rooms())
-	match String(plan.get("action", "create")):
-		"join_skirmish":
-			open_join_skirmish_lobby(String(plan.get("room_id", "")))
-		"join_duel":
-			_join_room(String(plan.get("room_id", "")))
-		_:
-			open_create_skirmish_lobby()
+	if String(plan.get("action", "create")) == "join_skirmish":
+		open_join_skirmish_lobby(String(plan.get("room_id", "")))
+	else:
+		open_create_skirmish_lobby()
 
 
 func _handle_escape() -> void:
@@ -685,33 +597,11 @@ func _handle_escape() -> void:
 		if focus_owner != null:
 			focus_owner.release_focus()
 		return
-	if is_lobby_visible():
-		_on_leave_pressed()
-		return
 	_leave_to_menu()
 
 
-func _on_create_pressed() -> void:
-	if _client == null:
-		return
-	_shown_error = ""
-	var error: Error = _client.request_create_room(_create_input.text.strip_edges())
-	if error != OK:
-		_show_error("Could not create a room right now.")
-	_refresh_view()
-
-
 func _join_room(room_id: String) -> void:
-	if _client == null:
-		return
-	if _is_skirmish_summary(room_id):
-		open_join_skirmish_lobby(room_id)
-		return
-	_shown_error = ""
-	var error: Error = _client.request_join_room(room_id)
-	if error != OK:
-		_show_error("Could not join that room.")
-	_refresh_view()
+	open_join_skirmish_lobby(room_id)
 
 
 func _on_create_skirmish_pressed() -> void:
@@ -731,14 +621,11 @@ func _go_to_lobby(action: String, room_id: String, room_name: String) -> bool:
 		_show_error(String(params.get("error", "Check the connection fields.")))
 		return false
 	_shown_error = ""
-	_last_feedback = ""
 	SkirmishLobby.prepare_launch(action, String(params["address"]), int(params["port"]), String(params["player_name"]), room_name, room_id)
 	DedicatedConnectionState.reset()
 	DedicatedConnectionState.address = String(params["address"])
 	DedicatedConnectionState.port = int(params["port"])
 	DedicatedConnectionState.player_name = String(params["player_name"])
-	_leaving_to_scene = false
-	_transition_pending = false
 	if _client != null and _client.get_phase() != DedicatedRoomClient.Phase.DISCONNECTED:
 		_client.disconnect_from_server()
 	navigation_requested.emit(LOBBY_SCENE_PATH)
@@ -756,108 +643,13 @@ func _go_to_lobby(action: String, room_id: String, room_name: String) -> bool:
 	return true
 
 
-func _summary_for_room(room_id: String) -> Dictionary:
-	if _client == null:
-		return {}
-	for raw: Variant in _client.get_rooms():
-		if not (raw is Dictionary):
-			continue
-		var summary: Dictionary = raw as Dictionary
-		if String(summary.get("room_id", "")) == room_id:
-			return summary
-	return {}
-
-
-static func static_is_skirmish_summary(summary: Dictionary) -> bool:
-	return ServerBrowserLobbyActions.is_skirmish_summary(summary)
-
-
-func _is_skirmish_summary(room_id: String) -> bool:
-	return static_is_skirmish_summary(_summary_for_room(room_id))
-
-
-func _on_ready_pressed() -> void:
-	if _client == null or _client.get_phase() != DedicatedRoomClient.Phase.IN_ROOM:
-		return
-	_shown_error = ""
-	var room: Dictionary = _client.get_room_state()
-	var local_ready: bool = false
-	var entry: Dictionary = ServerBrowserLobbyActions.find_player_by_slot(room.get("players", []) as Array, _client.get_local_slot())
-	if not entry.is_empty():
-		local_ready = bool(entry.get("ready", false))
-	var error: Error = _client.request_set_ready(not local_ready)
-	if error != OK:
-		_show_error("Could not change ready state.")
-	_refresh_view()
-
-
-func _on_leave_pressed() -> void:
-	if _client == null:
-		return
-	_client.request_leave_room()
-
-
 func _on_error_received(_code: StringName, message: String) -> void:
 	_shown_error = message
-	_last_feedback = ""
 	_refresh_view()
 
 
 func _on_rooms_received(_rooms: Array) -> void:
 	_refresh_view()
-
-
-func _on_feedback_received(message: String, is_error: bool) -> void:
-	_last_feedback = message
-	_last_feedback_is_error = is_error
-	_refresh_view()
-
-
-func _on_room_joined_received(_room_state: Dictionary, _assigned_slot: int) -> void:
-	_shown_error = ""
-	_last_feedback = ""
-	_create_input.text = ""
-	_refresh_view()
-
-
-func _on_room_updated_received(_room_state: Dictionary) -> void:
-	_refresh_view()
-
-
-func _on_room_left_received(_reason: StringName) -> void:
-	_last_feedback = ""
-	_shown_error = ""
-	_rooms_signature = ""
-	if _client != null:
-		_client.request_refresh_rooms()
-	_refresh_view()
-
-
-func _on_match_started_received(assigned_slot: int, room_state: Dictionary) -> void:
-	if _transition_pending or _client == null:
-		return
-	_transition_pending = true
-	_leaving_to_scene = true
-	DedicatedConnectionState.address = _client.get_address()
-	DedicatedConnectionState.port = _client.get_port()
-	DedicatedConnectionState.player_name = _client.get_player_name()
-	DedicatedConnectionState.server_name = _client.get_server_name()
-	DedicatedConnectionState.remember_room(room_state, assigned_slot)
-	call_deferred("_enter_duel_scene")
-
-
-func _enter_duel_scene() -> void:
-	if not is_inside_tree():
-		return
-	var tree: SceneTree = get_tree()
-	if tree == null:
-		return
-	var error: Error = tree.change_scene_to_file(DUEL_SCENE_PATH)
-	if error != OK:
-		_leaving_to_scene = false
-		_transition_pending = false
-		DedicatedConnectionState.reset()
-		_show_error("Could not open the duel scene (error %d)." % int(error))
 
 
 # --- View refresh --------------------------------------------------------------
@@ -869,20 +661,17 @@ func _refresh_view() -> void:
 	var connected: bool = _client.is_connected_phase()
 	var connecting: bool = phase == DedicatedRoomClient.Phase.CONNECTING
 	var busy: bool = connected or connecting
-	var room: Dictionary = _client.get_room_state()
-	var in_room: bool = not room.is_empty() and (phase == DedicatedRoomClient.Phase.IN_ROOM or phase == DedicatedRoomClient.Phase.MATCH_OVER)
 	_connect_button.text = "Disconnect" if busy else "Connect"
 	_connect_button.disabled = phase == DedicatedRoomClient.Phase.IN_MATCH
 	_address_input.editable = not busy
 	_port_input.editable = not busy
 	_name_input.editable = not busy
-	var can_browse: bool = connected and room.is_empty()
+	var can_browse: bool = connected
 	_refresh_button.disabled = not can_browse
-	_create_button.disabled = not can_browse
 	_create_input.editable = can_browse
 	if _quick_match_button != null:
 		_quick_match_button.disabled = not can_browse
-		_quick_match_button.tooltip_text = ServerBrowserLobbyActions.quick_match_tooltip(connected, in_room)
+		_quick_match_button.tooltip_text = ServerBrowserLobbyActions.quick_match_tooltip(connected, false)
 	if _filter_bar != null:
 		_filter_bar.set_controls_enabled(can_browse)
 	if connected or connecting:
@@ -896,13 +685,8 @@ func _refresh_view() -> void:
 	_status_label.add_theme_color_override("font_color", COLOR_ERROR if phase == DedicatedRoomClient.Phase.FAILED else COLOR_MUTED)
 	_error_label.text = _shown_error
 	_error_label.visible = not _shown_error.is_empty()
-	_browser_box.visible = not in_room
-	_lobby_box.visible = in_room
-	if in_room:
-		_refresh_lobby(room)
-	else:
-		_clear_lobby_chat()
-		_rebuild_room_list_if_needed()
+	_browser_box.visible = true
+	_rebuild_room_list_if_needed()
 
 
 func _status_text_for(phase: DedicatedRoomClient.Phase) -> String:
@@ -910,54 +694,6 @@ func _status_text_for(phase: DedicatedRoomClient.Phase) -> String:
 		int(phase), _client.get_address(), _client.get_port(),
 		_client.get_server_name(), _client.get_player_name(), _client.get_last_error()
 	)
-
-
-func _refresh_lobby(room: Dictionary) -> void:
-	ServerBrowserDuelLobby.refresh(
-		_lobby_refs, room, _client.get_local_slot(), int(_client.get_phase()),
-		_last_feedback, _last_feedback_is_error
-	)
-	_refresh_lobby_chat()
-
-
-# --- Lobby chat (embedded ChatPanel wired to DedicatedRoomClient) --------------
-
-func _refresh_lobby_chat() -> void:
-	if _lobby_chat == null or _client == null:
-		return
-	var usable: bool = is_lobby_visible() and _client.can_use_chat()
-	var entries: Array[Dictionary] = _client.get_chat_entries()
-	_lobby_chat.set_local_slot(_client.get_local_slot())
-	_lobby_chat.set_has_team(_client.has_team_ally())
-	_lobby_chat.set_entries(entries, _client.get_local_team_id())
-	_lobby_chat.set_input_enabled(usable)
-	if usable:
-		# The card is always visible while in the lobby: nothing stays unread.
-		_client.mark_chat_read()
-
-
-func _clear_lobby_chat() -> void:
-	if _lobby_chat == null:
-		return
-	var empty: Array[Dictionary] = []
-	_lobby_chat.set_entries(empty, 0)
-	_lobby_chat.set_notice("")
-	_lobby_chat.set_input_enabled(false)
-
-
-func _on_client_chat_changed() -> void:
-	if is_lobby_visible():
-		_refresh_lobby_chat()
-
-
-func _on_client_chat_notice(message: String) -> void:
-	if _lobby_chat != null and is_lobby_visible():
-		_lobby_chat.set_notice(message)
-
-
-func _on_lobby_chat_submitted(channel: StringName, text: String) -> void:
-	if _client != null:
-		_client.send_chat(channel, text)
 
 
 func _rebuild_room_list_if_needed() -> void:

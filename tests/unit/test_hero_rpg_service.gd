@@ -316,32 +316,6 @@ func test_plain_callable_subscribers_receive_published_events() -> void:
 	assert_eq(EventBus.get_listener_count(&"hero_leveled_up"), 2)
 
 
-func test_hero_entity_hook_applies_relic_speed_and_level_health() -> void:
-	var service: HeroRpgService = _service()
-	var hero := HeroEntity.new()
-	hero.definition = load(KNIGHT_PATH) as HeroDefinition
-	hero.owner_peer_id = 3
-	assert_eq(hero.get_rpg_level(), 0)
-	assert_almost_eq(hero.get_effective_move_speed(), 5.5)
-	assert_false(bool(hero.grant_hero_xp(10)["ok"]), "no service attached yet")
-	hero.attach_rpg_service(service)
-	assert_eq(hero.get_rpg_hero_id(), &"hero.knight")
-	assert_true(service.has_hero(&"hero.knight"))
-	assert_eq(service.get_player_id(&"hero.knight"), 3)
-	assert_almost_eq(hero.get_effective_move_speed(), 5.5)
-	service.collect_map_relic(&"hero.knight", &"relic.wolf_totem")
-	assert_almost_eq(hero.get_effective_move_speed(), 5.94, 0.0001, "5.5 * 1.08")
-	assert_almost_eq(float(hero.get_relic_bonuses()["move_speed_multiplier"]), 0.08)
-	assert_true(bool(hero.grant_hero_xp(100)["ok"]))
-	assert_eq(hero.get_rpg_level(), 2)
-	assert_almost_eq(hero.get_effective_max_health(), (hero.definition as HeroDefinition).max_health + 12.0, 0.001, "two levels add +12 health over the authored maximum")
-	assert_almost_eq(float(hero.get_command_aura_modifiers()["radius"]), 6.0)
-	hero.detach_rpg_service()
-	assert_eq(hero.get_rpg_level(), 0)
-	assert_almost_eq(hero.get_effective_move_speed(), 5.5)
-	hero.free()
-
-
 func _service() -> HeroRpgService:
 	var service := HeroRpgService.new()
 	add_root_node(service)

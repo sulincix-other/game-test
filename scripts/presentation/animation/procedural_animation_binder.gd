@@ -142,7 +142,7 @@ static func detach(entity: Node) -> void:
 	animator.queue_free()
 
 
-## Presentation pulse helpers for CombatService/integration listeners.
+## Presentation pulse helpers for combat feedback/integration listeners.
 static func notify_attack(entity: Node) -> bool:
 	var animator: ProceduralAnimator = get_animator(entity)
 	if animator == null or animator.get_mode() == ProceduralAnimator.Mode.DEAD:

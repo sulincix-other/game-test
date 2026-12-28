@@ -1,6 +1,6 @@
 class_name ChatPanel
 extends Control
-## Reusable team/global chat panel for lobby, dedicated duel and skirmish HUD.
+## Reusable team/global chat panel for the lobby and skirmish HUD.
 ##
 ## Presentation only: parses input with [ChatPolicy], renders a bounded log of
 ## the last [constant MAX_VISIBLE_LINES] entries (no ScrollContainer) and emits
@@ -117,7 +117,7 @@ func _ready() -> void:
 
 # --- Public configuration API --------------------------------------------------
 
-## One-shot setup for a lobby, duel or match: local slot, whether the local
+## One-shot setup for a lobby or match: local slot, whether the local
 ## player has at least one active ally (enables TEAM) and initial entries.
 func configure(local_slot: int, has_team: bool, entries: Array = []) -> void:
 	_ensure_ui()

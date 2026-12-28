@@ -5,7 +5,6 @@ extends "res://tests/framework/test_case.gd"
 const MAP_SCENE_PATH: String = "res://scenes/maps/test_valley.tscn"
 const MATCH_SCENE_PATHS: Array[String] = [
 	"res://scenes/match/skirmish_match.tscn",
-	"res://scenes/match/dedicated_duel.tscn",
 ]
 const STATIC_BODY_NAMES: Array[String] = [
 	"TerrainBody", "Rock_01", "Rock_02", "Rock_03", "Rock_04", "Rock_05", "Rock_06",
@@ -218,7 +217,6 @@ func test_valley_map_keeps_gameplay_geometry_and_adds_dressing_and_backdrop() ->
 func test_match_scenes_share_improved_sky_lighting_and_fog() -> void:
 	var expected_roots: Dictionary = {
 		"res://scenes/match/skirmish_match.tscn": "SkirmishMatch",
-		"res://scenes/match/dedicated_duel.tscn": "DedicatedServer",
 	}
 	for scene_path: String in MATCH_SCENE_PATHS:
 		var packed: PackedScene = load(scene_path) as PackedScene

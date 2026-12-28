@@ -1,5 +1,5 @@
 extends SceneTree
-## Headless server process for tests/multiplayer/run_dedicated_server_test.sh.
+## Headless server process for the skirmish room / network match ENet tests.
 ##
 ## Loads the real `res://scenes/server/dedicated_server.tscn` and passes every
 ## user arg (`--port=`, `--max-rooms=`, `--ready-file=`) through to

@@ -4,8 +4,8 @@ extends Node3D
 ##
 ## Owns a hidden [TestValleyMap], a [SkirmishWorld] configured from the room's
 ## [MatchRoster] and the AI controllers for AI/takeover slots. It exposes the
-## same room-facing surface as [DuelRoomSimulation] (pause, rebind, AI takeover,
-## snapshot capture, shutdown) plus a bounded, validated command intent entry
+## room-facing surface (pause, rebind, AI takeover, snapshot capture, shutdown)
+## plus a bounded, validated command intent entry
 ## point ([method handle_command]) with per-slot monotonic request-id dedupe and
 ## a per-slot [CommandRateLimiter]. Every gameplay rule stays in SkirmishWorld:
 ## ownership, team, cost, placement, production and victory are validated there.

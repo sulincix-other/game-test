@@ -116,7 +116,7 @@ static func make_slot(kind: StringName) -> Dictionary:
 	}
 
 
-## Default lobby roster: human host in slot 1 + one open slot (duel size).
+## Default lobby roster: human host in slot 1 + one open slot (2-player map size).
 static func create_initial_roster(host_peer_id: int, host_name: String) -> MatchRoster:
 	return MatchRoster.create_lobby(host_peer_id, host_name, MapSizePreset.ID_DUEL)
 
@@ -240,24 +240,6 @@ static func clear_ready(room: Dictionary) -> void:
 		roster.slots[index]["ready"] = false
 
 
-## True when the roster needs SkirmishRoomSimulation instead of the duel sim:
-## AI slots, more than two active players, or team play.
-static func needs_skirmish(roster: MatchRoster) -> bool:
-	if roster == null:
-		return false
-	if roster.get_ai_count() > 0 or roster.get_player_count() > 2:
-		return true
-	if roster.team_mode != MatchRoster.TEAM_MODE_AUTO and roster.team_mode != MatchRoster.TEAM_MODE_FFA:
-		return true
-	var counts: Dictionary = {}
-	for player_id: int in roster.get_active_player_ids():
-		var team_id: int = roster.get_team_id(player_id)
-		counts[team_id] = int(counts.get(team_id, 0)) + 1
-		if int(counts[team_id]) >= 2:
-			return true
-	return false
-
-
 ## Roster structure is startable ignoring readiness (direct start_match path).
 static func is_startable(room: Dictionary) -> bool:
 	var roster: MatchRoster = room.get("roster", null) as MatchRoster
@@ -370,8 +352,8 @@ static func has_team_ally(room: Dictionary, peer_id: int, slot: int) -> bool:
 	return roster.get_team_members(team_id).size() >= 2
 
 
-## Public lobby-list summary for one room: roster names/count/size, derived
-## mode (duel vs skirmish) and host peer. Never includes tokens or chat data.
+## Public lobby-list summary for one room: roster names/count/size, skirmish
+## mode and host peer. Never includes tokens or chat data.
 static func build_summary(room: Dictionary) -> Dictionary:
 	var players: Array = room.get("players", []) as Array
 	var roster: MatchRoster = room.get("roster", null) as MatchRoster
@@ -396,7 +378,7 @@ static func build_summary(room: Dictionary) -> Dictionary:
 	return {
 		"room_id": String(room.get("room_id", "")),
 		"name": String(room.get("name", "")),
-		"mode": &"skirmish" if needs_skirmish(roster) else &"duel",
+		"mode": &"skirmish",
 		"state": room.get("state", &"waiting") as StringName,
 		"player_count": player_count,
 		"max_players": roster.get_capacity() if roster != null else int(room.get("max_players", 2)),
@@ -633,11 +615,11 @@ static func registry_error_message(code: StringName) -> String:
 	return "Request rejected."
 
 
-## Result chat line for a finished/forfeited match (duel names or team win).
+## Result chat line for a finished/forfeited match (player name or team win).
 static func match_result_chat_text(registry: RoomRegistry, room_id: String, winner_slot: int) -> String:
 	var team_room: bool = registry.is_team_room(room_id)
 	if winner_slot <= 0:
-		return "The match ended in a draw." if team_room else "The duel ended in a draw."
+		return "The match ended in a draw."
 	if team_room:
 		return "Team %d wins the match." % registry.get_slot_team_id(room_id, winner_slot)
 	var winner_name: String = ""
@@ -649,7 +631,7 @@ static func match_result_chat_text(registry: RoomRegistry, room_id: String, winn
 			break
 	if ReconnectPolicy.is_ai_name(winner_name):
 		var base_name: String = winner_name.substr(ReconnectPolicy.AI_NAME_PREFIX.length()).strip_edges()
-		return "AI (%s) wins the duel." % base_name
+		return "AI (%s) wins the match." % base_name
 	if winner_name.is_empty():
 		winner_name = "Player"
-	return "%s wins the duel." % winner_name
+	return "%s wins the match." % winner_name

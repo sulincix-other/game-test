@@ -69,7 +69,7 @@ func _notices(bridge: ChatRecordingBridge, peer_id: int = -1) -> Array[Dictionar
 
 
 ## Boots an in-process server with Alice (peer 10) and Bob (peer 20) seated in
-## one waiting duel room.
+## one waiting skirmish room.
 func _boot_room() -> Dictionary:
 	var server := DedicatedServer.new()
 	server.auto_start_network = false
@@ -306,7 +306,7 @@ func test_leave_close_clear_and_finish_preserves_history() -> void:
 	assert_true(registry.has_room(room_id))
 	var history: Array[Dictionary] = registry.get_chat_history_for_peer(10)
 	assert_true(_contains_text(history, "survives rematch"))
-	assert_true(_contains_text(history, "Alice wins the duel."))
+	assert_true(_contains_text(history, "Alice wins the match."))
 	assert_true(_contains_text(history, "Match started."))
 	bridge.sent.clear()
 	bridge.leave_room_requested.emit(20)
@@ -320,7 +320,7 @@ func test_leave_close_clear_and_finish_preserves_history() -> void:
 	assert_eq(registry.get_room_chat_count(room_id), 0)
 
 
-func test_pause_ai_takeover_and_duel_end_system_lines() -> void:
+func test_pause_ai_takeover_and_match_end_system_lines() -> void:
 	var ctx: Dictionary = _boot_room()
 	var server: DedicatedServer = ctx["server"] as DedicatedServer
 	var bridge: ChatRecordingBridge = ctx["bridge"] as ChatRecordingBridge
@@ -344,10 +344,10 @@ func test_pause_ai_takeover_and_duel_end_system_lines() -> void:
 		assert_false(text.contains(ReconnectPolicy.AI_NAME_PREFIX))
 	bridge.sent.clear()
 	server._on_simulation_finished(room_id, 1, {})
-	assert_eq(_texts(bridge, 10), ["Alice wins the duel."] as Array[String])
+	assert_eq(_texts(bridge, 10), ["Alice wins the match."] as Array[String])
 	for entry: Dictionary in _entries(bridge, 10):
 		assert_false(String(entry["text"]).contains("AI \u00b7 AI"))
-	assert_eq(server._match_result_chat_text(room_id, 0), "The duel ended in a draw.")
+	assert_eq(server._match_result_chat_text(room_id, 0), "The match ended in a draw.")
 	registry.set_room_roster(room_id, {"team_by_slot": {1: 7}})
 	assert_eq(server._match_result_chat_text(room_id, 0), "The match ended in a draw.")
 	assert_eq(server._match_result_chat_text(room_id, 1), "Team 7 wins the match.")
@@ -417,8 +417,8 @@ func test_mid_match_leave_forfeit_announces_result_then_leave() -> void:
 	bridge.sent.clear()
 	bridge.leave_room_requested.emit(20)
 	assert_eq(_texts(bridge, 20).size(), 0)
-	assert_eq(_texts(bridge, 10), ["Alice wins the duel.", "Bob left the room."] as Array[String])
+	assert_eq(_texts(bridge, 10), ["Alice wins the match.", "Bob left the room."] as Array[String])
 	var hist: Array[Dictionary] = registry.get_chat_history_for_peer(10)
-	assert_true(_contains_text(hist, "Alice wins the duel."))
+	assert_true(_contains_text(hist, "Alice wins the match."))
 	assert_true(_contains_text(hist, "Bob left the room."))
 	assert_true(registry.has_room(room_id))

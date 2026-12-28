@@ -211,7 +211,7 @@ func test_expanded_view_distance_defaults() -> void:
 func test_scene_camera_rig_exports_meet_new_targets() -> void:
 	var expectations: Dictionary = {
 		"res://scenes/match/skirmish_match.tscn": {"min": 12.0, "max": 60.0, "start": 32.0},
-		"res://scenes/match/dedicated_duel.tscn": {"min": 12.0, "max": 60.0, "start": 32.0},
+		"res://scenes/match/network_skirmish_match.tscn": {"min": 12.0, "max": 60.0, "start": 32.0},
 	}
 	for scene_path: String in expectations.keys():
 		var expected: Dictionary = expectations[scene_path] as Dictionary

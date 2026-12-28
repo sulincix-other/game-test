@@ -96,7 +96,7 @@ func test_death_marks_fallen_and_blocks_free_timer_respawn() -> void:
 
 
 func test_recall_requires_completed_town_center() -> void:
-	# Roster world: losing the Town Center does not end the legacy duel instantly,
+	# Roster world: losing the Town Center does not end the match instantly,
 	# so the recall gate (not match_over) is exercised.
 	var world: SkirmishWorld = await _create_world(HEROES_ON, true, true)
 	_kill_hero(world)

@@ -12,7 +12,6 @@ class GroundPickResult extends RefCounted:
 	var collider: Object = null
 
 @export var ground_mask: int = CollisionLayers.WORLD
-@export var hero_mask: int = CollisionLayers.HEROES
 @export var max_pick_distance: float = 250.0
 
 var _camera: Camera3D = null
@@ -33,19 +32,6 @@ func pick_ground(screen_position: Vector2) -> GroundPickResult:
 	pick_result.world_position = hit.get("position", Vector3.ZERO) as Vector3
 	pick_result.collider = hit.get("collider") as Object
 	return pick_result
-
-
-## Returns the HeroEntity under `screen_position` when it is selectable, else null.
-func pick_hero(screen_position: Vector2) -> HeroEntity:
-	var hit: Dictionary = _raycast(screen_position, hero_mask)
-	if hit.is_empty():
-		return null
-	var collider: Object = hit.get("collider") as Object
-	if collider is HeroEntity:
-		var hero: HeroEntity = collider as HeroEntity
-		if hero.is_selectable():
-			return hero
-	return null
 
 
 func _raycast(screen_position: Vector2, mask: int) -> Dictionary:

@@ -1,7 +1,7 @@
 extends "res://tests/framework/test_case.gd"
 ## Unit tests for 2..8 player room sizing, lobby roster sync, host-only room
-## settings validation/rollback, derived duel/skirmish mode, AI takeover and
-## chat team adaptation (RoomRegistry + RoomRosterSupport + sanitizer).
+## settings validation/rollback, skirmish-only room mode, AI takeover and chat
+## team adaptation (RoomRegistry + RoomRosterSupport + sanitizer).
 
 
 func _registry(max_rooms: int = 16, max_players: int = 8) -> RoomRegistry:
@@ -39,7 +39,7 @@ func test_room_defaults_roster_host_and_summary() -> void:
 	var created: Dictionary = registry.create_room(10, "Alice", "First")
 	assert_true(created["ok"])
 	var room: Dictionary = created["room"]
-	assert_eq(room["mode"], RoomRegistry.MODE_DUEL)
+	assert_eq(room["mode"], RoomRegistry.MODE_SKIRMISH)
 	assert_eq(room["max_players"], 2)
 	assert_eq(room["host_peer_id"], 10)
 	var roster: Dictionary = room["roster"]
@@ -56,7 +56,7 @@ func test_room_defaults_roster_host_and_summary() -> void:
 	var summaries: Array[Dictionary] = registry.get_room_summaries()
 	assert_eq(summaries.size(), 1)
 	var summary: Dictionary = summaries[0]
-	assert_eq(summary["mode"], &"duel")
+	assert_eq(summary["mode"], &"skirmish")
 	assert_eq(summary["size_id"], "duel")
 	assert_eq(summary["max_players"], 2)
 	assert_eq(summary["player_count"], 1)
@@ -65,7 +65,7 @@ func test_room_defaults_roster_host_and_summary() -> void:
 	var joined: Dictionary = registry.join_room(20, "Bob", "room-1")
 	assert_true(joined["ok"])
 	assert_eq(joined["assigned_slot"], 2)
-	assert_eq(joined["room"]["mode"], &"duel")
+	assert_eq(joined["room"]["mode"], &"skirmish")
 	assert_eq(joined["room"]["roster"]["slots"][1]["kind"], MatchRoster.KIND_HUMAN)
 	assert_eq(joined["room"]["roster"]["slots"][1]["name"], "Bob")
 	assert_eq(registry.join_room(30, "Cara", "room-1")["error"], RoomRegistry.ERROR_FULL)
@@ -77,11 +77,11 @@ func test_expand_join_lowest_open_slot_and_skirmish_mode() -> void:
 	var room: Dictionary = registry.get_room_state("room-1")
 	assert_eq(room["max_players"], 6)
 	assert_eq(room["roster"]["size_id"], "six")
-	assert_eq(room["mode"], &"duel", "one human with open seats is still a duel")
+	assert_eq(room["mode"], &"skirmish", "one human with open seats is a skirmish room")
 	assert_true(registry.join_room(20, "Bob", "room-1")["assigned_slot"] == 2)
 	assert_true(registry.join_room(30, "Cara", "room-1")["assigned_slot"] == 3)
 	var three: Dictionary = registry.get_room_state("room-1")
-	assert_eq(three["mode"], &"skirmish", "3 active players require the skirmish sim")
+	assert_eq(three["mode"], &"skirmish", "3 active players stay on the skirmish sim")
 	assert_true(registry.room_uses_skirmish("room-1"))
 	assert_eq(three["roster"]["slots"][2]["peer_id"], 30)
 	assert_eq(three["roster"]["slots"][3]["kind"], MatchRoster.KIND_OPEN)
@@ -365,30 +365,35 @@ func test_legacy_chat_roster_override_and_full_roster_request() -> void:
 	assert_eq(registry.get_room_state("room-1")["roster"]["size_id"], "four")
 
 
-func test_needs_skirmish_rules_and_duel_preservation() -> void:
-	var duel: MatchRoster = MatchRoster.create_lobby(10, "Alice", MapSizePreset.ID_DUEL)
-	assert_false(RoomRosterSupport.needs_skirmish(duel), "2-human duel stays on DuelRoomSimulation")
-	assert_true(duel.set_player_kind(2, MatchRoster.KIND_HUMAN, 20, "Bob"))
-	assert_false(RoomRosterSupport.needs_skirmish(duel))
-	duel.apply_team_mode(MatchRoster.TEAM_MODE_FFA)
-	assert_false(RoomRosterSupport.needs_skirmish(duel))
-	duel.apply_team_mode(MatchRoster.TEAM_MODE_TWO)
-	assert_true(RoomRosterSupport.needs_skirmish(duel), "explicit team mode needs the skirmish sim")
-	duel.apply_team_mode(MatchRoster.TEAM_MODE_FFA)
-	assert_false(RoomRosterSupport.needs_skirmish(duel))
-	assert_true(duel.set_slot_team(2, duel.get_team_id(1)))
-	assert_true(RoomRosterSupport.needs_skirmish(duel), "shared team in duel-size room needs skirmish")
+func test_skirmish_mode_always_used_for_rooms() -> void:
+	var two_slot: MatchRoster = MatchRoster.create_lobby(10, "Alice", MapSizePreset.ID_DUEL)
+	assert_eq(two_slot.size_id, MapSizePreset.ID_DUEL, "2-player map size stays the default")
+	assert_true(two_slot.set_player_kind(2, MatchRoster.KIND_HUMAN, 20, "Bob"))
+	two_slot.apply_team_mode(MatchRoster.TEAM_MODE_TWO)
+	assert_true(two_slot.set_slot_team(2, two_slot.get_team_id(1)))
 	var with_ai: MatchRoster = MatchRoster.create_lobby(10, "Alice", MapSizePreset.ID_FOUR)
 	assert_eq(with_ai.add_ai_slot(), 2)
-	assert_true(RoomRosterSupport.needs_skirmish(with_ai))
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	assert_true(registry.create_room(10, "Alice", "Skirmish")["ok"])
 	registry.join_room(20, "Bob", "room-1")
-	assert_false(registry.room_uses_skirmish("room-1"))
-	assert_eq(registry.get_room_state("room-1")["mode"], &"duel")
+	assert_true(registry.room_uses_skirmish("room-1"))
+	assert_eq(registry.get_room_state("room-1")["mode"], &"skirmish")
 	assert_true(registry.start_match("room-1")["ok"])
-	assert_false(registry.room_uses_skirmish("room-1"), "roster stays duel on match start")
+	assert_true(registry.room_uses_skirmish("room-1"), "room stays skirmish on match start")
 	assert_false(registry.room_uses_skirmish("room-99"))
+	var summary: Dictionary = registry.get_room_summaries()[0]
+	assert_eq(summary["mode"], &"skirmish", "2-seat skirmish room summary is skirmish")
+	assert_eq(summary["size_id"], "duel", "2-player map size id remains valid")
+	var sanitized: Dictionary = SkirmishBridgeSanitizer.sanitize_room_summary({
+		"room_id": "room-2", "mode": "legacy_mode", "size_id": "duel", "state": &"waiting",
+	})
+	assert_eq(sanitized["mode"], &"skirmish", "sanitizer forces skirmish mode")
+	assert_eq(sanitized["size_id"], "duel", "sanitizer keeps valid 2-player size id")
+	var bad_size: Dictionary = SkirmishBridgeSanitizer.sanitize_room_summary({
+		"room_id": "room-3", "mode": "legacy_mode", "size_id": "giant",
+	})
+	assert_eq(bad_size["size_id"], "duel", "invalid size id falls back to 2-player size")
+	assert_eq(bad_size["mode"], &"skirmish")
 
 
 func test_sanitizer_settings_and_command_matrix() -> void:

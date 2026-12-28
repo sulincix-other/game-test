@@ -32,19 +32,15 @@ static func handle_leave(server: DedicatedServer, peer_id: int) -> Dictionary:
 		var forfeit_peer: int = int(result.get("forfeit_winner_peer_id", 0))
 		var forfeit_slot: int = int(result.get("forfeit_winner_slot", 0))
 		var final_by_peer: Dictionary = {}
-		if simulation != null and not simulation.is_finished():
-			if simulation is SkirmishRoomSimulation:
-				# Every remaining connected human gets its own fog-filtered final
-				# snapshot (a 3+ human forfeit no longer notifies only the winner).
-				for raw_remaining: Variant in remaining:
-					var rem_peer: int = int(raw_remaining)
-					var rem_slot: int = simulation.get_slot_for_peer(rem_peer)
-					if rem_slot > 0:
-						final_by_peer[rem_peer] = (simulation as SkirmishRoomSimulation).capture_snapshot_for_slot(rem_slot)
-			else:
-				var duel_final: Dictionary = simulation.capture_snapshot()
-				for raw_remaining: Variant in remaining:
-					final_by_peer[int(raw_remaining)] = duel_final
+		if simulation is SkirmishRoomSimulation and not simulation.is_finished():
+			# Every remaining connected human gets its own fog-filtered final
+			# snapshot (a 3+ human forfeit no longer notifies only the winner).
+			var skirmish: SkirmishRoomSimulation = simulation as SkirmishRoomSimulation
+			for raw_remaining: Variant in remaining:
+				var rem_peer: int = int(raw_remaining)
+				var rem_slot: int = skirmish.get_slot_for_peer(rem_peer)
+				if rem_slot > 0:
+					final_by_peer[rem_peer] = skirmish.capture_snapshot_for_slot(rem_slot)
 		if not closed and forfeit_peer > 0 and forfeit_slot > 0:
 			# Explicit leave mid-match is a forfeit: announce the result in chat
 			# like any other match end before the leave line.
@@ -68,7 +64,7 @@ static func handle_leave(server: DedicatedServer, peer_id: int) -> Dictionary:
 	return result
 
 
-## Starts a duel or skirmish simulation for [param room_id], broadcasts
+## Starts a skirmish simulation for [param room_id], broadcasts
 ## match-starting/started to every connected human and records metrics/audit.
 static func start_room(server: DedicatedServer, room_id: String, slots: Dictionary, room_state: Dictionary) -> void:
 	if server._get_room_sim(room_id) != null:
@@ -77,30 +73,21 @@ static func start_room(server: DedicatedServer, room_id: String, slots: Dictiona
 	server._clear_room_deadlines(room_id)
 	server._pause_broadcast_ms.erase(room_id)
 	var slot_peers: Dictionary = {}
-	var uses_skirmish: bool = server._registry.room_uses_skirmish(room_id)
-	var max_slot: int = MatchRoster.MAX_SLOTS if uses_skirmish else DuelRoomSimulation.SLOT_TWO
 	for raw_peer: Variant in slots.keys():
 		var peer_id: int = int(raw_peer)
 		var slot: int = int(slots[raw_peer])
-		if peer_id > 0 and slot >= 1 and slot <= max_slot:
+		if peer_id > 0 and slot >= 1 and slot <= MatchRoster.MAX_SLOTS:
 			slot_peers[slot] = peer_id
-	if uses_skirmish:
-		var roster: MatchRoster = server._registry.get_roster(room_id)
-		var skirmish := SkirmishRoomSimulation.new()
-		skirmish.name = "RoomSim_%s" % room_id.replace("-", "_")
-		server.add_child(skirmish)
-		server._simulations[room_id] = skirmish
-		skirmish.configure(
-			room_id, slot_peers, roster, server._on_simulation_snapshot,
-			server._on_simulation_event, server._on_simulation_finished, server._on_simulation_feedback,
-			server._registry.get_match_options(room_id)
-		)
-	else:
-		var simulation := DuelRoomSimulation.new()
-		simulation.name = "RoomSim_%s" % room_id.replace("-", "_")
-		server.add_child(simulation)
-		server._simulations[room_id] = simulation
-		simulation.configure(room_id, slot_peers, server._on_simulation_snapshot, server._on_simulation_finished, server._on_simulation_feedback)
+	var roster: MatchRoster = server._registry.get_roster(room_id)
+	var skirmish := SkirmishRoomSimulation.new()
+	skirmish.name = "RoomSim_%s" % room_id.replace("-", "_")
+	server.add_child(skirmish)
+	server._simulations[room_id] = skirmish
+	skirmish.configure(
+		room_id, slot_peers, roster, server._on_simulation_snapshot,
+		server._on_simulation_event, server._on_simulation_finished, server._on_simulation_feedback,
+		server._registry.get_match_options(room_id)
+	)
 	var connected: Array[int] = server._registry.get_connected_peers(room_id)
 	for peer_id: int in connected:
 		server._bridge.send_room_match_starting(peer_id, room_state)
@@ -132,12 +119,13 @@ static func simulation_finished(server: DedicatedServer, room_id: String, winner
 	server._log.write_event("match_finished", {"room": room_id, "result": winner_slot}, server._clock_ms)
 	# AI-taken seats were just released by finish_match; send the result to the
 	# connected human peers that remain seated (AI slots get no RPC).
+	var skirmish: SkirmishRoomSimulation = simulation as SkirmishRoomSimulation
 	for peer_id: int in server._registry.get_connected_peers(room_id):
 		var peer_final: Dictionary = final_snapshot
-		if simulation is SkirmishRoomSimulation:
-			var viewer_slot: int = (simulation as SkirmishRoomSimulation).get_slot_for_peer(peer_id)
+		if skirmish != null:
+			var viewer_slot: int = skirmish.get_slot_for_peer(peer_id)
 			if viewer_slot > 0:
-				peer_final = (simulation as SkirmishRoomSimulation).capture_snapshot_for_slot(viewer_slot)
+				peer_final = skirmish.capture_snapshot_for_slot(viewer_slot)
 		server._bridge.send_room_match_ended(peer_id, winner_slot, peer_final)
 	if not result_text.is_empty() and server._registry.has_room(room_id):
 		server._broadcast_system_chat(room_id, result_text)

@@ -61,7 +61,7 @@ class DummyEntity:
 			died.emit()
 
 
-class FakeCombatService:
+class FakeCombatEmitter:
 	extends Node
 	signal attack_order_accepted(attacker: Variant, target: Variant)
 	signal attack_resolved(attacker: Variant, target: Variant, damage: float)
@@ -207,7 +207,7 @@ func test_set_hit_recoil_enabled_toggle_cancels_inflight_and_persists() -> void:
 
 
 func test_combat_feedback_never_shakes_building_target() -> void:
-	var service: FakeCombatService = FakeCombatService.new()
+	var service: FakeCombatEmitter = FakeCombatEmitter.new()
 	add_root_node(service)
 	var hero: DummyEntity = _spawn_dummy()
 	var building: DummyEntity = _spawn_dummy()

@@ -3,9 +3,10 @@ extends RefCounted
 ## Deterministic server-side lobby and room state for the dedicated server.
 ##
 ## Pure data structure: no ENet, timers, scene tree or RPCs, so every rule can
-## be unit tested. Rooms are 1v1 duels (`max_players == 2`) with slots 1 and 2.
-## Lifecycle: `waiting` -> `in_match` (both ready) -> `finished` (match ended);
-## both players ready again restarts from `finished`. An explicit leave during
+## be unit tested. Rooms are skirmish rooms with 2..8 seats; a new room defaults
+## to the 2-player map size (`duel` size preset) and slots 1..2. Lifecycle:
+## `waiting` -> `in_match` (all humans ready) -> `finished` (match ended); all
+## humans ready again restarts from `finished`. An explicit leave during
 ## `in_match` forfeits and returns the room to `waiting`. A transport-level
 ## disconnect during `in_match` instead pauses the seat: the player keeps the
 ## slot and reconnect token until [method resume_session] (rebind new peer) or
@@ -17,7 +18,6 @@ const MAX_PLAYER_NAME_LENGTH: int = 24
 const MAX_PLAYERS_PER_ROOM: int = 8
 const MIN_PLAYERS_PER_ROOM: int = 2
 const DEFAULT_PLAYER_NAME: String = "Player"
-const MODE_DUEL: StringName = &"duel"
 const MODE_SKIRMISH: StringName = &"skirmish"
 const ERROR_NOT_HOST: StringName = &"not_host"
 const ERROR_INVALID_SETTINGS: StringName = &"invalid_settings"
@@ -110,7 +110,7 @@ func create_room(peer_id: int, peer_name: String, room_name: String) -> Dictiona
 	var room: Dictionary = {
 		"room_id": room_id,
 		"name": display_name,
-		"mode": MODE_DUEL,
+		"mode": MODE_SKIRMISH,
 		"max_players": roster.get_capacity(),
 		"state": STATE_WAITING,
 		"players": [host_player],
@@ -167,7 +167,7 @@ func join_room(peer_id: int, peer_name: String, room_id: String) -> Dictionary:
 
 
 ## Removes [param peer_id] from its room. Leaving during `in_match` forfeits to
-## the remaining opponent. Returns {ok, error, room_id, closed, remaining_peers,
+## the remaining players. Returns {ok, error, room_id, closed, remaining_peers,
 ## remaining_slots, forfeit_winner_peer_id, forfeit_winner_slot, room, match_index}.
 func leave_room(peer_id: int) -> Dictionary:
 	var empty_result: Dictionary = {
@@ -488,7 +488,7 @@ func get_token_for_peer(peer_id: int) -> String:
 	return String(player.get("reconnect_token", ""))
 
 
-## Sets a player's ready flag. When the room has both players ready in
+## Sets a player's ready flag. When every seated human is ready in
 ## `waiting`/`finished`, the registry transitions to `in_match` and returns
 ## `should_start = true` with `slots` ({peer_id: slot}) and `peer_ids`.
 func set_ready(peer_id: int, ready: bool) -> Dictionary:
@@ -546,7 +546,7 @@ func start_match(room_id: String) -> Dictionary:
 
 
 ## Records the authoritative result of an in-match room. Players stay seated;
-## readiness resets so both must ready up for a rematch. AI-taken slots are
+## readiness resets so everyone must ready up for a rematch. AI-taken slots are
 ## removed and become open seats again so the room can be refilled/rematched
 ## with connected humans only.
 func finish_match(room_id: String, winner_slot: int) -> Dictionary:
@@ -625,13 +625,9 @@ func get_match_options(room_id: String) -> Dictionary:
 	return RoomRosterSupport.public_match_options(room)
 
 
-## True when the room's active roster needs SkirmishRoomSimulation.
+## True when [param room_id] exists (every room is a skirmish room).
 func room_uses_skirmish(room_id: String) -> bool:
-	var room: Dictionary = _rooms.get(room_id, {}) as Dictionary
-	if room.is_empty():
-		return false
-	RoomRosterSupport.sync_from_players(room)
-	return RoomRosterSupport.needs_skirmish(room.get("roster", null) as MatchRoster)
+	return _rooms.has(room_id)
 
 
 func get_host_peer_id(room_id: String) -> int:
@@ -663,7 +659,7 @@ func set_room_roster(room_id: String, roster: Dictionary) -> bool:
 
 
 ## Team id of the player's seat in its current room (roster/override first,
-## then the seat slot as its own team: 1v1 FFA has no allies).
+## then the seat slot as its own team so a solo team has no allies).
 func get_peer_team_id(peer_id: int) -> int:
 	var room_id: String = String(_peer_room.get(peer_id, ""))
 	if room_id.is_empty():
@@ -801,7 +797,7 @@ func get_room_state(room_id: String) -> Dictionary:
 	return {
 		"room_id": String(room["room_id"]),
 		"name": String(room["name"]),
-		"mode": _room_mode(room),
+		"mode": MODE_SKIRMISH,
 		"max_players": int(room["max_players"]),
 		"state": room["state"] as StringName,
 		"players": players,
@@ -897,11 +893,6 @@ func _match_slots(room: Dictionary) -> Dictionary:
 			continue
 		slots[int(player["peer_id"])] = int(player["slot"])
 	return slots
-
-
-func _room_mode(room: Dictionary) -> StringName:
-	var roster: MatchRoster = room.get("roster", null) as MatchRoster
-	return MODE_SKIRMISH if RoomRosterSupport.needs_skirmish(roster) else MODE_DUEL
 
 
 func _begin_match(room: Dictionary) -> void:

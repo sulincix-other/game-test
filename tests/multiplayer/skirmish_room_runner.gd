@@ -453,7 +453,7 @@ func _run_beta() -> void:
 				room_id = str(entry.get("room_id", ""))
 				summary_mode = str(entry.get("mode", ""))
 	_check(not room_id.is_empty(), "room summary present in list")
-	_check(summary_mode == "duel", "fresh 2-player room summary is duel mode")
+	_check(summary_mode == "skirmish", "fresh 2-player room summary is skirmish mode")
 	if room_id.is_empty():
 		return
 	_check(_room_client.request_join_room(room_id) == OK, "join room request")

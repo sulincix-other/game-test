@@ -724,7 +724,7 @@ func test_leave_confirmation_escape_and_room_closed_notice() -> void:
 	assert_eq(_backs, ["back"] as Array[String])
 
 
-func test_server_browser_skirmish_entries_launch_lobby_and_preserve_duel_flow() -> void:
+func test_server_browser_skirmish_entries_launch_lobby() -> void:
 	DedicatedConnectionState.reset()
 	SkirmishLobby.pending_launch = {}
 	var packed: PackedScene = load("res://scenes/multiplayer/server_browser.tscn") as PackedScene
@@ -737,14 +737,11 @@ func test_server_browser_skirmish_entries_launch_lobby_and_preserve_duel_flow() 
 	await wait_physics_frames(2)
 	var nav_paths: Array[String] = []
 	browser.navigation_requested.connect(func(path: String) -> void: nav_paths.append(path))
-	# Existing duel browser defaults stay intact.
+	# Browser defaults stay intact; all room creation/join goes through the lobby.
 	assert_eq(browser.get_status_text(), "Not connected.")
-	assert_eq(browser.get_slot_label_text(1), "Slot 1 — Empty")
-	assert_not_null(browser.get_lobby_chat())
 	assert_not_null(browser.get_create_skirmish_button())
 	assert_eq(browser.get_create_skirmish_button().text, "Create Skirmish Room")
-	browser.press_ready()
-	browser.press_leave_room()
+	assert_false(browser.has_method("get_lobby_chat"), "inline lobby chat is removed")
 	# Create Skirmish Room validates host/port and prepares the lobby launch.
 	browser.set_connection_fields("10.0.0.7", "7100", "Tester")
 	assert_true(browser.press_create_skirmish_room("Alpha Table"))
@@ -775,33 +772,28 @@ func test_server_browser_skirmish_entries_launch_lobby_and_preserve_duel_flow() 
 	SkirmishLobby.pending_launch = {}
 	assert_false(browser.open_join_skirmish_lobby("bad room id"))
 	assert_true(SkirmishLobby.pending_launch.is_empty())
-	# Room summary classification + row button labels.
+	# Every room row is a skirmish room and opens the skirmish lobby.
 	var skirmish_summary: Dictionary = {
 		"room_id": "room-7", "name": "Skirmish Night", "mode": &"skirmish", "state": &"waiting",
 		"player_count": 2, "max_players": 4, "player_names": ["Alpha", "Bob"], "size_id": "four",
 	}
-	var duel_summary: Dictionary = {
-		"room_id": "room-1", "name": "Duel Night", "mode": &"duel", "state": &"waiting",
+	var pair_summary: Dictionary = {
+		"room_id": "room-1", "name": "2P Skirmish", "mode": &"skirmish", "state": &"waiting",
 		"player_count": 1, "max_players": 2, "player_names": ["Alpha"], "size_id": "duel",
 	}
-	assert_true(ServerBrowser.static_is_skirmish_summary(skirmish_summary))
-	assert_false(ServerBrowser.static_is_skirmish_summary(duel_summary))
-	assert_true(ServerBrowser.static_is_skirmish_summary({"mode": "duel", "max_players": 8, "size_id": "eight"}))
-	var skirmish_row: Control = browser.create_browser_room_row_for_test(skirmish_summary)
-	add_root_node(skirmish_row)
-	await wait_physics_frames(1)
-	var skirmish_buttons: Array[Node] = skirmish_row.find_children("*", "Button", true, false)
-	assert_eq(skirmish_buttons.size(), 1)
-	assert_eq((skirmish_buttons[0] as Button).text, "Open Lobby")
-	var skirmish_texts: Array[String] = []
-	for label: Node in skirmish_row.find_children("*", "Label", true, false):
-		skirmish_texts.append((label as Label).text)
-	assert_true("  ".join(PackedStringArray(skirmish_texts)).contains("Skirmish"))
-	var duel_row: Control = browser.create_browser_room_row_for_test(duel_summary)
-	add_root_node(duel_row)
-	await wait_physics_frames(1)
-	var duel_buttons: Array[Node] = duel_row.find_children("*", "Button", true, false)
-	assert_eq((duel_buttons[0] as Button).text, "Join", "duel rows keep the inline Join flow")
+	for summary: Dictionary in [skirmish_summary, pair_summary]:
+		var row: Control = browser.create_browser_room_row_for_test(summary)
+		add_root_node(row)
+		await wait_physics_frames(1)
+		var buttons: Array[Node] = row.find_children("*", "Button", true, false)
+		assert_eq(buttons.size(), 1)
+		assert_eq((buttons[0] as Button).text, "Open Lobby")
+		var texts: Array[String] = []
+		for label: Node in row.find_children("*", "Label", true, false):
+			texts.append((label as Label).text)
+		assert_true("  ".join(PackedStringArray(texts)).contains("Skirmish"))
+		row.queue_free()
+		await wait_physics_frames(1)
 	# Lobby launch dispatch: after welcome (phase IN_LOBBY) the pending create
 	# request is sent and room_joined completes the hand-off.
 	var mounted: Dictionary = await _mount_lobby({}, 0, 0)

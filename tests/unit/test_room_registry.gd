@@ -15,7 +15,7 @@ func test_create_room_defaults_slots_and_summary() -> void:
 	var room: Dictionary = result["room"]
 	assert_eq(room["room_id"], "room-1")
 	assert_eq(room["name"], "Room 1")
-	assert_eq(room["mode"], &"duel")
+	assert_eq(room["mode"], &"skirmish")
 	assert_eq(room["max_players"], 2)
 	assert_eq(room["state"], &"waiting")
 	assert_eq(room["owner_peer_id"], 10)
@@ -77,7 +77,7 @@ func test_error_codes_for_invalid_create_and_join() -> void:
 
 func test_ready_flow_starts_match_and_rematch() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	var first: Dictionary = registry.set_ready(10, true)
 	assert_true(first["ok"])
@@ -110,7 +110,7 @@ func test_ready_flow_starts_match_and_rematch() -> void:
 
 func test_leave_in_match_forfeits_and_keeps_room_waiting() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	registry.set_ready(10, true)
 	registry.set_ready(20, true)
@@ -130,7 +130,7 @@ func test_leave_in_match_forfeits_and_keeps_room_waiting() -> void:
 
 func test_owner_leave_reassigns_owner_and_lowest_free_slot() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	var left: Dictionary = registry.leave_room(10)
 	assert_eq(left["remaining_peers"], [20])
@@ -150,7 +150,7 @@ func test_owner_leave_reassigns_owner_and_lowest_free_slot() -> void:
 
 func test_finished_room_leave_and_disconnect_behave_like_leave() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	registry.set_ready(10, true)
 	registry.set_ready(20, true)
@@ -168,7 +168,7 @@ func test_finished_room_leave_and_disconnect_behave_like_leave() -> void:
 
 func test_start_match_and_reset() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	var started: Dictionary = registry.start_match("room-1")
 	assert_true(started["ok"])
@@ -177,8 +177,8 @@ func test_start_match_and_reset() -> void:
 	assert_eq(registry.start_match("room-x")["error"], RoomRegistry.ERROR_NOT_FOUND)
 	var fresh: Dictionary = registry.get_room_state("room-1")
 	fresh["name"] = "Hacked"
-	assert_eq(registry.get_room("room-1")["name"], "Duel")
-	assert_eq(registry.get_room_summaries()[0]["name"], "Duel")
+	assert_eq(registry.get_room("room-1")["name"], "Skirmish")
+	assert_eq(registry.get_room_summaries()[0]["name"], "Skirmish")
 	registry.reset()
 	assert_eq(registry.get_room_count(), 0)
 	assert_eq(registry.get_peer_count(), 0)
@@ -187,7 +187,7 @@ func test_start_match_and_reset() -> void:
 
 func test_tokens_are_unique_valid_and_never_exposed() -> void:
 	var registry: RoomRegistry = _registry()
-	var created: Dictionary = registry.create_room(10, "Alice", "Duel")
+	var created: Dictionary = registry.create_room(10, "Alice", "Skirmish")
 	var token_a: String = String(created["reconnect_token"])
 	assert_true(ReconnectPolicy.is_valid_token(token_a))
 	assert_eq(token_a.length(), 32)
@@ -224,7 +224,7 @@ func test_tokens_are_unique_valid_and_never_exposed() -> void:
 
 func test_in_match_disconnect_reserves_seat_and_resume_rebinds() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	var token_b: String = registry.get_token_for_peer(20)
 	registry.set_ready(10, true)
@@ -275,7 +275,7 @@ func test_in_match_disconnect_reserves_seat_and_resume_rebinds() -> void:
 
 func test_owner_disconnect_keeps_ownership_until_ai_takeover() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	var token_a: String = registry.get_token_for_peer(10)
 	registry.set_ready(10, true)
@@ -310,7 +310,7 @@ func test_owner_disconnect_keeps_ownership_until_ai_takeover() -> void:
 
 func test_finish_match_releases_ai_slot_for_rematch() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	var token_b: String = registry.get_token_for_peer(20)
 	registry.set_ready(10, true)
@@ -342,7 +342,7 @@ func test_finish_match_releases_ai_slot_for_rematch() -> void:
 
 func test_start_match_rejects_disconnected_seat_and_keeps_tokens() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	var token_a: String = registry.get_token_for_peer(10)
 	registry.set_ready(10, true)
@@ -369,7 +369,7 @@ func test_start_match_rejects_disconnected_seat_and_keeps_tokens() -> void:
 
 func test_handle_disconnect_outside_match_leaves_in_match_pauses() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	var waiting_left: Dictionary = registry.handle_disconnect(20)
 	assert_true(waiting_left["ok"])
@@ -396,7 +396,7 @@ func test_handle_disconnect_outside_match_leaves_in_match_pauses() -> void:
 
 func test_close_room_and_zero_connected_humans() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	var token_a: String = registry.get_token_for_peer(10)
 	registry.set_ready(10, true)
@@ -422,7 +422,7 @@ func test_close_room_and_zero_connected_humans() -> void:
 
 func test_resume_on_waiting_or_finished_room_returns_not_found() -> void:
 	var registry: RoomRegistry = _registry()
-	registry.create_room(10, "Alice", "Duel")
+	registry.create_room(10, "Alice", "Skirmish")
 	registry.join_room(20, "Bob", "room-1")
 	var token_b: String = registry.get_token_for_peer(20)
 	registry.set_ready(10, true)
@@ -445,9 +445,9 @@ func test_chat_relay_storage_filtering_and_caps() -> void:
 	var registry: RoomRegistry = _registry()
 	assert_true(registry.create_room(1, "Alice", "Chat Room")["ok"])
 	assert_true(registry.join_room(2, "Bob", "room-1")["ok"])
-	assert_eq(registry.get_peer_team_id(1), 1, "duel fallback: slot acts as team")
+	assert_eq(registry.get_peer_team_id(1), 1, "solo team fallback: slot acts as team")
 	assert_eq(registry.get_peer_team_id(99), 0)
-	assert_false(registry.has_team_ally(1), "1v1 has no allies")
+	assert_false(registry.has_team_ally(1), "solo team has no allies")
 	assert_false(registry.has_team_ally(99))
 	var global: Dictionary = registry.add_chat_message("room-1", 1, &"global", "  hi   there\u0007 ", 100)
 	assert_true(global["ok"])

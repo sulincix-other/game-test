@@ -117,7 +117,7 @@ func test_mirror_applies_snapshot_and_tracks_state() -> void:
 	assert_true(mirror.apply_snapshot(_snapshot(2, 1.2, [])).is_empty())
 	assert_eq(mirror.get_seq(), 2)
 	assert_eq(mirror.get_entity_count(), 2)
-	assert_true(mirror.apply_snapshot({"kind": "duel", "seq": 9}).is_empty())
+	assert_true(mirror.apply_snapshot({"kind": "bogus", "seq": 9}).is_empty())
 	assert_eq(mirror.get_seq(), 2)
 	mirror.reset()
 	assert_false(mirror.has_snapshot())

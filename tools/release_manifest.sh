@@ -46,7 +46,7 @@ fi
 VERSION="$(sed -n 's/^config\/version="\([^"]*\)".*/\1/p' "$PROJECT_DIR/project.godot" | head -n 1)"
 VERSION="${VERSION:-0.0.0}"
 BUILD_LABEL="$(sed -n 's/^bannerfall\/build_label="\([^"]*\)".*/\1/p' "$PROJECT_DIR/project.godot" | head -n 1)"
-BUILD_LABEL="${BUILD_LABEL:-prototype}"
+BUILD_LABEL="${BUILD_LABEL:-release}"
 COMMIT="${BANNERFALL_BUILD_COMMIT:-}"
 if [ -z "$COMMIT" ] && command -v git >/dev/null 2>&1; then
 	COMMIT="$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || true)"
@@ -90,7 +90,7 @@ mv "$TMP_SUMS" "$OUT_DIR/SHA256SUMS"
 	done
 	printf 'checksums_file: release/SHA256SUMS\n'
 	printf 'verify: (cd build && sha256sum -c release/SHA256SUMS)\n'
-	printf 'note: unsigned prototype build; Windows runtime smoke is not run on Linux.\n'
+	printf 'note: unsigned portable release build; Windows runtime smoke is not run on Linux.\n'
 } >"$OUT_DIR/BUILD_INFO.txt"
 
 printf 'OK manifest: %s\n' "$OUT_DIR/SHA256SUMS"
