@@ -348,7 +348,7 @@ theme_override_constants/separation = 6
 
 [node name="ColumnWoodIcon" type="TextureRect" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowWood"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(18, 18)
+custom_minimum_size = Vector2(20, 20)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
@@ -383,7 +383,7 @@ theme_override_constants/separation = 6
 
 [node name="ColumnStoneIcon" type="TextureRect" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowStone"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(18, 18)
+custom_minimum_size = Vector2(20, 20)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
@@ -418,7 +418,7 @@ theme_override_constants/separation = 6
 
 [node name="ColumnGoldIcon" type="TextureRect" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowGold"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(18, 18)
+custom_minimum_size = Vector2(20, 20)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
@@ -453,7 +453,7 @@ theme_override_constants/separation = 6
 
 [node name="ColumnFoodIcon" type="TextureRect" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowFood"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(18, 18)
+custom_minimum_size = Vector2(20, 20)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
@@ -489,7 +489,7 @@ theme_override_constants/separation = 6
 
 [node name="ColumnPopulationIcon" type="TextureRect" parent="Root/ResourceColumn/ColumnMargin/ColumnStack/ResourceRowPopulation"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(18, 18)
+custom_minimum_size = Vector2(20, 20)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2

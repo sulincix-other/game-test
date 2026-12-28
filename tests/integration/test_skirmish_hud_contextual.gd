@@ -192,7 +192,7 @@ func test_command_menu_follows_selection_hides_cleanly_and_cancels_placement() -
 	await _select(match_scene, workers[0])
 	assert_true(hud.is_command_menu_visible(), "own Worker opens the CommandMenu")
 	assert_eq(menu.get_context(), &"worker", "own Worker uses worker context")
-	assert_eq(menu.get_tab_ids(), [&"build", &"worker"], "Worker tabs are Build + Worker")
+	assert_eq(menu.get_tab_ids(), [&"build", &"worker", &"plant"], "Worker tabs are Build + Worker + Plant")
 	assert_eq(menu.get_active_tab(), &"build", "Build tab is default")
 	assert_true(hud.is_build_bar_visible(), "worker context satisfies legacy build-bar query")
 	assert_false(hud.is_train_panel_visible(), "worker context is not a train panel")
@@ -214,7 +214,7 @@ func test_command_menu_follows_selection_hides_cleanly_and_cancels_placement() -
 	# Mixed selection (Worker + soldier) keeps the worker context.
 	await _select_many(match_scene, [workers[0], soldier])
 	assert_eq(menu.get_context(), &"worker", "mixed selection with an own Worker keeps worker context")
-	assert_eq(menu.get_tab_ids(), [&"build", &"worker"], "mixed selection keeps worker tabs")
+	assert_eq(menu.get_tab_ids(), [&"build", &"worker", &"plant"], "mixed selection keeps worker tabs")
 	assert_true(hud.is_build_bar_visible(), "mixed selection keeps Build page")
 	# Starting placement then clearing selection cancels it and hides the menu.
 	await _select(match_scene, workers[0])
