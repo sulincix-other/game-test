@@ -1005,6 +1005,12 @@ Age line printed by the runner: `feudal=0w/0s/0g 45s (weighted 312) | castle=0w/
 (weighted 365) | imperial=0w/0s/180g 65s (weighted 660)` (gold shown; food column not printed
 by that helper).
 
+> **Superseded historical snapshot:** current age data (`data/ages/*.tres`, `docs/AGES_CONTRACT.md`) is
+> Feudal 250 food/45 s (weighted 312.5), Castle 70 gold + 150 food/32 s (327.5), Imperial 75 gold +
+> 185 food/25 s (381.25). Latest 4× full balance batch after `66650da` is **5/5 PASS** with AI
+> resign-concession caveat (`docs/BALANCE_LOOP.md`, `docs/integration/balance_fix_ai.md`); the table
+> and comparisons below are a pre-final-map historical snapshot, not current verdict.
+
 | Scenario | Map / mode | Duration | Ended | Winner | Feudal | Castle | Imperial | Notes / outliers |
 |---|---|---:|---|---|---|---|---|---|
 | `duel_authored_mirror` | authored Test Valley, ffa | 18:00 | no | — | 3:25–3:26 | — | — | Both players stuck at 4/3 trained units, 2/1 buildings, peak army 80 |

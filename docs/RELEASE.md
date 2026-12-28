@@ -1,6 +1,6 @@
 # Release, Export & Packaging
 
-This document covers producing, versioning, smoke-testing and publishing Bannerfall builds. Current version: **0.1.0** (`prototype`), engine **Godot 4.8 stable** (verified with `4.8.stable.official.6b1d9928d`). Truth reset 2026-12-28 against HEAD `5aa0160` (scorecard rev 50, 88.0/100). Companion docs: [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) (artifact matrix, checksums, CI release workflow, rollback), [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) (gate + sign-off log), [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), [`CHANGELOG.md`](CHANGELOG.md), evidence in [`integration/release_readiness.md`](integration/release_readiness.md).
+This document covers producing, versioning, smoke-testing and publishing Bannerfall builds. Current version: **0.1.0** (`prototype`), engine **Godot 4.8 stable** (verified with `4.8.stable.official.6b1d9928d`). Historical truth reset 2026-12-28 against HEAD `5aa0160` (scorecard rev 50, 88.0/100); release commands/artifacts remain current, while project status/counts are synced in `README.md`/`KNOWN_LIMITATIONS.md` against HEAD `d3eca32` (runtime/data through `66650da`, scorecard Rev 61 91.4/100). Companion docs: [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) (artifact matrix, checksums, CI release workflow, rollback), [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) (gate + sign-off log), [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), [`CHANGELOG.md`](CHANGELOG.md), evidence in [`integration/release_readiness.md`](integration/release_readiness.md).
 
 ## 1. Requirements
 
@@ -177,7 +177,7 @@ The README quick-start block uses the same clean-checkout import/boot/skirmish/d
 - **Hosted CI runs not verified in repo records:** `.github/workflows/ci.yml` and `.github/workflows/release.yml` exist; YAML parses locally and `release.yml` commands were exercised in a clean clone, but no GitHub-hosted run log is recorded at HEAD. `release.yml` artifacts are GitHub Actions artifacts (14-day retention), not published releases.
 - `SMOKE_REBUILD=0` reuses whatever binaries are in `build/` (can be stale relative to HEAD); always re-export or verify checksums/export logs for a real release gate.
 - Smoke covers boot + dedicated-server bind only; it does not exercise gameplay, online room joins, Windows runtime, installer or signing.
-- Checkout has 333 headless suites; full-suite green at HEAD is not demonstrated, hosted CI fast-gate job not yet observed on GitHub, balance loop stale; no perf regression gate enforced in workflows.
+- Checkout has **355 headless suites** (217 unit + 138 integration) at HEAD `d3eca32` (runtime/data through `66650da`); full-suite green at HEAD is not demonstrated, hosted CI fast-gate job not yet observed on GitHub, balance loop has fresh **5/5 PASS** evidence after `66650da` (`docs/BALANCE_LOOP.md`/`docs/integration/balance_fix_ai.md`; AI `request_resign` concession caveat: all 5 finishes via `request_resign`, not elimination; other 9 archetypes/transport/garrison/command-layer AI/all 22 tech end-to-end effects untested), fixture sweep queued; no perf regression gate enforced in workflows.
 - Product/perf/networking/testing gaps live in [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md).
 
 ## 11. CI workflows & release pipeline
