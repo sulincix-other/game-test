@@ -2147,7 +2147,8 @@ func test_minimap_wired_blips_clicks_drag_polygon_and_blocks_world_clicks() -> v
 	assert_true(map_rect.size.x >= 150.0, "minimap inner map is large enough")
 	assert_true(Rect2(Vector2.ZERO, minimap.size).encloses(map_rect), "inner map fits inside the panel")
 
-	# Blips reflect the live scenario (own 3 units + campfire, enemy 3 units + campfire, 14 resource nodes).
+	# Blips reflect the live scenario (own/enemy units incl. heroes + town center,
+	# and every live map resource node — counts derive from world selectables).
 	minimap.refresh()
 	var expected_counts: Dictionary = {
 		"own_units": 0, "own_buildings": 0, "enemy_units": 0, "enemy_buildings": 0, "resources": 0,
@@ -2171,10 +2172,13 @@ func test_minimap_wired_blips_clicks_drag_polygon_and_blocks_world_clicks() -> v
 				expected_counts["enemy_buildings"] = int(expected_counts["enemy_buildings"]) + 1
 	assert_eq(minimap.get_blip_counts(), expected_counts, "blip counts match live world selectables")
 	var counts: Dictionary = minimap.get_blip_counts()
-	assert_eq(int(counts.get("own_units", 0)), 3)
+	var own_units: Array = world.call("get_units", PLAYER)
+	var enemy_units: Array = world.call("get_units", ENEMY)
+	assert_eq(int(counts.get("own_units", 0)), own_units.size(), "own unit blips match live own units")
 	assert_eq(int(counts.get("own_buildings", 0)), 1)
-	assert_eq(int(counts.get("enemy_units", 0)), 3)
+	assert_eq(int(counts.get("enemy_units", 0)), enemy_units.size(), "enemy unit blips match live enemy units")
 	assert_eq(int(counts.get("enemy_buildings", 0)), 1)
+	assert_greater(float(expected_counts.get("resources", 0)), 0.0, "live map has resource nodes")
 	assert_eq(int(counts.get("resources", 0)), int(expected_counts.get("resources", -1)), "resource blips cover every live node")
 
 	# Blip data + selected flags follow the selection controller.
@@ -2190,8 +2194,15 @@ func test_minimap_wired_blips_clicks_drag_polygon_and_blocks_world_clicks() -> v
 		assert_false(bool(worker_blip.get("selected", true)), "unselected blip is not flagged")
 		var expected_pos: Vector2 = minimap.world_to_minimap(worker.global_position)
 		assert_true((worker_blip.get("minimap_position") as Vector2).is_equal_approx(expected_pos), "blip position maps world pos")
-		assert_true(minimap.world_to_minimap(Vector3(-22.0, 0.0, -19.0)).is_equal_approx(map_rect.position), "bounds min -> map min")
-		assert_true(minimap.world_to_minimap(Vector3(22.0, 0.0, 19.0)).is_equal_approx(map_rect.end), "bounds max -> map max")
+		var world_bounds: Rect2 = world.call("get_bounds") as Rect2
+		assert_true(
+			minimap.world_to_minimap(Vector3(world_bounds.position.x, 0.0, world_bounds.position.y)).is_equal_approx(map_rect.position),
+			"bounds min -> map min"
+		)
+		assert_true(
+			minimap.world_to_minimap(Vector3(world_bounds.end.x, 0.0, world_bounds.end.y)).is_equal_approx(map_rect.end),
+			"bounds max -> map max"
+		)
 	controller.handle_select(controller.get_entity_screen_point(worker))
 	minimap.refresh()
 	var selected_blips: int = 0

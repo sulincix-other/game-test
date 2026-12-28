@@ -535,6 +535,10 @@ func _fog_blocks_markers() -> bool:
 func _is_blip_visible(entity: Variant, _kind: StringName, owner_id: int, local_id: int, world_pos: Vector3) -> bool:
 	if _world == null or not is_instance_valid(_world):
 		return true
+	if _world.has_method("is_fog_enabled"):
+		var fog_enabled_raw: Variant = _world.call("is_fog_enabled")
+		if fog_enabled_raw is bool and not bool(fog_enabled_raw):
+			return true
 	if not _world.has_method("is_entity_visible_to"):
 		return true
 	if local_id > 0 and owner_id == local_id:

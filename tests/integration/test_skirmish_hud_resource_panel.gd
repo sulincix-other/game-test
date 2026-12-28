@@ -408,7 +408,14 @@ func test_idle_workers_button_states_selection_and_fallback() -> void:
 	assert_eq(hud.get_idle_worker_count(), 0, "no idle workers while gathering")
 	assert_eq(button.text, "Idle workers: 0", "zero idle copy")
 	assert_true(button.disabled, "idle button disabled at zero")
-	assert_true(button.get_theme_color(&"font_disabled_color").a < 0.9, "disabled idle button text is dimmed")
+	var enabled_color: Color = button.get_theme_color(&"font_color")
+	var disabled_color: Color = button.get_theme_color(&"font_disabled_color")
+	assert_true(disabled_color != enabled_color, "disabled idle button text uses a distinct disabled color")
+	assert_true(
+		disabled_color.get_luminance() < enabled_color.get_luminance(),
+		"disabled idle button text is dimmed relative to enabled"
+	)
+	assert_true(disabled_color.a >= 0.9, "disabled idle button text keeps accessible opacity")
 	assert_false(hud.press_idle_workers_button(false), "disabled button rejects presses")
 	assert_eq(selection.get_count(), 0, "rejected press leaves selection empty")
 

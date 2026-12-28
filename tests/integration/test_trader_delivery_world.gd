@@ -60,6 +60,22 @@ func _open_spot(world: SkirmishWorld, around: Vector3, clearance: float = 2.0) -
 	return Vector3.INF
 
 
+func _open_spot_near_node(world: SkirmishWorld, node: ResourceNodeEntity) -> Vector3:
+	var origin: Vector3 = node.global_position
+	for radius: float in [1.8, 2.2, 2.6, 3.0, 3.4]:
+		for index: int in range(16):
+			var angle: float = TAU * float(index) / 16.0
+			var candidate := Vector3(origin.x + cos(angle) * radius, 0.0, origin.z + sin(angle) * radius)
+			if not world.get_bounds().has_point(Vector2(candidate.x, candidate.z)):
+				continue
+			if world.is_water_position(candidate.x, candidate.z, 0.1):
+				continue
+			if world.is_position_blocked_for_unit(candidate.x, candidate.z, 0.35, &"land"):
+				continue
+			return candidate
+	return origin + Vector3(2.2, 0.0, 0.0)
+
+
 func _spawn_completed(world: SkirmishWorld, building_id: StringName, around: Vector3) -> BuildingEntity:
 	var spot: Vector3 = _open_spot(world, around, 2.0)
 	if not is_finite(spot.x):
@@ -346,8 +362,10 @@ func test_trader_without_market_waits_throttled_and_resumes_when_market_built() 
 	assert_not_null(node)
 	if node == null:
 		return
-	# Start adjacent to the wood node so the test focuses on delivery waiting.
-	trader.global_position = node.global_position + Vector3(2.2, 0.0, 0.0)
+	# Start adjacent to the wood node so the test focuses on delivery waiting;
+	# pick an unblocked ring spot because expanded maps can place obstacles next
+	# to the nearest node.
+	trader.global_position = _open_spot_near_node(world, node)
 	world.snap_unit_to_ground(trader)
 	var messages: Array[Dictionary] = []
 	var events: Array[Dictionary] = []
@@ -372,7 +390,8 @@ func test_trader_without_market_waits_throttled_and_resumes_when_market_built() 
 	assert_eq(trader.get_dropoff_id(), 0, "trader waits with no dropoff target")
 	assert_eq(_snapshot(world), before, "no resources banked while waiting")
 	assert_greater(float(messages.size()), 0.0, "missing-market feedback emitted")
-	assert_true(bool(messages[0]["error"]), "missing-market feedback is an error toast")
+	if not messages.is_empty():
+		assert_true(bool(messages[0]["error"]), "missing-market feedback is an error toast")
 	# Advance 25 s: feedback must be throttled (about one per 5 s, never per tick).
 	for _step: int in range(250):
 		world.advance(STEP)

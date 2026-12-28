@@ -645,7 +645,13 @@ func test_fog_interest_hides_enemy_bytes_and_reveals_scout() -> void:
 	assert_true(m1.resources.size() < total_nodes, "unexplored resource nodes stay hidden (%d of %d)" % [m1.resources.size(), total_nodes])
 	for raw_node: Variant in m1.resources.values():
 		var node: Dictionary = raw_node as Dictionary
-		var pos := Vector3(float(node["x"]), 0.0, float(node["z"]))
+		var live_node: ResourceNodeEntity = world.get_resource_node_by_id(int(node["id"]))
+		assert_not_null(live_node, "streamed resource node references a live world node")
+		if live_node == null:
+			continue
+		# Wire coordinates are quantized to 0.05 m, which can cross a fog cell
+		# boundary; the server filter uses the node's true world position.
+		var pos: Vector3 = live_node.global_position
 		assert_true(
 			world.is_position_explored_to(1, pos) or world.is_position_visible_to(1, pos),
 			"streamed resource node must be explored or visible"
@@ -683,7 +689,16 @@ func test_fog_interest_hides_enemy_bytes_and_reveals_scout() -> void:
 		"request_id": 2, "action": "move", "entity_ids": [fighter.entity_id], "destination": target,
 	}))
 	var revealed: bool = false
-	for _step: int in range(140):
+	# Map-expanded spawns can be far apart: bound the scout loop from the actual
+	# travel distance and the unit's move speed (with slack for path detours).
+	var scout_distance: float = Vector2(
+		target.x - fighter.global_position.x, target.z - fighter.global_position.z
+	).length()
+	var move_speed: float = 4.0
+	if fighter.definition != null:
+		move_speed = maxf(fighter.definition.move_speed, 0.1)
+	var max_steps: int = maxi(140, int(ceil((scout_distance / move_speed * 1.8 + 8.0) / 0.1)))
+	for _step: int in range(max_steps):
 		sim.advance(0.1)
 		idx1 = harness.pump(m1, 1, idx1)
 		if _entity_ids_with_owner(m1.latest, 2).size() > 0:

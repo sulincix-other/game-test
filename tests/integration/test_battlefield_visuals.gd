@@ -98,7 +98,7 @@ func _advance_player_to_feudal(world: SkirmishWorld, player_id: int) -> void:
 		if next_age != null:
 			cost = next_age.get_advance_cost()
 	var current: Dictionary = world.get_player_resources(player_id)
-	var reserve: Dictionary = {"wood": 200, "stone": 100, "gold": 50}
+	var reserve: Dictionary = {"wood": 200, "stone": 100, "gold": 50, "food": 100}
 	for raw_kind: Variant in reserve.keys():
 		var kind: StringName = StringName(String(raw_kind))
 		var needed: int = int(cost.get(kind, 0)) + int(reserve[raw_kind])
@@ -280,7 +280,20 @@ func test_starting_forces_have_team_colors_and_resource_nodes_stay_neutral() -> 
 		assert_false(selection.visible, "selection ring hides when deselected")
 	# Resource nodes remain neutral (no team marker, banner or tinted copies)
 	# except domestic sheep claimed by the nearest nation, which show that
-	# owner's team tint + ground marker.
+	# owner's team tint + ground marker. Expanded-map sheep bands can sit outside
+	# the 9 m claim radius, so relocate one sheep inside claim range first.
+	var player_camp: BuildingEntity = _town_center(world, PLAYER)
+	if player_camp != null:
+		for candidate: ResourceNodeEntity in world.get_resource_nodes():
+			if candidate.resource_kind != &"sheep":
+				continue
+			var radius: float = player_camp.get_footprint_radius() + 2.2
+			var target: Vector3 = player_camp.global_position + Vector3(radius, 0.0, 0.0)
+			candidate.global_position = Vector3(
+				target.x, world._ground_height_at(target.x, target.z), target.z
+			)
+			candidate.set_home_position(candidate.global_position)
+			break
 	world.advance(LivestockRules.OWNERSHIP_TICK_INTERVAL)
 	var resource_nodes: Array[ResourceNodeEntity] = world.get_resource_nodes()
 	assert_greater(float(resource_nodes.size()), 0.0, "resource nodes exist")

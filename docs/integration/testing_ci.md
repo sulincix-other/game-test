@@ -239,3 +239,41 @@ unit group (14 declared paths, 13 loaded + 1 non-existent path in wrong folder) 
 19 failed`; integration group A `40 tests, 7 failed`; integration group B `46 tests, 12 failed`.
 End-of-wave `tools/run_content_validation.gd` and `tests/unit/test_code_hygiene.gd` run once
 (last) — see handoff report for exact results.
+
+## 9. Deferred map-dependent fixture cleanup wave (2026-12-28, after MAP/ECONOMY/GARRISON/TIERS)
+
+Baseline captured ONCE per candidate suite before edits:
+- Batch A (`test_skirmish_hud_resource_panel.gd`, `test_trader_delivery_world.gd`,
+  `test_battlefield_visuals.gd`, `test_match_flow_hud.gd`, `test_resign_and_gathered_world.gd`):
+  `26 tests, 5 failed`.
+- Batch B (`test_skirmish_net_sync.gd`, `test_skirmish_match.gd`): `37 tests, 2 failed`.
+- Only the 7 failing methods were rerun afterward in one filtered invocation
+  (`SUITES=... TEST_FILTER=...`): `FILTERED: 7/54 tests in 5 suite(s) (47 skipped)`,
+  `SUITES: 7 tests, 0 failed`. Passing suites/methods were not rerun.
+
+| Suite / method | Initial failure (baseline, once) | Cause / fix | Status |
+|---|---|---|---|
+| `tests/integration/test_skirmish_hud_resource_panel.gd::test_idle_workers_button_states_selection_and_fallback` | `disabled idle button text is dimmed` (expected `font_disabled_color.a < 0.9`) | Accessibility high-contrast theme intentionally raised disabled text alpha to 0.95. Fixture now checks a distinct disabled color, lower luminance than enabled text, and accessible opacity (`>= 0.9`); production theme untouched. Other 6 methods (map name `Test Valley #4242`, resource column/tooltip/chat) passed baseline. | **FIXED** (targeted rerun PASS) |
+| `tests/integration/test_skirmish_match.gd::test_minimap_wired_blips_clicks_drag_polygon_and_blocks_world_clicks` | Hardcoded 3 units/side, 14 resources, old `-22..22 / -19..19` bounds; minimap 56/158 resource blips (`blip counts match` failed) | Scenario now has 4 units/side (2 Workers + Militia + hero) and 158 nodes on expanded 144x132 Test Valley. Test derives unit counts from `world.get_units`, resource/count expectations from live selectables, and bounds from `world.get_bounds()`. **Minimal presentation fix** in `scripts/presentation/skirmish/skirmish_minimap.gd::_is_blip_visible`: return visible when `world.is_fog_enabled()` is false (runtime fog-off toggle previously still filtered neutral resources by stale explored grid). | **FIXED (presentation fix + targeted rerun PASS)** |
+| `tests/integration/test_skirmish_net_sync.gd::test_fog_interest_hides_enemy_bytes_and_reveals_scout` | `streamed resource node must be explored or visible`; `scout reveals at least one enemy entity` | (1) Wire coordinates quantize at 0.05 m; deer id 74 mirror x `-30.0` crossed a fog-cell boundary from true `-30.007`. Test now checks the live world node resolved by id at its true position. (2) Expanded duel spawns are ~110 m apart; fixed 14 s scout loop was too short. Loop bound now derives from planar distance, `fighter.definition.move_speed` (1.8x detour slack + 8 s). No sync/fog production code changed. | **FIXED** (targeted rerun PASS) |
+| `tests/integration/test_trader_delivery_world.gd::test_trader_without_market_waits_throttled_and_resumes_when_market_built` | `SCRIPT ERROR: Out of bounds get index '0'`; `trader filled cargo without a Market` expected 10 got 0; no missing-market feedback | Fixture placed trader at fixed `nearest_node + (2.2,0,0)`, which is blocked on the expanded map, so it stuck in `to_node`. Added `_open_spot_near_node` ring search over unblocked dry land (radius 1.8–3.4 m) and guarded `messages[0]` after the non-empty assertion. Other 5 suite methods passed baseline. | **FIXED** (targeted rerun PASS) |
+| `tests/integration/test_battlefield_visuals.gd::test_building_damage_stages_burning_and_rubble_through_world`, `::test_upgrade_reapplies_team_visuals_and_refreshes_damage_visual` | `advance to Feudal requested: not_enough_resources`, downstream `open placement for building.wooden_wall` / `watchtower upgrade available: age_locked` | `_advance_player_to_feudal` topped up wood/stone/gold but not food; Feudal now costs 250 food. Added `"food": 100` to fixture reserve so all cost kinds are covered. | **FIXED** (3/3 targeted rerun PASS) |
+| `tests/integration/test_battlefield_visuals.gd::test_starting_forces_have_team_colors_and_resource_nodes_stay_neutral` | `sheep near camps are claimed by their nearest nation` (owned sheep count 0) | Expanded-map sheep spawn bands place sheep 11.9–16.9 m from camp, outside `LivestockRules.CLAIM_RADIUS` (9 m), so none auto-claim at start. Fixture relocates one sheep within claim radius before the ownership tick (same approach as `test_sheep_domestication_world`); claim rule unchanged. **Map/economy follow-up note:** starter sheep bands now exceed claim radius; lead/map owner should decide whether to tune bands/radius without weakening the rule. | **FIXED fixture (targeted rerun PASS); map/economy note deferred** |
+| `tests/integration/test_match_flow_hud.gd` (5 methods), `tests/integration/test_resign_and_gathered_world.gd` (4 methods) | None in baseline (regression check after accessibility/economy waves) | No edit needed. | **VERIFIED PASS** (baseline only, not rerun) |
+
+Deferred / not run:
+- `tests/integration/test_skirmish_world.gd::test_scenario_setup_players_resources_and_nodes`
+  (old 64x58 bounds, 1600 HP, 55 nodes) — **DEFERRED (AI-owned concurrent file)**: file and
+  `scripts/ai/skirmish_ai_controller.gd` were actively modified by AI-RECOVERY during this
+  wave (`git status` showed `M tests/integration/test_skirmish_world.gd`); not run or edited.
+  AI pacing methods in the same file (`test_ai_gathers_builds_trains_and_attacks_through_public_intents`,
+  `test_ai_specialization_sequence_is_deterministic`) remain with AI-RECOVERY.
+- Optional candidate suites not known failing (`test_hero_rpg_hud.gd`,
+  `test_worker_nation_cost_hud.gd`, `test_skirmish_hud_contextual.gd`,
+  `test_hud_inspect_menu.gd`, `test_passive_income_world.gd`,
+  `test_garrison_alarm_world.gd`) were **NOT RUN** in this wave (no known failure evidence;
+  avoiding unnecessary suite runs per AGENTS §0.2).
+
+End-of-wave checks (run once, last): `tools/run_content_validation.gd` → `RESULT: PASSED
+(0 error(s), 0 warning(s))`, 216 resources loaded, 9 registries (172 entries);
+`tests/unit/test_code_hygiene.gd` → `SUITES: 4 tests, 0 failed`.
