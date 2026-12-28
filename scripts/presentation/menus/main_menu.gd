@@ -2,9 +2,11 @@ class_name MainMenu
 extends Control
 ## Presentation-only main menu for Bannerfall.
 ##
-## Lets the player start a local skirmish against the AI, open the dedicated
-## server browser (Online Rooms), adjust Settings or Quit. The menu only emits
-## navigation intent; it never owns gameplay state.
+## Lets the player start a local skirmish against the AI (the only
+## player-facing game mode), adjust Settings or Quit. Headless dedicated-server
+## tooling stays reachable through the --dedicated-server launch flag and the
+## dedicated_server export feature, never as a visible menu card. The menu only
+## emits navigation intent; it never owns gameplay state.
 ##
 ## Command-line shortcuts (arguments after `--`):
 ##   --skirmish [--nation=<id|random>] [--enemy-nation=<id|random>]
@@ -16,7 +18,6 @@ signal navigation_requested(scene_path: String)
 const SCENE_SKIRMISH: String = "res://scenes/match/skirmish_match.tscn"
 const SCENE_NATION_SELECT: String = "res://scenes/menus/nation_select.tscn"
 const SCENE_CONTENT_GALLERY: String = "res://scenes/bootstrap/content_gallery.tscn"
-const SCENE_SERVER_BROWSER: String = "res://scenes/multiplayer/server_browser.tscn"
 const SCENE_DEDICATED_SERVER: String = "res://scenes/server/dedicated_server.tscn"
 
 const ACTION_NONE: String = "none"
@@ -37,7 +38,6 @@ var _status_is_error: bool = false
 var _refs_ready: bool = false
 
 var _skirmish_button: Button
-var _online_rooms_button: Button
 var _quit_button: Button
 var _settings_button: Button
 var _help_button: Button
@@ -126,14 +126,6 @@ func select_skirmish() -> bool:
 	return true
 
 
-## Opens the online rooms browser for dedicated servers.
-func select_server_rooms() -> bool:
-	_ensure_refs()
-	_clear_status()
-	_navigate(SCENE_SERVER_BROWSER)
-	return true
-
-
 # ---------------------------------------------------------------------------
 # Settings overlay
 # ---------------------------------------------------------------------------
@@ -210,7 +202,7 @@ func _restore_menu_focus(button: Button) -> void:
 ## Removes keyboard/gamepad focus from the menu buttons while a modal overlay
 ## is open so Enter/Space cannot activate a hidden menu action underneath.
 func _set_menu_buttons_blocked(blocked: bool) -> void:
-	for button: Button in [_skirmish_button, _online_rooms_button, _quit_button, _settings_button, _help_button]:
+	for button: Button in [_skirmish_button, _quit_button, _settings_button, _help_button]:
 		if button != null and is_instance_valid(button):
 			button.focus_mode = Control.FOCUS_NONE if blocked else Control.FOCUS_ALL
 
@@ -433,11 +425,6 @@ func _on_skirmish_pressed() -> void:
 		select_skirmish()
 
 
-func _on_online_rooms_pressed() -> void:
-	if not _is_menu_overlay_open():
-		select_server_rooms()
-
-
 func _on_quit_pressed() -> void:
 	if not _is_menu_overlay_open():
 		get_tree().quit()
@@ -451,7 +438,6 @@ func _ensure_refs() -> void:
 	if _refs_ready:
 		return
 	_skirmish_button = get_node_or_null(^"%SkirmishButton") as Button
-	_online_rooms_button = get_node_or_null(^"%OnlineRoomsButton") as Button
 	_quit_button = get_node_or_null(^"%QuitButton") as Button
 	_settings_button = get_node_or_null(^"%SettingsButton") as Button
 	if _settings_button == null:
@@ -460,11 +446,10 @@ func _ensure_refs() -> void:
 	_status_label = get_node_or_null(^"%StatusLabel") as Label
 	var version_label: Label = get_node_or_null(^"PageMargin/Page/TopBar/VersionLabel") as Label
 	if version_label != null: version_label.text = BuildInfo.menu_version_text()
-	if _skirmish_button == null or _online_rooms_button == null or _quit_button == null or _status_label == null:
+	if _skirmish_button == null or _quit_button == null or _status_label == null:
 		push_error("MainMenu: required button/status nodes are missing from main_menu.tscn.")
 		return
 	_skirmish_button.pressed.connect(_on_skirmish_pressed)
-	_online_rooms_button.pressed.connect(_on_online_rooms_pressed)
 	_quit_button.pressed.connect(_on_quit_pressed)
 	if _settings_button != null:
 		_settings_button.pressed.connect(_on_settings_pressed)
@@ -844,7 +829,6 @@ func _install_ornaments() -> void:
 		header.add_child(row)
 		header.move_child(row, 0)
 	_attach_glyph("PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishGlyphHost", GlyphControl.KIND_SKIRMISH)
-	_attach_glyph("PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow/MultiGlyphHost", GlyphControl.KIND_MULTIPLAYER)
 
 
 func _attach_glyph(host_path: String, kind: int) -> void:
@@ -947,7 +931,6 @@ class CrestControl extends Control:
 
 class GlyphControl extends Control:
 	const KIND_SKIRMISH: int = 0
-	const KIND_MULTIPLAYER: int = 1
 	const GOLD := Color(0.86, 0.73, 0.46, 1.0)
 	const STEEL := Color(0.878, 0.890, 0.878, 1.0)
 	const STEEL_DIM := Color(0.616, 0.667, 0.722, 1.0)
@@ -965,11 +948,8 @@ class GlyphControl extends Control:
 		badge.shadow_size = 4
 		badge.shadow_offset = Vector2(0.0, 2.0)
 		draw_style_box(badge, Rect2(1.0, 1.0, 44.0, 44.0))
-		match kind:
-			KIND_SKIRMISH:
-				_draw_keep()
-			KIND_MULTIPLAYER:
-				_draw_banners()
+		if kind == KIND_SKIRMISH:
+			_draw_keep()
 
 	func _draw_keep() -> void:
 		# Castle keep with crenellations, gate and pennant.
@@ -985,15 +965,3 @@ class GlyphControl extends Control:
 		draw_colored_polygon(PackedVector2Array([
 			Vector2(24.0, 8.0), Vector2(31.0, 10.2), Vector2(24.0, 12.6),
 		]), Color(0.82, 0.36, 0.29, 1.0))
-
-	func _draw_banners() -> void:
-		# Two allied banners facing each other with a link ring beneath.
-		draw_line(Vector2(15.0, 11.0), Vector2(15.0, 35.0), GOLD, 2.0)
-		draw_line(Vector2(31.0, 11.0), Vector2(31.0, 35.0), GOLD, 2.0)
-		draw_colored_polygon(PackedVector2Array([
-			Vector2(16.5, 12.5), Vector2(27.0, 15.0), Vector2(21.0, 18.5), Vector2(27.0, 22.0), Vector2(16.5, 22.0),
-		]), Color(0.325, 0.604, 0.914, 1.0))
-		draw_colored_polygon(PackedVector2Array([
-			Vector2(29.5, 22.5), Vector2(19.0, 25.0), Vector2(25.0, 28.5), Vector2(19.0, 32.0), Vector2(29.5, 32.0),
-		]), Color(0.86, 0.36, 0.30, 1.0))
-		draw_arc(Vector2(23.0, 12.5), 3.4, 0.0, TAU, 16, Color(GOLD.r, GOLD.g, GOLD.b, 0.85), 1.6, true)

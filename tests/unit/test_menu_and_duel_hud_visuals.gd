@@ -83,41 +83,44 @@ func test_menu_ornaments_glyphs_and_style_hierarchy() -> void:
 		if title != null:
 			assert_true(title.get_theme_color("font_color").r > 0.9, "title keeps bright gold")
 			assert_greater(float(title.get_theme_font_size("font_size")), 68.0, "title remains dominant")
-	# Mode glyph badges are attached to their hosts and sized.
-	for host_path: String in [
-		"PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishGlyphHost",
-		"PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow/MultiGlyphHost",
-	]:
-		var host: Control = menu.get_node_or_null(host_path) as Control
-		assert_not_null(host, "glyph host %s exists" % host_path)
-		if host != null:
-			var glyph: Control = host.get_node_or_null("Glyph") as Control
-			assert_not_null(glyph, "procedural glyph in %s" % host_path)
-			if glyph != null:
-				assert_greater(glyph.size.x, 30.0, "glyph has visible size")
-				assert_greater(glyph.size.y, 30.0, "glyph has visible height")
+	# Single Skirmish mode glyph badge is attached to its host and sized.
+	var host_path: String = "PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishGlyphHost"
+	var host: Control = menu.get_node_or_null(host_path) as Control
+	assert_not_null(host, "glyph host %s exists" % host_path)
+	if host != null:
+		var glyph: Control = host.get_node_or_null("Glyph") as Control
+		assert_not_null(glyph, "procedural glyph in %s" % host_path)
+		if glyph != null:
+			assert_greater(glyph.size.x, 30.0, "glyph has visible size")
+			assert_greater(glyph.size.y, 30.0, "glyph has visible height")
+	# Online Rooms card and its glyph are gone; only the Skirmish card remains.
+	assert_null(menu.get_node_or_null("PageMargin/Page/Body/MultiplayerCard"), "multiplayer card removed")
+	assert_null(menu.get_node_or_null("%OnlineRoomsButton"), "online rooms button removed")
+	assert_eq((menu.get_node("PageMargin/Page/Body") as Node).get_child_count(), 1, "Body holds a single mode card")
 	# Primary gold CTA vs slate secondary buttons.
 	var skirmish: Button = menu.get_node("%SkirmishButton") as Button
-	var online_rooms: Button = menu.get_node("%OnlineRoomsButton") as Button
 	var quit_button: Button = menu.get_node("%QuitButton") as Button
-	for button: Button in [skirmish, online_rooms, quit_button]:
+	for button: Button in [skirmish, quit_button]:
 		for state_name: String in ["normal", "hover", "pressed", "focus"]:
 			var box: StyleBox = button.get_theme_stylebox(state_name)
 			assert_true(box is StyleBoxFlat, "%s has flat %s style" % [button.name, state_name])
 	var primary: StyleBoxFlat = skirmish.get_theme_stylebox("normal") as StyleBoxFlat
-	var secondary: StyleBoxFlat = online_rooms.get_theme_stylebox("normal") as StyleBoxFlat
+	var secondary: StyleBoxFlat = quit_button.get_theme_stylebox("normal") as StyleBoxFlat
+	var settings_button: Button = menu.get_node("%SettingsButton") as Button
+	var settings_secondary: StyleBoxFlat = settings_button.get_theme_stylebox("normal") as StyleBoxFlat
 	assert_greater(primary.bg_color.r, primary.bg_color.b + 0.3, "Skirmish CTA is gold")
-	assert_true(secondary.bg_color.b > secondary.bg_color.r, "Online Rooms button is slate")
+	assert_true(secondary.bg_color.b > secondary.bg_color.r, "Quit button is slate")
+	assert_true(settings_secondary.bg_color.b >= settings_secondary.bg_color.r, "Settings button is slate")
 	assert_true(primary.bg_color.get_luminance() > secondary.bg_color.get_luminance() + 0.3, "primary CTA outshines secondary")
+	assert_true(primary.bg_color.get_luminance() > settings_secondary.bg_color.get_luminance() + 0.3, "primary CTA outshines Settings")
 	var hover: StyleBoxFlat = skirmish.get_theme_stylebox("hover") as StyleBoxFlat
 	assert_true(hover.bg_color.get_luminance() > primary.bg_color.get_luminance(), "primary hover brightens")
 	assert_true(primary.shadow_size > 0, "primary CTA has a soft glow shadow")
 	var quit_hover: StyleBoxFlat = quit_button.get_theme_stylebox("hover") as StyleBoxFlat
 	assert_true(quit_hover.bg_color.r > quit_hover.bg_color.b, "Quit hover warns in warm crimson")
-	assert_true(quit_button.get_theme_font_size("font_size") < online_rooms.get_theme_font_size("font_size"), "Quit stays quiet")
+	assert_true(quit_button.get_theme_font_size("font_size") < skirmish.get_theme_font_size("font_size"), "Quit stays quiet next to the CTA")
 	# Clean layout: permanent controls grid removed; compact Settings + footer hint.
 	assert_null(menu.get_node_or_null("PageMargin/Page/FooterPanel/FooterMargin/FooterColumn/ControlsGrid"), "controls grid removed from main menu")
-	var settings_button: Button = menu.get_node("%SettingsButton") as Button
 	assert_not_null(settings_button)
 	for state_name: String in ["normal", "hover", "pressed", "focus"]:
 		assert_true(settings_button.get_theme_stylebox(state_name) is StyleBoxFlat, "Settings has flat %s style" % state_name)
@@ -135,17 +138,24 @@ func test_menu_ornaments_glyphs_and_style_hierarchy() -> void:
 		var root_control: Control = overlay.get_overlay_root()
 		assert_eq(root_control.mouse_filter, Control.MOUSE_FILTER_STOP, "overlay root blocks clicks")
 		assert_not_null(overlay.get_node_or_null("Root/Center/PanelBorder/BorderMargin/Panel"), "double-bordered panel exists")
-	# Cards carry distinct border emphasis: single-player card brighter and wider.
+	# The single hero card keeps a strong brass border, lift and soft corners.
 	var single: PanelContainer = menu.get_node("PageMargin/Page/Body/SinglePlayerCard") as PanelContainer
-	var multi: PanelContainer = menu.get_node("PageMargin/Page/Body/MultiplayerCard") as PanelContainer
 	var single_box: StyleBoxFlat = single.get_theme_stylebox("panel") as StyleBoxFlat
-	var multi_box: StyleBoxFlat = multi.get_theme_stylebox("panel") as StyleBoxFlat
 	assert_not_null(single_box, "single card style")
-	assert_not_null(multi_box, "multiplayer card style")
-	if single_box != null and multi_box != null:
-		assert_greater(single_box.border_color.a, multi_box.border_color.a, "single-player card has stronger border")
-		assert_greater(single_box.shadow_size, multi_box.shadow_size, "single-player card lifts higher")
-		assert_true(multi_box.corner_radius_top_left >= 10, "cards are softly rounded")
+	if single_box != null:
+		assert_true(single_box.border_color.a >= 0.6, "hero card has a clear brass border")
+		assert_true(single_box.border_color.r > single_box.border_color.b, "hero card border is warm brass")
+		assert_greater(single_box.shadow_size, 12.0, "hero card lifts above the valley backdrop")
+		assert_true(single_box.corner_radius_top_left >= 10, "hero card is softly rounded")
+	# Mode badge label sits in a warm gold pill on the card's top row.
+	var badge_panel: PanelContainer = menu.get_node_or_null("PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishBadge") as PanelContainer
+	assert_not_null(badge_panel, "mode badge exists")
+	if badge_panel != null:
+		var badge_box: StyleBoxFlat = badge_panel.get_theme_stylebox("panel") as StyleBoxFlat
+		assert_not_null(badge_box, "mode badge style")
+		if badge_box != null:
+			assert_true(badge_box.border_color.r > badge_box.border_color.b, "badge pill uses the gold accent")
+			assert_true(badge_box.corner_radius_top_left >= 4, "badge pill is rounded")
 
 
 func test_menu_design_canvas_fits_common_window_sizes() -> void:

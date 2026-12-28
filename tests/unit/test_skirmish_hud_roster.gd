@@ -138,14 +138,22 @@ func test_build_roster_from_world_pages_icon_tiles_and_no_foreign_tiles() -> voi
 	var strip: HFlowContainer = first_button.get_node_or_null(^"CostStrip") as HFlowContainer
 	assert_not_null(strip, "tile carries a cost mini-badge strip")
 	assert_true(strip.visible, "cost strip visible for paid building")
-	assert_not_null(strip.get_node_or_null(^"CostIcon_wood"), "wood resource icon in cost strip")
-	var wood_amount: Label = strip.get_node_or_null(^"CostAmount_wood") as Label
-	assert_true(wood_amount != null and wood_amount.text == "100", "wood amount shown as number")
-	var stone_amount: Label = strip.get_node_or_null(^"CostAmount_stone") as Label
-	assert_true(stone_amount != null and stone_amount.text == "20", "stone amount shown as number")
+	var barracks_def: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.barracks")
+	assert_not_null(barracks_def, "barracks definition registered")
+	var barracks_cost: Dictionary = barracks_def.get_cost() if barracks_def != null else {}
+	var barracks_entries: Array[Dictionary] = SkirmishHudFormat.get_cost_entries(barracks_cost)
+	assert_true(not barracks_entries.is_empty(), "barracks has positive cost entries")
+	for entry: Dictionary in barracks_entries:
+		var kind: StringName = entry.get("kind", &"") as StringName
+		assert_not_null(strip.get_node_or_null("CostIcon_%s" % String(kind)), "%s resource icon in cost strip" % String(kind))
+		var amount_label: Label = strip.get_node_or_null("CostAmount_%s" % String(kind)) as Label
+		assert_true(
+			amount_label != null and amount_label.text == str(int(entry.get("amount", 0))),
+			"%s amount shown as number" % String(kind)
+		)
 	var tip: String = menu.get_tile_tooltip("building.barracks")
 	assert_true(tip.contains("Barracks"), "tooltip names the tile")
-	assert_true(tip.contains("Cost: 100 wood, 20 stone"), "tooltip carries formatted cost")
+	assert_true(tip.contains("Cost: %s" % SkirmishHudFormat.format_cost(barracks_cost)), "tooltip carries formatted cost")
 	assert_true(tip.contains("Click to place"), "tooltip carries state/description")
 	var name_label: Label = menu.get_header_name_label()
 	assert_eq(name_label.text, "Worker", "compact identity header stays on the left")
@@ -212,8 +220,24 @@ func test_build_tiles_dim_when_unaffordable_ignore_clicks_and_brighten_live() ->
 	assert_almost_eq(camp_button.modulate.r, 1.0, 0.01, "affordable tile returns to full brightness")
 	assert_false(lock_icon.visible, "lock cue hides when affordable")
 	assert_true(menu.get_tile_tooltip("building.campfire").contains("Click to place"), "tooltip updates to ready state")
-	var barracks_button: Button = hud.get_build_button(&"building.barracks")
-	assert_true(barracks_button.disabled, "still-unaffordable tiles stay dimmed")
+	var still_dimmed: int = 0
+	for building_id: StringName in PLAYER_BUILDABLE_IDS:
+		if building_id == &"building.campfire":
+			continue
+		var affordable: bool = true
+		var other_def: BuildingDefinition = SkirmishContentRegistry.get_building_definition(building_id)
+		var other_cost: Dictionary = other_def.get_cost() if other_def != null else {}
+		for kind: StringName in SkirmishHudFormat.RESOURCE_ORDER:
+			var need: int = int(other_cost.get(String(kind), other_cost.get(kind, 0)))
+			if need > 0 and kind != &"wood":
+				affordable = false
+		if int(other_cost.get("wood", other_cost.get(&"wood", 0))) > 200:
+			affordable = false
+		var other_button: Button = hud.get_build_button(building_id)
+		if other_button != null and not affordable:
+			still_dimmed += 1
+			assert_true(other_button.disabled, "%s stays dimmed at 200 wood" % String(building_id))
+	assert_true(still_dimmed > 0, "at least one other paid building remains unaffordable")
 	assert_true(hud.press_build_button(&"building.campfire"), "affordable tile accepts click")
 	assert_eq(clicked, [&"building.campfire"], "build request emitted once")
 	assert_eq(menu.get_page(), 0, "affordability refresh keeps the current page")

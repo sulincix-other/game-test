@@ -176,7 +176,7 @@ func test_main_menu_help_button_opens_and_closes_overlay() -> void:
 	assert_eq(overlay.get_active_section(), &"start", "opens on Start Here")
 	assert_true((overlay.get_overlay_root() as Control).is_visible_in_tree(), "overlay root visible")
 	assert_eq((overlay.get_overlay_root() as Control).mouse_filter, Control.MOUSE_FILTER_STOP, "overlay consumes clicks")
-	for button: Button in [menu.get_node(^"%SkirmishButton") as Button, menu.get_node(^"%OnlineRoomsButton") as Button, help_button]:
+	for button: Button in [menu.get_node(^"%SkirmishButton") as Button, menu.get_node(^"%SettingsButton") as Button, help_button]:
 		if button != null:
 			assert_eq(button.focus_mode, Control.FOCUS_NONE, "%s loses focus under the codex" % button.name)
 

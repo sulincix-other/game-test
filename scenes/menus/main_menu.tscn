@@ -1,27 +1,24 @@
-[gd_scene load_steps=19 format=3]
+[gd_scene load_steps=16 format=3]
 
 [ext_resource type="Script" path="res://scripts/presentation/menus/main_menu.gd" id="1_menu"]
 [ext_resource type="PackedScene" path="res://scenes/ui/settings_overlay.tscn" id="2_settings"]
 [ext_resource type="PackedScene" path="res://scenes/ui/help_overlay.tscn" id="3_help"]
 
-[sub_resource type="StyleBoxFlat" id="StyleCard"]
-content_margin_left = 0.0
-content_margin_top = 0.0
-content_margin_right = 0.0
-content_margin_bottom = 0.0
-bg_color = Color(0.051, 0.071, 0.098, 0.94)
+[sub_resource type="StyleBoxFlat" id="StyleBadge"]
+content_margin_left = 12.0
+content_margin_top = 5.0
+content_margin_right = 12.0
+content_margin_bottom = 5.0
+bg_color = Color(0.86, 0.73, 0.46, 0.12)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
 border_width_bottom = 1
-border_color = Color(0.78, 0.635, 0.353, 0.52)
-corner_radius_top_left = 12
-corner_radius_top_right = 12
-corner_radius_bottom_right = 12
-corner_radius_bottom_left = 12
-shadow_color = Color(0, 0, 0, 0.48)
-shadow_size = 20
-shadow_offset = Vector2(0, 6)
+border_color = Color(0.86, 0.73, 0.46, 0.48)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
 
 [sub_resource type="StyleBoxFlat" id="StyleCardSingle"]
 content_margin_left = 0.0
@@ -60,60 +57,6 @@ corner_radius_bottom_left = 10
 shadow_color = Color(0, 0, 0, 0.35)
 shadow_size = 10
 shadow_offset = Vector2(0, 3)
-
-[sub_resource type="StyleBoxFlat" id="StyleButtonNormal"]
-content_margin_left = 20.0
-content_margin_top = 12.0
-content_margin_right = 20.0
-content_margin_bottom = 12.0
-bg_color = Color(0.106, 0.149, 0.196, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.78, 0.635, 0.353, 0.62)
-corner_radius_top_left = 7
-corner_radius_top_right = 7
-corner_radius_bottom_right = 7
-corner_radius_bottom_left = 7
-shadow_color = Color(0, 0, 0, 0.28)
-shadow_size = 4
-shadow_offset = Vector2(0, 2)
-
-[sub_resource type="StyleBoxFlat" id="StyleButtonHover"]
-content_margin_left = 20.0
-content_margin_top = 12.0
-content_margin_right = 20.0
-content_margin_bottom = 12.0
-bg_color = Color(0.153, 0.208, 0.271, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.949, 0.839, 0.588, 0.95)
-corner_radius_top_left = 7
-corner_radius_top_right = 7
-corner_radius_bottom_right = 7
-corner_radius_bottom_left = 7
-shadow_color = Color(0, 0, 0, 0.32)
-shadow_size = 6
-shadow_offset = Vector2(0, 2)
-
-[sub_resource type="StyleBoxFlat" id="StyleButtonPressed"]
-content_margin_left = 20.0
-content_margin_top = 12.0
-content_margin_right = 20.0
-content_margin_bottom = 12.0
-bg_color = Color(0.075, 0.106, 0.145, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.88, 0.75, 0.49, 1)
-corner_radius_top_left = 7
-corner_radius_top_right = 7
-corner_radius_bottom_right = 7
-corner_radius_bottom_left = 7
 
 [sub_resource type="StyleBoxFlat" id="StyleButtonFocus"]
 draw_center = false
@@ -406,11 +349,10 @@ color = Color(0.78, 0.635, 0.353, 0.5)
 layout_mode = 2
 size_flags_vertical = 3
 mouse_filter = 1
-theme_override_constants/separation = 28
 alignment = 1
 
 [node name="SinglePlayerCard" type="PanelContainer" parent="PageMargin/Page/Body"]
-custom_minimum_size = Vector2(440, 0)
+custom_minimum_size = Vector2(1040, 0)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 1
@@ -419,23 +361,23 @@ theme_override_styles/panel = SubResource("StyleCardSingle")
 [node name="SingleMargin" type="MarginContainer" parent="PageMargin/Page/Body/SinglePlayerCard"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/margin_left = 26
-theme_override_constants/margin_top = 18
-theme_override_constants/margin_right = 26
-theme_override_constants/margin_bottom = 20
+theme_override_constants/margin_left = 40
+theme_override_constants/margin_top = 28
+theme_override_constants/margin_right = 40
+theme_override_constants/margin_bottom = 30
 
 [node name="SingleColumn" type="VBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 14
 
 [node name="SkirmishTopRow" type="HBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 16
 
 [node name="SkirmishGlyphHost" type="Control" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow"]
-custom_minimum_size = Vector2(46, 46)
+custom_minimum_size = Vector2(60, 60)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_filter = 2
@@ -445,7 +387,7 @@ layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
 mouse_filter = 2
-theme_override_constants/separation = 0
+theme_override_constants/separation = 1
 
 [node name="SingleKicker" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishHeadingBox"]
 theme_type_variation = &"KickerLabel"
@@ -460,21 +402,251 @@ theme_type_variation = &"HeadingLabel"
 layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.945, 0.925, 0.875, 1)
-theme_override_font_sizes/font_size = 26
+theme_override_font_sizes/font_size = 30
 text = "Skirmish vs AI"
+
+[node name="SkirmishBadge" type="PanelContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBadge")
+
+[node name="SkirmishBadgeLabel" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishBadge"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.93, 0.82, 0.58, 0.96)
+theme_override_font_sizes/font_size = 11
+text = "AVAILABLE NOW"
 
 [node name="SkirmishDescription" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
-theme_override_constants/line_spacing = 2
+theme_override_colors/font_color = Color(0.74, 0.78, 0.83, 0.96)
+theme_override_constants/line_spacing = 3
+theme_override_font_sizes/font_size = 15
+text = "Build a settlement from nothing: chop forests for wood, mine stone and gold, farm food, raise camps and barracks, train an army and destroy the enemy Town Center. Bannerfall currently offers Skirmish mode only."
+autowrap_mode = 3
+
+[node name="SkirmishDivider" type="ColorRect" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
+custom_minimum_size = Vector2(0, 1)
+layout_mode = 2
+mouse_filter = 2
+color = Color(0.78, 0.635, 0.353, 0.26)
+
+[node name="SkirmishFeatureGrid" type="GridContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/h_separation = 32
+theme_override_constants/v_separation = 11
+columns = 2
+
+[node name="FeatureEconomy" type="HBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Dot" type="ColorRect" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureEconomy"]
+custom_minimum_size = Vector2(6, 6)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.86, 0.73, 0.46, 0.85)
+
+[node name="Text" type="VBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureEconomy"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="Title" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureEconomy/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.92, 0.84, 0.64, 1)
 theme_override_font_sizes/font_size = 14
-text = "Age of Empires-style economy and army: chop forests for wood, gather stone, gold and food, raise a camp, train an army and destroy the enemy Town Center."
+text = "Economy"
+
+[node name="Detail" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureEconomy/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "Wood, stone, gold and food; workers gather, haul, build and repair."
+autowrap_mode = 3
+
+[node name="FeatureAges" type="HBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Dot" type="ColorRect" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureAges"]
+custom_minimum_size = Vector2(6, 6)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.86, 0.73, 0.46, 0.85)
+
+[node name="Text" type="VBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureAges"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="Title" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureAges/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.92, 0.84, 0.64, 1)
+theme_override_font_sizes/font_size = 14
+text = "Ages and Research"
+
+[node name="Detail" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureAges/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "Four ages, 20 technologies and building upgrades."
+autowrap_mode = 3
+
+[node name="FeatureArmy" type="HBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Dot" type="ColorRect" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureArmy"]
+custom_minimum_size = Vector2(6, 6)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.86, 0.73, 0.46, 0.85)
+
+[node name="Text" type="VBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureArmy"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="Title" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureArmy/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.92, 0.84, 0.64, 1)
+theme_override_font_sizes/font_size = 14
+text = "Army and Counters"
+
+[node name="Detail" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureArmy/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "68 unit types, from militia to siege, with stances and soft counters."
+autowrap_mode = 3
+
+[node name="FeatureNations" type="HBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Dot" type="ColorRect" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureNations"]
+custom_minimum_size = Vector2(6, 6)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.86, 0.73, 0.46, 0.85)
+
+[node name="Text" type="VBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureNations"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="Title" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureNations/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.92, 0.84, 0.64, 1)
+theme_override_font_sizes/font_size = 14
+text = "Nations and Heroes"
+
+[node name="Detail" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureNations/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "Four nations, each with its own hero, skills and starting bonuses."
+autowrap_mode = 3
+
+[node name="FeatureFog" type="HBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Dot" type="ColorRect" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureFog"]
+custom_minimum_size = Vector2(6, 6)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.86, 0.73, 0.46, 0.85)
+
+[node name="Text" type="VBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureFog"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="Title" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureFog/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.92, 0.84, 0.64, 1)
+theme_override_font_sizes/font_size = 14
+text = "Fog of War and Stances"
+
+[node name="Detail" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureFog/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "Optional fog of war and auto-attack rules, plus unit stances in combat."
+autowrap_mode = 3
+
+[node name="FeatureMap" type="HBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 10
+
+[node name="Dot" type="ColorRect" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureMap"]
+custom_minimum_size = Vector2(6, 6)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.86, 0.73, 0.46, 0.85)
+
+[node name="Text" type="VBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureMap"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="Title" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureMap/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.92, 0.84, 0.64, 1)
+theme_override_font_sizes/font_size = 14
+text = "Test Valley"
+
+[node name="Detail" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid/FeatureMap/Text"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
+theme_override_font_sizes/font_size = 13
+text = "A procedural valley with forests, cliffs, wildlife and sites."
 autowrap_mode = 3
 
 [node name="SkirmishButton" type="Button" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 56)
+custom_minimum_size = Vector2(0, 58)
 layout_mode = 2
 theme_override_colors/font_color = Color(0.063, 0.082, 0.106, 1)
 theme_override_colors/font_hover_color = Color(0.063, 0.082, 0.106, 1)
@@ -487,102 +659,24 @@ theme_override_styles/pressed = SubResource("StylePrimaryPressed")
 theme_override_styles/focus = SubResource("StyleButtonFocus")
 text = "Skirmish vs AI"
 
-[node name="MultiplayerCard" type="PanelContainer" parent="PageMargin/Page/Body"]
-custom_minimum_size = Vector2(600, 0)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 1
-theme_override_styles/panel = SubResource("StyleCard")
-
-[node name="MultiMargin" type="MarginContainer" parent="PageMargin/Page/Body/MultiplayerCard"]
+[node name="SkirmishCaption" type="Label" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/margin_left = 28
-theme_override_constants/margin_top = 20
-theme_override_constants/margin_right = 28
-theme_override_constants/margin_bottom = 22
+theme_override_colors/font_color = Color(0.66, 0.69, 0.74, 0.92)
+theme_override_font_sizes/font_size = 13
+text = "Pick your nation on the next screen, then face the AI in a local match."
+horizontal_alignment = 1
 
-[node name="MultiColumn" type="VBoxContainer" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 9
-
-[node name="MultiTopRow" type="HBoxContainer" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_constants/separation = 12
-
-[node name="MultiGlyphHost" type="Control" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow"]
-custom_minimum_size = Vector2(46, 46)
-layout_mode = 2
-size_flags_vertical = 4
-mouse_filter = 2
-
-[node name="MultiHeadingBox" type="VBoxContainer" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 4
-mouse_filter = 2
-theme_override_constants/separation = 0
-
-[node name="MultiKicker" type="Label" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow/MultiHeadingBox"]
-theme_type_variation = &"KickerLabel"
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.847, 0.722, 0.451, 1)
-theme_override_font_sizes/font_size = 12
-text = "MULTIPLAYER  ·  ONLINE ROOMS"
-
-[node name="MultiHeading" type="Label" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow/MultiHeadingBox"]
-theme_type_variation = &"HeadingLabel"
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.945, 0.925, 0.875, 1)
-theme_override_font_sizes/font_size = 26
-text = "Online Rooms"
-
-[node name="MultiHelper" type="Label" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn"]
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
-theme_override_constants/line_spacing = 3
-theme_override_font_sizes/font_size = 15
-text = "Browse 1v1 duel rooms hosted on dedicated servers. Skirmish multiplayer rooms are not available yet."
-autowrap_mode = 3
-
-[node name="OnlineRoomsButton" type="Button" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 48)
-layout_mode = 2
-theme_override_colors/font_color = Color(0.945, 0.925, 0.875, 1)
-theme_override_colors/font_hover_color = Color(0.98, 0.93, 0.8, 1)
-theme_override_colors/font_pressed_color = Color(0.949, 0.855, 0.6, 1)
-theme_override_colors/font_focus_color = Color(0.98, 0.93, 0.8, 1)
-theme_override_font_sizes/font_size = 18
-theme_override_styles/normal = SubResource("StyleButtonNormal")
-theme_override_styles/hover = SubResource("StyleButtonHover")
-theme_override_styles/pressed = SubResource("StyleButtonPressed")
-theme_override_styles/focus = SubResource("StyleButtonFocus")
-text = "Online Rooms — Dedicated Server"
-
-[node name="StatusSlot" type="Control" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn"]
-custom_minimum_size = Vector2(0, 22)
-layout_mode = 2
-mouse_filter = 2
-
-[node name="StatusLabel" type="Label" parent="PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/StatusSlot"]
+[node name="StatusLabel" type="Label" parent="PageMargin/Page"]
 theme_type_variation = &"StrongLabel"
 unique_name_in_owner = true
 visible = false
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
+custom_minimum_size = Vector2(0, 22)
+layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(1, 0.655, 0.596, 1)
 theme_override_font_sizes/font_size = 14
+horizontal_alignment = 1
 autowrap_mode = 3
 
 [node name="FooterPanel" type="PanelContainer" parent="PageMargin/Page"]

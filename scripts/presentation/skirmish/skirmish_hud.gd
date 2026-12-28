@@ -36,6 +36,8 @@ signal result_menu_requested()
 signal chat_message_submitted(channel: StringName, text: String)
 ## Fired when the Help Codex overlay opens (true) or closes (false) from the HUD.
 signal help_toggled(open: bool)
+## Fired when the full-screen inspect overlay opens (true) or closes (false).
+signal inspect_toggled(open: bool)
 
 const HELP_OVERLAY_SCENE_PATH: String = "res://scenes/ui/help_overlay.tscn"
 const ONBOARDING_HINT_WIDTH: float = 660.0
@@ -167,6 +169,9 @@ var onboarding_hints_enabled: bool = true
 
 var _help_overlay: HelpOverlay = null
 var _help_paused_tree: bool = false
+var _inspect_overlay: InspectOverlay = null
+var _inspect_paused_tree: bool = false
+var _inspect_target: Dictionary = {}
 var _onboarding_hint_active: bool = false
 var _onboarding_hint_finished: bool = false
 var _onboarding_hint_index: int = 0
@@ -291,6 +296,8 @@ func _ready() -> void:
 	add_child(_building_thumbnails)
 	_command_menu.set_thumbnail_cache(_building_thumbnails)
 	_command_menu.tile_pressed.connect(_on_menu_tile_pressed)
+	_command_menu.tile_inspected.connect(_on_menu_tile_inspected)
+	_command_menu.header_inspected.connect(_on_menu_header_inspected)
 	_command_menu.tab_selected.connect(_on_menu_tab_selected)
 	_command_menu.focus_pressed.connect(_on_focus_button_pressed)
 	_minimap.resized.connect(_apply_bottom_band_layout)
@@ -411,6 +418,11 @@ func _input(event: InputEvent) -> void:
 		# turns into a stray selection or move order.
 		get_viewport().set_input_as_handled()
 		return
+	if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_RIGHT:
+		# Disabled BaseButtons receive no gui_input, so right-click inspect on a
+		# dimmed/locked tile is resolved here before the event is swallowed.
+		if _inspect_disabled_tile_at(mouse_event.position):
+			return
 	if _is_point_over_minimap(mouse_event.position):
 		return
 	if (
@@ -1130,7 +1142,7 @@ func get_build_button_text(building_id: StringName) -> String:
 
 func get_train_button_text(unit_id: StringName) -> String:
 	var definition: Variant = _lookup_definition(&"get_unit_definition", unit_id)
-	return SkirmishHudFormat.format_train_button_text(_unit_display_name(unit_id), _definition_cost(definition))
+	return SkirmishHudFormat.format_train_button_text(_unit_display_name(unit_id), _effective_unit_cost(unit_id, definition))
 
 
 func get_tile_button(tile_id: String) -> Button:
@@ -1238,7 +1250,7 @@ func _is_unit_ownable(unit_id: StringName) -> bool:
 	var owner_nation: NationDefinition = NationRegistry.get_item_owner_nation(unit_id)
 	if owner_nation == null:
 		return true
-	var own_raw: Variant = _world_call(&"get_player_nation_id", [1])
+	var own_raw: Variant = _world_call(&"get_player_nation_id", [_local_player_id])
 	if own_raw == null:
 		return true
 	return StringName(str(own_raw)) == owner_nation.nation_id
@@ -1783,6 +1795,9 @@ func toggle_combat_log() -> bool:
 
 
 func close_secondary_panel() -> bool:
+	if is_inspect_open():
+		close_inspect()
+		return true
 	if _is_chat_log_open():
 		_close_chat_log(true)
 		return true
@@ -2576,11 +2591,11 @@ func _fill_train_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 		var definition: Variant = _lookup_definition(&"get_unit_definition", unit_id)
 		var unit_name: String = _unit_display_name(unit_id)
 		unit_names[unit_id] = unit_name
-		var cost: Dictionary = _definition_cost(definition)
+		var cost: Dictionary = _effective_unit_cost(unit_id, definition)
 		var description: String = _definition_text(definition, "description")
 		var pop_cost: int = int(definition.get("population_cost")) if definition != null else 1
 		var block: String = ""
-		if not _bool_world_call(&"is_unit_unlocked", [1, unit_id], true):
+		if not _bool_world_call(&"is_unit_unlocked", [_local_player_id, unit_id], true):
 			block = _unlock_block_text(unit_id)
 		elif not _can_afford(cost):
 			block = _not_enough_text(cost)
@@ -3642,6 +3657,37 @@ func _definition_cost(definition: Variant) -> Dictionary:
 	return (direct as Dictionary).duplicate() if direct is Dictionary else {}
 
 
+## Effective training cost for [param unit_id] paid by the local player.
+## Nation-specific costs (for example a nation-specific Worker resource) are
+## owned by the authoritative world; when the world has no get_unit_cost
+## getter or returns an unusable payload, fall back to the static definition
+## cost.
+func _effective_unit_cost(unit_id: StringName, definition: Variant) -> Dictionary:
+	if unit_id != &"" and _has_world_method(&"get_unit_cost"):
+		var raw: Variant = _world_call(&"get_unit_cost", [_local_player_id, unit_id])
+		if raw is Dictionary:
+			var normalized: Dictionary = _normalize_cost_entries(raw as Dictionary)
+			if not normalized.is_empty():
+				return normalized
+	return _definition_cost(definition)
+
+
+## Keeps only positive numeric cost entries keyed by StringName resource kind.
+func _normalize_cost_entries(raw: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	for raw_kind: Variant in raw.keys():
+		var kind: StringName = StringName(str(raw_kind))
+		if kind == &"":
+			continue
+		var raw_amount: Variant = raw[raw_kind]
+		if not (raw_amount is int or raw_amount is float):
+			continue
+		var amount: int = int(raw_amount)
+		if amount > 0:
+			out[kind] = amount
+	return out
+
+
 func _definition_text(definition: Variant, key: String) -> String:
 	var value: Variant = _def_get(definition, key, null)
 	return str(value).strip_edges() if value != null else ""
@@ -3763,6 +3809,7 @@ func set_local_player_id(player_id: int) -> void:
 	if is_node_ready():
 		_territory_panel.set_local_player_id(player_id)
 	refresh_resource_insights()
+	_refresh_command_menu()
 
 
 func get_local_player_id() -> int:
@@ -3840,7 +3887,10 @@ func _apply_row_hover_visual(kind: StringName, hovered: bool) -> void:
 
 
 func _can_show_resource_tooltips() -> bool:
-	return _hud_visible and not _input_blocked and not _result_visible and _root != null and _root.visible
+	return (
+		_hud_visible and not _input_blocked and not _result_visible
+		and not is_inspect_open() and _root != null and _root.visible
+	)
 
 
 func _clear_resource_hover() -> void:
@@ -4426,6 +4476,322 @@ func get_chat_unread_count() -> int:
 	return _chat_unread_count
 
 
+# --- Full-screen inspect overlay ---------------------------------------------
+
+## Opens the inspect page for command-menu tile [param tile_id] (build, train,
+## research, age, upgrade, hero skill, recall, specialization, drill or a
+## selection chip). Returns false when the tile has no inspectable target.
+func open_inspect_tile(tile_id: String) -> bool:
+	if not is_node_ready() or not is_instance_valid(_command_menu):
+		return false
+	if not _command_menu.get_all_tile_ids().has(tile_id):
+		return false
+	var target: Dictionary = _resolve_inspect_target_for_tile(tile_id)
+	if target.is_empty():
+		return false
+	return open_inspect(target)
+
+
+## Opens the inspect page for the current selection (selection card / header).
+func open_selection_inspect() -> bool:
+	if not is_node_ready():
+		return false
+	var target: Dictionary = _resolve_selection_inspect_target()
+	if target.is_empty():
+		return false
+	return open_inspect(target)
+
+
+## Opens the full-screen inspect overlay on [param target]. While open the scene
+## tree is paused (restored on close unless it was already paused), Help is
+## closed first and Esc closes inspect before anything else.
+func open_inspect(target: Dictionary) -> bool:
+	if not is_node_ready() or target.is_empty():
+		return false
+	_ensure_inspect_overlay()
+	if _inspect_overlay == null:
+		return false
+	if is_help_open():
+		close_help()
+	var was_open: bool = _inspect_overlay.is_open()
+	if not was_open:
+		_inspect_paused_tree = false
+		var tree: SceneTree = get_tree()
+		if tree != null and not tree.paused:
+			tree.paused = true
+			_inspect_paused_tree = true
+	_inspect_target = target.duplicate(true)
+	var page: Dictionary = InspectContentBuilder.build(_inspect_target)
+	_inspect_overlay.set_thumbnail_cache(_building_thumbnails)
+	_inspect_overlay.open(page)
+	if not was_open:
+		inspect_toggled.emit(true)
+	return true
+
+
+## Closes the inspect overlay and restores the tree pause state when the HUD
+## was the one that paused it.
+func close_inspect() -> void:
+	if _inspect_overlay != null and _inspect_overlay.is_open():
+		_inspect_overlay.close()
+	else:
+		_release_inspect_pause()
+
+
+func is_inspect_open() -> bool:
+	return _inspect_overlay != null and _inspect_overlay.is_open()
+
+
+func get_inspect_overlay() -> InspectOverlay:
+	_ensure_inspect_overlay()
+	return _inspect_overlay
+
+
+## Last resolved inspect target dictionary (empty before the first open).
+func get_inspect_target() -> Dictionary:
+	return _inspect_target.duplicate(true)
+
+
+func _ensure_inspect_overlay() -> void:
+	if _inspect_overlay != null and is_instance_valid(_inspect_overlay):
+		return
+	if not is_node_ready():
+		return
+	_inspect_overlay = InspectOverlay.new()
+	_inspect_overlay.name = "InspectOverlay"
+	add_child(_inspect_overlay)
+	if _building_thumbnails != null:
+		_inspect_overlay.set_thumbnail_cache(_building_thumbnails)
+	if not _inspect_overlay.closed.is_connected(_on_inspect_closed):
+		_inspect_overlay.closed.connect(_on_inspect_closed)
+
+
+func _on_inspect_closed() -> void:
+	_release_inspect_pause()
+	inspect_toggled.emit(false)
+
+
+func _release_inspect_pause() -> void:
+	if not _inspect_paused_tree:
+		return
+	_inspect_paused_tree = false
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		tree.paused = false
+
+
+func _inspect_disabled_tile_at(point: Vector2) -> bool:
+	if not is_instance_valid(_command_menu) or not _command_menu.is_visible_in_tree():
+		return false
+	if not _command_menu.get_global_rect().has_point(point):
+		return false
+	for tile_id: String in _command_menu.get_tile_ids():
+		var button: Button = _command_menu.get_tile_button(tile_id)
+		if button == null or not button.is_visible_in_tree() or not button.disabled:
+			continue
+		if button.get_global_rect().has_point(point):
+			get_viewport().set_input_as_handled()
+			open_inspect_tile(tile_id)
+			return true
+	return false
+
+
+func _on_menu_tile_inspected(_action: StringName, tile_id: String) -> void:
+	open_inspect_tile(tile_id)
+
+
+func _on_menu_header_inspected() -> void:
+	open_selection_inspect()
+
+
+func _with_inspect_kind(base: Dictionary, kind: StringName, id: StringName) -> Dictionary:
+	var target: Dictionary = base.duplicate(true)
+	target["kind"] = kind
+	target["id"] = String(id)
+	return target
+
+
+func _local_hero_definition() -> HeroDefinition:
+	var raw: Variant = _world_call(&"get_player_hero_definition", [_local_player_id])
+	if raw is HeroDefinition:
+		return raw as HeroDefinition
+	var nation_raw: Variant = _world_call(&"get_player_nation_id", [_local_player_id])
+	if nation_raw != null:
+		var hero_def: HeroDefinition = NationHeroCatalog.get_nation_hero_definition_by_id(StringName(str(nation_raw)))
+		if hero_def != null:
+			return hero_def
+	return NationHeroCatalog.get_nation_hero_definition_by_id(NationRegistry.get_default_player_nation_id())
+
+
+func _unit_inspect_target(base: Dictionary, unit_id: StringName) -> Dictionary:
+	var target: Dictionary = base.duplicate(true)
+	if unit_id == &"":
+		return target
+	var hero_def: HeroDefinition = NationHeroCatalog.get_hero_definition(unit_id)
+	if hero_def != null:
+		target["kind"] = &"hero"
+		target["id"] = String(hero_def.hero_id)
+		return target
+	target["kind"] = &"unit"
+	target["id"] = String(unit_id)
+	var definition: Variant = _lookup_definition(&"get_unit_definition", unit_id)
+	target["cost_override"] = _effective_unit_cost(unit_id, definition)
+	return target
+
+
+func _resolve_inspect_target_for_tile(tile_id: String) -> Dictionary:
+	var tile: Dictionary = _command_menu.get_tile_data(tile_id)
+	var action: StringName = StringName(str(tile.get("action", &"")))
+	var raw_meta: Variant = tile.get("meta", {})
+	var meta: Dictionary = raw_meta as Dictionary if raw_meta is Dictionary else {}
+	var base: Dictionary = {
+		"tile_id": tile_id,
+		"icon_key": StringName(str(tile.get("icon_key", &""))),
+	}
+	var state_text: String = str(tile.get("state_text", "")).strip_edges()
+	if not state_text.is_empty():
+		base["state_text"] = state_text
+	if tile.has("state"):
+		base["state"] = str(tile.get("state", ""))
+	match action:
+		&"build":
+			var building_id: StringName = StringName(str(meta.get("building_id", tile.get("building_id", tile_id))))
+			return _with_inspect_kind(base, &"building", building_id)
+		&"train":
+			return _unit_inspect_target(base, StringName(str(meta.get("unit_id", tile_id))))
+		&"research":
+			return _with_inspect_kind(base, &"technology", StringName(str(meta.get("tech_id", tile_id))))
+		&"age":
+			var age_id: StringName = _next_age_id if _next_age_id != &"" else _current_age_id
+			if age_id == &"" and tile_id.begins_with("age:"):
+				age_id = StringName(tile_id.trim_prefix("age:"))
+			if _next_age_id == &"" or not _age_advance_visible:
+				base["final_age"] = true
+			if age_id == &"":
+				return _resolve_selection_inspect_target()
+			return _with_inspect_kind(base, &"age", age_id)
+		&"upgrade":
+			var target_building: StringName = StringName(str(meta.get("building_id", tile.get("building_id", tile.get("target_id", &"")))))
+			if target_building == &"":
+				target_building = _building_id_for_display_name(str(tile.get("name", "")))
+			var selected_info: Dictionary = _selected_building_info()
+			var source_id: StringName = StringName(str(selected_info.get("building_id", &"")))
+			if source_id != &"":
+				base["upgrade_from_id"] = source_id
+			var raw_upgrade_cost: Variant = tile.get("cost", {})
+			if raw_upgrade_cost is Dictionary and not (raw_upgrade_cost as Dictionary).is_empty():
+				base["cost_override"] = (raw_upgrade_cost as Dictionary).duplicate(true)
+			if tile.has("time"):
+				base["time"] = float(tile.get("time", 0.0))
+			if target_building == &"":
+				return _resolve_selection_inspect_target()
+			return _with_inspect_kind(base, &"building", target_building)
+		&"hero_skill":
+			var ability_id: StringName = StringName(str(meta.get("ability_id", tile.get("ability_id", &""))))
+			if ability_id == &"":
+				ability_id = get_hero_skill_tile_ability_id(tile_id)
+			if ability_id == &"":
+				return {}
+			return _with_inspect_kind(base, &"ability", ability_id)
+		&"recall_hero":
+			var hero_id: StringName = StringName(str(meta.get("hero_id", &"")))
+			if hero_id == &"":
+				var hero_def: HeroDefinition = _local_hero_definition()
+				if hero_def != null:
+					hero_id = hero_def.hero_id
+			var raw_recall_cost: Variant = tile.get("cost", {})
+			if raw_recall_cost is Dictionary and not (raw_recall_cost as Dictionary).is_empty():
+				base["cost_override"] = (raw_recall_cost as Dictionary).duplicate(true)
+			return _with_inspect_kind(base, &"recall", hero_id)
+		&"specialize":
+			var spec_id: StringName = StringName(str(meta.get("specialization_id", "")))
+			if spec_id == &"":
+				spec_id = StringName(tile_id.trim_prefix("spec:"))
+			if spec_id == &"":
+				return {}
+			var raw_spec_cost: Variant = tile.get("cost", {})
+			if raw_spec_cost is Dictionary and not (raw_spec_cost as Dictionary).is_empty():
+				base["cost_override"] = (raw_spec_cost as Dictionary).duplicate(true)
+			return _with_inspect_kind(base, &"specialization", spec_id)
+		&"drill":
+			var drill_unit: StringName = StringName(str(meta.get("unit_id", &"")))
+			if drill_unit == &"":
+				return _resolve_selection_inspect_target()
+			return _drill_inspect_target(base, drill_unit, meta, tile, state_text)
+	if meta.has("unit_id"):
+		var chip_unit: StringName = StringName(str(meta.get("unit_id", &"")))
+		if chip_unit != &"":
+			return _unit_inspect_target(base, chip_unit)
+	return _resolve_selection_inspect_target()
+
+
+func _drill_inspect_target(
+	base: Dictionary, unit_id: StringName, meta: Dictionary, tile: Dictionary, state_text: String
+) -> Dictionary:
+	var building_entity_id: int = int(meta.get("building_entity_id", 0))
+	var building_id: StringName = StringName(str(meta.get("building_definition_id", &"")))
+	var drill_time: float = 0.0
+	for option: Dictionary in _drill_options:
+		if int(option.get("building_entity_id", 0)) != building_entity_id:
+			continue
+		if StringName(str(option.get("unit_id", &""))) != unit_id:
+			continue
+		drill_time = float(option.get("time", 0.0))
+		if building_id == &"":
+			building_id = StringName(str(option.get("building_id", &"")))
+		break
+	var raw_cost: Variant = tile.get("cost", {})
+	var drill_cost: Dictionary = (raw_cost as Dictionary).duplicate(true) if raw_cost is Dictionary else {}
+	var target: Dictionary = _unit_inspect_target(base, unit_id)
+	target["drill"] = {
+		"cost": drill_cost, "time": drill_time, "building_id": building_id, "state_text": state_text,
+	}
+	return target
+
+
+func _resolve_selection_inspect_target() -> Dictionary:
+	if not _selection_present or _selection_ctx.is_empty():
+		return {}
+	var ctx: Dictionary = _selection_ctx
+	var kind_text: String = str(ctx.get("kind", ""))
+	var icon_key: StringName = StringName(str(ctx.get("icon_key", &"")))
+	var entity_id: int = int(ctx.get("entity_id", 0))
+	var selection_copy: Dictionary = ctx.duplicate(true)
+	selection_copy["chips"] = _selection_chips.duplicate(true)
+	var base: Dictionary = {"icon_key": icon_key, "selection": selection_copy}
+	if kind_text == "unit":
+		var hero_entity_id: int = _selection_hero_entity_id()
+		if hero_entity_id > 0 and hero_entity_id == entity_id:
+			var hero_def: HeroDefinition = _local_hero_definition()
+			if hero_def != null:
+				return _with_inspect_kind(base, &"hero", hero_def.hero_id)
+		if NationHeroCatalog.get_hero_definition(icon_key) != null:
+			return _with_inspect_kind(base, &"hero", icon_key)
+		var target: Dictionary = _unit_inspect_target(base, icon_key)
+		if str(target.get("id", "")).is_empty():
+			return _with_inspect_kind(base, &"selection", StringName(str(ctx.get("context_key", "selection"))))
+		return target
+	if kind_text == "building":
+		var building_id: StringName = StringName(str(ctx.get("building_id", &"")))
+		if building_id == &"":
+			building_id = icon_key
+		if building_id != &"":
+			return _with_inspect_kind(base, &"building", building_id)
+		return _with_inspect_kind(base, &"selection", StringName(str(ctx.get("context_key", "selection"))))
+	if kind_text == "resource_node":
+		return _with_inspect_kind(base, &"resource", icon_key)
+	if kind_text == "multi":
+		if _selection_chips.size() == 1 and _selection_chips[0] is Dictionary:
+			var chip: Dictionary = _selection_chips[0] as Dictionary
+			var chip_unit: StringName = StringName(str(chip.get("unit_id", &"")))
+			if chip_unit != &"":
+				return _unit_inspect_target(base, chip_unit)
+		return _with_inspect_kind(base, &"selection", StringName(str(ctx.get("context_key", "selection"))))
+	if kind_text.is_empty():
+		return {}
+	return _with_inspect_kind(base, &"selection", StringName(str(ctx.get("context_key", "selection"))))
+
+
 # --- Help Codex overlay -------------------------------------------------------
 
 ## Opens the Help Codex overlay above the HUD. While it is open the battle is
@@ -4500,6 +4866,7 @@ func _release_help_pause() -> void:
 
 func _exit_tree() -> void:
 	_release_help_pause()
+	_release_inspect_pause()
 	_kill_onboarding_hint_tween()
 
 

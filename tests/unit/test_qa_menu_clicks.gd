@@ -80,7 +80,6 @@ func _push_key(keycode: Key) -> void:
 func test_real_mouse_clicks_navigate_from_every_menu_button() -> void:
 	var cases: Array[Dictionary] = [
 		{"name": "SkirmishButton", "path": "res://scenes/menus/nation_select.tscn"},
-		{"name": "OnlineRoomsButton", "path": "res://scenes/multiplayer/server_browser.tscn"},
 	]
 	for entry: Dictionary in cases:
 		var menu: MainMenu = await _spawn_menu()
@@ -108,11 +107,20 @@ func test_removed_duel_controls_are_gone_and_enter_activates_initial_focus() -> 
 	for removed_name: String in [
 		"DuelVsAiButton", "HostButton", "JoinButton", "AddressInput", "PortInput",
 		"DuelGlyphHost", "FieldsRow", "MultiButtons", "MultiEnterHint",
+		"MultiplayerCard", "MultiGlyphHost", "OnlineRoomsButton", "MultiKicker",
+		"MultiHeading", "MultiHelper", "StatusSlot",
 	]:
 		assert_null(
 			menu.find_child(removed_name, true, false),
 			"%s must not exist in the menu scene" % removed_name
 		)
+	var visible_buttons: Array[String] = []
+	for node: Node in menu.find_children("*", "Button", true, false):
+		if (node as Button).is_visible_in_tree():
+			var label: String = (node as Button).text
+			visible_buttons.append(label)
+			assert_false(label.contains("Online Rooms"), "No player-facing Online Rooms button remains: %s" % label)
+	assert_eq(visible_buttons.size(), 4, "Menu exposes exactly Skirmish, Help, Settings and Quit buttons: %s" % str(visible_buttons))
 	var navs: Array[String] = []
 	menu.navigation_requested.connect(func(path: String) -> void: navs.append(path))
 	var skirmish_button: Button = menu.get_node(^"%SkirmishButton") as Button

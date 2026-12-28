@@ -521,6 +521,20 @@ class UpgradeTileDecor extends Control:
 			]), bright, 1.8, true)
 
 
+## True when [param event] is a pressed right mouse button. The event is
+## accepted on [param control] so the inspect gesture never triggers the tile's
+## left-click action, spends resources or closes the menu.
+static func consume_inspect_click(event: InputEvent, control: Control) -> bool:
+	if not (event is InputEventMouseButton):
+		return false
+	var mouse_event: InputEventMouseButton = event as InputEventMouseButton
+	if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_RIGHT:
+		if control != null:
+			control.accept_event()
+		return true
+	return false
+
+
 static func _clear_children(node: Node) -> void:
 	if node == null:
 		return

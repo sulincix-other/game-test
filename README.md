@@ -2,7 +2,7 @@
 
 Competitive multiplayer **hybrid RTS + hero action** prototype built with Godot 4.8 and typed GDScript. The visual direction is low-poly medieval fantasy with procedural/primitive placeholder assets.
 
-> **Status (truth reset 2026-12-27):** active prototype. The complete local **Skirmish vs AI** loop is playable (nation select, ages, 68 units, 34 buildings, resources, construction, production, combat, stances, optional fog of war/auto-attack, win by destroying the enemy Campfire). A 1v1 **Duel** remains playable only through headless dedicated-server **Online Rooms** (dedicated 1v1 rooms); the local Duel vs AI and LAN listen-server duel modes were removed on 2026-12-27 (see [`docs/integration/duel_removal.md`](docs/integration/duel_removal.md)). **Skirmish multiplayer** (2–4 players, teams, lobby, seeded maps) is in progress under [`docs/MAP_SIZES_PLAYERS_TEAMS_MULTIPLAYER_CONTRACT.md`](docs/MAP_SIZES_PLAYERS_TEAMS_MULTIPLAYER_CONTRACT.md); no RTS network play exists yet. Territory/timer victory, skirmish heroes, and full command-queue/rally wiring are not implemented. See [Current scope](#current-scope).
+> **Status (truth reset 2026-12-27):** active prototype. The complete local **Skirmish vs AI** loop is playable (nation select, ages, 68 units, 34 buildings, resources, construction, production, combat, stances, optional fog of war/auto-attack, win by destroying the enemy Campfire). **Skirmish vs AI** is currently Bannerfall's only player-facing game mode: the main menu offers no other mode card. The local Duel vs AI, LAN listen-server duel and main-menu Online Rooms entry were removed on 2026-12-27 (see [`docs/integration/duel_removal.md`](docs/integration/duel_removal.md) and [`docs/integration/skirmish_only_mode.md`](docs/integration/skirmish_only_mode.md)); the headless dedicated 1v1 duel server, server browser and lobby scenes remain in the repository as internal server/developer tooling only (not reachable from the main menu). **Skirmish multiplayer** (2–4 players, teams, lobby, seeded maps) is in progress under [`docs/MAP_SIZES_PLAYERS_TEAMS_MULTIPLAYER_CONTRACT.md`](docs/MAP_SIZES_PLAYERS_TEAMS_MULTIPLAYER_CONTRACT.md); no RTS network play exists yet. Territory/timer victory, skirmish heroes, and full command-queue/rally wiring are not implemented. See [Current scope](#current-scope).
 
 ## Overview
 
@@ -10,9 +10,9 @@ Bannerfall combines direct hero control with hybrid RTS group orders, player-bui
 
 What works today:
 
-- **Main menu** (`scenes/menus/main_menu.tscn`): Skirmish vs AI (→ nation select), Online Rooms — Dedicated Server browser, Settings overlay, content gallery via CLI, Quit. Local/LAN duel entries were removed; CLI and layout details are in `docs/integration/duel_removal.md`.
+- **Main menu** (`scenes/menus/main_menu.tscn`): a single Skirmish vs AI mode card (→ nation select), Help Codex, Settings overlay, content gallery via CLI, Quit. Skirmish is the only game mode offered; the Online Rooms card and the local/LAN duel entries were removed (`docs/integration/skirmish_only_mode.md`, `docs/integration/duel_removal.md`).
 - **Skirmish vs AI** (`scenes/match/skirmish_match.tscn`): the full RTS loop on procedurally generated Test Valley — pick one of 4 nations, gather wood/stone/gold/food (+ iron/mana), build from 34 buildings across 4 ages, research 20 technologies, train 68 unit types, use 8 abilities/7 worker specializations/8 relics, fight with stances and counters, destroy the enemy Campfire to win. Pause menu and live Settings overlay included.
-- **Dedicated server / Online Rooms** (`scenes/server/dedicated_server.tscn`, `scenes/multiplayer/server_browser.tscn`, `scenes/match/dedicated_duel.tscn`, `scripts/networking/dedicated/`): headless multi-room 1v1 duel rooms with lobby, ready-up, rematch, reconnect/AI takeover and server browser (`docs/DEDICATED_SERVER.md`). Skirmish rooms are not available yet.
+- **Dedicated server tooling** (`scenes/server/dedicated_server.tscn`, `scenes/multiplayer/server_browser.tscn`, `scenes/match/dedicated_duel.tscn`, `scripts/networking/dedicated/`): headless multi-room 1v1 duel rooms with lobby, ready-up, rematch, reconnect/AI takeover and server browser, kept as internal server/developer tooling for CLI, exports and tests (`docs/DEDICATED_SERVER.md`). The server browser and lobby scenes are not linked from the main menu; Skirmish rooms are not available yet.
 - **Settings** (`scenes/ui/settings_overlay.tscn`): Game tab (display, camera, audio, interface, match rules) and Controls tab, persisted to `user://settings.cfg` via `GameSettings` (14 keys incl. master/music/SFX volume applied live to audio buses).
 - **Content gallery** (`scenes/bootstrap/content_gallery.tscn`, CLI `--gallery`) and building review scene (`scenes/bootstrap/building_review.tscn`): procedural placeholder models.
 
@@ -41,7 +41,7 @@ timeout 120 "$GODOT" --headless --path . --import
 # 3. Skirmish vs AI directly (optional nation override)
 "$GODOT" --path . -- --skirmish --nation=aurelith --enemy-nation=ironvale
 
-# 4. Headless dedicated duel/skirmish-room server (multi-room + server browser)
+# 4. Headless dedicated duel/skirmish-room server (developer tooling; not a main-menu mode)
 tools/start_dedicated_server.sh 7000 16
 
 # 5. Content gallery
@@ -54,7 +54,7 @@ tools/release_smoke.sh       # boots exported client (menu + skirmish) and dedic
 
 - Main scene: `res://scenes/menus/main_menu.tscn`; base viewport 1600×900 (`canvas_items` stretch, `expand` aspect); physics 30 ticks/s. The top-bar label shows the version stamp from `BuildInfo` (`PROTOTYPE  ·  v0.1.0`, commit from `BANNERFALL_BUILD_COMMIT` or git when present).
 - Open the project in the Godot 4.8 editor and press **F5** instead if preferred.
-- Online rooms (dedicated server) details: [docs/DEDICATED_SERVER.md](docs/DEDICATED_SERVER.md); networking authority/validation and legacy protocol notes: [docs/NETWORKING.md](docs/NETWORKING.md). Removed client launch flags `--host`/`--join` are rejected as unknown options; `--port` is valid only with `--dedicated-server`.
+- Dedicated server tooling details: [docs/DEDICATED_SERVER.md](docs/DEDICATED_SERVER.md); networking authority/validation and legacy protocol notes: [docs/NETWORKING.md](docs/NETWORKING.md). Removed client launch flags `--host`/`--join` are rejected as unknown options; `--port` is valid only with `--dedicated-server`.
 - Exported dedicated server: `./build/BannerfallServer.x86_64 --headless -- --port=7000 --max-rooms=16 [--ready-file=/tmp/ready] [--verbose]` (boots `dedicated_server.tscn` directly via the `dedicated_server` feature tag).
 
 ## Export & release
@@ -78,8 +78,8 @@ All bindings are InputMap actions in `project.godot` (26 actions); scripts never
 | Action | Input | InputMap action | Status |
 |---|---|---|---|
 | Pan / drag / zoom / rotate camera | WASD/arrows/edge, middle-drag, wheel, Q/E | `camera_pan_*`, `camera_drag`, `camera_zoom_*`, `camera_rotate_*` | Implemented |
-| Select / box select / Shift add | Left click, drag, Shift | `select`, `add_to_selection` | Implemented in skirmish (online duel rooms: click-select own hero) |
-| Move / attack / gather / build / rally interactions | Right click | `command` | Implemented in skirmish; move/attack in online duel rooms |
+| Select / box select / Shift add | Left click, drag, Shift | `select`, `add_to_selection` | Implemented in skirmish |
+| Move / attack / gather / build / rally interactions | Right click | `command` | Implemented in skirmish (HUD tile right-click opens the inspect overlay) |
 | Stop | X | `stop` | Implemented |
 | Attack-move | R | `attack_move` | Mapped; world/input wiring pending (P0-03) |
 | Queue order (Shift) | Shift | `queue_order` | Mapped; queue model exists, wiring pending (P0-03) |
@@ -95,7 +95,7 @@ UI clicks are excluded from world commands: world input is handled in `_unhandle
 Implemented:
 
 - **Skirmish vs AI (local, authoritative `SkirmishWorld`):** nation select (4 nations), 4 ages, 20 technologies, 68 units, 34 buildings with roles/prerequisite data, 7 worker specializations, 8 abilities, 8 relics, 5 AI profiles, seasons/weather + 5 map events, wood/stone/gold/food(/iron/mana) economy, gathering/farming/hunting/fishing, construction, production, research, upgrades, conversion, naval/water units, stances + auto-retaliation, optional vision/fog of war and auto-attack match options, pause menu, Settings overlay. Victory = destroy the enemy Campfire.
-- **Online duel rooms (dedicated server):** headless multi-room 1v1 duels with Knight vs Crimson Knight, lobby/ready/rematch, reconnect/AI takeover, server browser and room codes (`DuelRoomSimulation`, `DedicatedDuelClient`, `ServerBrowser`; `docs/DEDICATED_SERVER.md`). The shared `HeroEntity`/`CombatService`/`DuelMatchService`/`DuelAiController` services remain in use by the dedicated rooms and tests; the local Duel vs Computer and LAN listen-server duel entries were removed 2026-12-27 (`docs/integration/duel_removal.md`).
+- **Dedicated duel room tooling (internal):** headless multi-room 1v1 duels with Knight vs Crimson Knight, lobby/ready/rematch, reconnect/AI takeover, server browser and room codes (`DuelRoomSimulation`, `DedicatedDuelClient`, `ServerBrowser`; `docs/DEDICATED_SERVER.md`). These scenes are server/developer tooling reached through `--dedicated-server`, the dedicated-server export build or tests, not a player-facing main-menu mode. The shared `HeroEntity`/`CombatService`/`DuelMatchService`/`DuelAiController` services remain in use by the dedicated rooms and tests; the local Duel vs Computer, LAN listen-server duel entries and the main-menu Online Rooms card were removed 2026-12-27 (`docs/integration/duel_removal.md`, `docs/integration/skirmish_only_mode.md`).
 - **Menus/settings/UI:** main menu, nation select, server browser, pause menu, shared Settings overlay (Game + Controls tabs; 14 persisted `GameSettings` keys including audio volumes), HUDs for duel and skirmish.
 - **Presentation:** procedural Test Valley terrain/water/props/biomes, procedural low-poly character/structure models, weapon/tool rigs, animation, VFX, synthesized audio cues, RTS camera, selection, minimap.
 - **Release/export:** `export_presets.cfg` (Linux + Windows x86_64 clients, Linux headless dedicated server), `tools/export_*.sh`, `tools/release_smoke.sh`, `BuildInfo` version/build stamp (`scripts/infrastructure/build_info.gd`), `docs/RELEASE.md`, `tests/unit/test_release_config.gd`.
@@ -171,7 +171,7 @@ Run `test_code_hygiene.gd` last after code edits. See [docs/TESTING.md](docs/TES
 - **Build stamp:** exported binaries report commit `dev` unless `BANNERFALL_BUILD_COMMIT` is set at runtime (no `.git` directory ships with builds).
 - **Headless exit warning:** headless menu runs log `WARNING: 2 ObjectDB instances were leaked at exit`; pre-existing and not a smoke failure.
 - **Dedicated server export log errors:** the exported server currently logs GDScript `free()` parse errors from `scripts/networking/dedicated/duel_room_simulation.gd` and `scripts/networking/skirmish/skirmish_room_simulation.gd` during precompiled script loading even though it binds successfully; `tools/release_smoke.sh` reports them until those calls become `queue_free()` (see [docs/integration/release_export.md](docs/integration/release_export.md)).
-- **Gameplay scope:** skirmish multiplayer (RTS network play) is still in progress; local play is Skirmish vs AI, and Online Rooms currently host dedicated 1v1 duels (skirmish rooms in progress). See [Current scope](#current-scope).
+- **Gameplay scope:** skirmish multiplayer (RTS network play) is still in progress; the only player-facing game mode is local Skirmish vs AI. Headless dedicated 1v1 duel rooms remain internal server tooling (skirmish rooms in progress) and are not linked from the main menu. See [Current scope](#current-scope).
 
 ## Documentation
 

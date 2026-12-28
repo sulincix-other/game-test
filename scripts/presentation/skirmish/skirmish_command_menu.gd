@@ -8,6 +8,10 @@ extends PanelContainer
 ## pager + status strip. Presentation only: tile presses emit [signal tile_pressed].
 
 signal tile_pressed(action: StringName, id: String)
+## Right-click on a tile (or selection row) opens the full-screen inspect page.
+signal tile_inspected(action: StringName, tile_id: String)
+## Right-click on the identity header (selection card / hero panel) inspects it.
+signal header_inspected()
 signal tab_selected(tab_id: StringName)
 signal focus_pressed()
 
@@ -53,6 +57,7 @@ var _styles: Dictionary = {}
 var _tile_grid_width: float = GRID_MIN_WIDTH
 var _thumbnail_cache: BuildingThumbnailCache = null
 
+var _header: Control = null
 var _header_icon: TextureRect = null
 var _header_kicker: Label = null
 var _header_name: Label = null
@@ -163,7 +168,10 @@ func _build_header() -> VBoxContainer:
 	header.custom_minimum_size = Vector2(HEADER_WIDTH, 0.0)
 	header.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	header.add_theme_constant_override("separation", 3)
-	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.mouse_filter = Control.MOUSE_FILTER_STOP
+	header.tooltip_text = "Right-click for full details"
+	header.gui_input.connect(_on_header_gui_input)
+	_header = header
 	var top := HBoxContainer.new()
 	top.name = "HeaderTop"
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -365,19 +373,14 @@ func set_view(view: Dictionary) -> void:
 	_page_index = clampi(_page_index, 0, _page_count - 1)
 	if is_node_ready():
 		_apply_view()
-
 func get_view() -> Dictionary:
 	return _view
-
 func get_page() -> int:
 	return _page_index
-
 func get_page_count() -> int:
 	return _page_count
-
 func get_active_tab() -> StringName:
 	return StringName(str(_view.get("active_tab", &"")))
-
 func get_context() -> StringName:
 	return StringName(str(_view.get("context", &"")))
 
@@ -390,19 +393,15 @@ func turn_page(delta: int) -> bool:
 	if is_node_ready():
 		_apply_view()
 	return true
-
 func get_tile_button(tile_id: String) -> Button:
 	return _tile_buttons.get(tile_id) as Button
-
 func get_tile_ids() -> Array[String]:
 	return _tile_ids_page.duplicate()
-
 func get_all_tile_ids() -> Array[String]:
 	var ids: Array[String] = []
 	for key: Variant in _tile_data_by_id.keys():
 		ids.append(str(key))
 	return ids
-
 func get_tile_tooltip(tile_id: String) -> String:
 	if _tile_data_by_id.has(tile_id):
 		return str((_tile_data_by_id[tile_id] as Dictionary).get("tooltip", ""))
@@ -414,74 +413,51 @@ func get_tile_data(tile_id: String) -> Dictionary:
 	if _tile_data_by_id.has(tile_id):
 		return (_tile_data_by_id[tile_id] as Dictionary).duplicate(true)
 	return {}
-
 func get_tab_button(tab_id: StringName) -> Button:
 	return _tab_buttons.get(tab_id) as Button
-
 func get_tab_bar() -> HBoxContainer:
 	return _tab_bar
 
-
 func get_tab_ids() -> Array[StringName]:
 	return _tab_ids.duplicate()
-
 func get_pager_prev_button() -> Button:
 	return _pager_prev
-
 func get_pager_next_button() -> Button:
 	return _pager_next
-
 func get_pager_label() -> Label:
 	return _pager_label
-
 func get_page_dots() -> HBoxContainer:
 	return _page_dots
-
 func get_header_icon() -> TextureRect:
 	return _header_icon
-
 func get_header_kicker_label() -> Label:
 	return _header_kicker
-
 func get_header_name_label() -> Label:
 	return _header_name
-
 func get_header_hp_bar() -> ProgressBar:
 	return _header_hp_bar
-
 func get_header_hp_label() -> Label:
 	return _header_hp_label
-
 func get_header_status_label() -> Label:
 	return _header_status
-
 func get_focus_button() -> Button:
 	return _focus_button
-
 func get_tiles_grid() -> GridContainer:
 	return _tiles_grid
-
 func get_text_list() -> VBoxContainer:
 	return _text_list
-
 func get_detail_panel() -> PanelContainer:
 	return _detail_panel
-
 func get_detail_title_label() -> Label:
 	return _detail_title
-
 func get_detail_state_label() -> Label:
 	return _detail_state
-
 func get_detail_hint_label() -> Label:
 	return _detail_hint
-
 func get_status_icon() -> TextureRect:
 	return _status_icon
-
 func get_status_progress_bar() -> ProgressBar:
 	return _status_bar
-
 func get_status_label() -> Label:
 	return _status_label
 
@@ -497,7 +473,6 @@ func get_tile_name_label(tile_id: String) -> Label:
 func get_tile_render(tile_id: String) -> TextureRect:
 	var button: Button = get_tile_button(tile_id)
 	return button.get_node_or_null(^"TileRender") as TextureRect if button != null else null
-
 func get_thumbnail_cache() -> BuildingThumbnailCache:
 	return _thumbnail_cache
 
@@ -720,6 +695,7 @@ func _create_tile_button(tile: Dictionary, tile_width: float, wrapped: bool) -> 
 	var size := Vector2(tile_width, SkirmishCommandMenuTiles.TILE_HEIGHT)
 	var button: Button = SkirmishCommandMenuTiles.create_tile_button(tile, size, wrapped)
 	button.pressed.connect(_on_tile_button_pressed.bind(tile_id))
+	button.gui_input.connect(_on_tile_gui_input.bind(tile_id))
 	button.mouse_entered.connect(_on_tile_hovered.bind(tile_id))
 	button.mouse_exited.connect(_on_tile_unhovered.bind(tile_id))
 	return button
@@ -741,6 +717,7 @@ func _create_list_row(tile: Dictionary) -> Button:
 	button.add_theme_stylebox_override("disabled", _styles["row_normal"])
 	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	button.pressed.connect(_on_tile_button_pressed.bind(tile_id))
+	button.gui_input.connect(_on_tile_gui_input.bind(tile_id))
 	button.mouse_entered.connect(_on_tile_hovered.bind(tile_id))
 	button.mouse_exited.connect(_on_tile_unhovered.bind(tile_id))
 	var box := HBoxContainer.new()
@@ -965,6 +942,25 @@ func _on_tile_button_pressed(tile_id: String) -> void:
 	if action == &"":
 		return
 	tile_pressed.emit(action, tile_id)
+
+func _on_tile_gui_input(event: InputEvent, tile_id: String) -> void:
+	if not SkirmishCommandMenuTiles.consume_inspect_click(event, _tile_buttons.get(tile_id) as Control):
+		return
+	var action: StringName = &""
+	if _tile_data_by_id.has(tile_id):
+		action = StringName(str((_tile_data_by_id[tile_id] as Dictionary).get("action", &"")))
+	tile_inspected.emit(action, tile_id)
+
+
+func _on_header_gui_input(event: InputEvent) -> void:
+	if SkirmishCommandMenuTiles.consume_inspect_click(event, _header):
+		header_inspected.emit()
+
+
+## Identity header panel (selection card / hero status / building card).
+func get_header_panel() -> Control:
+	return _header
+
 
 func _on_tab_button_pressed(tab_id: StringName) -> void:
 	tab_selected.emit(tab_id)

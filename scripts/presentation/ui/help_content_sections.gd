@@ -65,12 +65,16 @@ static func _section_start() -> Dictionary:
 		HelpContentBuilder._card("Quick keys", quick_keys, "Key chips are read live from the current input bindings.")
 	)
 	var tips: Array[Dictionary] = [
+		HelpContentBuilder._row("Game modes", [], "Skirmish only",
+			"Bannerfall currently offers Skirmish vs AI as its only game mode. The main menu opens nation select and then a local match against the AI."),
 		HelpContentBuilder._row("First-match tips", [], "Shown once",
 			"A short tip card appears at the start of your first skirmish. Press Enter or click it to advance, or Esc to dismiss it. It does not repeat once completed."),
 		HelpContentBuilder._action_row("Help during a match", [&"toggle_help"],
 			"Press %s to open this Help Codex at any time. The battle pauses while it is open and Esc closes it." % HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")),
 		HelpContentBuilder._row("Reading the HUD", [], "Top strip and bottom band",
 			"The top strip shows the objective. The bottom band holds the minimap, your resources, the idle-worker button and the command menu for the current selection. Contextual health bars appear in the world only when needed."),
+		HelpContentBuilder._row("Inspecting tiles and cards", [], "Right-click",
+			"Right-click any command-menu tile, the selection card or a hero or building card to open the full-screen inspect page with its role, costs, stats and effects. Esc or Close returns to the match."),
 	]
 	(section["cards"] as Array[Dictionary]).append(HelpContentBuilder._card("Onboarding", tips))
 	return section
@@ -411,6 +415,8 @@ static func _section_victory() -> Dictionary:
 			"Shows wood, stone, gold, food and population. The button above it selects idle Workers; hover a resource for gathering details."),
 		HelpContentBuilder._row("Command menu", [], "Bottom band",
 			"Context actions for the current selection: build, train, research, age advances, upgrades, hero skills, recall, Worker specializations and the combat log."),
+		HelpContentBuilder._row("Inspect a tile or card", [], "Right-click",
+			"Right-click a command-menu tile or the selection card to open a full-screen page with the unit, hero, building, technology, age, ability or Worker specialization details. Esc closes it first."),
 		HelpContentBuilder._row("Minimap", [], "Bottom left",
 			"Shows terrain, your units and buildings, visible enemies and territory sites."),
 		HelpContentBuilder._row("World health bars", [], "Contextual, only when needed",

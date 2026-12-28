@@ -14,12 +14,18 @@ const WINDOW_SIZE := Vector2i(1600, 900)
 const HD_WINDOW_SIZE := Vector2i(1280, 720)
 const DESIGN_SIZE := Vector2(1600.0, 900.0)
 const RECT_EPSILON: float = 0.51
-const ONLINE_ROOMS_HELPER_TEXT: String = "Browse 1v1 duel rooms hosted on dedicated servers. Skirmish multiplayer rooms are not available yet."
 
 const REMOVED_MENU_NODES: Array[String] = [
 	"DuelVsAiButton", "HostButton", "JoinButton", "AddressInput", "PortInput",
 	"DuelGlyphHost", "DuelTopRow", "SingleDivider",
 	"FieldsRow", "MultiButtons", "MultiEnterHint",
+	"MultiplayerCard", "MultiMargin", "MultiColumn", "MultiTopRow", "MultiGlyphHost",
+	"MultiHeadingBox", "MultiKicker", "MultiHeading", "MultiHelper", "OnlineRoomsButton",
+	"StatusSlot",
+]
+const FEATURE_TITLES: Array[String] = [
+	"Economy", "Ages and Research", "Army and Counters",
+	"Nations and Heroes", "Fog of War and Stances", "Test Valley",
 ]
 
 var _emitted_paths: Array[String] = []
@@ -129,37 +135,33 @@ func test_menu_builds_required_controls() -> void:
 		return
 
 	var skirmish_button: Button = menu.get_node_or_null("%SkirmishButton") as Button
-	var online_rooms_button: Button = menu.get_node_or_null("%OnlineRoomsButton") as Button
 	var quit_button: Button = menu.get_node_or_null("%QuitButton") as Button
 	var settings_button: Button = menu.get_node_or_null("%SettingsButton") as Button
 	var help_button: Button = menu.get_node_or_null("%HelpButton") as Button
 	var status_label: Label = menu.get_node_or_null("%StatusLabel") as Label
 	var footer_hint: Label = menu.get_node_or_null("%FooterHintLabel") as Label
 	assert_not_null(skirmish_button, "%SkirmishButton must exist")
-	assert_not_null(online_rooms_button, "%OnlineRoomsButton must exist")
 	assert_not_null(quit_button, "%QuitButton must exist")
 	assert_not_null(settings_button, "%SettingsButton must exist")
 	assert_not_null(help_button, "%HelpButton must exist")
 	assert_not_null(status_label, "%StatusLabel must exist")
 	assert_not_null(footer_hint, "%FooterHintLabel must exist")
-	if skirmish_button == null or online_rooms_button == null or quit_button == null:
+	if skirmish_button == null or quit_button == null:
 		return
 	if settings_button == null or help_button == null or status_label == null or footer_hint == null:
 		return
 
 	assert_eq(skirmish_button.text, "Skirmish vs AI")
-	assert_eq(online_rooms_button.text, "Online Rooms — Dedicated Server")
 	assert_eq(quit_button.text, "Quit")
 	assert_eq(settings_button.text, "Settings")
 	assert_eq(help_button.text, "Help")
-	for button: Button in [skirmish_button, online_rooms_button, quit_button, settings_button, help_button]:
+	for button: Button in [skirmish_button, quit_button, settings_button, help_button]:
 		assert_true(button.is_visible_in_tree(), "%s must be visible" % button.name)
 		assert_true(button.focus_mode != Control.FOCUS_NONE, "%s must accept keyboard focus" % button.name)
-	for button: Button in [skirmish_button, online_rooms_button, quit_button, help_button]:
+	for button: Button in [skirmish_button, quit_button, help_button]:
 		assert_true(button.custom_minimum_size.y >= 36.0, "%s needs an adequate target height" % button.name)
 	assert_true(skirmish_button.custom_minimum_size.y >= 52.0, "Primary CTA should be large")
 	assert_true(skirmish_button.get_theme_font_size("font_size") >= 20, "Primary CTA font should be large")
-	assert_true(online_rooms_button.get_theme_font_size("font_size") >= 16, "Online Rooms button font should be readable")
 	assert_eq(menu.get_node("PageMargin/Page/TopBar/QuitButton"), quit_button)
 	assert_eq(menu.get_node("PageMargin/Page/TopBar/SettingsButton"), settings_button)
 	assert_eq(menu.get_node("PageMargin/Page/TopBar/HelpButton"), help_button)
@@ -185,12 +187,16 @@ func test_menu_builds_required_controls() -> void:
 	_collect_label_texts(menu, label_texts)
 	var joined: String = "\n".join(label_texts)
 	assert_true(joined.contains("Skirmish vs AI"), "Skirmish heading present")
-	assert_true(joined.contains("Online Rooms"), "Online Rooms heading present")
-	assert_true(joined.contains("MULTIPLAYER  ·  ONLINE ROOMS"), "Online Rooms kicker present")
-	assert_not_null(
-		_find_label_with_text(menu, ONLINE_ROOMS_HELPER_TEXT),
-		"Online Rooms helper text must honestly describe the current 1v1 dedicated rooms"
-	)
+	assert_true(joined.contains("SINGLE-PLAYER  ·  SKIRMISH"), "Skirmish kicker present")
+	assert_true(joined.contains("AVAILABLE NOW"), "Mode badge present")
+	assert_true(joined.contains("Bannerfall currently offers Skirmish mode only"), "Copy states Skirmish is the only mode")
+	for feature_title: String in FEATURE_TITLES:
+		assert_not_null(_find_label_with_text(menu, feature_title), "Feature bullet present: %s" % feature_title)
+	assert_null(menu.find_child("MultiplayerCard", true, false), "MultiplayerCard must not exist")
+	assert_null(menu.find_child("OnlineRoomsButton", true, false), "OnlineRoomsButton must not exist")
+	assert_null(menu.find_child("MultiGlyphHost", true, false), "Multiplayer glyph host must not exist")
+	for online_term: String in ["Online Rooms", "ONLINE ROOMS", "Dedicated Server", "MULTIPLAYER", "Browse 1v1 duel rooms"]:
+		assert_false(joined.contains(online_term), "Online Rooms copy must be gone: %s" % online_term)
 	for forbidden: String in [
 		"Host or Join a Duel", "LAN DUEL", "Duel vs Computer", "LOCAL 1v1",
 		"Host Multiplayer Duel", "Join Multiplayer Duel", "HOST ADDRESS", "PORT (",
@@ -198,6 +204,11 @@ func test_menu_builds_required_controls() -> void:
 		assert_false(joined.contains(forbidden), "Removed duel/LAN copy must be gone: %s" % forbidden)
 	for removed_name: String in REMOVED_MENU_NODES:
 		assert_null(menu.find_child(removed_name, true, false), "%s must not exist" % removed_name)
+	# StatusLabel moved out of the removed multiplayer card into the page itself.
+	assert_not_null(menu.get_node_or_null("PageMargin/Page/StatusLabel"), "StatusLabel lives in the page flow")
+	var body: Node = menu.get_node_or_null("PageMargin/Page/Body")
+	if body != null:
+		assert_eq(body.get_child_count(), 1, "Body holds only the single Skirmish card")
 
 	# Clean layout: the permanent controls grid is gone; Settings and Help own the guides.
 	assert_null(menu.get_node_or_null("PageMargin/Page/FooterPanel/FooterMargin/FooterColumn/ControlsGrid"), "controls footer grid removed")
@@ -220,22 +231,27 @@ func test_layout_fits_1600x900_without_overlap() -> void:
 	var top_bar: Rect2 = _global_rect(menu, "PageMargin/Page/TopBar")
 	var header: Rect2 = _global_rect(menu, "PageMargin/Page/Header")
 	var single_card: Rect2 = _global_rect(menu, "PageMargin/Page/Body/SinglePlayerCard")
-	var multi_card: Rect2 = _global_rect(menu, "PageMargin/Page/Body/MultiplayerCard")
 	var footer: Rect2 = _global_rect(menu, "PageMargin/Page/FooterPanel")
+	var card_prefix: String = "PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"
 
 	for path: String in [
 		"PageMargin", "PageMargin/Page/TopBar", "PageMargin/Page/TopBar/VersionLabel",
 		"PageMargin/Page/TopBar/QuitButton", "PageMargin/Page/TopBar/SettingsButton",
 		"PageMargin/Page/Header", "PageMargin/Page/Header/TitleLabel", "PageMargin/Page/Header/SubtitleLabel",
 		"PageMargin/Page/Body/SinglePlayerCard",
-		"PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishGlyphHost",
-		"PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishDescription",
-		"PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishButton",
-		"PageMargin/Page/Body/MultiplayerCard",
-		"PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiTopRow/MultiGlyphHost",
-		"PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/MultiHelper",
-		"PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/OnlineRoomsButton",
-		"PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/StatusSlot",
+		"%s/SkirmishTopRow/SkirmishGlyphHost" % card_prefix,
+		"%s/SkirmishTopRow/SkirmishBadge" % card_prefix,
+		"%s/SkirmishDescription" % card_prefix,
+		"%s/SkirmishDivider" % card_prefix,
+		"%s/SkirmishFeatureGrid" % card_prefix,
+		"%s/SkirmishFeatureGrid/FeatureEconomy" % card_prefix,
+		"%s/SkirmishFeatureGrid/FeatureAges" % card_prefix,
+		"%s/SkirmishFeatureGrid/FeatureArmy" % card_prefix,
+		"%s/SkirmishFeatureGrid/FeatureNations" % card_prefix,
+		"%s/SkirmishFeatureGrid/FeatureFog" % card_prefix,
+		"%s/SkirmishFeatureGrid/FeatureMap" % card_prefix,
+		"%s/SkirmishButton" % card_prefix,
+		"%s/SkirmishCaption" % card_prefix,
 		"PageMargin/Page/FooterPanel", "PageMargin/Page/FooterPanel/FooterMargin/FooterHintLabel",
 	]:
 		_assert_inside_rect(_global_rect(menu, path), viewport_rect, "Menu control %s" % path)
@@ -244,7 +260,6 @@ func test_layout_fits_1600x900_without_overlap() -> void:
 		{"name": "TopBar", "rect": top_bar},
 		{"name": "Header", "rect": header},
 		{"name": "SinglePlayerCard", "rect": single_card},
-		{"name": "MultiplayerCard", "rect": multi_card},
 		{"name": "FooterPanel", "rect": footer},
 	]
 	for first_index: int in range(blocks.size()):
@@ -254,24 +269,48 @@ func test_layout_fits_1600x900_without_overlap() -> void:
 				blocks[second_index].rect, blocks[second_index].name
 			)
 	assert_true(top_bar.end.y <= header.position.y + RECT_EPSILON, "TopBar sits above the header")
-	assert_true(header.end.y <= single_card.position.y + RECT_EPSILON, "Header sits above the mode cards")
-	assert_true(header.end.y <= multi_card.position.y + RECT_EPSILON, "Header sits above the mode cards")
-	assert_true(single_card.end.y <= footer.position.y + RECT_EPSILON, "Cards sit above the footer")
-	assert_true(multi_card.end.y <= footer.position.y + RECT_EPSILON, "Cards sit above the footer")
+	assert_true(header.end.y <= single_card.position.y + RECT_EPSILON, "Header sits above the Skirmish card")
+	assert_true(single_card.end.y <= footer.position.y + RECT_EPSILON, "Skirmish card sits above the footer")
 
-	var skirmish_rect: Rect2 = _global_rect(menu, "PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishButton")
-	assert_true(single_card.grow(RECT_EPSILON).encloses(skirmish_rect), "Skirmish button stays inside the single-player card")
+	# One wide hero card, centred and generously sized instead of half-empty columns.
+	assert_true(single_card.size.x >= 960.0, "Single Skirmish card is a wide hero card: %s" % str(single_card.size))
+	assert_true(single_card.size.y >= 380.0, "Single Skirmish card is tall enough for features + CTA: %s" % str(single_card.size))
+	assert_almost_eq(single_card.get_center().x, viewport_rect.get_center().x, 1.0, "Skirmish card is horizontally centred")
+	assert_true(single_card.position.x >= 100.0, "Card keeps breathing room from the left edge")
+	assert_true(viewport_rect.end.x - single_card.end.x >= 100.0, "Card keeps breathing room from the right edge")
+	assert_true(header.end.y + 12.0 <= single_card.position.y, "Card does not crowd the header rule")
+	assert_true(single_card.end.y + 12.0 <= footer.position.y, "Card does not crowd the footer")
+	# Feature grid: two columns, three rows, all six cells inside the card.
+	var grid: GridContainer = menu.get_node_or_null("%s/SkirmishFeatureGrid" % card_prefix) as GridContainer
+	assert_not_null(grid, "Feature grid exists")
+	if grid != null:
+		assert_eq(grid.columns, 2, "Feature grid uses two columns")
+		assert_eq(grid.get_child_count(), 6, "Feature grid lists six features")
+		var grid_rect: Rect2 = grid.get_global_rect()
+		for index: int in range(grid.get_child_count()):
+			var cell: Control = grid.get_child(index) as Control
+			assert_true(single_card.grow(RECT_EPSILON).encloses(cell.get_global_rect()), "Feature cell %d stays inside the card" % index)
+			assert_true(cell.get_global_rect().size.x >= 380.0, "Feature cell %d uses the wide column" % index)
+		assert_true(grid_rect.size.y >= 100.0, "Feature grid has room for three rows")
+		for row_index: int in range(3):
+			var left_cell: Control = grid.get_child(row_index * 2) as Control
+			var right_cell: Control = grid.get_child(row_index * 2 + 1) as Control
+			_assert_no_overlap(left_cell.get_global_rect(), "feature row %d left" % row_index,
+				right_cell.get_global_rect(), "feature row %d right" % row_index)
+		for row_index: int in range(2):
+			var upper: Control = grid.get_child(row_index * 2) as Control
+			var lower: Control = grid.get_child((row_index + 1) * 2) as Control
+			assert_true(upper.get_global_rect().end.y <= lower.get_global_rect().position.y + RECT_EPSILON,
+				"feature row %d sits above row %d" % [row_index, row_index + 1])
+	assert_true(single_card.grow(RECT_EPSILON).encloses(_global_rect(menu, "%s/SkirmishFeatureGrid" % card_prefix)),
+		"Feature grid stays inside the card")
+	var skirmish_rect: Rect2 = _global_rect(menu, "%s/SkirmishButton" % card_prefix)
+	assert_true(single_card.grow(RECT_EPSILON).encloses(skirmish_rect), "Skirmish button stays inside the card")
 	assert_true(skirmish_rect.size.y >= 48.0, "Skirmish button needs adequate height")
-	var online_rooms_rect: Rect2 = _global_rect(menu, "PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/OnlineRoomsButton")
-	assert_true(multi_card.grow(RECT_EPSILON).encloses(online_rooms_rect), "Online Rooms button stays inside the multiplayer card")
-	assert_true(online_rooms_rect.size.y >= 44.0, "Online Rooms button needs adequate height")
-	var multi_column_path: String = "PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn"
-	for child_name: String in ["MultiTopRow", "MultiHelper", "OnlineRoomsButton", "StatusSlot"]:
-		var child_rect: Rect2 = _global_rect(menu, "%s/%s" % [multi_column_path, child_name])
-		assert_true(multi_card.grow(RECT_EPSILON).encloses(child_rect), "%s must stay inside the multiplayer card" % child_name)
-	_assert_no_overlap(single_card, "SinglePlayerCard", multi_card, "MultiplayerCard")
-	assert_true(single_card.size.x >= 400.0 and multi_card.size.x >= 540.0,
-		"Cards should be generously sized: %s / %s" % [str(single_card.size), str(multi_card.size)])
+	assert_true(skirmish_rect.size.x >= single_card.size.x - 120.0, "Skirmish CTA spans the wide card")
+	var caption_rect: Rect2 = _global_rect(menu, "%s/SkirmishCaption" % card_prefix)
+	assert_true(single_card.grow(RECT_EPSILON).encloses(caption_rect), "Caption stays inside the card")
+	assert_true(skirmish_rect.end.y <= caption_rect.position.y + RECT_EPSILON, "Caption sits below the CTA")
 
 
 func test_layout_fits_1280x720_without_overlap() -> void:
@@ -295,13 +334,16 @@ func test_layout_fits_1280x720_without_overlap() -> void:
 	var top_bar: Rect2 = _global_rect(menu, "PageMargin/Page/TopBar")
 	var header: Rect2 = _global_rect(menu, "PageMargin/Page/Header")
 	var single_card: Rect2 = _global_rect(menu, "PageMargin/Page/Body/SinglePlayerCard")
-	var multi_card: Rect2 = _global_rect(menu, "PageMargin/Page/Body/MultiplayerCard")
 	var footer: Rect2 = _global_rect(menu, "PageMargin/Page/FooterPanel")
+	var card_prefix: String = "PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"
 	for control_path: String in [
-		"PageMargin/Page/TopBar/SettingsButton", "PageMargin/Page/TopBar/QuitButton",
+		"PageMargin/Page/TopBar/HelpButton", "PageMargin/Page/TopBar/SettingsButton", "PageMargin/Page/TopBar/QuitButton",
 		"PageMargin/Page/Header/TitleLabel", "PageMargin/Page/Header/SubtitleLabel",
-		"PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishButton",
-		"PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/OnlineRoomsButton",
+		"%s/SkirmishTopRow/SkirmishGlyphHost" % card_prefix,
+		"%s/SkirmishDescription" % card_prefix,
+		"%s/SkirmishFeatureGrid" % card_prefix,
+		"%s/SkirmishButton" % card_prefix,
+		"%s/SkirmishCaption" % card_prefix,
 		"PageMargin/Page/FooterPanel/FooterMargin/FooterHintLabel",
 	]:
 		_assert_inside_rect(_global_rect(menu, control_path), viewport_rect, "HD control %s" % control_path)
@@ -309,7 +351,6 @@ func test_layout_fits_1280x720_without_overlap() -> void:
 		{"name": "TopBar", "rect": top_bar},
 		{"name": "Header", "rect": header},
 		{"name": "SinglePlayerCard", "rect": single_card},
-		{"name": "MultiplayerCard", "rect": multi_card},
 		{"name": "FooterPanel", "rect": footer},
 	]
 	for first_index: int in range(blocks.size()):
@@ -319,19 +360,21 @@ func test_layout_fits_1280x720_without_overlap() -> void:
 				blocks[second_index].rect, blocks[second_index].name
 			)
 	assert_true(top_bar.end.y <= header.position.y + RECT_EPSILON, "HD: TopBar sits above header")
-	assert_true(header.end.y <= single_card.position.y + RECT_EPSILON, "HD: header sits above single card")
-	assert_true(header.end.y <= multi_card.position.y + RECT_EPSILON, "HD: header sits above multiplayer card")
-	assert_true(single_card.end.y <= footer.position.y + RECT_EPSILON, "HD: single card sits above footer")
-	assert_true(multi_card.end.y <= footer.position.y + RECT_EPSILON, "HD: multiplayer card sits above footer")
-	assert_true(_global_rect(menu, "PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishButton").size.y >= 48.0 * expected_scale - RECT_EPSILON,
+	assert_true(header.end.y <= single_card.position.y + RECT_EPSILON, "HD: header sits above Skirmish card")
+	assert_true(single_card.end.y <= footer.position.y + RECT_EPSILON, "HD: Skirmish card sits above footer")
+	assert_almost_eq(single_card.get_center().x, viewport_rect.get_center().x, 1.0, "HD: Skirmish card stays centred")
+	assert_true(single_card.size.x >= 960.0 * expected_scale - RECT_EPSILON, "HD: hero card keeps its wide proportions")
+	assert_true(single_card.size.y >= 380.0 * expected_scale - RECT_EPSILON, "HD: hero card keeps its height")
+	assert_true(_global_rect(menu, "%s/SkirmishButton" % card_prefix).size.y >= 48.0 * expected_scale - RECT_EPSILON,
 		"HD: Skirmish CTA keeps a usable target height")
-	assert_true(_global_rect(menu, "PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/OnlineRoomsButton").size.y >= 44.0 * expected_scale - RECT_EPSILON,
-		"HD: Online Rooms button keeps a usable target height")
+	var hd_grid: GridContainer = menu.get_node_or_null("%s/SkirmishFeatureGrid" % card_prefix) as GridContainer
+	assert_true(hd_grid != null and hd_grid.get_child_count() == 6, "HD: all six feature bullets stay rendered")
+	assert_null(menu.find_child("MultiplayerCard", true, false), "HD: no multiplayer card")
 	await _ensure_window_size(WINDOW_SIZE)
 
 
 # ---------------------------------------------------------------------------
-# Mode selection: Skirmish, Online Rooms
+# Mode selection: Skirmish only
 # ---------------------------------------------------------------------------
 
 func test_skirmish_button_exists_and_fits_layout() -> void:
@@ -356,7 +399,8 @@ func test_skirmish_button_exists_and_fits_layout() -> void:
 	_collect_label_texts(menu, label_texts)
 	var joined: String = "\n".join(label_texts)
 	assert_true(joined.contains("Skirmish vs AI"), "Skirmish heading present")
-	assert_true(joined.contains("Age of Empires-style economy and army"), "Skirmish description explains the mode")
+	assert_true(joined.contains("Build a settlement from nothing"), "Skirmish description explains the mode")
+	assert_true(joined.contains("Bannerfall currently offers Skirmish mode only"), "Description names Skirmish as the only mode")
 	var focus_owner: Control = menu.get_viewport().gui_get_focus_owner()
 	assert_eq(focus_owner, skirmish_button, "Skirmish vs AI keeps initial focus")
 
@@ -384,28 +428,84 @@ func test_select_skirmish_navigates_without_touching_network_config() -> void:
 	assert_eq(NetworkLaunchConfig.port, 9000)
 
 
-func test_select_server_rooms_navigates_to_browser() -> void:
+func test_online_rooms_entry_is_removed_and_backend_scenes_stay_internal() -> void:
 	var menu: MainMenu = await _spawn_menu()
 	if menu == null:
 		return
-	var button: Button = menu.get_node_or_null(
-		"PageMargin/Page/Body/MultiplayerCard/MultiMargin/MultiColumn/OnlineRoomsButton"
-	) as Button
-	assert_not_null(button, "OnlineRoomsButton keeps its multiplayer card path")
-	if button == null:
-		return
-	assert_eq(button.text, "Online Rooms — Dedicated Server")
-	assert_true(button.is_visible_in_tree(), "OnlineRoomsButton visible")
-	assert_true(button.focus_mode != Control.FOCUS_NONE, "OnlineRoomsButton focusable")
-	assert_true(menu.select_server_rooms(), "select_server_rooms accepted")
-	assert_eq(_emitted_paths, [SERVER_BROWSER_SCENE_PATH] as Array[String])
+	# No Online Rooms card, button, glyph or navigation helper remains in the menu.
+	assert_null(menu.find_child("MultiplayerCard", true, false), "MultiplayerCard is gone")
+	assert_null(menu.find_child("OnlineRoomsButton", true, false), "OnlineRoomsButton is gone")
+	assert_null(menu.find_child("MultiGlyphHost", true, false), "Multiplayer glyph is gone")
+	assert_false(menu.has_method("select_server_rooms"), "MainMenu no longer exposes select_server_rooms")
+	var constants: Dictionary = (menu.get_script() as GDScript).get_script_constant_map()
+	assert_false(constants.has("SCENE_SERVER_BROWSER"), "MainMenu no longer references the server browser scene")
+	var focusable: Array[String] = []
+	for node: Node in menu.find_children("*", "Button", true, false):
+		if (node as Button).is_visible_in_tree():
+			focusable.append(String(node.name))
+	focusable.sort()
+	assert_eq(focusable, ["HelpButton", "QuitButton", "SettingsButton", "SkirmishButton"] as Array[String],
+		"Only Skirmish, Help, Settings and Quit buttons are visible on the menu")
 	assert_eq(menu.get_status_text(), "")
 	assert_false(menu.is_status_error())
 
+	# The dedicated-server scenes stay in the repository as internal tooling.
+	for internal_scene: String in [
+		SERVER_BROWSER_SCENE_PATH,
+		"res://scenes/menus/skirmish_lobby.tscn",
+		DEDICATED_SERVER_SCENE_PATH,
+		"res://scenes/match/dedicated_duel.tscn",
+	]:
+		assert_true(ResourceLoader.exists(internal_scene), "Internal tooling scene still exists: %s" % internal_scene)
+	# Dedicated-server feature builds and the CLI flag still route without the menu card.
+	var dedicated: Dictionary = MainMenu.parse_launch_args(PackedStringArray(["--dedicated-server", "--port=7123"]))
+	assert_eq(dedicated.action, MainMenu.ACTION_DEDICATED_SERVER, "--dedicated-server stays available as tooling")
+	assert_eq(MainMenu.SCENE_DEDICATED_SERVER, DEDICATED_SERVER_SCENE_PATH)
+
+
+func test_keyboard_focus_order_covers_top_bar_controls_and_skirmish() -> void:
+	var menu: MainMenu = await _spawn_menu()
+	if menu == null:
+		return
+	var skirmish_button: Button = menu.get_node("%SkirmishButton") as Button
+	var help_button: Button = menu.get_node("%HelpButton") as Button
+	var settings_button: Button = menu.get_node("%SettingsButton") as Button
+	var quit_button: Button = menu.get_node("%QuitButton") as Button
+	var viewport: Viewport = menu.get_viewport()
+	assert_eq(viewport.gui_get_focus_owner(), skirmish_button, "Skirmish CTA owns initial focus")
+	var visited: Array[Button] = [skirmish_button]
+	for _step: int in range(3):
+		await _push_key(KEY_TAB)
+		var owner: Control = viewport.gui_get_focus_owner()
+		assert_true(owner is Button, "Tab focus lands on a menu button")
+		if owner is Button:
+			visited.append(owner as Button)
+	await _push_key(KEY_TAB)
+	assert_eq(viewport.gui_get_focus_owner(), skirmish_button, "Tab wraps back to the Skirmish CTA")
+	var names: Array[String] = []
+	for button: Button in visited:
+		names.append(String(button.name))
+	names.sort()
+	var expected: Array[String] = ["HelpButton", "QuitButton", "SettingsButton", "SkirmishButton"]
+	expected.sort()
+	assert_eq(names, expected, "Tab reaches Help, Settings, Quit and Skirmish exactly once per cycle")
+	assert_true(visited.has(help_button) and visited.has(settings_button) and visited.has(quit_button),
+		"Top-bar Help, Settings and Quit are keyboard reachable")
+	# Enter on the focused Skirmish CTA activates it.
+	skirmish_button.grab_focus()
 	_emitted_paths.clear()
-	button.pressed.emit()
-	assert_eq(_emitted_paths, [SERVER_BROWSER_SCENE_PATH] as Array[String], "Online Rooms button opens the server browser")
-	assert_eq(menu.get_status_text(), "")
+	await _push_key(KEY_ENTER)
+	assert_eq(_emitted_paths, [NATION_SELECT_SCENE_PATH] as Array[String], "Enter on Skirmish opens nation select")
+
+
+func _push_key(keycode: Key) -> void:
+	for pressed: bool in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = keycode
+		event.physical_keycode = keycode
+		event.pressed = pressed
+		get_scene_tree().root.push_input(event)
+		await get_scene_tree().process_frame
 
 
 # ---------------------------------------------------------------------------
@@ -433,11 +533,11 @@ func test_settings_button_opens_and_closes_shared_overlay() -> void:
 	assert_true(overlay_root.is_visible_in_tree())
 	# Menu actions stay inert while the overlay is open (even via signals/focus).
 	var skirmish_button: Button = menu.get_node("%SkirmishButton") as Button
-	var online_rooms_button: Button = menu.get_node("%OnlineRoomsButton") as Button
-	for button: Button in [skirmish_button, online_rooms_button, settings_button]:
+	var help_button: Button = menu.get_node("%HelpButton") as Button
+	for button: Button in [skirmish_button, help_button, settings_button]:
 		assert_eq(button.focus_mode, Control.FOCUS_NONE, "%s loses focus while settings open" % button.name)
 	skirmish_button.pressed.emit()
-	online_rooms_button.pressed.emit()
+	help_button.pressed.emit()
 	assert_true(menu.is_settings_open(), "menu actions cannot navigate or close settings")
 	assert_true(_emitted_paths.is_empty(), "blocked menu buttons emit no navigation")
 	# Menu buttons remain functional after closing the overlay.
@@ -489,11 +589,11 @@ func test_navigation_defaults_to_enabled_and_quit_is_wired() -> void:
 		assert_true(has_quit_handler, "QuitButton should call _on_quit_pressed")
 		assert_eq(menu.get_node("PageMargin/Page/TopBar/QuitButton"), quit_button)
 
-	# With navigation disabled, selecting a mode does not swap scenes.
+	# With navigation disabled, selecting Skirmish does not swap scenes.
 	var scene_before: Node = get_scene_tree().current_scene
-	assert_true(menu.select_server_rooms())
+	assert_true(menu.select_skirmish())
 	await _wait_frames(2)
-	assert_eq(_emitted_paths, [SERVER_BROWSER_SCENE_PATH] as Array[String])
+	assert_eq(_emitted_paths, [NATION_SELECT_SCENE_PATH] as Array[String])
 	assert_eq(get_scene_tree().current_scene, scene_before)
 
 

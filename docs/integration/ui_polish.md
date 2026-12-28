@@ -765,3 +765,115 @@ focuses `ChatInput` and accepts the click, and a world click that blurs chat is
 consumed so no stray order is issued. Full API, behavior, test results and
 screenshots are documented in `docs/integration/match_flow_hud.md` (sections
 "Chat and text-field focus guard", "Tests and exact results", "Screenshots").
+
+## Worker nation-specific wood/food cost in the HUD (revised contract)
+
+Workers cost a nation-specific wood/food mix instead of universal wood, and
+never gold or stone. The revised contract (authored in `NationDefinition` as
+`worker_cost_wood` + `worker_cost_food`, exposed through
+`SkirmishWorld.get_unit_cost(player_id, &"unit.worker")`) is:
+
+| Nation | Worker cost | Display |
+|---|---|---|
+| Aurelith | 15 wood + 35 food | two badges: wood 15, food 35 |
+| Dunescar | 50 food | one badge: food 50 |
+| Ironvale | 35 wood + 15 food | two badges: wood 35, food 15 |
+| Thornwood | 50 wood | one badge: wood 50 |
+| Fallback / no world getter | 50 wood | static `UnitDefinition` cost |
+
+The HUD resolves the effective cost in one place in
+`scripts/presentation/skirmish/skirmish_hud.gd`:
+
+- `_effective_unit_cost(unit_id: StringName, definition: Variant) -> Dictionary`
+  calls `get_unit_cost(_local_player_id, unit_id)` through the duck-typed
+  `_world_call` helper when the world exposes it. `_normalize_cost_entries`
+  converts String/StringName keys to StringName and keeps only positive
+  entries, so mixed `{wood: 15, food: 35}` costs, String-keyed world payloads
+  and zero extras all normalize cleanly. A missing method, non-Dictionary
+  payload or all-zero table falls back to the authored `_definition_cost`.
+- Every training surface resolves that dictionary: Train tab tile cost strip
+  (`CostIcon_<kind>` / `CostAmount_<kind>` for each positive resource),
+  tooltip cost line, hover detail panel icon rows, state text (`Click to
+  train`, `Need 5 food`, `Need 11 wood, 25 food`, `Need 50 food`,
+  `Need 30 wood`), affordability dimming, `press_train_button`, and the legacy
+  `get_train_button_text(unit_id)` label (e.g. `Train Worker (15 wood, 35
+  food)`).
+- Affordability requires every resource in the mix: `_can_afford` checks each
+  positive entry against the tracked wallet, and `_not_enough_text` lists each
+  missing share in wood/stone/gold/food order. Aurelith at 170 wood / 30 food
+  dims with `Need 5 food`; at 10 wood / 500 food with `Need 5 wood`; at 4
+  wood / 10 food with `Need 11 wood, 25 food`.
+- `_local_player_id` drives both the cost lookup and `is_unit_unlocked` /
+  `_is_unit_ownable`; `set_local_player_id()` calls `_refresh_command_menu()`
+  so a player change re-evaluates the Train tab immediately.
+- Cost rendering is data-driven: `SkirmishHudFormat.format_cost` emits
+  `"15 wood, 35 food"` (canonical order, zero entries stripped),
+  `format_compact_cost` emits `"15w 35f"`, `format_tile_tooltip` adds
+  `Cost: ...`, and the tile strip picks the widest of its badge styles that
+  fits both entries. Existing `resource.wood` and `resource.food` icons are
+  reused; worker tiles never render gold or stone badges.
+- Refresh: the HUD rebuilds the command menu on world resource signals
+  (`update_resources` / `update_food`), so mixed and single-resource Worker
+  tiles dim and brighten live as the wood or food pool changes.
+- Worker specialization/drill tiles are untouched: they show discounted
+  non-Worker costs from `get_drill_cost(unit_id)`, which are not Worker costs.
+
+Documentation/help copy had no hard-coded Worker cost, so no help edit was
+needed.
+
+### Tests and exact results
+
+- `tests/unit/test_hud_worker_nation_cost.gd` (6 tests, 0 failed,
+  `/tmp/opencode/wnc2_unit2.log`) with stub worlds: format/compact/tooltip/
+  badge-order helpers for mixed and single wood/food costs without gold or
+  stone; all four nation mixes (Aurelith 15w+35f, Dunescar 50f, Ironvale
+  35w+15f, Thornwood 50w) on the Train tab tile strip, tooltip, tile data and
+  legacy label, plus click intent; affordability requiring every share
+  (Aurelith short in food only, wood only and both; Dunescar food-only;
+  Thornwood wood-only; Ironvale `update_food` toggle; Aurelith `update_food`
+  toggle); non-Worker militia cost still independent of the worker mix;
+  `set_local_player_id(2)` lookup, String-key + zero-entry normalization,
+  unusable payload fallback (`{}`, `null`, `"bad"`, `7`) and the no-getter
+  fallback world (50 wood).
+- `tests/integration/test_worker_nation_cost_hud.gd` (4 tests, 0 failed,
+  `/tmp/opencode/wnc2_int1.log`) spawns the real `SkirmishMatch` for
+  Aurelith, Dunescar, Ironvale and Thornwood, selects the own Town Center,
+  checks `get_unit_cost` against the revised contract, verifies the Train tab
+  Worker tile tooltip, cost strip badges, tile data and legacy label, clicks
+  through Workers until a required share runs out, asserts every click changes
+  each of wood/stone/gold/food by exactly that resource's cost share (gold and
+  stone unchanged), the tile dims with the computed `Need ...` text, ignored
+  clicks queue nothing, and `grant_territory_income` for the missing shares
+  re-enables the tile. The test still branches to the definition-wood fallback
+  if `get_unit_cost` is absent.
+- The worker-tile unit test reads the revised cost table from stubs; legacy
+  roster drift fixes from the first pass (`test_skirmish_hud_roster.gd`
+  definition-driven Barracks/Campfire assertions) remain in place.
+- Final HUD unit batch after the revision (`test_hud_worker_nation_cost`,
+  `test_hud_building_tiles`, `test_skirmish_hud_roster`, `test_hud_hero_skills`,
+  `test_hud_upgrade_options`): 27 tests, 0 failed
+  (`/tmp/opencode/wnc2_hud_units.log`).
+- Final HUD integration batch (`test_worker_nation_cost_hud`,
+  `test_skirmish_hud_contextual`, `test_skirmish_hud_resource_panel`,
+  `test_skirmish_hud_visibility`): 24 tests, 0 failed
+  (`/tmp/opencode/wnc2_hud_int.log`).
+- `res://tools/run_content_validation.gd`: PASSED (0 errors, 0 warnings);
+  `--import` exit 0.
+
+### Screenshots
+
+Harness `/tmp/opencode/wnc_shots.gd` (real match + real world API), saved in
+`/tmp/opencode/worker_nation_cost/`:
+
+- `01_aurelith_train_worker_15_wood_35_food.png` (1600x900): Aurelith Town
+  Center Train tab; Worker tile shows wood badge 15 + food badge 35; hover
+  detail shows both icons and amounts with `Click to train`.
+- `02_aurelith_mixed_dim_need_food.png` (1600x900): Aurelith after two Workers
+  (wood 170, food 30); tile dimmed, detail shows `15 35` cost row and
+  `Need 5 food` - wood is plentiful, only the food share gates the tile.
+- `03_dunescar_train_worker_50_food_dim.png` (1600x900): Dunescar pure food
+  cost 50; after three Workers (food 0) the tile dims with `Need 50 food`.
+- `04_thornwood_train_worker_50_wood.png` (1600x900): Thornwood pure wood cost
+  50; bright tile and detail `[wood icon] 50 / Click to train`.
+- `05_aurelith_1280x720_mixed_cost.png` (1280x720): mixed wood/food tile at HD
+  scale; no clipping or overlap.
