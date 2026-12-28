@@ -180,7 +180,29 @@ and unoptimized terrain predicates in 1 m flood fill / openness grids.
   terrain mesh and forest placement-grid helpers to stay within the
   1,000-line script budget.
 - Full world/net benchmark on 4× maps remains pending (world rows kept from
-  `39fbaf1`).
+  `39fbaf1`) at the time of this map-load slice; see the `8bf158a` confirmation
+  below and `docs/PERFORMANCE_BASELINE.md`.
+
+## `8bf158a` confirmation (clean worktree, same `PERF_MAP_ONLY=1` command)
+
+Re-measured once on clean `8bf158a` (`/tmp/opencode/perf_full_head`,
+`2026-12-28T10:28:54` UTC) with maps + AI-RECOVERY committed; confirms
+`78809ca` numbers within variance:
+
+| Metric | `78809ca` | `8bf158a` |
+|---|---:|---:|
+| `map_prewarm_4p` cold / warm | 3,310.4 / 51.0 ms | **3,328.8 / 51.7 ms** |
+| 2p mainland gen / rebuild / total | 768.5 / 1,805.2 / 2,573.6 ms | **784.8 / 1,818.1 / 2,602.9 ms** |
+| 4p mainland cached gen / rebuild / total | 377.6 / 50.6 / 428.2 ms | **374.7 / 47.3 / 421.9 ms** |
+| 8p mainland gen / rebuild / total | 1,796.9 / 4,956.0 / 6,752.9 ms | **1,818.0 / 4,970.6 / 6,788.7 ms** |
+| 4p highlands gen / rebuild / total | 601.9 / 1,964.7 / 2,566.6 ms | **606.5 / 2,009.9 / 2,616.4 ms** |
+
+In the full `8bf158a` benchmark run (world scenarios first), `map_prewarm_4p`
+reported cold=450.6 ms / warm=60.2 ms because world_4p had already populated
+`MapPreparedCache` + the definition cache for the same 4p mainland definition.
+The full run's world rows are now in `docs/PERFORMANCE_BASELINE.md`; the
+remaining prewarm limits are unchanged (cold 4p 3.33 s; 8p standalone rebuild
+~5.0 s; `map_matrix` 4p row is a legitimate in-process prepared-cache hit).
 
 ## Remaining limits
 
