@@ -1,6 +1,36 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.1.0]** (build label `release`, tag `v1.1.0`; prior release [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. The release-wave additions and fixes below are committed and verified; release docs are synced at scorecard Rev 68 — 94.0/100. Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.2.0]** (build label `release`, tag `v1.2.0`; prior releases [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. The release-wave additions and fixes below are committed and verified; release docs are synced at scorecard Rev 78 — 95.6/100 (weighted 95.62). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+
+## [1.2.0] — 2026-12-29 (build label `release`; tag `v1.2.0`)
+
+Post-1.1.0 performance and usability release: full lag/stutter optimization wave across simulation, AI, presentation, HUD, networking, map loading, rendering quality and audio (`a5d8b40`), plus persisted Low/Medium/High graphics quality presets. Metadata: `project.godot` `config/version="1.2.0"`, Windows preset `1.2.0.0`, Android version code `3` / name `1.2.0`, menu stamp `RELEASE  ·  v1.2.0` / `Release 1.2`, release notes `docs/RELEASE_NOTES_1.2.0.md`.
+
+### Added
+
+- **Graphics quality presets:** persisted `graphics_quality` (0 Low, 1 Medium default, 2 High) with labels/normalize/sanitize/save-load/reset; new `GraphicsSettingsApplier` applies MSAA, 3D scale, shadow atlas/filter, glow/fog and sun shadow reach per preset with authored environment/light restoration and headless guard; Settings DISPLAY choice row; `AtmosphereDirector` re-applies the preset.
+- **Runtime hot-path optimizations:** per-kind world entity lists + reusable tick buffers, reusable spatial-hash spacing buffers/deterministic ordering, typed allocation-free auto-attack selection, versioned passive-income cache, quantized land/naval route caches, typed worker route state; AI catch-up cap 2 + 8-slot phase stagger + query cache + copy/scan cuts; animation 0.2 s reconciliation, fog grid-revision/signal caches, contact-shadow static/unit cadence + diff writes; minimap/health-bar/marker/hero-occluder/picker/build-preview/aim-solver throttling and caching; command-menu/queue/territory/carry/tutorial signature guards; network shared interest context, cached lookups, shallow relic copies, fused resource scan, dedicated-server LoadingScreen release; prepared-map LRU/key reuse + MultiMesh biome scatter; incremental 2.25 ms-budget audio/music prewarm and shared stream builders.
+
+### Changed
+
+- **Lean test gate (`7ccaeec`):** test tree pruned from 388 headless suites to **11 pure-logic unit suites / 60 tests**; fast gate is import → content validator → unit tests → hygiene. Integration/scene/UI/network E2E suites were removed per user request; manual checklist/scripts cover those paths.
+- Release metadata/docs bumped from 1.1.0 to **1.2.0** with new `docs/RELEASE_NOTES_1.2.0.md`, updated README/RELEASE/ARTIFACTS/CHECKLIST/KNOWN_LIMITATIONS/scorecard Rev 78; `release.yml` auto-creates tag/release `v1.2.0` on the version-bump push to `master`.
+
+### Fixed
+
+- Preserved legacy ascending `entity_id` candidate tie order after the world per-kind entity-list split (`_command_candidates_for` deterministic sort), keeping auto-target selection behavior stable.
+- Guarded settings preset API application via `GraphicsSettingsApplier` and verified RenderingServer/Viewport preset calls under headless Godot 4.8.
+
+### Known limitations (1.2.0 snapshot — authoritative list in `docs/KNOWN_LIMITATIONS.md`)
+
+- Fast benchmark (`docs/performance/bench_fast_rev77.json`) world_2p 5.704/6.603, world_4p 10.814/11.394, world_8p 24.613/26.099, match_scene_2p 5.132/6.979 avg/P95 PASS; untouched route_planner 25-sample fast P95 251.976 ms vs 250 ms FAIL (full 100-sample Rev 70 baseline 163.2 PASS); full slow benchmark not rerun; no visual screenshots for MultiMesh dressing/preset shadows.
+- Presentation throttles add bounded latency; static foliage/tree caches assume static map props; `skirmish_world.gd`/`skirmish_hud.gd`/`skirmish_match.gd` remain large facades; lean unit suite has no integration/scene/UI/network E2E coverage; remaining product gaps as in 1.1.0.
+
+### Verification
+
+- `tests/run_tests.gd`: **11 suites / 60 tests / 5174 assertions PASSED**.
+- Content validator: **PASSED** (218 `.tres`, 9 registries/174 entries, 0 errors / 0 warnings).
+- Hygiene (last): **4/4 PASS**; editor/class-cache import exit 0 with no script/parse errors; `git diff --check` clean; headless settings/map/audio smoke `SMOKE_OK`; preset API probe `GFX_API_OK`.
 
 ## [1.1.0] — 2026-12-29 (build label `release`; tag `v1.1.0`)
 

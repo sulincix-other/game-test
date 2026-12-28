@@ -1,9 +1,10 @@
-# Wars of Zurna — Next To-Do List (40-category rubric, Rev 77)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 78)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
-> Rev 77 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.62); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 78 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.62); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 78 note: 1.2.0 release metadata + `docs/RELEASE_NOTES_1.2.0.md`; version-bump push triggers hosted `v1.2.0` release and Pages WebGL refresh; code unchanged from Rev 77.
 > Rev 77 note: parallel lag/stutter optimization wave landed across simulation/AI/presentation/HUD/network/map/audio + persisted Low/Medium/High graphics quality preset (#36 94→95); fast bench world_8p 24.61/26.10 avg/P95 PASS; full slow bench not re-run.
 > Rev 76 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.59); full table + evidence in `docs/PROJECT_SCORECARD.md`.
 > Rev 76 note: test suite ruthlessly pruned per user request — 388 headless suites → 11 pure-logic unit suites / 60 tests; integration/scene/UI/multiplayer/visual/fixture tests deleted; fast gate is import → validator → 10 unit suites → hygiene.

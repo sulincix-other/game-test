@@ -5,6 +5,12 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et.” · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 78 — 1.2.0 release metadata + hosted release trigger (2026-12-29)
+
+- **Snapshot: 95.6 / 100 (weighted 95.62).** Release/docs/version metadata only; code/gameplay/balance unchanged from Rev 77.
+- Version bumped to **1.2.0** across `project.godot`, `export_presets.cfg` (Windows 1.2.0.0, Android version code 3 / name 1.2.0), `BuildInfo` doc examples, and main menu fallback stamps (`RELEASE  ·  v1.2.0` / `Release 1.2`); new `docs/RELEASE_NOTES_1.2.0.md`; README/RELEASE/RELEASE_ARTIFACTS/KNOWN_LIMITATIONS/CHANGELOG/RELEASE_CHECKLIST synced; version-bump push to `master` triggers `release.yml` auto-tag/release `v1.2.0` (Linux/Windows/server/Web/Android artifacts + checksums + smoke) and `pages.yml` WebGL refresh.
+- Validation for release commit: editor import exit 0; engine unit suite 11 suites / 60 tests / 5174 assertions PASSED; content validator PASSED (218 `.tres`, 0 errors/0 warnings); `tools/release_smoke.sh` PASSED (Linux client 88,701,352 B + server 88,701,416 B at v1.2.0 metadata, menu 45 frames/skirmish 180 frames/dedicated ready-file, 0 errors); bash syntax + version-string grep passed; hygiene 4/4 PASS last; `git diff --check` clean.
+
 ## Revision 77 — Full lag/stutter optimization wave + graphics quality presets (2026-12-29)
 
 - **Snapshot: 95.6 / 100 (weighted 95.62).** Score change: #36 Accessibility & settings 94→95 (+1, live Low/Medium/High graphics quality preset); #37 Runtime/network/map performance stays 98 (fast benchmark evidence recorded; full slow baseline not re-run).
@@ -305,7 +311,7 @@
   100 only when every listed criterion is implemented, verified and documented with no
   material known limitation. Current total: **95.0 / 100** (Rev 70; 40 categories).
 
-## Score at Rev 70 — 40 categories (rolling notes through Rev 77; Rev 77 weighted total 95.62)
+## Score at Rev 70 — 40 categories (rolling notes through Rev 78; Rev 78 weighted total 95.62)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|
