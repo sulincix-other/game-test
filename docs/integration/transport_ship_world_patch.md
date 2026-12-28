@@ -1,12 +1,21 @@
 # Troop Transport — World & UI Patch Snippets (pending HERO-RPG completion)
 
-Status: **NOT APPLIED YET** to `skirmish_world.gd`, `skirmish_match.gd`, `skirmish_input_controller.gd`,
-`skirmish_hud.gd`, `network_hud_presenter.gd` or `inspect_content_builder.gd` — those files are owned
-by the active HERO-RPG agent in this pass. Re-read each file right before applying; line numbers and
-surrounding HERO edits may have shifted. The data/rules/model side (`UnitDefinition.transport_capacity`,
-`TechnologyDefinition.transport_capacity_bonus`, `TransportRules`, `unit.transport_ship`,
-`tech.reinforced_transports` +3 / `tech.armored_transports` +4, Dock/Shipyard trains, ages, registry,
-model, HUD icon, gallery) is already applied and validated.
+Status: **SECTIONS 1–3 APPLIED** in the follow-up pass (world + local UI):
+- `skirmish_world.gd` applied as specified (dynamic per-ship capacity, siege rejection, public APIs,
+  configure/start-match reset; `request_ship_landing` unchanged).
+- Local UI applied: `skirmish_input_controller.gd` delegates to the new
+  `scripts/presentation/skirmish/skirmish_transport_input.gd` (`SkirmishTransportInput.try_command`)
+  to keep the input controller within the 999-line budget; `skirmish_match.gd` + `skirmish_hud_format.gd`
+  show `Cargo X / Y` / `Troop transport · Cargo X / Y`.
+- Verified by `tests/integration/test_transport_ship_world.gd` (6/6 PASS) and
+  `tests/integration/test_transport_ship_ui.gd` (1/1 PASS).
+- **Section 4 (Inspect overlay) still pending** — `inspect_content_builder.gd` / `inspect_overlay.gd`
+  are owned by INSPECT-GUIDE in this pass; snippet below is ready to apply.
+- **Network HUD cargo line** intentionally not wired (no cargo/capacity fields in network
+  snapshot/mirror; avoids snapshot wire change).
+The data/rules/model side (`UnitDefinition.transport_capacity`, `TechnologyDefinition.transport_capacity_bonus`,
+`TransportRules`, `unit.transport_ship`, `tech.reinforced_transports` +3 / `tech.armored_transports` +4,
+Dock/Shipyard trains, ages, registry, model, HUD icon, gallery) is already applied and validated.
 
 ## 1. `scripts/application/services/skirmish_world.gd`
 

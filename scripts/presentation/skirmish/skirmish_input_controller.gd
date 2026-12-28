@@ -369,6 +369,9 @@ func handle_command(screen_position: Vector2) -> void:
 	if target != null:
 		target_kind = StringName(target.get_entity_kind())
 		target_owner = int(target.owner_player_id)
+	if _try_command_transport(screen_position, own_units, target, target_kind, target_owner):
+		return
+	if target != null:
 		if target_kind == &"resource_node" and not worker_ids.is_empty():
 			if SkirmishLivestockInput.is_live_sheep(target):
 				# Plain right-click slaughters a live sheep; the carry modifier
@@ -806,6 +809,20 @@ func _request_work_field(worker_ids: Array[int], building: Variant) -> void:
 		feedback.emit("Workers sent to tend the %s." % String(building.get_display_name()), false)
 	else:
 		feedback.emit("Those Workers cannot tend that field.", true)
+
+
+func _try_command_transport(
+	screen_position: Vector2, own_units: Array, target: Variant,
+	target_kind: StringName, target_owner: int
+) -> bool:
+	if not _world_has("request_embark_unit") or not _world_has("request_ship_landing"):
+		return false
+	var ground: Dictionary = {}
+	if target == null or (target_kind != &"unit" and target_kind != &"building"):
+		ground = _pick_ground(screen_position)
+	return SkirmishTransportInput.try_command(
+		_world, _local_player_id, own_units, target, target_kind, target_owner, ground
+	)
 
 
 ## No own units selected: right-click ground sets the rally point of every

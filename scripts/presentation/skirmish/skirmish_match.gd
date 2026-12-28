@@ -2524,7 +2524,28 @@ func _unit_status_text(entity: Variant) -> String:
 		var hero_lines: Array[String] = _hero_rpg_lines_for_player(int(entity.get("owner_player_id")))
 		if not hero_lines.is_empty():
 			status = "%s\n%s" % [status, "\n".join(hero_lines)]
+	var cargo_line: String = _ship_cargo_status_text(entity, definition)
+	if not cargo_line.is_empty():
+		status = "%s\n%s" % [status, cargo_line]
 	return status
+
+
+## "Cargo 3 / 8" (live dynamic capacity incl. researched tech bonus) for ships;
+## "" for non-ships, unknown ships and worlds without transport capacity APIs.
+func _ship_cargo_status_text(entity: Variant, definition: Variant) -> String:
+	if definition == null or StringName(str(definition.get("movement_domain"))) != &"naval":
+		return ""
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_ship_transport_capacity"):
+		return ""
+	var ship_id: int = int(entity.get("entity_id"))
+	var capacity: int = int(_world_call(&"get_ship_transport_capacity", [ship_id]))
+	if capacity <= 0:
+		return ""
+	var passengers: int = int(_world_call(&"get_ship_passenger_count", [ship_id]))
+	var line: String = SkirmishHudFormat.format_ship_cargo_line(passengers, capacity)
+	if int(definition.get("transport_capacity")) > 0:
+		line = "Troop transport  ·  %s" % line
+	return line
 
 
 func _is_hero_entity(entity: Variant) -> bool:

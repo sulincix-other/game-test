@@ -1,20 +1,27 @@
-# Troop Transport Ship — Non-World Implementation
+# Troop Transport Ship — Implementation
 
 User request (verbatim): "asker taşıma gemisi olsun. kuşatma silahı hariç birim taşısın. kapasitesi 5 ile başlasın yükseltilebilir olsun."
 = Add a troop transport ship; carries units except siege weapons; capacity starts at 5 and is upgradeable.
 
 ## Status
 
-- **Applied now (non-world):** definitions/rules (`TransportRules`), unit + technology data, registry,
-  age unlocks, Dock/Shipyard train lists, low-poly transport ship model, HUD glyph, content gallery
-  exhibit, pure/contract tests, validator.
-- **Pending (HERO-owned files, not edited in this pass):** `skirmish_world.gd` dynamic capacity +
-  siege rejection + public capacity APIs, local right-click boarding/landing UI, selection card
-  `Cargo X / Y`, inspect overlay rows. Exact old→new snippets are in
-  `docs/integration/transport_ship_world_patch.md`; apply after HERO-RPG finishes and add
-  `tests/integration/test_transport_ship_world.gd` per the matrix there.
+- **Applied (data/rules/model):** definitions/rules (`TransportRules`), unit + technology data,
+  registry, age unlocks, Dock/Shipyard train lists, low-poly transport ship model, HUD glyph, content
+  gallery exhibit, pure/contract tests, validator.
+- **Applied (world + local UI, follow-up):** `skirmish_world.gd` dynamic per-ship capacity
+  (`get_transport_capacity_bonus`, `get_ship_transport_capacity`, `get_ship_max_capacity`,
+  `get_ship_free_transport_slots`, `can_embark_unit_on_ship`), siege rejection in
+  `request_embark_unit`, owner-scoped researched bonuses applied immediately to existing ships,
+  configure/new-match reset; `skirmish_input_controller.gd` + `skirmish_transport_input.gd` local
+  right-click boarding/landing; `skirmish_match.gd` + `skirmish_hud_format.gd` selection status
+  `Cargo X / Y` (and `Troop transport · Cargo 3 / 8` after upgrades); new integration tests
+  `test_transport_ship_world.gd` and `test_transport_ship_ui.gd`.
+- **Pending (INSPECT-GUIDE owns these files):** inspect overlay rows (unit Transport capacity +
+  technology `Transport capacity +N`). Snippet remains in `transport_ship_world_patch.md` §4.
 - Network command schema already has `embark`/`land` (`SkirmishCommandCodec`, executor, room client);
-  no wire change is needed for capacity or siege rejection (server validates both).
+  no wire change is needed for capacity or siege rejection (server validates both). Network HUD cargo
+  line is intentionally not wired (network snapshots/mirror carry no ship cargo/capacity fields and
+  no wire change was requested); local and server functionality are complete.
 
 ## Data & stats
 
@@ -122,6 +129,24 @@ keep `transport_capacity = 0` in data and resolve to 4 through the fallback. Non
   `test_real_data_balance_simulation_is_sane`): **2/2 PASS**.
 - `test_all_icon_thumbnails.gd::test_resolve_icon_spec_covers_every_tile_category`: **PASS**.
 - `test_code_hygiene.gd` (run last): **4/4 PASS**.
+- Follow-up world/UI tests:
+  - `tests/integration/test_transport_ship_world.gd`: **6/6 PASS** (base 5 / legacy 4 + public
+    getters; all 7 authored siege weapons + role/tag synthetic rejection with feedback; five
+    non-siege land units board to 5 then 6th rejected "full (5 / 5)"; upgrades 5→8→12 immediate on
+    existing ship, owner-scoped enemy capacity stays 5, prerequisite + age gating enforced;
+    landing preserves damaged health, frees slots, invalid landings/ownership rejected;
+    wrong owner / hero meta / naval cargo / non-ship / invalid ids / too-far rejected;
+    `configure()` resets cargo + researched bonus back to base 5).
+  - `tests/integration/test_transport_ship_ui.gd`: **1/1 PASS** (real `SkirmishMatch` scene:
+    `Cargo 0 / 5` status + "Troop transport"; right-click 3 selected land units onto own ship;
+    `Cargo 3 / 5`; siege right-click shows `"Siege weapons cannot board transports."`; research
+    Reinforced Transports shows `Cargo 3 / 8` immediately; selected ship right-click valid shore
+    lands one passenger and status shows `Cargo 2 / 8`).
+  - `tests/integration/test_skirmish_combat_tactics.gd::test_amphibious_landing_valid_shore_ford_and_invalid_targets`:
+    **PASS** (legacy war_galley capacity 4 / landing signals unchanged).
+  - `tests/integration/test_hero_rpg_world.gd::test_initial_progression_pickups_and_legacy_world`:
+    **PASS** (configure/world integration unaffected).
+  - `tools/run_content_validation.gd`: **PASS — 0 errors, 0 warnings** (16 info).
 - Observed unrelated/pre-existing failures in touched or adjacent suites (not caused by transport):
   - `test_skirmish_hud_icons.gd::test_registry_content_keys_are_known_and_have_distinct_dedicated_icons`
     fails for the 4 gate keys added by the concurrent wall-continuity work (transport ship key/glyph
@@ -136,12 +161,46 @@ keep `transport_capacity = 0` in data and resolve to 4 through the fallback. Non
     totals (61/22/36) pass.
   - `test_skirmish_drill.gd` has pre-existing drill-cost/duration mismatches unrelated to transport.
 
+## World patch applied (follow-up)
+
+- `scripts/application/services/skirmish_world.gd`:
+  - `SHIP_TRANSPORT_CAPACITY` kept as legacy alias = `TransportRules.LEGACY_SHIP_TRANSPORT_CAPACITY` (4).
+  - `get_transport_capacity_bonus(player_id)` sums researched `TechnologyDefinition.transport_capacity_bonus`
+    (owner-scoped, hard cap 20).
+  - `get_ship_transport_capacity(ship_entity_id)` = authored base (Troop Transport 5, legacy ships 4)
+    + owner's researched bonus, clamped to 20; applies immediately to existing ships. Aliases:
+    `get_ship_max_capacity`, `get_ship_free_transport_slots`. Invalid/non-ship ids return 0.
+  - `can_embark_unit_on_ship(player_id, ship_entity_id, unit_entity_id)` side-effect-free gate for
+    own ship, own living non-hero land unit, non-siege, free slot.
+  - `request_embark_unit`: rejects heroes and naval cargo with explicit feedback, rejects siege
+    weapons with `"Siege weapons cannot board transports."` (role/tags/explicit list via
+    `TransportRules.is_siege_weapon`), allows workers/infantry/ranged/cavalry/support, checks dynamic
+    capacity (`"That ship is already full (X / Y)."`) and emits `"<ship> embarked (X / Y)."`.
+  - `request_ship_landing` semantics unchanged (next passenger, saved health preserved, slot freed).
+  - `configure()` clears `_ship_passengers` and resets the technology service tree/player research
+    for a fresh match; `start_match()` also clears cargo. Reconfiguring resets capacity bonuses to 0.
+- Local UI:
+  - `SkirmishInputController.handle_command` delegates transport clicks to
+    `SkirmishTransportInput.try_command` (`scripts/presentation/skirmish/skirmish_transport_input.gd`):
+    selected own land units + right-click own ship boards eligible units in selection order up to
+    free slots; first rejection (siege/full/too far) is reported by authoritative world feedback;
+    only own ship(s) selected + right-click valid shore/dock/ford/ground calls
+    `validate_ship_landing` then `request_ship_landing` for each selected ship with cargo (one
+    passenger per ship per click); invalid/unoccupied clicks fall through to normal movement.
+  - `SkirmishMatch._unit_status_text` appends `Cargo X / Y` for any ship with capacity > 0 and
+    prefixes `Troop transport · ` when `definition.transport_capacity > 0`; helper
+    `SkirmishHudFormat.format_ship_cargo_line(passengers, capacity)`.
+
 ## Known limitations / follow-ups
 
-- World currently still enforces concatenated old behavior (`SHIP_TRANSPORT_CAPACITY = 4`, no siege
-  rejection) until the HERO-owned world patch is applied; data/definitions alone do not alter runtime
-  embark yet. Transport ship can already be trained at Dock/Shipyard in Feudal, upgrades can be
-  researched at Dock in Feudal/Castle, and it currently uses legacy 4 capacity until the world patch.
+- Inspect overlay (`inspect_content_builder.gd`, owned by INSPECT-GUIDE) does not yet show the new
+  Transport capacity row / `Transport capacity +N` effect row; snippet is ready in
+  `docs/integration/transport_ship_world_patch.md` §4. Tech descriptions already state the bonus.
+- Network HUD selection card does not show `Cargo X / Y` (no cargo/capacity fields in network
+  snapshot/mirror; avoids wire change in this pass). Server-authoritative embark/land commands work
+  over the existing codec/executor.
+- Local right-click unloads one passenger per selected ship per click (matches existing
+  `request_ship_landing` next-passenger semantics).
 - No AI policy trains transport ships or researches the two upgrades yet (optional follow-up so
   existing AI balance/tests stay stable).
 - Balance simulator/stat reports were not regenerated; the new unarmed ship is skipped from combat

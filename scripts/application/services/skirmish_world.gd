@@ -169,8 +169,9 @@ const MATCH_OPTION_KEYS: Array[String] = [
 ]
 ## Non-persisted combat option keys (separate from legacy 4-key match options).
 const COMBAT_OPTION_KEYS: Array[String] = ["combat_morale_enabled"]
-## Max land passengers one ship can carry while using the amphibious landing API.
-const SHIP_TRANSPORT_CAPACITY: int = 4
+## Legacy max land passengers constant; runtime capacity now comes from
+## TransportRules (transport ship base 5, legacy ships 4, plus researched tech bonuses).
+const SHIP_TRANSPORT_CAPACITY: int = TransportRules.LEGACY_SHIP_TRANSPORT_CAPACITY
 ## Hero spawn offset behind the player's Town Center (clear of plinth/workers/militia).
 const HERO_SPAWN_OFFSET: Vector3 = Vector3(-4.4, 0.0, -3.2)
 ## Wild animals / sheep must spawn at least this far from every active player's
@@ -433,6 +434,9 @@ func configure(
 	_resources_gathered.clear()
 	_combat_resolver.set_morale_enabled(false)
 	_ship_passengers.clear()
+	if _technology_service != null:
+		# New match/configure starts with fresh research state (no leaked transport bonuses).
+		_technology_service.configure(TechnologyTree.new(_technology_definitions))
 	_wall_breach_states.clear()
 	_fallen_heroes.clear()
 	if _hero_rpg_service != null:
@@ -5760,6 +5764,63 @@ func get_ship_passenger_count(ship_entity_id: int) -> int:
 	return (raw_cargo as Array).size() if raw_cargo is Array else 0
 
 
+## Additive transport-capacity bonus from [param player_id]'s researched techs
+## (Reinforced Transports +3, Armored Transports +4; hard cap 20).
+func get_transport_capacity_bonus(player_id: int) -> int:
+	if _technology_service == null:
+		return 0
+	var researched: Array[StringName] = _technology_service.get_researched(player_id)
+	var definitions: Dictionary = {}
+	for tech_id: StringName in researched:
+		var definition: TechnologyDefinition = _technology_definitions.get(tech_id) as TechnologyDefinition
+		if definition != null:
+			definitions[tech_id] = definition
+	return TransportRules.capacity_bonus_from_technologies(researched, definitions)
+
+
+## Dynamic capacity for [param ship_entity_id]: authored benefit (Troop Transport 5)
+## or legacy 4 for old ships, plus owner's researched tech bonus, clamped to 20.
+## Researched upgrades apply immediately to ships already on the water.
+func get_ship_transport_capacity(ship_entity_id: int) -> int:
+	var ship: SkirmishUnitEntity = get_unit_by_id(ship_entity_id)
+	if ship == null or not ship.is_alive() or ship.definition == null or not ship.definition.is_naval():
+		return 0
+	return TransportRules.get_ship_capacity(
+		ship.definition, get_transport_capacity_bonus(ship.owner_player_id)
+	)
+
+
+## Alias for HUD/inspect callers; same value as [method get_ship_transport_capacity].
+func get_ship_max_capacity(ship_entity_id: int) -> int:
+	return get_ship_transport_capacity(ship_entity_id)
+
+
+## Free slots remaining on [param ship_entity_id] (0 for unknown/non-ship ids).
+func get_ship_free_transport_slots(ship_entity_id: int) -> int:
+	return TransportRules.get_free_slots(
+		get_ship_transport_capacity(ship_entity_id), get_ship_passenger_count(ship_entity_id)
+	)
+
+
+## Side-effect-free embark gate used by the local right-click UI and tests:
+## own living ship, own living non-hero land unit, not a siege weapon, free slot.
+func can_embark_unit_on_ship(player_id: int, ship_entity_id: int, unit_entity_id: int) -> bool:
+	var ship: SkirmishUnitEntity = get_unit_by_id(ship_entity_id)
+	if ship == null or not ship.is_alive() or ship.owner_player_id != player_id:
+		return false
+	if ship.definition == null or not ship.definition.is_naval():
+		return false
+	var unit: SkirmishUnitEntity = get_unit_by_id(unit_entity_id)
+	if unit == null or not unit.is_alive() or unit.owner_player_id != player_id:
+		return false
+	if unit.definition == null or unit.has_meta(&"is_hero"):
+		return false
+	if not TransportRules.can_embark_unit(unit.definition):
+		return false
+	var capacity: int = get_ship_transport_capacity(ship_entity_id)
+	return capacity > 0 and TransportRules.can_board(get_ship_passenger_count(ship_entity_id), capacity)
+
+
 ## Embarked owned land unit boards an own ship within dock interaction range.
 ## The unit leaves the battlefield as a saved passenger until disembarked.
 func request_embark_unit(
@@ -5778,11 +5839,24 @@ func request_embark_unit(
 	if unit == null or not unit.is_alive() or unit.owner_player_id != player_id:
 		_emit_feedback(player_id, "Select an own land unit to embark.", true)
 		return false
-	if unit.definition == null or unit.definition.is_naval() or unit.has_meta(&"is_hero"):
+	if unit.definition == null or unit.has_meta(&"is_hero"):
 		_emit_feedback(player_id, "That unit cannot embark on a ship.", true)
 		return false
-	if get_ship_passenger_count(ship_entity_id) >= SHIP_TRANSPORT_CAPACITY:
-		_emit_feedback(player_id, "That ship is already full.", true)
+	if unit.definition.is_naval():
+		_emit_feedback(player_id, "Only land units can embark on a ship.", true)
+		return false
+	if TransportRules.is_siege_weapon(unit.definition):
+		_emit_feedback(player_id, "Siege weapons cannot board transports.", true)
+		return false
+	if not TransportRules.can_embark_unit(unit.definition):
+		_emit_feedback(player_id, "That unit cannot embark on a ship.", true)
+		return false
+	var capacity: int = get_ship_transport_capacity(ship_entity_id)
+	var passenger_count: int = get_ship_passenger_count(ship_entity_id)
+	if capacity <= 0 or not TransportRules.can_board(passenger_count, capacity):
+		_emit_feedback(
+			player_id, "That ship is already full (%d / %d)." % [passenger_count, capacity], true
+		)
 		return false
 	if _planar_distance_xz(unit.global_position, ship.global_position) > (
 		AmphibiousRules.DEFAULT_DOCK_INTERACTION_RADIUS + 0.0001
@@ -5810,7 +5884,9 @@ func request_embark_unit(
 	entity_removed.emit(unit.entity_id)
 	_emit_population_changed(player_id)
 	unit.queue_free()
-	_emit_feedback(player_id, "%s embarked." % ship.get_display_name(), false)
+	_emit_feedback(
+		player_id, "%s embarked (%d / %d)." % [ship.get_display_name(), passenger_count + 1, capacity], false
+	)
 	return true
 
 

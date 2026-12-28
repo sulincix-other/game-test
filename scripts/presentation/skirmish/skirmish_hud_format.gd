@@ -118,6 +118,13 @@ static func format_population(used: int, cap: int) -> String:
 	return "Population %d / %d" % [maxi(used, 0), maxi(cap, 0)]
 
 
+## "Cargo 3 / 8" for a selected ship; "" when the ship has no capacity.
+static func format_ship_cargo_line(passengers: int, capacity: int) -> String:
+	if capacity <= 0:
+		return ""
+	return "Cargo %d / %d" % [maxi(passengers, 0), capacity]
+
+
 static func format_train_button_text(unit_name: String, cost: Dictionary) -> String:
 	return "Train %s (%s)" % [unit_name, format_cost(cost)]
 
