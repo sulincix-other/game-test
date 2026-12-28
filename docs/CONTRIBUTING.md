@@ -49,13 +49,13 @@ Presentation  →  Application  →  Domain
 - **Networking** (`scripts/networking/`, `networking/dedicated/`, `networking/skirmish/`): ENet transport boundary, dedicated server/rooms (`DedicatedServer`, `RoomRegistry`, `SkirmishRoomSimulation`, `DuelRoomSimulation`), RPC validation/rate limiting (`DedicatedServerBridge`, `SkirmishBridgeSanitizer`), wire/snapshots (`SkirmishWire`, `SkirmishSnapshot`, legacy `DuelSnapshot`), client mirrors (`SkirmishRoomClient`, `DedicatedRoomClient`), reconnect/chat helpers. Keep all RPCs on the bridge/server node, never on gameplay services.
 - **Content/data** (`data/`): immutable authored resources plus balance config and asset/license metadata.
 - Use shared constants such as `scripts/core/collision_layers.gd` (`CollisionLayers.WORLD = 1 << 0`, `HEROES = 1 << 1`) instead of raw layer integers.
-- Input is read through InputMap actions (`project.godot`, 40 actions), never hard-coded physical keys. World input uses `_unhandled_input` so UI clicks are excluded. New actions must be added to `KeyBindingService` so Settings → Controls can rebind them.
+- Input is read through InputMap actions (`project.godot`: 43 entries = 41 managed/rebindable game actions + built-in `ui_accept`/`ui_cancel`), never hard-coded physical keys. World input uses `_unhandled_input` so UI clicks are excluded. New actions must be added to `KeyBindingService` so Settings → Controls can rebind them.
 
 See `docs/TECHNICAL_DESIGN.md` for the concrete module map and `docs/NETWORKING.md` / `docs/DEDICATED_SERVER.md` for the dedicated-server and room authority/RPC models and limitations. Do not put RPCs on arbitrary gameplay nodes.
 
 ## Content and data
 
-- Custom `Resource` definitions (`UnitDefinition`, `BuildingDefinition`, `HeroDefinition`, `AbilityDefinition`, `RelicDefinition`, `WorkerSpecializationDefinition`, `NationDefinition`, `AiProfileDefinition`, `WeatherDefinition`, `MapEventDefinition`, `CaptureSiteDefinition`, `MapDefinition`, `AgeDefinition`, `TechnologyDefinition`, etc.) are immutable during a match; runtime state (health, cooldown, orders, owner) belongs to runtime entities/state objects. Counts at baseline `f7dad3a`: 197 `.tres` files (68 units, 40 buildings incl. 4 gates, 20 techs, 4 ages, 16 abilities, 8 relics, 7 worker specs, 4 nations, 7 heroes, 5 AI profiles, 9 weather/seasons, 5 events, 3 sites, 1 authored map).
+- Custom `Resource` definitions (`UnitDefinition`, `BuildingDefinition`, `HeroDefinition`, `AbilityDefinition`, `RelicDefinition`, `WorkerSpecializationDefinition`, `NationDefinition`, `AiProfileDefinition`, `WeatherDefinition`, `MapEventDefinition`, `CaptureSiteDefinition`, `MapDefinition`, `MapArchetypeConfig`, `AgeDefinition`, `TechnologyDefinition`, etc.) are immutable during a match; runtime state (health, cooldown, orders, owner) belongs to runtime entities/state objects. Counts at HEAD `5aa0160`: **216 `.tres` files** (69 units, 46 buildings = 40 base incl. 4 gates + 6 tier variants, 22 techs, 4 ages, 16 abilities, 8 live relics, 7 worker specs, 4 nations, 7 heroes, 5 AI profiles, 9 weather/seasons, 5 events, 3 sites, 1 authored map, 10 map archetype configs).
 - Validate definitions on load; reject negative costs, invalid cooldowns, missing scenes, bad bounds, and duplicate IDs.
 - Never let clients send arbitrary resource paths; server-side code resolves stable IDs against its trusted registry.
 
@@ -66,12 +66,12 @@ During implementation: make the smallest coherent change, keep scripts focused a
 After implementation:
 
 1. Run the import/parse check: `/home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --import`
-2. Run **targeted** tests for what you changed with `SUITES="res://tests/unit/test_x.gd,..." godot --headless --path . --script res://tests/run_suites.gd` (or the relevant E2E shell runner). **Rerun only the failing test / test method** (or the single small suite when unavoidable) after a fix; never rerun the whole batch or already-passing suites. The full test suite (`res://tests/run_tests.gd`, 296 suites at baseline, no single-method filter yet) is a release gate, not an every-edit check.
+2. Run **targeted** tests for what you changed with `SUITES="res://tests/unit/test_x.gd,..." godot --headless --path . --script res://tests/run_suites.gd` (or `bash tools/run_fast_checks.sh`, or the relevant E2E shell runner). **Rerun only the failing test / test method** via `TEST_FILTER="method_name"` (or the single small suite when unavoidable) after a fix; never rerun the whole batch or already-passing suites. The full test suite (`res://tests/run_tests.gd`, **333 suites** at HEAD: 207 unit + 126 integration) is a release gate, not an every-edit check; full-suite green is not currently demonstrated—report exact observed counts.
 3. Run the content validator when touching `data/`/definitions: `godot --headless --path . --script res://tools/run_content_validation.gd`.
 4. Run `tests/unit/test_code_hygiene.gd` last after code edits.
 5. For multiplayer changes, run the relevant dedicated-server ENet tests (`bash tests/multiplayer/run_dedicated_server_test.sh`, `run_dedicated_reconnect_test.sh`, `run_chat_network_test.sh`, `run_skirmish_room_test.sh`, `run_network_skirmish_match_test.sh`) in addition to targeted headless suites and relevant manual checks.
-6. For release/build/preset/script changes, run `SMOKE_REBUILD=0 tools/release_smoke.sh` (or full `tools/release_smoke.sh` when re-exporting) and the targeted release config suites; see `docs/RELEASE_CHECKLIST.md`.
-7. Update docs when behavior, setup, controls, configuration, or architecture changes (README, GAME_DESIGN, TECHNICAL_DESIGN, NETWORKING, TESTING, RELEASE, KNOWN_LIMITATIONS, CHANGELOG, ASSET_CREDITS as applicable).
+6. For release/build/preset/script changes, run `tools/export_all.sh`, `tools/release_manifest.sh`, `(cd build && sha256sum -c release/SHA256SUMS)`, `SMOKE_REBUILD=0 tools/release_smoke.sh` (or full `tools/release_smoke.sh` when re-exporting) and the targeted `test_release_config.gd` suite; see `docs/RELEASE_CHECKLIST.md`.
+7. Update docs when behavior, setup, controls, configuration, or architecture changes (README, GAME_DESIGN, TECHNICAL_DESIGN, NETWORKING, TESTING, RELEASE, RELEASE_ARTIFACTS, KNOWN_LIMITATIONS, CHANGELOG, ASSET_CREDITS as applicable).
 
 See `docs/TESTING.md` for coverage, manual checklists, and the full command list. Do not assume the full suite is green; report exact counts and known in-flight failures honestly.
 
@@ -91,8 +91,8 @@ For a new subsystem or non-obvious trade-off, add an ADR under `docs/adr/` using
 
 ## Release/versioning and CI
 
-- Versioning, build stamp and packaging policy live in `docs/RELEASE.md`; pre-release gates in `docs/RELEASE_CHECKLIST.md`. Version bumps update `project.godot` `config/version`, `export_presets.cfg` Windows versions, `tests/unit/test_release_config.gd` `EXPECTED_VERSION`, `docs/RELEASE.md` and `docs/CHANGELOG.md`.
-- No CI workflow exists at baseline `f7dad3a`; the automated CI workflow is owned by the TEST-CI workstream (do not add/edit `.github/` from unrelated tasks). Recommended stages/artifacts: `docs/RELEASE.md` §11 and `docs/RELEASE_CHECKLIST.md`.
+- Versioning, build stamp and packaging policy live in `docs/RELEASE.md`; pre-release gates in `docs/RELEASE_CHECKLIST.md`; artifact manifest/CI release pipeline in `docs/RELEASE_ARTIFACTS.md`; history in `docs/CHANGELOG.md` (Keep a Changelog-style + SemVer pre-release `MAJOR.MINOR.PATCH`, label `prototype`). Version bumps update `project.godot` `config/version`, `export_presets.cfg` Windows versions, `tests/unit/test_release_config.gd` `EXPECTED_VERSION`, `docs/RELEASE.md`, `README.md` and `docs/CHANGELOG.md`.
+- CI workflows: `.github/workflows/ci.yml` (fast gate via `tools/run_fast_checks.sh` on push/PR/dispatch + manual Linux release-smoke job) and `.github/workflows/release.yml` (dispatch or `v*` tag: Linux/Windows/server export artifacts + checksums/manifest + packaged Linux/server smoke + advisory `windows-latest` runtime smoke). Both are release-engineering files; hosted GitHub runs are not yet verified in repo records. Keep `release.yml` commands aligned with the real scripts and update `docs/RELEASE_ARTIFACTS.md` when changing artifacts.
 
 ## Version control
 

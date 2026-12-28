@@ -68,7 +68,7 @@ if [ "$FAILED" -eq 0 ]; then
 			server) bf_print_artifact "build/BannerfallServer.x86_64" ;;
 		esac
 	done
-	bf_log "All requested exports succeeded. Next: tools/release_smoke.sh"
+	bf_log "All requested exports succeeded. Next: tools/release_manifest.sh (checksums) and tools/release_smoke.sh"
 	exit "$BF_EXIT_OK"
 fi
 

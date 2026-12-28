@@ -2,32 +2,32 @@
 
 Competitive multiplayer **hybrid RTS + hero action** prototype built with Godot 4.8 and typed GDScript. The visual direction is low-poly medieval fantasy with procedural/primitive placeholder assets.
 
-> **Status (truth reset 2026-12-28, baseline commit `26a8a8f` / HEAD `f7dad3a`):** active prototype, version **0.1.0** (`prototype`). Local **Skirmish vs AI** is playable end-to-end and the main menu's **Multiplayer** button opens the online server browser → 8-slot lobby → dedicated-server **networked skirmish match** (2–8 seats) that uses the same shared `SkirmishHud` as single-player. Matches are **unlimited** (no time limit or countdown): a team wins by destroying the enemy Town Center, by being first to strictly reach the territory score target, or by sudden death after a tie at the target. The local Duel vs AI, LAN listen-server duel and old Online Rooms card were removed on 2026-12-27; legacy 1v1 dedicated duel rooms remain in the server/browser as internal tooling and tests. Known gaps: hero XP/levels and live relic pickup/equip are **not** in the game yet (8 relics are data/domain only), and attack-move (`R`), Shift order queue and patrol are not wired. Evaluation baseline: 28-category rubric at **79.6 / 100** in [`docs/PROJECT_SCORECARD.md`](docs/PROJECT_SCORECARD.md); prioritized queue in [`docs/NEXT_TODO.md`](docs/NEXT_TODO.md). See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
+> **Status (truth reset 2026-12-28 against HEAD `5aa0160`, scorecard rev 50):** active prototype, version **0.1.0** (`prototype`), rubric **88.0 / 100** across 28 categories ([`docs/PROJECT_SCORECARD.md`](docs/PROJECT_SCORECARD.md); queue: [`docs/NEXT_TODO.md`](docs/NEXT_TODO.md)). Local **Skirmish vs AI** is playable end-to-end and the main menu's **Multiplayer** button opens the online server browser → 8-slot lobby → dedicated-server **networked skirmish match** (2–8 seats) using the same shared `SkirmishHud` as single-player. Matches are **unlimited** (no time limit or countdown): a team wins by destroying the enemy Town Center, by being first to strictly reach the territory score target, or by sudden death after a tie at the target. **Live today:** hero RPG (XP/levels 1–10, 8 relic pickups/effects, snapshot flag, HUD/Inspect), 10 map archetypes × 5 sizes, 69 units, 46 buildings (incl. 6 tier variants and 4 gates), 22 technologies, building tiers, transport ships, field-aura economy conditions, 1×1-tile walls/gates, garrison alarm, guided 10-step tutorial, accessibility/gamepad menu navigation and measured audio. **Pending in committed baseline:** wired attack-move (`R`), Shift order queue, patrol and formations (pure rules only; command-layer work in progress is not claimed here), cancel/refund/repair, under-attack alerts, AI profile selector, fresh balance loop, snapshot parity gaps and the performance regressions below. Windows runtime is **not executed** on this Linux host (no Wine); workflows exist in `.github/workflows/` but hosted GitHub runs are not recorded as verified. See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 ## Overview
 
 Bannerfall combines direct hero control with hybrid RTS group orders, player-built forward settlements, a resource economy, territory control and counter-based combat. The design baseline lives in [`AGENTS.md`](AGENTS.md) §1 and [`docs/GAME_DESIGN.md`](docs/GAME_DESIGN.md).
 
-What works today (counts verified against `data/` at baseline `f7dad3a`):
+What works today (counts verified against `data/` at HEAD `5aa0160`):
 
-- **Main menu** (`scenes/menus/main_menu.tscn`): **Skirmish vs AI** (→ Nation Select / Game Setup) and **Multiplayer** (→ online server browser and skirmish lobby) buttons, Help Codex, Settings overlay, Quit, CLI content gallery. Removed entries stay removed (`docs/integration/main_menu_multiplayer.md`, `docs/integration/skirmish_only_mode.md`, `docs/integration/duel_removal.md`).
-- **Skirmish vs AI** (`scenes/match/skirmish_match.tscn`): 4 nations, 4 ages, 20 technologies, 68 units, 40 buildings (including 4 gates), 3 territory capture sites, 16 abilities (7 hero skills + 9 shared), 7 worker specializations, 5 AI profile definitions, 9 weather/seasons, 5 map events, 5 map archetypes × 5 map sizes, 8 relic definitions (data only). Each side starts with a Town Center, 2 workers, 1 militia and its nation hero. Hero mode (`T`), 4 hero skills, paid Town Center hero recall, stances, counters, walls/gates, naval, conversion, livestock, fishing, fields/trade, optional fog of war/auto-attack and starting age in Game Setup. Pause menu, Help Codex, Inspect overlay and live Settings overlay included.
-- **Multiplayer skirmish** (dedicated server): 2–8 seats, teams, AI/open/closed seats, nations, map size/type/seed, starting age, fog, heroes, territory score target, lobby chat, ready-up, reconnect/resume + AI takeover, forfeit, rich result/rematch. The networked match scene (`scenes/match/network_skirmish_match.tscn`) uses the **same** `scenes/ui/skirmish_hud.tscn` as local skirmish (`docs/integration/network_match.md`, `docs/integration/skirmish_rooms.md`).
+- **Main menu** (`scenes/menus/main_menu.tscn`): **Skirmish vs AI** (→ Nation Select / Game Setup) and **Multiplayer** (→ server browser + skirmish lobby), Help Codex, Settings, Quit, CLI `--gallery`. Removed entries stay removed (`docs/integration/main_menu_multiplayer.md`, `skirmish_only_mode.md`, `duel_removal.md`).
+- **Skirmish vs AI** (`scenes/match/skirmish_match.tscn`): 4 nations, 4 ages, 22 technologies, 69 units, 46 buildings (40 base incl. 4 gates + 6 upgrade-only tier variants), 3 territory capture sites, 16 abilities (7 hero skills + 9 shared), 8 live relics, 7 worker specializations, 7 heroes, 5 AI profiles, 9 weather/seasons, 5 events, 10 map archetypes × 5 sizes, 1 authored map. Starts with Town Center, 2 Workers, 1 Militia and nation hero. Hero mode (`T`), 4 hero skills, paid Town Center recall, hero XP/levels/relics, stances, counters, walls/gates, naval, transport ship embark/land, conversion, livestock, fishing, fields/trade, passive income conditions, Fog of War/auto-attack, starting age, guided tutorial, Pause/Help/Inspect/Settings.
+- **Multiplayer skirmish** (dedicated server): 2–8 seats, teams, AI/open/closed seats, nations, map size/type/seed, starting age, fog, heroes, territory score target, lobby chat, ready-up, reconnect/resume + AI takeover, forfeit, result/rematch. `scenes/match/network_skirmish_match.tscn` uses the **same** `scenes/ui/skirmish_hud.tscn` as local skirmish (`docs/integration/network_match.md`, `skirmish_rooms.md`).
 - **Dedicated server** (`scenes/server/dedicated_server.tscn`): headless multi-room ENet server (default port 7000/UDP) hosting skirmish rooms and legacy 2-player duel rooms; exported as `build/BannerfallServer.x86_64` and smoke-tested (`docs/DEDICATED_SERVER.md`).
-- **Settings & accessibility** (`scenes/ui/settings_overlay.tscn`): Game and Controls tabs; 21 persisted `GameSettings` keys (display, camera, audio, interface/accessibility, setup rules) plus 40 rebindable InputMap actions saved to `user://keybinds.cfg` (`docs/integration/accessibility_settings.md`).
-- **Content gallery / review scenes** (`scenes/bootstrap/`): procedural model showrooms; lint-free placeholder art only.
+- **Settings & accessibility** (`scenes/ui/settings_overlay.tscn`): 21 persisted `GameSettings` keys, 41 managed/rebindable InputMap actions saved to `user://keybinds.cfg`, colorblind-safe world cues/team shapes, gamepad menu navigation/hints, live text-size scaling across menus/overlays/lobby (`docs/integration/accessibility_settings.md`, `accessibility_world_gamepad.md`).
+- **Content gallery / review scenes** (`scenes/bootstrap/`): 126 procedural primitive-only models; no external art.
 
 ## Requirements
 
-- **Godot 4.8 stable** (standard GDScript build). Verified with `Godot 4.8.stable.official.6b1d9928d` at `/home/a/test/Godot_v4.8-stable_linux.x86_64` on Linux.
-- Renderer: **GL Compatibility** (OpenGL).
-- No addons, plugins or external asset packages: all geometry, materials and audio cues are procedural/in-project; the only files under `assets/` are in-project SVG cursor icons (`assets/ui/cursors/`).
-- Release exports additionally need the official **Godot 4.8-stable export templates** installed under `~/.local/share/godot/export_templates/4.8.stable/` (templates for other versions, e.g. 4.1.3, do not work). See [docs/RELEASE.md](docs/RELEASE.md).
-- Desktop target: exported and smoke-tested on Linux x86_64; the Windows x86_64 client is exported but **not executed** on this host (no Wine). macOS and consoles are not supported yet.
+- **Godot 4.8 stable** — verified with `Godot 4.8.stable.official.6b1d9928d` at `/home/a/test/Godot_v4.8-stable_linux.x86_64` on Linux.
+- Renderer: **GL Compatibility** (OpenGL). 1600×900 base viewport, physics 30 ticks/s.
+- No addons/plugins/external asset packages: geometry, materials and audio are procedural/in-project; `assets/` holds only self-authored SVG cursor icons (`assets/ui/cursors/`). No third-party assets (`docs/ASSET_CREDITS.md`).
+- Release exports need the official **Godot 4.8-stable export templates** under `~/.local/share/godot/export_templates/4.8.stable/` (other versions such as 4.1.3 are ignored). See [`docs/RELEASE.md`](docs/RELEASE.md).
+- Desktop target: Linux x86_64 exported and smoke-tested; Windows x86_64 client exported but **not executed** on this host (no Wine). macOS and consoles are not supported.
 
 ## Quick start
 
-Clean checkout (from a fresh clone, using the Godot binary path or `GODOT_BIN`). Verified 2026-12-28 on a fresh clone of `f7dad3a` with no `.godot/` or `build/` directory — see [`docs/integration/release_docs_truth.md`](docs/integration/release_docs_truth.md):
+Verified 2026-12-28 on a fresh clone of `5aa0160` under `/tmp/opencode/release_artifacts/clean_checkout` (no `.godot/` or `build/`); exact evidence in [`docs/integration/release_readiness.md`](docs/integration/release_readiness.md):
 
 ```bash
 cd /home/a/test/game
@@ -36,7 +36,7 @@ GODOT="${GODOT_BIN:-/home/a/test/Godot_v4.8-stable_linux.x86_64}"
 # 1. Refresh import cache / global class cache (first run on a clean checkout)
 timeout 120 "$GODOT" --headless --path . --import
 
-# 2. Headless boot check of the main menu (optional smoke; exits 0, logs 2 ObjectDB leaked at exit)
+# 2. Headless boot check of the main menu (exits 0, logs only known 2-ObjectDB warning)
 timeout 60 "$GODOT" --headless --path . --quit-after 30
 
 # 3. Run the project (main menu)
@@ -51,16 +51,16 @@ tools/start_dedicated_server.sh 7000 16
 # 6. Content gallery
 "$GODOT" --path . -- --gallery
 
-# 7. Export release builds and run the packaged smoke test (needs 4.8 templates)
+# 7. Export release builds, write checksums/manifest and run packaged smoke (needs 4.8 templates)
 tools/export_all.sh          # -> build/Bannerfall.x86_64, build/Bannerfall.exe, build/BannerfallServer.x86_64
+tools/release_manifest.sh    # -> build/release/SHA256SUMS + build/release/BUILD_INFO.txt
 tools/release_smoke.sh       # boots exported Linux client (menu + skirmish) and dedicated server headless
 ```
 
-- **Multiplayer flow:** start the dedicated server (`tools/start_dedicated_server.sh 7000 16`), launch the game, click **Multiplayer**, connect to `127.0.0.1:7000`, choose **Create Skirmish Room** (or join a room), configure the 8-slot lobby (host controls map size/type/seed, teams, nations, AI seats, starting age, rules, territory score target), ready up and start. The lobby hands off to `scenes/match/network_skirmish_match.tscn` with the shared HUD.
-- Main scene: `res://scenes/menus/main_menu.tscn`; base viewport 1600×900 (`canvas_items` stretch, `expand` aspect); physics 30 ticks/s. The top-bar label shows the version stamp from `BuildInfo` (`PROTOTYPE  ·  v0.1.0`, commit from `BANNERFALL_BUILD_COMMIT` or git when present; exported builds without `.git`/env report `dev`).
-- Open the project in the Godot 4.8 editor and press **F5** instead if preferred.
-- Dedicated server tooling details: [docs/DEDICATED_SERVER.md](docs/DEDICATED_SERVER.md); networking authority/validation/RPC contracts: [docs/NETWORKING.md](docs/NETWORKING.md). Removed client launch flags `--host`/`--join` are rejected as unknown options; `--port` is valid only with `--dedicated-server`.
-- Exported dedicated server: `./build/BannerfallServer.x86_64 --headless -- --port=7000 --max-rooms=16 [--max-players=8] [--ready-file=/tmp/ready] [--verbose]` (boots `dedicated_server.tscn` directly via the `dedicated_server` feature tag; see [docs/RELEASE.md](docs/RELEASE.md) §6).
+- **Multiplayer flow:** start the dedicated server, launch the game, click **Multiplayer**, connect to `127.0.0.1:7000`, choose **Create Skirmish Room** (or join), configure the 8-slot lobby, ready up and start. The lobby hands off to `scenes/match/network_skirmish_match.tscn` with the shared HUD.
+- Main scene: `res://scenes/menus/main_menu.tscn`. Top-bar label shows the `BuildInfo` version stamp (`PROTOTYPE · v0.1.0`, commit from `BANNERFALL_BUILD_COMMIT` or git when present; exported builds without `.git`/env report `dev`).
+- Dedicated server details: [`docs/DEDICATED_SERVER.md`](docs/DEDICATED_SERVER.md); networking authority/validation/RPC contracts: [`docs/NETWORKING.md`](docs/NETWORKING.md). `--host`/`--join` are rejected; `--port` is valid only with `--dedicated-server`.
+- Exported dedicated server: `./build/BannerfallServer.x86_64 --headless -- --port=7000 --max-rooms=16 [--max-players=8] [--ready-file=/tmp/ready] [--verbose]`.
 
 ## Export & release
 
@@ -70,150 +70,163 @@ tools/release_smoke.sh       # boots exported Linux client (menu + skirmish) and
 | `tools/export_windows.sh` | `build/Bannerfall.exe` (embedded PCK, x86_64) |
 | `tools/export_dedicated_server.sh` | `build/BannerfallServer.x86_64` (headless dedicated server) |
 | `tools/export_all.sh [linux] [windows] [server]` | All or selected artifacts, with sizes |
-| `tools/release_smoke.sh` | Re-exports Linux client + server, boots exported client menu/skirmish and exported server headless; falls back to `--export-pack` PCK + project server smoke (exit 3) when 4.8 templates are missing. `SMOKE_REBUILD=0` reuses existing Linux binaries. |
+| `tools/release_manifest.sh` | `build/release/SHA256SUMS` + `build/release/BUILD_INFO.txt` |
+| `tools/release_smoke.sh` | Re-exports Linux client + server, boots exported client menu/skirmish and server headless; PCK fallback exits 3 if 4.8 templates missing. `SMOKE_REBUILD=0` reuses existing Linux binaries. |
 
-- `export_presets.cfg` defines `Linux Client`, `Windows Client` and `Linux Dedicated Server`; `tests/`, `docs/`, `tools/`, `source_archives/`, `*.md`, `AGENTS.md` and `export_presets.cfg` are excluded from packages.
-- Override `GODOT_BIN` or `PROJECT_DIR` when needed. Outputs go to git-ignored `build/` with logs in `build/logs/`.
-- Full template install steps, exit codes, versioning policy, cross-platform notes, installer/signing decision and CI artifact recommendation: [docs/RELEASE.md](docs/RELEASE.md); pre-release gate: [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md); verification notes: [docs/integration/release_export.md](docs/integration/release_export.md) and [docs/integration/release_docs_truth.md](docs/integration/release_docs_truth.md).
+- `export_presets.cfg` defines `Linux Client`, `Windows Client`, `Linux Dedicated Server`; `tests/`, `docs/`, `tools/`, `source_archives/`, `*.md`, `AGENTS.md`, `export_presets.cfg` are excluded from packages.
+- Outputs go to git-ignored `build/` with logs in `build/logs/`. Override `GODOT_BIN` or `PROJECT_DIR` when needed.
+- **CI/CD:** `.github/workflows/ci.yml` runs the fast gate (`tools/run_fast_checks.sh`: import, validator, fast unit subset, shared-HUD parity, hygiene last) on push/PR and offers a manual Linux release-smoke job. `.github/workflows/release.yml` (manual dispatch or `v*` tag) exports Linux + Windows + server artifacts with pinned Godot 4.8 templates, writes/verifies checksums, runs packaged Linux/server smoke, uploads `bannerfall-release` artifacts + logs, and has an advisory `windows-latest` runtime smoke job (untested locally).
+- Full template install, exit codes, versioning/changelog policy, Windows metadata, platform matrix, installer/signing decision, rollback: [`docs/RELEASE.md`](docs/RELEASE.md), [`docs/RELEASE_ARTIFACTS.md`](docs/RELEASE_ARTIFACTS.md), [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md); historical notes: [`docs/integration/release_export.md`](docs/integration/release_export.md).
 
 ## Controls
 
-All bindings are InputMap actions in `project.godot` (**40 actions**); scripts never hard-code physical keys, and every action is rebindable in Settings → Controls (`KeyBindingService`, `user://keybinds.cfg`). Contextual sharing: `1`–`4` are control groups in RTS view and hero skills in hero mode; `A` pans left while `Ctrl+A`/`F2` selects the army.
+All bindings are InputMap actions in `project.godot`: **43 entries** = **41 managed/rebindable game actions** (`KeyBindingService`) + built-in `ui_accept`/`ui_cancel` gamepad menu actions. Contextual sharing: `1`–`4` are control groups in RTS view and hero skills in hero mode; `A` pans left while `Ctrl+A`/`F2` selects the army.
 
 | Action | Input | InputMap action | Status |
 |---|---|---|---|
 | Pan / drag / zoom / rotate camera | WASD/arrows/edge, middle-drag, wheel, Q/E | `camera_pan_*`, `camera_drag`, `camera_zoom_*`, `camera_rotate_*` | Implemented |
 | Focus selection | Space or F | `focus_selection` | Implemented |
-| Select / box select / Shift add | LMB, drag, Shift | `select`, `add_to_selection` | Implemented (local + network match) |
-| Context command (move/attack/gather/help build/rally/deliver) | RMB | `command` | Implemented |
-| Force gather / carry sheep modifier | Ctrl + RMB | `force_gather`, `carry_sheep` | Implemented |
+| Select / box select / Shift add | LMB, drag, Shift | `select`, `add_to_selection` | Implemented (local + network) |
+| Context command | RMB | `command` | Implemented |
+| Force gather / carry sheep | Ctrl + RMB | `force_gather`, `carry_sheep` | Implemented |
 | Stop | X | `stop` | Implemented |
-| Attack-move | R | `attack_move` | Mapped only; world/input wiring pending (scorecard #24) |
-| Queue order | Shift + order | `queue_order` | Mapped only; queue wiring pending (scorecard #24) |
-| Control groups 1–5 | 1–5 | `group_1`–`group_5` | Implemented in skirmish (assign/recall) |
+| Attack-move | R | `attack_move` | Mapped only; rules module ready, world/input wiring pending |
+| Queue order | Shift + order | `queue_order` | Mapped only; queue module ready, wiring pending |
+| Control groups 1–5 | 1–5 | `group_1`–`group_5` | Implemented |
 | Idle worker / all army | `.` / Ctrl+A or F2 | `select_idle_worker`, `select_all_army` | Implemented |
 | Build menu / cancel-pause | B / Esc | `toggle_build_menu`, `cancel_action` | Implemented |
 | Cycle stance | V | `cycle_stance` | Implemented |
+| Garrison alarm | G | `garrison_alarm` | Implemented (HUD tile + network action) |
 | Toggle HUD | H or F10 | `toggle_hud` | Implemented |
-| Toggle hero mode | T | `toggle_hero_mode` | Implemented (third-person hero camera) |
-| Hero mode move / sprint / aim / attack | WASD, Shift, RMB, LMB | `camera_pan_*`, `hero_sprint`, `hero_ranged_aim`, `hero_attack` | Implemented |
+| Toggle hero mode | T | `toggle_hero_mode` | Implemented (third-person camera) |
+| Hero move / sprint / aim / attack | WASD, Shift, RMB, LMB | `camera_pan_*`, `hero_sprint`, `hero_ranged_aim`, `hero_attack` | Implemented |
 | Hero skills 1–4 | 1–4 (hero mode) | `hero_skill_mount`, `hero_skill_mend`, `hero_skill_retinue`, `hero_skill_nation` | Implemented |
 | Combat log | L | `toggle_combat_log` | Implemented |
-| Help Codex | F1 | `toggle_help` | Implemented (pauses match while open) |
+| Help Codex | F1 | `toggle_help` | Implemented (pauses while open) |
 | Restart / rematch | Enter on overlay | `restart_match` | Implemented |
-| Chat (lobby / online match) | Enter open/send, Tab ALL↔TEAM, Esc close; `/t ` `/a ` prefixes | handled by `ChatPanel` (no InputMap action) | Implemented in lobby and networked skirmish |
+| Chat | Enter, Tab ALL↔TEAM, Esc; `/t ` `/a ` prefixes | `ChatPanel` | Lobby + networked skirmish |
+| Gamepad menu navigation | D-pad, A/B | built-in `ui_accept`, `ui_cancel` | Menus/overlays; in-match gamepad commands absent |
 
-UI clicks are excluded from world commands: world input is handled in `_unhandled_input`; HUD cards/buttons and open overlays consume pointer events.
+UI clicks are excluded from world commands: world input uses `_unhandled_input`; HUD cards/buttons and overlays consume pointer events.
 
 ## Current scope
 
 Implemented:
 
-- **Skirmish vs AI (local, authoritative `SkirmishWorld`):** nation select (4 nations), Game Setup (5 map archetypes, 5 map sizes, seed, starting age, Fog of War, map starts explored, Auto-attack), 4 ages, 20 technologies, 68 units, 40 buildings (incl. 4 gates) with server-enforced prerequisite graph, 7 worker specializations, 16 abilities (7 hero skills + 9 shared), 8 relic definitions (data only), 3 territory sites, 5 AI profile definitions, 9 weather/seasons + 5 map events, wood/stone/gold/food (+ iron/mana) economy, gathering/farming/hunting/fishing/livestock/trade, 1.1 m tile-grid construction with rotated walls and timed gates, upgrades, conversion, naval units, stances + auto-retaliation, hero mode + skills + paid recall, optional vision/fog and auto-attack, unlimited matches, surrender, rich result overlay, rematch, pause menu, Settings overlay.
-- **Dedicated-server Multiplayer (skirmish rooms 2–8 seats):** server browser → 8-slot lobby → networked match with the shared single-player `SkirmishHud`; host settings (map size/type/seed, teams, nations, AI/open/closed seats, starting age, fog, heroes, territory score target); fog-filtered compact delta/keyframe snapshots (≤1064 B frames), 28-action command allowlist with request IDs, rate limits, chat relay, reconnect/resume + AI takeover, forfeit, result/rematch. Legacy 2-player duel rooms (`DuelRoomSimulation`, `DedicatedDuelClient`) remain for compatibility/tests.
-- **Menus/settings/UI:** Skirmish + Multiplayer main menu, nation select, Game Setup, Map Select, server browser, 8-slot skirmish lobby, Help Codex, pause menu, Settings overlay with key rebinding, unified `SkirmishHud`, right-click full-screen Inspect overlay, minimap objectives, territory panel, health bars, rich result panel, chat.
-- **Presentation:** procedural terrain/water/props/biomes, mirrored mountains/hills, procedural low-poly character/structure models (125-model gallery), weapon/tool rigs, animation, VFX, synthesized audio cues/music/ambience, RTS camera, selection, minimap.
-- **Release/export:** `export_presets.cfg` (Linux + Windows x86_64 clients, Linux headless dedicated server), `tools/export_*.sh`, `tools/release_smoke.sh` (Linux client + server smoke observed PASS), `BuildInfo` version/build stamp (`scripts/infrastructure/build_info.gd`), `docs/RELEASE.md`, `docs/RELEASE_CHECKLIST.md`, `tests/unit/test_release_config.gd`.
+- **Skirmish vs AI (local, authoritative `SkirmishWorld`):** 4 nations, Game Setup (10 map archetypes, 5 sizes, seed, starting age, Fog of War, starts explored, Auto-attack), 4 ages, 22 techs, 69 units, 46 buildings (incl. 6 tier variants, 4 gates) with prerequisite graph and tier upgrades, 7 worker specs, 16 abilities, 8 live relics + hero XP/levels 1–10, 3 territory sites, 5 AI profiles, 9 weather/seasons + 5 events, resources wood/stone/gold/food (+iron/mana), conditioned passive income/field aura, gathering/farming/hunting/fishing/livestock/trade, 1×1-tile walls/gates with continuous wall lines, transport ship embark/land, garrison alarm, conversion, naval, stances/auto-retaliation, hero mode/skills/paid recall, fog/auto-attack, unlimited matches, surrender, rich result overlay, rematch, guided tutorial, pause/settings/help/inspect.
+- **Dedicated-server Multiplayer (2–8 seats):** browser → 8-slot lobby → networked match with shared HUD; host settings; fog-filtered compact delta/keyframe snapshots (≤1064 B), 29-action command allowlist with request IDs/rate limits, hero RPG wire flag/events, chat relay, reconnect/resume + AI takeover, forfeit, result/rematch. Legacy 2-player duel rooms remain for compatibility/tests.
+- **Presentation/content:** 10 procedural map archetypes × 5 sizes (duel 144×132 … huge 352×324), procedural low-poly models (126 keys), animation/VFX, synthesized 43-cue audio catalog/matrix/rate limits + music/ambience, RTS camera, selection, minimap, 3D map preview, guided tutorial panel.
+- **Release/export:** three presets, export/smoke scripts, `tools/release_manifest.sh`, `BuildInfo` stamp, `test_release_config.gd`, `docs/RELEASE*.md`, `RELEASE_CHECKLIST.md`, `KNOWN_LIMITATIONS.md`, `CHANGELOG.md`, `RELEASE_ARTIFACTS.md`, CI + release workflows.
 
-In progress / not implemented yet (see [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) and [`docs/PROJECT_SCORECARD.md`](docs/PROJECT_SCORECARD.md)):
+Not implemented / known gaps (see [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md), [`docs/PROJECT_SCORECARD.md`](docs/PROJECT_SCORECARD.md)):
 
-- **Hero RPG:** no XP/level progression live, no relic pickup/equip/effect loop or HUD/network replication (8 relics and `HeroRpgService`/`HeroProgression`/`RelicInventory` exist as data/domain code only; Wave A HERO-RPG work in progress).
-- **Command layer:** attack-move (`R`), Shift order queue, patrol and formations are not wired into world/input; visible queue strip missing.
-- **Economy/construction QoL:** cancel construction/production with atomic refund, repair, depleted-node auto-retarget, full worker task-cancel UX.
-- **AI:** 5 profile definitions exist but no difficulty/profile selector in setup; simplified counter/field/capture-site play.
-- **Balance:** last balance loop predates COMBAT/mountains/unlimited matches; refresh pending.
-- **Testing/CI:** no automated CI workflow exists at this baseline (TEST-CI agent owns it); several known stale/failing fixtures are listed in the scorecard #27; full suite green is not claimed.
-- **Performance:** last published baseline (2026-12-27) passes 2-player scenarios but misses 4p/8p server tick budgets; re-profile pending (PERF-BASELINE in progress).
+- **Command layer / QoL:** attack-move, Shift queue + queue strip, patrol, formations (live wiring), under-attack alerts; cancel construction/production with atomic refund, repair, depleted-node auto-retarget; manual gate controls.
+- **Hero RPG remaining:** multi-relic snapshot, 3D pickup markers, morale aura resolver wire, 2-client relic E2E.
+- **AI/balance:** no profile/difficulty selector in setup; AI counter/site/naval policy simplified; normal unsubsidized 720 s Imperial/Market run not asserted; balance loop predates COMBAT/maps/unlimited changes.
+- **Networking:** LAN-appropriate only (no accounts/auth/encryption/matchmaking/NAT/admin); snapshot gaps (hero cooldown/mana, mid-join research, full queue/rally/field state); no local prediction/fog shader; 8-seat human soak not run.
+- **Performance:** full 4×/10-map baseline passes world ticks 2p/4p/8p (8p 28.51 ms avg/P95 31.88; max 34.57 slightly over), route P95 153 ms, compact 1018 B; **open failures:** `match_scene_2p` deterministic 8.14 s frame spike and 8p net frame-build 54–56 ms > 50 ms; map prewarm cold 3.31 s/warm 51.7 ms; PERF-4X fix queued after command-layer.
+- **Testing/CI:** workflows exist but hosted runs are unverified; full-suite green not demonstrated at HEAD; balance loop stale; no 8-seat soak/fuzz/perf gate in workflows.
+- **Platforms/release:** Windows runtime unverified locally (no Wine; advisory CI job untested); no macOS/console; no installer/code signing/notarization/auto-updater; artifacts unsigned.
 
 ## Project layout
 
 ```text
 res://
-├── project.godot              # Engine config, 40 InputMap actions, 1600x900, GL Compatibility, 30 Hz physics
-├── export_presets.cfg         # Release presets: Linux Client, Windows Client, Linux Dedicated Server
-├── data/                      # 197 Resource files: 68 units, 40 buildings (4 gates), 20 technologies,
-│                              #   4 ages, 16 abilities, 8 relics, 7 worker specs, 4 nations, 7 heroes,
-│                              #   5 AI profiles, 9 weather/seasons, 5 events, 3 capture sites, 1 map
+├── project.godot              # Engine config, 43 InputMap entries (41 managed game actions), 1600x900, GL Compatibility, 30 Hz
+├── export_presets.cfg         # Linux Client, Windows Client, Linux Dedicated Server
+├── data/                      # 216 .tres: 69 units, 46 buildings (40 base incl. 4 gates + 6 tier variants),
+│                              #   22 technologies, 4 ages, 16 abilities, 8 relics, 7 worker specs, 4 nations,
+│                              #   7 heroes, 5 AI profiles, 9 weather/seasons, 5 events, 3 capture sites,
+│                              #   1 authored map, 10 map archetype configs
 ├── scenes/                    # 23 scenes: menus, skirmish/network/dedicated matches, HUDs, overlays, showrooms
-├── scripts/                   # 360 GDScript files
-│   ├── ai/                    # Skirmish AI (planner/threat/counter-production), duel AI
-│   ├── application/services/  # SkirmishWorld + worker/production/tech/age/combat/territory/hero/visibility/...
+├── scripts/                   # 389 GDScript files
+│   ├── ai/                    # Skirmish AI (planner/threat/counter-production/recovery), duel AI
+│   ├── application/services/  # SkirmishWorld + worker/production/tech/age/combat/territory/hero/RPG/visibility/...
 │   ├── core/                  # CollisionLayers
-│   ├── domain/                # Pure rules: combat, commands, content defs, economy, entities, heroes,
-│   │                          #   maps, nations, technology, territory, vision, world, chat, network
+│   ├── domain/                # Pure rules: combat, commands, content, economy, entities, heroes, maps, nations,
+│   │                          #   technology, territory, vision, world, chat, network
 │   ├── entities/              # Scene-bound hero/skirmish entities, TestValleyMap
 │   ├── infrastructure/        # GameSettings, KeyBindingService, AudioSettingsApplier, MatchSetupState, BuildInfo
 │   ├── networking/            # Dedicated server/bridge/rooms, skirmish room sim/client/wire, legacy duel bridge
 │   └── presentation/          # Camera, selection, input, shared HUDs, minimap, menus, settings, help, inspect,
-│                              #   network match, content models, VFX, animation, environment, audio, fog
-├── tests/                     # 296 headless test suites at baseline f7dad3a (187 unit + 109 integration) + multiplayer E2E runners
-├── tools/                     # Content validator, balance/perf tools, dedicated server launcher, export_*.sh, release_smoke.sh
-├── build/                     # Git-ignored export artifacts and smoke/export logs
+│                              #   network match, tutorial, accessibility cues, content models, VFX, audio, fog
+├── tests/                     # 333 headless suites (207 unit + 126 integration) + 5 multiplayer E2E shell runners
+├── tools/                     # Validator, balance/perf tools, screenshots, dedicated server, export_*.sh,
+│                              #   release_manifest.sh, release_smoke.sh, run_fast_checks.sh
+├── .github/workflows/         # ci.yml (fast gate + manual release smoke), release.yml (artifacts + checksums + smoke)
+├── build/                     # Git-ignored export artifacts, manifest and logs
 ├── docs/                      # Design, technical, networking, testing, release, checklist, limitations, changelog,
-│                              #   credits, scorecard, contracts, ADRs, integration notes
+│                              #   artifacts, credits, scorecard, contracts, ADRs, integration notes
 └── AGENTS.md                  # Project-wide engineering rules and design baseline
 ```
 
-Dependency direction is **Presentation → Application → Domain**. `docs/CODEBASE_MAP.md` is the auto-generated full map of scenes, scripts and data resources (may lag the live tree; regenerate when needed).
+Dependency direction is **Presentation → Application → Domain**. `docs/CODEBASE_MAP.md` is generated and may lag the tree.
 
 ## Validation commands
 
 ```bash
-# Import / parse check (headless, refreshes class cache — run after adding/renaming files)
+# Import / parse check (headless, refreshes class cache)
 timeout 120 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --import
 
-# Targeted suites (comma-separated res:// paths; run only what your change needs)
+# Local fast gate: import, validator, fast unit subset, shared-HUD parity, hygiene LAST
+bash tools/run_fast_checks.sh
+
+# Targeted suites (comma-separated res:// paths)
 SUITES="res://tests/unit/test_release_config.gd,res://tests/unit/test_main_menu.gd" \
   timeout 180 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game \
   --script res://tests/run_suites.gd
+# Single failing method rerun (exact name or suffix, comma-separated)
+SUITES="res://tests/unit/test_release_config.gd" TEST_FILTER="test_release_manifest_script_is_executable_and_checksum_ready" \
+  timeout 180 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --script res://tests/run_suites.gd
 
-# Full headless unit + integration suite (exits non-zero on failure; discovers all test_*.gd; 296 at baseline f7dad3a)
+# Full headless unit + integration suite (release gate; 333 suites at HEAD; not re-run in docs pass)
 timeout 600 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --script res://tests/run_tests.gd
 
 # Content validator
 timeout 120 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --script res://tools/run_content_validation.gd
 
-# Packaged release smoke (existing build artifacts; omit SMOKE_REBUILD=0 to re-export)
-SMOKE_REBUILD=0 tools/release_smoke.sh
+# Export + checksums + packaged smoke
+tools/export_all.sh && tools/release_manifest.sh && SMOKE_REBUILD=0 tools/release_smoke.sh
 
 # Real multi-process ENet tests
-bash /home/a/test/game/tests/multiplayer/run_dedicated_server_test.sh
-bash /home/a/test/game/tests/multiplayer/run_dedicated_reconnect_test.sh
-bash /home/a/test/game/tests/multiplayer/run_chat_network_test.sh
-bash /home/a/test/game/tests/multiplayer/run_skirmish_room_test.sh
-bash /home/a/test/game/tests/multiplayer/run_network_skirmish_match_test.sh
+bash tests/multiplayer/run_dedicated_server_test.sh
+bash tests/multiplayer/run_dedicated_reconnect_test.sh
+bash tests/multiplayer/run_chat_network_test.sh
+bash tests/multiplayer/run_skirmish_room_test.sh
+bash tests/multiplayer/run_network_skirmish_match_test.sh
 ```
 
-**Test rule (AGENTS.md §0.2/§15.3):** use targeted tests; when a failure appears, rerun **only the failing test / test method** (or the single small suite when unavoidable), never the whole batch or already-passing suites. Run `test_code_hygiene.gd` last after code edits. Do not assume the full suite is green — read [docs/TESTING.md](docs/TESTING.md) for exact status caveats and the manual checklist.
+**Test rule (AGENTS.md §0.2/§15.3):** use targeted tests; when a failure appears, rerun **only the failing test / test method** (via `TEST_FILTER`), never the whole batch or already-passing suites. Run `test_code_hygiene.gd` last after code edits. Do not assume the full suite is green — read [docs/TESTING.md](docs/TESTING.md) for exact status caveats and the manual checklist.
 
 ## Known limitations
 
-- **Platforms:** Linux x86_64 client + dedicated server are exported and smoke-tested headless on this host. `build/Bannerfall.exe` is exported with the official Windows template but has **not** been run (no Wine / Windows host). No macOS preset, console preset, installer, code signing, notarization or auto-updater exists.
-- **Windows metadata:** `application/modify_resources=false` (deterministic export without `rcedit`), so `.exe` icon/version resources are not embedded; see [docs/RELEASE.md](docs/RELEASE.md) to enable them.
-- **Build stamp:** exported binaries report commit `dev` unless `BANNERFALL_BUILD_COMMIT` is set at runtime (no `.git` directory ships with builds).
-- **Templates/export:** release builds require official Godot **4.8-stable** export templates in `~/.local/share/godot/export_templates/4.8.stable/`; older templates (4.1.3) are ignored. Export scripts exit 3 with install help when missing, and `tools/release_smoke.sh` then runs only the PCK + project fallback smoke (exit 3).
-- **Headless exit warning:** headless client runs log `WARNING: 2 ObjectDB instances were leaked at exit`; pre-existing, not treated as a smoke failure (warnings counted, errors fail).
-- **Hero RPG:** XP/levels and live relics are not implemented in skirmish; 8 relic definitions and pure progression/domain services exist and are tested in isolation only.
-- **Command layer:** attack-move (`R`), Shift order queue, patrol and formations are missing/pending despite being mapped or described in Help.
-- **Networking:** LAN-appropriate security only — no accounts/authentication/encryption/matchmaking/NAT traversal/admin tools; snapshot parity gaps and 8-seat soak remain open (see [docs/NETWORKING.md](docs/NETWORKING.md), [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md)).
-- **Testing/CI:** no `.github` CI workflow at baseline `f7dad3a` (owned by TEST-CI workstream); some known stale fixtures and heavy suites are tracked in scorecard #27.
+- **Platforms:** Linux x86_64 client + dedicated server exported and smoke-tested headless. `build/Bannerfall.exe` exported with the official Windows template but **not run locally** (no Wine/Windows host); `.github/workflows/release.yml` has an advisory `windows-latest` smoke job that is itself untested until its first green run. No macOS/console preset, installer, code signing, notarization or auto-updater.
+- **Windows metadata:** `application/modify_resources=false` (deterministic export without `rcedit`), so `.exe` icon/version resources are not embedded; see [`docs/RELEASE.md`](docs/RELEASE.md).
+- **Build stamp:** exported binaries report commit `dev` unless `BANNERFALL_BUILD_COMMIT` is set at runtime (no `.git` ships with builds).
+- **Templates/export:** require official Godot **4.8-stable** templates in `~/.local/share/godot/export_templates/4.8.stable/`; missing templates exit 3 with install help and only a PCK/project fallback smoke (exit 3).
+- **Headless exit warning:** headless client runs log `WARNING: 2 ObjectDB instances were leaked at exit`; known, warnings counted, errors fail smoke.
+- **Hero RPG:** remaining multi-relic snapshot, 3D pickup markers, morale aura resolver wire and 2-client relic E2E.
+- **Command layer:** attack-move (`R`), Shift order queue, patrol and formations are mapped/pure-module only; live wiring pending.
+- **Networking:** LAN-appropriate only — no accounts/auth/encryption/matchmaking/NAT/admin; snapshot parity gaps and 8-seat soak open (see [`docs/NETWORKING.md`](docs/NETWORKING.md)).
+- **Testing/CI:** CI and release workflows exist but hosted runs are not verified in repo records; full-suite green not demonstrated at HEAD; balance loop stale.
 - Full categorized list: [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 ## Documentation
 
-- [`AGENTS.md`](AGENTS.md) — project-wide source of truth (engineering rules, design baseline, milestones)
-- [`docs/GAME_DESIGN.md`](docs/GAME_DESIGN.md) — current rules/content/modes vs. planned design baseline
+- [`AGENTS.md`](AGENTS.md) — project-wide source of truth
+- [`docs/GAME_DESIGN.md`](docs/GAME_DESIGN.md) — current rules/content/modes vs. planned baseline
 - [`docs/TECHNICAL_DESIGN.md`](docs/TECHNICAL_DESIGN.md) — layers, modules, skirmish/network data flow, scenes, data, collision layers
 - [`docs/NETWORKING.md`](docs/NETWORKING.md) — dedicated server, skirmish/duel room protocols, authority, validation, reconnect/chat, limitations
 - [`docs/DEDICATED_SERVER.md`](docs/DEDICATED_SERVER.md) — headless dedicated server launch, browser/lobby, protocol details
-- [`docs/RELEASE.md`](docs/RELEASE.md) — export presets, templates, commands, smoke test, versioning, platform matrix, signing/CI decisions
-- [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) — pre-release gate checklist and sign-off log
-- [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) — categorized known gaps at baseline `f7dad3a`
-- [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — feature waves by commit
-- [`docs/TESTING.md`](docs/TESTING.md) — commands, test rule, coverage, status caveats, manual checklist
-- [`docs/PROJECT_SCORECARD.md`](docs/PROJECT_SCORECARD.md) / [`docs/NEXT_TODO.md`](docs/NEXT_TODO.md) — 28-category rubric (79.6/100 baseline) and prioritized queue
-- [`docs/ASSET_CREDITS.md`](docs/ASSET_CREDITS.md) — asset status and license register (no third-party assets)
-- [`docs/CODEBASE_MAP.md`](docs/CODEBASE_MAP.md) — generated scene/script/data map
-- [`docs/RTS_GAP_AUDIT.md`](docs/RTS_GAP_AUDIT.md) / [`docs/RTS_GAP_CHECKLIST.md`](docs/RTS_GAP_CHECKLIST.md) — historical completeness audit and prioritized plan
+- [`docs/RELEASE.md`](docs/RELEASE.md) — presets, templates, commands, smoke test, versioning, platform matrix, signing decision
+- [`docs/RELEASE_ARTIFACTS.md`](docs/RELEASE_ARTIFACTS.md) — artifact manifest, checksums, CI release workflow, verification, rollback
+- [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) — pre-release gate checklist + sign-off log
+- [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) — categorized known gaps at HEAD `5aa0160`
+- [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — versioning/changelog policy + waves by commit
+- [`docs/TESTING.md`](docs/TESTING.md) — commands, test rule, CI, coverage, status caveats, manual checklist
+- [`docs/PROJECT_SCORECARD.md`](docs/PROJECT_SCORECARD.md) / [`docs/NEXT_TODO.md`](docs/NEXT_TODO.md) — 28-category rubric (88.0/100, rev 50) and queue
+- [`docs/ASSET_CREDITS.md`](docs/ASSET_CREDITS.md) — asset status/license register (no third-party assets)
+- [`docs/integration/release_readiness.md`](docs/integration/release_readiness.md) — release engineering audit/verification evidence
+- [`docs/CODEBASE_MAP.md`](docs/CODEBASE_MAP.md) — generated scene/script/data map (may lag)
 - [`docs/adr/`](docs/adr/) — architecture decision records (0001–0006)
-- [`docs/integration/`](docs/integration/) — per-agent wiring notes, `LEAD_CHECKLIST.md`, `release_docs_truth.md`
+- [`docs/integration/`](docs/integration/) — per-agent wiring notes and historical records

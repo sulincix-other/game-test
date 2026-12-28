@@ -28,6 +28,9 @@ const EXPORT_SCRIPTS: Array[String] = [
 	"res://tools/export_all.sh",
 	"res://tools/release_smoke.sh",
 ]
+const RELEASE_MANIFEST: String = "res://tools/release_manifest.sh"
+const RELEASE_WORKFLOW: String = "res://.github/workflows/release.yml"
+const CI_WORKFLOW: String = "res://.github/workflows/ci.yml"
 
 
 func _read_text(path: String) -> String:
@@ -273,3 +276,81 @@ func test_readme_and_release_docs_cover_clean_checkout_flow() -> void:
 		_contains(integration_doc, needle, "docs/integration/release_export.md")
 	var credits: String = _read_text("res://docs/ASSET_CREDITS.md")
 	assert_true(not credits.is_empty(), "docs/ASSET_CREDITS.md must remain present")
+
+
+func test_release_manifest_script_is_executable_and_checksum_ready() -> void:
+	assert_true(FileAccess.file_exists(RELEASE_MANIFEST), "tools/release_manifest.sh must exist")
+	var abs_path: String = ProjectSettings.globalize_path(RELEASE_MANIFEST)
+	var output: Array = []
+	assert_eq(OS.execute("bash", PackedStringArray(["-n", abs_path]), output, true), 0,
+		"bash -n release_manifest.sh failed: %s" % str(output))
+	assert_eq(OS.execute("test", PackedStringArray(["-x", abs_path]), output, false), 0,
+		"tools/release_manifest.sh must be executable")
+	var script: String = _read_text(RELEASE_MANIFEST)
+	assert_true(script.begins_with("#!/usr/bin/env bash"), "release_manifest.sh needs a bash shebang")
+	for needle: String in [
+		"set -euo pipefail", "SHA256SUMS", "BUILD_INFO.txt", "sha256sum", "shasum -a 256",
+		"Bannerfall.x86_64", "BannerfallServer.x86_64", "Bannerfall.exe",
+		"BANNERFALL_BUILD_COMMIT", "sha256sum -c release/SHA256SUMS", "unsigned prototype build",
+	]:
+		_contains(script, needle, "tools/release_manifest.sh")
+	var all_script: String = _read_text("res://tools/export_all.sh")
+	_contains(all_script, "tools/release_manifest.sh", "tools/export_all.sh next-step hint")
+
+
+func test_release_workflow_defines_export_checksums_and_smoke_jobs() -> void:
+	assert_true(FileAccess.file_exists(RELEASE_WORKFLOW), ".github/workflows/release.yml must exist")
+	var workflow: String = _read_text(RELEASE_WORKFLOW)
+	for needle: String in [
+		"name: Release", "workflow_dispatch", "tags:", "v*", "release-export", "linux-server-smoke",
+		"windows-smoke", "Godot 4.8 stable", "4.8-stable", "windows_release_x86_64.exe",
+		"tools/export_all.sh", "tools/release_manifest.sh", "sha256sum -c release/SHA256SUMS",
+		"actions/upload-artifact@v4", "actions/download-artifact@v4", "bannerfall-release",
+		"build/Bannerfall.x86_64", "build/BannerfallServer.x86_64", "build/Bannerfall.exe",
+		"build/release/SHA256SUMS", "build/release/BUILD_INFO.txt",
+		"SMOKE_REBUILD: \"0\"", "tools/release_smoke.sh", "windows-latest",
+		"continue-on-error: true", "run_windows_smoke", "Bannerfall.exe",
+		"--quit-after", "--skirmish", "Get-FileHash",
+	]:
+		_contains(workflow, needle, ".github/workflows/release.yml")
+	assert_true(FileAccess.file_exists(CI_WORKFLOW), ".github/workflows/ci.yml must remain present")
+	var ci: String = _read_text(CI_WORKFLOW)
+	for needle: String in ["fast-checks", "release-smoke", "tools/run_fast_checks.sh", "run_release_smoke"]:
+		_contains(ci, needle, ".github/workflows/ci.yml")
+
+
+func test_release_docs_cover_artifacts_truth_and_limitations() -> void:
+	var artifacts_doc: String = _read_text("res://docs/RELEASE_ARTIFACTS.md")
+	assert_true(artifacts_doc.length() > 1200, "docs/RELEASE_ARTIFACTS.md must be present")
+	for needle: String in [
+		"Bannerfall.x86_64", "BannerfallServer.x86_64", "Bannerfall.exe", "SHA256SUMS",
+		"BUILD_INFO.txt", "tools/export_all.sh", "tools/release_manifest.sh",
+		"tools/release_smoke.sh", "release.yml", "windows-smoke", "unverified",
+		"code signing", "installer", "Rollback",
+	]:
+		_contains(artifacts_doc, needle, "docs/RELEASE_ARTIFACTS.md")
+	var checklist: String = _read_text("res://docs/RELEASE_CHECKLIST.md")
+	for needle: String in [
+		"release.yml", "ci.yml", "tools/release_manifest.sh", "SHA256SUMS",
+		"Windows runtime", "not run", "Sign-off log",
+	]:
+		_contains(checklist, needle, "docs/RELEASE_CHECKLIST.md")
+	var limits: String = _read_text("res://docs/KNOWN_LIMITATIONS.md")
+	for needle: String in [
+		"Windows", "unverified", "Command layer", "Hero RPG", "Performance",
+		"release.yml", "Hosted CI", "installer",
+	]:
+		_contains(limits, needle, "docs/KNOWN_LIMITATIONS.md")
+	var changelog: String = _read_text("res://docs/CHANGELOG.md")
+	for needle: String in ["Unreleased", "0.1.0-prototype", "Keep a Changelog", "v0.1.0"]:
+		_contains(changelog, needle, "docs/CHANGELOG.md")
+	var readiness: String = _read_text("res://docs/integration/release_readiness.md")
+	assert_true(readiness.length() > 600, "docs/integration/release_readiness.md must be present")
+	for needle: String in ["tools/release_manifest.sh", "release.yml", "Windows runtime", "/tmp/opencode/release_artifacts"]:
+		_contains(readiness, needle, "docs/integration/release_readiness.md")
+	var stale_claim: String = "No automated CI workflow exists"
+	for path: String in [
+		"res://README.md", "res://docs/RELEASE.md", "res://docs/RELEASE_CHECKLIST.md",
+		"res://docs/TESTING.md", "res://docs/TECHNICAL_DESIGN.md", "res://docs/KNOWN_LIMITATIONS.md",
+	]:
+		assert_false(_read_text(path).contains(stale_claim), "%s must not claim no CI workflow exists" % path)
