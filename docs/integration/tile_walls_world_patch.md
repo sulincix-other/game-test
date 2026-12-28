@@ -1,8 +1,8 @@
 # Tile Walls — `skirmish_world.gd` patch (waiting for HERO-RPG to release the file)
 
-Status: **PATCH PREPARED, NOT APPLIED** (HERO-RPG agent is editing
-`scripts/application/services/skirmish_world.gd` concurrently; per lead
-ownership this agent did not touch that file).
+Status: **APPLIED** (follow-up pass after HERO-RPG committed `01f3f34`; all
+four blocks below are now in `scripts/application/services/skirmish_world.gd`
+plus doc-comment updates; final results are in `tile_walls.md`).
 
 Everything outside `skirmish_world.gd` is already landed in this pass:
 `BuildGrid` (walls/gates are 1×1 tile cells, `is_exempt` returns false),

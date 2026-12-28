@@ -1,14 +1,15 @@
 extends "res://tests/framework/test_case.gd"
-## Headless integration tests for chained (Age-of-Empires-style) wall placement
-## in SkirmishWorld: batch placement/spending, wall-to-wall joining, skipped
-## segments, resource stop, validation, protocol cap and sequential construction.
+## Headless integration tests for tile-based chained wall placement in
+## SkirmishWorld: 1.1 m tile cells, contiguous-prefix placement (never skips an
+## interior cell), tile-to-tile joining, stop on blocked/duplicate/resource,
+## validation, 64 batch cap and sequential construction.
 
 const PLAYER: int = 1
 const ENEMY: int = 2
 const STEP: float = 0.1
 const WALL_ID: StringName = &"building.wooden_wall"
-const WALL_COST_WOOD: int = 6
-const SEGMENT: float = 2.0
+const WALL_COST_WOOD: int = 2
+const SEGMENT: float = BuildGrid.TILE_SIZE
 
 
 func _create_world() -> SkirmishWorld:
@@ -102,32 +103,41 @@ func _prepare_wall_world(wood: int = 400) -> SkirmishWorld:
 	return world
 
 
-## Scans the map for an open horizontal strip where [param count] wall segments
-## spaced [constant SEGMENT] metres apart are all individually placeable.
-func _find_line_start(world: SkirmishWorld, count: int) -> Vector3:
+## Scans tile cells for an open horizontal run of [param count] wall cells
+## (any map size) and returns the tile center of the first cell. When
+## [param vertical] is set the run advances along +Z instead of +X.
+func _find_line_start(world: SkirmishWorld, count: int, vertical: bool = false) -> Vector3:
 	var bounds: Rect2 = world.get_bounds()
-	var span: float = SEGMENT * float(count - 1)
-	var z: float = bounds.position.y + 3.0
-	while z <= bounds.end.y - 3.0:
-		var x: float = bounds.position.x + 3.0
-		while x <= bounds.end.x - 3.0 - span:
+	var first_cell: Vector2i = BuildGrid.get_tile_at(Vector3(bounds.position.x, 0.0, bounds.position.y)) + Vector2i(1, 1)
+	var last_cell: Vector2i = BuildGrid.get_tile_at(Vector3(bounds.end.x, 0.0, bounds.end.y)) - Vector2i(1, 1)
+	for cell_z: int in range(first_cell.y, last_cell.y + 1):
+		for cell_x: int in range(first_cell.x, last_cell.x + 1):
 			var all_ok: bool = true
 			for index: int in range(count):
-				var point := Vector3(x + SEGMENT * float(index), 0.0, z)
-				if not bool(world.can_place_building(PLAYER, WALL_ID, point).get("ok", false)):
+				var cell := Vector2i(
+					cell_x + (0 if vertical else index),
+					cell_z + (index if vertical else 0)
+				)
+				if cell.x > last_cell.x or cell.y > last_cell.y:
+					all_ok = false
+					break
+				var center: Vector3 = WallLinePlanner.get_cell_center(cell, 0.0)
+				if not bool(world.can_place_building(PLAYER, WALL_ID, center, false).get("ok", false)):
 					all_ok = false
 					break
 			if all_ok:
-				return Vector3(x, 0.0, z)
-			x += 1.0
-		z += 1.0
+				return WallLinePlanner.get_cell_center(Vector2i(cell_x, cell_z), 0.0)
 	return Vector3.INF
 
 
-func _line_positions(start: Vector3, count: int) -> Array[Vector3]:
+func _line_positions(start: Vector3, count: int, vertical: bool = false) -> Array[Vector3]:
 	var positions: Array[Vector3] = []
 	for index: int in range(count):
-		positions.append(Vector3(start.x + SEGMENT * float(index), 0.0, start.z))
+		positions.append(Vector3(
+			start.x + (0.0 if vertical else SEGMENT * float(index)),
+			0.0,
+			start.z + (SEGMENT * float(index) if vertical else 0.0)
+		))
 	return positions
 
 
@@ -209,34 +219,48 @@ func test_single_worker_builds_the_whole_chain_sequentially() -> void:
 	assert_true((world.get("_wall_chain_queues") as Dictionary).is_empty(), "chain queue is cleared after completion")
 
 
-func test_blocked_out_of_bounds_and_duplicate_segments_are_skipped() -> void:
+func test_blocked_or_duplicate_cell_stops_line_without_interior_hole() -> void:
 	var world: SkirmishWorld = await _prepare_wall_world()
 	var start: Vector3 = _find_line_start(world, 3)
 	assert_true(start.is_finite())
 	if not start.is_finite():
 		return
 	var worker_ids: Array[int] = _worker_ids(world)
-	var middle: Vector3 = Vector3(start.x + SEGMENT, 0.0, start.z)
+	var positions: Array[Vector3] = _line_positions(start, 3)
+	var middle: Vector3 = positions[1]
 	var single: Dictionary = world.request_build(PLAYER, worker_ids, WALL_ID, middle)
-	assert_true(bool(single.get("ok", false)), "existing single wall site is placed first")
-	var bounds: Rect2 = world.get_bounds()
-	var outside := Vector3(bounds.position.x - 40.0, 0.0, bounds.position.y - 40.0)
-	var positions: Array[Vector3] = [
-		Vector3(start.x, 0.0, start.z),
-		middle,
-		Vector3(start.x + SEGMENT * 2.0, 0.0, start.z),
-		outside,
-	]
+	assert_true(bool(single.get("ok", false)), "existing single wall tile is placed first")
 	var wood_before: int = _wood(world)
 	var result: Dictionary = world.request_build_wall_line(PLAYER, worker_ids, WALL_ID, positions)
-	assert_true(bool(result.get("ok", false)), "partial line still counts as success")
-	assert_eq(int(result.get("placed_count", 0)), 2, "segments on both sides of the blocked middle are placed")
-	assert_eq(int(result.get("skipped", -1)), 2, "blocked middle and out-of-bounds tail are skipped")
-	assert_eq(_wood(world), wood_before - 2 * WALL_COST_WOOD, "only placed segments are charged")
+	assert_true(bool(result.get("ok", false)), "contiguous prefix before the occupied cell is placed")
+	assert_eq(int(result.get("placed_count", 0)), 1, "placement stops at the occupied middle cell instead of skipping it")
+	assert_eq(int(result.get("skipped", -1)), 2, "occupied cell and tail beyond it are not placed")
+	assert_eq(_wood(world), wood_before - WALL_COST_WOOD, "only the one placed tile is charged")
 	var placed: Array = result.get("placed") as Array
-	assert_almost_eq((placed[0] as BuildingEntity).global_position.x, start.x, 0.01)
-	assert_almost_eq((placed[1] as BuildingEntity).global_position.x, start.x + SEGMENT * 2.0, 0.01)
-
+	assert_almost_eq((placed[0] as BuildingEntity).global_position.x, start.x, 0.01, "first cell is the line start")
+	# Duplicate/invalid FIRST cell rejects the whole line without skipping ahead.
+	var blocked_line: Array[Vector3] = [middle, positions[2]]
+	var wood_after: int = _wood(world)
+	var rejected: Dictionary = world.request_build_wall_line(PLAYER, worker_ids, WALL_ID, blocked_line)
+	assert_false(bool(rejected.get("ok", true)), "line starting on an occupied cell is rejected")
+	assert_eq(StringName(rejected.get("reason", &"")), &"blocked")
+	assert_eq(int(rejected.get("placed_count", -1)), 0)
+	assert_eq(_wood(world), wood_after, "rejected line spends nothing")
+	# Out-of-bounds tail stops the chain after the contiguous prefix.
+	var start2: Vector3 = _find_line_start(world, 2)
+	assert_true(start2.is_finite(), "map has room for a 2-tile line")
+	if not start2.is_finite():
+		return
+	var bounds: Rect2 = world.get_bounds()
+	var outside := Vector3(bounds.position.x - 40.0, 0.0, bounds.position.y - 40.0)
+	var with_tail: Array[Vector3] = _line_positions(start2, 2)
+	with_tail.append(outside)
+	var wood_before_tail: int = _wood(world)
+	var tail_result: Dictionary = world.request_build_wall_line(PLAYER, worker_ids, WALL_ID, with_tail)
+	assert_true(bool(tail_result.get("ok", false)))
+	assert_eq(int(tail_result.get("placed_count", 0)), 2, "two valid prefix tiles are placed before the out-of-bounds tail")
+	assert_eq(int(tail_result.get("skipped", -1)), 1, "out-of-bounds tail stops and counts as not placed")
+	assert_eq(_wood(world), wood_before_tail - 2 * WALL_COST_WOOD)
 
 func test_line_stops_when_resources_run_out() -> void:
 	var world: SkirmishWorld = await _prepare_wall_world()
@@ -246,11 +270,11 @@ func test_line_stops_when_resources_run_out() -> void:
 		return
 	var worker_ids: Array[int] = _worker_ids(world)
 	var sites_before: int = world.get_buildings(PLAYER).size()
-	_set_wood(world, PLAYER, WALL_COST_WOOD * 2 + 5)
+	_set_wood(world, PLAYER, WALL_COST_WOOD * 2 + 1)
 	var result: Dictionary = world.request_build_wall_line(PLAYER, worker_ids, WALL_ID, _line_positions(start, 4))
 	assert_true(bool(result.get("ok", false)), "two affordable segments are still placed")
 	assert_eq(int(result.get("placed_count", 0)), 2, "batch stops after two walls")
-	assert_eq(_wood(world), 5, "remaining wood is kept")
+	assert_eq(_wood(world), 1, "remaining wood is kept")
 	assert_eq(world.get_buildings(PLAYER).size(), sites_before + 2, "only the two affordable sites were spawned")
 	# With zero affordable segments the batch fails atomically.
 	var world2: SkirmishWorld = await _prepare_wall_world()
@@ -301,30 +325,38 @@ func test_request_validation_rejects_non_walls_lock_and_bad_workers() -> void:
 
 
 func test_batch_is_capped_to_max_wall_line_segments() -> void:
+	assert_eq(SkirmishWorld.MAX_WALL_LINE_SEGMENTS, 64, "world batch cap matches the 64 tile planner cap")
+	assert_eq(WallLinePlanner.MAX_WALL_LINE_SEGMENTS, 64)
 	var world: SkirmishWorld = await _prepare_wall_world()
+	var start65: Vector3 = _find_line_start(world, WallLinePlanner.MAX_SEGMENTS + 1)
+	if start65.is_finite():
+		var long_line: Array[Vector3] = _line_positions(start65, WallLinePlanner.MAX_SEGMENTS + 1)
+		var wood_before: int = _wood(world)
+		var result: Dictionary = world.request_build_wall_line(PLAYER, _worker_ids(world), WALL_ID, long_line)
+		assert_true(bool(result.get("ok", false)), "65-tile line places its 64-tile capped prefix")
+		assert_eq(int(result.get("placed_count", 0)), 64, "batch cap truncates to 64 contiguous tiles")
+		assert_eq(int(result.get("skipped", -1)), 1, "the 65th tile is not placed")
+		assert_eq(_wood(world), wood_before - 64 * WALL_COST_WOOD, "cap limits spending to 64 tiles")
+		return
+	# Cramped map fallback: first tile valid, remaining processed slots outside;
+	# a valid tail past the processed slots must never be placed.
 	var start: Vector3 = _find_line_start(world, 1)
 	assert_true(start.is_finite())
 	if not start.is_finite():
 		return
 	var bounds: Rect2 = world.get_bounds()
 	var outside := Vector3(bounds.position.x - 40.0, 0.0, bounds.position.y - 40.0)
-	var tail: Vector3 = Vector3(start.x + SEGMENT * 2.0, 0.0, start.z)
-	if not bool(world.can_place_building(PLAYER, WALL_ID, tail).get("ok", false)):
-		tail = start
-	# 24 processed slots: first valid, 23 out-of-bounds skips; a valid tail past
-	# the cap must never be placed.
 	var positions: Array[Vector3] = [start]
 	for _index: int in range(WallLinePlanner.MAX_SEGMENTS - 1):
 		positions.append(outside)
-	positions.append(tail)
+	positions.append(Vector3(start.x + SEGMENT, 0.0, start.z))
 	assert_true(positions.size() > WallLinePlanner.MAX_WALL_LINE_SEGMENTS)
 	var wood_before: int = _wood(world)
 	var result: Dictionary = world.request_build_wall_line(PLAYER, _worker_ids(world), WALL_ID, positions)
 	assert_true(bool(result.get("ok", false)))
-	assert_eq(int(result.get("placed_count", 0)), 1, "only the first processed slot placed a wall")
-	assert_eq(int(result.get("skipped", -1)), positions.size() - 1, "capped tail counts as skipped")
+	assert_eq(int(result.get("placed_count", 0)), 1, "only the first valid prefix tile placed")
+	assert_eq(int(result.get("skipped", -1)), positions.size() - 1, "unplaced tail counts as skipped")
 	assert_eq(_wood(world), wood_before - WALL_COST_WOOD, "cap limits spending to one wall")
-
 
 func test_walls_join_each_other_but_other_structures_keep_placement_gap() -> void:
 	var world: SkirmishWorld = await _prepare_wall_world()
@@ -338,31 +370,31 @@ func test_walls_join_each_other_but_other_structures_keep_placement_gap() -> voi
 		bool(world.can_place_building(PLAYER, WALL_ID, Vector3(start.x + SEGMENT, 0.0, start.z)).get("ok", false)),
 		"a wall may butt directly against another wall"
 	)
-	var too_close: Dictionary = world.can_place_building(PLAYER, WALL_ID, Vector3(start.x + 1.8, 0.0, start.z))
-	assert_false(bool(too_close.get("ok", true)), "overlapping walls are still rejected")
-	assert_eq(StringName(too_close.get("reason", &"")), &"blocked")
-	# Non-wall structures keep the full 0.4 m placement gap: wall half-extent
-	# 1.0 + Barracks half-extent + gap 0.4 = 2.5 m minimum center distance.
-	# Barracks snap to the 1.1 m tile lattice, so search the snapped slot on the
-	# same row that violates the gap (touching or overlapping the wall) and
-	# verify it is rejected as blocked instead of joining like a wall does.
+	var duplicate: Dictionary = world.can_place_building(PLAYER, WALL_ID, Vector3(start.x + 0.5, 0.0, start.z))
+	assert_false(bool(duplicate.get("ok", true)), "a second wall snaps to the occupied tile cell and is rejected")
+	assert_eq(StringName(duplicate.get("reason", &"")), &"blocked")
+	# Non-wall structures keep the full 0.4 m placement gap: tile wall half
+	# 0.55 + Barracks half 1.1 + gap 0.4 = 2.05 m minimum center distance.
+	# Barracks snap to the 1.1 m tile lattice, so search a snapped slot next to
+	# the wall that violates the gap and verify it is rejected as blocked.
 	var barracks: BuildingDefinition = world.get_building_definition(&"building.barracks")
 	assert_not_null(barracks)
 	if barracks == null:
 		return
 	var barracks_half: float = barracks.get_footprint_radius()
 	var wall_half: float = world.get_building_definition(WALL_ID).get_footprint_radius()
-	var row_z: float = (roundf(start.z / BuildGrid.TILE_SIZE)) * BuildGrid.TILE_SIZE
-	var row_x: float = (roundf(start.x / BuildGrid.TILE_SIZE)) * BuildGrid.TILE_SIZE
 	var gap_probe: Vector3 = Vector3.INF
 	var gap_reason: StringName = &""
 	for tile_step: int in range(1, 5):
 		for direction: float in [-1.0, 1.0]:
-			var candidate := Vector3(row_x + direction * float(tile_step) * BuildGrid.TILE_SIZE, 0.0, row_z)
-			var center_distance: float = absf(candidate.x - start.x)
+			var candidate := Vector3(
+				start.x + direction * float(tile_step) * BuildGrid.TILE_SIZE, 0.0, start.z
+			)
+			var snapped_candidate: Vector3 = BuildGrid.snap_for_definition(barracks, candidate)
+			var center_distance: float = absf(snapped_candidate.x - start.x)
 			if center_distance - wall_half - barracks_half >= 0.4:
 				continue
-			if absf(candidate.z - start.z) > wall_half + barracks_half:
+			if absf(snapped_candidate.z - start.z) > wall_half + barracks_half:
 				continue
 			var result: Dictionary = world.can_place_building(PLAYER, &"building.barracks", candidate)
 			if StringName(result.get("reason", &"")) == &"blocked":
@@ -379,8 +411,8 @@ func test_walls_join_each_other_but_other_structures_keep_placement_gap() -> voi
 	else:
 		assert_eq(gap_reason, &"blocked")
 	var far_found: bool = false
-	var distance: float = 1.0 + barracks.get_footprint_radius() + 0.5
-	while distance <= 1.0 + barracks.get_footprint_radius() + 4.0:
+	var distance: float = wall_half + barracks.get_footprint_radius() + 0.5
+	while distance <= wall_half + barracks.get_footprint_radius() + 4.0:
 		var probe := Vector3(start.x + distance, 0.0, start.z)
 		if bool(world.can_place_building(PLAYER, &"building.barracks", probe).get("ok", false)):
 			far_found = true

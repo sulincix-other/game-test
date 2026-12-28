@@ -110,8 +110,9 @@ const PLACEMENT_GAP: float = 0.4
 ## minus this tolerance) so a chained line forms a continuous barrier. Other
 ## structure pairs keep PLACEMENT_GAP.
 const WALL_JOIN_TOLERANCE: float = 0.05
-## Maximum wall segments accepted in one request_build_wall_line batch.
-const MAX_WALL_LINE_SEGMENTS: int = 24
+## Maximum tile wall segments accepted in one request_build_wall_line batch
+## (matches WallLinePlanner.MAX_SEGMENTS and SkirmishCommandCodec.MAX_WALL_SEGMENTS).
+const MAX_WALL_LINE_SEGMENTS: int = 64
 ## Gate state machine phases (world-owned gameplay state per gate entity id).
 const GATE_STATE_CLOSED: StringName = &"closed"
 const GATE_STATE_OPENING: StringName = &"opening"
@@ -3373,9 +3374,10 @@ func _circle_overlaps_building(building: BuildingEntity, xz: Vector2, radius: fl
 
 
 ## Side-effect-free placement validation on the AoE2 tile grid.
-## Non-wall/gate buildings snap to whole [constant BuildGrid.TILE_SIZE] tiles
-## before validation; walls/gates keep their exact position and may rotate via
-## [param yaw]. Returns {ok, reason, missing_prerequisites, position, yaw};
+## Every building snaps to whole [constant BuildGrid.TILE_SIZE] tiles before
+## validation; walls/gates are 1x1 tile cells snapped to tile centers (1.1 m)
+## and may still rotate via [param yaw] (line placement emits axis-aligned
+## yaws only). Returns {ok, reason, missing_prerequisites, position, yaw};
 ## [code]position[/code]/[code]yaw[/code] are the authoritative snapped values.
 func can_place_building(
 	player_id: int,
@@ -3390,9 +3392,7 @@ func can_place_building(
 	var definition: BuildingDefinition = get_building_definition(building_id)
 	if not is_finite(position.x) or not is_finite(position.y) or not is_finite(position.z):
 		return {"ok": false, "reason": &"out_of_bounds", "missing_prerequisites": [] as Array[StringName]}
-	var snapped: Vector3 = position
-	if not BuildGrid.is_exempt(definition):
-		snapped = BuildGrid.snap_for_definition(definition, position)
+	var snapped: Vector3 = BuildGrid.snap_for_definition(definition, position)
 	var effective_yaw: float = _normalize_building_yaw(definition, yaw)
 	var obb: Dictionary = _definition_obb(definition, snapped, effective_yaw)
 	if not _placement_within_bounds(obb):
@@ -3489,9 +3489,10 @@ func request_build(
 	_emit_feedback(player_id, "Construction site placed: %s." % definition.display_name, false)
 	return {"ok": true, "reason": &"ok", "building": building}
 
-## Per-segment wall yaws for a line batch: explicit [param yaws] entries win;
-## otherwise each segment aligns with its neighbouring position (previous ->
-## current when available, else current -> next), defaulting to 0.
+## Per-segment wall yaws for a tile line batch: explicit [param yaws] entries
+## win but are rounded to a right angle (tile cells never rotate diagonally);
+## otherwise each segment follows its snapped tile step (previous -> current
+## when available, else current -> next). Square 1x1 cells fold 90° to 0°.
 func _resolve_wall_line_yaws(
 	definition: BuildingDefinition, positions: Array[Vector3], yaws: Array
 ) -> Array[float]:
@@ -3499,34 +3500,40 @@ func _resolve_wall_line_yaws(
 		return []
 	var resolved: Array[float] = []
 	for index: int in range(positions.size()):
-		var yaw_value: float = 0.0
 		if index < yaws.size():
 			var raw_yaw: Variant = yaws[index]
 			if raw_yaw is float or raw_yaw is int:
-				yaw_value = float(raw_yaw)
-				resolved.append(WallLinePlanner.normalize_wall_yaw(yaw_value))
+				var axis_yaw: float = WallLinePlanner.normalize_tile_yaw(float(raw_yaw))
+				resolved.append(WallLinePlanner.normalize_wall_yaw(axis_yaw))
 				continue
 		var position: Vector3 = positions[index]
+		var tile_yaw: float = 0.0
 		var has_direction: bool = false
 		if index > 0:
 			var prev: Vector3 = positions[index - 1]
 			if Vector2(position.x - prev.x, position.z - prev.z).length_squared() > 0.0001:
-				yaw_value = WallLinePlanner.get_line_yaw(prev, position)
+				tile_yaw = WallLinePlanner.get_tile_step_yaw(
+					BuildGrid.get_tile_at(prev), BuildGrid.get_tile_at(position)
+				)
 				has_direction = true
 		if not has_direction and index + 1 < positions.size():
 			var next: Vector3 = positions[index + 1]
 			if Vector2(next.x - position.x, next.z - position.z).length_squared() > 0.0001:
-				yaw_value = WallLinePlanner.get_line_yaw(position, next)
-		resolved.append(WallLinePlanner.normalize_wall_yaw(yaw_value))
+				tile_yaw = WallLinePlanner.get_tile_step_yaw(
+					BuildGrid.get_tile_at(position), BuildGrid.get_tile_at(next)
+				)
+		resolved.append(WallLinePlanner.normalize_wall_yaw(tile_yaw))
 	return resolved
 
 
-## Places a chained line of wall construction sites (Age-of-Empires-style
-## drag). Each center is validated and paid for individually: blocked or
-## out-of-bounds segments are skipped and the batch stops when resources run
-## out. Selected workers are assigned round-robin and keep building their share
-## of the line as each segment completes. Optional [param yaws] align each
-## segment (folded 0-90 degrees); otherwise yaw follows the drag direction.
+## Places a chained line of tile wall construction sites (1x1 tile cells).
+## Every requested center snaps to its 1.1 m tile cell first; cells are then
+## validated/paid in order and placement stops at the FIRST invalid cell
+## (blocked, duplicate/occupied, out-of-bounds, non-adjacent or insufficient
+## resources). Only a contiguous prefix starting at index 0 is placed, so a
+## wall line never has interior holes; an invalid first cell rejects the whole
+## batch. Selected workers start on the first sites and keep building their
+## share of the line via _wall_chain_queues as each segment completes.
 ## Returns {"ok", "reason", "placed", "placed_count", "skipped", "spent"}.
 func request_build_wall_line(
 	player_id: int,
@@ -3572,38 +3579,42 @@ func request_build_wall_line(
 	var cost: Dictionary = definition.get_cost()
 	var placed_sites: Array[BuildingEntity] = []
 	var spent: Dictionary = {}
-	var skipped: int = 0
 	var last_reason: StringName = &"blocked"
 	var stopped_for_resources: bool = false
 	var limit: int = mini(positions.size(), MAX_WALL_LINE_SEGMENTS)
-	# Default orientation follows each segment's local drag direction (prev ->
-	# current, or current -> next for the first anchor) so chained walls stay
-	# flush (2 m edge along the line) for every drag angle 0-90 degrees without
-	# letting a stray out-of-bounds tail rotate the whole line.
-	var resolved_yaws: Array[float] = _resolve_wall_line_yaws(definition, positions, yaws)
+	# Snap every requested center to its 1x1 tile cell first (the same lattice
+	# the client planner and can_place_building use).
+	var snapped_positions: Array[Vector3] = []
+	for raw_position: Vector3 in positions:
+		snapped_positions.append(BuildGrid.snap_for_definition(definition, raw_position))
+	var resolved_yaws: Array[float] = _resolve_wall_line_yaws(definition, snapped_positions, yaws)
 	for index: int in range(limit):
-		var position: Vector3 = positions[index]
+		var position: Vector3 = snapped_positions[index]
+		if index > 0:
+			var prev_cell: Vector2i = BuildGrid.get_tile_at(snapped_positions[index - 1])
+			var cell: Vector2i = BuildGrid.get_tile_at(position)
+			if not WallLinePlanner.are_cells_edge_adjacent(prev_cell, cell):
+				last_reason = &"not_contiguous"
+				break
 		var segment_yaw: float = resolved_yaws[index] if index < resolved_yaws.size() else 0.0
 		var validation: Dictionary = can_place_building(player_id, building_id, position, true, segment_yaw)
 		if not bool(validation["ok"]):
 			last_reason = StringName(validation.get("reason", &"blocked"))
 			if last_reason == &"not_enough_resources":
 				stopped_for_resources = true
-				break
-			skipped += 1
-			continue
+			break
 		if inventory == null or not inventory.spend_cost(cost):
 			last_reason = &"not_enough_resources"
 			stopped_for_resources = true
 			break
+		var placed_position: Vector3 = validation.get("position", position) as Vector3
 		var building: BuildingEntity = _spawn_building(
-			player_id, building_id, position, false, float(validation.get("yaw", segment_yaw))
+			player_id, building_id, placed_position, false, float(validation.get("yaw", segment_yaw))
 		)
 		if building == null:
 			inventory.refund_cost(cost)
 			last_reason = &"unknown_building"
-			skipped += 1
-			continue
+			break
 		for worker: SkirmishUnitEntity in workers:
 			_clear_auto_attack(worker.entity_id)
 			_drop_carried_sheep(worker)
@@ -3614,7 +3625,7 @@ func request_build_wall_line(
 		_accumulate_spent_cost(spent, cost)
 	result["placed"] = placed_sites
 	result["placed_count"] = placed_sites.size()
-	result["skipped"] = skipped + maxi(positions.size() - limit, 0)
+	result["skipped"] = positions.size() - placed_sites.size()
 	result["spent"] = spent
 	if placed_sites.is_empty():
 		result.reason = last_reason
@@ -3637,8 +3648,9 @@ func request_build_wall_line(
 	var summary: String = "Wall line placed: %d segment%s" % [
 		placed_sites.size(), "" if placed_sites.size() == 1 else "s",
 	]
-	if skipped > 0:
-		summary += " (%d skipped)" % skipped
+	var not_placed: int = positions.size() - placed_sites.size()
+	if not_placed > 0:
+		summary += " (%d not placed)" % not_placed
 	if stopped_for_resources:
 		summary += " — out of resources"
 	_emit_feedback(player_id, summary + ".", false)

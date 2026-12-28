@@ -1,9 +1,8 @@
 # Tile Walls — seamless 1.1 m tile wall placement
 
-Status: **domain/data/model/placer/network-input landed; world integration
-patch prepared** in `docs/integration/tile_walls_world_patch.md` and waiting
-for HERO-RPG to release `scripts/application/services/skirmish_world.gd`
-(this pass did not edit the world file).
+Status: **COMPLETE — world patch applied**. Domain/data/models/placer/network
+input AND `skirmish_world.gd` integration are landed (see final results below);
+`docs/integration/tile_walls_world_patch.md` records the applied old→new blocks.
 
 ## Contract
 
@@ -183,3 +182,37 @@ while world file is owned by HERO-RPG); capture after the world patch follow-up
   rather than drag preview.
 - Wall-line worker queue continuation (`_wall_chain_queues`) is unchanged and
   still keyed per worker; manual reassignment pruning remains a follow-up.
+
+
+## World patch applied — final results (follow-up pass)
+
+HERO-RPG committed `01f3f34` freeing `skirmish_world.gd`; applied all four
+blocks from `tile_walls_world_patch.md`:
+- `MAX_WALL_LINE_SEGMENTS = 64`;
+- `can_place_building` snaps every building via `BuildGrid.snap_for_definition`;
+- `_resolve_wall_line_yaws` uses right-angle `normalize_tile_yaw` + snapped
+  tile-step yaw (`get_tile_step_yaw`, folded 0 for square cells);
+- `request_build_wall_line` snaps centers, enforces 4-adjacency, stops at first
+  invalid cell (no interior skip), rejects when first cell invalid, spawns
+  `validation.position`, `skipped = positions.size() - placed_count`, feedback
+  `"Wall line placed: N segment(s)"` + `(K not placed)` / out-of-resources.
+No additional gate/upgrade/collision/tolerance code changes were needed: 1×1
+open gate corridor is 1.1 m > unit diameter 0.76 m, and adjacent tile walls
+join at 1.1 m centers under `-WALL_JOIN_TOLERANCE = -0.05`.
+
+Targeted tests (run once after patch; two fixture fixes rerun ONLY those
+methods):
+- `test_tile_wall_seamless_world.gd` — 4/4 PASS (17-tile exact 17 contiguous
+  walls/no gaps, obstacle/duplicate/resource stop no hole, 64 cap + costs/HP,
+  wall→gate same-tile upgrade + closed/open/close).
+- `test_wall_line_building.gd` — 7/7 PASS (resource-stop fixture updated to
+  2-wood tile cost; single-method rerun PASS).
+- `test_wall_rotation.gd` — 5/5 PASS.
+- `test_wall_line_match.gd` — 3/3 PASS (real-scene drag preview/confirm).
+- Gate/upgrade seamless fixture: far-corner park fixed to farthest corner from
+  the gate (single-method rerun PASS); `test_wall_gate.gd`/`test_wall_siege_only.gd`
+  unchanged and previously green (not impacted by world line-yaw/skip patch).
+- Content validator: PASSED 0 errors / 0 warnings. Code hygiene: 4/4 PASS.
+- Docs updated to tile cells: `walls.md`, `ordered_walls.md`, `build_grid.md`.
+- `tile_walls_world_patch.md` old→new blocks now match the applied world code.
+- Screenshots: none captured (headless pass).
