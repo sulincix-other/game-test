@@ -88,8 +88,14 @@ const BUILDING_FILES: Dictionary = {
 	&"building.house": "res://data/buildings/house.tres",
 	&"building.resource_camp": "res://data/buildings/resource_camp.tres",
 	&"building.barracks": "res://data/buildings/barracks.tres",
+	&"building.barracks_veteran": "res://data/buildings/barracks_veteran.tres",
+	&"building.barracks_elite": "res://data/buildings/barracks_elite.tres",
 	&"building.archery_range": "res://data/buildings/archery_range.tres",
+	&"building.archery_range_veteran": "res://data/buildings/archery_range_veteran.tres",
+	&"building.archery_range_elite": "res://data/buildings/archery_range_elite.tres",
 	&"building.stable": "res://data/buildings/stable.tres",
+	&"building.stable_veteran": "res://data/buildings/stable_veteran.tres",
+	&"building.stable_elite": "res://data/buildings/stable_elite.tres",
 	&"building.workshop": "res://data/buildings/workshop.tres",
 	&"building.watchtower": "res://data/buildings/watchtower.tres",
 	&"building.blacksmith": "res://data/buildings/blacksmith.tres",
@@ -579,10 +585,121 @@ static func _check_prerequisite_cycle(
 	state[node_id] = 2
 
 
+## Validates the tier metadata and every upgrade chain that enters a higher
+## tier: tiered targets must be upgrade-only and prerequisite-free, each edge
+## must step up exactly one tier, keep the base model key + footprint, and add
+## units to [member BuildingDefinition.trains] without dropping lower-tier ones.
+## Empty [param definitions] falls back to the loaded registry definitions.
+static func get_building_tier_errors(definitions: Dictionary = {}) -> PackedStringArray:
+	var buildings: Dictionary = definitions if not definitions.is_empty() else get_building_definitions()
+	var errors := PackedStringArray()
+	var id_texts: Array[String] = []
+	for raw_id: Variant in buildings.keys():
+		id_texts.append(String(raw_id))
+	id_texts.sort()
+	for id_text: String in id_texts:
+		var definition: BuildingDefinition = buildings.get(StringName(id_text), buildings.get(id_text)) as BuildingDefinition
+		if definition == null:
+			continue
+		var building_id: StringName = StringName(id_text)
+		if definition.tier_level < BuildingDefinition.MIN_TIER_LEVEL or definition.tier_level > BuildingDefinition.MAX_TIER_LEVEL:
+			errors.append("%s tier_level %d must be between %d and %d." % [
+				id_text, definition.tier_level,
+				BuildingDefinition.MIN_TIER_LEVEL, BuildingDefinition.MAX_TIER_LEVEL,
+			])
+			continue
+		if definition.tier_level > BuildingDefinition.MIN_TIER_LEVEL:
+			if definition.buildable:
+				errors.append("%s tier %d must be upgrade-only (buildable = false)." % [id_text, definition.tier_level])
+			if _non_empty_prerequisite_count(definition) > 0:
+				errors.append("%s tier %d must not declare prerequisites." % [id_text, definition.tier_level])
+		for target_id: StringName in definition.get_upgrade_target_ids():
+			var target_def: BuildingDefinition = buildings.get(target_id) as BuildingDefinition
+			if target_def == null:
+				continue
+			if definition.tier_level <= BuildingDefinition.MIN_TIER_LEVEL and target_def.tier_level <= BuildingDefinition.MIN_TIER_LEVEL:
+				continue
+			if (
+				definition.tier_level <= BuildingDefinition.MIN_TIER_LEVEL
+				and not definition.buildable
+			):
+				errors.append("%s is upgrade-only and cannot start a tier chain to %s." % [
+					id_text, String(target_id),
+				])
+			if target_def.tier_level != definition.tier_level + 1:
+				errors.append("%s (tier %d) must upgrade to tier %d, not %s (tier %d)." % [
+					id_text, definition.tier_level, definition.tier_level + 1,
+					String(target_id), target_def.tier_level,
+				])
+			if target_def.model_key != definition.model_key:
+				errors.append("%s tier upgrade %s must keep model_key '%s'." % [
+					id_text, String(target_id), String(definition.model_key),
+				])
+			if target_def.footprint != definition.footprint:
+				errors.append("%s tier upgrade %s must keep footprint %s." % [
+					id_text, String(target_id), str(definition.footprint),
+				])
+			if not _trains_extend(definition.trains, target_def.trains):
+				errors.append("%s tier upgrade %s must retain all lower-tier trains and add new ones." % [
+					id_text, String(target_id),
+				])
+	return errors
+
+
+static func _trains_extend(lower: Array[StringName], higher: Array[StringName]) -> bool:
+	if higher.size() <= lower.size():
+		return false
+	for index: int in range(lower.size()):
+		if higher[index] != lower[index]:
+			return false
+	return true
+
+
+## Building ids in the same in-place primary upgrade line as [param building_id]:
+## itself plus every ancestor/descendant connected through [member
+## BuildingDefinition.upgrades_to]. Used so an upgraded tier keeps satisfying
+## requirements phrased against its base building (e.g. age/tech prerequisites).
+static func get_building_family_ids(building_id: StringName, definitions: Dictionary = {}) -> Array[StringName]:
+	var buildings: Dictionary = definitions if not definitions.is_empty() else get_building_definitions()
+	var family: Array[StringName] = []
+	if not buildings.has(building_id):
+		return family
+	var parents: Dictionary = {}
+	for raw_id: Variant in buildings.keys():
+		var definition: BuildingDefinition = buildings[raw_id] as BuildingDefinition
+		if definition == null:
+			continue
+		if not String(definition.upgrades_to).strip_edges().is_empty():
+			parents[definition.building_id] = definition.upgrades_to
+	family.append(building_id)
+	var changed: bool = true
+	while changed:
+		changed = false
+		for raw_id: Variant in buildings.keys():
+			var definition: BuildingDefinition = buildings[raw_id] as BuildingDefinition
+			if definition == null:
+				continue
+			var candidate: StringName = definition.building_id
+			if family.has(candidate):
+				continue
+			var parent_id: StringName = StringName(parents.get(candidate, &""))
+			if parent_id != &"" and family.has(parent_id):
+				family.append(candidate)
+				changed = true
+				continue
+			for member: StringName in family:
+				if StringName(parents.get(member, &"")) == candidate:
+					family.append(candidate)
+					changed = true
+					break
+	return family
+
+
 static func validate_building_tree() -> PackedStringArray:
 	var definitions: Dictionary = get_building_definitions()
 	var errors: PackedStringArray = get_building_upgrade_errors(definitions)
 	errors.append_array(get_building_prerequisite_errors(definitions))
+	errors.append_array(get_building_tier_errors(definitions))
 	return errors
 
 

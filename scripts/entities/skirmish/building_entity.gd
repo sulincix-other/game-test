@@ -12,6 +12,10 @@ signal construction_completed()
 ## Kept at 1.0 for API compatibility: construction no longer scales VisualRoot
 ## (progress is shown only by the staged BuildingConstructionVisual).
 const CONSTRUCTION_MIN_SCALE: float = 1.0
+## Team banner pole height for tier 1; each upgrade tier adds a step so tiered
+## buildings read at a glance without changing footprint or collision.
+const TIER_BANNER_BASE_HEIGHT: float = 2.8
+const TIER_BANNER_HEIGHT_STEP: float = 0.45
 const TEAM_FALLBACK_COLORS: Dictionary = {
 	1: Color("#3f7fbf"),
 	2: Color("#bf4a3f"),
@@ -411,8 +415,15 @@ func _apply_team_visuals() -> void:
 		TeamColors.get_team_color(owner_player_id),
 		get_footprint_radius() + 0.22,
 		true,
-		2.8
+		get_tier_banner_height()
 	)
+
+
+## Presentation-only tier cue: higher tiers carry a taller team banner.
+func get_tier_banner_height() -> float:
+	var tier: int = definition.tier_level if definition != null else BuildingDefinition.MIN_TIER_LEVEL
+	var extra_tiers: int = maxi(tier - BuildingDefinition.MIN_TIER_LEVEL, 0)
+	return TIER_BANNER_BASE_HEIGHT + TIER_BANNER_HEIGHT_STEP * float(extra_tiers)
 
 
 func _ensure_damage_visual() -> BuildingDamageVisual:

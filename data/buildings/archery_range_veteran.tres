@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.archery_range_veteran"
+display_name = "Veteran Archery Range"
+model_key = &"building.archery_range"
+max_health = 650.0
+footprint = Vector2(2.2, 2.2)
+wood_cost = 75
+stone_cost = 25
+gold_cost = 0
+build_time_seconds = 15.0
+population_bonus = 5
+dropoff_kinds = Array[StringName]([])
+trains = Array[StringName]([&"unit.archer", &"unit.slinger", &"unit.skirmisher", &"unit.crossbowman"])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+vision_range = 12.0
+buildable = false
+tier_level = 2
+upgrades_to = &"building.archery_range_elite"
+role_summary = "Veteran Archery Range (Tier II): adds Crossbowman to Tier I ranged infantry."
+prerequisite_buildings = Array[StringName]([])
+tags = Array[StringName]([&"building"])

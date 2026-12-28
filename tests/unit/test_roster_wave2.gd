@@ -104,6 +104,40 @@ func _first_building(world: SkirmishWorld, player_id: int, building_id: StringNa
 	return null
 
 
+func _first_family_building(world: SkirmishWorld, player_id: int, base_id: StringName) -> BuildingEntity:
+	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(base_id)
+	for building: BuildingEntity in world.get_buildings(player_id):
+		if building.is_constructed() and building.definition != null and family.has(building.definition.building_id):
+			return building
+	return null
+
+
+func _trainer_for_unit(
+	world: SkirmishWorld, player_id: int, trainer_base_id: StringName, unit_id: StringName
+) -> BuildingEntity:
+	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(trainer_base_id)
+	for building: BuildingEntity in world.get_buildings(player_id):
+		if not building.is_constructed() or building.definition == null:
+			continue
+		if family.has(building.definition.building_id) and building.definition.trains.has(unit_id):
+			return building
+	return null
+
+
+func _upgrade_in_place(world: SkirmishWorld, player_id: int, building: BuildingEntity, target_id: StringName) -> void:
+	_top_up(world, player_id)
+	assert_eq(
+		world.request_upgrade_building(player_id, building.entity_id, target_id),
+		{"ok": true, "reason": &"ok"},
+		"%s upgrade to %s starts" % [building.get_display_name(), String(target_id)]
+	)
+	var guard: int = 0
+	while building.is_upgrading() and guard < 600:
+		world.advance(0.1)
+		guard += 1
+	assert_false(building.is_upgrading(), "%s upgrade completes" % String(target_id))
+
+
 func _has_constructed(world: SkirmishWorld, player_id: int, building_id: StringName) -> bool:
 	var building: BuildingEntity = _first_building(world, player_id, building_id)
 	return building != null and building.is_constructed()
@@ -284,10 +318,17 @@ func test_wave2_unit_definitions_match_contract() -> void:
 		assert_eq(definition.carry_capacity, 0)
 		assert_almost_eq(definition.build_power, 0.0, 0.001)
 		assert_false(definition.is_worker())
-		var trainer: BuildingDefinition = SkirmishContentRegistry.get_building_definition(row["trainer"] as StringName)
+		var trainer_id: StringName = row["trainer"] as StringName
+		var trainer: BuildingDefinition = SkirmishContentRegistry.get_building_definition(trainer_id)
 		assert_not_null(trainer, "%s trainer exists" % String(unit_id))
 		if trainer != null:
-			assert_true(trainer.trains.has(unit_id), "%s trains %s" % [String(trainer.building_id), String(unit_id)])
+			var trained_in_family: bool = false
+			for family_id: StringName in SkirmishContentRegistry.get_building_family_ids(trainer_id):
+				var family_def: BuildingDefinition = SkirmishContentRegistry.get_building_definition(family_id)
+				if family_def != null and family_def.trains.has(unit_id):
+					trained_in_family = true
+					break
+			assert_true(trained_in_family, "%s trains %s in its tier family" % [String(trainer.building_id), String(unit_id)])
 		var age_def: AgeDefinition = SkirmishContentRegistry.get_unlocking_age_definition(unit_id)
 		assert_not_null(age_def, "%s has unlocking age" % String(unit_id))
 		if age_def != null:
@@ -343,10 +384,12 @@ func test_wave2_building_definitions_match_contract() -> void:
 		assert_not_null(age_def, "%s has unlocking age" % String(building_id))
 		if age_def != null:
 			assert_eq(age_def.age_id, row["age"] as StringName, "%s age" % String(building_id))
-	# Trainer additions on existing buildings.
+	# Trainer additions on existing buildings (stronger recruits live on the
+	# Veteran/Elite tier definitions of the tiered production buildings).
 	var trainer_additions: Dictionary = {
 		&"building.barracks": [&"unit.axeman"],
-		&"building.stable": [&"unit.outrider", &"unit.dragoon"],
+		&"building.stable_veteran": [&"unit.outrider"],
+		&"building.stable_elite": [&"unit.dragoon"],
 		&"building.workshop": [&"unit.scorpion"],
 		&"building.siege_foundry": [&"unit.bombard"],
 		&"building.tavern": [&"unit.assassin"],
@@ -514,7 +557,12 @@ func test_market_bazaar_upgrade_effect() -> void:
 	assert_eq(market.get_definition().building_id, &"building.bazaar")
 	assert_almost_eq(world.get_building_income_gold_per_second(&"building.bazaar"), 0.5, 0.0001)
 	assert_almost_eq(market.get_definition().income_gold_per_second, 0.5, 0.0001)
-	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.5, 0.0001)
+	# Trade network condition: Bazaar pays 0 until a living Trader or Merchant Cog exists.
+	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.0, 0.0001, "Bazaar inactive without trade network")
+	var water: Vector2 = world.get_map_definition().water_center
+	var cog: SkirmishUnitEntity = world._spawn_unit(PLAYER, &"unit.merchant_cog", Vector3(water.x, 0.0, water.y)) as SkirmishUnitEntity
+	assert_not_null(cog)
+	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.5, 0.0001, "Bazaar active with living Merchant Cog")
 	assert_eq(int(world.get_population(PLAYER)["cap"]), int(pop_before["cap"]) - 1, "Bazaar pop +4 vs Market +5")
 	assert_eq(world.get_upgrade_target_definition(market.entity_id), null)
 
@@ -678,16 +726,21 @@ func test_food_income_accumulates_stacks_and_stops() -> void:
 	assert_false(site.is_constructed())
 	_simulate(world, 50.0, 5.0)
 	assert_eq(int(world.get_player_resources(PLAYER)["food"]), food_base, "unconstructed farm pays nothing")
-	# One constructed Farm: 0.35/s -> +7 food over 20s.
+	# One constructed Farm with an own completed Field in its 8 m aura: 0.35/s -> +7 food over 20s.
 	var farm1: BuildingEntity = world.call(
 		"_spawn_building", PLAYER, &"building.farm", camp.global_position + Vector3(16.0, 0.0, 0.0), true
 	) as BuildingEntity
 	assert_not_null(farm1)
 	if farm1 == null:
 		return
+	# Field at (16, 3) is 3 m from Farm 1 and also inside Farm 2's eventual aura (5 m at x=20).
+	var field_a: BuildingEntity = world.call(
+		"_spawn_building", PLAYER, &"building.field", camp.global_position + Vector3(16.0, 0.0, 3.0), true
+	) as BuildingEntity
+	assert_not_null(field_a)
 	food_events.clear()
 	resource_events.clear()
-	assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.35, 0.0001, "one Farm layer rate 0.35/s")
+	assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.35, 0.0001, "one Farm layer rate 0.35/s with own Field in aura")
 	_simulate(world, 20.0, 5.0)
 	var food_after_one: int = int(world.get_player_resources(PLAYER)["food"])
 	assert_eq(food_after_one - food_base, 7, "Farm 0.35/s yields +7 food in 20s")
@@ -719,12 +772,17 @@ func test_food_income_accumulates_stacks_and_stops() -> void:
 	assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.0, 0.0001, "no food income without farms")
 	_simulate(world, 20.0, 5.0)
 	assert_eq(int(world.get_player_resources(PLAYER)["food"]), food_before_stopped, "both destroyed farms stop paying")
-	# Mill 0.6/s and Shipyard 0.3/s tick through the same accumulator.
+	# Mill 0.6/s (needs own Field in aura) and Shipyard 0.3/s (needs living Fishing Boat).
 	var mill: BuildingEntity = world.call(
 		"_spawn_building", PLAYER, &"building.mill", camp.global_position + Vector3(24.0, 0.0, 0.0), true
 	) as BuildingEntity
 	assert_not_null(mill)
 	if mill != null:
+		assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.0, 0.0001, "Mill inactive without own Field in aura")
+		var mill_field: BuildingEntity = world.call(
+			"_spawn_building", PLAYER, &"building.field", camp.global_position + Vector3(24.0, 0.0, 3.0), true
+		) as BuildingEntity
+		assert_not_null(mill_field)
 		var before_mill: int = int(world.get_player_resources(PLAYER)["food"])
 		assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.6, 0.0001, "Mill layer rate 0.6/s")
 		world.advance(10.0)
@@ -735,6 +793,10 @@ func test_food_income_accumulates_stacks_and_stops() -> void:
 	) as BuildingEntity
 	assert_not_null(shipyard)
 	if shipyard != null:
+		assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.0, 0.0001, "Shipyard inactive without living Fishing Boat")
+		var water: Vector2 = world.get_map_definition().water_center
+		var boat: SkirmishUnitEntity = world._spawn_unit(PLAYER, &"unit.fishing_boat", Vector3(water.x, 0.0, water.y)) as SkirmishUnitEntity
+		assert_not_null(boat)
 		var before_shipyard: int = int(world.get_player_resources(PLAYER)["food"])
 		assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.3, 0.0001, "Shipyard layer rate 0.3/s")
 		world.advance(10.0)
@@ -746,6 +808,9 @@ func test_food_income_accumulates_stacks_and_stops() -> void:
 	) as BuildingEntity
 	assert_not_null(farm3)
 	if farm3 != null:
+		assert_not_null(world.call(
+			"_spawn_building", PLAYER, &"building.field", camp.global_position + Vector3(32.0, 0.0, 3.0), true
+		))
 		var before_frac: int = int(world.get_player_resources(PLAYER)["food"])
 		world.advance(1.0)
 		assert_eq(int(world.get_player_resources(PLAYER)["food"]) - before_frac, 0, "0.35 food stays fractional")
@@ -819,10 +884,19 @@ func test_wave2_age_gating_matrix() -> void:
 	# Feudal: unlock Feudal units/buildings and train the three Feudal units.
 	_advance_age_public(world, PLAYER, 2)
 	assert_eq(world.get_current_age(PLAYER), &"age.feudal")
+	# Outrider is a Veteran Stable (Tier II) unit; upgrade the Feudal stable first.
+	var feudal_stable: BuildingEntity = _ensure_building(world, PLAYER, &"building.stable")
+	assert_not_null(feudal_stable, "Feudal stable exists")
+	if feudal_stable != null:
+		_upgrade_in_place(world, PLAYER, feudal_stable, &"building.stable_veteran")
 	for unit_id: StringName in [&"unit.hunter", &"unit.axeman", &"unit.outrider"]:
 		assert_true(world.is_unit_unlocked(PLAYER, unit_id), "%s unlocked in Feudal" % String(unit_id))
 		var row: Dictionary = _unit_row(unit_id)
-		var trainer: BuildingEntity = _ensure_building(world, PLAYER, row["trainer"] as StringName)
+		var trainer_base: StringName = row["trainer"] as StringName
+		var trainer: BuildingEntity = _trainer_for_unit(world, PLAYER, trainer_base, unit_id)
+		if trainer == null:
+			_ensure_building(world, PLAYER, trainer_base)
+			trainer = _trainer_for_unit(world, PLAYER, trainer_base, unit_id)
 		assert_not_null(trainer, "trainer for %s" % String(unit_id))
 		if trainer == null:
 			continue
@@ -840,15 +914,22 @@ func test_wave2_age_gating_matrix() -> void:
 		var unit_id: StringName = row["id"] as StringName
 		if row["age"] as StringName != &"age.feudal":
 			assert_false(world.is_unit_unlocked(PLAYER, unit_id), "%s still locked in Feudal" % String(unit_id))
-	# Feudal trainers reject Castle-locked recruits without spending.
+	# Feudal trainers reject Castle-locked recruits without spending. Lancer is
+	# on the Veteran Stable roster (Castle-locked); Dragoon is Elite-only, so the
+	# tier gate rejects it first with cannot_train.
 	var feudal_lock_checks: Array = [
-		[&"building.barracks", &"unit.axeman", true],
-		[&"building.stable", &"unit.dragoon", false],
-		[&"building.workshop", &"unit.scorpion", false],
-		[&"building.tavern", &"unit.assassin", false],
+		[&"building.barracks", &"unit.axeman", true, &"age_locked"],
+		[&"building.stable", &"unit.lancer", false, &"age_locked"],
+		[&"building.workshop", &"unit.scorpion", false, &"age_locked"],
+		[&"building.tavern", &"unit.assassin", false, &"age_locked"],
 	]
 	for entry: Array in feudal_lock_checks:
-		var producer: BuildingEntity = _ensure_building(world, PLAYER, entry[0] as StringName)
+		var trainer_base: StringName = entry[0] as StringName
+		var unit_id: StringName = entry[1] as StringName
+		var producer: BuildingEntity = _trainer_for_unit(world, PLAYER, trainer_base, unit_id)
+		if producer == null:
+			_ensure_building(world, PLAYER, trainer_base)
+			producer = _trainer_for_unit(world, PLAYER, trainer_base, unit_id)
 		assert_not_null(producer)
 		if producer == null:
 			continue
@@ -856,12 +937,25 @@ func test_wave2_age_gating_matrix() -> void:
 			continue
 		_top_up(world, PLAYER)
 		var before_reject: Dictionary = world.get_player_resources(PLAYER)
-		assert_eq(world.request_train(PLAYER, producer.entity_id, entry[1] as StringName), {"ok": false, "reason": &"age_locked"}, "%s locked in Feudal" % String(entry[1]))
+		assert_eq(world.request_train(PLAYER, producer.entity_id, unit_id), {"ok": false, "reason": entry[3] as StringName}, "%s locked in Feudal" % String(unit_id))
 		assert_eq(world.get_player_resources(PLAYER), before_reject, "locked train spends nothing")
-		assert_false(world.get_production_queue(producer.entity_id).has(entry[1] as StringName))
+		assert_false(world.get_production_queue(producer.entity_id).has(unit_id))
+	var veteran_stable: BuildingEntity = _first_family_building(world, PLAYER, &"building.stable")
+	assert_not_null(veteran_stable)
+	if veteran_stable != null:
+		_top_up(world, PLAYER)
+		var before_dragoon: Dictionary = world.get_player_resources(PLAYER)
+		assert_eq(world.request_train(PLAYER, veteran_stable.entity_id, &"unit.dragoon"), {"ok": false, "reason": &"cannot_train"}, "dragoon is Elite Stable only")
+		assert_eq(world.get_player_resources(PLAYER), before_dragoon)
 	# Castle: unlock Castle units/buildings; train all eight Castle units.
 	_advance_age_public(world, PLAYER, 3)
 	assert_eq(world.get_current_age(PLAYER), &"age.castle")
+	# Dragoon is Elite Stable (Tier III, Castle-unlocked): upgrade the Veteran
+	# Stable so the Castle age-lock check below tests the age gate, not the tier gate.
+	var castle_stable: BuildingEntity = _first_family_building(world, PLAYER, &"building.stable")
+	assert_not_null(castle_stable)
+	if castle_stable != null:
+		_upgrade_in_place(world, PLAYER, castle_stable, &"building.stable_elite")
 	var castle_units: Array[StringName] = [
 		&"unit.foot_knight", &"unit.templar", &"unit.cataphract", &"unit.monk",
 		&"unit.war_priest", &"unit.scorpion", &"unit.bombard", &"unit.assassin",
@@ -881,7 +975,10 @@ func test_wave2_age_gating_matrix() -> void:
 	for unit_id: StringName in [&"unit.archmage", &"unit.dragoon", &"unit.legionnaire", &"unit.warlord"]:
 		assert_false(world.is_unit_unlocked(PLAYER, unit_id), "%s still locked in Castle" % String(unit_id))
 		var trainer_id: StringName = _unit_row(unit_id)["trainer"] as StringName
-		var trainer: BuildingEntity = _ensure_building(world, PLAYER, trainer_id)
+		var trainer: BuildingEntity = _trainer_for_unit(world, PLAYER, trainer_id, unit_id)
+		if trainer == null:
+			_ensure_building(world, PLAYER, trainer_id)
+			trainer = _trainer_for_unit(world, PLAYER, trainer_id, unit_id)
 		assert_not_null(trainer)
 		if trainer == null:
 			continue
@@ -898,7 +995,11 @@ func test_wave2_age_gating_matrix() -> void:
 	for unit_id: StringName in [&"unit.archmage", &"unit.dragoon", &"unit.legionnaire", &"unit.warlord"]:
 		assert_true(world.is_unit_unlocked(PLAYER, unit_id), "%s unlocked in Imperial" % String(unit_id))
 		var row: Dictionary = _unit_row(unit_id)
-		var trainer: BuildingEntity = _ensure_building(world, PLAYER, row["trainer"] as StringName)
+		var trainer_base: StringName = row["trainer"] as StringName
+		var trainer: BuildingEntity = _trainer_for_unit(world, PLAYER, trainer_base, unit_id)
+		if trainer == null:
+			_ensure_building(world, PLAYER, trainer_base)
+			trainer = _trainer_for_unit(world, PLAYER, trainer_base, unit_id)
 		assert_not_null(trainer)
 		if trainer == null:
 			continue

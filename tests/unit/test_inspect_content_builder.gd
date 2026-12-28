@@ -122,7 +122,11 @@ func test_unit_page_combat_bonus_damage_and_training_details() -> void:
 	assert_true(str(archer.get("kicker", "")).contains("RANGED"), "archer kicker names role")
 	assert_eq(_row_value(archer, "Cost", "training"), "20 wood, 25 gold", "archer cost in canonical order")
 	assert_eq(_row_value(archer, "Train time", "training"), "12 s", "archer train time")
-	assert_eq(_row_value(archer, "Trained at", "training"), "Archery Range", "archer host building")
+	assert_eq(
+		_row_value(archer, "Trained at", "training"),
+		"Archery Range, Veteran Archery Range, Elite Archery Range",
+		"archer is listed by every tier of its training building family"
+	)
 	assert_eq(_row_value(archer, "Health", "combat"), "55", "archer HP")
 	assert_eq(_row_value(archer, "Damage type", "combat"), "Pierce", "archer damage type")
 	assert_eq(_row_value(archer, "Armor type", "combat"), "Light", "archer armor type")
@@ -236,7 +240,12 @@ func test_building_page_construction_functions_income_and_defense() -> void:
 	assert_eq(_row_value(town_center, "Health", "construction"), "1500", "Town Center HP")
 	var barracks: Dictionary = InspectContentBuilder.build({"kind": &"building", "id": &"building.barracks"})
 	var barracks_trains: String = _row_value(barracks, "Trains", "functions")
-	assert_true(barracks_trains.contains("Militia") and barracks_trains.contains("Swordsman"), "Barracks trains infantry")
+	assert_true(barracks_trains.contains("Militia") and barracks_trains.contains("Spearman"), "Tier I Barracks trains basic infantry")
+	assert_false(barracks_trains.contains("Swordsman"), "Tier I Barracks does not list Tier II infantry")
+	var elite_barracks: Dictionary = InspectContentBuilder.build({"kind": &"building", "id": &"building.barracks_elite"})
+	var elite_trains: String = _row_value(elite_barracks, "Trains", "functions")
+	assert_true(elite_trains.contains("Swordsman") and elite_trains.contains("Man-at-Arms"), "Elite Barracks trains strong infantry")
+	assert_true(_row_value(elite_barracks, "Buildable", "construction").contains("upgrade-only"), "Elite Barracks marked upgrade-only")
 	assert_false(_row_value(barracks, "Researches", "functions").is_empty(), "Barracks lists hosted technologies")
 	var upgrade: Dictionary = InspectContentBuilder.build({
 		"kind": &"building", "id": &"building.guard_tower", "upgrade_from_id": &"building.watchtower",

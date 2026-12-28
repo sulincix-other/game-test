@@ -141,7 +141,7 @@ func test_registry_loads_all_nineteen_units_with_contract_stats() -> void:
 func test_registry_loads_all_nine_buildings_with_contract_stats() -> void:
 	var buildings: Dictionary = SkirmishContentRegistry.get_building_definitions()
 	var units: Dictionary = SkirmishContentRegistry.get_unit_definitions()
-	assert_eq(buildings.size(), 40)
+	assert_eq(buildings.size(), 46)
 	for building_id: StringName in BUILDING_IDS:
 		var definition: BuildingDefinition = buildings.get(building_id)
 		assert_not_null(definition, "missing building %s" % String(building_id))
@@ -189,19 +189,30 @@ func test_registry_loads_all_nine_buildings_with_contract_stats() -> void:
 	var barracks: BuildingDefinition = buildings[&"building.barracks"]
 	assert_eq(barracks.get_cost(), {"wood": 80, "stone": 0, "gold": 0})
 	assert_eq(barracks.trains, [
-		&"unit.militia", &"unit.swordsman", &"unit.spearman",
-		&"unit.man_at_arms", &"unit.halberdier", &"unit.berserker",
-		&"unit.pikeman", &"unit.axeman",
+		&"unit.militia", &"unit.spearman", &"unit.axeman",
+	] as Array[StringName], "Tier I barracks trains only its basic melee roster")
+	assert_eq(barracks.upgrades_to, &"building.barracks_veteran")
+	assert_eq((buildings[&"building.barracks_veteran"] as BuildingDefinition).trains, [
+		&"unit.militia", &"unit.spearman", &"unit.axeman",
+		&"unit.swordsman", &"unit.pikeman", &"unit.berserker",
+	] as Array[StringName])
+	assert_eq((buildings[&"building.barracks_elite"] as BuildingDefinition).trains, [
+		&"unit.militia", &"unit.spearman", &"unit.axeman",
+		&"unit.swordsman", &"unit.pikeman", &"unit.berserker",
+		&"unit.man_at_arms", &"unit.halberdier",
 	] as Array[StringName])
 	var range_def: BuildingDefinition = buildings[&"building.archery_range"]
 	assert_eq(range_def.trains, [
-		&"unit.archer", &"unit.crossbowman", &"unit.skirmisher", &"unit.longbowman",
-		&"unit.slinger", &"unit.marksman",
+		&"unit.archer", &"unit.slinger", &"unit.skirmisher",
+	] as Array[StringName], "Tier I archery range trains only its basic ranged roster")
+	assert_eq(range_def.upgrades_to, &"building.archery_range_veteran")
+	assert_eq((buildings[&"building.archery_range_veteran"] as BuildingDefinition).trains, [
+		&"unit.archer", &"unit.slinger", &"unit.skirmisher", &"unit.crossbowman",
 	] as Array[StringName])
 	assert_eq((buildings[&"building.stable"] as BuildingDefinition).trains, [
-		&"unit.cavalry", &"unit.scout", &"unit.lancer", &"unit.war_hound",
-		&"unit.horse_archer", &"unit.outrider", &"unit.dragoon",
-	] as Array[StringName])
+		&"unit.scout", &"unit.war_hound", &"unit.cavalry",
+	] as Array[StringName], "Tier I stable trains only its basic mounted roster")
+	assert_eq((buildings[&"building.stable"] as BuildingDefinition).upgrades_to, &"building.stable_veteran")
 	assert_eq((buildings[&"building.workshop"] as BuildingDefinition).trains, [
 		&"unit.catapult", &"unit.ballista", &"unit.scorpion",
 	] as Array[StringName])
@@ -393,13 +404,22 @@ func test_fortification_buildings_match_contract_stats() -> void:
 	assert_true(watchtower.buildable)
 	assert_false(watchtower.blocks_movement)
 	assert_eq(watchtower.upgrades_to, &"building.guard_tower")
-	# All other original buildings stay plain buildable structures.
+	# Tiered production bases upgrade to their Veteran tier; all other original
+	# buildings stay plain buildable structures.
+	var tiered_targets: Dictionary = {
+		&"building.barracks": &"building.barracks_veteran",
+		&"building.archery_range": &"building.archery_range_veteran",
+		&"building.stable": &"building.stable_veteran",
+	}
 	for building_id: StringName in BUILDING_IDS:
 		if building_id == &"building.watchtower":
 			continue
 		var definition: BuildingDefinition = buildings[building_id] as BuildingDefinition
 		assert_true(definition.buildable, "%s buildable" % String(building_id))
 		assert_false(definition.blocks_movement, "%s does not block" % String(building_id))
+		if tiered_targets.has(building_id):
+			assert_eq(definition.upgrades_to, tiered_targets[building_id] as StringName, "%s tier II target" % String(building_id))
+			continue
 		assert_eq(definition.upgrades_to, &"", "%s has no upgrade" % String(building_id))
 
 

@@ -90,7 +90,7 @@ func _root_and_hall() -> Array[BuildingDefinition]:
 
 func test_shipped_building_graph_is_valid_and_complete() -> void:
 	var buildings: Dictionary = SkirmishContentRegistry.get_building_definitions()
-	assert_eq(buildings.size(), 40, "all authored buildings load")
+	assert_eq(buildings.size(), 46, "all authored buildings load")
 	var errors: PackedStringArray = SkirmishContentRegistry.get_building_prerequisite_errors(buildings)
 	assert_eq(errors, PackedStringArray(), "shipped prerequisite graph errors: %s" % str(errors))
 	assert_eq(SkirmishContentRegistry.validate_building_tree(), PackedStringArray(), "building tree errors")
@@ -122,7 +122,7 @@ func test_shipped_building_graph_is_valid_and_complete() -> void:
 			if dependent_age != null and prerequisite_age != null:
 				assert_less_equal(float(prerequisite_age.order), float(dependent_age.order), "%s prerequisite %s age order" % [String(building_id), String(prerequisite_id)])
 	assert_eq(roots, [ROOT] as Array[StringName], "town center is the only root")
-	assert_eq(role_summaries.size(), 40, "all role summaries unique")
+	assert_eq(role_summaries.size(), 46, "all role summaries unique")
 
 
 func test_specific_prerequisite_chains_match_contract() -> void:

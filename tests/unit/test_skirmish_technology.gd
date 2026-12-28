@@ -146,6 +146,28 @@ func _ensure_building(world: SkirmishWorld, player_id: int, building_id: StringN
 
 ## Public-API setup helper: tops up resources, builds required buildings for the
 ## next age, calls request_advance_age and ticks until completion.
+## Climbs [param building]'s in-place tier chain to [param target_tier] so
+## technology tests that train Tier II/III units use a high-enough tier trainer.
+func _upgrade_building_to_tier(
+	world: SkirmishWorld, player_id: int, building: BuildingEntity, target_tier: int
+) -> void:
+	var guard: int = 0
+	while building.definition != null and building.definition.tier_level < target_tier and guard < 4:
+		guard += 1
+		_top_up(world, player_id)
+		var target_id: StringName = building.definition.upgrades_to
+		assert_true(target_id != &"", "tier upgrade target exists for %s" % building.get_display_name())
+		if target_id == &"":
+			return
+		var result: Dictionary = world.request_upgrade_building(player_id, building.entity_id, target_id)
+		assert_eq(result, {"ok": true, "reason": &"ok"}, "tier upgrade to %s" % String(target_id))
+		if not bool(result.get("ok", false)):
+			return
+		var duration: float = world.get_upgrade_time(building.entity_id, target_id)
+		_simulate(world, duration + 0.2)
+		assert_eq(building.definition.building_id, target_id, "tier upgrade completed")
+
+
 func _advance_age_public(world: SkirmishWorld, player_id: int, target_order: int) -> void:
 	var guard: int = 0
 	while world.get_age_service().get_current_age_order(player_id) < target_order and guard < 4:
@@ -421,6 +443,8 @@ func test_bronze_and_iron_weapons_refresh_spawn_and_affect_combat() -> void:
 	var worker: SkirmishUnitEntity = _workers(world, PLAYER)[0]
 	var enemy_militia: SkirmishUnitEntity = _floor_units(world, ENEMY)[0]
 	var barracks: BuildingEntity = _first_building(world, PLAYER, &"building.barracks")
+	# Swordsman requires the Veteran Barracks (Tier II, Feudal-unlocked).
+	_upgrade_building_to_tier(world, PLAYER, barracks, 2)
 	assert_almost_eq(militia.get_attack_damage(), 11.0)
 	assert_almost_eq(worker.get_attack_damage(), 4.0)
 	assert_almost_eq(enemy_militia.get_attack_damage(), 11.0)
@@ -676,7 +700,16 @@ func test_conscription_training_and_drill_durations_keep_existing_queue_times() 
 	_top_up(world, PLAYER)
 	_ensure_building(world, PLAYER, &"building.barracks")
 	_ensure_building(world, PLAYER, &"building.blacksmith")
-	var barracks: BuildingEntity = _first_building(world, PLAYER, &"building.barracks")
+	var base_barracks: BuildingEntity = _first_building(world, PLAYER, &"building.barracks")
+	# Conscription requires a completed base Barracks; keep base_barracks for the
+	# tech host and train/drill Swordsmen from a second Veteran Barracks (Tier II).
+	var veteran_barracks: BuildingEntity = _complete_building(world, PLAYER, &"building.barracks", _town_center(world, PLAYER).global_position)
+	assert_not_null(veteran_barracks, "second barracks for Veteran tier")
+	if veteran_barracks == null:
+		return
+	_upgrade_building_to_tier(world, PLAYER, veteran_barracks, 2)
+	var barracks: BuildingEntity = veteran_barracks
+	assert_not_null(base_barracks, "base barracks stays for Conscription host")
 	var trained: Array[SkirmishUnitEntity] = _trained_events(world, PLAYER)
 	var sword_train: float = world.get_unit_definition(&"unit.swordsman").train_time_seconds
 	var worker_train: float = world.get_unit_definition(&"unit.worker").train_time_seconds
@@ -796,6 +829,8 @@ func test_castle_technologies_stack_with_age_perks_and_refresh() -> void:
 	assert_almost_eq(enemy_militia.get_attack_damage(), 11.0)
 	assert_almost_eq(enemy_militia.get_max_health(), 60.0)
 	# Newly trained units use the resolved stats (training speed x0.8).
+	# Swordsman and Man-at-Arms require Veteran/Elite Barracks tiers.
+	_upgrade_building_to_tier(world, PLAYER, barracks, 3)
 	var trained: Array[SkirmishUnitEntity] = _trained_events(world, PLAYER)
 	_top_up(world, PLAYER)
 	assert_eq(world.request_train(PLAYER, barracks.entity_id, &"unit.swordsman"), {"ok": true, "reason": &"ok"})
@@ -943,6 +978,8 @@ func test_imperial_age_and_technologies_stack_and_apply_to_new_spawns() -> void:
 	assert_almost_eq(enemy_militia.get_health(), 60.0 - 22.1375, 0.01, "Imperial tower fires 22.1375")
 	enemy_militia.global_position = enemy_camp.global_position
 	# New Man-at-Arms: 15 * 0.544 = 8.16s, full resolved stats on spawn.
+	# Man-at-Arms requires the Elite Barracks (Tier III, Castle/Imperial-unlocked).
+	_upgrade_building_to_tier(world, PLAYER, barracks, 3)
 	var trained: Array[SkirmishUnitEntity] = _trained_events(world, PLAYER)
 	_top_up(world, PLAYER)
 	assert_eq(world.request_train(PLAYER, barracks.entity_id, &"unit.man_at_arms"), {"ok": true, "reason": &"ok"})

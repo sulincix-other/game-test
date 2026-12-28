@@ -343,17 +343,17 @@ func test_feudal_advance_costs_timing_signals_feedback_pop_and_unlocks() -> void
 	var buildings: Array[StringName] = world.get_unlocked_building_ids(PLAYER)
 	var techs: Array[StringName] = world.get_unlocked_technology_ids(PLAYER)
 	assert_eq(units.size(), 26)
-	assert_eq(buildings.size(), 22)
+	assert_eq(buildings.size(), 25)
 	assert_eq(techs.size(), 12)
 	for unit_id: StringName in [&"unit.skirmisher", &"unit.longbowman", &"unit.scout", &"unit.war_hound", &"unit.banner_bearer", &"unit.rogue", &"unit.mercenary", &"unit.slinger", &"unit.horse_archer", &"unit.pikeman"]:
 		assert_true(world.is_unit_unlocked(PLAYER, unit_id), "Feudal unit %s" % String(unit_id))
-	for building_id: StringName in [&"building.wooden_wall", &"building.stone_wall", &"building.guard_tower", &"building.market", &"building.tavern", &"building.dock", &"building.hunting_lodge", &"building.farm", &"building.wooden_gate", &"building.stone_gate"]:
+	for building_id: StringName in [&"building.wooden_wall", &"building.stone_wall", &"building.guard_tower", &"building.market", &"building.tavern", &"building.dock", &"building.hunting_lodge", &"building.farm", &"building.wooden_gate", &"building.stone_gate", &"building.barracks_veteran", &"building.archery_range_veteran", &"building.stable_veteran"]:
 		assert_true(world.is_building_unlocked(PLAYER, building_id), "Feudal building %s" % String(building_id))
 	for tech_id: StringName in [&"tech.toolmaking", &"tech.iron_weapons", &"tech.bodkin_arrow", &"tech.scale_armor", &"tech.conscription", &"tech.chain_mail", &"tech.hunting_tactics"]:
 		assert_true(world.is_technology_unlocked(PLAYER, tech_id), "Feudal tech %s" % String(tech_id))
 	for locked_unit: StringName in [&"unit.man_at_arms", &"unit.halberdier", &"unit.berserker", &"unit.lancer", &"unit.ballista", &"unit.knight", &"unit.trebuchet", &"unit.paladin", &"unit.champion"]:
 		assert_false(world.is_unit_unlocked(PLAYER, locked_unit), "Castle unit %s still locked" % String(locked_unit))
-	for locked_building: StringName in [&"building.reinforced_wall", &"building.reinforced_gate", &"building.ballista_tower", &"building.command_post", &"building.grand_bastion", &"building.great_gate", &"building.bazaar", &"building.great_wall"]:
+	for locked_building: StringName in [&"building.reinforced_wall", &"building.reinforced_gate", &"building.ballista_tower", &"building.command_post", &"building.grand_bastion", &"building.great_gate", &"building.bazaar", &"building.great_wall", &"building.barracks_elite", &"building.archery_range_elite", &"building.stable_elite"]:
 		assert_false(world.is_building_unlocked(PLAYER, locked_building))
 	for locked_tech: StringName in [&"tech.castle_engineering", &"tech.veteran_arms", &"tech.volley_tactics", &"tech.arms_mastery", &"tech.engineering_corps", &"tech.imperial_guard", &"tech.imperial_logistics", &"tech.imperial_administration"]:
 		assert_false(world.is_technology_unlocked(PLAYER, locked_tech))
@@ -390,17 +390,14 @@ func test_age_locked_content_rejected_without_spending() -> void:
 		assert_eq(feedbacks[feedbacks.size() - 1], ["Requires Feudal Age.", true], "locked build feedback")
 	# Reinforced Wall is Castle-unlocked; age gating rejects it before placement checks.
 	assert_true(PrerequisiteFixture.placement_matches(world.can_place_building(PLAYER, &"building.reinforced_wall", blocked_spot, false), false, &"age_locked"), "reinforced wall age_locked: %s" % str(world.can_place_building(PLAYER, &"building.reinforced_wall", blocked_spot, false)))
-	# Locked training per building.
+	# Locked training per building. Tier II/III units are not yet on the Tier I
+	# rosters in Outpost (they reject as cannot_train before any age check);
+	# these entries are Tier I/untiered units gated purely by age.
 	var locked_trains: Array = [
 		[&"building.archery_range", &"unit.skirmisher", "Requires Feudal Age."],
-		[&"building.archery_range", &"unit.longbowman", "Requires Feudal Age."],
 		[&"building.stable", &"unit.scout", "Requires Feudal Age."],
 		[&"building.stable", &"unit.war_hound", "Requires Feudal Age."],
 		[&"building.healing_shrine", &"unit.banner_bearer", "Requires Feudal Age."],
-		[&"building.barracks", &"unit.man_at_arms", "Requires Castle Age."],
-		[&"building.barracks", &"unit.halberdier", "Requires Castle Age."],
-		[&"building.barracks", &"unit.berserker", "Requires Castle Age."],
-		[&"building.stable", &"unit.lancer", "Requires Castle Age."],
 		[&"building.workshop", &"unit.ballista", "Requires Castle Age."],
 	]
 	for entry: Array in locked_trains:
@@ -421,8 +418,8 @@ func test_age_locked_content_rejected_without_spending() -> void:
 	feedbacks.clear()
 	assert_eq(world.request_drill_worker(PLAYER, worker.entity_id, stable.entity_id, &"unit.scout"), {"ok": false, "reason": &"age_locked"})
 	assert_eq(feedbacks[feedbacks.size() - 1], ["Requires Feudal Age.", true])
-	assert_eq(world.can_drill_worker(PLAYER, worker.entity_id, barracks.entity_id, &"unit.man_at_arms"), {"ok": false, "reason": &"age_locked"})
-	assert_eq(world.request_drill_worker(PLAYER, worker.entity_id, barracks.entity_id, &"unit.man_at_arms"), {"ok": false, "reason": &"age_locked"})
+	assert_eq(world.can_drill_worker(PLAYER, worker.entity_id, barracks.entity_id, &"unit.axeman"), {"ok": false, "reason": &"age_locked"})
+	assert_eq(world.request_drill_worker(PLAYER, worker.entity_id, barracks.entity_id, &"unit.axeman"), {"ok": false, "reason": &"age_locked"})
 	assert_eq(world.get_player_resources(PLAYER), before_drill)
 	assert_not_null(world.get_entity_by_id(worker.entity_id))
 	assert_true(world.get_production_queue(stable.entity_id).is_empty(), "locked drill stable queue empty")
@@ -461,10 +458,10 @@ func test_age_locked_content_rejected_without_spending() -> void:
 		var wall_pos: Vector3 = _find_open_position(world, PLAYER, wall_id, camp.global_position)
 		assert_true(is_finite(wall_pos.x), "Feudal %s has a valid placement" % String(wall_id))
 	assert_true(bool(world.request_build(PLAYER, _ids([_workers(world)[0].entity_id]), &"building.wooden_wall", _find_open_position(world, PLAYER, &"building.wooden_wall", camp.global_position))["ok"]), "feudal wooden wall build accepted")
-	# Feudal units trainable from their production buildings.
+	# Feudal units trainable from their production buildings (Tier I rosters;
+	# Longbowman is now an Elite Archery Range Tier III unit).
 	var allowed_trains: Array = [
 		[&"building.archery_range", &"unit.skirmisher"],
-		[&"building.archery_range", &"unit.longbowman"],
 		[&"building.stable", &"unit.scout"],
 		[&"building.stable", &"unit.war_hound"],
 		[&"building.healing_shrine", &"unit.banner_bearer"],
@@ -490,13 +487,22 @@ func test_age_locked_content_rejected_without_spending() -> void:
 	assert_eq(world.request_upgrade_building(PLAYER, watchtower.entity_id), {"ok": false, "reason": &"age_locked"})
 	assert_eq(world.get_player_resources(PLAYER), before_ballista)
 	assert_eq(feedbacks[feedbacks.size() - 1], ["Requires Castle Age.", true])
+	# Feudal unlocks Veteran tiers: upgrade Barracks and Stable in place so their
+	# Tier II roster units can prove Castle/Imperial age locks (Berserker, Lancer).
+	for tiered_building: BuildingEntity in [barracks, stable]:
+		var tier2_id: StringName = tiered_building.definition.upgrades_to
+		_top_up(world, PLAYER)
+		assert_eq(world.request_upgrade_building(PLAYER, tiered_building.entity_id, tier2_id), {"ok": true, "reason": &"ok"}, "Feudal Veteran upgrade starts")
+		_simulate(world, world.get_upgrade_time(tiered_building.entity_id, tier2_id) + 0.2)
+		assert_eq(tiered_building.definition.building_id, tier2_id, "Veteran tier active in Feudal")
 	# Castle units and technologies remain locked during Feudal.
+	var workshop: BuildingEntity = _first_building(world, PLAYER, &"building.workshop")
 	for entry: Array in [
-		[&"building.barracks", &"unit.man_at_arms"],
-		[&"building.stable", &"unit.lancer"],
-		[&"building.workshop", &"unit.ballista"],
+		[barracks, &"unit.berserker"],
+		[stable, &"unit.lancer"],
+		[workshop, &"unit.ballista"],
 	]:
-		var castle_producer: BuildingEntity = _first_building(world, PLAYER, entry[0] as StringName)
+		var castle_producer: BuildingEntity = entry[0] as BuildingEntity
 		var before_castle_train: Dictionary = world.get_player_resources(PLAYER)
 		assert_eq(world.request_train(PLAYER, castle_producer.entity_id, entry[1] as StringName), {"ok": false, "reason": &"age_locked"})
 		assert_eq(world.get_player_resources(PLAYER), before_castle_train)
@@ -573,11 +579,11 @@ func test_castle_advance_requires_barracks_and_blacksmith_unlocks_and_perks() ->
 	var buildings: Array[StringName] = world.get_unlocked_building_ids(PLAYER)
 	var techs: Array[StringName] = world.get_unlocked_technology_ids(PLAYER)
 	assert_eq(units.size(), 52)
-	assert_eq(buildings.size(), 32)
+	assert_eq(buildings.size(), 38)
 	assert_eq(techs.size(), 17)
 	for unit_id: StringName in [&"unit.man_at_arms", &"unit.halberdier", &"unit.berserker", &"unit.lancer", &"unit.ballista", &"unit.marksman", &"unit.knight", &"unit.royal_guard", &"unit.battle_mage", &"unit.alchemist", &"unit.trebuchet", &"unit.battering_ram", &"unit.fire_thrower"]:
 		assert_true(world.is_unit_unlocked(PLAYER, unit_id), "Castle unit %s" % String(unit_id))
-	for building_id: StringName in [&"building.reinforced_wall", &"building.reinforced_gate", &"building.ballista_tower", &"building.siege_foundry", &"building.command_post", &"building.university", &"building.mill", &"building.shipyard"]:
+	for building_id: StringName in [&"building.reinforced_wall", &"building.reinforced_gate", &"building.ballista_tower", &"building.siege_foundry", &"building.command_post", &"building.university", &"building.mill", &"building.shipyard", &"building.barracks_elite", &"building.archery_range_elite", &"building.stable_elite"]:
 		assert_true(world.is_building_unlocked(PLAYER, building_id))
 	for locked_unit: StringName in [&"unit.paladin", &"unit.champion"]:
 		assert_false(world.is_unit_unlocked(PLAYER, locked_unit), "Imperial unit %s still locked" % String(locked_unit))
@@ -610,6 +616,14 @@ func test_castle_advance_requires_barracks_and_blacksmith_unlocks_and_perks() ->
 			trained.append(unit))
 	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	var barracks: BuildingEntity = _first_building(world, PLAYER, &"building.barracks")
+	# Man-at-Arms requires the Elite Barracks (Tier III); climb the per-building
+	# Veteran -> Elite chain before training the Castle unit.
+	for tier_target_id: StringName in [&"building.barracks_veteran", &"building.barracks_elite"]:
+		_top_up(world, PLAYER)
+		assert_eq(world.request_upgrade_building(PLAYER, barracks.entity_id, tier_target_id), {"ok": true, "reason": &"ok"}, "Castle tier upgrade %s" % String(tier_target_id))
+		_simulate(world, world.get_upgrade_time(barracks.entity_id, tier_target_id) + 0.2)
+		assert_eq(barracks.definition.building_id, tier_target_id, "barracks reached %s" % String(tier_target_id))
+	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	assert_eq(world.request_train(PLAYER, barracks.entity_id, &"unit.man_at_arms"), {"ok": true, "reason": &"ok"})
 	_simulate(world, world.get_unit_definition(&"unit.man_at_arms").train_time_seconds + 0.2)
 	assert_eq(trained.size(), 1)
@@ -699,7 +713,7 @@ func test_imperial_advance_requires_workshop_perks_stack_with_techs_and_refresh_
 	assert_eq(world.get_age_advance_block_reason(PLAYER), &"max_age")
 	assert_eq(world.get_unlocked_technology_ids(PLAYER).size(), 20)
 	assert_eq(world.get_unlocked_unit_ids(PLAYER).size(), 60)
-	assert_eq(world.get_unlocked_building_ids(PLAYER).size(), 36)
+	assert_eq(world.get_unlocked_building_ids(PLAYER).size(), 42)
 	assert_true(world.is_unit_unlocked(PLAYER, &"unit.paladin"))
 	assert_true(world.is_unit_unlocked(PLAYER, &"unit.champion"))
 	assert_true(world.is_building_unlocked(PLAYER, &"building.grand_bastion"))

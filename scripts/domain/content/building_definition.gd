@@ -5,6 +5,8 @@ extends ContentResource
 const VALID_DROPOFF_KINDS: Array[StringName] = [
 	&"wood", &"stone", &"gold", &"food", &"fish", &"iron", &"mana",
 ]
+const MIN_TIER_LEVEL: int = 1
+const MAX_TIER_LEVEL: int = 3
 
 @export var building_id: StringName = &""
 @export var display_name: String = ""
@@ -45,6 +47,9 @@ const VALID_DROPOFF_KINDS: Array[StringName] = [
 @export_range(0, 20, 1) var income_field_max_fields: int = 4
 ## False = upgrade-only structure (never offered for direct construction).
 @export var buildable: bool = true
+## Upgrade tier of this structure (1 = base definition, 2/3 = upgrade-only
+## tiers reached in place through [member upgrades_to]).
+@export_range(1, 3, 1) var tier_level: int = 1
 ## True for walls/gates: completed instances block unit movement.
 @export var blocks_movement: bool = false
 ## Next tier building id for the primary in-place upgrade (legacy single
@@ -133,6 +138,10 @@ func validate() -> PackedStringArray:
 	_validate_passive_income(errors)
 	if attack_damage > 0.0 and attack_range <= 0.0:
 		errors.append("attack_range must be greater than zero when attack_damage is positive.")
+	if tier_level < MIN_TIER_LEVEL or tier_level > MAX_TIER_LEVEL:
+		errors.append("tier_level must be between %d and %d." % [MIN_TIER_LEVEL, MAX_TIER_LEVEL])
+	elif tier_level > MIN_TIER_LEVEL and buildable:
+		errors.append("tier_level > 1 buildings must be upgrade-only (buildable = false).")
 	if not String(upgrades_to).strip_edges().is_empty() and upgrades_to == building_id:
 		errors.append("upgrades_to must not reference the building itself.")
 	var seen_upgrade_options: Dictionary = {}
@@ -210,6 +219,11 @@ func validate() -> PackedStringArray:
 ## True when this definition describes a worker-tended Field.
 func is_field() -> bool:
 	return field_food_capacity > 0
+
+
+## True when this definition is an upgrade-only tier above the base structure.
+func is_upgrade_tier() -> bool:
+	return tier_level > MIN_TIER_LEVEL
 
 
 ## True when the building authors a positive passive gold/food income rate.
