@@ -3,18 +3,20 @@
 Measured headless simulation, networking, pathfinding, map-prewarm and
 presentation baseline for the reference host below.
 
-> **Snapshot basis (latest — full 4×/10-map baseline):** `docs/performance/bench_latest.json`
-> and the "Full baseline — `8bf158a`" section below were measured on a clean
-> worktree at commit `8bf158a` (`/tmp/opencode/perf_full_head`) on the 4× map
-> sizes + 10 archetypes with AI-RECOVERY committed. One full benchmark run
-> (`2026-12-28T10:27:50` UTC) produced all world tick / route / network /
-> match-scene rows; a companion `PERF_MAP_ONLY=1` run on the same clean
-> `8bf158a` (`2026-12-28T10:28:54` UTC) produced canonical map prewarm/matrix
-> rows (in the full run `map_prewarm_4p` cold=450.58 ms because world_4p had
-> already populated the prepared-map cache). Commands/results are in the
-> latest section.
-> **Historical rows retained for comparison:** `39fbaf1` pre-4×-map world pass
-> (`/tmp/opencode/perf_world_head`), `26a8a8f` PERF baseline
+> **Snapshot basis (latest — `c63b690` + PERF-4X patch, clean worktree):**
+> `docs/performance/bench_latest.json` and the "Latest baseline — `c63b690` +
+> PERF-4X patch" section below were measured on clean detached worktree
+> `/tmp/opencode/perf_4x_c63` at commit `c63b690` (COMMAND-LAYER included,
+> maps/definitions untouched) with the PERF-4X working patch copied in. One
+> full benchmark run (`2026-12-28T11:38:19` UTC) produced world tick / route /
+> network / match-scene rows; a companion `PERF_MAP_ONLY=1` run on the same
+> clean worktree (`2026-12-28T11:42:08` UTC) produced canonical map
+> prewarm/matrix rows merged into the artifact. The `8bf158a` pre-command-layer
+> 4×/10-map baseline follows as the before-comparison; older rows are retained
+> as history.
+> **Historical rows retained for comparison:** `8bf158a` pre-command-layer
+> full baseline (`/tmp/opencode/perf_full_head`), `39fbaf1` pre-4×-map world
+> pass (`/tmp/opencode/perf_world_head`), `26a8a8f` PERF baseline
 > (`/tmp/opencode/perf_head`), `544bcc7` pre-map-load 4× map remeasure
 > (`/tmp/opencode/perf_map_head`), and `1622639` + MAP-LOAD-PERF
 > (`/tmp/opencode/map_perf_after`; details in `docs/integration/map_load_perf.md`).
@@ -35,9 +37,9 @@ presentation baseline for the reference host below.
 | CPU | AMD Ryzen 9 5900X 12-Core Processor (24 logical CPUs) |
 | OS / display driver | Linux / `headless` |
 | Engine | Godot 4.8-stable (official), hash `6b1d9928daae3867beddb1110a99468b4b09cf34` |
-| Measured at (UTC) | 2026-12-28T10:27:50 (full `8bf158a` 4×/10-map run); 2026-12-28T10:28:54 (map-only confirmation `8bf158a`); 2026-12-28T09:01:18 (map remeasure `544bcc7`); 2026-12-28T07:42:26 (world-pass `39fbaf1`); 2026-12-28T05:37:09 (`26a8a8f` PERF baseline) |
+| Measured at (UTC) | 2026-12-28T11:38:19 (full `c63b690`+PERF-4X patch run); 2026-12-28T11:42:08 (map-only confirmation, same clean worktree); 2026-12-28T10:27:50 (full `8bf158a` 4×/10-map before-comparison); 2026-12-28T10:28:54 (map-only confirmation `8bf158a`); 2026-12-28T09:01:18 (map remeasure `544bcc7`); 2026-12-28T07:42:26 (world-pass `39fbaf1`); 2026-12-28T05:37:09 (`26a8a8f` PERF baseline) |
 | Tick scale | 1.0 (full matrix, no scaling) |
-| Host note | Other agents were active in the main worktree; all published numbers were captured in separate clean worktrees (`/tmp/opencode/perf_full_head` at `8bf158a`, `/tmp/opencode/perf_map_head` at `544bcc7`, `/tmp/opencode/perf_world_head` at `39fbaf1`, `/tmp/opencode/perf_head` at `26a8a8f`) to avoid mid-run edits. Expect ±10–15% variance under shared load. |
+| Host note | Other agents were active in the main worktree; all published numbers were captured in separate clean worktrees (`/tmp/opencode/perf_4x_c63` at `c63b690`+PERF-4X patch, `/tmp/opencode/perf_full_head` at `8bf158a`, `/tmp/opencode/perf_map_head` at `544bcc7`, `/tmp/opencode/perf_world_head` at `39fbaf1`, `/tmp/opencode/perf_head` at `26a8a8f`) to avoid mid-run edits. Expect ±10–15% variance under shared load. |
 
 ## Commands
 
@@ -84,7 +86,110 @@ separate opt-in command with explicit gates below.
 Verdicts: `pass` only when both avg and P95 are within budget; `fail` when
 either exceeds; `unknown` for unavailable/zero-sample/report-only rows.
 
-## Full baseline — `8bf158a` (4× maps + 10 archetypes, latest)
+## Latest baseline — `c63b690` + PERF-4X patch (clean worktree)
+
+Clean detached worktree `/tmp/opencode/perf_4x_c63` at commit `c63b690`
+(COMMAND-LAYER included; no map/definition changes) with the PERF-4X working
+files copied in: `route_planner.gd`, new `route_block_mask.gd`,
+`skirmish_world.gd`, `skirmish_interest.gd`, `skirmish_view_sync.gd`. Full run
+`2026-12-28T11:38:19` UTC; companion `PERF_MAP_ONLY=1` confirmation
+`2026-12-28T11:42:08` UTC. Detailed change notes are in
+`docs/integration/perf_4x.md`.
+
+```bash
+# Full matrix on clean c63b690 + PERF-4X patch worktree
+PERF_OUT_JSON=/tmp/opencode/perf_4x_c63_patch.json \
+  /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /tmp/opencode/perf_4x_c63 \
+  --script res://tools/run_perf_benchmarks.gd
+
+# Companion canonical map prewarm/matrix rows (same clean worktree)
+PERF_MAP_ONLY=1 PERF_OUT_JSON=/tmp/opencode/perf_4x_c63_map.json \
+  /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /tmp/opencode/perf_4x_c63 \
+  --script res://tools/run_perf_benchmarks.gd
+
+# Regression gate over the updated artifact
+/home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game \
+  --script res://tools/check_perf_regression.gd
+```
+
+### Server tick and scene frame (before `8bf158a` → after `c63b690` + patch)
+
+| Scenario | Entities | Before avg / P50 / P95 / max ms | After avg / P50 / P95 / max ms | After verdict | Budget |
+|---|---|---|---|---|---|
+| `world_2p` | 316 | 6.578 / 5.444 / 6.437 / 57.876 | **5.999 / 5.240 / 6.217 / 36.393** | **pass** | 33.3 |
+| `world_4p` | 584 | 11.017 / 10.672 / 13.091 / 13.936 | **10.404 / 10.245 / 10.842 / 13.634** | **pass** | 33.3 |
+| `world_8p` | 1,130 | 28.507 / 27.718 / 31.883 / 34.570 | **27.839 / 27.122 / 29.511 / 34.485** | **pass** | 33.3 |
+| `match_scene_2p` | 170 | 32.050 / 3.048 / 8.827 / 8,143.009 | **5.103 / 3.073 / 8.985 / 34.101** | **pass** | 16.667 |
+
+- **`match_scene_2p` 8.14 s frame-35 spike fixed:** the first worker gather
+  route that used to build the 0.3 m route grid synchronously inside
+  `_tick_units` now uses an exact precomputed blocker mask built once at match
+  start (one-time configure cost; see setup note below) plus a bounded
+  unreachable-pocket partial search (`≤512` expansions, ~12–16 ms) and 0.1 m
+  chord/edge clearance sampling. Avg 32.050 → **5.103 ms**, P95 8.827 →
+  **8.985 ms**; one residual WORST frame is 34.101 ms (a valid first-route
+  frame), P95/avg remain under the 16.667 ms client budget.
+- **8p tick headroom slightly improved:** avg 28.507 → 27.839 ms, P95 31.883 →
+  **29.511 ms** (< 33.3); max 34.485 ms is still ~1.2 ms over budget for one
+  tick. 2p/4p ticks improved modestly (flat cached building OBB collision
+  checks). World setup/configure grew by the route-mask prewarm: 2p
+  setup 2,992 → 3,101 ms / configure 261 → 336 ms; 4p 3,607 → 3,786 ms /
+  configure 445 → 561 ms; 8p 7,612 → 7,956 ms / configure 869 → 1,112 ms
+  (map generation/rebuild variance contributes; 2p land mask static build
+  ~58 ms + dynamic ~3 ms, naval static ~7 ms + dynamic ~3 ms in focused probe).
+
+### Route planner, networking 8p and map rows
+
+| Metric | Before `8bf158a` | After `c63b690` + patch | Budget | Verdict |
+|---|---|---|---|---|
+| `route_planner` avg / P50 / P95 / max | 32.709 / 8.025 / 153.373 / 545.977 | **33.496 / 12.474 / 163.218 / 455.226** | 250 ms P95 | **pass** |
+| `route_planner` avg expansions / callbacks | 1,566.6 / 647,692 | **1,207.4 / 1,135,654** | — | — |
+| 8p keyframe build (all viewers) | 54.35 ms | **29.73 ms** (P95 30.11 max 30.15) | 50 ms | **pass** |
+| 8p delta build | 56.01 ms | **31.32 ms** (P95 31.92 max 32.03) | 50 ms | **pass** |
+| 8p combined frame build avg / P95 | 55.18 / 56.11 | **30.52 / 31.77** (max 32.03) | 50 ms | **pass** |
+| Max compact wire frame bytes | 1,018 B | **1,018 B** (max envelope 1,100 B; keyframe total 8,143 B) | 1,064 B | **pass** |
+| Legacy full snapshot diagnostic | 49,556 B | **49,556 B** (JSON 26,767 B; build 1.306 ms) | 16,384 B | fail (diagnostic) |
+| `map_prewarm_4p` cold / warm (map-only run) | 3,328.8 / 51.7 ms | **3,304.5 / 50.1 ms** | report-only | unknown |
+| `map_2p_mainland` gen / rebuild / total | 784.8 / 1,818.1 / 2,602.9 | **776.3 / 1,820.5 / 2,596.8 ms** | report-only | unknown |
+| `map_4p_mainland` (cached) gen / rebuild / total | 374.7 / 47.3 / 421.9 | **381.5 / 50.5 / 432.0 ms** | report-only | unknown |
+| `map_8p_mainland` gen / rebuild / total | 1,818.0 / 4,970.6 / 6,788.7 | **1,818.3 / 4,973.6 / 6,791.9 ms** | report-only | unknown |
+| `map_4p_highlands` gen / rebuild / total | 606.5 / 2,009.9 / 2,616.4 | **601.8 / 1,990.8 / 2,592.5 ms** | report-only | unknown |
+
+- **8p network build fail fixed (sharing per-frame extraction):** the runner's
+  legacy diagnostic rows `state_build_ms` (31.76 ms) and
+  `resource_collect_ms` (18.68 ms) still call the per-viewer APIs directly;
+  production `SkirmishViewSync.build_frames` now builds one shared frame
+  context (`SkirmishInterest.build_shared_context`: player/site entries, alive
+  entity records + production queues, static resource records/positions) and
+  filters per viewer for fog visibility/interest only, preserving exact
+  per-viewer state/resource records and encoded frame bytes (parity + hidden
+  enemy leak tests in `tests/integration/test_skirmish_interest_shared.gd`).
+  Keyframe/delta 54.35/56.01 → **29.73/31.32 ms**, with unchanged 1,018 B max
+  frame bytes (1,100 B envelope adds RPC variant overhead and is diagnostic;
+  the 1,064 B budget applies to compact frame bytes).
+- **Route mask exactness/quality:** `RouteBlockMask` matches
+  `is_position_blocked_for_unit(..., 0.38, &"land")` at all 211,200 authored-map
+  cell centres (focused probe) and sampled continuous points; pure planner
+  uses 0.1 m line/edge clearance now (more callbacks, max query 546 → 455 ms)
+  and a deterministic 1.4 heuristic weight (avg expansions 1,567 → 1,207).
+- **Map generation untouched:** map prewarm/matrix rows reproduced within
+  variance; canonical cold/warm rows come from the companion map-only run and
+  are merged in `docs/performance/bench_latest.json` (full-run prewarm
+  cold=450.16/warm=61.60 ms was a cache hit from world_4p).
+- **Verdicts:** all bench budgets **pass** (`world_2p/4p/8p`,
+  `match_scene_2p`, `route_planner`, compact frame bytes, 8p frame build);
+  legacy full snapshot remains an honest diagnostic fail (49,556 B vs 16 KiB).
+- **Remaining limits:** `world_8p` max tick 34.485 ms still slightly over
+  33.3 ms (P95 29.511 passes); `match_scene_2p` has one residual 34.101 ms
+  frame (P95 8.985 passes); route mask only detects enclosed goal pockets up to
+  1,024 cells (larger disconnected components can still fall back to full A*
+  up to 60,000 expansions); precomputed route prewarm adds one-time match
+  start/configure cost noted above; pre-existing unrelated failures in
+  `tests/integration/test_unit_reachability_world.gd` (`enclosed_by_walls`,
+  group arrival 3.208 > 3.2) and `test_buildings_block_units_world.gd` (group
+  arrival 3.206 > 3.2) reproduce on clean `f21a1f5` before this patch.
+
+## Historical full baseline — `8bf158a` (4× maps + 10 archetypes, pre-COMMAND-LAYER before-comparison)
 
 Clean worktree `/tmp/opencode/perf_full_head` at `8bf158a` (MAP-LOAD-PERF
 `78809ca` + AI-RECOVERY + map sheep/peak fixes committed; Command-agent main

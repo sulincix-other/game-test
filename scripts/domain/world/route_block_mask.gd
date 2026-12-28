@@ -1,0 +1,542 @@
+extends RefCounted
+## Exact precomputed blocker mask for one RoutePlanner grid + fast point queries.
+## Static terrain is rasterised once and cached across blocker versions; dynamic
+## natural-obstacle discs and building OBBs are rasterised per blocker version.
+## Values match RoutePlanner access states: 1 = passable, 2 = blocked.
+
+const PASSABLE: int = 1
+const BLOCKED: int = 2
+const SPATIAL_CELL_SIZE: float = 4.0
+const EPSILON: float = 0.00001
+const OBB_STRIDE: int = 8  # cx, cz, hx, hz, cos, sin, extent_x, extent_z
+const OBSTACLE_STRIDE: int = 3  # x, z, combined_radius
+
+var _map_def: MapDefinition = null
+var _origin: Vector2 = Vector2.ZERO
+var _cols: int = 0
+var _rows: int = 0
+var _cell_size: float = 0.3
+var _inv_cell_size: float = 1.0 / 0.3
+var _inv_spatial: float = 1.0 / SPATIAL_CELL_SIZE
+var _radius: float = 0.38
+var _domain: StringName = &"land"
+var _naval_margin: float = 0.85
+var _safe_rect: Rect2 = Rect2()
+var _static_ready: bool = false
+var _static_cells: PackedByteArray = PackedByteArray()
+var _static_active: PackedByteArray = PackedByteArray()
+var _active: PackedByteArray = PackedByteArray()
+var _cells: PackedByteArray = PackedByteArray()
+var _cells_version: int = -1
+# Terrain bbox prefilters.
+var _has_lake: bool = false
+var _lake_box: Rect2 = Rect2()
+var _pond_boxes: Array[Rect2] = []
+var _has_ocean: bool = false
+var _land_boxes: Array[Rect2] = []
+var _has_river: bool = false
+var _river_box: Rect2 = Rect2()
+var _mountain_boxes: Array[Rect2] = []
+var _mountain_centers: PackedVector2Array = PackedVector2Array()
+var _mountain_core: PackedFloat32Array = PackedFloat32Array()
+# Dynamic spatial indexes (rebuilt per version).
+var _obs_flat: PackedFloat32Array = PackedFloat32Array()
+var _obs_buckets: Dictionary = {}
+var _obb_flat: PackedFloat32Array = PackedFloat32Array()
+var _obb_buckets: Dictionary = {}
+var last_dynamic_ms: float = 0.0
+var last_static_ms: float = 0.0
+
+
+func configure(
+	map_definition: MapDefinition, bounds: Rect2, cell_size: float, inset: float,
+	radius: float, domain: StringName, naval_margin: float
+) -> void:
+	_map_def = map_definition
+	_origin = bounds.position
+	_cell_size = maxf(cell_size, 0.25)
+	_inv_cell_size = 1.0 / _cell_size
+	_cols = maxi(1, floori(bounds.size.x / _cell_size))
+	_rows = maxi(1, floori(bounds.size.y / _cell_size))
+	_radius = maxf(radius, 0.0)
+	_domain = domain
+	_naval_margin = naval_margin
+	_static_ready = false
+	_cells_version = -1
+	_safe_rect = bounds.grow(-inset)
+	_build_terrain_filters(_safe_rect)
+
+
+func _build_terrain_filters(safe_rect: Rect2) -> void:
+	_pond_boxes.clear()
+	_land_boxes.clear()
+	_mountain_boxes.clear()
+	_mountain_centers.clear()
+	_mountain_core.clear()
+	_has_lake = false
+	_has_river = false
+	_has_ocean = false
+	if _map_def == null:
+		return
+	var pad: float = 1.5
+	if _map_def.water_radius > 0.0:
+		_has_lake = true
+		var r: float = _map_def.water_radius * 1.12 + pad
+		_lake_box = Rect2(_map_def.water_center - Vector2(r, r), Vector2(r, r) * 2.0)
+	var pond_count: int = mini(_map_def.extra_water_centers.size(), _map_def.extra_water_radii.size())
+	for i: int in range(pond_count):
+		var r: float = _map_def.extra_water_radii[i] * 1.12 + pad
+		_pond_boxes.append(Rect2(_map_def.extra_water_centers[i] - Vector2(r, r), Vector2(r, r) * 2.0))
+	var land_count: int = mini(_map_def.land_centers.size(), _map_def.land_radii.size())
+	if _map_def.has_ocean():
+		_has_ocean = true
+		for i: int in range(land_count):
+			var r: float = _map_def.land_radii[i] * 1.10 + pad
+			_land_boxes.append(Rect2(_map_def.land_centers[i] - Vector2(r, r), Vector2(r, r) * 2.0))
+	var pts: PackedVector2Array = _map_def.river_points
+	if pts.size() >= 2:
+		_has_river = true
+		var extent: float = _map_def.river_width * 0.5 + 1.2
+		var min_p: Vector2 = pts[0]
+		var max_p: Vector2 = pts[0]
+		for i: int in range(1, pts.size()):
+			min_p = Vector2(minf(min_p.x, pts[i].x), minf(min_p.y, pts[i].y))
+			max_p = Vector2(maxf(max_p.x, pts[i].x), maxf(max_p.y, pts[i].y))
+		_river_box = Rect2(min_p - Vector2(extent, extent), (max_p - min_p) + Vector2(extent, extent) * 2.0)
+	var mcount: int = mini(_map_def.mountain_centers.size(), _map_def.mountain_radii.size())
+	for i: int in range(mcount):
+		var core: float = _map_def.mountain_radii[i] * TerrainShape.MOUNTAIN_CORE_FRACTION
+		var reach: float = core + _radius + pad
+		if reach < 0.0:
+			continue
+		_mountain_core.append(core)
+		_mountain_centers.append(_map_def.mountain_centers[i])
+		_mountain_boxes.append(Rect2(_map_def.mountain_centers[i] - Vector2(reach, reach), Vector2(reach, reach) * 2.0))
+
+
+func _box_has(box: Rect2, x: float, z: float) -> bool:
+	return x >= box.position.x and x <= box.end.x and z >= box.position.y and z <= box.end.y
+
+
+func terrain_blocked_at(x: float, z: float) -> bool:
+	if _map_def == null:
+		return false
+	if _domain == &"naval":
+		if _has_lake and _box_has(_lake_box, x, z) and TerrainShape.is_lake(_map_def, x, z, _naval_margin):
+			return false
+		for box: Rect2 in _pond_boxes:
+			if _box_has(box, x, z) and TerrainShape.is_pond(_map_def, x, z, _naval_margin):
+				return false
+		if _has_ocean:
+			var near_land: bool = false
+			for box: Rect2 in _land_boxes:
+				if _box_has(box, x, z):
+					near_land = true
+					break
+			if not near_land:
+				return false
+			if TerrainShape.is_ocean(_map_def, x, z, _naval_margin):
+				return false
+		return true
+	if _has_lake and _box_has(_lake_box, x, z) and TerrainShape.is_lake(_map_def, x, z, -0.25):
+		return true
+	for box: Rect2 in _pond_boxes:
+		if _box_has(box, x, z) and TerrainShape.is_pond(_map_def, x, z, -0.25):
+			return true
+	if _has_ocean:
+		var near_land: bool = false
+		for box: Rect2 in _land_boxes:
+			if _box_has(box, x, z):
+				near_land = true
+				break
+		if not near_land:
+			return true
+		if TerrainShape.is_ocean(_map_def, x, z, -0.25):
+			return true
+	if _has_river and _box_has(_river_box, x, z) and TerrainShape.is_river(_map_def, x, z, -0.25):
+		return true
+	for i: int in range(_mountain_boxes.size()):
+		if _box_has(_mountain_boxes[i], x, z):
+			var c: Vector2 = _mountain_centers[i]
+			var reach: float = _mountain_core[i] + _radius
+			var dx: float = x - c.x
+			var dz: float = z - c.y
+			if dx * dx + dz * dz <= reach * reach:
+				return true
+	return false
+
+
+func prepare_static() -> void:
+	if _static_ready:
+		return
+	var start: int = Time.get_ticks_usec()
+	_static_cells = PackedByteArray()
+	_static_cells.resize(_cols * _rows)
+	_static_cells.fill(PASSABLE)
+	_static_active = PackedByteArray()
+	_static_active.resize(_cols * _rows)
+	_static_active.fill(0)
+	if _domain == &"naval":
+		_build_static_naval()
+	elif _has_ocean:
+		_build_static_land_ocean()
+	elif _map_def != null:
+		_build_static_land_features()
+	_mark_outside_safe_rect()
+	_static_ready = true
+	last_static_ms = float(Time.get_ticks_usec() - start) / 1000.0
+
+
+func _cell_center_x(c: int) -> float:
+	return _origin.x + (float(c) + 0.5) * _cell_size
+
+
+func _cell_center_z(r: int) -> float:
+	return _origin.y + (float(r) + 0.5) * _cell_size
+
+
+func _cell_bounds_for_box(box: Rect2) -> Vector4i:
+	var c0: int = maxi(0, floori((box.position.x - _origin.x) / _cell_size))
+	var c1: int = mini(_cols - 1, floori((box.end.x - _origin.x) / _cell_size))
+	var r0: int = maxi(0, floori((box.position.y - _origin.y) / _cell_size))
+	var r1: int = mini(_rows - 1, floori((box.end.y - _origin.y) / _cell_size))
+	return Vector4i(c0, r0, c1, r1)
+
+
+func _mark_terrain_box(box: Rect2) -> void:
+	var b: Vector4i = _cell_bounds_for_box(box)
+	if b.x > b.z or b.y > b.w:
+		return
+	var a0: int = maxi(0, b.x - 1)
+	var a1: int = mini(_cols - 1, b.z + 1)
+	var r0: int = maxi(0, b.y - 1)
+	var r1: int = mini(_rows - 1, b.w + 1)
+	for r: int in range(r0, r1 + 1):
+		var row_base: int = r * _cols
+		for c: int in range(a0, a1 + 1):
+			_static_active[row_base + c] = 1
+	for r: int in range(b.y, b.w + 1):
+		var z: float = _cell_center_z(r)
+		var row_base: int = r * _cols
+		for c: int in range(b.x, b.z + 1):
+			var x: float = _cell_center_x(c)
+			if terrain_blocked_at(x, z):
+				_static_cells[row_base + c] = BLOCKED
+
+
+func _build_static_land_features() -> void:
+	if _has_lake:
+		_mark_terrain_box(_lake_box)
+	for box: Rect2 in _pond_boxes:
+		_mark_terrain_box(box)
+	for box: Rect2 in _mountain_boxes:
+		_mark_terrain_box(box)
+	if _has_river:
+		_mark_river_candidates()
+
+
+func _mark_river_candidates() -> void:
+	var pts: PackedVector2Array = _map_def.river_points
+	var reach: float = maxf(_map_def.river_width * 0.5 + 1.5, 2.0)
+	var step: float = 2.0
+	var seen := PackedByteArray()
+	seen.resize(_cols * _rows)
+	var candidates: Array[int] = []
+	for i: int in range(pts.size() - 1):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		var dist: float = a.distance_to(b)
+		var count: int = maxi(1, ceili(dist / step))
+		for s: int in range(count + 1):
+			var t: float = float(s) / float(count)
+			var p: Vector2 = a.lerp(b, t)
+			var box := Rect2(p - Vector2(reach, reach), Vector2(reach, reach) * 2.0)
+			var cb: Vector4i = _cell_bounds_for_box(box)
+			if cb.x > cb.z or cb.y > cb.w:
+				continue
+			for r: int in range(cb.y, cb.w + 1):
+				var row_base: int = r * _cols
+				for c: int in range(cb.x, cb.z + 1):
+					var idx: int = row_base + c
+					if seen[idx] != 0:
+						continue
+					seen[idx] = 1
+					candidates.append(idx)
+	for idx: int in candidates:
+		_static_active[idx] = 1
+		var r: int = idx / _cols
+		var c: int = idx % _cols
+		if terrain_blocked_at(_cell_center_x(c), _cell_center_z(r)):
+			_static_cells[idx] = BLOCKED
+
+
+func _build_static_land_ocean() -> void:
+	_static_cells.fill(BLOCKED)
+	_static_active.fill(1)
+	for box: Rect2 in _land_boxes:
+		var b: Vector4i = _cell_bounds_for_box(box)
+		if b.x > b.z or b.y > b.w:
+			continue
+		for r: int in range(b.y, b.w + 1):
+			var z: float = _cell_center_z(r)
+			var row_base: int = r * _cols
+			for c: int in range(b.x, b.z + 1):
+				var x: float = _cell_center_x(c)
+				if not terrain_blocked_at(x, z):
+					_static_cells[row_base + c] = PASSABLE
+
+
+func _build_static_naval() -> void:
+	_static_active.fill(1)
+	if _map_def == null:
+		_static_cells.fill(BLOCKED)
+		return
+	if _has_ocean:
+		_static_cells.fill(PASSABLE)
+		for box: Rect2 in _land_boxes:
+			var b: Vector4i = _cell_bounds_for_box(box)
+			if b.x > b.z or b.y > b.w:
+				continue
+			for r: int in range(b.y, b.w + 1):
+				var z: float = _cell_center_z(r)
+				var row_base: int = r * _cols
+				for c: int in range(b.x, b.z + 1):
+					var x: float = _cell_center_x(c)
+					if terrain_blocked_at(x, z):
+						_static_cells[row_base + c] = BLOCKED
+		return
+	_static_cells.fill(BLOCKED)
+	var boxes: Array[Rect2] = []
+	if _has_lake:
+		boxes.append(_lake_box)
+	boxes.append_array(_pond_boxes)
+	for box: Rect2 in boxes:
+		var b: Vector4i = _cell_bounds_for_box(box)
+		if b.x > b.z or b.y > b.w:
+			continue
+		for r: int in range(b.y, b.w + 1):
+			var z: float = _cell_center_z(r)
+			var row_base: int = r * _cols
+			for c: int in range(b.x, b.z + 1):
+				var x: float = _cell_center_x(c)
+				if not terrain_blocked_at(x, z):
+					_static_cells[row_base + c] = PASSABLE
+
+
+func _mark_outside_safe_rect() -> void:
+	var c_min: int = _cols
+	var c_max: int = -1
+	for c: int in range(_cols):
+		var cx: float = _cell_center_x(c)
+		if cx >= _safe_rect.position.x and cx < _safe_rect.end.x:
+			c_min = mini(c_min, c)
+			c_max = maxi(c_max, c)
+	var r_min: int = _rows
+	var r_max: int = -1
+	for r: int in range(_rows):
+		var cz: float = _cell_center_z(r)
+		if cz >= _safe_rect.position.y and cz < _safe_rect.end.y:
+			r_min = mini(r_min, r)
+			r_max = maxi(r_max, r)
+	if c_max < c_min or r_max < r_min:
+		_static_cells.fill(BLOCKED)
+		return
+	for r: int in range(_rows):
+		var row_base: int = r * _cols
+		if r < r_min or r > r_max:
+			for c: int in range(_cols):
+				_static_cells[row_base + c] = BLOCKED
+		else:
+			for c: int in range(c_min):
+				_static_cells[row_base + c] = BLOCKED
+			for c: int in range(c_max + 1, _cols):
+				_static_cells[row_base + c] = BLOCKED
+
+func _spatial_key(cx: int, cz: int) -> int:
+	return (cx << 16) | (cz & 0xffff)
+
+
+func _spatial_cell_range(min_x: float, min_z: float, max_x: float, max_z: float) -> Vector4i:
+	return Vector4i(
+		floori(min_x * _inv_spatial), floori(min_z * _inv_spatial),
+		floori(max_x * _inv_spatial), floori(max_z * _inv_spatial)
+	)
+
+
+func _obb_overlaps_flat(base: int, x: float, z: float, r: float) -> bool:
+	var cx: float = _obb_flat[base]
+	var cz: float = _obb_flat[base + 1]
+	var hx: float = _obb_flat[base + 2]
+	var hz: float = _obb_flat[base + 3]
+	var c: float = _obb_flat[base + 4]
+	var s: float = _obb_flat[base + 5]
+	var ext_x: float = _obb_flat[base + 6]
+	var ext_z: float = _obb_flat[base + 7]
+	if x < cx - ext_x - r or x > cx + ext_x + r or z < cz - ext_z - r or z > cz + ext_z + r:
+		return false
+	var dx: float = x - cx
+	var dz: float = z - cz
+	var lx: float = dx * c - dz * s
+	var lz: float = dx * s + dz * c
+	if r <= 0.0:
+		return absf(lx) <= hx and absf(lz) <= hz
+	var qx: float = clampf(lx, -hx, hx)
+	var qz: float = clampf(lz, -hz, hz)
+	var ox: float = lx - qx
+	var oz: float = lz - qz
+	return ox * ox + oz * oz < r * r - EPSILON * 0.001
+
+
+func matches_version(version: int) -> bool:
+	return _cells_version == version
+
+
+func get_cells(version: int, obstacle_xzr: PackedFloat32Array, obb_flat: PackedFloat32Array) -> PackedByteArray:
+	if _cells_version == version and _cells.size() > 0:
+		return _cells
+	prepare_static()
+	var start: int = Time.get_ticks_usec()
+	_cells = _static_cells.duplicate()
+	_active = _static_active.duplicate()
+	# Effective obstacle circles (obstacle radius + unit radius).
+	var count: int = obstacle_xzr.size() / 3
+	_obs_flat = PackedFloat32Array()
+	_obs_flat.resize(count * 3)
+	_obs_buckets.clear()
+	for i: int in range(count):
+		var x: float = obstacle_xzr[i * 3]
+		var z: float = obstacle_xzr[i * 3 + 1]
+		var r: float = obstacle_xzr[i * 3 + 2] + _radius
+		_obs_flat[i * 3] = x
+		_obs_flat[i * 3 + 1] = z
+		_obs_flat[i * 3 + 2] = r
+		var b: Vector4i = _spatial_cell_range(x - r, z - r, x + r, z + r)
+		for cz: int in range(b.y, b.w + 1):
+			for cx: int in range(b.x, b.z + 1):
+				var key: int = _spatial_key(cx, cz)
+				var bucket: Array = _obs_buckets.get(key, []) as Array
+				if not _obs_buckets.has(key):
+					_obs_buckets[key] = bucket
+				bucket.append(i)
+		var r_eff: float = r
+		if r_eff <= 0.0:
+			continue
+		_rasterize_circle(x, z, r_eff)
+	# Building OBBs.
+	_obb_flat = obb_flat
+	_obb_buckets.clear()
+	var obb_count: int = obb_flat.size() / OBB_STRIDE
+	for i: int in range(obb_count):
+		var base: int = i * OBB_STRIDE
+		var cx: float = obb_flat[base]
+		var cz: float = obb_flat[base + 1]
+		var ext_x: float = obb_flat[base + 6]
+		var ext_z: float = obb_flat[base + 7]
+		var b: Vector4i = _spatial_cell_range(
+			cx - ext_x - _radius, cz - ext_z - _radius,
+			cx + ext_x + _radius, cz + ext_z + _radius
+		)
+		for cz_i: int in range(b.y, b.w + 1):
+			for cx_i: int in range(b.x, b.z + 1):
+				var key: int = _spatial_key(cx_i, cz_i)
+				var bucket: Array = _obb_buckets.get(key, []) as Array
+				if not _obb_buckets.has(key):
+					_obb_buckets[key] = bucket
+				bucket.append(i)
+		_rasterize_obb(base)
+	_cells_version = version
+	last_dynamic_ms = float(Time.get_ticks_usec() - start) / 1000.0
+	return _cells
+
+
+func _rasterize_circle(x: float, z: float, r: float) -> void:
+	var c0: int = maxi(0, floori((x - r - _origin.x) / _cell_size))
+	var c1: int = mini(_cols - 1, floori((x + r - _origin.x) / _cell_size))
+	var r0: int = maxi(0, floori((z - r - _origin.y) / _cell_size))
+	var r1: int = mini(_rows - 1, floori((z + r - _origin.y) / _cell_size))
+	if c0 > c1 or r0 > r1:
+		return
+	var a0: int = maxi(0, c0 - 1)
+	var a1: int = mini(_cols - 1, c1 + 1)
+	var ar0: int = maxi(0, r0 - 1)
+	var ar1: int = mini(_rows - 1, r1 + 1)
+	for row: int in range(ar0, ar1 + 1):
+		var row_base: int = row * _cols
+		for col: int in range(a0, a1 + 1):
+			_active[row_base + col] = _active[row_base + col] | 2
+	var r_sq: float = r * r
+	for row: int in range(r0, r1 + 1):
+		var dz: float = _cell_center_z(row) - z
+		var row_base: int = row * _cols
+		for col: int in range(c0, c1 + 1):
+			var dx: float = _cell_center_x(col) - x
+			if dx * dx + dz * dz < r_sq:
+				_cells[row_base + col] = BLOCKED
+
+
+func _rasterize_obb(base: int) -> void:
+	var cx: float = _obb_flat[base]
+	var cz: float = _obb_flat[base + 1]
+	var ext_x: float = _obb_flat[base + 6]
+	var ext_z: float = _obb_flat[base + 7]
+	var c0: int = maxi(0, floori((cx - ext_x - _radius - _origin.x) / _cell_size))
+	var c1: int = mini(_cols - 1, floori((cx + ext_x + _radius - _origin.x) / _cell_size))
+	var r0: int = maxi(0, floori((cz - ext_z - _radius - _origin.y) / _cell_size))
+	var r1: int = mini(_rows - 1, floori((cz + ext_z + _radius - _origin.y) / _cell_size))
+	if c0 > c1 or r0 > r1:
+		return
+	var a0: int = maxi(0, c0 - 1)
+	var a1: int = mini(_cols - 1, c1 + 1)
+	var ar0: int = maxi(0, r0 - 1)
+	var ar1: int = mini(_rows - 1, r1 + 1)
+	for row: int in range(ar0, ar1 + 1):
+		var row_base: int = row * _cols
+		for col: int in range(a0, a1 + 1):
+			_active[row_base + col] = _active[row_base + col] | 2
+	for row: int in range(r0, r1 + 1):
+		var z: float = _cell_center_z(row)
+		var row_base: int = row * _cols
+		for col: int in range(c0, c1 + 1):
+			if _obb_overlaps_flat(base, _cell_center_x(col), z, _radius):
+				_cells[row_base + col] = BLOCKED
+
+
+func is_point_blocked(x: float, z: float) -> bool:
+	var gc: int = floori((x - _origin.x) * _inv_cell_size)
+	var gr: int = floori((z - _origin.y) * _inv_cell_size)
+	var flags: int = 3
+	if gc >= 0 and gr >= 0 and gc < _cols and gr < _rows:
+		flags = _active[gr * _cols + gc]
+	if flags == 0:
+		return false
+	if (flags & 1) != 0 and terrain_blocked_at(x, z):
+		return true
+	if (flags & 2) == 0:
+		return false
+	var cx: int = floori(x * _inv_spatial)
+	var cz: int = floori(z * _inv_spatial)
+	if not _obb_buckets.is_empty():
+		var bucket: Variant = _obb_buckets.get(_spatial_key(cx, cz))
+		if bucket != null:
+			for raw_i: Variant in bucket as Array:
+				if _obb_overlaps_flat(int(raw_i) * OBB_STRIDE, x, z, _radius):
+					return true
+	if not _obs_buckets.is_empty():
+		var max_r: float = maxf(_radius + NaturalObstacleRules.MAX_BLOCKING_RADIUS, 0.1)
+		var b := Vector4i(
+			floori((x - max_r) * _inv_spatial), floori((z - max_r) * _inv_spatial),
+			floori((x + max_r) * _inv_spatial), floori((z + max_r) * _inv_spatial)
+		)
+		for bz: int in range(b.y, b.w + 1):
+			for bx: int in range(b.x, b.z + 1):
+				var bucket: Variant = _obs_buckets.get(_spatial_key(bx, bz))
+				if bucket == null:
+					continue
+				for raw_i: Variant in bucket as Array:
+					var idx: int = int(raw_i) * 3
+					var dx: float = x - _obs_flat[idx]
+					var dz: float = z - _obs_flat[idx + 1]
+					var r: float = _obs_flat[idx + 2]
+					if dx * dx + dz * dz < r * r:
+						return true
+	return false

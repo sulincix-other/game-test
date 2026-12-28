@@ -101,11 +101,12 @@ func build_frames(
 	viewer_slots: Array[int], winner_player: int, winner_team: int, has_winner: bool
 ) -> Dictionary:
 	var frames_by_slot: Dictionary = {}
+	var shared: Dictionary = SkirmishInterest.build_shared_context(world, roster)
 	for slot: int in viewer_slots:
 		if slot <= 0:
 			continue
 		var frames: Array[Dictionary] = _build_slot_frames(
-			slot, seq, tick, elapsed, world, roster, winner_player, winner_team, has_winner
+			slot, seq, tick, elapsed, world, roster, winner_player, winner_team, has_winner, shared
 		)
 		if not frames.is_empty():
 			frames_by_slot[slot] = frames
@@ -114,10 +115,11 @@ func build_frames(
 
 func _build_slot_frames(
 	slot: int, seq: int, tick: int, elapsed: float, world: SkirmishWorld,
-	roster: MatchRoster, winner_player: int, winner_team: int, has_winner: bool
+	roster: MatchRoster, winner_player: int, winner_team: int, has_winner: bool,
+	shared: Dictionary = {}
 ) -> Array[Dictionary]:
 	var viewer: Dictionary = _ensure_viewer(slot)
-	var state: Dictionary = SkirmishInterest.build_state(world, roster, slot)
+	var state: Dictionary = SkirmishInterest.build_state(world, roster, slot, shared)
 	var force_full: bool = _should_keyframe(viewer, seq)
 	var base_state: Dictionary = {} if force_full else (viewer["acked_state"] as Dictionary)
 	var base_seq: int = 0 if force_full else int(viewer["acked_seq"])
@@ -130,13 +132,13 @@ func _build_slot_frames(
 		"base_seq": base_seq, "winner_player": winner_player,
 		"winner_team": winner_team, "has_winner": has_winner, "territory": territory,
 	}
-	_fill_resource_ops(viewer, world, slot, state, meta, force_full)
+	_fill_resource_ops(viewer, world, slot, state, meta, force_full, shared)
 	var envelopes: Array[Dictionary] = SkirmishWire.encode(meta, state, base_state)
 	if envelopes.is_empty() and not force_full:
 		# Delta unexpectedly oversized: fall back to a keyframe.
 		force_full = true
 		meta["base_seq"] = 0
-		_fill_resource_ops(viewer, world, slot, state, meta, true)
+		_fill_resource_ops(viewer, world, slot, state, meta, true, shared)
 		envelopes = SkirmishWire.encode(meta, state, {})
 	if envelopes.is_empty():
 		return envelopes
@@ -194,9 +196,9 @@ func _store_history(viewer: Dictionary, seq: int, state: Dictionary) -> void:
 
 func _fill_resource_ops(
 	viewer: Dictionary, world: SkirmishWorld, slot: int, state: Dictionary,
-	meta: Dictionary, keyframe: bool
+	meta: Dictionary, keyframe: bool, shared: Dictionary = {}
 ) -> void:
-	var allowed: Array[Dictionary] = SkirmishInterest.collect_resource_records(world, slot)
+	var allowed: Array[Dictionary] = SkirmishInterest.collect_resource_records(world, slot, shared)
 	var sent: Dictionary = viewer["res_sent"] as Dictionary
 	# 1. Removals: nodes previously sent that are no longer allowed/alive.
 	var removals: Array[int] = []

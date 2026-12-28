@@ -18,13 +18,18 @@ extends RefCounted
 const DEFAULT_CELL_SIZE: float = 0.8
 const MAX_EXPANSIONS: int = 60000
 const NEAREST_CELL_SEARCH_RADIUS: int = 24
-const LINE_STEP: float = 0.2
+const LINE_STEP: float = 0.1
 const SQRT2: float = 1.41421356237
 const OCTILE_TIE: float = SQRT2 - 1.0
 ## Bounded suboptimal A*: the octile heuristic is inflated slightly so routes
 ## stay near-shortest (all edges remain continuous-clear verified) while
 ## expanding far fewer cells on obstacle-dense maps. Deterministic.
-const HEURISTIC_WEIGHT: float = 1.2
+const HEURISTIC_WEIGHT: float = 1.4
+## Tiny enclosed goal pockets are detected before full A* so unreachable
+## worker targets (e.g. a tree inside a sealed forest cell) return a short
+## deterministic partial route instead of expanding the whole map.
+const POCKET_PROBE_LIMIT: int = 1024
+const UNREACHABLE_PARTIAL_EXPANSIONS: int = 512
 
 const DIRS: Array[Vector2i] = [
 	Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1),
@@ -54,10 +59,22 @@ var _is_blocked: Callable = Callable()
 var last_expansions: int = 0
 var last_edge_checks: int = 0
 var callback_evaluations: int = 0
+var max_expansions: int = MAX_EXPANSIONS
 var _heap_idx: PackedInt32Array = PackedInt32Array()
 var _heap_f: PackedFloat32Array = PackedFloat32Array()
 var _heap_h: PackedFloat32Array = PackedFloat32Array()
 var _heap_len: int = 0
+## Generation-stamped A* scratch arrays avoid clearing 0.8 MB per query.
+var _g_gen: PackedInt32Array = PackedInt32Array()
+var _g_score: PackedFloat32Array = PackedFloat32Array()
+var _came_gen: PackedInt32Array = PackedInt32Array()
+var _came_from: PackedInt32Array = PackedInt32Array()
+var _closed_gen: PackedInt32Array = PackedInt32Array()
+var _search_gen: int = 0
+var _cells_precomputed: bool = false
+var _flood_gen: PackedInt32Array = PackedInt32Array()
+var _flood_stack: PackedInt32Array = PackedInt32Array()
+var _flood_search_gen: int = 0
 
 
 func configure(radius: float, domain: StringName, is_blocked: Callable) -> void:
@@ -79,7 +96,8 @@ func ensure_grid(
 	version: int,
 	bounds: Rect2,
 	cell_size: float = DEFAULT_CELL_SIZE,
-	inset: float = 0.3
+	inset: float = 0.3,
+	precomputed_blocked: PackedByteArray = PackedByteArray()
 ) -> void:
 	if _version == version and _cols > 0 and _rows > 0:
 		return
@@ -89,13 +107,38 @@ func ensure_grid(
 	_inset = maxf(inset, 0.0)
 	_cols = maxi(1, floori(bounds.size.x / _cell_size))
 	_rows = maxi(1, floori(bounds.size.y / _cell_size))
-	_blocked = PackedByteArray()
-	_blocked.resize(_cols * _rows)
-	_blocked.fill(_ACCESS_UNKNOWN)
+	_cells_precomputed = precomputed_blocked.size() == _cols * _rows
+	if _cells_precomputed:
+		_blocked = precomputed_blocked
+	else:
+		_blocked = PackedByteArray()
+		_blocked.resize(_cols * _rows)
+		_blocked.fill(_ACCESS_UNKNOWN)
 	_edge_state = PackedByteArray()
 	_edge_state.resize(_cols * _rows)
 	_edge_state.fill(0)
 	_safe_rect = bounds.grow(-_inset)
+	if _g_gen.size() != _cols * _rows:
+		_flood_gen = PackedInt32Array()
+		_flood_gen.resize(_cols * _rows)
+		_flood_gen.fill(0)
+		_flood_stack = PackedInt32Array()
+		_flood_stack.resize(POCKET_PROBE_LIMIT + 2)
+		_flood_search_gen = 0
+		_g_gen = PackedInt32Array()
+		_g_gen.resize(_cols * _rows)
+		_g_gen.fill(0)
+		_g_score = PackedFloat32Array()
+		_g_score.resize(_cols * _rows)
+		_came_gen = PackedInt32Array()
+		_came_gen.resize(_cols * _rows)
+		_came_gen.fill(0)
+		_came_from = PackedInt32Array()
+		_came_from.resize(_cols * _rows)
+		_closed_gen = PackedInt32Array()
+		_closed_gen.resize(_cols * _rows)
+		_closed_gen.fill(0)
+		_search_gen = 0
 
 
 func get_cell_size() -> float:
@@ -228,7 +271,10 @@ func find_path(from: Vector2, to: Vector2) -> Dictionary:
 	if goal_cell.x < 0:
 		return {"ok": false, "no_path": true, "adjusted": true, "target": Vector3(to.x, 0.0, to.y), "waypoints": [] as Array[Vector3]}
 	var desired_cell: Vector2i = world_to_cell(to)
-	var astar: Dictionary = _astar(start_cell, goal_cell, desired_cell)
+	var expansion_limit: int = maxi(max_expansions, 1)
+	if _goal_in_tiny_closed_pocket(start_cell, goal_cell):
+		expansion_limit = mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS)
+	var astar: Dictionary = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
 	var cells: Array[Vector2i] = astar.get("cells", [] as Array[Vector2i]) as Array[Vector2i]
 	if cells.is_empty():
 		return {"ok": false, "no_path": true, "adjusted": true, "target": Vector3(to.x, 0.0, to.y), "waypoints": [] as Array[Vector3]}
@@ -276,26 +322,90 @@ func _cell_inside(cell: Vector2i) -> bool:
 	return cell.x >= 0 and cell.y >= 0 and cell.x < _cols and cell.y < _rows
 
 
-func _astar(start: Vector2i, goal: Vector2i, desired_cell: Vector2i) -> Dictionary:
+func _goal_in_tiny_closed_pocket(start_cell: Vector2i, goal_cell: Vector2i) -> bool:
+	var cols: int = _cols
+	var rows: int = _rows
+	var start_index: int = start_cell.y * cols + start_cell.x
+	var goal_index: int = goal_cell.y * cols + goal_cell.x
+	_flood_search_gen += 1
+	if _flood_search_gen >= 2147483000:
+		_flood_gen.fill(0)
+		_flood_search_gen = 1
+	var gen: int = _flood_search_gen
+	var tail: int = 1
+	var head: int = 0
+	_flood_gen[goal_index] = gen
+	_flood_stack[0] = goal_index
+	var precomputed: bool = _cells_precomputed
+	while head < tail:
+		var current: int = _flood_stack[head]
+		head += 1
+		if current == start_index:
+			return false
+		var cx: int = current % cols
+		var cy: int = current / cols
+		if cx > 0:
+			var n: int = current - 1
+			if _flood_gen[n] != gen and _flood_passable(n, cx - 1, cy, precomputed):
+				if tail > POCKET_PROBE_LIMIT:
+					return false
+				_flood_gen[n] = gen
+				_flood_stack[tail] = n
+				tail += 1
+		if cx + 1 < cols:
+			var n: int = current + 1
+			if _flood_gen[n] != gen and _flood_passable(n, cx + 1, cy, precomputed):
+				if tail > POCKET_PROBE_LIMIT:
+					return false
+				_flood_gen[n] = gen
+				_flood_stack[tail] = n
+				tail += 1
+		if cy > 0:
+			var n: int = current - cols
+			if _flood_gen[n] != gen and _flood_passable(n, cx, cy - 1, precomputed):
+				if tail > POCKET_PROBE_LIMIT:
+					return false
+				_flood_gen[n] = gen
+				_flood_stack[tail] = n
+				tail += 1
+		if cy + 1 < rows:
+			var n: int = current + cols
+			if _flood_gen[n] != gen and _flood_passable(n, cx, cy + 1, precomputed):
+				if tail > POCKET_PROBE_LIMIT:
+					return false
+				_flood_gen[n] = gen
+				_flood_stack[tail] = n
+				tail += 1
+	return true
+
+
+func _flood_passable(index: int, cell_x: int, cell_y: int, precomputed: bool) -> bool:
+	if precomputed:
+		return _blocked[index] == _ACCESS_PASSABLE
+	return _cell_passable_index_or_blocked(index, cell_x, cell_y)
+
+
+func _astar(
+	start: Vector2i, goal: Vector2i, desired_cell: Vector2i, expansion_limit: int = MAX_EXPANSIONS
+) -> Dictionary:
 	var cols: int = _cols
 	var rows: int = _rows
 	var size: int = cols * rows
 	var start_index: int = start.y * cols + start.x
 	var goal_index: int = goal.y * cols + goal.x
-	var g_score := PackedFloat32Array()
-	g_score.resize(size)
-	g_score.fill(INF)
-	var came_from := PackedInt32Array()
-	came_from.resize(size)
-	came_from.fill(-1)
-	var closed := PackedByteArray()
-	closed.resize(size)
-	closed.fill(0)
+	_search_gen += 1
+	if _search_gen >= 2147483000:
+		_g_gen.fill(0)
+		_came_gen.fill(0)
+		_closed_gen.fill(0)
+		_search_gen = 1
+	var gen: int = _search_gen
 	_heap_idx.resize(size)
 	_heap_f.resize(size)
 	_heap_h.resize(size)
 	_heap_len = 0
-	g_score[start_index] = 0.0
+	_g_gen[start_index] = gen
+	_g_score[start_index] = 0.0
 	var start_h: float = _heuristic(start, goal) * HEURISTIC_WEIGHT
 	_heap_push(start_index, start_h, start_h)
 	var expansions: int = 0
@@ -306,11 +416,12 @@ func _astar(start: Vector2i, goal: Vector2i, desired_cell: Vector2i) -> Dictiona
 	var goal_y: int = goal.y
 	var desired_x: int = desired_cell.x
 	var desired_y: int = desired_cell.y
-	while _heap_len > 0 and expansions < MAX_EXPANSIONS:
+	var blocked: PackedByteArray = _blocked
+	while _heap_len > 0 and expansions < expansion_limit:
 		var current: int = _heap_pop()
-		if closed[current] != 0:
+		if _closed_gen[current] == gen:
 			continue
-		closed[current] = 1
+		_closed_gen[current] = gen
 		expansions += 1
 		if current == goal_index:
 			found = true
@@ -323,7 +434,7 @@ func _astar(start: Vector2i, goal: Vector2i, desired_cell: Vector2i) -> Dictiona
 		if d_sq < best_distance:
 			best_distance = d_sq
 			best_index = current
-		var current_g: float = g_score[current]
+		var current_g: float = _g_score[current]
 		for raw_dir: Vector2i in DIRS:
 			var dx: int = raw_dir.x
 			var dy: int = raw_dir.y
@@ -332,33 +443,39 @@ func _astar(start: Vector2i, goal: Vector2i, desired_cell: Vector2i) -> Dictiona
 			if nx < 0 or ny < 0 or nx >= cols or ny >= rows:
 				continue
 			var next_index: int = ny * cols + nx
-			var next_state: int = _blocked[next_index]
-			if next_state == _ACCESS_UNKNOWN:
-				if not _cell_passable_index(next_index, Vector2i(nx, ny)):
-					next_state = _ACCESS_BLOCKED
+			if blocked[next_index] != _ACCESS_PASSABLE:
+				if blocked[next_index] == _ACCESS_UNKNOWN:
+					if not _cell_passable_index(next_index, Vector2i(nx, ny)):
+						continue
 				else:
-					next_state = _ACCESS_PASSABLE
-			if next_state != _ACCESS_PASSABLE:
-				continue
+					continue
 			var diagonal: bool = dx != 0 and dy != 0
 			if diagonal:
-				# No corner cutting through blocked cardinal neighbours.
 				var side_x_index: int = current_y * cols + nx
+				if blocked[side_x_index] != _ACCESS_PASSABLE:
+					if blocked[side_x_index] == _ACCESS_UNKNOWN and _cell_passable_index(side_x_index, Vector2i(nx, current_y)):
+						pass
+					else:
+						continue
 				var side_y_index: int = next_index - dx
-				if not _cell_passable_index_or_blocked(side_x_index, nx, current_y):
-					continue
-				if not _cell_passable_index_or_blocked(side_y_index, current_x, ny):
-					continue
-			if closed[next_index] != 0:
+				if blocked[side_y_index] != _ACCESS_PASSABLE:
+					if blocked[side_y_index] == _ACCESS_UNKNOWN and _cell_passable_index(side_y_index, Vector2i(current_x, ny)):
+						pass
+					else:
+						continue
+			if _closed_gen[next_index] == gen:
 				continue
 			if not _edge_is_clear_idx(current_x, current_y, nx, ny, dx, dy):
 				continue
 			var step_cost: float = SQRT2 if diagonal else 1.0
 			var tentative: float = current_g + step_cost
-			if tentative >= g_score[next_index]:
+			var old_g: float = _g_score[next_index] if _g_gen[next_index] == gen else INF
+			if tentative >= old_g:
 				continue
-			g_score[next_index] = tentative
-			came_from[next_index] = current
+			_g_gen[next_index] = gen
+			_g_score[next_index] = tentative
+			_came_gen[next_index] = gen
+			_came_from[next_index] = current
 			var hx: int = nx - goal_x
 			var hy: int = ny - goal_y
 			if hx < 0:
@@ -373,10 +490,14 @@ func _astar(start: Vector2i, goal: Vector2i, desired_cell: Vector2i) -> Dictiona
 	var safety: int = 0
 	while cursor != -1 and safety <= size:
 		safety += 1
-		cells.push_front(Vector2i(cursor % cols, cursor / cols))
+		cells.append(Vector2i(cursor % cols, cursor / cols))
 		if cursor == start_index:
 			break
-		cursor = came_from[cursor]
+		if _came_gen[cursor] != gen:
+			cursor = -1
+			break
+		cursor = _came_from[cursor]
+	cells.reverse()
 	if cells.is_empty() or cells[0] != start:
 		cells.clear()
 	return {"cells": cells, "partial": not found}

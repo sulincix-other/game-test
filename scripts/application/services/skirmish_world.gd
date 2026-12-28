@@ -134,6 +134,7 @@ const FORMATION_SPACING: float = 1.15
 ## RTS command layer: pending queue depth per unit (current order is separate).
 const ORDER_QUEUE_LIMIT: int = 8
 ## Under-attack alerts: per (player, area cell) suppression window in seconds.
+const RouteBlockMask = preload("res://scripts/domain/world/route_block_mask.gd")
 const UNDER_ATTACK_ALERT_COOLDOWN: float = 6.0
 const UNDER_ATTACK_ALERT_CELL_SIZE: float = 10.0
 ## Battle Realms-style drill: converting an existing Worker is cheaper/faster.
@@ -344,6 +345,14 @@ var _route_blocker_version: int = 0
 var _wall_blocker_cache: Array[BuildingEntity] = []
 var _building_blocker_cache: Array[BuildingEntity] = []
 var _wall_blocker_cache_version: int = -1
+## Flattened cached OBB data for fast collision + route mask rasterisation.
+var _wall_blocker_obbs: PackedFloat32Array = PackedFloat32Array()
+var _building_blocker_obbs: PackedFloat32Array = PackedFloat32Array()
+var _all_blocker_obbs: PackedFloat32Array = PackedFloat32Array()
+## Exact precomputed route masks per planner key + cached natural obstacle data.
+var _route_block_masks: Dictionary = {}
+var _route_obstacle_flat: PackedFloat32Array = PackedFloat32Array()
+var _route_obstacle_flat_version: int = -1
 ## unit entity_id -> cached attack-route approach state.
 var _attack_route_targets: Dictionary = {}
 ## RTS command layer: unit entity_id -> OrderQueue of pending Shift orders.
@@ -454,6 +463,10 @@ func configure(
 	roster: MatchRoster = null
 ) -> void:
 	_map = map
+	_route_block_masks.clear()
+	_route_planners.clear()
+	_route_obstacle_flat_version = -1
+	_wall_blocker_cache_version = -1
 	_territory_options.clear()
 	_combat_options.clear()
 	_resources_gathered.clear()
@@ -851,6 +864,7 @@ func start_match() -> void:
 	_setup_territory()
 	_spawn_relic_pickups()
 	_setup_visibility()
+	_prewarm_route_blockers()
 	_refresh_eliminations_and_victory()
 
 
@@ -3008,22 +3022,73 @@ func _route_cache_key(prefix: String, from: Vector2, to: Vector2, radius: float,
 func _get_route_planner(radius: float, domain: StringName) -> RoutePlanner:
 	var safe_radius: float = maxf(radius, 0.0)
 	var key: String = "%s:%.2f" % [String(domain), safe_radius]
+	var mask: RouteBlockMask = _ensure_route_block_mask(key, safe_radius, domain)
 	var planner: RoutePlanner = _route_planners.get(key) as RoutePlanner
 	if planner == null:
 		planner = RoutePlanner.new()
-		planner.configure(
-			safe_radius, domain,
-			Callable(self, "_is_route_point_blocked").bind(safe_radius, domain)
-		)
+		planner.configure(safe_radius, domain, Callable(mask, "is_point_blocked"))
 		_route_planners[key] = planner
+	var cells: PackedByteArray = _refresh_route_block_mask(
+		mask, safe_radius, domain
+	)
 	planner.ensure_grid(
-		_route_blocker_version, get_bounds(), ROUTE_CELL_SIZE, MOVE_BOUNDS_INSET
+		_route_blocker_version, get_bounds(), ROUTE_CELL_SIZE, MOVE_BOUNDS_INSET, cells
 	)
 	return planner
 
 
+func _ensure_route_block_mask(key: String, radius: float, domain: StringName) -> RouteBlockMask:
+	var mask: RouteBlockMask = _route_block_masks.get(key) as RouteBlockMask
+	if mask == null:
+		mask = RouteBlockMask.new()
+		mask.configure(
+			get_map_definition(), get_bounds(), ROUTE_CELL_SIZE, MOVE_BOUNDS_INSET,
+			radius, domain, SHIP_WATER_MARGIN
+		)
+		_route_block_masks[key] = mask
+	return mask
+
+
+func _refresh_route_block_mask(
+	mask: RouteBlockMask, _radius: float, _domain: StringName
+) -> PackedByteArray:
+	_ensure_building_blocker_caches()
+	_ensure_route_obstacle_flat()
+	return mask.get_cells(_route_blocker_version, _route_obstacle_flat, _all_blocker_obbs)
+
+
+func _ensure_route_obstacle_flat() -> void:
+	if _route_obstacle_flat_version == _route_blocker_version:
+		return
+	_route_obstacle_flat_version = _route_blocker_version
+	_route_obstacle_flat = PackedFloat32Array()
+	for raw_id: Variant in _natural_obstacle_cells.keys():
+		var node_id: int = int(raw_id)
+		var entity: Node3D = _entities.get(node_id) as Node3D
+		if entity == null or not is_instance_valid(entity) or not (entity is ResourceNodeEntity):
+			continue
+		var node: ResourceNodeEntity = entity as ResourceNodeEntity
+		if not node.blocks_land_movement():
+			continue
+		var obstacle_radius: float = node.get_blocking_radius()
+		if obstacle_radius <= 0.0:
+			continue
+		_route_obstacle_flat.append(node.global_position.x)
+		_route_obstacle_flat.append(node.global_position.z)
+		_route_obstacle_flat.append(obstacle_radius)
+
+
 func _is_route_point_blocked(x: float, z: float, radius: float, domain: StringName) -> bool:
 	return is_position_blocked_for_unit(x, z, radius, domain)
+
+
+## Builds static terrain masks and the initial dynamic blocker grid at match
+## start so the first AI/order route never pays grid construction in a tick.
+func _prewarm_route_blockers() -> void:
+	if get_bounds().size.x <= 0.0 or get_bounds().size.y <= 0.0:
+		return
+	_get_route_planner(UNIT_BODY_RADIUS, &"land")
+	_get_route_planner(UNIT_BODY_RADIUS, &"naval")
 
 
 ## Plans a route for one body radius and movement domain. Never mutates state.
@@ -7648,7 +7713,7 @@ func _find_nearest_hostile_unit(
 ## handled by is_position_blocked_by_building.
 func is_position_blocked_by_wall(x: float, z: float, radius: float = UNIT_BODY_RADIUS) -> bool:
 	_ensure_building_blocker_caches()
-	return _blocked_by_building_list(_wall_blocker_cache, x, z, radius)
+	return _blocked_by_obb_flat(_wall_blocker_obbs, x, z, radius)
 
 
 ## True when a unit body overlaps a completed solid ordinary land building
@@ -7658,26 +7723,67 @@ func is_position_blocked_by_building(
 	x: float, z: float, radius: float = UNIT_BODY_RADIUS
 ) -> bool:
 	_ensure_building_blocker_caches()
-	return _blocked_by_building_list(_building_blocker_cache, x, z, radius)
+	return _blocked_by_obb_flat(_building_blocker_obbs, x, z, radius)
 
 
-func _blocked_by_building_list(
-	buildings: Array[BuildingEntity], x: float, z: float, radius: float
-) -> bool:
+## Exact circle/point vs flattened OBB cache (stride 8: cx, cz, hx, hz,
+## cos, sin, aabb_extent_x, aabb_extent_z); matches FootprintCollision.
+func _blocked_by_obb_flat(obbs: PackedFloat32Array, x: float, z: float, radius: float) -> bool:
 	if not is_finite(x) or not is_finite(z):
 		return true
-	var point := Vector2(x, z)
+	if obbs.is_empty():
+		return false
 	var safe_radius: float = maxf(radius, 0.0)
-	for building: BuildingEntity in buildings:
-		if not is_instance_valid(building):
-			continue
-		var obb: Dictionary = get_building_obb(building)
-		if safe_radius <= 0.0:
-			if FootprintCollision.point_in_obb(obb, point, 0.0):
-				return true
-		elif FootprintCollision.circle_overlap(obb, point, safe_radius):
-			return true
+	var total: int = obbs.size()
+	var i: int = 0
+	while i < total:
+		var cx: float = obbs[i]
+		var cz: float = obbs[i + 1]
+		var ext_x: float = obbs[i + 6]
+		var ext_z: float = obbs[i + 7]
+		if (
+			x >= cx - ext_x - safe_radius and x <= cx + ext_x + safe_radius
+			and z >= cz - ext_z - safe_radius and z <= cz + ext_z + safe_radius
+		):
+			var hx: float = obbs[i + 2]
+			var hz: float = obbs[i + 3]
+			var c: float = obbs[i + 4]
+			var s: float = obbs[i + 5]
+			var dx: float = x - cx
+			var dz: float = z - cz
+			var lx: float = dx * c - dz * s
+			var lz: float = dx * s + dz * c
+			if safe_radius <= 0.0:
+				if absf(lx) <= hx and absf(lz) <= hz:
+					return true
+			else:
+				var qx: float = clampf(lx, -hx, hx)
+				var qz: float = clampf(lz, -hz, hz)
+				var ox: float = lx - qx
+				var oz: float = lz - qz
+				if ox * ox + oz * oz < safe_radius * safe_radius - FootprintCollision.EPSILON * 0.001:
+					return true
+		i += 8
 	return false
+
+
+func _append_building_obb(flat: PackedFloat32Array, building: BuildingEntity) -> void:
+	var footprint: Vector2 = building.definition.footprint if building.definition != null else Vector2(2.2, 2.2)
+	var yaw: float = building.get_yaw()
+	var angle: float = yaw if is_finite(yaw) else 0.0
+	var c: float = cos(angle)
+	var s: float = sin(angle)
+	var half: Vector2 = Vector2(absf(footprint.x), absf(footprint.y)) * 0.5
+	var ac: float = absf(c)
+	var as_: float = absf(s)
+	flat.append(building.global_position.x)
+	flat.append(building.global_position.z)
+	flat.append(half.x)
+	flat.append(half.y)
+	flat.append(c)
+	flat.append(s)
+	flat.append(half.x * ac + half.y * as_)
+	flat.append(half.x * as_ + half.y * ac)
 
 
 func _ensure_building_blocker_caches() -> void:
@@ -7689,6 +7795,8 @@ func _ensure_building_blocker_caches() -> void:
 func _rebuild_wall_blocker_cache() -> void:
 	_wall_blocker_cache.clear()
 	_building_blocker_cache.clear()
+	_wall_blocker_obbs = PackedFloat32Array()
+	_building_blocker_obbs = PackedFloat32Array()
 	_wall_blocker_cache_version = _route_blocker_version
 	for entity: Node3D in _entities.values():
 		if not (entity is BuildingEntity):
@@ -7709,8 +7817,12 @@ func _rebuild_wall_blocker_cache() -> void:
 			):
 				continue
 			_wall_blocker_cache.append(building)
+			_append_building_obb(_wall_blocker_obbs, building)
 		elif _definition_blocks_land_units(definition):
 			_building_blocker_cache.append(building)
+			_append_building_obb(_building_blocker_obbs, building)
+	_all_blocker_obbs = _wall_blocker_obbs.duplicate()
+	_all_blocker_obbs.append_array(_building_blocker_obbs)
 
 
 ## Unified movement blocker for [param domain]: land units are blocked by
