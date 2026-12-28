@@ -10,7 +10,7 @@ const WORLD_SIGNAL_HOOKS: Array[StringName] = [
 	&"match_ended", &"capture_site_owner_changed", &"feedback", &"hero_died",
 	&"player_eliminated", &"unit_trained", &"research_started", &"age_advance_started",
 	&"gate_state_changed", &"hero_skill_used", &"hero_mount_changed", &"hero_spawned",
-	&"entity_removed",
+	&"entity_removed", &"under_attack_alert",
 ]
 const WATER_ARCHETYPE_LEVEL: float = 1.0
 const WATER_FEATURE_LEVEL: float = 0.8
@@ -243,6 +243,14 @@ func _on_world_age_advanced(player_id: int, _previous_age_id: StringName, _new_a
 		return
 	if _service.play_cue(AudioCueService.CUE_AGE_ADVANCED):
 		_service._apply_topic_audio_effects(AudioCueService.EMITTER_TOPIC_AGE, {"player_id": _local_id()})
+
+
+func _on_world_under_attack_alert(
+	player_id: int, _entity_id: int, position: Vector3, _severity: StringName
+) -> void:
+	if not _active() or player_id != _local_id():
+		return
+	_service.play_cue(AudioCueService.CUE_UNDER_ATTACK, position if position.is_finite() else null)
 
 
 func _on_world_research_completed(player_id: int, _tech_id: StringName) -> void:

@@ -9,11 +9,33 @@ extends RefCounted
 static func execute(world: SkirmishWorld, slot: int, action: StringName, params: Dictionary) -> bool:
 	match action:
 		&"move":
-			return world.request_move(slot, params["entity_ids"] as Array[int], params["destination"] as Vector3)
+			return world.request_move(
+				slot, params["entity_ids"] as Array[int], params["destination"] as Vector3,
+				params.get("formation", &"") as StringName, bool(params.get("queued", false))
+			)
 		&"stop":
 			return world.request_stop(slot, params["entity_ids"] as Array[int])
 		&"attack":
-			return world.request_attack(slot, params["unit_ids"] as Array[int], int(params["target_entity_id"]))
+			return world.request_attack(
+				slot, params["unit_ids"] as Array[int], int(params["target_entity_id"]),
+				bool(params.get("queued", false))
+			)
+		&"attack_move":
+			return world.request_attack_move(
+				slot, params["unit_ids"] as Array[int], params["destination"] as Vector3,
+				params.get("formation", &"") as StringName, bool(params.get("queued", false))
+			)
+		&"patrol":
+			return world.request_patrol(
+				slot, params["unit_ids"] as Array[int], params["destination"] as Vector3,
+				params.get("formation", &"") as StringName, bool(params.get("queued", false))
+			)
+		&"cancel_queued_order":
+			return world.cancel_queued_order(
+				slot, params["unit_ids"] as Array[int], int(params.get("index", -1))
+			)
+		&"clear_order_queue":
+			return world.clear_order_queue(slot, params["unit_ids"] as Array[int])
 		&"gather":
 			return world.request_gather(slot, params["worker_ids"] as Array[int], int(params["node_entity_id"]))
 		&"build":

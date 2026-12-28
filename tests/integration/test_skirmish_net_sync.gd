@@ -975,6 +975,10 @@ func test_extended_command_codec_matrix() -> void:
 		"recall_hero": {},
 		"hero_toggle_mount": {},
 		"garrison_alarm": {"building_ids": [3], "force": 1},
+		"attack_move": {"unit_ids": [1], "destination": Vector3(5, 0, 5), "formation": "wedge", "queued": true},
+		"patrol": {"unit_ids": [1], "destination": Vector3(6, 0, 6), "formation": "line", "queued": false},
+		"cancel_queued_order": {"unit_ids": [1], "index": 1},
+		"clear_order_queue": {"unit_ids": [1]},
 	}
 	for action_name: Variant in SkirmishCommandCodec.action_names():
 		var action: String = String(action_name)
@@ -1005,6 +1009,10 @@ func test_extended_command_codec_matrix() -> void:
 		{"request_id": 1, "action": "set_rally", "building_ids": [3], "position": Vector3(NAN, 0, 0)},
 		{"request_id": 1, "action": "move_livestock", "sheep_ids": [9], "destination": Vector3.ZERO, "extra": 1},
 		{"request_id": 1, "action": "embark", "ship_entity_id": 0, "unit_entity_id": 1},
+		{"request_id": 1, "action": "attack_move", "unit_ids": [1], "destination": Vector3.ZERO, "formation": "bogus"},
+		{"request_id": 1, "action": "patrol", "unit_ids": [1], "destination": Vector3.ZERO, "queued": 1},
+		{"request_id": 1, "action": "cancel_queued_order", "unit_ids": [1], "index": 32},
+		{"request_id": 1, "action": "attack_move", "unit_ids": [1], "destination": Vector3.ZERO, "player_id": 2},
 		{"request_id": 1, "action": "unknown_action"},
 	]
 	for request: Dictionary in invalid:

@@ -3,12 +3,20 @@ extends "res://tests/framework/test_case.gd"
 
 
 func test_formations_validate_and_normalize() -> void:
-	assert_eq(FormationRules.FORMATIONS, [&"line", &"wedge", &"shield_wall", &"loose"] as Array[StringName])
+	assert_eq(FormationRules.FORMATIONS, [&"line", &"column", &"wedge", &"shield_wall", &"loose"] as Array[StringName])
 	for formation: StringName in FormationRules.FORMATIONS:
 		assert_true(FormationRules.is_valid(formation))
 		assert_eq(FormationRules.normalize(formation), formation)
-	assert_false(FormationRules.is_valid(&"column"))
-	assert_eq(FormationRules.normalize(&"column"), &"line")
+	assert_eq(FormationRules.VALID_FORMATIONS, [&"line", &"column", &"wedge", &"loose"] as Array[StringName])
+	assert_true(FormationRules.is_valid(&"column"))
+	assert_eq(FormationRules.normalize(&"column"), &"column")
+	assert_eq(FormationRules.get_display_name(&"column"), "Column")
+	var column_mods: Dictionary = FormationRules.get_modifiers(&"column")
+	assert_almost_eq(float(column_mods["move_speed_multiplier"]), 1.0)
+	assert_almost_eq(float(column_mods["armor_multiplier"]), 1.0)
+	assert_almost_eq(float(column_mods["damage_multiplier"]), 1.0)
+	assert_false(FormationRules.is_valid(&"bogus"))
+	assert_eq(FormationRules.normalize(&"bogus"), &"line")
 	assert_eq(FormationRules.normalize(&""), &"line")
 	assert_eq(FormationRules.get_display_name(&"shield_wall"), "Shield Wall")
 	assert_eq(FormationRules.get_display_name(&"unknown"), "Line")
@@ -137,3 +145,49 @@ func test_compute_slots_rotate_with_facing_and_spacing() -> void:
 	var wedge_east_repeat: Array[Vector3] = FormationRules.compute_slots(&"wedge", 3, east, 2.0)
 	for index: int in range(3):
 		assert_almost_eq(wedge_east[index].distance_to(wedge_east_repeat[index]), 0.0, 0.0001, "slots are deterministic")
+
+
+func test_column_slots_are_two_files_behind_leader_and_unique() -> void:
+	var forward := Vector3(0.0, 0.0, -1.0)
+	var column: Array[Vector3] = FormationRules.compute_slots(&"column", 5, forward, 1.2)
+	assert_eq(column.size(), 5)
+	var unique: Dictionary = {}
+	for slot: Vector3 in column:
+		unique[Vector3i(roundi(slot.x * 100.0), 0, roundi(slot.z * 100.0))] = true
+	assert_eq(unique.size(), 5, "column slots are unique")
+	assert_almost_eq(absf(column[0].x), 0.6, 0.0001, "two files at half spacing")
+	assert_almost_eq(absf(column[1].x), 0.6, 0.0001)
+	assert_almost_eq(column[0].z, column[1].z, 0.0001, "front pair in one rank")
+	assert_almost_eq(column[2].z, 1.2, 0.0001, "second rank one spacing behind")
+	assert_almost_eq(column[4].z, 2.4, 0.0001, "third rank two spacings behind")
+	assert_almost_eq(FormationRules.compute_slots(&"column", 1, forward).size(), 1)
+	assert_eq(FormationRules.compute_slots(&"column", 1, forward)[0], Vector3.ZERO)
+
+
+func test_plan_slots_deterministic_by_id_and_fallback() -> void:
+	var origin := Vector3(10.0, 2.5, -4.0)
+	var facing := Vector3(1.0, 0.0, 0.0)
+	var planned: Dictionary = FormationRules.plan_slots([7, 3, 5] as Array[int], origin, facing, &"wedge")
+	assert_eq(planned.size(), 3)
+	var reversed: Dictionary = FormationRules.plan_slots([5, 7, 3] as Array[int], origin, facing, &"wedge")
+	assert_eq(planned, reversed, "slot assignment does not depend on input order")
+	assert_true(planned.has(3) and planned.has(5) and planned.has(7))
+	assert_almost_eq((planned[3] as Vector3).y, 2.5, 0.0001, "origin Y preserved")
+	var offsets: Array[Vector3] = FormationRules.compute_slots(&"wedge", 3, facing)
+	assert_almost_eq((planned[3] as Vector3).distance_to(origin + offsets[0]), 0.0, 0.0001, "lowest id leads")
+	assert_almost_eq((planned[5] as Vector3).distance_to(origin + offsets[1]), 0.0, 0.0001)
+	assert_almost_eq((planned[7] as Vector3).distance_to(origin + offsets[2]), 0.0, 0.0001)
+	var no_overlap: Dictionary = FormationRules.plan_slots([1, 2, 3, 4, 5, 6] as Array[int], origin, Vector3.FORWARD, &"line")
+	var seen: Dictionary = {}
+	for id: int in [1, 2, 3, 4, 5, 6]:
+		var key: Vector3i = Vector3i(roundi((no_overlap[id] as Vector3).x * 100.0), roundi((no_overlap[id] as Vector3).y * 100.0), roundi((no_overlap[id] as Vector3).z * 100.0))
+		assert_false(seen.has(key), "plan_slots never assigns duplicate slots")
+		seen[key] = true
+	var fallback: Dictionary = FormationRules.plan_slots([2] as Array[int], origin, facing, &"bogus")
+	var line: Dictionary = FormationRules.plan_slots([2] as Array[int], origin, facing, &"line")
+	assert_eq(fallback, line, "unknown formation falls back to line")
+	assert_eq((FormationRules.plan_slots([] as Array[int], origin, facing, &"line") as Dictionary).size(), 0)
+	assert_eq((FormationRules.plan_slots([0, -2] as Array[int], origin, facing, &"line") as Dictionary).size(), 0)
+	assert_eq((FormationRules.plan_slots([1, 1, 2] as Array[int], origin, facing, &"line") as Dictionary).size(), 2, "duplicate ids collapse")
+	assert_eq((FormationRules.plan_slots([1] as Array[int], Vector3(NAN, 0.0, 0.0), facing, &"line") as Dictionary).size(), 0)
+	assert_eq(FormationRules.get_command_formation_ids(), [&"line", &"column", &"wedge", &"loose"] as Array[StringName])

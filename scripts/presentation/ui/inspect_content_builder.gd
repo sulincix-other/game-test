@@ -27,7 +27,7 @@ const ROLE_DESCRIPTIONS: Dictionary = {
 	&"cavalry": "Fast mounted fighter that flanks ranged units, siege engines and exposed workers.",
 	&"siege": "Siege engine built to break fortifications, walls and buildings from long range.",
 	&"support": "Support unit that heals, converts or aids nearby allies.",
-	&"naval": "Warship that fights on water, escorts fishing boats and controls the shoreline.",
+	&"naval": "Naval vessel that patrols water, escorts fishing boats and controls the shoreline.",
 }
 const HERO_CLASS_DESCRIPTIONS: Dictionary = {
 	&"knight": "Durable front-line champion with strong melee staying power.",
@@ -214,6 +214,9 @@ static func _train_host_names(unit_id: StringName) -> Array[String]:
 static func _unit_summary(definition: UnitDefinition) -> String:
 	var role: StringName = definition.role
 	var text: String = str(ROLE_DESCRIPTIONS.get(role, "A %s unit." % String(role)))
+	var special_summary: String = InspectTransportInfo.summary_text(definition)
+	if not special_summary.is_empty():
+		text = special_summary
 	var owner_nation: NationDefinition = NationRegistry.get_item_owner_nation(definition.unit_id)
 	if owner_nation != null:
 		text += " Unique to %s." % InspectContentFormat.owner_nation_name(definition.unit_id)
@@ -251,6 +254,7 @@ static func _unit_extra_sections(definition: UnitDefinition, target: Dictionary)
 		stat_rows.append(_row("Build power", "Cannot construct"))
 	if definition.movement_domain == &"naval":
 		stat_rows.append(_row("Movement domain", "Naval (water only)"))
+	stat_rows.append_array(InspectTransportInfo.transport_stat_rows(definition))
 	if definition.trade_gold_per_second > 0.0:
 		stat_rows.append(_row("Trade income", "+%s gold /s" % InspectContentFormat.fmt(definition.trade_gold_per_second),
 			PassiveIncomeRules.describe_condition(definition.trade_income_condition)))
@@ -305,6 +309,8 @@ static func _build_unit(unit_id: StringName, target: Dictionary) -> Dictionary:
 		sections.append(selection_section)
 	var cost: Dictionary = InspectContentFormat.effective_cost(target, definition.get_cost())
 	var role_label: String = str(ROLE_LABELS.get(definition.role, String(definition.role).capitalize()))
+	if InspectTransportInfo.is_transport_like(definition):
+		role_label = "Transport"
 	var domain_label: String = "Naval" if definition.movement_domain == &"naval" else "Land"
 	var train_rows: Array[Dictionary] = [
 		_row("Cost", InspectContentFormat.format_cost(cost), "", cost),
@@ -321,6 +327,8 @@ static func _build_unit(unit_id: StringName, target: Dictionary) -> Dictionary:
 		definition.max_health, definition.attack_damage, definition.damage_type, definition.armor_type,
 		definition.attack_range, definition.attack_interval, definition.move_speed, definition.vision_range
 	)
+	if definition.attack_damage <= 0.0:
+		combat_rows = InspectTransportInfo.unarmed_combat_rows(definition)
 	if not definition.tags.is_empty():
 		var tag_names: Array[String] = []
 		for tag: StringName in definition.tags:

@@ -33,6 +33,7 @@ var _selection_box: Control = null
 var _last_click_entity: Variant = null
 var _last_click_time_ms: int = -100000
 var _hotkeys: SkirmishSelectionHotkeys = SkirmishSelectionHotkeys.new()
+var _command_input: SkirmishCommandInput = SkirmishCommandInput.new()
 
 
 func configure(
@@ -61,6 +62,7 @@ func set_commands_enabled(enabled: bool) -> void:
 	_commands_enabled = enabled
 	if not enabled:
 		_reset_box_state()
+		_command_input.cancel()
 		if _build_placer != null and _build_placer.is_wall_drag_tracking():
 			_build_placer.cancel_wall_drag()
 
@@ -99,6 +101,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mouse_event.button_index == MOUSE_BUTTON_LEFT:
 			var additive: bool = Input.is_action_pressed("add_to_selection") or mouse_event.shift_pressed
 			if mouse_event.pressed:
+				if is_command_mode() and not is_build_mode():
+					handle_command_mode_click(mouse_event.position, mouse_event.shift_pressed)
+					_consume_event()
+					return
 				handle_select_press(mouse_event.position, additive)
 				_consume_event()
 				return
@@ -107,7 +113,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_consume_event()
 				return
 	if event.is_action_pressed("cancel_action"):
-		if is_build_mode():
+		if is_command_mode():
+			cancel_command_mode()
+			_consume_event()
+		elif is_build_mode():
 			handle_cancel()
 			_consume_event()
 		return
@@ -123,7 +132,23 @@ func _unhandled_input(event: InputEvent) -> void:
 		_consume_event()
 		return
 	if event.is_action_pressed("command"):
-		handle_command(_screen_position_from_event(event))
+		if is_command_mode():
+			cancel_command_mode()
+			feedback.emit("Cancelled.", false)
+			_consume_event()
+			return
+		var queued_click: bool = (
+			(event is InputEventWithModifiers) and (event as InputEventWithModifiers).shift_pressed
+		) or Input.is_action_pressed("queue_order")
+		handle_command(_screen_position_from_event(event), queued_click)
+		_consume_event()
+		return
+	if event.is_action_pressed("attack_move"):
+		begin_command_mode(SkirmishCommandInput.MODE_ATTACK_MOVE)
+		_consume_event()
+		return
+	if event.is_action_pressed("patrol"):
+		begin_command_mode(SkirmishCommandInput.MODE_PATROL)
 		_consume_event()
 		return
 	if event.is_action_pressed("stop"):
@@ -141,6 +166,9 @@ func _unhandled_input(event: InputEvent) -> void:
 func handle_select(screen_position: Vector2, additive: bool = false) -> void:
 	if not _commands_enabled:
 		return
+	if is_command_mode() and not is_build_mode():
+		handle_command_mode_click(screen_position, additive)
+		return
 	if is_build_mode():
 		_confirm_placement(screen_position)
 		return
@@ -150,6 +178,9 @@ func handle_select(screen_position: Vector2, additive: bool = false) -> void:
 ## Left button pressed on world ground: start a potential box-selection drag.
 func handle_select_press(screen_position: Vector2, additive: bool = false) -> void:
 	if not _commands_enabled:
+		return
+	if is_command_mode() and not is_build_mode():
+		handle_command_mode_click(screen_position, additive)
 		return
 	if is_build_mode():
 		if _begin_wall_drag_press(screen_position, additive):
@@ -337,17 +368,79 @@ func handle_cancel() -> void:
 		_build_placer.cancel()
 
 
+# --- Command-layer cursor modes (attack-move / patrol) ----------------------
+
+func is_command_mode() -> bool:
+	return _command_input.is_active()
+
+
+func get_command_mode() -> StringName:
+	return _command_input.get_mode()
+
+
+func get_command_mode_hint() -> String:
+	return _command_input.get_hint_text()
+
+
+func get_command_mode_color() -> Color:
+	return _command_input.get_cursor_color()
+
+
+## Enters the one-shot attack-move or patrol cursor mode (R / P hotkeys or the
+## HUD Orders tab). Own units must be selected.
+func begin_command_mode(mode: StringName) -> bool:
+	if not _commands_enabled or _selection == null or not SkirmishCommandInput.MODES.has(mode):
+		return false
+	var ids: Array[int] = _selection.get_owned_unit_ids(_local_player_id)
+	if ids.is_empty():
+		feedback.emit("Select your own units first.", true)
+		return false
+	if is_build_mode() and _build_placer != null:
+		_build_placer.cancel()
+	_reset_box_state()
+	_command_input.begin(mode)
+	feedback.emit(_command_input.get_hint_text(), false)
+	return true
+
+
+func cancel_command_mode() -> void:
+	_command_input.cancel()
+
+
+## Left-click while a command mode is active: issues the one-shot order at the
+## ground point. Shift (or [param queued]) appends it to the order queue.
+func handle_command_mode_click(screen_position: Vector2, queued: bool = false) -> bool:
+	if not _commands_enabled or _selection == null or not _command_input.is_active():
+		return false
+	var ids: Array[int] = _selection.get_owned_unit_ids(_local_player_id)
+	var destination: Dictionary = _pick_ground(screen_position)
+	if not bool(destination.get("hit", false)):
+		_command_input.cancel()
+		feedback.emit("Cannot target there.", true)
+		return false
+	var append: bool = queued or Input.is_action_pressed("queue_order")
+	var result: Dictionary = _command_input.issue(
+		_world, _local_player_id, ids, destination.get("position", Vector3.ZERO) as Vector3, append
+	)
+	feedback.emit(str(result.get("message", "")), bool(result.get("is_error", false)))
+	return bool(result.get("ok", false))
+
+
 # --- Contextual right click --------------------------------------------------
 
 ## Right-click: cancel build mode, or issue gather / deliver / field / build /
 ## attack / move orders for selected own units. With no own units selected, own
 ## buildings instead receive a rally-point order on the ground under the cursor.
-func handle_command(screen_position: Vector2) -> void:
+func handle_command(screen_position: Vector2, queued: bool = false) -> void:
 	if not _commands_enabled:
+		return
+	if is_command_mode():
+		cancel_command_mode()
 		return
 	if is_build_mode():
 		_build_placer.cancel()
 		return
+	queued = queued or Input.is_action_pressed("queue_order")
 	if _selection == null:
 		return
 	var own_units: Array = _selection.get_owned_units(_local_player_id)
@@ -358,7 +451,7 @@ func handle_command(screen_position: Vector2) -> void:
 	var unit_ids: Array[int] = SkirmishSelection.collect_entity_ids(own_units)
 	var sheep_ids: Array[int] = SkirmishSelection.collect_entity_ids(own_sheep)
 	if own_units.is_empty() and sheep_ids.is_empty():
-		if _try_command_building_rally(screen_position):
+		if SkirmishOrderRequests.try_command_building_rally(self, screen_position):
 			return
 		feedback.emit("Select your own units first.", true)
 		return
@@ -369,7 +462,7 @@ func handle_command(screen_position: Vector2) -> void:
 	if target != null:
 		target_kind = StringName(target.get_entity_kind())
 		target_owner = int(target.owner_player_id)
-	if _try_command_transport(screen_position, own_units, target, target_kind, target_owner):
+	if SkirmishOrderRequests.try_command_transport(self, screen_position, own_units, target, target_kind, target_owner):
 		return
 	if target != null:
 		if target_kind == &"resource_node" and not worker_ids.is_empty():
@@ -380,18 +473,18 @@ func handle_command(screen_position: Vector2) -> void:
 					if SkirmishLivestockInput.request_carry_sheep(_world, _local_player_id, worker_ids, int(target.entity_id)):
 						feedback.emit("Workers sent to carry the sheep.", false)
 				else:
-					_request_gather(worker_ids, target)
+					SkirmishOrderRequests.request_gather(self, worker_ids, target)
 			else:
-				_request_gather(worker_ids, target)
+				SkirmishOrderRequests.request_gather(self, worker_ids, target)
 			return
 		if not own_units.is_empty() and target_owner != 0 and target_owner != _local_player_id:
 			# Own Priests convert an enemy land unit; other selected units still attack.
-			if _request_conversion(own_units, target, target_kind):
-				var attack_ids: Array[int] = _non_converter_ids(own_units)
+			if SkirmishOrderRequests.request_conversion(self, own_units, target, target_kind):
+				var attack_ids: Array[int] = SkirmishOrderRequests.non_converter_ids(own_units)
 				if not attack_ids.is_empty():
-					_request_attack(attack_ids, target)
+					SkirmishOrderRequests.request_attack(self, attack_ids, target, queued)
 				return
-			_request_attack(unit_ids, target)
+			SkirmishOrderRequests.request_attack(self, unit_ids, target, queued)
 			return
 		if (
 			target_kind == &"building"
@@ -401,7 +494,7 @@ func handle_command(screen_position: Vector2) -> void:
 			and bool(target.call("is_field"))
 			and not worker_ids.is_empty()
 		):
-			_request_work_field(worker_ids, target)
+			SkirmishOrderRequests.request_work_field(self, worker_ids, target)
 			return
 		if (
 			target_kind == &"building"
@@ -409,7 +502,7 @@ func handle_command(screen_position: Vector2) -> void:
 			and not bool(target.is_constructed())
 			and not worker_ids.is_empty()
 		):
-			_request_assign_build(worker_ids, target)
+			SkirmishOrderRequests.request_assign_build(self, worker_ids, target)
 			return
 		# Completed own drop-off (Campfire, Resource Camp, Dock, ...) + Workers:
 		# deliver whatever they carry there (the world rejects empty cargo).
@@ -420,7 +513,7 @@ func handle_command(screen_position: Vector2) -> void:
 			and not worker_ids.is_empty()
 			and SkirmishOrderRouter.is_dropoff_building(target)
 		):
-			_request_deliver_resources(worker_ids, target)
+			SkirmishOrderRequests.request_deliver_resources(self, worker_ids, target)
 			return
 	# Otherwise move toward the ground point (or the clicked entity's ground spot).
 	var destination: Dictionary = _pick_ground(screen_position)
@@ -435,7 +528,7 @@ func handle_command(screen_position: Vector2) -> void:
 		feedback.emit("Cannot move there.", true)
 		return
 	if not unit_ids.is_empty():
-		_request_move(unit_ids, move_position)
+		SkirmishOrderRequests.request_move(self, unit_ids, move_position, queued)
 	if not sheep_ids.is_empty():
 		if not _world_has("request_move_livestock"):
 			if unit_ids.is_empty():
@@ -713,170 +806,8 @@ func pick_entity(screen_position: Vector2) -> Variant:
 
 
 # --- Order helpers -----------------------------------------------------------
-
-func _request_gather(worker_ids: Array[int], node: Variant) -> void:
-	if not _world_has("request_gather"):
-		feedback.emit("Skirmish world is not ready.", true)
-		return
-	if not _is_entity_visible(node):
-		feedback.emit("Target is hidden by fog of war.", true)
-		return
-	var ok: bool = bool(_world.call("request_gather", _local_player_id, worker_ids, int(node.entity_id)))
-	if ok:
-		feedback.emit("Workers sent to gather %s." % String(node.get_display_name()), false)
-	else:
-		feedback.emit("Those Workers cannot gather there.", true)
-
-
-## Asks the world to convert [param target] with every selected, living, ready
-## own Priest. Returns true when at least one channel was accepted.
-func _request_conversion(own_units: Array, target: Variant, target_kind: StringName) -> bool:
-	if target_kind != &"unit" or not _world_has("request_convert_unit"):
-		return false
-	if target == null or not is_instance_valid(target):
-		return false
-	if target.has_method("is_alive") and not bool(target.call("is_alive")):
-		return false
-	var target_owner: int = int(target.get("owner_player_id"))
-	if target_owner == 0 or target_owner == _local_player_id:
-		return false
-	var target_id: int = int(target.get("entity_id"))
-	var accepted: bool = false
-	for unit: Variant in own_units:
-		if unit == null or not is_instance_valid(unit):
-			continue
-		var definition: Variant = unit.get("definition")
-		if definition == null or not bool(definition.get("can_convert")):
-			continue
-		if unit.has_method("is_alive") and not bool(unit.call("is_alive")):
-			continue
-		var unit_id: int = int(unit.get("entity_id"))
-		if _world_has("is_priest_channeling") and bool(_world.call("is_priest_channeling", unit_id)):
-			continue
-		if (
-			_world_has("get_priest_cooldown_remaining")
-			and float(_world.call("get_priest_cooldown_remaining", unit_id)) > 0.0
-		):
-			continue
-		if bool(_world.call("request_convert_unit", _local_player_id, unit_id, target_id)):
-			accepted = true
-	return accepted
-
-
-func _non_converter_ids(own_units: Array) -> Array[int]:
-	var result: Array[int] = []
-	for unit: Variant in own_units:
-		if unit == null or not is_instance_valid(unit):
-			continue
-		var definition: Variant = unit.get("definition")
-		if definition != null and bool(definition.get("can_convert")):
-			continue
-		result.append(int(unit.get("entity_id")))
-	return result
-
-
-func _request_attack(unit_ids: Array[int], target: Variant) -> void:
-	if not _world_has("request_attack"):
-		feedback.emit("Skirmish world is not ready.", true)
-		return
-	if not _is_entity_visible(target):
-		feedback.emit("Target is hidden by fog of war.", true)
-		return
-	var ok: bool = bool(_world.call("request_attack", _local_player_id, unit_ids, int(target.entity_id)))
-	if ok:
-		feedback.emit("Attacking %s!" % String(target.get_display_name()), false)
-	else:
-		feedback.emit("Cannot attack %s." % String(target.get_display_name()), true)
-
-
-func _request_assign_build(worker_ids: Array[int], building: Variant) -> void:
-	if not _world_has("request_assign_build"):
-		feedback.emit("Skirmish world is not ready.", true)
-		return
-	var ok: bool = bool(_world.call("request_assign_build", _local_player_id, worker_ids, int(building.entity_id)))
-	if ok:
-		feedback.emit("Workers assigned to build %s." % String(building.get_display_name()), false)
-	else:
-		feedback.emit("Those Workers cannot build there.", true)
-
-
-func _request_work_field(worker_ids: Array[int], building: Variant) -> void:
-	if not _world_has("request_work_field"):
-		feedback.emit("Skirmish world is not ready.", true)
-		return
-	var ok: bool = bool(_world.call("request_work_field", _local_player_id, worker_ids, int(building.entity_id)))
-	if ok:
-		feedback.emit("Workers sent to tend the %s." % String(building.get_display_name()), false)
-	else:
-		feedback.emit("Those Workers cannot tend that field.", true)
-
-
-func _try_command_transport(
-	screen_position: Vector2, own_units: Array, target: Variant,
-	target_kind: StringName, target_owner: int
-) -> bool:
-	if not _world_has("request_embark_unit") or not _world_has("request_ship_landing"):
-		return false
-	var ground: Dictionary = {}
-	if target == null or (target_kind != &"unit" and target_kind != &"building"):
-		ground = _pick_ground(screen_position)
-	return SkirmishTransportInput.try_command(
-		_world, _local_player_id, own_units, target, target_kind, target_owner, ground
-	)
-
-
-## No own units selected: right-click ground sets the rally point of every
-## selected own building (the world validates ownership/construction/production
-## and reports why non-production buildings are rejected). Returns false when no
-## own building is selected so the caller keeps its "select units" feedback.
-func _try_command_building_rally(screen_position: Vector2) -> bool:
-	var own_buildings: Array = _selection.get_owned_buildings(_local_player_id)
-	if own_buildings.is_empty():
-		return false
-	if not _world_has("request_set_rally_point"):
-		feedback.emit("Skirmish world is not ready.", true)
-		return true
-	var destination: Dictionary = _pick_ground(screen_position)
-	if not bool(destination.get("hit", false)):
-		feedback.emit("Cannot set a rally point there.", true)
-		return true
-	var building_ids: Array[int] = SkirmishSelection.collect_entity_ids(own_buildings)
-	var position: Vector3 = destination.get("position", Vector3.ZERO) as Vector3
-	var raw: Variant = _world.call("request_set_rally_point", _local_player_id, building_ids, position)
-	var result: Dictionary = raw as Dictionary if raw is Dictionary else {}
-	var ok: bool = bool(result.get("ok", false))
-	var message: String = str(result.get("message", "")).strip_edges()
-	if message.is_empty():
-		message = "Rally point set." if ok else "Cannot set a rally point there."
-	feedback.emit(message, not ok)
-	return true
-
-
-func _request_deliver_resources(worker_ids: Array[int], building: Variant) -> void:
-	if not _world_has("request_deliver_resources"):
-		feedback.emit("Skirmish world is not ready.", true)
-		return
-	var raw: Variant = _world.call(
-		"request_deliver_resources", _local_player_id, worker_ids, int(building.entity_id)
-	)
-	var result: Dictionary = raw as Dictionary if raw is Dictionary else {}
-	var ok: bool = bool(result.get("ok", false))
-	var message: String = str(result.get("message", "")).strip_edges()
-	if message.is_empty():
-		message = "Workers delivering resources." if ok else "Those Workers cannot deliver there."
-	feedback.emit(message, not ok)
-
-
-func _request_move(unit_ids: Array[int], destination: Vector3) -> void:
-	if not _world_has("request_move"):
-		feedback.emit("Skirmish world is not ready.", true)
-		return
-	var ok: bool = bool(_world.call("request_move", _local_player_id, unit_ids, destination))
-	if ok:
-		feedback.emit("Moving.", false)
-	else:
-		feedback.emit("Cannot move there — outside the valley.", true)
-
+# Contextual request helpers live in SkirmishOrderRequests (line-budget split);
+# call sites below delegate with `self`.
 
 # --- Internals ---------------------------------------------------------------
 

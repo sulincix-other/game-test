@@ -51,6 +51,7 @@ const ACTION_SPECS: Array[Dictionary] = [
 	{"action": &"force_gather", "label": "Force gather", "group": GROUP_SELECTION},
 	{"action": &"queue_order", "label": "Queue order", "group": GROUP_SELECTION},
 	{"action": &"attack_move", "label": "Attack-move", "group": GROUP_SELECTION},
+	{"action": &"patrol", "label": "Patrol", "group": GROUP_SELECTION},
 	{"action": &"stop", "label": "Stop", "group": GROUP_SELECTION},
 	{"action": &"cycle_stance", "label": "Cycle stance", "group": GROUP_SELECTION},
 	{"action": &"toggle_build_menu", "label": "Build menu", "group": GROUP_SELECTION},

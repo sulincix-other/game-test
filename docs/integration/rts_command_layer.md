@@ -1,6 +1,7 @@
 # Integration guide — core RTS command layer (P0-03)
 
-Status: **pure domain prep landed; world/input/HUD wiring pending** (Batch 1, 2026-12-27).
+Status: **pure domain prep landed; world/input/HUD/network wiring completed in
+`docs/integration/command_layer.md`** (2026-12-28).
 The world/input/HUD files are owned by in-flight agents (see
 `docs/integration/rts_gap_notes.md`), so this batch added renderer-free modules and tests
 only. Contract anchors: `docs/RTS_GAP_CHECKLIST.md` P0-03,

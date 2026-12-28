@@ -72,16 +72,59 @@ static func describe_ground_target(position: Vector3) -> Dictionary:
 
 # --- Action builders -----------------------------------------------------------
 
-static func build_move(entity_ids: Array, destination: Vector3) -> Dictionary:
-	return {"action": &"move", "params": {"entity_ids": _ids(entity_ids), "destination": destination}}
+static func build_move(
+	entity_ids: Array, destination: Vector3, formation: StringName = &"", queued: bool = false
+) -> Dictionary:
+	var params: Dictionary = {"entity_ids": _ids(entity_ids), "destination": destination}
+	if formation != &"":
+		params["formation"] = formation
+	if queued:
+		params["queued"] = true
+	return {"action": &"move", "params": params}
 
 
 static func build_stop(entity_ids: Array) -> Dictionary:
 	return {"action": &"stop", "params": {"entity_ids": _ids(entity_ids)}}
 
 
-static func build_attack(unit_ids: Array, target_id: int) -> Dictionary:
-	return {"action": &"attack", "params": {"unit_ids": _ids(unit_ids), "target_entity_id": target_id}}
+static func build_attack(unit_ids: Array, target_id: int, queued: bool = false) -> Dictionary:
+	var params: Dictionary = {"unit_ids": _ids(unit_ids), "target_entity_id": target_id}
+	if queued:
+		params["queued"] = true
+	return {"action": &"attack", "params": params}
+
+
+static func build_attack_move(
+	unit_ids: Array, destination: Vector3, formation: StringName = &"", queued: bool = false
+) -> Dictionary:
+	var params: Dictionary = {"unit_ids": _ids(unit_ids), "destination": destination}
+	if formation != &"":
+		params["formation"] = formation
+	if queued:
+		params["queued"] = true
+	return {"action": &"attack_move", "params": params}
+
+
+static func build_patrol(
+	unit_ids: Array, destination: Vector3, formation: StringName = &"", queued: bool = false
+) -> Dictionary:
+	var params: Dictionary = {"unit_ids": _ids(unit_ids), "destination": destination}
+	if formation != &"":
+		params["formation"] = formation
+	if queued:
+		params["queued"] = true
+	return {"action": &"patrol", "params": params}
+
+
+static func build_cancel_queued_order(unit_ids: Array, index: int = -1) -> Dictionary:
+	var params: Dictionary = {"unit_ids": _ids(unit_ids)}
+	if index >= 0:
+		params["index"] = index
+	return {"action": &"cancel_queued_order", "params": params}
+
+
+static func build_clear_order_queue(unit_ids: Array) -> Dictionary:
+	return {"action": &"clear_order_queue", "params": {"unit_ids": _ids(unit_ids)}}
 
 
 static func build_gather(worker_ids: Array, node_id: int) -> Dictionary:
@@ -231,7 +274,8 @@ static func build_garrison_alarm(building_ids: Array = [], force: int = -1) -> D
 ## are selected livestock resource ids (sheep). Returns `{action, params, label}`
 ## or `{}` when nothing applies.
 static func context_right_click(
-	mirror: NetworkMatchMirror, selected_ids: Array, selected_livestock: Array, target: Dictionary
+	mirror: NetworkMatchMirror, selected_ids: Array, selected_livestock: Array, target: Dictionary,
+	queued: bool = false
 ) -> Dictionary:
 	var units: Array = []
 	var workers: Array = []
@@ -269,10 +313,10 @@ static func context_right_click(
 					"label": "Convert",
 				}
 			if not units.is_empty():
-				return {
-					"action": &"attack", "params": {"unit_ids": units, "target_entity_id": target_id},
-					"label": "Attack",
-				}
+				var attack_params: Dictionary = {"unit_ids": units, "target_entity_id": target_id}
+				if queued:
+					attack_params["queued"] = true
+				return {"action": &"attack", "params": attack_params, "label": "Attack"}
 			return {}
 		if bool(target.get("is_allied", false)) and not workers.is_empty():
 			if bool(target.get("under_construction", false)):
@@ -307,7 +351,10 @@ static func context_right_click(
 			}
 		if not units.is_empty():
 			var destination: Vector3 = target.get("position", Vector3.ZERO) as Vector3
-			return {"action": &"move", "params": {"entity_ids": units, "destination": destination}, "label": "Move"}
+			var move_params: Dictionary = {"entity_ids": units, "destination": destination}
+			if queued:
+				move_params["queued"] = true
+			return {"action": &"move", "params": move_params, "label": "Move"}
 		return {}
 	if target_type == TARGET_GROUND:
 		var destination: Vector3 = target.get("position", Vector3.ZERO) as Vector3
@@ -315,7 +362,10 @@ static func context_right_click(
 		if not sheep.is_empty():
 			return {"action": &"move_livestock", "params": {"sheep_ids": sheep, "destination": destination}, "label": "Move livestock"}
 		if not units.is_empty():
-			return {"action": &"move", "params": {"entity_ids": units, "destination": destination}, "label": "Move"}
+			var move_params: Dictionary = {"entity_ids": units, "destination": destination}
+			if queued:
+				move_params["queued"] = true
+			return {"action": &"move", "params": move_params, "label": "Move"}
 		if not buildings.is_empty():
 			return {"action": &"set_rally", "params": {"building_ids": buildings, "position": destination}, "label": "Set rally"}
 		if not ships.is_empty():

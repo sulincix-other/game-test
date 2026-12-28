@@ -41,6 +41,13 @@ signal chat_message_submitted(channel: StringName, text: String)
 signal help_toggled(open: bool)
 ## Fired when the full-screen inspect overlay opens (true) or closes (false).
 signal inspect_toggled(open: bool)
+## Command-layer intents (orders tab + queue strip; match/world stays authoritative).
+signal order_mode_requested(mode: StringName)
+signal formation_selected(formation: StringName)
+signal order_stop_requested()
+signal queue_cancel_index_requested(index: int)
+signal queue_cancel_last_requested()
+signal queue_clear_requested()
 
 const HELP_OVERLAY_SCENE_PATH: String = "res://scenes/ui/help_overlay.tscn"
 const ONBOARDING_HINT_WIDTH: float = 660.0
@@ -50,6 +57,10 @@ const DEFAULT_MAP_SUBTITLE: String = "Test Valley #317 | Aurelith vs Ironvale | 
 const MAX_COMBAT_LOG_ENTRIES: int = 8
 const FEEDBACK_DURATION_SECONDS: float = 4.0
 const REDUCED_MOTION_TOAST_SECONDS: float = 2.0
+const UNDER_ATTACK_TOAST_SECONDS: float = 3.0
+const UNDER_ATTACK_REDUCED_SECONDS: float = 1.6
+const QUEUE_STRIP_HEIGHT: float = 34.0
+const QUEUE_STRIP_GAP: float = 6.0
 const NO_SELECTION_TITLE: String = "No selection"
 const NO_SELECTION_STATUS: String = "Left-click a unit, building or resource node. Shift+drag box-selects."
 const HUD_HIDDEN_HINT_TEXT: String = "HUD hidden — H / F10 to show"
@@ -279,6 +290,14 @@ var _chat_local_team_id: int = 0
 var _chat_local_name: String = LOCAL_PLAYER_NAME
 var _chat_team_available: bool = false
 var _chat_unread_count: int = 0
+var _order_queue_strip: OrderQueueStrip = null
+var _under_attack_toast: PanelContainer = null
+var _under_attack_label: Label = null
+var _under_attack_text: String = ""
+var _under_attack_remaining: float = 0.0
+var _under_attack_position: Vector3 = Vector3.ZERO
+var _under_attack_severity: StringName = &"unit"
+var _current_formation: StringName = &""
 
 
 func _ready() -> void:
@@ -294,6 +313,7 @@ func _ready() -> void:
 	_territory_panel.configure(_world as Node3D, _local_player_id)
 	_setup_resource_column()
 	_setup_top_bar()
+	_setup_command_layer_widgets()
 	_building_thumbnails = IconThumbnailCache.new()
 	_building_thumbnails.name = "IconThumbnails"
 	add_child(_building_thumbnails)
@@ -610,6 +630,14 @@ func _apply_bottom_band_layout() -> void:
 	)
 	var band_height: float = minimap_rect.size.y
 	var band_top_offset: float = minimap_rect.position.y - viewport_size.y
+	if _order_queue_strip != null:
+		var strip_left: float = minimap_rect.end.x + BAND_GAP
+		var strip_bottom: float = band_top_offset - QUEUE_STRIP_GAP
+		_order_queue_strip.offset_left = strip_left
+		_order_queue_strip.offset_right = minf(strip_left + 640.0, viewport_size.x - DEFAULT_BOTTOM_MARGIN)
+		_order_queue_strip.offset_top = strip_bottom - QUEUE_STRIP_HEIGHT
+		_order_queue_strip.offset_bottom = strip_bottom
+		_order_queue_strip.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	if _command_menu != null:
 		var menu_left: float = minimap_rect.end.x + BAND_GAP
 		var menu_right: float = viewport_size.x - DEFAULT_BOTTOM_MARGIN
@@ -1901,6 +1929,126 @@ func _on_feedback_timeout(sequence: int) -> void:
 	_apply_feedback_view()
 
 
+# --- Command layer: queue strip + under-attack alert ------------------------
+
+func _setup_command_layer_widgets() -> void:
+	_order_queue_strip = OrderQueueStrip.new()
+	_order_queue_strip.name = "OrderQueueStrip"
+	_order_queue_strip.visible = false
+	_order_queue_strip.anchor_left = 0.0
+	_order_queue_strip.anchor_right = 0.0
+	_order_queue_strip.anchor_top = 1.0
+	_order_queue_strip.anchor_bottom = 1.0
+	_root.add_child(_order_queue_strip)
+	_order_queue_strip.cancel_index_requested.connect(func(index: int) -> void: queue_cancel_index_requested.emit(index))
+	_order_queue_strip.cancel_last_requested.connect(func() -> void: queue_cancel_last_requested.emit())
+	_order_queue_strip.clear_requested.connect(func() -> void: queue_clear_requested.emit())
+	_under_attack_toast = PanelContainer.new()
+	_under_attack_toast.name = "UnderAttackToast"
+	_under_attack_toast.visible = false
+	_under_attack_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_under_attack_toast.custom_minimum_size = Vector2(360.0, 34.0)
+	_under_attack_toast.anchor_left = 0.5
+	_under_attack_toast.anchor_right = 0.5
+	_under_attack_toast.offset_left = -180.0
+	_under_attack_toast.offset_right = 180.0
+	_under_attack_toast.offset_top = 158.0
+	_under_attack_toast.offset_bottom = 192.0
+	_under_attack_toast.add_theme_stylebox_override("panel", _toast_error_style)
+	_root.add_child(_under_attack_toast)
+	_under_attack_label = Label.new()
+	_under_attack_label.name = "UnderAttackLabel"
+	_under_attack_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_under_attack_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_under_attack_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_under_attack_label.add_theme_font_size_override("font_size", 14)
+	_under_attack_label.add_theme_color_override("font_color", TOAST_ERROR_TEXT)
+	_under_attack_toast.add_child(_under_attack_label)
+
+
+## Replaces the selected unit's pending order strip (empty entries hide it).
+func set_order_queue_entries(entries: Array, unit_label: String = "") -> void:
+	if _order_queue_strip == null:
+		return
+	_order_queue_strip.set_entries(entries, unit_label)
+
+
+func get_order_queue_strip() -> OrderQueueStrip:
+	return _order_queue_strip
+
+
+## Highlights the active formation tile in the Orders tab.
+func set_current_formation(formation: StringName) -> void:
+	var normalized: StringName = FormationRules.normalize(formation) if FormationRules.is_valid(formation) else &""
+	if normalized == _current_formation:
+		return
+	_current_formation = normalized
+	_refresh_command_menu()
+
+
+func get_current_formation() -> StringName:
+	return _current_formation
+
+
+## Shows the transient under-attack toast for an aggregated world alert.
+func show_under_attack_alert(position: Vector3, severity: StringName = &"unit", entity_name: String = "") -> void:
+	_under_attack_position = position
+	_under_attack_severity = severity
+	var target: String = entity_name.strip_edges()
+	if target.is_empty():
+		target = "your building" if severity == &"building" else "your units"
+	_under_attack_text = "Under attack — %s!" % target
+	_under_attack_remaining = (
+		UNDER_ATTACK_REDUCED_SECONDS if GameSettings.is_reduced_motion() else UNDER_ATTACK_TOAST_SECONDS
+	)
+	_apply_under_attack_view()
+
+
+## Decrements the alert timer (called from _process and tests).
+func advance_under_attack_alert(delta: float) -> void:
+	if _under_attack_remaining <= 0.0:
+		return
+	_under_attack_remaining = maxf(_under_attack_remaining - maxf(delta, 0.0), 0.0)
+	if _under_attack_remaining <= 0.0:
+		_under_attack_text = ""
+		_apply_under_attack_view()
+
+
+func _apply_under_attack_view() -> void:
+	if _under_attack_toast == null:
+		return
+	var showing: bool = _under_attack_remaining > 0.0 and not _under_attack_text.is_empty()
+	_under_attack_toast.visible = showing
+	if showing:
+		var cue: String = AccessibilityPalette.toast_glyph(true)
+		_under_attack_label.text = _under_attack_text if cue.is_empty() else "%s  %s" % [cue, _under_attack_text]
+		_under_attack_toast.modulate.a = clampf(_under_attack_remaining / 0.6, 0.0, 1.0)
+
+
+func is_under_attack_alert_visible() -> bool:
+	return _under_attack_toast != null and _under_attack_toast.visible
+
+
+func get_under_attack_alert_text() -> String:
+	return _under_attack_text
+
+
+func get_under_attack_alert_remaining() -> float:
+	return _under_attack_remaining
+
+
+func get_under_attack_alert_position() -> Vector3:
+	return _under_attack_position
+
+
+func get_under_attack_alert_severity() -> StringName:
+	return _under_attack_severity
+
+
+func get_under_attack_toast() -> PanelContainer:
+	return _under_attack_toast
+
+
 ## Legacy compact result (custom title/message, no detailed stats/buttons).
 func show_result(title: String, message: String) -> void:
 	_result_visible = true
@@ -3134,6 +3282,15 @@ func _upgrade_icon_key(target_id: StringName, target_name: String) -> StringName
 
 
 func _fill_multi_view(view: Dictionary) -> Dictionary:
+	var tabs: Array[Dictionary] = [
+		_make_tab(&"units", &"action.focus", "Units"),
+		_make_tab(&"orders", &"action.stop", "Orders"),
+	]
+	var tab: StringName = _active_tab if _active_tab == &"orders" else &"units"
+	view["tabs"] = tabs
+	view["active_tab"] = tab
+	if tab == &"orders":
+		return _fill_multi_orders_tab(view)
 	var tiles: Array[Dictionary] = []
 	var list_parts: Array[String] = []
 	var max_tiles: int = 16
@@ -3182,6 +3339,69 @@ func _fill_multi_view(view: Dictionary) -> Dictionary:
 		"icon_key": &"action.focus", "progress": -1.0,
 		"text": SkirmishHudFormat.first_line(status_line, 64),
 		"tooltip": str(_selection_ctx.get("status_tooltip", status_line)),
+	}
+	return view
+
+
+## Orders tab for own multi-unit selections: attack-move, patrol, stop and the
+## four command formations. Tiles emit intent signals only.
+func _fill_multi_orders_tab(view: Dictionary) -> Dictionary:
+	var tiles: Array[Dictionary] = []
+	var tile_ids: Array[String] = []
+	tiles.append({
+		"id": "order:attack_move", "action": &"order_mode", "icon_key": &"stance.aggressive",
+		"name": "Attack-move", "meta": {"mode": &"attack_move"}, "cost": {},
+		"state": "normal", "dim": false, "disabled": false, "badge": "R",
+		"tooltip": "Attack-move (R): advance in formation and engage enemies on the way. Hold Shift to queue.",
+		"state_text": "R — left-click ground", "hint": "Shift queues",
+	})
+	tile_ids.append("order:attack_move")
+	tiles.append({
+		"id": "order:patrol", "action": &"order_mode", "icon_key": &"stance.patrol",
+		"name": "Patrol", "meta": {"mode": &"patrol"}, "cost": {},
+		"state": "normal", "dim": false, "disabled": false, "badge": "P",
+		"tooltip": "Patrol (P): alternate between here and a target point, engaging enemies on the way. Hold Shift to queue.",
+		"state_text": "P — left-click ground", "hint": "Shift queues",
+	})
+	tile_ids.append("order:patrol")
+	tiles.append({
+		"id": "order:stop", "action": &"order_stop", "icon_key": &"action.stop",
+		"name": "Stop", "meta": {}, "cost": {},
+		"state": "normal", "dim": false, "disabled": false, "badge": "X",
+		"tooltip": "Stop (X): halt the current order and clear queued orders.",
+		"state_text": "X — clear current + queue", "hint": "",
+	})
+	tile_ids.append("order:stop")
+	for formation: StringName in FormationRules.get_command_formation_ids():
+		var display_name: String = FormationRules.get_display_name(formation)
+		var active: bool = _current_formation == formation
+		var tile_id: String = "formation:%s" % String(formation)
+		tile_ids.append(tile_id)
+		tiles.append({
+			"id": tile_id, "action": &"formation", "icon_key": &"stance.defend",
+			"name": display_name, "meta": {"formation": formation}, "cost": {},
+			"state": "selected" if active else "normal", "dim": false, "disabled": false,
+			"badge": "●" if active else "",
+			"tooltip": "Set group formation: %s. Applies to the next move, attack-move and patrol orders." % display_name,
+			"state_text": "Active formation" if active else "Click to set formation", "hint": "",
+		})
+	var formation_label: String = (
+		FormationRules.get_display_name(_current_formation) if _current_formation != &"" else "Default"
+	)
+	view["mode"] = "grid"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|orders|%s|%s" % [
+		str(view.get("context_key", "")), ",".join(tile_ids), String(_current_formation),
+	]
+	view["detail"] = {
+		"title": "Orders", "cost": {},
+		"state": "Formation: %s" % formation_label,
+		"hint": "R attack-move · P patrol · Shift queues · X stop",
+	}
+	view["status"] = {
+		"icon_key": &"action.stop", "progress": -1.0,
+		"text": "Orders — formation %s" % formation_label,
+		"tooltip": "Attack-move/patrol enter a cursor mode: left-click ground to issue, right-click or Esc cancels. Shift appends to the unit's order queue.",
 	}
 	return view
 
@@ -3513,6 +3733,20 @@ func _on_menu_tile_pressed(action: StringName, tile_id: String) -> void:
 			var ability_id: StringName = get_hero_skill_tile_ability_id(tile_id)
 			if ability_id != &"":
 				hero_skill_requested.emit(ability_id)
+		&"order_mode":
+			var order_tile: Dictionary = get_tile_data(tile_id)
+			var order_meta: Dictionary = order_tile.get("meta", {}) as Dictionary
+			var mode: StringName = order_meta.get("mode", &"") as StringName
+			if mode != &"":
+				order_mode_requested.emit(mode)
+		&"order_stop":
+			order_stop_requested.emit()
+		&"formation":
+			var formation_tile: Dictionary = get_tile_data(tile_id)
+			var formation_meta: Dictionary = formation_tile.get("meta", {}) as Dictionary
+			var formation: StringName = formation_meta.get("formation", &"") as StringName
+			if formation != &"":
+				formation_selected.emit(formation)
 		&"upgrade":
 			if _upgrade_entity_id > 0:
 				var option: Dictionary = _upgrade_tile_options.get(tile_id, {}) as Dictionary
@@ -3895,6 +4129,7 @@ func _is_object_alive(candidate: Variant) -> bool:
 func _process(delta: float) -> void:
 	if not is_node_ready():
 		return
+	advance_under_attack_alert(delta)
 	_insights_accumulator += maxf(delta, 0.0)
 	if _insights_accumulator < RESOURCE_INSIGHTS_INTERVAL:
 		return

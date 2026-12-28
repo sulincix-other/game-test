@@ -48,7 +48,7 @@ func _mouse_trigger(button: int) -> InputEventMouseButton:
 
 func test_defaults_cover_every_managed_action_from_project_input_map() -> void:
 	var actions: Array[StringName] = KeyBindingService.get_actions()
-	assert_eq(actions.size(), 41, "41 managed actions including toggle_help and garrison_alarm")
+	assert_eq(actions.size(), 42, "42 managed actions including toggle_help, garrison_alarm and patrol")
 	assert_eq(actions.size(), KeyBindingService.ACTION_SPECS.size())
 	assert_eq(KeyBindingService.get_save_path(), TEMP_PATH, "test override controls save path")
 	for action: StringName in actions:
@@ -69,7 +69,9 @@ func test_defaults_cover_every_managed_action_from_project_input_map() -> void:
 	assert_eq(KeyBindingService.get_action_label(&"hero_skill_mend"), "Hero skill: Mend")
 	assert_eq(KeyBindingService.get_action_group(&"toggle_combat_log"), KeyBindingService.GROUP_HERO)
 	assert_eq(KeyBindingService.get_actions_in_group(KeyBindingService.GROUP_HERO).size(), 10, "HERO & ACTIONS group has ten actions")
-	assert_eq(KeyBindingService.get_actions_in_group(KeyBindingService.GROUP_SELECTION).size(), 17, "SELECTION & ORDERS group has seventeen actions")
+	assert_eq(KeyBindingService.get_actions_in_group(KeyBindingService.GROUP_SELECTION).size(), 18, "SELECTION & ORDERS group has eighteen actions")
+	assert_eq(KeyBindingService.get_bound_keys(&"patrol"), ["P"] as Array[String], "patrol defaults to P")
+	assert_eq(KeyBindingService.get_action_label(&"patrol"), "Patrol")
 	assert_true(KeyBindingService.has_action(&"garrison_alarm"), "garrison_alarm is a managed action")
 	assert_eq(KeyBindingService.get_bound_keys(&"garrison_alarm"), ["G"] as Array[String], "garrison_alarm defaults to G")
 	assert_eq(KeyBindingService.get_primary_key_label(&"garrison_alarm"), "G")

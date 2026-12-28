@@ -1,0 +1,81 @@
+class_name SkirmishCommandInput
+extends RefCounted
+## One-shot attack-move / patrol cursor mode state and order dispatch helper.
+## Pure state: the controller owns picking and SkirmishWorld owns validation.
+
+const MODE_NONE: StringName = &""
+const MODE_ATTACK_MOVE: StringName = &"attack_move"
+const MODE_PATROL: StringName = &"patrol"
+const MODES: Array[StringName] = [MODE_ATTACK_MOVE, MODE_PATROL]
+const MODE_COLORS: Dictionary = {
+	MODE_ATTACK_MOVE: Color(0.95, 0.42, 0.30, 1.0),
+	MODE_PATROL: Color(0.36, 0.72, 0.95, 1.0),
+}
+
+var _mode: StringName = MODE_NONE
+
+
+func get_mode() -> StringName:
+	return _mode
+
+
+func is_active() -> bool:
+	return _mode != MODE_NONE
+
+
+func begin(mode: StringName) -> bool:
+	if not MODES.has(mode):
+		return false
+	_mode = mode
+	return true
+
+
+func cancel() -> void:
+	_mode = MODE_NONE
+
+
+func get_hint_text() -> String:
+	return hint_for(_mode)
+
+
+func get_cursor_color() -> Color:
+	return color_for(_mode)
+
+
+static func hint_for(mode: StringName) -> String:
+	match mode:
+		MODE_ATTACK_MOVE:
+			return "Attack-move: left-click ground (Shift queues) — right-click / Esc cancels"
+		MODE_PATROL:
+			return "Patrol: left-click ground (Shift queues) — right-click / Esc cancels"
+	return ""
+
+
+static func color_for(mode: StringName) -> Color:
+	return MODE_COLORS.get(mode, Color(0.95, 0.91, 0.78, 1.0)) as Color
+
+
+## Issues the active one-shot order through the authoritative world API. Always
+## clears the mode. Returns `{ok, message, is_error, mode, queued}`.
+func issue(
+	world: Object, player_id: int, unit_ids: Array[int], destination: Vector3, queued: bool = false
+) -> Dictionary:
+	var mode: StringName = _mode
+	_mode = MODE_NONE
+	if mode == MODE_NONE:
+		return {"ok": false, "message": "No command mode active.", "is_error": true, "mode": mode, "queued": queued}
+	if world == null or not is_instance_valid(world):
+		return {"ok": false, "message": "Skirmish world is not ready.", "is_error": true, "mode": mode, "queued": queued}
+	if unit_ids.is_empty():
+		return {"ok": false, "message": "Select your own units first.", "is_error": true, "mode": mode, "queued": queued}
+	var method: StringName = &"request_attack_move" if mode == MODE_ATTACK_MOVE else &"request_patrol"
+	if not world.has_method(method):
+		return {"ok": false, "message": "Skirmish world is not ready.", "is_error": true, "mode": mode, "queued": queued}
+	var ok: bool = bool(world.call(method, player_id, unit_ids, destination, &"", queued))
+	var noun: String = "Attack-move" if mode == MODE_ATTACK_MOVE else "Patrol"
+	var message: String = ""
+	if ok:
+		message = "Queued: %s." % noun if queued else "%s." % ("Attack-moving" if mode == MODE_ATTACK_MOVE else "Patrolling")
+	else:
+		message = "Cannot %s there." % ("attack-move" if mode == MODE_ATTACK_MOVE else "patrol")
+	return {"ok": ok, "message": message, "is_error": not ok, "mode": mode, "queued": queued}

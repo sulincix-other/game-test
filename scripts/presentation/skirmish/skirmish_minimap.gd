@@ -40,6 +40,9 @@ const COLOR_COMBAT := Color("#ff8a3c")
 const COLOR_MARKER_OUTLINE := Color(0.03, 0.04, 0.055, 0.95)
 const DEFAULT_BOUNDS := Rect2(-22.0, -19.0, 44.0, 38.0)
 const THREAT_PULSE_SPEED: float = 5.2
+const PING_DEFAULT_DURATION: float = MinimapPingLayer.PING_DEFAULT_DURATION
+const COLOR_PING_BUILDING := MinimapPingLayer.COLOR_PING_BUILDING
+const COLOR_PING_UNIT := MinimapPingLayer.COLOR_PING_UNIT
 
 var _world: Node3D = null
 var _camera_rig: Node = null
@@ -65,6 +68,7 @@ var _fog_texture: ImageTexture = null
 var _fog_grid: FogGrid = null
 var _fog_revision: int = -1
 var _fog_active: bool = false
+var _pings: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -209,6 +213,54 @@ func has_contested_objective() -> bool:
 	return _contested_objective_active
 
 
+## Adds a fading under-attack ping ring at [param world_position]. Pings in the
+## same minimap area merge (refresh the timer) instead of stacking; returns
+## true when a new ping was created.
+func add_ping(
+	world_position: Vector3, color: Color = COLOR_PING_UNIT,
+	duration: float = PING_DEFAULT_DURATION, severity: StringName = &"unit"
+) -> bool:
+	if not world_position.is_finite():
+		return false
+	var safe_duration: float = duration if is_finite(duration) and duration > 0.0 else PING_DEFAULT_DURATION
+	var ping_pos: Vector2 = world_to_minimap(world_position)
+	if not get_map_rect().has_point(ping_pos):
+		return false
+	var created: bool = MinimapPingLayer.add_ping(
+		_pings, world_position, ping_pos, color, safe_duration, severity
+	)
+	if is_inside_tree():
+		queue_redraw()
+	return created
+
+
+func get_pings() -> Array[Dictionary]:
+	var copy: Array[Dictionary] = []
+	for ping: Dictionary in _pings:
+		copy.append(ping.duplicate(true))
+	return copy
+
+
+func get_ping_count() -> int:
+	return _pings.size()
+
+
+func clear_pings() -> void:
+	if _pings.is_empty():
+		return
+	_pings.clear()
+	if is_inside_tree():
+		queue_redraw()
+
+
+## Fades active ping rings; returns true when any ping state changed.
+func advance_pings(delta: float) -> bool:
+	var changed: bool = MinimapPingLayer.advance(_pings, delta)
+	if changed and is_inside_tree():
+		queue_redraw()
+	return changed
+
+
 ## Advances the refresh timer + marker pulse; refreshes blips/polygon every 0.1 s.
 func advance(delta: float) -> void:
 	if not _auto_process:
@@ -217,6 +269,7 @@ func advance(delta: float) -> void:
 	if step <= 0.0:
 		return
 	_pulse_time += step
+	advance_pings(step)
 	_refresh_accumulator += step
 	if _refresh_accumulator >= REFRESH_INTERVAL:
 		_refresh_accumulator = 0.0
@@ -725,14 +778,19 @@ func _draw() -> void:
 	var local_id: int = _local_player_id()
 	for blip: Dictionary in _last_blips:
 		_draw_blip(blip, local_id)
+	_draw_pings()
 	_draw_threat_markers(map)
 	if _camera_marker_valid:
 		_draw_diamond(_camera_marker, 3.6, Color(0.03, 0.04, 0.06, 0.9))
 		_draw_diamond(_camera_marker, 2.4, COLOR_SELECTED)
 	draw_rect(map, Color(0.025, 0.035, 0.05, 1.0), false, 2.5)
 	draw_rect(map.grow(-1.5), Color(0.792, 0.635, 0.353, 0.55), false, 1.0)
-	_draw_compass(Vector2(panel_size.x - 18.0, 15.0), font)
-	_draw_corner_ticks(panel_size)
+	MinimapChromeLayer.draw_compass(self, Vector2(panel_size.x - 18.0, 15.0), font)
+	MinimapChromeLayer.draw_corner_ticks(self, panel_size)
+
+
+func _draw_pings() -> void:
+	MinimapPingLayer.draw_pings(self, _pings)
 
 
 func _panel_style() -> StyleBoxFlat:
@@ -929,37 +987,6 @@ func _draw_diamond(center: Vector2, radius: float, color: Color) -> void:
 		center + Vector2(0.0, -radius), center + Vector2(radius, 0.0),
 		center + Vector2(0.0, radius), center + Vector2(-radius, 0.0),
 	]), color)
-
-
-func _draw_compass(center: Vector2, font: Font) -> void:
-	draw_circle(center, 8.0, Color(0.031, 0.043, 0.059, 0.95))
-	draw_arc(center, 8.0, 0.0, TAU, 20, Color(0.792, 0.635, 0.353, 0.75), 1.2, true)
-	draw_colored_polygon(PackedVector2Array([
-		center + Vector2(0.0, -6.2), center + Vector2(3.0, 1.2), center + Vector2(-3.0, 1.2),
-	]), Color(0.965, 0.851, 0.596, 1.0))
-	draw_colored_polygon(PackedVector2Array([
-		center + Vector2(0.0, 6.0), center + Vector2(2.4, 1.6), center + Vector2(-2.4, 1.6),
-	]), Color(0.35, 0.42, 0.5, 0.9))
-	if font != null:
-		draw_string(font, center + Vector2(-2.8, 4.2), "N", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 7, Color(0.95, 0.91, 0.82, 0.95))
-
-
-func _draw_corner_ticks(panel_size: Vector2) -> void:
-	var color: Color = Color(0.96, 0.85, 0.58, 0.62)
-	var length: float = 7.0
-	var inset: float = 4.5
-	var tl: Vector2 = Vector2(inset, inset)
-	var tr: Vector2 = Vector2(panel_size.x - inset, inset)
-	var bl: Vector2 = Vector2(inset, panel_size.y - inset)
-	var br: Vector2 = Vector2(panel_size.x - inset, panel_size.y - inset)
-	draw_line(tl + Vector2(0.0, length), tl, color, 1.0)
-	draw_line(tl, tl + Vector2(length, 0.0), color, 1.0)
-	draw_line(tr + Vector2(-length, 0.0), tr, color, 1.0)
-	draw_line(tr, tr + Vector2(0.0, length), color, 1.0)
-	draw_line(bl + Vector2(0.0, -length), bl, color, 1.0)
-	draw_line(bl, bl + Vector2(length, 0.0), color, 1.0)
-	draw_line(br + Vector2(-length, 0.0), br, color, 1.0)
-	draw_line(br, br + Vector2(0.0, -length), color, 1.0)
 
 
 static func _is_valid_object(value: Variant) -> bool:

@@ -181,6 +181,12 @@ func _ready() -> void:
 	_hud.drill_button_pressed.connect(_on_drill_button_pressed)
 	_hud.specialize_button_pressed.connect(_on_specialize_button_pressed)
 	_hud.focus_button_pressed.connect(_on_focus_button_pressed)
+	_hud.order_mode_requested.connect(_on_hud_order_mode_requested)
+	_hud.formation_selected.connect(_on_hud_formation_selected)
+	_hud.order_stop_requested.connect(_on_hud_order_stop_requested)
+	_hud.queue_cancel_index_requested.connect(_on_hud_queue_cancel_index_requested)
+	_hud.queue_cancel_last_requested.connect(_on_hud_queue_cancel_last_requested)
+	_hud.queue_clear_requested.connect(_on_hud_queue_clear_requested)
 	_hud.hud_toggle_button_pressed.connect(_on_hud_toggle_button_pressed)
 	_hud.research_requested.connect(_on_research_requested)
 	_hud.age_advance_requested.connect(_on_age_advance_requested)
@@ -1232,6 +1238,7 @@ func _connect_world_signals() -> void:
 		[&"capture_site_owner_changed", _on_world_site_owner_changed],
 		[&"capture_site_contested_changed", _on_world_site_contested_changed],
 		[&"match_score_changed", _on_world_score_changed],
+		[&"under_attack_alert", _on_world_under_attack_alert],
 	]
 	for binding: Array in bindings:
 		var signal_name: StringName = binding[0]
@@ -1973,6 +1980,7 @@ func _refresh_hud(force_train_panel: bool) -> void:
 	)
 	_hud.update_population(int(_population.used), int(_population.cap))
 	_refresh_selection_card()
+	_refresh_order_queue_strip()
 	_sync_train_panel(force_train_panel)
 	_sync_worker_panel(force_train_panel)
 	_update_build_hint()
@@ -1989,6 +1997,134 @@ func _refresh_hud(force_train_panel: bool) -> void:
 ## Shows the 3D rally flag on the first selected own completed production
 ## building that has a stored server rally point; hidden otherwise (no
 ## selection, match over, destroyed building, unset rally point).
+# --- RTS command layer wiring (HUD intents + under-attack alerts) -----------
+
+func _selected_own_unit_ids() -> Array[int]:
+	var ids: Array[int] = []
+	if _selection == null:
+		return ids
+	for value: Variant in _selection.get_owned_unit_ids(LOCAL_PLAYER_ID):
+		ids.append(int(value))
+	ids.sort()
+	return ids
+
+
+## Pushes the first non-empty pending order queue among the selected own units
+## to the HUD strip and highlights the current group formation.
+func _refresh_order_queue_strip() -> void:
+	if _hud == null or _world == null or not is_instance_valid(_world):
+		return
+	if _match_over or _selection == null:
+		_hud.set_order_queue_entries([], "")
+		return
+	var ids: Array[int] = _selected_own_unit_ids()
+	if ids.is_empty():
+		_hud.set_order_queue_entries([], "")
+		return
+	if _world.has_method("get_formation_for_units"):
+		var formation_raw: Variant = _world.call("get_formation_for_units", ids)
+		if formation_raw is StringName or formation_raw is String:
+			_hud.set_current_formation(StringName(str(formation_raw)))
+	if not _world.has_method("get_order_queue"):
+		_hud.set_order_queue_entries([], "")
+		return
+	for unit_id: int in ids:
+		var raw_entries: Variant = _world.call("get_order_queue", unit_id)
+		if not (raw_entries is Array) or (raw_entries as Array).is_empty():
+			continue
+		var enriched: Array[Dictionary] = []
+		for raw_entry: Variant in raw_entries as Array:
+			if not (raw_entry is Dictionary):
+				continue
+			var entry: Dictionary = (raw_entry as Dictionary).duplicate(true)
+			if StringName(str(entry.get("type", &""))) == &"attack":
+				var target_id: int = int(entry.get("target_id", 0))
+				var target: Variant = _world.call("get_entity_by_id", target_id) if _world.has_method("get_entity_by_id") else null
+				if target != null and is_instance_valid(target) and target.has_method("get_display_name"):
+					entry["target_label"] = str(target.call("get_display_name"))
+			enriched.append(entry)
+		var unit_label: String = ""
+		var unit: Variant = _world.call("get_unit_by_id", unit_id) if _world.has_method("get_unit_by_id") else null
+		if unit != null and is_instance_valid(unit) and unit.has_method("get_display_name"):
+			unit_label = str(unit.call("get_display_name"))
+		_hud.set_order_queue_entries(enriched, unit_label)
+		return
+	_hud.set_order_queue_entries([], "")
+
+
+func _on_hud_order_mode_requested(mode: StringName) -> void:
+	if _match_over or _input_controller == null:
+		return
+	_input_controller.begin_command_mode(mode)
+	_refresh_hud(true)
+
+
+func _on_hud_formation_selected(formation: StringName) -> void:
+	if _match_over or _world == null or not is_instance_valid(_world):
+		return
+	if not _world.has_method("set_formation_preference"):
+		return
+	var ids: Array[int] = _selected_own_unit_ids()
+	if ids.is_empty():
+		_hud.show_feedback("Select your own units first.", true)
+		return
+	if bool(_world.call("set_formation_preference", LOCAL_PLAYER_ID, ids, formation)):
+		_hud.set_current_formation(formation)
+	_refresh_hud(true)
+
+
+func _on_hud_order_stop_requested() -> void:
+	if _match_over or _input_controller == null:
+		return
+	_input_controller.handle_stop()
+	_refresh_hud(true)
+
+
+func _on_hud_queue_cancel_index_requested(index: int) -> void:
+	_cancel_or_clear_queue(false, index)
+
+
+func _on_hud_queue_cancel_last_requested() -> void:
+	_cancel_or_clear_queue(false, -1)
+
+
+func _on_hud_queue_clear_requested() -> void:
+	_cancel_or_clear_queue(true, -1)
+
+
+func _cancel_or_clear_queue(clear_all: bool, index: int) -> void:
+	if _match_over or _world == null or not is_instance_valid(_world):
+		return
+	var ids: Array[int] = _selected_own_unit_ids()
+	if ids.is_empty():
+		return
+	if clear_all:
+		if _world.has_method("clear_order_queue"):
+			_world.call("clear_order_queue", LOCAL_PLAYER_ID, ids)
+	elif _world.has_method("cancel_queued_order"):
+		_world.call("cancel_queued_order", LOCAL_PLAYER_ID, ids, index)
+	_refresh_hud(true)
+
+
+func _on_world_under_attack_alert(
+	player_id: int, entity_id: int, position: Vector3, severity: StringName
+) -> void:
+	if player_id != LOCAL_PLAYER_ID or _match_over or _hud == null:
+		return
+	var entity_name: String = ""
+	var entity: Variant = _world.call("get_entity_by_id", entity_id) if _world != null and _world.has_method("get_entity_by_id") else null
+	if entity != null and is_instance_valid(entity) and entity.has_method("get_display_name"):
+		entity_name = str(entity.call("get_display_name"))
+	_hud.show_under_attack_alert(position, severity, entity_name)
+	var minimap: SkirmishMinimap = _hud.get_minimap()
+	if minimap != null:
+		var color: Color = (
+			SkirmishMinimap.COLOR_PING_BUILDING if severity == &"building"
+			else SkirmishMinimap.COLOR_PING_UNIT
+		)
+		minimap.add_ping(position, color, SkirmishMinimap.PING_DEFAULT_DURATION, severity)
+
+
 func _refresh_rally_marker() -> void:
 	if _rally_marker == null:
 		return

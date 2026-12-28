@@ -180,16 +180,29 @@ static func _append_military_actions(
 	rows: Array[Dictionary], chips: Array[String], definition: UnitDefinition
 ) -> void:
 	var stop_key: String = InspectGuideFormat.action_key(&"stop", "X")
+	var attack_move_key: String = InspectGuideFormat.action_key(&"attack_move", "R")
+	var patrol_key: String = InspectGuideFormat.action_key(&"patrol", "P")
+	var queue_key: String = InspectGuideFormat.action_key(&"queue_order", "Shift")
 	if definition.attack_damage <= 0.0:
+		var unarmed_note: String = "This hull has no weapon and cannot attack."
+		if definition.is_transport() or definition.tags.has(&"transport"):
+			unarmed_note = "This transport is unarmed and non-siege: it cannot attack or break fortifications; it ferries land non-siege units."
 		rows.append(InspectGuideFormat.row(
-			"Unit orders", "Move · Stop",
-			"Right-click water to move; press %s to stop. This hull has no weapon and cannot attack." % stop_key
+			"Unit orders", "Move · Patrol · Queue · Stop",
+			"Right-click water to move; %s patrol, hold %s while ordering to queue, press %s to stop and clear the queue. %s"
+			% [patrol_key, queue_key, stop_key, unarmed_note]
 		))
+		chips.append("Patrol")
+		chips.append("Queue")
 	else:
 		rows.append(InspectGuideFormat.row(
-			"Unit orders", "Move · Attack · Stop",
-			"Right-click ground to move, right-click an enemy to attack; press %s to stop." % stop_key
+			"Unit orders", "Move · Attack · Attack-move · Patrol · Queue · Stop",
+			"Right-click ground to move, right-click an enemy to attack; %s attack-move, %s patrol (left-click ground, right-click/Esc cancels), hold %s to queue orders, press %s to stop and clear the queue."
+			% [attack_move_key, patrol_key, queue_key, stop_key]
 		))
+		chips.append("Attack-move")
+		chips.append("Patrol")
+		chips.append("Queue")
 	var auto_text: String = "On (match option)"
 	var auto_detail: String = "Engages visible enemies within %s m vision and chases up to %sx vision before returning home." % [
 		InspectGuideFormat.fmt(definition.vision_range), InspectGuideFormat.fmt(AutoAttackRules.LEASH_MULTIPLIER),
@@ -198,9 +211,10 @@ static func _append_military_actions(
 		auto_text = "Never"
 		auto_detail = "This unit has no usable weapon for auto-attack."
 	rows.append(InspectGuideFormat.row("Auto-attack", auto_text, auto_detail))
+	var current_formation_label: String = InspectGuideFormat.formation_label(definition.preferred_formation)
 	rows.append(InspectGuideFormat.row(
-		"Preferred formation", InspectGuideFormat.formation_label(definition.preferred_formation),
-		"Authored group movement preference. No formation toggle is exposed in the HUD; squads move in compact world spacing."
+		"Preferred formation", current_formation_label,
+		"Default formation used by multi-unit move, attack-move and patrol orders. Select several own units and open the HUD Orders tab to switch between Line, Column, Wedge and Loose; the formation tile updates the group's preference before issuing orders."
 	))
 	var bonus_text: String = _bonus_tag_text(definition)
 	if bonus_text.is_empty():
@@ -242,11 +256,19 @@ static func _append_military_actions(
 		chips.append("Trade Income")
 		has_special = true
 	if definition.transport_capacity > 0 or definition.tags.has(&"transport"):
-		var base_capacity: int = TransportRules.get_base_capacity(definition)
+		var progression: Dictionary = InspectGuideFormat.transport_capacity_progression(definition)
+		var upgrade_names: Array[String] = []
+		var bonus_pairs: Array[Dictionary] = []
+		for raw_tech_id: Variant in SkirmishContentRegistry.get_technology_ids():
+			var tech: TechnologyDefinition = SkirmishContentRegistry.get_technology_definition(raw_tech_id as StringName)
+			if tech != null and tech.transport_capacity_bonus > 0:
+				bonus_pairs.append({"bonus": tech.transport_capacity_bonus, "name": tech.display_name})
+		bonus_pairs.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["bonus"]) < int(b["bonus"]))
+		for pair: Dictionary in bonus_pairs:
+			upgrade_names.append(str(pair["name"]))
 		rows.append(InspectGuideFormat.row(
-			"Cargo & embark", "%d land units (authored base capacity)" % base_capacity,
-			"Land non-siege units can board; heroes, siege weapons and ships cannot. Capacity upgrades: Reinforced Transports +3 and Armored Transports +4 (final cap %d)."
-			% TransportRules.MAX_TRANSPORT_CAPACITY
+			"Cargo & embark", "%d land units base (capacity %s with upgrades)" % [int(progression["base"]), str(progression["chain"])],
+			InspectGuideFormat.transport_capacity_detail(definition, upgrade_names)
 		))
 		rows.append(InspectGuideFormat.row(
 			"Landing", "Shore, Dock or ford",
@@ -457,9 +479,13 @@ static func _hero_actions_section(hero_id: StringName, hero: HeroDefinition) -> 
 	))
 	chips.append("Hero Mode")
 	rows.append(InspectGuideFormat.row(
-		"RTS orders", "Move · Attack · Stop",
-		"Heroes remain selectable RTS units: right-click ground or an enemy, press %s to stop, and auto-attack engages visible enemies within %s m vision."
-		% [InspectGuideFormat.action_key(&"stop", "X"), InspectGuideFormat.fmt(hero.vision_range)]
+		"RTS orders", "Move · Attack · Attack-move · Patrol · Queue · Stop",
+		"Heroes remain selectable RTS units: right-click ground or an enemy, %s attack-move, %s patrol, hold %s to queue orders, press %s to stop, and auto-attack engages visible enemies within %s m vision."
+		% [
+			InspectGuideFormat.action_key(&"attack_move", "R"), InspectGuideFormat.action_key(&"patrol", "P"),
+			InspectGuideFormat.action_key(&"queue_order", "Shift"), InspectGuideFormat.action_key(&"stop", "X"),
+			InspectGuideFormat.fmt(hero.vision_range),
+		]
 	))
 	if hero.has_command_aura():
 		rows.append(InspectGuideFormat.row(

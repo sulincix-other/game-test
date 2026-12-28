@@ -9,13 +9,18 @@ extends RefCounted
 ## damage. Unknown formations normalize to `line` (neutral modifiers).
 
 const LINE: StringName = &"line"
+const COLUMN: StringName = &"column"
 const WEDGE: StringName = &"wedge"
 const SHIELD_WALL: StringName = &"shield_wall"
 const LOOSE: StringName = &"loose"
-const FORMATIONS: Array[StringName] = [LINE, WEDGE, SHIELD_WALL, LOOSE]
+const FORMATIONS: Array[StringName] = [LINE, COLUMN, WEDGE, SHIELD_WALL, LOOSE]
+## Command-layer formation ids selectable in the HUD/hotkeys (shield_wall is
+## kept in FORMATIONS for authored unit preferences/tactics modifiers).
+const VALID_FORMATIONS: Array[StringName] = [LINE, COLUMN, WEDGE, LOOSE]
 const DEFAULT_FORMATION: StringName = LINE
 const DISPLAY_NAMES: Dictionary = {
 	&"line": "Line",
+	&"column": "Column",
 	&"wedge": "Wedge",
 	&"shield_wall": "Shield Wall",
 	&"loose": "Loose",
@@ -24,6 +29,14 @@ const DISPLAY_NAMES: Dictionary = {
 const MODIFIERS: Dictionary = {
 	&"line": {
 		"formation": &"line",
+		"move_speed_multiplier": 1.0,
+		"armor_multiplier": 1.0,
+		"range_multiplier": 1.0,
+		"damage_multiplier": 1.0,
+		"spacing": 1.6,
+	},
+	&"column": {
+		"formation": &"column",
 		"move_speed_multiplier": 1.0,
 		"armor_multiplier": 1.0,
 		"range_multiplier": 1.0,
@@ -163,6 +176,10 @@ static func _local_slot(formation: StringName, index: int, unit_count: int, step
 	if unit_count <= 1:
 		return Vector2.ZERO
 	match formation:
+		COLUMN:
+			var row: int = index >> 1
+			var column_side: float = -0.5 if (index % 2) == 0 else 0.5
+			return Vector2(column_side * step, float(row) * step)
 		WEDGE:
 			if index == 0:
 				return Vector2.ZERO
@@ -182,6 +199,40 @@ static func _local_slot(formation: StringName, index: int, unit_count: int, step
 		_:
 			var line_x: float = (float(index) - float(unit_count - 1) * 0.5) * step
 			return Vector2(line_x, 0.0)
+
+
+## Deterministic unit-id -> world slot assignment around [param origin] facing
+## [param facing]. Ids are sorted ascending before slot assignment so selection
+## order never changes who leads (lowest id takes slot 0). Non-positive or
+## duplicate ids are ignored; invalid formation/positions fall back to line.
+## Y is preserved from [param origin].
+static func plan_slots(
+	unit_ids: Array[int],
+	origin: Vector3,
+	facing: Vector3 = Vector3.FORWARD,
+	formation: StringName = DEFAULT_FORMATION,
+	spacing: float = -1.0
+) -> Dictionary:
+	var slots: Dictionary = {}
+	if not origin.is_finite():
+		return slots
+	var ids: Array[int] = []
+	for unit_id: int in unit_ids:
+		if unit_id > 0 and not ids.has(unit_id):
+			ids.append(unit_id)
+	ids.sort()
+	if ids.is_empty():
+		return slots
+	var normalized: StringName = normalize(formation)
+	var offsets: Array[Vector3] = compute_slots(normalized, ids.size(), facing, spacing)
+	for index: int in range(ids.size()):
+		slots[ids[index]] = origin + offsets[index]
+	return slots
+
+
+## Human-friendly formation list for HUD order tiles/tooltips.
+static func get_command_formation_ids() -> Array[StringName]:
+	return VALID_FORMATIONS.duplicate()
 
 
 static func _modifier(formation: StringName, key: String) -> float:

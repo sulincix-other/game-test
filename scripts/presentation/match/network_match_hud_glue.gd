@@ -121,6 +121,47 @@ func on_focus_button_pressed() -> void:
 	_match.get_input().focus_selection()
 
 
+func on_order_mode_requested(mode: StringName) -> void:
+	if _match.is_match_over():
+		return
+	_match.get_input().begin_command_mode(mode)
+	_match.refresh_ui(true)
+
+
+func on_formation_selected(formation: StringName) -> void:
+	if _match.is_match_over():
+		return
+	var input: NetworkMatchInput = _match.get_input()
+	if input.set_formation_preference(formation):
+		_match.get_hud().set_current_formation(formation)
+		_match.get_hud().show_feedback(
+			"Formation: %s." % FormationRules.get_display_name(formation), false
+		)
+	_match.refresh_ui(true)
+
+
+func on_order_stop_requested() -> void:
+	if _match.is_match_over():
+		return
+	_match.get_input().issue_stop()
+	_match.refresh_ui(true)
+
+
+func on_queue_cancel_index_requested(index: int) -> void:
+	_match.get_input().issue_cancel_queued_order(index)
+	_match.refresh_ui(true)
+
+
+func on_queue_cancel_last_requested() -> void:
+	_match.get_input().issue_cancel_queued_order(-1)
+	_match.refresh_ui(true)
+
+
+func on_queue_clear_requested() -> void:
+	_match.get_input().issue_clear_order_queue()
+	_match.refresh_ui(true)
+
+
 func on_research_requested(tech_id: StringName) -> void:
 	if tech_id == &"" or _match.is_match_over():
 		return

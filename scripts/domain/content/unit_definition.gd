@@ -12,7 +12,7 @@ const VALID_DAMAGE_TYPES: Array[StringName] = [
 const VALID_ARMOR_TYPES: Array[StringName] = [
 	&"light", &"medium", &"heavy", &"fortified", &"ethereal",
 ]
-const VALID_FORMATIONS: Array[StringName] = [&"line", &"wedge", &"shield_wall", &"loose"]
+const VALID_FORMATIONS: Array[StringName] = [&"line", &"column", &"wedge", &"shield_wall", &"loose"]
 const TAG_BONUS_MIN: float = 0.1
 const TAG_BONUS_MAX: float = 10.0
 const TRANSPORT_CAPACITY_MIN: int = 0

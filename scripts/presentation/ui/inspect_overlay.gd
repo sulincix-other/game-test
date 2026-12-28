@@ -65,6 +65,7 @@ var _scroll: ScrollContainer = null
 var _content_margin: MarginContainer = null
 var _sections_grid: GridContainer = null
 var _footer_label: Label = null
+var _scroll_hint: Label = null
 var _done_button: Button = null
 
 
@@ -235,6 +236,10 @@ func get_footer_label() -> Label:
 	return _footer_label
 
 
+func get_scroll_hint_label() -> Label:
+	return _scroll_hint
+
+
 func get_thumbnail_rect() -> TextureRect:
 	return _thumbnail_rect
 
@@ -403,7 +408,7 @@ func _build_scroll() -> ScrollContainer:
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.focus_mode = Control.FOCUS_ALL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
 	_content_margin = MarginContainer.new()
 	_content_margin.name = "ContentMargin"
 	_content_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -421,6 +426,11 @@ func _build_scroll() -> ScrollContainer:
 	_sections_grid.add_theme_constant_override("h_separation", 12)
 	_sections_grid.add_theme_constant_override("v_separation", 12)
 	_content_margin.add_child(_sections_grid)
+	if not _scroll.resized.is_connected(_update_scroll_hint):
+		_scroll.resized.connect(_update_scroll_hint)
+	var bar: VScrollBar = _scroll.get_v_scroll_bar()
+	if bar != null and not bar.value_changed.is_connected(_on_scroll_value_changed):
+		bar.value_changed.connect(_on_scroll_value_changed)
 	return _scroll
 
 
@@ -433,6 +443,13 @@ func _build_footer() -> HBoxContainer:
 	_footer_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_footer_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	footer.add_child(_footer_label)
+	_scroll_hint = _make_label("ScrollHint", 11, KICKER_COLOR)
+	_scroll_hint.text = "Scroll for more ▾"
+	_scroll_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_scroll_hint.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_scroll_hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_scroll_hint.visible = false
+	footer.add_child(_scroll_hint)
 	var esc_label := _make_label("EscHint", 11, KICKER_COLOR)
 	esc_label.text = "Esc closes"
 	esc_label.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -469,6 +486,7 @@ func _apply_responsive_size() -> void:
 	if _sections_grid != null:
 		_sections_grid.columns = _columns
 		_sections_grid.custom_minimum_size.x = maxf(width - 2.0 * 34.0, 320.0)
+	_update_scroll_hint.call_deferred()
 
 
 # --- Rendering ----------------------------------------------------------------
@@ -498,6 +516,29 @@ func _render_page() -> void:
 			"rows": [{"label": "Details", "value": "No further information is available for this entry.", "detail": "", "cost": {}}],
 		})
 		_sections_grid.add_child(empty_card)
+	_update_scroll_hint.call_deferred()
+
+
+func _on_scroll_value_changed(_value: float) -> void:
+	_update_scroll_hint()
+
+
+## Shows a persistent footer scroll hint (and the scrollbar is always visible)
+## whenever the current page overflows its scroll viewport.
+func _update_scroll_hint() -> void:
+	if _scroll_hint == null or _scroll == null:
+		return
+	var bar: VScrollBar = _scroll.get_v_scroll_bar()
+	if bar == null:
+		_scroll_hint.visible = false
+		return
+	var overflow: float = bar.max_value - _scroll.size.y
+	var overflowing: bool = overflow > 2.0
+	_scroll_hint.visible = overflowing
+	if not overflowing:
+		return
+	var at_bottom: bool = float(_scroll.scroll_vertical) >= overflow - 2.0
+	_scroll_hint.text = "End of page" if at_bottom else "Scroll for more ▾"
 
 
 func _clear_children(node: Node) -> void:

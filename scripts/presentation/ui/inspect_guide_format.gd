@@ -263,10 +263,52 @@ static func prerequisite_text(definition: BuildingDefinition) -> String:
 	return "Requires %s" % ", ".join(names)
 
 
+## Transport cargo progression computed from live data: base capacity plus each
+## authored transport technology bonus sorted ascending (e.g. 5 → 8 → 12).
+static func transport_capacity_progression(definition: UnitDefinition) -> Dictionary:
+	var base_capacity: int = TransportRules.get_base_capacity(definition)
+	var bonuses: Array[int] = []
+	for raw_tech_id: Variant in SkirmishContentRegistry.get_technology_ids():
+		var tech: TechnologyDefinition = SkirmishContentRegistry.get_technology_definition(raw_tech_id as StringName)
+		if tech != null and tech.transport_capacity_bonus > 0:
+			bonuses.append(tech.transport_capacity_bonus)
+	bonuses.sort()
+	var steps: Array[int] = [base_capacity]
+	var running: int = base_capacity
+	for bonus: int in bonuses:
+		running = mini(running + bonus, TransportRules.MAX_TRANSPORT_CAPACITY)
+		steps.append(running)
+	var step_texts: Array[String] = []
+	for step: int in steps:
+		step_texts.append(str(step))
+	return {
+		"base": base_capacity,
+		"bonuses": bonuses,
+		"steps": steps,
+		"chain": " → ".join(step_texts),
+		"max": TransportRules.MAX_TRANSPORT_CAPACITY,
+	}
+
+
+static func transport_capacity_detail(definition: UnitDefinition, tech_names: Array[String] = []) -> String:
+	var progression: Dictionary = transport_capacity_progression(definition)
+	var parts: Array[String] = []
+	for index: int in range((progression["bonuses"] as Array[int]).size()):
+		var bonus: int = (progression["bonuses"] as Array[int])[index]
+		var tech_name: String = tech_names[index] if index < tech_names.size() else "Transport upgrade"
+		parts.append("%s +%d" % [tech_name, bonus])
+	var upgrade_text: String = ", ".join(parts) if not parts.is_empty() else "No transport technologies authored"
+	return "Current capacity chain %s (%d base slots; %s; cap %d). Only land non-siege, non-hero units can board; heroes, siege weapons and ships cannot." % [
+		str(progression["chain"]), int(progression["base"]), upgrade_text, int(progression["max"]),
+	]
+
+
 static func formation_label(formation: StringName) -> String:
 	match formation:
 		&"line":
 			return "Line"
+		&"column":
+			return "Column"
 		&"wedge":
 			return "Wedge"
 		&"shield_wall":

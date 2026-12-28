@@ -18,6 +18,10 @@ const ACTION_FIELDS: Dictionary = {
 	&"move": ["entity_ids", "destination"],
 	&"stop": ["entity_ids"],
 	&"attack": ["unit_ids", "target_entity_id"],
+	&"attack_move": ["unit_ids", "destination"],
+	&"patrol": ["unit_ids", "destination"],
+	&"cancel_queued_order": ["unit_ids"],
+	&"clear_order_queue": ["unit_ids"],
 	&"gather": ["worker_ids", "node_entity_id"],
 	&"build": ["worker_ids", "building_id", "position"],
 	&"build_wall_line": ["worker_ids", "building_id", "positions"],
@@ -47,6 +51,11 @@ const ACTION_FIELDS: Dictionary = {
 }
 ## Optional keys accepted in addition to the required ones per action.
 const ACTION_OPTIONAL: Dictionary = {
+	&"move": ["formation", "queued"],
+	&"attack": ["queued"],
+	&"attack_move": ["formation", "queued"],
+	&"patrol": ["formation", "queued"],
+	&"cancel_queued_order": ["index"],
 	&"build_wall_line": ["yaws"],
 	&"upgrade_building": ["target_id"],
 	&"hero_move": ["look_direction", "sprint"],
@@ -101,11 +110,30 @@ static func sanitize(raw: Dictionary) -> Dictionary:
 static func _fill_fields(action: StringName, fields: Dictionary, out: Dictionary) -> bool:
 	match action:
 		&"move":
-			return _put_ids(fields, out, "entity_ids") and _put_vector(fields, out, "destination", MAX_COORD)
+			return _fill_group_move(fields, out, "entity_ids")
 		&"stop":
 			return _put_ids(fields, out, "entity_ids")
 		&"attack":
-			return _put_ids(fields, out, "unit_ids") and _put_id(fields, out, "target_entity_id")
+			return (
+				_put_ids(fields, out, "unit_ids") and _put_id(fields, out, "target_entity_id")
+				and _put_queued(fields, out)
+			)
+		&"attack_move", &"patrol":
+			return _fill_group_move(fields, out, "unit_ids")
+		&"cancel_queued_order":
+			if not _put_ids(fields, out, "unit_ids"):
+				return false
+			var queue_index: int = -1
+			if fields.has("index"):
+				if typeof(fields["index"]) != TYPE_INT:
+					return false
+				queue_index = int(fields["index"])
+				if queue_index < -1 or queue_index > 31:
+					return false
+			out["index"] = queue_index
+			return true
+		&"clear_order_queue":
+			return _put_ids(fields, out, "unit_ids")
 		&"gather":
 			return _put_ids(fields, out, "worker_ids") and _put_id(fields, out, "node_entity_id")
 		&"build":
@@ -170,6 +198,35 @@ static func _fill_fields(action: StringName, fields: Dictionary, out: Dictionary
 		&"garrison_alarm":
 			return _fill_garrison_alarm(fields, out)
 	return false
+
+
+## Shared sanitizer for move / attack_move / patrol: id list + finite bounded
+## destination + optional known formation enum + optional Shift-queue flag.
+static func _fill_group_move(fields: Dictionary, out: Dictionary, ids_key: String) -> bool:
+	if not _put_ids(fields, out, ids_key) or not _put_vector(fields, out, "destination", MAX_COORD):
+		return false
+	var formation: StringName = &""
+	if fields.has("formation"):
+		if not (fields["formation"] is String or fields["formation"] is StringName):
+			return false
+		var formation_text: String = String(fields["formation"]).strip_edges().to_lower()
+		if not formation_text.is_empty():
+			var parsed: StringName = StringName(formation_text)
+			if not FormationRules.is_valid(parsed):
+				return false
+			formation = parsed
+	out["formation"] = formation
+	return _put_queued(fields, out)
+
+
+static func _put_queued(fields: Dictionary, out: Dictionary) -> bool:
+	var queued: bool = false
+	if fields.has("queued"):
+		if typeof(fields["queued"]) != TYPE_BOOL:
+			return false
+		queued = bool(fields["queued"])
+	out["queued"] = queued
+	return true
 
 
 static func _fill_garrison_alarm(fields: Dictionary, out: Dictionary) -> bool:

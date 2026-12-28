@@ -15,12 +15,6 @@ signal command_sent(action: StringName, request_id: int)
 const DRAG_THRESHOLD_PX: float = 6.0
 const CONTROL_GROUP_COUNT: int = 5
 const MAX_WALL_POINTS: int = WallLinePlanner.MAX_SEGMENTS
-const GHOST_VALID_TRANSPARENCY: float = 0.42
-const GHOST_INVALID_TRANSPARENCY: float = 0.72
-const GHOST_VALID_COLOR: Color = Color(0.38, 0.85, 0.46, 0.55)
-const GHOST_INVALID_COLOR: Color = Color(0.92, 0.32, 0.28, 0.6)
-const WALL_LINE_MARKER_SIZE: float = 1.1
-const WALL_LINE_MARKER_HEIGHT: float = 0.05
 
 var _world_picker: WorldPicker = null
 var _camera: Camera3D = null
@@ -49,6 +43,7 @@ var _wall_points: Array[Vector3] = []
 var _ghost_root: Node3D = null
 var _ghost_disc_material: StandardMaterial3D = null
 var _wall_marker_root: Node3D = null
+var _command_mode: NetworkCommandMode = NetworkCommandMode.new()
 
 
 ## Wires the input controller to scene services. Call after presenter configure.
@@ -278,8 +273,89 @@ func _send(intent: Dictionary) -> int:
 	return request_id
 
 
-func issue_move(destination: Vector3) -> int:
-	return _send(NetworkMatchIntents.build_move(_own_unit_ids(), destination))
+func issue_move(destination: Vector3, queued: bool = false) -> int:
+	return _send(NetworkMatchIntents.build_move(
+		_own_unit_ids(), destination, _command_mode.get_formation_preference(), queued
+	))
+
+
+func issue_attack_move(destination: Vector3, queued: bool = false) -> int:
+	var request_id: int = _send(NetworkMatchIntents.build_attack_move(
+		_own_unit_ids(), destination, _command_mode.get_formation_preference(), queued
+	))
+	if request_id > 0:
+		feedback.emit("Queued: Attack-move." if queued else "Attack-moving.", false)
+	return request_id
+
+
+func issue_patrol(destination: Vector3, queued: bool = false) -> int:
+	var request_id: int = _send(NetworkMatchIntents.build_patrol(
+		_own_unit_ids(), destination, _command_mode.get_formation_preference(), queued
+	))
+	if request_id > 0:
+		feedback.emit("Queued: Patrol." if queued else "Patrolling.", false)
+	return request_id
+
+
+func issue_cancel_queued_order(index: int = -1) -> int:
+	return _send(NetworkMatchIntents.build_cancel_queued_order(_own_unit_ids(), index))
+
+
+func issue_clear_order_queue() -> int:
+	return _send(NetworkMatchIntents.build_clear_order_queue(_own_unit_ids()))
+
+
+# --- Command-layer cursor modes + formation preference ------------------------
+
+func is_command_mode() -> bool:
+	return _command_mode.is_active()
+
+
+func get_command_mode() -> StringName:
+	return _command_mode.get_mode()
+
+
+func get_command_mode_hint() -> String:
+	return _command_mode.get_hint_text()
+
+
+func get_command_mode_color() -> Color:
+	return _command_mode.get_cursor_color()
+
+
+func begin_command_mode(mode: StringName) -> bool:
+	if not SkirmishCommandInput.MODES.has(mode):
+		return false
+	if _own_unit_ids().is_empty():
+		feedback.emit("Select your own units first.", true)
+		return false
+	if _placing:
+		cancel_placement()
+	_command_mode.begin(mode)
+	feedback.emit(_command_mode.get_hint_text(), false)
+	return true
+
+
+func cancel_command_mode() -> void:
+	_command_mode.cancel()
+
+
+func get_formation_preference() -> StringName:
+	return _command_mode.get_formation_preference()
+
+
+func set_formation_preference(formation: StringName) -> bool:
+	return _command_mode.set_formation_preference(formation)
+
+
+func handle_command_mode_click(position: Vector3, queued: bool = false) -> int:
+	var mode: StringName = _command_mode.get_mode()
+	if mode == SkirmishCommandInput.MODE_NONE:
+		return 0
+	_command_mode.cancel()
+	if mode == SkirmishCommandInput.MODE_ATTACK_MOVE:
+		return issue_attack_move(_clamp_point(position), queued)
+	return issue_patrol(_clamp_point(position), queued)
 
 
 func issue_stop() -> int:
@@ -288,8 +364,8 @@ func issue_stop() -> int:
 	return _send(NetworkMatchIntents.build_stop(_selection))
 
 
-func issue_attack(target_id: int) -> int:
-	return _send(NetworkMatchIntents.build_attack(_own_unit_ids(), target_id))
+func issue_attack(target_id: int, queued: bool = false) -> int:
+	return _send(NetworkMatchIntents.build_attack(_own_unit_ids(), target_id, queued))
 
 
 func issue_gather(node_id: int) -> int:
@@ -406,9 +482,9 @@ func issue_build_wall_line(building_id: StringName, positions: Array) -> int:
 
 ## Contextual right-click resolution: returns the request id (0 when nothing
 ## was sent). [param target] comes from the describe_* helpers.
-func handle_right_click_target(target: Dictionary) -> int:
+func handle_right_click_target(target: Dictionary, queued: bool = false) -> int:
 	var intent: Dictionary = NetworkMatchIntents.context_right_click(
-		_mirror, _selection, _livestock_selection, target
+		_mirror, _selection, _livestock_selection, target, queued
 	)
 	if intent.is_empty():
 		return 0
@@ -537,9 +613,9 @@ func begin_placement(building_id: StringName) -> bool:
 	_placement_definition = definition
 	_placement_wall_line = definition.buildable and WallLinePlanner.is_wall(definition)
 	_wall_points.clear()
-	_build_ghost(definition)
+	NetworkBuildGhost.build(self, definition)
 	var start: Vector3 = _camera_rig.get_focus_point() if _camera_rig != null else Vector3.ZERO
-	_update_ghost(_clamp_point(start))
+	NetworkBuildGhost.update(self, _clamp_point(start))
 	placement_changed.emit(true, building_id)
 	return true
 
@@ -550,7 +626,7 @@ func begin_placement(building_id: StringName) -> bool:
 func confirm_placement(position: Vector3) -> int:
 	if not _placing or _placement_definition == null:
 		return 0
-	_update_ghost(position)
+	NetworkBuildGhost.update(self, position)
 	if not _placement_valid:
 		feedback.emit("Cannot build there (%s)." % String(_placement_reason), true)
 		return 0
@@ -574,7 +650,7 @@ func confirm_placement(position: Vector3) -> int:
 		for cell: Vector2i in path_cells:
 			var point: Vector3 = WallLinePlanner.get_cell_center(cell, y)
 			_wall_points.append(point)
-			_add_wall_marker(point)
+			NetworkBuildGhost.add_wall_marker(self, point)
 		feedback.emit(
 			"Wall tile path: %d segment%s (%d total)." % [
 				_wall_points.size(), "" if _wall_points.size() == 1 else "s", _wall_points.size()
@@ -628,107 +704,6 @@ func cancel_placement() -> void:
 		placement_changed.emit(false, building_id)
 
 
-func _build_ghost(definition: BuildingDefinition) -> void:
-	_ghost_root = Node3D.new()
-	_ghost_root.name = "BuildGhost"
-	add_child(_ghost_root)
-	var model: Node3D = null
-	if PlaceholderModelFactory.is_known_key(definition.model_key):
-		model = PlaceholderModelFactory.build_model(definition.model_key)
-	if model == null:
-		var box := MeshInstance3D.new()
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(definition.footprint.x, 1.6, definition.footprint.y)
-		box.mesh = mesh
-		box.position = Vector3(0.0, 0.8, 0.0)
-		model = Node3D.new()
-		model.add_child(box)
-	_set_ghost_transparency(model, GHOST_VALID_TRANSPARENCY)
-	_ghost_root.add_child(model)
-	var disc_mesh := CylinderMesh.new()
-	if _placement_wall_line:
-		disc_mesh.top_radius = maxf(definition.footprint.x, definition.footprint.y) * 0.5
-	else:
-		disc_mesh.top_radius = maxf(definition.footprint.x, definition.footprint.y) * 0.58
-	disc_mesh.bottom_radius = disc_mesh.top_radius
-	disc_mesh.height = 0.05
-	disc_mesh.radial_segments = 20
-	_ghost_disc_material = StandardMaterial3D.new()
-	_ghost_disc_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_ghost_disc_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_ghost_disc_material.albedo_color = GHOST_VALID_COLOR
-	var disc := MeshInstance3D.new()
-	disc.name = "GhostDisc"
-	disc.mesh = disc_mesh
-	disc.material_override = _ghost_disc_material
-	disc.position = Vector3(0.0, 0.04, 0.0)
-	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_ghost_root.add_child(disc)
-	if _placement_wall_line:
-		# 1.1 m square tile plate matches the server tile cell under the ghost.
-		var plate_mesh := BoxMesh.new()
-		plate_mesh.size = Vector3(definition.footprint.x, WALL_LINE_MARKER_HEIGHT, definition.footprint.y)
-		var plate := MeshInstance3D.new()
-		plate.name = "WallTilePlate"
-		plate.mesh = plate_mesh
-		plate.material_override = _ghost_disc_material
-		plate.position = Vector3(0.0, 0.05, 0.0)
-		plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_ghost_root.add_child(plate)
-
-
-func _set_ghost_transparency(node: Node, transparency: float) -> void:
-	if node is GeometryInstance3D:
-		(node as GeometryInstance3D).transparency = transparency
-	for child: Node in node.get_children():
-		_set_ghost_transparency(child, transparency)
-
-
-func _update_ghost(position: Vector3) -> void:
-	if _placement_wall_line and _placement_definition != null:
-		# Tile walls snap to the nearest 1.1 m tile cell center like the server.
-		position = BuildGrid.snap_for_definition(_placement_definition, position)
-	_placement_position = position
-	if _ghost_root == null or not is_instance_valid(_ghost_root) or _placement_definition == null:
-		return
-	var ground_y: float = _map.get_ground_height(position) if _map != null else position.y
-	_ghost_root.position = Vector3(position.x, ground_y, position.z)
-	var origin := Vector3.INF
-	var workers: Array[int] = _placement_worker_ids()
-	if not workers.is_empty():
-		var worker: Dictionary = _mirror.get_entity(int(workers[0]))
-		origin = Vector3(float(worker.get("x", 0.0)), float(worker.get("y", 0.0)), float(worker.get("z", 0.0)))
-	var advisory: StringName = NetworkMatchIntents.placement_advisory(
-		_map, _placement_definition, Vector3(position.x, ground_y, position.z), origin
-	)
-	_placement_reason = advisory
-	_placement_valid = advisory == &"ok"
-	if _ghost_disc_material != null:
-		_ghost_disc_material.albedo_color = GHOST_VALID_COLOR if _placement_valid else GHOST_INVALID_COLOR
-	var transparency: float = GHOST_VALID_TRANSPARENCY if _placement_valid else GHOST_INVALID_TRANSPARENCY
-	for child: Node in _ghost_root.get_children():
-		if String(child.name) != "GhostDisc":
-			_set_ghost_transparency(child, transparency)
-
-
-func _add_wall_marker(point: Vector3) -> void:
-	if _wall_marker_root == null or not is_instance_valid(_wall_marker_root):
-		_wall_marker_root = Node3D.new()
-		_wall_marker_root.name = "WallMarkers"
-		add_child(_wall_marker_root)
-	var marker := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(WALL_LINE_MARKER_SIZE, WALL_LINE_MARKER_HEIGHT, WALL_LINE_MARKER_SIZE)
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.86, 0.74, 0.42, 0.85)
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	marker.mesh = mesh
-	marker.material_override = material
-	var ground_y: float = _map.get_ground_height(point) if _map != null else point.y
-	marker.position = Vector3(point.x, ground_y + 0.06, point.z)
-	_wall_marker_root.add_child(marker)
-
-
 # --- Scene input handling ------------------------------------------------------
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -753,6 +728,12 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 				confirm_placement(_pick_ground_position(event.position))
 				get_viewport().set_input_as_handled()
 				return
+			if _command_mode.is_active():
+				handle_command_mode_click(
+					_pick_ground_position(event.position), event.shift_pressed or Input.is_action_pressed("queue_order")
+				)
+				get_viewport().set_input_as_handled()
+				return
 			_drag_start = event.position
 			_drag_current = event.position
 			_drag_active = true
@@ -770,7 +751,12 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 				cancel_placement()
 			get_viewport().set_input_as_handled()
 			return
-		_handle_right_click(event.position)
+		if _command_mode.is_active():
+			cancel_command_mode()
+			feedback.emit("Cancelled.", false)
+			get_viewport().set_input_as_handled()
+			return
+		_handle_right_click(event.position, event.shift_pressed or Input.is_action_pressed("queue_order"))
 		get_viewport().set_input_as_handled()
 
 
@@ -778,7 +764,7 @@ func _handle_mouse_motion(event: InputEventMouseMotion) -> void:
 	if _drag_active:
 		_drag_current = event.position
 	if _placing:
-		_update_ghost(_pick_ground_position(event.position))
+		NetworkBuildGhost.update(self, _pick_ground_position(event.position))
 
 
 func _finish_left_release() -> void:
@@ -834,7 +820,7 @@ func _box_select(rect: Rect2, additive: bool) -> void:
 		select_ids(chosen, additive)
 
 
-func _handle_right_click(screen_pos: Vector2) -> void:
+func _handle_right_click(screen_pos: Vector2, queued: bool = false) -> void:
 	if _selection.is_empty() and _livestock_selection.is_empty():
 		feedback.emit("Select a unit or building first.", false)
 		return
@@ -849,7 +835,7 @@ func _handle_right_click(screen_pos: Vector2) -> void:
 	if target.get("type", NetworkMatchIntents.TARGET_NONE) == NetworkMatchIntents.TARGET_NONE:
 		var hit: Dictionary = _pick_ground(screen_pos)
 		target = NetworkMatchIntents.describe_ground_target(hit.get("position", Vector3.ZERO) as Vector3)
-	handle_right_click_target(target)
+	handle_right_click_target(target, queued)
 
 
 func _pick_ground(screen_pos: Vector2) -> Dictionary:
@@ -889,7 +875,10 @@ func _handle_key(event: InputEventKey) -> void:
 		return
 	var keycode: int = event.keycode if event.keycode != 0 else event.physical_keycode
 	if keycode == KEY_ESCAPE:
-		if _placing:
+		if _command_mode.is_active():
+			cancel_command_mode()
+			get_viewport().set_input_as_handled()
+		elif _placing:
 			cancel_placement()
 			get_viewport().set_input_as_handled()
 		elif not _selection.is_empty() or not _livestock_selection.is_empty():
@@ -910,6 +899,14 @@ func _handle_key(event: InputEventKey) -> void:
 			var stored: Array = _control_groups.get(group_index, []) as Array
 			if not stored.is_empty():
 				select_ids(stored, false)
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("attack_move") or keycode == KEY_R:
+		begin_command_mode(SkirmishCommandInput.MODE_ATTACK_MOVE)
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("patrol") or keycode == KEY_P:
+		begin_command_mode(SkirmishCommandInput.MODE_PATROL)
 		get_viewport().set_input_as_handled()
 		return
 	if keycode == KEY_S or keycode == KEY_X:
