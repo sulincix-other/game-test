@@ -22,7 +22,8 @@ const BAR_OWN_COLOR: Color = Color(0.45, 0.86, 0.52, 0.95)
 const BAR_CONSTRUCTION_COLOR: Color = Color(0.92, 0.74, 0.36, 0.95)
 const CONSTRUCTION_MIN_SCALE: float = 0.32
 const RESOURCE_MODEL_KEYS: Dictionary = {
-	&"tree": &"resource.tree_pine", &"wood": &"resource.wood", &"logs": &"resource.wood",
+	&"tree": &"resource.tree_pine", &"sapling": &"resource.sapling_pine",
+	&"wood": &"resource.wood", &"logs": &"resource.wood",
 	&"stone": &"resource.stone", &"gold": &"resource.gold", &"berry": &"resource.berry",
 	&"sheep": &"resource.sheep", &"deer": &"resource.deer", &"boar": &"resource.boar",
 	&"fish": &"resource.fish",

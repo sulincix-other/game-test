@@ -183,7 +183,7 @@ static func collect_resource_records(
 			"x": SkirmishWire.quantize_position(position.x),
 			"y": SkirmishWire.quantize_position(position.y),
 			"z": SkirmishWire.quantize_position(position.z),
-			"remaining": clampi(node.get_remaining(), 0, SkirmishWire.MAX_REMAINING),
+			"remaining": clampi((int(ceilf(node.get_growth_remaining_seconds())) if node.is_sapling() else node.get_remaining()), 0, SkirmishWire.MAX_REMAINING),
 			"owner": clampi(node.get_owner_player_id(), 0, 8),
 			"carried": node.is_carried(),
 		})
@@ -269,7 +269,7 @@ static func build_shared_context(world: SkirmishWorld, roster: MatchRoster) -> D
 			"x": SkirmishWire.quantize_position(position.x),
 			"y": SkirmishWire.quantize_position(position.y),
 			"z": SkirmishWire.quantize_position(position.z),
-			"remaining": clampi(node.get_remaining(), 0, SkirmishWire.MAX_REMAINING),
+			"remaining": clampi((int(ceilf(node.get_growth_remaining_seconds())) if node.is_sapling() else node.get_remaining()), 0, SkirmishWire.MAX_REMAINING),
 			"owner": clampi(node.get_owner_player_id(), 0, 8),
 			"carried": node.is_carried(),
 		})

@@ -76,6 +76,7 @@ const KNOWN_KEYS: Array[StringName] = [
 	&"action.build", &"action.train", &"action.drill", &"action.specialize",
 	&"action.focus", &"action.stop", &"action.research", &"action.upgrade",
 	&"action.upgrade_gate", &"action.upgrade_tower", &"action.recall_hero", &"action.hero",
+	&"action.plant",
 	# Hero skills (HeroSkillRules ids).
 	&"ability.warhorse", &"ability.mend_allies", &"ability.call_retinue",
 	&"ability.dawn_benediction", &"ability.sandstorm", &"ability.iron_oath",
@@ -755,6 +756,16 @@ static func _draw_action(img: Image, key: String) -> void:
 			_rect(img, 26, 19, 3, 6, DARK)
 			_rect(img, 16, 31, 16, 4, GOLD)
 			_poly(img, PackedVector2Array([Vector2(24, 2), Vector2(30, 10), Vector2(18, 10)]), RED)
+		"action.plant":
+			# Hand-planted sapling in a soil mound with fresh green leaves.
+			_rect(img, 8, 39, 32, 5, WOOD)
+			_rect(img, 11, 37, 26, 3, FOREST)
+			_rect(img, 22, 20, 4, 19, STEEL)
+			_poly(img, PackedVector2Array([Vector2(22, 29), Vector2(10, 25), Vector2(8, 16), Vector2(18, 18), Vector2(24, 25)]), FOREST)
+			_poly(img, PackedVector2Array([Vector2(26, 25), Vector2(33, 14), Vector2(42, 13), Vector2(40, 22), Vector2(28, 29)]), FOREST)
+			_poly(img, PackedVector2Array([Vector2(24, 17), Vector2(19, 9), Vector2(25, 6), Vector2(30, 12), Vector2(28, 19)]), YELLOW)
+			_line(img, Vector2(24, 27), Vector2(17, 19), FOREST, 2.0)
+			_line(img, Vector2(24, 24), Vector2(36, 18), GOLD, 2.0)
 		"ability.warhorse":
 			# Horse head silhouette with rein and gold mane.
 			_poly(img, PackedVector2Array([Vector2(13, 42), Vector2(16, 24), Vector2(24, 12), Vector2(26, 4), Vector2(32, 8), Vector2(36, 18), Vector2(31, 27), Vector2(25, 27), Vector2(25, 42)]), WOOD)

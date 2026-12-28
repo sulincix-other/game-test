@@ -225,8 +225,14 @@ func _sync_resources() -> void:
 		if node_id <= 0:
 			continue
 		live[node_id] = true
+		var node_kind: StringName = StringName(String(node.get("kind", &"")))
 		if _resource_views.has(node_id):
-			continue
+			var current: NetworkEntityView = _resource_views[node_id] as NetworkEntityView
+			if current != null and is_instance_valid(current) and current.resource_kind == node_kind:
+				continue
+			_resource_views.erase(node_id)
+			if current != null and is_instance_valid(current):
+				current.queue_free()
 		var owner: int = int(node.get("owner", 0))
 		var view: NetworkEntityView = NetworkEntityView.create_for_resource(
 			node, _team_color_for(owner, owner_colors), owner > 0 and _mirror.is_own_owner(owner)

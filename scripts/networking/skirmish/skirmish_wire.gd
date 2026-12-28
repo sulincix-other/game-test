@@ -64,7 +64,7 @@ const MAX_REMAINING_DS: int = 65535
 const MAX_REMAINING_SECONDS: float = 6553.5
 const MAX_QUEUE_COUNT: int = 255
 const RESOURCE_KIND_CODES: Array[StringName] = [
-	&"tree", &"wood", &"stone", &"gold", &"berry", &"sheep", &"deer", &"boar", &"fish",
+	&"tree", &"sapling", &"wood", &"stone", &"gold", &"berry", &"sheep", &"deer", &"boar", &"fish",
 ]
 const ENTITY_KINDS: Array[StringName] = [&"unit", &"building"]
 

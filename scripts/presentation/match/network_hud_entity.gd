@@ -7,7 +7,7 @@ extends Node3D
 ## entry: nothing here mutates gameplay state.
 
 const RESOURCE_KINDS: Array[StringName] = [
-	&"tree", &"wood", &"logs", &"stone", &"gold", &"berry", &"sheep", &"deer", &"boar", &"fish",
+	&"tree", &"sapling", &"wood", &"logs", &"stone", &"gold", &"berry", &"sheep", &"deer", &"boar", &"fish",
 ]
 const ANIMAL_KINDS: Array[StringName] = [&"sheep", &"deer", &"boar"]
 const GATHERED_KIND_BY_RESOURCE: Dictionary = {
@@ -63,9 +63,18 @@ func setup_resource(node: Dictionary, max_amount: int = 0) -> void:
 
 func update_resource(node: Dictionary, max_amount: int = 0) -> void:
 	owner_player_id = int(node.get("owner", 0))
+	resource_kind = StringName(String(node.get("kind", &"")))
 	entry = node.duplicate(true)
 	if max_amount > 0:
 		_max_amount = maxi(_max_amount, max_amount)
+
+
+## Sapling wire records reuse the `remaining` u16 as whole seconds until
+## maturity; mature trees switch back to the wood-amount meaning.
+func get_growth_remaining_seconds() -> float:
+	if resource_kind == &"sapling":
+		return float(maxi(int(entry.get("remaining", 0)), 0))
+	return -1.0
 
 
 ## Keeps the wrapper's world position synced to the interpolated presentation.

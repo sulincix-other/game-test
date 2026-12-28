@@ -247,6 +247,7 @@ func test_intent_builders_cover_all_actions_and_match_codec() -> void:
 		&"cancel_research": NetworkMatchIntents.build_cancel_research(&"tech.agriculture"),
 		&"cancel_upgrade": NetworkMatchIntents.build_cancel_upgrade(20),
 		&"repair": NetworkMatchIntents.build_repair([5], 20),
+		&"plant_sapling": NetworkMatchIntents.build_plant_sapling(Vector3(4, 0, 5)),
 		&"specialize_worker": NetworkMatchIntents.build_specialize_worker(5, &"worker.farmer"),
 		&"drill_worker": NetworkMatchIntents.build_drill_worker(5, 20, &"unit.swordsman"),
 		&"set_rally": NetworkMatchIntents.build_set_rally([20], Vector3(4, 0, 4)),
@@ -272,7 +273,7 @@ func test_intent_builders_cover_all_actions_and_match_codec() -> void:
 		&"clear_order_queue": NetworkMatchIntents.build_clear_order_queue([1]),
 	}
 	var codec_actions: Array = SkirmishCommandCodec.action_names()
-	assert_eq(codec_actions.size(), 38, "wire allowlist keeps 38 actions including lifecycle cancel/repair")
+	assert_eq(codec_actions.size(), 39, "wire allowlist keeps 39 actions including lifecycle cancel/repair and plant_sapling")
 	assert_eq(intents.size(), codec_actions.size(), "every allowlisted action has an intent builder")
 	for action: Variant in codec_actions:
 		var intent: Dictionary = intents.get(action as StringName, {}) as Dictionary

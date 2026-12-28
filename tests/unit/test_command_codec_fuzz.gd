@@ -1,5 +1,5 @@
 extends "res://tests/framework/test_case.gd"
-## Exhaustive table-driven negative/fuzz coverage for all 38 skirmish command
+## Exhaustive table-driven negative/fuzz coverage for all 39 skirmish command
 ## actions in SkirmishCommandCodec: required fields, wrong types, non-finite or
 ## oversized vectors, invalid ids, oversized id arrays, optional field
 ## boundaries, unknown/forged keys, key-count limits and canonical idempotence.
@@ -52,6 +52,7 @@ func _valid_fields() -> Dictionary:
 		&"cancel_research": {"tech_id": "tech.agriculture"},
 		&"cancel_upgrade": {"building_entity_id": 3},
 		&"repair": {"worker_ids": [1], "building_entity_id": 3},
+		&"plant_sapling": {"position": Vector3(4.0, 0.0, 5.0)},
 		&"specialize_worker": {"worker_entity_id": 1, "specialization_id": "spec.miner"},
 		&"drill_worker": {"worker_entity_id": 1, "building_entity_id": 3, "unit_id": "unit.swordsman"},
 		&"set_rally": {"building_ids": [3], "position": Vector3(4.0, 0.0, 4.0)},
@@ -172,12 +173,12 @@ func _fuzz_values() -> Array:
 	]
 
 
-func test_allowlist_table_covers_all_38_actions_with_canonical_fixtures() -> void:
+func test_allowlist_table_covers_all_39_actions_with_canonical_fixtures() -> void:
 	var fields_table: Dictionary = _valid_fields()
 	var actions: Array = SkirmishCommandCodec.action_names()
-	assert_eq(actions.size(), 38, "exactly 38 allowlisted actions")
-	assert_eq(SkirmishCommandCodec.ACTION_FIELDS.size(), 38)
-	assert_eq(fields_table.size(), 38)
+	assert_eq(actions.size(), 39, "exactly 39 allowlisted actions")
+	assert_eq(SkirmishCommandCodec.ACTION_FIELDS.size(), 39)
+	assert_eq(fields_table.size(), 39)
 	var seen_actions: Dictionary = {}
 	for raw_action: Variant in actions:
 		var action: StringName = raw_action as StringName
@@ -248,7 +249,7 @@ func test_allowlist_table_covers_all_38_actions_with_canonical_fixtures() -> voi
 		assert_eq(SkirmishCommandCodec.sanitize(safe), safe, "%s re-sanitizes its own canonical output" % String(action_name))
 
 
-func test_all_38_actions_reject_missing_required_wrong_types_and_unknown_keys() -> void:
+func test_all_39_actions_reject_missing_required_wrong_types_and_unknown_keys() -> void:
 	var fields_table: Dictionary = _valid_fields()
 	for raw_action: Variant in SkirmishCommandCodec.action_names():
 		var action: StringName = raw_action as StringName
@@ -333,7 +334,7 @@ func test_global_request_id_action_encoding_and_key_count_negative_matrix() -> v
 	var name_action: Dictionary = stop_base.duplicate(true)
 	name_action["action"] = &"stop"
 	assert_eq(SkirmishCommandCodec.sanitize(name_action), canonical_stop, "String/StringName action canonicalize equally")
-	# All 38 actions accept request_id/action as StringName and reject empty raw.
+	# All 39 actions accept request_id/action as StringName and reject empty raw.
 	for raw_action: Variant in SkirmishCommandCodec.action_names():
 		var action: StringName = raw_action as StringName
 		var request: Dictionary = _request(action, fields_table[action] as Dictionary)

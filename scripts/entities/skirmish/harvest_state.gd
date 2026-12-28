@@ -14,6 +14,7 @@ extends RefCounted
 const STAGE_INTACT: StringName = &"intact"
 const STAGE_ALIVE: StringName = &"alive"
 const STAGE_STANDING: StringName = &"standing"
+const STAGE_SAPLING: StringName = &"sapling"
 const STAGE_CARCASS: StringName = &"carcass"
 const STAGE_REGROWING: StringName = &"regrowing"
 const STAGE_FELLED: StringName = &"felled"
@@ -27,13 +28,14 @@ const DIRECT_KINDS: Array[StringName] = [
 	&"wood", &"logs", &"stone", &"gold", &"iron", &"fish", &"berry",
 ]
 const ALL_KINDS: Array[StringName] = [
-	&"wood", &"logs", &"tree", &"stone", &"gold", &"iron", &"berry",
+	&"wood", &"logs", &"tree", &"sapling", &"stone", &"gold", &"iron", &"berry",
 	&"sheep", &"deer", &"boar", &"fish",
 ]
 const KIND_DISPLAY_NAMES: Dictionary = {
 	&"wood": "Wood Stack",
 	&"logs": "Log Pile",
 	&"tree": "Tree",
+	&"sapling": "Sapling",
 	&"stone": "Stone",
 	&"gold": "Gold",
 	&"iron": "Iron Vein",
@@ -83,6 +85,8 @@ static func get_initial_stage(kind: StringName) -> StringName:
 		return STAGE_ALIVE
 	if kind == &"tree":
 		return STAGE_STANDING
+	if kind == &"sapling":
+		return STAGE_SAPLING
 	if ALL_KINDS.has(kind):
 		return STAGE_INTACT
 	return STAGE_INTACT
@@ -180,12 +184,17 @@ static func get_model_key(kind: StringName, variant: StringName, stage: StringNa
 		return StringName("resource.%s_carcass" % String(kind))
 	if kind == &"tree":
 		return StringName("resource.tree_%s" % String(variant))
+	if kind == &"sapling":
+		var sapling_species: String = String(variant) if TREE_CHOP_HITS.has(variant) else String(DEFAULT_TREE_SPECIES)
+		return StringName("resource.sapling_%s" % sapling_species)
 	return StringName("resource.%s" % String(kind))
 
 
 static func get_display_name(kind: StringName, variant: StringName, stage: StringName) -> String:
 	if stage == STAGE_CARCASS and CARCASS_DISPLAY_NAMES.has(kind):
 		return String(CARCASS_DISPLAY_NAMES[kind])
+	if kind == &"sapling":
+		return TreePlantingRules.get_sapling_display_name(variant)
 	if kind == &"tree":
 		var tree_names: Dictionary = {
 			&"pine": "Pine Tree", &"oak": "Oak Tree", &"birch": "Birch Tree", &"maple": "Maple Tree",

@@ -357,7 +357,7 @@ func test_worker_tabs_specialize_and_drill_dimming_click_ignored_brightens() -> 
 	)
 	await get_scene_tree().process_frame
 	assert_eq(menu.get_context(), &"worker", "own Worker opens worker context")
-	assert_eq(menu.get_tab_ids(), [&"build", &"worker"], "worker tabs are Build + Worker")
+	assert_eq(menu.get_tab_ids(), [&"build", &"worker", &"plant"], "worker tabs are Build + Worker + Plant")
 	assert_eq(menu.get_active_tab(), &"build", "Build is the default worker tab")
 	menu.tab_selected.emit(&"worker")
 	await get_scene_tree().process_frame

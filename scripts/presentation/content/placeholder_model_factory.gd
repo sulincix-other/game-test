@@ -129,12 +129,17 @@ const STRUCTURE_KEYS: Array[StringName] = [
 	&"resource.deer",
 	&"resource.boar",
 	&"resource.fish",
-	# Choppable tree species and felled stump.
+	# Choppable tree species, felled stump and plantable species saplings.
 	&"resource.tree_pine",
 	&"resource.tree_oak",
 	&"resource.tree_birch",
 	&"resource.tree_maple",
 	&"resource.stump",
+	&"resource.sapling",
+	&"resource.sapling_pine",
+	&"resource.sapling_oak",
+	&"resource.sapling_birch",
+	&"resource.sapling_maple",
 	# Roster wave 2 buildings.
 	&"building.farm",
 	&"building.field",
@@ -172,6 +177,10 @@ const RESOURCE_KEYS: Array[StringName] = [
 	&"resource.tree_birch",
 	&"resource.tree_maple",
 	&"resource.stump",
+	&"resource.sapling_pine",
+	&"resource.sapling_oak",
+	&"resource.sapling_birch",
+	&"resource.sapling_maple",
 ]
 
 const DISPLAY_NAMES: Dictionary = {
@@ -264,6 +273,11 @@ const DISPLAY_NAMES: Dictionary = {
 	&"resource.tree_birch": "Birch Tree",
 	&"resource.tree_maple": "Maple Tree",
 	&"resource.stump": "Stump",
+	&"resource.sapling": "Sapling",
+	&"resource.sapling_pine": "Pine Sapling",
+	&"resource.sapling_oak": "Oak Sapling",
+	&"resource.sapling_birch": "Birch Sapling",
+	&"resource.sapling_maple": "Maple Sapling",
 	&"unit.hunter": "Hunter",
 	&"unit.axeman": "Axeman",
 	&"unit.outrider": "Outrider",
@@ -334,6 +348,9 @@ static func build_structure_model(key: StringName) -> Node3D:
 			return _build_gold_resource()
 		&"resource.berry":
 			return _build_berry_resource()
+		&"resource.sapling", &"resource.sapling_pine", &"resource.sapling_oak", \
+				&"resource.sapling_birch", &"resource.sapling_maple":
+			return SaplingModelFactory.build(key)
 	return StructureModelFactory.build(key)
 
 

@@ -3025,6 +3025,12 @@ func _selection_status_text(entity: Variant) -> String:
 		return _unit_status_text(entity)
 	if kind == &"resource_node":
 		var resource_kind: StringName = StringName(str(entity.get("resource_kind")))
+		if resource_kind == &"sapling":
+			if entity.has_method("get_growth_remaining_seconds"):
+				var grow_left: float = float(entity.call("get_growth_remaining_seconds"))
+				if grow_left > 0.0:
+					return TreePlantingRules.format_sapling_status(grow_left)
+			return "Sapling  ·  growing into a tree"
 		var remaining: int = int(entity.call("get_remaining"))
 		var maximum: int = int(entity.call("get_max_amount"))
 		return SkirmishHudFormat.format_resource_node_status(resource_kind, remaining, maximum)

@@ -2480,6 +2480,7 @@ func _worker_tabs() -> Array[Dictionary]:
 	var tabs: Array[Dictionary] = [
 		_make_tab(&"build", &"action.build", "Build"),
 		_make_tab(&"worker", &"action.specialize", "Worker"),
+		_make_tab(&"plant", &"action.plant", "Plant"),
 	]
 	if _controls_visible:
 		tabs.append(_make_tab(&"controls", &"action.help", "Controls"))
@@ -2543,9 +2544,78 @@ func _fill_worker_view(view: Dictionary) -> Dictionary:
 	view["active_tab"] = tab
 	if tab == &"worker":
 		return _fill_worker_tab(view)
+	if tab == &"plant":
+		return _fill_plant_tab(view)
 	if tab == &"controls":
 		return _fill_controls_view(view)
 	return _fill_build_tab(view)
+
+
+func _make_plant_sapling_tile() -> Dictionary:
+	var cost: Dictionary = TreePlantingRules.get_cost()
+	var can_afford: bool = _can_afford(cost)
+	var state_text: String = "%d food  ·  grows in %s" % [TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()]
+	if not can_afford:
+		state_text = _not_enough_text(cost)
+	return {
+		"id": "order:plant_sapling", "action": &"order_mode", "icon_key": &"action.plant",
+		"name": "Plant Sapling", "meta": {"mode": &"plant_sapling"}, "cost": cost,
+		"state": "normal", "dim": not can_afford, "disabled": false, "badge": "",
+		"tooltip": SkirmishHudFormat.format_tile_tooltip(
+			"Plant Sapling", cost,
+			"Spend food to plant a walk-through sapling that grows into a harvestable tree after %s. Left-click valid ground; right-click/Esc cancels." % TreePlantingRules.format_grow_time(),
+			state_text
+		),
+		"state_text": state_text,
+		"hint": "Walk-through sapling → tree in %s" % TreePlantingRules.format_grow_time(),
+	}
+
+
+## Worker "Plant" tab: one ground-target action that enters the plant-sapling
+## command cursor mode (food cost, 3 minute growth, walk-through sapling).
+func _fill_plant_tab(view: Dictionary) -> Dictionary:
+	var tile: Dictionary = _make_plant_sapling_tile()
+	if not _can_afford(TreePlantingRules.get_cost()):
+		view["mode"] = "grid"
+		view["tiles"] = [tile]
+		view["list_key"] = "%s|plant|blocked" % str(view.get("context_key", ""))
+		view["detail"] = {
+			"title": "Plant", "cost": TreePlantingRules.get_cost(),
+			"state": _not_enough_text(TreePlantingRules.get_cost()),
+			"hint": "Saplings are walk-through and need %s to grow." % TreePlantingRules.format_grow_time(),
+		}
+		view["status"] = {
+			"icon_key": &"action.plant", "progress": -1.0,
+			"text": "Not enough food to plant a sapling",
+			"tooltip": TreePlantingRules.get_not_enough_feedback(),
+		}
+		return view
+	view["mode"] = "grid"
+	view["tiles"] = [tile]
+	view["list_key"] = "%s|plant|ready" % str(view.get("context_key", ""))
+	view["detail"] = {
+		"title": "Plant Sapling", "cost": TreePlantingRules.get_cost(),
+		"state": "Click to place on ground — grows in %s" % TreePlantingRules.format_grow_time(),
+		"hint": "Saplings are walk-through; mature trees block movement and give wood",
+	}
+	view["status"] = {
+		"icon_key": &"action.plant", "progress": -1.0,
+		"text": "Plant a sapling (%d food, %s to grow)" % [TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()],
+		"tooltip": "Spend %d food to plant a sapling. It does not block land units and becomes a standing tree after %s." % [
+			TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()
+		],
+	}
+	return view
+
+
+func press_plant_sapling_button() -> bool:
+	if not is_node_ready():
+		return false
+	var button: Button = _command_menu.get_tile_button("order:plant_sapling")
+	if button == null or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
 
 
 func _fill_build_tab(view: Dictionary) -> Dictionary:

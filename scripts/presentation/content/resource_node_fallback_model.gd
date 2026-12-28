@@ -24,9 +24,19 @@ static func build(resource_kind: StringName, stage: StringName) -> MeshInstance3
 			palette_color = Color("#4fa3c7")
 		&"tree":
 			palette_color = Color("#3f7a3c")
+		&"sapling":
+			palette_color = Color("#5f9448")
 	var mesh: PrimitiveMesh
 	var y_offset: float = 0.45
-	if resource_kind == &"tree":
+	if resource_kind == &"sapling":
+		var sapling := CylinderMesh.new()
+		sapling.top_radius = 0.04
+		sapling.bottom_radius = 0.18
+		sapling.height = 0.8
+		sapling.radial_segments = 6
+		mesh = sapling
+		y_offset = 0.4
+	elif resource_kind == &"tree":
 		var cone := CylinderMesh.new()
 		cone.top_radius = 0.05
 		cone.bottom_radius = 0.85

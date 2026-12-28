@@ -14,6 +14,7 @@ const DEFAULT_SELECTION_RADIUS: float = 1.4
 const STAGE_INTACT: StringName = HarvestState.STAGE_INTACT
 const STAGE_ALIVE: StringName = HarvestState.STAGE_ALIVE
 const STAGE_STANDING: StringName = HarvestState.STAGE_STANDING
+const STAGE_SAPLING: StringName = HarvestState.STAGE_SAPLING
 const STAGE_CARCASS: StringName = HarvestState.STAGE_CARCASS
 const STAGE_REGROWING: StringName = HarvestState.STAGE_REGROWING
 const STAGE_FELLED: StringName = HarvestState.STAGE_FELLED
@@ -42,6 +43,7 @@ const SELECTION_RADII: Dictionary = {
 	&"logs": 1.4,
 	&"iron": 1.4,
 	&"tree": 0.6,
+	&"sapling": 0.5,
 	&"stone": 1.4,
 	&"gold": 1.4,
 	&"berry": 1.2,
@@ -94,6 +96,8 @@ var _hit_progress: float = 0.0
 var _hits_done: int = 0
 var _hits_total: int = 0
 var _regrow_timer: float = 0.0
+var _grow_total: float = 0.0
+var _grow_remaining: float = 0.0
 var _kill_event_pending: bool = false
 var _regrow_event_pending: bool = false
 var _carried_by: Node3D = null
@@ -122,13 +126,19 @@ func setup(
 	variant = p_variant
 	if resource_kind == &"tree" and variant == &"":
 		variant = &"pine"
+	if resource_kind == &"sapling" and not TreePlantingRules.is_valid_species(variant):
+		variant = &"pine"
 	_max_amount = maxi(p_amount, 0)
+	if resource_kind == &"sapling":
+		_max_amount = 0
 	_remaining = _max_amount
 	_stage = HarvestState.get_initial_stage(resource_kind)
 	_hit_progress = 0.0
 	_hits_done = 0
 	_hits_total = 0
 	_regrow_timer = 0.0
+	_grow_total = TreePlantingRules.GROW_SECONDS if resource_kind == &"sapling" else 0.0
+	_grow_remaining = _grow_total
 	_kill_event_pending = false
 	_regrow_event_pending = false
 	_carried_by = null
@@ -746,7 +756,53 @@ func get_max_health() -> float:
 func is_alive() -> bool:
 	if _stage == STAGE_REGROWING or _stage == STAGE_FELLED:
 		return false
+	if _stage == STAGE_SAPLING:
+		return true
 	return _remaining > 0
+
+
+## True while this node is a planted sapling waiting to mature into a tree.
+func is_sapling() -> bool:
+	return resource_kind == &"sapling" and _stage == STAGE_SAPLING
+
+
+## Seconds left until a sapling becomes a standing, harvestable tree.
+func get_growth_remaining_seconds() -> float:
+	return _grow_remaining if is_sapling() else 0.0
+
+
+## Sapling growth progress in 0..1 (0 for every non-sapling node).
+func get_growth_progress() -> float:
+	if not is_sapling() or _grow_total <= 0.0:
+		return 0.0
+	return clampf(1.0 - _grow_remaining / _grow_total, 0.0, 1.0)
+
+
+## Advances the growth timer; returns true on the call that reaches maturity.
+func advance_sapling_growth(delta: float) -> bool:
+	if not is_sapling() or not is_finite(delta) or delta <= 0.0:
+		return false
+	_grow_remaining = maxf(_grow_remaining - delta, 0.0)
+	return _grow_remaining <= 0.0
+
+
+## Mutates a mature sapling into a normal standing tree of its species. The
+## world is responsible for registering its land obstacle and syncing routes.
+func mature_sapling() -> bool:
+	if not is_sapling():
+		return false
+	if not TreePlantingRules.is_valid_species(variant):
+		variant = &"pine"
+	resource_kind = &"tree"
+	_stage = STAGE_STANDING
+	_max_amount = TreePlantingRules.get_mature_wood_amount(variant)
+	_remaining = _max_amount
+	_hits_total = HarvestState.get_tree_chop_hits(variant)
+	_hits_done = 0
+	_hit_progress = 0.0
+	_grow_remaining = 0.0
+	_refresh_visual()
+	return true
 
 
 func is_selectable() -> bool:
@@ -923,42 +979,10 @@ func _process(_delta: float) -> void:
 	ResourceNodeVisualSync.tick(self)
 
 
-## Swaps the model subtree when the harvest stage changes (alive -> carcass,
-## berry ripe -> regrowing -> ripe). Purely cosmetic; never touches rules.
+## Swaps the model subtree when the harvest/growth stage changes (alive ->
+## carcass, berry ripe -> regrowing -> ripe, sapling -> tree). Cosmetic only.
 func _refresh_visual() -> void:
-	if _visual_root == null:
-		return
-	_rebuild_model()
-
-
-func _rebuild_model() -> void:
-	for child: Node in _visual_root.get_children():
-		_visual_root.remove_child(child)
-		child.queue_free()
-	var model: Node3D = null
-	var keys: Array[StringName] = []
-	if _stage == STAGE_REGROWING:
-		keys = []
-	elif _stage == STAGE_CARCASS:
-		keys = [get_model_key()]
-	elif resource_kind == &"tree":
-		keys = [get_model_key(), &"resource.tree"]
-	else:
-		keys = [get_model_key()]
-	for key: StringName in keys:
-		if PlaceholderModelFactory.is_known_key(key):
-			model = PlaceholderModelFactory.build_model(key)
-			if model != null:
-				break
-	if model == null and resource_kind == &"sheep" and _stage == STAGE_CARCASS:
-		# Rest-pose sheep carcass model instead of the generic fallback box.
-		model = SheepModelBuilder.build_carcass()
-	if model != null:
-		_visual_root.add_child(model)
-	else:
-		_visual_root.add_child(_build_fallback_visual())
-	ResourceNodeVisualSync.apply_owner_tint(self)
-	visual_rebuilt.emit(self)
+	ResourceNodeVisualSync.refresh_visual(self)
 
 
 static func _read_entity_id(source: Object) -> int:
@@ -966,7 +990,3 @@ static func _read_entity_id(source: Object) -> int:
 		return 0
 	var value: Variant = source.call("get_entity_id") if source.has_method("get_entity_id") else source.get("entity_id")
 	return int(value) if value is int or value is float else 0
-
-
-func _build_fallback_visual() -> MeshInstance3D:
-	return ResourceNodeFallbackModel.build(resource_kind, _stage)

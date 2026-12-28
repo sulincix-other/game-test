@@ -39,9 +39,14 @@ const LOGS_RADIUS: float = 0.90
 const STAGE_INTACT: StringName = &"intact"
 const STAGE_ALIVE: StringName = &"alive"
 const STAGE_STANDING: StringName = &"standing"
+const STAGE_SAPLING: StringName = &"sapling"
 const STAGE_CARCASS: StringName = &"carcass"
 const STAGE_REGROWING: StringName = &"regrowing"
 const STAGE_FELLED: StringName = &"felled"
+
+## Saplings are deliberately walk-through (planted seedlings do not block land
+## units or route planning until they mature into standing trees).
+const SAPLING_RADIUS: float = 0.0
 
 
 ## True when a node with this state is a static obstacle for land units.
@@ -58,6 +63,8 @@ static func blocks_movement(
 	match kind:
 		&"tree":
 			return stage == STAGE_STANDING
+		&"sapling":
+			return false
 		&"berry":
 			return stage == STAGE_INTACT
 		&"stone", &"gold", &"iron", &"wood", &"logs":
@@ -76,6 +83,8 @@ static func get_blocking_radius(
 				return 0.0
 			var trunk: Variant = TREE_TRUNK_RADII.get(variant)
 			return float(trunk) if trunk != null else DEFAULT_TREE_RADIUS
+		&"sapling":
+			return SAPLING_RADIUS
 		&"stone":
 			return STONE_RADIUS
 		&"gold":

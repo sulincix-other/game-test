@@ -984,6 +984,7 @@ func test_extended_command_codec_matrix() -> void:
 		"cancel_research": {"tech_id": "tech.agriculture"},
 		"cancel_upgrade": {"building_entity_id": 3},
 		"repair": {"worker_ids": [1], "building_entity_id": 3},
+		"plant_sapling": {"position": Vector3(4, 0, 5)},
 	}
 	for action_name: Variant in SkirmishCommandCodec.action_names():
 		var action: String = String(action_name)

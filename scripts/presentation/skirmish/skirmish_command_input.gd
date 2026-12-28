@@ -6,10 +6,12 @@ extends RefCounted
 const MODE_NONE: StringName = &""
 const MODE_ATTACK_MOVE: StringName = &"attack_move"
 const MODE_PATROL: StringName = &"patrol"
-const MODES: Array[StringName] = [MODE_ATTACK_MOVE, MODE_PATROL]
+const MODE_PLANT_SAPLING: StringName = &"plant_sapling"
+const MODES: Array[StringName] = [MODE_ATTACK_MOVE, MODE_PATROL, MODE_PLANT_SAPLING]
 const MODE_COLORS: Dictionary = {
 	MODE_ATTACK_MOVE: Color(0.95, 0.42, 0.30, 1.0),
 	MODE_PATROL: Color(0.36, 0.72, 0.95, 1.0),
+	MODE_PLANT_SAPLING: Color(0.56, 0.86, 0.48, 1.0),
 }
 
 var _mode: StringName = MODE_NONE
@@ -48,6 +50,10 @@ static func hint_for(mode: StringName) -> String:
 			return "Attack-move: left-click ground (Shift queues) — right-click / Esc cancels"
 		MODE_PATROL:
 			return "Patrol: left-click ground (Shift queues) — right-click / Esc cancels"
+		MODE_PLANT_SAPLING:
+			return "Plant sapling: left-click valid ground (%d food, grows in %s) — right-click / Esc cancels" % [
+				TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()
+			]
 	return ""
 
 
@@ -66,6 +72,18 @@ func issue(
 		return {"ok": false, "message": "No command mode active.", "is_error": true, "mode": mode, "queued": queued}
 	if world == null or not is_instance_valid(world):
 		return {"ok": false, "message": "Skirmish world is not ready.", "is_error": true, "mode": mode, "queued": queued}
+	if mode == MODE_PLANT_SAPLING:
+		if not world.has_method("request_plant_sapling"):
+			return {"ok": false, "message": "Skirmish world is not ready.", "is_error": true, "mode": mode, "queued": false}
+		var planted_raw: Variant = world.call("request_plant_sapling", player_id, destination)
+		var planted: Dictionary = planted_raw as Dictionary if planted_raw is Dictionary else {}
+		var planted_ok: bool = bool(planted.get("ok", false))
+		return {
+			"ok": planted_ok,
+			"message": str(planted.get("message", "Sapling planted." if planted_ok else "Cannot plant there.")),
+			"is_error": not planted_ok,
+			"mode": mode, "queued": false,
+		}
 	if unit_ids.is_empty():
 		return {"ok": false, "message": "Select your own units first.", "is_error": true, "mode": mode, "queued": queued}
 	var method: StringName = &"request_attack_move" if mode == MODE_ATTACK_MOVE else &"request_patrol"

@@ -13,7 +13,7 @@ static func ensure_visuals(node: ResourceNodeEntity) -> void:
 	root.name = "VisualRoot"
 	node.add_child(root)
 	node._visual_root = root
-	node._rebuild_model()
+	rebuild_model(node)
 	node._last_cue_mode = AccessibilityPalette.get_active_mode()
 	node._selection_indicator = SkirmishSelectionIndicator.create(
 		node.get_selection_radius() * 0.8, 0.07
@@ -43,7 +43,7 @@ static func refresh_accessibility(node: ResourceNodeEntity) -> void:
 		and node._owner_color_is_team
 	):
 		node._owner_color = TeamColors.get_team_color(node.owner_player_id)
-		node._rebuild_model()
+		rebuild_model(node)
 	if node._selection_indicator != null:
 		SkirmishSelectionIndicator.apply_style(
 			node._selection_indicator, node.get_selection_radius() * 0.8, 0.07, true, 1,
@@ -79,3 +79,46 @@ static func sync_carried(node: ResourceNodeEntity) -> void:
 			marker.visible = not carried
 	if node._selection_indicator != null:
 		node._selection_indicator.visible = node._selected and not carried
+
+
+## Rebuilds a node's visual subtree after a harvest/growth stage change.
+static func refresh_visual(node: ResourceNodeEntity) -> void:
+	if node == null or node._visual_root == null:
+		return
+	rebuild_model(node)
+
+
+## Replaces the model subtree with the model matching the current kind/stage.
+## Purely cosmetic; never mutates gameplay state.
+static func rebuild_model(node: ResourceNodeEntity) -> void:
+	if node == null or node._visual_root == null:
+		return
+	for child: Node in node._visual_root.get_children():
+		node._visual_root.remove_child(child)
+		child.queue_free()
+	var model: Node3D = null
+	var keys: Array[StringName] = []
+	if node._stage == ResourceNodeEntity.STAGE_REGROWING:
+		keys = []
+	elif node._stage == ResourceNodeEntity.STAGE_CARCASS:
+		keys = [node.get_model_key()]
+	elif node.resource_kind == &"sapling":
+		keys = [node.get_model_key(), &"resource.sapling"]
+	elif node.resource_kind == &"tree":
+		keys = [node.get_model_key(), &"resource.tree"]
+	else:
+		keys = [node.get_model_key()]
+	for key: StringName in keys:
+		if PlaceholderModelFactory.is_known_key(key):
+			model = PlaceholderModelFactory.build_model(key)
+			if model != null:
+				break
+	if model == null and node.resource_kind == &"sheep" and node._stage == ResourceNodeEntity.STAGE_CARCASS:
+		# Rest-pose sheep carcass model instead of the generic fallback box.
+		model = SheepModelBuilder.build_carcass()
+	if model != null:
+		node._visual_root.add_child(model)
+	else:
+		node._visual_root.add_child(ResourceNodeFallbackModel.build(node.resource_kind, node._stage))
+	apply_owner_tint(node)
+	node.visual_rebuilt.emit(node)

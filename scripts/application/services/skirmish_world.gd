@@ -70,6 +70,8 @@ signal harvest_strike(
 )
 signal berry_bush_depleted(node_id: int, world_position: Vector3)
 signal berry_bush_regrown(node_id: int, world_position: Vector3)
+signal sapling_planted(node_id: int, world_position: Vector3, variant: StringName)
+signal sapling_matured(node_id: int, world_position: Vector3, variant: StringName)
 signal unit_conversion_started(priest: SkirmishUnitEntity, target: SkirmishUnitEntity)
 signal unit_converted(unit: SkirmishUnitEntity, from_player_id: int, to_player_id: int, duration_seconds: float)
 signal unit_conversion_reverted(unit: SkirmishUnitEntity, to_player_id: int)
@@ -3861,6 +3863,13 @@ func request_gather(player_id: int, worker_ids: Array[int], node_entity_id: int)
 	if not _is_match_live():
 		return false
 	var node: ResourceNodeEntity = get_resource_node_by_id(node_entity_id)
+	if node != null and is_instance_valid(node) and node.is_sapling():
+		_emit_feedback(
+			player_id,
+			"Saplings cannot be harvested yet. They grow into trees in %s." % TreePlantingRules.format_duration(node.get_growth_remaining_seconds()),
+			true
+		)
+		return false
 	if node == null or not node.is_alive() or node.get_remaining() <= 0 or node.is_carried():
 		_emit_feedback(player_id, "That resource node is no longer available.", true)
 		return false
@@ -3899,6 +3908,94 @@ func request_gather(player_id: int, worker_ids: Array[int], node_entity_id: int)
 		_drop_carried_sheep(worker)
 		_worker_service.assign_gather(worker, node)
 	return true
+
+
+## Validates whether [param player_id] may plant a sapling at [param position].
+## Returns `{ok, reason, message, cost, variant, position}` (never mutates).
+func can_plant_sapling(player_id: int, position: Vector3) -> Dictionary:
+	var cost: Dictionary = TreePlantingRules.get_cost()
+	if not _is_match_live():
+		return {"ok": false, "reason": TreePlantingRules.REASON_MATCH_OVER, "message": "The match is over.", "cost": cost}
+	if not is_active_player(player_id):
+		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_PLAYER, "message": "Unknown player.", "cost": cost}
+	if not is_finite(position.x) or not is_finite(position.z):
+		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_POSITION, "message": TreePlantingRules.FEEDBACK_INVALID_POSITION, "cost": cost}
+	var x: float = position.x
+	var z: float = position.z
+	var bounds: Rect2 = get_bounds()
+	var inset: float = TreePlantingRules.MIN_BOUNDS_INSET
+	if bounds.size.x <= 0.0 or x < bounds.position.x + inset or x > bounds.end.x - inset or z < bounds.position.y + inset or z > bounds.end.y - inset:
+		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_POSITION, "message": TreePlantingRules.FEEDBACK_INVALID_POSITION, "cost": cost}
+	if is_water_position(x, z, 0.5) or _is_mountain_blocked(x, z, 0.6) or not _is_resource_position_dry(x, z):
+		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_POSITION, "message": TreePlantingRules.FEEDBACK_INVALID_POSITION, "cost": cost}
+	var clearance: float = TreePlantingRules.MIN_ENTITY_CLEARANCE
+	if is_position_blocked_by_building(x, z, clearance) or is_position_blocked_by_wall(x, z, clearance) or is_position_blocked_by_natural_obstacle(x, z, 0.75):
+		return {"ok": false, "reason": TreePlantingRules.REASON_POSITION_BLOCKED, "message": TreePlantingRules.FEEDBACK_POSITION_BLOCKED, "cost": cost}
+	var too_close_result: Dictionary = {"ok": false, "reason": TreePlantingRules.REASON_TOO_CLOSE, "message": TreePlantingRules.FEEDBACK_TOO_CLOSE, "cost": cost}
+	var sapling_count: int = 0
+	for node: ResourceNodeEntity in get_resource_nodes():
+		if node == null or not is_instance_valid(node):
+			continue
+		if node.is_sapling() and node.get_owner_player_id() == player_id:
+			sapling_count += 1
+		var node_dist: float = Vector2(x - node.global_position.x, z - node.global_position.z).length()
+		var required: float = TreePlantingRules.MIN_SAPLING_SPACING if node.is_sapling() else clearance + maxf(node.get_blocking_radius(), 0.0)
+		if node_dist < required:
+			return too_close_result
+	if sapling_count >= TreePlantingRules.MAX_SAPLINGS_PER_PLAYER:
+		return {"ok": false, "reason": TreePlantingRules.REASON_SAPLING_LIMIT, "message": TreePlantingRules.get_limit_feedback(), "cost": cost}
+	for entity: Node3D in _entities.values():
+		if entity == null or not is_instance_valid(entity):
+			continue
+		if entity is SkirmishUnitEntity:
+			var unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+			if unit.is_alive() and not unit.is_naval() and Vector2(x - unit.global_position.x, z - unit.global_position.z).length() < clearance:
+				return too_close_result
+		elif entity is BuildingEntity:
+			var building: BuildingEntity = entity as BuildingEntity
+			if building.is_alive():
+				var footprint: Vector2 = building.definition.footprint if building.definition != null else Vector2(2.2, 2.2)
+				if Vector2(x - building.global_position.x, z - building.global_position.z).length() < footprint.length() * 0.5 + clearance:
+					return too_close_result
+	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+	if inventory == null or not inventory.can_afford_cost(cost):
+		return {"ok": false, "reason": TreePlantingRules.REASON_NOT_ENOUGH_RESOURCES, "message": TreePlantingRules.get_not_enough_feedback(), "cost": cost}
+	var species: StringName = TreePlantingRules.species_for_position(Vector3(x, 0.0, z))
+	return {"ok": true, "reason": &"ok", "message": "Ready to plant.", "cost": cost, "variant": species, "position": Vector3(x, _ground_height_at(x, z), z)}
+
+
+## Spends food (meat) to plant a walk-through sapling at [param position]. The
+## server validates ground, spacing, sapling cap and cost atomically; the
+## sapling matures into a harvestable tree after TreePlantingRules.GROW_SECONDS.
+func request_plant_sapling(player_id: int, position: Vector3) -> Dictionary:
+	var validation: Dictionary = can_plant_sapling(player_id, position)
+	if not bool(validation.get("ok", false)):
+		var reason: StringName = validation.get("reason", &"") as StringName
+		var message: String = str(validation.get("message", TreePlantingRules.FEEDBACK_INVALID_POSITION))
+		if reason != TreePlantingRules.REASON_MATCH_OVER and reason != TreePlantingRules.REASON_INVALID_PLAYER:
+			_emit_feedback(player_id, message, true)
+		var failure: Dictionary = validation.duplicate(true)
+		failure["ok"] = false
+		return failure
+	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+	var cost: Dictionary = validation.get("cost", TreePlantingRules.get_cost()) as Dictionary
+	if inventory == null or not inventory.spend_cost(cost):
+		_emit_feedback(player_id, TreePlantingRules.get_not_enough_feedback(), true)
+		return {"ok": false, "reason": TreePlantingRules.REASON_NOT_ENOUGH_RESOURCES, "message": TreePlantingRules.get_not_enough_feedback(), "cost": cost}
+	var species: StringName = validation.get("variant", &"pine") as StringName
+	var sapling: ResourceNodeEntity = _spawn_resource_node(&"sapling", 0, Vector2(position.x, position.z), species)
+	if sapling == null:
+		inventory.refund_cost(cost)
+		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_POSITION, "message": TreePlantingRules.FEEDBACK_INVALID_POSITION, "cost": cost}
+	sapling.set_owner_player_id(player_id)
+	var feedback_text: String = TreePlantingRules.get_planted_feedback(TreePlantingRules.FOOD_COST)
+	_emit_feedback(player_id, feedback_text, false)
+	sapling_planted.emit(sapling.entity_id, sapling.global_position, species)
+	EventBus.publish(&"sapling_planted", {
+		"node_id": sapling.entity_id, "owner_player_id": player_id,
+		"variant": species, "position": sapling.global_position,
+	})
+	return {"ok": true, "reason": &"ok", "message": feedback_text, "cost": cost, "entity_id": sapling.entity_id, "variant": species, "position": sapling.global_position}
 
 
 ## Orders owned live sheep to walk to [param target]. Server-authoritative:
@@ -7989,6 +8086,10 @@ func _tick_resource_nodes(delta: float) -> void:
 		if not is_instance_valid(node):
 			continue
 		var kind: StringName = node.resource_kind
+		if kind == &"sapling":
+			if node.advance_sapling_growth(delta):
+				_mature_sapling_node(node)
+			continue
 		if kind == &"sheep" or kind == &"deer" or kind == &"boar" or kind == &"berry" or kind == &"tree":
 			var stage: StringName = node.get_stage()
 			# Static trees/wood/stone/gold/fish and intact berries have no
@@ -8991,6 +9092,28 @@ func deposit_trader_cargo(worker: SkirmishUnitEntity, building: BuildingEntity) 
 		"resource_kind": kept_kind, "resource_amount": kept_amount,
 		"gold_amount": gold_added,
 	}
+
+
+## Grows a mature sapling into a normal standing tree: registers its land
+## obstacle, expels overlapping units, refreshes visuals and reports feedback.
+func _mature_sapling_node(node: ResourceNodeEntity) -> void:
+	if node == null or not is_instance_valid(node) or _entities.get(node.entity_id) != node:
+		return
+	if not node.mature_sapling():
+		return
+	var owner_id: int = node.get_owner_player_id()
+	var variant: StringName = node.get_variant()
+	var ground_pos: Vector3 = _ground_position(node.global_position)
+	var blocking_radius: float = node.get_blocking_radius()
+	_sync_natural_obstacle_node(node)
+	_push_units_out_of_obstacle(ground_pos.x, ground_pos.z, blocking_radius)
+	if owner_id > 0:
+		_emit_feedback(owner_id, TreePlantingRules.get_matured_feedback(variant), false)
+	sapling_matured.emit(node.entity_id, ground_pos, variant)
+	EventBus.publish(&"sapling_matured", {
+		"node_id": node.entity_id, "owner_player_id": owner_id,
+		"variant": variant, "position": ground_pos,
+	})
 
 
 func handle_resource_node_depleted(node: ResourceNodeEntity, player_id: int = 0) -> void:
