@@ -199,6 +199,11 @@ static func _node_ok(
 		return false
 	if not definition.playable_bounds.grow(-LAND_INSET).has_point(point):
 		return false
+	# Keep the shared island's central battle plain free of home resource
+	# clusters so it stays a wide buildable combat core (validator/tests
+	# measure center_buildable_fraction on the compact island plain).
+	if String(definition.map_type_id) == "island" and point.distance_to(ctx.center) < MapOpenness.central_plain_radius(definition) + 0.5:
+		return false
 	if TerrainShape.is_water(definition, point.x, point.y, 0.0):
 		return false
 	if TerrainShape.is_ford(definition, point.x, point.y):

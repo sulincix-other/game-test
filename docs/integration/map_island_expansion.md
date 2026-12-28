@@ -133,6 +133,36 @@ clearances, so accepted maps keep large open ground.
 - Validator: `tools/run_content_validation.gd` 0 errors / 0 warnings; `test_code_hygiene.gd`
   last.
 
+## 5b. Island edge fixes (follow-up, 2026-12-28)
+
+Two pre-existing island edge failures were fixed in the map domain without
+changing preset sizes/island counts/open-space thresholds or tests:
+
+- **Central plain buildable fraction (island/four seed 317):** home resource
+  clusters (berries/sheep/wood/deer) and tree cells could spawn inside the
+  compact island central plain because 4-player spawns sit close to the
+  centre. `MapResourceLayout._node_ok` and `MapTreeLayout._tree_cell_terrain_ok`
+  now keep resource nodes / tree cells outside
+  `MapOpenness.central_plain_radius() + 0.5 m` on `island` maps. Measured
+  `center_buildable_fraction`: **0.130 → 0.935** (threshold 0.15); layout stays
+  321/321 nodes with 13 forest zones.
+- **Tight 8-player shared island woodlines (island/eight seed 4):** the narrow
+  preferred-sector scan in `_find_island_zone` could not fit 3 of 24 spawn
+  woodlines around crowded bases, so `_island_forests` failed all retries and
+  generation fell back to an empty meadow map (0 forest zones). Added
+  deterministic full-circle fallback scans (`_find_island_zone_fallback`,
+  `_find_neutral_zone_fallback`) that keep the same zone radius, spacing,
+  terrain/water/central-plain clearance and nearest-spawn limit rules; the
+  existing scan is still tried first so previously valid maps are unchanged.
+  Measured island/eight seed 4: **27 forest zones** (24 spawn + 3 neutral,
+  biome forest), layout 717/717, `center_buildable_fraction` 0.913.
+- Compact probe: island all 5 sizes × seeds [3,4,5,317] + sea seeds [317,4]
+  (capacity and 2-player `four`/`eight`): **0 failures**; validator accepts
+  all; `test_map_preview_metadata::test_spawns_have_buildable_base_space_and_fair_positions`,
+  `test_resource_scarcity::test_biome_tree_density_and_species_proportions`,
+  `test_map_island_expansion`, `test_map_coverage`, `test_map_archetypes`
+  all pass.
+
 ## 6. Known limitations / hand-offs
 
 - `scripts/entities/test_valley_map.gd` and presentation grids derive from `MapDefinition`

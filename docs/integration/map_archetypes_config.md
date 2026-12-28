@@ -151,8 +151,13 @@ recommend `2–8` players across all 5 sizes (`duel` 144×132, `four` 180×164,
   `tests/integration/test_map_select.gd` (10-card grid scroll expectation).
 - Results: new tests 4/4 + 3/3 PASS; `test_map_archetypes` 11/11 PASS with all
   10 ids; validator PASSED 0 errors/0 warnings (216 `.tres`, 10 `archetype`
-  configs); hygiene 4/4 last; two pre-existing failures confirmed on clean HEAD
-  `02b8e6c` are listed in [`map_count_expansion.md`](map_count_expansion.md) §4.
+  configs). Follow-up fix: the two pre-existing island edge failures were
+  resolved in map domain files (island/four seed 317 central plain buildable
+  0.130 → 0.935; island/eight seed 4 now generates 27 forest zones / 717
+  layout nodes instead of empty fallback) — see
+  [`map_island_expansion.md`](map_island_expansion.md) §5b. Both failing test
+  methods now pass, along with `test_map_island_expansion` 7/7,
+  `test_map_coverage` 4/4, `test_map_archetypes` 11/11.
 - Screenshots: `/tmp/opencode/map_archetypes/` (1600×900 map-select dioramas
   for the new maps + overview; list in `map_count_expansion.md`).
 

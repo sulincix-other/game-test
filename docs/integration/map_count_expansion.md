@@ -107,8 +107,8 @@ Commands (headless Godot 4.8, `SUITES=...` via `tests/run_suites.gd`,
 | `tests/integration/test_map_select.gd` / `test_map_select_3d.gd` | layout/grid tests updated for 10-card scroll → **12/12 PASS**, 3D **3/3 PASS** |
 | `tests/unit/test_room_roster_settings.gd` / `test_match_setup_state.gd` / `test_skirmish_lobby_model.gd` | **13/13, 15/15, 11/11 PASS** |
 | `tests/unit/test_qa_content_integrity.gd` / `test_content_validator.gd` | **4/4, 24/24 PASS** |
-| `tests/integration/test_map_preview_metadata.gd` | 3/4 pass; remaining failure `island/four/p4/seed=317 central plain buildable 0.13 >= 0.15` reproduces identically on a clean HEAD (`02b8e6c`) worktree — pre-existing, not introduced here |
-| `tests/unit/test_resource_scarcity.gd` | 11/12 pass; remaining failure `test_biome_tree_density_and_species_proportions` (`island/eight/seed=4` generation returns empty fallback because `_island_forests` finds no 3-woodline layout for 8 bases + 4 satellites) reproduces identically on clean HEAD `02b8e6c` — pre-existing, not introduced here |
+| `tests/integration/test_map_preview_metadata.gd` | **fixed:** island/four seed 317 central plain buildable 0.130 → 0.935 (resource/tree keep-out in `MapOpenness.central_plain_radius()+0.5` on island); filtered test now PASS |
+| `tests/unit/test_resource_scarcity.gd` | **fixed:** island/eight seed 4 now generates 27 forest zones + 717/717 layout (full-circle fallback island woodline scans) instead of empty fallback; filtered `test_biome_tree_density_and_species_proportions` PASS |
 | Content validator (`tools/run_content_validation.gd`) | **PASSED, 0 errors / 0 warnings**, 216 `.tres` (206 + 10 configs), kind `archetype=10`, registries 9 (172 entries), folder `maps/archetypes` covered by `ARCHETYPE_CONFIG_PATHS` |
 | `tests/unit/test_code_hygiene.gd` | **4/4 PASS** (run last) |
 

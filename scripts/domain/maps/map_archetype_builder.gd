@@ -547,6 +547,10 @@ static func _island_forests(
 					definition, spawn, preferred, zone_radius, d_min, d_max, spawns, centers, radii, sea, clearing
 				)
 				if candidate == Vector2.INF:
+					candidate = _find_island_zone_fallback(
+						definition, spawn, preferred, zone_radius, d_min, d_max, spawns, centers, radii, sea, clearing
+					)
+				if candidate == Vector2.INF:
 					return false
 				centers.append(candidate)
 				radii.append(zone_radius)
@@ -554,6 +558,8 @@ static func _island_forests(
 	for neutral_index: int in neutral_indices:
 		var zone_radius: float = clampf(rng.randf_range(ISLAND_FOREST_RADIUS.x, ISLAND_FOREST_RADIUS.y) * radius_scale, MapDefinition.MIN_FOREST_RADIUS + 0.01, 6.9)
 		var neutral_spot: Vector2 = _find_neutral_zone(definition, neutral_index, zone_radius, spawns, centers, radii, clearing, rng)
+		if neutral_spot == Vector2.INF:
+			neutral_spot = _find_neutral_zone_fallback(definition, neutral_index, zone_radius, spawns, centers, radii, clearing)
 		if neutral_spot == Vector2.INF:
 			return false
 		centers.append(neutral_spot)
@@ -593,6 +599,90 @@ static func _find_neutral_zone(
 		if not _forest_zone_land_ok(definition, candidate, radius, spawns, centers, radii, true, clearing):
 			continue
 		return candidate
+	return Vector2.INF
+
+
+## Deterministic full-circle fallback scan when the preferred-sector scan
+## cannot fit a zone (tight 8-base shared island layouts with 24 spawn
+## woodlines). Keeps the same radius/validity contract and prefers distances
+## near the spawn / nearest-zone validator limit before extending.
+static func _find_island_zone_fallback(
+	definition: MapDefinition,
+	spawn: Vector2,
+	preferred_angle: float,
+	radius: float,
+	d_min: float,
+	d_max: float,
+	spawns: PackedVector2Array,
+	centers: Array[Vector2],
+	radii: Array[float],
+	sea: bool,
+	clearing: float
+) -> Vector2:
+	var bounds: Rect2 = definition.playable_bounds
+	var ranges: Array[Vector2] = []
+	if sea:
+		ranges.append(Vector2(d_min, maxf(d_max, d_min)))
+	else:
+		var nearest_cap: float = clearing + MapGenerator.FOREST_RADIUS_EDGE.y + 3.8
+		var primary_hi: float = minf(d_max, maxf(d_min, nearest_cap))
+		ranges.append(Vector2(d_min, primary_hi))
+		if d_max > primary_hi:
+			ranges.append(Vector2(primary_hi, d_max + 4.0))
+	var angle_step: float = 0.12
+	var angle_steps: int = int(ceil(PI / angle_step))
+	var dist_step: float = 0.8
+	for range_data: Vector2 in ranges:
+		var lo: float = range_data.x
+		var hi: float = range_data.y
+		var steps: int = maxi(1, int(ceil(maxf(hi - lo, 0.0) / dist_step)))
+		for d_step: int in range(steps + 1):
+			var t: float = float(d_step) / float(steps)
+			var distance: float = lerpf(hi, lo, t) if sea else lerpf(lo, hi, t)
+			for a_step: int in range(angle_steps + 1):
+				var delta: float = 0.0
+				if a_step > 0:
+					if a_step % 2 == 1:
+						delta = angle_step * float((a_step + 1) / 2)
+					else:
+						delta = -angle_step * float(a_step / 2)
+				if absf(delta) > PI:
+					continue
+				var candidate: Vector2 = spawn + Vector2(cos(preferred_angle + delta), sin(preferred_angle + delta)) * distance
+				if not _zone_cheap_ok(definition, candidate, radius, spawns, centers, radii, sea, bounds, clearing):
+					continue
+				if not _forest_zone_land_ok(definition, candidate, radius, spawns, centers, radii, sea, clearing):
+					continue
+				return candidate
+	return Vector2.INF
+
+
+## Deterministic full-disc fallback for a neutral island woodline.
+static func _find_neutral_zone_fallback(
+	definition: MapDefinition,
+	island_index: int,
+	radius: float,
+	spawns: PackedVector2Array,
+	centers: Array[Vector2],
+	radii: Array[float],
+	clearing: float
+) -> Vector2:
+	var island_center: Vector2 = definition.land_centers[island_index]
+	var island_radius: float = definition.land_radii[island_index]
+	var bounds: Rect2 = definition.playable_bounds
+	var max_offset: float = maxf(island_radius * ISLAND_COAST_SAFE_FRACTION - radius - 0.5, 1.0)
+	var angles: int = 48
+	var dist_steps: int = maxi(1, int(ceil(max_offset / 0.75)))
+	for step: int in range(dist_steps + 1):
+		var offset: float = max_offset * float(step) / float(dist_steps)
+		for a_index: int in range(angles):
+			var angle: float = TAU * float(a_index) / float(angles) + float(step) * 0.37
+			var candidate: Vector2 = island_center + Vector2(cos(angle), sin(angle)) * offset
+			if not _zone_cheap_ok(definition, candidate, radius, spawns, centers, radii, true, bounds, clearing):
+				continue
+			if not _forest_zone_land_ok(definition, candidate, radius, spawns, centers, radii, true, clearing):
+				continue
+			return candidate
 	return Vector2.INF
 
 

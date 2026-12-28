@@ -68,6 +68,8 @@ static func tree_cell_corners(center: Vector2) -> Array[Vector2]:
 static func _tree_cell_terrain_ok(ctx: MapResourceLayout.LayoutContext, center: Vector2) -> bool:
 	var definition: MapDefinition = ctx.definition
 	var allowed: Rect2 = definition.playable_bounds.grow(-LAND_INSET)
+	if String(definition.map_type_id) == "island" and center.distance_to(ctx.center) < MapOpenness.central_plain_radius(definition) + 0.5:
+		return false
 	for corner: Vector2 in tree_cell_corners(center):
 		if not allowed.has_point(corner):
 			return false
