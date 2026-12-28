@@ -234,11 +234,14 @@ static func _fill_group_move(fields: Dictionary, out: Dictionary, ids_key: Strin
 		if not (fields["formation"] is String or fields["formation"] is StringName):
 			return false
 		var formation_text: String = String(fields["formation"]).strip_edges().to_lower()
-		if not formation_text.is_empty():
-			var parsed: StringName = StringName(formation_text)
-			if not FormationRules.is_valid(parsed):
-				return false
-			formation = parsed
+		# Explicit empty/whitespace formation is malformed; callers omit the
+		# optional key to request the world/default preference.
+		if formation_text.is_empty():
+			return false
+		var parsed: StringName = StringName(formation_text)
+		if not FormationRules.is_valid(parsed):
+			return false
+		formation = parsed
 	out["formation"] = formation
 	return _put_queued(fields, out)
 
