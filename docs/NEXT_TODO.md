@@ -1,9 +1,9 @@
-# Bannerfall — Next To-Do List (40-category rubric, Rev 64)
+# Bannerfall — Next To-Do List (40-category rubric, Rev 65)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
-> Rev 64 — expanded **40-category** rubric, snapshot **91.7 / 100** (see `docs/PROJECT_SCORECARD.md`).
+> Rev 65 — expanded **40-category** rubric, snapshot **92.3 / 100** (weighted 92.25) (see `docs/PROJECT_SCORECARD.md`).
 
 ## Priority queue (lowest score first)
 
