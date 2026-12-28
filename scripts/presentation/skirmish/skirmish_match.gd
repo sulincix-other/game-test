@@ -189,6 +189,7 @@ func _ready() -> void:
 	_hud.focus_button_pressed.connect(_on_focus_button_pressed)
 	_hud.order_mode_requested.connect(_on_hud_order_mode_requested)
 	_hud.formation_selected.connect(_on_hud_formation_selected)
+	_hud.stance_selected.connect(_on_hud_stance_selected)
 	_hud.order_stop_requested.connect(_on_hud_order_stop_requested)
 	_hud.queue_cancel_index_requested.connect(_on_hud_queue_cancel_index_requested)
 	_hud.queue_cancel_last_requested.connect(_on_hud_queue_cancel_last_requested)
@@ -1252,6 +1253,7 @@ func _connect_world_signals() -> void:
 		[&"capture_site_contested_changed", _on_world_site_contested_changed],
 		[&"match_score_changed", _on_world_score_changed],
 		[&"under_attack_alert", _on_world_under_attack_alert],
+		[&"unit_morale_changed", _on_world_unit_morale_changed],
 	]
 	for binding: Array in bindings:
 		var signal_name: StringName = binding[0]
@@ -2169,6 +2171,26 @@ func _on_hud_formation_selected(formation: StringName) -> void:
 	_refresh_hud(true)
 
 
+func _on_hud_stance_selected(stance: StringName) -> void:
+	if _match_over or _world == null or not is_instance_valid(_world):
+		return
+	if not CombatStance.is_valid(stance):
+		return
+	if not _world.has_method("request_set_stance"):
+		_hud.show_feedback("Stances are not available in this match.", true)
+		return
+	var ids: Array[int] = _selected_own_unit_ids()
+	if ids.is_empty():
+		_hud.show_feedback("Select your own units first.", true)
+		return
+	var ok: bool = bool(_world.call("request_set_stance", LOCAL_PLAYER_ID, ids, stance))
+	if ok:
+		_hud.show_feedback("Stance: %s." % CombatStance.get_display_name(stance), false)
+	else:
+		_hud.show_feedback("Stance could not be changed.", true)
+	_refresh_hud(true)
+
+
 func _on_hud_order_stop_requested() -> void:
 	if _match_over or _input_controller == null:
 		return
@@ -2609,6 +2631,13 @@ func _build_selection_context(
 	elif kind == &"unit" and _is_hero_entity(primary):
 		var progression: Dictionary = _hero_rpg_progression_for_player(owner_id)
 		context.merge(SkirmishHudFormat.build_hero_rpg_context(progression), true)
+	if (
+		kind == &"unit" and owner_key == "own" and not bool(primary.call("is_worker"))
+		and _world_supports_stances()
+	):
+		context["stance_supported"] = true
+		context["unit_stance"] = _unit_stance(primary)
+		context["stance_mixed"] = false
 	return context
 
 
@@ -2666,6 +2695,91 @@ func _sync_upgrade_option(primary: Variant) -> void:
 	_hud.show_upgrade_option(
 		entity_id, target_name, cost, upgrading, upgrade_progress, reason_text, target_id, upgrade_time
 	)
+
+
+## True when the authoritative world exposes the stance request/read pair.
+func _world_supports_stances() -> bool:
+	return SkirmishStanceUi.world_supports_stances(_world)
+
+
+## Current stance of [param entity] via the world read API (&"" when absent).
+func _unit_stance(entity: Variant) -> StringName:
+	if entity == null or typeof(entity) != TYPE_OBJECT or not is_instance_valid(entity):
+		return &""
+	if not _world_supports_stances():
+		return &""
+	var raw: Variant = _world_call(&"get_unit_stance", [int(entity.get("entity_id"))])
+	if raw is StringName or raw is String:
+		var stance: StringName = StringName(str(raw))
+		if CombatStance.is_valid(stance):
+			return stance
+	return &""
+
+
+## Morale status line for [param entity] ("" when morale is disabled/untracked).
+func _morale_status_text(entity: Variant) -> String:
+	if entity == null or typeof(entity) != TYPE_OBJECT or not is_instance_valid(entity):
+		return ""
+	if _world == null or not is_instance_valid(_world):
+		return ""
+	if not _world.has_method("is_combat_morale_enabled") or not bool(_world.call("is_combat_morale_enabled")):
+		return ""
+	if not _world.has_method("get_combat_resolver"):
+		return ""
+	var resolver: Variant = _world.call("get_combat_resolver")
+	if resolver == null or typeof(resolver) != TYPE_OBJECT or not is_instance_valid(resolver):
+		return ""
+	var unit_id: int = int(entity.get("entity_id"))
+	if resolver.has_method("has_unit") and not bool(resolver.call("has_unit", unit_id)):
+		return ""
+	var morale: float = MoraleRules.DEFAULT_MORALE
+	if resolver.has_method("get_morale"):
+		morale = float(resolver.call("get_morale", unit_id))
+	var state: StringName = MoraleRules.STATE_STEADY
+	if resolver.has_method("get_morale_state"):
+		state = StringName(str(resolver.call("get_morale_state", unit_id)))
+	return SkirmishHudFormat.format_morale_line(morale, state)
+
+
+## Morale state token for [param entity] ("" when morale is disabled/untracked).
+func _unit_morale_state(entity: Variant) -> StringName:
+	if entity == null or typeof(entity) != TYPE_OBJECT or not is_instance_valid(entity):
+		return &""
+	if _world == null or not is_instance_valid(_world):
+		return &""
+	if not _world.has_method("is_combat_morale_enabled") or not bool(_world.call("is_combat_morale_enabled")):
+		return &""
+	if not _world.has_method("get_combat_resolver"):
+		return &""
+	var resolver: Variant = _world.call("get_combat_resolver")
+	if resolver == null or typeof(resolver) != TYPE_OBJECT or not is_instance_valid(resolver):
+		return &""
+	var unit_id: int = int(entity.get("entity_id"))
+	if resolver.has_method("has_unit") and not bool(resolver.call("has_unit", unit_id)):
+		return &""
+	if resolver.has_method("get_morale_state"):
+		return StringName(str(resolver.call("get_morale_state", unit_id)))
+	return &""
+
+
+## Own-unit morale transitions surface as feedback toasts (rout/recovery only).
+func _on_world_unit_morale_changed(payload: Dictionary) -> void:
+	if int(payload.get("owner_player_id", 0)) != LOCAL_PLAYER_ID:
+		return
+	var became_routed: bool = bool(payload.get("became_routed", false))
+	var recovered: bool = bool(payload.get("recovered", false))
+	if not became_routed and not recovered:
+		return
+	var unit_id: int = int(payload.get("entity_id", payload.get("unit_id", 0)))
+	var unit: Variant = _world_call(&"get_unit_by_id", [unit_id])
+	var label: String = "Unit"
+	if unit != null and unit is Object and is_instance_valid(unit as Object) and (unit as Object).has_method("get_display_name"):
+		label = str((unit as Object).call("get_display_name")).strip_edges()
+	if became_routed:
+		_hud.show_feedback("%s routed — falling back to recover!" % label, true)
+	elif recovered:
+		_hud.show_feedback("%s recovered from rout." % label, false)
+	_refresh_hud(true)
 
 
 func _enemy_counter_hint(entity: Variant) -> String:
@@ -2762,6 +2876,33 @@ func _apply_multi_selection_card(units: Array, has_own_worker: bool = false) -> 
 	var cargo_text: String = SkirmishOrderRouter.format_cargo_summary(cargo)
 	if not cargo_text.is_empty():
 		status = "%s\nCarrying: %s" % [status, cargo_text]
+	var morale_states: Array[StringName] = []
+	var military_units: Array = []
+	for unit: Variant in units:
+		if unit == null or typeof(unit) != TYPE_OBJECT or not is_instance_valid(unit):
+			continue
+		var morale_state: StringName = _unit_morale_state(unit)
+		if morale_state != &"":
+			morale_states.append(morale_state)
+		if not bool(unit.call("is_worker")):
+			military_units.append(unit)
+	var morale_summary: String = SkirmishHudFormat.format_morale_summary(morale_states)
+	if not morale_summary.is_empty():
+		status = "%s\n%s" % [status, morale_summary]
+	var stance_supported: bool = _world_supports_stances() and not military_units.is_empty()
+	var stance_value: StringName = &""
+	var stance_mixed: bool = false
+	if stance_supported:
+		for unit: Variant in military_units:
+			var unit_stance: StringName = _unit_stance(unit)
+			if stance_value == &"" and not stance_mixed:
+				stance_value = unit_stance
+			elif unit_stance != stance_value:
+				stance_mixed = true
+		if stance_mixed:
+			stance_value = &""
+		if not stance_mixed and not SkirmishHudFormat.format_stance_line(stance_value, true).is_empty():
+			status = "%s\n%s" % [status, SkirmishHudFormat.format_stance_line(stance_value, true)]
 	var overflow: int = maxi(units.size() - 16, 0)
 	var header_icon: StringName = &"action.focus"
 	if chips.size() == 1:
@@ -2788,6 +2929,9 @@ func _apply_multi_selection_card(units: Array, has_own_worker: bool = false) -> 
 		"has_own_worker": has_own_worker,
 		"show_focus": true,
 		"chips_overflow": overflow,
+		"stance_supported": stance_supported,
+		"unit_stance": stance_value,
+		"stance_mixed": stance_mixed,
 	})
 
 
@@ -2961,6 +3105,15 @@ func _unit_status_text(entity: Variant) -> String:
 		var hero_lines: Array[String] = _hero_rpg_lines_for_player(int(entity.get("owner_player_id")))
 		if not hero_lines.is_empty():
 			status = "%s\n%s" % [status, "\n".join(hero_lines)]
+	if int(entity.get("owner_player_id")) == LOCAL_PLAYER_ID and not bool(entity.call("is_worker")):
+		var stance_line: String = SkirmishHudFormat.format_stance_line(
+			_unit_stance(entity), _world_supports_stances()
+		)
+		if not stance_line.is_empty():
+			status = "%s\n%s" % [status, stance_line]
+	var morale_line: String = _morale_status_text(entity)
+	if not morale_line.is_empty():
+		status = "%s\n%s" % [status, morale_line]
 	var cargo_line: String = _ship_cargo_status_text(entity, definition)
 	if not cargo_line.is_empty():
 		status = "%s\n%s" % [status, cargo_line]
@@ -3092,9 +3245,11 @@ func _update_build_hint() -> void:
 	# Contextual BuildBar: visible only while at least one own Worker is selected.
 	_hud.set_build_menu_available(not _match_over and worker_count > 0)
 	if _match_over:
+		_hud.set_context_hint("")
 		_hud.set_build_hint("Skirmish complete — press Enter to skirmish again.")
 		return
 	if _build_placer != null and _build_placer.is_active():
+		_hud.set_context_hint("")
 		var building_id: StringName = _build_placer.get_active_building_id()
 		var definition: Variant = _build_placer.get_active_definition()
 		var display_name: String = _building_display_name(building_id)
@@ -3126,6 +3281,13 @@ func _update_build_hint() -> void:
 		_hud.set_build_hint("Placing %s (%s) — %s%s  ·  Workers ready: %d" % [
 			display_name, cost_text, instruction, reason_text, worker_count,
 		])
+		return
+	var cursor_hint: String = ""
+	if _cursor_controller != null and is_instance_valid(_cursor_controller):
+		cursor_hint = _cursor_controller.get_context_hint().strip_edges()
+	_hud.set_context_hint(cursor_hint)
+	if not cursor_hint.is_empty():
+		_hud.set_build_hint(cursor_hint)
 		return
 	if worker_count > 0:
 		_hud.set_build_hint("Workers ready: %d — pick a building to place it." % worker_count)

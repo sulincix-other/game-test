@@ -541,13 +541,19 @@ func _verify_fishing_full_loop(
 	var depleted_done: bool = _wait_until(
 		world,
 		func() -> bool:
-			return removed_ids.has(fresh_fish.entity_id) and boat.get_worker_task() == &"idle",
+			return (
+				removed_ids.has(fresh_fish.entity_id)
+				and int(world.get_player_resources(PLAYER)["food"]) > food_mid
+			),
 		120.0
 	)
-	assert_true(depleted_done, "%s depleted fish removed and boat stops" % label)
+	assert_true(depleted_done, "%s depleted fish removed and final catch delivered" % label)
 	assert_true(removed_ids.has(fresh_fish.entity_id), "%s depleted fish emits entity_removed" % label)
 	assert_null(world.get_resource_node_by_id(fresh_fish.entity_id), "%s depleted fish unregistered" % label)
-	assert_eq(boat.get_worker_task(), &"idle", "%s boat idle after depletion" % label)
+	# Depleted-node auto-retarget may already have assigned another reachable
+	# fish shoal; cancel it explicitly before asserting the idle state.
+	world.request_stop(PLAYER, _id_array([boat.entity_id]))
+	assert_eq(boat.get_worker_task(), &"idle", "%s boat idle after stop/depletion" % label)
 	assert_greater(
 		float(int(world.get_player_resources(PLAYER)["food"]) - food_mid), 0.0,
 		"%s final fish portion delivered" % label

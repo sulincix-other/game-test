@@ -410,3 +410,53 @@ func test_build_placer_validity_tint_hatch_and_glyph() -> void:
 	assert_eq(chain_mat.albedo_color, SkirmishBuildPlacer.CHAIN_INVALID_TINT, "off chain tint legacy")
 	placer.cancel(false)
 	assert_null(placer.get_validity_cue(), "cue cleared after cancel")
+
+
+func test_resource_node_and_owned_sheep_refresh_world_cues_live() -> void:
+	var bush := ResourceNodeEntity.new()
+	bush.setup(801, &"berry", 40)
+	add_root_node(bush)
+	var sheep := ResourceNodeEntity.new()
+	sheep.setup(802, &"sheep", 6)
+	add_root_node(sheep)
+	await wait_physics_frames(2)
+	sheep.set_owner_player_id(1)
+	bush.set_selected(true)
+	sheep.set_selected(true)
+	await wait_physics_frames(2)
+	var sheep_view: Node3D = sheep.get_visual_root()
+	var marker: MeshInstance3D = TeamColorApplier.get_base_marker(sheep_view)
+	assert_true(marker != null, "owned sheep has owner base marker")
+	if marker == null:
+		return
+	assert_true(bush.get_node_or_null("SelectionIndicator") != null, "resource node has selection ring")
+	var bush_ring: MeshInstance3D = bush.get_node_or_null("SelectionIndicator") as MeshInstance3D
+	var sheep_ring: MeshInstance3D = sheep.get_node_or_null("SelectionIndicator") as MeshInstance3D
+	assert_true(bush_ring != null and SkirmishSelectionIndicator.get_ring_pattern(bush_ring) == "solid", "off mode single ring")
+	assert_true(_rgb(TeamColorApplier.get_mesh_color(marker)) == _rgb(TeamColors.PLAYER_COLOR), "off owner tint legacy blue")
+	# Live switch to deuteranopia refreshes owned-sheep tint, emblem and ring.
+	var deutan: int = AccessibilityPalette.MODE_DEUTERANOPIA
+	GameSettings.set_value(&"colorblind_mode", deutan)
+	await wait_physics_frames(3)
+	sheep_view = sheep.get_visual_root()
+	marker = TeamColorApplier.get_base_marker(sheep_view)
+	assert_true(marker != null, "rebuilt owned sheep marker exists")
+	if marker != null:
+		assert_true(_rgb(TeamColorApplier.get_mesh_color(marker)) == _rgb(AccessibilityPalette.team_color(1, deutan)),
+			"owned sheep marker follows live colorblind palette")
+	var emblem: MeshInstance3D = TeamColorApplier.get_shape_emblem(sheep_view)
+	assert_true(emblem != null and emblem.mesh == AccessibilityCueKit.get_team_shape_mesh("circle"),
+		"owned sheep live shape emblem")
+	assert_true(bush_ring != null and SkirmishSelectionIndicator.get_ring_pattern(bush_ring) == "double",
+		"resource selection ring refreshes live to double pattern")
+	assert_true(sheep_ring != null and SkirmishSelectionIndicator.get_ring_pattern(sheep_ring) == "double",
+		"owned sheep selection ring refreshes live")
+	assert_true(bush_ring != null and bush_ring.visible, "selected bush ring stays visible after refresh")
+	# Back to off live restores legacy color and solid ring.
+	GameSettings.set_value(&"colorblind_mode", AccessibilityPalette.MODE_OFF)
+	await wait_physics_frames(3)
+	marker = TeamColorApplier.get_base_marker(sheep.get_visual_root())
+	assert_true(marker != null and _rgb(TeamColorApplier.get_mesh_color(marker)) == _rgb(TeamColors.PLAYER_COLOR),
+		"owned sheep marker restores legacy color")
+	assert_true(bush_ring != null and SkirmishSelectionIndicator.get_ring_pattern(bush_ring) == "solid",
+		"resource selection ring returns to solid")

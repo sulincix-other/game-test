@@ -155,6 +155,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		handle_stop()
 		_consume_event()
 		return
+	if event.is_action_pressed("cycle_stance"):
+		handle_cycle_stance()
+		_consume_event()
+		return
 	if _handle_selection_hotkey(event):
 		_consume_event()
 
@@ -539,6 +543,43 @@ func handle_command(screen_position: Vector2, queued: bool = false) -> void:
 
 
 ## X: stops the selected own units and/or livestock drive orders.
+## V: cycles the combat stance of the selected own units through the
+## authoritative world API (request_cycle_stance, or set_stance fallback).
+## Reports clearly when the current world does not expose stance support.
+func handle_cycle_stance() -> bool:
+	if not _commands_enabled or _selection == null:
+		return false
+	var unit_ids: Array[int] = _selection.get_owned_unit_ids(_local_player_id)
+	if unit_ids.is_empty():
+		feedback.emit("Select your own units first.", true)
+		return false
+	if _world == null or not is_instance_valid(_world):
+		feedback.emit("Skirmish world is not ready.", true)
+		return false
+	if _world_has("request_cycle_stance"):
+		var raw: Variant = _world.call("request_cycle_stance", _local_player_id, unit_ids)
+		var result: Dictionary = raw as Dictionary if raw is Dictionary else {}
+		if bool(result.get("ok", false)):
+			var stance: StringName = StringName(str(result.get("stance", &"")))
+			if CombatStance.is_valid(stance):
+				feedback.emit("Stance: %s." % CombatStance.get_display_name(stance), false)
+				return true
+		feedback.emit("Stance could not be changed.", true)
+		return false
+	if _world_has("request_set_stance") and _world_has("get_unit_stance"):
+		var first_id: int = unit_ids[0]
+		var raw_current: Variant = _world.call("get_unit_stance", first_id)
+		var current: StringName = CombatStance.normalize(StringName(str(raw_current)))
+		var next_stance: StringName = CombatStance.cycle(current)
+		if bool(_world.call("request_set_stance", _local_player_id, unit_ids, next_stance)):
+			feedback.emit("Stance: %s." % CombatStance.get_display_name(next_stance), false)
+			return true
+		feedback.emit("Stance could not be changed.", true)
+		return false
+	feedback.emit("Stances are not available in this match.", true)
+	return false
+
+
 func handle_stop() -> void:
 	if not _commands_enabled or _selection == null:
 		return

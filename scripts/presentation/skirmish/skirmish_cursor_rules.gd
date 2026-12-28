@@ -10,7 +10,9 @@ extends RefCounted
 ##   2. commands disabled  -> default (pause, match over, hero mode lock)
 ##   3. UI hovered         -> default (HUD, command menu, minimap, tooltips)
 ##   4. build placement    -> hammer when the ghost/chain is valid, else not-allowed
-##   5. own units selected -> worker jobs / attack on hovered target, else default
+##   5. own units selected -> worker jobs / attack on hovered target / transport
+##                            embark (land units over an own ship) or landing
+##                            (ships with cargo over a valid shore / own Dock)
 ##   6. own buildings only -> rally flag over valid ground when every selected
 ##                            building can store a rally point
 ##   7. otherwise          -> default
@@ -24,13 +26,20 @@ const CURSOR_ATTACK: StringName = &"attack"
 const CURSOR_BUILD: StringName = &"build"
 const CURSOR_DELIVER: StringName = &"deliver"
 const CURSOR_RALLY: StringName = &"rally"
+const CURSOR_EMBARK: StringName = &"embark"
+const CURSOR_LAND: StringName = &"land"
 const CURSOR_INVALID: StringName = &"invalid"
+
+## Player-facing status hint shown by the HUD for contextual transport cursors.
+const HINT_EMBARK: String = "Right-click ship to embark"
+const HINT_LAND: String = "Right-click shore, Dock or ford to land"
+const HINT_SHIP_FULL: String = "Ship is full — no free transport slots"
 
 ## Every semantic cursor id in display order (default first).
 const ALL_CURSORS: Array[StringName] = [
 	CURSOR_DEFAULT, CURSOR_GATHER_WOOD, CURSOR_GATHER_STONE, CURSOR_GATHER_FOOD,
 	CURSOR_CARRY, CURSOR_ATTACK, CURSOR_BUILD, CURSOR_DELIVER, CURSOR_RALLY,
-	CURSOR_INVALID,
+	CURSOR_EMBARK, CURSOR_LAND, CURSOR_INVALID,
 ]
 
 ## Entity kinds as reported by the Skirmish world contract.
@@ -64,6 +73,17 @@ class CursorContext extends RefCounted:
 	var own_building_count: int = 0
 	## Distinct non-empty cargo kinds carried by the selected own workers.
 	var carried_kinds: Array[StringName] = []
+	## Transport selection split: own naval units vs own land units selected.
+	var selected_land_unit_count: int = 0
+	var selected_ship_count: int = 0
+	## True when at least one selected own ship is carrying passengers.
+	var selected_ship_has_cargo: bool = false
+	## Hovered own ship facts (embark target for selected land units).
+	var hover_own_ship: bool = false
+	var hover_ship_free_slots: int = 0
+	## True when the hovered ground / own Dock is a valid landing for a selected
+	## ship with cargo (filled from read-only validate_ship_landing).
+	var hover_landing_valid: bool = false
 	## Every selected own building can receive a rally point (constructed producer,
 	## homogeneous land/naval group); the controller also requires no own units.
 	var rally_ready: bool = false
@@ -170,16 +190,59 @@ static func is_producer_definition(definition: Variant) -> bool:
 	return not _definition_trains(definition).is_empty()
 
 
+## True when every selected own unit is a ship (and at least one is selected).
+static func is_ship_only_selection(context: CursorContext) -> bool:
+	return (
+		context.selected_ship_count > 0
+		and context.selected_ship_count == context.own_unit_count
+	)
+
+
+## Player-facing HUD hint for the resolved transport cursor ("" otherwise).
+## The full-ship case resolves to the invalid cursor but still explains why.
+static func resolve_hint(context: CursorContext, cursor_id: StringName) -> String:
+	if cursor_id == CURSOR_EMBARK:
+		return HINT_EMBARK
+	if cursor_id == CURSOR_LAND:
+		return HINT_LAND
+	if (
+		cursor_id == CURSOR_INVALID and context != null and context.hover_visible
+		and context.hover_owned and context.hover_own_ship
+		and context.selected_land_unit_count > 0 and context.hover_ship_free_slots <= 0
+	):
+		return HINT_SHIP_FULL
+	return ""
+
+
 static func _resolve_unit_command(context: CursorContext) -> StringName:
+	var ships_only: bool = is_ship_only_selection(context)
 	match context.hover_kind:
 		KIND_RESOURCE_NODE:
+			if ships_only:
+				return CURSOR_DEFAULT
 			return _resolve_resource_hover(context)
 		KIND_BUILDING:
+			if ships_only:
+				if context.hover_visible and context.hover_owned and context.hover_landing_valid:
+					return CURSOR_LAND
+				return CURSOR_DEFAULT
 			return _resolve_building_hover(context)
 		KIND_UNIT:
 			if context.hover_visible and context.hover_enemy:
 				return CURSOR_ATTACK
+			if (
+				context.hover_visible and context.hover_owned and context.hover_own_ship
+				and context.selected_land_unit_count > 0
+			):
+				if context.hover_ship_free_slots > 0:
+					return CURSOR_EMBARK
+				return CURSOR_INVALID
 			return CURSOR_DEFAULT
+	if (
+		ships_only and context.hover_kind == &"" and context.selected_ship_has_cargo
+		and context.hover_landing_valid and context.ground_valid
+	):
+		return CURSOR_LAND
 	return CURSOR_DEFAULT
 
 

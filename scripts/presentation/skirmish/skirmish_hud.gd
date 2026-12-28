@@ -50,6 +50,7 @@ signal inspect_toggled(open: bool)
 ## Command-layer intents (orders tab + queue strip; match/world stays authoritative).
 signal order_mode_requested(mode: StringName)
 signal formation_selected(formation: StringName)
+signal stance_selected(stance: StringName)
 signal order_stop_requested()
 signal queue_cancel_index_requested(index: int)
 signal queue_cancel_last_requested()
@@ -225,6 +226,9 @@ var _selection_overflow: int = 0
 var _build_menu_available: bool = false
 var _build_mode_id: StringName = &""
 var _build_hint_text: String = ""
+## Context-cursor hint (transport embark / landing / full ship) mirrored into
+## the visible selection detail panel while the cursor context is active.
+var _context_hint_text: String = ""
 var _spec_options: Array[Dictionary] = []
 var _drill_options: Array[Dictionary] = []
 var _train_building: Variant = null
@@ -1182,6 +1186,28 @@ func get_build_hint_text() -> String:
 	return _build_hint_text
 
 
+## Sets the context-cursor hint (empty clears it). Presentation only: the hint
+## is mirrored into the command menu detail panel so it stays visible even when
+## the cursor icon itself is not captured.
+func set_context_hint(text: String) -> void:
+	var clean: String = text.strip_edges()
+	if clean == _context_hint_text:
+		return
+	_context_hint_text = clean
+	_refresh_command_menu()
+
+
+func get_context_hint_text() -> String:
+	return _context_hint_text
+
+
+## Visible detail hint: the active cursor hint wins over the static fallback.
+func _detail_hint(fallback: String) -> String:
+	if not _context_hint_text.is_empty():
+		return _context_hint_text
+	return fallback
+
+
 ## Legacy summary string ("Name\ncost") for the build tile; tiles themselves
 ## are icon-first and carry cost mini-badges + tooltips.
 func get_build_button_text(building_id: StringName) -> String:
@@ -2005,6 +2031,27 @@ func set_current_formation(formation: StringName) -> void:
 
 func get_current_formation() -> StringName:
 	return _current_formation
+
+
+## Live cycle hotkey label for stance tiles ("" when unbound/unavailable).
+func get_stance_cycle_key() -> String:
+	return HelpContentBuilder.get_action_keys_text(&"cycle_stance", "")
+
+
+## Stance selection snapshot supplied by SkirmishMatch in the selection context:
+## `{supported, stance, mixed}`. Unsupported worlds expose no stance tiles.
+func _stance_context() -> Dictionary:
+	var stance: StringName = &""
+	var raw: Variant = _selection_ctx.get("unit_stance", &"")
+	if raw is StringName or raw is String:
+		stance = StringName(str(raw))
+	if not CombatStance.is_valid(stance):
+		stance = &""
+	return {
+		"supported": bool(_selection_ctx.get("stance_supported", false)),
+		"stance": stance,
+		"mixed": bool(_selection_ctx.get("stance_mixed", false)),
+	}
 
 
 ## Shows the transient under-attack toast for an aggregated world alert.
@@ -2866,8 +2913,14 @@ func _fill_building_card(view: Dictionary, info: Dictionary) -> Dictionary:
 		})
 	view["mode"] = "list"
 	view["tiles"] = rows
-	view["list_key"] = "%s|card|%s" % [str(view.get("context_key", "")), "|".join(lines)]
-	view["detail"] = {}
+	view["list_key"] = "%s|card|%s|%s" % [str(view.get("context_key", "")), "|".join(lines), _context_hint_text]
+	if _context_hint_text.is_empty():
+		view["detail"] = {}
+	else:
+		view["detail"] = {
+			"title": "Context order", "cost": {}, "state": "Cursor action",
+			"hint": _context_hint_text,
+		}
 	view["status"] = {"icon_key": &"", "progress": -1.0, "text": "", "tooltip": raw_status}
 	return view
 
@@ -3556,7 +3609,7 @@ func _fill_multi_view(view: Dictionary) -> Dictionary:
 		count_text = "%d selected (+%d more)" % [total_units, overflow]
 	view["detail"] = {
 		"title": "Selection", "cost": {}, "state": count_text,
-		"hint": "Right-click to order the whole group",
+		"hint": _detail_hint("Right-click to order the whole group"),
 	}
 	var status_line: String = str(_selection_ctx.get("status", _selection_status)).strip_edges()
 	if status_line.is_empty():
@@ -3614,20 +3667,41 @@ func _fill_multi_orders_tab(view: Dictionary) -> Dictionary:
 	var formation_label: String = (
 		FormationRules.get_display_name(_current_formation) if _current_formation != &"" else "Default"
 	)
+	var stance_ctx: Dictionary = _stance_context()
+	var stance_supported: bool = bool(stance_ctx.get("supported", false))
+	var stance_id: StringName = stance_ctx.get("stance", &"") as StringName
+	var stance_hint: String = ""
+	if stance_supported:
+		var cycle_key: String = get_stance_cycle_key()
+		for stance_tile: Dictionary in SkirmishStanceUi.build_stance_tiles(
+			stance_id, cycle_key, not cycle_key.is_empty()
+		):
+			tiles.append(stance_tile)
+			tile_ids.append(str(stance_tile.get("id", "")))
+		if not cycle_key.is_empty():
+			stance_hint = "%s cycles stance" % cycle_key
 	view["mode"] = "grid"
 	view["tiles"] = tiles
-	view["list_key"] = "%s|orders|%s|%s" % [
+	view["list_key"] = "%s|orders|%s|%s|%s" % [
 		str(view.get("context_key", "")), ",".join(tile_ids), String(_current_formation),
+		String(stance_id),
 	]
+	var orders_hint: String = "R attack-move · P patrol · Shift queues · X stop"
+	if not stance_hint.is_empty():
+		orders_hint = "%s · %s" % [orders_hint, stance_hint]
+	orders_hint = _detail_hint(orders_hint)
+	var state_text: String = "Formation: %s" % formation_label
+	if stance_supported:
+		state_text = "%s  ·  %s" % [state_text, SkirmishStanceUi.format_stance_caption(stance_id)]
 	view["detail"] = {
 		"title": "Orders", "cost": {},
-		"state": "Formation: %s" % formation_label,
-		"hint": "R attack-move · P patrol · Shift queues · X stop",
+		"state": state_text,
+		"hint": orders_hint,
 	}
 	view["status"] = {
 		"icon_key": &"action.stop", "progress": -1.0,
 		"text": "Orders — formation %s" % formation_label,
-		"tooltip": "Attack-move/patrol enter a cursor mode: left-click ground to issue, right-click or Esc cancels. Shift appends to the unit's order queue.",
+		"tooltip": "Attack-move/patrol enter a cursor mode: left-click ground to issue, right-click or Esc cancels. Shift appends to the unit's order queue. Stance tiles set Aggressive/Defend/Patrol for the selected military units.",
 	}
 	return view
 
@@ -3852,10 +3926,32 @@ func _refresh_hero_skill_tiles_if_changed() -> void:
 func _fill_card_view(view: Dictionary) -> Dictionary:
 	var ctx: Dictionary = _selection_ctx
 	var icon_key: StringName = StringName(str(ctx.get("icon_key", &"")))
+	if bool(_stance_context().get("supported", false)):
+		var tabs: Array[Dictionary] = [
+			_make_tab(&"info", icon_key if icon_key != &"" else &"action.focus", "Info"),
+			_make_tab(&"orders", &"action.stop", "Orders"),
+		]
+		var tab: StringName = _active_tab if _active_tab == &"orders" else &"info"
+		view["tabs"] = tabs
+		view["active_tab"] = tab
+		if tab == &"orders":
+			return _fill_stance_tab(view)
 	var raw_status: String = str(ctx.get("status", _selection_status))
 	var lines: Array[String] = _card_body_lines(raw_status, _selection_title)
 	var rows: Array[Dictionary] = []
-	for index: int in range(mini(lines.size(), 4)):
+	# Context-cursor hints (transport embark/land/full) are list rows in card
+	# mode because the detail panel is hidden for list views.
+	var max_body: int = 4
+	if not _context_hint_text.is_empty():
+		max_body = 3
+		rows.append({
+			"id": "context_hint", "action": &"",
+			"icon_key": icon_key if icon_key != &"" else &"action.focus",
+			"text": _context_hint_text, "tooltip": _context_hint_text, "key_text": "",
+			"state": "normal", "dim": false, "disabled": false,
+			"text_color": Color(0.98, 0.89, 0.62, 1.0),
+		})
+	for index: int in range(mini(lines.size(), max_body)):
 		rows.append({
 			"id": "info:%d" % index, "action": &"",
 			"icon_key": icon_key if icon_key != &"" else &"action.help",
@@ -3864,9 +3960,43 @@ func _fill_card_view(view: Dictionary) -> Dictionary:
 		})
 	view["mode"] = "list"
 	view["tiles"] = rows
-	view["list_key"] = "%s|card|%s" % [str(view.get("context_key", "")), "|".join(lines)]
+	view["list_key"] = "%s|card|%s|%s" % [str(view.get("context_key", "")), "|".join(lines), _context_hint_text]
 	view["detail"] = {}
 	view["status"] = {"icon_key": &"", "progress": -1.0, "text": "", "tooltip": raw_status}
+	return view
+
+
+## Orders tab for a single own military unit: only the stance tiles the
+## authoritative world can actually store (hidden otherwise).
+func _fill_stance_tab(view: Dictionary) -> Dictionary:
+	var stance_ctx: Dictionary = _stance_context()
+	var current: StringName = stance_ctx.get("stance", &"") as StringName
+	var cycle_key: String = get_stance_cycle_key()
+	var tiles: Array[Dictionary] = SkirmishStanceUi.build_stance_tiles(
+		current, cycle_key, not cycle_key.is_empty()
+	)
+	var tile_ids: Array[String] = []
+	for tile: Dictionary in tiles:
+		tile_ids.append(str(tile.get("id", "")))
+	view["mode"] = "grid"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|stances|%s|%s" % [
+		str(view.get("context_key", "")), ",".join(tile_ids), String(current),
+	]
+	var hint: String = "Applies to the selected military unit"
+	if not cycle_key.is_empty():
+		hint = "%s cycles stance  ·  %s" % [cycle_key, hint]
+	hint = _detail_hint(hint)
+	view["detail"] = {
+		"title": "Stance", "cost": {},
+		"state": SkirmishStanceUi.format_stance_caption(current),
+		"hint": hint,
+	}
+	view["status"] = {
+		"icon_key": &"action.stop", "progress": -1.0,
+		"text": SkirmishStanceUi.format_stance_caption(current),
+		"tooltip": "Combat stance controls auto-attack acquisition, chase leash and patrol. Units always auto-retaliate when attacked; explicit orders take priority while active.",
+	}
 	return view
 
 
@@ -3973,6 +4103,12 @@ func _on_menu_tile_pressed(action: StringName, tile_id: String) -> void:
 			var formation: StringName = formation_meta.get("formation", &"") as StringName
 			if formation != &"":
 				formation_selected.emit(formation)
+		&"stance":
+			var stance_tile: Dictionary = get_tile_data(tile_id)
+			var stance_meta: Dictionary = stance_tile.get("meta", {}) as Dictionary
+			var stance: StringName = stance_meta.get("stance", &"") as StringName
+			if CombatStance.is_valid(stance):
+				stance_selected.emit(stance)
 		&"upgrade":
 			if _upgrade_entity_id > 0:
 				var option: Dictionary = _upgrade_tile_options.get(tile_id, {}) as Dictionary

@@ -122,10 +122,16 @@ static func try_command_transport(
 	var ground: Dictionary = {}
 	if target == null or (target_kind != &"unit" and target_kind != &"building"):
 		ground = controller.call("_pick_ground", screen_position) as Dictionary
-	return bool(SkirmishTransportInput.try_command(
+	var result: Dictionary = SkirmishTransportInput.try_command_result(
 		controller.get("_world"), int(controller.get("_local_player_id")), own_units, target,
 		target_kind, target_owner, ground
-	))
+	)
+	if not bool(result.get("consumed", false)):
+		return false
+	var message: String = str(result.get("message", "")).strip_edges()
+	if not message.is_empty():
+		controller.emit_signal(&"feedback", message, bool(result.get("is_error", false)))
+	return true
 
 
 ## No own units selected: right-click ground sets the rally point of selected

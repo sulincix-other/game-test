@@ -662,9 +662,13 @@ func _apply_body() -> void:
 		)
 	var tile_width: float = float(tile_layout["tile_width"])
 	var wrapped: bool = bool(tile_layout["wrapped"])
-	var signature: String = "%s|%d|%s|%s|%d|%s" % [
+	var row_texts: Array[String] = []
+	if list_mode:
+		for tile: Dictionary in page_tiles:
+			row_texts.append(str(tile.get("text", "")))
+	var signature: String = "%s|%d|%s|%s|%d|%s|%s" % [
 		str(_view.get("context_key", "")), _page_index, "list" if list_mode else "grid", ",".join(ids),
-		int(round(tile_width)), "wrap" if wrapped else "single",
+		int(round(tile_width)), "wrap" if wrapped else "single", "\n".join(row_texts),
 	]
 	if signature != _tiles_signature or (not ids.is_empty() and not _tile_buttons.has(ids[0])):
 		_tiles_signature = signature

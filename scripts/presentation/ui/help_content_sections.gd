@@ -138,6 +138,10 @@ static func _section_economy() -> Dictionary:
 			"Fish shoals appear in lakes, ponds, oasis pools and open sea or ocean water (not rivers). Only Fishing Boats, trained at a Dock, can catch them; land Workers and soldiers cannot. The Dock is their food drop-off."),
 		HelpContentBuilder._row("Drop-offs", [], "Town Center, Resource Camp, Dock",
 			"Resource Camps accept wood, stone and gold and host economy research. Town Centers accept every resource. Docks accept food from Fishing Boats."),
+		HelpContentBuilder._row("Depleted nodes", [], "Automatic retarget",
+			"When a gather node runs out, its Workers automatically switch to the nearest reachable same-kind node and a toast confirms the retarget. If no valid node remains they go idle, the idle-worker button highlights the count, and a toast names the depleted resource."),
+		HelpContentBuilder._row("Troop transports", [], "Embark / land by right-click",
+			"Select land units (no siege weapons or heroes) and right-click your own ship: the cursor and HUD hint show embark, and eligible units board in selection order up to free cargo slots. Select a ship carrying passengers and right-click a valid shore, own Dock or ford to land the next passenger. Cargo capacity starts at 5 and Dock technologies raise it."),
 	]
 	cards.append(HelpContentBuilder._card("Gathering & drop-offs", gathering_rows))
 
@@ -464,6 +468,8 @@ static func _section_victory() -> Dictionary:
 			"Bars appear above buildings while under construction, upgrading, damaged or just completed, and above soldiers that are selected, fighting, damaged or recently in combat. Full-health idle buildings stay clean; Workers, resource nodes and animals never show bars. The local hero's bar hides in hero mode because the hero card shows its health."),
 		HelpContentBuilder._action_row("Combat log", [&"toggle_combat_log"],
 			"Opens the combat log inside the command menu, newest entry first."),
+		HelpContentBuilder._row("Stances & morale", [], "Orders tab / selection card",
+			"Selecting a military unit exposes an Orders tab with Aggressive, Defend and Patrol stance tiles (the cycle key changes stance too). When the morale rule is enabled the selection card shows Steady, Shaken or Routed state with the morale bar value; routed units fall back to recover and report it in a toast."),
 	]
 	cards.append(HelpContentBuilder._card("Reading the HUD", hud_rows))
 	return section

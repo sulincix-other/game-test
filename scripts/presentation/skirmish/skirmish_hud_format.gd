@@ -135,6 +135,48 @@ static func format_ship_cargo_line(passengers: int, capacity: int) -> String:
 	return "Cargo %d / %d" % [maxi(passengers, 0), capacity]
 
 
+## Morale status line for a unit when the morale/rout option is active:
+## "Morale 70 / 100 — Steady", "… — Shaken (…)" or
+## "Routed — recovering (Morale 14 / 100)  ·  cannot attack".
+static func format_morale_line(morale: float, state: StringName = &"") -> String:
+	var value: float = MoraleRules.clamp_morale(morale)
+	var resolved: StringName = (
+		state if MoraleRules.STATES.has(state) else MoraleRules.get_state(value)
+	)
+	match resolved:
+		MoraleRules.STATE_ROUTED:
+			return "Routed — recovering (Morale %d / 100)  ·  cannot attack" % int(roundf(value))
+		MoraleRules.STATE_SHAKEN:
+			return "Morale %d / 100 — Shaken (−10%% damage, −5%% speed)" % int(roundf(value))
+	return "Morale %d / 100 — Steady" % int(roundf(value))
+
+
+## Group morale summary for multi-selection cards ("" when all steady/empty).
+static func format_morale_summary(states: Array[StringName]) -> String:
+	var routed: int = 0
+	var shaken: int = 0
+	for state: StringName in states:
+		if state == MoraleRules.STATE_ROUTED:
+			routed += 1
+		elif state == MoraleRules.STATE_SHAKEN:
+			shaken += 1
+	if routed > 0 and shaken > 0:
+		return "%d routed — recovering  ·  %d shaken" % [routed, shaken]
+	if routed > 0:
+		return "%d routed — recovering" % routed
+	if shaken > 0:
+		return "%d shaken" % shaken
+	return ""
+
+
+## Selection-card stance line ("Stance: Defend"); "" when stances are not
+## supported by the world or the stance id is not a real CombatStance value.
+static func format_stance_line(stance: StringName, supported: bool = true) -> String:
+	if not supported or not CombatStance.is_valid(stance):
+		return ""
+	return "Stance: %s" % CombatStance.get_display_name(stance)
+
+
 static func format_train_button_text(unit_name: String, cost: Dictionary) -> String:
 	return "Train %s (%s)" % [unit_name, format_cost(cost)]
 

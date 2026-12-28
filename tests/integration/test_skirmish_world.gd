@@ -476,8 +476,14 @@ func test_worker_gathers_stone_gold_depletes_node_and_idles() -> void:
 		assert_false(world.get_resource_nodes().has(node))
 		# Rejected once depleted.
 		assert_false(world.request_gather(PLAYER, _ids([worker.entity_id]), node.entity_id))
-		# Worker should finish delivery of the carried 4 units and then idle.
-		_simulate(world, 15.0)
+		# Worker delivers the carried 4 units; on depletion it would normally
+		# auto-retarget to another same-kind node, so stop it after the first
+		# delivery to keep the exact single-node yield assertion.
+		var deliver_guard: int = 0
+		while int(world.get_player_resources(PLAYER)[kind]) < int(before[kind]) + 4 and deliver_guard < 400:
+			world.advance(0.1)
+			deliver_guard += 1
+		world.request_stop(PLAYER, _ids([worker.entity_id]))
 		var after: Dictionary = world.get_player_resources(PLAYER)
 		assert_eq(int(after[kind]), int(before[kind]) + 4, "%s deposited" % String(kind))
 		assert_eq(worker.get_worker_task(), &"idle")

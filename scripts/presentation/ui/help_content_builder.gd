@@ -162,7 +162,7 @@ static func get_controls_groups() -> Array[Dictionary]:
 		},
 		{
 			"name": "SELECTION & ORDERS",
-			"note": "Right-click is the context command: move, gather, attack, build, rally or work a field.",
+			"note": "Right-click is the context command: move, gather, attack, build, rally, embark or land. With land units selected, hover an own ship for the embark cursor/hint; with a loaded ship selected, hover a shore or own Dock for the landing cursor/hint.",
 			"rows": [
 				_action_row(
 					"Select / box select", [&"select"],
@@ -178,7 +178,7 @@ static func get_controls_groups() -> Array[Dictionary]:
 				),
 				_action_row("Attack-move", [&"attack_move"], "Advance toward a point and engage enemies on the way."),
 				_action_row("Stop", [&"stop"], "Stop the current order."),
-				_action_row("Cycle stance", [&"cycle_stance"], "Switch unit stance between aggressive, defensive and hold."),
+				_action_row("Cycle stance", [&"cycle_stance"], "Cycle the selected units' combat stance: Aggressive (chase), Defend (hold post and leash) or Patrol (loop route). Stance tiles also appear in the Orders tab for military units; units always auto-retaliate when attacked."),
 				_action_row("Build menu", [&"toggle_build_menu"], "Open the build page for the selected Worker."),
 				_action_row("Select idle worker", [&"select_idle_worker"], "Cycle through your idle Workers."),
 				_action_row("Select all army", [&"select_all_army"], "Select every fighting unit you own."),

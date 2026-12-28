@@ -70,6 +70,23 @@ func _node_of_kind_near(world: SkirmishWorld, kind: StringName, from: Vector3) -
 	return best
 
 
+## Removes every resource node of [param deposit_kind] except [param keep_id]
+## (trees are felled and their spawned log pile removed) so retarget tests can
+## assert exact single-node yields.
+func _remove_other_deposit_kind(world: SkirmishWorld, deposit_kind: StringName, keep_id: int) -> void:
+	for node: ResourceNodeEntity in world.get_resource_nodes().duplicate():
+		if node.entity_id == keep_id:
+			continue
+		if HarvestState.get_deposit_kind(node.get_gathered_kind()) != deposit_kind:
+			continue
+		if node.is_fellable():
+			var pile: ResourceNodeEntity = world.handle_tree_felled(node)
+			if pile != null:
+				world.handle_resource_node_depleted(pile, 0)
+		else:
+			world.handle_resource_node_depleted(node, 0)
+
+
 func _count_kind(world: SkirmishWorld, kind: StringName) -> int:
 	var count: int = 0
 	for node: ResourceNodeEntity in world.get_resource_nodes():
@@ -140,11 +157,14 @@ func test_sheep_slaughter_carcass_butcher_and_food_deposit() -> void:
 	assert_true(world.get_resource_nodes().has(sheep), "unharvested carcass stays in the world")
 	assert_eq(world.get_entity_by_id(sheep_id), sheep)
 	# Full butcher loop: carcass is emptied, removed once and all 110 meat banked.
+	# On depletion the Worker auto-retargets to the nearest same-kind food node;
+	# stop it right after the final carcass delivery so the yield stays exact.
 	_advance_until(world, func() -> bool: return removed.has(sheep_id), 3000)
 	assert_true(removed.has(sheep_id), "emptied carcass is removed")
 	assert_eq(removed.count(sheep_id), 1, "carcass removal emitted once")
-	_advance_until(world, func() -> bool: return worker.get_worker_task() == &"idle", 800)
-	assert_eq(worker.get_worker_task(), &"idle", "worker stops after the carcass is gone")
+	_advance_until(world, func() -> bool: return int(world.get_player_resources(PLAYER)["food"]) >= start_food + sheep_amount, 800)
+	world.request_stop(PLAYER, _ids([worker.entity_id]))
+	assert_eq(worker.get_worker_task(), &"idle", "worker stops when retargeting is cancelled after the carcass")
 	assert_eq(worker.get_carried_amount(), 0)
 	assert_eq(int(world.get_player_resources(PLAYER)["food"]), start_food + sheep_amount, "exactly the carcass meat was banked")
 	assert_eq(kills.size(), 1, "carcass consumption never re-emits animal_killed")
@@ -407,10 +427,14 @@ func test_berry_bush_is_picked_depletes_then_regrows_without_dying() -> void:
 	assert_false(bush.is_selectable())
 	assert_eq(bush.get_resource_kind(), &"berry")
 	assert_false(world.request_gather(PLAYER, _ids([worker.entity_id]), bush.entity_id), "regrowing bush rejects gather orders")
-	_advance_until(world, func() -> bool: return int(world.get_player_resources(PLAYER)["food"]) == start_food + 6, 600)
+	_advance_until(world, func() -> bool: return int(world.get_player_resources(PLAYER)["food"]) >= start_food + 6, 600)
 	assert_eq(int(world.get_player_resources(PLAYER)["food"]), start_food + 6, "last 6 berries banked as food")
-	_advance_until(world, func() -> bool: return worker.get_worker_task() == &"idle", 100)
-	assert_eq(worker.get_worker_task(), &"idle", "worker stops after the bush is picked clean")
+	# The regrowing bush is no longer a target: the Worker either auto-retargets
+	# to a replacement food node or idles; stop it so regrow timing stays clean.
+	world.advance(0.2)
+	assert_true(worker.get_task_target_id() != bush_id, "worker leaves the regrowing bush")
+	world.request_stop(PLAYER, _ids([worker.entity_id]))
+	assert_eq(worker.get_worker_task(), &"idle", "worker stops once its regrowing bush is abandoned")
 	assert_greater(depleted_at[0], 0.0, "berry_bush_depleted timestamp captured")
 	# Measure the regrow timer from the depletion event, not from delivery.
 	var edge_margin: float = 1.0
@@ -479,8 +503,9 @@ func test_fish_ore_and_starter_stacks_follow_stage_rules() -> void:
 	assert_true(world.request_gather(PLAYER, _ids([worker.entity_id]), stone.entity_id))
 	_advance_until(world, func() -> bool: return world.get_entity_by_id(stone_id) == null, 300)
 	assert_null(world.get_entity_by_id(stone_id), "depleted stone node is removed")
-	_advance_until(world, func() -> bool: return worker.get_worker_task() == &"idle", 1200)
-	assert_eq(int(world.get_player_resources(PLAYER)["stone"]), stone_before + 4, "mined stone delivered")
+	_advance_until(world, func() -> bool: return int(world.get_player_resources(PLAYER)["stone"]) >= stone_before + 4, 1200)
+	world.request_stop(PLAYER, _ids([worker.entity_id]))
+	assert_eq(int(world.get_player_resources(PLAYER)["stone"]), stone_before + 4, "mined stone delivered (retarget cancelled)")
 	# Starter wood stacks are already-felled bundles: no chopping stage needed.
 	var stack: ResourceNodeEntity = _node_of_kind_near(world, &"wood", camp.global_position)
 	assert_not_null(stack)
@@ -516,6 +541,9 @@ func test_parallel_workers_share_one_carcass_and_one_log_pile_without_double_yie
 	if sheep == null:
 		return
 	var sheep_id: int = sheep.entity_id
+	# Isolate the carcass: no other food node exists, so depleted-node auto-
+	# retarget cannot add yield from a second node and idle assertions stay exact.
+	_remove_other_deposit_kind(world, &"food", sheep_id)
 	var start_food: int = int(world.get_player_resources(PLAYER)["food"])
 	for index: int in range(2):
 		workers[index].global_position = sheep.global_position + Vector3(1.0 + 0.4 * float(index), 0.0, 0.0)
@@ -525,7 +553,8 @@ func test_parallel_workers_share_one_carcass_and_one_log_pile_without_double_yie
 	assert_eq(sheep.get_stage(), HarvestState.STAGE_CARCASS, "two workers felled the sheep together")
 	assert_eq(kills.size(), 1, "one slaughter event even with two workers")
 	_advance_until(world, func() -> bool: return removed.has(sheep_id), 3000)
-	_advance_until(world, func() -> bool: return workers[0].get_worker_task() == &"idle" and workers[1].get_worker_task() == &"idle", 1000)
+	_advance_until(world, func() -> bool: return int(world.get_player_resources(PLAYER)["food"]) >= start_food + 110, 1000)
+	world.request_stop(PLAYER, _ids([workers[0].entity_id, workers[1].entity_id]))
 	assert_eq(removed.count(sheep_id), 1, "carcass removed exactly once")
 	assert_eq(kills.size(), 1, "two butchers never cause a second kill event")
 	var food_gained: int = int(world.get_player_resources(PLAYER)["food"]) - start_food
@@ -539,6 +568,8 @@ func test_parallel_workers_share_one_carcass_and_one_log_pile_without_double_yie
 		return
 	var tree_id: int = tree.entity_id
 	var tree_amount: int = tree.get_remaining()
+	_remove_other_deposit_kind(world, &"wood", tree_id)
+	felled.clear()
 	var start_wood: int = int(world.get_player_resources(PLAYER)["wood"])
 	for index: int in range(2):
 		workers[index].global_position = tree.global_position + Vector3(1.1 + 0.4 * float(index), 0.0, 0.0)
@@ -560,8 +591,8 @@ func test_parallel_workers_share_one_carcass_and_one_log_pile_without_double_yie
 	assert_eq(workers[1].get_task_target_id(), logs_id, "second chopper retargeted to log pile")
 	_advance_until(world, func() -> bool: return world.get_entity_by_id(logs_id) == null, 5000)
 	assert_null(world.get_entity_by_id(logs_id), "log pile depleted by both workers")
-	_advance_until(world, func() -> bool: return workers[0].get_worker_task() == &"idle" and workers[1].get_worker_task() == &"idle", 1000)
-	_advance_until(world, func() -> bool: return workers[0].get_carried_amount() == 0 and workers[1].get_carried_amount() == 0, 500)
+	_advance_until(world, func() -> bool: return int(world.get_player_resources(PLAYER)["wood"]) >= start_wood + tree_amount, 1000)
+	world.request_stop(PLAYER, _ids([workers[0].entity_id, workers[1].entity_id]))
 	var wood_gained: int = int(world.get_player_resources(PLAYER)["wood"]) - start_wood
 	assert_eq(wood_gained, tree_amount, "log pile yields exactly the tree amount (got %d of %d)" % [wood_gained, tree_amount])
 	assert_eq(removed.count(logs_id), 1, "log pile removed once")

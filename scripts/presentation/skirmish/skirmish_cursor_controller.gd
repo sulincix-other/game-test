@@ -23,6 +23,8 @@ const TEXTURE_PATHS: Dictionary = {
 	SkirmishCursorRules.CURSOR_BUILD: CURSOR_DIR + "hammer.svg",
 	SkirmishCursorRules.CURSOR_DELIVER: CURSOR_DIR + "sack.svg",
 	SkirmishCursorRules.CURSOR_RALLY: CURSOR_DIR + "flag.svg",
+	SkirmishCursorRules.CURSOR_EMBARK: CURSOR_DIR + "embark.svg",
+	SkirmishCursorRules.CURSOR_LAND: CURSOR_DIR + "land.svg",
 	SkirmishCursorRules.CURSOR_INVALID: CURSOR_DIR + "not_allowed.svg",
 }
 ## Action point of each cursor in 48x48 texture pixels (cutting edge, tip, ...).
@@ -35,6 +37,8 @@ const HOTSPOTS: Dictionary = {
 	SkirmishCursorRules.CURSOR_BUILD: Vector2i(33, 14),
 	SkirmishCursorRules.CURSOR_DELIVER: Vector2i(24, 18),
 	SkirmishCursorRules.CURSOR_RALLY: Vector2i(14, 43),
+	SkirmishCursorRules.CURSOR_EMBARK: Vector2i(24, 24),
+	SkirmishCursorRules.CURSOR_LAND: Vector2i(24, 24),
 	SkirmishCursorRules.CURSOR_INVALID: Vector2i(24, 24),
 }
 ## Open-water margin for naval rally points (mirrors SkirmishWorld.SHIP_WATER_MARGIN).
@@ -55,6 +59,8 @@ var _hero_controller: Node = null
 var _local_player_id: int = 1
 var _enabled: bool = true
 var _active_cursor_id: StringName = SkirmishCursorRules.CURSOR_DEFAULT
+var _active_hint: String = ""
+var _selected_ship_with_cargo_id: int = 0
 var _custom_cursor_active: bool = false
 var _is_updating: bool = false
 var _poll_accumulator: float = 0.0
@@ -116,6 +122,12 @@ func get_active_cursor_id() -> StringName:
 ## True while a custom cursor is logically applied (never for default).
 func is_custom_cursor_active() -> bool:
 	return _custom_cursor_active
+
+
+## Player-facing HUD hint for the last resolved context (transport embark /
+## landing / full ship); "" when the context has no dedicated hint.
+func get_context_hint() -> String:
+	return _active_hint
 
 
 ## Forced pointer position in viewport pixels; pass null to follow the real mouse.
@@ -185,7 +197,9 @@ func update_now() -> StringName:
 		_restore_system_cursor()
 		_is_updating = false
 		return _active_cursor_id
-	var resolved: StringName = SkirmishCursorRules.resolve(_build_context())
+	var context: SkirmishCursorRules.CursorContext = _build_context()
+	var resolved: StringName = SkirmishCursorRules.resolve(context)
+	_active_hint = SkirmishCursorRules.resolve_hint(context, resolved)
 	_apply_cursor(resolved)
 	_is_updating = false
 	return _active_cursor_id
@@ -226,7 +240,63 @@ func _build_context() -> SkirmishCursorRules.CursorContext:
 		_fill_hover_context(context, hovered)
 	elif context.own_unit_count == 0 and context.own_building_count > 0 and context.rally_ready:
 		context.ground_valid = _is_rally_ground_valid(mouse_position, context.rally_naval)
+	_fill_transport_hover(context, hovered, mouse_position)
 	return context
+
+
+## Read-only transport context: ship-only selections with cargo over valid
+## ground or an own Dock (landing), and hovered own ships for selected land
+## units (embark). World validation APIs stay authoritative at click time.
+func _fill_transport_hover(
+	context: SkirmishCursorRules.CursorContext, hovered: Variant, mouse_position: Vector2
+) -> void:
+	if context.own_unit_count <= 0 or not _world_has(&"request_ship_landing"):
+		return
+	if not SkirmishCursorRules.is_ship_only_selection(context):
+		return
+	if not context.selected_ship_has_cargo or _selected_ship_with_cargo_id <= 0:
+		return
+	if hovered != null:
+		if context.hover_kind != SkirmishCursorRules.KIND_BUILDING or not context.hover_owned:
+			return
+		if not (hovered is Node3D):
+			return
+		context.hover_landing_valid = _is_landing_valid_at(
+			(hovered as Node3D).global_position
+		)
+		return
+	if not context.ground_valid:
+		return
+	var point: Variant = _pick_ground_point(mouse_position)
+	if point is Vector3:
+		context.ground_valid = true
+		context.hover_landing_valid = _is_landing_valid_at(point as Vector3)
+	else:
+		context.ground_valid = false
+		context.hover_landing_valid = false
+
+
+func _pick_ground_point(mouse_position: Vector2) -> Variant:
+	if (
+		_world_picker == null or not is_instance_valid(_world_picker)
+		or _camera == null or not is_instance_valid(_camera) or not _camera.is_inside_tree()
+	):
+		return null
+	var pick: WorldPicker.GroundPickResult = _world_picker.pick_ground(mouse_position)
+	if pick == null or not pick.has_hit:
+		return null
+	return pick.world_position
+
+
+func _is_landing_valid_at(target_position: Vector3) -> bool:
+	if _world == null or not is_instance_valid(_world):
+		return false
+	if not _world_has(&"validate_ship_landing"):
+		return false
+	var raw: Variant = _world.call(
+		"validate_ship_landing", _selected_ship_with_cargo_id, target_position
+	)
+	return raw is Dictionary and bool((raw as Dictionary).get("ok", false))
 
 
 func _fill_selection_context(context: SkirmishCursorRules.CursorContext) -> void:
@@ -248,6 +318,19 @@ func _fill_selection_context(context: SkirmishCursorRules.CursorContext) -> void
 		var kind: StringName = StringName(worker.call("get_carried_kind"))
 		if kind != &"" and not context.carried_kinds.has(kind):
 			context.carried_kinds.append(kind)
+	_selected_ship_with_cargo_id = 0
+	for unit: Variant in own_units:
+		if not _is_valid_object(unit):
+			continue
+		if SkirmishTransportInput.is_naval_unit(unit):
+			context.selected_ship_count += 1
+			if _selected_ship_with_cargo_id <= 0 and _world_has(&"get_ship_passenger_count"):
+				var ship_id: int = int(unit.get("entity_id"))
+				if int(_world.call("get_ship_passenger_count", ship_id)) > 0:
+					_selected_ship_with_cargo_id = ship_id
+					context.selected_ship_has_cargo = true
+		else:
+			context.selected_land_unit_count += 1
 	if context.own_unit_count > 0 or context.own_building_count <= 0:
 		return
 	var naval_flags: Array[bool] = []
@@ -281,6 +364,14 @@ func _fill_hover_context(context: SkirmishCursorRules.CursorContext, entity: Var
 	if not context.hover_visible:
 		return
 	match kind:
+		SkirmishCursorRules.KIND_UNIT:
+			if context.hover_owned and SkirmishTransportInput.is_naval_unit(entity):
+				context.hover_own_ship = true
+				var ship_id: int = int(entity.get("entity_id"))
+				if _world_has(&"get_ship_free_transport_slots"):
+					context.hover_ship_free_slots = maxi(
+						int(_world.call("get_ship_free_transport_slots", ship_id)), 0
+					)
 		SkirmishCursorRules.KIND_RESOURCE_NODE:
 			_fill_resource_hover(context, entity)
 		SkirmishCursorRules.KIND_BUILDING:

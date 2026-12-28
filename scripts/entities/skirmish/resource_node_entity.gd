@@ -80,6 +80,8 @@ var _remaining: int = 0
 var _selected: bool = false
 var _visual_root: Node3D = null
 var _selection_indicator: MeshInstance3D = null
+## Last colorblind palette mode applied to owner tint / selection ring cues.
+var _last_cue_mode: int = -1
 var _home_position: Vector3 = Vector3.ZERO
 var _home_ready: bool = false
 var _sheep_behavior: SheepBehavior = null
@@ -100,6 +102,7 @@ var _moving_this_tick: bool = false
 var _visual_carried: bool = false
 var _owner_tint_active: bool = false
 var _owner_color: Color = TeamColors.NEUTRAL_COLOR
+var _owner_color_is_team: bool = true
 var _livestock_move_target: Vector3 = Vector3.ZERO
 var _livestock_has_move_target: bool = false
 
@@ -136,6 +139,7 @@ func setup(
 	_moving_this_tick = false
 	_visual_carried = false
 	_owner_tint_active = false
+	_owner_color_is_team = true
 	if _stage == STAGE_ALIVE:
 		_max_health = HarvestState.get_animal_max_health(resource_kind)
 		_health = _max_health
@@ -147,7 +151,7 @@ func setup(
 	_sheep_behavior = SheepBehavior.new(entity_id) if resource_kind == &"sheep" else null
 	_deer_behavior = DeerBehavior.new(entity_id) if resource_kind == &"deer" else null
 	_boar_behavior = BoarBehavior.new(entity_id) if resource_kind == &"boar" else null
-	_ensure_visuals()
+	ResourceNodeVisualSync.ensure_visuals(self)
 
 
 ## Optional convenience setup used by callers that already know the spawn
@@ -195,7 +199,7 @@ func _ensure_home_ready() -> void:
 
 func _ready() -> void:
 	_ensure_home_ready()
-	_ensure_visuals()
+	ResourceNodeVisualSync.ensure_visuals(self)
 
 
 func get_remaining() -> int:
@@ -456,7 +460,8 @@ func set_owner_player_id(player_id: int) -> void:
 	_owner_tint_active = normalized > 0
 	if _owner_tint_active:
 		_owner_color = TeamColors.get_team_color(normalized)
-		_apply_owner_tint_to_model()
+		_owner_color_is_team = true
+		ResourceNodeVisualSync.apply_owner_tint(self)
 	elif _visual_root != null:
 		_refresh_visual()
 	owner_changed.emit(self, previous, normalized)
@@ -466,11 +471,12 @@ func set_owner_player_id(player_id: int) -> void:
 ## tags and base marker) with an explicit color via [TeamColorApplier].
 func set_owner_color(color: Color) -> void:
 	_owner_color = color
+	_owner_color_is_team = false
 	_owner_tint_active = true
 	if _visual_root == null:
-		_ensure_visuals()
+		ResourceNodeVisualSync.ensure_visuals(self)
 	else:
-		_apply_owner_tint_to_model()
+		ResourceNodeVisualSync.apply_owner_tint(self)
 
 
 ## Restores the default neutral team-blue palette materials and drops the
@@ -496,16 +502,16 @@ func set_carried_by(carrier: Node3D) -> void:
 	if _sheep_behavior != null:
 		_sheep_behavior.cancel_walk()
 	if _visual_root == null:
-		_ensure_visuals()
+		ResourceNodeVisualSync.ensure_visuals(self)
 	set_selected(false)
-	_sync_carried_visuals()
+	ResourceNodeVisualSync.sync_carried(self)
 
 
 ## Releases the carrier link (sheep set down, dropped or turned into a carcass).
 func clear_carried_by() -> void:
 	_carried_by = null
 	_carrier_entity_id = 0
-	_sync_carried_visuals()
+	ResourceNodeVisualSync.sync_carried(self)
 
 
 ## Clears a carrier reference whose node was freed without clear_carried_by and
@@ -517,7 +523,7 @@ func _prune_stale_carrier() -> void:
 		set_home_position(global_position)
 	elif _carried_by == null and _visual_carried:
 		set_home_position(global_position)
-		_sync_carried_visuals()
+		ResourceNodeVisualSync.sync_carried(self)
 
 
 func is_carried() -> bool:
@@ -913,16 +919,8 @@ func _damage_unit(unit: Variant, amount: float) -> bool:
 	return true
 
 
-func _ensure_visuals() -> void:
-	if _visual_root != null:
-		return
-	_visual_root = Node3D.new()
-	_visual_root.name = "VisualRoot"
-	add_child(_visual_root)
-	_rebuild_model()
-	_selection_indicator = SkirmishSelectionIndicator.create(get_selection_radius() * 0.8, 0.07)
-	add_child(_selection_indicator)
-	_sync_carried_visuals()
+func _process(_delta: float) -> void:
+	ResourceNodeVisualSync.tick(self)
 
 
 ## Swaps the model subtree when the harvest stage changes (alive -> carcass,
@@ -959,32 +957,8 @@ func _rebuild_model() -> void:
 		_visual_root.add_child(model)
 	else:
 		_visual_root.add_child(_build_fallback_visual())
-	_apply_owner_tint_to_model()
+	ResourceNodeVisualSync.apply_owner_tint(self)
 	visual_rebuilt.emit(self)
-
-
-## Applies the owner color on the model subtree; neutral nodes keep the default
-## palette materials (restored by rebuilding on clear) and never gain a marker.
-func _apply_owner_tint_to_model() -> void:
-	if _visual_root != null and _owner_tint_active:
-		TeamColorApplier.apply_to_model(
-			_visual_root, _owner_color, get_selection_radius() + 0.1, false
-		)
-	_sync_carried_visuals()
-
-
-## Keeps the visual offset, owner ground marker and selection ring consistent
-## with the carried state.
-func _sync_carried_visuals() -> void:
-	var carried: bool = is_carried()
-	_visual_carried = carried and _visual_root != null
-	if _visual_root != null:
-		_visual_root.position = LivestockRules.get_carry_visual_offset() if carried else Vector3.ZERO
-		var marker: MeshInstance3D = TeamColorApplier.get_base_marker(_visual_root)
-		if marker != null:
-			marker.visible = not carried
-	if _selection_indicator != null:
-		_selection_indicator.visible = _selected and not carried
 
 
 static func _read_entity_id(source: Object) -> int:

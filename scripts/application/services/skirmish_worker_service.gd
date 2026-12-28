@@ -18,6 +18,11 @@ const ROUTE_WAYPOINT_DISTANCE: float = 0.15
 
 var _world: SkirmishWorld = null
 var _route_targets: Dictionary = {}
+## Last known banked resource kind per worker (survives node removal so a
+## depleted target can retarget to the nearest same-kind node).
+var _remembered_kind: Dictionary = {}
+## Last depletion notice timestamp per "player:kind:retargeted" key.
+var _last_notice_ms: Dictionary = {}
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -99,6 +104,10 @@ func _tick_gathering(unit: SkirmishUnitEntity, delta: float) -> void:
 			_tick_field_gathering(unit, field_building, delta)
 			return
 	if node == null or not node.is_alive():
+		var wanted_kind: StringName = _remember_gather_kind(unit, node)
+		if _try_retarget_gather(unit, node_id, wanted_kind):
+			return
+		_notify_node_depleted(unit.owner_player_id, wanted_kind, false)
 		if unit.get_carried_amount() > 0:
 			_begin_delivery(unit, node_id)
 		else:
@@ -111,6 +120,7 @@ func _tick_gathering(unit: SkirmishUnitEntity, delta: float) -> void:
 		return
 	# Carrying a different resource kind: deliver it before harvesting this node.
 	var deposit_kind: StringName = _deposit_kind_for(node)
+	_remembered_kind[unit.entity_id] = deposit_kind
 	if unit.get_carried_amount() > 0 and unit.get_carried_kind() != deposit_kind:
 		_begin_delivery(unit, node_id)
 		return
@@ -372,7 +382,102 @@ func _tick_delivery(unit: SkirmishUnitEntity, delta: float) -> void:
 		# Manual delivery interrupted construction: resume helping to build.
 		unit.order_build(field_building.entity_id)
 	else:
-		unit.order_stop()
+		var wanted_kind: StringName = StringName(str(_remembered_kind.get(unit.entity_id, &"")))
+		if not _retarget_after_delivery(unit, node_id, wanted_kind):
+			unit.order_stop()
+
+
+## Remembers (or recalls) the banked resource kind for [param unit], so a
+## removed/regrowing node can be replaced by the nearest same-kind node.
+func _remember_gather_kind(unit: SkirmishUnitEntity, node: ResourceNodeEntity) -> StringName:
+	if unit == null or not is_instance_valid(unit):
+		return &""
+	if node != null and is_instance_valid(node):
+		var kind: StringName = WorkerRetargetRules.node_deposit_kind(node)
+		if kind != &"":
+			_remembered_kind[unit.entity_id] = kind
+			return kind
+	var remembered: Variant = _remembered_kind.get(unit.entity_id, &"")
+	if remembered is StringName:
+		return remembered as StringName
+	if remembered is String:
+		return StringName(remembered)
+	return &""
+
+
+## Switches a gathering worker to the nearest reachable same-kind node after
+## its target depleted. One deterministic read-only search per call: never
+## loops, never retargets onto a dead/regrowing node or through fog.
+func _try_retarget_gather(
+	unit: SkirmishUnitEntity, old_node_id: int, deposit_kind: StringName
+) -> bool:
+	if unit == null or deposit_kind == &"":
+		return false
+	var exclude: Array[int] = []
+	if old_node_id > 0:
+		exclude.append(old_node_id)
+	var replacement: ResourceNodeEntity = WorkerRetargetRules.find_nearest(
+		_world, unit, deposit_kind, exclude
+	)
+	if replacement == null:
+		return false
+	_route_targets.erase(unit.entity_id)
+	_remembered_kind[unit.entity_id] = deposit_kind
+	unit.retarget_gather_node(replacement.entity_id)
+	if (
+		unit.get_gather_phase() == SkirmishUnitEntity.PHASE_HARVEST
+		and unit.get_carried_amount() <= 0
+	):
+		unit.set_gather_phase(SkirmishUnitEntity.PHASE_TO_NODE)
+	_notify_node_depleted(unit.owner_player_id, deposit_kind, true)
+	return true
+
+
+## After unloading, hands the worker a fresh same-kind gather task when its
+## original node vanished/depleted; returns false so the caller stops it.
+func _retarget_after_delivery(
+	unit: SkirmishUnitEntity, old_node_id: int, deposit_kind: StringName
+) -> bool:
+	if unit == null or deposit_kind == &"":
+		return false
+	var exclude: Array[int] = []
+	if old_node_id > 0:
+		exclude.append(old_node_id)
+	var replacement: ResourceNodeEntity = WorkerRetargetRules.find_nearest(
+		_world, unit, deposit_kind, exclude
+	)
+	if replacement == null:
+		_notify_node_depleted(unit.owner_player_id, deposit_kind, false)
+		return false
+	_route_targets.erase(unit.entity_id)
+	_remembered_kind[unit.entity_id] = deposit_kind
+	unit.order_gather(replacement.entity_id)
+	_notify_node_depleted(unit.owner_player_id, deposit_kind, true)
+	return true
+
+
+## Throttled, player-facing depletion feedback through the world's existing
+## `feedback` signal (presentation toast + idle-worker button show it live).
+func _notify_node_depleted(
+	player_id: int, deposit_kind: StringName, retargeted: bool
+) -> void:
+	if player_id <= 0 or deposit_kind == &"" or _world == null or not is_instance_valid(_world):
+		return
+	if not _world.has_signal(&"feedback"):
+		return
+	var key: String = "%d:%s:%s" % [
+		player_id, String(deposit_kind), "retargeted" if retargeted else "idle",
+	]
+	var now_ms: int = Time.get_ticks_msec()
+	if now_ms - int(_last_notice_ms.get(key, -1000000)) < WorkerRetargetRules.NOTICE_THROTTLE_MS:
+		return
+	_last_notice_ms[key] = now_ms
+	var label: String = WorkerRetargetRules.deposit_kind_label(deposit_kind)
+	var message: String = (
+		"%s node depleted — workers retargeted." % label if retargeted
+		else "Workers idle: %s node depleted." % label
+	)
+	_world.emit_signal(&"feedback", player_id, message, false)
 
 
 func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:

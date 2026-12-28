@@ -60,7 +60,7 @@ func _building(context: RULES.CursorContext, owned: bool, enemy: bool = false) -
 
 
 func test_cursor_catalog_and_texture_assets_are_complete() -> void:
-	assert_eq(RULES.ALL_CURSORS.size(), 10, "ten semantic cursors (default + nine icons)")
+	assert_eq(RULES.ALL_CURSORS.size(), 12, "twelve semantic cursors (default + eleven icons)")
 	assert_eq(RULES.ALL_CURSORS[0], RULES.CURSOR_DEFAULT, "default arrow stays first")
 	var seen: Array[StringName] = []
 	for cursor_id: StringName in RULES.ALL_CURSORS:
@@ -274,3 +274,83 @@ func test_pure_helpers_match_world_rules() -> void:
 	assert_false(RULES.is_naval_producer(land, world), "land producer detected")
 	assert_false(RULES.is_naval_producer(none, world), "empty producer is not naval")
 	assert_false(RULES.is_naval_producer(dock, null), "missing world falls back to land producer")
+
+
+func _selected_land_ship_ctx(land_count: int, ship_count: int) -> RULES.CursorContext:
+	var context: RULES.CursorContext = _ctx()
+	context.own_unit_count = land_count + ship_count
+	context.selected_land_unit_count = land_count
+	context.selected_ship_count = ship_count
+	return context
+
+
+func test_transport_embark_cursor_and_hints_follow_selection_and_capacity() -> void:
+	var context: RULES.CursorContext = _selected_land_ship_ctx(2, 0)
+	context.hover_kind = RULES.KIND_UNIT
+	context.hover_owned = true
+	context.hover_visible = true
+	context.hover_own_ship = true
+	context.hover_ship_free_slots = 3
+	assert_eq(RULES.resolve(context), RULES.CURSOR_EMBARK, "land units over an own ship with free slots show embark")
+	assert_eq(RULES.resolve_hint(context, RULES.CURSOR_EMBARK), RULES.HINT_EMBARK, "embark hint text")
+	assert_eq(RULES.resolve_hint(context, RULES.CURSOR_DEFAULT), "", "no hint for plain default cursor")
+	# Worker + land units selected still embarks (own workers are land units too).
+	context.own_worker_count = 1
+	assert_eq(RULES.resolve(context), RULES.CURSOR_EMBARK, "worker+land selection keeps embark cursor")
+	# Full ship resolves to the invalid cursor with an explanatory hint.
+	context.hover_ship_free_slots = 0
+	assert_eq(RULES.resolve(context), RULES.CURSOR_INVALID, "full ship shows not-allowed")
+	assert_eq(RULES.resolve_hint(context, RULES.CURSOR_INVALID), RULES.HINT_SHIP_FULL, "full ship hint explains capacity")
+	# Hovering an own non-ship/non-own unit stays default, enemy stays sword.
+	context.hover_own_ship = false
+	assert_eq(RULES.resolve(context), RULES.CURSOR_DEFAULT, "own land unit hover is default")
+	context.hover_owned = false
+	context.hover_enemy = true
+	assert_eq(RULES.resolve(context), RULES.CURSOR_ATTACK, "enemy unit keeps attack cursor")
+	# UI hovered / disabled still default.
+	var ui: RULES.CursorContext = _selected_land_ship_ctx(2, 0)
+	ui.hover_kind = RULES.KIND_UNIT
+	ui.hover_owned = true
+	ui.hover_own_ship = true
+	ui.hover_ship_free_slots = 1
+	ui.ui_hovered = true
+	assert_eq(RULES.resolve(ui), RULES.CURSOR_DEFAULT, "UI hover beats embark cursor")
+	ui.ui_hovered = false
+	ui.commands_enabled = false
+	assert_eq(RULES.resolve(ui), RULES.CURSOR_DEFAULT, "disabled commands beat embark cursor")
+
+
+func test_transport_landing_cursor_requires_loaded_ship_only_and_valid_target() -> void:
+	var context: RULES.CursorContext = _selected_land_ship_ctx(0, 1)
+	context.selected_ship_has_cargo = true
+	context.hover_landing_valid = true
+	assert_eq(RULES.resolve(context), RULES.CURSOR_LAND, "loaded ship over valid ground shows landing cursor")
+	assert_eq(RULES.resolve_hint(context, RULES.CURSOR_LAND), RULES.HINT_LAND, "landing hint text")
+	context.hover_landing_valid = false
+	assert_eq(RULES.resolve(context), RULES.CURSOR_DEFAULT, "invalid shore stays default")
+	context.hover_landing_valid = true
+	context.selected_ship_has_cargo = false
+	assert_eq(RULES.resolve(context), RULES.CURSOR_DEFAULT, "empty ship has no landing cursor")
+	# Own Dock hover works the same way for loaded ship-only selections.
+	var dock: RULES.CursorContext = _selected_land_ship_ctx(0, 1)
+	dock.selected_ship_has_cargo = true
+	dock.hover_landing_valid = true
+	dock.hover_kind = RULES.KIND_BUILDING
+	dock.hover_owned = true
+	dock.hover_visible = true
+	assert_eq(RULES.resolve(dock), RULES.CURSOR_LAND, "loaded ship over valid own Dock shows landing cursor")
+	dock.hover_owned = false
+	assert_eq(RULES.resolve(dock), RULES.CURSOR_DEFAULT, "enemy building never shows landing cursor")
+	# Mixed land+ship selection never uses the ship-only landing cursor.
+	var mixed: RULES.CursorContext = _selected_land_ship_ctx(1, 1)
+	mixed.selected_ship_has_cargo = true
+	mixed.hover_landing_valid = true
+	assert_eq(RULES.resolve(mixed), RULES.CURSOR_DEFAULT, "mixed selection keeps normal move semantics")
+	# Resource hover with ships-only selection stays default (no gather cursors).
+	var fish: RULES.CursorContext = _selected_land_ship_ctx(0, 1)
+	fish.selected_ship_has_cargo = true
+	fish.hover_kind = RULES.KIND_RESOURCE_NODE
+	fish.hover_resource_kind = &"fish"
+	fish.hover_resource_gatherable = true
+	fish.hover_landing_valid = true
+	assert_eq(RULES.resolve(fish), RULES.CURSOR_DEFAULT, "ships-only resource hover is not a gather/landing cursor")
