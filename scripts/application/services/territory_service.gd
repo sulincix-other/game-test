@@ -392,7 +392,16 @@ func _accrue_site_income(
 	delta: float
 ) -> void:
 	var owner_team: int = int(state.get(TerritoryRules.STATE_OWNER, 0))
-	if owner_team <= 0 or not definition.has_income() or not alive_teams.has(owner_team):
+	# Passive resource income condition (PassiveIncomeRules.site_owned): an owned
+	# site pays only while its owning team is alive and the site is uncontested.
+	# A contested site freezes its income accumulator (no payout, no progress lost).
+	if not PassiveIncomeRules.is_site_income_active(
+		owner_team,
+		alive_teams.has(owner_team),
+		bool(state.get(TerritoryRules.STATE_CONTESTED, false))
+	):
+		return
+	if not definition.has_income():
 		return
 	var interval: float = maxf(definition.income_interval, 0.5)
 	var accum: float = float(state.get("income_accumulator", 0.0)) + delta

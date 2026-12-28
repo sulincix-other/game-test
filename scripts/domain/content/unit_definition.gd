@@ -61,8 +61,12 @@ const TRANSPORT_CAPACITY_MAX: int = 20
 @export var conversion_cooldown_seconds: float = 16.0
 @export var conversion_duration_seconds: float = 30.0
 @export var conversion_interrupt_cooldown_seconds: float = 3.0
-## Passive trade gold per second granted while this unit stays alive (Merchant Cog 0.5).
+## Passive trade gold per second granted while this unit stays alive (Merchant Cog 0.35).
 @export_range(0.0, 100.0, 0.05) var trade_gold_per_second: float = 0.0
+## Condition required before passive trade gold is paid (PassiveIncomeRules):
+## none (no trade income) or trade_hub (own completed Market/Bazaar/Caravanserai).
+## Positive trade_gold_per_second requires trade_hub.
+@export var trade_income_condition: StringName = &"none"
 ## Base number of land units this ship can transport (0 = not a transport ship;
 ## legacy ships without an authored value fall back to TransportRules' legacy 4).
 @export_range(0, 20, 1) var transport_capacity: int = 0
@@ -205,6 +209,20 @@ func _validate_conversion_profile(errors: PackedStringArray) -> void:
 func _validate_trade_income(errors: PackedStringArray) -> void:
 	if not is_finite(trade_gold_per_second) or trade_gold_per_second < 0.0 or trade_gold_per_second > 100.0:
 		errors.append("trade_gold_per_second must be within [0.0, 100.0].")
+	if not PassiveIncomeRules.VALID_UNIT_TRADE_CONDITIONS.has(trade_income_condition):
+		errors.append(
+			"trade_income_condition '%s' must be one of %s."
+			% [String(trade_income_condition), str(PassiveIncomeRules.VALID_UNIT_TRADE_CONDITIONS)]
+		)
+	elif trade_gold_per_second > 0.0 and trade_income_condition == PassiveIncomeRules.KIND_NONE:
+		errors.append("trade_gold_per_second requires trade_income_condition = trade_hub.")
+	elif trade_gold_per_second <= 0.0 and trade_income_condition != PassiveIncomeRules.KIND_NONE:
+		errors.append("trade_income_condition must be 'none' when trade_gold_per_second is zero.")
+
+
+## True when this unit authors a positive passive trade gold rate.
+func has_trade_income() -> bool:
+	return is_finite(trade_gold_per_second) and trade_gold_per_second > 0.0
 
 
 func _validate_transport_capacity(errors: PackedStringArray) -> void:

@@ -59,9 +59,9 @@ func test_new_specializations_load_with_contract_data() -> void:
 
 	var trader: WorkerSpecializationDefinition = _spec(&"worker.trader")
 	assert_eq(trader.display_name, "Trader")
-	assert_eq(trader.bonus_resources, [&"gold"] as Array[StringName])
+	assert_true(trader.bonus_resources.is_empty())
 	assert_eq(trader.get_cost(), {"wood": 5, "stone": 0, "gold": 25})
-	assert_almost_eq(trader.gather_rate_multiplier, 1.3)
+	assert_almost_eq(trader.gather_rate_multiplier, 1.0)
 	assert_almost_eq(trader.build_speed_multiplier, 1.0)
 	assert_almost_eq(trader.off_role_multiplier, 0.8)
 	assert_almost_eq(trader.gold_income_multiplier, 1.1)
@@ -96,7 +96,7 @@ func test_new_specializations_load_with_contract_data() -> void:
 func test_bonus_summaries_for_new_specializations() -> void:
 	assert_eq(_spec(&"worker.lumberjack").get_bonus_summary(), "+80% wood & tree")
 	assert_eq(_spec(&"worker.fisherman").get_bonus_summary(), "+90% fish")
-	assert_eq(_spec(&"worker.trader").get_bonus_summary(), "+30% gold · +10% gold income · +15% trade")
+	assert_eq(_spec(&"worker.trader").get_bonus_summary(), "+10% gold income · +15% trade")
 	assert_eq(_spec(&"worker.scholar").get_bonus_summary(), "+25% research speed")
 	# Legacy summaries stay unchanged; drawbacks are reported separately.
 	assert_eq(_spec(&"worker.farmer").get_bonus_summary(), "+60% wood")
@@ -107,7 +107,7 @@ func test_bonus_summaries_for_new_specializations() -> void:
 	assert_eq(_spec(&"worker.builder").get_drawback_summary(), "-30% gathering")
 	assert_eq(_spec(&"worker.lumberjack").get_drawback_summary(), "-25% other gathering & build")
 	assert_eq(_spec(&"worker.fisherman").get_drawback_summary(), "-25% other gathering & build")
-	assert_eq(_spec(&"worker.trader").get_drawback_summary(), "-20% other gathering & build")
+	assert_eq(_spec(&"worker.trader").get_drawback_summary(), "-20% gathering & build")
 	assert_eq(_spec(&"worker.scholar").get_drawback_summary(), "-20% gathering & build")
 
 
@@ -117,7 +117,7 @@ func test_registry_worker_effect_hooks() -> void:
 	assert_almost_eq(SkirmishContentRegistry.get_worker_gather_multiplier(&"worker.lumberjack", &"gold"), 0.75, 0.0001, "off-role drawback surfaces")
 	assert_almost_eq(SkirmishContentRegistry.get_worker_gather_multiplier(&"worker.fisherman", &"fish"), 1.9)
 	assert_almost_eq(SkirmishContentRegistry.get_worker_gather_multiplier(&"worker.fisherman", &"wood"), 0.75, 0.0001, "off-role drawback surfaces")
-	assert_almost_eq(SkirmishContentRegistry.get_worker_gather_multiplier(&"worker.trader", &"gold"), 1.3)
+	assert_almost_eq(SkirmishContentRegistry.get_worker_gather_multiplier(&"worker.trader", &"gold"), 0.8, 0.0001, "no Trader gold-mining bonus")
 	assert_almost_eq(SkirmishContentRegistry.get_worker_gather_multiplier(&"worker.scholar", &"wood"), 0.8, 0.0001, "off-role drawback surfaces")
 	assert_almost_eq(SkirmishContentRegistry.get_worker_gather_multiplier(&"worker.unknown", &"wood"), 1.0)
 	assert_almost_eq(SkirmishContentRegistry.get_worker_gather_multiplier(&"", &"wood"), 1.0)
@@ -133,14 +133,14 @@ func test_registry_worker_effect_hooks() -> void:
 	assert_almost_eq(SkirmishContentRegistry.get_worker_trade_bonus_multiplier(&"worker.unknown"), 1.0)
 
 	var trader_mods: Dictionary = SkirmishContentRegistry.get_worker_specialization_modifiers(&"worker.trader")
-	assert_almost_eq(float(trader_mods["gather_rate_multiplier"]), 1.3)
+	assert_almost_eq(float(trader_mods["gather_rate_multiplier"]), 1.0)
 	assert_almost_eq(float(trader_mods["gold_income_multiplier"]), 1.1)
 	assert_almost_eq(float(trader_mods["trade_bonus_multiplier"]), 1.15)
 	assert_almost_eq(float(trader_mods["research_speed_multiplier"]), 1.0)
 	assert_almost_eq(float(trader_mods["build_speed_multiplier"]), 1.0)
 	assert_almost_eq(float(trader_mods["build_multiplier"]), 0.8, 0.0001, "neutral build uses off-role drawback")
 	assert_almost_eq(float(trader_mods["off_role_multiplier"]), 0.8, 0.0001)
-	assert_eq(trader_mods["bonus_resources"], [&"gold"] as Array[StringName])
+	assert_true((trader_mods["bonus_resources"] as Array).is_empty())
 	var scholar_mods: Dictionary = SkirmishContentRegistry.get_worker_specialization_modifiers(&"worker.scholar")
 	assert_almost_eq(float(scholar_mods["research_speed_multiplier"]), 1.25)
 	assert_true((scholar_mods["bonus_resources"] as Array).is_empty())

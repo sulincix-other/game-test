@@ -235,6 +235,18 @@ Commands (from `/home/a/test/game`, Godot 4.8):
 - New integration suite: `test_territory_world.gd` 10/10 (legacy default off + options/settings contract, deterministic dry-land placement, worker capture + owner change signal, contest hold/decay, score+gold income trickle, score-target win + single end, timeout win, tie→sudden death→score lead & capture win, TC destruction win + no double end, 2v2 team sharing/contest/shared income).
 - Hygiene (run last): `SUITES="res://tests/unit/test_code_hygiene.gd" timeout 200 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --script /tmp/opencode/run_suite.gd` → **4 tests, 0 failed**, no `SCRIPT ERROR`.
 
+## Passive income condition — owned AND uncontested (2026-12-28)
+
+`TerritoryService._accrue_site_income` now calls `PassiveIncomeRules.is_site_income_active(owner_team,
+alive_teams.has(owner_team), state[contested])` before accruing: a site pays its wood/gold/food trickle only while
+owned by the player's team, the owning team is alive, and the site is **not contested**. A contested owned site freezes
+its `income_accumulator` (no payout while contested; resumes from the same remainder once uncontested). Unowned sites
+and eliminated owning teams never pay. Score accrual (`_accrue_site_score`) is unchanged. See
+`docs/integration/economy_conditions.md` and `scripts/domain/economy/passive_income_rules.gd`.
+Targeted rerun: `test_territory_world.gd` methods `test_owned_site_grants_score_and_income_trickle` and
+`test_two_v_two_team_sharing_contest_and_shared_income` both PASS; pure condition matrix covered in
+`tests/unit/test_passive_income_rules.gd`.
+
 ## Limitations / remaining work
 
 - No site world visuals/minimap markers/HUD panel/AI contest yet (presentation + AI snippets above are pending owners).

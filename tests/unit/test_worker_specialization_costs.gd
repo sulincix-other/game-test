@@ -39,8 +39,8 @@ const EXPECTED: Dictionary = {
 	},
 	&"worker.trader": {
 		"cost": {"wood": 5, "stone": 0, "gold": 25},
-		"bonus": "+30% gold · +10% gold income · +15% trade",
-		"drawback": "-20% other gathering & build",
+		"bonus": "+10% gold income · +15% trade",
+		"drawback": "-20% gathering & build",
 		"off_role": 0.8, "build": 0.8,
 	},
 	&"worker.scholar": {
@@ -212,7 +212,7 @@ func test_summaries_split_advantages_from_drawbacks() -> void:
 	assert_eq(_spec(&"worker.builder").get_drawback_summary(), "-30% gathering")
 	assert_eq(_spec(&"worker.scholar").get_drawback_summary(), "-20% gathering & build")
 	assert_eq(_spec(&"worker.miner").get_drawback_summary(), "-20% other gathering & build")
-	assert_eq(_spec(&"worker.trader").get_drawback_summary(), "-20% other gathering & build")
+	assert_eq(_spec(&"worker.trader").get_drawback_summary(), "-20% gathering & build")
 	var penalty := WorkerSpecializationDefinition.new()
 	penalty.specialization_id = &"worker.penalty"
 	penalty.display_name = "Penalty"
@@ -300,9 +300,10 @@ func test_every_specialization_boosts_its_role_and_penalises_the_rest() -> void:
 	assert_almost_eq(scholar.get_effective_build_power(), 0.8, 0.0001, "scholar builds 20% slower")
 
 	var trader: SkirmishUnitEntity = _worker_with_spec(&"worker.trader", 9335)
-	assert_almost_eq(trader.get_effective_gather_rate(&"gold"), 1.04, 0.0001, "trader gold +30%")
+	assert_almost_eq(trader.get_effective_gather_rate(&"gold"), 0.64, 0.0001, "trader gold has no mining bonus (-20% off-role)")
 	assert_almost_eq(trader.get_effective_gather_rate(&"wood"), 0.64, 0.0001, "trader wood -20%")
 	assert_almost_eq(trader.get_effective_gather_rate(&"stone"), 0.64, 0.0001)
+	assert_almost_eq(trader.get_effective_gather_rate(&"gold"), trader.get_effective_gather_rate(&"wood"), 0.0001, "gold equals other gathering")
 	assert_almost_eq(trader.get_effective_build_power(), 0.8, 0.0001, "trader builds 20% slower")
 
 
@@ -472,12 +473,12 @@ func test_world_economy_hooks_combine_with_drawbacks() -> void:
 	assert_not_null(market)
 	if market == null:
 		return
-	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.35, 0.0001)
+	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.25, 0.0001)
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	assert_eq(world.request_specialize_worker(PLAYER, worker.entity_id, &"worker.trader"), {"ok": true, "reason": &"ok"})
-	# Trader: +30% gold gather, +10% passive gold income, +15% trade, -20% elsewhere.
-	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.35 * 1.1, 0.0001, "Trader gold income hook live")
-	assert_almost_eq(worker.get_effective_gather_rate(&"gold"), 0.8 * 1.3, 0.0001)
+	# Trader: no gold-mining bonus, +10% passive gold income, +15% trade, -20% gathering/build.
+	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.25 * 1.1, 0.0001, "Trader gold income hook live")
+	assert_almost_eq(worker.get_effective_gather_rate(&"gold"), 0.8 * 0.8, 0.0001, "Trader mines gold 20% slower")
 	assert_almost_eq(worker.get_effective_gather_rate(&"wood"), 0.64, 0.0001, "Trader drawback")
 	assert_almost_eq(worker.get_effective_build_power(), 0.8, 0.0001, "Trader build drawback")
 	assert_almost_eq(SkirmishContentRegistry.get_worker_trade_bonus_multiplier(&"worker.trader"), 1.15, 0.0001)
@@ -485,7 +486,7 @@ func test_world_economy_hooks_combine_with_drawbacks() -> void:
 	assert_almost_eq(SkirmishContentRegistry.get_worker_research_speed_multiplier(&"worker.scholar"), 1.25, 0.0001)
 	assert_almost_eq(SkirmishTechBonuses.apply_research_speed_multiplier(12.0, 1.25), 9.6, 0.0001)
 	# Registry/tech-bonus gather helpers surface the drawback too.
-	assert_almost_eq(SkirmishContentRegistry.get_worker_gather_multiplier(&"worker.trader", &"gold"), 1.3, 0.0001)
+	assert_almost_eq(SkirmishContentRegistry.get_worker_gather_multiplier(&"worker.trader", &"gold"), 0.8, 0.0001)
 	assert_almost_eq(SkirmishContentRegistry.get_worker_gather_multiplier(&"worker.trader", &"wood"), 0.8, 0.0001)
 	assert_almost_eq(SkirmishTechBonuses.get_worker_gather_multiplier(_spec(&"worker.builder"), &"stone"), 0.7, 0.0001)
 	var mods: Dictionary = SkirmishContentRegistry.get_worker_specialization_modifiers(&"worker.farmer")

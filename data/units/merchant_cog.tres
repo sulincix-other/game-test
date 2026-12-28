@@ -32,5 +32,6 @@ bonus_damage_by_tag = {}
 ability_ids = Array[StringName]([])
 preferred_formation = &"loose"
 trade_gold_per_second = 0.35
+trade_income_condition = &"trade_hub"
 vision_range = 10.0
 tags = Array[StringName]([&"naval", &"ship"])

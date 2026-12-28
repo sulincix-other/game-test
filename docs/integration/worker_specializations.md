@@ -25,7 +25,7 @@ weighted **50–55**. Every profile has a unique cost mix.
 | `worker.builder` | 10 / 10 / 10 | 40 | `+80% build speed` | `-30% gathering` | 0.70 / 1.80 |
 | `worker.lumberjack` | 10 / 5 / 20 | 55 | `+80% wood & tree` (×1.8) | `-25% other gathering & build` | 0.75 / 0.75 |
 | `worker.fisherman` | 5 / 10 / 20 | 55 | `+90% fish` (×1.9) | `-25% other gathering & build` | 0.75 / 0.75 |
-| `worker.trader` | 5 / 0 / 25 | 55 | `+30% gold · +10% gold income · +15% trade` | `-20% other gathering & build` | 0.80 / 0.80 |
+| `worker.trader` | 5 / 0 / 25 | 55 | `+10% gold income · +15% trade` (no gold-mining bonus; `bonus_resources = []`, gather ×1.0, gold/wood/stone all 0.80 off-role) | `-20% gathering & build` | 0.80 / 0.80 |
 | `worker.scholar` | 5 / 15 / 15 | 50 | `+25% research speed` | `-20% gathering & build` | 0.80 / 0.80 |
 
 No profile dominates another: each bonus applies only to its role kinds/resources, while

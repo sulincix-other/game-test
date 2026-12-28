@@ -33,6 +33,16 @@ const VALID_DROPOFF_KINDS: Array[StringName] = [
 @export_range(0.0, 10.0, 0.05) var income_gold_per_second: float = 0.0
 ## Flat passive food income per second while constructed and alive (0 = none).
 @export_range(0.0, 10.0, 0.05) var income_food_per_second: float = 0.0
+## Condition that must hold before passive income is paid (PassiveIncomeRules):
+## none (no passive income), field_aura, trade_network or fishing_fleet.
+## Positive passive income requires an explicit non-none condition.
+@export var income_condition_kind: StringName = &"none"
+## field_aura: radius (metres, XZ) in which own completed living Fields count.
+@export_range(0.0, 40.0, 0.1) var income_field_aura_radius: float = 0.0
+## field_aura: extra multiplier per counted Field beyond the first (0.5 = +50%).
+@export_range(0.0, 5.0, 0.05) var income_field_bonus_per_extra: float = 0.5
+## field_aura: maximum own Fields counted toward scaling (0 = invalid if used).
+@export_range(0, 20, 1) var income_field_max_fields: int = 4
 ## False = upgrade-only structure (never offered for direct construction).
 @export var buildable: bool = true
 ## True for walls/gates: completed instances block unit movement.
@@ -120,6 +130,7 @@ func validate() -> PackedStringArray:
 		errors.append("income_gold_per_second must not be negative.")
 	if income_food_per_second < 0.0:
 		errors.append("income_food_per_second must not be negative.")
+	_validate_passive_income(errors)
 	if attack_damage > 0.0 and attack_range <= 0.0:
 		errors.append("attack_range must be greater than zero when attack_damage is positive.")
 	if not String(upgrades_to).strip_edges().is_empty() and upgrades_to == building_id:
@@ -199,6 +210,65 @@ func validate() -> PackedStringArray:
 ## True when this definition describes a worker-tended Field.
 func is_field() -> bool:
 	return field_food_capacity > 0
+
+
+## True when the building authors a positive passive gold/food income rate.
+func has_passive_income() -> bool:
+	return income_gold_per_second > 0.0 or income_food_per_second > 0.0
+
+
+## True when the building authors trade-network-gated passive gold income.
+func requires_trade_network() -> bool:
+	return income_gold_per_second > 0.0 and income_condition_kind == PassiveIncomeRules.KIND_TRADE_NETWORK
+
+
+## True when the building authors Field-aura-gated passive food income.
+func requires_field_aura() -> bool:
+	return income_food_per_second > 0.0 and income_condition_kind == PassiveIncomeRules.KIND_FIELD_AURA
+
+
+func _validate_passive_income(errors: PackedStringArray) -> void:
+	if not PassiveIncomeRules.VALID_BUILDING_INCOME_CONDITIONS.has(income_condition_kind):
+		errors.append(
+			"income_condition_kind '%s' must be one of %s."
+			% [String(income_condition_kind), str(PassiveIncomeRules.VALID_BUILDING_INCOME_CONDITIONS)]
+		)
+	if not is_finite(income_field_aura_radius) or income_field_aura_radius < 0.0 or income_field_aura_radius > 40.0:
+		errors.append("income_field_aura_radius must be within [0.0, 40.0].")
+	if not is_finite(income_field_bonus_per_extra) or income_field_bonus_per_extra < 0.0 or income_field_bonus_per_extra > 5.0:
+		errors.append("income_field_bonus_per_extra must be within [0.0, 5.0].")
+	if income_field_max_fields < 0 or income_field_max_fields > 20:
+		errors.append("income_field_max_fields must be within [0, 20].")
+	var has_gold: bool = income_gold_per_second > 0.0
+	var has_food: bool = income_food_per_second > 0.0
+	if has_gold and has_food:
+		errors.append("a building may author at most one passive income resource (gold or food).")
+	if not has_gold and not has_food:
+		if income_condition_kind != PassiveIncomeRules.KIND_NONE:
+			errors.append("income_condition_kind must be 'none' when no passive income is authored.")
+		if not is_equal_approx(income_field_aura_radius, 0.0):
+			errors.append("income_field_aura_radius must be zero when no passive income is authored.")
+		return
+	if income_condition_kind == PassiveIncomeRules.KIND_NONE:
+		errors.append(
+			"passive income requires an explicit income_condition_kind (field_aura, trade_network or fishing_fleet)."
+		)
+		return
+	if income_condition_kind == PassiveIncomeRules.KIND_FIELD_AURA:
+		if not has_food:
+			errors.append("field_aura passive income is only valid for food income.")
+		if income_field_aura_radius <= 0.0:
+			errors.append("income_field_aura_radius must be greater than zero for field_aura income.")
+		if income_field_max_fields < 1:
+			errors.append("income_field_max_fields must be at least 1 for field_aura income.")
+	elif income_condition_kind == PassiveIncomeRules.KIND_TRADE_NETWORK:
+		if not has_gold:
+			errors.append("trade_network passive income is only valid for gold income.")
+	elif income_condition_kind == PassiveIncomeRules.KIND_FISHING_FLEET:
+		if not has_food:
+			errors.append("fishing_fleet passive income is only valid for food income.")
+	if income_condition_kind != PassiveIncomeRules.KIND_FIELD_AURA and not is_equal_approx(income_field_aura_radius, 0.0):
+		errors.append("income_field_aura_radius must be zero unless income_condition_kind is field_aura.")
 
 
 ## Prerequisite building ids in authored order (defensive copy).

@@ -135,7 +135,12 @@ static func format_rate_per_minute(rate_per_minute: float) -> String:
 
 ## "Wood — +124 / min · 4 workers (3 gathering, 1 delivering)" or
 ## "Wood — +0 / min · no workers gathering" when no worker is assigned.
-static func format_tooltip(kind: StringName, rate_per_minute: float, worker_counts: Dictionary) -> String:
+## Optional [param passive_lines] (from PassiveIncomeRules.format_hud_passive_lines)
+## append one condition/status line per passive source below the worker summary.
+static func format_tooltip(
+	kind: StringName, rate_per_minute: float, worker_counts: Dictionary,
+	passive_lines: Array[String] = []
+) -> String:
 	var label: String = str(RESOURCE_LABELS.get(kind, String(kind).capitalize()))
 	var raw_counts: Variant = worker_counts.get(kind, {})
 	var counts: Dictionary = raw_counts as Dictionary if raw_counts is Dictionary else {}
@@ -143,10 +148,19 @@ static func format_tooltip(kind: StringName, rate_per_minute: float, worker_coun
 	var delivering: int = maxi(int(counts.get(DELIVERING, 0)), 0)
 	var total: int = maxi(int(counts.get(TOTAL, gathering + delivering)), gathering + delivering)
 	var head: String = "%s — %s" % [label, format_rate_per_minute(rate_per_minute)]
-	if total <= 0:
-		return "%s · no workers gathering" % head
-	var noun: String = "worker" if total == 1 else "workers"
-	return "%s · %d %s (%d gathering, %d delivering)" % [head, total, noun, gathering, delivering]
+	var body: String = "%s · no workers gathering" % head
+	if total > 0:
+		var noun: String = "worker" if total == 1 else "workers"
+		body = "%s · %d %s (%d gathering, %d delivering)" % [head, total, noun, gathering, delivering]
+	if passive_lines.is_empty():
+		return body
+	var lines: PackedStringArray = PackedStringArray()
+	lines.append(body)
+	for raw_line: String in passive_lines:
+		var line: String = raw_line.strip_edges()
+		if not line.is_empty():
+			lines.append(line)
+	return "\n".join(lines)
 
 
 static func format_idle_button(idle_count: int) -> String:

@@ -210,8 +210,12 @@ func test_trade_gold_per_second_validation_and_defaults() -> void:
 	definition.role = &"naval"
 	definition.model_key = &"unit.trade_test"
 	definition.movement_domain = &"naval"
+	assert_eq(definition.trade_income_condition, &"none", "default trade condition is none")
 	definition.trade_gold_per_second = 0.5
-	assert_eq(definition.validate(), PackedStringArray(), "trade 0.5 valid")
+	assert_false(definition.validate().is_empty(), "positive trade gold without a condition is rejected")
+	assert_true(str(definition.validate()).contains("trade_income_condition"), "error mentions trade_income_condition")
+	definition.trade_income_condition = &"trade_hub"
+	assert_eq(definition.validate(), PackedStringArray(), "trade 0.5 with trade_hub valid")
 	for bad_value: float in [-0.05, -10.0, 100.05, 250.0, NAN, INF]:
 		definition.trade_gold_per_second = bad_value
 		var errors: PackedStringArray = definition.validate()
@@ -225,7 +229,8 @@ func test_trade_gold_per_second_validation_and_defaults() -> void:
 		if unit_def == null:
 			continue
 		if unit_def.unit_id == &"unit.merchant_cog":
-			assert_almost_eq(unit_def.trade_gold_per_second, 0.5, 0.0001)
+			assert_almost_eq(unit_def.trade_gold_per_second, 0.35, 0.0001)
+			assert_eq(unit_def.trade_income_condition, &"trade_hub")
 		else:
 			assert_almost_eq(unit_def.trade_gold_per_second, 0.0, 0.0001, "%s has no trade income" % String(unit_def.unit_id))
 
