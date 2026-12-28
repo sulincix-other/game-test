@@ -9,16 +9,26 @@ extends Node
 
 const INITIAL_DELAY_SECONDS: float = 2.0
 const DECISION_INTERVAL_SECONDS: float = 1.0
-const ATTACK_INTERVAL_SECONDS: float = 9.0
-const MAX_WORKERS: int = 5
+const ATTACK_INTERVAL_SECONDS: float = 4.0
+const MAX_WORKERS: int = 6
 const TARGET_WORKERS: int = 4
-const MIN_ATTACK_ARMY: int = 2
+const MIN_ATTACK_ARMY: int = 5
 const MIN_ARMY_BEFORE_SAVING: int = 2
+## Field army the AI keeps training even while banking resources for the next
+## age/structure so it can threaten an idle opponent instead of hoarding.
+const ARMY_GOAL_DURING_SAVE: int = 6
 const MAX_QUEUE_PER_BUILDING: int = 2
 const PLACEMENT_RADII: Array[float] = [1.5, 4.0, 6.5, 9.5, 13.0, 17.0]
 const PLACEMENT_ANGLE_STEPS: int = 24
 const DRILL_INTERVAL_SECONDS: float = 12.0
 const DRILL_RETRY_SECONDS: float = 1.0
+## Keep the opening Builder farming/constructing for a while before the first
+## drill consumes it; still well before the 250 s drill coverage window.
+const DRILL_OPENING_DELAY_SECONDS: float = 140.0
+## Core economy structures that must not be starved by optional Workers/army.
+const CORE_ECONOMY_GATE_IDS: Array[StringName] = [
+	&"building.workshop", &"building.farm", &"building.field",
+]
 const MIN_WORKERS_FOR_DRILL: int = 3
 const MIN_WORKERS_TO_KEEP: int = 2
 const MIN_WORKERS_FOR_SPECIALIZATION: int = 2
@@ -39,7 +49,7 @@ const AGE_START_SECONDS: float = 14.0
 const AGE_RESERVE_WOOD: int = 5
 const AGE_RESERVE_GOLD: int = 5
 ## Food cushion kept above the next age's food cost (food-priced age advances).
-const AGE_RESERVE_FOOD: int = 10
+const AGE_RESERVE_FOOD: int = 0
 const RESEARCH_RESERVE_WOOD: int = 0
 const RESEARCH_RESERVE_GOLD: int = 0
 const RESEARCH_RESERVE_FOOD: int = 0
@@ -60,21 +70,26 @@ const BUILD_PLAN: Array[Dictionary] = [
 	{"id": &"building.resource_camp", "count": 1},
 	{"id": &"building.barracks", "count": 1},
 	{"id": &"building.blacksmith", "count": 1},
-	{"id": &"building.workshop", "count": 1},
+	# Feudal passive-food core comes right after the age-required core and before
+	# optional market/naval/military expansion so Farms/Fields are not starved.
+	{"id": &"building.farm", "count": 1},
+	{"id": &"building.field", "count": 1},
 	{"id": &"building.market", "count": 1},
-	{"id": &"building.dock", "count": 1},
 	{"id": &"building.archery_range", "count": 1},
+	{"id": &"building.stable", "count": 1},
+	# Workshop is required for Imperial and is also built on demand by the
+	# age-required path once Castle is reached; keep it out of the early wood
+	# race so Feudal Workers/army/Farm are not starved.
+	{"id": &"building.workshop", "count": 1},
+	{"id": &"building.dock", "count": 1},
 	{"id": &"building.siege_foundry", "count": 1},
 	{"id": &"building.command_post", "count": 1},
 	{"id": &"building.university", "count": 1},
 	{"id": &"building.tavern", "count": 1},
-	{"id": &"building.stable", "count": 1},
 	{"id": &"building.healing_shrine", "count": 1},
 	# Roster wave 2 additions come after the core economy/military plan so they
 	# never starve it. Construction starts at most one site per decision cycle,
 	# which bounds new building types started per cycle well below two.
-	{"id": &"building.farm", "count": 1},
-	{"id": &"building.field", "count": 1},
 	{"id": &"building.hunting_lodge", "count": 1},
 	{"id": &"building.grand_armory", "count": 1},
 	{"id": &"building.monastery", "count": 1},
@@ -141,7 +156,7 @@ const MAX_MERCHANT_COGS: int = 2
 ## has run long enough to force a conclusion (prevents 5-minute razes that leave
 ## both sides stuck in Feudal without a settlement heart to age from).
 const TOWN_CENTER_ASSAULT_MIN_FIGHTERS: int = 8
-const TOWN_CENTER_ASSAULT_SECONDS: float = 420.0
+const TOWN_CENTER_ASSAULT_SECONDS: float = 360.0
 ## Land fighters farther than this from a building target first receive a
 ## routed move order (land-route planner), then attack once close; direct
 ## attack steering can stall at lakes/rivers between them and the structure.
@@ -194,6 +209,13 @@ var _dock_rush_active: bool = false
 var _conversion_timer: float = CONVERSION_INTERVAL_SECONDS
 var _home_position: Vector3 = Vector3.INF
 var _threat_assessor: ThreatAssessor = null
+## Set when a Town Center assault barely scratches the target's health; the AI
+## stops feeding squads into a fortified settlement and banks for the next age.
+var _tc_too_tough: bool = false
+## True after the first attack wave commits; surviving/reinforcing fighters
+## keep streaming to the same hostile target instead of idling below the wave
+## size threshold.
+var _assault_engaged: bool = false
 
 
 func configure(world: SkirmishWorld, player_id: int = 2) -> void:
@@ -232,6 +254,8 @@ func reset_timers() -> void:
 	_conversion_timer = CONVERSION_INTERVAL_SECONDS
 	_home_position = Vector3.INF
 	_threat_assessor = null
+	_tc_too_tough = false
+	_assault_engaged = false
 	var camp: BuildingEntity = _get_own_town_center()
 	if camp != null:
 		_home_position = camp.global_position
@@ -273,6 +297,11 @@ func advance(delta: float) -> void:
 		if _drill_timer <= 0.0:
 			if holding_drill and _saving_drill_spent:
 				pass
+			elif (
+				not _is_post_outpost()
+				and _elapsed < DRILL_OPENING_DELAY_SECONDS
+			):
+				_drill_timer = DRILL_RETRY_SECONDS
 			elif _try_drill_worker():
 				if holding_drill:
 					_saving_drill_spent = true
@@ -306,26 +335,29 @@ func _run_economy_step() -> void:
 	_assign_worker_specializations()
 	if _try_start_dock_if_feudal():
 		return
-	if _try_build_early_farms():
-		return
-	if _try_build_aura_field():
-		return
-	if _is_saving_for_age():
-		# Buying one age-appropriate research before a long late-age saving
-		# stretch keeps the AI's tech tree from being starved completely.
-		if _should_take_saving_research():
-			_try_research()
-		return
+	# Extra Workers are queued before construction spends the wood pile so the
+	# economy reaches its 5-6 Worker target before optional buildings.
+	_try_train_workers_early()
+	# Construction stays active while banking for an age advance: age costs are
+	# food/gold while core structures are wood/stone, so blocking building here
+	# deadlocked the military/age chain. Optional plan entries still preserve
+	# the next age's cost reserve through _can_spend_preserving_age.
+	_try_start_construction()
+	_try_build_early_farms()
+	_try_build_aura_field()
 	if _needs_first_ship():
 		_try_train_ships()
 		return
 	if _is_saving_for_merchant_cog():
 		_try_train_ships()
 		return
-	_try_start_construction()
 	var saving_required: bool = _is_saving_for_required_building()
-	if not saving_required:
+	# _try_research preserves the next age's cost reserve internally; a too-tough
+	# target also switches to economy/tech mode while a required structure is
+	# pending. Otherwise required structures keep priority on the wood bank.
+	if not saving_required or _tc_too_tough:
 		_try_research()
+	if not saving_required:
 		_try_upgrade_production_buildings()
 	# Units/workers keep training while banking for a required building: its
 	# internal holding logic stops extra fighters once a small guard exists.
@@ -438,6 +470,12 @@ func _try_research() -> void:
 			continue
 		if int(resources.get("food", 0)) - int(cost.get("food", 0)) < RESEARCH_RESERVE_FOOD:
 			continue
+		if not _can_spend_preserving_age(cost):
+			# A heavily fortified target switches the AI to economy/tech mode:
+			# its first research may dip into the age bank, then the age reserve
+			# applies again so repeated techs never stall the Castle/Imperial bank.
+			if not (_tc_too_tough and _world.get_researched_technologies(_player_id).is_empty()):
+				continue
 		if bool(_world.request_research(_player_id, tech_id).get("ok", false)):
 			return
 
@@ -501,14 +539,30 @@ func _run_attack_step() -> void:
 	# idle forever in a cleaned-up endgame. Heroes never attack alone.
 	var commit_fighters: bool = fighters.size() >= MIN_ATTACK_ARMY
 	if not commit_fighters and fighters.size() >= 1:
-		commit_fighters = _get_own_town_center() == null or _own_workers().is_empty()
+		commit_fighters = (
+			_assault_engaged
+			or _get_own_town_center() == null
+			or _own_workers().is_empty()
+		)
+	if fighters.is_empty():
+		_assault_engaged = false
 	if commit_fighters:
 		var target: Node3D = _pick_attack_target()
+		var target_is_town_center: bool = (
+			target is BuildingEntity and target.get("definition") != null
+			and (target.get("definition") as BuildingDefinition).building_id == &"building.town_center"
+		)
+		if target_is_town_center and _tc_too_tough and fighters.size() < TOWN_CENTER_ASSAULT_MIN_FIGHTERS:
+			target = null
 		if target != null:
+			_assault_engaged = true
 			var target_id: int = int(target.get("entity_id"))
 			var centroid: Vector3 = _fighters_centroid(attack_group)
 			var target_health: float = (
 				float(target.call("get_health")) if target.has_method("get_health") else -1.0
+			)
+			var target_max_health: float = (
+				float(target.call("get_max_health")) if target.has_method("get_max_health") else 0.0
 			)
 			var same_target: bool = target_id == _attack_last_target_id
 			var unmoved: bool = (
@@ -519,15 +573,40 @@ func _run_attack_step() -> void:
 				same_target and _attack_last_target_health >= 0.0 and target_health >= 0.0
 				and target_health >= _attack_last_target_health - 0.01
 			)
-			var routed_approach: bool = (
-				target is BuildingEntity
-				and _planar_distance(centroid, target.global_position) > ATTACK_APPROACH_DISTANCE
-			)
-			# When direct attack steering stalls (no movement and no damage dealt,
-			# e.g. across a lake/river), route the squad with the land-route
-			# planner before attacking again.
-			if routed_approach or (unmoved and undamaged):
+			if (
+				target_is_town_center and same_target and target_max_health > 0.0
+				and target_health > 0.0 and _attack_last_target_health > target_health
+				and target_health >= target_max_health * 0.97
+				and _planar_distance(centroid, target.global_position) <= ATTACK_APPROACH_DISTANCE
+				and _attack_last_centroid.is_finite()
+				and _planar_distance(_attack_last_centroid, target.global_position) <= ATTACK_APPROACH_DISTANCE
+				and _attack_last_target_health - target_health < target_max_health * 0.05
+			):
+				_tc_too_tough = true
+			# Route only the far part of the squad toward a building while
+			# fighters already in range keep their attack order; moving the
+			# whole group every cycle used to cancel attacks whenever a new
+			# reinforcement spawned at home.
+			if (unmoved and undamaged):
 				_world.request_move(_player_id, attack_group, target.global_position)
+			elif target is BuildingEntity:
+				var near_ids: Array[int] = []
+				var far_ids: Array[int] = []
+				for entity_id: int in attack_group:
+					var fighter: SkirmishUnitEntity = _world.get_unit_by_id(entity_id)
+					if fighter == null or not fighter.is_alive():
+						continue
+					if (
+						_planar_distance(fighter.global_position, target.global_position)
+						<= ATTACK_APPROACH_DISTANCE
+					):
+						near_ids.append(entity_id)
+					else:
+						far_ids.append(entity_id)
+				if not near_ids.is_empty():
+					_world.request_attack(_player_id, near_ids, target_id)
+				if not far_ids.is_empty():
+					_world.request_move(_player_id, far_ids, target.global_position)
 			else:
 				_world.request_attack(_player_id, attack_group, target_id)
 			_attack_last_target_id = target_id
@@ -1074,9 +1153,20 @@ func _assign_worker_specializations() -> void:
 		var spec_id: StringName = _next_specialization_id(miner_count, farmer_count, builder_count)
 		if _should_defer_specialization_fee(spec_id):
 			continue
+		var spec_def: WorkerSpecializationDefinition = _world.get_worker_specialization_definition(spec_id)
+		if spec_def != null and not _can_afford_cost(spec_def.get_cost(), _world.get_player_resources(_player_id)):
+			continue
 		var result: Dictionary = _world.request_specialize_worker(_player_id, worker.entity_id, spec_id)
 		if not bool(result.get("ok", false)):
 			continue
+		# Only advance the Farmer/Miner rotation after a successful assignment;
+		# unaffordable/deferred attempts must not skip the next role.
+		if (
+			(spec_id == SPECIALIZATION_FARMER or spec_id == SPECIALIZATION_MINER)
+			and miner_count > 0 and farmer_count > 0
+			and (builder_count > 0 or farmer_count >= 2)
+		):
+			_specialize_alternation += 1
 		match spec_id:
 			SPECIALIZATION_MINER:
 				miner_count += 1
@@ -1090,8 +1180,6 @@ func _assign_worker_specializations() -> void:
 ## that already covers the next age's requirement, and pause new fees while an
 ## age advance is running (so the new age starts with its stock intact).
 func _should_defer_specialization_fee(spec_id: StringName) -> bool:
-	if _world.is_advancing_age(_player_id):
-		return true
 	var spec_def: WorkerSpecializationDefinition = _world.get_worker_specialization_definition(spec_id)
 	if spec_def == null or not spec_def.has_cost():
 		return false
@@ -1117,18 +1205,19 @@ func _next_specialization_id(miner_count: int, farmer_count: int, builder_count:
 		return SPECIALIZATION_MINER
 	if farmer_count == 0:
 		return SPECIALIZATION_FARMER
-	if builder_count == 0:
+	# Only the opening third Worker claims the Builder role; if a Builder was
+	# later consumed by drill, replacements follow the Farmer/Miner rotation
+	# instead of spending another fee to recreate Builder.
+	if builder_count == 0 and farmer_count < 2:
 		return SPECIALIZATION_BUILDER
 	# Keep the AI's Market/Bazaar/Caravanserai gold active: once a trade hub is
 	# complete and no living Merchant Cog supplies a trade network yet, the next
 	# extra Worker becomes a Trader (+10% passive gold when the network is active).
 	if _count_own_trade_hubs() > 0 and _count_own_traders() == 0 and _count_merchant_cogs() == 0:
 		return TRADER_SPECIALIZATION_ID
-	var spec_id: StringName = (
+	return (
 		SPECIALIZATION_FARMER if _specialize_alternation % 2 == 0 else SPECIALIZATION_MINER
 	)
-	_specialize_alternation += 1
-	return spec_id
 
 
 ## Naval workers (fishing boats) only ever take fish nodes; fish deliver to any
@@ -1220,17 +1309,17 @@ func _assign_idle_workers() -> void:
 			idle_workers.append(worker)
 	var field_slots: Dictionary = _ready_field_slots()
 	for worker: SkirmishUnitEntity in idle_workers:
-		if _assign_worker_to_field(worker, field_slots):
-			continue
 		var kind: StringName = _pick_needed_kind(worker, assigned, desired, nodes)
-		if kind == &"":
-			continue
-		var node: ResourceNodeEntity = _pick_node_of_kind(nodes, kind, worker.global_position)
-		if node == null:
-			continue
-		var ids: Array[int] = [worker.entity_id]
-		if _world.request_gather(_player_id, ids, node.entity_id):
-			assigned[kind] = int(assigned.get(kind, 0)) + 1
+		if kind != &"":
+			var node: ResourceNodeEntity = _pick_node_of_kind(nodes, kind, worker.global_position)
+			if node != null:
+				var ids: Array[int] = [worker.entity_id]
+				if _world.request_gather(_player_id, ids, node.entity_id):
+					assigned[kind] = int(assigned.get(kind, 0)) + 1
+					continue
+		# Field tending only takes workers with no unmet gathering slot so the
+		# farm/Field loop cannot starve wood or gold income.
+		_assign_worker_to_field(worker, field_slots)
 	for kind: StringName in RESOURCE_KIND_ORDER:
 		var deficit: int = int(desired.get(kind, 0)) - int(assigned.get(kind, 0))
 		if deficit > 0 and _has_node_of_kind(nodes, kind):
@@ -1242,7 +1331,7 @@ func _assign_idle_workers() -> void:
 ## Beyond that, Fields stay an optional Outpost+ economy add-on (post-Outpost,
 ## one research done, wood surplus) capped per income farm.
 func _ai_wants_field_now() -> bool:
-	if _count_own_income_farms() > _count_own_fields_in_income_auras():
+	if _first_uncovered_income_farm() != null:
 		return _can_afford_building(FIELD_BUILDING_ID)
 	if not _is_post_outpost():
 		return false
@@ -1290,6 +1379,20 @@ func _own_field_snapshots() -> Array[Dictionary]:
 			"constructed": true, "alive": true, "definition": building.definition,
 		})
 	return fields
+
+
+## First completed own Farm/Mill with zero own Fields in its aura per the
+## world's authoritative passive condition query (null when all are covered).
+func _first_uncovered_income_farm() -> BuildingEntity:
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if (
+			building == null or not building.is_alive() or not building.is_constructed()
+			or building.definition == null or not building.definition.requires_field_aura()
+		):
+			continue
+		if _world.get_farm_field_count(building) <= 0:
+			return building
+	return null
 
 
 func _count_own_fields_in_income_auras() -> int:
@@ -1385,42 +1488,106 @@ func _rebalance_gatherer(
 
 
 func _desired_worker_distribution(worker_count: int) -> Dictionary:
-	# Early workers favour wood (almost every structure needs it); once four
-	# workers exist, one each is kept on stone and gold for advanced buildings.
-	# While food is below the target reserve one worker forages sheep/berries
-	# (or hunts) so food-cost units and ships can be trained. The AI's nation
-	# Worker training costs (wood and/or food mix) are protected by
-	# _prioritize_worker_cost_gatherer while workers are still being trained.
+	# Miners can only gather stone/gold; Farmers/Builder/generic Workers feed
+	# wood and food. Allocate Miner slots separately so a single Miner never
+	# eats a wood/food slot and stone/gold stay purposeful (gold first for the
+	# next age, stone for upgrades). Wood always keeps at least one gatherer
+	# because every structure and expansion needs it.
 	var resources: Dictionary = _world.get_player_resources(_player_id)
 	var wants_food: bool = int(resources.get("food", 0)) < _food_stock_goal()
-	var saving_food_age: bool = _is_saving_for_next_age_food()
-	var desired: Dictionary = {}
+	var miner_count: int = 0
+	for worker: SkirmishUnitEntity in _own_workers():
+		if worker.get_specialization() == SPECIALIZATION_MINER:
+			miner_count += 1
+	miner_count = mini(miner_count, worker_count)
+	var flex_count: int = worker_count - miner_count
+	var desired: Dictionary = {&"wood": 0, &"stone": 0, &"gold": 0, &"food": 0}
 	if worker_count <= 1:
-		desired = {&"wood": maxi(worker_count, 1), &"stone": 0, &"gold": 0, &"food": 0}
-	elif worker_count == 2:
+		desired[&"wood"] = maxi(worker_count, 1)
+	elif flex_count <= 1:
+		# Two-worker opening (one Miner + one Farmer/generic): keep one wood
+		# target and one food target pending the next trained Worker.
+		desired[&"wood"] = 1
 		if wants_food:
-			desired = {&"wood": 1, &"stone": 0, &"gold": 0, &"food": 1}
-		else:
-			desired = {&"wood": 2, &"stone": 0, &"gold": 0, &"food": 0}
-	elif worker_count == 3:
+			desired[&"food"] = 1
+	elif flex_count == 2:
 		if wants_food:
-			desired = {&"wood": 1, &"stone": 0, &"gold": 1, &"food": 1}
+			var food_left: int = _food_stock_goal() - int(resources.get("food", 0))
+			if worker_count >= 3 and (
+				(
+					food_left > 0 and food_left <= 60
+					and int(resources.get("wood", 0)) >= 15
+				) or (
+					# Too-tough-target economy mode banks food for the next age as
+					# soon as a small wood cushion (research/worker) exists.
+					_tc_too_tough and int(resources.get("wood", 0)) >= 20
+				)
+			):
+				desired[&"wood"] = 0
+				desired[&"food"] = 2
+			else:
+				desired[&"wood"] = 1
+				desired[&"food"] = 1
 		else:
-			desired = {&"wood": 2, &"stone": 0, &"gold": 1, &"food": 0}
-	elif saving_food_age and worker_count >= 4:
-		# Food-priced age advances need a steady food stream: two foragers plus
-		# one on stone and one on gold while the rest feed wood.
-		if worker_count == 4:
-			desired = {&"wood": 1, &"stone": 1, &"gold": 0, &"food": 2}
+			desired[&"wood"] = 2
+	elif flex_count == 3:
+		if wants_food:
+			var wood_slots: int = 2
+			if _is_post_outpost():
+				wood_slots = 1
+			else:
+				var wood_need: int = _pending_wood_need()
+				if int(resources.get("wood", 0)) >= wood_need:
+					wood_slots = 1
+			desired[&"wood"] = wood_slots
+			desired[&"food"] = flex_count - wood_slots
 		else:
-			desired = {&"wood": maxi(worker_count - 4, 1), &"stone": 1, &"gold": 1, &"food": 2}
-	elif wants_food:
-		desired = {&"wood": maxi(worker_count - 3, 1), &"stone": 1, &"gold": 1, &"food": 1}
+			desired[&"wood"] = 3
 	else:
-		# Four or more workers keep one Miner on stone and one on gold while the
-		# rest feed wood, which every advanced structure and unit needs.
-		desired = {&"wood": maxi(worker_count - 2, 1), &"stone": 1, &"gold": 1, &"food": 0}
+		if wants_food:
+			desired[&"food"] = 2
+			desired[&"wood"] = maxi(flex_count - 2, 2)
+		else:
+			desired[&"wood"] = flex_count
+	if miner_count > 0:
+		var gold_goal: int = _gold_stock_goal()
+		var gold_slots: int = 1 if int(resources.get("gold", 0)) < gold_goal else 0
+		gold_slots = clampi(gold_slots, 0, miner_count)
+		desired[&"gold"] = gold_slots
+		desired[&"stone"] = miner_count - gold_slots
 	return _prioritize_worker_cost_gatherer(desired, worker_count, resources)
+
+
+## True while the next planned core economy building (Workshop/Farm/Field) is
+## still unaffordable, so optional Workers/army do not consume its wood budget.
+func _core_economy_building_pending_unaffordable() -> bool:
+	var pending_id: StringName = _pending_building_id()
+	if pending_id == &"" or not CORE_ECONOMY_GATE_IDS.has(pending_id):
+		return false
+	return not _can_afford_building(pending_id)
+
+
+## Wood stock needed for the next pending building (or a small farm/worker
+## cushion when no site is pending) so extra food gatherers only appear once
+## wood construction is covered.
+func _pending_wood_need() -> int:
+	var pending_id: StringName = _pending_building_id()
+	if pending_id != &"":
+		var definition: BuildingDefinition = _world.get_building_definition(pending_id)
+		if definition != null:
+			return maxi(int(definition.get_cost().get("wood", 0)), 1)
+	return 80
+
+
+## Gold stock the AI gathers towards: enough for the next age's gold cost, or
+## a Castle-era reserve while still in the early ages (Castle needs 70 gold).
+func _gold_stock_goal() -> int:
+	var goal: int = 80
+	var next_definition: AgeDefinition = _world.get_next_age_definition(_player_id)
+	if next_definition == null:
+		return 250
+	var cost: Dictionary = _world.get_age_advance_cost(_player_id)
+	return maxi(goal, int(cost.get("gold", 0)) + AGE_RESERVE_GOLD)
 
 
 ## Ensures gatherers target every low Worker-cost resource (wood and/or food
@@ -1764,6 +1931,13 @@ func _try_build_early_farms() -> bool:
 		return false
 	if not _world.is_building_unlocked(_player_id, FARM_BUILDING_ID):
 		return false
+	# Core age-required structures (Barracks/Blacksmith/Workshop) always come
+	# before optional passive-food Farms.
+	if _required_building_for_next_age() != &"":
+		return false
+	# Never start an optional extra Farm ahead of the next planned core entry.
+	if _pending_building_id() != &"":
+		return false
 	var age_definition: AgeDefinition = _world.get_current_age_definition(_player_id)
 	var farm_goal: int = 1
 	if age_definition != null and age_definition.order >= 3:
@@ -1793,9 +1967,13 @@ func _try_build_aura_field() -> bool:
 		return false
 	if not _world.is_building_unlocked(_player_id, FIELD_BUILDING_ID):
 		return false
-	var farm_count: int = _count_own_income_farms()
-	if farm_count <= 0 or _count_own_fields_in_income_auras() >= farm_count:
+	if _required_building_for_next_age() != &"":
 		return false
+	# Ask the world's own passive-income rule which Farm/Mill still has no
+	# Field in its 8 m aura, then place one on a validated in-aura ring.
+	if _first_uncovered_income_farm() == null:
+		return false
+	var farm_count: int = _count_own_income_farms()
 	if _count_own_buildings(FIELD_BUILDING_ID) >= AI_FIELDS_PER_FARM_GOAL * maxi(farm_count, 1):
 		return false
 	for building: BuildingEntity in _world.get_buildings(_player_id):
@@ -1880,6 +2058,12 @@ func _try_start_construction() -> void:
 			if is_finite(_find_placement(resolved_id).x):
 				return
 			continue
+		var plan_definition: BuildingDefinition = _world.get_building_definition(resolved_id)
+		if (
+			plan_definition != null
+			and not _can_spend_preserving_age(plan_definition.get_cost())
+		):
+			return
 		if _try_start_building(builder, resolved_id):
 			return
 		if is_wave2:
@@ -1996,6 +2180,9 @@ func _try_upgrade_economy_buildings() -> bool:
 				continue
 			if building.definition.upgrades_to == &"":
 				continue
+			var target_definition: BuildingDefinition = _world.get_building_definition(building.definition.upgrades_to)
+			if target_definition == null or not _can_spend_preserving_age(target_definition.get_cost()):
+				continue
 			var check: Dictionary = _world.can_upgrade_building(_player_id, building.entity_id)
 			if not bool(check.get("ok", false)):
 				continue
@@ -2069,6 +2256,8 @@ func _try_upgrade_production_buildings() -> bool:
 			var target_def: BuildingDefinition = _world.get_building_definition(building.definition.upgrades_to)
 			if target_def == null or not _upgrade_unlocks_trainable_unit(building.definition, target_def):
 				continue
+			if not _can_spend_preserving_age(target_def.get_cost()):
+				continue
 			var check: Dictionary = _world.can_upgrade_building(_player_id, building.entity_id)
 			if not bool(check.get("ok", false)):
 				continue
@@ -2129,13 +2318,23 @@ func _find_placement(building_id: StringName) -> Vector3:
 	if definition.requires_water:
 		return _find_dock_placement(definition)
 	if building_id == FIELD_BUILDING_ID:
-		var aura_building: BuildingEntity = _first_own_field_aura_building()
-		if aura_building != null:
+		# Fields only pay Farm/Mill food inside an own Field aura: never fall
+		# back to an out-of-aura ring (it would waste wood and retry forever).
+		for aura_building: BuildingEntity in _world.get_buildings(_player_id):
+			if (
+				aura_building == null or not aura_building.is_alive()
+				or not aura_building.is_constructed() or aura_building.definition == null
+				or not aura_building.definition.requires_field_aura()
+			):
+				continue
 			var field_spot: Vector3 = _find_placement_in_aura(
-				aura_building.global_position, definition, aura_building.definition.income_field_aura_radius
+				aura_building.global_position, definition,
+				aura_building.definition.income_field_aura_radius
 			)
 			if is_finite(field_spot.x):
 				return field_spot
+		if _first_own_field_aura_building() != null:
+			return Vector3(INF, 0.0, 0.0)
 	if definition.requires_field_aura():
 		for field_building: BuildingEntity in _world.get_buildings(_player_id):
 			if (
@@ -2180,8 +2379,10 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 	if definition == null or not is_finite(aura_radius):
 		return Vector3(INF, 0.0, 0.0)
 	var bounds: Rect2 = _world.get_bounds()
-	var max_distance: float = aura_radius - FARM_FIELD_AURA_MARGIN - definition.get_footprint_radius()
-	for ring_distance: float in [3.0, 4.5, 6.0]:
+	# Center distance is what PassiveIncomeRules measures; keep a grid-snap
+	# safety margin inside the aura while searching wider rings.
+	var max_distance: float = aura_radius - FARM_FIELD_AURA_MARGIN
+	for ring_distance: float in [2.5, 3.2, 3.9, 4.6, 5.3, 6.0, 6.7]:
 		if ring_distance > max_distance:
 			continue
 		for step: int in range(PLACEMENT_ANGLE_STEPS):
@@ -2194,8 +2395,12 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 			var check: Dictionary = _world.can_place_building(
 				_player_id, String(definition.building_id), candidate, false
 			)
-			if bool(check.get("ok", false)):
-				return candidate
+			if not bool(check.get("ok", false)):
+				continue
+			var snapped: Vector3 = check.get("position", candidate) as Vector3
+			if Vector2(snapped.x - anchor.x, snapped.z - anchor.z).length() > aura_radius - 0.1:
+				continue
+			return candidate
 	return Vector3(INF, 0.0, 0.0)
 
 
@@ -2273,31 +2478,54 @@ func _dock_shore_candidates(map_definition: MapDefinition) -> Array[Vector2]:
 	return candidates
 
 
-func _try_train_units() -> void:
+## Queues additional Workers before construction spends the wood stockpile.
+## Opening behaviour is unchanged (same Worker queue order/costs).
+func _try_train_workers_early() -> void:
 	var workers_count: int = _own_workers().size()
 	var town_center: BuildingEntity = _get_own_town_center()
+	if town_center == null:
+		return
 	var worker_goal: int = TARGET_WORKERS if workers_count <= MIN_WORKERS_TO_KEEP else MIN_WORKERS_FOR_DRILL
 	if _is_post_outpost():
 		worker_goal = MAX_WORKERS
-	var holding: bool = _is_post_outpost() and _should_hold_for_building()
+	if workers_count >= worker_goal:
+		return
+	if _queue_length(town_center) >= MAX_QUEUE_PER_BUILDING:
+		return
+	if _is_saving_for_required_building():
+		return
+	var pending_gate_id: StringName = _pending_building_id()
 	if (
-		town_center != null and workers_count < worker_goal
-		and _queue_length(town_center) < MAX_QUEUE_PER_BUILDING
+		(
+			pending_gate_id == &"building.barracks"
+			or pending_gate_id == &"building.blacksmith"
+			or pending_gate_id == &"building.workshop"
+		)
+		and not _can_afford_building(pending_gate_id)
 	):
-		var worker_definition: UnitDefinition = _world.get_unit_definition(&"unit.worker")
-		var worker_resources: Dictionary = _world.get_player_resources(_player_id)
-		if (
-			worker_definition != null
-			and _can_afford_cost(_unit_cost(&"unit.worker"), worker_resources)
-		):
-			var worker_result: Dictionary = _world.request_train(
-				_player_id, town_center.entity_id, &"unit.worker"
-			)
-			if bool(worker_result.get("ok", false)):
-				workers_count += 1
+		return
+	var worker_definition: UnitDefinition = _world.get_unit_definition(&"unit.worker")
+	if worker_definition == null:
+		return
+	var worker_cost: Dictionary = _unit_cost(&"unit.worker")
+	if not _can_afford_cost(worker_cost, _world.get_player_resources(_player_id)):
+		return
+	if not _can_spend_preserving_age(worker_cost):
+		return
+	_world.request_train(_player_id, town_center.entity_id, &"unit.worker")
+
+
+func _try_train_units() -> void:
+	var holding: bool = _is_post_outpost() and _should_hold_for_building()
+	var core_pending: bool = _core_economy_building_pending_unaffordable()
 	# Build a small strike force before banking for the next planned structure.
 	var fighters: int = _count_fighters()
-	if (_should_save_for_construction() or holding) and fighters >= MIN_ARMY_BEFORE_SAVING:
+	var army_under_goal: bool = (
+		fighters < ARMY_GOAL_DURING_SAVE
+		and _is_post_outpost()
+		and not (_tc_too_tough and _own_age_order() < 4)
+	)
+	if (_should_save_for_construction() or holding) and fighters >= ARMY_GOAL_DURING_SAVE:
 		# Priests are capped at MAX_PRIESTS, so keep training them while saving.
 		_try_train_priest()
 		return
@@ -2343,7 +2571,13 @@ func _try_train_units() -> void:
 		for offset: int in range(candidates.size()):
 			var candidate_id: StringName = candidates[(start + offset) % candidates.size()]
 			var candidate_def: UnitDefinition = _world.get_unit_definition(candidate_id)
-			if candidate_def == null or not _can_afford_cost(_unit_cost(candidate_id), resources):
+			var candidate_cost: Dictionary = _unit_cost(candidate_id)
+			if candidate_def == null or not _can_afford_cost(candidate_cost, resources):
+				continue
+			if core_pending and int(candidate_cost.get("wood", 0)) > 0:
+				continue
+			var reserve_ok: bool = _can_spend_preserving_age(candidate_cost)
+			if not army_under_goal and not reserve_ok:
 				continue
 			var result: Dictionary = _world.request_train(_player_id, building.entity_id, candidate_id)
 			if bool(result.get("ok", false)):
@@ -2633,24 +2867,58 @@ func _try_drill_worker() -> bool:
 
 
 func _pick_drill_worker(workers: Array[SkirmishUnitEntity]) -> SkirmishUnitEntity:
-	# Prefer an idle Worker so gathering lines stay intact; never pull a Worker
-	# off an active construction site. Among gatherers, convert a Builder before
-	# a Farmer/Miner so food/wood/gold income is preserved.
-	var fallback: SkirmishUnitEntity = null
-	var builder_fallback: SkirmishUnitEntity = null
+	# Prefer the Builder (keeps Miner/Farmer specialties alive for the economy
+	# coverage checks), then a spare Farmer when two exist, never an active
+	# construction crew, and never the sole Miner.
+	var miner_count: int = 0
+	var farmer_count: int = 0
+	for worker: SkirmishUnitEntity in workers:
+		match worker.get_specialization():
+			SPECIALIZATION_MINER: miner_count += 1
+			SPECIALIZATION_FARMER: farmer_count += 1
+	var builder_candidate: SkirmishUnitEntity = null
+	var builder_busy: bool = false
+	var spare_farmer: SkirmishUnitEntity = null
+	var idle_candidate: SkirmishUnitEntity = null
+	var generic_candidate: SkirmishUnitEntity = null
 	for worker: SkirmishUnitEntity in workers:
 		var task: StringName = worker.get_worker_task()
-		if task == SkirmishUnitEntity.TASK_IDLE or task == SkirmishUnitEntity.TASK_MOVE:
-			return worker
 		if task == SkirmishUnitEntity.TASK_BUILD:
+			if worker.get_specialization() == SPECIALIZATION_BUILDER:
+				builder_busy = true
 			continue
-		if worker.get_specialization() == SPECIALIZATION_BUILDER:
-			builder_fallback = worker
-		elif fallback == null:
-			fallback = worker
-	if builder_fallback != null:
-		return builder_fallback
-	return fallback
+		var spec_id: StringName = worker.get_specialization()
+		if spec_id == SPECIALIZATION_BUILDER:
+			if builder_candidate == null:
+				builder_candidate = worker
+			continue
+		if spec_id == SPECIALIZATION_MINER and miner_count <= 1:
+			continue
+		if spec_id == SPECIALIZATION_FARMER:
+			if farmer_count >= 2 and spare_farmer == null:
+				spare_farmer = worker
+			continue
+		if task == SkirmishUnitEntity.TASK_IDLE or task == SkirmishUnitEntity.TASK_MOVE:
+			if idle_candidate == null:
+				idle_candidate = worker
+		elif generic_candidate == null:
+			generic_candidate = worker
+	if builder_candidate != null:
+		return builder_candidate
+	if builder_busy:
+		# Wait for the Builder to finish the active site instead of drilling a
+		# Farmer and slowing both food/wood income and construction.
+		return null
+	if spare_farmer != null:
+		return spare_farmer
+	if idle_candidate != null:
+		return idle_candidate
+	if generic_candidate != null:
+		return generic_candidate
+	for worker: SkirmishUnitEntity in workers:
+		if worker.get_worker_task() != SkirmishUnitEntity.TASK_BUILD:
+			return worker
+	return null
 
 
 func _queue_length(building: BuildingEntity) -> int:
@@ -2767,9 +3035,52 @@ func _can_afford_cost(cost: Dictionary, resources: Dictionary) -> bool:
 	return true
 
 
+## True when [param cost] is affordable without dipping into the next age's
+## required resources (while that age is being saved and not yet started).
+## While an age advance is already running its cost is paid, so spending is
+## only checked for plain affordability.
+func _can_spend_preserving_age(cost: Dictionary) -> bool:
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	if not _can_afford_cost(cost, resources):
+		return false
+	if not _is_saving_for_age() or _world.is_advancing_age(_player_id):
+		return true
+	var next_definition: AgeDefinition = _world.get_next_age_definition(_player_id)
+	if next_definition == null:
+		return true
+	var age_cost: Dictionary = _world.get_age_advance_cost(_player_id)
+	for raw_kind: Variant in age_cost.keys():
+		var kind: StringName = StringName(String(raw_kind))
+		var required_amount: int = maxi(int(age_cost[raw_kind]), 0)
+		if required_amount <= 0:
+			continue
+		var cushion: int = 0
+		match kind:
+			&"wood": cushion = AGE_RESERVE_WOOD
+			&"gold": cushion = AGE_RESERVE_GOLD
+			&"food": cushion = AGE_RESERVE_FOOD
+		var spent: int = maxi(int(cost.get(kind, 0)), 0)
+		# Only spending that actually consumes an age-cost resource can dip
+		# into its reserve; wood-only buildings remain allowed while gold or
+		# food is being banked for the next age.
+		if spent <= 0:
+			continue
+		if int(resources.get(kind, 0)) - spent < required_amount + cushion:
+			return false
+	return true
+
+
 func _is_post_outpost() -> bool:
 	var age_definition: AgeDefinition = _world.get_current_age_definition(_player_id)
-	return age_definition != null and age_definition.order >= 2
+	if age_definition != null and age_definition.order >= 2:
+		return true
+	# During the Outpost -> Feudal advance treat the AI as Feudal-capable so
+	# Workers/army can be trained while the 45 s advance runs.
+	if _world.is_advancing_age(_player_id):
+		var next_definition: AgeDefinition = _world.get_next_age_definition(_player_id)
+		if next_definition != null and next_definition.order >= 2:
+			return true
+	return false
 
 
 func _should_save_for_construction() -> bool:

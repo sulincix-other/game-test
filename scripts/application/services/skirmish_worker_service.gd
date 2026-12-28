@@ -417,7 +417,7 @@ func _advance_worker_to(
 ) -> bool:
 	if unit.has_move_via():
 		var waypoint: Vector3 = unit.peek_move_via()
-		if unit.advance_towards(waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
+		if _advance_with_sidestep(unit, waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
 			unit.pop_move_via()
 			if not unit.has_move_via():
 				_route_targets.erase(unit.entity_id)
@@ -430,9 +430,44 @@ func _advance_worker_to(
 			target.x - unit.global_position.x, target.z - unit.global_position.z
 		).length()
 		return remaining <= stop_distance
-	var arrived: bool = unit.advance_towards(target, stop_distance, delta)
+	var arrived: bool = _advance_with_sidestep(unit, target, stop_distance, delta)
 	_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
 	_world.snap_unit_to_ground(unit)
+	return arrived
+
+
+## Advances one step and, when collision blocks the straight line (e.g. a
+## choppable tree ignored/behind a cached route waypoint), tries a perpendicular
+## sidestep so carriers cannot stall against natural obstacles forever.
+func _advance_with_sidestep(
+	unit: SkirmishUnitEntity, target: Vector3, stop_distance: float, delta: float
+) -> bool:
+	var arrived: bool = unit.advance_towards(target, stop_distance, delta)
+	if not unit.was_step_blocked():
+		return arrived
+	var offset := Vector2(target.x - unit.global_position.x, target.z - unit.global_position.z)
+	if offset.length_squared() <= 0.0001 or delta <= 0.0:
+		return arrived
+	var direction: Vector2 = offset.normalized()
+	var side := Vector2(-direction.y, direction.x)
+	var step: float = maxf(unit.get_move_speed() * delta, 0.02)
+	var domain: StringName = (
+		&"naval" if unit.definition != null and unit.definition.is_naval() else &"land"
+	)
+	for sign_value: float in [1.0, -1.0]:
+		var candidate: Vector2 = (
+			Vector2(unit.global_position.x, unit.global_position.z)
+			+ side * sign_value * step * 1.5
+		)
+		if _world.is_position_blocked_for_unit(
+			candidate.x, candidate.y, SkirmishWorld.UNIT_BODY_RADIUS, domain
+		):
+			continue
+		unit.global_position.x = candidate.x
+		unit.global_position.z = candidate.y
+		_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
+		_world.snap_unit_to_ground(unit)
+		return false
 	return arrived
 
 
@@ -459,7 +494,7 @@ func _advance_worker_to_building(
 		return false
 	if unit.has_move_via():
 		var waypoint: Vector3 = unit.peek_move_via()
-		if unit.advance_towards(waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
+		if _advance_with_sidestep(unit, waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
 			unit.pop_move_via()
 			if not unit.has_move_via():
 				_route_targets.erase(unit.entity_id)
@@ -474,7 +509,7 @@ func _advance_worker_to_building(
 	# Close the remaining gap toward the centre; collision (or the gap check
 	# next tick) stops the body at the footprint edge + body radius, which is
 	# always inside the interaction margins above.
-	unit.advance_towards(building.global_position, 0.0, delta)
+	_advance_with_sidestep(unit, building.global_position, 0.0, delta)
 	_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
 	_world.snap_unit_to_ground(unit)
 	return _building_gap(building, unit.global_position) <= margin

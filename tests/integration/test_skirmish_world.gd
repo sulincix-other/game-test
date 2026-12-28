@@ -1732,13 +1732,15 @@ func test_ai_specialization_sequence_is_deterministic() -> void:
 		# Opening spends: Resource Camp (80 wood) + two queued Workers (50 wood
 		# each) + specialization fees (Miner 5w/15s/10g, Farmer 5w/5s/15g,
 		# Builder 10w/10s/10g) = 200 wood, 30 stone, 35 gold. First wood deposit
-		# lands at ~14s, so at 12s wood is exactly 0; the Farmer has already
-		# delivered 10 food from a nearby sheep/berry node.
-		assert_eq(world.get_player_resources(ENEMY), {"wood": 0, "stone": 70, "gold": 15, "food": 110})
+		# lands later than 12s, so at 12s wood is exactly 0 and the Farmer is
+		# still on the first trip from the nearest food node (starting food 100).
+		assert_eq(world.get_player_resources(ENEMY), {"wood": 0, "stone": 70, "gold": 15, "food": 100})
 	# Workers beyond the first three alternate Farmer/Miner; every AI Worker
-	# stays specialized and production continues.
-	_simulate(world, 24.0)
-	assert_greater(float(int(world.get_player_resources(ENEMY)["wood"])), 0.0, "first log pile deposit banked wood by 36s")
+	# stays specialized and production continues. The 4th Worker's Farmer fee
+	# (5 wood / 5 stone / 15 gold) waits for the first wood deposit, so allow
+	# 42 s total (current 4x map travel) before checking the bank and rotation.
+	_simulate(world, 30.0)
+	assert_greater(float(int(world.get_player_resources(ENEMY)["wood"])), 0.0, "first log pile deposit banked wood by 42s")
 	var extra: Array[SkirmishUnitEntity] = _workers(world, ENEMY)
 	assert_true(extra.size() >= 2, "AI keeps producing Workers")
 	for worker: SkirmishUnitEntity in extra:
