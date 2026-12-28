@@ -323,6 +323,7 @@ func test_event_codec_covers_every_type_and_rejects_malformed() -> void:
 		_event(24, &"hero_leveled_up", {"owner": 1, "level": 2}),
 		_event(25, &"relic_picked_up", {"owner": 1, "relic_id": &"relic.sunstone"}),
 		_event(26, &"relic_dropped", {"owner": 1, "relic_id": &"relic.sunstone"}),
+		_event(27, &"under_attack_alert", {"owner": 1, "entity_id": 13, "def_id": &"unit.militia", "severity": &"unit", "x": 2.0, "y": 0.0, "z": -3.0}),
 	]
 	var seen_types: Array[StringName] = []
 	for raw: Dictionary in valid:
@@ -368,6 +369,9 @@ func test_event_codec_covers_every_type_and_rejects_malformed() -> void:
 		_event(1, &"hero_leveled_up", {"owner": 1, "level": 0}),
 		_event(1, &"relic_picked_up", {"owner": 1, "relic_id": &""}),
 		_event(1, &"relic_dropped", {"owner": 0, "relic_id": &"relic.sunstone"}),
+		_event(1, &"under_attack_alert", {"owner": 0, "entity_id": 13, "def_id": &"unit.militia", "severity": &"unit", "x": 0.0, "y": 0.0, "z": 0.0}),
+		_event(1, &"under_attack_alert", {"owner": 1, "entity_id": 13, "def_id": &"unit.militia", "severity": &"bogus", "x": 0.0, "y": 0.0, "z": 0.0}),
+		_event(1, &"under_attack_alert", {"owner": 1, "entity_id": 13, "def_id": &"unit.militia", "severity": &"unit", "x": NAN, "y": 0.0, "z": 0.0}),
 	]
 	for raw: Variant in bad:
 		assert_true(SkirmishSnapshot.sanitize_event(raw).is_empty(), "should reject event %s" % str(raw))

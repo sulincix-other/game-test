@@ -979,6 +979,11 @@ func test_extended_command_codec_matrix() -> void:
 		"patrol": {"unit_ids": [1], "destination": Vector3(6, 0, 6), "formation": "line", "queued": false},
 		"cancel_queued_order": {"unit_ids": [1], "index": 1},
 		"clear_order_queue": {"unit_ids": [1]},
+		"cancel_construction": {"building_entity_id": 3},
+		"cancel_production": {"building_entity_id": 3, "index": -1},
+		"cancel_research": {"tech_id": "tech.agriculture"},
+		"cancel_upgrade": {"building_entity_id": 3},
+		"repair": {"worker_ids": [1], "building_entity_id": 3},
 	}
 	for action_name: Variant in SkirmishCommandCodec.action_names():
 		var action: String = String(action_name)
