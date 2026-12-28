@@ -3,7 +3,7 @@
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı
 > analiz et." · test rule: run only targeted tests; when one fails, rerun **only the failing test**.
-> Rev 32 — expanded **28-category** rubric, snapshot **81.5 / 100** (see `docs/PROJECT_SCORECARD.md`).
+> Rev 33 — expanded **28-category** rubric, snapshot **82.9 / 100** (see `docs/PROJECT_SCORECARD.md`).
 
 ## 0a. Lowest-score-first priority queue (Rev 28)
 
@@ -14,15 +14,7 @@ Scores: **#7 Hero RPG 55** · **#25 Performance 62** · **#27 Testing/CI 66** ·
 
 ### Wave A — active (weakest first)
 
-- [ ] **#7 HERO-RPG (55, w3, LOWEST) — HERO-RPG-PROGRESSION**
-  - Server-authoritative hero XP/level curve: XP from kills/objectives, level thresholds, per-level stat or
-    ability unlocks, signals, `HeroRpgService`/rules, wired in `SkirmishWorld`.
-  - 8 relic definitions live in skirmish: pickup/acquisition source, carry/equip rule, effect hook, drop on
-    hero death, HUD/selection display, inspect explanation.
-  - Shared HUD selection/hero card + inspect show level, XP bar/progress, next unlock, relic effect; network
-    snapshot/events replicate hero level/XP/relic and network HUD shows them.
-  - AI hero progression policy (gets XP/levels normally, prefers nearby relic when safe).
-  - Tests: pure rules + live world + network snapshot round-trip + HUD; doc `hero_rpg.md`; targeted only.
+- [x] **#7 HERO-RPG (55→85, w3) — HERO-RPG-PROGRESSION COMPLETE `01f3f34`:** XP/levels 1–10 (+12 HP/+2 dmg/+1 armor), 8 live relics/pickups/drop/AI policy, FLAG_HERO_RPG snapshot/events, shared HUD + Inspect pages, tests/validator/hygiene PASS. Remaining: multi-relic snapshot, 3D pickup markers, morale aura resolver wire, 2-client E2E.
 - [x] **#25 PERFORMANCE (62→74, w4) — PERF-BASELINE COMPLETE `bbfae8f`:** route/A* PASS, 2p tick PASS (spike 2136→78ms), compact frame 1018B PASS, map definition cache 5985→3191ms, CI perf gate+9 tests, baseline doc. Remaining to 100: world-bound 4p/8p tick (world patch snippets: visibility rebuild throttle + auto-attack prefilter/round-robin; world owned by active HERO), 8p interest build, post-MAP-ISLAND map prewarm remeasure, long-detour A* max.
 - [x] **#28 RELEASE/DOCS (64→80, w3) — DOCS-TRUTH COMPLETE `e56ec20`:** truth-reset core docs + RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG; clean-checkout import+boot PASS; `SMOKE_REBUILD=0` RELEASE SMOKE PASSED. Remaining to 100: Windows runtime smoke / CI release artifact pipeline, installer/signing docs finalized.
 - [x] **#27 TESTING/CI (66→78, w3) — TEST-CI COMPLETE `cc52d38`:** single-test filter TEST_FILTER/TEST_SUITES + 3 tests; GitHub Actions CI + tools/run_fast_checks.sh fast gate (import/validator/102 unit/parity PASS, 69s); fixed auto_attack 1/1, skirmish_match 22/23, skirmish_world 17/20 initial failures; fog 4/4 + HUD resource panel 7/7 verified. Remaining: 3 stale map/AI fixtures deferred, split concurrent `skirmish_room_simulation.gd` 1014 lines (hygiene), hosted CI run/manual release-smoke, balance loop once after HERO-RPG, sync docs TESTING/RELEASE/KNOWN_LIMITATIONS CI wording.
