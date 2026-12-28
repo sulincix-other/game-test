@@ -77,6 +77,8 @@ var _reconnect_budget_from_pause: float = -1.0
 var _reconnect_grace_override: float = -1.0
 var _intentional_disconnect: bool = false
 var _last_resume_snapshot: Dictionary = {}
+var _password: String = ""
+var _awaiting_auth_resume: bool = false
 
 ## Wires the helper to the scene's bridge node (must be inside the tree).
 func configure(bridge: DedicatedServerBridge) -> void:
@@ -84,6 +86,7 @@ func configure(bridge: DedicatedServerBridge) -> void:
 	_multiplayer = bridge.multiplayer if bridge != null else null
 	if _bridge == null:
 		return
+	_bridge.auth_result_received.connect(_on_auth_result_received)
 	_bridge.welcome_received.connect(_on_welcome_received)
 	_bridge.rooms_received.connect(_on_rooms_received)
 	_bridge.error_received.connect(_on_error_received)
@@ -114,7 +117,7 @@ func configure(bridge: DedicatedServerBridge) -> void:
 ## ("websocket" default, "enet" optional desktop/LAN). An empty value uses the
 ## persisted [DedicatedConnectionState.transport]; Web exports always resolve
 ## to WebSocket. Returns OK on success.
-func connect_to_server(address: String, port: int, player_name: String, requested_transport: String = "") -> Error:
+func connect_to_server(address: String, port: int, player_name: String, requested_transport: String = "", password: String = "") -> Error:
 	if _bridge == null or _multiplayer == null:
 		return ERR_UNCONFIGURED
 	var trimmed_address: String = address.strip_edges()
@@ -143,6 +146,9 @@ func connect_to_server(address: String, port: int, player_name: String, requeste
 	_port = port
 	_transport = String(created.get("transport", resolved))
 	_player_name = DedicatedServerBridge.sanitize_display_name(player_name)
+	var effective_password: String = password if not password.is_empty() else DedicatedConnectionState.server_password
+	_password = DedicatedServerAuth.sanitize_config_password(effective_password)
+	DedicatedConnectionState.server_password = _password
 	_local_peer_id = 0
 	_local_slot = 0
 	_rooms = []
@@ -183,6 +189,7 @@ func adopt_persistent_connection(player_name: String) -> bool:
 		_port = saved_port
 	_transport = NetworkTransport.resolve_transport(DedicatedConnectionState.transport)
 	_player_name = DedicatedServerBridge.sanitize_display_name(player_name)
+	_password = DedicatedConnectionState.server_password
 	_local_peer_id = _multiplayer.get_unique_id()
 	_connect_mp_signals()
 	_reset_reconnect_state()
@@ -248,6 +255,8 @@ func disconnect_from_server() -> void:
 	_reset_match_state()
 	_reset_reconnect_state()
 	_reset_pause_state()
+	_password = ""
+	DedicatedConnectionState.server_password = ""
 	_phase = Phase.DISCONNECTED
 	state_changed.emit()
 	_intentional_disconnect = false
@@ -360,24 +369,7 @@ func get_phase() -> Phase:
 	return _phase
 
 func get_phase_name() -> String:
-	match _phase:
-		Phase.DISCONNECTED:
-			return "disconnected"
-		Phase.CONNECTING:
-			return "connecting"
-		Phase.CONNECTED:
-			return "connected"
-		Phase.IN_LOBBY:
-			return "in_lobby"
-		Phase.IN_ROOM:
-			return "in_room"
-		Phase.IN_MATCH:
-			return "in_match"
-		Phase.MATCH_OVER:
-			return "match_over"
-		Phase.FAILED:
-			return "failed"
-	return "unknown"
+	return DedicatedRoomClientSnapshots.phase_name(int(_phase))
 
 func is_connected_phase() -> bool:
 	return _is_connected_phase()
@@ -534,20 +526,51 @@ func _on_connected_to_server() -> void:
 		_local_peer_id = _multiplayer.get_unique_id()
 		_reconnect_attempt_phase = 2
 		_reconnect_attempt_elapsed = 0.0
-		var hello_error: Error = _bridge.request_hello(_player_name)
-		var resume_error: Error = _bridge.request_resume_session(_reconnect_token, _player_name)
-		if hello_error != OK or resume_error != OK:
+		_awaiting_auth_resume = true
+		if _bridge.request_authenticate(_password) != OK:
 			_teardown_peer()
 			_reconnect_attempt_phase = 0
 			_reconnect_retry_timer = ReconnectPolicy.RETRY_INTERVAL_SECONDS
+			_awaiting_auth_resume = false
 		reconnect_state_changed.emit()
 		return
 	if _phase != Phase.CONNECTING:
 		return
 	_local_peer_id = _multiplayer.get_unique_id()
+	if _bridge.request_authenticate(_password) != OK:
+		_teardown_peer()
+		_phase = Phase.FAILED
+		_last_error = "Could not send authentication to the server."
+		_last_error_code = &"auth_failed"
+	state_changed.emit()
+
+
+func _on_auth_result_received(ok: bool, code: StringName, message: String) -> void:
+	if _reconnecting:
+		if not _awaiting_auth_resume:
+			return
+		_awaiting_auth_resume = false
+		if not ok:
+			_fail_reconnect(code if not code.is_empty() else &"auth_failed", message if not message.is_empty() else DedicatedServerAuth.error_message(code))
+			return
+		if _bridge.request_hello(_player_name) != OK or _bridge.request_resume_session(_reconnect_token, _player_name) != OK:
+			_teardown_peer()
+			_reconnect_attempt_phase = 0
+			_reconnect_retry_timer = ReconnectPolicy.RETRY_INTERVAL_SECONDS
+		reconnect_state_changed.emit()
+		return
+	if _phase != Phase.CONNECTING: return
+	if not ok:
+		_teardown_peer()
+		_password = ""
+		DedicatedConnectionState.server_password = ""
+		_phase = Phase.FAILED
+		_last_error = message if not message.is_empty() else DedicatedServerAuth.error_message(code)
+		_last_error_code = code if not code.is_empty() else &"auth_failed"
+		state_changed.emit()
+		return
 	_phase = Phase.CONNECTED
-	var error: Error = _bridge.request_hello(_player_name)
-	if error != OK:
+	if _bridge.request_hello(_player_name) != OK:
 		_teardown_peer()
 		_phase = Phase.FAILED
 		_last_error = "Could not send hello to the server."
@@ -928,6 +951,7 @@ func _fail_reconnect(reason: StringName, message: String) -> void:
 
 func _reset_reconnect_state() -> void:
 	_reconnecting = false
+	_awaiting_auth_resume = false
 	_resume_status = &""
 	_reconnect_elapsed = 0.0
 	_reconnect_retry_timer = 0.0

@@ -35,6 +35,10 @@ var _drain_started_ms: int = 0
 var _audit: Array[Dictionary] = []
 var _audit_seq: int = 0
 var _audit_dropped: int = 0
+## Optional observer invoked with a copy of every sanitized audit entry (used
+## by [DedicatedServer] to append entries to the optional audit file log).
+## Not cleared by [method reset] so a configured sink survives server restarts.
+var audit_sink: Callable = Callable()
 
 
 func _init() -> void:
@@ -138,7 +142,10 @@ func record_audit(event: String, fields: Dictionary, clock_ms: int) -> Dictionar
 	while _audit.size() > MAX_AUDIT_ENTRIES:
 		_audit.pop_front()
 		_audit_dropped += 1
-	return entry.duplicate(true)
+	var copy: Dictionary = entry.duplicate(true)
+	if audit_sink.is_valid():
+		audit_sink.call(copy.duplicate(true))
+	return copy
 
 
 ## Copy of the newest audit entries (oldest first). [param limit] <= 0 returns

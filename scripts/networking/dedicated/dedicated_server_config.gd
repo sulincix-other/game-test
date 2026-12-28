@@ -20,6 +20,8 @@ const MAX_NAME_LENGTH: int = 32
 const MAX_ARG_LENGTH: int = 256
 const ENV_RECONNECT_GRACE: String = "DEDICATED_RECONNECT_GRACE"
 const ENV_LOG_FILE: String = "DEDICATED_LOG_FILE"
+const ENV_PASSWORD: String = "WARS_OF_ZURNA_SERVER_PASSWORD"
+const ENV_AUDIT_FILE: String = "WARS_OF_ZURNA_AUDIT_FILE"
 const DEFAULT_KICK_COOLDOWN_SECONDS: float = 3.0
 const MAX_KICK_COOLDOWN_SECONDS: float = 60.0
 
@@ -38,6 +40,13 @@ var log_file: String = ""
 var log_max_bytes: int = DedicatedServerLog.DEFAULT_MAX_BYTES
 var log_max_backups: int = DedicatedServerLog.DEFAULT_MAX_BACKUPS
 var kick_rejoin_cooldown_seconds: float = DEFAULT_KICK_COOLDOWN_SECONDS
+## Optional shared-secret join password (empty = open LAN compatibility).
+## Sanitized/bounded; never written to ready files, logs, metrics or errors.
+var password: String = ""
+## Optional persistent sanitized audit file (empty = disabled).
+var audit_file: String = ""
+var audit_max_bytes: int = DedicatedServerLog.DEFAULT_MAX_BYTES
+var audit_max_backups: int = DedicatedServerLog.DEFAULT_MAX_BACKUPS
 
 
 ## Clamps every field into its supported range and normalizes text fields.
@@ -53,6 +62,10 @@ func sanitize() -> void:
 	log_file = _sanitize_path(log_file).substr(0, 200)
 	log_max_bytes = clampi(log_max_bytes, DedicatedServerLog.MIN_MAX_BYTES, DedicatedServerLog.MAX_MAX_BYTES)
 	log_max_backups = clampi(log_max_backups, DedicatedServerLog.MIN_MAX_BACKUPS, DedicatedServerLog.MAX_MAX_BACKUPS)
+	password = DedicatedServerAuth.sanitize_config_password(password)
+	audit_file = _sanitize_path(audit_file).substr(0, 200)
+	audit_max_bytes = clampi(audit_max_bytes, DedicatedServerLog.MIN_MAX_BYTES, DedicatedServerLog.MAX_MAX_BYTES)
+	audit_max_backups = clampi(audit_max_backups, DedicatedServerLog.MIN_MAX_BACKUPS, DedicatedServerLog.MAX_MAX_BACKUPS)
 	if not is_finite(kick_rejoin_cooldown_seconds) or kick_rejoin_cooldown_seconds < 0.0:
 		kick_rejoin_cooldown_seconds = DEFAULT_KICK_COOLDOWN_SECONDS
 	kick_rejoin_cooldown_seconds = clampf(kick_rejoin_cooldown_seconds, 0.0, MAX_KICK_COOLDOWN_SECONDS)
@@ -77,6 +90,12 @@ static func from_user_args(args: PackedStringArray) -> DedicatedServerConfig:
 	var env_log: String = OS.get_environment(ENV_LOG_FILE).strip_edges()
 	if not env_log.is_empty():
 		config.log_file = env_log.substr(0, MAX_ARG_LENGTH)
+	var env_password: String = OS.get_environment(ENV_PASSWORD)
+	if not env_password.is_empty():
+		config.password = env_password
+	var env_audit: String = OS.get_environment(ENV_AUDIT_FILE).strip_edges()
+	if not env_audit.is_empty():
+		config.audit_file = env_audit.substr(0, MAX_ARG_LENGTH)
 	var index: int = 0
 	while index < args.size():
 		var arg: String = args[index]
@@ -147,6 +166,26 @@ static func from_user_args(args: PackedStringArray) -> DedicatedServerConfig:
 					index += 1
 				var parsed_kick_cd: float = _parse_float_or(raw_kick_cd, DEFAULT_KICK_COOLDOWN_SECONDS)
 				config.kick_rejoin_cooldown_seconds = 0.0 if raw_kick_cd.strip_edges() == "0" or raw_kick_cd.strip_edges() == "0.0" else parsed_kick_cd
+			"--password":
+				var raw_password: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.password = raw_password
+			"--audit-file":
+				var raw_audit_file: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.audit_file = raw_audit_file.substr(0, MAX_ARG_LENGTH)
+			"--audit-max-bytes":
+				var raw_audit_bytes: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.audit_max_bytes = _parse_int_or(raw_audit_bytes, DedicatedServerLog.DEFAULT_MAX_BYTES)
+			"--audit-max-backups":
+				var raw_audit_backups: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.audit_max_backups = _parse_int_or(raw_audit_backups, DedicatedServerLog.DEFAULT_MAX_BACKUPS)
 			"--verbose":
 				config.verbose = true
 		index += 1

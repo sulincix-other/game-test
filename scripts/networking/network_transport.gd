@@ -173,34 +173,45 @@ static func _result(peer: MultiplayerPeer, error: Error, transport: String, mess
 	}
 
 
-## Basic IPv6 shape check: 2..8 colon-separated hex groups, at most one "::".
+## Strict IPv6 shape check: colon-separated 1..4 hex groups with at most one
+## "::" compression (which may compress all 8 groups). Rejects single leading/
+## trailing colons, empty groups outside "::", embedded IPv4/zone ids and
+## malformed group lengths.
 static func _is_ipv6_like(host: String) -> bool:
-	if host.contains(":::"):
+	if host.is_empty() or host.contains(":::"):
 		return false
-	var double_colon_count: int = 0
-	var start: int = 0
-	while start < host.length():
-		var found: int = host.find("::", start)
-		if found < 0:
-			break
-		double_colon_count += 1
-		if double_colon_count > 1:
+	if host.begins_with(":") and not host.begins_with("::"):
+		return false
+	if host.ends_with(":") and not host.ends_with("::"):
+		return false
+	var compressed: bool = host.contains("::")
+	if compressed:
+		if host.find("::", host.find("::") + 2) >= 0:
 			return false
-		start = found + 2
-	var parts: PackedStringArray = host.split(":")
+		var halves: PackedStringArray = host.split("::")
+		if halves.size() != 2:
+			return false
+		var left_count: int = _ipv6_group_count(halves[0])
+		var right_count: int = _ipv6_group_count(halves[1])
+		if left_count < 0 or right_count < 0:
+			return false
+		return left_count + right_count <= 7
+	return _ipv6_group_count(host) == 8
+
+
+static func _ipv6_group_count(raw: String) -> int:
+	if raw.is_empty():
+		return 0
+	var parts: PackedStringArray = raw.split(":")
 	var group_count: int = 0
 	for index: int in range(parts.size()):
 		var part: String = parts[index]
-		if part.is_empty():
-			continue
-		if part.length() > 4:
-			return false
+		if part.is_empty() or part.length() > 4:
+			return -1
 		for char_index: int in range(part.length()):
 			var code: int = part.unicode_at(char_index)
 			var is_hex: bool = (code >= 48 and code <= 57) or (code >= 65 and code <= 70) or (code >= 97 and code <= 102)
 			if not is_hex:
-				return false
+				return -1
 		group_count += 1
-	if double_colon_count == 0:
-		return group_count == 8
-	return group_count >= 1 and group_count <= 7
+	return group_count

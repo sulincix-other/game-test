@@ -75,3 +75,17 @@ static func is_compact_skirmish(result: Dictionary) -> bool:
 ## Seat bounds shared by skirmish room (1..8) reconnect/restore paths.
 static func is_valid_seat(slot: int) -> bool:
 	return slot >= 1 and slot <= MatchRoster.MAX_SLOTS
+
+
+## Stable lowercase phase label for [DedicatedRoomClient.Phase] int values.
+static func phase_name(phase_value: int) -> String:
+	match phase_value:
+		0: return "disconnected"
+		1: return "connecting"
+		2: return "connected"
+		3: return "in_lobby"
+		4: return "in_room"
+		5: return "in_match"
+		6: return "match_over"
+		7: return "failed"
+	return "unknown"

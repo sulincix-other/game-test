@@ -16,6 +16,9 @@ extends Node
 ## - channel 1 (unreliable_ordered): 20 Hz room snapshots
 
 # --- Server-side intent signals (emitted only on the server) -------------------
+signal auth_accepted(peer_id: int)
+signal auth_rejected(peer_id: int, reason: StringName)
+signal auth_locked(peer_id: int, reason: StringName)
 signal hello_received(peer_id: int, display_name: String)
 signal room_list_requested(peer_id: int)
 signal create_room_requested(peer_id: int, room_name: String)
@@ -34,6 +37,7 @@ signal skirmish_resync_requested(peer_id: int, room_id: String)
 signal request_rejected(peer_id: int, reason: StringName)
 
 # --- Client-side presentation signals (emitted only on clients) ----------------
+signal auth_result_received(ok: bool, code: StringName, message: String)
 signal welcome_received(peer_id: int, rooms: Array, server_name: String)
 signal rooms_received(rooms: Array)
 signal error_received(code: StringName, message: String)
@@ -78,6 +82,7 @@ const RATE_NOTICE_INTERVAL_MS: int = 1000
 const REASON_UNKNOWN_SENDER: StringName = &"unknown_sender"
 const REASON_RATE_LIMITED: StringName = &"rate_limited"
 const REASON_INVALID_PAYLOAD: StringName = &"invalid_payload"
+const REASON_AUTH_REQUIRED: StringName = &"auth_required"
 const DEFAULT_DISPLAY_NAME: String = "Player"
 
 var _lobby_limiter: CommandRateLimiter = CommandRateLimiter.new(LOBBY_REQUESTS_PER_SECOND, 1.0)
@@ -85,6 +90,24 @@ var _match_limiter: CommandRateLimiter = CommandRateLimiter.new(MATCH_REQUESTS_P
 var _known_peers: Dictionary = {}        # peer_id -> true (connected via transport)
 var _last_rate_notice_ms: Dictionary = {}  # peer_id -> int
 var _chat_limiter: ChatRateLimiter = ChatRateLimiter.new()
+var _auth: DedicatedServerAuth = DedicatedServerAuth.new()
+
+## Configures the optional shared-secret join password (empty = open LAN).
+## Applied by [DedicatedServer] before accepting peers; existing peers are
+## re-evaluated with the new policy.
+func configure_auth(password: String) -> void:
+	_auth.configure(password)
+	for raw_peer: Variant in _known_peers.keys():
+		_auth.register_peer(int(raw_peer), _now_seconds())
+
+func is_auth_required() -> bool:
+	return _auth.is_password_required()
+
+func get_auth_gate() -> DedicatedServerAuth:
+	return _auth
+
+func is_peer_authenticated(peer_id: int) -> bool:
+	return _known_peers.has(peer_id) and _auth.is_authenticated(peer_id)
 
 ## Registers a transport-connected peer (server side). Clears its stale budgets.
 func register_peer(peer_id: int) -> void:
@@ -95,6 +118,7 @@ func register_peer(peer_id: int) -> void:
 	_match_limiter.reset(peer_id)
 	_chat_limiter.reset_peer(peer_id)
 	_last_rate_notice_ms.erase(peer_id)
+	_auth.register_peer(peer_id, _now_seconds())
 
 ## Forgets a disconnected peer and all its rate-limit state.
 func unregister_peer(peer_id: int) -> void:
@@ -103,6 +127,7 @@ func unregister_peer(peer_id: int) -> void:
 	_match_limiter.reset(peer_id)
 	_chat_limiter.reset_peer(peer_id)
 	_last_rate_notice_ms.erase(peer_id)
+	_auth.unregister_peer(peer_id)
 
 func is_peer_known(peer_id: int) -> bool:
 	return _known_peers.has(peer_id)
@@ -118,6 +143,7 @@ func reset_transport_state() -> void:
 	_match_limiter.clear()
 	_chat_limiter.reset()
 	_last_rate_notice_ms.clear()
+	_auth.reset_peers()
 
 func get_lobby_rate_limiter() -> CommandRateLimiter:
 	return _lobby_limiter
@@ -178,6 +204,16 @@ static func clamp_feedback(message: String) -> String:
 	return BridgeTransportGuard.clamp_feedback(message)
 
 # --- Client -> server senders (called by DedicatedRoomClient / scenes) ---------
+
+## Client side: sends the shared server password (empty on open servers) before
+## any hello/lobby/room/chat request. Strictly bounded locally; the server
+## re-validates and compares in constant time.
+func request_authenticate(password: String) -> Error:
+	if not is_connected_client():
+		return ERR_UNCONFIGURED
+	if not DedicatedServerAuth.is_acceptable_password_payload(password):
+		return ERR_INVALID_PARAMETER
+	return rpc_id(SERVER_PEER_ID, &"submit_authenticate", password)
 
 func request_hello(display_name: String) -> Error:
 	if not is_connected_client():
@@ -294,6 +330,31 @@ func request_skirmish_resync(room_id: String) -> Error:
 
 # --- RPCs: client -> server intents (any_peer, sender authenticated) -----------
 
+## Join gate: must be accepted before any hello/lobby/room/chat/match RPC.
+## `password` is intentionally untyped so malformed payloads are rejected as
+## invalid_payload instead of triggering an RPC type error. Wrong/rate-limited
+## attempts lock the peer (further attempts are ignored); the server schedules
+## the transport disconnect.
+@rpc("any_peer", "call_remote", "reliable", 0)
+func submit_authenticate(password: Variant) -> void:
+	if not is_server_side():
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 0 or sender == SERVER_PEER_ID or not _known_peers.has(sender):
+		return
+	var outcome: Dictionary = _auth.attempt(sender, password, _now_seconds())
+	if not bool(outcome.get("respond", false)):
+		return
+	var code: StringName = outcome.get("code", DedicatedServerAuth.CODE_INVALID_PAYLOAD) as StringName
+	if bool(outcome.get("ok", false)):
+		auth_accepted.emit(sender)
+		send_auth_result(sender, true, DedicatedServerAuth.CODE_OK, "")
+		return
+	auth_rejected.emit(sender, code)
+	if bool(outcome.get("rejected", false)):
+		auth_locked.emit(sender, code)
+	send_auth_result(sender, false, code, DedicatedServerAuth.error_message(code))
+
 @rpc("any_peer", "call_remote", "reliable", 0)
 func submit_hello(display_name: String) -> void:
 	var sender: int = _accept_lobby_request()
@@ -366,6 +427,8 @@ func submit_chat(channel: Variant, text: Variant) -> void:
 	var sender: int = multiplayer.get_remote_sender_id()
 	if sender <= 0 or sender == SERVER_PEER_ID or not _known_peers.has(sender):
 		return
+	if not _auth.is_authenticated(sender):
+		return
 	if not (channel is StringName or channel is String) or not (text is String):
 		_notify_rejected(sender, REASON_INVALID_PAYLOAD)
 		return
@@ -435,7 +498,7 @@ func submit_skirmish_ack(room_id: String, seq: int) -> void:
 	if not is_server_side() or not is_valid_room_id(room_id) or seq <= 0 or seq > SkirmishSnapshot.MAX_ID:
 		return
 	var sender: int = multiplayer.get_remote_sender_id()
-	if sender > 0 and is_peer_known(sender):
+	if sender > 0 and is_peer_authenticated(sender):
 		skirmish_ack_requested.emit(sender, room_id, seq)
 
 @rpc("any_peer", "call_remote", "reliable", 0)
@@ -447,6 +510,13 @@ func submit_skirmish_resync(room_id: String) -> void:
 		skirmish_resync_requested.emit(sender, room_id)
 
 # --- RPCs: server -> client events (authority only) ----------------------------
+
+@rpc("authority", "call_remote", "reliable", 0)
+func auth_result(ok: bool, code: StringName, message: String) -> void:
+	if is_server_side():
+		return
+	var safe_code: StringName = _sanitize_auth_code(code)
+	auth_result_received.emit(ok, safe_code, clamp_feedback(message))
 
 @rpc("authority", "call_remote", "reliable", 0)
 func lobby_welcome(peer_id: int, rooms: Array, server_name: String) -> void:
@@ -625,6 +695,14 @@ func room_skirmish_events(events: Array) -> void:
 	skirmish_events_received.emit(safe)
 
 # --- Server -> client senders (called by DedicatedServer) ----------------------
+
+## Sends the authoritative join/auth result (pending peers are allowed here;
+## every other outbound wrapper requires a known authenticated peer).
+func send_auth_result(peer_id: int, ok: bool, code: StringName, message: String) -> Error:
+	var error: Error = _check_outbound_peer(peer_id)
+	if error != OK:
+		return error
+	return rpc_id(peer_id, &"auth_result", ok, _sanitize_auth_code(code), clamp_feedback(message))
 
 func send_lobby_welcome(peer_id: int, rooms: Array, server_name: String) -> Error:
 	var error: Error = _check_outbound_peer(peer_id)
@@ -828,6 +906,8 @@ func _accept_request(limiter: CommandRateLimiter) -> int:
 		return 0
 	if not _known_peers.has(sender):
 		return 0
+	if not _auth.is_authenticated(sender):
+		return 0
 	if not limiter.allow(sender, _now_seconds()):
 		_notify_rejected(sender, REASON_RATE_LIMITED)
 		return 0
@@ -845,6 +925,15 @@ func _notify_rejected(sender: int, reason: StringName) -> void:
 			return
 		_last_rate_notice_ms[sender] = now_ms
 	request_rejected.emit(sender, reason)
+
+static func _sanitize_auth_code(code: Variant) -> StringName:
+	var raw: String = String(code).to_lower() if (code is String or code is StringName) else ""
+	var cleaned: String = ""
+	for index: int in range(mini(raw.length(), 32)):
+		var ch: int = raw.unicode_at(index)
+		if (ch >= 97 and ch <= 122) or (ch >= 48 and ch <= 57) or ch == 95:
+			cleaned += String.chr(ch)
+	return StringName(cleaned) if not cleaned.is_empty() else &"auth_failed"
 
 func _now_seconds() -> float: return float(Time.get_ticks_msec()) / 1000.0
 

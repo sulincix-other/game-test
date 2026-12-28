@@ -69,6 +69,47 @@ func test_address_sanitization_and_ws_url_building() -> void:
 	assert_false(NetworkTransport.is_valid_port(65536))
 
 
+func test_transport_address_url_security_fuzz_edges() -> void:
+	# Valid IPv6 forms (compression at start/middle/end, max 8 groups, all-zero).
+	assert_eq(NetworkTransport.build_ws_url("::", 7000), "ws://[::]:7000", "unspecified IPv6 accepted")
+	assert_eq(NetworkTransport.build_ws_url("::1", 1024), "ws://[::1]:1024", "port lower bound")
+	assert_eq(NetworkTransport.build_ws_url("[::1]", 65535), "ws://[::1]:65535", "port upper bound")
+	assert_eq(NetworkTransport.build_ws_url("fe80::", 7000), "ws://[fe80::]:7000")
+	assert_eq(NetworkTransport.build_ws_url("2001:DB8:0:0:0:0:0:1", 7000), "ws://[2001:DB8:0:0:0:0:0:1]:7000")
+	assert_eq(NetworkTransport.build_ws_url("1:2:3:4:5:6:7:8", 7000), "ws://[1:2:3:4:5:6:7:8]:7000")
+	var max_host: String = "a".repeat(NetworkTransport.MAX_ADDRESS_LENGTH)
+	assert_eq(NetworkTransport.sanitize_address(max_host), max_host, "max-length hostname accepted")
+	# Malformed IPv6 / single colon / overlong / control / scheme / injection shapes.
+	for bad_host: String in [
+		":1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8:", "::1::2", "1:2:3:4:5:6:7:8:9",
+		"1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8::", "::1:2:3:4:5:6:7:8", ":::", "::::",
+		"1::2:3:4:5:6:7:8", "12345::1", "g::1", "::ffff:127.0.0.1", "fe80::1%eth0",
+		"[]", "[::1", "::1]", "[::1]:7000", "[::1][::2]", "[]::1", "1.2.3.4:7000",
+		"host\nname", "host\rname", "host\tname", "host\u007fname",
+		"host\u202ename", "host\u200ename", "host%00name", "host/../etc", "ws://host",
+		"wss://host", "javascript:alert(1)", "http://[::1]", "host?query", "host#frag",
+		"user:pass@host", "host,evil", "host;evil", "host|evil", "host\\evil",
+		max_host + "b", "a".repeat(200), "-".repeat(3), ".".repeat(3),
+	]:
+		assert_eq(NetworkTransport.sanitize_address(bad_host), "", "fuzz host rejected: %s" % bad_host.c_escape())
+		assert_eq(NetworkTransport.build_ws_url(bad_host, 7000), "", "fuzz host never builds URL: %s" % bad_host.c_escape())
+	# Port bounds and boundary values.
+	for bad_port: int in [-2147483648, -1, 0, 1, 1023, 65536, 70000, 2147483647]:
+		assert_false(NetworkTransport.is_valid_port(bad_port), "invalid port %d" % bad_port)
+		assert_eq(NetworkTransport.build_ws_url("127.0.0.1", bad_port), "", "no URL for port %d" % bad_port)
+	for good_port: int in [1024, 7000, 65535]:
+		assert_true(NetworkTransport.is_valid_port(good_port), "valid port %d" % good_port)
+		assert_eq(NetworkTransport.build_ws_url("[::1]", good_port), "ws://[::1]:%d" % good_port)
+	# Peer factories never return a peer for malformed fuzz input.
+	for bad_host: String in ["", "host\nname", ":::", "a".repeat(200), "ws://127.0.0.1"]:
+		var created: Dictionary = NetworkTransport.create_client_peer("websocket", bad_host, 7000)
+		assert_eq(created.get("error"), ERR_INVALID_PARAMETER)
+		assert_eq(created.get("peer"), null)
+		var enet_created: Dictionary = NetworkTransport.create_client_peer("enet", bad_host, 7000)
+		assert_eq(enet_created.get("error"), ERR_INVALID_PARAMETER)
+		assert_eq(enet_created.get("peer"), null)
+
+
 func test_peer_factories_validate_and_return_peer_or_error() -> void:
 	var bad_address: Dictionary = NetworkTransport.create_client_peer("websocket", "ws://bad host", 7000)
 	assert_eq(bad_address.get("error"), ERR_INVALID_PARAMETER, "invalid address error")

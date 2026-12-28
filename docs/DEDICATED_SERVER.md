@@ -10,7 +10,10 @@ takeover. See [MULTIPLAYER_RECONNECT.md](MULTIPLAYER_RECONNECT.md)
 for the reconnect policy and [integration/skirmish_rooms.md](integration/skirmish_rooms.md)
 for the skirmish command/snapshot protocol. Ops, moderation and security
 changes from this wave are detailed in
-[integration/dedicated_ops_security.md](integration/dedicated_ops_security.md).
+[integration/dedicated_ops_security.md](integration/dedicated_ops_security.md);
+the optional shared-secret join password and persistent sanitized audit file
+are detailed in
+[integration/server_auth_and_audit.md](integration/server_auth_and_audit.md).
 
 ## Launch
 
@@ -31,7 +34,14 @@ READY_FILE=/tmp/wars_of_zurna_ready.txt SERVER_NAME="EU Frankfurt #1" \
   res://scenes/server/dedicated_server.tscn -- \
   --port=7000 --max-rooms=16 --ready-file=/tmp/ready --reconnect-timeout=60 \
   --log-file=/tmp/wars_of_zurna/server.log --log-max-bytes=262144 --log-max-backups=3 \
-  --kick-cooldown=3
+  --kick-cooldown=3 --password=<shared-secret> --audit-file=/tmp/wars_of_zurna/audit.log \
+  --audit-max-bytes=262144 --audit-max-backups=3
+
+# Optional shared join password / persistent sanitized audit file via env
+# (explicit CLI flags win; empty password keeps the open LAN compatibility)
+WARS_OF_ZURNA_SERVER_PASSWORD='<shared-secret>' \
+WARS_OF_ZURNA_AUDIT_FILE=/var/log/wars_of_zurna/audit.log \
+  tools/start_dedicated_server.sh 7000 16
 
 # Wrapper environment shortcuts read by the script / server config
 DEDICATED_RECONNECT_GRACE=90 DEDICATED_SERVER_PORT=7000 \
@@ -52,8 +62,10 @@ Wrapper environment overrides: `GODOT_BIN` (default
 `SERVER_NAME`, `DEDICATED_SERVER_VERBOSE`, `DEDICATED_SERVER_PORT`,
 `DEDICATED_SERVER_MAX_ROOMS`, `DEDICATED_SERVER_TRANSPORT` (or
 `WARS_OF_ZURNA_TRANSPORT`). Server config itself also reads
-`DEDICATED_RECONNECT_GRACE`, `DEDICATED_LOG_FILE` and `WARS_OF_ZURNA_TRANSPORT`
-from the process environment; explicit CLI flags win over environment values.
+`DEDICATED_RECONNECT_GRACE`, `DEDICATED_LOG_FILE`,
+`WARS_OF_ZURNA_SERVER_PASSWORD`, `WARS_OF_ZURNA_AUDIT_FILE` and
+`WARS_OF_ZURNA_TRANSPORT` from the process environment; explicit CLI flags win
+over environment values.
 
 | Argument / env | Default | Range / notes |
 |---|---|---|
@@ -68,12 +80,19 @@ from the process environment; explicit CLI flags win over environment values.
 | `--log-file=PATH` / `DEDICATED_LOG_FILE` | none (disabled) | optional operational event log; enabled only by operator config, never by clients |
 | `--log-max-bytes=N` | `262144` | clamped `1024`–`8388608` bytes per active log file before rotation |
 | `--log-max-backups=N` | `3` | clamped `0`–`9` rotated backups (`<path>.1` newest … `<path>.N`) |
-| `--verbose` / `DEDICATED_SERVER_VERBOSE` | off | `printerr("[dedicated] ...")` diagnostics |
+| `--password=<value>` / `--password <value>` / `WARS_OF_ZURNA_SERVER_PASSWORD` | empty (open LAN) | optional shared join secret; control/bidi stripped, ≤128 chars, spaces preserved, never written to ready file/logs/audit/metrics/errors |
+| `--audit-file=PATH` / `WARS_OF_ZURNA_AUDIT_FILE` | none (disabled) | optional persistent sanitized audit log (line-delimited, allowlist-redacted); CLI wins over env |
+| `--audit-max-bytes=N` | `262144` | clamped `1024`–`8388608` bytes per active audit file before rotation |
+| `--audit-max-backups=N` | `3` | clamped `0`–`9` rotated audit backups |
+| `--verbose` / `DEDICATED_SERVER_VERBOSE` | off | `printerr("[dedicated] ...")` diagnostics (never echoes password) |
 
 `DedicatedServerConfig.from_user_args()` ignores unknown flags and falls back
 to defaults for invalid values so the server always boots. `--max-rooms`,
 `--ready-file`, `--verbose` and invalid `--port` on the main-menu shortcut are
-rejected with a visible error instead of silently hosting.
+rejected with a visible error instead of silently hosting. The main-menu
+shortcut accepts port/max-rooms/ready-file/verbose/transport; use the dedicated
+server scene directly (or env vars, which the shortcut inherits) for
+`--password`/`--audit-file`.
 
 ## Architecture
 
@@ -107,9 +126,15 @@ rejected with a visible error instead of silently hosting.
 - `scripts/networking/dedicated/dedicated_server_reconnect_flow.gd`:
   disconnect-grace pause, resume and AI-takeover orchestration.
 - `scripts/networking/dedicated/dedicated_server_ops.gd`: counters, metrics
-  snapshot, graceful-drain state and capped sanitized audit log.
+  snapshot, graceful-drain state and capped sanitized audit log, plus optional
+  audit sink callback (wired to the audit file log).
+- `scripts/networking/dedicated/dedicated_server_auth.gd`: pure shared-secret
+  password sanitizer/payload validator, constant-time verify and per-peer auth
+  gate (open/pending/accepted/rejected states, 5 attempts/10 s rate limit,
+  duplicate/malformed handling).
 - `scripts/networking/dedicated/dedicated_server_log.gd`: optional
-  size-rotated, allowlist-redacted event file log.
+  size-rotated, allowlist-redacted event file log and
+  `write_audit_entry` for the persistent sanitized audit trail.
 - `scripts/networking/dedicated/dedicated_server_bridge.gd`: single RPC node
   with client→server submissions (`submit_*`), server→client events,
   sender authentication (`multiplayer.get_remote_sender_id()`), lobby/match
@@ -137,10 +162,7 @@ rejected with a visible error instead of silently hosting.
 
 ## Room lifecycle
 
-1. **Connect / hello.** A client opens the transport (WebSocket `ws://host:port` by default, ENet when requested), sends `submit_hello(display_name)`
-   and receives `lobby_welcome(peer_id, rooms, server_name)` (plus a
-   `server_notice` when the server is draining). Display names are sanitized
-   (controls/bidi stripped, ≤ 24 chars) and default to `"Player"`.
+1. **Connect / authenticate / hello.** A client opens the transport (WebSocket `ws://host:port` by default, ENet when requested), sends `submit_authenticate(password)` (`""` on open servers), waits for `auth_result(ok, code, message)`, then sends `submit_hello(display_name)` and receives `lobby_welcome(peer_id, rooms, server_name)` (plus a `server_notice` when the server is draining). With no server password configured peers are auto-accepted for legacy compatibility and the empty auth still succeeds immediately; with a password configured every other RPC is ignored until auth succeeds. Wrong passwords return `auth_result(false, "invalid_password", "Incorrect server password.")`, lock the peer (no further responses/operations) and schedule a transport disconnect after 500 ms server time. Display names are sanitized (controls/bidi stripped, ≤ 24 chars) and default to `"Player"`.
 2. **Browse.** `submit_list_rooms()` returns sanitized `lobby_rooms(rooms)`.
    Room summaries contain counts/names/host peer id/options only — never
    reconnect tokens or chat text.
@@ -212,12 +234,23 @@ rejected with a visible error instead of silently hosting.
   dropped and counted in `audit_dropped`); `clear_audit_log()` empties it.
   Entries `{seq, t, event, fields}` cover room create/join/leave/settings,
   host kick/transfer, join-cooldown/drain rejections, chat rejections,
-  bridge/ack rate limits, invalid payloads, reconnect resume, match
-  start/finish and drain requested/cancelled/room-closed. Event/key names are
-  normalized; sensitive keys (`token`, `password`, `secret`, `auth`, `name`,
-  `chat`, `text`, `message`) are dropped; values are scalars clamped to 96
-  chars; 32-char lowercase hex token shapes and C0/C1/bidi controls are
-  scrubbed.
+  bridge/ack rate limits, invalid payloads, auth success/failure
+  (`auth_success`/`auth_failed` with actor + reason code, never the password),
+  reconnect resume, match start/finish and drain requested/cancelled/room-closed.
+  Event/key names are normalized; sensitive keys (`token`, `password`,
+  `secret`, `auth`, `name`, `chat`, `text`, `message`) are dropped; values are
+  scalars clamped to 96 chars; 32-char lowercase hex token shapes and
+  C0/C1/bidi controls are scrubbed.
+- **Persistent audit file (optional, default off):**
+  `--audit-file=PATH` / `WARS_OF_ZURNA_AUDIT_FILE` enables
+  `DedicatedServerLog.write_audit_entry` via the ops audit sink: each ring
+  entry (`{seq, t, event, fields}`) is appended as an allowlist-redacted,
+  ≤240-byte line (same rotation limits as the event log, configurable with
+  `--audit-max-bytes`/`--audit-max-backups`). Sensitive keys are dropped before
+  formatting, token shapes/controls are scrubbed, and passwords are never
+  included. Invalid paths fail safely (`last_error` set, no crash). Access via
+  `get_audit_file_log()`; diagnostics use `last_error`, `lines_written`,
+  `rotations`.
 - **Event file log (optional, default off):** `DedicatedServerLog` writes
   bounded lines `t=<server_ms> event=<code> key=value ...` (≤ 240 bytes, ≤ 8
   fields). Only allowlisted operational keys (`actor`, `code`, `count`,
@@ -245,14 +278,17 @@ rejected with a visible error instead of silently hosting.
   container) on a VPS or LAN host with a fixed high port. No display/GPU/audio
   is required. Local test: `127.0.0.1:7000`; LAN: host LAN IP; the client
   browser accepts address/port/player name.
-- **Trust model:** no accounts, authentication, TLS/DTLS encryption, NAT
+- **Trust model:** optional **shared-secret join password** (server-side gate
+  before every lobby/room/chat/match RPC, constant-time compare, per-peer
+  attempt limit) but no accounts, per-user identity, TLS/DTLS encryption, NAT
   traversal, matchmaking, remote admin RPC or DDoS protection. Treat the
   server as LAN/trusted-community infrastructure or front it with a VPN /
-  firewall / external proxy. Reconnect tokens are 128-bit in-memory bearer
-  secrets compared in constant time and never sent in room/lobby payloads,
-  logs, audit entries or metrics; they are not bound to hardware/accounts and
-  travel inside transport packets (not encrypted: plain `ws://` WebSocket or
-  ENet UDP).
+  firewall / external proxy. The password travels inside unencrypted transport
+  packets (plain `ws://` WebSocket or ENet UDP) during connect/reconnect and
+  is a shared gate, not transport security. Reconnect tokens are 128-bit
+  in-memory bearer secrets compared in constant time and never sent in
+  room/lobby payloads, logs, audit entries or metrics; they are not bound to
+  hardware/accounts and travel inside transport packets (not encrypted).
 - **Abuse limits:** per-peer lobby (10/s), match (20/s), chat and skirmish ack
   (60/s) rate limits, bounded payloads/names/chat/room lists, strict allowlist
   sanitizers, max rooms/players per room, per-room seat ownership checks,
@@ -273,6 +309,10 @@ rejected with a visible error instead of silently hosting.
 SUITES="res://tests/unit/test_room_moderation.gd,res://tests/unit/test_dedicated_ops.gd,res://tests/unit/test_dedicated_moderation_bridge.gd,res://tests/unit/test_lobby_moderation_model.gd,res://tests/integration/test_dedicated_moderation_ops.gd,res://tests/integration/test_lobby_host_moderation_ui.gd" \
   /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --script res://tests/run_suites.gd
 
+# Optional join password + persistent audit trail suites
+SUITES="res://tests/unit/test_dedicated_auth.gd,res://tests/integration/test_dedicated_auth_and_audit.gd,res://tests/unit/test_server_auth_client_ui.gd,res://tests/unit/test_network_transport.gd" \
+  /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --script res://tests/run_suites.gd
+
 # Existing related coverage
 #   tests/unit/test_room_registry.gd / test_room_roster_settings.gd / test_skirmish_room_simulation.gd
 #   tests/unit/test_dedicated_server_config.gd / test_dedicated_bridge_protocol.gd / test_security_fuzz.gd
@@ -291,9 +331,12 @@ NET_MATCH_TEST_PORT=47891 NET_MATCH_TEST_LOG_DIR=/tmp/opencode/net_match_logs \
 
 ## Limitations
 
-- Transport is unauthenticated, unencrypted WebSocket (TCP) by default or ENet
-  (UDP) when selected over trusted/LAN/VPN networks; no TLS, accounts, per-IP limits, persistent moderation/ban list or
-  external admin console. Drain is an in-process API, not a remote RPC.
+- Transport is unencrypted WebSocket (TCP) by default or ENet (UDP) when
+  selected over trusted/LAN/VPN networks; the optional shared password is a
+  join gate (plaintext on the wire, no TLS/accounts/per-user identity/per-IP
+  limits/persistent bans/external admin console). Drain is an in-process API,
+  not a remote RPC. Auth lockout is per transient peer id; audit file is local
+  append-only rotation with no shipping/fsync/tamper-evidence.
 - Moderation (kick/transfer) applies to `waiting`/`finished` rooms only; an
   in-match exit uses explicit leave/forfeit or disconnect grace + AI takeover.
   Kicking an AI seat is done through the existing `remove_ai` settings action.

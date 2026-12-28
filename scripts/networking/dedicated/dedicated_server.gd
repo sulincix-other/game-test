@@ -8,7 +8,7 @@ extends Node3D
 ## optional ENet UDP), the [RoomRegistry], one [SkirmishRoomSimulation] per
 ## in-match room and all match results. It loads no camera, HUD or input.
 ##
-## Launch: godot --headless --path <project> res://scenes/server/dedicated_server.tscn -- --port=7000 --max-rooms=16 [--transport=websocket|enet] [--reconnect-timeout=60] [--ready-file=/tmp/ready] [--verbose]
+## Launch: godot --headless --path <project> res://scenes/server/dedicated_server.tscn -- --port=7000 --max-rooms=16 [--transport=websocket|enet] [--reconnect-timeout=60] [--ready-file=/tmp/ready] [--password=<secret>] [--audit-file=<path>] [--verbose]
 ##
 ## Disconnect / reconnect policy (server-authoritative, see [ReconnectPolicy]):
 ## a transport-level disconnect of an in-match human pauses the room
@@ -23,6 +23,7 @@ const ACK_REQUESTS_PER_SECOND: int = 60
 const DEFAULT_PLAYER_NAME: String = "Player"
 const PAUSE_BROADCAST_INTERVAL_MS: int = 1000
 const DEADLINE_KEY_FORMAT: String = "%s|%d"
+const AUTH_LOCK_DISCONNECT_DELAY_MS: int = 500
 
 ## When false, `_ready` skips binding the transport so in-process tests can drive the
 ## server, bridge recorder and simulations without any transport.
@@ -44,7 +45,9 @@ var _pause_broadcast_ms: Dictionary = {}     # room_id (String) -> last broadcas
 var _ack_limiter: CommandRateLimiter = CommandRateLimiter.new(ACK_REQUESTS_PER_SECOND, 1.0)
 var _ops: DedicatedServerOps = null
 var _log: DedicatedServerLog = null
+var _audit_file_log: DedicatedServerLog = null
 var _kick_cooldowns: Dictionary = {}        # kicked peer_id -> expiry clock ms
+var _auth_disconnect_deadlines: Dictionary = {}  # peer_id -> expiry clock ms
 
 
 func _ready() -> void:
@@ -52,11 +55,15 @@ func _ready() -> void:
 	_ops = DedicatedServerOps.new()
 	_log = DedicatedServerLog.new()
 	_log.configure(_config.log_file, _config.log_max_bytes, _config.log_max_backups)
+	_audit_file_log = DedicatedServerLog.new()
+	_audit_file_log.configure(_config.audit_file, _config.audit_max_bytes, _config.audit_max_backups)
+	_ops.audit_sink = _append_audit_file
 	_bridge = get_node_or_null(^"Bridge") as DedicatedServerBridge
 	if _bridge == null:
 		_bridge = DedicatedServerBridge.new()
 		_bridge.name = "Bridge"
 		add_child(_bridge)
+	_bridge.configure_auth(_config.password)
 	_registry = RoomRegistry.new(_config.max_rooms, _config.max_players_per_room)
 	_connect_bridge_signals()
 	if auto_start_network:
@@ -92,6 +99,7 @@ func advance_server_time(delta_seconds: float) -> void:
 	_clock_ms = int(floor(_clock_accumulator_ms))
 	if _ops != null:
 		_ops.increment("ticks")
+	_process_auth_disconnects()
 	if _disconnect_deadlines.is_empty():
 		return
 	var keys: Array = _disconnect_deadlines.keys()
@@ -198,6 +206,8 @@ func clear_audit_log() -> void:
 		_ops.clear_audit_log()
 func get_log() -> DedicatedServerLog:
 	return _log
+func get_audit_file_log() -> DedicatedServerLog:
+	return _audit_file_log
 
 
 func get_skirmish_simulation(room_id: String) -> SkirmishRoomSimulation:
@@ -261,6 +271,7 @@ func stop_server() -> void:
 	_disconnect_deadlines.clear()
 	_pause_broadcast_ms.clear()
 	_kick_cooldowns.clear()
+	_auth_disconnect_deadlines.clear()
 	_ack_limiter.clear()
 	_clock_ms = 0
 	_clock_accumulator_ms = 0.0
@@ -336,6 +347,9 @@ func _write_ready_file() -> void:
 # --- Bridge wiring -------------------------------------------------------------
 
 func _connect_bridge_signals() -> void:
+	_bridge.auth_accepted.connect(_on_auth_accepted)
+	_bridge.auth_rejected.connect(_on_auth_rejected)
+	_bridge.auth_locked.connect(_on_auth_locked)
 	_bridge.hello_received.connect(_on_hello_received)
 	_bridge.room_list_requested.connect(_on_room_list_requested)
 	_bridge.create_room_requested.connect(_on_create_room_requested)
@@ -364,6 +378,7 @@ func _on_peer_connected(peer_id: int) -> void:
 
 
 func _on_peer_disconnected(peer_id: int) -> void:
+	_auth_disconnect_deadlines.erase(peer_id)
 	if _bridge.is_peer_known(peer_id):
 		_ops.increment("disconnects")
 		_ops.record_audit("peer_disconnected", {"actor": peer_id, "room": _registry.get_room_id_for_peer(peer_id)}, _clock_ms)
@@ -390,6 +405,45 @@ func _apply_ai_takeover(room_id: String, slot: int) -> Dictionary:
 
 func _on_resume_session_requested(new_peer_id: int, token: String, display_name: String) -> void:
 	DedicatedServerReconnectFlow.resume_session_requested(self, new_peer_id, token, display_name)
+
+
+func _on_auth_accepted(peer_id: int) -> void:
+	_auth_disconnect_deadlines.erase(peer_id)
+	_ops.record_audit("auth_success", {"actor": peer_id}, _clock_ms)
+	_log.write_event("auth_success", {"actor": peer_id}, _clock_ms)
+	if _config.verbose:
+		printerr("[dedicated] peer authenticated id=%d" % peer_id)
+
+
+func _on_auth_rejected(peer_id: int, reason: StringName) -> void:
+	_ops.record_audit("auth_failed", {"actor": peer_id, "reason": String(reason)}, _clock_ms)
+	_log.write_event("auth_failed", {"actor": peer_id, "reason": String(reason)}, _clock_ms)
+
+
+func _on_auth_locked(peer_id: int, _reason: StringName) -> void:
+	_auth_disconnect_deadlines[peer_id] = _clock_ms + AUTH_LOCK_DISCONNECT_DELAY_MS
+
+
+func _process_auth_disconnects() -> void:
+	if _auth_disconnect_deadlines.is_empty():
+		return
+	var keys: Array = _auth_disconnect_deadlines.keys()
+	keys.sort()
+	for raw_peer: Variant in keys:
+		var peer_id: int = int(raw_peer)
+		var expiry_ms: int = int(_auth_disconnect_deadlines.get(peer_id, 0))
+		if _clock_ms < expiry_ms:
+			continue
+		_auth_disconnect_deadlines.erase(peer_id)
+		if not _listening or _peer == null or not is_instance_valid(_peer):
+			continue
+		if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().has(peer_id):
+			_peer.disconnect_peer(peer_id)
+
+
+func _append_audit_file(entry: Dictionary) -> void:
+	if _audit_file_log != null:
+		_audit_file_log.write_audit_entry(entry)
 
 
 func _on_hello_received(peer_id: int, display_name: String) -> void:
@@ -714,7 +768,7 @@ func _broadcast_room_list() -> void:
 		return
 	var summaries: Array[Dictionary] = _registry.get_room_summaries()
 	for peer_id: int in multiplayer.get_peers():
-		if _bridge.is_peer_known(peer_id):
+		if _bridge.is_peer_authenticated(peer_id):
 			_bridge.send_lobby_rooms(peer_id, summaries)
 
 

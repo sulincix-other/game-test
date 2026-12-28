@@ -28,8 +28,8 @@ const MAX_PATH_LENGTH: int = 200
 const REDACTED: String = "[redacted]"
 const SAFE_KEYS: Array[String] = [
 	"actor", "code", "count", "duration_ms", "error", "event", "mode", "peer",
-	"peers", "reason", "result", "room", "rooms", "slot", "state", "target",
-	"target_slot", "tick",
+	"peers", "reason", "result", "room", "rooms", "seq", "slot", "state",
+	"target", "target_slot", "tick",
 ]
 
 var file_path: String = ""
@@ -84,6 +84,39 @@ func write_event(event: String, fields: Dictionary = {}, now_ms: int = -1) -> bo
 	last_error = OK
 	lines_written += 1
 	return true
+
+
+## Appends one sanitized [DedicatedServerOps] audit record ({seq, t, event,
+## fields}) as a line-delimited entry using the same allowlist/redaction and
+## rotation rules as operational event logs. Returns false when disabled or on
+## I/O failure (see [member last_error]).
+func write_audit_entry(entry: Dictionary) -> bool:
+	if not is_enabled() or entry.is_empty():
+		return false
+	var event_raw: Variant = entry.get("event", "")
+	var event_text: String = String(event_raw) if (event_raw is String or event_raw is StringName) else ""
+	var fields_raw: Variant = entry.get("fields", {})
+	var fields: Dictionary = _drop_sensitive_fields(fields_raw as Dictionary) if fields_raw is Dictionary else {}
+	var seq_raw: Variant = entry.get("seq", null)
+	if typeof(seq_raw) == TYPE_INT:
+		fields["seq"] = int(seq_raw)
+	var t_raw: Variant = entry.get("t", 0)
+	var stamp: int = int(t_raw) if typeof(t_raw) == TYPE_INT else 0
+	return write_event(event_text, fields, maxi(stamp, 0))
+
+
+static func _drop_sensitive_fields(raw: Dictionary) -> Dictionary:
+	var clean: Dictionary = {}
+	for raw_key: Variant in raw.keys():
+		var key: String = String(raw_key).to_lower()
+		var sensitive: bool = false
+		for part: String in DedicatedServerOps.SENSITIVE_KEY_PARTS:
+			if key.contains(part):
+				sensitive = true
+				break
+		if not sensitive:
+			clean[raw_key] = raw[raw_key]
+	return clean
 
 
 ## Absolute filesystem path for [member file_path] (`user://` resolved).

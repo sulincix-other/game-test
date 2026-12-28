@@ -2,7 +2,8 @@
 
 Status: working security baseline for the LAN-first dedicated-server prototype
 (reviewed 2026-12-28 against the dedicated server, room registry, chat relay,
-skirmish/duel snapshot codecs, bridge sanitizers, reconnect policy and security
+skirmish/duel snapshot codecs, bridge sanitizers, reconnect policy, optional
+shared-secret join password gate, persistent sanitized audit file and security
 regression suite).
 
 This document follows `AGENTS.md` §7 (multiplayer authority/RPC safety) and §18
@@ -33,11 +34,14 @@ prototype.
 
 **Out of scope / explicitly not implemented**
 
-- Accounts, authentication, identity verification, matchmaking, moderation
-  tooling, encrypted transport (TLS/DTLS), or client attestation. The model is
-  LAN/community-hosted; use an external firewall/VPN if exposed beyond a
-  trusted network (`docs/NETWORKING.md`, `docs/DEDICATED_SERVER.md`,
-  `docs/MULTIPLAYER_RECONNECT.md`).
+- Accounts, per-user authentication/identity verification, matchmaking,
+  moderation tooling, encrypted transport (TLS/DTLS/`wss`), or client
+  attestation. An **optional shared-secret join password** is implemented as a
+  server-side gate (plaintext on existing transports, not user identity); the
+  model remains LAN/community-hosted; use an external firewall/VPN/TLS proxy
+  if exposed beyond a trusted network (`docs/NETWORKING.md`,
+  `docs/DEDICATED_SERVER.md`, `docs/MULTIPLAYER_RECONNECT.md`,
+  `docs/integration/server_auth_and_audit.md`).
 - Host machine compromise, operating-system/Godot engine memory-safety bugs,
   supply-chain integrity, and malicious server operators against their own
   clients (client-side sanitizers are defense in depth, not a trust boundary
@@ -50,6 +54,8 @@ prototype.
 | Authoritative match state (positions, health, cooldowns, resources, construction, production, ages/tech, territory, timer, winner) | Server simulation | Cheating or corruption decides matches; clients must never write it directly. |
 | Room seats, host ownership, ready state, room settings (seed/map/teams/AI/slots/options) | `RoomRegistry` / `RoomRosterSupport` | Hijacking host/settings or a seat breaks fair play. |
 | Reconnect tokens and reserved seats | `RoomRegistry` / `ReconnectPolicy` | Bearer secret for a paused in-match seat; leak/hijack allows session takeover. |
+| Optional shared server password | `DedicatedServerConfig` / `DedicatedServerAuth` / `DedicatedServerBridge` | Shared join secret; leak grants lobby/room/chat access; must never appear in ready files, logs, audit, metrics or errors. |
+| Optional persistent audit file | `DedicatedServerOps` / `DedicatedServerLog` | Operational record of kicks/transfers/rooms/drain/auth outcomes; must not store passwords, tokens, chat or player names. |
 | Hidden enemy positions/entities and unexplored resource nodes | Fog/vision + `SkirmishInterest` | Revealing hidden enemy bytes is an information leak/cheat. |
 | Chat messages/history (global/team/system) | `RoomChatRelay` / `ChatPolicy` | Team chat privacy, abuse/rate-limit, injection/display spoofing. |
 | Server availability (CPU/memory/bandwidth/ENet listener) | Dedicated server | Flooding RPCs, huge payloads, or unbounded state growth can DoS matches. |
@@ -58,12 +64,14 @@ prototype.
 ## 3. Trust boundaries and data flow
 
 ```
-Untrusted client peer (ENet)
-   │  RPCs over UDP (no encryption/auth; peer id = transport identity)
+Untrusted client peer (WebSocket TCP default / optional ENet UDP)
+   │  RPCs (no transport encryption; peer id = transport identity)
    ▼
 DedicatedServerBridge (/root/DedicatedServer/Bridge)
    │  - sender = multiplayer.get_remote_sender_id()
-   │  - known-peer check + lobby/match CommandRateLimiter
+   │  - join gate: submit_authenticate -> constant-time password check
+   │    (open mode auto-accepts; wrong/rate-limited locks & schedules disconnect)
+   │  - known + authenticated peer check + lobby/match CommandRateLimiter
    │  - type/length/shape gates + SkirmishBridgeSanitizer
    ▼
 DedicatedServer handlers ──► RoomRegistry / RoomRosterSupport (lobby, chat, reconnect)
@@ -81,10 +89,14 @@ Trust assumptions:
    `submit_chat`, `submit_resume_session`, ...). Clients never submit health,
    damage, resources, ownership, results, positions as final state, or completed
    production/construction.
-2. **Transport peer id is the only authentication primitive.** The bridge
-   always derives sender identity from `multiplayer.get_remote_sender_id()`;
-   payloads may not claim a different peer/slot/owner. There is no
-   account/password/device identity beyond the ENet connection.
+2. **Transport peer id plus optional shared-secret gate.** The bridge always
+   derives sender identity from `multiplayer.get_remote_sender_id()`; payloads
+   may not claim a different peer/slot/owner. When the operator sets
+   `--password`/`WARS_OF_ZURNA_SERVER_PASSWORD`, a peer must pass
+   `submit_authenticate` before any hello/lobby/room/chat/match RPC; when unset,
+   peers are auto-accepted (legacy open LAN). There is still no
+   account/per-user/device identity, and the shared password travels inside
+   unencrypted transport packets.
 3. **Clients are untrusted input sources; the server is trusted by clients.**
    Authority-only server→client RPCs are rejected on the server side
    (`is_server_side()` guards). Clients still parse/sanitize
@@ -97,12 +109,30 @@ Trust assumptions:
 
 ### 4.1 Dedicated server RPC boundary (`DedicatedServerBridge`)
 
+- **Optional shared-secret join gate:** `DedicatedServerAuth` (pure) sanitizes
+  the configured password (strips control/bidi, ≤128 chars, spaces preserved;
+  empty = open), validates payload shape (String only, ≤128, no control/bidi),
+  compares with `ReconnectPolicy.tokens_equal` (constant-time for equal
+  lengths), and tracks per-peer state (`open`/`pending`/`accepted`/`rejected`).
+  `submit_authenticate(password: Variant)` runs before all other RPC gates:
+  malformed payloads return `invalid_payload` without accepting, duplicate
+  accepted attempts are ignored (no response amplification), wrong password or
+  >5 attempts/10 s lock the peer (`invalid_password`/`rate_limited`), further
+  attempts/operations from a rejected peer are silently ignored, and the server
+  schedules a transport disconnect after 500 ms server clock. `auth_result`
+  carries only ok/code/fixed message; password bytes are never emitted to
+  audit/logs/errors. On open servers `register_peer` auto-accepts legacy peers
+  and explicit empty auth still returns `ok`. `DedicatedServerBridge` also
+  exposes `configure_auth`, `is_auth_required`, `is_peer_authenticated` and
+  `send_auth_result`.
 - **Sender authentication:** every client→server handler routes through
   `_accept_lobby_request()` / `_accept_match_request()` (server-side check,
   `get_remote_sender_id()`, rejects `<= 0` and `SERVER_PEER_ID == 1`, requires
-  `_known_peers` registration via `register_peer`). `submit_chat`,
-  `submit_skirmish_ack` and `submit_skirmish_resync` have explicit equivalents;
-  server membership/room checks happen again in `DedicatedServer`.
+  `_known_peers` registration via `register_peer` **and** an accepted auth
+  state). `submit_chat`, `submit_skirmish_ack` and `submit_skirmish_resync`
+  have explicit equivalents (chat/ack require authenticated sender); room-list
+  broadcasts only go to authenticated peers; server membership/room checks
+  happen again in `DedicatedServer`.
 - **Rate limits (per peer, sliding 1 s window):**
   - Lobby RPCs: `_lobby_limiter = CommandRateLimiter.new(10, 1.0)`.
   - Match/command RPCs: `_match_limiter = CommandRateLimiter.new(20, 1.0)`.
@@ -177,9 +207,13 @@ Trust assumptions:
 - **Launch config:** `DedicatedServerConfig.from_user_args`/`sanitize` clamp
   port 1024–65535, max rooms 1–64, max players 2–8, labels to 32 chars with
   fallback, reconnect grace 5–300 s (non-finite/non-positive → 60 s by
-  `ReconnectPolicy.sanitize_grace_seconds`), and truncate `ready_file` to
-  `MAX_ARG_LENGTH` (256) after control stripping. Unknown flags fall back to
-  defaults. `ready_file` remains an operator-supplied local path (path
+  `ReconnectPolicy.sanitize_grace_seconds`), truncate `ready_file` to
+  `MAX_ARG_LENGTH` (256) after control stripping, sanitize/bound `password`
+  (≤128, control/bidi stripped; `--password`/env `WARS_OF_ZURNA_SERVER_PASSWORD`)
+  and `audit_file` (path control stripping, ≤200; `--audit-file`/env
+  `WARS_OF_ZURNA_AUDIT_FILE`), and clamp `audit_max_bytes`/`audit_max_backups`
+  (same limits as the event log). Unknown flags fall back to defaults.
+  `ready_file`/`audit_file` remain operator-supplied local paths (path
   traversal is not a remote input; see residual risks).
 
 ### 4.3 Chat relay (`DedicatedServerBridge` → `DedicatedServer` → `RoomRegistry` → `RoomChatRelay`)
@@ -324,21 +358,33 @@ Trust assumptions:
   ints/remaining ms, default grace, sanitized label ≤120 and non-control/bidi
   display text; bridge sends sanitized pause payloads too.
 
-### 4.7 Secrets, logs, readiness, and operations
+### 4.7 Secrets, logs, readiness, operations and audit
 
-- **Secrets:** the only per-session secret is the reconnect token; no
-  passwords/API keys/credentials are stored in the repo or config. Server
-  verbose logging (`printerr("[dedicated] ...")`) logs peer ids, room ids,
+- **Secrets:** per-session reconnect tokens plus the optional operator shared
+  server password. No credentials/API keys are stored in the repo. Passwords
+  are only read from operator CLI/env into `DedicatedServerConfig` memory and
+  passed to the auth gate; they are never written to ready files, verbose
+  `[dedicated]` lines, event logs, audit records, metrics, auth_result
+  messages, or client errors. Server verbose logging logs peer ids, room ids,
   slots, sanitized names, settings/move summaries and result slots; it does
-  **not** log reconnect tokens, chat message contents, or client addresses
-  (verified by inspection of `dedicated_server.gd` log statements). ENet/OS
-  may log transport-level events under engine debug settings, not controlled
-  here.
+  **not** log reconnect tokens, passwords, chat message contents, or client
+  addresses. ENet/OS may log transport-level events under engine debug
+  settings, not controlled here.
 - **Readiness file:** `DedicatedServerReadiness.write_ready_file` writes
   `ready port=<p> max_rooms=<n>\n` via temp-file + rename after bind; path and
   numeric values come from already-sanitized `DedicatedServerConfig`
   (`ready_file` ≤256 chars, port/rooms clamped). It logs path/error context on
-  failure but does not include tokens.
+  failure but does not include tokens or passwords.
+- **Persistent audit file (optional, default off):** `--audit-file` /
+  `WARS_OF_ZURNA_AUDIT_FILE` wires `DedicatedServerOps.audit_sink` to
+  `DedicatedServerLog.write_audit_entry`. Each sanitized ring entry
+  (`{seq,t,event,fields}`) is appended via the same allowlist formatter
+  (`SAFE_KEYS`, ≤240-byte line, ≤8 fields, token-shape/control scrubbing) with
+  sensitive field keys dropped before formatting; auth records are
+  `auth_success`/`auth_failed` with actor + reason code only. Rotation is
+  bounded by `audit_max_bytes`/`audit_max_backups`; invalid paths return false
+  with `last_error` and do not crash. No tokens, passwords, chat text or
+  player names reach the file (verified by tests).
 - **Process bounds:** `DedicatedServerConfig` clamps rooms 1–64, players per
   room 2–8, ENet max clients = `max_rooms * max_players_per_room + 16`
   (`EXTRA_LOBBY_SLOTS`), label lengths 32, grace 5–300 s.
@@ -351,19 +397,29 @@ Trust assumptions:
 
 ## 5. Residual risks and explicit limits
 
-1. **No authentication or transport encryption.** Any peer that can reach the
-   UDP port can connect, choose a display name, create/join rooms, send chat
-   and intents within rate limits. Reconnect tokens are bearer secrets sent
-   unencrypted on the ENet connection and are not bound to accounts/IP; an
-   on-path attacker or untrusted LAN peer could observe/replay a token while
-   the seat is disconnected within its grace window. Use firewall/VPN or add
-   authenticated encrypted transport before internet exposure.
-2. **No admin/moderation/observability plane.** No kick/ban/mute, per-IP rate
-   limits, metrics, structured audit log, log rotation, or graceful drain
-   policy/soak tests. Flood protection is per-peer application rate limiting;
-   ENet-level packet floods/large RPC deserialization happen before sanitizers
-   see values (no transport max-packet setting tuned here) and remain a DoS
-   risk. A connected client can spam allowed-rate RPCs from many peers.
+1. **Optional shared password, no accounts or transport encryption.** Without
+   a configured password any peer that can reach the port (WebSocket TCP 7000
+   default, optional ENet UDP 7000) can connect, choose a display name,
+   create/join rooms, send chat and intents within rate limits. With a
+   password configured, the shared secret is sent in plaintext inside `ws://`
+   or ENet packets during connect/reconnect; it is one shared gate (no
+   per-user identity/roles/rotation UI), and brute-force protection is a
+   per-peer 5-attempt/10 s limiter + peer lock keyed on the transient peer id
+   (reconnecting gets a new id; no per-IP/global throttle or persistent ban).
+   Reconnect tokens are bearer secrets sent unencrypted and not bound to
+   accounts/IP; an on-path attacker or untrusted LAN peer could observe/replay
+   a token while the seat is disconnected within its grace window. Use
+   firewall/VPN or add authenticated encrypted transport (TLS/`wss` proxy)
+   before internet exposure.
+2. **Limited ops/moderation plane.** Host kick/transfer, graceful-drain API,
+   bounded metrics, sanitized in-memory audit ring, optional redacted rotating
+   event log and optional persistent sanitized audit file exist, but there is
+   no remote admin RPC/console, per-IP rate limit, persistent ban list,
+   audit log shipping/fsync/tamper-evidence, or DDoS protection. Flood
+   protection is per-peer application rate limiting; transport-level packet
+   floods/large RPC deserialization happen before sanitizers see values (no
+   transport max-packet setting tuned here) and remain a DoS risk. A client
+   can spam allowed-rate RPCs from many peers.
 3. **Interest/fog-off fallback and global data.** With fog disabled, enemy
    entities are culled by 55 m interest radius only when the viewer has at
    least one own/allied alive entity anchor; eliminated/spectator/no-anchor
@@ -384,32 +440,47 @@ Trust assumptions:
    delivery is parsed client-side (`DedicatedServerBridge.send_room_match_ended`
    checks winner slot only; `DuelNetworkBridge.send_match_ended` checks winner
    slot). No legacy listen-server UI remains (`docs/integration/duel_removal.md`).
-6. **Token lifecycle details.** Token comparison is ordinary string equality;
-   `_expired_tokens` entries are cleaned on finish/close but are retained while
-   a room remains in match after takeover; no explicit token rotation on
-   resume (token stays stable until room finish/close) and no constant-time
-   comparison. Risk is low for LAN prototype but would be hardened with
-   authenticated sessions.
+6. **Token lifecycle details.** Reconnect tokens are compared with
+   constant-time `ReconnectPolicy.tokens_equal` (early return on length
+   mismatch); `_expired_tokens` entries are cleaned on finish/close but are
+   retained while a room remains in match after takeover; no explicit token
+   rotation on resume (token stays stable until room finish/close). Risk is low
+   for LAN prototype but would be hardened with per-user authenticated
+   sessions.
 7. **Name/chat display spoofing.** Controls C0/C1/DEL and common bidi/zero-width
    formatting controls are stripped/rejected; lookalike Unicode homoglyphs,
    zero-width joiners not in the stripped set, and impersonation/non-unique
    names are not prevented (no account identity).
-8. **Config/path surfaces.** `DedicatedServerConfig.ready_file` is an operator
-   path written on bind; path traversal is not a remote threat because it is
-   CLI/env-only, but a misconfigured path can write outside expected dirs.
-   `NetworkLaunchConfig.configure_join` only trims/falls back addresses (local
-   boot intent, not server authority).
+8. **Config/path surfaces.** `DedicatedServerConfig.ready_file` and
+   `audit_file` are operator paths written on bind/audit events; path traversal
+   is not a remote threat because they are CLI/env-only, but a misconfigured
+   path can write outside expected dirs. Audit/log rotation is single-process
+   append + rename without fsync/tamper evidence. `NetworkLaunchConfig.configure_join`
+   only trims/falls back addresses (local boot intent, not server authority).
 9. **TLS/memory safety/fuzzing depth.** Deterministic negative corpus exists
-   for wire/snapshot/event/settings/chat/name/room/seed/config/rate-limiter
-   surfaces (`tests/unit/test_security_fuzz.gd`), but there is no long-running
-   protocol soak, fuzzing with coverage guidance, packet-loss/lag simulation,
-   8-human soak, or formal verification. Engine/GDScript memory safety is
-   assumed; malformed-input rejection is best-effort tested, not proven.
+   for wire/snapshot/event/settings/chat/name/room/seed/config/rate-limiter,
+   transport address/URL/IPv6/port edge cases and auth
+   payload/malformed/duplicate/wrong/rate-limit matrices
+   (`tests/unit/test_security_fuzz.gd`, `test_dedicated_auth.gd`,
+   `test_network_transport.gd`), but there is no long-running protocol soak,
+   coverage-guided fuzzing, packet-loss/lag simulation, 8-human soak, real
+   WebSocket load profile with auth/audit enabled, or formal verification.
+   Engine/GDScript memory safety is assumed; malformed-input rejection is
+   best-effort tested, not proven.
 
 ## 6. Verification and ownership
 
 - Security regression suite: `tests/unit/test_security_fuzz.gd` (deterministic,
   pure/headless, no sockets; runs well under 10 s).
+- Join-password/audit suites: `tests/unit/test_dedicated_auth.gd`
+  (config/env/flags, payload fuzz, open/wrong/malformed/duplicate/rate-limit/
+  lock, audit append/rotation/redaction/safe-failure),
+  `tests/integration/test_dedicated_auth_and_audit.gd` (server env/config ->
+  bridge auth gate -> audit sink/file, password/token absence, open-mode
+  compatibility), `tests/unit/test_server_auth_client_ui.gd` (masked browser
+  field/launch/handoff/auth failure feedback + client handshake), and
+  `tests/unit/test_network_transport.gd` (transport IPv6/control/overlong/
+  port fuzz). Details/evidence: `docs/integration/server_auth_and_audit.md`.
 - Related existing suites covering touched surfaces:
   `test_network_protocol`, `test_dedicated_bridge_protocol`, `test_room_registry`,
   `test_room_roster_settings`, `test_dedicated_server_config`, `test_chat_policy`,

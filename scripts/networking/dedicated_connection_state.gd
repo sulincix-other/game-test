@@ -27,6 +27,10 @@ static var connected_before_scene_change: bool = false
 ## Reconnect token issued by the server for the current seat. Kept across
 ## scene changes so the client can auto-resume after a transport drop.
 static var reconnect_token: String = ""
+## Optional shared server password for the current session. Memory-only: kept
+## across scene hand-offs so auto-reconnect can re-authenticate, never written
+## to disk or logs, and cleared by [method reset].
+static var server_password: String = ""
 
 
 ## Clears every field (call when leaving the room back to the browser/menu).
@@ -41,6 +45,7 @@ static func reset() -> void:
 	room_state = {}
 	connected_before_scene_change = false
 	reconnect_token = ""
+	server_password = ""
 
 
 ## Stores a server-issued reconnect token (empty clears it).

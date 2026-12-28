@@ -60,15 +60,18 @@ var _leave_confirm_until_ms: int = 0
 ## Stores a launch request for the next lobby scene instance.
 static func prepare_launch(
 	action: String, address: String, port: int, player_name: String,
-	room_name: String = "", room_id: String = ""
+	room_name: String = "", room_id: String = "", password: String = ""
 ) -> void:
 	pending_launch = {
 		"action": action, "address": address, "port": port, "player_name": player_name,
 		"room_name": room_name, "room_id": room_id,
 	}
+	if not password.is_empty():
+		pending_launch["password"] = password
 	DedicatedConnectionState.address = address
 	DedicatedConnectionState.port = port
 	DedicatedConnectionState.player_name = player_name
+	DedicatedConnectionState.server_password = password
 	DedicatedConnectionState.connected_before_scene_change = false
 
 static func consume_launch() -> Dictionary:
@@ -183,6 +186,7 @@ func start_from_launch(launch: Dictionary, connect_transport: bool = true) -> vo
 	var address: String = String(launch.get("address", DedicatedConnectionState.address))
 	var port: int = int(launch.get("port", DedicatedConnectionState.port))
 	var player_name: String = String(launch.get("player_name", DedicatedConnectionState.player_name))
+	var password: String = String(launch.get("password", DedicatedConnectionState.server_password))
 	_launch_request_sent = false
 	_launch_pending = true
 	_set_local_feedback("", false)
@@ -194,7 +198,7 @@ func start_from_launch(launch: Dictionary, connect_transport: bool = true) -> vo
 	if not connect_transport:
 		_refresh_view()
 		return
-	var error: Error = _client.connect_to_server(address, port, player_name)
+	var error: Error = _client.connect_to_server(address, port, player_name, "", password)
 	if error != OK:
 		_launch_pending = false
 		_set_local_feedback(_client.get_last_error(), true)

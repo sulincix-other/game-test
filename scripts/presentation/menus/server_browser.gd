@@ -43,6 +43,7 @@ var _room_row_ids: Array[String] = []
 var _address_input: LineEdit = null
 var _port_input: LineEdit = null
 var _name_input: LineEdit = null
+var _password_input: LineEdit = null
 var _connect_button: Button = null
 var _filter_bar: ServerBrowserFilterBar = null
 var _quick_match_button: Button = null
@@ -143,12 +144,14 @@ func get_error_text() -> String:
 	return _error_label.text
 
 
-func set_connection_fields(address: String, port_text: String, player_name: String) -> void:
+func set_connection_fields(address: String, port_text: String, player_name: String, password: String = "") -> void:
 	if _address_input == null:
 		return
 	_address_input.text = address
 	_port_input.text = port_text
 	_name_input.text = player_name
+	if _password_input != null:
+		_password_input.text = password
 
 
 func get_room_row_ids() -> Array[String]:
@@ -335,6 +338,13 @@ func _build_connection_card() -> Control:
 	_name_input.tooltip_text = "Name shown to other players. Press Enter to connect."
 	name_box.add_child(_name_input)
 	row.add_child(name_box)
+	column.add_child(_label("Server password (optional)", 12, COLOR_BRASS.lerp(COLOR_CREAM, 0.35)))
+	_password_input = _line_edit("", "Leave empty for open servers", DedicatedServerAuth.MAX_PASSWORD_LENGTH)
+	_password_input.name = "PasswordInput"
+	_password_input.secret = true
+	_password_input.text_submitted.connect(_on_connect_field_submitted)
+	_password_input.tooltip_text = "Optional shared password configured on the server. Never saved to disk or shown in logs."
+	column.add_child(_password_input)
 	_connect_button = Button.new()
 	_connect_button.name = "ConnectButton"
 	_connect_button.text = "Connect"
@@ -493,6 +503,7 @@ func _connect_signals() -> void:
 	_client.state_changed.connect(_refresh_view)
 	_bridge.rooms_received.connect(_on_rooms_received)
 	_bridge.error_received.connect(_on_error_received)
+	_bridge.auth_result_received.connect(_on_auth_result_received)
 
 
 func _adopt_or_reset() -> void:
@@ -525,12 +536,14 @@ func _on_connect_pressed() -> void:
 	_shown_error = ""
 	var player_name: String = DedicatedServerBridge.sanitize_display_name(_name_input.text)
 	_name_input.text = player_name
+	var password: String = DedicatedServerAuth.sanitize_config_password(_password_input.text if _password_input != null else "")
 	DedicatedConnectionState.address = address
 	DedicatedConnectionState.port = port
 	DedicatedConnectionState.player_name = player_name
+	DedicatedConnectionState.server_password = password
 	DedicatedConnectionState.transport = NetworkTransport.resolve_transport(DedicatedConnectionState.transport)
 	DedicatedConnectionState.connected_before_scene_change = false
-	var error: Error = _client.connect_to_server(address, port, player_name)
+	var error: Error = _client.connect_to_server(address, port, player_name, "", password)
 	if error == OK:
 		DedicatedConnectionState.transport = _client.get_transport()
 	else:
@@ -544,6 +557,8 @@ func _disconnect_locally() -> void:
 	_client.disconnect_from_server()
 	_shown_error = ""
 	_rooms_signature = ""
+	if _password_input != null:
+		_password_input.text = ""
 	DedicatedConnectionState.connected_before_scene_change = false
 	_refresh_view()
 
@@ -624,17 +639,18 @@ func _go_to_lobby(action: String, room_id: String, room_name: String) -> bool:
 		_show_error(String(params.get("error", "Check the connection fields.")))
 		return false
 	_shown_error = ""
-	SkirmishLobby.prepare_launch(action, String(params["address"]), int(params["port"]), String(params["player_name"]), room_name, room_id)
+	var password: String = DedicatedServerAuth.sanitize_config_password(_password_input.text if _password_input != null else "")
 	var chosen_transport: String = String(DedicatedConnectionState.transport)
 	if _client != null and _client.get_phase() != DedicatedRoomClient.Phase.DISCONNECTED:
 		chosen_transport = _client.get_transport()
+		_client.disconnect_from_server()
 	DedicatedConnectionState.reset()
 	DedicatedConnectionState.address = String(params["address"])
 	DedicatedConnectionState.port = int(params["port"])
 	DedicatedConnectionState.player_name = String(params["player_name"])
 	DedicatedConnectionState.transport = NetworkTransport.resolve_transport(chosen_transport)
-	if _client != null and _client.get_phase() != DedicatedRoomClient.Phase.DISCONNECTED:
-		_client.disconnect_from_server()
+	DedicatedConnectionState.server_password = password
+	SkirmishLobby.prepare_launch(action, String(params["address"]), int(params["port"]), String(params["player_name"]), room_name, room_id, password)
 	navigation_requested.emit(LOBBY_SCENE_PATH)
 	if not navigation_enabled:
 		return true
@@ -652,6 +668,12 @@ func _go_to_lobby(action: String, room_id: String, room_name: String) -> bool:
 
 func _on_error_received(_code: StringName, message: String) -> void:
 	_shown_error = message
+	_refresh_view()
+
+
+func _on_auth_result_received(ok: bool, code: StringName, message: String) -> void:
+	if not ok:
+		_shown_error = message if not message.is_empty() else DedicatedServerAuth.error_message(code)
 	_refresh_view()
 
 
@@ -673,6 +695,8 @@ func _refresh_view() -> void:
 	_address_input.editable = not busy
 	_port_input.editable = not busy
 	_name_input.editable = not busy
+	if _password_input != null:
+		_password_input.editable = not busy
 	var can_browse: bool = connected
 	_refresh_button.disabled = not can_browse
 	_create_input.editable = can_browse

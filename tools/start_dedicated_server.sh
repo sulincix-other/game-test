@@ -8,6 +8,8 @@
 #   SERVER_NAME display name shown in the server browser
 #   DEDICATED_SERVER_TRANSPORT  websocket (default, TCP) | enet (optional, UDP)
 #   WARS_OF_ZURNA_TRANSPORT     same value if DEDICATED_SERVER_TRANSPORT is unset
+#   WARS_OF_ZURNA_SERVER_PASSWORD optional shared join password (empty = open LAN)
+#   WARS_OF_ZURNA_AUDIT_FILE    optional persistent sanitized audit log path
 #   PROJECT_DIR project root (defaults to the parent of this script's folder)
 set -euo pipefail
 
