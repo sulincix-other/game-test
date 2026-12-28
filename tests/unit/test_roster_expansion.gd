@@ -297,9 +297,9 @@ func test_new_building_definitions_match_roster_contract() -> void:
 
 
 func test_registry_counts_age_coverage_and_unlocks() -> void:
-	assert_eq(SkirmishContentRegistry.UNIT_FILES.size(), 68)
+	assert_eq(SkirmishContentRegistry.UNIT_FILES.size(), 69)
 	assert_eq(SkirmishContentRegistry.BUILDING_FILES.size(), 40)
-	assert_eq(SkirmishContentRegistry.get_unit_definitions().size(), 68)
+	assert_eq(SkirmishContentRegistry.get_unit_definitions().size(), 69)
 	assert_eq(SkirmishContentRegistry.get_building_definitions().size(), 40)
 	assert_eq(SkirmishContentRegistry.get_age_definitions().size(), 4)
 	assert_true(SkirmishContentRegistry.validate_building_tree().is_empty(), "upgrade tree validation: %s" % str(SkirmishContentRegistry.validate_building_tree()))
@@ -312,8 +312,8 @@ func test_registry_counts_age_coverage_and_unlocks() -> void:
 			assert_true(buildable.has(building_id), "%s should be buildable" % String(building_id))
 		else:
 			assert_false(buildable.has(building_id), "%s must stay upgrade-only" % String(building_id))
-	# Cumulative unlocks: Outpost 9/12/5, Feudal 26/22/12, Castle 52/32/17, Imperial 60/36/20.
-	var expected_sizes: Array = [[9, 12, 5], [26, 22, 12], [52, 32, 17], [60, 36, 20]]
+	# Cumulative unlocks: Outpost 9/12/5, Feudal 27/22/13, Castle 53/32/19, Imperial 61/36/22.
+	var expected_sizes: Array = [[9, 12, 5], [27, 22, 13], [53, 32, 19], [61, 36, 22]]
 	for index: int in range(4):
 		var unlocked: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(index + 1)
 		var sizes: Array = expected_sizes[index]

@@ -21,6 +21,8 @@ static func build(key: StringName) -> Node3D:
 			return _build_turtle_ship()
 		&"unit.bombard_galleon":
 			return _build_bombard_galleon()
+		&"unit.transport_ship":
+			return _build_transport_ship()
 		_:
 			push_warning("NavalExpansionFactory: unknown naval expansion key '%s'." % String(key))
 			return null
@@ -483,4 +485,100 @@ static func _build_bombard_galleon() -> Node3D:
 	PlaceholderPalette.box(prow, &"gold_bright", Vector3(0.20, 0.13, 0.22), Vector3(0.0, 0.42, 0.30))
 	PlaceholderPalette.prism(prow, &"gold_bright", Vector3(0.09, 0.24, 0.09), Vector3(0.0, 0.66, 0.02), Vector3(-14.0, 0.0, 0.0))
 	_crew_figure(root, Vector3(-0.14, 0.55, -0.72), &"cloth_wine", 180.0)
+	return root
+
+
+static func _build_transport_ship() -> Node3D:
+	var root := CharacterModelFactory._new_root("TransportShipUnitModel")
+	# Broad, high-sided troop carrier hull with pale strakes and team-blue rub rail.
+	PlaceholderPalette.box(root, &"wood_dark", Vector3(0.38, 0.14, 3.04), Vector3(0.0, -0.10, -0.05))
+	PlaceholderPalette.box(root, &"wood", Vector3(0.96, 0.30, 2.92), Vector3(0.0, 0.08, -0.05))
+	PlaceholderPalette.box(root, &"plank", Vector3(1.20, 0.28, 2.72), Vector3(0.0, 0.34, -0.08))
+	for side: float in [-1.0, 1.0]:
+		PlaceholderPalette.box(root, &"wood_dark", Vector3(0.085, 0.12, 2.72), Vector3(side * 0.61, 0.22, -0.08))
+		PlaceholderPalette.box(root, &"plank_light", Vector3(0.065, 0.11, 2.68), Vector3(side * 0.62, 0.38, -0.08))
+		PlaceholderPalette.box(root, &"team_blue", Vector3(0.075, 0.075, 2.62), Vector3(side * 0.635, 0.49, -0.08))
+		PlaceholderPalette.box(root, &"wood_dark", Vector3(0.095, 0.09, 2.76), Vector3(side * 0.635, 0.56, -0.08))
+	_bow_wedge(root, &"wood", 0.96, 0.62, 0.30, Vector3(0.0, 0.08, 1.55))
+	_bow_wedge(root, &"plank", 1.20, 0.58, 0.28, Vector3(0.0, 0.34, 1.48))
+	PlaceholderPalette.prism(root, &"wood_dark", Vector3(1.20, 0.54, 0.48), Vector3(0.0, 0.42, -1.46), Vector3(0.0, 180.0, 0.0))
+	PlaceholderPalette.box(root, &"team_blue", Vector3(1.21, 0.10, 0.06), Vector3(0.0, 0.50, -1.24))
+	PlaceholderPalette.box(root, &"gold", Vector3(1.22, 0.05, 0.08), Vector3(0.0, 0.59, -1.24))
+	# Open plank troop deck with benches, cargo bay and stern helm cabin.
+	PlaceholderPalette.box(root, &"plank_light", Vector3(1.06, 0.06, 2.62), Vector3(0.0, 0.49, -0.06))
+	var troop_deck := PlaceholderPalette.group(root, "TroopDeck", Vector3(0.0, 0.52, 0.0))
+	for bench_z: float in [-0.24, 0.14, 0.52]:
+		PlaceholderPalette.box(troop_deck, &"wood", Vector3(1.00, 0.06, 0.16), Vector3(0.0, 0.04, bench_z))
+	PlaceholderPalette.box(troop_deck, &"wood_dark", Vector3(0.06, 0.08, 1.10), Vector3(0.0, 0.07, 0.14))
+	var cargo := PlaceholderPalette.group(root, "CargoBay", Vector3.ZERO)
+	_crate(cargo, Vector3(-0.26, 0.64, -0.84), 0.22)
+	_crate(cargo, Vector3(-0.26, 0.85, -0.84), 0.15, false)
+	_barrel(cargo, Vector3(0.26, 0.63, -0.82), 0.10, 0.24)
+	# Boarding gangplanks folded over both rails for amphibious loading.
+	var ramps := PlaceholderPalette.group(root, "BoardingRamps", Vector3.ZERO)
+	for side: float in [-1.0, 1.0]:
+		PlaceholderPalette.box(ramps, &"plank_light", Vector3(0.20, 0.045, 0.64), Vector3(side * 0.60, 0.30, 0.20), Vector3(0.0, 0.0, side * -24.0))
+		for strap_z: float in [-0.16, 0.16]:
+			PlaceholderPalette.box(ramps, &"wood_dark", Vector3(0.22, 0.035, 0.055), Vector3(side * 0.60, 0.31, 0.20 + strap_z), Vector3(0.0, 0.0, side * -24.0))
+	# Round shields along both rails alternating team blue and blued steel.
+	var shields := PlaceholderPalette.group(root, "ShieldRow", Vector3.ZERO)
+	var shield_z: Array[float] = [-0.52, 0.34]
+	for side: float in [-1.0, 1.0]:
+		for index: int in range(shield_z.size()):
+			var face_mat: StringName = &"team_blue" if index % 2 == 0 else &"steel_blued"
+			var boss_mat: StringName = &"gold_bright" if index % 2 == 0 else &"steel_light"
+			PlaceholderPalette.cylinder(shields, face_mat, 0.185, 0.185, 0.055, Vector3(side * 0.675, 0.43, shield_z[index]), Vector3(0.0, 0.0, 90.0), 9)
+			PlaceholderPalette.torus(shields, &"steel_dark", 0.135, 0.19, Vector3(side * 0.70, 0.43, shield_z[index]), Vector3(0.0, 0.0, 90.0), 9, 4)
+			PlaceholderPalette.sphere(shields, boss_mat, 0.052, 0.095, Vector3(side * 0.715, 0.43, shield_z[index]), Vector3.ZERO, 5, 2)
+	# Stern helm cabin with glowing windows, ladder and banner pole.
+	var cabin := PlaceholderPalette.group(root, "HelmCabin", Vector3(0.0, 0.50, -1.24))
+	PlaceholderPalette.box(cabin, &"wood_dark", Vector3(0.84, 0.46, 0.58), Vector3(0.0, 0.23, 0.0))
+	PlaceholderPalette.box(cabin, &"plank", Vector3(0.94, 0.06, 0.68), Vector3(0.0, 0.49, 0.0))
+	PlaceholderPalette.box(cabin, &"team_blue", Vector3(0.82, 0.13, 0.05), Vector3(0.0, 0.36, 0.30))
+	PlaceholderPalette.box(cabin, &"gold", Vector3(0.96, 0.045, 0.07), Vector3(0.0, 0.50, 0.32))
+	for side: float in [-1.0, 1.0]:
+		PlaceholderPalette.box(cabin, &"window_glow", Vector3(0.11, 0.10, 0.035), Vector3(side * 0.23, 0.25, 0.295))
+		PlaceholderPalette.box(cabin, &"wood_light", Vector3(0.15, 0.035, 0.045), Vector3(side * 0.23, 0.32, 0.30))
+	PlaceholderPalette.box(cabin, &"wood", Vector3(0.17, 0.28, 0.04), Vector3(0.0, 0.14, 0.295))
+	for rung: float in [0.32, 0.52]:
+		PlaceholderPalette.box(cabin, &"wood_light", Vector3(0.30, 0.05, 0.06), Vector3(0.0, rung, 0.57))
+	for side: float in [-1.0, 1.0]:
+		PlaceholderPalette.box(cabin, &"wood", Vector3(0.06, 0.45, 0.06), Vector3(side * 0.36, 0.68, 0.0))
+	PlaceholderPalette.box(cabin, &"wood_light", Vector3(0.84, 0.06, 0.06), Vector3(0.0, 0.88, 0.0))
+	# Stern banner pole with a large team-blue transport pennant.
+	var banner := PlaceholderPalette.group(root, "TransportBanner", Vector3(0.0, 0.50, -1.46))
+	PlaceholderPalette.cylinder(banner, &"wood_dark", 0.028, 0.038, 1.42, Vector3(0.0, 0.71, 0.0), Vector3.ZERO, 6)
+	PlaceholderPalette.sphere(banner, &"gold_bright", 0.045, 0.085, Vector3(0.0, 1.44, 0.0), Vector3.ZERO, 5, 2)
+	PlaceholderPalette.box(banner, &"team_blue", Vector3(0.035, 0.20, 0.42), Vector3(0.0, 1.28, -0.24))
+	PlaceholderPalette.box(banner, &"team_blue_light", Vector3(0.04, 0.08, 0.18), Vector3(0.0, 1.30, -0.17))
+	PlaceholderPalette.prism(banner, &"team_blue_dark", Vector3(0.035, 0.20, 0.18), Vector3(0.0, 1.28, -0.53), Vector3(-90.0, 0.0, 0.0))
+	# Stout mainmast, wide square sail with gold-trimmed chevrons and masthead streamer.
+	var mast := PlaceholderPalette.group(root, "Mast", Vector3(0.0, 0.50, 0.06))
+	PlaceholderPalette.cylinder(mast, &"wood_dark", 0.062, 0.082, 1.94, Vector3(0.0, 0.97, 0.0), Vector3.ZERO, 7)
+	PlaceholderPalette.sphere(mast, &"gold_bright", 0.07, 0.13, Vector3(0.0, 1.98, 0.0), Vector3.ZERO, 6, 3)
+	PlaceholderPalette.cylinder(mast, &"wood_light", 0.04, 0.04, 1.34, Vector3(0.0, 1.76, 0.05), Vector3(0.0, 0.0, 90.0), 6)
+	var sail := PlaceholderPalette.group(mast, "Sail", Vector3(0.0, 1.18, 0.11))
+	PlaceholderPalette.box(sail, &"canvas", Vector3(1.14, 0.94, 0.04), Vector3.ZERO)
+	PlaceholderPalette.box(sail, &"team_blue", Vector3(1.15, 0.16, 0.048), Vector3(0.0, 0.34, 0.004))
+	PlaceholderPalette.box(sail, &"team_blue_dark", Vector3(1.16, 0.12, 0.05), Vector3(0.0, -0.38, 0.005))
+	PlaceholderPalette.box(sail, &"gold", Vector3(1.16, 0.055, 0.05), Vector3(0.0, 0.44, 0.005))
+	PlaceholderPalette.box(sail, &"rope", Vector3(1.18, 0.032, 0.055), Vector3(0.0, -0.48, 0.0))
+	# Transport emblem: stacked team-blue/gold chevrons reading as a carried column.
+	for chevron_y: float in [0.06, -0.12]:
+		PlaceholderPalette.box(sail, &"team_blue", Vector3(0.44, 0.075, 0.055), Vector3(-0.12, chevron_y, 0.06), Vector3(0.0, 0.0, 32.0))
+		PlaceholderPalette.box(sail, &"team_blue", Vector3(0.44, 0.075, 0.055), Vector3(0.12, chevron_y, 0.06), Vector3(0.0, 0.0, -32.0))
+		PlaceholderPalette.box(sail, &"gold_bright", Vector3(0.20, 0.045, 0.06), Vector3(0.0, chevron_y + 0.09, 0.062))
+	_pennant(mast, Vector3(0.0, 2.06, 0.0), 0.56, 0.17)
+	_rope_run(root, &"rope", Vector3(0.0, 2.52, 0.06), Vector3(0.0, 0.62, 1.78), 0.022)
+	_rope_run(root, &"rope", Vector3(0.0, 2.52, 0.06), Vector3(0.0, 1.02, -1.24), 0.022)
+	for side: float in [-1.0, 1.0]:
+		_rope_run(root, &"rope", Vector3(0.0, 2.52, 0.06), Vector3(side * 0.62, 0.60, -0.10), 0.02)
+	# Two pairs of sweep oars and crew figures on deck.
+	var oars := PlaceholderPalette.group(root, "Oars", Vector3.ZERO)
+	for side: float in [-1.0, 1.0]:
+		for oar_z: float in [-0.10, 0.48]:
+			_rope_run(oars, &"wood_light", Vector3(side * 0.56, 0.56, oar_z), Vector3(side * 0.72, 0.10, oar_z - 0.34), 0.036)
+			_rope_run(oars, &"plank_light", Vector3(side * 0.71, 0.14, oar_z - 0.31), Vector3(side * 0.73, 0.05, oar_z - 0.42), 0.075)
+	_crew_figure(root, Vector3(-0.18, 0.52, 0.78), &"cloth_brown", 15.0)
+	_crew_figure(root, Vector3(0.22, 0.52, -0.40), &"cloth_red", -20.0)
 	return root

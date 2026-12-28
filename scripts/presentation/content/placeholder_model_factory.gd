@@ -64,6 +64,8 @@ const CHARACTER_KEYS: Array[StringName] = [
 	&"unit.ballista_galley",
 	&"unit.turtle_ship",
 	&"unit.bombard_galleon",
+	# Troop transport (naval carrier).
+	&"unit.transport_ship",
 	# Roster wave 2 (Feudal / Castle / Imperial).
 	&"unit.hunter",
 	&"unit.axeman",
@@ -221,6 +223,7 @@ const DISPLAY_NAMES: Dictionary = {
 	&"unit.ballista_galley": "Ballista Galley",
 	&"unit.turtle_ship": "Turtle Ship",
 	&"unit.bombard_galleon": "Bombard Galleon",
+	&"unit.transport_ship": "Troop Transport",
 	&"building.town_center": "Town Center",
 	&"building.campfire": "Campfire",
 	&"building.house": "House",

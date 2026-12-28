@@ -40,7 +40,7 @@ func _authored_tree() -> TechnologyTree:
 
 func test_authored_graph_loads_with_expansion_techs_and_valid_references() -> void:
 	var definitions: Dictionary = SkirmishContentRegistry.get_technology_definitions()
-	assert_eq(definitions.size(), 20)
+	assert_eq(definitions.size(), 22)
 	for tech_id: StringName in EXPANSION_IDS:
 		assert_true(definitions.has(tech_id), "missing expansion tech %s" % String(tech_id))
 		var definition: TechnologyDefinition = definitions[tech_id] as TechnologyDefinition
@@ -51,7 +51,7 @@ func test_authored_graph_loads_with_expansion_techs_and_valid_references() -> vo
 		assert_false(definition.description.strip_edges().is_empty())
 	var tree: TechnologyTree = _authored_tree()
 	assert_eq(tree.validate_tree(), PackedStringArray())
-	assert_eq(tree.get_all_ids().size(), 20)
+	assert_eq(tree.get_all_ids().size(), 22)
 
 	# Registry-level reference validation accepts the authored graph.
 	assert_eq(SkirmishContentRegistry.validate_technology_graph(), PackedStringArray())

@@ -101,6 +101,7 @@ const KNOWN_KEYS: Array[StringName] = [
 	# Roster expansion wave 3 (naval line, nation rosters and nation buildings).
 	&"unit.priest", &"unit.scout_skiff", &"unit.merchant_cog",
 	&"unit.ballista_galley", &"unit.turtle_ship", &"unit.bombard_galleon",
+	&"unit.transport_ship",
 	&"unit.dawnblade", &"unit.luminarch", &"unit.ironbreaker",
 	&"unit.runebreaker", &"unit.thornstalker", &"unit.stagrider",
 	&"unit.dune_lancer", &"unit.sandcaller",
@@ -1804,6 +1805,23 @@ static func _draw_naval_unit(img: Image, key: String) -> bool:
 				Vector2(40, 30), Vector2(46, 24), Vector2(47, 30),
 			]), STEEL)
 			_disc(img, 44, 26, 1.4, DARK)
+			_line(img, Vector2(8, 44), Vector2(20, 44), TEAL, 2.0)
+			_line(img, Vector2(26, 44), Vector2(38, 44), TEAL, 2.0)
+		"unit.transport_ship":
+			_poly(img, PackedVector2Array([
+				Vector2(4, 29), Vector2(44, 29), Vector2(37, 41), Vector2(11, 41),
+			]), WOOD)
+			_rect(img, 6, 30, 36, 2, BLUE)
+			_rect(img, 10, 26, 5, 4, CREAM)
+			_rect(img, 18, 26, 5, 4, CREAM)
+			_rect(img, 26, 26, 5, 4, CREAM)
+			_rect(img, 34, 26, 5, 4, CREAM)
+			_rect(img, 13, 35, 22, 3, GOLD)
+			_line(img, Vector2(24, 29), Vector2(24, 7), WOOD, 3.0)
+			_rect(img, 13, 9, 22, 12, CREAM)
+			_rect(img, 13, 12, 22, 3, BLUE)
+			_line(img, Vector2(19, 21), Vector2(24, 17), BLUE, 2.2)
+			_line(img, Vector2(29, 21), Vector2(24, 17), BLUE, 2.2)
 			_line(img, Vector2(8, 44), Vector2(20, 44), TEAL, 2.0)
 			_line(img, Vector2(26, 44), Vector2(38, 44), TEAL, 2.0)
 		"unit.bombard_galleon":

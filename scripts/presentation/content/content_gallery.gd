@@ -1,7 +1,7 @@
 class_name ContentGallery
 extends Node3D
 ## Standalone low-poly showroom that showcases every placeholder model built by
-## PlaceholderModelFactory (125 exhibits in 5 sections across 10 rows).
+## PlaceholderModelFactory (126 exhibits in 5 sections across 10 rows).
 ## Presentation only: no gameplay logic, no collision, no external assets. Run:
 ##   godot --path . res://scenes/bootstrap/content_gallery.tscn
 ##
@@ -9,7 +9,7 @@ extends Node3D
 ## rows auto-space in depth so each row sits clear of the label band in front
 ## of it, section headings get their own reserved band above the first row of
 ## each section, and labels scale with depth to keep a fixed apparent NDC
-## height. The whole 125-model poster stays readable and overlap-free at 1600x900.
+## height. The whole 126-model poster stays readable and overlap-free at 1600x900.
 
 const SECTION_HEROES := "HEROES"
 const SECTION_UNITS := "UNITS"
@@ -47,7 +47,7 @@ const SHIP_ORDER: Array[StringName] = [
 	&"unit.fishing_boat", &"unit.war_galley", &"unit.ram_ship",
 	&"unit.fire_ship", &"unit.flagship",
 	&"unit.scout_skiff", &"unit.merchant_cog", &"unit.ballista_galley",
-	&"unit.turtle_ship", &"unit.bombard_galleon",
+	&"unit.turtle_ship", &"unit.bombard_galleon", &"unit.transport_ship",
 ]
 const BUILDING_ORDER: Array[StringName] = [
 	&"building.town_center", &"building.resource_camp", &"building.campfire", &"building.house", &"building.healing_shrine", &"building.blacksmith",
@@ -68,7 +68,7 @@ const RESOURCE_ORDER: Array[StringName] = [
 	&"resource.tree_pine", &"resource.tree_oak", &"resource.tree_birch", &"resource.tree_maple",
 	&"resource.stump",
 ]
-## All 125 exhibit keys in gallery order (heroes, units, ships, buildings, resources).
+## All 126 exhibit keys in gallery order (heroes, units, ships, buildings, resources).
 const GALLERY_ORDER: Array[StringName] = HERO_ORDER + UNIT_ORDER + SHIP_ORDER + BUILDING_ORDER + RESOURCE_ORDER
 
 # Explicit model rows, back to front. Rows are height-banded so tall models sit
@@ -114,7 +114,7 @@ const ROW_SHIPS_BY_HEIGHT: Array[StringName] = [
 ]
 ## Ship expansion row (second ships row, height-sorted): five new hulls.
 const ROW_SHIPS_EXPANSION: Array[StringName] = [
-	&"unit.scout_skiff", &"unit.turtle_ship", &"unit.ballista_galley", &"unit.merchant_cog", &"unit.bombard_galleon",
+	&"unit.scout_skiff", &"unit.transport_ship", &"unit.turtle_ship", &"unit.ballista_galley", &"unit.merchant_cog", &"unit.bombard_galleon",
 ]
 const ROW_FRONT: Array[StringName] = HERO_ORDER + RESOURCE_ORDER
 

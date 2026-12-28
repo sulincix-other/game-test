@@ -68,6 +68,8 @@ const UNIT_FILES: Dictionary = {
 	&"unit.ballista_galley": "res://data/units/ballista_galley.tres",
 	&"unit.turtle_ship": "res://data/units/turtle_ship.tres",
 	&"unit.bombard_galleon": "res://data/units/bombard_galleon.tres",
+	# Troop transport (naval carrier; siege weapons cannot board).
+	&"unit.transport_ship": "res://data/units/transport_ship.tres",
 	# Nation-unique units: unlocked through NationDefinition.unique_unlock_ages,
 	# never through age unlock lists (see NationRegistry).
 	&"unit.dawnblade": "res://data/units/dawnblade.tres",
@@ -165,6 +167,9 @@ const TECHNOLOGY_FILES: Dictionary = {
 	&"tech.arms_mastery": "res://data/technologies/arms_mastery.tres",
 	&"tech.engineering_corps": "res://data/technologies/engineering_corps.tres",
 	&"tech.imperial_administration": "res://data/technologies/imperial_administration.tres",
+	# Transport ship capacity upgrades (5 -> 8 -> 12).
+	&"tech.reinforced_transports": "res://data/technologies/reinforced_transports.tres",
+	&"tech.armored_transports": "res://data/technologies/armored_transports.tres",
 }
 
 static var _unit_cache: Dictionary = {}

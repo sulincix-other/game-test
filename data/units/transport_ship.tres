@@ -1,0 +1,37 @@
+[gd_resource type="Resource" script_class="UnitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/unit_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+unit_id = &"unit.transport_ship"
+display_name = "Troop Transport"
+role = &"naval"
+model_key = &"unit.transport_ship"
+max_health = 240.0
+move_speed = 4.6
+attack_damage = 0.0
+attack_range = 4.0
+attack_interval = 1.5
+gather_rate = 0.0
+carry_capacity = 0
+build_power = 0.0
+wood_cost = 55
+stone_cost = 0
+gold_cost = 20
+food_cost = 0
+iron_cost = 0
+mana_cost = 0
+train_time_seconds = 16.0
+population_cost = 1
+movement_domain = &"naval"
+damage_multiplier_vs_naval = 1.0
+damage_type = &"blunt"
+armor_type = &"light"
+bonus_damage_by_tag = {}
+ability_ids = Array[StringName]([])
+preferred_formation = &"loose"
+trade_gold_per_second = 0.0
+transport_capacity = 5
+vision_range = 10.0
+tags = Array[StringName]([&"naval", &"ship", &"transport"])

@@ -116,6 +116,20 @@ const EXPANSION_TECHS: Dictionary = {
 	},
 }
 
+## Transport capacity technologies added by the troop transport feature.
+const TRANSPORT_TECHS: Dictionary = {
+	&"tech.reinforced_transports": {
+		"name": "Reinforced Transports", "tier": 2, "prereqs": [], "required_techs": [],
+		"building": &"building.dock", "cost": [60, 0, 30], "time": 22.0,
+		"units": [], "buildings": [], "transport_bonus": 3,
+	},
+	&"tech.armored_transports": {
+		"name": "Armored Transports", "tier": 3, "prereqs": ["tech.reinforced_transports"],
+		"required_techs": [], "building": &"building.dock", "cost": [90, 25, 60], "time": 30.0,
+		"units": [], "buildings": [], "transport_bonus": 4,
+	},
+}
+
 
 func _load_authored_definitions() -> Array[TechnologyDefinition]:
 	var definitions: Array[TechnologyDefinition] = []
@@ -182,12 +196,13 @@ func _has_error_containing(errors: PackedStringArray, fragment: String) -> bool:
 
 func test_authored_definitions_load_and_validate() -> void:
 	var definitions: Array[TechnologyDefinition] = _load_authored_definitions()
-	assert_eq(definitions.size(), 20, "exactly 20 authored technologies expected")
+	assert_eq(definitions.size(), 22, "exactly 22 authored technologies expected")
 	assert_eq(EXPECTED_TECHS.size(), 15)
 	assert_eq(EXPANSION_TECHS.size(), 5)
+	assert_eq(TRANSPORT_TECHS.size(), 2)
 	for definition: TechnologyDefinition in definitions:
 		var id: StringName = definition.tech_id
-		assert_true(EXPECTED_TECHS.has(id) or EXPANSION_TECHS.has(id), "unexpected technology id %s" % String(id))
+		assert_true(EXPECTED_TECHS.has(id) or EXPANSION_TECHS.has(id) or TRANSPORT_TECHS.has(id), "unexpected technology id %s" % String(id))
 		assert_eq(definition.validate(), PackedStringArray(), "validation errors for %s" % String(id))
 		assert_true(definition.is_valid(), "%s must be valid" % String(id))
 		if EXPANSION_TECHS.has(id):
@@ -206,6 +221,23 @@ func test_authored_definitions_load_and_validate() -> void:
 			assert_eq(definition.stat_modifiers.size(), expansion_effects.size(), "stat_modifiers of %s" % String(id))
 			for effect_key: String in expansion_effects.keys():
 				assert_almost_eq(definition.get_effect_value(effect_key), float(expansion_effects[effect_key]), 0.000001)
+			continue
+		if TRANSPORT_TECHS.has(id):
+			var transport_tech: Dictionary = TRANSPORT_TECHS[id]
+			assert_eq(definition.display_name, String(transport_tech["name"]), "display_name of %s" % String(id))
+			assert_eq(definition.tier, int(transport_tech["tier"]), "tier of %s" % String(id))
+			assert_eq(_to_strings(definition.prerequisites), transport_tech["prereqs"], "prerequisites of %s" % String(id))
+			assert_eq(_to_strings(definition.required_techs), transport_tech["required_techs"], "required_techs of %s" % String(id))
+			assert_eq(definition.required_building, transport_tech["building"] as StringName, "required_building of %s" % String(id))
+			var transport_cost: Array = transport_tech["cost"]
+			assert_eq(definition.get_cost().get("wood", 0), int(transport_cost[0]), "wood cost of %s" % String(id))
+			assert_eq(definition.get_cost().get("stone", 0), int(transport_cost[1]), "stone cost of %s" % String(id))
+			assert_eq(definition.get_cost().get("gold", 0), int(transport_cost[2]), "gold cost of %s" % String(id))
+			assert_almost_eq(definition.research_time_seconds, float(transport_tech["time"]), 0.000001, "research time of %s" % String(id))
+			assert_eq(_to_strings(definition.unlocked_units), transport_tech["units"], "unlocked_units of %s" % String(id))
+			assert_eq(_to_strings(definition.unlocked_buildings), transport_tech["buildings"], "unlocked_buildings of %s" % String(id))
+			assert_eq(definition.transport_capacity_bonus, int(transport_tech["transport_bonus"]), "transport bonus of %s" % String(id))
+			assert_true(definition.stat_modifiers.is_empty(), "transport tech %s has no stat_modifiers" % String(id))
 			continue
 		if not EXPECTED_TECHS.has(id):
 			continue
@@ -232,6 +264,8 @@ func test_authored_definitions_load_and_validate() -> void:
 		assert_true(loaded_ids.has(expected_id), "missing authored technology %s" % String(expected_id))
 	for expansion_id: StringName in EXPANSION_TECHS.keys():
 		assert_true(loaded_ids.has(expansion_id), "missing expansion technology %s" % String(expansion_id))
+	for transport_id: StringName in TRANSPORT_TECHS.keys():
+		assert_true(loaded_ids.has(transport_id), "missing transport technology %s" % String(transport_id))
 
 
 func test_authored_tree_validates_and_queries() -> void:
@@ -240,7 +274,7 @@ func test_authored_tree_validates_and_queries() -> void:
 	assert_eq(tree.validate_tree(), PackedStringArray(), "authored tree must be valid")
 	assert_true(tree.is_valid())
 	var ids: Array[StringName] = tree.get_all_ids()
-	assert_eq(ids.size(), 20)
+	assert_eq(ids.size(), 22)
 	for legacy_id: StringName in EXPECTED_TECHS.keys():
 		assert_true(ids.has(legacy_id), "legacy tech %s must remain in the authored tree" % String(legacy_id))
 	var sorted_ids: Array[StringName] = ids.duplicate()

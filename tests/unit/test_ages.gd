@@ -29,11 +29,11 @@ const EXPECTED_AGES: Dictionary = {
 		"units": ["unit.skirmisher", "unit.longbowman", "unit.scout", "unit.war_hound", "unit.banner_bearer",
 			"unit.rogue", "unit.mercenary", "unit.slinger", "unit.horse_archer", "unit.pikeman",
 			"unit.fishing_boat", "unit.war_galley", "unit.hunter", "unit.axeman", "unit.outrider",
-			"unit.scout_skiff", "unit.merchant_cog"],
+			"unit.scout_skiff", "unit.merchant_cog", "unit.transport_ship"],
 		"buildings": ["building.wooden_wall", "building.stone_wall", "building.guard_tower",
 			"building.market", "building.tavern", "building.dock",
 			"building.hunting_lodge", "building.farm"],
-		"techs": ["tech.toolmaking", "tech.iron_weapons", "tech.bodkin_arrow", "tech.scale_armor", "tech.conscription", "tech.chain_mail", "tech.hunting_tactics"],
+		"techs": ["tech.toolmaking", "tech.iron_weapons", "tech.bodkin_arrow", "tech.scale_armor", "tech.conscription", "tech.chain_mail", "tech.hunting_tactics", "tech.reinforced_transports"],
 		"perks": {"gather_rate_multiplier": 1.05},
 	},
 	&"age.castle": {
@@ -48,7 +48,7 @@ const EXPECTED_AGES: Dictionary = {
 		"buildings": ["building.reinforced_wall", "building.ballista_tower",
 			"building.siege_foundry", "building.command_post", "building.university",
 			"building.grand_armory", "building.monastery", "building.mill", "building.shipyard"],
-		"techs": ["tech.castle_engineering", "tech.veteran_arms", "tech.volley_tactics", "tech.arms_mastery", "tech.engineering_corps"],
+		"techs": ["tech.castle_engineering", "tech.veteran_arms", "tech.volley_tactics", "tech.arms_mastery", "tech.engineering_corps", "tech.armored_transports"],
 		"perks": {"gather_rate_multiplier": 1.05, "unit_health_multiplier": 1.10, "building_health_multiplier": 1.10},
 	},
 	&"age.imperial": {
@@ -217,15 +217,15 @@ func test_authored_age_definitions_load_and_validate() -> void:
 func test_registry_age_order_coverage_and_helpers() -> void:
 	assert_eq(SkirmishContentRegistry.get_age_ids(), _ids(["age.outpost", "age.feudal", "age.castle", "age.imperial"]))
 	assert_eq(SkirmishContentRegistry.get_age_definitions().size(), 4)
-	assert_eq(SkirmishContentRegistry.get_technology_ids().size(), 20)
-	assert_eq(SkirmishContentRegistry.get_technology_definitions().size(), 20)
+	assert_eq(SkirmishContentRegistry.get_technology_ids().size(), 22)
+	assert_eq(SkirmishContentRegistry.get_technology_definitions().size(), 22)
 	assert_eq(SkirmishContentRegistry.get_technology_definition(&"tech.imperial_guard").tier, 4)
 	assert_null(SkirmishContentRegistry.get_technology_definition(&"tech.missing"))
 	assert_eq(SkirmishContentRegistry.get_age_definition(&"age.castle").order, 3)
 	assert_null(SkirmishContentRegistry.get_age_definition(&"age.missing"))
 	assert_eq(SkirmishContentRegistry.validate_ages(), PackedStringArray(), "authored age graph must validate cleanly")
 
-	# 60 shared units, 32 shared buildings and 20 technologies are each unlocked
+	# 61 shared units, 36 shared buildings and 22 technologies are each unlocked
 	# exactly once through age lists; nation-unique items unlock via nations.
 	var unit_defs: Dictionary = SkirmishContentRegistry.get_unit_definitions()
 	var building_defs: Dictionary = SkirmishContentRegistry.get_building_definitions()
@@ -235,9 +235,9 @@ func test_registry_age_order_coverage_and_helpers() -> void:
 		var age: AgeDefinition = SkirmishContentRegistry.get_age_definition(age_id)
 		for item_id: StringName in age.unlocked_units + age.unlocked_buildings + age.unlocked_technologies:
 			unlock_counts[item_id] = int(unlock_counts.get(item_id, 0)) + 1
-	assert_eq(unit_defs.size(), 68)
-	assert_eq(building_defs.size(), 36)
-	assert_eq(tech_defs.size(), 20)
+	assert_eq(unit_defs.size(), 69)
+	assert_eq(building_defs.size(), 40)
+	assert_eq(tech_defs.size(), 22)
 	for unit_id: StringName in unit_defs.keys():
 		if NationRegistry.is_nation_unique_item(unit_id):
 			assert_eq(int(unlock_counts.get(unit_id, 0)), 0, "unique unit %s not in age lists" % String(unit_id))
@@ -250,7 +250,7 @@ func test_registry_age_order_coverage_and_helpers() -> void:
 		assert_eq(int(unlock_counts.get(building_id, 0)), 1, "building %s unlocked exactly once" % String(building_id))
 	for tech_id: StringName in tech_defs.keys():
 		assert_eq(int(unlock_counts.get(tech_id, 0)), 1, "tech %s unlocked exactly once" % String(tech_id))
-	assert_eq(unlock_counts.size(), 60 + 32 + 20)
+	assert_eq(unlock_counts.size(), 61 + 36 + 22)
 
 	# Cumulative unlocked sets grow with age and reach the full roster at Castle.
 	var outpost: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(1)
@@ -258,17 +258,17 @@ func test_registry_age_order_coverage_and_helpers() -> void:
 	assert_eq(outpost["buildings"].size(), 12)
 	assert_eq(outpost["technologies"].size(), 5)
 	var feudal: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(2)
-	assert_eq(feudal["units"].size(), 26)
-	assert_eq(feudal["buildings"].size(), 20)
-	assert_eq(feudal["technologies"].size(), 12)
+	assert_eq(feudal["units"].size(), 27)
+	assert_eq(feudal["buildings"].size(), 22)
+	assert_eq(feudal["technologies"].size(), 13)
 	var castle: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(3)
-	assert_eq(castle["units"].size(), 52)
-	assert_eq(castle["buildings"].size(), 29)
-	assert_eq(castle["technologies"].size(), 17)
+	assert_eq(castle["units"].size(), 53)
+	assert_eq(castle["buildings"].size(), 32)
+	assert_eq(castle["technologies"].size(), 19)
 	var imperial: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(4)
-	assert_eq(imperial["units"].size(), 60)
-	assert_eq(imperial["buildings"].size(), 32)
-	assert_eq(imperial["technologies"].size(), 20)
+	assert_eq(imperial["units"].size(), 61)
+	assert_eq(imperial["buildings"].size(), 36)
+	assert_eq(imperial["technologies"].size(), 22)
 	assert_true((SkirmishContentRegistry.get_unlocked_ids_up_to(0)["units"] as Array[StringName]).is_empty())
 	assert_true((outpost["buildings"] as Array[StringName]).has(&"building.town_center"))
 	assert_eq(SkirmishContentRegistry.get_unlocking_age_definition(&"building.town_center").age_id, &"age.outpost")

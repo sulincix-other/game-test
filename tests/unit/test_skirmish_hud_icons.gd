@@ -21,6 +21,7 @@ const NAVAL_KEYS: Array[StringName] = [
 	&"unit.fire_ship", &"unit.flagship",
 	&"unit.scout_skiff", &"unit.merchant_cog", &"unit.ballista_galley",
 	&"unit.turtle_ship", &"unit.bombard_galleon",
+	&"unit.transport_ship",
 ]
 
 const BUILDING_KEYS: Array[StringName] = [

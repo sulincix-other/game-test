@@ -185,7 +185,7 @@ func test_world_initial_technology_state_and_available_ids() -> void:
 	assert_not_null(service)
 	assert_eq(service.get_parent(), world)
 	assert_false(service.is_auto_process())
-	assert_eq(world.get_technology_ids().size(), 20)
+	assert_eq(world.get_technology_ids().size(), 22)
 	assert_true(world.get_technology_ids().has(&"tech.agriculture"))
 	assert_true(world.get_technology_ids().has(&"tech.imperial_logistics"))
 	for expansion_id: StringName in [

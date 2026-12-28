@@ -19,12 +19,12 @@ const TABLE: Array = [
 	[&"unit.bombard_galleon", "Bombard Galleon", 420.0, 4.3, 44.0, 9.5, 2.4, 150, 60, 90, 40, 36.0, 4, &"siege", &"heavy", 1.0, 0.0],
 ]
 const DOCK_TRAINS: Array[StringName] = [
-	&"unit.fishing_boat", &"unit.war_galley", &"unit.scout_skiff", &"unit.merchant_cog",
+	&"unit.fishing_boat", &"unit.transport_ship", &"unit.war_galley", &"unit.scout_skiff", &"unit.merchant_cog",
 	&"unit.ram_ship", &"unit.fire_ship", &"unit.ballista_galley", &"unit.turtle_ship",
 	&"unit.flagship",
 ]
 const SHIPYARD_TRAINS: Array[StringName] = [
-	&"unit.fishing_boat", &"unit.war_galley", &"unit.scout_skiff", &"unit.merchant_cog",
+	&"unit.fishing_boat", &"unit.transport_ship", &"unit.war_galley", &"unit.scout_skiff", &"unit.merchant_cog",
 	&"unit.ram_ship", &"unit.fire_ship", &"unit.ballista_galley", &"unit.turtle_ship",
 	&"unit.flagship", &"unit.bombard_galleon",
 ]
@@ -129,12 +129,12 @@ func test_new_ship_definitions_match_contract_table() -> void:
 
 
 func test_registry_counts_trainers_and_age_matrix() -> void:
-	assert_eq(SkirmishContentRegistry.UNIT_FILES.size(), 68, "68 units = 60 shared + 8 nation-unique")
-	assert_eq(SkirmishContentRegistry.get_unit_definitions().size(), 68)
+	assert_eq(SkirmishContentRegistry.UNIT_FILES.size(), 69, "69 units = 61 shared + 8 nation-unique")
+	assert_eq(SkirmishContentRegistry.get_unit_definitions().size(), 69)
 	assert_true(SkirmishContentRegistry.BUILDING_FILES.size() >= 33, "buildings unchanged or extended by other content")
 	var unique_ids: Array[StringName] = NationRegistry.get_all_unique_unit_ids()
 	assert_eq(unique_ids.size(), 8, "8 nation-unique units")
-	assert_eq(SkirmishContentRegistry.UNIT_FILES.size() - unique_ids.size(), 60, "60 shared units")
+	assert_eq(SkirmishContentRegistry.UNIT_FILES.size() - unique_ids.size(), 61, "61 shared units")
 	for unit_id: StringName in EXPANSION_IDS:
 		assert_true(SkirmishContentRegistry.UNIT_FILES.has(unit_id), "%s in UNIT_FILES" % String(unit_id))
 		assert_false(unique_ids.has(unit_id), "%s is shared, not nation-unique" % String(unit_id))
@@ -145,10 +145,10 @@ func test_registry_counts_trainers_and_age_matrix() -> void:
 	assert_not_null(shipyard)
 	if dock == null or shipyard == null:
 		return
-	assert_eq(dock.trains, DOCK_TRAINS as Array[StringName], "dock trains exact 9-ship list")
-	assert_eq(shipyard.trains, SHIPYARD_TRAINS as Array[StringName], "shipyard trains exact 10-ship list")
-	assert_eq(dock.trains.size(), 9)
-	assert_eq(shipyard.trains.size(), 10)
+	assert_eq(dock.trains, DOCK_TRAINS as Array[StringName], "dock trains exact 10-ship list")
+	assert_eq(shipyard.trains, SHIPYARD_TRAINS as Array[StringName], "shipyard trains exact 11-ship list")
+	assert_eq(dock.trains.size(), 10)
+	assert_eq(shipyard.trains.size(), 11)
 	assert_false(dock.trains.has(&"unit.bombard_galleon"), "dock never trains the Bombard Galleon")
 	assert_true(shipyard.trains.has(&"unit.bombard_galleon"), "shipyard trains the Bombard Galleon")
 	for unit_id: StringName in DOCK_TRAINS:
@@ -339,7 +339,7 @@ func test_models_and_gallery_include_five_new_ships() -> void:
 		assert_false(signatures.has(signature), "%s has a distinct model signature" % String(unit_id))
 		signatures.append(signature)
 		model.free()
-	assert_eq(ContentGallery.SHIP_ORDER.size(), 10, "gallery lists 10 ships")
+	assert_eq(ContentGallery.SHIP_ORDER.size(), 11, "gallery lists 11 ships")
 	assert_true(PlaceholderModelFactory.get_all_keys().size() >= 118, "at least the contract 118 gallery keys")
 
 

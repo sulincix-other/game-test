@@ -27,6 +27,8 @@ const EXPECTED_HOSTS: Dictionary = {
 	&"tech.volley_tactics": &"building.archery_range",
 	&"tech.husbandry": &"building.stable",
 	&"tech.hunting_tactics": &"building.hunting_lodge",
+	&"tech.reinforced_transports": &"building.dock",
+	&"tech.armored_transports": &"building.dock",
 }
 
 
@@ -174,8 +176,9 @@ func test_host_mapping_helpers_and_sort_order() -> void:
 		]),
 		&"building.stable": _ids(["tech.husbandry"]),
 		&"building.hunting_lodge": _ids(["tech.hunting_tactics"]),
+		&"building.dock": _ids(["tech.reinforced_transports", "tech.armored_transports"]),
 	}
-	assert_eq(world.get_technology_ids().size(), 20)
+	assert_eq(world.get_technology_ids().size(), 22)
 	var host_counts: Dictionary = {}
 	var seen_techs: Array[StringName] = []
 	for tech_id: StringName in world.get_technology_ids():
@@ -188,7 +191,7 @@ func test_host_mapping_helpers_and_sort_order() -> void:
 			assert_eq(definition.required_building, host, "required_building of %s" % String(tech_id))
 		host_counts[host] = int(host_counts.get(host, 0)) + 1
 		seen_techs.append(tech_id)
-	assert_eq(seen_techs.size(), 20)
+	assert_eq(seen_techs.size(), 22)
 	assert_eq(int(host_counts.get(&"building.resource_camp", 0)), 4)
 	assert_eq(int(host_counts.get(&"building.workshop", 0)), 3)
 	assert_eq(int(host_counts.get(&"building.blacksmith", 0)), 4)
@@ -196,6 +199,7 @@ func test_host_mapping_helpers_and_sort_order() -> void:
 	assert_eq(int(host_counts.get(&"building.archery_range", 0)), 3)
 	assert_eq(int(host_counts.get(&"building.stable", 0)), 1)
 	assert_eq(int(host_counts.get(&"building.hunting_lodge", 0)), 1)
+	assert_eq(int(host_counts.get(&"building.dock", 0)), 2)
 	for building_id: Variant in expected_by_building.keys():
 		var expected: Array[StringName] = expected_by_building[building_id] as Array[StringName]
 		assert_eq(world.get_technologies_for_building(building_id as StringName), expected, "list for %s" % String(building_id))

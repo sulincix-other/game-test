@@ -99,7 +99,7 @@ func test_dock_definition_requires_water_trains_ships_and_drops_food() -> void:
 	assert_eq(dock.population_bonus, 4)
 	assert_true(dock.requires_water, "dock requires shoreline")
 	assert_true(dock.buildable)
-	assert_eq(dock.trains, [&"unit.fishing_boat", &"unit.war_galley", &"unit.scout_skiff", &"unit.merchant_cog", &"unit.ram_ship", &"unit.fire_ship", &"unit.ballista_galley", &"unit.turtle_ship", &"unit.flagship"] as Array[StringName])
+	assert_eq(dock.trains, [&"unit.fishing_boat", &"unit.transport_ship", &"unit.war_galley", &"unit.scout_skiff", &"unit.merchant_cog", &"unit.ram_ship", &"unit.fire_ship", &"unit.ballista_galley", &"unit.turtle_ship", &"unit.flagship"] as Array[StringName])
 	assert_eq(dock.dropoff_kinds, [&"food"] as Array[StringName])
 	assert_true(dock.accepts_dropoff(&"food"))
 	var town_center: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.town_center")

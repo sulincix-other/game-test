@@ -20,6 +20,8 @@ const MULTIPLIER_MIN: float = 0.1
 const MULTIPLIER_MAX: float = 5.0
 const RANGED_RANGE_BONUS_MIN: float = 0.0
 const RANGED_RANGE_BONUS_MAX: float = 20.0
+const TRANSPORT_CAPACITY_BONUS_MIN: int = 0
+const TRANSPORT_CAPACITY_BONUS_MAX: int = 20
 
 const MULTIPLIER_EFFECT_KEYS: Array[String] = [
 	"gather_rate_multiplier",
@@ -51,6 +53,10 @@ const ADDITIVE_EFFECT_KEYS: Array[String] = [
 @export var required_building: StringName = &""
 ## Effect key String -> float value. Validated by [method validate].
 @export var stat_modifiers: Dictionary = {}
+## Additive transport ship capacity slots granted to the researcher (0..20).
+## Kept separate from stat_modifiers because it is an integer ship rule, not a
+## combat/economy multiplier; summed by TransportRules.
+@export_range(0, 20, 1) var transport_capacity_bonus: int = 0
 
 ## Legacy aliases (non-exported) delegating to the canonical fields.
 var prerequisites: Array[StringName]:
@@ -177,6 +183,10 @@ func validate() -> PackedStringArray:
 		errors.append("research_time_seconds must be finite and greater than zero.")
 	for raw_key: Variant in stat_modifiers.keys():
 		_validate_effect(raw_key, stat_modifiers[raw_key], errors)
+	if transport_capacity_bonus < TRANSPORT_CAPACITY_BONUS_MIN or transport_capacity_bonus > TRANSPORT_CAPACITY_BONUS_MAX:
+		errors.append("transport_capacity_bonus must be within [%d, %d]." % [
+			TRANSPORT_CAPACITY_BONUS_MIN, TRANSPORT_CAPACITY_BONUS_MAX,
+		])
 	return errors
 
 

@@ -15,6 +15,8 @@ const VALID_ARMOR_TYPES: Array[StringName] = [
 const VALID_FORMATIONS: Array[StringName] = [&"line", &"wedge", &"shield_wall", &"loose"]
 const TAG_BONUS_MIN: float = 0.1
 const TAG_BONUS_MAX: float = 10.0
+const TRANSPORT_CAPACITY_MIN: int = 0
+const TRANSPORT_CAPACITY_MAX: int = 20
 
 @export var unit_id: StringName = &""
 @export var display_name: String = ""
@@ -61,6 +63,9 @@ const TAG_BONUS_MAX: float = 10.0
 @export var conversion_interrupt_cooldown_seconds: float = 3.0
 ## Passive trade gold per second granted while this unit stays alive (Merchant Cog 0.5).
 @export_range(0.0, 100.0, 0.05) var trade_gold_per_second: float = 0.0
+## Base number of land units this ship can transport (0 = not a transport ship;
+## legacy ships without an authored value fall back to TransportRules' legacy 4).
+@export_range(0, 20, 1) var transport_capacity: int = 0
 
 
 func get_resource_id() -> StringName:
@@ -120,6 +125,7 @@ func validate() -> PackedStringArray:
 	_validate_tags(errors)
 	_validate_conversion_profile(errors)
 	_validate_trade_income(errors)
+	_validate_transport_capacity(errors)
 	_validate_id_list("ability_ids", ability_ids, errors)
 	if role == &"worker":
 		if gather_rate <= 0.0:
@@ -199,6 +205,20 @@ func _validate_conversion_profile(errors: PackedStringArray) -> void:
 func _validate_trade_income(errors: PackedStringArray) -> void:
 	if not is_finite(trade_gold_per_second) or trade_gold_per_second < 0.0 or trade_gold_per_second > 100.0:
 		errors.append("trade_gold_per_second must be within [0.0, 100.0].")
+
+
+func _validate_transport_capacity(errors: PackedStringArray) -> void:
+	if transport_capacity < TRANSPORT_CAPACITY_MIN or transport_capacity > TRANSPORT_CAPACITY_MAX:
+		errors.append("transport_capacity must be within [%d, %d]." % [
+			TRANSPORT_CAPACITY_MIN, TRANSPORT_CAPACITY_MAX,
+		])
+	elif transport_capacity > 0 and movement_domain != &"naval":
+		errors.append("transport_capacity must be zero for non-naval units.")
+
+
+## True when this ship is an authored troop transport (naval + capacity > 0).
+func is_transport() -> bool:
+	return is_naval() and transport_capacity > 0
 
 
 func _validate_tag_bonuses(errors: PackedStringArray) -> void:

@@ -62,7 +62,7 @@ static func build(key: StringName) -> Node3D:
 			return RosterCharacterFactory.build(key)
 		&"unit.fishing_boat", &"unit.war_galley", &"unit.ram_ship", &"unit.fire_ship", &"unit.flagship":
 			return NavalModelFactory.build(key)
-		&"unit.scout_skiff", &"unit.merchant_cog", &"unit.ballista_galley", &"unit.turtle_ship", &"unit.bombard_galleon":
+		&"unit.scout_skiff", &"unit.merchant_cog", &"unit.ballista_galley", &"unit.turtle_ship", &"unit.bombard_galleon", &"unit.transport_ship":
 			return NavalExpansionFactory.build(key)
 		&"unit.hunter", &"unit.axeman", &"unit.outrider", &"unit.foot_knight", &"unit.templar", &"unit.cataphract", &"unit.monk", &"unit.war_priest", &"unit.scorpion", &"unit.bombard", &"unit.assassin", &"unit.archmage", &"unit.dragoon", &"unit.legionnaire", &"unit.warlord":
 			return Wave2CharacterFactory.build(key)
