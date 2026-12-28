@@ -61,6 +61,7 @@ const ACTION_SPECS: Array[Dictionary] = [
 	{"action": &"group_5", "label": "Group 5", "group": GROUP_SELECTION},
 	{"action": &"select_idle_worker", "label": "Select idle worker", "group": GROUP_SELECTION},
 	{"action": &"select_all_army", "label": "Select all army", "group": GROUP_SELECTION},
+	{"action": &"garrison_alarm", "label": "Garrison alarm", "group": GROUP_SELECTION},
 	{"action": &"toggle_hero_mode", "label": "Toggle hero mode", "group": GROUP_HERO},
 	{"action": &"hero_sprint", "label": "Hero sprint", "group": GROUP_HERO},
 	{"action": &"hero_attack", "label": "Hero attack", "group": GROUP_HERO},

@@ -10,7 +10,7 @@ const REQUIRED_ACTIONS: Array[StringName] = [
 	&"attack_move", &"group_1", &"group_2", &"group_3", &"group_4", &"group_5",
 	&"toggle_build_menu", &"cancel_action",
 	&"focus_selection", &"cycle_stance", &"toggle_hud",
-	&"select_idle_worker", &"select_all_army",
+	&"select_idle_worker", &"select_all_army", &"garrison_alarm",
 ]
 
 
@@ -60,6 +60,7 @@ func test_order_and_misc_bindings_match_default_input_events() -> void:
 	_assert_key(KEY_PERIOD, &"select_idle_worker")
 	_assert_key(KEY_F2, &"select_all_army")
 	_assert_ctrl_key(KEY_A, &"select_all_army")
+	_assert_key(KEY_G, &"garrison_alarm")
 
 
 func test_select_all_army_ctrl_a_requires_ctrl() -> void:

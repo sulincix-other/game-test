@@ -48,7 +48,7 @@ func _mouse_trigger(button: int) -> InputEventMouseButton:
 
 func test_defaults_cover_every_managed_action_from_project_input_map() -> void:
 	var actions: Array[StringName] = KeyBindingService.get_actions()
-	assert_eq(actions.size(), 40, "40 managed actions including toggle_help")
+	assert_eq(actions.size(), 41, "41 managed actions including toggle_help and garrison_alarm")
 	assert_eq(actions.size(), KeyBindingService.ACTION_SPECS.size())
 	assert_eq(KeyBindingService.get_save_path(), TEMP_PATH, "test override controls save path")
 	for action: StringName in actions:
@@ -69,6 +69,12 @@ func test_defaults_cover_every_managed_action_from_project_input_map() -> void:
 	assert_eq(KeyBindingService.get_action_label(&"hero_skill_mend"), "Hero skill: Mend")
 	assert_eq(KeyBindingService.get_action_group(&"toggle_combat_log"), KeyBindingService.GROUP_HERO)
 	assert_eq(KeyBindingService.get_actions_in_group(KeyBindingService.GROUP_HERO).size(), 10, "HERO & ACTIONS group has ten actions")
+	assert_eq(KeyBindingService.get_actions_in_group(KeyBindingService.GROUP_SELECTION).size(), 17, "SELECTION & ORDERS group has seventeen actions")
+	assert_true(KeyBindingService.has_action(&"garrison_alarm"), "garrison_alarm is a managed action")
+	assert_eq(KeyBindingService.get_bound_keys(&"garrison_alarm"), ["G"] as Array[String], "garrison_alarm defaults to G")
+	assert_eq(KeyBindingService.get_primary_key_label(&"garrison_alarm"), "G")
+	assert_eq(KeyBindingService.get_action_label(&"garrison_alarm"), "Garrison alarm")
+	assert_eq(KeyBindingService.get_action_group(&"garrison_alarm"), KeyBindingService.GROUP_SELECTION)
 	assert_true(KeyBindingService.has_action(&"toggle_help"), "toggle_help is a managed action")
 	assert_eq(KeyBindingService.get_bound_keys(&"toggle_help"), ["F1"] as Array[String], "toggle_help defaults to F1")
 	assert_eq(KeyBindingService.get_primary_key_label(&"toggle_help"), "F1")
@@ -168,6 +174,25 @@ func test_conflict_detection_swap_and_swap_blocked() -> void:
 	KeyBindingService.reset_all()
 	assert_true(InputMap.event_is_action(_key_trigger(KEY_M), &"hero_skill_mount") == false, "M freed after reset")
 	assert_true(InputMap.event_is_action(_key_trigger(KEY_1), &"hero_skill_mount"), "1 restored for hero skill Mount")
+
+
+func test_garrison_alarm_rebinds_detects_conflict_and_resets() -> void:
+	assert_true(InputMap.event_is_action(_key_trigger(KEY_G), &"garrison_alarm"), "G triggers garrison_alarm by default")
+	var result: Dictionary = KeyBindingService.rebind(&"garrison_alarm", _key(KEY_J))
+	assert_true(bool(result.get("ok", false)), "garrison_alarm rebinds to J: %s" % str(result))
+	assert_eq(String(result.get("reason", "")), "ok")
+	assert_true(KeyBindingService.is_rebound(&"garrison_alarm"))
+	assert_eq(KeyBindingService.get_bound_keys(&"garrison_alarm"), ["J"] as Array[String])
+	assert_true(InputMap.event_is_action(_key_trigger(KEY_J), &"garrison_alarm"), "J triggers garrison_alarm live")
+	assert_false(InputMap.event_is_action(_key_trigger(KEY_G), &"garrison_alarm"), "G released after rebind")
+	var conflict: Dictionary = KeyBindingService.rebind(&"garrison_alarm", _key(KEY_H))
+	assert_false(bool(conflict.get("ok", true)), "H conflicts with toggle_hud")
+	assert_eq(conflict.get("conflict_action"), &"toggle_hud")
+	assert_eq(KeyBindingService.get_bound_keys(&"garrison_alarm"), ["J"] as Array[String], "conflict changes nothing")
+	assert_true(KeyBindingService.reset_action(&"garrison_alarm"))
+	assert_false(KeyBindingService.is_rebound(&"garrison_alarm"))
+	assert_eq(KeyBindingService.get_bound_keys(&"garrison_alarm"), ["G"] as Array[String])
+	assert_true(InputMap.event_is_action(_key_trigger(KEY_G), &"garrison_alarm"), "G restored in InputMap")
 
 
 func test_toggle_help_rebinds_persists_detects_conflicts_and_resets() -> void:

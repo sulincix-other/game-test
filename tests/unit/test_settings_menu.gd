@@ -14,7 +14,7 @@ const REQUIRED_ACTIONS: Array[StringName] = [
 	&"select", &"add_to_selection", &"command", &"force_gather", &"queue_order",
 	&"attack_move", &"stop", &"cycle_stance", &"toggle_build_menu",
 	&"group_1", &"group_2", &"group_3", &"group_4", &"group_5",
-	&"select_idle_worker", &"select_all_army",
+	&"select_idle_worker", &"select_all_army", &"garrison_alarm",
 	&"toggle_hero_mode", &"hero_sprint", &"hero_attack", &"hero_ranged_aim",
 	&"hero_skill_mount", &"hero_skill_mend", &"hero_skill_retinue", &"hero_skill_nation",
 	&"carry_sheep", &"toggle_combat_log",
@@ -421,7 +421,7 @@ func test_controls_tab_rows_cover_required_actions_from_input_map() -> void:
 			seen_actions.append(action_name)
 			labels_by_action[action_name] = row_label
 			keys_by_action[action_name] = keys
-	assert_eq(KeyBindingService.get_actions().size(), REQUIRED_ACTIONS.size(), "40 managed rebind actions including Help Codex")
+	assert_eq(KeyBindingService.get_actions().size(), REQUIRED_ACTIONS.size(), "41 managed rebind actions including Help Codex and Garrison alarm")
 	for action: StringName in REQUIRED_ACTIONS:
 		assert_true(InputMap.has_action(action), "InputMap has %s" % action)
 		assert_true(KeyBindingService.has_action(action), "KeyBindingService manages %s" % action)
@@ -445,6 +445,8 @@ func test_controls_tab_rows_cover_required_actions_from_input_map() -> void:
 	assert_eq(labels_by_action.get(&"hero_skill_mount", ""), "Hero skill: Mount")
 	assert_eq(labels_by_action.get(&"carry_sheep", ""), "Carry sheep")
 	assert_eq(labels_by_action.get(&"toggle_combat_log", ""), "Combat log")
+	assert_eq(labels_by_action.get(&"garrison_alarm", ""), "Garrison alarm")
+	assert_eq(keys_by_action.get(&"garrison_alarm", []), ["G"] as Array[String], "garrison alarm row lists G")
 	assert_eq(keys_by_action.get(&"camera_pan_up", []), ["W", "↑"] as Array[String], "pan up shows W and ↑")
 	assert_eq(keys_by_action.get(&"camera_zoom_in", []), ["Wheel Up"] as Array[String], "zoom in row lists wheel up")
 	assert_eq(keys_by_action.get(&"camera_zoom_out", []), ["Wheel Down"] as Array[String], "zoom out row lists wheel down")
