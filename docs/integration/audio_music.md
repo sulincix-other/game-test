@@ -1,5 +1,9 @@
 # Audio & Music Integration (Bannerfall)
 
+> Rev 28 update: see `docs/integration/audio_polish.md` for the current
+> 43-cue catalog, measured seam/headroom table, positional pool and network
+> match parity (measurements below are the earlier baseline).
+
 Procedural, self-authored music, ambience and extra SFX coverage for the match and
 menus. Everything is synthesized at runtime into in-memory `AudioStreamWAV`
 resources (16-bit mono PCM, 22,050 Hz, peak-limited to 0.70), so there are no

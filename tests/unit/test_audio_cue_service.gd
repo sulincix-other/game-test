@@ -398,6 +398,7 @@ func test_combat_hit_under_attack_and_combat_layer() -> void:
 	assert_greater(service.get_music_director().get_combat_gain(), 0.0, "repeated activity holds the combat layer up")
 	EventBus.publish(&"combat_hit", {"attacker_id": 10, "target_id": 20, "damage": 7.0})
 	assert_eq(service.get_played_count(AudioCueService.CUE_UNDER_ATTACK), 1, "own attacks do not trigger under-attack")
+	service.advance(0.1)
 	EventBus.publish(&"combat_hit", {"attacker_id": 20, "target_id": 10, "damage": 3.0})
 	assert_eq(service.get_played_count(AudioCueService.CUE_UNDER_ATTACK), 2, "alert returns after the cooldown")
 	EventBus.publish(&"ability_cast", {"position": Vector3.ZERO})

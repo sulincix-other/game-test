@@ -60,7 +60,7 @@ const TIMBRES: Dictionary = {
 
 static var _wave_tables: Dictionary = {}
 static var _sine_table: PackedFloat32Array = PackedFloat32Array()
-static var _noise_table: PackedFloat32Array = PackedFloat32Array()
+static var _noise_tables: Dictionary = {}
 
 
 ## Equal-temperament frequency for a MIDI note number (A4 = 69 = 440 Hz).
@@ -77,15 +77,26 @@ static func get_sine_table() -> PackedFloat32Array:
 	return _sine_table
 
 
-## Deterministic noise lookup table in [-1, 1] driven by [param seed_value].
+## Deterministic, zero-mean noise lookup table in [-1, 1] keyed by
+## [param seed_value] (one cached table per seed; identical seeds reproduce
+## identical bytes regardless of which other tracks were synthesized first).
 static func get_noise_table(seed_value: int) -> PackedFloat32Array:
-	if _noise_table.is_empty():
-		var rng := RandomNumberGenerator.new()
-		rng.seed = seed_value
-		_noise_table.resize(NOISE_TABLE_SIZE)
-		for index: int in range(NOISE_TABLE_SIZE):
-			_noise_table[index] = rng.randf_range(-1.0, 1.0)
-	return _noise_table
+	if _noise_tables.has(seed_value):
+		return _noise_tables[seed_value] as PackedFloat32Array
+	var table: PackedFloat32Array = PackedFloat32Array()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	table.resize(NOISE_TABLE_SIZE)
+	var mean: float = 0.0
+	for index: int in range(NOISE_TABLE_SIZE):
+		var value: float = rng.randf_range(-1.0, 1.0)
+		table[index] = value
+		mean += value
+	mean /= float(NOISE_TABLE_SIZE)
+	for index: int in range(NOISE_TABLE_SIZE):
+		table[index] = table[index] - mean
+	_noise_tables[seed_value] = table
+	return table
 
 
 ## Normalized harmonic wavetable for a timbre key (lazily cached).
@@ -115,7 +126,7 @@ static func get_wave_table(timbre: StringName) -> PackedFloat32Array:
 static func clear_tables() -> void:
 	_wave_tables.clear()
 	_sine_table = PackedFloat32Array()
-	_noise_table = PackedFloat32Array()
+	_noise_tables.clear()
 
 
 ## Adds one enveloped wavetable note into [param buffer]. Looped buffers wrap
@@ -280,6 +291,9 @@ static func finalize_stream(
 			buffer[frame] = buffer[frame] * float(frames - 1 - frame) / float(fade_out_frames)
 	var peak: float = 0.0
 	for frame: int in range(frames):
+		# Defensive: a non-finite generator sample must never poison the PCM.
+		if not is_finite(buffer[frame]):
+			buffer[frame] = 0.0
 		peak = maxf(peak, absf(buffer[frame]))
 	var scale: float = clampf(peak_limit, 0.0, 0.99) / peak if peak > 0.0 else 0.0
 	var data: PackedByteArray = PackedByteArray()
@@ -375,6 +389,52 @@ static func measure_stream(stream: AudioStreamWAV) -> Dictionary:
 	result["last_sample"] = previous
 	result["zero_crossings"] = zero_crossings
 	result["zero_cross_rate"] = float(zero_crossings) / maxf(float(frames) / rate, 0.001)
+	return result
+
+
+## Decodes a 16-bit mono PCM stream into normalized float samples in [-1, 1].
+static func decode_stream(stream: AudioStreamWAV) -> PackedFloat32Array:
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	if stream == null:
+		return samples
+	var data: PackedByteArray = stream.data
+	var frames: int = data.size() / BYTES_PER_SAMPLE
+	samples.resize(frames)
+	for frame: int in range(frames):
+		samples[frame] = float(data.decode_s16(frame * BYTES_PER_SAMPLE)) / 32768.0
+	return samples
+
+
+## Measures a pre-finalize generator buffer: non-finite sample count, peak,
+## RMS and loop seam step (last sample -> first sample).
+static func measure_buffer(buffer: PackedFloat32Array) -> Dictionary:
+	var frames: int = buffer.size()
+	var result: Dictionary = {
+		"frames": frames, "non_finite": 0, "peak": 0.0, "rms": 0.0,
+		"seam_step": 0.0, "max_step": 0.0,
+	}
+	if frames <= 0:
+		return result
+	var non_finite: int = 0
+	var peak: float = 0.0
+	var sum_sq: float = 0.0
+	var max_step: float = 0.0
+	var previous: float = 0.0
+	for frame: int in range(frames):
+		var value: float = buffer[frame]
+		if not is_finite(value):
+			non_finite += 1
+			continue
+		if frame > 0:
+			max_step = maxf(max_step, absf(value - previous))
+		previous = value
+		peak = maxf(peak, absf(value))
+		sum_sq += value * value
+	result["non_finite"] = non_finite
+	result["peak"] = peak
+	result["rms"] = sqrt(sum_sq / float(frames))
+	result["max_step"] = max_step
+	result["seam_step"] = absf(buffer[0] - previous) if is_finite(buffer[0]) else 0.0
 	return result
 
 

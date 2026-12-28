@@ -291,16 +291,16 @@ static func get_stream(bed_id: StringName) -> AudioStreamWAV:
 	return _stream_cache[cache_key] as AudioStreamWAV
 
 
-## Synthesizes [param bed_id] from scratch (deterministic per seed). Unknown
-## ids return null.
-static func synthesize_bed(bed_id: StringName, seed_value: int = -1) -> AudioStreamWAV:
+## Renders the raw pre-finalize float buffer for [param bed_id] (finite-sample
+## verification and analysis; unknown ids return an empty buffer).
+static func render_bed_buffer(bed_id: StringName, seed_value: int = -1) -> PackedFloat32Array:
+	var buffer: PackedFloat32Array = PackedFloat32Array()
 	if not AMBIENCE_SPECS.has(bed_id):
-		return null
+		return buffer
 	var spec: Dictionary = AMBIENCE_SPECS[bed_id] as Dictionary
 	if seed_value < 0:
 		seed_value = int(spec.get("seed", 0))
 	var frames: int = maxi(int(round(float(spec.get("length_seconds", 8.0)) * SR)), 1)
-	var buffer: PackedFloat32Array = PackedFloat32Array()
 	buffer.resize(frames)
 	match bed_id:
 		BED_WIND:
@@ -309,12 +309,34 @@ static func synthesize_bed(bed_id: StringName, seed_value: int = -1) -> AudioStr
 			_render_water(buffer, seed_value)
 		BED_FIRE:
 			_render_fire(buffer, seed_value)
+	return buffer
+
+
+## Synthesizes [param bed_id] from scratch (deterministic per seed). Unknown
+## ids return null.
+static func synthesize_bed(bed_id: StringName, seed_value: int = -1) -> AudioStreamWAV:
+	if not AMBIENCE_SPECS.has(bed_id):
+		return null
+	var buffer: PackedFloat32Array = render_bed_buffer(bed_id, seed_value)
 	return ProceduralAudioSynth.finalize_stream(buffer, true, ProceduralAudioSynth.PEAK_LIMIT)
 
 
 ## Objective measurements for a bed's cached stream.
 static func measure_bed(bed_id: StringName) -> Dictionary:
 	return ProceduralAudioSynth.measure_stream(get_stream(bed_id))
+
+
+## Crossfades the first [param fade_frames] of a loop with the continuation
+## rendered just past the loop end, so the last sample flows exactly into the
+## wrapped first sample (noise beds otherwise have an arbitrary phase jump).
+static func _fold_seam(buffer: PackedFloat32Array, extended: PackedFloat32Array, fade_frames: int) -> void:
+	var frames: int = buffer.size()
+	var fade: int = mini(maxi(fade_frames, 0), frames)
+	for index: int in range(fade):
+		var weight: float = float(index) / float(maxi(fade, 1))
+		buffer[index] = extended[index] * weight + extended[frames + index] * (1.0 - weight)
+	for index: int in range(fade, frames):
+		buffer[index] = extended[index]
 
 
 ## Wind + birdsong loop: filtered gusting noise bed with sparse chirps.
@@ -327,8 +349,11 @@ static func _render_wind(buffer: PackedFloat32Array, seed_value: int) -> void:
 	var low_a: float = 0.0
 	var low_b: float = 0.0
 	var pre_roll: int = 3000
+	var fade_frames: int = maxi(int(round(0.05 * SR)), 1)
+	var extended: PackedFloat32Array = PackedFloat32Array()
+	extended.resize(frames + fade_frames)
 	var noise_index: int = 0
-	for step_index: int in range(pre_roll + frames):
+	for step_index: int in range(pre_roll + frames + fade_frames):
 		var index: int = step_index - pre_roll
 		var phase_index: int = ((index % frames) + frames) % frames
 		var lfo: int = int(float(phase_index) * float(TABLE_SIZE) / float(frames))
@@ -337,8 +362,9 @@ static func _render_wind(buffer: PackedFloat32Array, seed_value: int) -> void:
 		noise_index += 1
 		low_a += alpha_low * (raw - low_a)
 		low_b += alpha_high * (low_a - low_b)
-		if index >= 0:
-			buffer[index] = low_b * gust * 5.2
+		if index >= 0 and index < extended.size():
+			extended[index] = low_b * gust * 5.2
+	_fold_seam(buffer, extended, fade_frames)
 	# Sparse bird chirps (2-3 syllables each) spread around the loop.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 17
@@ -390,8 +416,11 @@ static func _render_water(buffer: PackedFloat32Array, seed_value: int) -> void:
 	var body_b: float = 0.0
 	var hiss_low: float = 0.0
 	var pre_roll: int = 3000
+	var fade_frames: int = maxi(int(round(0.05 * SR)), 1)
+	var extended: PackedFloat32Array = PackedFloat32Array()
+	extended.resize(frames + fade_frames)
 	var noise_index: int = 0
-	for step_index: int in range(pre_roll + frames):
+	for step_index: int in range(pre_roll + frames + fade_frames):
 		var index: int = step_index - pre_roll
 		var phase_index: int = ((index % frames) + frames) % frames
 		var lfo: int = int(float(phase_index) * float(TABLE_SIZE) / float(frames))
@@ -403,8 +432,9 @@ static func _render_water(buffer: PackedFloat32Array, seed_value: int) -> void:
 		body_b += alpha_body * (body_a - body_b)
 		hiss_low += alpha_hiss * (raw - hiss_low)
 		var hiss_band: float = raw - hiss_low
-		if index >= 0:
-			buffer[index] = body_b * 2.6 * swell + hiss_band * 0.4 * swell * swell
+		if index >= 0 and index < extended.size():
+			extended[index] = body_b * 2.6 * swell + hiss_band * 0.4 * swell * swell
+	_fold_seam(buffer, extended, fade_frames)
 
 
 ## Campfire loop: low burn rumble, soft airy hiss and deterministic pops.
@@ -417,16 +447,20 @@ static func _render_fire(buffer: PackedFloat32Array, seed_value: int) -> void:
 	var rumble_b: float = 0.0
 	var air_low: float = 0.0
 	var pre_roll: int = 3000
+	var fade_frames: int = maxi(int(round(0.05 * SR)), 1)
+	var extended: PackedFloat32Array = PackedFloat32Array()
+	extended.resize(frames + fade_frames)
 	var noise_index: int = 0
-	for step_index: int in range(pre_roll + frames):
+	for step_index: int in range(pre_roll + frames + fade_frames):
 		var index: int = step_index - pre_roll
 		var raw: float = noise[noise_index % NOISE_SIZE]
 		noise_index += 1
 		rumble_a += alpha_rumble * (raw - rumble_a)
 		rumble_b += alpha_rumble * (rumble_a - rumble_b)
 		air_low += alpha_air * (raw - air_low)
-		if index >= 0:
-			buffer[index] = rumble_b * 5.0 + (raw - air_low) * 0.16
+		if index >= 0 and index < extended.size():
+			extended[index] = rumble_b * 5.0 + (raw - air_low) * 0.16
+	_fold_seam(buffer, extended, fade_frames)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 29
 	for pop_index: int in range(30):

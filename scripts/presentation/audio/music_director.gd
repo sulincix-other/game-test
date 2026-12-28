@@ -535,6 +535,21 @@ static func get_stream(track_id: StringName) -> AudioStreamWAV:
 	return _stream_cache[cache_key] as AudioStreamWAV
 
 
+## Renders the raw pre-finalize float buffer for [param track_id] (finite-sample
+## verification and analysis; unknown ids return an empty buffer).
+static func render_track_buffer(track_id: StringName, seed_value: int = -1) -> PackedFloat32Array:
+	var buffer: PackedFloat32Array = PackedFloat32Array()
+	if not TRACK_SPECS.has(track_id):
+		return buffer
+	var spec: Dictionary = TRACK_SPECS[track_id] as Dictionary
+	if seed_value < 0:
+		seed_value = int(spec.get("seed", 0))
+	var frames: int = maxi(int(round(float(spec.get("length_seconds", 1.0)) * float(ProceduralAudioSynth.SAMPLE_RATE))), 1)
+	buffer.resize(frames)
+	MusicTrackRenderer.render(buffer, track_id, spec, seed_value)
+	return buffer
+
+
 ## Synthesizes [param track_id] from scratch. Deterministic: identical
 ## (track_id, seed_value) pairs always produce identical PCM bytes. Unknown
 ## ids return null.
@@ -542,13 +557,8 @@ static func synthesize_track(track_id: StringName, seed_value: int = -1) -> Audi
 	if not TRACK_SPECS.has(track_id):
 		return null
 	var spec: Dictionary = TRACK_SPECS[track_id] as Dictionary
-	if seed_value < 0:
-		seed_value = int(spec.get("seed", 0))
 	var looped: bool = bool(spec.get("loop", false))
-	var frames: int = maxi(int(round(float(spec.get("length_seconds", 1.0)) * float(ProceduralAudioSynth.SAMPLE_RATE))), 1)
-	var buffer: PackedFloat32Array = PackedFloat32Array()
-	buffer.resize(frames)
-	MusicTrackRenderer.render(buffer, track_id, spec, seed_value)
+	var buffer: PackedFloat32Array = render_track_buffer(track_id, seed_value)
 	var fade_out: float = 0.18
 	if track_id == TRACK_DEFEAT:
 		fade_out = 0.35
