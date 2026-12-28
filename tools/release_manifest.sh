@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Generates build/release/SHA256SUMS and build/release/BUILD_INFO.txt for the
-# three exported Wars of Zurna release artifacts.
+# exported Wars of Zurna release artifacts.
 #
 # Usage: tools/release_manifest.sh [output_dir]
 #   output_dir defaults to <project>/build/release.
 # Required artifacts (produced by tools/export_all.sh):
 #   build/WarsOfZurna.x86_64  build/WarsOfZurnaServer.x86_64  build/WarsOfZurna.exe
+# Optional artifacts included in the manifest when present:
+#   build/WarsOfZurna-web.zip (Web export bundle) and the Android APK
+#   (build/android/WarsOfZurna.apk release, else WarsOfZurna-debug.apk debug).
 #
 # Checksum paths in SHA256SUMS are relative to build/ so they can be verified
 # with:  (cd build && sha256sum -c release/SHA256SUMS)
@@ -66,9 +69,32 @@ DATE_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 mkdir -p "$OUT_DIR"
 rm -f "$OUT_DIR/SHA256SUMS" "$OUT_DIR/BUILD_INFO.txt"
 
+EXTRA_ARTIFACTS=()
+if [ -s "$BUILD_DIR/WarsOfZurna-web.zip" ]; then
+	EXTRA_ARTIFACTS+=("WarsOfZurna-web.zip")
+fi
+ANDROID_NOTE="not built"
+if [ -s "$BUILD_DIR/android/WarsOfZurna.apk" ]; then
+	EXTRA_ARTIFACTS+=("android/WarsOfZurna.apk")
+	ANDROID_NOTE="release APK (owner-signed)"
+elif [ -s "$BUILD_DIR/android/WarsOfZurna-debug.apk" ]; then
+	EXTRA_ARTIFACTS+=("android/WarsOfZurna-debug.apk")
+	ANDROID_NOTE="debug APK (test-signed with debug keystore)"
+fi
+WEB_NOTE="not built"
+if [ -s "$BUILD_DIR/WarsOfZurna-web.zip" ]; then
+	WEB_NOTE="present (single-threaded WebGL bundle)"
+fi
+
 TMP_SUMS="$OUT_DIR/.SHA256SUMS.tmp"
 : >"$TMP_SUMS"
 for name in "${ARTIFACTS[@]}"; do
+	(
+		cd "$BUILD_DIR"
+		"${HASH_CMD[@]}" "$name"
+	) >>"$TMP_SUMS"
+done
+for name in "${EXTRA_ARTIFACTS[@]}"; do
 	(
 		cd "$BUILD_DIR"
 		"${HASH_CMD[@]}" "$name"
@@ -88,9 +114,15 @@ mv "$TMP_SUMS" "$OUT_DIR/SHA256SUMS"
 		bytes="$(wc -c <"$BUILD_DIR/$name" | tr -d ' ')"
 		printf '  %s %s bytes\n' "$name" "$bytes"
 	done
+	for name in "${EXTRA_ARTIFACTS[@]}"; do
+		bytes="$(wc -c <"$BUILD_DIR/$name" | tr -d ' ')"
+		printf '  %s %s bytes\n' "$name" "$bytes"
+	done
+	printf 'web_build: %s\n' "$WEB_NOTE"
+	printf 'android_build: %s\n' "$ANDROID_NOTE"
 	printf 'checksums_file: release/SHA256SUMS\n'
 	printf 'verify: (cd build && sha256sum -c release/SHA256SUMS)\n'
-	printf 'note: unsigned portable release build; Windows runtime smoke is not run on Linux.\n'
+	printf 'note: unsigned portable release build (desktop); Windows runtime smoke is not run on Linux; web/android builds are test artifacts unless verified per docs/integration/web_android_crossplay.md.\n'
 } >"$OUT_DIR/BUILD_INFO.txt"
 
 printf 'OK manifest: %s\n' "$OUT_DIR/SHA256SUMS"

@@ -380,6 +380,7 @@ func _handoff_to_network_match_scene() -> void:
 	_transition_to_match = true
 	DedicatedConnectionState.address = _client.get_address()
 	DedicatedConnectionState.port = _client.get_port()
+	DedicatedConnectionState.transport = _client.get_transport()
 	DedicatedConnectionState.player_name = _client.get_player_name()
 	DedicatedConnectionState.server_name = _client.get_server_name()
 	NetworkSkirmishMatch.remember_handoff(_room_state, _client.get_local_slot(), _client.get_reconnect_token())
@@ -884,6 +885,7 @@ func _leave_to_browser() -> void:
 			_client.request_leave_room()
 		DedicatedConnectionState.address = _client.get_address()
 		DedicatedConnectionState.port = _client.get_port()
+		DedicatedConnectionState.transport = _client.get_transport()
 		DedicatedConnectionState.player_name = _client.get_player_name()
 	DedicatedConnectionState.room_state = {}
 	DedicatedConnectionState.room_id = ""

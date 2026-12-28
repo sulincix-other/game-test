@@ -24,6 +24,9 @@ const DEFAULT_KICK_COOLDOWN_SECONDS: float = 3.0
 const MAX_KICK_COOLDOWN_SECONDS: float = 60.0
 
 var port: int = DEFAULT_PORT
+## Transport used by the dedicated listener: "websocket" (default, TCP) or
+## "enet" (optional desktop/LAN UDP). Normalized by [method sanitize].
+var transport: String = NetworkTransport.DEFAULT_TRANSPORT
 var max_rooms: int = DEFAULT_MAX_ROOMS
 var max_players_per_room: int = MAX_PLAYERS_PER_ROOM
 var default_room_name: String = DEFAULT_ROOM_NAME
@@ -40,6 +43,7 @@ var kick_rejoin_cooldown_seconds: float = DEFAULT_KICK_COOLDOWN_SECONDS
 ## Clamps every field into its supported range and normalizes text fields.
 func sanitize() -> void:
 	port = clampi(port, MIN_PORT, MAX_PORT)
+	transport = NetworkTransport.normalize_transport(transport, NetworkTransport.DEFAULT_TRANSPORT)
 	max_rooms = clampi(max_rooms, MIN_ROOMS, MAX_ROOMS)
 	max_players_per_room = clampi(max_players_per_room, MIN_PLAYERS_PER_ROOM, MAX_PLAYERS_PER_ROOM)
 	default_room_name = sanitize_label(default_room_name, DEFAULT_ROOM_NAME)
@@ -66,6 +70,7 @@ static func is_dedicated_server_requested(args: PackedStringArray) -> bool:
 ## ignored; invalid values fall back to defaults so the server always boots.
 static func from_user_args(args: PackedStringArray) -> DedicatedServerConfig:
 	var config := DedicatedServerConfig.new()
+	config.transport = NetworkTransport.default_transport()
 	var env_grace: String = OS.get_environment(ENV_RECONNECT_GRACE).strip_edges()
 	if not env_grace.is_empty():
 		config.reconnect_grace_seconds = ReconnectPolicy.sanitize_grace_seconds(_parse_float_or(env_grace, 0.0))
@@ -89,6 +94,11 @@ static func from_user_args(args: PackedStringArray) -> DedicatedServerConfig:
 				if not has_inline:
 					index += 1
 				config.port = _parse_int_or(raw_port, DEFAULT_PORT)
+			"--transport":
+				var raw_transport: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.transport = NetworkTransport.normalize_transport(raw_transport, NetworkTransport.DEFAULT_TRANSPORT)
 			"--max-rooms":
 				var raw_rooms: String = value if has_inline else _next_value(args, index)
 				if not has_inline:

@@ -1,11 +1,13 @@
 extends SceneTree
-## Headless server process for the skirmish room / network match ENet tests.
+## Headless server process for the skirmish room / network match cross-play
+## transport tests (WebSocket TCP default, ENet UDP when `--transport=enet`).
 ##
 ## Loads the real `res://scenes/server/dedicated_server.tscn` and passes every
-## user arg (`--port=`, `--max-rooms=`, `--ready-file=`) through to
-## DedicatedServerConfig. Prints `MARKER dedicated_ready port=<p>` once the
-## ENet listener is bound, then idles process frames until the shell kills the
-## process (or MAX_LIFETIME_SECONDS elapses).
+## user arg (`--port=`, `--max-rooms=`, `--ready-file=`, `--transport=`) through
+## to DedicatedServerConfig. Prints `MARKER dedicated_ready port=<p>` and
+## `MARKER dedicated_transport transport=<t>` once the listener is bound, then
+## idles process frames until the shell kills the process (or
+## MAX_LIFETIME_SECONDS elapses).
 
 const SCENE_PATH: String = "res://scenes/server/dedicated_server.tscn"
 const MAX_LIFETIME_SECONDS: float = 120.0
@@ -40,6 +42,7 @@ func _run() -> void:
 		_server.get_config().max_rooms,
 		OS.get_process_id(),
 	])
+	print("MARKER dedicated_transport transport=%s" % _server.get_transport())
 	var started_msec: int = Time.get_ticks_msec()
 	var last_report_msec: int = started_msec
 	while true:

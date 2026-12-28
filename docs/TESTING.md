@@ -45,16 +45,24 @@ tools/release_manifest.sh
 (cd build && sha256sum -c release/SHA256SUMS)
 SMOKE_REBUILD=0 tools/release_smoke.sh
 
-# 7. Real multi-process ENet tests (not discovered by run_tests.gd)
-bash /home/a/test/game/tests/multiplayer/run_dedicated_server_test.sh
-bash /home/a/test/game/tests/multiplayer/run_dedicated_reconnect_test.sh
-bash /home/a/test/game/tests/multiplayer/run_chat_network_test.sh
+# 7. Real multi-process cross-play transport tests (not discovered by run_tests.gd)
+#    Default transport is WebSocket TCP; set SKIRMISH_TEST_TRANSPORT=enet or
+#    NET_MATCH_TEST_TRANSPORT=enet to exercise optional ENet UDP.
 bash /home/a/test/game/tests/multiplayer/run_skirmish_room_test.sh
 bash /home/a/test/game/tests/multiplayer/run_network_skirmish_match_test.sh
 
-# 8. Run the game (interactive)
+# 8. Cross-platform builds (WebGL + Android debug APK) — working-tree wave docs/integration/web_android_crossplay.md
+bash tools/export_web.sh
+JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/android-sdk bash tools/export_android.sh   # debug APK (--release needs owner keystore env)
+python3 -m http.server 8080 --directory build/web    # open http://localhost:8080/ in a browser (headless screenshot smoke: see integration doc)
+# Android emulator: adb install -r build/android/WarsOfZurna-debug.apk; adb shell monkey -p com.warsofzurna.game -c android.intent.category.LAUNCHER 1
+
+# 9. Run the game (interactive)
 /home/a/test/Godot_v4.8-stable_linux.x86_64 --path /home/a/test/game
 ```
+
+- **Cross-play/default WebSocket wave (2026-12-28):** targeted suites added/updated: `tests/unit/test_network_transport.gd` (4 tests), `tests/integration/test_network_touch_controls.gd` (2 tests), updated `tests/unit/test_release_config.gd` (12 tests incl. Web/Android presets + project settings) and `tests/unit/test_dedicated_server_config.gd` (6 tests); real multi-process WS match E2E `run_network_skirmish_match_test.sh` PASS (alpha 59 / beta 51 checks) and optional-ENet `run_skirmish_room_test.sh` PASS (alpha 45 / beta 50 / gamma 23 checks). Exact logs/results/screenshots: `docs/integration/web_android_crossplay.md`. Some older `run_dedicated_*`/`run_chat_network_test.sh` references in historical docs may no longer exist in this Skirmish-only tree; use `ls tests/multiplayer/`.
+- **Transport note:** `run_skirmish_room_test.sh` and `run_network_skirmish_match_test.sh` now print `transport=<websocket|enet>` markers; WebSocket is the default for server and native clients (`--transport=enet` / `WARS_OF_ZURNA_TRANSPORT=enet` for optional ENet). The real match-scene hand-off over optional ENet has a pre-existing failure (reproduced at baseline HEAD); WebSocket passes.
 
 - `res://tests/run_tests.gd` runs headless without a window/renderer/audio device. It discovers `tests/unit/test_*.gd` and `tests/integration/test_*.gd` (alphabetical), runs every `test_*` method through `reset_test_state` → `before_each` → test → `after_each` → `cleanup_root_nodes`, prints per-test results and totals, prints `RESULT: PASSED`/`RESULT: FAILED`, and exits non-zero on any failure or load error. It does **not** discover `tests/multiplayer/`.
 - `res://tests/run_suites.gd` runs only the `SUITES="res://...,res://..."` suites (or `TEST_SUITES`) with the same lifecycle and optional `TEST_FILTER` method selection (handy for targeted checks during concurrent work).
@@ -70,7 +78,7 @@ bash /home/a/test/game/tests/multiplayer/run_network_skirmish_match_test.sh
 - Historical snapshots: duel-removal validation (2026-12-27) observed 168 suites / 1214 tests; TEST-CI fast gate observed `SUITES: 102 tests, 0 failed` on its fast unit subset; release-export verification observed targeted `test_release_config` + `test_main_menu` green; wave commits (COMMAND-LAYER, PERF-4X, SECURITY, LOBBY-UX, VISUAL-FIX-UI/WORLD-HUD, VISUAL-REGRESSION-FIX, NET-PARITY, BALANCE-LOOP-4X, REPAIR-CANCEL, BALANCE-FIX-AI) recorded targeted PASS runs per `docs/integration/*.md`. Treat these as historical, not current proof.
 - When a suite fails for a file owned by another active agent, report it as a known in-flight failure with file/line; do not weaken assertions or claim completion.
 - **Known test-isolation leak (historical):** `test_integrated_command_menu.gd` immediately before `test_nation_select.gd` could leave the root content-scale at 1280×720 and fail the latter's layout assertion; run `test_nation_select` alone/with its own group if triaging. Fix belongs to the owning HUD/test files.
-- **Windows runtime** is never exercised by headless Linux checks (`docs/RELEASE_CHECKLIST.md` records this as a release gap, not a pass). `.github/workflows/release.yml` contains an advisory `windows-latest` runtime smoke job (`continue-on-error`, untested locally).
+- **Windows runtime** is never exercised by headless Linux checks (`docs/RELEASE_CHECKLIST.md` records this as a release gap, not a pass). `.github/workflows/release.yml` contains an advisory `windows-latest` runtime smoke job (`continue-on-error`, untested locally). Web was smoke-rendered in headless Chrome (main menu only, no automated browser click-through join) and Android was smoke-tested as a debug-signed x86_64 emulator APK (no physical ARM64 device, no owner-signed release APK/AAB); see `docs/integration/web_android_crossplay.md`.
 
 ## Headless test coverage today (representative areas)
 

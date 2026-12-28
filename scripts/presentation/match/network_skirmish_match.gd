@@ -34,6 +34,7 @@ var _presenter: NetworkMatchPresenter = null
 var _hud_world: NetworkHudWorld = null
 var _hud_presenter: NetworkHudPresenter = null
 var _input: NetworkMatchInput = null
+var _touch: NetworkMatchTouch = null
 var _chat: NetworkMatchChat = null
 var _menu: NetworkMatchMenu = null
 var _hud_glue: NetworkMatchHudGlue = null
@@ -81,6 +82,8 @@ func _ready() -> void:
 	_input.name = "NetInput"
 	_input.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(_input)
+	_touch = NetworkMatchTouch.new()
+	_touch.setup(self, _input, _camera_rig, Callable(self, "_is_touch_world_interactive"))
 	_client = DedicatedRoomClient.new()
 	_client.configure(_bridge)
 	_skirmish = SkirmishRoomClient.new()
@@ -437,8 +440,8 @@ func _sync_input_state() -> void:
 		and not is_reconnecting()
 	)
 	_input.set_input_enabled(enabled)
-	if _chat != null:
-		_chat.notify_changed()
+	if not enabled and _touch != null: _touch.cancel_gesture()
+	if _chat != null: _chat.notify_changed()
 
 
 # --- Server mirror handlers ----------------------------------------------------
@@ -661,8 +664,8 @@ func notify_menu_state_changed(open: bool) -> void:
 	_hud.set_input_blocked(open)
 	if open:
 		_input.set_input_enabled(false)
-		if _input.is_placing():
-			_input.cancel_placement()
+		if _touch != null: _touch.cancel_gesture()
+		if _input.is_placing(): _input.cancel_placement()
 		_sync_input_state()
 	else:
 		_sync_input_state()
@@ -837,6 +840,22 @@ func get_presenter() -> NetworkMatchPresenter:
 
 func get_input() -> NetworkMatchInput:
 	return _input
+
+
+## Touch-first RTS gesture layer (long-press/two-finger command, pinch, pan).
+func get_touch_controls() -> SkirmishTouchControls:
+	return _touch.get_controls() if _touch != null else null
+
+
+## Extra gate for world touch gestures: match-over/reconnect/AI states, pause/settings menu and Help/Inspect modals.
+func _is_touch_world_interactive() -> bool:
+	if _match_over or _terminal_kind != &"" or _paused_for_reconnect or _reconnect_failed or _local_ai_takeover:
+		return false
+	if _menu != null and _menu.is_open():
+		return false
+	if _hud != null and _hud.is_help_open():
+		return false
+	return not (is_inside_tree() and get_tree().paused)
 
 
 func get_hud() -> SkirmishHud:

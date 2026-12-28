@@ -3,16 +3,21 @@ extends RefCounted
 ## Tiny static hand-off between the online room scenes (browser, skirmish
 ## lobby and network match).
 ##
-## The ENet peer lives on the SceneTree's MultiplayerAPI, so it survives a
+## The multiplayer peer ([NetworkTransport]: WebSocket by default, optional
+## ENet) lives on the SceneTree's MultiplayerAPI, so it survives a
 ## `change_scene_to_file`; this state only carries the lobby/room context the
 ## next scene needs to resume without reconnecting or re-joining.
 
 const DEFAULT_ADDRESS: String = "127.0.0.1"
 const DEFAULT_PORT: int = 7000
 const DEFAULT_PLAYER_NAME: String = "Player"
+const DEFAULT_TRANSPORT: String = NetworkTransport.DEFAULT_TRANSPORT
 
 static var address: String = DEFAULT_ADDRESS
 static var port: int = DEFAULT_PORT
+## Transport chosen for the active/next connection (persisted across scene
+## hand-offs so reconnect dials the same protocol). Web always resolves ws.
+static var transport: String = NetworkTransport.default_transport()
 static var player_name: String = DEFAULT_PLAYER_NAME
 static var server_name: String = ""
 static var room_id: String = ""
@@ -28,6 +33,7 @@ static var reconnect_token: String = ""
 static func reset() -> void:
 	address = DEFAULT_ADDRESS
 	port = DEFAULT_PORT
+	transport = NetworkTransport.default_transport()
 	player_name = DEFAULT_PLAYER_NAME
 	server_name = ""
 	room_id = ""

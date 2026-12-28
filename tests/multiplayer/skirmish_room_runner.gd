@@ -1,5 +1,6 @@
 extends SceneTree
-## Headless ENet clients for tests/multiplayer/run_skirmish_room_test.sh.
+## Headless cross-play transport clients (WebSocket TCP default, ENet UDP when
+## WARS_OF_ZURNA_TRANSPORT=enet) for tests/multiplayer/run_skirmish_room_test.sh.
 ##
 ## Drives real [DedicatedServerBridge], [DedicatedRoomClient] and
 ## [SkirmishRoomClient] instances against the real dedicated server process
@@ -85,13 +86,14 @@ func _run() -> void:
 	)
 	_check(welcomed, "connected and welcomed")
 	if welcomed:
+		print("MARKER %s TRANSPORT %s" % [_role, _room_client.get_transport()])
 		if _role == "alpha":
 			await _run_alpha()
 		elif _role == "beta":
 			await _run_beta()
 		else:
 			await _run_gamma()
-	# Stagger client exits so the server handles each ENet disconnect cleanly
+	# Stagger client exits so the server handles each transport disconnect cleanly
 	# (gamma stays longest so the server's final room-list broadcast has no
 	# already-closed peer targets).
 	await _wait_ms(3200 if _role == "gamma" else (1800 if _role == "alpha" else 600))

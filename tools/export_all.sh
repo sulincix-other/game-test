@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Exports every Wars of Zurna release artifact into build/.
 #
-# Usage: tools/export_all.sh [linux] [windows] [server]
-#   With no arguments exports all three presets. Individual targets:
+# Usage: tools/export_all.sh [linux] [windows] [server] [web] [android]
+#   With no arguments exports all five presets. Individual targets:
 #   linux -> build/WarsOfZurna.x86_64, windows -> build/WarsOfZurna.exe,
-#   server -> build/WarsOfZurnaServer.x86_64.
-# Env: GODOT_BIN, PROJECT_DIR, BF_SKIP_IMPORT=1 (skip headless --import).
+#   server -> build/WarsOfZurnaServer.x86_64,
+#   web -> build/web/index.html (+ build/WarsOfZurna-web.zip),
+#   android -> build/android/WarsOfZurna-debug.apk (test-signed debug APK).
+# Env: GODOT_BIN, PROJECT_DIR, BF_SKIP_IMPORT=1 (skip headless --import),
+#      JAVA_HOME, ANDROID_HOME (Android toolchain for the android target).
 # Exit: 0 all requested targets exported | 1 a target failed |
 #       2 tool/config error | 3 matching export templates missing (nothing exported).
 set -euo pipefail
@@ -16,7 +19,7 @@ source "$SCRIPT_DIR/export_common.sh"
 
 TARGETS=("$@")
 if [ "${#TARGETS[@]}" -eq 0 ]; then
-	TARGETS=(linux windows server)
+	TARGETS=(linux windows server web android)
 fi
 
 REQUIRED_TEMPLATES=()
@@ -32,8 +35,14 @@ for target in "${TARGETS[@]}"; do
 		server)
 			REQUIRED_TEMPLATES+=(linux_release.x86_64 linux_debug.x86_64)
 			;;
+		web)
+			REQUIRED_TEMPLATES+=(web_release.zip web_debug.zip web_nothreads_release.zip web_nothreads_debug.zip)
+			;;
+		android)
+			REQUIRED_TEMPLATES+=(android_debug.apk android_release.apk)
+			;;
 		*)
-			bf_err "ERROR: unknown export target '$target' (expected: linux, windows, server)"
+			bf_err "ERROR: unknown export target '$target' (expected: linux, windows, server, web, android)"
 			exit "$BF_EXIT_USAGE"
 			;;
 	esac
@@ -66,6 +75,8 @@ if [ "$FAILED" -eq 0 ]; then
 			linux) bf_print_artifact "build/WarsOfZurna.x86_64" ;;
 			windows) bf_print_artifact "build/WarsOfZurna.exe" ;;
 			server) bf_print_artifact "build/WarsOfZurnaServer.x86_64" ;;
+			web) bf_print_artifact "build/web/index.html"; bf_print_artifact "build/WarsOfZurna-web.zip" ;;
+			android) bf_print_artifact "build/android/WarsOfZurna-debug.apk" ;;
 		esac
 	done
 	bf_log "All requested exports succeeded. Next: tools/release_manifest.sh (checksums) and tools/release_smoke.sh"

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Real multi-process ENet test for skirmish rooms on the dedicated server.
+# Real multi-process cross-play transport test for skirmish rooms on the
+# dedicated server (WebSocket TCP default; set SKIRMISH_TEST_TRANSPORT=enet to
+# verify the optional ENet UDP transport).
 #
 # Launches a headless dedicated server (scenes/server/dedicated_server.tscn via
-# dedicated_server_runner.gd) and two headless client processes
+# dedicated_server_runner.gd) and three headless client processes
 # (skirmish_room_runner.gd) that drive the real DedicatedServerBridge,
-# DedicatedRoomClient and SkirmishRoomClient over ENet without UI scenes:
+# DedicatedRoomClient and SkirmishRoomClient over WebSocket without UI scenes:
 #   alpha - creates the room, expands it to map size four, sets seed/teams/
 #           nations, adds one AI seat and closes slot 4, readies, enters the
 #           match, trains a Worker, receives snapshots/events and the forfeit
@@ -15,7 +17,8 @@
 #
 # Usage: tests/multiplayer/run_skirmish_room_test.sh [port]
 # Env: SKIRMISH_TEST_PORT (default 47870), SKIRMISH_TEST_LOG_DIR,
-#      GODOT_BIN, SKIRMISH_TEST_ADDRESS (default 127.0.0.1).
+#      SKIRMISH_TEST_TRANSPORT (websocket default | enet), GODOT_BIN,
+#      SKIRMISH_TEST_ADDRESS (default 127.0.0.1).
 # Exits 0 only when every process passes and all logs are free of engine errors.
 set -u
 
@@ -24,6 +27,11 @@ PROJECT_DIR="${PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
 PORT="${1:-${SKIRMISH_TEST_PORT:-47870}}"
 MAX_ROOMS="${SKIRMISH_TEST_MAX_ROOMS:-3}"
 ADDRESS="${SKIRMISH_TEST_ADDRESS:-127.0.0.1}"
+TRANSPORT="${SKIRMISH_TEST_TRANSPORT:-${WARS_OF_ZURNA_TRANSPORT:-websocket}}"
+case "$TRANSPORT" in
+	enet|udp) TRANSPORT="enet" ;;
+	*) TRANSPORT="websocket" ;;
+esac
 LOG_DIR="${SKIRMISH_TEST_LOG_DIR:-$(mktemp -d /tmp/opencode/skirmish_room_test.XXXXXX)}"
 SERVER_RUNNER="res://tests/multiplayer/dedicated_server_runner.gd"
 CLIENT_RUNNER="res://tests/multiplayer/skirmish_room_runner.gd"
@@ -61,20 +69,20 @@ LAUNCHED_PID=""
 # launch_client <role> <log> -> background client, pid stored in LAUNCHED_PID.
 launch_client() {
 	local role="$1" log="$2"
-	"$GODOT_BIN" --headless --path "$PROJECT_DIR" --script "$CLIENT_RUNNER" -- \
+	WARS_OF_ZURNA_TRANSPORT="$TRANSPORT" "$GODOT_BIN" --headless --path "$PROJECT_DIR" --script "$CLIENT_RUNNER" -- \
 		--role="$role" --address="$ADDRESS" --port="$PORT" >"$log" 2>&1 &
 	LAUNCHED_PID=$!
 }
 
-echo "== Skirmish rooms ENet test =="
+echo "== Skirmish rooms cross-play transport test ($TRANSPORT) =="
 echo "godot: $GODOT_BIN"
 echo "project: $PROJECT_DIR"
-echo "endpoint: $ADDRESS:$PORT | max_rooms: $MAX_ROOMS"
+echo "endpoint: $ADDRESS:$PORT | transport: $TRANSPORT | max_rooms: $MAX_ROOMS"
 echo "logs: $LOG_DIR"
 
 "$GODOT_BIN" --headless --path "$PROJECT_DIR" --script "$SERVER_RUNNER" -- \
 	--role=server --address="$ADDRESS" --port="$PORT" --max-rooms="$MAX_ROOMS" \
-	--ready-file="$READY_FILE" >"$SERVER_LOG" 2>&1 &
+	--transport="$TRANSPORT" --ready-file="$READY_FILE" >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 if ! wait_for_marker_or_exit "$SERVER_LOG" "MARKER dedicated_ready port=$PORT" "$SERVER_PID" 150; then
 	echo "MARKER shell FAIL server did not become ready"
@@ -173,6 +181,9 @@ if [ "$GAMMA_EXIT" != "0" ]; then echo "MARKER shell FAIL gamma exit code $GAMMA
 if ! grep -q "MARKER dedicated_ready port=$PORT max_rooms=$MAX_ROOMS" "$SERVER_LOG"; then
 	echo "MARKER shell FAIL server missing dedicated_ready marker"; STATUS=1
 fi
+if ! grep -q "MARKER dedicated_transport transport=$TRANSPORT" "$SERVER_LOG"; then
+	echo "MARKER shell FAIL server did not bind transport $TRANSPORT"; STATUS=1
+fi
 if [ "$(tr -d '\n' <"$READY_FILE" 2>/dev/null)" != "ready port=$PORT max_rooms=$MAX_ROOMS" ]; then
 	echo "MARKER shell FAIL ready file content mismatch"; STATUS=1
 fi
@@ -188,6 +199,9 @@ for role in alpha beta gamma; do
 	fi
 	if ! grep -q "MARKER $role IN_MATCH" "$LOG_DIR/$role.log" 2>/dev/null; then
 		echo "MARKER shell FAIL missing $role IN_MATCH marker"; STATUS=1
+	fi
+	if ! grep -q "MARKER $role TRANSPORT $TRANSPORT" "$LOG_DIR/$role.log" 2>/dev/null; then
+		echo "MARKER shell FAIL $role did not connect over transport $TRANSPORT"; STATUS=1
 	fi
 done
 if ! grep -q "MARKER alpha RESULT winner=1 team=1" "$ALPHA_LOG" 2>/dev/null; then

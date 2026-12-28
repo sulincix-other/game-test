@@ -1,10 +1,11 @@
 extends SceneTree
-## Headless ENet E2E for the networked skirmish match scene.
+## Headless cross-play transport E2E for the networked skirmish match scene
+## (WebSocket TCP default, ENet UDP when WARS_OF_ZURNA_TRANSPORT=enet).
 ##
 ## Each process first drives the real lobby protocol (real DedicatedServerBridge,
 ## DedicatedRoomClient, SkirmishRoomClient) against the dedicated server, then
 ## hands the live room context to the real `network_skirmish_match.tscn` scene
-## (adopting the persistent ENet peer, exactly like SkirmishLobby's handoff):
+## (adopting the persistent transport peer, exactly like SkirmishLobby's handoff):
 ##   alpha - hosts room-1, configures four seats/seed 4242/two teams/fog on/
 ##           heroes on/territory on/AI slot 3/closed slot 4, readies; in the
 ##           scene selects its worker, moves/gathers, trains via the SHARED
@@ -79,11 +80,12 @@ func _run() -> void:
 	)
 	_check(welcomed, "connected and welcomed")
 	if welcomed:
+		print("MARKER %s TRANSPORT %s" % [_role, _room_client.get_transport()])
 		if _role == "alpha":
 			await _run_lobby_alpha()
 		else:
 			await _run_lobby_beta()
-	# Stagger client exits so the server handles each ENet disconnect cleanly.
+	# Stagger client exits so the server handles each transport disconnect cleanly.
 	await _wait_ms(1800 if _role == "alpha" else 600)
 	if _match != null and is_instance_valid(_match):
 		_match.queue_free()
@@ -243,6 +245,7 @@ func _start_match_scene() -> void:
 	var local_slot: int = _skirmish.get_local_slot()
 	DedicatedConnectionState.address = _room_client.get_address()
 	DedicatedConnectionState.port = _room_client.get_port()
+	DedicatedConnectionState.transport = _room_client.get_transport()
 	DedicatedConnectionState.player_name = _room_client.get_player_name()
 	DedicatedConnectionState.server_name = _room_client.get_server_name()
 	NetworkSkirmishMatch.remember_handoff(room_state, local_slot, _room_client.get_reconnect_token())
@@ -293,6 +296,10 @@ func _start_match_scene() -> void:
 			_match.get_local_slot(), _match.get_client().get_phase(), str(_scene_skirmish.is_in_match()),
 			_scene_skirmish.get_viewer_slot(), str(_scene_skirmish.get_sync_stats()),
 			str(_match.get_bridge().is_connected_client()), str(_match.is_reconnecting()),
+		])
+		print("MARKER %s BOOT_ERROR last_error='%s' code='%s' adopted=%s" % [
+			_role, _match.get_client().get_last_error(), String(_match.get_client().get_last_error_code()),
+			str(_match.get_client().get_local_peer_id()),
 		])
 	_check(DedicatedConnectionState.local_slot == local_slot, "handoff kept the 2-8 seat slot")
 	if booted:

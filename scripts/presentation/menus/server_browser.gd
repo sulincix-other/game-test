@@ -528,9 +528,12 @@ func _on_connect_pressed() -> void:
 	DedicatedConnectionState.address = address
 	DedicatedConnectionState.port = port
 	DedicatedConnectionState.player_name = player_name
+	DedicatedConnectionState.transport = NetworkTransport.resolve_transport(DedicatedConnectionState.transport)
 	DedicatedConnectionState.connected_before_scene_change = false
 	var error: Error = _client.connect_to_server(address, port, player_name)
-	if error != OK:
+	if error == OK:
+		DedicatedConnectionState.transport = _client.get_transport()
+	else:
 		_shown_error = _client.get_last_error()
 	_refresh_view()
 
@@ -622,10 +625,14 @@ func _go_to_lobby(action: String, room_id: String, room_name: String) -> bool:
 		return false
 	_shown_error = ""
 	SkirmishLobby.prepare_launch(action, String(params["address"]), int(params["port"]), String(params["player_name"]), room_name, room_id)
+	var chosen_transport: String = String(DedicatedConnectionState.transport)
+	if _client != null and _client.get_phase() != DedicatedRoomClient.Phase.DISCONNECTED:
+		chosen_transport = _client.get_transport()
 	DedicatedConnectionState.reset()
 	DedicatedConnectionState.address = String(params["address"])
 	DedicatedConnectionState.port = int(params["port"])
 	DedicatedConnectionState.player_name = String(params["player_name"])
+	DedicatedConnectionState.transport = NetworkTransport.resolve_transport(chosen_transport)
 	if _client != null and _client.get_phase() != DedicatedRoomClient.Phase.DISCONNECTED:
 		_client.disconnect_from_server()
 	navigation_requested.emit(LOBBY_SCENE_PATH)
@@ -678,7 +685,10 @@ func _refresh_view() -> void:
 		var label: String = _client.get_server_name()
 		if label.is_empty():
 			label = "Dedicated Server"
-		_server_label.text = "%s  ·  %s:%d" % [label, _client.get_address(), _client.get_port()]
+		_server_label.text = "%s  ·  %s:%d  ·  %s" % [
+			label, _client.get_address(), _client.get_port(),
+			NetworkTransport.transport_label(_client.get_transport()),
+		]
 	else:
 		_server_label.text = "Not connected"
 	_status_label.text = _status_text_for(phase)

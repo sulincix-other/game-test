@@ -39,7 +39,7 @@ const HINT_TEXT_COLOR: Color = Color(0.945, 0.925, 0.875, 0.96)
 
 static var _hint_shown_this_session: bool = false
 
-var _input_controller: SkirmishInputController = null
+var _input_controller: TouchCommandController = null
 var _camera_rig: RtsCameraController = null
 var _interactive_check: Callable = Callable()
 var _configured: bool = false
@@ -106,12 +106,12 @@ func _notification(what: int) -> void:
 		cancel_gesture()
 
 
-## Binds the layer to the match's input controller and RTS camera rig.
+## Binds the layer to a [TouchCommandController] (local or networked input) and RTS camera rig.
 ## [param interactive_check] is an optional extra gate (false while menus or
 ## modal HUD overlays are open); commands-disabled already blocks pause, hero
 ## mode and match-over.
 func configure(
-	input_controller: SkirmishInputController,
+	input_controller: TouchCommandController,
 	camera_rig: RtsCameraController,
 	interactive_check: Callable = Callable()
 ) -> void:

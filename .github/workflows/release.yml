@@ -26,9 +26,9 @@ env:
 
 jobs:
   release-export:
-    name: Release export (Linux + Windows + server, checksums)
+    name: Release export (Linux + Windows + server + Web + Android debug, checksums)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -45,7 +45,7 @@ jobs:
           "$binary" --version
           echo "GODOT_BIN=$binary" >> "$GITHUB_ENV"
 
-      - name: Install 4.8.stable export templates (Linux + Windows, required)
+      - name: Install 4.8.stable export templates (Linux + Windows + Web + Android, required)
         shell: bash
         run: |
           set -euo pipefail
@@ -62,14 +62,36 @@ jobs:
             "templates/windows_debug_x86_64.exe" \
             "templates/windows_release_x86_64_console.exe" \
             "templates/windows_debug_x86_64_console.exe" \
+            "templates/web_release.zip" \
+            "templates/web_debug.zip" \
+            "templates/web_nothreads_release.zip" \
+            "templates/web_nothreads_debug.zip" \
+            "templates/android_debug.apk" \
+            "templates/android_release.apk" \
             -d "$dest"
           chmod +x "$dest/linux_release.x86_64" "$dest/linux_debug.x86_64"
           test "$(tr -d '\r\n' < "$dest/version.txt")" = "4.8.stable"
 
-      - name: Bash syntax check for export/release scripts
-        run: bash -n tools/export_common.sh tools/export_all.sh tools/export_linux.sh tools/export_windows.sh tools/export_dedicated_server.sh tools/release_manifest.sh tools/release_smoke.sh tools/start_dedicated_server.sh tools/run_fast_checks.sh
+      - name: Set up JDK 17 (Android debug APK export)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
 
-      - name: Export Linux, Windows and dedicated-server release artifacts
+      - name: Configure Android SDK from the runner image (unverified hosted assumption)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_HOME:-}" ] && [ -d /usr/local/lib/android/sdk ]; then
+            echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+            echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          fi
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+
+      - name: Bash syntax check for export/release scripts
+        run: bash -n tools/export_common.sh tools/export_all.sh tools/export_linux.sh tools/export_windows.sh tools/export_dedicated_server.sh tools/export_web.sh tools/export_android.sh tools/release_manifest.sh tools/release_smoke.sh tools/start_dedicated_server.sh tools/run_fast_checks.sh
+
+      - name: Export Linux, Windows, server, Web and Android (debug APK) artifacts
         shell: bash
         env:
           WARS_OF_ZURNA_BUILD_COMMIT: ${{ github.sha }}
@@ -87,7 +109,10 @@ jobs:
 
       - name: Record artifact formats
         shell: bash
-        run: file build/WarsOfZurna.x86_64 build/WarsOfZurnaServer.x86_64 build/WarsOfZurna.exe
+        run: |
+          file build/WarsOfZurna.x86_64 build/WarsOfZurnaServer.x86_64 build/WarsOfZurna.exe
+          file build/WarsOfZurna-web.zip build/android/WarsOfZurna-debug.apk
+          ls -l build/web build/android
 
       - name: Upload release artifacts, checksums and manifest
         uses: actions/upload-artifact@v4
@@ -97,10 +122,17 @@ jobs:
             build/WarsOfZurna.x86_64
             build/WarsOfZurnaServer.x86_64
             build/WarsOfZurna.exe
+            build/WarsOfZurna-web.zip
+            build/web/index.html
+            build/web/index.wasm
+            build/web/index.pck
+            build/android/WarsOfZurna-debug.apk
             build/release/SHA256SUMS
             build/release/BUILD_INFO.txt
           if-no-files-found: error
           retention-days: 14
+          # NOTE: Android debug APK is test-signed with a generated debug keystore;
+          # release APK owner signing / Play Store publishing is not configured.
 
       - name: Upload export logs
         if: always()

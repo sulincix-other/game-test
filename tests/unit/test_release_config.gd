@@ -1,11 +1,12 @@
 extends "res://tests/framework/test_case.gd"
 ## Release readiness configuration checks (scorecard category 18).
 ##
-## Verifies export_presets.cfg (three presets, platforms, outputs, filters),
-## tools/export_*.sh + tools/release_smoke.sh (existence, executable bit, bash -n
-## syntax, preset/path consistency), BuildInfo metadata, .gitignore coverage and
-## release documentation. No test needs network access or installed export
-## templates; template availability is checked by the export scripts (exit 3).
+## Verifies export_presets.cfg (five presets: Linux, Windows, dedicated server,
+## Web and Android), tools/export_*.sh + tools/release_smoke.sh (existence,
+## executable bit, bash -n syntax, preset/path consistency), mobile/Web project
+## settings, BuildInfo metadata, .gitignore coverage and release documentation.
+## No test needs network access or installed export templates; template
+## availability is checked by the export scripts (exit 3).
 
 const PRESETS_PATH: String = "res://export_presets.cfg"
 const LINUX_PRESET: String = "Linux Client"
@@ -14,6 +15,13 @@ const SERVER_PRESET: String = "Linux Dedicated Server"
 const LINUX_OUTPUT: String = "build/WarsOfZurna.x86_64"
 const WINDOWS_OUTPUT: String = "build/WarsOfZurna.exe"
 const SERVER_OUTPUT: String = "build/WarsOfZurnaServer.x86_64"
+const WEB_PRESET: String = "Web"
+const ANDROID_PRESET: String = "Android"
+const WEB_OUTPUT: String = "build/web/index.html"
+const WEB_ZIP_OUTPUT: String = "build/WarsOfZurna-web.zip"
+const ANDROID_OUTPUT: String = "build/android/WarsOfZurna.apk"
+const ANDROID_DEBUG_OUTPUT: String = "build/android/WarsOfZurna-debug.apk"
+const ANDROID_PACKAGE: String = "com.warsofzurna.game"
 const MAIN_MENU_SCENE: String = "res://scenes/menus/main_menu.tscn"
 const DEDICATED_SERVER_SCENE: String = "res://scenes/server/dedicated_server.tscn"
 const EXPECTED_VERSION: String = "1.0.0"
@@ -26,6 +34,8 @@ const EXPORT_SCRIPTS: Array[String] = [
 	"res://tools/export_linux.sh",
 	"res://tools/export_windows.sh",
 	"res://tools/export_dedicated_server.sh",
+	"res://tools/export_web.sh",
+	"res://tools/export_android.sh",
 	"res://tools/export_all.sh",
 	"res://tools/release_smoke.sh",
 ]
@@ -66,14 +76,16 @@ func _find_preset_section(presets: ConfigFile, preset_name: String) -> String:
 
 func _preset_specs() -> Array[Dictionary]:
 	var specs: Array[Dictionary] = [
-		{"name": LINUX_PRESET, "platform": "Linux", "path": LINUX_OUTPUT, "runnable": true, "dedicated": false, "features": ""},
-		{"name": WINDOWS_PRESET, "platform": "Windows Desktop", "path": WINDOWS_OUTPUT, "runnable": false, "dedicated": false, "features": ""},
-		{"name": SERVER_PRESET, "platform": "Linux", "path": SERVER_OUTPUT, "runnable": false, "dedicated": true, "features": "dedicated_server"},
+		{"name": LINUX_PRESET, "platform": "Linux", "path": LINUX_OUTPUT, "runnable": true, "dedicated": false, "features": "", "desktop": true},
+		{"name": WINDOWS_PRESET, "platform": "Windows Desktop", "path": WINDOWS_OUTPUT, "runnable": false, "dedicated": false, "features": "", "desktop": true},
+		{"name": SERVER_PRESET, "platform": "Linux", "path": SERVER_OUTPUT, "runnable": false, "dedicated": true, "features": "dedicated_server", "desktop": true},
+		{"name": WEB_PRESET, "platform": "Web", "path": WEB_OUTPUT, "runnable": true, "dedicated": false, "features": "", "desktop": false},
+		{"name": ANDROID_PRESET, "platform": "Android", "path": ANDROID_OUTPUT, "runnable": true, "dedicated": false, "features": "", "desktop": false},
 	]
 	return specs
 
 
-func test_export_presets_define_three_valid_presets() -> void:
+func test_export_presets_define_five_valid_presets() -> void:
 	var presets: ConfigFile = ConfigFile.new()
 	var error: Error = presets.load(PRESETS_PATH)
 	assert_eq(error, OK, "export_presets.cfg must parse")
@@ -84,9 +96,9 @@ func test_export_presets_define_three_valid_presets() -> void:
 		if raw_section.begins_with("preset.") and not raw_section.ends_with(".options"):
 			names.append(str(presets.get_value(raw_section, "name", "")))
 	names.sort()
-	var expected_names: Array[String] = [LINUX_PRESET, SERVER_PRESET, WINDOWS_PRESET]
+	var expected_names: Array[String] = [LINUX_PRESET, SERVER_PRESET, WINDOWS_PRESET, WEB_PRESET, ANDROID_PRESET]
 	expected_names.sort()
-	assert_eq(names, expected_names, "export_presets.cfg must define exactly the three release presets")
+	assert_eq(names, expected_names, "export_presets.cfg must define exactly the five release presets")
 
 	for spec: Dictionary in _preset_specs():
 		var preset_name: String = String(spec["name"])
@@ -106,8 +118,6 @@ func test_export_presets_define_three_valid_presets() -> void:
 		assert_eq(presets.get_value(section, "script_export_mode", -1), 2, "%s script_export_mode" % preset_name)
 		assert_eq(presets.get_value(section, "encrypt_pck", true), false, "%s encrypt_pck" % preset_name)
 		assert_eq(presets.get_value(section, "encrypt_directory", true), false, "%s encrypt_directory" % preset_name)
-		assert_eq(presets.get_value(options, "binary_format/architecture", ""), "x86_64", "%s architecture" % preset_name)
-		assert_eq(presets.get_value(options, "binary_format/embed_pck", false), true, "%s embed_pck" % preset_name)
 		assert_eq(presets.get_value(options, "custom_template/debug", "x"), "", "%s uses built-in debug template" % preset_name)
 		assert_eq(presets.get_value(options, "custom_template/release", "x"), "", "%s uses built-in release template" % preset_name)
 		assert_false(presets.has_section_key(options, "application/run/main_scene"),
@@ -120,6 +130,10 @@ func test_export_presets_define_three_valid_presets() -> void:
 			for kept: String in REQUIRED_KEPT_PREFIXES:
 				assert_false(excluded.begins_with(kept), "%s exclude_filter must not exclude '%s'" % [preset_name, excluded])
 
+		if bool(spec["desktop"]):
+			assert_eq(presets.get_value(options, "binary_format/architecture", ""), "x86_64", "%s architecture" % preset_name)
+			assert_eq(presets.get_value(options, "binary_format/embed_pck", false), true, "%s embed_pck" % preset_name)
+
 		if preset_name == WINDOWS_PRESET:
 			assert_eq(presets.get_value(options, "application/modify_resources", true), false,
 				"Windows preset exports deterministically without rcedit")
@@ -127,6 +141,45 @@ func test_export_presets_define_three_valid_presets() -> void:
 			assert_eq(presets.get_value(options, "application/file_version", ""), EXPECTED_WINDOWS_VERSION, "Windows file_version")
 			assert_eq(presets.get_value(options, "application/product_version", ""), EXPECTED_WINDOWS_VERSION, "Windows product_version")
 			assert_true(not String(presets.get_value(options, "application/file_description", "")).is_empty(), "Windows file_description")
+		elif preset_name == WEB_PRESET:
+			assert_eq(presets.get_value(options, "variant/thread_support", true), false, "Web single-threaded (no COOP/COEP requirement)")
+			assert_eq(presets.get_value(options, "variant/extensions_support", true), false, "Web GDExtension support off")
+			assert_eq(presets.get_value(options, "vram_texture_compression/for_desktop", false), true, "Web desktop VRAM compression on")
+			assert_eq(presets.get_value(options, "vram_texture_compression/for_mobile", true), false, "Web mobile VRAM compression off")
+			assert_eq(presets.get_value(options, "html/canvas_resize_policy", -1), 2, "Web canvas resize policy")
+			assert_eq(presets.get_value(options, "html/focus_canvas_on_start", false), true, "Web focus canvas on start")
+			assert_eq(presets.get_value(options, "html/experimental_virtual_keyboard", false), true, "Web virtual keyboard helper")
+			assert_eq(presets.get_value(options, "html/export_icon", false), true, "Web icon export")
+			assert_eq(presets.get_value(options, "progressive_web_app/enabled", true), false, "Web PWA disabled")
+		elif preset_name == ANDROID_PRESET:
+			assert_eq(presets.get_value(options, "gradle_build/use_gradle_build", true), false, "Android uses prebuilt APK template")
+			assert_eq(presets.get_value(options, "architectures/arm64-v8a", false), true, "Android arm64-v8a enabled")
+			assert_eq(presets.get_value(options, "architectures/armeabi-v7a", true), false, "Android 32-bit ARM disabled")
+			assert_eq(presets.get_value(options, "architectures/x86_64", false), true, "Android x86_64 enabled (emulator)")
+			assert_eq(presets.get_value(options, "version/code", 0), 1, "Android version code")
+			assert_eq(presets.get_value(options, "version/name", ""), EXPECTED_VERSION, "Android version name")
+			assert_eq(presets.get_value(options, "package/unique_name", ""), ANDROID_PACKAGE, "Android package id")
+			assert_eq(presets.get_value(options, "package/name", ""), "Wars of Zurna", "Android app label")
+			assert_eq(presets.get_value(options, "package/signed", false), true, "Android APK signed")
+			assert_eq(presets.get_value(options, "screen/immersive_mode", false), true, "Android immersive mode")
+			assert_eq(presets.get_value(options, "permissions/internet", false), true, "Android INTERNET permission")
+
+
+func test_mobile_and_web_project_settings() -> void:
+	assert_eq(ProjectSettings.get_setting("input_devices/pointing/emulate_mouse_from_touch", false), true,
+		"touch emulates mouse for single-finger selection/drag and HUD clicks")
+	assert_eq(ProjectSettings.get_setting("input_devices/pointing/emulate_touch_from_mouse", true), false,
+		"mouse input must not synthesize touches")
+	assert_eq(ProjectSettings.get_setting("display/window/handheld/orientation", -1), 0,
+		"handheld orientation is landscape (0)")
+	assert_eq(ProjectSettings.get_setting("display/window/energy_saving/keep_screen_on", false), true,
+		"screen stays on during matches")
+	assert_eq(ProjectSettings.get_setting("rendering/textures/vram_compression/import_etc2_astc", false), true,
+		"ETC2/ASTC import enabled for Android export")
+	assert_eq(ProjectSettings.get_setting("rendering/renderer/rendering_method", ""), "gl_compatibility",
+		"desktop renderer stays GL Compatibility for Web/GL")
+	assert_eq(ProjectSettings.get_setting("rendering/renderer/rendering_method.mobile", ""), "gl_compatibility",
+		"mobile renderer stays GL Compatibility")
 
 
 func test_dedicated_server_and_menu_hooks_match_presets() -> void:
@@ -179,9 +232,17 @@ func test_scripts_match_presets_and_cover_export_and_smoke_flow() -> void:
 	var server_script: String = _read_text("res://tools/export_dedicated_server.sh")
 	_contains(server_script, '"Linux Dedicated Server"', "tools/export_dedicated_server.sh")
 	_contains(server_script, SERVER_OUTPUT, "tools/export_dedicated_server.sh")
+	var web_script: String = _read_text("res://tools/export_web.sh")
+	for needle: String in ["\"Web\"", WEB_OUTPUT, WEB_ZIP_OUTPUT, "web_release.zip", "web_nothreads_release.zip", "--export-release", "index.wasm", "index.pck"]:
+		_contains(web_script, needle, "tools/export_web.sh")
+	var android_script: String = _read_text("res://tools/export_android.sh")
+	for needle: String in ["\"Android\"", ANDROID_OUTPUT, ANDROID_DEBUG_OUTPUT, "android_debug.apk", "--export-debug", "--release", "GODOT_ANDROID_KEYSTORE_RELEASE", "com.warsofzurna.game", "apksigner"]:
+		_contains(android_script, needle, "tools/export_android.sh")
 	var all_script: String = _read_text("res://tools/export_all.sh")
-	_contains(all_script, "TARGETS=(linux windows server)", "tools/export_all.sh")
+	_contains(all_script, "TARGETS=(linux windows server web android)", "tools/export_all.sh")
 	_contains(all_script, "export_dedicated_server.sh", "tools/export_all.sh")
+	_contains(all_script, "web) bf_print_artifact", "tools/export_all.sh (web summary)")
+	_contains(all_script, "android) bf_print_artifact", "tools/export_all.sh (android summary)")
 	var smoke: String = _read_text("res://tools/release_smoke.sh")
 	for needle: String in [
 		"--quit-after", "ready port=", "listening port=", "bf_export_pack", "export_linux.sh",
@@ -254,7 +315,7 @@ func test_gitignore_covers_build_outputs() -> void:
 			patterns.append(line)
 	for pattern: String in [".godot/", "build/", "*.pck", "WarsOfZurna.x86_64", "WarsOfZurnaServer.x86_64", "WarsOfZurna.exe"]:
 		assert_true(patterns.has(pattern), ".gitignore must list '%s'" % pattern)
-	for output_rel: String in [LINUX_OUTPUT, WINDOWS_OUTPUT, SERVER_OUTPUT]:
+	for output_rel: String in [LINUX_OUTPUT, WINDOWS_OUTPUT, SERVER_OUTPUT, WEB_OUTPUT, WEB_ZIP_OUTPUT, ANDROID_OUTPUT, ANDROID_DEBUG_OUTPUT]:
 		assert_true(output_rel.begins_with("build/"), "artifact %s must stay inside ignored build/" % output_rel)
 
 
@@ -297,6 +358,7 @@ func test_release_manifest_script_is_executable_and_checksum_ready() -> void:
 	for needle: String in [
 		"set -euo pipefail", "SHA256SUMS", "BUILD_INFO.txt", "sha256sum", "shasum -a 256",
 		"WarsOfZurna.x86_64", "WarsOfZurnaServer.x86_64", "WarsOfZurna.exe",
+		"WarsOfZurna-web.zip", "WarsOfZurna-debug.apk", "android/",
 		"WARS_OF_ZURNA_BUILD_COMMIT", "sha256sum -c release/SHA256SUMS", "unsigned portable release build",
 	]:
 		_contains(script, needle, "tools/release_manifest.sh")
@@ -310,7 +372,9 @@ func test_release_workflow_defines_export_checksums_and_smoke_jobs() -> void:
 	for needle: String in [
 		"name: Release", "workflow_dispatch", "tags:", "v*", "release-export", "linux-server-smoke",
 		"windows-smoke", "Godot 4.8 stable", "4.8-stable", "windows_release_x86_64.exe",
-		"tools/export_all.sh", "tools/release_manifest.sh", "sha256sum -c release/SHA256SUMS",
+		"web_nothreads_release.zip", "android_debug.apk", "tools/export_web.sh", "tools/export_android.sh",
+		"setup-java@v4", "WarsOfZurna-web.zip", "build/web/index.wasm", "tools/export_all.sh",
+		"tools/release_manifest.sh", "sha256sum -c release/SHA256SUMS",
 		"actions/upload-artifact@v4", "actions/download-artifact@v4", "wars-of-zurna-release",
 		"build/WarsOfZurna.x86_64", "build/WarsOfZurnaServer.x86_64", "build/WarsOfZurna.exe",
 		"build/release/SHA256SUMS", "build/release/BUILD_INFO.txt",

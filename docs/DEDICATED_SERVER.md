@@ -1,7 +1,9 @@
 # Dedicated Headless Server & Online Rooms
 
 Wars of Zurna ships a headless dedicated-server mode plus online rooms: a server
-process with no player slot accepts ENet clients, publishes a room browser, and
+process with no player slot accepts clients over **WebSocket TCP by default**
+(shared by WebGL/Web, Android and desktop clients; optional ENet UDP for
+desktop/LAN via `--transport=enet`), publishes a room browser, and
 runs independent authoritative skirmish rooms (2–8 seats) with settings,
 ready-up, chat, rematch, forfeit, leave, reconnect grace and server-side AI
 takeover. See [MULTIPLAYER_RECONNECT.md](MULTIPLAYER_RECONNECT.md)
@@ -35,6 +37,10 @@ READY_FILE=/tmp/wars_of_zurna_ready.txt SERVER_NAME="EU Frankfurt #1" \
 DEDICATED_RECONNECT_GRACE=90 DEDICATED_SERVER_PORT=7000 \
   DEDICATED_SERVER_MAX_ROOMS=16 tools/start_dedicated_server.sh
 
+# Optional ENet UDP LAN listener (desktop/native clients must also request enet)
+DEDICATED_SERVER_TRANSPORT=enet tools/start_dedicated_server.sh 7000 16
+# or: ... dedicated_server.tscn -- --port=7000 --transport=enet
+
 # Main-menu CLI shortcut (parsed by MainMenu, navigates to the server scene)
 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game \
   res://scenes/menus/main_menu.tscn -- \
@@ -44,16 +50,18 @@ DEDICATED_RECONNECT_GRACE=90 DEDICATED_SERVER_PORT=7000 \
 Wrapper environment overrides: `GODOT_BIN` (default
 `/home/a/test/Godot_v4.8-stable_linux.x86_64`), `PROJECT_DIR`, `READY_FILE`,
 `SERVER_NAME`, `DEDICATED_SERVER_VERBOSE`, `DEDICATED_SERVER_PORT`,
-`DEDICATED_SERVER_MAX_ROOMS`. Server config itself also reads
-`DEDICATED_RECONNECT_GRACE` and `DEDICATED_LOG_FILE` from the process
-environment; explicit CLI flags win over environment values.
+`DEDICATED_SERVER_MAX_ROOMS`, `DEDICATED_SERVER_TRANSPORT` (or
+`WARS_OF_ZURNA_TRANSPORT`). Server config itself also reads
+`DEDICATED_RECONNECT_GRACE`, `DEDICATED_LOG_FILE` and `WARS_OF_ZURNA_TRANSPORT`
+from the process environment; explicit CLI flags win over environment values.
 
 | Argument / env | Default | Range / notes |
 |---|---|---|
-| `--port=N` / wrapper arg / `DEDICATED_SERVER_PORT` | `7000` | `1024`–`65535`, clamped |
+| `--port=N` / wrapper arg / `DEDICATED_SERVER_PORT` | `7000` | `1024`–`65535`, clamped; WebSocket TCP by default, ENet UDP when `--transport=enet` |
+| `--transport=websocket\|enet` / `WARS_OF_ZURNA_TRANSPORT` | `websocket` | cross-play default (TCP, WebGL+Android+desktop); `enet` = optional desktop/LAN UDP; aliases `ws`/`wss`/`udp`; invalid values fall back to `websocket`; Web clients are always WebSocket |
 | `--max-rooms=N` / wrapper arg / `DEDICATED_SERVER_MAX_ROOMS` | `16` | `1`–`64`, clamped |
 | `--max-players` / `--max-players-per-room=N` | `8` | `2`–`8`, clamped; skirmish room capacity is also bounded by roster map size |
-| `--ready-file=PATH` / `READY_FILE` | none | written atomically as `ready port=<p> max_rooms=<n>\n` after ENet bind succeeds |
+| `--ready-file=PATH` / `READY_FILE` | none | written atomically as `ready port=<p> max_rooms=<n>\n` after the transport bind succeeds |
 | `--server-name=NAME` / `SERVER_NAME` | `Wars of Zurna Dedicated` | sanitized (controls/bidi stripped, ≤ 32 chars), shown in the browser |
 | `--reconnect-timeout=N` / `DEDICATED_RECONNECT_GRACE` | `60` s | clamped `5`–`300` s; in-match disconnect grace before AI takeover; explicit arg beats env |
 | `--kick-cooldown=N` | `3` s | `0`–`60` s; per-peer delay before a kicked peer may join a room again (`0` disables) |
@@ -69,8 +77,15 @@ rejected with a visible error instead of silently hosting.
 
 ## Architecture
 
+- `scripts/networking/network_transport.gd`: pure transport selection
+  (`websocket` default / `enet` optional, `WARS_OF_ZURNA_TRANSPORT`, Web forced
+  to WebSocket), address/port sanitization, `ws://host:port` URL builder and
+  peer factories used by both server and `DedicatedRoomClient` (connect +
+  auto-reconnect).
 - `scripts/networking/dedicated/dedicated_server.gd`: composition root. Creates
-  `ENetMultiplayerPeer.create_server()`, routes bridge signals to
+  the listener peer through `NetworkTransport.create_server_peer()`
+  (`WebSocketMultiplayerPeer.create_server(port, "*")` by default, ENet
+  optionally), routes bridge signals to
   `RoomRegistry`, starts/stops simulations, advances them from
   `_physics_process(delta)`, forwards snapshots/results and exposes the ops API
   below. Room lifecycle, reconnect and chat dispatch are delegated to helper
@@ -122,7 +137,7 @@ rejected with a visible error instead of silently hosting.
 
 ## Room lifecycle
 
-1. **Connect / hello.** A client opens ENet, sends `submit_hello(display_name)`
+1. **Connect / hello.** A client opens the transport (WebSocket `ws://host:port` by default, ENet when requested), sends `submit_hello(display_name)`
    and receives `lobby_welcome(peer_id, rooms, server_name)` (plus a
    `server_notice` when the server is draining). Display names are sanitized
    (controls/bidi stripped, ≤ 24 chars) and default to `"Player"`.
@@ -216,10 +231,16 @@ rejected with a visible error instead of silently hosting.
 
 ## Networking, hosting and privacy model
 
-- **Transport:** ENet over UDP, one port (default `7000/udp`). Open/forward
-  that UDP port at the firewall/router for direct internet play. Client count
-  bound: `max_rooms * max_players_per_room + 16` ENet peers (extra lobby
-  browsers).
+- **Transport:** WebSocket over TCP by default, one port (default `7000/tcp`),
+  so WebGL/Web, Android and desktop clients share one server. Open/forward TCP
+  `7000` (or put an `https`/`wss` TLS reverse proxy in front for internet play;
+  browsers block `ws://` from `https://` pages). Optional ENet UDP
+  (`--transport=enet`, default port `7000/udp`) remains for desktop/native LAN;
+  native clients select it with `WARS_OF_ZURNA_TRANSPORT=enet` or the
+  `DedicatedRoomClient.connect_to_server(..., "enet")` argument. Client count
+  bound: `max_rooms * max_players_per_room + 16` ENet peers; Godot's WebSocket
+  server has no bind-time max-clients argument, so capacity is enforced by
+  `RoomRegistry`/bridge limits instead.
 - **Hosting:** run headless under a process supervisor (systemd, tmux,
   container) on a VPS or LAN host with a fixed high port. No display/GPU/audio
   is required. Local test: `127.0.0.1:7000`; LAN: host LAN IP; the client
@@ -230,13 +251,14 @@ rejected with a visible error instead of silently hosting.
   firewall / external proxy. Reconnect tokens are 128-bit in-memory bearer
   secrets compared in constant time and never sent in room/lobby payloads,
   logs, audit entries or metrics; they are not bound to hardware/accounts and
-  travel inside ENet packets (not encrypted).
+  travel inside transport packets (not encrypted: plain `ws://` WebSocket or
+  ENet UDP).
 - **Abuse limits:** per-peer lobby (10/s), match (20/s), chat and skirmish ack
   (60/s) rate limits, bounded payloads/names/chat/room lists, strict allowlist
   sanitizers, max rooms/players per room, per-room seat ownership checks,
   host-only settings/moderation and a per-peer kicked-rejoin cooldown. There
   is no per-IP connection limit, global bandwidth quota, persistent ban list or
-  out-of-process admin API; the cooldown keys on the transient ENet peer id, so
+  out-of-process admin API; the cooldown keys on the transient transport peer id, so
   a reconnecting client gets a new id (documented residual, no fake identity).
 - **Data retention/privacy:** rooms, tokens, audit ring buffer and counters are
   memory-only and vanish on restart; the optional log file is the only
@@ -259,7 +281,8 @@ SUITES="res://tests/unit/test_room_moderation.gd,res://tests/unit/test_dedicated
 #   tests/integration/test_dedicated_reconnect_flow.gd / test_chat_relay.gd
 #   tests/integration/test_multiplayer_8seat_soak.gd (8-seat lobby/chat/commands/disconnect/forfeit)
 
-# Real multi-process ENet tests (server runner + skirmish clients):
+# Real multi-process cross-play transport tests (WebSocket TCP default; set
+# SKIRMISH_TEST_TRANSPORT=enet or NET_MATCH_TEST_TRANSPORT=enet for optional ENet):
 SKIRMISH_TEST_PORT=47870 SKIRMISH_TEST_LOG_DIR=/tmp/opencode/skirmish_logs \
   timeout 170 bash tests/multiplayer/run_skirmish_room_test.sh
 NET_MATCH_TEST_PORT=47891 NET_MATCH_TEST_LOG_DIR=/tmp/opencode/net_match_logs \
@@ -268,8 +291,8 @@ NET_MATCH_TEST_PORT=47891 NET_MATCH_TEST_LOG_DIR=/tmp/opencode/net_match_logs \
 
 ## Limitations
 
-- Transport is unauthenticated, unencrypted ENet over trusted/LAN/VPN
-  networks; no TLS, accounts, per-IP limits, persistent moderation/ban list or
+- Transport is unauthenticated, unencrypted WebSocket (TCP) by default or ENet
+  (UDP) when selected over trusted/LAN/VPN networks; no TLS, accounts, per-IP limits, persistent moderation/ban list or
   external admin console. Drain is an in-process API, not a remote RPC.
 - Moderation (kick/transfer) applies to `waiting`/`finished` rooms only; an
   in-match exit uses explicit leave/forfeit or disconnect grace + AI takeover.
@@ -285,7 +308,9 @@ NET_MATCH_TEST_PORT=47891 NET_MATCH_TEST_LOG_DIR=/tmp/opencode/net_match_logs \
 - No lag compensation/rollback; snapshots are unreliable 20 Hz with client
   interpolation and per-viewer compact fog/team filtering for skirmish rooms.
 - Windows/macOS runtime and real WAN/hosted-CI 8-seat soaks remain unverified
-  in this environment (real ENet harness covers local skirmish rooms).
+  in this environment (real multi-process WebSocket harness covers local
+  skirmish rooms and the networked match scene; ENet is covered by the
+  3-client room harness).
 
 ## Related files
 

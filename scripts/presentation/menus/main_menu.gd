@@ -11,7 +11,7 @@ extends Control
 ## Command-line shortcuts (arguments after `--`):
 ##   --skirmish [--nation=<id|random>] [--enemy-nation=<id|random>]
 ##   --gallery
-##   --dedicated-server [--port=N] [--max-rooms=M]  (routes to the headless server scene)
+##   --dedicated-server [--port=N] [--max-rooms=M] [--transport=websocket|enet]  (routes to the headless server scene)
 
 signal navigation_requested(scene_path: String)
 
@@ -310,6 +310,8 @@ static func parse_launch_args(args: PackedStringArray) -> Dictionary:
 	var max_rooms_flag_set: bool = false
 	var ready_file_flag_set: bool = false
 	var verbose_flag_set: bool = false
+	var transport_flag_set: bool = false
+	var transport_raw: String = ""
 	var port_raw: String = ""
 	var port_flag_set: bool = false
 	var nation_raw: String = ""
@@ -341,6 +343,13 @@ static func parse_launch_args(args: PackedStringArray) -> Dictionary:
 			ready_file_flag_set = true
 		elif arg == "--verbose":
 			verbose_flag_set = true
+		elif arg == "--transport" or arg.begins_with("--transport="):
+			if arg == "--transport":
+				if index + 1 >= args.size() or args[index + 1].begins_with("--"):
+					return _launch_error("Missing transport value after --transport.")
+				index += 1
+			transport_raw = args[index] if arg == "--transport" else arg.substr("--transport=".length())
+			transport_flag_set = true
 		elif arg == "--port":
 			if index + 1 >= args.size() or args[index + 1].begins_with("--"):
 				return _launch_error("Missing port value after --port.")
@@ -380,8 +389,8 @@ static func parse_launch_args(args: PackedStringArray) -> Dictionary:
 			return _launch_error("--port requires --dedicated-server.")
 		if nation_flag_set or enemy_nation_flag_set:
 			return _launch_error("--nation and --enemy-nation require --skirmish.")
-		if max_rooms_flag_set or ready_file_flag_set or verbose_flag_set:
-			return _launch_error("--max-rooms, --ready-file and --verbose require --dedicated-server.")
+		if max_rooms_flag_set or ready_file_flag_set or verbose_flag_set or transport_flag_set:
+			return _launch_error("--max-rooms, --ready-file, --verbose and --transport require --dedicated-server.")
 		return _launch_result(ACTION_NONE)
 	if action_count > 1:
 		if want_dedicated:
@@ -395,13 +404,15 @@ static func parse_launch_args(args: PackedStringArray) -> Dictionary:
 			var dedicated_port_error: String = _get_port_error(port_raw)
 			if not dedicated_port_error.is_empty():
 				return _launch_error("Invalid --port: %s" % dedicated_port_error)
-		# Port/max-rooms values are parsed and clamped by DedicatedServerConfig.
+		if transport_flag_set and NetworkTransport.normalize_transport(transport_raw, "").is_empty():
+			return _launch_error("Invalid --transport: expected websocket or enet.")
+		# Port/max-rooms/transport values are parsed and clamped by DedicatedServerConfig.
 		return _launch_result(ACTION_DEDICATED_SERVER)
 
 	if port_flag_set:
 		return _launch_error("--port requires --dedicated-server.")
-	if max_rooms_flag_set or ready_file_flag_set or verbose_flag_set:
-		return _launch_error("--max-rooms, --ready-file and --verbose require --dedicated-server.")
+	if max_rooms_flag_set or ready_file_flag_set or verbose_flag_set or transport_flag_set:
+		return _launch_error("--max-rooms, --ready-file, --verbose and --transport require --dedicated-server.")
 
 	if want_skirmish:
 		var resolved_player_nation: String = ""

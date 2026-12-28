@@ -160,6 +160,9 @@ bf_print_template_help() {
 	bf_err "      'templates/windows_release_x86_64.exe' 'templates/windows_debug_x86_64.exe' \\"
 	bf_err "      'templates/windows_release_x86_64_console.exe' 'templates/windows_debug_x86_64_console.exe' \\"
 	bf_err "      'templates/icudt_godot.dat' -d '$TEMPLATE_DIR'"
+	bf_err "    # Web + Android exports additionally need:"
+	bf_err "    #   templates/web_release.zip web_debug.zip web_nothreads_release.zip web_nothreads_debug.zip"
+	bf_err "    #   templates/android_debug.apk android_release.apk"
 	bf_err "    # templates/version.txt must contain: $TEMPLATE_VERSION"
 	bf_err "  Without templates, tools/release_smoke.sh falls back to a PCK + project-level smoke."
 }
@@ -218,17 +221,22 @@ bf_print_artifact() {
 }
 
 
-# bf_export_release <preset> <output_rel> <log_name>
-bf_export_release() {
-	local preset="$1"
-	local output_rel="$2"
-	local log_name="${3:-export}"
+# bf_export_mode <release|debug> <preset> <output_rel> <log_name>
+bf_export_mode() {
+	local mode="$1"
+	local preset="$2"
+	local output_rel="$3"
+	local log_name="${4:-export}"
+	local flag="--export-release"
+	if [ "$mode" = "debug" ]; then
+		flag="--export-debug"
+	fi
 	local output_abs="$PROJECT_DIR/$output_rel"
 	local log="$LOG_DIR/${log_name}.log"
 	mkdir -p "$(dirname "$output_abs")"
 	rm -f "$output_abs"
-	bf_log "-- exporting preset '$preset' -> $output_rel"
-	if ! "$GODOT_BIN" --headless --path "$PROJECT_DIR" --export-release "$preset" "$output_abs" >"$log" 2>&1; then
+	bf_log "-- exporting preset '$preset' ($mode) -> $output_rel"
+	if ! "$GODOT_BIN" --headless --path "$PROJECT_DIR" "$flag" "$preset" "$output_abs" >"$log" 2>&1; then
 		bf_err "ERROR: export failed for preset '$preset'. Last log lines ($log):"
 		tail -n 25 "$log" | sed 's/\x1b\[[0-9;]*m//g' >&2 || true
 		return "$BF_EXIT_FAIL"
@@ -247,6 +255,18 @@ bf_export_release() {
 	fi
 	bf_print_artifact "$output_rel"
 	return 0
+}
+
+
+# bf_export_release <preset> <output_rel> <log_name>
+bf_export_release() {
+	bf_export_mode release "$1" "$2" "${3:-export}"
+}
+
+
+# bf_export_debug <preset> <output_rel> <log_name>
+bf_export_debug() {
+	bf_export_mode debug "$1" "$2" "${3:-export_debug}"
 }
 
 

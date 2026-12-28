@@ -53,7 +53,7 @@ jobs:
             godot-import-${{ runner.os }}-
 
       - name: Bash syntax check for CI and export scripts
-        run: bash -n tools/run_fast_checks.sh tools/release_smoke.sh tools/export_common.sh tools/export_all.sh tools/export_linux.sh tools/export_windows.sh tools/export_dedicated_server.sh tools/start_dedicated_server.sh
+        run: bash -n tools/run_fast_checks.sh tools/release_smoke.sh tools/export_common.sh tools/export_all.sh tools/export_linux.sh tools/export_windows.sh tools/export_dedicated_server.sh tools/export_web.sh tools/export_android.sh tools/release_manifest.sh tools/start_dedicated_server.sh
 
       - name: Run fast checks (hygiene last)
         env:

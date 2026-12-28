@@ -6,6 +6,8 @@
 #   GODOT_BIN   Godot 4.8 binary (default /home/a/test/Godot_v4.8-stable_linux.x86_64)
 #   READY_FILE  publish `ready port=<p> max_rooms=<n>` atomically after bind
 #   SERVER_NAME display name shown in the server browser
+#   DEDICATED_SERVER_TRANSPORT  websocket (default, TCP) | enet (optional, UDP)
+#   WARS_OF_ZURNA_TRANSPORT     same value if DEDICATED_SERVER_TRANSPORT is unset
 #   PROJECT_DIR project root (defaults to the parent of this script's folder)
 set -euo pipefail
 
@@ -23,6 +25,10 @@ if [ -n "${SERVER_NAME:-}" ]; then
 fi
 if [ -n "${DEDICATED_SERVER_VERBOSE:-}" ]; then
 	ARGS+=("--verbose")
+fi
+TRANSPORT_CHOICE="${DEDICATED_SERVER_TRANSPORT:-${WARS_OF_ZURNA_TRANSPORT:-}}"
+if [ -n "$TRANSPORT_CHOICE" ]; then
+	ARGS+=("--transport=$TRANSPORT_CHOICE")
 fi
 
 exec "$GODOT_BIN" --headless --path "$PROJECT_DIR" \

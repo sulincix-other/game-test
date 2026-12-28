@@ -1,5 +1,5 @@
 class_name NetworkMatchInput
-extends Node
+extends TouchCommandController
 ## Local RTS input for the networked skirmish match: selection (click, box,
 ## shift, control groups), contextual right-click commands, build placement
 ## ghost and hotkeys. Every action is translated into a command intent through
@@ -73,6 +73,38 @@ func set_input_enabled(enabled: bool) -> void:
 
 func is_input_enabled() -> bool:
 	return _input_enabled
+
+
+# --- Touch gesture contract ([SkirmishTouchControls]) --------------------------
+
+## Live match + connected client + no HUD modal scene-tree pause.
+func are_commands_enabled() -> bool:
+	if not can_issue_commands():
+		return false
+	return not (is_inside_tree() and get_tree().paused)
+
+
+## Drops an emulated-mouse press/box-select drag without selecting or ordering.
+func cancel_pointer_press() -> void:
+	_drag_active = false
+	_drag_additive = false
+
+
+## Screen-space contextual command (long-press / two-finger tap), same as right-click.
+func handle_command(screen_position: Vector2, queued: bool = false) -> void:
+	if not are_commands_enabled():
+		return
+	if _placing:
+		if _placement_wall_line and not _wall_points.is_empty():
+			finish_wall_line()
+		else:
+			cancel_placement()
+		return
+	if _command_mode.is_active():
+		cancel_command_mode()
+		feedback.emit("Cancelled.", false)
+		return
+	_handle_right_click(screen_position, queued or Input.is_action_pressed("queue_order"))
 
 
 # --- Selection -----------------------------------------------------------------

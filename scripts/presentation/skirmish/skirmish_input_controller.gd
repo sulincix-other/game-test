@@ -1,5 +1,5 @@
 class_name SkirmishInputController
-extends Node
+extends TouchCommandController
 ## Translates skirmish mouse/keyboard world input into selection and order intents.
 ##
 ## Only `_unhandled_input` is observed, so HUD Controls that consume clicks take

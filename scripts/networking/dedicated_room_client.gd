@@ -2,8 +2,9 @@ class_name DedicatedRoomClient
 extends RefCounted
 ## Client-side state machine for one dedicated-server connection.
 ##
-## Shared by the online room scenes (browser, skirmish lobby, network match). It owns the ENet
-## client peer, sends the hello/lobby/room/intent requests through
+## Shared by the online room scenes (browser, skirmish lobby, network match). It owns the
+## transport client peer ([NetworkTransport]: WebSocket by default, optional
+## ENet), sends the hello/lobby/room/intent requests through
 ## [DedicatedServerBridge], tracks phase/rooms/room state/local slot and
 ## validates incoming room snapshots (room id + strictly increasing seq).
 ## Presentation scenes connect to the bridge signals for drawing; this helper
@@ -46,6 +47,7 @@ var _mp_signals_connected: bool = false
 var _phase: Phase = Phase.DISCONNECTED
 var _address: String = "127.0.0.1"
 var _port: int = 7000
+var _transport: String = NetworkTransport.DEFAULT_TRANSPORT
 var _player_name: String = DEFAULT_PLAYER_NAME
 var _local_peer_id: int = 0
 var _local_slot: int = 0
@@ -108,12 +110,16 @@ func configure(bridge: DedicatedServerBridge) -> void:
 	_chat.changed.connect(_on_chat_changed)
 	_chat.notice.connect(_on_chat_notice_received)
 
-## Starts a fresh ENet client connection. Returns OK on success.
-func connect_to_server(address: String, port: int, player_name: String) -> Error:
+## Starts a fresh client connection over [param requested_transport]
+## ("websocket" default, "enet" optional desktop/LAN). An empty value uses the
+## persisted [DedicatedConnectionState.transport]; Web exports always resolve
+## to WebSocket. Returns OK on success.
+func connect_to_server(address: String, port: int, player_name: String, requested_transport: String = "") -> Error:
 	if _bridge == null or _multiplayer == null:
 		return ERR_UNCONFIGURED
 	var trimmed_address: String = address.strip_edges()
-	if trimmed_address.is_empty() or trimmed_address.length() > MAX_ADDRESS_LENGTH:
+	if trimmed_address.is_empty() or trimmed_address.length() > MAX_ADDRESS_LENGTH \
+			or NetworkTransport.sanitize_address(trimmed_address).is_empty():
 		_fail_local("Enter a valid server address.")
 		return ERR_INVALID_PARAMETER
 	if port < MIN_PORT or port > MAX_PORT:
@@ -121,14 +127,21 @@ func connect_to_server(address: String, port: int, player_name: String) -> Error
 		return ERR_INVALID_PARAMETER
 	if _peer != null or _multiplayer.has_multiplayer_peer():
 		_teardown_peer()
-	var peer := ENetMultiplayerPeer.new()
-	var error: Error = peer.create_client(trimmed_address, port)
-	if error != OK:
+	var requested: String = requested_transport
+	if requested.strip_edges().is_empty():
+		requested = DedicatedConnectionState.transport
+	var resolved: String = NetworkTransport.resolve_transport(requested)
+	var host: String = NetworkTransport.sanitize_address(trimmed_address)
+	var created: Dictionary = NetworkTransport.create_client_peer(resolved, host, port)
+	var error: Error = created.get("error", ERR_CANT_CREATE) as Error
+	var peer: MultiplayerPeer = created.get("peer", null) as MultiplayerPeer
+	if error != OK or peer == null:
 		_teardown_peer()
-		_fail_local("Could not connect to %s:%d." % [trimmed_address, port])
-		return error
-	_address = trimmed_address
+		_fail_local("Could not connect to %s:%d." % [host, port])
+		return error if error != OK else ERR_CANT_CREATE
+	_address = host
 	_port = port
+	_transport = String(created.get("transport", resolved))
 	_player_name = DedicatedServerBridge.sanitize_display_name(player_name)
 	_local_peer_id = 0
 	_local_slot = 0
@@ -147,8 +160,8 @@ func connect_to_server(address: String, port: int, player_name: String) -> Error
 	state_changed.emit()
 	return OK
 
-## Adopts an already-connected ENet peer (persistent connection across scene
-## changes). Returns false when no connected client peer exists.
+## Adopts an already-connected transport peer (persistent connection across
+## scene changes). Returns false when no connected client peer exists.
 func adopt_persistent_connection(player_name: String) -> bool:
 	if _bridge == null or _multiplayer == null:
 		return false
@@ -168,6 +181,7 @@ func adopt_persistent_connection(player_name: String) -> bool:
 	var saved_port: int = DedicatedConnectionState.port
 	if saved_port >= MIN_PORT and saved_port <= MAX_PORT:
 		_port = saved_port
+	_transport = NetworkTransport.resolve_transport(DedicatedConnectionState.transport)
 	_player_name = DedicatedServerBridge.sanitize_display_name(player_name)
 	_local_peer_id = _multiplayer.get_unique_id()
 	_connect_mp_signals()
@@ -396,6 +410,10 @@ func get_address() -> String:
 
 func get_port() -> int:
 	return _port
+
+## Effective transport of the current/last connection ("websocket" or "enet").
+func get_transport() -> String:
+	return _transport
 
 func get_player_name() -> String:
 	return _player_name
@@ -868,13 +886,15 @@ func _start_reconnect_attempt() -> void:
 	if _multiplayer == null or _bridge == null:
 		return
 	_teardown_peer()
-	var peer := ENetMultiplayerPeer.new()
-	var error: Error = peer.create_client(_address, _port)
-	if error != OK:
+	var created: Dictionary = NetworkTransport.create_client_peer(_transport, _address, _port)
+	var error: Error = created.get("error", ERR_CANT_CREATE) as Error
+	var peer: MultiplayerPeer = created.get("peer", null) as MultiplayerPeer
+	if error != OK or peer == null:
 		_teardown_peer()
 		_reconnect_attempt_phase = 0
 		_reconnect_retry_timer = ReconnectPolicy.RETRY_INTERVAL_SECONDS
 		return
+	_transport = String(created.get("transport", _transport))
 	_peer = peer
 	_multiplayer.multiplayer_peer = peer
 	_connect_mp_signals()

@@ -1,6 +1,6 @@
 # Release, Export & Packaging
 
-This document covers producing, versioning, smoke-testing and publishing Wars of Zurna builds. Current version: **1.0.0** (`release`), engine **Godot 4.8 stable** (verified with `4.8.stable.official.6b1d9928d`). Release docs are synced against committed HEAD `b9aa354` (scorecard **Rev 67 — 92.8/100**, 40 categories, weighted 92.75); runtime/export/clean-clone evidence is historical `5aa0160` (2026-12-28) and was not repeated at `b9aa354` in this release-docs pass — rerun the checklist before tagging `v1.0.0`. Companion docs: [`RELEASE_NOTES_1.0.0.md`](RELEASE_NOTES_1.0.0.md), [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) (artifact matrix, checksums, CI release workflow, rollback), [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) (gate + sign-off log), [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), [`CHANGELOG.md`](CHANGELOG.md), evidence in [`integration/release_readiness.md`](integration/release_readiness.md) (historical release-engineering audit).
+This document covers producing, versioning, smoke-testing and publishing Wars of Zurna builds. Current version: **1.0.0** (`release`), engine **Godot 4.8 stable** (verified with `4.8.stable.official.6b1d9928d`). Release docs are synced against committed HEAD `b9aa354` baseline, plus uncommitted working-tree cross-platform work (Web + Android presets/scripts, WebSocket default transport, mobile touch in networked match) recorded in [`integration/web_android_crossplay.md`](integration/web_android_crossplay.md); runtime/export/clean-clone evidence for desktop is historical `5aa0160` (2026-12-28) and was not repeated at `b9aa354` in this release-docs pass — rerun the checklist before tagging `v1.0.0`. Companion docs: [`RELEASE_NOTES_1.0.0.md`](RELEASE_NOTES_1.0.0.md), [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) (artifact matrix, checksums, CI release workflow, rollback), [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) (gate + sign-off log), [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), [`CHANGELOG.md`](CHANGELOG.md), evidence in [`integration/release_readiness.md`](integration/release_readiness.md) (historical release-engineering audit).
 
 ## 1. Requirements
 
@@ -43,9 +43,11 @@ This document covers producing, versioning, smoke-testing and publishing Wars of
 |---|---|---|---|
 | `Linux Client` | `Linux` x86_64 | `build/WarsOfZurna.x86_64` | Single file, embedded PCK, runnable, main scene `res://scenes/menus/main_menu.tscn` |
 | `Windows Client` | `Windows Desktop` x86_64 | `build/WarsOfZurna.exe` | Single file, embedded PCK, `application/modify_resources=false` (no embedded icon/version resources, no `rcedit`; preset declares `file_version`/`product_version` `1.0.0.0` but Godot ignores them while resource modification is off), `runnable=false` |
-| `Linux Dedicated Server` | `Linux` x86_64 | `build/WarsOfZurnaServer.x86_64` | Single file, embedded PCK, `dedicated_server=true`, `custom_features="dedicated_server"` |
+| `Linux Dedicated Server` | `Linux` x86_64 | `build/WarsOfZurnaServer.x86_64` | Single file, embedded PCK, `dedicated_server=true`, `custom_features="dedicated_server"`; listens with WebSocket TCP by default (`--transport=enet` optional UDP) |
+| `Web` | `Web` (WebGL 2 / single-threaded) | `build/web/index.html` (+ `build/WarsOfZurna-web.zip`) | `variant/thread_support=false` (no COOP/COEP headers), `variant/extensions_support=false`, desktop VRAM compression on, mobile off, resize policy 2, focus canvas on start, experimental virtual keyboard on, icon export on, PWA off |
+| `Android` | `Android` (prebuilt APK template) | `build/android/WarsOfZurna.apk` (release) / `build/android/WarsOfZurna-debug.apk` (debug) | `gradle_build/use_gradle_build=false`, ABIs `arm64-v8a` + `x86_64`, version code 1 / name `1.0.0`, package `com.warsofzurna.game`, label `Wars of Zurna`, signed, immersive, `INTERNET` permission; landscape via `display/window/handheld/orientation=0` |
 
-Common settings: `export_filter="all_resources"`, `script_export_mode=2`, PCK encryption off, no custom templates, `binary_format/architecture="x86_64"`, `binary_format/embed_pck=true`. `exclude_filter="tests/*,docs/*,tools/*,source_archives/*,*.md,AGENTS.md,export_presets.cfg"` — tests/docs/tools/markdown are not shipped; `data/`, `scenes/`, `scripts/`, `assets/`, `project.godot`/compiled `project.binary` are kept. `application/run/main_scene` is **not** a Godot 4.8 export option; the dedicated-server build carries the `dedicated_server` feature tag and `MainMenu.apply_launch_args()` routes straight to `res://scenes/server/dedicated_server.tscn`, so its user args go directly to `DedicatedServerConfig`.
+Common settings: `export_filter="all_resources"`, `script_export_mode=2`, PCK encryption off, no custom templates; desktop presets use `binary_format/architecture="x86_64"` and `binary_format/embed_pck=true`. `exclude_filter="tests/*,docs/*,tools/*,source_archives/*,build/*,dist/*,*.md,AGENTS.md,export_presets.cfg"` — tests/docs/tools/build output/markdown are not shipped; `data/`, `scenes/`, `scripts/`, `assets/`, `project.godot`/compiled `project.binary` are kept. `project.godot` sets `config/icon="res://assets/ui/icon.svg"` (self-authored SVG) so Android/Web icons export without an engine error; mobile/Web settings: `emulate_mouse_from_touch=true`, `emulate_touch_from_mouse=false`, handheld orientation `0` (landscape), keep screen on, `import_etc2_astc=true`, renderer stays `gl_compatibility`. `application/run/main_scene` is **not** a Godot 4.8 export option; the dedicated-server build carries the `dedicated_server` feature tag and `MainMenu.apply_launch_args()` routes straight to `res://scenes/server/dedicated_server.tscn`, so its user args go directly to `DedicatedServerConfig`.
 
 ## 4. Installing matching export templates
 
@@ -61,6 +63,9 @@ unzip -j -o /tmp/Godot_v4.8-stable_export_templates.tpz \
   'templates/linux_release.x86_64' 'templates/linux_debug.x86_64' \
   'templates/windows_release_x86_64.exe' 'templates/windows_debug_x86_64.exe' \
   'templates/windows_release_x86_64_console.exe' 'templates/windows_debug_x86_64_console.exe' \
+  'templates/web_release.zip' 'templates/web_debug.zip' \
+  'templates/web_nothreads_release.zip' 'templates/web_nothreads_debug.zip' \
+  'templates/android_debug.apk' 'templates/android_release.apk' \
   -d "$DEST"
 chmod +x "$DEST/linux_release.x86_64" "$DEST/linux_debug.x86_64"
 cat "$DEST/version.txt"   # must print: 4.8.stable
@@ -73,13 +78,16 @@ cat "$DEST/version.txt"   # must print: 4.8.stable
 ## 5. Export commands, manifest & exit codes
 
 ```bash
-# Export every preset (imports once; Linux + Windows + server) -> build/
+# Export every preset (imports once; Linux + Windows + server + Web + Android debug) -> build/
 tools/export_all.sh
-# Single targets: linux | windows | server
+# Single targets: linux | windows | server | web | android
 tools/export_linux.sh
 tools/export_windows.sh
 tools/export_dedicated_server.sh
-tools/export_all.sh server
+tools/export_web.sh              # build/web/* + build/WarsOfZurna-web.zip
+JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/android-sdk tools/export_android.sh   # debug APK
+JAVA_HOME=... ANDROID_HOME=... tools/export_android.sh --release   # requires owner release keystore env; exits 2 otherwise
+tools/export_all.sh web android
 
 # Checksums + BUILD_INFO.txt -> build/release/ (version 1.0.0, label release)
 tools/release_manifest.sh
@@ -109,10 +117,22 @@ Each export script: resolves project root from its location, reads version/commi
 ./build/WarsOfZurna.x86_64 --headless --quit-after 180 -- --skirmish --nation=aurelith --enemy-nation=ironvale
 
 # Exported dedicated server (boots dedicated_server.tscn directly; user args after --)
+# Default listener: WebSocket TCP on port 7000 (shared by Web, Android and desktop clients).
 ./build/WarsOfZurnaServer.x86_64 --headless -- --port=7000 --max-rooms=16 --max-players=8 --ready-file=/tmp/wars_of_zurna_ready --verbose
+# Optional ENet UDP LAN listener (desktop/Android native clients using WARS_OF_ZURNA_TRANSPORT=enet):
+./build/WarsOfZurnaServer.x86_64 --headless -- --port=7000 --transport=enet --verbose
+
+# Web build: serve build/web over plain HTTP locally (https + wss reverse proxy for internet play)
+python3 -m http.server 8080 --directory build/web    # open http://localhost:8080/
+
+# Android debug APK (test-signed with a local debug keystore; not store-ready)
+adb install -r build/android/WarsOfZurna-debug.apk
+adb shell monkey -p com.warsofzurna.game -c android.intent.category.LAUNCHER 1
 ```
 
-Dedicated server user args (`DedicatedServerConfig`): `--port=N` (1024–65535, default 7000), `--max-rooms=M` (1–64, default 16), `--max-players=K` / `--max-players-per-room=K` (2–8, default 8), `--server-name=NAME` (≤32 sanitized), `--ready-file=PATH` (atomically writes `ready port=<p> max_rooms=<n>` after bind), `--reconnect-timeout=SECONDS` (default 60, clamped 5–300), `--kick-cooldown=SECONDS` (0–60, default 3, transient peer-id advisory), `--log-file=PATH` / `DEDICATED_LOG_FILE` (optional redacted event log), `--log-max-bytes`, `--log-max-backups`, `--verbose`. Bind failure exits 1. See `docs/DEDICATED_SERVER.md`; server hosts **skirmish rooms (2–8 seats)** reachable from **Multiplayer** browser. **1.0.0 is Skirmish-only:** legacy 1v1 duel mode/rooms and their legacy code/scenes/UI/tests are removed in the 1.0.0 productization wave.
+**Transport:** server and clients default to **WebSocket TCP** (`--transport=websocket`, env `WARS_OF_ZURNA_TRANSPORT=websocket`), so WebGL, Android and desktop clients join the same rooms. ENet UDP stays available for desktop/LAN via `--transport=enet` on the server and `WARS_OF_ZURNA_TRANSPORT=enet` on native clients; Web exports always use WebSocket. Android emulator reaches a host-run server at `10.0.2.2` (e.g. `10.0.2.2:7000`); physical devices need the host's LAN IP. See `docs/integration/web_android_crossplay.md`.
+
+Dedicated server user args (`DedicatedServerConfig`): `--port=N` (1024–65535, default 7000), `--max-rooms=M` (1–64, default 16), `--max-players=K` / `--max-players-per-room=K` (2–8, default 8), `--server-name=NAME` (≤32 sanitized), `--ready-file=PATH` (atomically writes `ready port=<p> max_rooms=<n>` after bind), `--reconnect-timeout=SECONDS` (default 60, clamped 5–300), `--transport=websocket|enet` (default `websocket`, env `WARS_OF_ZURNA_TRANSPORT` fallback), `--kick-cooldown=SECONDS` (0–60, default 3, transient peer-id advisory), `--log-file=PATH` / `DEDICATED_LOG_FILE` (optional redacted event log), `--log-max-bytes`, `--log-max-backups`, `--verbose`. Bind failure exits 1. See `docs/DEDICATED_SERVER.md`; server hosts **skirmish rooms (2–8 seats)** reachable from **Multiplayer** browser. **1.0.0 is Skirmish-only:** legacy 1v1 duel mode/rooms and their legacy code/scenes/UI/tests are removed in the 1.0.0 productization wave.
 
 **Windows artifact:** `build/WarsOfZurna.exe` is a Windows x86_64 PE32+ GUI executable (embedded PCK). Run on Windows 10/11 x86_64; user arguments use the same `--` convention. It **cannot be executed on this Linux host** (no Wine); Windows runtime verification is a separate gate (§9/§10, `release.yml` advisory job, `RELEASE_CHECKLIST.md` §6). Because `application/modify_resources=false`, the `.exe` has no embedded icon/version resource despite the preset's `1.0.0.0` metadata fields.
 
@@ -162,7 +182,9 @@ The README quick-start block uses the same clean-checkout import/boot/skirmish/d
 | Linux x86_64 client | `Linux Client` → `build/WarsOfZurna.x86_64` | Exported + headless menu/skirmish smoke **PASS** historically at `5aa0160` (2026-12-28); not rerun at `b9aa354` | **Primary supported release target**; rerun clean-checkout smoke before tagging |
 | Linux x86_64 dedicated server | `Linux Dedicated Server` → `build/WarsOfZurnaServer.x86_64` | Exported + headless ready-file/ENet bind/alive smoke **PASS** historically at `5aa0160` | **Supported for LAN/self-hosted community rooms**; no auth/TLS/per-IP limits/admin console (see `KNOWN_LIMITATIONS.md`) |
 | Windows x86_64 client | `Windows Client` → `build/WarsOfZurna.exe` | Exported with official 4.8 template; **runtime smoke NOT run locally** (no Wine/Windows host); advisory `windows-smoke` job in `release.yml` has no recorded pass | **Unsigned portable export, runtime-unverified**; do not label Windows verified before a recorded real-host/CI pass |
-| macOS | No preset | Not built | Out of scope for 1.0.0; needs macOS template, universal/arch packaging, Developer ID signing + notarization, runtime smoke |
+| WebGL/Web | `Web` → `build/web/index.html` + `build/WarsOfZurna-web.zip` | **Working-tree build produced 2026-12-28**: exported single-threaded (0 errors), served locally, main menu rendered in headless Chrome at 1600×900 and 1280×720 (WebGL 2 compatibility, no JS/WASM/script errors); browser click-through join E2E **not automated** | Web client shares the WebSocket transport default; serve over HTTPS + `wss://` reverse proxy for internet play |
+| Android (`arm64-v8a` + `x86_64`) | `Android` → debug `build/android/WarsOfZurna-debug.apk`; release `build/android/WarsOfZurna.apk` requires owner keystore | **Working-tree debug APK produced 2026-12-28** (60,676,846 B, v2/v3 debug-signed, badging verified): installed/launched on x86_64 API 35 emulator, main menu rendered in landscape and touch tap opened nation select. **No physical device test, no release-signed APK/AAB** | Debug APK is a test artifact (local debug keystore); owner release signing + Play packaging not configured; emulator software-GL logs one non-fatal SceneShader uniform-limit warning |
+| iOS / macOS | No preset | Not built | Out of scope; needs macOS/Xcode templates, signing + notarization |
 | Consoles | No preset | Not built | Out of scope; architecture does not block later porting, no SDK/certification planned |
 
 - **Windows metadata:** `application/modify_resources=false` keeps CLI exports deterministic on Linux without `rcedit`; Godot ignores other `application/*` metadata options when resource modification is off, so icon/version resources are **not** embedded even though `application/product_name`/`file_description`/`file_version`/`product_version` (`1.0.0.0`) options exist. To embed them: install `rcedit`, point Godot's `rcedit` editor setting at it, set `application/modify_resources=true` in the `Windows Client` preset options, re-export.
@@ -179,7 +201,8 @@ The README quick-start block uses the same clean-checkout import/boot/skirmish/d
 - `SMOKE_REBUILD=0` reuses whatever binaries are in `build/` (can be stale relative to HEAD); always re-export or verify checksums/export logs for a real release gate.
 - Smoke covers boot + dedicated-server bind only; it does not exercise gameplay, online room joins, Windows runtime, installer or signing.
 - Committed checkout has **419 scripts / 23 scenes / 216 `.tres` / 366 headless suites** (223 unit + 143 integration) at HEAD `b9aa354`; a fresh full-suite green run at HEAD is **not demonstrated**; hosted CI fast-gate job not observed on GitHub; balance loop has fresh **5/5 PASS** evidence after `66650da` (`docs/BALANCE_LOOP.md`/`docs/integration/balance_fix_ai.md`) but all 5 finishes are AI `request_resign` concessions (not elimination; FFA/2v2 first-resign policy caveat); other 9 archetypes/transport/garrison/command-layer AI/all 22 tech end-to-end effects untested; perf gate is opt-in and not in workflows.
-- **Not distributed with installer/signing/auto-updater/crash reporter** (explicitly deferred); macOS/consoles out of scope.
+- **Not distributed with installer/signing/auto-updater/crash reporter** (explicitly deferred); iOS/macOS/consoles out of scope.
+- **Web/Android evidence scope:** Web build was only smoke-rendered in headless Chrome (no automated browser click-through join); Android evidence is an x86_64 software-GL emulator debug APK (no physical ARM device, no owner-signed release APK/AAB, no Play Store); WebSocket cross-play is verified by native real-process tests over `ws://`, not a three-surface browser+phone+desktop match. WebSocket has no built-in TLS/auth: internet play needs an `https`/`wss` reverse proxy. Details/limits: [`integration/web_android_crossplay.md`](integration/web_android_crossplay.md).
 - Full product/perf/networking/testing gaps live in [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md); release summary in [`RELEASE_NOTES_1.0.0.md`](RELEASE_NOTES_1.0.0.md).
 
 ## 11. CI workflows & release pipeline
@@ -187,7 +210,7 @@ The README quick-start block uses the same clean-checkout import/boot/skirmish/d
 Workflows exist in `.github/workflows/` (release-engineering owned; verified locally as YAML + real script commands at `5aa0160`; hosted runs **unverified** at HEAD `b9aa354`):
 
 1. **`ci.yml`** (`push`, `pull_request`, `workflow_dispatch`): `fast-checks` job installs pinned Godot 4.8 stable, runs `bash -n` on export/release scripts, then `tools/run_fast_checks.sh` (import → validator → 12 explicit fast unit suites → shared-HUD parity integration → `test_code_hygiene.gd` last), uploads fast-check logs. Manual `release-smoke` job (`workflow_dispatch` input `run_release_smoke`) installs Linux templates optionally, runs `tools/release_smoke.sh`, accepts exit 3 only as the documented PCK fallback (prints notice), uploads `build/logs`.
-2. **`release.yml`** (`workflow_dispatch` with `run_windows_smoke` input, or `v*` tag pushes): `release-export` job (ubuntu-latest) installs required Linux+Windows 4.8.stable templates, runs `tools/export_all.sh` + `tools/release_manifest.sh` + checksum verification + `file`, uploads `wars-of-zurna-release` (`WarsOfZurna.x86_64`, `WarsOfZurnaServer.x86_64`, `WarsOfZurna.exe`, `release/SHA256SUMS`, `release/BUILD_INFO.txt`, 14-day retention) and export logs. `linux-server-smoke` job downloads the release artifact, verifies checksums, runs `SMOKE_REBUILD=0 tools/release_smoke.sh`, uploads smoke logs. `windows-smoke` job (windows-latest, dispatch only, **advisory `continue-on-error`**) verifies SHA256 via PowerShell `Get-FileHash` and runs `WarsOfZurna.exe --headless --quit-after 45` + skirmish `--quit-after 180` on the downloaded `.exe`, uploading Windows logs. See [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) §3 for exact steps/outputs.
+2. **`release.yml`** (`workflow_dispatch` with `run_windows_smoke` input, or `v*` tag pushes): `release-export` job (ubuntu-latest) installs required Linux+Windows+Web+Android 4.8.stable templates, sets up JDK 17 (Android SDK from the runner image), runs `tools/export_all.sh` (all five targets) + `tools/release_manifest.sh` + checksum verification + `file`, uploads `wars-of-zurna-release` (`WarsOfZurna.x86_64`, `WarsOfZurnaServer.x86_64`, `WarsOfZurna.exe`, `WarsOfZurna-web.zip`, `build/web/index.{html,wasm,pck}`, `build/android/WarsOfZurna-debug.apk`, `release/SHA256SUMS`, `release/BUILD_INFO.txt`, 14-day retention) and export logs. Hosted run of this updated workflow is **unverified**. `linux-server-smoke` job downloads the release artifact, verifies checksums, runs `SMOKE_REBUILD=0 tools/release_smoke.sh`, uploads smoke logs. `windows-smoke` job (windows-latest, dispatch only, **advisory `continue-on-error`**) verifies SHA256 via PowerShell `Get-FileHash` and runs `WarsOfZurna.exe --headless --quit-after 45` + skirmish `--quit-after 180` on the downloaded `.exe`, uploading Windows logs. See [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) §3 for exact steps/outputs.
 3. **Local equivalent:** `tools/run_fast_checks.sh`, `tools/export_all.sh` → `tools/release_manifest.sh` → checksum verify → `SMOKE_REBUILD=0 tools/release_smoke.sh`, and targeted `SUITES="res://tests/unit/test_release_config.gd,res://tests/unit/test_main_menu.gd" ... --script res://tests/run_suites.gd`.
 
 **Artifact retention:** keep the last N release artifact sets (recommend 5) with checksums/manifest/logs outside git; never commit binaries/PCKs. **Version stamping:** pass `WARS_OF_ZURNA_BUILD_COMMIT` at export (scripts/workflows do) and at runtime when needed; tag releases `vX.Y.Z` (recommended `v1.0.0`; no tags exist yet).

@@ -4,10 +4,11 @@ extends Node3D
 ##
 ## Root of `res://scenes/server/dedicated_server.tscn`; child `Bridge` carries
 ## every RPC (`/root/DedicatedServer/Bridge`). The server is never a player: it
-## owns the ENet listener, the [RoomRegistry], one [SkirmishRoomSimulation] per
+## owns the transport listener ([NetworkTransport]: WebSocket TCP by default,
+## optional ENet UDP), the [RoomRegistry], one [SkirmishRoomSimulation] per
 ## in-match room and all match results. It loads no camera, HUD or input.
 ##
-## Launch: godot --headless --path <project> res://scenes/server/dedicated_server.tscn -- --port=7000 --max-rooms=16 [--reconnect-timeout=60] [--ready-file=/tmp/ready] [--verbose]
+## Launch: godot --headless --path <project> res://scenes/server/dedicated_server.tscn -- --port=7000 --max-rooms=16 [--transport=websocket|enet] [--reconnect-timeout=60] [--ready-file=/tmp/ready] [--verbose]
 ##
 ## Disconnect / reconnect policy (server-authoritative, see [ReconnectPolicy]):
 ## a transport-level disconnect of an in-match human pauses the room
@@ -23,14 +24,15 @@ const DEFAULT_PLAYER_NAME: String = "Player"
 const PAUSE_BROADCAST_INTERVAL_MS: int = 1000
 const DEADLINE_KEY_FORMAT: String = "%s|%d"
 
-## When false, `_ready` skips binding ENet so in-process tests can drive the
+## When false, `_ready` skips binding the transport so in-process tests can drive the
 ## server, bridge recorder and simulations without any transport.
 var auto_start_network: bool = true
 
 var _config: DedicatedServerConfig = null
 var _bridge: DedicatedServerBridge = null
 var _registry: RoomRegistry = null
-var _peer: ENetMultiplayerPeer = null
+var _peer: MultiplayerPeer = null
+var _transport: String = NetworkTransport.DEFAULT_TRANSPORT
 var _listening: bool = false
 var _simulations: Dictionary = {}   # room_id (String) -> SkirmishRoomSimulation
 var _peer_names: Dictionary = {}    # peer_id (int) -> sanitized display name
@@ -125,6 +127,9 @@ func get_ack_rate_limiter() -> CommandRateLimiter:
 	return _ack_limiter
 func get_server_port() -> int:
 	return _config.port if _config != null else 0
+## Effective transport bound by the listener ("websocket" or "enet").
+func get_transport() -> String:
+	return _transport
 func is_listening() -> bool:
 	return _listening
 
@@ -278,11 +283,13 @@ func stop_server() -> void:
 
 func _start_network() -> void:
 	var max_clients: int = _config.max_rooms * _config.max_players_per_room + EXTRA_LOBBY_SLOTS
-	var peer := ENetMultiplayerPeer.new()
-	var error: Error = peer.create_server(_config.port, max_clients)
-	if error != OK:
+	var created: Dictionary = NetworkTransport.create_server_peer(_config.transport, _config.port, max_clients)
+	var error: Error = created.get("error", ERR_CANT_CREATE) as Error
+	var peer: MultiplayerPeer = created.get("peer", null) as MultiplayerPeer
+	_transport = String(created.get("transport", _config.transport))
+	if error != OK or peer == null:
 		_listening = false
-		printerr("[dedicated] failed to bind port %d (error %d)" % [_config.port, int(error)])
+		printerr("[dedicated] failed to bind %s port %d (error %d)" % [_transport, _config.port, int(error)])
 		call_deferred("_abort_startup")
 		return
 	_peer = peer
@@ -294,7 +301,11 @@ func _start_network() -> void:
 	_listening = true
 	_write_ready_file()
 	if _config.verbose:
-		printerr("[dedicated] listening port=%d max_rooms=%d max_clients=%d" % [_config.port, _config.max_rooms, max_clients])
+		# WebSocket listeners have no max-clients bind option; room/seat and
+		# bridge capacity limits are enforced by RoomRegistry/bridge instead.
+		printerr("[dedicated] listening port=%d max_rooms=%d max_clients=%d transport=%s" % [
+			_config.port, _config.max_rooms, max_clients, _transport
+		])
 
 
 func _abort_startup() -> void:
