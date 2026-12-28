@@ -1,6 +1,6 @@
 # Release, Export & Packaging
 
-This document covers producing, versioning, smoke-testing and publishing Wars of Zurna builds. Current version: **1.2.0** (`release`), engine **Godot 4.8 stable** (verified with `4.8.stable.official.6b1d9928d`). Release docs are synced against committed HEAD `a5d8b40` + 1.2.0 release metadata (scorecard Rev 78, 95.6/100); cross-platform evidence (Web + Android presets/scripts, WebSocket default transport, network touch) is in [`integration/web_android_crossplay.md`](integration/web_android_crossplay.md). Hosted `release.yml` publishes fresh `v1.2.0` builds on the version-bump push; local historical clean-clone evidence `5aa0160` remains in [`integration/release_readiness.md`](integration/release_readiness.md). Companion docs: [`RELEASE_NOTES_1.2.0.md`](RELEASE_NOTES_1.2.0.md), [`RELEASE_NOTES_1.1.0.md`](RELEASE_NOTES_1.1.0.md), [`RELEASE_NOTES_1.0.0.md`](RELEASE_NOTES_1.0.0.md), [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) (artifact matrix, checksums, CI release workflow, rollback), [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) (gate + sign-off log), [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), [`CHANGELOG.md`](CHANGELOG.md), evidence in [`integration/release_readiness.md`](integration/release_readiness.md) (historical release-engineering audit).
+This document covers producing, versioning, smoke-testing and publishing Wars of Zurna builds. Current version: **1.2.1** (`release`), engine **Godot 4.8 stable** (verified with `4.8.stable.official.6b1d9928d`). Release docs are synced against committed HEAD `a5d8b40` + 1.2.1 release metadata (scorecard Rev 79, 95.6/100); cross-platform evidence (Web + Android presets/scripts, WebSocket default transport, network touch) is in [`integration/web_android_crossplay.md`](integration/web_android_crossplay.md). Hosted `release.yml` publishes fresh `v1.2.1` builds on the version-bump push; local historical clean-clone evidence `5aa0160` remains in [`integration/release_readiness.md`](integration/release_readiness.md). Companion docs: [`RELEASE_NOTES_1.2.1.md`](RELEASE_NOTES_1.2.1.md), [`RELEASE_NOTES_1.2.0.md`](RELEASE_NOTES_1.2.0.md), [`RELEASE_NOTES_1.1.0.md`](RELEASE_NOTES_1.1.0.md), [`RELEASE_NOTES_1.0.0.md`](RELEASE_NOTES_1.0.0.md), [`RELEASE_ARTIFACTS.md`](RELEASE_ARTIFACTS.md) (artifact matrix, checksums, CI release workflow, rollback), [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) (gate + sign-off log), [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), [`CHANGELOG.md`](CHANGELOG.md), evidence in [`integration/release_readiness.md`](integration/release_readiness.md) (historical release-engineering audit).
 
 ## 1. Requirements
 
@@ -12,7 +12,7 @@ This document covers producing, versioning, smoke-testing and publishing Wars of
 
 ## 2. Versioning policy, changelog & build stamp
 
-**Versioning:** Wars of Zurna uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) for product releases. **1.0.0** is the first product release (2026-12-31): no pre-release suffix, build label `release`, shown as `RELEASE  ·  v1.0.0`. Post-1.0 rules: breaking data-format/protocol or player-facing compatibility changes bump `MAJOR`; new content/features bump `MINOR`; verified fixes bump `PATCH` (pre-release suffixes such as `-rc.1` are allowed before a tagged release). `project.godot` `config/version` is **1.2.0**; post-1.2 work is tracked under `[Unreleased after 1.0.0]` in `docs/CHANGELOG.md`. Current release tag: **`v1.2.0`** (tag/release is created by `.github/workflows/release.yml` on the version-bump push to `master`; `v1.1.0` and `v1.0.0` remain history).
+**Versioning:** Wars of Zurna uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) for product releases. **1.0.0** is the first product release (2026-12-31): no pre-release suffix, build label `release`, shown as `RELEASE  ·  v1.0.0`. Post-1.0 rules: breaking data-format/protocol or player-facing compatibility changes bump `MAJOR`; new content/features bump `MINOR`; verified fixes bump `PATCH` (pre-release suffixes such as `-rc.1` are allowed before a tagged release). `project.godot` `config/version` is **1.2.1**; post-1.2 work is tracked under `[Unreleased after 1.0.0]` in `docs/CHANGELOG.md`. Current release tag: **`v1.2.1`** (tag/release is created by `.github/workflows/release.yml` on the version-bump push to `master`; `v1.2.0`, `v1.1.0` and `v1.0.0` remain history).
 
 **Changelog policy:** Keep a Changelog-style sections (`Added`/`Changed`/`Fixed`/`Known limitations`/`Verification`) with commit hashes and dated truth entries; one current `[Unreleased after 1.0.0]` section plus the latest released heading (`[1.0.0] — 2026-12-31`); historical pre-1.0 wave entries stay below as history. Move items to a version heading only when a release is cut and verified. Never claim uncommitted/in-progress worktree work (including active AI/UI waves) as landed.
 
@@ -26,14 +26,14 @@ This document covers producing, versioning, smoke-testing and publishing Wars of
 
 **Build stamp:** `BuildInfo` (`scripts/infrastructure/build_info.gd`) is the read-only source for version metadata:
 
-| Field | Source | Example (1.2.0) |
+| Field | Source | Example (1.2.1) |
 |---|---|---|
 | Version | `ProjectSettings` `application/config/version` (fallback `0.0.0`) | `1.1.0` |
 | Build label | `wars_of_zurna/build_label` setting when present, else constant `BUILD_LABEL` (`release`) | `release` |
 | Engine | `Engine.get_version_info().string` | `4.8.stable.official.6b1d9928d` |
 | Commit | `WARS_OF_ZURNA_BUILD_COMMIT` env var (normalized lowercase hex 4–40 chars), else `git rev-parse --short HEAD` when `.git` exists, else `dev` | `b9aa354` / `dev` |
 
-- Main menu top-bar `VersionLabel` uses `BuildInfo.menu_version_text()` (`RELEASE  ·  v1.2.0`) and falls back to the same text in `main_menu.tscn`; `BuildInfo.summary()` renders `Wars of Zurna v1.2.0 (release) | Godot <engine> | commit <commit>`.
+- Main menu top-bar `VersionLabel` uses `BuildInfo.menu_version_text()` (`RELEASE  ·  v1.2.1`) and falls back to the same text in `main_menu.tscn`; `BuildInfo.summary()` renders `Wars of Zurna v1.2.1 (release) | Godot <engine> | commit <commit>`.
 - Export scripts export `WARS_OF_ZURNA_BUILD_COMMIT` from git when available; exported binaries contain no `.git`, so at runtime they report `dev` unless `WARS_OF_ZURNA_BUILD_COMMIT` is set in the environment. `tools/release_manifest.sh` records the export commit in `BUILD_INFO.txt`.
 - `BuildInfo.is_dedicated_server_build()` checks the `dedicated_server` feature tag; `is_exported_build()` checks `template`. Tests call `BuildInfo.reset_cache()` after env changes.
 
@@ -42,10 +42,10 @@ This document covers producing, versioning, smoke-testing and publishing Wars of
 | Preset | Platform | Output | Notes |
 |---|---|---|---|
 | `Linux Client` | `Linux` x86_64 | `build/WarsOfZurna.x86_64` | Single file, embedded PCK, runnable, main scene `res://scenes/menus/main_menu.tscn` |
-| `Windows Client` | `Windows Desktop` x86_64 | `build/WarsOfZurna.exe` | Single file, embedded PCK, `application/modify_resources=false` (no embedded icon/version resources, no `rcedit`; preset declares `file_version`/`product_version` `1.2.0.0` but Godot ignores them while resource modification is off), `runnable=false` |
+| `Windows Client` | `Windows Desktop` x86_64 | `build/WarsOfZurna.exe` | Single file, embedded PCK, `application/modify_resources=false` (no embedded icon/version resources, no `rcedit`; preset declares `file_version`/`product_version` `1.2.1.0` but Godot ignores them while resource modification is off), `runnable=false` |
 | `Linux Dedicated Server` | `Linux` x86_64 | `build/WarsOfZurnaServer.x86_64` | Single file, embedded PCK, `dedicated_server=true`, `custom_features="dedicated_server"`; listens with WebSocket TCP by default (`--transport=enet` optional UDP) |
 | `Web` | `Web` (WebGL 2 / single-threaded) | `build/web/index.html` (+ `build/WarsOfZurna-web.zip`) | `variant/thread_support=false` (no COOP/COEP headers), `variant/extensions_support=false`, desktop VRAM compression on, mobile off, resize policy 2, focus canvas on start, experimental virtual keyboard on, icon export on, PWA off |
-| `Android` | `Android` (prebuilt APK template) | `build/android/WarsOfZurna.apk` (release) / `build/android/WarsOfZurna-debug.apk` (debug) | `gradle_build/use_gradle_build=false`, ABIs `arm64-v8a` + `x86_64`, version code 3 / name `1.2.0`, package `com.warsofzurna.game`, label `Wars of Zurna`, signed, immersive, `INTERNET` permission; landscape via `display/window/handheld/orientation=0` |
+| `Android` | `Android` (prebuilt APK template) | `build/android/WarsOfZurna.apk` (release) / `build/android/WarsOfZurna-debug.apk` (debug) | `gradle_build/use_gradle_build=false`, ABIs `arm64-v8a` + `x86_64`, version code 4 / name `1.2.1`, package `com.warsofzurna.game`, label `Wars of Zurna`, signed, immersive, `INTERNET` permission; landscape via `display/window/handheld/orientation=0` |
 
 Common settings: `export_filter="all_resources"`, `script_export_mode=2`, PCK encryption off, no custom templates; desktop presets use `binary_format/architecture="x86_64"` and `binary_format/embed_pck=true`. `exclude_filter="tests/*,docs/*,tools/*,source_archives/*,build/*,dist/*,*.md,AGENTS.md,export_presets.cfg"` — tests/docs/tools/build output/markdown are not shipped; `data/`, `scenes/`, `scripts/`, `assets/`, `project.godot`/compiled `project.binary` are kept. `project.godot` sets `config/icon="res://assets/ui/icon.svg"` (self-authored SVG) so Android/Web icons export without an engine error; mobile/Web settings: `emulate_mouse_from_touch=true`, `emulate_touch_from_mouse=false`, handheld orientation `0` (landscape), keep screen on, `import_etc2_astc=true`, renderer stays `gl_compatibility`. `application/run/main_scene` is **not** a Godot 4.8 export option; the dedicated-server build carries the `dedicated_server` feature tag and `MainMenu.apply_launch_args()` routes straight to `res://scenes/server/dedicated_server.tscn`, so its user args go directly to `DedicatedServerConfig`.
 
@@ -89,7 +89,7 @@ JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/android-sdk tools/export_android.
 JAVA_HOME=... ANDROID_HOME=... tools/export_android.sh --release   # requires owner release keystore env; exits 2 otherwise
 tools/export_all.sh web android
 
-# Checksums + BUILD_INFO.txt -> build/release/ (version 1.2.0, label release)
+# Checksums + BUILD_INFO.txt -> build/release/ (version 1.2.1, label release)
 tools/release_manifest.sh
 (cd build && sha256sum -c release/SHA256SUMS)
 

@@ -395,15 +395,25 @@ func _create_player(player_name: String) -> AudioStreamPlayer:
 
 
 func _start_player(player: AudioStreamPlayer) -> void:
+	if not _audio_playback_enabled():
+		return
 	if player != null and is_instance_valid(player) and not player.playing and player.is_inside_tree():
 		player.play(0.0)
 
 
 func _restart_player(player: AudioStreamPlayer) -> void:
+	if not _audio_playback_enabled():
+		return
 	if player == null or not is_instance_valid(player) or not player.is_inside_tree():
 		return
 	player.stop()
 	player.play(0.0)
+
+
+## Headless runs have no audio device; skipping playback avoids dummy-driver
+## playback objects surviving abrupt tree teardown as leaked resources.
+static func _audio_playback_enabled() -> bool:
+	return DisplayServer.get_name() != "headless"
 
 
 func _apply_player_track(player: AudioStreamPlayer, track_id: StringName) -> void:

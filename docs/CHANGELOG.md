@@ -1,6 +1,19 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.2.0]** (build label `release`, tag `v1.2.0`; prior releases [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. The release-wave additions and fixes below are committed and verified; release docs are synced at scorecard Rev 78 — 95.6/100 (weighted 95.62). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.2.1]** (build label `release`, tag `v1.2.1`; prior releases [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. The release-wave additions and fixes below are committed and verified; release docs are synced at scorecard Rev 78 — 95.6/100 (weighted 95.62). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+
+## [1.2.1] — 2026-12-29 (build label `release`; tag `v1.2.1`)
+
+Patch release fixing the exported/build headless shutdown error found by hosted release smoke after 1.2.0. `MusicDirector._start_player` / `_restart_player` now skip playback when `DisplayServer.get_name() == "headless"`; dummy-driver OGG playback objects no longer survive abrupt `--quit-after` tree teardown as `ERROR: 2 resources still in use at exit`. Menu/match music state and track/stream selection remain intact, and desktop/mobile audio is unchanged.
+
+Metadata: `project.godot` `config/version="1.2.1"`, Windows preset `1.2.1.0`, Android version code `4` / name `1.2.1`, menu stamp `RELEASE  ·  v1.2.1`, new `docs/RELEASE_NOTES_1.2.1.md`. The initial `v1.2.0` release on commit `2100d11` is superseded; its artifact export succeeded but hosted Linux packaged smoke failed with the headless OGG teardown error.
+
+### Verification
+
+- Repeated project headless menu (`--quit-after 45`) 8/8 clean and skirmish (`--quit-after 180 -- --skirmish ...`) 4/4 clean with zero `ERROR:`/`WARNING:` lines after the fix.
+- `tools/release_smoke.sh` full rebuild: exported Linux client menu/skirmish and dedicated server PASS with 0 errors.
+- `tests/run_tests.gd`: 11 suites / 60 tests / 5174 assertions PASSED; content validator PASSED (218 `.tres`, 0 errors/0 warnings); hygiene 4/4 PASS last; `git diff --check` clean.
+- Push triggers `release.yml` auto-tag/release `v1.2.1` and `pages.yml` WebGL refresh; hosted result recorded in `docs/integration/github_release_pages.md`.
 
 ## [1.2.0] — 2026-12-29 (build label `release`; tag `v1.2.0`)
 

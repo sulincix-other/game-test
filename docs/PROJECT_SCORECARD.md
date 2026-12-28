@@ -5,6 +5,11 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et.” · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 79 — 1.2.1 patch release + headless music teardown fix (2026-12-29)
+
+- **Snapshot: 95.6 / 100 (weighted 95.62).** Hosted `v1.2.0` release smoke exposed flaky headless `ERROR: 2 resources still in use at exit` from dummy-driver `AudioStreamPlaybackOggVorbis` at abrupt `--quit-after` teardown; `MusicDirector` now skips playback in headless mode while preserving state/track selection and desktop audio. Patch version bumped to **1.2.1** (Windows 1.2.1.0, Android code 4/name 1.2.1, menu `RELEASE · v1.2.1`), new `docs/RELEASE_NOTES_1.2.1.md`, docs synced; version-bump push triggers `release.yml` `v1.2.1` release + Pages refresh.
+- **Validation:** project headless menu 8/8 clean + skirmish 4/4 clean with zero errors/warnings; `tools/release_smoke.sh` full rebuild PASS (Linux client menu/skirmish + dedicated server, 0 errors); unit 11 suites / 60 tests / 5174 assertions PASSED; content validator PASSED (218 `.tres`, 0 errors/0 warnings); hygiene 4/4 PASS last; `git diff --check` clean. `v1.2.0` hosted release remains historical/superseded.
+
 ## Revision 78 — 1.2.0 release metadata + hosted release trigger (2026-12-29)
 
 - **Snapshot: 95.6 / 100 (weighted 95.62).** Release/docs/version metadata only; code/gameplay/balance unchanged from Rev 77.
@@ -311,7 +316,7 @@
   100 only when every listed criterion is implemented, verified and documented with no
   material known limitation. Current total: **95.0 / 100** (Rev 70; 40 categories).
 
-## Score at Rev 70 — 40 categories (rolling notes through Rev 78; Rev 78 weighted total 95.62)
+## Score at Rev 70 — 40 categories (rolling notes through Rev 79; Rev 79 weighted total 95.62)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

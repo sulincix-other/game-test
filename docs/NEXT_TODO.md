@@ -1,9 +1,10 @@
-# Wars of Zurna — Next To-Do List (40-category rubric, Rev 78)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 79)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
-> Rev 78 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.62); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 79 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.62); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 79 note: 1.2.1 patch release fixes headless OGG music teardown leak exposed by hosted `v1.2.0` smoke; local menu 8/8 + skirmish 4/4 + full `release_smoke.sh` PASS; push triggers hosted `v1.2.1` release + Pages refresh.
 > Rev 78 note: 1.2.0 release metadata + `docs/RELEASE_NOTES_1.2.0.md`; version-bump push triggers hosted `v1.2.0` release and Pages WebGL refresh; code unchanged from Rev 77.
 > Rev 77 note: parallel lag/stutter optimization wave landed across simulation/AI/presentation/HUD/network/map/audio + persisted Low/Medium/High graphics quality preset (#36 94→95); fast bench world_8p 24.61/26.10 avg/P95 PASS; full slow bench not re-run.
 > Rev 76 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.59); full table + evidence in `docs/PROJECT_SCORECARD.md`.
