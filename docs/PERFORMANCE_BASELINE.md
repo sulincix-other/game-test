@@ -14,6 +14,16 @@ presentation baseline for the reference host below.
 > prewarm/matrix rows merged into the artifact. The `8bf158a` pre-command-layer
 > 4×/10-map baseline follows as the before-comparison; older rows are retained
 > as history.
+> **Follow-up (route connectivity robustness + mask prewarm + gate
+> coverage):** run-length connected components now reject large disconnected
+> pockets/islands in ≤512 A* expansions, and `RouteBlockMask` static prewarm
+> dropped from 57.9→18.7 ms (2p mainland), 170.4→46.6 ms (8p), 1,850→70 ms
+> (8p sea land) and 1,433→73 ms (8p sea naval) with full 211,200-cell parity
+> (0 mismatches). `tools/check_perf_regression.gd` now also gates
+> `match_scene_2p` (avg 5.10 / P95 8.98 ms) and 8p net combined frame build
+> (avg 30.52 / P95 31.77 ms); current artifact passes all 5 gates. Details and
+> focused probe numbers: `docs/integration/route_perf_robustness.md`.
+>
 > **Historical rows retained for comparison:** `8bf158a` pre-command-layer
 > full baseline (`/tmp/opencode/perf_full_head`), `39fbaf1` pre-4×-map world
 > pass (`/tmp/opencode/perf_world_head`), `26a8a8f` PERF baseline
@@ -662,9 +672,11 @@ low-noise; known open world-bound misses are printed as warns, not hidden:
 | Warnings (report-only) | legacy full snapshot >16 KiB diagnostic, map prewarm cold/warm (`8bf158a`: cold 3,329 ms / warm 52 ms; gate wording still mentions definition cache only — MapPreparedCache handles warm restore) | emitted |
 | Map rows | `map_prewarm_4p` / `map_matrix` from companion `PERF_MAP_ONLY=1` on clean `8bf158a` | merged into `bench_latest.json` with `map_remeasure` metadata; gate `PERF_GATE_RESULT passed=true` |
 
-Note: the gate intentionally stays low-noise and does **not** gate
-`match_scene_2p` or the 8p net frame-build timing; those two budgets fail on
-`8bf158a` and are reported explicitly in the latest section above.
+Follow-up: the gate now also includes `match_scene_2p_frame_avg_p95`
+(avg ≤ 16.667 ms, P95 ≤ 33.3 ms) and `world_8p_net_frame_build` (combined
+keyframe+delta avg/P95 ≤ 50 ms). On the current
+`docs/performance/bench_latest.json` both PASS (5.10 / 8.98 ms and
+30.52 / 31.77 ms); see `docs/integration/route_perf_robustness.md`.
 
 Gate logic is pure in `BenchLib.evaluate_regression` and unit-tested in
 `tests/unit/test_perf_bench.gd` (pass/fail/warnings synthetic reports).

@@ -22,6 +22,8 @@ var _radius: float = 0.38
 var _domain: StringName = &"land"
 var _naval_margin: float = 0.85
 var _safe_rect: Rect2 = Rect2()
+var _col_x: PackedFloat64Array = PackedFloat64Array()
+var _row_z: PackedFloat64Array = PackedFloat64Array()
 var _static_ready: bool = false
 var _static_cells: PackedByteArray = PackedByteArray()
 var _static_active: PackedByteArray = PackedByteArray()
@@ -39,6 +41,19 @@ var _river_box: Rect2 = Rect2()
 var _mountain_boxes: Array[Rect2] = []
 var _mountain_centers: PackedVector2Array = PackedVector2Array()
 var _mountain_core: PackedFloat32Array = PackedFloat32Array()
+var _mountain_reach_sq: PackedFloat32Array = PackedFloat32Array()
+# Precomputed exact-predicate parameters (avoid repeated definition lookups
+# and full-island/all-pond scans during static rasterisation).
+var _lake_phase: float = 0.0
+var _pond_centers: PackedVector2Array = PackedVector2Array()
+var _pond_radii: PackedFloat32Array = PackedFloat32Array()
+var _pond_phases: PackedFloat32Array = PackedFloat32Array()
+var _land_centers: PackedVector2Array = PackedVector2Array()
+var _land_radii: PackedFloat32Array = PackedFloat32Array()
+var _land_phases: PackedFloat32Array = PackedFloat32Array()
+var _river_points: PackedVector2Array = PackedVector2Array()
+var _river_half: float = 0.0
+var _river_ford_core: float = 0.0
 # Dynamic spatial indexes (rebuilt per version).
 var _obs_flat: PackedFloat32Array = PackedFloat32Array()
 var _obs_buckets: Dictionary = {}
@@ -73,6 +88,17 @@ func _build_terrain_filters(safe_rect: Rect2) -> void:
 	_mountain_boxes.clear()
 	_mountain_centers.clear()
 	_mountain_core.clear()
+	_mountain_reach_sq.clear()
+	_pond_centers.clear()
+	_pond_radii.clear()
+	_pond_phases.clear()
+	_land_centers.clear()
+	_land_radii.clear()
+	_land_phases.clear()
+	_river_points = PackedVector2Array()
+	_river_half = 0.0
+	_river_ford_core = 0.0
+	_lake_phase = float(_map_def.terrain_seed % 997) * 0.013 if _map_def != null else 0.0
 	_has_lake = false
 	_has_river = false
 	_has_ocean = false
@@ -87,15 +113,24 @@ func _build_terrain_filters(safe_rect: Rect2) -> void:
 	for i: int in range(pond_count):
 		var r: float = _map_def.extra_water_radii[i] * 1.12 + pad
 		_pond_boxes.append(Rect2(_map_def.extra_water_centers[i] - Vector2(r, r), Vector2(r, r) * 2.0))
+		_pond_centers.append(_map_def.extra_water_centers[i])
+		_pond_radii.append(_map_def.extra_water_radii[i])
+		_pond_phases.append(_lake_phase + float(i + 1) * 1.7)
 	var land_count: int = mini(_map_def.land_centers.size(), _map_def.land_radii.size())
 	if _map_def.has_ocean():
 		_has_ocean = true
 		for i: int in range(land_count):
 			var r: float = _map_def.land_radii[i] * 1.10 + pad
 			_land_boxes.append(Rect2(_map_def.land_centers[i] - Vector2(r, r), Vector2(r, r) * 2.0))
+			_land_centers.append(_map_def.land_centers[i])
+			_land_radii.append(_map_def.land_radii[i])
+			_land_phases.append(_lake_phase + float(i + 1) * 2.3)
 	var pts: PackedVector2Array = _map_def.river_points
 	if pts.size() >= 2:
 		_has_river = true
+		_river_points = pts
+		_river_half = _map_def.river_width * 0.5
+		_river_ford_core = maxf(_map_def.ford_radius - 0.2, 0.0)
 		var extent: float = _map_def.river_width * 0.5 + 1.2
 		var min_p: Vector2 = pts[0]
 		var max_p: Vector2 = pts[0]
@@ -111,6 +146,8 @@ func _build_terrain_filters(safe_rect: Rect2) -> void:
 			continue
 		_mountain_core.append(core)
 		_mountain_centers.append(_map_def.mountain_centers[i])
+		var block_reach: float = core + _radius
+		_mountain_reach_sq.append(block_reach * block_reach)
 		_mountain_boxes.append(Rect2(_map_def.mountain_centers[i] - Vector2(reach, reach), Vector2(reach, reach) * 2.0))
 
 
@@ -118,14 +155,106 @@ func _box_has(box: Rect2, x: float, z: float) -> bool:
 	return x >= box.position.x and x <= box.end.x and z >= box.position.y and z <= box.end.y
 
 
+func _lake_contains(x: float, z: float, margin_value: float) -> bool:
+	if not _has_lake:
+		return false
+	var max_reach: float = _map_def.water_radius * 1.11 - margin_value
+	if max_reach < 0.0:
+		return false
+	var cx: float = _map_def.water_center.x
+	var cz: float = _map_def.water_center.y
+	var dx: float = x - cx
+	var dz: float = z - cz
+	if absf(dx) > max_reach or absf(dz) > max_reach:
+		return false
+	var angle: float = 0.0 if (dx == 0.0 and dz == 0.0) else atan2(dz, dx)
+	var r: float = _map_def.water_radius
+	var edge: float = r * (
+		1.0 + 0.07 * sin(3.0 * angle + _lake_phase)
+		+ 0.04 * cos(5.0 * angle - _lake_phase * 0.7)
+	)
+	return sqrt(dx * dx + dz * dz) - edge <= -margin_value
+
+
+func _pond_contains(index: int, x: float, z: float, margin_value: float) -> bool:
+	var r: float = _pond_radii[index]
+	var max_reach: float = r * 1.11 - margin_value
+	if max_reach < 0.0:
+		return false
+	var c: Vector2 = _pond_centers[index]
+	var dx: float = x - c.x
+	var dz: float = z - c.y
+	if absf(dx) > max_reach or absf(dz) > max_reach:
+		return false
+	var angle: float = 0.0 if (dx == 0.0 and dz == 0.0) else atan2(dz, dx)
+	var phase: float = _pond_phases[index]
+	var edge: float = r * (1.0 + 0.07 * sin(3.0 * angle + phase) + 0.04 * cos(5.0 * angle - phase * 0.7))
+	return sqrt(dx * dx + dz * dz) - edge <= -margin_value
+
+
+func _land_inside(index: int, x: float, z: float, expand: float) -> bool:
+	var r: float = _land_radii[index]
+	var center: Vector2 = _land_centers[index]
+	var dx: float = x - center.x
+	var dz: float = z - center.y
+	var max_reach: float = r * 1.095 + expand
+	if absf(dx) > max_reach or absf(dz) > max_reach:
+		return false
+	var dist_sq: float = dx * dx + dz * dz
+	var inner_r: float = r * 0.905 + expand
+	if inner_r > 0.0 and dist_sq <= inner_r * inner_r:
+		return true
+	if dist_sq > max_reach * max_reach:
+		return false
+	var angle: float = 0.0 if (dx == 0.0 and dz == 0.0) else atan2(dz, dx)
+	var phase: float = _land_phases[index]
+	var edge: float = r * (1.0 + 0.06 * sin(3.0 * angle + phase) + 0.035 * cos(5.0 * angle - phase * 0.7))
+	return sqrt(dist_sq) - edge - expand <= 0.0
+
+
+func _ocean_contains(x: float, z: float, expand: float) -> bool:
+	var count: int = _land_centers.size()
+	for i: int in range(count):
+		if _land_inside(i, x, z, expand):
+			return false
+	return true
+
+
+func _river_contains(x: float, z: float, margin_value: float) -> bool:
+	var pts: PackedVector2Array = _river_points
+	var count: int = pts.size()
+	if count < 2:
+		return false
+	for ford: Vector2 in _map_def.ford_points:
+		var fdx: float = x - ford.x
+		var fdz: float = z - ford.y
+		if sqrt(fdx * fdx + fdz * fdz) <= _river_ford_core:
+			return false
+	var best: float = INF
+	for i: int in range(count - 1):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		var abx: float = b.x - a.x
+		var abz: float = b.y - a.y
+		var length_sq: float = abx * abx + abz * abz
+		var t: float = 0.0 if length_sq <= 0.000001 else clampf(((x - a.x) * abx + (z - a.y) * abz) / length_sq, 0.0, 1.0)
+		var qx: float = a.x + abx * t
+		var qz: float = a.y + abz * t
+		var ddx: float = x - qx
+		var ddz: float = z - qz
+		var dist: float = sqrt(ddx * ddx + ddz * ddz)
+		best = minf(best, dist)
+	return best <= _river_half + margin_value
+
+
 func terrain_blocked_at(x: float, z: float) -> bool:
 	if _map_def == null:
 		return false
 	if _domain == &"naval":
-		if _has_lake and _box_has(_lake_box, x, z) and TerrainShape.is_lake(_map_def, x, z, _naval_margin):
+		if _has_lake and _box_has(_lake_box, x, z) and _lake_contains(x, z, _naval_margin):
 			return false
-		for box: Rect2 in _pond_boxes:
-			if _box_has(box, x, z) and TerrainShape.is_pond(_map_def, x, z, _naval_margin):
+		for i: int in range(_pond_boxes.size()):
+			if _box_has(_pond_boxes[i], x, z) and _pond_contains(i, x, z, _naval_margin):
 				return false
 		if _has_ocean:
 			var near_land: bool = false
@@ -135,13 +264,13 @@ func terrain_blocked_at(x: float, z: float) -> bool:
 					break
 			if not near_land:
 				return false
-			if TerrainShape.is_ocean(_map_def, x, z, _naval_margin):
+			if _ocean_contains(x, z, _naval_margin):
 				return false
 		return true
-	if _has_lake and _box_has(_lake_box, x, z) and TerrainShape.is_lake(_map_def, x, z, -0.25):
+	if _has_lake and _box_has(_lake_box, x, z) and _lake_contains(x, z, -0.25):
 		return true
-	for box: Rect2 in _pond_boxes:
-		if _box_has(box, x, z) and TerrainShape.is_pond(_map_def, x, z, -0.25):
+	for i: int in range(_pond_boxes.size()):
+		if _box_has(_pond_boxes[i], x, z) and _pond_contains(i, x, z, -0.25):
 			return true
 	if _has_ocean:
 		var near_land: bool = false
@@ -151,17 +280,16 @@ func terrain_blocked_at(x: float, z: float) -> bool:
 				break
 		if not near_land:
 			return true
-		if TerrainShape.is_ocean(_map_def, x, z, -0.25):
+		if _ocean_contains(x, z, -0.25):
 			return true
-	if _has_river and _box_has(_river_box, x, z) and TerrainShape.is_river(_map_def, x, z, -0.25):
+	if _has_river and _box_has(_river_box, x, z) and _river_contains(x, z, -0.25):
 		return true
 	for i: int in range(_mountain_boxes.size()):
 		if _box_has(_mountain_boxes[i], x, z):
 			var c: Vector2 = _mountain_centers[i]
-			var reach: float = _mountain_core[i] + _radius
 			var dx: float = x - c.x
 			var dz: float = z - c.y
-			if dx * dx + dz * dz <= reach * reach:
+			if dx * dx + dz * dz <= _mountain_reach_sq[i]:
 				return true
 	return false
 
@@ -170,6 +298,14 @@ func prepare_static() -> void:
 	if _static_ready:
 		return
 	var start: int = Time.get_ticks_usec()
+	_col_x = PackedFloat64Array()
+	_col_x.resize(_cols)
+	for c: int in range(_cols):
+		_col_x[c] = _cell_center_x(c)
+	_row_z = PackedFloat64Array()
+	_row_z.resize(_rows)
+	for r: int in range(_rows):
+		_row_z[r] = _cell_center_z(r)
 	_static_cells = PackedByteArray()
 	_static_cells.resize(_cols * _rows)
 	_static_cells.fill(PASSABLE)
@@ -203,10 +339,7 @@ func _cell_bounds_for_box(box: Rect2) -> Vector4i:
 	return Vector4i(c0, r0, c1, r1)
 
 
-func _mark_terrain_box(box: Rect2) -> void:
-	var b: Vector4i = _cell_bounds_for_box(box)
-	if b.x > b.z or b.y > b.w:
-		return
+func _mark_active_padded(b: Vector4i) -> void:
 	var a0: int = maxi(0, b.x - 1)
 	var a1: int = mini(_cols - 1, b.z + 1)
 	var r0: int = maxi(0, b.y - 1)
@@ -215,75 +348,167 @@ func _mark_terrain_box(box: Rect2) -> void:
 		var row_base: int = r * _cols
 		for c: int in range(a0, a1 + 1):
 			_static_active[row_base + c] = 1
-	for r: int in range(b.y, b.w + 1):
-		var z: float = _cell_center_z(r)
-		var row_base: int = r * _cols
-		for c: int in range(b.x, b.z + 1):
-			var x: float = _cell_center_x(c)
-			if terrain_blocked_at(x, z):
-				_static_cells[row_base + c] = BLOCKED
 
 
 func _build_static_land_features() -> void:
 	if _has_lake:
-		_mark_terrain_box(_lake_box)
-	for box: Rect2 in _pond_boxes:
-		_mark_terrain_box(box)
-	for box: Rect2 in _mountain_boxes:
-		_mark_terrain_box(box)
+		var lb: Vector4i = _cell_bounds_for_box(_lake_box)
+		if lb.x <= lb.z and lb.y <= lb.w:
+			_mark_active_padded(lb)
+			for r: int in range(lb.y, lb.w + 1):
+				var z: float = _row_z[r]
+				var row_base: int = r * _cols
+				for c: int in range(lb.x, lb.z + 1):
+					if _lake_contains(_col_x[c], z, -0.25):
+						_static_cells[row_base + c] = BLOCKED
+	for i: int in range(_pond_boxes.size()):
+		var pb: Vector4i = _cell_bounds_for_box(_pond_boxes[i])
+		if pb.x > pb.z or pb.y > pb.w:
+			continue
+		_mark_active_padded(pb)
+		for r: int in range(pb.y, pb.w + 1):
+			var z: float = _row_z[r]
+			var row_base: int = r * _cols
+			for c: int in range(pb.x, pb.z + 1):
+				if _pond_contains(i, _col_x[c], z, -0.25):
+					_static_cells[row_base + c] = BLOCKED
+	for i: int in range(_mountain_boxes.size()):
+		var mb: Vector4i = _cell_bounds_for_box(_mountain_boxes[i])
+		if mb.x > mb.z or mb.y > mb.w:
+			continue
+		_mark_active_padded(mb)
+		var mcenter: Vector2 = _mountain_centers[i]
+		var reach_sq: float = _mountain_reach_sq[i]
+		for r: int in range(mb.y, mb.w + 1):
+			var dz: float = _row_z[r] - mcenter.y
+			var row_base: int = r * _cols
+			for c: int in range(mb.x, mb.z + 1):
+				var dx: float = _col_x[c] - mcenter.x
+				if dx * dx + dz * dz <= reach_sq:
+					_static_cells[row_base + c] = BLOCKED
 	if _has_river:
 		_mark_river_candidates()
 
 
 func _mark_river_candidates() -> void:
-	var pts: PackedVector2Array = _map_def.river_points
-	var reach: float = maxf(_map_def.river_width * 0.5 + 1.5, 2.0)
-	var step: float = 2.0
-	var seen := PackedByteArray()
-	seen.resize(_cols * _rows)
-	var candidates: Array[int] = []
+	var pts: PackedVector2Array = _river_points
+	if pts.size() < 2:
+		return
+	var active_reach: float = maxf(_river_half + 1.5, 2.0) + _cell_size * 2.0
+	var cols: int = _cols
+	var rows: int = _rows
+	var cs: float = _cell_size
+	var ox: float = _origin.x
+	var oz: float = _origin.y
 	for i: int in range(pts.size() - 1):
 		var a: Vector2 = pts[i]
 		var b: Vector2 = pts[i + 1]
-		var dist: float = a.distance_to(b)
-		var count: int = maxi(1, ceili(dist / step))
-		for s: int in range(count + 1):
-			var t: float = float(s) / float(count)
-			var p: Vector2 = a.lerp(b, t)
-			var box := Rect2(p - Vector2(reach, reach), Vector2(reach, reach) * 2.0)
-			var cb: Vector4i = _cell_bounds_for_box(box)
-			if cb.x > cb.z or cb.y > cb.w:
-				continue
-			for r: int in range(cb.y, cb.w + 1):
+		var abx: float = b.x - a.x
+		var abz: float = b.y - a.y
+		var z_min: float = minf(a.y, b.y) - active_reach
+		var z_max: float = maxf(a.y, b.y) + active_reach
+		var r0: int = maxi(0, floori((z_min - oz) / cs))
+		var r1: int = mini(rows - 1, floori((z_max - oz) / cs))
+		for r: int in range(r0, r1 + 1):
+			var z: float = _row_z[r]
+			var t0: float = 0.0
+			var t1: float = 1.0
+			if absf(abz) < 0.000001:
+				if absf(z - a.y) > active_reach:
+					continue
+			else:
+				t0 = (z - active_reach - a.y) / abz
+				t1 = (z + active_reach - a.y) / abz
+				if t0 > t1:
+					var tmp_t: float = t0
+					t0 = t1
+					t1 = tmp_t
+				t0 = clampf(t0, 0.0, 1.0)
+				t1 = clampf(t1, 0.0, 1.0)
+				if t0 > t1:
+					continue
+			var xa: float = a.x + abx * t0
+			var xb: float = a.x + abx * t1
+			var xmin: float = minf(xa, xb) - active_reach
+			var xmax: float = maxf(xa, xb) + active_reach
+			var c0: int = maxi(0, floori((xmin - ox) / cs))
+			var c1: int = mini(cols - 1, floori((xmax - ox) / cs))
+			var row_base: int = r * cols
+			for c: int in range(c0, c1 + 1):
+				var idx: int = row_base + c
+				_static_active[idx] = 1
+				if _static_cells[idx] != BLOCKED and _river_contains(_col_x[c], z, -0.25):
+					_static_cells[idx] = BLOCKED
+
+
+func _mark_naval_water_features() -> void:
+	if _has_lake:
+		var lb: Vector4i = _cell_bounds_for_box(_lake_box)
+		if lb.x <= lb.z and lb.y <= lb.w:
+			for r: int in range(lb.y, lb.w + 1):
+				var z: float = _row_z[r]
 				var row_base: int = r * _cols
-				for c: int in range(cb.x, cb.z + 1):
-					var idx: int = row_base + c
-					if seen[idx] != 0:
-						continue
-					seen[idx] = 1
-					candidates.append(idx)
-	for idx: int in candidates:
-		_static_active[idx] = 1
-		var r: int = idx / _cols
-		var c: int = idx % _cols
-		if terrain_blocked_at(_cell_center_x(c), _cell_center_z(r)):
-			_static_cells[idx] = BLOCKED
+				for c: int in range(lb.x, lb.z + 1):
+					if _lake_contains(_col_x[c], z, _naval_margin):
+						_static_cells[row_base + c] = PASSABLE
+	for i: int in range(_pond_boxes.size()):
+		var pb: Vector4i = _cell_bounds_for_box(_pond_boxes[i])
+		if pb.x > pb.z or pb.y > pb.w:
+			continue
+		for r: int in range(pb.y, pb.w + 1):
+			var z: float = _row_z[r]
+			var row_base: int = r * _cols
+			for c: int in range(pb.x, pb.z + 1):
+				if _pond_contains(i, _col_x[c], z, _naval_margin):
+					_static_cells[row_base + c] = PASSABLE
+
+
+func _land_sub_bounds(center: Vector2, max_reach: float) -> Vector4i:
+	if max_reach < 0.0:
+		return Vector4i(1, 1, 0, 0)
+	var c0: int = maxi(0, floori((center.x - max_reach - _origin.x) / _cell_size))
+	var c1: int = mini(_cols - 1, floori((center.x + max_reach - _origin.x) / _cell_size))
+	var r0: int = maxi(0, floori((center.y - max_reach - _origin.y) / _cell_size))
+	var r1: int = mini(_rows - 1, floori((center.y + max_reach - _origin.y) / _cell_size))
+	return Vector4i(c0, r0, c1, r1)
 
 
 func _build_static_land_ocean() -> void:
 	_static_cells.fill(BLOCKED)
 	_static_active.fill(1)
-	for box: Rect2 in _land_boxes:
-		var b: Vector4i = _cell_bounds_for_box(box)
+	var expand_land: float = -0.25
+	var land_count: int = _land_centers.size()
+	for i: int in range(land_count):
+		var center: Vector2 = _land_centers[i]
+		var lr: float = _land_radii[i]
+		var max_reach: float = lr * 1.095 + expand_land
+		var max_sq: float = max_reach * max_reach
+		var inner_r: float = lr * 0.905 + expand_land
+		var inner_sq: float = inner_r * inner_r if inner_r > 0.0 else -1.0
+		var phase: float = _land_phases[i]
+		var b: Vector4i = _land_sub_bounds(center, max_reach)
 		if b.x > b.z or b.y > b.w:
 			continue
 		for r: int in range(b.y, b.w + 1):
-			var z: float = _cell_center_z(r)
+			var dz: float = _row_z[r] - center.y
+			if absf(dz) > max_reach:
+				continue
 			var row_base: int = r * _cols
 			for c: int in range(b.x, b.z + 1):
-				var x: float = _cell_center_x(c)
-				if not terrain_blocked_at(x, z):
+				var dx: float = _col_x[c] - center.x
+				if absf(dx) > max_reach:
+					continue
+				var dist_sq: float = dx * dx + dz * dz
+				var inside: bool = inner_sq > 0.0 and dist_sq <= inner_sq
+				if not inside:
+					if dist_sq > max_sq:
+						continue
+					var angle: float = 0.0 if (dx == 0.0 and dz == 0.0) else atan2(dz, dx)
+					var edge: float = lr * (1.0 + 0.06 * sin(3.0 * angle + phase) + 0.035 * cos(5.0 * angle - phase * 0.7))
+					inside = sqrt(dist_sq) - edge - expand_land <= 0.0
+				if inside:
 					_static_cells[row_base + c] = PASSABLE
+	_build_static_land_features()
 
 
 func _build_static_naval() -> void:
@@ -291,35 +516,60 @@ func _build_static_naval() -> void:
 	if _map_def == null:
 		_static_cells.fill(BLOCKED)
 		return
+	var expand: float = _naval_margin
 	if _has_ocean:
 		_static_cells.fill(PASSABLE)
-		for box: Rect2 in _land_boxes:
-			var b: Vector4i = _cell_bounds_for_box(box)
+		for i: int in range(_land_centers.size()):
+			var center: Vector2 = _land_centers[i]
+			var lr: float = _land_radii[i]
+			var max_reach: float = lr * 1.095 + expand
+			var max_sq: float = max_reach * max_reach
+			var inner_r: float = lr * 0.905 + expand
+			var inner_sq: float = inner_r * inner_r if inner_r > 0.0 else -1.0
+			var phase: float = _land_phases[i]
+			var b: Vector4i = _land_sub_bounds(center, max_reach)
 			if b.x > b.z or b.y > b.w:
 				continue
 			for r: int in range(b.y, b.w + 1):
-				var z: float = _cell_center_z(r)
+				var dz: float = _row_z[r] - center.y
+				if absf(dz) > max_reach:
+					continue
 				var row_base: int = r * _cols
 				for c: int in range(b.x, b.z + 1):
-					var x: float = _cell_center_x(c)
-					if terrain_blocked_at(x, z):
+					var dx: float = _col_x[c] - center.x
+					if absf(dx) > max_reach:
+						continue
+					var dist_sq: float = dx * dx + dz * dz
+					var inside: bool = inner_sq > 0.0 and dist_sq <= inner_sq
+					if not inside:
+						if dist_sq > max_sq:
+							continue
+						var angle: float = 0.0 if (dx == 0.0 and dz == 0.0) else atan2(dz, dx)
+						var edge: float = lr * (1.0 + 0.06 * sin(3.0 * angle + phase) + 0.035 * cos(5.0 * angle - phase * 0.7))
+						inside = sqrt(dist_sq) - edge - expand <= 0.0
+					if inside:
 						_static_cells[row_base + c] = BLOCKED
+		_mark_naval_water_features()
 		return
 	_static_cells.fill(BLOCKED)
-	var boxes: Array[Rect2] = []
 	if _has_lake:
-		boxes.append(_lake_box)
-	boxes.append_array(_pond_boxes)
-	for box: Rect2 in boxes:
-		var b: Vector4i = _cell_bounds_for_box(box)
-		if b.x > b.z or b.y > b.w:
+		var lb: Vector4i = _cell_bounds_for_box(_lake_box)
+		if lb.x <= lb.z and lb.y <= lb.w:
+			for r: int in range(lb.y, lb.w + 1):
+				var z: float = _row_z[r]
+				var row_base: int = r * _cols
+				for c: int in range(lb.x, lb.z + 1):
+					if _lake_contains(_col_x[c], z, expand):
+						_static_cells[row_base + c] = PASSABLE
+	for i: int in range(_pond_boxes.size()):
+		var pb: Vector4i = _cell_bounds_for_box(_pond_boxes[i])
+		if pb.x > pb.z or pb.y > pb.w:
 			continue
-		for r: int in range(b.y, b.w + 1):
-			var z: float = _cell_center_z(r)
+		for r: int in range(pb.y, pb.w + 1):
+			var z: float = _row_z[r]
 			var row_base: int = r * _cols
-			for c: int in range(b.x, b.z + 1):
-				var x: float = _cell_center_x(c)
-				if not terrain_blocked_at(x, z):
+			for c: int in range(pb.x, pb.z + 1):
+				if _pond_contains(i, _col_x[c], z, expand):
 					_static_cells[row_base + c] = PASSABLE
 
 

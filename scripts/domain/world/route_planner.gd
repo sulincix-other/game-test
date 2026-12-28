@@ -30,6 +30,12 @@ const HEURISTIC_WEIGHT: float = 1.4
 ## deterministic partial route instead of expanding the whole map.
 const POCKET_PROBE_LIMIT: int = 1024
 const UNREACHABLE_PARTIAL_EXPANSIONS: int = 512
+## Before a query pays full A* (or a full-grid component pass on lazy grids)
+## it runs a bounded probe. When the probe cannot finish, run-length connected
+## components decide reachability so large walled-off regions / separated
+## islands reject in <= UNREACHABLE_PARTIAL_EXPANSIONS expansions while long
+## reachable detours still run the full deterministic A*.
+const CONNECTIVITY_PROBE_EXPANSIONS: int = UNREACHABLE_PARTIAL_EXPANSIONS
 
 const DIRS: Array[Vector2i] = [
 	Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1),
@@ -75,6 +81,13 @@ var _cells_precomputed: bool = false
 var _flood_gen: PackedInt32Array = PackedInt32Array()
 var _flood_stack: PackedInt32Array = PackedInt32Array()
 var _flood_search_gen: int = 0
+## Run-length connected components, cached once per grid version.
+var _components_ready: bool = false
+var _run_row_begin: PackedInt32Array = PackedInt32Array()
+var _run_start: PackedInt32Array = PackedInt32Array()
+var _run_end: PackedInt32Array = PackedInt32Array()
+var _comp_parent: PackedInt32Array = PackedInt32Array()
+var last_component_build_ms: float = 0.0
 
 
 func configure(radius: float, domain: StringName, is_blocked: Callable) -> void:
@@ -117,6 +130,11 @@ func ensure_grid(
 	_edge_state = PackedByteArray()
 	_edge_state.resize(_cols * _rows)
 	_edge_state.fill(0)
+	_components_ready = false
+	_run_row_begin = PackedInt32Array()
+	_run_start = PackedInt32Array()
+	_run_end = PackedInt32Array()
+	_comp_parent = PackedInt32Array()
 	_safe_rect = bounds.grow(-_inset)
 	if _g_gen.size() != _cols * _rows:
 		_flood_gen = PackedInt32Array()
@@ -272,9 +290,30 @@ func find_path(from: Vector2, to: Vector2) -> Dictionary:
 		return {"ok": false, "no_path": true, "adjusted": true, "target": Vector3(to.x, 0.0, to.y), "waypoints": [] as Array[Vector3]}
 	var desired_cell: Vector2i = world_to_cell(to)
 	var expansion_limit: int = maxi(max_expansions, 1)
+	var astar: Dictionary
 	if _goal_in_tiny_closed_pocket(start_cell, goal_cell):
 		expansion_limit = mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS)
-	var astar: Dictionary = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
+		astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
+	elif _components_ready:
+		if _cells_connected(start_cell, goal_cell):
+			astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
+		else:
+			astar = _astar(start_cell, goal_cell, desired_cell, mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS))
+	else:
+		var probe_limit: int = mini(expansion_limit, CONNECTIVITY_PROBE_EXPANSIONS)
+		astar = _astar(start_cell, goal_cell, desired_cell, probe_limit)
+		var probe_cells: Array[Vector2i] = astar.get("cells", [] as Array[Vector2i]) as Array[Vector2i]
+		var probe_found: bool = (
+			not bool(astar.get("partial", true))
+			and not probe_cells.is_empty()
+			and probe_cells[probe_cells.size() - 1] == goal_cell
+		)
+		if not probe_found and _heap_len > 0:
+			_ensure_components()
+			if _cells_connected(start_cell, goal_cell):
+				astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
+			else:
+				astar = _astar(start_cell, goal_cell, desired_cell, mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS))
 	var cells: Array[Vector2i] = astar.get("cells", [] as Array[Vector2i]) as Array[Vector2i]
 	if cells.is_empty():
 		return {"ok": false, "no_path": true, "adjusted": true, "target": Vector3(to.x, 0.0, to.y), "waypoints": [] as Array[Vector3]}
@@ -383,6 +422,146 @@ func _flood_passable(index: int, cell_x: int, cell_y: int, precomputed: bool) ->
 	if precomputed:
 		return _blocked[index] == _ACCESS_PASSABLE
 	return _cell_passable_index_or_blocked(index, cell_x, cell_y)
+
+
+## Builds 4-connected passable runs per row and unions vertical overlaps.
+## PackedByteArray.find scans rows in C++, so a 211k-cell grid labels in ~1 ms
+## and even the 1.27M-cell huge map in under 3 ms. Cached per grid version.
+func _ensure_components() -> void:
+	if _components_ready:
+		return
+	var start: int = Time.get_ticks_usec()
+	_evaluate_all_cells()
+	var cols: int = _cols
+	var rows: int = _rows
+	var cells: PackedByteArray = _blocked
+	var row_begin := PackedInt32Array()
+	row_begin.resize(rows + 1)
+	var starts := PackedInt32Array()
+	var ends := PackedInt32Array()
+	for y: int in range(rows):
+		row_begin[y] = starts.size()
+		var row_base: int = y * cols
+		var row_end: int = row_base + cols
+		var pos: int = row_base
+		while pos < row_end:
+			var run_s: int = cells.find(_ACCESS_PASSABLE, pos)
+			if run_s < 0 or run_s >= row_end:
+				break
+			var stop: int = cells.find(_ACCESS_BLOCKED, run_s)
+			if stop < 0 or stop > row_end:
+				stop = row_end
+			starts.append(run_s - row_base)
+			ends.append(stop - 1 - row_base)
+			pos = stop
+	row_begin[rows] = starts.size()
+	var run_count: int = starts.size()
+	var parent := PackedInt32Array()
+	parent.resize(run_count)
+	for i: int in range(run_count):
+		parent[i] = i
+	for y: int in range(1, rows):
+		var p: int = row_begin[y - 1]
+		var p_end: int = row_begin[y]
+		var c: int = row_begin[y]
+		var c_end: int = row_begin[y + 1]
+		while c < c_end:
+			var cs: int = starts[c]
+			var ce: int = ends[c]
+			while p < p_end and ends[p] < cs:
+				p += 1
+			var q: int = p
+			while q < p_end and starts[q] <= ce:
+				var ra: int = c
+				while parent[ra] != ra:
+					parent[ra] = parent[parent[ra]]
+					ra = parent[ra]
+				var rb: int = q
+				while parent[rb] != rb:
+					parent[rb] = parent[parent[rb]]
+					rb = parent[rb]
+				if ra != rb:
+					if ra < rb:
+						parent[rb] = ra
+					else:
+						parent[ra] = rb
+				q += 1
+			c += 1
+	_run_row_begin = row_begin
+	_run_start = starts
+	_run_end = ends
+	_comp_parent = parent
+	_components_ready = true
+	last_component_build_ms = float(Time.get_ticks_usec() - start) / 1000.0
+
+
+func _evaluate_all_cells() -> void:
+	if _cells_precomputed:
+		return
+	var cols: int = _cols
+	var rows: int = _rows
+	var cs: float = _cell_size
+	var safe_pos_x: float = _safe_rect.position.x
+	var safe_pos_y: float = _safe_rect.position.y
+	var safe_end_x: float = _safe_rect.end.x
+	var safe_end_y: float = _safe_rect.end.y
+	var has_callback: bool = _is_blocked.is_valid()
+	var callback: Callable = _is_blocked
+	if safe_end_x <= safe_pos_x or safe_end_y <= safe_pos_y:
+		_blocked.fill(_ACCESS_BLOCKED)
+		return
+	var index: int = 0
+	for y: int in range(rows):
+		var center_z: float = _origin.y + (float(y) + 0.5) * cs
+		var in_z: bool = center_z >= safe_pos_y and center_z < safe_end_y
+		for x: int in range(cols):
+			if _blocked[index] == _ACCESS_UNKNOWN:
+				var passable: bool = false
+				if in_z:
+					var center_x: float = _origin.x + (float(x) + 0.5) * cs
+					passable = center_x >= safe_pos_x and center_x < safe_end_x
+					if passable and has_callback:
+						callback_evaluations += 1
+						passable = not bool(callback.call(center_x, center_z))
+				_blocked[index] = _ACCESS_PASSABLE if passable else _ACCESS_BLOCKED
+			index += 1
+
+
+func _run_component_root(run: int) -> int:
+	var parent: PackedInt32Array = _comp_parent
+	var root: int = run
+	while parent[root] != root:
+		parent[root] = parent[parent[root]]
+		root = parent[root]
+	_comp_parent = parent
+	return root
+
+
+func _cell_component(cell: Vector2i) -> int:
+	var row: int = cell.y
+	if row < 0 or row >= _rows or cell.x < 0 or cell.x >= _cols:
+		return -1
+	var low: int = _run_row_begin[row]
+	var high: int = _run_row_begin[row + 1] - 1
+	var found: int = -1
+	while low <= high:
+		var mid: int = (low + high) >> 1
+		if _run_start[mid] <= cell.x:
+			found = mid
+			low = mid + 1
+		else:
+			high = mid - 1
+	if found < 0 or _run_end[found] < cell.x:
+		return -1
+	return _run_component_root(found)
+
+
+func _cells_connected(a: Vector2i, b: Vector2i) -> bool:
+	var ca: int = _cell_component(a)
+	if ca < 0:
+		return false
+	var cb: int = _cell_component(b)
+	return cb >= 0 and ca == cb
 
 
 func _astar(

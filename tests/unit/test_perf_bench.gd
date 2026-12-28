@@ -178,12 +178,20 @@ func test_regression_gate_reports_pass_fail_and_known_warnings() -> void:
 			{
 				"id": "world_8p", "status": "ok", "verdict": "fail",
 				"timing": {"count": 30, "avg_ms": 150.0, "p50_ms": 150.0, "p95_ms": 160.0},
-				"net_sync": {"max_frame_bytes": 900, "max_envelope_bytes": 1000},
+				"net_sync": {
+					"max_frame_bytes": 900, "max_envelope_bytes": 1000,
+					"keyframe_ms": {"avg_ms": 29.0}, "delta_ms": {"avg_ms": 31.0},
+					"frame_build_ms": {"count": 6, "avg_ms": 30.0, "p95_ms": 31.0},
+				},
 				"snapshot": {"verdict": "fail"},
 			},
 			{
 				"id": "route_planner", "status": "ok", "verdict": "pass",
 				"timing": {"count": 100, "avg_ms": 10.0, "p50_ms": 9.0, "p95_ms": 20.0},
+			},
+			{
+				"id": "match_scene_2p", "status": "ok", "verdict": "pass",
+				"timing": {"count": 300, "avg_ms": 5.0, "p95_ms": 9.0},
 			},
 			{"id": "map_prewarm_4p", "status": "ok", "cold_ms": 4000.0, "warm_ms": 3000.0},
 		],
@@ -200,11 +208,18 @@ func test_regression_gate_reports_pass_fail_and_known_warnings() -> void:
 			{
 				"id": "world_8p", "status": "ok", "verdict": "fail",
 				"timing": {"count": 30, "avg_ms": 150.0, "p50_ms": 150.0, "p95_ms": 160.0},
-				"net_sync": {"max_frame_bytes": 1500},
+				"net_sync": {
+					"max_frame_bytes": 1500,
+					"frame_build_ms": {"count": 6, "avg_ms": 60.0, "p95_ms": 61.0},
+				},
 			},
 			{
 				"id": "route_planner", "status": "ok", "verdict": "fail",
 				"timing": {"count": 100, "avg_ms": 200.0, "p50_ms": 190.0, "p95_ms": 500.0},
+			},
+			{
+				"id": "match_scene_2p", "status": "ok", "verdict": "fail",
+				"timing": {"count": 300, "avg_ms": 25.0, "p95_ms": 40.0},
 			},
 		],
 	}
@@ -214,4 +229,64 @@ func test_regression_gate_reports_pass_fail_and_known_warnings() -> void:
 	for gate: Dictionary in failed["gates"] as Array:
 		if not bool(gate.get("passed", false)):
 			failed_gate_count += 1
-	assert_eq(failed_gate_count, 3, "all three gated metrics fail")
+	assert_eq(failed_gate_count, 5, "all five gated metrics fail")
+
+
+func test_regression_gate_gates_match_scene_and_8p_net_frame_build() -> void:
+	var base: Dictionary = {
+		"results": [
+			{
+				"id": "route_planner", "status": "ok", "verdict": "pass",
+				"timing": {"count": 100, "avg_ms": 10.0, "p50_ms": 9.0, "p95_ms": 20.0},
+			},
+			{
+				"id": "world_2p", "status": "ok", "verdict": "pass",
+				"timing": {"count": 90, "avg_ms": 6.0, "p50_ms": 5.0, "p95_ms": 6.0},
+			},
+			{
+				"id": "world_8p", "status": "ok", "verdict": "pass",
+				"timing": {"count": 30, "avg_ms": 27.0, "p95_ms": 29.0},
+				"net_sync": {
+					"max_frame_bytes": 900,
+					"keyframe_ms": {"avg_ms": 19.0}, "delta_ms": {"avg_ms": 22.0},
+				},
+			},
+			{
+				"id": "match_scene_2p", "status": "ok", "verdict": "pass",
+				"timing": {"count": 300, "avg_ms": 5.0, "p95_ms": 9.0},
+			},
+		],
+	}
+	# Fallback path: combined keyframe+delta avg (41 ms) passes when frame_build_ms absent.
+	var fallback: Dictionary = BenchLib.evaluate_regression(base)
+	assert_true(bool(fallback["passed"]), "fallback keyframe+delta combined avg passes under 50 ms")
+	var gate_by_name: Dictionary = {}
+	for gate: Dictionary in fallback["gates"] as Array:
+		gate_by_name[String(gate["name"])] = gate
+	assert_true(bool((gate_by_name["world_8p_net_frame_build"] as Dictionary)["passed"]), "net frame build gate present and passing")
+	assert_true(bool((gate_by_name["match_scene_2p_frame_avg_p95"] as Dictionary)["passed"]), "match scene gate present and passing")
+	# Match scene avg over 16.667 fails even when P95 is low.
+	var scene_avg_bad: Dictionary = base.duplicate(true)
+	((scene_avg_bad["results"] as Array)[3] as Dictionary)["timing"] = {"count": 300, "avg_ms": 17.0, "p95_ms": 20.0}
+	var scene_fail: Dictionary = BenchLib.evaluate_regression(scene_avg_bad)
+	var scene_gate_pass: bool = true
+	for gate: Dictionary in scene_fail["gates"] as Array:
+		if String(gate["name"]) == "match_scene_2p_frame_avg_p95":
+			scene_gate_pass = bool(gate["passed"])
+	assert_false(scene_gate_pass, "match scene avg above 16.667 ms fails gate")
+	assert_false(bool(scene_fail["passed"]), "report fails when match scene frame avg regresses")
+	# Match scene P95 over 33.3 fails even with low avg.
+	var scene_p95_bad: Dictionary = base.duplicate(true)
+	((scene_p95_bad["results"] as Array)[3] as Dictionary)["timing"] = {"count": 300, "avg_ms": 10.0, "p95_ms": 34.0}
+	var p95_fail: Dictionary = BenchLib.evaluate_regression(scene_p95_bad)
+	assert_false(bool(p95_fail["passed"]), "match scene P95 above 33.3 ms fails gate")
+	# Net frame build combined over 50 ms fails.
+	var net_bad: Dictionary = base.duplicate(true)
+	((((net_bad["results"] as Array)[2] as Dictionary)["net_sync"]) as Dictionary)["delta_ms"] = {"avg_ms": 32.0}
+	var net_fail: Dictionary = BenchLib.evaluate_regression(net_bad)
+	assert_false(bool(net_fail["passed"]), "8p net combined keyframe+delta build over 50 ms fails gate")
+	# Missing match scene row fails closed.
+	var missing: Dictionary = base.duplicate(true)
+	(missing["results"] as Array).remove_at(3)
+	var missing_fail: Dictionary = BenchLib.evaluate_regression(missing)
+	assert_false(bool(missing_fail["passed"]), "missing match_scene_2p row fails gate closed")

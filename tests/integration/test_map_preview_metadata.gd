@@ -74,6 +74,28 @@ func _entry(type_id: StringName, size_id: StringName, seed_value: int, count: in
 	return entry
 
 
+## Deterministic cached results per generated definition: several tests assert
+## the same heavy validation/buildable-space report for the same entry.
+func _validated(entry: Dictionary) -> PackedStringArray:
+	if not entry.has("validation"):
+		entry["validation"] = MapGenerator.validate_multiplayer_definition(entry["definition"] as MapDefinition)
+	return entry["validation"] as PackedStringArray
+
+
+func _buildable(entry: Dictionary) -> Dictionary:
+	if not entry.has("buildable"):
+		entry["buildable"] = MapOpenness.buildable_space(
+			entry["definition"] as MapDefinition, entry["layout"] as Array[Dictionary]
+		)
+	return entry["buildable"] as Dictionary
+
+
+func _node_grid(entry: Dictionary) -> Dictionary:
+	if not entry.has("node_grid"):
+		entry["node_grid"] = MapOpenness.build_layout_grid(entry["layout"] as Array[Dictionary])
+	return entry["node_grid"] as Dictionary
+
+
 func _label(type_id: StringName, size_id: StringName, seed_value: int, count: int, definition: MapDefinition) -> String:
 	return "%s/%s/p%d/seed=%d" % [String(type_id), String(size_id), count, seed_value]
 
@@ -241,7 +263,7 @@ func test_generated_definitions_carry_valid_metadata_for_every_archetype_and_siz
 				var definition: MapDefinition = entry["definition"] as MapDefinition
 				var label: String = _label(type_id, size_id, seed_value, capacity, definition)
 				assert_eq(definition.validate(), PackedStringArray(), "%s definition validates" % label)
-				assert_eq(MapGenerator.validate_multiplayer_definition(definition), PackedStringArray(), "%s multiplayer validator" % label)
+				assert_eq(_validated(entry), PackedStringArray(), "%s multiplayer validator" % label)
 				assert_eq(definition.map_type_id, type_id, "%s map_type_id matches requested archetype" % label)
 				assert_eq(definition.map_size_id, size_id, "%s map_size_id matches preset" % label)
 				assert_eq(definition.player_capacity, capacity, "%s player_capacity matches preset" % label)
@@ -295,7 +317,7 @@ func test_archetype_and_size_matrix_resolves_distinct_deterministic_definitions(
 			var label: String = "%s/%s/seed=%d" % [String(type_id), String(size_id), MATRIX_SEED]
 			var cached: Dictionary = _entry(type_id, size_id, MATRIX_SEED, capacity)
 			var first: MapDefinition = cached["definition"] as MapDefinition
-			assert_eq(MapGenerator.validate_multiplayer_definition(first), PackedStringArray(), "%s validates" % label)
+			assert_eq(_validated(cached), PackedStringArray(), "%s validates" % label)
 			assert_eq(first.map_type_id, type_id, "%s resolves requested archetype" % label)
 			assert_eq(first.map_size_id, size_id, "%s resolves requested size" % label)
 			assert_eq(first.player_capacity, capacity, "%s capacity from preset" % label)
@@ -331,8 +353,10 @@ func test_archetype_and_size_matrix_resolves_distinct_deterministic_definitions(
 				if base.get(field) != other.get(field):
 					differing += 1
 			assert_true(differing >= 2, "%s different seeds differ in >= 2 layout aspects (got %d)" % [label, differing])
-			assert_true(MapGenerator.build_resource_layout(base) != MapGenerator.build_resource_layout(other), "%s different seeds produce distinct resource layouts" % label)
-			assert_eq(MapGenerator.build_resource_layout(other).size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(other)), "%s alt seed layout total" % label)
+			var base_layout: Array[Dictionary] = MapGenerator.build_resource_layout(base)
+			var other_layout: Array[Dictionary] = MapGenerator.build_resource_layout(other)
+			assert_true(base_layout != other_layout, "%s different seeds produce distinct resource layouts" % label)
+			assert_eq(other_layout.size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(other)), "%s alt seed layout total" % label)
 	# Unknown/empty archetype ids fall back to mainland without error.
 	for fallback_id: StringName in [&"atlantis", &"", &"MAINLAND"]:
 		var fallback: MapDefinition = MapGenerator.generate_for_match(55, &"four", 4, null, fallback_id)
@@ -383,7 +407,7 @@ func test_spawns_have_buildable_base_space_and_fair_positions() -> void:
 					assert_eq(definition.get_spawn_count(), count, "%s spawn count matches requested players" % label)
 					assert_eq(definition.player_capacity, capacity, "%s player_capacity stays at preset capacity" % label)
 					assert_eq(definition.validate(), PackedStringArray(), "%s validates" % label)
-					_assert_spawn_and_buildable_space(definition, layout, type_id, size_id, label)
+					_assert_spawn_and_buildable_space(entry, type_id, size_id, label)
 			# Intermediate 2..8 player counts resolve valid maps with the same contract.
 			var mid_count: int = int(mid_counts.get(size_id, capacity))
 			if (type_id == &"mainland" or type_id == &"sea") and size_id == &"six" and mid_count != 2 and mid_count != capacity:
@@ -393,16 +417,19 @@ func test_spawns_have_buildable_base_space_and_fair_positions() -> void:
 				var label: String = _label(type_id, size_id, 11, mid_count, definition)
 				assert_eq(definition.get_spawn_count(), mid_count, "%s intermediate player count resolves" % label)
 				assert_eq(definition.player_capacity, capacity, "%s capacity remains preset capacity" % label)
-				assert_eq(MapGenerator.validate_multiplayer_definition(definition), PackedStringArray(), "%s intermediate count validates" % label)
+				assert_eq(_validated(entry), PackedStringArray(), "%s intermediate count validates" % label)
 				assert_eq(layout.size(), MapResourceLayout.expected_total(MapBiomeProfile.expected_counts(definition)), "%s intermediate count layout total" % label)
-				var metrics: Dictionary = MapOpenness.buildable_space(definition, layout)
+				var metrics: Dictionary = _buildable(entry)
 				assert_true(int(metrics["min_clearing_build_slots"]) >= MIN_CLEARING_BUILD_SLOTS, "%s intermediate count base build slots %d >= %d" % [label, int(metrics["min_clearing_build_slots"]), MIN_CLEARING_BUILD_SLOTS])
 				assert_true(MapDefinition.BIOME_IDS.has(definition.biome), "%s intermediate count biome valid" % label)
 
 
-func _assert_spawn_and_buildable_space(definition: MapDefinition, layout: Array[Dictionary], type_id: StringName, size_id: StringName, label: String) -> void:
+func _assert_spawn_and_buildable_space(entry: Dictionary, type_id: StringName, size_id: StringName, label: String) -> void:
+	var definition: MapDefinition = entry["definition"] as MapDefinition
+	var layout: Array[Dictionary] = entry["layout"] as Array[Dictionary]
 	var players: int = definition.get_spawn_count()
-	var metrics: Dictionary = MapOpenness.buildable_space(definition, layout)
+	var metrics: Dictionary = _buildable(entry)
+	var node_grid: Dictionary = _node_grid(entry)
 	var spawns: Array[Vector2] = _spawns(definition)
 	var usable: Rect2 = definition.playable_bounds.grow(-2.5)
 	var open_fractions: Array = metrics["clearing_open_fractions"] as Array
@@ -434,7 +461,7 @@ func _assert_spawn_and_buildable_space(definition: MapDefinition, layout: Array[
 		var build_slots: int = int(slots[si])
 		assert_true(build_slots >= MIN_CLEARING_BUILD_SLOTS, "%s clearing build slots %d >= %d (Town Center + several buildings)" % [tag, build_slots, MIN_CLEARING_BUILD_SLOTS])
 		# Town-Center footprint (4.4 m square) sites inside the clearing.
-		var tc_slots: int = _count_tc_slots(definition, layout, spawn, MapOpenness.spawn_clearing_radius(definition, spawn))
+		var tc_slots: int = _count_tc_slots(definition, layout, spawn, MapOpenness.spawn_clearing_radius(definition, spawn), node_grid)
 		assert_true(tc_slots >= MIN_TC_SLOTS_PER_SPAWN, "%s Town-Center-sized sites in clearing %d >= %d" % [tag, tc_slots, MIN_TC_SLOTS_PER_SPAWN])
 		if type_id != &"sea":
 			assert_true(MapOpenness.is_site_buildable(definition, layout, spawn, MapOpenness.LARGE_FOOTPRINT_HALF), "%s Town Center footprint buildable at spawn point" % tag)
@@ -473,8 +500,9 @@ func _spawns(definition: MapDefinition) -> Array[Vector2]:
 	return out
 
 
-func _count_tc_slots(definition: MapDefinition, layout: Array[Dictionary], spawn: Vector2, clearing_radius: float) -> int:
-	var grid: Dictionary = MapOpenness.build_layout_grid(layout)
+func _count_tc_slots(definition: MapDefinition, layout: Array[Dictionary], spawn: Vector2, clearing_radius: float, grid: Dictionary = {}) -> int:
+	if grid.is_empty():
+		grid = MapOpenness.build_layout_grid(layout)
 	var count: int = 0
 	var steps: int = maxi(int(floor(clearing_radius / MapOpenness.CLEARING_SLOT_STEP)), 1)
 	for row: int in range(-steps, steps + 1):

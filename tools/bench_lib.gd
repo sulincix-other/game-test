@@ -17,6 +17,9 @@ const ROUTE_QUERY_BUDGET_MS: float = 250.0
 const ROUTE_QUERIES: int = 100
 ## Net frame build budget for an 8-player 20 Hz snapshot stream (one frame).
 const NET_FRAME_BUILD_BUDGET_MS: float = 50.0
+## Match scene client frame gate: avg must hold 60 FPS; P95 allows one 30 Hz
+## server tick of scheduling jitter (same 33.3 ms grace as the server budget).
+const MATCH_SCENE_FRAME_P95_BUDGET_MS: float = 33.3
 const TICK_DELTA: float = 1.0 / SERVER_TICK_HZ
 const BENCH_SEED: int = 4242
 const UNIT_CYCLE: Array[StringName] = [
@@ -268,6 +271,43 @@ static func evaluate_regression(report: Dictionary) -> Dictionary:
 		"detail": "p50_ms=%.2f p95_ms=%.2f (p50<=%.1f, p95<=%.1f graceful)" % [
 			float(t2.get("p50_ms", INF)), float(t2.get("p95_ms", INF)),
 			SERVER_TICK_BUDGET_MS, SERVER_TICK_BUDGET_MS * 1.5,
+		],
+	})
+	# 4. Match scene client frame: avg <= 16.667 ms (60 FPS), P95 <= 33.3 ms.
+	var scene: Dictionary = by_id.get("match_scene_2p", {}) as Dictionary
+	var st: Dictionary = scene.get("timing", {}) as Dictionary
+	var scene_avg: float = float(st.get("avg_ms", INF))
+	var scene_p95: float = float(st.get("p95_ms", INF))
+	var scene_ok: bool = String(scene.get("status", "")) == "ok" \
+		and int(st.get("count", 0)) >= 10 \
+		and scene_avg <= CLIENT_FRAME_BUDGET_MS \
+		and scene_p95 <= MATCH_SCENE_FRAME_P95_BUDGET_MS
+	gates.append({
+		"name": "match_scene_2p_frame_avg_p95", "passed": scene_ok,
+		"detail": "avg_ms=%.2f p95_ms=%.2f (avg<=%.2f, p95<=%.1f)" % [
+			scene_avg, scene_p95, CLIENT_FRAME_BUDGET_MS, MATCH_SCENE_FRAME_P95_BUDGET_MS,
+		],
+	})
+	# 5. 8-player net frame build (keyframe + delta combined) within 50 ms.
+	var net_frames: Dictionary = net.get("frame_build_ms", {}) as Dictionary
+	var net_avg: float = INF
+	var net_p95: float = INF
+	if not net_frames.is_empty():
+		net_avg = float(net_frames.get("avg_ms", INF))
+		net_p95 = float(net_frames.get("p95_ms", INF))
+	elif not net.is_empty():
+		var key_avg: float = float((net.get("keyframe_ms", {}) as Dictionary).get("avg_ms", INF))
+		var delta_avg: float = float((net.get("delta_ms", {}) as Dictionary).get("avg_ms", INF))
+		net_avg = key_avg + delta_avg
+		net_p95 = maxf(key_avg, delta_avg)
+	var net_build_ok: bool = not net.is_empty() \
+		and is_finite(net_avg) and is_finite(net_p95) \
+		and net_avg <= NET_FRAME_BUILD_BUDGET_MS \
+		and net_p95 <= NET_FRAME_BUILD_BUDGET_MS
+	gates.append({
+		"name": "world_8p_net_frame_build", "passed": net_build_ok,
+		"detail": "avg_ms=%.2f p95_ms=%.2f budget=%.1f" % [
+			net_avg, net_p95, NET_FRAME_BUILD_BUDGET_MS,
 		],
 	})
 	# Report-only warnings for known open items.

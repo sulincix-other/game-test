@@ -75,8 +75,9 @@ func test_world_route_mask_matches_blocker_predicate() -> void:
 	var cols: int = planner.get_cols()
 	var rows: int = planner.get_rows()
 	var safe: Rect2 = world.get_bounds().grow(-SkirmishWorld.MOVE_BOUNDS_INSET)
+	assert_true(cols * rows >= 200000, "2p grid covers the full 211k-cell parity contract")
 	var mismatches: int = 0
-	for index: int in range(0, cols * rows, 41):
+	for index: int in range(cols * rows):
 		var row: int = index / cols
 		var col: int = index % cols
 		var cell := Vector2i(col, row)
