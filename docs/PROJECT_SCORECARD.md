@@ -5,6 +5,14 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et.” · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 75 — Version 1.1.0 bump + fresh GitHub Release builds (2026-12-29)
+
+- **Snapshot: 95.6 / 100 (weighted 95.59).** Version/release metadata update only; gameplay unchanged from Rev 74.
+- **Version bump:** `project.godot` `config/version="1.1.0"`, Windows preset `application/file_version`/`product_version="1.1.0.0"`, Android `version/code=2` / `version/name="1.1.0"`, menu fallback `RELEASE  ·  v1.1.0` / `Release 1.1`, `BuildInfo` doc examples, `tests/unit/test_release_config.gd` + `tests/unit/test_main_menu.gd` expectations.
+- **Release automation:** `.github/workflows/release.yml` now resolves release-body notes dynamically from `docs/RELEASE_NOTES_${VERSION}.md` (new `docs/RELEASE_NOTES_1.1.0.md`) instead of hard-coding 1.0.0; pushing the `project.godot` version bump to `master` triggers auto-tag `v1.1.0` (tag missing), fresh Linux/Windows/server/Web/Android builds, checksum/manifest verification, packaged smoke and `--latest` GitHub Release publishing. `pages.yml` also rebuilds the WebGL Pages site on the `project.godot` path.
+- **Docs:** `README.md`, `docs/RELEASE.md`, `docs/RELEASE_ARTIFACTS.md`, `docs/RELEASE_CHECKLIST.md`, `docs/KNOWN_LIMITATIONS.md`, `docs/CHANGELOG.md`, `docs/integration/github_release_pages.md`, `docs/NEXT_TODO.md`, `docs/integration/LEAD_CHECKLIST.md` updated for 1.1.0; historical 1.0.0 notes retained.
+- **Validation:** targeted `test_release_config.gd` + `test_main_menu.gd` rerun PASS; content validator PASSED; hygiene 4/4 PASS last; `git diff --cached --check` clean. Hosted release workflow triggered by push and tracked via public GitHub API.
+
 ## Revision 74 — Fast-check building-count fixture alignment for Wooden Bridge (2026-12-28)
 
 - **Snapshot: 95.5 / 100 (weighted 95.57).** CI fixture alignment only; no gameplay or balance rules changed.

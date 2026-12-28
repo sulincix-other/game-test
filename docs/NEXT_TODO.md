@@ -1,10 +1,10 @@
-# Wars of Zurna — Next To-Do List (40-category rubric, Rev 74)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 75)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
-> Rev 74 — 40-category rubric, snapshot **95.5 / 100** (weighted 95.57); full table + evidence in `docs/PROJECT_SCORECARD.md`.
-> Rev 74 note: hosted fast-check `unit_fast` fixture alignment for `building.wooden_bridge` (47 authored buildings / 31 buildable / Outpost 13 unlocks); tests only, no gameplay changes.
+> Rev 75 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.59); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 75 note: version bumped to **1.1.0**; `release.yml` publishes fresh builds to a new `v1.1.0` GitHub Release with dynamic `docs/RELEASE_NOTES_${VERSION}.md` notes. Rev 74 note: fast-check fixture alignment for `building.wooden_bridge` (47 authored buildings / 31 buildable / Outpost 13 unlocks).
 
 ## Priority queue (lowest score first)
 
@@ -43,7 +43,7 @@
 - [ ] **#20 World environments, biomes & atmosphere** — score **99** (w2) · gap: fog keeps ocean/pond water visible + minimap ocean layer + hero-cam depth fog; weather/event gameplay+VFX wiring, prop density polish, mounted mesh swap
 - [ ] **#30 VFX, animation & battlefield feedback** — score **98** (w2) · gap: mounted mesh swap/aimed ground-skill polish, hero audio
 - [ ] **#32 Menus, overlays & inspect presentation** — score **98** (w2) · gap: loading screen + settings cleanup; 131 gallery fit; screen reader/virtual keyboard, manual full keyboard/gamepad overlay E2E
-- [ ] **#40 Release readiness, documentation & packaging** — score **99** (w2) · gap: release blockers: old v1.0.0 tag target, gh-pages/Actions, Android signing/device, Windows runtime, WAN/TLS soak, human audio
+- [ ] **#40 Release readiness, documentation & packaging** — score **99** (w2) · gap: v1.1.0 hosted release verification, Android signing/device, Windows interactive runtime, WAN/TLS soak, human audio
 - [ ] **#18 Map generation variety & determinism** — score **99** (w3) · gap: heavy preview-metadata timing, continued archetype data expansion
 - [ ] **#23 Networked match state parity & shared HUD** — score **99** (w3) · gap: shared HUD/queue strip + worker-walk plant network path + behind-building markers; fish network animation, hero overlay in network match, 2-client visual E2E
 - [ ] **#29 Visual art direction, models & world dressing** — score **99** (w3) · gap: 131-model gallery/fish-only/single sheep/prerendered icons/behind markers; mounted mesh swap, weather VFX, final unified capture
@@ -52,7 +52,7 @@
 ## Next agent handoff
 
 - [ ] **Read `docs/HANDOFF.md` first** — full prioritized handoff list, exact commands, known traps, current commit `0f2f166`.
-- [ ] **P0:** Hosted `v1.0.0` tag/release refresh pending (not triggered last pass; old tag still targets `36221db`). Only force-refresh tag when user asks; monitor `release.yml` via public GitHub API and update release docs.
+- [ ] **P0:** Hosted `v1.1.0` release triggered by the version-bump push to `master` (fresh Linux/Windows/server/Web/Android builds published as latest release; old `v1.0.0` tag remains on `36221db`). Monitor `release.yml` via public GitHub API and record exact run/release asset results in `docs/integration/github_release_pages.md`.
 - [ ] **P1:** Run remaining long map resource-density/seeded/generation suites separately/background with adequate timeout; rerun only failing methods; report honestly.
 - [ ] **P2:** Work the lowest scorecard categories first (#38 architecture 88, #10 stances/morale 90, #7 balance 92, #8 combat rules 92, #17 match flow 92, #15 AI economy 93, #5 repair/queue 93, #27 security 93, #28 multiplayer E2E 93).
 - [ ] **P3/P4:** Visual/UX polish (#13/#14/#6/#30/#20/#31/#1/#2/#4/#33/#36/#35/#32) and external release blockers (Android signing/device, Windows interactive, WAN/TLS soak, human audio).

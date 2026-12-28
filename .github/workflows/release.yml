@@ -282,6 +282,7 @@ jobs:
         shell: bash
         env:
           TAG: ${{ needs.prepare-release.outputs.tag }}
+          VERSION: ${{ needs.prepare-release.outputs.version }}
           ANDROID_MODE: ${{ steps.android.outputs.mode }}
         run: |
           set -euo pipefail
@@ -291,8 +292,9 @@ jobs:
             echo
             echo "Automated build of commit \`${GITHUB_SHA}\` (tag \`${TAG}\`)."
             echo
-            if [ -s docs/RELEASE_NOTES_1.0.0.md ]; then
-              cat docs/RELEASE_NOTES_1.0.0.md
+            notes_file="docs/RELEASE_NOTES_${VERSION}.md"
+            if [ -s "$notes_file" ]; then
+              cat "$notes_file"
               echo
             fi
             echo "## Build outputs"

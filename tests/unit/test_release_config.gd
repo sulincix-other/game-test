@@ -24,8 +24,8 @@ const ANDROID_DEBUG_OUTPUT: String = "build/android/WarsOfZurna-debug.apk"
 const ANDROID_PACKAGE: String = "com.warsofzurna.game"
 const MAIN_MENU_SCENE: String = "res://scenes/menus/main_menu.tscn"
 const DEDICATED_SERVER_SCENE: String = "res://scenes/server/dedicated_server.tscn"
-const EXPECTED_VERSION: String = "1.0.0"
-const EXPECTED_WINDOWS_VERSION: String = "1.0.0.0"
+const EXPECTED_VERSION: String = "1.1.0"
+const EXPECTED_WINDOWS_VERSION: String = "1.1.0.0"
 const REQUIRED_EXCLUDES: Array[String] = [
 	"tests/*", "docs/*", "tools/*", "source_archives/*", "*.md", "AGENTS.md", "export_presets.cfg",
 ]
@@ -156,7 +156,7 @@ func test_export_presets_define_five_valid_presets() -> void:
 			assert_eq(presets.get_value(options, "architectures/arm64-v8a", false), true, "Android arm64-v8a enabled")
 			assert_eq(presets.get_value(options, "architectures/armeabi-v7a", true), false, "Android 32-bit ARM disabled")
 			assert_eq(presets.get_value(options, "architectures/x86_64", false), true, "Android x86_64 enabled (emulator)")
-			assert_eq(presets.get_value(options, "version/code", 0), 1, "Android version code")
+			assert_eq(presets.get_value(options, "version/code", 0), 2, "Android version code")
 			assert_eq(presets.get_value(options, "version/name", ""), EXPECTED_VERSION, "Android version name")
 			assert_eq(presets.get_value(options, "package/unique_name", ""), ANDROID_PACKAGE, "Android package id")
 			assert_eq(presets.get_value(options, "package/name", ""), "Wars of Zurna", "Android app label")
@@ -269,7 +269,7 @@ func test_build_info_exposes_version_build_and_engine_fields() -> void:
 	var menu_text: String = BuildInfo.menu_version_text()
 	_contains(menu_text, "v%s" % EXPECTED_VERSION, "menu version text")
 	_contains(menu_text, BuildInfo.build_label().to_upper(), "menu version text")
-	assert_eq(menu_text, "RELEASE  ·  v%s" % EXPECTED_VERSION, "1.0.0 release menu stamp")
+	assert_eq(menu_text, "RELEASE  ·  v%s" % EXPECTED_VERSION, "release menu stamp")
 	var summary: String = BuildInfo.summary()
 	_contains(summary, "Wars of Zurna v%s" % EXPECTED_VERSION, "build summary")
 	_contains(summary, "(release)", "build summary release label")
@@ -400,6 +400,7 @@ func test_github_release_workflow_publishes_tagged_latest_outputs() -> void:
 		"GODOT_ANDROID_KEYSTORE_RELEASE_PATH", "editor_settings-4.8.tres",
 		"RELEASE_ASSETS_SHA256SUMS", "release_body.md", "WarsOfZurna.apk", "WarsOfZurna-debug.apk",
 		"WarsOfZurna-web.zip", "PAGES_URL", "build/android/*.apk",
+		"RELEASE_NOTES_${VERSION}.md",
 	]:
 		_contains(workflow, needle, ".github/workflows/release.yml (publishing/tagging)")
 	assert_false(workflow.contains("git add -A"), "release workflow never stages the whole worktree")
@@ -424,7 +425,7 @@ func test_pages_workflow_builds_and_deploys_webgl_to_github_pages() -> void:
 	assert_true(FileAccess.file_exists(doc), "GitHub Release/Pages integration doc must exist")
 	var doc_text: String = _read_text(doc)
 	for needle: String in [
-		"gh release create", "v1.0.0", "ANDROID_KEYSTORE_BASE64", "PAGES_TOKEN",
+		"gh release create", "v1.1.0", "ANDROID_KEYSTORE_BASE64", "PAGES_TOKEN",
 		"Settings", "Pages", "gh-pages", "https://sulincix-other.github.io/game-test/",
 		"wss://", "Windows", "debug",
 	]:
@@ -454,12 +455,14 @@ func test_release_docs_cover_artifacts_truth_and_limitations() -> void:
 	]:
 		_contains(limits, needle, "docs/KNOWN_LIMITATIONS.md")
 	var changelog: String = _read_text("res://docs/CHANGELOG.md")
-	for needle: String in ["Unreleased after 1.0.0", "1.0.0", "release", "0.1.0-prototype", "Keep a Changelog", "v1.0.0"]:
+	for needle: String in ["Unreleased after 1.0.0", "1.1.0", "1.0.0", "release", "0.1.0-prototype", "Keep a Changelog", "v1.0.0"]:
 		_contains(changelog, needle, "docs/CHANGELOG.md")
-	var release_notes: String = _read_text("res://docs/RELEASE_NOTES_1.0.0.md")
-	assert_true(release_notes.length() > 800, "docs/RELEASE_NOTES_1.0.0.md must be present")
-	for needle: String in ["Wars of Zurna 1.0.0", "Skirmish vs AI", "Multiplayer", "Known limitations", "Windows"]:
-		_contains(release_notes, needle, "docs/RELEASE_NOTES_1.0.0.md")
+	var release_notes: String = _read_text("res://docs/RELEASE_NOTES_1.1.0.md")
+	assert_true(release_notes.length() > 800, "docs/RELEASE_NOTES_1.1.0.md must be present")
+	for needle: String in ["Wars of Zurna 1.1.0", "Skirmish vs AI", "Multiplayer", "Known limitations", "Windows"]:
+		_contains(release_notes, needle, "docs/RELEASE_NOTES_1.1.0.md")
+	var old_release_notes: String = _read_text("res://docs/RELEASE_NOTES_1.0.0.md")
+	assert_true(old_release_notes.length() > 800, "docs/RELEASE_NOTES_1.0.0.md remains available as history")
 	var readiness: String = _read_text("res://docs/integration/release_readiness.md")
 	assert_true(readiness.length() > 600, "docs/integration/release_readiness.md must be present")
 	for needle: String in ["tools/release_manifest.sh", "release.yml", "Windows runtime", "/tmp/opencode/release_artifacts"]:

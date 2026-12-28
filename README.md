@@ -76,7 +76,7 @@ All bindings are rebindable in Settings. See [`docs/GAME_DESIGN.md`](docs/GAME_D
 
 ## Release status & known limitations
 
-**Wars of Zurna 1.0.0 (`release`, menu stamp `RELEASE  ·  v1.0.0`)** is a Skirmish-only product: local Skirmish vs AI plus 2–8 seat dedicated-server skirmish rooms. The legacy 1v1 duel mode and its code/tests are removed.
+**Wars of Zurna 1.1.0 (`release`, menu stamp `RELEASE  ·  v1.1.0`)** is a Skirmish-only product: local Skirmish vs AI plus 2–8 seat dedicated-server skirmish rooms. The legacy 1v1 duel mode and its code/tests are removed.
 
 Verified in this release wave: Web build boots to the real main menu in headless Chrome (software WebGL, 1600×900 and 1280×720, no script/JS errors); Android debug APK installs and boots to the main menu on the x86_64 API 35 emulator with touch input; a real two-process WebSocket match passes lobby → start → snapshots → commands → chat → reconnect → forfeit; CI/hygiene/validation and targeted tests pass.
 
@@ -90,7 +90,8 @@ Verified in this release wave: Web build boots to the real main menu in headless
 
 ## Documentation
 
-- [`docs/RELEASE_NOTES_1.0.0.md`](docs/RELEASE_NOTES_1.0.0.md) — 1.0.0 summary
+- [`docs/RELEASE_NOTES_1.1.0.md`](docs/RELEASE_NOTES_1.1.0.md) — 1.1.0 summary (current)
+- [`docs/RELEASE_NOTES_1.0.0.md`](docs/RELEASE_NOTES_1.0.0.md) — 1.0.0 historical summary
 - [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) — product boundaries and known gaps
 - [`docs/GAME_DESIGN.md`](docs/GAME_DESIGN.md) · [`docs/TECHNICAL_DESIGN.md`](docs/TECHNICAL_DESIGN.md) — rules, content and architecture
 - [`docs/NETWORKING.md`](docs/NETWORKING.md) · [`docs/DEDICATED_SERVER.md`](docs/DEDICATED_SERVER.md) — protocol, authority, server launch and ops

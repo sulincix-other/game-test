@@ -182,11 +182,11 @@ func test_menu_builds_required_controls() -> void:
 		var title_color: Color = title.get_theme_color("font_color")
 		assert_true(title_color.r > title_color.b, "Title should use the warm gold palette")
 	if subtitle != null:
-		assert_true(subtitle.text.contains("Release 1.0"), "Subtitle names the 1.0 release line")
+		assert_true(subtitle.text.contains("Release 1.1"), "Subtitle names the 1.1 release line")
 	var version_label: Label = menu.get_node_or_null("PageMargin/Page/TopBar/VersionLabel") as Label
 	assert_not_null(version_label, "Version label must exist")
 	if version_label != null:
-		assert_eq(version_label.text, "RELEASE  ·  v1.0.0", "Top-bar version stamp names the 1.0.0 release")
+		assert_eq(version_label.text, "RELEASE  ·  v1.1.0", "Top-bar version stamp names the 1.1.0 release")
 
 	var label_texts: Array[String] = []
 	_collect_label_texts(menu, label_texts)
