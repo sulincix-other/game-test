@@ -1067,7 +1067,7 @@ func test_worker_specialize_buttons_specialize_worker_and_show_effective_rates()
 	var menu: SkirmishCommandMenu = hud.get_command_menu()
 	assert_true(hud.is_command_menu_visible(), "selecting a generic Worker opens the CommandMenu")
 	assert_eq(menu.get_context(), &"worker", "Worker context active")
-	assert_eq(menu.get_tab_ids(), [&"build", &"worker"], "Worker offers Build + Worker tabs")
+	assert_eq(menu.get_tab_ids(), [&"build", &"worker", &"plant"], "Worker offers Build + Worker + Plant tabs")
 	assert_eq(menu.get_active_tab(), &"build", "Build is the default Worker page")
 	hud.select_command_tab(&"worker")
 	await get_scene_tree().process_frame
@@ -1173,7 +1173,7 @@ func test_worker_specialize_buttons_specialize_worker_and_show_effective_rates()
 	_assert_hud_layout_clean(hud, "specialized builder")
 
 
-func test_worker_drill_buttons_consume_worker_mark_queue_and_complete() -> void:
+func test_worker_soldier_drill_tiles_are_hidden_and_server_rejects_conversion() -> void:
 	var match_scene: SkirmishMatch = await _spawn_match()
 	var world: Variant = match_scene.get_world()
 	var hud: SkirmishHud = match_scene.get_hud()
@@ -1187,107 +1187,56 @@ func test_worker_drill_buttons_consume_worker_mark_queue_and_complete() -> void:
 	var building_entity_id: int = int(site.get("entity_id"))
 	_assert_resources(world, 120, 100, 100, "after drill Barracks placement")
 
-	# Worker selected + constructed Barracks -> Worker page carries drill tiles.
+	# Worker page shows only worker specializations: Barracks trains no worker
+	# types, so every soldier drill tile is hidden.
 	match_scene.refresh_hud()
 	await get_scene_tree().process_frame
 	hud.select_command_tab(&"worker")
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
 	assert_true(hud.is_command_menu_visible(), "Worker selection keeps the menu open")
-	assert_eq(menu.get_active_tab(), &"worker", "Worker page active with drill choices")
+	assert_eq(menu.get_tab_ids(), [&"build", &"worker", &"plant"], "Worker offers Build + Worker + Plant tabs")
+	assert_eq(menu.get_active_tab(), &"worker", "Worker page active")
 	var expected_spec_count: int = (world.call("get_worker_specialization_ids") as Array).size()
 	assert_eq(hud.get_specialize_buttons().size(), expected_spec_count, "generic Worker still sees Specialize tiles")
-	_assert_hud_layout_clean(hud, "worker drill + specialize")
+	assert_true(hud.get_drill_options().is_empty(), "Barracks offers no worker-type drill targets")
+	_assert_hud_layout_clean(hud, "worker page without soldier drills")
 
 	# Ensure the Worker is selected at its screen point (context stays worker).
 	controller.handle_select(controller.get_entity_screen_point(worker))
 	match_scene.refresh_hud()
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
-	var barracks_train_ids: Array[StringName] = _train_ids_for(world, &"building.barracks")
-	var expected_train_count: int = barracks_train_ids.size()
-	var drill_options: Array[Dictionary] = hud.get_drill_options()
-	assert_eq(drill_options.size(), expected_train_count, "Barracks drills every soldier it trains (never Worker)")
-	var drill_ids: Array[StringName] = []
-	for option: Dictionary in drill_options:
-		var unit_id: StringName = StringName(str(option.get("unit_id", &"")))
-		drill_ids.append(unit_id)
-		assert_true(unit_id != &"unit.worker", "Workers cannot be drilled")
-		assert_eq(int(option.get("building_entity_id", 0)), building_entity_id)
-		assert_eq(StringName(str(option.get("building_id", &""))), &"building.barracks")
-		assert_eq(StringName(str(option.get("building_name", ""))), &"Barracks")
-		assert_eq(option.get("cost"), world.call("get_drill_cost", unit_id), "discounted drill cost per unit")
-		assert_almost_eq(float(option.get("time", 0.0)), float(world.call("get_drill_time", unit_id)), 0.001)
-	for required_id: StringName in barracks_train_ids:
-		assert_true(drill_ids.has(required_id), "Barracks drill list missing %s" % required_id)
-	# 3 specialize + 3 Tier I drill = 6 tiles fit on a single Worker page; paging covers them all.
-	var seen_specs: int = 0
 	var seen_drills: int = 0
 	for page_index: int in range(menu.get_page_count()):
 		menu.turn_page(page_index - menu.get_page())
-		seen_specs += hud.get_specialize_buttons().size()
 		seen_drills += hud.get_drill_buttons().size()
 	menu.turn_page(-menu.get_page())
-	assert_eq(seen_specs, expected_spec_count, "all specialize tiles rendered across Worker pages")
-	assert_eq(seen_drills, expected_train_count, "all Barracks drill tiles rendered across Worker pages")
+	assert_eq(seen_drills, 0, "no soldier drill tiles are rendered on the Worker page")
 	assert_true(hud.find_children("*", "ScrollContainer", true, false).is_empty(), "no ScrollContainer in the HUD")
-	assert_null(hud.get_drill_button(building_entity_id, &"unit.worker"))
+	assert_null(hud.get_drill_button(building_entity_id, &"unit.spearman"), "Spearman drill tile is hidden")
+	assert_null(hud.get_drill_button(building_entity_id, &"unit.militia"), "Militia drill tile is hidden")
+	assert_null(hud.get_drill_button(building_entity_id, &"unit.worker"), "generic Worker self-drill tile is hidden")
 
-	var spearman_button: Button = hud.get_drill_button(building_entity_id, &"unit.spearman")
-	_assert_square_icon_tile(spearman_button, "drill spearman")
-	if spearman_button != null:
-		assert_eq(StringName(str(spearman_button.get_meta(&"icon_key", &""))), &"unit.spearman")
-		assert_eq(StringName(str(spearman_button.get_meta(&"unit_id", &""))), &"unit.spearman")
-		assert_eq(int(spearman_button.get_meta(&"building_id", 0)), building_entity_id)
-		assert_eq(int(spearman_button.get_meta(&"building_entity_id", 0)), building_entity_id)
-		assert_eq(StringName(str(spearman_button.get_meta(&"building_definition_id", &""))), &"building.barracks")
-		assert_true(spearman_button.tooltip_text.contains("Drill at Barracks"), "drill tooltip names the host building")
-	# Age-locked drills stay visible but dimmed with a lock cue and ignore clicks.
-	var axeman_button: Button = hud.get_drill_button(building_entity_id, &"unit.axeman")
-	assert_not_null(axeman_button, "age-locked Axeman drill tile stays visible")
-	if axeman_button != null:
-		assert_true(axeman_button.disabled, "age-locked drill tile disabled")
-		assert_true(axeman_button.modulate.r < 0.75, "age-locked drill tile visibly dimmed")
-		assert_true(axeman_button.tooltip_text.contains("Requires"), "age-locked drill tooltip names the unlocking age")
-		var lock_icon: TextureRect = axeman_button.get_node_or_null(^"LockIcon") as TextureRect
-		assert_true(lock_icon != null and lock_icon.visible, "age-locked drill tile shows lock cue")
-	assert_false(hud.press_drill_button(building_entity_id, &"unit.axeman"), "dimmed age-locked drill ignores click")
-	assert_eq(
-		hud.get_drill_button_text(building_entity_id, &"unit.spearman"),
-		_drill_button_text(world, &"unit.spearman", "Barracks")
-	)
-	assert_eq(
-		hud.get_drill_button_text(building_entity_id, &"unit.axeman"),
-		_drill_button_text(world, &"unit.axeman", "Barracks")
-	)
-	assert_eq(
-		hud.get_drill_button_text(building_entity_id, &"unit.militia"),
-		_drill_button_text(world, &"unit.militia", "Barracks")
-	)
+	# Server authority: the same soldier conversion is rejected without
+	# consuming the Worker, spending resources or queueing anything.
+	var validation: Dictionary = world.call(
+		"can_drill_worker", PLAYER, worker_id, building_entity_id, &"unit.spearman"
+	) as Dictionary
+	assert_false(bool(validation.get("ok", true)), "soldier drill target rejected by validator")
+	assert_eq(StringName(str(validation.get("reason", &""))), &"cannot_train", "soldier target reason is cannot_train")
+	var rejected: Dictionary = world.call(
+		"request_drill_worker", PLAYER, worker_id, building_entity_id, &"unit.spearman"
+	) as Dictionary
+	assert_false(bool(rejected.get("ok", true)), "soldier conversion request rejected")
+	assert_eq(StringName(str(rejected.get("reason", &""))), &"cannot_train")
+	assert_true(is_instance_valid(worker) and bool(worker.call("is_alive")), "rejected drill does not consume the Worker")
+	assert_true(match_scene.get_selection().get_primary() == worker, "Worker stays selected")
+	_assert_resources(world, 120, 100, 100, "rejected drill spends nothing")
+	var entries_after_reject: Array = world.call("get_production_queue_entries", building_entity_id)
+	assert_true(entries_after_reject.is_empty(), "rejected drill queues nothing")
 
-	# Click Drill Spearman: discounted cost, Worker consumed, queue marked as drill.
-	var spearman_drill_cost: Dictionary = world.call("get_drill_cost", &"unit.spearman") as Dictionary
-	assert_true(hud.press_drill_button(building_entity_id, &"unit.spearman"))
-	_assert_resources(
-		world,
-		120 - int(spearman_drill_cost.get(&"wood", 0)),
-		100 - int(spearman_drill_cost.get(&"stone", 0)),
-		100 - int(spearman_drill_cost.get(&"gold", 0)),
-		"after Drill Spearman"
-	)
-	assert_eq(hud.get_feedback_text(), "Worker entered Barracks for drill: Spearman.")
-	assert_false(hud.is_feedback_error())
-	await get_scene_tree().process_frame
-	assert_null(world.call("get_entity_by_id", worker_id), "drilled Worker is removed from the world")
-	assert_true(match_scene.get_selection().is_empty(), "drilled Worker leaves the selection")
-	assert_false(hud.is_command_menu_visible(), "CommandMenu hides with no selection")
-	assert_true(hud.get_selection_text().begins_with("No selection"))
-	var entries: Array = world.call("get_production_queue_entries", building_entity_id)
-	assert_eq(entries.size(), 1)
-	assert_eq(StringName(str((entries[0] as Dictionary).get("unit_id", &""))), &"unit.spearman")
-	assert_true(bool((entries[0] as Dictionary).get("is_drill", false)), "queue entry flagged as drill")
-
-	# Selecting the Barracks keeps every full-cost Train tile and marks the drill queue.
+	# Direct soldier training at the Barracks still works untouched.
 	match_scene.get_camera_rig().set_focus_immediate(site.global_position)
 	await get_scene_tree().process_frame
 	controller.handle_select(controller.get_entity_screen_point(site))
@@ -1296,68 +1245,30 @@ func test_worker_drill_buttons_consume_worker_mark_queue_and_complete() -> void:
 	await get_scene_tree().process_frame
 	assert_false(hud.is_build_bar_visible(), "building selection closes the worker context")
 	assert_true(hud.is_train_panel_visible(), "building selection opens the Train page")
+	var barracks_train_ids: Array[StringName] = _train_ids_for(world, &"building.barracks")
 	var train_ids: Array[StringName] = hud.get_train_button_ids()
-	assert_eq(train_ids.size(), expected_train_count, "Barracks exposes every direct-train tile")
+	assert_eq(train_ids.size(), barracks_train_ids.size(), "Barracks exposes every direct-train tile")
 	for required_id: StringName in barracks_train_ids:
 		assert_true(train_ids.has(required_id), "Train tiles missing %s" % required_id)
 		assert_eq(hud.get_train_button_text(required_id), _train_button_text(world, required_id), "full-cost label for %s" % required_id)
-	assert_eq(hud.get_queue_text(), "Spearman drill 0%", "queue marks drill entries")
-	assert_almost_eq(hud.get_progress_value(), 0.0, 0.001)
-	_assert_hud_layout_clean(hud, "building train panel all units")
-
-	# Direct training still works next to the drill entry (full cost); Militia
-	# is a different Tier I unit, so its tile is not the active drill queue row.
 	var militia_cost: Dictionary = _unit_cost(world, &"unit.militia")
 	assert_true(hud.press_train_button(&"unit.militia"))
 	_assert_resources(
 		world,
-		120 - int(spearman_drill_cost.get(&"wood", 0)) - int(militia_cost.get(&"wood", 0)),
-		100 - int(spearman_drill_cost.get(&"stone", 0)) - int(militia_cost.get(&"stone", 0)),
-		100 - int(spearman_drill_cost.get(&"gold", 0)) - int(militia_cost.get(&"gold", 0)),
-		"after direct Militia queue"
+		120 - int(militia_cost.get(&"wood", 0)),
+		100 - int(militia_cost.get(&"stone", 0)),
+		100 - int(militia_cost.get(&"gold", 0)),
+		"after direct Militia train"
 	)
-	var mixed: Array = world.call("get_production_queue_entries", building_entity_id)
-	assert_eq(mixed.size(), 2)
-	assert_true(bool((mixed[0] as Dictionary).get("is_drill", false)))
-	assert_false(bool((mixed[1] as Dictionary).get("is_drill", true)))
-	assert_eq(StringName(str((mixed[1] as Dictionary).get("unit_id", &""))), &"unit.militia")
-	match_scene.refresh_hud()
-	assert_eq(hud.get_queue_text(), "Spearman drill 0%  ×2")
-
-	# Drill finishes in 0.7 x train time, not the full direct train time.
-	var drill_time: float = float(world.call("get_drill_time", &"unit.spearman"))
-	var spearman_train_time: float = float(world.call("get_unit_definition", &"unit.spearman").get("train_time_seconds"))
-	assert_almost_eq(drill_time, spearman_train_time * 0.7, 0.001, "Spearman drill time is 70% of train time")
-	world.call("advance", drill_time * 0.5)
-	match_scene.refresh_hud()
-	assert_true(hud.get_queue_text().begins_with("Spearman drill 50%"), "drill progress in queue text")
-	assert_almost_eq(hud.get_progress_value(), 0.5, 0.05)
-	var remaining_time: float = _advance_until(
-		world,
-		func() -> bool: return (world.call("get_production_queue_entries", building_entity_id) as Array).size() <= 1,
-		drill_time * 0.6 + 1.0
-	)
-	assert_true(remaining_time > 0.0, "drill entry should complete")
-	match_scene.refresh_hud()
-	assert_eq(hud.get_feedback_text(), "Drill complete: Spearman.")
-	assert_false(hud.is_feedback_error())
-	var post_entries: Array = world.call("get_production_queue_entries", building_entity_id)
-	assert_eq(post_entries.size(), 1)
-	assert_false(bool((post_entries[0] as Dictionary).get("is_drill", true)), "only direct Militia remains")
-	assert_eq(StringName(str((post_entries[0] as Dictionary).get("unit_id", &""))), &"unit.militia")
-	var display_names: Array[String] = []
-	for unit: Variant in world.call("get_units", PLAYER):
-		display_names.append(str(unit.call("get_display_name")))
-	assert_eq(display_names.size(), 4, "Worker + Militia + hero + drilled Spearman")
-	assert_true(display_names.has("Spearman"), "drilled Spearman spawned")
-	assert_eq(hud.get_population_text(), "Population 3 / 20")
-	assert_true(hud.get_queue_text().begins_with("Militia"), "direct training continues after drill")
-	await get_scene_tree().process_frame
-	await get_scene_tree().process_frame
-	_assert_hud_layout_clean(hud, "building train panel after drill")
+	var entries: Array = world.call("get_production_queue_entries", building_entity_id)
+	assert_eq(entries.size(), 1)
+	assert_eq(StringName(str((entries[0] as Dictionary).get("unit_id", &""))), &"unit.militia")
+	assert_false(bool((entries[0] as Dictionary).get("is_drill", true)), "direct train is not a drill entry")
+	assert_eq(hud.get_queue_text(), "Militia 0%")
+	_assert_hud_layout_clean(hud, "building train panel after rejected drill")
 
 
-func test_worker_panel_scrolls_multiple_buildings_and_specialized_workers_stay_drillable() -> void:
+func test_worker_panel_with_military_buildings_offers_only_worker_actions() -> void:
 	var match_scene: SkirmishMatch = await _spawn_match()
 	var world: Variant = match_scene.get_world()
 	var hud: SkirmishHud = match_scene.get_hud()
@@ -1398,24 +1309,11 @@ func test_worker_panel_scrolls_multiple_buildings_and_specialized_workers_stay_d
 	}
 	_assert_resources(
 		world, int(after_two_builds[&"wood"]), int(after_two_builds[&"stone"]), int(after_two_builds[&"gold"]),
-		"build/drill balance check"
+		"build balance check"
 	)
-	# Add three more Tier I Barracks (fixture grant covers their cost) so the
-	# combined Worker drill roster exceeds the 16-tile page and exercises paging.
-	var extra_barracks_count: int = 3
-	var extra_wood_grant: int = extra_barracks_count * int(barracks_cost.get(&"wood", 0)) + 60
-	var fixture_inventory: ResourceInventory = (world.call("get_economy") as Dictionary)[PLAYER] as ResourceInventory
-	fixture_inventory.add(&"wood", extra_wood_grant)
-	for _extra: int in range(extra_barracks_count):
-		var extra_barracks: Variant = await _place_barracks(match_scene, worker_a)
-		assert_not_null(extra_barracks, "extra Tier I Barracks placed for paging fixture")
-	after_two_builds[&"wood"] = int(after_two_builds[&"wood"]) + extra_wood_grant - extra_barracks_count * int(barracks_cost.get(&"wood", 0))
-	# Generic Worker pages through every Barracks + Archery Range drill tile (no scrolling).
-	var expected_drill_total: int = (
-		_train_ids_for(world, &"building.barracks").size() * (1 + extra_barracks_count)
-		+ _train_ids_for(world, &"building.archery_range").size()
-	)
-	assert_greater(float(expected_drill_total), 13.0, "multiple buildings provide more drill tiles than one page holds")
+
+	# Barracks + Archery Range train only soldiers, never worker types: the
+	# Worker page carries specializations only and no soldier drill tiles.
 	controller.handle_select(controller.get_entity_screen_point(worker_b))
 	match_scene.refresh_hud()
 	await get_scene_tree().process_frame
@@ -1424,103 +1322,74 @@ func test_worker_panel_scrolls_multiple_buildings_and_specialized_workers_stay_d
 	await get_scene_tree().process_frame
 	assert_true(hud.is_command_menu_visible())
 	assert_eq(menu.get_active_tab(), &"worker", "Worker page active")
-	assert_eq(hud.get_drill_options().size(), expected_drill_total, "Barracks + Archery Range drill options")
+	assert_eq(menu.get_tab_ids(), [&"build", &"worker", &"plant"], "Worker keeps Build + Worker + Plant tabs")
+	assert_true(hud.get_drill_options().is_empty(), "military buildings provide no worker drill options")
 	assert_true(hud.find_children("*", "ScrollContainer", true, false).is_empty(), "no ScrollContainer in the HUD")
-	assert_greater(float(menu.get_page_count()), 1.0, "long Worker page pages across multiple pages")
+	var expected_spec_count: int = (world.call("get_worker_specialization_ids") as Array).size()
+	var paged_specs: int = 0
 	var paged_drills: int = 0
 	for page_index: int in range(menu.get_page_count()):
 		menu.turn_page(page_index - menu.get_page())
+		paged_specs += hud.get_specialize_buttons().size()
 		paged_drills += hud.get_drill_buttons().size()
 	menu.turn_page(-menu.get_page())
-	assert_eq(paged_drills, expected_drill_total, "paging reaches every drill tile")
-	var archer_tile_id: String = "drill:%d:unit.archer" % archery_id
-	var archer_page: int = _page_of_tile(menu, archer_tile_id)
-	assert_greater(float(archer_page), -1.0, "Archery Range drill tile exists on some page")
-	if archer_page >= 0:
-		menu.turn_page(archer_page - menu.get_page())
-		var archer_button: Button = menu.get_tile_button(archer_tile_id)
-		_assert_square_icon_tile(archer_button, "drill archer")
-		if archer_button != null:
-			assert_eq(StringName(str(archer_button.get_meta(&"building_definition_id", &""))), &"building.archery_range")
-			assert_eq(int(archer_button.get_meta(&"building_id", 0)), archery_id)
-		menu.turn_page(-menu.get_page())
-	assert_eq(
-		hud.get_drill_button_text(archery_id, &"unit.archer"),
-		_drill_button_text(world, &"unit.archer", "Archery Range")
-	)
-	assert_greater(float(_page_of_tile(menu, "drill:%d:unit.spearman" % barracks_id)), -1.0, "Tier I Barracks drill tiles remain")
+	assert_eq(paged_specs, expected_spec_count, "every specialization tile renders on the Worker page")
+	assert_eq(paged_drills, 0, "no soldier drill tile renders")
+	for page_index: int in range(menu.get_page_count()):
+		menu.turn_page(page_index - menu.get_page())
+		for tile_id: String in menu.get_tile_ids():
+			assert_false(tile_id.begins_with("drill:"), "soldier drill tile %s must not exist" % tile_id)
+	menu.turn_page(-menu.get_page())
+	assert_null(hud.get_drill_button(barracks_id, &"unit.spearman"))
+	assert_null(hud.get_drill_button(archery_id, &"unit.archer"))
 	var minimap_rect: Rect2 = hud.get_minimap().get_global_rect()
 	assert_almost_eq(menu.get_global_rect().size.y, minimap_rect.size.y, 1.0, "Worker menu matches the minimap band height")
-	_assert_hud_layout_clean(hud, "worker page with many drill options")
+	_assert_hud_layout_clean(hud, "worker page with military buildings")
 
-	# Specializing hides Specialize tiles but keeps Drill tiles (specialized can be drilled).
-	# Farmer costs 5 wood + 5 stone + 15 gold.
-	menu.turn_page(-menu.get_page())
+	# Plant tab remains available and hosts the sapling action tile.
+	hud.select_command_tab(&"plant")
+	await get_scene_tree().process_frame
+	await get_scene_tree().process_frame
+	assert_eq(menu.get_active_tab(), &"plant", "Plant tab opens")
+	assert_true(menu.get_tile_ids().has("order:plant_sapling"), "Plant tab offers the sapling action")
+	_assert_square_icon_tile(menu.get_tile_button("order:plant_sapling"), "plant sapling")
+	hud.select_command_tab(&"worker")
+	await get_scene_tree().process_frame
+	await get_scene_tree().process_frame
+
+	# Specializing hides Specialize tiles but keeps the menu usable with no
+	# soldier drill options; Farmer costs 5 wood + 5 stone + 15 gold.
 	assert_true(hud.press_specialize_button(&"worker.farmer"))
 	assert_eq(hud.get_selection_title(), "Farmer", "specializing updates the selection title")
 	match_scene.refresh_hud()
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
-	assert_eq(menu.get_active_tab(), &"worker", "Farmer stays on the Worker page")
+	# A specialized Worker has no remaining worker actions (specialize tiles
+	# hidden, soldier drills never offered), so the empty Worker section is
+	# omitted and the menu shows Build + Plant only.
+	assert_eq(menu.get_tab_ids(), [&"build", &"plant"], "specialized Worker hides the empty Worker section")
+	assert_eq(menu.get_active_tab(), &"build", "specialized Worker falls back to the Build page")
 	assert_true(hud.get_specialize_buttons().is_empty(), "specialized Worker hides Specialize tiles")
-	var drill_after: int = 0
-	for page_index: int in range(menu.get_page_count()):
-		menu.turn_page(page_index - menu.get_page())
-		drill_after += hud.get_drill_buttons().size()
-	menu.turn_page(-menu.get_page())
-	assert_eq(drill_after, expected_drill_total, "Drill remains available for a specialized Worker")
-	_assert_hud_layout_clean(hud, "specialized worker drill-only panel")
-
-	# Drain gold/food with two direct Militia so the Militia drill becomes unaffordable.
+	assert_true(hud.get_drill_options().is_empty(), "specialized Worker has no soldier drill options")
+	assert_true(hud.get_drill_buttons().is_empty(), "specialized Worker renders no drill buttons")
+	_assert_hud_layout_clean(hud, "specialized worker action page")
 	var farmer_cost: Dictionary = world.call("get_worker_specialization_cost", &"worker.farmer") as Dictionary if world.has_method("get_worker_specialization_cost") else {}
 	if farmer_cost.is_empty():
 		farmer_cost = {&"wood": 5, &"stone": 5, &"gold": 15}
-	var after_farmer := {
-		&"wood": int(after_two_builds[&"wood"]) - int(farmer_cost.get(&"wood", 0)),
-		&"stone": int(after_two_builds[&"stone"]) - int(farmer_cost.get(&"stone", 0)),
-		&"gold": int(after_two_builds[&"gold"]) - int(farmer_cost.get(&"gold", 0)),
-	}
-	for _index: int in range(2):
-		var train_result: Dictionary = world.call("request_train", PLAYER, barracks_id, &"unit.militia") as Dictionary
-		assert_true(bool(train_result.get("ok", false)), "direct Militia queue for affordability drain")
-	match_scene.refresh_hud()
-	await get_scene_tree().process_frame
-	await get_scene_tree().process_frame
-	var militia_cost: Dictionary = _unit_cost(world, &"unit.militia")
-	after_farmer[&"gold"] = int(after_farmer[&"gold"]) - 2 * int(militia_cost.get(&"gold", 0))
-	var militia_drill_cost: Dictionary = world.call("get_drill_cost", &"unit.militia") as Dictionary
-	var expected_missing_food: int = int(militia_drill_cost.get(&"food", 0)) - (100 - 2 * int(militia_cost.get(&"food", 0)))
-	assert_greater(float(expected_missing_food), 0.0, "fixture leaves the Militia drill short on food")
-	# Unaffordable drill is dimmed/disabled: clicks emit nothing and cost nothing.
-	var entries_before: Array = world.call("get_production_queue_entries", barracks_id)
-	var militia_tile_id: String = "drill:%d:unit.militia" % barracks_id
-	var militia_page: int = _page_of_tile(menu, militia_tile_id)
-	assert_greater(float(militia_page), -1.0, "militia drill tile exists on some page")
-	if militia_page >= 0:
-		menu.turn_page(militia_page - menu.get_page())
-		var militia_button: Button = menu.get_tile_button(militia_tile_id)
-		assert_not_null(militia_button)
-		if militia_button != null:
-			assert_true(militia_button.disabled, "unaffordable drill tile is non-clickable")
-			assert_true(militia_button.modulate.r < 0.9, "unaffordable drill tile is dimmed (%s)" % militia_button.modulate)
-			assert_true((militia_button.get_node(^"LockIcon") as TextureRect).visible, "dimmed drill tile shows a lock cue")
-			assert_true(
-				militia_button.tooltip_text.contains("Need %d food" % expected_missing_food),
-				"tooltip carries the short resource reason (%s)" % militia_button.tooltip_text
-			)
-		menu.turn_page(-menu.get_page())
-	var feedback_before: String = hud.get_feedback_text()
-	assert_false(hud.press_drill_button(barracks_id, &"unit.militia"), "dimmed drill tile ignores presses")
-	assert_eq(hud.get_feedback_text(), feedback_before, "dimmed drill click emits no toast")
-	assert_not_null(world.call("get_entity_by_id", worker_b_id), "ignored drill must not consume the Worker")
-	assert_true(match_scene.get_selection().get_primary() == worker_b, "Worker stays selected after ignored click")
-	assert_true(hud.is_command_menu_visible(), "CommandMenu stays open after ignored click")
-	assert_eq(menu.get_active_tab(), &"worker", "Worker page stays open after ignored click")
 	_assert_resources(
-		world, int(after_farmer[&"wood"]), int(after_farmer[&"stone"]), int(after_farmer[&"gold"]),
-		"build/drill balance check"
+		world,
+		int(after_two_builds[&"wood"]) - int(farmer_cost.get(&"wood", 0)),
+		int(after_two_builds[&"stone"]) - int(farmer_cost.get(&"stone", 0)),
+		int(after_two_builds[&"gold"]) - int(farmer_cost.get(&"gold", 0)),
+		"after Farmer specialization"
 	)
-	assert_eq((world.call("get_production_queue_entries", barracks_id) as Array).size(), entries_before.size())
+	# Server rejects the Archery Range archer conversion for the specialized Worker too.
+	var archer_drill: Dictionary = world.call(
+		"request_drill_worker", PLAYER, worker_b_id, archery_id, &"unit.archer"
+	) as Dictionary
+	assert_false(bool(archer_drill.get("ok", true)), "Archer conversion rejected for a Worker")
+	assert_eq(StringName(str(archer_drill.get("reason", &""))), &"cannot_train")
+	assert_true(is_instance_valid(worker_b) and bool(worker_b.call("is_alive")), "Worker remains alive after rejected conversion")
 
 
 func test_building_train_panel_directly_trains_new_roster_unit_at_full_cost() -> void:
@@ -1772,14 +1641,21 @@ func test_square_icon_tiles_for_build_train_worker_and_focus() -> void:
 	assert_eq(hud.get_specialize_button_text(&"worker.farmer"), "Farmer · +60% wood")
 	assert_eq(hud.get_specialize_button_text(&"worker.miner"), "Miner · +60% stone & gold")
 	assert_eq(hud.get_specialize_button_text(&"worker.builder"), "Builder · +80% build speed")
-	var drill_buttons: Array[Button] = hud.get_drill_buttons()
-	assert_eq(drill_buttons.size(), expected_train_count, "Barracks yields all drill tiles on the Worker page")
-	for button: Button in drill_buttons:
-		_assert_square_icon_tile(button, "drill tile")
-		assert_true(button.tooltip_text.contains("Drill at Barracks"), "drill tooltip names the host building")
+	assert_true(hud.get_drill_options().is_empty(), "Barracks does not offer soldier drill tiles")
+	assert_true(hud.get_drill_buttons().is_empty(), "Worker page renders no soldier drill tiles")
+	for page_index: int in range(menu.get_page_count()):
+		menu.turn_page(page_index - menu.get_page())
+		for tile_id: String in menu.get_tile_ids():
+			assert_false(tile_id.begins_with("drill:"), "soldier drill tile %s must not exist" % tile_id)
+	menu.turn_page(-menu.get_page())
 	var barracks_id: int = int(barracks.get("entity_id"))
-	_assert_square_icon_tile(hud.get_drill_button(barracks_id, &"unit.spearman"), "drill spearman")
-	assert_eq(hud.get_drill_button_text(barracks_id, &"unit.spearman"), _drill_button_text(world, &"unit.spearman", "Barracks"))
+	assert_null(hud.get_drill_button(barracks_id, &"unit.spearman"), "Spearman drill tile hidden")
+	# Plant tab action tile follows the same square icon tile contract.
+	hud.select_command_tab(&"plant")
+	await get_scene_tree().process_frame
+	await get_scene_tree().process_frame
+	var plant_tile: Button = menu.get_tile_button("order:plant_sapling")
+	_assert_square_icon_tile(plant_tile, "plant sapling")
 
 
 func test_box_select_multi_select_card_orders_and_enemy_ignored() -> void:
@@ -1864,7 +1740,7 @@ func test_box_select_multi_select_card_orders_and_enemy_ignored() -> void:
 	var menu: SkirmishCommandMenu = hud.get_command_menu()
 	assert_true(hud.is_command_menu_visible(), "mixed multi-select opens the CommandMenu")
 	assert_eq(menu.get_context(), &"worker", "mixed selection with an own Worker keeps the worker context")
-	assert_eq(menu.get_tab_ids(), [&"build", &"worker"], "mixed selection keeps Build + Worker tabs")
+	assert_eq(menu.get_tab_ids(), [&"build", &"worker", &"plant"], "mixed selection keeps Build + Worker + Plant tabs")
 	assert_true(menu.get_tiles_grid().is_visible_in_tree(), "Build tiles stay in the paged grid")
 	var chips: Array[Control] = hud.get_selection_chips()
 	assert_eq(hud.get_selection_chip_count(), 2, "two unit-type summary entries tracked (Worker ×2 + Militia)")
@@ -1883,7 +1759,7 @@ func test_box_select_multi_select_card_orders_and_enemy_ignored() -> void:
 	await get_scene_tree().process_frame
 	assert_true(hud.is_command_menu_visible(), "multi-select opens the CommandMenu")
 	assert_eq(menu.get_context(), &"multi", "multi-select without Workers uses the paged summary context")
-	assert_eq(menu.get_tab_ids().size(), 0, "multi-select summary has no tabs")
+	assert_eq(menu.get_tab_ids(), [&"units", &"orders"], "multi-select summary shows Units + Orders sections")
 	assert_true(menu.get_tiles_grid().is_visible_in_tree(), "summary tiles live in the paged grid")
 	assert_eq(hud.get_selection_chip_count(), 1, "identical units collapse into one summary entry (Militia ×2)")
 	var summary_chips: Array[Control] = hud.get_selection_chips()
@@ -2395,7 +2271,7 @@ func test_full_hud_layout_1600x900_with_minimap_and_all_panels() -> void:
 	await get_scene_tree().process_frame
 	assert_eq(hud.get_selection_chip_count(), 2, "two type-summary entries tracked for multi-select")
 	assert_eq(menu.get_context(), &"worker", "mixed multi-select keeps the worker context")
-	assert_eq(menu.get_tab_ids(), [&"build", &"worker"], "mixed multi-select keeps Build + Worker tabs")
+	assert_eq(menu.get_tab_ids(), [&"build", &"worker", &"plant"], "mixed multi-select keeps Build + Worker + Plant tabs")
 	assert_true(menu.is_visible_in_tree(), "multi-select opens the menu")
 	_assert_hud_layout_clean(hud, "multi-select HUD with minimap")
 	var focus_button: Button = hud.get_focus_button()
@@ -2446,7 +2322,8 @@ func test_full_hud_layout_1600x900_with_minimap_and_all_panels() -> void:
 	assert_true(menu_rect.encloses(menu.get_pager_label().get_global_rect()), "pager label inside the menu")
 	assert_true(menu_rect.encloses(menu.get_pager_next_button().get_global_rect()), "pager next inside the menu")
 
-	# Worker page with Barracks drills: 3 specialize + 8 drill tiles paged inside the same band.
+	# Worker page with Barracks: only worker specializations + plant action;
+	# soldier drill tiles are hidden under the worker-only conversion rule.
 	var worker: Variant = workers[0]
 	var barracks: Variant = await _place_barracks(match_scene, worker)
 	if barracks == null:
@@ -2460,11 +2337,12 @@ func test_full_hud_layout_1600x900_with_minimap_and_all_panels() -> void:
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
 	assert_eq(menu.get_active_tab(), &"worker", "Worker page visible for a generic Worker")
+	assert_eq(menu.get_tab_ids(), [&"build", &"worker", &"plant"], "Worker page keeps Build + Worker + Plant sections")
 	assert_false(hud.is_train_panel_visible(), "Train page hidden while a Worker is selected")
 	_assert_hud_layout_clean(hud, "worker page + minimap at 1600x900")
 	assert_almost_eq(menu.get_global_rect().size.y, minimap_rect.size.y, 1.0, "Worker page keeps the minimap band height")
 	assert_almost_eq(menu.get_global_rect().position.x, minimap_rect.end.x + 10.0, 1.0, "Worker page stays right of the minimap")
-	var expected_drill_count: int = _train_ids_for(world, &"building.barracks").size()
+	assert_true(hud.get_drill_options().is_empty(), "Barracks offers no worker drill options")
 	var expected_spec_count: int = (world.call("get_worker_specialization_ids") as Array).size()
 	var seen_specs: int = 0
 	var seen_drills: int = 0
@@ -2480,7 +2358,7 @@ func test_full_hud_layout_1600x900_with_minimap_and_all_panels() -> void:
 			seen_drills += 1
 	menu.turn_page(-menu.get_page())
 	assert_eq(seen_specs, expected_spec_count, "all specialize tiles rendered across Worker pages")
-	assert_eq(seen_drills, expected_drill_count, "all Barracks drill tiles rendered across Worker pages")
+	assert_eq(seen_drills, 0, "no soldier drill tiles rendered on the Worker page")
 
 	# Train page (single selected Barracks): 8 square tiles in the 8-column icon grid.
 	match_scene.get_camera_rig().set_focus_immediate(barracks.global_position)
@@ -2581,7 +2459,7 @@ func test_hud_contextual_panels_across_selection_states_and_destroyed_building()
 	assert_true(hud.is_command_menu_visible(), "Worker opens the CommandMenu")
 	assert_true(hud.is_selection_panel_visible(), "selection-panel alias follows the menu")
 	assert_eq(menu.get_context(), &"worker", "Worker context active")
-	assert_eq(menu.get_tab_ids(), [&"build", &"worker"], "Worker tabs are Build + Worker")
+	assert_eq(menu.get_tab_ids(), [&"build", &"worker", &"plant"], "Worker tabs are Build + Worker + Plant")
 	assert_true(hud.is_build_bar_visible(), "Worker exposes the Build page")
 	assert_false(hud.is_train_panel_visible(), "Worker hides Train")
 	_assert_hud_layout_clean(hud, "own worker selected")
@@ -2646,7 +2524,7 @@ func test_hud_contextual_panels_across_selection_states_and_destroyed_building()
 	assert_true(hud.is_selection_panel_visible(), "multi-select shows the menu")
 	assert_eq(menu.get_context(), &"worker", "multi-select with a Worker keeps worker context")
 	assert_eq(hud.get_selection_chip_count(), 2, "multi-select summary groups by unit type")
-	assert_eq(menu.get_tab_ids(), [&"build", &"worker"], "multi-select with a Worker keeps worker tabs")
+	assert_eq(menu.get_tab_ids(), [&"build", &"worker", &"plant"], "multi-select with a Worker keeps worker tabs")
 	assert_true(hud.is_build_bar_visible(), "multi-select with a Worker keeps Build")
 	assert_false(hud.is_train_panel_visible(), "multi-select hides Train")
 	_assert_hud_layout_clean(hud, "multi-select units")

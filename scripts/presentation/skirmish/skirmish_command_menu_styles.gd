@@ -9,6 +9,12 @@ extends RefCounted
 static func build() -> Dictionary:
 	var styles: Dictionary = {}
 	var panel := _flat(Color(0.063, 0.082, 0.110, 0.95), Color(0.792, 0.635, 0.353, 0.6), 1.0, 5)
+	# Keep the 1 px frame inside the docked band instead of inflating the
+	# PanelContainer minimum size by 2 px past the minimap band.
+	panel.content_margin_left = 0.0
+	panel.content_margin_right = 0.0
+	panel.content_margin_top = 0.0
+	panel.content_margin_bottom = 0.0
 	panel.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
 	panel.shadow_size = 6
 	panel.shadow_offset = Vector2(0.0, 2.0)

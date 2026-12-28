@@ -1,9 +1,9 @@
-# Wars of Zurna — Next To-Do List (40-category rubric, Rev 71)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 72)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
-> Rev 71 — 40-category rubric, snapshot **95.3 / 100** (weighted 95.44); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 72 — 40-category rubric, snapshot **95.4 / 100** (weighted 95.50); full table + evidence in `docs/PROJECT_SCORECARD.md`.
 
 ## Priority queue (lowest score first)
 
@@ -22,7 +22,7 @@
 - [ ] **#36 Accessibility & settings** — score **94** (w3) · gap: screen reader, physical mobile text entry verification, 1280 min-text/contrast audit
 - [ ] **#13 Siege, fortifications & wall combat** — score **94** (w2) · gap: manual gate control, unit repair, deeper wall/gate/garrison UX
 - [ ] **#35 Audio, music & cue design** — score **94** (w2) · gap: CC0 sampled audio + crossfade/loop flags/fallback synth 44 tests; human listening pass, network completion audio parity, ambience variety
-- [ ] **#39 Testing, CI & verification discipline** — score **94** (w2) · gap: update legacy test_skirmish_match drill/layout expectations; map-wave tests
+- [ ] **#39 Testing, CI & verification discipline** — score **97** (w2) · gap: map-wave tests/backdrop threshold; release-config and external CI evidence
 - [ ] **#11 Hero action, skills & hero combat feel** — score **95** (w3) · gap: mounted vulnerability, ranged buff, bounded hero cam 58m/fog; mounted mesh swap, aimed ground-skill polish, hero audio cues, hero HUD in network match
 - [ ] **#19 Map navigation, reachability & playability** — score **95** (w2) · gap: verify map owner resource-density/openness/fish-spacing wave
 - [ ] **#24 Reconnect, AI takeover & session lifecycle** — score **95** (w2) · gap: live lobby rematch return, ENet real-scene handoff baseline bug, WAN/long soak, token transport security
@@ -52,5 +52,4 @@
 
 - [ ] Commit/push verified world-rules wave + realistic fish + hero sky (explicit paths only; leave map-domain wave unstaged).
 - [ ] Verify map resource-density/openness/fish-spacing wave and update `test_backdrop_edge` threshold/seed if needed.
-- [ ] Rework `tests/integration/test_skirmish_match.gd` stale soldier-drill and 3-tab Worker menu expectations.
 - [ ] External release blockers: refresh v1.0.0 tag target/release assets, Pages/Actions, Android signing/device, Windows runtime, WAN/TLS soak, human audio pass.
