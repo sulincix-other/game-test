@@ -507,7 +507,7 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
 theme_override_font_sizes/font_size = 13
-text = "Four ages, 20 technologies and building upgrades."
+text = "Four ages, 22 technologies and building upgrades."
 autowrap_mode = 3
 
 [node name="FeatureArmy" type="HBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid"]
@@ -541,7 +541,7 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.702, 0.741, 0.792, 0.95)
 theme_override_font_sizes/font_size = 13
-text = "68 unit types, from militia to siege, with stances and soft counters."
+text = "69 unit types, from militia to siege, with stances and soft counters."
 autowrap_mode = 3
 
 [node name="FeatureNations" type="HBoxContainer" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishFeatureGrid"]
