@@ -130,3 +130,21 @@ static func leave_button_tooltip(room_empty: bool, confirming: bool) -> String:
 	if confirming:
 		return "Press again to leave the room, or Esc to leave now."
 	return "Leave the room. Esc leaves immediately."
+
+## Bounded, single-line chat text for lobby input previews and tests. Mirrors
+## ChatPolicy.sanitize_text (trim, strip control characters, cap length).
+static func sanitize_chat_text(raw: String) -> String:
+	var cleaned: String = ""
+	for index: int in range(raw.length()):
+		var code: int = raw.unicode_at(index)
+		if code < 32 or code == 127:
+			cleaned += " "
+		else:
+			cleaned += raw[index]
+	cleaned = cleaned.strip_edges().substr(0, ChatPolicy.MAX_MESSAGE_LENGTH).strip_edges()
+	return cleaned
+
+
+## Renders one sanitized chat entry as a single log line, "" when malformed.
+static func format_chat_line(entry: Dictionary) -> String:
+	return ChatPolicy.format_line(entry)

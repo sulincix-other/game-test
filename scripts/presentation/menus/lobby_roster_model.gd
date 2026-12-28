@@ -93,6 +93,10 @@ const COLORS: Dictionary = {
 const ERROR_TEXT: Dictionary = {
 	&"not_host": "Only the host can change room settings.",
 	&"room_in_match": "Settings cannot change while a match is in progress.",
+	&"invalid_target": "That player cannot be selected for this action.",
+	&"cannot_kick_self": "You cannot remove yourself from the room.",
+	&"draining": "The server is shutting down for maintenance and not accepting new rooms.",
+	&"kicked_cooldown": "You were removed from a room recently. Wait a moment before joining again.",
 	&"invalid_settings": "That setting is not allowed by the server.",
 	&"capacity_exceeded": "That map size is larger than this server allows.",
 	&"slot_occupied": "That change would displace a seated player.",
@@ -250,7 +254,7 @@ static func build_view(
 	var wire_names: Array[String] = _wire_slot_names(room_state)
 	for index: int in range(SLOT_COUNT):
 		var row: Dictionary = _build_slot_row(
-			index + 1, roster, room_state, local_slot, host, can_edit, display_mode, capacity, empty, wire_names[index]
+			index + 1, roster, room_state, local_slot, local_peer_id, host, can_edit, display_mode, capacity, empty, wire_names[index]
 		)
 		slots.append(row)
 		if int(row["slot"]) == local_slot and bool(row["is_local"]):
@@ -273,6 +277,7 @@ static func build_view(
 		"is_host": host,
 		"is_guest": not host and not empty,
 		"can_edit_settings": can_edit,
+		"can_moderate": host and state_name != "in_match" and state_name != "empty",
 		"local_slot": local_slot,
 		"local_peer_id": local_peer_id,
 		"host_peer_id": int(room_state.get("host_peer_id", room_state.get("owner_peer_id", 0))),
@@ -331,7 +336,7 @@ static func _wire_slot_names(room_state: Dictionary) -> Array[String]:
 
 
 static func _build_slot_row(
-	slot: int, roster: MatchRoster, room_state: Dictionary, local_slot: int, host: bool,
+	slot: int, roster: MatchRoster, room_state: Dictionary, local_slot: int, local_peer_id: int, host: bool,
 	can_edit: bool, display_mode: String, capacity: int, empty: bool, wire_name: String = ""
 ) -> Dictionary:
 	var index: int = slot - 1
@@ -381,6 +386,7 @@ static func _build_slot_row(
 		state_tone = "dim"
 	var active: bool = human or ai
 	var editable: bool = can_edit and within_capacity
+	var moderation: Dictionary = LobbyModerationModel.slot_actions(room_state, slot, kind, peer_id, local_peer_id, local_slot)
 	return {
 		"slot": slot,
 		"kind": kind,
@@ -415,6 +421,9 @@ static func _build_slot_row(
 		"can_add_ai": editable and open,
 		"can_close": editable and open,
 		"can_open": editable and within_capacity and kind == "closed",
+		"show_moderation": bool(moderation.get("show_moderation", false)),
+		"can_kick": bool(moderation.get("can_kick", false)), "kick_tooltip": String(moderation.get("kick_tooltip", "")),
+		"can_transfer_host": bool(moderation.get("can_transfer_host", false)), "transfer_tooltip": String(moderation.get("transfer_tooltip", "")),
 	}
 
 static func _peer_is_host(room_state: Dictionary, peer_id: int) -> bool:
@@ -972,19 +981,9 @@ static func is_rate_limited(last_ms: int, now_ms: int, min_interval_ms: int) -> 
 		return false
 	return now_ms >= last_ms and (now_ms - last_ms) < min_interval_ms
 
-## Bounded, single-line chat text for lobby input previews and tests. Mirrors
-## ChatPolicy.sanitize_text (trim, strip control characters, cap length).
+## Bounded, single-line chat text for lobby input previews and tests.
 static func sanitize_chat_text(raw: String) -> String:
-	var cleaned: String = ""
-	for index: int in range(raw.length()):
-		var code: int = raw.unicode_at(index)
-		if code < 32 or code == 127:
-			cleaned += " "
-		else:
-			cleaned += raw[index]
-	cleaned = cleaned.strip_edges().substr(0, ChatPolicy.MAX_MESSAGE_LENGTH).strip_edges()
-	return cleaned
-
+	return LobbyUxHelpers.sanitize_chat_text(raw)
 ## Renders one sanitized chat entry as a single log line, "" when malformed.
 static func format_chat_line(entry: Dictionary) -> String:
-	return ChatPolicy.format_line(entry)
+	return LobbyUxHelpers.format_chat_line(entry)

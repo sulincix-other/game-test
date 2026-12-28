@@ -19,6 +19,9 @@ const DEFAULT_SERVER_NAME: String = "Bannerfall Dedicated"
 const MAX_NAME_LENGTH: int = 32
 const MAX_ARG_LENGTH: int = 256
 const ENV_RECONNECT_GRACE: String = "DEDICATED_RECONNECT_GRACE"
+const ENV_LOG_FILE: String = "DEDICATED_LOG_FILE"
+const DEFAULT_KICK_COOLDOWN_SECONDS: float = 3.0
+const MAX_KICK_COOLDOWN_SECONDS: float = 60.0
 
 var port: int = DEFAULT_PORT
 var max_rooms: int = DEFAULT_MAX_ROOMS
@@ -28,6 +31,10 @@ var server_name: String = DEFAULT_SERVER_NAME
 var ready_file: String = ""
 var verbose: bool = false
 var reconnect_grace_seconds: float = ReconnectPolicy.DEFAULT_GRACE_SECONDS
+var log_file: String = ""
+var log_max_bytes: int = DedicatedServerLog.DEFAULT_MAX_BYTES
+var log_max_backups: int = DedicatedServerLog.DEFAULT_MAX_BACKUPS
+var kick_rejoin_cooldown_seconds: float = DEFAULT_KICK_COOLDOWN_SECONDS
 
 
 ## Clamps every field into its supported range and normalizes text fields.
@@ -39,6 +46,12 @@ func sanitize() -> void:
 	server_name = sanitize_label(server_name, DEFAULT_SERVER_NAME)
 	ready_file = _sanitize_path(ready_file).substr(0, MAX_ARG_LENGTH)
 	reconnect_grace_seconds = ReconnectPolicy.sanitize_grace_seconds(reconnect_grace_seconds)
+	log_file = _sanitize_path(log_file).substr(0, 200)
+	log_max_bytes = clampi(log_max_bytes, DedicatedServerLog.MIN_MAX_BYTES, DedicatedServerLog.MAX_MAX_BYTES)
+	log_max_backups = clampi(log_max_backups, DedicatedServerLog.MIN_MAX_BACKUPS, DedicatedServerLog.MAX_MAX_BACKUPS)
+	if not is_finite(kick_rejoin_cooldown_seconds) or kick_rejoin_cooldown_seconds < 0.0:
+		kick_rejoin_cooldown_seconds = DEFAULT_KICK_COOLDOWN_SECONDS
+	kick_rejoin_cooldown_seconds = clampf(kick_rejoin_cooldown_seconds, 0.0, MAX_KICK_COOLDOWN_SECONDS)
 
 
 ## True when [param args] asks the process to run as a dedicated server.
@@ -56,6 +69,9 @@ static func from_user_args(args: PackedStringArray) -> DedicatedServerConfig:
 	var env_grace: String = OS.get_environment(ENV_RECONNECT_GRACE).strip_edges()
 	if not env_grace.is_empty():
 		config.reconnect_grace_seconds = ReconnectPolicy.sanitize_grace_seconds(_parse_float_or(env_grace, 0.0))
+	var env_log: String = OS.get_environment(ENV_LOG_FILE).strip_edges()
+	if not env_log.is_empty():
+		config.log_file = env_log.substr(0, MAX_ARG_LENGTH)
 	var index: int = 0
 	while index < args.size():
 		var arg: String = args[index]
@@ -100,6 +116,27 @@ static func from_user_args(args: PackedStringArray) -> DedicatedServerConfig:
 				var parsed_grace: float = _parse_float_or(raw_grace, 0.0)
 				if parsed_grace > 0.0:
 					config.reconnect_grace_seconds = parsed_grace
+			"--log-file":
+				var raw_log_file: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.log_file = raw_log_file.substr(0, MAX_ARG_LENGTH)
+			"--log-max-bytes":
+				var raw_log_bytes: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.log_max_bytes = _parse_int_or(raw_log_bytes, DedicatedServerLog.DEFAULT_MAX_BYTES)
+			"--log-max-backups":
+				var raw_log_backups: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				config.log_max_backups = _parse_int_or(raw_log_backups, DedicatedServerLog.DEFAULT_MAX_BACKUPS)
+			"--kick-cooldown":
+				var raw_kick_cd: String = value if has_inline else _next_value(args, index)
+				if not has_inline:
+					index += 1
+				var parsed_kick_cd: float = _parse_float_or(raw_kick_cd, DEFAULT_KICK_COOLDOWN_SECONDS)
+				config.kick_rejoin_cooldown_seconds = 0.0 if raw_kick_cd.strip_edges() == "0" or raw_kick_cd.strip_edges() == "0.0" else parsed_kick_cd
 			"--verbose":
 				config.verbose = true
 		index += 1

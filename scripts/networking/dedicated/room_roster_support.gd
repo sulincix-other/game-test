@@ -620,6 +620,12 @@ static func registry_error_message(code: StringName) -> String:
 			return "Map size exceeds the server player limit."
 		RoomRegistry.ERROR_SLOT_OCCUPIED:
 			return "A human seat occupies that slot."
+		RoomRegistry.ERROR_INVALID_TARGET:
+			return "That player cannot be selected for this action."
+		RoomRegistry.ERROR_CANNOT_KICK_SELF:
+			return "You cannot remove yourself from the room."
+		RoomRegistry.ERROR_INVALID_STATE:
+			return "That action is not available in the current room state."
 		&"rate_limited":
 			return "Too many requests - slow down."
 		&"invalid_payload":

@@ -193,6 +193,39 @@ static func resume_error_message(code: StringName) -> String:
 	return "Could not reconnect."
 
 
+## Shared free-text sanitizer (room/player names, labels): strips C0/C1/DEL
+## and bidi/zero-width display controls, collapses whitespace, trims and clamps
+## to [param max_length]. Returns [param fallback] when nothing is left.
+static func sanitize_free_text(raw: String, max_length: int, fallback: String) -> String:
+	var limit: int = maxi(max_length, 1)
+	var result: String = ""
+	var pending_space: bool = false
+	for index: int in range(raw.length()):
+		var code: int = raw.unicode_at(index)
+		if _is_unsafe_display_code(code):
+			pending_space = result.length() > 0
+			continue
+		if code == 32:
+			pending_space = result.length() > 0
+			continue
+		if pending_space and result.length() < limit:
+			result += " "
+		pending_space = false
+		if result.length() >= limit:
+			break
+		result += String.chr(code)
+	var cleaned: String = result.strip_edges()
+	if cleaned.length() > limit:
+		cleaned = cleaned.substr(0, limit).strip_edges()
+	if cleaned.is_empty():
+		return fallback
+	return cleaned
+
+
+static func is_unsafe_display_code(code: int) -> bool:
+	return _is_unsafe_display_code(code)
+
+
 static func _sanitize_name(raw: String) -> String:
 	var cleaned: String = _sanitize_display_text(raw, MAX_NAME_LENGTH)
 	return cleaned if not cleaned.is_empty() else "Player"

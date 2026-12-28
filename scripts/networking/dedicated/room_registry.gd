@@ -41,6 +41,8 @@ const ERROR_INVALID_TOKEN: StringName = &"invalid_token"
 const ERROR_RECONNECT_EXPIRED: StringName = &"reconnect_expired"
 const ERROR_MATCH_NOT_RUNNING: StringName = &"match_not_running"
 const ERROR_INVALID_STATE: StringName = &"invalid_state"
+const ERROR_INVALID_TARGET: StringName = &"invalid_target"
+const ERROR_CANNOT_KICK_SELF: StringName = &"cannot_kick_self"
 
 var _max_rooms: int = 16
 var _max_players_per_room: int = MAX_PLAYERS_PER_ROOM
@@ -430,19 +432,29 @@ func close_room(room_id: String) -> Dictionary:
 ## Finds a room/player by reconnect token (server diagnostics/tests). Never
 ## mutates state. Returns {room_id, slot, peer_id, connected, is_ai} or {}.
 func get_room_for_token(token: String) -> Dictionary:
-	if not ReconnectPolicy.is_valid_token(token):
-		return {}
-	for entry: Variant in _rooms.values():
-		var room: Dictionary = entry as Dictionary
-		for player_entry: Variant in room["players"] as Array:
-			var player: Dictionary = player_entry as Dictionary
-			if not bool(player["is_ai"]) and ReconnectPolicy.tokens_equal(String(player["reconnect_token"]), token):
-				return {
-					"room_id": String(room["room_id"]), "slot": int(player["slot"]),
-					"peer_id": int(player["peer_id"]), "connected": bool(player["connected"]),
-					"is_ai": false,
-				}
-	return {}
+	return RoomModerationSupport.find_room_for_token(_rooms, token)
+
+
+## Host-only moderation: removes another seated human from the host's room
+## (waiting/finished rooms only; see [RoomModerationSupport.kick_player]).
+## Returns {ok, error, room_id, room, target_peer_id, target_slot, target_name,
+## token_invalidated, closed, remaining_peers, remaining_slots}.
+func kick_player(peer_id: int, target_slot: int) -> Dictionary:
+	var result: Dictionary = RoomModerationSupport.kick_player(_rooms, _peer_room, _expired_tokens, peer_id, target_slot)
+	if bool(result.get("ok", false)):
+		result["room"] = get_room_state(String(result.get("room_id", "")))
+	return result
+
+
+## Host-only moderation: transfers host/owner to another seated human in a
+## waiting/finished room (see [RoomModerationSupport.transfer_host]). Returns
+## {ok, error, room_id, room, old_host_peer_id, new_host_peer_id, new_host_slot,
+## new_host_name, closed, remaining_peers, remaining_slots}.
+func transfer_host(peer_id: int, target_slot: int) -> Dictionary:
+	var result: Dictionary = RoomModerationSupport.transfer_host(_rooms, _peer_room, peer_id, target_slot)
+	if bool(result.get("ok", false)):
+		result["room"] = get_room_state(String(result.get("room_id", "")))
+	return result
 
 
 ## Connected human peer ids seated in [param room_id] (AI and disconnected
@@ -857,40 +869,12 @@ func get_peer_count() -> int:
 ## Sanitizes free text: strips control characters, collapses whitespace, trims
 ## and clamps to [param max_length]. Returns [param fallback] when empty.
 static func sanitize_text(raw: String, max_length: int, fallback: String) -> String:
-	var limit: int = maxi(max_length, 1)
-	var result: String = ""
-	var pending_space: bool = false
-	for index: int in range(raw.length()):
-		var code: int = raw.unicode_at(index)
-		if _is_unsafe_display_code(code):
-			pending_space = result.length() > 0
-			continue
-		if code == 32:
-			pending_space = result.length() > 0
-			continue
-		if pending_space and result.length() < limit:
-			result += " "
-		pending_space = false
-		if result.length() >= limit:
-			break
-		result += String.chr(code)
-	var cleaned: String = result.strip_edges()
-	if cleaned.length() > limit:
-		cleaned = cleaned.substr(0, limit).strip_edges()
-	if cleaned.is_empty():
-		return fallback
-	return cleaned
+	return ReconnectPolicy.sanitize_free_text(raw, max_length, fallback)
 
 
 ## C0/C1/DEL controls plus bidi/zero-width display spoofing controls.
 static func _is_unsafe_display_code(code: int) -> bool:
-	if code < 32 or code == 127 or (code >= 128 and code <= 159):
-		return true
-	if code >= 0x202A and code <= 0x202E:
-		return true
-	if code >= 0x2066 and code <= 0x2069:
-		return true
-	return code == 0x200E or code == 0x200F
+	return ReconnectPolicy.is_unsafe_display_code(code)
 
 
 func _fail(error: StringName) -> Dictionary:

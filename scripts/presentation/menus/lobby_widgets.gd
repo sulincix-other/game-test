@@ -264,13 +264,39 @@ func _build_slot_row(slot: int) -> Dictionary:
 	var remove_button := _small_action_button("Remove", "Remove this AI seat and reopen it.", false)
 	remove_button.name = "Slot%dRemoveButton" % slot
 	action_box.add_child(remove_button)
+	var kick_button := _small_action_button(LobbyModerationModel.KICK_TEXT, LobbyModerationModel.KICK_TOOLTIP_READY, false)
+	kick_button.name = "Slot%dKickButton" % slot
+	kick_button.visible = false
+	action_box.add_child(kick_button)
+	var transfer_button := _small_action_button(LobbyModerationModel.TRANSFER_TEXT, LobbyModerationModel.TRANSFER_TOOLTIP_READY, false)
+	transfer_button.name = "Slot%dTransferButton" % slot
+	transfer_button.visible = false
+	action_box.add_child(transfer_button)
 	return {
 		"slot": slot, "panel": panel, "index": index_label, "emblem": emblem,
 		"name": name_label, "badge": badge_label, "nation": nation_label,
 		"team": team_pill, "state": state_label, "team_button": team_button,
 		"nation_option": nation_option, "add_ai": add_ai_button, "close": close_button,
-		"open": open_button, "remove_ai": remove_button, "controls": controls,
+		"open": open_button, "remove_ai": remove_button, "kick": kick_button,
+		"transfer_host": transfer_button, "controls": controls,
 	}
+
+
+## Applies the host-moderation view for one roster row: Kick / Transfer Host
+## stay hidden for guests, hosts' own seat, AI and non-human seats; they are
+## visible but disabled while a match is running. Tooltips carry the reason.
+func apply_slot_moderation(row: Dictionary, slot: Dictionary) -> void:
+	var show_moderation: bool = bool(slot.get("show_moderation", false))
+	var kick: Button = row.get("kick", null) as Button
+	if kick != null:
+		kick.visible = show_moderation
+		kick.disabled = not bool(slot.get("can_kick", false))
+		kick.tooltip_text = String(slot.get("kick_tooltip", LobbyModerationModel.KICK_TOOLTIP_NOT_HOST))
+	var transfer: Button = row.get("transfer_host", null) as Button
+	if transfer != null:
+		transfer.visible = show_moderation
+		transfer.disabled = not bool(slot.get("can_transfer_host", false))
+		transfer.tooltip_text = String(slot.get("transfer_tooltip", LobbyModerationModel.TRANSFER_TOOLTIP_NOT_HOST))
 
 func _build_settings_panel() -> Control:
 	var panel := PanelContainer.new()

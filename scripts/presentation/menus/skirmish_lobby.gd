@@ -248,6 +248,7 @@ func _connect_signals() -> void:
 	_bridge.room_joined_received.connect(_on_room_joined_received)
 	_bridge.room_left_received.connect(_on_room_left_received)
 	_bridge.room_closed_received.connect(_on_room_closed_received)
+	_bridge.notice_received.connect(_on_server_notice_received)
 
 func _connect_ui_signals() -> void:
 	_ui._leave_button.pressed.connect(_on_leave_pressed)
@@ -259,6 +260,8 @@ func _connect_ui_signals() -> void:
 		(row["close"] as Button).pressed.connect(_on_slot_close_pressed.bind(slot))
 		(row["open"] as Button).pressed.connect(_on_slot_open_pressed.bind(slot))
 		(row["remove_ai"] as Button).pressed.connect(_on_slot_remove_ai_pressed.bind(slot))
+		(row["kick"] as Button).pressed.connect(_on_slot_kick_pressed.bind(slot))
+		(row["transfer_host"] as Button).pressed.connect(_on_slot_transfer_host_pressed.bind(slot))
 	for key: Variant in _ui._size_buttons.keys():
 		(_ui._size_buttons[key] as Button).pressed.connect(_on_map_size_pressed.bind(key as StringName))
 	for key: Variant in _ui._team_mode_buttons.keys():
@@ -301,6 +304,15 @@ func _on_room_left_received(reason: StringName) -> void:
 		return
 	_handle_room_gone(_departure_text(reason, "You left the room."))
 	room_left.emit(reason)
+	if reason == &"kicked":
+		_leave_to_browser()
+
+
+func _on_server_notice_received(message: String) -> void:
+	if _leaving_to_scene or message.strip_edges().is_empty():
+		return
+	_set_server_feedback(message, false)
+	_refresh_view()
 
 func _on_room_closed_received(reason: StringName) -> void:
 	if _leaving_to_scene:
@@ -313,6 +325,8 @@ func _departure_text(reason: StringName, fallback: String) -> String:
 		return "The host left the room."
 	if reason == &"kicked":
 		return "You were removed from the room."
+	if reason == &"draining":
+		return "The server is shutting down for maintenance."
 	match reason:
 		&"room_in_match":
 			return "The match started without you."
@@ -540,6 +554,7 @@ func _refresh_slot_row(row: Dictionary, slot: Dictionary) -> void:
 	var remove_button: Button = row["remove_ai"] as Button
 	remove_button.visible = kind == "ai"
 	remove_button.disabled = not bool(slot.get("can_remove_ai", false))
+	_ui.apply_slot_moderation(row, slot)
 
 func _tone_color(tone: String) -> Color:
 	match tone:
@@ -745,8 +760,7 @@ func submit_seed_text(text: String) -> bool:
 		return false
 	return _request_settings_action(&"seed", {"seed": value})
 
-func _on_slot_team_pressed(slot: int) -> void:
-	_request_settings_action(&"cycle_team", {"slot": slot})
+func _on_slot_team_pressed(slot: int) -> void: _request_settings_action(&"cycle_team", {"slot": slot})
 
 func _on_slot_nation_selected(index: int, slot: int) -> void:
 	if slot < 1 or slot > _ui._slot_rows.size():
@@ -756,17 +770,30 @@ func _on_slot_nation_selected(index: int, slot: int) -> void:
 		return
 	_request_settings_action(&"nation", {"slot": slot, "nation_id": String(option.get_item_metadata(index))})
 
-func _on_slot_add_ai_pressed(slot: int) -> void:
-	_request_settings_action(&"add_ai", {"slot": slot})
+func _on_slot_add_ai_pressed(slot: int) -> void: _request_settings_action(&"add_ai", {"slot": slot})
+func _on_slot_close_pressed(slot: int) -> void: _request_settings_action(&"seat_open", {"slot": slot, "open": false})
+func _on_slot_open_pressed(slot: int) -> void: _request_settings_action(&"seat_open", {"slot": slot, "open": true})
+func _on_slot_remove_ai_pressed(slot: int) -> void: _request_settings_action(&"remove_ai", {"slot": slot})
+func _on_slot_kick_pressed(slot: int) -> void: _request_moderation_action(LobbyModerationModel.ACTION_KICK, slot)
+func _on_slot_transfer_host_pressed(slot: int) -> void: _request_moderation_action(LobbyModerationModel.ACTION_TRANSFER, slot)
+func press_kick_slot(slot: int) -> bool:
+	return _request_moderation_action(LobbyModerationModel.ACTION_KICK, slot)
+func press_transfer_host_slot(slot: int) -> bool:
+	return _request_moderation_action(LobbyModerationModel.ACTION_TRANSFER, slot)
 
-func _on_slot_close_pressed(slot: int) -> void:
-	_request_settings_action(&"seat_open", {"slot": slot, "open": false})
-
-func _on_slot_open_pressed(slot: int) -> void:
-	_request_settings_action(&"seat_open", {"slot": slot, "open": true})
-
-func _on_slot_remove_ai_pressed(slot: int) -> void:
-	_request_settings_action(&"remove_ai", {"slot": slot})
+func _request_moderation_action(action: StringName, target_slot: int) -> bool:
+	var check: Dictionary = LobbyModerationModel.validate_action(_view, _room_state, action, target_slot)
+	if not bool(check.get("ok", false)):
+		_set_local_feedback(String(check.get("message", "That action is not available.")), true)
+		_refresh_footer_view()
+		return false
+	_set_local_feedback("", false)
+	_set_server_feedback("", false)
+	var error: Error = LobbyModerationModel.send_request(_bridge, action, target_slot)
+	var outcome: Dictionary = LobbyModerationModel.result_message(action, target_slot, error)
+	_set_local_feedback(String(outcome.get("message", "")), bool(outcome.get("is_error", false)))
+	_refresh_view()
+	return error == OK
 
 func _on_local_nation_selected(index: int) -> void:
 	if index < 0 or index >= _ui._local_nation_ids.size():
@@ -780,8 +807,7 @@ func _on_local_team_selected(index: int) -> void:
 
 # --- Ready / start / leave / chat ----------------------------------------------
 
-func _on_ready_pressed() -> void:
-	press_ready()
+func _on_ready_pressed() -> void: press_ready()
 
 func press_ready() -> bool:
 	if _client == null:
@@ -815,8 +841,7 @@ func _send_ready_intent(target: bool) -> bool:
 	_refresh_view()
 	return error == OK
 
-func _on_start_pressed() -> void:
-	press_start()
+func _on_start_pressed() -> void: press_start()
 
 func press_start() -> bool:
 	var start: Dictionary = _view.get("start", {}) as Dictionary
@@ -830,8 +855,7 @@ func press_start() -> bool:
 		return false
 	return _send_ready_intent(true)
 
-func _on_leave_pressed() -> void:
-	press_leave()
+func _on_leave_pressed() -> void: press_leave()
 
 func press_leave() -> bool:
 	if _is_in_match_state():
@@ -887,32 +911,15 @@ func _on_chat_submitted(channel: StringName, text: String) -> void:
 
 # --- Public UI / automation API ------------------------------------------------
 
-func get_feedback_text() -> String:
-	return _ui._feedback_label.text if _ui != null else ""
-
-func get_roster_hint_text() -> String:
-	return _ui._roster_hint_label.text if _ui != null else ""
-
-func get_header_title_text() -> String:
-	return _ui._title_label.text if _ui != null else ""
-
-func get_room_id_text() -> String:
-	return _ui._room_id_label.text if _ui != null else ""
-
-func get_state_label_text() -> String:
-	return _ui._state_label.text if _ui != null else ""
-
-func get_connection_label_text() -> String:
-	return _ui._connection_label.text if _ui != null else ""
-
-func get_capacity_text() -> String:
-	return _ui._capacity_label.text if _ui != null else ""
-
-func get_rules_note_text() -> String:
-	return _ui._rules_note_label.text if _ui != null else ""
-
-func get_local_summary_text() -> String:
-	return _ui._local_summary_label.text if _ui != null else ""
+func get_feedback_text() -> String: return _ui._feedback_label.text if _ui != null else ""
+func get_roster_hint_text() -> String: return _ui._roster_hint_label.text if _ui != null else ""
+func get_header_title_text() -> String: return _ui._title_label.text if _ui != null else ""
+func get_room_id_text() -> String: return _ui._room_id_label.text if _ui != null else ""
+func get_state_label_text() -> String: return _ui._state_label.text if _ui != null else ""
+func get_connection_label_text() -> String: return _ui._connection_label.text if _ui != null else ""
+func get_capacity_text() -> String: return _ui._capacity_label.text if _ui != null else ""
+func get_rules_note_text() -> String: return _ui._rules_note_label.text if _ui != null else ""
+func get_local_summary_text() -> String: return _ui._local_summary_label.text if _ui != null else ""
 
 func get_slot_summary(slot: int) -> String:
 	var slots: Array = _view.get("slots", []) as Array
@@ -927,14 +934,9 @@ func get_slot_summary(slot: int) -> String:
 		parts.append(String(entry.get("badge_text", "")))
 	return "  ·  ".join(PackedStringArray(parts))
 
-func get_host_lock_label() -> Label:
-	return _ui._host_lock_label
-
-func get_rules_note_label() -> Label:
-	return _ui._rules_note_label
-
-func get_chat_panel() -> ChatPanel:
-	return _ui._chat_panel
+func get_host_lock_label() -> Label: return _ui._host_lock_label
+func get_rules_note_label() -> Label: return _ui._rules_note_label
+func get_chat_panel() -> ChatPanel: return _ui._chat_panel
 
 func get_widget(widget_name: StringName) -> Control:
 	match widget_name:
@@ -957,10 +959,7 @@ func get_widget(widget_name: StringName) -> Control:
 	return null
 
 func _slot_row(slot: int) -> Dictionary:
-	if slot < 1 or slot > _ui._slot_rows.size():
-		return {}
-	return _ui._slot_rows[slot - 1]
-
+	return _ui._slot_rows[slot - 1] if slot >= 1 and slot <= _ui._slot_rows.size() else {}
 func get_slot_widget(slot: int, widget_name: StringName) -> Control:
 	return _slot_row(slot).get(String(widget_name), null) as Control
 
@@ -978,8 +977,7 @@ func get_rule_button(key: String) -> Button:
 
 # --- Small state helpers -------------------------------------------------------
 
-func _now_ms() -> int:
-	return _now_ms_override if _now_ms_override >= 0 else Time.get_ticks_msec()
+func _now_ms() -> int: return _now_ms_override if _now_ms_override >= 0 else Time.get_ticks_msec()
 
 func _set_local_feedback(message: String, is_error: bool) -> void:
 	_local_feedback = message

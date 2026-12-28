@@ -22,11 +22,6 @@ const ACK_REQUESTS_PER_SECOND: int = 60
 const DEFAULT_PLAYER_NAME: String = "Player"
 const PAUSE_BROADCAST_INTERVAL_MS: int = 1000
 const DEADLINE_KEY_FORMAT: String = "%s|%d"
-const CHAT_NOTICE_RATE_LIMITED: String = "You are sending messages too fast."
-const CHAT_NOTICE_UNAVAILABLE: String = "Chat is not available right now."
-const CHAT_NOTICE_EMPTY: String = "Message is empty."
-const CHAT_NOTICE_NO_TEAM: String = "No allies to message."
-const CHAT_NOTICE_INVALID_CHANNEL: String = "Invalid channel."
 
 ## When false, `_ready` skips binding ENet so in-process tests can drive the
 ## server, bridge recorder and simulations without any transport.
@@ -45,10 +40,16 @@ var _clock_accumulator_ms: float = 0.0
 var _disconnect_deadlines: Dictionary = {}  # "room|slot" -> deadline record
 var _pause_broadcast_ms: Dictionary = {}     # room_id (String) -> last broadcast clock ms
 var _ack_limiter: CommandRateLimiter = CommandRateLimiter.new(ACK_REQUESTS_PER_SECOND, 1.0)
+var _ops: DedicatedServerOps = null
+var _log: DedicatedServerLog = null
+var _kick_cooldowns: Dictionary = {}        # kicked peer_id -> expiry clock ms
 
 
 func _ready() -> void:
 	_config = DedicatedServerConfig.from_user_args(OS.get_cmdline_user_args())
+	_ops = DedicatedServerOps.new()
+	_log = DedicatedServerLog.new()
+	_log.configure(_config.log_file, _config.log_max_bytes, _config.log_max_backups)
 	_bridge = get_node_or_null(^"Bridge") as DedicatedServerBridge
 	if _bridge == null:
 		_bridge = DedicatedServerBridge.new()
@@ -87,6 +88,8 @@ func advance_server_time(delta_seconds: float) -> void:
 		return
 	_clock_accumulator_ms += delta_seconds * 1000.0
 	_clock_ms = int(floor(_clock_accumulator_ms))
+	if _ops != null:
+		_ops.increment("ticks")
 	if _disconnect_deadlines.is_empty():
 		return
 	var keys: Array = _disconnect_deadlines.keys()
@@ -113,27 +116,83 @@ func advance_server_time(delta_seconds: float) -> void:
 
 func get_room_registry() -> RoomRegistry:
 	return _registry
-
-
 func get_bridge() -> DedicatedServerBridge:
 	return _bridge
-
-
 func get_config() -> DedicatedServerConfig:
 	return _config
-
-
 ## Per-peer throttle for unreliable skirmish snapshot acknowledgements.
 func get_ack_rate_limiter() -> CommandRateLimiter:
 	return _ack_limiter
-
-
 func get_server_port() -> int:
 	return _config.port if _config != null else 0
-
-
 func is_listening() -> bool:
 	return _listening
+
+
+## Enters graceful-drain mode: new rooms and joins are rejected with the
+## `draining` lobby error, connected room peers get a server notice/system chat,
+## and existing rooms keep running unless [param close_existing_rooms] is true
+## (then every room is closed with reason `draining`). Idempotent.
+func request_drain(reason: String = "", close_existing_rooms: bool = false) -> Dictionary:
+	if _ops == null:
+		return {}
+	var state: Dictionary = _ops.request_drain(reason, _clock_ms)
+	var drain_reason: String = String(state.get("reason", DedicatedServerOps.DEFAULT_DRAIN_REASON))
+	var notice: String = DedicatedServerOps.drain_notice_text(drain_reason)
+	_ops.record_audit("drain_requested", {"reason": drain_reason, "close": close_existing_rooms, "rooms": _registry.get_room_count()}, _clock_ms)
+	_log.write_event("drain_requested", {"reason": drain_reason, "rooms": _registry.get_room_count()}, _clock_ms)
+	if _registry != null:
+		var room_ids: Array[String] = _registry.get_room_ids()
+		for room_id: String in room_ids:
+			for peer_id: int in _registry.get_connected_peers(room_id):
+				_bridge.send_server_notice(peer_id, notice)
+			_broadcast_system_chat(room_id, notice)
+		if close_existing_rooms:
+			_close_rooms_for_drain()
+	_broadcast_room_list()
+	return state
+
+
+## Leaves drain mode and notifies connected room peers.
+func cancel_drain() -> Dictionary:
+	if _ops == null:
+		return {}
+	var state: Dictionary = _ops.cancel_drain()
+	_ops.record_audit("drain_cancelled", {}, _clock_ms)
+	_log.write_event("drain_cancelled", {}, _clock_ms)
+	if _registry != null:
+		for room_id: String in _registry.get_room_ids():
+			for peer_id: int in _registry.get_connected_peers(room_id):
+				_bridge.send_server_notice(peer_id, DedicatedServerOps.drain_cancelled_text())
+			_broadcast_system_chat(room_id, DedicatedServerOps.drain_cancelled_text())
+	_broadcast_room_list()
+	return state
+
+
+func is_draining() -> bool:
+	return _ops != null and _ops.is_draining()
+func get_drain_state() -> Dictionary:
+	return _ops.get_drain_state() if _ops != null else {}
+
+
+## Flat integer metrics snapshot (peers, rooms by state, counters, drain state,
+## audit size). Contains no names, tokens or free-text values.
+func get_metrics() -> Dictionary:
+	if _ops == null or _registry == null:
+		return {}
+	var connected: int = _bridge.get_known_peer_count() if _bridge != null else 0
+	var max_players: int = _config.max_players_per_room if _config != null else RoomRegistry.MAX_PLAYERS_PER_ROOM
+	return _ops.build_metrics(_registry, connected, _disconnect_deadlines.size(), _simulations.size(), _clock_ms, max_players)
+
+
+## Copy of the capped, sanitized in-memory audit log (oldest first).
+func get_audit_log(limit: int = 0) -> Array[Dictionary]:
+	return _ops.get_audit_log(limit) if _ops != null else []
+func clear_audit_log() -> void:
+	if _ops != null:
+		_ops.clear_audit_log()
+func get_log() -> DedicatedServerLog:
+	return _log
 
 
 ## Legacy accessor: returns the duel simulation for [param room_id] (null for
@@ -154,11 +213,7 @@ func get_skirmish_simulation(room_id: String) -> SkirmishRoomSimulation:
 
 func _get_room_sim(room_id: String) -> Variant:
 	var simulation: Variant = _simulations.get(room_id)
-	if simulation == null or not is_instance_valid(simulation):
-		return null
-	return simulation
-
-
+	return simulation if simulation != null and is_instance_valid(simulation) else null
 func _sim_max_slot(simulation: Variant) -> int:
 	return MatchRoster.MAX_SLOTS if simulation is SkirmishRoomSimulation else DuelRoomSimulation.SLOT_TWO
 
@@ -170,8 +225,6 @@ func get_simulation_count() -> int:
 ## Authoritative server clock in milliseconds (advanced by the fixed tick).
 func get_server_time_ms() -> int:
 	return _clock_ms
-
-
 ## Number of pending disconnect grace deadlines (tests/diagnostics).
 func get_pending_disconnect_count() -> int:
 	return _disconnect_deadlines.size()
@@ -213,9 +266,12 @@ func stop_server() -> void:
 	_peer_names.clear()
 	_disconnect_deadlines.clear()
 	_pause_broadcast_ms.clear()
+	_kick_cooldowns.clear()
 	_ack_limiter.clear()
 	_clock_ms = 0
 	_clock_accumulator_ms = 0.0
+	if _ops != null:
+		_ops.reset()
 	if _registry != null:
 		_registry.reset()
 	if _peer != null and is_instance_valid(_peer):
@@ -293,6 +349,8 @@ func _connect_bridge_signals() -> void:
 	_bridge.chat_requested.connect(_on_chat_requested)
 	_bridge.chat_history_requested.connect(_on_chat_history_requested)
 	_bridge.room_settings_requested.connect(_on_room_settings_requested)
+	_bridge.kick_player_requested.connect(_on_kick_player_requested)
+	_bridge.transfer_host_requested.connect(_on_transfer_host_requested)
 	_bridge.skirmish_command_requested.connect(_on_skirmish_command_requested)
 	_bridge.skirmish_ack_requested.connect(_on_skirmish_ack_requested)
 	_bridge.skirmish_resync_requested.connect(_on_skirmish_resync_requested)
@@ -310,6 +368,8 @@ func _on_peer_connected(peer_id: int) -> void:
 
 func _on_peer_disconnected(peer_id: int) -> void:
 	if _bridge.is_peer_known(peer_id):
+		_ops.increment("disconnects")
+		_ops.record_audit("peer_disconnected", {"actor": peer_id, "room": _registry.get_room_id_for_peer(peer_id)}, _clock_ms)
 		if _is_peer_in_match(peer_id):
 			_handle_match_disconnect(peer_id)
 		else:
@@ -323,152 +383,35 @@ func _on_peer_disconnected(peer_id: int) -> void:
 		printerr("[dedicated] peer disconnected id=%d" % peer_id)
 
 
-## Reserves the disconnected in-match human's seat and pauses the simulation
-## until they reconnect or the grace window expires into AI takeover.
 func _handle_match_disconnect(peer_id: int) -> Dictionary:
-	var result: Dictionary = _registry.mark_disconnected(peer_id)
-	if not bool(result.get("ok", false)):
-		return _handle_leave(peer_id)
-	var room_id: String = String(result["room_id"])
-	var slot: int = int(result["slot"])
-	var player: Dictionary = result.get("player", {}) as Dictionary
-	var player_name: String = String(player.get("name", _name_for_peer(peer_id)))
-	var simulation: Variant = _get_room_sim(room_id)
-	if simulation != null:
-		simulation.set_paused(true)
-	var grace: float = ReconnectPolicy.sanitize_grace_seconds(_config.reconnect_grace_seconds if _config != null else ReconnectPolicy.DEFAULT_GRACE_SECONDS)
-	var record: Dictionary = {
-		"room_id": room_id, "slot": slot, "old_peer_id": peer_id,
-		"player_name": player_name,
-		"deadline_ms": ReconnectPolicy.deadline_ms(_clock_ms, grace),
-		"grace_seconds": grace,
-	}
-	_disconnect_deadlines[_deadline_key(room_id, slot)] = record
-	_broadcast_room_updated_to_room(room_id)
-	_broadcast_pause_state(room_id)
-	_broadcast_system_chat(room_id, "%s lost connection \u2014 game paused." % player_name)
-	_broadcast_room_list()
-	if _config != null and _config.verbose:
-		printerr("[dedicated] match paused room=%s slot=%d peer=%d grace=%.1fs" % [room_id, slot, peer_id, grace])
-	return result
+	return DedicatedServerReconnectFlow.handle_match_disconnect(self, peer_id)
 
 
-## Applies AI takeover for an expired disconnect deadline (or directly in
-## tests): registry seat -> AI, simulation AI controller enabled, announcement
-## broadcast; unpauses when nobody else is pending or frees an all-AI room.
 func _apply_ai_takeover(room_id: String, slot: int) -> Dictionary:
-	var key: String = _deadline_key(room_id, slot)
-	var record: Dictionary = _disconnect_deadlines.get(key, {}) as Dictionary
-	_disconnect_deadlines.erase(key)
-	var old_peer_id: int = int(record.get("old_peer_id", 0))
-	var registry_result: Dictionary = _registry.apply_ai_takeover(old_peer_id)
-	if old_peer_id > 0:
-		_peer_names.erase(old_peer_id)
-	if not bool(registry_result.get("ok", false)):
-		# Seat no longer exists (left/finished): drop any stale state.
-		_pause_broadcast_ms.erase(room_id)
-		return registry_result
-	var ai_name: String = String(registry_result.get("name", ""))
-	var simulation: Variant = _get_room_sim(room_id)
-	if simulation != null:
-		simulation.enable_ai_for_slot(slot)
-	var connected: Array = registry_result.get("connected_human_peers", []) as Array
-	for peer_id: Variant in connected:
-		_bridge.send_player_replaced_by_ai(int(peer_id), slot, ai_name)
-	if not connected.is_empty():
-		var takeover_base: String = ai_name
-		if ReconnectPolicy.is_ai_name(takeover_base):
-			takeover_base = takeover_base.substr(ReconnectPolicy.AI_NAME_PREFIX.length()).strip_edges()
-		_broadcast_system_chat(room_id, "AI now controls %s's forces." % takeover_base)
-	_broadcast_room_updated_to_room(room_id)
-	if connected.is_empty():
-		# Nobody left to play against the AI: drop the room and free the sim.
-		_clear_room_deadlines(room_id)
-		_pause_broadcast_ms.erase(room_id)
-		_registry.close_room(room_id)
-		_free_simulation(room_id)
-		_broadcast_room_list()
-		if _config != null and _config.verbose:
-			printerr("[dedicated] room closed (all seats AI) room=%s slot=%d" % [room_id, slot])
-		return registry_result
-	if is_room_waiting_for_reconnect(room_id):
-		_broadcast_pause_state(room_id)
-	else:
-		var room_state: Dictionary = _registry.get_room_state(room_id)
-		var resumed_snapshot: Dictionary = {}
-		if simulation != null and not simulation.is_finished():
-			simulation.set_paused(false)
-			resumed_snapshot = simulation.capture_snapshot()
-			for peer_id: Variant in connected:
-				_bridge.send_match_resumed(int(peer_id), room_state)
-			_broadcast_snapshot_to_connected(room_id, simulation, resumed_snapshot)
-		_pause_broadcast_ms.erase(room_id)
-	_broadcast_room_list()
-	if _config != null and _config.verbose:
-		printerr("[dedicated] ai takeover room=%s slot=%d name=%s" % [room_id, slot, ai_name])
-	return registry_result
+	return DedicatedServerReconnectFlow.apply_ai_takeover(self, room_id, slot)
 
 
-## Handles `resume_session_requested(new_peer_id, token, display_name)`.
 func _on_resume_session_requested(new_peer_id: int, token: String, display_name: String) -> void:
-	if new_peer_id <= 0 or not _bridge.is_peer_known(new_peer_id):
-		return
-	var result: Dictionary = _registry.resume_session(token, new_peer_id, display_name)
-	if not bool(result.get("ok", false)):
-		var code: StringName = result.get("error", &"invalid_token") as StringName
-		_bridge.send_resume_session_result(
-			new_peer_id, false, {}, 0, {}, code,
-			ReconnectPolicy.resume_error_message(code)
-		)
-		return
-	var room_id: String = String(result["room_id"])
-	var slot: int = int(result["slot"])
-	var room_state: Dictionary = result["room_state"] as Dictionary
-	var resumed_name: String = DEFAULT_PLAYER_NAME
-	for entry: Variant in room_state.get("players", []) as Array:
-		var player: Dictionary = entry as Dictionary
-		if int(player.get("slot", 0)) == slot:
-			resumed_name = String(player.get("name", DEFAULT_PLAYER_NAME))
-			_peer_names[new_peer_id] = resumed_name
-			break
-	var old_peer_id: int = int(result.get("old_peer_id", 0))
-	if old_peer_id > 0 and old_peer_id != new_peer_id:
-		_peer_names.erase(old_peer_id)
-	_disconnect_deadlines.erase(_deadline_key(room_id, slot))
-	var simulation: Variant = _get_room_sim(room_id)
-	var snapshot: Dictionary = {}
-	if simulation != null:
-		simulation.rebind_slot_peer(slot, new_peer_id)
-		if not simulation.is_finished():
-			snapshot = (
-				simulation.capture_snapshot_for_slot(slot)
-				if simulation is SkirmishRoomSimulation else simulation.capture_snapshot()
-			)
-	_bridge.send_resume_session_result(new_peer_id, true, room_state, slot, snapshot, &"", "")
-	if is_room_waiting_for_reconnect(room_id):
-		_broadcast_pause_state(room_id)
-	elif simulation != null and not simulation.is_finished():
-		simulation.set_paused(false)
-		_pause_broadcast_ms.erase(room_id)
-		_broadcast_match_resumed(room_id, room_state)
-		_broadcast_snapshot_to_connected(room_id, simulation, snapshot)
-	_broadcast_system_chat(room_id, "%s reconnected." % resumed_name)
-	_send_chat_history(room_id, new_peer_id)
-	_broadcast_room_updated_to_room(room_id)
-	if _config != null and _config.verbose:
-		printerr("[dedicated] session resumed room=%s slot=%d new_peer=%d" % [room_id, slot, new_peer_id])
+	DedicatedServerReconnectFlow.resume_session_requested(self, new_peer_id, token, display_name)
 
 
 func _on_hello_received(peer_id: int, display_name: String) -> void:
 	_peer_names[peer_id] = display_name
 	_bridge.send_lobby_welcome(peer_id, _registry.get_room_summaries(), _config.server_name)
+	if _ops.is_draining():
+		_bridge.send_server_notice(peer_id, DedicatedServerOps.drain_notice_text(_ops.get_drain_reason()))
 
 
 func _on_room_list_requested(peer_id: int) -> void:
 	_bridge.send_lobby_rooms(peer_id, _registry.get_room_summaries())
+	if _ops.is_draining():
+		_bridge.send_server_notice(peer_id, DedicatedServerOps.drain_notice_text(_ops.get_drain_reason()))
 
 
 func _on_create_room_requested(peer_id: int, room_name: String) -> void:
+	if _ops.is_draining():
+		_reject_draining(peer_id, "room_create")
+		return
 	var result: Dictionary = _registry.create_room(peer_id, _name_for_peer(peer_id), room_name)
 	if not bool(result.get("ok", false)):
 		_send_registry_error(peer_id, result.get("error", &""))
@@ -476,12 +419,26 @@ func _on_create_room_requested(peer_id: int, room_name: String) -> void:
 	_bridge.send_room_joined(peer_id, result["room"] as Dictionary, int(result.get("assigned_slot", 1)))
 	_bridge.send_session_token(peer_id, String(result.get("reconnect_token", "")))
 	var created_room_id: String = String((result["room"] as Dictionary).get("room_id", ""))
+	_ops.increment("rooms_created")
+	_ops.increment("joins")
+	_ops.record_audit("room_created", {"actor": peer_id, "room": created_room_id}, _clock_ms)
+	_log.write_event("room_created", {"actor": peer_id, "room": created_room_id}, _clock_ms)
 	_broadcast_system_chat(created_room_id, "%s joined the room." % _name_for_peer(peer_id))
 	_send_chat_history(created_room_id, peer_id)
 	_broadcast_room_list()
 
 
 func _on_join_room_requested(peer_id: int, room_id: String) -> void:
+	if _ops.is_draining():
+		_reject_draining(peer_id, "room_join")
+		_broadcast_room_list()
+		return
+	if _kick_cooldown_remaining_ms(peer_id) > 0:
+		_ops.increment("joins_rejected")
+		_ops.record_audit("join_cooldown_reject", {"actor": peer_id, "room": room_id}, _clock_ms)
+		_bridge.send_lobby_error(peer_id, &"kicked_cooldown", "You were removed from a room recently. Wait a moment before joining again.")
+		_broadcast_room_list()
+		return
 	var result: Dictionary = _registry.join_room(peer_id, _name_for_peer(peer_id), room_id)
 	if not bool(result.get("ok", false)):
 		_send_registry_error(peer_id, result.get("error", &""))
@@ -495,6 +452,9 @@ func _on_join_room_requested(peer_id: int, room_id: String) -> void:
 		if other_peer != peer_id:
 			_bridge.send_room_updated(other_peer, room)
 	var joined_room_id: String = String(room.get("room_id", ""))
+	_ops.increment("joins")
+	_ops.record_audit("room_joined", {"actor": peer_id, "room": joined_room_id, "slot": int(result.get("assigned_slot", 0))}, _clock_ms)
+	_log.write_event("room_joined", {"actor": peer_id, "room": joined_room_id, "slot": int(result.get("assigned_slot", 0))}, _clock_ms)
 	_broadcast_system_chat(joined_room_id, "%s joined the room." % _name_for_peer(peer_id))
 	_send_chat_history(joined_room_id, peer_id)
 	_broadcast_room_list()
@@ -534,10 +494,8 @@ func _on_move_requested(peer_id: int, destination: Vector3) -> void:
 
 func _on_stop_requested(peer_id: int) -> void:
 	var routing: Dictionary = _route_match_intent(peer_id)
-	if routing.is_empty():
-		return
-	var simulation: DuelRoomSimulation = routing["sim"] as DuelRoomSimulation
-	simulation.apply_stop(int(routing["slot"]))
+	if not routing.is_empty():
+		(routing["sim"] as DuelRoomSimulation).apply_stop(int(routing["slot"]))
 
 
 func _on_attack_requested(peer_id: int, target_slot: int) -> void:
@@ -552,114 +510,78 @@ func _on_bridge_request_rejected(sender: int, reason: StringName) -> void:
 	if sender <= 0 or not _bridge.is_peer_known(sender):
 		return
 	if reason == DedicatedServerBridge.REASON_RATE_LIMITED:
+		_ops.increment("rate_limited")
+		_ops.record_audit("rate_limited", {"actor": sender}, _clock_ms)
 		if _is_peer_in_match(sender):
 			_bridge.send_room_feedback(sender, DuelRoomSimulation.TOO_MANY_COMMANDS_FEEDBACK, true)
 		else:
 			_bridge.send_lobby_error(sender, &"rate_limited", "Too many requests - slow down.")
 	elif reason == DedicatedServerBridge.REASON_INVALID_PAYLOAD:
+		_ops.increment("invalid_payloads")
+		_ops.record_audit("invalid_payload", {"actor": sender}, _clock_ms)
 		if _is_peer_in_match(sender):
 			_bridge.send_room_feedback(sender, DuelRoomSimulation.INVALID_COMMAND_FEEDBACK, true)
 		else:
 			_bridge.send_lobby_error(sender, &"invalid_payload", "Invalid request.")
 
 
-# --- Room lifecycle internals --------------------------------------------------
+## Host-only kick intent: target must be another seated human in a waiting or
+## finished room (see [RoomModerationSupport.kick_player]). The kicked peer is
+## removed from the registry, told `room_left(kicked)` + a notice, and given a
+## short rejoin cooldown; remaining peers get the refreshed room and room list.
+func _on_kick_player_requested(peer_id: int, target_slot: int) -> void:
+	if peer_id <= 0 or not _bridge.is_peer_known(peer_id):
+		return
+	var result: Dictionary = _registry.kick_player(peer_id, target_slot)
+	if not bool(result.get("ok", false)):
+		_send_registry_error(peer_id, result.get("error", &""))
+		return
+	var room_id: String = String(result.get("room_id", ""))
+	var target_peer: int = int(result.get("target_peer_id", 0))
+	var target_name: String = String(result.get("target_name", DEFAULT_PLAYER_NAME))
+	_ops.increment("kicks")
+	_ops.record_audit("host_kick", {"actor": peer_id, "target": target_peer, "slot": target_slot, "room": room_id}, _clock_ms)
+	_log.write_event("host_kick", {"actor": peer_id, "target": target_peer, "target_slot": target_slot, "room": room_id}, _clock_ms)
+	if target_peer > 0:
+		_peer_names.erase(target_peer)
+		_clear_peer_kick_state(target_peer)
+		if _config != null and _config.kick_rejoin_cooldown_seconds > 0.0:
+			_kick_cooldowns[target_peer] = _clock_ms + int(round(_config.kick_rejoin_cooldown_seconds * 1000.0))
+		if _bridge.is_peer_known(target_peer):
+			_bridge.send_room_left(target_peer, &"kicked")
+			_bridge.send_server_notice(target_peer, "You were removed from the room by the host.")
+	_broadcast_room_updated_to_room(room_id)
+	_broadcast_system_chat(room_id, "%s was removed from the room." % target_name)
+	_broadcast_room_list()
+
+
+## Host-only transfer intent: hands host ownership to another seated human.
+func _on_transfer_host_requested(peer_id: int, target_slot: int) -> void:
+	if peer_id <= 0 or not _bridge.is_peer_known(peer_id):
+		return
+	var result: Dictionary = _registry.transfer_host(peer_id, target_slot)
+	if not bool(result.get("ok", false)):
+		_send_registry_error(peer_id, result.get("error", &""))
+		return
+	var room_id: String = String(result.get("room_id", ""))
+	var new_host: int = int(result.get("new_host_peer_id", 0))
+	var new_host_name: String = String(result.get("new_host_name", DEFAULT_PLAYER_NAME))
+	_ops.increment("host_transfers")
+	_ops.record_audit("host_transfer", {"actor": peer_id, "target": new_host, "slot": target_slot, "room": room_id}, _clock_ms)
+	_log.write_event("host_transfer", {"actor": peer_id, "target": new_host, "target_slot": target_slot, "room": room_id}, _clock_ms)
+	_broadcast_room_updated_to_room(room_id)
+	_broadcast_system_chat(room_id, "%s is now the room host." % new_host_name)
+	_broadcast_room_list()
+
+
+# --- Room lifecycle internals (delegated to DedicatedServerRoomFlow) ------------
 
 func _handle_leave(peer_id: int) -> Dictionary:
-	var pre_room_id: String = _registry.get_room_id_for_peer(peer_id)
-	var leaver_name: String = _peer_name_in_room(pre_room_id, peer_id)
-	var result: Dictionary = _registry.leave_room(peer_id)
-	if not bool(result.get("ok", false)):
-		return result
-	var room_id: String = String(result.get("room_id", ""))
-	var closed: bool = bool(result.get("closed", false))
-	var remaining: Array = result.get("remaining_peers", []) as Array
-	var forfeit_result_text: String = ""
-	var simulation: Variant = _get_room_sim(room_id)
-	if closed or simulation != null:
-		# Explicit leave cancels any pending reconnect deadline for the room.
-		_clear_room_deadlines(room_id)
-		_pause_broadcast_ms.erase(room_id)
-		var forfeit_peer: int = int(result.get("forfeit_winner_peer_id", 0))
-		var forfeit_slot: int = int(result.get("forfeit_winner_slot", 0))
-		var final_by_peer: Dictionary = {}
-		if simulation != null and not simulation.is_finished():
-			if simulation is SkirmishRoomSimulation:
-				# Every remaining connected human gets its own fog-filtered final
-				# snapshot (a 3+ human forfeit no longer notifies only the winner).
-				for raw_remaining: Variant in remaining:
-					var rem_peer: int = int(raw_remaining)
-					var rem_slot: int = simulation.get_slot_for_peer(rem_peer)
-					if rem_slot > 0:
-						final_by_peer[rem_peer] = (simulation as SkirmishRoomSimulation).capture_snapshot_for_slot(rem_slot)
-			else:
-				var duel_final: Dictionary = simulation.capture_snapshot()
-				for raw_remaining: Variant in remaining:
-					final_by_peer[int(raw_remaining)] = duel_final
-		if not closed and forfeit_peer > 0 and forfeit_slot > 0:
-			# Explicit leave mid-match is a forfeit: announce the result in chat
-			# like any other match end before the leave line.
-			forfeit_result_text = _match_result_chat_text(room_id, forfeit_slot)
-		_free_simulation(room_id)
-		if closed:
-			_registry.close_room(room_id)
-		if forfeit_peer > 0:
-			for raw_remaining: Variant in remaining:
-				var rem_peer: int = int(raw_remaining)
-				var rem_snapshot: Dictionary = final_by_peer.get(rem_peer, {}) as Dictionary
-				if not rem_snapshot.is_empty():
-					_bridge.send_room_match_ended(rem_peer, forfeit_slot, rem_snapshot)
-	if not closed:
-		var room: Dictionary = result.get("room", {}) as Dictionary
-		for remaining_peer: Variant in remaining:
-			_bridge.send_room_updated(int(remaining_peer), room)
-		if not forfeit_result_text.is_empty():
-			_broadcast_system_chat(room_id, forfeit_result_text)
-		_broadcast_system_chat(room_id, "%s left the room." % leaver_name)
-	return result
+	return DedicatedServerRoomFlow.handle_leave(self, peer_id)
 
 
 func _start_room(room_id: String, slots: Dictionary, room_state: Dictionary) -> void:
-	if _get_room_sim(room_id) != null:
-		return
-	# A fresh match never inherits stale pause/deadline bookkeeping.
-	_clear_room_deadlines(room_id)
-	_pause_broadcast_ms.erase(room_id)
-	var slot_peers: Dictionary = {}
-	var uses_skirmish: bool = _registry.room_uses_skirmish(room_id)
-	var max_slot: int = MatchRoster.MAX_SLOTS if uses_skirmish else DuelRoomSimulation.SLOT_TWO
-	for raw_peer: Variant in slots.keys():
-		var peer_id: int = int(raw_peer)
-		var slot: int = int(slots[raw_peer])
-		if peer_id > 0 and slot >= 1 and slot <= max_slot:
-			slot_peers[slot] = peer_id
-	if uses_skirmish:
-		var roster: MatchRoster = _registry.get_roster(room_id)
-		var skirmish := SkirmishRoomSimulation.new()
-		skirmish.name = "RoomSim_%s" % room_id.replace("-", "_")
-		add_child(skirmish)
-		_simulations[room_id] = skirmish
-		skirmish.configure(
-			room_id, slot_peers, roster, _on_simulation_snapshot,
-			_on_simulation_event, _on_simulation_finished, _on_simulation_feedback,
-			_registry.get_match_options(room_id)
-		)
-	else:
-		var simulation := DuelRoomSimulation.new()
-		simulation.name = "RoomSim_%s" % room_id.replace("-", "_")
-		add_child(simulation)
-		_simulations[room_id] = simulation
-		simulation.configure(room_id, slot_peers, _on_simulation_snapshot, _on_simulation_finished, _on_simulation_feedback)
-	var connected: Array[int] = _registry.get_connected_peers(room_id)
-	for peer_id: int in connected:
-		_bridge.send_room_match_starting(peer_id, room_state)
-	for peer_id: int in connected:
-		_bridge.send_room_started(peer_id, _registry.get_slot_for_peer(peer_id), room_state)
-	_broadcast_system_chat(room_id, "Match started.")
-	_broadcast_chat_history_to_room(room_id)
-	_broadcast_room_list()
-	if _config.verbose:
-		printerr("[dedicated] match started room=%s slots=%s" % [room_id, str(slot_peers)])
+	DedicatedServerRoomFlow.start_room(self, room_id, slots, room_state)
 
 
 func _on_simulation_snapshot(room_id: String, snapshot: Dictionary) -> void:
@@ -682,8 +604,10 @@ func _on_simulation_snapshot(room_id: String, snapshot: Dictionary) -> void:
 			for envelope: Variant in snapshot.get(slot, []) as Array:
 				if envelope is Dictionary:
 					_bridge.send_room_snapshot(peer_id, room_id, envelope as Dictionary)
+					_ops.increment("snapshots_sent")
 		else:
 			_bridge.send_room_snapshot(peer_id, room_id, snapshot)
+			_ops.increment("snapshots_sent")
 
 
 func _on_simulation_event(room_id: String, events: Variant) -> void:
@@ -712,20 +636,7 @@ func _on_simulation_feedback(peer_id: int, message: String, is_error: bool) -> v
 
 
 func _on_room_settings_requested(peer_id: int, settings: Dictionary) -> void:
-	if peer_id <= 0 or not _bridge.is_peer_known(peer_id):
-		return
-	var result: Dictionary = _registry.apply_room_settings(peer_id, settings)
-	if not bool(result.get("ok", false)):
-		_send_registry_error(peer_id, result.get("error", &""))
-		return
-	var room_id: String = _registry.get_room_id_for_peer(peer_id)
-	var room: Dictionary = result.get("room", {}) as Dictionary
-	for other: int in _registry.get_connected_peers(room_id):
-		_bridge.send_room_updated(other, room)
-	_broadcast_system_chat(room_id, "Room settings updated.")
-	_broadcast_room_list()
-	if _config != null and _config.verbose:
-		printerr("[dedicated] room settings updated room=%s" % room_id)
+	DedicatedServerRoomFlow.room_settings_requested(self, peer_id, settings)
 
 
 func _on_skirmish_command_requested(peer_id: int, request: Dictionary) -> void:
@@ -733,20 +644,25 @@ func _on_skirmish_command_requested(peer_id: int, request: Dictionary) -> void:
 		return
 	var room_id: String = _registry.get_room_id_for_peer(peer_id)
 	if room_id.is_empty():
+		_ops.increment("commands_rejected")
 		_bridge.send_lobby_error(peer_id, &"not_in_room", "Join a room first.")
 		return
 	var room: Dictionary = _registry.get_room_state(room_id)
 	if (room.get("state", &"") as StringName) != RoomRegistry.STATE_IN_MATCH:
+		_ops.increment("commands_rejected")
 		_bridge.send_room_feedback(peer_id, "Match is not running.", true)
 		return
 	var simulation: SkirmishRoomSimulation = get_skirmish_simulation(room_id)
 	if simulation == null:
+		_ops.increment("commands_rejected")
 		_bridge.send_room_feedback(peer_id, DuelRoomSimulation.INVALID_COMMAND_FEEDBACK, true)
 		return
 	var slot: int = simulation.get_slot_for_peer(peer_id)
 	if slot == 0:
+		_ops.increment("commands_rejected")
 		_bridge.send_room_feedback(peer_id, DuelRoomSimulation.INVALID_COMMAND_FEEDBACK, true)
 		return
+	_ops.increment("commands_accepted")
 	simulation.handle_command(slot, request)
 
 
@@ -754,6 +670,8 @@ func _on_skirmish_ack_requested(peer_id: int, room_id: String, seq: int) -> void
 	if peer_id <= 0 or not _bridge.is_peer_known(peer_id):
 		return
 	if not _ack_limiter.allow(peer_id, float(_clock_ms) / 1000.0):
+		_ops.increment("rate_limited")
+		_ops.record_audit("ack_rate_limited", {"actor": peer_id, "room": room_id}, _clock_ms)
 		return
 	var simulation: SkirmishRoomSimulation = get_skirmish_simulation(room_id)
 	if simulation == null or _registry.get_room_id_for_peer(peer_id) != room_id:
@@ -773,99 +691,36 @@ func _on_skirmish_resync_requested(peer_id: int, room_id: String) -> void:
 
 
 func _on_simulation_finished(room_id: String, winner_slot: int, final_snapshot: Dictionary) -> void:
-	var simulation: Variant = _get_room_sim(room_id)
-	if simulation == null:
-		return
-	_simulations.erase(room_id)
-	_clear_room_deadlines(room_id)
-	_pause_broadcast_ms.erase(room_id)
-	var result_text: String = _match_result_chat_text(room_id, winner_slot)
-	_registry.finish_match(room_id, winner_slot)
-	# AI-taken seats were just released by finish_match; send the result to the
-	# connected human peers that remain seated (AI slots get no RPC).
-	for peer_id: int in _registry.get_connected_peers(room_id):
-		var peer_final: Dictionary = final_snapshot
-		if simulation is SkirmishRoomSimulation:
-			var viewer_slot: int = (simulation as SkirmishRoomSimulation).get_slot_for_peer(peer_id)
-			if viewer_slot > 0:
-				peer_final = (simulation as SkirmishRoomSimulation).capture_snapshot_for_slot(viewer_slot)
-		_bridge.send_room_match_ended(peer_id, winner_slot, peer_final)
-	if not result_text.is_empty() and _registry.has_room(room_id):
-		_broadcast_system_chat(room_id, result_text)
-	_broadcast_room_list()
-	simulation.shutdown()
-	if _config.verbose:
-		printerr("[dedicated] match finished room=%s winner_slot=%d" % [room_id, winner_slot])
+	DedicatedServerRoomFlow.simulation_finished(self, room_id, winner_slot, final_snapshot)
 
 
-# --- Chat relay (server-authoritative) -----------------------------------------
+# --- Chat relay (server-authoritative; dispatch in DedicatedServerChat) --------
 
 func _on_chat_requested(peer_id: int, channel: StringName, text: String) -> void:
-	if peer_id <= 0 or not _bridge.is_peer_known(peer_id):
-		return
-	var room_id: String = _registry.get_room_id_for_peer(peer_id)
-	if room_id.is_empty():
-		_bridge.send_chat_notice(peer_id, &"unavailable", CHAT_NOTICE_UNAVAILABLE)
-		return
-	# Every request counts against the per-peer throttle, including invalid ones.
-	if not _bridge.get_chat_rate_limiter().try_consume(peer_id, _clock_ms):
-		_bridge.send_chat_notice(peer_id, &"rate_limited", CHAT_NOTICE_RATE_LIMITED)
-		return
-	var result: Dictionary = _registry.add_chat_message(room_id, peer_id, channel, text, _clock_ms)
-	if not bool(result.get("ok", false)):
-		var error_code: StringName = result.get("error", &"") as StringName
-		_send_chat_error_notice(peer_id, error_code)
-		return
-	_deliver_chat_result(result)
+	var outcome: int = DedicatedServerChat.handle_chat_request(
+		_registry, _bridge, _bridge.get_chat_rate_limiter(), _clock_ms, peer_id, channel, text
+	)
+	if outcome == DedicatedServerChat.OUTCOME_ACCEPTED:
+		_ops.increment("chat_messages")
+	elif outcome == DedicatedServerChat.OUTCOME_REJECTED:
+		_ops.increment("chat_rejected")
+		_ops.record_audit("chat_rejected", {"actor": peer_id, "room": _registry.get_room_id_for_peer(peer_id)}, _clock_ms)
 
 
 func _on_chat_history_requested(peer_id: int) -> void:
-	if peer_id <= 0 or not _bridge.is_peer_known(peer_id):
-		return
-	var room_id: String = _registry.get_room_id_for_peer(peer_id)
-	if room_id.is_empty():
-		return
-	_send_chat_history(room_id, peer_id)
+	DedicatedServerChat.handle_chat_history_request(_registry, _bridge, peer_id)
 
 
-func _send_chat_error_notice(peer_id: int, error_code: StringName) -> void:
-	match error_code:
-		ChatPolicy.ERROR_EMPTY:
-			_bridge.send_chat_notice(peer_id, &"empty", CHAT_NOTICE_EMPTY)
-		ChatPolicy.ERROR_NO_TEAM:
-			_bridge.send_chat_notice(peer_id, &"no_team", CHAT_NOTICE_NO_TEAM)
-		ChatPolicy.ERROR_INVALID_CHANNEL:
-			_bridge.send_chat_notice(peer_id, &"invalid_channel", CHAT_NOTICE_INVALID_CHANNEL)
-		_:
-			_bridge.send_chat_notice(peer_id, &"unavailable", CHAT_NOTICE_UNAVAILABLE)
-
-
-## Sends one stored entry to the connected peers the registry addressed.
-func _deliver_chat_result(result: Dictionary) -> void:
-	var entry: Dictionary = result.get("entry", {}) as Dictionary
-	if entry.is_empty():
-		return
-	for peer_id: Variant in result.get("recipient_peers", []) as Array:
-		_bridge.send_chat_entry(int(peer_id), entry)
-
-
-## Stores a server-authored system line and delivers it to its recipients.
 func _broadcast_system_chat(room_id: String, text: String, team_id: int = 0) -> Dictionary:
-	var result: Dictionary = _registry.add_system_message(room_id, text, team_id, _clock_ms)
-	if bool(result.get("ok", false)):
-		_deliver_chat_result(result)
-	return result
+	return DedicatedServerChat.broadcast_system_chat(_registry, _bridge, room_id, text, team_id, _clock_ms)
 
 
 func _send_chat_history(room_id: String, peer_id: int) -> void:
-	if peer_id <= 0 or not _bridge.is_peer_known(peer_id):
-		return
-	_bridge.send_chat_history(peer_id, _registry.get_chat_history_for(peer_id, room_id))
+	DedicatedServerChat.send_chat_history(_registry, _bridge, room_id, peer_id)
 
 
 func _broadcast_chat_history_to_room(room_id: String) -> void:
-	for peer_id: int in _registry.get_connected_peers(room_id):
-		_send_chat_history(room_id, peer_id)
+	DedicatedServerChat.broadcast_chat_history_to_room(_registry, _bridge, room_id)
 
 
 ## Post-match system line: duel winner name, team result for roster rooms or a
@@ -887,20 +742,25 @@ func _peer_name_in_room(room_id: String, peer_id: int) -> String:
 func _route_match_intent(peer_id: int) -> Dictionary:
 	var room_id: String = _registry.get_room_id_for_peer(peer_id)
 	if room_id.is_empty():
+		_ops.increment("commands_rejected")
 		_bridge.send_lobby_error(peer_id, &"not_in_room", "Join a room first.")
 		return {}
 	var room: Dictionary = _registry.get_room_state(room_id)
 	if (room.get("state", &"") as StringName) != RoomRegistry.STATE_IN_MATCH:
+		_ops.increment("commands_rejected")
 		_bridge.send_room_feedback(peer_id, "Match is not running.", true)
 		return {}
 	var simulation: DuelRoomSimulation = get_simulation(room_id)
 	if simulation == null:
+		_ops.increment("commands_rejected")
 		if get_skirmish_simulation(room_id) != null:
 			_bridge.send_room_feedback(peer_id, DuelRoomSimulation.INVALID_COMMAND_FEEDBACK, true)
 		return {}
 	var slot: int = simulation.get_slot_for_peer(peer_id)
 	if slot == 0:
+		_ops.increment("commands_rejected")
 		return {}
+	_ops.increment("commands_accepted")
 	return {"sim": simulation, "slot": slot}
 
 
@@ -926,8 +786,6 @@ func _free_simulation(room_id: String) -> void:
 	_simulations.erase(room_id)
 	if simulation != null and is_instance_valid(simulation):
 		simulation.shutdown()
-
-
 func _deadline_key(room_id: String, slot: int) -> String:
 	return DEADLINE_KEY_FORMAT % [room_id, slot]
 
@@ -984,6 +842,40 @@ func _broadcast_snapshot_to_connected(room_id: String, simulation: Variant, snap
 		var peer_id: int = simulation.get_peer_for_slot(slot)
 		if peer_id > 0:
 			_bridge.send_room_snapshot(peer_id, room_id, snapshot)
+
+
+func _reject_draining(peer_id: int, action_kind: String) -> void:
+	_ops.increment("joins_rejected")
+	_ops.record_audit("drain_reject", {"actor": peer_id, "reason": action_kind}, _clock_ms)
+	_bridge.send_lobby_error(peer_id, &"draining", DedicatedServerOps.drain_notice_text(_ops.get_drain_reason()))
+
+
+func _close_rooms_for_drain() -> void:
+	for room_id: String in _registry.get_room_ids():
+		for peer_id: int in _registry.get_connected_peers(room_id):
+			_bridge.send_room_closed(peer_id, &"draining")
+		_clear_room_deadlines(room_id)
+		_pause_broadcast_ms.erase(room_id)
+		_free_simulation(room_id)
+		_registry.close_room(room_id)
+		_ops.record_audit("room_closed_drain", {"room": room_id}, _clock_ms)
+	_broadcast_room_list()
+
+
+## Clears any stale reconnect/kick bookkeeping for a freshly kicked peer.
+func _clear_peer_kick_state(peer_id: int) -> void:
+	for key: Variant in _disconnect_deadlines.keys():
+		if int((_disconnect_deadlines[key] as Dictionary).get("old_peer_id", 0)) == peer_id:
+			_disconnect_deadlines.erase(key)
+
+
+func _kick_cooldown_remaining_ms(peer_id: int) -> int:
+	var expiry: int = int(_kick_cooldowns.get(peer_id, 0))
+	if expiry <= _clock_ms:
+		if _kick_cooldowns.has(peer_id):
+			_kick_cooldowns.erase(peer_id)
+		return 0
+	return expiry - _clock_ms
 
 
 func _name_for_peer(peer_id: int) -> String:
