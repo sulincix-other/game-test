@@ -241,6 +241,7 @@ func _connect_signals() -> void:
 	_hud.upgrade_option_requested.connect(_hud_glue.on_upgrade_option_requested)
 	_hud.hero_skill_requested.connect(_hud_glue.on_hero_skill_requested)
 	_hud.hero_recall_requested.connect(_hud_glue.on_hero_recall_requested)
+	_hud.garrison_alarm_requested.connect(_hud_glue.on_garrison_alarm_requested)
 	_hud.menu_requested.connect(open_pause_menu)
 	_hud.result_rematch_requested.connect(request_rematch_ready)
 	_hud.result_menu_requested.connect(_on_result_leave)

@@ -1,12 +1,18 @@
 # Garrison Alarm — World / HUD / Input / Network Integration Patch Snippets
 
-Prepared by the GARRISON-ALARM subagent while ECONOMY-CONDITIONS owns
-`skirmish_world.gd`, `skirmish_ai_controller.gd`, `skirmish_match.gd`,
-`skirmish_hud.gd`, `skirmish_input_controller.gd`,
-`inspect_content_builder.gd`, `help_content_sections.gd`.
+Prepared by the GARRISON-ALARM subagent while ECONOMY-CONDITIONS owned those
+files, and **applied in the lead follow-up** after ECONOMY-CONDITIONS `133b6b1`
+(world, HUD, match, input controller, network codec/executor/intents/input/HUD
+glue, inspect/help). This document is kept as the reviewed patch reference;
+applied-code deltas from the snippets: typed `Array[int]` signal emissions in
+world/HUD, `GarrisonAlarmInput` helper file for input controller 1000-line
+budget, `_on_world_garrison_alarm_changed` match handler, executor typed-array
+conversion, and helper capacity fallback in HUD. Remaining optional items:
+BuildingDefinition override fields (BUILDING-TIERS), AI auto-alarm,
+emergency-eject release alternative, future host aura gating.
 
-**Nothing in those files was edited in this slice.** Apply these snippets after
-ECONOMY-CONDITIONS lands (re-anchor on the quoted context; line numbers shift).
+Original preparation note: nothing in those files was edited in the first
+slice; snippets below are historical reference.
 Owned code already in tree: `scripts/domain/defense/garrison_catalog.gd`,
 `scripts/domain/defense/garrison_alarm_rules.gd`,
 `scripts/presentation/skirmish/garrison_aura_visual_layer.gd`,

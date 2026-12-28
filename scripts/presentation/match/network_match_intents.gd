@@ -218,6 +218,12 @@ static func build_hero_toggle_mount(hero_entity_id: int = 0) -> Dictionary:
 	return {"action": &"hero_toggle_mount", "params": params}
 
 
+static func build_garrison_alarm(building_ids: Array = [], force: int = -1) -> Dictionary:
+	return {"action": &"garrison_alarm", "params": {
+		"building_ids": _ids(building_ids), "force": force,
+	}}
+
+
 # --- Contextual right-click ----------------------------------------------------
 
 ## Maps a right-click target onto the best matching command intent.

@@ -328,16 +328,17 @@ func test_constructed_buildings_construction_progress_tabs_and_death_cleanup() -
 	assert_not_null(town_center, "own Town Center exists")
 	if town_center != null:
 		await _select(match_scene, town_center)
-		assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero"].slice(0, menu.get_tab_ids().size()), "Town Center tabs start with Train + Age and may add Hero recall")
+		assert_eq(menu.get_tab_ids().slice(0, 2), [&"train", &"age"], "Town Center tabs start with Train + Age")
+		assert_true(menu.get_tab_ids().has(&"garrison"), "Town Center exposes the Garrison tab")
 		assert_true(menu.get_tab_ids().has(&"train") and menu.get_tab_ids().has(&"age"), "Town Center exposes Train and Age tabs")
 		assert_false(menu.get_tab_ids().has(&"research"), "Town Center hosts no technologies in Outpost Age")
-	# Watchtower exposes only its Upgrade tab.
+	# Watchtower exposes its Upgrade + Garrison tabs.
 	var tower: Variant = _place_building(world, &"building.watchtower")
 	assert_not_null(tower, "Watchtower placed")
 	if tower != null:
 		_advance_until(world, func() -> bool: return bool(tower.call("is_constructed")), 90.0)
 		await _select(match_scene, tower)
-		assert_eq(menu.get_tab_ids(), [&"upgrade"], "Watchtower exposes only the Upgrade tab")
+		assert_eq(menu.get_tab_ids(), [&"upgrade", &"garrison"], "Watchtower exposes Upgrade + Garrison tabs")
 		assert_true(hud.is_upgrade_option_visible(), "upgrade option exposed in Upgrade tab")
 	# Selected unit death prunes selection and hides the menu cleanly.
 	var workers: Array = _workers(world)

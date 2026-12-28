@@ -89,6 +89,9 @@ static func _section_controls() -> Dictionary:
 		var rows: Array[Dictionary] = []
 		for raw_row: Variant in group.get("rows", []) as Array:
 			rows.append((raw_row as Dictionary).duplicate(true) as Dictionary)
+		if String(group.get("name", "")) == "SELECTION & ORDERS":
+			rows.append(HelpContentBuilder._action_row("Garrison alarm", [&"garrison_alarm"],
+				"Call own Workers inside a Town Center (12 m / 10) or defensive tower (Watchtower 7 m / 4, Guard Tower 8 m / 6, Ballista Tower 8 m / 6, Grand Bastion 9 m / 8) effective aura into shelter; press again to dismiss. Linked defensive tower auras inside the aura are included; auto-release after 5.0 s calm. Auras are shown only while a host is selected."))
 		cards.append(HelpContentBuilder._card(String(group.get("name", "")), rows, String(group.get("note", ""))))
 	return section
 

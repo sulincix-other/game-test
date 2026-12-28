@@ -18,6 +18,9 @@ signal population_changed(player_id: int, used: int, cap: int)
 signal entity_spawned(entity: Node3D)
 signal entity_removed(entity_id: int)
 signal building_completed(building: BuildingEntity)
+signal garrison_alarm_changed(player_id: int, host_ids: Array[int], active: bool)
+signal workers_garrisoned(player_id: int, host_entity_id: int, worker_ids: Array[int])
+signal workers_released(player_id: int, host_entity_id: int, worker_ids: Array[int], reason: StringName)
 ## Emitted when a production building's rally point is stored or cleared
 ## (Vector3.INF = cleared).
 signal rally_point_changed(building_entity_id: int, rally_point: Vector3)
@@ -289,6 +292,12 @@ var _gate_states: Dictionary = {}
 var _gate_progress: Dictionary = {}
 ## ship entity_id -> Array[Dictionary] of embarked land passengers.
 var _ship_passengers: Dictionary = {}
+## Garrison alarm (city raid): player_id -> { host_entity_id -> alarm state }.
+var _garrison_alarm_states: Dictionary = {}
+## host_entity_id -> Array[Dictionary] saved worker snapshots (off battlefield).
+var _garrison_workers: Dictionary = {}
+## worker_entity_id (original id) -> host_entity_id.
+var _garrison_worker_hosts: Dictionary = {}
 ## Filled once when the match ends; get_match_result() exposes it read-only.
 var _match_result: Dictionary = {}
 ## player_id -> {wood, stone, gold, food, iron, mana} cumulative positive
@@ -434,6 +443,9 @@ func configure(
 	_resources_gathered.clear()
 	_combat_resolver.set_morale_enabled(false)
 	_ship_passengers.clear()
+	_garrison_alarm_states.clear()
+	_garrison_workers.clear()
+	_garrison_worker_hosts.clear()
 	if _technology_service != null:
 		# New match/configure starts with fresh research state (no leaked transport bonuses).
 		_technology_service.configure(TechnologyTree.new(_technology_definitions))
@@ -756,6 +768,9 @@ func start_match() -> void:
 	_wall_chain_queues.clear()
 	_wall_breach_states.clear()
 	_ship_passengers.clear()
+	_garrison_alarm_states.clear()
+	_garrison_workers.clear()
+	_garrison_worker_hosts.clear()
 	_combat_resolver.reset()
 	_combat_resolver.set_morale_enabled(is_combat_morale_enabled())
 	if _conversion_service != null:
@@ -4514,6 +4529,7 @@ func advance(delta: float) -> void:
 	_tick_fields(delta)
 	_tick_resource_nodes(delta)
 	_tick_units(delta)
+	_tick_garrison_alarm(delta)
 	_tick_combat_morale(delta)
 	if not _is_match_live():
 		return
@@ -5408,6 +5424,8 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 	if hostile_hit and target_was_alive and not still_alive:
 		_award_hero_kill_xp(attacker_owner, target_owner, target_kind)
 	_emit_combat_hit(resolution, applied_amount, attacker_def, target_def, attacker_id, target_id, target_kind, target_owner, still_alive)
+	if hostile_hit and target_kind == &"building" and still_alive:
+		_note_garrison_host_damage(target_id, _world_sim_time)
 	if target_kind == &"building":
 		_update_wall_breach_state(target as BuildingEntity, attacker_def)
 	if (
@@ -7437,6 +7455,7 @@ func _on_building_died(building: BuildingEntity) -> void:
 	_gate_progress.erase(building.entity_id)
 	_clear_attackers_of(building.entity_id)
 	_production_service.clear(building.entity_id)
+	_on_garrison_host_destroyed(building.entity_id)
 	if _rally_points.has(building.entity_id):
 		_rally_points.erase(building.entity_id)
 		rally_point_changed.emit(building.entity_id, Vector3.INF)
@@ -7712,6 +7731,7 @@ func _end_match(winner_player_id: int, reason: StringName = &"") -> void:
 			"team_scores": {},
 			"sudden_death": false,
 		}
+	_clear_all_garrisons(&"match_ended")
 	_drop_all_carried_sheep()
 	match_ended.emit(winner_player_id)
 
@@ -7931,6 +7951,7 @@ func _refresh_eliminations_and_victory() -> void:
 			continue
 		_eliminated_players[player_id] = true
 		_fallen_heroes.erase(player_id)
+		_clear_garrisons_for_player(player_id, &"owner_eliminated")
 		player_eliminated.emit(player_id)
 	var living_teams: Dictionary = {}
 	for player_id: int in _active_player_ids:
@@ -9260,3 +9281,544 @@ func _placement_error_message(
 				return "Requires %s." % ", ".join(names)
 			return "Requires a prerequisite building."
 	return "Cannot build there."
+
+
+# --- Garrison alarm (city raid: call workers into TC / defensive towers) ----
+
+## Toggles or forces the garrison alarm for [param player_id].
+## building_ids empty -> all own valid hosts; otherwise only own alive created
+## host buildings among ids. force: -1 toggle, 0 release, 1 activate.
+## Returns {ok, active, hosts, garrisoned, released, reason, message}.
+func request_garrison_alarm(
+	player_id: int, building_ids: Array[int] = [], force: int = -1
+) -> Dictionary:
+	if not _is_match_live():
+		_emit_feedback(player_id, "The match is over.", true)
+		return _garrison_result(false, false, [], 0, 0, &"match_over", "The match is over.")
+	if not is_active_player(player_id) or _eliminated_players.has(player_id):
+		_emit_feedback(player_id, "Only an active match player can call the garrison alarm.", true)
+		return _garrison_result(false, false, [], 0, 0, &"invalid_player", "Only an active match player can call the garrison alarm.")
+	var targets: Array[int] = _resolve_garrison_targets(player_id, building_ids)
+	if targets.is_empty():
+		var no_host_message: String = "Select your own completed Town Center or defensive tower."
+		_emit_feedback(player_id, no_host_message, true)
+		return _garrison_result(false, false, [], 0, 0, &"no_hosts", no_host_message)
+	var states: Dictionary = _ensure_garrison_player_states(player_id)
+	var should_activate: bool = false
+	if force == 1:
+		should_activate = true
+	elif force == 0:
+		should_activate = false
+	else:
+		var live_targets: Array[int] = []
+		for host_id: int in targets:
+			if _is_garrison_host_live(host_id, player_id):
+				live_targets.append(host_id)
+		should_activate = false
+		for host_id: int in live_targets:
+			var state: Dictionary = states.get(host_id, GarrisonAlarmRules.create_alarm_state()) as Dictionary
+			if not bool(state.get("active", false)):
+				should_activate = true
+				break
+		if live_targets.is_empty():
+			should_activate = false
+	var garrisoned_total: int = 0
+	var released_total: int = 0
+	if should_activate:
+		for host_id: int in targets:
+			if not _is_garrison_host_live(host_id, player_id):
+				continue
+			var current: Dictionary = states.get(host_id, GarrisonAlarmRules.create_alarm_state()) as Dictionary
+			if bool(current.get("active", false)):
+				continue
+			states[host_id] = GarrisonAlarmRules.activate_alarm(current, _world_sim_time)
+			garrison_alarm_changed.emit(player_id, [host_id] as Array[int], true)
+		_garrison_alarm_states[player_id] = states
+		garrisoned_total = _fill_garrison_workers(player_id)
+		_tick_garrison_alarm(0.0)
+	else:
+		for host_id: int in targets:
+			var current: Dictionary = states.get(host_id, GarrisonAlarmRules.create_alarm_state()) as Dictionary
+			if not bool(current.get("active", false)):
+				continue
+			var released_ids: Array[int] = _release_garrison_host(player_id, host_id, &"manual")
+			released_total += released_ids.size()
+			states[host_id] = GarrisonAlarmRules.release_alarm(current)
+			garrison_alarm_changed.emit(player_id, [host_id] as Array[int], false)
+		_garrison_alarm_states[player_id] = states
+	var active_hosts: Array[int] = _active_garrison_host_ids(player_id)
+	var active_now: bool = not active_hosts.is_empty()
+	var message: String = ""
+	if should_activate:
+		if garrisoned_total > 0:
+			message = GarrisonAlarmRules.format_call_message(targets.size(), garrisoned_total, 0)
+		else:
+			message = "Garrison alarm active: no Workers inside the aura."
+	else:
+		message = "Garrison alarm dismissed: %d worker(s) released." % released_total
+	_emit_feedback(player_id, message, false)
+	return _garrison_result(true, active_now, active_hosts, garrisoned_total, released_total, &"", message)
+
+
+## Side-effect-free gate: live match, active player, at least one own valid host.
+func can_call_garrison(player_id: int, building_ids: Array[int] = []) -> bool:
+	if not _is_match_live() or not is_active_player(player_id) or _eliminated_players.has(player_id):
+		return false
+	return not _resolve_garrison_targets(player_id, building_ids).is_empty()
+
+
+## Sorted own alive constructed host building entity ids.
+func get_garrison_hosts(player_id: int) -> Array[int]:
+	var hosts: Array[int] = []
+	for building: BuildingEntity in get_buildings(player_id):
+		if _is_garrison_host_building(building, player_id):
+			hosts.append(building.entity_id)
+	hosts.sort()
+	return hosts
+
+
+## Effective aura cluster for [param building_entity_id] (empty-ish for invalid).
+func get_garrison_effective_aura(building_entity_id: int) -> Dictionary:
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if building == null or not _is_garrison_host_building(building, building.owner_player_id):
+		return {
+			"radius": 0.0, "effective_radius": 0.0, "anchor_radius": 0.0,
+			"rings": [], "centers": [], "linked_tower_ids": [], "host_ids": [],
+		}
+	return GarrisonAlarmRules.resolve_aura_cluster(
+		building, get_buildings(building.owner_player_id)
+	)
+
+
+## Full alarm state for one host building (safe defaults for non-hosts).
+func get_garrison_state(building_entity_id: int) -> Dictionary:
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	var workers: Array[int] = get_garrisoned_worker_ids(building_entity_id)
+	var capacity: int = 0
+	var building_id: StringName = &""
+	var owner_id: int = 0
+	if building != null and building.definition != null:
+		building_id = building.definition.building_id
+		owner_id = building.owner_player_id
+		capacity = GarrisonCatalog.get_capacity(building_id)
+	var state: Dictionary = {}
+	if owner_id > 0:
+		var states: Dictionary = _garrison_alarm_states.get(owner_id, {}) as Dictionary
+		state = states.get(building_entity_id, {}) as Dictionary
+	var active: bool = bool(state.get("active", false))
+	var danger: bool = bool(state.get("danger", false))
+	var calm_remaining: float = float(state.get("calm_remaining", 0.0)) if active else 0.0
+	var linked: Array[int] = []
+	var effective_radius: float = 0.0
+	if capacity > 0:
+		var cluster: Dictionary = get_garrison_effective_aura(building_entity_id)
+		effective_radius = float(cluster.get("radius", 0.0))
+		var raw_linked: Variant = cluster.get("linked_tower_ids", [])
+		if raw_linked is Array:
+			for raw_id: Variant in raw_linked as Array:
+				linked.append(int(raw_id))
+	return {
+		"host": building_entity_id,
+		"host_entity_id": building_entity_id,
+		"building_id": building_id,
+		"owner_player_id": owner_id,
+		"active": active,
+		"danger": danger,
+		"calm_remaining": calm_remaining,
+		"capacity": capacity,
+		"worker_count": workers.size(),
+		"workers": workers,
+		"linked_tower_ids": linked,
+		"effective_aura_radius": effective_radius,
+		"danger_radius": GarrisonAlarmRules.get_danger_radius(effective_radius),
+	}
+
+
+## Sorted original entity ids of workers currently sheltered in the host.
+func get_garrisoned_worker_ids(building_entity_id: int) -> Array[int]:
+	var ids: Array[int] = []
+	var raw: Variant = _garrison_workers.get(building_entity_id, [])
+	if not (raw is Array):
+		return ids
+	for entry: Variant in raw as Array:
+		if entry is Dictionary:
+			var worker_id: int = int((entry as Dictionary).get("entity_id", 0))
+			if worker_id > 0:
+				ids.append(worker_id)
+	ids.sort()
+	return ids
+
+
+## Host building entity id currently sheltering [param worker_id], or 0.
+func get_worker_garrison_host(worker_id: int) -> int:
+	return int(_garrison_worker_hosts.get(worker_id, 0))
+
+
+func _garrison_result(
+	ok: bool, active: bool, hosts: Array[int], garrisoned: int, released: int,
+	reason: StringName, message: String
+) -> Dictionary:
+	return {
+		"ok": ok, "active": active, "hosts": hosts, "garrisoned": garrisoned,
+		"released": released, "reason": reason, "message": message,
+	}
+
+
+func _ensure_garrison_player_states(player_id: int) -> Dictionary:
+	if not _garrison_alarm_states.has(player_id):
+		_garrison_alarm_states[player_id] = {}
+	return _garrison_alarm_states[player_id] as Dictionary
+
+
+func _is_garrison_host_building(building: BuildingEntity, player_id: int) -> bool:
+	if building == null or not is_instance_valid(building) or building.definition == null:
+		return false
+	if building.owner_player_id != player_id or not building.is_alive() or not building.is_constructed():
+		return false
+	return GarrisonCatalog.is_host(building.definition.building_id)
+
+
+func _is_garrison_host_live(building_entity_id: int, player_id: int) -> bool:
+	return _is_garrison_host_building(get_building_by_id(building_entity_id), player_id)
+
+
+func _resolve_garrison_targets(player_id: int, building_ids: Array[int]) -> Array[int]:
+	var targets: Array[int] = []
+	if building_ids.is_empty():
+		return get_garrison_hosts(player_id)
+	var seen: Dictionary = {}
+	for raw_id: Variant in building_ids:
+		var host_id: int = int(raw_id)
+		if host_id <= 0 or seen.has(host_id):
+			continue
+		if not _is_garrison_host_live(host_id, player_id):
+			continue
+		seen[host_id] = true
+		targets.append(host_id)
+	targets.sort()
+	return targets
+
+
+func _active_garrison_host_ids(player_id: int) -> Array[int]:
+	var result: Array[int] = []
+	var states: Dictionary = _garrison_alarm_states.get(player_id, {}) as Dictionary
+	for raw_host_id: Variant in states.keys():
+		var host_id: int = int(raw_host_id)
+		var state: Dictionary = states[raw_host_id] as Dictionary
+		if not bool(state.get("active", false)):
+			continue
+		if _is_garrison_host_live(host_id, player_id):
+			result.append(host_id)
+	result.sort()
+	return result
+
+
+func _garrison_hostile_threats_for(player_id: int) -> Array:
+	var threats: Array = []
+	for entity: Node3D in _entities.values():
+		if entity == null or not is_instance_valid(entity):
+			continue
+		if not (entity is SkirmishUnitEntity or entity is BuildingEntity):
+			continue
+		var owner_id: int = int(entity.get("owner_player_id"))
+		if owner_id <= 0 or owner_id == player_id:
+			continue
+		if not is_hostile(player_id, owner_id):
+			continue
+		if not bool(entity.call("is_alive")):
+			continue
+		threats.append(entity)
+	return threats
+
+
+func _fill_garrison_workers(player_id: int) -> int:
+	var active_ids: Array[int] = _active_garrison_host_ids(player_id)
+	if active_ids.is_empty():
+		return 0
+	var host_entities: Array = []
+	var occupied: Dictionary = {}
+	for host_id: int in active_ids:
+		var host: BuildingEntity = get_building_by_id(host_id)
+		if host == null:
+			continue
+		host_entities.append(host)
+		var existing: Variant = _garrison_workers.get(host_id, [])
+		occupied[host_id] = (existing as Array).size() if existing is Array else 0
+	if host_entities.is_empty():
+		return 0
+	var buildings: Array = get_buildings(player_id)
+	var plan: Dictionary = GarrisonAlarmRules.plan_garrison_fill(
+		host_entities, get_units(player_id), buildings, occupied
+	)
+	var by_host: Dictionary = plan.get("by_host", {}) as Dictionary
+	var total: int = 0
+	var host_keys: Array[int] = []
+	for raw_key: Variant in by_host.keys():
+		host_keys.append(int(raw_key))
+	host_keys.sort()
+	for host_id: int in host_keys:
+		var raw_ids: Variant = by_host.get(host_id, [])
+		if not (raw_ids is Array):
+			continue
+		var added: Array[int] = []
+		for raw_worker_id: Variant in raw_ids as Array:
+			var worker: SkirmishUnitEntity = get_unit_by_id(int(raw_worker_id))
+			if worker == null or not worker.is_alive() or not worker.is_worker():
+				continue
+			if worker.owner_player_id != player_id or _garrison_worker_hosts.has(worker.entity_id):
+				continue
+			var snapshot: Dictionary = _capture_garrison_snapshot(worker)
+			_remove_worker_for_garrison(worker)
+			var stored: Array = _garrison_workers.get(host_id, []) as Array
+			if not _garrison_workers.has(host_id):
+				stored = []
+			stored.append(snapshot)
+			_garrison_workers[host_id] = stored
+			_garrison_worker_hosts[int(snapshot["entity_id"])] = host_id
+			added.append(int(snapshot["entity_id"]))
+		if added.is_empty():
+			continue
+		total += added.size()
+		workers_garrisoned.emit(player_id, host_id, added)
+	return total
+
+
+func _capture_garrison_snapshot(worker: SkirmishUnitEntity) -> Dictionary:
+	return {
+		"entity_id": worker.entity_id,
+		"unit_id": worker.definition.unit_id if worker.definition != null else &"",
+		"health": worker.get_health(),
+		"carried_kind": worker.get_carried_kind(),
+		"carried_amount": worker.get_carried_amount(),
+		"specialization_id": worker.get_specialization(),
+		"task": worker.get_worker_task(),
+		"task_target_id": worker.get_task_target_id(),
+		"gather_phase": worker.get_gather_phase(),
+		"dropoff_id": worker.get_dropoff_id(),
+		"move_target": worker.get_move_target(),
+		"position": worker.global_position,
+	}
+
+
+func _remove_worker_for_garrison(worker: SkirmishUnitEntity) -> void:
+	_cancel_conversion_for_order(worker)
+	_clear_auto_attack(worker.entity_id)
+	_clear_attackers_of(worker.entity_id)
+	_drop_carried_sheep(worker)
+	_blocked_attack_time.erase(worker.entity_id)
+	_wall_chain_queues.erase(worker.entity_id)
+	if _conversion_service != null:
+		_conversion_service.notify_unit_removed(worker.entity_id)
+	_combat_resolver.remove_unit(worker.entity_id)
+	worker.set_selected(false)
+	_entities.erase(worker.entity_id)
+	entity_removed.emit(worker.entity_id)
+	_emit_population_changed(worker.owner_player_id)
+	worker.queue_free()
+
+
+func _release_garrison_host(player_id: int, host_id: int, reason: StringName) -> Array[int]:
+	var raw: Variant = _garrison_workers.get(host_id, [])
+	var snapshots: Array = raw as Array if raw is Array else []
+	var released_ids: Array[int] = []
+	for entry: Variant in snapshots:
+		if not (entry is Dictionary):
+			continue
+		var worker_id: int = int((entry as Dictionary).get("entity_id", 0))
+		if worker_id > 0:
+			released_ids.append(worker_id)
+		_garrison_worker_hosts.erase(worker_id)
+	released_ids.sort()
+	_garrison_workers.erase(host_id)
+	var host: BuildingEntity = get_building_by_id(host_id)
+	var is_live_release: bool = reason == &"manual" or reason == &"calm"
+	if is_live_release and host != null and host.is_alive() and is_instance_valid(host):
+		for entry: Variant in snapshots:
+			if not (entry is Dictionary):
+				continue
+			var snapshot: Dictionary = entry as Dictionary
+			var spawn_pos: Vector3 = _find_spawn_position(host)
+			if not _restore_garrisoned_worker(player_id, snapshot, spawn_pos):
+				continue
+	if not released_ids.is_empty():
+		workers_released.emit(player_id, host_id, released_ids, reason)
+	return released_ids
+
+
+func _restore_garrisoned_worker(
+	player_id: int, snapshot: Dictionary, spawn_position: Vector3
+) -> SkirmishUnitEntity:
+	var unit_id: StringName = snapshot.get("unit_id", &"") as StringName
+	var definition: UnitDefinition = get_unit_definition(unit_id)
+	if definition == null:
+		return null
+	var spawned: SkirmishUnitEntity = _spawn_unit(player_id, unit_id, spawn_position)
+	if spawned == null:
+		return null
+	var saved_health: float = float(snapshot.get("health", spawned.get_health()))
+	if is_finite(saved_health) and saved_health > 0.0 and saved_health < spawned.get_max_health():
+		spawned.get_state().apply_damage(spawned.get_max_health() - saved_health)
+	var saved_kind: StringName = snapshot.get("carried_kind", &"") as StringName
+	var saved_amount: int = int(snapshot.get("carried_amount", 0))
+	if saved_amount > 0 and not String(saved_kind).is_empty():
+		spawned.set_carried(saved_kind, saved_amount)
+	var spec_id: StringName = snapshot.get("specialization_id", &"") as StringName
+	if spec_id != &"":
+		var spec_def: WorkerSpecializationDefinition = get_worker_specialization_definition(spec_id)
+		if spec_def != null:
+			spawned.apply_specialization(spec_def)
+	_resume_garrison_worker_task(spawned, snapshot)
+	_emit_population_changed(player_id)
+	return spawned
+
+
+func _resume_garrison_worker_task(worker: SkirmishUnitEntity, snapshot: Dictionary) -> void:
+	var task: StringName = snapshot.get("task", SkirmishUnitEntity.TASK_IDLE) as StringName
+	var target_id: int = int(snapshot.get("task_target_id", 0))
+	match task:
+		SkirmishUnitEntity.TASK_GATHER:
+			var node: ResourceNodeEntity = get_resource_node_by_id(target_id)
+			if node != null and node.is_alive():
+				worker.order_gather(target_id)
+				if (snapshot.get("gather_phase", &"") as StringName) == SkirmishUnitEntity.PHASE_HARVEST:
+					worker.set_gather_phase(SkirmishUnitEntity.PHASE_HARVEST)
+			else:
+				worker.order_stop()
+		SkirmishUnitEntity.TASK_DELIVER:
+			var deliver_node: ResourceNodeEntity = get_resource_node_by_id(target_id)
+			var dropoff: BuildingEntity = get_building_by_id(int(snapshot.get("dropoff_id", 0)))
+			if (deliver_node != null and deliver_node.is_alive() and dropoff != null
+					and dropoff.is_alive() and dropoff.is_constructed()):
+				worker.order_deliver(target_id, dropoff.entity_id)
+			else:
+				worker.order_stop()
+		SkirmishUnitEntity.TASK_BUILD:
+			var site: BuildingEntity = get_building_by_id(target_id)
+			if site != null and site.is_alive() and not site.is_constructed():
+				worker.order_build(target_id)
+			else:
+				worker.order_stop()
+		SkirmishUnitEntity.TASK_CARRY:
+			var sheep: ResourceNodeEntity = get_resource_node_by_id(target_id)
+			if sheep != null and sheep.is_alive() and not sheep.is_carried():
+				worker.order_carry_sheep(target_id)
+			else:
+				worker.order_stop()
+		SkirmishUnitEntity.TASK_ATTACK:
+			var target: Node3D = get_entity_by_id(target_id)
+			if target is SkirmishUnitEntity:
+				var target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
+				if target_unit.is_alive() and is_hostile(worker.owner_player_id, target_unit.owner_player_id):
+					worker.order_attack(target_id)
+				else:
+					worker.order_stop()
+			else:
+				worker.order_stop()
+		SkirmishUnitEntity.TASK_MOVE:
+			var destination: Variant = snapshot.get("move_target", Vector3.INF)
+			if destination is Vector3 and (destination as Vector3).is_finite() and get_bounds().has_point(
+				Vector2((destination as Vector3).x, (destination as Vector3).z)
+			):
+				worker.order_move(_clamp_to_bounds(destination as Vector3, MOVE_BOUNDS_INSET))
+			else:
+				worker.order_stop()
+		_:
+			worker.order_stop()
+
+
+func _note_garrison_host_damage(building_entity_id: int, now_seconds: float) -> void:
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if building == null or not _is_garrison_host_building(building, building.owner_player_id):
+		return
+	var player_id: int = building.owner_player_id
+	var states: Dictionary = _ensure_garrison_player_states(player_id)
+	var state: Dictionary = states.get(building_entity_id, GarrisonAlarmRules.create_alarm_state()) as Dictionary
+	states[building_entity_id] = GarrisonAlarmRules.note_host_damage(state, now_seconds)
+	_garrison_alarm_states[player_id] = states
+
+
+func _tick_garrison_alarm(delta: float) -> void:
+	var now_seconds: float = _world_sim_time
+	for player_id: int in _active_player_ids:
+		var states: Dictionary = _garrison_alarm_states.get(player_id, {}) as Dictionary
+		if states.is_empty():
+			continue
+		var buildings: Array = get_buildings(player_id)
+		var threats: Array = []
+		var threats_built: bool = false
+		var host_keys: Array[int] = []
+		for raw_host_id: Variant in states.keys():
+			host_keys.append(int(raw_host_id))
+		host_keys.sort()
+		for host_id: int in host_keys:
+			var state: Dictionary = states[host_id] as Dictionary
+			if not bool(state.get("active", false)):
+				continue
+			var host: BuildingEntity = get_building_by_id(host_id)
+			if host == null or not _is_garrison_host_building(host, player_id):
+				_on_garrison_host_destroyed(host_id)
+				continue
+			if not threats_built:
+				threats = _garrison_hostile_threats_for(player_id)
+				threats_built = true
+			var was_danger: bool = bool(state.get("danger", false))
+			var threatened: bool = GarrisonAlarmRules.host_is_threatened(
+				host, buildings, threats, now_seconds, float(state.get("last_damage_time", -1.0))
+			)
+			var step: Dictionary = GarrisonAlarmRules.step_alarm(state, delta, threatened)
+			var next_state: Dictionary = step.get("state", state) as Dictionary
+			states[host_id] = next_state
+			if bool(next_state.get("danger", false)) != was_danger and bool(next_state.get("active", false)):
+				garrison_alarm_changed.emit(player_id, [host_id] as Array[int], true)
+			if bool(step.get("auto_released", false)):
+				var released_ids: Array[int] = _release_garrison_host(player_id, host_id, &"calm")
+				states[host_id] = GarrisonAlarmRules.release_alarm(next_state)
+				garrison_alarm_changed.emit(player_id, [host_id] as Array[int], false)
+				if not released_ids.is_empty():
+					_emit_feedback(
+						player_id,
+						"Danger passed: %d worker(s) released from the %s." % [
+							released_ids.size(), host.get_display_name(),
+						],
+						false
+					)
+		_garrison_alarm_states[player_id] = states
+
+
+func _on_garrison_host_destroyed(host_id: int) -> void:
+	var affected_player: int = 0
+	for player_id: int in _active_player_ids:
+		var states: Dictionary = _garrison_alarm_states.get(player_id, {}) as Dictionary
+		if not states.has(host_id):
+			continue
+		states.erase(host_id)
+		_garrison_alarm_states[player_id] = states
+		if affected_player == 0:
+			affected_player = player_id
+	if affected_player > 0:
+		# Policy: garrisoned workers are lost with the host building (no respawn).
+		_release_garrison_host(affected_player, host_id, &"host_destroyed")
+		garrison_alarm_changed.emit(affected_player, [host_id] as Array[int], false)
+
+
+func _clear_garrisons_for_player(player_id: int, reason: StringName) -> void:
+	var states: Dictionary = _garrison_alarm_states.get(player_id, {}) as Dictionary
+	var host_ids: Array[int] = []
+	for raw_host_id: Variant in states.keys():
+		host_ids.append(int(raw_host_id))
+	for raw_host_id: Variant in _garrison_workers.keys():
+		var host_id: int = int(raw_host_id)
+		if not host_ids.has(host_id):
+			host_ids.append(host_id)
+	host_ids.sort()
+	for host_id: int in host_ids:
+		_release_garrison_host(player_id, host_id, reason)
+	_garrison_alarm_states.erase(player_id)
+
+
+func _clear_all_garrisons(reason: StringName) -> void:
+	for player_id: int in _active_player_ids:
+		_clear_garrisons_for_player(player_id, reason)
+	_garrison_alarm_states.clear()
+	_garrison_workers.clear()
+	_garrison_worker_hosts.clear()

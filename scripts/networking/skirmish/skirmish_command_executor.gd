@@ -110,6 +110,16 @@ static func execute(world: SkirmishWorld, slot: int, action: StringName, params:
 		&"hero_toggle_mount":
 			var mount_result: Dictionary = world.request_hero_toggle_mount(slot, int(params["hero_entity_id"]))
 			return bool(mount_result.get("ok", false))
+		&"garrison_alarm":
+			var garrison_ids: Array[int] = []
+			var raw_garrison_ids: Variant = params.get("building_ids", [])
+			if raw_garrison_ids is Array:
+				for raw_garrison_id: Variant in raw_garrison_ids as Array:
+					garrison_ids.append(int(raw_garrison_id))
+			var garrison: Dictionary = world.request_garrison_alarm(
+				slot, garrison_ids, int(params.get("force", -1))
+			)
+			return bool(garrison.get("ok", false))
 	return false
 
 

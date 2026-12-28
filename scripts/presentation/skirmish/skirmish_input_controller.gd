@@ -488,13 +488,13 @@ func _handle_selection_hotkey(event: InputEvent) -> bool:
 		&"group_assign": assign_control_group(group)
 		&"group_add": add_to_control_group(group)
 		&"group_recall": recall_control_group(group, additive)
+		&"garrison_alarm": GarrisonAlarmInput.handle(self, _world, _selection, _local_player_id)
 	return true
 
 
 ## `.`: single-selects and focuses the next idle worker; Shift+`.` selects all.
 func select_next_idle_worker() -> bool:
 	return _select_idle_workers(false)
-
 
 func select_all_idle_workers() -> bool:
 	return _select_idle_workers(true)

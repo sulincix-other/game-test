@@ -347,6 +347,43 @@ func issue_hero_toggle_mount(hero_entity_id: int = 0) -> int:
 	return _send(NetworkMatchIntents.build_hero_toggle_mount(hero_id))
 
 
+func issue_garrison_alarm(building_ids: Array = [], force: int = -1) -> int:
+	var host_ids: Array[int] = []
+	if building_ids.is_empty():
+		host_ids = _selected_own_host_ids()
+	else:
+		for raw_id: Variant in building_ids:
+			var entity_id: int = int(raw_id)
+			if entity_id <= 0:
+				continue
+			var entry: Dictionary = _mirror.get_entity(entity_id) if _mirror != null else {}
+			if entry.is_empty() or not _mirror.is_own_owner(int(entry.get("owner", 0))):
+				continue
+			if not GarrisonCatalog.is_host(StringName(String(entry.get("def_id", &"")))):
+				continue
+			if not host_ids.has(entity_id):
+				host_ids.append(entity_id)
+	host_ids.sort()
+	return _send(NetworkMatchIntents.build_garrison_alarm(host_ids, force))
+
+
+func _selected_own_host_ids() -> Array[int]:
+	var ids: Array[int] = []
+	if _mirror == null:
+		return ids
+	for entity_id: int in _selection:
+		var entry: Dictionary = _mirror.get_entity(entity_id)
+		if entry.is_empty() or not _mirror.is_own_owner(int(entry.get("owner", 0))):
+			continue
+		if StringName(String(entry.get("kind", &""))) != &"building":
+			continue
+		if not GarrisonCatalog.is_host(StringName(String(entry.get("def_id", &"")))):
+			continue
+		ids.append(entity_id)
+	ids.sort()
+	return ids
+
+
 ## Direct build intent (no ghost): selected own workers build at [param position].
 func issue_build(building_id: StringName, position: Vector3) -> int:
 	var workers: Array[int] = _placement_worker_ids()
@@ -877,6 +914,10 @@ func _handle_key(event: InputEventKey) -> void:
 		return
 	if keycode == KEY_S or keycode == KEY_X:
 		issue_stop()
+		get_viewport().set_input_as_handled()
+		return
+	if keycode == KEY_G or event.is_action_pressed("garrison_alarm"):
+		issue_garrison_alarm()
 		get_viewport().set_input_as_handled()
 		return
 	if keycode == KEY_M:

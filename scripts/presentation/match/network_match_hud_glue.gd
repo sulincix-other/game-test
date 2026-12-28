@@ -161,6 +161,13 @@ func on_hero_recall_requested() -> void:
 	_match.refresh_ui(true)
 
 
+func on_garrison_alarm_requested(building_ids: Array[int]) -> void:
+	if _match.is_match_over():
+		return
+	_match.get_input().issue_garrison_alarm(building_ids, -1)
+	_match.refresh_ui(true)
+
+
 func _selected_constructed_building_for_unit(unit_id: StringName) -> NetworkHudEntity:
 	var candidates: Array = []
 	var local_slot: int = _match.get_local_slot()

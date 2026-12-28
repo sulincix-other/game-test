@@ -46,6 +46,7 @@ var _fog_bound_player_id: int = -1
 var _rally_marker: SkirmishRallyMarker = null
 var _carry_indicators: SkirmishCarryIndicators = null
 var _world_health_bars: WorldHealthBarLayer = null
+var _garrison_aura_layer: GarrisonAuraVisualLayer = null
 var _territory_visuals: TerritorySiteVisualLayer = null
 var _cursor_controller: SkirmishCursorController = null
 var _map_edge_void: MapEdgeVoid = null
@@ -157,6 +158,8 @@ func _ready() -> void:
 	_world_health_bars.configure(
 		_world, Callable(self, "_get_active_world_camera"), LOCAL_PLAYER_ID, _selection
 	)
+	_garrison_aura_layer = GarrisonAuraVisualLayer.new()
+	add_child(_garrison_aura_layer)
 
 	_selection.selection_changed.connect(_on_selection_changed)
 	_build_placer.placement_mode_changed.connect(_on_placement_mode_changed)
@@ -174,6 +177,7 @@ func _ready() -> void:
 	_hud.age_advance_requested.connect(_on_age_advance_requested)
 	_hud.upgrade_option_requested.connect(_on_upgrade_option_requested)
 	_hud.hero_recall_requested.connect(_on_hero_recall_requested)
+	_hud.garrison_alarm_requested.connect(_on_garrison_alarm_requested)
 	_hud.hero_skill_requested.connect(_on_hero_skill_requested)
 	_hud.result_rematch_requested.connect(_on_result_rematch_requested)
 	_hud.result_menu_requested.connect(return_to_main_menu)
@@ -1089,6 +1093,7 @@ func _connect_world_signals() -> void:
 		[&"age_advance_started", _on_world_age_advance_started],
 		[&"age_advanced", _on_world_age_advanced],
 		[&"building_upgraded", _on_world_building_upgraded],
+		[&"garrison_alarm_changed", _on_world_garrison_alarm_changed],
 		[&"rally_point_changed", _on_world_rally_point_changed],
 		[&"unit_converted", _on_world_unit_converted],
 		[&"unit_conversion_reverted", _on_world_unit_conversion_reverted],
@@ -1213,6 +1218,7 @@ func _on_world_entity_removed(entity_id: int) -> void:
 		_stats_tracker.record_entity_removed(entity_id)
 	if _selection != null:
 		_selection.prune_invalid()
+	_sync_garrison_aura_layer()
 	_refresh_hud(true)
 
 
@@ -1352,6 +1358,8 @@ func _on_world_match_ended(winner_player_id: int) -> void:
 		_world_health_bars.set_auto_process(false)
 		_world_health_bars.set_display_enabled(false)
 		_world_health_bars.clear_all()
+	if _garrison_aura_layer != null and is_instance_valid(_garrison_aura_layer):
+		_garrison_aura_layer.clear()
 	_train_panel_signature = "0"
 	_selected_building_for_train = null
 	_worker_panel_signature = "0"
@@ -1468,6 +1476,7 @@ func _on_selection_changed() -> void:
 	_sync_worker_panel(true)
 	_refresh_rally_marker()
 	_refresh_minimap()
+	_sync_garrison_aura_layer()
 	if (
 		_build_placer != null and _build_placer.is_active()
 		and _selection.get_owned_worker_ids(LOCAL_PLAYER_ID).is_empty()
@@ -1643,6 +1652,36 @@ func _on_hero_recall_requested() -> void:
 		var reason: StringName = StringName(str(result.get("reason", &"")))
 		_hud.show_feedback(SkirmishHudFormat.describe_reason(reason), true)
 	_refresh_hud(true)
+
+
+func _on_world_garrison_alarm_changed(_player_id: int, _host_ids: Array[int], _active: bool) -> void:
+	_refresh_hud(true)
+	_sync_garrison_aura_layer()
+
+
+## Garrison tab tile: forwards selected host ids to the authoritative world.
+func _on_garrison_alarm_requested(building_ids: Array[int]) -> void:
+	if _match_over or _world == null or not is_instance_valid(_world):
+		return
+	if not _world.has_method("request_garrison_alarm"):
+		return
+	_world.call("request_garrison_alarm", LOCAL_PLAYER_ID, building_ids, -1)
+	_refresh_hud(true)
+	_sync_garrison_aura_layer()
+
+
+## Selection-only aura rings: hidden unless an own completed host is selected.
+func _sync_garrison_aura_layer() -> void:
+	if _garrison_aura_layer == null or not is_instance_valid(_garrison_aura_layer):
+		return
+	if _match_over or _selection == null or _world == null:
+		_garrison_aura_layer.clear()
+		return
+	_garrison_aura_layer.sync_from_world(_world, _selection.get_selected(), LOCAL_PLAYER_ID)
+
+
+func get_garrison_aura_layer() -> GarrisonAuraVisualLayer:
+	return _garrison_aura_layer
 
 
 func _on_world_hero_died(player_id: int, _hero_id: StringName) -> void:
@@ -2447,6 +2486,14 @@ func _building_status_text(entity: Variant) -> String:
 		var heal: float = float(definition.get("heal_per_second"))
 		if heal > 0.0:
 			extras.append("Heals %d/s" % int(round(heal)))
+		if int(entity.get("owner_player_id")) == LOCAL_PLAYER_ID:
+			var host_building_id: StringName = StringName(str(definition.get("building_id")))
+			if GarrisonCatalog.is_host(host_building_id):
+				var garrison_raw: Variant = _world_call(&"get_garrison_state", [int(entity.get("entity_id"))])
+				if garrison_raw is Dictionary:
+					var garrison_line: String = GarrisonAlarmRules.format_hud_status(garrison_raw as Dictionary)
+					if not garrison_line.is_empty():
+						extras.append(garrison_line)
 	else:
 		extras.append("Right-click with Workers to help build")
 	if extras.is_empty():

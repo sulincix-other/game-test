@@ -43,6 +43,7 @@ const ACTION_FIELDS: Dictionary = {
 	&"hero_skill": ["ability_id"],
 	&"recall_hero": [],
 	&"hero_toggle_mount": [],
+	&"garrison_alarm": [],
 }
 ## Optional keys accepted in addition to the required ones per action.
 const ACTION_OPTIONAL: Dictionary = {
@@ -52,6 +53,7 @@ const ACTION_OPTIONAL: Dictionary = {
 	&"hero_ranged_attack": ["aim_distance"],
 	&"hero_skill": ["target_position", "aim_direction"],
 	&"hero_toggle_mount": ["hero_entity_id"],
+	&"garrison_alarm": ["building_ids", "force"],
 }
 const MAX_COMMAND_KEYS: int = 8
 
@@ -165,7 +167,35 @@ static func _fill_fields(action: StringName, fields: Dictionary, out: Dictionary
 			return _fill_hero_skill(fields, out)
 		&"hero_toggle_mount":
 			return _fill_hero_mount(fields, out)
+		&"garrison_alarm":
+			return _fill_garrison_alarm(fields, out)
 	return false
+
+
+static func _fill_garrison_alarm(fields: Dictionary, out: Dictionary) -> bool:
+	var ids: Array[int] = []
+	if fields.has("building_ids"):
+		var raw: Variant = fields["building_ids"]
+		if not (raw is Array):
+			return false
+		var source: Array = raw as Array
+		if source.size() > MAX_ENTITY_IDS:
+			return false
+		for item: Variant in source:
+			var entity_id: int = _int_in_range(item, 1, MAX_ID)
+			if entity_id <= 0:
+				return false
+			ids.append(entity_id)
+	out["building_ids"] = ids
+	var force: int = -1
+	if fields.has("force"):
+		if typeof(fields["force"]) != TYPE_INT:
+			return false
+		force = int(fields["force"])
+		if force < -1 or force > 1:
+			return false
+	out["force"] = force
+	return true
 
 
 static func _fill_wall_line(fields: Dictionary, out: Dictionary) -> bool:

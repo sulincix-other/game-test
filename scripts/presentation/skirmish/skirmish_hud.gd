@@ -25,6 +25,9 @@ signal upgrade_option_requested(building_entity_id: int, target_id: StringName)
 ## Emitted when the Town Center Hero tab's recall tile is pressed. The match
 ## forwards it to the authoritative world (which validates and deducts cost).
 signal hero_recall_requested()
+## Emitted when the Garrison tab tile on an own Town Center / defensive tower
+## is pressed; empty ids would target all own hosts (tile always sends its host).
+signal garrison_alarm_requested(building_ids: Array[int])
 ## Emitted when a Hero tab skill tile is pressed with the skill's ability id.
 signal hero_skill_requested(ability_id: StringName)
 signal research_panel_toggled(open: bool)
@@ -2230,6 +2233,12 @@ func _building_tabs(info: Dictionary) -> Array[Dictionary]:
 		tabs.append(_make_tab(&"upgrade", &"action.upgrade", "Upgrade"))
 	if building_id == &"building.town_center" and _hero_recall_supported():
 		tabs.append(_make_tab(&"hero", &"action.recall_hero", "Hero"))
+	if (
+		GarrisonCatalog.is_host(building_id) and entity_id > 0
+		and bool(info.get("constructed", true))
+		and str(_selection_ctx.get("owner", "")) == "own"
+	):
+		tabs.append(_make_tab(&"garrison", &"action.hud", "Garrison"))
 	if _controls_visible:
 		tabs.append(_make_tab(&"controls", &"action.help", "Controls"))
 	return tabs
@@ -2436,9 +2445,74 @@ func _fill_building_view(view: Dictionary) -> Dictionary:
 		return _fill_upgrade_tab(view, info)
 	if tab == &"hero":
 		return _fill_hero_recall_tab(view, info)
+	if tab == &"garrison":
+		return _fill_garrison_tab(view, info)
 	if tab == &"controls":
 		return _fill_controls_view(view)
 	return _fill_building_card(view, info)
+
+
+func _garrison_state_for_host(entity_id: int, building_id: StringName = &"") -> Dictionary:
+	var raw: Variant = _world_call(&"get_garrison_state", [entity_id])
+	if raw is Dictionary and not (raw as Dictionary).is_empty():
+		return raw as Dictionary
+	return {
+		"host": entity_id, "host_entity_id": entity_id, "active": false,
+		"danger": false, "calm_remaining": 0.0,
+		"capacity": GarrisonCatalog.get_capacity(building_id),
+		"worker_count": 0, "workers": [],
+	}
+
+
+func _fill_garrison_tab(view: Dictionary, info: Dictionary) -> Dictionary:
+	var entity_id: int = int(info.get("entity_id", 0))
+	var garrison_building_id: StringName = StringName(str(info.get("building_id", &"")))
+	var state: Dictionary = _garrison_state_for_host(entity_id, garrison_building_id)
+	var tile_id: String = GarrisonAlarmRules.get_tile_id()
+	var label: String = GarrisonAlarmRules.format_tile_label(state)
+	var hotkey: String = KeyBindingService.get_primary_key_label(&"garrison_alarm")
+	var tooltip: String = GarrisonAlarmRules.format_tooltip(state, hotkey)
+	var status_text: String = GarrisonAlarmRules.format_hud_status(state)
+	var tiles: Array[Dictionary] = [{
+		"id": tile_id, "action": &"garrison_alarm", "icon_key": &"action.hud",
+		"name": label, "meta": {"host_entity_id": entity_id},
+		"cost": {}, "state": "normal", "dim": false, "disabled": false,
+		"tooltip": tooltip, "state_text": status_text, "hint": "",
+	}]
+	view["mode"] = "grid"
+	view["tiles"] = tiles
+	view["list_key"] = "%s|garrison|%d|%s|%d|%s" % [
+		str(view.get("context_key", "")), entity_id, label,
+		int(state.get("worker_count", 0)), status_text,
+	]
+	view["detail"] = {
+		"title": "Garrison", "cost": {},
+		"state": status_text,
+		"hint": "Shelters own Workers inside the effective aura (linked tower auras included).",
+	}
+	view["status"] = {
+		"icon_key": &"action.hud", "progress": -1.0,
+		"text": status_text, "tooltip": tooltip,
+	}
+	return view
+
+
+func press_garrison_alarm_tile() -> bool:
+	var button: Button = _command_menu.get_tile_button(GarrisonAlarmRules.get_tile_id())
+	if button == null or button.disabled:
+		return false
+	button.pressed.emit()
+	return true
+
+
+func get_garrison_tile_label() -> String:
+	var tile: Dictionary = get_tile_data(GarrisonAlarmRules.get_tile_id())
+	return String(tile.get("name", "")) if not tile.is_empty() else ""
+
+
+func get_garrison_status_text() -> String:
+	var tile: Dictionary = get_tile_data(GarrisonAlarmRules.get_tile_id())
+	return String(tile.get("state_text", "")) if not tile.is_empty() else ""
 
 
 func _hero_recall_supported() -> bool:
@@ -3427,6 +3501,14 @@ func _on_menu_tile_pressed(action: StringName, tile_id: String) -> void:
 			age_advance_requested.emit()
 		&"recall_hero":
 			hero_recall_requested.emit()
+		&"garrison_alarm":
+			var garrison_tile: Dictionary = get_tile_data(tile_id)
+			var garrison_meta: Dictionary = garrison_tile.get("meta", {}) as Dictionary
+			var host_id: int = int(garrison_meta.get("host_entity_id", 0))
+			var host_ids: Array[int] = []
+			if host_id > 0:
+				host_ids.append(host_id)
+			garrison_alarm_requested.emit(host_ids)
 		&"hero_skill":
 			var ability_id: StringName = get_hero_skill_tile_ability_id(tile_id)
 			if ability_id != &"":

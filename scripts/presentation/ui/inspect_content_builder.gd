@@ -493,6 +493,12 @@ static func _building_function_rows(definition: BuildingDefinition) -> Array[Dic
 			rows.append(_row("Aura: %s" % aura.display_name, InspectContentFormat.ability_summary(aura), aura.description))
 		else:
 			rows.append(_row("Aura", InspectContentFormat.humanize_id(String(definition.aura_ability_id))))
+	var garrison_summary: String = GarrisonAlarmRules.format_inspect_summary(definition.building_id)
+	if not garrison_summary.is_empty():
+		rows.append(_row(
+			"Garrison alarm", garrison_summary,
+			"On a city raid press %s (Garrison alarm) or use the Garrison tab: own Workers inside the effective aura are sheltered up to capacity (nearest first). A defensive tower inside the aura adds its own aura and capacity chain. Workers return automatically after 5.0 s without danger or when dismissed; a destroyed host loses its sheltered Workers." % HelpContentBuilder.get_action_keys_text(&"garrison_alarm", "G")
+		))
 	if definition.field_food_capacity > 0:
 		rows.append(_row("Field food capacity", str(definition.field_food_capacity)))
 		rows.append(_row(

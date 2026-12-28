@@ -226,9 +226,10 @@ func test_intent_builders_cover_all_actions_and_match_codec() -> void:
 		&"hero_skill": NetworkMatchIntents.build_hero_skill(&"ability.rally_cry", Vector3(1, 0, 1)),
 		&"recall_hero": NetworkMatchIntents.build_recall_hero(),
 		&"hero_toggle_mount": NetworkMatchIntents.build_hero_toggle_mount(8),
+		&"garrison_alarm": NetworkMatchIntents.build_garrison_alarm([13, 14], -1),
 	}
 	var codec_actions: Array = SkirmishCommandCodec.action_names()
-	assert_eq(codec_actions.size(), 28, "wire allowlist keeps 28 actions")
+	assert_eq(codec_actions.size(), 29, "wire allowlist keeps 29 actions including garrison_alarm")
 	assert_eq(intents.size(), codec_actions.size(), "every allowlisted action has an intent builder")
 	for action: Variant in codec_actions:
 		var intent: Dictionary = intents.get(action as StringName, {}) as Dictionary

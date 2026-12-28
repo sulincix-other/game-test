@@ -9,6 +9,7 @@ extends RefCounted
 
 const IDLE_ACTION: StringName = &"select_idle_worker"
 const ARMY_ACTION: StringName = &"select_all_army"
+const GARRISON_ACTION: StringName = &"garrison_alarm"
 const GROUP_ACTIONS: Dictionary = {
 	&"group_1": 1, &"group_2": 2, &"group_3": 3, &"group_4": 4, &"group_5": 5,
 }
@@ -265,6 +266,8 @@ static func plan_hotkey(event: InputEvent) -> Dictionary:
 		}
 	if event.is_action_pressed(ARMY_ACTION):
 		return {"kind": &"army", "group": 0, "additive": additive, "ctrl": ctrl}
+	if event.is_action_pressed(GARRISON_ACTION):
+		return {"kind": &"garrison_alarm", "group": 0, "additive": additive, "ctrl": ctrl}
 	var group: int = group_for_event(event)
 	if group <= 0 or event_has_alt(event):
 		return none
