@@ -3,7 +3,7 @@
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı
 > analiz et." · test rule: run only targeted tests; when one fails, rerun **only the failing test**.
-> Rev 31 — expanded **28-category** rubric, snapshot **81.0 / 100** (see `docs/PROJECT_SCORECARD.md`).
+> Rev 32 — expanded **28-category** rubric, snapshot **81.5 / 100** (see `docs/PROJECT_SCORECARD.md`).
 
 ## 0a. Lowest-score-first priority queue (Rev 28)
 
@@ -35,8 +35,7 @@ Scores: **#7 Hero RPG 55** · **#25 Performance 62** · **#27 Testing/CI 66** ·
 - [ ] **#8 AI (70, w5):** difficulty/profile selection persisted in setup, counter-composition production,
   defense/retreat/repair/cancel, field/farm use, capture-site contest, sea-map crossing policy; targeted AI
   scenario tests.
-- [ ] **#21 AUDIO (70, w2):** waveform/loop-seam/clipping verification script, positional audio for combat and
-  buildings, full event→cue matrix test incl network match, pause/result duck audit.
+- [x] **#21 AUDIO (70→92, w2) — AUDIO-QUALITY COMPLETE `300b86e`:** PCM integrity tool PASS (peak 0.70, 0 clipped, loop seams fixed), 43-cue catalog/matrix/rate limits, positional pool, network audio controller, 66 tests PASS. Remaining: held network hook/test with HERO slice, single-player selection/order cue snippet, main-menu UI click, human listening pass.
 - [ ] **#24 CONTROLS (72, w4) — COMMAND-LAYER:** attack-move (`R`) with acquire/leash/resume/arrive, Shift order
   queue + visible cancellable queue strip, patrol, formations (line/column/wedge/loose), under-attack minimap
   ping/alert; input/server/tests/HUD; network intents if supported.
