@@ -21,6 +21,9 @@ on:
       - "v*"
     branches:
       - master
+    paths:
+      - "project.godot"
+      - ".github/workflows/release.yml"
 
 permissions:
   contents: read
@@ -356,19 +359,37 @@ jobs:
           )
           if [ -s build/android/WarsOfZurna.apk ]; then assets+=(build/android/WarsOfZurna.apk); fi
           if [ -s build/android/WarsOfZurna-debug.apk ]; then assets+=(build/android/WarsOfZurna-debug.apk); fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${assets[@]}" --clobber
-            if [ "$PRERELEASE" = "true" ]; then
-              gh release edit "$TAG" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_body.md" --prerelease
-            else
-              gh release edit "$TAG" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_body.md" --latest
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if ! out="$(gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber 2>&1)"; then
+              echo "::error title=Release asset upload failed::$out"
+              echo "$out"
+              exit 1
             fi
+            echo "$out"
+            if [ "$PRERELEASE" = "true" ]; then
+              edit_args=(--prerelease)
+            else
+              edit_args=(--latest)
+            fi
+            if ! out="$(gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_body.md" "${edit_args[@]}" 2>&1)"; then
+              echo "::error title=Release edit failed::$out"
+              echo "$out"
+              exit 1
+            fi
+            echo "$out"
           else
+            create_args=(--repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_body.md" --target "$GITHUB_SHA")
             if [ "$PRERELEASE" = "true" ]; then
-              gh release create "$TAG" "${assets[@]}" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_body.md" --prerelease --target "$GITHUB_SHA"
+              create_args+=(--prerelease)
             else
-              gh release create "$TAG" "${assets[@]}" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_body.md" --latest --target "$GITHUB_SHA"
+              create_args+=(--latest)
             fi
+            if ! out="$(gh release create "$TAG" "${assets[@]}" "${create_args[@]}" 2>&1)"; then
+              echo "::error title=Release create failed::$out"
+              echo "$out"
+              exit 1
+            fi
+            echo "$out"
           fi
 
       - name: Upload export logs
