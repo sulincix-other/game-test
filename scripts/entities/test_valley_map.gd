@@ -214,6 +214,14 @@ func _clear_generated() -> void:
 func _rebuild_all() -> void:
 	if not _validate_definition():
 		return
+	var cache_key: int = MapPreparedCache.key_for(definition)
+	var cached_scene: PackedScene = MapPreparedCache.get_scene(cache_key)
+	if cached_scene != null:
+		_clear_generated()
+		if _restore_from_prepared(cached_scene):
+			_apply_cached_ground()
+			return
+		_clear_generated()
 	_clear_generated()
 	_terrain_material = _make_material(Color.WHITE, true)
 	_build_terrain()
@@ -227,6 +235,85 @@ func _rebuild_all() -> void:
 	_build_water_polish()
 	_bake_navigation()
 	_apply_biome_ground()
+	MapPreparedCache.store(cache_key, self)
+
+
+func _restore_from_prepared(scene: PackedScene) -> bool:
+	var template: Node = scene.instantiate()
+	if template == null:
+		return false
+	var tpl_nav: NavigationRegion3D = template.get_node_or_null("NavigationRegion3D") as NavigationRegion3D
+	if tpl_nav == null:
+		template.free()
+		return false
+	for child: Node in template.get_children():
+		if child == tpl_nav:
+			continue
+		template.remove_child(child)
+		_clear_node_owner(child)
+		add_child(child)
+	if _navigation_region == null:
+		_navigation_region = get_node_or_null("NavigationRegion3D") as NavigationRegion3D
+	if _navigation_region == null:
+		template.free()
+		return false
+	for child: Node in tpl_nav.get_children():
+		tpl_nav.remove_child(child)
+		_clear_node_owner(child)
+		_navigation_region.add_child(child)
+	_navigation_region.navigation_mesh = tpl_nav.navigation_mesh
+	_terrain_body = _navigation_region.get_node_or_null("TerrainBody") as StaticBody3D
+	template.free()
+	_localize_cached_materials()
+	return _terrain_body != null
+
+
+func _clear_node_owner(node: Node) -> void:
+	node.owner = null
+	for child: Node in node.get_children():
+		_clear_node_owner(child)
+
+
+func _localize_cached_materials() -> void:
+	var duplicated: Dictionary = {}
+	for node_name: String in ["WaterSurface", "RiverSurface"]:
+		var water_mesh: MeshInstance3D = get_node_or_null(node_name) as MeshInstance3D
+		if water_mesh == null or not (water_mesh.material_override is StandardMaterial3D):
+			continue
+		var water_source: StandardMaterial3D = water_mesh.material_override as StandardMaterial3D
+		var water_id: int = water_source.get_instance_id()
+		var water_copy: Material = duplicated.get(water_id, null) as Material
+		if water_copy == null:
+			water_copy = water_source.duplicate() as StandardMaterial3D
+			duplicated[water_id] = water_copy
+		water_mesh.material_override = water_copy
+	var backdrop: Node3D = get_node_or_null("Backdrop") as Node3D
+	if backdrop == null:
+		return
+	for node: Node in backdrop.find_children("*", "MeshInstance3D", true, false):
+		var mesh_node: MeshInstance3D = node as MeshInstance3D
+		if mesh_node == null or not (mesh_node.material_override is StandardMaterial3D):
+			continue
+		var source: StandardMaterial3D = mesh_node.material_override as StandardMaterial3D
+		var source_id: int = source.get_instance_id()
+		var target: Material = duplicated.get(source_id, null) as Material
+		if target == null:
+			var copy: StandardMaterial3D = source.duplicate() as StandardMaterial3D
+			if source.has_meta(&"biome_orig_backdrop_albedo"):
+				copy.set_meta(&"biome_orig_backdrop_albedo", source.get_meta(&"biome_orig_backdrop_albedo"))
+			duplicated[source_id] = copy
+			target = copy
+		mesh_node.material_override = target
+
+
+func _apply_cached_ground() -> void:
+	if not ResourceLoader.exists(GROUND_SCRIPT_PATH):
+		return
+	var ground_script: GDScript = load(GROUND_SCRIPT_PATH) as GDScript
+	if ground_script == null:
+		return
+	if ground_script.has_method("apply_cached_presentation"):
+		ground_script.call("apply_cached_presentation", self, definition)
 
 
 ## Replaces the flat legacy lake/river/ford/ridge meshes with the polished
@@ -262,33 +349,7 @@ func _apply_biome_ground() -> void:
 func _build_terrain() -> void:
 	# Feature maps build a finer visual grid so cliff skirts read as sharp
 	# low-poly rock; legacy maps keep the authored subdivision count unchanged.
-	var subdivisions: int = ValleyMountains.terrain_grid_subdivisions(definition)
-	var half: Vector2 = definition.ground_size * 0.5
-	var cell: Vector2 = Vector2(
-		definition.ground_size.x / float(subdivisions),
-		definition.ground_size.y / float(subdivisions)
-	)
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for iz: int in range(subdivisions):
-		for ix: int in range(subdivisions):
-			var x0: float = -half.x + float(ix) * cell.x
-			var z0: float = -half.y + float(iz) * cell.y
-			var x1: float = x0 + cell.x
-			var z1: float = z0 + cell.y
-			var p00: Vector3 = Vector3(x0, TerrainShape.height_at(definition, x0, z0), z0)
-			var p10: Vector3 = Vector3(x1, TerrainShape.height_at(definition, x1, z0), z0)
-			var p01: Vector3 = Vector3(x0, TerrainShape.height_at(definition, x0, z1), z1)
-			var p11: Vector3 = Vector3(x1, TerrainShape.height_at(definition, x1, z1), z1)
-			var cell_color: Color = _terrain_color(x0 + cell.x * 0.5, z0 + cell.y * 0.5, p00.y, p10.y, p01.y, p11.y)
-			if (ix + iz) % 2 == 0:
-				_add_triangle(surface, p00, p10, p01, _face_color(cell_color, p00, p10, p01, ix, iz, 0))
-				_add_triangle(surface, p10, p11, p01, _face_color(cell_color, p10, p11, p01, ix, iz, 1))
-			else:
-				_add_triangle(surface, p00, p10, p11, _face_color(cell_color, p00, p10, p11, ix, iz, 0))
-				_add_triangle(surface, p00, p11, p01, _face_color(cell_color, p00, p11, p01, ix, iz, 1))
-	surface.generate_normals()
-	var terrain_mesh: ArrayMesh = surface.commit()
+	var terrain_mesh: ArrayMesh = ValleyTerrainMesh.build_visual_mesh(definition)
 	_terrain_body = StaticBody3D.new()
 	_terrain_body.name = "TerrainBody"
 	_terrain_body.collision_layer = CollisionLayers.WORLD
@@ -300,50 +361,11 @@ func _build_terrain() -> void:
 	_terrain_body.add_child(mesh_instance)
 	var collision := CollisionShape3D.new()
 	collision.name = "TerrainCollision"
-	collision.shape = _build_terrain_collision_mesh().create_trimesh_shape()
+	var collision_shape := ConcavePolygonShape3D.new()
+	collision_shape.set_faces(ValleyTerrainMesh.build_collision_faces(definition, COLLISION_SUBDIVISION))
+	collision.shape = collision_shape
 	_terrain_body.add_child(collision)
 	_navigation_region.add_child(_terrain_body)
-
-
-## Finer land collision mesh that omits cells over deep water (fords remain
-## walkable because is_water excludes the ford core). Visual terrain mesh above
-## still includes the full lake/river basins.
-func _build_terrain_collision_mesh() -> ArrayMesh:
-	var subdivisions: int = definition.terrain_subdivisions * COLLISION_SUBDIVISION
-	var half: Vector2 = definition.ground_size * 0.5
-	var cell: Vector2 = Vector2(
-		definition.ground_size.x / float(subdivisions),
-		definition.ground_size.y / float(subdivisions)
-	)
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for iz: int in range(subdivisions):
-		for ix: int in range(subdivisions):
-			var cx: float = -half.x + (float(ix) + 0.5) * cell.x
-			var cz: float = -half.y + (float(iz) + 0.5) * cell.y
-			if TerrainShape.is_water(definition, cx, cz, -0.15) and not TerrainShape.is_ford(definition, cx, cz):
-				continue
-			var x0: float = -half.x + float(ix) * cell.x
-			var z0: float = -half.y + float(iz) * cell.y
-			var x1: float = x0 + cell.x
-			var z1: float = z0 + cell.y
-			var p00: Vector3 = Vector3(x0, TerrainShape.height_at(definition, x0, z0), z0)
-			var p10: Vector3 = Vector3(x1, TerrainShape.height_at(definition, x1, z0), z0)
-			var p01: Vector3 = Vector3(x0, TerrainShape.height_at(definition, x0, z1), z1)
-			var p11: Vector3 = Vector3(x1, TerrainShape.height_at(definition, x1, z1), z1)
-			if (ix + iz) % 2 == 0:
-				_add_plain_triangle(surface, p00, p10, p01)
-				_add_plain_triangle(surface, p10, p11, p01)
-			else:
-				_add_plain_triangle(surface, p00, p10, p11)
-				_add_plain_triangle(surface, p00, p11, p01)
-	return surface.commit()
-
-
-func _add_plain_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
-	surface.add_vertex(a)
-	surface.add_vertex(b)
-	surface.add_vertex(c)
 
 
 # --- Water surfaces & ford markers -----------------------------------------
@@ -639,7 +661,7 @@ func _build_forests() -> void:
 	if zones.is_empty():
 		return
 	var choppables: Array[Vector2] = []
-	for entry: Dictionary in MapGenerator.build_resource_layout(definition):
+	for entry: Dictionary in MapGenerator.build_resource_layout_shared(definition):
 		if (entry["kind"] as StringName) == &"tree":
 			choppables.append(entry["pos"] as Vector2)
 	var def_snapshot: MapDefinition = definition
@@ -660,21 +682,54 @@ func _is_forest_forbidden(map_def: MapDefinition, x: float, z: float) -> bool:
 	var point := Vector2(x, z)
 	if not map_def.playable_bounds.grow(-1.0).has_point(point):
 		return true
-	if TerrainShape.water_distance(map_def, x, z) < 0.7:
-		return true
-	if TerrainShape.is_ford(map_def, x, z):
+	var near_still: bool = false
+	if map_def.water_radius > 0.0:
+		var reach: float = map_def.water_radius * 1.11 + 0.7
+		if absf(x - map_def.water_center.x) <= reach and absf(z - map_def.water_center.y) <= reach:
+			near_still = true
+	if not near_still and map_def.has_ponds():
+		for index: int in range(mini(map_def.extra_water_centers.size(), map_def.extra_water_radii.size())):
+			var center: Vector2 = map_def.extra_water_centers[index]
+			var reach: float = map_def.extra_water_radii[index] * 1.11 + 0.7
+			if absf(x - center.x) <= reach and absf(z - center.y) <= reach:
+				near_still = true
+				break
+	if not near_still and map_def.has_ocean():
+		near_still = true
+	if near_still and TerrainShape.water_distance(map_def, x, z) < 0.7:
 		return true
 	for ford: Vector2 in map_def.ford_points:
 		if point.distance_to(ford) < map_def.ford_radius + 0.5:
 			return true
 	if map_def.river_points.size() >= 2:
-		if TerrainShape.river_distance(map_def, x, z) < map_def.river_width * 0.5 + 0.6:
-			return true
+		var river_extent: float = map_def.river_width * 0.5 + 0.6
+		var pts: PackedVector2Array = map_def.river_points
+		var min_x: float = pts[0].x
+		var max_x: float = min_x
+		var min_z: float = pts[0].y
+		var max_z: float = min_z
+		for index: int in range(1, pts.size()):
+			min_x = minf(min_x, pts[index].x)
+			max_x = maxf(max_x, pts[index].x)
+			min_z = minf(min_z, pts[index].y)
+			max_z = maxf(max_z, pts[index].y)
+		if x >= min_x - river_extent and x <= max_x + river_extent and z >= min_z - river_extent and z <= max_z + river_extent:
+			if TerrainShape.river_distance(map_def, x, z) < river_extent:
+				return true
 	for pass_point: Vector2 in map_def.pass_points:
 		if point.distance_to(pass_point) < 1.6:
 			return true
-	if map_def.has_mountains() and TerrainShape.mountain_distance(map_def, x, z) < 0.8:
-		return true
+	if map_def.has_mountains():
+		var near_mountain: bool = false
+		var count: int = TerrainShape.mountain_count(map_def)
+		for index: int in range(count):
+			var center: Vector2 = map_def.mountain_centers[index]
+			var reach: float = map_def.mountain_radii[index] * 1.11 + 0.82
+			if absf(x - center.x) <= reach and absf(z - center.y) <= reach:
+				near_mountain = true
+				break
+		if near_mountain and TerrainShape.mountain_distance(map_def, x, z) < 0.8:
+			return true
 	return false
 
 
@@ -862,125 +917,6 @@ func _ground_point(map_position: Vector2) -> Vector3:
 		TerrainShape.height_at(definition, map_position.x, map_position.y),
 		map_position.y
 	)
-
-
-# --- Terrain palette helpers ------------------------------------------------
-
-func _terrain_color(cx: float, cz: float, h00: float, h10: float, h01: float, h11: float) -> Color:
-	var average_height: float = (h00 + h10 + h01 + h11) * 0.25
-	var height_ratio: float = clampf(
-		(average_height + definition.terrain_hill_height) / maxf(definition.terrain_hill_height * 2.0, 0.01),
-		0.0,
-		1.0
-	)
-	var phase: float = float(definition.terrain_seed) * 0.013
-	var patch_a: float = 0.5 + 0.5 * sin(cx * 0.31 + phase) * cos(cz * 0.39 - phase * 0.7)
-	var patch_b: float = 0.5 + 0.5 * sin((cx + cz) * 0.57 + phase * 1.9)
-	var patch_c: float = _value_noise(cx * 0.42, cz * 0.42, phase)
-	var patch: float = clampf(patch_a * 0.45 + patch_b * 0.3 + patch_c * 0.35, 0.0, 1.0)
-	var grass: Color = GRASS_LOW.lerp(GRASS_MID, patch)
-	grass = grass.lerp(GRASS_LUSH, clampf((patch_c - 0.45) * 1.4, 0.0, 1.0) * 0.65)
-	grass = grass.lerp(GRASS_DRY, clampf((height_ratio - 0.52) * 1.5 + (patch_b - 0.5) * 0.35, 0.0, 1.0) * 0.7)
-	grass = grass.lightened((patch_c - 0.5) * 0.09)
-	var trail_d: float = _trail_distance(cx, cz)
-	var trail: float = 1.0 - smoothstep(0.42, 1.5 + 0.45 * patch_b, trail_d)
-	grass = grass.lerp(EARTH_TRAIL.lerp(EARTH, patch_c), trail * 0.6)
-	var spawn_offset := Vector2(cx - definition.spawn_position.x, cz - definition.spawn_position.z)
-	var clearing: float = 1.0 - smoothstep(SPAWN_CLEARING_RADIUS - 1.3, SPAWN_CLEARING_RADIUS + 0.3, spawn_offset.length())
-	var opposing: Vector2 = _opposing_xz()
-	var enemy_offset := Vector2(cx - opposing.x, cz - opposing.y)
-	var enemy_clearing: float = 1.0 - smoothstep(1.7, 3.5, enemy_offset.length())
-	var earth: Color = EARTH.lerp(GRASS_DRY, 0.18 * patch_b)
-	grass = grass.lerp(earth, clampf(clearing * 0.85 + enemy_clearing * 0.62, 0.0, 0.9))
-	# Sandy shoreline and wet river banks frame the water bodies.
-	if definition.water_radius > 0.0:
-		var lake_d: float = TerrainShape.water_distance(definition, cx, cz)
-		var shore: float = 1.0 - smoothstep(0.2, 1.4, absf(lake_d))
-		grass = grass.lerp(EARTH_TRAIL.lightened(0.12), shore * 0.55)
-	if definition.river_points.size() >= 2:
-		var river_d: float = TerrainShape.river_distance(definition, cx, cz)
-		var bank: float = 1.0 - smoothstep(definition.river_width * 0.5 - 0.2, definition.river_width * 0.5 + 1.2, river_d)
-		grass = grass.lerp(EARTH_TRAIL.darkened(0.05), bank * 0.5)
-	var submerged: float = clampf(
-		(definition.water_level - average_height) / maxf(definition.water_depth, 0.05),
-		0.0,
-		1.0
-	)
-	if definition.has_water() and submerged > 0.0:
-		grass = grass.lerp(Color("#3c5c56"), submerged * 0.6)
-	if definition.has_terrain_features():
-		grass = ValleyMountains.blend_terrain_color(definition, cx, cz, grass, average_height)
-	return grass
-
-
-func _opposing_xz() -> Vector2:
-	if definition.opposing_spawn != Vector3.ZERO:
-		return Vector2(definition.opposing_spawn.x, definition.opposing_spawn.z)
-	var center: Vector2 = definition.playable_bounds.position + definition.playable_bounds.size * 0.5
-	var spawn := Vector2(definition.spawn_position.x, definition.spawn_position.z)
-	var toward: Vector2 = center - spawn
-	var direction: Vector2 = toward.normalized() if toward.length_squared() > 0.0001 else Vector2.RIGHT
-	return center + direction * LEGACY_OPPOSING_DISTANCE_FROM_CENTER
-
-
-func _face_color(base: Color, a: Vector3, b: Vector3, c: Vector3, ix: int, iz: int, triangle: int) -> Color:
-	var normal: Vector3 = (c - a).cross(b - a).normalized()
-	var slope: float = clampf(1.0 - normal.y, 0.0, 1.0)
-	var color: Color = base
-	if slope > 0.02:
-		var rock_tint: Color = ROCK_TINT
-		if definition.has_terrain_features():
-			var mid := Vector3((a.x + b.x + c.x) / 3.0, 0.0, (a.z + b.z + c.z) / 3.0)
-			rock_tint = ValleyMountains.slope_tint_color(definition, mid.x, mid.z, ROCK_TINT)
-		color = color.lerp(rock_tint, clampf((slope - 0.02) * 4.2, 0.0, 0.6))
-	var hash_value: float = _hash01(float(ix) * 12.9898 + float(iz) * 78.233 + float(definition.terrain_seed) * 0.017 + float(triangle) * 3.71)
-	var brightness: float = 1.0 + (hash_value - 0.5) * 0.15
-	if triangle == 1:
-		brightness *= 0.965
-	var warm: float = (hash_value - 0.5) * 0.05
-	return Color(
-		clampf(color.r * brightness + warm * 0.6, 0.0, 1.0),
-		clampf(color.g * brightness, 0.0, 1.0),
-		clampf(color.b * brightness - warm * 0.4, 0.0, 1.0),
-		color.a
-	)
-
-
-func _trail_distance(x: float, z: float) -> float:
-	var point := Vector2(x, z)
-	var best: float = INF
-	for i: int in range(TRAIL_POINTS.size() - 1):
-		var a: Vector2 = TRAIL_POINTS[i]
-		var b: Vector2 = TRAIL_POINTS[i + 1]
-		var ab: Vector2 = b - a
-		var t: float = clampf((point - a).dot(ab) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
-		best = minf(best, point.distance_to(a + ab * t))
-	return best
-
-
-func _value_noise(x: float, z: float, phase: float) -> float:
-	var ix: float = floorf(x)
-	var iz: float = floorf(z)
-	var fx: float = x - ix
-	var fz: float = z - iz
-	var sx: float = fx * fx * (3.0 - 2.0 * fx)
-	var sz: float = fz * fz * (3.0 - 2.0 * fz)
-	var n00: float = _hash01(ix * 37.1 + iz * 91.7 + phase)
-	var n10: float = _hash01((ix + 1.0) * 37.1 + iz * 91.7 + phase)
-	var n01: float = _hash01(ix * 37.1 + (iz + 1.0) * 91.7 + phase)
-	var n11: float = _hash01((ix + 1.0) * 37.1 + (iz + 1.0) * 91.7 + phase)
-	return lerpf(lerpf(n00, n10, sx), lerpf(n01, n11, sx), sz)
-
-
-func _hash01(value: float) -> float:
-	return fposmod(sin(value) * 43758.5453, 1.0)
-
-
-func _add_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, color: Color) -> void:
-	surface.set_color(color.srgb_to_linear())
-	surface.add_vertex(a)
-	surface.add_vertex(b)
-	surface.add_vertex(c)
 
 
 func _make_material(color: Color, use_vertex_color: bool) -> StandardMaterial3D:

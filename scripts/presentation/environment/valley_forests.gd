@@ -388,16 +388,48 @@ static func _collect_tree_pool(rng: RandomNumberGenerator, center: Vector2, radi
 	var place_radius: float = maxf(radius - EDGE_TREE_INSET, 0.25)
 	var step: float = 0.16
 	var keyed: Array = []
+	var allowed_bounds: Rect2 = bounds.grow(-BOUNDS_INSET)
+	var chop_grid: Dictionary = ForestPlacementGrid.build(choppables, CHOPPABLE_CLEARANCE)
+	var chop_clear_sq: float = CHOPPABLE_CLEARANCE * CHOPPABLE_CLEARANCE
+	var spawn_clear_sq: float = SPAWN_CLEARANCE * SPAWN_CLEARANCE
+	var has_water_check: bool = water_check.is_valid()
 	var grid_z: float = -place_radius
 	while grid_z <= place_radius + 0.001:
 		var grid_x: float = -place_radius
 		while grid_x <= place_radius + 0.001:
 			var offset := Vector2(grid_x, grid_z) + Vector2(rng.randf_range(-0.05, 0.05), rng.randf_range(-0.05, 0.05))
 			var jitter_weight: float = rng.randf_range(-0.22, 0.22)
-			if offset.length() <= place_radius:
+			var offset_len: float = offset.length()
+			if offset_len <= place_radius:
 				var point: Vector2 = center + offset
-				if _point_allowed(point, choppables, spawns, bounds, water_check, CHOPPABLE_CLEARANCE):
-					var normalized: float = offset.length() / place_radius
+				var allowed: bool = allowed_bounds.has_point(point)
+				if allowed:
+					for spawn: Vector2 in spawns:
+						if point.distance_squared_to(spawn) < spawn_clear_sq:
+							allowed = false
+							break
+				if allowed and not choppables.is_empty():
+					var gx: int = int(floor(point.x / CHOPPABLE_CLEARANCE))
+					var gz: int = int(floor(point.y / CHOPPABLE_CLEARANCE))
+					var base_key: int = (gx + ForestPlacementGrid.KEY_BIAS) * ForestPlacementGrid.KEY_STRIDE + (gz + ForestPlacementGrid.KEY_BIAS)
+					for dx: int in range(-1, 2):
+						if not allowed:
+							break
+						var row_key: int = base_key + dx * ForestPlacementGrid.KEY_STRIDE
+						for dz: int in range(-1, 2):
+							var bucket: Variant = chop_grid.get(row_key + dz, null)
+							if bucket == null:
+								continue
+							for chop: Vector2 in (bucket as Array[Vector2]):
+								if point.distance_squared_to(chop) < chop_clear_sq:
+									allowed = false
+									break
+							if not allowed:
+								break
+				if allowed and has_water_check and bool(water_check.call(point.x, point.y)):
+					allowed = false
+				if allowed:
+					var normalized: float = offset_len / place_radius
 					keyed.append([normalized * normalized + jitter_weight, point])
 			grid_x += step
 		grid_z += step

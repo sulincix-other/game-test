@@ -598,11 +598,66 @@ static func _spawns_connected(definition: MapDefinition) -> bool:
 	var rows: int = int(floor(usable.size.y / step)) + 1
 	var blocked := PackedByteArray()
 	blocked.resize(cols * rows)
-	for row: int in range(rows):
-		var z: float = usable.position.y + float(row) * step
-		for col: int in range(cols):
-			var x: float = usable.position.x + float(col) * step
-			blocked[row * cols + col] = 1 if _connect_blocked(definition, x, z) else 0
+	if definition.has_ocean():
+		for row: int in range(rows):
+			var z: float = usable.position.y + float(row) * step
+			for col: int in range(cols):
+				var x: float = usable.position.x + float(col) * step
+				blocked[row * cols + col] = 1 if _connect_blocked(definition, x, z) else 0
+	else:
+		# Conservative feature bounding boxes: cells outside every box cannot
+		# be blocked by lake/ponds/river/fords/mountain cores/ridges, so skip
+		# the per-feature predicates for most of the map grid.
+		var boxes := PackedFloat32Array()
+		if definition.water_radius > 0.0:
+			var reach: float = definition.water_radius * 1.11 + 0.02
+			boxes.append_array(PackedFloat32Array([
+				definition.water_center.x - reach, definition.water_center.x + reach,
+				definition.water_center.y - reach, definition.water_center.y + reach,
+			]))
+		for index: int in range(mini(definition.extra_water_centers.size(), definition.extra_water_radii.size())):
+			var center: Vector2 = definition.extra_water_centers[index]
+			var reach: float = definition.extra_water_radii[index] * 1.11 + 0.02
+			boxes.append_array(PackedFloat32Array([
+				center.x - reach, center.x + reach, center.y - reach, center.y + reach,
+			]))
+		if definition.river_points.size() >= 2:
+			var reach: float = maxf(definition.river_width * 0.5, definition.ford_radius) + 0.02
+			var min_x: float = definition.river_points[0].x
+			var max_x: float = min_x
+			var min_z: float = definition.river_points[0].y
+			var max_z: float = min_z
+			for index: int in range(1, definition.river_points.size()):
+				var p: Vector2 = definition.river_points[index]
+				min_x = minf(min_x, p.x)
+				max_x = maxf(max_x, p.x)
+				min_z = minf(min_z, p.y)
+				max_z = maxf(max_z, p.y)
+			boxes.append_array(PackedFloat32Array([
+				min_x - reach, max_x + reach, min_z - reach, max_z + reach,
+			]))
+		for index: int in range(TerrainShape.mountain_count(definition)):
+			var center: Vector2 = definition.mountain_centers[index]
+			var reach: float = TerrainShape.mountain_core_radius(definition, index) + 0.77
+			boxes.append_array(PackedFloat32Array([
+				center.x - reach, center.x + reach, center.y - reach, center.y + reach,
+			]))
+		for ridge: Vector2 in definition.ridge_centers:
+			var reach: float = definition.ridge_radius * 0.5 + 0.02
+			boxes.append_array(PackedFloat32Array([
+				ridge.x - reach, ridge.x + reach, ridge.y - reach, ridge.y + reach,
+			]))
+		for row: int in range(rows):
+			var z: float = usable.position.y + float(row) * step
+			for col: int in range(cols):
+				var x: float = usable.position.x + float(col) * step
+				var near: bool = false
+				for box_index: int in range(0, boxes.size(), 4):
+					if x >= boxes[box_index] and x <= boxes[box_index + 1] and z >= boxes[box_index + 2] and z <= boxes[box_index + 3]:
+						near = true
+						break
+				if near:
+					blocked[row * cols + col] = 1 if _connect_blocked(definition, x, z) else 0
 	var spawns: PackedVector2Array = definition.spawn_points
 	var starts: Array[int] = []
 	for spawn: Vector2 in spawns:

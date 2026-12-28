@@ -599,7 +599,7 @@ static func island_metrics(definition: MapDefinition, layout: Array[Dictionary] 
 static func open_space_report(definition: MapDefinition, layout: Array[Dictionary] = []) -> Dictionary:
 	var nodes: Array[Dictionary] = layout
 	if nodes.is_empty() and definition != null:
-		nodes = MapGenerator.build_resource_layout(definition)
+		nodes = MapGenerator.build_resource_layout_shared(definition)
 	return {
 		"metrics": metrics(definition),
 		"buildable": buildable_space(definition, nodes),
@@ -619,7 +619,7 @@ static func validate_open_space(definition: MapDefinition, layout: Array[Diction
 	var t: Dictionary = OPEN_SPACE_THRESHOLDS
 	var nodes: Array[Dictionary] = layout
 	if nodes.is_empty():
-		nodes = MapGenerator.build_resource_layout(definition)
+		nodes = MapGenerator.build_resource_layout_shared(definition)
 	if nodes.is_empty():
 		errors.append("open-space: resource layout must not be empty.")
 		return errors

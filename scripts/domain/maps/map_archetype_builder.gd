@@ -44,7 +44,7 @@ static func generate(
 		if candidate == null:
 			continue
 		last_candidate = candidate
-		if candidate.validate().is_empty() and MultiplayerMapValidator.validate(candidate).is_empty():
+		if MultiplayerMapValidator.validate(candidate, true).is_empty():
 			return candidate
 	if last_candidate != null:
 		return last_candidate

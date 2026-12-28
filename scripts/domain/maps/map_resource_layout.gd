@@ -23,9 +23,74 @@ const TREE_CELL_HALF: float = MapBiomeProfile.TILE_SIZE * 0.5
 const ZONE_ANCHOR_SEARCH: int = 2
 
 static var last_failure: String = ""
+const LAYOUT_CACHE_LIMIT: int = 6
+static var _layout_cache: Dictionary = {}
+static var _layout_cache_order: Array[int] = []
+
+
+static func _definition_fingerprint(definition: MapDefinition) -> int:
+	return hash([
+		definition.terrain_seed, definition.biome, definition.map_size_id, definition.map_type_id,
+		definition.playable_bounds, definition.ground_size,
+		definition.spawn_points, definition.spawn_position, definition.opposing_spawn,
+		definition.water_center, definition.water_radius, definition.water_level, definition.water_depth,
+		definition.extra_water_centers, definition.extra_water_radii,
+		definition.land_centers, definition.land_radii, definition.land_elevation,
+		definition.river_points, definition.river_width, definition.ford_points, definition.ford_radius,
+		definition.ridge_centers, definition.ridge_radius, definition.pass_points,
+		definition.forest_centers, definition.forest_radii, definition.forest_themes,
+		definition.mountain_centers, definition.mountain_radii, definition.mountain_heights,
+		definition.hill_centers, definition.hill_radii, definition.hill_heights,
+	])
+
+
+static func _zones_fingerprint(zones: Array[Dictionary]) -> int:
+	var parts: Array = []
+	for zone: Dictionary in zones:
+		parts.append(zone.get("center", Vector2.ZERO))
+		parts.append(float(zone.get("radius", 0.0)))
+		var species_raw: Variant = zone.get("species", [])
+		if species_raw is Array:
+			for species: Variant in species_raw as Array:
+				parts.append(StringName(species))
+	return hash(parts)
+
+
+static func _cache_key(definition: MapDefinition, zones: Array[Dictionary]) -> int:
+	return hash([_definition_fingerprint(definition), _zones_fingerprint(zones)])
+
+
+## Read-only shared layout for internal callers. Callers must not mutate the
+## returned entries; use [method build] when a fresh mutable copy is needed.
+static func build_shared(definition: MapDefinition, zones: Array[Dictionary]) -> Array[Dictionary]:
+	if definition == null:
+		return []
+	var key: int = _cache_key(definition, zones)
+	var cached: Variant = _layout_cache.get(key, null)
+	if cached != null:
+		return cached as Array[Dictionary]
+	var built: Array[Dictionary] = _build_uncached(definition, zones)
+	if built.is_empty():
+		return built
+	_layout_cache[key] = built
+	_layout_cache_order.append(key)
+	while _layout_cache_order.size() > LAYOUT_CACHE_LIMIT:
+		var oldest: int = _layout_cache_order.pop_front()
+		_layout_cache.erase(oldest)
+	return built
 
 
 static func build(definition: MapDefinition, zones: Array[Dictionary]) -> Array[Dictionary]:
+	if definition == null:
+		return []
+	var shared: Array[Dictionary] = build_shared(definition, zones)
+	var result: Array[Dictionary] = []
+	for entry: Dictionary in shared:
+		result.append((entry as Dictionary).duplicate(true))
+	return result
+
+
+static func _build_uncached(definition: MapDefinition, zones: Array[Dictionary]) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var expected: Dictionary = MapBiomeProfile.expected_counts(definition)
 	var players: int = maxi(definition.get_spawn_count(), 1)
@@ -50,6 +115,12 @@ static func build(definition: MapDefinition, zones: Array[Dictionary]) -> Array[
 	ctx.zones = zones
 	ctx.center = center
 	ctx.rng = rng
+	ctx.island_layout = String(definition.map_type_id) == "island"
+	ctx.plain_radius = MapOpenness.central_plain_radius(definition)
+	ctx.allowed_bounds = definition.playable_bounds.grow(-LAND_INSET)
+	for spawn_index: int in range(spawns.size()):
+		ctx.spawn_limits_tree.append(_spawn_limit(ctx, spawns[spawn_index], true))
+		ctx.spawn_limits_node.append(_spawn_limit(ctx, spawns[spawn_index], false))
 	last_failure = ""
 	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
 	if not _place_zone_trees(ctx, profile):
@@ -117,6 +188,15 @@ class LayoutContext:
 	var grid: Dictionary = {}
 	var tree_grid: Dictionary = {}
 	var tree_cells: Dictionary = {}
+	var tree_terrain_cache: Dictionary = {}
+	var tree_base_cache: Dictionary = {}
+	var tree_spawn_cache: Dictionary = {}
+	var tree_zone_cache: Dictionary = {}
+	var spawn_limits_tree: Array[float] = []
+	var spawn_limits_node: Array[float] = []
+	var island_layout: bool = false
+	var plain_radius: float = 0.0
+	var allowed_bounds: Rect2 = Rect2()
 
 
 static func _is_small_island(ctx: LayoutContext, spawn: Vector2) -> bool:
@@ -162,10 +242,18 @@ static func _spawn_limit(ctx: LayoutContext, spawn: Vector2, for_tree: bool) -> 
 	return clearing
 
 
+const GRID_KEY_BIAS: int = 32768
+const GRID_KEY_STRIDE: int = 65536
+
+
+static func _grid_key(cell_x: int, cell_y: int) -> int:
+	return (cell_x + GRID_KEY_BIAS) * GRID_KEY_STRIDE + (cell_y + GRID_KEY_BIAS)
+
+
 static func _grid_add(ctx: LayoutContext, point: Vector2, for_tree: bool = false) -> void:
 	ctx.placed.append(point)
 	var grid: Dictionary = ctx.tree_grid if for_tree else ctx.grid
-	var key := Vector2i(int(floor(point.x / GRID_CELL)), int(floor(point.y / GRID_CELL)))
+	var key: int = _grid_key(int(floor(point.x / GRID_CELL)), int(floor(point.y / GRID_CELL)))
 	if not grid.has(key):
 		grid[key] = [] as Array[Vector2]
 	(grid[key] as Array[Vector2]).append(point)
@@ -173,10 +261,11 @@ static func _grid_add(ctx: LayoutContext, point: Vector2, for_tree: bool = false
 
 ## True when [param point] keeps [param spacing] from every node in [param grid].
 static func _grid_spacing_ok(grid: Dictionary, point: Vector2, spacing: float) -> bool:
-	var cell := Vector2i(int(floor(point.x / GRID_CELL)), int(floor(point.y / GRID_CELL)))
+	var base: int = _grid_key(int(floor(point.x / GRID_CELL)), int(floor(point.y / GRID_CELL)))
 	for dx: int in range(-1, 2):
+		var row_base: int = base + dx * GRID_KEY_STRIDE
 		for dy: int in range(-1, 2):
-			var bucket: Variant = grid.get(Vector2i(cell.x + dx, cell.y + dy), null)
+			var bucket: Variant = grid.get(row_base + dy, null)
 			if bucket == null:
 				continue
 			for other: Vector2 in (bucket as Array[Vector2]):
@@ -202,7 +291,7 @@ static func _node_ok(
 	# Keep the shared island's central battle plain free of home resource
 	# clusters so it stays a wide buildable combat core (validator/tests
 	# measure center_buildable_fraction on the compact island plain).
-	if String(definition.map_type_id) == "island" and point.distance_to(ctx.center) < MapOpenness.central_plain_radius(definition) + 0.5:
+	if ctx.island_layout and point.distance_to(ctx.center) < ctx.plain_radius + 0.5:
 		return false
 	if TerrainShape.is_water(definition, point.x, point.y, 0.0):
 		return false
@@ -220,8 +309,9 @@ static func _node_ok(
 		if point.distance_to(pass_point) < 1.2:
 			return false
 	if not skip_spawns:
-		for spawn: Vector2 in ctx.spawns:
-			if point.distance_to(spawn) < _spawn_limit(ctx, spawn, for_tree):
+		var spawn_limits: Array[float] = ctx.spawn_limits_tree if for_tree else ctx.spawn_limits_node
+		for spawn_index: int in range(ctx.spawns.size()):
+			if point.distance_to(ctx.spawns[spawn_index]) < spawn_limits[spawn_index]:
 				return false
 	if avoid_zones:
 		for zone: Dictionary in ctx.zones:

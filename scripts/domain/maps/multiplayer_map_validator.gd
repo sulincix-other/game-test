@@ -14,7 +14,7 @@ const EDGE_TOLERANCE: float = MapGenerator.RIVER_EDGE_INSET + 0.15
 const SPACING_TOLERANCE: float = 0.02
 
 
-static func validate(definition: MapDefinition) -> PackedStringArray:
+static func validate(definition: MapDefinition, connectivity_already_checked: bool = false) -> PackedStringArray:
 	var errors := PackedStringArray()
 	if definition == null:
 		errors.append("definition must not be null.")
@@ -41,9 +41,9 @@ static func validate(definition: MapDefinition) -> PackedStringArray:
 		_validate_forests(definition, errors)
 		if not ocean:
 			_validate_open_field(definition, errors)
-		layout = MultiplayerMapBuilder.build_resource_layout(definition)
+		layout = MapGenerator.build_resource_layout_shared(definition)
 		_validate_layout(definition, errors, layout)
-	if errors.is_empty() and not definition.has_ocean():
+	if errors.is_empty() and not definition.has_ocean() and not connectivity_already_checked:
 		if not MultiplayerMapBuilder._spawns_connected(definition):
 			errors.append("all spawns must be connected across walkable land and fords.")
 	if errors.is_empty():

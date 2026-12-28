@@ -181,13 +181,16 @@ static func _border_edge_y(definition: MapDefinition, theta: float) -> float:
 	return TerrainShape.height_at(definition, bx, bz)
 
 
-static func _ring_height(definition: MapDefinition, theta: float, ring: int) -> float:
-	var edge_y: float = _border_edge_y(definition, theta)
+static func _ring_height_with_edge(definition: MapDefinition, theta: float, ring: int, edge_y: float) -> float:
 	if ring <= 0:
 		return edge_y - SEAM_TUCK
 	var offset: float = RING_OFFSETS[ring]
 	var carry: float = 1.0 - smoothstep(2.0, 16.0, offset)
 	return edge_y * carry + _relief(definition, theta, offset) - SEAM_TUCK * (1.0 - carry)
+
+
+static func _ring_height(definition: MapDefinition, theta: float, ring: int) -> float:
+	return _ring_height_with_edge(definition, theta, ring, _border_edge_y(definition, theta))
 
 
 ## Approximate continuation surface height at a world XZ, used to seat trees
@@ -196,14 +199,18 @@ static func ground_height_at(definition: MapDefinition, x: float, z: float) -> f
 	var theta: float = atan2(z, x)
 	var r: float = Vector2(x, z).length()
 	var offset: float = r - _border_distance(definition, theta)
+	var edge_y: float = _border_edge_y(definition, theta)
 	if offset <= RING_OFFSETS[0]:
-		return _ring_height(definition, theta, 0)
+		return _ring_height_with_edge(definition, theta, 0, edge_y)
 	for ring: int in range(1, RING_OFFSETS.size()):
 		if offset <= RING_OFFSETS[ring]:
 			var span: float = RING_OFFSETS[ring] - RING_OFFSETS[ring - 1]
 			var t: float = clampf((offset - RING_OFFSETS[ring - 1]) / maxf(span, 0.01), 0.0, 1.0)
-			return lerpf(_ring_height(definition, theta, ring - 1), _ring_height(definition, theta, ring), t)
-	return _ring_height(definition, theta, RING_OFFSETS.size() - 1)
+			return lerpf(
+				_ring_height_with_edge(definition, theta, ring - 1, edge_y),
+				_ring_height_with_edge(definition, theta, ring, edge_y), t
+			)
+	return _ring_height_with_edge(definition, theta, RING_OFFSETS.size() - 1, edge_y)
 
 
 ## Height of the backdrop surface at a radial offset/angle pair (public helper for tests/dressing).

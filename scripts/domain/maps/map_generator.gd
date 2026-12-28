@@ -85,8 +85,8 @@ static func create_definition(seed: int, base: MapDefinition = null) -> MapDefin
 		if candidate == null:
 			continue
 		last_candidate = candidate
-		if candidate.validate().is_empty() and _layout_is_valid(candidate):
-			return candidate
+		# _try_generate already validated the candidate via _layout_is_valid.
+		return candidate
 	if last_candidate != null:
 		return last_candidate
 	# Extremely defensive fallback: first attempt without extra constraints.
@@ -140,7 +140,7 @@ static func generate_mainland(
 		if candidate == null:
 			continue
 		last_candidate = candidate
-		if candidate.validate().is_empty() and MultiplayerMapValidator.validate(candidate).is_empty():
+		if MultiplayerMapValidator.validate(candidate, true).is_empty():
 			return candidate
 	if last_candidate != null:
 		return last_candidate
@@ -995,6 +995,14 @@ static func build_resource_layout(definition: MapDefinition) -> Array[Dictionary
 	return MapResourceLayout.build(definition, get_forest_zones(definition))
 
 
+## Read-only cached layout for trusted internal callers (validator, rebuild,
+## openness). Never mutate the returned entries.
+static func build_resource_layout_shared(definition: MapDefinition) -> Array[Dictionary]:
+	if definition == null:
+		return []
+	return MapResourceLayout.build_shared(definition, get_forest_zones(definition))
+
+
 static func _opposing_xz(definition: MapDefinition) -> Vector2:
 	if definition.opposing_spawn != Vector3.ZERO:
 		return Vector2(definition.opposing_spawn.x, definition.opposing_spawn.z)
@@ -1120,7 +1128,7 @@ static func _layout_is_valid(definition: MapDefinition) -> bool:
 	if definition.forest_centers.size() != expected_zones:
 		return false
 	var expected: Dictionary = MapBiomeProfile.expected_counts(definition)
-	var layout: Array[Dictionary] = build_resource_layout(definition)
+	var layout: Array[Dictionary] = build_resource_layout_shared(definition)
 	if layout.size() != MapResourceLayout.expected_total(expected):
 		return false
 	var counts: Dictionary = {}

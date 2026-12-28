@@ -217,8 +217,30 @@ const HILL_SHELL_MAX_ALPHA: float = 0.36
 const SHELL_ROCK_COLOR_THRESHOLD: float = 0.2
 
 
+## Conservative footprint prefilter for shell colouring: false guarantees the
+## vertex lies farther than [param extent] from every mountain footprint.
+static func _near_mountain_footprint(definition: MapDefinition, x: float, z: float, extent: float) -> bool:
+	for index: int in range(TerrainShape.mountain_count(definition)):
+		var center: Vector2 = definition.mountain_centers[index]
+		var reach: float = definition.mountain_radii[index] * 1.11 + extent
+		if absf(x - center.x) <= reach and absf(z - center.y) <= reach:
+			return true
+	return false
+
+
+static func _near_hill_footprint(definition: MapDefinition, x: float, z: float, extent: float) -> bool:
+	for index: int in range(TerrainShape.hill_count(definition)):
+		var center: Vector2 = definition.hill_centers[index]
+		var reach: float = definition.hill_radii[index] + extent
+		if absf(x - center.x) <= reach and absf(z - center.y) <= reach:
+			return true
+	return false
+
+
 ## Rock / talus / snow shell colour with rim alpha for one terrain vertex.
 static func _shell_mountain_color(definition: MapDefinition, x: float, z: float, seed_phase: float) -> Color:
+	if not _near_mountain_footprint(definition, x, z, SHELL_RIM):
+		return Color(0.0, 0.0, 0.0, 0.0)
 	var foot: float = TerrainShape.mountain_distance(definition, x, z)
 	if foot >= SHELL_RIM:
 		return Color(0.0, 0.0, 0.0, 0.0)
@@ -234,6 +256,8 @@ static func _shell_mountain_color(definition: MapDefinition, x: float, z: float,
 
 ## Soft sunlit grass / earth tint with rim alpha for one hill vertex.
 static func _shell_hill_color(definition: MapDefinition, x: float, z: float, seed_phase: float) -> Color:
+	if not _near_hill_footprint(definition, x, z, SHELL_RIM):
+		return Color(0.0, 0.0, 0.0, 0.0)
 	var hill_d: float = TerrainShape.hill_distance(definition, x, z)
 	if hill_d >= SHELL_RIM:
 		return Color(0.0, 0.0, 0.0, 0.0)
@@ -253,47 +277,63 @@ static func _append_terrain_shell(root: Node3D, definition: MapDefinition, node_
 	var half: Vector2 = definition.ground_size * 0.5
 	var cell: Vector2 = Vector2(definition.ground_size.x / float(subdivisions), definition.ground_size.y / float(subdivisions))
 	var seed_phase: float = float(definition.terrain_seed) * 0.013
+	var grid_n: int = subdivisions + 1
+	var grid_x := PackedFloat32Array()
+	var grid_z := PackedFloat32Array()
+	var vertex_colors := PackedColorArray()
+	grid_x.resize(grid_n)
+	grid_z.resize(grid_n)
+	vertex_colors.resize(grid_n * grid_n)
+	for g: int in range(grid_n):
+		grid_x[g] = clampf(-half.x + float(g) * cell.x, -half.x, half.x)
+		grid_z[g] = clampf(-half.y + float(g) * cell.y, -half.y, half.y)
+	for gz: int in range(grid_n):
+		var pz: float = grid_z[gz]
+		var row_offset: int = gz * grid_n
+		for gx: int in range(grid_n):
+			var px: float = grid_x[gx]
+			vertex_colors[row_offset + gx] = (
+				_shell_mountain_color(definition, px, pz, seed_phase) if rock_shell
+				else _shell_hill_color(definition, px, pz, seed_phase)
+			)
+	var positions := PackedVector3Array()
+	var has_position := PackedByteArray()
+	positions.resize(grid_n * grid_n)
+	has_position.resize(grid_n * grid_n)
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var triangle_count: int = 0
-	# Cache per grid vertex (ix, iz) -> Vector4(x, y, z, alpha) and colour.
-	var vertex_cache: Dictionary = {}
 	for iz: int in range(subdivisions):
 		for ix: int in range(subdivisions):
-			var colors: Array[Color] = []
-			var active: bool = false
-			for corner: int in range(4):
-				var gx: int = ix + (1 if corner == 1 or corner == 3 else 0)
-				var gz: int = iz + (1 if corner == 2 or corner == 3 else 0)
-				var key: int = gz * (subdivisions + 1) + gx
-				if not vertex_cache.has(key):
-					var px: float = clampf(-half.x + float(gx) * cell.x, -half.x, half.x)
-					var pz: float = clampf(-half.y + float(gz) * cell.y, -half.y, half.y)
-					var vertex_color: Color = (
-						_shell_mountain_color(definition, px, pz, seed_phase) if rock_shell
-						else _shell_hill_color(definition, px, pz, seed_phase)
-					)
-					vertex_cache[key] = {
-						"position": Vector3(px, TerrainShape.height_at(definition, px, pz) + SHELL_LIFT, pz),
-						"color": vertex_color,
-					}
-				var entry: Dictionary = vertex_cache[key]
-				var corner_color: Color = entry["color"] as Color
-				colors.append(corner_color)
-				if corner_color.a > 0.01:
-					active = true
-			if not active:
+			var i00: int = iz * grid_n + ix
+			var i10: int = i00 + 1
+			var i01: int = i00 + grid_n
+			var i11: int = i01 + 1
+			var c00: Color = vertex_colors[i00]
+			var c10: Color = vertex_colors[i10]
+			var c01: Color = vertex_colors[i01]
+			var c11: Color = vertex_colors[i11]
+			if c00.a <= 0.01 and c10.a <= 0.01 and c01.a <= 0.01 and c11.a <= 0.01:
 				continue
-			var p00: Vector3 = (vertex_cache[iz * (subdivisions + 1) + ix] as Dictionary)["position"] as Vector3
-			var p10: Vector3 = (vertex_cache[iz * (subdivisions + 1) + ix + 1] as Dictionary)["position"] as Vector3
-			var p01: Vector3 = (vertex_cache[(iz + 1) * (subdivisions + 1) + ix] as Dictionary)["position"] as Vector3
-			var p11: Vector3 = (vertex_cache[(iz + 1) * (subdivisions + 1) + ix + 1] as Dictionary)["position"] as Vector3
+			for corner_index: int in [i00, i10, i01, i11]:
+				if has_position[corner_index] != 0:
+					continue
+				has_position[corner_index] = 1
+				var gx: int = corner_index % grid_n
+				var gz: int = corner_index / grid_n
+				var px: float = grid_x[gx]
+				var pz: float = grid_z[gz]
+				positions[corner_index] = Vector3(px, TerrainShape.height_at(definition, px, pz) + SHELL_LIFT, pz)
+			var p00: Vector3 = positions[i00]
+			var p10: Vector3 = positions[i10]
+			var p01: Vector3 = positions[i01]
+			var p11: Vector3 = positions[i11]
 			if (ix + iz) % 2 == 0:
-				_emit(surface, p00, p10, p01, colors[0], colors[1], colors[2])
-				_emit(surface, p10, p11, p01, colors[1], colors[3], colors[2])
+				_emit(surface, p00, p10, p01, c00, c10, c01)
+				_emit(surface, p10, p11, p01, c10, c11, c01)
 			else:
-				_emit(surface, p00, p10, p11, colors[0], colors[1], colors[3])
-				_emit(surface, p00, p11, p01, colors[0], colors[3], colors[2])
+				_emit(surface, p00, p10, p11, c00, c10, c11)
+				_emit(surface, p00, p11, p01, c00, c11, c01)
 			triangle_count += 2
 	if triangle_count == 0:
 		return
@@ -425,7 +465,7 @@ static func _append_hill_pines(
 
 static func _resource_centers(definition: MapDefinition) -> Array[Vector2]:
 	var result: Array[Vector2] = []
-	for entry: Dictionary in MapGenerator.build_resource_layout(definition):
+	for entry: Dictionary in MapGenerator.build_resource_layout_shared(definition):
 		if entry.has("pos"):
 			result.append(entry["pos"] as Vector2)
 	return result

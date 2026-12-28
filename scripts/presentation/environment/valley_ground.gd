@@ -251,6 +251,22 @@ static func resolve_biome(definition: Object, biome_override: StringName = &"") 
 
 # --- Public entry point -----------------------------------------------------
 
+## Re-applies only the per-scene state for a map restored from
+## [MapPreparedCache]: terrain/biome dressing/water/backdrop are already baked
+## into the cached nodes, while map metadata and live ancestor environment/sun
+## tinting still have to be bound to this scene instance.
+static func apply_cached_presentation(map: Node3D, definition: Object) -> Node3D:
+	if map == null:
+		return null
+	_ensure_catalog()
+	var biome: StringName = resolve_biome(definition)
+	var palette: Dictionary = (_palettes[biome] as Dictionary) as Dictionary
+	map.set_meta(&"biome_id", biome)
+	map.set_meta(&"biome_palette", palette)
+	_apply_environment_tint(map, biome, palette)
+	return map
+
+
 ## Restyles an already-built valley map for [param biome_override] (or the
 ## definition's biome). Returns [param map]; safe to call repeatedly.
 static func apply_to_map(map: Node3D, definition: Object, biome_override: StringName = &"") -> Node3D:

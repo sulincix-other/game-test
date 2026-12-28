@@ -65,12 +65,20 @@ static func tree_cell_corners(center: Vector2) -> Array[Vector2]:
 
 ## Terrain check for a tree footprint cell: all four corners inside the
 ## playable land inset, on dry land, clear of ridge cores and pass pinches.
+const CELL_CORNER_OFFSETS: Array[Vector2] = [
+	Vector2(-TREE_CELL_HALF, -TREE_CELL_HALF), Vector2(TREE_CELL_HALF, -TREE_CELL_HALF),
+	Vector2(-TREE_CELL_HALF, TREE_CELL_HALF), Vector2(TREE_CELL_HALF, TREE_CELL_HALF),
+]
+
+
 static func _tree_cell_terrain_ok(ctx: MapResourceLayout.LayoutContext, center: Vector2) -> bool:
 	var definition: MapDefinition = ctx.definition
-	var allowed: Rect2 = definition.playable_bounds.grow(-LAND_INSET)
-	if String(definition.map_type_id) == "island" and center.distance_to(ctx.center) < MapOpenness.central_plain_radius(definition) + 0.5:
+	var allowed: Rect2 = ctx.allowed_bounds
+	if ctx.island_layout and center.distance_to(ctx.center) < ctx.plain_radius + 0.5:
 		return false
-	for corner: Vector2 in tree_cell_corners(center):
+	var ridge_limit: float = definition.ridge_radius * 0.5
+	for corner_offset: Vector2 in CELL_CORNER_OFFSETS:
+		var corner: Vector2 = center + corner_offset
 		if not allowed.has_point(corner):
 			return false
 		if TerrainShape.is_water(definition, corner.x, corner.y, 0.0) or TerrainShape.is_ford(definition, corner.x, corner.y):
@@ -78,7 +86,7 @@ static func _tree_cell_terrain_ok(ctx: MapResourceLayout.LayoutContext, center: 
 		if TerrainShape.mountain_distance(definition, corner.x, corner.y) < 0.3:
 			return false
 		for ridge: Vector2 in definition.ridge_centers:
-			if corner.distance_to(ridge) <= definition.ridge_radius * 0.5:
+			if corner.distance_to(ridge) <= ridge_limit:
 				return false
 		for pass_point: Vector2 in definition.pass_points:
 			if corner.distance_to(pass_point) < 1.2:
@@ -86,17 +94,54 @@ static func _tree_cell_terrain_ok(ctx: MapResourceLayout.LayoutContext, center: 
 	return true
 
 
+static func _tree_cell_base_ok(ctx: MapResourceLayout.LayoutContext, cell: Vector2i, center: Vector2, skip_spawns: bool, avoid_zones: bool) -> bool:
+	if avoid_zones and not skip_spawns:
+		var cached: Variant = ctx.tree_base_cache.get(cell, null)
+		if cached != null:
+			return bool(cached)
+	var terrain_ok: Variant = ctx.tree_terrain_cache.get(cell, null)
+	if terrain_ok == null:
+		terrain_ok = _tree_cell_terrain_ok(ctx, center)
+		ctx.tree_terrain_cache[cell] = terrain_ok
+	if not bool(terrain_ok):
+		if avoid_zones and not skip_spawns:
+			ctx.tree_base_cache[cell] = false
+		return false
+	if not skip_spawns:
+		var spawn_ok: Variant = ctx.tree_spawn_cache.get(cell, null)
+		if spawn_ok == null:
+			spawn_ok = true
+			for spawn_index: int in range(ctx.spawns.size()):
+				if center.distance_to(ctx.spawns[spawn_index]) < ctx.spawn_limits_tree[spawn_index]:
+					spawn_ok = false
+					break
+			ctx.tree_spawn_cache[cell] = spawn_ok
+		if not bool(spawn_ok):
+			if avoid_zones and not skip_spawns:
+				ctx.tree_base_cache[cell] = false
+			return false
+	if avoid_zones:
+		var zone_ok: Variant = ctx.tree_zone_cache.get(cell, null)
+		if zone_ok == null:
+			zone_ok = zone_margin_ok(ctx, center, MapResourceLayout.STRAGGLER_ZONE_MARGIN)
+			ctx.tree_zone_cache[cell] = zone_ok
+		if not bool(zone_ok):
+			if not skip_spawns:
+				ctx.tree_base_cache[cell] = false
+			return false
+	if avoid_zones and not skip_spawns:
+		ctx.tree_base_cache[cell] = true
+	return true
+
+
 ## Full validity check for a tree cell centre: unique 1x1 cell, dry terrain,
 ## spawn clearing, optional forest-zone avoidance, tree lattice / non-tree
 ## spacing and extra in-shape points.
 static func tree_cell_ok(ctx: MapResourceLayout.LayoutContext, center: Vector2, extra_points: Array[Vector2] = [], skip_spawns: bool = false, avoid_zones: bool = true) -> bool:
-	if ctx.tree_cells.has(cell_of(center)) or not _tree_cell_terrain_ok(ctx, center):
+	var cell: Vector2i = cell_of(center)
+	if ctx.tree_cells.has(cell):
 		return false
-	if not skip_spawns:
-		for spawn: Vector2 in ctx.spawns:
-			if center.distance_to(spawn) < MapResourceLayout._spawn_limit(ctx, spawn, true):
-				return false
-	if avoid_zones and not zone_margin_ok(ctx, center, MapResourceLayout.STRAGGLER_ZONE_MARGIN):
+	if not _tree_cell_base_ok(ctx, cell, center, skip_spawns, avoid_zones):
 		return false
 	if not MapResourceLayout._grid_spacing_ok(ctx.tree_grid, center, TREE_SPACING):
 		return false

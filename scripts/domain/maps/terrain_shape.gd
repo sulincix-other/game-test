@@ -85,32 +85,38 @@ static func height_at(definition: MapDefinition, x: float, z: float) -> float:
 	if definition.has_ocean():
 		base = _apply_ocean(definition, x, z, base)
 	if definition.water_radius > 0.0:
-		var lake_distance: float = lake_signed_distance(definition, x, z)
-		# Wide gentle valley shoulder keeps the shoreline blend under the nav
-		# slope limit without changing the contract lake-basin blend itself.
-		var lake_shoulder: float = 1.0 - smoothstep(0.9, LAKE_SHOULDER_END, lake_distance)
-		if lake_shoulder > 0.0:
-			base = lerpf(base, definition.water_level - 0.10, lake_shoulder)
-		var lake_weight: float = 1.0 - smoothstep(-1.2, 0.9, lake_distance)
-		if lake_weight > 0.0:
-			var lake_target_y: float = definition.water_level - definition.water_depth
-			base = lerpf(base, lake_target_y, lake_weight)
+		var lake_off: Vector2 = Vector2(x, z) - definition.water_center
+		var lake_extent: float = definition.water_radius * 1.11 + LAKE_SHOULDER_END
+		if absf(lake_off.x) <= lake_extent and absf(lake_off.y) <= lake_extent:
+			var lake_distance: float = lake_signed_distance(definition, x, z)
+			# Wide gentle valley shoulder keeps the shoreline blend under the nav
+			# slope limit without changing the contract lake-basin blend itself.
+			var lake_shoulder: float = 1.0 - smoothstep(0.9, LAKE_SHOULDER_END, lake_distance)
+			if lake_shoulder > 0.0:
+				base = lerpf(base, definition.water_level - 0.10, lake_shoulder)
+			var lake_weight: float = 1.0 - smoothstep(-1.2, 0.9, lake_distance)
+			if lake_weight > 0.0:
+				var lake_target_y: float = definition.water_level - definition.water_depth
+				base = lerpf(base, lake_target_y, lake_weight)
 	if definition.has_ponds():
-		var pond_d: float = pond_distance(definition, x, z)
-		var pond_shoulder: float = 1.0 - smoothstep(0.8, POND_SHOULDER_END, pond_d)
-		if pond_shoulder > 0.0:
-			base = lerpf(base, definition.water_level - 0.10, pond_shoulder)
-		var pond_weight: float = 1.0 - smoothstep(-1.0, 0.8, pond_d)
-		if pond_weight > 0.0:
-			base = lerpf(base, definition.water_level - definition.water_depth, pond_weight)
+		if _near_any_pond(definition, x, z, POND_SHOULDER_END):
+			var pond_d: float = pond_distance(definition, x, z)
+			var pond_shoulder: float = 1.0 - smoothstep(0.8, POND_SHOULDER_END, pond_d)
+			if pond_shoulder > 0.0:
+				base = lerpf(base, definition.water_level - 0.10, pond_shoulder)
+			var pond_weight: float = 1.0 - smoothstep(-1.0, 0.8, pond_d)
+			if pond_weight > 0.0:
+				base = lerpf(base, definition.water_level - definition.water_depth, pond_weight)
 	if definition.river_points.size() >= 2:
-		var river_d: float = river_distance(definition, x, z)
-		var river_shoulder: float = 1.0 - smoothstep(
-			definition.river_width * 0.5 + 1.0, definition.river_width * 0.5 + RIVER_SHOULDER_END, river_d
-		)
-		if river_shoulder > 0.0:
-			base = lerpf(base, definition.water_level - 0.10, river_shoulder)
-		base = _apply_river(definition, x, z, base)
+		var river_extent: float = definition.river_width * 0.5 + RIVER_SHOULDER_END
+		if _near_river_bbox(definition, x, z, river_extent):
+			var river_d: float = river_distance(definition, x, z)
+			var river_shoulder: float = 1.0 - smoothstep(
+				definition.river_width * 0.5 + 1.0, definition.river_width * 0.5 + RIVER_SHOULDER_END, river_d
+			)
+			if river_shoulder > 0.0:
+				base = lerpf(base, definition.water_level - 0.10, river_shoulder)
+			base = _apply_river(definition, x, z, base, river_d)
 	base = _apply_ford_shoulders(definition, x, z, base, spawn_damping)
 	# Re-assert the flat spawn clearing after water shoulders so the spawn pad
 	# stays exactly level even when a shoulder reaches it.
@@ -171,9 +177,52 @@ static func water_distance(definition: MapDefinition, x: float, z: float) -> flo
 	return best
 
 
+## True when (x, z) may lie within [param extent] metres of a pond's outermost
+## (wobbled) shoreline. Conservative bbox prefilter for pond math.
+static func _near_any_pond(definition: MapDefinition, x: float, z: float, extent: float) -> bool:
+	for index: int in range(definition.extra_water_centers.size()):
+		if index >= definition.extra_water_radii.size():
+			break
+		var center: Vector2 = definition.extra_water_centers[index]
+		var reach: float = definition.extra_water_radii[index] * 1.11 + extent
+		if absf(x - center.x) <= reach and absf(z - center.y) <= reach:
+			return true
+	return false
+
+
+## Conservative bbox prefilter for river influence: false guarantees the point
+## lies farther than [param extent] from the entire river polyline.
+static func _near_river_bbox(definition: MapDefinition, x: float, z: float, extent: float) -> bool:
+	var points: PackedVector2Array = definition.river_points
+	if points.size() < 2:
+		return false
+	var min_x: float = points[0].x
+	var max_x: float = min_x
+	var min_z: float = points[0].y
+	var max_z: float = min_z
+	for index: int in range(1, points.size()):
+		var p: Vector2 = points[index]
+		min_x = minf(min_x, p.x)
+		max_x = maxf(max_x, p.x)
+		min_z = minf(min_z, p.y)
+		max_z = maxf(max_z, p.y)
+	if x < min_x - extent or x > max_x + extent or z < min_z - extent or z > max_z + extent:
+		return false
+	return true
+
+
 ## True when (x, z) is lake water. Positive [param margin] shrinks usable water.
 static func is_lake(definition: MapDefinition, x: float, z: float, margin: float = 0.0) -> bool:
-	return definition.water_radius > 0.0 and lake_signed_distance(definition, x, z) <= -margin
+	if definition.water_radius <= 0.0:
+		return false
+	var max_reach: float = definition.water_radius * 1.11 - margin
+	if max_reach < 0.0:
+		return false
+	var dx: float = x - definition.water_center.x
+	var dz: float = z - definition.water_center.y
+	if absf(dx) > max_reach or absf(dz) > max_reach:
+		return false
+	return lake_signed_distance(definition, x, z) <= -margin
 
 
 ## Organic edge radius for an extra pond.
@@ -204,7 +253,22 @@ static func pond_distance(definition: MapDefinition, x: float, z: float) -> floa
 
 ## True when (x, z) is in an extra pond.
 static func is_pond(definition: MapDefinition, x: float, z: float, margin: float = 0.0) -> bool:
-	return definition.has_ponds() and pond_distance(definition, x, z) <= -margin
+	if not definition.has_ponds():
+		return false
+	for index: int in range(definition.extra_water_centers.size()):
+		if index >= definition.extra_water_radii.size():
+			break
+		var max_reach: float = definition.extra_water_radii[index] * 1.11 - margin
+		if max_reach < 0.0:
+			continue
+		var center: Vector2 = definition.extra_water_centers[index]
+		if absf(x - center.x) > max_reach or absf(z - center.y) > max_reach:
+			continue
+		var offset: Vector2 = Vector2(x, z) - center
+		var angle: float = 0.0 if offset == Vector2.ZERO else atan2(offset.y, offset.x)
+		if offset.length() - pond_edge_radius(definition, index, angle) <= -margin:
+			return true
+	return false
 
 
 ## Organic coastline radius for an ocean island.
@@ -237,7 +301,19 @@ static func ocean_distance(definition: MapDefinition, x: float, z: float) -> flo
 ## True when (x, z) is ocean water (outside every island). Positive
 ## [param margin] shrinks usable water by pushing the shoreline outward.
 static func is_ocean(definition: MapDefinition, x: float, z: float, margin: float = 0.0) -> bool:
-	return definition.has_ocean() and ocean_distance(definition, x, z) > margin
+	if not definition.has_ocean():
+		return false
+	var count: int = mini(definition.land_centers.size(), definition.land_radii.size())
+	for index: int in range(count):
+		var center: Vector2 = definition.land_centers[index]
+		var max_reach: float = definition.land_radii[index] * 1.095 + margin
+		if absf(x - center.x) > max_reach or absf(z - center.y) > max_reach:
+			continue
+		var offset: Vector2 = Vector2(x, z) - center
+		var angle: float = 0.0 if offset == Vector2.ZERO else atan2(offset.y, offset.x)
+		if offset.length() - land_edge_radius(definition, index, angle) - margin <= 0.0:
+			return false
+	return true
 
 
 ## True when (x, z) is dry land: never water and inside some island disc.
@@ -269,6 +345,9 @@ static func river_distance(definition: MapDefinition, x: float, z: float) -> flo
 ## 0.2 m rim) is excluded so crossings stay walkable land.
 static func is_river(definition: MapDefinition, x: float, z: float, margin: float = 0.0) -> bool:
 	if definition.river_points.size() < 2:
+		return false
+	var bbox_extent: float = maxf(definition.river_width * 0.5 + margin, definition.ford_radius)
+	if not _near_river_bbox(definition, x, z, bbox_extent):
 		return false
 	var point := Vector2(x, z)
 	var ford_core: float = maxf(definition.ford_radius - 0.2, 0.0)
@@ -377,8 +456,9 @@ static func _ridge_height_at(definition: MapDefinition, x: float, z: float) -> f
 	return total
 
 
-static func _apply_river(definition: MapDefinition, x: float, z: float, base: float) -> float:
-	var distance: float = river_distance(definition, x, z)
+static func _apply_river(definition: MapDefinition, x: float, z: float, base: float, distance: float = -1.0) -> float:
+	if distance < 0.0:
+		distance = river_distance(definition, x, z)
 	var half_width: float = definition.river_width * 0.5
 	var river_influence: float = 1.0 - smoothstep(half_width - 0.2, half_width + 1.0, distance)
 	if river_influence <= 0.0:
@@ -507,7 +587,13 @@ static func is_mountain(definition: MapDefinition, x: float, z: float, margin: f
 		return false
 	var point := Vector2(x, z)
 	for index: int in range(count):
-		if point.distance_to(definition.mountain_centers[index]) <= mountain_core_radius(definition, index) - margin:
+		var max_reach: float = mountain_core_radius(definition, index) - margin
+		if max_reach < 0.0:
+			continue
+		var center: Vector2 = definition.mountain_centers[index]
+		if absf(point.x - center.x) > max_reach or absf(point.y - center.y) > max_reach:
+			continue
+		if point.distance_to(center) <= max_reach:
 			return true
 	return false
 
@@ -603,7 +689,10 @@ static func _feature_height_at(definition: MapDefinition, x: float, z: float) ->
 		var height: float = definition.hill_heights[index]
 		if radius <= 0.0 or height <= 0.0:
 			continue
-		var d: float = Vector2(x, z).distance_to(definition.hill_centers[index])
+		var hill_center: Vector2 = definition.hill_centers[index]
+		if absf(x - hill_center.x) > radius or absf(z - hill_center.y) > radius:
+			continue
+		var d: float = Vector2(x, z).distance_to(hill_center)
 		if d >= radius:
 			continue
 		# Cosine bell: peak `height` at the centre, zero slope at the rim so

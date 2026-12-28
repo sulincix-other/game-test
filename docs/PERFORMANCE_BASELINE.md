@@ -13,14 +13,16 @@ presentation baseline for the reference host below.
 > `2026-12-28T07:42:26` UTC. The earlier PERF-BASELINE measurements at
 > `26a8a8f` (`/tmp/opencode/perf_head`) are retained below as the "before"
 > history.
-> **Map remeasure (latest):** map generation/rebuild/prewarm rows in
+> **Map load optimization (latest):** map generation/rebuild/prewarm rows in
 > `docs/performance/bench_latest.json` and the map section below were measured
-> on a clean worktree at `544bcc7` (`/tmp/opencode/perf_map_head`) with
-> `PERF_MAP_ONLY=1` (4× map sizes + 10 archetypes; timestamp
-> `2026-12-28T09:01:18` UTC, `map_prewarm_4p` + `map_matrix`). World
-> tick/net/route/scene rows are retained from the `39fbaf1` pre-4×-map run and
-> were **not** re-measured in this map-only pass; a full benchmark re-run is
-> still owed if world load on the larger maps needs re-baselining.
+> on a clean worktree at `1622639` + map-load patch
+> (`/tmp/opencode/map_perf_after`) with `PERF_MAP_ONLY=1` (4× map sizes + 10
+> archetypes; after timestamp in `map_remeasure`; `map_prewarm_4p` +
+> `map_matrix`). Before numbers were measured on clean `1622639`
+> (`/tmp/opencode/map_perf_before`). Details: `docs/integration/map_load_perf.md`.
+> World tick/net/route/scene rows are retained from the `39fbaf1` pre-4×-map
+> run and were **not** re-measured in these map-only passes; a full benchmark
+> re-run is still owed if world load on the larger maps needs re-baselining.
 
 - Artifact: `docs/performance/bench_latest.json`
 - Runner: `tools/run_perf_benchmarks.gd` (SceneTree script)
@@ -49,8 +51,8 @@ presentation baseline for the reference host below.
 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /tmp/opencode/perf_head \
   --script res://tools/run_perf_benchmarks.gd
 
-# Compact map-only mode (map_prewarm_4p + map_matrix 2p/4p/8p/highlands, ~55 s on 544bcc7 maps)
-PERF_MAP_ONLY=1 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /tmp/opencode/perf_map_head \
+# Compact map-only mode (map_prewarm_4p + map_matrix 2p/4p/8p/highlands, ~25 s after map-load patch)
+PERF_MAP_ONLY=1 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /tmp/opencode/map_perf_after \
   --script res://tools/run_perf_benchmarks.gd
 
 # Fast smoke mode (~20 s: 0.25× ticks/frames, 25 route queries, skips map prewarm)
@@ -79,8 +81,8 @@ separate opt-in command with explicit gates below.
 | Compact wire frame | 1,064 bytes | max `SkirmishWire` frame (`HEADER_BYTES 24 + MAX_CHUNK_BYTES 1040`) per viewer envelope | `SkirmishWire.MAX_FRAME_BYTES` |
 | Route planner query | 250 ms (avg + P95) | `route_planner` — 100 deterministic 136×124 m queries at 0.3 m cells | Gate threshold for broad river/forest detours; worst case reported |
 | Net frame build (8p, 20 Hz) | 50 ms (avg + P95) | `world_8p.net_sync` keyframe + delta frame build across 8 viewers | 1 / 20 Hz snapshot interval |
-| Map prewarm | report-only | `map_prewarm_4p` cold vs cached-definition warm | Needs TestValleyMap/map work |
-| Map matrix | report-only | `map_matrix` 2p/4p/8p mainland + 4p highlands generation/rebuild | Measured on `544bcc7` 4× maps |
+| Map prewarm | report-only | `map_prewarm_4p` cold vs cached-definition/prepared-scene warm | `1622639` + map-load patch: cold 3,310.4 ms / warm 51.0 ms |
+| Map matrix | report-only | `map_matrix` 2p/4p/8p mainland + 4p highlands generation/rebuild | Measured on `1622639` + map-load patch (4p row is an in-process cache hit) |
 
 Verdicts: `pass` only when both avg and P95 are within budget; `fail` when
 either exceeds; `unknown` for unavailable/zero-sample/report-only rows.
@@ -164,11 +166,13 @@ income snapshot construction, not fog/auto-attack.
 
 ### Remaining limits / follow-ups after world pass
 
-- **Map prewarm (`544bcc7` 4× maps):** `TestValleyMap.rebuild_for_definition`
-  now takes 4.1 s (2p), 7.5 s (4p) and 20.9 s (8p); `map_prewarm_4p` cold is
-  9,893 ms and warm 7,497 ms. Generation 8p is 6,790 ms; 4p highlands is
-  1,265 ms. See the map section above; re-baselining world tick/net load on
-  the larger maps is still pending.
+- **Map prewarm/rebuild after map-load patch (`1622639` + patch):**
+  `map_prewarm_4p` cold is 3,310 ms and warm 51 ms (was 9,893 / 7,497 ms);
+  8p total is 6,753 ms (gen 1,797 + rebuild 4,956, was 27,735 ms); 2p total
+  2,574 ms; 4p highlands 2,567 ms. Cold 4p standalone rebuild is ~2.4–3.0 s
+  (the `map_matrix` 4p row is an in-process prepared-scene cache hit from the
+  preceding prewarm). See `docs/integration/map_load_perf.md`; re-baselining
+  world tick/net load on the larger maps is still pending.
 - **Live animal behaviour** is the largest remaining tick phase (~7 ms at 8p).
   Further optimization belongs in `ResourceNodeEntity`/behavior lambdas or
   spatial staggering; not changed here to avoid altering animal timing.
@@ -324,25 +328,61 @@ planner). Real units also benefit from the world route cache; further gains
 would need a hierarchical/coarse-to-fine or JPS-class planner (not done here
 because of continuous edge-blocker correctness and scope).
 
-## Map generation, rebuild and lobby prewarm (`544bcc7`: 4× maps + 10 archetypes)
+## Map generation, rebuild and lobby prewarm (map-load optimization pass)
 
-Measured once on a clean `544bcc7` worktree (`/tmp/opencode/perf_map_head`)
-with the perf-owned tooling patch only (`PERF_MAP_ONLY=1`, no world/AI/map
-edits):
+Measured once before on clean `1622639` (`/tmp/opencode/map_perf_before`) and
+once after on clean `1622639` + map-load patch (`/tmp/opencode/map_perf_after`)
+with `PERF_MAP_ONLY=1`. Full breakdown, profiling and optimization notes:
+`docs/integration/map_load_perf.md`. `map_matrix` uses seed 4242 and default
+template (`base = null`); the world scenarios above passed the authored base
+definition, which produces the same default mainland template.
 
-```bash
-PERF_MAP_ONLY=1 PERF_OUT_JSON=/tmp/opencode/perf_map_after.json \
-  /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless \
-  --path /tmp/opencode/perf_map_head --script res://tools/run_perf_benchmarks.gd
-# EXIT 0, timestamp 2026-12-28T09:01:18 UTC
-```
+### Prewarm (`map_prewarm_4p`, same 4p mainland definition)
 
-`PERF_MAP_ONLY=1` runs `map_prewarm_4p` (NetworkMatchMapCache cold/warm) and
-`map_matrix` (MapGenerator.generate_for_match + TestValleyMap `_ready`
-rebuild for 2/4/8p mainland + 4p highlands). `map_matrix` uses the same seed
-4242 and default template (`base = null`); the world scenarios above passed
-the authored base definition, which produces the same default mainland
-template.
+| Metric | Before `1622639` | After `1622639` + patch | Change |
+|---|---:|---:|---:|
+| cold (generation + rebuild + cache store) | 9,873.2 ms | **3,310.4 ms** | -66.5% |
+| warm (cached definition + prepared-scene restore) | 7,453.6 ms | **51.0 ms** | -99.3% |
+| cold / warm prepared | true / true | true / true | handoff intact |
+
+### Map matrix (`generate_for_match` + `TestValleyMap._ready`)
+
+| Case | Before gen / rebuild / total ms | After gen / rebuild / total ms | Total change |
+|---|---|---|---:|
+| 2p mainland (`duel`, 144×132 m) | 2,269.9 / 4,049.8 / 6,319.8 | **768.5 / 1,805.2 / 2,573.6** | -59.3% |
+| 4p mainland (`four`, 180×164 m) | 2,211.7 / 7,552.7 / 9,764.3 | **377.6 / 50.6 / 428.2**\* | -95.6%\* |
+| 8p mainland (`eight`, 272×248 m) | 6,777.1 / 20,812.3 / 27,589.3 | **1,796.9 / 4,956.0 / 6,752.9** | -75.5% |
+| 4p highlands (`four`, new archetype) | 1,250.0 / 4,882.2 / 6,132.2 | **601.9 / 1,964.7 / 2,566.6** | -58.1% |
+
+\* In-process cache hit from preceding `map_prewarm_4p` (same definition);
+standalone cold 4p rebuild is ~2.4–3.0 s (profile probe + PackedScene pack) and
+standalone 4p generation ~0.67 s.
+
+- **Root causes found:** `MapResourceLayout` tree-cell terrain checks + repeated
+  layout builds (4.95 s at 8p, called twice in rebuild), duplicate duel/validator
+  validation and connectivity checks, 4-per-cell terrain height sampling +
+  SurfaceTool collision mesh, per-candidate full `choppables` scan in
+  `ValleyForests` pool (2.87 s 8p), trig-heavy mountain shell colours, and no
+  prepared-scene reuse (warm rebuilt everything).
+- **Optimizations:** tile-cell/spawn/zone caches + spatial grids + layout cache
+  (fresh copies for public API, shared read-only for internal callers);
+  TerrainShape bbox early rejects + single river sample; connectivity feature
+  bbox prefilter; duplicate validation removal; shared height grids + direct
+  ArrayMesh/collision faces (bit-identical terrain arrays); choppable spatial
+  hash + forbidden-feature bbox rejects; mountain shell bbox prefilter + lazy
+  active heights; backdrop single border-height sample; new
+  `MapPreparedCache` PackedScene keyed by full definition signature (LRU 2,
+  localizes tinted materials, reapplies env/metadata; `NetworkMatchMapCache`
+  definition cache/handoff unchanged).
+- **After profile (manual stages, excluding pack):** 4p rebuild 2,438 ms
+  (terrain 579, forests 463, mountains 47, backdrop 471, water 203, nav 119,
+  ground 505); 8p rebuild 4,787 ms (terrain 1,582, forests 994, mountains 134,
+  backdrop 611, water 285, nav 325, ground 760). Prepared-scene restore probe:
+  4p ~50 ms / 8p ~109 ms.
+- **Scope note:** clean `1622639` worktrees (main worktree AI edits untouched).
+  World tick/net/route/scene rows in this document and `bench_latest.json`
+  remain the `39fbaf1` pre-4×-map baseline; a full benchmark run on the larger
+  maps is still needed to re-baseline simulation load.
 
 ### Prewarm: before (`39fbaf1` small maps) → after (`544bcc7` 4× maps)
 
@@ -409,8 +449,8 @@ low-noise; known open world-bound misses are printed as warns, not hidden:
 | `route_planner_p95` | status ok and P95 <= 250 ms | PASS (p95 146.55) |
 | `compact_frame_bytes` | 8p max compact wire frame <= 1,064 B | PASS (1,018 B) |
 | `world_2p_tick_p50_p95` | 2p P50 <= 33.3 ms and P95 <= 49.9 ms (1.5× graceful CI allowance) | PASS (p50 4.51, p95 5.45; `39fbaf1` row retained) |
-| Warnings (report-only) | legacy full snapshot >16 KiB diagnostic, map prewarm cold/warm (`544bcc7`: cold 9,893 ms / warm 7,497 ms) | emitted; 4p/8p tick warnings are gone |
-| Map rows | `map_matrix` / `map_prewarm_4p` update from `PERF_MAP_ONLY=1` on clean `544bcc7` | merged into `bench_latest.json` with `map_remeasure` metadata; gate PASS |
+| Warnings (report-only) | legacy full snapshot >16 KiB diagnostic, map prewarm cold/warm (`1622639` + patch: cold 3,310 ms / warm 51 ms; gate warning wording still mentions definition cache only) | emitted; 4p/8p tick warnings are gone |
+| Map rows | `map_matrix` / `map_prewarm_4p` update from `PERF_MAP_ONLY=1` on clean `1622639` + map-load patch | merged into `bench_latest.json` with `map_remeasure` metadata; gate PASS |
 
 Gate logic is pure in `BenchLib.evaluate_regression` and unit-tested in
 `tests/unit/test_perf_bench.gd` (pass/fail/warnings synthetic reports).
@@ -428,15 +468,20 @@ Gate logic is pure in `BenchLib.evaluate_regression` and unit-tested in
 - **Previously failing, now passing:** the historical 4p/8p tick failures
   (59.9 / 169.2 ms) and the 8p 57.8 ms net frame build were fixed in the world
   pass above; numbers are kept in the historical tables for traceability.
-- **Remaining:** map prewarm/rebuild on `544bcc7` 4× maps (warm 4p 7.50 s,
-  8p rebuild 20.95 s, 8p generation 6.79 s); legacy full-snapshot diagnostic
-  49,500 B vs 16 KiB (rooms use ≤1,064 B compact chunks); live-animal
-  behaviour ~7 ms/8p tick on the old map baseline; income breakdown ~4.65 ms;
-  long-run extended-probe spike (tick 54/55 beyond the 30-tick matrix) needs
-  dedicated follow-up; full world tick/net re-baseline on the 4× maps is still
-  pending (world/AI were out of scope for this map remeasurement pass).
-- **Map prewarm/build:** 4× maps (`544bcc7`) raise rebuild to 4.1–20.9 s and
-  4p cold prewarm to 9.89 s (warm 7.50 s); owned by map/entity workstream.
+- **Remaining:** map prewarm cold 4p is 3.31 s (warm 51 ms) and cold 8p
+  rebuild ~4.8–5.0 s; legacy full-snapshot diagnostic 49,500 B vs 16 KiB
+  (rooms use ≤1,064 B compact chunks); live-animal behaviour ~7 ms/8p tick on
+  the old map baseline; income breakdown ~4.65 ms; long-run extended-probe
+  spike (tick 54/55 beyond the 30-tick matrix) needs dedicated follow-up; full
+  world tick/net re-baseline on the 4× maps is still pending (world/AI were out
+  of scope for this map optimization pass).
+- **Map prewarm/build:** solved dominant rebuild/generation costs; warm 4p
+  prewarm 7.50 s → 51 ms, 8p total 27.74 s → 6.75 s, 8p generation 6.79 s →
+  1.80 s; remaining cold cost is mostly backdrop, swamp ground restyle, water
+  lake sampling, nav bake and PackedScene packing. Pre-existing map test
+  failure `test_map_mountains::test_archetype_size_matrix_populates_valid_mountains_and_hills`
+  (`island/eight` snow cap 5.37 < 6) reproduced on clean `1622639` before this
+  patch; `test_map_preview_metadata` was not completed in a 260 s batch run.
 - **Headless limitation:** client frame numbers exclude GPU rasterization,
   audio mixing and window presentation; they are simulation/presentation-node
   load indicators only. Memory metrics are Godot static memory only.
