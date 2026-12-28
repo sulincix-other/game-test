@@ -696,6 +696,10 @@ func can_upgrade_building_to(
 		return {"ok": false, "reason": &"not_owner"}
 	if not building.is_constructed():
 		return {"ok": false, "reason": &"not_constructed"}
+	if building.is_upgrading():
+		return {"ok": false, "reason": &"already_upgrading"}
+	if building.is_repairing():
+		return {"ok": false, "reason": &"repair_in_progress"}
 	if not (building.definition is BuildingDefinition):
 		return {"ok": false, "reason": &"no_upgrade"}
 	var options: Array[StringName] = (building.definition as BuildingDefinition).get_upgrade_target_ids()
@@ -755,34 +759,13 @@ func _upgrade_error_message(reason: StringName) -> String:
 			return "Not enough resources to upgrade."
 		&"invalid_option":
 			return "That upgrade is not available for this building."
+		&"already_upgrading":
+			return "An upgrade is already in progress."
+		&"repair_in_progress":
+			return "A repair crew is working on this building."
 	return "Cannot upgrade that building."
 
 # --- Hero skills / recall / production / worker helpers -------------------------
-
-func get_hero_skills(player_id: int) -> Array[Dictionary]:
-	var entries: Array[Dictionary] = []
-	var hero_wrapper: NetworkHudEntity = get_hero_unit(player_id)
-	var hero_definition: HeroDefinition = get_player_hero_definition(player_id)
-	if hero_wrapper == null or hero_definition == null:
-		return entries
-	var skill_ids: Array[StringName] = HeroSkillRules.get_skill_ids_for_hero(hero_definition.hero_id)
-	for skill_id: StringName in skill_ids:
-		var definition: AbilityDefinition = _skill_definitions.get(skill_id, null) as AbilityDefinition
-		entries.append({
-			"ability_id": skill_id,
-			"display_name": definition.display_name if definition != null else String(skill_id),
-			"description": definition.description if definition != null else "",
-			"kind": HeroSkillRules.get_skill_kind(definition),
-			"cooldown": definition.cooldown if definition != null else 0.0,
-			"cooldown_remaining": 0.0,
-			"ready": true,
-			"reason": &"",
-			"radius": definition.radius if definition != null else 0.0,
-			"cast_range": definition.cast_range if definition != null else 0.0,
-			"target_type": definition.target_type if definition != null else &"self",
-			"icon_key": skill_id,
-		})
-	return entries
 
 func is_hero_mounted(player_id: int) -> bool:
 	var hero_wrapper: NetworkHudEntity = get_hero_unit(player_id)

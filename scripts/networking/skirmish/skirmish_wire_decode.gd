@@ -28,6 +28,9 @@ static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_stat
 	var base_players: Dictionary = SkirmishWire._normalize_players(base_state.get("players", {})) if delta else {}
 	var base_entities: Dictionary = SkirmishWire._normalize_entities(base_state.get("entities", {})) if delta else {}
 	var base_sites: Dictionary = SkirmishWire._normalize_sites(base_state.get("sites", {})) if delta else {}
+	var relics: Array[Dictionary] = [] as Array[Dictionary]
+	if delta:
+		relics.assign(SkirmishWireRelics.normalize(base_state.get("relic_pickups", [])))
 	if delta and base_players.is_empty():
 		return _decode_fail(&"missing_base")
 	# --- players ---
@@ -178,12 +181,22 @@ static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_stat
 		if not _read_hero_rpg_meta(reader, table, players):
 			return _decode_fail(&"bad_hero_rpg")
 	if extended and reader.pos >= 0 and reader.remaining() > 0:
-		if reader.data[reader.pos] != SkirmishWireDetails.DETAIL_MARKER:
+		var next_marker: int = reader.data[reader.pos]
+		if next_marker == SkirmishWireDetails.DETAIL_MARKER:
+			reader.pos += 1
+			var detail_error: StringName = _read_details(reader, table, entities, delta)
+			if detail_error != &"":
+				return _decode_fail(detail_error)
+		elif next_marker != SkirmishWireRelics.RELIC_MARKER:
 			return _decode_fail(&"trailing_bytes")
-		reader.pos += 1
-		var detail_error: StringName = _read_details(reader, entities, delta)
-		if detail_error != &"":
-			return _decode_fail(detail_error)
+		if reader.pos >= 0 and reader.remaining() > 0:
+			if reader.data[reader.pos] != SkirmishWireRelics.RELIC_MARKER:
+				return _decode_fail(&"trailing_bytes")
+			reader.pos += 1
+			var relic_result: Dictionary = _read_relic_section(reader, table, delta)
+			if not bool(relic_result.get("ok", false)):
+				return _decode_fail(relic_result.get("error", &"bad_relics") as StringName)
+			relics.assign(relic_result.get("records", []))
 	if reader.pos < 0 or reader.remaining() != 0:
 		return _decode_fail(&"trailing_bytes")
 	var client_entities: Dictionary = {}
@@ -196,6 +209,7 @@ static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_stat
 			"players": _players_to_client(players),
 			"entities": client_entities,
 			"sites": _sites_to_client(sites),
+			"relic_pickups": SkirmishWireRelics.client_records(relics),
 			"resource_upserts": upserts,
 			"resource_removals": resource_removals,
 		},
@@ -415,12 +429,13 @@ static func _read_player_meta(reader: SkirmishWire.ByteReader, table: Array, pla
 			entry["age_progress"] = float(age_progress_byte) / 100.0
 			entry["age_remaining"] = float(age_remaining_ds) / 10.0
 		var research_flags: int = reader.read_u8()
-		if reader.pos < 0 or research_flags < 0 or research_flags > 3:
+		if reader.pos < 0 or research_flags < 0 or research_flags > 7:
 			return false
 		entry["research_id"] = &""
 		entry["research_progress"] = 0.0
 		entry["research_remaining"] = 0.0
 		entry["researched_mask"] = 0
+		entry["hero_skill_cooldowns"] = [] as Array[Dictionary]
 		if (research_flags & 1) != 0:
 			var research_index: int = reader.read_u8()
 			var research_progress_byte: int = reader.read_u8()
@@ -438,6 +453,28 @@ static func _read_player_meta(reader: SkirmishWire.ByteReader, table: Array, pla
 			if reader.pos < 0 or mask < 0:
 				return false
 			entry["researched_mask"] = mask
+		if (research_flags & 4) != 0:
+			var skill_count: int = reader.read_u8()
+			if reader.pos < 0 or skill_count < 1 or skill_count > SkirmishWireDetails.MAX_HERO_SKILLS:
+				return false
+			var skill_list: Array[Dictionary] = []
+			var seen_skills: Dictionary = {}
+			var last_skill_text: String = ""
+			for _skill_index: int in range(skill_count):
+				var skill_string_index: int = reader.read_u8()
+				var skill_ds: int = reader.read_u16()
+				if reader.pos < 0 or skill_ds < 1 or skill_ds > 65535:
+					return false
+				var skill_text: String = _table_text(table, skill_string_index)
+				if skill_text.is_empty() or seen_skills.has(skill_text) or skill_text <= last_skill_text:
+					return false
+				last_skill_text = skill_text
+				seen_skills[skill_text] = true
+				skill_list.append({
+					"ability_id": StringName(skill_text),
+					"cooldown_remaining": SkirmishWireDetails.ds_to_cooldown(skill_ds),
+				})
+			entry["hero_skill_cooldowns"] = skill_list
 		seen[pid] = true
 	return true
 
@@ -480,7 +517,7 @@ static func _read_hero_rpg_meta(
 ## consumed). Resets every detail field per entity record before applying the
 ## record mask so a mask-0 delta record clears stale interior state.
 static func _read_details(
-	reader: SkirmishWire.ByteReader, entities: Dictionary, delta: bool
+	reader: SkirmishWire.ByteReader, table: Array, entities: Dictionary, delta: bool
 ) -> StringName:
 	var count: int = reader.read_u16()
 	if reader.pos < 0 or count < 0 or count > SkirmishWire.MAX_ENTITIES:
@@ -501,6 +538,8 @@ static func _read_details(
 		if (mask & SkirmishWireDetails.MASK_CARGO) != 0 and building:
 			return &"bad_details"
 		if (mask & (SkirmishWireDetails.MASK_GARRISON | SkirmishWireDetails.MASK_PASSIVE | SkirmishWireDetails.MASK_RALLY)) != 0 and not building:
+			return &"bad_details"
+		if (mask & (SkirmishWireDetails.MASK_UPGRADE | SkirmishWireDetails.MASK_REPAIR | SkirmishWireDetails.MASK_PRODUCTION)) != 0 and not building:
 			return &"bad_details"
 		if (mask & SkirmishWireDetails.MASK_ORDER_QUEUE) != 0 and building:
 			return &"bad_details"
@@ -581,10 +620,109 @@ static func _read_details(
 			fields["rally_x"] = SkirmishWireDetails.q_to_position(xq)
 			fields["rally_y"] = SkirmishWireDetails.q_to_position(yq)
 			fields["rally_z"] = SkirmishWireDetails.q_to_position(zq)
+		if (mask & SkirmishWireDetails.MASK_UPGRADE) != 0:
+			var up_flags: int = reader.read_u8()
+			var target_index: int = reader.read_u8()
+			var up_progress: int = reader.read_u8()
+			if reader.pos < 0 or up_flags != 1 or up_progress < 0 or up_progress > 100:
+				return &"bad_details"
+			var target_text: String = _table_text(table, target_index)
+			if target_text.is_empty():
+				return &"bad_details"
+			fields["upgrading"] = true
+			fields["upgrade_target_id"] = StringName(target_text)
+			fields["upgrade_progress"] = SkirmishWireDetails.byte_to_fraction(up_progress)
+		if (mask & SkirmishWireDetails.MASK_REPAIR) != 0:
+			var repair_flags: int = reader.read_u8()
+			var repair_hp_q: int = reader.read_u16()
+			var repair_workers: int = reader.read_u8()
+			if reader.pos < 0 or repair_flags != 1 or repair_hp_q < 1 \
+					or repair_workers < 1 or repair_workers > SkirmishWireDetails.MAX_REPAIR_WORKERS:
+				return &"bad_details"
+			fields["repairing"] = true
+			fields["repair_remaining_hp"] = SkirmishWireDetails.q_to_hp(repair_hp_q)
+			fields["repair_worker_count"] = repair_workers
+		if (mask & SkirmishWireDetails.MASK_PRODUCTION) != 0:
+			var prod_count: int = reader.read_u8()
+			if reader.pos < 0 or prod_count < 1 or prod_count > SkirmishWireDetails.MAX_PRODUCTION_QUEUE:
+				return &"bad_details"
+			var prod_queue: Array[Dictionary] = []
+			for _prod_index: int in range(prod_count):
+				var unit_index: int = reader.read_u8()
+				var prod_flags: int = reader.read_u8()
+				var cost_mask: int = reader.read_u8()
+				if reader.pos < 0 or prod_flags < 0 or prod_flags > 1 \
+						or cost_mask < 0 or cost_mask > 63:
+					return &"bad_details"
+				var unit_text: String = _table_text(table, unit_index)
+				if unit_text.is_empty():
+					return &"bad_details"
+				var cost: Dictionary = {}
+				for kind_index: int in range(SkirmishWireDetails.COST_KEYS.size()):
+					if (cost_mask & (1 << kind_index)) == 0:
+						continue
+					var amount: int = reader.read_varint()
+					if reader.pos < 0 or amount < 1 or amount > SkirmishWireDetails.MAX_STAT:
+						return &"bad_details"
+					cost[SkirmishWireDetails.COST_KEYS[kind_index]] = amount
+				prod_queue.append({
+					"unit_id": StringName(unit_text),
+					"is_drill": prod_flags == 1,
+					"cost": cost,
+				})
+			fields["production_queue"] = prod_queue
 		SkirmishWireDetails.apply_defaults(entry)
 		for key: Variant in fields.keys():
 			entry[key] = fields[key]
 	return &""
+
+
+static func _read_relic_section(
+	reader: SkirmishWire.ByteReader, table: Array, delta: bool
+) -> Dictionary:
+	var count: int = reader.read_u8()
+	if reader.pos < 0 or count < 0 or count > SkirmishWireRelics.MAX_RELIC_PICKUPS:
+		return {"ok": false, "error": &"bad_relics"}
+	if count == 0 and not delta:
+		return {"ok": false, "error": &"bad_relics"}
+	var records: Array[Dictionary] = []
+	var seen_ids: Dictionary = {}
+	var seen_relics: Dictionary = {}
+	var last_id: int = 0
+	for _index: int in range(count):
+		var entity_id: int = reader.read_varint()
+		var relic_index: int = reader.read_u8()
+		var flags: int = reader.read_u8()
+		var pos: Vector3i = _read_position_q(reader)
+		if reader.pos < 0 or entity_id < 1 or entity_id > SkirmishWire.MAX_ID \
+				or entity_id <= last_id or seen_ids.has(entity_id):
+			return {"ok": false, "error": &"bad_relics"}
+		if relic_index < 0 or relic_index >= table.size():
+			return {"ok": false, "error": &"bad_relics"}
+		if flags < 0 or flags > 17 or (flags & 0xE0) != 0:
+			return {"ok": false, "error": &"bad_relics"}
+		var dropped: bool = (flags & 1) != 0
+		var dropped_by: int = (flags >> 1) & 0x0F
+		if dropped_by > SkirmishWireRelics.MAX_PLAYERS or (not dropped and dropped_by != 0):
+			return {"ok": false, "error": &"bad_relics"}
+		if absi(pos.x) > 20480 or absi(pos.y) > 20480 or absi(pos.z) > 20480:
+			return {"ok": false, "error": &"bad_relics"}
+		var relic_text: String = _table_text(table, relic_index)
+		if relic_text.is_empty() or seen_relics.has(relic_text):
+			return {"ok": false, "error": &"bad_relics"}
+		seen_ids[entity_id] = true
+		seen_relics[relic_text] = true
+		last_id = entity_id
+		records.append({
+			"entity_id": entity_id,
+			"relic_id": StringName(relic_text),
+			"x": SkirmishWireRelics.q_to_position(pos.x),
+			"y": SkirmishWireRelics.q_to_position(pos.y),
+			"z": SkirmishWireRelics.q_to_position(pos.z),
+			"dropped": dropped,
+			"dropped_by_player_id": dropped_by,
+		})
+	return {"ok": true, "error": &"", "records": records}
 
 
 static func _read_resource(reader: SkirmishWire.ByteReader) -> Variant:
@@ -678,6 +816,9 @@ static func _players_to_client(players: Dictionary) -> Dictionary:
 			"hero_xp": int(entry.get("hero_xp", 0)),
 			"hero_relic_id": entry.get("hero_relic_id", &"") as StringName,
 			"researched_mask": int(entry.get("researched_mask", 0)),
+			"hero_skill_cooldowns": SkirmishWireDetails.normalize_hero_skills(
+				entry.get("hero_skill_cooldowns", [])
+			),
 		}
 	return result
 

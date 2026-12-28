@@ -67,6 +67,82 @@ static func _clamp_health(value: float, max_value: float) -> float:
 	return clampf(value, 0.0, safe_max)
 
 
+## Active neutral relic pickups this viewer may know about (fog/explored
+## filtered), sorted by entity id. Each record:
+## {entity_id, relic_id, x, y, z, dropped, dropped_by_player_id}.
+static func collect_relic_records(
+	world: SkirmishWorld, viewer_slot: int, shared: Dictionary = {}
+) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if world == null:
+		return result
+	var records: Array = []
+	var positions: PackedVector3Array = PackedVector3Array()
+	if not shared.is_empty() and shared.has("relics"):
+		records = shared["relics"] as Array
+		positions = shared["relic_positions"] as PackedVector3Array
+	else:
+		if not world.has_method("get_relic_pickups"):
+			return result
+		var raw_pickups: Variant = world.call("get_relic_pickups")
+		if not (raw_pickups is Array):
+			return result
+		var built: Array[Dictionary] = []
+		for raw_pickup: Variant in raw_pickups as Array:
+			if not (raw_pickup is Dictionary):
+				continue
+			var pickup: Dictionary = raw_pickup as Dictionary
+			var position: Vector3 = _pickup_position(pickup)
+			if not position.is_finite():
+				continue
+			var entity_id: int = int(pickup.get("entity_id", 0))
+			var relic_id: StringName = StringName(String(pickup.get("relic_id", &"")))
+			if entity_id <= 0 or relic_id == &"":
+				continue
+			built.append({
+				"record": _relic_record(pickup, entity_id, relic_id, position), "position": position,
+			})
+		built.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return int((a["record"] as Dictionary)["entity_id"]) < int((b["record"] as Dictionary)["entity_id"])
+		)
+		for entry: Dictionary in built:
+			records.append(entry["record"])
+			positions.append(entry["position"] as Vector3)
+	var fog_enabled: bool = world.is_fog_enabled()
+	for index: int in range(records.size()):
+		if fog_enabled and viewer_slot > 0:
+			if not world.is_position_explored_to(viewer_slot, positions[index]):
+				continue
+		result.append((records[index] as Dictionary).duplicate(true))
+	return result
+
+
+static func _pickup_position(pickup: Dictionary) -> Vector3:
+	var raw_pos: Variant = pickup.get("position", null)
+	if raw_pos is Vector3:
+		return raw_pos as Vector3
+	var x_raw: Variant = pickup.get("x", 0.0)
+	var z_raw: Variant = pickup.get("z", 0.0)
+	if not (x_raw is int or x_raw is float) or not (z_raw is int or z_raw is float):
+		return Vector3.INF
+	return Vector3(float(x_raw), 0.0, float(z_raw))
+
+
+static func _relic_record(
+	pickup: Dictionary, entity_id: int, relic_id: StringName, position: Vector3
+) -> Dictionary:
+	return {
+		"entity_id": entity_id,
+		"relic_id": relic_id,
+		"x": SkirmishWire.quantize_position(position.x),
+		"y": SkirmishWire.quantize_position(position.y),
+		"z": SkirmishWire.quantize_position(position.z),
+		"dropped": bool(pickup.get("dropped", false)),
+		"dropped_by_player_id": clampi(int(pickup.get("dropped_by_player_id", 0)), 0, 8)
+		if bool(pickup.get("dropped", false)) else 0,
+	}
+
+
 ## Resource nodes this viewer is allowed to know about, sorted by id. Each
 ## record: {id, kind, x, y, z, remaining, owner, carried}.
 static func collect_resource_records(
@@ -200,9 +276,37 @@ static func build_shared_context(world: SkirmishWorld, roster: MatchRoster) -> D
 		resource_positions.append(position)
 	if not ordered:
 		_sort_resource_records(resource_records, resource_positions)
+	var relic_records: Array[Dictionary] = []
+	var relic_positions: PackedVector3Array = PackedVector3Array()
+	if world.has_method("get_relic_pickups"):
+		var raw_pickups: Variant = world.call("get_relic_pickups")
+		if raw_pickups is Array:
+			var built_relics: Array[Dictionary] = []
+			for raw_pickup: Variant in raw_pickups as Array:
+				if not (raw_pickup is Dictionary):
+					continue
+				var pickup: Dictionary = raw_pickup as Dictionary
+				var pickup_pos: Vector3 = _pickup_position(pickup)
+				if not pickup_pos.is_finite():
+					continue
+				var pickup_entity_id: int = int(pickup.get("entity_id", 0))
+				var pickup_relic_id: StringName = StringName(String(pickup.get("relic_id", &"")))
+				if pickup_entity_id <= 0 or pickup_relic_id == &"":
+					continue
+				built_relics.append({
+					"record": _relic_record(pickup, pickup_entity_id, pickup_relic_id, pickup_pos),
+					"position": pickup_pos,
+				})
+			built_relics.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				return int((a["record"] as Dictionary)["entity_id"]) < int((b["record"] as Dictionary)["entity_id"])
+			)
+			for entry: Dictionary in built_relics:
+				relic_records.append(entry["record"] as Dictionary)
+				relic_positions.append(entry["position"] as Vector3)
 	return {
 		"players": players, "sites": sites, "entities": entity_records,
 		"resources": resource_records, "resource_positions": resource_positions,
+		"relics": relic_records, "relic_positions": relic_positions,
 	}
 
 
@@ -373,6 +477,36 @@ static func _build_building_record(
 		"queue_count": queue_count, "queue_unit_id": queue_unit,
 		"queue_progress": queue_progress,
 	}
+	if complete:
+		if building.is_upgrading():
+			var upgrade_target: StringName = building.get_upgrade_target_id()
+			if upgrade_target != &"":
+				allied["upgrading"] = true
+				allied["upgrade_target_id"] = upgrade_target
+				allied["upgrade_progress"] = clampf(building.get_upgrade_progress(), 0.0, 1.0)
+		if world.has_method("is_building_being_repaired") \
+				and bool(world.call("is_building_being_repaired", building.entity_id)):
+			var remaining_hp: float = float(world.call("get_repair_remaining_hp", building.entity_id)) \
+				if world.has_method("get_repair_remaining_hp") else 0.0
+			var crew_count: int = _count_repair_workers(world, player_id, building.entity_id)
+			if remaining_hp > 0.0 and crew_count > 0:
+				allied["repairing"] = true
+				allied["repair_remaining_hp"] = remaining_hp
+				allied["repair_worker_count"] = crew_count
+		if not queue_entries.is_empty() and world.has_method("get_production_cancel_preview"):
+			var exact_queue: Array[Dictionary] = []
+			for queue_index: int in range(mini(queue_entries.size(), SkirmishWireDetails.MAX_PRODUCTION_QUEUE)):
+				var preview_raw: Variant = world.call("get_production_cancel_preview", building.entity_id, queue_index)
+				if not (preview_raw is Dictionary) or not bool((preview_raw as Dictionary).get("ok", false)):
+					continue
+				var preview: Dictionary = preview_raw as Dictionary
+				exact_queue.append({
+					"unit_id": preview.get("unit_id", &"") as StringName,
+					"is_drill": bool(preview.get("is_drill", false)),
+					"cost": preview.get("cost", {}) as Dictionary,
+				})
+			if not exact_queue.is_empty():
+				allied["production_queue"] = exact_queue
 	var building_id: StringName = building.definition.building_id
 	if GarrisonCatalog.is_host(building_id) and world.has_method("get_garrison_state"):
 		var raw_state: Variant = world.call("get_garrison_state", building.entity_id)
@@ -409,6 +543,21 @@ static func _build_building_record(
 		"entity": building, "pos": position, "entry": entry,
 		"allied_interior": allied, "own_interior": {},
 	}
+
+
+static func _count_repair_workers(
+	world: SkirmishWorld, owner_id: int, building_entity_id: int
+) -> int:
+	var count: int = 0
+	for unit: SkirmishUnitEntity in world.get_units(owner_id):
+		if unit == null or not is_instance_valid(unit) or not unit.is_alive():
+			continue
+		if unit.get_worker_task() == SkirmishUnitEntity.TASK_REPAIR \
+				and unit.get_task_target_id() == building_entity_id:
+			count += 1
+			if count >= SkirmishWireDetails.MAX_REPAIR_WORKERS:
+				break
+	return count
 
 
 static func _passive_row_for(
@@ -467,8 +616,18 @@ static func _build_state_shared(
 		else:
 			entities[int(record["id"])] = record["entry"]
 	_collect_candidates(world, roster, viewer_slot, viewer_team, fog_enabled, anchor_positions, entities)
+	var players_state: Dictionary = (shared["players"] as Dictionary).duplicate()
+	if viewer_slot > 0 and players_state.has(viewer_slot) and world.has_method("get_hero_skills"):
+		var raw_skills: Variant = world.call("get_hero_skills", viewer_slot)
+		var own_skills: Array[Dictionary] = SkirmishWireDetails.normalize_hero_skills(raw_skills)
+		if not own_skills.is_empty():
+			var own_entry: Dictionary = (players_state[viewer_slot] as Dictionary).duplicate()
+			own_entry["hero_skill_cooldowns"] = own_skills
+			players_state[viewer_slot] = own_entry
+	var relic_records: Array[Dictionary] = collect_relic_records(world, viewer_slot, shared)
 	return {
-		"players": (shared["players"] as Dictionary).duplicate(),
+		"players": players_state,
 		"entities": entities,
 		"sites": (shared["sites"] as Dictionary).duplicate(),
+		"relic_pickups": relic_records,
 	}

@@ -8,6 +8,7 @@ extends NetworkHudWorldRules
 var _rpg_relic_definitions: Dictionary = {}
 var _rpg_ability_library: Dictionary = {}
 var _rpg_ability_trees: Dictionary = {}
+var _relic_visual_layer: RelicPickupVisualLayer = null
 
 
 # --- Mirror reconciliation ------------------------------------------------------
@@ -81,6 +82,7 @@ func sync_from_mirror() -> void:
 		_free_wrapper(stale_resource)
 	_rebuild_selectables()
 	_apply_selection_flags()
+	_sync_relic_visuals()
 
 
 ## Syncs wrapper positions to the interpolated presentation (minimap blips).
@@ -164,6 +166,8 @@ func _clear_wrappers() -> void:
 	_buildings.clear()
 	_resources.clear()
 	_selectables.clear()
+	if _relic_visual_layer != null and is_instance_valid(_relic_visual_layer):
+		_relic_visual_layer.clear()
 
 
 func _rebuild_selectables() -> void:
@@ -257,6 +261,133 @@ func has_entity(entity_id: int) -> bool:
 
 func get_player_entities_with_kind(player_id: int, kind: StringName) -> Array:
 	return get_buildings(player_id) if kind == &"building" else get_units(player_id)
+
+
+# --- Hero skills (own cooldowns replicated) -----------------------------------
+
+func get_hero_skills(player_id: int) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	var hero_wrapper: NetworkHudEntity = get_hero_unit(player_id)
+	var hero_definition: HeroDefinition = get_player_hero_definition(player_id)
+	if hero_wrapper == null or hero_definition == null:
+		return entries
+	var cooldown_by_id: Dictionary = {}
+	var cooldown_raw: Variant = get_player_state(player_id).get("hero_skill_cooldowns", [])
+	if cooldown_raw is Array:
+		for raw_cd: Variant in cooldown_raw as Array:
+			if not (raw_cd is Dictionary):
+				continue
+			var cd: Dictionary = raw_cd as Dictionary
+			var cd_id: StringName = StringName(String(cd.get("ability_id", &"")))
+			if cd_id != &"":
+				cooldown_by_id[cd_id] = maxf(float(cd.get("cooldown_remaining", 0.0)), 0.0)
+	var skill_ids: Array[StringName] = HeroSkillRules.get_skill_ids_for_hero(hero_definition.hero_id)
+	for skill_id: StringName in skill_ids:
+		var definition: AbilityDefinition = _skill_definitions.get(skill_id, null) as AbilityDefinition
+		var remaining: float = float(cooldown_by_id.get(skill_id, 0.0))
+		entries.append({
+			"ability_id": skill_id,
+			"display_name": definition.display_name if definition != null else String(skill_id),
+			"description": definition.description if definition != null else "",
+			"kind": HeroSkillRules.get_skill_kind(definition),
+			"cooldown": definition.cooldown if definition != null else 0.0,
+			"cooldown_remaining": remaining,
+			"ready": remaining <= 0.0,
+			"reason": &"on_cooldown" if remaining > 0.0 else &"",
+			"radius": definition.radius if definition != null else 0.0,
+			"cast_range": definition.cast_range if definition != null else 0.0,
+			"target_type": definition.target_type if definition != null else &"self",
+			"icon_key": skill_id,
+		})
+	return entries
+
+
+# --- Relic pickups (fog-filtered server replication) --------------------------
+
+## Replicated active neutral relic pickups in the local world record shape.
+func get_relic_pickups() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if _mirror == null:
+		return result
+	for raw: Dictionary in _mirror.get_relic_pickups():
+		var relic_id: StringName = raw.get("relic_id", &"") as StringName
+		var relic: RelicDefinition = _get_rpg_relic_definition(relic_id)
+		var x: float = float(raw.get("x", 0.0))
+		var y: float = float(raw.get("y", 0.0))
+		var z: float = float(raw.get("z", 0.0))
+		result.append({
+			"entity_id": int(raw.get("entity_id", 0)),
+			"relic_id": relic_id,
+			"relic_name": relic.display_name if relic != null else "",
+			"relic_summary": HeroRpgRules.summarize_bonuses(relic.get_bonuses()) if relic != null else "",
+			"acquisition": relic.acquisition if relic != null else &"",
+			"position": Vector3(x, y, z), "x": x, "z": z,
+			"dropped": bool(raw.get("dropped", false)),
+			"dropped_by_player_id": int(raw.get("dropped_by_player_id", 0)),
+		})
+	return result
+
+
+## Presentation-only beacon layer driven by replicated pickups.
+func get_relic_visual_layer() -> RelicPickupVisualLayer:
+	_ensure_relic_layer()
+	return _relic_visual_layer
+
+
+func _ensure_relic_layer() -> void:
+	if _relic_visual_layer != null and is_instance_valid(_relic_visual_layer):
+		return
+	_relic_visual_layer = RelicPickupVisualLayer.new()
+	add_child(_relic_visual_layer)
+
+
+func _sync_relic_visuals() -> void:
+	if _mirror == null:
+		if _relic_visual_layer != null and is_instance_valid(_relic_visual_layer):
+			_relic_visual_layer.clear()
+		return
+	_ensure_relic_layer()
+	_relic_visual_layer.sync_from_world(self, _local_slot)
+
+
+func _is_replicated_relic_position(position: Vector3) -> bool:
+	if _mirror == null:
+		return false
+	for raw: Dictionary in _mirror.get_relic_pickups():
+		var dx: float = float(raw.get("x", 0.0)) - position.x
+		var dz: float = float(raw.get("z", 0.0)) - position.z
+		if dx * dx + dz * dz <= 0.0004:
+			return true
+	return false
+
+
+## Server already fog-filters pickups before replication; positions matching a
+## replicated pickup count as explored/visible for minimap blips and beacons.
+func is_position_explored_to(player_id: int, position: Vector3) -> bool:
+	if _is_replicated_relic_position(position):
+		return true
+	return super.is_position_explored_to(player_id, position)
+
+
+func is_position_visible_to(player_id: int, position: Vector3) -> bool:
+	if _is_replicated_relic_position(position):
+		return true
+	return super.is_position_visible_to(player_id, position)
+
+
+## Exact replicated production queue entries when present; synthesizes the
+## compact summary fallback for legacy snapshots.
+func get_production_queue_entries(building_entity_id: int) -> Array[Dictionary]:
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
+	if building == null:
+		return [] as Array[Dictionary]
+	var exact: Array[Dictionary] = building.get_production_queue()
+	if not exact.is_empty():
+		var entries: Array[Dictionary] = []
+		for item: Dictionary in exact:
+			entries.append({"unit_id": item["unit_id"] as StringName, "is_drill": bool(item["is_drill"])})
+		return entries
+	return super.get_production_queue_entries(building_entity_id)
 
 
 # --- Hero RPG progression / relics (snapshot-backed) ---------------------------
@@ -443,31 +574,46 @@ func can_cancel_construction(player_id: int, building_entity_id: int) -> Diction
 	return {"ok": true, "reason": &"ok", "refund": get_construction_refund(building_entity_id)}
 
 
-## Mirrored production cancel preview. The snapshot only replicates queue count
-## and the front unit id, so the preview cost approximates the front unit while
-## the server refunds the exact stored paid cost of the removed entry.
+## Mirrored production cancel preview. Uses exact replicated queue entries
+## (unit id, drill flag, stored paid cost) when available; falls back to the
+## compact summary/front-unit definition cost for legacy snapshots.
 func get_production_cancel_preview(building_entity_id: int, index: int = -1) -> Dictionary:
 	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
 	if building == null or not building.is_alive():
 		return {"ok": false, "reason": &"not_owner", "cost": {}}
 	if not building.is_constructed():
 		return {"ok": false, "reason": &"not_constructed", "cost": {}}
-	var count: int = building.get_queue_count()
+	var exact_queue: Array[Dictionary] = building.get_production_queue()
+	var has_exact: bool = not exact_queue.is_empty()
+	var count: int = exact_queue.size() if has_exact else building.get_queue_count()
 	if count <= 0:
 		return {"ok": false, "reason": &"empty_queue", "cost": {}, "queue_length": 0}
 	var resolved: int = count - 1 if index < 0 else index
 	if resolved < 0 or resolved >= count:
 		return {"ok": false, "reason": &"invalid_index", "cost": {}, "queue_length": count}
-	var unit_id: StringName = building.get_queue_unit_id()
+	var unit_id: StringName = &""
+	var is_drill: bool = false
+	var cost: Dictionary = {}
+	if has_exact:
+		var queue_entry: Dictionary = exact_queue[resolved]
+		unit_id = queue_entry.get("unit_id", &"") as StringName
+		is_drill = bool(queue_entry.get("is_drill", false))
+		cost = _lifecycle_cost(queue_entry.get("cost", {}) as Dictionary)
+	if unit_id == &"":
+		unit_id = building.get_queue_unit_id()
 	if unit_id == &"":
 		return {"ok": false, "reason": &"empty_queue", "cost": {}, "queue_length": count}
-	var cost: Dictionary = _lifecycle_cost(get_unit_cost(building.owner_player_id, unit_id))
+	if cost.is_empty():
+		if is_drill:
+			cost = _lifecycle_cost(get_drill_cost(unit_id))
+		else:
+			cost = _lifecycle_cost(get_unit_cost(building.owner_player_id, unit_id))
 	var definition: UnitDefinition = get_unit_definition(unit_id)
 	var unit_name: String = definition.display_name if definition != null else String(unit_id)
 	return {
 		"ok": true, "reason": &"ok", "building_entity_id": building_entity_id,
 		"index": resolved, "queue_length": count, "was_front": resolved == 0,
-		"unit_id": unit_id, "unit_name": unit_name, "is_drill": false, "cost": cost,
+		"unit_id": unit_id, "unit_name": unit_name, "is_drill": is_drill, "cost": cost,
 	}
 
 
@@ -571,6 +717,7 @@ func get_repair_info(building_entity_id: int, player_id: int = 0) -> Dictionary:
 		RepairRules.estimate_seconds(max_health, definition.build_time_seconds, missing)
 		if definition != null else 0.0
 	)
+	var repairing: bool = building.is_repairing()
 	var reason: StringName = &"ok"
 	if not _match_live or _match_over:
 		reason = &"match_over"
@@ -578,8 +725,12 @@ func get_repair_info(building_entity_id: int, player_id: int = 0) -> Dictionary:
 		reason = &"not_owner"
 	elif not building.is_constructed():
 		reason = &"not_constructed"
+	elif building.is_upgrading():
+		reason = &"already_upgrading"
 	elif not RepairRules.is_damaged(health, max_health):
 		reason = &"full_health"
+	elif repairing:
+		reason = &"repair_in_progress"
 	return {
 		"ok": reason == &"ok", "reason": reason,
 		"building_entity_id": building_entity_id,
@@ -587,8 +738,21 @@ func get_repair_info(building_entity_id: int, player_id: int = 0) -> Dictionary:
 		"name": building.get_display_name(), "owner_player_id": owner_id,
 		"health": health, "max_health": max_health, "missing_health": missing,
 		"cost": cost, "time_seconds": time_seconds,
-		"repairing": false, "remaining_hp": 0.0,
+		"repairing": repairing, "remaining_hp": building.get_repair_remaining_hp(),
+		"worker_count": building.get_repair_worker_count(),
 	}
+
+
+func is_building_being_repaired(building_entity_id: int) -> bool:
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
+	return building != null and building.is_alive() and building.is_repairing()
+
+
+func get_repair_remaining_hp(building_entity_id: int) -> float:
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
+	if building == null or not building.is_alive():
+		return 0.0
+	return building.get_repair_remaining_hp()
 
 
 func can_repair_building(player_id: int, building_entity_id: int) -> Dictionary:

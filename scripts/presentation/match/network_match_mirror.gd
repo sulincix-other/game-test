@@ -28,6 +28,7 @@ var _players: Dictionary = {}
 var _entities: Dictionary = {}
 var _resources: Dictionary = {}
 var _sites: Dictionary = {}
+var _relic_pickups: Dictionary = {}
 var _samples: Dictionary = {}
 var _removed_ids: Array[int] = []
 var _winner_player_id: int = 0
@@ -60,6 +61,7 @@ func reset() -> void:
 	_entities.clear()
 	_resources.clear()
 	_sites.clear()
+	_relic_pickups.clear()
 	_samples.clear()
 	_removed_ids.clear()
 	_winner_player_id = 0
@@ -100,6 +102,9 @@ func apply_snapshot(snapshot: Dictionary) -> Array[int]:
 			var site_id: String = String(site.get("site_id", ""))
 			if not site_id.is_empty():
 				_sites[site_id] = site.duplicate(true)
+	_relic_pickups.clear()
+	for pickup: Dictionary in SkirmishSnapshot.sanitize_relic_pickups(snapshot.get("relic_pickups", [])):
+		_relic_pickups[int(pickup["entity_id"])] = pickup.duplicate(true)
 	_winner_player_id = int(snapshot.get("winner_player_id", 0))
 	_winner_team_id = int(snapshot.get("winner_team_id", 0))
 	_seq = seq
@@ -297,6 +302,28 @@ func get_sites() -> Array[Dictionary]:
 
 func get_site_count() -> int:
 	return _sites.size()
+
+
+## Active relic pickups visible to this viewer (already fog-filtered by the
+## server), sorted by entity id.
+func get_relic_pickups() -> Array[Dictionary]:
+	var ids: Array = _relic_pickups.keys()
+	ids.sort()
+	var out: Array[Dictionary] = []
+	for raw_id: Variant in ids:
+		out.append((_relic_pickups[raw_id] as Dictionary).duplicate(true))
+	return out
+
+
+func get_relic_pickup(entity_id: int) -> Dictionary:
+	var entry: Variant = _relic_pickups.get(entity_id, null)
+	if entry is Dictionary:
+		return (entry as Dictionary).duplicate(true)
+	return {}
+
+
+func get_relic_pickup_count() -> int:
+	return _relic_pickups.size()
 
 
 func get_team_for_player(player_id: int) -> int:

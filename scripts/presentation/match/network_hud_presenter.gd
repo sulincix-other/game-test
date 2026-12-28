@@ -357,7 +357,10 @@ func _building_status_text(entity: NetworkHudEntity) -> String:
 				if not garrison_state.is_empty():
 					extras.append(GarrisonAlarmRules.format_hud_status(garrison_state))
 			if RepairRules.is_damaged(entity.get_health(), entity.get_max_health()):
-				repair_prefix = "Damaged — select Workers to repair"
+				if entity.is_repairing():
+					repair_prefix = "Repairing — %d HP left" % int(ceilf(entity.get_repair_remaining_hp()))
+				else:
+					repair_prefix = "Damaged — select Workers to repair"
 	else:
 		extras.append("Right-click with Workers to help build")
 	if not repair_prefix.is_empty():
@@ -545,7 +548,10 @@ func _sync_upgrade_option(primary: Variant) -> void:
 	if options.is_empty():
 		_hud.hide_upgrade_option()
 		return
-	_hud.show_upgrade_options(entity.entity_id, options, false, 0.0, &"")
+	_hud.show_upgrade_options(
+		entity.entity_id, options, entity.is_upgrading(),
+		entity.get_upgrade_progress(), entity.get_upgrade_target_id()
+	)
 
 
 # --- Train panel ---------------------------------------------------------------

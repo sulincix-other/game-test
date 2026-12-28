@@ -154,15 +154,77 @@ func get_construction_scale() -> float:
 
 
 func is_upgrading() -> bool:
-	return false
+	if is_resource_node or get_entity_kind() != &"building":
+		return false
+	return bool(entry.get("upgrading", false))
 
 
 func get_upgrade_progress() -> float:
-	return 0.0
+	if not is_upgrading():
+		return 0.0
+	return clampf(float(entry.get("upgrade_progress", 0.0)), 0.0, 1.0)
 
 
 func get_upgrade_target_id() -> StringName:
-	return &""
+	if not is_upgrading():
+		return &""
+	return StringName(String(entry.get("upgrade_target_id", &"")))
+
+
+func is_repairing() -> bool:
+	if is_resource_node or get_entity_kind() != &"building":
+		return false
+	return bool(entry.get("repairing", false))
+
+
+func get_repair_remaining_hp() -> float:
+	if not is_repairing():
+		return 0.0
+	return maxf(float(entry.get("repair_remaining_hp", 0.0)), 0.0)
+
+
+func get_repair_worker_count() -> int:
+	if not is_repairing():
+		return 0
+	return maxi(int(entry.get("repair_worker_count", 0)), 0)
+
+
+## Exact replicated own/allied production queue entries
+## (`{unit_id, is_drill, cost}`); empty when unavailable.
+func get_production_queue() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var raw: Variant = entry.get("production_queue", [])
+	if not (raw is Array):
+		return out
+	for item: Variant in raw as Array:
+		if not (item is Dictionary):
+			continue
+		var queue_entry: Dictionary = item as Dictionary
+		var cost: Dictionary = {}
+		var raw_cost: Variant = queue_entry.get("cost", {})
+		if raw_cost is Dictionary:
+			for raw_key: Variant in (raw_cost as Dictionary).keys():
+				var amount: Variant = (raw_cost as Dictionary)[raw_key]
+				if amount is int or amount is float:
+					var parsed: int = int(amount)
+					if parsed > 0:
+						cost[String(raw_key)] = parsed
+		out.append({
+			"unit_id": StringName(String(queue_entry.get("unit_id", &""))),
+			"is_drill": bool(queue_entry.get("is_drill", false)),
+			"cost": cost,
+		})
+	return out
+
+
+func get_production_queue_entries() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for queue_entry: Dictionary in get_production_queue():
+		out.append({
+			"unit_id": queue_entry["unit_id"] as StringName,
+			"is_drill": bool(queue_entry["is_drill"]),
+		})
+	return out
 
 
 func get_health() -> float:

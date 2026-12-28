@@ -847,6 +847,10 @@ func get_hud_world() -> NetworkHudWorld:
 	return _hud_world
 
 
+func get_relic_visual_layer() -> RelicPickupVisualLayer:
+	return _hud_world.get_relic_visual_layer() if _hud_world != null else null
+
+
 func get_hud_presenter() -> NetworkHudPresenter:
 	return _hud_presenter
 

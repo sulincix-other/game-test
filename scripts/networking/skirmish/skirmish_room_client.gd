@@ -48,6 +48,7 @@ var _entity_cache: Dictionary = {}
 var _players_cache: Dictionary = {}
 var _resource_cache: Dictionary = {}
 var _sites_cache: Dictionary = {}
+var _relic_cache: Array[Dictionary] = []
 var _state_history: Dictionary = {}
 var _state_history_order: Array[int] = []
 var _chunks: Dictionary = {}
@@ -640,6 +641,7 @@ func _reset_match_state() -> void:
 	_players_cache.clear()
 	_resource_cache.clear()
 	_sites_cache.clear()
+	_relic_cache.clear()
 	_state_history.clear()
 	_state_history_order.clear()
 	_chunks.clear()
@@ -735,6 +737,7 @@ func _accept_legacy_snapshot(snapshot: Dictionary) -> Dictionary:
 		_entity_cache[int(entry["id"])] = entry
 	_players_cache = (parsed["players"] as Dictionary).duplicate(true)
 	_sites_cache = {}
+	_relic_cache = [] as Array[Dictionary]
 	_resource_cache = {}
 	_state_history.clear()
 	_state_history_order.clear()
@@ -772,7 +775,7 @@ func _accept_compact_frame(envelope: Dictionary) -> Dictionary:
 	if delta:
 		var base_seq: int = int(complete["base_seq"])
 		if base_seq == _last_snapshot_seq:
-			base_state = {"players": _players_cache, "entities": _entity_cache, "sites": _sites_cache}
+			base_state = {"players": _players_cache, "entities": _entity_cache, "sites": _sites_cache, "relic_pickups": _relic_cache}
 		elif _state_history.has(base_seq):
 			base_state = _state_history[base_seq] as Dictionary
 		else:
@@ -791,6 +794,7 @@ func _accept_compact_frame(envelope: Dictionary) -> Dictionary:
 	_players_cache = state["players"] as Dictionary
 	_entity_cache = state["entities"] as Dictionary
 	_sites_cache = state["sites"] as Dictionary
+	_relic_cache = state.get("relic_pickups", [] as Array[Dictionary]) as Array[Dictionary]
 	for raw_node: Variant in state["resource_upserts"] as Array:
 		var node: Dictionary = raw_node as Dictionary
 		_resource_cache[int(node["id"])] = node.duplicate(true)
@@ -853,7 +857,7 @@ func _collect_chunks(meta: Dictionary) -> Dictionary:
 func _store_client_history(seq: int) -> void:
 	if not _state_history.has(seq):
 		_state_history_order.append(seq)
-	_state_history[seq] = {"players": _players_cache, "entities": _entity_cache, "sites": _sites_cache}
+	_state_history[seq] = {"players": _players_cache, "entities": _entity_cache, "sites": _sites_cache, "relic_pickups": _relic_cache}
 	while _state_history_order.size() > STATE_HISTORY_SIZE:
 		var oldest: int = int(_state_history_order.pop_front())
 		_state_history.erase(oldest)
@@ -882,7 +886,7 @@ func _materialize_snapshot(header: Dictionary, viewer: int) -> Dictionary:
 		"kind": "skirmish", "seq": int(header["seq"]), "tick": int(header["tick"]),
 		"elapsed": snappedf(float(header["elapsed"]), 0.1),
 		"players": _players_cache.duplicate(true), "entities": entities,
-		"resources": resources, "sites": sites,
+		"resources": resources, "sites": sites, "relic_pickups": _relic_cache.duplicate(true),
 		"winner_player_id": int(header.get("winner_player_id", 0)),
 		"winner_team_id": int(header.get("winner_team_id", 0)),
 		"you_slot": viewer,

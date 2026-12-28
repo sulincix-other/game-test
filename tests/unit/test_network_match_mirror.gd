@@ -171,6 +171,40 @@ func test_interpolation_is_deterministic_clamped_and_snaps() -> void:
 	assert_almost_eq(mirror.get_render_time(), 4.9, 0.0001)
 
 
+func test_mirror_tracks_sanitized_relic_pickups_and_clears_stale() -> void:
+	var mirror: NetworkMatchMirror = _configured_mirror(1)
+	var snapshot: Dictionary = _snapshot(1, 1.0, [])
+	snapshot["relic_pickups"] = [
+		{"entity_id": 501, "relic_id": &"relic.sunstone", "x": 8.5, "y": 0.0, "z": 8.5,
+			"dropped": false, "dropped_by_player_id": 0},
+		{"entity_id": 502, "relic_id": &"relic.ancient_crown", "x": -5.0, "y": 0.0, "z": 6.0,
+			"dropped": true, "dropped_by_player_id": 2},
+	]
+	mirror.apply_snapshot(snapshot)
+	assert_eq(mirror.get_relic_pickup_count(), 2, "valid relic pickups mirrored")
+	assert_eq(mirror.get_relic_pickups()[0]["entity_id"], 501)
+	assert_eq(mirror.get_relic_pickups()[1]["relic_id"], &"relic.ancient_crown")
+	assert_true(bool(mirror.get_relic_pickup(502).get("dropped", false)))
+	# Malformed list (unknown key / non-finite) is rejected, never leaked.
+	var bad_snapshot: Dictionary = _snapshot(2, 1.1, [])
+	bad_snapshot["relic_pickups"] = [
+		{"entity_id": 501, "relic_id": &"relic.sunstone", "x": NAN, "y": 0.0, "z": 0.0,
+			"dropped": false, "dropped_by_player_id": 0, "extra": 1},
+	]
+	mirror.apply_snapshot(bad_snapshot)
+	assert_eq(mirror.get_relic_pickup_count(), 0, "malformed relic records dropped")
+	# Omitted key on legacy snapshot also clears stale pickups.
+	var fresh_snapshot: Dictionary = _snapshot(3, 1.15, [])
+	fresh_snapshot["relic_pickups"] = snapshot["relic_pickups"]
+	mirror.apply_snapshot(fresh_snapshot)
+	assert_eq(mirror.get_relic_pickup_count(), 2)
+	var legacy_snapshot: Dictionary = _snapshot(4, 1.2, [])
+	mirror.apply_snapshot(legacy_snapshot)
+	assert_eq(mirror.get_relic_pickup_count(), 0, "legacy snapshot clears pickups")
+	mirror.reset()
+	assert_eq(mirror.get_relic_pickup_count(), 0)
+
+
 func test_gap_resume_snapshot_snaps_and_reports_removed() -> void:
 	var mirror: NetworkMatchMirror = _configured_mirror(1)
 	mirror.apply_snapshot(_snapshot(1, 2.0, [

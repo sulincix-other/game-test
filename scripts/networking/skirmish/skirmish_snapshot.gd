@@ -40,8 +40,12 @@ const EVENT_TYPES: Array[StringName] = [
 	&"hero_leveled_up", &"relic_picked_up", &"relic_dropped", &"under_attack_alert",
 ]
 const EVENT_MAX_KEYS: int = 10
+const MAX_RELIC_PICKUPS: int = 16
 ## Newer event payloads never carry more than this many keys.
 const ENTITY_EVENT_ALLOWED: Array[String] = ["seq", "tick", "type", "entity_id", "owner", "def_id"]
+const RELIC_PICKUP_KEYS: Array[String] = [
+	"entity_id", "relic_id", "x", "y", "z", "dropped", "dropped_by_player_id",
+]
 
 
 static func quantize_position(value: float) -> float:
@@ -201,6 +205,51 @@ static func parse(raw: Variant) -> Dictionary:
 		"players": players, "entities": entities,
 		"winner_player_id": winner_player, "winner_team_id": winner_team,
 	}
+
+
+## Strict canonical sanitizer for replicated active relic pickup records.
+## Returns [] for malformed input (any unknown/missing key, wrong type,
+## non-finite/out-of-range coordinate, duplicate or out-of-order id/relic).
+static func sanitize_relic_pickups(raw: Variant) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not (raw is Array):
+		return result
+	var source: Array = raw as Array
+	if source.size() > MAX_RELIC_PICKUPS:
+		return result
+	var seen_ids: Dictionary = {}
+	var seen_relics: Dictionary = {}
+	var last_id: int = 0
+	for item: Variant in source:
+		if not (item is Dictionary):
+			return [] as Array[Dictionary]
+		var entry: Dictionary = item as Dictionary
+		if entry.size() != RELIC_PICKUP_KEYS.size() or not _only_keys(entry, RELIC_PICKUP_KEYS):
+			return [] as Array[Dictionary]
+		var entity_id: int = _read_int(entry["entity_id"], 1, MAX_ID)
+		var relic_id: StringName = _read_id(entry["relic_id"])
+		var x: float = _read_float(entry["x"], -MAX_COORD, MAX_COORD)
+		var y: float = _read_float(entry["y"], -MAX_COORD, MAX_COORD)
+		var z: float = _read_float(entry["z"], -MAX_COORD, MAX_COORD)
+		var dropped: Variant = entry["dropped"]
+		var dropped_by: int = _read_int(entry["dropped_by_player_id"], 0, MAX_PLAYERS)
+		if entity_id <= last_id or seen_ids.has(entity_id) or String(relic_id).is_empty():
+			return [] as Array[Dictionary]
+		if seen_relics.has(relic_id) or is_nan(x) or is_nan(y) or is_nan(z):
+			return [] as Array[Dictionary]
+		if typeof(dropped) != TYPE_BOOL or dropped_by < 0:
+			return [] as Array[Dictionary]
+		if not bool(dropped) and dropped_by != 0:
+			return [] as Array[Dictionary]
+		seen_ids[entity_id] = true
+		seen_relics[relic_id] = true
+		last_id = entity_id
+		result.append({
+			"entity_id": entity_id, "relic_id": relic_id,
+			"x": quantize_position(x), "y": quantize_position(y), "z": quantize_position(z),
+			"dropped": bool(dropped), "dropped_by_player_id": dropped_by,
+		})
+	return result
 
 
 ## Sanitizes a reliable skirmish event. Returns `{}` when malformed/unknown.

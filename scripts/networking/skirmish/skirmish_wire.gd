@@ -23,7 +23,7 @@ const MAX_FRAME_BYTES: int = HEADER_BYTES + MAX_CHUNK_BYTES
 const MAX_CHUNKS: int = 16
 const MAX_PLAYERS: int = 8
 const MAX_ENTITIES: int = 512
-const MAX_STRINGS: int = 64
+const MAX_STRINGS: int = 128
 const MAX_STRING_LENGTH: int = 64
 const MAX_RES_UPSERTS: int = 32
 const MAX_RES_REMOVALS: int = 32
@@ -356,9 +356,14 @@ static func _encode_payload(
 	var base_entities: Dictionary = _normalize_entities(base_state.get("entities", {}))
 	var sites: Dictionary = _normalize_sites(new_state.get("sites", {}))
 	var base_sites: Dictionary = _normalize_sites(base_state.get("sites", {}))
+	var relic_records: Array[Dictionary] = SkirmishWireRelics.normalize(new_state.get("relic_pickups", []))
+	var base_relics: Array[Dictionary] = SkirmishWireRelics.normalize(base_state.get("relic_pickups", []))
 	var territory: bool = bool(meta.get("territory", false))
 	var extended: bool = not bool(meta.get("legacy_format", false))
 	var hero_rpg: bool = bool(meta.get("hero_rpg", false)) and extended
+	var write_relics: bool = extended and (
+		not SkirmishWireRelics.lists_equal(relic_records, base_relics) if delta else not relic_records.is_empty()
+	)
 	# --- diff plans ---
 	var player_ids: Array[int] = []
 	var meta_ids: Array[int] = []
@@ -429,6 +434,11 @@ static func _encode_payload(
 	if extended:
 		for pid: int in meta_ids:
 			strings[String((players[pid] as Dictionary)["research_id"])] = true
+			var skill_cds: Variant = (players[pid] as Dictionary).get("hero_skill_cooldowns", [])
+			if skill_cds is Array:
+				for raw_skill: Variant in skill_cds as Array:
+					if raw_skill is Dictionary:
+						strings[String((raw_skill as Dictionary).get("ability_id", &""))] = true
 	if hero_rpg:
 		for raw_id: Variant in players.keys():
 			var relic_text: String = _clean_text((players[raw_id] as Dictionary).get("hero_relic_id", &""))
@@ -448,6 +458,13 @@ static func _encode_payload(
 			strings[String(entry["queue_unit_id"])] = true
 	for sid: String in site_ids:
 		strings[sid] = true
+	if extended:
+		var detail_entries: Array = entities.values()
+		for raw_entry: Variant in detail_entries:
+			if raw_entry is Dictionary:
+				SkirmishWireDetails.collect_strings(raw_entry as Dictionary, strings)
+	if write_relics:
+		SkirmishWireRelics.collect_strings(relic_records, strings)
 	var table: Array[String] = []
 	for key: String in strings.keys():
 		if not key.is_empty():
@@ -553,13 +570,24 @@ static func _encode_payload(
 			var research_id: String = String(p["research_id"])
 			var researching: bool = not research_id.is_empty()
 			var research_mask: int = clampi(int(p.get("researched_mask", 0)), 0, 4294967295)
-			buf.put_u8((1 if researching else 0) | (2 if research_mask != 0 else 0))
+			var skill_cds: Array = p.get("hero_skill_cooldowns", []) as Array
+			buf.put_u8(
+				(1 if researching else 0) | (2 if research_mask != 0 else 0)
+				| (4 if not skill_cds.is_empty() else 0)
+			)
 			if researching:
 				buf.put_u8(int(index_of.get(research_id, 0)))
 				buf.put_u8(construction_to_byte(float(p["research_progress"])))
 				buf.put_u16(remaining_to_ds(float(p["research_remaining"])))
 			if research_mask != 0:
 				buf.put_u32(research_mask)
+			if not skill_cds.is_empty():
+				buf.put_u8(mini(skill_cds.size(), SkirmishWireDetails.MAX_HERO_SKILLS))
+				for raw_skill: Variant in skill_cds:
+					var skill: Dictionary = raw_skill as Dictionary
+					var skill_id: String = String(skill.get("ability_id", &""))
+					buf.put_u8(int(index_of.get(skill_id, 0)))
+					buf.put_u16(SkirmishWireDetails.cooldown_to_ds(float(skill.get("cooldown_remaining", 0.0))))
 	if hero_rpg:
 		# 7. hero RPG per-player compact fields: level, xp into level, active relic.
 		var hero_meta_ids: Array[int] = []
@@ -578,7 +606,9 @@ static func _encode_payload(
 				relic_index = int(index_of.get(relic_id_text, -1)) + 1
 			buf.put_u8(clampi(relic_index, 0, 255))
 	if extended:
-		SkirmishWireDetails.write_section(buf, entities, base_entities, delta)
+		SkirmishWireDetails.write_section(buf, entities, base_entities, delta, index_of)
+	if write_relics:
+		SkirmishWireRelics.write_section(buf, relic_records, index_of)
 	return buf.data_array
 
 
@@ -687,6 +717,9 @@ static func _normalize_players(raw: Variant) -> Dictionary:
 			"hero_xp": clampi(int(entry.get("hero_xp", 0)), 0, MAX_STAT),
 			"hero_relic_id": StringName(hero_relic_id),
 			"researched_mask": clampi(int(entry.get("researched_mask", 0)), 0, 4294967295),
+			"hero_skill_cooldowns": SkirmishWireDetails.normalize_hero_skills(
+				entry.get("hero_skill_cooldowns", [])
+			),
 		}
 	return result
 
@@ -888,7 +921,11 @@ static func _player_meta_equal(a: Dictionary, b: Dictionary) -> bool:
 		return false
 	if construction_to_byte(float(a["research_progress"])) != construction_to_byte(float(b["research_progress"])):
 		return false
-	return remaining_to_ds(float(a["research_remaining"])) == remaining_to_ds(float(b["research_remaining"]))
+	if remaining_to_ds(float(a["research_remaining"])) != remaining_to_ds(float(b["research_remaining"])):
+		return false
+	return SkirmishWireDetails.hero_skills_equal(
+		a.get("hero_skill_cooldowns", []), b.get("hero_skill_cooldowns", [])
+	)
 
 
 static func _identity_changed(a: Dictionary, b: Dictionary) -> bool:
