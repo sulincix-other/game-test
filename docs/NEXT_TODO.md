@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 20 — snapshot **76.2 / 100** (projected ~96–98 after COMBAT/NET-MATCH/UI-POLISH/MAP-MOUNTAINS commits land).
+> regenerates this file. Rev 21 — snapshot **77.1 / 100** (projected ~96–98 after COMBAT/NET-MATCH/MAP-MOUNTAINS commits land).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -279,3 +279,4 @@ Full scores: 9 RTS multiplayer **38** (w10) · 18 Release readiness **45** (w4) 
 | 18 | 12:00 | 73.5 | + MAP-FINISH core + ENV edge flush `1082b02` (1x1 trees/wood, single gold/stone, fish shoals, full-ground/zero edge offset, quadrant coverage; 165-map probe, validator/hygiene; cat 1 78→80, 8 89→90, 11 98→99, 17 93→94); MAP-MOUNTAINS launched |
 | 19 | 12:35 | 75.4 | + NET-SYNC `cebb863` (fog/interest delta/keyframe chunked wire 232-856B, 28-command allowlist, E2E PASS, release smoke PASS; cat 9 48→62, 10 82→88, 18 66→70, 17 94→95); NET-MATCH launched |
 | 20 | 13:30 | 76.2 | + NET-SYNC follow-up `ace0164` (1–8 seat reconnect 3-client E2E; cat 9 62→64, 10 88→89) + HERO-CAM ballistic arrows `ce14d8e` (cat 4 70→76, 12 85→86, 17 95→96) |
+| 21 | 15:00 | 77.1 | + UI-POLISH recovery `1c2be28` (Skirmish-only main menu, wood/food Worker cost HUD, right-click full-screen InspectOverlay; 79 unit + 17 integration PASS, validator/hygiene; cat 5 62→66, 12 86→90, 13 77→83, 14 64→70) |
