@@ -468,7 +468,7 @@ jobs:
   windows-smoke:
     name: Windows client runtime smoke (advisory; unverified until first green run)
     needs: release-export
-    if: ${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_windows_smoke)) }}
+    if: ${{ !cancelled() && needs.release-export.result == 'success' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_windows_smoke)) }}
     runs-on: windows-latest
     timeout-minutes: 20
     continue-on-error: true
