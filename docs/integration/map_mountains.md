@@ -6,6 +6,8 @@ Scope: populate `mountain_*` / `hill_*` fields on **every** generated map (all 5
 clearance/avoidance integration (`MapOpenness`, resource/tree/forest/fish layout, validator),
 
 > **2026-12-28 expansion:** presets doubled to 144×132 / 180×164 / 220×200 / 272×248 / 352×324. Mountain footprints scale to big r 6.8–9.2 m, small r 4.7–6.4 m (h/r 0.75–1.30, snow cap ≥ 6 m), hill pairs 1/2/2/3/4 with radii 5.6–10.0 m; clearances (spawn core+14 / tier core+10, lake/river shoulder 22, pond 10, ford 13, pass 7) were raised for the larger clearings. Sea keeps 1 crag (r 2.8–5.0 m) + 1 hill (r 2.7–4.9 m) per spawn island plus 1 central peak on huge. Tables below are legacy pre-expansion probe baselines unless updated; see [`map_island_expansion.md`](map_island_expansion.md).
+>
+> **Snow-cap follow-up (crowded shared islands):** when pair 0's snow-cap footprint is squeezed out while smaller flank pairs still fit, `MapMountainLayout._populate_land` now guarantees one snow-cap pair via fallback radii 5.4/4.8 m (`_snow_mountain_height`, h ≥ 6.0 m, h/r ≤ 1.28) and still enforces the 0.75–1.30 h/r band, mirrored fairness and clearances. Measured island/eight seed 317 max peak **5.37 → 6.57 m** (8 peaks: 6.57/5.60/4.75/5.33 per mirrored pair); island/six & island/eight seed 5 now also carry snow caps; sea crag bounds (h ≤ 5.9 m) unchanged.
 
 authored `data/maps/test_valley.tres` sample, preview/select `Mountains`/`Hills` feature chips,
 new/updated tests, rendered QA shots. No edits to `terrain_shape.gd`, `valley_mountains.gd`,

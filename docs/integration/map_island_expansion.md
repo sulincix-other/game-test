@@ -97,7 +97,11 @@ clearances, so accepted maps keep large open ground.
 
 - Home resources per spawn stay on the AoE2 scarcity contract (1 gold, 1 stone, 6 berries,
   3 near + 1 far sheep, 1 boar, 3 deer, 2 wood stacks); bands are offsets from the enlarged
-  `CLEARING_RADIUS` (9.0/10.5/11.5/12.5/14.5 m).
+  `CLEARING_RADIUS` (9.0/10.5/11.5/12.5/14.5 m) **except the 3-sheep home cluster**: its
+  anchor band is absolute from the spawn camp (`SHEEP_NEAR_BAND = 6.2..6.9 m`, cluster ring
+  reach 1.305 m => sheep centers 4.9..8.2 m, inside `LivestockRules.CLAIM_RADIUS = 9.0 m`) so
+  starter sheep auto-claim at match start (see §5c); the single far sheep stays beyond the
+  clearing + 6.6..8.6 m as a wild expansion sheep.
 - Tree budgets double per player to keep expanded maps populated: meadow 3×16+6 = 54
   trees/player (108 duel, 432 eight), forest 3×16+4+4×10 = 92, swamp 3×16+4+6×8 = 100, desert
   2×8+6+4 = 26. Ocean archetypes cap extra clumps to 2×5 (forest/swamp 62/player) and add one
@@ -162,6 +166,34 @@ changing preset sizes/island counts/open-space thresholds or tests:
   `test_resource_scarcity::test_biome_tree_density_and_species_proportions`,
   `test_map_island_expansion`, `test_map_coverage`, `test_map_archetypes`
   all pass.
+
+## 5c. Peak snow-cap + home sheep claim band (follow-up, 2026-12-28)
+
+- **Island/eight peak < 6 m (seed 317, pre-existing 5.37 m):** on crowded
+  shared islands the pair-0 snow-cap footprint could be skipped while smaller
+  flank pairs still placed, leaving no peak >= 6 m. `MapMountainLayout`
+  now tracks whether a snow-cap pair placed and tries snow-cap fallback radii
+  5.4/4.8 m (`_snow_mountain_height`: h >= 6.0 m, h/r <= 1.28) for pair 0
+  before/after flank pairs, keeping h/r 0.75–1.30 and all clearances. Measured
+  island/eight seed 317: **max peak 5.37 → 6.57 m**, 8 peaks (heights
+  6.57/5.60/4.75/5.33 per mirrored pair), pairs 4 within 4–10 range; island/six
+  seed 5 and island/eight seed 5 now also have snow caps (probe 0 failures
+  across island/sea × sizes × seeds [3,4,5,317,4243], sea peak bounds intact).
+- **Home sheep claim band:** after the 4× expansion the near-sheep cluster used
+  clearing-relative offsets (clearing 9–14.5 m + 3.1..4.2 m) → centers
+  11.9–16.9 m from spawn, outside `LivestockRules.CLAIM_RADIUS = 9.0 m`, so no
+  starter sheep auto-claimed. `MapBiomeProfile.SHEEP_NEAR_BAND` is now the
+  absolute anchor band **6.2..6.9 m**; `MapResourceLayout._place_near_sheep_cluster`
+  places the equilateral 3-sheep cluster (2.26 m sides, rng/anchor/spacing
+  contract preserved) with a spawn-clearance override (>= 3.2 m from every
+  spawn) while still respecting dry land/ford/water/mountain/ridge/pass/forest
+  zone/spacing/occupied-node rules. Measured across all 10 archetypes × 5
+  presets seed 317: near-sheep center distance **4.93..8.20 m** (max 8.2 m,
+  worst `twin_lakes/eight`); all `MapOpenness.validate_open_space` thresholds
+  still pass (spawn clearing open/slots unchanged contract). Match-start probe
+  (Test Valley, non-AI): owners `{1: 3, 2: 3, 0: 2}` — 3 home sheep auto-claim
+  per nation at 5.3–7.9 m from TC, 1 far sheep per base stays wild. Claim
+  radius/world rules untouched.
 
 ## 6. Known limitations / hand-offs
 

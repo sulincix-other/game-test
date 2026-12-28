@@ -281,7 +281,8 @@ static func _node_ok(
 	avoid_zones: bool = true,
 	extra_points: Array[Vector2] = [],
 	for_tree: bool = false,
-	skip_spawns: bool = false
+	skip_spawns: bool = false,
+	spawn_clearance_override: float = -1.0
 ) -> bool:
 	var definition: MapDefinition = ctx.definition
 	if not is_finite(point.x) or not is_finite(point.y):
@@ -309,10 +310,17 @@ static func _node_ok(
 		if point.distance_to(pass_point) < 1.2:
 			return false
 	if not skip_spawns:
-		var spawn_limits: Array[float] = ctx.spawn_limits_tree if for_tree else ctx.spawn_limits_node
-		for spawn_index: int in range(ctx.spawns.size()):
-			if point.distance_to(ctx.spawns[spawn_index]) < spawn_limits[spawn_index]:
-				return false
+		if spawn_clearance_override >= 0.0:
+			# Claim-band sheep cluster: allow nodes inside the visual spawn
+			# clearing but keep the hard >= 3 m spawn clearance for every camp.
+			for spawn: Vector2 in ctx.spawns:
+				if point.distance_to(spawn) < spawn_clearance_override:
+					return false
+		else:
+			var spawn_limits: Array[float] = ctx.spawn_limits_tree if for_tree else ctx.spawn_limits_node
+			for spawn_index: int in range(ctx.spawns.size()):
+				if point.distance_to(ctx.spawns[spawn_index]) < spawn_limits[spawn_index]:
+					return false
 	if avoid_zones:
 		for zone: Dictionary in ctx.zones:
 			var zone_radius: float = float(zone["radius"])
@@ -391,7 +399,8 @@ static func _try_cluster_at(
 	kind: StringName,
 	amount_range: Vector2i,
 	avoid_zones: bool = true,
-	rotation: float = -1.0
+	rotation: float = -1.0,
+	spawn_clearance_override: float = -1.0
 ) -> bool:
 	var ring: float = _cluster_reach(count)
 	if ring > 0.0 and not ctx.definition.playable_bounds.grow(-LAND_INSET - ring).has_point(anchor):
@@ -401,7 +410,7 @@ static func _try_cluster_at(
 	var pending: Array[Vector2] = []
 	for offset: Vector2 in offsets:
 		var point: Vector2 = anchor + offset
-		if not _node_ok(ctx, point, NODE_SPACING, avoid_zones, pending):
+		if not _node_ok(ctx, point, NODE_SPACING, avoid_zones, pending, false, false, spawn_clearance_override):
 			return false
 		pending.append(point)
 	for point: Vector2 in pending:
@@ -573,10 +582,7 @@ static func _place_sheep(ctx: LayoutContext, _expected: Dictionary) -> bool:
 		var inward: float = _inward_angle(ctx, origin)
 		var side_sign: float = 1.0 if side % 2 == 0 else -1.0
 		var near_angle: float = inward + side_sign * ctx.rng.randf_range(0.9, 1.5)
-		if not _place_cluster(
-			ctx, origin, &"sheep", MapBiomeProfile.SHEEP_NEAR_COUNT, MapBiomeProfile.SHEEP_NEAR_BAND,
-			amount, near_angle, 0.55
-		):
+		if not _place_near_sheep_cluster(ctx, origin, amount, near_angle, 0.55):
 			return false
 		var far_angle: float = ctx.rng.randf_range(0.0, TAU)
 		if not _place_single(
@@ -584,6 +590,39 @@ static func _place_sheep(ctx: LayoutContext, _expected: Dictionary) -> bool:
 		):
 			return false
 	return true
+
+
+## Places the 3-sheep home cluster at an absolute anchor distance from the
+## spawn camp so every cluster node (anchor + 1.305 m ring reach) stays inside
+## the 9 m livestock claim radius and auto-claims at match start. Nodes may sit
+## inside the visual spawn clearing (which is larger than the claim radius on
+## expanded maps) while keeping the hard >= 3.2 m spawn clearance and all
+## terrain/spacing/occupied-node rules.
+static func _place_near_sheep_cluster(
+	ctx: LayoutContext, origin: Vector2, amount_range: Vector2i, bias_angle: float, bias_half: float
+) -> bool:
+	var avoid_zones: bool = not ctx.definition.has_ocean()
+	var ring: float = _cluster_reach(MapBiomeProfile.SHEEP_NEAR_COUNT)
+	var min_anchor: float = MapBiomeProfile.SHEEP_NEAR_BAND.x
+	var max_anchor: float = minf(MapBiomeProfile.SHEEP_NEAR_BAND.y, 8.3 - ring)
+	if max_anchor < min_anchor:
+		max_anchor = min_anchor
+	for phase: int in range(3):
+		var attempts: int = 320 if phase == 0 else (420 if phase == 1 else (1600 if not avoid_zones else 760))
+		for _attempt: int in range(attempts):
+			var angle: float
+			if phase == 0:
+				angle = bias_angle + ctx.rng.randf_range(-bias_half, bias_half)
+			else:
+				angle = ctx.rng.randf_range(0.0, TAU)
+			var distance: float = ctx.rng.randf_range(min_anchor, max_anchor)
+			var anchor: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
+			if _try_cluster_at(
+				ctx, anchor, MapBiomeProfile.SHEEP_NEAR_COUNT, &"sheep", amount_range,
+				avoid_zones, -1.0, MapBiomeProfile.SHEEP_NEAR_MIN_SPAWN_CLEARANCE
+			):
+				return true
+	return false
 
 
 static func _place_home_piles(ctx: LayoutContext, _expected: Dictionary) -> bool:

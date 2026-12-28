@@ -192,6 +192,32 @@ Notes:
   income conditions).
 
 
+## Home sheep claim band (map/economy follow-up, 2026-12-28)
+
+Starter sheep must spawn inside `LivestockRules.CLAIM_RADIUS = 9.0 m` of the
+nation's Town Center (placed at the spawn camp) so the ownership tick
+auto-claims them at match start. After the 4× map expansion the near-sheep
+cluster inherited clearing-relative offsets (clearing 9–14.5 m + 3.1..4.2 m),
+putting centers 11.9–16.9 m away and outside claim range.
+
+- `MapBiomeProfile.SHEEP_NEAR_BAND` is now an **absolute** anchor band from the
+  spawn camp: `6.2..6.9 m` (`SHEEP_NEAR_RING_REACH = 1.305 m`,
+  `SHEEP_NEAR_MIN_SPAWN_CLEARANCE = 3.2 m`).
+- `MapResourceLayout._place_near_sheep_cluster` keeps the equilateral 3-sheep
+  cluster geometry (2.26 m sides), RNG determinism, node ordering (3 near then
+  1 far per spawn), and all terrain/dry-land/ford/water/mountain/ridge/pass/
+  forest-zone/node-spacing checks. It uses a spawn-clearance override so the
+  cluster may sit inside the larger visual spawn clearing while staying
+  ≥ 3.2 m from every spawn.
+- Measured near-sheep center distance across all 10 archetypes × 5 presets
+  (seed 317): **4.93..8.20 m** (worst `twin_lakes/eight`; all ≤ 8.5 m target).
+  Match-start probe on Test Valley (non-AI): owners `{1: 3, 2: 3, 0: 2}`,
+  claimed sheep 5.3–7.9 m from Town Center. The single far sheep per base
+  remains at clearing + 6.6..8.6 m as a wild expansion sheep; claim radius and
+  world/AI files were not changed.
+- Caveat: hero-enabled worlds still apply `SkirmishWorld.ANIMAL_SPAWN_CLEARANCE`
+  relocation (world/AI-owned; not edited here).
+
 ## Known limits / staged follow-up
 
 - World/UI/AI patch is applied in this follow-up; the remaining stale shared-suite failures listed above belong to

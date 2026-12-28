@@ -140,6 +140,7 @@ static func _populate_land(definition: MapDefinition, archetype_id: StringName, 
 	var targets: Dictionary = target_pairs(size_id, archetype_id, rng)
 	var mountain_pairs: int = int(targets["mountain_pairs"])
 	var placed_pairs: int = 0
+	var snow_pair_placed: bool = false
 	for pair_index: int in range(mountain_pairs):
 		var radius: float
 		var height: float
@@ -157,21 +158,41 @@ static func _populate_land(definition: MapDefinition, archetype_id: StringName, 
 			height = _mountain_height(rng, radius, 4.4, 6.0)
 		if _try_place_mirror_mountain(definition, rng, radius, height, archetype_id):
 			placed_pairs += 1
+			if pair_index == 0:
+				snow_pair_placed = true
 			continue
 		# Crowded ring maps (island 6/8p) may only have narrow forest gaps:
 		# retry with a smaller footprint (peak height stays snow-cap tall for
 		# the first pair) before giving up on this pair.
 		var fallback_radii: Array[float] = []
 		if pair_index == 0:
-			fallback_radii.assign([maxf(6.4, radius * 0.84), 6.4])
+			fallback_radii.assign([maxf(6.4, radius * 0.84), 6.4, 5.4, 4.8])
 		else:
 			fallback_radii.assign([maxf(3.9, radius * 0.8)])
 		for fallback_radius: float in fallback_radii:
 			if fallback_radius >= radius - 0.05:
 				continue
-			var fallback_height: float = _mountain_height(rng, fallback_radius, 6.2 if pair_index == 0 else 4.0, 9.8 if pair_index == 0 else 5.8)
+			var fallback_height: float
+			if pair_index != 0:
+				fallback_height = _mountain_height(rng, fallback_radius, 4.0, 5.8)
+			elif fallback_radius >= 6.0:
+				fallback_height = _mountain_height(rng, fallback_radius, 6.2, 9.8)
+			else:
+				fallback_height = _snow_mountain_height(rng, fallback_radius)
 			if _try_place_mirror_mountain(definition, rng, fallback_radius, fallback_height, archetype_id):
 				placed_pairs += 1
+				if pair_index == 0:
+					snow_pair_placed = true
+				break
+	if not snow_pair_placed:
+		# The pair-0 snow-cap footprint can be squeezed out on crowded shared
+		# islands while smaller flank pairs still fit; always rescue one
+		# snow-cap pair so every land archetype keeps the >= 6 m peak contract.
+		for snow_radius: float in [5.4, 4.8]:
+			var snow_height: float = _snow_mountain_height(rng, snow_radius)
+			if _try_place_mirror_mountain(definition, rng, snow_radius, snow_height, archetype_id):
+				placed_pairs += 1
+				snow_pair_placed = true
 				break
 	if placed_pairs == 0:
 		# Last-resort rescue: one compact mirrored pair scanned over the whole
@@ -199,6 +220,16 @@ static func _populate_land(definition: MapDefinition, archetype_id: StringName, 
 	if placed_hills == 0 and _try_place_central_hill(definition, rng, archetype_id):
 		placed_hills += 1
 	return true
+
+
+## Snow-cap peak height for rescue pairs: guarantees h >= 6.0 m while keeping
+## h/r <= 1.30 for the rescue radii (>= 4.8 m).
+static func _snow_mountain_height(rng: RandomNumberGenerator, radius: float) -> float:
+	var ratio: float = rng.randf_range(1.02, 1.25)
+	var height: float = clampf(radius * ratio, 6.1, 9.8)
+	height = minf(height, radius * 1.28)
+	height = minf(height, MapDefinition.MAX_MOUNTAIN_HEIGHT)
+	return maxf(height, 6.0)
 
 
 static func _mountain_height(rng: RandomNumberGenerator, radius: float, min_height: float, max_height: float) -> float:

@@ -142,10 +142,19 @@ const FISH_CAPACITY_MARGIN: float = FISH_NAV_MARGIN + 0.05
 ## Ocean maps never cap the fish budget (open water always hosts enough).
 const OCEAN_FISH_CAPACITY: int = 999
 
-## Distance bands measured from the base clearing radius C: [from C, to C].
+## Distance bands measured from the base clearing radius C: [from C, to C]
+## (except SHEEP_NEAR_BAND below, which is an absolute spawn-anchor distance).
 const WOOD_STACK_BAND: Vector2 = Vector2(2.6, 4.8)
 const BERRY_BAND: Vector2 = Vector2(3.7, 5.6)
-const SHEEP_NEAR_BAND: Vector2 = Vector2(3.1, 4.2)
+## Absolute anchor-distance band (metres from the spawn camp) for the 3-sheep
+## home cluster. The 3-node cluster ring reach (1.305 m) keeps every starter
+## sheep center 4.9..8.2 m from its spawn: inside LivestockRules.CLAIM_RADIUS
+## (9.0 m) so each nation auto-claims its home cluster at match start. The old
+## clearing-relative offset (3.1..4.2 beyond the 9-14.5 m expanded clearings)
+## pushed centers to 12.1..18.7 m and out of claim range.
+const SHEEP_NEAR_BAND: Vector2 = Vector2(6.2, 6.9)
+const SHEEP_NEAR_RING_REACH: float = 1.305
+const SHEEP_NEAR_MIN_SPAWN_CLEARANCE: float = 3.2
 const SHEEP_FAR_BAND: Vector2 = Vector2(6.6, 8.6)
 const GOLD_HOME_BAND: Vector2 = Vector2(3.0, 5.2)
 const STONE_HOME_BAND: Vector2 = Vector2(2.9, 4.8)
