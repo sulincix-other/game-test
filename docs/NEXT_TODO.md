@@ -1,9 +1,10 @@
-# Wars of Zurna — Next To-Do List (40-category rubric, Rev 73)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 74)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
-> Rev 73 — 40-category rubric, snapshot **95.5 / 100** (weighted 95.57); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 74 — 40-category rubric, snapshot **95.5 / 100** (weighted 95.57); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 74 note: hosted fast-check `unit_fast` fixture alignment for `building.wooden_bridge` (47 authored buildings / 31 buildable / Outpost 13 unlocks); tests only, no gameplay changes.
 
 ## Priority queue (lowest score first)
 

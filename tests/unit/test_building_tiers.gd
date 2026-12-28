@@ -102,8 +102,8 @@ func _graph(definitions: Array[BuildingDefinition]) -> Dictionary:
 
 func test_tier_table_chains_and_age_unlocks() -> void:
 	var buildings: Dictionary = SkirmishContentRegistry.get_building_definitions()
-	assert_eq(SkirmishContentRegistry.BUILDING_FILES.size(), 46, "46 authored building definitions")
-	assert_eq(buildings.size(), 46, "all authored buildings load")
+	assert_eq(SkirmishContentRegistry.BUILDING_FILES.size(), 47, "47 authored building definitions")
+	assert_eq(buildings.size(), 47, "all authored buildings load")
 	for raw_id: Variant in TIER_TABLE.keys():
 		var building_id: StringName = raw_id as StringName
 		var row: Dictionary = TIER_TABLE[building_id] as Dictionary
@@ -141,7 +141,7 @@ func test_tier_table_chains_and_age_unlocks() -> void:
 		if age_def != null:
 			assert_eq(age_def.age_id, age_id, "%s unlocks in %s" % [String(building_id), String(age_id)])
 	var buildable: Array[StringName] = SkirmishContentRegistry.get_buildable_building_ids()
-	assert_eq(buildable.size(), 30, "buildable roster stays at 30")
+	assert_eq(buildable.size(), 31, "buildable roster includes wooden bridge")
 	for raw_id: Variant in TIER_TABLE.keys():
 		var building_id: StringName = raw_id as StringName
 		var definition: BuildingDefinition = SkirmishContentRegistry.get_building_definition(building_id)
@@ -151,7 +151,7 @@ func test_tier_table_chains_and_age_unlocks() -> void:
 	for order: int in range(1, 5):
 		var unlocked: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(order)
 		cumulative.append((unlocked["buildings"] as Array).size())
-	assert_eq(cumulative, [12, 25, 38, 42] as Array[int], "tier defs add 3 buildings each to Feudal/Castle")
+	assert_eq(cumulative, [13, 26, 39, 43] as Array[int], "bridge adds 1; tier defs add 3 buildings each to Feudal/Castle")
 	assert_eq(SkirmishContentRegistry.get_building_upgrade_errors(buildings), PackedStringArray(), "upgrade graph clean")
 	assert_eq(SkirmishContentRegistry.get_building_tier_errors(buildings), PackedStringArray(), "tier graph clean")
 	assert_eq(SkirmishContentRegistry.validate_building_tree(), PackedStringArray(), "building tree clean")

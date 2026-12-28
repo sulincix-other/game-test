@@ -5,6 +5,13 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et.” · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 74 — Fast-check building-count fixture alignment for Wooden Bridge (2026-12-28)
+
+- **Snapshot: 95.5 / 100 (weighted 95.57).** CI fixture alignment only; no gameplay or balance rules changed.
+- **Root cause:** `building.wooden_bridge` (added by the Rev 71 world-rules wave to registry + Outpost age) raised authored buildings 46→47, buildable buildings 30→31, and cumulative age-unlock building counts by +1, but several unit tests still pinned the pre-bridge numbers. The hosted fast-check `unit_fast` gate failed 3 methods: `test_building_prerequisites::test_shipped_building_graph_is_valid_and_complete`, `test_skirmish_definitions::test_registry_loads_all_nine_buildings_with_contract_stats`, and `test_skirmish_definitions::test_buildable_ids_and_upgrade_tree_validation`.
+- **Test alignment:** updated counts and buildable roster/order in `test_skirmish_definitions.gd`, `test_building_prerequisites.gd` (also asserts bridge requires Town Center), `test_roster_expansion.gd`, `test_building_tiers.gd`, `test_skirmish_ages.gd`, and `test_population_building.gd` (46→47 authored, 30→31 buildable, Outpost 12→13, Feudal 25→26, Castle 38→39, Imperial 42→43).
+- **Validation:** the 3 previously failing fast-check methods plus affected bridge/age/tier/roster methods rerun filtered PASS; full fast-check unit log failure list cleared; content validator + hygiene rerun last PASS.
+
 ## Revision 73 — AoE2 Arabia resource-density map wave (2026-12-28)
 
 - **Snapshot: 95.5 / 100 (weighted 95.57).** Commits the previously-unstaged map resource-density/dressing wave; pushed to master only (GitHub release/tag refresh not triggered in this pass).

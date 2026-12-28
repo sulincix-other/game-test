@@ -192,11 +192,11 @@ func test_world_initial_age_state_unlocks_perks_and_population() -> void:
 	var buildings: Array[StringName] = world.get_unlocked_building_ids(PLAYER)
 	var techs: Array[StringName] = world.get_unlocked_technology_ids(PLAYER)
 	assert_eq(units.size(), 9)
-	assert_eq(buildings.size(), 12)
+	assert_eq(buildings.size(), 13)
 	assert_eq(techs.size(), 5)
 	for unit_id: StringName in [&"unit.worker", &"unit.militia", &"unit.swordsman", &"unit.spearman", &"unit.archer", &"unit.crossbowman", &"unit.cavalry", &"unit.catapult", &"unit.healer"]:
 		assert_true(units.has(unit_id) and world.is_unit_unlocked(PLAYER, unit_id), "Outpost unit %s" % String(unit_id))
-	for building_id: StringName in [&"building.town_center", &"building.campfire", &"building.house", &"building.resource_camp", &"building.barracks", &"building.archery_range", &"building.stable", &"building.workshop", &"building.watchtower", &"building.blacksmith", &"building.healing_shrine", &"building.field"]:
+	for building_id: StringName in [&"building.town_center", &"building.campfire", &"building.house", &"building.resource_camp", &"building.barracks", &"building.archery_range", &"building.stable", &"building.workshop", &"building.watchtower", &"building.blacksmith", &"building.healing_shrine", &"building.field", &"building.wooden_bridge"]:
 		assert_true(buildings.has(building_id) and world.is_building_unlocked(PLAYER, building_id), "Outpost building %s" % String(building_id))
 	for tech_id: StringName in [&"tech.agriculture", &"tech.bronze_weapons", &"tech.fletching", &"tech.husbandry", &"tech.masonry"]:
 		assert_true(techs.has(tech_id) and world.is_technology_unlocked(PLAYER, tech_id), "Outpost tech %s" % String(tech_id))
@@ -343,7 +343,7 @@ func test_feudal_advance_costs_timing_signals_feedback_pop_and_unlocks() -> void
 	var buildings: Array[StringName] = world.get_unlocked_building_ids(PLAYER)
 	var techs: Array[StringName] = world.get_unlocked_technology_ids(PLAYER)
 	assert_eq(units.size(), 27)
-	assert_eq(buildings.size(), 25)
+	assert_eq(buildings.size(), 26)
 	assert_eq(techs.size(), 13)
 	for unit_id: StringName in [&"unit.skirmisher", &"unit.longbowman", &"unit.scout", &"unit.war_hound", &"unit.banner_bearer", &"unit.rogue", &"unit.mercenary", &"unit.slinger", &"unit.horse_archer", &"unit.pikeman", &"unit.scout_skiff", &"unit.merchant_cog", &"unit.transport_ship"]:
 		assert_true(world.is_unit_unlocked(PLAYER, unit_id), "Feudal unit %s" % String(unit_id))
@@ -579,7 +579,7 @@ func test_castle_advance_requires_barracks_and_blacksmith_unlocks_and_perks() ->
 	var buildings: Array[StringName] = world.get_unlocked_building_ids(PLAYER)
 	var techs: Array[StringName] = world.get_unlocked_technology_ids(PLAYER)
 	assert_eq(units.size(), 53)
-	assert_eq(buildings.size(), 38)
+	assert_eq(buildings.size(), 39)
 	assert_eq(techs.size(), 19)
 	for unit_id: StringName in [&"unit.man_at_arms", &"unit.halberdier", &"unit.berserker", &"unit.lancer", &"unit.ballista", &"unit.marksman", &"unit.knight", &"unit.royal_guard", &"unit.battle_mage", &"unit.alchemist", &"unit.trebuchet", &"unit.battering_ram", &"unit.fire_thrower", &"unit.ballista_galley", &"unit.turtle_ship"]:
 		assert_true(world.is_unit_unlocked(PLAYER, unit_id), "Castle unit %s" % String(unit_id))

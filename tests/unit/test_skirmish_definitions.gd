@@ -141,7 +141,7 @@ func test_registry_loads_all_nineteen_units_with_contract_stats() -> void:
 func test_registry_loads_all_nine_buildings_with_contract_stats() -> void:
 	var buildings: Dictionary = SkirmishContentRegistry.get_building_definitions()
 	var units: Dictionary = SkirmishContentRegistry.get_unit_definitions()
-	assert_eq(buildings.size(), 46)
+	assert_eq(buildings.size(), 47)
 	for building_id: StringName in BUILDING_IDS:
 		var definition: BuildingDefinition = buildings.get(building_id)
 		assert_not_null(definition, "missing building %s" % String(building_id))
@@ -437,7 +437,7 @@ func _synth_building(id: StringName, buildable: bool, upgrades_to: StringName) -
 func test_buildable_ids_and_upgrade_tree_validation() -> void:
 	var buildings: Dictionary = SkirmishContentRegistry.get_building_definitions()
 	var buildable: Array[StringName] = SkirmishContentRegistry.get_buildable_building_ids()
-	assert_eq(buildable.size(), 30)
+	assert_eq(buildable.size(), 31)
 	assert_eq(buildable, [
 		&"building.town_center",
 		&"building.campfire", &"building.house", &"building.resource_camp", &"building.barracks",
@@ -446,6 +446,7 @@ func test_buildable_ids_and_upgrade_tree_validation() -> void:
 		&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall",
 		&"building.market", &"building.tavern", &"building.siege_foundry",
 		&"building.command_post", &"building.university", &"building.dock",
+		&"building.wooden_bridge",
 		&"building.farm", &"building.field", &"building.hunting_lodge",
 		&"building.grand_armory", &"building.monastery", &"building.great_wall",
 		&"building.dawnspire_sanctum", &"building.forgehold",
