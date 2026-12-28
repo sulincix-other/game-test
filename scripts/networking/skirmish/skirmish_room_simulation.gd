@@ -159,6 +159,9 @@ func _build_world() -> void:
 	_world.hero_died.connect(_on_world_hero_died)
 	_world.hero_skill_used.connect(_on_world_hero_skill_used)
 	_world.hero_mount_changed.connect(_on_world_hero_mount_changed)
+	_world.hero_leveled_up.connect(_on_world_hero_leveled_up)
+	_world.hero_relic_picked_up.connect(_on_world_hero_relic_picked_up)
+	_world.hero_relic_dropped.connect(_on_world_hero_relic_dropped)
 	_world.wall_breached.connect(_on_world_wall_breached)
 	_world.tree_felled.connect(_on_world_tree_felled)
 	_world.animal_killed.connect(_on_world_animal_killed)
@@ -709,6 +712,22 @@ func _on_world_hero_mount_changed(player_id: int, mounted: bool) -> void:
 	_queue_event(&"hero_mount_changed", {"owner": player_id, "mounted": mounted}, EVENT_AUDIENCE_OWNER, player_id, position)
 
 
+func _on_world_hero_leveled_up(player_id: int, level: int, _unlocked_abilities: Array[StringName]) -> void:
+	if _finished or player_id <= 0 or level <= 0: return
+	var hero: SkirmishUnitEntity = _world.get_hero_unit(player_id) if _world != null else null
+	_queue_event(&"hero_leveled_up", {"owner": player_id, "level": level}, EVENT_AUDIENCE_OWNER, player_id, hero.global_position if hero != null and is_instance_valid(hero) else null)
+
+
+func _on_world_hero_relic_picked_up(player_id: int, relic_id: StringName, position: Vector3) -> void:
+	if _finished or player_id <= 0 or relic_id == &"": return
+	_queue_event(&"relic_picked_up", {"owner": player_id, "relic_id": relic_id}, EVENT_AUDIENCE_OWNER, player_id, position)
+
+
+func _on_world_hero_relic_dropped(player_id: int, relic_id: StringName, position: Vector3) -> void:
+	if _finished or player_id <= 0 or relic_id == &"": return
+	_queue_event(&"relic_dropped", {"owner": player_id, "relic_id": relic_id}, EVENT_AUDIENCE_POSITION, 0, position)
+
+
 func _on_world_wall_breached(payload: Dictionary) -> void:
 	if _finished or payload.is_empty():
 		return
@@ -959,6 +978,9 @@ func shutdown() -> void:
 		_disconnect_world(&"hero_died", _on_world_hero_died)
 		_disconnect_world(&"hero_skill_used", _on_world_hero_skill_used)
 		_disconnect_world(&"hero_mount_changed", _on_world_hero_mount_changed)
+		_disconnect_world(&"hero_leveled_up", _on_world_hero_leveled_up)
+		_disconnect_world(&"hero_relic_picked_up", _on_world_hero_relic_picked_up)
+		_disconnect_world(&"hero_relic_dropped", _on_world_hero_relic_dropped)
 		_disconnect_world(&"wall_breached", _on_world_wall_breached)
 		_disconnect_world(&"tree_felled", _on_world_tree_felled)
 		_disconnect_world(&"animal_killed", _on_world_animal_killed)

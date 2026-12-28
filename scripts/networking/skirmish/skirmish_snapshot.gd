@@ -37,6 +37,7 @@ const EVENT_TYPES: Array[StringName] = [
 	&"building_upgraded", &"worker_specialized", &"hero_spawned", &"hero_died",
 	&"hero_skill_used", &"hero_mount_changed", &"wall_breached", &"tree_felled",
 	&"animal_killed", &"livestock_owner_changed", &"site_captured", &"unit_converted",
+	&"hero_leveled_up", &"relic_picked_up", &"relic_dropped",
 ]
 const EVENT_MAX_KEYS: int = 10
 ## Newer event payloads never carry more than this many keys.
@@ -338,6 +339,24 @@ static func sanitize_event(raw: Variant) -> Dictionary:
 				return {}
 			out["owner"] = mount_owner
 			out["mounted"] = bool(source["mounted"])
+		&"hero_leveled_up":
+			if not _only_keys(source, ["seq", "tick", "type", "owner", "level"]):
+				return {}
+			var level_owner: int = _read_int(source.get("owner", 0), 1, MAX_PLAYERS)
+			var hero_level: int = _read_int(source.get("level", 0), 1, 100)
+			if level_owner <= 0 or hero_level <= 0:
+				return {}
+			out["owner"] = level_owner
+			out["level"] = hero_level
+		&"relic_picked_up", &"relic_dropped":
+			if not _only_keys(source, ["seq", "tick", "type", "owner", "relic_id"]):
+				return {}
+			var relic_owner: int = _read_int(source.get("owner", 0), 1, MAX_PLAYERS)
+			var relic_id_text: StringName = _read_id(source.get("relic_id", &""))
+			if relic_owner <= 0 or String(relic_id_text).is_empty():
+				return {}
+			out["owner"] = relic_owner
+			out["relic_id"] = relic_id_text
 		&"wall_breached":
 			if not _only_keys(source, ["seq", "tick", "type", "entity_id", "owner"]):
 				return {}

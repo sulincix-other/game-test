@@ -7,6 +7,7 @@ extends RefCounted
 const TEAM_NAMES: Array[String] = ["A", "B", "C", "D", "E", "F", "G", "H"]
 
 static var _ability_cache: Dictionary = {}
+static var _relic_cache: Dictionary = {}
 
 
 ## Resolves an [AbilityDefinition] from the shared ability folder (cached).
@@ -110,6 +111,24 @@ static func humanize_event(event: Dictionary, mirror: NetworkMatchMirror) -> Str
 				_owner_name(mirror, int(event.get("owner", 0))),
 				"mounted up" if bool(event.get("mounted", false)) else "dismounted",
 			]
+		&"hero_leveled_up":
+			var level_owner: int = int(event.get("owner", 0))
+			var level_text: String = str(int(event.get("level", 1)))
+			if mirror.is_own_owner(level_owner):
+				return "Your hero reached level %s." % level_text
+			return "%s's hero reached level %s." % [_owner_name(mirror, level_owner), level_text]
+		&"relic_picked_up":
+			var pickup_owner: int = int(event.get("owner", 0))
+			var picked_relic: String = _relic_name(StringName(str(event.get("relic_id", &""))))
+			if mirror.is_own_owner(pickup_owner):
+				return "Your hero equipped %s." % picked_relic
+			return "%s's hero equipped %s." % [_owner_name(mirror, pickup_owner), picked_relic]
+		&"relic_dropped":
+			var drop_owner: int = int(event.get("owner", 0))
+			var dropped_relic: String = _relic_name(StringName(str(event.get("relic_id", &""))))
+			if mirror.is_own_owner(drop_owner):
+				return "Your hero dropped %s." % dropped_relic
+			return "%s's hero dropped %s." % [_owner_name(mirror, drop_owner), dropped_relic]
 		&"wall_breached":
 			return "A wall was breached."
 		&"livestock_owner_changed":
@@ -178,3 +197,14 @@ static func _ability_name(ability_id: StringName) -> String:
 	if ability != null:
 		return ability.display_name
 	return String(ability_id)
+
+
+static func _relic_name(relic_id: StringName) -> String:
+	if relic_id == &"":
+		return "a relic"
+	if _relic_cache.is_empty():
+		_relic_cache = HeroRpgService.load_relic_definitions()
+	var relic: RelicDefinition = _relic_cache.get(relic_id) as RelicDefinition
+	if relic != null and not relic.display_name.strip_edges().is_empty():
+		return relic.display_name
+	return String(relic_id)

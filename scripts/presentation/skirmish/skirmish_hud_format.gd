@@ -519,3 +519,102 @@ static func first_line(text: String, _max_chars: int = 28) -> String:
 		return line
 	return ""
 
+
+## HUD/inspect lines for hero level, XP progress, next unlock and active relic.
+static func format_hero_progression_lines(progression: Dictionary) -> Array[String]:
+	var lines: Array[String] = []
+	if progression.is_empty():
+		return lines
+	var level: int = int(progression.get("level", 0))
+	var max_level: int = int(progression.get("max_level", 0))
+	var xp: int = int(progression.get("xp", 0))
+	var xp_to_next: int = int(progression.get("xp_to_next", 0))
+	if xp_to_next <= 0 or (max_level > 0 and level >= max_level):
+		lines.append("Level %d / %d  ·  Max level" % [level, max_level])
+	else:
+		var progress: float = clampf(float(progression.get("xp_progress", 0.0)), 0.0, 1.0)
+		lines.append("Level %d / %d  ·  XP %d / %d (%d%%)" % [
+			level, max_level, xp, xp_to_next, int(round(progress * 100.0)),
+		])
+	var next_unlock: Dictionary = progression.get("next_unlock", {}) as Dictionary
+	if not next_unlock.is_empty():
+		var unlock_name: String = str(next_unlock.get("display_name", "")).strip_edges()
+		if unlock_name.is_empty():
+			unlock_name = String(next_unlock.get("ability_id", &""))
+		lines.append("Next unlock: %s (level %d)" % [unlock_name, int(next_unlock.get("unlock_level", 0))])
+	elif max_level > 0 and level >= max_level:
+		lines.append("All abilities unlocked")
+	else:
+		lines.append("No further ability unlocks")
+	lines.append(format_hero_relic_line(progression))
+	return lines
+
+
+## Single-line relic summary for a hero progression dictionary.
+static func format_hero_relic_line(progression: Dictionary) -> String:
+	if progression.is_empty():
+		return "Relic: none"
+	var relic_id: StringName = progression.get("relic_id", &"") as StringName
+	if relic_id == &"":
+		return "Relic: none"
+	var relic_name: String = str(progression.get("relic_name", "")).strip_edges()
+	if relic_name.is_empty():
+		relic_name = String(relic_id)
+	var summary: String = str(progression.get("relic_summary", "")).strip_edges()
+	var line: String = "Relic: %s" % relic_name
+	if not summary.is_empty():
+		line += " — %s" % summary
+	var slots: int = int(progression.get("relic_slots", 0))
+	if slots > 0:
+		line += " (%d/%d slots)" % [int(progression.get("relic_slots_used", 1)), slots]
+	return line
+
+
+## Compact status-strip string, e.g. "Lv 2 · XP 60/135 · Sunstone".
+static func format_hero_progression_compact(progression: Dictionary) -> String:
+	if progression.is_empty():
+		return ""
+	var level: int = int(progression.get("level", 0))
+	var xp_to_next: int = int(progression.get("xp_to_next", 0))
+	var parts: Array[String] = []
+	if xp_to_next <= 0:
+		parts.append("Lv %d · Max level" % level)
+	else:
+		parts.append("Lv %d · XP %d/%d" % [level, int(progression.get("xp", 0)), xp_to_next])
+	var relic_id: StringName = progression.get("relic_id", &"") as StringName
+	if relic_id != &"":
+		var relic_name: String = str(progression.get("relic_name", "")).strip_edges()
+		parts.append(relic_name if not relic_name.is_empty() else String(relic_id))
+	else:
+		parts.append("No relic")
+	return " · ".join(parts)
+
+
+## Selection-context keys consumed by the Hero tab and the inspect page.
+static func build_hero_rpg_context(progression: Dictionary) -> Dictionary:
+	if progression.is_empty():
+		return {}
+	var next_unlock: Dictionary = progression.get("next_unlock", {}) as Dictionary
+	var next_unlock_text: String = ""
+	if not next_unlock.is_empty():
+		var unlock_name: String = str(next_unlock.get("display_name", "")).strip_edges()
+		if unlock_name.is_empty():
+			unlock_name = String(next_unlock.get("ability_id", &""))
+		next_unlock_text = "%s (level %d)" % [unlock_name, int(next_unlock.get("unlock_level", 0))]
+	var lines: Array[String] = format_hero_progression_lines(progression)
+	return {
+		"hero_level": int(progression.get("level", 0)),
+		"hero_max_level": int(progression.get("max_level", 0)),
+		"hero_xp": int(progression.get("xp", 0)),
+		"hero_xp_to_next": int(progression.get("xp_to_next", 0)),
+		"hero_next_unlock_text": next_unlock_text,
+		"hero_relic_id": progression.get("relic_id", &"") as StringName,
+		"hero_relic_name": str(progression.get("relic_name", "")),
+		"hero_relic_summary": str(progression.get("relic_summary", "")),
+		"hero_owned_relic_ids": progression.get("owned_relic_ids", [] as Array[StringName]),
+		"hero_equipped_relic_ids": progression.get("equipped_relic_ids", [] as Array[StringName]),
+		"hero_rpg_compact": format_hero_progression_compact(progression),
+		"hero_relic_text": format_hero_relic_line(progression),
+		"hero_rpg_text": "\n".join(lines),
+	}
+

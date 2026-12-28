@@ -5,6 +5,11 @@ extends NetworkHudWorldRules
 ## snapshot entries/resources, keeps their positions synced to the interpolated
 ## presentation for minimap blips and exposes get_units/get_buildings/... .
 
+var _rpg_relic_definitions: Dictionary = {}
+var _rpg_ability_library: Dictionary = {}
+var _rpg_ability_trees: Dictionary = {}
+
+
 # --- Mirror reconciliation ------------------------------------------------------
 
 ## Reconciles wrapper nodes with the latest mirrored entities and resource nodes.
@@ -252,3 +257,133 @@ func has_entity(entity_id: int) -> bool:
 
 func get_player_entities_with_kind(player_id: int, kind: StringName) -> Array:
 	return get_buildings(player_id) if kind == &"building" else get_units(player_id)
+
+
+# --- Hero RPG progression / relics (snapshot-backed) ---------------------------
+
+## Enriched hero progression for HUD/inspect built from the snapshot-backed
+## hero fields (`hero_level`, `hero_xp`, `hero_relic_id`) plus authored content.
+func get_hero_progression(player_id: int) -> Dictionary:
+	if not is_active_player(player_id):
+		return {}
+	var level: int = 0
+	var xp: int = 0
+	var relic_id: StringName = &""
+	if _skirmish != null and _skirmish.has_method("get_hero_progression"):
+		var raw_progression: Variant = _skirmish.call("get_hero_progression", player_id)
+		if raw_progression is Dictionary:
+			var progression: Dictionary = raw_progression as Dictionary
+			level = int(progression.get("level", 0))
+			xp = int(progression.get("xp", 0))
+			relic_id = progression.get("relic_id", &"") as StringName
+	elif _mirror != null:
+		var state: Dictionary = get_player_state(player_id)
+		level = int(state.get("hero_level", 0))
+		xp = int(state.get("hero_xp", 0))
+		relic_id = state.get("hero_relic_id", &"") as StringName
+	if level <= 0 and relic_id == &"":
+		return {}
+	var safe_level: int = maxi(level, 1)
+	var definition: HeroDefinition = get_player_hero_definition(player_id)
+	var max_level: int = HeroProgression.get_max_level_for(definition)
+	var xp_to_next: int = HeroProgression.get_xp_to_next_for_level(safe_level, definition)
+	var is_max: bool = xp_to_next <= 0 or safe_level >= max_level
+	var progress: float = 1.0
+	if not is_max and xp_to_next > 0:
+		progress = clampf(float(xp) / float(xp_to_next), 0.0, 1.0)
+	var unlocked: Array[StringName] = []
+	var next_unlock: Dictionary = {}
+	var tree: HeroAbilityTree = _get_hero_ability_tree(definition)
+	if tree != null:
+		unlocked = tree.get_unlocked_abilities(safe_level)
+		for entry: Dictionary in tree.get_entries():
+			if int(entry.get("unlock_level", 0)) > safe_level:
+				next_unlock = {
+					"ability_id": entry.get("ability_id", &"") as StringName,
+					"display_name": str(entry.get("display_name", "")),
+					"unlock_level": int(entry.get("unlock_level", 0)),
+				}
+				break
+	var relic: RelicDefinition = _get_rpg_relic_definition(relic_id)
+	var relic_name: String = relic.display_name if relic != null else ""
+	var relic_summary: String = HeroRpgRules.summarize_bonuses(relic.get_bonuses()) if relic != null else ""
+	var equipped: Array[StringName] = []
+	var owned: Array[StringName] = []
+	if relic_id != &"":
+		equipped.append(relic_id)
+		owned.append(relic_id)
+	var slots: int = definition.relic_slots if definition != null else RelicInventory.DEFAULT_SLOT_COUNT
+	var total_xp: int = HeroProgression.get_cumulative_xp_for(safe_level, definition) + xp
+	return {
+		"player_id": player_id,
+		"hero_id": definition.hero_id if definition != null else &"",
+		"level": safe_level, "xp": xp, "xp_to_next": xp_to_next,
+		"xp_progress": progress, "max_level": max_level,
+		"total_xp": total_xp, "is_max_level": is_max,
+		"stat_bonuses": HeroProgression.get_level_bonuses_for(safe_level, definition),
+		"unlocked_abilities": unlocked, "next_unlock": next_unlock,
+		"relic_id": relic_id, "relic_name": relic_name,
+		"relic_summary": relic_summary, "owned_relic_ids": owned,
+		"equipped_relic_ids": equipped, "relic_bonuses": relic.get_bonuses() if relic != null else {},
+		"relic_slots": slots, "relic_slots_used": equipped.size(),
+	}
+
+
+func get_hero_level(player_id: int) -> int:
+	return int(get_hero_progression(player_id).get("level", 0))
+
+
+## Relic summary view for [param player_id] from the replicated snapshot fields.
+func get_hero_relic(player_id: int) -> Dictionary:
+	var progression: Dictionary = get_hero_progression(player_id)
+	if progression.is_empty():
+		return {}
+	var summaries: Array[Dictionary] = []
+	var relic_id: StringName = progression.get("relic_id", &"") as StringName
+	if relic_id != &"":
+		summaries.append({
+			"relic_id": relic_id,
+			"display_name": str(progression.get("relic_name", "")),
+			"summary": str(progression.get("relic_summary", "")),
+			"equipped": true,
+		})
+	return {
+		"player_id": player_id,
+		"hero_id": progression.get("hero_id", &""),
+		"relic_id": relic_id,
+		"relic_name": str(progression.get("relic_name", "")),
+		"relic_summary": str(progression.get("relic_summary", "")),
+		"owned_relic_ids": progression.get("owned_relic_ids", [] as Array[StringName]),
+		"equipped_relic_ids": progression.get("equipped_relic_ids", [] as Array[StringName]),
+		"bonuses": progression.get("relic_bonuses", {}),
+		"slots": int(progression.get("relic_slots", RelicInventory.DEFAULT_SLOT_COUNT)),
+		"slots_used": int(progression.get("relic_slots_used", 0)),
+		"relics": summaries,
+	}
+
+
+## Human-readable effect summary for relic [param relic_id] ("" when unknown).
+func get_relic_effect_summary(relic_id: StringName) -> String:
+	var relic: RelicDefinition = _get_rpg_relic_definition(relic_id)
+	return HeroRpgRules.summarize_bonuses(relic.get_bonuses()) if relic != null else ""
+
+
+func _get_rpg_relic_definition(relic_id: StringName) -> RelicDefinition:
+	if relic_id == &"":
+		return null
+	if _rpg_relic_definitions.is_empty():
+		_rpg_relic_definitions = HeroRpgService.load_relic_definitions()
+	return _rpg_relic_definitions.get(relic_id) as RelicDefinition
+
+
+func _get_hero_ability_tree(definition: HeroDefinition) -> HeroAbilityTree:
+	if definition == null or definition.hero_id == &"":
+		return null
+	if _rpg_ability_trees.has(definition.hero_id):
+		return _rpg_ability_trees[definition.hero_id] as HeroAbilityTree
+	if _rpg_ability_library.is_empty():
+		_rpg_ability_library = HeroAbilityTree.load_ability_library()
+	var tree := HeroAbilityTree.new()
+	tree.configure(definition, {}, _rpg_ability_library)
+	_rpg_ability_trees[definition.hero_id] = tree
+	return tree

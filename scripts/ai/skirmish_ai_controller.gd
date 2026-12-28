@@ -759,6 +759,10 @@ func _update_hero_behavior() -> void:
 	var hero_ids: Array[int] = _hero_unit_ids()
 	if hero_ids.is_empty():
 		return
+	# Safe nearby relic sites take priority for one decision: the hero walks
+	# in, channels the relic, then resumes its normal posture next tick.
+	if _try_ai_hero_relic_pickup(hero_ids):
+		return
 	var army_ids: Array[int] = _army_fighter_ids()
 	if not _should_commit_hero_to_attack(army_ids):
 		_assign_hero_defense(hero_ids)
@@ -766,6 +770,59 @@ func _update_hero_behavior() -> void:
 	for hero_id: int in hero_ids:
 		if not _hero_should_stay_with_army(hero_id, army_ids):
 			_order_hero_regroup(hero_id, army_ids)
+
+
+## AI relic policy: if a relic pickup lies within [constant
+## HeroRpgRules.AI_RELIC_SEEK_RADIUS] of the hero, no hostile incursion is
+## active at home and the hero is not fighting, move toward it (or hold still
+## while already in pickup range so the world channel completes). Returns true
+## when the relic policy handled the hero this decision.
+func _try_ai_hero_relic_pickup(hero_ids: Array[int]) -> bool:
+	if _world == null or not _world.has_method("get_relic_pickups"):
+		return false
+	var raw_pickups: Variant = _world.get_relic_pickups()
+	if not (raw_pickups is Array) or (raw_pickups as Array).is_empty():
+		return false
+	if _find_hero_defense_target(get_hero_defense_post_position()) != null:
+		return false
+	for hero_id: int in hero_ids:
+		var hero: SkirmishUnitEntity = _world.get_unit_by_id(hero_id)
+		if hero == null or not hero.is_alive() or not _is_hero_unit(hero):
+			continue
+		if hero.get_task() == SkirmishUnitEntity.TASK_ATTACK:
+			continue
+		if _world.has_method("is_unit_auto_attacking") and _world.is_unit_auto_attacking(hero.entity_id):
+			continue
+		var best_position: Vector3 = Vector3.INF
+		var best_distance: float = INF
+		var best_id: int = 0
+		for raw: Variant in raw_pickups as Array:
+			if not (raw is Dictionary):
+				continue
+			var pickup: Dictionary = raw as Dictionary
+			var position: Variant = pickup.get("position", null)
+			if not (position is Vector3):
+				continue
+			var pickup_pos: Vector3 = position as Vector3
+			var distance: float = _planar_distance(hero.global_position, pickup_pos)
+			if distance > HeroRpgRules.AI_RELIC_SEEK_RADIUS:
+				continue
+			var pickup_id: int = int(pickup.get("entity_id", 0))
+			if best_id == 0 or distance < best_distance - 0.0001 \
+					or (absf(distance - best_distance) <= 0.0001 and pickup_id < best_id):
+				best_id = pickup_id
+				best_distance = distance
+				best_position = pickup_pos
+		if best_id == 0 or not best_position.is_finite():
+			continue
+		if best_distance <= HeroRpgRules.PICKUP_RADIUS:
+			return true
+		if hero.get_task() == SkirmishUnitEntity.TASK_MOVE \
+				and _planar_distance(hero.get_move_target(), best_position) <= 1.0:
+			return true
+		_world.request_move(_player_id, [hero_id], best_position)
+		return true
+	return false
 
 
 func _hero_has_escort(hero_id: int, army_ids: Array[int]) -> bool:

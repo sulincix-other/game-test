@@ -46,6 +46,7 @@ var _fog_bound_player_id: int = -1
 var _rally_marker: SkirmishRallyMarker = null
 var _carry_indicators: SkirmishCarryIndicators = null
 var _world_health_bars: WorldHealthBarLayer = null
+var _territory_visuals: TerritorySiteVisualLayer = null
 var _cursor_controller: SkirmishCursorController = null
 var _map_edge_void: MapEdgeVoid = null
 var _backend_ready: bool = false
@@ -259,6 +260,8 @@ func _process(delta: float) -> void:
 		_threat_provider.advance(delta)
 	if _combat_log_provider != null:
 		_combat_log_provider.advance(delta)
+	if _territory_visuals != null and is_instance_valid(_territory_visuals):
+		_territory_visuals.advance(delta)
 	_refresh_accumulator += delta
 	if _refresh_accumulator < HUD_REFRESH_INTERVAL:
 		return
@@ -266,6 +269,8 @@ func _process(delta: float) -> void:
 	_selection.prune_invalid()
 	if _cursor_controller != null:
 		_cursor_controller.update_now()
+	if _territory_visuals != null and is_instance_valid(_territory_visuals) and _world != null:
+		_territory_visuals.sync_from_world(_world)
 	_refresh_hud(false)
 
 
@@ -492,6 +497,11 @@ func get_carry_indicators() -> SkirmishCarryIndicators:
 ## Presentation-only contextual world health bar layer (buildings + soldiers).
 func get_world_health_bar_layer() -> WorldHealthBarLayer:
 	return _world_health_bars
+
+
+## Presentation-only capture-site landmark/ring/progress layer (territory).
+func get_territory_visuals() -> TerritorySiteVisualLayer:
+	return _territory_visuals
 
 
 func get_minimap() -> SkirmishMinimap:
@@ -1221,9 +1231,19 @@ func _on_world_score_changed(_team_id: int, _score: float) -> void:
 
 
 func _refresh_territory_views() -> void:
+	_configure_territory_visuals()
 	if _hud != null:
 		_hud.refresh_territory_hud()
 	_refresh_minimap()
+
+
+## Creates (once) and re-syncs the capture-site landmark layer from the world.
+func _configure_territory_visuals() -> void:
+	if _territory_visuals == null or not is_instance_valid(_territory_visuals):
+		_territory_visuals = TerritorySiteVisualLayer.new()
+		_territory_visuals.name = "TerritorySiteVisuals"
+		add_child(_territory_visuals)
+	_territory_visuals.sync_from_world(_world)
 
 
 ## Best-effort owner id for world signal payloads; null/freed/missing -> -1.
@@ -1766,6 +1786,7 @@ func _sync_initial_state() -> void:
 	_refresh_rally_marker()
 	if _carry_indicators != null:
 		_carry_indicators.refresh()
+	_configure_territory_visuals()
 	_refresh_minimap()
 
 
@@ -2176,6 +2197,9 @@ func _build_selection_context(
 		context["building_entity_id"] = entity_id
 		context["constructed"] = constructed
 		context["build_progress"] = clampf(float(primary.call("get_construction_progress")), 0.0, 1.0)
+	elif kind == &"unit" and _is_hero_entity(primary):
+		var progression: Dictionary = _hero_rpg_progression_for_player(owner_id)
+		context.merge(SkirmishHudFormat.build_hero_rpg_context(progression), true)
 	return context
 
 
@@ -2496,7 +2520,38 @@ func _unit_status_text(entity: Variant) -> String:
 	var converted_status: String = _converted_unit_status_text(entity)
 	if not converted_status.is_empty():
 		return "%s\n%s" % [status, converted_status]
+	if _is_hero_entity(entity):
+		var hero_lines: Array[String] = _hero_rpg_lines_for_player(int(entity.get("owner_player_id")))
+		if not hero_lines.is_empty():
+			status = "%s\n%s" % [status, "\n".join(hero_lines)]
 	return status
+
+
+func _is_hero_entity(entity: Variant) -> bool:
+	if entity == null or typeof(entity) != TYPE_OBJECT or not is_instance_valid(entity):
+		return false
+	if StringName(str(entity.call("get_entity_kind"))) != &"unit":
+		return false
+	if entity.has_method("has_meta") and bool(entity.call("has_meta", &"is_hero")):
+		return true
+	var definition: Variant = _entity_definition(entity)
+	if definition == null:
+		return false
+	var unit_id: StringName = StringName(str(definition.get("unit_id")))
+	return NationHeroCatalog.get_hero_definition(unit_id) != null
+
+
+func _hero_rpg_progression_for_player(player_id: int) -> Dictionary:
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_hero_progression"):
+		return {}
+	var raw: Variant = _world_call(&"get_hero_progression", [player_id])
+	return raw as Dictionary if raw is Dictionary else {}
+
+
+func _hero_rpg_lines_for_player(player_id: int) -> Array[String]:
+	return SkirmishHudFormat.format_hero_progression_lines(
+		_hero_rpg_progression_for_player(player_id)
+	)
 
 
 ## HUD line for an own selected Priest: "Convert — Ready" / "Convert — 7.4s" /

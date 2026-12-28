@@ -34,7 +34,7 @@ static func build_state(
 		var advancing: bool = world.is_advancing_age(player_id)
 		var research_id: StringName = world.get_active_research(player_id)
 		var researching: bool = String(research_id) != ""
-		players[player_id] = {
+		var player_entry: Dictionary = {
 			"wood": int(wallet.get("wood", 0)), "stone": int(wallet.get("stone", 0)),
 			"gold": int(wallet.get("gold", 0)), "food": int(wallet.get("food", 0)),
 			"age": world.get_current_age(player_id), "score": score,
@@ -48,6 +48,14 @@ static func build_state(
 			"research_progress": world.get_research_progress(player_id) if researching else 0.0,
 			"research_remaining": world.get_research_remaining(player_id) if researching else 0.0,
 		}
+		if world.has_method("get_hero_progression"):
+			var progression_raw: Variant = world.call("get_hero_progression", player_id)
+			if progression_raw is Dictionary and not (progression_raw as Dictionary).is_empty():
+				var progression: Dictionary = progression_raw as Dictionary
+				player_entry["hero_level"] = maxi(int(progression.get("level", 0)), 0)
+				player_entry["hero_xp"] = maxi(int(progression.get("xp", 0)), 0)
+				player_entry["hero_relic_id"] = StringName(str(progression.get("relic_id", &"")))
+		players[player_id] = player_entry
 		effective_players.append(player_id)
 	var entities: Dictionary = {}
 	var viewer_team: int = roster.get_team_id(viewer_slot) if viewer_slot > 0 else 0

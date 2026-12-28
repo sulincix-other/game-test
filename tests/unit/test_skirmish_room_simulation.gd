@@ -320,6 +320,9 @@ func test_event_codec_covers_every_type_and_rejects_malformed() -> void:
 		_event(21, &"livestock_owner_changed", {"sheep_id": 11, "previous_owner": 0, "new_owner": 2}),
 		_event(22, &"site_captured", {"site_id": &"site.keep", "owner_team": 2, "capturing_team": 2}),
 		_event(23, &"unit_converted", {"entity_id": 12, "from_owner": 2, "to_owner": 1}),
+		_event(24, &"hero_leveled_up", {"owner": 1, "level": 2}),
+		_event(25, &"relic_picked_up", {"owner": 1, "relic_id": &"relic.sunstone"}),
+		_event(26, &"relic_dropped", {"owner": 1, "relic_id": &"relic.sunstone"}),
 	]
 	var seen_types: Array[StringName] = []
 	for raw: Dictionary in valid:
@@ -362,6 +365,9 @@ func test_event_codec_covers_every_type_and_rejects_malformed() -> void:
 		_event(1, &"livestock_owner_changed", {"sheep_id": 11, "previous_owner": 0, "new_owner": 9}),
 		_event(1, &"site_captured", {"site_id": &"", "owner_team": 0, "capturing_team": 0}),
 		_event(1, &"unit_converted", {"entity_id": 12, "from_owner": 0, "to_owner": 1}),
+		_event(1, &"hero_leveled_up", {"owner": 1, "level": 0}),
+		_event(1, &"relic_picked_up", {"owner": 1, "relic_id": &""}),
+		_event(1, &"relic_dropped", {"owner": 0, "relic_id": &"relic.sunstone"}),
 	]
 	for raw: Variant in bad:
 		assert_true(SkirmishSnapshot.sanitize_event(raw).is_empty(), "should reject event %s" % str(raw))

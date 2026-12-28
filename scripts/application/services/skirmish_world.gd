@@ -73,6 +73,10 @@ signal hero_ranged_shot_fired(shot: Dictionary)
 signal hero_ranged_shot_resolved(shot: Dictionary)
 signal hero_skill_used(payload: Dictionary)
 signal hero_mount_changed(player_id: int, mounted: bool)
+signal hero_xp_changed(player_id: int, progression: Dictionary)
+signal hero_leveled_up(player_id: int, level: int, unlocked_abilities: Array[StringName])
+signal hero_relic_picked_up(player_id: int, relic_id: StringName, position: Vector3)
+signal hero_relic_dropped(player_id: int, relic_id: StringName, position: Vector3)
 ## Territory signals (P0-04); only emitted while territory is enabled.
 signal capture_site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int)
 signal capture_site_contested_changed(site_id: StringName, contested: bool)
@@ -264,6 +268,7 @@ var _production_service: SkirmishProductionService = null
 var _conversion_service: ConversionService = null
 var _hero_ranged_service: HeroRangedAttackService = null
 var _hero_skill_service: HeroSkillService = null
+var _hero_rpg_service: SkirmishHeroRpgService = null
 var _visibility_service: VisibilityService = VisibilityService.new()
 ## Territory controller (P0-04): disabled unless configure()/set_match_options()
 ## supplies territory keys. Legacy worlds keep the exact old four-key options.
@@ -381,6 +386,13 @@ func _init() -> void:
 	_hero_skill_service.configure(self)
 	_hero_skill_service.skill_used.connect(_on_hero_skill_used)
 	_hero_skill_service.mount_changed.connect(_on_hero_mount_changed)
+	_hero_rpg_service = SkirmishHeroRpgService.new()
+	_hero_rpg_service.configure(self)
+	_hero_rpg_service.hero_xp_changed.connect(_on_hero_rpg_xp_changed)
+	_hero_rpg_service.hero_leveled_up.connect(_on_hero_rpg_leveled_up)
+	_hero_rpg_service.relic_picked_up.connect(_on_hero_rpg_relic_picked_up)
+	_hero_rpg_service.relic_dropped.connect(_on_hero_rpg_relic_dropped)
+	_hero_rpg_service.relic_effects_changed.connect(_on_hero_rpg_relic_effects_changed)
 	_technology_definitions = SkirmishContentRegistry.get_technology_definitions()
 	_technology_service = TechnologyService.new()
 	_technology_service.name = "TechnologyService"
@@ -422,6 +434,8 @@ func configure(
 	_ship_passengers.clear()
 	_wall_breach_states.clear()
 	_fallen_heroes.clear()
+	if _hero_rpg_service != null:
+		_hero_rpg_service.reset()
 	set_match_options(match_options)
 	_player_nations.clear()
 	_nations_active = false
@@ -745,6 +759,8 @@ func start_match() -> void:
 		_hero_ranged_service.reset()
 	if _hero_skill_service != null:
 		_hero_skill_service.reset()
+	if _hero_rpg_service != null:
+		_hero_rpg_service.reset()
 	_income_accumulators.clear()
 	_food_income_accumulators.clear()
 	_unit_gold_income_accumulators.clear()
@@ -793,6 +809,7 @@ func start_match() -> void:
 		_emit_resources_changed(player_id)
 		_emit_population_changed(player_id)
 	_setup_territory()
+	_spawn_relic_pickups()
 	_setup_visibility()
 	_refresh_eliminations_and_victory()
 
@@ -1123,8 +1140,11 @@ func _resolve_building_stats_for(player_id: int, definition: BuildingDefinition)
 	var stats: Dictionary = SkirmishTechBonuses.resolve_building_stats(definition, get_effects(player_id))
 	if definition == null:
 		return stats
+	var relic_building_multiplier: float = 1.0
+	if _hero_rpg_service != null and _hero_rpg_service.has_player(player_id):
+		relic_building_multiplier = _hero_rpg_service.get_relic_multiplier(player_id, "building_health_multiplier")
 	stats["max_health"] = maxf(
-		float(stats.get("max_health", 0.0)) * get_nation_building_hp_multiplier(player_id),
+		float(stats.get("max_health", 0.0)) * get_nation_building_hp_multiplier(player_id) * relic_building_multiplier,
 		SkirmishTechBonuses.MIN_HEALTH
 	)
 	return stats
@@ -1485,6 +1505,10 @@ func _spawn_unit_with_definition(
 		SkirmishTechBonuses.get_multiplier(effects, "gather_rate_multiplier"),
 		SkirmishTechBonuses.get_multiplier(effects, "build_speed_multiplier")
 	)
+	if _hero_rpg_service != null and _hero_rpg_service.has_player(player_id):
+		unit.set_relic_move_speed_multiplier(
+			_hero_rpg_service.get_relic_multiplier(player_id, "move_speed_multiplier")
+		)
 	var spawn_spot: Vector3 = _resolve_unit_spawn_position(
 		_clamp_to_bounds(position, MOVE_BOUNDS_INSET), definition
 	)
@@ -1548,6 +1572,9 @@ func _spawn_nation_hero_at(player_id: int, spawn_position: Vector3) -> SkirmishU
 		return null
 	unit.set_meta(&"is_hero", true)
 	unit.set_meta(&"hero_id", hero_definition.hero_id)
+	if _hero_rpg_service != null:
+		_hero_rpg_service.register_hero(player_id, hero_definition)
+		_refresh_player_relic_effects(player_id)
 	_fallen_heroes.erase(player_id)
 	hero_spawned.emit(player_id, unit)
 	return unit
@@ -2231,7 +2258,10 @@ func _get_player_gold_income_multiplier(player_id: int) -> float:
 		if definition == null:
 			continue
 		best = maxf(best, SkirmishTechBonuses.get_gold_income_multiplier(definition))
-	return best * get_nation_gold_income_multiplier(player_id)
+	var relic_multiplier: float = 1.0
+	if _hero_rpg_service != null and _hero_rpg_service.has_player(player_id):
+		relic_multiplier = _hero_rpg_service.get_relic_multiplier(player_id, "gold_income_multiplier")
+	return best * get_nation_gold_income_multiplier(player_id) * relic_multiplier
 
 
 func get_population(player_id: int) -> Dictionary:
@@ -4348,6 +4378,8 @@ func advance(delta: float) -> void:
 		_hero_ranged_service.tick(delta)
 	if _hero_skill_service != null:
 		_hero_skill_service.tick(delta)
+	if _hero_rpg_service != null:
+		_hero_rpg_service.tick(delta)
 	if _conversion_service != null:
 		_conversion_service.advance(delta)
 	if not _is_match_live():
@@ -5153,6 +5185,10 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 			and source_unit.definition.damage_multiplier_vs_naval > 1.0
 		):
 			final_amount *= source_unit.definition.damage_multiplier_vs_naval
+	if source is SkirmishUnitEntity and attacker_owner > 0:
+		final_amount *= _get_hero_command_aura_damage_multiplier(
+			attacker_owner, source as SkirmishUnitEntity
+		)
 	var target_def: Variant = null
 	var target_id: int = 0
 	var target_kind: StringName = &"entity"
@@ -5176,6 +5212,17 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 			context["bonus_multiplier"] = morale_multiplier
 	var resolution: Dictionary = _combat_resolver.resolve_damage(attacker_def, target_def, final_amount, context)
 	var applied_amount: float = float(resolution.get("damage", 0.0))
+	if target is SkirmishUnitEntity:
+		var target_unit_for_armor: SkirmishUnitEntity = target as SkirmishUnitEntity
+		if _hero_rpg_service != null and _hero_rpg_service.has_player(target_unit_for_armor.owner_player_id):
+			applied_amount = HeroRpgRules.apply_relic_armor(
+				applied_amount,
+				_hero_rpg_service.get_relic_bonus(target_unit_for_armor.owner_player_id, "armor_multiplier")
+			)
+		if target_unit_for_armor.get_hero_armor_bonus() > 0.0:
+			applied_amount = HeroRpgRules.apply_hero_armor_bonus(
+				applied_amount, target_unit_for_armor.get_hero_armor_bonus()
+			)
 	if applied_amount <= 0.0 or not is_finite(applied_amount):
 		return
 	if target is ResourceNodeEntity:
@@ -5203,9 +5250,18 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 			_combat_resolver.mark_in_combat(attacker_id)
 		if target_kind == &"unit":
 			_combat_resolver.mark_in_combat(target_id)
+	var target_was_alive: bool = state.is_alive()
 	state.apply_damage(applied_amount)
 	var still_alive: bool = state.is_alive()
 	var health_after: float = state.get_current_health() if still_alive else 0.0
+	var hostile_hit: bool = (
+		attacker_owner > 0 and target_owner > 0 and attacker_owner != target_owner
+		and is_hostile(attacker_owner, target_owner)
+	)
+	if hostile_hit and source is SkirmishUnitEntity:
+		_apply_hero_lifesteal(source as SkirmishUnitEntity, applied_amount)
+	if hostile_hit and target_was_alive and not still_alive:
+		_award_hero_kill_xp(attacker_owner, target_owner, target_kind)
 	_emit_combat_hit(resolution, applied_amount, attacker_def, target_def, attacker_id, target_id, target_kind, target_owner, still_alive)
 	if target_kind == &"building":
 		_update_wall_breach_state(target as BuildingEntity, attacker_def)
@@ -7134,6 +7190,8 @@ func _on_unit_died(unit: SkirmishUnitEntity) -> void:
 		if is_heroes_enabled():
 			# No free automatic respawn: the hero waits for a paid Town Center recall.
 			_fallen_heroes[dead_hero_owner] = dead_hero_id
+			if _hero_rpg_service != null:
+				_hero_rpg_service.drop_hero_relics(dead_hero_owner, _ground_position(death_position))
 			_emit_feedback(
 				dead_hero_owner,
 				"%s has fallen — recall at the Town Center." % dead_hero_name,
@@ -7606,6 +7664,20 @@ func grant_territory_income(player_id: int, income: Dictionary) -> void:
 
 
 func _on_capture_site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int) -> void:
+	if (
+		_hero_rpg_service != null and is_heroes_enabled()
+		and owner_team > 0 and owner_team == capturing_team
+		and _is_match_live()
+	):
+		var team_players: Array[int] = []
+		for player_id: int in _active_player_ids:
+			if get_player_team(player_id) == owner_team:
+				team_players.append(player_id)
+		team_players.sort()
+		for player_id: int in team_players:
+			_hero_rpg_service.award_hero_xp(
+				player_id, HeroRpgRules.XP_SITE_CAPTURE, HeroRpgRules.SOURCE_SITE_CAPTURE
+			)
 	capture_site_owner_changed.emit(site_id, owner_team, capturing_team)
 
 
@@ -8138,6 +8210,331 @@ func _on_hero_skill_used(payload: Dictionary) -> void:
 
 func _on_hero_mount_changed(player_id: int, mounted: bool) -> void:
 	hero_mount_changed.emit(player_id, mounted)
+
+
+# --- Hero RPG progression & relics (server-authoritative) --------------------
+
+func get_hero_rpg_service() -> SkirmishHeroRpgService:
+	return _hero_rpg_service
+
+
+## Authoritative hero progression view for [param player_id] ({} without hero).
+func get_hero_progression(player_id: int) -> Dictionary:
+	if _hero_rpg_service == null:
+		return {}
+	return _hero_rpg_service.get_hero_progression(player_id)
+
+
+func get_hero_level(player_id: int) -> int:
+	if _hero_rpg_service == null:
+		return 0
+	return _hero_rpg_service.get_hero_level(player_id)
+
+
+## Equipped/owned relic view for [param player_id] ({} without hero).
+func get_hero_relic(player_id: int) -> Dictionary:
+	if _hero_rpg_service == null:
+		return {}
+	return _hero_rpg_service.get_hero_relic(player_id)
+
+
+## Human-readable effect summary for relic [param relic_id] ("" when unknown).
+func get_relic_effect_summary(relic_id: StringName) -> String:
+	if _hero_rpg_service == null:
+		return ""
+	return _hero_rpg_service.get_relic_effect_summary(relic_id)
+
+
+## Human-readable active relic summary for [param player_id]'s hero.
+func get_hero_relic_effect_summary(player_id: int) -> String:
+	var relic_view: Dictionary = get_hero_relic(player_id)
+	return str(relic_view.get("relic_summary", ""))
+
+
+## Deterministic read-only snapshot of active neutral relic pickups.
+func get_relic_pickups() -> Array[Dictionary]:
+	if _hero_rpg_service == null:
+		return []
+	return _hero_rpg_service.get_relic_pickups()
+
+
+## Validated relic pickup intent. See [SkirmishHeroRpgService.request_pickup_relic].
+func request_pickup_relic(player_id: int, entity_id: int, hero_id: int = 0) -> Dictionary:
+	if _hero_rpg_service == null:
+		return {
+			"ok": false, "reason": HeroRpgRules.REASON_HEROES_DISABLED,
+			"entity_id": entity_id, "relic_id": &"", "relic_name": "",
+			"relic_summary": "", "equipped": false, "slot_index": -1,
+			"position": Vector3.ZERO,
+		}
+	return _hero_rpg_service.request_pickup_relic(player_id, entity_id, hero_id)
+
+
+## Validated XP award. Only [HeroRpgRules.VALID_SOURCES] and living heroes.
+func award_hero_xp(player_id: int, amount: int, source: StringName) -> Dictionary:
+	if _hero_rpg_service == null:
+		return {
+			"ok": false, "reason": HeroRpgRules.REASON_HEROES_DISABLED,
+			"player_id": player_id, "hero_id": &"", "source": source,
+			"requested": amount, "gained": 0, "previous_level": 0, "level": 0,
+			"levels_gained": 0, "xp": 0, "xp_to_next": 0, "total_xp": 0,
+			"unlocked_abilities": [] as Array[StringName],
+		}
+	return _hero_rpg_service.award_hero_xp(player_id, amount, source)
+
+
+func award_objective_xp(player_id: int, amount: int = -1) -> Dictionary:
+	if _hero_rpg_service == null:
+		return {
+			"ok": false, "reason": HeroRpgRules.REASON_HEROES_DISABLED,
+			"player_id": player_id, "hero_id": &"", "source": HeroRpgRules.SOURCE_OBJECTIVE,
+			"requested": amount, "gained": 0, "previous_level": 0, "level": 0,
+			"levels_gained": 0, "xp": 0, "xp_to_next": 0, "total_xp": 0,
+			"unlocked_abilities": [] as Array[StringName],
+		}
+	return _hero_rpg_service.award_objective_xp(player_id, amount)
+
+
+## Command-aura view for [param player_id] ({} without a hero); the radius
+## already folds the Ancient Crown relic multiplier.
+func get_hero_command_aura(player_id: int) -> Dictionary:
+	if _hero_rpg_service == null or not _hero_rpg_service.has_player(player_id):
+		return {}
+	var modifiers: Dictionary = _hero_rpg_service.get_player_modifiers(player_id)
+	return {
+		"player_id": player_id,
+		"radius": float(modifiers.get("command_aura_radius", 0.0)),
+		"damage_multiplier": float(modifiers.get("command_aura_damage_multiplier", 1.0)),
+		"morale_bonus": float(modifiers.get("command_aura_morale_bonus", 0.0)),
+	}
+
+
+## Effective ranged reach for [param player_id]'s hero definition (authored
+## `ranged_range` plus the Storm Feather relic flat bonus in metres).
+func get_hero_effective_ranged_range(player_id: int, definition: HeroDefinition) -> float:
+	if definition == null:
+		return 0.0
+	var base_range: float = maxf(definition.ranged_range, 0.0)
+	if _hero_rpg_service == null or not _hero_rpg_service.has_player(player_id):
+		return base_range
+	return maxf(base_range + _hero_rpg_service.get_relic_bonus(player_id, "ranged_range_bonus"), 0.0)
+
+
+## Authoritative entity id allocator shared with relic pickups (pickups live in
+## the same id space as units/buildings but are not scene entities).
+func _allocate_pickup_entity_id() -> int:
+	var entity_id: int = _next_entity_id
+	_next_entity_id += 1
+	return entity_id
+
+
+func _on_hero_rpg_xp_changed(player_id: int, progression: Dictionary) -> void:
+	hero_xp_changed.emit(player_id, progression)
+
+
+func _on_hero_rpg_leveled_up(
+	player_id: int, level: int, unlocked_abilities: Array[StringName]
+) -> void:
+	var hero: SkirmishUnitEntity = get_hero_unit(player_id)
+	if hero != null:
+		_apply_hero_progression_to_unit(player_id, hero)
+	var hero_name: String = "Hero"
+	if hero != null:
+		hero_name = hero.get_display_name()
+	else:
+		var definition: HeroDefinition = get_player_hero_definition(player_id)
+		if definition != null and not definition.display_name.strip_edges().is_empty():
+			hero_name = definition.display_name
+	var message: String = "%s reached level %d." % [hero_name, level]
+	if not unlocked_abilities.is_empty():
+		var ability_names: Array[String] = []
+		for ability_id: StringName in unlocked_abilities:
+			ability_names.append(_hero_rpg_service.get_ability_display_name(ability_id))
+		if not ability_names.is_empty():
+			message += " Unlocked: %s." % ", ".join(ability_names)
+	_emit_feedback(player_id, message, false)
+	hero_leveled_up.emit(player_id, level, unlocked_abilities)
+
+
+func _on_hero_rpg_relic_picked_up(player_id: int, relic_id: StringName, _entity_id: int) -> void:
+	var relic: RelicDefinition = (
+		_hero_rpg_service.get_relic_definition(relic_id) if _hero_rpg_service != null else null
+	)
+	var relic_name: String = relic.display_name if relic != null else String(relic_id)
+	var summary: String = HeroRpgRules.summarize_bonuses(relic.get_bonuses()) if relic != null else ""
+	var message: String = "Relic equipped: %s." % relic_name
+	if not summary.is_empty():
+		message += " %s." % summary
+	_emit_feedback(player_id, message, false)
+	var position: Vector3 = Vector3.ZERO
+	var hero: SkirmishUnitEntity = get_hero_unit(player_id)
+	if hero != null:
+		position = hero.global_position
+	hero_relic_picked_up.emit(player_id, relic_id, position)
+
+
+func _on_hero_rpg_relic_dropped(
+	player_id: int, relic_id: StringName, _entity_id: int, position: Vector3
+) -> void:
+	var relic: RelicDefinition = (
+		_hero_rpg_service.get_relic_definition(relic_id) if _hero_rpg_service != null else null
+	)
+	var relic_name: String = relic.display_name if relic != null else String(relic_id)
+	_emit_feedback(player_id, "Relic dropped: %s." % relic_name, false)
+	hero_relic_dropped.emit(player_id, relic_id, position)
+
+
+func _on_hero_rpg_relic_effects_changed(player_id: int) -> void:
+	_refresh_player_relic_effects(player_id)
+
+
+func _refresh_player_relic_effects(player_id: int) -> void:
+	if _hero_rpg_service == null or not _hero_rpg_service.has_player(player_id):
+		return
+	var move_multiplier: float = _hero_rpg_service.get_relic_multiplier(player_id, "move_speed_multiplier")
+	for unit: SkirmishUnitEntity in get_units(player_id):
+		if unit == null or not is_instance_valid(unit):
+			continue
+		if unit.has_method("set_relic_move_speed_multiplier"):
+			unit.set_relic_move_speed_multiplier(move_multiplier)
+	var hero: SkirmishUnitEntity = get_hero_unit(player_id)
+	if hero != null:
+		_apply_hero_progression_to_unit(player_id, hero)
+	for building: BuildingEntity in get_buildings(player_id):
+		if building == null or not is_instance_valid(building) or building.definition == null:
+			continue
+		building.apply_resolved_stats(_resolve_building_stats_for(player_id, building.definition))
+
+
+func _apply_hero_progression_to_unit(player_id: int, unit: SkirmishUnitEntity) -> void:
+	if _hero_rpg_service == null or unit == null or not is_instance_valid(unit) or not unit.is_alive():
+		return
+	var progression: Dictionary = _hero_rpg_service.get_hero_progression(player_id)
+	if progression.is_empty():
+		return
+	var bonuses: Dictionary = progression.get("stat_bonuses", {}) as Dictionary
+	unit.set_hero_level_bonuses(
+		float(bonuses.get("max_health_bonus", 0.0)),
+		float(bonuses.get("attack_damage_bonus", 0.0)),
+		float(bonuses.get("armor_bonus", 0.0))
+	)
+
+
+func _spawn_relic_pickups() -> void:
+	if not is_heroes_enabled() or _hero_rpg_service == null:
+		return
+	var spawn_points: Array[Vector3] = []
+	for player_id: int in _active_player_ids:
+		var spawn: Vector3 = _spawn_position_for_player(player_id)
+		spawn_points.append(spawn)
+		spawn_points.append(spawn + HERO_SPAWN_OFFSET)
+	var used_positions: Array[Vector3] = []
+	var index: int = 0
+	for relic_id: StringName in _hero_rpg_service.get_unowned_relic_ids():
+		var spot: Vector3 = _find_relic_pickup_position(index, spawn_points, used_positions)
+		if spot == Vector3.INF:
+			continue
+		var pickup_id: int = _hero_rpg_service.spawn_relic_pickup(relic_id, spot)
+		if pickup_id > 0:
+			used_positions.append(spot)
+			index += 1
+
+
+## Deterministic dry-land relic placement inside the playable bounds, keeping
+## clear of spawns, water, static blockers and other pickups.
+func _find_relic_pickup_position(
+	index: int, spawn_points: Array[Vector3], used_positions: Array[Vector3]
+) -> Vector3:
+	var bounds: Rect2 = get_bounds()
+	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		return Vector3.INF
+	var center: Vector2 = bounds.get_center()
+	var half: Vector2 = bounds.size * 0.5
+	var inner: Rect2 = bounds.grow(-1.5)
+	var ring_fractions: Array[float] = [0.42, 0.58, 0.28, 0.70, 0.20, 0.50, 0.34, 0.64, 0.76, 0.14]
+	for fraction: float in ring_fractions:
+		for step: int in range(24):
+			var angle: float = TAU * (float(step) / 24.0 + float(index) * 0.137)
+			var x: float = center.x + cos(angle) * half.x * fraction
+			var z: float = center.y + sin(angle) * half.y * fraction
+			if _is_relic_spot_free(Vector2(x, z), inner, spawn_points, used_positions):
+				return Vector3(x, _ground_height_at(x, z), z)
+	for attempt: int in range(160):
+		var grid_index: int = (attempt + index * 17) % 160
+		var gx: float = bounds.position.x + (float(grid_index % 16) + 0.5) / 16.0 * bounds.size.x
+		var gz: float = bounds.position.y + (float(grid_index / 16) + 0.5) / 10.0 * bounds.size.y
+		if _is_relic_spot_free(Vector2(gx, gz), inner, spawn_points, used_positions):
+			return Vector3(gx, _ground_height_at(gx, gz), gz)
+	return Vector3.INF
+
+
+func _is_relic_spot_free(
+	point: Vector2, inner: Rect2, spawn_points: Array[Vector3], used_positions: Array[Vector3]
+) -> bool:
+	if not inner.has_point(point):
+		return false
+	if is_water_position(point.x, point.y, 0.45):
+		return false
+	if is_position_blocked_for_unit(point.x, point.y, 1.1, &"land"):
+		return false
+	for spawn: Vector3 in spawn_points:
+		if Vector2(spawn.x - point.x, spawn.z - point.y).length() < HeroRpgRules.PICKUP_MIN_SPAWN_DISTANCE:
+			return false
+	for used: Vector3 in used_positions:
+		if Vector2(used.x - point.x, used.z - point.y).length() < HeroRpgRules.PICKUP_MIN_SPACING:
+			return false
+	return true
+
+
+func _get_hero_command_aura_damage_multiplier(
+	player_id: int, source_unit: SkirmishUnitEntity
+) -> float:
+	if _hero_rpg_service == null or not _hero_rpg_service.has_player(player_id):
+		return 1.0
+	if source_unit == null or not is_instance_valid(source_unit):
+		return 1.0
+	var hero: SkirmishUnitEntity = get_hero_unit(player_id)
+	if hero == null or hero.entity_id == source_unit.entity_id:
+		return 1.0
+	var modifiers: Dictionary = _hero_rpg_service.get_player_modifiers(player_id)
+	var radius: float = float(modifiers.get("command_aura_radius", 0.0))
+	if radius <= 0.0:
+		return 1.0
+	if _planar_distance_xz(source_unit.global_position, hero.global_position) > radius:
+		return 1.0
+	var multiplier: float = float(modifiers.get("command_aura_damage_multiplier", 1.0))
+	return multiplier if is_finite(multiplier) and multiplier > 0.0 else 1.0
+
+
+func _apply_hero_lifesteal(source_unit: SkirmishUnitEntity, applied_damage: float) -> void:
+	if source_unit == null or not is_instance_valid(source_unit) or not source_unit.is_alive():
+		return
+	if not is_hero_unit(source_unit) or _hero_rpg_service == null:
+		return
+	var owner_id: int = source_unit.owner_player_id
+	if not _hero_rpg_service.has_player(owner_id):
+		return
+	var fraction: float = _hero_rpg_service.get_relic_bonus(owner_id, "lifesteal_fraction")
+	if fraction <= 0.0 or not is_finite(fraction):
+		return
+	var state: UnitState = source_unit.get_state()
+	if state != null and state.is_alive():
+		state.heal(applied_damage * fraction)
+
+
+func _award_hero_kill_xp(attacker_owner: int, target_owner: int, target_kind: StringName) -> void:
+	if _hero_rpg_service == null or attacker_owner <= 0 or target_owner <= 0:
+		return
+	if attacker_owner == target_owner or not is_hostile(attacker_owner, target_owner):
+		return
+	if target_kind == &"unit":
+		_hero_rpg_service.award_hero_xp(
+			attacker_owner, HeroRpgRules.XP_KILL_UNIT, HeroRpgRules.SOURCE_KILL_UNIT
+		)
+	elif target_kind == &"building":
+		_hero_rpg_service.award_hero_xp(
+			attacker_owner, HeroRpgRules.XP_KILL_BUILDING, HeroRpgRules.SOURCE_KILL_BUILDING
+		)
 
 
 # --- Query / math helpers ---------------------------------------------------

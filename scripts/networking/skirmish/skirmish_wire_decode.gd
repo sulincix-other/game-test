@@ -172,6 +172,9 @@ static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_stat
 		var meta_result: bool = _read_player_meta(reader, table, players)
 		if not meta_result:
 			return _decode_fail(&"bad_player_meta")
+	if bool(meta.get("hero_rpg", false)):
+		if not _read_hero_rpg_meta(reader, table, players):
+			return _decode_fail(&"bad_hero_rpg")
 	if reader.pos < 0 or reader.remaining() != 0:
 		return _decode_fail(&"trailing_bytes")
 	var client_entities: Dictionary = {}
@@ -424,6 +427,40 @@ static func _read_player_meta(reader: SkirmishWire.ByteReader, table: Array, pla
 	return true
 
 
+static func _read_hero_rpg_meta(
+	reader: SkirmishWire.ByteReader, table: Array, players: Dictionary
+) -> bool:
+	var count: int = reader.read_u8()
+	if count < 0 or count > SkirmishWire.MAX_PLAYERS:
+		return false
+	var seen: Dictionary = {}
+	for _index: int in range(count):
+		var pid: int = reader.read_u8()
+		var level: int = reader.read_u8()
+		var xp: int = reader.read_varint()
+		var relic_index: int = reader.read_u8()
+		if reader.pos < 0 or pid < 1 or pid > SkirmishWire.MAX_PLAYERS \
+				or seen.has(pid) or not players.has(pid):
+			return false
+		if level < 0 or level > SkirmishWire.MAX_HERO_LEVEL:
+			return false
+		if xp < 0 or xp > SkirmishWire.MAX_STAT:
+			return false
+		if relic_index < 0 or relic_index > table.size():
+			return false
+		var entry: Dictionary = players[pid] as Dictionary
+		entry["hero_level"] = level
+		entry["hero_xp"] = xp
+		entry["hero_relic_id"] = &""
+		if relic_index > 0:
+			var relic_text: String = _table_text(table, relic_index - 1)
+			if relic_text.is_empty():
+				return false
+			entry["hero_relic_id"] = StringName(relic_text)
+		seen[pid] = true
+	return true
+
+
 static func _read_resource(reader: SkirmishWire.ByteReader) -> Variant:
 	var nid: int = reader.read_varint()
 	var kind_code: int = reader.read_u8()
@@ -509,6 +546,9 @@ static func _players_to_client(players: Dictionary) -> Dictionary:
 			"research_id": entry.get("research_id", &"") as StringName,
 			"research_progress": float(entry.get("research_progress", 0.0)),
 			"research_remaining": float(entry.get("research_remaining", 0.0)),
+			"hero_level": int(entry.get("hero_level", 0)),
+			"hero_xp": int(entry.get("hero_xp", 0)),
+			"hero_relic_id": entry.get("hero_relic_id", &"") as StringName,
 		}
 	return result
 

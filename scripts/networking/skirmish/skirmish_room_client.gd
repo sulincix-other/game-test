@@ -396,7 +396,46 @@ func get_player_economy_state(player_id: int) -> Dictionary:
 	entry["research_id"] = raw.get("research_id", &"") as StringName
 	entry["research_progress"] = float(raw.get("research_progress", 0.0))
 	entry["research_remaining"] = float(raw.get("research_remaining", 0.0))
+	entry["hero_level"] = int(raw.get("hero_level", 0))
+	entry["hero_xp"] = int(raw.get("hero_xp", 0))
+	entry["hero_relic_id"] = raw.get("hero_relic_id", &"") as StringName
 	return entry
+
+
+## Snapshot-backed hero RPG progression for [param player_id]. Legacy frames
+## without hero fields and players without a hero return `{}`. The XP curve
+## uses the shared default curve (all authored heroes use base 100, x1.35,
+## max level 10); NetworkHudWorld enriches it with the player's hero definition.
+func get_hero_progression(player_id: int) -> Dictionary:
+	var players: Dictionary = _last_snapshot.get("players", {}) as Dictionary
+	if not players.has(player_id):
+		return {}
+	var raw: Dictionary = players[player_id] as Dictionary
+	var level: int = int(raw.get("hero_level", 0))
+	var relic_id: StringName = raw.get("hero_relic_id", &"") as StringName
+	if level <= 0 and relic_id == &"":
+		return {}
+	var safe_level: int = maxi(level, 1)
+	var xp: int = maxi(int(raw.get("hero_xp", 0)), 0)
+	var max_level: int = HeroProgression.get_max_level_for(null)
+	var xp_to_next: int = HeroProgression.get_xp_to_next_for_level(safe_level, null)
+	var is_max: bool = xp_to_next <= 0 or safe_level >= max_level
+	var progress: float = 1.0
+	if not is_max and xp_to_next > 0:
+		progress = clampf(float(xp) / float(xp_to_next), 0.0, 1.0)
+	var total_xp: int = HeroProgression.get_cumulative_xp_for(safe_level, null) + xp
+	return {
+		"player_id": player_id,
+		"level": safe_level,
+		"xp": xp,
+		"xp_to_next": xp_to_next,
+		"xp_progress": progress,
+		"max_level": max_level,
+		"total_xp": total_xp,
+		"is_max_level": is_max,
+		"relic_id": relic_id,
+		"stat_bonuses": HeroProgression.get_level_bonuses_for(safe_level, null),
+	}
 
 
 func get_population_state(player_id: int) -> Dictionary:

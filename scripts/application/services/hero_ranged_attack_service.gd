@@ -55,6 +55,17 @@ static func build_failure_result(reason: StringName, cooldown_remaining: float =
 	}
 
 
+## Effective ranged reach: authored definition range plus any world-provided
+## relic bonus (Storm Feather). Legacy/stub worlds without the hook use the base.
+func _effective_ranged_range(player_id: int, definition: HeroDefinition) -> float:
+	var base_range: float = definition.ranged_range if definition != null else 0.0
+	if _world != null and is_instance_valid(_world) and _world.has_method("get_hero_effective_ranged_range"):
+		var raw: Variant = _world.call("get_hero_effective_ranged_range", player_id, definition)
+		if (raw is float or raw is int) and is_finite(float(raw)):
+			return maxf(float(raw), 0.0)
+	return maxf(base_range, 0.0)
+
+
 # --- Requests ---------------------------------------------------------------
 
 ## Validates and starts one aimed shot for [param player_id]'s hero.
@@ -72,6 +83,7 @@ func request_fire(
 	var definition: HeroDefinition = _resolve_hero_definition(player_id, hero)
 	if not SkirmishHeroRangedRules.is_ranged_enabled(definition):
 		return build_failure_result(SkirmishHeroRangedRules.REASON_RANGED_DISABLED)
+	var max_range: float = _effective_ranged_range(player_id, definition)
 	var remaining: float = get_cooldown_remaining(hero_entity_id)
 	if not SkirmishHeroRangedRules.is_ready(remaining):
 		return build_failure_result(SkirmishHeroRangedRules.REASON_COOLDOWN, remaining)
@@ -90,10 +102,10 @@ func request_fire(
 	if exact:
 		var requested: float = SkirmishHeroRangedRules.planar_distance(origin, origin + aim_direction)
 		impact_point = SkirmishHeroRangedRules.reconstruct_aim_point(
-			origin, aim_direction, aim_distance, definition.ranged_range
+			origin, aim_direction, aim_distance, max_range
 		)
-		clamped_range = requested > definition.ranged_range + 0.001
-		var target_id: int = _select_crosshair_target(player_id, impact_point, definition.ranged_range, origin)
+		clamped_range = requested > max_range + 0.001
+		var target_id: int = _select_crosshair_target(player_id, impact_point, max_range, origin)
 		if target_id > 0:
 			target_entity_id = target_id
 			hit_kind = &"entity"
@@ -115,7 +127,7 @@ func request_fire(
 				impact_point = SkirmishHeroRangedRules.compute_target_impact(target_node.global_position, height)
 		else:
 			var distance: float = SkirmishHeroRangedRules.sanitize_aim_distance(
-				aim_distance, definition.ranged_range
+				aim_distance, max_range
 			)
 			var down_range_origin := Vector3(origin.x, shot_origin.y, origin.z)
 			impact_point = SkirmishHeroRangedRules.compute_miss_impact(down_range_origin, aim, distance)
@@ -163,7 +175,7 @@ func request_fire(
 		"launch_angle_degrees": float(ballistics.get("launch_angle_degrees", 0.0)),
 		"arc_height": float(ballistics.get("arc_height", 0.0)),
 		"apex_height": float(ballistics.get("apex_height", 0.0)),
-		"travel_time": travel_time, "max_range": definition.ranged_range,
+		"travel_time": travel_time, "max_range": max_range,
 		"aim_distance": SkirmishHeroRangedRules.planar_distance(origin, impact_point),
 		"clamped_range": clamped_range, "exact_aim": exact, "hit_kind": hit_kind,
 		"elapsed": 0.0, "hit": target_entity_id > 0, "resolved": false,
@@ -180,7 +192,7 @@ func request_fire(
 		"hit_kind": hit_kind, "clamped_range": clamped_range, "exact_aim": exact,
 		"launch_velocity": shot["launch_velocity"], "gravity": shot["gravity"],
 		"launch_angle_degrees": shot["launch_angle_degrees"], "arc_height": shot["arc_height"],
-		"speed": definition.ranged_projectile_speed, "max_range": definition.ranged_range,
+		"speed": definition.ranged_projectile_speed, "max_range": max_range,
 		"aim_distance": shot["aim_distance"],
 	}
 
@@ -218,11 +230,12 @@ func _select_target(
 	player_id: int, hero: SkirmishUnitEntity, origin: Vector3, aim: Vector3,
 	definition: HeroDefinition, aim_distance: float = -1.0
 ) -> int:
+	var max_range: float = _effective_ranged_range(player_id, definition)
 	if SkirmishHeroRangedRules.is_exact_aim_intent(aim, aim_distance):
 		var point: Vector3 = SkirmishHeroRangedRules.reconstruct_aim_point(
-			origin, aim, aim_distance, definition.ranged_range
+			origin, aim, aim_distance, max_range
 		)
-		return _select_crosshair_target(player_id, point, definition.ranged_range, origin)
+		return _select_crosshair_target(player_id, point, max_range, origin)
 	var candidates: Array[Dictionary] = []
 	for entity: Node3D in _collect_hostile_entities(player_id):
 		if entity == hero or not is_instance_valid(entity):
@@ -237,7 +250,7 @@ func _select_target(
 			"radius": _get_target_radius(entity),
 		})
 	return SkirmishHeroRangedRules.select_line_target(
-		candidates, origin, aim, definition.ranged_range
+		candidates, origin, aim, max_range
 	)
 
 

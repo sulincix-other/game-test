@@ -38,6 +38,7 @@ var _chat: NetworkMatchChat = null
 var _menu: NetworkMatchMenu = null
 var _hud_glue: NetworkMatchHudGlue = null
 var _flow: NetworkMatchFlow = null
+var _audio: NetworkMatchAudioController = null
 
 var _session_active: bool = false
 var _match_over: bool = false
@@ -94,6 +95,10 @@ func _ready() -> void:
 	_flow.setup(self)
 	_setup_hud()
 	_connect_signals()
+	_audio = NetworkMatchAudioController.new()
+	_audio.name = NetworkMatchAudioController.NODE_NAME
+	add_child(_audio)
+	_audio.setup(self)
 	_start_from_connection_state()
 
 
@@ -481,7 +486,8 @@ func _event_category(event: Dictionary) -> StringName:
 	var event_type: StringName = event.get("type", &"") as StringName
 	if event_type == &"hero_skill_used":
 		return &"ability"
-	if event_type == &"hero_spawned" or event_type == &"hero_died" or event_type == &"hero_mount_changed":
+	if event_type == &"hero_spawned" or event_type == &"hero_died" or event_type == &"hero_mount_changed" \
+			or event_type == &"hero_leveled_up" or event_type == &"relic_picked_up" or event_type == &"relic_dropped":
 		return &"hero"
 	if event_type == &"unit_trained" or event_type == &"unit_converted" or event_type == &"entity_removed":
 		return &"army"
@@ -826,6 +832,10 @@ func get_reconnect_overlay() -> ReconnectOverlay:
 
 func get_flow() -> NetworkMatchFlow:
 	return _flow
+
+
+func get_audio_controller() -> NetworkMatchAudioController:
+	return _audio
 
 
 func is_shutting_down() -> bool:

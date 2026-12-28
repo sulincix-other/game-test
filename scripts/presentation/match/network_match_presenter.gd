@@ -4,14 +4,12 @@ extends Node3D
 ##
 ## Owns: deterministic local map generation from room settings (identical call
 ## to the server's [SkirmishRoomSimulation]), [NetworkEntityView] instances for
-## mirrored units/buildings, lightweight resource-node and capture-site markers,
-## screen-space picking, selection rings and interpolation application.
+## mirrored units/buildings, lightweight resource nodes, capture-site Claim
+## Spire landmarks/rings/progress via [TerritorySiteVisualLayer], screen-space
+## picking, selection rings and interpolation application.
 ## It renders ONLY what the mirror contains: fog/interest filtering already
 ## happened on the server before serialization.
 
-const SITE_RING_RADIUS: float = 3.2
-const SITE_RING_THICKNESS: float = 0.28
-const SITE_RING_HEIGHT: float = 0.08
 const UNIT_PICK_HEIGHT: float = 0.9
 const BUILDING_PICK_HEIGHT: float = 1.2
 const RESOURCE_PICK_HEIGHT: float = 0.8
@@ -29,7 +27,7 @@ var _resource_root: Node3D = null
 var _site_root: Node3D = null
 var _views: Dictionary = {}
 var _resource_views: Dictionary = {}
-var _site_views: Dictionary = {}
+var _territory_visuals: TerritorySiteVisualLayer = null
 var _selected_ids: Dictionary = {}
 var _selected_livestock: Dictionary = {}
 var _render_positions: Dictionary = {}
@@ -247,62 +245,21 @@ func _sync_resources() -> void:
 
 
 func _sync_sites() -> void:
-	var live: Dictionary = {}
-	for site: Dictionary in _mirror.get_sites():
-		var site_key: String = String(site.get("site_id", ""))
-		if site_key.is_empty():
-			continue
-		live[site_key] = true
-		var marker: MeshInstance3D = _site_views.get(site_key, null) as MeshInstance3D
-		if marker == null:
-			marker = _make_site_marker()
-			_site_root.add_child(marker)
-			marker.position = Vector3(float(site.get("x", 0.0)), _site_ground_y(float(site.get("x", 0.0)), float(site.get("z", 0.0))) + SITE_RING_HEIGHT, float(site.get("z", 0.0)))
-			_site_views[site_key] = marker
-		var team_id: int = int(site.get("owner_team", 0))
-		if team_id <= 0:
-			team_id = int(site.get("capturing_team", 0))
-		var color: Color = _team_color_for_team(team_id) if team_id > 0 else Color(0.82, 0.78, 0.62, 0.85)
-		var material: StandardMaterial3D = marker.material_override as StandardMaterial3D
-		if material != null:
-			material.albedo_color = color
-			material.emission = color * 0.6
-		var progress: float = clampf(float(site.get("progress", 0.0)), 0.0, 1.0)
-		var pulse: float = 1.0 + 0.12 * progress
-		marker.scale = Vector3(pulse, 1.0, pulse)
-	for raw_key: Variant in _site_views.keys():
-		var key: String = String(raw_key)
-		if live.has(key):
-			continue
-		var stale_marker: MeshInstance3D = _site_views[raw_key] as MeshInstance3D
-		_site_views.erase(raw_key)
-		if stale_marker != null and is_instance_valid(stale_marker):
-			stale_marker.queue_free()
-
-
-func _make_site_marker() -> MeshInstance3D:
-	var torus := TorusMesh.new()
-	torus.inner_radius = SITE_RING_RADIUS - SITE_RING_THICKNESS
-	torus.outer_radius = SITE_RING_RADIUS
-	torus.rings = 32
-	torus.ring_segments = 6
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.82, 0.78, 0.62, 0.9)
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.emission_enabled = true
-	material.emission = material.albedo_color * 0.5
-	var marker := MeshInstance3D.new()
-	marker.name = "SiteMarker"
-	marker.mesh = torus
-	marker.material_override = material
-	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return marker
+	if _territory_visuals == null or not is_instance_valid(_territory_visuals):
+		if _site_root == null:
+			return
+		_territory_visuals = TerritorySiteVisualLayer.new()
+		_territory_visuals.name = "TerritorySiteVisuals"
+		_site_root.add_child(_territory_visuals)
+	_territory_visuals.sync_from_mirror(_mirror, Callable(self, "_site_ground_y"))
 
 
 ## Advances view transforms by sampling the mirror's interpolation buffer.
 func advance(delta: float) -> void:
 	if _mirror == null:
 		return
+	if _territory_visuals != null and is_instance_valid(_territory_visuals):
+		_territory_visuals.advance(delta)
 	for raw_id: Variant in _views.keys():
 		var entity_id: int = int(raw_id)
 		var view: NetworkEntityView = _views[raw_id] as NetworkEntityView
@@ -357,11 +314,8 @@ func clear_views() -> void:
 		if resource_view != null and is_instance_valid(resource_view):
 			resource_view.queue_free()
 	_resource_views.clear()
-	for raw_key: Variant in _site_views.keys():
-		var marker: MeshInstance3D = _site_views[raw_key] as MeshInstance3D
-		if marker != null and is_instance_valid(marker):
-			marker.queue_free()
-	_site_views.clear()
+	if _territory_visuals != null and is_instance_valid(_territory_visuals):
+		_territory_visuals.clear()
 	_render_positions.clear()
 	_snapshot_yaws.clear()
 	_selected_ids.clear()
@@ -461,7 +415,14 @@ func get_resource_view_count() -> int:
 
 
 func get_site_view_count() -> int:
-	return _site_views.size()
+	if _territory_visuals == null or not is_instance_valid(_territory_visuals):
+		return 0
+	return _territory_visuals.get_site_visual_count()
+
+
+## Capture-site landmark/ring/progress layer mirrored from the room snapshot.
+func get_territory_visuals() -> TerritorySiteVisualLayer:
+	return _territory_visuals
 
 
 func get_resource_view(node_id: int) -> NetworkEntityView:

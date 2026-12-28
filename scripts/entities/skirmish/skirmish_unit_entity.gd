@@ -51,6 +51,12 @@ var _economy_gather_multiplier: float = 1.0
 var _economy_build_multiplier: float = 1.0
 ## Hero skill (Warhorse) movement multiplier; 1.0 for every unmounted unit.
 var _mount_speed_multiplier: float = 1.0
+## Relic army speed multiplier (Wolf Totem); 1.0 without an equipped relic.
+var _relic_move_speed_multiplier: float = 1.0
+## Hero RPG level bonuses applied on top of resolved definition/tech stats.
+var _hero_level_max_health_bonus: float = 0.0
+var _hero_level_attack_damage_bonus: float = 0.0
+var _hero_armor_bonus: float = 0.0
 var _movement_blocker: Callable = Callable()
 var _movement_blocked: bool = false
 var _step_blocked: bool = false
@@ -139,7 +145,7 @@ func get_move_speed() -> float:
 	if _resolved_stats.has("move_speed"):
 		base_speed = float(_resolved_stats["move_speed"])
 	return base_speed * LivestockRules.get_carry_speed_multiplier(is_carrying_sheep()) \
-		* _mount_speed_multiplier
+		* _mount_speed_multiplier * _relic_move_speed_multiplier
 
 
 ## Sets the mount speed multiplier (sanitized to 1.0..3.0; invalid values
@@ -158,11 +164,55 @@ func get_mount_speed_multiplier() -> float:
 	return _mount_speed_multiplier
 
 
-## Effective attack damage used by the world combat tick.
+## Sets the relic army speed multiplier (sanitized to 0.5..2.0; invalid = 1.0).
+func set_relic_move_speed_multiplier(multiplier: float) -> void:
+	var sanitized: float = 1.0
+	if is_finite(multiplier) and multiplier > 0.0:
+		sanitized = clampf(multiplier, 0.5, 2.0)
+	_relic_move_speed_multiplier = sanitized
+
+
+## Current relic move speed multiplier (1.0 without a relic).
+func get_relic_move_speed_multiplier() -> float:
+	return _relic_move_speed_multiplier
+
+
+## Applies hero RPG level bonuses. Growing max health adds the same delta to
+## current health (preserves damage taken, never a free full heal); negative
+## or non-finite values are sanitized to 0.
+func set_hero_level_bonuses(max_health_bonus: float, attack_damage_bonus: float, armor_bonus: float) -> void:
+	var safe_hp: float = maxf(max_health_bonus, 0.0) if is_finite(max_health_bonus) else 0.0
+	var safe_damage: float = maxf(attack_damage_bonus, 0.0) if is_finite(attack_damage_bonus) else 0.0
+	var safe_armor: float = maxf(armor_bonus, 0.0) if is_finite(armor_bonus) else 0.0
+	_hero_level_max_health_bonus = safe_hp
+	_hero_level_attack_damage_bonus = safe_damage
+	_hero_armor_bonus = safe_armor
+	if _state != null and is_alive():
+		var target_max: float = maxf(_base_max_health() + _hero_level_max_health_bonus, 1.0)
+		_state.apply_max_health_change(target_max, true)
+
+
+func get_hero_level_bonuses() -> Dictionary:
+	return {
+		"max_health_bonus": _hero_level_max_health_bonus,
+		"attack_damage_bonus": _hero_level_attack_damage_bonus,
+		"armor_bonus": _hero_armor_bonus,
+	}
+
+
+func get_hero_armor_bonus() -> float:
+	return _hero_armor_bonus
+
+
+## Effective attack damage used by the world combat tick (resolved stats plus
+## hero RPG level damage bonus).
 func get_attack_damage() -> float:
-	if _resolved_stats.has("attack_damage"):
-		return float(_resolved_stats["attack_damage"])
-	return definition.attack_damage if definition != null else 0.0
+	var base_damage: float = (
+		float(_resolved_stats["attack_damage"])
+		if _resolved_stats.has("attack_damage")
+		else (definition.attack_damage if definition != null else 0.0)
+	)
+	return base_damage + _hero_level_attack_damage_bonus
 
 
 ## Effective attack range used by the world combat tick.
@@ -199,7 +249,7 @@ func apply_resolved_stats(stats: Dictionary) -> void:
 	_resolved_stats = _sanitize_resolved_stats(stats)
 	if _state == null or not is_alive():
 		return
-	_state.rescale_max_health(_base_max_health(), true)
+	_state.rescale_max_health(_base_max_health() + _hero_level_max_health_bonus, true)
 
 
 func _base_max_health() -> float:

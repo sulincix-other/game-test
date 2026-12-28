@@ -2136,6 +2136,11 @@ func _build_header() -> Dictionary:
 			hp_current = legacy_numbers[0]
 			hp_max = legacy_numbers[1]
 	var show_hp: bool = hp_max > 0.0
+	var header_status: String = SkirmishHudFormat.first_line(status, 64)
+	if int(ctx.get("hero_level", 0)) > 0:
+		var compact: String = str(ctx.get("hero_rpg_compact", "")).strip_edges()
+		if not compact.is_empty():
+			header_status = compact
 	return {
 		"icon_key": icon_key,
 		"kicker": kicker,
@@ -2144,7 +2149,7 @@ func _build_header() -> Dictionary:
 		"hp_max": hp_max,
 		"hp_text": hp_text,
 		"show_hp": show_hp,
-		"status": SkirmishHudFormat.first_line(status, 64),
+		"status": header_status,
 		"status_tooltip": status,
 		"show_focus": _selection_present,
 	}
@@ -3272,6 +3277,23 @@ func _fill_hero_skills_tab(view: Dictionary, skills: Array[Dictionary]) -> Dicti
 	var summary: String = "%d/%d skills ready" % [ready_count, skills.size()]
 	if mounted:
 		summary += " · Mounted"
+	var ctx: Dictionary = _selection_ctx
+	var rpg_compact: String = str(ctx.get("hero_rpg_compact", "")).strip_edges()
+	var relic_text: String = str(ctx.get("hero_relic_text", "")).strip_edges()
+	var rpg_text: String = str(ctx.get("hero_rpg_text", "")).strip_edges()
+	var hint_text: String = "Nation hero abilities"
+	var status_text: String = summary
+	var status_tooltip: String = summary
+	if not rpg_compact.is_empty():
+		status_text = "%s · %s" % [summary, rpg_compact]
+		status_tooltip = status_text
+		hint_text = rpg_compact
+		if not relic_text.is_empty():
+			hint_text = "%s\n%s" % [rpg_compact, relic_text]
+			status_tooltip = "%s\n%s" % [status_text, relic_text]
+		if not rpg_text.is_empty():
+			hint_text = rpg_text
+			status_tooltip = "%s\n%s" % [status_text, rpg_text]
 	_hero_skill_refresh_signature = _hero_skill_signature(skills, mounted)
 	view["mode"] = "grid"
 	view["tiles"] = tiles
@@ -3281,11 +3303,12 @@ func _fill_hero_skills_tab(view: Dictionary, skills: Array[Dictionary]) -> Dicti
 	]
 	view["detail"] = {
 		"title": "Hero Skills", "cost": {}, "state": summary,
-		"hint": "Nation hero abilities",
+		"hint": hint_text,
 	}
 	view["status"] = {
 		"icon_key": &"action.hero", "progress": -1.0,
-		"text": SkirmishHudFormat.first_line(summary, 36), "tooltip": summary,
+		"text": SkirmishHudFormat.first_line(status_text, 36),
+		"tooltip": status_tooltip,
 		"emphasis": ready_count > 0,
 	}
 	return view
@@ -4499,6 +4522,19 @@ func open_selection_inspect() -> bool:
 	var target: Dictionary = _resolve_selection_inspect_target()
 	if target.is_empty():
 		return false
+	return open_inspect(target)
+
+
+## Opens the inspect page for relic [param relic_id]; an optional pickup/loot
+## dictionary adds its current site status to the page.
+func open_relic_inspect(relic_id: StringName, pickup: Dictionary = {}) -> bool:
+	if relic_id == &"":
+		return false
+	var target: Dictionary = {
+		"kind": &"relic", "id": String(relic_id), "icon_key": &"action.hero",
+	}
+	if not pickup.is_empty():
+		target["pickup"] = pickup.duplicate(true)
 	return open_inspect(target)
 
 

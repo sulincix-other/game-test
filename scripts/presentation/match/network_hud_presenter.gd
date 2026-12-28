@@ -227,7 +227,16 @@ func _build_selection_context(
 		context["building_entity_id"] = entity_id
 		context["constructed"] = primary.is_constructed()
 		context["build_progress"] = clampf(primary.get_construction_progress(), 0.0, 1.0)
+	elif kind == &"unit" and primary.is_hero():
+		context.merge(SkirmishHudFormat.build_hero_rpg_context(_hero_rpg_progression(owner_id)), true)
 	return context
+
+
+func _hero_rpg_progression(player_id: int) -> Dictionary:
+	if _world == null or not _world.has_method("get_hero_progression"):
+		return {}
+	var raw: Variant = _world.call("get_hero_progression", player_id)
+	return raw as Dictionary if raw is Dictionary else {}
 
 
 func _apply_multi_selection_card(units: Array, has_own_worker: bool = false) -> void:
@@ -364,6 +373,12 @@ func _unit_status_text(entity: NetworkHudEntity) -> String:
 	var status: String = SkirmishHudFormat.format_role_status(role, task_name == &"attack")
 	if definition != null and bool(definition.get("can_convert")):
 		return "%s\nConvert — Ready" % status
+	if entity.is_hero():
+		var lines: Array[String] = SkirmishHudFormat.format_hero_progression_lines(
+			_hero_rpg_progression(entity.owner_player_id)
+		)
+		if not lines.is_empty():
+			status = "%s\n%s" % [status, "\n".join(lines)]
 	return status
 
 

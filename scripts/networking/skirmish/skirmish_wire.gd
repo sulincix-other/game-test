@@ -44,7 +44,12 @@ const FLAG_TERRITORY: int = 4
 ## (population, age-advance progress, active research). Frames without this bit
 ## remain valid and decode with zero/false/empty defaults.
 const FLAG_EXTENDED: int = 8
-const FLAG_RESERVED: int = 0xF0
+## Optional hero RPG player section (level/xp/active relic id) follows the
+## extended player meta block; frames without this bit decode with 0/empty
+## defaults and keep the previous payload layout byte-for-byte.
+const FLAG_HERO_RPG: int = 16
+const FLAG_RESERVED: int = 0xE0
+const MAX_HERO_LEVEL: int = 100
 const ENTITY_FLAG_BUILDING: int = 1
 const ENTITY_FLAG_MOUNTED: int = 2
 const UPDATE_MASK_POS: int = 1
@@ -264,6 +269,7 @@ static func _parse_header(frame: PackedByteArray) -> Dictionary:
 		"winner_player": winner_player, "winner_team": winner_team,
 		"has_winner": has_winner, "territory": (flags & FLAG_TERRITORY) != 0,
 		"extended": (flags & FLAG_EXTENDED) != 0,
+		"hero_rpg": (flags & FLAG_HERO_RPG) != 0,
 	}
 
 
@@ -273,7 +279,12 @@ static func _parse_header(frame: PackedByteArray) -> Dictionary:
 ## the frame cannot be represented (oversized).
 static func encode(meta: Dictionary, new_state: Dictionary, base_state: Dictionary) -> Array[Dictionary]:
 	var delta: bool = not base_state.is_empty()
-	var payload: PackedByteArray = _encode_payload(meta, new_state, base_state, delta)
+	var effective_meta: Dictionary = meta.duplicate()
+	var hero_rpg: bool = not bool(meta.get("legacy_format", false)) and (
+		bool(meta.get("hero_rpg", false)) or _state_has_hero_rpg(new_state)
+	)
+	effective_meta["hero_rpg"] = hero_rpg
+	var payload: PackedByteArray = _encode_payload(effective_meta, new_state, base_state, delta)
 	if payload.size() > MAX_CHUNK_BYTES * MAX_CHUNKS:
 		return [] as Array[Dictionary]
 	var chunk_count: int = maxi(1, ceili(float(payload.size()) / float(MAX_CHUNK_BYTES)))
@@ -282,7 +293,7 @@ static func encode(meta: Dictionary, new_state: Dictionary, base_state: Dictiona
 		var start: int = chunk_index * MAX_CHUNK_BYTES
 		var end: int = mini(start + MAX_CHUNK_BYTES, payload.size())
 		var chunk: PackedByteArray = payload.slice(start, end) if start < end else PackedByteArray()
-		var frame: PackedByteArray = _encode_header(meta, delta, chunk_index, chunk_count, chunk)
+		var frame: PackedByteArray = _encode_header(effective_meta, delta, chunk_index, chunk_count, chunk)
 		envelopes.append({"kind": ENVELOPE_KIND, "v": ENVELOPE_VERSION, "f": frame})
 	return envelopes
 
@@ -305,6 +316,8 @@ static func _encode_header(
 	# pre-extension layout (tests/backward compatibility).
 	if not bool(meta.get("legacy_format", false)):
 		flags |= FLAG_EXTENDED
+	if bool(meta.get("hero_rpg", false)) and not bool(meta.get("legacy_format", false)):
+		flags |= FLAG_HERO_RPG
 	var elapsed: float = float(meta.get("elapsed", 0.0))
 	if not is_finite(elapsed) or elapsed < 0.0:
 		elapsed = 0.0
@@ -341,6 +354,7 @@ static func _encode_payload(
 	var base_sites: Dictionary = _normalize_sites(base_state.get("sites", {}))
 	var territory: bool = bool(meta.get("territory", false))
 	var extended: bool = not bool(meta.get("legacy_format", false))
+	var hero_rpg: bool = bool(meta.get("hero_rpg", false)) and extended
 	# --- diff plans ---
 	var player_ids: Array[int] = []
 	var meta_ids: Array[int] = []
@@ -411,6 +425,11 @@ static func _encode_payload(
 	if extended:
 		for pid: int in meta_ids:
 			strings[String((players[pid] as Dictionary)["research_id"])] = true
+	if hero_rpg:
+		for raw_id: Variant in players.keys():
+			var relic_text: String = _clean_text((players[raw_id] as Dictionary).get("hero_relic_id", &""))
+			if not relic_text.is_empty():
+				strings[relic_text] = true
 	for entry: Dictionary in full_entities:
 		strings[String(entry["def_id"])] = true
 		strings[String(entry["state"])] = true
@@ -534,6 +553,23 @@ static func _encode_payload(
 				buf.put_u8(int(index_of.get(research_id, 0)))
 				buf.put_u8(construction_to_byte(float(p["research_progress"])))
 				buf.put_u16(remaining_to_ds(float(p["research_remaining"])))
+	if hero_rpg:
+		# 7. hero RPG per-player compact fields: level, xp into level, active relic.
+		var hero_meta_ids: Array[int] = []
+		for raw_id: Variant in players.keys():
+			hero_meta_ids.append(int(raw_id))
+		hero_meta_ids.sort()
+		buf.put_u8(hero_meta_ids.size())
+		for pid: int in hero_meta_ids:
+			var hp: Dictionary = players[pid] as Dictionary
+			buf.put_u8(pid)
+			buf.put_u8(clampi(int(hp.get("hero_level", 0)), 0, MAX_HERO_LEVEL))
+			_write_varint(buf, clampi(int(hp.get("hero_xp", 0)), 0, MAX_STAT))
+			var relic_id_text: String = _clean_text(hp.get("hero_relic_id", &""))
+			var relic_index: int = 0
+			if not relic_id_text.is_empty():
+				relic_index = int(index_of.get(relic_id_text, -1)) + 1
+			buf.put_u8(clampi(relic_index, 0, 255))
 	return buf.data_array
 
 
@@ -621,6 +657,7 @@ static func _normalize_players(raw: Variant) -> Dictionary:
 			continue
 		var entry: Dictionary = entry_value as Dictionary
 		var research_id: String = _clean_text(entry.get("research_id", &""))
+		var hero_relic_id: String = _clean_text(entry.get("hero_relic_id", &""))
 		result[pid] = {
 			"wood": clampi(int(entry.get("wood", 0)), 0, MAX_STAT),
 			"stone": clampi(int(entry.get("stone", 0)), 0, MAX_STAT),
@@ -637,8 +674,28 @@ static func _normalize_players(raw: Variant) -> Dictionary:
 			"research_id": StringName(research_id),
 			"research_progress": _fraction(entry.get("research_progress", 0.0)),
 			"research_remaining": _remaining(entry.get("research_remaining", 0.0)),
+			"hero_level": clampi(int(entry.get("hero_level", 0)), 0, MAX_HERO_LEVEL),
+			"hero_xp": clampi(int(entry.get("hero_xp", 0)), 0, MAX_STAT),
+			"hero_relic_id": StringName(hero_relic_id),
 		}
 	return result
+
+
+static func _state_has_hero_rpg(state: Dictionary) -> bool:
+	var players_raw: Variant = state.get("players", {})
+	var entries: Array = []
+	if players_raw is Dictionary:
+		for value: Variant in (players_raw as Dictionary).values():
+			entries.append(value)
+	elif players_raw is Array:
+		entries.assign(players_raw as Array)
+	for raw_entry: Variant in entries:
+		if not (raw_entry is Dictionary):
+			continue
+		var entry: Dictionary = raw_entry as Dictionary
+		if entry.has("hero_level") or entry.has("hero_xp") or entry.has("hero_relic_id"):
+			return true
+	return false
 
 
 static func _fraction(raw: Variant) -> float:

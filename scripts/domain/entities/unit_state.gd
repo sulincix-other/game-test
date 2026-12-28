@@ -92,6 +92,26 @@ func rescale_max_health(new_max: float, preserve_ratio: bool = true) -> void:
 	health_changed.emit(_current_health, max_health)
 
 
+## Changes the health ceiling to [param new_max]. When the ceiling grows and
+## [param add_delta_to_current] is true (hero level-up), the same delta is
+## added to current health so damage already taken is preserved without
+## healing to full. Shrinking clamps current health; dead states are untouched.
+func apply_max_health_change(new_max: float, add_delta_to_current: bool = true) -> void:
+	if not is_finite(new_max) or new_max <= 0.0 or not _is_alive:
+		return
+	var previous_max: float = max_health
+	var previous_health: float = _current_health
+	var delta: float = new_max - previous_max
+	max_health = new_max
+	if add_delta_to_current and delta > 0.0:
+		_current_health = minf(_current_health + delta, max_health)
+	else:
+		_current_health = clampf(_current_health, 1.0, max_health) if _current_health > 0.0 else _current_health
+	if is_equal_approx(previous_max, max_health) and is_equal_approx(previous_health, _current_health):
+		return
+	health_changed.emit(_current_health, max_health)
+
+
 func get_current_health() -> float:
 	return _current_health
 

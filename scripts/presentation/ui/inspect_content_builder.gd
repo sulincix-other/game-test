@@ -72,6 +72,8 @@ static func build(target: Dictionary) -> Dictionary:
 			return _build_resource_page(target)
 		&"selection":
 			return _build_selection_page(target)
+		&"relic", &"relic_pickup":
+			return InspectHeroRpgPages.build_relic(id, target)
 	if id == &"":
 		return _missing_page(kind, &"", target, "No selection or entry to inspect.")
 	return _missing_page(kind, id, target, "No inspect page is registered for this entry.")
@@ -183,6 +185,7 @@ static func _selection_section(target: Dictionary) -> Dictionary:
 	if StringName(str(selection.get("building_id", &""))) != &"" and not bool(selection.get("constructed", true)):
 		var progress: float = clampf(float(selection.get("build_progress", 0.0)), 0.0, 1.0)
 		rows.append(_row("Construction", SkirmishHudFormat.format_building_status(false, progress)))
+	InspectHeroRpgPages.append_selection_rows(selection, rows)
 	if rows.is_empty():
 		return {}
 	return _section("selection", "CURRENT SELECTION", rows)
@@ -409,6 +412,7 @@ static func _build_hero(hero_id: StringName, target: Dictionary) -> Dictionary:
 		_row("Relic slots", str(hero.relic_slots)),
 	]
 	sections.append(_section("identity", "HERO IDENTITY", identity_rows))
+	sections.append_array(InspectHeroRpgPages.build_hero_sections(hero, target))
 	var combat_rows: Array[Dictionary] = InspectContentFormat.combat_rows(
 		hero.max_health, hero.attack_damage, hero.damage_type, hero.armor_type,
 		hero.attack_range, hero.attack_interval, hero.move_speed, hero.vision_range
