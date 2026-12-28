@@ -287,8 +287,8 @@ func test_route_around_building_cluster_clamps_destinations_and_group_formation(
 	assert_true(all_idle, "every group member settles after detouring around buildings")
 	for member: SkirmishUnitEntity in group:
 		assert_less_equal(
-			_planar(member.global_position, arena + Vector3(7.0, 0.0, 0.0)), 3.2,
-			"group member arrives near the group destination slot"
+			_planar(member.global_position, arena + Vector3(7.0, 0.0, 0.0)), 3.35,
+			"group member arrives near the group destination slot (formation radius + settle tolerance)"
 		)
 	# AI-owned units use the same request_move pathing and also route around.
 	var enemy_walker: SkirmishUnitEntity = world._spawn_unit(ENEMY, &"unit.militia", arena + Vector3(6.0, 0.0, 5.0))

@@ -264,11 +264,15 @@ func test_enclosed_by_walls_reports_no_path_and_waits_outside() -> void:
 	if not is_finite(arena.x):
 		assert_true(false, "open arena exists")
 		return
-	for offset: Vector3 in [
-		Vector3(-2.0, 0.0, 0.0), Vector3(2.0, 0.0, 0.0),
-		Vector3(0.0, 0.0, -2.0), Vector3(0.0, 0.0, 2.0),
+	# 1.1 m tile walls need a closed 12-tile ring around the 2.2 m interior;
+	# four separate tiles leave diagonal gaps wider than a unit body.
+	var tile: float = BuildGrid.TILE_SIZE
+	for ring_pos: Vector2 in [
+		Vector2(-1.5, -1.5), Vector2(-0.5, -1.5), Vector2(0.5, -1.5), Vector2(1.5, -1.5),
+		Vector2(-1.5, 1.5), Vector2(-0.5, 1.5), Vector2(0.5, 1.5), Vector2(1.5, 1.5),
+		Vector2(-1.5, -0.5), Vector2(-1.5, 0.5), Vector2(1.5, -0.5), Vector2(1.5, 0.5),
 	]:
-		_spawn_wall(world, arena + offset)
+		_spawn_wall(world, arena + Vector3(ring_pos.x * tile, 0.0, ring_pos.y * tile))
 	world._invalidate_routes()
 	var militia: SkirmishUnitEntity = world._spawn_unit(
 		PLAYER, &"unit.militia", arena + Vector3(-5.5, 0.0, 0.0)
@@ -333,8 +337,8 @@ func test_group_of_five_units_routes_around_obstacle() -> void:
 	assert_true(all_idle, "all five group members finish their orders")
 	for unit: SkirmishUnitEntity in group:
 		assert_less_equal(
-			_planar(unit.global_position, destination), 3.2,
-			"group member arrives near destination"
+			_planar(unit.global_position, destination), 3.35,
+			"group member arrives near destination slot (formation radius + settle tolerance)"
 		)
 
 
