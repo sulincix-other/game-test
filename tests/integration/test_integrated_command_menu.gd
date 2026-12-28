@@ -305,7 +305,7 @@ func test_context_switching_between_worker_building_unit_multi_enemy_node_and_lo
 	assert_not_null(town_center, "player owns a Town Center")
 	await _select(match_scene, [town_center])
 	assert_eq(menu.get_context(), &"building", "own constructed building opens building context")
-	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero"], "Town Center tabs: Train + Age + Hero recall")
+	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero", &"garrison"], "Town Center tabs: Train + Age + Hero recall + Garrison")
 	assert_false(menu.get_tab_ids().has(&"research"), "Town Center hosts no technologies in Outpost Age")
 	assert_eq(menu.get_active_tab(), &"train", "Train is the default building tab")
 	assert_eq(menu.get_all_tile_ids(), ["unit.worker"], "Town Center train page lists Worker")
@@ -549,7 +549,7 @@ func test_campfire_age_page_real_click_progress_and_train_queue() -> void:
 	match_scene.refresh_hud()
 	await wait_physics_frames(2)
 	await _select(match_scene, [town_center])
-	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero"], "Town Center hosts Train + Age + Hero recall tabs")
+	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero", &"garrison"], "Town Center hosts Train + Age + Hero recall + Garrison tabs")
 	# Real click on the Age tab shows the next-age tile.
 	await _click_control(menu.get_tab_button(&"age"))
 	await wait_physics_frames(2)
