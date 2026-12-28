@@ -308,24 +308,100 @@ func test_option_sanitizers_and_top_teams_edges() -> void:
 func test_placement_derives_anchors_and_skips_water_deterministically() -> void:
 	var bounds := Rect2(-32.0, -29.0, 64.0, 58.0)
 	var spawns: Array[Vector3] = [Vector3(-19.6, 0.0, -14.5), Vector3(22.4, 0.0, 13.9)]
+	var spacing: float = TerritoryPlacement.min_site_spacing(bounds)
+	assert_almost_eq(spacing, 28.0, EPS, "small maps use the 28 m absolute spacing floor")
 	var anchors: Array[Vector2] = TerritoryPlacement.compute_anchors(3, spawns, bounds)
+	var anchors_again: Array[Vector2] = TerritoryPlacement.compute_anchors(3, spawns, bounds)
 	assert_eq(anchors.size(), 3)
-	assert_almost_eq(anchors[0].x, 0.0, EPS, "first anchor is map centre")
-	assert_almost_eq(anchors[0].y, 0.0, EPS)
-	assert_almost_eq(anchors[1].distance_to(anchors[0]), anchors[2].distance_to(anchors[0]), EPS)
-	var definition: CaptureSiteDefinition = _def({"capture_radius": 4.5})
-	var defs: Array[CaptureSiteDefinition] = [definition]
+	assert_eq(anchors, anchors_again, "anchors are deterministic")
+	var center := Vector2.ZERO
+	for index: int in range(anchors.size()):
+		assert_almost_eq(anchors[index].distance_to(center), anchors[1].distance_to(center), EPS, "ring anchors equidistant from centre")
+		assert_greater(anchors[index].distance_to(center), bounds.size.x * 0.25, "anchor %d spread away from centre" % index)
+		for other: int in range(index + 1, anchors.size()):
+			assert_true(anchors[index].distance_to(anchors[other]) >= spacing - 0.05,
+				"anchor pair %d/%d keeps spacing (%.1f >= %.1f)" % [index, other, anchors[index].distance_to(anchors[other]), spacing])
+	var definition: CaptureSiteDefinition = _def({"capture_radius": 5.0})
+	var defs: Array[CaptureSiteDefinition] = [definition, definition, definition]
 	var dry_only := func(x: float, z: float, _r: float) -> bool:
 		return Vector2(x, z).distance_to(anchors[0]) > 3.0
 	var placed: Array[Dictionary] = TerritoryPlacement.place_sites(defs, spawns, bounds, dry_only, [] as Array[Vector3])
-	assert_eq(placed.size(), 1, "water anchor is offset to a dry spot")
+	assert_eq(placed.size(), 3, "water anchor is offset but all three sites still place apart")
 	var spot: Vector3 = placed[0]["position"] as Vector3
 	assert_true(Vector2(spot.x, spot.z).distance_to(anchors[0]) > 3.0, "offset leaves wet area")
-	assert_true(Vector2(spot.x, spot.z).distance_to(Vector2(spawns[0].x, spawns[0].z)) >= TerritoryPlacement.SPAWN_CLEARANCE, "spawn clearance kept")
+	for index: int in range(placed.size()):
+		var pos: Vector3 = placed[index]["position"] as Vector3
+		for player_spawn: Vector3 in spawns:
+			assert_true(Vector2(pos.x - player_spawn.x, pos.z - player_spawn.z).length() >= TerritoryPlacement.SPAWN_CLEARANCE, "spawn clearance kept")
+		for other_index: int in range(index + 1, placed.size()):
+			var other_pos: Vector3 = placed[other_index]["position"] as Vector3
+			assert_true(Vector2(pos.x - other_pos.x, pos.z - other_pos.z).length() >= spacing - 0.05,
+				"placed sites respect min spacing")
 	var blocked := func(_x: float, _z: float, _r: float) -> bool: return false
 	var skipped: Array[Dictionary] = TerritoryPlacement.place_sites(defs, spawns, bounds, blocked, [] as Array[Vector3])
-	assert_eq(skipped.size(), 0, "no valid spot skips the site")
+	assert_eq(skipped.size(), 0, "no valid spot skips every site")
 	var empty: Array[Dictionary] = TerritoryPlacement.place_sites(
 		[] as Array[CaptureSiteDefinition], spawns, Rect2(), blocked, [] as Array[Vector3]
 	)
 	assert_eq(empty.size(), 0)
+
+
+func test_placement_spacing_scales_with_map_size_and_never_clusters() -> void:
+	var sizes: Array[Vector2] = [
+		Vector2(44.0, 40.0), Vector2(64.0, 58.0), Vector2(72.0, 66.0), Vector2(90.0, 82.0),
+		Vector2(144.0, 132.0), Vector2(180.0, 164.0), Vector2(220.0, 200.0),
+		Vector2(272.0, 248.0), Vector2(352.0, 324.0),
+	]
+	var definition: CaptureSiteDefinition = _def({"capture_radius": 5.0})
+	var defs: Array[CaptureSiteDefinition] = [definition, definition, definition]
+	var dry_all := func(_x: float, _z: float, r: float) -> bool: return r > 0.0
+	for size_value: Vector2 in sizes:
+		var bounds := Rect2(-size_value * 0.5, size_value)
+		var short_edge: float = minf(size_value.x, size_value.y)
+		var expected_spacing: float = maxf(TerritoryPlacement.SITE_SPACING_FRACTION * short_edge, TerritoryPlacement.MIN_SITE_SPACING)
+		assert_almost_eq(TerritoryPlacement.min_site_spacing(bounds), expected_spacing, 0.001,
+			"%s min spacing contract" % str(size_value))
+		var spawns: Array[Vector3] = [
+			Vector3(-size_value.x * 0.3, 0.0, -size_value.y * 0.26),
+			Vector3(size_value.x * 0.3, 0.0, size_value.y * 0.26),
+		]
+		var anchors: Array[Vector2] = TerritoryPlacement.compute_anchors(3, spawns, bounds)
+		assert_eq(anchors.size(), 3)
+		for index: int in range(anchors.size()):
+			assert_true(bounds.has_point(anchors[index]), "%s anchor %d inside bounds" % [str(size_value), index])
+			for other: int in range(index + 1, anchors.size()):
+				assert_true(anchors[index].distance_to(anchors[other]) >= expected_spacing - 0.1,
+					"%s anchor spacing %.1f >= %.1f" % [str(size_value), anchors[index].distance_to(anchors[other]), expected_spacing])
+		var placed: Array[Dictionary] = TerritoryPlacement.place_sites(defs, spawns, bounds, dry_all, [] as Array[Vector3])
+		if short_edge < 52.0:
+			assert_true(placed.size() >= 1 and placed.size() <= 3, "%s cramped map places only spaced sites" % str(size_value))
+		else:
+			assert_eq(placed.size(), 3, "%s places all three sites" % str(size_value))
+		for index: int in range(placed.size()):
+			var pos: Vector3 = placed[index]["position"] as Vector3
+			assert_true(bounds.has_point(Vector2(pos.x, pos.z)), "%s site inside bounds" % str(size_value))
+			for spawn: Vector3 in spawns:
+				assert_true(Vector2(pos.x - spawn.x, pos.z - spawn.z).length() >= 9.0,
+					"%s site clear of spawn" % str(size_value))
+			for other: int in range(index + 1, placed.size()):
+				var other_pos: Vector3 = placed[other]["position"] as Vector3
+				assert_true(Vector2(pos.x - other_pos.x, pos.z - other_pos.z).length() >= expected_spacing - 0.1,
+					"%s placed spacing >= %.1f" % [str(size_value), expected_spacing])
+		var again: Array[Dictionary] = TerritoryPlacement.place_sites(defs, spawns, bounds, dry_all, [] as Array[Vector3])
+		assert_eq(placed, again, "%s placement is deterministic" % str(size_value))
+		var two_anchors: Array[Vector2] = TerritoryPlacement.compute_anchors(2, spawns, bounds)
+		assert_eq(two_anchors.size(), 2)
+		assert_true(two_anchors[0].distance_to(two_anchors[1]) >= expected_spacing - 0.1,
+			"%s two-site anchors keep spacing" % str(size_value))
+		if short_edge >= 120.0:
+			assert_true(anchors[1].distance_to(anchors[2]) >= 0.45 * short_edge,
+				"%s three-site ring spans wide triangle" % str(size_value))
+	var strip_bounds := Rect2(-72.0, -66.0, 144.0, 132.0)
+	var strip_spawns: Array[Vector3] = [Vector3(-43.0, 0.0, -34.0), Vector3(43.0, 0.0, 34.0)]
+	var narrow_strip := func(x: float, z: float, _r: float) -> bool:
+		return x < -52.0 and absf(z) < 8.0
+	var strip_placed: Array[Dictionary] = TerritoryPlacement.place_sites(defs, strip_spawns, strip_bounds, narrow_strip, [] as Array[Vector3])
+	assert_true(strip_placed.size() <= 1, "small valid pocket cannot hold two sites %.1f m apart" % TerritoryPlacement.min_site_spacing(strip_bounds))
+	if strip_placed.size() == 1:
+		var only: Vector3 = strip_placed[0]["position"] as Vector3
+		assert_true(only.x < -52.0 and absf(only.z) < 8.0, "surviving site stays on valid land")

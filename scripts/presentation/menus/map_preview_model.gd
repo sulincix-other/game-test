@@ -214,6 +214,11 @@ static func build_draw_model(preview: Dictionary) -> Dictionary:
 	var starts: Array[Dictionary] = _read_starts(preview, features)
 	if starts.is_empty():
 		starts = _default_starts(land)
+	var sites: Array[Vector2] = _read_sites(preview)
+	var raw_site_radius: Variant = preview.get("site_radius", 0.20)
+	var site_radius: float = 0.20
+	if raw_site_radius is float or raw_site_radius is int:
+		site_radius = clampf(float(raw_site_radius), 0.06, 0.45)
 	var markers: Array[Dictionary] = [{"kind": &"objective", "center": Vector2.ZERO, "slot": 0}]
 	for index: int in range(starts.size()):
 		markers.append({
@@ -241,10 +246,29 @@ static func build_draw_model(preview: Dictionary) -> Dictionary:
 		"contours": contours,
 		"features": features,
 		"starts": starts,
+		"sites": sites,
+		"site_radius": site_radius,
 		"markers": markers,
 		"recommended_players": recommended_players_text(preview.get("recommended_players")),
 		"has_data": has_data,
 	}
+
+
+## Optional explicit capture-site markers from preview metadata (`sites` as
+## normalized Vector2 or `{center: Vector2}` entries); clamped and bounded.
+static func _read_sites(preview: Dictionary) -> Array[Vector2]:
+	var sites: Array[Vector2] = []
+	var raw: Variant = preview.get("sites", null)
+	if not (raw is Array):
+		return sites
+	for entry: Variant in raw as Array:
+		if entry is Vector2:
+			sites.append(_clamp_point(entry as Vector2))
+		elif entry is Dictionary and (entry as Dictionary).get("center") is Vector2:
+			sites.append(_clamp_point((entry as Dictionary)["center"] as Vector2))
+		if sites.size() >= 8:
+			break
+	return sites
 
 
 static func _read_color(raw: Variant, fallback: Color) -> Color:
@@ -526,7 +550,7 @@ static func _derive_forests(
 		var shape: Dictionary = extra_shapes[index]
 		forests.append({
 			"center": shape["center"] as Vector2,
-			"radius": clampf(float(shape["radius"]) * 0.6, 0.05, 0.24),
+			"radius": clampf(float(shape["radius"]), 0.04, 0.26),
 			"seed": _seed_for(kind, index, 71),
 		})
 	for index: int in range(features.size()):
@@ -638,7 +662,7 @@ static func _derive_contours(
 ## procedural preview can render a concrete map layout (ocean islands, lake,
 ## ponds, river, starts and mountain/hill fields) without the archetype
 ## registry. Legacy definitions with empty feature arrays keep the plain look.
-static func preview_from_definition(definition: MapDefinition) -> Dictionary:
+static func preview_from_definition(definition: MapDefinition, site_count: int = 3) -> Dictionary:
 	if definition == null:
 		return {}
 	var bounds: Rect2 = _preview_bounds(definition)
@@ -685,6 +709,26 @@ static func preview_from_definition(definition: MapDefinition) -> Dictionary:
 			starts.append(_preview_point(Vector2(definition.opposing_spawn.x, definition.opposing_spawn.z), bounds))
 	if not starts.is_empty():
 		preview["starts"] = starts
+	var forest_shapes: Array[Dictionary] = []
+	for index: int in range(definition.forest_centers.size()):
+		if index >= definition.forest_radii.size():
+			break
+		forest_shapes.append({
+			"center": _preview_point(definition.forest_centers[index], bounds),
+			"radius": _preview_radius(definition.forest_radii[index], bounds),
+		})
+	if not forest_shapes.is_empty():
+		preview["forests"] = forest_shapes
+	var site_spawns: Array[Vector3] = []
+	for raw_spawn: Variant in (preview.get("starts", []) as Array):
+		if raw_spawn is Vector2:
+			site_spawns.append(Vector3((raw_spawn as Vector2).x, 0.0, (raw_spawn as Vector2).y))
+	var site_points: Array[Vector2] = []
+	for anchor: Vector2 in TerritoryPlacement.compute_anchors(maxi(site_count, 1), site_spawns, bounds):
+		site_points.append(_preview_point(anchor, bounds))
+	if not site_points.is_empty():
+		preview["sites"] = site_points
+		preview["site_radius"] = _preview_radius(4.5, bounds)
 	var mountain_count: int = TerrainShape.mountain_count(definition)
 	if mountain_count > 0:
 		var centers := PackedVector2Array()

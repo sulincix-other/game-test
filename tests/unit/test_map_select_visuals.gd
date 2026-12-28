@@ -9,8 +9,8 @@ extends "res://tests/framework/test_case.gd"
 const KNOWN_KEYS: Array[String] = [
 	"kind", "biome", "biome_label", "land", "water", "ponds", "river", "rivers",
 	"paths", "accent", "land_color", "water_color", "shoreline", "forests",
-	"mountains", "hills", "contours", "features", "starts", "markers",
-	"recommended_players", "has_data",
+	"mountains", "hills", "contours", "features", "starts", "sites",
+	"site_radius", "markers", "recommended_players", "has_data",
 ]
 
 

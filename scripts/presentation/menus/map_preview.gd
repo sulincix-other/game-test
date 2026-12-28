@@ -43,6 +43,8 @@ var _frame_box: StyleBoxFlat = null
 var _hovered: bool = false
 var _selected: bool = false
 var _focused: bool = false
+var _view_3d: MapPreview3D = null
+var _preview_source: Dictionary = {}
 
 ## See [method MapPreviewModel.build_draw_model].
 static func build_draw_model(preview: Dictionary) -> Dictionary:
@@ -59,6 +61,9 @@ static func recommended_players_text(raw: Variant) -> String:
 var ambient_motion: bool = false:
 	set(value):
 		ambient_motion = value
+		if _view_3d != null and is_instance_valid(_view_3d):
+			_view_3d.set_reduced_motion(prefers_reduced_motion())
+			_view_3d.set_ambient_motion(value)
 		_refresh_shimmer()
 
 
@@ -68,14 +73,51 @@ func _init() -> void:
 	_frame_box = StyleBoxFlat.new()
 	_frame_box.draw_center = false
 	_frame_box.anti_aliasing = true
+	_view_3d = MapPreview3D.new()
+	_view_3d.name = "MapPreview3D"
+	_view_3d.show_behind_parent = true
+	add_child(_view_3d)
 
 
 func _ready() -> void:
 	if not resized.is_connected(_on_resized):
 		resized.connect(_on_resized)
+	_view_3d.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if not _has_model:
 		set_preview({})
+	_sync_3d_diorama()
 	_refresh_shimmer()
+
+
+func _exit_tree() -> void:
+	if _shimmer_tween != null and _shimmer_tween.is_valid():
+		_shimmer_tween.kill()
+	if _view_3d != null and is_instance_valid(_view_3d):
+		_view_3d.set_ambient_motion(false)
+
+
+## The embedded 3D bird's-eye diorama view (SubViewport + Camera3D/World3D).
+func get_3d_preview() -> MapPreview3D:
+	return _view_3d
+
+
+## True when the 3D diorama is live (its viewport/scene is built).
+func is_3d_active() -> bool:
+	return _view_3d != null and _view_3d.is_active()
+
+
+## Deterministic spec currently rendered by the 3D diorama.
+func get_diorama_spec() -> Dictionary:
+	if _view_3d == null:
+		return {}
+	return _view_3d.get_spec()
+
+
+func _sync_3d_diorama() -> void:
+	if _view_3d == null or not is_instance_valid(_view_3d):
+		return
+	var spec: Dictionary = MapPreview3DModel.build_diorama(_preview_source)
+	_view_3d.set_diorama(spec, ambient_motion, prefers_reduced_motion())
 
 
 func _on_resized() -> void:
@@ -98,7 +140,9 @@ static func prefers_reduced_motion() -> bool:
 ## set_preview_for_type]); invalid/missing keys fall back gracefully.
 func set_preview(preview: Dictionary) -> void:
 	_model = build_draw_model(preview)
+	_preview_source = preview
 	_has_model = true
+	_sync_3d_diorama()
 	queue_redraw()
 
 
@@ -233,6 +277,9 @@ func _draw() -> void:
 	var model: Dictionary = _model if _has_model else build_draw_model({})
 	var rect := Rect2(Vector2.ZERO, size)
 	var radius: float = clampf(minf(size.x, size.y) * 0.075, 4.0, 12.0)
+	if is_3d_active():
+		_draw_3d_overlay(rect, radius, model)
+		return
 	draw_rect(rect, _surface_color)
 	var inner: Rect2 = rect.grow(-1.5)
 	var water_color: Color = model["water_color"] as Color
@@ -274,6 +321,19 @@ func _draw() -> void:
 	for entry: Variant in (model["markers"] as Array):
 		_draw_marker(inner, entry as Dictionary, accent)
 	_draw_vignette(inner)
+	_draw_corner_masks(rect, radius, _surface_color)
+	_draw_frame(rect, radius, accent)
+	_draw_interaction(rect, radius, accent)
+
+
+## Frame, corner masks and interaction highlights drawn above the 3D viewport.
+func _draw_3d_overlay(rect: Rect2, radius: float, model: Dictionary) -> void:
+	var accent: Color = model["accent"] as Color
+	var inner: Rect2 = rect.grow(-1.5)
+	_draw_vignette(inner)
+	var top_shade: Color = Color(0.02, 0.03, 0.05, 0.16)
+	draw_rect(Rect2(rect.position.x + radius, rect.position.y, maxf(rect.size.x - radius * 2.0, 0.0), minf(rect.size.y * 0.1, 14.0)), top_shade)
+	draw_rect(Rect2(rect.position.x + radius, rect.end.y - minf(rect.size.y * 0.12, 18.0), maxf(rect.size.x - radius * 2.0, 0.0), minf(rect.size.y * 0.12, 18.0)), Color(0.02, 0.03, 0.05, 0.2))
 	_draw_corner_masks(rect, radius, _surface_color)
 	_draw_frame(rect, radius, accent)
 	_draw_interaction(rect, radius, accent)
