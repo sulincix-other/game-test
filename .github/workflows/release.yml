@@ -445,9 +445,13 @@ jobs:
           name: wars-of-zurna-release
           path: build
 
-      - name: Verify checksum manifest
+      - name: Verify checksum manifest and restore executable bits
         shell: bash
-        run: cd build && sha256sum -c release/SHA256SUMS
+        run: |
+          cd build
+          sha256sum -c release/SHA256SUMS
+          chmod +x WarsOfZurna.x86_64 WarsOfZurnaServer.x86_64
+          file WarsOfZurna.x86_64 WarsOfZurnaServer.x86_64
 
       - name: Run packaged Linux client + dedicated-server smoke (no rebuild)
         shell: bash
