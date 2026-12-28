@@ -1,9 +1,9 @@
-# Bannerfall — Next To-Do List (40-category rubric, Rev 58)
+# Bannerfall — Next To-Do List (40-category rubric, Rev 59)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et."
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
-> Rev 58 — expanded **40-category** rubric, snapshot **89.9 / 100** (see `docs/PROJECT_SCORECARD.md`).
+> Rev 59 — expanded **40-category** rubric, snapshot **89.9 / 100** (see `docs/PROJECT_SCORECARD.md`).
 
 ## Priority queue (lowest score first)
 
@@ -57,8 +57,7 @@
 
 ## Active/pending verification (creditable after commit + targeted checks)
 - [ ] **BALANCE-FIX-AI** (`ses_d43679f32ffevSBCLs47g0tHQx`, clean worktree at `1be576e`): fix AI reserve bypass/Castle/tech stagnation + modest age tuning if needed, re-run 4x balance loop honestly, update reports; credit #7/#15/#16/#39 when verified.
-- [ ] Resolve uncommitted narrowed `tests/unit/test_multiplayer_map_generation.gd` sweep truth decision and update `docs/integration/testing_ci.md`.
-- [ ] Non-owned stale docs after balance/age changes: `AGES_CONTRACT.md`, `BALANCE_AUDIT_CONTRACT.md`, `GAME_DESIGN.md`, `KNOWN_LIMITATIONS.md`, `TECHNICAL_DESIGN.md`; final docs count resync (42 managed/44 InputMap actions, 33 network actions, 69 units/46 buildings/22 techs/10 archetypes, 40-category scorecard).
+- [ ] After BALANCE-FIX-AI: resync core-doc balance summary lines with final fix results + `docs/RELEASE.md`/`RELEASE_ARTIFACTS.md` wave facts; final count resync; CODEBASE_MAP full inventory regeneration optional.
 - [ ] Final verification pass after BALANCE-FIX-AI: targeted suites (failing-method rerun only), validator, hygiene LAST, one screenshot wave if UI changed.
 
 ## Standing rules & commands
