@@ -69,6 +69,8 @@ static func _section_start() -> Dictionary:
 			"Skirmish vs AI opens nation select for a local match against the AI. Multiplayer opens the online room browser to host or join dedicated skirmish rooms and lobby."),
 		HelpContentBuilder._row("First-match tips", [], "Shown once",
 			"A short tip card appears at the start of your first skirmish. Press Enter or click it to advance, or Esc to dismiss it. It does not repeat once completed."),
+		HelpContentBuilder._row("Guided tutorial", [], "Step card on the right",
+			"Your first local Skirmish opens a Guided Tutorial card below the top-right bar. It tracks up to ten steps from selecting a Worker to winning the match, adapting when Heroes or Territory are disabled. Press Hide to collapse it to a chip, Skip to stop tracking and keep a small Tutorial chip that reopens it, or complete every step and the card closes itself. The tutorial is local Skirmish only and never changes resources or rules."),
 		HelpContentBuilder._action_row("Help during a match", [&"toggle_help"],
 			"Press %s to open this Help Codex at any time. The battle pauses while it is open and Esc closes it." % HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")),
 		HelpContentBuilder._row("Reading the HUD", [], "Top strip and bottom band",

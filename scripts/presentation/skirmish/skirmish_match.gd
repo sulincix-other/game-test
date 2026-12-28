@@ -15,6 +15,8 @@ const LOCAL_PLAYER_ID: int = 1
 const ENEMY_PLAYER_ID: int = 2
 const HUD_REFRESH_INTERVAL: float = 0.1
 const HUD_MAX_COMBAT_LOG_ENTRIES: int = 8
+const TUTORIAL_REFRESH_INTERVAL: float = 0.25
+const TUTORIAL_COMPLETE_HOLD_SECONDS: float = 4.0
 const WORLD_SCRIPT_PATH: String = "res://scripts/application/services/skirmish_world.gd"
 const PAUSE_MENU_SCENE_PATH: String = "res://scenes/ui/pause_menu.tscn"
 const SETTINGS_OVERLAY_SCENE_PATH: String = "res://scenes/ui/settings_overlay.tscn"
@@ -75,6 +77,13 @@ var _player_nation_id: StringName = &"nation.aurelith"
 var _enemy_nation_id: StringName = &"nation.ironvale"
 var _match_options: Dictionary = {}
 var _stats_tracker: MatchStatsTracker = MatchStatsTracker.new()
+var _tutorial_model: GuidedTutorialModel = null
+var _tutorial_panel: GuidedTutorialPanel = null
+var _tutorial_mode: StringName = &"inactive"
+var _tutorial_refresh_accumulator: float = 0.0
+var _tutorial_complete_timer: float = 0.0
+var _tutorial_military_trained: int = 0
+var _tutorial_hero_skill_used: bool = false
 
 
 func _ready() -> void:
@@ -183,6 +192,9 @@ func _ready() -> void:
 	_hud.result_menu_requested.connect(return_to_main_menu)
 	_hud.combat_log_toggled.connect(_on_combat_log_toggled)
 	_hud.research_panel_toggled.connect(_on_research_panel_toggled)
+	_hud.hud_visibility_changed.connect(_on_hud_overlay_state_changed)
+	_hud.help_toggled.connect(_on_hud_overlay_state_changed)
+	_hud.inspect_toggled.connect(_on_hud_overlay_state_changed)
 	# Nation outcomes come from MatchSetupState (nation select / CLI flags).
 	# consume() clears pending choices but keeps resolved ids readable so a
 	# restart reload keeps the same nations; never reset() here.
@@ -241,6 +253,7 @@ func _ready() -> void:
 	else:
 		push_warning("SkirmishMatch: SkirmishWorld backend is unavailable; running in presentation-only mode.")
 		_hud.show_feedback("Skirmish backend is unavailable.", true)
+	_setup_guided_tutorial()
 	# Attached after map generation/rebuild and world configure so the void
 	# always matches the active playable bounds for any map size/seed.
 	_configure_map_edge_void()
@@ -260,6 +273,8 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not _backend_ready or _menu_paused:
 		return
+	_tutorial_refresh_accumulator += maxf(delta, 0.0)
+	_advance_tutorial_timer(delta)
 	if _threat_provider != null:
 		_threat_provider.advance(delta)
 	if _combat_log_provider != null:
@@ -575,6 +590,118 @@ func refresh_hud() -> void:
 	_sync_initial_state()
 
 
+# --- Guided first-match tutorial (presentation only) --------------------------
+
+func get_guided_tutorial_model() -> GuidedTutorialModel:
+	return _tutorial_model
+
+
+func get_guided_tutorial_panel() -> GuidedTutorialPanel:
+	return _tutorial_panel
+
+
+## "inactive" (off, completed and dismissed, or headless default), "expanded",
+## "collapsed" (chip "Tutorial n / N"), "launcher" (skipped chip) or
+## "completed" (celebration card).
+func get_guided_tutorial_mode() -> StringName:
+	return _tutorial_mode
+
+
+func is_guided_tutorial_active() -> bool:
+	return _tutorial_mode != &"inactive" and _tutorial_model != null
+
+
+func is_guided_tutorial_visible() -> bool:
+	return _tutorial_panel != null and _tutorial_panel.visible
+
+
+func is_guided_tutorial_card_visible() -> bool:
+	return (
+		_tutorial_panel != null
+		and _tutorial_panel.visible
+		and _tutorial_panel.is_card_visible()
+	)
+
+
+func get_guided_tutorial_complete_timer() -> float:
+	return _tutorial_complete_timer
+
+
+## Hides the card into a compact "Tutorial n / N" chip for this match only.
+## On the completed card it closes the celebration immediately.
+func collapse_guided_tutorial() -> bool:
+	if _tutorial_model == null or _tutorial_panel == null:
+		return false
+	if _tutorial_mode == &"completed":
+		_dismiss_completed_tutorial()
+		return true
+	if _tutorial_mode != &"expanded":
+		return false
+	_tutorial_mode = &"collapsed"
+	_apply_tutorial_panel_view()
+	_sync_tutorial_visibility()
+	return true
+
+
+## Expands the collapsed chip again. Returns false unless collapsed.
+func expand_guided_tutorial() -> bool:
+	if _tutorial_model == null or _tutorial_panel == null:
+		return false
+	if _tutorial_mode != &"collapsed":
+		return false
+	_tutorial_mode = &"expanded"
+	_refresh_guided_tutorial(true)
+	return true
+
+
+## Stops tutorial tracking for this match, records the skip and keeps a small
+## "Tutorial" launcher chip that reopens it on demand.
+func skip_guided_tutorial() -> bool:
+	if _tutorial_model == null or _tutorial_panel == null:
+		return false
+	if _tutorial_model.is_completed() or _tutorial_mode == &"launcher" or _tutorial_mode == &"inactive":
+		return false
+	if not _tutorial_model.skip():
+		return false
+	GuidedTutorialState.mark_skipped()
+	_tutorial_complete_timer = 0.0
+	_tutorial_mode = &"launcher"
+	_apply_tutorial_panel_view()
+	_sync_tutorial_visibility()
+	return true
+
+
+## Reopens the panel from its launcher chip (resuming tracking and clearing the
+## persisted skip) or shows the completed card again. Returns true when active.
+func open_guided_tutorial() -> bool:
+	if _tutorial_model == null or _tutorial_panel == null:
+		return false
+	if not _backend_ready:
+		return false
+	if _tutorial_model.is_completed():
+		_tutorial_mode = &"completed"
+		_tutorial_complete_timer = 0.0
+		_apply_tutorial_panel_view()
+		_sync_tutorial_visibility()
+		return true
+	if GuidedTutorialState.is_skipped() or _tutorial_model.is_skipped():
+		GuidedTutorialState.clear_skipped()
+		_tutorial_model.resume()
+	_tutorial_mode = &"expanded"
+	_refresh_guided_tutorial(true)
+	return true
+
+
+## Forces an immediate snapshot/panel refresh (events, tests, diagnostics).
+func refresh_guided_tutorial() -> void:
+	_refresh_guided_tutorial(true)
+
+
+## Plain snapshot fed to the tutorial model (exposed for tests/diagnostics).
+func get_guided_tutorial_snapshot() -> Dictionary:
+	return _tutorial_snapshot()
+
+
 func get_tree_fx() -> TreeFellingFxController:
 	return _tree_fx
 
@@ -794,6 +921,7 @@ func _set_menu_paused(paused: bool) -> void:
 	if _hud != null:
 		_hud.set_input_blocked(paused)
 		_hud.set_territory_auto_process(not paused)
+	_sync_tutorial_visibility()
 
 
 func _on_hero_mode_changed(active: bool) -> void:
@@ -1292,6 +1420,8 @@ func _on_world_building_completed(building: Variant) -> void:
 func _on_world_unit_trained(unit: Variant) -> void:
 	if _stats_tracker != null:
 		_stats_tracker.record_unit_trained(unit)
+	if _entity_owner_player_id(unit) == LOCAL_PLAYER_ID and _is_military_tutorial_unit(unit):
+		_tutorial_military_trained += 1
 	if _match_over:
 		return
 	# Enemy/AI training never shows a toast or log entry for the local player.
@@ -1377,6 +1507,7 @@ func _on_world_match_ended(winner_player_id: int) -> void:
 	if _pause_menu != null:
 		_pause_menu.set_surrender_available(false)
 	_hud.show_match_result(build_match_result_snapshot())
+	_refresh_guided_tutorial(true)
 
 
 ## Builds the rich result snapshot from authoritative world result state plus
@@ -1471,6 +1602,7 @@ func _player_team_id(player_id: int) -> int:
 func _on_selection_changed() -> void:
 	if _match_over:
 		return
+	_refresh_guided_tutorial(true)
 	_refresh_selection_card()
 	_sync_train_panel(true)
 	_sync_worker_panel(true)
@@ -1720,15 +1852,19 @@ func _on_hero_skill_requested(ability_id: StringName) -> void:
 
 
 func _on_world_hero_skill_used(payload: Dictionary) -> void:
+	var player_id: int = int(payload.get("player_id", LOCAL_PLAYER_ID))
+	if player_id == LOCAL_PLAYER_ID:
+		_tutorial_hero_skill_used = true
 	if _match_over:
 		return
-	var player_id: int = int(payload.get("player_id", LOCAL_PLAYER_ID))
 	if player_id != LOCAL_PLAYER_ID:
 		return
 	_refresh_hud(true)
 
 
 func _on_world_hero_mount_changed(player_id: int, _mounted: bool) -> void:
+	if player_id == LOCAL_PLAYER_ID:
+		_tutorial_hero_skill_used = true
 	if player_id != LOCAL_PLAYER_ID or _match_over:
 		return
 	_refresh_hud(true)
@@ -1827,6 +1963,7 @@ func _sync_initial_state() -> void:
 		_carry_indicators.refresh()
 	_configure_territory_visuals()
 	_refresh_minimap()
+	_refresh_guided_tutorial(true)
 
 
 func _refresh_hud(force_train_panel: bool) -> void:
@@ -1846,6 +1983,7 @@ func _refresh_hud(force_train_panel: bool) -> void:
 		_carry_indicators.refresh()
 	_hud.refresh_territory_hud()
 	_refresh_minimap()
+	_refresh_guided_tutorial(force_train_panel)
 
 
 ## Shows the 3D rally flag on the first selected own completed production
@@ -2966,3 +3104,322 @@ func _worker_rates_text(entity: Variant) -> String:
 	if entity.has_method("get_effective_build_power"):
 		build_power = float(entity.call("get_effective_build_power"))
 	return SkirmishHudFormat.format_effective_rates(rates[0], rates[1], rates[2], build_power)
+
+
+# --- Guided tutorial adapter (local Skirmish only) ----------------------------
+
+func _setup_guided_tutorial() -> void:
+	if not _backend_ready or _world == null or not is_instance_valid(_world):
+		return
+	_tutorial_model = GuidedTutorialModel.new(_tutorial_options())
+	_tutorial_panel = GuidedTutorialPanel.new()
+	_tutorial_panel.name = "GuidedTutorialPanel"
+	add_child(_tutorial_panel)
+	_tutorial_panel.hide_requested.connect(_on_tutorial_hide_requested)
+	_tutorial_panel.skip_requested.connect(_on_tutorial_skip_requested)
+	_tutorial_panel.chip_requested.connect(_on_tutorial_chip_requested)
+	if GuidedTutorialState.has_completed():
+		_tutorial_model.complete_all()
+	if GuidedTutorialState.should_skip_for_environment() or GuidedTutorialState.has_completed():
+		_tutorial_mode = &"inactive"
+	elif GuidedTutorialState.is_skipped():
+		_tutorial_mode = &"launcher"
+	else:
+		_tutorial_mode = &"expanded"
+	_refresh_guided_tutorial(true)
+
+
+func _tutorial_options() -> Dictionary:
+	var options: Dictionary = {"heroes_enabled": true, "territory_enabled": false}
+	if _world == null or not is_instance_valid(_world):
+		return options
+	if _world.has_method("is_heroes_enabled"):
+		options["heroes_enabled"] = bool(_world.call("is_heroes_enabled"))
+	elif _match_options.has("heroes_enabled"):
+		options["heroes_enabled"] = bool(_match_options.get("heroes_enabled", true))
+	if _world.has_method("is_territory_enabled"):
+		options["territory_enabled"] = bool(_world.call("is_territory_enabled"))
+	return options
+
+
+func _is_military_tutorial_unit(unit: Variant) -> bool:
+	if not _entity_alive(unit):
+		return false
+	var object: Object = unit as Object
+	if object.has_method("is_worker") and bool(object.call("is_worker")):
+		return false
+	if _world != null and is_instance_valid(_world) and _world.has_method("is_hero_unit"):
+		var hero_raw: Variant = _world.call("is_hero_unit", unit)
+		if hero_raw is bool and bool(hero_raw):
+			return false
+	var kind_raw: Variant = object.call("get_entity_kind") if object.has_method("get_entity_kind") else &""
+	return StringName(str(kind_raw)) == &"unit"
+
+
+func _entity_alive(entity: Variant) -> bool:
+	if entity == null or not (entity is Object) or not is_instance_valid(entity as Object):
+		return false
+	var object: Object = entity as Object
+	if object.has_method("is_alive"):
+		return bool(object.call("is_alive"))
+	return true
+
+
+func _is_local_tutorial_worker(entity: Variant) -> bool:
+	if _entity_owner_player_id(entity) != LOCAL_PLAYER_ID or not _entity_alive(entity):
+		return false
+	var object: Object = entity as Object
+	if not object.has_method("is_worker") or not bool(object.call("is_worker")):
+		return false
+	var kind_raw: Variant = object.call("get_entity_kind") if object.has_method("get_entity_kind") else &"unit"
+	return StringName(str(kind_raw)) == &"unit"
+
+
+func _local_match_won() -> bool:
+	if _world != null and is_instance_valid(_world):
+		var raw: Variant = _world_call(&"get_match_result", [])
+		if raw is Dictionary:
+			var result: Dictionary = raw as Dictionary
+			if int(result.get("winner_player_id", 0)) == LOCAL_PLAYER_ID:
+				return true
+			var winner_team: int = int(result.get("winner_team_id", 0))
+			if winner_team > 0 and winner_team == _local_team_id():
+				return true
+			return false
+	return _match_over and _winner_player_id == LOCAL_PLAYER_ID
+
+
+func _tutorial_snapshot() -> Dictionary:
+	var snapshot: Dictionary = {
+		"selected_worker_count": 0,
+		"wood_gathered": 0,
+		"wood_carried": 0,
+		"completed_buildings": [] as Array[String],
+		"current_age_id": "age.outpost",
+		"food": int(_resources.get("food", 0)),
+		"barracks_tier": 0,
+		"military_trained": _tutorial_military_trained,
+		"hero_skill_used": _tutorial_hero_skill_used,
+		"hero_mounted": false,
+		"sites_owned": 0,
+		"site_capture_progress": 0.0,
+		"match_won": false,
+	}
+	if _world == null or not is_instance_valid(_world):
+		return snapshot
+	if _selection != null:
+		for entity: Variant in _selection.get_selected():
+			if _is_local_tutorial_worker(entity):
+				snapshot["selected_worker_count"] = int(snapshot["selected_worker_count"]) + 1
+	var carried_wood: int = 0
+	var units_raw: Variant = _world_call(&"get_units", [LOCAL_PLAYER_ID])
+	if units_raw is Array:
+		for unit: Variant in units_raw as Array:
+			if not _entity_alive(unit):
+				continue
+			var unit_object: Object = unit as Object
+			if not unit_object.has_method("is_worker") or not bool(unit_object.call("is_worker")):
+				continue
+			if not unit_object.has_method("get_carried_kind") or not unit_object.has_method("get_carried_amount"):
+				continue
+			if StringName(str(unit_object.call("get_carried_kind"))) == &"wood":
+				carried_wood += maxi(int(unit_object.call("get_carried_amount")), 0)
+	snapshot["wood_carried"] = carried_wood
+	var gathered_raw: Variant = _world_call(&"get_match_resources_gathered", [LOCAL_PLAYER_ID])
+	if gathered_raw is Dictionary:
+		var gathered: Dictionary = gathered_raw as Dictionary
+		snapshot["wood_gathered"] = maxi(int(gathered.get("wood", 0)), 0)
+	var completed_buildings: Array[String] = []
+	var barracks_tier: int = 0
+	var buildings_raw: Variant = _world_call(&"get_buildings", [LOCAL_PLAYER_ID])
+	if buildings_raw is Array:
+		for building: Variant in buildings_raw as Array:
+			if building == null or not (building is Object) or not is_instance_valid(building as Object):
+				continue
+			var building_object: Object = building as Object
+			if not building_object.has_method("is_alive") or not building_object.has_method("is_constructed"):
+				continue
+			if not bool(building_object.call("is_alive")) or not bool(building_object.call("is_constructed")):
+				continue
+			var definition: Variant = building_object.get("definition")
+			if definition == null or not (definition is Object) or not is_instance_valid(definition as Object):
+				continue
+			var building_id: String = str((definition as Object).get("building_id"))
+			if not completed_buildings.has(building_id):
+				completed_buildings.append(building_id)
+			if building_id.begins_with("building.barracks"):
+				var tier_raw: Variant = (definition as Object).get("tier_level")
+				if tier_raw is int or tier_raw is float:
+					barracks_tier = maxi(barracks_tier, int(tier_raw))
+	snapshot["completed_buildings"] = completed_buildings
+	snapshot["barracks_tier"] = barracks_tier
+	var age_raw: Variant = _world_call(&"get_current_age", [LOCAL_PLAYER_ID])
+	if age_raw != null:
+		snapshot["current_age_id"] = str(age_raw)
+	else:
+		var age_definition: Variant = _world_call(&"get_current_age_definition", [LOCAL_PLAYER_ID])
+		if age_definition != null and age_definition is Object and is_instance_valid(age_definition as Object):
+			snapshot["current_age_id"] = str((age_definition as Object).get("age_id"))
+	var mounted_raw: Variant = _world_call(&"is_hero_mounted", [LOCAL_PLAYER_ID])
+	snapshot["hero_mounted"] = mounted_raw is bool and bool(mounted_raw)
+	var local_team: int = _local_team_id()
+	var sites_owned: int = 0
+	var site_progress: float = 0.0
+	var sites_raw: Variant = _world_call(&"get_capture_sites", [])
+	if sites_raw is Array:
+		for raw_site: Variant in sites_raw as Array:
+			if not (raw_site is Dictionary):
+				continue
+			var site: Dictionary = raw_site as Dictionary
+			if local_team > 0 and int(site.get("owner_team", 0)) == local_team:
+				sites_owned += 1
+				continue
+			if local_team > 0 and int(site.get("capturing_team", 0)) == local_team:
+				var raw_progress: Variant = site.get("progress", 0.0)
+				if raw_progress is float or raw_progress is int:
+					site_progress = maxf(site_progress, clampf(float(raw_progress), 0.0, 1.0))
+	snapshot["sites_owned"] = sites_owned
+	snapshot["site_capture_progress"] = site_progress if sites_owned == 0 else 1.0
+	snapshot["match_won"] = _local_match_won()
+	return snapshot
+
+
+func _refresh_guided_tutorial(force: bool) -> void:
+	if _tutorial_model == null or _tutorial_panel == null:
+		return
+	if _tutorial_mode == &"inactive" or _tutorial_mode == &"launcher" or _tutorial_mode == &"completed":
+		_apply_tutorial_panel_view()
+		_sync_tutorial_visibility()
+		return
+	if not force and _tutorial_refresh_accumulator < TUTORIAL_REFRESH_INTERVAL:
+		_sync_tutorial_visibility()
+		return
+	_tutorial_refresh_accumulator = 0.0
+	var snapshot: Dictionary = _tutorial_snapshot()
+	var result: Dictionary = _tutorial_model.apply_snapshot(snapshot)
+	if bool(result.get("newly_finished", false)):
+		_on_guided_tutorial_completed()
+		return
+	_tutorial_panel.apply_view(_tutorial_view(snapshot))
+	_sync_tutorial_visibility()
+
+
+func _tutorial_view(snapshot: Dictionary) -> Dictionary:
+	var total: int = _tutorial_model.get_step_count()
+	var completed: bool = _tutorial_model.is_completed()
+	var view: Dictionary = {"mode": _tutorial_mode, "completed": completed, "chip_text": "Tutorial"}
+	if completed:
+		view["mode"] = &"completed"
+		view["kicker"] = "GUIDED TUTORIAL  ·  COMPLETE"
+		view["title"] = "Tutorial complete!"
+		view["instruction"] = "You finished every guided step. Well fought!"
+		view["hint"] = "Press %s for the full Help Codex at any time." % HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")
+		view["progress_visible"] = true
+		view["progress_caption"] = "STEPS COMPLETE"
+		view["progress_ratio"] = 1.0
+		view["progress_text"] = "%d / %d steps" % [total, total]
+		view["chip_text"] = "Tutorial done"
+		return view
+	var step_view: Dictionary = _tutorial_model.get_step_view(snapshot)
+	var safe_total: int = maxi(total, 1)
+	var number: int = int(step_view.get("number", _tutorial_model.get_completed_count() + 1))
+	view["chip_text"] = "Tutorial %d / %d" % [mini(number, safe_total), safe_total]
+	if _tutorial_mode == &"launcher":
+		view["chip_text"] = "Tutorial"
+		return view
+	if _tutorial_mode == &"collapsed":
+		return view
+	if step_view.is_empty():
+		view["mode"] = &"inactive"
+		return view
+	var progress: Dictionary = step_view.get("progress", {}) as Dictionary
+	view["kicker"] = "GUIDED TUTORIAL  ·  %d / %d" % [number, safe_total]
+	view["title"] = str(step_view.get("title", ""))
+	view["instruction"] = str(step_view.get("instruction", ""))
+	view["hint"] = str(step_view.get("hint", ""))
+	view["progress_visible"] = bool(progress.get("visible", false))
+	var progress_label: String = str(step_view.get("progress_label", ""))
+	view["progress_caption"] = progress_label if not progress_label.is_empty() else "STEP PROGRESS"
+	view["progress_ratio"] = float(progress.get("ratio", 0.0))
+	view["progress_text"] = str(progress.get("text", ""))
+	return view
+
+
+func _apply_tutorial_panel_view() -> void:
+	if _tutorial_panel == null or _tutorial_model == null:
+		return
+	var snapshot: Dictionary = {}
+	if _tutorial_mode == &"expanded":
+		snapshot = _tutorial_snapshot()
+	_tutorial_panel.apply_view(_tutorial_view(snapshot))
+
+
+func _tutorial_should_show() -> bool:
+	if _tutorial_panel == null or _tutorial_mode == &"inactive" or not _backend_ready:
+		return false
+	if _hud != null:
+		if not _hud.is_hud_visible():
+			return false
+		if _hud.is_help_open() or _hud.is_inspect_open():
+			return false
+	if _menu_paused:
+		return false
+	if _match_over or (_hud != null and _hud.is_result_visible()):
+		# Only the completed card may sit above the result overlay; the hold
+		# timer dismisses it by switching the mode to inactive.
+		return _tutorial_mode == &"completed"
+	return true
+
+
+func _sync_tutorial_visibility() -> void:
+	if _tutorial_panel == null or not is_instance_valid(_tutorial_panel):
+		return
+	_tutorial_panel.visible = _tutorial_should_show()
+
+
+func _advance_tutorial_timer(delta: float) -> void:
+	if _tutorial_mode != &"completed" or _tutorial_complete_timer <= 0.0:
+		return
+	_tutorial_complete_timer = maxf(_tutorial_complete_timer - maxf(delta, 0.0), 0.0)
+	if _tutorial_complete_timer <= 0.0:
+		_dismiss_completed_tutorial()
+
+
+func _on_guided_tutorial_completed() -> void:
+	if _tutorial_model == null or not _tutorial_model.is_completed():
+		return
+	GuidedTutorialState.mark_completed()
+	_tutorial_mode = &"completed"
+	_tutorial_complete_timer = TUTORIAL_COMPLETE_HOLD_SECONDS
+	_apply_tutorial_panel_view()
+	_sync_tutorial_visibility()
+
+
+func _dismiss_completed_tutorial() -> void:
+	_tutorial_complete_timer = 0.0
+	if _tutorial_mode == &"completed":
+		_tutorial_mode = &"inactive"
+	_apply_tutorial_panel_view()
+	_sync_tutorial_visibility()
+
+
+func _on_tutorial_hide_requested() -> void:
+	if _tutorial_mode == &"completed":
+		_dismiss_completed_tutorial()
+		return
+	collapse_guided_tutorial()
+
+
+func _on_tutorial_skip_requested() -> void:
+	skip_guided_tutorial()
+
+
+func _on_tutorial_chip_requested() -> void:
+	if _tutorial_mode == &"collapsed":
+		expand_guided_tutorial()
+	elif _tutorial_mode == &"launcher":
+		open_guided_tutorial()
+
+
+func _on_hud_overlay_state_changed(_flag: bool) -> void:
+	_sync_tutorial_visibility()
