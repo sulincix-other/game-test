@@ -34,9 +34,69 @@ jobs:
     name: Export WebGL build and upload Pages artifact
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: write
+    outputs:
+      deploy_pages: ${{ steps.detect.outputs.deploy_pages }}
+      needs_token_switch: ${{ steps.detect.outputs.needs_token_switch }}
+      build_type: ${{ steps.detect.outputs.build_type }}
+      source_branch: ${{ steps.detect.outputs.source_branch }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Detect GitHub Pages enablement/source and token capability
+        id: detect
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_TOKEN: ${{ secrets.PAGES_TOKEN }}
+        run: |
+          set -euo pipefail
+          code="$(curl -s -o /tmp/pages_site.json -w '%{http_code}' -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages")"
+          echo "Pages API GET status: $code"
+          cat /tmp/pages_site.json || true
+          echo
+          build_type=""
+          source_branch=""
+          source_path=""
+          if [ "$code" = "200" ]; then
+            build_type="$(python3 -c 'import json; print(json.load(open("/tmp/pages_site.json")).get("build_type", ""))' 2>/dev/null || true)"
+            source_branch="$(python3 -c 'import json; d=json.load(open("/tmp/pages_site.json")); print((d.get("source") or {}).get("branch", ""))' 2>/dev/null || true)"
+            source_path="$(python3 -c 'import json; d=json.load(open("/tmp/pages_site.json")); print((d.get("source") or {}).get("path", ""))' 2>/dev/null || true)"
+            echo "Pages build_type=${build_type} source=${source_branch}:${source_path}"
+          fi
+          deploy_pages="false"
+          needs_token_switch="false"
+          if [ "$build_type" = "workflow" ]; then
+            deploy_pages="true"
+          elif [ -n "${PAGES_TOKEN:-}" ]; then
+            needs_token_switch="true"
+          fi
+          {
+            echo "deploy_pages=$deploy_pages"
+            echo "needs_token_switch=$needs_token_switch"
+            echo "build_type=$build_type"
+            echo "source_branch=$source_branch"
+            echo "source_path=$source_path"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Export-mode notice (gh-pages branch updates github.io when Actions deploy skipped)
+        shell: bash
+        env:
+          DEPLOY_PAGES: ${{ steps.detect.outputs.deploy_pages }}
+          NEEDS_TOKEN_SWITCH: ${{ steps.detect.outputs.needs_token_switch }}
+          SOURCE_BRANCH: ${{ steps.detect.outputs.source_branch }}
+          BUILD_TYPE: ${{ steps.detect.outputs.build_type }}
+        run: |
+          if [ "$DEPLOY_PAGES" = "true" ] || [ "$NEEDS_TOKEN_SWITCH" = "true" ]; then
+            echo "GitHub Pages mode: Actions workflow deploy (build_type=${BUILD_TYPE})."
+          elif [ "$SOURCE_BRANCH" = "gh-pages" ]; then
+            echo "GitHub Pages is enabled in legacy 'Deploy from a branch' mode (source: gh-pages). The publish-gh-pages job updates that branch, so https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/ serves the fresh WebGL build without requiring a Pages API switch."
+          else
+            echo "::warning::Pages disabled or not configured for GitHub Actions. Enable Settings -> Pages -> Source: GitHub Actions, or add a PAGES_TOKEN secret (PAT/App with Pages+Administration write). The fresh WebGL build is still published to the gh-pages branch; switching Pages Source to 'Deploy from a branch: gh-pages /(root)' serves it immediately."
+          fi
 
       - name: Install Godot 4.8 stable (pinned official release)
         shell: bash
@@ -107,6 +167,7 @@ jobs:
   deploy-pages:
     name: Deploy WebGL to GitHub Pages (github.io)
     needs: build-web
+    if: needs.build-web.outputs.deploy_pages == 'true' || needs.build-web.outputs.needs_token_switch == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -116,48 +177,12 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Detect GitHub Pages enablement/source and token capability
-        id: detect
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PAGES_TOKEN: ${{ secrets.PAGES_TOKEN }}
-        run: |
-          set -euo pipefail
-          code="$(curl -s -o /tmp/pages_site.json -w '%{http_code}' -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages")"
-          echo "Pages API GET status: $code"
-          cat /tmp/pages_site.json || true
-          echo
-          build_type=""
-          source_branch=""
-          source_path=""
-          if [ "$code" = "200" ]; then
-            build_type="$(python3 -c 'import json; print(json.load(open("/tmp/pages_site.json")).get("build_type", ""))' 2>/dev/null || true)"
-            source_branch="$(python3 -c 'import json; d=json.load(open("/tmp/pages_site.json")); print((d.get("source") or {}).get("branch", ""))' 2>/dev/null || true)"
-            source_path="$(python3 -c 'import json; d=json.load(open("/tmp/pages_site.json")); print((d.get("source") or {}).get("path", ""))' 2>/dev/null || true)"
-            echo "Pages build_type=${build_type} source=${source_branch}:${source_path}"
-          fi
-          deploy_pages="false"
-          needs_token_switch="false"
-          if [ "$build_type" = "workflow" ]; then
-            deploy_pages="true"
-          elif [ -n "${PAGES_TOKEN:-}" ]; then
-            needs_token_switch="true"
-          fi
-          {
-            echo "deploy_pages=$deploy_pages"
-            echo "needs_token_switch=$needs_token_switch"
-            echo "build_type=$build_type"
-            echo "source_branch=$source_branch"
-            echo "source_path=$source_path"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Enable or switch GitHub Pages to GitHub Actions using PAGES_TOKEN
-        if: steps.detect.outputs.needs_token_switch == 'true'
+        if: needs.build-web.outputs.needs_token_switch == 'true'
         shell: bash
         env:
           PAGES_TOKEN: ${{ secrets.PAGES_TOKEN }}
-          BUILD_TYPE: ${{ steps.detect.outputs.build_type }}
+          BUILD_TYPE: ${{ needs.build-web.outputs.build_type }}
         run: |
           set -euo pipefail
           if [ "$BUILD_TYPE" = "legacy" ]; then
@@ -185,35 +210,13 @@ jobs:
           fi
 
       - name: Configure GitHub Pages
-        id: configure_pages
-        if: steps.detect.outputs.deploy_pages == 'true' || steps.detect.outputs.needs_token_switch == 'true'
-        continue-on-error: true
         uses: actions/configure-pages@v5
         with:
           token: ${{ secrets.PAGES_TOKEN || github.token }}
 
       - name: Deploy to GitHub Pages
         id: deployment
-        if: steps.detect.outputs.deploy_pages == 'true' || steps.detect.outputs.needs_token_switch == 'true'
-        continue-on-error: true
         uses: actions/deploy-pages@v4
-
-      - name: Actions Pages deploy fallback notice (gh-pages branch still publishes)
-        if: steps.configure_pages.outcome == 'failure' || steps.deployment.outcome == 'failure'
-        shell: bash
-        run: |
-          echo "::warning::GitHub Actions Pages deploy was rejected/skipped (environment protection rules or repository Pages source is legacy branch-based). The publish-gh-pages job still updates the gh-pages branch, which serves https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/ (verify the Pages source setting if the site does not refresh)."
-
-      - name: Branch-based / Pages disabled notice (gh-pages fallback serves the build)
-        if: steps.detect.outputs.deploy_pages != 'true' && steps.detect.outputs.needs_token_switch != 'true'
-        shell: bash
-        run: |
-          branch="${{ steps.detect.outputs.source_branch }}"
-          if [ "$branch" = "gh-pages" ]; then
-            echo "GitHub Pages is enabled in legacy 'Deploy from a branch' mode (source: gh-pages). The publish-gh-pages job updates that branch, so https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/ serves the fresh WebGL build without requiring a Pages API switch."
-          else
-            echo "::warning::GitHub Pages is not enabled for ${GITHUB_REPOSITORY} with GitHub Actions source. Enable Settings -> Pages -> Source: GitHub Actions, or add a PAGES_TOKEN repository secret (PAT/App with Pages+Administration write). The fresh WebGL build is still published to the gh-pages branch by publish-gh-pages; switching Pages Source to 'Deploy from a branch: gh-pages /(root)' serves it immediately."
-          fi
 
   publish-gh-pages:
     name: Publish WebGL to gh-pages branch (github.io branch source / fallback)
