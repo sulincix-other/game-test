@@ -111,7 +111,7 @@ func test_catalog_and_registry_advertise_complete_valid_metadata() -> void:
 	var registry_ids: Array[StringName] = MapArchetypeRegistry.get_ids()
 	var catalog_ids: Array[StringName] = MapTypeCatalog.get_ids()
 	assert_eq(catalog_ids, registry_ids, "MapTypeCatalog lists the registry archetypes in order")
-	assert_true(catalog_ids.size() >= 5, "all five archetypes are selectable")
+	assert_eq(catalog_ids.size(), 10, "all ten archetypes are selectable")
 	var max_capacity: int = 0
 	for size_id: StringName in MapSizePreset.all_ids():
 		max_capacity = maxi(max_capacity, MapSizePreset.get_capacity(size_id))

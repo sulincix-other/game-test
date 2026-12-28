@@ -175,11 +175,18 @@ static func _lane_widths(definition: MapDefinition) -> Dictionary:
 			if is_hard_blocked(definition, point):
 				value = 0.0
 			clearance[row * cols + col] = value
-	var order: Array[int] = []
-	order.resize(count)
+	# Sort cells by clearance descending via an encoded int64 key
+	# (clearance at 1e-6 m precision in the high bits, cell index low bits)
+	# so the built-in PackedInt64Array.sort() replaces a slow custom lambda
+	# comparator while preserving the exact clearance ordering.
+	var keyed := PackedInt64Array()
 	for index: int in range(count):
-		order[index] = index
-	order.sort_custom(func(a: int, b: int) -> bool: return clearance[a] > clearance[b])
+		var cell_value: float = clearance[index]
+		if cell_value <= 0.0:
+			continue
+		var magnitude: int = int(cell_value * 1000000.0)
+		keyed.append((magnitude << 24) | index)
+	keyed.sort()
 	var parent := PackedInt32Array()
 	parent.resize(count)
 	for index: int in range(count):
@@ -195,11 +202,9 @@ static func _lane_widths(definition: MapDefinition) -> Dictionary:
 			masks[cell] = 1 << spawn_index
 	var pair_best := PackedFloat32Array()
 	pair_best.resize(spawn_count * spawn_count)
-	for index: int in range(order.size()):
-		var cell: int = order[index]
+	for key_index: int in range(keyed.size() - 1, -1, -1):
+		var cell: int = int(keyed[key_index] & 0xFFFFFF)
 		var value: float = clearance[cell]
-		if value <= 0.0:
-			break
 		active[cell] = 1
 		var col: int = cell % cols
 		var row: int = cell / cols
@@ -218,7 +223,7 @@ static func _lane_widths(definition: MapDefinition) -> Dictionary:
 			var mask_a: int = masks[root_a]
 			var mask_b: int = masks[root_b]
 			if mask_a != 0 and mask_b != 0:
-				_record_pairs(pair_best, mask_a, mask_b, value * 2.0)
+				_record_pairs(pair_best, mask_a, mask_b, minf(value, clearance[other]) * 2.0)
 			parent[root_b] = root_a
 			masks[root_a] = mask_a | mask_b
 			masks[root_b] = 0

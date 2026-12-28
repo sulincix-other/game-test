@@ -13,7 +13,10 @@ func _cached(type_id: StringName, size_id: StringName, seed_value: int, count: i
 	if not _cache.has(key):
 		_cache[key] = MapGenerator.generate_for_match(seed_value, size_id, count, null, type_id)
 	return _cache[key] as MapDefinition
-const ARCHETYPES: Array[StringName] = [&"mainland", &"ponds", &"island", &"sea", &"oasis"]
+const ARCHETYPES: Array[StringName] = [
+	&"mainland", &"ponds", &"island", &"sea", &"oasis",
+	&"highlands", &"riverlands", &"twin_lakes", &"badlands", &"marshlands",
+]
 const LAYOUT_FIELDS: Array[StringName] = [
 	&"spawn_points", &"spawn_position", &"opposing_spawn", &"water_center",
 	&"water_radius", &"river_points", &"river_width", &"ford_points",

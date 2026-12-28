@@ -3,18 +3,30 @@ extends RefCounted
 ## Ordered registry of modular map generation types (archetypes).
 ##
 ## The single place the UI, generator and validators look up map types.
-## Unknown ids normalize to [constant DEFAULT_ID] (`mainland`).
+## Every archetype is loaded from a data-driven [MapArchetypeConfig] resource
+## under `data/maps/archetypes/`. Unknown ids normalize to [constant DEFAULT_ID].
+## [constant ARCHETYPE_CONFIG_PATHS] also acts as the registry map discovered by
+## the content validator.
 
 const DEFAULT_ID: StringName = &"mainland"
-const ARCHETYPE_SCRIPT_PATHS: Dictionary = {
-	&"mainland": "res://scripts/domain/maps/archetypes/mainland_archetype.gd",
-	&"ponds": "res://scripts/domain/maps/archetypes/ponds_archetype.gd",
-	&"island": "res://scripts/domain/maps/archetypes/island_archetype.gd",
-	&"sea": "res://scripts/domain/maps/archetypes/sea_archetype.gd",
-	&"oasis": "res://scripts/domain/maps/archetypes/oasis_archetype.gd",
+const ARCHETYPE_CONFIG_PATHS: Dictionary = {
+	&"mainland": "res://data/maps/archetypes/mainland.tres",
+	&"ponds": "res://data/maps/archetypes/ponds.tres",
+	&"island": "res://data/maps/archetypes/island.tres",
+	&"sea": "res://data/maps/archetypes/sea.tres",
+	&"oasis": "res://data/maps/archetypes/oasis.tres",
+	&"highlands": "res://data/maps/archetypes/highlands.tres",
+	&"riverlands": "res://data/maps/archetypes/riverlands.tres",
+	&"twin_lakes": "res://data/maps/archetypes/twin_lakes.tres",
+	&"badlands": "res://data/maps/archetypes/badlands.tres",
+	&"marshlands": "res://data/maps/archetypes/marshlands.tres",
 }
-const ORDERED_IDS: Array[StringName] = [&"mainland", &"ponds", &"island", &"sea", &"oasis"]
+const ORDERED_IDS: Array[StringName] = [
+	&"mainland", &"ponds", &"island", &"sea", &"oasis",
+	&"highlands", &"riverlands", &"twin_lakes", &"badlands", &"marshlands",
+]
 
+static var _config_cache: Dictionary = {}
 static var _cache: Dictionary = {}
 
 
@@ -32,40 +44,89 @@ static func normalize(id: StringName) -> StringName:
 	return id if ORDERED_IDS.has(id) else DEFAULT_ID
 
 
-## Returns the shared archetype instance for [param id] (unknown -> mainland).
+## Returns the shared [MapArchetypeConfig] for [param id] (unknown -> mainland).
+static func get_config(id: StringName) -> MapArchetypeConfig:
+	var resolved: StringName = normalize(id)
+	if _config_cache.has(resolved):
+		return _config_cache[resolved] as MapArchetypeConfig
+	var path: String = ARCHETYPE_CONFIG_PATHS.get(resolved, ARCHETYPE_CONFIG_PATHS[DEFAULT_ID]) as String
+	var loaded: Resource = ResourceLoader.load(path) if ResourceLoader.exists(path) else load(path)
+	var config: MapArchetypeConfig = loaded as MapArchetypeConfig
+	if config == null:
+		return null
+	_config_cache[resolved] = config
+	return config
+
+
+## Returns the shared archetype wrapper for [param id] (unknown -> mainland).
 static func get_archetype(id: StringName) -> MapArchetype:
 	var resolved: StringName = normalize(id)
 	if _cache.has(resolved):
 		return _cache[resolved] as MapArchetype
-	var path: String = ARCHETYPE_SCRIPT_PATHS.get(resolved, ARCHETYPE_SCRIPT_PATHS[DEFAULT_ID]) as String
-	var loaded: Script = load(path) as Script
-	var instance: MapArchetype = loaded.new() as MapArchetype if loaded != null else null
-	if instance == null:
+	var config: MapArchetypeConfig = get_config(resolved)
+	if config == null:
 		return null
+	var instance := ConfigurableMapArchetype.new(config)
 	_cache[resolved] = instance
 	return instance
 
 
+## Validates every registered config and the registry mapping itself.
+static func validate_configs() -> PackedStringArray:
+	var errors := PackedStringArray()
+	var seen_ids: Dictionary = {}
+	for raw_key: Variant in ARCHETYPE_CONFIG_PATHS.keys():
+		var key: StringName = StringName(String(raw_key))
+		var path: String = String(ARCHETYPE_CONFIG_PATHS[raw_key])
+		var loaded: Resource = ResourceLoader.load(path) if ResourceLoader.exists(path) else load(path)
+		var config: MapArchetypeConfig = loaded as MapArchetypeConfig
+		if config == null:
+			errors.append("config '%s' failed to load from %s." % [String(key), path])
+			continue
+		if config.archetype_id != key:
+			errors.append("config %s declares archetype_id '%s' (expected '%s')." % [path, String(config.archetype_id), String(key)])
+		if seen_ids.has(config.archetype_id):
+			errors.append("duplicate config archetype_id '%s'." % String(config.archetype_id))
+		seen_ids[config.archetype_id] = true
+		for message: String in config.validate():
+			errors.append("config '%s': %s" % [String(key), message])
+	if ORDERED_IDS.size() != ARCHETYPE_CONFIG_PATHS.size():
+		errors.append("ORDERED_IDS and ARCHETYPE_CONFIG_PATHS must list the same map count.")
+	for id: StringName in ORDERED_IDS:
+		if not ARCHETYPE_CONFIG_PATHS.has(id):
+			errors.append("ORDERED_IDS entry '%s' has no config path." % String(id))
+		else:
+			var ordered_config: MapArchetypeConfig = get_config(id)
+			if ordered_config == null or ordered_config.archetype_id != id:
+				errors.append("ORDERED_IDS entry '%s' does not resolve to its config." % String(id))
+	return errors
+
+
 static func get_label(id: StringName) -> String:
-	var archetype: MapArchetype = get_archetype(id)
-	return archetype.get_display_name() if archetype != null else ""
+	var config: MapArchetypeConfig = get_config(id)
+	return config.display_name if config != null else ""
 
 
 static func get_description(id: StringName) -> String:
-	var archetype: MapArchetype = get_archetype(id)
-	return archetype.get_description() if archetype != null else ""
+	var config: MapArchetypeConfig = get_config(id)
+	return config.description if config != null else ""
 
 
 static func get_tags(id: StringName) -> PackedStringArray:
-	var archetype: MapArchetype = get_archetype(id)
-	return archetype.get_tags() if archetype != null else PackedStringArray()
+	var config: MapArchetypeConfig = get_config(id)
+	return config.tags if config != null else PackedStringArray()
 
 
 static func get_preview(id: StringName) -> Dictionary:
-	var archetype: MapArchetype = get_archetype(id)
-	if archetype == null:
+	var config: MapArchetypeConfig = get_config(id)
+	if config == null:
 		return {}
-	return archetype.get_preview()
+	return config.build_preview()
+
+
+static func get_base_strategy(id: StringName) -> StringName:
+	var config: MapArchetypeConfig = get_config(id)
+	return config.base_strategy if config != null else &"mainland"
 
 
 ## Preview metadata accessors (backwards compatible optional keys).
@@ -107,12 +168,10 @@ static func get_recommended_players(id: StringName) -> String:
 
 
 static func get_land_color(id: StringName) -> Color:
-	var preview: Dictionary = get_preview(id)
-	var raw: Variant = preview.get("land_color", Color(0.45, 0.66, 0.38))
-	return raw as Color if raw is Color else Color(0.45, 0.66, 0.38)
+	var config: MapArchetypeConfig = get_config(id)
+	return config.preview_land_color if config != null else Color(0.45, 0.66, 0.38)
 
 
 static func get_water_color(id: StringName) -> Color:
-	var preview: Dictionary = get_preview(id)
-	var raw: Variant = preview.get("water_color", Color(0.27, 0.52, 0.72))
-	return raw as Color if raw is Color else Color(0.27, 0.52, 0.72)
+	var config: MapArchetypeConfig = get_config(id)
+	return config.preview_water_color if config != null else Color(0.27, 0.52, 0.72)

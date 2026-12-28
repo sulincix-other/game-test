@@ -532,7 +532,7 @@ func _assert_layout_clean(viewport: Vector2i) -> void:
 	var subtitle: Label = screen.get_node(^"%SubtitleLabel") as Label
 	var hint: Label = screen.get_node(^"%FooterHint") as Label
 	var back: Button = screen.get_back_button()
-	for control: Control in [header, footer, scroll, grid, title, subtitle, hint, back]:
+	for control: Control in [header, footer, scroll, title, subtitle, hint, back]:
 		assert_not_null(control, "%s %s exists" % [tag, control.name if control != null else "control"])
 		if control == null:
 			return
@@ -540,6 +540,11 @@ func _assert_layout_clean(viewport: Vector2i) -> void:
 		assert_true(_rect_inside(rect, viewport_rect), "%s %s inside viewport %s" % [tag, control.name, str(rect)])
 		assert_true(physical_rect.grow(1.0).encloses(Rect2(rect.position * stretch, rect.size * stretch)),
 			"%s %s fits physical window" % [tag, control.name])
+	var grid_rect: Rect2 = grid.get_global_rect()
+	assert_true(grid_rect.position.x >= viewport_rect.position.x - 0.5 and grid_rect.end.x <= viewport_rect.end.x + 0.5,
+		"%s CardsGrid stays inside viewport horizontally" % tag)
+	assert_true(grid_rect.position.y >= scroll.get_global_rect().position.y - 0.5,
+		"%s CardsGrid starts inside the scroll area" % tag)
 	for label: Label in [title, subtitle]:
 		var lrect: Rect2 = label.get_global_rect()
 		var lmin: Vector2 = label.get_minimum_size()
@@ -571,15 +576,19 @@ func _assert_layout_clean(viewport: Vector2i) -> void:
 		if card == null:
 			continue
 		var rect: Rect2 = card.get_global_rect()
-		assert_true(_rect_inside(rect, viewport_rect), "%s card %s inside viewport %s" % [tag, String(map_type_id), str(rect)])
 		if fits_without_scroll:
+			assert_true(_rect_inside(rect, viewport_rect), "%s card %s inside viewport %s" % [tag, String(map_type_id), str(rect)])
 			assert_true(_rect_inside(rect, scroll.get_global_rect()),
 				"%s card %s fully visible in cards area %s" % [tag, String(map_type_id), str(rect)])
+			assert_true(physical_rect.grow(1.0).encloses(Rect2(rect.position * stretch, rect.size * stretch)),
+				"%s card %s fits physical window" % [tag, String(map_type_id)])
 		else:
+			assert_true(rect.position.x >= viewport_rect.position.x - 0.5 and rect.end.x <= viewport_rect.end.x + 0.5,
+				"%s card %s stays inside viewport horizontally %s" % [tag, String(map_type_id), str(rect)])
 			assert_true(rect.position.y >= scroll.get_global_rect().position.y - 0.5,
 				"%s card %s starts inside cards area" % [tag, String(map_type_id)])
-		assert_true(physical_rect.grow(1.0).encloses(Rect2(rect.position * stretch, rect.size * stretch)),
-			"%s card %s fits physical window" % [tag, String(map_type_id)])
+			assert_true(rect.size.x * stretch.x <= float(viewport.x) + 1.0,
+				"%s card %s fits physical window width" % [tag, String(map_type_id)])
 		var cmin: Vector2 = card.get_combined_minimum_size()
 		assert_true(rect.size.x + 1.0 >= cmin.x, "%s card %s width fits (%.1f >= %.1f)" % [tag, String(map_type_id), rect.size.x, cmin.x])
 		for other: Rect2 in card_rects:
@@ -842,9 +851,9 @@ func _assert_grid_budget(viewport: Vector2i) -> void:
 	var rows_twelve: int = ceili(12.0 / float(MapSelect.COLUMNS))
 	var needed_twelve: float = float(rows_twelve) * MapSelect.CARD_MIN_HEIGHT + float(rows_twelve - 1) * float(MapSelect.CARD_SEPARATION)
 	assert_true(needed_twelve > scroll_rect.size.y, "%s 12-archetype grid needs scrolling rather than clipping" % tag)
-	var rows_five: int = ceili(5.0 / float(MapSelect.COLUMNS))
-	var needed_five: float = float(rows_five) * MapSelect.CARD_MIN_HEIGHT + float(rows_five - 1) * float(MapSelect.CARD_SEPARATION)
-	assert_true(needed_five <= scroll_rect.size.y, "%s 5-archetype grid fits without scrolling" % tag)
+	var row_count: int = ceili(float(ids.size()) / float(MapSelect.COLUMNS))
+	var needed_current: float = float(row_count) * MapSelect.CARD_MIN_HEIGHT + float(row_count - 1) * float(MapSelect.CARD_SEPARATION)
+	assert_true(needed_current > scroll_rect.size.y, "%s %d-archetype grid needs scrolling rather than clipping" % [tag, ids.size()])
 	var grid_min: Vector2 = grid.get_combined_minimum_size()
 	var bar: VScrollBar = scroll.get_v_scroll_bar()
 	if grid_min.y <= scroll_rect.size.y + 1.0:

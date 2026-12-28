@@ -2,11 +2,20 @@ class_name MapArchetype
 extends RefCounted
 ## Base contract for a modular battlefield archetype (map generation type).
 ##
-## Adding a new type = subclass this in `scripts/domain/maps/archetypes/`
-## implementing the getters + [method generate], then register an instance in
-## [MapArchetypeRegistry]. UI/selection only needs the registry + preview data.
+## Concrete map types are data-driven [MapArchetypeConfig] resources loaded by
+## [MapArchetypeRegistry] and wrapped in [ConfigurableMapArchetype]. UI and
+## selection only need the registry + preview data.
 
-const PREVIEW_KINDS: Array[StringName] = [&"mainland", &"ponds", &"island", &"sea", &"oasis"]
+const PREVIEW_KINDS: Array[StringName] = [
+	&"mainland", &"ponds", &"island", &"sea", &"oasis",
+	&"highlands", &"riverlands", &"twin_lakes", &"badlands", &"marshlands",
+]
+
+
+## Optional [MapArchetypeConfig] backing this archetype (null for legacy
+## script-only implementations).
+func get_config() -> MapArchetypeConfig:
+	return null
 
 
 ## Stable archetype id (e.g. &"mainland").

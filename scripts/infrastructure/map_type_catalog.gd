@@ -142,6 +142,16 @@ static func get_water_color(id: StringName) -> Color:
 	return raw as Color if raw is Color else Color(0.27, 0.52, 0.72)
 
 
+## Generation strategy family for [param id] (e.g. ponds, highlands, sea).
+static func get_base_strategy(id: StringName) -> StringName:
+	var registry: Object = _registry()
+	if registry != null and registry.has_method("get_base_strategy"):
+		var raw: Variant = registry.call("get_base_strategy", normalize(id))
+		if raw is StringName:
+			return raw as StringName
+	return &"mainland"
+
+
 static func _registry() -> Object:
 	if not _registry_resolved:
 		_registry_resolved = true

@@ -1,5 +1,14 @@
 # Map Archetypes (modular map generation types)
 
+> **Superseded structure note (2026-12-28):** the 5 hardcoded
+> `scripts/domain/maps/archetypes/*.gd` scripts described below were migrated
+> to data-driven `MapArchetypeConfig` resources under
+> `data/maps/archetypes/*.tres` (10 map types total: mainland, ponds, island,
+> sea, oasis, highlands, riverlands, twin_lakes, badlands, marshlands). See
+> [`map_archetypes_config.md`](map_archetypes_config.md) for the current
+> contract, schema and "add a map via `.tres`" workflow; the preview shape and
+> legacy 5 metadata/output rules below still apply.
+
 Status: domain/generation + tests + overview renders complete. UI (`SETUP`),
 water/ground rendering (`ATMOSPHERE`) and match wiring (`skirmish_match.gd`,
 lead) consume the contract below.

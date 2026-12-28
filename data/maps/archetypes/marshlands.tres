@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"marshlands"
+display_name = "Marshlands"
+description = "A dense swamp of reed beds and wetland ponds with plentiful fish and wood."
+tags = PackedStringArray("Swamp", "Wetlands", "Reeds")
+recommended_players = "2–8"
+preview_kind = &"marshlands"
+preview_water_centers = PackedVector2Array(-0.5, 0.4, 0.45, -0.38, 0.42, 0.5, -0.46, -0.48)
+preview_water_radii = PackedFloat32Array(0.16, 0.16, 0.12, 0.12)
+preview_river = PackedVector2Array(-0.86, -0.32, -0.62, -0.2, -0.52, 0.04)
+preview_accent = Color(0.42, 0.74, 0.62, 1)
+preview_land_color = Color(0.32, 0.44, 0.3, 1)
+preview_water_color = Color(0.18, 0.4, 0.42, 1)
+preview_biome = &"swamp"
+preview_biome_label = "Swamp"
+preview_features = PackedStringArray("Swamp wetlands", "Multiple ponds and channels", "Dense reeds and woodlines", "Plentiful fish and wood", "Boggy margins", "Optional marsh creek", "Mountains", "Hills")
+base_strategy = &"marshlands"
+biome_id = &"swamp"
+pond_counts = PackedInt32Array(3, 4, 5, 5, 6)
+pond_radius_min = 5.2
+pond_radius_max = 7.6
+river_enabled = true
+river_required = false
+river_skip_duel = true
+river_width_min = 4.0
+river_width_max = 4.8
+river_attempts = 96
+ridge_pairs = 1
+mountain_pair_bonus = 0
+hill_pair_bonus = 1
+water_biased_forests = true
+extra_clump_cap = -1
+resource_multiplier = 1.25

@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"island"
+display_name = "Island"
+description = "Large shared island plus size-scaled neutral satellite islands."
+tags = PackedStringArray("Island", "Ocean", "Land")
+recommended_players = "2–8"
+preview_kind = &"island"
+preview_land_centers = PackedVector2Array(0, 0, 0.78, 0.7, -0.78, -0.7)
+preview_land_radii = PackedFloat32Array(0.56, 0.18, 0.18)
+preview_water_centers = PackedVector2Array(0, 0)
+preview_water_radii = PackedFloat32Array(0.98)
+preview_accent = Color(0.24, 0.5, 0.66, 1)
+preview_land_color = Color(0.4, 0.64, 0.36, 1)
+preview_water_color = Color(0.17, 0.42, 0.66, 1)
+preview_biome = &"meadow"
+preview_biome_label = "Meadow"
+preview_features = PackedStringArray("Size-scaled large islands", "Shared main island", "Neutral satellite islands", "Land-connected bases", "Three woodlines per base", "Contested center", "Mountains", "Hills")
+base_strategy = &"island"
+biome_id = &""
+extra_clump_cap = -1
+resource_multiplier = 1.0

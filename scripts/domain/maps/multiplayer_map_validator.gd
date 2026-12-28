@@ -27,13 +27,16 @@ static func validate(definition: MapDefinition) -> PackedStringArray:
 	if errors.is_empty():
 		_validate_spawns(definition, errors)
 		var type_id: StringName = MapArchetypeRegistry.normalize(definition.map_type_id)
+		var config: MapArchetypeConfig = MapArchetypeRegistry.get_config(type_id)
 		var ocean: bool = definition.has_ocean()
 		if ocean:
 			_validate_ocean(definition, type_id, errors)
+		elif config != null and config.base_strategy == &"mainland" and not definition.has_ponds():
+			_validate_water(definition, errors)
 		elif type_id == &"mainland" and not definition.has_ponds():
 			_validate_water(definition, errors)
 		else:
-			_validate_ponds_water(definition, errors)
+			_validate_ponds_water(definition, errors, config)
 		_validate_ridges(definition, errors)
 		_validate_forests(definition, errors)
 		if not ocean:
@@ -360,19 +363,35 @@ static func _validate_amount(kind: StringName, amount: int, index: int, errors: 
 static func _validate_spacing(
 	positions: Array[Vector2], kinds: Array[StringName], tree_indices: Array[int], errors: PackedStringArray
 ) -> void:
+	# Spatial hash (cell = NODE_SPACING) checks only neighbouring buckets instead
+	# of the full O(n^2) pair loop on 1000-node layouts.
+	var cell_size: float = MultiplayerMapBuilder.NODE_SPACING + 0.01
+	var grid: Dictionary = {}
 	for first: int in range(positions.size()):
-		for second: int in range(first + 1, positions.size()):
-			var distance: float = positions[first].distance_to(positions[second])
-			var first_tile: bool = kinds[first] == &"tree" or kinds[first] == &"wood"
-			var second_tile: bool = kinds[second] == &"tree" or kinds[second] == &"wood"
-			if first_tile and second_tile:
-				# Trees and wood stacks own adjacent 1x1 tile cells (>= 1.1 m).
-				if distance < MapResourceLayout.TREE_SPACING - SPACING_TOLERANCE:
-					errors.append("1x1 tile occupants %d (%s) and %d (%s) are closer than one tile (%.1f m)." % [first, String(kinds[first]), second, String(kinds[second]), MapResourceLayout.TREE_SPACING])
-					return
-			elif distance < MultiplayerMapBuilder.NODE_SPACING - SPACING_TOLERANCE:
-				errors.append("resource nodes %d and %d are closer than %.1f m." % [first, second, MultiplayerMapBuilder.NODE_SPACING])
-				return
+		var point: Vector2 = positions[first]
+		var cell := Vector2i(int(floor(point.x / cell_size)), int(floor(point.y / cell_size)))
+		for dx: int in range(-1, 2):
+			for dy: int in range(-1, 2):
+				var bucket: Variant = grid.get(Vector2i(cell.x + dx, cell.y + dy), null)
+				if bucket == null:
+					continue
+				for second: int in (bucket as PackedInt32Array):
+					var distance: float = point.distance_to(positions[second])
+					var first_tile: bool = kinds[second] == &"tree" or kinds[second] == &"wood"
+					var second_tile: bool = kinds[first] == &"tree" or kinds[first] == &"wood"
+					if first_tile and second_tile:
+						# Trees and wood stacks own adjacent 1x1 tile cells (>= 1.1 m).
+						if distance < MapResourceLayout.TREE_SPACING - SPACING_TOLERANCE:
+							errors.append("1x1 tile occupants %d (%s) and %d (%s) are closer than one tile (%.1f m)." % [second, String(kinds[second]), first, String(kinds[first]), MapResourceLayout.TREE_SPACING])
+							return
+					elif distance < MultiplayerMapBuilder.NODE_SPACING - SPACING_TOLERANCE:
+						errors.append("resource nodes %d and %d are closer than %.1f m." % [second, first, MultiplayerMapBuilder.NODE_SPACING])
+						return
+		if not grid.has(cell):
+			grid[cell] = PackedInt32Array()
+		var own: PackedInt32Array = grid[cell] as PackedInt32Array
+		own.append(first)
+		grid[cell] = own
 	if tree_indices.is_empty():
 		errors.append("layout must contain choppable trees.")
 		return
@@ -429,14 +448,29 @@ static func _edge_distance(rect: Rect2, point: Vector2) -> float:
 
 # --- Ponds / oasis rules ----------------------------------------------------
 
-static func _validate_ponds_water(definition: MapDefinition, errors: PackedStringArray) -> void:
+static func _validate_ponds_water(definition: MapDefinition, errors: PackedStringArray, config: MapArchetypeConfig = null) -> void:
 	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
 	if definition.water_radius > 0.0:
-		errors.append("ponds archetype must not configure a main lake.")
+		errors.append("land archetypes must not configure a main lake.")
 	var centers: PackedVector2Array = definition.extra_water_centers
 	var radii: PackedFloat32Array = definition.extra_water_radii
-	if centers.size() < 2 or centers.size() > 4:
-		errors.append("ponds archetype needs 2 to 4 ponds.")
+	var min_count: int = 2
+	var max_count: int = 4
+	var min_radius: float = 2.6 * scale
+	var max_radius: float = 4.4 * scale
+	var strategy_name: String = "ponds"
+	if config != null:
+		strategy_name = String(config.base_strategy)
+		var expected_count: int = config.pond_count_for(definition.map_size_id)
+		min_count = expected_count
+		max_count = expected_count
+		min_radius = config.pond_radius_min - 0.001
+		max_radius = config.pond_radius_max + 0.001
+	if centers.size() < min_count or centers.size() > max_count:
+		if min_count == max_count:
+			errors.append("%s archetype needs %d ponds, got %d." % [strategy_name, min_count, centers.size()])
+		else:
+			errors.append("%s archetype needs %d to %d ponds." % [strategy_name, min_count, max_count])
 		return
 	var bounds: Rect2 = definition.playable_bounds
 	var center: Vector2 = bounds.position + bounds.size * 0.5
@@ -444,8 +478,8 @@ static func _validate_ponds_water(definition: MapDefinition, errors: PackedStrin
 	for index: int in range(centers.size()):
 		var pond_center: Vector2 = centers[index]
 		var radius: float = radii[index]
-		if radius < 2.6 * scale - 0.001 or radius > 4.4 * scale + 0.001:
-			errors.append("pond %d radius must be within %.1f..%.1f." % [index + 1, 2.6 * scale, 4.4 * scale])
+		if radius < min_radius - 0.001 or radius > max_radius + 0.001:
+			errors.append("pond %d radius must be within %.1f..%.1f." % [index + 1, min_radius, max_radius])
 		if not bounds.grow(-(radius + 0.6)).has_point(pond_center):
 			errors.append("pond %d must stay inside playable_bounds." % (index + 1))
 		if pond_center.distance_to(center) < plain_radius + radius + 0.3:

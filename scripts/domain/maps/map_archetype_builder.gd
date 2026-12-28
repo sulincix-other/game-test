@@ -27,7 +27,8 @@ static func generate(
 	archetype: MapArchetype, seed: int, size_id: StringName, player_count: int, base: MapDefinition
 ) -> MapDefinition:
 	var type_id: StringName = MapArchetypeRegistry.normalize(archetype.get_id())
-	if type_id == MapArchetypeRegistry.DEFAULT_ID:
+	var config: MapArchetypeConfig = _resolve_config(archetype, type_id)
+	if config == null or config.base_strategy == &"mainland" or type_id == MapArchetypeRegistry.DEFAULT_ID:
 		return MapGenerator.generate_mainland(seed, size_id, player_count, base)
 	var normalized: StringName = MapSizePreset.normalize(size_id)
 	var capacity: int = MapSizePreset.get_capacity(normalized)
@@ -60,6 +61,14 @@ static func generate(
 	return empty
 
 
+static func _resolve_config(archetype: MapArchetype, type_id: StringName) -> MapArchetypeConfig:
+	if archetype != null:
+		var own: MapArchetypeConfig = archetype.get_config()
+		if own != null:
+			return own
+	return MapArchetypeRegistry.get_config(type_id)
+
+
 ## One deterministic layout attempt for [param type_id] (never `mainland`).
 static func try_generate(
 	type_id: StringName,
@@ -70,22 +79,23 @@ static func try_generate(
 	rng: RandomNumberGenerator,
 	archetype: MapArchetype = null
 ) -> MapDefinition:
+	var config: MapArchetypeConfig = _resolve_config(archetype, type_id)
+	if config == null:
+		return null
 	var definition: MapDefinition = template.duplicate(true)
 	MultiplayerMapBuilder.prepare_template(definition, size_id, seed)
 	definition.map_type_id = type_id
 	if archetype != null and not String(archetype.get_display_name()).is_empty():
 		definition.display_name = archetype.get_display_name()
-	var default_biome: StringName = MapBiomeProfile.default_biome(type_id)
-	if default_biome != &"":
-		definition.biome = default_biome
+	if not config.biome_id.is_empty():
+		definition.biome = config.biome_id
 	else:
 		definition.biome = MapGenerator.BIOME_ORDER[absi(seed * 3 + 1) % MapGenerator.BIOME_ORDER.size()]
+	var strategy: StringName = config.base_strategy
 	var ok: bool = false
-	match type_id:
-		&"ponds":
-			ok = _build_ponds(definition, seed, player_count, rng, false)
-		&"oasis":
-			ok = _build_ponds(definition, seed, player_count, rng, true)
+	match strategy:
+		&"ponds", &"oasis", &"highlands", &"riverlands", &"twin_lakes", &"badlands", &"marshlands":
+			ok = _build_land_config(definition, seed, player_count, rng, config)
 		&"island":
 			ok = _build_island(definition, seed, player_count, rng)
 		&"sea":
@@ -117,10 +127,10 @@ static func pond_count_for(size_id: StringName, oasis: bool) -> int:
 			return 3 if oasis else 4
 
 
-# --- Ponds / oasis ----------------------------------------------------------
+# --- Land family (ponds / oasis / highlands / riverlands / twin lakes / badlands / marshlands) ---
 
-static func _build_ponds(
-	definition: MapDefinition, seed: int, player_count: int, rng: RandomNumberGenerator, oasis: bool
+static func _build_land_config(
+	definition: MapDefinition, seed: int, player_count: int, rng: RandomNumberGenerator, config: MapArchetypeConfig
 ) -> bool:
 	var preset: Dictionary = MapSizePreset.get_preset(definition.map_size_id)
 	var ring_radius: float = float(preset["ring_radius"])
@@ -128,36 +138,52 @@ static func _build_ponds(
 	if spawns.size() != player_count:
 		return false
 	definition.spawn_points = spawns
+	definition.water_center = Vector2.ZERO
 	definition.water_radius = 0.0
 	definition.river_points = PackedVector2Array()
 	definition.ford_points = PackedVector2Array()
-	if not _place_ponds(definition, spawns, rng, oasis):
+	definition.land_centers = PackedVector2Array()
+	definition.land_radii = PackedFloat32Array()
+	if not _place_ponds_config(definition, spawns, rng, config):
 		return false
-	if not oasis and definition.map_size_id != MapSizePreset.ID_DUEL:
-		_try_place_creek(definition, spawns, rng)
-	if not MultiplayerMapBuilder._generate_ridges(definition, spawns, rng):
+	var size_id: StringName = MapSizePreset.normalize(definition.map_size_id)
+	var want_river: bool = config.river_enabled and not (config.river_skip_duel and size_id == MapSizePreset.ID_DUEL)
+	if want_river:
+		var placed_river: bool = _try_place_creek_config(definition, spawns, rng, config)
+		if not placed_river and config.river_required:
+			return false
+	if not _generate_ridges_config(definition, spawns, rng, config):
 		definition.ridge_centers = PackedVector2Array()
 		definition.pass_points = PackedVector2Array()
 	if not MultiplayerMapBuilder._generate_forests(definition, spawns, seed, rng):
 		return false
-	if not MapMountainLayout.populate(definition, &"oasis" if oasis else &"ponds", rng):
+	if not MapMountainLayout.populate(definition, definition.map_type_id, rng):
 		return false
 	return MultiplayerMapBuilder._spawns_connected(definition)
 
 
-static func _place_ponds(
-	definition: MapDefinition, spawns: PackedVector2Array, rng: RandomNumberGenerator, oasis: bool
+static func _place_ponds_config(
+	definition: MapDefinition, spawns: PackedVector2Array, rng: RandomNumberGenerator, config: MapArchetypeConfig
 ) -> bool:
 	var bounds: Rect2 = definition.playable_bounds
 	var center: Vector2 = bounds.position + bounds.size * 0.5
 	var half: Vector2 = bounds.size * 0.5
 	var plain_radius: float = MapOpenness.central_plain_radius(definition)
-	var radius_range: Vector2 = OASIS_POND_RADIUS if oasis else POND_RADIUS
-	var desired: int = pond_count_for(definition.map_size_id, oasis)
+	var radius_range := Vector2(config.pond_radius_min, config.pond_radius_max)
+	var desired: int = config.pond_count_for(definition.map_size_id)
 	var centers := PackedVector2Array()
 	var radii := PackedFloat32Array()
-	for _index: int in range(desired):
+	for index: int in range(desired):
 		var placed: bool = false
+		if config.opposite_ponds and index > 0 and centers.size() == 1:
+			var mirror_radius: float = rng.randf_range(radius_range.x, radius_range.y)
+			var mirror: Vector2 = center * 2.0 - centers[0]
+			if _pond_spot_ok(definition, mirror, mirror_radius, spawns, centers, radii, bounds):
+				centers.append(mirror)
+				radii.append(mirror_radius)
+				placed = true
+		if placed:
+			continue
 		for _attempt: int in range(560):
 			var radius: float = rng.randf_range(radius_range.x, radius_range.y)
 			var angle: float = rng.randf_range(0.0, TAU)
@@ -169,19 +195,7 @@ static func _place_ponds(
 			if d_max < d_min + 0.1:
 				continue
 			var candidate: Vector2 = center + dir * rng.randf_range(d_min, d_max)
-			if not bounds.grow(-(radius + 0.8)).has_point(candidate):
-				continue
-			var ok: bool = true
-			for spawn: Vector2 in spawns:
-				if candidate.distance_to(spawn) < radius + POND_SPAWN_CLEARANCE:
-					ok = false
-					break
-			if ok:
-				for index: int in range(centers.size()):
-					if candidate.distance_to(centers[index]) < radius + radii[index] + POND_GAP:
-						ok = false
-						break
-			if not ok:
+			if not _pond_spot_ok(definition, candidate, radius, spawns, centers, radii, bounds):
 				continue
 			centers.append(candidate)
 			radii.append(radius)
@@ -194,18 +208,40 @@ static func _place_ponds(
 	return true
 
 
-## Optional corner creek with two wide fords (skipped when no spot fits).
-static func _try_place_creek(definition: MapDefinition, spawns: PackedVector2Array, rng: RandomNumberGenerator) -> void:
+static func _pond_spot_ok(
+	definition: MapDefinition,
+	candidate: Vector2,
+	radius: float,
+	spawns: PackedVector2Array,
+	centers: PackedVector2Array,
+	radii: PackedFloat32Array,
+	bounds: Rect2
+) -> bool:
+	if not bounds.grow(-(radius + 0.8)).has_point(candidate):
+		return false
+	for spawn: Vector2 in spawns:
+		if candidate.distance_to(spawn) < radius + POND_SPAWN_CLEARANCE:
+			return false
+	for index: int in range(centers.size()):
+		if candidate.distance_to(centers[index]) < radius + radii[index] + POND_GAP:
+			return false
+	return true
+
+
+## Optional/required corner river with two wide fords (skipped when no spot fits).
+static func _try_place_creek_config(
+	definition: MapDefinition, spawns: PackedVector2Array, rng: RandomNumberGenerator, config: MapArchetypeConfig
+) -> bool:
 	var bounds: Rect2 = definition.playable_bounds
 	var short_side: float = minf(bounds.size.x, bounds.size.y)
 	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
-	for _attempt: int in range(72):
+	for _attempt: int in range(config.river_attempts):
 		var corner: int = rng.randi_range(0, 3)
-		var leg_a: float = rng.randf_range(0.32, 0.46) * short_side
-		var leg_b: float = rng.randf_range(0.32, 0.46) * short_side
-		var width: float = rng.randf_range(CREEK_WIDTH.x, CREEK_WIDTH.y)
+		var leg_a: float = rng.randf_range(config.river_leg_fraction_min, config.river_leg_fraction_max) * short_side
+		var leg_b: float = rng.randf_range(config.river_leg_fraction_min, config.river_leg_fraction_max) * short_side
+		var width: float = rng.randf_range(config.river_width_min, config.river_width_max)
 		var points: PackedVector2Array = MapGenerator.corner_river_points(bounds, corner, leg_a, leg_b, rng)
-		if points[0].distance_to(points[3]) < short_side * 0.34:
+		if points[0].distance_to(points[3]) < short_side * config.river_min_span_fraction:
 			continue
 		definition.river_points = points
 		definition.river_width = width
@@ -238,9 +274,28 @@ static func _try_place_creek(definition: MapDefinition, spawns: PackedVector2Arr
 				fords.append(spot)
 			if ok:
 				definition.ford_points = fords
-				return
+				return true
 		definition.river_points = PackedVector2Array()
 		definition.ford_points = PackedVector2Array()
+	return false
+
+
+static func _generate_ridges_config(
+	definition: MapDefinition, spawns: PackedVector2Array, rng: RandomNumberGenerator, config: MapArchetypeConfig
+) -> bool:
+	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
+	var radius: float = rng.randf_range(MultiplayerMapBuilder.RIDGE_RADIUS_MIN * scale, MultiplayerMapBuilder.RIDGE_RADIUS_MAX * scale)
+	var height: float = rng.randf_range(MultiplayerMapBuilder.RIDGE_HEIGHT_MIN, MultiplayerMapBuilder.RIDGE_HEIGHT_MAX)
+	definition.ridge_radius = radius
+	definition.ridge_height = height
+	definition.ridge_centers = PackedVector2Array()
+	definition.pass_points = PackedVector2Array()
+	if not MultiplayerMapBuilder._try_append_ridge_pair(definition, spawns, rng):
+		return false
+	for _extra: int in range(1, config.ridge_pairs):
+		if not MultiplayerMapBuilder._try_append_ridge_pair(definition, spawns, rng):
+			break
+	return true
 
 
 static func _creek_ford_ok(

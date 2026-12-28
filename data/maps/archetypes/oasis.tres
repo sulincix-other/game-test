@@ -1,0 +1,36 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"oasis"
+display_name = "Desert Oasis"
+description = "Dry desert plain with oasis ponds and sparse scrub."
+tags = PackedStringArray("Desert", "Oasis", "Ponds")
+recommended_players = "2–8"
+preview_kind = &"oasis"
+preview_water_centers = PackedVector2Array(-0.34, 0.3, 0.4, -0.28, 0.26, 0.48)
+preview_water_radii = PackedFloat32Array(0.16, 0.14, 0.1)
+preview_accent = Color(0.82, 0.66, 0.36, 1)
+preview_land_color = Color(0.8, 0.69, 0.44, 1)
+preview_water_color = Color(0.24, 0.58, 0.66, 1)
+preview_biome = &"desert"
+preview_biome_label = "Desert"
+preview_features = PackedStringArray("Desert dunes", "Oasis ponds", "Single woodline clump per base", "Scarce gold", "Contested center", "Mountains", "Hills")
+base_strategy = &"oasis"
+biome_id = &"desert"
+pond_counts = PackedInt32Array(2, 2, 3, 3, 3)
+pond_radius_min = 5.6
+pond_radius_max = 8.0
+river_enabled = false
+river_required = false
+river_skip_duel = true
+river_width_min = 4.0
+river_width_max = 4.8
+ridge_pairs = 1
+mountain_pair_bonus = 0
+hill_pair_bonus = 0
+water_biased_forests = true
+extra_clump_cap = -1
+resource_multiplier = 1.0

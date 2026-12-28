@@ -3,6 +3,14 @@
 Date: 2026-12-28. Scope: `scripts/domain/maps/**`, `scripts/infrastructure/map_type_catalog.gd`,
 `data/maps/test_valley.tres`, map tests and map docs.
 
+> **Archetype count update:** this expansion originally shipped 5 archetypes
+> (`mainland`, `ponds`, `island`, `sea`, `oasis`). The registry now exposes **10
+> config-driven archetypes** (`+ highlands, riverlands, twin_lakes, badlands,
+> marshlands`) from `data/maps/archetypes/*.tres`; island/sea size-driven counts,
+> open-space thresholds, presets and `test_valley.tres` below are unchanged. See
+> [`map_archetypes_config.md`](map_archetypes_config.md) and
+> [`map_count_expansion.md`](map_count_expansion.md).
+
 ## 1. Expanded map sizes (all presets 2x linear / exact 4x area)
 
 `MapSizePreset` description labels stay `2 Players`, `4 Players`, `6 Players`, `8 Players`, `Huge`

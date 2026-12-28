@@ -218,7 +218,9 @@ func test_shared_caches_stay_bounded_and_preview_frees_cleanly() -> void:
 		await get_scene_tree().process_frame
 	var cache_size: int = MapPreview3D.shared_cache_size()
 	assert_true(cache_size > 0, "shared mesh/material caches populated")
-	assert_true(cache_size < 160, "shared caches stay bounded (%d entries)" % cache_size)
+	# Ten registry archetypes (up from five) populate shared mesh/material caches;
+	# the bound scales with the archetype list instead of silently growing.
+	assert_true(cache_size < 220, "shared caches stay bounded (%d entries)" % cache_size)
 	var diorama_before: int = view.get_diorama_root().get_child_count() if view != null else 0
 	for map_type_id: StringName in ids:
 		preview.set_preview_for_type(map_type_id)

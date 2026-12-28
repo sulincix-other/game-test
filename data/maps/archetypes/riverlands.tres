@@ -1,0 +1,41 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"riverlands"
+display_name = "River Delta"
+description = "A broad main river with wide fords and oxbow channels cuts rich green land."
+tags = PackedStringArray("River", "Delta", "Fords")
+recommended_players = "2–8"
+preview_kind = &"riverlands"
+preview_water_centers = PackedVector2Array(-0.55, 0.42, 0.55, -0.42)
+preview_water_radii = PackedFloat32Array(0.13, 0.12)
+preview_river = PackedVector2Array(-0.86, -0.34, -0.46, -0.2, -0.12, 0.08, 0.24, 0.34, 0.56, 0.3, 0.86, 0.46)
+preview_accent = Color(0.44, 0.78, 0.62, 1)
+preview_land_color = Color(0.36, 0.62, 0.36, 1)
+preview_water_color = Color(0.2, 0.5, 0.72, 1)
+preview_biome = &"meadow"
+preview_biome_label = "Meadow"
+preview_features = PackedStringArray("Broad river delta", "Wide fords on every river", "Oxbow ponds and channels", "Rich river-side fish shoals", "Green meadow land", "Three woodlines per base", "Mountains", "Hills")
+base_strategy = &"riverlands"
+biome_id = &"meadow"
+pond_counts = PackedInt32Array(2, 3, 3, 4, 4)
+pond_radius_min = 5.2
+pond_radius_max = 8.0
+river_enabled = true
+river_required = true
+river_skip_duel = false
+river_width_min = 6.0
+river_width_max = 7.4
+river_leg_fraction_min = 0.36
+river_leg_fraction_max = 0.56
+river_min_span_fraction = 0.42
+river_attempts = 160
+ridge_pairs = 1
+mountain_pair_bonus = 0
+hill_pair_bonus = 0
+water_biased_forests = true
+extra_clump_cap = -1
+resource_multiplier = 1.5

@@ -49,11 +49,11 @@ batch C 3/4 with one open island-six buildable failure) — see §13.
 | `scripts/domain/maps/map_biome_profile.gd` | Single source of truth: biome tree profiles (`TREE_PROFILES`, archetype overrides), base `CLEARING_RADIUS`, resource scarcity contract constants, `expected_counts`, stock bounds, contested cluster counts, compact-ocean-island clearing compression |
 | `scripts/domain/maps/map_generator.gd` | Duel mainlands generator (`create_definition`), multi dispatch (`generate_for_match`), `generate_mainland`, corner river/fords/ridges/forest placement, woodline sector helpers, forest zone dicts + legacy woodline synthesis, corridor BFS, layout validation |
 | `scripts/domain/maps/multiplayer_map_builder.gd` | N-player presets (4/6/8/huge): spawn ring, lake, river + 2–4 fords, optional ridge pair, biome woodlines, land connectivity flood-fill |
-| `scripts/domain/maps/map_archetype_builder.gd` | Ponds, oasis, island, sea builders (land discs, ponds, creeks, island woodline search, sea islands + central islet) |
+| `scripts/domain/maps/map_archetype_builder.gd` | Config-driven land-family builder (ponds, oasis, highlands, riverlands, twin lakes, badlands, marshlands) + island/sea builders (land discs, ponds, creeks, ridge pairs, island woodline search, sea islands + central islet) |
 | `scripts/domain/maps/map_resource_layout.gd` | Deterministic shared resource placement (delegates all standing-tree placement to `MapTreeLayout`; berries, sheep, home gold/stone, wood stacks, deer/boar, contested ring clusters, fish); `TREE_SPACING = MapBiomeProfile.TILE_SIZE = 1.1 m`; returns empty on any placement failure so callers retry |
 | `scripts/domain/maps/map_tree_layout.gd` (new, 00:45:06 / 00:52:50) | Deterministic 1×1-tile tree placement: tile-cell woodline shapes (8 = 4×2 block, 5, 4, 2), zone anchor search, straggler cell scan, clump anchors, per-cell terrain checks, unique `tree_cells` registry |
 | `scripts/domain/maps/map_openness.gd` | Pure openness metrics (open/blocked/cover/constricted fractions, central plain, lane widths, ford width) and the new `buildable_space()` metric |
-| `scripts/domain/maps/map_archetype.gd`, `map_archetype_registry.gd`, `archetypes/*.gd` | Archetype contract, registry (`mainland`, `ponds`, `island`, `sea`, `oasis`), preview metadata per archetype |
+| `scripts/domain/maps/map_archetype.gd`, `map_archetype_config.gd`, `configurable_map_archetype.gd`, `map_archetype_registry.gd`, `data/maps/archetypes/*.tres` | Config-driven archetype contract (10 map types: `mainland`, `ponds`, `island`, `sea`, `oasis`, `highlands`, `riverlands`, `twin_lakes`, `badlands`, `marshlands`), metadata + preview dicts + generation params per `.tres` config (see [`map_archetypes_config.md`](map_archetypes_config.md)) |
 | `scripts/infrastructure/map_type_catalog.gd` | Lazy adapter over the registry for setup screens; adds metadata accessors (`get_biome`, `get_biome_label`, `get_features`, `get_recommended_players`, `get_land_color`, `get_water_color`, `has_registry`) |
 | `scripts/presentation/menus/map_preview_model.gd`, `map_preview.gd` | Pure draw-model normalisation of preview dictionaries (validates every key, supports optional metadata keys) |
 | `scripts/domain/content/map_definition.gd` | Layout fields incl. archetype water, spawn points, biome, **and** TERRAIN-FEATURES `mountain_*`/`hill_*` fields + validation (landed) |
@@ -799,7 +799,8 @@ Per-archetype preview data (observed via registry):
 | oasis | `oasis` | desert / Desert | 0 | 3 ponds | 0 | `ccb070` | `3d94a8` | `d1a85c` | Desert dunes · Oasis ponds · Single woodline clump per base · Scarce gold · Contested center | 2–8 |
 
 Registry/catalog accessors verified by tests: `MapArchetypeRegistry.get_ids()` =
-`[mainland, ponds, island, sea, oasis]` in display order; `MapTypeCatalog.has_registry()` true;
+`[mainland, ponds, island, sea, oasis, highlands, riverlands, twin_lakes, badlands, marshlands]`
+in display order (10 configs since the map-count expansion); `MapTypeCatalog.has_registry()` true;
 catalog biome/biome_label/land_color/water_color/features/recommended_players equal the preview
 values (`test_map_archetypes`, and `test_map_select` 12/12 pass).
 
@@ -1151,10 +1152,12 @@ zone anchor candidates, prune fish scan candidate sets, memoise definitions per
    does not clear `mountain_*`/`hill_*`; openness/buildable thresholds need re-baselining after
    peaks land. `TerrainShape` + `MapDefinition` fields and `map_resource_layout` mountain
    avoidance guard are already in tree (§10).
-2. **New archetypes deferred**: only 5 archetypes exist (`mainland`, `ponds`, `island`, `sea`,
-   `oasis`); `arabia`, `black_forest`, `marsh`, `highlands`, `river_crossing`,
-   `archipelago`/ringland are queued for a follow-up (`NEXT_TODO.md` §1; `MapBiomeProfile`
-   already carries `default_biome` and `WATER_BIASED_ARCHETYPES` entries for `marsh`).
+2. **New archetypes (superseded)**: this 01:52 snapshot predates the map-count expansion. The
+   registry now ships 10 configs (`mainland`, `ponds`, `island`, `sea`, `oasis`, `highlands`,
+   `riverlands`, `twin_lakes`, `badlands`, `marshlands`) driven by `MapArchetypeConfig`
+   `.tres` files; see [`map_archetypes_config.md`](map_archetypes_config.md) and
+   [`map_count_expansion.md`](map_count_expansion.md) for the current contract, schema and
+   test results.
 3. **Tile-grid building placement landed** (COMBAT-TACTICS, 00:41–01:05, concurrently with
    this snapshot): `scripts/domain/construction/build_grid.gd` (`BuildGrid.TILE_SIZE = 1.1 m`),
    `footprint_collision.gd`, all 40 `data/buildings/*.tres` footprints normalized to whole tile

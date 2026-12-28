@@ -19,7 +19,7 @@ extends Resource
 ## two-spawn behavior (`spawn_position` + `opposing_spawn`/mirror formula).
 @export var spawn_points: PackedVector2Array = []
 @export var map_size_id: StringName = &"duel"
-## Map archetype id (`mainland`, `ponds`, `island`, `sea`, `oasis`).
+## Map archetype id (see [MapArchetypeRegistry.ORDERED_IDS]).
 @export var map_type_id: StringName = &"mainland"
 @export_range(2, 8, 1) var player_capacity: int = 2
 @export_range(0.1, 5.0, 0.05) var nav_agent_radius: float = 0.75

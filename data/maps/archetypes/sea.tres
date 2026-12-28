@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"sea"
+display_name = "Sea Archipelago"
+description = "Size-scaled archipelago of large settlement islands, naval crossings."
+tags = PackedStringArray("Sea", "Archipelago", "Navy")
+recommended_players = "2–8"
+preview_kind = &"sea"
+preview_land_centers = PackedVector2Array(0, 0, 0.7, 0, 0, 0.7, -0.7, 0, 0, -0.7)
+preview_land_radii = PackedFloat32Array(0.16, 0.24, 0.24, 0.24, 0.24)
+preview_water_centers = PackedVector2Array(0, 0)
+preview_water_radii = PackedFloat32Array(1.0)
+preview_accent = Color(0.16, 0.36, 0.58, 1)
+preview_land_color = Color(0.44, 0.62, 0.4, 1)
+preview_water_color = Color(0.12, 0.34, 0.6, 1)
+preview_biome = &"meadow"
+preview_biome_label = "Meadow"
+preview_features = PackedStringArray("Size-scaled archipelago", "Large settlement islands", "Naval crossings", "Neutral islands", "Central contested island", "Fish-rich waters", "Mountains", "Hills")
+base_strategy = &"sea"
+biome_id = &""
+extra_clump_cap = -1
+resource_multiplier = 1.0

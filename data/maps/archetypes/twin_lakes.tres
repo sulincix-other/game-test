@@ -1,0 +1,35 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"twin_lakes"
+display_name = "Twin Lakes"
+description = "Two large lakes flank open central plains with balanced, fish-rich bases."
+tags = PackedStringArray("Lakes", "Fish-rich", "Open plain")
+recommended_players = "2–8"
+preview_kind = &"twin_lakes"
+preview_water_centers = PackedVector2Array(-0.5, 0.18, 0.46, -0.16)
+preview_water_radii = PackedFloat32Array(0.3, 0.28)
+preview_accent = Color(0.32, 0.66, 0.78, 1)
+preview_land_color = Color(0.4, 0.68, 0.42, 1)
+preview_water_color = Color(0.2, 0.5, 0.76, 1)
+preview_biome = &"meadow"
+preview_biome_label = "Meadow"
+preview_features = PackedStringArray("Two large flanking lakes", "Open central combat plain", "Fish-rich waters", "Balanced bases", "Three woodlines per base", "No river crossings", "Mountains", "Hills")
+base_strategy = &"twin_lakes"
+biome_id = &"meadow"
+pond_counts = PackedInt32Array(2, 2, 2, 2, 2)
+pond_radius_min = 8.4
+pond_radius_max = 10.4
+opposite_ponds = true
+river_enabled = false
+river_required = false
+river_skip_duel = true
+ridge_pairs = 1
+mountain_pair_bonus = 0
+hill_pair_bonus = 1
+water_biased_forests = true
+extra_clump_cap = -1
+resource_multiplier = 1.4

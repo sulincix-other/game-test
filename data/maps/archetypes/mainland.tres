@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"mainland"
+display_name = "Mainland Valley"
+description = "Open central plain with a lake, corner river and wide fords."
+tags = PackedStringArray("Plains", "Lake", "River", "Wide fords")
+recommended_players = "2–8"
+preview_kind = &"mainland"
+preview_water_centers = PackedVector2Array(-0.38, 0.36)
+preview_water_radii = PackedFloat32Array(0.22)
+preview_river = PackedVector2Array(0.86, -0.22, 0.62, -0.42, 0.74, -0.72, 0.5, -0.9)
+preview_accent = Color(0.42, 0.68, 0.44, 1)
+preview_land_color = Color(0.45, 0.66, 0.38, 1)
+preview_water_color = Color(0.27, 0.52, 0.72, 1)
+preview_biome = &"meadow"
+preview_biome_label = "Meadow"
+preview_features = PackedStringArray("Open central plain", "Lake and corner river", "Wide fords", "Three woodlines per base", "Contested mid-map gold", "Mountains", "Hills")
+base_strategy = &"mainland"
+biome_id = &""
+resource_multiplier = 1.0

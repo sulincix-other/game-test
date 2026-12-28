@@ -1,0 +1,41 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"ponds"
+display_name = "Ponds Plain"
+description = "Wide meadow dotted with ponds and an optional corner creek."
+tags = PackedStringArray("Plains", "Ponds", "Creek")
+recommended_players = "2–8"
+preview_kind = &"ponds"
+preview_water_centers = PackedVector2Array(-0.52, 0.42, 0.5, -0.4, 0.42, 0.52, -0.46, -0.5)
+preview_water_radii = PackedFloat32Array(0.15, 0.17, 0.12, 0.11)
+preview_river = PackedVector2Array(-0.86, 0.34, -0.62, 0.48, -0.68, 0.66, -0.86, 0.76)
+preview_accent = Color(0.36, 0.62, 0.6, 1)
+preview_land_color = Color(0.42, 0.67, 0.42, 1)
+preview_water_color = Color(0.29, 0.56, 0.74, 1)
+preview_biome = &"meadow"
+preview_biome_label = "Meadow"
+preview_features = PackedStringArray("Open meadow", "Two to four ponds", "Optional creek and fords", "Three woodlines per base", "Fish shoals", "Mountains", "Hills")
+base_strategy = &"ponds"
+biome_id = &""
+pond_counts = PackedInt32Array(2, 3, 3, 4, 4)
+pond_radius_min = 5.6
+pond_radius_max = 7.6
+river_enabled = true
+river_required = false
+river_skip_duel = true
+river_width_min = 4.0
+river_width_max = 4.8
+river_leg_fraction_min = 0.32
+river_leg_fraction_max = 0.46
+river_min_span_fraction = 0.34
+river_attempts = 72
+ridge_pairs = 1
+mountain_pair_bonus = 0
+hill_pair_bonus = 0
+water_biased_forests = true
+extra_clump_cap = -1
+resource_multiplier = 1.0

@@ -229,23 +229,41 @@ static func spawn_home_limit(definition: MapDefinition, spawn: Vector2) -> float
 
 
 ## Tree profile for a biome on an archetype (returns a copy; safe to mutate).
+## Archetype-specific treeline overrides come from the [MapArchetypeConfig]
+## (water bias, extra clump cap, radius scale, density multiplier).
 static func tree_profile(biome: StringName, archetype_id: StringName = &"mainland") -> Dictionary:
 	var normalized: StringName = normalize_biome(biome)
 	var profile: Dictionary = (TREE_PROFILES[normalized] as Dictionary).duplicate(true)
 	var type_id: StringName = MapArchetypeRegistry.normalize(archetype_id)
-	if ARCHETYPE_MAX_EXTRA_CLUMPS.has(type_id):
-		var cap: int = int(ARCHETYPE_MAX_EXTRA_CLUMPS[type_id])
+	var config: MapArchetypeConfig = MapArchetypeRegistry.get_config(type_id)
+	var clump_cap: int = int(ARCHETYPE_MAX_EXTRA_CLUMPS[type_id]) if ARCHETYPE_MAX_EXTRA_CLUMPS.has(type_id) else -1
+	if config != null and config.extra_clump_cap >= 0:
+		clump_cap = config.extra_clump_cap
+	if clump_cap >= 0:
 		var clumps: Array = profile["extra_clumps"] as Array
 		if type_id == &"island" or type_id == &"sea":
 			var size_cap: int = ISLAND_CLUMP_SIZE_CAP if type_id == &"island" else SEA_CLUMP_SIZE_CAP
 			var capped: Array = []
 			for size: Variant in clumps:
 				capped.append(mini(int(size), size_cap))
-			profile["extra_clumps"] = capped.slice(0, mini(cap, capped.size()))
+			profile["extra_clumps"] = capped.slice(0, mini(clump_cap, capped.size()))
 		else:
-			profile["extra_clumps"] = clumps.slice(0, mini(cap, clumps.size()))
-	if WATER_BIASED_ARCHETYPES.has(type_id):
-		profile["near_water"] = true
+			profile["extra_clumps"] = clumps.slice(0, mini(clump_cap, clumps.size()))
+	if config != null:
+		profile["near_water"] = config.water_biased_forests
+		profile["zone_radius_scale"] = float(profile["zone_radius_scale"]) * config.forest_radius_scale
+		var density: float = config.forest_density_multiplier
+		if not is_equal_approx(density, 1.0):
+			profile["stragglers"] = maxi(int(round(float(profile["stragglers"]) * density)), 0)
+			var scaled_clumps: Array = []
+			var source_clumps: Array = profile["extra_clumps"] as Array
+			var wanted_clumps: int = int(round(float(source_clumps.size()) * density))
+			for index: int in range(mini(wanted_clumps, source_clumps.size())):
+				scaled_clumps.append(int(source_clumps[index]))
+			profile["extra_clumps"] = scaled_clumps
+	else:
+		if WATER_BIASED_ARCHETYPES.has(type_id):
+			profile["near_water"] = true
 	return profile
 
 
@@ -373,6 +391,9 @@ static func fish_budget(definition: MapDefinition) -> int:
 		return 0
 	var players: int = maxi(definition.get_spawn_count(), 1)
 	var multiplier: float = float(MapSizePreset.get_preset(definition.map_size_id)["resource_multiplier"])
+	var config: MapArchetypeConfig = MapArchetypeRegistry.get_config(definition.map_type_id)
+	if config != null:
+		multiplier *= config.resource_multiplier
 	var neutral: int = neutral_island_count(definition)
 	return maxi(1, mini(fish_total(players, multiplier, neutral), fish_capacity(definition)))
 
@@ -427,16 +448,15 @@ static func stone_stock_bounds(definition: MapDefinition) -> Vector2i:
 
 
 ## Default biome for an archetype when the caller does not override it
-## (empty StringName = seed-driven biome).
+## (empty StringName = seed-driven biome). Driven by the registered config.
 static func default_biome(archetype_id: StringName) -> StringName:
+	var config: MapArchetypeConfig = MapArchetypeRegistry.get_config(archetype_id)
+	if config != null:
+		return config.biome_id
 	match MapArchetypeRegistry.normalize(archetype_id):
-		&"oasis":
-			return &"desert"
 		&"marsh":
 			return &"swamp"
 		&"black_forest":
-			return &"forest"
-		&"highlands":
 			return &"forest"
 		_:
 			return &""

@@ -1,0 +1,47 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"highlands"
+display_name = "Highlands"
+description = "Terraced ridges and rocky peaks framing elevated lanes and chokepoints."
+tags = PackedStringArray("Highlands", "Ridges", "Terraces")
+recommended_players = "2–8"
+preview_kind = &"highlands"
+preview_water_centers = PackedVector2Array(-0.42, 0.35, 0.4, -0.34)
+preview_water_radii = PackedFloat32Array(0.12, 0.11)
+preview_river = PackedVector2Array(0.86, -0.3, 0.66, -0.5, 0.72, -0.78)
+preview_accent = Color(0.74, 0.8, 0.76, 1)
+preview_land_color = Color(0.42, 0.56, 0.36, 1)
+preview_water_color = Color(0.23, 0.48, 0.68, 1)
+preview_biome = &"meadow"
+preview_biome_label = "Meadow"
+preview_features = PackedStringArray("Terraced ridge pairs", "Extra hills and high lanes", "Rocky mountains", "Mountain tarns", "Optional highland creek", "Three woodlines per base", "Mountains", "Hills")
+preview_mountain_centers = PackedVector2Array(-0.3, -0.25, 0.3, 0.25, -0.55, 0.5, 0.55, -0.5)
+preview_mountain_radii = PackedFloat32Array(0.12, 0.12, 0.09, 0.09)
+preview_mountain_heights = PackedFloat32Array(8.5, 8.5, 6.2, 6.2)
+preview_hill_centers = PackedVector2Array(0.2, -0.55, -0.2, 0.55)
+preview_hill_radii = PackedFloat32Array(0.18, 0.18)
+preview_hill_heights = PackedFloat32Array(1.5, 1.5)
+base_strategy = &"highlands"
+biome_id = &"meadow"
+pond_counts = PackedInt32Array(2, 2, 3, 3, 3)
+pond_radius_min = 5.2
+pond_radius_max = 7.2
+river_enabled = true
+river_required = false
+river_skip_duel = true
+river_width_min = 4.0
+river_width_max = 4.8
+ridge_pairs = 2
+mountain_pair_bonus = 1
+hill_pair_bonus = 2
+mountain_radius_scale = 1.0
+hill_radius_scale = 1.0
+forest_radius_scale = 1.0
+forest_density_multiplier = 1.0
+water_biased_forests = false
+extra_clump_cap = -1
+resource_multiplier = 1.0

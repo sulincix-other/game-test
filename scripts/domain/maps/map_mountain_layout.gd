@@ -112,21 +112,31 @@ static func clear(definition: MapDefinition) -> void:
 ## `{mountain_pairs: int, hill_pairs: int}` for a land map of [param size_id]
 ## and [param archetype_id] (oasis places one fewer peak pair).
 static func target_pairs(size_id: StringName, archetype_id: StringName, rng: RandomNumberGenerator) -> Dictionary:
-	var config: Dictionary = SIZE_CONFIG.get(MapSizePreset.normalize(size_id), SIZE_CONFIG[&"duel"]) as Dictionary
-	var low: int = int(config["pairs_min"])
-	var high: int = int(config["pairs_max"])
+	var size_config: Dictionary = SIZE_CONFIG.get(MapSizePreset.normalize(size_id), SIZE_CONFIG[&"duel"]) as Dictionary
+	var low: int = int(size_config["pairs_min"])
+	var high: int = int(size_config["pairs_max"])
 	if archetype_id == &"oasis":
 		low = maxi(1, low - 1)
 		high = maxi(1, high - 1)
+	var hill_pairs: int = int(size_config["hill_pairs"])
+	var map_config: MapArchetypeConfig = MapArchetypeRegistry.get_config(archetype_id)
+	if map_config != null and not map_config.is_ocean():
+		low = mini(low + map_config.mountain_pair_bonus, 6)
+		high = mini(high + map_config.mountain_pair_bonus, 6)
+		low = mini(low, high)
+		hill_pairs = mini(hill_pairs + map_config.hill_pair_bonus, 8)
 	return {
 		"mountain_pairs": rng.randi_range(low, high),
-		"hill_pairs": int(config["hill_pairs"]),
+		"hill_pairs": hill_pairs,
 	}
 
 
 static func _populate_land(definition: MapDefinition, archetype_id: StringName, rng: RandomNumberGenerator) -> bool:
 	var size_id: StringName = MapSizePreset.normalize(definition.map_size_id)
 	var config: Dictionary = SIZE_CONFIG.get(size_id, SIZE_CONFIG[&"duel"]) as Dictionary
+	var map_config: MapArchetypeConfig = MapArchetypeRegistry.get_config(archetype_id)
+	var mountain_scale: float = map_config.mountain_radius_scale if map_config != null else 1.0
+	var hill_scale: float = map_config.hill_radius_scale if map_config != null else 1.0
 	var targets: Dictionary = target_pairs(size_id, archetype_id, rng)
 	var mountain_pairs: int = int(targets["mountain_pairs"])
 	var placed_pairs: int = 0
@@ -134,7 +144,7 @@ static func _populate_land(definition: MapDefinition, archetype_id: StringName, 
 		var radius: float
 		var height: float
 		if pair_index == 0:
-			radius = rng.randf_range((config["big_radius"] as Vector2).x, (config["big_radius"] as Vector2).y)
+			radius = rng.randf_range((config["big_radius"] as Vector2).x, (config["big_radius"] as Vector2).y) * mountain_scale
 			if archetype_id == &"oasis":
 				radius = minf(radius, 6.0)
 			elif archetype_id == &"island":
@@ -143,7 +153,7 @@ static func _populate_land(definition: MapDefinition, archetype_id: StringName, 
 				radius = minf(radius, 6.0)
 			height = _mountain_height(rng, radius, 6.2, 9.8)
 		else:
-			radius = rng.randf_range((config["small_radius"] as Vector2).x, (config["small_radius"] as Vector2).y)
+			radius = rng.randf_range((config["small_radius"] as Vector2).x, (config["small_radius"] as Vector2).y) * mountain_scale
 			height = _mountain_height(rng, radius, 4.4, 6.0)
 		if _try_place_mirror_mountain(definition, rng, radius, height, archetype_id):
 			placed_pairs += 1
@@ -174,7 +184,7 @@ static func _populate_land(definition: MapDefinition, archetype_id: StringName, 
 	var hill_pairs: int = int(targets["hill_pairs"])
 	var placed_hills: int = 0
 	for _pair_index: int in range(hill_pairs):
-		var radius: float = rng.randf_range((config["hill_radius"] as Vector2).x, (config["hill_radius"] as Vector2).y)
+		var radius: float = clampf(rng.randf_range((config["hill_radius"] as Vector2).x, (config["hill_radius"] as Vector2).y) * hill_scale, HILL_MIN_RADIUS, HILL_MAX_RADIUS)
 		var height: float = _hill_height(rng, radius, HILL_MIN_HEIGHT, HILL_MAX_HEIGHT)
 		if _try_place_mirror_hill(definition, rng, radius, height, archetype_id):
 			placed_hills += 1

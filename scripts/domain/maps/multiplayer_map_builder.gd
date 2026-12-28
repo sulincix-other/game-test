@@ -330,9 +330,17 @@ static func _generate_ridges(definition: MapDefinition, spawns: PackedVector2Arr
 	definition.ridge_height = height
 	definition.ridge_centers = PackedVector2Array()
 	definition.pass_points = PackedVector2Array()
+	return _try_append_ridge_pair(definition, spawns, rng)
+
+
+## Appends one extra low ridge pair (with its pass point) using the already
+## configured ridge radius/height. Does not reset existing pairs.
+static func _try_append_ridge_pair(definition: MapDefinition, spawns: PackedVector2Array, rng: RandomNumberGenerator) -> bool:
 	var bounds: Rect2 = definition.playable_bounds
 	var center: Vector2 = bounds.position + bounds.size * 0.5
 	var half: Vector2 = bounds.size * 0.5
+	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
+	var radius: float = definition.ridge_radius
 	var plain_radius: float = MapOpenness.central_plain_radius(definition)
 	for _attempt: int in range(420):
 		var gap: float = rng.randf_range(RIDGE_GAP_MIN * scale, RIDGE_GAP_MAX * scale)
