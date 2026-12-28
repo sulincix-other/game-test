@@ -37,7 +37,7 @@ func sanitize() -> void:
 	max_players_per_room = clampi(max_players_per_room, MIN_PLAYERS_PER_ROOM, MAX_PLAYERS_PER_ROOM)
 	default_room_name = sanitize_label(default_room_name, DEFAULT_ROOM_NAME)
 	server_name = sanitize_label(server_name, DEFAULT_SERVER_NAME)
-	ready_file = _sanitize_path(ready_file)
+	ready_file = _sanitize_path(ready_file).substr(0, MAX_ARG_LENGTH)
 	reconnect_grace_seconds = ReconnectPolicy.sanitize_grace_seconds(reconnect_grace_seconds)
 
 
@@ -114,7 +114,7 @@ static func sanitize_label(raw: String, fallback: String) -> String:
 	var limit: int = MAX_NAME_LENGTH
 	for index: int in range(raw.length()):
 		var code: int = raw.unicode_at(index)
-		if code < 32 or code == 127:
+		if _is_unsafe_display_code(code):
 			pending_space = filtered.length() > 0
 			continue
 		if code == 32 or code == 9 or code == 10 or code == 13:
@@ -165,6 +165,16 @@ static func _sanitize_path(raw: String) -> String:
 	var cleaned: String = ""
 	for index: int in range(raw.length()):
 		var code: int = raw.unicode_at(index)
-		if code >= 32 and code != 127:
+		if not _is_unsafe_display_code(code):
 			cleaned += String.chr(code)
 	return cleaned.strip_edges()
+
+
+static func _is_unsafe_display_code(code: int) -> bool:
+	if code < 32 or code == 127 or (code >= 128 and code <= 159):
+		return true
+	if code >= 0x202A and code <= 0x202E:
+		return true
+	if code >= 0x2066 and code <= 0x2069:
+		return true
+	return code == 0x200E or code == 0x200F

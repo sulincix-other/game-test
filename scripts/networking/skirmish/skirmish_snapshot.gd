@@ -178,7 +178,7 @@ static func parse(raw: Variant) -> Dictionary:
 	for key: String in SNAPSHOT_KEYS:
 		if not source.has(key):
 			return {}
-	if String(source["kind"]) != KIND:
+	if typeof(source["kind"]) != TYPE_STRING or String(source["kind"]) != KIND:
 		return {}
 	var seq: int = _read_int(source["seq"], 1, MAX_ID)
 	var tick: int = _read_int(source["tick"], 0, MAX_ID)
@@ -438,6 +438,8 @@ static func _parse_players(raw: Variant) -> Dictionary:
 		return {}
 	var result: Dictionary = {}
 	for key: Variant in source.keys():
+		if typeof(key) != TYPE_INT:
+			return {}
 		var player_id: int = int(key)
 		if player_id < 1 or player_id > MAX_PLAYERS or result.has(player_id):
 			return {}
@@ -451,6 +453,8 @@ static func _parse_players(raw: Variant) -> Dictionary:
 			if not entry.has(field):
 				return {}
 		var age: StringName = _read_id(entry["age"])
+		if String(age).is_empty():
+			return {}
 		var eliminated_value: Variant = entry["eliminated"]
 		if not (eliminated_value is bool):
 			return {}
@@ -494,7 +498,7 @@ static func _parse_entities(raw: Variant) -> Variant:
 		var def_id: StringName = _read_id(entry["def_id"])
 		var state: StringName = _read_id(entry["state"])
 		var owner: int = _read_int(entry["owner"], 0, MAX_PLAYERS)
-		if owner < 0 or String(def_id).is_empty():
+		if owner < 0 or String(def_id).is_empty() or String(state).is_empty():
 			return null
 		var x: float = _read_float(entry["x"], -MAX_COORD, MAX_COORD)
 		var y: float = _read_float(entry["y"], -MAX_COORD, MAX_COORD)
@@ -565,7 +569,13 @@ static func _clean_id(raw: StringName) -> StringName:
 
 static func _read_id(raw: Variant) -> StringName:
 	if raw is StringName or raw is String:
-		return _clean_id(StringName(String(raw)))
+		var text: String = String(raw).strip_edges().to_lower()
+		if text.length() > MAX_ID_TEXT:
+			return &""
+		var cleaned: StringName = _clean_id(StringName(String(raw)))
+		if String(cleaned) != text:
+			return &""
+		return cleaned
 	return &""
 
 

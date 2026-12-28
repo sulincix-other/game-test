@@ -18,6 +18,7 @@ extends Node3D
 ## continues. Explicit `leave_room` during a match still forfeits immediately.
 
 const EXTRA_LOBBY_SLOTS: int = 16
+const ACK_REQUESTS_PER_SECOND: int = 60
 const DEFAULT_PLAYER_NAME: String = "Player"
 const PAUSE_BROADCAST_INTERVAL_MS: int = 1000
 const DEADLINE_KEY_FORMAT: String = "%s|%d"
@@ -43,6 +44,7 @@ var _clock_ms: int = 0
 var _clock_accumulator_ms: float = 0.0
 var _disconnect_deadlines: Dictionary = {}  # "room|slot" -> deadline record
 var _pause_broadcast_ms: Dictionary = {}     # room_id (String) -> last broadcast clock ms
+var _ack_limiter: CommandRateLimiter = CommandRateLimiter.new(ACK_REQUESTS_PER_SECOND, 1.0)
 
 
 func _ready() -> void:
@@ -119,6 +121,11 @@ func get_bridge() -> DedicatedServerBridge:
 
 func get_config() -> DedicatedServerConfig:
 	return _config
+
+
+## Per-peer throttle for unreliable skirmish snapshot acknowledgements.
+func get_ack_rate_limiter() -> CommandRateLimiter:
+	return _ack_limiter
 
 
 func get_server_port() -> int:
@@ -206,6 +213,7 @@ func stop_server() -> void:
 	_peer_names.clear()
 	_disconnect_deadlines.clear()
 	_pause_broadcast_ms.clear()
+	_ack_limiter.clear()
 	_clock_ms = 0
 	_clock_accumulator_ms = 0.0
 	if _registry != null:
@@ -266,20 +274,7 @@ func _disconnect_multiplayer_signals() -> void:
 func _write_ready_file() -> void:
 	if _config == null or _config.ready_file.is_empty():
 		return
-	var path: String = _config.ready_file
-	var directory: String = path.get_base_dir()
-	if not directory.is_empty():
-		DirAccess.make_dir_recursive_absolute(directory)
-	var temp_path: String = path + ".tmp"
-	var file: FileAccess = FileAccess.open(temp_path, FileAccess.WRITE)
-	if file == null:
-		printerr("[dedicated] could not open ready file '%s' for writing" % temp_path)
-		return
-	file.store_string("ready port=%d max_rooms=%d\n" % [_config.port, _config.max_rooms])
-	file.close()
-	var rename_error: Error = DirAccess.rename_absolute(temp_path, path)
-	if rename_error != OK:
-		printerr("[dedicated] could not publish ready file '%s' (error %d)" % [path, int(rename_error)])
+	DedicatedServerReadiness.write_ready_file(_config.ready_file, _config.port, _config.max_rooms)
 
 
 # --- Bridge wiring -------------------------------------------------------------
@@ -308,6 +303,7 @@ func _on_peer_connected(peer_id: int) -> void:
 	if peer_id <= 0 or peer_id == DedicatedServerBridge.SERVER_PEER_ID:
 		return
 	_bridge.register_peer(peer_id)
+	_ack_limiter.reset(peer_id)
 	if _config.verbose:
 		printerr("[dedicated] peer connected id=%d" % peer_id)
 
@@ -319,6 +315,7 @@ func _on_peer_disconnected(peer_id: int) -> void:
 		else:
 			_handle_leave(peer_id)
 		_bridge.unregister_peer(peer_id)
+	_ack_limiter.reset(peer_id)
 	if not _has_pending_disconnect_for_name(peer_id):
 		_peer_names.erase(peer_id)
 	_broadcast_room_list()
@@ -754,8 +751,12 @@ func _on_skirmish_command_requested(peer_id: int, request: Dictionary) -> void:
 
 
 func _on_skirmish_ack_requested(peer_id: int, room_id: String, seq: int) -> void:
+	if peer_id <= 0:
+		return
+	if not _ack_limiter.allow(peer_id, float(_clock_ms) / 1000.0):
+		return
 	var simulation: SkirmishRoomSimulation = get_skirmish_simulation(room_id)
-	if peer_id <= 0 or simulation == null or _registry.get_room_id_for_peer(peer_id) != room_id:
+	if simulation == null or _registry.get_room_id_for_peer(peer_id) != room_id:
 		return
 	var slot: int = simulation.get_slot_for_peer(peer_id)
 	if slot > 0:

@@ -23,7 +23,10 @@ static func sanitize_room_list(rooms: Array) -> Array:
 		var entry: Variant = rooms[index]
 		if not (entry is Dictionary):
 			continue
-		safe.append(sanitize_room_summary(entry as Dictionary))
+		var summary: Dictionary = sanitize_room_summary(entry as Dictionary)
+		if String(summary.get("room_id", "")).is_empty():
+			continue
+		safe.append(summary)
 	return safe
 
 
@@ -34,29 +37,29 @@ static func sanitize_room_summary(source: Dictionary) -> Dictionary:
 		for name_value: Variant in raw_names as Array:
 			if names.size() >= MAX_PLAYER_SLOTS:
 				break
-			names.append(RoomRegistry.sanitize_text(str(name_value), MAX_DISPLAY_NAME_LENGTH, "Player"))
-	var state_value: Variant = source.get("state", RoomRegistry.STATE_WAITING)
-	var state_name: StringName = state_value if state_value is StringName else StringName(str(state_value))
+			names.append(RoomRegistry.sanitize_text(_safe_text(name_value, "", "Player"), MAX_DISPLAY_NAME_LENGTH, "Player"))
+	var state_name: StringName = _safe_state(source.get("state", RoomRegistry.STATE_WAITING))
 	var mode_value: Variant = source.get("mode", RoomRegistry.MODE_DUEL)
 	var mode_name: StringName = &"duel"
 	if mode_value is StringName or mode_value is String:
 		mode_name = StringName(String(mode_value))
 	if mode_name != &"skirmish":
 		mode_name = &"duel"
-	var max_players: int = clampi(int(source.get("max_players", 2)), 1, MAX_PLAYER_SLOTS)
+	var max_players: int = clampi(_safe_int(source.get("max_players", 2), 2), 1, MAX_PLAYER_SLOTS)
+	var room_id: String = _clean_room_id(source.get("room_id", ""))
 	return {
-		"room_id": str(source.get("room_id", "")).substr(0, MAX_ROOM_ID_LENGTH),
-		"name": RoomRegistry.sanitize_text(str(source.get("name", "Room")), 32, "Room"),
+		"room_id": room_id,
+		"name": RoomRegistry.sanitize_text(_safe_text(source.get("name", "Room"), "Room", "Room"), 32, "Room"),
 		"mode": mode_name,
 		"state": state_name,
-		"player_count": clampi(int(source.get("player_count", 0)), 0, max_players),
+		"player_count": clampi(_safe_int(source.get("player_count", 0), 0), 0, max_players),
 		"max_players": max_players,
 		"player_names": names,
-		"host_peer_id": maxi(int(source.get("host_peer_id", 0)), 0),
-		"size_id": RoomRegistry.sanitize_text(str(source.get("size_id", "duel")), 16, "duel"),
-		"created_order": int(source.get("created_order", 0)),
-		"starting_age_id": RoomRegistry.sanitize_text(str(source.get("starting_age_id", "age.outpost")), 32, "age.outpost"),
-		"map_type_id": RoomRegistry.sanitize_text(str(source.get("map_type_id", "mainland")), 32, "mainland"),
+		"host_peer_id": maxi(_safe_int(source.get("host_peer_id", 0), 0), 0),
+		"size_id": RoomRegistry.sanitize_text(_safe_text(source.get("size_id", "duel"), "duel", "duel"), 16, "duel"),
+		"created_order": maxi(_safe_int(source.get("created_order", 0), 0), 0),
+		"starting_age_id": RoomRegistry.sanitize_text(_safe_text(source.get("starting_age_id", "age.outpost"), "age.outpost", "age.outpost"), 32, "age.outpost"),
+		"map_type_id": RoomRegistry.sanitize_text(_safe_text(source.get("map_type_id", "mainland"), "mainland", "mainland"), 32, "mainland"),
 		"fog_of_war_enabled": bool(source.get("fog_of_war_enabled", false)),
 		"heroes_enabled": bool(source.get("heroes_enabled", false)),
 	}
@@ -178,6 +181,8 @@ static func _sanitize_settings_slots(raw: Variant) -> Variant:
 			safe_entry["team_id"] = team_id
 		if safe_entry.has("cycle_team") and typeof(safe_entry["cycle_team"]) != TYPE_BOOL:
 			return null
+		if safe_entry.has("team_id") and safe_entry.has("cycle_team"):
+			return null
 		out[slot] = safe_entry
 	return out
 
@@ -199,10 +204,59 @@ static func _bounded_text(raw: Variant, max_length: int) -> String:
 	if text.is_empty() or text.length() > max_length:
 		return ""
 	for index: int in range(text.length()):
-		var code: int = text.unicode_at(index)
-		if code < 32 or code == 127:
+		if _is_unsafe_display_code(text.unicode_at(index)):
 			return ""
 	return text
+
+
+static func _safe_text(raw: Variant, fallback: String, empty_fallback: String) -> String:
+	if raw is String or raw is StringName:
+		var text: String = String(raw)
+		return text if not text.strip_edges().is_empty() else empty_fallback
+	return fallback
+
+
+static func _safe_int(raw: Variant, fallback: int) -> int:
+	if typeof(raw) == TYPE_INT:
+		return int(raw)
+	if typeof(raw) == TYPE_FLOAT:
+		var value: float = float(raw)
+		if is_finite(value):
+			return clampi(int(value), -2147483647, 2147483647)
+	return fallback
+
+
+static func _clean_room_id(raw: Variant) -> String:
+	if not (raw is String or raw is StringName):
+		return ""
+	var text: String = String(raw)
+	if text.is_empty() or text.length() > MAX_ROOM_ID_LENGTH:
+		return ""
+	for index: int in range(text.length()):
+		var code: int = text.unicode_at(index)
+		var is_lower: bool = code >= 97 and code <= 122
+		var is_digit: bool = code >= 48 and code <= 57
+		if not (is_lower or is_digit or code == 45 or code == 95):
+			return ""
+	return text
+
+
+static func _safe_state(raw: Variant) -> StringName:
+	if raw is StringName or raw is String:
+		var state: StringName = StringName(String(raw))
+		if [RoomRegistry.STATE_WAITING, RoomRegistry.STATE_IN_MATCH, RoomRegistry.STATE_FINISHED].has(state):
+			return state
+	return RoomRegistry.STATE_WAITING
+
+
+static func _is_unsafe_display_code(code: int) -> bool:
+	if code < 32 or code == 127 or (code >= 128 and code <= 159):
+		return true
+	if code >= 0x202A and code <= 0x202E:
+		return true
+	if code >= 0x2066 and code <= 0x2069:
+		return true
+	return code == 0x200E or code == 0x200F
 
 
 static func _int_in_range(raw: Variant, minimum: int, maximum: int) -> int:

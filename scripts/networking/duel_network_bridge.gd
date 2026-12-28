@@ -136,8 +136,11 @@ func send_session_started(peer_id: int, local_slot: int) -> Error:
 	return rpc_id(peer_id, &"session_started", local_slot)
 
 
-## Sends an unreliable-ordered state snapshot on channel 1.
+## Sends an unreliable-ordered state snapshot on channel 1 after validating the
+## strict [DuelSnapshot] contract.
 func send_snapshot(peer_id: int, snapshot: Dictionary) -> Error:
+	if DuelSnapshot.parse(snapshot).is_empty():
+		return ERR_INVALID_PARAMETER
 	if not _is_valid_outbound_peer(peer_id):
 		return ERR_UNCONFIGURED
 	return rpc_id(peer_id, &"state_snapshot", snapshot)
@@ -208,6 +211,8 @@ func session_started(local_slot: int) -> void:
 @rpc("authority", "call_remote", "unreliable_ordered", 1)
 func state_snapshot(snapshot: Dictionary) -> void:
 	if is_server_side():
+		return
+	if DuelSnapshot.parse(snapshot).is_empty():
 		return
 	snapshot_received.emit(snapshot)
 

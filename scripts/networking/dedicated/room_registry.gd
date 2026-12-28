@@ -862,7 +862,7 @@ static func sanitize_text(raw: String, max_length: int, fallback: String) -> Str
 	var pending_space: bool = false
 	for index: int in range(raw.length()):
 		var code: int = raw.unicode_at(index)
-		if code < 32 or code == 127:
+		if _is_unsafe_display_code(code):
 			pending_space = result.length() > 0
 			continue
 		if code == 32:
@@ -880,6 +880,17 @@ static func sanitize_text(raw: String, max_length: int, fallback: String) -> Str
 	if cleaned.is_empty():
 		return fallback
 	return cleaned
+
+
+## C0/C1/DEL controls plus bidi/zero-width display spoofing controls.
+static func _is_unsafe_display_code(code: int) -> bool:
+	if code < 32 or code == 127 or (code >= 128 and code <= 159):
+		return true
+	if code >= 0x202A and code <= 0x202E:
+		return true
+	if code >= 0x2066 and code <= 0x2069:
+		return true
+	return code == 0x200E or code == 0x200F
 
 
 func _fail(error: StringName) -> Dictionary:

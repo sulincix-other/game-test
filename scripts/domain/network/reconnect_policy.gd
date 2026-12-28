@@ -163,9 +163,10 @@ static func sanitize_pause_state(raw: Dictionary) -> Dictionary:
 	if not paused:
 		return {"paused": false, "players": [], "min_remaining_ms": 0, "label": ""}
 	var min_left: int = maxi(int(raw.get("min_remaining_ms", int((players[0] as Dictionary)["remaining_ms"]))), 0)
-	var label: String = str(raw.get("label", ""))
-	if label.length() > 120:
-		label = label.substr(0, 120)
+	var label_raw: Variant = raw.get("label", "")
+	var label: String = ""
+	if label_raw is String or label_raw is StringName:
+		label = _sanitize_display_text(String(label_raw), 120)
 	return {"paused": true, "players": players, "min_remaining_ms": min_left, "label": label}
 
 
@@ -182,23 +183,39 @@ static func resume_error_message(code: StringName) -> String:
 
 
 static func _sanitize_name(raw: String) -> String:
+	var cleaned: String = _sanitize_display_text(raw, MAX_NAME_LENGTH)
+	return cleaned if not cleaned.is_empty() else "Player"
+
+
+static func _sanitize_display_text(raw: String, max_length: int) -> String:
+	var limit: int = maxi(max_length, 1)
 	var cleaned: String = ""
 	var pending_space: bool = false
 	for index: int in range(raw.length()):
 		var code: int = raw.unicode_at(index)
-		if code < 32 or code == 127:
+		if _is_unsafe_display_code(code):
 			pending_space = cleaned.length() > 0
 			continue
 		if code == 32:
 			pending_space = cleaned.length() > 0
 			continue
-		if pending_space and cleaned.length() < MAX_NAME_LENGTH:
+		if pending_space and cleaned.length() < limit:
 			cleaned += " "
 		pending_space = false
-		if cleaned.length() >= MAX_NAME_LENGTH:
+		if cleaned.length() >= limit:
 			break
 		cleaned += String.chr(code)
 	cleaned = cleaned.strip_edges()
-	if cleaned.length() > MAX_NAME_LENGTH:
-		cleaned = cleaned.substr(0, MAX_NAME_LENGTH).strip_edges()
-	return cleaned if not cleaned.is_empty() else "Player"
+	if cleaned.length() > limit:
+		cleaned = cleaned.substr(0, limit).strip_edges()
+	return cleaned
+
+
+static func _is_unsafe_display_code(code: int) -> bool:
+	if code < 32 or code == 127 or (code >= 128 and code <= 159):
+		return true
+	if code >= 0x202A and code <= 0x202E:
+		return true
+	if code >= 0x2066 and code <= 0x2069:
+		return true
+	return code == 0x200E or code == 0x200F

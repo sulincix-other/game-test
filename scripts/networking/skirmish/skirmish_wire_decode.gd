@@ -14,6 +14,8 @@ static func _decode_fail(error: StringName) -> Dictionary:
 ## [param meta]["base_seq"]). Returns {ok: true, state} with client-shaped
 ## entries or {ok: false, error}.
 static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_state: Dictionary) -> Dictionary:
+	if payload.size() > SkirmishWire.MAX_CHUNK_BYTES * SkirmishWire.MAX_CHUNKS:
+		return _decode_fail(&"payload_too_large")
 	var delta: bool = bool(meta.get("delta", false))
 	var reader := SkirmishWire.ByteReader.new(payload)
 	var table_result: Variant = _read_string_table(reader)

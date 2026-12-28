@@ -126,7 +126,11 @@ class ByteReader extends RefCounted:
 			return ""
 		var text: String = ""
 		for index: int in range(length):
-			text += String.chr(data.decode_u8(pos + index))
+			var byte_value: int = data.decode_u8(pos + index)
+			if byte_value < 32 or byte_value > 126:
+				pos = -1
+				return ""
+			text += String.chr(byte_value)
 		pos += length
 		return text
 

@@ -28,10 +28,45 @@ static func check_outbound(node: Node, known_peers: Dictionary, peer_id: int) ->
 
 
 ## Returns true when [param room_state] carries the minimum lobby fields a
-## bridge client needs before accepting a room state snapshot.
+## bridge client needs before accepting a room state snapshot: bounded
+## lowercase room id, bounded non-empty state name and a players array of at
+## most [constant RoomRegistry.MAX_PLAYERS_PER_ROOM] dictionary rows.
 static func is_room_state(room_state: Dictionary) -> bool:
 	if not room_state.has("room_id") or not room_state.has("players") or not room_state.has("state"):
 		return false
 	if typeof(room_state["room_id"]) != TYPE_STRING:
 		return false
-	return room_state["players"] is Array
+	if not _is_valid_room_id(String(room_state["room_id"])):
+		return false
+	var state_value: Variant = room_state["state"]
+	if not (state_value is String or state_value is StringName):
+		return false
+	var state_text: String = String(state_value)
+	if state_text.is_empty() or state_text.length() > 32:
+		return false
+	for index: int in range(state_text.length()):
+		var code: int = state_text.unicode_at(index)
+		if code < 33 or code == 127:
+			return false
+	var players_value: Variant = room_state["players"]
+	if not (players_value is Array):
+		return false
+	var players: Array = players_value as Array
+	if players.size() > RoomRegistry.MAX_PLAYERS_PER_ROOM:
+		return false
+	for entry: Variant in players:
+		if not (entry is Dictionary):
+			return false
+	return true
+
+
+static func _is_valid_room_id(raw: String) -> bool:
+	if raw.is_empty() or raw.length() > 32:
+		return false
+	for index: int in range(raw.length()):
+		var code: int = raw.unicode_at(index)
+		var is_lower: bool = code >= 97 and code <= 122
+		var is_digit: bool = code >= 48 and code <= 57
+		if not (is_lower or is_digit or code == 45 or code == 95):
+			return false
+	return true

@@ -60,7 +60,7 @@ static func sanitize_limited(raw: String, max_length: int) -> String:
 	var pending_space: bool = false
 	for index: int in range(raw.length()):
 		var code: int = raw.unicode_at(index)
-		if code <= 32 or code == 127:
+		if _is_whitespace_or_control(code):
 			pending_space = result.length() > 0
 			continue
 		if pending_space and result.length() < limit:
@@ -264,6 +264,17 @@ static func _first_whitespace_index(text: String) -> int:
 		if text.unicode_at(index) <= 32:
 			return index
 	return -1
+
+
+## Whitespace, C0/C1/DEL controls and bidi/zero-width display spoofing controls.
+static func _is_whitespace_or_control(code: int) -> bool:
+	if code <= 32 or code == 127 or (code >= 128 and code <= 159):
+		return true
+	if code >= 0x202A and code <= 0x202E:
+		return true
+	if code >= 0x2066 and code <= 0x2069:
+		return true
+	return code == 0x200E or code == 0x200F
 
 
 static func _to_int(value: Variant) -> int:

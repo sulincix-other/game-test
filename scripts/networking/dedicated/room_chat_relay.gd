@@ -5,6 +5,8 @@ extends RefCounted
 ## entries for one receiver. Team ids follow the single roster adapter
 ## [RoomRosterSupport.team_for_slot] with the seat slot as the fallback.
 
+const ERROR_TOO_LONG: StringName = &"too_long"
+
 
 static func _failed(code: StringName) -> Dictionary:
 	return {"ok": false, "error": code, "entry": {}, "recipient_peers": [] as Array[int]}
@@ -13,6 +15,8 @@ static func _failed(code: StringName) -> Dictionary:
 ## Stores a validated player message. [param has_ally] comes from the
 ## registry so the room's team rules stay single-sourced there.
 static func add_message(room: Dictionary, sender: Dictionary, has_ally: bool, raw_channel: Variant, raw_text: String, timestamp_ms: int, peer_room: Dictionary) -> Dictionary:
+	if not ChatPolicy.is_acceptable_raw(raw_text):
+		return _failed(ERROR_TOO_LONG)
 	var channel: StringName = ChatPolicy.normalize_channel(raw_channel)
 	var validated: Dictionary = ChatPolicy.validate_message(channel, raw_text, has_ally)
 	if not bool(validated["ok"]):
