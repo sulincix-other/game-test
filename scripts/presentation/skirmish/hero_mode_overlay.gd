@@ -1,26 +1,27 @@
 class_name HeroModeOverlay
 extends CanvasLayer
-## Presentation-only overlay for the nation hero: a third-person HUD
-## (crosshair, hero name, health bar, controls line, ranged status/aim chip,
-## transient toast) plus a bottom-centre Town Center recall notice shown only
-## while the hero is dead and awaiting a paid recall. No RTS-mode "Hero Mode"
-## hint chip is drawn.
+## Presentation-only overlay for the nation hero: a third-person HUD with a
+## heraldic shield crest (nation colours + level medallion), hero name, class /
+## nation / level kicker, health bar, ranged status, unified skill tray, polish-
+## ed crosshair, ranged aim chip/readout, transient toast and a bottom-centre
+## Town Center recall notice shown only while the hero is dead. No RTS-mode
+## "Hero Mode" hint chip is drawn.
 ##
 ## Signal-driven and polled at [constant POLL_INTERVAL] instead of rebuilding
 ## every frame: mode toggles, hero spawn/death and aim/attack events refresh
-## immediately; health and recall notice refresh at 10 Hz. Reads hero state
-## and the recall cost/eligibility from the authoritative world (duck-typed,
-## degrades to a plain notice when the recall API is absent) and never mutates
-## gameplay or requests a recall itself.
+## immediately; health and recall notice refresh at 10 Hz. Reads hero state,
+## nation/definition/progression and the recall cost/eligibility from the
+## authoritative world (duck-typed, degrades cleanly when an API is absent) and
+## never mutates gameplay or requests a recall itself.
 
-const BG_COLOR := Color(0.0706, 0.0863, 0.1098, 0.93)
-const BORDER_COLOR := Color(0.78, 0.635, 0.353, 0.55)
-const GOLD_COLOR := Color(0.92, 0.80, 0.52, 1.0)
-const TEXT_COLOR := Color(0.94, 0.94, 0.92, 1.0)
-const MUTED_COLOR := Color(0.72, 0.76, 0.80, 0.95)
-const HP_FILL_COLOR := Color(0.44, 0.76, 0.42, 1.0)
-const HP_LOW_COLOR := Color(0.86, 0.36, 0.28, 1.0)
-const HP_BACK_COLOR := Color(0.16, 0.18, 0.21, 0.95)
+const GOLD_COLOR := Color(0.961, 0.855, 0.612, 1.0)
+const TEXT_COLOR := Color(0.945, 0.925, 0.875, 1.0)
+const MUTED_COLOR := Color(0.690, 0.740, 0.800, 0.96)
+const CARD_BG_COLOR := Color(0.039, 0.055, 0.080, 0.965)
+const CARD_HEIGHT_FULL: float = 215.0
+const CARD_RANGED_ROW: float = 19.0
+const CARD_BOTTOM_MARGIN: float = 14.0
+const CARD_WIDTH: float = 800.0
 const TOAST_SECONDS: float = 1.5
 const POLL_INTERVAL: float = 0.1
 const ATTACK_FLASH_SECONDS: float = 0.22
@@ -41,9 +42,11 @@ var _respawn_panel: PanelContainer = null
 var _respawn_label: Label = null
 var _hero_root: Control = null
 var _hero_card: PanelContainer = null
-var _crosshair: Control = null
+var _crosshair: HeroCrosshairControl = null
+var _crest: HeroCrestControl = null
+var _kicker_label: Label = null
 var _hero_name_label: Label = null
-var _health_bar: Control = null
+var _health_bar: HeroHealthBarControl = null
 var _health_text_label: Label = null
 var _controls_label: Label = null
 var _ranged_status_label: Label = null
@@ -67,6 +70,8 @@ var _respawn_text_cache: String = ""
 var _last_hero_name: String = ""
 var _name_text_cache: String = ""
 var _health_text_cache: String = ""
+var _identity_meta_cache: String = ""
+var _ranged_row_visible: bool = false
 var _health_ratio: float = 1.0
 var _last_health_bar_ratio: float = -1.0
 var _poll_elapsed: float = 0.0
@@ -404,6 +409,7 @@ func _refresh() -> void:
 		_last_health_bar_ratio = _health_ratio
 		if _health_bar != null and _health_bar.has_method("set_ratio"):
 			_health_bar.call("set_ratio", _health_ratio)
+	_update_identity_meta(hero)
 	_update_ranged_status(hero)
 	_update_skill_bar(hero)
 	_update_mounted_chip()
@@ -432,6 +438,51 @@ func _update_mounted_chip() -> void:
 	_set_visible_if_changed(_mounted_chip_panel, _is_mounted())
 
 
+func _update_identity_meta(hero: SkirmishUnitEntity) -> void:
+	if _kicker_label == null or _crest == null or hero == null:
+		return
+	var definition: HeroDefinition = null
+	if _world != null and is_instance_valid(_world) and _world.has_method("get_player_hero_definition"):
+		definition = _world.call("get_player_hero_definition", _local_player_id) as HeroDefinition
+	var nation: NationDefinition = null
+	if _world != null and is_instance_valid(_world) and _world.has_method("get_player_nation"):
+		nation = _world.call("get_player_nation", _local_player_id) as NationDefinition
+	var progression: Dictionary = {}
+	if _world != null and is_instance_valid(_world) and _world.has_method("get_hero_progression"):
+		var raw: Variant = _world.call("get_hero_progression", _local_player_id)
+		if raw is Dictionary:
+			progression = raw as Dictionary
+	var parts: PackedStringArray = PackedStringArray()
+	if nation != null and not nation.display_name.strip_edges().is_empty():
+		parts.append(nation.display_name.strip_edges().to_upper())
+	var hero_class: String = "hero"
+	if definition != null and not String(definition.hero_class).strip_edges().is_empty():
+		hero_class = String(definition.hero_class)
+	parts.append(hero_class.to_upper())
+	var level: int = int(progression.get("level", 0))
+	if level > 0:
+		parts.append("LV %d" % level)
+		if bool(progression.get("is_max_level", false)):
+			parts.append("MAX")
+		elif int(progression.get("xp_to_next", 0)) > 0:
+			parts.append("%d / %d XP" % [int(progression.get("xp", 0)), int(progression.get("xp_to_next", 0))])
+	var meta_text: String = "  ·  ".join(parts)
+	if _identity_meta_cache != meta_text:
+		_identity_meta_cache = meta_text
+		_kicker_label.text = meta_text
+	var primary: Color = nation.primary_color if nation != null else Color(0.294, 0.565, 0.902, 1.0)
+	var accent: Color = nation.accent_color if nation != null else GOLD_COLOR
+	_crest.set_look(primary, accent, SkirmishHudIcons.get_icon(&"action.hero"), level)
+
+
+func _update_card_height(ranged_visible: bool) -> void:
+	_ranged_row_visible = ranged_visible
+	if _hero_card == null:
+		return
+	var height: float = CARD_HEIGHT_FULL if ranged_visible else maxf(CARD_HEIGHT_FULL - CARD_RANGED_ROW, 0.0)
+	_hero_card.offset_top = -(CARD_BOTTOM_MARGIN + height)
+
+
 func _update_ranged_status(hero: SkirmishUnitEntity) -> void:
 	var text: String = ""
 	if hero != null and _world != null and is_instance_valid(_world) and _world.has_method("get_hero_ranged_service"):
@@ -450,10 +501,12 @@ func _update_ranged_status(hero: SkirmishUnitEntity) -> void:
 func _set_ranged_status_text(text: String) -> void:
 	if _ranged_status_label == null:
 		return
+	var visible_now: bool = not text.is_empty()
 	if _ranged_status_cache != text:
 		_ranged_status_cache = text
 		_ranged_status_label.text = text
-		_ranged_status_label.visible = not text.is_empty()
+		_ranged_status_label.visible = visible_now
+	_update_card_height(visible_now)
 
 
 func _set_visible_if_changed(node: CanvasItem, visible_now: bool) -> void:
@@ -636,20 +689,29 @@ func _get_hero_definition_name() -> String:
 			return definition.display_name
 	return ""
 
+func _make_style(
+	bg: Color, border: Color, radius: int, margins: Array[float],
+	shadow_size: int = 0, shadow_y: float = 0.0, left_border: int = 0
+) -> StyleBoxFlat:
+	var box: StyleBoxFlat = WarsOfZurnaTheme.panel_box(bg, border, radius, 1, shadow_size, shadow_y)
+	box.anti_aliasing = true
+	box.content_margin_left = margins[0]
+	box.content_margin_right = margins[1]
+	box.content_margin_top = margins[2]
+	box.content_margin_bottom = margins[3]
+	if left_border > 0:
+		box.border_width_left = left_border
+	return box
+
+
 func _build_styles() -> Dictionary:
-	var panel := StyleBoxFlat.new()
-	panel.bg_color = BG_COLOR
-	panel.border_color = BORDER_COLOR
-	panel.set_border_width_all(1)
-	panel.set_corner_radius_all(6)
-	panel.content_margin_left = 16.0
-	panel.content_margin_right = 16.0
-	panel.content_margin_top = 8.0
-	panel.content_margin_bottom = 8.0
-	panel.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
-	panel.shadow_size = 6
-	panel.shadow_offset = Vector2(0.0, 2.0)
-	return {"panel": panel}
+	var card := _make_style(CARD_BG_COLOR, Color(0.858, 0.714, 0.420, 0.70), 12, [18.0, 18.0, 10.0, 9.0], 10, 4.0)
+	card.border_width_top = 2
+	var notice := _make_style(Color(0.115, 0.058, 0.055, 0.96), Color(0.940, 0.780, 0.460, 0.82), 9, [20.0, 20.0, 10.0, 10.0], 8, 3.0, 3)
+	var toast := _make_style(Color(0.047, 0.067, 0.094, 0.96), Color(0.930, 0.800, 0.500, 0.85), 10, [20.0, 20.0, 8.0, 8.0], 9, 3.0, 3)
+	var chip := _make_style(Color(0.047, 0.063, 0.090, 0.95), Color(1.0, 0.80, 0.32, 0.82), 13, [12.0, 12.0, 4.0, 4.0], 4)
+	var mounted := _make_style(Color(0.200, 0.155, 0.060, 0.95), Color(0.945, 0.815, 0.505, 0.82), 6, [8.0, 8.0, 2.0, 2.0])
+	return {"card": card, "notice": notice, "toast": toast, "chip": chip, "mounted": mounted}
 
 
 func _ensure_built() -> void:
@@ -658,16 +720,15 @@ func _ensure_built() -> void:
 	_built = true
 	layer = 12
 	var styles: Dictionary = _build_styles()
-	var panel_style: StyleBoxFlat = styles["panel"] as StyleBoxFlat
-	_build_respawn_notice(panel_style)
-	_build_hero_hud(panel_style)
+	_build_respawn_notice(styles["notice"] as StyleBoxFlat)
+	_build_hero_hud(styles)
 
 
-func _build_respawn_notice(panel_style: StyleBoxFlat) -> void:
+func _build_respawn_notice(notice_style: StyleBoxFlat) -> void:
 	_respawn_panel = PanelContainer.new()
 	_respawn_panel.name = "RespawnNotice"
 	_respawn_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_respawn_panel.add_theme_stylebox_override("panel", panel_style)
+	_respawn_panel.add_theme_stylebox_override("panel", notice_style)
 	_respawn_panel.anchor_left = 0.5
 	_respawn_panel.anchor_right = 0.5
 	_respawn_panel.anchor_top = 1.0
@@ -675,8 +736,8 @@ func _build_respawn_notice(panel_style: StyleBoxFlat) -> void:
 	# Wide enough for "<hero> has fallen — recall at the Town Center (...)".
 	_respawn_panel.offset_left = -430.0
 	_respawn_panel.offset_right = 430.0
-	_respawn_panel.offset_top = -50.0
-	_respawn_panel.offset_bottom = -12.0
+	_respawn_panel.offset_top = -62.0
+	_respawn_panel.offset_bottom = -14.0
 	_respawn_panel.visible = false
 	add_child(_respawn_panel)
 	_respawn_label = Label.new()
@@ -684,12 +745,13 @@ func _build_respawn_notice(panel_style: StyleBoxFlat) -> void:
 	_respawn_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_respawn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_respawn_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_respawn_label.add_theme_font_size_override("font_size", 14)
+	_respawn_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
+	_respawn_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(14))
 	_respawn_label.add_theme_color_override("font_color", GOLD_COLOR)
 	_respawn_panel.add_child(_respawn_label)
 
 
-func _build_hero_hud(panel_style: StyleBoxFlat) -> void:
+func _build_hero_hud(styles: Dictionary) -> void:
 	_hero_root = Control.new()
 	_hero_root.name = "HeroHudRoot"
 	_hero_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -697,40 +759,31 @@ func _build_hero_hud(panel_style: StyleBoxFlat) -> void:
 	_hero_root.visible = false
 	add_child(_hero_root)
 
-	_crosshair = CrosshairControl.new()
+	_crosshair = HeroCrosshairControl.new()
 	_crosshair.name = "Crosshair"
 	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_crosshair.anchor_left = 0.5
 	_crosshair.anchor_right = 0.5
 	_crosshair.anchor_top = 0.5
 	_crosshair.anchor_bottom = 0.5
-	_crosshair.offset_left = -18.0
-	_crosshair.offset_right = 18.0
-	_crosshair.offset_top = -18.0
-	_crosshair.offset_bottom = 18.0
+	_crosshair.offset_left = -19.0
+	_crosshair.offset_right = 19.0
+	_crosshair.offset_top = -19.0
+	_crosshair.offset_bottom = 19.0
 	_hero_root.add_child(_crosshair)
 
 	_aim_chip_panel = PanelContainer.new()
 	_aim_chip_panel.name = "AimChip"
 	_aim_chip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var chip_style := StyleBoxFlat.new()
-	chip_style.bg_color = BG_COLOR
-	chip_style.border_color = BORDER_COLOR
-	chip_style.set_border_width_all(1)
-	chip_style.set_corner_radius_all(5)
-	chip_style.content_margin_left = 12.0
-	chip_style.content_margin_right = 12.0
-	chip_style.content_margin_top = 3.0
-	chip_style.content_margin_bottom = 3.0
-	_aim_chip_panel.add_theme_stylebox_override("panel", chip_style)
+	_aim_chip_panel.add_theme_stylebox_override("panel", styles["chip"] as StyleBoxFlat)
 	_aim_chip_panel.anchor_left = 0.5
 	_aim_chip_panel.anchor_right = 0.5
 	_aim_chip_panel.anchor_top = 0.5
 	_aim_chip_panel.anchor_bottom = 0.5
-	_aim_chip_panel.offset_left = 58.0
-	_aim_chip_panel.offset_right = 282.0
-	_aim_chip_panel.offset_top = -14.0
-	_aim_chip_panel.offset_bottom = 14.0
+	_aim_chip_panel.offset_left = 46.0
+	_aim_chip_panel.offset_right = 284.0
+	_aim_chip_panel.offset_top = -15.0
+	_aim_chip_panel.offset_bottom = 15.0
 	_aim_chip_panel.visible = false
 	_hero_root.add_child(_aim_chip_panel)
 	_aim_chip_label = Label.new()
@@ -739,8 +792,9 @@ func _build_hero_hud(panel_style: StyleBoxFlat) -> void:
 	_aim_chip_label.text = AIM_CHIP_TEXT
 	_aim_chip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_aim_chip_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_aim_chip_label.add_theme_font_size_override("font_size", 13)
-	_aim_chip_label.add_theme_color_override("font_color", GOLD_COLOR)
+	_aim_chip_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
+	_aim_chip_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
+	_aim_chip_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.48, 1.0))
 	_aim_chip_panel.add_child(_aim_chip_label)
 
 	_aim_readout_label = Label.new()
@@ -750,12 +804,14 @@ func _build_hero_hud(panel_style: StyleBoxFlat) -> void:
 	_aim_readout_label.anchor_right = 0.5
 	_aim_readout_label.anchor_top = 0.5
 	_aim_readout_label.anchor_bottom = 0.5
-	_aim_readout_label.offset_left = 48.0
-	_aim_readout_label.offset_right = 448.0
-	_aim_readout_label.offset_top = 17.0
-	_aim_readout_label.offset_bottom = 39.0
+	_aim_readout_label.offset_left = 42.0
+	_aim_readout_label.offset_right = 452.0
+	_aim_readout_label.offset_top = 20.0
+	_aim_readout_label.offset_bottom = 42.0
 	_aim_readout_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_aim_readout_label.add_theme_font_size_override("font_size", 13)
+	_aim_readout_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_aim_readout_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"body"))
+	_aim_readout_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(13))
 	_aim_readout_label.add_theme_color_override("font_color", GOLD_COLOR)
 	_aim_readout_label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.05, 0.95))
 	_aim_readout_label.add_theme_constant_override("outline_size", 4)
@@ -765,120 +821,159 @@ func _build_hero_hud(panel_style: StyleBoxFlat) -> void:
 	_aim_marker.name = "AimMarker"
 	_hero_root.add_child(_aim_marker)
 
-	_skill_bar = HeroSkillBar.new()
-	_skill_bar.name = "SkillBar"
-	_skill_bar.anchor_left = 0.5
-	_skill_bar.anchor_right = 0.5
-	_skill_bar.anchor_top = 1.0
-	_skill_bar.anchor_bottom = 1.0
-	_skill_bar.offset_left = -250.0
-	_skill_bar.offset_right = 250.0
-	_skill_bar.offset_top = -256.0
-	_skill_bar.offset_bottom = -188.0
-	_hero_root.add_child(_skill_bar)
-
 	_hero_card = PanelContainer.new()
 	_hero_card.name = "HeroCard"
 	_hero_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hero_card.add_theme_stylebox_override("panel", panel_style)
+	_hero_card.add_theme_stylebox_override("panel", styles["card"] as StyleBoxFlat)
 	_hero_card.anchor_left = 0.5
 	_hero_card.anchor_right = 0.5
 	_hero_card.anchor_top = 1.0
 	_hero_card.anchor_bottom = 1.0
-	_hero_card.offset_left = -330.0
-	_hero_card.offset_right = 330.0
-	_hero_card.offset_top = -176.0
-	_hero_card.offset_bottom = -16.0
+	_hero_card.offset_left = -CARD_WIDTH * 0.5
+	_hero_card.offset_right = CARD_WIDTH * 0.5
+	_hero_card.offset_bottom = -CARD_BOTTOM_MARGIN
 	_hero_root.add_child(_hero_card)
+	_update_card_height(false)
 	var column := VBoxContainer.new()
 	column.name = "Column"
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_theme_constant_override("separation", 6)
+	column.add_theme_constant_override("separation", 5)
 	_hero_card.add_child(column)
-
+	var top_row := HBoxContainer.new()
+	top_row.name = "TopRow"
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_row.add_theme_constant_override("separation", 14)
+	column.add_child(top_row)
+	_crest = HeroCrestControl.new()
+	_crest.name = "Crest"
+	_crest.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top_row.add_child(_crest)
+	var identity := VBoxContainer.new()
+	identity.name = "Identity"
+	identity.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	identity.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	identity.add_theme_constant_override("separation", 2)
+	top_row.add_child(identity)
+	var header_row := HBoxContainer.new()
+	header_row.name = "HeaderRow"
+	header_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header_row.custom_minimum_size = Vector2(0.0, 22.0)
+	header_row.add_theme_constant_override("separation", 8)
+	identity.add_child(header_row)
+	_kicker_label = Label.new()
+	_kicker_label.name = "HeroKicker"
+	_kicker_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_kicker_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_kicker_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_kicker_label.clip_text = true
+	_kicker_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_kicker_label.text = "HERO"
+	_kicker_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"kicker"))
+	_kicker_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(11))
+	_kicker_label.add_theme_color_override("font_color", Color(0.878, 0.753, 0.478, 1.0))
+	header_row.add_child(_kicker_label)
+	_mounted_chip_panel = PanelContainer.new()
+	_mounted_chip_panel.name = "MountedChip"
+	_mounted_chip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mounted_chip_panel.add_theme_stylebox_override("panel", styles["mounted"] as StyleBoxFlat)
+	_mounted_chip_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_mounted_chip_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_mounted_chip_panel.visible = false
+	header_row.add_child(_mounted_chip_panel)
+	var mounted_row := HBoxContainer.new()
+	mounted_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mounted_row.add_theme_constant_override("separation", 4)
+	_mounted_chip_panel.add_child(mounted_row)
+	var mounted_icon := TextureRect.new()
+	mounted_icon.name = "MountedIcon"
+	mounted_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mounted_icon.custom_minimum_size = Vector2(15.0, 15.0)
+	mounted_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mounted_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	mounted_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mounted_icon.texture = SkirmishHudIcons.get_icon(&"ability.warhorse")
+	mounted_row.add_child(mounted_icon)
+	_mounted_chip_label = Label.new()
+	_mounted_chip_label.name = "MountedChipLabel"
+	_mounted_chip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mounted_chip_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
+	_mounted_chip_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(11))
+	_mounted_chip_label.add_theme_color_override("font_color", GOLD_COLOR)
+	_mounted_chip_label.text = MOUNTED_CHIP_TEXT_FORMAT % roundi((HeroSkillRules.MOUNTED_MOVE_SPEED_MULTIPLIER - 1.0) * 100.0)
+	mounted_row.add_child(_mounted_chip_label)
 	_hero_name_label = Label.new()
 	_hero_name_label.name = "HeroName"
 	_hero_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hero_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hero_name_label.add_theme_font_size_override("font_size", 20)
-	_hero_name_label.add_theme_color_override("font_color", GOLD_COLOR)
-	column.add_child(_hero_name_label)
-
+	_hero_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_hero_name_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"heading"))
+	_hero_name_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(24))
+	_hero_name_label.add_theme_color_override("font_color", Color(0.965, 0.890, 0.678, 1.0))
+	_hero_name_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.45))
+	_hero_name_label.add_theme_constant_override("shadow_offset_x", 0)
+	_hero_name_label.add_theme_constant_override("shadow_offset_y", 1)
+	identity.add_child(_hero_name_label)
 	var health_row := HBoxContainer.new()
 	health_row.name = "HealthRow"
 	health_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	health_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	health_row.add_theme_constant_override("separation", 10)
-	column.add_child(health_row)
-	_health_bar = HealthBarControl.new()
+	identity.add_child(health_row)
+	_health_bar = HeroHealthBarControl.new()
 	_health_bar.name = "HealthBar"
 	_health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_health_bar.custom_minimum_size = Vector2(420.0, 16.0)
+	_health_bar.custom_minimum_size = Vector2(0.0, 18.0)
+	_health_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_health_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	health_row.add_child(_health_bar)
 	_health_text_label = Label.new()
 	_health_text_label.name = "HealthText"
 	_health_text_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_health_text_label.custom_minimum_size = Vector2(110.0, 0.0)
-	_health_text_label.add_theme_font_size_override("font_size", 15)
+	_health_text_label.custom_minimum_size = Vector2(96.0, 0.0)
+	_health_text_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_health_text_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_health_text_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
+	_health_text_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(15))
 	_health_text_label.add_theme_color_override("font_color", TEXT_COLOR)
 	health_row.add_child(_health_text_label)
-
-	_mounted_chip_panel = PanelContainer.new()
-	_mounted_chip_panel.name = "MountedChip"
-	_mounted_chip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_mounted_chip_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var mounted_style := StyleBoxFlat.new()
-	mounted_style.bg_color = Color(0.20, 0.16, 0.07, 0.92)
-	mounted_style.border_color = Color(GOLD_COLOR.r, GOLD_COLOR.g, GOLD_COLOR.b, 0.75)
-	mounted_style.set_border_width_all(1)
-	mounted_style.set_corner_radius_all(5)
-	mounted_style.content_margin_left = 10.0
-	mounted_style.content_margin_right = 10.0
-	mounted_style.content_margin_top = 2.0
-	mounted_style.content_margin_bottom = 2.0
-	_mounted_chip_panel.add_theme_stylebox_override("panel", mounted_style)
-	_mounted_chip_panel.visible = false
-	column.add_child(_mounted_chip_panel)
-	_mounted_chip_label = Label.new()
-	_mounted_chip_label.name = "MountedChipLabel"
-	_mounted_chip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_mounted_chip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_mounted_chip_label.add_theme_font_size_override("font_size", 13)
-	_mounted_chip_label.add_theme_color_override("font_color", GOLD_COLOR)
-	_mounted_chip_label.text = MOUNTED_CHIP_TEXT_FORMAT % roundi((HeroSkillRules.MOUNTED_MOVE_SPEED_MULTIPLIER - 1.0) * 100.0)
-	_mounted_chip_panel.add_child(_mounted_chip_label)
-
+	_ranged_status_label = Label.new()
+	_ranged_status_label.name = "RangedStatus"
+	_ranged_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ranged_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_ranged_status_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"body"))
+	_ranged_status_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
+	_ranged_status_label.add_theme_color_override("font_color", Color(0.949, 0.831, 0.569, 1.0))
+	_ranged_status_label.visible = false
+	identity.add_child(_ranged_status_label)
+	var divider := HeroCardDivider.new()
+	divider.name = "Divider"
+	column.add_child(divider)
+	_skill_bar = HeroSkillBar.new()
+	_skill_bar.name = "SkillBar"
+	_skill_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_child(_skill_bar)
 	_controls_label = Label.new()
 	_controls_label.name = "Controls"
 	_controls_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_controls_label.text = CONTROLS_TEXT
 	_controls_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_controls_label.add_theme_font_size_override("font_size", 13)
+	_controls_label.clip_text = true
+	_controls_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"body"))
+	_controls_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
 	_controls_label.add_theme_color_override("font_color", MUTED_COLOR)
 	column.add_child(_controls_label)
-
-	_ranged_status_label = Label.new()
-	_ranged_status_label.name = "RangedStatus"
-	_ranged_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ranged_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_ranged_status_label.add_theme_font_size_override("font_size", 13)
-	_ranged_status_label.add_theme_color_override("font_color", GOLD_COLOR)
-	_ranged_status_label.visible = false
-	column.add_child(_ranged_status_label)
 
 	_toast_panel = PanelContainer.new()
 	_toast_panel.name = "HeroToast"
 	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast_panel.add_theme_stylebox_override("panel", panel_style)
+	_toast_panel.add_theme_stylebox_override("panel", styles["toast"] as StyleBoxFlat)
 	_toast_panel.anchor_left = 0.5
 	_toast_panel.anchor_right = 0.5
-	_toast_panel.anchor_top = 0.16
-	_toast_panel.anchor_bottom = 0.16
-	_toast_panel.offset_left = -220.0
-	_toast_panel.offset_right = 220.0
-	_toast_panel.offset_top = -18.0
-	_toast_panel.offset_bottom = 18.0
+	_toast_panel.anchor_top = 0.155
+	_toast_panel.anchor_bottom = 0.155
+	_toast_panel.offset_left = -230.0
+	_toast_panel.offset_right = 230.0
+	_toast_panel.offset_top = -20.0
+	_toast_panel.offset_bottom = 20.0
 	_toast_panel.visible = false
 	add_child(_toast_panel)
 	_toast_label = Label.new()
@@ -886,113 +981,7 @@ func _build_hero_hud(panel_style: StyleBoxFlat) -> void:
 	_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_toast_label.add_theme_font_size_override("font_size", 15)
+	_toast_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"body"))
+	_toast_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(15))
 	_toast_label.add_theme_color_override("font_color", TEXT_COLOR)
 	_toast_panel.add_child(_toast_label)
-
-
-class CrosshairControl:
-	extends Control
-	## Reticle whose ring + corner brackets light up when a hostile is in reach
-	## and pulse briefly after a strike (gold = hit, grey = miss).
-
-	const IDLE_COLOR := Color(0.97, 0.95, 0.88, 0.95)
-	const TARGET_COLOR := Color(1.0, 0.46, 0.32, 1.0)
-	const AIM_COLOR := Color(1.0, 0.78, 0.30, 1.0)
-	const HIT_COLOR := Color(1.0, 0.86, 0.42, 1.0)
-	const MISS_COLOR := Color(0.72, 0.74, 0.78, 0.75)
-	const SHADOW_COLOR := Color(0.0, 0.0, 0.0, 0.55)
-	const AIM_RADIUS := 7.5
-
-	var _target_in_reach: bool = false
-	var _ranged_aim: bool = false
-	var _flash: float = 0.0
-	var _flash_hit: bool = false
-
-	func set_target_in_reach(value: bool) -> void:
-		if _target_in_reach == value:
-			return
-		_target_in_reach = value
-		queue_redraw()
-
-	func is_target_in_reach() -> bool:
-		return _target_in_reach
-
-	func set_ranged_aim(value: bool) -> void:
-		if _ranged_aim == value:
-			return
-		_ranged_aim = value
-		queue_redraw()
-
-	func is_ranged_aim() -> bool:
-		return _ranged_aim
-
-	func set_flash(amount: float, hit: bool) -> void:
-		var clamped: float = clampf(amount, 0.0, 1.0)
-		if is_equal_approx(clamped, _flash) and (clamped <= 0.0 or hit == _flash_hit):
-			return
-		_flash = clamped
-		_flash_hit = hit
-		queue_redraw()
-
-	func _draw() -> void:
-		var center: Vector2 = size * 0.5
-		var base_color: Color = IDLE_COLOR
-		if _ranged_aim:
-			base_color = AIM_COLOR
-		elif _target_in_reach:
-			base_color = TARGET_COLOR
-		var radius: float = AIM_RADIUS if _ranged_aim else (10.0 if _target_in_reach else 9.0)
-		var gap: float = 9.5 if _ranged_aim else (12.5 if _target_in_reach else 11.0)
-		var highlighted: bool = _ranged_aim or _target_in_reach
-		draw_arc(center, radius, 0.0, TAU, 28, SHADOW_COLOR, 3.8, true)
-		draw_arc(center, radius, 0.0, TAU, 28, base_color, 2.2 if highlighted else 1.6, true)
-		draw_circle(center, 2.8, SHADOW_COLOR)
-		draw_circle(center, 1.6, base_color)
-		for direction: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
-			draw_line(center + direction * gap, center + direction * (gap + 4.0), SHADOW_COLOR, 3.2, true)
-			draw_line(center + direction * gap, center + direction * (gap + 4.0), base_color, 1.8, true)
-		if _ranged_aim:
-			# Tighter amber reticle with 4 diagonal range ticks: distinct from melee lock.
-			for diagonal: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-				var aim_dir: Vector2 = diagonal.normalized()
-				draw_line(center + aim_dir * (radius + 5.0), center + aim_dir * (radius + 8.5), SHADOW_COLOR, 3.4, true)
-				draw_line(center + aim_dir * (radius + 5.0), center + aim_dir * (radius + 8.5), AIM_COLOR, 2.2, true)
-		elif _target_in_reach:
-			# Corner brackets keep "in reach" readable without relying on colour alone.
-			for diagonal: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-				var dir_n: Vector2 = diagonal.normalized()
-				draw_line(center + dir_n * (radius + 1.5), center + dir_n * (radius + 5.5), SHADOW_COLOR, 3.4, true)
-				draw_line(center + dir_n * (radius + 1.5), center + dir_n * (radius + 5.5), TARGET_COLOR, 2.0, true)
-		if _flash > 0.0:
-			var flash_color: Color = HIT_COLOR if _flash_hit else MISS_COLOR
-			flash_color.a *= _flash
-			draw_arc(center, radius + 5.0 + (1.0 - _flash) * 12.0, 0.0, TAU, 32, flash_color, 2.6, true)
-
-
-class HealthBarControl:
-	extends Control
-	## Rounded-looking bar drawn with flat rects; green above 35% else red.
-
-	var _ratio: float = 1.0
-
-	func set_ratio(ratio: float) -> void:
-		var clamped: float = clampf(ratio, 0.0, 1.0)
-		if is_equal_approx(clamped, _ratio):
-			return
-		_ratio = clamped
-		queue_redraw()
-
-	func get_ratio() -> float:
-		return _ratio
-
-	func _draw() -> void:
-		var full := Rect2(Vector2.ZERO, size)
-		draw_rect(full, Color(0.0, 0.0, 0.0, 0.55))
-		var inner := Rect2(Vector2(1.0, 1.0), size - Vector2(2.0, 2.0))
-		draw_rect(inner, Color(0.16, 0.18, 0.21, 0.95))
-		var fill_width: float = maxf(inner.size.x * _ratio, 0.0)
-		if fill_width > 0.0:
-			var fill_color: Color = Color(0.44, 0.76, 0.42, 1.0) if _ratio > 0.35 else Color(0.86, 0.36, 0.28, 1.0)
-			draw_rect(Rect2(inner.position, Vector2(fill_width, inner.size.y)), fill_color)
-		draw_rect(Rect2(Vector2(0.5, 0.5), size - Vector2(1.0, 1.0)), Color(0.92, 0.80, 0.52, 0.75), false, 1.0)
