@@ -32,39 +32,52 @@ You are working on **Wars of Zurna**, a modular, readable, testable multiplayer 
 14. **Document architectural decisions.** For a new subsystem or non-obvious trade-off, update the relevant docs and, when appropriate, add an ADR under `docs/adr/`.
 15. **Do not invent APIs.** Check the installed Godot version and official documentation for exact method names, signal signatures, node properties, and multiplayer behavior.
 
-## 0.2 Required workflow for every task
+## 0.2 Speed-first required workflow (mandatory)
 
-Before implementation:
+**Goal:** finish verified work quickly without weakening server authority, typing, tests, or documentation truth. The user is usually Turkish-speaking, wants concrete results rather than long plans, and expects work to be committed and pushed unless they explicitly say otherwise.
 
-- Restate the requested behavior in concrete acceptance criteria.
-- Inspect the current project structure and relevant code.
-- Identify the authoritative owner of the feature (client, server, or shared data).
-- Identify network messages, validation rules, persistence implications, and failure cases.
-- Identify tests to add or update.
-- Check whether an existing reusable system already solves part of the problem.
+### Fast recon (one pass only)
 
-During implementation:
+1. Run `git status --short` and `git log --oneline -5` first. Never overwrite unrelated/uncommitted work; leave unrelated map/WIP files unstaged.
+2. Use `grep`/targeted reads for the exact symbols, scenes, tests, and data files touched by the task. Read only relevant ranges; do not re-read the whole repository or repeat prior searches.
+3. State acceptance criteria in ≤5 bullets internally/response; skip long speculative designs. Reuse existing services/helpers before adding new ones.
+4. Check `docs/HANDOFF.md` and `docs/NEXT_TODO.md` for the current prioritized queue before starting new work.
 
-- Make the smallest coherent change.
-- Keep scripts focused and names explicit.
-- Use signals/events for decoupled communication where appropriate.
-- Avoid hidden scene-tree lookups and hard-coded node paths across unrelated systems.
-- Avoid duplicated gameplay constants.
-- Do not put game rules in UI callbacks.
-- Do not put UI behavior in authoritative simulation code.
-- Handle invalid input, disconnects, missing nodes/resources, and race conditions.
+### Fast implementation
 
-After implementation:
+- Make the smallest coherent change. Do not refactor unrelated code or reformat whole files.
+- Keep gameplay truth server-side, use typed GDScript, data-drive balance/content, preserve scene/resource references.
+- Batch independent tool calls in parallel (multiple greps/reads/shell commands when they do not depend on each other).
+- For visual tasks, capture/inspect one focused screenshot or probe instead of iterating blindly; score from screenshots as requested.
+- Update `docs/PROJECT_SCORECARD.md`, `docs/NEXT_TODO.md`, `docs/integration/LEAD_CHECKLIST.md` once at the end (new revision, full table, evidence), not repeatedly during work.
 
-- Run formatter/linter if configured.
-- Run headless project parse/import checks.
-- Run relevant unit/integration tests.
-- **Rerun only the failing test.** When a test fails, rerun only the failing test or test method (or the single small suite when unavoidable), never the entire batch or already-passing suites. If one method in a suite fails, use a minimal focused runner for that method. Do not rerun long passing suites just to confirm a fix.
-- Run a two-client or dedicated-server test for multiplayer changes where possible.
-- Report exactly what changed, files touched, commands/tests run, results, and known limitations.
-- Update docs if behavior, setup, controls, configuration, or architecture changed.
+### Fast test protocol (this repository)
 
-If blocked by missing project context, inspect further before asking. Ask the user only for a genuinely necessary decision that cannot be safely inferred.
+- Godot binary: `/home/a/test/Godot_v4.8-stable_linux.x86_64`
+- Targeted suites command:
+  `SUITES="res://tests/unit/foo.gd,res://tests/integration/bar.gd" timeout 240 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --script res://tests/run_suites.gd`
+- Single method/case after a failure (mandatory rerun scope):
+  `SUITES="res://tests/..." TEST_FILTER="test_method_name" timeout 180 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --script res://tests/run_suites.gd`
+- **Never** rerun an entire passing suite/batch just to confirm a fix. On failure, rerun only the failing method(s); report exact command/result honestly.
+- Long map-generation/scarcity/multiplayer sweeps: run each suite separately or in the background with an adequate timeout (600–1200s). Do **not** bundle many generation sweeps into one 300s command; check output once, do not poll in a loop.
+- New/changed `class_name`: refresh class cache once with
+  `timeout 120 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --editor --quit`
+- **Last two checks (always after code/test changes):**
+  1. `timeout 120 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --script res://tools/run_content_validation.gd`
+  2. `SUITES="res://tests/unit/test_code_hygiene.gd" timeout 180 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --script res://tests/run_suites.gd`
+- Script size budget: ≤1000 lines unless a focused extraction/helper is appropriate; extract helpers (`*_rules.gd`, `*_pose.gd`, `*_sync.gd`) rather than leaving oversized facades.
+- For visual changes, record screenshot paths inspected and a brief honest score/assessment.
+
+### Fast delivery / git protocol
+
+- Stage **explicit paths only** (never `git add -A` while unrelated WIP exists; do not stage untracked `.uid` files unless the task explicitly requires them).
+- Run `git diff --cached --check`; commit with a concise message covering rules/tests/docs; `git push origin master` when requested or expected by the standing workflow. Subagents never commit/push.
+- GitHub release/tag updates: only when explicitly requested; tag pushes (`v*`) trigger `.github/workflows/release.yml` (no `gh` CLI installed locally; monitor public API/curl if needed).
+- Update handoff docs at the end if work remains (`docs/HANDOFF.md`, `docs/NEXT_TODO.md`).
+
+### Response format (concise)
+
+Use: **Plan** (≤5 bullets) → **Changes** (files/rules) → **Validation** (exact commands + pass/fail/not run) → **Remaining** (known limits/next step). Always include the FULL 40-row scorecard table as required by the standing user rule; do not paste large code blocks into chat.
 
 ---
 

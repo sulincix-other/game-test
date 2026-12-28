@@ -48,7 +48,11 @@
 - [ ] **#29 Visual art direction, models & world dressing** — score **99** (w3) · gap: 131-model gallery/fish-only/single sheep/prerendered icons/behind markers; mounted mesh swap, weather VFX, final unified capture
 - [ ] **#31 HUD & in-match interface** — score **99** (w3) · gap: RTS panels in hero mode, final 1280/min-text/contrast audit, dense relic blips
 
-## This wave next steps
+## Next agent handoff
 
-- [ ] Commit/push verified world-rules wave + realistic fish + hero sky (explicit paths only; leave map-domain wave unstaged).
-- [ ] Hosted v1.0.0 tag/release refresh pending (not triggered in map wave pass). External release blockers: refresh v1.0.0 tag target/release assets, Pages/Actions, Android signing/device, Windows runtime, WAN/TLS soak, human audio pass.
+- [ ] **Read `docs/HANDOFF.md` first** — full prioritized handoff list, exact commands, known traps, current commit `0f2f166`.
+- [ ] **P0:** Hosted `v1.0.0` tag/release refresh pending (not triggered last pass; old tag still targets `36221db`). Only force-refresh tag when user asks; monitor `release.yml` via public GitHub API and update release docs.
+- [ ] **P1:** Run remaining long map resource-density/seeded/generation suites separately/background with adequate timeout; rerun only failing methods; report honestly.
+- [ ] **P2:** Work the lowest scorecard categories first (#38 architecture 88, #10 stances/morale 90, #7 balance 92, #8 combat rules 92, #17 match flow 92, #15 AI economy 93, #5 repair/queue 93, #27 security 93, #28 multiplayer E2E 93).
+- [ ] **P3/P4:** Visual/UX polish (#13/#14/#6/#30/#20/#31/#1/#2/#4/#33/#36/#35/#32) and external release blockers (Android signing/device, Windows interactive, WAN/TLS soak, human audio).
+- [ ] **Delivery:** Update `docs/PROJECT_SCORECARD.md` (new revision + full table), `docs/NEXT_TODO.md`, `docs/integration/LEAD_CHECKLIST.md`; validator + hygiene last; stage explicit paths only; commit + push `origin master`; report FULL 40-row scorecard table.
