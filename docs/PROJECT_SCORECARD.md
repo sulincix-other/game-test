@@ -92,9 +92,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **87.5 / 100** (Rev 46).
+  material known limitation. Current total: **87.6 / 100** (Rev 46).
 
-## Score at Rev 46 — 28 categories (weight sum 100, weighted total 87.5)
+## Score at Rev 46 — 28 categories (weight sum 100, weighted total 87.6)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|
@@ -126,7 +126,7 @@
 | 26 | Architecture, code quality & maintainability | 3 | 82 | 2.46 | Typed GDScript conventions, server authority, data-driven `.tres`, content validator, composition services, hygiene suite 4/4, docs per slice. Gap: `skirmish_world.gd` (~8.5k lines) and `skirmish_hud.gd` (~5.1k lines) are grandfathered monoliths, large presenter/test files near 1k limits, mixed legacy/unused code paths, architecture doc stale vs current systems. |  |
 | 27 | Testing, CI & verification discipline | 3 | 82 | 2.46 | Many unit/integration/multiplayer suites, E2E scripts, validator, hygiene, screenshot harnesses; new rule rerun-only-failing test. Gap: several known stale/failing fixtures (`test_auto_attack_world`, `test_skirmish_world`, `test_fog_exploration_world`, `test_skirmish_hud_resource_panel`, `test_skirmish_match`); no automated CI workflow; no single-test method filter; heavy suites time out under 280s; balance report stale; full green suite never demonstrated. Rev 30: single-test filter + GitHub Actions CI/fast gate + stale fixtures fixed (22/23, 17/20 initial), fog/resource-panel verified `cc52d38`; 3 stale map/AI tests + hosted CI run + concurrent 1014-line hygiene blocker pending. | Rev 30: single-test filter + GitHub CI/fast gate + stale fixtures fixed (`cc52d38`); 3 map/AI stale tests + hosted CI run pending. |  Rev 42: FIXTURE-SWEEP fixed all non-map stale fixtures data-driven (roster/ages/ships/naval/drill/field/nation/hero/network codec+wall/garrison action etc.), testing_ci §8 fixed/deferred table `788347f`; deferred map-dependent/AI pacing under follow-up. |
 | 28 | Release readiness, docs & packaging | 3 | 80 | 2.40 | Linux client + Windows export + dedicated server presets/scripts, real builds, Linux/server smoke PASS (`RELEASE SMOKE PASSED` after server fix), BuildInfo version stamp, README/credits/ADRs. Gap: Windows runtime smoke not run (no Wine), README/TECHNICAL_DESIGN/NETWORKING/TESTING/GAME_DESIGN contain stale claims (building counts, HUD/network status), no CI release artifact workflow, no installer/code-signing/versioning policy, clean-checkout quickstart not verified, known-limitations list incomplete. Rev 29: truth-reset core docs + RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG, clean-checkout import+boot PASS, SMOKE_REBUILD=0 release smoke PASS `e56ec20`; Windows runtime + release artifacts pending. |  |
-| | **Total** | **100** | | **87.5** | 28 weighted categories (verified weighted sum 87.55). |
+| | **Total** | **100** | | **87.6** | 28 weighted categories (verified weighted sum 87.55). |
 
 ## Criteria checklists & gap plans per category
 
