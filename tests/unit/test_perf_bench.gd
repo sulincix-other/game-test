@@ -123,5 +123,78 @@ func test_benchmark_constants_match_server_budget() -> void:
 	assert_true((BenchLib.BUDGETS as Dictionary).has("server_tick_avg_ms"), "server avg budget configured")
 	assert_true((BenchLib.BUDGETS as Dictionary).has("server_tick_p95_ms"), "server p95 budget configured")
 	assert_true((BenchLib.BUDGETS as Dictionary).has("snapshot_bytes"), "snapshot byte budget configured")
+	assert_true((BenchLib.BUDGETS as Dictionary).has("compact_frame_bytes"), "compact frame budget configured")
+	assert_true((BenchLib.BUDGETS as Dictionary).has("route_query_p95_ms"), "route query budget configured")
+	assert_almost_eq(BenchLib.COMPACT_FRAME_BUDGET_BYTES, 1064.0, 0.001, "compact envelope budget matches wire header+chunk")
 	assert_true(BenchLib.UNIT_CYCLE.size() >= 4, "unit cycle covers multiple unit types")
 	assert_true(BenchLib.BUILDING_CYCLE.size() >= 4, "building cycle covers multiple building types")
+
+
+func test_fast_mode_scenarios_keep_core_and_shorten_route() -> void:
+	var full: Array[Dictionary] = BenchLib.build_scenarios(1.0, false, false)
+	var fast: Array[Dictionary] = BenchLib.build_scenarios(1.0, false, true)
+	var full_ids: Array[String] = []
+	for scenario: Dictionary in full:
+		full_ids.append(String(scenario["id"]))
+	assert_true(full_ids.has("route_planner"), "full matrix includes route scenario")
+	assert_true(full_ids.has("map_prewarm_4p"), "full matrix includes map prewarm scenario")
+	var fast_ids: Array[String] = []
+	for scenario: Dictionary in fast:
+		fast_ids.append(String(scenario["id"]))
+	assert_false(fast_ids.has("map_prewarm_4p"), "fast mode skips heavy map prewarm scenario")
+	assert_true(fast_ids.has("route_planner"), "fast mode keeps route scenario")
+	for scenario: Dictionary in fast:
+		if String(scenario["id"]) == "route_planner":
+			assert_true(int(scenario["queries"]) < BenchLib.ROUTE_QUERIES, "fast mode shortens route queries")
+			assert_true(int(scenario["queries"]) >= 1, "fast route queries stay positive")
+		if String(scenario["id"]) == "world_8p":
+			assert_true(bool(scenario.get("net_sync", false)), "net sync flag preserved")
+
+
+func test_regression_gate_reports_pass_fail_and_known_warnings() -> void:
+	var good: Dictionary = {
+		"results": [
+			{
+				"id": "world_2p", "status": "ok", "verdict": "pass",
+				"timing": {"count": 90, "avg_ms": 24.0, "p50_ms": 23.0, "p95_ms": 26.0},
+			},
+			{
+				"id": "world_8p", "status": "ok", "verdict": "fail",
+				"timing": {"count": 30, "avg_ms": 150.0, "p50_ms": 150.0, "p95_ms": 160.0},
+				"net_sync": {"max_frame_bytes": 900, "max_envelope_bytes": 1000},
+				"snapshot": {"verdict": "fail"},
+			},
+			{
+				"id": "route_planner", "status": "ok", "verdict": "pass",
+				"timing": {"count": 100, "avg_ms": 10.0, "p50_ms": 9.0, "p95_ms": 20.0},
+			},
+			{"id": "map_prewarm_4p", "status": "ok", "cold_ms": 4000.0, "warm_ms": 3000.0},
+		],
+	}
+	var passed: Dictionary = BenchLib.evaluate_regression(good)
+	assert_true(bool(passed["passed"]), "low-noise gates pass on good synthetic report")
+	assert_eq((passed["warnings"] as Array).size(), 3, "known world-bound misses and prewarm are warnings")
+	var bad: Dictionary = {
+		"results": [
+			{
+				"id": "world_2p", "status": "ok", "verdict": "fail",
+				"timing": {"count": 90, "avg_ms": 40.0, "p50_ms": 39.0, "p95_ms": 60.0},
+			},
+			{
+				"id": "world_8p", "status": "ok", "verdict": "fail",
+				"timing": {"count": 30, "avg_ms": 150.0, "p50_ms": 150.0, "p95_ms": 160.0},
+				"net_sync": {"max_frame_bytes": 1500},
+			},
+			{
+				"id": "route_planner", "status": "ok", "verdict": "fail",
+				"timing": {"count": 100, "avg_ms": 200.0, "p50_ms": 190.0, "p95_ms": 500.0},
+			},
+		],
+	}
+	var failed: Dictionary = BenchLib.evaluate_regression(bad)
+	assert_false(bool(failed["passed"]), "regression gate fails on bad synthetic report")
+	var failed_gate_count: int = 0
+	for gate: Dictionary in failed["gates"] as Array:
+		if not bool(gate.get("passed", false)):
+			failed_gate_count += 1
+	assert_eq(failed_gate_count, 3, "all three gated metrics fail")

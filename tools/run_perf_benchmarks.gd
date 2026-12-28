@@ -18,6 +18,7 @@ const DEFAULT_JSON_PATH: String = "res://docs/performance/bench_latest.json"
 
 var _json_path: String = DEFAULT_JSON_PATH
 var _scale: float = 1.0
+var _fast: bool = false
 
 
 func _initialize() -> void:
@@ -31,15 +32,23 @@ func _run() -> void:
 	var scale_text: String = OS.get_environment("PERF_TICK_SCALE").strip_edges()
 	_scale = float(scale_text) if scale_text.is_valid_float() else 1.0
 	var skip_scene: bool = OS.get_environment("PERF_SKIP_SCENE").strip_edges() == "1"
-	var scenarios: Array[Dictionary] = BenchLib.build_scenarios(_scale, skip_scene)
+	_fast = OS.get_environment("PERF_FAST").strip_edges() == "1"
+	if _fast:
+		_scale = minf(_scale, 0.25)
+	var scenarios: Array[Dictionary] = BenchLib.build_scenarios(_scale, skip_scene, _fast)
 	var result: Dictionary = _collect_environment()
 	result["budgets"] = BenchLib.BUDGETS.duplicate()
 	result["results"] = []
 	var rows: Array = []
 	for scenario: Dictionary in scenarios:
 		var entry: Dictionary = {}
-		if String(scenario.get("kind", "")) == "scene":
+		var scenario_kind: String = String(scenario.get("kind", ""))
+		if scenario_kind == "scene":
 			entry = await _run_scene_scenario(scenario)
+		elif scenario_kind == "route":
+			entry = _run_route_scenario(scenario)
+		elif scenario_kind == "map_prewarm":
+			entry = await _run_map_prewarm_scenario(scenario)
 		else:
 			entry = await _run_world_scenario(scenario)
 		(result["results"] as Array).append(entry)
@@ -55,6 +64,18 @@ func _run() -> void:
 		print("PERF_RESULT %s status=%s verdict=%s%s" % [
 			String(entry.get("id", "")), String(entry.get("status", "")), String(entry.get("verdict", "unknown")), snapshot_note,
 		])
+		if entry.has("net_sync"):
+			var net: Dictionary = entry["net_sync"] as Dictionary
+			print("PERF_NET_SYNC keyframe_ms=%.2f delta_ms=%.2f max_envelope_bytes=%d total_keyframe_bytes=%d budget_bytes=%d" % [
+				float((net.get("keyframe_ms", {}) as Dictionary).get("avg_ms", 0.0)),
+				float((net.get("delta_ms", {}) as Dictionary).get("avg_ms", 0.0)),
+				int(net.get("max_envelope_bytes", 0)), int(net.get("total_keyframe_bytes", 0)),
+				int(net.get("budget_bytes", 0)),
+			])
+		if entry.has("cold_ms"):
+			print("PERF_MAP_PREWARM cold_ms=%.2f warm_ms=%.2f" % [
+				float(entry.get("cold_ms", 0.0)), float(entry.get("warm_ms", 0.0)),
+			])
 	result["rows"] = rows
 	result["markdown_table"] = BenchLib.build_markdown_table(rows)
 	var wrote: bool = _write_json(result)
@@ -79,7 +100,7 @@ func _collect_environment() -> Dictionary:
 			"os": OS.get_name(),
 			"display_driver": DisplayServer.get_name(),
 		},
-		"settings": {"tick_scale": _scale},
+		"settings": {"tick_scale": _scale, "fast": _fast},
 		"baseline": _memory_snapshot(),
 	}
 
@@ -191,13 +212,23 @@ func _run_world_scenario(scenario: Dictionary) -> Dictionary:
 		entry["verdict"] = "unknown"
 		entry["note"] = "map scene failed to load"
 		return entry
+	var roster: MatchRoster = MatchRoster.create_default(players, size_id, BenchLib.BENCH_SEED, MatchRoster.TEAM_MODE_FFA)
 	var map: TestValleyMap = packed.instantiate() as TestValleyMap
+	var base_definition: MapDefinition = map.definition
+	var generation_start: int = Time.get_ticks_usec()
+	var definition: MapDefinition = MapGenerator.generate_for_match(
+		BenchLib.BENCH_SEED, roster.size_id, players, base_definition
+	)
+	entry["map_generation_ms"] = BenchLib.round_metric(float(Time.get_ticks_usec() - generation_start) / 1000.0, 2)
+	# Assign before entering the tree (same as NetworkMatchMapCache) so the scene
+	# builds the generated map once instead of building the authored map first.
+	map.definition = definition
+	var rebuild_start: int = Time.get_ticks_usec()
+	map.name = "PerfMap_%s" % String(scenario["id"])
 	root.add_child(map)
 	await process_frame
-	var roster: MatchRoster = MatchRoster.create_default(players, size_id, BenchLib.BENCH_SEED, MatchRoster.TEAM_MODE_FFA)
-	var definition: MapDefinition = MapGenerator.generate_for_match(BenchLib.BENCH_SEED, roster.size_id, players)
-	map.rebuild_for_definition(definition)
-	await process_frame
+	entry["map_rebuild_ms"] = BenchLib.round_metric(float(Time.get_ticks_usec() - rebuild_start) / 1000.0, 2)
+	var configure_start: int = Time.get_ticks_usec()
 	var world := SkirmishWorld.new()
 	world.name = "PerfWorld_%s" % String(scenario["id"])
 	root.add_child(world)
@@ -206,6 +237,7 @@ func _run_world_scenario(scenario: Dictionary) -> Dictionary:
 	world.set_ai_enabled(true)
 	world.start_match()
 	_spawn_bench_load(world, map, world.get_active_player_ids(), int(scenario["units_per_player"]), int(scenario["buildings_per_player"]))
+	entry["world_configure_ms"] = BenchLib.round_metric(float(Time.get_ticks_usec() - configure_start) / 1000.0, 2)
 	entry["setup_ms"] = BenchLib.round_metric(float(Time.get_ticks_usec() - setup_start) / 1000.0, 2)
 	var active: Array[int] = world.get_active_player_ids()
 	entry["entities"] = _count_world_entities(world, active)
@@ -230,6 +262,8 @@ func _run_world_scenario(scenario: Dictionary) -> Dictionary:
 	entry["match_options"] = {"fog_of_war_enabled": true, "auto_attack_enabled": true, "ai_enabled": true}
 	if bool(scenario.get("snapshot", false)):
 		entry["snapshot"] = _measure_snapshot(world, active)
+	if bool(scenario.get("net_sync", false)):
+		entry["net_sync"] = _measure_network_sync(world, roster, active)
 	var memory: Dictionary = _memory_snapshot()
 	memory["delta_static_memory_mb"] = BenchLib.round_metric(
 		float(memory["static_memory_mb"]) - float(baseline_mem["static_memory_mb"]), 2
@@ -298,6 +332,217 @@ func _measure_snapshot(world: SkirmishWorld, active: Array[int]) -> Dictionary:
 		"json_verdict": BenchLib.evaluate_value_budget(float(json_bytes), budget),
 		"note": "SkirmishSnapshot.build (caps at MAX_ENTITIES=512); wire_bytes = var_to_bytes(snapshot) RPC variant encoding estimate, json_bytes = JSON.stringify diagnostic; ENet/transport framing excluded",
 	}
+
+
+func _measure_network_sync(world: SkirmishWorld, roster: MatchRoster, active: Array[int]) -> Dictionary:
+	var slots: Array[int] = []
+	for player_id: int in active:
+		slots.append(player_id)
+	var state_samples: Array[float] = []
+	var resource_samples: Array[float] = []
+	var key_ms: Array[float] = []
+	var delta_ms: Array[float] = []
+	var all_frame_samples: Array[float] = []
+	var max_frame_bytes: int = 0
+	var max_envelope_bytes: int = 0
+	var total_keyframe_bytes: int = 0
+	var keyframe_envelopes: int = 0
+	var delta_envelopes: int = 0
+	for iteration: int in range(3):
+		var t: int = Time.get_ticks_usec()
+		for slot: int in slots:
+			SkirmishInterest.build_state(world, roster, slot)
+		state_samples.append(float(Time.get_ticks_usec() - t) / 1000.0)
+		t = Time.get_ticks_usec()
+		for slot: int in slots:
+			SkirmishInterest.collect_resource_records(world, slot)
+		resource_samples.append(float(Time.get_ticks_usec() - t) / 1000.0)
+		var sync := SkirmishViewSync.new()
+		var elapsed: float = world.get_match_elapsed_seconds()
+		t = Time.get_ticks_usec()
+		var key_frames: Dictionary = sync.build_frames(
+			1, 100 + iteration, elapsed, world, roster, slots, 0, 0, false
+		)
+		var key_ms_sample: float = float(Time.get_ticks_usec() - t) / 1000.0
+		key_ms.append(key_ms_sample)
+		all_frame_samples.append(key_ms_sample)
+		var key_stats: Dictionary = _frame_bytes(key_frames, iteration == 0)
+		max_frame_bytes = maxi(max_frame_bytes, int(key_stats["max_frame_bytes"]))
+		max_envelope_bytes = maxi(max_envelope_bytes, int(key_stats["max_envelope_bytes"]))
+		if iteration == 0:
+			total_keyframe_bytes = int(key_stats["total_frame_bytes"])
+			keyframe_envelopes = int(key_stats["envelopes"])
+		for slot: int in slots:
+			sync.handle_ack(slot, 1)
+		world.advance(BenchLib.TICK_DELTA)
+		t = Time.get_ticks_usec()
+		var delta_frames: Dictionary = sync.build_frames(
+			2, 101 + iteration, elapsed + BenchLib.TICK_DELTA, world, roster, slots, 0, 0, false
+		)
+		var delta_ms_sample: float = float(Time.get_ticks_usec() - t) / 1000.0
+		delta_ms.append(delta_ms_sample)
+		all_frame_samples.append(delta_ms_sample)
+		var delta_stats: Dictionary = _frame_bytes(delta_frames, iteration == 0)
+		max_frame_bytes = maxi(max_frame_bytes, int(delta_stats["max_frame_bytes"]))
+		max_envelope_bytes = maxi(max_envelope_bytes, int(delta_stats["max_envelope_bytes"]))
+		if iteration == 0:
+			delta_envelopes = int(delta_stats["envelopes"])
+	var all_summary: Dictionary = BenchLib.summarize(all_frame_samples)
+	return {
+		"viewers": slots.size(),
+		"state_build_ms": _rounded_summary(BenchLib.summarize(state_samples)),
+		"resource_collect_ms": _rounded_summary(BenchLib.summarize(resource_samples)),
+		"keyframe_ms": _rounded_summary(BenchLib.summarize(key_ms)),
+		"delta_ms": _rounded_summary(BenchLib.summarize(delta_ms)),
+		"frame_build_ms": _rounded_summary(all_summary),
+		"build_budget_ms": BenchLib.NET_FRAME_BUILD_BUDGET_MS,
+		"build_verdict": BenchLib.evaluate_budget(all_summary, BenchLib.NET_FRAME_BUILD_BUDGET_MS),
+		"keyframe_envelopes": keyframe_envelopes,
+		"delta_envelopes": delta_envelopes,
+		"total_keyframe_bytes": total_keyframe_bytes,
+		"max_frame_bytes": max_frame_bytes,
+		"max_envelope_bytes": max_envelope_bytes,
+		"budget_bytes": int(BenchLib.COMPACT_FRAME_BUDGET_BYTES),
+		"verdict": BenchLib.evaluate_value_budget(float(max_frame_bytes), BenchLib.COMPACT_FRAME_BUDGET_BYTES),
+		"note": "compact SkirmishWire frames per viewer (keyframe + delta, 8p load); max_frame_bytes = header+chunk payload; envelope adds RPC variant overhead",
+	}
+
+
+func _frame_bytes(frames: Dictionary, count_totals: bool) -> Dictionary:
+	var envelopes: int = 0
+	var max_frame: int = 0
+	var max_envelope: int = 0
+	var total_frame: int = 0
+	for raw_frames: Variant in frames.values():
+		for raw_env: Variant in raw_frames as Array:
+			var env: Dictionary = raw_env as Dictionary
+			envelopes += 1
+			var frame: PackedByteArray = env.get("f", PackedByteArray()) as PackedByteArray
+			max_frame = maxi(max_frame, frame.size())
+			if count_totals:
+				total_frame += frame.size()
+			max_envelope = maxi(max_envelope, var_to_bytes(env).size())
+	return {
+		"envelopes": envelopes, "max_frame_bytes": max_frame,
+		"max_envelope_bytes": max_envelope, "total_frame_bytes": total_frame,
+	}
+
+
+func _run_route_scenario(scenario: Dictionary) -> Dictionary:
+	var entry: Dictionary = {
+		"id": String(scenario["id"]), "kind": "route", "status": "ok",
+	}
+	var bounds := Rect2(0.0, 0.0, 136.0, 124.0)
+	var centers: Array[Vector2] = [
+		Vector2(20, 20), Vector2(24, 100), Vector2(40, 64), Vector2(68, 18),
+		Vector2(70, 104), Vector2(106, 24), Vector2(110, 104), Vector2(120, 62),
+		Vector2(18, 60), Vector2(76, 60), Vector2(98, 72), Vector2(38, 36),
+	]
+	var radii: Array[float] = [4.0, 5.0, 4.5, 5.5, 4.0, 5.0, 4.5, 5.0, 4.0, 4.5, 5.5, 4.0]
+	var planner := RoutePlanner.new()
+	planner.configure(0.38, &"land", func(x: float, z: float) -> bool:
+		# Two partial barriers with broad openings (river/ford style detours).
+		if x >= 56.0 and x <= 59.0 and (z < 34.0 or z > 90.0):
+			return true
+		if x >= 86.0 and x <= 89.0 and (z < 28.0 or z > 82.0):
+			return true
+		var point := Vector2(x, z)
+		for i: int in range(centers.size()):
+			if point.distance_squared_to(centers[i]) <= radii[i] * radii[i]:
+				return true
+		return false
+	)
+	var grid_start: int = Time.get_ticks_usec()
+	planner.ensure_grid(1, bounds, 0.3, 0.3)
+	var grid_ms: float = float(Time.get_ticks_usec() - grid_start) / 1000.0
+	var rng_points := RandomNumberGenerator.new()
+	rng_points.seed = 424242
+	var total_queries: int = int(scenario.get("queries", BenchLib.ROUTE_QUERIES))
+	var warmup: int = int(scenario.get("warmup", 5))
+	for _i: int in range(warmup):
+		planner.find_path(_route_point(rng_points, bounds), _route_point(rng_points, bounds))
+	var callbacks_before: int = planner.callback_evaluations
+	var samples: Array[float] = []
+	var ok_paths: int = 0
+	var expansions_total: int = 0
+	var waypoints_total: int = 0
+	var edge_checks_total: int = 0
+	for _i: int in range(total_queries):
+		var from: Vector2 = _route_point(rng_points, bounds)
+		var to: Vector2 = _route_point(rng_points, bounds)
+		var start: int = Time.get_ticks_usec()
+		var route: Dictionary = planner.find_path(from, to)
+		samples.append(float(Time.get_ticks_usec() - start) / 1000.0)
+		if bool(route.get("ok", false)):
+			ok_paths += 1
+		expansions_total += planner.last_expansions
+		edge_checks_total += planner.last_edge_checks
+		waypoints_total += (route.get("waypoints", []) as Array).size()
+	var summary: Dictionary = BenchLib.summarize(samples)
+	var budget: float = float(scenario.get("budget_ms", BenchLib.ROUTE_QUERY_BUDGET_MS))
+	entry["queries"] = total_queries
+	entry["warmup"] = warmup
+	entry["grid_cells"] = "%dx%d" % [planner.get_cols(), planner.get_rows()]
+	entry["grid_build_ms"] = BenchLib.round_metric(grid_ms, 3)
+	entry["callback_evaluations"] = planner.callback_evaluations - callbacks_before
+	entry["avg_expansions"] = BenchLib.round_metric(float(expansions_total) / float(maxi(total_queries, 1)), 1)
+	entry["avg_edge_checks"] = BenchLib.round_metric(float(edge_checks_total) / float(maxi(total_queries, 1)), 1)
+	entry["avg_waypoints"] = BenchLib.round_metric(float(waypoints_total) / float(maxi(total_queries, 1)), 2)
+	entry["ok_paths"] = ok_paths
+	entry["timing"] = _rounded_summary(summary)
+	entry["budget_ms"] = budget
+	entry["verdict"] = BenchLib.evaluate_budget(summary, budget)
+	entry["note"] = "RoutePlanner pure deterministic obstacle callable, 136x124 m, 0.3 m cells (world cell size); grid build is lazy (first route evaluates only needed cells)"
+	return entry
+
+
+func _route_point(rng: RandomNumberGenerator, bounds: Rect2) -> Vector2:
+	return Vector2(
+		rng.randf_range(bounds.position.x + 6.0, bounds.end.x - 6.0),
+		rng.randf_range(bounds.position.y + 6.0, bounds.end.y - 6.0)
+	)
+
+
+func _run_map_prewarm_scenario(scenario: Dictionary) -> Dictionary:
+	EventBus.reset()
+	var entry: Dictionary = {
+		"id": String(scenario["id"]), "kind": "map_prewarm", "status": "ok",
+		"players": int(scenario.get("players", 4)),
+		"size_id": String(scenario.get("size_id", "four")),
+	}
+	NetworkMatchMapCache.dispose()
+	await process_frame
+	var players: int = int(scenario.get("players", 4))
+	var size_id: String = String(scenario.get("size_id", "four"))
+	var roster: MatchRoster = MatchRoster.create_default(
+		players, StringName(size_id), BenchLib.BENCH_SEED, MatchRoster.TEAM_MODE_FFA
+	)
+	var room_state: Dictionary = {
+		"state": &"waiting", "mode": "skirmish", "roster": roster.to_dict(),
+		"match_options": {"map_type_id": "mainland"},
+	}
+	var cold_start: int = Time.get_ticks_usec()
+	var cold_map: TestValleyMap = NetworkMatchMapCache.prepare_for_room(root, room_state)
+	var cold_ms: float = float(Time.get_ticks_usec() - cold_start) / 1000.0
+	entry["cold_prepared"] = cold_map != null and NetworkMatchMapCache.has_prepared_for(room_state)
+	var taken: TestValleyMap = NetworkMatchMapCache.take_for_room(room_state)
+	if taken != null:
+		taken.queue_free()
+	await process_frame
+	var warm_start: int = Time.get_ticks_usec()
+	var warm_map: TestValleyMap = NetworkMatchMapCache.prepare_for_room(root, room_state)
+	var warm_ms: float = float(Time.get_ticks_usec() - warm_start) / 1000.0
+	entry["warm_prepared"] = warm_map != null and NetworkMatchMapCache.has_prepared_for(room_state)
+	NetworkMatchMapCache.dispose()
+	await process_frame
+	var summary: Dictionary = BenchLib.summarize([cold_ms, warm_ms])
+	entry["cold_ms"] = BenchLib.round_metric(cold_ms, 2)
+	entry["warm_ms"] = BenchLib.round_metric(warm_ms, 2)
+	entry["timing"] = _rounded_summary(summary)
+	entry["budget_ms"] = 0.0
+	entry["verdict"] = "unknown"
+	entry["note"] = "cold = map generation + TestValleyMap rebuild; warm = cached deterministic MapDefinition + fresh presentation rebuild (definition cache in NetworkMatchMapCache)"
+	return entry
 
 
 func _run_scene_scenario(scenario: Dictionary) -> Dictionary:

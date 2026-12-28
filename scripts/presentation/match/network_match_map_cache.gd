@@ -12,11 +12,19 @@ extends RefCounted
 
 const PREBUILT_NODE_NAME: String = "NetworkMatchPrebuiltMap"
 const DEBOUNCE_MS: int = 1500
+## Map generation is deterministic; keep a few recent definitions so a rematch
+## or lobby re-entry with the same settings skips the expensive generation
+## pass (validation retries can take seconds on 4-8 seat maps). The presentation
+## node itself is still rebuilt fresh because it owns scene nodes.
+const DEFINITION_CACHE_LIMIT: int = 4
 
 static var _node: TestValleyMap = null
 static var _signature: String = ""
 static var _last_seen_signature: String = ""
 static var _stable_since_ms: int = 0
+static var _base_definition: MapDefinition = null
+static var _definition_cache: Dictionary = {}
+static var _definition_cache_order: Array[String] = []
 
 
 ## Deterministic signature of the map inputs carried by [param room_state]
@@ -90,13 +98,14 @@ static func prepare_for_room(parent: Node, room_state: Dictionary) -> TestValley
 	dispose()
 	var roster: MatchRoster = MatchRoster.from_dict((room_state.get("roster", {}) as Dictionary).duplicate(true))
 	var base_scene: PackedScene = load("res://scenes/maps/test_valley.tscn") as PackedScene
-	var map: TestValleyMap = base_scene.instantiate() as TestValleyMap
-	var base_definition: MapDefinition = map.definition
-	map.free()
-	var definition: MapDefinition = MapGenerator.generate_for_match(
-		roster.seed, roster.size_id, maxi(roster.get_player_count(), 2), base_definition,
-		StringName(map_type_for_room(room_state))
-	)
+	var definition: MapDefinition = _cached_definition(signature)
+	if definition == null:
+		var base_definition: MapDefinition = _base_template(base_scene)
+		definition = MapGenerator.generate_for_match(
+			roster.seed, roster.size_id, maxi(roster.get_player_count(), 2), base_definition,
+			StringName(map_type_for_room(room_state))
+		)
+		_remember_definition(signature, definition)
 	var prebuilt: TestValleyMap = base_scene.instantiate() as TestValleyMap
 	# Assign the generated definition before entering the tree so TestValleyMap's
 	# _ready builds the room map once instead of building the authored map first.
@@ -107,6 +116,36 @@ static func prepare_for_room(parent: Node, room_state: Dictionary) -> TestValley
 	_node = prebuilt
 	_signature = signature
 	return prebuilt
+
+
+## Cached authored base definition (immutable template for generation). The
+## map scene node is still instantiated per room for its own presentation tree.
+static func _base_template(base_scene: PackedScene) -> MapDefinition:
+	if _base_definition != null:
+		return _base_definition
+	var map: TestValleyMap = base_scene.instantiate() as TestValleyMap
+	if map != null:
+		_base_definition = map.definition
+		map.free()
+	return _base_definition
+
+
+static func _cached_definition(signature: String) -> MapDefinition:
+	if signature.is_empty() or not _definition_cache.has(signature):
+		return null
+	return _definition_cache[signature] as MapDefinition
+
+
+static func _remember_definition(signature: String, definition: MapDefinition) -> void:
+	if signature.is_empty() or definition == null:
+		return
+	_definition_cache[signature] = definition
+	if _definition_cache_order.has(signature):
+		_definition_cache_order.erase(signature)
+	_definition_cache_order.append(signature)
+	while _definition_cache_order.size() > DEFINITION_CACHE_LIMIT:
+		var oldest: String = _definition_cache_order.pop_front()
+		_definition_cache.erase(oldest)
 
 
 ## Lobby per-frame hook: debounced background prebuild while the room waits

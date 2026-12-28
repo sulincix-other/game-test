@@ -197,46 +197,62 @@ func _fill_resource_ops(
 	meta: Dictionary, keyframe: bool
 ) -> void:
 	var allowed: Array[Dictionary] = SkirmishInterest.collect_resource_records(world, slot)
-	var allowed_by_id: Dictionary = {}
-	for record: Dictionary in allowed:
-		allowed_by_id[int(record["id"])] = record
 	var sent: Dictionary = viewer["res_sent"] as Dictionary
 	# 1. Removals: nodes previously sent that are no longer allowed/alive.
-	var removal_ids: Array[int] = []
-	for raw_id: Variant in sent.keys():
-		if not allowed_by_id.has(int(raw_id)):
-			removal_ids.append(int(raw_id))
-	removal_ids.sort()
 	var removals: Array[int] = []
-	for rid: int in removal_ids:
-		if removals.size() >= RES_REMOVALS_PER_FRAME:
-			break
-		removals.append(rid)
-		sent.erase(rid)
+	if not sent.is_empty():
+		var allowed_by_id: Dictionary = {}
+		for record: Dictionary in allowed:
+			allowed_by_id[int(record["id"])] = true
+		var removal_ids: Array[int] = []
+		for raw_id: Variant in sent.keys():
+			var rid: int = int(raw_id)
+			if not allowed_by_id.has(rid):
+				removal_ids.append(rid)
+		removal_ids.sort()
+		for rid: int in removal_ids:
+			if removals.size() >= RES_REMOVALS_PER_FRAME:
+				break
+			removals.append(rid)
+			sent.erase(rid)
 	# 2. Changed/new upserts, nearest viewer anchors first (deterministic tie).
-	var anchors: Array[Vector3] = _anchor_positions(state)
+	# Nearest-anchor distance is computed once per record (decorate/sort) so the
+	# comparator never rescans all anchors for every comparison.
 	var changed: Array[Dictionary] = []
 	for record: Dictionary in allowed:
 		var rid: int = int(record["id"])
 		if not sent.has(rid) or not _resource_equal(sent[rid] as Dictionary, record):
 			changed.append(record)
-	changed.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		var da: float = _nearest_distance_sq(a, anchors)
-		var db: float = _nearest_distance_sq(b, anchors)
-		if absf(da - db) > 0.0001:
-			return da < db
-		return int(a["id"]) < int(b["id"])
-	)
 	var cap: int = RES_UPSERTS_KEYFRAME if keyframe else RES_UPSERTS_DELTA
 	var upserts: Array[Dictionary] = []
 	var included: Dictionary = {}
-	for record: Dictionary in changed:
-		if upserts.size() >= cap:
-			break
-		var rid: int = int(record["id"])
-		upserts.append(record)
-		included[rid] = true
-		sent[rid] = record.duplicate()
+	if not changed.is_empty():
+		if changed.size() > 1:
+			var anchors: Array[Vector3] = _anchor_positions(state)
+			var ranked: Array[Dictionary] = []
+			for record: Dictionary in changed:
+				ranked.append({
+					"record": record,
+					"id": int(record["id"]),
+					"distance": _nearest_distance_sq(record, anchors),
+				})
+			ranked.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				var da: float = float(a["distance"])
+				var db: float = float(b["distance"])
+				if absf(da - db) > 0.0001:
+					return da < db
+				return int(a["id"]) < int(b["id"])
+			)
+			changed.clear()
+			for entry: Dictionary in ranked:
+				changed.append(entry["record"] as Dictionary)
+		for record: Dictionary in changed:
+			if upserts.size() >= cap:
+				break
+			var rid: int = int(record["id"])
+			upserts.append(record)
+			included[rid] = true
+			sent[rid] = record
 	# 3. Round-robin sweep of already-sent nodes (self-heals a lost snapshot).
 	if not allowed.is_empty() and upserts.size() < cap:
 		var cursor: int = int(viewer["res_cursor"]) % allowed.size()
