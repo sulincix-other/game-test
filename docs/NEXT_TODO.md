@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 23 — snapshot **79.3 / 100** (projected ~96–98 after COMBAT/MAP-MOUNTAINS/NET-HUD commits land).
+> regenerates this file. Rev 24 — snapshot **85.1 / 100** (NET-HUD shared HUD unification + balance loop pending).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -282,3 +282,4 @@ Full scores: 9 RTS multiplayer **38** (w10) · 18 Release readiness **45** (w4) 
 | 21 | 15:00 | 77.1 | + UI-POLISH recovery `1c2be28` (Skirmish-only main menu, wood/food Worker cost HUD, right-click full-screen InspectOverlay; 79 unit + 17 integration PASS, validator/hygiene; cat 5 62→66, 12 86→90, 13 77→83, 14 64→70) |
 | 22 | 16:00 | 79.0 | + NET-MATCH `64b2863` (networked skirmish match scene, 2-client E2E, lobby handoff, mirror/interpolation/intents/HUD/result; 78 tests + E2E PASS, hygiene 4/4; cat 9 64→82, 17 96→97) |
 | 23 | 17:00 | 79.3 | + NET-SYNC follow-up `c29f114` (restore_match_context, yaw/mounted/queue/pop/age/research extended wire under 1064B, 3-human forfeit broadcast, map_type_id; 22 lead-verified + agent suites, 3-client E2E PASS; cat 9 82→84, 10 89→90) |
+| 24 | 18:30 | 85.1 | + COMBAT-TACTICS mega slice `fb61240` (damage/counters/morale, gates+rotated walls, build grid/OBB, obstacles/A*, recall/skills, fishing/wild/livestock, trader/worker wood-food costs, farm/mill, spawn-ring/gather fixes, resign+gathered hooks, 125 models; cat 1 80→91, 2 82→90, 3 52→88, 4 76→82, 5 66→76, 6 70→78, 7 72→80, 8 90→95, 12 90→92) + MAP-MOUNTAINS + MAP-VERIFY `f3e464d` (mirrored mountains/hills across archetypes, sea peaks, authored valley, coverage fixes; cat 11 99→100, 17 97→98); cat 9/10/13/14/15/16/18 unchanged |
