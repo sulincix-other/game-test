@@ -186,7 +186,18 @@ func _upgrade_building_to_tier(
 
 func test_scenario_setup_players_resources_and_nodes() -> void:
 	var world: SkirmishWorld = await _create_world()
-	assert_eq(world.get_bounds(), Rect2(-32.0, -29.0, 64.0, 58.0))
+	# Re-baseline from the live map definition + generator layout rather than
+	# pinning the legacy 64x58 map, 55-node layout or old Town Center HP.
+	var map_definition: MapDefinition = world.get_map_definition()
+	assert_not_null(map_definition, "world exposes the configured map definition")
+	if map_definition == null:
+		return
+	var expected_bounds: Rect2 = map_definition.playable_bounds
+	assert_eq(world.get_bounds(), expected_bounds, "world bounds match authored map playable bounds")
+	var town_center_def: BuildingDefinition = world.get_building_definition(&"building.town_center")
+	assert_not_null(town_center_def, "Town Center definition exists")
+	if town_center_def == null:
+		return
 	for player_id: int in [PLAYER, ENEMY]:
 		assert_eq(world.get_player_resources(player_id), {"wood": 200, "stone": 100, "gold": 50, "food": 100})
 		assert_eq(world.get_population(player_id), {"used": 3, "cap": 15})
@@ -199,7 +210,8 @@ func test_scenario_setup_players_resources_and_nodes() -> void:
 		assert_eq(town_center.get_definition().building_id, &"building.town_center")
 		assert_true(town_center.is_constructed())
 		assert_true(town_center.is_alive())
-		assert_almost_eq(town_center.get_health(), 1600.0)
+		var expected_tc_hp: float = town_center_def.max_health * world.get_nation_building_hp_multiplier(player_id)
+		assert_almost_eq(town_center.get_health(), expected_tc_hp, 0.001)
 		assert_eq(town_center.owner_player_id, player_id)
 		assert_eq(town_center.get_parent(), world)
 		for unit: SkirmishUnitEntity in world.get_units(player_id):
@@ -209,24 +221,33 @@ func test_scenario_setup_players_resources_and_nodes() -> void:
 	var player_camp: BuildingEntity = _town_center(world, PLAYER)
 	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	assert_greater(_planar(player_camp.global_position, enemy_camp.global_position), 8.0)
+	var layout: Array[Dictionary] = MapGenerator.build_resource_layout(map_definition)
+	assert_greater(layout.size(), 0, "map generator produced a resource layout")
+	var expected_counts: Dictionary = {}
+	var expected_amount_ranges: Dictionary = {}
+	for entry: Dictionary in layout:
+		var entry_kind: StringName = StringName(str(entry.get("kind", &"")))
+		var entry_amount: int = int(entry.get("amount", 0))
+		expected_counts[entry_kind] = int(expected_counts.get(entry_kind, 0)) + 1
+		if expected_amount_ranges.has(entry_kind):
+			var existing: Array = expected_amount_ranges[entry_kind] as Array
+			existing[0] = mini(int(existing[0]), entry_amount)
+			existing[1] = maxi(int(existing[1]), entry_amount)
+		else:
+			expected_amount_ranges[entry_kind] = [entry_amount, entry_amount]
 	var counts: Dictionary = {
 		&"tree": 0, &"wood": 0, &"stone": 0, &"gold": 0, &"berry": 0,
 		&"sheep": 0, &"deer": 0, &"boar": 0, &"fish": 0,
-	}
-	var amount_ranges: Dictionary = {
-		&"tree": [130, 210], &"wood": [110, 140], &"stone": [450, 550],
-		&"gold": [500, 650], &"berry": [320, 380], &"sheep": [110, 110],
-		&"deer": [150, 150], &"boar": [200, 200], &"fish": [400, 400],
 	}
 	for node: ResourceNodeEntity in world.get_resource_nodes():
 		counts[node.resource_kind] = int(counts.get(node.resource_kind, 0)) + 1
 		assert_eq(node.get_entity_kind(), &"resource_node")
 		assert_eq(node.owner_player_id, 0)
-		assert_true(amount_ranges.has(node.resource_kind), "unexpected kind %s" % String(node.resource_kind))
-		var bounds: Array = amount_ranges.get(node.resource_kind, [0, 100000])
+		assert_true(expected_amount_ranges.has(node.resource_kind), "unexpected kind %s" % String(node.resource_kind))
+		var bounds: Array = expected_amount_ranges.get(node.resource_kind, [0, 100000]) as Array
 		assert_true(
 			node.get_max_amount() >= int(bounds[0]) and node.get_max_amount() <= int(bounds[1]),
-			"%s amount %d outside %s" % [String(node.resource_kind), node.get_max_amount(), str(bounds)]
+			"%s amount %d outside generator range %s" % [String(node.resource_kind), node.get_max_amount(), str(bounds)]
 		)
 		assert_eq(node.get_remaining(), node.get_max_amount())
 		assert_true(node.is_selectable())
@@ -246,20 +267,22 @@ func test_scenario_setup_players_resources_and_nodes() -> void:
 					_planar(node.global_position, building.global_position),
 					building.get_footprint_radius() + node.get_selection_radius()
 				)
-	assert_eq(int(counts[&"tree"]), 24, "expected 24 choppable trees across 3 forests")
-	assert_eq(int(counts[&"wood"]), 4, "expected 4 starter wood stacks")
-	assert_eq(int(counts[&"stone"]), 4)
-	assert_eq(int(counts[&"gold"]), 4)
-	assert_eq(int(counts[&"berry"]), 4)
-	assert_eq(int(counts[&"sheep"]), 6)
-	assert_eq(int(counts[&"deer"]), 4)
-	assert_eq(int(counts[&"boar"]), 2)
-	assert_eq(int(counts[&"fish"]), 3)
-	assert_eq(world.get_resource_nodes().size(), 55)
-	assert_eq(world.get_selectables().size(), 55 + 8)
+	for expected_kind: Variant in expected_counts.keys():
+		var kind_id: StringName = StringName(str(expected_kind))
+		assert_eq(
+			int(counts.get(kind_id, 0)), int(expected_counts[expected_kind]),
+			"world spawns generator count for %s" % String(kind_id)
+		)
+	assert_eq(world.get_resource_nodes().size(), layout.size(), "world spawns one node per generator layout entry")
+	var expected_selectables: int = (
+		world.get_resource_nodes().size()
+		+ world.get_units(PLAYER).size() + world.get_units(ENEMY).size()
+		+ world.get_buildings(PLAYER).size() + world.get_buildings(ENEMY).size()
+	)
+	assert_eq(world.get_selectables().size(), expected_selectables)
 	assert_false(world.is_match_over())
 	assert_eq(world.get_winner_player_id(), 0)
-	assert_eq(world.get_selectables().size(), world.get_resource_nodes().size() + 8)
+	assert_eq(world.get_selectables().size(), expected_selectables)
 
 
 func test_selectable_api_definitions_visuals_and_selection() -> void:

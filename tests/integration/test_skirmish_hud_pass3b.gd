@@ -230,7 +230,7 @@ func test_match_wires_seed_subtitle_nations_minimap_water_audio_and_providers() 
 	var town_center: Variant = _owned_building(world, &"building.town_center")
 	assert_not_null(town_center, "player starts with a Town Center")
 	await _selected_one(match_scene, town_center)
-	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero"], "Town Center hosts Train, Age and Hero recall tabs")
+	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero", &"garrison"], "Town Center hosts Train, Age, Hero recall and Garrison tabs")
 	assert_false(menu.get_tab_ids().has(&"research"), "no global research panel/tab on the Town Center")
 	assert_false(hud.is_controls_card_visible(), "controls help is folded away by default")
 
@@ -245,16 +245,27 @@ func test_research_flow_hosted_real_clicks_progress_completion_and_esc() -> void
 	await _selected_one(match_scene, camp)
 	assert_eq(menu.get_tab_ids(), [&"research"], "Resource Camp shows Research only")
 	assert_eq(menu.get_active_tab(), &"research", "Research is the active tab")
+	var agri_def: Variant = world.call("get_technology_definition", &"tech.agriculture")
+	assert_not_null(agri_def, "Agriculture definition exists")
+	if agri_def == null:
+		return
+	var agri_cost: Dictionary = agri_def.get("resource_cost") as Dictionary
+	var agri_cost_text: String = SkirmishHudFormat.format_cost(agri_cost)
 	var tip: String = menu.get_tile_tooltip("tech.agriculture")
-	assert_true(tip.contains("Agriculture") and tip.contains("50 wood, 20 gold"), "research tooltip carries name and cost (%s)" % tip)
+	assert_true(tip.contains("Agriculture") and tip.contains(agri_cost_text), "research tooltip carries name and authored cost (%s expected %s)" % [tip, agri_cost_text])
 	var row: Button = menu.get_tile_button("tech.agriculture")
 	assert_not_null(row, "Agriculture tile exists on the Resource Camp page")
 	var before: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
 	await _click_control(row)
 	assert_eq(StringName(str(world.call("get_active_research", PLAYER))), &"tech.agriculture", "real click starts Agriculture research")
 	var resources: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
-	assert_eq(int(before.get("wood", 0)) - int(resources.get("wood", 0)), 50, "research spent 50 wood")
-	assert_eq(int(before.get("gold", 0)) - int(resources.get("gold", 0)), 20, "research spent 20 gold")
+	for raw_kind: Variant in agri_cost.keys():
+		var kind: StringName = StringName(str(raw_kind))
+		var expected_spent: int = int(agri_cost[raw_kind])
+		assert_eq(
+			int(before.get(String(kind), 0)) - int(resources.get(String(kind), 0)), expected_spent,
+			"research spent authored %s cost" % String(kind)
+		)
 	assert_eq(hud.get_feedback_text(), "Researching Agriculture.", "world feedback surfaces on the HUD")
 	assert_false(hud.is_feedback_error())
 	assert_true(hud.get_active_research_text().contains("Agriculture"), "active research text names Agriculture")
@@ -267,13 +278,20 @@ func test_research_flow_hosted_real_clicks_progress_completion_and_esc() -> void
 	assert_true(bar != null and bar.visible, "active research tile shows progress bar")
 	assert_true(menu.get_status_progress_bar().visible, "status strip shows research progress")
 	assert_true(hud.get_active_research_text().contains("Agriculture"), "active label persists during research")
-	# World ticks update progress in the host building's page.
-	world.call("advance", 6.0)
+	# World ticks update progress in the host building's page. Derive the
+	# effective duration from the definition and the active nation's research
+	# speed multiplier so partial progress lands mid-research.
+	var research_time: float = float(agri_def.get("research_time"))
+	var research_speed: float = float(world.call("get_nation_research_speed_multiplier", PLAYER))
+	var effective_research_time: float = research_time / maxf(research_speed, 0.001)
+	world.call("advance", maxf(effective_research_time * 0.5, 1.0))
 	match_scene.refresh_hud()
 	await wait_physics_frames(2)
 	bar = _tile_mini_bar(menu, "tech.agriculture")
 	assert_true(bar != null and bar.visible, "progress bar persists mid-research")
-	assert_almost_eq(bar.value, 0.5, 0.08, "active research bar tracks world progress")
+	var expected_research_progress: float = clampf(float(world.call("get_research_progress", PLAYER)), 0.0, 1.0)
+	assert_greater(expected_research_progress, 0.35, "mid-research progress shows clear progress")
+	assert_almost_eq(bar.value, expected_research_progress, 0.02, "active research bar tracks world progress")
 	var badge: Label = _tile_badge(menu, "tech.agriculture")
 	assert_true(badge != null and badge.text.ends_with("%"), "tile shows live percent badge")
 	assert_true(menu.get_status_label().text.contains("Researching"), "status strip says Researching")
@@ -281,7 +299,7 @@ func test_research_flow_hosted_real_clicks_progress_completion_and_esc() -> void
 	var elapsed: float = _advance_until(
 		world,
 		func() -> bool: return (world.call("get_researched_technologies", PLAYER) as Array).has(&"tech.agriculture"),
-		15.0
+		effective_research_time + 5.0
 	)
 	assert_true(elapsed > 0.0, "research completes through world.advance")
 	match_scene.refresh_hud()
@@ -339,20 +357,41 @@ func test_age_advance_real_click_progress_completion_and_icon() -> void:
 	if feudal_def == null:
 		return
 	var feudal_cost: Dictionary = feudal_def.get("resource_cost") as Dictionary
-	var feudal_wood: int = int(feudal_cost.get("wood", 0))
-	var feudal_stone: int = int(feudal_cost.get("stone", 0))
+	var feudal_name: String = str(feudal_def.get("display_name"))
 	var feudal_time: float = float(feudal_def.get("research_time"))
+	var age_speed: float = float(world.call("get_nation_research_speed_multiplier", PLAYER))
+	var effective_age_time: float = feudal_time / maxf(age_speed, 0.001)
 	var tip: String = menu.get_tile_tooltip(hud.get_age_tile_id())
-	assert_true(tip.contains("Feudal Age"), "age tooltip names the target age (%s)" % tip)
-	assert_true(tip.contains("%d wood, %d stone" % [feudal_wood, feudal_stone]), "age tooltip names the authored advance cost (%s)" % tip)
+	var expected_cost_text: String = SkirmishHudFormat.format_cost(feudal_cost)
+	assert_true(tip.contains(feudal_name), "age tooltip names the target age (%s)" % tip)
+	assert_true(tip.contains(expected_cost_text), "age tooltip names the authored advance cost (%s expected %s)" % [tip, expected_cost_text])
+	# Fund any deficit against the current wallet so the real click can start
+	# the advance with the authored (food-priced) cost.
+	var wallet_before: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
+	for raw_kind: Variant in feudal_cost.keys():
+		var fund_kind: StringName = StringName(str(raw_kind))
+		var amount: int = int(feudal_cost[raw_kind])
+		var deficit: int = amount - int(wallet_before.get(String(fund_kind), 0))
+		if deficit > 0:
+			world.call("deposit_resource", PLAYER, fund_kind, deficit)
+	match_scene.refresh_hud()
+	await wait_physics_frames(2)
+	age_button = menu.get_tile_button(hud.get_age_tile_id())
+	assert_false(age_button.disabled, "funded age tile is enabled for the real click")
 	var before: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
 	await _click_control(age_button)
 	var resources: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
-	assert_eq(int(before.get("wood", 0)) - int(resources.get("wood", 0)), feudal_wood, "age advance spent the authored wood cost")
-	assert_eq(int(before.get("stone", 0)) - int(resources.get("stone", 0)), feudal_stone, "age advance spent the authored stone cost")
-	assert_eq(hud.get_feedback_text(), "Advancing to Feudal Age.", "advance feedback shown")
+	for raw_kind: Variant in feudal_cost.keys():
+		var cost_kind: StringName = StringName(str(raw_kind))
+		var expected_spent: int = int(feudal_cost[raw_kind])
+		assert_eq(
+			int(before.get(String(cost_kind), 0)) - int(resources.get(String(cost_kind), 0)), expected_spent,
+			"age advance spent the authored %s cost" % String(cost_kind)
+		)
+	var expected_advance_feedback: String = "Advancing to %s." % feudal_name
+	assert_eq(hud.get_feedback_text(), expected_advance_feedback, "advance feedback shown")
 	assert_true(hud.is_age_advancing(), "HUD tracks advancing state")
-	assert_true(hud.get_combat_log_entry_texts().has("Advancing to Feudal Age."), "advance feedback logged")
+	assert_true(hud.get_combat_log_entry_texts().has(expected_advance_feedback), "advance feedback logged")
 	await wait_physics_frames(2)
 	age_button = menu.get_tile_button(hud.get_age_tile_id())
 	var badge: Label = _tile_badge(menu, hud.get_age_tile_id())
@@ -363,7 +402,7 @@ func test_age_advance_real_click_progress_completion_and_icon() -> void:
 	assert_true(bar != null and bar.visible, "age tile progress bar visible while advancing")
 	assert_true(bar.value >= 0.0 and bar.value < 1.0, "age tile progress bar starts mid-advance range")
 	assert_true(menu.get_status_progress_bar().visible, "status strip shows age progress")
-	var partial_time: float = maxf(feudal_time * 0.4, 2.0)
+	var partial_time: float = maxf(effective_age_time * 0.4, 2.0)
 	world.call("advance", partial_time)
 	match_scene.refresh_hud()
 	await wait_physics_frames(2)
@@ -381,27 +420,48 @@ func test_age_advance_real_click_progress_completion_and_icon() -> void:
 		world,
 		func() -> bool:
 			var current: Variant = world.call("get_current_age_definition", PLAYER)
-			return current != null and StringName(str(current.get("age_id"))) == &"age.feudal",
-		feudal_time + 10.0
+			return current != null and StringName(str(current.get("age_id"))) == StringName(str(feudal_def.get("age_id"))),
+		effective_age_time + 10.0
 	)
 	assert_true(elapsed > 0.0, "age advance completes through world.advance")
 	match_scene.refresh_hud()
 	await wait_physics_frames(2)
 	assert_false(hud.is_age_advancing(), "advancing state clears on completion")
-	assert_eq(hud.current_age_button_text(), "Feudal Age", "age badge shows Feudal Age after completion")
-	assert_eq(hud.get_current_age_id(), &"age.feudal")
-	assert_eq(hud.get_current_age_name(), "Feudal Age")
-	assert_eq(hud.get_age_icon_key(), &"age.castle", "age glyph key follows the next age after Feudal")
+	var current_after: Variant = world.call("get_current_age_definition", PLAYER)
+	var next_after: Variant = world.call("get_next_age_definition", PLAYER)
+	assert_not_null(current_after, "current age definition exists after advance")
+	assert_not_null(next_after, "next age definition exists after Feudal")
+	if current_after == null or next_after == null:
+		return
+	var current_age_id: StringName = StringName(str(current_after.get("age_id")))
+	var current_age_name: String = str(current_after.get("display_name"))
+	var next_age_id: StringName = StringName(str(next_after.get("age_id")))
+	var next_age_name: String = str(next_after.get("display_name"))
+	assert_eq(hud.current_age_button_text(), current_age_name, "age badge shows the completed age")
+	assert_eq(hud.get_current_age_id(), current_age_id)
+	assert_eq(hud.get_current_age_name(), current_age_name)
+	var expected_icon_key: StringName = (
+		next_age_id if SkirmishHudIcons.is_known_key(next_age_id) else current_age_id
+	)
+	assert_eq(hud.get_age_icon_key(), expected_icon_key, "age glyph key follows the known next age after completion")
 	assert_true(SkirmishHudIcons.get_icon(hud.get_age_icon_key()) != outpost_texture, "age glyph texture updates")
-	assert_eq(hud.get_next_age_name(), "Castle Age", "next age updates to Castle Age")
-	assert_true(hud.get_feedback_text().contains("Feudal Age reached!"), "age completion feedback shown")
-	assert_true(menu.get_tile_tooltip(hud.get_age_tile_id()).contains("Castle Age"), "tooltip advertises Castle Age")
-	# After Feudal: Castle Age tile is visible but dimmed (missing Barracks + Blacksmith).
+	assert_eq(hud.get_next_age_name(), next_age_name, "next age updates after completion")
+	assert_true(hud.get_feedback_text().contains("%s reached!" % current_age_name), "age completion feedback shown (%s)" % hud.get_feedback_text())
+	assert_true(menu.get_tile_tooltip(hud.get_age_tile_id()).contains(next_age_name), "tooltip advertises %s" % next_age_name)
+	# After Feudal: the next age tile is visible but dimmed (missing required buildings).
+	var required_names: Array[String] = []
+	var required_raw: Variant = next_after.get("required_buildings")
+	if required_raw is Array:
+		for raw_id: Variant in required_raw as Array:
+			var required_def: Variant = world.call("get_building_definition", StringName(str(raw_id)))
+			if required_def != null:
+				required_names.append(str(required_def.get("display_name")))
+	var expected_requires: String = "Requires %s" % ", ".join(required_names)
 	var castle_button: Button = menu.get_tile_button(hud.get_age_tile_id())
 	assert_not_null(castle_button, "Castle Age tile stays visible")
-	assert_true(castle_button.disabled, "Castle Age blocked without Barracks + Blacksmith")
+	assert_true(castle_button.disabled, "Castle Age blocked without required buildings (%s)" % expected_requires)
 	assert_true(castle_button.modulate.r < 0.75, "blocked Castle Age tile dimmed")
-	assert_true(menu.get_tile_tooltip(hud.get_age_tile_id()).contains("Requires Barracks, Blacksmith"), "blocked age tooltip names required buildings (%s)" % menu.get_tile_tooltip(hud.get_age_tile_id()))
+	assert_true(menu.get_tile_tooltip(hud.get_age_tile_id()).contains(expected_requires), "blocked age tooltip names required buildings (%s expected %s)" % [menu.get_tile_tooltip(hud.get_age_tile_id()), expected_requires])
 	assert_false(menu.get_status_progress_bar().visible, "age progress strip hides when idle")
 	await _click_control(castle_button)
 	assert_false(bool(world.call("is_advancing_age", PLAYER)), "dimmed Castle Age click starts nothing")
@@ -606,14 +666,27 @@ func test_building_upgrade_tab_real_click_dim_gate_and_world_feedback() -> void:
 	await wait_physics_frames(2)
 	await _selected_one(match_scene, tower)
 	assert_true(hud.is_upgrade_option_visible(), "selecting an owned upgradable building exposes the Upgrade tab")
-	assert_eq(menu.get_tab_ids(), [&"upgrade"], "Watchtower exposes only its Upgrade tab")
+	# Watchtower is also a garrison host (GarrisonCatalog), so it exposes both tabs.
+	assert_eq(menu.get_tab_ids(), [&"upgrade", &"garrison"], "Watchtower exposes Upgrade and Garrison tabs")
 	assert_eq(menu.get_active_tab(), &"upgrade", "Upgrade tab active by default")
 	var upgrade_button: Button = hud.get_upgrade_button()
 	assert_not_null(upgrade_button, "upgrade tile rendered inside the CommandMenu")
 	assert_true(menu.get_global_rect().encloses(upgrade_button.get_global_rect()), "upgrade tile lives inside the menu band")
-	assert_eq(hud.get_upgrade_button_text(), "Upgrade → Guard Tower (70w 70s)", "upgrade tile names the target and cost")
+	var tower_display_name: String = str(tower.call("get_display_name"))
+	var tower_def_preview: Variant = tower.get("definition")
+	var preview_target_id: StringName = StringName(str(tower_def_preview.get("upgrades_to")))
+	var preview_target_def: Variant = world.call("get_building_definition", preview_target_id)
+	assert_not_null(preview_target_def, "upgrade target definition exists")
+	if preview_target_def == null:
+		return
+	var preview_target_name: String = str(preview_target_def.get("display_name"))
+	var preview_target_cost: Dictionary = preview_target_def.call("get_cost") as Dictionary
+	var expected_upgrade_text: String = "Upgrade → %s (%s)" % [
+		preview_target_name, SkirmishHudFormat.format_compact_cost(preview_target_cost),
+	]
+	assert_eq(hud.get_upgrade_button_text(), expected_upgrade_text, "upgrade tile names the target and authored cost")
 	var tip: String = menu.get_tile_tooltip("upgrade")
-	assert_true(tip.contains("Upgrade to Guard Tower"), "upgrade tooltip names the target (%s)" % tip)
+	assert_true(tip.contains("Upgrade to %s" % preview_target_name), "upgrade tooltip names the target (%s)" % tip)
 	assert_true(tip.contains("Requires a later age"), "upgrade tooltip surfaces the age-lock reason (%s)" % tip)
 	assert_true(upgrade_button.disabled, "age-locked upgrade tile is dimmed/disabled")
 	assert_true(upgrade_button.modulate.r < 0.75, "age-locked upgrade tile darkened")
@@ -651,8 +724,8 @@ func test_building_upgrade_tab_real_click_dim_gate_and_world_feedback() -> void:
 	var upgrade_target_id: StringName = StringName(str(tower_definition.get("upgrades_to")))
 	var upgrade_target_def: Variant = world.call("get_building_definition", upgrade_target_id)
 	var upgrade_cost: Dictionary = upgrade_target_def.call("get_cost") if upgrade_target_def != null else {}
-	var upgrade_wood: int = int(upgrade_cost.get("wood", 70))
-	var upgrade_stone: int = int(upgrade_cost.get("stone", 70))
+	var upgrade_wood: int = int(upgrade_cost.get("wood", 0))
+	var upgrade_stone: int = int(upgrade_cost.get("stone", 0))
 	var wallet_after_age: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
 	for raw_kind: Variant in upgrade_cost.keys():
 		var kind: StringName = StringName(str(raw_kind))
@@ -670,15 +743,16 @@ func test_building_upgrade_tab_real_click_dim_gate_and_world_feedback() -> void:
 	var stone_before_upgrade: int = int((world.call("get_player_resources", PLAYER) as Dictionary).get("stone", -1))
 	await _click_control(upgrade_button)
 	await wait_physics_frames(3)
-	assert_eq(hud.get_feedback_text(), "Upgrading Watchtower to Guard Tower.", "upgrade feedback shown")
+	var expected_start_feedback: String = "Upgrading %s to %s." % [tower_display_name, preview_target_name]
+	assert_eq(hud.get_feedback_text(), expected_start_feedback, "upgrade feedback shown")
 	assert_false(hud.is_feedback_error())
 	var resources_upgrading: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
 	assert_eq(int(resources_upgrading.get("wood", -1)), wood_before_upgrade - upgrade_wood, "upgrade spent its authored wood cost")
 	assert_eq(int(resources_upgrading.get("stone", -1)), stone_before_upgrade - upgrade_stone, "upgrade spent its authored stone cost")
 	assert_true(hud.get_upgrade_button_text().contains("Upgrading"), "HUD shows upgrading state")
-	assert_true(hud.get_upgrade_button_text().contains("Guard Tower"), "upgrading text names the target")
+	assert_true(hud.get_upgrade_button_text().contains(preview_target_name), "upgrading text names the target")
 	assert_true(hud.get_upgrade_button_text().contains("0%"), "upgrading text starts at 0%")
-	assert_true(hud.get_combat_log_entry_texts().has("Upgrading Watchtower to Guard Tower."), "upgrade start logged")
+	assert_true(hud.get_combat_log_entry_texts().has(expected_start_feedback), "upgrade start logged")
 	await wait_physics_frames(2)
 	upgrade_button = hud.get_upgrade_button()
 	assert_true(upgrade_button.disabled, "upgrading tile is not clickable")
@@ -686,20 +760,36 @@ func test_building_upgrade_tab_real_click_dim_gate_and_world_feedback() -> void:
 	var bar: ProgressBar = _tile_mini_bar(menu, "upgrade")
 	assert_true(bar != null and bar.visible, "active upgrade tile shows progress bar")
 	assert_true(menu.get_status_progress_bar().visible, "status strip shows upgrade progress")
-	world.call("advance", 7.0)
+	var upgrade_time: float = float(world.call("get_upgrade_time", int(tower.get("entity_id")), upgrade_target_id))
+	assert_greater(upgrade_time, 0.0, "upgrade has an authored duration")
+	world.call("advance", upgrade_time * 0.5)
 	match_scene.refresh_hud()
 	await wait_physics_frames(2)
-	assert_true(hud.get_upgrade_button_text().contains("50%"), "upgrading progress tracks world ticks (%s)" % hud.get_upgrade_button_text())
+	var expected_upgrade_progress: float = clampf(float(tower.call("get_upgrade_progress")), 0.0, 1.0)
+	assert_greater(expected_upgrade_progress, 0.35, "upgrade reached mid-progress")
+	var expected_percent: String = "%d%%" % int(round(expected_upgrade_progress * 100.0))
+	assert_true(
+		hud.get_upgrade_button_text().contains(expected_percent),
+		"upgrading progress tracks world ticks (%s expected %s)" % [hud.get_upgrade_button_text(), expected_percent]
+	)
 	var elapsed: float = _advance_until(
 		world,
 		func() -> bool:
 			var def: Variant = tower.get("definition")
-			return def != null and StringName(str(def.get("building_id"))) == &"building.guard_tower",
-		14.0
+			return def != null and StringName(str(def.get("building_id"))) == upgrade_target_id,
+		upgrade_time + 2.0
 	)
 	assert_true(elapsed > 0.0, "upgrade completes through world.advance")
 	match_scene.refresh_hud()
 	await wait_physics_frames(3)
-	assert_true(hud.get_feedback_text().contains("Guard Tower completed."), "upgrade completion feedback shown (%s)" % hud.get_feedback_text())
-	assert_true(menu.get_tile_tooltip("upgrade").contains("Ballista Tower") or hud.get_upgrade_button_text().contains("Ballista Tower"), "next upgrade tier appears after completion (%s)" % menu.get_tile_tooltip("upgrade"))
-	assert_true(hud.get_combat_log_entry_texts().has("Guard Tower completed."), "upgrade completion logged")
+	var expected_completion_feedback: String = "%s completed." % preview_target_name
+	assert_true(hud.get_feedback_text().contains(expected_completion_feedback), "upgrade completion feedback shown (%s)" % hud.get_feedback_text())
+	var next_tier_id: StringName = StringName(str(preview_target_def.get("upgrades_to")))
+	var next_tier_def: Variant = world.call("get_building_definition", next_tier_id) if next_tier_id != &"" else null
+	var next_tier_name: String = str(next_tier_def.get("display_name")) if next_tier_def != null else ""
+	assert_false(next_tier_name.is_empty(), "completed tower has a next upgrade tier")
+	assert_true(
+		menu.get_tile_tooltip("upgrade").contains(next_tier_name) or hud.get_upgrade_button_text().contains(next_tier_name),
+		"next upgrade tier appears after completion (%s)" % menu.get_tile_tooltip("upgrade")
+	)
+	assert_true(hud.get_combat_log_entry_texts().has(expected_completion_feedback), "upgrade completion logged")

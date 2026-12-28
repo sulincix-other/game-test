@@ -250,7 +250,7 @@ func test_building_hosted_progression_and_upgrade_tiles() -> void:
 	})
 	await get_scene_tree().process_frame
 	assert_eq(menu.get_context(), &"building")
-	assert_eq(menu.get_tab_ids(), [&"train", &"age"], "Town Center shows Train and Age tabs only")
+	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"garrison"], "Town Center shows Train, Age and Garrison tabs")
 	assert_eq(menu.get_active_tab(), &"train", "Train is the default building tab")
 	assert_eq(menu.get_all_tile_ids(), ["unit.worker"], "Town Center trains Workers")
 	menu.tab_selected.emit(&"age")

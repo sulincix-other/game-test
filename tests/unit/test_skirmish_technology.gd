@@ -657,41 +657,92 @@ func test_masonry_building_health_ratio_tower_damage_and_no_kill_on_refresh() ->
 	var barracks: BuildingEntity = _first_building(world, PLAYER, &"building.barracks")
 	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var enemy_militia: SkirmishUnitEntity = _floor_units(world, ENEMY)[0]
-	assert_almost_eq(camp.get_max_health(), 1500.0)
-	assert_almost_eq(watchtower.get_max_health(), 420.0)
-	assert_almost_eq(watchtower.get_attack_damage(), 14.0)
-	assert_almost_eq(barracks.get_max_health(), 520.0)
+	# Derive base values from current definitions and the active nation
+	# building-health modifier instead of pinning old balance numbers.
+	var camp_def: BuildingDefinition = world.get_building_definition(&"building.town_center")
+	var watchtower_def: BuildingDefinition = world.get_building_definition(&"building.watchtower")
+	var barracks_def: BuildingDefinition = world.get_building_definition(&"building.barracks")
+	var blacksmith_def: BuildingDefinition = world.get_building_definition(&"building.blacksmith")
+	var player_hp_mult: float = world.get_nation_building_hp_multiplier(PLAYER)
+	var enemy_hp_mult: float = world.get_nation_building_hp_multiplier(ENEMY)
+	var camp_base_hp: float = camp_def.max_health * player_hp_mult
+	var watchtower_base_hp: float = watchtower_def.max_health * player_hp_mult
+	var barracks_base_hp: float = barracks_def.max_health * player_hp_mult
+	var enemy_camp_base_hp: float = camp_def.max_health * enemy_hp_mult
+	assert_not_null(camp_def)
+	assert_not_null(watchtower_def)
+	assert_not_null(barracks_def)
+	assert_not_null(blacksmith_def)
+	if camp_def == null or watchtower_def == null or barracks_def == null or blacksmith_def == null:
+		return
+	assert_almost_eq(camp.get_max_health(), camp_base_hp, 0.001)
+	assert_almost_eq(watchtower.get_max_health(), watchtower_base_hp, 0.001)
+	assert_almost_eq(watchtower.get_attack_damage(), watchtower_def.attack_damage, 0.001)
+	assert_almost_eq(barracks.get_max_health(), barracks_base_hp, 0.001)
 	camp.get_state().apply_damage(camp.get_max_health() * 0.5)
 	watchtower.get_state().apply_damage(watchtower.get_max_health() * 0.75)
 	barracks.get_state().apply_damage(barracks.get_health() - 0.1)
 	assert_true(barracks.is_alive())
 	var building_count_before: int = world.get_buildings(PLAYER).size()
-	# Masonry (80 wood, 60 food, 24s; needs Workshop):
-	# building health x1.25, tower damage x1.15.
+	# Masonry: building health x1.25, tower damage x1.15.
 	_research_via_public(world, PLAYER, &"tech.masonry")
-	assert_almost_eq(float(world.get_effects(PLAYER)["building_health_multiplier"]), 1.25, 0.0001)
-	assert_almost_eq(float(world.get_effects(PLAYER)["tower_damage_multiplier"]), 1.15, 0.0001)
-	assert_almost_eq(camp.get_max_health(), 1500.0 * 1.25, 0.001)
-	assert_almost_eq(camp.get_health(), 1500.0 * 1.25 * 0.5, 0.001, "town center keeps 50% health")
-	assert_almost_eq(watchtower.get_max_health(), 420.0 * 1.25, 0.001)
-	assert_almost_eq(watchtower.get_health(), 420.0 * 1.25 * 0.25, 0.001, "watchtower keeps 25% health")
-	assert_almost_eq(watchtower.get_attack_damage(), 14.0 * 1.15, 0.001)
-	assert_almost_eq(barracks.get_max_health(), 520.0 * 1.25, 0.001)
+	var masonry_health_mult: float = 1.25
+	var masonry_tower_mult: float = 1.15
+	assert_almost_eq(float(world.get_effects(PLAYER)["building_health_multiplier"]), masonry_health_mult, 0.0001)
+	assert_almost_eq(float(world.get_effects(PLAYER)["tower_damage_multiplier"]), masonry_tower_mult, 0.0001)
+	assert_almost_eq(camp.get_max_health(), camp_base_hp * masonry_health_mult, 0.001)
+	assert_almost_eq(camp.get_health(), camp_base_hp * masonry_health_mult * 0.5, 0.001, "town center keeps 50% health")
+	assert_almost_eq(watchtower.get_max_health(), watchtower_base_hp * masonry_health_mult, 0.001)
+	assert_almost_eq(watchtower.get_health(), watchtower_base_hp * masonry_health_mult * 0.25, 0.001, "watchtower keeps 25% health")
+	assert_almost_eq(watchtower.get_attack_damage(), watchtower_def.attack_damage * masonry_tower_mult, 0.001)
+	assert_almost_eq(barracks.get_max_health(), barracks_base_hp * masonry_health_mult, 0.001)
 	assert_almost_eq(barracks.get_health(), 1.0, 0.001, "nearly dead building clamps to 1 HP, never dies")
 	assert_true(barracks.is_alive())
 	assert_eq(world.get_buildings(PLAYER).size(), building_count_before, "refresh never removes buildings")
-	assert_almost_eq(enemy_camp.get_max_health(), 1500.0)
+	assert_almost_eq(enemy_camp.get_max_health(), enemy_camp_base_hp, 0.001)
 	assert_almost_eq(float(world.get_effects(ENEMY)["building_health_multiplier"]), 1.0)
 	# Newly constructed buildings start at full resolved health.
 	_top_up(world, PLAYER)
 	var blacksmith: BuildingEntity = _complete_building(world, PLAYER, &"building.blacksmith", camp.global_position)
 	assert_not_null(blacksmith)
-	assert_almost_eq(blacksmith.get_max_health(), 480.0 * 1.25, 0.001)
-	assert_almost_eq(blacksmith.get_health(), 480.0 * 1.25, 0.001)
-	# Watchtower auto-attack applies the tech-adjusted damage (14 * 1.15 = 16.1).
-	enemy_militia.global_position = watchtower.global_position + Vector3(4.0, 0.0, 0.0)
+	var expected_blacksmith_hp: float = blacksmith_def.max_health * player_hp_mult * masonry_health_mult
+	assert_almost_eq(blacksmith.get_max_health(), expected_blacksmith_hp, 0.001)
+	assert_almost_eq(blacksmith.get_health(), expected_blacksmith_hp, 0.001)
+	# Watchtower auto-attack applies the tech-adjusted damage. Place the target
+	# inside watchtower range but clear of every other armed building (the Town
+	# Center now also fires at units inside its own attack_range).
+	var target_spot := Vector3(INF, 0.0, INF)
+	var away_from_camp: Vector3 = watchtower.global_position - camp.global_position
+	away_from_camp.y = 0.0
+	if away_from_camp.length() < 0.01:
+		away_from_camp = Vector3.RIGHT
+	var base_angle: float = atan2(away_from_camp.z, away_from_camp.x)
+	var tower_range: float = watchtower_def.attack_range - 0.5
+	for step: int in range(24):
+		var angle: float = base_angle + TAU * float(step) / 24.0
+		var candidate: Vector3 = watchtower.global_position + Vector3(cos(angle), 0.0, sin(angle)) * tower_range
+		var safe: bool = true
+		for other: BuildingEntity in world.get_buildings(PLAYER):
+			if other == watchtower or other.definition == null or other.definition.attack_damage <= 0.0:
+				continue
+			var other_range: float = other.definition.attack_range + 0.2
+			if Vector2(candidate.x - other.global_position.x, candidate.z - other.global_position.z).length() <= other_range:
+				safe = false
+				break
+		if safe:
+			target_spot = candidate
+			break
+	assert_true(is_finite(target_spot.x), "found a target spot inside watchtower range only")
+	if not is_finite(target_spot.x):
+		return
+	var militia_max_hp: float = enemy_militia.get_max_health()
+	var expected_tower_damage: float = watchtower_def.attack_damage * masonry_tower_mult
+	enemy_militia.global_position = target_spot
 	world.advance(0.1)
-	assert_almost_eq(enemy_militia.get_health(), 60.0 - 16.1, 0.01, "masonry watchtower fires 16.1 damage")
+	assert_almost_eq(
+		enemy_militia.get_health(), militia_max_hp - expected_tower_damage, 0.01,
+		"masonry watchtower fires its resolved %.1f damage without Town Center fire" % expected_tower_damage
+	)
 
 
 func test_conscription_training_and_drill_durations_keep_existing_queue_times() -> void:

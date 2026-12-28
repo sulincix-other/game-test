@@ -290,3 +290,40 @@ update stale lake-radius comment (duel 8.4–10.4, huge 10.4–12.8), and rely o
 `test_map_count_expansion.gd` + `tests/integration/test_map_coverage.gd` for broad
 archetype/preset/count coverage. Targeted run of this suite once after comment/method-name
 update: **6/6 PASS in ~54 s**.
+
+## 11. Post-repair/balance fixture sweep (2026-12-28, after REPAIR-CANCEL / BALANCE-FIX-AI)
+
+Map sweep §10 is unchanged; no map files, production scripts, data, or core docs were edited
+in this wave (tests + this doc only). Baselines were captured once per candidate suite before
+edits:
+- Unit batch (`test_skirmish_technology.gd`, `test_hud_upgrade_options.gd`,
+  `test_skirmish_hud_visibility.gd`): **28 tests, 3 failed** (one method each).
+- `test_skirmish_hud_pass3b.gd`: **7 tests, 4 failed**.
+- `test_skirmish_world.gd` targeted baseline (`TEST_FILTER=test_scenario_setup_players_resources_and_nodes`):
+  **1/33 selected, 1 failed** (other 32 methods not run in this wave).
+
+Only the eight failing methods were rerun after fixes in one filtered invocation
+(`SUITES=<5 suites> TEST_FILTER=<8 methods>`): `FILTERED: 8/68 tests in 5 suite(s) (60 skipped)`,
+`SUITES: 8 tests, 0 failed`.
+
+| Suite / method | Initial failure (baseline, once) | Cause / fix | Status |
+|---|---|---|---|
+| `tests/unit/test_skirmish_technology.gd::test_masonry_building_health_ratio_tower_damage_and_no_kill_on_refresh` | Expected enemy militia HP `43.9` (`60 - 16.1`), got `37.0` (23 damage) | Town Center now authors defensive fire (`6.0` damage, `7.5 m`), and Masonry's `tower_damage_multiplier` scaled its hit too (`6.9`), so the target placed 4 m from the watchtower took both hits (`16.1 + 6.9 = 23`). Test now derives base building HP/attack from `BuildingDefinition` × `get_nation_building_hp_multiplier`, keeps the x1.25 health / x1.15 tower-damage / 1-HP clamp / refresh assertions, and places the target inside watchtower range while clear of every other armed owned building so the applied hit equals the resolved `16.1` watchtower damage alone. | **FIXED** (filtered rerun PASS) |
+| `tests/unit/test_hud_upgrade_options.gd::test_stone_wall_renders_gate_and_tower_tiles_with_payloads` | Gate `icon_key` expected `action.upgrade_gate`, got `building.stone_gate`; gate render fallback assertion failed | `building.stone_gate` is now a known HUD icon key (dedicated Stone Gate glyph from the tier/gate icon wave); `building.wall_tower` remains a fallback conversion (`action.upgrade_tower`). Updated icon-key/render expectations while preserving target_id/meta/cost/time/tooltip/click payload and distinct-glyph assertions. | **FIXED** (filtered rerun PASS) |
+| `tests/unit/test_skirmish_hud_visibility.gd::test_building_hosted_progression_and_upgrade_tiles` | Town Center tabs expected `[train, age]`, got `[train, age, garrison]` | Town Center is a `GarrisonCatalog` host and now exposes its Garrison tab; expectation updated to `[train, age, garrison]`. | **FIXED** (filtered rerun PASS) |
+| `tests/integration/test_skirmish_hud_pass3b.gd::test_match_wires_seed_subtitle_nations_minimap_water_audio_and_providers` | Town Center tabs expected `[train, age, hero]`, got `[train, age, hero, garrison]` | Same Garrison tab addition; expectation updated to include `garrison`. | **FIXED** (filtered rerun PASS) |
+| `tests/integration/test_skirmish_hud_pass3b.gd::test_research_flow_hosted_real_clicks_progress_completion_and_esc` | Tooltip expected `50 wood, 20 gold`; spend expected 50 wood / 20 gold | Agriculture is authored as `20 wood + 50 food` now (`research_time 16s`). Tooltip and per-resource spend assertions derive from `get_technology_definition(&"tech.agriculture").resource_cost`; partial progress and completion wait derive from `research_time / get_nation_research_speed_multiplier` and `world.get_research_progress`. Real click/feedback/combat log/Esc flow unchanged. | **FIXED** (filtered rerun PASS) |
+| `tests/integration/test_skirmish_hud_pass3b.gd::test_age_advance_real_click_progress_completion_and_icon` | Tooltip expected `0 wood, 0 stone`; click showed no feedback/advancing, then 17 downstream state/progress/icon/castle assertions failed | Feudal Age now costs `250 food` (not wood/stone) and the 100 starting food could not afford it, so the dimmed click correctly started nothing. Test now derives cost text from `resource_cost`, funds any authored cost deficit before the real click, asserts all authored resource spends (250 food), and derives effective duration (`research_time / nation research speed`), completion age id/names, icon key and required-building tooltip from definitions. Real click/advance/progress/feedback/log/blocked-click assertions preserved. | **FIXED** (filtered rerun PASS) |
+| `tests/integration/test_skirmish_hud_pass3b.gd::test_building_upgrade_tab_real_click_dim_gate_and_world_feedback` | Watchtower tabs expected `[upgrade]`, got `[upgrade, garrison]`; upgrade text expected `70w 70s`, got `25w 100s`; progress expected `50%`, got `44%` after 7s | Watchtower is a garrison host too; Guard Tower authored cost is `25w 100s` and build/upgrade time is `16s` (so 7s = 44%). Expected tab list, button text/compact cost, start/completion feedback, upgrade duration, mid-progress percentage and next-tier name now derive from definitions/world (`get_building_definition`, `get_upgrade_time`, `get_upgrade_progress`). Real click/dim gate/affordability/resource spend/log/next-tier assertions preserved. | **FIXED** (filtered rerun PASS) |
+| `tests/integration/test_skirmish_world.gd::test_scenario_setup_players_resources_and_nodes` | Old 64x58 bounds, 1600 TC HP, old counts (55 nodes/trees 24/wood 4/stone 4/gold 4/berry 4/sheep 6/deer 4/boar 2/fish 3) and gold/stone amount ranges | Re-baselined dynamically after map expansion/balance: bounds from `world.get_map_definition().playable_bounds` (144x132), TC HP from definition × nation building-HP modifier, expected resource counts/amount ranges from `MapGenerator.build_resource_layout(map_definition)` (158 nodes), and selectable count from live resources + units + buildings. Per-node validity/dryness/water/building-clearance/selectability checks preserved. | **FIXED** (filtered rerun PASS) |
+
+Deferred / not rerun:
+- Passing methods in the baseline runs were not rerun: 25/28 unit tests, 3/7 pass3b tests
+  (`test_audio_pause_and_threat_markers_are_pause_aware`,
+  `test_combat_log_paged_toggle_wheel_and_world_feedback`,
+  `test_enemy_selection_counter_hints_and_safe_fallback`).
+- Remaining 32 methods of `tests/integration/test_skirmish_world.gd` were not run in this
+  wave: AI/economy pacing methods were recently updated by BALANCE-FIX-AI and the other
+  methods passed/had targeted fixes in earlier waves; no non-AI failure evidence.
+- No full-suite/fast-gate run; no content validator or `test_code_hygiene.gd` run because no
+  production scripts, data, or tools changed. `git diff --check` passed (test/doc edits only).

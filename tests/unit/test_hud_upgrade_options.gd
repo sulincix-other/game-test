@@ -167,14 +167,18 @@ func test_stone_wall_renders_gate_and_tower_tiles_with_payloads() -> void:
 	assert_true(tower_tip.contains("Upgrade to Watchtower"), "tower tooltip names the tower (%s)" % tower_tip)
 	assert_true(tower_tip.contains("50 wood, 40 stone"), "tower tooltip lists the cost (%s)" % tower_tip)
 	assert_true(tower_tip.contains("in 12s"), "tower tooltip lists the build time (%s)" % tower_tip)
-	assert_eq(str(gate_data.get("icon_key", &"")), "action.upgrade_gate", "gate tile uses the gate fallback glyph")
+	# Known building keys now have dedicated HUD glyphs (Stone Gate registry
+	# icon); unknown targets still fall back to the action glyphs.
+	assert_true(SkirmishHudIcons.is_known_key(&"building.stone_gate"), "Stone Gate has a dedicated icon key")
+	assert_false(SkirmishHudIcons.is_known_key(&"building.wall_tower"), "Wall Tower conversion falls back to action glyph")
+	assert_eq(str(gate_data.get("icon_key", &"")), "building.stone_gate", "gate tile uses the known Stone Gate glyph")
 	assert_eq(str(tower_data.get("icon_key", &"")), "action.upgrade_tower", "tower tile uses the tower fallback glyph")
 	var gate_render: TextureRect = menu.get_tile_render("upgrade")
 	var tower_render: TextureRect = menu.get_tile_render("upgrade:wall_tower")
 	assert_true(gate_render != null and gate_render.texture != null, "gate tile renders a texture")
 	assert_true(tower_render != null and tower_render.texture != null, "tower tile renders a texture")
 	if gate_render != null and tower_render != null:
-		assert_eq(gate_render.texture, SkirmishHudIcons.get_icon(&"action.upgrade_gate"), "gate tile falls back to the gate glyph")
+		assert_eq(gate_render.texture, SkirmishHudIcons.get_icon(&"building.stone_gate"), "gate tile renders the Stone Gate glyph")
 		assert_eq(tower_render.texture, SkirmishHudIcons.get_icon(&"action.upgrade_tower"), "tower tile falls back to the tower glyph")
 		assert_true(_icon_hash(gate_render.texture) != _icon_hash(tower_render.texture), "gate and tower glyphs are visually distinct")
 		assert_true(_icon_hash(gate_render.texture) != _icon_hash(SkirmishHudIcons.get_icon(&"action.upgrade")), "gate glyph differs from the generic upgrade arrow")
