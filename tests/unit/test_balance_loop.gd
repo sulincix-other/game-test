@@ -24,6 +24,7 @@ func _age_cost(age: AgeDefinition) -> Dictionary:
 		"wood": int(cost.get("wood", 0)),
 		"stone": int(cost.get("stone", 0)),
 		"gold": int(cost.get("gold", 0)),
+		"food": int(cost.get("food", 0)),
 	}
 
 
@@ -52,21 +53,23 @@ func test_authored_age_costs_escalate_from_free_first_age() -> void:
 		assert_eq(age.validate(), PackedStringArray(), "%s valid" % String(age.age_id))
 		assert_false(age.description.strip_edges().is_empty(), "%s has description" % String(age.age_id))
 		assert_true(is_finite(age.advance_time_seconds) and age.advance_time_seconds > 0.0)
-	assert_eq(_age_cost(ages[0]), {"wood": 0, "stone": 0, "gold": 0}, "first age is free")
+	assert_eq(_age_cost(ages[0]), {"wood": 0, "stone": 0, "gold": 0, "food": 0}, "first age is free")
 	var previous_weighted: float = 0.0
 	for index: int in range(1, ages.size()):
 		var age: AgeDefinition = ages[index]
 		var cost: Dictionary = _age_cost(age)
-		assert_true(int(cost["wood"]) > 0, "%s costs wood" % String(age.age_id))
-		assert_true(int(cost["stone"]) >= 0 and int(cost["gold"]) >= 0)
+		assert_true(int(cost["wood"]) >= 0 and int(cost["stone"]) >= 0 and int(cost["gold"]) >= 0 and int(cost["food"]) >= 0)
+		var total_units: int = int(cost["wood"]) + int(cost["stone"]) + int(cost["gold"]) + int(cost["food"])
+		assert_greater(float(total_units), 0.0, "%s has a non-zero advance cost" % String(age.age_id))
 		var weighted: float = float(MatchSimulatorScript.weighted_cost(cost))
 		assert_greater(weighted, previous_weighted, "%s weighted cost escalates" % String(age.age_id))
 		previous_weighted = weighted
 		assert_true(age.advance_time_seconds >= 30.0 and age.advance_time_seconds <= 90.0, "research time in 30-90 s band")
-	# Current target table: weighted 207.5 -> 372.5 -> 652.5.
-	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[1]))), 207.5, 0.001)
-	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[2]))), 372.5, 0.001)
-	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[3]))), 652.5, 0.001)
+	# Current target table (food-priced Feudal/Castle/Imperial): weighted
+	# 250 food = 312.5 -> 70 gold + 180 food = 365 -> 180 gold + 240 food = 660.
+	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[1]))), 312.5, 0.001)
+	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[2]))), 365.0, 0.001)
+	assert_almost_eq(float(MatchSimulatorScript.weighted_cost(_age_cost(ages[3]))), 660.0, 0.001)
 
 
 func test_age_costs_guard_early_economy_and_escalate_by_resource() -> void:
@@ -74,17 +77,19 @@ func test_age_costs_guard_early_economy_and_escalate_by_resource() -> void:
 	var feudal: Dictionary = _age_cost(ages[1])
 	var castle: Dictionary = _age_cost(ages[2])
 	var imperial: Dictionary = _age_cost(ages[3])
-	# Feudal must stay payable without gold and without more stone than the AI
-	# can bank while saving (starting 100 stone minus early specialization fees).
+	# Feudal is paid with food only (no gold, stone or wood gate) so early
+	# sheep/berries/Farms can fund it without starving the first army.
 	assert_eq(int(feudal["gold"]), 0, "Feudal paid without gold")
-	assert_less_equal(int(feudal["stone"]), 70, "Feudal stone leaves AI room to specialize workers")
-	assert_true(int(feudal["wood"]) >= 150 and int(feudal["wood"]) <= 220, "Feudal wood paces the 3-4 minute target")
-	# Castle and Imperial introduce gold; Imperial is heavier in every resource.
+	assert_eq(int(feudal["stone"]), 0, "Feudal paid without stone")
+	assert_eq(int(feudal["wood"]), 0, "Feudal paid without wood")
+	assert_true(int(feudal["food"]) > 0, "Feudal is a food investment")
+	# Castle and Imperial introduce gold and escalate in both gold and food.
 	assert_greater(int(castle["gold"]), 0)
+	assert_greater(int(castle["food"]), 0)
 	assert_greater(int(imperial["gold"]), int(castle["gold"]))
-	assert_true(int(imperial["wood"]) > int(castle["wood"]))
-	assert_true(int(imperial["stone"]) > int(castle["stone"]))
-	assert_true(int(imperial["gold"]) > int(castle["gold"]))
+	assert_greater(int(imperial["food"]), int(castle["food"]))
+	assert_greater(float(MatchSimulatorScript.weighted_cost(imperial)), float(MatchSimulatorScript.weighted_cost(castle)))
+	assert_greater(float(MatchSimulatorScript.weighted_cost(castle)), float(MatchSimulatorScript.weighted_cost(feudal)))
 
 
 func test_weighted_cost_and_format_helpers() -> void:
@@ -116,6 +121,11 @@ func test_default_and_quick_scenarios_cover_pacing_batch() -> void:
 		names.append(name)
 		var players: int = int(scenario.get("players", 0))
 		assert_true(players == 2 or players == 4)
+		var size_id: StringName = StringName(String(scenario.get("size_id", "")))
+		assert_true(MapSizePreset.is_valid_size_id(size_id), "known size preset %s" % String(size_id))
+		assert_true(MapSizePreset.is_valid_player_count(size_id, players), "size/player count valid %s" % name)
+		var map_type_id: StringName = StringName(String(scenario.get("map_type_id", "")))
+		assert_true(MapArchetypeRegistry.is_valid_id(map_type_id), "known map archetype %s" % String(map_type_id))
 		var nations: Array = scenario.get("nations", []) as Array
 		assert_eq(nations.size(), players)
 		for raw_nation: Variant in nations:
@@ -257,3 +267,27 @@ func test_build_markdown_renders_target_check_section() -> void:
 	assert_true(markdown.contains("| Imperial | reachable | 11:40 (2/4 reached) | PASS |"))
 	assert_true(markdown.contains("| Match end | 8:00–12:00 | 12:00 (2/2 finished) | PASS |"))
 	assert_true(markdown.contains("- Overall target check: PASS"))
+
+
+func test_build_markdown_renders_map_size_archetype_and_wall_metadata() -> void:
+	var report: Dictionary = {
+		"count": 1,
+		"wall_time_seconds": 42.0,
+		"aggregate": _ideal_aggregate(),
+		"scenarios": [{
+			"scenario": "fixture_map", "team_mode": "ffa", "duration": 600.0,
+			"match_over": true, "aborted_wall_cap": false, "wall_time_seconds": 12.3,
+			"winner_player_id": 1, "winner_team": 1, "winner_nation": "nation.aurelith",
+			"winner_age": "age.castle", "players": [],
+			"map": {
+				"authored": true, "size_id": "duel", "seed": 0,
+				"map_type_id": "mainland", "ground_size": [144.0, 132.0],
+			},
+		}],
+	}
+	var markdown: String = MatchSimulatorScript.build_markdown(report)
+	assert_true(markdown.contains("| fixture_map | authored/mainland 144×132 | ffa | 10:00 | 12.3s | yes |"), "map metadata row")
+	var capped: Dictionary = report.duplicate(true)
+	((capped["scenarios"] as Array)[0] as Dictionary)["aborted_wall_cap"] = true
+	((capped["scenarios"] as Array)[0] as Dictionary)["match_over"] = false
+	assert_true(MatchSimulatorScript.build_markdown(capped).contains("| wall cap |"), "wall-cap abort is visible")

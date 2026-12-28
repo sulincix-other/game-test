@@ -4,81 +4,81 @@
 
 ## Batch summary
 
-- Scenarios: 5 | finished: 5 | wall time: 86.5 s
-- Feudal: reached 14/14 | median 2:48 | mean 171s | range 2:00–3:22
-- Castle: reached 9/14 | median 6:04 | mean 378s | range 5:01–7:47
-- Imperial: reached 2/14 | median 7:46 | mean 466s | range 7:42–7:51
-- Match duration (finished): median 11:46 | mean 11:59
+- Scenarios: 5 | finished: 0 | wall time: 909.3 s
+- Feudal: reached 11/14 | median 5:03 | mean 315s | range 3:03–7:10
+- Castle: reached 0/14 | median — | mean 0s | range —–—
+- Imperial: reached 0/14 | median — | mean 0s | range —–—
+- Match duration (finished): median 0:00 | mean 0:00
 
 ## Target check
 
 | Target | Window | Measured | Result |
 |---|---|---|:--:|
-| Feudal | 2:00–5:00 | 2:48 (14/14 reached) | PASS |
-| Castle | ≤ 8:00 (most runs) | 6:04 (9/14 reached, 9/14 by 8:00) | PASS |
-| Imperial | reachable | 7:46 (2/14 reached) | PASS |
-| Match end | 8:00–12:00 | 11:46 (5/5 finished) | PASS |
-| Snowball guard | first Feudal ≥ 2:00 | first Feudal 2:00; costs escalating | PASS |
+| Feudal | 2:00–5:00 | 5:03 (11/14 reached) | FAIL |
+| Castle | ≤ 8:00 (most runs) | — | FAIL |
+| Imperial | reachable | — | FAIL |
+| Match end | 8:00–12:00 | 0:00 (0/5 finished) | FAIL |
+| Snowball guard | first Feudal ≥ 2:00 | first Feudal 3:03; costs escalating | PASS |
 
-- Overall target check: PASS
+- Overall target check: FAIL
 
 ## Scenario overview
 
-| Scenario | Map | Mode | Duration | Ended | Winner | Feudal | Castle | Imperial |
-|---|---|---|---:|:--:|---|---|---|---|
-| duel_authored_mirror | authored | ffa | 11:01 | yes | P2 nation.aurelith (T2, castle) | 2:45–3:19 | 6:50 | — |
-| duel_seed101_mirror | duel#101 | ffa | 10:17 | yes | P1 nation.aurelith (T1, imperial) | 2:45–3:22 | 5:25 | 7:51 |
-| duel_seed202_nations | duel#202 | ffa | 12:24 | yes | P2 nation.ironvale (T2, feudal) | 2:46–3:07 | 6:01 | — |
-| four_seed7_ffa | four#7 | ffa | 14:27 | yes | P2 nation.ironvale (T2, castle) | 2:00–3:04 | 5:01–6:50 | 7:42 |
-| four_seed11_2v2 | four#11 | two_teams | 11:46 | yes | P2 nation.ironvale (T2, feudal) | 2:40–3:17 | 5:35–7:47 | — |
+| Scenario | Map | Mode | Duration | Wall | Ended | Winner | Feudal | Castle | Imperial |
+|---|---|---|---:|---:|:--:|---|---|---|---|
+| duel_authored_mirror | authored/mainland 144×132 | ffa | 7:05 | 186.6s | wall cap | — | 4:53–6:20 | — | — |
+| duel_seed101_mirror | duel#101/mainland 144×132 | ffa | 8:50 | 180.5s | wall cap | — | 5:18–6:32 | — | — |
+| duel_seed202_nations | duel#202/mainland 144×132 | ffa | 9:10 | 180.6s | wall cap | — | 5:02–7:10 | — | — |
+| four_seed7_ffa | four#7/mainland 180×164 | ffa | 5:45 | 180.4s | wall cap | — | 3:03–4:03 | — | — |
+| four_seed11_2v2 | four#11/mainland 180×164 | two_teams | 10:10 | 180.6s | wall cap | — | 4:52–5:28 | — | — |
 
 ## Per-player detail
 
 | Scenario | P | Nation | Age F / C / I | Techs | Trained | Lost | Bldgs (+up) | Gained w/s/g/f | Spent w/s/g/f | Peak pop | Peak army |
 |---|---:|---|---|---:|---:|---:|---|---|---|---:|---:|
-| duel_authored_mirror | 1 | nation.aurelith | 3:19 / — / — | 0 | 12 | 15 | 3 (+0) | 1028/485/410/50 | 1075/170/244/0 | 7/32 | 180 |
-| duel_authored_mirror | 2 | nation.aurelith | 2:45 / 6:50 / — | 1 | 7 | 8 | 4 (+0) | 1226/530/350/50 | 1110/290/274/0 | 7/42 | 160 |
-| duel_seed101_mirror | 1 | nation.aurelith | 2:45 / 5:25 / 7:51 | 1 | 11 | 5 | 5 (+0) | 1384/609/480/120 | 1540/405/527/0 | 9/56 | 595 |
-| duel_seed101_mirror | 2 | nation.aurelith | 3:22 / — / — | 0 | 12 | 15 | 3 (+0) | 985/520/460/50 | 1070/170/234/0 | 7/32 | 180 |
-| duel_seed202_nations | 1 | nation.aurelith | 2:46 / 6:01 / — | 1 | 5 | 8 | 4 (+0) | 1190/303/490/50 | 1180/370/429/0 | 7/42 | 160 |
-| duel_seed202_nations | 2 | nation.ironvale | 3:07 / — / — | 0 | 13 | 15 | 3 (+0) | 1153/616/360/50 | 1245/220/364/0 | 7/32 | 200 |
-| four_seed7_ffa | 1 | nation.aurelith | 2:35 / — / — | 0 | 13 | 16 | 3 (+0) | 1108/486/600/50 | 1125/170/269/0 | 7/30 | 200 |
-| four_seed7_ffa | 2 | nation.ironvale | 3:04 / 6:04 / — | 0 | 13 | 11 | 4 (+0) | 1175/528/512/50 | 1317/300/387/0 | 8/41 | 615 |
-| four_seed7_ffa | 3 | nation.dunescar | 2:20 / 6:50 / — | 1 | 10 | 13 | 4 (+0) | 1391/432/500/0 | 1255/280/354/0 | 7/42 | 185 |
-| four_seed7_ffa | 4 | nation.thornwood | 2:00 / 5:01 / 7:42 | 3 | 10 | 13 | 5 (+0) | 1423/417/566/90 | 1632/400/572/0 | 7/56 | 330 |
-| four_seed11_2v2 | 1 | nation.aurelith | 2:40 / 7:47 / — | 0 | 14 | 17 | 3 (+0) | 1072/465/500/50 | 1238/220/384/0 | 8/37 | 615 |
-| four_seed11_2v2 | 2 | nation.ironvale | 3:06 / — / — | 0 | 14 | 15 | 3 (+0) | 1281/660/550/50 | 1300/220/389/0 | 7/32 | 205 |
-| four_seed11_2v2 | 3 | nation.aurelith | 3:17 / 7:07 / — | 1 | 6 | 9 | 4 (+0) | 1095/540/550/50 | 1050/280/264/0 | 7/42 | 160 |
-| four_seed11_2v2 | 4 | nation.ironvale | 2:50 / 5:35 / — | 0 | 15 | 11 | 4 (+0) | 1369/476/540/50 | 1408/295/454/0 | 8/41 | 645 |
+| duel_authored_mirror | 1 | nation.aurelith | 6:20 / — / — | 0 | 10 | 7 | 4 (+0) | 341/100/190/310 | 505/55/224/384 | 9/37 | 440 |
+| duel_authored_mirror | 2 | nation.aurelith | 4:53 / — / — | 0 | 6 | 4 | 5 (+0) | 280/247/70/388 | 480/70/99/484 | 6/39 | 160 |
+| duel_seed101_mirror | 1 | nation.aurelith | 6:32 / — / — | 0 | 16 | 11 | 5 (+0) | 480/195/280/400 | 680/70/349/484 | 8/39 | 370 |
+| duel_seed101_mirror | 2 | nation.aurelith | 5:18 / — / — | 0 | 15 | 11 | 5 (+0) | 446/118/230/430 | 635/55/264/509 | 9/39 | 393 |
+| duel_seed202_nations | 1 | nation.aurelith | 7:10 / — / — | 0 | 13 | 13 | 5 (+0) | 468/90/290/250 | 645/55/309/344 | 9/39 | 440 |
+| duel_seed202_nations | 2 | nation.ironvale | 5:02 / — / — | 0 | 14 | 6 | 4 (+0) | 360/319/180/600 | 525/75/174/679 | 11/34 | 480 |
+| four_seed7_ffa | 1 | nation.aurelith | — / — / — | 0 | 6 | 3 | 4 (+0) | 255/138/90/100 | 445/55/134/94 | 7/32 | 290 |
+| four_seed7_ffa | 2 | nation.ironvale | — / — / — | 0 | 5 | 1 | 4 (+0) | 279/0/120/110 | 465/55/109/54 | 7/32 | 300 |
+| four_seed7_ffa | 3 | nation.dunescar | 4:03 / — / — | 0 | 5 | 5 | 5 (+0) | 252/86/100/320 | 435/55/74/449 | 6/39 | 224 |
+| four_seed7_ffa | 4 | nation.thornwood | 3:03 / — / — | 0 | 10 | 1 | 3 (+0) | 320/225/160/450 | 580/90/154/434 | 12/32 | 480 |
+| four_seed11_2v2 | 1 | nation.aurelith | 4:52 / — / — | 0 | 2 | 5 | 5 (+0) | 280/380/30/280 | 385/55/50/320 | 5/34 | 80 |
+| four_seed11_2v2 | 2 | nation.ironvale | 5:03 / — / — | 0 | 12 | 5 | 3 (+0) | 164/204/210/570 | 360/55/179/639 | 10/32 | 480 |
+| four_seed11_2v2 | 3 | nation.aurelith | — / — / — | 0 | 6 | 9 | 4 (+0) | 276/93/40/220 | 445/55/134/94 | 8/32 | 370 |
+| four_seed11_2v2 | 4 | nation.ironvale | 5:28 / — / — | 0 | 11 | 3 | 4 (+0) | 440/384/150/610 | 635/100/129/559 | 11/34 | 448 |
 
 ## Checkpoints (age, pop used/cap, army units/value, buildings)
 
 ### duel_authored_mirror
 
-- P1 (nation.aurelith): 180s: outpost pop 5/20 army 1 (80) | 300s: feudal pop 6/30 army 1 (80) | 480s: feudal pop 7/32 army 2 (180) | 600s: feudal pop 0/17 army 0 (0)
-- P2 (nation.aurelith): 180s: feudal pop 6/25 army 1 (80) | 300s: feudal pop 7/30 army 2 (160) | 480s: castle pop 7/42 army 2 (160) | 600s: castle pop 2/27 army 2 (160)
+- P1 (nation.aurelith): 180s: outpost pop 5/27 army 2 (160) | 300s: outpost pop 7/32 army 4 (300)
+- P2 (nation.aurelith): 180s: outpost pop 5/27 army 2 (160) | 300s: feudal pop 5/32 army 2 (160)
 
 ### duel_seed101_mirror
 
-- P1 (nation.aurelith): 180s: feudal pop 6/25 army 1 (80) | 300s: feudal pop 7/32 army 2 (160) | 480s: imperial pop 6/52 army 2 (160) | 600s: imperial pop 9/41 army 6 (595)
-- P2 (nation.aurelith): 180s: outpost pop 5/20 army 1 (80) | 300s: feudal pop 5/30 army 0 (0) | 480s: feudal pop 7/30 army 2 (180) | 600s: feudal pop 0/15 army 0 (0)
+- P1 (nation.aurelith): 180s: outpost pop 5/27 army 2 (160) | 300s: outpost pop 7/32 army 4 (280) | 480s: feudal pop 5/37 army 1 (80)
+- P2 (nation.aurelith): 180s: outpost pop 5/27 army 2 (160) | 300s: outpost pop 6/32 army 3 (220) | 480s: feudal pop 9/39 army 6 (393)
 
 ### duel_seed202_nations
 
-- P1 (nation.aurelith): 180s: feudal pop 6/25 army 1 (80) | 300s: feudal pop 7/32 army 2 (160) | 480s: castle pop 7/42 army 2 (160) | 600s: castle pop 0/27 army 0 (0) | 720s: castle pop 0/15 army 0 (0)
-- P2 (nation.ironvale): 180s: outpost pop 5/20 army 1 (80) | 300s: feudal pop 6/30 army 1 (80) | 480s: feudal pop 7/32 army 2 (200) | 600s: feudal pop 1/17 army 1 (100) | 720s: feudal pop 1/17 army 1 (100)
+- P1 (nation.aurelith): 180s: outpost pop 5/27 army 2 (160) | 300s: outpost pop 8/32 army 5 (370) | 480s: feudal pop 3/37 army 0 (0)
+- P2 (nation.ironvale): 180s: outpost pop 5/25 army 2 (160) | 300s: outpost pop 6/27 army 2 (160) | 480s: feudal pop 10/32 army 5 (368)
 
 ### four_seed7_ffa
 
-- P1 (nation.aurelith): 180s: feudal pop 5/25 army 0 (0) | 300s: feudal pop 6/30 army 1 (100) | 480s: feudal pop 7/17 army 2 (200) | 600s: feudal pop 2/17 army 2 (200) | 720s: feudal pop 0/12 army 0 (0)
-- P2 (nation.ironvale): 180s: outpost pop 5/20 army 1 (80) | 300s: feudal pop 7/32 army 2 (160) | 480s: castle pop 7/37 army 3 (285) | 600s: castle pop 6/26 army 6 (615) | 720s: castle pop 5/26 army 5 (515)
-- P3 (nation.dunescar): 180s: feudal pop 5/30 army 1 (80) | 300s: feudal pop 7/30 army 2 (185) | 480s: castle pop 7/42 army 2 (185) | 600s: castle pop 2/27 army 2 (185) | 720s: castle pop 0/22 army 0 (0)
-- P4 (nation.thornwood): 180s: feudal pop 6/30 army 1 (80) | 300s: feudal pop 5/32 army 0 (0) | 480s: imperial pop 4/56 army 1 (100) | 600s: imperial pop 3/41 army 3 (330) | 720s: imperial pop 0/41 army 0 (0)
+- P1 (nation.aurelith): 180s: outpost pop 5/27 army 2 (160) | 300s: outpost pop 5/32 army 2 (150)
+- P2 (nation.ironvale): 180s: outpost pop 5/27 army 2 (160) | 300s: outpost pop 5/32 army 2 (160)
+- P3 (nation.dunescar): 180s: outpost pop 5/27 army 2 (160) | 300s: feudal pop 4/37 army 1 (80)
+- P4 (nation.thornwood): 180s: outpost pop 6/27 army 2 (160) | 300s: feudal pop 12/32 army 6 (480)
 
 ### four_seed11_2v2
 
-- P1 (nation.aurelith): 180s: feudal pop 6/25 army 1 (80) | 300s: feudal pop 6/30 army 1 (80) | 480s: castle pop 6/37 army 1 (100) | 600s: castle pop 5/22 army 5 (535)
-- P2 (nation.ironvale): 180s: outpost pop 5/20 army 1 (80) | 300s: feudal pop 7/30 army 2 (160) | 480s: feudal pop 7/32 army 2 (205) | 600s: feudal pop 4/17 army 2 (205)
-- P3 (nation.aurelith): 180s: outpost pop 5/20 army 1 (80) | 300s: feudal pop 6/30 army 1 (80) | 480s: castle pop 7/42 army 2 (160) | 600s: castle pop 0/27 army 0 (0)
-- P4 (nation.ironvale): 180s: feudal pop 6/25 army 1 (80) | 300s: feudal pop 6/32 army 1 (80) | 480s: castle pop 8/37 army 3 (340) | 600s: castle pop 8/26 army 6 (645)
+- P1 (nation.aurelith): 180s: outpost pop 3/25 army 1 (80) | 300s: feudal pop 3/30 army 1 (80) | 480s: feudal pop 3/34 army 1 (80) | 600s: feudal pop 0/19 army 0 (0)
+- P2 (nation.ironvale): 180s: outpost pop 5/27 army 2 (160) | 300s: outpost pop 6/27 army 2 (160) | 480s: feudal pop 9/32 army 5 (400) | 600s: feudal pop 10/32 army 6 (480)
+- P3 (nation.aurelith): 180s: outpost pop 5/27 army 2 (160) | 300s: outpost pop 6/32 army 3 (230) | 480s: outpost pop 3/32 army 0 (0) | 600s: outpost pop 0/17 army 0 (0)
+- P4 (nation.ironvale): 180s: outpost pop 5/25 army 2 (160) | 300s: outpost pop 5/27 army 2 (160) | 480s: feudal pop 10/34 army 5 (368) | 600s: feudal pop 11/34 army 6 (448)
 

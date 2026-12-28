@@ -11,6 +11,7 @@ extends SceneTree
 ##   --quick                 run only the fast two-duel batch
 ##   --scenario=<n1,n2>      run only named scenarios (from the default batch)
 ##   --max-seconds=<sec>     override per-scenario simulation cap (default 1080)
+##   --wall-cap=<sec>        override per-scenario wall-clock guard (default 180)
 ##   --dt=<sec>              override fixed tick delta (default 0.1)
 ##   --out=<path>            write the raw JSON report
 ##   --md=<path>             write the Markdown report
@@ -38,6 +39,7 @@ func _run() -> void:
 	var md_path: String = ""
 	var scenario_filter: String = ""
 	var max_seconds: float = -1.0
+	var wall_cap: float = -1.0
 	var dt_override: float = -1.0
 	for argument: String in args:
 		if argument.begins_with("--out="):
@@ -48,6 +50,8 @@ func _run() -> void:
 			scenario_filter = argument.trim_prefix("--scenario=")
 		elif argument.begins_with("--max-seconds="):
 			max_seconds = float(argument.trim_prefix("--max-seconds="))
+		elif argument.begins_with("--wall-cap="):
+			wall_cap = float(argument.trim_prefix("--wall-cap="))
 		elif argument.begins_with("--dt="):
 			dt_override = float(argument.trim_prefix("--dt="))
 	var simulator: RefCounted = MatchSimulatorScript.new()
@@ -61,6 +65,8 @@ func _run() -> void:
 			continue
 		if max_seconds > 0.0:
 			scenario["max_seconds"] = max_seconds
+		if wall_cap > 0.0:
+			scenario["wall_cap_seconds"] = wall_cap
 		if dt_override > 0.0:
 			scenario["dt"] = dt_override
 		scenarios.append(scenario)

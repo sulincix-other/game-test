@@ -34,6 +34,9 @@ const DEFAULT_REPORT_PATH: String = "res://docs/BALANCE_REPORT.md"
 const REFERENCE_DAMAGE_TYPES: Array[String] = ["pierce", "slash", "blunt", "siege", "magic", "fire"]
 const REFERENCE_ARMOR_TYPES: Array[String] = ["light", "medium", "heavy", "fortified", "ethereal"]
 const EXCLUDED_ROLES: Array[String] = ["worker"]
+## Non-combat tagged entries (e.g. the unarmed Troop Transport) stay in the
+## table for reference but are excluded from the combat median pool.
+const EXCLUDED_TAGS: Array[String] = ["transport"]
 ## Composite index thresholds (relative to combat median) for S / A / B / C; below last is D.
 const TIER_S: float = 1.35
 const TIER_A: float = 1.12
@@ -109,7 +112,7 @@ func simulate(unit_definitions: Array) -> Dictionary:
 			rows.append(row)
 	var combat_rows: Array[Dictionary] = []
 	for row: Dictionary in rows:
-		if not EXCLUDED_ROLES.has(String(row["role"])):
+		if not bool(row.get("non_combat", false)):
 			combat_rows.append(row)
 	if combat_rows.is_empty():
 		combat_rows = rows
@@ -194,6 +197,13 @@ func _evaluate_unit(definition: Variant, index: int) -> Dictionary:
 	var population: int = int(_field(definition, "population_cost", 0))
 	var damage_type: String = String(_field(definition, "damage_type", "slash"))
 	var armor_type: String = String(_field(definition, "armor_type", "light"))
+	var tags: Array[String] = _unit_tags(definition)
+	var has_excluded_tag: bool = false
+	for tag: String in tags:
+		if EXCLUDED_TAGS.has(tag):
+			has_excluded_tag = true
+			break
+	var non_combat: bool = EXCLUDED_ROLES.has(role) or has_excluded_tag or attack_damage <= 0.0
 	var costs: Dictionary = {}
 	var resource_cost: float = 0.0
 	for resource_key: String in WEIGHTED_RESOURCE_KEYS:
@@ -226,6 +236,8 @@ func _evaluate_unit(definition: Variant, index: int) -> Dictionary:
 		"id": id_text,
 		"role": role,
 		"domain": domain,
+		"tags": tags,
+		"non_combat": non_combat,
 		"damage_type": damage_type,
 		"armor_type": armor_type,
 		"max_health": max_health,
@@ -332,9 +344,10 @@ func _apply_relative_metrics(rows: Array[Dictionary], medians: Dictionary, role_
 		row["role_ehp_index"] = _safe_ratio(float(row["ehp_per_cost"]), float(role_median.get("ehp_per_cost", 0.0)))
 		row["role_composite_index"] = _safe_ratio(float(row["composite"]), float(role_median.get("composite", 0.0)))
 		var flags: Array[String] = []
-		if EXCLUDED_ROLES.has(String(row["role"])):
-			# Non-combat entries (workers, fishing boats) stay in the table but are
-			# excluded from medians, tier marks and outlier flags.
+		if bool(row.get("non_combat", false)):
+			# Non-combat entries (workers, fishing boats, unarmed transports and
+			# other zero-damage units) stay in the table but are excluded from
+			# medians, tier marks and outlier flags.
 			row["flags"] = flags
 			row["tier"] = "-"
 			continue
@@ -423,6 +436,21 @@ func _sort_rows_desc(a: Dictionary, b: Dictionary) -> bool:
 	return String(a.get("id", "")) < String(b.get("id", ""))
 
 
+func _unit_tags(definition: Variant) -> Array[String]:
+	var tags: Array[String] = []
+	var raw: Variant = _field(definition, "tags", [])
+	if raw is PackedStringArray:
+		for value: String in raw as PackedStringArray:
+			if not value.is_empty():
+				tags.append(value)
+	elif raw is Array:
+		for raw_value: Variant in raw as Array:
+			var value: String = String(raw_value)
+			if not value.is_empty():
+				tags.append(value)
+	return tags
+
+
 func _field(definition: Variant, field_name: String, default_value: Variant) -> Variant:
 	if definition is Dictionary:
 		return (definition as Dictionary).get(field_name, default_value)
@@ -488,7 +516,7 @@ func build_markdown(report: Dictionary) -> String:
 	lines.append("- Raw DPS = `attack_damage / attack_interval`; reference DPS = raw DPS averaged over reference armor types (%s) using the unit's `damage_type`." % ", ".join(PackedStringArray(REFERENCE_ARMOR_TYPES)))
 	lines.append("- Reference EHP = `max_health / multiplier(incoming_damage_type, armor_type)` averaged over reference damage types (%s)." % ", ".join(PackedStringArray(REFERENCE_DAMAGE_TYPES)))
 	lines.append("- DPS/Cost = reference DPS / effective cost; EHP/Cost = reference EHP / effective cost; composite = sqrt(DPS/Cost × EHP/Cost).")
-	lines.append("- Outliers: any metric more than ±%d%% from the combat-unit median. Workers (`role = worker`) are listed for reference only and excluded from medians, tiers and outlier flags." % int(round(float(report.get("outlier_threshold", OUTLIER_THRESHOLD)) * 100.0)))
+	lines.append("- Outliers: any metric more than ±%d%% from the combat-unit median. Non-combat entries (workers, fishing boats, unarmed transports and other zero-damage units) are listed for reference only and excluded from medians, tiers and outlier flags." % int(round(float(report.get("outlier_threshold", OUTLIER_THRESHOLD)) * 100.0)))
 	lines.append("- Efficiency tiers by composite index vs combat median: S ≥ %.2f (review for cost/nerf), A ≥ %.2f, B %.2f–%.2f (median band), C ≥ %.2f, D < %.2f (review for buff)." % [TIER_S, TIER_A, TIER_B, TIER_A, TIER_C, TIER_C])
 	lines.append("- Damage matrix: %s (`%s`)%s." % [
 		String(matrix.get("mode", "neutral")), String(matrix.get("path", DAMAGE_MATRIX_PATH)),
@@ -497,7 +525,11 @@ func build_markdown(report: Dictionary) -> String:
 	lines.append("")
 	lines.append("## Summary")
 	lines.append("")
-	lines.append("- Units simulated: %d (combat pool for medians: %d; skipped invalid/unloadable: %d)." % [int(report.get("count", 0)), int(report.get("combat_count", 0)), skipped.size()])
+	var non_combat_count: int = 0
+	for raw_row: Variant in report.get("units", []):
+		if bool((raw_row as Dictionary).get("non_combat", false)):
+			non_combat_count += 1
+	lines.append("- Units simulated: %d (combat pool for medians: %d; non-combat excluded entries: %d; skipped invalid/unloadable: %d)." % [int(report.get("count", 0)), int(report.get("combat_count", 0)), non_combat_count, skipped.size()])
 	lines.append("- Tier marks: S=%d, A=%d, B=%d, C=%d, D=%d." % [int(tiers.get("S", 0)), int(tiers.get("A", 0)), int(tiers.get("B", 0)), int(tiers.get("C", 0)), int(tiers.get("D", 0))])
 	lines.append("- Combat medians: DPS/Cost %.4f, EHP/Cost %.4f, composite %.4f, raw DPS %.2f, reference EHP %.1f, effective cost %.1f." % [
 		float(medians.get("dps_per_cost", 0.0)), float(medians.get("ehp_per_cost", 0.0)), float(medians.get("composite", 0.0)),

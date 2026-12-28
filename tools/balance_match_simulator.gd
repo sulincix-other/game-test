@@ -2,8 +2,10 @@ class_name BalanceMatchSimulator
 extends RefCounted
 ## Deterministic full-match balance simulator for Bannerfall skirmish.
 ##
-## Boots the real [SkirmishWorld] on Test Valley (authored or seeded generated
-## layouts) with every active slot controlled by [SkirmishAiController], ticks
+## Boots the real [SkirmishWorld] on the expanded 4x battlefield presets
+## (authored Test Valley 144x132, generated duel 144x132 / four 180x164, default
+## `mainland` archetype; other map archetypes selectable via `map_type_id`)
+## with every active slot controlled by [SkirmishAiController], ticks
 ## [method SkirmishWorld.advance] with a fixed delta until
 ## [signal SkirmishWorld.match_ended] (or the simulation time cap) and records
 ## pacing metrics per player: age timestamps, resources gained/spent, units /
@@ -16,6 +18,11 @@ extends RefCounted
 const MAP_SCENE_PATH: String = "res://scenes/maps/test_valley.tscn"
 const DEFAULT_DT: float = 0.1
 const DEFAULT_MAX_SECONDS: float = 1080.0
+## Per-scenario wall-clock guard (not a balance cap): 4x maps are much slower
+## per simulated second than the legacy 64x58 valley, so 90 s could abort a
+## legitimate 12-15 minute match mid-run. 180 s bounds a 5-scenario batch to
+## 15 min; override via --wall-cap=<sec>.
+const DEFAULT_WALL_CAP_SECONDS: float = 180.0
 const DEFAULT_CHECKPOINT_TIMES: Array[float] = [180.0, 300.0, 480.0, 600.0, 720.0]
 const PEAK_SAMPLE_INTERVAL: float = 1.0
 const RESOURCE_KINDS: Array[String] = ["wood", "stone", "gold", "food"]
@@ -53,26 +60,31 @@ static func default_scenarios() -> Array[Dictionary]:
 		{
 			"name": "duel_authored_mirror", "size_id": &"duel", "players": 2,
 			"team_mode": &"ffa", "seed": 0, "authored_map": true,
+			"map_type_id": &"mainland",
 			"nations": ["nation.aurelith", "nation.aurelith"],
 		},
 		{
 			"name": "duel_seed101_mirror", "size_id": &"duel", "players": 2,
 			"team_mode": &"ffa", "seed": 101,
+			"map_type_id": &"mainland",
 			"nations": ["nation.aurelith", "nation.aurelith"],
 		},
 		{
 			"name": "duel_seed202_nations", "size_id": &"duel", "players": 2,
 			"team_mode": &"ffa", "seed": 202,
+			"map_type_id": &"mainland",
 			"nations": ["nation.aurelith", "nation.ironvale"],
 		},
 		{
 			"name": "four_seed7_ffa", "size_id": &"four", "players": 4,
 			"team_mode": &"ffa", "seed": 7,
+			"map_type_id": &"mainland",
 			"nations": ["nation.aurelith", "nation.ironvale", "nation.dunescar", "nation.thornwood"],
 		},
 		{
 			"name": "four_seed11_2v2", "size_id": &"four", "players": 4,
 			"team_mode": &"two_teams", "seed": 11,
+			"map_type_id": &"mainland",
 			"nations": ["nation.aurelith", "nation.ironvale", "nation.aurelith", "nation.ironvale"],
 		},
 	]
@@ -94,6 +106,14 @@ func run_batch(tree: SceneTree, scenarios: Array) -> Dictionary:
 			continue
 		var result: Dictionary = await run_scenario(tree, scenario)
 		results.append(result)
+		var ended_text: String = "yes" if bool(result.get("match_over", false)) else "no"
+		if bool(result.get("aborted_wall_cap", false)):
+			ended_text = "wall cap"
+		print("  [balance] %s: duration %s, ended=%s, wall=%.1f s" % [
+			String(result.get("scenario", "unnamed")),
+			format_time(float(result.get("duration", 0.0))),
+			ended_text, float(result.get("wall_time_seconds", 0.0)),
+		])
 	var wall_ms: int = Time.get_ticks_msec() - started_ms
 	return {
 		"scenarios": results,
@@ -108,7 +128,7 @@ func run_scenario(tree: SceneTree, scenario: Dictionary) -> Dictionary:
 	var started_ms: int = Time.get_ticks_msec()
 	_dt = float(scenario.get("dt", DEFAULT_DT))
 	_max_seconds = float(scenario.get("max_seconds", DEFAULT_MAX_SECONDS))
-	var wall_cap_seconds: float = float(scenario.get("wall_cap_seconds", 90.0))
+	var wall_cap_seconds: float = float(scenario.get("wall_cap_seconds", DEFAULT_WALL_CAP_SECONDS))
 	_checkpoint_times = _resolve_checkpoint_times(scenario)
 	_elapsed = 0.0
 	_next_checkpoint = 0
@@ -202,7 +222,8 @@ func _build_map(tree: SceneTree, scenario: Dictionary) -> TestValleyMap:
 	if not authored:
 		var size_id: StringName = StringName(String(scenario.get("size_id", "duel")))
 		var player_count: int = int(scenario.get("players", 2))
-		var definition: MapDefinition = MapGenerator.generate_for_match(seed_value, size_id, player_count)
+		var map_type_id: StringName = StringName(String(scenario.get("map_type_id", "mainland")))
+		var definition: MapDefinition = MapGenerator.generate_for_match(seed_value, size_id, player_count, null, map_type_id)
 		if definition != null:
 			map.rebuild_for_definition(definition)
 			await tree.process_frame
@@ -526,7 +547,11 @@ func _build_result(
 			"size_id": String(scenario.get("size_id", "duel")),
 			"seed": int(scenario.get("seed", 0)),
 			"map_id": String(definition.map_id) if definition != null else "",
+			"map_type_id": String(definition.map_type_id) if definition != null else "mainland",
 			"terrain_seed": int(definition.terrain_seed) if definition != null else 0,
+			"ground_size": [definition.ground_size.x, definition.ground_size.y] if definition != null else [0.0, 0.0],
+			"playable_size": [definition.playable_bounds.size.x, definition.playable_bounds.size.y] if definition != null else [0.0, 0.0],
+			"spawn_count": definition.get_spawn_count() if definition != null else 0,
 		},
 		"team_mode": String(scenario.get("team_mode", "ffa")),
 		"dt": _dt,
@@ -834,8 +859,8 @@ static func build_markdown(report: Dictionary) -> String:
 	lines.append("")
 	lines.append("## Scenario overview")
 	lines.append("")
-	lines.append("| Scenario | Map | Mode | Duration | Ended | Winner | Feudal | Castle | Imperial |")
-	lines.append("|---|---|---|---:|:--:|---|---|---|---|")
+	lines.append("| Scenario | Map | Mode | Duration | Wall | Ended | Winner | Feudal | Castle | Imperial |")
+	lines.append("|---|---|---|---:|---:|:--:|---|---|---|---|")
 	for raw_result: Variant in report.get("scenarios", []) as Array:
 		var result: Dictionary = raw_result as Dictionary
 		var map_info: Dictionary = result.get("map", {}) as Dictionary
@@ -860,11 +885,17 @@ static func build_markdown(report: Dictionary) -> String:
 		var map_label: String = "authored" if bool(map_info.get("authored", false)) else "%s#%d" % [
 			String(map_info.get("size_id", "")), int(map_info.get("seed", 0)),
 		]
-		lines.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % [
+		map_label += "/%s" % String(map_info.get("map_type_id", "mainland"))
+		var ground: Array = map_info.get("ground_size", []) as Array
+		if ground.size() >= 2:
+			map_label += " %.0f×%.0f" % [float(ground[0]), float(ground[1])]
+		var ended_text: String = "yes" if bool(result.get("match_over", false)) else "no"
+		if bool(result.get("aborted_wall_cap", false)):
+			ended_text = "wall cap"
+		lines.append("| %s | %s | %s | %s | %.1fs | %s | %s | %s | %s | %s |" % [
 			String(result.get("scenario", "")), map_label, String(result.get("team_mode", "")),
-			format_time(float(result.get("duration", 0.0))),
-			"yes" if bool(result.get("match_over", false)) else "no",
-			winner_text, _time_range(feudal_times), _time_range(castle_times), _time_range(imperial_times),
+			format_time(float(result.get("duration", 0.0))), float(result.get("wall_time_seconds", 0.0)),
+			ended_text, winner_text, _time_range(feudal_times), _time_range(castle_times), _time_range(imperial_times),
 		])
 	lines.append("")
 	lines.append("## Per-player detail")

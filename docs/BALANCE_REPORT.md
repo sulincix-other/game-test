@@ -9,15 +9,15 @@
 - Raw DPS = `attack_damage / attack_interval`; reference DPS = raw DPS averaged over reference armor types (light, medium, heavy, fortified, ethereal) using the unit's `damage_type`.
 - Reference EHP = `max_health / multiplier(incoming_damage_type, armor_type)` averaged over reference damage types (pierce, slash, blunt, siege, magic, fire).
 - DPS/Cost = reference DPS / effective cost; EHP/Cost = reference EHP / effective cost; composite = sqrt(DPS/Cost × EHP/Cost).
-- Outliers: any metric more than ±40% from the combat-unit median. Workers (`role = worker`) are listed for reference only and excluded from medians, tiers and outlier flags.
+- Outliers: any metric more than ±40% from the combat-unit median. Non-combat entries (workers, fishing boats, unarmed transports and other zero-damage units) are listed for reference only and excluded from medians, tiers and outlier flags.
 - Efficiency tiers by composite index vs combat median: S ≥ 1.35 (review for cost/nerf), A ≥ 1.12, B 0.88–1.12 (median band), C ≥ 0.65, D < 0.65 (review for buff).
 - Damage matrix: DamageMatrix.get_multiplier (`res://scripts/domain/combat/damage_matrix.gd`).
 
 ## Summary
 
-- Units simulated: 68 (combat pool for medians: 66; skipped invalid/unloadable: 0).
-- Tier marks: S=3, A=20, B=18, C=22, D=3.
-- Combat medians: DPS/Cost 0.0594, EHP/Cost 0.7758, composite 0.2187, raw DPS 15.00, reference EHP 129.7, effective cost 191.0.
+- Units simulated: 69 (combat pool for medians: 66; non-combat excluded entries: 3; skipped invalid/unloadable: 0).
+- Tier marks: S=0, A=16, B=23, C=24, D=3.
+- Combat medians: DPS/Cost 0.0889, EHP/Cost 1.0737, composite 0.3148, raw DPS 15.00, reference EHP 129.7, effective cost 140.9.
 - Composite outliers: 0 above +40%, 0 below −40%.
 
 ## Outliers beyond ±40% of combat median
@@ -32,127 +32,122 @@
 
 ### DPS/Cost above median
 
-- `unit.swordsman` (infantry, tier S): +56.7% vs median (index 1.57), effective cost 116.0
-- `unit.runebreaker` (infantry, tier S): +40.5% vs median (index 1.41), effective cost 220.0
-- `unit.rogue` (infantry, tier A): +114.8% vs median (index 2.15), effective cost 112.0
-- `unit.slinger` (ranged, tier A): +69.9% vs median (index 1.70), effective cost 53.5
-- `unit.hunter` (ranged, tier A): +59.0% vs median (index 1.59), effective cost 79.0
-- `unit.militia` (infantry, tier A): +65.3% vs median (index 1.65), effective cost 90.0
-- `unit.mercenary` (infantry, tier A): +52.4% vs median (index 1.52), effective cost 119.2
-- `unit.axeman` (infantry, tier A): +43.1% vs median (index 1.43), effective cost 124.2
-- `unit.war_hound` (infantry, tier A): +90.0% vs median (index 1.90), effective cost 82.0
-- `unit.berserker` (infantry, tier A): +108.3% vs median (index 2.08), effective cost 180.0
-- `unit.skirmisher` (ranged, tier A): +62.3% vs median (index 1.62), effective cost 96.0
-- `unit.assassin` (infantry, tier B): +94.4% vs median (index 1.94), effective cost 198.0
+- `unit.rogue` (infantry, tier A): +81.6% vs median (index 1.82), effective cost 88.5
+- `unit.berserker` (infantry, tier B): +78.6% vs median (index 1.79), effective cost 140.2
+- `unit.war_hound` (infantry, tier B): +50.9% vs median (index 1.51), effective cost 69.0
+- `unit.assassin` (infantry, tier C): +64.9% vs median (index 1.65), effective cost 156.0
 
 ### DPS/Cost below median
 
-- `unit.merchant_cog` (naval, tier C): -61.2% vs median (index 0.39), effective cost 176.8
-- `unit.banner_bearer` (support, tier D): -43.2% vs median (index 0.57), effective cost 120.0
+- `unit.merchant_cog` (naval, tier C): -56.8% vs median (index 0.43), effective cost 106.0
 
 ### EHP/Cost above median
 
-- `unit.ironbreaker` (infantry, tier S): +47.5% vs median (index 1.47), effective cost 168.0
-- `unit.war_galley` (naval, tier A): +57.1% vs median (index 1.57), effective cost 217.0
-- `unit.flagship` (naval, tier A): +64.8% vs median (index 1.65), effective cost 382.0
-- `unit.battering_ram` (siege, tier A): +43.4% vs median (index 1.43), effective cost 256.0
-- `unit.turtle_ship` (naval, tier A): +84.1% vs median (index 1.84), effective cost 353.8
-- `unit.ram_ship` (naval, tier A): +43.2% vs median (index 1.43), effective cost 311.2
+- `unit.ram_ship` (naval, tier A): +69.5% vs median (index 1.70), effective cost 190.0
+- `unit.battering_ram` (siege, tier A): +54.5% vs median (index 1.54), effective cost 184.0
+- `unit.flagship` (naval, tier A): +89.5% vs median (index 1.89), effective cost 280.0
+- `unit.royal_guard` (infantry, tier A): +55.3% vs median (index 1.55), effective cost 152.5
+- `unit.war_galley` (naval, tier A): +54.0% vs median (index 1.54), effective cost 160.0
+- `unit.scout_skiff` (naval, tier A): +52.1% vs median (index 1.52), effective cost 81.0
+- `unit.turtle_ship` (naval, tier A): +89.7% vs median (index 1.90), effective cost 248.0
+- `unit.warlord` (cavalry, tier B): +47.3% vs median (index 1.47), effective cost 361.0
+- `unit.merchant_cog` (naval, tier C): +60.9% vs median (index 1.61), effective cost 106.0
 
 ### EHP/Cost below median
 
-- `unit.assassin` (infantry, tier B): -53.6% vs median (index 0.46), effective cost 198.0
-- `unit.scorpion` (siege, tier C): -40.8% vs median (index 0.59), effective cost 219.0
-- `unit.luminarch` (ranged, tier C): -53.4% vs median (index 0.47), effective cost 239.0
-- `unit.sandcaller` (ranged, tier C): -50.9% vs median (index 0.49), effective cost 227.0
-- `unit.archmage` (ranged, tier C): -51.9% vs median (index 0.48), effective cost 407.0
-- `unit.marksman` (ranged, tier D): -57.8% vs median (index 0.42), effective cost 202.0
+- `unit.assassin` (infantry, tier C): -57.5% vs median (index 0.43), effective cost 156.0
+- `unit.scorpion` (siege, tier C): -41.4% vs median (index 0.59), effective cost 160.0
+- `unit.luminarch` (ranged, tier C): -50.3% vs median (index 0.50), effective cost 162.0
+- `unit.sandcaller` (ranged, tier C): -46.3% vs median (index 0.54), effective cost 150.0
+- `unit.marksman` (ranged, tier C): -43.4% vs median (index 0.57), effective cost 134.0
+- `unit.battle_mage` (ranged, tier D): -45.3% vs median (index 0.55), effective cost 155.8
 
 
 ## Unit table (sorted by composite index, highest first)
 
 | Unit | Role | Dmg/Armor | Res cost | Eff. cost | HP | DPS raw | DPS ref | EHP ref | DPS/Cost | EHP/Cost | Index | Tier | Flags |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|:--:|---|
-| `unit.swordsman` | infantry | slash/light | 100 | 116.0 | 110 | 13.33 | 10.80 | 112 | 0.0931 | 0.9646 | 1.37 | S | dps_high |
-| `unit.runebreaker` | infantry | blunt/heavy | 195 | 220.0 | 215 | 19.33 | 18.37 | 236 | 0.0835 | 1.0733 | 1.37 | S | dps_high |
-| `unit.ironbreaker` | infantry | blunt/heavy | 150 | 168.0 | 175 | 13.85 | 13.15 | 192 | 0.0783 | 1.1440 | 1.37 | S | ehp_high |
-| `unit.rogue` | infantry | slash/light | 100 | 112.0 | 75 | 17.65 | 14.29 | 76 | 0.1276 | 0.6812 | 1.35 | A | dps_high |
-| `unit.slinger` | ranged | slash/light | 45 | 53.5 | 45 | 6.67 | 5.40 | 46 | 0.1009 | 0.8556 | 1.34 | A | dps_high |
-| `unit.war_galley` | naval | slash/light | 195 | 217.0 | 260 | 17.39 | 14.09 | 264 | 0.0649 | 1.2188 | 1.29 | A | ehp_high |
-| `unit.hunter` | ranged | pierce/light | 65 | 79.0 | 65 | 9.57 | 7.46 | 66 | 0.0944 | 0.8370 | 1.29 | A | dps_high |
-| `unit.flagship` | naval | slash/light | 350 | 382.0 | 480 | 27.69 | 22.43 | 488 | 0.0587 | 1.2782 | 1.25 | A | ehp_high |
-| `unit.dawnblade` | infantry | slash/medium | 150 | 166.0 | 140 | 16.52 | 13.38 | 141 | 0.0806 | 0.8484 | 1.20 | A | — |
-| `unit.militia` | infantry | slash/light | 80 | 90.0 | 60 | 10.91 | 8.84 | 61 | 0.0982 | 0.6782 | 1.18 | A | dps_high |
-| `unit.battering_ram` | siege | slash/light | 230 | 256.0 | 280 | 18.89 | 15.30 | 285 | 0.0598 | 1.1126 | 1.18 | A | ehp_high |
-| `unit.champion` | infantry | slash/light | 341 | 373.2 | 320 | 34.78 | 28.17 | 326 | 0.0755 | 0.8721 | 1.17 | A | — |
-| `unit.turtle_ship` | naval | blunt/heavy | 324 | 353.8 | 460 | 17.14 | 16.29 | 505 | 0.0460 | 1.4282 | 1.17 | A | ehp_high |
-| `unit.mercenary` | infantry | slash/light | 109 | 119.2 | 85 | 13.33 | 10.80 | 86 | 0.0906 | 0.7251 | 1.17 | A | dps_high |
-| `unit.axeman` | infantry | slash/medium | 111 | 124.2 | 95 | 13.04 | 10.57 | 96 | 0.0850 | 0.7692 | 1.17 | A | dps_high |
-| `unit.scout` | cavalry | slash/light | 100 | 110.0 | 85 | 11.11 | 9.00 | 86 | 0.0818 | 0.7861 | 1.16 | A | — |
-| `unit.war_hound` | infantry | slash/light | 75 | 82.0 | 45 | 11.43 | 9.26 | 46 | 0.1129 | 0.5583 | 1.15 | A | dps_high |
-| `unit.berserker` | infantry | slash/light | 165 | 180.0 | 90 | 27.50 | 22.27 | 92 | 0.1237 | 0.5086 | 1.15 | A | dps_high |
-| `unit.man_at_arms` | infantry | slash/light | 165 | 184.0 | 150 | 16.92 | 13.71 | 153 | 0.0745 | 0.8293 | 1.14 | A | — |
-| `unit.ram_ship` | naval | slash/light | 291 | 311.2 | 340 | 21.33 | 17.28 | 346 | 0.0555 | 1.1112 | 1.14 | A | ehp_high |
-| `unit.skirmisher` | ranged | slash/light | 85 | 96.0 | 60 | 11.43 | 9.26 | 61 | 0.0964 | 0.6358 | 1.13 | A | dps_high |
-| `unit.pikeman` | infantry | slash/light | 105 | 119.0 | 95 | 11.03 | 8.94 | 97 | 0.0751 | 0.8121 | 1.13 | A | — |
-| `unit.spearman` | infantry | slash/light | 100 | 115.0 | 90 | 10.77 | 8.72 | 92 | 0.0759 | 0.7961 | 1.12 | A | — |
-| `unit.scout_skiff` | naval | pierce/light | 112 | 124.5 | 130 | 9.00 | 7.02 | 132 | 0.0564 | 1.0622 | 1.12 | B | — |
-| `unit.knight` | cavalry | slash/light | 259 | 285.8 | 260 | 22.40 | 18.14 | 264 | 0.0635 | 0.9256 | 1.11 | B | — |
-| `unit.dune_lancer` | cavalry | pierce/light | 146 | 164.2 | 125 | 15.65 | 12.21 | 127 | 0.0743 | 0.7742 | 1.10 | B | — |
-| `unit.royal_guard` | infantry | slash/light | 224 | 247.8 | 250 | 17.14 | 13.89 | 254 | 0.0560 | 1.0265 | 1.10 | B | — |
-| `unit.halberdier` | infantry | slash/light | 130 | 146.0 | 105 | 14.07 | 11.40 | 107 | 0.0781 | 0.7316 | 1.09 | B | — |
-| `unit.outrider` | cavalry | slash/light | 118 | 132.5 | 105 | 10.91 | 8.84 | 107 | 0.0667 | 0.8061 | 1.06 | B | — |
-| `unit.cavalry` | cavalry | slash/light | 160 | 180.0 | 140 | 15.00 | 12.15 | 142 | 0.0675 | 0.7912 | 1.06 | B | — |
-| `unit.foot_knight` | infantry | slash/heavy | 209 | 230.8 | 195 | 16.15 | 13.08 | 214 | 0.0567 | 0.9281 | 1.05 | B | — |
-| `unit.paladin` | cavalry | slash/light | 378 | 411.5 | 340 | 30.00 | 24.30 | 346 | 0.0591 | 0.8405 | 1.02 | B | — |
-| `unit.thornstalker` | ranged | pierce/light | 120 | 135.0 | 80 | 13.91 | 10.85 | 81 | 0.0804 | 0.6028 | 1.01 | B | — |
-| `unit.legionnaire` | infantry | slash/heavy | 281 | 309.2 | 235 | 21.60 | 17.50 | 258 | 0.0566 | 0.8346 | 0.99 | B | — |
-| `unit.lancer` | cavalry | slash/light | 205 | 229.0 | 175 | 17.14 | 13.89 | 178 | 0.0606 | 0.7774 | 0.99 | B | — |
-| `unit.warlord` | cavalry | slash/heavy | 450 | 490.0 | 420 | 30.00 | 24.30 | 461 | 0.0496 | 0.9414 | 0.99 | B | — |
-| `unit.templar` | cavalry | slash/heavy | 239 | 262.8 | 215 | 16.80 | 13.61 | 236 | 0.0518 | 0.8987 | 0.99 | B | — |
-| `unit.fire_ship` | naval | slash/light | 232 | 256.5 | 190 | 17.50 | 14.18 | 193 | 0.0553 | 0.7535 | 0.93 | B | — |
-| `unit.assassin` | infantry | slash/light | 180 | 198.0 | 70 | 28.24 | 22.87 | 71 | 0.1155 | 0.3596 | 0.93 | B | dps_high, ehp_low |
-| `unit.cataphract` | cavalry | slash/heavy | 295 | 323.0 | 265 | 17.86 | 14.46 | 291 | 0.0448 | 0.9011 | 0.92 | B | — |
-| `unit.stagrider` | cavalry | pierce/medium | 201 | 225.2 | 155 | 16.80 | 13.10 | 156 | 0.0582 | 0.6923 | 0.92 | B | — |
-| `unit.worker` | worker | slash/light | 50 | 58.0 | 45 | 3.33 | 2.70 | 46 | 0.0466 | 0.7893 | 0.88 | - | — |
-| `unit.priest` | support | magic/light | 95 | 117.0 | 90 | 5.00 | 5.35 | 92 | 0.0457 | 0.7825 | 0.86 | C | — |
-| `unit.healer` | support | slash/light | 50 | 68.0 | 60 | 3.33 | 2.70 | 61 | 0.0397 | 0.8976 | 0.86 | C | — |
-| `unit.alchemist` | ranged | slash/light | 100 | 121.0 | 75 | 8.42 | 6.82 | 76 | 0.0564 | 0.6305 | 0.86 | C | — |
-| `unit.battle_mage` | ranged | slash/light | 135 | 161.0 | 90 | 12.17 | 9.86 | 92 | 0.0612 | 0.5687 | 0.85 | C | — |
-| `unit.bombard` | siege | siege/light | 269 | 304.8 | 155 | 21.18 | 20.33 | 158 | 0.0667 | 0.5174 | 0.85 | C | — |
-| `unit.bombard_galleon` | naval | siege/heavy | 455 | 491.0 | 420 | 18.33 | 17.60 | 461 | 0.0358 | 0.9395 | 0.84 | C | — |
-| `unit.archer` | ranged | slash/light | 85 | 99.0 | 55 | 7.14 | 5.79 | 56 | 0.0584 | 0.5651 | 0.83 | C | — |
-| `unit.monk` | support | blunt/light | 65 | 83.0 | 75 | 3.12 | 2.97 | 76 | 0.0358 | 0.9192 | 0.83 | C | — |
-| `unit.scorpion` | siege | pierce/medium | 195 | 219.0 | 100 | 20.00 | 15.60 | 101 | 0.0712 | 0.4594 | 0.83 | C | ehp_low |
-| `unit.longbowman` | ranged | slash/light | 85 | 104.0 | 50 | 8.50 | 6.88 | 51 | 0.0662 | 0.4891 | 0.82 | C | — |
-| `unit.dragoon` | cavalry | pierce/medium | 311 | 341.2 | 235 | 18.46 | 14.40 | 236 | 0.0422 | 0.6928 | 0.78 | C | — |
-| `unit.crossbowman` | ranged | slash/light | 115 | 133.0 | 65 | 9.47 | 7.67 | 66 | 0.0577 | 0.4972 | 0.77 | C | — |
-| `unit.luminarch` | ranged | magic/light | 215 | 239.0 | 85 | 16.00 | 17.12 | 86 | 0.0716 | 0.3618 | 0.74 | C | ehp_low |
-| `unit.ballista_galley` | naval | pierce/medium | 299 | 326.8 | 230 | 15.00 | 11.70 | 231 | 0.0358 | 0.7081 | 0.73 | C | — |
-| `unit.fire_thrower` | siege | slash/light | 235 | 260.0 | 140 | 14.67 | 11.88 | 142 | 0.0457 | 0.5478 | 0.72 | C | — |
-| `unit.merchant_cog` | naval | blunt/light | 159 | 176.8 | 180 | 4.29 | 4.07 | 183 | 0.0230 | 1.0360 | 0.71 | C | dps_low |
-| `unit.ballista` | siege | slash/light | 250 | 280.0 | 130 | 17.19 | 13.92 | 132 | 0.0497 | 0.4723 | 0.70 | C | — |
-| `unit.horse_archer` | cavalry | slash/light | 135 | 152.0 | 75 | 8.46 | 6.85 | 76 | 0.0451 | 0.5019 | 0.69 | C | — |
-| `unit.sandcaller` | ranged | fire/light | 205 | 227.0 | 85 | 14.48 | 13.32 | 86 | 0.0587 | 0.3809 | 0.68 | C | ehp_low |
-| `unit.war_priest` | support | blunt/medium | 190 | 211.0 | 110 | 9.23 | 8.77 | 111 | 0.0416 | 0.5245 | 0.68 | C | — |
-| `unit.archmage` | ranged | magic/ethereal | 375 | 407.0 | 115 | 21.25 | 22.74 | 152 | 0.0559 | 0.3735 | 0.66 | C | ehp_low |
-| `unit.catapult` | siege | slash/light | 260 | 288.0 | 160 | 12.86 | 10.41 | 163 | 0.0362 | 0.5651 | 0.65 | C | — |
-| `unit.banner_bearer` | support | slash/light | 105 | 120.0 | 70 | 5.00 | 4.05 | 71 | 0.0337 | 0.5934 | 0.65 | D | dps_low |
-| `unit.marksman` | ranged | slash/light | 180 | 202.0 | 65 | 14.29 | 11.57 | 66 | 0.0573 | 0.3273 | 0.63 | D | ehp_low |
-| `unit.trebuchet` | siege | slash/light | 340 | 374.0 | 180 | 16.67 | 13.50 | 183 | 0.0361 | 0.4896 | 0.61 | D | — |
-| `unit.fishing_boat` | worker | slash/light | 90 | 102.0 | 110 | 0.00 | 0.00 | 112 | 0.0000 | 1.0970 | 0.00 | - | — |
+| `unit.ram_ship` | naval | slash/light | 170 | 190.0 | 340 | 21.33 | 17.28 | 346 | 0.0909 | 1.8204 | 1.29 | A | ehp_high |
+| `unit.battering_ram` | siege | siege/light | 160 | 184.0 | 300 | 18.89 | 18.13 | 305 | 0.0986 | 1.6586 | 1.28 | A | ehp_high |
+| `unit.flagship` | naval | slash/light | 250 | 280.0 | 560 | 27.69 | 22.43 | 570 | 0.0801 | 2.0345 | 1.28 | A | ehp_high |
+| `unit.royal_guard` | infantry | slash/light | 132 | 152.5 | 250 | 17.14 | 13.89 | 254 | 0.0911 | 1.6676 | 1.24 | A | ehp_high |
+| `unit.champion` | infantry | slash/light | 200 | 228.0 | 300 | 31.30 | 25.36 | 305 | 0.1112 | 1.3385 | 1.23 | A | — |
+| `unit.runebreaker` | infantry | blunt/heavy | 149 | 170.8 | 215 | 19.33 | 18.37 | 236 | 0.1076 | 1.3829 | 1.23 | A | — |
+| `unit.war_galley` | naval | slash/light | 140 | 160.0 | 260 | 17.39 | 14.09 | 264 | 0.0880 | 1.6530 | 1.21 | A | ehp_high |
+| `unit.ironbreaker` | infantry | blunt/heavy | 116 | 132.2 | 175 | 13.85 | 13.15 | 192 | 0.0995 | 1.4533 | 1.21 | A | — |
+| `unit.paladin` | cavalry | slash/light | 208 | 235.5 | 340 | 28.33 | 22.95 | 346 | 0.0975 | 1.4686 | 1.20 | A | — |
+| `unit.scout_skiff` | naval | pierce/light | 70 | 81.0 | 130 | 9.00 | 7.02 | 132 | 0.0867 | 1.6326 | 1.19 | A | ehp_high |
+| `unit.scout` | cavalry | slash/light | 62 | 74.5 | 85 | 11.11 | 9.00 | 86 | 0.1208 | 1.1606 | 1.19 | A | — |
+| `unit.rogue` | infantry | slash/light | 78 | 88.5 | 75 | 17.65 | 14.29 | 76 | 0.1615 | 0.8621 | 1.19 | A | dps_high |
+| `unit.halberdier` | infantry | slash/light | 86 | 102.2 | 115 | 14.81 | 12.00 | 117 | 0.1174 | 1.1441 | 1.16 | A | — |
+| `unit.turtle_ship` | naval | blunt/heavy | 220 | 248.0 | 460 | 17.14 | 16.29 | 505 | 0.0657 | 2.0371 | 1.16 | A | ehp_high |
+| `unit.dawnblade` | infantry | slash/medium | 106 | 120.2 | 140 | 16.52 | 13.38 | 141 | 0.1113 | 1.1712 | 1.15 | A | — |
+| `unit.dune_lancer` | cavalry | pierce/light | 96 | 110.2 | 125 | 15.65 | 12.21 | 127 | 0.1107 | 1.1534 | 1.14 | A | — |
+| `unit.hunter` | ranged | pierce/light | 51 | 63.2 | 65 | 9.57 | 7.46 | 66 | 0.1180 | 1.0454 | 1.12 | B | — |
+| `unit.mercenary` | infantry | slash/light | 78 | 87.5 | 85 | 13.33 | 10.80 | 86 | 0.1234 | 0.9882 | 1.11 | B | — |
+| `unit.axeman` | infantry | slash/medium | 80 | 92.0 | 95 | 13.04 | 10.57 | 96 | 0.1148 | 1.0388 | 1.10 | B | — |
+| `unit.knight` | cavalry | slash/light | 175 | 197.0 | 260 | 20.80 | 16.85 | 264 | 0.0855 | 1.3426 | 1.08 | B | — |
+| `unit.outrider` | cavalry | slash/light | 79 | 91.8 | 105 | 10.91 | 8.84 | 107 | 0.0963 | 1.1642 | 1.06 | B | — |
+| `unit.spearman` | infantry | slash/light | 64 | 76.8 | 85 | 9.23 | 7.48 | 86 | 0.0974 | 1.1266 | 1.05 | B | — |
+| `unit.pikeman` | infantry | slash/light | 75 | 89.0 | 100 | 10.34 | 8.38 | 102 | 0.0941 | 1.1430 | 1.04 | B | — |
+| `unit.warlord` | cavalry | slash/heavy | 325 | 361.0 | 520 | 30.00 | 24.30 | 571 | 0.0673 | 1.5820 | 1.04 | B | ehp_high |
+| `unit.foot_knight` | infantry | slash/heavy | 145 | 164.0 | 190 | 16.92 | 13.71 | 209 | 0.0836 | 1.2724 | 1.04 | B | — |
+| `unit.man_at_arms` | infantry | slash/light | 119 | 133.8 | 150 | 15.38 | 12.46 | 153 | 0.0932 | 1.1408 | 1.04 | B | — |
+| `unit.lancer` | cavalry | slash/light | 132 | 152.5 | 175 | 17.14 | 13.89 | 178 | 0.0911 | 1.1673 | 1.04 | B | — |
+| `unit.legionnaire` | infantry | slash/heavy | 178 | 201.5 | 230 | 20.80 | 16.85 | 253 | 0.0836 | 1.2536 | 1.03 | B | — |
+| `unit.berserker` | infantry | slash/light | 126 | 140.2 | 90 | 27.50 | 22.27 | 92 | 0.1588 | 0.6528 | 1.02 | B | dps_high |
+| `unit.stagrider` | cavalry | pierce/medium | 122 | 141.5 | 155 | 16.80 | 13.10 | 156 | 0.0926 | 1.1020 | 1.01 | B | — |
+| `unit.dragoon` | cavalry | pierce/medium | 159 | 183.8 | 235 | 18.46 | 14.40 | 236 | 0.0784 | 1.2866 | 1.01 | B | — |
+| `unit.templar` | cavalry | slash/heavy | 159 | 178.8 | 215 | 16.80 | 13.61 | 236 | 0.0761 | 1.3210 | 1.01 | B | — |
+| `unit.thornstalker` | ranged | pierce/light | 80 | 94.0 | 80 | 13.91 | 10.85 | 81 | 0.1154 | 0.8657 | 1.00 | B | — |
+| `unit.fire_ship` | naval | slash/light | 145 | 167.0 | 190 | 17.50 | 14.18 | 193 | 0.0849 | 1.1574 | 1.00 | B | — |
+| `unit.swordsman` | infantry | slash/light | 96 | 109.2 | 110 | 12.50 | 10.12 | 112 | 0.0927 | 1.0242 | 0.98 | B | — |
+| `unit.cataphract` | cavalry | slash/heavy | 191 | 215.2 | 265 | 17.86 | 14.46 | 291 | 0.0672 | 1.3521 | 0.96 | B | — |
+| `unit.war_hound` | infantry | slash/light | 60 | 69.0 | 45 | 11.43 | 9.26 | 46 | 0.1342 | 0.6634 | 0.95 | B | dps_high |
+| `unit.bombard_galleon` | naval | siege/heavy | 280 | 312.0 | 420 | 18.33 | 17.60 | 461 | 0.0564 | 1.4785 | 0.92 | B | — |
+| `unit.slinger` | ranged | slash/light | 46 | 55.2 | 45 | 6.67 | 5.40 | 46 | 0.0977 | 0.8285 | 0.90 | B | — |
+| `unit.cavalry` | cavalry | slash/light | 135 | 151.0 | 140 | 15.00 | 12.15 | 142 | 0.0805 | 0.9432 | 0.88 | C | — |
+| `unit.healer` | support | slash/light | 49 | 63.8 | 70 | 5.33 | 4.32 | 71 | 0.0678 | 1.1170 | 0.87 | C | — |
+| `unit.skirmisher` | ranged | pierce/light | 68 | 77.5 | 60 | 9.52 | 7.43 | 61 | 0.0959 | 0.7876 | 0.87 | C | — |
+| `unit.fire_thrower` | siege | fire/light | 140 | 162.0 | 140 | 14.67 | 13.49 | 142 | 0.0833 | 0.8791 | 0.86 | C | — |
+| `unit.ballista_galley` | naval | pierce/medium | 175 | 201.0 | 230 | 15.00 | 11.70 | 231 | 0.0582 | 1.1512 | 0.82 | C | — |
+| `unit.assassin` | infantry | slash/light | 140 | 156.0 | 70 | 28.24 | 22.87 | 71 | 0.1466 | 0.4565 | 0.82 | C | dps_high, ehp_low |
+| `unit.merchant_cog` | naval | blunt/light | 90 | 106.0 | 180 | 4.29 | 4.07 | 183 | 0.0384 | 1.7274 | 0.82 | C | dps_low, ehp_high |
+| `unit.ballista` | siege | siege/light | 160 | 184.0 | 130 | 17.19 | 16.50 | 132 | 0.0897 | 0.7187 | 0.81 | C | — |
+| `unit.archmage` | ranged | magic/ethereal | 202 | 232.5 | 115 | 21.25 | 22.74 | 152 | 0.0978 | 0.6538 | 0.80 | C | — |
+| `unit.banner_bearer` | support | slash/light | 68 | 80.5 | 75 | 6.67 | 5.40 | 76 | 0.0671 | 0.9478 | 0.80 | C | — |
+| `unit.monk` | support | blunt/light | 70 | 88.0 | 80 | 6.25 | 5.94 | 81 | 0.0675 | 0.9248 | 0.79 | C | — |
+| `unit.scorpion` | siege | pierce/medium | 140 | 160.0 | 100 | 20.00 | 15.60 | 101 | 0.0975 | 0.6288 | 0.79 | C | ehp_low |
+| `unit.militia` | infantry | slash/light | 80 | 91.0 | 60 | 10.00 | 8.10 | 61 | 0.0890 | 0.6707 | 0.78 | C | — |
+| `unit.priest` | support | magic/light | 85 | 104.0 | 90 | 6.25 | 6.69 | 92 | 0.0643 | 0.8803 | 0.76 | C | — |
+| `unit.luminarch` | ranged | magic/light | 140 | 162.0 | 85 | 16.00 | 17.12 | 86 | 0.1057 | 0.5337 | 0.75 | C | ehp_low |
+| `unit.war_priest` | support | blunt/medium | 114 | 132.8 | 110 | 9.23 | 8.77 | 111 | 0.0661 | 0.8336 | 0.75 | C | — |
+| `unit.trebuchet` | siege | siege/light | 220 | 252.0 | 200 | 17.71 | 17.00 | 203 | 0.0675 | 0.8073 | 0.74 | C | — |
+| `unit.bombard` | siege | siege/light | 220 | 252.0 | 165 | 21.18 | 20.33 | 168 | 0.0807 | 0.6661 | 0.74 | C | — |
+| `unit.sandcaller` | ranged | fire/light | 130 | 150.0 | 85 | 14.48 | 13.32 | 86 | 0.0888 | 0.5764 | 0.72 | C | ehp_low |
+| `unit.catapult` | siege | siege/light | 180 | 206.0 | 170 | 12.86 | 12.34 | 173 | 0.0599 | 0.8395 | 0.71 | C | — |
+| `unit.crossbowman` | ranged | pierce/light | 85 | 99.0 | 70 | 8.42 | 6.57 | 71 | 0.0663 | 0.7193 | 0.69 | C | — |
+| `unit.marksman` | ranged | pierce/light | 115 | 134.0 | 80 | 13.33 | 10.40 | 81 | 0.0776 | 0.6073 | 0.69 | C | ehp_low |
+| `unit.archer` | ranged | pierce/light | 70 | 82.0 | 55 | 7.14 | 5.57 | 56 | 0.0679 | 0.6823 | 0.68 | C | — |
+| `unit.longbowman` | ranged | pierce/light | 85 | 100.0 | 65 | 8.50 | 6.63 | 66 | 0.0663 | 0.6612 | 0.67 | C | — |
+| `unit.horse_archer` | cavalry | slash/light | 100 | 115.0 | 75 | 8.46 | 6.85 | 76 | 0.0596 | 0.6634 | 0.63 | D | — |
+| `unit.alchemist` | ranged | slash/light | 100 | 118.0 | 75 | 8.42 | 6.82 | 76 | 0.0578 | 0.6466 | 0.61 | D | — |
+| `unit.battle_mage` | ranged | slash/light | 134 | 155.8 | 90 | 12.17 | 9.86 | 92 | 0.0633 | 0.5878 | 0.61 | D | ehp_low |
+| `unit.worker` | worker | slash/light | 50 | 58.0 | 45 | 3.33 | 2.70 | 46 | 0.0466 | 0.7893 | 0.61 | - | — |
+| `unit.fishing_boat` | worker | slash/light | 50 | 61.0 | 110 | 0.00 | 0.00 | 112 | 0.0000 | 1.8344 | 0.00 | - | — |
+| `unit.transport_ship` | naval | blunt/light | 95 | 111.0 | 240 | 0.00 | 0.00 | 244 | 0.0000 | 2.1995 | 0.00 | - | — |
 
 ## Per-role medians
 
 | Role | Units | Median DPS/Cost | Median EHP/Cost | Median composite |
 |---|---:|---:|---:|---:|
-| cavalry | 13 | 0.0591 | 0.7912 | 0.2171 |
-| infantry | 19 | 0.0806 | 0.8121 | 0.2510 |
-| naval | 9 | 0.0553 | 1.0622 | 0.2447 |
-| ranged | 13 | 0.0612 | 0.5651 | 0.1817 |
-| siege | 7 | 0.0497 | 0.5174 | 0.1582 |
-| support | 5 | 0.0397 | 0.7825 | 0.1813 |
-| worker | 2 | 0.0233 | 0.9431 | 0.0958 |
+| cavalry | 13 | 0.0855 | 1.1673 | 0.3260 |
+| infantry | 19 | 0.1076 | 1.1408 | 0.3313 |
+| naval | 10 | 0.0729 | 1.6902 | 0.3396 |
+| ranged | 13 | 0.0888 | 0.6612 | 0.2263 |
+| siege | 7 | 0.0833 | 0.8073 | 0.2476 |
+| support | 5 | 0.0671 | 0.9248 | 0.2498 |
+| worker | 2 | 0.0233 | 1.3118 | 0.0958 |
 
 ## Interpretation & limitations
 

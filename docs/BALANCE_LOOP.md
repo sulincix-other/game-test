@@ -1,136 +1,203 @@
-# Balance Loop — Age Costs, Unit Cost Outliers, AI Pacing & Town Center
+# Balance Loop — 4× Maps, 69-Unit Roster & AI Pacing (baseline `9b09161`)
 
-Deterministic headless balance loop for Bannerfall skirmish: every round boots the real
-`SkirmishWorld` on the 64×58 Test Valley map (authored and seeded layouts) with AI controlling
-every slot, ticks `world.advance(0.1)` and records age timings, economy flow, army/building/tech
-counts and winners. Unit cost-efficiency comes from `tools/balance_simulator.gd`
+Deterministic headless balance loop for Bannerfall skirmish. Every round boots the real
+`SkirmishWorld` on the expanded 4× battlefield presets with AI controlling every slot, ticks
+`world.advance(0.1)` and records age timings, economy flow, army/building/tech counts and
+winners. Unit cost-efficiency comes from `tools/balance_simulator.gd`
 (`docs/BALANCE_REPORT.md`).
 
+- Baseline commit: **`9b09161`** (includes COMMAND-LAYER, LOBBY/RELEASE/SECURITY,
+  VISUAL-FIX-UI/WORLD/HUD, AI-RECOVERY, ECONOMY-TIERS-GARRISON and the 4×/10-map expansion).
 - Runner: `tools/run_balance_loop.gd` → `tools/balance_match_simulator.gd`
 - Latest raw snapshot: `docs/balance_loop_latest.json` / `docs/balance_loop_latest.md`
-- Unit report: `docs/BALANCE_REPORT.md` (68 units, regenerated with `--write-report`)
+- Unit report: `docs/BALANCE_REPORT.md` (69 units, 66-unit combat pool, regenerated with
+  `--write-report` on `9b09161`)
 - Targets encoded in `BalanceMatchSimulator.evaluate_targets()`, guarded by
   `tests/unit/test_balance_loop.gd`
 
-## Targets (current)
+## Current content / map facts (replaces stale pre-4× numbers)
+
+- **Maps:** expanded presets are `duel` 144×132 m, `four` 180×164 m, `six` 220×200 m,
+  `eight` 272×248 m, `huge` 352×324 m (ground = playable; ~4× area over the legacy 64×58
+  Test Valley). **10 map archetypes** exist (`mainland`, `ponds`, `island`, `sea`, `oasis`,
+  `highlands`, `riverlands`, `twin_lakes`, `badlands`, `marshlands`). The default batch uses
+  the authored 144×132 Test Valley and generated `mainland` duel/four layouts only; the
+  other 9 archetypes are not covered by this batch yet.
+- **Roster:** **69 units** (13 cavalry, 19 infantry, 10 naval, 13 ranged, 7 siege,
+  5 support, 2 worker), **46 building definitions** (30 flagged buildable; 16 upgrade-only /
+  tier / gate variants), **22 technologies**, 4 ages.
+- **Non-combat entries:** `unit.worker` + `unit.fishing_boat` (role `worker`) and the new
+  unarmed `unit.transport_ship` (role `naval`, tag `transport`, 0 attack) are listed in
+  `BALANCE_REPORT.md` for reference but excluded from the combat median pool → **66-unit
+  combat pool** (was 66 of 68 before the transport; the pool size is unchanged).
+- **AI constants (current `scripts/ai/skirmish_ai_controller.gd`):** `MAX_WORKERS = 6`,
+  `TARGET_WORKERS = 4`, `MIN_ATTACK_ARMY = 5`, `ARMY_GOAL_DURING_SAVE = 6`,
+  `ATTACK_INTERVAL_SECONDS = 4.0`, `TOWN_CENTER_ASSAULT_SECONDS = 360`,
+  `TOWN_CENTER_ASSAULT_MIN_FIGHTERS = 8`, `DRILL_OPENING_DELAY_SECONDS = 140`,
+  hero release at 180 s / Feudal / 3 escorts. Build plan starts Resource Camp → Barracks →
+  Blacksmith → Farm → Field → Market → Archery Range → Stable → Workshop → Dock → late tier-2
+  structures; production tier upgrades and garrison/command-layer actions exist in world/AI
+  hooks.
+- **AI roster/tech parity:** `RESEARCH_PRIORITY` covers **15/22 technologies**; 7 are not
+  researched by the AI (`tech.armored_transports`, `tech.arms_mastery`, `tech.chain_mail`,
+  `tech.engineering_corps`, `tech.hunting_tactics`, `tech.imperial_administration`,
+  `tech.reinforced_transports`). `_should_take_saving_research()` is defined but currently
+  unused. `unit.transport_ship` is not in `WARSHIP_IDS`/AI embark logic; garrison-alarm and
+  command-layer orders (formation/patrol/queued orders) are not exercised by the balance AI.
+- **Age costs (current `data/ages/*.tres`, food-priced):**
+  weighted = wood ×1.0 + stone ×1.25 + food ×1.25 + gold ×2.0.
+
+| Age | W/S/G/F cost | Research | Weighted |
+|---|---|---:|---:|
+| Outpost | 0/0/0/0 | 5 s | 0 |
+| Feudal | 0/0/0/250 | 45 s | 312.5 |
+| Castle | 0/0/70/180 | 48 s | 365.0 |
+| Imperial | 0/0/180/240 | 65 s | 660.0 |
+
+  All ages are hosted at a completed `building.town_center`; Castle requires
+  `building.barracks` + `building.blacksmith`, Imperial adds `building.workshop`. The old
+  wood-priced table (170w/30s, 110w/50g, 180w/90g; weighted 207.5 → 372.5 → 652.5) in the
+  previous revision of this document was stale; `tests/unit/test_balance_loop.gd` now
+  asserts the current food-priced costs.
+
+## Targets (unchanged, not weakened)
 
 | Target | Window / rule | Evaluation |
 |---|---|---|
-| Feudal Age | 2:00–5:00 | median across all player runs (must be reached) |
+| Feudal Age | 2:00–5:00 | median of reached player runs must be inside the window (reached count reported; contract asks every player) |
 | Castle Age | ≤ 8:00 in most runs | median ≤ 8:00 and strict majority of player runs ≤ 8:00 |
 | Imperial Age | reachable | at least one player reaches Imperial |
-| Match end | 8:00–12:00 | median of finished matches; **all** scenarios must finish (no 18:00 stalls) |
+| Match end | 8:00–12:00 | median of finished matches; **all** scenarios must finish (no 18:00 stalls / wall cap) |
 | Snowball guard | first Feudal ≥ 2:00 | plus weighted age costs strictly escalating from free Outpost |
 | Unit efficiency | composite within ±40% | zero composite outliers in the 66-unit combat pool |
 
-## Ages (`data/ages/*.tres`)
+## Latest measured round (baseline `9b09161`, 4× maps, 69 units)
 
-Costs are W/S/G (weighted = wood ×1.0 + stone ×1.25 + gold ×2.0). Every age now has
-`host_building_id = building.town_center`; the Campfire is a separate Outpost structure
-(prerequisite: completed Town Center) and is no longer an age host.
+Command (default per-scenario wall cap 180 s):
 
-| Age | Before (W/S/G, time) | Final (W/S/G, time) | Weighted before → final |
-|---|---|---|---:|
-| Outpost | 0/0/0, 5 s (unused) | 0/0/0, 5 s | 0 → 0 |
-| Feudal | 80/40/0, 14 s | **170/30/0, 42 s** | 130 → 207.5 |
-| Castle | 120/80/40, 20 s | **110/50/100, 38 s** | 300 → 372.5 |
-| Imperial | 150/100/80, 28 s | **180/90/180, 50 s** | 435 → 652.5 |
+```bash
+/home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --script res://tools/run_balance_loop.gd -- \
+  --write-report --out=res://docs/balance_loop_latest.json --md=res://docs/balance_loop_latest.md
+```
 
-Required buildings, unlock lists, perks and population bonuses were preserved (Outpost now also
-unlocks `building.town_center` first in its building list). Ages were tuned together with AI pacing
-so Feudal stays gold-free, Castle's Blacksmith gate arrives before 8:00, and Imperial is reachable
-in long matches.
+Result: **909.3 s batch wall time (912 s shell elapsed)**, 5 scenarios, **0/5 finished** —
+every scenario hit the 180 s wall-clock guard (`aborted_wall_cap: true`), so no winner or
+match-end duration exists for this round. No script/parse errors or warnings in the log.
 
-## Unit cost tuning (15 composite outliers → 0)
+| Scenario | Map | Mode | Sim duration | Wall | Ended | Winner | Feudal | Castle | Imperial |
+|---|---|---|---:|---:|:--:|---|---|---|---|
+| duel_authored_mirror | authored/mainland 144×132 | ffa | 7:05 | 186.6 s | wall cap | — | 4:53–6:20 | — | — |
+| duel_seed101_mirror | duel#101/mainland 144×132 | ffa | 8:50 | 180.5 s | wall cap | — | 5:18–6:32 | — | — |
+| duel_seed202_nations | duel#202/mainland 144×132 | ffa | 9:10 | 180.6 s | wall cap | — | 5:02–7:10 | — | — |
+| four_seed7_ffa | four#7/mainland 180×164 | ffa | 5:45 | 180.4 s | wall cap | — | 3:03–4:03 | — | — |
+| four_seed11_2v2 | four#11/mainland 180×164 | two_teams | 10:10 | 180.6 s | wall cap | — | 4:52–5:28 | — | — |
 
-Only `wood/stone/gold/food` costs in `data/units/*.tres` changed; combat stats and IDs untouched.
-Costs are W/S/G/F (before → after):
+Aggregate (14 player runs): **Feudal 11/14 reached**, median **5:03** (303 s), mean 315 s,
+range 3:03–7:10; **Castle 0/14**, **Imperial 0/14**; match duration median 0:00 (0/5
+finished); first Feudal **3:03**; age costs escalating; **target check FAIL (1/5)** —
+only the Snowball guard passes.
 
-| Unit | Before | After | Unit | Before | After |
-|---|---|---|---|---|---|
-| `unit.ram_ship` | 80/0/30/15 | 150/0/55/25 | `unit.longbowman` | 55/0/40/0 | 35/0/25/0 |
-| `unit.scout` | 40/0/15/0 | 60/0/20/0 | `unit.battle_mage` | 90/0/80/0 | 45/0/45/0 |
-| `unit.berserker` | 55/0/30/0 | 75/0/45/0 | `unit.alchemist` | 70/0/60/0 | 40/0/30/0 |
-| `unit.axeman` | 45/0/15/5 | 65/0/20/5 | `unit.healer` | 40/0/40/0 | 20/0/15/0 |
-| `unit.skirmisher` | 30/0/15/0 | 45/0/20/0 | `unit.priest` | 80/0/70/0 | 35/0/30/0 |
-| `unit.militia` | 40/0/10/0 | 50/0/15/0 | `unit.monk` | 60/0/50/0 | 25/0/20/0 |
-| `unit.mercenary` | 45/0/15/10 | 50/0/20/15 | `unit.bombard` | 150/0/115/20 | 100/0/75/15 |
-| `unit.war_hound` | 20/0/20/0 | 25/0/25/0 | | | |
+Player/economy observations:
 
-`docs/BALANCE_REPORT.md`: 68 units simulated (66-unit combat pool), composite median **0.2187**,
-tiers S=3 / A=20 / B=18 / C=22 / D=3, **0 composite outliers** above +40% or below −40%.
+- All 14 player runs completed **0 technologies** and **0 building upgrades**, and only
+  3–5 buildings (TC + early core + Farm/Field), with 2–16 units trained and 1–13 lost.
+  Peak pop 3–12 / cap 17–39; peak army value 80–480.
+- Food is the binding resource: gained wood/stone/gold/food per run up to 480/384/290/610,
+  while spent food reached 94–679 (Aurelith Workers cost 15 wood + 35 food; Feudal 250 food;
+  Castle 180 food; many army units also cost food). This is consistent with the measured
+  Feudal delay and zero Castle progression, not a logging anomaly (starting stock 100
+  explains small spent>gained deltas on stone/food).
+- A pre-run `--quick` harness check (2 duels, 240 s cap) took 496 s wall and reached 9:00 /
+  11:05 simulated with Feudal 4:53–6:32 and 0 Castle, matching the full-run behaviour.
 
-## Town Center / Campfire split & AI migration
+### Timing / timeout note for 4× maps
 
-Data/registry:
-- New `data/buildings/town_center.tres`: `building.town_center`, Town Center, 1600 HP, 4.8×4.8
-  footprint, 350w/120s, +15 pop, wood/stone/gold/food drop-off, trains Workers, vision 15;
-  `SkirmishContentRegistry.ROOT_BUILDING_ID = building.town_center` (36 registry buildings,
-  28 directly buildable).
-- `data/buildings/campfire.tres` repurposed: Outpost support post (requires completed Town Center),
-  260 HP, 50w/12s, no pop/drop-off/train, heal 3.0/s aura, vision 14.
-- World start/victory patch landed by lead in `skirmish_world.gd` (spawns Town Center as heart and
-  legacy victory building); repairs the `UnitState.apply_damage` sub-epsilon clamp bug that could
-  leave 0-HP targets alive (fixed in `scripts/domain/entities/unit_state.gd`).
+On clean `9b09161`, the headless balance loop runs at roughly **0.3–0.5 s wall per
+simulated second** on the 4× presets (the legacy 64×58 batch took 86.5 s for all 5
+scenarios; this batch caps each scenario at 180 s wall and still takes ~15 min). A full
+18:00 (1080 s) simulation would need roughly 5–8 minutes wall per scenario at this rate.
+`DEFAULT_WALL_CAP_SECONDS = 180.0` and `--wall-cap=<sec>` keep the batch bounded; wall-cap
+aborts are recorded as `aborted_wall_cap` and shown as `wall cap` in the report, and count
+as unfinished for the match-end target. No gameplay 18:00 stall was observed — the loop
+simply cannot reach 18:00 within the bounded wall time on this pre-PERF-4X commit.
 
-AI (`scripts/ai/skirmish_ai_controller.gd`) now treats the Town Center as its heart:
-- `_get_own_town_center`, `_try_rebuild_town_center`, `_get_own_town_center_position`,
-  `_can_assault_town_center`; all heart checks use `building.town_center`; workers train from TC.
-- `BUILD_PLAN`: Resource Camp → Barracks → Blacksmith/Workshop early; optional single late Campfire
-  after Monastery (healing/vision post) never blocks required buildings.
-- Saves for required buildings and next age (holds optional spending/worker-spec fees/drills/ships);
-  rebuilds a lost Town Center before any optional spend; campfire/TC rebuild hold.
-- Assault gate: `TOWN_CENTER_ASSAULT_SECONDS = 420`, `TOWN_CENTER_ASSAULT_MIN_FIGHTERS = 8`;
-  post-gate targets workers → military → buildings; naval ships avoid early TC rush.
-- Attack execution: land fighters farther than 8 m from a building target receive a routed
-  `request_move` first; a stalled target (no movement and no damage between attack steps) is
-  re-routed with the land-route planner (fixes lake/river stalemates); a single surviving fighter
-  still commits when the AI has no Town Center or no workers (endgame cleanup).
-- One Castle-or-later research is allowed while saving for the next age (avoids tech starvation).
+## Diagnosis and minimal proposed fixes (not applied)
 
-## Final measured round (64×58 Test Valley, 5 scenarios)
+No data/stat/AI files were changed in this pass (only balance tooling/tests/report/docs).
 
-Command: `tools/run_balance_loop.gd --write-report --out=res://docs/balance_loop_latest.json --md=res://docs/balance_loop_latest.md`.
-Wall time 86.5 s; **5/5 scenarios finished**.
+1. **Feudal too slow (FAIL).** Duels finish Feudal at 4:53–7:10 and the median is 5:03
+   (> 5:00); 3 four-player slots never reached Feudal before their truncated run ended.
+   Root cause is food stacking in the opening: 250 food Feudal + 45 s research, a 6-worker
+   goal with nation food-priced Workers (Aurelith 35 food each), and `AGE_START_SECONDS = 14`
+   allowing early Worker/army food spend before age saving starts. Minimal options to test:
+   reduce `data/ages/feudal.tres` food cost (e.g. 250 → ~170–180) or research time (45 → ~30 s),
+   **or** make the AI start preserving the Feudal food reserve from t=0 and delay the 5th/6th
+   food-priced Worker until Feudal is started. Re-run the loop after choosing one.
+2. **Castle never reached (FAIL).** 0/14 runs reached Castle even when simulated to
+   9:10–11:05 (quick check). Evidence in `skirmish_ai_controller.gd`:
+   `_try_train_units()` lets `army_under_goal` (fighters < `ARMY_GOAL_DURING_SAVE = 6`,
+   permanently true once `_is_post_outpost()`) bypass `_can_spend_preserving_age()`; every
+   combat loss/replacement can therefore drain the 180 food + 70 gold Castle bank. Extra
+   Workers (35 food each) and wood-cost units also compete before Barracks+Blacksmith/Workshop
+   are secured (`CORE_ECONOMY_GATE_IDS` only gates Workshop/Farm/Field). Minimal proposed AI
+   patch: once the next age has required buildings pending/saving, require `reserve_ok` for
+   food/gold-cost units (remove the `army_under_goal` bypass beyond Outpost/early Feudal),
+   skip extra Workers while saving for the next age, and add Barracks/Blacksmith to the
+   wood-gated core set. Verify with a quick duel before a full loop.
+3. **Zero techs / tier upgrades / Castle-tier army (parity).** `RESEARCH_PRIORITY` has
+   15/22 techs (7 missing listed above) and `_should_take_saving_research()` is dead code;
+   the AI also never reached Castle/Feudal tech window in these runs. After fixing (1)/(2),
+   wire `_should_take_saving_research()` into `_try_research()` and add the missing 7 techs
+   to the priority list; verify at least 1–4 researches and a Veteran tier upgrade in a
+   future loop.
+4. **Match-end/winners not measurable at bounded wall time.** The pre-PERF-4X world tick is
+   too slow on 4× maps to reach 18:00 within 180 s/scenario. Keep 180 s default as a guard;
+   rerun after PERF-4X lands (or raise `--wall-cap` for a dedicated long run) to obtain real
+   winners and match-end medians. Do not treat the 0/5 finishes as a balance pass.
 
-| Scenario | Duration | Winner | Feudal | Castle | Imperial |
-|---|---|---:|---|---|---|
-| duel_authored_mirror | 11:01 | P2 Aurelith (T2, castle) | 2:45–3:19 | 6:50 | — |
-| duel_seed101_mirror | 10:17 | P1 Aurelith (T1, imperial) | 2:45–3:22 | 5:25 | 7:51 |
-| duel_seed202_nations | 12:24 | P2 Ironvale (T2, feudal) | 2:46–3:07 | 6:01 | — |
-| four_seed7_ffa | 14:27 | P2 Ironvale (T2, castle) | 2:00–3:04 | 5:01–6:50 | 7:42 |
-| four_seed11_2v2 | 11:46 | P2 Ironvale (T2, feudal) | 2:40–3:17 | 5:35–7:47 | — |
+## Tooling refresh in this pass
 
-Aggregate: Feudal 14/14, median **2:48** (167.8 s), range 2:00–3:22; Castle 9/14 (median **6:04**,
-range 5:01–7:47, all 9 reached within 8:00); Imperial 2/14 (median **7:46**); match duration median
-**11:46** (706 s), mean 11:59; first Feudal **2:00**; overall target check **PASS (5/5)**.
+- `tools/balance_simulator.gd`: excludes non-combat entries from the combat pool by role
+  (`worker`), excluded tags (`transport`) or zero attack damage; report method/summary text
+  states 3 excluded entries (69 simulated / 66 combat pool); `BALANCE_REPORT.md` regenerated.
+- `tools/balance_match_simulator.gd`: docstring updated to 4× presets/mainland; scenarios
+  carry explicit `map_type_id`; map metadata records `map_type_id`, `ground_size`,
+  `playable_size`, `spawn_count`; `DEFAULT_WALL_CAP_SECONDS = 180`; per-scenario progress
+  line; Markdown overview gains `Wall`, `wall cap` ended state and `map/archetype/size`
+  labels. Targets and 18:00 simulation cap unchanged.
+- `tools/run_balance_loop.gd`: `--wall-cap=<sec>` option (and usage doc).
+- `tests/unit/test_balance_loop.gd`: age-cost fixtures updated to current food-priced
+  costs (312.5 / 365 / 660), scenario map-size/archetype checks, map/size/wall-cap
+  Markdown metadata test; targets unchanged.
+- `tests/unit/test_balance_simulator.gd`: non-combat transport/zero-damage exclusion test
+  and real-data pins (69 units / 66 combat pool).
+- `docs/BALANCE_REPORT.md` regenerated: 69 units simulated (66 combat pool, 3 non-combat
+  excluded), composite median **0.3148**, tiers **S=0 / A=16 / B=23 / C=24 / D=3**, **0
+  composite outliers** above +40% or below −40% (secondary DPS/EHP flags remain in the
+  report as a review queue).
 
-Determinism: a separate full-batch run (`/tmp/opencode/r13.json`) produced identical scenario and
-aggregate metrics to `docs/balance_loop_latest.json` (only wall time differs); fixed seeds, roster,
-tick delta and data yield identical results across fresh processes.
+## Known limitations / docs still owned elsewhere
 
-## Known limitations / not measured
-
-- Sea-map naval AI is not covered by this Test Valley loop; `tests/integration/test_skirmish_naval.gd`
-  exercises dock building, ship training and naval movement/combat, but full sea-map AI balance is
-  not re-baselined here.
-- Unit cost changes left stale pinned HUD/cost strings in **non-owned** `tests/integration/test_skirmish_match.gd`
-  (militia 40w/10g → 50w/15g, axeman 45w/15g/5f → 65w/20g/5f, berserker 55w/30g → 75w/45g,
-  mercenary 45w/15g/10f → 50w/20g/15f, militia drill 24w/6g → 30w/9g; e.g. lines ~569, 1177,
-  1206–1213, 1588–1592, 2799). Owned cost assertions were updated; that test file was not re-run
-  or edited here. Building-role contract docs (`BUILDING_ROLES_AND_PREREQUISITES*.md`) also still
-  describe Campfire as the starter root and need an owner update.
-- Hero max-health changes (`data/heroes/*.tres`, lead) are outside skirmish balance (heroes are not
-  spawned in skirmish) and are not part of this loop's metrics.
-- Four-player matches run longer than duels (14:27 FFA, 11:46 2v2); all finish inside the 18:00 cap
-  and the median stays in the 8–12 min window.
-- `docs/GAME_DESIGN.md` building/age rows and the contract docs were updated only for the owned
-  age/unit-cost/building-split facts; unrelated sections may still be owned by other passes.
+- Full batch only covers authored Test Valley + generated `mainland`; the other 9 map
+  archetypes (including sea/island naval play) are unmeasured by this loop.
+- Wall-capped round: no match winner/end timestamp; Castle/Imperial/match-end targets fail
+  partly because runs were truncated before completion, though quick duels to 9:00–11:05
+  simulated still had 0 Castle.
+- Transport, garrison/command-layer actions, nation uniques and tier upgrades are not
+  exercised by the balance AI.
+- Non-owned contract docs still contain stale 64×58 / old wood-priced-age statements and
+  need their owners' refresh: `docs/AGES_CONTRACT.md` (old cost table),
+  `docs/BALANCE_AUDIT_CONTRACT.md` (64×58 map / legacy weights), `docs/GAME_DESIGN.md` /
+  `docs/KNOWN_LIMITATIONS.md` (historical balance wording), `docs/TECHNICAL_DESIGN.md`.
 
 ## Reproduce
 
 ```bash
 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --script res://tools/run_balance_loop.gd -- \
   --write-report --out=res://docs/balance_loop_latest.json --md=res://docs/balance_loop_latest.md
+# harness-only two-duel quick batch:
 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --script res://tools/run_balance_loop.gd -- --quick
+# bounded full run with a different wall guard / simulation cap:
+/home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path . --script res://tools/run_balance_loop.gd -- \
+  --wall-cap=240 --max-seconds=1080
 ```

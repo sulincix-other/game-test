@@ -117,6 +117,25 @@ func test_medians_outliers_and_tiers() -> void:
 	assert_eq(int(report["role_medians"]["infantry"]["count"]), 5)
 
 
+func test_non_combat_transport_and_zero_damage_entries_excluded() -> void:
+	var simulator: RefCounted = _simulator()
+	var report: Dictionary = simulator.call("simulate", [
+		_unit("unit.base_a"), _unit("unit.base_b"), _unit("unit.base_c"),
+		_unit("unit.transport_fixture", {
+			"role": "naval", "tags": ["naval", "ship", "transport"],
+			"attack_damage": 0.0, "max_health": 240.0, "wood_cost": 55.0, "gold_cost": 20.0,
+		}),
+	])
+	assert_eq(int(report["count"]), 4)
+	assert_eq(int(report["combat_count"]), 3, "unarmed transport stays out of combat pool")
+	var transport: Dictionary = _row(report, "unit.transport_fixture")
+	assert_eq(String(transport["tier"]), "-")
+	assert_eq((transport["flags"] as Array).size(), 0)
+	assert_false((report["outliers"]["below"] as Array).has("unit.transport_fixture"))
+	var markdown: String = simulator.call("build_markdown", report)
+	assert_true(markdown.contains("non-combat excluded entries: 1"), "summary counts excluded non-combat entry")
+
+
 func test_matrix_status_is_reported() -> void:
 	var report: Dictionary = _simulator().call("simulate", [_unit("unit.only")])
 	var matrix: Dictionary = report["matrix"]
@@ -134,7 +153,8 @@ func test_real_data_simulation_report_and_markdown() -> void:
 	var output_path: String = "user://agent7_balance_report_test.md"
 	var report: Dictionary = simulator.call("run", "res://data/units", output_path)
 	assert_true(bool(report["written"]), "report file written")
-	assert_greater(float(report["count"]), 34.0, "all authored combat units simulated")
+	assert_eq(int(report["count"]), 69, "current authored roster (69 units incl. transport)")
+	assert_eq(int(report["combat_count"]), 66, "66-unit combat pool (workers, fishing boat + unarmed transport excluded)")
 	assert_eq((report["skipped"] as Array).size(), 0, "skipped units: %s" % str(report["skipped"]))
 	assert_greater(float(report["medians"]["dps_per_cost"]), 0.0)
 	assert_greater(float(report["medians"]["ehp_per_cost"]), 0.0)
