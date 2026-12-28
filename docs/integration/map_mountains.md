@@ -4,6 +4,9 @@ Date: 2026-12-28
 Scope: populate `mountain_*` / `hill_*` fields on **every** generated map (all 5 archetypes ×
 5 presets × player counts), archetype-appropriate placement, deterministic mirror fairness,
 clearance/avoidance integration (`MapOpenness`, resource/tree/forest/fish layout, validator),
+
+> **2026-12-28 expansion:** presets doubled to 144×132 / 180×164 / 220×200 / 272×248 / 352×324. Mountain footprints scale to big r 6.8–9.2 m, small r 4.7–6.4 m (h/r 0.75–1.30, snow cap ≥ 6 m), hill pairs 1/2/2/3/4 with radii 5.6–10.0 m; clearances (spawn core+14 / tier core+10, lake/river shoulder 22, pond 10, ford 13, pass 7) were raised for the larger clearings. Sea keeps 1 crag (r 2.8–5.0 m) + 1 hill (r 2.7–4.9 m) per spawn island plus 1 central peak on huge. Tables below are legacy pre-expansion probe baselines unless updated; see [`map_island_expansion.md`](map_island_expansion.md).
+
 authored `data/maps/test_valley.tres` sample, preview/select `Mountains`/`Hills` feature chips,
 new/updated tests, rendered QA shots. No edits to `terrain_shape.gd`, `valley_mountains.gd`,
 `test_valley_map.gd`, `skirmish_world.gd`, UI/menu files or MAP-VERIFY test files. No git
@@ -75,13 +78,13 @@ different centres/radii.
 
 `SIZE_CONFIG` (`map_mountain_layout.gd`):
 
-| Preset | Mountain pairs (mainland/ponds) | Big radius / first pair | Small radius / later pairs | Hill pairs | Hill radius range |
+| Preset (expanded 2x maps, 2026-12-28) | Mountain pairs (mainland/ponds) | Big radius / first pair | Small radius / later pairs | Hill pairs | Hill radius range |
 |---|---|---|---|---|---|
-| `duel` | 1–2 (2–4 peaks) | 5.0–5.6 m, h 6.2–7.2 m | 3.5–4.3 m, h 4.4–5.5 m | 1 (2 hills) | 4.4–6.6 m |
-| `four` | 2–3 (4–6) | 5.1–6.0 m | 3.5–4.4 m | 2 (4 hills) | 4.4–7.0 m |
-| `six` | 3–4 (6–8) | 5.3–6.2 m | 3.6–4.5 m | 2 | 4.6–7.4 m |
-| `eight` | 4–5 (8–10) | 5.5–6.4 m | 3.6–4.6 m | 2 | 4.8–7.8 m |
-| `huge` | 5–6 (10–12) | 5.7–6.8 m | 3.8–4.8 m | 2 | 5.0–8.0 m |
+| `duel` | 1–2 (2–4 peaks) | 6.8–7.8 m, h 6.2–9.8 m | 4.7–5.7 m, h 4.4–6.0 m | 1 (2 hills) | 5.6–8.2 m |
+| `four` | 2–3 (4–6) | 7.0–8.2 m | 4.8–5.9 m | 2 (4 hills) | 5.8–8.8 m |
+| `six` | 3–4 (6–8) | 7.3–8.5 m | 5.0–6.1 m | 2 | 6.0–9.2 m |
+| `eight` | 4–5 (8–10) | 7.5–8.8 m | 5.0–6.2 m | 3 (6 hills) | 6.2–9.6 m |
+| `huge` | 5–6 (10–12) | 7.8–9.2 m | 5.2–6.4 m | 4 (8 hills) | 6.4–10.0 m |
 
 - Mountain height `h = clamp(r * rand(1.02..1.25), min, max)` capped at `1.28*r`; first pair `min 6.2 m`
   (snow cap ≥ 6 m in `ValleyMountains`), later pairs `min 4.4 m`, max 9.8 m; **h/r 0.75–1.30**.
@@ -90,16 +93,19 @@ different centres/radii.
 - Hills: `h = clamp(r * rand(0.12..0.19), 0.8..1.8)` then `<= 0.22*r`; measured heights 0.80–1.12 m on
   standard radii, **h/r <= 0.22**; every placed hill passes `_hill_slope_ok` (real combined slope at
   centre + 8 mid-slope samples with the dome added `<= 22°`).
-- Island archetype (one shared island, ocean): `MOUNTAIN_RANGE` bounds duel 2–4, four 2–6, six 2–8,
-  eight 4–10, huge 8–12; hills 1–4. Measured seed-317 probe: duel 2/2, four 6/2, six 6/4, eight 8/4,
-  huge 10/4.
-- Sea archetype: `mountains = players (+1 when a central island exists)`, `hills = players` (measured
-  duel 2/2, four 5/4, six 7/6, eight 9/8, huge 9/8). Sea crag radius `clamp(island_r * 0.185..2.72)`
-  within `(0.94R - 7.2)/1.89` (2.5–2.72 m on 13 m islets, up to ~4 m on huge islands), nominal height
-  `clamp(r * 1.6..2.1, 3.8..5.8)` (kept below the 6 m snow line; h/r 1.5–2.3); sea hill radius
-  2.5–2.8 m, ratio 0.17–0.21, height 0.42–0.59 m (`>= 0.25` validation floor).
-- Observed probe count ranges (all 8 seeds, full capacity): mainland/ponds exactly the table bounds;
-  hills duel 2, four 2–4, six/eight/huge 4 (single central hill fallback keeps 1–4 on tight maps).
+- Island archetype (shared main island + neutral satellites, ocean): `MOUNTAIN_RANGE` bounds duel
+  2–4, four 2–6, six 2–8, eight 4–10, huge 8–12; hills 1–8 (hill pairs 1/2/2/3/4). Mountains/hills
+  stay on the shared main island; satellites stay open. Measured seed-317 probe: duel 2/2, four 6/2,
+  six 6/4, eight 8/4, huge 10/4.
+- Sea archetype: `mountains = players (+1 when the huge central island exists)`, `hills = players`
+  (measured full capacity duel 2/2, four 4/4, six 6/6, eight 8/8, huge 9/8). Sea crag radius
+  `clamp(SEA_PEAK_RADIUS * island_r/30, 2.8..4.6) * 1.0..` (3.2–3.6 m at 30 m islands, ~4.3–4.8 m on
+  40 m huge islands), nominal height `clamp(r * 1.6..2.1, 3.8..5.8)` (kept below the 6 m snow line;
+  h/r 0.8–2.3); sea hill radius `3.0–3.5 m * island_r/30` (2.7–4.9 m), ratio 0.17–0.21, height
+  0.25–1.0 m (`>= 0.25` validation floor). Neutral primary islands carry no peaks/hills.
+- Observed probe count ranges (expanded map contract, full capacity): mainland/ponds follow the table
+  bounds; hills duel 2, four 2–4, six 4, eight 4–6, huge 4–8 (single central hill fallback keeps
+  >= 1 on tight islands).
 
 ## 4. Clearances (terrain_features.md §6 contract + fallback tiers)
 

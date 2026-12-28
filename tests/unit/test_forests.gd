@@ -26,7 +26,7 @@ func test_forest_zones_and_choppable_trees_across_seeds() -> void:
 			var center: Vector2 = zone["center"] as Vector2
 			var radius: float = float(zone["radius"])
 			assert_true(bounds.has_point(center), "seed %d zone %d center in bounds" % [seed_value, index])
-			assert_true(radius >= 3.4 and radius <= 5.6, "seed %d zone radius %.2f valid for compact open-field forests" % [seed_value, radius])
+			assert_true(radius >= 5.0 and radius <= 7.8, "seed %d zone radius %.2f valid for expanded compact open-field forests" % [seed_value, radius])
 			for other_index: int in range(index + 1, zones.size()):
 				var other: Dictionary = zones[other_index]
 				var other_center: Vector2 = other["center"] as Vector2

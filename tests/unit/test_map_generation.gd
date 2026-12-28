@@ -78,7 +78,7 @@ func test_generated_map_validity_sweep_including_water_ridges_and_layout() -> vo
 	for seed_value: int in SEED_SWEEP:
 		var definition: MapDefinition = MapGenerator.create_definition(seed_value)
 		assert_true(definition.validate().is_empty(), "seed %d validate: %s" % [seed_value, str(definition.validate())])
-		assert_true(definition.water_radius >= 4.2 and definition.water_radius <= 5.2, "seed %d lake radius" % seed_value)
+		assert_true(definition.water_radius >= 8.4 and definition.water_radius <= 10.4, "seed %d lake radius" % seed_value)
 		assert_true(definition.river_points.size() >= 3, "seed %d river points" % seed_value)
 		var river_start: Vector2 = definition.river_points[0]
 		var river_end: Vector2 = definition.river_points[definition.river_points.size() - 1]
@@ -86,7 +86,7 @@ func test_generated_map_validity_sweep_including_water_ridges_and_layout() -> vo
 		assert_true(Rect2(-definition.ground_size * 0.5, definition.ground_size).has_point(river_start), "seed %d river start strictly inside full ground" % seed_value)
 		assert_less_equal(_edge_distance(definition.playable_bounds, river_end), MapGenerator.RIVER_EDGE_INSET + 0.05, "seed %d river ends near map edge (inset endpoint inside full ground)" % seed_value)
 		assert_true(Rect2(-definition.ground_size * 0.5, definition.ground_size).has_point(river_end), "seed %d river end strictly inside full ground" % seed_value)
-		assert_greater(river_start.distance_to(river_end), 20.0, "seed %d river spans map" % seed_value)
+		assert_greater(river_start.distance_to(river_end), 40.0, "seed %d river spans map" % seed_value)
 		assert_true(definition.ford_points.size() >= 1 and definition.ford_points.size() <= 2, "seed %d 1-2 fords" % seed_value)
 		for ford: Vector2 in definition.ford_points:
 			assert_less_equal(TerrainShape.river_distance(definition, ford.x, ford.y), 0.05, "seed %d ford on river centerline" % seed_value)

@@ -332,16 +332,20 @@ static func nearest_water_point(definition: MapDefinition, from: Vector2) -> Vec
 		var pond_angle: float = 0.0 if pond_offset == Vector2.ZERO else atan2(pond_offset.y, pond_offset.x)
 		return definition.extra_water_centers[best_index] + Vector2(cos(pond_angle), sin(pond_angle)) * pond_edge_radius(definition, best_index, pond_angle)
 	if definition.has_ocean():
-		var island_index: int = 0
-		var island_distance: float = INF
-		for index: int in range(definition.land_centers.size()):
-			var d: float = from.distance_to(definition.land_centers[index])
-			if d < island_distance:
-				island_distance = d
-				island_index = index
-		var land_offset: Vector2 = from - definition.land_centers[island_index]
-		var land_angle: float = 0.0 if land_offset == Vector2.ZERO else atan2(land_offset.y, land_offset.x)
-		return definition.land_centers[island_index] + Vector2(cos(land_angle), sin(land_angle)) * land_edge_radius(definition, island_index, land_angle)
+		# Nearest coastline across all islands (not nearest island centre):
+		# multi-island maps can have a satellite closer to the query point than
+		# the main island centre even when the point hugs the main shore.
+		var best_point: Vector2 = from
+		var best_distance: float = INF
+		for index: int in range(mini(definition.land_centers.size(), definition.land_radii.size())):
+			var land_offset: Vector2 = from - definition.land_centers[index]
+			var land_angle: float = 0.0 if land_offset == Vector2.ZERO else atan2(land_offset.y, land_offset.x)
+			var edge_radius: float = land_edge_radius(definition, index, land_angle)
+			var coast_distance: float = absf(land_offset.length() - edge_radius)
+			if coast_distance < best_distance:
+				best_distance = coast_distance
+				best_point = definition.land_centers[index] + Vector2(cos(land_angle), sin(land_angle)) * edge_radius
+		return best_point
 	return from
 
 

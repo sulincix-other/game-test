@@ -214,7 +214,7 @@ files are modified. Frames: 16 PNGs:
 - `tests/unit/test_code_hygiene.gd`: 4/4 pass, run last
   (`/tmp/opencode/suite_code_hygiene.log`).
 - Rendered flush run (`/tmp/opencode/map_void_flush_shots.log`): authored
-  `test_valley` bounds `(-36, -33, 72, 66)` == ground rect, `void_margin=0.0`,
+  `test_valley` bounds `(-72, -66, 144, 132)` == ground rect (legacy 2026-12-28 pre-expansion: `(-36, -33, 72, 66)`), `void_margin=0.0`,
   `void_flush=true`, `void_extent=3200.0`, `backdrop_hidden=true`,
   `hidden_scenery=1`, `pruned_mm=0`; hero outward sprints stop at
   `end_inset = -7.6e-7` on all four edges.
@@ -223,7 +223,7 @@ files are modified. Frames: 16 PNGs:
   197 `.tres` files —
   `[map_point_outside_ground] res://data/maps/test_valley.tres: map
   'map.test_valley' layout points must stay inside ground_size`. With the
-  full-ground `ground_size = (72, 66)` landed by MAP-FINISH,
+  expanded full-ground `ground_size = (144, 132)` (legacy pre-expansion `(72, 66)`) landed by MAP-FINISH,
   `river_points[0] = (36.0, -1.6108521)` sits exactly on
   `ground_rect.end.x = 36`, which strict `Rect2.has_point` in
   `tools/validators/folder_rules.gd` excludes (end edge is exclusive). Both

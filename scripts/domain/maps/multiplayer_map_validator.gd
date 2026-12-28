@@ -23,6 +23,7 @@ static func validate(definition: MapDefinition) -> PackedStringArray:
 		errors.append(message)
 	if not MultiplayerMapBuilder.is_multi_layout(definition):
 		return errors
+	var layout: Array[Dictionary] = []
 	if errors.is_empty():
 		_validate_spawns(definition, errors)
 		var type_id: StringName = MapArchetypeRegistry.normalize(definition.map_type_id)
@@ -37,10 +38,14 @@ static func validate(definition: MapDefinition) -> PackedStringArray:
 		_validate_forests(definition, errors)
 		if not ocean:
 			_validate_open_field(definition, errors)
-		_validate_layout(definition, errors)
+		layout = MultiplayerMapBuilder.build_resource_layout(definition)
+		_validate_layout(definition, errors, layout)
 	if errors.is_empty() and not definition.has_ocean():
 		if not MultiplayerMapBuilder._spawns_connected(definition):
 			errors.append("all spawns must be connected across walkable land and fords.")
+	if errors.is_empty():
+		for open_error: String in MapOpenness.validate_open_space(definition, layout):
+			errors.append(open_error)
 	return errors
 
 
@@ -86,6 +91,7 @@ static func _validate_spawns(definition: MapDefinition, errors: PackedStringArra
 static func _validate_water(definition: MapDefinition, errors: PackedStringArray) -> void:
 	var bounds: Rect2 = definition.playable_bounds
 	var center: Vector2 = bounds.position + bounds.size * 0.5
+	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
 	var lake_range: Vector2 = MultiplayerMapBuilder.lake_radius_range(definition.map_size_id, definition.spawn_points.size())
 	var min_radius: float = lake_range.x
 	var max_radius: float = lake_range.y
@@ -96,7 +102,7 @@ static func _validate_water(definition: MapDefinition, errors: PackedStringArray
 	if definition.water_center.distance_to(center) < MapOpenness.central_plain_radius(definition) + definition.water_radius:
 		errors.append("lake must sit outside the central battle plain.")
 	for spawn: Vector2 in definition.spawn_points:
-		if definition.water_center.distance_to(spawn) < definition.water_radius + LAKE_SPAWN_CLEARANCE - 0.01:
+		if definition.water_center.distance_to(spawn) < definition.water_radius + LAKE_SPAWN_CLEARANCE * scale - 0.01:
 			errors.append("lake must stay clear of spawn zones.")
 			break
 	if definition.river_points.size() < 3:
@@ -110,10 +116,10 @@ static func _validate_water(definition: MapDefinition, errors: PackedStringArray
 		errors.append("river must span the playable valley.")
 	var half: float = definition.river_width * 0.5
 	for spawn: Vector2 in definition.spawn_points:
-		if TerrainShape.river_distance(definition, spawn.x, spawn.y) < half + 4.0 - 0.05:
+		if TerrainShape.river_distance(definition, spawn.x, spawn.y) < half + 4.0 * scale - 0.05:
 			errors.append("river must stay clear of spawns.")
 			break
-	if TerrainShape.river_distance(definition, definition.water_center.x, definition.water_center.y) < definition.water_radius + half + 1.4 - 0.1:
+	if TerrainShape.river_distance(definition, definition.water_center.x, definition.water_center.y) < definition.water_radius + half + 1.4 * scale - 0.1:
 		errors.append("river must stay clear of the lake.")
 	var fords: PackedVector2Array = definition.ford_points
 	if fords.size() < 2 or fords.size() > 4:
@@ -124,12 +130,12 @@ static func _validate_water(definition: MapDefinition, errors: PackedStringArray
 			errors.append("ford %d must sit on the river centerline." % (index + 1))
 		if not TerrainShape.is_ford(definition, ford.x, ford.y) or TerrainShape.is_water(definition, ford.x, ford.y, 0.0):
 			errors.append("ford %d must be walkable land." % (index + 1))
-		if not bounds.grow(-2.0).has_point(ford):
+		if not bounds.grow(-2.0 * scale).has_point(ford):
 			errors.append("ford %d must stay inside playable_bounds." % (index + 1))
-		if ford.distance_to(definition.water_center) < definition.water_radius + 2.0:
+		if ford.distance_to(definition.water_center) < definition.water_radius + 2.0 * scale:
 			errors.append("ford %d must stay clear of the lake." % (index + 1))
 		for spawn: Vector2 in definition.spawn_points:
-			if ford.distance_to(spawn) < half + 4.0:
+			if ford.distance_to(spawn) < half + 4.0 * scale:
 				errors.append("ford %d must stay clear of spawn zones." % (index + 1))
 				break
 		for other: int in range(index + 1, fords.size()):
@@ -146,8 +152,9 @@ static func _validate_ridges(definition: MapDefinition, errors: PackedStringArra
 	if ridges.size() < 2 or ridges.size() % 2 != 0 or ridges.size() > 4:
 		errors.append("ridges must form 1 to 2 low flanking pairs.")
 		return
-	if definition.ridge_radius > MultiplayerMapBuilder.RIDGE_RADIUS_MAX + 0.01:
-		errors.append("ridge radius must stay at or below %.1f m." % MultiplayerMapBuilder.RIDGE_RADIUS_MAX)
+	var ridge_scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
+	if definition.ridge_radius > MultiplayerMapBuilder.RIDGE_RADIUS_MAX * ridge_scale + 0.01:
+		errors.append("ridge radius must stay at or below %.1f m." % (MultiplayerMapBuilder.RIDGE_RADIUS_MAX * ridge_scale))
 	if definition.ridge_height > MultiplayerMapBuilder.RIDGE_HEIGHT_MAX + 0.01:
 		errors.append("ridge height must stay low (<= %.2f m)." % MultiplayerMapBuilder.RIDGE_HEIGHT_MAX)
 	if passes.size() != ridges.size() / 2:
@@ -167,7 +174,7 @@ static func _validate_ridges(definition: MapDefinition, errors: PackedStringArra
 		if TerrainShape.is_water(definition, pass_point.x, pass_point.y, -0.15) or TerrainShape.is_ford(definition, pass_point.x, pass_point.y):
 			errors.append("pass %d must be dry land." % (pair_index + 1))
 		for spawn: Vector2 in definition.spawn_points:
-			if pass_point.distance_to(spawn) < 4.5 - 0.01:
+			if pass_point.distance_to(spawn) < 4.5 * MapSizePreset.get_feature_scale(definition.map_size_id) - 0.01:
 				errors.append("pass %d must stay clear of spawns." % (pair_index + 1))
 				break
 	for ridge: Vector2 in ridges:
@@ -175,7 +182,7 @@ static func _validate_ridges(definition: MapDefinition, errors: PackedStringArra
 			errors.append("ridges must sit off-center, outside the central battle plain.")
 			return
 		for spawn: Vector2 in definition.spawn_points:
-			if ridge.distance_to(spawn) < definition.ridge_radius * 0.5 + 2.5 - 0.01:
+			if ridge.distance_to(spawn) < definition.ridge_radius * 0.5 + 2.5 * ridge_scale - 0.01:
 				errors.append("ridge cores must stay clear of spawns.")
 				return
 
@@ -185,15 +192,16 @@ static func _validate_forests(definition: MapDefinition, errors: PackedStringArr
 		errors.append("at least one forest zone is required.")
 		return
 	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
-	var expected_zones: int = MapBiomeProfile.zones_per_player(profile) * definition.get_spawn_count()
+	var expected_zones: int = MapBiomeProfile.expected_forest_zone_count(definition)
 	if definition.forest_centers.size() != expected_zones:
 		errors.append("forest zone count must be %d for biome %s, got %d." % [expected_zones, String(definition.biome), definition.forest_centers.size()])
 	for spawn: Vector2 in definition.spawn_points:
 		var nearest: float = INF
 		for center: Vector2 in definition.forest_centers:
 			nearest = minf(nearest, spawn.distance_to(center))
-		if nearest > 20.0 + 0.01:
-			errors.append("every spawn needs a forest zone within 20 m.")
+		var nearest_limit: float = MapBiomeProfile.clearing_radius(definition) + MapGenerator.FOREST_RADIUS_EDGE.y + 4.0
+		if nearest > nearest_limit + 0.01:
+			errors.append("every spawn needs a forest zone within %.1f m." % nearest_limit)
 			break
 	if definition.has_ocean():
 		for index: int in range(definition.forest_centers.size()):
@@ -233,11 +241,10 @@ static func _validate_open_field(definition: MapDefinition, errors: PackedString
 			errors.append("mountain %d core must sit outside the central battle plain." % (index + 1))
 
 
-static func _validate_layout(definition: MapDefinition, errors: PackedStringArray) -> void:
+static func _validate_layout(definition: MapDefinition, errors: PackedStringArray, layout: Array[Dictionary]) -> void:
 	var preset: Dictionary = MapSizePreset.get_preset(definition.map_size_id)
 	var ring_radius: float = float(preset["ring_radius"])
 	var expected: Dictionary = MapBiomeProfile.expected_counts(definition)
-	var layout: Array[Dictionary] = MultiplayerMapBuilder.build_resource_layout(definition)
 	var counts: Dictionary = {}
 	var positions: Array[Vector2] = []
 	var kinds: Array[StringName] = []
@@ -423,6 +430,7 @@ static func _edge_distance(rect: Rect2, point: Vector2) -> float:
 # --- Ponds / oasis rules ----------------------------------------------------
 
 static func _validate_ponds_water(definition: MapDefinition, errors: PackedStringArray) -> void:
+	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
 	if definition.water_radius > 0.0:
 		errors.append("ponds archetype must not configure a main lake.")
 	var centers: PackedVector2Array = definition.extra_water_centers
@@ -436,18 +444,18 @@ static func _validate_ponds_water(definition: MapDefinition, errors: PackedStrin
 	for index: int in range(centers.size()):
 		var pond_center: Vector2 = centers[index]
 		var radius: float = radii[index]
-		if radius < 2.6 - 0.001 or radius > 4.4 + 0.001:
-			errors.append("pond %d radius must be within 2.6..4.4." % (index + 1))
+		if radius < 2.6 * scale - 0.001 or radius > 4.4 * scale + 0.001:
+			errors.append("pond %d radius must be within %.1f..%.1f." % [index + 1, 2.6 * scale, 4.4 * scale])
 		if not bounds.grow(-(radius + 0.6)).has_point(pond_center):
 			errors.append("pond %d must stay inside playable_bounds." % (index + 1))
 		if pond_center.distance_to(center) < plain_radius + radius + 0.3:
 			errors.append("pond %d must sit outside the central battle plain." % (index + 1))
 		for spawn: Vector2 in definition.spawn_points:
-			if pond_center.distance_to(spawn) < radius + 4.5:
+			if pond_center.distance_to(spawn) < radius + 4.5 * scale:
 				errors.append("pond %d must stay clear of spawn zones." % (index + 1))
 				break
 		for other: int in range(index + 1, centers.size()):
-			if pond_center.distance_to(centers[other]) < radius + radii[other] + 0.8:
+			if pond_center.distance_to(centers[other]) < radius + radii[other] + 0.8 * scale:
 				errors.append("ponds must be spaced apart.")
 	if definition.river_points.size() >= 2:
 		_validate_creek(definition, centers, radii, errors)
@@ -465,12 +473,13 @@ static func _validate_creek(
 	if _edge_distance(bounds, start) > EDGE_TOLERANCE or _edge_distance(bounds, finish) > EDGE_TOLERANCE:
 		errors.append("creek must cross the map edge to edge.")
 	var half: float = definition.river_width * 0.5
+	var creek_scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
 	for spawn: Vector2 in definition.spawn_points:
-		if TerrainShape.river_distance(definition, spawn.x, spawn.y) < half + 4.0 - 0.05:
+		if TerrainShape.river_distance(definition, spawn.x, spawn.y) < half + 4.0 * creek_scale - 0.05:
 			errors.append("creek must stay clear of spawns.")
 			break
 	for index: int in range(centers.size()):
-		if TerrainShape.river_distance(definition, centers[index].x, centers[index].y) < half + radii[index] + 1.3:
+		if TerrainShape.river_distance(definition, centers[index].x, centers[index].y) < half + radii[index] + 1.3 * creek_scale:
 			errors.append("creek must stay clear of ponds.")
 			break
 	var fords: PackedVector2Array = definition.ford_points
@@ -482,14 +491,14 @@ static func _validate_creek(
 			errors.append("creek ford %d must sit on the creek centerline." % (index + 1))
 		if not TerrainShape.is_ford(definition, ford.x, ford.y) or TerrainShape.is_water(definition, ford.x, ford.y, 0.0):
 			errors.append("creek ford %d must be walkable land." % (index + 1))
-		if not bounds.grow(-2.0).has_point(ford):
+		if not bounds.grow(-2.0 * creek_scale).has_point(ford):
 			errors.append("creek ford %d must stay inside playable_bounds." % (index + 1))
 		for pond_index: int in range(centers.size()):
-			if ford.distance_to(centers[pond_index]) < radii[pond_index] + 1.9:
+			if ford.distance_to(centers[pond_index]) < radii[pond_index] + 1.9 * creek_scale:
 				errors.append("creek ford %d must stay clear of ponds." % (index + 1))
 				break
 		for spawn: Vector2 in definition.spawn_points:
-			if ford.distance_to(spawn) < half + 4.0:
+			if ford.distance_to(spawn) < half + 4.0 * creek_scale:
 				errors.append("creek ford %d must stay clear of spawn zones." % (index + 1))
 				break
 		for other: int in range(index + 1, fords.size()):
@@ -539,17 +548,43 @@ static func _validate_ocean(definition: MapDefinition, type_id: StringName, erro
 			if TerrainShape.is_ocean(definition, point.x, point.y, 0.0):
 				ocean_samples += 1
 	var ocean_fraction: float = float(ocean_samples) / float(maxi(samples, 1))
+	var preset: Dictionary = MapSizePreset.get_preset(definition.map_size_id)
 	if type_id == &"island":
-		if centers.size() != 1:
-			errors.append("island archetype needs exactly one land island.")
+		var expected_islands: int = int(preset["island_count"])
+		if centers.size() != expected_islands:
+			errors.append("island archetype needs %d land islands (main + neutral satellites), got %d." % [expected_islands, centers.size()])
+		elif centers.size() > 0:
+			if centers[0].distance_to(center) > 0.5:
+				errors.append("island main island must sit at the map centre.")
+			if absf(radii[0] - float(preset["island_main_radius"])) > 0.05:
+				errors.append("island main island radius must match the size preset.")
+			if expected_islands > 1 and absf(radii[1] - float(preset["island_satellite_radius"])) > 0.05:
+				errors.append("island satellite radius must match the size preset.")
+			for spawn_index: int in range(definition.spawn_points.size()):
+				var spawn: Vector2 = definition.spawn_points[spawn_index]
+				if spawn.distance_to(centers[0]) > radii[0] * 0.95:
+					errors.append("every island spawn must sit on the shared main island.")
+					break
+				if TerrainShape.is_ocean(definition, spawn.x, spawn.y, 0.0):
+					errors.append("every island spawn must sit on dry land.")
+					break
 		if ocean_fraction < 0.12:
 			errors.append("island archetype needs an ocean ring around the island.")
 		if TerrainShape.is_ocean(definition, center.x, center.y, -MapOpenness.central_plain_radius(definition)):
 			errors.append("island central battle plain must sit on land.")
 	elif type_id == &"sea":
-		if centers.size() < definition.spawn_points.size():
-			errors.append("sea archetype needs at least one island per spawn.")
-		if ocean_fraction < 0.30:
+		var expected_sea_islands: int = int(preset["sea_island_count"])
+		var primary_count: int = int(preset["sea_spawn_island_count"])
+		if centers.size() != expected_sea_islands:
+			errors.append("sea archipelago needs %d fixed size-scaled islands, got %d." % [expected_sea_islands, centers.size()])
+		if definition.spawn_points.size() > primary_count:
+			errors.append("sea spawn count exceeds the fixed spawn-capable island slots.")
+		if primary_count > 0 and centers.size() >= primary_count:
+			if absf(radii[0] - float(preset["sea_spawn_island_radius"])) > 0.05:
+				errors.append("sea spawn island radius must match the size preset.")
+			if expected_sea_islands > primary_count and absf(radii[centers.size() - 1] - float(preset["sea_central_island_radius"])) > 0.05:
+				errors.append("sea central island radius must match the size preset.")
+		if ocean_fraction < 0.25:
 			errors.append("sea archetype needs open ocean naval space.")
 		var spawn_islands: Array[int] = []
 		for spawn: Vector2 in definition.spawn_points:
@@ -560,8 +595,8 @@ static func _validate_ocean(definition: MapDefinition, type_id: StringName, erro
 				if d < best_distance:
 					best_distance = d
 					best_index = index
-			if best_index < 0 or best_distance > radii[best_index] * 0.35:
-				errors.append("every sea spawn must sit on its own island.")
+			if best_index < 0 or best_index >= primary_count or best_distance > 0.5:
+				errors.append("every sea spawn must sit at the centre of its own primary island slot.")
 			elif spawn_islands.has(best_index):
 				errors.append("sea spawns must occupy distinct islands.")
 			else:

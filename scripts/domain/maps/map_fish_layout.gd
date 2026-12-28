@@ -19,7 +19,7 @@ const PACK_WEIGHT: float = 3.0
 const PACK_NEAREST_CAP: float = 4.5
 const BOUNDS_INSET: float = 3.0
 const SCAN_STEP_WATER: float = 0.45
-const SCAN_STEP_OCEAN: float = 1.1
+const SCAN_STEP_OCEAN: float = 1.6
 const NODE_SPACING: float = MapResourceLayout.NODE_SPACING
 const FISH_AMOUNT: int = MapBiomeProfile.FISH_AMOUNT
 
@@ -240,20 +240,22 @@ static func _place_ocean(ctx: MapResourceLayout.LayoutContext, fish: Array[Vecto
 	var half: Vector2 = bounds.size * 0.5
 	var home_slots: int = mini(players, total)
 	var bonus: int = mini(MapBiomeProfile.FISH_HOME_BONUS, maxi(total - home_slots, 0))
-	var contested: int = total - home_slots - bonus
+	var neutral_islands: Array[int] = MapBiomeProfile.neutral_island_indices(definition)
+	var neutral_shoals: int = mini(neutral_islands.size(), maxi(total - home_slots - bonus, 0))
+	var contested: int = total - home_slots - bonus - neutral_shoals
 	# 1) One home shoal per spawn: ocean just off its island coast, on the
 	#    side facing the spawn (or the seaward flank for centred spawn islands).
 	for slot: int in range(home_slots):
 		var spawn: Vector2 = ctx.spawns[slot]
 		var island_index: int = _nearest_land_body(definition, spawn)
 		var island_center: Vector2 = definition.land_centers[island_index]
-		var island_radius: float = definition.land_radii[island_index]
-		var direction: Vector2 = spawn - island_center
-		if direction.length() < island_radius * 0.25:
-			direction = island_center - center
+		var shore: Vector2 = TerrainShape.nearest_water_point(definition, spawn)
+		var direction: Vector2 = shore - island_center
+		if direction.length_squared() < 0.01:
+			direction = spawn - center
 			if direction.length_squared() < 0.01:
 				direction = Vector2.RIGHT
-		var ideal: Vector2 = island_center + direction.normalized() * (island_radius + 3.5)
+		var ideal: Vector2 = shore + direction.normalized() * 3.0
 		var point: Vector2 = _pick_ocean(candidates, distances, fish, func(p: Vector2, _ocean_d: float) -> float:
 			return p.distance_to(ideal)
 		, 0.8)
@@ -271,7 +273,21 @@ static func _place_ocean(ctx: MapResourceLayout.LayoutContext, fish: Array[Vecto
 		if point2 == Vector2.INF:
 			return false
 		_append_fish(ctx, fish, point2, &"home", -1)
-	# 3) Contested shoals in central / strategic open water.
+	# 3) One neutral-island shoal hugging each spawn-less island's coast.
+	for index: int in range(neutral_shoals):
+		var island_index: int = neutral_islands[index]
+		var island_center: Vector2 = definition.land_centers[island_index]
+		var island_radius: float = definition.land_radii[island_index]
+		var away: Vector2 = island_center - center
+		var base_dir: Vector2 = away.normalized() if away.length_squared() > 0.01 else Vector2.RIGHT
+		var ideal_neutral: Vector2 = island_center + base_dir.rotated(float(index) * 1.7) * (island_radius + 3.5)
+		var neutral_point: Vector2 = _pick_ocean(candidates, distances, fish, func(p: Vector2, ocean_d: float) -> float:
+			return p.distance_to(ideal_neutral) * 2.0 + absf(ocean_d - 3.5)
+		, 0.4)
+		if neutral_point == Vector2.INF:
+			return false
+		_append_fish(ctx, fish, neutral_point, &"contested", -1)
+	# 4) Contested shoals in central / strategic open water.
 	for index: int in range(contested):
 		var angle2: float = base_angle + TAU * float(index) / float(maxi(contested, 1))
 		var ideal_c: Vector2 = center + Vector2(cos(angle2), sin(angle2)) * minf(half.x, half.y) * 0.28

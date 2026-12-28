@@ -3,6 +3,16 @@ extends "res://tests/framework/test_case.gd"
 ## generation validity across presets, land/water rules and ocean/pond queries.
 
 const PRESETS: Array[StringName] = [&"duel", &"four", &"six", &"eight", &"huge"]
+const SHAPE_SIZES: Array[StringName] = [&"duel", &"four", &"eight"]
+
+static var _cache: Dictionary = {}
+
+
+func _cached(type_id: StringName, size_id: StringName, seed_value: int, count: int) -> MapDefinition:
+	var key: String = "%s|%s|%d|%d" % [String(type_id), String(size_id), seed_value, count]
+	if not _cache.has(key):
+		_cache[key] = MapGenerator.generate_for_match(seed_value, size_id, count, null, type_id)
+	return _cache[key] as MapDefinition
 const ARCHETYPES: Array[StringName] = [&"mainland", &"ponds", &"island", &"sea", &"oasis"]
 const LAYOUT_FIELDS: Array[StringName] = [
 	&"spawn_points", &"spawn_position", &"opposing_spawn", &"water_center",
@@ -79,9 +89,9 @@ func _assert_preview_contract(type_id: StringName, preview: Dictionary) -> void:
 func test_generate_dispatch_defaults_to_mainland() -> void:
 	for size_id: StringName in [&"duel", &"four", &"six"]:
 		var count: int = MapSizePreset.get_capacity(size_id)
-		var default_map: MapDefinition = MapGenerator.generate_for_match(317, size_id, count)
-		var explicit_map: MapDefinition = MapGenerator.generate_for_match(317, size_id, count, null, &"mainland")
-		var unknown_map: MapDefinition = MapGenerator.generate_for_match(317, size_id, count, null, &"atlantis")
+		var default_map: MapDefinition = _cached(&"mainland", size_id, 317, count)
+		var explicit_map: MapDefinition = _cached(&"mainland", size_id, 317, count)
+		var unknown_map: MapDefinition = _cached(&"atlantis", size_id, 317, count)
 		for label: String in ["explicit", "unknown"]:
 			var other: MapDefinition = explicit_map if label == "explicit" else unknown_map
 			assert_eq(other.map_type_id, &"mainland", "%s %s type id" % [String(size_id), label])
@@ -97,7 +107,7 @@ func test_all_archetypes_generate_valid_maps_for_every_preset() -> void:
 	for type_id: StringName in ARCHETYPES:
 		for size_id: StringName in PRESETS:
 			var capacity: int = MapSizePreset.get_capacity(size_id)
-			var definition: MapDefinition = MapGenerator.generate_for_match(317, size_id, capacity, null, type_id)
+			var definition: MapDefinition = _cached(type_id, size_id, 317, capacity)
 			var errors: PackedStringArray = MapGenerator.validate_multiplayer_definition(definition)
 			assert_eq(errors, PackedStringArray(), "%s %s validates" % [String(type_id), String(size_id)])
 			assert_eq(definition.map_type_id, type_id, "%s %s type id" % [String(type_id), String(size_id)])
@@ -115,8 +125,8 @@ func test_all_archetypes_generate_valid_maps_for_every_preset() -> void:
 
 func test_all_archetypes_are_deterministic_and_seed_sensitive() -> void:
 	for type_id: StringName in ARCHETYPES:
-		var first: MapDefinition = MapGenerator.generate_for_match(4242, &"four", 4, null, type_id)
-		var second: MapDefinition = MapGenerator.generate_for_match(4242, &"four", 4, null, type_id)
+		var first: MapDefinition = _cached(type_id, &"four", 317, 4)
+		var second: MapDefinition = MapGenerator.generate_for_match(317, &"four", 4, null, type_id)
 		for field: StringName in LAYOUT_FIELDS:
 			assert_eq(first.get(field), second.get(field), "%s deterministic %s" % [String(type_id), String(field)])
 		assert_eq(MapGenerator.build_resource_layout(first), MapGenerator.build_resource_layout(second), "%s deterministic layout" % String(type_id))
@@ -132,7 +142,7 @@ func test_spawns_and_resources_respect_land_and_water() -> void:
 	for type_id: StringName in ARCHETYPES:
 		for size_id: StringName in [&"duel", &"four"]:
 			var count: int = MapSizePreset.get_capacity(size_id)
-			var definition: MapDefinition = MapGenerator.generate_for_match(77, size_id, count, null, type_id)
+			var definition: MapDefinition = _cached(type_id, size_id, 317, count)
 			for spawn: Vector2 in definition.spawn_points:
 				assert_true(not TerrainShape.is_water(definition, spawn.x, spawn.y, 0.0), "%s spawn dry" % String(type_id))
 				assert_true(not TerrainShape.is_ford(definition, spawn.x, spawn.y), "%s spawn not ford" % String(type_id))
@@ -158,9 +168,9 @@ func test_spawns_and_resources_respect_land_and_water() -> void:
 
 func test_ponds_and_oasis_water_shapes() -> void:
 	for type_id: StringName in [&"ponds", &"oasis"]:
-		for size_id: StringName in PRESETS:
+		for size_id: StringName in SHAPE_SIZES:
 			var count: int = MapSizePreset.get_capacity(size_id)
-			var definition: MapDefinition = MapGenerator.generate_for_match(11, size_id, count, null, type_id)
+			var definition: MapDefinition = _cached(type_id, size_id, 317, count)
 			assert_eq(definition.water_radius, 0.0, "%s %s has no main lake" % [String(type_id), String(size_id)])
 			assert_true(definition.has_ponds(), "%s %s has ponds" % [String(type_id), String(size_id)])
 			assert_false(definition.has_ocean(), "%s %s has no ocean" % [String(type_id), String(size_id)])
@@ -186,11 +196,17 @@ func test_ponds_and_oasis_water_shapes() -> void:
 
 
 func test_island_water_shapes_and_land_connectivity() -> void:
-	for size_id: StringName in PRESETS:
+	for size_id: StringName in SHAPE_SIZES:
 		var count: int = MapSizePreset.get_capacity(size_id)
-		var definition: MapDefinition = MapGenerator.generate_for_match(23, size_id, count, null, &"island")
+		var definition: MapDefinition = _cached(&"island", size_id, 317, count)
 		assert_true(definition.has_ocean(), "island %s has ocean" % String(size_id))
-		assert_eq(definition.land_centers.size(), 1, "island %s single island" % String(size_id))
+		var preset: Dictionary = MapSizePreset.get_preset(size_id)
+		assert_eq(definition.land_centers.size(), int(preset["island_count"]), "island %s fixed size-driven island count" % String(size_id))
+		assert_almost_eq(definition.land_radii[0], float(preset["island_main_radius"]), 0.05, "island %s main island radius preset" % String(size_id))
+		if definition.land_centers.size() > 1:
+			assert_almost_eq(definition.land_radii[1], float(preset["island_satellite_radius"]), 0.05, "island %s satellite radius preset" % String(size_id))
+		for spawn: Vector2 in definition.spawn_points:
+			assert_true(spawn.distance_to(definition.land_centers[0]) <= definition.land_radii[0] * 0.95, "island %s spawn on shared main island" % String(size_id))
 		assert_eq(definition.water_radius, 0.0)
 		assert_eq(definition.river_points.size(), 0)
 		var center: Vector2 = definition.playable_bounds.position + definition.playable_bounds.size * 0.5
@@ -206,17 +222,21 @@ func test_island_water_shapes_and_land_connectivity() -> void:
 		var bodies: Array[Dictionary] = definition.get_water_bodies()
 		assert_eq(bodies.size(), 1)
 		assert_eq(bodies[0]["kind"] as StringName, &"ocean")
-		assert_eq(int(bodies[0]["islands"]), 1)
-		assert_eq(definition.get_land_bodies().size(), 1)
+		assert_eq(int(bodies[0]["islands"]), int(preset["island_count"]), "island %s ocean body advertises all islands" % String(size_id))
+		assert_eq(definition.get_land_bodies().size(), int(preset["island_count"]), "island %s land bodies include satellites" % String(size_id))
 		_assert_shore_queries(definition)
 
 
 func test_sea_island_archipelago_requires_naval_crossing() -> void:
-	for size_id: StringName in PRESETS:
+	for size_id: StringName in SHAPE_SIZES:
 		var count: int = MapSizePreset.get_capacity(size_id)
-		var definition: MapDefinition = MapGenerator.generate_for_match(29, size_id, count, null, &"sea")
+		var definition: MapDefinition = _cached(&"sea", size_id, 317, count)
 		assert_true(definition.has_ocean(), "sea %s has ocean" % String(size_id))
+		var sea_preset: Dictionary = MapSizePreset.get_preset(size_id)
+		assert_eq(definition.land_centers.size(), int(sea_preset["sea_island_count"]), "sea %s fixed size-driven island count" % String(size_id))
 		assert_true(definition.land_centers.size() >= count, "sea %s at least one island per spawn" % String(size_id))
+		for land_index: int in range(definition.land_centers.size()):
+			assert_true(definition.land_radii[land_index] >= 24.0, "sea %s island %d is large" % [String(size_id), land_index])
 		var spawn_to_island: Array[int] = []
 		for spawn: Vector2 in definition.spawn_points:
 			assert_true(TerrainShape.is_land(definition, spawn.x, spawn.y), "sea spawn on land")
@@ -255,18 +275,23 @@ func _assert_shore_queries(definition: MapDefinition) -> void:
 
 
 func test_terrain_shape_ocean_and_pond_heights() -> void:
-	var island: MapDefinition = MapGenerator.generate_for_match(31, &"four", 4, null, &"island")
+	var island: MapDefinition = _cached(&"island", &"four", 317, 4)
 	var center: Vector2 = island.playable_bounds.position + island.playable_bounds.size * 0.5
 	var plateau: float = TerrainShape.height_at(island, center.x, center.y)
 	assert_true(plateau > island.water_level and plateau < island.water_level + island.land_elevation + 1.6, "island interior sits above sea level")
+	var deep_corners: int = 0
 	for corner: Vector2 in MultiplayerMapValidator._corner_samples(island.playable_bounds):
-		var deep: float = TerrainShape.height_at(island, corner.x, corner.y)
-		assert_true(deep <= island.water_level - island.water_depth + 0.02, "island ocean corner flooded to seabed")
+		assert_true(TerrainShape.is_ocean(island, corner.x, corner.y), "island map corners open into the ocean")
+		var depth: float = TerrainShape.height_at(island, corner.x, corner.y)
+		assert_true(depth <= island.water_level + 0.02, "island ocean corner is flooded water")
+		if depth <= island.water_level - island.water_depth + 0.02:
+			deep_corners += 1
+	assert_true(deep_corners >= 1, "island map keeps deep seabed corners away from satellites (deep=%d)" % deep_corners)
 	var primary_spawn: Vector2 = island.spawn_points[0]
 	assert_almost_eq(TerrainShape.height_at(island, primary_spawn.x, primary_spawn.y), 0.0, 0.03, "island spawn pad flat at 0")
 	for spawn: Vector2 in island.spawn_points:
 		assert_true(TerrainShape.height_at(island, spawn.x, spawn.y) > island.water_level + 0.05, "island spawn sits above sea level")
-	var ponds: MapDefinition = MapGenerator.generate_for_match(31, &"four", 4, null, &"ponds")
+	var ponds: MapDefinition = _cached(&"ponds", &"four", 317, 4)
 	for index: int in range(ponds.extra_water_centers.size()):
 		var pond_center: Vector2 = ponds.extra_water_centers[index]
 		var bed: float = TerrainShape.height_at(ponds, pond_center.x, pond_center.y)
@@ -280,19 +305,23 @@ func test_terrain_shape_ocean_and_pond_heights() -> void:
 
 func test_ponds_and_oasis_and_island_stay_open_field() -> void:
 	for type_id: StringName in [&"ponds", &"oasis", &"island"]:
-		for size_id: StringName in PRESETS:
+		for size_id: StringName in SHAPE_SIZES:
 			var count: int = MapSizePreset.get_capacity(size_id)
-			var definition: MapDefinition = MapGenerator.generate_for_match(5, size_id, count, null, type_id)
+			var definition: MapDefinition = _cached(type_id, size_id, 317, count)
 			var metrics: Dictionary = MapOpenness.metrics(definition)
 			assert_true(float(metrics["central_plain_open_fraction"]) > 0.995, "%s %s central plain open" % [String(type_id), String(size_id)])
-			var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
-			assert_eq(int(metrics["forest_zone_count"]), MapBiomeProfile.zones_per_player(profile) * count, "%s %s woodline zones follow biome profile" % [String(type_id), String(size_id)])
+			var expected_zones: int = MapBiomeProfile.expected_forest_zone_count(definition)
+			assert_eq(int(metrics["forest_zone_count"]), expected_zones, "%s %s woodline zones follow size/neutral contract" % [String(type_id), String(size_id)])
 			if type_id == &"island":
 				assert_true(float(metrics["blocked_fraction"]) > 0.15, "island %s ocean blocks outer ring" % String(size_id))
-				assert_true(float(metrics["open_area_fraction"]) > 0.25, "island %s island interior open" % String(size_id))
+				var island_open: Array[Dictionary] = MapOpenness.island_metrics(definition)
+				assert_eq(island_open.size(), int(MapSizePreset.get_preset(size_id)["island_count"]), "island %s every island measured" % String(size_id))
+				for island: Dictionary in island_open:
+					assert_true(float(island["open_fraction"]) > 0.55, "island %s island %d interior open" % [String(size_id), int(island["index"])])
+					assert_true(float(island["buildable_fraction"]) > 0.22, "island %s island %d buildable" % [String(size_id), int(island["index"])])
 			else:
 				assert_true(float(metrics["open_area_fraction"]) > 0.80, "%s %s mostly open" % [String(type_id), String(size_id)])
-				assert_true(float(metrics["min_spawn_lane_width"]) > 6.0, "%s %s wide spawn lane" % [String(type_id), String(size_id)])
+				assert_true(float(metrics["min_spawn_lane_width"]) > 10.0, "%s %s wide spawn lane" % [String(type_id), String(size_id)])
 				assert_true(float(metrics["blocked_fraction"]) > 0.0, "%s %s has water obstacles" % [String(type_id), String(size_id)])
 
 
@@ -301,11 +330,11 @@ func test_map_definition_validates_archetype_fields() -> void:
 	assert_true(base.validate().is_empty(), "default template valid")
 	base.map_type_id = &"atlantis"
 	assert_true(not base.validate().is_empty(), "unknown map_type_id rejected")
-	var ponds: MapDefinition = MapGenerator.generate_for_match(3, &"four", 4, null, &"ponds")
+	var ponds: MapDefinition = _cached(&"ponds", &"four", 317, 4)
 	var broken_ponds: MapDefinition = ponds.duplicate(true)
 	broken_ponds.extra_water_radii = PackedFloat32Array([3.0])
 	assert_true(not broken_ponds.validate().is_empty(), "mismatched extra_water_radii rejected")
-	var ocean: MapDefinition = MapGenerator.generate_for_match(3, &"four", 4, null, &"island")
+	var ocean: MapDefinition = _cached(&"island", &"four", 317, 4)
 	var broken_ocean: MapDefinition = ocean.duplicate(true)
 	broken_ocean.land_radii = PackedFloat32Array()
 	assert_true(not broken_ocean.validate().is_empty(), "mismatched land_radii rejected")

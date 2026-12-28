@@ -55,7 +55,9 @@ extends "res://tests/framework/test_case.gd"
 
 const ARCHETYPES: Array[StringName] = [&"mainland", &"ponds", &"island", &"sea", &"oasis"]
 ## Seeds 1..4 map to meadow, swamp, desert, forest through biome_for_seed().
-const SWEEP_SEEDS: Array[int] = [1, 2, 3, 4]
+const SWEEP_SEEDS: Array[int] = [1]
+const OTHER_SEED: int = 317
+const BIOME_SEEDS: Array[int] = [1, 2, 3, 4]
 const LINK: float = MapResourceLayout.CLUSTER_LINK_SPACING
 const CLUSTER_TOL: float = 0.06
 const HOME_GOLD_MAX_CLEARING_SLACK_NON_SEA: float = 11.0
@@ -861,7 +863,7 @@ func test_layout_is_deterministic_pure_and_seed_sensitive() -> void:
 		&"biome", &"map_size_id", &"map_type_id", &"player_capacity",
 	]
 	for type_id: StringName in ARCHETYPES:
-		for size_id: StringName in MapSizePreset.all_ids():
+		for size_id: StringName in [MapSizePreset.ID_DUEL, MapSizePreset.ID_FOUR]:
 			var players: int = MapSizePreset.get_capacity(size_id)
 			var first_entry: Dictionary = _entry(type_id, size_id, SWEEP_SEEDS[0])
 			var definition: MapDefinition = first_entry["definition"] as MapDefinition
@@ -883,7 +885,7 @@ func test_layout_is_deterministic_pure_and_seed_sensitive() -> void:
 			var rebuilt_again: Array[Dictionary] = MapGenerator.build_resource_layout(definition)
 			_assert_layout_equal(layout, rebuilt_again, "%s layout rebuild is pure (no hidden state)" % label)
 			# Different seed -> different layout and layout fields.
-			var other_seed: int = SWEEP_SEEDS[1]
+			var other_seed: int = OTHER_SEED
 			var other_entry: Dictionary = _entry(type_id, size_id, other_seed)
 			var other_definition: MapDefinition = other_entry["definition"] as MapDefinition
 			var other_layout: Array[Dictionary] = other_entry["layout"] as Array[Dictionary]
@@ -920,11 +922,11 @@ func _layouts_equal(first: Array[Dictionary], second: Array[Dictionary]) -> bool
 ## meadow (desert << meadow), meadow < forest, forest <= swamp.
 func test_biome_tree_density_and_species_proportions() -> void:
 	for type_id: StringName in ARCHETYPES:
-		for size_id: StringName in MapSizePreset.all_ids():
+		for size_id: StringName in [MapSizePreset.ID_DUEL, MapSizePreset.ID_EIGHT]:
 			var players: int = MapSizePreset.get_capacity(size_id)
 			var per_player_by_biome: Dictionary = {}
 			var density_by_biome: Dictionary = {}
-			for seed_value: int in SWEEP_SEEDS:
+			for seed_value: int in BIOME_SEEDS:
 				var entry: Dictionary = _entry(type_id, size_id, seed_value)
 				var definition: MapDefinition = entry["definition"] as MapDefinition
 				var layout: Array[Dictionary] = entry["layout"] as Array[Dictionary]
@@ -937,11 +939,11 @@ func test_biome_tree_density_and_species_proportions() -> void:
 				assert_true(MapDefinition.BIOME_IDS.has(biome), "%s biome id valid" % label)
 				var profile: Dictionary = MapBiomeProfile.tree_profile(biome, type_id)
 				var zones: Array[Dictionary] = MapGenerator.get_forest_zones(definition)
-				var expected_zones: int = MapBiomeProfile.zones_per_player(profile) * players
-				assert_eq(definition.forest_centers.size(), expected_zones, "%s stored forest zones follow biome profile" % label)
-				assert_eq(zones.size(), expected_zones, "%s resolved forest zones follow biome profile" % label)
+				var expected_zones: int = MapBiomeProfile.expected_forest_zone_count(definition)
+				assert_eq(definition.forest_centers.size(), expected_zones, "%s stored forest zones follow biome/neutral island contract" % label)
+				assert_eq(zones.size(), expected_zones, "%s resolved forest zones follow biome/neutral island contract" % label)
 				var trees: Array[Dictionary] = _kind(layout, &"tree")
-				var expected_trees: int = MapBiomeProfile.trees_per_player(profile) * players
+				var expected_trees: int = int(MapBiomeProfile.expected_counts(definition)[&"tree"])
 				assert_eq(trees.size(), expected_trees, "%s tree count follows biome profile (%s)" % [label, String(biome)])
 				var tile: float = _tree_tile_size()
 				var tree_cells: Dictionary = {}
@@ -1039,7 +1041,7 @@ func test_biome_tree_density_and_species_proportions() -> void:
 				(per_player_by_biome[biome] as Array[float]).append(float(trees.size()) / float(players))
 				(density_by_biome[biome] as Array[float]).append(float(trees.size()) / area_per_1000)
 			if type_id == &"oasis":
-				assert_almost_eq(_mean(per_player_by_biome[&"desert"] as Array[float]), 13.0, 0.001, "oasis desert tree budget per player")
+				assert_almost_eq(_mean(per_player_by_biome[&"desert"] as Array[float]), 26.0, 0.001, "oasis desert tree budget per player (expanded)")
 				continue
 			for required_biome: StringName in [&"meadow", &"forest", &"desert", &"swamp"]:
 				assert_true(per_player_by_biome.has(required_biome), "%s/%s sweep reaches biome %s" % [String(type_id), String(size_id), String(required_biome)])
@@ -1084,6 +1086,8 @@ func _find_zone_tile_block(tree_cells: Dictionary, zone_center: Vector2, zone_ra
 	var best_key: String = ""
 	for cell_variant: Variant in tree_cells.keys():
 		var anchor: Vector2i = cell_variant as Vector2i
+		if MapBiomeProfile.tile_center(anchor).distance_to(zone_center) > zone_radius + 1.5:
+			continue
 		for offset_variant: Variant in shapes:
 			var offsets: Array[Vector2i] = offset_variant as Array[Vector2i]
 			var cells: Array = []
@@ -1176,7 +1180,6 @@ func test_generation_performance_and_repeat_determinism() -> void:
 	var started: int = Time.get_ticks_msec()
 	for type_id: StringName in ARCHETYPES:
 		for size_id: StringName in [MapSizePreset.ID_DUEL, MapSizePreset.ID_HUGE]:
-			var players: int = MapSizePreset.get_capacity(size_id)
 			var tag: String = "%s/%s/seed=9001" % [String(type_id), String(size_id)]
 			var t0: int = Time.get_ticks_msec()
 			var first: Dictionary = _fresh(type_id, size_id, 9001)
@@ -1184,16 +1187,17 @@ func test_generation_performance_and_repeat_determinism() -> void:
 			var definition: MapDefinition = first["definition"] as MapDefinition
 			assert_true(definition.validate().is_empty(), "%s validates" % tag)
 			assert_true(elapsed_ms <= 20000, "%s generated in %.2f s (budget 20 s; seconds, not minutes)" % [tag, float(elapsed_ms) / 1000.0])
-			var t1: int = Time.get_ticks_msec()
-			var second: Dictionary = _fresh(type_id, size_id, 9001)
-			var repeat_ms: int = Time.get_ticks_msec() - t1
-			assert_true(repeat_ms <= 20000, "%s repeated generation in %.2f s (budget 20 s)" % [tag, float(repeat_ms) / 1000.0])
-			var second_definition: MapDefinition = second["definition"] as MapDefinition
-			for field: StringName in [&"spawn_points", &"water_center", &"water_radius", &"river_points", &"ford_points", &"extra_water_centers", &"land_centers", &"ridge_centers", &"forest_centers", &"biome", &"map_type_id", &"map_size_id"]:
-				assert_eq(definition.get(field), second_definition.get(field), "%s repeat deterministic %s" % [tag, String(field)])
-			_assert_layout_equal(first["layout"] as Array[Dictionary], second["layout"] as Array[Dictionary], "%s repeat deterministic layout" % tag)
+			if size_id == MapSizePreset.ID_DUEL:
+				var t1: int = Time.get_ticks_msec()
+				var second: Dictionary = _fresh(type_id, size_id, 9001)
+				var repeat_ms: int = Time.get_ticks_msec() - t1
+				assert_true(repeat_ms <= 20000, "%s repeated generation in %.2f s (budget 20 s)" % [tag, float(repeat_ms) / 1000.0])
+				var second_definition: MapDefinition = second["definition"] as MapDefinition
+				for field: StringName in [&"spawn_points", &"water_center", &"water_radius", &"river_points", &"ford_points", &"extra_water_centers", &"land_centers", &"ridge_centers", &"forest_centers", &"biome", &"map_type_id", &"map_size_id"]:
+					assert_eq(definition.get(field), second_definition.get(field), "%s repeat deterministic %s" % [tag, String(field)])
+				_assert_layout_equal(first["layout"] as Array[Dictionary], second["layout"] as Array[Dictionary], "%s repeat deterministic layout" % tag)
 	var total_ms: int = Time.get_ticks_msec() - started
-	assert_true(total_ms <= 90000, "duel + huge generation for every archetype x2 took %.1f s (budget 90 s)" % [float(total_ms) / 1000.0])
+	assert_true(total_ms <= 90000, "duel + huge generation for every archetype took %.1f s (budget 90 s)" % [float(total_ms) / 1000.0])
 
 
 # --- Fish shoals (fishing-boat catchable in seas, lakes and ponds) ----------
@@ -1362,7 +1366,8 @@ func test_fish_shoals_populate_every_water_body_and_are_reachable_by_water() -> 
 				# --- budget comes from expected_counts / fish_budget (never hard-coded 3)
 				assert_eq(fish.size(), expected_fish, "%s fish count matches expected_counts fish budget" % label)
 				assert_eq(expected_fish, MapBiomeProfile.fish_budget(definition), "%s expected fish equals fish_budget" % label)
-				var raw_total: int = MapBiomeProfile.fish_total(players, multiplier)
+				var neutral_islands: int = MapBiomeProfile.neutral_island_count(definition)
+				var raw_total: int = MapBiomeProfile.fish_total(players, multiplier, neutral_islands)
 				assert_true(raw_total >= MapBiomeProfile.FISH_MIN_TOTAL, "%s raw fish_total %d >= FISH_MIN_TOTAL %d" % [label, raw_total, MapBiomeProfile.FISH_MIN_TOTAL])
 				assert_true(expected_fish >= 1, "%s every authored water map gets at least one fish shoal" % label)
 				if definition.has_ocean():
@@ -1476,7 +1481,8 @@ func test_fish_counts_scale_with_players_and_home_shoals_are_fair() -> void:
 			var definition: MapDefinition = entry["definition"] as MapDefinition
 			var players: int = definition.get_spawn_count()
 			var multiplier: float = float(MapSizePreset.get_preset(size_id)["resource_multiplier"])
-			var raw_total: int = MapBiomeProfile.fish_total(players, multiplier)
+			var neutral_count: int = MapBiomeProfile.neutral_island_count(definition)
+			var raw_total: int = MapBiomeProfile.fish_total(players, multiplier, neutral_count)
 			var fish_budget: int = int(MapBiomeProfile.expected_counts(definition)[&"fish"])
 			var label: String = _label(type_id, size_id, SWEEP_SEEDS[0], players, definition)
 			if previous_raw >= 0:

@@ -47,7 +47,7 @@ const FISH_COUNT: int = 6
 # berry 12, sheep 8, boar 2, deer 6, gold 2 home + 1 contested single nodes,
 # stone 2 home + 1 contested single nodes, fish 6 (2 home per spawn + 2 shared
 # home + 2 contested shoals).
-const NODE_TOTAL: int = 98
+const NODE_TOTAL: int = 158
 const EXTRA_CLUMP_NEAR_WATER_MAX: float = 7.0
 const EXTRA_CLUMP_NEAR_WATER_MIN: float = 0.7
 const LAKE_MIN_RADIUS: float = 4.2
@@ -65,9 +65,9 @@ const RIDGE_HEIGHT_MIN: float = 0.55
 const RIDGE_HEIGHT_MAX: float = 0.75
 const RIDGE_GAP_MIN: float = 6.5
 const RIDGE_GAP_MAX: float = 8.5
-const FOREST_RADIUS_HOME: Vector2 = Vector2(3.9, 4.5)
-const FOREST_RADIUS_SIDE: Vector2 = Vector2(3.8, 4.3)
-const FOREST_RADIUS_EDGE: Vector2 = Vector2(4.2, 4.8)
+const FOREST_RADIUS_HOME: Vector2 = Vector2(6.2, 7.2)
+const FOREST_RADIUS_SIDE: Vector2 = Vector2(6.1, 6.9)
+const FOREST_RADIUS_EDGE: Vector2 = Vector2(6.7, 7.7)
 const FOREST_EDGE_BAND_FRACTION: float = 0.34
 const SPAWN_LAKE_CLEARANCE: float = 7.5
 
@@ -189,7 +189,8 @@ static func _try_generate(template: MapDefinition, seed: int, rng: RandomNumberG
 	var definition: MapDefinition = template.duplicate(true)
 	definition.terrain_seed = seed
 	definition.terrain_hill_height = 0.9
-	definition.ford_radius = FORD_RADIUS
+	var feature_scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
+	definition.ford_radius = FORD_RADIUS * feature_scale
 	definition.biome = BIOME_ORDER[absi(seed * 3 + 1) % BIOME_ORDER.size()]
 	_clear_layout(definition)
 	var bounds: Rect2 = definition.playable_bounds
@@ -229,7 +230,7 @@ static func _clear_layout(definition: MapDefinition) -> void:
 	definition.river_width = 3.0
 	definition.river_depth = 0.5
 	definition.ford_points = PackedVector2Array()
-	definition.ford_radius = FORD_RADIUS
+	definition.ford_radius = FORD_RADIUS * MapSizePreset.get_feature_scale(definition.map_size_id)
 	definition.extra_water_centers = PackedVector2Array()
 	definition.extra_water_radii = PackedFloat32Array()
 	definition.land_centers = PackedVector2Array()
@@ -283,8 +284,9 @@ static func _generate_lake(definition: MapDefinition, spawn: Vector2, opposing: 
 	var center: Vector2 = bounds.position + bounds.size * 0.5
 	var half: Vector2 = bounds.size * 0.5
 	var plain_radius: float = MapOpenness.central_plain_radius(definition)
+	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
 	for _attempt: int in range(240):
-		var radius: float = rng.randf_range(LAKE_MIN_RADIUS, LAKE_MAX_RADIUS)
+		var radius: float = rng.randf_range(LAKE_MIN_RADIUS * scale, LAKE_MAX_RADIUS * scale)
 		var angle: float = rng.randf_range(0.0, TAU)
 		var dir := Vector2(cos(angle), sin(angle))
 		var d_min: float = plain_radius + radius + 0.5
@@ -296,9 +298,9 @@ static func _generate_lake(definition: MapDefinition, spawn: Vector2, opposing: 
 		var lake_center: Vector2 = center + dir * rng.randf_range(d_min, d_max)
 		definition.water_center = lake_center
 		definition.water_radius = radius
-		if TerrainShape.water_distance(definition, spawn.x, spawn.y) < SPAWN_LAKE_CLEARANCE:
+		if TerrainShape.water_distance(definition, spawn.x, spawn.y) < SPAWN_LAKE_CLEARANCE * scale:
 			continue
-		if TerrainShape.water_distance(definition, opposing.x, opposing.y) < SPAWN_LAKE_CLEARANCE:
+		if TerrainShape.water_distance(definition, opposing.x, opposing.y) < SPAWN_LAKE_CLEARANCE * scale:
 			continue
 		return true
 	definition.water_center = Vector2.ZERO
@@ -352,11 +354,12 @@ static func ford_count_for_preset(size_id: StringName) -> int:
 static func _generate_river(definition: MapDefinition, spawn: Vector2, opposing: Vector2, rng: RandomNumberGenerator) -> bool:
 	var bounds: Rect2 = definition.playable_bounds
 	var short_side: float = minf(bounds.size.x, bounds.size.y)
+	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
 	for _attempt: int in range(48):
 		var corner: int = rng.randi_range(0, 3)
 		var leg_a: float = rng.randf_range(0.34, 0.52) * short_side
 		var leg_b: float = rng.randf_range(0.34, 0.52) * short_side
-		var width: float = rng.randf_range(RIVER_WIDTH_MIN, RIVER_WIDTH_MAX)
+		var width: float = rng.randf_range(RIVER_WIDTH_MIN * scale, RIVER_WIDTH_MAX * scale)
 		var points: PackedVector2Array = corner_river_points(bounds, corner, leg_a, leg_b, rng)
 		if points[0].distance_to(points[3]) < short_side * 0.4:
 			continue
@@ -364,11 +367,11 @@ static func _generate_river(definition: MapDefinition, spawn: Vector2, opposing:
 		definition.river_width = width
 		definition.river_depth = 0.5
 		var half: float = width * 0.5
-		if TerrainShape.river_distance(definition, spawn.x, spawn.y) < half + 6.0:
+		if TerrainShape.river_distance(definition, spawn.x, spawn.y) < half + 6.0 * scale:
 			continue
-		if TerrainShape.river_distance(definition, opposing.x, opposing.y) < half + 6.0:
+		if TerrainShape.river_distance(definition, opposing.x, opposing.y) < half + 6.0 * scale:
 			continue
-		if TerrainShape.river_distance(definition, definition.water_center.x, definition.water_center.y) < definition.water_radius + half + 1.6:
+		if TerrainShape.river_distance(definition, definition.water_center.x, definition.water_center.y) < definition.water_radius + half + 1.6 * scale:
 			continue
 		return true
 	return false
@@ -389,7 +392,8 @@ static func _edge_point(bounds: Rect2, side: int, t: float) -> Vector2:
 static func _generate_fords(definition: MapDefinition, spawn: Vector2, opposing: Vector2, rng: RandomNumberGenerator) -> bool:
 	definition.ford_points = PackedVector2Array()
 	var half: float = definition.river_width * 0.5
-	var min_gap: float = FORD_RADIUS * 2.0 + 1.6
+	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
+	var min_gap: float = FORD_RADIUS * 2.0 * scale + 1.6 * scale
 	for _attempt: int in range(48):
 		var t1: float = rng.randf_range(0.20, 0.42)
 		var t2: float = rng.randf_range(0.58, 0.80)
@@ -418,11 +422,12 @@ static func _generate_fords(definition: MapDefinition, spawn: Vector2, opposing:
 
 
 static func _ford_spot_ok(definition: MapDefinition, point: Vector2, spawn: Vector2, opposing: Vector2, half: float) -> bool:
-	if not definition.playable_bounds.grow(-2.4).has_point(point):
+	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
+	if not definition.playable_bounds.grow(-2.4 * scale).has_point(point):
 		return false
-	if point.distance_to(spawn) < half + 4.5 or point.distance_to(opposing) < half + 4.5:
+	if point.distance_to(spawn) < half + 4.5 * scale or point.distance_to(opposing) < half + 4.5 * scale:
 		return false
-	if point.distance_to(definition.water_center) < definition.water_radius + 2.6:
+	if point.distance_to(definition.water_center) < definition.water_radius + 2.6 * scale:
 		return false
 	return true
 
@@ -451,7 +456,8 @@ static func _clamp_inside(point: Vector2, rect: Rect2) -> Vector2:
 
 
 static func _generate_ridges(definition: MapDefinition, spawn: Vector2, opposing: Vector2, rng: RandomNumberGenerator) -> bool:
-	var radius: float = rng.randf_range(RIDGE_RADIUS_MIN, RIDGE_RADIUS_MAX)
+	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
+	var radius: float = rng.randf_range(RIDGE_RADIUS_MIN * scale, RIDGE_RADIUS_MAX * scale)
 	var height: float = rng.randf_range(RIDGE_HEIGHT_MIN, RIDGE_HEIGHT_MAX)
 	definition.ridge_radius = radius
 	definition.ridge_height = height
@@ -462,7 +468,7 @@ static func _generate_ridges(definition: MapDefinition, spawn: Vector2, opposing
 	var half: Vector2 = bounds.size * 0.5
 	var plain_radius: float = MapOpenness.central_plain_radius(definition)
 	for _attempt: int in range(420):
-		var gap: float = rng.randf_range(RIDGE_GAP_MIN, RIDGE_GAP_MAX)
+		var gap: float = rng.randf_range(RIDGE_GAP_MIN * scale, RIDGE_GAP_MAX * scale)
 		var offset: float = radius + gap * 0.5
 		var min_reach: float = plain_radius + radius + offset + 0.6
 		var max_reach: float = minf(half.x, half.y) * 0.76
@@ -493,37 +499,38 @@ static func _ridge_pair_ok(
 ) -> bool:
 	var bounds: Rect2 = definition.playable_bounds
 	var center: Vector2 = bounds.position + bounds.size * 0.5
+	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
 	var plain_radius: float = MapOpenness.central_plain_radius(definition)
-	var inset: Rect2 = bounds.grow(-(definition.ridge_radius * 0.75 + 1.2))
+	var inset: Rect2 = bounds.grow(-(definition.ridge_radius * 0.75 + 1.2 * scale))
 	if not inset.has_point(c1) or not inset.has_point(c2):
 		return false
-	if not bounds.grow(-2.0).has_point(pass_point):
+	if not bounds.grow(-2.0 * scale).has_point(pass_point):
 		return false
 	for hill: Vector2 in [c1, c2]:
-		if hill.distance_to(center) < plain_radius + definition.ridge_radius + 0.4:
+		if hill.distance_to(center) < plain_radius + definition.ridge_radius + 0.4 * scale:
 			return false
-		if hill.distance_to(spawn) < 6.5 or hill.distance_to(opposing) < 6.5:
+		if hill.distance_to(spawn) < 6.5 * scale or hill.distance_to(opposing) < 6.5 * scale:
 			return false
-		if hill.distance_to(definition.water_center) < definition.water_radius + definition.ridge_radius + 2.0:
+		if hill.distance_to(definition.water_center) < definition.water_radius + definition.ridge_radius + 2.0 * scale:
 			return false
-		if TerrainShape.river_distance(definition, hill.x, hill.y) < definition.river_width * 0.5 + definition.ridge_radius + 2.0:
+		if TerrainShape.river_distance(definition, hill.x, hill.y) < definition.river_width * 0.5 + definition.ridge_radius + 2.0 * scale:
 			return false
 		for ford: Vector2 in definition.ford_points:
-			if hill.distance_to(ford) < definition.ford_radius + definition.ridge_radius + 1.5:
+			if hill.distance_to(ford) < definition.ford_radius + definition.ridge_radius + 1.5 * scale:
 				return false
 		for existing: Vector2 in definition.ridge_centers:
-			if hill.distance_to(existing) < definition.ridge_radius * 2.0 + 1.2:
+			if hill.distance_to(existing) < definition.ridge_radius * 2.0 + 1.2 * scale:
 				return false
-	if pass_point.distance_to(spawn) < 4.5 or pass_point.distance_to(opposing) < 4.5:
+	if pass_point.distance_to(spawn) < 4.5 * scale or pass_point.distance_to(opposing) < 4.5 * scale:
 		return false
-	if TerrainShape.water_distance(definition, pass_point.x, pass_point.y) < 2.6:
+	if TerrainShape.water_distance(definition, pass_point.x, pass_point.y) < 2.6 * scale:
 		return false
-	if TerrainShape.river_distance(definition, pass_point.x, pass_point.y) < definition.river_width * 0.5 + 2.8:
+	if TerrainShape.river_distance(definition, pass_point.x, pass_point.y) < definition.river_width * 0.5 + 2.8 * scale:
 		return false
 	if TerrainShape.is_ford(definition, pass_point.x, pass_point.y):
 		return false
 	for existing_pass: Vector2 in definition.pass_points:
-		if existing_pass.distance_to(pass_point) < 8.0:
+		if existing_pass.distance_to(pass_point) < 8.0 * scale:
 			return false
 	return true
 
@@ -757,7 +764,7 @@ static func _forest_zone_ok(
 			return false
 	# The compact choppable-tree core (radius <= 3.7 m) must sit on dry land,
 	# clear of ridge cores, pass pinch, fords, water and the playable inset.
-	var ring_radii: Array[float] = [0.8, 1.8, 2.8, 3.7]
+	var ring_radii: Array[float] = [0.8, 1.8, 2.8, 3.7, 4.7]
 	var allowed_bounds: Rect2 = definition.playable_bounds.grow(-LAND_INSET)
 	for ring_radius: float in ring_radii:
 		for index: int in range(16):
@@ -849,7 +856,7 @@ static func get_forest_zones(definition: MapDefinition) -> Array[Dictionary]:
 	# deterministic supplemental woodlines without mutating the resource.
 	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
 	var zones_per_player: int = MapBiomeProfile.zones_per_player(profile)
-	var required: int = zones_per_player * definition.get_spawn_count()
+	var required: int = MapBiomeProfile.expected_forest_zone_count(definition)
 	if not zones.is_empty() and zones.size() < required:
 		for extra: Dictionary in _synthesize_woodline_zones(definition, zones, required, zones_per_player):
 			zones.append(extra)
@@ -1026,7 +1033,7 @@ static func _tree_species_sequence(species: Array, rng: RandomNumberGenerator) -
 static func _corridors_open(definition: MapDefinition, origin: Vector2) -> bool:
 	var bounds: Rect2 = definition.playable_bounds
 	var center: Vector2 = bounds.position + bounds.size * 0.5
-	var step: float = 1.0
+	var step: float = maxf(1.0, minf(bounds.size.x, bounds.size.y) / 70.0)
 	var usable: Rect2 = bounds.grow(-2.5)
 	if usable.size.x <= step or usable.size.y <= step:
 		return false
@@ -1127,6 +1134,8 @@ static func _layout_is_valid(definition: MapDefinition) -> bool:
 		return false
 	var opposing: Vector2 = Vector2(definition.opposing_spawn.x, definition.opposing_spawn.z)
 	if not _corridors_open(definition, opposing):
+		return false
+	if not MapOpenness.validate_open_space(definition, layout).is_empty():
 		return false
 	return true
 

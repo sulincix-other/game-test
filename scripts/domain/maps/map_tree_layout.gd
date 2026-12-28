@@ -38,6 +38,13 @@ static func tree_shape_offsets(count: int, variant: int = 0) -> Array[Vector2i]:
 			offsets.assign([Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(0, 1), Vector2i(1, 1)])
 		8:
 			offsets.assign([Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(2, 1), Vector2i(3, 1)])
+		16:
+			offsets.assign([
+				Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0),
+				Vector2i(4, 0), Vector2i(5, 0), Vector2i(6, 0), Vector2i(7, 0),
+				Vector2i(0, 1), Vector2i(1, 1), Vector2i(2, 1), Vector2i(3, 1),
+				Vector2i(4, 1), Vector2i(5, 1), Vector2i(6, 1), Vector2i(7, 1),
+			])
 		_:
 			var cols: int = maxi(1, int(ceil(float(count) / 2.0)))
 			for index: int in range(count):
@@ -118,9 +125,12 @@ static func _shape_center(anchor: Vector2i, offsets: Array[Vector2i]) -> Vector2
 ## closest to the zone centre is tried first (deterministic tie-break).
 static func _zone_anchors(zone_center: Vector2, offsets: Array[Vector2i]) -> Array[Vector2i]:
 	var base_cell: Vector2i = cell_of(zone_center)
+	var max_span: int = ZONE_ANCHOR_SEARCH
+	for offset: Vector2i in offsets:
+		max_span = maxi(max_span, maxi(absi(offset.x), absi(offset.y)) / 2 + 2)
 	var anchors: Array[Vector2i] = []
-	for dy: int in range(-ZONE_ANCHOR_SEARCH, ZONE_ANCHOR_SEARCH + 1):
-		for dx: int in range(-ZONE_ANCHOR_SEARCH, ZONE_ANCHOR_SEARCH + 1):
+	for dy: int in range(-max_span, max_span + 1):
+		for dx: int in range(-max_span, max_span + 1):
 			anchors.append(base_cell + Vector2i(dx, dy))
 	anchors.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		var da: float = (_shape_center(a, offsets) - zone_center).length_squared()
@@ -310,7 +320,10 @@ static func species_sequence(species: Array, rng: RandomNumberGenerator, count: 
 	# 4-tree desert oasis clumps use 2 primary + 1 secondary + 1 accent (or
 	# 2+2 when the zone authors no third species); pairs use 1+1.
 	var base: Array[StringName] = [primary, primary, secondary, primary, secondary, primary, accent, primary]
-	if count == 4:
+	if count == 16:
+		base = [primary, primary, secondary, primary, secondary, primary, accent, primary,
+			primary, secondary, primary, primary, secondary, primary, primary, accent]
+	elif count == 4:
 		base = [primary, primary, secondary, accent]
 	elif count == 2:
 		base = [primary, secondary]

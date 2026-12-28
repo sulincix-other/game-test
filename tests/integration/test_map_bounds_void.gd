@@ -477,12 +477,12 @@ func test_out_of_bounds_placement_wall_line_and_rally_are_rejected() -> void:
 	assert_eq(int(line_fail.get("placed_count", -1)), 0, "no wall segment placed outside bounds")
 	# Mixed line: valid inside segments placed, outside segment skipped.
 	var inside_pair: Array[Vector3] = []
-	for z_step: int in range(-24, 25):
-		for x_step: int in range(-28, 29):
-			var candidate := Vector3(center.x + float(x_step), 0.0, center.y + float(z_step))
+	for x_back: int in range(14, 3, -1):
+		for z_step: int in range(-16, 17):
+			var candidate := Vector3(bounds.end.x - float(x_back), 0.0, center.y + float(z_step))
 			if not bool(world.can_place_building(PLAYER, WALL_ID, candidate, false).get("ok", false)):
 				continue
-			var next := candidate + Vector3(2.0, 0.0, 0.0)
+			var next := candidate + Vector3(BuildGrid.TILE_SIZE, 0.0, 0.0)
 			if bool(world.can_place_building(PLAYER, WALL_ID, next, false).get("ok", false)):
 				inside_pair = [candidate, next]
 				break
@@ -741,7 +741,7 @@ func test_void_geometry_surrounds_full_perimeter_for_test_valley_and_generated_p
 		_assert_void_geometry(generated, "generated_four_flush")
 	# Synthetic legacy hidden-rim layout keeps the margin cover ring path.
 	var legacy: MapDefinition = base.duplicate(true) as MapDefinition
-	legacy.playable_bounds = Rect2(-32.0, -29.0, 64.0, 58.0)
+	legacy.playable_bounds = Rect2(-68.0, -62.0, 136.0, 124.0)
 	assert_almost_eq(_raw_margin(legacy), 4.0, 0.0001, "legacy fixture has a 4 m hidden rim")
 	_assert_void_geometry(legacy, "legacy_test_valley")
 	# Synthetic smaller bounds prove the void reads bounds dynamically.
@@ -800,7 +800,7 @@ func test_void_rebuilds_and_rehides_backdrop_when_map_definition_changes() -> vo
 	# Rebuilding into a synthetic legacy hidden-rim definition switches back to
 	# the margin cover path and updates margin/extent accordingly.
 	var legacy: MapDefinition = authored_definition.duplicate(true) as MapDefinition
-	legacy.playable_bounds = Rect2(-32.0, -29.0, 64.0, 58.0)
+	legacy.playable_bounds = Rect2(-68.0, -62.0, 136.0, 124.0)
 	map.rebuild_for_definition(legacy)
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame

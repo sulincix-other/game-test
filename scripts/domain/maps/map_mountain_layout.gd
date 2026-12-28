@@ -18,43 +18,43 @@ extends RefCounted
 const SIZE_CONFIG: Dictionary = {
 	&"duel": {
 		"pairs_min": 1, "pairs_max": 2,
-		"big_radius": Vector2(5.0, 5.6), "small_radius": Vector2(3.5, 4.3),
-		"hill_pairs": 1, "hill_radius": Vector2(4.4, 6.6),
+		"big_radius": Vector2(6.8, 7.8), "small_radius": Vector2(4.7, 5.7),
+		"hill_pairs": 1, "hill_radius": Vector2(5.6, 8.2),
 	},
 	&"four": {
 		"pairs_min": 2, "pairs_max": 3,
-		"big_radius": Vector2(5.1, 6.0), "small_radius": Vector2(3.5, 4.4),
-		"hill_pairs": 2, "hill_radius": Vector2(4.4, 7.0),
+		"big_radius": Vector2(7.0, 8.2), "small_radius": Vector2(4.8, 5.9),
+		"hill_pairs": 2, "hill_radius": Vector2(5.8, 8.8),
 	},
 	&"six": {
 		"pairs_min": 3, "pairs_max": 4,
-		"big_radius": Vector2(5.3, 6.2), "small_radius": Vector2(3.6, 4.5),
-		"hill_pairs": 2, "hill_radius": Vector2(4.6, 7.4),
+		"big_radius": Vector2(7.3, 8.5), "small_radius": Vector2(5.0, 6.1),
+		"hill_pairs": 2, "hill_radius": Vector2(6.0, 9.2),
 	},
 	&"eight": {
 		"pairs_min": 4, "pairs_max": 5,
-		"big_radius": Vector2(5.5, 6.4), "small_radius": Vector2(3.6, 4.6),
-		"hill_pairs": 2, "hill_radius": Vector2(4.8, 7.8),
+		"big_radius": Vector2(7.5, 8.8), "small_radius": Vector2(5.0, 6.2),
+		"hill_pairs": 3, "hill_radius": Vector2(6.2, 9.6),
 	},
 	&"huge": {
 		"pairs_min": 5, "pairs_max": 6,
-		"big_radius": Vector2(5.7, 6.8), "small_radius": Vector2(3.8, 4.8),
-		"hill_pairs": 2, "hill_radius": Vector2(5.0, 8.0),
+		"big_radius": Vector2(7.8, 9.2), "small_radius": Vector2(5.2, 6.4),
+		"hill_pairs": 4, "hill_radius": Vector2(6.4, 10.0),
 	},
 }
 
 ## Contract clearances (metres) from docs/integration/terrain_features.md §6.
-const SPAWN_GAP_BEYOND_CORE: float = 9.8
-const SPAWN_ABS_MIN: float = 14.5
-const LAKE_SHOULDER: float = 16.0
-const RIVER_SHOULDER: float = 16.0
-const POND_SHOULDER: float = 7.0
-const FORD_MARGIN: float = 9.6
-const PASS_GAP: float = 5.0
-const FOREST_GAP: float = 1.0
-const RIDGE_GAP: float = 2.0
-const MOUNTAIN_GAP: float = 1.0
-const HILL_GAP: float = 1.5
+const SPAWN_GAP_BEYOND_CORE: float = 14.0
+const SPAWN_ABS_MIN: float = 17.0
+const LAKE_SHOULDER: float = 22.0
+const RIVER_SHOULDER: float = 22.0
+const POND_SHOULDER: float = 10.0
+const FORD_MARGIN: float = 13.0
+const PASS_GAP: float = 7.0
+const FOREST_GAP: float = 1.2
+const RIDGE_GAP: float = 3.0
+const MOUNTAIN_GAP: float = 1.5
+const HILL_GAP: float = 2.0
 const BOUNDS_MARGIN: float = 1.2
 const LAND_INLAND_GAP: float = 2.0
 const PLAIN_GAP: float = 0.5
@@ -63,16 +63,16 @@ const HILL_WATER_GAP: float = 1.5
 const HILL_FOREST_GAP: float = 1.0
 const HILL_RIDGE_GAP: float = 1.5
 const HILL_SPAWN_GAP: float = 1.0
-const HILL_MIN_RADIUS: float = 4.0
-const HILL_MAX_RADIUS: float = 8.0
+const HILL_MIN_RADIUS: float = 4.6
+const HILL_MAX_RADIUS: float = 10.0
 const HILL_MIN_HEIGHT: float = 0.8
 const HILL_MAX_HEIGHT: float = 1.8
 const HILL_MAX_RATIO: float = 0.19
-const SEA_HILL_RADIUS: Vector2 = Vector2(2.5, 2.8)
+const SEA_HILL_RADIUS: Vector2 = Vector2(3.0, 3.5)
 const SEA_HILL_RATIO: Vector2 = Vector2(0.17, 0.21)
-const SEA_PEAK_RADIUS: Vector2 = Vector2(2.5, 2.72)
+const SEA_PEAK_RADIUS: Vector2 = Vector2(3.2, 3.6)
 const SEA_PEAK_RATIO: Vector2 = Vector2(1.05, 1.25)
-const SEA_CENTRAL_RADIUS: Vector2 = Vector2(2.5, 2.7)
+const SEA_CENTRAL_RADIUS: Vector2 = Vector2(3.2, 3.6)
 const SEA_CENTRAL_RATIO: Vector2 = Vector2(1.05, 1.25)
 const PAIR_ATTEMPTS: int = 170
 const SEA_ATTEMPTS: int = 360
@@ -137,6 +137,10 @@ static func _populate_land(definition: MapDefinition, archetype_id: StringName, 
 			radius = rng.randf_range((config["big_radius"] as Vector2).x, (config["big_radius"] as Vector2).y)
 			if archetype_id == &"oasis":
 				radius = minf(radius, 6.0)
+			elif archetype_id == &"island":
+				# Shared main island woodlines ring every spawn; keep the snow-cap
+				# first pair compact enough to fit the open gaps between them.
+				radius = minf(radius, 6.0)
 			height = _mountain_height(rng, radius, 6.2, 9.8)
 		else:
 			radius = rng.randf_range((config["small_radius"] as Vector2).x, (config["small_radius"] as Vector2).y)
@@ -149,9 +153,9 @@ static func _populate_land(definition: MapDefinition, archetype_id: StringName, 
 		# the first pair) before giving up on this pair.
 		var fallback_radii: Array[float] = []
 		if pair_index == 0:
-			fallback_radii.assign([maxf(5.0, radius * 0.84), 5.0])
+			fallback_radii.assign([maxf(6.4, radius * 0.84), 6.4])
 		else:
-			fallback_radii.assign([maxf(3.0, radius * 0.8)])
+			fallback_radii.assign([maxf(3.9, radius * 0.8)])
 		for fallback_radius: float in fallback_radii:
 			if fallback_radius >= radius - 0.05:
 				continue
@@ -162,7 +166,7 @@ static func _populate_land(definition: MapDefinition, archetype_id: StringName, 
 	if placed_pairs == 0:
 		# Last-resort rescue: one compact mirrored pair scanned over the whole
 		# map so a tight layout still gets rocky barriers.
-		for rescue_radius: float in [3.9, 3.2]:
+		for rescue_radius: float in [4.8, 4.0]:
 			var rescue_height: float = _mountain_height(rng, rescue_radius, 4.2, 5.6)
 			if _try_place_mirror_mountain(definition, rng, rescue_radius, rescue_height, archetype_id):
 				placed_pairs += 1
@@ -358,6 +362,8 @@ static func _scan_mirror_candidate(
 	if rect.size.x <= 0.0 or rect.size.y <= 0.0:
 		return Vector2.INF
 	var step: float = maxf(1.2, maxf(rect.size.x, rect.size.y) / 33.0)
+	if definition.has_ocean():
+		step = maxf(1.6, maxf(rect.size.x, rect.size.y) / 80.0)
 	var offset := Vector2(rng.randf_range(0.0, step), rng.randf_range(0.0, step))
 	var cols: int = int(ceil(rect.size.x / step)) + 1
 	var rows: int = int(ceil(rect.size.y / step)) + 1
@@ -437,39 +443,42 @@ static func _mountain_spot_ok(
 		# legacy spawn-pad damping never squashes a peak.
 		var spawn_min: float = core_radius + SPAWN_GAP_BEYOND_CORE
 		if tier >= 1:
-			spawn_min = maxf(core_radius + SPAWN_GAP_BEYOND_CORE, 14.0) if spawn_index == 0 else core_radius + 7.0
+			spawn_min = maxf(core_radius + SPAWN_GAP_BEYOND_CORE, 17.0) if spawn_index == 0 else core_radius + 10.0
 		if point.distance_to(spawns[spawn_index]) < spawn_min:
 			return false
 	# Water bodies + shoulders: tiers 0..2 keep the full 16 m lake/river and
 	# 7 m pond shoulders; tier 3 (squeezed duel maps only) still keeps the rock
 	# footprint dry with a 5 m bank gap (peaks may lose some height to the
 	# shoulder blend but remain valid, visible rocky barriers).
-	var lake_shoulder: float = LAKE_SHOULDER if tier <= 2 else 5.0
+	var lake_shoulder: float = LAKE_SHOULDER if tier <= 2 else 8.0
 	if definition.water_radius > 0.0:
 		if point.distance_to(definition.water_center) < definition.water_radius * ORGANIC_EDGE + radius * WOBBLE_MAX + lake_shoulder:
 			return false
-	var pond_shoulder: float = POND_SHOULDER if tier <= 2 else 3.0
+	var pond_shoulder: float = POND_SHOULDER if tier <= 2 else 5.0
 	for index: int in range(definition.extra_water_centers.size()):
 		if index >= definition.extra_water_radii.size():
 			break
 		if point.distance_to(definition.extra_water_centers[index]) < definition.extra_water_radii[index] * ORGANIC_EDGE + radius * WOBBLE_MAX + pond_shoulder:
 			return false
-	var river_shoulder: float = RIVER_SHOULDER if tier <= 2 else 5.0
+	var river_shoulder: float = RIVER_SHOULDER if tier <= 2 else 8.0
 	if definition.river_points.size() >= 2:
 		if TerrainShape.river_distance(definition, point.x, point.y) < definition.river_width * 0.5 + radius * WOBBLE_MAX + river_shoulder:
 			return false
-	var ford_gap: float = FORD_MARGIN if tier == 0 else 7.0
+	var ford_gap: float = FORD_MARGIN if tier == 0 else 9.0
 	for ford: Vector2 in definition.ford_points:
 		if point.distance_to(ford) < definition.ford_radius + radius * WOBBLE_MAX + ford_gap:
 			return false
 	for pass_point: Vector2 in definition.pass_points:
-		if point.distance_to(pass_point) < radius * WOBBLE_MAX + (PASS_GAP if tier == 0 else 3.5):
+		if point.distance_to(pass_point) < radius * WOBBLE_MAX + (PASS_GAP if tier == 0 else 4.8):
 			return false
 	for index: int in range(definition.forest_centers.size()):
 		var forest_radius: float = definition.forest_radii[index] if index < definition.forest_radii.size() else 5.0
 		# Tier 2 (crowded island ring gaps) lets the rock skirt graze the outer
 		# decorative canopy ring; the forest centre still stays well outside the
 		# footprint and tree cells are placed after features and avoid it.
+		# On the shared-island archetype the choppable 8x2 tile block is much
+		# smaller than its decorative disc, so peaks may use the disc rim while
+		# tree cells still avoid the mountain footprint.
 		var gap: float = FOREST_GAP if tier == 0 else (0.3 if tier == 1 else -1.8)
 		if point.distance_to(definition.forest_centers[index]) < forest_radius + radius * WOBBLE_MAX + gap:
 			return false
@@ -477,7 +486,7 @@ static func _mountain_spot_ok(
 		if point.distance_to(ridge) < definition.ridge_radius + radius * WOBBLE_MAX + (RIDGE_GAP if tier == 0 else 1.0):
 			return false
 	if definition.has_ocean():
-		var inland: float = _best_inland_depth(definition, point)
+		var inland: float = _inland_depth_for(definition, point, archetype_id)
 		var inland_gap: float = LAND_INLAND_GAP if tier == 0 else (1.0 if tier == 1 else 0.5)
 		if inland < radius * WOBBLE_MAX + inland_gap:
 			return false
@@ -555,7 +564,7 @@ static func _hill_spot_ok(
 		if point.distance_to(definition.hill_centers[index]) < radius + definition.hill_radii[index] + HILL_GAP:
 			return false
 	if definition.has_ocean():
-		var edge_room: float = _best_inland_depth(definition, point)
+		var edge_room: float = _inland_depth_for(definition, point, archetype_id)
 		if edge_room < radius + 0.6:
 			return false
 	else:
@@ -580,6 +589,15 @@ static func _best_inland_depth(definition: MapDefinition, point: Vector2) -> flo
 	return best
 
 
+## Inland depth restricted to the shared main island on the island archetype
+## so neutral satellite islands stay open; other ocean layouts use the closest
+## safe island disc.
+static func _inland_depth_for(definition: MapDefinition, point: Vector2, archetype_id: StringName) -> float:
+	if archetype_id == &"island" and definition.land_centers.size() > 0 and definition.land_radii.size() > 0:
+		return definition.land_radii[0] * 0.94 - point.distance_to(definition.land_centers[0])
+	return _best_inland_depth(definition, point)
+
+
 static func _max_land_inland(definition: MapDefinition) -> float:
 	var best: float = 0.0
 	for radius: float in definition.land_radii:
@@ -595,9 +613,9 @@ static func _populate_sea(definition: MapDefinition, _archetype_id: StringName, 
 		return false
 	var bounds: Rect2 = definition.playable_bounds
 	var map_center: Vector2 = bounds.position + bounds.size * 0.5
+	var preset: Dictionary = MapSizePreset.get_preset(definition.map_size_id)
+	var central_radius_target: float = float(preset["sea_central_island_radius"])
 	var spawns: PackedVector2Array = _spawn_points(definition)
-	# Map each spawn to its island (nearest land disc, same rule as the
-	# validator's "every sea spawn sits on its own island").
 	var spawn_island: Dictionary = {}
 	var spawn_center: Dictionary = {}
 	for spawn_index: int in range(spawns.size()):
@@ -614,84 +632,71 @@ static func _populate_sea(definition: MapDefinition, _archetype_id: StringName, 
 		spawn_center[best_index] = spawns[spawn_index]
 	if spawn_island.is_empty():
 		return false
-	# Feature sizes scale with the spawn island radius; every spawn island
-	# shares the same (r, h) and local layout so opposite islands mirror.
-	var island_radius: float = definition.land_radii[spawn_island.keys()[0] as int]
+	var first_island: int = spawn_island.keys()[0] as int
+	var island_radius: float = definition.land_radii[first_island]
+	var radius_scale: float = clampf(island_radius / 30.0, 0.9, 1.4)
 	var peak_upper: float = (island_radius * 0.94 - 7.2) / 1.89
-	var peak_low: float = maxf(SEA_PEAK_RADIUS.x, island_radius * 0.185)
-	var peak_high: float = clampf(minf(SEA_PEAK_RADIUS.y, peak_upper), peak_low + 0.01, 4.4)
+	var peak_low: float = clampf(SEA_PEAK_RADIUS.x * radius_scale, 2.8, 4.6)
+	var peak_high: float = clampf(minf(SEA_PEAK_RADIUS.y * radius_scale, peak_upper), peak_low + 0.01, 5.0)
 	var peak_radius: float = rng.randf_range(peak_low, peak_high)
-	# Ocean islands scale base relief by ISLAND_LAND_HEIGHT_SCALE (0.55) and the
-	# 6 m coastal blend, so sea crags use a taller nominal height (h / r ~ 1.6..2.1,
-	# kept below the 6 m snow threshold) to still read as rocky crags in-world.
 	var peak_height: float = clampf(peak_radius * rng.randf_range(1.6, 2.1), 3.8, 5.8)
-	var hill_radius: float = rng.randf_range(SEA_HILL_RADIUS.x, SEA_HILL_RADIUS.y)
+	var hill_radius: float = rng.randf_range(SEA_HILL_RADIUS.x, SEA_HILL_RADIUS.y) * radius_scale
+	hill_radius = minf(hill_radius, 4.9)
 	var hill_height: float = clampf(hill_radius * rng.randf_range(SEA_HILL_RATIO.x, SEA_HILL_RATIO.y), MapDefinition.MIN_HILL_HEIGHT, 1.0)
-	# Deterministic local angular offsets (shared by all spawn islands).
 	var peak_jitter: float = rng.randf_range(-0.22, 0.22)
 	var hill_jitter: float = rng.randf_range(-0.18, 0.18)
 	var ordered_islands: Array[int] = []
 	for index: int in range(land_count):
 		if spawn_island.has(index):
 			ordered_islands.append(index)
-	var placed_peaks: int = 0
-	var placed_hills: int = 0
-	var peak_offset: Vector2 = Vector2.INF
-	var hill_offset: Vector2 = Vector2.INF
+	var peak_local: Vector2 = Vector2.INF
+	var hill_local: Vector2 = Vector2.INF
 	for island_index: int in ordered_islands:
 		var spawn: Vector2 = spawn_center[island_index] as Vector2
 		var outward: Vector2 = spawn - map_center
-		var inward_angle: float = atan2(outward.y, outward.x) + PI if outward.length_squared() > 0.0001 else 0.0
-		# All spawn islands share the same local layout (mirror-fair for opposite
-		# islands): find the offset once on the first island and replicate it.
+		var outward_angle: float = atan2(outward.y, outward.x) if outward.length_squared() > 0.0001 else 0.0
+		var inward_angle: float = outward_angle + PI
 		var peak_spot: Vector2 = Vector2.INF
-		if peak_offset != Vector2.INF:
-			var cached: Vector2 = spawn + peak_offset
+		if peak_local != Vector2.INF:
+			var cached: Vector2 = spawn + peak_local.rotated(outward_angle)
 			if _sea_spot_ok(definition, cached, peak_radius, true, false, spawns):
 				peak_spot = cached
 		if peak_spot == Vector2.INF:
 			peak_spot = _find_sea_spot(definition, island_index, peak_radius, inward_angle + peak_jitter, true, false, spawns)
+			if peak_spot != Vector2.INF and peak_local == Vector2.INF:
+				peak_local = (peak_spot - spawn).rotated(-outward_angle)
 		if peak_spot != Vector2.INF:
-			if peak_offset == Vector2.INF:
-				peak_offset = peak_spot - spawn
 			definition.mountain_centers.append(peak_spot)
 			definition.mountain_radii.append(peak_radius)
 			definition.mountain_heights.append(peak_height)
-			placed_peaks += 1
 		var hill_spot: Vector2 = Vector2.INF
-		if hill_offset != Vector2.INF:
-			var cached_hill: Vector2 = spawn + hill_offset
+		if hill_local != Vector2.INF:
+			var cached_hill: Vector2 = spawn + hill_local.rotated(outward_angle)
 			if _sea_spot_ok(definition, cached_hill, hill_radius, false, false, spawns):
 				hill_spot = cached_hill
 		if hill_spot == Vector2.INF:
 			var hill_prefs: Array[float] = [inward_angle + 0.92 + hill_jitter, inward_angle - 0.92 + hill_jitter, inward_angle + hill_jitter]
 			hill_spot = _find_sea_spot(definition, island_index, hill_radius, 0.0, false, false, spawns, hill_prefs)
+			if hill_spot != Vector2.INF and hill_local == Vector2.INF:
+				hill_local = (hill_spot - spawn).rotated(-outward_angle)
 		if hill_spot != Vector2.INF:
-			if hill_offset == Vector2.INF:
-				hill_offset = hill_spot - spawn
 			definition.hill_centers.append(hill_spot)
 			definition.hill_radii.append(hill_radius)
 			definition.hill_heights.append(hill_height)
-			placed_hills += 1
-	# Central (spawn-less) island: one off-centre peak leaving the middle open
-	# for contested resources.
-	for index: int in range(land_count):
-		if spawn_island.has(index):
-			continue
-		var central_radius: float = definition.land_radii[index]
-		if central_radius < 4.0:
-			continue
-		var central_r: float = clampf(rng.randf_range(SEA_CENTRAL_RADIUS.x, SEA_CENTRAL_RADIUS.y), 2.5, maxf(2.5, (central_radius * 0.94 - 1.0) / 1.89))
-		var central_h: float = clampf(central_r * rng.randf_range(1.6, 2.1), 3.8, 5.8)
-		var random_angle: float = rng.randf_range(0.0, TAU)
-		var central_spot: Vector2 = _find_sea_spot(
-			definition, index, central_r, random_angle, true, true, _spawn_points(definition)
-		)
-		if central_spot != Vector2.INF:
-			definition.mountain_centers.append(central_spot)
-			definition.mountain_radii.append(central_r)
-			definition.mountain_heights.append(central_h)
-			placed_peaks += 1
+	# Central contested island (size-preset driven): one off-centre peak leaving
+	# the middle open for contested resources. Neutral primary islands stay open.
+	if central_radius_target > 0.0 and land_count > spawn_island.size():
+		var central_index: int = land_count - 1
+		if not spawn_island.has(central_index):
+			var central_radius: float = definition.land_radii[central_index]
+			var central_r: float = clampf(rng.randf_range(SEA_CENTRAL_RADIUS.x, SEA_CENTRAL_RADIUS.y), 2.5, maxf(2.5, (central_radius * 0.94 - 1.0) / 1.89))
+			var central_h: float = clampf(central_r * rng.randf_range(1.6, 2.1), 3.8, 5.8)
+			var random_angle: float = rng.randf_range(0.0, TAU)
+			var central_spot: Vector2 = _find_sea_spot(definition, central_index, central_r, random_angle, true, true, spawns)
+			if central_spot != Vector2.INF:
+				definition.mountain_centers.append(central_spot)
+				definition.mountain_radii.append(central_r)
+				definition.mountain_heights.append(central_h)
 	return true
 
 
@@ -713,7 +718,7 @@ static func _find_sea_spot(
 	var d_max: float = land_radius * 0.94 - radius * (WOBBLE_MAX if is_peak else 1.0) - (0.2 if is_peak else 0.6)
 	var d_min: float = 1.11 * radius + 0.8 if keep_center else 0.0
 	if is_peak and not keep_center:
-		d_min = radius * MapDefinition.MOUNTAIN_CORE_FRACTION + 6.2
+		d_min = radius * MapDefinition.MOUNTAIN_CORE_FRACTION + 8.5
 	elif not is_peak:
 		for spawn: Vector2 in spawns:
 			if spawn.distance_to(center) <= land_radius * 0.35:
@@ -735,7 +740,7 @@ static func _find_sea_spot(
 			var offset: float = float(step) * 0.16
 			angles.append(preferred_angle + offset)
 			angles.append(preferred_angle - offset)
-	var distance_steps: int = maxi(1, int(ceil((d_max - d_min) / 0.08)))
+	var distance_steps: int = maxi(1, int(ceil((d_max - d_min) / 0.25)))
 	for angle: float in angles:
 		var dir := Vector2(cos(angle), sin(angle))
 		for step: int in range(distance_steps + 1):
@@ -764,7 +769,7 @@ static func _sea_spot_ok(
 	# same mirrored local offset).
 	for spawn: Vector2 in spawns:
 		if is_peak:
-			if point.distance_to(spawn) < radius * MapDefinition.MOUNTAIN_CORE_FRACTION + 6.2 - 0.01:
+			if point.distance_to(spawn) < radius * MapDefinition.MOUNTAIN_CORE_FRACTION + 8.5 - 0.01:
 				return false
 		elif point.distance_to(spawn) < MapOpenness.spawn_clearing_radius(definition, spawn) + radius + 0.8 - 0.01:
 			return false

@@ -556,7 +556,7 @@ static func _place_contested(ctx: LayoutContext, _expected: Dictionary, ring_rad
 		else:
 			kinds.append(&"gold")
 			gold_left -= 1
-	var sea_layout: bool = _has_small_island_spawn(ctx)
+	var sea_layout: bool = ctx.definition.has_ocean() and String(ctx.definition.map_type_id) == "sea"
 	var mid_ring: float = maxf(ring_radius * MapBiomeProfile.CONTESTED_RING_FRACTION, 5.0)
 	for cluster_index: int in range(kinds.size()):
 		var kind: StringName = kinds[cluster_index]
@@ -619,17 +619,22 @@ static func _place_sea_contested(
 	var island_count: int = definition.land_centers.size()
 	if island_count <= 0:
 		return false
-	# Spawn islands first, then any central island (last land body).
+	# Neutral (spawn-less) islands first so contested expansions sit on the
+	# contested objectives, then spawn islands, central island last.
+	var neutral: Array[int] = MapBiomeProfile.neutral_island_indices(definition)
 	var order: Array[int] = []
-	for index: int in range(island_count - 1, -1, -1):
+	for index: int in neutral:
 		order.append(index)
+	for index: int in range(island_count):
+		if not order.has(index):
+			order.append(index)
 	for attempt: int in range(island_count * 3):
 		var anchor_index: int = order[(cluster_index + attempt) % order.size()]
 		var island_center: Vector2 = definition.land_centers[anchor_index]
 		var island_radius: float = definition.land_radii[anchor_index]
 		for _step: int in range(260):
 			var angle: float = ctx.rng.randf_range(0.0, TAU)
-			var fraction: float = ctx.rng.randf_range(0.42, 0.74)
+			var fraction: float = ctx.rng.randf_range(0.30, 0.62)
 			var anchor: Vector2 = island_center + Vector2(cos(angle), sin(angle)) * island_radius * fraction
 			if _try_cluster_at(ctx, anchor, count, kind, amount, false):
 				return true

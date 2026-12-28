@@ -48,7 +48,8 @@ func test_generated_terrain_is_upward_facing_and_uses_world_layer() -> void:
 	var arrays: Array = mesh_instance.mesh.surface_get_arrays(0)
 	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var expected_vertices: int = map.definition.terrain_subdivisions * map.definition.terrain_subdivisions * 6
+	var terrain_grid: int = ValleyMountains.terrain_grid_subdivisions(map.definition)
+	var expected_vertices: int = terrain_grid * terrain_grid * 6
 	assert_eq(vertices.size(), expected_vertices, "terrain triangle count must match subdivision grid")
 	var downward_faces: int = 0
 	for normal: Vector3 in normals:

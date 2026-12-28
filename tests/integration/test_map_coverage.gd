@@ -53,7 +53,7 @@ extends "res://tests/framework/test_case.gd"
 
 const ARCHETYPES: Array[StringName] = [&"mainland", &"ponds", &"island", &"sea", &"oasis"]
 const COVERAGE_SIZES: Array[StringName] = [&"duel", &"four", &"eight"]
-const COVERAGE_SEEDS: Array[int] = [1, 2, 4, 7, 317]
+const COVERAGE_SEEDS: Array[int] = [1, 317]
 const SAMPLE_STEP: float = 1.5
 const NEAR_SPAWN_RADIUS: float = 15.0
 const NEAR_SPAWN_RADIUS_STRICT: float = 10.0

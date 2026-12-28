@@ -21,6 +21,10 @@ static func central_plain_radius(definition: MapDefinition) -> float:
 	if definition == null:
 		return 0.0
 	var bounds: Rect2 = definition.playable_bounds
+	# The shared-island archetype keeps a compact open combat core relative to
+	# its large main island so spawn woodlines can still ring every base.
+	if String(definition.map_type_id) == "island":
+		return minf(bounds.size.x, bounds.size.y) * (CENTRAL_PLAIN_FRACTION * 0.5)
 	return minf(bounds.size.x, bounds.size.y) * CENTRAL_PLAIN_FRACTION
 
 
@@ -392,7 +396,7 @@ static func is_site_buildable(
 ## min_clearing_build_slots, buildable_area_fraction,
 ## structure_buildable_area_fraction, large_buildable_area_fraction,
 ## center_buildable_fraction.
-static func buildable_space(definition: MapDefinition, layout: Array[Dictionary] = []) -> Dictionary:
+static func buildable_space(definition: MapDefinition, layout: Array[Dictionary] = [], whole_map: bool = true) -> Dictionary:
 	var result: Dictionary = {
 		"clearing_radii": [] as Array[float],
 		"clearing_open_fractions": [] as Array[float],
@@ -449,6 +453,8 @@ static func buildable_space(definition: MapDefinition, layout: Array[Dictionary]
 	result["min_clearing_open_fraction"] = 0.0 if min_open == INF else min_open
 	result["clearing_build_slots"] = slots
 	result["min_clearing_build_slots"] = 0 if min_slots == 2147483647 else min_slots
+	if not whole_map:
+		return result
 	# Whole-map sample grid for small, production and town-center footprints.
 	var bounds: Rect2 = definition.playable_bounds
 	var plain_radius: float = central_plain_radius(definition)
@@ -485,3 +491,172 @@ static func buildable_space(definition: MapDefinition, layout: Array[Dictionary]
 	result["large_buildable_area_fraction"] = float(large_ok) * inv_total
 	result["center_buildable_fraction"] = float(plain_ok) / float(maxi(plain_total, 1))
 	return result
+
+
+# --- Expansion open-space guarantee -----------------------------------------
+## Explicit acceptance thresholds for settlement + army-combat open space.
+## Every generated map is validated against these rules (gen + validator);
+## previews/tests read the same table via [method thresholds].
+const OPEN_SPACE_THRESHOLDS: Dictionary = {
+	"spawn_clearing_radius_min": 8.0,
+	"spawn_clearing_open_fraction_min": 0.80,
+	"spawn_clearing_build_slots_min": 30,
+	"land_open_fraction_min": 0.78,
+	"land_blocked_fraction_max": 0.10,
+	"land_cover_fraction_max": 0.22,
+	"land_buildable_fraction_min": 0.30,
+	"land_structure_buildable_fraction_min": 0.25,
+	"land_large_buildable_fraction_min": 0.20,
+	"center_buildable_fraction_min": 0.30,
+	"min_spawn_lane_width_min": 10.0,
+	"island_open_fraction_min": 0.55,
+	"island_buildable_fraction_min": 0.22,
+	"island_blocked_fraction_max": 0.12,
+	"island_open_combat_diameter_min": 18.0,
+	"spawn_island_open_combat_diameter_min": 18.0,
+	"island_min_radius_min": 24.0,
+}
+
+
+static func thresholds() -> Dictionary:
+	return OPEN_SPACE_THRESHOLDS.duplicate(true)
+
+
+## Per-island land/buildable/open metrics for ocean maps (one entry per ocean
+## land disc; empty for land-only maps). Keys: index, center, radius, is_spawn,
+## spawn_count, land_samples, open_fraction, buildable_fraction,
+## blocked_fraction, open_combat_diameter.
+static func island_metrics(definition: MapDefinition, layout: Array[Dictionary] = []) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if definition == null or not definition.has_ocean():
+		return result
+	var nodes: Array[Dictionary] = layout
+	var node_grid: Dictionary = build_layout_grid(nodes)
+	var bounds: Rect2 = definition.playable_bounds
+	var count: int = mini(definition.land_centers.size(), definition.land_radii.size())
+	for island_index: int in range(count):
+		var center: Vector2 = definition.land_centers[island_index]
+		var radius: float = definition.land_radii[island_index]
+		var spawn_count: int = 0
+		for spawn_index: int in range(definition.get_spawn_count()):
+			if definition.get_spawn_xz(spawn_index).distance_to(center) <= radius:
+				spawn_count += 1
+		var step: float = clampf(radius / 11.0, 1.2, 3.0)
+		var steps: int = maxi(int(ceil(radius / step)), 1)
+		var total: int = 0
+		var open_count: int = 0
+		var buildable_count: int = 0
+		var blocked_count: int = 0
+		var max_clearance: float = 0.0
+		for row: int in range(-steps, steps + 1):
+			for col: int in range(-steps, steps + 1):
+				var offset := Vector2(float(col) * step, float(row) * step)
+				if offset.length() > radius:
+					continue
+				var point: Vector2 = center + offset
+				if not bounds.grow(-1.0).has_point(point):
+					continue
+				if TerrainShape.ocean_distance(definition, point.x, point.y) > -0.8:
+					continue
+				total += 1
+				var blocked: bool = is_hard_blocked(definition, point)
+				var cover: bool = false if blocked else is_under_cover(definition, point)
+				var is_open: bool = not blocked and not cover
+				if blocked:
+					blocked_count += 1
+				if is_open:
+					open_count += 1
+					var clearance: float = minf(
+						obstacle_clearance(definition, point, true),
+						-TerrainShape.ocean_distance(definition, point.x, point.y) - 0.8
+					)
+					max_clearance = maxf(max_clearance, clearance)
+					if is_site_buildable(definition, nodes, point, STRUCTURE_FOOTPRINT_HALF, node_grid):
+						buildable_count += 1
+		var inv_total: float = 1.0 / float(maxi(total, 1))
+		result.append({
+			"index": island_index,
+			"center": center,
+			"radius": radius,
+			"is_spawn": spawn_count > 0,
+			"spawn_count": spawn_count,
+			"land_samples": total,
+			"open_fraction": float(open_count) * inv_total,
+			"buildable_fraction": float(buildable_count) * inv_total,
+			"blocked_fraction": float(blocked_count) * inv_total,
+			"open_combat_diameter": max_clearance * 2.0,
+		})
+	return result
+
+
+## Complete open-space report: global `metrics`, `buildable_space`, `islands`
+## and `spawn_clearings` plus an `errors` array. Used by previews/tests.
+static func open_space_report(definition: MapDefinition, layout: Array[Dictionary] = []) -> Dictionary:
+	var nodes: Array[Dictionary] = layout
+	if nodes.is_empty() and definition != null:
+		nodes = MapGenerator.build_resource_layout(definition)
+	return {
+		"metrics": metrics(definition),
+		"buildable": buildable_space(definition, nodes),
+		"islands": island_metrics(definition, nodes),
+		"thresholds": thresholds(),
+	}
+
+
+## Validates settlement + combat open-space thresholds; returns human-readable
+## errors (empty = accepted). Generator retries and the validator reject maps
+## that would be cramped.
+static func validate_open_space(definition: MapDefinition, layout: Array[Dictionary] = []) -> PackedStringArray:
+	var errors := PackedStringArray()
+	if definition == null:
+		errors.append("open-space: definition must not be null.")
+		return errors
+	var t: Dictionary = OPEN_SPACE_THRESHOLDS
+	var nodes: Array[Dictionary] = layout
+	if nodes.is_empty():
+		nodes = MapGenerator.build_resource_layout(definition)
+	if nodes.is_empty():
+		errors.append("open-space: resource layout must not be empty.")
+		return errors
+	var ocean_map: bool = definition.has_ocean()
+	var build: Dictionary = buildable_space(definition, nodes, not ocean_map)
+	if float(build["min_clearing_radius"]) < float(t["spawn_clearing_radius_min"]) - 0.001:
+		errors.append("open-space: spawn clearing radius %.2f is below %.2f m." % [float(build["min_clearing_radius"]), float(t["spawn_clearing_radius_min"])])
+	if float(build["min_clearing_open_fraction"]) < float(t["spawn_clearing_open_fraction_min"]) - 0.001:
+		errors.append("open-space: spawn clearing open fraction %.2f is below %.2f." % [float(build["min_clearing_open_fraction"]), float(t["spawn_clearing_open_fraction_min"])])
+	if int(build["min_clearing_build_slots"]) < int(t["spawn_clearing_build_slots_min"]):
+		errors.append("open-space: spawn clearing build slots %d below %d." % [int(build["min_clearing_build_slots"]), int(t["spawn_clearing_build_slots_min"])])
+	if ocean_map:
+		var islands: Array[Dictionary] = island_metrics(definition, nodes)
+		for island: Dictionary in islands:
+			var label: String = "island %d" % (int(island["index"]) + 1)
+			if float(island["radius"]) < float(t["island_min_radius_min"]) - 0.001:
+				errors.append("open-space: %s radius %.1f is below %.1f m." % [label, float(island["radius"]), float(t["island_min_radius_min"])])
+			if float(island["open_fraction"]) < float(t["island_open_fraction_min"]) - 0.001:
+				errors.append("open-space: %s open fraction %.2f is below %.2f." % [label, float(island["open_fraction"]), float(t["island_open_fraction_min"])])
+			if float(island["buildable_fraction"]) < float(t["island_buildable_fraction_min"]) - 0.001:
+				errors.append("open-space: %s buildable fraction %.2f is below %.2f." % [label, float(island["buildable_fraction"]), float(t["island_buildable_fraction_min"])])
+			if float(island["blocked_fraction"]) > float(t["island_blocked_fraction_max"]) + 0.001:
+				errors.append("open-space: %s blocked fraction %.2f exceeds %.2f." % [label, float(island["blocked_fraction"]), float(t["island_blocked_fraction_max"])])
+			var diameter_key: String = "spawn_island_open_combat_diameter_min" if bool(island["is_spawn"]) else "island_open_combat_diameter_min"
+			if float(island["open_combat_diameter"]) < float(t[diameter_key]) - 0.001:
+				errors.append("open-space: %s open combat diameter %.1f m is below %.1f m." % [label, float(island["open_combat_diameter"]), float(t[diameter_key])])
+	else:
+		var m: Dictionary = metrics(definition)
+		if float(m["open_area_fraction"]) < float(t["land_open_fraction_min"]) - 0.001:
+			errors.append("open-space: open area fraction %.2f is below %.2f." % [float(m["open_area_fraction"]), float(t["land_open_fraction_min"])])
+		if float(m["blocked_fraction"]) > float(t["land_blocked_fraction_max"]) + 0.001:
+			errors.append("open-space: blocked fraction %.2f exceeds %.2f." % [float(m["blocked_fraction"]), float(t["land_blocked_fraction_max"])])
+		if float(m["forest_coverage_fraction"]) > float(t["land_cover_fraction_max"]) + 0.001:
+			errors.append("open-space: forest coverage fraction %.2f exceeds %.2f." % [float(m["forest_coverage_fraction"]), float(t["land_cover_fraction_max"])])
+		if float(m["min_spawn_lane_width"]) < float(t["min_spawn_lane_width_min"]) - 0.001:
+			errors.append("open-space: min spawn lane width %.1f m is below %.1f m." % [float(m["min_spawn_lane_width"]), float(t["min_spawn_lane_width_min"])])
+		if float(build["buildable_area_fraction"]) < float(t["land_buildable_fraction_min"]) - 0.001:
+			errors.append("open-space: buildable area fraction %.2f is below %.2f." % [float(build["buildable_area_fraction"]), float(t["land_buildable_fraction_min"])])
+		if float(build["structure_buildable_area_fraction"]) < float(t["land_structure_buildable_fraction_min"]) - 0.001:
+			errors.append("open-space: structure buildable fraction %.2f is below %.2f." % [float(build["structure_buildable_area_fraction"]), float(t["land_structure_buildable_fraction_min"])])
+		if float(build["large_buildable_area_fraction"]) < float(t["land_large_buildable_fraction_min"]) - 0.001:
+			errors.append("open-space: large buildable fraction %.2f is below %.2f." % [float(build["large_buildable_area_fraction"]), float(t["land_large_buildable_fraction_min"])])
+		if float(build["center_buildable_fraction"]) < float(t["center_buildable_fraction_min"]) - 0.001:
+			errors.append("open-space: center buildable fraction %.2f is below %.2f." % [float(build["center_buildable_fraction"]), float(t["center_buildable_fraction_min"])])
+	return errors

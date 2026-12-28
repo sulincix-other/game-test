@@ -35,23 +35,22 @@ const BIOME_DESCRIPTIONS: Dictionary = {
 ## node count of each scattered clump (shared budget per player).
 const TREE_PROFILES: Dictionary = {
 	&"desert": {
-		# Two small 4-tree oasis clumps per player (still 13 trees/player:
-		# 2*4 + 3 stragglers + 1 two-tree clump) so a 2-player desert map has 4
-		# woodline zones that spread across all four map quadrants.
-		"zones": 2, "zone_radius_scale": 0.96, "trees_per_zone": 4,
-		"stragglers": 3, "extra_clumps": [2], "near_water": true,
+		# Two 8-tree oasis clumps per player (26 trees/player: 2*8 + 6
+		# stragglers + 1 four-tree clump) scaled to the 2x expanded maps.
+		"zones": 2, "zone_radius_scale": 0.96, "trees_per_zone": 8,
+		"stragglers": 6, "extra_clumps": [4], "near_water": true,
 	},
 	&"meadow": {
-		"zones": 3, "zone_radius_scale": 1.0, "trees_per_zone": 8,
-		"stragglers": 3, "extra_clumps": [], "near_water": false,
+		"zones": 3, "zone_radius_scale": 1.0, "trees_per_zone": 16,
+		"stragglers": 6, "extra_clumps": [], "near_water": false,
 	},
 	&"forest": {
-		"zones": 3, "zone_radius_scale": 1.1, "trees_per_zone": 8,
-		"stragglers": 2, "extra_clumps": [5, 5, 5, 5], "near_water": false,
+		"zones": 3, "zone_radius_scale": 1.1, "trees_per_zone": 16,
+		"stragglers": 4, "extra_clumps": [10, 10, 10, 10], "near_water": false,
 	},
 	&"swamp": {
-		"zones": 3, "zone_radius_scale": 1.05, "trees_per_zone": 8,
-		"stragglers": 2, "extra_clumps": [4, 4, 4, 4, 4, 4], "near_water": true,
+		"zones": 3, "zone_radius_scale": 1.05, "trees_per_zone": 16,
+		"stragglers": 4, "extra_clumps": [8, 8, 8, 8, 8, 8], "near_water": true,
 	},
 }
 
@@ -59,24 +58,24 @@ const TREE_PROFILES: Dictionary = {
 ## sea and the shared island keep at most one clump so home resource rings stay
 ## buildable; ponds/oasis/marsh always bias clumps toward water margins).
 const ARCHETYPE_MAX_EXTRA_CLUMPS: Dictionary = {
-	&"sea": 1,
-	&"island": 1,
+	&"sea": 2,
+	&"island": 2,
 }
 ## Ocean clump size caps: islets fit a 2-tree copse, the shared island 4 trees
 ## (forest 5 -> 4, swamp/grove 4, desert 2). Keeps sea forests denser than
 ## meadows (desert 13 << meadow 27 < forest 28 <= swamp 28 trees/player).
-const SEA_CLUMP_SIZE_CAP: int = 2
-const ISLAND_CLUMP_SIZE_CAP: int = 4
+const SEA_CLUMP_SIZE_CAP: int = 5
+const ISLAND_CLUMP_SIZE_CAP: int = 5
 const WATER_BIASED_ARCHETYPES: Array[StringName] = [&"ponds", &"oasis", &"marsh"]
 
 ## Buildable base clearing radius (metres around each spawn kept free of
 ## trees, resource nodes, water, ridges and forest canopies).
 const CLEARING_RADIUS: Dictionary = {
-	&"duel": 7.0,
-	&"four": 8.5,
-	&"six": 9.5,
-	&"eight": 10.5,
-	&"huge": 12.5,
+	&"duel": 9.0,
+	&"four": 10.5,
+	&"six": 11.5,
+	&"eight": 12.5,
+	&"huge": 14.5,
 }
 
 ## Gap between the clearing rim and resource node origins.
@@ -125,12 +124,13 @@ const WOOD_STACK_AMOUNT: Vector2i = Vector2i(110, 140)
 const FISH_AMOUNT: int = 400
 ## Fish shoal budget: every player gets one home shoal on its dockable
 ## shore / lake side, plus a shared home-water bonus of 2 shoals, plus a
-## sublinear contested share (2 base + 1 per 3 extra players) scaled by the
-## preset resource multiplier. Totals: 2p duel 6, 4p four 9, 6p six 13,
-## 8p eight 17, 8p huge 18 (every authored water body gets >= 1 shoal).
+## sublinear contested share (4 base scaled by resource multiplier + 1 per 3
+## extra players); neutral ocean islands add +1 shoal each. Base totals
+## (mainland): duel 12, four 12, six 16, eight 21, huge 22; ocean maps add
+## their neutral-island shoals. Every authored water body gets >= 1 shoal.
 const FISH_HOME_BONUS: int = 2
 const FISH_CONTESTED_BASE: int = 2
-const FISH_MIN_TOTAL: int = 6
+const FISH_MIN_TOTAL: int = 12
 ## Minimum fish-to-fish spacing (m) and navigable-water margin (m) used by
 ## [MapFishLayout]; shared with the capacity estimate below.
 const FISH_SPACING: float = 2.3
@@ -184,12 +184,15 @@ static func clearing_radius(definition: MapDefinition) -> float:
 ## True when [param spawn] sits at the centre of its own compact ocean island
 ## (sea archetype): home resources must fit inside that island.
 static func is_small_island_spawn(definition: MapDefinition, spawn: Vector2) -> bool:
+	# Expanded presets guarantee large settlement islands (radius >= 26 m), so
+	# the legacy compressed home ring applies only to genuinely small islets
+	# authored outside the size presets.
 	if definition == null or not definition.has_ocean():
 		return false
 	if definition.land_centers.size() < definition.get_spawn_count():
 		return false
-	for island: Vector2 in definition.land_centers:
-		if island.distance_to(spawn) <= 0.25:
+	for index: int in range(mini(definition.land_centers.size(), definition.land_radii.size())):
+		if definition.land_centers[index].distance_to(spawn) <= 0.25 and definition.land_radii[index] < 16.0:
 			return true
 	return false
 
@@ -250,6 +253,13 @@ static func zones_per_player(profile: Dictionary) -> int:
 	return int(profile["zones"])
 
 
+static func _extra_clump_total(profile: Dictionary) -> int:
+	var total: int = 0
+	for size: int in (profile["extra_clumps"] as Array):
+		total += int(size)
+	return total
+
+
 static func trees_per_player(profile: Dictionary) -> int:
 	var total: int = int(profile["zones"]) * int(profile["trees_per_zone"]) + int(profile["stragglers"])
 	for size: int in (profile["extra_clumps"] as Array):
@@ -276,13 +286,14 @@ static func fish_home_shoals(players: int) -> int:
 ## Contested fish shoals in central/strategic water (sublinear in players,
 ## scaled by the preset resource multiplier; never below 1).
 static func fish_contested_shoals(players: int, multiplier: float = 1.0) -> int:
-	var base: float = float(FISH_CONTESTED_BASE + maxi(players - 1, 0) / 3)
+	var base: float = float(FISH_CONTESTED_BASE * 2 + maxi(players - 1, 0) / 3)
 	return maxi(1, int(ceil(base * maxf(multiplier, 0.1) - 0.0001)))
 
 
-## Total fish shoals for a match: home shoals + contested shoals (>= 6).
-static func fish_total(players: int, multiplier: float = 1.0) -> int:
-	return maxi(FISH_MIN_TOTAL, fish_home_shoals(players) + fish_contested_shoals(players, multiplier))
+## Total fish shoals for a match: home shoals + contested shoals + one shoal
+## per neutral island (>= FISH_MIN_TOTAL).
+static func fish_total(players: int, multiplier: float = 1.0, neutral_islands: int = 0) -> int:
+	return maxi(FISH_MIN_TOTAL, fish_home_shoals(players) + fish_contested_shoals(players, multiplier) + fish_neutral_shoals(neutral_islands))
 
 
 ## Conservative shoal packing capacity of a disc of [param usable_radius]
@@ -318,14 +329,52 @@ static func fish_capacity(definition: MapDefinition) -> int:
 	return total
 
 
-## Fish shoals a map layout places: the player/multiplier budget capped by the
-## real navigable-water capacity (at least 1 whenever the map has water).
+## Extra fish shoals: one per neutral (spawn-less) ocean island.
+static func fish_neutral_shoals(neutral_islands: int) -> int:
+	return maxi(neutral_islands, 0)
+
+
+## Indices of ocean land bodies that contain no spawn (neutral islands).
+static func neutral_island_indices(definition: MapDefinition) -> Array[int]:
+	var result: Array[int] = []
+	if definition == null or not definition.has_ocean():
+		return result
+	for index: int in range(mini(definition.land_centers.size(), definition.land_radii.size())):
+		var center: Vector2 = definition.land_centers[index]
+		var radius: float = definition.land_radii[index]
+		var has_spawn: bool = false
+		for spawn_index: int in range(definition.get_spawn_count()):
+			if definition.get_spawn_xz(spawn_index).distance_to(center) <= radius:
+				has_spawn = true
+				break
+		if not has_spawn:
+			result.append(index)
+	return result
+
+
+static func neutral_island_count(definition: MapDefinition) -> int:
+	return neutral_island_indices(definition).size()
+
+
+## Expected stored forest zone count: one woodline set per spawn plus one
+## neutral woodline per spawn-less ocean island.
+static func expected_forest_zone_count(definition: MapDefinition) -> int:
+	if definition == null:
+		return 0
+	var profile: Dictionary = tree_profile(definition.biome, definition.map_type_id)
+	return zones_per_player(profile) * definition.get_spawn_count() + neutral_island_count(definition)
+
+
+## Fish shoals a map layout places: the player/multiplier/neutral-island budget
+## capped by the real navigable-water capacity (at least 1 whenever the map has
+## water).
 static func fish_budget(definition: MapDefinition) -> int:
 	if definition == null or not definition.has_water():
 		return 0
 	var players: int = maxi(definition.get_spawn_count(), 1)
 	var multiplier: float = float(MapSizePreset.get_preset(definition.map_size_id)["resource_multiplier"])
-	return maxi(1, mini(fish_total(players, multiplier), fish_capacity(definition)))
+	var neutral: int = neutral_island_count(definition)
+	return maxi(1, mini(fish_total(players, multiplier, neutral), fish_capacity(definition)))
 
 
 ## Expected node counts for a definition (single source of truth for the
@@ -338,8 +387,9 @@ static func expected_counts(definition: MapDefinition) -> Dictionary:
 	var profile: Dictionary = tree_profile(biome, definition.map_type_id)
 	var gold_clusters: int = contested_gold_clusters(players)
 	var stone_clusters: int = contested_stone_clusters(players)
+	var neutral_zones: int = neutral_island_count(definition)
 	return {
-		&"tree": trees_per_player(profile) * players,
+		&"tree": (int(profile["zones"]) * players + neutral_zones) * int(profile["trees_per_zone"]) + (int(profile["stragglers"]) + _extra_clump_total(profile)) * players,
 		&"wood": WOOD_STACKS_PER_PLAYER * players,
 		&"berry": BERRY_PATCH_SIZE * players,
 		&"sheep": (SHEEP_NEAR_COUNT + SHEEP_FAR_SINGLES) * players,
