@@ -11,6 +11,8 @@ extends RefCounted
 const RING_COLOR: Color = Color("#f2cf63")
 const OUTER_RING_NAME: String = "SelectionOuterRing"
 const DASH_RING_NAME: String = "SelectionDashRing"
+const ENEMY_OUTLINE_NAME: String = "SelectionEnemyOutline"
+const ENEMY_OUTLINE_COLOR: Color = Color(0.03, 0.04, 0.055, 0.95)
 
 const META_RADIUS: StringName = &"selection_radius"
 const META_THICKNESS: StringName = &"selection_thickness"
@@ -77,6 +79,22 @@ static func apply_style(
 	elif outer != null:
 		outer.visible = false
 
+	var enemy_outline: MeshInstance3D = instance.get_node_or_null(ENEMY_OUTLINE_NAME) as MeshInstance3D
+	if cues and not friendly:
+		if enemy_outline == null:
+			enemy_outline = MeshInstance3D.new()
+			enemy_outline.name = ENEMY_OUTLINE_NAME
+			enemy_outline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			instance.add_child(enemy_outline)
+		enemy_outline.mesh = _make_torus(radius + 0.035, maxf(thick * 1.55, 0.055))
+		enemy_outline.material_override = AccessibilityCueKit.get_cue_material(ENEMY_OUTLINE_COLOR, 0.0)
+		enemy_outline.position = Vector3(0.0, -0.006, 0.0)
+		enemy_outline.rotation = Vector3.ZERO
+		enemy_outline.scale = Vector3.ONE
+		enemy_outline.visible = true
+	elif enemy_outline != null:
+		enemy_outline.visible = false
+
 	var dash: MeshInstance3D = instance.get_node_or_null(DASH_RING_NAME) as MeshInstance3D
 	if cues and not friendly:
 		if dash == null:
@@ -118,6 +136,14 @@ static func has_visible_cue_ring(instance: MeshInstance3D) -> bool:
 		if child != null and child.visible:
 			return true
 	return false
+
+
+## True when the dark outer contrast ring is active (cue mode enemy selection).
+static func has_enemy_contrast_outline(instance: MeshInstance3D) -> bool:
+	if instance == null:
+		return false
+	var outline: MeshInstance3D = instance.get_node_or_null(ENEMY_OUTLINE_NAME) as MeshInstance3D
+	return outline != null and outline.visible
 
 
 static func _make_torus(radius: float, ring_thickness: float) -> TorusMesh:

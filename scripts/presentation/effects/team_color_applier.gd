@@ -17,7 +17,12 @@ const PALETTE_TEAM_VARIANTS: Dictionary = {
 const TINT_PREFIX: String = "team_tint_"
 const MARKER_NAME: String = "TeamBaseDisc"
 const SHAPE_EMBLEM_NAME: String = "TeamShapeEmblem"
+const ENEMY_MARKER_OUTLINE_NAME: String = "EnemyMarkerOutline"
 const BANNER_NAME: String = "TeamBanner"
+const GATE_MARKER_NAME: String = "GateMarker"
+const TIER_BAND_PREFIX: String = "TierBand_"
+const TIER_BAND_MAX: int = 2
+const ENEMY_OUTLINE_COLOR: Color = Color(0.03, 0.04, 0.055, 0.95)
 const MARKER_HEIGHT: float = 0.05
 const MARKER_Y: float = 0.035
 const HERO_MARKER_RADIUS: float = 0.85
@@ -41,17 +46,20 @@ static func apply_to_model(
 	marker_radius: float = 0.6,
 	add_banner: bool = false,
 	banner_height: float = 1.9,
-	team_id: int = 0
+	team_id: int = 0,
+	tier_level: int = 1
 ) -> int:
 	if visual_root == null:
 		return 0
 	var radius: float = maxf(marker_radius, 0.05) if is_finite(marker_radius) else 0.6
 	var recolored: int = _recolor_team_meshes(visual_root, team_color)
-	_upsert_base_marker(visual_root, team_color, radius, MARKER_Y)
+	_upsert_base_marker(visual_root, team_color, radius, MARKER_Y, team_id)
 	_upsert_shape_emblem(visual_root, team_color, radius, team_id)
 	if add_banner:
 		var height: float = maxf(banner_height, 0.6) if is_finite(banner_height) else 1.9
-		_upsert_banner(visual_root, team_color, radius, height, team_id)
+		_upsert_banner(visual_root, team_color, radius, height, team_id, tier_level)
+	else:
+		remove_banner(visual_root)
 	return recolored
 
 
@@ -84,6 +92,136 @@ static func get_banner(visual_root: Node) -> Node3D:
 	if visual_root == null:
 		return null
 	return visual_root.find_child(BANNER_NAME, true, false) as Node3D
+
+
+## Removes the generic team banner (wall/gate tiles never carry one).
+static func remove_banner(visual_root: Node3D) -> void:
+	if visual_root == null:
+		return
+	var banner: Node3D = get_banner(visual_root)
+	if banner == null:
+		return
+	if banner.get_parent() != null:
+		banner.get_parent().remove_child(banner)
+	banner.queue_free()
+
+
+## Number of visible gold tier rank bands above the base tier (0/1/2 for tier
+## I/II/III): reads the banner's `TierBand_*` children.
+static func get_banner_tier_mark_count(visual_root: Node) -> int:
+	var banner: Node3D = get_banner(visual_root)
+	if banner == null:
+		return 0
+	var count: int = 0
+	for child: Node in banner.get_children():
+		if String(child.name).begins_with(TIER_BAND_PREFIX) and child is Node3D:
+			if (child as Node3D).visible:
+				count += 1
+	return count
+
+
+## Tier level recorded on the building banner (0 when no banner exists).
+static func get_banner_tier_level(visual_root: Node) -> int:
+	var banner: Node3D = get_banner(visual_root)
+	if banner == null:
+		return 0
+	return int(banner.get_meta(&"tier_level", 1))
+
+
+## Unique gate marker node (null for walls/ordinary buildings).
+static func get_gate_marker(visual_root: Node) -> Node3D:
+	if visual_root == null:
+		return null
+	return visual_root.find_child(GATE_MARKER_NAME, true, false) as Node3D
+
+
+## Dark outer contrast ring around an enemy base marker (cue modes only).
+static func get_enemy_marker_outline(visual_root: Node) -> MeshInstance3D:
+	if visual_root == null:
+		return null
+	return visual_root.find_child(ENEMY_MARKER_OUTLINE_NAME, true, false) as MeshInstance3D
+
+
+## Removes the gate marker node when a building is not a gate.
+static func remove_gate_marker(visual_root: Node3D) -> void:
+	if visual_root == null:
+		return
+	var marker: Node3D = get_gate_marker(visual_root)
+	if marker == null:
+		return
+	if marker.get_parent() != null:
+		marker.get_parent().remove_child(marker)
+	marker.queue_free()
+
+
+## Distinct gate silhouette marker: taller twin sentinel posts with gold caps
+## framing an arch lintel, a single team pennant and a gold threshold diamond.
+## Walls get no banner/marker so tile lines read as palisades, while gates stay
+## unmistakable at RTS zoom. Idempotent; presentation only.
+static func apply_gate_marker(
+	visual_root: Node3D, team_color: Color, _team_id: int = 0
+) -> Node3D:
+	if visual_root == null:
+		return null
+	var marker: Node3D = get_gate_marker(visual_root)
+	if marker == null:
+		marker = Node3D.new()
+		marker.name = GATE_MARKER_NAME
+		visual_root.add_child(marker)
+	marker.position = Vector3.ZERO
+	var wood: StandardMaterial3D = _get_pole_material()
+	var gold: StandardMaterial3D = _get_gold_material()
+	var post_half: float = 0.43
+	var post_height: float = 2.28
+	for side: float in [-1.0, 1.0]:
+		var post_name: String = "PostL" if side < 0.0 else "PostR"
+		var post: MeshInstance3D = _ensure_banner_mesh(marker, post_name, "cylinder")
+		_update_cylinder(post, 0.045, 0.07, post_height, 6)
+		post.position = Vector3(side * post_half, post_height * 0.5, 0.0)
+		post.material_override = wood
+		var cap: MeshInstance3D = _ensure_banner_mesh(marker, "Cap%s" % ("L" if side < 0.0 else "R"), "sphere")
+		var cap_mesh: SphereMesh = cap.mesh as SphereMesh
+		cap_mesh.radius = 0.095
+		cap_mesh.height = 0.22
+		cap_mesh.radial_segments = 6
+		cap_mesh.rings = 3
+		cap.position = Vector3(side * post_half, post_height + 0.06, 0.0)
+		cap.material_override = gold
+		var collar: MeshInstance3D = _ensure_banner_mesh(marker, "Collar%s" % ("L" if side < 0.0 else "R"), "cylinder")
+		_update_cylinder(collar, 0.065, 0.085, 0.10, 6)
+		collar.position = Vector3(side * post_half, 1.96, 0.0)
+		collar.material_override = gold
+	var arch: MeshInstance3D = _ensure_banner_mesh(marker, "ArchBeam", "box")
+	var arch_mesh: BoxMesh = arch.mesh as BoxMesh
+	arch_mesh.size = Vector3(1.04, 0.11, 0.16)
+	arch.position = Vector3(0.0, 2.16, 0.0)
+	arch.rotation = Vector3.ZERO
+	arch.material_override = gold
+	var pennant_pole: MeshInstance3D = _ensure_banner_mesh(marker, "PennantPole", "cylinder")
+	_update_cylinder(pennant_pole, 0.02, 0.03, 0.90, 6)
+	pennant_pole.position = Vector3(0.0, 2.60, 0.0)
+	pennant_pole.material_override = wood
+	var pennant: MeshInstance3D = _ensure_banner_mesh(marker, "Pennant", "box")
+	var pennant_mesh: BoxMesh = pennant.mesh as BoxMesh
+	pennant_mesh.size = Vector3(0.42, 0.24, 0.035)
+	pennant.position = Vector3(0.20, 2.82, 0.0)
+	pennant.rotation = Vector3(0.0, 0.0, deg_to_rad(-6.0))
+	pennant.material_override = _get_widget_material("banner", team_color)
+	var finial: MeshInstance3D = _ensure_banner_mesh(marker, "PennantFinial", "sphere")
+	var fin_mesh: SphereMesh = finial.mesh as SphereMesh
+	fin_mesh.radius = 0.07
+	fin_mesh.height = 0.16
+	fin_mesh.radial_segments = 6
+	fin_mesh.rings = 3
+	finial.position = Vector3(0.0, 3.07, 0.0)
+	finial.material_override = gold
+	var threshold: MeshInstance3D = _ensure_banner_mesh(marker, "ThresholdDiamond", "box")
+	var threshold_mesh: BoxMesh = threshold.mesh as BoxMesh
+	threshold_mesh.size = Vector3(0.26, 0.035, 0.26)
+	threshold.position = Vector3(0.0, 0.08, 0.72)
+	threshold.rotation = Vector3(0.0, deg_to_rad(45.0), 0.0)
+	threshold.material_override = gold
+	return marker
 
 
 ## Returns the albedo color of the mesh's material override (transparent black
@@ -169,7 +307,9 @@ static func _get_tinted_material(team_color: Color, variant: StringName) -> Stan
 	return tinted
 
 
-static func _upsert_base_marker(visual_root: Node3D, team_color: Color, radius: float, y: float) -> void:
+static func _upsert_base_marker(
+	visual_root: Node3D, team_color: Color, radius: float, y: float, team_id: int = 0
+) -> void:
 	var marker: MeshInstance3D = get_base_marker(visual_root)
 	if marker == null:
 		marker = MeshInstance3D.new()
@@ -189,6 +329,40 @@ static func _upsert_base_marker(visual_root: Node3D, team_color: Color, radius: 
 	marker.scale = Vector3.ONE
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	marker.material_override = _get_widget_material("marker", team_color)
+	_upsert_enemy_marker_outline(marker, radius, team_id)
+
+
+## Cue modes: enemy markers get a dark outer contrast ring so bright enemy
+## palette colours stay legible on bright terrain. Off/friendly -> hidden.
+static func _upsert_enemy_marker_outline(marker: MeshInstance3D, radius: float, team_id: int) -> void:
+	var outline: MeshInstance3D = marker.get_node_or_null(ENEMY_MARKER_OUTLINE_NAME) as MeshInstance3D
+	var cues: bool = AccessibilityPalette.cues_enabled(AccessibilityPalette.get_active_mode())
+	var enemy: bool = team_id > 0 and team_id != 1
+	if not (cues and enemy):
+		if outline != null:
+			outline.visible = false
+		return
+	if outline == null:
+		outline = MeshInstance3D.new()
+		outline.name = ENEMY_MARKER_OUTLINE_NAME
+		outline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		marker.add_child(outline)
+	var torus := TorusMesh.new()
+	torus.inner_radius = maxf(radius - 0.10, 0.05)
+	torus.outer_radius = radius + 0.04
+	torus.rings = 32
+	torus.ring_segments = 6
+	outline.mesh = torus
+	var mat := StandardMaterial3D.new()
+	mat.resource_name = "enemy_marker_outline"
+	mat.albedo_color = ENEMY_OUTLINE_COLOR
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	outline.material_override = mat
+	outline.position = Vector3(0.0, 0.1, 0.0)
+	outline.rotation = Vector3.ZERO
+	outline.scale = Vector3.ONE
+	outline.visible = true
 
 
 ## Adds/updates the flat team shape emblem (circle/triangle/square/diamond)
@@ -225,15 +399,21 @@ static func _upsert_shape_emblem(visual_root: Node3D, team_color: Color, radius:
 	emblem.visible = true
 
 
-static func _upsert_banner(visual_root: Node3D, team_color: Color, marker_radius: float, banner_height: float, team_id: int = 0) -> void:
+static func _upsert_banner(
+	visual_root: Node3D, team_color: Color, marker_radius: float, banner_height: float,
+	team_id: int = 0, tier_level: int = 1
+) -> void:
 	var banner: Node3D = get_banner(visual_root)
 	if banner == null:
 		banner = Node3D.new()
 		banner.name = BANNER_NAME
 		visual_root.add_child(banner)
+	var safe_tier: int = clampi(tier_level, 1, 3)
+	banner.set_meta(&"tier_level", safe_tier)
 	banner.position = Vector3(marker_radius * 0.55, 0.0, -marker_radius * 0.35)
 	banner.rotation = Vector3(0.0, 0.0, deg_to_rad(-2.5))
-	banner.scale = Vector3.ONE
+	var width_scale: float = 1.0 + 0.14 * float(safe_tier - 1)
+	banner.scale = Vector3(width_scale, 1.0, width_scale)
 	var wood: StandardMaterial3D = _get_pole_material()
 	var gold: StandardMaterial3D = _get_gold_material()
 	var pole: MeshInstance3D = _ensure_banner_mesh(banner, "Pole", "cylinder")
@@ -255,7 +435,9 @@ static func _upsert_banner(visual_root: Node3D, team_color: Color, marker_radius
 	crossbar.material_override = wood
 	var cloth: MeshInstance3D = _ensure_banner_mesh(banner, "Cloth", "cloth")
 	cloth.position = Vector3(0.0, banner_height - 0.74, 0.0)
+	cloth.scale = Vector3.ONE
 	cloth.material_override = _get_widget_material("banner", team_color)
+	_upsert_tier_bands(banner, banner_height, safe_tier, gold)
 	var fringe: MeshInstance3D = _ensure_banner_mesh(banner, "Fringe", "box")
 	var fringe_mesh: BoxMesh = fringe.mesh as BoxMesh
 	fringe_mesh.size = Vector3(0.64, 0.045, 0.04)
@@ -285,6 +467,29 @@ static func _upsert_banner(visual_root: Node3D, team_color: Color, marker_radius
 			Color(1.0, 0.97, 0.88, 1.0)
 		)
 		emblem.material_override = AccessibilityCueKit.get_cue_material(contrast, 0.2)
+
+
+## Tier rank bands on the banner cloth: tier I = 0, tier II = 1, tier III = 2
+## gold bands below/above the emblem so upgraded buildings read at a glance.
+static func _upsert_tier_bands(
+	banner: Node3D, banner_height: float, tier_level: int, gold: StandardMaterial3D
+) -> void:
+	var wanted: int = clampi(tier_level - 1, 0, TIER_BAND_MAX)
+	var band_ys: Array[float] = [banner_height - 0.64, banner_height - 0.21]
+	for index: int in range(TIER_BAND_MAX):
+		var band_name: String = "%s%d" % [TIER_BAND_PREFIX, index]
+		var band: MeshInstance3D = banner.get_node_or_null(band_name) as MeshInstance3D
+		if index >= wanted:
+			if band != null:
+				band.visible = false
+			continue
+		band = _ensure_banner_mesh(banner, band_name, "box")
+		var band_mesh: BoxMesh = band.mesh as BoxMesh
+		band_mesh.size = Vector3(0.68, 0.15, 0.045)
+		band.position = Vector3(0.40, band_ys[index], 0.085)
+		band.rotation = Vector3.ZERO
+		band.visible = true
+		band.material_override = gold
 
 
 static func _get_widget_material(kind: String, team_color: Color) -> StandardMaterial3D:

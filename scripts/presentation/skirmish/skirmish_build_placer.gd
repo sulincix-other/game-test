@@ -20,8 +20,15 @@ const FALLBACK_GHOST_HEIGHT: float = 1.4
 ## Screen-pixel drag distance before a wall click becomes a wall line.
 const WALL_DRAG_THRESHOLD: float = 18.0
 const CHAIN_ROOT_NAME: String = "WallChainGhosts"
-const CHAIN_VALID_TINT: Color = Color(0.35, 0.92, 0.45, 0.55)
-const CHAIN_INVALID_TINT: Color = Color(0.95, 0.32, 0.26, 0.55)
+const CHAIN_VALID_TINT: Color = Color(0.35, 0.92, 0.45, 0.34)
+const CHAIN_INVALID_TINT: Color = Color(0.95, 0.32, 0.26, 0.34)
+## Chain tile ghosts use a softer body tint so individual tile outlines read.
+const CHAIN_BODY_ALPHA: float = 0.34
+const CHAIN_EDGE_NODE_NAME: String = "TileEdgeOutline"
+const CHAIN_EDGE_THICKNESS: float = 0.045
+const CHAIN_EDGE_HEIGHT: float = 0.04
+const CHAIN_EDGE_Y: float = 0.095
+const CHAIN_EDGE_ALPHA: float = 0.92
 const TILE_OVERLAY_NODE_NAME: String = "TileGridOverlay"
 const VALIDITY_CUE_NODE: String = "ValidityCue"
 const VALIDITY_CUE_ALPHA: float = 0.62
@@ -52,17 +59,12 @@ var _last_validation: Dictionary = {}
 var _wall_drag_pressed: bool = false
 var _wall_drag_active: bool = false
 var _wall_drag_origin: Vector2 = Vector2.ZERO
-var _chain_root: Node3D = null
+var _chain_preview: WallChainGhostPreview = null
 var _chain_positions: Array[Vector3] = []
 var _chain_cells: Array[Vector2i] = []
 var _chain_valid_flags: Array[bool] = []
 var _chain_reasons: Array[StringName] = []
-var _chain_ghost_positions: Array[Vector3] = []
-var _chain_ghost_yaws: Array[float] = []
 var _chain_yaws: Array[float] = []
-var _chain_ghosts: Array[Node3D] = []
-var _chain_valid_material: StandardMaterial3D = null
-var _chain_invalid_material: StandardMaterial3D = null
 
 
 func configure(
@@ -359,7 +361,7 @@ func confirm_wall_chain(start_screen: Vector2, end_screen: Vector2, worker_ids: 
 
 
 func get_chain_root() -> Node3D:
-	return _chain_root
+	return _chain_preview if _chain_preview != null and is_instance_valid(_chain_preview) else null
 
 
 func get_chain_positions() -> Array[Vector3]:
@@ -379,7 +381,27 @@ func get_chain_yaws() -> Array[float]:
 
 
 func get_chain_ghost_count() -> int:
-	return _chain_ghosts.size()
+	return _chain_preview.get_ghost_count() if _chain_preview != null and is_instance_valid(_chain_preview) else 0
+
+
+## Per-tile edge outline node of chain ghost [param index] (null when absent).
+func get_chain_ghost_edge_node(index: int) -> Node3D:
+	return _chain_preview.get_edge_node(index) if _chain_preview != null and is_instance_valid(_chain_preview) else null
+
+
+## Edge mesh count (4 bars per tile) for chain ghost [param index], or 0.
+func get_chain_ghost_edge_count(index: int) -> int:
+	return _chain_preview.get_edge_count(index) if _chain_preview != null and is_instance_valid(_chain_preview) else 0
+
+
+## Albedo colour of the first edge bar on chain ghost [param index].
+func get_chain_ghost_edge_color(index: int) -> Color:
+	return _chain_preview.get_edge_color(index) if _chain_preview != null and is_instance_valid(_chain_preview) else Color(0, 0, 0, 0)
+
+
+## Albedo colour of the body plate on chain ghost [param index].
+func get_chain_ghost_body_color(index: int) -> Color:
+	return _chain_preview.get_body_color(index) if _chain_preview != null and is_instance_valid(_chain_preview) else Color(0, 0, 0, 0)
 
 
 func is_active() -> bool:
@@ -797,124 +819,38 @@ func _wall_anchor_position(center: Vector3, yaw: float = 0.0) -> Vector3:
 	return Vector3(center.x, _ghost_anchor_y(center, yaw), center.z)
 
 
-func _ensure_chain_materials() -> void:
-	if _chain_valid_material == null:
-		_chain_valid_material = _make_chain_material(CHAIN_VALID_TINT)
-	if _chain_invalid_material == null:
-		_chain_invalid_material = _make_chain_material(CHAIN_INVALID_TINT)
-
-
-func _make_chain_material(tint: Color) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.resource_name = "skirmish_wall_chain_ghost"
-	material.albedo_color = tint
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	return material
-
-
 func _rebuild_chain_ghosts(centers: Array[Vector3], yaws: Array[float] = []) -> void:
-	if centers.size() == _chain_ghost_positions.size() and yaws.size() == centers.size():
-		var same: bool = true
-		for index: int in range(centers.size()):
-			if not centers[index].is_equal_approx(_chain_ghost_positions[index]):
-				same = false
-				break
-			var cached_yaw: float = _chain_ghost_yaws[index] if index < _chain_ghost_yaws.size() else 0.0
-			if not is_equal_approx(cached_yaw, yaws[index]):
-				same = false
-				break
-		if same:
-			_apply_chain_tints()
-			return
-	_free_chain_ghosts()
-	_chain_ghost_positions = centers.duplicate()
-	_chain_ghost_yaws = yaws.duplicate()
-	if centers.is_empty():
-		return
-	_ensure_chain_materials()
-	if _chain_root == null:
-		_chain_root = Node3D.new()
-		_chain_root.name = CHAIN_ROOT_NAME
-		add_child(_chain_root)
-	var model_key: StringName = StringName(str(_definition.get("model_key")))
-	var footprint: Vector2 = _definition_footprint()
+	if _chain_preview == null or not is_instance_valid(_chain_preview):
+		_chain_preview = WallChainGhostPreview.new()
+		_chain_preview.name = CHAIN_ROOT_NAME
+		add_child(_chain_preview)
+	var anchors: Array[Vector3] = []
 	for index: int in range(centers.size()):
-		var center: Vector3 = centers[index]
 		var yaw: float = yaws[index] if index < yaws.size() else 0.0
-		var ghost := Node3D.new()
-		ghost.rotation.y = yaw
-		ghost.position = _wall_anchor_position(center, yaw)
-		_chain_root.add_child(ghost)
-		var model: Node3D = PlaceholderModelFactory.build_model(model_key)
-		if model == null:
-			model = _build_fallback_box(_definition)
-		ghost.add_child(model)
-		# Rotated square footprint plate so diagonal walls read clearly.
-		var plate := MeshInstance3D.new()
-		var plate_mesh := BoxMesh.new()
-		plate_mesh.size = Vector3(footprint.x, FOOTPRINT_PLATE_HEIGHT, footprint.y)
-		plate.mesh = plate_mesh
-		plate.position = Vector3(0.0, FOOTPRINT_PLATE_Y, 0.0)
-		plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		ghost.add_child(plate)
-		ghost.add_child(_make_validity_cue(footprint, 0.85))
-		_chain_ghosts.append(ghost)
+		anchors.append(_wall_anchor_position(centers[index], yaw))
+	var model_key: StringName = StringName(str(_definition.get("model_key")))
+	_chain_preview.rebuild(centers, anchors, yaws, model_key, _definition_footprint())
 	_apply_chain_tints()
 
 
 func _apply_chain_tints() -> void:
-	var mode: int = AccessibilityPalette.get_active_mode()
-	var cues: bool = AccessibilityPalette.cues_enabled(mode)
-	_ensure_chain_materials()
-	_style_chain_material(_chain_valid_material, true, cues, mode)
-	_style_chain_material(_chain_invalid_material, false, cues, mode)
-	for index: int in range(_chain_ghosts.size()):
-		var ghost: Node3D = _chain_ghosts[index]
-		if ghost == null or not is_instance_valid(ghost):
-			continue
-		var valid: bool = index < _chain_valid_flags.size() and _chain_valid_flags[index]
-		var material: StandardMaterial3D = _chain_valid_material if valid else _chain_invalid_material
-		for mesh: MeshInstance3D in _collect_meshes(ghost):
-			if mesh.name == VALIDITY_CUE_NODE:
-				continue
-			mesh.material_override = material
-			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_update_validity_cue(ghost.get_node_or_null(VALIDITY_CUE_NODE) as MeshInstance3D, valid, cues, mode)
+	if _chain_preview == null or not is_instance_valid(_chain_preview):
+		return
+	_chain_preview.set_valid_flags(_chain_valid_flags)
+	_chain_preview.apply_tints()
 	if _ghost_root != null:
-		_ghost_root.visible = _chain_ghosts.is_empty()
+		_ghost_root.visible = _chain_preview.is_empty()
 
 
 func _style_chain_material(material: StandardMaterial3D, is_valid: bool, cues: bool, mode: int) -> void:
-	if material == null:
-		return
-	if cues:
-		var color: Color = AccessibilityPalette.validity_color(is_valid, mode)
-		material.albedo_color = Color(color.r, color.g, color.b, VALIDITY_CUE_ALPHA)
-		material.albedo_texture = AccessibilityCueKit.get_validity_texture(is_valid, mode)
-		material.uv1_triplanar = not is_valid
-		material.uv1_scale = Vector3(2.0, 2.0, 2.0)
-	else:
-		material.albedo_color = CHAIN_VALID_TINT if is_valid else CHAIN_INVALID_TINT
-		material.albedo_texture = null
-		material.uv1_triplanar = false
+	WallChainGhostPreview.style_body_material(
+		material, is_valid, cues, mode, CHAIN_VALID_TINT, CHAIN_INVALID_TINT
+	)
 
 
 func _free_chain_ghosts() -> void:
-	for ghost: Node3D in _chain_ghosts:
-		if ghost != null and is_instance_valid(ghost):
-			if ghost.get_parent() != null:
-				ghost.get_parent().remove_child(ghost)
-			ghost.queue_free()
-	_chain_ghosts.clear()
-	_chain_ghost_positions.clear()
-	_chain_ghost_yaws.clear()
-	if _chain_root != null and is_instance_valid(_chain_root):
-		if _chain_root.get_parent() != null:
-			_chain_root.get_parent().remove_child(_chain_root)
-		_chain_root.queue_free()
-	_chain_root = null
+	if _chain_preview != null and is_instance_valid(_chain_preview):
+		_chain_preview.free_all()
 
 
 func _clear_chain() -> void:

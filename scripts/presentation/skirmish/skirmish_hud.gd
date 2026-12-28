@@ -302,6 +302,7 @@ var _current_formation: StringName = &""
 
 func _ready() -> void:
 	_root.theme = BannerfallTheme.get_theme()
+	BannerfallTheme.bind_text_size_refresh(_root)
 	_toast_normal_style = _feedback_toast.get_theme_stylebox("panel")
 	_toast_error_style = _make_toast_style()
 	_feedback_toast.visible = false
@@ -902,6 +903,7 @@ func _apply_result_view() -> void:
 	_result_title_label.text = _result_title
 	_result_message_label.text = _result_message
 	_result_prompt_label.text = _result_prompt_text
+	_refresh_result_prompt_visibility()
 	var outcome: StringName = &"draw"
 	var upper: String = _result_title.to_upper()
 	if upper.contains("VICTORY") or upper.contains("WIN"):
@@ -914,6 +916,15 @@ func _apply_result_view() -> void:
 		AccessibilityPalette.result_glyph(outcome) if _result_visible and not _result_title.is_empty() else "",
 		color
 	)
+
+
+## Hides the HUD's keyboard-only result prompt while a gamepad was the last
+## input device (MatchResultPanel already hides its own prompt + shows the
+## controller hint bar); avoids showing both keyboard and gamepad prompts.
+func _refresh_result_prompt_visibility() -> void:
+	if _result_prompt_label == null:
+		return
+	_result_prompt_label.visible = not ControllerHintBar.is_gamepad_last_input()
 
 
 ## Non-color cue glyph shown above the result title when a colorblind palette
@@ -932,7 +943,7 @@ func _apply_result_cue(glyph: String, color: Color) -> void:
 		return
 	_result_cue_label.text = glyph
 	_result_cue_label.visible = not glyph.is_empty()
-	_result_cue_label.add_theme_font_size_override("font_size", 24)
+	BannerfallTheme.apply_scaled_font(_result_cue_label, 24)
 	_result_cue_label.add_theme_color_override("font_color", color)
 
 
@@ -1961,7 +1972,7 @@ func _setup_command_layer_widgets() -> void:
 	_under_attack_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_under_attack_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_under_attack_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_under_attack_label.add_theme_font_size_override("font_size", 14)
+	BannerfallTheme.apply_scaled_font(_under_attack_label, 14)
 	_under_attack_label.add_theme_color_override("font_color", TOAST_ERROR_TEXT)
 	_under_attack_toast.add_child(_under_attack_label)
 
@@ -2288,6 +2299,10 @@ func _build_header() -> Dictionary:
 			hp_max = legacy_numbers[1]
 	var show_hp: bool = hp_max > 0.0
 	var header_status: String = SkirmishHudFormat.first_line(status, 64)
+	if header_status == "Operational":
+		var garrison_compact: String = _compact_garrison_header_status(status)
+		if not garrison_compact.is_empty():
+			header_status = "Operational · %s" % garrison_compact
 	if int(ctx.get("hero_level", 0)) > 0:
 		var compact: String = str(ctx.get("hero_rpg_compact", "")).strip_edges()
 		if not compact.is_empty():
@@ -2304,6 +2319,22 @@ func _build_header() -> Dictionary:
 		"status_tooltip": status,
 		"show_focus": _selection_present,
 	}
+
+
+## Short garrison line for the building selection-card header, e.g.
+## "Garrison 2 / 10 · Alarm active" (drops the calm countdown suffix).
+func _compact_garrison_header_status(status: String) -> String:
+	for raw_line: String in status.split("\n"):
+		var line: String = raw_line.strip_edges()
+		var marker_at: int = line.find("Garrison ")
+		if marker_at < 0:
+			continue
+		var compact: String = line.substr(marker_at)
+		var calm_at: int = compact.find(" · Calm")
+		if calm_at > 0:
+			compact = compact.substr(0, calm_at)
+		return compact
+	return ""
 
 
 func _parse_health_numbers(text: String) -> Array[float]:
@@ -2625,7 +2656,7 @@ func _fill_garrison_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 		"id": tile_id, "action": &"garrison_alarm", "icon_key": &"action.hud",
 		"name": label, "meta": {"host_entity_id": entity_id},
 		"cost": {}, "state": "normal", "dim": false, "disabled": false,
-		"tooltip": tooltip, "state_text": status_text, "hint": "",
+		"tooltip": tooltip, "state_text": status_text, "hint": "", "key_text": hotkey,
 	}]
 	view["mode"] = "grid"
 	view["tiles"] = tiles
@@ -3568,7 +3599,7 @@ func _fill_hero_skills_tab(view: Dictionary, skills: Array[Dictionary]) -> Dicti
 			ready_count += 1
 		tiles.append(tile)
 		tile_ids.append(str(tile.get("id", "")))
-	var summary: String = "%d/%d skills ready" % [ready_count, skills.size()]
+	var summary: String = "%d/%d usable now" % [ready_count, skills.size()]
 	if mounted:
 		summary += " · Mounted"
 	var ctx: Dictionary = _selection_ctx
@@ -4130,6 +4161,10 @@ func _process(delta: float) -> void:
 	if not is_node_ready():
 		return
 	advance_under_attack_alert(delta)
+	if _result_visible and _result_prompt_label != null:
+		var prompt_visible: bool = not ControllerHintBar.is_gamepad_last_input()
+		if _result_prompt_label.visible != prompt_visible:
+			_result_prompt_label.visible = prompt_visible
 	_insights_accumulator += maxf(delta, 0.0)
 	if _insights_accumulator < RESOURCE_INSIGHTS_INTERVAL:
 		return
@@ -4989,6 +5024,20 @@ func _local_hero_definition() -> HeroDefinition:
 	return NationHeroCatalog.get_nation_hero_definition_by_id(NationRegistry.get_default_player_nation_id())
 
 
+## Adds live passive-income (`passive_income`) and effective-max-health
+## (`health_base_max` / `health_note`) fields to a building inspect target.
+func _enrich_building_inspect_target(
+	target: Dictionary,
+	building_id: StringName,
+	entity_id: int = 0,
+	effective_hp_max: float = 0.0
+) -> Dictionary:
+	SkirmishInspectLiveFields.enrich_building_target(
+		target, _world, _local_player_id, building_id, entity_id, effective_hp_max
+	)
+	return target
+
+
 func _unit_inspect_target(base: Dictionary, unit_id: StringName) -> Dictionary:
 	var target: Dictionary = base.duplicate(true)
 	if unit_id == &"":
@@ -5022,7 +5071,7 @@ func _resolve_inspect_target_for_tile(tile_id: String) -> Dictionary:
 	match action:
 		&"build":
 			var building_id: StringName = StringName(str(meta.get("building_id", tile.get("building_id", tile_id))))
-			return _with_inspect_kind(base, &"building", building_id)
+			return _enrich_building_inspect_target(_with_inspect_kind(base, &"building", building_id), building_id)
 		&"train":
 			return _unit_inspect_target(base, StringName(str(meta.get("unit_id", tile_id))))
 		&"research":
@@ -5051,7 +5100,10 @@ func _resolve_inspect_target_for_tile(tile_id: String) -> Dictionary:
 				base["time"] = float(tile.get("time", 0.0))
 			if target_building == &"":
 				return _resolve_selection_inspect_target()
-			return _with_inspect_kind(base, &"building", target_building)
+			var upgrade_target: Dictionary = _with_inspect_kind(base, &"building", target_building)
+			return _enrich_building_inspect_target(
+				upgrade_target, target_building, int(selected_info.get("entity_id", 0))
+			)
 		&"hero_skill":
 			var ability_id: StringName = StringName(str(meta.get("ability_id", tile.get("ability_id", &""))))
 			if ability_id == &"":
@@ -5142,7 +5194,10 @@ func _resolve_selection_inspect_target() -> Dictionary:
 		if building_id == &"":
 			building_id = icon_key
 		if building_id != &"":
-			return _with_inspect_kind(base, &"building", building_id)
+			var building_target: Dictionary = _with_inspect_kind(base, &"building", building_id)
+			return _enrich_building_inspect_target(
+				building_target, building_id, entity_id, float(ctx.get("hp_max", 0.0))
+			)
 		return _with_inspect_kind(base, &"selection", StringName(str(ctx.get("context_key", "selection"))))
 	if kind_text == "resource_node":
 		return _with_inspect_kind(base, &"resource", icon_key)
@@ -5372,7 +5427,7 @@ func _ensure_onboarding_hint_pill() -> void:
 	_onboarding_hint_kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_onboarding_hint_kicker.add_theme_font_override("font", BannerfallTheme.font(&"kicker"))
 	_onboarding_hint_kicker.add_theme_color_override("font_color", Color(0.882, 0.753, 0.49, 0.95))
-	_onboarding_hint_kicker.add_theme_font_size_override("font_size", 11)
+	BannerfallTheme.apply_scaled_font(_onboarding_hint_kicker, 11)
 	header.add_child(_onboarding_hint_kicker)
 	var skip_button := Button.new()
 	skip_button.name = "HintDismissButton"
@@ -5388,7 +5443,7 @@ func _ensure_onboarding_hint_pill() -> void:
 	_onboarding_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_onboarding_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_onboarding_hint_label.add_theme_color_override("font_color", Color(0.945, 0.925, 0.875, 1.0))
-	_onboarding_hint_label.add_theme_font_size_override("font_size", 15)
+	BannerfallTheme.apply_scaled_font(_onboarding_hint_label, 15)
 	column.add_child(_onboarding_hint_label)
 	var footer := HBoxContainer.new()
 	footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5400,13 +5455,13 @@ func _ensure_onboarding_hint_pill() -> void:
 	interaction.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	interaction.text = "Enter or click — next · Esc — dismiss"
 	interaction.add_theme_color_override("font_color", Color(0.64, 0.7, 0.76, 0.9))
-	interaction.add_theme_font_size_override("font_size", 11)
+	BannerfallTheme.apply_scaled_font(interaction, 11)
 	footer.add_child(interaction)
 	_onboarding_hint_dots = Label.new()
 	_onboarding_hint_dots.name = "HintCounter"
 	_onboarding_hint_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_onboarding_hint_dots.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
-	_onboarding_hint_dots.add_theme_font_size_override("font_size", 11)
+	BannerfallTheme.apply_scaled_font(_onboarding_hint_dots, 11)
 	footer.add_child(_onboarding_hint_dots)
 	_onboarding_hint_pill = pill
 	_onboarding_hint_pill.visible = false

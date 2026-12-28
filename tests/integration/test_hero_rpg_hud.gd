@@ -80,7 +80,7 @@ func test_shared_hud_hero_card_and_relic_inspect_pages() -> void:
 	var tooltip: String = menu.get_header_status_label().tooltip_text
 	assert_true(tooltip.contains("Level 2 / 10"), "tooltip carries level")
 	assert_true(tooltip.contains("XP 60 / 135"), "tooltip carries XP progress")
-	assert_true(tooltip.contains("Next unlock: Healing Aura (level 3)"), "tooltip carries next unlock")
+	assert_true(tooltip.contains("Next class unlock: Healing Aura (level 3)"), "tooltip carries next class unlock")
 	assert_true(tooltip.contains("Relic: Sunstone — +10% gold income (2/3 slots)"), "tooltip carries relic effect")
 	_assert_clean_copy(context["status"] as String, "hero status")
 
@@ -176,7 +176,7 @@ func test_live_match_hud_and_inspect_show_level_xp_and_relic() -> void:
 	assert_eq(menu.get_context(), &"hero")
 	var view: Dictionary = menu.get_view()
 	assert_true(str((view.get("detail", {}) as Dictionary).get("hint", "")).contains("Relic: Sunstone — +10% gold income"), "hero tab detail shows relic effect")
-	assert_true(str((view.get("status", {}) as Dictionary).get("tooltip", "")).contains("Next unlock"), "status tooltip carries next unlock")
+	assert_true(str((view.get("status", {}) as Dictionary).get("tooltip", "")).contains("Next class unlock"), "status tooltip carries next class unlock")
 
 	# Level up and pick up a second relic through the authoritative world.
 	var xp_result: Dictionary = world.call("award_hero_xp", PLAYER, 100, &"objective")

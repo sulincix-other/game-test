@@ -297,6 +297,32 @@ static func create_tile_button(tile: Dictionary, size: Vector2, wrapped: bool = 
 	badge.offset_bottom = 15.0
 	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	button.add_child(badge)
+	var key_text: String = str(tile.get("key_text", ""))
+	if not key_text.is_empty():
+		var key_cap := PanelContainer.new()
+		key_cap.name = "KeyCap"
+		key_cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		key_cap.anchor_left = 0.0
+		key_cap.anchor_top = 0.0
+		key_cap.offset_left = 3.0
+		key_cap.offset_top = 2.0
+		key_cap.offset_right = 3.0
+		key_cap.offset_bottom = 2.0
+		var key_style := StyleBoxFlat.new()
+		key_style.bg_color = Color(0.055, 0.072, 0.098, 0.94)
+		key_style.border_color = Color(0.792, 0.635, 0.353, 0.9)
+		key_style.set_border_width_all(1)
+		key_style.set_corner_radius_all(4)
+		key_style.content_margin_left = 4.0
+		key_style.content_margin_right = 4.0
+		key_style.content_margin_top = 0.0
+		key_style.content_margin_bottom = 1.0
+		key_cap.add_theme_stylebox_override("panel", key_style)
+		var key_label: Label = _make_label("KeyLabel", 9, BADGE_COLOR)
+		key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		key_label.text = key_text
+		key_cap.add_child(key_label)
+		button.add_child(key_cap)
 	var bar := _make_bar("MiniBar", 4.0)
 	bar.anchor_left = 0.0
 	bar.anchor_top = 0.0
@@ -410,7 +436,7 @@ static func _make_label(node_name: String, font_size: int, color: Color) -> Labe
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.clip_text = false
 	label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-	label.add_theme_font_size_override("font_size", font_size)
+	BannerfallTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 

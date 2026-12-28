@@ -425,14 +425,22 @@ func _build_primary_model() -> Node3D:
 func _apply_team_visuals() -> void:
 	_last_cue_mode = AccessibilityPalette.get_active_mode()
 	if _visual_root != null:
+		var team_color: Color = TeamColors.get_team_color(owner_player_id)
+		# Wall/gate tiles never carry the large generic team banner; gates get a
+		# distinct tall twin-post arch + pennant marker instead.
 		TeamColorApplier.apply_to_model(
 			_visual_root,
-			TeamColors.get_team_color(owner_player_id),
+			team_color,
 			get_footprint_radius() + 0.22,
-			true,
+			not is_wall_building(),
 			get_tier_banner_height(),
-			owner_player_id
+			owner_player_id,
+			get_tier_level()
 		)
+		if is_gate_building():
+			TeamColorApplier.apply_gate_marker(_visual_root, team_color, owner_player_id)
+		else:
+			TeamColorApplier.remove_gate_marker(_visual_root)
 	if _selection_indicator != null:
 		SkirmishSelectionIndicator.apply_style(
 			_selection_indicator,
@@ -447,9 +455,30 @@ func _apply_team_visuals() -> void:
 
 ## Presentation-only tier cue: higher tiers carry a taller team banner.
 func get_tier_banner_height() -> float:
-	var tier: int = definition.tier_level if definition != null else BuildingDefinition.MIN_TIER_LEVEL
+	var tier: int = get_tier_level()
 	var extra_tiers: int = maxi(tier - BuildingDefinition.MIN_TIER_LEVEL, 0)
 	return TIER_BANNER_BASE_HEIGHT + TIER_BANNER_HEIGHT_STEP * float(extra_tiers)
+
+
+## Authored building tier level (1..3); 1 when no definition is bound.
+func get_tier_level() -> int:
+	if definition == null:
+		return 1
+	return clampi(definition.tier_level, BuildingDefinition.MIN_TIER_LEVEL, BuildingDefinition.MAX_TIER_LEVEL)
+
+
+## True for wall/gate tile buildings (tagged `wall`/`gate` or authored is_gate).
+func is_wall_building() -> bool:
+	if definition == null:
+		return false
+	return definition.tags.has(&"wall") or definition.tags.has(&"gate") or definition.is_gate
+
+
+## True only for gate buildings (tagged `gate` or authored is_gate).
+func is_gate_building() -> bool:
+	if definition == null:
+		return false
+	return definition.is_gate or definition.tags.has(&"gate")
 
 
 func _ensure_damage_visual() -> BuildingDamageVisual:

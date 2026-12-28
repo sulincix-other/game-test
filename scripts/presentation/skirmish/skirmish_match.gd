@@ -49,6 +49,8 @@ var _rally_marker: SkirmishRallyMarker = null
 var _carry_indicators: SkirmishCarryIndicators = null
 var _world_health_bars: WorldHealthBarLayer = null
 var _garrison_aura_layer: GarrisonAuraVisualLayer = null
+var _income_aura_layer: IncomeAuraVisualLayer = null
+var _relic_visual_layer: RelicPickupVisualLayer = null
 var _territory_visuals: TerritorySiteVisualLayer = null
 var _cursor_controller: SkirmishCursorController = null
 var _map_edge_void: MapEdgeVoid = null
@@ -169,6 +171,10 @@ func _ready() -> void:
 	)
 	_garrison_aura_layer = GarrisonAuraVisualLayer.new()
 	add_child(_garrison_aura_layer)
+	_income_aura_layer = IncomeAuraVisualLayer.new()
+	add_child(_income_aura_layer)
+	_relic_visual_layer = RelicPickupVisualLayer.new()
+	add_child(_relic_visual_layer)
 
 	_selection.selection_changed.connect(_on_selection_changed)
 	_build_placer.placement_mode_changed.connect(_on_placement_mode_changed)
@@ -1233,6 +1239,8 @@ func _connect_world_signals() -> void:
 		[&"unit_conversion_reverted", _on_world_unit_conversion_reverted],
 		[&"hero_died", _on_world_hero_died],
 		[&"hero_spawned", _on_world_hero_spawned],
+		[&"hero_relic_picked_up", _on_world_relic_changed],
+		[&"hero_relic_dropped", _on_world_relic_changed],
 		[&"hero_skill_used", _on_world_hero_skill_used],
 		[&"hero_mount_changed", _on_world_hero_mount_changed],
 		[&"capture_site_owner_changed", _on_world_site_owner_changed],
@@ -1497,6 +1505,10 @@ func _on_world_match_ended(winner_player_id: int) -> void:
 		_world_health_bars.clear_all()
 	if _garrison_aura_layer != null and is_instance_valid(_garrison_aura_layer):
 		_garrison_aura_layer.clear()
+	if _income_aura_layer != null and is_instance_valid(_income_aura_layer):
+		_income_aura_layer.clear()
+	if _relic_visual_layer != null and is_instance_valid(_relic_visual_layer):
+		_relic_visual_layer.clear()
 	_train_panel_signature = "0"
 	_selected_building_for_train = null
 	_worker_panel_signature = "0"
@@ -1616,6 +1628,7 @@ func _on_selection_changed() -> void:
 	_refresh_rally_marker()
 	_refresh_minimap()
 	_sync_garrison_aura_layer()
+	_sync_income_aura_layer()
 	if (
 		_build_placer != null and _build_placer.is_active()
 		and _selection.get_owned_worker_ids(LOCAL_PLAYER_ID).is_empty()
@@ -1823,6 +1836,39 @@ func get_garrison_aura_layer() -> GarrisonAuraVisualLayer:
 	return _garrison_aura_layer
 
 
+## Selection-only 8 m Field aura rings + counted Field highlights (Farm/Mill).
+func get_income_aura_layer() -> IncomeAuraVisualLayer:
+	return _income_aura_layer
+
+
+## Presentation-only world beacons for neutral relic pickups.
+func get_relic_visual_layer() -> RelicPickupVisualLayer:
+	return _relic_visual_layer
+
+
+func _sync_income_aura_layer() -> void:
+	if _income_aura_layer == null or not is_instance_valid(_income_aura_layer):
+		return
+	if _match_over or _selection == null or _world == null or not is_instance_valid(_world):
+		_income_aura_layer.clear()
+		return
+	_income_aura_layer.sync_from_world(_world, _selection.get_selected(), LOCAL_PLAYER_ID)
+
+
+func _refresh_relic_visuals() -> void:
+	if _relic_visual_layer == null or not is_instance_valid(_relic_visual_layer):
+		return
+	if _match_over or _world == null or not is_instance_valid(_world):
+		_relic_visual_layer.clear()
+		return
+	_relic_visual_layer.sync_from_world(_world, LOCAL_PLAYER_ID)
+
+
+func _on_world_relic_changed(_player_id: int, _relic_id: StringName, _position: Vector3) -> void:
+	_refresh_relic_visuals()
+	_refresh_minimap()
+
+
 func _on_world_hero_died(player_id: int, _hero_id: StringName) -> void:
 	if player_id != LOCAL_PLAYER_ID or _match_over:
 		return
@@ -1970,6 +2016,7 @@ func _sync_initial_state() -> void:
 		_carry_indicators.refresh()
 	_configure_territory_visuals()
 	_refresh_minimap()
+	_refresh_relic_visuals()
 	_refresh_guided_tutorial(true)
 
 
@@ -1991,6 +2038,8 @@ func _refresh_hud(force_train_panel: bool) -> void:
 		_carry_indicators.refresh()
 	_hud.refresh_territory_hud()
 	_refresh_minimap()
+	_refresh_relic_visuals()
+	_sync_income_aura_layer()
 	_refresh_guided_tutorial(force_train_panel)
 
 
@@ -2866,6 +2915,10 @@ func _ship_cargo_status_text(entity: Variant, definition: Variant) -> String:
 	var line: String = SkirmishHudFormat.format_ship_cargo_line(passengers, capacity)
 	if int(definition.get("transport_capacity")) > 0:
 		line = "Troop transport  ·  %s" % line
+	if int(entity.get("owner_player_id")) == LOCAL_PLAYER_ID:
+		var instruction: String = SkirmishHudFormat.format_ship_transport_instruction(passengers)
+		if not instruction.is_empty():
+			line = "%s\n%s" % [line, instruction]
 	return line
 
 
@@ -2989,6 +3042,20 @@ func _update_build_hint() -> void:
 		var instruction: String = "left-click valid ground, right-click / Esc cancels"
 		if _build_placer.is_wall_placement():
 			instruction = "left-click one wall or drag a line, right-click / Esc cancels"
+			var chain_positions: Array[Vector3] = _build_placer.get_chain_positions()
+			if not chain_positions.is_empty():
+				var valid_count: int = 0
+				for flag: bool in _build_placer.get_chain_valid_flags():
+					if flag:
+						valid_count += 1
+				var unit_wood: int = 0
+				if definition != null and definition.has_method("get_cost"):
+					var cost_now: Variant = definition.call("get_cost")
+					if cost_now is Dictionary:
+						unit_wood = int((cost_now as Dictionary).get("wood", 0))
+				instruction = "drag a line: %d tiles (%d valid · %d wood) · LMB place · RMB/Esc cancels" % [
+					chain_positions.size(), valid_count, unit_wood * valid_count,
+				]
 		_hud.set_build_hint("Placing %s (%s) — %s%s  ·  Workers ready: %d" % [
 			display_name, cost_text, instruction, reason_text, worker_count,
 		])

@@ -118,6 +118,16 @@ static func format_population(used: int, cap: int) -> String:
 	return "Population %d / %d" % [maxi(used, 0), maxi(cap, 0)]
 
 
+## Right-click instruction for an own ship selection card: landing hint while
+## carrying passengers, boarding hint while empty, "" for invalid input.
+static func format_ship_transport_instruction(passengers: int) -> String:
+	if passengers < 0:
+		return ""
+	if passengers > 0:
+		return "Right-click a valid shore to land next passenger."
+	return "Right-click ship to embark land units."
+
+
 ## "Cargo 3 / 8" for a selected ship; "" when the ship has no capacity.
 static func format_ship_cargo_line(passengers: int, capacity: int) -> String:
 	if capacity <= 0:
@@ -545,16 +555,33 @@ static func format_hero_progression_lines(progression: Dictionary) -> Array[Stri
 		])
 	var next_unlock: Dictionary = progression.get("next_unlock", {}) as Dictionary
 	if not next_unlock.is_empty():
-		var unlock_name: String = str(next_unlock.get("display_name", "")).strip_edges()
-		if unlock_name.is_empty():
-			unlock_name = String(next_unlock.get("ability_id", &""))
-		lines.append("Next unlock: %s (level %d)" % [unlock_name, int(next_unlock.get("unlock_level", 0))])
+		var headline: String = str(next_unlock.get("headline", "")).strip_edges()
+		if headline.is_empty():
+			headline = "Next class unlock: %s" % _class_unlock_text(next_unlock)
+		lines.append(headline)
 	elif max_level > 0 and level >= max_level:
-		lines.append("All abilities unlocked")
+		lines.append("All class abilities unlocked")
 	else:
-		lines.append("No further ability unlocks")
+		lines.append("No further class ability unlocks")
+	var active_raw: Variant = progression.get("active_skill_names", [])
+	if active_raw is Array and not (active_raw as Array).is_empty():
+		var active_names: PackedStringArray = PackedStringArray()
+		for raw_name: Variant in active_raw as Array:
+			var skill_name: String = str(raw_name).strip_edges()
+			if not skill_name.is_empty():
+				active_names.append(skill_name)
+		if not active_names.is_empty():
+			lines.append("Active skill bar: %s (usable from level 1)" % ", ".join(active_names))
 	lines.append(format_hero_relic_line(progression))
 	return lines
+
+
+## Short class-ability unlock label, e.g. "Healing Aura (level 3)".
+static func _class_unlock_text(entry: Dictionary) -> String:
+	var unlock_name: String = str(entry.get("display_name", "")).strip_edges()
+	if unlock_name.is_empty():
+		unlock_name = String(entry.get("ability_id", &""))
+	return "%s (level %d)" % [unlock_name, int(entry.get("unlock_level", 0))]
 
 
 ## Single-line relic summary for a hero progression dictionary.
@@ -603,11 +630,12 @@ static func build_hero_rpg_context(progression: Dictionary) -> Dictionary:
 		return {}
 	var next_unlock: Dictionary = progression.get("next_unlock", {}) as Dictionary
 	var next_unlock_text: String = ""
+	var next_unlock_headline: String = ""
 	if not next_unlock.is_empty():
-		var unlock_name: String = str(next_unlock.get("display_name", "")).strip_edges()
-		if unlock_name.is_empty():
-			unlock_name = String(next_unlock.get("ability_id", &""))
-		next_unlock_text = "%s (level %d)" % [unlock_name, int(next_unlock.get("unlock_level", 0))]
+		next_unlock_text = _class_unlock_text(next_unlock)
+		next_unlock_headline = str(next_unlock.get("headline", "")).strip_edges()
+		if next_unlock_headline.is_empty():
+			next_unlock_headline = "Next class unlock: %s" % next_unlock_text
 	var lines: Array[String] = format_hero_progression_lines(progression)
 	return {
 		"hero_level": int(progression.get("level", 0)),
@@ -615,6 +643,9 @@ static func build_hero_rpg_context(progression: Dictionary) -> Dictionary:
 		"hero_xp": int(progression.get("xp", 0)),
 		"hero_xp_to_next": int(progression.get("xp_to_next", 0)),
 		"hero_next_unlock_text": next_unlock_text,
+		"hero_next_unlock_headline": next_unlock_headline,
+		"hero_next_unlock_category": "class_ability" if not next_unlock.is_empty() else "",
+		"hero_active_skill_names": progression.get("active_skill_names", [] as Array),
 		"hero_relic_id": progression.get("relic_id", &"") as StringName,
 		"hero_relic_name": str(progression.get("relic_name", "")),
 		"hero_relic_summary": str(progression.get("relic_summary", "")),

@@ -493,6 +493,7 @@ func _collect_blips() -> Array[Dictionary]:
 		if kind == &"building" or kind == &"unit":
 			blip["cue_color"] = AccessibilityPalette.minimap_blip_color(kind, friendly)
 		blips.append(blip)
+	blips.append_array(MinimapRelicBlips.collect_blips(_world, local_id, Callable(self, "world_to_minimap")))
 	return blips
 
 
@@ -979,7 +980,7 @@ func _draw_view_polygon() -> void:
 
 
 func _draw_blip(blip: Dictionary, local_id: int) -> void:
-	MinimapBlipRenderer.draw_blip(self, blip, local_id)
+	MinimapBlipRenderer.draw_blip(self, blip, local_id, -1, _pulse_time)
 
 
 func _draw_diamond(center: Vector2, radius: float, color: Color) -> void:

@@ -419,15 +419,18 @@ static func _apply_live_income(row: Dictionary, live: Dictionary, resource_kind:
 	var active: bool = _live_income_bool(live, "active", _live_income_bool(live, "is_active", false))
 	var effective: float = _live_income_rate(live, base_rate) if active else 0.0
 	var summary: String = _live_income_text(live)
+	# Rules-authored live summaries often already end with a full stop; avoid
+	# appending a second one when the summary is the whole live line.
+	var terminal: String = "" if summary.ends_with(".") else "."
 	var live_line: String = ""
 	if active:
 		if summary.contains("+"):
-			live_line = "Live: %s." % summary
+			live_line = "Live: %s%s" % [summary, terminal]
 		else:
 			live_line = "Live: active at +%s %s/s (%s)." % [fmt(effective), resource_kind, summary]
 	else:
 		if summary.to_lower().contains("inactive") or summary.to_lower().begins_with("preview"):
-			live_line = "Live: %s." % summary
+			live_line = "Live: %s%s" % [summary, terminal]
 		else:
 			live_line = "Live: inactive at 0 %s/s (%s)." % [resource_kind, summary]
 	var static_text: String = str(row.get("detail", "")).strip_edges()

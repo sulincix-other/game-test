@@ -88,6 +88,7 @@ func _ready() -> void:
 	_ensure_styles()
 	add_theme_stylebox_override("panel", _styles["panel"])
 	_build_ui()
+	BannerfallTheme.bind_text_size_refresh(self)
 	resized.connect(_on_menu_resized)
 	_apply_view()
 
@@ -101,7 +102,7 @@ func _make_label(node_name: String, font_size: int, color: Color, _reserved: boo
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.clip_text = false
 	label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-	label.add_theme_font_size_override("font_size", font_size)
+	BannerfallTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 

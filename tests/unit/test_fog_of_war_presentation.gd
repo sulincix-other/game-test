@@ -83,12 +83,12 @@ class FogStubWorld extends Node3D:
 	var attack_calls: Array[Dictionary] = []
 	var move_calls: Array[Dictionary] = []
 
-	func request_attack(player_id: int, unit_ids: Array[int], target_id: int) -> bool:
-		attack_calls.append({"player_id": player_id, "unit_ids": unit_ids, "target_id": target_id})
+	func request_attack(player_id: int, unit_ids: Array[int], target_id: int, queued: bool = false) -> bool:
+		attack_calls.append({"player_id": player_id, "unit_ids": unit_ids, "target_id": target_id, "queued": queued})
 		return true
 
-	func request_move(player_id: int, unit_ids: Array[int], destination: Vector3) -> bool:
-		move_calls.append({"player_id": player_id, "unit_ids": unit_ids, "destination": destination})
+	func request_move(player_id: int, unit_ids: Array[int], destination: Vector3, formation: StringName = &"", queued: bool = false) -> bool:
+		move_calls.append({"player_id": player_id, "unit_ids": unit_ids, "destination": destination, "formation": formation, "queued": queued})
 		return true
 
 
