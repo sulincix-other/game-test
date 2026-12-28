@@ -81,7 +81,7 @@ func test_match_layers_mirror_world_capture_sites_and_follow_capture() -> void:
 		return
 	assert_true(world.call("is_territory_enabled"), "territory is enabled for local skirmish")
 	var world_sites: Array = world.call("get_capture_sites") as Array
-	assert_true(world_sites.size() >= 2, "world placed capture sites (%d)" % world_sites.size())
+	assert_true(world_sites.size() >= 1, "world placed capture sites (%d)" % world_sites.size())
 	assert_eq(layer.get_site_visual_count(), world_sites.size(), "one landmark per authoritative site")
 	assert_false(_has_physics_nodes(layer), "capture landmark layer never adds collision shapes")
 	assert_eq(layer.get_site_visual_count(), match_scene.find_children("Site_*", "", true, false).filter(

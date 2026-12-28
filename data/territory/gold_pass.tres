@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="CaptureSiteDefinition" format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/capture_site_definition.gd" id="1_site"]
+
+[resource]
+script = ExtResource("1_site")
+site_id = &"site.gold_pass"
+display_name = "Gold Pass"
+description = "Ridge pass: steady score and a gold trickle for the team that holds it."
+capture_radius = 5.0
+capture_seconds = 11.0
+contested_policy = &"hold"
+contested_decay_per_second = 0.0
+progress_decay_per_second = 0.2
+max_capturers = 4
+score_per_second = 1.5
+wood_per_interval = 0
+gold_per_interval = 20
+food_per_interval = 0
+income_interval = 10.0
+order = 3
+tags = Array[StringName]([&"territory", &"pass"])

@@ -39,6 +39,7 @@ const COLOR_EVENT := Color("#f0c75e")
 const COLOR_COMBAT := Color("#ff8a3c")
 const COLOR_MARKER_OUTLINE := Color(0.03, 0.04, 0.055, 0.95)
 const DEFAULT_BOUNDS := Rect2(-22.0, -19.0, 44.0, 38.0)
+const MINIMAP_OCEAN_LAYER: GDScript = preload("res://scripts/presentation/skirmish/minimap_ocean_layer.gd")
 const THREAT_PULSE_SPEED: float = 5.2
 const PING_DEFAULT_DURATION: float = MinimapPingLayer.PING_DEFAULT_DURATION
 const COLOR_PING_BUILDING := MinimapPingLayer.COLOR_PING_BUILDING
@@ -159,6 +160,22 @@ func get_water_feature_counts() -> Dictionary:
 		counts["river_points"] = _map_definition.river_points.size()
 	counts["fords"] = _map_definition.ford_points.size()
 	return counts
+
+
+func has_ocean_rendering() -> bool:
+	_resolve_map_definition()
+	return _map_definition != null and _map_definition.has_ocean()
+
+
+func get_ocean_island_count() -> int:
+	return get_ocean_island_shapes().size()
+
+
+func get_ocean_island_shapes(definition: MapDefinition = null) -> Array[Dictionary]:
+	if definition == null:
+		_resolve_map_definition()
+		definition = _map_definition
+	return MINIMAP_OCEAN_LAYER.build_shapes(definition, _water_bounds(), get_map_rect())
 
 
 func has_terrain_feature_rendering() -> bool:
@@ -817,56 +834,20 @@ func _panel_style() -> StyleBoxFlat:
 
 
 func _draw_terrain(map: Rect2) -> void:
-	# Base grass, lighter meadow (north-west) and darker woodlands (south-east).
-	draw_rect(map, Color("#465a42"))
-	draw_colored_polygon(_norm_poly(map, [
-		Vector2(0.04, 0.08), Vector2(0.56, 0.04), Vector2(0.74, 0.30),
-		Vector2(0.46, 0.54), Vector2(0.06, 0.46),
-	]), Color("#52684a"))
-	draw_colored_polygon(_norm_poly(map, [
-		Vector2(0.54, 0.56), Vector2(0.96, 0.48), Vector2(0.96, 0.94),
-		Vector2(0.46, 0.94), Vector2(0.40, 0.72),
-	]), Color("#3e5139"))
-	draw_circle(map.position + map.size * Vector2(0.5, 0.52), map.size.x * 0.14, Color(0.45, 0.44, 0.33, 0.35))
+	_resolve_map_definition()
+	var is_ocean: bool = _map_definition != null and _map_definition.has_ocean()
+	if is_ocean:
+		MINIMAP_OCEAN_LAYER.draw(self, map, get_ocean_island_shapes())
+	else:
+		# Legacy hardcoded grass, meadow and woodland base.
+		MinimapTerrainLayer.paint_legacy_ground_base(self, map)
 	_draw_water(map)
-	# Subtle contour lines.
-	for index: int in range(3):
-		var base_y: float = map.position.y + map.size.y * (0.20 + 0.26 * float(index))
-		var points := PackedVector2Array()
-		for step: int in range(13):
-			var t: float = float(step) / 12.0
-			var x: float = map.position.x + 4.0 + t * (map.size.x - 8.0)
-			var y: float = base_y + sin(t * TAU * 1.4 + float(index) * 1.3) * 4.0
-			y = clampf(y, map.position.y + 3.0, map.end.y - 3.0)
-			points.append(Vector2(x, y))
-		draw_polyline(points, Color(0.86, 0.91, 0.79, 0.10), 1.0, true)
-	# Dirt path winding from the south-west camp to the north-east.
-	var path := _norm_poly(map, [
-		Vector2(0.08, 0.88), Vector2(0.26, 0.72), Vector2(0.44, 0.56),
-		Vector2(0.62, 0.42), Vector2(0.78, 0.28), Vector2(0.92, 0.14),
-	])
-	draw_polyline(path, Color(0.62, 0.54, 0.40, 0.34), 3.4, true)
-	draw_polyline(path, Color(0.80, 0.72, 0.54, 0.26), 1.2, true)
-	# Forest canopies: deterministic clusters hugging the map edges.
-	var clusters: Array[Vector2] = [
-		Vector2(0.11, 0.16), Vector2(0.19, 0.10), Vector2(0.09, 0.31),
-		Vector2(0.86, 0.80), Vector2(0.93, 0.68), Vector2(0.76, 0.90),
-		Vector2(0.88, 0.20), Vector2(0.44, 0.91), Vector2(0.64, 0.88),
-	]
-	for cluster: Vector2 in clusters:
-		var center: Vector2 = map.position + map.size * cluster
-		draw_circle(center + Vector2(2.5, 1.0), 4.6, Color(0.16, 0.25, 0.19, 0.55))
-		draw_circle(center, 4.2, Color("#2f4632"))
-		draw_circle(center + Vector2(-1.4, -1.5), 2.3, Color("#42603f"))
-		draw_circle(center + Vector2(4.2, -0.8), 2.9, Color("#354d35"))
+	if not is_ocean:
+		# Subtle contours, dirt path and forest canopies sit above water.
+		MinimapTerrainLayer.paint_legacy_ground_overlay(self, map)
 	# Mountains and hills sit above decorative terrain, below fog and blips.
 	MinimapTerrainLayer.draw(self, get_terrain_feature_shapes())
-	# Faint grid.
-	for index: int in range(1, 4):
-		var fx: float = map.position.x + map.size.x * float(index) / 4.0
-		var fy: float = map.position.y + map.size.y * float(index) / 4.0
-		draw_line(Vector2(fx, map.position.y), Vector2(fx, map.end.y), Color(0.0, 0.0, 0.0, 0.08), 1.0)
-		draw_line(Vector2(map.position.x, fy), Vector2(map.end.x, fy), Color(0.0, 0.0, 0.0, 0.08), 1.0)
+	MinimapTerrainLayer.paint_grid(self, map)
 
 
 func _draw_water(map: Rect2) -> void:
@@ -954,14 +935,6 @@ func _draw_threat_markers(map: Rect2) -> void:
 			draw_circle(pos, radius + 1.4, COLOR_MARKER_OUTLINE)
 			draw_circle(pos, radius, color)
 			draw_circle(pos + Vector2(-radius * 0.3, -radius * 0.3), radius * 0.34, Color(1.0, 1.0, 1.0, 0.72))
-
-
-func _norm_poly(map: Rect2, norm_points: Array) -> PackedVector2Array:
-	var points := PackedVector2Array()
-	for entry: Variant in norm_points:
-		var p: Vector2 = entry as Vector2
-		points.append(map.position + Vector2(p.x * map.size.x, p.y * map.size.y))
-	return points
 
 
 func _draw_view_polygon() -> void:

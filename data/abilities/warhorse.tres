@@ -6,7 +6,7 @@
 script = ExtResource("1_ability")
 ability_id = &"ability.warhorse"
 display_name = "Warhorse"
-description = "Summons or dismisses the hero's warhorse. While mounted the hero moves much faster."
+description = "Summons or dismisses the hero's warhorse. While mounted the hero moves much faster but takes 25% more damage."
 kind = &"active"
 target_type = &"self"
 target_filter = &"self"
@@ -24,7 +24,7 @@ heal_per_tick = 0.0
 morale_delta = 0.0
 morale_per_tick = 0.0
 damage_multiplier = 1.0
-damage_taken_multiplier = 1.0
+damage_taken_multiplier = 1.25
 move_speed_multiplier = 1.45
 range_bonus = 0.0
 icon_path = ""

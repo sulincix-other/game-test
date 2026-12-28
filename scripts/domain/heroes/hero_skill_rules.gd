@@ -67,6 +67,9 @@ const NATION_SKILLS: Dictionary = {
 # --- Rules & fallbacks -------------------------------------------------------
 ## Mounted movement multiplier (seeded in warhorse.tres `move_speed_multiplier`).
 const MOUNTED_MOVE_SPEED_MULTIPLIER: float = 1.45
+## Mounted vulnerability multiplier (seeded in warhorse.tres
+## `damage_taken_multiplier`): riding trades durability for speed.
+const MOUNTED_DAMAGE_TAKEN_MULTIPLIER: float = 1.25
 ## Retinue capacity and engagement leash (radius around the hero).
 const RETINUE_MAX_UNITS: int = 8
 const RETINUE_ENGAGE_RADIUS: float = 8.0
@@ -199,6 +202,19 @@ static func resolve_mount_multiplier(definition: AbilityDefinition) -> float:
 	var value: float = definition.move_speed_multiplier
 	if not is_finite(value) or value <= 0.0 or is_equal_approx(value, 1.0):
 		return MOUNTED_MOVE_SPEED_MULTIPLIER
+	return value
+
+
+## Incoming damage multiplier while mounted, seeded by [param definition]
+## (falls back to [constant MOUNTED_DAMAGE_TAKEN_MULTIPLIER] when data is
+## missing or neutral; values below 1.0 are rejected so mounting always has a
+## disadvantage).
+static func resolve_mount_damage_taken_multiplier(definition: AbilityDefinition) -> float:
+	if definition == null:
+		return MOUNTED_DAMAGE_TAKEN_MULTIPLIER
+	var value: float = definition.damage_taken_multiplier
+	if not is_finite(value) or value <= 1.0:
+		return MOUNTED_DAMAGE_TAKEN_MULTIPLIER
 	return value
 
 

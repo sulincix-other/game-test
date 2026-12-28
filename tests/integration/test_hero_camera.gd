@@ -537,3 +537,46 @@ func test_hero_mode_switches_culling_profile_and_restores_sun() -> void:
 	assert_false(culler.is_hero_profile_active())
 	if sun != null:
 		assert_almost_eq(sun.directional_shadow_max_distance, original_shadow, 0.001, "authored shadow distance is restored after hero mode")
+
+
+func test_hero_camera_limits_view_distance_with_depth_fog_and_restores() -> void:
+	var match_scene: SkirmishMatch = await _spawn_match()
+	var controller: HeroThirdPersonController = match_scene.get_hero_controller()
+	var culler: VisibilityCullingController = match_scene.get_visibility_culler()
+	var env_node: WorldEnvironment = match_scene.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	assert_not_null(controller)
+	assert_not_null(culler)
+	assert_not_null(env_node)
+	if controller == null or culler == null or env_node == null:
+		return
+	var env: Environment = env_node.environment
+	var original_mode: Environment.FogMode = env.fog_mode
+	var original_density: float = env.fog_density
+	var original_begin: float = env.fog_depth_begin
+	var original_end: float = env.fog_depth_end
+	assert_eq(culler.get_view_distance(), 0.0, "RTS view is unbounded")
+	assert_true(controller.enter_hero_mode())
+	await get_scene_tree().process_frame
+	var cam: Camera3D = controller.get_camera()
+	assert_almost_eq(controller.get_view_distance(), VisibilityCullingController.HERO_VIEW_DISTANCE, 0.001,
+		"hero camera exposes its bounded view distance")
+	assert_less_equal(cam.far, HeroThirdPersonController.CAMERA_FAR, "hero far plane clips past the view bubble")
+	assert_almost_eq(culler.get_view_distance(), VisibilityCullingController.HERO_VIEW_DISTANCE, 0.001,
+		"hero culling uses bounded view distance")
+	assert_eq(env.fog_mode, Environment.FOG_MODE_DEPTH, "hero mode uses depth fog to fade the far edge")
+	assert_almost_eq(env.fog_density, 1.0, 0.001, "hero depth fog fully hides past its end")
+	assert_less_equal(env.fog_depth_end, VisibilityCullingController.HERO_VIEW_DISTANCE,
+		"fog ends inside the hero view bubble")
+	culler.update_now()
+	var forward: Vector3 = -cam.global_transform.basis.z
+	assert_true(culler.is_position_visible(cam.global_position + forward * 15.0, 0.0),
+		"near area inside the hero view bubble stays visible")
+	assert_false(culler.is_position_visible(cam.global_position + forward * 90.0, 0.0),
+		"far area beyond the hero view bubble is hidden")
+	controller.exit_hero_mode(&"toggle")
+	await get_scene_tree().process_frame
+	assert_eq(culler.get_view_distance(), 0.0, "RTS restores unbounded view distance")
+	assert_eq(env.fog_mode, original_mode, "original fog mode restored")
+	assert_almost_eq(env.fog_density, original_density, 0.0001, "original fog density restored")
+	assert_almost_eq(env.fog_depth_begin, original_begin, 0.0001, "original fog depth begin restored")
+	assert_almost_eq(env.fog_depth_end, original_end, 0.0001, "original fog depth end restored")

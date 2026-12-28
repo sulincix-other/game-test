@@ -116,7 +116,32 @@ func test_wheel_and_drag_input_events_modify_camera() -> void:
 	assert_almost_eq(rig.get_focus_point().distance_to(pause_focus), 0.0, 0.001, "motion after release must not drag")
 
 
-func test_text_field_focus_blocks_polled_pan_rotate_and_zoom() -> void:
+func test_q_and_e_do_not_rotate_camera() -> void:
+	var rig: RtsCameraController = _spawn_rig()
+	rig.configure_bounds(TEST_BOUNDS)
+	rig.set_focus_immediate(Vector3.ZERO)
+	rig.edge_pan_enabled = false
+	await get_scene_tree().process_frame
+	var start_yaw: float = rig.get_yaw_radians()
+	for key: Key in [KEY_Q, KEY_E]:
+		for pressed: bool in [true, false]:
+			var event := InputEventKey.new()
+			event.keycode = key
+			event.physical_keycode = key
+			event.pressed = pressed
+			rig._unhandled_input(event)
+			get_scene_tree().root.push_input(event)
+			await get_scene_tree().process_frame
+	for _index: int in range(4):
+		await get_scene_tree().process_frame
+	assert_almost_eq(rig.get_yaw_radians(), start_yaw, 0.0001, "Q/E never rotate the RTS camera")
+	assert_almost_eq(
+		rig.get_yaw_radians(), deg_to_rad(rig.starting_yaw_degrees), 0.0001,
+		"camera keeps its authored starting yaw"
+	)
+
+
+func test_text_field_focus_blocks_polled_pan_and_zoom() -> void:
 	var rig: RtsCameraController = _spawn_rig()
 	rig.smooth_speed = 0.0
 	rig.configure_bounds(TEST_BOUNDS)
@@ -140,7 +165,6 @@ func test_text_field_focus_blocks_polled_pan_rotate_and_zoom() -> void:
 	var start_distance: float = camera.position.length()
 	Input.action_press("camera_pan_right")
 	Input.action_press("camera_pan_up")
-	Input.action_press("camera_rotate_left")
 	var zoom := InputEventAction.new()
 	zoom.action = &"camera_zoom_in"
 	zoom.pressed = true
@@ -157,12 +181,11 @@ func test_text_field_focus_blocks_polled_pan_rotate_and_zoom() -> void:
 		await get_scene_tree().process_frame
 	Input.action_release("camera_pan_right")
 	Input.action_release("camera_pan_up")
-	Input.action_release("camera_rotate_left")
 	assert_almost_eq(held_focus.distance_to(start_focus), 0.0, 0.0001, "text focus blocks polled pan")
-	assert_almost_eq(held_yaw, start_yaw, 0.0001, "text focus blocks polled rotation")
+	assert_almost_eq(held_yaw, start_yaw, 0.0001, "yaw stays fixed while focus is held")
 	assert_almost_eq(held_distance, start_distance, 0.001, "text focus blocks zoom input")
 	assert_greater(rig.get_focus_point().distance_to(held_focus), 0.05, "camera pans again after blur")
-	assert_greater(absf(rig.get_yaw_radians() - held_yaw), 0.01, "camera rotates again after blur")
+	assert_almost_eq(rig.get_yaw_radians(), held_yaw, 0.0001, "yaw never drifts after blur")
 	edit.queue_free()
 
 
@@ -170,15 +193,12 @@ func test_effective_speeds_follow_game_settings_live() -> void:
 	var rig: RtsCameraController = _spawn_rig()
 	assert_almost_eq(rig.get_effective_pan_speed(), rig.pan_speed, 0.001, "default pan multiplier 1.0")
 	assert_almost_eq(rig.get_effective_zoom_step(), rig.zoom_step, 0.001, "default zoom multiplier 1.0")
-	assert_almost_eq(rig.get_effective_rotation_speed(), rig.rotation_speed_degrees, 0.001, "default rotate multiplier 1.0")
 	assert_true(rig.is_edge_pan_active(), "edge pan active by default")
 	GameSettings.set_value(&"camera_pan_speed", 1.5)
 	GameSettings.set_value(&"camera_zoom_speed", 0.5)
-	GameSettings.set_value(&"camera_rotate_speed", 2.0)
 	GameSettings.set_value(&"camera_edge_pan", false)
 	assert_almost_eq(rig.get_effective_pan_speed(), rig.pan_speed * 1.5, 0.001, "pan speed reflects setting")
 	assert_almost_eq(rig.get_effective_zoom_step(), rig.zoom_step * 0.5, 0.001, "zoom step reflects setting")
-	assert_almost_eq(rig.get_effective_rotation_speed(), rig.rotation_speed_degrees * 2.0, 0.001, "rotation reflects setting")
 	assert_false(rig.is_edge_pan_active(), "edge pan disabled by setting")
 	rig.edge_pan_enabled = false
 	GameSettings.set_value(&"camera_edge_pan", true)

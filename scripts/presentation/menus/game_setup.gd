@@ -526,7 +526,7 @@ func _navigate(scene_path: String) -> void:
 	navigation_requested.emit(scene_path)
 	if not navigation_enabled or not is_inside_tree():
 		return
-	var error: Error = get_tree().change_scene_to_file(scene_path)
+	var error: Error = LoadingScreen.go_to_scene(scene_path)
 	if error != OK:
 		push_error("GameSetup: failed to open %s (error %d)." % [scene_path, error])
 

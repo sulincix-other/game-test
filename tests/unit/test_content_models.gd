@@ -79,6 +79,8 @@ const EXPECTED_STRUCTURE_KEYS: Array[StringName] = [
 	&"resource.fish",
 	&"resource.tree_pine", &"resource.tree_oak", &"resource.tree_birch", &"resource.tree_maple",
 	&"resource.stump",
+	&"resource.sapling", &"resource.sapling_pine", &"resource.sapling_oak",
+	&"resource.sapling_birch", &"resource.sapling_maple",
 	&"building.farm", &"building.field", &"building.mill", &"building.hunting_lodge", &"building.grand_armory",
 	&"building.monastery", &"building.bazaar", &"building.great_wall", &"building.shipyard",
 	&"building.dawnspire_sanctum", &"building.forgehold", &"building.wardengrove_lodge",
@@ -112,6 +114,12 @@ const EXPECTED_RESOURCE_KEYS: Array[StringName] = [
 	&"resource.fish",
 	&"resource.tree_pine", &"resource.tree_oak", &"resource.tree_birch", &"resource.tree_maple",
 	&"resource.stump",
+	&"resource.sapling", &"resource.sapling_pine", &"resource.sapling_oak",
+	&"resource.sapling_birch", &"resource.sapling_maple",
+]
+const EXPECTED_SAPLING_KEYS: Array[StringName] = [
+	&"resource.sapling", &"resource.sapling_pine", &"resource.sapling_oak",
+	&"resource.sapling_birch", &"resource.sapling_maple",
 ]
 const EXPECTED_NEW_BUILDING_KEYS: Array[StringName] = [
 	&"building.market", &"building.tavern", &"building.siege_foundry",
@@ -231,6 +239,9 @@ const EXPECTED_DISPLAY_NAMES: Dictionary = {
 	&"resource.tree_pine": "Pine Tree", &"resource.tree_oak": "Oak Tree",
 	&"resource.tree_birch": "Birch Tree", &"resource.tree_maple": "Maple Tree",
 	&"resource.stump": "Stump",
+	&"resource.sapling": "Sapling", &"resource.sapling_pine": "Pine Sapling",
+	&"resource.sapling_oak": "Oak Sapling", &"resource.sapling_birch": "Birch Sapling",
+	&"resource.sapling_maple": "Maple Sapling",
 	&"unit.dawnblade": "Dawnblade", &"unit.luminarch": "Luminarch",
 	&"unit.ironbreaker": "Ironbreaker", &"unit.runebreaker": "Runebreaker",
 	&"unit.thornstalker": "Thornstalker", &"unit.stagrider": "Stagrider",
@@ -245,15 +256,15 @@ const MIN_MESHES_PER_MODEL: int = 5
 const MAX_MESHES_PER_MODEL: int = 150
 
 
-func test_all_126_keys_build_valid_primitive_only_models() -> void:
+func test_all_131_keys_build_valid_primitive_only_models() -> void:
 	assert_eq(PlaceholderModelFactory.CHARACTER_KEYS, EXPECTED_CHARACTER_KEYS, "character key list")
 	assert_eq(PlaceholderModelFactory.CHARACTER_KEYS.size(), 73, "73 character keys")
 	assert_eq(PlaceholderModelFactory.STRUCTURE_KEYS, EXPECTED_STRUCTURE_KEYS, "structure key list")
-	assert_eq(PlaceholderModelFactory.STRUCTURE_KEYS.size(), 53, "53 structure keys")
+	assert_eq(PlaceholderModelFactory.STRUCTURE_KEYS.size(), 58, "58 structure keys")
 	assert_eq(PlaceholderModelFactory.RESOURCE_KEYS, EXPECTED_RESOURCE_KEYS, "resource key list")
-	assert_eq(PlaceholderModelFactory.RESOURCE_KEYS.size(), 13, "13 resource keys")
-	assert_eq(PlaceholderModelFactory.get_all_keys().size(), 126, "126 total keys")
-	assert_eq(PlaceholderModelFactory.DISPLAY_NAMES.size(), 126, "display names for all 126 keys")
+	assert_eq(PlaceholderModelFactory.RESOURCE_KEYS.size(), 18, "18 resource keys")
+	assert_eq(PlaceholderModelFactory.get_all_keys().size(), 131, "131 total keys")
+	assert_eq(PlaceholderModelFactory.DISPLAY_NAMES.size(), 131, "display names for all 131 keys")
 	assert_eq(PlaceholderModelFactory.get_all_keys().size(), EXPECTED_CHARACTER_KEYS.size() + EXPECTED_STRUCTURE_KEYS.size(), "keys partition into characters + structures")
 	assert_eq(EXPECTED_WAVE2_UNIT_KEYS.size(), 15, "15 wave-2 unit keys")
 	assert_eq(EXPECTED_NATION_UNIT_KEYS.size(), 8, "8 nation-unique unit keys")
@@ -264,7 +275,8 @@ func test_all_126_keys_build_valid_primitive_only_models() -> void:
 	assert_eq(EXPECTED_SHIP_KEYS.size(), 11, "11 ship keys (5 classic + 6 ship expansion row including transport)")
 	assert_eq(EXPECTED_SHIP_EXPANSION_KEYS.size(), 6, "6 ship-expansion row keys (5 expansion ships + transport)")
 	assert_eq(EXPECTED_CHARACTER_KEYS.size() - EXPECTED_SHIP_KEYS.size() - 4, 58, "73 characters = 4 heroes + 58 land units + 11 ships")
-	assert_eq(EXPECTED_STRUCTURE_KEYS.size() - EXPECTED_RESOURCE_KEYS.size(), 40, "53 structures = 40 buildings + 13 resources")
+	assert_eq(EXPECTED_STRUCTURE_KEYS.size() - EXPECTED_RESOURCE_KEYS.size(), 40, "58 structures = 40 buildings + 18 resources")
+	assert_eq(EXPECTED_SAPLING_KEYS.size(), 5, "1 generic + 4 species sapling keys")
 	assert_eq(EXPECTED_GATE_KEYS.size(), 4, "4 wall-conversion gate keys")
 	for key: StringName in EXPECTED_FORTIFICATION_KEYS + EXPECTED_GATE_KEYS:
 		assert_true(PlaceholderModelFactory.STRUCTURE_KEYS.has(key), "fortification key %s is registered" % String(key))
@@ -282,7 +294,7 @@ func test_all_126_keys_build_valid_primitive_only_models() -> void:
 		assert_not_null(direct, "CharacterModelFactory builds %s" % String(key))
 		if direct != null:
 			direct.free()
-	for key: StringName in EXPECTED_NEW_BUILDING_KEYS + EXPECTED_NEW_RESOURCE_KEYS + EXPECTED_FOREST_KEYS + EXPECTED_WAVE2_BUILDING_KEYS + EXPECTED_NATION_BUILDING_KEYS + EXPECTED_GATE_KEYS:
+	for key: StringName in EXPECTED_NEW_BUILDING_KEYS + EXPECTED_NEW_RESOURCE_KEYS + EXPECTED_FOREST_KEYS + EXPECTED_SAPLING_KEYS + EXPECTED_WAVE2_BUILDING_KEYS + EXPECTED_NATION_BUILDING_KEYS + EXPECTED_GATE_KEYS:
 		assert_true(PlaceholderModelFactory.STRUCTURE_KEYS.has(key), "structure key %s is registered" % String(key))
 		assert_true(PlaceholderModelFactory.is_known_key(key), "structure key %s is known" % String(key))
 		assert_true(PlaceholderModelFactory.DISPLAY_NAMES.has(key), "display name registered for %s" % String(key))
@@ -292,7 +304,7 @@ func test_all_126_keys_build_valid_primitive_only_models() -> void:
 			direct_frontier.free()
 	for key: StringName in EXPECTED_DISPLAY_NAMES.keys():
 		assert_eq(PlaceholderModelFactory.get_display_name(key), String(EXPECTED_DISPLAY_NAMES[key]), "display name for %s" % String(key))
-	assert_eq(EXPECTED_DISPLAY_NAMES.size(), 126, "expected display-name table covers all 126 keys")
+	assert_eq(EXPECTED_DISPLAY_NAMES.size(), 131, "expected display-name table covers all 131 keys")
 	assert_eq(PlaceholderModelFactory.get_display_name(&"unit.warlord"), "Warlord")
 	assert_eq(PlaceholderModelFactory.get_display_name(&"unit.dune_lancer"), "Dune Lancer")
 	assert_eq(PlaceholderModelFactory.get_display_name(&"unit.priest"), "Priest")
@@ -415,13 +427,15 @@ func test_model_dimensions_and_distinct_silhouettes() -> void:
 				assert_true(height_tiles >= TREE_HEIGHT_TILE_RANGE.x and height_tiles <= TREE_HEIGHT_TILE_RANGE.y, "%s height/tile %.2f should be %.1f-%.1f tiles" % [key_text, height_tiles, TREE_HEIGHT_TILE_RANGE.x, TREE_HEIGHT_TILE_RANGE.y])
 				var canopy_tiles: float = crown_width / tile
 				assert_true(canopy_tiles >= TREE_CANOPY_TILE_RANGE.x and canopy_tiles <= TREE_CANOPY_TILE_RANGE.y, "%s canopy/tile %.2f should be %.2f-%.2f tiles" % [key_text, canopy_tiles, TREE_CANOPY_TILE_RANGE.x, TREE_CANOPY_TILE_RANGE.y])
+		elif key == &"resource.fish":
+			assert_true(height >= 0.35 and height <= 1.5, "%s fish-only resource height %.2f" % [key_text, height])
 		else:
 			assert_true(height >= 0.7 and height <= 2.2, "%s resource height %.2f" % [key_text, height])
 		var signature: String = "%s|%d|%s" % [model.name, PlaceholderModelFactory.count_meshes(model), _material_signature(model)]
 		assert_false(signatures.has(signature), "%s duplicates the silhouette of %s" % [key_text, str(signatures.get(signature, ""))])
 		signatures[signature] = key_text
 		model.free()
-	assert_eq(signatures.size(), 126, "all 126 models should be distinct")
+	assert_eq(signatures.size(), 131, "all 131 models should be distinct")
 	# Relative scale checks across the expansion roster.
 	var cavalry_height: float = float(heights.get(&"unit.cavalry", 0.0))
 	assert_true(float(heights.get(&"unit.lancer", 0.0)) > cavalry_height, "lancer should be larger than cavalry")
@@ -569,7 +583,10 @@ func test_model_dimensions_and_distinct_silhouettes() -> void:
 		var rb: AABB = footprints.get(key, AABB())
 		var half_extent: float = maxf(maxf(absf(rb.position.x), absf(rb.end.x)), maxf(absf(rb.position.z), absf(rb.end.z)))
 		assert_true(half_extent <= 1.15, "%s half extent %.2f should stay compact" % [String(key), half_extent])
-		assert_true(float(heights.get(key, 0.0)) >= 0.8 and float(heights.get(key, 0.0)) <= 2.0, "%s height %.2f should read as a small resource" % [String(key), float(heights.get(key, 0.0))])
+		if key == &"resource.fish":
+			assert_true(float(heights.get(key, 0.0)) >= 0.35 and float(heights.get(key, 0.0)) <= 1.5, "%s fish-only height %.2f should stay compact" % [String(key), float(heights.get(key, 0.0))])
+		else:
+			assert_true(float(heights.get(key, 0.0)) >= 0.8 and float(heights.get(key, 0.0)) <= 2.0, "%s height %.2f should read as a small resource" % [String(key), float(heights.get(key, 0.0))])
 
 
 func test_building_models_fit_design_footprints() -> void:
@@ -1293,6 +1310,9 @@ func test_frontier_buildings_and_resources_have_readable_features() -> void:
 			(models[key] as Node3D).free()
 		return
 	for key: StringName in models.keys():
+		if key == &"resource.fish":
+			assert_false(_subtree_uses_material(models[key] as Node3D, "placeholder_team_blue"), "fish-only model carries no team-blue base marker")
+			continue
 		assert_true(_subtree_uses_material(models[key] as Node3D, "placeholder_team_blue"), "%s should show team-blue accents" % String(key))
 	# Market: striped awning, coin chest, brass scale and produce baskets.
 	var market: Node3D = models[&"building.market"] as Node3D
@@ -1343,11 +1363,14 @@ func test_frontier_buildings_and_resources_have_readable_features() -> void:
 	assert_not_null(_find_node(berry, "Basket"), "Berry Bush should sit beside a Basket")
 	assert_true(_subtree_uses_material(berry, "placeholder_berry_red") and _subtree_uses_material(berry, "placeholder_royal_purple"), "Berry Bush should show red and purple berries")
 	assert_true(_subtree_uses_material(berry, "placeholder_leaf_green") and _subtree_uses_material(berry, "placeholder_cloth_white"), "Berry Bush should show green leaves and white blossoms")
-	# Sheep: fluffy white ewe and lamb with dark faces, curled horns and team collars.
+	# Sheep: one fluffy white ewe with dark face, curled horns and team collar;
+	# the model must not include a lamb beside it.
 	var sheep: Node3D = models[&"resource.sheep"] as Node3D
+	assert_null(_find_node(sheep, "Lamb"), "Sheep model is a single sheep with no Lamb group")
+	assert_null(_find_node(sheep, "LambBody"), "Sheep model has no lamb body")
 	assert_true(_subtree_uses_material(sheep, "placeholder_cloth_white") and _subtree_uses_material(sheep, "placeholder_cloth_cream"), "Sheep should read as fluffy wool")
 	assert_true(_subtree_uses_material(sheep, "placeholder_horse_dark") and _subtree_uses_material(sheep, "placeholder_bone"), "Sheep should show dark faces and bone horns")
-	assert_true(PlaceholderModelFactory.count_meshes(sheep) >= 35, "Sheep should include both ewe and lamb detail")
+	assert_true(PlaceholderModelFactory.count_meshes(sheep) >= 20, "Sheep should include detailed single-ewe geometry")
 	# Deer: coat body, pale belly, branching bone antlers and white tail tuft.
 	var deer: Node3D = models[&"resource.deer"] as Node3D
 	assert_true(_subtree_uses_material(deer, "placeholder_deer_coat") and _subtree_uses_material(deer, "placeholder_bone"), "Deer should show deer_coat and bone antlers")
@@ -1357,11 +1380,26 @@ func test_frontier_buildings_and_resources_have_readable_features() -> void:
 	assert_true(_subtree_uses_material(boar, "placeholder_boar_dark") and _subtree_uses_material(boar, "placeholder_hair_dark"), "Wild Boar should show dark bristly hide")
 	assert_true(_subtree_uses_material(boar, "placeholder_cloth_white") and _subtree_uses_material(boar, "placeholder_ember_red"), "Wild Boar should show pale tusks and red eyes")
 	assert_true(_subtree_uses_material(boar, "placeholder_cloth_brown") and _subtree_uses_material(boar, "placeholder_water_light"), "Wild Boar should stand beside a muddy wallow")
-	# Fish Shoal: shoal water disc, leaping fish, foam splashes, lily pads and reeds.
+	# Fish Shoal: only the circling school of five tapered fish with forked
+	# tails and fins — no base water disc, reeds, lilies, pebbles, ripples or
+	# splash dressing.
 	var fish: Node3D = models[&"resource.fish"] as Node3D
-	assert_not_null(_find_node(fish, "Fish0") and _find_node(fish, "Fish1") and _find_node(fish, "Fish2"), "Fish Shoal should show three leaping fish")
-	assert_true(_subtree_uses_material(fish, "placeholder_water_blue") and _subtree_uses_material(fish, "placeholder_water_light"), "Fish Shoal should show layered shoal water")
-	assert_true(_subtree_uses_material(fish, "placeholder_fish_blue") and _subtree_uses_material(fish, "placeholder_water_foam"), "Fish Shoal should show fish and foam splashes")
+	assert_not_null(_find_node(fish, "Fish0") and _find_node(fish, "Fish1") and _find_node(fish, "Fish2"), "Fish Shoal should show three fish")
+	assert_not_null(_find_node(fish, "Fish3") and _find_node(fish, "Fish4"), "Fish Shoal should complete the five-fish school")
+	for fish_index: int in range(5):
+		var fish_group: Node = _find_node(fish, "Fish%d" % fish_index)
+		assert_not_null(fish_group, "Fish%d group exists" % fish_index)
+		if fish_group != null:
+			assert_not_null(_find_node(fish_group, "Tail"), "Fish%d should have a forked Tail pivot" % fish_index)
+			assert_not_null(_find_node(fish_group, "DorsalFin"), "Fish%d should have a dorsal fin" % fish_index)
+			assert_not_null(_find_node(fish_group, "PectoralFinL") and _find_node(fish_group, "PectoralFinR"), "Fish%d should have paired pectoral fins" % fish_index)
+	for banned_node: String in ["Ripples", "Ripple0", "Splash0", "Lilies", "Reeds", "Pebbles"]:
+		assert_null(_find_node(fish, banned_node), "Fish Shoal should have no %s base/dressing" % banned_node)
+	assert_false(_subtree_uses_material(fish, "placeholder_water_blue"), "Fish Shoal should have no water base disc")
+	assert_false(_subtree_uses_material(fish, "placeholder_water_foam"), "Fish Shoal should have no foam or splash dressing")
+	assert_true(_subtree_uses_material(fish, "placeholder_fish_blue") and _subtree_uses_material(fish, "placeholder_steel_light"), "Fish Shoal should show blue and silver fish")
+	assert_true(_subtree_uses_material(fish, "placeholder_gold_bright") and _subtree_uses_material(fish, "placeholder_cloth_cream"), "Fish Shoal should show varied gold scales and pale bellies")
+	assert_true(PlaceholderModelFactory.count_meshes(fish) >= 60, "Fish Shoal should carry five detailed fish")
 	for key: StringName in models.keys():
 		(models[key] as Node3D).free()
 
@@ -1553,6 +1591,10 @@ func test_new_models_support_team_color_recolor() -> void:
 			assert_true(PlaceholderPalette.has_material(StringName(res_name.trim_prefix("placeholder_"))), "%s uses declared palette material %s" % [String(key), res_name])
 			if res_name == "placeholder_team_blue" or res_name == "placeholder_team_blue_dark" or res_name == "placeholder_team_blue_light":
 				accents += 1
+		if key == &"resource.fish":
+			assert_eq(accents, 0, "fish-only model has no team-blue base marker")
+			model.free()
+			continue
 		assert_greater(float(accents), 0.0, "%s should carry team-blue palette accents" % String(key))
 		var recolored: int = TeamColorApplier.apply_to_model(model, TeamColors.ENEMY_COLOR, 0.65)
 		assert_eq(recolored, accents, "%s should recolor every team-blue accent mesh" % String(key))
@@ -1634,14 +1676,14 @@ func test_gallery_scene_instantiates_with_all_sections_and_models() -> void:
 		assert_not_null(name_label, "name label for %s" % String(key))
 		if name_label != null:
 			assert_eq(name_label.text, String(EXPECTED_DISPLAY_NAMES[key]), "display name for %s" % String(key))
-	assert_eq(found_keys.size(), 126, "gallery should contain 126 exhibits")
-	assert_eq(ContentGallery.GALLERY_ORDER.size(), 126, "gallery order lists all 126 keys")
+	assert_eq(found_keys.size(), 131, "gallery should contain 131 exhibits")
+	assert_eq(ContentGallery.GALLERY_ORDER.size(), 131, "gallery order lists all 131 keys")
 	assert_eq(ContentGallery.HERO_ORDER.size(), 4, "gallery hero order lists all 4 heroes")
 	assert_eq(ContentGallery.UNIT_ORDER.size(), 58, "gallery unit order lists all 58 land units")
 	assert_eq(ContentGallery.SHIP_ORDER.size(), 11, "gallery ship order lists all 11 ships (5 classic + 6 ship expansion row)")
 	assert_eq(ContentGallery.BUILDING_ORDER.size(), 40, "gallery building order lists all 40 buildings")
 	assert_true(ContentGallery.BUILDING_ORDER.has(&"building.field") and ContentGallery.GALLERY_ORDER.has(&"building.field"), "gallery orders include building.field")
-	assert_eq(ContentGallery.RESOURCE_ORDER.size(), 13, "gallery resource order lists all 13 resources (8 nodes + 4 trees + stump)")
+	assert_eq(ContentGallery.RESOURCE_ORDER.size(), 18, "gallery resource order lists all 18 resources (8 nodes + 4 trees + stump + 5 saplings)")
 	assert_eq(ContentGallery.SECTION_HEADINGS.size(), 5, "gallery declares all 5 section headings")
 	for key: StringName in EXPECTED_EXPANSION_UNIT_KEYS + EXPECTED_ROSTER_UNIT_KEYS + EXPECTED_WAVE2_UNIT_KEYS + EXPECTED_NATION_UNIT_KEYS + EXPECTED_SHARED_UNIT_KEYS:
 		assert_true(ContentGallery.UNIT_ORDER.has(key), "gallery UNIT_ORDER includes %s" % String(key))
@@ -1652,14 +1694,14 @@ func test_gallery_scene_instantiates_with_all_sections_and_models() -> void:
 	for key: StringName in EXPECTED_FORTIFICATION_KEYS + EXPECTED_GATE_KEYS + EXPECTED_NEW_BUILDING_KEYS + EXPECTED_WAVE2_BUILDING_KEYS + EXPECTED_NATION_BUILDING_KEYS:
 		assert_true(ContentGallery.BUILDING_ORDER.has(key), "gallery BUILDING_ORDER includes %s" % String(key))
 		assert_true(ContentGallery.GALLERY_ORDER.has(key), "gallery GALLERY_ORDER includes %s" % String(key))
-	for key: StringName in EXPECTED_NEW_RESOURCE_KEYS + EXPECTED_FOREST_KEYS:
+	for key: StringName in EXPECTED_NEW_RESOURCE_KEYS + EXPECTED_FOREST_KEYS + EXPECTED_SAPLING_KEYS:
 		assert_true(ContentGallery.RESOURCE_ORDER.has(key), "gallery RESOURCE_ORDER includes %s" % String(key))
 		assert_true(ContentGallery.GALLERY_ORDER.has(key), "gallery GALLERY_ORDER includes %s" % String(key))
 	for key: StringName in PlaceholderModelFactory.get_all_keys():
 		assert_true(ContentGallery.GALLERY_ORDER.has(key), "gallery GALLERY_ORDER includes %s" % String(key))
 	assert_eq(ContentGallery.GALLERY_ORDER.size(), PlaceholderModelFactory.get_all_keys().size(), "gallery order and model registry must match")
 	var gallery_scene_text: String = FileAccess.get_file_as_string(GALLERY_SCENE_PATH)
-	assert_true(gallery_scene_text.contains("126 project-owned primitive placeholder models"), "gallery subtitle should state the 126-model count")
+	assert_true(gallery_scene_text.contains("131 project-owned primitive placeholder models"), "gallery subtitle should state the 131-model count")
 	assert_true(EXPECTED_SECTIONS.has(_expected_section(&"resource.tree_pine")) and _expected_section(&"resource.tree_pine") == "RESOURCES", "tree species belong to the RESOURCES section")
 	assert_eq(_expected_section(&"resource.stump"), "RESOURCES", "stump belongs to the RESOURCES section")
 	for key: StringName in PlaceholderModelFactory.get_all_keys():
@@ -1671,7 +1713,7 @@ func test_gallery_scene_instantiates_with_all_sections_and_models() -> void:
 		assert_false(node is CollisionShape3D, "gallery must not contain CollisionShape3D nodes")
 		if node != gallery:
 			assert_null(node.get_script(), "only the gallery root may have a script (%s)" % node.name)
-	assert_true(name_label_texts.size() >= 126, "at least 126 name labels expected, got %d" % name_label_texts.size())
+	assert_true(name_label_texts.size() >= 131, "at least 131 name labels expected, got %d" % name_label_texts.size())
 	var section_counts: Dictionary = {}
 	for key: StringName in PlaceholderModelFactory.get_all_keys():
 		var exhibit: Node3D = content_gallery.get_exhibit(key)
@@ -1682,8 +1724,8 @@ func test_gallery_scene_instantiates_with_all_sections_and_models() -> void:
 	assert_eq(int(section_counts.get("UNITS", 0)), 58, "UNITS section should hold 58 land units")
 	assert_eq(int(section_counts.get("SHIPS", 0)), 11, "SHIPS section should hold 11 ships")
 	assert_eq(int(section_counts.get("BUILDINGS", 0)), 40, "BUILDINGS section should hold 40 buildings")
-	assert_eq(int(section_counts.get("RESOURCES", 0)), 13, "RESOURCES section should hold 13 resources")
-	assert_eq(ContentGallery.HERO_ORDER.size() + ContentGallery.UNIT_ORDER.size() + ContentGallery.SHIP_ORDER.size() + ContentGallery.BUILDING_ORDER.size() + ContentGallery.RESOURCE_ORDER.size(), 126, "section orders sum to 126 keys")
+	assert_eq(int(section_counts.get("RESOURCES", 0)), 18, "RESOURCES section should hold 18 resources")
+	assert_eq(ContentGallery.HERO_ORDER.size() + ContentGallery.UNIT_ORDER.size() + ContentGallery.SHIP_ORDER.size() + ContentGallery.BUILDING_ORDER.size() + ContentGallery.RESOURCE_ORDER.size(), 131, "section orders sum to 131 keys")
 	# Ship rows: two ships rows (five classic hulls behind, six ship-expansion row hulls in front).
 	var layout_rows: Array = content_gallery.get_layout_rows()
 	assert_eq(layout_rows.size(), 10, "gallery should lay out 10 rows (4 buildings + 3 units + 2 ships + 1 front)")
@@ -1702,7 +1744,7 @@ func test_gallery_scene_instantiates_with_all_sections_and_models() -> void:
 			assert_true(ContentGallery.SHIP_ORDER.has(back_keys[index] as StringName), "back ships row key %s belongs to SHIP_ORDER" % str(back_keys[index]))
 		for index: int in range(front_keys.size()):
 			assert_true(EXPECTED_SHIP_EXPANSION_KEYS.has(front_keys[index] as StringName), "front ships row key %s belongs to the ship expansion" % str(front_keys[index]))
-	assert_eq((layout_rows[layout_rows.size() - 1]["keys"] as Array).size(), 17, "front row still holds 4 heroes + 13 resources")
+	assert_eq((layout_rows[layout_rows.size() - 1]["keys"] as Array).size(), 22, "front row holds 4 heroes + 18 resources")
 
 
 func test_gallery_models_and_labels_fit_1600x900_frame() -> void:
@@ -1743,7 +1785,7 @@ func test_gallery_models_and_labels_fit_1600x900_frame() -> void:
 		assert_not_null(exhibit_for_key, "exhibit for %s" % String(key))
 		if exhibit_for_key != null:
 			assert_eq(String(exhibit_for_key.get_meta("section", "")), _expected_section(key), "section for %s" % String(key))
-	assert_eq(checked_models, 126, "all 126 models should be checked for visibility")
+	assert_eq(checked_models, 131, "all 131 models should be checked for visibility")
 	# Name labels and section headings must fit and must not overlap each other.
 	var label_rects: Dictionary = {}
 	for key: StringName in PlaceholderModelFactory.get_all_keys():
@@ -1761,7 +1803,7 @@ func test_gallery_models_and_labels_fit_1600x900_frame() -> void:
 			# Headings must sit clear of every model sprite and above their own row's labels.
 			var heading_center: Vector3 = _project_ndc(camera, heading.global_position, aspect)
 			assert_true(heading_center.y > -0.96 and heading_center.y < 0.96, "%s heading should be inside the frame vertically" % section)
-	assert_eq(label_rects.size(), 131, "126 name labels plus 5 headings")
+	assert_eq(label_rects.size(), 136, "131 name labels plus 5 headings")
 	var rect_keys: Array = label_rects.keys()
 	for first: int in range(rect_keys.size()):
 		var rect_a: Rect2 = label_rects[rect_keys[first]]

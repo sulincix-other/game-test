@@ -7,6 +7,7 @@ const CAPTURE_SITE_FILES: Dictionary = {
 	&"site.crossroads": "res://data/territory/crossroads.tres",
 	&"site.river_ford": "res://data/territory/river_ford.tres",
 	&"site.old_watch": "res://data/territory/old_watch.tres",
+	&"site.gold_pass": "res://data/territory/gold_pass.tres",
 }
 
 static var _cache: Dictionary = {}

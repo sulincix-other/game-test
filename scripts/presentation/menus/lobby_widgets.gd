@@ -34,8 +34,6 @@ var _map_preview: MapPreview = null
 var _map_type_ids: Array[String] = []
 var _seed_input: LineEdit = null
 var _seed_random_button: Button = null
-var _territory_score_option: OptionButton = null
-var _territory_score_values: Array[int] = [400, 600, 800, 1000]
 var _local_summary_label: Label = null
 var _local_emblem: NationEmblem = null
 var _local_nation_option: OptionButton = null
@@ -452,25 +450,13 @@ func _build_rules_block() -> Control:
 		flow.add_child(button)
 		_rule_buttons[key] = button
 	column.add_child(flow)
-	var territory_row := HBoxContainer.new()
-	territory_row.name = "TerritoryTuningRow"
-	territory_row.add_theme_constant_override("separation", 6)
-	column.add_child(territory_row)
-	territory_row.add_child(_label("Score target", 11, WarsOfZurnaTheme.DIM))
-	_territory_score_option = OptionButton.new()
-	_territory_score_option.name = "TerritoryScoreOption"
-	_territory_score_option.custom_minimum_size = Vector2(84, 28)
-	WarsOfZurnaTheme.apply_scaled_font(_territory_score_option, 12)
-	for score: int in _territory_score_values:
-		_territory_score_option.add_item(str(score))
-	territory_row.add_child(_territory_score_option)
 	return column
 
 const RULE_HELPERS_SAFE: Dictionary = {
 	"fog_of_war_enabled": "Hide units and terrain outside your vision.",
 	"fog_start_explored": "The whole map begins dimmed; enemies still need vision.",
 	"auto_attack_enabled": "Idle soldiers engage enemies within their vision.",
-	"territory_enabled": "Capture sites for score, income and a score target.",
+	"territory_enabled": "Capture sites for resources and score. Victory is by combat only.",
 }
 
 func _build_chat_panel() -> Control:
@@ -713,9 +699,6 @@ func refresh_settings(view: Dictionary) -> void:
 		button.text = "%s: %s" % [String(entry["label"]), String(entry["text"])]
 		var suffix: String = "" if bool(entry.get("supported", false)) else " Kept on this host."
 		button.tooltip_text = "%s%s" % [String(entry.get("helper", "")), suffix]
-	_territory_score_option.disabled = not can_edit
-	_territory_score_option.select(_nearest_index(_territory_score_values, int(rules.get("score_target", 600))))
-	_territory_score_option.tooltip_text = "Territory score target (matches have no time limit)."
 
 func refresh_footer(view: Dictionary, feedback_text: String, feedback_color: Color, is_host: bool) -> void:
 	var local: Dictionary = view.get("local", {}) as Dictionary

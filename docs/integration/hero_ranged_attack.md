@@ -1,3 +1,5 @@
+> **Update:** hero ranged damage values were buffed +30% (Knight 34, Huntmaster 31, Dawnmarshal 25, etc.; see `combat_only_victory.md`). Mounted hero now takes +25% incoming damage.
+
 # Hero aimed ranged attack — data, domain, service, FX and integration contract
 
 Status: **agent slice complete, world hook NOT yet applied on disk** (skirmish_world.gd is owned

@@ -413,7 +413,11 @@ func test_shared_hud_selection_commands_inspect_and_intents() -> void:
 	assert_true(hud.is_train_panel_visible(), "train tab available on constructed TC")
 	assert_true(hud.get_queue_text().contains("Worker 25%"), "queue readout from snapshot production state: " + hud.get_queue_text())
 	assert_almost_eq(hud.get_progress_value(), 0.25, 0.001)
-	assert_false(hud.press_train_button(&"unit.worker"), "the active queue item tile is disabled")
+	assert_true(hud.press_train_button(&"unit.worker"), "active queue tile stays clickable to queue another")
+	var repeat_cmd: Dictionary = _last_command(bridge)
+	assert_eq(repeat_cmd.get("action"), &"train", "active queue tile press sends train intent")
+	assert_eq(repeat_cmd.get("building_entity_id"), 10)
+	assert_eq(repeat_cmd.get("unit_id"), &"unit.worker")
 	var cleared_entities: Array = entities.duplicate(true)
 	cleared_entities[0]["queue_count"] = 0
 	cleared_entities[0]["queue_unit_id"] = &""

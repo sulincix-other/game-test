@@ -14,6 +14,7 @@ func after_each() -> void:
 			service.detach()
 	_services.clear()
 	_cues.clear()
+	AudioCueCatalog.set_sampled_assets_enabled(true)
 	AudioCueService.clear_stream_cache()
 	MusicDirector.clear_stream_cache()
 	AmbienceDirector.clear_stream_cache()
@@ -82,6 +83,8 @@ func test_positional_pool_routes_world_cues_and_configures_attenuation() -> void
 	if voice != null:
 		assert_true(voice.playing, "spatial voice plays")
 		assert_eq(voice.stream, service.get_stream(AudioCueService.CUE_COMBAT_HIT))
+		assert_eq(voice.stream.resource_path, AudioCueCatalog.get_cue_asset_path(AudioCueService.CUE_COMBAT_HIT), "spatial voice uses the sampled WAV")
+		assert_eq((voice.stream as AudioStreamWAV).loop_mode, AudioStreamWAV.LOOP_DISABLED, "positional cue never loops")
 		assert_eq(voice.bus, &"SFX")
 		assert_eq(voice.attenuation_model, AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE)
 		assert_almost_eq(voice.unit_size, float(definition["unit_size"]), 0.001)

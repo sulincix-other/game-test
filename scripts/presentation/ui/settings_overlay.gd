@@ -52,7 +52,7 @@ const TOGGLE_KEYS: Array[StringName] = [
 	&"reduced_motion",
 ]
 const SLIDER_KEYS: Array[StringName] = [
-	&"camera_pan_speed", &"camera_zoom_speed", &"camera_rotate_speed",
+	&"camera_pan_speed", &"camera_zoom_speed",
 	&"ui_scale", &"hud_toast_seconds", &"tooltip_delay_seconds",
 ]
 const CHOICE_KEYS: Array[StringName] = [&"text_size", &"colorblind_mode"]
@@ -77,7 +77,6 @@ const GAME_GROUPS: Array[Dictionary] = [
 			{"key": &"camera_pan_speed", "kind": "slider", "label": "Pan speed"},
 			{"key": &"camera_edge_pan", "kind": "toggle", "label": "Edge pan"},
 			{"key": &"camera_zoom_speed", "kind": "slider", "label": "Zoom speed"},
-			{"key": &"camera_rotate_speed", "kind": "slider", "label": "Rotate speed"},
 		],
 	},
 	{

@@ -85,7 +85,7 @@ All **44 InputMap entries** in `project.godot` = **42 managed/rebindable game ac
 
 | Action | Input | InputMap action | Status |
 |---|---|---|---|
-| Pan / drag / zoom / rotate camera | `WASD`/arrows/edge, middle drag, wheel, `Q`/`E` | `camera_pan_*`, `camera_drag`, `camera_zoom_*`, `camera_rotate_*` | Implemented |
+| Pan / drag / zoom camera (fixed yaw, Q/E rotation removed) | `WASD`/arrows/edge, middle drag, wheel | `camera_pan_*`, `camera_drag`, `camera_zoom_*` | Implemented |
 | Focus selection | Space or `F` | `focus_selection` | Implemented |
 | Select / box select / Shift add | LMB, drag, Shift | `select`, `add_to_selection` | Implemented |
 | Context command (move/attack/gather/help build/rally/deliver) | RMB | `command` | Implemented |
@@ -138,7 +138,7 @@ The targets below come from `AGENTS.md` §1.2 and remain the long-term direction
 
 | Area | Baseline target | Status |
 |---|---|---|
-| Camera / selection | RTS camera, click/box select, Shift add | Implemented (60 m zoom ceiling, edge/drag pan, Q/E rotate, focus, control groups, idle/all-army) |
+| Camera / selection | RTS camera, click/box select, Shift add | Implemented (60 m zoom ceiling, edge/drag pan, fixed yaw — Q/E rotation removed, focus, control groups, idle/all-army) |
 | Local construction & economy | Place buildings, workers gather/build, production | Implemented; repair/cancel/refund lifecycle live (buildings); manual gate control/unit repair remain |
 | Permanent base | None; forward settlements | Implemented (Town Center start; Campfire support post) |
 | Army orders | Move, attack, attack-move, defend, follow, retreat, hold | Implemented: move/attack/attack-move/patrol/stop/stances/Shift queue/formations/under-attack alerts live (local + network 38 actions); follow/retreat/hold remain data-only/partial; repair/cancel/refund lifecycle live separately (see Economy) |

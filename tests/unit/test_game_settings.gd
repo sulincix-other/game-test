@@ -25,15 +25,15 @@ func test_defaults_and_snapshot_contract() -> void:
 	assert_eq(GameSettings.SETTINGS_PATH, "user://settings.cfg")
 	var expected_keys: Array[StringName] = [
 		&"window_mode", &"vsync_enabled", &"camera_pan_speed", &"camera_edge_pan",
-		&"camera_zoom_speed", &"camera_rotate_speed", &"show_controls_in_match",
+		&"camera_zoom_speed", &"show_controls_in_match",
 		&"start_hud_visible", &"auto_attack_enabled", &"fog_of_war_enabled",
 		&"fog_start_explored", &"starting_age_id", &"master_volume", &"music_volume",
 		&"sfx_volume", &"ui_scale", &"text_size", &"colorblind_mode", &"reduced_motion",
 		&"hud_toast_seconds", &"tooltip_delay_seconds",
 	]
 	var snapshot: Dictionary = GameSettings.get_snapshot()
-	assert_eq(expected_keys.size(), 21, "15 legacy keys plus 6 accessibility keys")
-	assert_eq(snapshot.size(), expected_keys.size(), "snapshot exposes all 21 settings")
+	assert_eq(expected_keys.size(), 20, "14 legacy keys plus 6 accessibility keys")
+	assert_eq(snapshot.size(), expected_keys.size(), "snapshot exposes all 20 settings")
 	assert_eq(GameSettings.KEYS.size(), expected_keys.size(), "KEYS lists every setting")
 	for key: StringName in expected_keys:
 		assert_true(GameSettings.KEYS.has(key), "KEYS has %s" % key)
@@ -45,7 +45,7 @@ func test_defaults_and_snapshot_contract() -> void:
 	assert_almost_eq(float(GameSettings.get_value(&"camera_pan_speed")), 1.0)
 	assert_eq(GameSettings.get_value(&"camera_edge_pan"), true, "edge pan default on")
 	assert_almost_eq(float(GameSettings.get_value(&"camera_zoom_speed")), 1.0)
-	assert_almost_eq(float(GameSettings.get_value(&"camera_rotate_speed")), 1.0)
+	assert_false(GameSettings.DEFAULT_VALUES.has(&"camera_rotate_speed"), "retired rotate-speed key removed")
 	assert_eq(GameSettings.get_value(&"show_controls_in_match"), false, "controls card default OFF")
 	assert_eq(GameSettings.get_value(&"start_hud_visible"), true, "HUD starts visible")
 	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), true, "auto-attack default ON")
@@ -127,8 +127,7 @@ func test_set_value_clamps_and_invalid_falls_back() -> void:
 	assert_almost_eq(float(GameSettings.get_value(&"camera_pan_speed")), 0.5, 0.001, "pan clamps low")
 	assert_true(GameSettings.set_value(&"camera_zoom_speed", 0.1))
 	assert_almost_eq(float(GameSettings.get_value(&"camera_zoom_speed")), 0.5, 0.001, "zoom clamps low")
-	assert_true(GameSettings.set_value(&"camera_rotate_speed", 7))
-	assert_almost_eq(float(GameSettings.get_value(&"camera_rotate_speed")), 2.0, 0.001, "rotate clamps high")
+	assert_false(GameSettings.set_value(&"camera_rotate_speed", 7), "retired rotate-speed key rejected")
 	assert_true(GameSettings.set_value(&"camera_pan_speed", NAN))
 	assert_almost_eq(float(GameSettings.get_value(&"camera_pan_speed")), 1.0, 0.001, "NaN falls back to default")
 	assert_true(GameSettings.set_value(&"camera_pan_speed", "fast"))
@@ -195,7 +194,6 @@ func test_save_load_round_trip_and_invalid_file_entries() -> void:
 	GameSettings.set_value(&"camera_pan_speed", 1.75)
 	GameSettings.set_value(&"camera_edge_pan", false)
 	GameSettings.set_value(&"camera_zoom_speed", 0.5)
-	GameSettings.set_value(&"camera_rotate_speed", 2.0)
 	GameSettings.set_value(&"show_controls_in_match", true)
 	GameSettings.set_value(&"start_hud_visible", false)
 	GameSettings.set_value(&"auto_attack_enabled", false)
@@ -215,7 +213,6 @@ func test_save_load_round_trip_and_invalid_file_entries() -> void:
 	assert_almost_eq(float(GameSettings.get_value(&"camera_pan_speed")), 1.75, 0.001)
 	assert_eq(GameSettings.get_value(&"camera_edge_pan"), false)
 	assert_almost_eq(float(GameSettings.get_value(&"camera_zoom_speed")), 0.5, 0.001)
-	assert_almost_eq(float(GameSettings.get_value(&"camera_rotate_speed")), 2.0, 0.001)
 	assert_eq(GameSettings.get_value(&"show_controls_in_match"), true)
 	assert_eq(GameSettings.get_value(&"start_hud_visible"), false)
 	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), false)
@@ -234,7 +231,6 @@ func test_save_load_round_trip_and_invalid_file_entries() -> void:
 	config.set_value(&"settings", "camera_pan_speed", 99.0)
 	config.set_value(&"settings", "camera_edge_pan", 3)
 	config.set_value(&"settings", "camera_zoom_speed", 0.01)
-	config.set_value(&"settings", "camera_rotate_speed", "fast")
 	config.set_value(&"settings", "show_controls_in_match", 1)
 	config.set_value(&"settings", "start_hud_visible", [])
 	config.set_value(&"settings", "auto_attack_enabled", 0)
@@ -252,7 +248,7 @@ func test_save_load_round_trip_and_invalid_file_entries() -> void:
 	assert_almost_eq(float(GameSettings.get_value(&"camera_pan_speed")), 2.0, 0.001, "file value clamps")
 	assert_eq(GameSettings.get_value(&"camera_edge_pan"), true)
 	assert_almost_eq(float(GameSettings.get_value(&"camera_zoom_speed")), 0.5, 0.001)
-	assert_almost_eq(float(GameSettings.get_value(&"camera_rotate_speed")), 1.0, 0.001)
+	assert_false(GameSettings.get_snapshot().has(&"camera_rotate_speed"), "retired rotate key ignored on load")
 	assert_eq(GameSettings.get_value(&"show_controls_in_match"), false)
 	assert_eq(GameSettings.get_value(&"start_hud_visible"), true)
 	assert_eq(GameSettings.get_value(&"auto_attack_enabled"), true, "invalid match bool falls back")

@@ -19,7 +19,9 @@ static func is_known_key(key: StringName) -> bool:
 
 static func build(key: StringName) -> Node3D:
 	match key:
-		&"resource.sapling_pine", &"resource.sapling":
+		&"resource.sapling":
+			return _build_generic_sapling()
+		&"resource.sapling_pine":
 			return _build_pine_sapling()
 		&"resource.sapling_oak":
 			return _build_oak_sapling()
@@ -49,6 +51,14 @@ static func _add_stake(root: Node3D, side: float = 1.0) -> void:
 		root, &"cut_wood", Vector3(0.30, 0.035, 0.035),
 		Vector3(0.07 * side, 0.62, 0.04 * side), Vector3(0.0, 0.0, 9.0 * side), "StakeTie"
 	)
+
+
+static func _build_generic_sapling() -> Node3D:
+	var root: Node3D = _new_sapling("SaplingModel")
+	_add_stake(root, -1.0)
+	PlaceholderPalette.sphere(root, &"leaf_green", 0.24, 0.30, Vector3(0.0, 0.84, 0.0), Vector3.ZERO, 7, 4, "LowerLeaves")
+	PlaceholderPalette.sphere(root, &"forest_light", 0.18, 0.25, Vector3(0.12, 1.04, -0.04), Vector3.ZERO, 6, 3, "TopLeaves")
+	return root
 
 
 static func _build_pine_sapling() -> Node3D:

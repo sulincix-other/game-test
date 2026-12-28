@@ -1,16 +1,11 @@
 class_name NetworkSkirmishMatch
 extends Node3D
 ## Networked skirmish match scene (2-8 seats) driven by server snapshots.
-##
-## Root node is named `DedicatedServer` with a child `Bridge`
-## ([DedicatedServerBridge]) so RPCs match `/root/DedicatedServer/Bridge`, and a
-## `SkirmishHud` child instanced from the SAME `res://scenes/ui/skirmish_hud.tscn`
-## as the single-player match. [DedicatedRoomClient] owns transport/reconnect/
-## pause and [SkirmishRoomClient] owns the validated per-viewer snapshot mirror;
-## [NetworkHudWorld] adapts the mirror to the HUD's world-like API and
-## [NetworkHudPresenter] projects it into the shared HUD. Presentation-only: the
-## local device never simulates gameplay and only sends validated command
-## intents.
+## Root `DedicatedServer/Bridge` RPCs match the dedicated server; the shared
+## `SkirmishHud` child is the same scene as single-player. [DedicatedRoomClient]
+## owns transport/reconnect/pause, [SkirmishRoomClient] owns the mirrored
+## per-viewer snapshot, [NetworkHudWorld]/[NetworkHudPresenter] project it into
+## the HUD. Presentation-only: commands are validated intents, never outcomes.
 
 signal session_ready()
 signal result_shown(winner_player_id: int)
@@ -40,6 +35,7 @@ var _menu: NetworkMatchMenu = null
 var _hud_glue: NetworkMatchHudGlue = null
 var _flow: NetworkMatchFlow = null
 var _audio: NetworkMatchAudioController = null
+var _behind_marker_bridge: NetworkBehindBuildingMarkerBridge = null
 
 var _session_active: bool = false
 var _match_over: bool = false
@@ -60,7 +56,6 @@ var _peer_adopted: bool = false
 var _map_build_step: int = 0
 var _chat_context_signature: String = ""
 
-
 func _ready() -> void:
 	if _camera_rig == null or _world_picker == null or _bridge == null or _hud == null:
 		push_error("NetworkSkirmishMatch: required scene nodes (CameraRig, WorldPicker, Bridge, SkirmishHud) are missing.")
@@ -77,6 +72,10 @@ func _ready() -> void:
 	_hud_world = NetworkHudWorld.new()
 	_hud_world.name = "HudWorld"
 	add_child(_hud_world)
+	_behind_marker_bridge = NetworkBehindBuildingMarkerBridge.new()
+	_behind_marker_bridge.name = "BehindMarkerBridge"
+	add_child(_behind_marker_bridge)
+	_behind_marker_bridge.configure(_hud_world, _camera_rig, _presenter)
 	_hud_presenter = NetworkHudPresenter.new()
 	_input = NetworkMatchInput.new()
 	_input.name = "NetInput"
@@ -124,7 +123,6 @@ func _load_initial_map() -> void:
 	add_child(authored)
 	_map = authored
 
-
 func _setup_hud() -> void:
 	_hud.configure(_hud_world)
 	_hud.set_local_player_id(1)
@@ -134,7 +132,6 @@ func _setup_hud() -> void:
 	_hud.configure_chat(_chat, 1, 0, "Player")
 	_hud.set_map_name("%s | Network Skirmish" % _map_display_name())
 	_setup_minimap()
-
 
 func _setup_minimap() -> void:
 	var minimap: SkirmishMinimap = _hud.get_minimap()
@@ -147,7 +144,6 @@ func _setup_minimap() -> void:
 	minimap.set_map_name(_map_display_name())
 	minimap.configure(_hud_world, _camera_rig, _input, _input)
 
-
 func _exit_tree() -> void:
 	_shutting_down = true
 	_session_active = false
@@ -158,7 +154,6 @@ func _exit_tree() -> void:
 		_client.disconnect_from_server()
 	if _chat != null:
 		_chat.detach()
-
 
 func _process(delta: float) -> void:
 	if _shutting_down or _client == null:
@@ -184,6 +179,12 @@ func _process(delta: float) -> void:
 		_presenter.advance(delta)
 	if _hud_world != null and _mirror != null:
 		_hud_world.sync_positions(_mirror, _presenter)
+	if _behind_marker_bridge != null:
+		var markers_hidden: bool = (
+			_match_over or (_menu != null and _menu.is_open())
+			or (_hud != null and (_hud.is_help_open() or _hud.is_inspect_open()))
+		)
+		_behind_marker_bridge.tick(delta, markers_hidden)
 	if _flow != null:
 		_flow.update_reconnect_overlay(delta)
 	_refresh_accumulator += delta
@@ -200,8 +201,8 @@ func _pump_network() -> void:
 	if api != null and api.has_multiplayer_peer():
 		api.poll()
 
-
 func _on_map_ready() -> void:
+	LoadingScreen.finish_loading()
 	var definition: MapDefinition = _presenter.get_map_definition()
 	_hud_world.set_map_definition(definition)
 	_setup_minimap()
@@ -281,8 +282,8 @@ func _start_from_connection_state() -> void:
 		return
 	_show_no_room_state()
 
-
 func _show_no_room_state() -> void:
+	LoadingScreen.finish_loading()
 	_session_active = false
 	_match_over = true
 	_terminal_kind = &"no_room"
@@ -300,6 +301,8 @@ func _enter_session(room_state: Dictionary, slot: int) -> void:
 	_rematch_ready = false
 	_partial_reset_session()
 	_local_slot = clampi(slot, 1, MatchRoster.MAX_SLOTS)
+	if _behind_marker_bridge != null:
+		_behind_marker_bridge.begin_session(_local_slot)
 	_room_state = room_state.duplicate(true)
 	_room_id = String(_room_state.get("room_id", DedicatedConnectionState.room_id))
 	_terminal_kind = &""
@@ -367,19 +370,19 @@ func _enter_session(room_state: Dictionary, slot: int) -> void:
 	_chat.request_history()
 	_sync_input_state()
 	_refresh_hud(true)
+	if _map_build_step == 0:
+		LoadingScreen.finish_loading()
 	_hud.show_feedback("Connected — waiting for the first snapshot.", false)
 	_hud_presenter.add_combat_entry("Joined seat %d as %s." % [
 		_local_slot, NetworkMatchViewModel.team_label(_hud_world.get_local_team()),
 	], &"event")
 	session_ready.emit()
 
-
 func _partial_reset_session() -> void:
 	_paused_for_reconnect = false
 	_reconnect_failed = false
 	_local_ai_takeover = false
 	_rematch_ready = false
-
 
 func _map_display_name() -> String:
 	var definition: MapDefinition = _presenter.get_map_definition() if _presenter != null else null
@@ -389,10 +392,8 @@ func _map_display_name() -> String:
 		return definition.display_name.strip_edges()
 	return "Test Valley"
 
-
 func _hud_title_text() -> String:
 	return "%s | %s" % [_map_display_name(), _map_subtitle_text()]
-
 
 func _map_subtitle_text() -> String:
 	var roster: MatchRoster = _mirror.get_roster() if _mirror != null else null
@@ -405,7 +406,6 @@ func _map_subtitle_text() -> String:
 		String(size_id).capitalize(), seed_value, room_name, _local_slot,
 		NetworkMatchViewModel.team_label(_hud_world.get_local_team()),
 	]
-
 
 func _update_chat_context() -> void:
 	if _chat == null or _hud_world == null or _local_slot <= 0:
@@ -423,14 +423,12 @@ func _update_chat_context() -> void:
 		_chat_context_signature = signature
 		_hud.configure_chat(_chat, _local_slot, team_id, player_name)
 
-
 func _is_chat_context_available() -> bool:
 	if _client == null or _reconnect_failed or _paused_for_reconnect or is_reconnecting():
 		return false
 	if _match_over or not _session_active or _terminal_kind != &"" or _local_ai_takeover:
 		return false
 	return _bridge.is_connected_client()
-
 
 func _sync_input_state() -> void:
 	var enabled: bool = (
@@ -452,7 +450,6 @@ func _on_match_started(room_state: Dictionary, local_slot: int) -> void:
 	# A new match started while this scene is already active (rematch ready-up).
 	_enter_session(room_state, local_slot)
 
-
 func _on_room_changed(room_state: Dictionary) -> void:
 	if _shutting_down or room_state.is_empty():
 		return
@@ -463,7 +460,6 @@ func _on_room_changed(room_state: Dictionary) -> void:
 		_update_chat_context()
 	if _session_active:
 		_refresh_hud(true)
-
 
 func _on_snapshot_accepted(snapshot: Dictionary) -> void:
 	if _shutting_down or _entering_session or not _session_active or _match_over or _reconnect_failed:
@@ -485,7 +481,6 @@ func _on_snapshot_accepted(snapshot: Dictionary) -> void:
 	_sync_input_state()
 	_refresh_hud(true)
 
-
 func _on_event_received(event: Dictionary) -> void:
 	if _shutting_down or (not _session_active and not _match_over):
 		return
@@ -497,7 +492,6 @@ func _on_event_received(event: Dictionary) -> void:
 	if not line.is_empty():
 		_hud_presenter.add_combat_entry(line, _event_category(event))
 	_refresh_hud(true)
-
 
 func _handle_under_attack_alert(event: Dictionary) -> void:
 	if int(event.get("owner", 0)) != _local_slot or _match_over or _hud == null:
@@ -533,7 +527,6 @@ func _handle_under_attack_alert(event: Dictionary) -> void:
 		)
 		minimap.add_ping(position, color, SkirmishMinimap.PING_DEFAULT_DURATION, severity)
 
-
 func _event_category(event: Dictionary) -> StringName:
 	var event_type: StringName = event.get("type", &"") as StringName
 	if event_type == &"hero_skill_used":
@@ -547,7 +540,6 @@ func _event_category(event: Dictionary) -> StringName:
 		return &"world"
 	return &"event"
 
-
 func _on_feedback_received(message: String, is_error: bool) -> void:
 	if _shutting_down:
 		return
@@ -555,7 +547,6 @@ func _on_feedback_received(message: String, is_error: bool) -> void:
 	if is_error and not message.strip_edges().is_empty() and message != _hud_glue._last_logged_feedback:
 		_hud_glue._last_logged_feedback = message
 		_hud_presenter.add_combat_entry(message, &"general")
-
 
 func _on_chat_notice(message: String) -> void:
 	if _hud != null and not message.strip_edges().is_empty():
@@ -597,7 +588,6 @@ func can_surrender() -> bool:
 		and _client != null and _client.is_connected_phase()
 	)
 
-
 func on_menu_surrender_requested() -> void:
 	if not _session_active or _match_over:
 		return
@@ -606,10 +596,8 @@ func on_menu_surrender_requested() -> void:
 		return
 	_hud.show_feedback("Forfeit sent.", false)
 
-
 func on_menu_leave_requested() -> void:
 	_on_result_leave()
-
 
 func _on_result_leave() -> void:
 	if _client != null and _client.is_connected_phase():
@@ -630,11 +618,11 @@ func leave_to_menu() -> void:
 	DedicatedConnectionState.reset()
 	NetworkMatchMapCache.dispose()
 	left_match.emit()
+	LoadingScreen.finish_loading()
 	if is_inside_tree():
 		var tree: SceneTree = get_tree()
 		if tree != null:
 			tree.change_scene_to_file(MENU_SCENE_PATH)
-
 
 func open_pause_menu() -> void:
 	if _menu != null:
@@ -783,6 +771,8 @@ func _close_session_with_terminal(detail: String, reason: StringName) -> void:
 	_input.set_input_enabled(false)
 	_input.cancel_placement()
 	_hud_world.set_match_state(false, true)
+	if _behind_marker_bridge != null:
+		_behind_marker_bridge.hide_and_clear()
 	if _flow != null:
 		_flow.show_terminal_result(detail, reason)
 	_sync_input_state()
@@ -864,6 +854,10 @@ func get_hud() -> SkirmishHud:
 
 func get_hud_world() -> NetworkHudWorld:
 	return _hud_world
+
+
+func get_behind_building_marker_layer() -> BehindBuildingMarkerLayer:
+	return _behind_marker_bridge.get_layer() if _behind_marker_bridge != null else null
 
 
 func get_relic_visual_layer() -> RelicPickupVisualLayer:

@@ -1,7 +1,7 @@
 extends "res://tests/framework/test_case.gd"
-## AudioCueService: deterministic topic -> cue mapping, procedural
-## AudioStreamWAV synthesis, pooled playback, audio_cue publication,
-## enable toggle and lifecycle cleanup.
+## AudioCueService: deterministic topic -> cue mapping, sampled CC0 WAV
+## playback with deterministic synthesis fallback, pooled playback, audio_cue
+## publication, enable toggle and lifecycle cleanup.
 
 var _services: Array[AudioCueService] = []
 var _cues: Array[Dictionary] = []
@@ -15,6 +15,7 @@ func after_each() -> void:
 				service.free()
 	_services.clear()
 	_cues.clear()
+	AudioCueCatalog.set_sampled_assets_enabled(true)
 	AudioCueService.clear_stream_cache()
 	MusicDirector.clear_stream_cache()
 	AmbienceDirector.clear_stream_cache()
@@ -54,28 +55,66 @@ func test_topic_to_cue_mapping_is_deterministic_and_complete() -> void:
 	assert_true(AudioCueService.get_cue_definition(AudioCueService.CUE_COMBAT_HIT).has("cue_id"))
 
 
-func test_streams_are_synthesized_deterministically_without_assets() -> void:
+func test_streams_prefer_sampled_assets_and_cache_per_cue() -> void:
+	AudioCueCatalog.set_sampled_assets_enabled(true)
+	AudioCueService.clear_stream_cache()
+	var service := _make_service(false)
+	for raw_cue: Variant in AudioCueCatalog.CUE_ASSETS.keys():
+		assert_true(
+			AudioCueService.get_known_cue_ids().has(raw_cue as StringName),
+			"asset entry %s maps to a known cue" % String(raw_cue)
+		)
+	for cue_id: StringName in AudioCueService.get_known_cue_ids():
+		var definition: Dictionary = AudioCueService.get_cue_definition(cue_id)
+		var asset_path: String = AudioCueCatalog.get_cue_asset_path(cue_id)
+		assert_false(asset_path.is_empty(), "cue %s has a sampled asset path" % String(cue_id))
+		assert_true(FileAccess.file_exists(asset_path), "asset file exists for %s" % String(cue_id))
+		assert_true(ResourceLoader.exists(asset_path), "asset resource imports for %s" % String(cue_id))
+		var raw_stream: AudioStream = service.get_stream(cue_id)
+		assert_true(raw_stream is AudioStreamWAV, "sampled cue stream is WAV for %s" % String(cue_id))
+		var stream: AudioStreamWAV = raw_stream as AudioStreamWAV
+		if stream == null:
+			continue
+		assert_eq(stream.resource_path, asset_path, "stream %s loads the sampled asset" % String(cue_id))
+		assert_eq(stream.format, AudioStreamWAV.FORMAT_16_BITS)
+		assert_eq(stream.mix_rate, AudioCueService.SAMPLE_RATE)
+		assert_false(stream.stereo)
+		assert_eq(stream.loop_mode, AudioStreamWAV.LOOP_DISABLED, "sampled cue %s never loops" % String(cue_id))
+		var frames: int = maxi(int(round(float(definition["duration"]) * float(AudioCueService.SAMPLE_RATE))), 1)
+		var actual_frames: int = stream.data.size() / AudioCueService.BYTES_PER_SAMPLE
+		assert_true(absi(actual_frames - frames) <= 1, "sampled cue %s length matches definition" % String(cue_id))
+		assert_true(service.get_stream(cue_id) == stream, "stream is cached per cue")
+		var rebuilt: AudioStreamWAV = AudioCueService.synthesize_stream(cue_id, definition)
+		assert_true(rebuilt.resource_path.is_empty(), "fallback synthesis stays in memory")
+		assert_eq(rebuilt.loop_mode, AudioStreamWAV.LOOP_DISABLED)
+	assert_null(service.get_stream(&"cue.unknown"))
+
+
+func test_fallback_synthesis_when_assets_disabled_is_deterministic() -> void:
+	AudioCueCatalog.set_sampled_assets_enabled(false)
 	AudioCueService.clear_stream_cache()
 	var service := _make_service(false)
 	for cue_id: StringName in AudioCueService.get_known_cue_ids():
 		var definition: Dictionary = AudioCueService.get_cue_definition(cue_id)
-		var stream: AudioStreamWAV = service.get_stream(cue_id)
-		assert_not_null(stream, "stream synthesized for %s" % String(cue_id))
+		var raw_stream: AudioStream = service.get_stream(cue_id)
+		assert_true(raw_stream is AudioStreamWAV, "fallback stream is WAV for %s" % String(cue_id))
+		var stream: AudioStreamWAV = raw_stream as AudioStreamWAV
 		if stream == null:
 			continue
 		assert_eq(stream.format, AudioStreamWAV.FORMAT_16_BITS)
 		assert_eq(stream.mix_rate, AudioCueService.SAMPLE_RATE)
 		assert_false(stream.stereo)
+		assert_eq(stream.loop_mode, AudioStreamWAV.LOOP_DISABLED, "fallback cue %s never loops" % String(cue_id))
 		var frames: int = maxi(int(round(float(definition["duration"]) * float(AudioCueService.SAMPLE_RATE))), 1)
 		assert_eq(stream.data.size(), frames * AudioCueService.BYTES_PER_SAMPLE)
-		assert_true(stream.resource_path.is_empty(), "streams are generated in memory, not loaded from disk")
+		assert_true(stream.resource_path.is_empty(), "fallback streams are generated in memory, not loaded from disk")
 		var rebuilt: AudioStreamWAV = AudioCueService.synthesize_stream(cue_id, definition)
 		assert_eq(rebuilt.data, stream.data, "synthesis is deterministic for %s" % String(cue_id))
-		assert_true(service.get_stream(cue_id) == stream, "stream is cached per cue")
+		assert_true(service.get_stream(cue_id) == stream, "fallback stream is cached per cue")
 	AudioCueService.clear_stream_cache()
-	var first: AudioStreamWAV = service.get_stream(AudioCueService.CUE_MAP_EVENT_STARTED)
+	var first: AudioStreamWAV = service.get_stream(AudioCueService.CUE_MAP_EVENT_STARTED) as AudioStreamWAV
 	AudioCueService.clear_stream_cache()
-	var second: AudioStreamWAV = service.get_stream(AudioCueService.CUE_MAP_EVENT_STARTED)
+	var second: AudioStreamWAV = service.get_stream(AudioCueService.CUE_MAP_EVENT_STARTED) as AudioStreamWAV
 	assert_eq(first.data, second.data, "cleared cache regenerates identical PCM")
 	assert_null(service.get_stream(&"cue.unknown"))
 	assert_false(first.data.is_empty())
@@ -85,6 +124,15 @@ func test_streams_are_synthesized_deterministically_without_assets() -> void:
 			all_zero = false
 			break
 	assert_false(all_zero, "synthesized PCM is not silent")
+	assert_true(service.play_cue(AudioCueService.CUE_MAP_EVENT_STARTED), "fallback stream plays through the pooled voice")
+	AudioCueCatalog.set_sampled_assets_enabled(true)
+	AudioCueService.clear_stream_cache()
+	var restored: AudioStreamWAV = service.get_stream(AudioCueService.CUE_MAP_EVENT_STARTED) as AudioStreamWAV
+	assert_eq(
+		restored.resource_path,
+		AudioCueCatalog.get_cue_asset_path(AudioCueService.CUE_MAP_EVENT_STARTED),
+		"re-enabling sampled assets restores the WAV asset"
+	)
 
 
 func test_events_play_cues_and_publish_audio_cue() -> void:
@@ -165,18 +213,34 @@ func test_pool_is_bounded_and_advance_releases_finished_voices() -> void:
 	assert_eq(service.get_voice_count(), AudioCueService.POOL_SIZE, "voice pool never grows past its limit")
 	assert_eq(service.get_played_count(), 7)
 	assert_eq(service.get_history().size(), 7)
-	service.advance(0.2)
-	assert_eq(service.get_active_voice_count(), 4, "voices 2 and 5 finished their short cues after 0.2s")
-	assert_true(service.play_cue(AudioCueService.CUE_COMBAT_HIT))
+	var voice_durations: Dictionary = {}
+	for entry: Dictionary in service.get_history():
+		if bool(entry.get("spatial", false)):
+			continue
+		var cue: StringName = entry.get("cue_id", &"") as StringName
+		voice_durations[int(entry.get("voice", -1))] = float(AudioCueService.get_cue_definition(cue)["duration"])
+	var elapsed: float = 0.25
+	var expected_active: int = 0
+	var freed_voice: int = -1
+	for index: int in range(AudioCueService.POOL_SIZE):
+		var duration: float = float(voice_durations.get(index, 0.0))
+		if duration > elapsed:
+			expected_active += 1
+		elif duration > 0.0 and freed_voice < 0:
+			freed_voice = index
+	assert_true(freed_voice >= 0 and expected_active > 0, "fixture spans finished and still-playing cue lengths")
+	service.advance(elapsed)
+	assert_eq(service.get_active_voice_count(), expected_active, "voices finish according to their cue duration")
+	assert_true(service.play_cue(AudioCueService.CUE_COMBAT_HIT), "a finished voice can be reused")
 	assert_eq(service.get_voice_count(), AudioCueService.POOL_SIZE, "freed voices are reused")
-	assert_eq(service.get_active_voice_count(), 5)
-	assert_eq(int(service.get_history()[-1]["voice"]), 2, "first free voice (index 2) is reused")
+	assert_eq(service.get_active_voice_count(), expected_active + 1)
+	assert_eq(int(service.get_history()[-1]["voice"]), freed_voice, "first free voice is reused")
 	service.advance(5.0)
 	assert_eq(service.get_active_voice_count(), 0)
-	assert_almost_eq(service.get_clock(), 5.2, 0.001)
+	assert_almost_eq(service.get_clock(), elapsed + 5.0, 0.001)
 	service.advance(-1.0)
 	service.advance(NAN)
-	assert_almost_eq(service.get_clock(), 5.2, 0.001)
+	assert_almost_eq(service.get_clock(), elapsed + 5.0, 0.001)
 	assert_null(service.get_voice(-1))
 	assert_null(service.get_voice(99))
 	service.set_volume_offset_db(-6.0)

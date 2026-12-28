@@ -301,6 +301,8 @@ var _chat_local_name: String = LOCAL_PLAYER_NAME
 var _chat_team_available: bool = false
 var _chat_unread_count: int = 0
 var _order_queue_strip: OrderQueueStrip = null
+var _production_queue_strip: ProductionQueueStrip = null
+var _production_queue_building_id: int = 0
 var _under_attack_toast: PanelContainer = null
 var _under_attack_label: Label = null
 var _under_attack_text: String = ""
@@ -308,6 +310,11 @@ var _under_attack_remaining: float = 0.0
 var _under_attack_position: Vector3 = Vector3.ZERO
 var _under_attack_severity: StringName = &"unit"
 var _current_formation: StringName = &""
+var _menu_batch_depth: int = 0
+var _menu_batch_dirty: bool = false
+var _age_status_signature: String = ""
+var _research_snapshot_signature: String = ""
+var _order_queue_signature: String = ""
 
 
 func _ready() -> void:
@@ -321,6 +328,9 @@ func _ready() -> void:
 	_result_details.return_to_menu_requested.connect(_on_result_menu_pressed)
 	_result_details.visible = false
 	_hud_hidden_hint.visible = false
+	_territory_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_territory_panel.expanded_changed.connect(_on_territory_expanded_changed)
+	_territory_panel.layout_changed.connect(_apply_territory_panel_layout)
 	_territory_panel.configure(_world as Node3D, _local_player_id)
 	_setup_resource_column()
 	_setup_top_bar()
@@ -343,7 +353,7 @@ func _ready() -> void:
 	_apply_result_view()
 	_apply_hud_visibility_view()
 	_apply_bottom_band_layout.call_deferred()
-	_refresh_command_menu()
+	_on_menu_dirty()
 	refresh_resource_insights()
 	if _world != null:
 		_preload_building_thumbnails()
@@ -357,7 +367,7 @@ func configure(world: Node3D) -> void:
 	if is_node_ready():
 		_territory_panel.configure(_world, _local_player_id)
 		_apply_bottom_band_layout()
-		_refresh_command_menu()
+		_on_menu_dirty()
 		refresh_resource_insights()
 		_preload_building_thumbnails()
 		_maybe_start_onboarding_hints()
@@ -372,6 +382,16 @@ func get_building_thumbnail_cache() -> BuildingThumbnailCache:
 ## build page swaps in renders without a visible capture delay. No-op headless.
 func _preload_building_thumbnails() -> void:
 	if _building_thumbnails == null or not _building_thumbnails.is_available():
+		return
+	# Warm every shipped pre-rendered 3D icon during the loading phase so
+	# opening a menu never builds temporary placeholder meshes on the main
+	# thread (tiles read instant cached textures).
+	for icon_key: StringName in IconThumbnailCache.collect_icon_keys():
+		if _building_thumbnails.has_texture(icon_key):
+			continue
+		if IconThumbnailCache.has_prerendered(icon_key):
+			_building_thumbnails.preload_building(icon_key, IconThumbnailCache.definition_for_key(icon_key))
+	if _building_thumbnails.get_cached_count() > 0:
 		return
 	for building_id: StringName in _resolve_buildable_ids():
 		var definition: Variant = _lookup_definition(&"get_building_definition", building_id)
@@ -571,7 +591,8 @@ func _is_point_over_visible_card(point: Vector2) -> bool:
 		return false
 	for card: Control in [
 		_match_strip, _top_right_bar, _command_menu, _minimap, _feedback_toast,
-		_result_overlay, _resource_column, _idle_workers_button,
+		_result_overlay, _resource_column, _idle_workers_button, _territory_panel,
+		_order_queue_strip, _production_queue_strip,
 	]:
 		if card != null and card.is_visible_in_tree() and card.get_global_rect().has_point(point):
 			return true
@@ -657,7 +678,17 @@ func _apply_bottom_band_layout() -> void:
 		_command_menu.offset_top = band_top_offset
 		_command_menu.offset_bottom = band_top_offset + band_height
 		_command_menu.custom_minimum_size = Vector2(maxf(menu_right - menu_left, 0.0), band_height)
+		if _production_queue_strip != null:
+			var strip_bottom: float = band_top_offset - QUEUE_STRIP_GAP
+			if _order_queue_strip != null and _order_queue_strip.visible:
+				strip_bottom = _order_queue_strip.offset_top - 4.0
+			_production_queue_strip.offset_left = menu_left
+			_production_queue_strip.offset_right = menu_right
+			_production_queue_strip.offset_top = strip_bottom - QUEUE_STRIP_HEIGHT
+			_production_queue_strip.offset_bottom = strip_bottom
+			_production_queue_strip.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_apply_resource_stack_layout(minimap_rect, viewport_size)
+	_apply_territory_panel_layout()
 	_apply_top_band_layout()
 
 
@@ -742,11 +773,16 @@ func get_map_name() -> String:
 
 
 func update_resources(wood: int, stone: int, gold: int, food: int = -1) -> void:
-	_wood_value = maxi(wood, 0)
-	_stone_value = maxi(stone, 0)
-	_gold_value = maxi(gold, 0)
-	if food >= 0:
-		_food_value = maxi(food, 0)
+	var next_wood: int = maxi(wood, 0)
+	var next_stone: int = maxi(stone, 0)
+	var next_gold: int = maxi(gold, 0)
+	var next_food: int = maxi(food, 0) if food >= 0 else _food_value
+	if next_wood == _wood_value and next_stone == _stone_value and next_gold == _gold_value and next_food == _food_value:
+		return
+	_wood_value = next_wood
+	_stone_value = next_stone
+	_gold_value = next_gold
+	_food_value = next_food
 	_resource_text = SkirmishHudFormat.format_resources(_wood_value, _stone_value, _gold_value, food)
 	var wallet: Dictionary = {
 		&"wood": _wood_value, &"stone": _stone_value, &"gold": _gold_value,
@@ -755,15 +791,18 @@ func update_resources(wood: int, stone: int, gold: int, food: int = -1) -> void:
 		wallet[&"food"] = _food_value
 	_resource_rates.sample_wallet(_now_seconds(), wallet)
 	_apply_resource_view()
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func update_food(food: int) -> void:
-	_food_value = maxi(food, 0)
+	var next_food: int = maxi(food, 0)
+	if next_food == _food_value:
+		return
+	_food_value = next_food
 	_resource_text = SkirmishHudFormat.format_resources(_wood_value, _stone_value, _gold_value, _food_value)
 	_resource_rates.sample_resource(_now_seconds(), &"food", _food_value)
 	_apply_resource_view()
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func get_food_value() -> int:
@@ -775,7 +814,9 @@ func update_population(used: int, cap: int) -> void:
 	_population_cap = maxi(cap, 0)
 	_population_text = SkirmishHudFormat.format_population(_population_used, _population_cap)
 	_apply_population_view()
-	_refresh_command_menu()
+	# Always refresh the menu: this is also the lightweight HUD refresh hook
+	# used after world-side unlock/prerequisite changes (tests + match sync).
+	_on_menu_dirty()
 
 
 func _apply_resource_view() -> void:
@@ -873,7 +914,7 @@ func set_controls_visible(visible_now: bool) -> void:
 	_controls_visible = visible_now
 	if visible_now:
 		_combat_log_open = false
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func is_controls_card_visible() -> bool:
@@ -990,7 +1031,7 @@ func set_selection_summary(title: String, health_text: String, status_text: Stri
 	if next_key != _menu_context_key:
 		_menu_context_key = next_key
 		_active_tab = &""
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func clear_selection_summary() -> void:
@@ -999,7 +1040,7 @@ func clear_selection_summary() -> void:
 	_selection_title = NO_SELECTION_TITLE
 	_selection_health = ""
 	_selection_status = NO_SELECTION_STATUS
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 ## Rich selection snapshot from SkirmishMatch. Keys (all optional):
@@ -1008,7 +1049,10 @@ func clear_selection_summary() -> void:
 ## `has_own_worker`, `building_id`, `building_entity_id`, `constructed`,
 ## `build_progress`, `show_focus`, `chips` (Array of {icon_key, unit_id, label}).
 func set_selection_context(context: Dictionary) -> void:
-	_selection_ctx = context.duplicate(true)
+	var next_context: Dictionary = context.duplicate(true)
+	if next_context == _selection_ctx:
+		return
+	_selection_ctx = next_context
 	_selection_present = not bool(_selection_ctx.get("empty", false))
 	if not _selection_present:
 		_selection_ctx = {}
@@ -1032,7 +1076,7 @@ func set_selection_context(context: Dictionary) -> void:
 		if _combat_log_open:
 			_combat_log_open = false
 			combat_log_toggled.emit(false)
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func get_selection_title() -> String:
@@ -1059,9 +1103,13 @@ func get_selection_text() -> String:
 
 
 func set_selection_chips(chips: Array, overflow: int = 0) -> void:
-	_selection_chips = chips.duplicate(true)
-	_selection_overflow = maxi(overflow, 0)
-	_refresh_command_menu()
+	var next_chips: Array = chips.duplicate(true)
+	var next_overflow: int = maxi(overflow, 0)
+	if next_chips == _selection_chips and next_overflow == _selection_overflow:
+		return
+	_selection_chips = next_chips
+	_selection_overflow = next_overflow
+	_on_menu_dirty()
 
 
 func get_selection_chips() -> Array[Control]:
@@ -1097,7 +1145,7 @@ func set_build_menu_available(available: bool) -> void:
 	_build_menu_available = available
 	if not available:
 		_build_mode_id = &""
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func is_build_menu_available() -> bool:
@@ -1139,7 +1187,7 @@ func get_active_tab() -> StringName:
 
 func select_command_tab(tab_id: StringName) -> void:
 	_active_tab = tab_id
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func get_build_button_ids() -> Array[StringName]:
@@ -1166,7 +1214,7 @@ func press_build_button(building_id: StringName) -> bool:
 
 func set_build_mode_active(building_id: StringName) -> void:
 	_build_mode_id = building_id
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func is_build_mode_active() -> bool:
@@ -1179,7 +1227,7 @@ func get_build_mode_id() -> StringName:
 
 func set_build_hint(text: String) -> void:
 	_build_hint_text = text
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func get_build_hint_text() -> String:
@@ -1194,7 +1242,7 @@ func set_context_hint(text: String) -> void:
 	if clean == _context_hint_text:
 		return
 	_context_hint_text = clean
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func get_context_hint_text() -> String:
@@ -1316,7 +1364,10 @@ func show_train_options(building: Variant) -> void:
 		_train_queue = []
 		_train_progress = 0.0
 		_train_queue_text = "Queue empty"
-	_refresh_command_menu()
+		_production_queue_building_id = 0
+		if _production_queue_strip != null:
+			_production_queue_strip.set_queue([], 0.0, 0, {})
+	_on_menu_dirty()
 
 
 ## True for shared units and the local player's own nation-unique units.
@@ -1353,13 +1404,28 @@ func is_train_panel_visible() -> bool:
 
 
 func update_training_queue(queue: Array, progress: float) -> void:
-	_train_queue = queue.duplicate(true)
-	_train_progress = clampf(progress, 0.0, 1.0) if not queue.is_empty() else 0.0
+	var next_queue: Array = queue.duplicate(true)
+	var next_progress: float = clampf(progress, 0.0, 1.0) if not next_queue.is_empty() else 0.0
+	var building_id: int = 0
+	if _train_building != null and is_instance_valid(_train_building):
+		var raw_id: Variant = _train_building.get("entity_id")
+		if raw_id is int or raw_id is float:
+			building_id = int(raw_id)
+	if building_id <= 0:
+		building_id = int(_selected_building_info().get("entity_id", 0))
+	if next_queue == _train_queue and is_equal_approx(next_progress, _train_progress) and building_id == _production_queue_building_id:
+		return
+	_train_queue = next_queue
+	_train_progress = next_progress
 	var names: Dictionary = {}
 	for unit_id: StringName in _train_ids:
 		names[unit_id] = _unit_display_name(unit_id)
 	_train_queue_text = SkirmishHudFormat.format_short_queue_text(_train_queue, _train_progress, names)
-	_refresh_command_menu()
+	_production_queue_building_id = building_id
+	if _production_queue_strip != null:
+		_production_queue_strip.set_queue(_train_queue, _train_progress, building_id, names)
+	_apply_bottom_band_layout()
+	_on_menu_dirty()
 
 
 func get_queue_text() -> String:
@@ -1385,7 +1451,7 @@ func show_worker_actions(spec_options: Array, drill_options: Array) -> void:
 		return
 	_spec_options = next_specs
 	_drill_options = next_drills
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func get_specialize_button_ids() -> Array[StringName]:
@@ -1486,6 +1552,18 @@ func press_drill_button(building_entity_id: int, unit_id: StringName) -> bool:
 # --- Progression snapshots (building-hosted; no global controls) -------------
 
 func update_age_status(status: Dictionary) -> void:
+	var status_sig: String = "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s" % [
+		str(status.get("current_age_id", _current_age_id)), str(status.get("current_age_name", _current_age_name)),
+		str(status.get("next_age_id", _next_age_id)), str(status.get("next_age_name", _next_age_name)),
+		str(status.get("advancing", _age_advancing)), str(status.get("progress", _age_progress)),
+		str(status.get("remaining", _age_remaining)), str(status.get("cost_text", _age_cost_text)),
+		str(status.get("can_advance", _age_can_advance)), str(status.get("block_reason_text", _age_block_text)),
+		str(status.get("advance_visible", _age_advance_visible)), str(status.get("cost", _age_cost)),
+		str(status.get("host_building_id", "")),
+	]
+	if status_sig == _age_status_signature:
+		return
+	_age_status_signature = status_sig
 	var age_id: Variant = status.get("current_age_id", _current_age_id)
 	if age_id != null and StringName(str(age_id)) != &"":
 		_current_age_id = StringName(str(age_id))
@@ -1507,7 +1585,7 @@ func update_age_status(status: Dictionary) -> void:
 	_age_block_text = str(status.get("block_reason_text", _age_block_text)).strip_edges()
 	if status.has("advance_visible"):
 		_age_advance_visible = bool(status.get("advance_visible"))
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func get_current_age_name() -> String:
@@ -1571,6 +1649,10 @@ func _age_tile_id() -> String:
 ## host_building_id, icon_key. Research tiles are shown only inside the host
 ## building's Research tab.
 func update_research_snapshot(snapshot: Dictionary) -> void:
+	var snapshot_sig: String = str(snapshot)
+	if snapshot_sig == _research_snapshot_signature:
+		return
+	_research_snapshot_signature = snapshot_sig
 	_research_active_id = StringName(str(snapshot.get("active_id", &"")))
 	_research_active_name = str(snapshot.get("active_name", "")).strip_edges()
 	_research_active_progress = clampf(float(snapshot.get("active_progress", 0.0)), 0.0, 1.0)
@@ -1581,7 +1663,7 @@ func update_research_snapshot(snapshot: Dictionary) -> void:
 		for raw_entry: Variant in raw_entries as Array:
 			if raw_entry is Dictionary:
 				_research_entries.append((raw_entry as Dictionary).duplicate(true))
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func get_research_row_ids_for_building(building_id: StringName) -> Array[StringName]:
@@ -1683,7 +1765,7 @@ func hide_upgrade_option() -> void:
 	_upgrade_tile_options.clear()
 	_upgrade_active_target_id = &""
 	if changed:
-		_refresh_command_menu()
+		_on_menu_dirty()
 
 
 func get_upgrade_button() -> Button:
@@ -1811,7 +1893,7 @@ func _apply_upgrade_state(
 		]
 		if not _upgrade_reason.is_empty():
 			_upgrade_tooltip = "%s  ·  %s" % [_upgrade_tooltip, _upgrade_reason]
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func _upgrade_time_from_world(building_entity_id: int) -> float:
@@ -1825,27 +1907,31 @@ func _upgrade_time_from_world(building_entity_id: int) -> float:
 
 ## Replaces the combat-log entries (keeps the newest 8).
 func update_combat_log(entries: Array) -> void:
-	_combat_log_entry_texts.clear()
-	_combat_log_entry_categories.clear()
+	var next_texts: Array[String] = []
+	var next_categories: Array[StringName] = []
 	for raw_entry: Variant in entries:
 		if raw_entry is Dictionary:
 			var entry: Dictionary = raw_entry as Dictionary
 			var text: String = str(entry.get("text", "")).strip_edges()
 			if text.is_empty():
 				continue
-			_combat_log_entry_texts.append(text)
-			_combat_log_entry_categories.append(StringName(str(entry.get("category", &"general"))))
+			next_texts.append(text)
+			next_categories.append(StringName(str(entry.get("category", &"general"))))
 		else:
 			var plain: String = str(raw_entry).strip_edges()
 			if plain.is_empty():
 				continue
-			_combat_log_entry_texts.append(plain)
-			_combat_log_entry_categories.append(&"general")
-	while _combat_log_entry_texts.size() > MAX_COMBAT_LOG_ENTRIES:
-		_combat_log_entry_texts.pop_front()
-		_combat_log_entry_categories.pop_front()
+			next_texts.append(plain)
+			next_categories.append(&"general")
+	while next_texts.size() > MAX_COMBAT_LOG_ENTRIES:
+		next_texts.pop_front()
+		next_categories.pop_front()
+	if next_texts == _combat_log_entry_texts and next_categories == _combat_log_entry_categories:
+		return
+	_combat_log_entry_texts = next_texts
+	_combat_log_entry_categories = next_categories
 	if _combat_log_open:
-		_refresh_command_menu()
+		_on_menu_dirty()
 
 
 func is_combat_log_open() -> bool:
@@ -1859,7 +1945,7 @@ func set_combat_log_open(open: bool) -> void:
 	if open:
 		_controls_visible = false
 		_close_chat_log(true)
-	_refresh_command_menu()
+	_on_menu_dirty()
 	combat_log_toggled.emit(_combat_log_open)
 
 
@@ -1986,6 +2072,15 @@ func _setup_command_layer_widgets() -> void:
 	_order_queue_strip.cancel_index_requested.connect(func(index: int) -> void: queue_cancel_index_requested.emit(index))
 	_order_queue_strip.cancel_last_requested.connect(func() -> void: queue_cancel_last_requested.emit())
 	_order_queue_strip.clear_requested.connect(func() -> void: queue_clear_requested.emit())
+	_production_queue_strip = ProductionQueueStrip.new()
+	_production_queue_strip.name = "ProductionQueueStrip"
+	_production_queue_strip.visible = false
+	_production_queue_strip.anchor_left = 0.0
+	_production_queue_strip.anchor_right = 0.0
+	_production_queue_strip.anchor_top = 1.0
+	_production_queue_strip.anchor_bottom = 1.0
+	_root.add_child(_production_queue_strip)
+	_production_queue_strip.cancel_index_requested.connect(_on_production_queue_chip_cancel)
 	_under_attack_toast = PanelContainer.new()
 	_under_attack_toast.name = "UnderAttackToast"
 	_under_attack_toast.visible = false
@@ -2013,11 +2108,26 @@ func _setup_command_layer_widgets() -> void:
 func set_order_queue_entries(entries: Array, unit_label: String = "") -> void:
 	if _order_queue_strip == null:
 		return
+	var signature: String = "%s|%s" % [str(entries), unit_label]
+	if signature == _order_queue_signature:
+		return
+	_order_queue_signature = signature
 	_order_queue_strip.set_entries(entries, unit_label)
+	_apply_bottom_band_layout()
 
 
 func get_order_queue_strip() -> OrderQueueStrip:
 	return _order_queue_strip
+
+
+func get_production_queue_strip() -> ProductionQueueStrip:
+	return _production_queue_strip
+
+
+func _on_production_queue_chip_cancel(index: int) -> void:
+	if _production_queue_building_id <= 0:
+		return
+	cancel_production_requested.emit(_production_queue_building_id, index)
 
 
 ## Highlights the active formation tile in the Orders tab.
@@ -2026,7 +2136,7 @@ func set_current_formation(formation: StringName) -> void:
 	if normalized == _current_formation:
 		return
 	_current_formation = normalized
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func get_current_formation() -> StringName:
@@ -2246,7 +2356,41 @@ func get_territory_panel() -> TerritoryHudPanel:
 
 
 func is_territory_hud_visible() -> bool:
-	return is_node_ready() and _territory_panel.visible and _territory_panel.is_active()
+	return is_node_ready() and _territory_panel != null and _territory_panel.is_active()
+
+
+## True when the full territory card is expanded (collapsed by default).
+func is_territory_panel_expanded() -> bool:
+	return is_node_ready() and _territory_panel != null and _territory_panel.is_expanded()
+
+
+func set_territory_panel_expanded(expanded: bool) -> void:
+	if is_node_ready() and _territory_panel != null:
+		_territory_panel.set_expanded(expanded)
+		_apply_territory_panel_layout()
+
+
+func get_territory_toggle_button() -> Button:
+	return _territory_panel.get_toggle_button() if is_node_ready() and _territory_panel != null else null
+
+
+func _on_territory_expanded_changed(_expanded: bool) -> void:
+	_apply_territory_panel_layout()
+
+
+func _apply_territory_panel_layout() -> void:
+	if not is_node_ready() or _territory_panel == null:
+		return
+	var expanded: bool = _territory_panel.is_expanded()
+	var desired_width: float = 304.0 if expanded else 286.0
+	var min_size: Vector2 = _territory_panel.get_combined_minimum_size()
+	if expanded and min_size.x > desired_width:
+		desired_width = min_size.x
+	var desired_height: float = maxf(min_size.y, 34.0 if not expanded else 60.0)
+	_territory_panel.offset_left = 20.0
+	_territory_panel.offset_top = 16.0
+	_territory_panel.offset_right = 20.0 + desired_width
+	_territory_panel.offset_bottom = 16.0 + desired_height
 
 
 func get_territory_view() -> Dictionary:
@@ -2257,6 +2401,7 @@ func get_territory_view() -> Dictionary:
 func refresh_territory_hud() -> void:
 	if is_node_ready() and _territory_panel != null:
 		_territory_panel.refresh()
+		_apply_territory_panel_layout()
 
 
 func set_territory_auto_process(enabled: bool) -> void:
@@ -2266,8 +2411,34 @@ func set_territory_auto_process(enabled: bool) -> void:
 
 # --- Integrated CommandMenu view builder -------------------------------------
 
+func begin_menu_batch() -> void:
+	_menu_batch_depth += 1
+
+
+func end_menu_batch() -> void:
+	if _menu_batch_depth > 0:
+		_menu_batch_depth -= 1
+	if _menu_batch_depth == 0 and _menu_batch_dirty:
+		_menu_batch_dirty = false
+		_refresh_command_menu()
+
+
+func is_menu_batch_active() -> bool:
+	return _menu_batch_depth > 0
+
+
+func _on_menu_dirty() -> void:
+	if _menu_batch_depth > 0:
+		_menu_batch_dirty = true
+		return
+	_refresh_command_menu()
+
+
 func _refresh_command_menu() -> void:
 	if not is_node_ready() or not is_instance_valid(_command_menu):
+		return
+	if _menu_batch_depth > 0:
+		_menu_batch_dirty = true
 		return
 	var view: Dictionary = _build_menu_view()
 	_command_menu.visible = bool(view.get("visible", false))
@@ -2514,18 +2685,128 @@ func _build_menu_view() -> Dictionary:
 		if not _selection_present:
 			view["header"] = _build_mode_header(&"action.help", "Help", "Controls", "Keys and mouse shortcuts")
 		return _fill_controls_view(view)
-	if context == &"worker":
-		return _fill_worker_view(view)
-	if context == &"building":
-		return _fill_building_view(view)
+	if context == &"worker" or context == &"building" or context == &"multi":
+		return _build_sectioned_view(context, view)
 	if context == &"hero":
-		return _fill_hero_view(view)
-	if context == &"multi":
-		return _fill_multi_view(view)
+		if _is_own_hero_selected() and not _hero_skill_entries().is_empty():
+			return _build_sectioned_view(context, view)
+		return _fill_card_view(view)
 	if context == &"building_progress":
 		return _fill_building_progress_view(view)
+	if bool(_stance_context().get("supported", false)):
+		return _build_sectioned_view(context, view)
 	return _fill_card_view(view)
 
+
+## Builds all tab contents once so the command menu can render them side by side
+## as framed HUD sections (no tab switching). The focused/active section is
+## copied into legacy view fields for HUD compatibility helpers.
+func _build_sectioned_view(context: StringName, view: Dictionary) -> Dictionary:
+	var tabs: Array[Dictionary] = []
+	var info: Dictionary = {}
+	match context:
+		&"worker":
+			tabs = _worker_tabs()
+		&"building":
+			info = _selected_building_info()
+			tabs = _building_tabs(info)
+		&"multi":
+			tabs = [
+				_make_tab(&"units", &"action.focus", "Units"),
+				_make_tab(&"orders", &"action.stop", "Orders"),
+			]
+		&"hero":
+			tabs = _hero_tabs()
+		_:
+			var icon_key: StringName = StringName(str((_selection_ctx as Dictionary).get("icon_key", &"action.help")))
+			tabs = [
+				_make_tab(&"info", icon_key if icon_key != &"" else &"action.focus", "Info"),
+				_make_tab(&"orders", &"action.stop", "Orders"),
+			]
+	if tabs.is_empty():
+		return _fill_card_view(view) if context == &"card" else view
+	var ids: Array[StringName] = _tab_ids(tabs)
+	var active: StringName = _active_tab
+	if context == &"multi":
+		active = &"orders" if _active_tab == &"orders" else &"units"
+	elif context == &"card":
+		active = &"orders" if _active_tab == &"orders" else &"info"
+	elif not ids.has(active) or (active == &"controls" and not _controls_visible):
+		active = ids[0]
+	var saved_tab: StringName = _active_tab
+	var all_sections: Array[Dictionary] = []
+	var visible_sections: Array[Dictionary] = []
+	var visible_tabs: Array[Dictionary] = []
+	for tab: Dictionary in tabs:
+		var tab_id: StringName = StringName(str(tab.get("id", &"")))
+		_active_tab = tab_id
+		var section_view: Dictionary = {
+			"visible": bool(view.get("visible", true)),
+			"context": context,
+			"context_key": str(view.get("context_key", "")),
+			"mode": "grid",
+			"header": view.get("header", {}),
+			"tabs": tabs,
+			"active_tab": tab_id,
+			"tiles": [],
+			"list_key": "",
+			"detail": {},
+			"status": {},
+		}
+		var filled: Dictionary = {}
+		match context:
+			&"worker":
+				filled = _fill_worker_view(section_view)
+			&"building":
+				filled = _fill_building_view(section_view)
+			&"multi":
+				filled = _fill_multi_view(section_view)
+			&"hero":
+				filled = _fill_hero_view(section_view)
+			_:
+				filled = _fill_card_view(section_view)
+		var section: Dictionary = {
+			"id": tab_id,
+			"title": str(tab.get("tooltip", String(tab_id))),
+			"icon_key": StringName(str(tab.get("icon_key", &"action.help"))),
+			"has_tab": false,
+			"tab": true,
+			"mode": str(filled.get("mode", "grid")),
+			"tiles": filled.get("tiles", []),
+			"list_key": str(filled.get("list_key", "")),
+			"detail": filled.get("detail", {}),
+			"status": filled.get("status", {}),
+		}
+		all_sections.append(section)
+		var raw_tiles: Variant = section.get("tiles", [])
+		var has_tiles: bool = raw_tiles is Array and not (raw_tiles as Array).is_empty()
+		if has_tiles:
+			visible_tabs.append(tab)
+			visible_sections.append(section)
+	_active_tab = saved_tab
+	# Empty categories are hidden from the HUD entirely (no blank frames).
+	if visible_sections.is_empty():
+		view["tabs"] = []
+		view["active_tab"] = &""
+		view["sections"] = []
+		view["mode"] = str(view.get("mode", "list"))
+		view["tiles"] = []
+		return view
+	var visible_ids: Array[StringName] = _tab_ids(visible_tabs)
+	if not visible_ids.has(active):
+		active = visible_ids[0]
+	var has_multiple: bool = visible_sections.size() > 1
+	for section: Dictionary in visible_sections:
+		section["has_tab"] = has_multiple
+	view["tabs"] = visible_tabs
+	view["active_tab"] = active
+	view["sections"] = visible_sections
+	for section: Dictionary in visible_sections:
+		if StringName(str(section.get("id", &""))) == active:
+			for field: String in ["mode", "tiles", "list_key", "detail", "status"]:
+				view[field] = section.get(field, view.get(field))
+			break
+	return view
 
 func _tab_ids(tabs: Array[Dictionary]) -> Array[StringName]:
 	var ids: Array[StringName] = []
@@ -2563,16 +2844,17 @@ func _make_plant_sapling_tile() -> Dictionary:
 		"state": "normal", "dim": not can_afford, "disabled": false, "badge": "",
 		"tooltip": SkirmishHudFormat.format_tile_tooltip(
 			"Plant Sapling", cost,
-			"Spend food to plant a walk-through sapling that grows into a harvestable tree after %s. Left-click valid ground; right-click/Esc cancels." % TreePlantingRules.format_grow_time(),
+			"Send a selected Worker to plant a neutral, walk-through sapling that grows into a harvestable tree after %s. Left-click valid ground; right-click/Esc cancels." % TreePlantingRules.format_grow_time(),
 			state_text
 		),
 		"state_text": state_text,
-		"hint": "Walk-through sapling → tree in %s" % TreePlantingRules.format_grow_time(),
+		"hint": "Worker walks to site · neutral tree in %s" % TreePlantingRules.format_grow_time(),
 	}
 
 
 ## Worker "Plant" tab: one ground-target action that enters the plant-sapling
-## command cursor mode (food cost, 3 minute growth, walk-through sapling).
+## command cursor mode (nearest selected Worker walks to the spot; neutral
+## sapling; food cost; 3 minute growth).
 func _fill_plant_tab(view: Dictionary) -> Dictionary:
 	var tile: Dictionary = _make_plant_sapling_tile()
 	if not _can_afford(TreePlantingRules.get_cost()):
@@ -2595,13 +2877,13 @@ func _fill_plant_tab(view: Dictionary) -> Dictionary:
 	view["list_key"] = "%s|plant|ready" % str(view.get("context_key", ""))
 	view["detail"] = {
 		"title": "Plant Sapling", "cost": TreePlantingRules.get_cost(),
-		"state": "Click to place on ground — grows in %s" % TreePlantingRules.format_grow_time(),
-		"hint": "Saplings are walk-through; mature trees block movement and give wood",
+		"state": "Click ground to send a Worker — grows in %s" % TreePlantingRules.format_grow_time(),
+		"hint": "Worker walks to the spot; the sapling is neutral; mature trees block movement and give wood",
 	}
 	view["status"] = {
 		"icon_key": &"action.plant", "progress": -1.0,
-		"text": "Plant a sapling (%d food, %s to grow)" % [TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()],
-		"tooltip": "Spend %d food to plant a sapling. It does not block land units and becomes a standing tree after %s." % [
+		"text": "Send a Worker to plant a neutral sapling (%d food, %s to grow)" % [TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()],
+		"tooltip": "Sends the nearest selected Worker to the spot. On arrival %d food is spent, a neutral walk-through sapling grows into a standing tree after %s." % [
 			TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()
 		],
 	}
@@ -3078,12 +3360,20 @@ func _fill_train_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 		var disabled: bool = false
 		var progress: float = -1.0
 		var badge: String = ""
+		var queue_block: String = block
 		if is_active:
 			state = "active"
-			disabled = true
 			progress = _train_progress
 			badge = "%d%%" % int(round(_train_progress * 100.0))
-			block = "Training — %s" % SkirmishHudFormat.format_progress_caption(_train_progress)
+			# An active training tile stays clickable while another unit can be
+			# queued behind it (repeat clicks fill the queue); only hard blocks
+			# (queue full / cost / population / lock) disable it.
+			disabled = not queue_block.is_empty()
+			dim = false
+			if queue_block.is_empty():
+				block = "Training — %s · Click to queue another" % SkirmishHudFormat.format_progress_caption(_train_progress)
+			else:
+				block = queue_block
 		elif not block.is_empty():
 			dim = true
 		elif queued_count > 0:
@@ -3990,7 +4280,7 @@ func _refresh_hero_skill_tiles_if_changed() -> void:
 	if signature == _hero_skill_refresh_signature:
 		return
 	_hero_skill_refresh_signature = signature
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func _fill_card_view(view: Dictionary) -> Dictionary:
@@ -4224,7 +4514,7 @@ func _on_menu_tab_selected(tab_id: StringName) -> void:
 	if tab_id == &"":
 		return
 	_active_tab = tab_id
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 # --- Buildable roster / tile construction ------------------------------------
@@ -4615,7 +4905,7 @@ func set_local_player_id(player_id: int) -> void:
 	if is_node_ready():
 		_territory_panel.set_local_player_id(player_id)
 	refresh_resource_insights()
-	_refresh_command_menu()
+	_on_menu_dirty()
 
 
 func get_local_player_id() -> int:

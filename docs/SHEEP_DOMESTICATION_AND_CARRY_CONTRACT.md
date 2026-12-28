@@ -1,5 +1,10 @@
 # Sheep Idle Animation, Domestication/Ownership & Carrying — Contract
 
+> **Update (2026-12-28):** product user requested a single-sheep model with no
+> lamb; the lamb was removed from `SheepModelBuilder`/`SheepAnimator` required
+> pivots and `resource.sheep` now renders only the ewe. Historical lamb notes
+> below describe the earlier contract state.
+
 User request (TR, 19:50): "koyunların idle animasyonunu düzelt. ve koyunlar evcil olsun. koyuna en yakın olan ulusun olsun. koyuna sahip olan koyunu taşıyabilsin."
 → (1) Fix sheep idle animation (procedural graze/look-around/trot/carried animation with real animated parts; no more gliding static model). (2) Sheep are domestic livestock: each sheep belongs to the **nearest nation/player**. (3) The owner can **carry** the sheep (its workers pick it up, carry it at reduced speed, and set it down where ordered, e.g. near their camp).
 

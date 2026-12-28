@@ -18,7 +18,7 @@ does not replace the Android export preset or real-device testing (see
 | **Pinch** (two fingers moving apart/together, > 24 px slop) | Camera zoom in/out; per-event steps clamped to +/-2.0 and camera clamps to `min_distance..max_distance` | `TouchGestureRules` -> `RtsCameraController.zoom_by(steps)` |
 | **Two-finger drag** (centroid moves, > 24 px slop) | Camera pan following the fingers (content follows fingers, same direction as middle-mouse drag); clamps to `focus_bounds` | `TouchGestureRules` -> `RtsCameraController.pan_by_screen_pixels(delta)` |
 | Pinch + drag together | Combined zoom + pan in the same drag events | Both camera calls per action |
-| Mouse wheel / middle-drag / WASD / Q-E / hotkeys / gamepad actions | Unchanged | Existing `RtsCameraController` / `SkirmishInputController` |
+| Mouse wheel / middle-drag / WASD / hotkeys / gamepad actions (Q/E camera rotation removed; fixed-yaw camera) | Unchanged | Existing `RtsCameraController` / `SkirmishInputController` |
 | Pause menu, Settings, modal Help overlay, hero mode, match over | Touch gestures ignored or cancelled | `SkirmishInputController.are_commands_enabled()` + `_is_touch_world_interactive()` |
 
 A command gesture shows a short gold ripple ring at the command point

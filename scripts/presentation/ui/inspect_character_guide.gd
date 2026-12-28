@@ -111,7 +111,7 @@ static func _append_worker_actions(
 	))
 	rows.append(InspectGuideFormat.row(
 		"Gather: stone & gold", "Stone node, gold node",
-		"Right-click the single stone or gold node; delivers to a completed Town Center or Resource Camp."
+		"Right-click a stone or gold node; delivers to a completed Town Center or Resource Camp."
 	))
 	rows.append(InspectGuideFormat.row(
 		"Gather: food", "Berries, sheep, deer, boar, carcasses, Fields",

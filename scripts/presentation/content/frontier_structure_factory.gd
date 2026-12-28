@@ -704,7 +704,7 @@ static func _build_berry() -> Node3D:
 
 
 static func _build_sheep() -> Node3D:
-	# Named-pivot ewe + lamb model lives in SheepModelBuilder for readability.
+	# Named-pivot single-sheep model lives in SheepModelBuilder for readability.
 	return SheepModelBuilder.build_sheep()
 
 
@@ -810,41 +810,4 @@ static func _build_boar() -> Node3D:
 
 
 static func _build_fish() -> Node3D:
-	var root := CharacterModelFactory._new_root("FishShoalResourceModel")
-	# Shallow irregular shoal water disc with ripples and foam fringe.
-	PlaceholderPalette.cylinder(root, &"water_blue", 0.78, 0.84, 0.06, Vector3(0.0, 0.03, 0.0), Vector3.ZERO, 12)
-	PlaceholderPalette.cylinder(root, &"water_light", 0.56, 0.62, 0.04, Vector3(0.04, 0.065, -0.02), Vector3.ZERO, 12)
-	for ripple_i: int in range(3):
-		var ripple_r: float = 0.26 + 0.20 * float(ripple_i)
-		PlaceholderPalette.torus(root, &"water_foam", ripple_r, ripple_r + 0.035, Vector3(0.0, 0.085, 0.0), Vector3.ZERO, 14, 4)
-	# Three leaping silver fish arcing above the shoal with fins and forked tails.
-	var fish_specs: Array[Vector4] = [Vector4(-0.26, 0.34, 0.10, 32.0), Vector4(0.20, 0.50, -0.14, -40.0), Vector4(0.02, 0.26, 0.30, 12.0)]
-	var fish_mats: Array[StringName] = [&"fish_blue", &"water_light", &"cloth_navy"]
-	for fish_i: int in range(3):
-		var spec: Vector4 = fish_specs[fish_i]
-		var fish := PlaceholderPalette.group(root, "Fish%d" % fish_i, Vector3(spec.x, spec.y, spec.z), Vector3(0.0, spec.w, 0.0))
-		PlaceholderPalette.sphere(fish, fish_mats[fish_i], 0.13, 0.24, Vector3.ZERO, Vector3(0.0, 0.0, 90.0), 8, 4)
-		PlaceholderPalette.sphere(fish, &"cloth_white", 0.09, 0.17, Vector3(0.02, -0.05, 0.0), Vector3(0.0, 0.0, 90.0), 7, 3)
-		PlaceholderPalette.prism(fish, fish_mats[fish_i], Vector3(0.17, 0.22, 0.04), Vector3(-0.27, 0.02, 0.0), Vector3(0.0, 0.0, 90.0))
-		PlaceholderPalette.prism(fish, &"cloth_navy", Vector3(0.13, 0.20, 0.035), Vector3(-0.26, 0.11, 0.0), Vector3(0.0, 0.0, 128.0))
-		PlaceholderPalette.prism(fish, &"cloth_navy", Vector3(0.13, 0.20, 0.035), Vector3(-0.26, -0.07, 0.0), Vector3(0.0, 0.0, -128.0))
-		PlaceholderPalette.prism(fish, &"cloth_navy", Vector3(0.08, 0.16, 0.035), Vector3(0.0, 0.16, 0.0), Vector3(0.0, 0.0, 0.0))
-		PlaceholderPalette.sphere(fish, &"soot", 0.022, 0.04, Vector3(0.14, 0.03, 0.085), Vector3.ZERO, 5, 2)
-		PlaceholderPalette.sphere(fish, &"soot", 0.022, 0.04, Vector3(0.14, 0.03, -0.085), Vector3.ZERO, 5, 2)
-	# Splash crowns and spray droplets around the leaping fish.
-	for splash: Vector4 in [Vector4(-0.26, 0.12, 0.10, 0.20), Vector4(0.20, 0.14, -0.14, 0.22), Vector4(0.02, 0.10, 0.30, 0.16)]:
-		PlaceholderPalette.prism(root, &"water_foam", Vector3(splash.w, 0.26, 0.05), Vector3(splash.x, splash.y + 0.10, splash.z), Vector3(0.0, 0.0, 24.0))
-		PlaceholderPalette.prism(root, &"water_foam", Vector3(splash.w * 0.8, 0.22, 0.05), Vector3(splash.x + 0.07, splash.y + 0.06, splash.z - 0.05), Vector3(0.0, 0.0, -32.0))
-	for drop: Vector3 in [Vector3(-0.40, 0.44, 0.14), Vector3(-0.10, 0.52, 0.06), Vector3(0.36, 0.60, -0.10), Vector3(0.08, 0.36, 0.38), Vector3(-0.18, 0.24, 0.42)]:
-		PlaceholderPalette.sphere(root, &"water_foam", 0.04, 0.07, drop, Vector3.ZERO, 5, 2)
-	# Lily pads, reed clump and a submerged rock at the fringe.
-	for pad: Vector4 in [Vector4(-0.52, 0.08, 0.34, 0.16), Vector4(0.50, 0.08, 0.26, 0.14), Vector4(-0.30, 0.08, -0.50, 0.13)]:
-		PlaceholderPalette.cylinder(root, &"leaf_green", pad.w, pad.w, 0.03, Vector3(pad.x, pad.y, pad.z), Vector3.ZERO, 9)
-		PlaceholderPalette.sphere(root, &"cloth_white", 0.045, 0.08, Vector3(pad.x + pad.w * 0.3, pad.y + 0.06, pad.z), Vector3.ZERO, 5, 2)
-	for reed_i: int in range(3):
-		PlaceholderPalette.cylinder(root, &"forest_light" if reed_i % 2 == 0 else &"leaf_green", 0.02, 0.03, 0.62 + 0.10 * float(reed_i), Vector3(0.58 - 0.07 * float(reed_i), 0.36, -0.36 + 0.06 * float(reed_i)), Vector3(0.0, 0.0, -8.0 + 8.0 * float(reed_i)), 5)
-		PlaceholderPalette.cylinder(root, &"bark", 0.045, 0.045, 0.14, Vector3(0.58 - 0.07 * float(reed_i), 0.68 + 0.05 * float(reed_i), -0.36 + 0.06 * float(reed_i)), Vector3.ZERO, 6)
-	PlaceholderPalette.sphere(root, &"stone", 0.16, 0.20, Vector3(-0.46, 0.08, -0.30), Vector3.ZERO, 7, 3)
-	PlaceholderPalette.cylinder(root, &"team_blue", 0.075, 0.055, 0.10, Vector3(0.60, 0.12, 0.42), Vector3.ZERO, 8)
-	PlaceholderPalette.sphere(root, &"team_blue_light", 0.05, 0.09, Vector3(0.60, 0.20, 0.42), Vector3.ZERO, 6, 3)
-	return root
+	return FishShoalModel.build()

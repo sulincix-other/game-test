@@ -23,10 +23,13 @@ gather/train/move intents and render replicated results.
   excluded), spacing 2.3 m, ring/capacity budget from
   `MapBiomeProfile.fish_budget`. Verified on generated `mainland`,
   `sea`, `island`, `ponds` and `oasis` maps.
-- **Presentation**: `frontier_structure_factory.gd::_build_fish` (leaping fish,
-  shoal water, foam/reeds), selection radii, HUD minimap/selection icons,
-  cursor rules (`FOOD_NODE_KINDS` includes fish), order labels and
-  `SkirmishCarryIndicators` ("X food" on the boat).
+- **Presentation**: `fish_shoal_model.gd::FishShoalModel.build` (loudly
+  simplified 2026-12-28 to **five animated fish only** — no water/base disc,
+  ripples, splashes, lilies, reeds, pebbles or claim marker), driven by
+  `FishShoalAnimator`/`FishShoalTracker` through `SkirmishAnimationController`;
+  selection radii, HUD minimap/selection icons, cursor rules
+  (`FOOD_NODE_KINDS` includes fish), order labels and `SkirmishCarryIndicators`
+  ("X food" on the boat).
 
 ## World rules (`scripts/application/services/skirmish_world.gd`)
 

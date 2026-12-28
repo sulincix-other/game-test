@@ -13,7 +13,6 @@ const VIEWPORT_SIZE := Vector2i(1600, 900)
 func after_each() -> void:
 	for action: StringName in [
 		&"camera_pan_left", &"camera_pan_right", &"camera_pan_up", &"camera_pan_down",
-		&"camera_rotate_left", &"camera_rotate_right",
 	]:
 		if Input.is_action_pressed(action):
 			Input.action_release(action)
@@ -120,11 +119,10 @@ func _push_action(action: StringName) -> void:
 func _hold_camera_actions() -> void:
 	Input.action_press("camera_pan_right")
 	Input.action_press("camera_pan_up")
-	Input.action_press("camera_rotate_left")
 
 
 func _release_camera_actions() -> void:
-	for action: StringName in ["camera_pan_right", "camera_pan_up", "camera_rotate_left"]:
+	for action: StringName in ["camera_pan_right", "camera_pan_up"]:
 		if Input.is_action_pressed(action):
 			Input.action_release(action)
 
@@ -223,7 +221,7 @@ func test_chat_bubble_focus_blocks_camera_and_shortcuts_while_typing() -> void:
 	assert_true(hud.is_chat_input_focused(), "chat keeps focus while typing")
 	assert_true(hud.is_hud_visible(), "typing H never hides the HUD")
 	assert_almost_eq(rig.get_focus_point().distance_to(held_focus), 0.0, 0.0001, "WASD typing never pans camera")
-	assert_almost_eq(rig.get_yaw_radians(), held_yaw, 0.0001, "Q/E typing never rotates camera")
+	assert_almost_eq(rig.get_yaw_radians(), held_yaw, 0.0001, "camera yaw stays fixed while typing")
 	assert_almost_eq(camera.position.length(), held_distance, 0.001, "zoom input ignored while chat focused")
 	assert_almost_eq(held_focus.distance_to(start_focus), 0.0, 0.0001, "camera stayed at start focus")
 	assert_almost_eq(held_yaw, start_yaw, 0.0001, "camera stayed at start yaw")
@@ -248,11 +246,12 @@ func test_chat_bubble_focus_blocks_camera_and_shortcuts_while_typing() -> void:
 	assert_true(hud.is_hud_visible(), "Esc in chat never hides the HUD")
 	assert_false(rig.is_text_input_focus_blocking(), "blur clears camera text-focus guard")
 
-	# With focus released, the still-held camera actions pan/rotate again.
+	# With focus released, the still-held camera pan actions move again while
+	# the yaw remains fixed (Q/E rotation removed).
 	await _wait_process_frames(3)
 	_release_camera_actions()
 	assert_greater(rig.get_focus_point().distance_to(held_focus), 0.05, "camera pans after chat blur")
-	assert_greater(absf(rig.get_yaw_radians() - held_yaw), 0.01, "camera rotates after chat blur")
+	assert_almost_eq(rig.get_yaw_radians(), held_yaw, 0.0001, "camera never rotates after chat blur")
 	# HUD hotkey works again after blur.
 	await _push_action(&"toggle_hud")
 	assert_false(hud.is_hud_visible(), "toggle_hud works again after blur")
@@ -356,7 +355,7 @@ func test_chat_blur_world_click_is_consumed_and_help_search_blocks_camera() -> v
 	await _tap_key(KEY_F2)
 	await _tap_key(KEY_W, 119)
 	assert_almost_eq(rig.get_focus_point().distance_to(focus_before), 0.0, 0.0001, "Help search focus blocks camera pan")
-	assert_almost_eq(rig.get_yaw_radians(), yaw_before, 0.0001, "Help search focus blocks camera rotation")
+	assert_almost_eq(rig.get_yaw_radians(), yaw_before, 0.0001, "Help search focus keeps camera yaw fixed")
 	assert_almost_eq(camera.position.length(), distance_before, 0.001, "Help search focus blocks zoom")
 	assert_true(match_scene.is_hud_visible(), "toggle_hud ignored while Help search focused")
 	assert_false(match_scene.get_hero_controller().is_hero_mode_active(), "hero mode ignored while Help search focused")

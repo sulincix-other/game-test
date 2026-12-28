@@ -48,6 +48,7 @@ var _fog_bound_player_id: int = -1
 var _rally_marker: SkirmishRallyMarker = null
 var _carry_indicators: SkirmishCarryIndicators = null
 var _world_health_bars: WorldHealthBarLayer = null
+var _behind_building_markers: BehindBuildingMarkerLayer = null
 var _garrison_aura_layer: GarrisonAuraVisualLayer = null
 var _income_aura_layer: IncomeAuraVisualLayer = null
 var _relic_visual_layer: RelicPickupVisualLayer = null
@@ -87,16 +88,94 @@ var _tutorial_refresh_accumulator: float = 0.0
 var _tutorial_complete_timer: float = 0.0
 var _tutorial_military_trained: int = 0
 var _tutorial_hero_skill_used: bool = false
+var _research_snapshot_signature: String = ""
+
+
+var _needs_generated_map: bool = false
+var _generated_map_seed: int = 0
+var _generated_map_size_id: StringName = &"duel"
+var _generated_map_type_id: StringName = &"mainland"
+
+
+func _enter_tree() -> void:
+	# When the match plan replaces the authored TestValley layout, skip the
+	# throwaway authored build in TestValleyMap._ready; the staged loader
+	# rebuilds once directly from the generated definition.
+	var map_node: TestValleyMap = get_node_or_null(^"TestValley") as TestValleyMap
+	if map_node == null:
+		return
+	var pending_setup: bool = MatchSetupState.has_pending or MatchSetupState.has_resolution()
+	if (
+		pending_setup
+		or MatchSetupState.get_map_size_id() != &"duel"
+		or MatchSetupState.get_map_type_id() != MapArchetypeRegistry.DEFAULT_ID
+	):
+		map_node.defer_initial_build = true
 
 
 func _ready() -> void:
+	if LoadingScreen.is_loading():
+		_bootstrap_staged()
+		return
+	_bootstrap_sync()
+
+
+func _bootstrap_sync() -> void:
+	if not _stage_init_core():
+		return
+	_stage_resolve_setup()
+	_stage_build_map_sync()
+	_stage_hud_and_world()
+	_stage_presentation_ready()
+	LoadingScreen.finish_loading()
+
+
+func _bootstrap_staged() -> void:
+	if not _stage_init_core():
+		LoadingScreen.finish_loading()
+		return
+	LoadingScreen.set_stage("Reading the war council's orders…", 0.08)
+	await get_tree().process_frame
+	_stage_resolve_setup()
+	LoadingScreen.set_stage("Shaping the land…", 0.16)
+	await get_tree().process_frame
+	await _stage_build_map_staged()
+	LoadingScreen.set_stage("Mustering armies…", 0.72)
+	await get_tree().process_frame
+	_stage_hud_and_world()
+	await _stage_presentation_group("Summoning the chroniclers…", 0.78, [Callable(self, "_setup_providers")])
+	await _stage_presentation_group("Waking the world…", 0.80, [Callable(self, "_configure_animations")])
+	await _stage_presentation_group("Kindling battlefield effects…", 0.82, [Callable(self, "_configure_vfx")])
+	await _stage_presentation_group(
+		"Binding timber and steel…", 0.84,
+		[
+			Callable(self, "_configure_tree_fx"), Callable(self, "_configure_hero_ranged_fx"),
+			Callable(self, "_configure_hero_skills_fx"),
+		]
+	)
+	await _stage_presentation_group("Charting lines of sight…", 0.86, [Callable(self, "_configure_visibility_culling")])
+	await _stage_presentation_group("Raising the fog of war…", 0.90, [Callable(self, "_configure_fog_of_war")])
+	await _stage_presentation_group("Lighting the beacons…", 0.94, [Callable(self, "_configure_minimap")])
+	await _stage_presentation_group("Finalising the field…", 0.97, [Callable(self, "_sync_initial_state"), Callable(self, "_navigation_force_update")])
+	LoadingScreen.finish_loading()
+
+
+func _stage_presentation_group(label: String, progress: float, steps: Array[Callable]) -> void:
+	LoadingScreen.set_stage(label, progress)
+	await get_tree().process_frame
+	for step: Callable in steps:
+		if step.is_valid():
+			step.call()
+
+
+func _stage_init_core() -> bool:
 	if _map == null or _camera_rig == null or _world_picker == null or _hud == null:
 		push_error("SkirmishMatch: required scene nodes are missing from skirmish_match.tscn.")
-		return
+		return false
 	var camera: Camera3D = _camera_rig.get_camera()
 	if camera == null:
 		push_error("SkirmishMatch: camera rig has no Camera3D child.")
-		return
+		return false
 	_camera_rig.configure_bounds(_map.get_playable_bounds())
 	_camera_rig.set_focus_immediate(_map.get_spawn_position())
 	_world_picker.set_camera(camera)
@@ -174,6 +253,12 @@ func _ready() -> void:
 	_world_health_bars.configure(
 		_world, Callable(self, "_get_active_world_camera"), LOCAL_PLAYER_ID, _selection
 	)
+	_behind_building_markers = BehindBuildingMarkerLayer.new()
+	_behind_building_markers.name = "BehindBuildingMarkers"
+	add_child(_behind_building_markers)
+	_behind_building_markers.configure(
+		_world, Callable(self, "_get_active_world_camera"), LOCAL_PLAYER_ID
+	)
 	_garrison_aura_layer = GarrisonAuraVisualLayer.new()
 	add_child(_garrison_aura_layer)
 	_income_aura_layer = IncomeAuraVisualLayer.new()
@@ -218,6 +303,10 @@ func _ready() -> void:
 	_hud.hud_visibility_changed.connect(_on_hud_overlay_state_changed)
 	_hud.help_toggled.connect(_on_hud_overlay_state_changed)
 	_hud.inspect_toggled.connect(_on_hud_overlay_state_changed)
+	return true
+
+
+func _stage_resolve_setup() -> void:
 	# Nation outcomes come from MatchSetupState (nation select / CLI flags).
 	# consume() clears pending choices but keeps resolved ids readable so a
 	# restart reload keeps the same nations; never reset() here.
@@ -238,23 +327,46 @@ func _ready() -> void:
 	for key: Variant in territory_defaults.keys():
 		if not _match_options.has(key):
 			_match_options[key] = territory_defaults[key]
-	var match_size_id: StringName = match_plan["size_id"] as StringName
-	var match_type_id: StringName = match_plan["map_type_id"] as StringName
-	var match_seed: int = int(match_plan["seed"])
+	_generated_map_size_id = match_plan["size_id"] as StringName
+	_generated_map_type_id = match_plan["map_type_id"] as StringName
+	_generated_map_seed = int(match_plan["seed"])
 	# Standalone / direct scene loads (no menu setup) keep the authored
 	# TestValley layout; menu-started matches, non-duel sizes or a non-default
 	# map type rebuild the map from the plan.
-	if (
+	_needs_generated_map = (
 		bool(nation_setup.get("had_setup", false))
-		or match_size_id != &"duel"
-		or match_type_id != MapArchetypeRegistry.DEFAULT_ID
-	):
-		var match_definition: MapDefinition = MapGenerator.generate_for_match(
-			match_seed, match_size_id, 2, _map.definition, match_type_id
-		)
-		_map.rebuild_for_definition(match_definition)
-		_camera_rig.configure_bounds(_map.get_playable_bounds())
-		_camera_rig.set_focus_immediate(_map.get_spawn_position())
+		or _generated_map_size_id != &"duel"
+		or _generated_map_type_id != MapArchetypeRegistry.DEFAULT_ID
+	)
+
+
+func _stage_build_map_sync() -> void:
+	if not _needs_generated_map:
+		return
+	var match_definition: MapDefinition = MapGenerator.generate_for_match(
+		_generated_map_seed, _generated_map_size_id, 2, _map.definition, _generated_map_type_id
+	)
+	_map.rebuild_for_definition(match_definition)
+	_camera_rig.configure_bounds(_map.get_playable_bounds())
+	_camera_rig.set_focus_immediate(_map.get_spawn_position())
+
+
+func _stage_build_map_staged() -> void:
+	if not _needs_generated_map:
+		return
+	var match_definition: MapDefinition = MapGenerator.generate_for_match(
+		_generated_map_seed, _generated_map_size_id, 2, _map.definition, _generated_map_type_id
+	)
+	await _map.rebuild_for_definition_stepped(match_definition, Callable(self, "_on_map_build_progress"))
+	_camera_rig.configure_bounds(_map.get_playable_bounds())
+	_camera_rig.set_focus_immediate(_map.get_spawn_position())
+
+
+func _on_map_build_progress(fraction: float, label: String) -> void:
+	LoadingScreen.set_stage(label, lerpf(0.22, 0.68, clampf(fraction, 0.0, 1.0)))
+
+
+func _stage_hud_and_world() -> void:
 	_hud.set_map_name("%s | %s vs %s | Skirmish" % [
 		_map_title_with_seed(),
 		_nation_display_name(_player_nation_id),
@@ -264,7 +376,6 @@ func _ready() -> void:
 	_hud.set_controls_visible(bool(GameSettings.get_value(&"show_controls_in_match")))
 	_hud.set_hud_visible(bool(GameSettings.get_value(&"start_hud_visible")))
 	_setup_menus()
-
 	_backend_ready = _world != null and _world.has_method("configure") and _world.has_method("start_match")
 	if _backend_ready:
 		_connect_world_signals()
@@ -280,6 +391,9 @@ func _ready() -> void:
 	# Attached after map generation/rebuild and world configure so the void
 	# always matches the active playable bounds for any map size/seed.
 	_configure_map_edge_void()
+
+
+func _stage_presentation_ready() -> void:
 	_setup_providers()
 	_configure_animations()
 	_configure_vfx()
@@ -307,7 +421,7 @@ func _process(delta: float) -> void:
 	_refresh_accumulator += delta
 	if _refresh_accumulator < HUD_REFRESH_INTERVAL:
 		return
-	_refresh_accumulator = 0.0
+	_refresh_accumulator = fmod(_refresh_accumulator, HUD_REFRESH_INTERVAL)
 	_selection.prune_invalid()
 	if _cursor_controller != null:
 		_cursor_controller.update_now()
@@ -422,9 +536,10 @@ func request_restart() -> void:
 		_hud.set_hud_visible(bool(GameSettings.get_value(&"start_hud_visible")))
 	var tree: SceneTree = get_tree()
 	if tree != null and tree.current_scene == self:
-		var error: Error = tree.reload_current_scene()
-		if error != OK:
-			push_warning("SkirmishMatch: reload_current_scene failed with error %d." % int(error))
+		LoadingScreen.reload_current_scene(
+			"Preparing the Battlefield",
+			LoadingScreen.loading_subtitle_for_scene("res://scenes/match/skirmish_match.tscn")
+		)
 		return
 	restart_requested.emit()
 
@@ -554,6 +669,10 @@ func get_carry_indicators() -> SkirmishCarryIndicators:
 ## Presentation-only contextual world health bar layer (buildings + soldiers).
 func get_world_health_bar_layer() -> WorldHealthBarLayer:
 	return _world_health_bars
+
+
+func get_behind_building_marker_layer() -> BehindBuildingMarkerLayer:
+	return _behind_building_markers
 
 
 ## Presentation-only capture-site landmark/ring/progress layer (territory).
@@ -841,7 +960,8 @@ func return_to_main_menu() -> void:
 	main_menu_requested.emit()
 	var tree: SceneTree = get_tree()
 	if tree != null and tree.current_scene == self:
-		var error: Error = tree.change_scene_to_file(MAIN_MENU_SCENE_PATH)
+		LoadingScreen.finish_loading()
+		var error: Error = LoadingScreen.go_to_scene(MAIN_MENU_SCENE_PATH)
 		if error != OK:
 			push_warning("SkirmishMatch: failed to open main menu (error %d)." % int(error))
 
@@ -944,6 +1064,9 @@ func _set_menu_paused(paused: bool) -> void:
 	if _world_health_bars != null and is_instance_valid(_world_health_bars):
 		_world_health_bars.set_auto_process(not paused)
 		_world_health_bars.set_display_enabled(not paused)
+	if _behind_building_markers != null and is_instance_valid(_behind_building_markers):
+		_behind_building_markers.set_auto_process(not paused)
+		_behind_building_markers.set_display_enabled(not paused)
 	if _hud != null:
 		var minimap: SkirmishMinimap = _hud.get_minimap()
 		if minimap != null and is_instance_valid(minimap):
@@ -1530,6 +1653,10 @@ func _on_world_match_ended(winner_player_id: int) -> void:
 		_world_health_bars.set_auto_process(false)
 		_world_health_bars.set_display_enabled(false)
 		_world_health_bars.clear_all()
+	if _behind_building_markers != null and is_instance_valid(_behind_building_markers):
+		_behind_building_markers.set_auto_process(false)
+		_behind_building_markers.set_display_enabled(false)
+		_behind_building_markers.clear_all()
 	if _garrison_aura_layer != null and is_instance_valid(_garrison_aura_layer):
 		_garrison_aura_layer.clear()
 	if _income_aura_layer != null and is_instance_valid(_income_aura_layer):
@@ -2068,6 +2195,7 @@ func _on_world_building_upgraded(building: Variant, _previous_id: StringName, _n
 # --- HUD state projection ----------------------------------------------------
 
 func _sync_initial_state() -> void:
+	_hud.begin_menu_batch()
 	_read_world_state()
 	_resources["food"] = int(_resources.get("food", 0))
 	_hud.update_resources(
@@ -2078,11 +2206,12 @@ func _sync_initial_state() -> void:
 	_sync_train_panel(true)
 	_sync_worker_panel(true)
 	_update_build_hint()
-	_sync_progression()
+	_sync_progression(true)
 	_sync_combat_log()
 	_refresh_rally_marker()
 	if _carry_indicators != null:
 		_carry_indicators.refresh()
+	_hud.end_menu_batch()
 	_configure_territory_visuals()
 	_refresh_minimap()
 	_refresh_relic_visuals()
@@ -2090,6 +2219,7 @@ func _sync_initial_state() -> void:
 
 
 func _refresh_hud(force_train_panel: bool) -> void:
+	_hud.begin_menu_batch()
 	_read_world_state()
 	_hud.update_resources(
 		int(_resources.wood), int(_resources.stone), int(_resources.gold), int(_resources.food)
@@ -2100,11 +2230,12 @@ func _refresh_hud(force_train_panel: bool) -> void:
 	_sync_train_panel(force_train_panel)
 	_sync_worker_panel(force_train_panel)
 	_update_build_hint()
-	_sync_progression()
+	_sync_progression(false)
 	_sync_combat_log()
 	_refresh_rally_marker()
 	if _carry_indicators != null:
 		_carry_indicators.refresh()
+	_hud.end_menu_batch()
 	_hud.refresh_territory_hud()
 	_refresh_minimap()
 	_refresh_relic_visuals()
@@ -2290,7 +2421,7 @@ func _refresh_rally_marker() -> void:
 	_rally_marker.hide_marker()
 
 
-func _sync_progression() -> void:
+func _sync_progression(force: bool = false) -> void:
 	if _hud == null:
 		return
 	var current_age: Variant = _world_call(&"get_current_age_definition", [LOCAL_PLAYER_ID])
@@ -2346,7 +2477,7 @@ func _sync_progression() -> void:
 		"advance_visible": next_age != null,
 		"host_building_id": StringName(str(age_host_raw)) if age_host_raw != null else &"",
 	})
-	_sync_research_snapshot(current_age_name, next_age_name, age_advancing, age_progress, age_remaining, cost_text, can_advance, block_text)
+	_sync_research_snapshot(current_age_name, next_age_name, age_advancing, age_progress, age_remaining, cost_text, can_advance, block_text, force)
 
 
 func _age_block_text(reason: StringName, next_age: Variant) -> String:
@@ -2410,7 +2541,8 @@ func _sync_research_snapshot(
 	age_remaining: float,
 	cost_text: String,
 	can_advance: bool,
-	age_block_text: String
+	age_block_text: String,
+	force: bool = false
 ) -> void:
 	var age_status: String = "Current age: %s" % current_age_name
 	if age_advancing:
@@ -2434,6 +2566,26 @@ func _sync_research_snapshot(
 	var active_progress: float = clampf(float(active_progress_raw), 0.0, 1.0) if (active_progress_raw is float or active_progress_raw is int) else 0.0
 	var active_remaining_raw: Variant = _world_call(&"get_research_remaining", [LOCAL_PLAYER_ID])
 	var active_remaining: float = maxf(float(active_remaining_raw), 0.0) if (active_remaining_raw is float or active_remaining_raw is int) else 0.0
+	var building_sig_parts: Array[String] = []
+	var buildings_raw: Variant = _world_call(&"get_buildings", [LOCAL_PLAYER_ID])
+	if buildings_raw is Array:
+		for raw_b: Variant in buildings_raw as Array:
+			if raw_b != null and (raw_b is Object) and is_instance_valid(raw_b as Object):
+				var b_obj: Object = raw_b as Object
+				var b_status: String = ""
+				if b_obj.has_method("is_constructed"):
+					b_status = "1" if bool(b_obj.call("is_constructed")) else "0"
+				var b_def: Variant = b_obj.get("definition")
+				var b_id: String = str(b_def.get("building_id")) if b_def != null and (b_def is Object) else "?"
+				building_sig_parts.append("%d:%s:%s" % [int(b_obj.get("entity_id")), b_id, b_status])
+	var research_sig: String = "%s|%s|%s|%s|%s|%s|%s|%s|%s" % [
+		age_status, str(tech_ids), str(researched), str(active_id),
+		"%.3f" % active_progress, "%.1f" % active_remaining,
+		str(_resources), str(_population), ",".join(building_sig_parts),
+	]
+	if not force and research_sig == _research_snapshot_signature:
+		return
+	_research_snapshot_signature = research_sig
 	var active_name: String = ""
 	var entries: Array[Dictionary] = []
 	for raw_tech_id: Variant in tech_ids:

@@ -92,7 +92,9 @@ static func execute(world: SkirmishWorld, slot: int, action: StringName, params:
 			)
 			return bool(repaired.get("ok", false))
 		&"plant_sapling":
-			var planted: Dictionary = world.request_plant_sapling(slot, params["position"] as Vector3)
+			var planted: Dictionary = world.request_plant_sapling(
+				slot, params["position"] as Vector3, params["worker_ids"] as Array[int]
+			)
 			return bool(planted.get("ok", false))
 		&"specialize_worker":
 			var specialized: Dictionary = world.request_specialize_worker(

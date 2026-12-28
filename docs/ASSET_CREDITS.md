@@ -4,7 +4,46 @@ This file records third-party assets and their licenses. Intake rules come from 
 
 ## Current status
 
-**No external or third-party assets have been imported into this project** (verified for the **Wars of Zurna 1.0.0 release** productization at committed baseline HEAD `b9aa354`, 2026-12-31; unchanged since baseline `f7dad3a`/`5aa0160`). There are no third-party models, textures, materials, animations, audio, fonts, or addons. All geometry and materials are procedural or primitive placeholders authored in-project as GDScript and Godot primitive meshes/materials; the committed `assets/` tree holds only self-authored SVG cursor icons (`assets/ui/cursors/`, 9 icons at `b9aa354`; active uncommitted UI worktree work may add further self-authored cursor SVGs such as embark/land, still project-authored with no external license). No attribution is required for anything currently in the repository. Procedural model count remains **126** (`test_content_models.gd` asserts 126 keys/display names/signatures; `content_gallery.gd` shows 126 exhibits in 5 sections across 10 rows). Legacy 1v1 duel removal in 1.0.0 deletes code/scenes/UI/tests, not third-party assets; no new asset intake is part of the 1.0.0 release commit.
+**External CC0 audio assets were imported on 2026-12-28** to replace the harsh
+procedural SFX beeps and synthetic music with curated free recordings. All
+imported audio is **CC0 1.0 Universal** (Kenney packs and OpenGameArt CC0
+uploads; no attribution legally required, credits recorded below and local
+license files kept under `assets/audio/licenses/`). Third-party models,
+textures, materials, animations, fonts and addons remain absent: all geometry
+and materials are still procedural/primitive placeholders authored in-project.
+The committed `assets/` tree holds self-authored SVG cursor/launcher icons plus
+the imported WAV/OGG audio under `assets/audio/{sfx,music,ambience}/`.
+Procedural model count remains **126** (`test_content_models.gd` asserts 126
+keys/display names/signatures; `content_gallery.gd` shows 126 exhibits in 5
+sections across 10 rows). `AudioCueService`, `MusicDirector` and
+`AmbienceDirector` load the sampled assets at runtime, enforce loop flags
+(music/ambience loops enabled, stings/cues non-looping), and keep the
+deterministic in-memory synthesis code as fallback when a sampled asset is
+missing or `AudioCueCatalog.set_sampled_assets_enabled(false)` is used.
+
+### Imported third-party audio (CC0 1.0)
+
+| Asset/package | Creator | Source URL | Download date | License | Files imported | Project modifications |
+|---|---|---|---|---|---|---|
+| RPG Audio | Kenney (Kenney Vleugels) | https://kenney.nl/assets/rpg-audio | 2026-12-28 | CC0 1.0 (`assets/audio/licenses/kenney_rpg_audio_LICENSE.txt`) | SFX excerpts from `handleCoins`, `handleCoins2`, `bookFlip1`, `bookOpen`, `beltHandle1`, `doorClose_2` | Trimmed/faded, 22050 Hz mono 16-bit PCM WAV, peak normalized 0.74 |
+| Interface Sounds | Kenney | https://kenney.nl/assets/interface-sounds | 2026-12-28 | CC0 1.0 (`assets/audio/licenses/kenney_interface_sounds_LICENSE.txt`) | SFX excerpts from `click_001/002`, `confirmation_001/002/004`, `select_002/004`, `pluck_001`, `glass_001/002`, `switch_003`, `back_002`, `bong_001`, `open_001/003/004`, `maximize_001/002`, `minimize_002`, `tick_001/002`, `error_004` | Trimmed/faded, 22050 Hz mono 16-bit PCM WAV, peak normalized 0.74 |
+| Impact Sounds | Kenney | https://kenney.nl/assets/impact-sounds | 2026-12-28 | CC0 1.0 (`assets/audio/licenses/kenney_impact_sounds_LICENSE.txt`) | SFX excerpts from `impactMetal_light_000`, `impactSoft_heavy_000`, `impactPlank_medium_000`, `impactMining_000`, `impactBell_heavy_000`, `impactWood_heavy_001/002` | Trimmed/faded, 22050 Hz mono 16-bit PCM WAV, peak normalized 0.74 |
+| Music Jingles (Pizzicato) | Kenney | https://kenney.nl/assets/music-jingles | 2026-12-28 | CC0 1.0 (`assets/audio/licenses/kenney_music_jingles_LICENSE.txt`) | `jingles_PIZZI01`, `jingles_PIZZI03`, `jingles_PIZZI07` excerpts used for research/age-up/hero-level/research stings | Trimmed/faded, WAV/OGG Vorbis re-encode |
+| Medieval: Market Day (loop) | Bobjt | https://opengameart.org/content/medieval-market-day | 2026-12-28 | CC0 1.0 (`assets/audio/licenses/OGA_CC0_SOURCES.md`) | `assets/audio/music/menu_theme.ogg` | 64 s loop with 1.2 s seam crossfade, OGG Vorbis q4 |
+| Medieval: Exploration | -Ryu- | https://opengameart.org/content/medieval-exploration | 2026-12-28 | CC0 1.0 | `assets/audio/music/match_calm.ogg` | 40 s loop with 1.5 s seam crossfade, OGG Vorbis q4 |
+| Medieval: Battle | SuperGamersGames | https://opengameart.org/content/medieval-battle | 2026-12-28 | CC0 1.0 | `assets/audio/music/match_combat.ogg` | 40 s loop with 1.5 s seam crossfade, OGG Vorbis q4 |
+| Medieval: Victory | RandomMind | https://opengameart.org/content/medieval-victory-theme | 2026-12-28 | CC0 1.0 | `assets/audio/music/victory_sting.ogg` | 4.2 s excerpt, 0.45 s fade-out, OGG Vorbis q4 |
+| Medieval: Defeat Theme | RandomMind | https://opengameart.org/content/medieval-defeat-theme | 2026-12-28 | CC0 1.0 | `assets/audio/music/defeat_sting.ogg` | 4.6 s excerpt, 0.5 s fade-out, OGG Vorbis q4 |
+| Medieval: Rejoicing (loop) | Bobjt | https://opengameart.org/content/medieval-rejoicing | 2026-12-28 | CC0 1.0 | `assets/audio/music/age_up_sting.ogg` | 3.4 s excerpt, 0.4 s fade-out, OGG Vorbis q4 |
+| Park Ambiences (birds / river) | Thimras | https://opengameart.org/content/park-ambiences | 2026-12-28 | CC0 1.0 | `assets/audio/ambience/wind_birds.ogg`, `water.ogg` | 16 s / 12 s loops with seam crossfade, OGG Vorbis q3 |
+| Fireplace Sound Loop | PagDev | https://opengameart.org/content/fireplace-sound-loop | 2026-12-28 | CC0 1.0 | `assets/audio/ambience/fire.ogg` | 10 s loop with 0.8 s seam crossfade, OGG Vorbis q3 |
+| Fire (short crackle excerpt) | AntumDeluge | https://opengameart.org/content/fire-crackling | 2026-12-28 | CC0 1.0 | `assets/audio/sfx/campfire_crackle.wav` | 0.14 s excerpt, 22050 Hz mono 16-bit PCM, normalized |
+
+Note: `https://pixabay.com/sound-effects/search/medieval/` was suggested by the
+user as a reference source, but automated access returned HTTP 403 (Cloudflare
+challenge) and its Content License was not verifiable from this environment; no
+Pixabay assets were imported. The CC0 Kenney/OpenGameArt assets above provide
+verified legal provenance instead.
 
 ### In-project placeholder assets (not third-party)
 
@@ -19,7 +58,7 @@ This file records third-party assets and their licenses. Intake rules come from 
 | Context-sensitive cursor icons | `assets/ui/cursors/{axe,pickaxe,sword,hammer,flag,not_allowed,basket,sack,hand}.svg` (+ `.import` sidecars) | Hand-authored in-project SVG paths shipped with the repository | Project-authored SVG; no external license |
 | Application/launcher icon (`config/icon`, Web icon export, Android launcher icon) | `assets/ui/icon.svg` (+ `.import` sidecar) | Hand-authored in-project SVG (gold shield + "Z" emblem on dark teal) added in the 2026-12-28 Web/Android working-tree wave | Project-authored SVG; no external license |
 | Animation & VFX | `scripts/presentation/animation/`, `scripts/presentation/effects/`, `scripts/presentation/fog/` | Procedural transform/pose animation, primitive VFX, burning/rubble/damage visuals, fog overlay shaders | Project-authored placeholder |
-| Synthesized audio cues | `scripts/presentation/audio/audio_cue_service.gd` | Deterministic `AudioStreamWAV` synthesis from fixed parameters at runtime | Project-authored; no audio files |
+| Audio cues / music / ambience | `assets/audio/`, `scripts/presentation/audio/` | Imported CC0 sampled WAV/OGG assets (see table above); deterministic in-memory synthesis kept as fallback | External CC0 1.0 (attribution not required; licenses kept in `assets/audio/licenses/`) + project-authored fallback |
 | HUDs, menus, overlays | `scenes/ui/*.tscn`, `scenes/menus/*.tscn`, `scenes/multiplayer/server_browser.tscn`, `scripts/presentation/{hud,skirmish,menus,ui}/` | Godot `Control` nodes, `StyleBoxFlat`, default theme/font, custom `_draw()` | Project-authored placeholder |
 
 All of these are expected to be replaced by consistent low-poly art later without changing gameplay APIs (`AGENTS.md` §13.6).

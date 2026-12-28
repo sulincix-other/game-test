@@ -1,8 +1,9 @@
 extends "res://tests/framework/test_case.gd"
-## MusicDirector + MusicTrackRenderer contract: track catalogue, deterministic
-## in-memory synthesis (peak-limited, click-free loops, fades on stings),
-## objective RMS/peak/band measurements, the menu/match/result state machine
-## with combat crossfades and one-shot stings, pause ducking, Music-bus
+## MusicDirector + MusicTrackRenderer contract: track catalogue, curated CC0
+## sampled OGG loading with runtime loop flags and deterministic synthesis
+## fallback (peak-limited, click-free loops, fades on stings), objective
+## RMS/peak/band measurements, the menu/match/result state machine with true
+## calm<->combat crossfade and one-shot stings, pause ducking, Music-bus
 ## routing with live GameSettings mute/volume, and headless lifecycle safety.
 
 var _owned: Array[Node] = []
@@ -14,6 +15,7 @@ func after_each() -> void:
 			node.queue_free()
 	_owned.clear()
 	_restore_volumes()
+	AudioCueCatalog.set_sampled_assets_enabled(true)
 	MusicDirector.clear_stream_cache()
 	ProceduralAudioSynth.clear_tables()
 	EventBus.reset()
@@ -61,13 +63,17 @@ func test_catalogue_specs_are_consistent() -> void:
 		assert_false(String(spec.get("display_name", "")).is_empty())
 		assert_false((spec.get("instrumentation", []) as Array).is_empty(), "%s lists instrumentation" % String(expected))
 		assert_false(String(spec.get("description", "")).is_empty())
+		var asset_path: String = str(spec.get("asset_path", ""))
+		assert_true(asset_path.begins_with("res://assets/audio/music/"), "%s uses a music asset path" % String(expected))
+		assert_true(FileAccess.file_exists(asset_path), "%s sampled asset file exists" % String(expected))
+		assert_true(ResourceLoader.exists(asset_path), "%s sampled asset resource imports" % String(expected))
 	var menu: Dictionary = MusicDirector.get_track_spec(MusicDirector.TRACK_MENU)
 	var calm: Dictionary = MusicDirector.get_track_spec(MusicDirector.TRACK_CALM)
 	var combat: Dictionary = MusicDirector.get_track_spec(MusicDirector.TRACK_COMBAT)
 	assert_true(bool(menu["loop"]) and bool(calm["loop"]) and bool(combat["loop"]), "music beds loop")
 	assert_true(MusicDirector.is_loop_track(MusicDirector.TRACK_MENU) and not MusicDirector.is_sting_track(MusicDirector.TRACK_MENU))
 	var menu_length: float = float(menu["length_seconds"])
-	assert_true(menu_length >= 20.0 and menu_length <= 40.0, "menu theme is 20-40 s (%.2f)" % menu_length)
+	assert_true(menu_length >= 20.0 and menu_length <= 90.0, "menu theme is a substantial loop (%.2f)" % menu_length)
 	for entry: Dictionary in [menu, calm, combat]:
 		var expected_length: float = float(entry["bars"]) * float(entry["beats_per_bar"]) * 60.0 / float(entry["tempo_bpm"])
 		assert_almost_eq(float(entry["length_seconds"]), expected_length, 0.001, "loop length matches tempo/bars")
@@ -91,16 +97,19 @@ func test_catalogue_specs_are_consistent() -> void:
 func test_synthesis_is_deterministic_per_seed() -> void:
 	var spec: Dictionary = MusicDirector.get_track_spec(MusicDirector.TRACK_CALM)
 	var seed_value: int = int(spec["seed"])
-	var cached: AudioStreamWAV = MusicDirector.get_stream(MusicDirector.TRACK_CALM)
+	var cached: AudioStreamWAV = MusicDirector.synthesize_track(MusicDirector.TRACK_CALM, seed_value)
 	var rebuilt: AudioStreamWAV = MusicDirector.synthesize_track(MusicDirector.TRACK_CALM, seed_value)
 	assert_eq(rebuilt.data, cached.data, "same track + seed reproduces identical PCM")
 	assert_eq(rebuilt.loop_end, cached.loop_end)
+	assert_eq(rebuilt.loop_mode, AudioStreamWAV.LOOP_FORWARD)
 	var reseeded: AudioStreamWAV = MusicDirector.synthesize_track(MusicDirector.TRACK_CALM, seed_value + 77)
 	assert_true(reseeded.data != cached.data, "a different seed changes the humanized velocities")
 	var reseeded_again: AudioStreamWAV = MusicDirector.synthesize_track(MusicDirector.TRACK_CALM, seed_value + 77)
 	assert_eq(reseeded_again.data, reseeded.data, "custom seeds are deterministic too")
 	var jingle: AudioStreamWAV = MusicDirector.synthesize_track(MusicDirector.TRACK_RESEARCH, 123)
-	assert_eq(jingle.data, MusicDirector.get_stream(MusicDirector.TRACK_RESEARCH).data, "fixed jingle is seed-independent")
+	var jingle_again: AudioStreamWAV = MusicDirector.synthesize_track(MusicDirector.TRACK_RESEARCH, 456)
+	assert_eq(jingle.data, jingle_again.data, "fixed jingle synthesis is seed-independent")
+	assert_eq(jingle.loop_mode, AudioStreamWAV.LOOP_DISABLED)
 	assert_less_equal(float(ProceduralAudioSynth.measure_stream(reseeded)["peak"]), ProceduralAudioSynth.PEAK_LIMIT + 0.001)
 	# Wavetable + noise tables are cached statically and reproducible.
 	ProceduralAudioSynth.clear_tables()
@@ -108,6 +117,32 @@ func test_synthesis_is_deterministic_per_seed() -> void:
 	ProceduralAudioSynth.clear_tables()
 	var table_b: PackedFloat32Array = ProceduralAudioSynth.get_wave_table(&"horn")
 	assert_eq(table_a, table_b, "wavetables rebuild identically")
+
+
+func test_fallback_synthesis_when_sampled_assets_disabled() -> void:
+	AudioCueCatalog.set_sampled_assets_enabled(false)
+	MusicDirector.clear_stream_cache()
+	for track_id: StringName in MusicDirector.get_track_ids():
+		var spec: Dictionary = MusicDirector.get_track_spec(track_id)
+		var raw_stream: AudioStream = MusicDirector.get_stream(track_id)
+		assert_true(raw_stream is AudioStreamWAV, "%s falls back to WAV synthesis" % String(track_id))
+		var stream: AudioStreamWAV = raw_stream as AudioStreamWAV
+		if stream == null:
+			continue
+		assert_true(stream.resource_path.is_empty(), "%s fallback is in memory" % String(track_id))
+		var looped: bool = bool(spec["loop"])
+		assert_eq(stream.loop_mode, AudioStreamWAV.LOOP_FORWARD if looped else AudioStreamWAV.LOOP_DISABLED, "%s fallback loop flag" % String(track_id))
+		var seed_value: int = int(spec["seed"])
+		var expected: AudioStreamWAV = MusicDirector.synthesize_track(track_id, seed_value)
+		assert_eq(stream.data, expected.data, "%s runtime fallback matches synthesize_track" % String(track_id))
+		assert_true(MusicDirector.get_stream(track_id) == stream, "%s fallback is cached" % String(track_id))
+		assert_eq(int(MusicDirector.measure_track(track_id).get("frames", -1)), stream.data.size() / 2)
+	AudioCueCatalog.set_sampled_assets_enabled(true)
+	MusicDirector.clear_stream_cache()
+	var restored: AudioStream = MusicDirector.get_stream(MusicDirector.TRACK_CALM)
+	assert_true(restored is AudioStreamOggVorbis, "re-enabling sampled assets restores OGG playback")
+	assert_eq(restored.resource_path, str(MusicDirector.get_track_spec(MusicDirector.TRACK_CALM)["asset_path"]))
+	assert_true((restored as AudioStreamOggVorbis).loop, "restored sampled loop keeps runtime loop flag")
 
 
 func test_menu_and_match_state_machine_crossfades() -> void:
@@ -157,11 +192,14 @@ func test_menu_and_match_state_machine_crossfades() -> void:
 	assert_almost_eq(director.get_combat_mix(), 0.5, 0.01, "halfway through the fade-in")
 	assert_greater(director.get_combat_gain(), 0.2)
 	assert_true(director.get_calm_gain() < calm_base, "calm layer steps back under combat")
+	assert_almost_eq(director.get_calm_gain(), calm_base * 0.5, 0.001, "true crossfade halves calm layer halfway through")
 	_assert_player_matches_gain(calm_player, director.get_calm_gain(), "calm under combat")
 	_assert_player_matches_gain(combat_player, director.get_combat_gain(), "combat")
 	director.advance(MusicDirector.COMBAT_FADE_IN_SECONDS)
 	assert_almost_eq(director.get_combat_mix(), 1.0, 0.0001, "combat layer fully faded in")
 	assert_almost_eq(director.get_combat_gain(), float(MusicDirector.LAYER_GAIN["combat"]), 0.001)
+	assert_almost_eq(director.get_calm_gain(), 0.0, 0.0001, "calm layer fully faded out at full combat mix")
+	_assert_player_matches_gain(calm_player, 0.0, "calm silent at full combat")
 	# Hold, then fade back out after the quiet period.
 	director.register_combat_event(1.0)
 	director.advance(MusicDirector.COMBAT_HOLD_SECONDS - 0.1)
@@ -191,42 +229,52 @@ func test_menu_and_match_state_machine_crossfades() -> void:
 
 func test_streams_format_determinism_and_measurements() -> void:
 	for track_id: StringName in MusicDirector.get_track_ids():
+		var label: String = String(track_id)
 		var spec: Dictionary = MusicDirector.get_track_spec(track_id)
-		var stream: AudioStreamWAV = MusicDirector.get_stream(track_id)
-		assert_not_null(stream, "stream for %s" % String(track_id))
+		var looped: bool = bool(spec["loop"])
+		var asset_path: String = str(spec["asset_path"])
+		var raw_stream: AudioStream = MusicDirector.get_stream(track_id)
+		assert_true(raw_stream is AudioStreamOggVorbis, "sampled OGG stream for %s" % label)
+		var ogg: AudioStreamOggVorbis = raw_stream as AudioStreamOggVorbis
+		if ogg != null:
+			assert_true(MusicDirector.get_stream(track_id) == ogg, "streams are cached per track")
+			assert_eq(ogg.resource_path, asset_path, "%s loads its sampled asset" % label)
+			assert_eq(ogg.loop, looped, "runtime loop flag for %s" % label)
+			assert_almost_eq(ogg.get_length(), float(spec["length_seconds"]), 0.01, "sampled duration for %s" % label)
+		var stream: AudioStreamWAV = MusicDirector.synthesize_track(track_id)
+		assert_not_null(stream, "fallback stream for %s" % label)
 		if stream == null:
 			continue
-		assert_true(MusicDirector.get_stream(track_id) == stream, "streams are cached per track")
 		assert_eq(stream.format, AudioStreamWAV.FORMAT_16_BITS)
-		assert_true(stream.mix_rate >= 22000 and stream.mix_rate <= 32000, "sample rate within 22-32 kHz")
+		assert_eq(stream.mix_rate, ProceduralAudioSynth.SAMPLE_RATE)
 		assert_false(stream.stereo, "mono PCM")
-		assert_true(stream.resource_path.is_empty(), "streams are synthesized in memory")
-		var looped: bool = bool(spec["loop"])
-		assert_eq(stream.loop_mode, AudioStreamWAV.LOOP_FORWARD if looped else AudioStreamWAV.LOOP_DISABLED, "loop mode for %s" % String(track_id))
+		assert_true(stream.resource_path.is_empty(), "fallback streams are synthesized in memory")
+		assert_eq(stream.loop_mode, AudioStreamWAV.LOOP_FORWARD if looped else AudioStreamWAV.LOOP_DISABLED, "fallback loop mode for %s" % label)
 		var frames: int = stream.data.size() / 2
 		assert_eq(frames, int(round(float(spec["length_seconds"]) * float(stream.mix_rate))), "frame count matches length")
 		if looped:
 			assert_eq(stream.loop_begin, 0)
 			assert_eq(stream.loop_end, frames, "loops span the whole buffer")
 		else:
+			assert_eq(stream.loop_begin, 0)
 			assert_eq(stream.loop_end, 0)
 		var metrics: Dictionary = ProceduralAudioSynth.measure_stream(stream)
-		assert_almost_eq(float(metrics["duration"]), float(spec["length_seconds"]), 0.001, "duration for %s" % String(track_id))
-		assert_true(float(metrics["peak"]) <= ProceduralAudioSynth.PEAK_LIMIT + 0.001, "%s peak %.4f <= limit" % [String(track_id), float(metrics["peak"])])
-		assert_true(float(metrics["peak"]) >= 0.65, "%s is normalized near the peak limit" % String(track_id))
-		assert_true(float(metrics["rms"]) > 0.05 and float(metrics["rms"]) < 0.4, "%s RMS %.4f is audible and unclipped" % [String(track_id), float(metrics["rms"])])
-		assert_eq(int(metrics["clipped"]), 0, "%s has no clipped samples" % String(track_id))
-		assert_true(absf(float(metrics["dc_offset"])) < 0.01, "%s has no DC bias" % String(track_id))
-		assert_less_equal(float(metrics["seam_step"]), float(metrics["max_step"]) + 0.0001, "%s seam step stays within normal sample steps" % String(track_id))
-		assert_less_equal(float(metrics["max_step"]), 0.6, "%s has no discontinuous click steps" % String(track_id))
+		assert_almost_eq(float(metrics["duration"]), float(spec["length_seconds"]), 0.001, "duration for %s" % label)
+		assert_true(float(metrics["peak"]) <= ProceduralAudioSynth.PEAK_LIMIT + 0.001, "%s peak %.4f <= limit" % [label, float(metrics["peak"])])
+		assert_true(float(metrics["peak"]) >= 0.65, "%s is normalized near the peak limit" % label)
+		assert_true(float(metrics["rms"]) > 0.05 and float(metrics["rms"]) < 0.4, "%s RMS %.4f is audible and unclipped" % [label, float(metrics["rms"])])
+		assert_eq(int(metrics["clipped"]), 0, "%s has no clipped samples" % label)
+		assert_true(absf(float(metrics["dc_offset"])) < 0.01, "%s has no DC bias" % label)
+		assert_less_equal(float(metrics["seam_step"]), float(metrics["max_step"]) + 0.0001, "%s seam step stays within normal sample steps" % label)
+		assert_less_equal(float(metrics["max_step"]), 0.6, "%s has no discontinuous click steps" % label)
 		for band: String in ["low_rms", "mid_rms", "high_rms"]:
-			assert_greater(float(metrics[band]), 0.01, "%s has %s energy" % [String(track_id), band])
+			assert_greater(float(metrics[band]), 0.01, "%s has %s energy" % [label, band])
 		if looped:
-			assert_true(float(metrics["seam_step"]) < 0.05, "%s loop seam is clean (%.4f)" % [String(track_id), float(metrics["seam_step"])])
+			assert_true(float(metrics["seam_step"]) < 0.05, "%s loop seam is clean (%.4f)" % [label, float(metrics["seam_step"])])
 		else:
-			assert_eq(metrics["first_sample"], 0.0, "%s starts at zero" % String(track_id))
-			assert_eq(metrics["last_sample"], 0.0, "%s ends at zero" % String(track_id))
-	# Spectral character checks from the band split.
+			assert_eq(metrics["first_sample"], 0.0, "%s starts at zero" % label)
+			assert_eq(metrics["last_sample"], 0.0, "%s ends at zero" % label)
+	# Spectral character checks from the synthesized fallback band split.
 	var victory: Dictionary = MusicDirector.measure_track(MusicDirector.TRACK_VICTORY)
 	assert_greater(float(victory["low_rms"]), 0.05, "victory has timpani/brass lows")
 	assert_greater(float(victory["mid_rms"]), 0.05, "victory has horn/string mids")
@@ -246,20 +294,28 @@ func test_stings_duck_beds_and_never_loop() -> void:
 	var combat_player: AudioStreamPlayer = director.get_layer_player(&"combat")
 	var sting_player: AudioStreamPlayer = director.get_layer_player(&"sting")
 	director.start_match_music()
-	director.register_combat_event(1.0)
+	director.register_combat_event(0.5)
 	director.advance(MusicDirector.COMBAT_FADE_IN_SECONDS)
-	assert_almost_eq(director.get_combat_mix(), 1.0, 0.0001)
+	assert_almost_eq(director.get_combat_mix(), 0.5, 0.0001, "partial combat intensity keeps both layers audible")
 	var calm_before: float = director.get_calm_gain()
+	var combat_before: float = director.get_combat_gain()
+	assert_greater(calm_before, 0.0, "calm layer is audible before ducking")
+	assert_greater(combat_before, 0.0, "combat layer is audible before ducking")
 	assert_true(director.play_sting(MusicDirector.TRACK_RESEARCH), "research jingle plays in MATCH")
 	assert_eq(director.get_mode(), MusicDirector.Mode.MATCH, "short jingles keep the match running")
 	assert_eq(director.get_active_sting(), MusicDirector.TRACK_RESEARCH)
 	assert_true(sting_player.playing)
 	assert_eq(sting_player.stream, MusicDirector.get_stream(MusicDirector.TRACK_RESEARCH))
-	assert_eq(sting_player.stream.loop_mode, AudioStreamWAV.LOOP_DISABLED, "jingles never loop")
+	assert_true(sting_player.stream is AudioStreamOggVorbis, "sting uses the sampled OGG asset")
+	assert_false((sting_player.stream as AudioStreamOggVorbis).loop, "jingles never loop")
+	assert_eq(sting_player.stream.resource_path, str(MusicDirector.get_track_spec(MusicDirector.TRACK_RESEARCH)["asset_path"]))
 	assert_almost_eq(director.get_bed_gain(), MusicDirector.STING_DUCK_GAIN, 0.0001, "beds duck instantly for a jingle")
 	assert_true(director.get_calm_gain() < calm_before, "calm bed is quieter under the jingle")
-	assert_greater(director.get_calm_gain(), 0.0, "beds keep playing softly under the jingle")
+	assert_greater(director.get_calm_gain(), 0.0, "calm bed keeps playing softly under the jingle")
+	assert_true(director.get_combat_gain() < combat_before, "combat bed is quieter under the jingle")
+	assert_almost_eq(director.get_combat_gain(), combat_before * MusicDirector.STING_DUCK_GAIN, 0.0001)
 	_assert_player_matches_gain(calm_player, director.get_calm_gain(), "calm under jingle")
+	_assert_player_matches_gain(combat_player, director.get_combat_gain(), "combat under jingle")
 	_assert_player_matches_gain(sting_player, float(MusicDirector.LAYER_GAIN["sting"]), "jingle")
 	var reseach_length: float = float(MusicDirector.get_track_spec(MusicDirector.TRACK_RESEARCH)["length_seconds"])
 	director.advance(reseach_length * 0.5)

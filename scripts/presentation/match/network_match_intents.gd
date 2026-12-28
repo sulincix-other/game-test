@@ -187,8 +187,8 @@ static func build_repair(worker_ids: Array, building_entity_id: int) -> Dictiona
 	}}
 
 
-static func build_plant_sapling(position: Vector3) -> Dictionary:
-	return {"action": &"plant_sapling", "params": {"position": position}}
+static func build_plant_sapling(worker_ids: Array, position: Vector3) -> Dictionary:
+	return {"action": &"plant_sapling", "params": {"worker_ids": _ids(worker_ids), "position": position}}
 
 
 static func build_specialize_worker(worker_entity_id: int, specialization_id: StringName) -> Dictionary:

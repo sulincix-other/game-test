@@ -15,13 +15,15 @@ func test_allowlist_contains_command_layer_actions() -> void:
 		assert_true(actions.has(action), "codec allowlists %s" % String(action))
 	assert_eq(actions.size(), 39, "33 previous actions + 5 cancel/repair lifecycle actions + plant_sapling")
 	var plant: Dictionary = SkirmishCommandCodec.sanitize(_req({
-		"action": "plant_sapling", "position": Vector3(4, 0, 5),
+		"action": "plant_sapling", "worker_ids": [7], "position": Vector3(4, 0, 5),
 	}))
 	assert_false(plant.is_empty(), "plant_sapling safe command sanitizes")
 	assert_eq(plant.get("action"), &"plant_sapling")
+	assert_eq(plant.get("worker_ids"), [7] as Array[int])
 	assert_eq(plant.get("position"), Vector3(4, 0, 5))
-	assert_true(SkirmishCommandCodec.sanitize(_req({"action": "plant_sapling", "position": Vector3(NAN, 0, 0)})).is_empty(), "non-finite plant position rejected")
-	assert_true(SkirmishCommandCodec.sanitize(_req({"action": "plant_sapling", "position": Vector3(4, 0, 5), "player_id": 1})).is_empty(), "forged identity rejected")
+	assert_true(SkirmishCommandCodec.sanitize(_req({"action": "plant_sapling", "position": Vector3(4, 0, 5)})).is_empty(), "plant_sapling requires worker_ids")
+	assert_true(SkirmishCommandCodec.sanitize(_req({"action": "plant_sapling", "worker_ids": [7], "position": Vector3(NAN, 0, 0)})).is_empty(), "non-finite plant position rejected")
+	assert_true(SkirmishCommandCodec.sanitize(_req({"action": "plant_sapling", "worker_ids": [7], "position": Vector3(4, 0, 5), "player_id": 1})).is_empty(), "forged identity rejected")
 
 
 func test_new_actions_sanitize_and_normalize_defaults() -> void:

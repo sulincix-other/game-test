@@ -1,6 +1,8 @@
 class_name SheepAnimator
 extends RefCounted
-## Deterministic procedural pose driver for the animated ewe + lamb sheep model.
+## Deterministic procedural pose driver for the animated single-sheep model
+## produced by [SheepModelBuilder] (optional legacy lamb pivots are supported
+## when present, but the shipped sheep model is one ewe with no lamb).
 ##
 ## Pure presentation: mutates only the cached model pivots of the visual root it
 ## was bound to (never entity transforms, health, orders or world state). All
@@ -9,14 +11,14 @@ extends RefCounted
 ##
 ## Modes:
 ## - &"graze" (default idle): head lowered to the grass with a nibble bob,
-##   periodic lift + look left/right, ear flicks, tail swish, breathing, lamb idle.
+##   periodic lift + look left/right, ear flicks, tail swish, breathing.
 ## - &"walk": diagonal leg swings (FL+BR vs FR+BL, +-28 deg), body bounce/roll,
-##   head raised forward, tail bounce, lamb trot.
+##   head raised forward, tail bounce.
 ## - &"alert" (struck / hurt): head high, tense stance, slight shiver, no graze.
 ## - &"flee" (bolting from a threat): fast diagonal leg swings, body pitched
-##   forward with head high and tail up, lamb bounding alongside.
-## - &"carried": ewe tilted across the carrier's shoulders, legs tucked and
-##   dangling, gentle sway/bounce; the lamb tucks away.
+##   forward with head high and tail up.
+## - &"carried": sheep tilted across the carrier's shoulders, legs tucked and
+##   dangling, gentle sway/bounce.
 ## - &"carcass" and any unknown mode: rest pose (all pivots at authored base).
 ##
 ## Poses are smoothed per channel with a bounded exponential blend so mode
@@ -52,6 +54,8 @@ const META_BASE_SCALE: StringName = &"sheep_base_scale"
 const REQUIRED_PIVOTS: Array[String] = [
 	"Ewe", "EweBody", "NeckPivot", "TailPivot",
 	"LegFL", "LegFR", "LegBL", "LegBR",
+]
+const OPTIONAL_LAMB_PIVOTS: Array[String] = [
 	"Lamb", "LambBody", "LambNeckPivot",
 	"LambLegFL", "LambLegFR", "LambLegBL", "LambLegBR",
 ]
@@ -168,26 +172,46 @@ func bind(visual_root: Node3D, seed_value: int) -> bool:
 	_leg_fr = pivots[5]
 	_leg_bl = pivots[6]
 	_leg_br = pivots[7]
-	_lamb = pivots[8]
-	_lamb_body = pivots[9]
-	_lamb_neck = pivots[10]
-	_lamb_leg_fl = pivots[11]
-	_lamb_leg_fr = pivots[12]
-	_lamb_leg_bl = pivots[13]
-	_lamb_leg_br = pivots[14]
 	_ear_l = visual_root.find_child("EarL", true, false) as Node3D
 	_ear_r = visual_root.find_child("EarR", true, false) as Node3D
-	_lamb_ear_l = visual_root.find_child("LambEarL", true, false) as Node3D
-	_lamb_ear_r = visual_root.find_child("LambEarR", true, false) as Node3D
+	# The shipped model is a single sheep with no lamb. Bind optional lamb
+	# pivots only when a legacy model provides the complete lamb rig.
+	var optional_pivots: Array[Node3D] = []
+	for pivot_name: String in OPTIONAL_LAMB_PIVOTS:
+		var found: Node3D = visual_root.find_child(pivot_name, true, false) as Node3D
+		if found == null or not is_instance_valid(found):
+			optional_pivots.clear()
+			break
+		optional_pivots.append(found)
+	if optional_pivots.size() == OPTIONAL_LAMB_PIVOTS.size():
+		_lamb = optional_pivots[0]
+		_lamb_body = optional_pivots[1]
+		_lamb_neck = optional_pivots[2]
+		_lamb_leg_fl = optional_pivots[3]
+		_lamb_leg_fr = optional_pivots[4]
+		_lamb_leg_bl = optional_pivots[5]
+		_lamb_leg_br = optional_pivots[6]
+		_lamb_ear_l = visual_root.find_child("LambEarL", true, false) as Node3D
+		_lamb_ear_r = visual_root.find_child("LambEarR", true, false) as Node3D
+		_lamb_base_pos = _authored_position(_lamb)
+		_lamb_base_scale = _authored_scale(_lamb)
+		_lamb_body_base_pos = _authored_position(_lamb_body)
+		_lamb_body_base_scale = _authored_scale(_lamb_body)
+		_lamb_neck_base_pos = _authored_position(_lamb_neck)
+	else:
+		_lamb = null
+		_lamb_body = null
+		_lamb_neck = null
+		_lamb_leg_fl = null
+		_lamb_leg_fr = null
+		_lamb_leg_bl = null
+		_lamb_leg_br = null
+		_lamb_ear_l = null
+		_lamb_ear_r = null
 	_ewe_base_pos = _authored_position(_ewe)
 	_ewe_body_base_pos = _authored_position(_ewe_body)
 	_ewe_body_base_scale = _authored_scale(_ewe_body)
 	_neck_base_pos = _authored_position(_neck)
-	_lamb_base_pos = _authored_position(_lamb)
-	_lamb_base_scale = _authored_scale(_lamb)
-	_lamb_body_base_pos = _authored_position(_lamb_body)
-	_lamb_body_base_scale = _authored_scale(_lamb_body)
-	_lamb_neck_base_pos = _authored_position(_lamb_neck)
 	_bound = true
 	_seed = seed_value
 	var seed_unit: float = fposmod(float(abs(seed_value)) * 0.6180339887, 1.0)
@@ -223,7 +247,8 @@ func reset_pose() -> void:
 	if not _bound or not _refs_valid():
 		return
 	_apply_pose()
-	_lamb.visible = true
+	if _lamb_valid():
+		_lamb.visible = true
 
 
 ## Test/diagnostics helper: current smoothed pose channels and pivot angles.
@@ -297,6 +322,19 @@ func _write_targets(mode: StringName, moving: bool, speed_ratio: float, step: fl
 		_:
 			# Carcass and unknown modes rest at the authored base pose.
 			pass
+	if not _lamb_valid():
+		_tg[C_LAMB_HOP] = 0.0
+		_tg[C_LAMB_ROLL] = 0.0
+		_tg[C_LAMB_BOB] = 0.0
+		_tg[C_LAMB_NECK_PITCH] = 0.0
+		_tg[C_LAMB_NECK_YAW] = 0.0
+		_tg[C_LAMB_LEG_FL] = 0.0
+		_tg[C_LAMB_LEG_FR] = 0.0
+		_tg[C_LAMB_LEG_BL] = 0.0
+		_tg[C_LAMB_LEG_BR] = 0.0
+		_tg[C_LAMB_EAR_L] = 0.0
+		_tg[C_LAMB_EAR_R] = 0.0
+		_tg[C_LAMB_PRESENCE] = 0.0
 
 
 func _write_graze_targets() -> void:
@@ -500,7 +538,7 @@ func _restore_channels() -> void:
 		_ch[index] = 0.0
 	_ch[C_BREATH] = 1.0
 	_ch[C_LAMB_BREATH] = 1.0
-	_ch[C_LAMB_PRESENCE] = 1.0
+	_ch[C_LAMB_PRESENCE] = 0.0
 
 
 func _restore_targets() -> void:
@@ -508,7 +546,7 @@ func _restore_targets() -> void:
 		_tg[index] = 0.0
 	_tg[C_BREATH] = 1.0
 	_tg[C_LAMB_BREATH] = 1.0
-	_tg[C_LAMB_PRESENCE] = 1.0
+	_tg[C_LAMB_PRESENCE] = 0.0
 
 
 func _apply_pose() -> void:
@@ -529,24 +567,37 @@ func _apply_pose() -> void:
 		_ear_l.rotation = Vector3(0.0, 0.0, _ch[C_EAR_L])
 	if _ear_r != null:
 		_ear_r.rotation = Vector3(0.0, 0.0, _ch[C_EAR_R])
-	var presence: float = maxf(_ch[C_LAMB_PRESENCE], 0.0)
-	_lamb.visible = presence > LAMB_HIDE_VISIBLE_EPSILON
-	_lamb.scale = _lamb_base_scale * maxf(presence, 0.001)
-	_lamb.position = Vector3(_lamb_base_pos.x, _lamb_base_pos.y + _ch[C_LAMB_HOP], _lamb_base_pos.z)
-	_lamb.rotation = Vector3(0.0, 0.0, _ch[C_LAMB_ROLL])
-	_lamb_body.position = Vector3(_lamb_body_base_pos.x, _lamb_body_base_pos.y + _ch[C_LAMB_BOB], _lamb_body_base_pos.z)
-	var lamb_breath: float = _ch[C_LAMB_BREATH]
-	_lamb_body.scale = _lamb_body_base_scale * Vector3(lamb_breath, 1.0 + (lamb_breath - 1.0) * 0.8, lamb_breath)
-	_lamb_neck.position = _lamb_neck_base_pos
-	_lamb_neck.rotation = Vector3(_ch[C_LAMB_NECK_PITCH], _ch[C_LAMB_NECK_YAW], 0.0)
-	_lamb_leg_fl.rotation = Vector3(_ch[C_LAMB_LEG_FL], 0.0, 0.0)
-	_lamb_leg_fr.rotation = Vector3(_ch[C_LAMB_LEG_FR], 0.0, 0.0)
-	_lamb_leg_bl.rotation = Vector3(_ch[C_LAMB_LEG_BL], 0.0, 0.0)
-	_lamb_leg_br.rotation = Vector3(_ch[C_LAMB_LEG_BR], 0.0, 0.0)
-	if _lamb_ear_l != null:
-		_lamb_ear_l.rotation = Vector3(0.0, 0.0, _ch[C_LAMB_EAR_L])
-	if _lamb_ear_r != null:
-		_lamb_ear_r.rotation = Vector3(0.0, 0.0, _ch[C_LAMB_EAR_R])
+	if _lamb_valid():
+		var presence: float = maxf(_ch[C_LAMB_PRESENCE], 0.0)
+		_lamb.visible = presence > LAMB_HIDE_VISIBLE_EPSILON
+		_lamb.scale = _lamb_base_scale * maxf(presence, 0.001)
+		_lamb.position = Vector3(_lamb_base_pos.x, _lamb_base_pos.y + _ch[C_LAMB_HOP], _lamb_base_pos.z)
+		_lamb.rotation = Vector3(0.0, 0.0, _ch[C_LAMB_ROLL])
+		_lamb_body.position = Vector3(_lamb_body_base_pos.x, _lamb_body_base_pos.y + _ch[C_LAMB_BOB], _lamb_body_base_pos.z)
+		var lamb_breath: float = _ch[C_LAMB_BREATH]
+		_lamb_body.scale = _lamb_body_base_scale * Vector3(lamb_breath, 1.0 + (lamb_breath - 1.0) * 0.8, lamb_breath)
+		_lamb_neck.position = _lamb_neck_base_pos
+		_lamb_neck.rotation = Vector3(_ch[C_LAMB_NECK_PITCH], _ch[C_LAMB_NECK_YAW], 0.0)
+		_lamb_leg_fl.rotation = Vector3(_ch[C_LAMB_LEG_FL], 0.0, 0.0)
+		_lamb_leg_fr.rotation = Vector3(_ch[C_LAMB_LEG_FR], 0.0, 0.0)
+		_lamb_leg_bl.rotation = Vector3(_ch[C_LAMB_LEG_BL], 0.0, 0.0)
+		_lamb_leg_br.rotation = Vector3(_ch[C_LAMB_LEG_BR], 0.0, 0.0)
+		if _lamb_ear_l != null:
+			_lamb_ear_l.rotation = Vector3(0.0, 0.0, _ch[C_LAMB_EAR_L])
+		if _lamb_ear_r != null:
+			_lamb_ear_r.rotation = Vector3(0.0, 0.0, _ch[C_LAMB_EAR_R])
+
+
+func _lamb_valid() -> bool:
+	return (
+		_lamb != null and is_instance_valid(_lamb)
+		and _lamb_body != null and is_instance_valid(_lamb_body)
+		and _lamb_neck != null and is_instance_valid(_lamb_neck)
+		and _lamb_leg_fl != null and is_instance_valid(_lamb_leg_fl)
+		and _lamb_leg_fr != null and is_instance_valid(_lamb_leg_fr)
+		and _lamb_leg_bl != null and is_instance_valid(_lamb_leg_bl)
+		and _lamb_leg_br != null and is_instance_valid(_lamb_leg_br)
+	)
 
 
 func _refs_valid() -> bool:
@@ -559,13 +610,6 @@ func _refs_valid() -> bool:
 		and _leg_fr != null and is_instance_valid(_leg_fr)
 		and _leg_bl != null and is_instance_valid(_leg_bl)
 		and _leg_br != null and is_instance_valid(_leg_br)
-		and _lamb != null and is_instance_valid(_lamb)
-		and _lamb_body != null and is_instance_valid(_lamb_body)
-		and _lamb_neck != null and is_instance_valid(_lamb_neck)
-		and _lamb_leg_fl != null and is_instance_valid(_lamb_leg_fl)
-		and _lamb_leg_fr != null and is_instance_valid(_lamb_leg_fr)
-		and _lamb_leg_bl != null and is_instance_valid(_lamb_leg_bl)
-		and _lamb_leg_br != null and is_instance_valid(_lamb_leg_br)
 	)
 
 

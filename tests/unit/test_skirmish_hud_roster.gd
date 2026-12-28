@@ -334,7 +334,7 @@ func test_train_roster_filters_foreign_nation_and_dims_blocked_tiles() -> void:
 	hud.update_training_queue([{"unit_id": &"unit.swordsman", "is_drill": false}], 0.5)
 	await wait_physics_frames(1)
 	swordsman_button = hud.get_train_button(&"unit.swordsman")
-	assert_true(swordsman_button.disabled, "in-progress unit tile locked while training")
+	assert_false(swordsman_button.disabled, "in-progress unit tile stays clickable to queue another")
 	assert_almost_eq(swordsman_button.modulate.r, 1.0, 0.01, "active tile stays bright (distinct from dim)")
 	var mini_bar: ProgressBar = swordsman_button.get_node_or_null(^"MiniBar") as ProgressBar
 	assert_true(mini_bar != null and mini_bar.visible, "active train tile shows progress bar")

@@ -50,6 +50,14 @@ const SEARCH_RADII: Array[float] = [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 15.0, 1
 const SEARCH_ANGLES: int = 16
 
 
+## Capturable site count for a map's player capacity: half the player count,
+## rounded down with a floor of one (2 -> 1, 4 -> 2, 6 -> 3, 8 -> 4).
+static func site_count_for_player_capacity(player_capacity: int) -> int:
+	if player_capacity <= 1:
+		return 1
+	return maxi(1, int(float(player_capacity) * 0.5))
+
+
 ## Minimum allowed distance between two placed sites for [param bounds]:
 ## max(0.40 x shorter edge, 28 m). Deterministic and independent of spawns.
 static func min_site_spacing(bounds: Rect2) -> float:

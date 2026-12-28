@@ -1,6 +1,6 @@
 class_name MenuMusicController
 extends Node
-## Drop-in host for the procedural main-menu theme.
+## Drop-in host for the main-menu theme (sampled CC0 OGG loop with synthesized fallback).
 ##
 ## Add one as a child of any menu scene (main menu, nation select, server
 ## browser) and it creates a [MusicDirector], starts the looping menu theme on

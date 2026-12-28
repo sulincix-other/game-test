@@ -31,9 +31,9 @@ func _state(owner_team: int = 0) -> Dictionary:
 
 func test_registry_definitions_are_valid_and_unique() -> void:
 	var definitions: Array[CaptureSiteDefinition] = CaptureSiteRegistry.get_definitions()
-	assert_eq(definitions.size(), 3, "three authored capture sites")
+	assert_eq(definitions.size(), 4, "four authored capture sites")
 	assert_eq(CaptureSiteRegistry.validate_all(), PackedStringArray(), "all registered sites validate")
-	assert_eq(CaptureSiteRegistry.get_site_ids().size(), 3)
+	assert_eq(CaptureSiteRegistry.get_site_ids().size(), 4)
 	var ids: Array[StringName] = []
 	for definition: CaptureSiteDefinition in definitions:
 		assert_false(ids.has(definition.site_id), "unique id %s" % String(definition.site_id))
@@ -42,6 +42,7 @@ func test_registry_definitions_are_valid_and_unique() -> void:
 		assert_true(definition.capture_radius >= 4.0 and definition.capture_radius <= 5.5, "radius 4-5 m band")
 		assert_true(definition.capture_seconds >= 8.0 and definition.capture_seconds <= 12.0, "capture 8-12 s band")
 	assert_not_null(CaptureSiteRegistry.get_definition(&"site.crossroads"))
+	assert_not_null(CaptureSiteRegistry.get_definition(&"site.gold_pass"))
 	assert_null(CaptureSiteRegistry.get_definition(&"site.missing"))
 	var bad := _def({"capture_seconds": 0.0, "contested_policy": &"nope", "max_capturers": 0})
 	assert_true(bad.validate().size() >= 3, "invalid definition reports errors")
@@ -221,24 +222,27 @@ func test_clock_advances_without_time_limit_or_warning() -> void:
 	assert_almost_eq(float(much_later["elapsed_seconds"]), 50045.0, EPS)
 
 
-func test_score_target_win_and_tie_enters_sudden_death() -> void:
+func test_score_target_never_ends_match_and_has_no_sudden_death() -> void:
 	var win: Dictionary = TerritoryVictoryRules.step(
-		_clock(100.0, 50.0), {1: 55.0, 2: 20.0}, [1, 2], [], 1.0
+		_clock(100.0, 50.0), {1: 55.0, 2: 20.0}, [1, 2], [] as Array[int], 1.0
 	)
-	assert_true(bool(win["finished"]))
-	assert_eq(int(win["winner_team_id"]), 1)
-	assert_eq(win["reason"], TerritoryVictoryRules.REASON_SCORE_TARGET)
+	assert_false(bool(win["finished"]), "reaching the score target never ends a match")
+	assert_eq(int(win["winner_team_id"]), 0)
+	assert_eq(win["reason"], &"")
+	assert_false(bool(win["sudden_death"]))
 	var tie: Dictionary = TerritoryVictoryRules.step(
-		_clock(100.0, 50.0), {1: 50.0, 2: 50.0}, [1, 2], [], 1.0
+		_clock(100.0, 50.0), {1: 50.0, 2: 50.0}, [1, 2], [] as Array[int], 1.0
 	)
-	assert_false(bool(tie["finished"]), "tied target enters sudden death without winner")
-	assert_true(bool(tie["sudden_death"]))
-	assert_almost_eq(TerritoryVictoryRules.time_remaining(tie), 0.0, EPS, "clock no longer counts down")
-	# Eliminated teams cannot win: only team 2 is eligible even though team 1 has more score.
-	var elim: Dictionary = TerritoryVictoryRules.step(
-		_clock(100.0, 50.0), {1: 90.0, 2: 10.0}, [2], [], 1.0
+	assert_false(bool(tie["finished"]), "tied target stays live")
+	assert_false(bool(tie["sudden_death"]), "no sudden death state")
+	assert_almost_eq(TerritoryVictoryRules.time_remaining(tie), 0.0, EPS)
+	var capture: Dictionary = TerritoryVictoryRules.step(
+		tie, {1: 500.0, 2: 500.0}, [1, 2], [1, 2] as Array[int], 100.0
 	)
-	assert_false(bool(elim["finished"]), "eliminated team is ignored for score target")
+	assert_false(bool(capture["finished"]), "captures never end the match")
+	assert_eq(capture["reason"], &"")
+	assert_almost_eq(float(capture["elapsed_seconds"]), 101.0, EPS, "clock still advances")
+	assert_false(bool(capture["sudden_death"]))
 
 
 func test_legacy_time_limit_option_is_ignored() -> void:
@@ -261,30 +265,28 @@ func test_legacy_time_limit_option_is_ignored() -> void:
 	assert_false(bool(extra["finished"]), "match stays live indefinitely while scores are below target")
 
 
-func test_sudden_death_first_score_lead_or_capture_wins_once() -> void:
-	var tie: Dictionary = TerritoryVictoryRules.step(
-		_clock(0.0, 7.0), {1: 7.0, 2: 7.0}, [1, 2], [], 10.0
+func test_score_leads_and_captures_never_finish_match() -> void:
+	var state: Dictionary = _clock(0.0, 7.0)
+	for tick: int in range(6):
+		state = TerritoryVictoryRules.step(
+			state, {1: 7.0 + float(tick), 2: 7.0 + float(tick) * 0.5},
+			[1, 2] as Array[int], [2] as Array[int], 10.0
+		)
+		assert_false(bool(state["finished"]), "score lead/capture never ends the match")
+		assert_false(bool(state["sudden_death"]), "no sudden death tiebreak")
+		assert_eq(int(state["winner_team_id"]), 0)
+		assert_eq(state["reason"], &"")
+	assert_almost_eq(float(state["elapsed_seconds"]), 60.0, EPS)
+	# Combat elimination is handled by SkirmishWorld, not territory clock rules.
+	var finished: Dictionary = state.duplicate(true)
+	finished["finished"] = true
+	finished["winner_team_id"] = 1
+	finished["reason"] = TerritoryVictoryRules.REASON_TOWN_CENTER_DESTROYED
+	var frozen: Dictionary = TerritoryVictoryRules.step(
+		finished, {1: 0.0, 2: 999.0}, [1, 2] as Array[int], [2] as Array[int], 10.0
 	)
-	assert_false(bool(tie["finished"]), "tied score target does not end")
-	assert_true(bool(tie["sudden_death"]), "tie at score target enters sudden death")
-	var lead: Dictionary = TerritoryVictoryRules.step(
-		tie, {1: 7.0, 2: 7.25}, [1, 2], [], 0.25
-	)
-	assert_true(bool(lead["finished"]), "first strict score lead wins in sudden death")
-	assert_eq(int(lead["winner_team_id"]), 2)
-	assert_eq(lead["reason"], TerritoryVictoryRules.REASON_SUDDEN_DEATH)
-	var capture: Dictionary = TerritoryVictoryRules.step(
-		tie, {1: 7.0, 2: 7.0}, [1, 2], [1], 0.25
-	)
-	assert_true(bool(capture["finished"]), "completed capture wins in sudden death")
-	assert_eq(int(capture["winner_team_id"]), 1)
-	assert_eq(capture["reason"], TerritoryVictoryRules.REASON_SUDDEN_DEATH)
-	# Finished state never re-resolves (single end).
-	var replay: Dictionary = TerritoryVictoryRules.step(
-		capture, {1: 0.0, 2: 999.0}, [1, 2], [2], 10.0
-	)
-	assert_eq(int(replay["winner_team_id"]), 1, "finished state is frozen")
-	assert_eq(replay["reason"], TerritoryVictoryRules.REASON_SUDDEN_DEATH)
+	assert_eq(int(frozen["winner_team_id"]), 1, "finished state is frozen")
+	assert_almost_eq(float(frozen["elapsed_seconds"]), 60.0, EPS, "clock stops after finish")
 
 
 func test_option_sanitizers_and_top_teams_edges() -> void:
@@ -303,6 +305,14 @@ func test_option_sanitizers_and_top_teams_edges() -> void:
 	assert_false(bool(zero["finished"]), "no eligible teams is a safe no-op")
 	var bad_delta: Dictionary = TerritoryVictoryRules.step(_clock(), {1: 99.0}, [1] as Array[int], [] as Array[int], NAN)
 	assert_false(bool(bad_delta["finished"]), "invalid delta ignored")
+
+
+func test_site_count_is_half_map_player_capacity() -> void:
+	assert_eq(TerritoryPlacement.site_count_for_player_capacity(2), 1, "2-player map -> 1 site")
+	assert_eq(TerritoryPlacement.site_count_for_player_capacity(4), 2, "4-player map -> 2 sites")
+	assert_eq(TerritoryPlacement.site_count_for_player_capacity(6), 3, "6-player map -> 3 sites")
+	assert_eq(TerritoryPlacement.site_count_for_player_capacity(8), 4, "8-player map -> 4 sites")
+	assert_eq(TerritoryPlacement.site_count_for_player_capacity(0), 1, "invalid capacity floors at 1")
 
 
 func test_placement_derives_anchors_and_skips_water_deterministically() -> void:

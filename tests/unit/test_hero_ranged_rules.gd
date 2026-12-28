@@ -55,6 +55,7 @@ func test_archetype_tuning_matches_weapon_fantasy_and_keeps_melee() -> void:
 	var knight: HeroDefinition = load(KNIGHT_PATH) as HeroDefinition
 	assert_almost_eq(knight.attack_damage, 18.0, 0.001, "knight melee damage unchanged")
 	assert_almost_eq(knight.attack_range, 1.9, 0.001, "knight melee range unchanged")
+	assert_almost_eq(knight.ranged_damage, 34.0, 0.001, "knight ranged damage buffed by ~30%")
 	assert_eq(knight.ranged_projectile_kind, &"bolt", "knight uses a heavy crossbow bolt")
 	var huntmaster: HeroDefinition = load("res://data/heroes/thornwood_huntmaster.tres") as HeroDefinition
 	assert_eq(huntmaster.ranged_projectile_kind, &"arrow", "huntmaster uses a longbow arrow")
@@ -70,6 +71,9 @@ func test_archetype_tuning_matches_weapon_fantasy_and_keeps_melee() -> void:
 	var dawnmarshal: HeroDefinition = load("res://data/heroes/aurelith_dawnmarshal.tres") as HeroDefinition
 	assert_eq(dawnmarshal.ranged_projectile_kind, &"javelin", "dawnmarshal hurls javelins")
 	assert_eq(dawnmarshal.damage_type, &"magic", "dawnmarshal melee damage school unchanged")
+	assert_almost_eq(dawnmarshal.ranged_damage, 25.0, 0.001, "ranged damage buff")
+	assert_almost_eq(huntmaster.ranged_damage, 31.0, 0.001, "huntmaster ranged damage buff")
+	assert_greater(huntmaster.ranged_damage, huntmaster.attack_damage, "ranged attack outdamages huntmaster melee")
 
 
 func test_validation_rejects_bad_ranged_profile() -> void:

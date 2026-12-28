@@ -1,9 +1,17 @@
 # Audio Polish (Rev 28, scorecard #21)
 
+> **Current (2026-12-28 sampled CC0 asset update):** Runtime playback now
+> prefers curated CC0 WAV/OGG assets under `assets/audio/`
+> (`docs/ASSET_CREDITS.md`). The procedural streams described below remain as
+> the deterministic synthesized fallback (asset missing or
+> `AudioCueCatalog.set_sampled_assets_enabled(false)`) and are still validated
+> for waveform cleanliness. Audio tests verify sampled asset paths/formats/
+> loop flags at runtime alongside the fallback synthesis measurements.
+
 Follow-up to `audio_music.md`: objective waveform verification, full
 event→cue matrix with rate limiting, positional world audio, network-match
-audio parity, and pause/result duck auditing. All audio remains procedural
-(in-memory `AudioStreamWAV`, no external assets, headless-safe).
+audio parity, and pause/result duck auditing. Audio is headless-safe and
+prefers sampled CC0 assets with deterministic in-memory fallback.
 
 Owned files touched:
 

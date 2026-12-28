@@ -1,7 +1,8 @@
 extends "res://tests/framework/test_case.gd"
 ## Focused pure-rule tests for unlimited matches (no time limit): elapsed time
-## is tracked for duration only; score target + sudden death decide territory
-## victory; legacy time-limit values are coerced to the 0.0 sentinel.
+## is tracked for duration only; territory score/captures never decide victory
+## (combat-only elimination); legacy time-limit values are coerced to the 0.0
+## sentinel.
 
 const EPS: float = 0.0001
 
@@ -39,33 +40,24 @@ func test_elapsed_tracks_indefinitely_without_warning_or_finish() -> void:
 	assert_almost_eq(TerritoryVictoryRules.time_remaining(state), 0.0, EPS)
 
 
-func test_score_target_win_tie_and_sudden_death_only() -> void:
+func test_territory_score_and_captures_never_finish_match() -> void:
 	var state: Dictionary = TerritoryVictoryRules.make_state(60.0, 100.0)
 	var below: Dictionary = TerritoryVictoryRules.step(state, {1: 99.0, 2: 99.0}, [1, 2] as Array[int], [] as Array[int], 1000.0)
 	assert_false(bool(below["finished"]), "tie below target stays live even after old limit")
 	assert_false(bool(below["sudden_death"]), "no timer tiebreak")
-	var win: Dictionary = TerritoryVictoryRules.step(below, {1: 100.0, 2: 20.0}, [1, 2] as Array[int], [] as Array[int], 1.0)
-	assert_true(bool(win["finished"]))
-	assert_eq(int(win["winner_team_id"]), 1)
-	assert_eq(win["reason"], TerritoryVictoryRules.REASON_SCORE_TARGET)
+	var over: Dictionary = TerritoryVictoryRules.step(below, {1: 500.0, 2: 20.0}, [1, 2] as Array[int], [] as Array[int], 1.0)
+	assert_false(bool(over["finished"]), "reaching score target never ends a match")
+	assert_eq(int(over["winner_team_id"]), 0)
+	assert_eq(over["reason"], &"")
+	assert_false(bool(over["sudden_death"]))
 	var tie: Dictionary = TerritoryVictoryRules.step(state, {1: 100.0, 2: 100.0}, [1, 2] as Array[int], [] as Array[int], 1.0)
-	assert_false(bool(tie["finished"]), "tied target does not finish")
-	assert_true(bool(tie["sudden_death"]), "tie at score target enters sudden death")
-	var idle: Dictionary = TerritoryVictoryRules.step(tie, {1: 100.0, 2: 100.0}, [1, 2] as Array[int], [] as Array[int], 7200.0)
-	assert_false(bool(idle["finished"]), "sudden death tie never ends on elapsed time")
-	assert_true(bool(idle["sudden_death"]))
-	var capture: Dictionary = TerritoryVictoryRules.step(idle, {1: 100.0, 2: 100.0}, [1, 2] as Array[int], [2] as Array[int], 0.1)
-	assert_true(bool(capture["finished"]))
-	assert_eq(int(capture["winner_team_id"]), 2)
-	assert_eq(capture["reason"], TerritoryVictoryRules.REASON_SUDDEN_DEATH)
-	var lead: Dictionary = TerritoryVictoryRules.step(idle, {1: 100.0, 2: 101.0}, [1, 2] as Array[int], [] as Array[int], 0.1)
-	assert_true(bool(lead["finished"]), "strict lead wins in sudden death")
-	assert_eq(int(lead["winner_team_id"]), 2)
-	assert_eq(lead["reason"], TerritoryVictoryRules.REASON_SUDDEN_DEATH)
-	var frozen: Dictionary = TerritoryVictoryRules.step(lead, {1: 999.0, 2: 0.0}, [1, 2] as Array[int], [1] as Array[int], 10.0)
-	assert_eq(int(frozen["winner_team_id"]), 2, "finished state never re-resolves")
-	assert_eq(frozen["reason"], TerritoryVictoryRules.REASON_SUDDEN_DEATH)
-	assert_false(frozen["reason"] == TerritoryVictoryRules.REASON_TIME_LIMIT, "no live time_limit reason")
+	assert_false(bool(tie["finished"]), "tied target stays live")
+	assert_false(bool(tie["sudden_death"]), "no sudden death tiebreak")
+	var capture: Dictionary = TerritoryVictoryRules.step(tie, {1: 100.0, 2: 100.0}, [1, 2] as Array[int], [2] as Array[int], 7200.0)
+	assert_false(bool(capture["finished"]), "captures and long elapsed time never finish")
+	assert_eq(int(capture["winner_team_id"]), 0)
+	assert_eq(capture["reason"], &"")
+	assert_false(capture["reason"] == TerritoryVictoryRules.REASON_TIME_LIMIT, "no live time_limit reason")
 
 
 func test_empty_state_and_invalid_delta_compat_keys() -> void:

@@ -25,7 +25,7 @@ Wars of Zurna is a competitive hybrid **RTS + hero action** game: build a settle
 
 ## Controls & systems summary
 
-Camera WASD/edge/middle-drag/wheel/Q-E; select LMB/drag/Shift; command RMB; stop `X`; attack-move `R`; patrol `P`; Shift queue; formations via Orders tab; control groups 1–5; build menu `B`; cancel/pause `Esc`; idle worker `.`; all army Ctrl+A/F2; stance `V`; garrison alarm `G`; hero mode `T`; hero move WASD/Shift sprint/RMB aim/LMB attack; hero skills 1–4 in hero mode; combat log `L`; Help `F1`; HUD `H`/F10; restart/rematch Enter on overlay. Human-readable inputs are remappable via Settings → Controls; UI clicks/overlays never leak into world commands. See README controls table for full details and network/legacy notes.
+Camera WASD/edge/middle-drag/wheel (fixed yaw; Q/E rotation removed); select LMB/drag/Shift; command RMB; stop `X`; attack-move `R`; patrol `P`; Shift queue; formations via Orders tab; control groups 1–5; build menu `B`; cancel/pause `Esc`; idle worker `.`; all army Ctrl+A/F2; stance `V`; garrison alarm `G`; hero mode `T`; hero move WASD/Shift sprint/RMB aim/LMB attack; hero skills 1–4 in hero mode; combat log `L`; Help `F1`; HUD `H`/F10; restart/rematch Enter on overlay. Human-readable inputs are remappable via Settings → Controls; UI clicks/overlays never leak into world commands. See README controls table for full details and network/legacy notes.
 
 ## Platform requirements & support
 

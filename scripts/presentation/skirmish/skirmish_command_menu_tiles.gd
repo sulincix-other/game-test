@@ -12,7 +12,7 @@ extends RefCounted
 const RENDER_INSET_X: float = 2.0
 const RENDER_TOP: float = 1.0
 const RENDER_BOTTOM_SINGLE: float = 42.0
-const RENDER_BOTTOM_WRAPPED: float = 38.0
+const RENDER_BOTTOM_WRAPPED: float = 32.0
 const NAME_FONT_SIZE: int = 9
 ## Height kept clear under the name label for the cost strip.
 const COST_BAND_HEIGHT: float = 16.0
@@ -25,7 +25,7 @@ const BADGE_COLOR := Color(0.961, 0.855, 0.612, 1.0)
 const COST_TEXT_COLOR := Color(0.96, 0.90, 0.72, 1.0)
 const UPGRADE_RENDER_TOP: float = 0.0
 const UPGRADE_RENDER_BOTTOM_SINGLE: float = 42.0
-const UPGRADE_RENDER_BOTTOM_WRAPPED: float = 38.0
+const UPGRADE_RENDER_BOTTOM_WRAPPED: float = 32.0
 const UPGRADE_TAG_TEXT := "UPGRADE"
 const UPGRADE_GOLD := Color(1.0, 0.84, 0.46, 1.0)
 const UPGRADE_GOLD_BRIGHT := Color(1.0, 0.94, 0.72, 1.0)
@@ -37,6 +37,7 @@ const UPGRADE_BORDER := Color(0.96, 0.76, 0.36, 1.0)
 const MIN_TILE_WIDTH: float = 76.0
 const MAX_TILE_WIDTH: float = 80.0
 const TILE_HEIGHT: float = 84.0
+const LIST_ROW_FONT_SIZE: int = 11
 
 
 ## Measures one page of tiles against the width available for the grid.
@@ -105,15 +106,21 @@ static func is_upgrade_tile(tile: Dictionary) -> bool:
 
 
 ## Styleboxes for the premium upgrade tile keyed by the menu's normal style key.
+static var _upgrade_style_cache: Dictionary = {}
+
 static func upgrade_styleboxes(normal_key: String) -> Dictionary:
+	if _upgrade_style_cache.has(normal_key):
+		return _upgrade_style_cache[normal_key] as Dictionary
 	var normal: StyleBoxFlat = _upgrade_box(normal_key)
 	var hover: StyleBoxFlat = _upgrade_box("hover")
-	return {
+	var cached: Dictionary = {
 		"normal": normal,
 		"hover": hover if normal_key == "tile_normal" else normal,
 		"pressed": hover,
 		"disabled": _upgrade_box("tile_disabled") if normal_key == "tile_disabled" else normal,
 	}
+	_upgrade_style_cache[normal_key] = cached
+	return cached
 
 
 static func _upgrade_box(kind: String) -> StyleBoxFlat:
@@ -357,8 +364,15 @@ static func create_tile_button(tile: Dictionary, size: Vector2, wrapped: bool = 
 static func fill_cost_strip(strip: HFlowContainer, cost: Dictionary, font: Font, max_width: float = COST_MAX_WIDTH) -> void:
 	if strip == null:
 		return
-	_clear_children(strip)
 	var entries: Array[Dictionary] = SkirmishHudFormat.get_cost_entries(cost)
+	var sig_parts: Array[String] = []
+	for entry: Dictionary in entries:
+		sig_parts.append("%s:%d" % [String(entry.get("kind", &"")), int(entry.get("amount", 0))])
+	var cost_sig: String = "%s|%.0f" % [",".join(sig_parts), max_width]
+	if str(strip.get_meta(&"cost_sig", "")) == cost_sig:
+		return
+	strip.set_meta(&"cost_sig", cost_sig)
+	_clear_children(strip)
 	strip.visible = not entries.is_empty()
 	if entries.is_empty():
 		return
@@ -410,8 +424,15 @@ static func cost_strip_fits(entries: Array[Dictionary], font: Font, icon_px: flo
 static func fill_detail_costs(container: HFlowContainer, cost: Dictionary) -> void:
 	if container == null:
 		return
-	_clear_children(container)
 	var entries: Array[Dictionary] = SkirmishHudFormat.get_cost_entries(cost)
+	var sig_parts: Array[String] = []
+	for entry: Dictionary in entries:
+		sig_parts.append("%s:%d" % [String(entry.get("kind", &"")), int(entry.get("amount", 0))])
+	var detail_sig: String = ",".join(sig_parts)
+	if str(container.get_meta(&"detail_cost_sig", "")) == detail_sig:
+		return
+	container.set_meta(&"detail_cost_sig", detail_sig)
+	_clear_children(container)
 	container.visible = not entries.is_empty()
 	for entry: Dictionary in entries:
 		var kind: StringName = StringName(str(entry.get("kind", &"")))
@@ -559,6 +580,197 @@ static func consume_inspect_click(event: InputEvent, control: Control) -> bool:
 			control.accept_event()
 		return true
 	return false
+
+
+## Clears all children of [param node] (used by section panels when paging).
+static func clear_children(node: Node) -> void:
+	_clear_children(node)
+
+
+## Builds one list row (keycap + icon + wrapping text) for help/log/card views.
+static func create_list_row(tile: Dictionary, styles: Dictionary, row_height: float) -> Button:
+	var tile_id: String = str(tile.get("id", ""))
+	var button := Button.new()
+	button.name = "Row_%s" % sanitize_id(tile_id)
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.custom_minimum_size = Vector2(0.0, row_height)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.clip_contents = true
+	button.text = ""
+	button.add_theme_stylebox_override("normal", styles["row_normal"] as StyleBoxFlat)
+	button.add_theme_stylebox_override("hover", styles["row_hover"] as StyleBoxFlat)
+	button.add_theme_stylebox_override("pressed", styles["row_hover"] as StyleBoxFlat)
+	button.add_theme_stylebox_override("disabled", styles["row_normal"] as StyleBoxFlat)
+	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	var box := HBoxContainer.new()
+	box.name = "RowBox"
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.anchor_left = 0.0
+	box.anchor_top = 0.0
+	box.anchor_right = 1.0
+	box.anchor_bottom = 1.0
+	box.offset_left = 6.0
+	box.offset_top = 2.0
+	box.offset_right = -8.0
+	box.offset_bottom = -2.0
+	box.add_theme_constant_override("separation", 7)
+	button.add_child(box)
+	var key_text: String = str(tile.get("key_text", ""))
+	if not key_text.is_empty():
+		var key_panel := PanelContainer.new()
+		key_panel.name = "KeyCap"
+		key_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		key_panel.custom_minimum_size = Vector2(42.0, 0.0)
+		key_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		key_panel.add_theme_stylebox_override("panel", styles["keycap"] as StyleBoxFlat)
+		var key_label: Label = _make_label("KeyLabel", 10, BADGE_COLOR)
+		key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		key_label.text = key_text
+		key_panel.add_child(key_label)
+		box.add_child(key_panel)
+	var icon_key: StringName = StringName(str(tile.get("icon_key", &"")))
+	if icon_key != &"":
+		var icon := TextureRect.new()
+		icon.name = "RowIcon"
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.custom_minimum_size = Vector2(20.0, 20.0)
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture = SkirmishHudIcons.get_icon(icon_key)
+		box.add_child(icon)
+	var label: Label = _make_label("RowLabel", LIST_ROW_FONT_SIZE, NAME_COLOR)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.text = str(tile.get("text", tile.get("name", tile_id)))
+	var raw_color: Variant = tile.get("text_color", null)
+	if raw_color is Color:
+		label.add_theme_color_override("font_color", raw_color as Color)
+	box.add_child(label)
+	return button
+
+
+## Applies live tile visuals (render texture, name, stylebox state, cost strip,
+## badge, mini progress bar, lock cue) to an existing grid tile or list row.
+static func apply_tile_visual(
+	button: Button,
+	tile: Dictionary,
+	styles: Dictionary,
+	list_mode: bool,
+	tile_width: float,
+	font: Font,
+	render_texture: Texture2D,
+	icon_resolver: Callable
+) -> void:
+	if button == null:
+		return
+	var sig_state: String = str(tile.get("state", "normal"))
+	var sig_disabled: bool = bool(tile.get("disabled", false))
+	var sig_dim: bool = bool(tile.get("dim", false)) or sig_state == "locked"
+	var sig_icon: String = str(tile.get("icon_key", &""))
+	var sig_cost: String = str(tile.get("cost", {}))
+	var sig_badge: String = str(tile.get("badge", ""))
+	var sig_progress: float = float(tile.get("progress", -1.0))
+	var sig_tooltip: String = str(tile.get("tooltip", ""))
+	var sig_meta: String = str(tile.get("meta", null))
+	var sig_name: String = tile_name(tile)
+	var sig_text: String = str(tile.get("text", sig_name))
+	var sig_render: int = render_texture.get_instance_id() if render_texture != null else 0
+	var visual_sig: String = "%s|%s|%s|%s|%s|%s|%s|%s|%.2f|%s|%s|%s|%s|%d|%s" % [
+		str(list_mode), sig_state, str(sig_disabled), str(sig_dim), sig_icon, sig_cost,
+		sig_badge, sig_tooltip, sig_progress, sig_meta, sig_name, sig_text,
+		str(tile.get("text_color", "")), sig_render, str(tile.get("key_text", "")),
+	]
+	if str(button.get_meta(&"visual_sig", "")) == visual_sig:
+		return
+	button.set_meta(&"visual_sig", visual_sig)
+	var state: String = str(tile.get("state", "normal"))
+	var disabled: bool = bool(tile.get("disabled", false))
+	var dim: bool = bool(tile.get("dim", false)) or state == "locked"
+	button.tooltip_text = str(tile.get("tooltip", ""))
+	button.set_meta(&"icon_key", StringName(str(tile.get("icon_key", &""))))
+	var raw_meta: Variant = tile.get("meta", null)
+	if raw_meta is Dictionary:
+		for meta_key: Variant in (raw_meta as Dictionary).keys():
+			button.set_meta(StringName(str(meta_key)), (raw_meta as Dictionary)[meta_key])
+	if list_mode:
+		button.disabled = false
+		var row_label: Label = button.get_node_or_null(^"RowLabel") as Label
+		if row_label != null:
+			var row_text: String = str(tile.get("text", tile.get("name", tile.get("id", ""))))
+			if row_label.text != row_text:
+				row_label.text = row_text
+			var raw_text_color: Variant = tile.get("text_color", null)
+			if raw_text_color is Color:
+				row_label.add_theme_color_override("font_color", raw_text_color as Color)
+		var row_icon: TextureRect = button.get_node_or_null(^"RowIcon") as TextureRect
+		var row_icon_key: StringName = StringName(str(tile.get("icon_key", &"")))
+		if row_icon != null and row_icon_key != &"" and icon_resolver.is_valid():
+			row_icon.texture = icon_resolver.call(row_icon_key) as Texture2D
+		button.modulate = Color(0.62, 0.66, 0.72, 1.0) if dim else Color(1.0, 1.0, 1.0, 1.0)
+		return
+	var dimmed: bool = (dim or state == "locked") and state != "active" and state != "researched"
+	button.disabled = disabled or dimmed
+	var render: TextureRect = button.get_node_or_null(^"TileRender") as TextureRect
+	if render != null:
+		render.texture = render_texture
+	var name_label: Label = button.get_node_or_null(^"NameLabel") as Label
+	if name_label != null:
+		name_label.text = tile_name(tile)
+	var normal_key: String = "tile_normal"
+	if state == "active":
+		normal_key = "tile_active"
+	elif state == "researched":
+		normal_key = "tile_researched"
+	elif state == "selected":
+		normal_key = "tile_selected"
+	elif dimmed or disabled:
+		normal_key = "tile_disabled"
+	if is_upgrade_tile(tile):
+		var up_styles: Dictionary = upgrade_styleboxes(normal_key)
+		button.add_theme_stylebox_override("normal", up_styles["normal"])
+		button.add_theme_stylebox_override("hover", up_styles["hover"])
+		button.add_theme_stylebox_override("pressed", up_styles["pressed"])
+		button.add_theme_stylebox_override("disabled", up_styles["disabled"])
+	else:
+		button.add_theme_stylebox_override("normal", styles[normal_key])
+		button.add_theme_stylebox_override("hover", styles[normal_key] if normal_key != "tile_normal" else styles["tile_hover"])
+		button.add_theme_stylebox_override("pressed", styles["tile_pressed"])
+		button.add_theme_stylebox_override("disabled", styles[normal_key])
+	button.modulate = Color(0.60, 0.63, 0.68, 1.0) if dimmed else Color(1.0, 1.0, 1.0, 1.0)
+	var lock_icon: TextureRect = button.get_node_or_null(^"LockIcon") as TextureRect
+	if lock_icon != null:
+		lock_icon.visible = dimmed
+	var strip: HFlowContainer = button.get_node_or_null(^"CostStrip") as HFlowContainer
+	var raw_cost: Variant = tile.get("cost", {})
+	var strip_width: float = maxf((tile_width if tile_width > 0.0 else MIN_TILE_WIDTH) - 4.0, 20.0)
+	fill_cost_strip(strip, raw_cost as Dictionary if raw_cost is Dictionary else {}, font, strip_width)
+	var badge: Label = button.get_node_or_null(^"BadgeLabel") as Label
+	if badge != null:
+		badge.text = str(tile.get("badge", ""))
+		badge.visible = not badge.text.is_empty()
+		var badge_color: Color = BADGE_COLOR
+		if state == "researched":
+			badge_color = Color(0.56, 0.90, 0.55, 1.0)
+		elif state == "active":
+			badge_color = Color(0.55, 0.92, 0.70, 1.0)
+		badge.add_theme_color_override("font_color", badge_color)
+	if is_upgrade_tile(tile):
+		var badge_shown: bool = badge != null and badge.visible
+		var up_tag: Label = button.get_node_or_null(^"UpgradeTag") as Label
+		if up_tag != null:
+			up_tag.visible = not badge_shown
+		var up_decor: Control = button.get_node_or_null(^"UpgradeDecor") as Control
+		if up_decor != null and up_decor.has_method("set_tag_visible"):
+			up_decor.call("set_tag_visible", not badge_shown)
+	var bar: ProgressBar = button.get_node_or_null(^"MiniBar") as ProgressBar
+	if bar != null:
+		var progress: float = float(tile.get("progress", -1.0))
+		bar.visible = progress >= 0.0
+		if bar.visible:
+			bar.value = clampf(progress, 0.0, 1.0)
 
 
 static func _clear_children(node: Node) -> void:

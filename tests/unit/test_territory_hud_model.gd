@@ -100,12 +100,12 @@ func test_collect_snapshot_and_view_clock_scores_sites() -> void:
 	var view: Dictionary = TerritoryHudModel.build_view(snapshot)
 	assert_true(bool(view["visible"]), "view visible")
 	assert_eq(view["clock_primary_text"], "Elapsed 02:05", "elapsed time primary")
-	assert_eq(view["clock_secondary_text"], "No time limit", "no countdown")
+	assert_eq(view["clock_secondary_text"], "No time limit  ·  Last team standing wins", "no countdown; combat-only")
 	assert_eq(view["elapsed_text"], "02:05")
 	assert_eq(view["remaining_text"], "No time limit")
 	assert_almost_eq(float(view["remaining_seconds"]), 0.0, 0.0001, "remaining sentinel")
 	assert_false(bool(view["sudden_death"]), "not sudden death")
-	assert_eq(view["score_target_text"], "Score target 300")
+	assert_eq(view["score_target_text"], "", "no score target text (score never wins)")
 	var rows: Array = view["score_rows"] as Array
 	assert_eq(rows.size(), 2, "two team score rows")
 	assert_eq(rows[0]["label"], "You", "local team labeled You")
@@ -137,15 +137,17 @@ func test_collect_snapshot_and_view_clock_scores_sites() -> void:
 	assert_true(String(texts[0]).begins_with("A  Crossroads — You holds"), "row text format (%s)" % texts[0])
 
 
-func test_sudden_death_and_multi_team_labels_and_helpers() -> void:
+func test_no_sudden_death_and_multi_team_labels_and_helpers() -> void:
 	var view: Dictionary = TerritoryHudModel.build_view({
 		"enabled": true, "elapsed_seconds": 600.0, "time_remaining": 0.0,
 		"sudden_death": true, "local_team": 1, "teams": [1, 2, 3],
 		"team_scores": {1: 10.0, 2: 10.0, 3: 4.0}, "sites": [],
 		"score_target": 0.0,
 	})
-	assert_eq(view["clock_primary_text"], "SUDDEN DEATH", "sudden death primary clock")
-	assert_eq(view["clock_secondary_text"], "Tiebreak  ·  10:00 elapsed")
+	assert_eq(view["clock_primary_text"], "Elapsed 10:00", "elapsed clock always shown")
+	assert_eq(view["clock_secondary_text"], "No time limit  ·  Last team standing wins")
+	assert_false(bool(view["sudden_death"]), "territory HUD never shows sudden death")
+	assert_eq(view["score_target_text"], "", "no score target")
 	var rows: Array = view["score_rows"] as Array
 	assert_eq(rows[0]["label"], "You")
 	assert_eq(rows[1]["label"], "Team 2", "multi-team opponent label")

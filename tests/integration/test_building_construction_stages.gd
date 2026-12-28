@@ -241,7 +241,10 @@ func test_full_scale_construction_never_grows_and_stages_render_at_full_size() -
 		assert_eq(cv.scale, Vector3.ONE, "construction visual root scale stays ONE at %s" % String(sample["label"]))
 		assert_eq(foundation.scale, Vector3.ONE, "foundation scale stays ONE at %s" % String(sample["label"]))
 		assert_eq(model.scale, Vector3.ONE, "finished model scale stays ONE at %s" % String(sample["label"]))
-		assert_false(building.is_processing(), "building runs no per-frame counter-scale process at %s" % String(sample["label"]))
+		# The only per-frame process is the accessibility palette watcher; it
+		# never counter-scales construction geometry.
+		building._process(0.016)
+		assert_eq(visual_root.scale, Vector3.ONE, "palette watcher never scales VisualRoot at %s" % String(sample["label"]))
 		assert_eq(cv.get_stage_index(), int(sample["stage"]), "%s shows expected stage" % String(sample["label"]))
 		var stage_node: Node3D = cv.get_active_stage_node()
 		assert_not_null(stage_node, "%s has an active stage node" % String(sample["label"]))
@@ -260,7 +263,8 @@ func test_full_scale_construction_never_grows_and_stages_render_at_full_size() -
 	assert_eq(model.scale, Vector3.ONE, "finished model scale is ONE at completion (no pop)")
 	assert_false(cv.visible, "construction visual hides at completion")
 	assert_true(model.visible, "finished model visible at completion")
-	assert_false(building.is_processing(), "completed building runs no per-frame processing")
+	building._process(0.016)
+	assert_eq(visual_root.scale, Vector3.ONE, "completed building keeps full scale through its palette watcher tick")
 
 
 func test_constructed_buildings_build_no_stage_geometry_and_upgrade_rebuilds_cleanly() -> void:

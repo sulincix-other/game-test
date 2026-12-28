@@ -45,6 +45,9 @@ const FALLBACK_FOREST_MIN_TREES: int = 10
 const FALLBACK_FOREST_MAX_TREES: int = 16
 
 @export var definition: MapDefinition
+## When true the next _ready() skips the synchronous build because the owning
+## match scene replaces the authored definition and drives a staged rebuild.
+var defer_initial_build: bool = false
 
 var _navigation_region: NavigationRegion3D
 var _terrain_body: StaticBody3D
@@ -59,6 +62,9 @@ var _ford_material: StandardMaterial3D
 
 func _ready() -> void:
 	_navigation_region = $NavigationRegion3D as NavigationRegion3D
+	if defer_initial_build:
+		defer_initial_build = false
+		return
 	_rebuild_all()
 	map_ready.emit()
 
@@ -98,6 +104,62 @@ func rebuild_for_definition(new_definition: MapDefinition) -> void:
 		_navigation_region = get_node_or_null("NavigationRegion3D") as NavigationRegion3D
 	_rebuild_all()
 	map_ready.emit()
+
+
+## Cooperative rebuild behind the loading overlay: same build/cache path as
+## [method rebuild_for_definition] with one-frame yields between stages.
+func rebuild_for_definition_stepped(new_definition: MapDefinition, report: Callable = Callable()) -> void:
+	if new_definition == null:
+		push_error("TestValleyMap.rebuild_for_definition requires a MapDefinition.")
+		return
+	definition = new_definition
+	if _navigation_region == null:
+		_navigation_region = get_node_or_null("NavigationRegion3D") as NavigationRegion3D
+	var cache_key: int = MapPreparedCache.key_for(definition)
+	var cached_scene: PackedScene = MapPreparedCache.get_scene(cache_key)
+	_report_build_step(report, 0.04, "Checking prepared battlefields")
+	await _yield_build_frame()
+	if cached_scene != null:
+		_clear_generated()
+		if _restore_from_prepared(cached_scene):
+			_apply_cached_ground()
+			_report_build_step(report, 1.0, "Battlefield ready")
+			map_ready.emit()
+			return
+		_clear_generated()
+	_clear_generated()
+	_terrain_material = _make_material(Color.WHITE, true)
+	var steps: Array[Callable] = [Callable(self, "_build_terrain"), Callable(self, "_build_water"), Callable(self, "_build_props"), Callable(self, "_build_forests"), Callable(self, "_build_ridge_dressing"), Callable(self, "_build_mountains_step"), Callable(self, "_build_backdrop_step"), Callable(self, "_build_dressing_step"), Callable(self, "_build_water_polish"), Callable(self, "_bake_navigation"), Callable(self, "_apply_biome_ground"), Callable(self, "_store_prepared_step")]
+	var labels: Array[String] = ["Raising terrain", "Filling rivers and fords", "Scattering rocks and timber", "Planting forests", "Sculpting ridges", "Raising mountains", "Painting the horizon", "Dressing the valley", "Polishing water", "Charting paths", "Tinting the ground", "Caching the battlefield"]
+	for index: int in range(steps.size()):
+		_report_build_step(report, float(index + 1) / float(steps.size() + 1), "%s…" % labels[index])
+		await _yield_build_frame()
+		var step: Callable = steps[index]
+		if step.is_valid():
+			step.call()
+	_report_build_step(report, 1.0, "Battlefield ready")
+	map_ready.emit()
+
+
+func _yield_build_frame() -> void:
+	if is_inside_tree():
+		await get_tree().process_frame
+
+func _build_mountains_step() -> void:
+	ValleyMountains.build(self, definition)
+
+func _build_backdrop_step() -> void:
+	ValleyBackdrop.build(definition, self)
+
+func _build_dressing_step() -> void:
+	ValleyDressing.build(definition, self)
+
+func _store_prepared_step() -> void:
+	MapPreparedCache.store(MapPreparedCache.key_for(definition), self)
+
+func _report_build_step(report: Callable, fraction: float, label: String) -> void:
+	if report.is_valid():
+		report.call(clampf(fraction, 0.0, 1.0), label)
 
 
 ## Spawn point resolved against the generated terrain height.
@@ -518,9 +580,15 @@ func _build_props() -> void:
 	_trunk_material = _make_material(TRUNK_COLOR, false)
 	_pine_dark_material = _make_material(PINE_DARK, false)
 	_pine_light_material = _make_material(PINE_LIGHT, false)
+	# Legacy prop coordinates were authored for a 72x66 valley; scale them to
+	# the active playable footprint so obstacles populate the whole expanded map.
+	var prop_scale := Vector2(
+		maxf(definition.playable_bounds.size.x / 72.0, 1.0),
+		maxf(definition.playable_bounds.size.y / 66.0, 1.0)
+	)
 	var rock_positions: Array[Vector2] = [
-		Vector2(-2.5, 4.5), Vector2(5.8, -4.2), Vector2(11.5, 6.8),
-		Vector2(-11.8, 8.5), Vector2(14.5, 0.5), Vector2(-4.8, -13.8),
+		Vector2(-2.5, 4.5) * prop_scale, Vector2(5.8, -4.2) * prop_scale, Vector2(11.5, 6.8) * prop_scale,
+		Vector2(-11.8, 8.5) * prop_scale, Vector2(14.5, 0.5) * prop_scale, Vector2(-4.8, -13.8) * prop_scale,
 	]
 	var rock_sizes: Array[float] = [1.1, 0.85, 1.35, 1.0, 0.8, 0.95]
 	var rock_yaws: Array[float] = [0.4, 1.3, 2.1, 0.9, 2.8, 1.7]
@@ -528,17 +596,17 @@ func _build_props() -> void:
 		var spot: Vector2 = _safe_prop_position(rock_positions[index], 1.3)
 		_add_rock(index + 1, spot, rock_sizes[index], rock_yaws[index])
 	var pine_positions: Array[Vector2] = [
-		Vector2(-13.8, 2.2), Vector2(-16.0, 4.8), Vector2(-11.2, 4.9),
-		Vector2(12.8, -8.0), Vector2(15.4, -5.2), Vector2(16.2, -10.1),
-		Vector2(0.4, -12.8), Vector2(-2.2, -15.0), Vector2(3.2, 12.6),
-		Vector2(6.4, 14.2), Vector2(10.4, 12.2),
+		Vector2(-13.8, 2.2) * prop_scale, Vector2(-16.0, 4.8) * prop_scale, Vector2(-11.2, 4.9) * prop_scale,
+		Vector2(12.8, -8.0) * prop_scale, Vector2(15.4, -5.2) * prop_scale, Vector2(16.2, -10.1) * prop_scale,
+		Vector2(0.4, -12.8) * prop_scale, Vector2(-2.2, -15.0) * prop_scale, Vector2(3.2, 12.6) * prop_scale,
+		Vector2(6.4, 14.2) * prop_scale, Vector2(10.4, 12.2) * prop_scale,
 	]
 	var pine_sizes: Array[float] = [1.0, 1.15, 0.9, 1.05, 1.2, 0.95, 1.0, 1.1, 1.0, 1.1, 0.9]
 	var pine_yaws: Array[float] = [0.2, 0.7, 0.4, 0.1, 0.5, 0.9, 0.3, 0.6, 0.15, 0.45, 0.8]
 	for index: int in range(pine_positions.size()):
 		var spot: Vector2 = _safe_prop_position(pine_positions[index], 1.4)
 		_add_pine(index + 1, spot, pine_sizes[index], pine_yaws[index])
-	_add_spawn_banner(_safe_prop_position(Vector2(-10.8, -4.4), 1.2))
+	_add_spawn_banner(_safe_prop_position(Vector2(-10.8, -4.4) * prop_scale, 1.2))
 
 
 ## Moves a prop away from lake/river/fords/pass pinch when its preferred spot

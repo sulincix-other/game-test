@@ -115,7 +115,7 @@ func test_sheep_owner_signals_tint_and_rebuild_reapply() -> void:
 	assert_eq(owner_events[0][2], ENEMY)
 	assert_eq(sheep.get_owner_player_id(), ENEMY)
 	var recolored: int = TeamColorApplier.get_recolored_mesh_count(visual)
-	assert_true(recolored >= 4, "collar ribbons, tags and lamb ribbon recolored (%d)" % recolored)
+	assert_true(recolored >= 4, "collar ribbons and ear tags recolored (%d)" % recolored)
 	var marker: MeshInstance3D = TeamColorApplier.get_base_marker(visual)
 	assert_not_null(marker, "owned sheep shows a ground marker")
 	if marker != null:

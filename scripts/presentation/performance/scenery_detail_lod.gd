@@ -31,6 +31,9 @@ const DECORATIVE_TREE_PREFIXES: Array[String] = ["DecoTree_", "Sapling_"]
 const META_STAMPED: StringName = &"detail_lod_stamped"
 const META_PREV_RANGE: StringName = &"detail_lod_prev_range"
 const META_PREV_MARGIN: StringName = &"detail_lod_prev_margin"
+const META_PREV_CAST_SHADOW: StringName = &"detail_lod_prev_cast_shadow"
+## Tiny decorative parts below this size skip the shadow pass entirely.
+const SHADOW_MIN_SIZE_METRES: float = 0.32
 
 
 ## Stamps [code]Forests/Forest_i/DecoTree_*[/code] and [code]Sapling_*[/code]
@@ -99,6 +102,9 @@ static func restore_part(mi: MeshInstance3D) -> bool:
 		return false
 	mi.visibility_range_end = float(mi.get_meta(META_PREV_RANGE, 0.0))
 	mi.visibility_range_end_margin = float(mi.get_meta(META_PREV_MARGIN, 0.0))
+	if mi.has_meta(META_PREV_CAST_SHADOW):
+		mi.cast_shadow = int(mi.get_meta(META_PREV_CAST_SHADOW)) as GeometryInstance3D.ShadowCastingSetting
+		mi.remove_meta(META_PREV_CAST_SHADOW)
 	mi.remove_meta(META_PREV_RANGE)
 	mi.remove_meta(META_PREV_MARGIN)
 	mi.remove_meta(META_STAMPED)
@@ -167,6 +173,9 @@ static func _apply_part(mi: MeshInstance3D, size_metres: float) -> bool:
 	if mi.visibility_range_end > 0.0:
 		# Respect an authored range; never widen or override environment data.
 		return false
+	if size_metres < SHADOW_MIN_SIZE_METRES and mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+		mi.set_meta(META_PREV_CAST_SHADOW, int(mi.cast_shadow))
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.set_meta(META_STAMPED, true)
 	mi.set_meta(META_PREV_RANGE, mi.visibility_range_end)
 	mi.set_meta(META_PREV_MARGIN, mi.visibility_range_end_margin)

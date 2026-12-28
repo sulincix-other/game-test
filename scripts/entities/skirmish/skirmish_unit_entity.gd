@@ -15,6 +15,7 @@ const TASK_BUILD: StringName = &"build"
 const TASK_REPAIR: StringName = &"repair"
 const TASK_ATTACK: StringName = &"attack"
 const TASK_CARRY: StringName = &"carry"
+const TASK_PLANT: StringName = &"plant"
 
 const PHASE_TO_NODE: StringName = &"to_node"
 const PHASE_HARVEST: StringName = &"harvest"
@@ -36,6 +37,7 @@ var _gather_phase: StringName = &""
 var _gather_node_id: int = 0
 var _dropoff_id: int = 0
 var _move_target: Vector3 = Vector3.ZERO
+var _plant_target: Vector3 = Vector3.INF
 var _move_via: Array[Vector3] = []
 var _is_moving: bool = false
 var _attack_cooldown: float = 0.0
@@ -53,6 +55,8 @@ var _economy_gather_multiplier: float = 1.0
 var _economy_build_multiplier: float = 1.0
 ## Hero skill (Warhorse) movement multiplier; 1.0 for every unmounted unit.
 var _mount_speed_multiplier: float = 1.0
+## Incoming damage multiplier while mounted; 1.0 for every unmounted unit.
+var _mount_damage_taken_multiplier: float = 1.0
 ## Relic army speed multiplier (Wolf Totem); 1.0 without an equipped relic.
 var _relic_move_speed_multiplier: float = 1.0
 ## Hero RPG level bonuses applied on top of resolved definition/tech stats.
@@ -205,6 +209,20 @@ func set_mount_speed_multiplier(multiplier: float) -> void:
 ## Current mount speed multiplier (1.0 when unmounted).
 func get_mount_speed_multiplier() -> float:
 	return _mount_speed_multiplier
+
+
+## Sets the incoming damage multiplier applied while mounted (sanitized to
+## 0.1..5.0; invalid values restore 1.0).
+func set_mount_damage_taken_multiplier(multiplier: float) -> void:
+	var sanitized: float = 1.0
+	if is_finite(multiplier) and multiplier > 0.0:
+		sanitized = clampf(multiplier, 0.1, 5.0)
+	_mount_damage_taken_multiplier = sanitized
+
+
+## Current mounted incoming-damage multiplier (1.0 when unmounted).
+func get_mount_damage_taken_multiplier() -> float:
+	return _mount_damage_taken_multiplier
 
 
 ## Sets the relic army speed multiplier (sanitized to 0.5..2.0; invalid = 1.0).
@@ -476,6 +494,11 @@ func get_move_target() -> Vector3:
 	return _move_target
 
 
+## Ground target for TASK_PLANT (Vector3.INF when no planting order is active).
+func get_plant_target() -> Vector3:
+	return _plant_target
+
+
 ## Intermediate waypoints (e.g. river fords) consumed before the final target.
 func set_move_via(points: Array[Vector3]) -> void:
 	_move_via.clear()
@@ -540,6 +563,7 @@ func order_move(destination: Vector3) -> void:
 	_gather_node_id = 0
 	_gather_phase = &""
 	_dropoff_id = 0
+	_plant_target = Vector3.INF
 	_move_via.clear()
 	_move_target = destination
 	_is_moving = true
@@ -552,6 +576,7 @@ func order_stop() -> void:
 	_gather_node_id = 0
 	_gather_phase = &""
 	_dropoff_id = 0
+	_plant_target = Vector3.INF
 	_move_via.clear()
 	_is_moving = false
 
@@ -564,6 +589,7 @@ func order_gather(node_entity_id: int) -> void:
 	_gather_node_id = node_entity_id
 	_gather_phase = PHASE_TO_NODE
 	_dropoff_id = 0
+	_plant_target = Vector3.INF
 	_is_moving = true
 
 
@@ -575,6 +601,7 @@ func order_deliver(node_entity_id: int, dropoff_entity_id: int) -> void:
 	_gather_phase = PHASE_TO_DROPOFF
 	_task_target_id = 0
 	_dropoff_id = dropoff_entity_id
+	_plant_target = Vector3.INF
 	_is_moving = true
 
 
@@ -586,6 +613,7 @@ func order_build(building_entity_id: int) -> void:
 	_gather_node_id = 0
 	_gather_phase = &""
 	_dropoff_id = 0
+	_plant_target = Vector3.INF
 	_is_moving = true
 
 
@@ -598,6 +626,21 @@ func order_repair(building_entity_id: int) -> void:
 	_gather_node_id = 0
 	_gather_phase = &""
 	_dropoff_id = 0
+	_plant_target = Vector3.INF
+	_is_moving = true
+
+
+## Walks this Worker to [param destination] and plants a neutral sapling once
+## it arrives (the world validates ground/cost and spawns it on completion).
+func order_plant(destination: Vector3) -> void:
+	reset_harvest_buffer()
+	_task = TASK_PLANT
+	_move_via.clear()
+	_task_target_id = 0
+	_gather_node_id = 0
+	_gather_phase = &""
+	_dropoff_id = 0
+	_plant_target = destination
 	_is_moving = true
 
 
@@ -609,6 +652,7 @@ func order_attack(target_entity_id: int) -> void:
 	_gather_node_id = 0
 	_gather_phase = &""
 	_dropoff_id = 0
+	_plant_target = Vector3.INF
 	_is_moving = false
 
 
@@ -622,6 +666,7 @@ func order_carry_sheep(sheep_entity_id: int) -> void:
 	_gather_node_id = 0
 	_gather_phase = &""
 	_dropoff_id = 0
+	_plant_target = Vector3.INF
 	_is_moving = _task_target_id > 0
 
 

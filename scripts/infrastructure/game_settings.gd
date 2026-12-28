@@ -25,7 +25,6 @@ const DEFAULT_VALUES: Dictionary = {
 	&"camera_pan_speed": 1.0,
 	&"camera_edge_pan": true,
 	&"camera_zoom_speed": 1.0,
-	&"camera_rotate_speed": 1.0,
 	&"show_controls_in_match": false,
 	&"start_hud_visible": true,
 	&"auto_attack_enabled": true,
@@ -49,7 +48,6 @@ const KEYS: Array[StringName] = [
 	&"camera_pan_speed",
 	&"camera_edge_pan",
 	&"camera_zoom_speed",
-	&"camera_rotate_speed",
 	&"show_controls_in_match",
 	&"start_hud_visible",
 	&"auto_attack_enabled",
@@ -359,7 +357,7 @@ static func apply_to_engine() -> void:
 
 ## True when [param key] is one of the float camera multipliers.
 static func is_slider_key(key: StringName) -> bool:
-	return key == &"camera_pan_speed" or key == &"camera_zoom_speed" or key == &"camera_rotate_speed"
+	return key == &"camera_pan_speed" or key == &"camera_zoom_speed"
 
 
 ## True when [param key] is one of the 0..100 volume sliders.
@@ -462,7 +460,7 @@ static func _sanitize(key: StringName, value: Variant) -> Variant:
 				):
 					return mode
 			return fallback
-		&"camera_pan_speed", &"camera_zoom_speed", &"camera_rotate_speed":
+		&"camera_pan_speed", &"camera_zoom_speed":
 			if typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT:
 				var numeric: float = float(value)
 				if is_finite(numeric):

@@ -1,6 +1,6 @@
 class_name MusicDirector
 extends Node
-## Procedural, deterministic music director for Wars of Zurna.
+## Deterministic music director for Wars of Zurna.
 ##
 ## Owns every music player (menu theme, synchronized calm + combat match
 ## layers, and one-shot stings) and drives them through a small state machine:
@@ -9,10 +9,12 @@ extends Node
 ## defeat stings duck out the match beds, play once and leave the director in
 ## RESULT; age-up and research jingles briefly duck the beds and never loop.
 ##
-## All music is synthesized in memory from [ProceduralAudioSynth] recipes (no
-## assets, no audio hardware needed). Every player is routed to the `Music`
-## bus so persisted Music/Master sliders and mutes (see [AudioSettingsApplier])
-## apply live. Presentation only: nothing here is read by gameplay rules.
+## Playback prefers the curated CC0 OGG assets in `assets/audio/music/` and
+## falls back to deterministic in-memory synthesis from [ProceduralAudioSynth]
+## recipes when an asset is missing or asset loading is disabled. No audio
+## hardware is needed. Every player is routed to the `Music` bus so persisted
+## Music/Master sliders and mutes (see [AudioSettingsApplier]) apply live.
+## Presentation only: nothing here is read by gameplay rules.
 
 signal mode_changed(mode: int)
 signal sting_started(sting_id: StringName)
@@ -266,11 +268,12 @@ func get_bed_gain() -> float:
 	return _bed_gain
 
 
-## Effective linear gain applied to the calm layer player.
+## Effective linear gain applied to the calm layer player (true crossfade out
+## as the independent sampled combat track fades in).
 func get_calm_gain() -> float:
 	if _mode != Mode.MATCH:
 		return 0.0
-	return float(LAYER_GAIN["calm"]) * (1.0 - _combat_mix * 0.35) * _bed_gain
+	return float(LAYER_GAIN["calm"]) * (1.0 - _combat_mix) * _bed_gain
 
 
 ## Effective linear gain applied to the combat layer player.
@@ -393,7 +396,7 @@ func _restart_player(player: AudioStreamPlayer) -> void:
 func _apply_player_track(player: AudioStreamPlayer, track_id: StringName) -> void:
 	if player == null:
 		return
-	var stream: AudioStreamWAV = get_stream(track_id)
+	var stream: AudioStream = get_stream(track_id)
 	if player.stream != stream:
 		player.stream = stream
 
@@ -440,53 +443,60 @@ func _assign_volume(player: AudioStreamPlayer, gain: float) -> void:
 ## 60 / tempo for loops and the explicit duration for one-shot stings.
 const TRACK_SPECS: Dictionary = {
 	TRACK_MENU: {
-		"display_name": "Banners at Dawn", "kind": &"music", "loop": true,
-		"tempo_bpm": 96.0, "bars": 12, "beats_per_bar": 4, "length_seconds": 30.0,
+		"display_name": "Market Day", "kind": &"music", "loop": true,
+		"tempo_bpm": 45.0, "bars": 12, "beats_per_bar": 4, "length_seconds": 64.0,
 		"key": "D major", "seed": 1101,
-		"instrumentation": ["strings pad", "pipe organ", "lute arpeggio", "horn melody", "bass", "timpani", "bell"],
-		"description": "Noble medieval overture: stately pad, plucked lute, horn call and soft timpani.",
+		"asset_path": "res://assets/audio/music/menu_theme.ogg",
+		"instrumentation": ["medieval folk ensemble", "lute", "fiddle", "hand drums"],
+		"description": "Warm medieval market-day loop (CC0 sample: \"Medieval: Market Day\" by Bobjt).",
 	},
 	TRACK_CALM: {
-		"display_name": "Greenfields", "kind": &"music", "loop": true,
-		"tempo_bpm": 96.0, "bars": 8, "beats_per_bar": 4, "length_seconds": 20.0,
+		"display_name": "Exploration", "kind": &"music", "loop": true,
+		"tempo_bpm": 48.0, "bars": 8, "beats_per_bar": 4, "length_seconds": 40.0,
 		"key": "G major", "seed": 2202,
-		"instrumentation": ["strings pad", "flute melody", "lute arpeggio", "bass", "soft hand drum"],
-		"description": "Calm exploration/gather layer; shares tempo and harmony with the combat layer.",
+		"asset_path": "res://assets/audio/music/match_calm.ogg",
+		"instrumentation": ["medieval strings", "flute", "lute", "soft percussion"],
+		"description": "Calm medieval exploration loop (CC0 sample: \"Medieval: Exploration\" by -Ryu-).",
 	},
 	TRACK_COMBAT: {
-		"display_name": "Clash of Banners", "kind": &"music", "loop": true,
-		"tempo_bpm": 96.0, "bars": 8, "beats_per_bar": 4, "length_seconds": 20.0,
+		"display_name": "Battle", "kind": &"music", "loop": true,
+		"tempo_bpm": 48.0, "bars": 8, "beats_per_bar": 4, "length_seconds": 40.0,
 		"key": "G major", "seed": 3303,
-		"instrumentation": ["war drums", "tabor", "brass pulse", "strings ostinato", "horn counter-motif"],
-		"description": "Combat intensity layer crossfaded over the calm layer on the same 8-bar grid.",
+		"asset_path": "res://assets/audio/music/match_combat.ogg",
+		"instrumentation": ["war drums", "brass", "strings ostinato", "choir"],
+		"description": "Medieval battle loop crossfaded in over the calm layer (CC0 sample: \"Medieval: Battle\" by SuperGamersGames).",
 	},
 	TRACK_VICTORY: {
 		"display_name": "Victory", "kind": &"sting", "loop": false,
 		"tempo_bpm": 120.0, "bars": 0, "beats_per_bar": 4, "length_seconds": 4.2,
 		"key": "D major", "seed": 4404,
-		"instrumentation": ["timpani", "horn fanfare", "strings swell", "bells"],
-		"description": "One-shot victory sting: rising major fanfare into a sustained chord.",
+		"asset_path": "res://assets/audio/music/victory_sting.ogg",
+		"instrumentation": ["orchestral brass", "strings", "timpani"],
+		"description": "One-shot victory sting from the CC0 \"Medieval: Victory\" theme by RandomMind.",
 	},
 	TRACK_DEFEAT: {
 		"display_name": "Defeat", "kind": &"sting", "loop": false,
 		"tempo_bpm": 72.0, "bars": 0, "beats_per_bar": 4, "length_seconds": 4.6,
 		"key": "D minor", "seed": 5505,
-		"instrumentation": ["low drum", "descending horn", "minor strings", "bass drone", "low bell"],
-		"description": "One-shot defeat sting: slow descending minor line over a low drone.",
+		"asset_path": "res://assets/audio/music/defeat_sting.ogg",
+		"instrumentation": ["low strings", "horn", "drums"],
+		"description": "One-shot defeat sting from the CC0 \"Medieval: Defeat Theme\" by RandomMind.",
 	},
 	TRACK_AGE_UP: {
 		"display_name": "New Age Fanfare", "kind": &"sting", "loop": false,
 		"tempo_bpm": 120.0, "bars": 0, "beats_per_bar": 4, "length_seconds": 3.4,
 		"key": "D major", "seed": 6606,
-		"instrumentation": ["timpani roll", "horn call", "strings chord", "bells"],
-		"description": "One-shot age-up fanfare: drum roll, rising horn call and bell chord.",
+		"asset_path": "res://assets/audio/music/age_up_sting.ogg",
+		"instrumentation": ["medieval rejoicing ensemble", "strings", "brass"],
+		"description": "One-shot age-up fanfare excerpt from the CC0 \"Medieval: Rejoicing\" loop by Bobjt.",
 	},
 	TRACK_RESEARCH: {
 		"display_name": "Research Complete", "kind": &"sting", "loop": false,
-		"tempo_bpm": 150.0, "bars": 0, "beats_per_bar": 4, "length_seconds": 1.5,
+		"tempo_bpm": 150.0, "bars": 0, "beats_per_bar": 4, "length_seconds": 1.324,
 		"key": "G major", "seed": 7707,
-		"instrumentation": ["lute arpeggio", "bells", "soft strings"],
-		"description": "Short one-shot research-complete jingle: bright rising arpeggio.",
+		"asset_path": "res://assets/audio/music/research_sting.ogg",
+		"instrumentation": ["plucked strings jingle"],
+		"description": "Short one-shot research-complete jingle (CC0 sample: Kenney Music Jingles Pizzicato).",
 	},
 }
 
@@ -524,15 +534,33 @@ static func clear_stream_cache() -> void:
 	_stream_cache.clear()
 
 
-## Cached deterministic stream for [param track_id] (null when unknown).
-static func get_stream(track_id: StringName) -> AudioStreamWAV:
+## Cached playback stream for [param track_id] (null when unknown). Prefers
+## the curated CC0 OGG asset listed in the track spec and falls back to
+## deterministic in-memory synthesis when the asset is unavailable or sampled
+## asset loading is disabled. Loop flags are always enforced at runtime.
+static func get_stream(track_id: StringName) -> AudioStream:
 	if not TRACK_SPECS.has(track_id):
 		return null
-	var seed_value: int = int((TRACK_SPECS[track_id] as Dictionary).get("seed", 0))
+	var spec: Dictionary = TRACK_SPECS[track_id] as Dictionary
+	var seed_value: int = int(spec.get("seed", 0))
 	var cache_key: String = "%s|%d" % [String(track_id), seed_value]
 	if not _stream_cache.has(cache_key):
+		var asset_path: String = str(spec.get("asset_path", "")).strip_edges()
+		if AudioCueCatalog.are_sampled_assets_enabled() and not asset_path.is_empty() and ResourceLoader.exists(asset_path):
+			var loaded: AudioStream = load(asset_path) as AudioStream
+			if loaded != null:
+				var looped: bool = bool(spec.get("loop", false))
+				if loaded is AudioStreamOggVorbis:
+					(loaded as AudioStreamOggVorbis).loop = looped
+				elif loaded is AudioStreamWAV:
+					var wav: AudioStreamWAV = loaded as AudioStreamWAV
+					wav.loop_mode = AudioStreamWAV.LOOP_FORWARD if looped else AudioStreamWAV.LOOP_DISABLED
+					wav.loop_begin = 0
+					wav.loop_end = (wav.data.size() / ProceduralAudioSynth.BYTES_PER_SAMPLE) if looped else 0
+				_stream_cache[cache_key] = loaded
+				return loaded
 		_stream_cache[cache_key] = synthesize_track(track_id, seed_value)
-	return _stream_cache[cache_key] as AudioStreamWAV
+	return _stream_cache[cache_key] as AudioStream
 
 
 ## Renders the raw pre-finalize float buffer for [param track_id] (finite-sample
@@ -567,7 +595,14 @@ static func synthesize_track(track_id: StringName, seed_value: int = -1) -> Audi
 	return ProceduralAudioSynth.finalize_stream(buffer, looped, ProceduralAudioSynth.PEAK_LIMIT, 0.004, fade_out)
 
 
-## Objective measurements for a track's cached stream (peak, RMS, bands,
-## seam step, endpoint samples, clipping). See [method ProceduralAudioSynth.measure_stream].
+## Objective measurements for a track's synthesized fallback stream (peak,
+## RMS, bands, seam step, endpoint samples, clipping). Sampled assets are
+## validated separately by their OGG source file.
 static func measure_track(track_id: StringName) -> Dictionary:
-	return ProceduralAudioSynth.measure_stream(get_stream(track_id))
+	if not TRACK_SPECS.has(track_id):
+		return ProceduralAudioSynth.measure_stream(null)
+	var stream: Variant = get_stream(track_id)
+	if stream is AudioStreamWAV:
+		return ProceduralAudioSynth.measure_stream(stream as AudioStreamWAV)
+	var seed_value: int = int((TRACK_SPECS[track_id] as Dictionary).get("seed", 0))
+	return ProceduralAudioSynth.measure_stream(synthesize_track(track_id, seed_value))

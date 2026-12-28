@@ -156,7 +156,6 @@ static func get_controls_groups() -> Array[Dictionary]:
 				_note_row("Edge pan", ["Screen edge"], "Move the cursor to a screen edge to pan."),
 				_action_row("Drag pan", [&"camera_drag"]),
 				_action_row("Zoom camera", [&"camera_zoom_in", &"camera_zoom_out"]),
-				_action_row("Rotate camera", [&"camera_rotate_left", &"camera_rotate_right"]),
 				_action_row("Focus selection", [&"focus_selection"]),
 			],
 		},

@@ -576,6 +576,12 @@ func test_environment_nodes_stay_in_fog_managed_containers() -> void:
 	assert_false(FogVisibilityPresenter.SKIP_WATER_POLISH_CHILDREN.has(&"LakeRocks"), "fog tracks LakeRocks")
 	assert_true(FogVisibilityPresenter.SKIP_WATER_POLISH_CHILDREN.has(&"LakeWater"), "fog skips opaque lake surface toggling")
 	assert_true(FogVisibilityPresenter.SKIP_WATER_POLISH_CHILDREN.has(&"LakeFoam"), "fog skips foam surface toggling")
+	assert_true(FogVisibilityPresenter.SKIP_WATER_POLISH_CHILDREN.has(&"PondWater"), "fog skips opaque pond surface toggling")
+	assert_true(FogVisibilityPresenter.SKIP_WATER_POLISH_CHILDREN.has(&"PondFoam"), "fog skips pond foam toggling")
+	assert_true(FogVisibilityPresenter.SKIP_WATER_POLISH_CHILDREN.has(&"OceanWater"), "fog skips opaque ocean surface toggling")
+	assert_true(FogVisibilityPresenter.SKIP_WATER_POLISH_CHILDREN.has(&"OceanFoam"), "fog skips ocean foam toggling")
+	assert_false(FogVisibilityPresenter.SKIP_WATER_POLISH_CHILDREN.has(&"PondReeds"), "fog tracks PondReeds")
+	assert_false(FogVisibilityPresenter.SKIP_WATER_POLISH_CHILDREN.has(&"PondLilies"), "fog tracks PondLilies")
 	var bd: Node3D = map.get_node_or_null("BiomeDressing") as Node3D
 	assert_not_null(bd, "BiomeDressing exists")
 	if bd != null:

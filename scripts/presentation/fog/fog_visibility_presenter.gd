@@ -36,6 +36,7 @@ const SKIP_MAP_CHILDREN: Array[StringName] = [
 const SKIP_NAV_CHILDREN: Array[StringName] = [&"TerrainBody"]
 const SKIP_WATER_POLISH_CHILDREN: Array[StringName] = [
 	&"LakeWater", &"LakeFoam", &"RiverWater", &"RiverFoam",
+	&"PondWater", &"PondFoam", &"OceanWater", &"OceanFoam",
 ]
 ## Containers whose direct children are zones (recurse one extra level).
 const ZONE_CONTAINERS: Array[StringName] = [&"Forests"]

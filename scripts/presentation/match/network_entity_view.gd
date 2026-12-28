@@ -153,6 +153,11 @@ func get_model() -> Node3D:
 	return _model
 
 
+## Visual root used by occupancy/behind-building marker measurement.
+func get_visual_root() -> Node3D:
+	return _visual_root
+
+
 # --- Setup ---------------------------------------------------------------------
 
 func _setup_entity(entry: Dictionary, p_team_color: Color, allied: bool, own: bool) -> void:
@@ -180,6 +185,10 @@ func _setup_entity_visuals(entry: Dictionary, p_team_color: Color) -> void:
 	add_child(_visual_root)
 	_model = _build_model(model_key, view_kind)
 	if _model != null:
+		if view_kind == &"building":
+			StaticModelBatcher.merge_model(
+				_model, "network_building|%s|%s" % [String(def_id), String(model_key)]
+			)
 		_visual_root.add_child(_model)
 	var definition: Resource = NetworkMatchMirror.definition_for_entity(entry)
 	var is_hero: bool = def_id.begins_with("hero.")

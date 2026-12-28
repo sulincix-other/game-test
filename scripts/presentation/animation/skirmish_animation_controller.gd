@@ -61,6 +61,7 @@ var _world: Node3D = null
 var _tracked: Dictionary = {}        # int entity_id -> TrackedEntity
 var _animals: Dictionary = {}        # int entity_id -> AnimalRecord
 var _wild_tracker: WildAnimalTracker = null
+var _fish_tracker: FishShoalTracker = null
 var _world_connections: Array = []   # [Signal, Callable]
 var _auto_process: bool = true
 var _visibility_provider: Callable = Callable()
@@ -98,12 +99,16 @@ func set_visibility_provider(provider: Callable) -> void:
 	_visibility_provider = provider
 	if _wild_tracker != null:
 		_wild_tracker.set_visibility_provider(provider)
+	if _fish_tracker != null:
+		_fish_tracker.set_visibility_provider(provider)
 
 
 func clear_visibility_provider() -> void:
 	_visibility_provider = Callable()
 	if _wild_tracker != null:
 		_wild_tracker.clear_visibility_provider()
+	if _fish_tracker != null:
+		_fish_tracker.clear_visibility_provider()
 
 
 func has_visibility_provider() -> bool:
@@ -188,6 +193,8 @@ func _on_entity_removed(entity_id: int) -> void:
 	_retire_animal(entity_id)
 	if _wild_tracker != null:
 		_wild_tracker.retire(entity_id)
+	if _fish_tracker != null:
+		_fish_tracker.retire(entity_id)
 	_ambient_unregister(entity_id)
 	var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
 	if record == null:
@@ -275,6 +282,26 @@ func _get_wild_tracker() -> WildAnimalTracker:
 	return _wild_tracker
 
 
+## Fish shoal animator bound to a tracked fish resource node (null when
+## untracked or its model has no shoal pivots).
+func get_fish_shoal_animator_for(entity_id: int) -> FishShoalAnimator:
+	return _get_fish_tracker().get_animator_for(entity_id)
+
+
+## Number of valid fish shoal nodes currently tracked. Kept apart from sheep
+## and wild animal counts.
+func get_tracked_fish_count() -> int:
+	return _get_fish_tracker().get_tracked_count()
+
+
+func _get_fish_tracker() -> FishShoalTracker:
+	if _fish_tracker == null:
+		_fish_tracker = FishShoalTracker.new()
+		if _visibility_provider.is_valid():
+			_fish_tracker.set_visibility_provider(_visibility_provider)
+	return _fish_tracker
+
+
 func get_world() -> Node3D:
 	if _world != null and is_instance_valid(_world):
 		return _world
@@ -303,9 +330,16 @@ func _ambient_sync_model(entity: Node3D, entity_id: int) -> void:
 		return
 	if ambient.has_entity(entity_id) and ambient.get_model_root(entity_id) == model_root:
 		return
+	var building_id: StringName = _read_building_id(entity)
+	var model_key: StringName = _read_unit_model_key(entity)
 	if ambient.has_entity(entity_id):
 		ambient.unregister(entity_id)
-	ambient.register(model_root, entity_id, _read_building_id(entity), _read_unit_model_key(entity))
+	ambient.register(model_root, entity_id, building_id, model_key)
+	# Collapse the ~140 static primitive parts into one merged mesh per
+	# material after decoration/tagging; ambient motion nodes stay intact.
+	StaticModelBatcher.merge_model(
+		model_root, "building|%s|%s" % [String(building_id), String(model_key)]
+	)
 	# Sites and hidden/invalid buildings register inactive so they sit at rest.
 	if not _read_bool(entity, &"is_constructed", true) or not entity.is_visible_in_tree():
 		ambient.set_entity_active(entity_id, false)
@@ -346,6 +380,7 @@ func refresh_from_world() -> void:
 		if nodes_value is Array:
 			_discover_animals(nodes_value as Array)
 			wild_candidates.append_array(nodes_value as Array)
+			_get_fish_tracker().refresh(nodes_value as Array)
 	_get_wild_tracker().refresh(wild_candidates)
 
 
@@ -916,6 +951,7 @@ func _advance_animals(step: float) -> void:
 				ratio = float(record.entity.call("get_behavior_speed_ratio"))
 		record.animator.advance(step, mode, moving, ratio)
 	_get_wild_tracker().advance(step)
+	_get_fish_tracker().advance(step)
 
 
 func _retire_animal(entity_id: int) -> void:
@@ -949,3 +985,5 @@ func _detach_all_animals() -> void:
 	_animals.clear()
 	if _wild_tracker != null:
 		_wild_tracker.detach_all()
+	if _fish_tracker != null:
+		_fish_tracker.detach_all()

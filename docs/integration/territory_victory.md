@@ -1,3 +1,8 @@
+> **Superseded partially (current contract: `combat_only_victory.md`):** territory
+> wins/sudden death were removed — matches are won/lost only by combat
+> elimination/Town Center destruction; capture-site count = map player capacity / 2
+> (2→1, 4→2, 6→3, 8→4; 4 authored sites incl. Gold Pass) instead of always 3.
+
 # Territory Capture, Elapsed Clock, Score and Sudden-Death Victory (P0-04)
 
 > **Update (unlimited matches):** matches no longer have a time limit. The

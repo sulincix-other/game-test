@@ -388,7 +388,7 @@ func handle_command_mode_click(position: Vector3, queued: bool = false) -> int:
 	if mode == SkirmishCommandInput.MODE_ATTACK_MOVE:
 		return issue_attack_move(_clamp_point(position), queued)
 	if mode == SkirmishCommandInput.MODE_PLANT_SAPLING:
-		return _send(NetworkMatchIntents.build_plant_sapling(_clamp_point(position)))
+		return _send(NetworkMatchIntents.build_plant_sapling(_own_worker_ids(), _clamp_point(position)))
 	return issue_patrol(_clamp_point(position), queued)
 
 

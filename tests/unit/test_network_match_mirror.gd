@@ -247,7 +247,7 @@ func test_intent_builders_cover_all_actions_and_match_codec() -> void:
 		&"cancel_research": NetworkMatchIntents.build_cancel_research(&"tech.agriculture"),
 		&"cancel_upgrade": NetworkMatchIntents.build_cancel_upgrade(20),
 		&"repair": NetworkMatchIntents.build_repair([5], 20),
-		&"plant_sapling": NetworkMatchIntents.build_plant_sapling(Vector3(4, 0, 5)),
+		&"plant_sapling": NetworkMatchIntents.build_plant_sapling([5], Vector3(4, 0, 5)),
 		&"specialize_worker": NetworkMatchIntents.build_specialize_worker(5, &"worker.farmer"),
 		&"drill_worker": NetworkMatchIntents.build_drill_worker(5, 20, &"unit.swordsman"),
 		&"set_rally": NetworkMatchIntents.build_set_rally([20], Vector3(4, 0, 4)),

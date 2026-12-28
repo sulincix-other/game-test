@@ -37,7 +37,7 @@ static func _section_start() -> Dictionary:
 	var skill_keys: Array[String] = HelpContentBuilder.get_action_keys(&"hero_skill_mount")
 	var steps: Array[Dictionary] = [
 		HelpContentBuilder._row("1 · Gather", [], "Workers first",
-			"Select your Workers and right-click 1×1-tile trees, compact wood stacks, single gold or stone nodes, berries, sheep, deer or boar. Workers carry the yield to your Town Center or Resource Camp; Fishing Boats bring fish to a Dock."),
+			"Select your Workers and right-click 1×1-tile trees, compact wood stacks, gold or stone mine nodes, berries, sheep, deer or boar. Workers carry the yield to your Town Center or Resource Camp; Fishing Boats bring fish to a Dock."),
 		HelpContentBuilder._row("2 · Build up", [], "Expand your camp",
 			"Build a Resource Camp, House and Barracks. Your starting Town Center trains Workers and hosts age advances. Completed buildings are solid and block unit movement."),
 		HelpContentBuilder._row("3 · Raise an army", [], "Train and counter",
@@ -46,8 +46,8 @@ static func _section_start() -> Dictionary:
 			"Your nation hero fights beside your army. Press %s for hero mode and %s for hero skills; Warhorse mounts or dismisses your horse." % [
 				HelpContentBuilder._join_or(hero_keys, "T"), HelpContentBuilder._join_or(skill_keys, "1"),
 			]),
-		HelpContentBuilder._row("5 · Win", [], "Destroy or outscore",
-			"Destroy the enemy Town Center. When territory rules are enabled, capturing sites also scores toward victory."),
+		HelpContentBuilder._row("5 · Win", [], "Win by combat only",
+			"Destroy the enemy Town Center and eliminate their forces. Territory sites give resources and score, but never end the match."),
 	]
 	var quick_keys: Array[Dictionary] = [
 		HelpContentBuilder._action_row("Right-click to move and gather", [&"command"],
@@ -110,15 +110,15 @@ static func _section_economy() -> Dictionary:
 			"Chop standing trees (one 1×1 tile each) or compact wood stacks (also on 1×1 tiles). Every building, Farm, Field renewal and many repairs need wood."),
 		HelpContentBuilder._row("Food", [], "Berries, sheep, game, fish, Farms, Fields",
 			"Gathered from berry bushes, sheep, deer, boar and fish, or produced by Farms and Fields. Trains units and pays for age advances."),
-		HelpContentBuilder._row("Stone", [], "One single high-value home node",
-			"Each player gets one home stone node near their clearing, plus contested stone nodes on the mid-map ring. A single node holds a large stock; mine it with Workers. There are no clusters to chase."),
-		HelpContentBuilder._row("Gold", [], "One single high-value home node",
-			"Each player gets one home gold node near their clearing, plus contested gold nodes on the mid-map ring. Mine the single node with Workers; Markets, Merchant Cogs and captured sites add gold income."),
+		HelpContentBuilder._row("Stone", [], "Home cluster (2 nodes)",
+			"Each player gets a 2-node home stone mine cluster near their clearing (about 1,100-1,400 stone total), plus 2-node contested stone clusters on the mid-map ring. Mine the nodes with Workers."),
+		HelpContentBuilder._row("Gold", [], "Home cluster (3 nodes)",
+			"Each player gets a 3-node home gold mine cluster near their clearing (about 2,100-2,700 gold total), plus 2-node contested gold clusters on the mid-map ring. Mine the nodes with Workers; Markets, Merchant Cogs and captured sites add gold income."),
 		HelpContentBuilder._row("Population", [], "Town Centers, Houses and ages",
 			"Each unit takes population. Town Centers and Houses raise the cap, and advancing ages adds more."),
 	]
 	cards.append(HelpContentBuilder._card("Resources", resource_rows,
-		"Gold and stone are single high-value nodes (home and contested), never multi-node clusters."))
+		"Gold and stone use compact AoE2-style mine clusters (3-node home gold, 2-node home stone and 2-node contested clusters) with finite stock."))
 
 	var tile_text: String = HelpContentBuilder.get_tile_size_text()
 	var gathering_rows: Array[Dictionary] = [
@@ -409,7 +409,7 @@ static func _section_map() -> Dictionary:
 		HelpContentBuilder._row("Water & fords", [], "Land blocked, fords open",
 			"Lakes, ponds and rivers block land units. Shallow fords across rivers are walkable and connect the map's land routes. Fish shoals live in lakes, ponds, oasis pools and open sea or ocean water, never rivers; ships and Fishing Boats travel open water."),
 		HelpContentBuilder._row("Trees, wood stacks & resource nodes", [], "Block land movement",
-			"Each standing tree occupies one 1×1 tile (%s m) and blocks land movement. Compact wood stacks sit on unique 1×1 tile cells and block too, as do single stone and gold nodes, berry bushes, logs and other static resource nodes. Gather or deplete them to open a lane; felled logs keep blocking until harvested." % tile_text),
+			"Each standing tree occupies one 1×1 tile (%s m) and blocks land movement. Compact wood stacks sit on unique 1×1 tile cells and block too, as do stone and gold mine nodes, berry bushes, logs and other static resource nodes. Gather or deplete them to open a lane; felled logs keep blocking until harvested." % tile_text),
 		HelpContentBuilder._row("Buildings are solid", [], "Completed land buildings block",
 			"Completed land buildings are solid obstacles: land units cannot walk through them and paths route around their footprint. Construction sites, Fields, Docks and Shipyards do not block land units."),
 		HelpContentBuilder._row("Walls & gates", [], "Wall lines, gate upgrades",
@@ -420,7 +420,7 @@ static func _section_map() -> Dictionary:
 	cards.append(HelpContentBuilder._card("Terrain & obstacles", terrain_rows))
 
 	cards.append(HelpContentBuilder._card("Territory capture sites", HelpContentBuilder.get_territory_sites(),
-		"Stand land units inside a site ring to capture it. Workers and heroes count, and allies share progress. Territory scoring is enabled by the optional territory match rule."))
+		"Stand land units inside a site ring to capture it. Workers and heroes count, and allies share progress. Captured sites pay resources and score, but victory is decided only by combat."))
 	return section
 
 
@@ -433,10 +433,10 @@ static func _section_victory() -> Dictionary:
 	var win_rows: Array[Dictionary] = [
 		HelpContentBuilder._row("Destroy the enemy Town Center", [], "Primary objective",
 			"The skirmish objective strip names this goal. Break the enemy settlement and eliminate its defenders to win the match."),
-		HelpContentBuilder._row("Territory score (optional rule)", [], "Capture and hold sites",
-			"When territory rules are enabled, every captured site adds score each second and pays resources to its owning team. The first team to reach the score target wins."),
-		HelpContentBuilder._row("Unlimited matches and sudden death", [], "No match clock",
-			"Matches have no time limit and never end on a clock; the HUD shows elapsed time only. If the top score is tied when a team reaches the score target, sudden death begins: the next completed capture or strict score lead wins the match."),
+		HelpContentBuilder._row("Territory score (optional rule)", [], "Resources and score only",
+			"When territory rules are enabled, every captured site adds score each second and pays resources to its owning team. Sites never end the match: victory comes only from defeating the enemy."),
+		HelpContentBuilder._row("Unlimited matches", [], "No match clock or sudden death",
+			"Matches have no time limit and never end on a clock or on score; the HUD shows elapsed time only. There is no sudden death. Only combat elimination decides the winner."),
 	]
 	cards.append(HelpContentBuilder._card("How to win", win_rows,
 		"The server decides the winner and all clients see the same result overlay."))

@@ -1,13 +1,15 @@
 class_name AmbienceDirector
 extends Node
-## Procedural environmental ambience beds for Wars of Zurna matches: wind with
-## birdsong, water/waves and campfire crackle.
+## Environmental ambience beds for Wars of Zurna matches: wind with birdsong,
+## water/waves and campfire crackle.
 ##
-## Every bed is synthesized in memory (seamless circular loops, deterministic
-## seeds, 22.05 kHz mono 16-bit, peak-limited) and played on an
-## [AudioStreamPlayer] routed to the `SFX` bus. Ambience is world feedback, so
-## it follows the SFX slider (music follows the separate `Music` bus); both
-## send to `Master`, so master mute always silences ambience too.
+## Playback prefers the curated CC0 OGG field recordings in
+## `assets/audio/ambience/` and falls back to deterministic in-memory synthesis
+## (seamless circular loops, deterministic seeds, 22.05 kHz mono 16-bit,
+## peak-limited) when an asset is missing or asset loading is disabled. Beds
+## play on an [AudioStreamPlayer] routed to the `SFX` bus. Ambience is world
+## feedback, so it follows the SFX slider (music follows the separate `Music`
+## bus); both send to `Master`, so master mute always silences ambience too.
 ##
 ## Beds start silent and fade in/out smoothly when their level target changes
 ## ([method set_water_level], [method set_campfire_level], [method set_wind_level]).
@@ -34,14 +36,17 @@ const PAUSE_DUCK_FADE_SECONDS: float = 0.6
 const AMBIENCE_SPECS: Dictionary = {
 	BED_WIND: {
 		"display_name": "Wind & Birdsong", "length_seconds": 16.0, "loop": true, "seed": 8101,
+		"asset_path": "res://assets/audio/ambience/wind_birds.ogg",
 		"description": "Gusting low wind bed with sparse deterministic bird chirps.",
 	},
 	BED_WATER: {
 		"display_name": "Water & Waves", "length_seconds": 12.0, "loop": true, "seed": 8202,
+		"asset_path": "res://assets/audio/ambience/water.ogg",
 		"description": "Slow wave swells; enabled near coast/lake/river maps.",
 	},
 	BED_FIRE: {
 		"display_name": "Campfire Crackle", "length_seconds": 10.0, "loop": true, "seed": 8303,
+		"asset_path": "res://assets/audio/ambience/fire.ogg",
 		"description": "Low burn rumble with deterministic fire pops; near own campfire/buildings.",
 	},
 }
@@ -95,7 +100,7 @@ func start_ambience() -> void:
 	for bed_id: StringName in BED_IDS:
 		var player: AudioStreamPlayer = _players[bed_id] as AudioStreamPlayer
 		if player.stream != _streams[bed_id]:
-			player.stream = _streams[bed_id] as AudioStreamWAV
+			player.stream = _streams[bed_id] as AudioStream
 		if not player.playing and player.is_inside_tree():
 			player.play(0.0)
 	_active = true
@@ -280,15 +285,32 @@ static func clear_stream_cache() -> void:
 	_stream_cache.clear()
 
 
-## Cached deterministic loop stream for [param bed_id] (null when unknown).
-static func get_stream(bed_id: StringName) -> AudioStreamWAV:
+## Cached loop stream for [param bed_id] (null when unknown). Prefers the
+## curated CC0 OGG field-recording loop and falls back to deterministic
+## in-memory synthesis when the asset is unavailable or sampled asset loading
+## is disabled. Loop flags are always enforced at runtime.
+static func get_stream(bed_id: StringName) -> AudioStream:
 	if not AMBIENCE_SPECS.has(bed_id):
 		return null
-	var seed_value: int = int((AMBIENCE_SPECS[bed_id] as Dictionary).get("seed", 0))
+	var spec: Dictionary = AMBIENCE_SPECS[bed_id] as Dictionary
+	var seed_value: int = int(spec.get("seed", 0))
 	var cache_key: String = "%s|%d" % [String(bed_id), seed_value]
 	if not _stream_cache.has(cache_key):
+		var asset_path: String = str(spec.get("asset_path", "")).strip_edges()
+		if AudioCueCatalog.are_sampled_assets_enabled() and not asset_path.is_empty() and ResourceLoader.exists(asset_path):
+			var loaded: AudioStream = load(asset_path) as AudioStream
+			if loaded != null:
+				if loaded is AudioStreamOggVorbis:
+					(loaded as AudioStreamOggVorbis).loop = true
+				elif loaded is AudioStreamWAV:
+					var wav: AudioStreamWAV = loaded as AudioStreamWAV
+					wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+					wav.loop_begin = 0
+					wav.loop_end = wav.data.size() / ProceduralAudioSynth.BYTES_PER_SAMPLE
+				_stream_cache[cache_key] = loaded
+				return loaded
 		_stream_cache[cache_key] = synthesize_bed(bed_id, seed_value)
-	return _stream_cache[cache_key] as AudioStreamWAV
+	return _stream_cache[cache_key] as AudioStream
 
 
 ## Renders the raw pre-finalize float buffer for [param bed_id] (finite-sample
@@ -321,9 +343,16 @@ static func synthesize_bed(bed_id: StringName, seed_value: int = -1) -> AudioStr
 	return ProceduralAudioSynth.finalize_stream(buffer, true, ProceduralAudioSynth.PEAK_LIMIT)
 
 
-## Objective measurements for a bed's cached stream.
+## Objective measurements for a bed's synthesized fallback stream (sampled
+## OGG assets are validated separately by their source files).
 static func measure_bed(bed_id: StringName) -> Dictionary:
-	return ProceduralAudioSynth.measure_stream(get_stream(bed_id))
+	if not AMBIENCE_SPECS.has(bed_id):
+		return ProceduralAudioSynth.measure_stream(null)
+	var stream: Variant = get_stream(bed_id)
+	if stream is AudioStreamWAV:
+		return ProceduralAudioSynth.measure_stream(stream as AudioStreamWAV)
+	var seed_value: int = int((AMBIENCE_SPECS[bed_id] as Dictionary).get("seed", 0))
+	return ProceduralAudioSynth.measure_stream(synthesize_bed(bed_id, seed_value))
 
 
 ## Crossfades the first [param fade_frames] of a loop with the continuation

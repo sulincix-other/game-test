@@ -1,6 +1,7 @@
 extends "res://tests/framework/test_case.gd"
 ## Integration tests for P0-04 server-authoritative territory control, elapsed
-## match clock, score-target and sudden-death victory (unlimited matches).
+## match clock, map-capacity site counts and combat-only victory (unlimited
+## matches).
 
 const MAP_SCENE_PATH: String = "res://scenes/maps/test_valley.tscn"
 const STEP: float = 0.1
@@ -175,7 +176,7 @@ func test_sites_placed_deterministically_on_dry_land() -> void:
 	var world_b: SkirmishWorld = _create_world(map, TERRITORY_ON)
 	var sites_a: Array[Dictionary] = world_a.get_capture_sites()
 	var sites_b: Array[Dictionary] = world_b.get_capture_sites()
-	assert_eq(sites_a.size(), 3, "three sites placed on test valley")
+	assert_eq(sites_a.size(), 1, "2-player map places one capture site")
 	assert_eq(sites_a.size(), sites_b.size())
 	var bounds: Rect2 = world_a.get_bounds()
 	var placed_positions: Array[Vector3] = []
@@ -207,8 +208,9 @@ func test_sites_placed_deterministically_on_dry_land() -> void:
 		for other_pos: Vector3 in placed_positions:
 			assert_greater(Vector2(pos.x - other_pos.x, pos.z - other_pos.z).length(), 7.5, "sites spaced apart")
 		placed_positions.append(pos)
-	for definition_id: StringName in CaptureSiteRegistry.get_site_ids():
-		assert_true(world_a.get_capture_site(definition_id).size() > 0, "registered site %s placed" % String(definition_id))
+	assert_true(world_a.get_capture_site(CROSSROADS).size() > 0, "crossroads site placed")
+	assert_eq(CaptureSiteRegistry.get_site_ids().size(), 4, "four authored site definitions")
+	assert_eq(world_a.get_capture_site(RIVER_FORD), {}, "river ford not placed on 2-player map")
 
 
 func test_neutral_capture_worker_counts_owner_change_and_signal() -> void:
@@ -266,7 +268,9 @@ func test_contest_hold_and_decay_policies() -> void:
 	var map: TestValleyMap = await _spawn_map()
 	if map == null:
 		return
+	await _rebuild_map(map, 24, &"four", 2)
 	var world: SkirmishWorld = _create_world(map, TERRITORY_ON)
+	assert_eq(world.get_capture_sites().size(), 2, "4-player capacity map places two sites")
 	var contested_events: Array[Dictionary] = []
 	world.capture_site_contested_changed.connect(
 		func(site_id: StringName, contested: bool) -> void:
@@ -362,7 +366,7 @@ func test_owned_site_grants_score_and_income_trickle() -> void:
 		assert_eq(int(event["team"]), 1, "only owning team score events")
 
 
-func test_score_target_win_and_single_end() -> void:
+func test_score_threshold_never_ends_match_and_combat_elimination_ends() -> void:
 	var map: TestValleyMap = await _spawn_map()
 	if map == null:
 		return
@@ -380,16 +384,28 @@ func test_score_target_win_and_single_end() -> void:
 	_advance(world, 8.0)
 	assert_false(world.is_match_over(), "capture alone does not end the match")
 	_advance(world, 20.0)
-	assert_true(world.is_match_over(), "score target ends the match")
+	assert_true(world.get_team_score(1) >= 10.0, "team score surpassed the legacy target")
+	assert_false(world.is_match_over(), "reaching the score target never ends the match")
+	assert_eq(ended, [] as Array[int], "no score victory emitted")
+	assert_false(world.is_sudden_death(), "no sudden death")
+	var pending: Dictionary = world.get_match_result()
+	assert_eq(int(pending["winner_player_id"]), 0, "no winner before combat elimination")
+	assert_eq(pending["reason"], &"")
+	# Combat victory: destroying the enemy Town Center ends the match.
+	var enemy_tc: BuildingEntity = _town_center(world, 2)
+	assert_not_null(enemy_tc)
+	if enemy_tc == null:
+		return
+	enemy_tc.get_state().apply_damage(99999.0)
+	assert_true(world.is_match_over(), "combat elimination ends the match")
 	assert_eq(ended, [1] as Array[int], "match_ended emitted exactly once")
 	assert_eq(world.get_winner_player_id(), 1)
 	assert_eq(world.get_winner_team_id(), 1)
 	var result: Dictionary = world.get_match_result()
 	assert_eq(int(result["winner_player_id"]), 1)
 	assert_eq(int(result["winner_team_id"]), 1)
-	assert_eq(result["reason"], &"score_target")
-	assert_true(float(result["team_scores"].get(1, 0.0)) >= 10.0, "winner reached score target")
-	assert_true(float(result["elapsed_seconds"]) >= 8.0, "elapsed captured")
+	assert_eq(result["reason"], &"town_center_destroyed")
+	assert_true(float(result["team_scores"].get(1, 0.0)) >= 10.0, "territory score kept for stats")
 	var frozen_elapsed: float = world.get_match_elapsed_seconds()
 	var frozen_reason: StringName = result["reason"] as StringName
 	_advance(world, 5.0)
@@ -433,7 +449,7 @@ func test_legacy_time_limit_never_ends_match() -> void:
 	assert_almost_eq(world.get_match_time_remaining(), 0.0, 0.0001)
 
 
-func test_score_target_tie_enters_sudden_death_then_capture_or_lead_wins() -> void:
+func test_score_ties_leads_and_captures_never_trigger_sudden_death() -> void:
 	var map: TestValleyMap = await _spawn_map()
 	if map == null:
 		return
@@ -448,50 +464,32 @@ func test_score_target_tie_enters_sudden_death_then_capture_or_lead_wins() -> vo
 	_advance(world, 9.9)
 	assert_false(world.is_match_over())
 	assert_false(world.is_sudden_death(), "legacy time limit does not trigger sudden death")
-	# Tie at the score target enters sudden death without a winner.
 	world._territory_service.add_team_score(1, 5.0)
 	world._territory_service.add_team_score(2, 5.0)
 	_advance(world, 0.2)
-	assert_false(world.is_match_over(), "tied score target does not end the match")
-	assert_true(world.is_sudden_death(), "tie at score target enters sudden death")
-	assert_almost_eq(world.get_match_time_remaining(), 0.0, 0.0001, "unlimited sentinel in sudden death")
+	assert_false(world.is_match_over(), "tied score target never ends the match")
+	assert_false(world.is_sudden_death(), "ties never enter sudden death")
+	assert_almost_eq(world.get_match_time_remaining(), 0.0, 0.0001, "unlimited sentinel")
 	var pending: Dictionary = world.get_match_result()
 	assert_eq(int(pending["winner_player_id"]), 0)
 	assert_eq(pending["reason"], &"")
-	assert_true(bool(pending["sudden_death"]))
-	# First strict score lead in sudden death wins with reason sudden_death.
+	assert_false(bool(pending["sudden_death"]))
 	world._territory_service.add_team_score(2, 0.5)
 	_advance(world, 0.2)
-	assert_true(world.is_match_over(), "first strict lead ends sudden death")
-	assert_eq(ended, [2] as Array[int], "single match_ended for sudden death")
-	var result: Dictionary = world.get_match_result()
-	assert_eq(int(result["winner_player_id"]), 2)
-	assert_eq(int(result["winner_team_id"]), 2)
-	assert_eq(result["reason"], &"sudden_death")
-	assert_true(bool(result["sudden_death"]))
-	_advance(world, 3.0)
-	assert_eq(ended.size(), 1, "no double end after sudden death")
-	# Second world: sudden death ends on the first completed capture.
-	var world_b: SkirmishWorld = _create_world(map, {
-		"territory_enabled": true, "score_target": 5.0,
-	})
-	var ended_b: Array[int] = []
-	world_b.match_ended.connect(func(winner_id: int) -> void: ended_b.append(winner_id))
-	world_b._territory_service.add_team_score(1, 5.0)
-	world_b._territory_service.add_team_score(2, 5.0)
-	_advance(world_b, 0.2)
-	assert_true(world_b.is_sudden_death(), "5-5 tie at score target 5 enters sudden death")
-	assert_false(world_b.is_match_over())
-	var unit: SkirmishUnitEntity = _unit(world_b, 1)
+	assert_false(world.is_match_over(), "a strict score lead never ends the match")
+	assert_eq(ended, [] as Array[int], "no score/sudden-death end emitted")
+	assert_false(world.is_sudden_death())
+	# A completed capture also never ends the match.
+	var unit: SkirmishUnitEntity = _unit(world, 1)
 	assert_not_null(unit)
 	if unit == null:
 		return
-	_place_unit(world_b, unit, _site_pos(world_b, CROSSROADS))
-	_advance(world_b, 9.0)
-	assert_true(world_b.is_match_over(), "completed capture ends sudden death")
-	assert_eq(ended_b, [1] as Array[int])
-	assert_eq(world_b.get_match_result()["reason"], &"sudden_death")
-	assert_eq(world_b.get_winner_player_id(), 1)
+	_place_unit(world, unit, _site_pos(world, CROSSROADS))
+	_advance(world, 9.0)
+	assert_eq(world.get_site_owner_team(CROSSROADS), 1, "capture completes")
+	assert_false(world.is_match_over(), "completed capture never ends the match")
+	assert_eq(ended, [] as Array[int])
+	assert_eq(world.get_match_result()["reason"], &"")
 
 
 func test_town_center_destruction_still_wins_with_territory_enabled() -> void:
@@ -522,6 +520,23 @@ func test_town_center_destruction_still_wins_with_territory_enabled() -> void:
 	assert_eq(world.get_match_result()["reason"], &"town_center_destroyed")
 
 
+func test_eight_player_map_places_four_capture_sites() -> void:
+	var map: TestValleyMap = await _spawn_map()
+	if map == null:
+		return
+	await _rebuild_map(map, 31, &"eight", 8)
+	var roster: MatchRoster = MatchRoster.create_default(8, &"eight", 31, &"ffa")
+	var world: SkirmishWorld = _create_world(map, TERRITORY_ON, roster)
+	assert_eq(world.get_active_player_ids().size(), 8)
+	var sites: Array[Dictionary] = world.get_capture_sites()
+	assert_eq(sites.size(), 4, "8-player map places four capture sites")
+	var ids: Array[StringName] = []
+	for site: Dictionary in sites:
+		ids.append(site["site_id"] as StringName)
+	assert_eq(ids, [CROSSROADS, RIVER_FORD, OLD_WATCH, &"site.gold_pass"] as Array[StringName],
+		"four deterministic site definitions placed in order")
+
+
 func test_two_v_two_team_sharing_contest_and_shared_income() -> void:
 	var map: TestValleyMap = await _spawn_map()
 	if map == null:
@@ -535,7 +550,7 @@ func test_two_v_two_team_sharing_contest_and_shared_income() -> void:
 	assert_eq(world.get_player_team(2), 2)
 	assert_eq(world.get_player_team(4), 2)
 	var sites: Array[Dictionary] = world.get_capture_sites()
-	assert_eq(sites.size(), 3, "sites placed for 4-player two-team roster")
+	assert_eq(sites.size(), 2, "4-player map places two sites")
 	var p1: SkirmishUnitEntity = _unit(world, 1)
 	var p2: SkirmishUnitEntity = _unit(world, 2)
 	var p3: SkirmishUnitEntity = _unit(world, 3)

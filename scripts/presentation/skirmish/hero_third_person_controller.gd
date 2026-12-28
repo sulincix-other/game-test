@@ -2,13 +2,11 @@ class_name HeroThirdPersonController
 extends Node
 ## Presentation/input controller for the local player's nation hero.
 ##
-## Pressing [code]toggle_hero_mode[/code] (T) swaps the active RTS camera for a
+## Pressing [code]toggle_hero_mode[/code] (T) swaps the RTS camera for a
 ## third-person action-RTS hero camera (pulled back, raised, shoulder-framed,
-## collision/ground safe); WASD moves, the mouse looks, LMB strikes and Shift
-## sprints. Every gameplay effect still goes through the world contract
-## ([code]request_hero_move_input[/code], [code]find_hero_attack_target[/code],
-## [code]request_hero_attack[/code]); this node never edits health, positions or
-## cooldowns directly.
+## collision/ground safe); WASD moves, mouse looks, LMB strikes, Shift sprints.
+## Gameplay effects go through the world contract intents; this node never
+## edits health, positions or cooldowns directly.
 
 signal hero_mode_changed(active: bool)
 signal feedback(message: String, is_error: bool)
@@ -27,7 +25,10 @@ const HERO_CAMERA_META: StringName = &"hero_camera"
 const CAMERA_FOV_DEGREES: float = 68.0
 const SPRINT_FOV_KICK_DEGREES: float = 4.0
 const CAMERA_NEAR: float = 0.08
-const CAMERA_FAR: float = 400.0
+## Bounded battlefield bubble: depth fog fades distant scenery/entities and the
+## far plane clips past the view distance.
+const HERO_VIEW_DISTANCE: float = 58.0
+const CAMERA_FAR: float = 64.0
 const PIVOT_HEIGHT: float = 1.75
 ## Extra pivot height while the hero is mounted so framing stays on the rider.
 const MOUNT_PIVOT_RISE: float = 0.45
@@ -135,7 +136,6 @@ var _ranged_aiming: bool = false
 var _ranged_service: HeroRangedAttackService = null
 var _ranged_aim_info: Dictionary = {}
 
-
 func _ready() -> void:
 	_ensure_camera()
 
@@ -180,7 +180,6 @@ func get_camera() -> Camera3D:
 	_ensure_camera()
 	return _camera
 
-
 func get_yaw_radians() -> float:
 	return _yaw
 
@@ -191,6 +190,11 @@ func get_pitch_radians() -> float:
 
 func get_zoom_distance() -> float:
 	return _distance
+
+
+## Maximum visible distance from the hero camera lens (metres).
+func get_view_distance() -> float:
+	return HERO_VIEW_DISTANCE
 
 
 func is_sprinting_moving() -> bool:

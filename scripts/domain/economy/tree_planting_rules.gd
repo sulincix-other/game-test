@@ -17,11 +17,15 @@ const MIN_ENTITY_CLEARANCE: float = 1.6
 ## Extra spacing required between two planted saplings.
 const MIN_SAPLING_SPACING: float = 1.4
 const MIN_BOUNDS_INSET: float = 1.5
+## The planting Worker must walk to within this planar distance of the target
+## before the server spends food and spawns the sapling.
+const WORKER_REACH: float = 0.75
 const REASON_NOT_ENOUGH_RESOURCES: StringName = &"not_enough_resources"
 const REASON_INVALID_POSITION: StringName = &"invalid_position"
 const REASON_POSITION_BLOCKED: StringName = &"position_blocked"
 const REASON_TOO_CLOSE: StringName = &"too_close"
 const REASON_SAPLING_LIMIT: StringName = &"sapling_limit"
+const REASON_NO_WORKER: StringName = &"no_worker"
 const REASON_MATCH_OVER: StringName = &"match_over"
 const REASON_INVALID_PLAYER: StringName = &"invalid_player"
 
@@ -45,6 +49,9 @@ const FEEDBACK_INVALID_POSITION: String = "Cannot plant there. Choose dry land i
 const FEEDBACK_POSITION_BLOCKED: String = "Cannot plant there. The ground is blocked."
 const FEEDBACK_TOO_CLOSE: String = "Too close to another building, unit or resource."
 const FEEDBACK_LIMIT: String = "Sapling limit reached (%d active saplings)."
+const FEEDBACK_HEADING: String = "Worker heading to plant a neutral sapling."
+const FEEDBACK_NO_WORKER: String = "Select at least one Worker to plant a sapling."
+const FEEDBACK_NO_LAND_WORKER: String = "Ships cannot plant trees."
 
 
 ## Resource cost dictionary for one sapling (food = meat stockpile).
@@ -106,6 +113,18 @@ static func get_limit_feedback() -> String:
 	return FEEDBACK_LIMIT % MAX_SAPLINGS_PER_PLAYER
 
 
+static func get_heading_feedback() -> String:
+	return FEEDBACK_HEADING
+
+
+static func get_no_worker_feedback() -> String:
+	return FEEDBACK_NO_WORKER
+
+
+static func get_no_land_worker_feedback() -> String:
+	return FEEDBACK_NO_LAND_WORKER
+
+
 ## Plain read-only status line for the HUD selection card.
 static func format_sapling_status(seconds_remaining: float) -> String:
 	var left: int = maxi(int(ceilf(maxf(seconds_remaining, 0.0))), 0)
@@ -123,6 +142,8 @@ static func validate_rules() -> PackedStringArray:
 		errors.append("grow seconds must be positive and finite")
 	if MAX_SAPLINGS_PER_PLAYER <= 0:
 		errors.append("sapling cap must be positive")
+	if WORKER_REACH <= 0.0 or not is_finite(WORKER_REACH):
+		errors.append("worker reach must be positive and finite")
 	if SPECIES_ORDER.is_empty() or SPECIES_ORDER.size() != SPECIES_WOOD_YIELD.size():
 		errors.append("every species needs a wood yield")
 	for species: StringName in SPECIES_ORDER:

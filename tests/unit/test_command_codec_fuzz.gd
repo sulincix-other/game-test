@@ -52,7 +52,7 @@ func _valid_fields() -> Dictionary:
 		&"cancel_research": {"tech_id": "tech.agriculture"},
 		&"cancel_upgrade": {"building_entity_id": 3},
 		&"repair": {"worker_ids": [1], "building_entity_id": 3},
-		&"plant_sapling": {"position": Vector3(4.0, 0.0, 5.0)},
+		&"plant_sapling": {"worker_ids": [1], "position": Vector3(4.0, 0.0, 5.0)},
 		&"specialize_worker": {"worker_entity_id": 1, "specialization_id": "spec.miner"},
 		&"drill_worker": {"worker_entity_id": 1, "building_entity_id": 3, "unit_id": "unit.swordsman"},
 		&"set_rally": {"building_ids": [3], "position": Vector3(4.0, 0.0, 4.0)},

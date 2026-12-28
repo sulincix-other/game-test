@@ -18,6 +18,8 @@ static func build(key: StringName) -> Node3D:
 		return BuildingCoreFortFactory.build(key)
 	if BuildingCoreHallFactory.handles(key):
 		return BuildingCoreHallFactory.build(key)
+	if SaplingModelFactory.is_known_key(key):
+		return SaplingModelFactory.build(key)
 	match key:
 		&"building.house":
 			return HouseStructureFactory.build()

@@ -31,6 +31,49 @@ static func build() -> Dictionary:
 	styles["icon_hover"] = _icon(Color(0.157, 0.190, 0.239, 1.0), Color(0.961, 0.855, 0.612, 0.95), 1.5)
 	styles["icon_pressed"] = _icon(Color(0.243, 0.208, 0.129, 1.0), Color(1.0, 0.878, 0.510, 1.0), 2.0)
 	styles["icon_disabled"] = _icon(Color(0.063, 0.078, 0.102, 0.8), Color(0.45, 0.48, 0.52, 0.25), 1.0)
+	# Framed side-by-side HUD sections + prominent page indicator.
+	var frame := _flat(Color(0.050, 0.068, 0.092, 0.94), Color(0.792, 0.635, 0.353, 0.45), 1.0, 6)
+	frame.content_margin_left = 4.0
+	frame.content_margin_right = 4.0
+	frame.content_margin_top = 1.0
+	frame.content_margin_bottom = 1.0
+	styles["section_frame"] = frame
+	var frame_active := _flat(Color(0.066, 0.086, 0.114, 0.97), Color(1.0, 0.878, 0.510, 0.95), 2.0, 6)
+	frame_active.content_margin_left = 4.0
+	frame_active.content_margin_right = 4.0
+	frame_active.content_margin_top = 1.0
+	frame_active.content_margin_bottom = 1.0
+	styles["section_frame_active"] = frame_active
+	var header_style := _flat(Color(0.086, 0.110, 0.144, 0.95), Color(0.792, 0.635, 0.353, 0.22), 1.0, 4)
+	styles["section_header"] = header_style
+	var header_active := _flat(Color(0.226, 0.184, 0.102, 0.98), Color(0.961, 0.855, 0.612, 0.85), 1.0, 4)
+	styles["section_header_active"] = header_active
+	styles["section_header_hover"] = _flat(Color(0.146, 0.178, 0.224, 0.98), Color(0.961, 0.855, 0.612, 0.80), 1.0, 4)
+	var pill := _flat(Color(0.022, 0.032, 0.048, 0.98), Color(1.0, 0.86, 0.48, 1.0), 1.5, 8)
+	pill.content_margin_left = 4.0
+	pill.content_margin_right = 4.0
+	pill.content_margin_top = 1.0
+	pill.content_margin_bottom = 1.0
+	styles["pager_pill"] = pill
+	var pager_normal := _flat(Color(0.072, 0.092, 0.122, 0.98), Color(0.792, 0.635, 0.353, 0.80), 1.0, 4)
+	pager_normal.content_margin_left = 1.0
+	pager_normal.content_margin_right = 1.0
+	pager_normal.content_margin_top = 0.0
+	pager_normal.content_margin_bottom = 0.0
+	styles["pager_button"] = pager_normal
+	var pager_hover := _flat(Color(0.226, 0.184, 0.102, 1.0), Color(1.0, 0.90, 0.62, 1.0), 1.0, 4)
+	pager_hover.content_margin_left = 1.0
+	pager_hover.content_margin_right = 1.0
+	pager_hover.content_margin_top = 0.0
+	pager_hover.content_margin_bottom = 0.0
+	styles["pager_button_hover"] = pager_hover
+	var pager_disabled := _flat(Color(0.048, 0.060, 0.078, 0.78), Color(0.45, 0.48, 0.52, 0.28), 1.0, 4)
+	pager_disabled.content_margin_left = 1.0
+	pager_disabled.content_margin_right = 1.0
+	pager_disabled.content_margin_top = 0.0
+	pager_disabled.content_margin_bottom = 0.0
+	styles["pager_button_disabled"] = pager_disabled
+	styles["detail"] = _flat(Color(0.047, 0.063, 0.086, 0.92), Color(0.792, 0.635, 0.353, 0.50), 1.0, 6)
 	return styles
 
 

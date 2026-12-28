@@ -1,26 +1,24 @@
 class_name TerritoryVictoryRules
 extends RefCounted
-## Pure match elapsed-clock, score-target and sudden-death rules (P0-04).
+## Pure match elapsed-clock rules (P0-04; combat-only victory).
 ##
-## Documented rule contract (unlimited matches):
+## Documented rule contract (unlimited matches, combat-only victory):
 ## - Matches have NO time limit. The elapsed clock advances only while the
 ##   match is live (authoritative advance(delta) ticks) and is kept for match
 ##   duration/statistics only; elapsed time never ends a match.
-## - a) SCORE TARGET: when a single team reaches score_target with a strict
-##   highest score it wins immediately (reason "score_target").
-## - b) TIE -> SUDDEN DEATH: if the highest score is tied when the score target
-##   triggers, the match enters sudden death (no winner yet).
-## - c) SUDDEN DEATH: the first team to (1) complete a site capture, or
-##   (2) gain a strict score lead on any later tick wins with reason
-##   "sudden_death". Town-center destruction / total elimination still wins
-##   with reason "town_center_destroyed" (handled by world elimination first).
-## - Only living teams (teams with at least one non-eliminated active player)
-##   can win; a finished state is never re-resolved (single end).
-## - Legacy compatibility: time_limit_seconds is always sanitized to
+## - Territory score and captured sites grant income/score statistics and
+##   bonuses only: reaching a score target, holding a lead or completing a
+##   capture NEVER ends the match and there is no sudden death.
+## - Matches are won and lost only by combat: eliminating the enemy (last team
+##   standing / Town Center destroyed) is resolved by [SkirmishWorld].
+## - Legacy compatibility: score_target is still sanitized and stored for
+##   protocol/result compatibility but has no victory effect; sudden_death is
+##   always false. time_limit_seconds is always sanitized to
 ##   UNLIMITED_TIME_LIMIT (0.0), time_remaining() reports 0.0 (unlimited
 ##   sentinel), and step() keeps time_warning=false / time_warning_seconds=0.0
-##   keys even though no timer warning ever fires. REASON_TIME_LIMIT stays in
-##   REASONS only so legacy match results can still be parsed.
+##   keys even though no timer warning ever fires. REASON_SCORE_TARGET,
+##   REASON_TIME_LIMIT and REASON_SUDDEN_DEATH stay in REASONS only so legacy
+##   match results can still be parsed.
 
 const REASON_TOWN_CENTER_DESTROYED: StringName = &"town_center_destroyed"
 const REASON_SCORE_TARGET: StringName = &"score_target"
@@ -122,24 +120,8 @@ static func step(
 		return next
 	next["elapsed_seconds"] = float(next.get("elapsed_seconds", 0.0)) + delta
 	next["time_limit_seconds"] = UNLIMITED_TIME_LIMIT
-	var sudden_death: bool = bool(next.get("sudden_death", false))
-	var top: Array[int] = top_teams(team_scores, eligible)
-	if top.is_empty():
-		return next
-	var target: float = float(next.get("score_target", DEFAULT_SCORE_TARGET))
-	var top_score: float = _score_of(team_scores, top[0])
-	if sudden_death:
-		var capturer: int = _first_capturing_team(captured_teams, team_scores, eligible)
-		if capturer > 0:
-			_finish(next, capturer, REASON_SUDDEN_DEATH)
-		elif top.size() == 1 and top_score > 0.0:
-			_finish(next, top[0], REASON_SUDDEN_DEATH)
-		return next
-	if top_score + SCORE_EPSILON >= target:
-		if top.size() == 1:
-			_finish(next, top[0], REASON_SCORE_TARGET)
-		else:
-			next["sudden_death"] = true
+	next["sudden_death"] = false
+	# Territory score/captures never decide victory: combat elimination only.
 	return next
 
 
@@ -152,19 +134,3 @@ static func _finish(state: Dictionary, winner_team_id: int, reason: StringName) 
 
 static func _score_of(team_scores: Dictionary, team_id: int) -> float:
 	return float(team_scores.get(team_id, team_scores.get(str(team_id), 0.0)))
-
-
-## Highest-scoring eligible team among [param captured_teams] (ties: lowest id).
-static func _first_capturing_team(
-	captured_teams: Array[int], team_scores: Dictionary, eligible: Array[int]
-) -> int:
-	var best_team: int = 0
-	var best_score: float = -1.0
-	for team_id: int in captured_teams:
-		if team_id <= 0 or not eligible.has(team_id):
-			continue
-		var score: float = _score_of(team_scores, team_id)
-		if best_team == 0 or score > best_score + SCORE_EPSILON:
-			best_team = team_id
-			best_score = score
-	return best_team

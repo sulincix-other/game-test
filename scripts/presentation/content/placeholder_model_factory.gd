@@ -177,6 +177,7 @@ const RESOURCE_KEYS: Array[StringName] = [
 	&"resource.tree_birch",
 	&"resource.tree_maple",
 	&"resource.stump",
+	&"resource.sapling",
 	&"resource.sapling_pine",
 	&"resource.sapling_oak",
 	&"resource.sapling_birch",

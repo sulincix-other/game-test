@@ -22,6 +22,7 @@ func after_each() -> void:
 	GameSettings.set_value(&"sfx_volume", 100)
 	GameSettings.apply_to_engine()
 	AudioSettingsApplier.reset_buses()
+	AudioCueCatalog.set_sampled_assets_enabled(true)
 	AudioCueService.clear_stream_cache()
 	MusicDirector.clear_stream_cache()
 	AmbienceDirector.clear_stream_cache()

@@ -4,7 +4,6 @@ extends "res://tests/framework/test_case.gd"
 const REQUIRED_ACTIONS: Array[StringName] = [
 	&"camera_pan_up", &"camera_pan_down", &"camera_pan_left", &"camera_pan_right",
 	&"camera_drag", &"camera_zoom_in", &"camera_zoom_out",
-	&"camera_rotate_left", &"camera_rotate_right",
 	&"select", &"command", &"add_to_selection", &"queue_order", &"stop",
 	&"restart_match",
 	&"attack_move", &"patrol", &"group_1", &"group_2", &"group_3", &"group_4", &"group_5",
@@ -30,8 +29,14 @@ func test_camera_bindings_match_default_input_events() -> void:
 	_assert_key(KEY_LEFT, &"camera_pan_left")
 	_assert_key(KEY_D, &"camera_pan_right")
 	_assert_key(KEY_RIGHT, &"camera_pan_right")
-	_assert_key(KEY_Q, &"camera_rotate_left")
-	_assert_key(KEY_E, &"camera_rotate_right")
+	assert_false(InputMap.has_action(&"camera_rotate_left"), "Q/E rotate-left action removed")
+	assert_false(InputMap.has_action(&"camera_rotate_right"), "Q/E rotate-right action removed")
+	for key: Key in [KEY_Q, KEY_E]:
+		var event := InputEventKey.new()
+		event.physical_keycode = key
+		event.pressed = true
+		assert_false(InputMap.event_is_action(event, &"camera_pan_left"), "Q/E never pans")
+		assert_false(InputMap.event_is_action(event, &"camera_pan_right"), "Q/E never pans")
 	_assert_mouse(MOUSE_BUTTON_MIDDLE, &"camera_drag")
 	_assert_mouse(MOUSE_BUTTON_WHEEL_UP, &"camera_zoom_in")
 	_assert_mouse(MOUSE_BUTTON_WHEEL_DOWN, &"camera_zoom_out")

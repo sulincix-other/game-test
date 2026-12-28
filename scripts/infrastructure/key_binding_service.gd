@@ -42,8 +42,6 @@ const ACTION_SPECS: Array[Dictionary] = [
 	{"action": &"camera_drag", "label": "Drag pan", "group": GROUP_CAMERA},
 	{"action": &"camera_zoom_in", "label": "Zoom in", "group": GROUP_CAMERA},
 	{"action": &"camera_zoom_out", "label": "Zoom out", "group": GROUP_CAMERA},
-	{"action": &"camera_rotate_left", "label": "Rotate left", "group": GROUP_CAMERA},
-	{"action": &"camera_rotate_right", "label": "Rotate right", "group": GROUP_CAMERA},
 	{"action": &"focus_selection", "label": "Focus selection", "group": GROUP_CAMERA},
 	{"action": &"select", "label": "Select", "group": GROUP_SELECTION},
 	{"action": &"add_to_selection", "label": "Add / remove unit", "group": GROUP_SELECTION},

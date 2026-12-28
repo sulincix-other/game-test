@@ -10,15 +10,15 @@ const SUN_NODE_NAME: StringName = &"Sun"
 const MAP_NODE_NAME: StringName = &"TestValley"
 const WORLD_NODE_NAME: StringName = &"SkirmishWorld"
 const FIELD_NODE_NAME: StringName = &"ContactShadowField"
-const SHADOW_DISTANCE_MIN: float = 88.0
-const SHADOW_DISTANCE_MAX: float = 150.0
-const SHADOW_DISTANCE_RATIO: float = 0.92
+const SHADOW_DISTANCE_MIN: float = 60.0
+const SHADOW_DISTANCE_MAX: float = 96.0
+const SHADOW_DISTANCE_RATIO: float = 0.8
 const SPLIT_1: float = 0.07
 const SPLIT_2: float = 0.2
 const SPLIT_3: float = 0.48
 const FADE_START: float = 0.9
 const SHADOW_BLUR: float = 1.5
-const LIGHT_ANGULAR_DISTANCE: float = 0.9
+const LIGHT_ANGULAR_DISTANCE: float = 0.5
 const SHADOW_BIAS: float = 0.035
 const SHADOW_NORMAL_BIAS: float = 1.0
 const RECHECK_INTERVAL: float = 0.5
@@ -87,11 +87,11 @@ func _apply_shadow_setup() -> void:
 	if diagonal > 0.0:
 		distance = clampf(diagonal * SHADOW_DISTANCE_RATIO, SHADOW_DISTANCE_MIN, SHADOW_DISTANCE_MAX)
 	_sun.shadow_enabled = true
-	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	_sun.directional_shadow_split_1 = SPLIT_1
-	_sun.directional_shadow_split_2 = SPLIT_2
-	_sun.directional_shadow_split_3 = SPLIT_3
-	_sun.directional_shadow_blend_splits = true
+	# Two cascades instead of four halve shadow-map draw passes while keeping
+	# near-field contact shadows crisp at the shortened 60-96 m reach.
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	_sun.directional_shadow_split_1 = SPLIT_2
+	_sun.directional_shadow_blend_splits = false
 	_sun.directional_shadow_fade_start = FADE_START
 	_sun.directional_shadow_max_distance = distance
 	_sun.shadow_blur = SHADOW_BLUR

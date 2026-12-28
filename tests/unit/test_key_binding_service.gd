@@ -48,7 +48,7 @@ func _mouse_trigger(button: int) -> InputEventMouseButton:
 
 func test_defaults_cover_every_managed_action_from_project_input_map() -> void:
 	var actions: Array[StringName] = KeyBindingService.get_actions()
-	assert_eq(actions.size(), 42, "42 managed actions including toggle_help, garrison_alarm and patrol")
+	assert_eq(actions.size(), 40, "40 managed actions including toggle_help, garrison_alarm and patrol (Q/E rotate removed)")
 	assert_eq(actions.size(), KeyBindingService.ACTION_SPECS.size())
 	assert_eq(KeyBindingService.get_save_path(), TEMP_PATH, "test override controls save path")
 	for action: StringName in actions:

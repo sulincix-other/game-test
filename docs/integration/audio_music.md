@@ -1,13 +1,28 @@
 # Audio & Music Integration (Wars of Zurna)
 
-> Rev 28 update: see `docs/integration/audio_polish.md` for the current
+> **Current (2026-12-28 sampled CC0 asset update):** Playback now prefers
+> curated CC0 assets: 43 SFX WAVs in `assets/audio/sfx/`, 7 music OGGs in
+> `assets/audio/music/` and 3 ambience OGG loops in `assets/audio/ambience/`
+> (sources/licenses in `docs/ASSET_CREDITS.md`). `AudioCueService`,
+> `MusicDirector` and `AmbienceDirector` load the sampled streams first,
+> enforce runtime loop flags (music/ambience loops `true`; stings and cues
+> non-looping) and keep the deterministic in-memory synthesis below as fallback
+> when an asset is missing or sampled asset loading is disabled
+> (`AudioCueCatalog.set_sampled_assets_enabled(false)`). Music beds use a true
+> calm↔combat crossfade: calm gain = `LAYER_GAIN.calm * (1 - combat_mix)`.
+> Sampled lengths are menu 64.0 s, calm/combat 40.0 s and stings 4.2 / 4.6 /
+> 3.4 / 1.324 s; the historical tables below describe the synthesized fallback
+> and earlier baseline.
+
+> Rev 28 update: see `docs/integration/audio_polish.md` for the
 > 43-cue catalog, measured seam/headroom table, positional pool and network
 > match parity (measurements below are the earlier baseline).
 
-Procedural, self-authored music, ambience and extra SFX coverage for the match and
-menus. Everything is synthesized at runtime into in-memory `AudioStreamWAV`
-resources (16-bit mono PCM, 22,050 Hz, peak-limited to 0.70), so there are no
-binary audio assets, no third-party licences and no editor-only steps.
+Music, ambience and extra SFX coverage for the match and menus. Playback
+prefers the curated CC0 sampled WAV/OGG assets; when an asset is unavailable
+the deterministic synthesis engine renders in-memory `AudioStreamWAV`
+resources (16-bit mono PCM, 22,050 Hz, peak-limited to 0.70). Headless/dedicated
+runs need no audio device either way.
 
 Owned files (this task):
 

@@ -8,8 +8,9 @@ extends Node3D
 ## reads the focus point and yaw for spawning or selection helpers.
 ##
 ## Input routing: only `_unhandled_input` (wheel zoom, middle-mouse drag) and
-## polled actions (keyboard pan, Q/E rotation) are used, so events consumed by
-## UI Controls never move the camera.
+## polled actions (keyboard pan) are used, so events consumed by UI Controls
+## never move the camera. Map rotation via Q/E has been removed; the rig keeps
+## its authored starting yaw for the whole match.
 
 const CAMERA_FOV_DEGREES: float = 45.0
 const CAMERA_NEAR: float = 0.1
@@ -36,7 +37,6 @@ const PAN_DISTANCE_SCALE_MAX: float = 1.8
 @export var starting_distance: float = 32.0
 @export var starting_yaw_degrees: float = 35.0
 @export var pitch_degrees: float = 52.0
-@export var rotation_speed_degrees: float = 90.0
 @export var smooth_speed: float = 12.0
 @export var edge_pan_enabled: bool = true
 
@@ -84,10 +84,6 @@ func _process(delta: float) -> void:
 			_apply_planar_pan(
 				edge_pan, edge_pan_speed * _pan_speed_multiplier() * get_distance_pan_multiplier(), delta
 			)
-
-		var rotate_axis: float = Input.get_axis("camera_rotate_right", "camera_rotate_left")
-		if not is_zero_approx(rotate_axis):
-			rotate_by(deg_to_rad(get_effective_rotation_speed()) * rotate_axis * delta)
 	else:
 		_dragging = false
 
@@ -200,11 +196,6 @@ func get_zoom_step_at_distance(distance: float) -> float:
 	return get_effective_zoom_step() * scale
 
 
-## Effective rotation speed (degrees/second) after the live GameSettings multiplier.
-func get_effective_rotation_speed() -> float:
-	return rotation_speed_degrees * float(GameSettings.get_value(&"camera_rotate_speed"))
-
-
 ## True when the rig allows edge panning and the user setting enables it.
 func is_edge_pan_active() -> bool:
 	return edge_pan_enabled and bool(GameSettings.get_value(&"camera_edge_pan"))
@@ -248,7 +239,8 @@ func pan_by_world_offset(offset: Vector3) -> void:
 	_focus_target = _clamp_focus(_focus_target + Vector3(offset.x, 0.0, offset.z))
 
 
-## Rotates the rig around Y by the given radians. Positive turns the view left (Q).
+## Rotates the rig around Y by the given radians (programmatic/scripted use
+## only; player Q/E rotation input was removed). Positive turns the view left.
 func rotate_by(radians: float) -> void:
 	_ensure_initialized()
 	if is_zero_approx(radians):

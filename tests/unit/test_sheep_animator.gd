@@ -1,6 +1,6 @@
 extends "res://tests/framework/test_case.gd"
 ## Unit tests for the deterministic procedural SheepAnimator and the pivoted
-## ewe + lamb sheep model produced by SheepModelBuilder.
+## single-sheep model produced by SheepModelBuilder (no lamb).
 
 func _model() -> Node3D:
 	var model: Node3D = SheepModelBuilder.build_sheep()
@@ -38,10 +38,11 @@ func test_model_has_required_pivots_materials_and_bounds() -> void:
 		var pivot: Node3D = _pivot(model, pivot_name)
 		assert_not_null(pivot, "pivot %s exists" % pivot_name)
 	assert_not_null(_pivot(model, "Ewe"), "Ewe root pivot present")
-	assert_not_null(_pivot(model, "Lamb"), "Lamb group present")
+	assert_null(_pivot(model, "Lamb"), "single-sheep model has no Lamb group")
+	assert_null(_pivot(model, "LambBody"), "single-sheep model has no lamb body")
 	assert_not_null(_pivot(model, "EarL"), "ear pivots present")
 	var mesh_count: int = PlaceholderPalette.count_meshes(model)
-	assert_true(mesh_count >= 35 and mesh_count <= 145, "sheep mesh count %d within 35..145" % mesh_count)
+	assert_true(mesh_count >= 20 and mesh_count <= 95, "sheep mesh count %d within 20..95" % mesh_count)
 	var names: Dictionary = {}
 	_collect_material_names(model, names)
 	for expected: String in ["placeholder_cloth_white", "placeholder_cloth_cream", "placeholder_horse_dark", "placeholder_bone", "placeholder_hair_dark", "placeholder_team_blue", "placeholder_team_blue_light"]:
@@ -50,7 +51,7 @@ func test_model_has_required_pivots_materials_and_bounds() -> void:
 	var bounds: AABB = _model_bounds(model)
 	assert_true(bounds.position.y >= -0.06 and bounds.position.y <= 0.12, "sheep rests on ground, min y %.3f" % bounds.position.y)
 	assert_true(bounds.size.y >= 0.7 and bounds.size.y <= 1.4, "sheep height %.2f readable" % bounds.size.y)
-	assert_true(bounds.size.x >= 0.8 and bounds.size.x <= 2.4, "sheep footprint x %.2f" % bounds.size.x)
+	assert_true(bounds.size.x >= 0.45 and bounds.size.x <= 1.2, "sheep footprint x %.2f" % bounds.size.x)
 	assert_true(bounds.end.z > 0.55, "sheep head points toward +Z (max z %.2f)" % bounds.end.z)
 	assert_true(bounds.position.z < -0.35, "sheep tail toward -Z (min z %.2f)" % bounds.position.z)
 
@@ -193,9 +194,7 @@ func test_graze_look_around_lifts_head_and_turns() -> void:
 	assert_true(look_seen, "look-around occurs within the 10 s graze cycle")
 	assert_less_equal(min_pitch, 0.0, "look lifts head above neutral")
 	assert_greater(max_yaw, 0.4, "look turns head left/right")
-	# Lamb has its own idle life.
-	var lamb_seen: Dictionary = animator.get_pivot_snapshot()
-	assert_eq(lamb_seen["lamb_visible"], true, "lamb visible while grazing")
+	assert_eq(animator.get_pivot_snapshot()["lamb_visible"], false, "single-sheep model never shows a lamb")
 
 
 func test_walk_swings_diagonal_legs_opposite() -> void:
@@ -224,12 +223,7 @@ func test_walk_swings_diagonal_legs_opposite() -> void:
 	assert_almost_eq((_pivot(model, "LegFL") as Node3D).rotation.x, float(_snapshot(animator)["leg_fl_angle"]), 0.0001, "leg pivot follows snapshot")
 	# Head is carried raised forward while walking.
 	assert_less_equal(float(_snapshot(animator)["neck_pitch"]), 0.05, "head raised forward on the move")
-	# Lamb trots with its own leg swing.
-	var max_lamb_swing: float = 0.0
-	for _step: int in range(30):
-		animator.advance(0.05, &"walk", true, 0.8)
-		max_lamb_swing = maxf(max_lamb_swing, absf(float(_snapshot(animator)["lamb_leg_fl_angle"])))
-	assert_greater(max_lamb_swing, 0.25, "lamb trots while the ewe walks")
+	assert_eq(_snapshot(animator)["lamb_visible"], false, "no lamb appears while walking")
 
 
 func test_alert_raises_head_and_stops_grazing() -> void:
@@ -244,7 +238,7 @@ func test_alert_raises_head_and_stops_grazing() -> void:
 	assert_true(absf(float(snap["ewe_roll"])) < 0.05, "alert keeps ewe upright")
 
 
-func test_carried_tilts_tucks_legs_hides_lamb_and_sways() -> void:
+func test_carried_tilts_tucks_legs_and_sways() -> void:
 	var pair: Array = _bound(6)
 	var model: Node3D = pair[0] as Node3D
 	var animator: SheepAnimator = pair[1] as SheepAnimator
@@ -258,8 +252,7 @@ func test_carried_tilts_tucks_legs_hides_lamb_and_sways() -> void:
 	assert_true(float(carried_snap["leg_fl_angle"]) > 0.3, "front legs dangle")
 	assert_true(float(carried_snap["leg_bl_angle"]) < -0.25, "back legs dangle opposite")
 	assert_true(float(carried_snap["neck_pitch"]) - float(graze_snap["neck_pitch"]) < -0.5, "no grazing while carried")
-	assert_eq(carried_snap["lamb_visible"], false, "lamb tucks away while ewe is carried")
-	assert_true(float(carried_snap["lamb_presence"]) < 0.2, "lamb presence collapses")
+	assert_eq(carried_snap["lamb_visible"], false, "single sheep has no lamb while carried")
 	# Gentle sway: ewe roll oscillates over time.
 	var min_roll: float = 10.0
 	var max_roll: float = -10.0
@@ -283,7 +276,7 @@ func test_carcass_and_unknown_modes_settle_to_rest_pose() -> void:
 	assert_almost_eq(float(snap["leg_fl_angle"]), 0.0, 0.01, "carcass neutralises legs")
 	assert_almost_eq(float(snap["body_bob"]), 0.0, 0.01, "carcass neutralises body bounce")
 	assert_almost_eq(float(snap["ewe_roll"]), 0.0, 0.01, "carcass neutralises ewe tilt")
-	assert_eq(snap["lamb_visible"], true, "rest pose restores lamb visibility")
+	assert_eq(snap["lamb_visible"], false, "rest pose shows no lamb")
 	var ewe: Node3D = _pivot(model, "Ewe")
 	assert_true(ewe.transform.is_equal_approx(Transform3D(ewe.basis.orthonormalized(), ewe.position)) and ewe.position.y < 0.05)
 	# Unknown mode behaves like the static rest pose too.
@@ -336,7 +329,7 @@ func test_reset_pose_and_zero_delta_are_safe() -> void:
 	animator.reset_pose()
 
 
-func test_flee_mode_panics_with_fast_stride_head_high_and_lamb_bounding() -> void:
+func test_flee_mode_panics_with_fast_stride_and_head_high() -> void:
 	assert_eq(SheepAnimator.MODE_FLEE, &"flee")
 	var pair: Array = _bound(13)
 	var model: Node3D = pair[0] as Node3D
@@ -359,8 +352,6 @@ func test_flee_mode_panics_with_fast_stride_head_high_and_lamb_bounding() -> voi
 	var min_neck_pitch: float = 10.0
 	var max_neck_pitch: float = -10.0
 	var max_tail_pitch: float = -10.0
-	var max_lamb_swing: float = 0.0
-	var max_lamb_hop: float = 0.0
 	for _step: int in range(30):
 		animator.advance(0.05, &"flee")
 		var snap: Dictionary = _snapshot(animator)
@@ -381,9 +372,7 @@ func test_flee_mode_panics_with_fast_stride_head_high_and_lamb_bounding() -> voi
 		min_neck_pitch = minf(min_neck_pitch, float(snap["neck_pitch"]))
 		max_neck_pitch = maxf(max_neck_pitch, float(snap["neck_pitch"]))
 		max_tail_pitch = maxf(max_tail_pitch, float(snap["tail_pitch"]))
-		max_lamb_swing = maxf(max_lamb_swing, absf(float(snap["lamb_leg_fl_angle"])))
-		max_lamb_hop = maxf(max_lamb_hop, float(snap["lamb_hop"]))
-		assert_eq(snap["lamb_visible"], true, "lamb stays visible while fleeing")
+		assert_eq(snap["lamb_visible"], false, "no lamb appears while fleeing")
 	assert_eq(animator.get_mode(), &"flee")
 	assert_true(saw_opposite_pairs, "flee legs alternate diagonally")
 	assert_greater(max_swing, 0.45, "flee stride is clearly wide after smoothing (%.2f rad)" % max_swing)
@@ -393,8 +382,6 @@ func test_flee_mode_panics_with_fast_stride_head_high_and_lamb_bounding() -> voi
 	assert_true(max_neck_pitch < -0.2, "head stays high while fleeing (%.2f rad)" % max_neck_pitch)
 	assert_true(min_neck_pitch < -0.26 and max_neck_pitch > min_neck_pitch, "head pitch vibrates while fleeing")
 	assert_greater(max_tail_pitch, 0.45, "tail lifts up while fleeing")
-	assert_greater(max_lamb_swing, 0.30, "lamb bounds with its own faster stride")
-	assert_greater(max_lamb_hop, 0.03, "lamb hops while fleeing")
 	assert_almost_eq(
 		(_pivot(model, "LegFL") as Node3D).rotation.x,
 		float(_snapshot(animator)["leg_fl_angle"]),

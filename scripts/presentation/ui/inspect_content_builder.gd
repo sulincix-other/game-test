@@ -351,10 +351,13 @@ static func _hero_mount_text(hero_id: StringName) -> String:
 	var cooldown_text: String = ""
 	if warhorse != null and warhorse.cooldown > 0.0:
 		cooldown_text = " · %s s toggle cooldown" % InspectContentFormat.fmt(warhorse.cooldown)
+	var taken_percent: int = int(roundf((HeroSkillRules.resolve_mount_damage_taken_multiplier(warhorse) - 1.0) * 100.0))
 	var skill_text: String = "Summon or dismiss the hero's warhorse"
 	if HeroSkillRules.get_skill_ids_for_hero(hero_id).has(HeroSkillRules.ABILITY_WARHORSE):
 		skill_text = "Warhorse skill: summon or dismiss the mount"
-	return "%s. +%d%% move speed while mounted%s." % [skill_text, percent, cooldown_text]
+	return "%s. +%d%% move speed and +%d%% damage taken while mounted%s." % [
+		skill_text, percent, taken_percent, cooldown_text
+	]
 
 
 static func _hero_ranged_row(hero: HeroDefinition) -> Dictionary:

@@ -47,6 +47,15 @@ func assign_repair(unit: SkirmishUnitEntity, building: BuildingEntity) -> void:
 	unit.order_repair(building.entity_id)
 
 
+## Sends a Worker to walk to [param position] and plant a neutral sapling there
+## (food is spent and the sapling spawns only once the Worker arrives).
+func assign_plant(unit: SkirmishUnitEntity, position: Vector3) -> void:
+	if unit == null or not position.is_finite():
+		return
+	_route_targets.erase(unit.entity_id)
+	unit.order_plant(position)
+
+
 ## Sends a Worker to tend a completed Field. Reuses the gather/deliver task and
 ## carry loop with the building's entity id as the gather target.
 func assign_field(unit: SkirmishUnitEntity, building: BuildingEntity) -> void:
@@ -80,6 +89,8 @@ func tick_worker(unit: SkirmishUnitEntity, delta: float) -> void:
 			_tick_build(unit, delta)
 		SkirmishUnitEntity.TASK_REPAIR:
 			_tick_repair(unit, delta)
+		SkirmishUnitEntity.TASK_PLANT:
+			_tick_plant(unit, delta)
 
 
 func _tick_gather_cycle(unit: SkirmishUnitEntity, delta: float) -> void:
@@ -522,6 +533,23 @@ func _tick_repair(unit: SkirmishUnitEntity, delta: float) -> void:
 ## Plans a detour around blockers once per target leg: the land route planner
 ## for Workers, the naval route planner for ships (around islands and pond
 ## banks, staying on navigable water).
+## Walks the Worker to its planting target and asks the world to complete the
+## planting once within reach. Validation/cost/spawn stay authoritative in the
+## world; a rejected arrival simply stops the Worker.
+func _tick_plant(unit: SkirmishUnitEntity, delta: float) -> void:
+	var target: Vector3 = unit.get_plant_target()
+	if not target.is_finite():
+		unit.order_stop()
+		return
+	_plan_route(unit, "plant:%.2f:%.2f" % [target.x, target.z], target)
+	var arrived: bool = _advance_worker_to(unit, target, TreePlantingRules.WORKER_REACH, delta)
+	if not arrived:
+		return
+	_route_targets.erase(unit.entity_id)
+	_world.complete_sapling_planting(unit, target)
+	unit.order_stop()
+
+
 func _plan_route(unit: SkirmishUnitEntity, key: String, target: Vector3) -> void:
 	if unit.has_move_via():
 		return

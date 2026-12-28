@@ -9,6 +9,9 @@ func test_rules_are_valid_and_cost_food() -> void:
 	assert_eq(TreePlantingRules.get_cost(), {&"food": 25}, "cost dictionary uses food stockpile")
 	assert_eq(TreePlantingRules.GROW_SECONDS, 180.0, "sapling grows for 3 minutes")
 	assert_greater(TreePlantingRules.MAX_SAPLINGS_PER_PLAYER, 0.0, "sapling cap is positive")
+	assert_greater(TreePlantingRules.WORKER_REACH, 0.0, "worker walk reach is positive")
+	assert_true(TreePlantingRules.get_heading_feedback().contains("Worker"), "heading feedback mentions the Worker")
+	assert_true(TreePlantingRules.get_no_worker_feedback().contains("Worker"), "missing worker feedback mentions the Worker")
 
 
 func test_species_selection_is_deterministic_and_yields_wood() -> void:

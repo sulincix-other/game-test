@@ -1,10 +1,14 @@
 class_name TerritoryHudPanel
 extends PanelContainer
-## Compact top-left territory widget: elapsed match clock (+ score-tie sudden
-## death badge, "No time limit" note), team scores, and one row per capture
-## site (letter, name, owner/contested status, capture progress bar,
-## score/income rate). Presentation-only: refreshes from the world via
-## [TerritoryHudModel] on a 4 Hz tick + explicit signal refreshes.
+## Compact collapsible top-left territory widget: collapsed by default to a
+## slim summary bar (toggle to expand). When expanded it shows the elapsed match
+## clock (+ score-tie sudden death badge, "No time limit" note), team scores and
+## one row per capture site (letter, name, owner/contested status, capture
+## progress bar, score/income rate). Presentation-only: refreshes from the world
+## via [TerritoryHudModel] on a 4 Hz tick + explicit signal refreshes.
+
+signal expanded_changed(expanded: bool)
+signal layout_changed()
 
 const REFRESH_INTERVAL: float = 0.25
 const PANEL_WIDTH: float = 304.0
@@ -27,6 +31,12 @@ var _target_label: Label = null
 var _score_row: HBoxContainer = null
 var _site_list: VBoxContainer = null
 var _site_rows: Array[Dictionary] = []
+var _toggle_button: Button = null
+var _summary_label: Label = null
+var _kicker_label: Label = null
+var _expanded: bool = false
+var _active: bool = false
+var _score_row_signature: String = ""
 
 
 func _ready() -> void:
@@ -65,8 +75,36 @@ func is_auto_processing() -> bool:
 	return _auto_process
 
 
+## True when the full territory card is expanded (closed by default).
+func is_expanded() -> bool:
+	return _expanded
+
+
+func set_expanded(expanded: bool) -> void:
+	if _expanded == expanded:
+		return
+	_expanded = expanded
+	_apply_expanded_state()
+	if is_inside_tree():
+		reset_size()
+	expanded_changed.emit(_expanded)
+	layout_changed.emit()
+
+
+func toggle_expanded() -> void:
+	set_expanded(not _expanded)
+
+
+func get_toggle_button() -> Button:
+	return _toggle_button
+
+
+func get_summary_text() -> String:
+	return _summary_label.text if _summary_label != null else ""
+
+
 func _process(delta: float) -> void:
-	if not _auto_process or not _built or not is_visible_in_tree():
+	if not _auto_process or not _built or not _active or not is_visible_in_tree():
 		return
 	_accumulator += maxf(delta, 0.0)
 	if _accumulator < REFRESH_INTERVAL:
@@ -98,20 +136,61 @@ func _build() -> void:
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_theme_constant_override("separation", 6)
 	column.add_child(header)
-	var kicker := Label.new()
-	kicker.name = "Kicker"
-	kicker.text = "TERRITORY"
-	kicker.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	kicker.add_theme_font_size_override("font_size", 10)
-	kicker.add_theme_color_override("font_color", COLOR_KICKER)
-	kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(kicker)
+	_kicker_label = Label.new()
+	_kicker_label.name = "Kicker"
+	_kicker_label.text = "TERRITORY"
+	_kicker_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_kicker_label.add_theme_font_size_override("font_size", 10)
+	_kicker_label.add_theme_color_override("font_color", COLOR_KICKER)
+	_kicker_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_kicker_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	header.add_child(_kicker_label)
+	_summary_label = Label.new()
+	_summary_label.name = "SummaryLabel"
+	_summary_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_summary_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_summary_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_summary_label.clip_text = true
+	_summary_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_summary_label.add_theme_font_size_override("font_size", 11)
+	_summary_label.add_theme_color_override("font_color", COLOR_TEXT)
+	header.add_child(_summary_label)
 	_clock_label = Label.new()
 	_clock_label.name = "ClockLabel"
 	_clock_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_clock_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_clock_label.add_theme_font_size_override("font_size", 18)
 	_clock_label.add_theme_color_override("font_color", COLOR_TEXT)
 	header.add_child(_clock_label)
+	_toggle_button = Button.new()
+	_toggle_button.name = "TerritoryToggle"
+	_toggle_button.text = "▸"
+	_toggle_button.tooltip_text = "Show territory details"
+	_toggle_button.focus_mode = Control.FOCUS_NONE
+	_toggle_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	_toggle_button.custom_minimum_size = Vector2(24.0, 22.0)
+	_toggle_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_toggle_button.add_theme_font_size_override("font_size", 13)
+	_toggle_button.add_theme_color_override("font_color", COLOR_KICKER)
+	_toggle_button.add_theme_color_override("font_hover_color", Color(1.0, 0.95, 0.78, 1.0))
+	var toggle_normal := StyleBoxFlat.new()
+	toggle_normal.bg_color = Color(0.09, 0.115, 0.15, 0.9)
+	toggle_normal.border_color = Color(0.792, 0.635, 0.353, 0.55)
+	toggle_normal.set_border_width_all(1)
+	toggle_normal.set_corner_radius_all(4)
+	toggle_normal.content_margin_left = 2.0
+	toggle_normal.content_margin_right = 2.0
+	toggle_normal.content_margin_top = 0.0
+	toggle_normal.content_margin_bottom = 0.0
+	var toggle_hover: StyleBoxFlat = toggle_normal.duplicate() as StyleBoxFlat
+	toggle_hover.bg_color = Color(0.21, 0.172, 0.098, 0.98)
+	toggle_hover.border_color = Color(1.0, 0.88, 0.55, 0.95)
+	_toggle_button.add_theme_stylebox_override("normal", toggle_normal)
+	_toggle_button.add_theme_stylebox_override("hover", toggle_hover)
+	_toggle_button.add_theme_stylebox_override("pressed", toggle_hover)
+	_toggle_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	_toggle_button.pressed.connect(toggle_expanded)
+	header.add_child(_toggle_button)
 	_clock_sub_label = Label.new()
 	_clock_sub_label.name = "ClockSubLabel"
 	_clock_sub_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -152,7 +231,7 @@ func get_view() -> Dictionary:
 
 
 func is_active() -> bool:
-	return bool(_view.get("visible", false)) and visible
+	return _active
 
 
 func get_clock_primary_text() -> String:
@@ -201,15 +280,15 @@ func get_site_status_label(index: int) -> Label:
 
 
 func _apply_view(view: Dictionary) -> void:
-	if not bool(view.get("visible", false)):
+	_active = bool(view.get("visible", false))
+	if not _active:
 		visible = false
+		layout_changed.emit()
 		return
-	visible = true
-	var sudden: bool = bool(view.get("sudden_death", false))
 	_clock_label.text = str(view.get("clock_primary_text", "Elapsed 00:00"))
-	_clock_label.add_theme_color_override("font_color", COLOR_CONTESTED if sudden else COLOR_TEXT)
+	_clock_label.add_theme_color_override("font_color", COLOR_TEXT)
 	_clock_sub_label.text = str(view.get("clock_secondary_text", "No time limit"))
-	_clock_sub_label.add_theme_color_override("font_color", COLOR_CONTESTED if sudden else COLOR_MUTED)
+	_clock_sub_label.add_theme_color_override("font_color", COLOR_MUTED)
 	var target_text: String = str(view.get("score_target_text", ""))
 	_target_label.text = target_text
 	_target_label.visible = not target_text.is_empty()
@@ -218,11 +297,63 @@ func _apply_view(view: Dictionary) -> void:
 	_ensure_site_rows(site_rows.size())
 	for index: int in range(site_rows.size()):
 		_update_site_row(index, site_rows[index] as Dictionary)
-	if is_inside_tree():
+	_update_summary_label(view)
+	_apply_expanded_state()
+	if is_inside_tree() and _expanded:
 		reset_size()
+	layout_changed.emit()
+
+
+func _update_summary_label(view: Dictionary) -> void:
+	if _summary_label == null:
+		return
+	var parts: Array[String] = []
+	for raw_row: Variant in view.get("score_rows", []) as Array:
+		if raw_row is Dictionary:
+			var row: Dictionary = raw_row as Dictionary
+			parts.append("%s %s" % [str(row.get("label", "?")), str(row.get("score_text", "0"))])
+	var summary: String = "  ·  ".join(parts)
+	var elapsed: String = str(view.get("elapsed_text", "")).strip_edges()
+	if not elapsed.is_empty():
+		summary = "%s  ·  %s" % [summary, elapsed] if not summary.is_empty() else elapsed
+	_summary_label.text = summary
+	_summary_label.tooltip_text = summary
+
+
+func _apply_expanded_state() -> void:
+	if not _built:
+		return
+	visible = _active
+	custom_minimum_size = Vector2(PANEL_WIDTH if _expanded else 0.0, 0.0)
+	if _kicker_label != null:
+		_kicker_label.visible = true
+	if _clock_label != null:
+		_clock_label.visible = _expanded
+	if _summary_label != null:
+		_summary_label.visible = not _expanded
+	if _clock_sub_label != null:
+		_clock_sub_label.visible = _expanded
+	if _score_row != null:
+		_score_row.visible = _expanded
+	if _target_label != null:
+		_target_label.visible = _expanded and not _target_label.text.is_empty()
+	if _site_list != null:
+		_site_list.visible = _expanded
+	if _toggle_button != null:
+		_toggle_button.text = "▾" if _expanded else "▸"
+		_toggle_button.tooltip_text = "Hide territory details" if _expanded else "Show territory details"
 
 
 func _rebuild_score_row(rows: Array) -> void:
+	var sig_parts: Array[String] = []
+	for raw_row: Variant in rows:
+		if raw_row is Dictionary:
+			var row_dict: Dictionary = raw_row as Dictionary
+			sig_parts.append("%s:%s:%s" % [str(row_dict.get("team_id", 0)), str(row_dict.get("label", "")), str(row_dict.get("score_text", ""))])
+	var row_sig: String = "|".join(sig_parts)
+	if row_sig == _score_row_signature and not _score_row.get_children().is_empty():
+		return
+	_score_row_signature = row_sig
 	for child: Node in _score_row.get_children():
 		_score_row.remove_child(child)
 		child.queue_free()

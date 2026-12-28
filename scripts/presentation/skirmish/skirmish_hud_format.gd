@@ -253,6 +253,8 @@ static func format_worker_status(task: StringName, carried_kind: StringName, car
 			return "Building%s" % carry_text
 		&"repair":
 			return "Repairing%s" % carry_text
+		&"plant":
+			return "Planting sapling%s" % carry_text
 		&"attack":
 			return "Fighting%s" % carry_text
 	if task == &"":

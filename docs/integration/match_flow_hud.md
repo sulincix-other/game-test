@@ -214,10 +214,11 @@ Fix:
 - `TextFocusGuard.is_text_input_focused(viewport)` / `has_text_focus(node)`
   return true only when the GUI focus owner is a visible-in-tree editable
   `LineEdit` or `TextEdit` (read-only/hidden fields never block input).
-- `RtsCameraController`: `_process` skips keyboard pan, edge pan and Q/E
-  rotation (and clears `_dragging`); `_unhandled_input` drops zoom/drag while
-  text is focused. Getter `is_text_input_focus_blocking()` exposed. Camera
-  smoothing still converges to its existing target.
+- `RtsCameraController`: `_process` skips keyboard pan and edge pan while text
+  is focused (and clears `_dragging`; Q/E rotation is permanently removed —
+  fixed-yaw camera); `_unhandled_input` drops zoom/drag while text is focused.
+  Getter `is_text_input_focus_blocking()` exposed. Camera smoothing still
+  converges to its existing target.
 - `SkirmishInputController._unhandled_input`: immediate guard returns when text
   is focused (no selection, orders, build placement, hotkeys or livestock carry
   actions); COMBAT-TACTICS live-animal logic is untouched.

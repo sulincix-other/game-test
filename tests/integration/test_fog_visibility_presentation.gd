@@ -277,12 +277,15 @@ func test_culler_filters_hide_enemy_units_and_neutral_resources() -> void:
 	assert_false(culler.is_entity_culled(own_tc.entity_id), "own building not fog-culled")
 	assert_true(culler.is_entity_culled(enemy_tc.entity_id), "unexplored enemy building fog-culled")
 	assert_false(enemy_tc.get_visual_root().visible, "enemy building visuals hidden")
-	# Enemy units: one near the own camp (visible), one far in unexplored fog.
+	# Enemy units: one beside the own camp (inside TC vision, visible), one at
+	# the enemy camp far in unexplored fog.
+	var own_tc_pos: Vector3 = own_tc.global_position
+	var enemy_tc_pos: Vector3 = enemy_tc.global_position
 	var visible_enemy: SkirmishUnitEntity = world._spawn_unit(
-		ENEMY, &"unit.militia", Vector3(-15.0, 0.0, -13.0)
+		ENEMY, &"unit.militia", own_tc_pos + Vector3(4.0, 0.0, 4.0)
 	) as SkirmishUnitEntity
 	var hidden_enemy: SkirmishUnitEntity = world._spawn_unit(
-		ENEMY, &"unit.militia", Vector3(0.0, 0.0, -25.0)
+		ENEMY, &"unit.militia", enemy_tc_pos + Vector3(5.0, 0.0, 0.0)
 	) as SkirmishUnitEntity
 	culler.update_now()
 	assert_false(culler.is_entity_culled(visible_enemy.entity_id), "visible enemy unit rendered")
@@ -300,7 +303,10 @@ func test_culler_filters_hide_enemy_units_and_neutral_resources() -> void:
 			if visible_resource == null:
 				visible_resource = node
 		elif hidden_resource == null:
-			hidden_resource = node
+			# Prefer an unexplored resource far from every own vision source so
+			# the manual scout is the only thing that reveals it.
+			if node.global_position.distance_to(own_tc_pos) > 35.0:
+				hidden_resource = node
 	assert_not_null(visible_resource, "visible static resource node near camp")
 	assert_not_null(hidden_resource, "unexplored static resource node in fog")
 	assert_false(world.is_position_explored_to(PLAYER, hidden_resource.global_position), "hidden resource starts unexplored")
@@ -378,6 +384,12 @@ func test_map_rebuild_ocean_archetype_water_and_fog_off_restart() -> void:
 	assert_greater(float(presenter.get_scenery_group_count()), 20.0, "scenery re-collected after rebuild")
 	assert_greater(float(presenter.get_hidden_scenery_group_count()), 10.0, "rebuilt scenery fog-hidden")
 	assert_true(map.has_water(), "rebuilt map exposes water surface")
+	var ocean_water: MeshInstance3D = map.get_node_or_null("WaterPolish/OceanWater") as MeshInstance3D
+	if ocean_water != null:
+		assert_true(ocean_water.visible, "ocean surface never hidden by fog")
+	var ocean_foam: MeshInstance3D = map.get_node_or_null("WaterPolish/OceanFoam") as MeshInstance3D
+	if ocean_foam != null:
+		assert_true(ocean_foam.visible, "ocean foam never hidden by fog")
 	var water_y: float = map.get_water_surface_y()
 	var arrays: Dictionary = _overlay_arrays(controller)
 	var vertices: PackedVector3Array = arrays["vertices"] as PackedVector3Array

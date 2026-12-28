@@ -278,7 +278,6 @@ func _connect_ui_signals() -> void:
 		(_ui._age_buttons[key] as Button).pressed.connect(_on_starting_age_pressed.bind(key as StringName))
 	for key: Variant in _ui._rule_buttons.keys():
 		(_ui._rule_buttons[key] as Button).pressed.connect(_on_rule_toggle_pressed.bind(String(key)))
-	_ui._territory_score_option.item_selected.connect(_on_territory_tuning_selected)
 	_ui._local_nation_option.item_selected.connect(_on_local_nation_selected)
 	_ui._local_team_option.item_selected.connect(_on_local_team_selected)
 	_ui._ready_button.pressed.connect(_on_ready_pressed)
@@ -390,7 +389,11 @@ func _handoff_to_network_match_scene() -> void:
 	NetworkSkirmishMatch.remember_handoff(_room_state, _client.get_local_slot(), _client.get_reconnect_token())
 	match_start_requested.emit(_room_state.duplicate(true))
 	if is_inside_tree():
-		get_tree().change_scene_to_file(NETWORK_MATCH_SCENE_PATH)
+		LoadingScreen.go_to_scene(
+			NETWORK_MATCH_SCENE_PATH,
+			"Joining Network Match",
+			LoadingScreen.loading_subtitle_for_scene(NETWORK_MATCH_SCENE_PATH)
+		)
 
 func _on_match_finished(winner_player_id: int, winner_team_id: int, _final_snapshot: Dictionary) -> void:
 	_match_transition_pending = false
@@ -740,10 +743,6 @@ func _on_rule_toggle_pressed(key: String) -> void:
 	var current: bool = bool(rules.get(key, LobbyRosterModel.RULE_TOGGLE_DEFAULTS.get(key, false)))
 	_request_settings_action(&"rule", {"key": key, "value": not current})
 
-func _on_territory_tuning_selected(_index: int) -> void:
-	var score: int = _ui._territory_score_values[clampi(_ui._territory_score_option.selected, 0, _ui._territory_score_values.size() - 1)]
-	_request_settings_action(&"territory_config", {"score_target": score})
-
 func _on_seed_submitted(text: String) -> void:
 	submit_seed_text(text)
 
@@ -953,7 +952,7 @@ func get_widget(widget_name: StringName) -> Control:
 		&"seed_input": return _ui._seed_input
 		&"seed_random_button": return _ui._seed_random_button
 		&"territory_clock_option": return null
-		&"territory_score_option": return _ui._territory_score_option
+		&"territory_score_option": return null
 		&"local_nation_option": return _ui._local_nation_option
 		&"local_team_option": return _ui._local_team_option
 		&"ready_button": return _ui._ready_button

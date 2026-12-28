@@ -81,6 +81,70 @@ static func build_shapes(
 	return shapes
 
 
+## Legacy hardcoded grass, meadow and woodland base for non-ocean maps.
+static func paint_legacy_ground_base(canvas: CanvasItem, map_rect: Rect2) -> void:
+	if canvas == null:
+		return
+	canvas.draw_rect(map_rect, Color("#465a42"))
+	canvas.draw_colored_polygon(_legacy_norm_poly(map_rect, [
+		Vector2(0.04, 0.08), Vector2(0.56, 0.04), Vector2(0.74, 0.30),
+		Vector2(0.46, 0.54), Vector2(0.06, 0.46),
+	]), Color("#52684a"))
+	canvas.draw_colored_polygon(_legacy_norm_poly(map_rect, [
+		Vector2(0.54, 0.56), Vector2(0.96, 0.48), Vector2(0.96, 0.94),
+		Vector2(0.46, 0.94), Vector2(0.40, 0.72),
+	]), Color("#3e5139"))
+	canvas.draw_circle(
+		map_rect.position + map_rect.size * Vector2(0.5, 0.52),
+		map_rect.size.x * 0.14,
+		Color(0.45, 0.44, 0.33, 0.35)
+	)
+
+
+## Legacy contour lines, dirt path and forest clusters drawn above water.
+static func paint_legacy_ground_overlay(canvas: CanvasItem, map_rect: Rect2) -> void:
+	if canvas == null:
+		return
+	for index: int in range(3):
+		var base_y: float = map_rect.position.y + map_rect.size.y * (0.20 + 0.26 * float(index))
+		var points := PackedVector2Array()
+		for step: int in range(13):
+			var t: float = float(step) / 12.0
+			var x: float = map_rect.position.x + 4.0 + t * (map_rect.size.x - 8.0)
+			var y: float = base_y + sin(t * TAU * 1.4 + float(index) * 1.3) * 4.0
+			y = clampf(y, map_rect.position.y + 3.0, map_rect.end.y - 3.0)
+			points.append(Vector2(x, y))
+		canvas.draw_polyline(points, Color(0.86, 0.91, 0.79, 0.10), 1.0, true)
+	var path := _legacy_norm_poly(map_rect, [
+		Vector2(0.08, 0.88), Vector2(0.26, 0.72), Vector2(0.44, 0.56),
+		Vector2(0.62, 0.42), Vector2(0.78, 0.28), Vector2(0.92, 0.14),
+	])
+	canvas.draw_polyline(path, Color(0.62, 0.54, 0.40, 0.34), 3.4, true)
+	canvas.draw_polyline(path, Color(0.80, 0.72, 0.54, 0.26), 1.2, true)
+	var clusters: Array[Vector2] = [
+		Vector2(0.11, 0.16), Vector2(0.19, 0.10), Vector2(0.09, 0.31),
+		Vector2(0.86, 0.80), Vector2(0.93, 0.68), Vector2(0.76, 0.90),
+		Vector2(0.88, 0.20), Vector2(0.44, 0.91), Vector2(0.64, 0.88),
+	]
+	for cluster: Vector2 in clusters:
+		var center: Vector2 = map_rect.position + map_rect.size * cluster
+		canvas.draw_circle(center + Vector2(2.5, 1.0), 4.6, Color(0.16, 0.25, 0.19, 0.55))
+		canvas.draw_circle(center, 4.2, Color("#2f4632"))
+		canvas.draw_circle(center + Vector2(-1.4, -1.5), 2.3, Color("#42603f"))
+		canvas.draw_circle(center + Vector2(4.2, -0.8), 2.9, Color("#354d35"))
+
+
+## Faint 4x4 reference grid drawn above terrain features.
+static func paint_grid(canvas: CanvasItem, map_rect: Rect2) -> void:
+	if canvas == null:
+		return
+	for index: int in range(1, 4):
+		var fx: float = map_rect.position.x + map_rect.size.x * float(index) / 4.0
+		var fy: float = map_rect.position.y + map_rect.size.y * float(index) / 4.0
+		canvas.draw_line(Vector2(fx, map_rect.position.y), Vector2(fx, map_rect.end.y), Color(0.0, 0.0, 0.0, 0.08), 1.0)
+		canvas.draw_line(Vector2(map_rect.position.x, fy), Vector2(map_rect.end.x, fy), Color(0.0, 0.0, 0.0, 0.08), 1.0)
+
+
 ## Paints prebuilt shapes onto [param canvas] in list order.
 static func draw(canvas: CanvasItem, shapes: Array[Dictionary]) -> void:
 	for shape: Dictionary in shapes:
@@ -158,4 +222,12 @@ static func _ring_points(center: Vector2, rx: float, ry: float, steps: int) -> P
 	for index: int in range(steps + 1):
 		var angle: float = TAU * float(index) / float(steps)
 		points.append(center + Vector2(cos(angle) * rx, sin(angle) * ry))
+	return points
+
+
+static func _legacy_norm_poly(map_rect: Rect2, norm_points: Array) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for entry: Variant in norm_points:
+		var p: Vector2 = entry as Vector2
+		points.append(map_rect.position + Vector2(p.x * map_rect.size.x, p.y * map_rect.size.y))
 	return points

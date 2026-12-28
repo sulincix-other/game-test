@@ -1,5 +1,11 @@
 # Sheep Domestication & Carrying — Phase 1 Landing + Phase 2 Notes
 
+> **Model update (2026-12-28):** the shipped `resource.sheep` model is now a
+> **single ewe with no lamb** (`Lamb`/`LambBody` removed from
+> `SheepModelBuilder`; ewe centered at the origin). `SheepAnimator` requires
+> only the eight ewe pivots; lamb channels remain zero/optional for legacy
+> fixtures. Historical lamb notes below describe the earlier model.
+
 Contract: `docs/SHEEP_DOMESTICATION_AND_CARRY_CONTRACT.md`.
 Phase 1 (this branch state) lands the sheep model, animation, pure rules, entity
 hooks and controller tracking. Phase 2 (world ownership/carry, input, AI, HUD)
@@ -17,7 +23,7 @@ New files:
   `CARRY_PICKUP_DISTANCE`, `CARRY_DROP_DISTANCE`,
   `CARRY_DROP_ARRIVAL_DISTANCE`).
 - `scripts/presentation/content/sheep_model_builder.gd`
-  (`class_name SheepModelBuilder`) — `build_sheep()` (ewe + lamb, named pivots)
+  (`class_name SheepModelBuilder`) — `build_sheep()` (single ewe, named ewe pivots; no lamb)
   and `build_carcass()` (static rest-pose carcass). `frontier_structure_factory.gd::_build_sheep()`
   now just delegates to `SheepModelBuilder.build_sheep()`.
 - `scripts/presentation/animation/sheep_animator.gd`
@@ -413,9 +419,9 @@ Screenshots inspected (all 1600×900, `/tmp/opencode/sheep_review/`):
 
 - `review_1600x900.png` — 5 poses side-by-side (graze, look-around, walk,
   carried on worker, carcass) with labels on muted grass.
-- `graze.png` — head fully lowered to the grass, wool body, lamb beside.
-- `look.png` — head raised and turned, ears/horns/collar/ear tags readable.
-- `walk.png` — diagonal leg stride with lamb trotting.
+- `graze.png` — (historical pre-single-sheep capture) head fully lowered to the grass, wool body.
+- `look.png` — (historical) head raised and turned, ears/horns/collar/ear tags readable.
+- `walk.png` — diagonal leg stride (single sheep since the lamb removal update).
 - `carried.png` — ewe draped over the worker's shoulder/back, legs dangling,
   owner-red collar visible, ground marker hidden.
 - `carcass.png` — sheep lying on its side: wool body, brown head, splayed
@@ -623,7 +629,7 @@ causes were all in the old entity wander loop:
 `scripts/presentation/animation/sheep_animator.gd`:
 
 - New `MODE_FLEE = &"flee"`: fast diagonal leg swings (`FLEE_HZ = 3.1`,
-  `FLEE_LEG_SWING = 0.95` rad, lamb `0.70` rad + hop), forward body pitch,
+  `FLEE_LEG_SWING = 0.95` rad; legacy lamb channels optional/zero), forward body pitch,
   head high, tail up. Smoothed with the existing `POSE_RATE`; walk stride uses
   the supplied `speed_ratio` (`0.25–1.0`), so walks visibly peg the legs
   (around ±0.2–0.35 rad at 13 Hz smoothing) instead of gliding.

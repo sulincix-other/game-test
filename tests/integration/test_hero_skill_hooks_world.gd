@@ -193,3 +193,41 @@ func test_disabled_world_and_missing_service_return_safe_shapes() -> void:
 	assert_false(bool(world.can_use_hero_skill(PLAYER, &"ability.mend_allies").get("ok", true)))
 	assert_false(bool(world.request_hero_toggle_mount(PLAYER).get("ok", true)))
 	assert_false(world.is_hero_mounted(PLAYER))
+
+
+func test_mounted_hero_takes_increased_damage_and_dismount_restores() -> void:
+	var world: SkirmishWorld = await _create_world()
+	var hero: SkirmishUnitEntity = world.get_hero_unit(PLAYER)
+	assert_not_null(hero)
+	if hero == null:
+		return
+	# Baseline unmounted damage.
+	hero.get_state().heal(9999.0)
+	var health_before: float = hero.get_health()
+	world._apply_damage_to_entity(hero, 20.0)
+	var unmounted_loss: float = health_before - hero.get_health()
+	assert_greater(unmounted_loss, 0.0, "baseline hit deals damage")
+	# Mount: speed goes up, incoming damage vulnerability applies.
+	hero.get_state().heal(9999.0)
+	var mount_result: Dictionary = world.request_hero_toggle_mount(PLAYER, hero.entity_id)
+	assert_true(bool(mount_result.get("ok", false)), "mount succeeds")
+	assert_true(world.is_hero_mounted(PLAYER))
+	assert_almost_eq(hero.get_mount_damage_taken_multiplier(), 1.25, 0.0001,
+		"mounted hero has +25% damage-taken multiplier")
+	health_before = hero.get_health()
+	world._apply_damage_to_entity(hero, 20.0)
+	var mounted_loss: float = health_before - hero.get_health()
+	assert_almost_eq(mounted_loss, unmounted_loss * 1.25, 0.05,
+		"mounted hero takes 25%% more damage (%.2f vs %.2f)" % [mounted_loss, unmounted_loss])
+	# Dismount restores both speed and normal damage intake.
+	hero.get_state().heal(9999.0)
+	_advance(world, 2.2)
+	var dismount: Dictionary = world.request_hero_toggle_mount(PLAYER, hero.entity_id)
+	assert_true(bool(dismount.get("ok", false)), "dismount succeeds after cooldown")
+	assert_false(world.is_hero_mounted(PLAYER))
+	assert_almost_eq(hero.get_mount_damage_taken_multiplier(), 1.0, 0.0001,
+		"dismount clears the damage vulnerability")
+	health_before = hero.get_health()
+	world._apply_damage_to_entity(hero, 20.0)
+	var dismounted_loss: float = health_before - hero.get_health()
+	assert_almost_eq(dismounted_loss, unmounted_loss, 0.05, "dismounted damage intake returns to baseline")

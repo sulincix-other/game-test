@@ -1,13 +1,13 @@
 class_name AudioCueService
 extends Node
-## Maps EventBus topics to deterministic procedural audio cues and plays them
-## through a small pooled set of [AudioStreamPlayer] voices.
+## Maps EventBus topics to audio cues and plays them through a small pooled
+## set of [AudioStreamPlayer] voices.
 ##
-## No external audio assets are used: every cue is synthesized into an
-## [AudioStreamWAV] from fixed parameters, so output is identical on every run
-## and every platform. The service is safe in headless/dedicated runs and can
-## be silenced with [method set_enabled]. Each played cue re-publishes
-## `audio_cue` (`{cue_id, position, topic}`) so HUD/visual feedback can react.
+## Playback prefers the curated CC0 sampled WAV assets in `assets/audio/sfx/`
+## and falls back to deterministic in-memory synthesis when an asset is
+## missing. The service is safe in headless/dedicated runs and can be silenced
+## with [method set_enabled]. Each played cue re-publishes `audio_cue`
+## (`{cue_id, position, topic}`) so HUD/visual feedback can react.
 
 const TOPIC_AUDIO_CUE: StringName = &"audio_cue"
 const POOL_SIZE: int = 6
@@ -373,12 +373,24 @@ func play_cue_for_topic(topic: StringName, payload: Dictionary = {}) -> bool:
 	return play_cue(cue_id, position if position is Vector3 else null)
 
 
-## Deterministic synthesized stream for [param cue_id] (null when unknown).
+## Playback stream for [param cue_id] (null when unknown): prefers the curated
+## CC0 sampled WAV asset (unless sampled asset loading is disabled), falling
+## back to deterministic in-memory synthesis.
 func get_stream(cue_id: StringName) -> AudioStreamWAV:
 	var table: Dictionary = AudioCueCatalog.get_cue_table()
 	if not table.has(cue_id):
 		return null
 	if not _stream_cache.has(cue_id):
+		var asset_path: String = AudioCueCatalog.get_cue_asset_path(cue_id)
+		if AudioCueCatalog.are_sampled_assets_enabled() and not asset_path.is_empty() and ResourceLoader.exists(asset_path):
+			var loaded: AudioStreamWAV = load(asset_path) as AudioStreamWAV
+			if loaded != null:
+				# Cues are one-shots; never inherit a looping import setting.
+				loaded.loop_mode = AudioStreamWAV.LOOP_DISABLED
+				loaded.loop_begin = 0
+				loaded.loop_end = 0
+				_stream_cache[cue_id] = loaded
+				return loaded
 		_stream_cache[cue_id] = synthesize_stream(cue_id, table[cue_id] as Dictionary)
 	return _stream_cache[cue_id] as AudioStreamWAV
 

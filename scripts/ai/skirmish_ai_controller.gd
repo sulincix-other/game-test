@@ -18,8 +18,12 @@ const MIN_ARMY_BEFORE_SAVING: int = 2
 ## age/structure so it can threaten an idle opponent instead of hoarding.
 const ARMY_GOAL_DURING_SAVE: int = 6
 const MAX_QUEUE_PER_BUILDING: int = 2
-const PLACEMENT_RADII: Array[float] = [1.5, 4.0, 6.5, 9.5, 13.0, 17.0]
+const PLACEMENT_RADII: Array[float] = [1.5, 4.0, 6.5, 9.5, 13.0, 17.0, 21.0, 26.0]
 const PLACEMENT_ANGLE_STEPS: int = 24
+## Extra clear metres the AI leaves between its building footprints. World
+## placement allows a 0.4 m gap; two tiles of breathing room keeps the AI base
+## readable and leaves walkable aisles between structures.
+const AI_BUILDING_SPACING_GAP: float = 2.2
 const DRILL_INTERVAL_SECONDS: float = 12.0
 const DRILL_RETRY_SECONDS: float = 1.0
 ## Keep the opening Builder farming/constructing for a while before the first
@@ -2991,9 +2995,40 @@ func _find_placement(building_id: StringName) -> Vector3:
 			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
 				continue
 			var check: Dictionary = _world.can_place_building(_player_id, building_id, candidate, false)
-			if bool(check.get("ok", false)):
-				return candidate
+			if not bool(check.get("ok", false)):
+				continue
+			if not _ai_placement_has_spacing(building_id, candidate, definition):
+				continue
+			return candidate
 	return Vector3(INF, 0.0, 0.0)
+
+
+## True when [param candidate] keeps at least [constant AI_BUILDING_SPACING_GAP]
+## clear metres between its snapped footprint and every existing own building
+## (including construction sites and the Town Center). Rotated walls/gates use
+## their real OBB; ordinary buildings are axis-aligned at yaw 0.
+func _ai_placement_has_spacing(
+	building_id: StringName, candidate: Vector3, definition: BuildingDefinition
+) -> bool:
+	if definition == null or _world == null:
+		return true
+	var snapped: Vector3 = BuildGrid.snap_for_definition(definition, candidate)
+	var candidate_obb: Dictionary = FootprintCollision.make_obb(
+		Vector2(snapped.x, snapped.z), definition.footprint, 0.0
+	)
+	for other: BuildingEntity in _world.get_buildings(_player_id):
+		if other == null or not is_instance_valid(other) or not other.is_alive():
+			continue
+		if other.definition == null:
+			continue
+		var other_obb: Dictionary = FootprintCollision.make_building_obb(
+			other.global_position, other.definition.footprint, other.get_yaw()
+		)
+		if FootprintCollision.obb_overlap(candidate_obb, other_obb, AI_BUILDING_SPACING_GAP):
+			# Logging is unnecessary; deterministic rejection lets the ring search
+			# try the next angle/radius.
+			return false
+	return true
 
 
 ## First completed own building whose passive income depends on a Field aura.
@@ -3027,9 +3062,11 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
 				continue
 			var check: Dictionary = _world.can_place_building(
-				_player_id, String(definition.building_id), candidate, false
+				_player_id, definition.building_id, candidate, false
 			)
 			if not bool(check.get("ok", false)):
+				continue
+			if not _ai_placement_has_spacing(definition.building_id, candidate, definition):
 				continue
 			var snapped: Vector3 = check.get("position", candidate) as Vector3
 			if Vector2(snapped.x - anchor.x, snapped.z - anchor.z).length() > aura_radius - 0.1:
@@ -3068,8 +3105,11 @@ func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
 		var check: Dictionary = _world.can_place_building(
 			_player_id, definition.building_id, candidate, false
 		)
-		if bool(check.get("ok", false)):
-			return candidate
+		if not bool(check.get("ok", false)):
+			continue
+		if not _ai_placement_has_spacing(definition.building_id, candidate, definition):
+			continue
+		return candidate
 	return Vector3(INF, 0.0, 0.0)
 
 

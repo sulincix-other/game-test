@@ -327,11 +327,9 @@ func test_clean_hud_defaults_live_settings_and_start_visibility() -> void:
 	assert_false(hud.is_controls_card_visible(), "controls card hides live again")
 	assert_true(overlay.set_slider_value(&"camera_pan_speed", 1.5))
 	assert_true(overlay.set_slider_value(&"camera_zoom_speed", 0.5))
-	assert_true(overlay.set_slider_value(&"camera_rotate_speed", 2.0))
 	assert_true(overlay.press_setting(&"camera_edge_pan"))
 	assert_almost_eq(rig.get_effective_pan_speed(), rig.pan_speed * 1.5, 0.001, "live pan multiplier")
 	assert_almost_eq(rig.get_effective_zoom_step(), rig.zoom_step * 0.5, 0.001, "live zoom multiplier")
-	assert_almost_eq(rig.get_effective_rotation_speed(), rig.rotation_speed_degrees * 2.0, 0.001, "live rotation multiplier")
 	assert_false(rig.is_edge_pan_active(), "live edge pan toggle")
 	# H/F10 toggle still works while paused.
 	var toggle := InputEventAction.new()

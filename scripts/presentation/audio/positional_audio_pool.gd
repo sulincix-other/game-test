@@ -67,7 +67,7 @@ func get_bus_name() -> StringName:
 ## voice index, or -1 when culled before play (no listener or initially out of
 ## [param max_distance] range).
 func play(
-	cue_id: StringName, stream: AudioStreamWAV, position: Vector3, volume_db: float,
+	cue_id: StringName, stream: AudioStream, position: Vector3, volume_db: float,
 	duration: float, max_distance: float = DEFAULT_MAX_DISTANCE,
 	unit_size: float = DEFAULT_UNIT_SIZE, attenuation: int = DEFAULT_ATTENUATION
 ) -> int:

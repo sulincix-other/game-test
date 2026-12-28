@@ -1,3 +1,7 @@
+> **Superseded partially (current contract: `combat_only_victory.md`):** unlimited
+> matches remain (no time limit), but score-target/sudden-death victory was removed;
+> victory is combat-only. `score_target` is kept only as an inert compatibility option.
+
 # Unlimited Matches (no time limit)
 
 Status: implemented. Matches are indefinite: elapsed time never ends a match

@@ -21,6 +21,7 @@ func after_each() -> void:
 			if not service.is_inside_tree():
 				service.free()
 	_services.clear()
+	AudioCueCatalog.set_sampled_assets_enabled(true)
 	AudioCueService.clear_stream_cache()
 	MusicDirector.clear_stream_cache()
 	AmbienceDirector.clear_stream_cache()
@@ -58,15 +59,22 @@ func test_matrix_mapping_completeness_and_no_orphans() -> void:
 		assert_true(float(definition.get("rate_limit", 0.0)) >= 0.0)
 	for raw_cue: Variant in AudioCueService.TOPIC_TO_CUE.values():
 		assert_true(AudioCueService.EVENT_MATRIX.values().has(raw_cue) or AudioCueService.get_known_cue_ids().has(raw_cue as StringName), "cue %s is reachable" % String(raw_cue))
-	# Every cue has a synthesizable non-silent stream and plays on a valid voice.
+	# Every cue has a sampled WAV asset (with synth fallback) and plays on a valid voice.
 	var service: AudioCueService = _make_service()
 	for cue_id: StringName in AudioCueService.get_known_cue_ids():
-		var stream: AudioStreamWAV = service.get_stream(cue_id)
-		assert_not_null(stream, "stream generated for %s" % String(cue_id))
+		var asset_path: String = AudioCueCatalog.get_cue_asset_path(cue_id)
+		assert_false(asset_path.is_empty(), "%s has a sampled asset path" % String(cue_id))
+		assert_true(ResourceLoader.exists(asset_path), "%s asset exists" % String(cue_id))
+		var raw_stream: AudioStream = service.get_stream(cue_id)
+		assert_true(raw_stream is AudioStreamWAV, "stream generated/loaded for %s" % String(cue_id))
+		var stream: AudioStreamWAV = raw_stream as AudioStreamWAV
+		assert_not_null(stream, "stream generated/loaded for %s" % String(cue_id))
 		if stream != null:
+			assert_eq(stream.resource_path, asset_path, "%s stream is the sampled WAV" % String(cue_id))
+			assert_eq(stream.loop_mode, AudioStreamWAV.LOOP_DISABLED, "%s never loops" % String(cue_id))
 			assert_true(stream.data.size() >= 2, "%s has PCM bytes" % String(cue_id))
 			var metrics: Dictionary = ProceduralAudioSynth.measure_stream(stream)
-			assert_greater(float(metrics["rms"]), 0.01, "%s is audible" % String(cue_id))
+			assert_greater(float(metrics["rms"]), 0.005, "%s is audible" % String(cue_id))
 		assert_true(service.play_cue(cue_id), "%s plays" % String(cue_id))
 		var entry: Dictionary = service.get_history().back()
 		assert_eq(entry.get("cue_id", &""), cue_id)

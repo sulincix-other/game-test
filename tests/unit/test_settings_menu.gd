@@ -10,9 +10,9 @@ const KEYBINDS_MISSING_PATH: String = "user://__missing_settings_menu_keybinds.c
 const REQUIRED_ACTIONS: Array[StringName] = [
 	&"camera_pan_up", &"camera_pan_down", &"camera_pan_left", &"camera_pan_right",
 	&"camera_drag", &"camera_zoom_in", &"camera_zoom_out",
-	&"camera_rotate_left", &"camera_rotate_right", &"focus_selection",
+	&"focus_selection",
 	&"select", &"add_to_selection", &"command", &"force_gather", &"queue_order",
-	&"attack_move", &"stop", &"cycle_stance", &"toggle_build_menu",
+	&"attack_move", &"patrol", &"stop", &"cycle_stance", &"toggle_build_menu",
 	&"group_1", &"group_2", &"group_3", &"group_4", &"group_5",
 	&"select_idle_worker", &"select_all_army", &"garrison_alarm",
 	&"toggle_hero_mode", &"hero_sprint", &"hero_attack", &"hero_ranged_aim",
@@ -139,7 +139,7 @@ func test_game_tab_widgets_apply_emit_and_persist() -> void:
 	var joined: String = "\n".join(labels)
 	for text: String in [
 		"SETTINGS", "DISPLAY", "CAMERA", "AUDIO", "INTERFACE", "Window mode", "VSync",
-		"Pan speed", "Edge pan", "Zoom speed", "Rotate speed",
+		"Pan speed", "Edge pan", "Zoom speed",
 		"Master volume", "Music volume", "SFX volume", "100%",
 		"Show controls card in match", "Start match with HUD visible",
 		"Persistent control hints in the skirmish command menu",
@@ -170,7 +170,7 @@ func test_game_tab_widgets_apply_emit_and_persist() -> void:
 		assert_not_null(overlay.get_setting_control(key), "widget row exists for %s" % key)
 	assert_not_null(_find_named(overlay, "Slider_camera_pan_speed"), "pan slider exists")
 	assert_not_null(_find_named(overlay, "Slider_camera_zoom_speed"), "zoom slider exists")
-	assert_not_null(_find_named(overlay, "Slider_camera_rotate_speed"), "rotate slider exists")
+	assert_null(_find_named(overlay, "Slider_camera_rotate_speed"), "rotate slider removed with Q/E rotation")
 	assert_not_null(_find_named(overlay, "Slider_master_volume"), "master volume slider exists")
 	assert_not_null(_find_named(overlay, "Slider_music_volume"), "music volume slider exists")
 	assert_not_null(_find_named(overlay, "Slider_sfx_volume"), "sfx volume slider exists")
@@ -229,8 +229,6 @@ func test_game_tab_widgets_apply_emit_and_persist() -> void:
 		assert_eq(pan_label.text, "×1.50", "value label shows ×1.50")
 	assert_true(overlay.set_slider_value(&"camera_zoom_speed", 9.0))
 	assert_almost_eq(float(GameSettings.get_value(&"camera_zoom_speed")), 2.0, 0.001, "zoom clamps high")
-	assert_true(overlay.set_slider_value(&"camera_rotate_speed", 0.05))
-	assert_almost_eq(float(GameSettings.get_value(&"camera_rotate_speed")), 0.5, 0.001, "rotate clamps low")
 	assert_false(overlay.set_slider_value(&"vsync_enabled", 1.0), "non-slider rejected")
 	assert_false(overlay.press_setting(&"camera_pan_speed"), "slider key is not pressable")
 	assert_false(overlay.press_setting(&"bogus"), "unknown setting rejected")
@@ -276,7 +274,6 @@ func test_reset_defaults_button_restores_overlay_settings_and_keeps_match_rules(
 	overlay.set_slider_value(&"camera_pan_speed", 1.9)
 	overlay.press_setting(&"camera_edge_pan")
 	overlay.set_slider_value(&"camera_zoom_speed", 0.6)
-	overlay.set_slider_value(&"camera_rotate_speed", 1.8)
 	overlay.press_setting(&"show_controls_in_match")
 	overlay.press_setting(&"start_hud_visible")
 	overlay.set_slider_value(&"master_volume", 30)
@@ -421,7 +418,7 @@ func test_controls_tab_rows_cover_required_actions_from_input_map() -> void:
 			seen_actions.append(action_name)
 			labels_by_action[action_name] = row_label
 			keys_by_action[action_name] = keys
-	assert_eq(KeyBindingService.get_actions().size(), REQUIRED_ACTIONS.size(), "41 managed rebind actions including Help Codex and Garrison alarm")
+	assert_eq(KeyBindingService.get_actions().size(), REQUIRED_ACTIONS.size(), "40 managed rebind actions including Help Codex and Garrison alarm")
 	for action: StringName in REQUIRED_ACTIONS:
 		assert_true(InputMap.has_action(action), "InputMap has %s" % action)
 		assert_true(KeyBindingService.has_action(action), "KeyBindingService manages %s" % action)
@@ -452,8 +449,8 @@ func test_controls_tab_rows_cover_required_actions_from_input_map() -> void:
 	assert_eq(keys_by_action.get(&"camera_zoom_out", []), ["Wheel Down"] as Array[String], "zoom out row lists wheel down")
 	assert_eq(keys_by_action.get(&"select", []), ["Left Click"] as Array[String])
 	assert_eq(keys_by_action.get(&"command", []), ["Right Click"] as Array[String])
-	assert_eq(keys_by_action.get(&"camera_rotate_left", []), ["Q"] as Array[String], "rotate left row lists Q")
-	assert_eq(keys_by_action.get(&"camera_rotate_right", []), ["E"] as Array[String], "rotate right row lists E")
+	assert_false(keys_by_action.has(&"camera_rotate_left"), "rotate-left keybind row removed")
+	assert_false(keys_by_action.has(&"camera_rotate_right"), "rotate-right keybind row removed")
 	assert_false(edge_row.is_empty(), "Edge pan row present")
 	assert_eq(edge_row.get("keys", []), ["Move cursor to screen edge", "On/Off in Settings"] as Array[String])
 	var match_group: Dictionary = _group_by_name(groups, "MATCH & HUD")

@@ -864,6 +864,49 @@ func test_presenter_hides_static_scenery_and_multimesh_instances() -> void:
 	assert_eq(presenter.get_hidden_multimesh_instance_count(), 0, "fog off restores all multimesh instances")
 
 
+func test_presenter_never_hides_ocean_and_pond_water_surfaces_but_hides_props() -> void:
+	var world := FogStubWorld.new()
+	add_root_node(world)
+	var map := StubMap.new()
+	add_root_node(map)
+	world.reveal(1, Vector3(3.0, 0.0, 3.0), 4.0)
+	var water := Node3D.new()
+	water.name = "WaterPolish"
+	map.add_child(water)
+	var surface_names: Array[String] = [
+		"LakeWater", "LakeFoam", "RiverWater", "RiverFoam",
+		"PondWater", "PondFoam", "OceanWater", "OceanFoam",
+	]
+	var surfaces: Array[MeshInstance3D] = []
+	for surface_name: String in surface_names:
+		var surface: MeshInstance3D = _scenery_mesh(surface_name, Vector3(18.0, 0.0, 18.0), Vector3(6.0, 0.01, 6.0))
+		water.add_child(surface)
+		surfaces.append(surface)
+	var prop_names: Array[String] = ["LakeReeds", "LakeLilies", "PondReeds", "PondLilies"]
+	var props: Array[MeshInstance3D] = []
+	for prop_name: String in prop_names:
+		var prop: MeshInstance3D = _scenery_mesh(prop_name, Vector3(18.0, 0.0, 18.0), Vector3(0.6, 1.0, 0.6))
+		water.add_child(prop)
+		props.append(prop)
+	var presenter := FogVisibilityPresenter.new()
+	add_root_node(presenter)
+	presenter.configure(world, map, 1)
+	presenter.set_auto_process(false)
+	presenter.update_now()
+	for index: int in range(surfaces.size()):
+		assert_true(surfaces[index].visible, "%s stays visible in unexplored fog" % surface_names[index])
+	for index: int in range(props.size()):
+		assert_false(props[index].visible, "%s is hidden in unexplored fog" % prop_names[index])
+	assert_eq(presenter.get_scenery_group_count(), props.size(), "only water props are tracked as fog scenery")
+	# Fog disabled restores the tracked props; surfaces stay untouched.
+	world.fog_enabled = false
+	presenter.update_now()
+	for index: int in range(props.size()):
+		assert_true(props[index].visible, "%s restored with fog off" % prop_names[index])
+	for index: int in range(surfaces.size()):
+		assert_true(surfaces[index].visible, "%s untouched with fog off" % surface_names[index])
+
+
 func test_presenter_entity_fog_rules_explored_static_resources_vs_enemies_and_animals() -> void:
 	var world := FogStubWorld.new()
 	add_root_node(world)

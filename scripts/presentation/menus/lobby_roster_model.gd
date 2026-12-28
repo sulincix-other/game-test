@@ -51,7 +51,7 @@ const RULE_TOGGLE_HELPERS: Dictionary = {
 	"fog_of_war_enabled": "Hide units and terrain outside your vision.",
 	"fog_start_explored": "The whole map begins dimmed; enemies still need vision.",
 	"auto_attack_enabled": "Idle soldiers engage enemies within their vision.",
-	"territory_enabled": "Capture sites for score, income and a score target.",
+	"territory_enabled": "Capture sites for resources and score. Victory is by combat only.",
 }
 
 const DEFAULT_SCORE_TARGET: int = 600
@@ -517,7 +517,7 @@ static func _build_rules(
 		"territory_enabled": _rule_bool(room_state, local_rules, "territory_enabled"),
 		"match_time_limit_seconds": 0,
 		"score_target": score_target,
-		"territory_summary": "Capture sites, score target %d. No match time limit." % score_target,
+		"territory_summary": "Capture sites for resources and score. Victory is by combat only.",
 		"territory_supported": supported.has("territory_enabled"),
 		"extended_supported_any": extended_supported,
 		"has_server_match_options": not option_map.is_empty() and _has_any_extended_key(option_map),

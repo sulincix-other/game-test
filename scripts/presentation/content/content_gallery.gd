@@ -1,7 +1,7 @@
 class_name ContentGallery
 extends Node3D
 ## Standalone low-poly showroom that showcases every placeholder model built by
-## PlaceholderModelFactory (126 exhibits in 5 sections across 10 rows).
+## PlaceholderModelFactory (131 exhibits in 5 sections across 10 rows).
 ## Presentation only: no gameplay logic, no collision, no external assets. Run:
 ##   godot --path . res://scenes/bootstrap/content_gallery.tscn
 ##
@@ -9,7 +9,7 @@ extends Node3D
 ## rows auto-space in depth so each row sits clear of the label band in front
 ## of it, section headings get their own reserved band above the first row of
 ## each section, and labels scale with depth to keep a fixed apparent NDC
-## height. The whole 126-model poster stays readable and overlap-free at 1600x900.
+## height. The whole 131-model poster stays readable and overlap-free at 1600x900.
 
 const SECTION_HEROES := "HEROES"
 const SECTION_UNITS := "UNITS"
@@ -67,8 +67,10 @@ const RESOURCE_ORDER: Array[StringName] = [
 	&"resource.berry", &"resource.sheep", &"resource.deer", &"resource.boar", &"resource.fish",
 	&"resource.tree_pine", &"resource.tree_oak", &"resource.tree_birch", &"resource.tree_maple",
 	&"resource.stump",
+	&"resource.sapling", &"resource.sapling_pine", &"resource.sapling_oak",
+	&"resource.sapling_birch", &"resource.sapling_maple",
 ]
-## All 126 exhibit keys in gallery order (heroes, units, ships, buildings, resources).
+## All 131 exhibit keys in gallery order (heroes, units, ships, buildings, resources).
 const GALLERY_ORDER: Array[StringName] = HERO_ORDER + UNIT_ORDER + SHIP_ORDER + BUILDING_ORDER + RESOURCE_ORDER
 
 # Explicit model rows, back to front. Rows are height-banded so tall models sit
@@ -128,7 +130,7 @@ const ALL_ROWS: Array = [
 	[ROW_UNITS_3, SECTION_UNITS, 0.88],
 	[ROW_SHIPS_BY_HEIGHT, SECTION_SHIPS, 0.64],
 	[ROW_SHIPS_EXPANSION, SECTION_SHIPS, 0.64],
-	[ROW_FRONT, SECTION_FRONT, 0.86],
+	[ROW_FRONT, SECTION_FRONT, 0.88, 0.027],
 ]
 ## Headings are rendered in a reserved band directly above the first row of
 ## each section, centred over their own model group (row index -> [section, start, end]).
@@ -136,7 +138,7 @@ const ROW_HEADINGS: Dictionary = {
 	0: [[SECTION_BUILDINGS, 0, 10]],
 	4: [[SECTION_UNITS, 0, 19]],
 	7: [[SECTION_SHIPS, 0, 5]],
-	9: [[SECTION_HEROES, 0, 4], [SECTION_RESOURCES, 4, 17]],
+	9: [[SECTION_HEROES, 0, 4], [SECTION_RESOURCES, 4, 22]],
 }
 const ROW_BACK_Z := -16.0
 const MODEL_BASE_Y := 0.06
@@ -412,7 +414,8 @@ func _layout_bottom_ndc() -> float:
 		var keys: Array = row["keys"] as Array
 		var model_bottom: float = _row_corner_ndc_min_max(keys, float(row["z"])).x
 		var label_center: float = _ndc_at(Vector3(0.0, LABEL_Y, float(row["label_z"]))).y
-		bottom = minf(bottom, minf(model_bottom, label_center - NAME_LABEL_NDC_H * 0.5))
+		var row_label_h: float = float(row.get("ndc_h", NAME_LABEL_NDC_H))
+		bottom = minf(bottom, minf(model_bottom, label_center - row_label_h * 0.5))
 	return bottom
 
 
@@ -435,6 +438,7 @@ func _layout_all() -> void:
 		var row_def: Array = ALL_ROWS[row_index]
 		var keys: Array = row_def[0]
 		var target_half_ndc: float = float(row_def[2])
+		var row_label_h: float = float(row_def[3]) if row_def.size() > 3 else NAME_LABEL_NDC_H
 		var heading_specs: Array = ROW_HEADINGS.get(row_index, [])
 		var heading_reserve: float = 0.0
 		if not heading_specs.is_empty():
@@ -443,12 +447,12 @@ func _layout_all() -> void:
 		if has_prev:
 			allowed_top = minf(allowed_top, prev_label_bottom - ROW_NDC_MARGIN - heading_reserve)
 		var row_z: float = _solve_row_z(keys, allowed_top, z_cursor)
-		var label_z: float = _solve_label_z(keys, row_z)
-		var xs: Array = _layout_row_xs(keys, label_z, NAME_LABEL_NDC_H, target_half_ndc)
+		var label_z: float = _solve_label_z(keys, row_z, row_label_h)
+		var xs: Array = _layout_row_xs(keys, label_z, row_label_h, target_half_ndc)
 		var extents: Array = _row_world_extents(keys, xs, row_z)
 		var row := {
 			"keys": keys, "section": String(row_def[1]), "z": row_z,
-			"label_z": label_z, "ndc_h": NAME_LABEL_NDC_H, "xs": xs,
+			"label_z": label_z, "ndc_h": row_label_h, "xs": xs,
 			"min_x": float(extents[0]), "max_x": float(extents[1]),
 			"min_z": float(extents[2]), "max_z": float(extents[3]),
 		}
@@ -456,7 +460,7 @@ func _layout_all() -> void:
 		if not heading_specs.is_empty():
 			_place_row_headings(row, heading_specs)
 		var label_ndc: Vector2 = _ndc_at(Vector3(0.0, LABEL_Y, label_z))
-		prev_label_bottom = label_ndc.y - NAME_LABEL_NDC_H * 0.5
+		prev_label_bottom = label_ndc.y - row_label_h * 0.5
 		has_prev = true
 		z_cursor = row_z + 2.0
 
@@ -502,11 +506,11 @@ func _place_row_headings(row: Dictionary, heading_specs: Array) -> void:
 		}
 
 
-func _solve_label_z(keys: Array, model_z: float) -> float:
+func _solve_label_z(keys: Array, model_z: float, label_ndc_h: float = NAME_LABEL_NDC_H) -> float:
 	var min_model_ndc_y: float = _row_corner_ndc_min_max(keys, model_z).x
 	var z: float = model_z + 0.2
 	for _step: int in range(240):
-		var top_ndc: float = _ndc_at(Vector3(0.0, LABEL_Y, z)).y + NAME_LABEL_NDC_H * 0.5
+		var top_ndc: float = _ndc_at(Vector3(0.0, LABEL_Y, z)).y + label_ndc_h * 0.5
 		if top_ndc <= min_model_ndc_y - ROW_NDC_MARGIN:
 			var max_front: float = -99.0
 			for key: StringName in keys:
@@ -637,7 +641,7 @@ func _build_floor() -> void:
 		if int(row_index) == _layout_rows.size() - 1:
 			_add_sub_slabs(row, [
 				[0, 4, &"mat_heroes", "Heroes", "HeroesRow"],
-				[4, 17, &"mat_resources", "Resources", "ResourcesRow"],
+				[4, 22, &"mat_resources", "Resources", "ResourcesRow"],
 			])
 		else:
 			var mat_id: StringName = &"mat_ships" if String(row["section"]) == SECTION_SHIPS else (&"mat_buildings" if String(row["section"]) == SECTION_BUILDINGS else &"mat_units")

@@ -59,6 +59,9 @@ const HERO_REFRESH_INTERVAL: float = 0.1
 ## Hero-mode shadow reach (metres): close-up framing never shows the 85 m RTS
 ## shadow box, but every caster inside it costs draw calls in the shadow pass.
 const HERO_SHADOW_MAX_DISTANCE: float = 60.0
+## Hero camera view bubble (metres): entities, forest volumes and visual hooks
+## beyond this distance from the active camera are culled in hero mode.
+const HERO_VIEW_DISTANCE: float = 58.0
 
 
 class EntityRecord:
@@ -106,8 +109,7 @@ var _entity_filter: Callable = Callable()
 var _position_filter: Callable = Callable()
 var _view_mode: StringName = VIEW_MODE_RTS
 var _hero_profile_active: bool = false
-var _sun: DirectionalLight3D = null
-var _sun_original_shadow_distance: float = -1.0
+var _hero_scene_profile: HeroViewSceneProfile = HeroViewSceneProfile.new()
 var _detail_lod_parts: int = 0
 var _detail_lod_enabled: bool = true
 var _entity_lod_roots: Dictionary = {}   # int visual_root instance id -> true
@@ -135,6 +137,7 @@ func _effective_refresh_interval() -> float:
 
 func _exit_tree() -> void:
 	_apply_hero_scene_profile(false)
+	_hero_scene_profile.clear_cache()
 	_restore_all_hidden()
 	_entities.clear()
 	_volumes.clear()
@@ -276,6 +279,11 @@ func get_view_mode() -> StringName:
 	return _view_mode
 
 
+## Bounded hero-mode view distance in metres (0 in RTS mode = unbounded).
+func get_view_distance() -> float:
+	return HERO_VIEW_DISTANCE if _view_mode == VIEW_MODE_HERO else 0.0
+
+
 func is_hero_profile_active() -> bool:
 	return _hero_profile_active
 
@@ -332,32 +340,7 @@ func _apply_hero_scene_profile(active: bool) -> void:
 		return
 	_hero_profile_active = active
 	_elapsed = 0.0
-	var sun: DirectionalLight3D = _resolve_sun_light()
-	if sun == null:
-		return
-	if active:
-		if _sun_original_shadow_distance < 0.0:
-			_sun_original_shadow_distance = sun.directional_shadow_max_distance
-		sun.directional_shadow_max_distance = minf(_sun_original_shadow_distance, HERO_SHADOW_MAX_DISTANCE)
-	elif _sun_original_shadow_distance >= 0.0:
-		sun.directional_shadow_max_distance = _sun_original_shadow_distance
-
-
-func _resolve_sun_light() -> DirectionalLight3D:
-	if _sun != null and is_instance_valid(_sun):
-		return _sun
-	_sun = null
-	if _map == null or not is_instance_valid(_map):
-		return null
-	var parent: Node = _map.get_parent()
-	if parent == null:
-		return null
-	var candidate: Node = parent.get_node_or_null(NodePath(String(HERO_SUN_NAME)))
-	if candidate == null:
-		candidate = parent.find_child(String(HERO_SUN_NAME), true, false)
-	if candidate is DirectionalLight3D:
-		_sun = candidate as DirectionalLight3D
-	return _sun
+	_hero_scene_profile.apply(_map, active, HERO_SHADOW_MAX_DISTANCE)
 
 
 # --- Deterministic update -----------------------------------------------------
@@ -434,6 +417,8 @@ func is_position_visible(world_position: Vector3, radius: float = 1.5) -> bool:
 			return bool(provided)
 	if not _has_valid_camera():
 		return true
+	if not _within_hero_view_distance(world_position, r):
+		return false
 	if not _planes_valid:
 		_refresh_frustum()
 	if _frustum_planes.is_empty():
@@ -724,11 +709,24 @@ func _refresh_counts() -> void:
 
 
 func _test_sphere(center: Vector3, radius: float) -> bool:
+	if not _within_hero_view_distance(center, radius):
+		return false
 	if _visibility_provider.is_valid():
 		var provided: Variant = _visibility_provider.call(center, radius)
 		if provided is bool:
 			return bool(provided)
 	return _is_sphere_visible(center, radius)
+
+
+## True in RTS mode; in hero mode requires the sphere to stay inside the
+## bounded view bubble around the hero camera.
+func _within_hero_view_distance(center: Vector3, radius: float) -> bool:
+	if _view_mode != VIEW_MODE_HERO:
+		return true
+	if not _has_valid_camera():
+		return true
+	var safe_radius: float = maxf(radius, 0.0) if is_finite(radius) else 0.0
+	return center.distance_to(_camera.global_position) <= HERO_VIEW_DISTANCE + safe_radius
 
 
 # --- Environment volumes ------------------------------------------------------

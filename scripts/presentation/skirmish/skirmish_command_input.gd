@@ -51,7 +51,7 @@ static func hint_for(mode: StringName) -> String:
 		MODE_PATROL:
 			return "Patrol: left-click ground (Shift queues) — right-click / Esc cancels"
 		MODE_PLANT_SAPLING:
-			return "Plant sapling: left-click valid ground (%d food, grows in %s) — right-click / Esc cancels" % [
+			return "Plant sapling: left-click ground to send a Worker (%d food, grows in %s) — right-click / Esc cancels" % [
 				TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()
 			]
 	return ""
@@ -72,20 +72,20 @@ func issue(
 		return {"ok": false, "message": "No command mode active.", "is_error": true, "mode": mode, "queued": queued}
 	if world == null or not is_instance_valid(world):
 		return {"ok": false, "message": "Skirmish world is not ready.", "is_error": true, "mode": mode, "queued": queued}
+	if unit_ids.is_empty():
+		return {"ok": false, "message": "Select your own units first.", "is_error": true, "mode": mode, "queued": queued}
 	if mode == MODE_PLANT_SAPLING:
 		if not world.has_method("request_plant_sapling"):
 			return {"ok": false, "message": "Skirmish world is not ready.", "is_error": true, "mode": mode, "queued": false}
-		var planted_raw: Variant = world.call("request_plant_sapling", player_id, destination)
+		var planted_raw: Variant = world.call("request_plant_sapling", player_id, destination, unit_ids)
 		var planted: Dictionary = planted_raw as Dictionary if planted_raw is Dictionary else {}
 		var planted_ok: bool = bool(planted.get("ok", false))
 		return {
 			"ok": planted_ok,
-			"message": str(planted.get("message", "Sapling planted." if planted_ok else "Cannot plant there.")),
+			"message": str(planted.get("message", "Worker heading to plant a sapling." if planted_ok else "Cannot plant there.")),
 			"is_error": not planted_ok,
 			"mode": mode, "queued": false,
 		}
-	if unit_ids.is_empty():
-		return {"ok": false, "message": "Select your own units first.", "is_error": true, "mode": mode, "queued": queued}
 	var method: StringName = &"request_attack_move" if mode == MODE_ATTACK_MOVE else &"request_patrol"
 	if not world.has_method(method):
 		return {"ok": false, "message": "Skirmish world is not ready.", "is_error": true, "mode": mode, "queued": queued}

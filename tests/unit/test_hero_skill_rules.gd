@@ -95,6 +95,16 @@ func test_ability_data_is_seeded_from_the_design_values() -> void:
 	assert_almost_eq(HeroSkillRules.resolve_mount_multiplier(warhorse), 1.45)
 	assert_almost_eq(HeroSkillRules.resolve_mount_multiplier(warhorse), HeroSkillRules.MOUNTED_MOVE_SPEED_MULTIPLIER)
 	assert_eq(HeroSkillRules.resolve_mount_multiplier(null), HeroSkillRules.MOUNTED_MOVE_SPEED_MULTIPLIER)
+	assert_almost_eq(HeroSkillRules.resolve_mount_damage_taken_multiplier(warhorse), 1.25, 0.0001)
+	assert_true(HeroSkillRules.resolve_mount_damage_taken_multiplier(warhorse) > 1.0,
+		"mounted hero takes +25% damage (mount disadvantage)")
+	assert_almost_eq(HeroSkillRules.resolve_mount_damage_taken_multiplier(null), 1.25, 0.0001)
+	assert_true(warhorse.description.to_lower().contains("more damage"), "ability copy states the mount downside")
+	var safe_mount: AbilityDefinition = warhorse.duplicate(true) as AbilityDefinition
+	safe_mount.damage_taken_multiplier = 0.5
+	assert_almost_eq(HeroSkillRules.resolve_mount_damage_taken_multiplier(safe_mount), 1.25, 0.0001)
+	safe_mount.damage_taken_multiplier = 1.0
+	assert_almost_eq(HeroSkillRules.resolve_mount_damage_taken_multiplier(safe_mount), 1.25, 0.0001)
 	assert_eq(HeroSkillRules.get_skill_kind(warhorse), &"toggle")
 	assert_eq(HeroSkillRules.get_skill_kind(mend), &"active")
 	assert_eq(HeroSkillRules.get_skill_kind(retinue), &"active")

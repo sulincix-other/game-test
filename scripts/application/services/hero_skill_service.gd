@@ -8,9 +8,8 @@ extends RefCounted
 ## damage), starts cooldowns, emits signals and gives player feedback.
 ##
 ## Iteration orders are explicit (sorted player/entity ids, slot index order) so
-## replaying identical inputs is deterministic. Mounted speed is applied through
-## [code]SkirmishUnitEntity.set_mount_speed_multiplier[/code] when present; a world
-## without it (older entity builds/stubs) still toggles state without crashing.
+## replaying identical inputs is deterministic. Mounted speed uses
+## [code]set_mount_speed_multiplier[/code] when present; older stubs still toggle.
 
 signal skill_used(payload: Dictionary)
 signal mount_changed(player_id: int, mounted: bool)
@@ -45,7 +44,7 @@ func reset() -> void:
 	for player_id: int in mounted_players:
 		var hero: SkirmishUnitEntity = _get_live_hero(player_id)
 		if hero != null:
-			_apply_mount_speed(hero, 1.0)
+			_apply_mount_state(hero, 1.0, 1.0)
 	_cooldowns.clear()
 	_mounted.clear()
 	_hero_ids.clear()
@@ -228,7 +227,10 @@ func _use_warhorse(
 	var multiplier: float = (
 		HeroSkillRules.resolve_mount_multiplier(definition) if mounted else 1.0
 	)
-	_apply_mount_speed(hero, multiplier)
+	var damage_taken: float = (
+		HeroSkillRules.resolve_mount_damage_taken_multiplier(definition) if mounted else 1.0
+	)
+	_apply_mount_state(hero, multiplier, damage_taken)
 	if mounted:
 		_mounted[player_id] = true
 	else:
@@ -604,11 +606,15 @@ func _emit_feedback(player_id: int, message: String, is_error: bool) -> void:
 		_world.call("_emit_feedback", player_id, message, is_error)
 
 
-func _apply_mount_speed(hero: SkirmishUnitEntity, multiplier: float) -> void:
+func _apply_mount_state(
+	hero: SkirmishUnitEntity, speed_multiplier: float, damage_taken_multiplier: float
+) -> void:
 	if hero == null or not is_instance_valid(hero):
 		return
 	if hero.has_method("set_mount_speed_multiplier"):
-		hero.call("set_mount_speed_multiplier", multiplier)
+		hero.call("set_mount_speed_multiplier", speed_multiplier)
+	if hero.has_method("set_mount_damage_taken_multiplier"):
+		hero.call("set_mount_damage_taken_multiplier", damage_taken_multiplier)
 
 
 # --- Hero liveness sync -----------------------------------------------------
@@ -665,7 +671,7 @@ func _clear_mount(player_id: int, hero: SkirmishUnitEntity, emit_signal_now: boo
 		return
 	_mounted.erase(player_id)
 	if hero != null and is_instance_valid(hero):
-		_apply_mount_speed(hero, 1.0)
+		_apply_mount_state(hero, 1.0, 1.0)
 	if emit_signal_now:
 		mount_changed.emit(player_id, false)
 

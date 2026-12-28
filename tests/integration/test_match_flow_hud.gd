@@ -197,7 +197,7 @@ func test_territory_hud_panel_tick_and_minimap_objective_markers() -> void:
 	if panel == null:
 		return
 	assert_eq(panel.get_clock_primary_text(), "Elapsed 02:05", "elapsed time is primary (no countdown)")
-	assert_eq(panel.get_clock_secondary_text(), "No time limit", "unlimited match note")
+	assert_eq(panel.get_clock_secondary_text(), "No time limit  ·  Last team standing wins", "unlimited combat-only note")
 	var scores: Array[String] = panel.get_score_entry_texts()
 	assert_eq(scores.size(), 2, "two team score entries")
 	if scores.size() == 2:
@@ -252,8 +252,9 @@ func test_territory_hud_panel_tick_and_minimap_objective_markers() -> void:
 	world.sites[1]["progress"] = 1.0
 	world.sites[1]["owner_team"] = 2
 	hud.refresh_territory_hud()
-	assert_eq(panel.get_clock_primary_text(), "SUDDEN DEATH", "sudden death clock label")
-	assert_true(panel.get_clock_secondary_text().contains("Tiebreak"), "sudden death subtitle")
+	assert_eq(panel.get_clock_primary_text(), "Elapsed 10:00", "elapsed clock stays primary (no sudden death)")
+	assert_eq(panel.get_clock_secondary_text(), "No time limit  ·  Last team standing wins",
+		"combat-only subtitle; no sudden death")
 	assert_eq(panel.get_site_status_label(1).text, "Enemy holds", "captured site shows new owner")
 	minimap.refresh()
 	assert_false(minimap.has_contested_objective(), "minimap contested flag cleared once resolved")
@@ -571,7 +572,7 @@ func _advance_world(world: Variant, seconds: float, step: float = 1.0) -> float:
 	return advanced
 
 
-func test_real_match_territory_hud_score_target_result_and_rematch() -> void:
+func test_real_match_territory_hud_combat_result_and_rematch() -> void:
 	var match_scene: SkirmishMatch = await _spawn_match()
 	if match_scene == null:
 		return
@@ -591,13 +592,13 @@ func test_real_match_territory_hud_score_target_result_and_rematch() -> void:
 	assert_not_null(panel)
 	if panel == null:
 		return
-	assert_eq(panel.get_site_row_count(), 3, "real match places three capture sites")
+	assert_eq(panel.get_site_row_count(), 1, "2-player map places one capture site")
 	assert_true(panel.get_clock_primary_text().begins_with("Elapsed "),
 		"elapsed clock shown (no countdown)")
-	assert_eq(panel.get_clock_secondary_text(), "No time limit", "unlimited match note in real match")
+	assert_eq(panel.get_clock_secondary_text(), "No time limit  ·  Last team standing wins", "unlimited combat-only note in real match")
 	var scores: Array[String] = panel.get_score_entry_texts()
 	assert_eq(scores.size(), 2, "two team score entries in 1v1")
-	assert_eq(minimap.get_objective_marker_count(), 3, "three minimap objective markers in real match")
+	assert_eq(minimap.get_objective_marker_count(), 1, "one minimap objective marker in real match")
 	var panel_rect: Rect2 = panel.get_global_rect()
 	var strip_rect: Rect2 = hud.get_match_strip().get_global_rect()
 	assert_false(panel_rect.intersects(strip_rect), "real match territory panel clear of match strip")
@@ -650,7 +651,7 @@ func test_real_match_territory_hud_score_target_result_and_rematch() -> void:
 
 	# Real capture: stand one own unit in the first site radius until captured.
 	var sites: Array = world.call("get_capture_sites") as Array
-	assert_eq(sites.size(), 3, "world exposes three placed sites")
+	assert_eq(sites.size(), 1, "world exposes one placed site on 2-player map")
 	var first_site: Dictionary = sites[0] as Dictionary
 	var site_id: StringName = first_site.get("site_id", &"") as StringName
 	var site_pos: Vector3 = first_site.get("position", Vector3.ZERO) as Vector3
@@ -665,30 +666,44 @@ func test_real_match_territory_hud_score_target_result_and_rematch() -> void:
 	assert_greater(float(world.call("get_team_score", PLAYER)), 0.0, "captured site accrues score")
 	assert_eq(panel.get_site_status_label(0).text, "You holds", "HUD refreshed on capture signal")
 	var live_markers: Array[Dictionary] = minimap.get_objective_markers()
-	if live_markers.size() == 3:
+	if live_markers.size() == 1:
 		assert_eq(int(live_markers[0].get("owner_team", 0)), 1, "minimap marker refreshed on capture signal")
 		assert_true(bool(live_markers[0].get("is_local_owned", false)), "captured marker marked local-owned")
 	else:
-		assert_eq(live_markers.size(), 3, "minimap keeps three markers after capture")
+		assert_eq(live_markers.size(), 1, "minimap keeps one marker after capture")
 
-	# Advance the live match until the score target ends it (no time limit).
+	# Territory score never ends the match: advancing past any legacy target
+	# leaves the match live. Combat elimination is the only victory.
 	var advanced: float = _advance_world(world, 910.0, 1.0)
-	assert_true(bool(world.call("is_match_over")), "score target ends the match (advanced %.1fs)" % advanced)
+	assert_false(bool(world.call("is_match_over")), "score never ends the match (advanced %.1fs)" % advanced)
+	assert_false(bool(world.call("is_sudden_death")), "no sudden death")
+	assert_greater(float(world.call("get_team_score", PLAYER)), 600.0, "score still accrues past the legacy target")
+	var enemy_buildings: Array = world.call("get_buildings", ENEMY) as Array
+	var enemy_tc: Variant = null
+	for candidate: Variant in enemy_buildings:
+		if candidate != null and candidate.get("definition") != null and candidate.get("definition").building_id == &"building.town_center":
+			enemy_tc = candidate
+			break
+	assert_not_null(enemy_tc, "enemy Town Center exists for the combat finish")
+	if enemy_tc != null:
+		enemy_tc.get_state().apply_damage(99999.0)
+	_advance_world(world, 0.2, 0.1)
 	await wait_physics_frames(2)
+	assert_true(bool(world.call("is_match_over")), "destroying the enemy Town Center ends the match")
 	assert_true(match_scene.is_match_over(), "match observes authoritative match over")
 	var result: Dictionary = world.call("get_match_result") as Dictionary
-	assert_eq(StringName(str(result.get("reason", &""))), &"score_target", "territory score target reached (no time limit)")
-	assert_eq(int(result.get("winner_player_id", -1)), PLAYER, "ahead team wins on score target")
+	assert_eq(StringName(str(result.get("reason", &""))), &"town_center_destroyed", "combat victory reason")
+	assert_eq(int(result.get("winner_player_id", -1)), PLAYER, "the side that destroys the enemy wins")
 	var final_elapsed: float = float(result.get("elapsed_seconds", 0.0))
-	assert_true(final_elapsed > 300.0 and final_elapsed < 900.0, "score target ends match (%.1fs)" % final_elapsed)
+	assert_true(final_elapsed > 900.0, "match lasted past the old score target (%.1fs)" % final_elapsed)
 	assert_true(hud.is_result_visible(), "result overlay visible at match end")
 	assert_true(hud.is_result_rich(), "result overlay uses rich layout")
-	assert_eq(hud.get_result_title(), "VICTORY", "victory title for score target win")
-	assert_eq(hud.get_result_reason_text(), "Territory score target reached", "score target reason line")
+	assert_eq(hud.get_result_title(), "VICTORY", "victory title for combat win")
+	assert_eq(hud.get_result_reason_text(), "Enemy Town Center destroyed", "combat reason line")
 	assert_eq(
 		hud.get_result_message(),
-		"You held the territory and reached the score target on Test Valley.",
-		"score target victory message"
+		"The enemy Town Center has fallen. Test Valley is yours.",
+		"combat victory message"
 	)
 	assert_true(hud.are_result_buttons_visible(), "result buttons visible")
 	var details: MatchResultPanel = hud.get_result_details_panel()
@@ -699,7 +714,7 @@ func test_real_match_territory_hud_score_target_result_and_rematch() -> void:
 			details.get_stat_value("duration"), TerritoryHudModel.format_clock(final_elapsed),
 			"duration matches authoritative elapsed"
 		)
-		assert_eq(details.get_stat_value("sites_held"), "1 / 3", "captured site counted as held")
+		assert_eq(details.get_stat_value("sites_held"), "1 / 1", "captured site counted as held")
 		var expected_gathered: String = MatchResultModel.format_resources_gathered(
 			world.call("get_match_resources_gathered", PLAYER)
 		)

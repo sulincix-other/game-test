@@ -73,7 +73,9 @@ func test_victory_help_copy_states_unlimited_matches() -> void:
 			labels.append(String(row.get("label", "")))
 			details.append(String(row.get("detail", "")))
 	var joined: String = "\n".join(details)
-	assert_true(labels.has("Unlimited matches and sudden death"), "unlimited match row present")
+	assert_true(labels.has("Unlimited matches"), "unlimited match row present")
+	assert_true(joined.contains("no sudden death"), "copy states no sudden death")
+	assert_true(joined.contains("Only combat elimination"), "copy states combat-only victory")
 	assert_true(joined.contains("no time limit"), "copy states matches have no time limit")
 	assert_true(joined.contains("elapsed time only"), "copy states HUD shows elapsed only")
 	assert_false("\n".join(labels).contains("Time limit"), "old time-limit row removed")
@@ -313,12 +315,12 @@ func test_gameplay_copy_matches_current_mechanics() -> void:
 	for expected: String in ["Help Codex", "Combat log", "Toggle hero mode", "Hero skills 1 to 4", "Carry sheep (modifier)", "Aim ranged attack", "Shoot / strike", "Warhorse (mount/dismount)"]:
 		assert_true(controls_text.contains(expected), "Controls shows '%s'" % expected)
 
-	# Economy: 1x1 trees/wood stacks, single high-value gold/stone nodes, sheep,
+	# Economy: 1x1 trees/wood stacks, AoE2-style gold/stone mine clusters, sheep,
 	# deer/boar behavior, fish shoals and Fishing Boats from a Dock.
 	var economy_text: String = "\n".join(_section_strings(by_id.get(&"economy", {}) as Dictionary))
 	for expected: String in [
-		"1×1 tile", "Compact wood stacks", "single high-value", "home gold node", "contested gold nodes",
-		"no clusters", "Deer graze", "bolt away", "Boar", "enrage", "lure and kite",
+		"1×1 tile", "Compact wood stacks", "3-node home gold", "2-node home stone", "contested gold clusters",
+		"AoE2-style mine clusters", "Deer graze", "bolt away", "Boar", "enrage", "lure and kite",
 		"Fish shoals", "lakes, ponds, oasis pools", "open sea or ocean water", "not rivers",
 		"Fishing Boats", "trained at a Dock", "land Workers and soldiers cannot",
 	]:

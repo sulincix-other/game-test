@@ -1,7 +1,8 @@
 extends "res://tests/framework/test_case.gd"
-## AmbienceDirector contract: procedural wind/birds, water and campfire loops
-## (deterministic, seamless, peak-limited, low volume), gentle level fades,
-## pause ducking, SFX-bus routing with live mute, and headless lifecycle.
+## AmbienceDirector contract: sampled CC0 wind/birds, water and campfire OGG
+## loops with runtime loop flags plus deterministic synthesized fallback
+## (seamless, peak-limited, low volume), gentle level fades, pause ducking,
+## SFX-bus routing with live mute, and headless lifecycle.
 
 var _owned: Array[Node] = []
 var _level_events: Array[Dictionary] = []
@@ -18,6 +19,7 @@ func after_each() -> void:
 	GameSettings.set_value(&"sfx_volume", 100)
 	GameSettings.apply_to_engine()
 	AudioSettingsApplier.reset_buses()
+	AudioCueCatalog.set_sampled_assets_enabled(true)
 	AmbienceDirector.clear_stream_cache()
 	ProceduralAudioSynth.clear_tables()
 	EventBus.reset()
@@ -42,35 +44,51 @@ func test_beds_catalogue_and_synthesis_measurements() -> void:
 	assert_eq(ids.size(), 3, "wind/birds, water and campfire beds")
 	assert_eq(ids, AmbienceDirector.BED_IDS)
 	for expected: StringName in [AmbienceDirector.BED_WIND, AmbienceDirector.BED_WATER, AmbienceDirector.BED_FIRE]:
-		assert_true(ids.has(expected), "catalogue lists %s" % String(expected))
+		var label: String = String(expected)
+		assert_true(ids.has(expected), "catalogue lists %s" % label)
 		var spec: Dictionary = AmbienceDirector.get_bed_spec(expected)
 		assert_eq(spec.get("bed_id", &""), expected)
-		assert_true(bool(spec.get("loop", false)), "%s loops" % String(expected))
+		assert_true(bool(spec.get("loop", false)), "%s loops" % label)
 		assert_false(String(spec.get("description", "")).is_empty())
-		var stream: AudioStreamWAV = AmbienceDirector.get_stream(expected)
+		var asset_path: String = str(spec.get("asset_path", ""))
+		assert_true(asset_path.begins_with("res://assets/audio/ambience/"), "%s uses an ambience asset path" % label)
+		assert_true(FileAccess.file_exists(asset_path), "%s sampled asset exists" % label)
+		assert_true(ResourceLoader.exists(asset_path), "%s sampled asset imports" % label)
+		var raw_stream: AudioStream = AmbienceDirector.get_stream(expected)
+		assert_true(raw_stream is AudioStreamOggVorbis, "%s sampled stream is OGG" % label)
+		var ogg: AudioStreamOggVorbis = raw_stream as AudioStreamOggVorbis
+		if ogg != null:
+			assert_not_null(ogg)
+			assert_true(AmbienceDirector.get_stream(expected) == ogg, "beds are cached per id")
+			assert_eq(ogg.resource_path, asset_path, "%s loads its sampled asset" % label)
+			assert_true(ogg.loop, "%s runtime loop flag is set" % label)
+			assert_almost_eq(ogg.get_length(), float(spec["length_seconds"]), 0.01, "%s sampled length matches spec" % label)
+		var stream: AudioStreamWAV = AmbienceDirector.synthesize_bed(expected)
 		assert_not_null(stream)
 		if stream == null:
 			continue
-		assert_true(AmbienceDirector.get_stream(expected) == stream, "beds are cached per id")
 		assert_eq(stream.format, AudioStreamWAV.FORMAT_16_BITS)
-		assert_true(stream.mix_rate >= 22000 and stream.mix_rate <= 32000)
+		assert_eq(stream.mix_rate, ProceduralAudioSynth.SAMPLE_RATE)
 		assert_false(stream.stereo)
-		assert_true(stream.resource_path.is_empty(), "beds are synthesized in memory")
+		assert_true(stream.resource_path.is_empty(), "fallback beds are synthesized in memory")
 		assert_eq(stream.loop_mode, AudioStreamWAV.LOOP_FORWARD)
 		var frames: int = stream.data.size() / 2
 		assert_eq(stream.loop_begin, 0)
 		assert_eq(stream.loop_end, frames, "bed loop spans the whole buffer")
 		assert_eq(frames, int(round(float(spec["length_seconds"]) * float(stream.mix_rate))))
-		var metrics: Dictionary = AmbienceDirector.measure_bed(expected)
+		var metrics: Dictionary = ProceduralAudioSynth.measure_stream(stream)
+		var measured: Dictionary = AmbienceDirector.measure_bed(expected)
+		assert_eq(int(measured.get("frames", -1)), frames, "measure_bed reports fallback metrics")
 		assert_almost_eq(float(metrics["duration"]), float(spec["length_seconds"]), 0.001)
 		assert_true(float(metrics["peak"]) <= ProceduralAudioSynth.PEAK_LIMIT + 0.001)
 		assert_true(float(metrics["peak"]) >= 0.65)
-		assert_true(float(metrics["rms"]) > 0.05 and float(metrics["rms"]) < 0.3, "%s RMS is a soft bed" % String(expected))
+		assert_true(float(metrics["rms"]) > 0.05 and float(metrics["rms"]) < 0.3, "%s RMS is a soft bed" % label)
 		assert_eq(int(metrics["clipped"]), 0)
-		assert_less_equal(float(metrics["seam_step"]), float(metrics["max_step"]) + 0.0001, "%s seam stays within noise sample steps" % String(expected))
+		assert_less_equal(float(metrics["seam_step"]), float(metrics["max_step"]) + 0.0001, "%s seam stays within noise sample steps" % label)
 		for band: String in ["low_rms", "mid_rms", "high_rms"]:
-			assert_greater(float(metrics[band]), 0.01, "%s has %s energy" % [String(expected), band])
-	# Character checks: fire is low-heavy, water has body + hiss, wind has airy mids/highs.
+			assert_greater(float(metrics[band]), 0.01, "%s has %s energy" % [label, band])
+	# Character checks from the synthesized fallback: fire is low-heavy, water
+	# has body + hiss, wind has airy mids/highs.
 	var fire: Dictionary = AmbienceDirector.measure_bed(AmbienceDirector.BED_FIRE)
 	assert_greater(float(fire["low_rms"]), float(fire["high_rms"]) * 2.0, "campfire is dominated by low rumble")
 	var water: Dictionary = AmbienceDirector.measure_bed(AmbienceDirector.BED_WATER)
@@ -81,15 +99,39 @@ func test_beds_catalogue_and_synthesis_measurements() -> void:
 	var wind_spec: Dictionary = AmbienceDirector.get_bed_spec(AmbienceDirector.BED_WIND)
 	var seed_value: int = int(wind_spec["seed"])
 	var rebuilt: AudioStreamWAV = AmbienceDirector.synthesize_bed(AmbienceDirector.BED_WIND, seed_value)
-	assert_eq(rebuilt.data, AmbienceDirector.get_stream(AmbienceDirector.BED_WIND).data, "same seed reproduces identical PCM")
+	var rebuilt_again: AudioStreamWAV = AmbienceDirector.synthesize_bed(AmbienceDirector.BED_WIND, seed_value)
+	assert_eq(rebuilt_again.data, rebuilt.data, "same seed reproduces identical PCM")
 	var reseeded: AudioStreamWAV = AmbienceDirector.synthesize_bed(AmbienceDirector.BED_WIND, seed_value + 5)
 	assert_true(reseeded.data != rebuilt.data, "different seed produces a different texture")
 	assert_eq(reseeded.loop_mode, AudioStreamWAV.LOOP_FORWARD)
 	assert_null(AmbienceDirector.get_stream(&"ambience.unknown"))
 	assert_null(AmbienceDirector.synthesize_bed(&"ambience.unknown"))
+	assert_eq(int(AmbienceDirector.measure_bed(&"ambience.unknown").get("frames", -1)), 0)
 	assert_true(AmbienceDirector.get_bed_spec(&"ambience.unknown").is_empty())
 	assert_eq(AmbienceDirector.BUS_AMBIENCE, &"SFX", "ambience beds follow the SFX bus")
 	assert_true(AmbienceDirector.BED_GAIN.values().all(func(gain: Variant) -> bool: return float(gain) <= 0.25), "bed gains stay low under SFX")
+
+
+func test_fallback_stream_when_sampled_assets_disabled() -> void:
+	AudioCueCatalog.set_sampled_assets_enabled(false)
+	AmbienceDirector.clear_stream_cache()
+	for bed_id: StringName in AmbienceDirector.BED_IDS:
+		var raw_stream: AudioStream = AmbienceDirector.get_stream(bed_id)
+		assert_true(raw_stream is AudioStreamWAV, "%s falls back to WAV synthesis" % String(bed_id))
+		var stream: AudioStreamWAV = raw_stream as AudioStreamWAV
+		if stream == null:
+			continue
+		assert_true(stream.resource_path.is_empty(), "%s fallback is in memory" % String(bed_id))
+		assert_eq(stream.loop_mode, AudioStreamWAV.LOOP_FORWARD, "%s fallback loops" % String(bed_id))
+		var expected: AudioStreamWAV = AmbienceDirector.synthesize_bed(bed_id)
+		assert_eq(stream.data, expected.data, "%s runtime fallback matches synthesize_bed" % String(bed_id))
+		assert_true(AmbienceDirector.get_stream(bed_id) == stream, "%s fallback is cached" % String(bed_id))
+	AudioCueCatalog.set_sampled_assets_enabled(true)
+	AmbienceDirector.clear_stream_cache()
+	var restored: AudioStream = AmbienceDirector.get_stream(AmbienceDirector.BED_FIRE)
+	assert_true(restored is AudioStreamOggVorbis, "re-enabling sampled assets restores OGG playback")
+	assert_eq(restored.resource_path, str(AmbienceDirector.get_bed_spec(AmbienceDirector.BED_FIRE)["asset_path"]))
+	assert_true((restored as AudioStreamOggVorbis).loop, "restored bed keeps runtime loop flag")
 
 
 func test_levels_fade_snap_and_stop() -> void:
@@ -108,7 +150,10 @@ func test_levels_fade_snap_and_stop() -> void:
 		assert_not_null(player)
 		assert_true(player.playing, "%s loops while ambience is active" % String(bed_id))
 		assert_eq(player.bus, &"SFX", "%s player is routed to SFX" % String(bed_id))
-		assert_eq(player.stream, AmbienceDirector.get_stream(bed_id))
+		var bed_stream: AudioStream = AmbienceDirector.get_stream(bed_id)
+		assert_true(bed_stream is AudioStreamOggVorbis, "%s plays the sampled OGG loop" % String(bed_id))
+		assert_true((bed_stream as AudioStreamOggVorbis).loop, "%s loop flag set at runtime" % String(bed_id))
+		assert_eq(player.stream, bed_stream)
 		assert_eq(director.get_level(bed_id), 0.0, "beds start silent")
 		assert_almost_eq(player.volume_db, ProceduralAudioSynth.SILENCE_DB, 0.001)
 	# Water fades in gently over FADE_SECONDS (linear ramp from 0 to 1).

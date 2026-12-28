@@ -66,16 +66,30 @@ func get_texture(building_id: StringName, definition: Variant = null) -> Texture
 		return null
 	if _cache.has(building_id):
 		return _cache[building_id] as Texture2D
+	var prerendered: Texture2D = _prerendered_texture(building_id, definition)
+	if prerendered != null:
+		_cache[building_id] = prerendered
+		return prerendered
 	_request(building_id, definition)
 	return null
 
 
 ## Queues a capture without waiting for a tile to ask for it (e.g. build page
-## buildings at match start).
+## buildings at match start). Pre-rendered disk textures are loaded immediately.
 func preload_building(building_id: StringName, definition: Variant = null) -> void:
 	if building_id == &"" or _cache.has(building_id):
 		return
+	var prerendered: Texture2D = _prerendered_texture(building_id, definition)
+	if prerendered != null:
+		_cache[building_id] = prerendered
+		return
 	_request(building_id, definition)
+
+
+## Optional pre-rendered disk texture hook (see [IconThumbnailCache]); base
+## building cache renders at runtime so returns null.
+func _prerendered_texture(_building_id: StringName, _definition: Variant = null) -> Texture2D:
+	return null
 
 
 ## Drops every cached texture and cancels pending captures.
@@ -194,7 +208,10 @@ static func is_used_rect_valid(used: Rect2i) -> bool:
 static func compute_model_bounds(model: Node3D) -> AABB:
 	var state: Array = [AABB(), false]
 	if model != null:
-		_accumulate_bounds(model, Transform3D.IDENTITY, state)
+		# Include the model root's own transform (some placeholder resource
+		# models carry a non-uniform root scale); the thumbnail camera frames
+		# the rendered subtree, not just its local-space children.
+		_accumulate_bounds(model, model.transform, state)
 	if not bool(state[1]):
 		return AABB(Vector3(-0.5, 0.0, -0.5), Vector3(1.0, 1.0, 1.0))
 	return state[0] as AABB
