@@ -11,9 +11,9 @@ const PRESETS_PATH: String = "res://export_presets.cfg"
 const LINUX_PRESET: String = "Linux Client"
 const WINDOWS_PRESET: String = "Windows Client"
 const SERVER_PRESET: String = "Linux Dedicated Server"
-const LINUX_OUTPUT: String = "build/Bannerfall.x86_64"
-const WINDOWS_OUTPUT: String = "build/Bannerfall.exe"
-const SERVER_OUTPUT: String = "build/BannerfallServer.x86_64"
+const LINUX_OUTPUT: String = "build/WarsOfZurna.x86_64"
+const WINDOWS_OUTPUT: String = "build/WarsOfZurna.exe"
+const SERVER_OUTPUT: String = "build/WarsOfZurnaServer.x86_64"
 const MAIN_MENU_SCENE: String = "res://scenes/menus/main_menu.tscn"
 const DEDICATED_SERVER_SCENE: String = "res://scenes/server/dedicated_server.tscn"
 const EXPECTED_VERSION: String = "1.0.0"
@@ -123,7 +123,7 @@ func test_export_presets_define_three_valid_presets() -> void:
 		if preset_name == WINDOWS_PRESET:
 			assert_eq(presets.get_value(options, "application/modify_resources", true), false,
 				"Windows preset exports deterministically without rcedit")
-			assert_eq(presets.get_value(options, "application/product_name", ""), "Bannerfall", "Windows product_name")
+			assert_eq(presets.get_value(options, "application/product_name", ""), "Wars of Zurna", "Windows product_name")
 			assert_eq(presets.get_value(options, "application/file_version", ""), EXPECTED_WINDOWS_VERSION, "Windows file_version")
 			assert_eq(presets.get_value(options, "application/product_version", ""), EXPECTED_WINDOWS_VERSION, "Windows product_version")
 			assert_true(not String(presets.get_value(options, "application/file_description", "")).is_empty(), "Windows file_description")
@@ -166,7 +166,7 @@ func test_export_scripts_are_executable_and_pass_bash_syntax() -> void:
 
 func test_scripts_match_presets_and_cover_export_and_smoke_flow() -> void:
 	var helper: String = _read_text("res://tools/export_common.sh")
-	for needle: String in ["export_templates", "--export-release", "--export-pack", "BF_EXIT_NO_TEMPLATES=3", "BANNERFALL_BUILD_COMMIT"]:
+	for needle: String in ["export_templates", "--export-release", "--export-pack", "BF_EXIT_NO_TEMPLATES=3", "WARS_OF_ZURNA_BUILD_COMMIT"]:
 		_contains(helper, needle, "tools/export_common.sh")
 	var linux_script: String = _read_text("res://tools/export_linux.sh")
 	_contains(linux_script, '"Linux Client"', "tools/export_linux.sh")
@@ -210,7 +210,7 @@ func test_build_info_exposes_version_build_and_engine_fields() -> void:
 	_contains(menu_text, BuildInfo.build_label().to_upper(), "menu version text")
 	assert_eq(menu_text, "RELEASE  ·  v%s" % EXPECTED_VERSION, "1.0.0 release menu stamp")
 	var summary: String = BuildInfo.summary()
-	_contains(summary, "Bannerfall v%s" % EXPECTED_VERSION, "build summary")
+	_contains(summary, "Wars of Zurna v%s" % EXPECTED_VERSION, "build summary")
 	_contains(summary, "(release)", "build summary release label")
 	_contains(summary, BuildInfo.godot_version(), "build summary")
 	_contains(summary, "commit ", "build summary")
@@ -230,7 +230,7 @@ func test_build_info_commit_resolution_is_safe() -> void:
 	var original_env: String = OS.get_environment(BuildInfo.COMMIT_ENV)
 	OS.set_environment(BuildInfo.COMMIT_ENV, "abc1234")
 	BuildInfo.reset_cache()
-	assert_eq(BuildInfo.commit_short(), "abc1234", "BANNERFALL_BUILD_COMMIT overrides git lookup")
+	assert_eq(BuildInfo.commit_short(), "abc1234", "WARS_OF_ZURNA_BUILD_COMMIT overrides git lookup")
 	OS.set_environment(BuildInfo.COMMIT_ENV, "bad commit")
 	BuildInfo.reset_cache()
 	assert_eq(BuildInfo.commit_short(), "dev", "invalid env override falls back to dev")
@@ -252,7 +252,7 @@ func test_gitignore_covers_build_outputs() -> void:
 		var line: String = raw_line.strip_edges()
 		if not line.is_empty() and not line.begins_with("#"):
 			patterns.append(line)
-	for pattern: String in [".godot/", "build/", "*.pck", "Bannerfall.x86_64", "BannerfallServer.x86_64", "Bannerfall.exe"]:
+	for pattern: String in [".godot/", "build/", "*.pck", "WarsOfZurna.x86_64", "WarsOfZurnaServer.x86_64", "WarsOfZurna.exe"]:
 		assert_true(patterns.has(pattern), ".gitignore must list '%s'" % pattern)
 	for output_rel: String in [LINUX_OUTPUT, WINDOWS_OUTPUT, SERVER_OUTPUT]:
 		assert_true(output_rel.begins_with("build/"), "artifact %s must stay inside ignored build/" % output_rel)
@@ -296,8 +296,8 @@ func test_release_manifest_script_is_executable_and_checksum_ready() -> void:
 	assert_true(script.begins_with("#!/usr/bin/env bash"), "release_manifest.sh needs a bash shebang")
 	for needle: String in [
 		"set -euo pipefail", "SHA256SUMS", "BUILD_INFO.txt", "sha256sum", "shasum -a 256",
-		"Bannerfall.x86_64", "BannerfallServer.x86_64", "Bannerfall.exe",
-		"BANNERFALL_BUILD_COMMIT", "sha256sum -c release/SHA256SUMS", "unsigned portable release build",
+		"WarsOfZurna.x86_64", "WarsOfZurnaServer.x86_64", "WarsOfZurna.exe",
+		"WARS_OF_ZURNA_BUILD_COMMIT", "sha256sum -c release/SHA256SUMS", "unsigned portable release build",
 	]:
 		_contains(script, needle, "tools/release_manifest.sh")
 	var all_script: String = _read_text("res://tools/export_all.sh")
@@ -311,11 +311,11 @@ func test_release_workflow_defines_export_checksums_and_smoke_jobs() -> void:
 		"name: Release", "workflow_dispatch", "tags:", "v*", "release-export", "linux-server-smoke",
 		"windows-smoke", "Godot 4.8 stable", "4.8-stable", "windows_release_x86_64.exe",
 		"tools/export_all.sh", "tools/release_manifest.sh", "sha256sum -c release/SHA256SUMS",
-		"actions/upload-artifact@v4", "actions/download-artifact@v4", "bannerfall-release",
-		"build/Bannerfall.x86_64", "build/BannerfallServer.x86_64", "build/Bannerfall.exe",
+		"actions/upload-artifact@v4", "actions/download-artifact@v4", "wars-of-zurna-release",
+		"build/WarsOfZurna.x86_64", "build/WarsOfZurnaServer.x86_64", "build/WarsOfZurna.exe",
 		"build/release/SHA256SUMS", "build/release/BUILD_INFO.txt",
 		"SMOKE_REBUILD: \"0\"", "tools/release_smoke.sh", "windows-latest",
-		"continue-on-error: true", "run_windows_smoke", "Bannerfall.exe",
+		"continue-on-error: true", "run_windows_smoke", "WarsOfZurna.exe",
 		"--quit-after", "--skirmish", "Get-FileHash",
 	]:
 		_contains(workflow, needle, ".github/workflows/release.yml")
@@ -329,7 +329,7 @@ func test_release_docs_cover_artifacts_truth_and_limitations() -> void:
 	var artifacts_doc: String = _read_text("res://docs/RELEASE_ARTIFACTS.md")
 	assert_true(artifacts_doc.length() > 1200, "docs/RELEASE_ARTIFACTS.md must be present")
 	for needle: String in [
-		"Bannerfall.x86_64", "BannerfallServer.x86_64", "Bannerfall.exe", "SHA256SUMS",
+		"WarsOfZurna.x86_64", "WarsOfZurnaServer.x86_64", "WarsOfZurna.exe", "SHA256SUMS",
 		"BUILD_INFO.txt", "tools/export_all.sh", "tools/release_manifest.sh",
 		"tools/release_smoke.sh", "release.yml", "windows-smoke", "unverified",
 		"code signing", "installer", "Rollback",
@@ -352,7 +352,7 @@ func test_release_docs_cover_artifacts_truth_and_limitations() -> void:
 		_contains(changelog, needle, "docs/CHANGELOG.md")
 	var release_notes: String = _read_text("res://docs/RELEASE_NOTES_1.0.0.md")
 	assert_true(release_notes.length() > 800, "docs/RELEASE_NOTES_1.0.0.md must be present")
-	for needle: String in ["Bannerfall 1.0.0", "Skirmish vs AI", "Multiplayer", "Known limitations", "Windows"]:
+	for needle: String in ["Wars of Zurna 1.0.0", "Skirmish vs AI", "Multiplayer", "Known limitations", "Windows"]:
 		_contains(release_notes, needle, "docs/RELEASE_NOTES_1.0.0.md")
 	var readiness: String = _read_text("res://docs/integration/release_readiness.md")
 	assert_true(readiness.length() > 600, "docs/integration/release_readiness.md must be present")

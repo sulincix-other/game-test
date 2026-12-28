@@ -104,7 +104,7 @@ func open(page: Dictionary) -> void:
 	_open = true
 	visible = true
 	_apply_responsive_size()
-	BannerfallTheme.refresh_scaled_fonts(_root)
+	WarsOfZurnaTheme.refresh_scaled_fonts(_root)
 	_render_page()
 	var hints: ControllerHintBar = _root.get_node_or_null(ControllerHintBar.NODE_NAME) as ControllerHintBar
 	if hints != null:
@@ -266,9 +266,9 @@ func _ensure_built() -> void:
 	_root.name = "Root"
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
-	_root.theme = BannerfallTheme.get_theme()
+	_root.theme = WarsOfZurnaTheme.get_theme()
 	add_child(_root)
-	BannerfallTheme.bind_text_size_refresh(_root)
+	WarsOfZurnaTheme.bind_text_size_refresh(_root)
 	ControllerHintBar.attach(_root, ControllerHintBar.standard_hints())
 	_backdrop = ColorRect.new()
 	_backdrop.name = "Backdrop"
@@ -285,7 +285,7 @@ func _ensure_built() -> void:
 	_panel_border.name = "PanelBorder"
 	_panel_border.mouse_filter = Control.MOUSE_FILTER_STOP
 	_panel_border.add_theme_stylebox_override(
-		"panel", BannerfallTheme.panel_box(PANEL_OUTER_BG, PANEL_OUTER_BORDER, 14, 1, 26, 8.0)
+		"panel", WarsOfZurnaTheme.panel_box(PANEL_OUTER_BG, PANEL_OUTER_BORDER, 14, 1, 26, 8.0)
 	)
 	center.add_child(_panel_border)
 	var border_margin := MarginContainer.new()
@@ -298,7 +298,7 @@ func _ensure_built() -> void:
 	panel.name = "Panel"
 	panel.mouse_filter = Control.MOUSE_FILTER_PASS
 	panel.add_theme_stylebox_override(
-		"panel", BannerfallTheme.panel_box(PANEL_INNER_BG, PANEL_INNER_BORDER, 9)
+		"panel", WarsOfZurnaTheme.panel_box(PANEL_INNER_BG, PANEL_INNER_BORDER, 9)
 	)
 	border_margin.add_child(panel)
 	var panel_margin := MarginContainer.new()
@@ -332,7 +332,7 @@ func _ensure_built() -> void:
 	var viewport: Viewport = get_viewport()
 	if viewport != null and not viewport.size_changed.is_connected(_apply_responsive_size):
 		viewport.size_changed.connect(_apply_responsive_size)
-	var shared_theme: Theme = BannerfallTheme.get_theme()
+	var shared_theme: Theme = WarsOfZurnaTheme.get_theme()
 	if not shared_theme.changed.is_connected(_on_theme_changed):
 		shared_theme.changed.connect(_on_theme_changed)
 	_apply_responsive_size()
@@ -340,7 +340,7 @@ func _ensure_built() -> void:
 
 func _on_theme_changed() -> void:
 	if _root != null:
-		BannerfallTheme.refresh_scaled_fonts(_root)
+		WarsOfZurnaTheme.refresh_scaled_fonts(_root)
 	if _open:
 		_last_fit_height = -1.0
 		_schedule_fit()
@@ -366,7 +366,7 @@ func _build_header() -> HBoxContainer:
 	_thumbnail_frame.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_thumbnail_frame.add_theme_stylebox_override(
 		"panel",
-		BannerfallTheme.panel_box(Color(0.03, 0.045, 0.065, 0.96), Color(0.792, 0.635, 0.353, 0.5), 9)
+		WarsOfZurnaTheme.panel_box(Color(0.03, 0.045, 0.065, 0.96), Color(0.792, 0.635, 0.353, 0.5), 9)
 	)
 	header.add_child(_thumbnail_frame)
 	var thumb_margin := MarginContainer.new()
@@ -392,10 +392,10 @@ func _build_header() -> HBoxContainer:
 	title_box.add_theme_constant_override("separation", 1)
 	header.add_child(title_box)
 	_kicker_label = _make_label("KickerLabel", 12, KICKER_COLOR)
-	_kicker_label.add_theme_font_override("font", BannerfallTheme.font(&"kicker"))
+	_kicker_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"kicker"))
 	title_box.add_child(_kicker_label)
 	_title_label = _make_label("TitleLabel", 28, TITLE_COLOR)
-	_title_label.add_theme_font_override("font", BannerfallTheme.font(&"hero"))
+	_title_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"hero"))
 	title_box.add_child(_title_label)
 	_subtitle_label = _make_label("SubtitleLabel", 14, DETAIL_COLOR)
 	title_box.add_child(_subtitle_label)
@@ -413,7 +413,7 @@ func _build_header() -> HBoxContainer:
 	_close_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	_close_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_close_button.custom_minimum_size = Vector2(42.0, 36.0)
-	BannerfallTheme.apply_button_role(_close_button, &"GhostButton", 16)
+	WarsOfZurnaTheme.apply_button_role(_close_button, &"GhostButton", 16)
 	_close_button.add_theme_color_override("font_hover_color", Color(1.0, 0.88, 0.84, 1.0))
 	_close_button.pressed.connect(close)
 	actions.add_child(_close_button)
@@ -497,7 +497,7 @@ func _build_footer() -> HBoxContainer:
 	_done_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_done_button.custom_minimum_size = Vector2(126.0, 38.0)
 	_done_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	BannerfallTheme.apply_button_role(_done_button, &"PrimaryButton", 15)
+	WarsOfZurnaTheme.apply_button_role(_done_button, &"PrimaryButton", 15)
 	_done_button.pressed.connect(close)
 	footer.add_child(_done_button)
 	return footer
@@ -644,7 +644,7 @@ func _build_section_card(section: Dictionary) -> Control:
 	card.mouse_filter = Control.MOUSE_FILTER_PASS
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	card.add_theme_stylebox_override("panel", BannerfallTheme.panel_box(CARD_BG, CARD_BORDER, 9))
+	card.add_theme_stylebox_override("panel", WarsOfZurnaTheme.panel_box(CARD_BG, CARD_BORDER, 9))
 	var margin := MarginContainer.new()
 	margin.name = "CardMargin"
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -671,7 +671,7 @@ func _build_section_card(section: Dictionary) -> Control:
 	accent.color = Color(0.96, 0.78, 0.42, 0.92)
 	heading.add_child(accent)
 	var title_label := _make_label("SectionTitle", 13, SECTION_TITLE_COLOR)
-	title_label.add_theme_font_override("font", BannerfallTheme.font(&"kicker"))
+	title_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"kicker"))
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_label.text = str(section.get("title", "")).strip_edges().to_upper()
 	heading.add_child(title_label)
@@ -708,7 +708,7 @@ func _build_chip(text: String) -> Control:
 	chip.name = "InspectChip"
 	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	chip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	var box: StyleBoxFlat = BannerfallTheme.panel_box(CHIP_BG, CHIP_BORDER, 6, 1)
+	var box: StyleBoxFlat = WarsOfZurnaTheme.panel_box(CHIP_BG, CHIP_BORDER, 6, 1)
 	box.content_margin_left = 8.0
 	box.content_margin_right = 8.0
 	box.content_margin_top = 3.0
@@ -751,7 +751,7 @@ func _build_row(row: Dictionary) -> Control:
 	label.text = str(row.get("label", ""))
 	label.custom_minimum_size = Vector2(ROW_LABEL_WIDTH, 0.0)
 	label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	label.add_theme_font_override("font", BannerfallTheme.font(&"strong"))
+	label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
 	line.add_child(label)
 	var value_box := HBoxContainer.new()
 	value_box.name = "RowValueBox"
@@ -851,7 +851,7 @@ func _make_label(node_name: String, font_size: int, color: Color) -> Label:
 	label.clip_text = false
 	label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	BannerfallTheme.apply_scaled_font(label, font_size)
+	WarsOfZurnaTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 

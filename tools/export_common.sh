@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared helpers for Bannerfall export and release-smoke scripts.
+# Shared helpers for Wars of Zurna export and release-smoke scripts.
 # Sourced, not executed directly. Requires bash, coreutils, grep, awk and Godot.
 #
 # Environment overrides:
@@ -57,7 +57,7 @@ bf_project_version() {
 
 
 # Resolves PROJECT_DIR, GODOT_BIN, TEMPLATE_DIR, ENGINE_VERSION, TEMPLATE_VERSION,
-# PROJECT_VERSION, COMMIT_SHORT; creates build/logs and exports BANNERFALL_BUILD_COMMIT.
+# PROJECT_VERSION, COMMIT_SHORT; creates build/logs and exports WARS_OF_ZURNA_BUILD_COMMIT.
 bf_init() {
 	PROJECT_DIR="${PROJECT_DIR:-$(cd "$BF_TOOLS_DIR/.." && pwd)}"
 	if [ ! -d "$PROJECT_DIR" ]; then
@@ -74,7 +74,7 @@ bf_init() {
 
 	if [ ! -x "$GODOT_BIN" ]; then
 		bf_err "ERROR: Godot binary not found or not executable: $GODOT_BIN"
-		bf_err "  Bannerfall requires Godot 4.8 stable. Set GODOT_BIN=/path/to/Godot_v4.8-stable_linux.x86_64."
+		bf_err "  Wars of Zurna requires Godot 4.8 stable. Set GODOT_BIN=/path/to/Godot_v4.8-stable_linux.x86_64."
 		exit "$BF_EXIT_USAGE"
 	fi
 	if [ ! -f "$PRESETS_FILE" ]; then
@@ -96,8 +96,8 @@ bf_init() {
 	TEMPLATE_ROOT="$XDG_DATA_DIR/godot/export_templates"
 	TEMPLATE_DIR="$TEMPLATE_ROOT/$TEMPLATE_VERSION"
 	mkdir -p "$LOG_DIR"
-	BANNERFALL_BUILD_COMMIT="${BANNERFALL_BUILD_COMMIT:-$COMMIT_SHORT}"
-	export BANNERFALL_BUILD_COMMIT
+	WARS_OF_ZURNA_BUILD_COMMIT="${WARS_OF_ZURNA_BUILD_COMMIT:-$COMMIT_SHORT}"
+	export WARS_OF_ZURNA_BUILD_COMMIT
 }
 
 

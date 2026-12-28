@@ -1,4 +1,4 @@
-# Networking — Bannerfall
+# Networking — Wars of Zurna
 
 `AGENTS.md` §7 and §11 are the governing rules for multiplayer. This document records the **implemented dedicated headless server + online rooms** architecture: authoritative **skirmish rooms (2–8 seats)** reachable from the main menu **Multiplayer** button, and **legacy 1v1 duel rooms** kept for protocol compatibility/tests. Docs sync against HEAD `d3eca32` (runtime/data through `66650da`, scorecard Rev 61, 40 categories, 91.4/100 weighted 91.38).
 
@@ -6,7 +6,7 @@
 
 ## Topology and match flow
 
-- **Server:** a headless dedicated process (`scenes/server/dedicated_server.tscn`, wrapper `tools/start_dedicated_server.sh [port] [max_rooms]`, exported binary `build/BannerfallServer.x86_64` booting the scene directly via the `dedicated_server` feature tag). No server player slot; ENet over UDP on one port (default `7000/udp`). Client bound: `max_rooms * 2 + 16` ENet peers.
+- **Server:** a headless dedicated process (`scenes/server/dedicated_server.tscn`, wrapper `tools/start_dedicated_server.sh [port] [max_rooms]`, exported binary `build/WarsOfZurnaServer.x86_64` booting the scene directly via the `dedicated_server` feature tag). No server player slot; ENet over UDP on one port (default `7000/udp`). Client bound: `max_rooms * 2 + 16` ENet peers.
 - **Client entry:** Main menu **Multiplayer** → `scenes/multiplayer/server_browser.tscn` (`ServerBrowser`): connect to address/port with a sanitized display name, browse/filter rooms (text search + mode filter + live counts + Clear/Quick Match/empty states), **Create Skirmish Room** (opens the 8-seat lobby) or **Create Room**/join (legacy duel compatibility). → `scenes/menus/skirmish_lobby.tscn` (`SkirmishLobby`, map-type detail, rematch labels, focus skip/seed Esc release) → on start, peer-preserving handoff to `scenes/match/network_skirmish_match.tscn` (`NetworkSkirmishMatch`).
 - **Lobby:** 8-slot roster with host controls (Map size, Teams, Map type, Seed, Starting Age, rule toggles incl. Fog of War / Heroes / Territory + Score target, local Nation/Team, Add AI/Close/Open/Remove slot controls), ready/start/leave, embedded 5-line room chat. Host-only settings are applied atomically by `RoomRegistry.apply_room_settings`; non-host peers show read-only state. Start requires every human ready, no open seat within capacity, and valid roster (connected humans, ≥2 active players, valid team mode for count).
 - **Match:** server creates `SkirmishRoomSimulation` when room mode is `skirmish` (otherwise legacy `DuelRoomSimulation` for duel rooms), maps transport peers to seats, sends `room_match_starting`/`room_started`, and the lobby calls `NetworkSkirmishMatch.remember_handoff(room_state, local_slot, reconnect_token)` before changing scene. The map is deterministic from room settings and can be prebuilt during the lobby (`NetworkMatchMapCache`).

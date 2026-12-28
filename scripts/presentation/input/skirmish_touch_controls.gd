@@ -473,7 +473,7 @@ func _ensure_overlay() -> void:
 	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_hint_label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(16))
+	_hint_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(16))
 	_hint_label.add_theme_color_override("font_color", HINT_TEXT_COLOR)
 	_hint_panel.add_child(_hint_label)
 	_hint_panel.visible = false

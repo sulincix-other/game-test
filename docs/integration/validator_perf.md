@@ -137,8 +137,8 @@ See `docs/PERFORMANCE_BASELINE.md` for the full host/context/limitations and
 - Headless (`DisplayServer.get_name() == "headless"` or `has_feature("headless")`):
   prints `SCREENSHOTS_SKIPPED reason=headless ...` and exits 0.
 - With a display (X11/Wayland): waits for layout/animation frames, grabs
-  `root.get_texture().get_image()`, saves PNGs to `BANNERFALL_SHOT_DIR` or
-  `/tmp/opencode/bannerfall_screens`, prints `SHOT <id> path=... size=... bytes=...`
+  `root.get_texture().get_image()`, saves PNGs to `WARS_OF_ZURNA_SHOT_DIR` or
+  `/tmp/opencode/wars_of_zurna_screens`, prints `SHOT <id> path=... size=... bytes=...`
   and `SCREENSHOTS_DONE captured=N failed=M`.
 - Redirects `GameSettings` save path to a scratch `user://` file and reloads
   missing settings afterward; never writes the real player settings or `res://`.
@@ -156,7 +156,7 @@ Commands and observed results:
 # Real display capture (this host: DISPLAY=:2, X11, OpenGL 4.6, Mesa 26.3.1)
 DISPLAY=:2 /home/a/test/Godot_v4.8-stable_linux.x86_64 --path /home/a/test/game \
   --script res://tools/capture_screenshots.gd
-# -> SCREENSHOTS_START dir=/tmp/opencode/bannerfall_screens display=X11 window=1600x900
+# -> SCREENSHOTS_START dir=/tmp/opencode/wars_of_zurna_screens display=X11 window=1600x900
 #    SHOT 01_main_menu ... bytes=146266
 #    SHOT 02_nation_select ... bytes=273499
 #    SHOT 03_game_setup ... bytes=207058

@@ -1,6 +1,6 @@
 class_name HealthBarRules
 extends RefCounted
-## Pure presentation rules for world-space entity health bars (Bannerfall).
+## Pure presentation rules for world-space entity health bars (Wars of Zurna).
 ##
 ## Decides WHEN a building or soldier needs a contextual health bar, how bars
 ## are ranked when many are visible, and the screen/world geometry used to

@@ -1,4 +1,4 @@
-# Contributing — Bannerfall
+# Contributing — Wars of Zurna
 
 `AGENTS.md` is the project-wide source of truth for engineering rules, design baseline, and milestones (precedence order in `AGENTS.md` §23). This document is the practical contributor guide. If anything here conflicts with `AGENTS.md`, `AGENTS.md` wins.
 
@@ -42,7 +42,7 @@ Presentation  →  Application  →  Domain
 ```
 
 - **Domain** (`scripts/domain/`): pure, testable rules and definitions. No scene, UI, camera, audio, or concrete network dependencies.
-- **Application** (`scripts/application/services/`): use cases, intent validation, rules orchestration. Gameplay authority belongs here (`SkirmishWorld` for local skirmish, worker/production/tech/age/combat/territory/hero-skill/visibility services). Networked skirmish authority lives in the server-side `SkirmishRoomSimulation` driving the same `SkirmishWorld`. Bannerfall 1.0.0 is a **Skirmish-only product**; legacy 1v1 duel code/scenes/UI/tests are removed in the 1.0.0 productization wave.
+- **Application** (`scripts/application/services/`): use cases, intent validation, rules orchestration. Gameplay authority belongs here (`SkirmishWorld` for local skirmish, worker/production/tech/age/combat/territory/hero-skill/visibility services). Networked skirmish authority lives in the server-side `SkirmishRoomSimulation` driving the same `SkirmishWorld`. Wars of Zurna 1.0.0 is a **Skirmish-only product**; legacy 1v1 duel code/scenes/UI/tests are removed in the 1.0.0 productization wave.
 - **Entities** (`scripts/entities/`): scene-bound adapters/builders connecting domain/application state to Godot nodes.
 - **Presentation** (`scripts/presentation/`): camera, picking, selection presentation, input interpretation, HUD/feedback. Never owns gameplay outcomes; UI callbacks never contain game rules. Local skirmish and networked skirmish share `scenes/ui/skirmish_hud.tscn` (`SkirmishHud`).
 - **Infrastructure** (`scripts/infrastructure/`): `GameSettings`, `KeyBindingService`, `AudioSettingsApplier`, `MatchSetupState`, `BuildInfo`.

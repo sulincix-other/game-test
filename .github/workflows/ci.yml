@@ -57,7 +57,7 @@ jobs:
 
       - name: Run fast checks (hygiene last)
         env:
-          FAST_CHECK_LOG_DIR: ${{ runner.temp }}/bannerfall_fast_checks
+          FAST_CHECK_LOG_DIR: ${{ runner.temp }}/wars_of_zurna_fast_checks
         run: bash tools/run_fast_checks.sh
 
       - name: Upload fast-check logs
@@ -65,7 +65,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fast-check-logs
-          path: ${{ runner.temp }}/bannerfall_fast_checks
+          path: ${{ runner.temp }}/wars_of_zurna_fast_checks
           if-no-files-found: ignore
           retention-days: 7
 
@@ -120,7 +120,7 @@ jobs:
       - name: Run release smoke (full export or documented PCK fallback)
         shell: bash
         env:
-          BANNERFALL_BUILD_COMMIT: ${{ github.sha }}
+          WARS_OF_ZURNA_BUILD_COMMIT: ${{ github.sha }}
         run: |
           set -uo pipefail
           rc=0

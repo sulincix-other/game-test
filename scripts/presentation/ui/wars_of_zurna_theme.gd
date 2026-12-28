@@ -1,6 +1,6 @@
-class_name BannerfallTheme
+class_name WarsOfZurnaTheme
 extends RefCounted
-## Shared medieval-fantasy UI theme for Bannerfall menus, overlays and HUD.
+## Shared medieval-fantasy UI theme for Wars of Zurna menus, overlays and HUD.
 ##
 ## All typography is derived from [ThemeDB.fallback_font] through
 ## [FontVariation] (embolden + tracking), so the project ships no external
@@ -539,13 +539,13 @@ class TextSizeRefreshProxy extends Node:
 	var target: Control = null
 
 	func _ready() -> void:
-		var theme: Theme = BannerfallTheme.get_theme()
+		var theme: Theme = WarsOfZurnaTheme.get_theme()
 		if not theme.changed.is_connected(_on_theme_changed):
 			theme.changed.connect(_on_theme_changed)
 
 	func _on_theme_changed() -> void:
 		if target != null and is_instance_valid(target):
-			BannerfallTheme.refresh_scaled_fonts(target)
+			WarsOfZurnaTheme.refresh_scaled_fonts(target)
 
 
 ## One-call screen setup: registers scene-authored font overrides and keeps

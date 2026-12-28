@@ -4,7 +4,7 @@ Status: implemented 2026-12-28 (presentation-only onboarding addition).
 
 ## Why this addition
 
-Bannerfall already had two complementary onboarding layers:
+Wars of Zurna already had two complementary onboarding layers:
 
 - the **Help Codex** (F1) — a searchable reference for every rule, cost and unit;
 - the **first-match tips** pill — four one-line hints shown once at the bottom of the first skirmish.
@@ -35,7 +35,7 @@ mouse-clickable button with `focus_mode = NONE` so gameplay focus and hotkeys ar
 |---|---|
 | `scripts/domain/onboarding/guided_tutorial_model.gd` | Pure, deterministic `GuidedTutorialModel`: filtered step catalog, snapshot predicates/progress, cascade/skip/resume/restart rules. No scene-tree, world, filesystem or RNG access. |
 | `scripts/presentation/ui/guided_tutorial_state.gd` | `GuidedTutorialState`: tiny persisted flags (`completed`, `skipped`) in `user://guided_tutorial.cfg`, independent of `OnboardingHints` and `GameSettings`; headless skip + test overrides. |
-| `scripts/presentation/skirmish/guided_tutorial_panel.gd` | `GuidedTutorialPanel` (`CanvasLayer`, layer 12): expanded card, collapsed chip, launcher chip, completed card; Bannerfall slate/brass styling and fonts. Emits intent signals only. |
+| `scripts/presentation/skirmish/guided_tutorial_panel.gd` | `GuidedTutorialPanel` (`CanvasLayer`, layer 12): expanded card, collapsed chip, launcher chip, completed card; Wars of Zurna slate/brass styling and fonts. Emits intent signals only. |
 | `scripts/presentation/skirmish/skirmish_match.gd` | Adapter: builds plain snapshots from existing world getters/signals, throttles refreshes, owns mode transitions/persistence/timers/visibility, exposes public API. |
 | `scripts/presentation/ui/help_content_sections.gd` | Start Here → Onboarding card gains one "Guided tutorial" row (Hide / Skip / Tutorial chip / auto-close / local-only / no rule changes). |
 | `tests/unit/test_guided_tutorial_model.gd` | 6 pure tests: option filtering, copy hygiene + Help row, every predicate/progress value, out-of-order cascade and hostile snapshots, skip/resume/restart/complete_all, state persistence/environment. |
@@ -126,8 +126,8 @@ events, match end, and panel intents.
   overlay is open, or when the result overlay is up while the tutorial is unfinished. The card
   uses `MOUSE_FILTER_STOP` (so clicks never leak into the world) while the full-screen root uses
   `MOUSE_FILTER_IGNORE`; buttons never take keyboard focus.
-- **Visuals**: Bannerfall slate/brass `panel_box` (green-brass border + fill when complete),
-  `BannerfallTheme` fonts/button roles, thin brass progress bar. The card itself is not scaled by
+- **Visuals**: Wars of Zurna slate/brass `panel_box` (green-brass border + fill when complete),
+  `WarsOfZurnaTheme` fonts/button roles, thin brass progress bar. The card itself is not scaled by
   the game's text-size preference (fixed compact HUD typography, same as the Territory panel).
 - **State file**: `user://guided_tutorial.cfg`, section `guided_tutorial`, keys `completed` and
   `skipped`. Starting a local match:
@@ -261,7 +261,7 @@ backdrop.
 - Progress is per-match only (completed/skipped persist; partial step progress does not).
 - The panel is mouse-driven by design (no new InputMap action, no focus stealing); keyboard-only
   players can ignore it (headless/never forced) and use the Help Codex. Text scaling follows fixed
-  compact HUD sizes like the Territory panel rather than `BannerfallTheme.scale_font_size`.
+  compact HUD sizes like the Territory panel rather than `WarsOfZurnaTheme.scale_font_size`.
 - Reopening after completion is available through `open_guided_tutorial()` / tests (and the
   completed card if reopened before it is dismissed); once auto-dismissed, no permanent launcher
   chip remains by design. A paused/settings "Replay tutorial" button would require touching the

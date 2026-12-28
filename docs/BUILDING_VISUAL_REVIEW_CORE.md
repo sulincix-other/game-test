@@ -1,4 +1,4 @@
-# Core Building Visual Review — BANNERFALL
+# Core Building Visual Review — WARS OF ZURNA
 
 Scope: the 14 Core buildings (`campfire`, `barracks`, `archery_range`, `stable`,
 `workshop`, `watchtower`, `resource_camp`, `blacksmith`, `healing_shrine`,

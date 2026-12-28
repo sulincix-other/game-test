@@ -1,6 +1,6 @@
 class_name MusicDirector
 extends Node
-## Procedural, deterministic music director for Bannerfall.
+## Procedural, deterministic music director for Wars of Zurna.
 ##
 ## Owns every music player (menu theme, synchronized calm + combat match
 ## layers, and one-shot stings) and drives them through a small state machine:

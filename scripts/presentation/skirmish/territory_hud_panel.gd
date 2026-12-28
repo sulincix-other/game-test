@@ -30,7 +30,7 @@ var _site_rows: Array[Dictionary] = []
 
 
 func _ready() -> void:
-	theme = BannerfallTheme.get_theme()
+	theme = WarsOfZurnaTheme.get_theme()
 	theme_type_variation = &"HudPanel"
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build()

@@ -201,7 +201,7 @@ func _input(event: InputEvent) -> void:
 
 func open(tab: StringName = TAB_GAME) -> void:
 	_ensure_built()
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 	_refresh_from_settings()
 	_bindings.refresh_live()
 	_update_responsive_layout()
@@ -322,7 +322,7 @@ func _apply_setting(key: StringName, value: Variant) -> bool:
 		return false
 	var stored: Variant = GameSettings.get_value(key)
 	GameSettings.apply_to_engine()
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 	GameSettings.save_settings(GameSettings.get_save_path())
 	_refresh_from_settings()
 	if key == &"ui_scale":
@@ -391,8 +391,8 @@ func _ensure_built() -> void:
 		return
 	_built = true
 	_built_text_size = int(GameSettings.get_value(&"text_size"))
-	_root.theme = BannerfallTheme.get_theme()
-	BannerfallTheme.bind_text_size_refresh(_root)
+	_root.theme = WarsOfZurnaTheme.get_theme()
+	WarsOfZurnaTheme.bind_text_size_refresh(_root)
 	ControllerHintBar.attach(
 		_root, ControllerHintBar.standard_hints([{"glyph": "L/R", "label": "Adjust"}])
 	)
@@ -413,7 +413,7 @@ func _ensure_built() -> void:
 
 func _style_chrome() -> void:
 	if _reset_button != null:
-		BannerfallTheme.apply_button_role(_reset_button, &"GhostButton", 14)
+		WarsOfZurnaTheme.apply_button_role(_reset_button, &"GhostButton", 14)
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 
 
@@ -453,7 +453,7 @@ func _build_game_tab() -> void:
 			note_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			note_label.add_theme_color_override("font_color", Color(0.64, 0.7, 0.76, 0.92))
-			note_label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(12))
+			note_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
 			column.add_child(note_label)
 		target_column.add_child(card)
 	_game_groups.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -468,7 +468,7 @@ func _build_game_row(spec: Dictionary) -> Control:
 	row.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_theme_constant_override("separation", 1)
 	var line := HBoxContainer.new()
-	line.custom_minimum_size = Vector2(0, BannerfallTheme.scale_size(34.0))
+	line.custom_minimum_size = Vector2(0, WarsOfZurnaTheme.scale_size(34.0))
 	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.add_theme_constant_override("separation", 14)
 	row.add_child(line)
@@ -479,7 +479,7 @@ func _build_game_row(spec: Dictionary) -> Control:
 	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_color_override("font_color", Color(0.89, 0.9, 0.88, 0.97))
-	label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(15))
+	label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(15))
 	line.add_child(label)
 	_setting_rows[key] = row
 	match kind:
@@ -506,11 +506,11 @@ func _build_game_row(spec: Dictionary) -> Control:
 		helper.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		helper.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		helper.add_theme_color_override("font_color", Color(0.64, 0.7, 0.76, 0.92))
-		helper.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(12))
+		helper.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
 		row.add_child(helper)
 		var helper_gap := Control.new()
 		helper_gap.name = "HelperGap"
-		helper_gap.custom_minimum_size = Vector2(0, BannerfallTheme.scale_size(6.0))
+		helper_gap.custom_minimum_size = Vector2(0, WarsOfZurnaTheme.scale_size(6.0))
 		helper_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(helper_gap)
 	return row
@@ -519,7 +519,7 @@ func _build_game_row(spec: Dictionary) -> Control:
 func _make_game_slider(key: StringName, minimum: float, maximum: float, step: float) -> HSlider:
 	var slider := HSlider.new()
 	slider.name = "Slider_%s" % String(key)
-	slider.custom_minimum_size = Vector2(BannerfallTheme.scale_size(250.0), 22)
+	slider.custom_minimum_size = Vector2(WarsOfZurnaTheme.scale_size(250.0), 22)
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.min_value = minimum
@@ -559,13 +559,13 @@ func _add_value_slider_control(
 func _add_value_label(line: HBoxContainer, key: StringName) -> void:
 	var value_label := Label.new()
 	value_label.name = "Value_%s" % String(key)
-	value_label.custom_minimum_size = Vector2(BannerfallTheme.scale_size(58.0), 0)
+	value_label.custom_minimum_size = Vector2(WarsOfZurnaTheme.scale_size(58.0), 0)
 	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	value_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	value_label.text = _format_slider_value(key, float(GameSettings.get_value(key)))
 	value_label.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
-	value_label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(14))
+	value_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(14))
 	line.add_child(value_label)
 	_value_labels[key] = value_label
 
@@ -581,12 +581,12 @@ func _add_segmented_control(line: HBoxContainer, key: StringName) -> void:
 	for mode: int in [GameSettings.WINDOW_MODE_WINDOWED, GameSettings.WINDOW_MODE_FULLSCREEN]:
 		var button := Button.new()
 		button.name = "WindowedButton" if mode == 0 else "FullscreenButton"
-		button.custom_minimum_size = Vector2(BannerfallTheme.scale_size(104.0), BannerfallTheme.scale_size(30.0))
+		button.custom_minimum_size = Vector2(WarsOfZurnaTheme.scale_size(104.0), WarsOfZurnaTheme.scale_size(30.0))
 		button.focus_mode = Control.FOCUS_ALL
 		button.toggle_mode = true
 		button.button_group = group
 		button.text = String(labels[mode])
-		button.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(13))
+		button.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(13))
 		_style_segment_button(button)
 		button.pressed.connect(func() -> void: _on_window_mode_pressed(mode))
 		segment.add_child(button)
@@ -596,7 +596,7 @@ func _add_segmented_control(line: HBoxContainer, key: StringName) -> void:
 func _add_choice_control(line: HBoxContainer, key: StringName) -> void:
 	var choice := OptionButton.new()
 	choice.name = "Choice_%s" % String(key)
-	choice.custom_minimum_size = Vector2(BannerfallTheme.scale_size(196.0), BannerfallTheme.scale_size(30.0))
+	choice.custom_minimum_size = Vector2(WarsOfZurnaTheme.scale_size(196.0), WarsOfZurnaTheme.scale_size(30.0))
 	choice.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	choice.focus_mode = Control.FOCUS_ALL
 	var labels: Array = (
@@ -605,7 +605,7 @@ func _add_choice_control(line: HBoxContainer, key: StringName) -> void:
 	for index: int in range(labels.size()):
 		choice.add_item(String(labels[index]), index)
 	choice.select(clampi(int(GameSettings.get_value(key)), 0, labels.size() - 1))
-	BannerfallTheme.apply_button_role(choice, &"GhostButton", 13)
+	WarsOfZurnaTheme.apply_button_role(choice, &"GhostButton", 13)
 	choice.item_selected.connect(func(index: int) -> void: _on_choice_selected(key, index))
 	line.add_child(choice)
 	_choices[key] = choice
@@ -614,12 +614,12 @@ func _add_choice_control(line: HBoxContainer, key: StringName) -> void:
 func _add_toggle_control(line: HBoxContainer, key: StringName) -> void:
 	var button := Button.new()
 	button.name = "Toggle_%s" % String(key)
-	button.custom_minimum_size = Vector2(BannerfallTheme.scale_size(78.0), BannerfallTheme.scale_size(30.0))
+	button.custom_minimum_size = Vector2(WarsOfZurnaTheme.scale_size(78.0), WarsOfZurnaTheme.scale_size(30.0))
 	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	button.focus_mode = Control.FOCUS_ALL
 	button.toggle_mode = true
 	button.text = "Off"
-	button.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(13))
+	button.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(13))
 	button.pressed.connect(func() -> void: _on_toggle_pressed(key))
 	line.add_child(button)
 	_toggles[key] = button
@@ -688,7 +688,7 @@ func _on_reset_pressed() -> void:
 			continue
 		GameSettings.set_value(key, GameSettings.DEFAULT_VALUES[key])
 	GameSettings.apply_to_engine()
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 	GameSettings.save_settings(GameSettings.get_save_path())
 	_refresh_from_settings()
 	_bindings.set_status_text("Settings reset to defaults. Key bindings are unchanged.")
@@ -822,7 +822,7 @@ func _rebuild_for_scale() -> void:
 	_capture.cancel_silently()
 	_clear_dynamic_ui()
 	_built_text_size = int(GameSettings.get_value(&"text_size"))
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 	_build_game_tab()
 	_build_controls_tab()
 	_capture.build(_root)
@@ -879,30 +879,30 @@ func _make_button_style(
 
 
 func _make_group_style() -> StyleBoxFlat:
-	return BannerfallTheme.panel_box(
+	return WarsOfZurnaTheme.panel_box(
 		Color(0.042, 0.056, 0.078, 0.82),
-		Color(BannerfallTheme.BRASS.r, BannerfallTheme.BRASS.g, BannerfallTheme.BRASS.b, 0.22),
+		Color(WarsOfZurnaTheme.BRASS.r, WarsOfZurnaTheme.BRASS.g, WarsOfZurnaTheme.BRASS.b, 0.22),
 		8
 	)
 
 
 func _apply_toggle_style(button: Button, _enabled: bool) -> void:
-	BannerfallTheme.apply_button_role(button, &"ToggleButton")
+	WarsOfZurnaTheme.apply_button_role(button, &"ToggleButton")
 
 
 func _style_segment_button(button: Button) -> void:
-	BannerfallTheme.apply_button_role(button, &"TabButton")
+	WarsOfZurnaTheme.apply_button_role(button, &"TabButton")
 
 
 func _style_slider(slider: HSlider) -> void:
-	var brass: Color = BannerfallTheme.BRASS
-	var track := BannerfallTheme.panel_box(Color(0.026, 0.038, 0.056, 0.96), Color(brass.r, brass.g, brass.b, 0.32), 4)
+	var brass: Color = WarsOfZurnaTheme.BRASS
+	var track := WarsOfZurnaTheme.panel_box(Color(0.026, 0.038, 0.056, 0.96), Color(brass.r, brass.g, brass.b, 0.32), 4)
 	track.content_margin_top = 3.0
 	track.content_margin_bottom = 3.0
-	var fill := BannerfallTheme.panel_box(Color(0.62, 0.51, 0.29, 0.95), Color(0.82, 0.70, 0.44, 0.85), 4)
+	var fill := WarsOfZurnaTheme.panel_box(Color(0.62, 0.51, 0.29, 0.95), Color(0.82, 0.70, 0.44, 0.85), 4)
 	fill.content_margin_top = 3.0
 	fill.content_margin_bottom = 3.0
-	var fill_hi := BannerfallTheme.panel_box(BannerfallTheme.GOLD, BannerfallTheme.GOLD_HOVER, 4)
+	var fill_hi := WarsOfZurnaTheme.panel_box(WarsOfZurnaTheme.GOLD, WarsOfZurnaTheme.GOLD_HOVER, 4)
 	fill_hi.content_margin_top = 3.0
 	fill_hi.content_margin_bottom = 3.0
 	slider.add_theme_stylebox_override("slider", track)

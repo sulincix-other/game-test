@@ -61,7 +61,7 @@ var _refresh_button: Button = null
 
 
 func _ready() -> void:
-	theme = BannerfallTheme.get_theme()
+	theme = WarsOfZurnaTheme.get_theme()
 	var bridge: DedicatedServerBridge = get_node_or_null(^"Bridge") as DedicatedServerBridge
 	if bridge == null:
 		bridge = DedicatedServerBridge.new()
@@ -71,7 +71,7 @@ func _ready() -> void:
 	_client = DedicatedRoomClient.new()
 	_client.configure(_bridge)
 	_build_ui()
-	BannerfallTheme.bind_text_size_refresh(self)
+	WarsOfZurnaTheme.bind_text_size_refresh(self)
 	_connect_signals()
 	_adopt_or_reset()
 	_refresh_view()
@@ -449,7 +449,7 @@ func _label(text: String, font_size: int, color: Color, variation: StringName = 
 	label.text = text
 	if not variation.is_empty():
 		label.theme_type_variation = variation
-	BannerfallTheme.apply_scaled_font(label, font_size)
+	WarsOfZurnaTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 
@@ -464,7 +464,7 @@ func _margin(left: int, top: int, right: int, bottom: int) -> MarginContainer:
 
 
 func _panel_style(fill: Color, border: Color, radius: int) -> StyleBoxFlat:
-	return BannerfallTheme.panel_box(fill, border, radius, 1, 10 if radius >= 10 else 4, 3.0)
+	return WarsOfZurnaTheme.panel_box(fill, border, radius, 1, 10 if radius >= 10 else 4, 3.0)
 
 
 func _line_edit(initial: String, placeholder: String, max_length: int) -> LineEdit:
@@ -473,12 +473,12 @@ func _line_edit(initial: String, placeholder: String, max_length: int) -> LineEd
 	edit.placeholder_text = placeholder
 	edit.max_length = max_length
 	edit.custom_minimum_size = Vector2(0, 44)
-	BannerfallTheme.apply_line_edit(edit, 17)
+	WarsOfZurnaTheme.apply_line_edit(edit, 17)
 	return edit
 
 
 func _style_button(button: Button, primary: bool) -> void:
-	BannerfallTheme.apply_button_role(button, &"PrimaryButton" if primary else &"GhostButton", 17)
+	WarsOfZurnaTheme.apply_button_role(button, &"PrimaryButton" if primary else &"GhostButton", 17)
 
 
 func _fill_default_fields() -> void:

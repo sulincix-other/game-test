@@ -226,7 +226,7 @@ func _build_map_size_buttons() -> void:
 		chip.toggle_mode = true
 		chip.focus_mode = Control.FOCUS_ALL
 		chip.custom_minimum_size = Vector2(0, 28)
-		BannerfallTheme.apply_scaled_font(chip, 12)
+		WarsOfZurnaTheme.apply_scaled_font(chip, 12)
 		chip.tooltip_text = "%s — %s" % [
 			MapSizePreset.get_label(size_id),
 			String((MapSizePreset.get_preset(size_id) as Dictionary).get("description", "")),
@@ -244,11 +244,11 @@ func _style_widgets() -> void:
 	for color_name: String in ["font_color", "font_hover_color", "font_focus_color"]:
 		_game_setup_button.add_theme_color_override(color_name, Color(0.98, 0.89, 0.66, 1.0))
 	_game_setup_button.add_theme_color_override("font_pressed_color", Color(0.08, 0.1, 0.13, 1.0))
-	BannerfallTheme.apply_scaled_font(_seed_input, 13)
+	WarsOfZurnaTheme.apply_scaled_font(_seed_input, 13)
 	_seed_input.add_theme_color_override("font_color", Color(0.91, 0.92, 0.9, 1.0))
 	_seed_input.add_theme_color_override("font_placeholder_color", Color(0.66, 0.71, 0.76, 0.9))
 	_seed_input.add_theme_color_override("caret_color", Color(0.98, 0.89, 0.66, 1.0))
-	BannerfallTheme.apply_scaled_font(_seed_roll_button, 12)
+	WarsOfZurnaTheme.apply_scaled_font(_seed_roll_button, 12)
 	_seed_roll_button.add_theme_stylebox_override("normal", _map_size_normal_style)
 	_seed_roll_button.add_theme_stylebox_override("hover", _map_size_hover_style)
 	_seed_roll_button.add_theme_stylebox_override("pressed", _map_size_selected_style)

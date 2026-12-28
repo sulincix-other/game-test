@@ -22,7 +22,7 @@ footer and Help tooltip read the live bound Help key, and updated tests/docs.
 | File | Role |
 |---|---|
 | `scripts/presentation/ui/help_overlay.gd` (new, 554 L) | `HelpOverlay extends CanvasLayer`: modal codex with left section nav, search across all cards, responsive panel, keyboard support, Esc/toggle_help close, `closed` signal. |
-| `scenes/ui/help_overlay.tscn` (new) | Layer 45, `process_mode = ALWAYS`, Backdrop/Center/PanelBorder/Panel chrome matching `SettingsOverlay` and Bannerfall theme. |
+| `scenes/ui/help_overlay.tscn` (new) | Layer 45, `process_mode = ALWAYS`, Backdrop/Center/PanelBorder/Panel chrome matching `SettingsOverlay` and Wars of Zurna theme. |
 | `scripts/presentation/ui/help_content_builder.gd` (new) | `HelpContentBuilder`: live data/InputMap loading and formatting, abilities, ages, technologies, counters, hero roster, territory sites, controls, key labels, search. Rev 13 copy refresh (controls wording, first-key helper, gameplay notes). |
 | `scripts/presentation/ui/help_content_sections.gd` (new) | `HelpContentSections`: the eight section builders (split out to keep every new script well under the 1000-line budget). Rev 13 gameplay copy: 1×1 trees/wood stacks, single high-value gold/stone, deer/boar, fish shoals/Fishing Boats, explored fog, solid buildings, walls/gates, contextual health bars, Warhorse/ranged hero controls, dynamic Help key copy. |
 | `scripts/presentation/ui/onboarding_hints.gd` (new) | `OnboardingHints`: four hint strings (keys read from InputMap), separate `user://onboarding.cfg` persistence with path override, headless/forced skip, reduced-motion check. Hint 4 tracks a rebound Help key. |
@@ -379,7 +379,7 @@ Rev 13 updated 1600x900 shots (captured with scratch
 | `r13_help_controls_rebound_f9.png` | Controls + footer after `KeyBindingService` rebinds `toggle_help` to F9 (footer reads "Press F9 in a match to open Help"). |
 
 Visual inspection: panel/backdrop/typography match the Settings overlay and
-golden-hour Bannerfall theme; nav, search field, cards and footer fit without
+golden-hour Wars of Zurna theme; nav, search field, cards and footer fit without
 clipping at both resolutions; new rows wrap cleanly with key chips and right-
 aligned values; hint card sits bottom-centre in the free band above the command
 menu and does not cover the minimap, objective strip or top-right chat/menu bar;

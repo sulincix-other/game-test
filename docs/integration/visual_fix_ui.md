@@ -14,7 +14,7 @@ audit UI portion (P0 #1/#2/#3, P1 #10/#12/#13/#14/#15, P2 #17/#18/#19):
 - `scripts/presentation/ui/inspect_content_format.gd`,
   `inspect_hero_rpg_pages.gd`, `inspect_transport_info.gd`,
   `inspect_guide_format.gd`, `inspect_character_guide.gd`,
-  `inspect_overlay.gd`, `bannerfall_theme.gd`, `controller_hint_bar.gd`.
+  `inspect_overlay.gd`, `wars_of_zurna_theme.gd`, `controller_hint_bar.gd`.
 - `scripts/presentation/hud/resource_hud_rates.gd`.
 - `scripts/presentation/skirmish/guided_tutorial_panel.gd`,
   `match_result_panel.gd`.
@@ -120,7 +120,7 @@ Single source of truth for presentation, no balance/effect/level changes:
 ### E. Inspect overlay UX (P1 #10/#19)
 
 - Scrollbar always visible (`SCROLL_MODE_SHOW_ALWAYS`, already at HEAD), now
-  10–12 px wide in `BannerfallTheme` with a high-contrast brass grabber + bright
+  10–12 px wide in `WarsOfZurnaTheme` with a high-contrast brass grabber + bright
   border (also benefits map select/lists).
 - Footer `Scroll for more ▾` / `End of page` hint already existed; now also
   refreshes on scroll-range changes and denser footer padding.
@@ -134,7 +134,7 @@ Single source of truth for presentation, no balance/effect/level changes:
 
 ### F. Focus ring, hint bar, result panel (P1 #12/#13)
 
-- `BannerfallTheme`: all button focus styles use a 3 px focus ring + glow halo
+- `WarsOfZurnaTheme`: all button focus styles use a 3 px focus ring + glow halo
   + translucent fill (`focus_styles()`), so a focused secondary button reads
   clearly next to a filled gold primary button. `outline_box` keeps backward
   compatible defaults (no fill/glow off by default params).
@@ -151,7 +151,7 @@ Single source of truth for presentation, no balance/effect/level changes:
 
 - Hide/Skip header targets `48 × 44` logical px (touch sized), readable
   Ghost-style chrome with 3 px focus ring on focus.
-- All tutorial labels use `BannerfallTheme.apply_scaled_font` +
+- All tutorial labels use `WarsOfZurnaTheme.apply_scaled_font` +
   `bind_text_size_refresh`, so text-size setting refreshes live. Small font
   uplifts (kicker/caption 11, instruction 14, hint 12, progress 13).
 - Keyboard/mouse keeps `focus_mode = NONE` (existing test contract: gameplay
@@ -245,7 +245,7 @@ Single source of truth for presentation, no balance/effect/level changes:
   `RESULT: PASSED (0 error(s), 0 warning(s))` (216 `.tres`).
 - `tests/unit/test_code_hygiene.gd`: first run failed
   `test_public_functions_are_fully_typed` on
-  `bannerfall_theme.gd outline_box` (default `Color(...)` literal tripped the
+  `wars_of_zurna_theme.gd outline_box` (default `Color(...)` literal tripped the
   signature parser) → changed default to `Color.TRANSPARENT`, filter-rerun of
   that method PASS; full hygiene re-run LAST PASS (4/4).
 - Screenshots: not captured in this pass (lead runs final unified capture

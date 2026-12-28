@@ -544,7 +544,7 @@ func test_single_resource_readout_objective_strip_and_no_title_card() -> void:
 	for label: Label in _labels_in(hud.get_hud_root()):
 		if not label.is_visible_in_tree():
 			continue
-		assert_false(label.text.contains("BANNERFALL"), "game title no longer rendered (%s)" % label.text)
+		assert_false(label.text.contains("WARS OF ZURNA"), "game title no longer rendered (%s)" % label.text)
 		assert_false(label.text.contains("Skirmish") and label.text.contains("vs"), "nation/map subtitle no longer rendered (%s)" % label.text)
 		for forbidden: String in ["Wood ", "Stone ", "Gold ", "Food ", "Population "]:
 			assert_false(label.text.begins_with(forbidden), "no duplicate top-bar readout (%s)" % label.text)

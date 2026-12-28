@@ -311,8 +311,8 @@ var _current_formation: StringName = &""
 
 
 func _ready() -> void:
-	_root.theme = BannerfallTheme.get_theme()
-	BannerfallTheme.bind_text_size_refresh(_root)
+	_root.theme = WarsOfZurnaTheme.get_theme()
+	WarsOfZurnaTheme.bind_text_size_refresh(_root)
 	_toast_normal_style = _feedback_toast.get_theme_stylebox("panel")
 	_toast_error_style = _make_toast_style()
 	_feedback_toast.visible = false
@@ -953,7 +953,7 @@ func _apply_result_cue(glyph: String, color: Color) -> void:
 		return
 	_result_cue_label.text = glyph
 	_result_cue_label.visible = not glyph.is_empty()
-	BannerfallTheme.apply_scaled_font(_result_cue_label, 24)
+	WarsOfZurnaTheme.apply_scaled_font(_result_cue_label, 24)
 	_result_cue_label.add_theme_color_override("font_color", color)
 
 
@@ -2004,7 +2004,7 @@ func _setup_command_layer_widgets() -> void:
 	_under_attack_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_under_attack_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_under_attack_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	BannerfallTheme.apply_scaled_font(_under_attack_label, 14)
+	WarsOfZurnaTheme.apply_scaled_font(_under_attack_label, 14)
 	_under_attack_label.add_theme_color_override("font_color", TOAST_ERROR_TEXT)
 	_under_attack_toast.add_child(_under_attack_label)
 
@@ -4841,7 +4841,7 @@ func _setup_top_bar() -> void:
 	_menu_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_menu_button.pressed.connect(_on_menu_button_pressed)
 	_chat_glyph.texture = SkirmishHudIcons.get_icon(&"action.chat")
-	BannerfallTheme.apply_line_edit(_chat_input, 13)
+	WarsOfZurnaTheme.apply_line_edit(_chat_input, 13)
 	for state: String in ["normal", "focus"]:
 		var box: StyleBoxFlat = _chat_input.get_theme_stylebox(state) as StyleBoxFlat
 		if box != null:
@@ -5764,7 +5764,7 @@ func _ensure_onboarding_hint_pill() -> void:
 	pill.custom_minimum_size = Vector2(ONBOARDING_HINT_WIDTH, 0.0)
 	pill.add_theme_stylebox_override(
 		"panel",
-		BannerfallTheme.panel_box(Color(0.045, 0.062, 0.086, 0.96), Color(0.82, 0.69, 0.43, 0.78), 10, 1, 10, 3.0)
+		WarsOfZurnaTheme.panel_box(Color(0.045, 0.062, 0.086, 0.96), Color(0.82, 0.69, 0.43, 0.78), 10, 1, 10, 3.0)
 	)
 	pill.gui_input.connect(_on_onboarding_hint_gui_input)
 	var margin := MarginContainer.new()
@@ -5786,9 +5786,9 @@ func _ensure_onboarding_hint_pill() -> void:
 	_onboarding_hint_kicker.name = "HintKicker"
 	_onboarding_hint_kicker.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_onboarding_hint_kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_onboarding_hint_kicker.add_theme_font_override("font", BannerfallTheme.font(&"kicker"))
+	_onboarding_hint_kicker.add_theme_font_override("font", WarsOfZurnaTheme.font(&"kicker"))
 	_onboarding_hint_kicker.add_theme_color_override("font_color", Color(0.882, 0.753, 0.49, 0.95))
-	BannerfallTheme.apply_scaled_font(_onboarding_hint_kicker, 11)
+	WarsOfZurnaTheme.apply_scaled_font(_onboarding_hint_kicker, 11)
 	header.add_child(_onboarding_hint_kicker)
 	var skip_button := Button.new()
 	skip_button.name = "HintDismissButton"
@@ -5796,7 +5796,7 @@ func _ensure_onboarding_hint_pill() -> void:
 	skip_button.focus_mode = Control.FOCUS_NONE
 	skip_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	skip_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	BannerfallTheme.apply_button_role(skip_button, &"GhostButton", 11)
+	WarsOfZurnaTheme.apply_button_role(skip_button, &"GhostButton", 11)
 	skip_button.pressed.connect(dismiss_onboarding_hints)
 	header.add_child(skip_button)
 	_onboarding_hint_label = Label.new()
@@ -5804,7 +5804,7 @@ func _ensure_onboarding_hint_pill() -> void:
 	_onboarding_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_onboarding_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_onboarding_hint_label.add_theme_color_override("font_color", Color(0.945, 0.925, 0.875, 1.0))
-	BannerfallTheme.apply_scaled_font(_onboarding_hint_label, 15)
+	WarsOfZurnaTheme.apply_scaled_font(_onboarding_hint_label, 15)
 	column.add_child(_onboarding_hint_label)
 	var footer := HBoxContainer.new()
 	footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5816,13 +5816,13 @@ func _ensure_onboarding_hint_pill() -> void:
 	interaction.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	interaction.text = "Enter or click — next · Esc — dismiss"
 	interaction.add_theme_color_override("font_color", Color(0.64, 0.7, 0.76, 0.9))
-	BannerfallTheme.apply_scaled_font(interaction, 11)
+	WarsOfZurnaTheme.apply_scaled_font(interaction, 11)
 	footer.add_child(interaction)
 	_onboarding_hint_dots = Label.new()
 	_onboarding_hint_dots.name = "HintCounter"
 	_onboarding_hint_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_onboarding_hint_dots.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
-	BannerfallTheme.apply_scaled_font(_onboarding_hint_dots, 11)
+	WarsOfZurnaTheme.apply_scaled_font(_onboarding_hint_dots, 11)
 	footer.add_child(_onboarding_hint_dots)
 	_onboarding_hint_pill = pill
 	_onboarding_hint_pill.visible = false

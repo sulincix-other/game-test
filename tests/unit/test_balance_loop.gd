@@ -298,7 +298,7 @@ func test_build_markdown_renders_target_check_section() -> void:
 		"scenarios": [] as Array[Dictionary],
 	}
 	var markdown: String = MatchSimulatorScript.build_markdown(report)
-	assert_true(markdown.contains("# Bannerfall — AI Match Balance Simulation"))
+	assert_true(markdown.contains("# Wars of Zurna — AI Match Balance Simulation"))
 	assert_true(markdown.contains("## Target check"))
 	assert_true(markdown.contains("| Feudal | 2:00–5:00 | 3:20 (4/4 reached) | PASS |"))
 	assert_true(markdown.contains("| Castle | ≤ 8:00 (most runs) | 7:30 (4/4 reached, 4/4 by 8:00) | PASS |"))

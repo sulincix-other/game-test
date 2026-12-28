@@ -177,7 +177,7 @@ func test_menu_builds_required_controls() -> void:
 	assert_not_null(title, "Title label must exist")
 	assert_not_null(subtitle, "Subtitle label must exist")
 	if title != null:
-		assert_eq(title.text, "BANNERFALL")
+		assert_eq(title.text, "WARS OF ZURNA")
 		assert_true(title.get_theme_font_size("font_size") >= 60, "Title must be large")
 		var title_color: Color = title.get_theme_color("font_color")
 		assert_true(title_color.r > title_color.b, "Title should use the warm gold palette")

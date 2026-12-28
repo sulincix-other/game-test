@@ -207,7 +207,7 @@ This work simulated network conditions deterministically in-process; it did
   disconnected seat and replay while that seat is connected or after AI
   takeover is rejected; cleared on finish/close; never exposed in
   room/snapshot/summary payloads); there is no authentication layer in
-  Bannerfall yet (LAN/firewall/VPN trust model).
+  Wars of Zurna yet (LAN/firewall/VPN trust model).
 - Reconnect tokens can still be replayed before first use if intercepted on an
   unencrypted transport (no TLS/DTLS); expired tokens are bounded by active
   rooms × 8 seats and cleared on room finish/close.

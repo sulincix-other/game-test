@@ -1,4 +1,4 @@
-# Bannerfall Security Threat Model
+# Wars of Zurna Security Threat Model
 
 Status: working security baseline for the LAN-first dedicated-server prototype
 (reviewed 2026-12-28 against the dedicated server, room registry, chat relay,

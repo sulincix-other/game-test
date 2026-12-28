@@ -1,4 +1,4 @@
-# AGENTS.md — BANNERFALL
+# AGENTS.md — WARS OF ZURNA
 
 > **Project type:** Competitive multiplayer Hybrid RTS + Hero Action  
 > **Engine:** Godot 4.x  
@@ -12,7 +12,7 @@
 
 # 0. Instructions for the coding agent
 
-You are working on **Bannerfall**, a modular, readable, testable multiplayer game. Your job is not merely to make a feature appear to work in one local scene. Your job is to implement features in a way that remains understandable, testable, network-safe, performant, and extendable.
+You are working on **Wars of Zurna**, a modular, readable, testable multiplayer game. Your job is not merely to make a feature appear to work in one local scene. Your job is to implement features in a way that remains understandable, testable, network-safe, performant, and extendable.
 
 ## 0.1 Non-negotiable rules
 
@@ -72,7 +72,7 @@ If blocked by missing project context, inspect further before asking. Ask the us
 
 ## 1.1 High concept
 
-Bannerfall is a real-time competitive multiplayer game combining:
+Wars of Zurna is a real-time competitive multiplayer game combining:
 
 - **Hero action:** each player directly commands one hero using RTS-style point-and-click movement and targeted abilities.
 - **Hybrid RTS:** players select groups of units and issue high-level orders instead of micro-managing every soldier continuously.

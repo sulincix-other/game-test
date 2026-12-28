@@ -1,6 +1,6 @@
 class_name BuildingAmbientSpecs
 extends RefCounted
-## Curated per-building ambient animation specs for all 36 Bannerfall buildings.
+## Curated per-building ambient animation specs for all 36 Wars of Zurna buildings.
 ##
 ## Pure data interpreted by [BuildingAmbientKit]. Each entry is keyed by the
 ## building id and may carry "nodes" (exact group-name motion overrides),

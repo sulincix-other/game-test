@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Exports every Bannerfall release artifact into build/.
+# Exports every Wars of Zurna release artifact into build/.
 #
 # Usage: tools/export_all.sh [linux] [windows] [server]
 #   With no arguments exports all three presets. Individual targets:
-#   linux -> build/Bannerfall.x86_64, windows -> build/Bannerfall.exe,
-#   server -> build/BannerfallServer.x86_64.
+#   linux -> build/WarsOfZurna.x86_64, windows -> build/WarsOfZurna.exe,
+#   server -> build/WarsOfZurnaServer.x86_64.
 # Env: GODOT_BIN, PROJECT_DIR, BF_SKIP_IMPORT=1 (skip headless --import).
 # Exit: 0 all requested targets exported | 1 a target failed |
 #       2 tool/config error | 3 matching export templates missing (nothing exported).
@@ -63,9 +63,9 @@ bf_log "== Export summary =="
 if [ "$FAILED" -eq 0 ]; then
 	for target in "${TARGETS[@]}"; do
 		case "$target" in
-			linux) bf_print_artifact "build/Bannerfall.x86_64" ;;
-			windows) bf_print_artifact "build/Bannerfall.exe" ;;
-			server) bf_print_artifact "build/BannerfallServer.x86_64" ;;
+			linux) bf_print_artifact "build/WarsOfZurna.x86_64" ;;
+			windows) bf_print_artifact "build/WarsOfZurna.exe" ;;
+			server) bf_print_artifact "build/WarsOfZurnaServer.x86_64" ;;
 		esac
 	done
 	bf_log "All requested exports succeeded. Next: tools/release_manifest.sh (checksums) and tools/release_smoke.sh"

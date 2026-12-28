@@ -295,7 +295,7 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(108, 38)
 layout_mode = 2
 focus_mode = 2
-tooltip_text = "Quit Bannerfall"
+tooltip_text = "Quit Wars of Zurna"
 theme_override_colors/font_color = Color(0.8, 0.82, 0.84, 1)
 theme_override_colors/font_hover_color = Color(1, 0.84, 0.8, 1)
 theme_override_colors/font_pressed_color = Color(0.98, 0.72, 0.66, 1)
@@ -323,7 +323,7 @@ theme_override_constants/shadow_offset_x = 0
 theme_override_constants/shadow_offset_y = 4
 theme_override_constants/shadow_outline_size = 6
 theme_override_font_sizes/font_size = 72
-text = "BANNERFALL"
+text = "WARS OF ZURNA"
 horizontal_alignment = 1
 
 [node name="SubtitleLabel" type="Label" parent="PageMargin/Page/Header"]

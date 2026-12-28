@@ -178,9 +178,9 @@ func _build() -> void:
 	_root.anchor_right = 1.0
 	_root.anchor_bottom = 1.0
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.theme = BannerfallTheme.get_theme()
+	_root.theme = WarsOfZurnaTheme.get_theme()
 	add_child(_root)
-	BannerfallTheme.bind_text_size_refresh(_root)
+	WarsOfZurnaTheme.bind_text_size_refresh(_root)
 
 	_card = PanelContainer.new()
 	_card.name = "TutorialCard"
@@ -198,7 +198,7 @@ func _build() -> void:
 	_card.custom_minimum_size = Vector2(WIDTH, 0.0)
 	_card.add_theme_stylebox_override(
 		"panel",
-		BannerfallTheme.panel_box(CARD_BG, CARD_BORDER, 8, 1, 10, 3.0)
+		WarsOfZurnaTheme.panel_box(CARD_BG, CARD_BORDER, 8, 1, 10, 3.0)
 	)
 	_root.add_child(_card)
 
@@ -227,9 +227,9 @@ func _build() -> void:
 	_kicker_label.name = "TutorialKicker"
 	_kicker_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_kicker_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_kicker_label.add_theme_font_override("font", BannerfallTheme.font(&"kicker"))
+	_kicker_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"kicker"))
 	_kicker_label.add_theme_color_override("font_color", COLOR_KICKER)
-	BannerfallTheme.apply_scaled_font(_kicker_label, 11)
+	WarsOfZurnaTheme.apply_scaled_font(_kicker_label, 11)
 	_kicker_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_kicker_label.clip_text = false
 	_kicker_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
@@ -247,9 +247,9 @@ func _build() -> void:
 	_title_label.name = "TutorialTitle"
 	_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_title_label.add_theme_font_override("font", BannerfallTheme.font(&"heading"))
+	_title_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"heading"))
 	_title_label.add_theme_color_override("font_color", COLOR_TITLE)
-	BannerfallTheme.apply_scaled_font(_title_label, 17)
+	WarsOfZurnaTheme.apply_scaled_font(_title_label, 17)
 	column.add_child(_title_label)
 
 	_instruction_label = Label.new()
@@ -257,7 +257,7 @@ func _build() -> void:
 	_instruction_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_instruction_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_instruction_label.add_theme_color_override("font_color", COLOR_BODY)
-	BannerfallTheme.apply_scaled_font(_instruction_label, 14)
+	WarsOfZurnaTheme.apply_scaled_font(_instruction_label, 14)
 	column.add_child(_instruction_label)
 
 	var progress_row := HBoxContainer.new()
@@ -278,9 +278,9 @@ func _build() -> void:
 	_progress_caption.name = "TutorialProgressCaption"
 	_progress_caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_progress_caption.text = "STEP PROGRESS"
-	_progress_caption.add_theme_font_override("font", BannerfallTheme.font(&"kicker"))
+	_progress_caption.add_theme_font_override("font", WarsOfZurnaTheme.font(&"kicker"))
 	_progress_caption.add_theme_color_override("font_color", COLOR_MUTED)
-	BannerfallTheme.apply_scaled_font(_progress_caption, 11)
+	WarsOfZurnaTheme.apply_scaled_font(_progress_caption, 11)
 	progress_stack.add_child(_progress_caption)
 
 	_progress_bar = ProgressBar.new()
@@ -293,10 +293,10 @@ func _build() -> void:
 	_progress_bar.show_percentage = false
 	_progress_bar.custom_minimum_size = Vector2(0.0, 7.0)
 	_progress_bar.add_theme_stylebox_override(
-		"background", BannerfallTheme.panel_box(Color(0.13, 0.16, 0.21, 0.96), Color(0.82, 0.69, 0.43, 0.28), 4, 1)
+		"background", WarsOfZurnaTheme.panel_box(Color(0.13, 0.16, 0.21, 0.96), Color(0.82, 0.69, 0.43, 0.28), 4, 1)
 	)
 	_progress_bar.add_theme_stylebox_override(
-		"fill", BannerfallTheme.panel_box(Color(0.82, 0.69, 0.43, 0.95), Color(0.96, 0.86, 0.61, 0.95), 4, 1)
+		"fill", WarsOfZurnaTheme.panel_box(Color(0.82, 0.69, 0.43, 0.95), Color(0.96, 0.86, 0.61, 0.95), 4, 1)
 	)
 	progress_stack.add_child(_progress_bar)
 
@@ -304,7 +304,7 @@ func _build() -> void:
 	_progress_label.name = "TutorialProgressLabel"
 	_progress_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_progress_label.add_theme_color_override("font_color", COLOR_PROGRESS_TEXT)
-	BannerfallTheme.apply_scaled_font(_progress_label, 13)
+	WarsOfZurnaTheme.apply_scaled_font(_progress_label, 13)
 	_progress_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_progress_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_progress_label.custom_minimum_size = Vector2(104.0, 0.0)
@@ -315,7 +315,7 @@ func _build() -> void:
 	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint_label.add_theme_color_override("font_color", COLOR_HINT)
-	BannerfallTheme.apply_scaled_font(_hint_label, 12)
+	WarsOfZurnaTheme.apply_scaled_font(_hint_label, 12)
 	column.add_child(_hint_label)
 
 	_chip = Button.new()
@@ -334,8 +334,8 @@ func _build() -> void:
 	_chip.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_chip.grow_vertical = Control.GROW_DIRECTION_END
 	_chip.custom_minimum_size = Vector2(CHIP_MIN_WIDTH, CHIP_HEIGHT)
-	_chip.add_theme_font_override("font", BannerfallTheme.font(&"button"))
-	BannerfallTheme.apply_scaled_font(_chip, 12)
+	_chip.add_theme_font_override("font", WarsOfZurnaTheme.font(&"button"))
+	WarsOfZurnaTheme.apply_scaled_font(_chip, 12)
 	_chip.add_theme_color_override("font_color", Color(0.945, 0.925, 0.875, 1.0))
 	_chip.add_theme_color_override("font_hover_color", Color(1.0, 0.95, 0.84, 1.0))
 	_chip.add_theme_color_override("font_pressed_color", Color(0.96, 0.86, 0.61, 1.0))
@@ -357,17 +357,17 @@ func _make_header_button(node_name: String, label_text: String, tooltip: String)
 	button.mouse_filter = Control.MOUSE_FILTER_STOP
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	button.custom_minimum_size = HEADER_BUTTON_MIN_SIZE
-	BannerfallTheme.apply_button_role(button, &"GhostButton", 12)
-	button.add_theme_font_override("font", BannerfallTheme.font(&"button"))
+	WarsOfZurnaTheme.apply_button_role(button, &"GhostButton", 12)
+	button.add_theme_font_override("font", WarsOfZurnaTheme.font(&"button"))
 	button.add_theme_color_override("font_color", Color(0.86, 0.79, 0.62, 0.98))
 	button.add_theme_color_override("font_hover_color", Color(1.0, 0.95, 0.84, 1.0))
 	button.add_theme_color_override("font_pressed_color", Color(0.96, 0.86, 0.61, 1.0))
 	button.add_theme_color_override("font_focus_color", Color(1.0, 0.95, 0.84, 1.0))
 	for state: String in ["normal", "hover", "pressed", "focus"]:
 		if state == "focus":
-			button.add_theme_stylebox_override("focus", BannerfallTheme.focus_styles())
+			button.add_theme_stylebox_override("focus", WarsOfZurnaTheme.focus_styles())
 			continue
-		var box: StyleBoxFlat = BannerfallTheme.panel_box(
+		var box: StyleBoxFlat = WarsOfZurnaTheme.panel_box(
 			Color(0.08, 0.10, 0.13, 0.85), Color(0.82, 0.69, 0.43, 0.45), 5, 1
 		)
 		box.content_margin_left = 7.0
@@ -388,7 +388,7 @@ func _apply_chip_style(border: Color) -> void:
 		return
 	for state: String in ["normal", "hover", "pressed", "focus"]:
 		if state == "focus":
-			_chip.add_theme_stylebox_override("focus", BannerfallTheme.focus_styles())
+			_chip.add_theme_stylebox_override("focus", WarsOfZurnaTheme.focus_styles())
 			continue
 		var fill: Color = Color(0.045, 0.062, 0.086, 0.95)
 		var line: Color = border
@@ -396,7 +396,7 @@ func _apply_chip_style(border: Color) -> void:
 			line = Color(0.96, 0.86, 0.61, 0.95)
 		elif state == "pressed":
 			fill = Color(0.09, 0.11, 0.14, 0.97)
-		_chip.add_theme_stylebox_override(state, BannerfallTheme.panel_box(fill, line, 15, 1, 6, 2.0))
+		_chip.add_theme_stylebox_override(state, WarsOfZurnaTheme.panel_box(fill, line, 15, 1, 6, 2.0))
 
 
 # --- Public view API ----------------------------------------------------------
@@ -438,7 +438,7 @@ func apply_view(view: Dictionary) -> void:
 		_skip_button.visible = mode != &"completed"
 		_card.add_theme_stylebox_override(
 			"panel",
-			BannerfallTheme.panel_box(
+			WarsOfZurnaTheme.panel_box(
 				CARD_BG, CARD_BORDER_DONE if _completed else CARD_BORDER, 8, 1 if not _completed else 2, 10, 3.0
 			)
 		)

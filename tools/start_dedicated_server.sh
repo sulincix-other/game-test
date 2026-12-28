@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launches the headless Bannerfall dedicated server scene.
+# Launches the headless Wars of Zurna dedicated server scene.
 #
 # Usage: tools/start_dedicated_server.sh [port] [max_rooms]
 # Env overrides:

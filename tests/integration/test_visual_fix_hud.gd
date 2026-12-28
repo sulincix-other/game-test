@@ -32,7 +32,7 @@ func before_each() -> void:
 func after_each() -> void:
 	GameSettings.set_value(&"colorblind_mode", AccessibilityPalette.MODE_OFF)
 	GameSettings.set_value(&"text_size", GameSettings.TEXT_SIZE_NORMAL)
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 	GameSettings.set_save_path_override("")
 	GameSettings.load_settings(MISSING_PATH)
 	MatchSetupState.reset()
@@ -171,13 +171,13 @@ func test_hud_large_text_live_scaling() -> void:
 	var menu: SkirmishCommandMenu = hud.get_command_menu()
 	assert_true(menu.get_node_or_null(^"TextSizeRefreshProxy") != null, "command menu has text-size refresh proxy")
 	var normal_size: int = feedback.get_theme_font_size("font_size")
-	assert_eq(normal_size, BannerfallTheme.scale_font_size(15), "feedback label normal scaled size")
+	assert_eq(normal_size, WarsOfZurnaTheme.scale_font_size(15), "feedback label normal scaled size")
 	GameSettings.set_value(&"text_size", GameSettings.TEXT_SIZE_LARGE)
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
 	var large_size: int = feedback.get_theme_font_size("font_size")
-	assert_eq(large_size, BannerfallTheme.scale_font_size(15), "feedback label follows large text live")
+	assert_eq(large_size, WarsOfZurnaTheme.scale_font_size(15), "feedback label follows large text live")
 	assert_true(large_size > normal_size, "large text grows feedback label")
 	var scaled_labels: int = 0
 	for node: Node in menu.find_children("*", "Label", true, false):
@@ -186,13 +186,13 @@ func test_hud_large_text_live_scaling() -> void:
 			continue
 		scaled_labels += 1
 		var base: int = int(label.get_meta(&"base_font_size"))
-		assert_eq(label.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(base), "%s follows large text" % label.name)
+		assert_eq(label.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(base), "%s follows large text" % label.name)
 	assert_greater(float(scaled_labels), 3.0, "command menu labels register base sizes")
 	# Back to normal live (hud feedback label returns to design size).
 	GameSettings.set_value(&"text_size", GameSettings.TEXT_SIZE_NORMAL)
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 	await get_scene_tree().process_frame
-	assert_eq(feedback.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(15), "feedback label returns to normal")
+	assert_eq(feedback.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(15), "feedback label returns to normal")
 
 
 func _hud_has_text_proxy(hud: SkirmishHud) -> bool:

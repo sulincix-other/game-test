@@ -23,7 +23,7 @@ drawings and the theme uses `FontVariation` roles over the Godot fallback font.
    without opening pause, clicking the world releases chat focus. Supports the
    offline skirmish local echo and the existing dedicated room chat client
    contract for multiplayer rooms.
-4. Borrow Age of Empires II UI/UX principles without changing Bannerfall's
+4. Borrow Age of Empires II UI/UX principles without changing Wars of Zurna's
    premium medieval-fantasy theme or breaking the icon-first 3D command menu.
 5. Keep the HUD valid at 1600x900 and 1280x720: no overlaps between top-right
    controls, objective strip, toasts, resource column, minimap, command menu,
@@ -33,7 +33,7 @@ drawings and the theme uses `FontVariation` roles over the Godot fallback font.
 
 ## 2. Theme, typography and copy pass
 
-Shared theme: `scripts/presentation/ui/bannerfall_theme.gd` (`BannerfallTheme`,
+Shared theme: `scripts/presentation/ui/wars_of_zurna_theme.gd` (`WarsOfZurnaTheme`,
 `RefCounted`). It exposes palette constants, `FontVariation` roles
 (`body`, `strong`, `button`, `heading`, `display`, `hero`, `kicker`) and
 styleboxes for panels, inputs and buttons, plus code helpers
@@ -106,7 +106,7 @@ Behavior:
   subtitle). Removed from `scenes/ui/skirmish_hud.tscn` and all HUD code.
 - `Root/ResourceBar` and all top-bar resource/population icons, labels and
   value updates. No `ResourceBar` node exists anywhere in the HUD tree.
-- Top-left title/subtitle no longer renders `BANNERFALL` or the map/nation line
+- Top-left title/subtitle no longer renders `WARS OF ZURNA` or the map/nation line
   during play. The minimap keeps its own small map title label (`Test Valley
   #4242`), which is a different control inside `SkirmishMinimap`.
 - Match metadata is kept as data for hosts/tests: `set_map_name(text)` stores
@@ -339,10 +339,10 @@ Adopted principles:
 - Avoid duplicated readouts: a resource or population value has one visible
   home; secondary detail appears on hover instead of adding permanent chrome.
 
-Preserved Bannerfall differences (deliberate, concept intact):
+Preserved Wars of Zurna differences (deliberate, concept intact):
 - Minimap remains bottom-left with the command menu to its right; the stockpile
   column stacks directly above the minimap sharing its left edge (existing
-  Bannerfall match tests pin the bottom-left minimap and menu geometry).
+  Wars of Zurna match tests pin the bottom-left minimap and menu geometry).
 - Premium medieval-fantasy theme: slate/navy panels, brass/gold borders, serif
   display headings, procedural 2D glyphs and rendered 3D building thumbnails.
 - Hybrid hero/RTS HUD elements (hero chip, selection card, combat log, controls
@@ -501,7 +501,7 @@ world content; see notes below).
 ## 10. Map-select visuals addendum (hero detail + procedural previews)
 
 ### Layout and nodes (`scenes/menus/map_select.tscn`)
-- Top bar: `BANNERFALL  ·  MAP SELECT` and `Esc — Back` (footer `%BackButton`
+- Top bar: `WARS OF ZURNA  ·  MAP SELECT` and `Esc — Back` (footer `%BackButton`
   unchanged).
 - Header: `%TitleLabel` ("Select Map Type"), `%SubtitleLabel`,
   `HeaderNote` ("NEXT MATCH").
@@ -596,7 +596,7 @@ world content; see notes below).
   of map names with one-line descriptions and a short rules/tag summary, plus
   a persistent confirm/back footer and keyboard focus navigation; this pass
   mirrors that hierarchy (large hero preview + scrollable card picker) inside
-  the existing Bannerfall palette/theme. Earlier research sources recorded in
+  the existing Wars of Zurna palette/theme. Earlier research sources recorded in
   section 5 remain the references for the theme/typography.
 
 ---

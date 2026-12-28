@@ -1,7 +1,7 @@
-# Bannerfall — RTS Completeness Audit (Gap Report)
+# Wars of Zurna — RTS Completeness Audit (Gap Report)
 
 > Phase 1 audit (read-only), written 2026-12-27 19:33 by the RTS completeness auditor.
-> Scope: find every missing or unwired mechanic an RTS player expects from Bannerfall
+> Scope: find every missing or unwired mechanic an RTS player expects from Wars of Zurna
 > (hybrid Hero Action + RTS, forward-built settlements, 2–4 players, 8–15 min matches,
 > server authority, data-driven low-poly medieval fantasy), referencing **Battle Realms**
 > and **Age of Empires II / IV**. No project code was edited. Companion documents:
@@ -70,12 +70,12 @@ Zen Edition mini-guide <https://battlerealms.github.io/miniguide/>, Steam page <
   by stored Yin/Yang; base **Battle Gear** toggles per unit.
 - **Building techniques**, unit upgrades, and siege/anti-building roles.
 
-**Applies to Bannerfall:** worker drill and worker specializations (already implemented),
+**Applies to Wars of Zurna:** worker drill and worker specializations (already implemented),
 worker repair (missing), building rally points incl. rally-to-resource (missing), Shift-queue
 orders (missing), rotated building facing preview (optional polish), combat-earned hero power
 (hero XP / relics / abilities — modules exist, unwired), hero abilities/hero layer (missing in
 skirmish), technique-style techs (implemented as 20 technologies).
-**Out of scope for Bannerfall:** auto-spawning peasants (would replace the worker/population
+**Out of scope for Wars of Zurna:** auto-spawning peasants (would replace the worker/population
 loop), rice/water living-resource system, horses as tameable economy units, firefighting,
 Yin/Yang as a second currency, Battle Gear toggles, 30-unit pop cap.
 
@@ -108,9 +108,9 @@ stance/formation community guide <https://steamcommunity.com/sharedfiles/filedet
 - **Techs** at economy buildings (Lumber Camp, Mill, Mining Camp, Town Center) upgrade
   gathering speed/health.
 
-**Applies to Bannerfall:** everything in the 4-resource worker loop, ages/techs, drops,
+**Applies to Wars of Zurna:** everything in the 4-resource worker loop, ages/techs, drops,
 counters, fog of war, stances/formations, attack-move/patrol, control groups, hotkeys, idle
-worker finder, repair, counter hints, minimap. **Out of scope:** 200-pop house spam (Bannerfall
+worker finder, repair, counter hints, minimap. **Out of scope:** 200-pop house spam (Wars of Zurna
 uses compact population bonuses, target 2–4 players / short matches), civ-specific bonuses
 (replaced by 4 fictional nations already implemented), herdable garrison/capture micro,
 full hotkey rebinding grid is polish (P2).
@@ -131,13 +131,13 @@ Stealth Forests <https://www.gameskinny.com/tips/age-of-empires-4-stealth-forest
 - **Influence** areas (buildings buff nearby buildings/farms), **Stealth Forests** (ambush
   cover, only scouts see inside).
 
-**Applies to Bannerfall:** **territory control via capturable strategic sites** (score +
+**Applies to Wars of Zurna:** **territory control via capturable strategic sites** (score +
 income, contest rules, ownership changes) and **timer/score victory** — directly matches
-Bannerfall's declared pillar "territory control: strategic sites generate score and/or
+Wars of Zurna's declared pillar "territory control: strategic sites generate score and/or
 economic advantages" and the AGENTS §11 victory baseline (conquest score at target or highest
-score at time expiry). "Landmark" maps naturally onto Bannerfall's settlement heart
+score at time expiry). "Landmark" maps naturally onto Wars of Zurna's settlement heart
 (Campfire); destroying it already ends the match. **Out of scope:** Wonder victory,
-influence-area bonuses, stealth forests, landmark-choice age-ups (Bannerfall uses a single
+influence-area bonuses, stealth forests, landmark-choice age-ups (Wars of Zurna uses a single
 Campfire host per age).
 
 ### 2.4 General RTS design checklists
@@ -155,7 +155,7 @@ Chalmers thesis on RTS design <https://odr.chalmers.se/server/api/core/bitstream
   attacks/idle workers.
 - Settings: hotkey customization, camera speed, look/menu customization, game speed.
 
-**Applies to Bannerfall:** idle-worker finder, rally points, Shift queue, attack-move,
+**Applies to Wars of Zurna:** idle-worker finder, rally points, Shift queue, attack-move,
 control groups, stance/formation UI, attack alerts, counter tooltips. **Out of scope:**
 flow-field pathfinding rewrite, 100+ unit formation solver, complete hotkey rebinding UI
 (P2), game-speed slider (P2).

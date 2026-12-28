@@ -1174,7 +1174,7 @@ zone anchor candidates, prune fish scan candidate sets, memoise definitions per
    present. `MapOpenness` probes (2.2 / 3.3 / 4.4 m) now match real data. Not verified by
    MAP-DOCS: COMBAT's `build_grid.md` / collision / gate docs (not yet in `docs/integration/`
    at 01:33), wall-gate state-machine world wiring, and `test_content_models.gd` expectations
-   (see §13). Bannerfall's tile classes differ from AoE2 for several buildings — see
+   (see §13). Wars of Zurna's tile classes differ from AoE2 for several buildings — see
    `AOE2_VISUAL_REFERENCE.md` §2.1.
 4. **Sea home build space is tight** by design: 19–37 verified 3.3 m slots per spawn (probe
    01:27; range grew with the larger ground and 1×1 trees), TC-buildable area 1.6–2.9 % of the

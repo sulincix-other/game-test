@@ -1,7 +1,7 @@
 # Team & Global Chat
 
 User request (TR, 19:47): "oyun için takımlı ve genel mesajlaşma sistemi ekle."
-Bannerfall has one chat system with **general/all** and **team** channels, used in
+Wars of Zurna has one chat system with **general/all** and **team** channels, used in
 lobby rooms, dedicated-server matches and offline skirmish. Contract:
 `docs/TEAM_AND_GLOBAL_CHAT_CONTRACT.md`; phase-2 wiring snippets:
 `docs/integration/chat.md`.

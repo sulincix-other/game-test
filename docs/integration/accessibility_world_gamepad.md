@@ -78,7 +78,7 @@ switches to palette colors + silhouettes in cue modes. Blips carry
 `MinimapObjectiveLayer.collect_markers()` adds `owner_shape`
 (`circle`/`triangle`/`square`/`diamond`, empty in Off mode); neutral sites get
 a white circle badge. Minimap refresh (0.1 s) recolors live after a setting
-change. Minimap title text uses `BannerfallTheme.scale_font_size(11)`.
+change. Minimap title text uses `WarsOfZurnaTheme.scale_font_size(11)`.
 
 ### Build placement validity
 
@@ -169,11 +169,11 @@ HUD root is HUD-owned.
 
 Visible focus states: shared theme focus outlines for buttons/tabs/toggles/
 choices/cards plus the slider grabber focus texture; disabled/hover/popup
-colors adjusted in `BannerfallTheme` for contrast (Section 3).
+colors adjusted in `WarsOfZurnaTheme` for contrast (Section 3).
 
 ## 3. Text-size & contrast coverage
 
-`BannerfallTheme` additions:
+`WarsOfZurnaTheme` additions:
 - `apply_scaled_font(control, base)` stores `base_font_size` meta and applies
   `scale_font_size(base)`; `apply_button_role`/`apply_line_edit` now route
   through it.
@@ -204,7 +204,7 @@ applicable; `tests/unit/test_ui_copy_hygiene.gd` still guards against ellipsis
 and Turkish characters. Layout tests cover 1600×900 and 1280×720 (logical
 1600×900 canvas + physical window transform) at Normal and Large text.
 
-Contrast fixes in `BannerfallTheme` (all checked ≥ 4.5:1 WCAG in tests):
+Contrast fixes in `WarsOfZurnaTheme` (all checked ≥ 4.5:1 WCAG in tests):
 - `PrimaryButton` disabled: bg `(0.20,0.19,0.16,0.94)`, font
   `(0.86,0.85,0.80,0.96)` (was dark-on-dark ~1.3:1).
 - `GhostButton` disabled: bg `(0.11,0.14,0.18,0.94)`, font
@@ -225,14 +225,14 @@ when its theme is the shared one:
 ```gdscript
 # skirmish_hud.gd (HUD-owned; suggested patch only)
 func _ready() -> void:
-    # ... existing setup; after root.theme = BannerfallTheme.get_theme()
-    BannerfallTheme.bind_text_size_refresh(self)  # registers scene font overrides + live refresh
+    # ... existing setup; after root.theme = WarsOfZurnaTheme.get_theme()
+    WarsOfZurnaTheme.bind_text_size_refresh(self)  # registers scene font overrides + live refresh
 
 # For each code-built label/title with a base design size:
-BannerfallTheme.apply_scaled_font(label, 14)   # replaces label.add_theme_font_size_override("font_size", 14)
+WarsOfZurnaTheme.apply_scaled_font(label, 14)   # replaces label.add_theme_font_size_override("font_size", 14)
 
 # If the HUD uses a different root theme object, reconnect to the shared one:
-# root.theme = BannerfallTheme.get_theme(); BannerfallTheme.bind_text_size_refresh(root)
+# root.theme = WarsOfZurnaTheme.get_theme(); WarsOfZurnaTheme.bind_text_size_refresh(root)
 ```
 
 ## 4. Tests & results
@@ -311,7 +311,7 @@ are close to the camera); in normal play only one ghost is shown at the cursor.
 
 - HUD-owned surfaces (`skirmish_hud.gd`, command menu, dedicated-room HUD,
   `help_content_sections.gd` copy) were not edited; HUD text-size hook snippet
-  above. HUD team color stripes (if any hard-coded `BannerfallTheme.TEAM_BLUE/
+  above. HUD team color stripes (if any hard-coded `WarsOfZurnaTheme.TEAM_BLUE/
   RED`) still use legacy constants; HUD `get_team_cue()` already exposes the
   palette cue for them to adopt.
 - `server_browser.gd` labels are outside this slice's owned files and still

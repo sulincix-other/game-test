@@ -103,5 +103,5 @@ func _draw() -> void:
 		draw_rect(tile, Color(0.792, 0.635, 0.353, 0.35), false, 1.0)
 		draw_string(font, tile.position + Vector2(6.0, 46.0), MOCK_ITEMS[index], HORIZONTAL_ALIGNMENT_CENTER, tile.size.x - 12.0, 10, Color(0.68, 0.72, 0.78, 0.85))
 	# Harness caption.
-	draw_string(font, Vector2(24.0, 34.0), "BANNERFALL — ChatPanel review harness (presentation only)", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 16, Color(0.945, 0.925, 0.875, 0.92))
+	draw_string(font, Vector2(24.0, 34.0), "WARS OF ZURNA — ChatPanel review harness (presentation only)", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 16, Color(0.945, 0.925, 0.875, 0.92))
 	draw_string(font, Vector2(24.0, 56.0), "Enter: open chat · Tab: ALL/TEAM · Esc: close · /t and /all prefixes · no ScrollContainer · max 7 lines · band rect never crosses minimap top", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(0.68, 0.72, 0.78, 0.85))

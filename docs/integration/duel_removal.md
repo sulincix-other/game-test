@@ -7,7 +7,7 @@
 > at the end of this file; the older "Remaining online-duel notes" section is
 > historical context only.
 
-Status: **done**. Bannerfall's player-facing local **Duel vs Computer** and
+Status: **done**. Wars of Zurna's player-facing local **Duel vs Computer** and
 **LAN listen-server duel (Host / Join)** were removed while keeping the local
 Skirmish vs AI loop, the headless **dedicated server + Online Rooms** flow,
 Settings, Quit and all shared/tested duel domain services working.

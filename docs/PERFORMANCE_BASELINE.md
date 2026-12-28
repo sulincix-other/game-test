@@ -1,4 +1,4 @@
-# Bannerfall performance baseline (P2-06 / scorecard #25)
+# Wars of Zurna performance baseline (P2-06 / scorecard #25)
 
 Measured headless simulation, networking, pathfinding, map-prewarm and
 presentation baseline for the reference host below.

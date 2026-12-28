@@ -72,13 +72,13 @@ jobs:
       - name: Export Linux, Windows and dedicated-server release artifacts
         shell: bash
         env:
-          BANNERFALL_BUILD_COMMIT: ${{ github.sha }}
+          WARS_OF_ZURNA_BUILD_COMMIT: ${{ github.sha }}
         run: bash tools/export_all.sh
 
       - name: Generate SHA256SUMS and BUILD_INFO.txt
         shell: bash
         env:
-          BANNERFALL_BUILD_COMMIT: ${{ github.sha }}
+          WARS_OF_ZURNA_BUILD_COMMIT: ${{ github.sha }}
         run: bash tools/release_manifest.sh
 
       - name: Verify checksum manifest
@@ -87,16 +87,16 @@ jobs:
 
       - name: Record artifact formats
         shell: bash
-        run: file build/Bannerfall.x86_64 build/BannerfallServer.x86_64 build/Bannerfall.exe
+        run: file build/WarsOfZurna.x86_64 build/WarsOfZurnaServer.x86_64 build/WarsOfZurna.exe
 
       - name: Upload release artifacts, checksums and manifest
         uses: actions/upload-artifact@v4
         with:
-          name: bannerfall-release
+          name: wars-of-zurna-release
           path: |
-            build/Bannerfall.x86_64
-            build/BannerfallServer.x86_64
-            build/Bannerfall.exe
+            build/WarsOfZurna.x86_64
+            build/WarsOfZurnaServer.x86_64
+            build/WarsOfZurna.exe
             build/release/SHA256SUMS
             build/release/BUILD_INFO.txt
           if-no-files-found: error
@@ -152,7 +152,7 @@ jobs:
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
-          name: bannerfall-release
+          name: wars-of-zurna-release
           path: build
 
       - name: Verify checksum manifest
@@ -163,7 +163,7 @@ jobs:
         shell: bash
         env:
           SMOKE_REBUILD: "0"
-          BANNERFALL_BUILD_COMMIT: ${{ github.sha }}
+          WARS_OF_ZURNA_BUILD_COMMIT: ${{ github.sha }}
         run: bash tools/release_smoke.sh
 
       - name: Upload smoke logs
@@ -186,7 +186,7 @@ jobs:
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
-          name: bannerfall-release
+          name: wars-of-zurna-release
           path: build
 
       - name: Verify SHA256 checksums (PowerShell)
@@ -209,22 +209,22 @@ jobs:
         shell: pwsh
         run: |
           $log = "build/windows_menu.log"
-          $p = Start-Process -FilePath "build/Bannerfall.exe" -ArgumentList @("--headless", "--quit-after", "45") -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "build/windows_menu.err.log"
+          $p = Start-Process -FilePath "build/WarsOfZurna.exe" -ArgumentList @("--headless", "--quit-after", "45") -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "build/windows_menu.err.log"
           Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 30
-          if ($p.ExitCode -ne 0) { throw "Bannerfall.exe menu exited $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) { throw "WarsOfZurna.exe menu exited $($p.ExitCode)" }
           $errors = Select-String -Path $log, "build/windows_menu.err.log" -Pattern 'SCRIPT ERROR|ERROR:|Parse Error|Compile Error|Failed to load' -ErrorAction SilentlyContinue
-          if ($errors) { throw "Bannerfall.exe menu logged engine/script errors" }
+          if ($errors) { throw "WarsOfZurna.exe menu logged engine/script errors" }
 
       - name: Headless skirmish boot
         shell: pwsh
         run: |
           $log = "build/windows_skirmish.log"
           $args = @("--headless", "--quit-after", "180", "--", "--skirmish", "--nation=aurelith", "--enemy-nation=ironvale")
-          $p = Start-Process -FilePath "build/Bannerfall.exe" -ArgumentList $args -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "build/windows_skirmish.err.log"
+          $p = Start-Process -FilePath "build/WarsOfZurna.exe" -ArgumentList $args -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "build/windows_skirmish.err.log"
           Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 30
-          if ($p.ExitCode -ne 0) { throw "Bannerfall.exe skirmish exited $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) { throw "WarsOfZurna.exe skirmish exited $($p.ExitCode)" }
           $errors = Select-String -Path $log, "build/windows_skirmish.err.log" -Pattern 'SCRIPT ERROR|ERROR:|Parse Error|Compile Error|Failed to load' -ErrorAction SilentlyContinue
-          if ($errors) { throw "Bannerfall.exe skirmish logged engine/script errors" }
+          if ($errors) { throw "WarsOfZurna.exe skirmish logged engine/script errors" }
 
       - name: Upload Windows smoke logs
         if: always()

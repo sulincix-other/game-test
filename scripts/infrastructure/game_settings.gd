@@ -1,6 +1,6 @@
 class_name GameSettings
 extends RefCounted
-## Persistent, validated user settings for Bannerfall (static API).
+## Persistent, validated user settings for Wars of Zurna (static API).
 ##
 ## Settings are stored in a small ConfigFile at [constant SETTINGS_PATH] and
 ## applied live: display/vsync through [method apply_to_engine] (skipped on the
@@ -122,7 +122,7 @@ const VOLUME_MAX: int = 100
 
 ## Accessibility settings (docs/integration/accessibility_settings.md).
 ## ui_scale is applied through Window.content_scale_factor (0.8..1.3, snapped
-## to 0.05); text_size is an enum scaled through BannerfallTheme.
+## to 0.05); text_size is an enum scaled through WarsOfZurnaTheme.
 const UI_SCALE_MIN: float = 0.8
 const UI_SCALE_MAX: float = 1.3
 const UI_SCALE_STEP: float = 0.05

@@ -1,4 +1,4 @@
-# Bannerfall — RTS Completeness Checklist (P0 / P1 / P2)
+# Wars of Zurna — RTS Completeness Checklist (P0 / P1 / P2)
 
 > Companion to `docs/RTS_GAP_AUDIT.md`. Written 2026-12-27 phase 1 (read-only audit).
 > Sequencing/overlap with in-flight agents: `docs/integration/rts_gap_notes.md`.
@@ -530,17 +530,17 @@
     **Deps/risks:** Do only as part of feature slices or dedicated refactor with lead approval;
     avoid churn while agents are editing.
 
-## Not doing (out of scope for Bannerfall, with reasons)
+## Not doing (out of scope for Wars of Zurna, with reasons)
 
 | Item | Reason |
 |---|---|
 | Campaign / scripted missions | Project scope is short competitive skirmish/multiplayer; no campaign pillar in AGENTS §1–2. |
 | 12+ player matches / 1000×1000 streamed world | Explicitly deferred by baseline: 2–4 players prototype, test 6–8 before considering 12+; one compact map first. |
-| Battle Realms auto-spawning peasants | Would replace Bannerfall's worker/population/training economy loop and break the declared 4-resource design. |
-| Battle Realms living resources (rice/water/horses), firefighting | Bannerfall uses wood/stone/gold/food with finite nodes/farms/fields/naval; adding a parallel living-resource sim exceeds baseline. |
-| Yin/Yang second currency, Battle Gear toggles | Adds a second progression currency and per-unit toggle framework not in Bannerfall pillars; hero XP/relics/techs already fill this role. |
-| AoE II 200-pop house spam / herdable garrison micro | Bannerfall targets compact pop bonuses and 8–15 minute matches; house-spam and herdable micro work against pacing. |
-| AoE IV Wonder victory, landmark-choice age-ups, Influence areas, stealth forests | Not in Bannerfall design baseline; territory/site control (P0-04) covers the relevant pillar without copying AoE IV subsystems. |
+| Battle Realms auto-spawning peasants | Would replace Wars of Zurna's worker/population/training economy loop and break the declared 4-resource design. |
+| Battle Realms living resources (rice/water/horses), firefighting | Wars of Zurna uses wood/stone/gold/food with finite nodes/farms/fields/naval; adding a parallel living-resource sim exceeds baseline. |
+| Yin/Yang second currency, Battle Gear toggles | Adds a second progression currency and per-unit toggle framework not in Wars of Zurna pillars; hero XP/relics/techs already fill this role. |
+| AoE II 200-pop house spam / herdable garrison micro | Wars of Zurna targets compact pop bonuses and 8–15 minute matches; house-spam and herdable micro work against pacing. |
+| AoE IV Wonder victory, landmark-choice age-ups, Influence areas, stealth forests | Not in Wars of Zurna design baseline; territory/site control (P0-04) covers the relevant pillar without copying AoE IV subsystems. |
 | Garrisoning units in towers/Campfire | No data fields/contract in current building definitions; would be a new subsystem; revisit only as a deliberate design decision. |
 | Full deterministic lockstep/rollback netcode | Authoritative server snapshots + validated command intents (P0-05) fit the project's server-authority model and simpler scope. |
 | Flow-field pathfinding rewrite / 100+ unit formation solver | Existing nav suffices for 2–4 player vertical slice; optimize only if P2-06 profiling proves need. |

@@ -28,7 +28,7 @@ func _init() -> void:
 	_search_input.custom_minimum_size = Vector2(160, 36)
 	_search_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_search_input.tooltip_text = "Filter rooms by name, room id or player name."
-	BannerfallTheme.apply_line_edit(_search_input, 14)
+	WarsOfZurnaTheme.apply_line_edit(_search_input, 14)
 	_search_input.text_changed.connect(_on_search_changed)
 	add_child(_search_input)
 
@@ -39,7 +39,7 @@ func _init() -> void:
 	_mode_option.fit_to_longest_item = false
 	_mode_option.clip_text = true
 	_mode_option.tooltip_text = "Filter rooms by joinability or mode."
-	BannerfallTheme.apply_scaled_font(_mode_option, 13)
+	WarsOfZurnaTheme.apply_scaled_font(_mode_option, 13)
 	for mode_id: String in MODE_IDS:
 		_mode_option.add_item(ServerBrowserLobbyActions.filter_mode_label(mode_id))
 		_mode_option.set_item_metadata(_mode_option.item_count - 1, mode_id)
@@ -53,7 +53,7 @@ func _init() -> void:
 	_clear_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_clear_button.tooltip_text = "Clear the room search and mode filter."
 	_clear_button.disabled = true
-	BannerfallTheme.apply_button_role(_clear_button, &"GhostButton", 13)
+	WarsOfZurnaTheme.apply_button_role(_clear_button, &"GhostButton", 13)
 	_clear_button.pressed.connect(clear_filter)
 	add_child(_clear_button)
 
@@ -62,8 +62,8 @@ func _init() -> void:
 	_summary_label.text = "No rooms listed"
 	_summary_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_summary_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_summary_label.add_theme_color_override("font_color", BannerfallTheme.MUTED)
-	BannerfallTheme.apply_scaled_font(_summary_label, 12)
+	_summary_label.add_theme_color_override("font_color", WarsOfZurnaTheme.MUTED)
+	WarsOfZurnaTheme.apply_scaled_font(_summary_label, 12)
 	add_child(_summary_label)
 
 

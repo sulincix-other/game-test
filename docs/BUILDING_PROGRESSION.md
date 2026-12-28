@@ -1,6 +1,6 @@
 # Building-Hosted Progression
 
-Bannerfall progression is hosted by buildings: technologies are researched in
+Wars of Zurna progression is hosted by buildings: technologies are researched in
 the building that owns them, and age advances are hosted by the Campfire.
 Starting and ticking progression are server-authoritative; if the host building
 is missing, under construction, or destroyed, progress is blocked or paused and

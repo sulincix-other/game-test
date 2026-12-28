@@ -171,9 +171,9 @@ static func _make_manual_row(manual: Dictionary) -> Dictionary:
 
 
 func _group_style() -> StyleBoxFlat:
-	return BannerfallTheme.panel_box(
+	return WarsOfZurnaTheme.panel_box(
 		Color(0.042, 0.056, 0.078, 0.82),
-		Color(BannerfallTheme.BRASS.r, BannerfallTheme.BRASS.g, BannerfallTheme.BRASS.b, 0.22),
+		Color(WarsOfZurnaTheme.BRASS.r, WarsOfZurnaTheme.BRASS.g, WarsOfZurnaTheme.BRASS.b, 0.22),
 		8
 	)
 
@@ -211,16 +211,16 @@ func _build_toolbar(left: VBoxContainer) -> void:
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint.add_theme_color_override("font_color", Color(0.69, 0.75, 0.8, 0.92))
-	hint.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(12))
+	hint.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
 	row.add_child(hint)
 	_reset_all_button = Button.new()
 	_reset_all_button.name = "ResetAllBindingsButton"
 	_reset_all_button.text = "Reset all bindings"
 	_reset_all_button.focus_mode = Control.FOCUS_ALL
 	_reset_all_button.custom_minimum_size = Vector2(
-		BannerfallTheme.scale_size(130.0), BannerfallTheme.scale_size(30.0)
+		WarsOfZurnaTheme.scale_size(130.0), WarsOfZurnaTheme.scale_size(30.0)
 	)
-	BannerfallTheme.apply_button_role(_reset_all_button, &"GhostButton", 12)
+	WarsOfZurnaTheme.apply_button_role(_reset_all_button, &"GhostButton", 12)
 	_reset_all_button.pressed.connect(_on_reset_all_pressed)
 	row.add_child(_reset_all_button)
 	_status_label = Label.new()
@@ -229,7 +229,7 @@ func _build_toolbar(left: VBoxContainer) -> void:
 	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_label.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 0.95))
-	_status_label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(12))
+	_status_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
 	column.add_child(_status_label)
 
 
@@ -247,7 +247,7 @@ func _build_group_card(spec: Dictionary) -> PanelContainer:
 	title.text = String(spec["name"])
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.add_theme_color_override("font_color", Color(0.847, 0.722, 0.451, 1.0))
-	title.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(12))
+	title.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
 	box.add_child(title)
 	var notes_after: Dictionary = {}
 	for manual: Dictionary in spec.get("notes", []) as Array:
@@ -264,7 +264,7 @@ func _build_group_card(spec: Dictionary) -> PanelContainer:
 		note_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		note_label.add_theme_color_override("font_color", Color(0.69, 0.75, 0.8, 0.9))
-		note_label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(12))
+		note_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
 		box.add_child(note_label)
 	return card
 
@@ -277,13 +277,13 @@ func _make_action_label(text: String) -> Label:
 	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_color_override("font_color", Color(0.87, 0.89, 0.89, 0.96))
-	label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(13))
+	label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(13))
 	return label
 
 
 func _build_note_row(label_text: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
-	row.custom_minimum_size = Vector2(0, BannerfallTheme.scale_size(26.0))
+	row.custom_minimum_size = Vector2(0, WarsOfZurnaTheme.scale_size(26.0))
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 8)
 	row.add_child(_make_action_label(label_text))
@@ -293,14 +293,14 @@ func _build_note_row(label_text: String) -> HBoxContainer:
 	note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	note.add_theme_color_override("font_color", Color(0.66, 0.72, 0.79, 0.92))
-	note.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(12))
+	note.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
 	row.add_child(note)
 	return row
 
 
 func _build_action_row(action: StringName) -> HBoxContainer:
 	var row := HBoxContainer.new()
-	row.custom_minimum_size = Vector2(0, BannerfallTheme.scale_size(26.0))
+	row.custom_minimum_size = Vector2(0, WarsOfZurnaTheme.scale_size(26.0))
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 8)
 	row.add_child(_make_action_label(KeyBindingService.get_action_label(action)))
@@ -316,18 +316,18 @@ func _build_action_row(action: StringName) -> HBoxContainer:
 	tag.visible = false
 	tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tag.add_theme_color_override("font_color", BannerfallTheme.GOLD)
-	tag.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(10))
+	tag.add_theme_color_override("font_color", WarsOfZurnaTheme.GOLD)
+	tag.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(10))
 	row.add_child(tag)
 	var button := Button.new()
 	button.name = "Rebind_%s" % String(action)
 	button.text = "Rebind"
 	button.focus_mode = Control.FOCUS_ALL
 	button.custom_minimum_size = Vector2(
-		BannerfallTheme.scale_size(66.0), BannerfallTheme.scale_size(24.0)
+		WarsOfZurnaTheme.scale_size(66.0), WarsOfZurnaTheme.scale_size(24.0)
 	)
 	button.tooltip_text = "Rebind %s" % KeyBindingService.get_action_label(action)
-	BannerfallTheme.apply_button_role(button, &"GhostButton", 11)
+	WarsOfZurnaTheme.apply_button_role(button, &"GhostButton", 11)
 	button.pressed.connect(_on_rebind_pressed.bind(action))
 	row.add_child(button)
 	_key_boxes[action] = keys_box
@@ -339,7 +339,7 @@ func _build_action_row(action: StringName) -> HBoxContainer:
 func _make_key_chip(text: String) -> PanelContainer:
 	var chip := PanelContainer.new()
 	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := BannerfallTheme.panel_box(
+	var style := WarsOfZurnaTheme.panel_box(
 		Color(0.03, 0.045, 0.065, 0.96), Color(0.78, 0.635, 0.353, 0.4), 4
 	)
 	style.content_margin_left = 8.0
@@ -351,7 +351,7 @@ func _make_key_chip(text: String) -> PanelContainer:
 	label.text = text
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
-	label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(12))
+	label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
 	chip.add_child(label)
 	return chip
 

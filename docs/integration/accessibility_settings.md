@@ -153,13 +153,13 @@ forwards `_input` key presses while capturing.
   Settings overlay listens to `resized` and clamps its panel inside the logical
   viewport (`_update_responsive_layout`), letting Game/Controls tabs scroll
   vertically instead of clipping.
-- **Text size (`text_size`)** scales the shared `BannerfallTheme` theme in
-  place (`BannerfallTheme.get_theme()` mutates the cached Theme, then emits
+- **Text size (`text_size`)** scales the shared `WarsOfZurnaTheme` theme in
+  place (`WarsOfZurnaTheme.get_theme()` mutates the cached Theme, then emits
   `changed`) so base Label/Button/LineEdit/Tooltip/ProgressBar sizes and all
   type variations (`HeroTitleLabel`, `ScreenTitleLabel`, `KickerLabel`,
   `CardTitleLabel`, `PrimaryButton`, `GhostButton`, `TabButton`, …) rescale
   live in every screen already using the theme. Helpers
-  `BannerfallTheme.scale_font_size(base)` and `scale_size(base)` are used for
+  `WarsOfZurnaTheme.scale_font_size(base)` and `scale_size(base)` are used for
   explicit overrides in the Settings overlay (Game rows, helpers, value labels,
   Controls/rebind rows, capture dialog), rebuilt by `_rebuild_for_scale()` when
   `text_size` changes.
@@ -177,7 +177,7 @@ forwards `_input` key presses while capturing.
 Mode enum mirrors `GameSettings.colorblind_mode`. `AccessibilityPalette`:
 - `get_active_mode()`, `normalize_mode(mode)`, `cues_enabled(mode)`;
 - `team_color(team_id, mode)` — per-mode team palettes (team 1 / team 2):
-  off = blue/red (existing Bannerfall colors), deuteranopia = blue `#0072B2` /
+  off = blue/red (existing Wars of Zurna colors), deuteranopia = blue `#0072B2` /
   orange `#E69F00`, protanopia = sky `#56B4E9` / yellow `#F0E442`, tritanopia =
   teal `#009E73` / magenta `#CC79A7`, high contrast = white / amber `#FFC200`;
 - `team_shape(team_id)` (`circle`/`triangle`/`square`/`diamond`) and
@@ -300,7 +300,7 @@ contained with visible scrollbar, HUD cues legible.
 
 ## 8. Limitations / follow-ups
 
-- `text_size` follows the shared `BannerfallTheme`; scenes outside it
+- `text_size` follows the shared `WarsOfZurnaTheme`; scenes outside it
   (`match_hud.gd`, dedicated-room HUD, canvas-drawn minimap labels, a handful
   of explicit font overrides in unowned menus) scale with `ui_scale` but not
   with `text_size`.

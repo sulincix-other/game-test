@@ -9,7 +9,7 @@ Two requests are covered by this note:
 
 1. **Environment pass (ENV-AOE2):** "zemin ve diğer çevre elemanları için age of empires 2 referans al ama mevcut tarzı koru" — use
    Age of Empires II as a *composition/layering/readability* reference for ground, dressing, water, backdrop,
-   and resource visuals, while keeping Bannerfall's procedural low-poly medieval-fantasy golden-hour style.
+   and resource visuals, while keeping Wars of Zurna's procedural low-poly medieval-fantasy golden-hour style.
 2. **Follow-up tree request:** "ağaçların gövdesindeki halkayı kaldır." — remove the team-blue ribbon/ring from
    tree trunks (all four species + stump remnant). Trunks, bark, axe notches, wood chips, canopies, and stump
    growth rings stay.
@@ -42,7 +42,7 @@ translated into original procedural geometry/shader behaviour.
 | <http://aoe2bylazu.blog.fc2.com/blog-entry-91.html> | Ground transitions use feathered earth/grass borders and sparse trampled wear patches. |
 | <https://forums.ageofempires.com/t/guide-how-to-create-a-realistic-map/85248> | Edge trees are layered in staggered rows with taller/darker rear silhouettes; water edges need foam/shallow separation. |
 
-Inferences applied to Bannerfall's style: keep everything low-poly and procedural; fake depth with vertex
+Inferences applied to Wars of Zurna's style: keep everything low-poly and procedural; fake depth with vertex
 colours, value steps, and broad noise washes; cluster props/resources instead of uniform scatter; frame the
 playable area with darker layered tree walls; keep team-blue claim accents on resource nodes only.
 

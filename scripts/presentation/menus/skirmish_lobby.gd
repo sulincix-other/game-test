@@ -77,8 +77,8 @@ static func consume_launch() -> Dictionary:
 	return launch
 
 func _ready() -> void:
-	theme = BannerfallTheme.get_theme()
-	BannerfallTheme.bind_text_size_refresh(self)
+	theme = WarsOfZurnaTheme.get_theme()
+	WarsOfZurnaTheme.bind_text_size_refresh(self)
 	ControllerHintBar.attach(self, ControllerHintBar.standard_hints())
 	_bridge = get_node_or_null(^"Bridge") as DedicatedServerBridge
 	if _bridge == null:
@@ -462,14 +462,14 @@ func _refresh_header() -> void:
 	)
 	_ui._state_label.text = heading if not heading.is_empty() else String(_view.get("state_text", "Waiting for players"))
 	var state_name: String = String(_view.get("state", "empty"))
-	var state_color: Color = BannerfallTheme.MUTED
+	var state_color: Color = WarsOfZurnaTheme.MUTED
 	if state_name == "waiting":
-		state_color = BannerfallTheme.CREAM
+		state_color = WarsOfZurnaTheme.CREAM
 	elif state_name == "in_match":
-		state_color = BannerfallTheme.GOLD
+		state_color = WarsOfZurnaTheme.GOLD
 	_ui._state_label.add_theme_color_override("font_color", state_color)
 	_ui._connection_label.text = _connection_text()
-	_ui._connection_label.add_theme_color_override("font_color", BannerfallTheme.ERROR if _client.get_phase() == DedicatedRoomClient.Phase.FAILED else BannerfallTheme.MUTED)
+	_ui._connection_label.add_theme_color_override("font_color", WarsOfZurnaTheme.ERROR if _client.get_phase() == DedicatedRoomClient.Phase.FAILED else WarsOfZurnaTheme.MUTED)
 
 func _connection_text() -> String:
 	if _client == null:
@@ -500,12 +500,12 @@ func _refresh_slot_row(row: Dictionary, slot: Dictionary) -> void:
 	var panel: PanelContainer = row["panel"] as PanelContainer
 	panel.add_theme_stylebox_override("panel", _ui._slot_style(bool(slot.get("is_local", false)), bool(slot.get("is_host", false)), not is_active and not is_open))
 	var index_label: Label = row["index"] as Label
-	index_label.add_theme_color_override("font_color", BannerfallTheme.GOLD if bool(slot.get("is_local", false)) else (BannerfallTheme.BRASS if is_active else BannerfallTheme.DIM))
+	index_label.add_theme_color_override("font_color", WarsOfZurnaTheme.GOLD if bool(slot.get("is_local", false)) else (WarsOfZurnaTheme.BRASS if is_active else WarsOfZurnaTheme.DIM))
 	var name_label: Label = row["name"] as Label
 	name_label.text = String(slot.get("name", "Closed"))
-	var name_color: Color = BannerfallTheme.PARCHMENT
+	var name_color: Color = WarsOfZurnaTheme.PARCHMENT
 	if not is_active:
-		name_color = BannerfallTheme.MUTED if is_open else BannerfallTheme.DIM
+		name_color = WarsOfZurnaTheme.MUTED if is_open else WarsOfZurnaTheme.DIM
 	elif kind == "ai":
 		name_color = Color(0.78, 0.85, 0.98, 1.0)
 	name_label.add_theme_color_override("font_color", name_color)
@@ -513,7 +513,7 @@ func _refresh_slot_row(row: Dictionary, slot: Dictionary) -> void:
 	var badge_text: String = String(slot.get("badge_text", ""))
 	badge.text = badge_text
 	badge.visible = not badge_text.is_empty()
-	badge.add_theme_color_override("font_color", Color(0.69, 0.78, 0.95, 1.0) if badge_text == "AI" else BannerfallTheme.GOLD)
+	badge.add_theme_color_override("font_color", Color(0.69, 0.78, 0.95, 1.0) if badge_text == "AI" else WarsOfZurnaTheme.GOLD)
 	var nation_label: Label = row["nation"] as Label
 	nation_label.text = String(slot.get("nation_name", "Random")) if is_active else ("Open seat" if is_open else "")
 	nation_label.visible = is_active
@@ -523,7 +523,7 @@ func _refresh_slot_row(row: Dictionary, slot: Dictionary) -> void:
 		team_pill.text = String(slot.get("team_label", "Team A"))
 		var team_color: Color = slot.get("team_color", LobbyRosterModel.team_color(1)) as Color
 		team_pill.add_theme_color_override("font_color", team_color.lightened(0.25))
-		var pill_style: StyleBoxFlat = BannerfallTheme.panel_box(Color(team_color.r, team_color.g, team_color.b, 0.16), Color(team_color.r, team_color.g, team_color.b, 0.62), 7)
+		var pill_style: StyleBoxFlat = WarsOfZurnaTheme.panel_box(Color(team_color.r, team_color.g, team_color.b, 0.16), Color(team_color.r, team_color.g, team_color.b, 0.62), 7)
 		pill_style.content_margin_left = 7.0
 		pill_style.content_margin_right = 7.0
 		pill_style.content_margin_top = 1.0
@@ -559,18 +559,18 @@ func _refresh_slot_row(row: Dictionary, slot: Dictionary) -> void:
 func _tone_color(tone: String) -> Color:
 	match tone:
 		"ok":
-			return BannerfallTheme.OK
+			return WarsOfZurnaTheme.OK
 		"warn":
-			return BannerfallTheme.GOLD
+			return WarsOfZurnaTheme.GOLD
 		"error":
-			return BannerfallTheme.ERROR
+			return WarsOfZurnaTheme.ERROR
 		"ai":
 			return Color(0.69, 0.78, 0.95, 1.0)
 		"cream":
-			return BannerfallTheme.CREAM
+			return WarsOfZurnaTheme.CREAM
 		"muted":
-			return BannerfallTheme.MUTED
-	return BannerfallTheme.DIM
+			return WarsOfZurnaTheme.MUTED
+	return WarsOfZurnaTheme.DIM
 
 func _refresh_footer_view() -> void:
 	_ui.refresh_footer(_view, _current_feedback_text(), _current_feedback_color(), bool(_view.get("is_host", false)))
@@ -591,12 +591,12 @@ func _current_feedback_text() -> String:
 
 func _current_feedback_color() -> Color:
 	if not _local_feedback.is_empty():
-		return BannerfallTheme.ERROR if _local_feedback_error else BannerfallTheme.MUTED
+		return WarsOfZurnaTheme.ERROR if _local_feedback_error else WarsOfZurnaTheme.MUTED
 	if not _server_feedback.is_empty():
-		return BannerfallTheme.ERROR if _server_feedback_error else BannerfallTheme.OK
+		return WarsOfZurnaTheme.ERROR if _server_feedback_error else WarsOfZurnaTheme.OK
 	if not _view.is_empty():
 		return _tone_color(String(_view.get("roster_hint_tone", "muted")))
-	return BannerfallTheme.MUTED
+	return WarsOfZurnaTheme.MUTED
 
 func _sync_local_team_context() -> void:
 	if _client == null:

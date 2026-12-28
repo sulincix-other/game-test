@@ -436,7 +436,7 @@ static func _make_label(node_name: String, font_size: int, color: Color) -> Labe
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.clip_text = false
 	label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-	BannerfallTheme.apply_scaled_font(label, font_size)
+	WarsOfZurnaTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 

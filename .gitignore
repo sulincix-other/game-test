@@ -6,10 +6,10 @@
 build/
 dist/
 *.pck
-Bannerfall.x86_64
-BannerfallServer.x86_64
-Bannerfall.exe
-Bannerfall.console.exe
+WarsOfZurna.x86_64
+WarsOfZurnaServer.x86_64
+WarsOfZurna.exe
+Wars of Zurna.console.exe
 *.log
 *.tmp
 

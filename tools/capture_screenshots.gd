@@ -8,8 +8,8 @@ extends SceneTree
 ## Usage (needs a display; exits 0 and prints SCREENSHOTS_SKIPPED when headless):
 ##   DISPLAY=:0 godot --path <project> --script res://tools/capture_screenshots.gd
 ## Optional environment overrides:
-##   BANNERFALL_SHOT_DIR=<absolute output directory>
-##   (default: /tmp/opencode/bannerfall_screens)
+##   WARS_OF_ZURNA_SHOT_DIR=<absolute output directory>
+##   (default: /tmp/opencode/wars_of_zurna_screens)
 ##
 ## Design notes:
 ## - No pixel-diff / golden-image assertions: captures are advisory artifacts
@@ -18,10 +18,10 @@ extends SceneTree
 ##   real settings and progress are never modified.
 ## - Output is written outside res:// so captures are never committed.
 
-const DEFAULT_OUT_DIR: String = "/tmp/opencode/bannerfall_screens"
+const DEFAULT_OUT_DIR: String = "/tmp/opencode/wars_of_zurna_screens"
 const WINDOW_SIZE: Vector2i = Vector2i(1600, 900)
-const SETTINGS_SAVE_OVERRIDE: String = "user://__bannerfall_shots_scratch.cfg"
-const MISSING_SETTINGS_PATH: String = "user://__bannerfall_shots_missing.cfg"
+const SETTINGS_SAVE_OVERRIDE: String = "user://__wars_of_zurna_shots_scratch.cfg"
+const MISSING_SETTINGS_PATH: String = "user://__wars_of_zurna_shots_missing.cfg"
 
 ## Ordered capture list. "frames" is how many process frames to let layout,
 ## tween and animation state settle before grabbing the viewport.
@@ -44,7 +44,7 @@ func _run() -> void:
 		print("SCREENSHOTS_SKIPPED reason=headless (set DISPLAY and rerun without --headless to capture)")
 		quit(0)
 		return
-	var out_dir: String = OS.get_environment("BANNERFALL_SHOT_DIR").strip_edges()
+	var out_dir: String = OS.get_environment("WARS_OF_ZURNA_SHOT_DIR").strip_edges()
 	if out_dir.is_empty():
 		out_dir = DEFAULT_OUT_DIR
 	var dir_error: Error = DirAccess.make_dir_recursive_absolute(out_dir)

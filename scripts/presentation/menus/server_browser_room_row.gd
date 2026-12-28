@@ -13,7 +13,7 @@ const COLOR_MUTED := Color(0.68, 0.73, 0.79, 0.95)
 
 static func build(summary: Dictionary, on_join: Callable) -> Control:
 	var row := PanelContainer.new()
-	row.add_theme_stylebox_override("panel", BannerfallTheme.panel_box(COLOR_CARD, COLOR_BRASS, 8, 1, 4, 3.0))
+	row.add_theme_stylebox_override("panel", WarsOfZurnaTheme.panel_box(COLOR_CARD, COLOR_BRASS, 8, 1, 4, 3.0))
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 16)
 	margin.add_theme_constant_override("margin_top", 8)
@@ -36,7 +36,7 @@ static func build(summary: Dictionary, on_join: Callable) -> Control:
 	var join_button := Button.new()
 	join_button.custom_minimum_size = Vector2(120, 42)
 	join_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	BannerfallTheme.apply_button_role(join_button, &"GhostButton", 17)
+	WarsOfZurnaTheme.apply_button_role(join_button, &"GhostButton", 17)
 	join_button.text = ServerBrowserLobbyActions.room_button_text(summary)
 	join_button.disabled = ServerBrowserLobbyActions.room_button_disabled(summary)
 	if not join_button.disabled and on_join.is_valid():
@@ -50,6 +50,6 @@ static func _label(text: String, font_size: int, color: Color, variation: String
 	label.text = text
 	if not variation.is_empty():
 		label.theme_type_variation = variation
-	BannerfallTheme.apply_scaled_font(label, font_size)
+	WarsOfZurnaTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label

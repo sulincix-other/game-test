@@ -1,6 +1,6 @@
 class_name BaseResource
 extends Resource
-## Root of every authored Bannerfall data resource (units, buildings, techs,
+## Root of every authored Wars of Zurna data resource (units, buildings, techs,
 ## ages, heroes, abilities, relics, weather, events, AI profiles, maps).
 ##
 ## Subclasses keep their domain-specific id field (`unit_id`, `tech_id`, ...)

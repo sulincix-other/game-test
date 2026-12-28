@@ -1,6 +1,6 @@
 # Match-Flow HUD, Territory HUD, Rich Result Overlay and Chat Focus Guard
 
-Presentation-layer match-flow UI for Bannerfall skirmishes. Everything here is
+Presentation-layer match-flow UI for Wars of Zurna skirmishes. Everything here is
 read-only presentation of authoritative world state: no gameplay rule, score,
 timer, ownership or match outcome is computed on the client. The only gameplay
 request added is a validated surrender intent forwarded to the world.

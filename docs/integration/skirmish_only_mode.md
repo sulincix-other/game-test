@@ -17,7 +17,7 @@ repository as internal server/developer tooling behind the CLI/export/tests.
   - `Body` now holds one wide hero card (`SinglePlayerCard`, 1040 px design
     width, centred) with: glyph, kicker `SINGLE-PLAYER  ·  SKIRMISH`, heading
     `Skirmish vs AI`, an `AVAILABLE NOW` gold pill, a rewritten description
-    ending in "Bannerfall currently offers Skirmish mode only.", a divider, a
+    ending in "Wars of Zurna currently offers Skirmish mode only.", a divider, a
     2-column x 3-row feature grid (Economy; Ages and Research; Army and
     Counters; Nations and Heroes; Fog of War and Stances; Test Valley), the
     existing primary gold `SkirmishButton` CTA and a one-line caption.
@@ -36,7 +36,7 @@ repository as internal server/developer tooling behind the CLI/export/tests.
     (`BuildInfo.is_dedicated_server_build()`), `SCENE_DEDICATED_SERVER` and
     the launch-arg error status path.
 - `scripts/presentation/ui/help_content_sections.gd`: added an Onboarding row
-  "Game modes / Skirmish only" stating Bannerfall currently offers Skirmish vs
+  "Game modes / Skirmish only" stating Wars of Zurna currently offers Skirmish vs
   AI as its only game mode and that the main menu opens nation select and then
   a local match against the AI.
 - `README.md`: status banner, main-menu overview, dedicated-server bullet,

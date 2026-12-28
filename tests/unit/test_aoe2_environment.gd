@@ -2,7 +2,7 @@ extends "res://tests/framework/test_case.gd"
 ## AoE2-inspired environment pass checks: clustered ground dressing and soil
 ## patches, layered lake shallows / foam / rock outcrops, dark edge forest wall,
 ## readable resource clusters, determinism, node budgets and fog-managed
-## container placement. Style stays Bannerfall low-poly (no AoE2 assets).
+## container placement. Style stays Wars of Zurna low-poly (no AoE2 assets).
 
 const MAP_SCENE_PATH: String = "res://scenes/maps/test_valley.tscn"
 const MAP_RESOURCE_PATH: String = "res://data/maps/test_valley.tres"

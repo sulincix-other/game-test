@@ -1,4 +1,4 @@
-# Bannerfall — Feature Addition Research (2026-12-29)
+# Wars of Zurna — Feature Addition Research (2026-12-29)
 
 User request (TR): "bu oyuna neler eklenebilir veya neler eklense güzel olur araştır ve ekle. oyunun
 dengesini veya yapısal bütünlüğünü bozma veya tekrara düşme."
@@ -23,7 +23,7 @@ dengesini veya yapısal bütünlüğünü bozma veya tekrara düşme."
 1. Fills the lowest-scoring categories first (Accessibility 68, Controls 78, AI 79, Onboarding 84).
 2. Adds a distinct *layer* of play/usability, not another near-duplicate unit/building.
 3. Zero or controlled balance impact; server-authoritative and testable; works on the shared HUD.
-4. Coherent with Bannerfall's hybrid RTS + hero-action + low-poly golden-hour identity.
+4. Coherent with Wars of Zurna's hybrid RTS + hero-action + low-poly golden-hour identity.
 
 ## Implemented / in-flight additions from this research
 

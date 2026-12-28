@@ -1,4 +1,4 @@
-# Bannerfall — Next To-Do List (40-category rubric, Rev 67)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 67)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·

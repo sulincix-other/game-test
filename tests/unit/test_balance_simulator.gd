@@ -168,7 +168,7 @@ func test_real_data_simulation_report_and_markdown() -> void:
 		assert_true(row.has("dps_per_cost") and row.has("ehp_per_cost") and row.has("composite_index"))
 	assert_true(seen_ids.has("unit.swordsman"), "known unit present in report")
 	var markdown: String = simulator.call("build_markdown", report)
-	assert_true(markdown.contains("# Bannerfall — Balance Report"), "markdown title")
+	assert_true(markdown.contains("# Wars of Zurna — Balance Report"), "markdown title")
 	assert_true(markdown.contains("unit.swordsman"), "unit table lists units")
 	assert_true(markdown.contains("## Method") and markdown.contains("## Outliers") and markdown.contains("## Per-role medians"))
 	var file: FileAccess = FileAccess.open(output_path, FileAccess.READ)

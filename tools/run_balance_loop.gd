@@ -1,5 +1,5 @@
 extends SceneTree
-## Headless entry point for the Bannerfall cyclical balance loop (full AI matches).
+## Headless entry point for the Wars of Zurna cyclical balance loop (full AI matches).
 ##
 ## Usage:
 ##   godot --headless --path . --script res://tools/run_balance_loop.gd

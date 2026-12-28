@@ -1,6 +1,6 @@
 class_name AmbienceDirector
 extends Node
-## Procedural environmental ambience beds for Bannerfall matches: wind with
+## Procedural environmental ambience beds for Wars of Zurna matches: wind with
 ## birdsong, water/waves and campfire crackle.
 ##
 ## Every bed is synthesized in memory (seamless circular loops, deterministic

@@ -32,7 +32,7 @@ func _build() -> void:
 	if _built or not is_node_ready():
 		return
 	_built = true
-	theme = BannerfallTheme.get_theme()
+	theme = WarsOfZurnaTheme.get_theme()
 	if not theme.changed.is_connected(_on_theme_changed):
 		theme.changed.connect(_on_theme_changed)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -43,7 +43,7 @@ func _build() -> void:
 	_reason_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_reason_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_reason_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	BannerfallTheme.apply_scaled_font(_reason_label, 15)
+	WarsOfZurnaTheme.apply_scaled_font(_reason_label, 15)
 	_reason_label.add_theme_color_override("font_color", COLOR_REASON)
 	add_child(_reason_label)
 	_winner_label = Label.new()
@@ -52,7 +52,7 @@ func _build() -> void:
 	_winner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_winner_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_winner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	BannerfallTheme.apply_scaled_font(_winner_label, 13)
+	WarsOfZurnaTheme.apply_scaled_font(_winner_label, 13)
 	_winner_label.add_theme_color_override("font_color", COLOR_TEXT)
 	add_child(_winner_label)
 	_meta_label = Label.new()
@@ -61,7 +61,7 @@ func _build() -> void:
 	_meta_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_meta_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_meta_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	BannerfallTheme.apply_scaled_font(_meta_label, 12)
+	WarsOfZurnaTheme.apply_scaled_font(_meta_label, 12)
 	_meta_label.add_theme_color_override("font_color", COLOR_MUTED)
 	add_child(_meta_label)
 	_stats_box = PanelContainer.new()
@@ -95,14 +95,14 @@ func _build() -> void:
 	_rematch_button.name = "RematchButton"
 	_rematch_button.text = MatchResultModel.REMATCH_LABEL
 	_rematch_button.custom_minimum_size = Vector2(170.0, 42.0)
-	BannerfallTheme.apply_button_role(_rematch_button, &"PrimaryButton", 16)
+	WarsOfZurnaTheme.apply_button_role(_rematch_button, &"PrimaryButton", 16)
 	_rematch_button.pressed.connect(_on_rematch_pressed)
 	buttons.add_child(_rematch_button)
 	_return_button = Button.new()
 	_return_button.name = "ReturnToMenuButton"
 	_return_button.text = MatchResultModel.MENU_LABEL
 	_return_button.custom_minimum_size = Vector2(170.0, 42.0)
-	BannerfallTheme.apply_button_role(_return_button, &"GhostButton", 15)
+	WarsOfZurnaTheme.apply_button_role(_return_button, &"GhostButton", 15)
 	_return_button.pressed.connect(_on_return_pressed)
 	buttons.add_child(_return_button)
 	_controller_hint = Label.new()
@@ -111,7 +111,7 @@ func _build() -> void:
 	_controller_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_controller_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_controller_hint.add_theme_color_override("font_color", Color(0.93, 0.86, 0.68, 0.95))
-	BannerfallTheme.apply_scaled_font(_controller_hint, 12)
+	WarsOfZurnaTheme.apply_scaled_font(_controller_hint, 12)
 	_controller_hint.visible = false
 	add_child(_controller_hint)
 	_rematch_button.focus_neighbor_right = _rematch_button.get_path_to(_return_button)
@@ -154,7 +154,7 @@ func _on_visibility_changed() -> void:
 
 
 func _on_theme_changed() -> void:
-	BannerfallTheme.refresh_scaled_fonts(self)
+	WarsOfZurnaTheme.refresh_scaled_fonts(self)
 
 
 ## Applies a view built by [MatchResultModel.build_view].
@@ -180,7 +180,7 @@ func apply_view(view: Dictionary) -> void:
 				_rows.append((raw_row as Dictionary).duplicate(true))
 				_add_stat_row(raw_row as Dictionary)
 	_stats_box.visible = not _rows.is_empty()
-	BannerfallTheme.refresh_scaled_fonts(self)
+	WarsOfZurnaTheme.refresh_scaled_fonts(self)
 	visible = true
 	_request_result_focus.call_deferred()
 
@@ -192,7 +192,7 @@ func _add_stat_row(row: Dictionary) -> void:
 	label.text = str(row.get("label", key))
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	BannerfallTheme.apply_scaled_font(label, 13)
+	WarsOfZurnaTheme.apply_scaled_font(label, 13)
 	label.add_theme_color_override("font_color", COLOR_MUTED)
 	_stats_grid.add_child(label)
 	var value := Label.new()
@@ -200,7 +200,7 @@ func _add_stat_row(row: Dictionary) -> void:
 	value.text = str(row.get("value", MatchResultModel.UNAVAILABLE))
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	BannerfallTheme.apply_scaled_font(value, 13)
+	WarsOfZurnaTheme.apply_scaled_font(value, 13)
 	value.add_theme_color_override("font_color", COLOR_TEXT)
 	_stats_grid.add_child(value)
 	_stat_labels[key] = value

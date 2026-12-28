@@ -62,8 +62,8 @@ var _refs_ready: bool = false
 
 
 func _ready() -> void:
-	theme = BannerfallTheme.get_theme()
-	BannerfallTheme.bind_text_size_refresh(self)
+	theme = WarsOfZurnaTheme.get_theme()
+	WarsOfZurnaTheme.bind_text_size_refresh(self)
 	_ensure_refs()
 	var menu_music := MenuMusicController.new()
 	menu_music.name = MenuMusicController.NODE_NAME
@@ -780,7 +780,7 @@ func _make_label(text: String, font_size: int, color: Color, variation: StringNa
 	if not variation.is_empty():
 		label.theme_type_variation = variation
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	BannerfallTheme.apply_scaled_font(label, font_size)
+	WarsOfZurnaTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 

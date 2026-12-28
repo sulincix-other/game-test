@@ -23,7 +23,7 @@ var _conflict_action: StringName = &""
 
 
 ## Builds (or rebuilds, freeing any previous layer) the capture dialog inside
-## [param host] using the current [BannerfallTheme] text scale. Cancels any
+## [param host] using the current [WarsOfZurnaTheme] text scale. Cancels any
 ## active capture.
 func build(host: Control) -> void:
 	_cancel_silently()
@@ -57,10 +57,10 @@ func build(host: Control) -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_panel = PanelContainer.new()
 	_panel.name = "CapturePanel"
-	_panel.custom_minimum_size = Vector2(BannerfallTheme.scale_size(440.0), 0.0)
+	_panel.custom_minimum_size = Vector2(WarsOfZurnaTheme.scale_size(440.0), 0.0)
 	_panel.add_theme_stylebox_override(
 		"panel",
-		BannerfallTheme.panel_box(
+		WarsOfZurnaTheme.panel_box(
 			Color(0.058, 0.075, 0.102, 0.99), Color(0.82, 0.69, 0.43, 0.92), 10, 1, 20, 6.0
 		)
 	)
@@ -80,22 +80,22 @@ func build(host: Control) -> void:
 	_title_label.name = "CaptureTitleLabel"
 	_title_label.theme_type_variation = &"CardTitleLabel"
 	_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_title_label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(18))
+	_title_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(18))
 	column.add_child(_title_label)
 	_prompt_label = Label.new()
 	_prompt_label.name = "CapturePromptLabel"
 	_prompt_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_prompt_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_prompt_label.add_theme_color_override("font_color", Color(0.89, 0.9, 0.88, 0.97))
-	_prompt_label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(14))
+	_prompt_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(14))
 	column.add_child(_prompt_label)
 	_status_label = Label.new()
 	_status_label.name = "CaptureStatusLabel"
 	_status_label.visible = false
 	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status_label.add_theme_color_override("font_color", BannerfallTheme.ERROR)
-	_status_label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(13))
+	_status_label.add_theme_color_override("font_color", WarsOfZurnaTheme.ERROR)
+	_status_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(13))
 	column.add_child(_status_label)
 	var buttons := HBoxContainer.new()
 	buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -107,14 +107,14 @@ func build(host: Control) -> void:
 	_swap_button.text = "Swap binding"
 	_swap_button.visible = false
 	_swap_button.focus_mode = Control.FOCUS_ALL
-	BannerfallTheme.apply_button_role(_swap_button, &"GhostButton", 13)
+	WarsOfZurnaTheme.apply_button_role(_swap_button, &"GhostButton", 13)
 	_swap_button.pressed.connect(_on_swap_pressed)
 	buttons.add_child(_swap_button)
 	_cancel_button = Button.new()
 	_cancel_button.name = "CaptureCancelButton"
 	_cancel_button.text = "Cancel"
 	_cancel_button.focus_mode = Control.FOCUS_ALL
-	BannerfallTheme.apply_button_role(_cancel_button, &"PrimaryButton", 13)
+	WarsOfZurnaTheme.apply_button_role(_cancel_button, &"PrimaryButton", 13)
 	_cancel_button.pressed.connect(_on_cancel_pressed)
 	buttons.add_child(_cancel_button)
 

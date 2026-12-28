@@ -167,7 +167,7 @@ screenshot re-shows it after the gesture to document its layout).
   haptic feedback, left-handed layout option, localization of the hint text
   (English like the rest of the HUD), dynamic font-size refresh of the hint if
   the text-size setting changes mid-match (it reads
-  `BannerfallTheme.scale_font_size(16)` when built).
+  `WarsOfZurnaTheme.scale_font_size(16)` when built).
 
 ## Limitations and edge cases
 

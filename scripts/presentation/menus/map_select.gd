@@ -78,8 +78,8 @@ var _entrance_tween: Tween = null
 
 
 func _ready() -> void:
-	theme = BannerfallTheme.get_theme()
-	BannerfallTheme.bind_text_size_refresh(self)
+	theme = WarsOfZurnaTheme.get_theme()
+	WarsOfZurnaTheme.bind_text_size_refresh(self)
 	_ensure_refs()
 	if not _refs_ready:
 		return
@@ -878,23 +878,23 @@ func _apply_hero_button_style(selected: bool) -> void:
 	var pressed_bg := Color(0.12, 0.22, 0.15, 1.0) if selected else Color(0.64, 0.5, 0.26, 1.0)
 	var font_color := Color(0.87, 0.95, 0.83, 1.0) if selected else Color(0.07, 0.09, 0.12, 1.0)
 	var font_hover := Color(0.94, 0.99, 0.92, 1.0) if selected else Color(0.05, 0.07, 0.1, 1.0)
-	_hero_select_button.add_theme_stylebox_override("normal", BannerfallTheme.button_box(normal_bg, normal_border, 8, 22.0, 9.0, 2, 6))
-	_hero_select_button.add_theme_stylebox_override("hover", BannerfallTheme.button_box(hover_bg, hover_border, 8, 22.0, 9.0, 2, 10))
-	_hero_select_button.add_theme_stylebox_override("pressed", BannerfallTheme.button_box(pressed_bg, normal_border, 8, 22.0, 9.0, 1, 0))
-	_hero_select_button.add_theme_stylebox_override("focus", BannerfallTheme.outline_box(BannerfallTheme.FOCUS, 10, 2, 2.0))
+	_hero_select_button.add_theme_stylebox_override("normal", WarsOfZurnaTheme.button_box(normal_bg, normal_border, 8, 22.0, 9.0, 2, 6))
+	_hero_select_button.add_theme_stylebox_override("hover", WarsOfZurnaTheme.button_box(hover_bg, hover_border, 8, 22.0, 9.0, 2, 10))
+	_hero_select_button.add_theme_stylebox_override("pressed", WarsOfZurnaTheme.button_box(pressed_bg, normal_border, 8, 22.0, 9.0, 1, 0))
+	_hero_select_button.add_theme_stylebox_override("focus", WarsOfZurnaTheme.outline_box(WarsOfZurnaTheme.FOCUS, 10, 2, 2.0))
 	_hero_select_button.add_theme_color_override("font_color", font_color)
 	_hero_select_button.add_theme_color_override("font_hover_color", font_hover)
 	_hero_select_button.add_theme_color_override("font_pressed_color", font_color)
 	_hero_select_button.add_theme_color_override("font_focus_color", font_hover)
-	_hero_select_button.add_theme_font_override("font", BannerfallTheme.font(&"button"))
-	BannerfallTheme.apply_scaled_font(_hero_select_button, 17)
+	_hero_select_button.add_theme_font_override("font", WarsOfZurnaTheme.font(&"button"))
+	WarsOfZurnaTheme.apply_scaled_font(_hero_select_button, 17)
 
 
 func _make_label(text: String, font_size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	BannerfallTheme.apply_scaled_font(label, font_size)
+	WarsOfZurnaTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 

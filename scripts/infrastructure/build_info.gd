@@ -3,19 +3,19 @@ extends RefCounted
 ## Read-only build and version metadata for the menu, logs and release smoke.
 ##
 ## Version comes from ProjectSettings `application/config/version`; the build
-## label comes from `bannerfall/build_label` when set and otherwise falls back
+## label comes from `wars_of_zurna/build_label` when set and otherwise falls back
 ## to [constant BUILD_LABEL]. The commit is resolved from the
-## `BANNERFALL_BUILD_COMMIT` environment override (set by `tools/export_*.sh`)
+## `WARS_OF_ZURNA_BUILD_COMMIT` environment override (set by `tools/export_*.sh`)
 ## or `git rev-parse --short HEAD` when a `.git` directory sits next to the
 ## project. Exported builds without either report [constant COMMIT_FALLBACK].
 ## Nothing here mutates state, touches the scene tree or depends on presentation.
 
 const VERSION_SETTING: String = "application/config/version"
-const BUILD_LABEL_SETTING: String = "bannerfall/build_label"
+const BUILD_LABEL_SETTING: String = "wars_of_zurna/build_label"
 const VERSION_FALLBACK: String = "0.0.0"
 const BUILD_LABEL: String = "release"
 const COMMIT_FALLBACK: String = "dev"
-const COMMIT_ENV: String = "BANNERFALL_BUILD_COMMIT"
+const COMMIT_ENV: String = "WARS_OF_ZURNA_BUILD_COMMIT"
 const DEDICATED_SERVER_FEATURE: String = "dedicated_server"
 const MAX_COMMIT_LENGTH: int = 40
 
@@ -40,7 +40,7 @@ static func godot_version() -> String:
 	return str(Engine.get_version_info().get("string", "unknown"))
 
 
-## Short git commit (or `BANNERFALL_BUILD_COMMIT` override), "dev" without git.
+## Short git commit (or `WARS_OF_ZURNA_BUILD_COMMIT` override), "dev" without git.
 static func commit_short() -> String:
 	if _commit_resolved:
 		return _commit_cache
@@ -65,9 +65,9 @@ static func menu_version_text() -> String:
 
 
 ## One-line stamp for logs and release smoke, e.g.
-## "Bannerfall v1.0.0 (release) | Godot 4.8.stable.official.6b1d9928d | commit dev".
+## "Wars of Zurna v1.0.0 (release) | Godot 4.8.stable.official.6b1d9928d | commit dev".
 static func summary() -> String:
-	return "Bannerfall v%s (%s) | Godot %s | commit %s" % [
+	return "Wars of Zurna v%s (%s) | Godot %s | commit %s" % [
 		version(), build_label(), godot_version(), commit_short(),
 	]
 

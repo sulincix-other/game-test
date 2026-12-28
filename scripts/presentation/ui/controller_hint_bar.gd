@@ -71,7 +71,7 @@ static func reset_device_memory() -> void:
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	theme = BannerfallTheme.get_theme()
+	theme = WarsOfZurnaTheme.get_theme()
 	if not theme.changed.is_connected(_rebuild_row_from_text):
 		theme.changed.connect(_rebuild_row_from_text)
 	_build()
@@ -139,9 +139,9 @@ func _build() -> void:
 	_bar = PanelContainer.new()
 	_bar.name = "Bar"
 	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style: StyleBoxFlat = BannerfallTheme.panel_box(
+	var style: StyleBoxFlat = WarsOfZurnaTheme.panel_box(
 		Color(0.035, 0.048, 0.068, 0.92),
-		Color(BannerfallTheme.BRASS.r, BannerfallTheme.BRASS.g, BannerfallTheme.BRASS.b, 0.65),
+		Color(WarsOfZurnaTheme.BRASS.r, WarsOfZurnaTheme.BRASS.g, WarsOfZurnaTheme.BRASS.b, 0.65),
 		16, 1, 6, 2.0
 	)
 	style.content_margin_left = 14.0
@@ -174,8 +174,8 @@ func _rebuild_row_from_text() -> void:
 		var label := Label.new()
 		label.text = token
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		label.add_theme_font_override("font", BannerfallTheme.font(&"strong"))
-		label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(13))
+		label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
+		label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(13))
 		label.add_theme_color_override("font_color", Color(0.96, 0.90, 0.76, 1.0))
 		_row.add_child(label)
 

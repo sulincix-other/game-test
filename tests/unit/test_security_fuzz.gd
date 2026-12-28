@@ -1,5 +1,5 @@
 extends "res://tests/framework/test_case.gd"
-## Deterministic negative/fuzz corpus for Bannerfall's security validation
+## Deterministic negative/fuzz corpus for Wars of Zurna's security validation
 ## surfaces: wire decoder, snapshot codecs, bridge sanitizers, chat/name/room
 ## sanitizers, reconnect tokens/pause state, rate-limit categories, server
 ## config and transport guards. Every case asserts strict rejection or a

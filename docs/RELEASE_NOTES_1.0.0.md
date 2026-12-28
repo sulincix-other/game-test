@@ -1,10 +1,10 @@
-# Bannerfall 1.0.0 — Release Notes
+# Wars of Zurna 1.0.0 — Release Notes
 
 **Release date:** 2026-12-31 · **Version:** `1.0.0` (SemVer, build label `release`, menu stamp `RELEASE  ·  v1.0.0`) · **Committed baseline:** `b9aa354` (scorecard Rev 67, 92.8/100; no git tag created yet — recommended tag `v1.0.0`) · **Engine:** Godot 4.8 stable (`4.8.stable.official.6b1d9928d`).
 
-## What Bannerfall 1.0.0 is
+## What Wars of Zurna 1.0.0 is
 
-Bannerfall is a competitive hybrid **RTS + hero action** game: build a settlement from a minimal Town Center foothold, gather and manage an economy, raise counter-based armies, capture territory sites, and directly control a nation hero in third-person hero mode. It is a Skirmish-only product built with typed GDScript, low-poly medieval-fantasy procedural art/audio (126 procedural model keys, 43-cue synthesized audio) and no third-party assets/addons.
+Wars of Zurna is a competitive hybrid **RTS + hero action** game: build a settlement from a minimal Town Center foothold, gather and manage an economy, raise counter-based armies, capture territory sites, and directly control a nation hero in third-person hero mode. It is a Skirmish-only product built with typed GDScript, low-poly medieval-fantasy procedural art/audio (126 procedural model keys, 43-cue synthesized audio) and no third-party assets/addons.
 
 ## Modes
 
@@ -31,9 +31,9 @@ Camera WASD/edge/middle-drag/wheel/Q-E; select LMB/drag/Shift; command RMB; stop
 
 - **Engine/runtime:** Godot 4.8 stable (Linux test binary `Godot_v4.8-stable_linux.x86_64`), GL Compatibility renderer, 1600×900 base viewport, 30 Hz physics. Exported builds need no installed Godot.
 - **Linux x86_64 client + dedicated server — primary target:** export presets and scripts provided; clean-clone export/checksum/packaged headless smoke (menu 45 frames, skirmish 180 frames, dedicated ready-file/ENet bind/alive) **PASSED historically at `5aa0160` (2026-12-28)**; **not re-exported/re-smoked at 1.0.0 baseline `b9aa354`** in this release-docs pass — rerun `docs/RELEASE_CHECKLIST.md` before tagging.
-- **Windows x86_64 client — unsigned portable export, runtime-unverified:** `build/Bannerfall.exe` exports with the official 4.8 template (embedded PCK, `application/modify_resources=false` so icon/version metadata is not embedded), but **runtime smoke is NOT run locally** (no Wine/Windows host); the advisory `windows-smoke` CI job is untested/no hosted pass recorded. Treat Windows as an exported preview, not verified.
+- **Windows x86_64 client — unsigned portable export, runtime-unverified:** `build/WarsOfZurna.exe` exports with the official 4.8 template (embedded PCK, `application/modify_resources=false` so icon/version metadata is not embedded), but **runtime smoke is NOT run locally** (no Wine/Windows host); the advisory `windows-smoke` CI job is untested/no hosted pass recorded. Treat Windows as an exported preview, not verified.
 - **macOS / consoles:** out of scope for 1.0.0 (no presets/builds/signing/certification).
-- **Distribution:** unsigned portable 1.0.0 release bundle — standalone binaries (`Bannerfall.x86_64`, `BannerfallServer.x86_64`, `Bannerfall.exe`) + `SHA256SUMS` + `BUILD_INFO.txt`; **no installer, code signing/Authenticode, notarization, auto-updater, crash reporter or storefront publishing** (deliberate 1.0.0 decision, post-1.0 roadmap in `docs/RELEASE_ARTIFACTS.md` §4). Release manifest defaults to `version: 1.0.0`, `build_label: release`, note `unsigned portable release build; Windows runtime smoke is not run on Linux.` Exported binaries report commit `dev` unless `BANNERFALL_BUILD_COMMIT` is set at runtime. Tags are not created in repo (`v1.0.0` recommended owner action).
+- **Distribution:** unsigned portable 1.0.0 release bundle — standalone binaries (`WarsOfZurna.x86_64`, `WarsOfZurnaServer.x86_64`, `WarsOfZurna.exe`) + `SHA256SUMS` + `BUILD_INFO.txt`; **no installer, code signing/Authenticode, notarization, auto-updater, crash reporter or storefront publishing** (deliberate 1.0.0 decision, post-1.0 roadmap in `docs/RELEASE_ARTIFACTS.md` §4). Release manifest defaults to `version: 1.0.0`, `build_label: release`, note `unsigned portable release build; Windows runtime smoke is not run on Linux.` Exported binaries report commit `dev` unless `WARS_OF_ZURNA_BUILD_COMMIT` is set at runtime. Tags are not created in repo (`v1.0.0` recommended owner action).
 
 ## Known limitations & product boundaries
 

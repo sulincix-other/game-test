@@ -1,6 +1,6 @@
 class_name NationDefinition
 extends ContentResource
-## Authored, immutable-during-match definition of a playable Bannerfall nation.
+## Authored, immutable-during-match definition of a playable Wars of Zurna nation.
 ##
 ## A nation declares its identity (name, motto, palette, described strengths and
 ## weaknesses), the unique units/buildings it owns and the age each becomes

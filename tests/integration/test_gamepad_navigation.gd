@@ -228,7 +228,7 @@ func test_settings_overlay_joypad_tabs_toggles_sliders_and_text_rebuild() -> voi
 		assert_true(rebuilt != null and rebuilt != choice, "rows rebuilt for large text")
 		assert_eq(_focus(overlay), rebuilt, "focus stays on the rebuilt text-size choice")
 		if rebuilt != null:
-			assert_eq(rebuilt.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(13), "rebuilt choice font scaled")
+			assert_eq(rebuilt.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(13), "rebuilt choice font scaled")
 		await _push_joy(JOY_BUTTON_DPAD_LEFT)
 		await _frames(2)
 		assert_eq(int(GameSettings.get_value(&"text_size")), GameSettings.TEXT_SIZE_NORMAL, "D-pad left restores normal text size")

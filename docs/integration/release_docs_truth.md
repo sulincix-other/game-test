@@ -18,7 +18,7 @@ Baseline note: the lead's Wave A launch commit `f7dad3a` landed while this task 
 | Territory | `data/territory/{crossroads,river_ford,old_watch}.tres` (3); `territory_victory.md` updated note: no time limit, 0.0 sentinel, score target + tie sudden death + TC/elimination precedence |
 | Multiplayer | Main menu Multiplayer → `ServerBrowser` (`Create Skirmish Room` + `Create Room`/join) → `SkirmishLobby` (8-slot, host settings, chat, ready/start) → `network_skirmish_match.tscn`; `RoomRosterSupport.OPTION_DEFAULTS`: starting_age outpost, fog false, heroes false, territory false, score_target 600, time limit 0.0; `network_match.md`: shared `SkirmishHud` scene/script + parity test; `main_menu_multiplayer.md`: Multiplayer button; skirmish rooms 2–8 seats + legacy duel rooms |
 | Server config | `DedicatedServerConfig`: `--port` (1024–65535 default 7000), `--max-rooms` (1–64 default 16), `--max-players`/`--max-players-per-room` (2–8 default 8), `--server-name`, `--ready-file`, `--reconnect-timeout` (default 60, 5–300 s), `--verbose`; max_clients log observed 32 for max_rooms=2 |
-| Export/release | `export_presets.cfg`: `Linux Client` → build/Bannerfall.x86_64, `Windows Client` → build/Bannerfall.exe, `Linux Dedicated Server` → build/BannerfallServer.x86_64; `application/modify_resources=false`; Windows file/product version `0.1.0.0`; templates `~/.local/share/godot/export_templates/4.8.stable` installed (4.1.3 also present); build artifacts present: Bannerfall.x86_64 80,803,080 B, BannerfallServer.x86_64 80,803,160 B, Bannerfall.exe 109,298,200 B, Bannerfall.pck 4,753,596 B |
+| Export/release | `export_presets.cfg`: `Linux Client` → build/WarsOfZurna.x86_64, `Windows Client` → build/WarsOfZurna.exe, `Linux Dedicated Server` → build/WarsOfZurnaServer.x86_64; `application/modify_resources=false`; Windows file/product version `0.1.0.0`; templates `~/.local/share/godot/export_templates/4.8.stable` installed (4.1.3 also present); build artifacts present: WarsOfZurna.x86_64 80,803,080 B, WarsOfZurnaServer.x86_64 80,803,160 B, WarsOfZurna.exe 109,298,200 B, WarsOfZurna.pck 4,753,596 B |
 | CI | No `.github/` directory at baseline → no automated CI workflow; TEST-CI owns it. Release docs recommend stages/artifacts, do not claim CI exists |
 | Assets | `assets/ui/cursors/` has 9 self-authored SVGs + `.import`; no third-party assets/addons; procedural models/galleries incl. 125-model catalogue |
 | Stale lines found | README: 34 buildings, Campfire victory/training, 14 keys, 26 actions, "Online Rooms card removed / internal tooling only / Multiplayer not linked", stale in-progress list; GAME_DESIGN: 36 buildings, Online Rooms main menu, 2–4 players not playable, 1v1 duel only, no timer/territory, heroes only in duels, 183 resources, old control status; TECHNICAL_DESIGN: 26 actions/14 keys, 213 scripts/18 scenes/180 tres, "skirmish multiplayer not implemented", "no dedicated-server export preset / no interest management"; NETWORKING: "skirmish not implemented", "no dedicated-server export preset", "no interest management", Online Rooms only; TESTING: 174 scripts, 14 keys, 168 suites, stale manual checklist (Online Rooms/Campfire), stale "not available"; RELEASE: "no packaged skirmish multiplayer", old smoke warning/skirmish warning count, missing versioning/checklist/platform/signing details |
@@ -60,23 +60,23 @@ README quick-start correctness: the clean-checkout block in `README.md` ("Quick 
 Command: `SMOKE_REBUILD=0 timeout 120 tools/release_smoke.sh` (run from `/home/a/test/game`; artifacts in git-ignored `build/` from 02:55 warm export; header detected `v0.1.0, commit f7dad3a`, Godot `4.8.stable.official.6b1d9928d`, templates `/home/a/.local/share/godot/export_templates/4.8.stable`):
 
 ```text
-[INFO] SMOKE_REBUILD=0: reusing existing build/Bannerfall.x86_64 and build/BannerfallServer.x86_64
+[INFO] SMOKE_REBUILD=0: reusing existing build/WarsOfZurna.x86_64 and build/WarsOfZurnaServer.x86_64
 == Smoke: exported Linux client ==
 [PASS] exported client main menu (exit 0, 45 frames, 0 errors, 1 warning line(s))
 [PASS] exported client skirmish (exit 0, 180 frames, 0 errors, 1 warning line(s))
 == Smoke: exported Linux dedicated server ==
 [PASS] exported dedicated server (ready 'ready port=46357 max_rooms=2' on port 46357, process alive until stopped, 0 errors)
-[INFO] build/Bannerfall.exe present (105M); Windows binaries are not executed on this Linux host.
+[INFO] build/WarsOfZurna.exe present (105M); Windows binaries are not executed on this Linux host.
 Artifacts in build/:
-  build/Bannerfall.x86_64 (78M, 80803080 bytes)
-  build/BannerfallServer.x86_64 (78M, 80803160 bytes)
-  build/Bannerfall.exe (105M, 109298200 bytes)
-  build/Bannerfall.pck (4.6M, 4753596 bytes)
+  build/WarsOfZurna.x86_64 (78M, 80803080 bytes)
+  build/WarsOfZurnaServer.x86_64 (78M, 80803160 bytes)
+  build/WarsOfZurna.exe (105M, 109298200 bytes)
+  build/WarsOfZurna.pck (4.6M, 4753596 bytes)
 RELEASE SMOKE PASSED: exported Linux client (menu + skirmish) and exported dedicated server are clean.
 smoke_rc=0
 ```
 
-Notes: (1) smoke reuses existing artifacts (`SMOKE_REBUILD=0`) that were exported before HEAD `f7dad3a`; commits after 02:55 touched docs/tests/AGENTS/checklist/scorecard only (runtime code unchanged since the smoke-tested build per `git log`), but a release gate must re-export with full `tools/release_smoke.sh`. (2) Observed skirmish boot now logs 1 warning line (the known 2-ObjectDB exit warning) whereas `release_export.md` recorded 0 warnings on skirmish; both are warnings, not failures — docs updated. (3) Server log has 0 errors (`queue_free` fix effective since `cebb863`). (4) `build/Bannerfall.exe` is present but never executed on Linux (no Wine).
+Notes: (1) smoke reuses existing artifacts (`SMOKE_REBUILD=0`) that were exported before HEAD `f7dad3a`; commits after 02:55 touched docs/tests/AGENTS/checklist/scorecard only (runtime code unchanged since the smoke-tested build per `git log`), but a release gate must re-export with full `tools/release_smoke.sh`. (2) Observed skirmish boot now logs 1 warning line (the known 2-ObjectDB exit warning) whereas `release_export.md` recorded 0 warnings on skirmish; both are warnings, not failures — docs updated. (3) Server log has 0 errors (`queue_free` fix effective since `cebb863`). (4) `build/WarsOfZurna.exe` is present but never executed on Linux (no Wine).
 
 ## 5. Targeted doc verification
 

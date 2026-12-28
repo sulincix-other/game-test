@@ -1,6 +1,6 @@
 # Fictional Nations
 
-Bannerfall ships four fictional nations. Each has data-driven economic, military and construction traits plus one unique building and two unique units. Nation outcomes are decided at match setup only; the simulation itself stays server-authoritative.
+Wars of Zurna ships four fictional nations. Each has data-driven economic, military and construction traits plus one unique building and two unique units. Nation outcomes are decided at match setup only; the simulation itself stays server-authoritative.
 
 The authoritative contract is `docs/NATIONS_CONTRACT.md`. Lead-facing follow-ups (HUD pass 3c, `skirmish_match.gd` wiring) are tracked in `docs/integration/nations.md`.
 

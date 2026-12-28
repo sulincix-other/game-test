@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Release smoke test for Bannerfall.
+# Release smoke test for Wars of Zurna.
 #
 # Full path (matching Godot export templates installed):
-#   1. imports the project, exports build/Bannerfall.x86_64 and build/BannerfallServer.x86_64
+#   1. imports the project, exports build/WarsOfZurna.x86_64 and build/WarsOfZurnaServer.x86_64
 #      (set SMOKE_REBUILD=0 to reuse existing artifacts),
 #   2. boots the exported Linux client headless into the main menu (--quit-after 45),
 #   3. boots it into a skirmish (--quit-after 180 -- --skirmish --nation=aurelith --enemy-nation=ironvale),
@@ -36,9 +36,9 @@ TMP_DIR="$LOG_DIR/smoke_tmp"
 rm -rf "$TMP_DIR"
 mkdir -p "$TMP_DIR"
 
-CLIENT_BIN="$BUILD_DIR/Bannerfall.x86_64"
-SERVER_BIN="$BUILD_DIR/BannerfallServer.x86_64"
-CLIENT_PCK="$BUILD_DIR/Bannerfall.pck"
+CLIENT_BIN="$BUILD_DIR/WarsOfZurna.x86_64"
+SERVER_BIN="$BUILD_DIR/WarsOfZurnaServer.x86_64"
+CLIENT_PCK="$BUILD_DIR/WarsOfZurna.pck"
 FAILURES=0
 SERVER_PID=""
 
@@ -173,7 +173,7 @@ smoke_dedicated_server() {
 print_artifact_summary() {
 	bf_log "Artifacts in build/:"
 	local rel=""
-	for rel in build/Bannerfall.x86_64 build/BannerfallServer.x86_64 build/Bannerfall.exe build/Bannerfall.pck; do
+	for rel in build/WarsOfZurna.x86_64 build/WarsOfZurnaServer.x86_64 build/WarsOfZurna.exe build/WarsOfZurna.pck; do
 		if [ -s "$PROJECT_DIR/$rel" ]; then
 			bf_print_artifact "$rel" | sed 's/^OK artifact: /  /'
 		fi
@@ -188,7 +188,7 @@ run_fallback_smoke() {
 		smoke_fail "headless import failed"
 		return 1
 	fi
-	if bf_export_pack "Linux Client" "build/Bannerfall.pck" "pck_client"; then
+	if bf_export_pack "Linux Client" "build/WarsOfZurna.pck" "pck_client"; then
 		BOOT_CMD=("$GODOT_BIN" --main-pack "$CLIENT_PCK")
 		run_boot "PCK main menu boot" "$LOG_DIR/smoke_pck_menu.log" 45 || true
 		run_boot "PCK skirmish boot" "$LOG_DIR/smoke_pck_skirmish.log" 180 -- --skirmish --nation=aurelith --enemy-nation=ironvale || true
@@ -235,7 +235,7 @@ if [ "${SMOKE_REBUILD:-1}" = "1" ]; then
 		smoke_fail "exporting the Linux client/server failed (see build/logs/export_*.log)"
 	fi
 else
-	smoke_note "SMOKE_REBUILD=0: reusing existing build/Bannerfall.x86_64 and build/BannerfallServer.x86_64"
+	smoke_note "SMOKE_REBUILD=0: reusing existing build/WarsOfZurna.x86_64 and build/WarsOfZurnaServer.x86_64"
 fi
 
 bf_log ""
@@ -256,10 +256,10 @@ else
 	smoke_fail "exported dedicated server binary missing: $SERVER_BIN"
 fi
 
-if [ -s "$BUILD_DIR/Bannerfall.exe" ]; then
-	smoke_note "build/Bannerfall.exe present ($(du -h "$BUILD_DIR/Bannerfall.exe" | awk '{print $1}')); Windows binaries are not executed on this Linux host."
+if [ -s "$BUILD_DIR/WarsOfZurna.exe" ]; then
+	smoke_note "build/WarsOfZurna.exe present ($(du -h "$BUILD_DIR/WarsOfZurna.exe" | awk '{print $1}')); Windows binaries are not executed on this Linux host."
 else
-	smoke_note "build/Bannerfall.exe not built (run tools/export_windows.sh); Windows binaries are not executed on this Linux host."
+	smoke_note "build/WarsOfZurna.exe not built (run tools/export_windows.sh); Windows binaries are not executed on this Linux host."
 fi
 
 print_artifact_summary

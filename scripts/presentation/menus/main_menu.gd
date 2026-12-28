@@ -1,6 +1,6 @@
 class_name MainMenu
 extends Control
-## Presentation-only main menu for Bannerfall.
+## Presentation-only main menu for Wars of Zurna.
 ##
 ## Lets the player start a local skirmish against the AI, open the online
 ## Multiplayer server browser/lobby, adjust Settings or Quit. Headless
@@ -51,8 +51,8 @@ const DESIGN_SIZE := Vector2(1600.0, 900.0)
 
 
 func _ready() -> void:
-	theme = BannerfallTheme.get_theme()
-	BannerfallTheme.bind_text_size_refresh(self)
+	theme = WarsOfZurnaTheme.get_theme()
+	WarsOfZurnaTheme.bind_text_size_refresh(self)
 	GameSettings.ensure_loaded()
 	var menu_music := MenuMusicController.new()
 	menu_music.name = MenuMusicController.NODE_NAME

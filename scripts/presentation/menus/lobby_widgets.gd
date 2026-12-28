@@ -98,7 +98,7 @@ func build(lobby: Control) -> void:
 func _build_header() -> Control:
 	var panel := PanelContainer.new()
 	panel.name = "HeaderPanel"
-	panel.add_theme_stylebox_override("panel", BannerfallTheme.panel_box(Color(0.055, 0.078, 0.108, 0.97), Color(0.792, 0.635, 0.353, 0.55), 10, 1, 10, 3.0))
+	panel.add_theme_stylebox_override("panel", WarsOfZurnaTheme.panel_box(Color(0.055, 0.078, 0.108, 0.97), Color(0.792, 0.635, 0.353, 0.55), 10, 1, 10, 3.0))
 	var margin := _margin(16, 6, 14, 6)
 	panel.add_child(margin)
 	var row := HBoxContainer.new()
@@ -108,26 +108,26 @@ func _build_header() -> Control:
 	title_box.add_theme_constant_override("separation", 0)
 	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(title_box)
-	title_box.add_child(_label("ONLINE SKIRMISH  ·  ROOM LOBBY", 11, BannerfallTheme.BRASS, &"KickerLabel"))
+	title_box.add_child(_label("ONLINE SKIRMISH  ·  ROOM LOBBY", 11, WarsOfZurnaTheme.BRASS, &"KickerLabel"))
 	var title_row := HBoxContainer.new()
 	title_row.add_theme_constant_override("separation", 10)
 	title_box.add_child(title_row)
-	_title_label = _label("Skirmish Room", 26, BannerfallTheme.PARCHMENT, &"HeadingLabel")
+	_title_label = _label("Skirmish Room", 26, WarsOfZurnaTheme.PARCHMENT, &"HeadingLabel")
 	title_row.add_child(_title_label)
-	_room_id_label = _pill("room", BannerfallTheme.MUTED, Color(0.69, 0.74, 0.8, 0.14), Color(0.69, 0.74, 0.8, 0.4))
+	_room_id_label = _pill("room", WarsOfZurnaTheme.MUTED, Color(0.69, 0.74, 0.8, 0.14), Color(0.69, 0.74, 0.8, 0.4))
 	_room_id_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	title_row.add_child(_room_id_label)
-	_mode_badge = _pill("SKIRMISH", BannerfallTheme.GOLD, Color(0.86, 0.71, 0.42, 0.16), Color(0.86, 0.71, 0.42, 0.55))
+	_mode_badge = _pill("SKIRMISH", WarsOfZurnaTheme.GOLD, Color(0.86, 0.71, 0.42, 0.16), Color(0.86, 0.71, 0.42, 0.55))
 	_mode_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	title_row.add_child(_mode_badge)
 	var status_box := VBoxContainer.new()
 	status_box.add_theme_constant_override("separation", 0)
 	status_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(status_box)
-	_state_label = _label("Waiting for players", 14, BannerfallTheme.CREAM, &"StrongLabel")
+	_state_label = _label("Waiting for players", 14, WarsOfZurnaTheme.CREAM, &"StrongLabel")
 	_state_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	status_box.add_child(_state_label)
-	_connection_label = _label("Not connected", 12, BannerfallTheme.MUTED)
+	_connection_label = _label("Not connected", 12, WarsOfZurnaTheme.MUTED)
 	_connection_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	status_box.add_child(_connection_label)
 	_leave_button = Button.new()
@@ -135,7 +135,7 @@ func _build_header() -> Control:
 	_leave_button.text = "Leave Room"
 	_leave_button.custom_minimum_size = Vector2(148, 38)
 	_leave_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	BannerfallTheme.apply_button_role(_leave_button, &"GhostButton", 14)
+	WarsOfZurnaTheme.apply_button_role(_leave_button, &"GhostButton", 14)
 	row.add_child(_leave_button)
 	return panel
 
@@ -145,7 +145,7 @@ func _build_roster_panel() -> Control:
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	panel.size_flags_stretch_ratio = LEFT_COLUMN_STRETCH
-	panel.add_theme_stylebox_override("panel", BannerfallTheme.panel_box(Color(0.055, 0.078, 0.108, 0.96), Color(0.792, 0.635, 0.353, 0.45), 10, 1, 10, 3.0))
+	panel.add_theme_stylebox_override("panel", WarsOfZurnaTheme.panel_box(Color(0.055, 0.078, 0.108, 0.96), Color(0.792, 0.635, 0.353, 0.45), 10, 1, 10, 3.0))
 	var margin := _margin(14, 10, 14, 10)
 	panel.add_child(margin)
 	var column := VBoxContainer.new()
@@ -154,10 +154,10 @@ func _build_roster_panel() -> Control:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 10)
 	column.add_child(head)
-	var kicker := _label("ROSTER", 12, BannerfallTheme.BRASS, &"KickerLabel")
+	var kicker := _label("ROSTER", 12, WarsOfZurnaTheme.BRASS, &"KickerLabel")
 	kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(kicker)
-	_capacity_label = _label("0 / 8 players", 13, BannerfallTheme.MUTED)
+	_capacity_label = _label("0 / 8 players", 13, WarsOfZurnaTheme.MUTED)
 	_capacity_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	head.add_child(_capacity_label)
 	var slots_box := VBoxContainer.new()
@@ -169,7 +169,7 @@ func _build_roster_panel() -> Control:
 		var row: Dictionary = _build_slot_row(slot)
 		slots_box.add_child(row["panel"] as PanelContainer)
 		_slot_rows.append(row)
-	_roster_hint_label = _label("Waiting for room state", 13, BannerfallTheme.MUTED)
+	_roster_hint_label = _label("Waiting for room state", 13, WarsOfZurnaTheme.MUTED)
 	_roster_hint_label.name = "RosterHintLabel"
 	_roster_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_roster_hint_label.custom_minimum_size = Vector2(0, 20)
@@ -186,7 +186,7 @@ func _build_slot_row(slot: int) -> Dictionary:
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", 8)
 	margin.add_child(line)
-	var index_label := _label(str(slot), 14, BannerfallTheme.BRASS, &"StrongLabel")
+	var index_label := _label(str(slot), 14, WarsOfZurnaTheme.BRASS, &"StrongLabel")
 	index_label.custom_minimum_size = Vector2(18, 0)
 	index_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	index_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -204,26 +204,26 @@ func _build_slot_row(slot: int) -> Dictionary:
 	var name_row := HBoxContainer.new()
 	name_row.add_theme_constant_override("separation", 6)
 	text_box.add_child(name_row)
-	var name_label := _label("Open seat", 15, BannerfallTheme.CREAM, &"StrongLabel")
+	var name_label := _label("Open seat", 15, WarsOfZurnaTheme.CREAM, &"StrongLabel")
 	name_label.name = "NameLabel"
 	name_label.clip_text = true
 	name_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_row.add_child(name_label)
-	var badge_label := _pill("HOST", BannerfallTheme.GOLD, Color(0.86, 0.71, 0.42, 0.18), Color(0.86, 0.71, 0.42, 0.55))
+	var badge_label := _pill("HOST", WarsOfZurnaTheme.GOLD, Color(0.86, 0.71, 0.42, 0.18), Color(0.86, 0.71, 0.42, 0.55))
 	badge_label.visible = false
 	name_row.add_child(badge_label)
 	var detail_row := HBoxContainer.new()
 	detail_row.add_theme_constant_override("separation", 7)
 	text_box.add_child(detail_row)
-	var nation_label := _label("Random", 12, BannerfallTheme.MUTED)
+	var nation_label := _label("Random", 12, WarsOfZurnaTheme.MUTED)
 	nation_label.name = "NationLabel"
 	nation_label.clip_text = true
 	nation_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	detail_row.add_child(nation_label)
 	var team_pill := _pill("Team A", Color(0.294, 0.565, 0.902, 1.0), Color(0.294, 0.565, 0.902, 0.16), Color(0.294, 0.565, 0.902, 0.6))
 	detail_row.add_child(team_pill)
-	var state_label := _label("Waiting for a player", 12, BannerfallTheme.DIM)
+	var state_label := _label("Waiting for a player", 12, WarsOfZurnaTheme.DIM)
 	state_label.name = "StateLabel"
 	detail_row.add_child(state_label)
 	var controls := HBoxContainer.new()
@@ -235,7 +235,7 @@ func _build_slot_row(slot: int) -> Dictionary:
 	team_button.text = "Team"
 	team_button.tooltip_text = "Cycle this seat's team."
 	team_button.custom_minimum_size = Vector2(58, 30)
-	BannerfallTheme.apply_button_role(team_button, &"GhostButton", 12)
+	WarsOfZurnaTheme.apply_button_role(team_button, &"GhostButton", 12)
 	controls.add_child(team_button)
 	var nation_option := OptionButton.new()
 	nation_option.name = "Slot%dNationOption" % slot
@@ -243,7 +243,7 @@ func _build_slot_row(slot: int) -> Dictionary:
 	nation_option.custom_minimum_size = Vector2(162, 30)
 	nation_option.fit_to_longest_item = false
 	nation_option.clip_text = true
-	BannerfallTheme.apply_scaled_font(nation_option, 12)
+	WarsOfZurnaTheme.apply_scaled_font(nation_option, 12)
 	for option: Dictionary in LobbyRosterModel.nation_options():
 		nation_option.add_item(String(option["label"]))
 		nation_option.set_item_metadata(nation_option.item_count - 1, String(option["id"]))
@@ -301,7 +301,7 @@ func apply_slot_moderation(row: Dictionary, slot: Dictionary) -> void:
 func _build_settings_panel() -> Control:
 	var panel := PanelContainer.new()
 	panel.name = "SettingsPanel"
-	panel.add_theme_stylebox_override("panel", BannerfallTheme.panel_box(Color(0.055, 0.078, 0.108, 0.96), Color(0.792, 0.635, 0.353, 0.45), 10, 1, 10, 3.0))
+	panel.add_theme_stylebox_override("panel", WarsOfZurnaTheme.panel_box(Color(0.055, 0.078, 0.108, 0.96), Color(0.792, 0.635, 0.353, 0.45), 10, 1, 10, 3.0))
 	var margin := _margin(14, 7, 14, 7)
 	panel.add_child(margin)
 	var column := VBoxContainer.new()
@@ -310,21 +310,21 @@ func _build_settings_panel() -> Control:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
 	column.add_child(head)
-	var kicker := _label("MATCH SETTINGS", 12, BannerfallTheme.BRASS, &"KickerLabel")
+	var kicker := _label("MATCH SETTINGS", 12, WarsOfZurnaTheme.BRASS, &"KickerLabel")
 	kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(kicker)
-	_host_lock_label = _label("Host controls", 12, BannerfallTheme.MUTED)
+	_host_lock_label = _label("Host controls", 12, WarsOfZurnaTheme.MUTED)
 	_host_lock_label.name = "HostLockLabel"
 	_host_lock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	head.add_child(_host_lock_label)
-	_rules_note_label = _label("", 11, BannerfallTheme.DIM)
+	_rules_note_label = _label("", 11, WarsOfZurnaTheme.DIM)
 	_rules_note_label.name = "RulesNoteLabel"
 	_rules_note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(_rules_note_label)
 	column.add_child(_build_chip_row("Map size", _build_map_size_buttons()))
 	column.add_child(_build_chip_row("Teams", _build_team_mode_buttons()))
 	column.add_child(_build_map_type_row())
-	_map_type_detail_label = _label("", 11, BannerfallTheme.MUTED)
+	_map_type_detail_label = _label("", 11, WarsOfZurnaTheme.MUTED)
 	_map_type_detail_label.name = "MapTypeDetailLabel"
 	_map_type_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(_map_type_detail_label)
@@ -336,7 +336,7 @@ func _build_settings_panel() -> Control:
 func _build_chip_row(title: String, chips: HBoxContainer) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	var caption := _label(title, 12, BannerfallTheme.BRASS)
+	var caption := _label(title, 12, WarsOfZurnaTheme.BRASS)
 	caption.custom_minimum_size = Vector2(78, 0)
 	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(caption)
@@ -373,7 +373,7 @@ func _build_team_mode_buttons() -> HBoxContainer:
 func _build_map_type_row() -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	var caption := _label("Map type", 12, BannerfallTheme.BRASS)
+	var caption := _label("Map type", 12, WarsOfZurnaTheme.BRASS)
 	caption.custom_minimum_size = Vector2(78, 0)
 	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(caption)
@@ -383,7 +383,7 @@ func _build_map_type_row() -> Control:
 	_map_type_option.custom_minimum_size = Vector2(0, 32)
 	_map_type_option.fit_to_longest_item = false
 	_map_type_option.clip_text = true
-	BannerfallTheme.apply_scaled_font(_map_type_option, 13)
+	WarsOfZurnaTheme.apply_scaled_font(_map_type_option, 13)
 	_map_type_ids.clear()
 	for option: Dictionary in LobbyRosterModel.map_type_options():
 		_map_type_option.add_item(String(option["label"]))
@@ -401,7 +401,7 @@ func _build_map_type_row() -> Control:
 func _build_seed_row() -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	var caption := _label("Seed", 12, BannerfallTheme.BRASS)
+	var caption := _label("Seed", 12, WarsOfZurnaTheme.BRASS)
 	caption.custom_minimum_size = Vector2(78, 0)
 	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(caption)
@@ -411,14 +411,14 @@ func _build_seed_row() -> Control:
 	_seed_input.max_length = LobbyRosterModel.MAX_SEED_TEXT_LENGTH
 	_seed_input.custom_minimum_size = Vector2(0, 32)
 	_seed_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	BannerfallTheme.apply_line_edit(_seed_input, 14)
+	WarsOfZurnaTheme.apply_line_edit(_seed_input, 14)
 	row.add_child(_seed_input)
 	_seed_random_button = Button.new()
 	_seed_random_button.name = "SeedRandomButton"
 	_seed_random_button.text = "Random"
 	_seed_random_button.tooltip_text = "Roll a random seed."
 	_seed_random_button.custom_minimum_size = Vector2(92, 32)
-	BannerfallTheme.apply_button_role(_seed_random_button, &"GhostButton", 13)
+	WarsOfZurnaTheme.apply_button_role(_seed_random_button, &"GhostButton", 13)
 	row.add_child(_seed_random_button)
 	return row
 
@@ -448,7 +448,7 @@ func _build_rules_block() -> Control:
 		var button := _chip_button("", String(RULE_HELPERS_SAFE.get(key, "")))
 		button.name = "Rule_%s" % key
 		button.toggle_mode = true
-		BannerfallTheme.apply_scaled_font(button, 12)
+		WarsOfZurnaTheme.apply_scaled_font(button, 12)
 		flow.add_child(button)
 		_rule_buttons[key] = button
 	column.add_child(flow)
@@ -456,11 +456,11 @@ func _build_rules_block() -> Control:
 	territory_row.name = "TerritoryTuningRow"
 	territory_row.add_theme_constant_override("separation", 6)
 	column.add_child(territory_row)
-	territory_row.add_child(_label("Score target", 11, BannerfallTheme.DIM))
+	territory_row.add_child(_label("Score target", 11, WarsOfZurnaTheme.DIM))
 	_territory_score_option = OptionButton.new()
 	_territory_score_option.name = "TerritoryScoreOption"
 	_territory_score_option.custom_minimum_size = Vector2(84, 28)
-	BannerfallTheme.apply_scaled_font(_territory_score_option, 12)
+	WarsOfZurnaTheme.apply_scaled_font(_territory_score_option, 12)
 	for score: int in _territory_score_values:
 		_territory_score_option.add_item(str(score))
 	territory_row.add_child(_territory_score_option)
@@ -477,7 +477,7 @@ func _build_chat_panel() -> Control:
 	var panel := PanelContainer.new()
 	panel.name = "ChatPanelCard"
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	panel.add_theme_stylebox_override("panel", BannerfallTheme.panel_box(Color(0.055, 0.078, 0.108, 0.96), Color(0.792, 0.635, 0.353, 0.45), 10, 1, 10, 3.0))
+	panel.add_theme_stylebox_override("panel", WarsOfZurnaTheme.panel_box(Color(0.055, 0.078, 0.108, 0.96), Color(0.792, 0.635, 0.353, 0.45), 10, 1, 10, 3.0))
 	var margin := _margin(12, 6, 12, 6)
 	panel.add_child(margin)
 	var column := VBoxContainer.new()
@@ -486,7 +486,7 @@ func _build_chat_panel() -> Control:
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
 	column.add_child(head)
-	var kicker := _label("ROOM CHAT", 12, BannerfallTheme.BRASS, &"KickerLabel")
+	var kicker := _label("ROOM CHAT", 12, WarsOfZurnaTheme.BRASS, &"KickerLabel")
 	kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(kicker)
 	_chat_panel = ChatPanel.new()
@@ -504,7 +504,7 @@ func _build_chat_panel() -> Control:
 func _build_footer() -> Control:
 	var panel := PanelContainer.new()
 	panel.name = "FooterPanel"
-	panel.add_theme_stylebox_override("panel", BannerfallTheme.panel_box(Color(0.055, 0.078, 0.108, 0.97), Color(0.792, 0.635, 0.353, 0.55), 10, 1, 10, 3.0))
+	panel.add_theme_stylebox_override("panel", WarsOfZurnaTheme.panel_box(Color(0.055, 0.078, 0.108, 0.97), Color(0.792, 0.635, 0.353, 0.55), 10, 1, 10, 3.0))
 	var margin := _margin(14, 5, 12, 5)
 	panel.add_child(margin)
 	var row := HBoxContainer.new()
@@ -519,31 +519,31 @@ func _build_footer() -> Control:
 	local_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	local_box.add_theme_constant_override("separation", 0)
 	row.add_child(local_box)
-	local_box.add_child(_label("YOUR SEAT", 10, BannerfallTheme.BRASS, &"KickerLabel"))
-	_local_summary_label = _label("Not seated", 13, BannerfallTheme.CREAM, &"StrongLabel")
+	local_box.add_child(_label("YOUR SEAT", 10, WarsOfZurnaTheme.BRASS, &"KickerLabel"))
+	_local_summary_label = _label("Not seated", 13, WarsOfZurnaTheme.CREAM, &"StrongLabel")
 	_local_summary_label.name = "LocalSummaryLabel"
 	local_box.add_child(_local_summary_label)
-	row.add_child(_label("Nation", 12, BannerfallTheme.BRASS))
+	row.add_child(_label("Nation", 12, WarsOfZurnaTheme.BRASS))
 	_local_nation_option = OptionButton.new()
 	_local_nation_option.name = "LocalNationOption"
 	_local_nation_option.custom_minimum_size = Vector2(172, 34)
 	_local_nation_option.fit_to_longest_item = false
 	_local_nation_option.clip_text = true
-	BannerfallTheme.apply_scaled_font(_local_nation_option, 13)
+	WarsOfZurnaTheme.apply_scaled_font(_local_nation_option, 13)
 	_local_nation_ids.clear()
 	for option: Dictionary in LobbyRosterModel.nation_options():
 		_local_nation_option.add_item(String(option["label"]))
 		_local_nation_ids.append(String(option["id"]))
 	row.add_child(_local_nation_option)
-	row.add_child(_label("Team", 12, BannerfallTheme.BRASS))
+	row.add_child(_label("Team", 12, WarsOfZurnaTheme.BRASS))
 	_local_team_option = OptionButton.new()
 	_local_team_option.name = "LocalTeamOption"
 	_local_team_option.custom_minimum_size = Vector2(112, 34)
 	_local_team_option.fit_to_longest_item = false
 	_local_team_option.clip_text = true
-	BannerfallTheme.apply_scaled_font(_local_team_option, 13)
+	WarsOfZurnaTheme.apply_scaled_font(_local_team_option, 13)
 	row.add_child(_local_team_option)
-	_feedback_label = _label("", 13, BannerfallTheme.MUTED)
+	_feedback_label = _label("", 13, WarsOfZurnaTheme.MUTED)
 	_feedback_label.name = "FeedbackLabel"
 	_feedback_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_feedback_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -557,14 +557,14 @@ func _build_footer() -> Control:
 	_ready_button.text = "Ready"
 	_ready_button.custom_minimum_size = Vector2(132, 40)
 	_ready_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	BannerfallTheme.apply_button_role(_ready_button, &"PrimaryButton", 15)
+	WarsOfZurnaTheme.apply_button_role(_ready_button, &"PrimaryButton", 15)
 	row.add_child(_ready_button)
 	_start_button = Button.new()
 	_start_button.name = "StartButton"
 	_start_button.text = "Start Match"
 	_start_button.custom_minimum_size = Vector2(148, 40)
 	_start_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	BannerfallTheme.apply_button_role(_start_button, &"PrimaryButton", 15)
+	WarsOfZurnaTheme.apply_button_role(_start_button, &"PrimaryButton", 15)
 	row.add_child(_start_button)
 	return panel
 
@@ -573,13 +573,13 @@ func _label(text: String, font_size: int, color: Color, variation: StringName = 
 	label.text = text
 	if not variation.is_empty():
 		label.theme_type_variation = variation
-	BannerfallTheme.apply_scaled_font(label, font_size)
+	WarsOfZurnaTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 
 func _pill(text: String, color: Color, bg: Color, border: Color) -> Label:
 	var label := _label(text, 10, color, &"KickerLabel")
-	var box := BannerfallTheme.panel_box(bg, border, 7)
+	var box := WarsOfZurnaTheme.panel_box(bg, border, 7)
 	box.content_margin_left = 7.0
 	box.content_margin_right = 7.0
 	box.content_margin_top = 1.0
@@ -602,7 +602,7 @@ func _chip_button(text: String, tooltip: String) -> Button:
 	button.toggle_mode = true
 	button.focus_mode = Control.FOCUS_ALL
 	button.custom_minimum_size = Vector2(0, 31)
-	BannerfallTheme.apply_button_role(button, &"TabButton", 12)
+	WarsOfZurnaTheme.apply_button_role(button, &"TabButton", 12)
 	button.add_theme_constant_override("h_separation", 2)
 	return button
 
@@ -611,7 +611,7 @@ func _small_action_button(text: String, tooltip: String, primary: bool) -> Butto
 	button.text = text
 	button.tooltip_text = tooltip
 	button.custom_minimum_size = Vector2(72, 30)
-	BannerfallTheme.apply_button_role(button, &"PrimaryButton" if primary else &"GhostButton", 12)
+	WarsOfZurnaTheme.apply_button_role(button, &"PrimaryButton" if primary else &"GhostButton", 12)
 	return button
 
 func _slot_style(is_local: bool, is_host_slot: bool, dimmed: bool) -> StyleBoxFlat:
@@ -625,7 +625,7 @@ func _slot_style(is_local: bool, is_host_slot: bool, dimmed: bool) -> StyleBoxFl
 		border = Color(0.961, 0.855, 0.612, 0.90)
 	elif is_host_slot:
 		border = Color(0.858, 0.714, 0.420, 0.60)
-	return BannerfallTheme.panel_box(fill, border, 7, 1, 0, 0.0)
+	return WarsOfZurnaTheme.panel_box(fill, border, 7, 1, 0, 0.0)
 
 ## Gives the lobby a starting keyboard/gamepad focus target (primary action
 ## first) so D-pad/Tab navigation never starts from a focused-nothing dead end.

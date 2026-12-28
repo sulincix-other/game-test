@@ -24,7 +24,7 @@ func _initialize() -> void:
 
 
 func _run_all() -> void:
-	print("== Bannerfall headless tests ==")
+	print("== Wars of Zurna headless tests ==")
 	# Headless windows default to a 64x64 pixel surface; give tests the configured
 	# base viewport so HUD geometry, camera projection and simulated clicks share
 	# the same 1600x900 coordinate space as a normal desktop window.

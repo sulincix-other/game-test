@@ -55,11 +55,11 @@ func test_inspect_overlay_adapts_height_and_keeps_scroll_affordance() -> void:
 	assert_true(cards.size() > 0, "dense page builds section cards")
 	for card: Control in cards:
 		assert_less_equal(card.size.x, scroll.size.x + 1.0, "section card fits inside the scroll viewport")
-	var bar_style: StyleBox = BannerfallTheme.get_theme().get_stylebox(&"scroll", &"VScrollBar")
+	var bar_style: StyleBox = WarsOfZurnaTheme.get_theme().get_stylebox(&"scroll", &"VScrollBar")
 	assert_not_null(bar_style, "scroll track style exists")
 	if bar_style != null:
 		assert_true(bar_style.content_margin_left >= 4.0 and bar_style.content_margin_right >= 4.0, "scrollbar track is thick enough to notice")
-	var grabber: StyleBox = BannerfallTheme.get_theme().get_stylebox(&"grabber", &"VScrollBar")
+	var grabber: StyleBox = WarsOfZurnaTheme.get_theme().get_stylebox(&"grabber", &"VScrollBar")
 	if grabber is StyleBoxFlat:
 		assert_true((grabber as StyleBoxFlat).bg_color.a >= 0.75, "scrollbar grabber has strong contrast")
 	overlay.close()
@@ -68,8 +68,8 @@ func test_inspect_overlay_adapts_height_and_keeps_scroll_affordance() -> void:
 
 func test_theme_focus_ring_is_stronger_than_before() -> void:
 	for styles: Dictionary in [
-		BannerfallTheme.ghost_styles(), BannerfallTheme.primary_styles(),
-		BannerfallTheme.toggle_styles(), BannerfallTheme.tab_styles(),
+		WarsOfZurnaTheme.ghost_styles(), WarsOfZurnaTheme.primary_styles(),
+		WarsOfZurnaTheme.toggle_styles(), WarsOfZurnaTheme.tab_styles(),
 	]:
 		var focus_box: StyleBoxFlat = styles.get("focus") as StyleBoxFlat
 		assert_not_null(focus_box, "focus stylebox exists")
@@ -79,10 +79,10 @@ func test_theme_focus_ring_is_stronger_than_before() -> void:
 		assert_true(focus_box.shadow_size >= 4, "focus ring carries a glow halo")
 		assert_true(focus_box.draw_center, "focus ring draws a fill change")
 		assert_true(focus_box.bg_color.a >= 0.12, "focus fill is visibly tinted")
-	var plain: StyleBoxFlat = BannerfallTheme.outline_box(BannerfallTheme.FOCUS, 8, 2, 2.0)
+	var plain: StyleBoxFlat = WarsOfZurnaTheme.outline_box(WarsOfZurnaTheme.FOCUS, 8, 2, 2.0)
 	assert_true(plain.draw_center == false, "default outline_box without fill keeps transparent center")
-	var ghost_focus: StyleBoxFlat = BannerfallTheme.ghost_styles().get("focus") as StyleBoxFlat
-	var primary_focus: StyleBoxFlat = BannerfallTheme.primary_styles().get("focus") as StyleBoxFlat
+	var ghost_focus: StyleBoxFlat = WarsOfZurnaTheme.ghost_styles().get("focus") as StyleBoxFlat
+	var primary_focus: StyleBoxFlat = WarsOfZurnaTheme.primary_styles().get("focus") as StyleBoxFlat
 	assert_true(ghost_focus.bg_color.a > 0.1 and primary_focus.border_width_top >= 3, "focused secondary and primary both read clearly")
 
 
@@ -92,7 +92,7 @@ func test_result_panel_meta_wraps_and_controller_hint_tracks_input() -> void:
 	await get_scene_tree().process_frame
 	result.apply_view({
 		"reason_text": "Enemy Town Center destroyed after a long siege in the final age.",
-		"winner_text": "Winner: The Very Long Named Northern Coalition of Bannerfall",
+		"winner_text": "Winner: The Very Long Named Northern Coalition of Wars of Zurna",
 		"meta_text": "The Long Named Highlands Map · Seed 1234567890 · Aurelith Compact vs Dunescar Sultanate · Hard AI",
 		"rematch_label": "Rematch", "menu_label": "Return to Menu",
 		"stats": [{"key": "kills", "label": "Units defeated", "value": "12"}],
@@ -157,7 +157,7 @@ func test_guided_tutorial_panel_grows_targets_scales_text_and_accepts_gamepad_fo
 	assert_eq(skip_button.focus_mode, Control.FOCUS_NONE, "keyboard/mouse play keeps Skip non-focusable")
 	var title: Label = panel.get_title_label()
 	assert_true(title.has_meta(&"base_font_size"), "tutorial labels register a base font size for live scaling")
-	assert_eq(title.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(int(title.get_meta(&"base_font_size"))), "tutorial title font follows the text-size scale")
+	assert_eq(title.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(int(title.get_meta(&"base_font_size"))), "tutorial title font follows the text-size scale")
 	# Joypad input enables focus and D-pad focuses Hide -> Skip.
 	panel._input(_make_joy_button(JOY_BUTTON_A))
 	assert_true(panel.is_gamepad_reachable(), "joypad input enables tutorial control focus")
@@ -268,7 +268,7 @@ func _first_meta_control(node: Node, want_button: bool) -> Control:
 func test_server_browser_code_built_controls_refresh_with_text_size() -> void:
 	var previous_size: int = int(GameSettings.get_value(&"text_size"))
 	GameSettings.set_value(&"text_size", GameSettings.TEXT_SIZE_NORMAL)
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 	var packed: PackedScene = load("res://scenes/multiplayer/server_browser.tscn") as PackedScene
 	assert_not_null(packed, "server browser scene loads")
 	if packed != null:
@@ -281,20 +281,20 @@ func test_server_browser_code_built_controls_refresh_with_text_size() -> void:
 		assert_not_null(label, "code-built browser labels register a scaled base font")
 		if button != null:
 			var button_base: int = int(button.get_meta(&"base_font_size"))
-			assert_eq(button.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(button_base), "browser button uses scaled font at normal text")
+			assert_eq(button.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(button_base), "browser button uses scaled font at normal text")
 			GameSettings.set_value(&"text_size", GameSettings.TEXT_SIZE_LARGE)
-			BannerfallTheme.get_theme()
+			WarsOfZurnaTheme.get_theme()
 			await get_scene_tree().process_frame
-			assert_eq(button.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(button_base), "browser button refreshes live at large text")
+			assert_eq(button.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(button_base), "browser button refreshes live at large text")
 			assert_true(button.get_theme_font_size("font_size") > button_base, "large text grows browser button label")
 		if label != null:
 			var label_base: int = int(label.get_meta(&"base_font_size"))
-			assert_eq(label.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(label_base), "browser label refreshes live at large text")
+			assert_eq(label.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(label_base), "browser label refreshes live at large text")
 		GameSettings.set_value(&"text_size", GameSettings.TEXT_SIZE_NORMAL)
-		BannerfallTheme.get_theme()
+		WarsOfZurnaTheme.get_theme()
 		await cleanup_root_nodes()
 	GameSettings.set_value(&"text_size", previous_size)
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 
 
 func test_map_select_scroll_affordance_copy_and_compact_cards() -> void:

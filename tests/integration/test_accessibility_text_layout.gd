@@ -18,7 +18,7 @@ func before_each() -> void:
 	GameSettings.set_save_path_override(TEMP_SETTINGS_PATH)
 	ControllerHintBar.reset_device_memory()
 	MatchSetupState.reset()
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 
 
 func after_each() -> void:
@@ -27,7 +27,7 @@ func after_each() -> void:
 	MatchSetupState.reset()
 	GameSettings.set_save_path_override("")
 	GameSettings.load_settings(MISSING_PATH)
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 	_delete_temp()
 
 
@@ -50,7 +50,7 @@ func _set_window_size(target: Vector2i) -> void:
 
 func _apply_text_size(size: int) -> void:
 	GameSettings.set_value(&"text_size", size)
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 
 
 func _blend(color: Color, backdrop: Color) -> Color:
@@ -97,8 +97,8 @@ func _find_all_scaled(root: Node, out: Array[Control]) -> void:
 
 
 func test_theme_contrast_for_text_hover_disabled_and_popup_states() -> void:
-	var theme: Theme = BannerfallTheme.get_theme()
-	var backdrop: Color = BannerfallTheme.BG_DEEP
+	var theme: Theme = WarsOfZurnaTheme.get_theme()
+	var backdrop: Color = WarsOfZurnaTheme.BG_DEEP
 	for variation: StringName in [&"GhostButton", &"PrimaryButton", &"ToggleButton", &"TabButton", &"DangerButton"]:
 		var disabled_style: StyleBoxFlat = theme.get_stylebox(&"disabled", variation) as StyleBoxFlat
 		assert_not_null(disabled_style, "%s has a disabled stylebox" % variation)
@@ -129,10 +129,10 @@ func test_theme_contrast_for_text_hover_disabled_and_popup_states() -> void:
 		assert_true(hover_ratio >= AccessibilityPalette.MIN_TEXT_CONTRAST, "PopupMenu hover contrast %.2f" % hover_ratio)
 	# Core muted/secondary label colors on the panel stay readable.
 	for pair: Array in [
-		[BannerfallTheme.MUTED, BannerfallTheme.PANEL],
-		[BannerfallTheme.DIM, BannerfallTheme.PANEL],
-		[BannerfallTheme.ERROR, BannerfallTheme.PANEL],
-		[BannerfallTheme.OK, BannerfallTheme.PANEL],
+		[WarsOfZurnaTheme.MUTED, WarsOfZurnaTheme.PANEL],
+		[WarsOfZurnaTheme.DIM, WarsOfZurnaTheme.PANEL],
+		[WarsOfZurnaTheme.ERROR, WarsOfZurnaTheme.PANEL],
+		[WarsOfZurnaTheme.OK, WarsOfZurnaTheme.PANEL],
 	]:
 		var label_ratio: float = AccessibilityPalette.contrast_ratio(pair[0] as Color, pair[1] as Color)
 		assert_true(label_ratio >= AccessibilityPalette.MIN_TEXT_CONTRAST, "label color contrast %.2f" % label_ratio)
@@ -152,13 +152,13 @@ func test_overlays_scale_text_live_and_fit_both_key_viewports() -> void:
 		var card_title: Label = _find_descendant_with_name(help.get_node("%ContentScroll"), "CardTitle") as Label
 		assert_not_null(card_title, "help card title exists at %s" % str(target))
 		if card_title != null:
-			assert_eq(card_title.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(15), "help card title normal size")
+			assert_eq(card_title.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(15), "help card title normal size")
 		var help_panel: PanelContainer = help.get_node("%PanelBorder") as PanelContainer
 		assert_true(_inside_viewport(help.get_viewport(), help_panel.get_global_rect(), target), "help panel fits %s" % str(target))
 		_apply_text_size(GameSettings.TEXT_SIZE_LARGE)
 		await _frames(2)
 		if card_title != null:
-			assert_eq(card_title.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(15), "help card title updates live to large")
+			assert_eq(card_title.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(15), "help card title updates live to large")
 			assert_true(card_title.get_theme_font_size("font_size") > 15, "large help title is bigger than normal")
 			assert_false(card_title.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS)
 		var footer_label: Label = help.get_node("%FooterHintLabel") as Label
@@ -184,13 +184,13 @@ func test_overlays_scale_text_live_and_fit_both_key_viewports() -> void:
 		var title_label: Label = _find_descendant_with_name(inspect.get_overlay_root(), "TitleLabel") as Label
 		assert_not_null(title_label, "inspect title label exists")
 		if title_label != null:
-			assert_eq(title_label.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(28), "inspect title normal size")
+			assert_eq(title_label.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(28), "inspect title normal size")
 			assert_eq(title_label.text_overrun_behavior, TextServer.OVERRUN_NO_TRIMMING, "inspect title never trims with ellipsis")
 		assert_true(_inside_viewport(inspect.get_viewport(), inspect.get_panel_rect(), target), "inspect panel fits %s at normal text" % str(target))
 		_apply_text_size(GameSettings.TEXT_SIZE_LARGE)
 		await _frames(2)
 		if title_label != null:
-			assert_eq(title_label.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(28), "inspect title updates live to large")
+			assert_eq(title_label.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(28), "inspect title updates live to large")
 		assert_true(_inside_viewport(inspect.get_viewport(), inspect.get_panel_rect(), target), "inspect panel still fits %s at large text" % str(target))
 		inspect.close()
 		await cleanup_root_nodes()
@@ -205,13 +205,13 @@ func test_overlays_scale_text_live_and_fit_both_key_viewports() -> void:
 		pause.open()
 		pause.open_surrender_confirm()
 		await _frames(2)
-		assert_eq(pause.get_resume_button().get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(17), "pause resume normal size")
+		assert_eq(pause.get_resume_button().get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(17), "pause resume normal size")
 		var message: Label = pause.get_surrender_confirm_label()
-		assert_eq(message.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(16), "confirm message normal size")
+		assert_eq(message.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(16), "confirm message normal size")
 		_apply_text_size(GameSettings.TEXT_SIZE_LARGE)
 		await _frames(3)
-		assert_eq(pause.get_resume_button().get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(17), "pause resume live large size")
-		assert_eq(message.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(16), "confirm message live large size")
+		assert_eq(pause.get_resume_button().get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(17), "pause resume live large size")
+		assert_eq(message.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(16), "confirm message live large size")
 		assert_true(message.get_theme_font_size("font_size") > 16, "large confirm message grows")
 		var pause_panel: Control = pause.get_node("Root/Center/PanelBorder") as Control
 		assert_true(_inside_viewport(pause.get_viewport(), pause_panel.get_global_rect(), target), "pause panel fits %s at large text" % str(target))
@@ -230,12 +230,12 @@ func test_overlays_scale_text_live_and_fit_both_key_viewports() -> void:
 		})
 		await _frames(2)
 		var reason_label: Label = result.get_node("ReasonLabel") as Label
-		assert_eq(reason_label.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(15), "result reason normal size")
+		assert_eq(reason_label.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(15), "result reason normal size")
 		assert_true(result.get_rematch_button().focus_mode == Control.FOCUS_ALL, "result Rematch focusable")
 		_apply_text_size(GameSettings.TEXT_SIZE_LARGE)
 		await _frames(2)
-		assert_eq(reason_label.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(15), "result reason live large size")
-		assert_true(result.get_rematch_button().get_theme_font_size("font_size") == BannerfallTheme.scale_font_size(16), "result button scaled")
+		assert_eq(reason_label.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(15), "result reason live large size")
+		assert_true(result.get_rematch_button().get_theme_font_size("font_size") == WarsOfZurnaTheme.scale_font_size(16), "result button scaled")
 		result.clear()
 		await cleanup_root_nodes()
 		await _frames(1)
@@ -264,7 +264,7 @@ func test_menus_use_scaled_labels_and_attach_controller_hints() -> void:
 		assert_greater(float(scaled.size()), 3.0, "%s has explicit scaled labels/buttons" % String(entry[1]))
 		for control: Control in scaled:
 			var base: int = int(control.get_meta(&"base_font_size"))
-			assert_eq(control.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(base), "%s %s font follows large text" % [String(entry[1]), control.name])
+			assert_eq(control.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(base), "%s %s font follows large text" % [String(entry[1]), control.name])
 		assert_true(node.get_node_or_null(ControllerHintBar.NODE_NAME) != null, "%s attaches controller hint bar" % String(entry[1]))
 		await cleanup_root_nodes()
 		await _frames(1)
@@ -276,10 +276,10 @@ func test_menus_use_scaled_labels_and_attach_controller_hints() -> void:
 	await _frames(3)
 	var version_label: Label = menu.get_node("PageMargin/Page/TopBar/VersionLabel") as Label
 	var normal_font: int = version_label.get_theme_font_size("font_size")
-	assert_eq(normal_font, BannerfallTheme.scale_font_size(12), "main menu scene label follows normal text scale")
+	assert_eq(normal_font, WarsOfZurnaTheme.scale_font_size(12), "main menu scene label follows normal text scale")
 	_apply_text_size(GameSettings.TEXT_SIZE_LARGE)
 	await _frames(2)
-	assert_eq(version_label.get_theme_font_size("font_size"), BannerfallTheme.scale_font_size(12), "main menu scene label follows large text live")
+	assert_eq(version_label.get_theme_font_size("font_size"), WarsOfZurnaTheme.scale_font_size(12), "main menu scene label follows large text live")
 	assert_true(version_label.get_theme_font_size("font_size") > normal_font, "large text grows main menu label")
 	for button: Button in [menu.get_node("%SkirmishButton") as Button, menu.get_node("%SettingsButton") as Button, menu.get_node("%HelpButton") as Button]:
 		assert_true(_inside_viewport(menu.get_viewport(), button.get_global_rect(), Vector2i(1280, 720)), "%s stays inside 1280x720" % button.name)

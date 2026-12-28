@@ -10,12 +10,12 @@ const TEST_BOUNDS := Rect2(-20.0, -17.0, 40.0, 20.0)
 
 func before_each() -> void:
 	GameSettings.load_settings(MISSING_PATH)
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 
 
 func after_each() -> void:
 	GameSettings.load_settings(MISSING_PATH)
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 	get_scene_tree().root.content_scale_factor = 1.0
 
 
@@ -43,44 +43,44 @@ func test_ui_scale_and_tooltip_delay_apply_to_engine() -> void:
 
 
 func test_text_size_scales_shared_theme_in_place() -> void:
-	var theme_default: Theme = BannerfallTheme.get_theme()
+	var theme_default: Theme = WarsOfZurnaTheme.get_theme()
 	assert_eq(theme_default.get_font_size(&"font_size", &"Label"), 15, "normal Label font 15")
 	assert_eq(theme_default.get_font_size(&"font_size", &"Button"), 16, "normal Button font 16")
 	assert_eq(theme_default.get_font_size(&"font_size", &"KickerLabel"), 12, "normal KickerLabel font 12")
 	assert_eq(theme_default.get_font_size(&"font_size", &"CardTitleLabel"), 19, "normal CardTitleLabel font 19")
 	assert_eq(theme_default.default_font_size, 15)
-	assert_eq(BannerfallTheme.scale_font_size(15), 15, "normal scale identity")
-	assert_almost_eq(BannerfallTheme.scale_size(34.0), 34.0, 0.001)
+	assert_eq(WarsOfZurnaTheme.scale_font_size(15), 15, "normal scale identity")
+	assert_almost_eq(WarsOfZurnaTheme.scale_size(34.0), 34.0, 0.001)
 	# Large text (1.15x): same Theme object updates in place.
 	GameSettings.set_value(&"text_size", GameSettings.TEXT_SIZE_LARGE)
 	assert_almost_eq(GameSettings.get_text_size_scale(), 1.15, 0.001)
-	var theme_large: Theme = BannerfallTheme.get_theme()
+	var theme_large: Theme = WarsOfZurnaTheme.get_theme()
 	assert_true(theme_large == theme_default, "theme object is mutated in place so live controls refresh")
 	assert_eq(theme_large.get_font_size(&"font_size", &"Label"), 17, "Label 15 -> 17 at large")
 	assert_eq(theme_large.get_font_size(&"font_size", &"Button"), 18, "Button 16 -> 18 at large")
 	assert_eq(theme_large.get_font_size(&"font_size", &"KickerLabel"), 14, "Kicker 12 -> 14 at large")
 	assert_eq(theme_large.get_font_size(&"font_size", &"CardTitleLabel"), 22, "CardTitle 19 -> 22 at large")
 	assert_eq(theme_large.default_font_size, 17)
-	assert_eq(BannerfallTheme.scale_font_size(15), 17)
-	assert_eq(BannerfallTheme.scale_font_size(12), 14)
-	assert_almost_eq(BannerfallTheme.scale_size(34.0), 39.0, 0.001)
+	assert_eq(WarsOfZurnaTheme.scale_font_size(15), 17)
+	assert_eq(WarsOfZurnaTheme.scale_font_size(12), 14)
+	assert_almost_eq(WarsOfZurnaTheme.scale_size(34.0), 39.0, 0.001)
 	# Small text (0.9x).
 	GameSettings.set_value(&"text_size", GameSettings.TEXT_SIZE_SMALL)
-	var theme_small: Theme = BannerfallTheme.get_theme()
+	var theme_small: Theme = WarsOfZurnaTheme.get_theme()
 	assert_true(theme_small == theme_default, "same theme object at small")
 	assert_eq(theme_small.get_font_size(&"font_size", &"Label"), 14, "Label 15 -> 14 at small")
 	assert_eq(theme_small.get_font_size(&"font_size", &"Button"), 14, "Button 16 -> 14 at small")
 	assert_eq(theme_small.get_font_size(&"font_size", &"KickerLabel"), 11, "Kicker 12 -> 11 at small")
-	assert_eq(theme_small.get_font_size(&"font_size", &"KickerLabel"), BannerfallTheme.scale_font_size(12))
+	assert_eq(theme_small.get_font_size(&"font_size", &"KickerLabel"), WarsOfZurnaTheme.scale_font_size(12))
 	# A Control using the theme sees the scaled size live, without re-assigning.
 	var label := Label.new()
 	label.text = "Sample"
 	add_root_node(label)
-	label.theme = BannerfallTheme.get_theme()
+	label.theme = WarsOfZurnaTheme.get_theme()
 	await wait_physics_frames(1)
 	assert_eq(label.get_theme_font_size("font_size"), 14, "control inherits small font size")
 	GameSettings.set_value(&"text_size", GameSettings.TEXT_SIZE_LARGE)
-	BannerfallTheme.get_theme()
+	WarsOfZurnaTheme.get_theme()
 	await wait_physics_frames(1)
 	assert_eq(label.get_theme_font_size("font_size"), 17, "existing control updates live to large font")
 

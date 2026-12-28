@@ -1,10 +1,10 @@
-# Asset Credits and License Register — Bannerfall
+# Asset Credits and License Register — Wars of Zurna
 
 This file records third-party assets and their licenses. Intake rules come from `AGENTS.md` §13.
 
 ## Current status
 
-**No external or third-party assets have been imported into this project** (verified for the **Bannerfall 1.0.0 release** productization at committed baseline HEAD `b9aa354`, 2026-12-31; unchanged since baseline `f7dad3a`/`5aa0160`). There are no third-party models, textures, materials, animations, audio, fonts, or addons. All geometry and materials are procedural or primitive placeholders authored in-project as GDScript and Godot primitive meshes/materials; the committed `assets/` tree holds only self-authored SVG cursor icons (`assets/ui/cursors/`, 9 icons at `b9aa354`; active uncommitted UI worktree work may add further self-authored cursor SVGs such as embark/land, still project-authored with no external license). No attribution is required for anything currently in the repository. Procedural model count remains **126** (`test_content_models.gd` asserts 126 keys/display names/signatures; `content_gallery.gd` shows 126 exhibits in 5 sections across 10 rows). Legacy 1v1 duel removal in 1.0.0 deletes code/scenes/UI/tests, not third-party assets; no new asset intake is part of the 1.0.0 release commit.
+**No external or third-party assets have been imported into this project** (verified for the **Wars of Zurna 1.0.0 release** productization at committed baseline HEAD `b9aa354`, 2026-12-31; unchanged since baseline `f7dad3a`/`5aa0160`). There are no third-party models, textures, materials, animations, audio, fonts, or addons. All geometry and materials are procedural or primitive placeholders authored in-project as GDScript and Godot primitive meshes/materials; the committed `assets/` tree holds only self-authored SVG cursor icons (`assets/ui/cursors/`, 9 icons at `b9aa354`; active uncommitted UI worktree work may add further self-authored cursor SVGs such as embark/land, still project-authored with no external license). No attribution is required for anything currently in the repository. Procedural model count remains **126** (`test_content_models.gd` asserts 126 keys/display names/signatures; `content_gallery.gd` shows 126 exhibits in 5 sections across 10 rows). Legacy 1v1 duel removal in 1.0.0 deletes code/scenes/UI/tests, not third-party assets; no new asset intake is part of the 1.0.0 release commit.
 
 ### In-project placeholder assets (not third-party)
 

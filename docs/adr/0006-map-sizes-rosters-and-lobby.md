@@ -7,7 +7,7 @@
 
 ## Context
 
-Bannerfall's skirmish is local 1v1 (player vs AI) on a single 48×44 m Test Valley, while multiplayer is limited to 1v1 duel rooms. The design baseline calls for 2–4 player team/FFA matches scaling to 6–8 before considering 12+. Supporting that needs: larger maps with fair multi-spawns and resources, one shared roster/team model for offline setup, lobby UI, server room registry and world/AI logic, plus a network model for authoritative RTS rooms that fits the existing dedicated `DuelRoomSimulation` without forking authority rules.
+Wars of Zurna's skirmish is local 1v1 (player vs AI) on a single 48×44 m Test Valley, while multiplayer is limited to 1v1 duel rooms. The design baseline calls for 2–4 player team/FFA matches scaling to 6–8 before considering 12+. Supporting that needs: larger maps with fair multi-spawns and resources, one shared roster/team model for offline setup, lobby UI, server room registry and world/AI logic, plus a network model for authoritative RTS rooms that fits the existing dedicated `DuelRoomSimulation` without forking authority rules.
 
 Constraints:
 

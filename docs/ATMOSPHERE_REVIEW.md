@@ -1,4 +1,4 @@
-# Bannerfall — Atmosphere & Feel Review (screenshot-backed)
+# Wars of Zurna — Atmosphere & Feel Review (screenshot-backed)
 
 Reviewer: atmosphere agent (presentation-only scope).
 Date: 2026-12-27.

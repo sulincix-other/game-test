@@ -1,6 +1,6 @@
 # Balance Loop — 4× Maps, 69-Unit Roster & AI Pacing (round `1be576e` + AI/age fixes)
 
-Deterministic headless balance loop for Bannerfall skirmish. Every round boots the real
+Deterministic headless balance loop for Wars of Zurna skirmish. Every round boots the real
 `SkirmishWorld` on the expanded 4× battlefield presets with AI controlling every slot, ticks
 `world.advance(0.1)` and records age timings, economy flow, army/building/tech counts and
 winners. Unit cost-efficiency comes from `tools/balance_simulator.gd` (`docs/BALANCE_REPORT.md`).

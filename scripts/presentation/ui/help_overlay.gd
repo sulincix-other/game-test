@@ -112,7 +112,7 @@ func open(section_id: StringName = &"") -> void:
 	_open = true
 	visible = true
 	_apply_responsive_size()
-	BannerfallTheme.refresh_scaled_fonts(_root)
+	WarsOfZurnaTheme.refresh_scaled_fonts(_root)
 	_render()
 	var hints: ControllerHintBar = _root.get_node_or_null(ControllerHintBar.NODE_NAME) as ControllerHintBar
 	if hints != null:
@@ -255,8 +255,8 @@ func _ensure_built() -> void:
 	if _built or not is_node_ready():
 		return
 	_built = true
-	_root.theme = BannerfallTheme.get_theme()
-	BannerfallTheme.bind_text_size_refresh(_root)
+	_root.theme = WarsOfZurnaTheme.get_theme()
+	WarsOfZurnaTheme.bind_text_size_refresh(_root)
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	ControllerHintBar.attach(_root, ControllerHintBar.standard_hints())
 	_style_chrome()
@@ -287,11 +287,11 @@ func _apply_responsive_size() -> void:
 
 
 func _style_chrome() -> void:
-	BannerfallTheme.apply_button_role(_close_button, &"GhostButton", 16)
+	WarsOfZurnaTheme.apply_button_role(_close_button, &"GhostButton", 16)
 	_close_button.add_theme_color_override("font_hover_color", Color(1.0, 0.88, 0.84, 1.0))
-	BannerfallTheme.apply_button_role(_done_button, &"PrimaryButton", 15)
-	BannerfallTheme.apply_button_role(_clear_search_button, &"GhostButton", 13)
-	BannerfallTheme.apply_line_edit(_search_input, 14)
+	WarsOfZurnaTheme.apply_button_role(_done_button, &"PrimaryButton", 15)
+	WarsOfZurnaTheme.apply_button_role(_clear_search_button, &"GhostButton", 13)
+	WarsOfZurnaTheme.apply_line_edit(_search_input, 14)
 	_search_input.add_theme_color_override("font_color", Color(0.94, 0.93, 0.89, 1.0))
 	_search_input.add_theme_color_override("font_placeholder_color", Color(0.6, 0.66, 0.73, 0.9))
 	_search_input.add_theme_color_override("caret_color", Color(0.93, 0.83, 0.58, 1.0))
@@ -322,7 +322,7 @@ func _build_nav() -> void:
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.custom_minimum_size = Vector2(0, 38)
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		BannerfallTheme.apply_button_role(button, &"TabButton", 14)
+		WarsOfZurnaTheme.apply_button_role(button, &"TabButton", 14)
 		button.pressed.connect(func() -> void: select_section(section_id))
 		_nav_list.add_child(button)
 		_nav_buttons[section_id] = button
@@ -445,9 +445,9 @@ func _build_card(card: Dictionary, section_label: String) -> Control:
 	panel.mouse_filter = Control.MOUSE_FILTER_PASS
 	panel.add_theme_stylebox_override(
 		"panel",
-		BannerfallTheme.panel_box(
+		WarsOfZurnaTheme.panel_box(
 			Color(0.042, 0.056, 0.078, 0.82),
-			Color(BannerfallTheme.BRASS.r, BannerfallTheme.BRASS.g, BannerfallTheme.BRASS.b, 0.22),
+			Color(WarsOfZurnaTheme.BRASS.r, WarsOfZurnaTheme.BRASS.g, WarsOfZurnaTheme.BRASS.b, 0.22),
 			8
 		)
 	)
@@ -468,15 +468,15 @@ func _build_card(card: Dictionary, section_label: String) -> Control:
 		tag.text = section_label.to_upper()
 		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tag.add_theme_color_override("font_color", Color(0.847, 0.722, 0.451, 0.95))
-		BannerfallTheme.apply_scaled_font(tag, 10)
+		WarsOfZurnaTheme.apply_scaled_font(tag, 10)
 		column.add_child(tag)
 	var title := Label.new()
 	title.name = "CardTitle"
 	title.text = String(card.get("title", ""))
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	title.add_theme_font_override("font", BannerfallTheme.font(&"strong"))
+	title.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
 	title.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
-	BannerfallTheme.apply_scaled_font(title, 15)
+	WarsOfZurnaTheme.apply_scaled_font(title, 15)
 	column.add_child(title)
 	var note: String = String(card.get("note", ""))
 	if not note.is_empty():
@@ -486,7 +486,7 @@ func _build_card(card: Dictionary, section_label: String) -> Control:
 		note_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		note_label.add_theme_color_override("font_color", Color(0.66, 0.72, 0.79, 0.92))
-		BannerfallTheme.apply_scaled_font(note_label, 12)
+		WarsOfZurnaTheme.apply_scaled_font(note_label, 12)
 		column.add_child(note_label)
 	for raw_row: Variant in card.get("rows", []) as Array:
 		column.add_child(_build_row(raw_row as Dictionary))
@@ -509,7 +509,7 @@ func _build_row(row_spec: Dictionary) -> Control:
 	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_color_override("font_color", Color(0.89, 0.9, 0.88, 0.97))
-	BannerfallTheme.apply_scaled_font(label, 14)
+	WarsOfZurnaTheme.apply_scaled_font(label, 14)
 	line.add_child(label)
 	var keys: Array = row_spec.get("keys", []) as Array
 	if not keys.is_empty():
@@ -523,7 +523,7 @@ func _build_row(row_spec: Dictionary) -> Control:
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		value.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		value.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
-		BannerfallTheme.apply_scaled_font(value, 12)
+		WarsOfZurnaTheme.apply_scaled_font(value, 12)
 		line.add_child(value)
 	var detail_text: String = String(row_spec.get("detail", ""))
 	if not detail_text.is_empty():
@@ -533,7 +533,7 @@ func _build_row(row_spec: Dictionary) -> Control:
 		detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail.add_theme_color_override("font_color", Color(0.71, 0.76, 0.82, 0.95))
-		BannerfallTheme.apply_scaled_font(detail, 12)
+		WarsOfZurnaTheme.apply_scaled_font(detail, 12)
 		row.add_child(detail)
 	return row
 
@@ -552,7 +552,7 @@ func _build_keys_box(keys: Array) -> HBoxContainer:
 func _make_key_chip(text: String) -> PanelContainer:
 	var chip := PanelContainer.new()
 	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style: StyleBoxFlat = BannerfallTheme.panel_box(
+	var style: StyleBoxFlat = WarsOfZurnaTheme.panel_box(
 		Color(0.03, 0.045, 0.065, 0.96), Color(0.78, 0.635, 0.353, 0.4), 4
 	)
 	style.content_margin_left = 8.0
@@ -564,6 +564,6 @@ func _make_key_chip(text: String) -> PanelContainer:
 	label.text = text
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
-	BannerfallTheme.apply_scaled_font(label, 12)
+	WarsOfZurnaTheme.apply_scaled_font(label, 12)
 	chip.add_child(label)
 	return chip

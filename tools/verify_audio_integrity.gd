@@ -1,5 +1,5 @@
 extends SceneTree
-## Self-contained waveform verification tool for Bannerfall's procedural audio.
+## Self-contained waveform verification tool for Wars of Zurna's procedural audio.
 ## Decodes every synthesized music track, ambience bed and SFX cue and prints a
 ## markdown measurement table, exiting non-zero when any integrity check fails.
 ##

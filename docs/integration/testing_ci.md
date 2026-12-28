@@ -112,7 +112,7 @@ New file `.github/workflows/ci.yml`:
   timeout 45 min, installs pinned Godot + attempts pinned
   `Godot_v4.8-stable_export_templates.tpz` (only required Linux template files, optional
   step `continue-on-error`). Runs `tools/release_smoke.sh` with
-  `BANNERFALL_BUILD_COMMIT=$GITHUB_SHA`; exit `0` is full smoke PASS, exit `3`
+  `WARS_OF_ZURNA_BUILD_COMMIT=$GITHUB_SHA`; exit `0` is full smoke PASS, exit `3`
   (templates missing) is accepted as the documented PCK/project fallback PASS with a
   GitHub notice; other exits fail. Uploads `build/logs` artifact.
 - Multiplayer E2E shell runners and Windows runtime smoke remain manual/future jobs;
@@ -132,7 +132,7 @@ New executable script `tools/run_fast_checks.sh` (bash `set -euo pipefail`):
 
 - Configurable: `GODOT_BIN` (default `/home/a/test/Godot_v4.8-stable_linux.x86_64`),
   `PROJECT_DIR`, `FAST_UNIT_SUITES`, `FAST_INTEGRATION_SUITES`, `FAST_CHECK_LOG_DIR`
-  (default `/tmp/opencode/bannerfall_fast_checks`), `STEP_TIMEOUT`.
+  (default `/tmp/opencode/wars_of_zurna_fast_checks`), `STEP_TIMEOUT`.
 - Targeted mode: setting `TEST_FILTER` runs only `tests/run_suites.gd` with
   `SUITES` (or `TEST_SUITES`/`FAST_UNIT_SUITES`) and `TEST_FILTER`; no batch rerun.
 - Each step logs to its own file, prints `[PASS]`/`[FAIL] label elapsed log`, and the

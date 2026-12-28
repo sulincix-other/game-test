@@ -169,7 +169,7 @@ are unchanged. Details: `docs/integration/inspect_character_guide.md` and
 - Full-viewport modal: `CanvasLayer` layer 46 (> Help layer 45 and HUD),
   `PROCESS_MODE_ALWAYS`. `Root` and `Backdrop` (dark 0.86 alpha) are full-rect
   `MOUSE_FILTER_STOP`. The panel fills the viewport minus an 18 px margin
-  (1564×864 at 1600×900; 1244×684 at 1280×720) and uses BannerfallTheme
+  (1564×864 at 1600×900; 1244×684 at 1280×720) and uses WarsOfZurnaTheme
   golden-hour panel styles: brass frame, header with 3D thumbnail/icon, kicker,
   hero title, subtitle, close X, summary, scrollable section cards (2 columns
   at ≥1040 px wide, 1 column below), footer hint + "Esc closes" + Close button.

@@ -1,6 +1,6 @@
 class_name ChatPolicy
 extends RefCounted
-## Pure rules for Bannerfall's team and global chat.
+## Pure rules for Wars of Zurna's team and global chat.
 ##
 ## Owns channel normalization, input parsing (`/t `, `/all ` ...), text
 ## sanitizing, validation, delivery filtering and line formatting. No scene

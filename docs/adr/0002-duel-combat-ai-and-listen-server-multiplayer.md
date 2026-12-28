@@ -9,7 +9,7 @@
 
 ## Context
 
-The M0/M1 foundation (ADR 0001) had one locally controlled Knight and a `HeroCommandService` seam, but no opponent, combat, match result, main menu, or network transport. The next requirement was for Bannerfall to be playable both **against the computer** and **in multiplayer**, while preserving server authority, data-driven content, typed/testable code, and the option to move to a dedicated server later.
+The M0/M1 foundation (ADR 0001) had one locally controlled Knight and a `HeroCommandService` seam, but no opponent, combat, match result, main menu, or network transport. The next requirement was for Wars of Zurna to be playable both **against the computer** and **in multiplayer**, while preserving server authority, data-driven content, typed/testable code, and the option to move to a dedicated server later.
 
 Constraints and risks:
 

@@ -1,6 +1,6 @@
 # Skirmish Contract (parallel implementation)
 
-Add **Age of Empires-style local skirmish vs AI** to Bannerfall without changing existing duel/network modes. Map: Test Valley. Player `1` (blue), enemy AI `2` (red). Win/lose: destroy opposing **Campfire** (`building.campfire`). Workers gather wood/stone/gold, build, train army.
+Add **Age of Empires-style local skirmish vs AI** to Wars of Zurna without changing existing duel/network modes. Map: Test Valley. Player `1` (blue), enemy AI `2` (red). Win/lose: destroy opposing **Campfire** (`building.campfire`). Workers gather wood/stone/gold, build, train army.
 
 ## File ownership
 

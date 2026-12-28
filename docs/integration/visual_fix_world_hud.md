@@ -51,7 +51,7 @@ gameplay/balance/network-authority changes.
       definition base.
     - Hero selection still resolves `kind = &"hero"` (UI owns Relic row).
 - **HUD large-text live scaling (P1 #6)**
-  - `skirmish_hud.gd`: `BannerfallTheme.bind_text_size_refresh(_root)` plus
+  - `skirmish_hud.gd`: `WarsOfZurnaTheme.bind_text_size_refresh(_root)` plus
     `apply_scaled_font` for code-built labels (result cue, under-attack toast,
     onboarding hint pill).
   - `skirmish_command_menu.gd` / `skirmish_command_menu_tiles.gd`:

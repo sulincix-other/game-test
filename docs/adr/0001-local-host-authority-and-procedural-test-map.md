@@ -7,7 +7,7 @@
 
 ## Context
 
-Bannerfall is a fresh Godot 4.8 project targeting competitive multiplayer hybrid RTS + hero action. The mandatory rules require server authority over all gameplay truth, strict separation of simulation from presentation, typed and testable code, data-driven content, and no unlicensed or unclear assets.
+Wars of Zurna is a fresh Godot 4.8 project targeting competitive multiplayer hybrid RTS + hero action. The mandatory rules require server authority over all gameplay truth, strict separation of simulation from presentation, typed and testable code, data-driven content, and no unlicensed or unclear assets.
 
 At M0/M1 there is no dedicated server, transport, replication, or final art. The first milestone needs a runnable, headlessly testable vertical slice that proves the RTS camera, world picking, hero selection, and point-and-click movement without painting the architecture into a corner or blocking later multiplayer work.
 

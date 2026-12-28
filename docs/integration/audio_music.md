@@ -1,4 +1,4 @@
-# Audio & Music Integration (Bannerfall)
+# Audio & Music Integration (Wars of Zurna)
 
 > Rev 28 update: see `docs/integration/audio_polish.md` for the current
 > 43-cue catalog, measured seam/headroom table, positional pool and network

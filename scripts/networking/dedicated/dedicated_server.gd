@@ -1,6 +1,6 @@
 class_name DedicatedServer
 extends Node3D
-## Headless authoritative dedicated server for Bannerfall online rooms.
+## Headless authoritative dedicated server for Wars of Zurna online rooms.
 ##
 ## Root of `res://scenes/server/dedicated_server.tscn`; child `Bridge` carries
 ## every RPC (`/root/DedicatedServer/Bridge`). The server is never a player: it

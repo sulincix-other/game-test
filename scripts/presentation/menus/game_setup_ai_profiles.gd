@@ -26,7 +26,7 @@ static func build_buttons(row: HBoxContainer, on_pressed: Callable) -> Dictionar
 		button.focus_mode = Control.FOCUS_ALL
 		button.custom_minimum_size = Vector2(0.0, CHIP_MIN_HEIGHT)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		BannerfallTheme.apply_scaled_font(button, 12)
+		WarsOfZurnaTheme.apply_scaled_font(button, 12)
 		button.text = AiProfileCatalog.get_label(profile_id)
 		button.tooltip_text = AiProfileCatalog.get_summary_line(profile_id)
 		if on_pressed.is_valid():

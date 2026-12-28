@@ -28,7 +28,7 @@ const TREE_SPAWN_CLEARANCE: float = 4.6
 # (3 nodes), 1 small home stone pile (2 nodes), 1 six-bush berry patch,
 # 3 near + 1 far sheep, 1 boar, one 3-deer herd, 2 wood stacks, plus a small
 # sublinear number of contested neutral gold/stone clusters on the mid-map
-# ring (Bannerfall has no relic kind; contested mines take that role).
+# ring (Wars of Zurna has no relic kind; contested mines take that role).
 const WOODLINE_ZONES_PER_PLAYER: int = 3
 const TREE_ZONE_COUNT: int = 6  # legacy alias: meadow duel = 3 zones x 2 spawns
 const TREES_PER_ZONE: int = 8

@@ -768,7 +768,7 @@ func _draw() -> void:
 	draw_style_box(_panel_style(), Rect2(Vector2.ZERO, panel_size))
 	var font: Font = get_theme_default_font()
 	if font != null:
-		var title_size: int = BannerfallTheme.scale_font_size(11)
+		var title_size: int = WarsOfZurnaTheme.scale_font_size(11)
 		draw_string(font, Vector2(12.0, 19.0), _map_title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_size, Color(0.0, 0.0, 0.0, 0.6))
 		draw_string(font, Vector2(11.0, 18.0), _map_title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_size, COLOR_TITLE)
 	var map: Rect2 = get_map_rect()

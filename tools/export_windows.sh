@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exports the Windows x86_64 client using the "Windows Client" preset.
-# Output: build/Bannerfall.exe (single file, embedded PCK).
+# Output: build/WarsOfZurna.exe (single file, embedded PCK).
 #
 # Windows executable metadata/icon embedding is disabled in the preset
 # (application/modify_resources=false) so exports are deterministic without
@@ -18,5 +18,5 @@ bf_print_header "Export Windows client"
 bf_require_templates windows_release_x86_64.exe windows_debug_x86_64.exe \
 	windows_release_x86_64_console.exe windows_debug_x86_64_console.exe
 bf_import_project
-bf_export_release "Windows Client" "build/Bannerfall.exe" "export_windows"
-bf_log "Run on Windows x86_64: build\\Bannerfall.exe  (not executable on this Linux host)"
+bf_export_release "Windows Client" "build/WarsOfZurna.exe" "export_windows"
+bf_log "Run on Windows x86_64: build\\WarsOfZurna.exe  (not executable on this Linux host)"

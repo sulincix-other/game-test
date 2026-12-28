@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local fast verification gate for Bannerfall (mirrors .github/workflows/ci.yml).
+# Local fast verification gate for Wars of Zurna (mirrors .github/workflows/ci.yml).
 #
 # Default steps (in order, each timed and logged):
 #   1. headless import
@@ -17,7 +17,7 @@
 #   PROJECT_DIR           project root (default parent of tools/)
 #   FAST_UNIT_SUITES      override the fast unit SUITES list
 #   FAST_INTEGRATION_SUITES override the integration smoke SUITES list
-#   FAST_CHECK_LOG_DIR    directory for step logs (default /tmp/opencode/bannerfall_fast_checks)
+#   FAST_CHECK_LOG_DIR    directory for step logs (default /tmp/opencode/wars_of_zurna_fast_checks)
 #   TEST_FILTER           targeted mode: exact/suffix method filter (comma list)
 #   SUITES                targeted mode: suite list override (TEST_SUITES alias honored)
 #   STEP_TIMEOUT          per-step timeout seconds (default 180; import 240)
@@ -27,7 +27,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="${PROJECT_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 GODOT_BIN="${GODOT_BIN:-/home/a/test/Godot_v4.8-stable_linux.x86_64}"
-LOG_DIR="${FAST_CHECK_LOG_DIR:-/tmp/opencode/bannerfall_fast_checks}"
+LOG_DIR="${FAST_CHECK_LOG_DIR:-/tmp/opencode/wars_of_zurna_fast_checks}"
 STEP_TIMEOUT="${STEP_TIMEOUT:-180}"
 
 FAST_UNIT_SUITES="${FAST_UNIT_SUITES:-res://tests/unit/test_test_runner_filter.gd,res://tests/unit/test_game_settings.gd,res://tests/unit/test_match_setup_state.gd,res://tests/unit/test_order_queue.gd,res://tests/unit/test_order_rules.gd,res://tests/unit/test_combat_rules.gd,res://tests/unit/test_counter_rules.gd,res://tests/unit/test_auto_attack_rules.gd,res://tests/unit/test_network_protocol.gd,res://tests/unit/test_skirmish_definitions.gd,res://tests/unit/test_content_models.gd,res://tests/unit/test_building_prerequisites.gd}"

@@ -75,7 +75,7 @@ intact; the changes are presentation-only plus pure, unit-tested helpers.
   `navigation_enabled` for tests). `Back to Menu` keeps `navigation_enabled`
   semantics.
 - **Text-size/accessibility:** server browser labels/buttons/inputs now register
-  through `BannerfallTheme.apply_scaled_font` / `apply_button_role` /
+  through `WarsOfZurnaTheme.apply_scaled_font` / `apply_button_role` /
   `apply_line_edit` and `bind_text_size_refresh(self)` so live text-size
   scaling reaches the browser too (previously noted as missing).
 - **1280x720 layout:** vertical margins/separation were tightened and room-row
@@ -85,7 +85,7 @@ intact; the changes are presentation-only plus pure, unit-tested helpers.
 ### 1.3 Menus (#19)
 - `scenes/menus/main_menu.tscn`: added missing tooltips for `SkirmishButton`
   (`Play a local skirmish against the AI`), `SettingsButton` (`Open Settings`)
-  and `QuitButton` (`Quit Bannerfall`); `MultiplayerButton` and `HelpButton`
+  and `QuitButton` (`Quit Wars of Zurna`); `MultiplayerButton` and `HelpButton`
   already had tooltips.
 
 ### 1.4 New helper files (kept every owned script under the 1000-line budget)

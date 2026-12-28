@@ -1,6 +1,6 @@
 # Dedicated Headless Server & Online Rooms
 
-Bannerfall ships a headless dedicated-server mode plus online rooms: a server
+Wars of Zurna ships a headless dedicated-server mode plus online rooms: a server
 process with no player slot accepts ENet clients, publishes a room browser, and
 runs independent authoritative skirmish rooms (2–8 seats) with settings,
 ready-up, chat, rematch, forfeit, leave, reconnect grace and server-side AI
@@ -20,15 +20,15 @@ All forms run the same scene `res://scenes/server/dedicated_server.tscn`
 tools/start_dedicated_server.sh 7000 16
 
 # Readiness file, display name, verbose diagnostics and optional event log
-READY_FILE=/tmp/bannerfall_ready.txt SERVER_NAME="EU Frankfurt #1" \
-  DEDICATED_SERVER_VERBOSE=1 DEDICATED_LOG_FILE=/var/log/bannerfall/server.log \
+READY_FILE=/tmp/wars_of_zurna_ready.txt SERVER_NAME="EU Frankfurt #1" \
+  DEDICATED_SERVER_VERBOSE=1 DEDICATED_LOG_FILE=/var/log/wars_of_zurna/server.log \
   tools/start_dedicated_server.sh 7000 16
 
 # Direct scene launch with extra ops flags
 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game \
   res://scenes/server/dedicated_server.tscn -- \
   --port=7000 --max-rooms=16 --ready-file=/tmp/ready --reconnect-timeout=60 \
-  --log-file=/tmp/bannerfall/server.log --log-max-bytes=262144 --log-max-backups=3 \
+  --log-file=/tmp/wars_of_zurna/server.log --log-max-bytes=262144 --log-max-backups=3 \
   --kick-cooldown=3
 
 # Wrapper environment shortcuts read by the script / server config
@@ -54,7 +54,7 @@ environment; explicit CLI flags win over environment values.
 | `--max-rooms=N` / wrapper arg / `DEDICATED_SERVER_MAX_ROOMS` | `16` | `1`–`64`, clamped |
 | `--max-players` / `--max-players-per-room=N` | `8` | `2`–`8`, clamped; skirmish room capacity is also bounded by roster map size |
 | `--ready-file=PATH` / `READY_FILE` | none | written atomically as `ready port=<p> max_rooms=<n>\n` after ENet bind succeeds |
-| `--server-name=NAME` / `SERVER_NAME` | `Bannerfall Dedicated` | sanitized (controls/bidi stripped, ≤ 32 chars), shown in the browser |
+| `--server-name=NAME` / `SERVER_NAME` | `Wars of Zurna Dedicated` | sanitized (controls/bidi stripped, ≤ 32 chars), shown in the browser |
 | `--reconnect-timeout=N` / `DEDICATED_RECONNECT_GRACE` | `60` s | clamped `5`–`300` s; in-match disconnect grace before AI takeover; explicit arg beats env |
 | `--kick-cooldown=N` | `3` s | `0`–`60` s; per-peer delay before a kicked peer may join a room again (`0` disables) |
 | `--log-file=PATH` / `DEDICATED_LOG_FILE` | none (disabled) | optional operational event log; enabled only by operator config, never by clients |

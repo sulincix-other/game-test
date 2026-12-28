@@ -65,8 +65,8 @@ func _ensure_ready() -> void:
 	if _built or not is_node_ready():
 		return
 	_built = true
-	_root.theme = BannerfallTheme.get_theme()
-	BannerfallTheme.bind_text_size_refresh(_root)
+	_root.theme = WarsOfZurnaTheme.get_theme()
+	WarsOfZurnaTheme.bind_text_size_refresh(_root)
 	ControllerHintBar.attach(
 		_root, ControllerHintBar.standard_hints([{"glyph": "L/R", "label": "Adjust"}])
 	)
@@ -317,7 +317,7 @@ func _setup_surrender_confirm() -> void:
 	_confirm_title_label.text = "SURRENDER"
 	_confirm_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_confirm_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	BannerfallTheme.apply_scaled_font(_confirm_title_label, 14)
+	WarsOfZurnaTheme.apply_scaled_font(_confirm_title_label, 14)
 	_confirm_title_label.add_theme_color_override("font_color", Color(0.96, 0.72, 0.62, 1.0))
 	column.add_child(_confirm_title_label)
 	_confirm_message_label = Label.new()
@@ -325,7 +325,7 @@ func _setup_surrender_confirm() -> void:
 	_confirm_message_label.text = SURRENDER_CONFIRM_TEXT
 	_confirm_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_confirm_message_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	BannerfallTheme.apply_scaled_font(_confirm_message_label, 16)
+	WarsOfZurnaTheme.apply_scaled_font(_confirm_message_label, 16)
 	_confirm_message_label.add_theme_color_override("font_color", Color(0.91, 0.89, 0.83, 1.0))
 	column.add_child(_confirm_message_label)
 	var row := HBoxContainer.new()
@@ -336,14 +336,14 @@ func _setup_surrender_confirm() -> void:
 	_cancel_button.name = "SurrenderCancelButton"
 	_cancel_button.text = "Cancel"
 	_cancel_button.custom_minimum_size = Vector2(140.0, 40.0)
-	BannerfallTheme.apply_button_role(_cancel_button, &"PrimaryButton", 15)
+	WarsOfZurnaTheme.apply_button_role(_cancel_button, &"PrimaryButton", 15)
 	_cancel_button.pressed.connect(_on_surrender_cancel_pressed)
 	row.add_child(_cancel_button)
 	_confirm_button = Button.new()
 	_confirm_button.name = "SurrenderConfirmButton"
 	_confirm_button.text = "Confirm Surrender"
 	_confirm_button.custom_minimum_size = Vector2(160.0, 40.0)
-	BannerfallTheme.apply_button_role(_confirm_button, &"GhostButton", 15)
+	WarsOfZurnaTheme.apply_button_role(_confirm_button, &"GhostButton", 15)
 	_confirm_button.add_theme_color_override("font_hover_color", Color(1.0, 0.78, 0.68, 1.0))
 	_confirm_button.pressed.connect(_on_surrender_confirm_pressed)
 	row.add_child(_confirm_button)
@@ -479,14 +479,14 @@ func _on_surrender_confirm_pressed() -> void:
 func _style_buttons() -> void:
 	_built_text_size = int(GameSettings.get_value(&"text_size"))
 	if _resume_button != null:
-		BannerfallTheme.apply_button_role(_resume_button, &"PrimaryButton", 17)
+		WarsOfZurnaTheme.apply_button_role(_resume_button, &"PrimaryButton", 17)
 	for button: Button in [_settings_button, _controls_button, _help_button, _restart_button, _surrender_button, _main_menu_button]:
 		if button == null:
 			continue
-		BannerfallTheme.apply_button_role(button, &"GhostButton", 15)
+		WarsOfZurnaTheme.apply_button_role(button, &"GhostButton", 15)
 	if _surrender_button != null:
 		_surrender_button.add_theme_color_override("font_hover_color", Color(1.0, 0.78, 0.68, 1.0))
 	if _main_menu_button != null:
 		_main_menu_button.add_theme_color_override("font_hover_color", Color(1.0, 0.84, 0.78, 1.0))
 	if _root != null:
-		BannerfallTheme.refresh_scaled_fonts(_root)
+		WarsOfZurnaTheme.refresh_scaled_fonts(_root)

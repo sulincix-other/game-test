@@ -1,6 +1,6 @@
 class_name KeyBindingService
 extends RefCounted
-## Persistent key-rebinding service for Bannerfall (static API).
+## Persistent key-rebinding service for Wars of Zurna (static API).
 ##
 ## Defaults come from the project InputMap definition in ProjectSettings, so
 ## they are always the shipped bindings. User overrides live in a separate

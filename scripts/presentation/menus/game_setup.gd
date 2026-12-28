@@ -82,8 +82,8 @@ var _refs_ready: bool = false
 
 
 func _ready() -> void:
-	theme = BannerfallTheme.get_theme()
-	BannerfallTheme.bind_text_size_refresh(self)
+	theme = WarsOfZurnaTheme.get_theme()
+	WarsOfZurnaTheme.bind_text_size_refresh(self)
 	_ensure_refs()
 	if not _refs_ready:
 		return
@@ -584,7 +584,7 @@ func _build_option_rows() -> void:
 		toggle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		toggle.focus_mode = Control.FOCUS_ALL
 		toggle.toggle_mode = true
-		BannerfallTheme.apply_scaled_font(toggle, 13)
+		WarsOfZurnaTheme.apply_scaled_font(toggle, 13)
 		_apply_toggle_style(toggle, false)
 		toggle.pressed.connect(_on_option_pressed.bind(key))
 		line.add_child(toggle)
@@ -623,7 +623,7 @@ func _build_starting_age_row() -> PanelContainer:
 		chip.toggle_mode = true
 		chip.focus_mode = Control.FOCUS_ALL
 		chip.custom_minimum_size = Vector2(0, 32)
-		BannerfallTheme.apply_scaled_font(chip, 12)
+		WarsOfZurnaTheme.apply_scaled_font(chip, 12)
 		chip.text = GameSettings.get_starting_age_label(age_id)
 		chip.pressed.connect(_on_starting_age_pressed.bind(age_id))
 		chips.add_child(chip)
@@ -641,7 +641,7 @@ func _build_map_size_buttons() -> void:
 		button.focus_mode = Control.FOCUS_ALL
 		button.custom_minimum_size = Vector2(0, 34)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		BannerfallTheme.apply_scaled_font(button, 13)
+		WarsOfZurnaTheme.apply_scaled_font(button, 13)
 		button.pressed.connect(_on_map_size_pressed.bind(size_id))
 		_map_size_row.add_child(button)
 		_map_size_buttons[size_id] = button
@@ -654,12 +654,12 @@ func _style_widgets() -> void:
 	_seed_normal_style = _make_input_style(Color(0.05, 0.07, 0.1, 1.0), Color(0.78, 0.635, 0.353, 0.5))
 	_seed_focus_style = _make_input_style(Color(0.06, 0.085, 0.12, 1.0), Color(0.94, 0.8, 0.52, 0.9))
 	_seed_error_style = _make_input_style(Color(0.13, 0.055, 0.055, 1.0), Color(0.96, 0.64, 0.54, 0.95))
-	BannerfallTheme.apply_scaled_font(_seed_input, 15)
+	WarsOfZurnaTheme.apply_scaled_font(_seed_input, 15)
 	_seed_input.add_theme_color_override("font_color", COLOR_TEXT)
 	_seed_input.add_theme_color_override("font_placeholder_color", Color(0.66, 0.71, 0.76, 0.9))
 	_seed_input.add_theme_color_override("caret_color", COLOR_BRASS_BRIGHT)
 	for button: Button in [_seed_random_button, _seed_roll_button]:
-		BannerfallTheme.apply_scaled_font(button, 13)
+		WarsOfZurnaTheme.apply_scaled_font(button, 13)
 		button.add_theme_stylebox_override("normal", _make_chip_style(Color(0.086, 0.118, 0.155, 1.0), Color(0.78, 0.635, 0.353, 0.45)))
 		button.add_theme_stylebox_override("hover", _make_chip_style(Color(0.13, 0.17, 0.22, 1.0), Color(0.94, 0.8, 0.52, 0.9)))
 		button.add_theme_stylebox_override("pressed", _make_chip_style(Color(0.075, 0.098, 0.13, 1.0), Color(0.9, 0.78, 0.5, 0.9)))
@@ -668,7 +668,7 @@ func _style_widgets() -> void:
 		button.add_theme_color_override("font_hover_color", Color(1.0, 0.95, 0.82, 1.0))
 		button.add_theme_color_override("font_pressed_color", Color(0.96, 0.88, 0.68, 1.0))
 		button.add_theme_color_override("font_focus_color", COLOR_BRASS_BRIGHT)
-	BannerfallTheme.apply_scaled_font(_map_type_button, 13)
+	WarsOfZurnaTheme.apply_scaled_font(_map_type_button, 13)
 	_map_type_button.add_theme_stylebox_override("normal", _make_chip_style(Color(0.086, 0.118, 0.155, 1.0), Color(0.78, 0.635, 0.353, 0.5)))
 	_map_type_button.add_theme_stylebox_override("hover", _make_chip_style(Color(0.13, 0.17, 0.22, 1.0), Color(0.94, 0.8, 0.52, 0.9)))
 	_map_type_button.add_theme_stylebox_override("pressed", _make_chip_style(Color(0.075, 0.098, 0.13, 1.0), Color(0.9, 0.78, 0.5, 0.9)))
@@ -700,7 +700,7 @@ func _style_back_button() -> void:
 	_back_button.add_theme_stylebox_override("focus", hover)
 	for color_name: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		_back_button.add_theme_color_override(color_name, Color(0.07, 0.09, 0.12, 1.0))
-	BannerfallTheme.apply_scaled_font(_back_button, 16)
+	WarsOfZurnaTheme.apply_scaled_font(_back_button, 16)
 
 
 # ---------------------------------------------------------------------------
@@ -941,14 +941,14 @@ func _make_outline_style(color: Color, radius: int, width: int) -> StyleBoxFlat:
 
 
 func _apply_toggle_style(button: Button, _enabled: bool) -> void:
-	BannerfallTheme.apply_button_role(button, &"ToggleButton")
+	WarsOfZurnaTheme.apply_button_role(button, &"ToggleButton")
 
 
 func _make_label(text: String, font_size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	BannerfallTheme.apply_scaled_font(label, font_size)
+	WarsOfZurnaTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 
