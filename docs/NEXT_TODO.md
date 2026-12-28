@@ -3,7 +3,7 @@
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı
 > analiz et." · test rule: run only targeted tests; when one fails, rerun **only the failing test**.
-> Rev 54 — expanded **28-category** rubric, snapshot **89.9 / 100** (see `docs/PROJECT_SCORECARD.md`).
+> Rev 55 — expanded **28-category** rubric, snapshot **90.4 / 100** (see `docs/PROJECT_SCORECARD.md`).
 
 ## 0a. Lowest-score-first priority queue (Rev 28)
 
