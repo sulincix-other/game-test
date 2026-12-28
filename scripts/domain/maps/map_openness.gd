@@ -38,15 +38,20 @@ static func obstacle_clearance(definition: MapDefinition, point: Vector2, includ
 		clearance = minf(clearance, point.distance_to(definition.forest_centers[index]) - radius)
 	for center: Vector2 in definition.ridge_centers:
 		clearance = minf(clearance, point.distance_to(center) - definition.ridge_radius)
+	clearance = minf(clearance, TerrainShape.mountain_distance(definition, point.x, point.y))
 	return clearance
 
 
-## True when the point is hard-blocked (deep lake/river water, fords excluded).
+## True when the point is hard-blocked (deep lake/river water, fords excluded,
+## or an impassable mountain core).
 static func is_hard_blocked(definition: MapDefinition, point: Vector2) -> bool:
+	if TerrainShape.is_terrain_blocked(definition, point.x, point.y, 0.0):
+		return true
 	return TerrainShape.is_water(definition, point.x, point.y, 0.0)
 
 
-## True when the point sits under soft cover (forest canopy or ridge hill).
+## True when the point sits under soft cover (forest canopy, ridge hill or a
+## mountain cliff skirt). Walkable hills are open ground, never cover.
 static func is_under_cover(definition: MapDefinition, point: Vector2) -> bool:
 	for index: int in range(definition.forest_centers.size()):
 		var radius: float = definition.forest_radii[index] if index < definition.forest_radii.size() else 5.0
@@ -55,6 +60,8 @@ static func is_under_cover(definition: MapDefinition, point: Vector2) -> bool:
 	for center: Vector2 in definition.ridge_centers:
 		if point.distance_to(center) <= definition.ridge_radius:
 			return true
+	if TerrainShape.mountain_distance(definition, point.x, point.y) <= 0.0:
+		return true
 	return false
 
 
@@ -324,6 +331,7 @@ static func building_obstacle_clearance(definition: MapDefinition, point: Vector
 		clearance = minf(clearance, TerrainShape.river_distance(definition, point.x, point.y) - definition.river_width * 0.5)
 	for center: Vector2 in definition.ridge_centers:
 		clearance = minf(clearance, point.distance_to(center) - definition.ridge_radius)
+	clearance = minf(clearance, TerrainShape.mountain_distance(definition, point.x, point.y))
 	return clearance
 
 
@@ -342,6 +350,13 @@ static func is_site_buildable(
 		return false
 	if not definition.playable_bounds.grow(-(half_extent + 0.4)).has_point(center):
 		return false
+	# Mountain cores/skirts are never buildable (steep rock); hills stay
+	# buildable because their cosine domes keep h / r <= 0.22 (< 22 deg).
+	if TerrainShape.mountain_distance(definition, center.x, center.y) <= 0.0:
+		return false
+	if definition.has_terrain_features() and TerrainShape.mountain_distance(definition, center.x, center.y) < 4.0:
+		if TerrainShape.get_slope_degrees(definition, center.x, center.y) > 22.0:
+			return false
 	var diagonal: float = half_extent * 1.41421356
 	if building_obstacle_clearance(definition, center) < diagonal + BUILDING_OBSTACLE_MARGIN:
 		for ox: float in [-half_extent, 0.0, half_extent]:
@@ -392,7 +407,7 @@ static func buildable_space(definition: MapDefinition, layout: Array[Dictionary]
 	}
 	if definition == null:
 		return result
-	var nodes: Array[Dictionary] = layout if not layout.is_empty() else []
+	var nodes: Array[Dictionary] = layout if not layout.is_empty() else ([] as Array[Dictionary])
 	var node_grid: Dictionary = build_layout_grid(nodes)
 	var spawn_count: int = definition.get_spawn_count()
 	var radii: Array[float] = []

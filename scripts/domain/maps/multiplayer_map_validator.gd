@@ -62,6 +62,10 @@ static func _validate_spawns(definition: MapDefinition, errors: PackedStringArra
 			errors.append("spawn %d must be dry land." % (index + 1))
 		if TerrainShape.water_distance(definition, spawn.x, spawn.y) < SPAWN_WATER_CLEARANCE:
 			errors.append("spawn %d must stay %.1f m clear of the lake." % [index + 1, SPAWN_WATER_CLEARANCE])
+		if TerrainShape.is_terrain_blocked(definition, spawn.x, spawn.y, 0.0):
+			errors.append("spawn %d must stay outside mountain cores." % (index + 1))
+		if TerrainShape.hill_distance(definition, spawn.x, spawn.y) <= 0.0:
+			errors.append("spawn %d must stay outside hill footprints." % (index + 1))
 		if definition.river_points.size() >= 2 and TerrainShape.river_distance(definition, spawn.x, spawn.y) < definition.river_width * 0.5 + SPAWN_WATER_CLEARANCE:
 			errors.append("spawn %d must stay %.1f m clear of the river." % [index + 1, SPAWN_WATER_CLEARANCE])
 		for ridge: Vector2 in definition.ridge_centers:
@@ -221,6 +225,12 @@ static func _validate_open_field(definition: MapDefinition, errors: PackedString
 			errors.append("forest zone %d must be edge-biased." % (index + 1))
 		if TerrainShape.is_water(definition, forest_center.x, forest_center.y, 0.0):
 			errors.append("forest zone %d center must sit on dry land." % (index + 1))
+		if TerrainShape.mountain_distance(definition, forest_center.x, forest_center.y) < radius + 0.2:
+			errors.append("forest zone %d must stay outside mountain footprints." % (index + 1))
+	for index: int in range(TerrainShape.mountain_count(definition)):
+		var core_radius: float = TerrainShape.mountain_core_radius(definition, index)
+		if definition.mountain_centers[index].distance_to(center) < plain_radius + core_radius - 0.02:
+			errors.append("mountain %d core must sit outside the central battle plain." % (index + 1))
 
 
 static func _validate_layout(definition: MapDefinition, errors: PackedStringArray) -> void:
@@ -257,6 +267,8 @@ static func _validate_layout(definition: MapDefinition, errors: PackedStringArra
 				if pos.distance_to(ridge) <= definition.ridge_radius * 0.5:
 					errors.append("%s node %d must stay out of ridge cores." % [String(kind), index])
 					break
+			if kind != &"tree" and kind != &"wood" and TerrainShape.mountain_distance(definition, pos.x, pos.y) < 0.9:
+				errors.append("%s node %d must stay outside mountain footprints." % [String(kind), index])
 			for pass_point: Vector2 in definition.pass_points:
 				if pos.distance_to(pass_point) < 1.2 - 0.01:
 					errors.append("%s node %d must stay out of pass pinches." % [String(kind), index])
@@ -277,7 +289,7 @@ static func _validate_layout(definition: MapDefinition, errors: PackedStringArra
 				errors.append("%s node %d shares the 1x1 tile cell %s with another tree/wood stack." % [occupant, index, str(cell)])
 			tree_cells[cell] = true
 			for corner: Vector2 in MapTreeLayout.tree_cell_corners(pos):
-				if not usable.has_point(corner) or TerrainShape.is_water(definition, corner.x, corner.y, 0.0) or TerrainShape.is_ford(definition, corner.x, corner.y):
+				if not usable.has_point(corner) or TerrainShape.is_water(definition, corner.x, corner.y, 0.0) or TerrainShape.is_ford(definition, corner.x, corner.y) or TerrainShape.mountain_distance(definition, corner.x, corner.y) < 0.25:
 					errors.append("%s node %d 1x1 footprint cell must sit on dry land inside playable bounds." % [occupant, index])
 					break
 		if kind == &"tree":

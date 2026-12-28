@@ -30,6 +30,6 @@ func get_preview() -> Dictionary:
 		"biome_label": "Meadow",
 		"land_color": Color(0.40, 0.64, 0.36),
 		"water_color": Color(0.17, 0.42, 0.66),
-		"features": ["One shared island", "Ocean ring", "Land-connected bases", "Three woodlines per base", "Contested center"],
+		"features": ["One shared island", "Ocean ring", "Land-connected bases", "Three woodlines per base", "Contested center", "Mountains", "Hills"],
 		"recommended_players": "2–8",
 	}

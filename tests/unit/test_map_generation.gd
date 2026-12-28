@@ -12,6 +12,8 @@ const LAYOUT_FIELDS: Array[StringName] = [
 	&"river_points", &"river_width", &"ford_points", &"ridge_centers",
 	&"ridge_radius", &"ridge_height", &"pass_points", &"forest_centers",
 	&"forest_radii", &"forest_themes", &"terrain_seed", &"biome",
+	&"mountain_centers", &"mountain_radii", &"mountain_heights",
+	&"hill_centers", &"hill_radii", &"hill_heights",
 ]
 
 
@@ -197,9 +199,24 @@ func test_authored_test_valley_matches_seed_317_and_terrain_depths() -> void:
 		&"river_points", &"river_width", &"ford_points", &"ridge_centers",
 		&"ridge_radius", &"ridge_height", &"pass_points", &"forest_centers",
 		&"forest_radii", &"forest_themes", &"terrain_seed", &"biome",
+		&"mountain_centers", &"mountain_radii", &"mountain_heights",
+		&"hill_centers", &"hill_radii", &"hill_heights",
 	]:
 		if field in [&"water_radius", &"river_width", &"ridge_radius", &"ridge_height"]:
 			assert_almost_eq(float(authored.get(field)), float(generated.get(field)), 0.001, "authored matches seed 317 %s" % String(field))
+		elif field in [&"mountain_radii", &"mountain_heights", &"hill_radii", &"hill_heights"]:
+			var authored_values: PackedFloat32Array = authored.get(field) as PackedFloat32Array
+			var generated_values: PackedFloat32Array = generated.get(field) as PackedFloat32Array
+			assert_eq(authored_values.size(), generated_values.size(), "authored matches seed 317 %s count" % String(field))
+			for value_index: int in range(mini(authored_values.size(), generated_values.size())):
+				assert_almost_eq(authored_values[value_index], generated_values[value_index], 0.0005, "authored matches seed 317 %s[%d]" % [String(field), value_index])
+		elif field in [&"mountain_centers", &"hill_centers"]:
+			var authored_centers: PackedVector2Array = authored.get(field) as PackedVector2Array
+			var generated_centers: PackedVector2Array = generated.get(field) as PackedVector2Array
+			assert_eq(authored_centers.size(), generated_centers.size(), "authored matches seed 317 %s count" % String(field))
+			for center_index: int in range(mini(authored_centers.size(), generated_centers.size())):
+				assert_almost_eq(authored_centers[center_index].x, generated_centers[center_index].x, 0.0005, "authored matches seed 317 %s[%d].x" % [String(field), center_index])
+				assert_almost_eq(authored_centers[center_index].y, generated_centers[center_index].y, 0.0005, "authored matches seed 317 %s[%d].y" % [String(field), center_index])
 		else:
 			assert_eq(authored.get(field), generated.get(field), "authored matches seed 317 %s" % String(field))
 	var authored_layout: Array[Dictionary] = MapGenerator.build_resource_layout(authored)

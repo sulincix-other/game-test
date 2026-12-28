@@ -30,6 +30,13 @@ func _spawn_map() -> TestValleyMap:
 	var map: TestValleyMap = scene.instantiate() as TestValleyMap
 	add_root_node(map)
 	await get_scene_tree().process_frame
+	# Authored Test Valley carries sample mountains/hills now; rebuild a cleared
+	# copy so these legacy geometry/dressing invariants keep their original intent.
+	var legacy: MapDefinition = map.definition.duplicate(true) as MapDefinition
+	MapMountainLayout.clear(legacy)
+	map.rebuild_for_definition(legacy)
+	await get_scene_tree().process_frame
+	await get_scene_tree().physics_frame
 	return map
 
 

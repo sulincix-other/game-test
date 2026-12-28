@@ -33,8 +33,10 @@ func test_test_valley_is_open_field() -> void:
 	assert_eq(map.forest_centers.size(), MapBiomeProfile.zones_per_player(profile) * map.get_spawn_count(), "duel keeps 3 woodline zones per spawn (6 total)")
 	for radius: float in map.forest_radii:
 		assert_true(radius <= 4.8 + 0.001, "forest zones are compact (%.2f)" % radius)
+	assert_true(map.has_mountains() and map.has_hills(), "authored valley carries mountains and hills")
+	assert_true(map.mountain_centers.size() >= 2 and map.hill_centers.size() >= 2, "seed-317 sample keeps mirrored peak/hill pair")
 	var metrics: Dictionary = MapOpenness.metrics(map)
-	assert_greater(float(metrics["open_area_fraction"]), 0.85, "test valley open area")
+	assert_greater(float(metrics["open_area_fraction"]), 0.83, "test valley open area (mountains excluded from open ground)")
 	assert_greater(float(metrics["central_plain_open_fraction"]), 0.999, "central plain fully open")
 	assert_greater(float(metrics["min_spawn_lane_width"]), 6.0, "wide spawn lane")
 	assert_true(float(metrics["forest_coverage_fraction"]) < 0.11, "forests stay a small fraction")
@@ -88,9 +90,14 @@ func test_heights_stay_bounded_inside_playable_bounds() -> void:
 	var bounds: Rect2 = map.playable_bounds
 	# Lake bed can dip to water_level - water_depth; ridges stack on legacy hills.
 	var minimum_allowed: float = minf(-map.terrain_hill_height, map.water_level - map.water_depth) - 0.001
+	var feature_heights: float = 0.0
+	for height: float in map.mountain_heights:
+		feature_heights += height
+	for height: float in map.hill_heights:
+		feature_heights += height
 	var maximum_allowed: float = (
 		map.terrain_hill_height + TerrainShape.CENTRAL_HILL_HEIGHT
-		+ map.ridge_height * float(maxi(map.ridge_centers.size(), 1)) + 0.001
+		+ map.ridge_height * float(maxi(map.ridge_centers.size(), 1)) + feature_heights + 0.001
 	)
 	var sample_minimum: float = INF
 	var sample_maximum: float = -INF
@@ -118,6 +125,9 @@ func test_terrain_slopes_stay_navigable() -> void:
 	while z <= bounds.end.y:
 		var x: float = bounds.position.x
 		while x < bounds.end.x:
+			if TerrainShape.mountain_distance(map, x, z) < 1.5:
+				x += step
+				continue
 			var h0: float = TerrainShape.height_at(map, x, z)
 			var h1: float = TerrainShape.height_at(map, x + step, z)
 			var slope: float = rad_to_deg(atan(absf(h1 - h0) / step))

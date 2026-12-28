@@ -206,6 +206,8 @@ static func _node_ok(
 	# Keep resource nodes and forest clumps outside mountain cores/skirts.
 	if TerrainShape.is_terrain_blocked(definition, point.x, point.y, -1.2):
 		return false
+	if TerrainShape.mountain_distance(definition, point.x, point.y) < 1.0:
+		return false
 	for ridge: Vector2 in definition.ridge_centers:
 		if point.distance_to(ridge) <= definition.ridge_radius * 0.5:
 			return false

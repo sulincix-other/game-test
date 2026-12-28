@@ -36,6 +36,6 @@ func get_preview() -> Dictionary:
 		"biome_label": "Meadow",
 		"land_color": Color(0.44, 0.62, 0.40),
 		"water_color": Color(0.12, 0.34, 0.60),
-		"features": ["One island per player", "Naval crossings", "Compact woodline rings", "Central island", "Fish-rich waters"],
+		"features": ["One island per player", "Naval crossings", "Compact woodline rings", "Central island", "Fish-rich waters", "Mountains", "Hills"],
 		"recommended_players": "2–8",
 	}

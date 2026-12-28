@@ -66,6 +66,8 @@ static func _tree_cell_terrain_ok(ctx: MapResourceLayout.LayoutContext, center: 
 			return false
 		if TerrainShape.is_water(definition, corner.x, corner.y, 0.0) or TerrainShape.is_ford(definition, corner.x, corner.y):
 			return false
+		if TerrainShape.mountain_distance(definition, corner.x, corner.y) < 0.3:
+			return false
 		for ridge: Vector2 in definition.ridge_centers:
 			if corner.distance_to(ridge) <= definition.ridge_radius * 0.5:
 				return false

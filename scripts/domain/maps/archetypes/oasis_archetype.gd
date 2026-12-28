@@ -34,6 +34,6 @@ func get_preview() -> Dictionary:
 		"biome_label": "Desert",
 		"land_color": Color(0.80, 0.69, 0.44),
 		"water_color": Color(0.24, 0.58, 0.66),
-		"features": ["Desert dunes", "Oasis ponds", "Single woodline clump per base", "Scarce gold", "Contested center"],
+		"features": ["Desert dunes", "Oasis ponds", "Single woodline clump per base", "Scarce gold", "Contested center", "Mountains", "Hills"],
 		"recommended_players": "2–8",
 	}

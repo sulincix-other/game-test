@@ -313,6 +313,13 @@ func test_legacy_map_without_features_builds_no_mountains_container() -> void:
 	assert_not_null(map, "legacy map instantiates")
 	if map == null:
 		return
+	# Authored Test Valley now carries sample peaks/hills; rebuild a cleared copy
+	# to verify the legacy no-feature path still builds no Mountains container.
+	var legacy: MapDefinition = map.definition.duplicate(true) as MapDefinition
+	MapMountainLayout.clear(legacy)
+	map.rebuild_for_definition(legacy)
+	await get_scene_tree().process_frame
+	await get_scene_tree().physics_frame
 	assert_null(map.get_node_or_null("Mountains"), "no Mountains container on legacy maps")
 	var bodies: Array[Node] = []
 	_collect_nodes(map, "StaticBody3D", bodies)

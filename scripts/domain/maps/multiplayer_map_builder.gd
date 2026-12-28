@@ -79,6 +79,7 @@ static func prepare_template(template: MapDefinition, size_id: StringName, seed:
 	template.forest_centers = PackedVector2Array()
 	template.forest_radii = PackedFloat32Array()
 	template.forest_themes = PackedStringArray()
+	MapMountainLayout.clear(template)
 
 
 ## One deterministic generation attempt. Returns null when a layout could not
@@ -111,6 +112,8 @@ static func try_generate(
 	if not _generate_ridges(definition, spawns, rng):
 		return null
 	if not _generate_forests(definition, spawns, seed, rng):
+		return null
+	if not MapMountainLayout.populate(definition, &"mainland", rng):
 		return null
 	if not _spawns_connected(definition):
 		return null
@@ -512,6 +515,8 @@ static func _forest_zone_ok(
 	for ridge: Vector2 in definition.ridge_centers:
 		if candidate.distance_to(ridge) < definition.ridge_radius + radius + 0.6:
 			return false
+	if not MapGenerator._forest_feature_clearance(definition, candidate, radius):
+		return false
 	if not bounds.grow(-(radius - 1.9)).has_point(candidate):
 		return false
 	for spawn: Vector2 in spawns:
@@ -540,6 +545,10 @@ static func _forest_zone_ok(
 			for pass_point: Vector2 in definition.pass_points:
 				if sample.distance_to(pass_point) < 1.8:
 					return false
+			if TerrainShape.mountain_distance(definition, sample.x, sample.y) < 0.8:
+				return false
+			if TerrainShape.hill_distance(definition, sample.x, sample.y) < -0.2:
+				return false
 	var dry_samples: int = 0
 	var total_samples: int = 24
 	var outer_radius: float = maxf(radius - 1.0, 3.8)
@@ -555,6 +564,8 @@ static func _is_dry_land(definition: MapDefinition, point: Vector2) -> bool:
 	if TerrainShape.is_water(definition, point.x, point.y, 0.0):
 		return false
 	if TerrainShape.is_ford(definition, point.x, point.y):
+		return false
+	if TerrainShape.is_terrain_blocked(definition, point.x, point.y, -0.75):
 		return false
 	return true
 
@@ -641,6 +652,8 @@ static func _connect_blocked(definition: MapDefinition, x: float, z: float) -> b
 	if TerrainShape.is_ford(definition, x, z):
 		return false
 	if TerrainShape.is_water(definition, x, z, 0.0):
+		return true
+	if TerrainShape.is_terrain_blocked(definition, x, z, -0.75):
 		return true
 	var point := Vector2(x, z)
 	for ridge: Vector2 in definition.ridge_centers:

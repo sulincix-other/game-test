@@ -7,12 +7,16 @@ const MAP_PATH: String = "res://data/maps/test_valley.tres"
 
 
 func test_empty_feature_fields_keep_legacy_heights_bit_identical() -> void:
-	var map: MapDefinition = load(MAP_PATH) as MapDefinition
-	assert_not_null(map, "test_valley.tres loads")
-	if map == null:
+	var authored: MapDefinition = load(MAP_PATH) as MapDefinition
+	assert_not_null(authored, "test_valley.tres loads")
+	if authored == null:
 		return
-	assert_false(map.has_mountains(), "authored valley has no mountains yet")
-	assert_false(map.has_hills(), "authored valley has no hills yet")
+	# Authored Test Valley now carries sample mountains/hills; legacy parity is
+	# verified on a feature-cleared copy so the authored sample stays intact.
+	var map: MapDefinition = authored.duplicate(true) as MapDefinition
+	MapMountainLayout.clear(map)
+	assert_false(map.has_mountains(), "feature-cleared copy has no mountains")
+	assert_false(map.has_hills(), "feature-cleared copy has no hills")
 	assert_eq(TerrainShape.mountain_count(map), 0)
 	assert_eq(TerrainShape.hill_count(map), 0)
 	assert_eq(TerrainShape.get_mountain_blockers(map).size(), 0)

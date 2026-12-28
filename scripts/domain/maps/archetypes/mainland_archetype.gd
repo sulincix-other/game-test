@@ -32,7 +32,7 @@ func get_preview() -> Dictionary:
 		"biome_label": "Meadow",
 		"land_color": Color(0.45, 0.66, 0.38),
 		"water_color": Color(0.27, 0.52, 0.72),
-		"features": ["Open central plain", "Lake and corner river", "Wide fords", "Three woodlines per base", "Contested mid-map gold"],
+		"features": ["Open central plain", "Lake and corner river", "Wide fords", "Three woodlines per base", "Contested mid-map gold", "Mountains", "Hills"],
 		"recommended_players": "2–8",
 	}
 

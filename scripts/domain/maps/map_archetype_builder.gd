@@ -149,6 +149,8 @@ static func _build_ponds(
 		definition.pass_points = PackedVector2Array()
 	if not MultiplayerMapBuilder._generate_forests(definition, spawns, seed, rng):
 		return false
+	if not MapMountainLayout.populate(definition, &"oasis" if oasis else &"ponds", rng):
+		return false
 	return MultiplayerMapBuilder._spawns_connected(definition)
 
 
@@ -290,6 +292,8 @@ static func _build_island(
 		definition.pass_points = PackedVector2Array()
 	if not _island_forests(definition, spawns, seed, rng, false):
 		return false
+	if not MapMountainLayout.populate(definition, &"island", rng):
+		return false
 	return MultiplayerMapBuilder._spawns_connected(definition)
 
 
@@ -387,6 +391,8 @@ static func _build_sea(
 	definition.land_centers = centers
 	definition.land_radii = radii
 	definition.spawn_points = spawns
+	if not MapMountainLayout.populate(definition, &"sea", rng):
+		return false
 	if not _island_forests(definition, spawns, seed, rng, true):
 		return false
 	return true
@@ -577,6 +583,8 @@ static func _zone_cheap_ok(
 	for ridge: Vector2 in definition.ridge_centers:
 		if candidate.distance_to(ridge) < definition.ridge_radius + radius + 0.5:
 			return false
+	if not MapGenerator._forest_feature_clearance(definition, candidate, radius):
+		return false
 	var zone_spacing: float = maxf(8.1, radius + SEA_FOREST_RADIUS + 0.3) if sea else 7.8
 	for index: int in range(centers.size()):
 		if candidate.distance_to(centers[index]) < maxf(zone_spacing, radius + radii[index] + 0.3):
@@ -611,6 +619,8 @@ static func _forest_zone_land_ok(
 	for ridge: Vector2 in definition.ridge_centers:
 		if candidate.distance_to(ridge) < definition.ridge_radius + radius + 0.6:
 			return false
+	if not MapGenerator._forest_feature_clearance(definition, candidate, radius):
+		return false
 	var zone_spacing: float = maxf(8.1, radius + SEA_FOREST_RADIUS + 0.3) if sea else 7.8
 	for index: int in range(existing_centers.size()):
 		if candidate.distance_to(existing_centers[index]) < maxf(zone_spacing, radius + existing_radii[index] + 0.3):
@@ -637,4 +647,8 @@ static func _forest_zone_land_ok(
 			for pass_point: Vector2 in definition.pass_points:
 				if sample.distance_to(pass_point) < 1.8:
 					return false
+			if TerrainShape.mountain_distance(definition, sample.x, sample.y) < 0.8:
+				return false
+			if TerrainShape.hill_distance(definition, sample.x, sample.y) < -0.2:
+				return false
 	return true

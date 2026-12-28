@@ -12,6 +12,8 @@ const LAYOUT_FIELDS: Array[StringName] = [
 	&"forest_centers", &"forest_radii", &"forest_themes", &"terrain_seed",
 	&"biome", &"map_size_id", &"map_type_id", &"player_capacity",
 	&"ground_size", &"playable_bounds",
+	&"mountain_centers", &"mountain_radii", &"mountain_heights",
+	&"hill_centers", &"hill_radii", &"hill_heights",
 ]
 
 
@@ -104,6 +106,11 @@ func test_all_archetypes_generate_valid_maps_for_every_preset() -> void:
 			assert_eq(definition.spawn_points.size(), capacity, "%s %s spawn count" % [String(type_id), String(size_id)])
 			assert_eq(definition.spawn_position, Vector3(definition.spawn_points[0].x, 0.0, definition.spawn_points[0].y))
 			assert_eq(definition.opposing_spawn, Vector3(definition.spawn_points[1].x, 0.0, definition.spawn_points[1].y))
+			assert_true(definition.has_mountains(), "%s %s carries mountains" % [String(type_id), String(size_id)])
+			assert_true(definition.has_hills(), "%s %s carries hills" % [String(type_id), String(size_id)])
+			for mountain_index: int in range(definition.mountain_centers.size()):
+				var peak: Vector2 = definition.mountain_centers[mountain_index]
+				assert_true(TerrainShape.is_terrain_blocked(definition, peak.x, peak.y), "%s %s peak %d centre is impassable" % [String(type_id), String(size_id), mountain_index])
 
 
 func test_all_archetypes_are_deterministic_and_seed_sensitive() -> void:

@@ -1204,3 +1204,61 @@ zone anchor candidates, prune fish scan candidate sets, memoise definitions per
     edge handling, wild-animal/fog interplay and the queued MAP-MOUNTAINS placement were not
     re-inspected against the final contract. `docs/integration/build_grid.md` /
     collision / gate docs from COMBAT-TACTICS were still absent at 02:08.
+
+
+---
+
+## 9b. Mountains & hills on generated maps — MAP-FINISH Part 3 (2026-12-28)
+
+Full contract, probe tables, test results and QA shots: **`docs/integration/map_mountains.md`**.
+Summary of what changed after the snapshot above (supersedes "generated maps carry zero mountains"
+in the opening caveat and the "pending MAP-MOUNTAINS" notes):
+
+- **Generator/archetypes now populate `mountain_*` + `hill_*` on every map** (5 archetypes × 5 presets
+  × player counts, 200-map probe = 0 failures): `scripts/domain/maps/map_mountain_layout.gd` (new)
+  runs after ridges/forests (sea: before sea woodlines) with the caller's seeded RNG. Features are
+  placed as central-inversion mirrored pairs (`2*centre - c`, equal radius/height), outside the
+  central plain, dry, with tiered terrain-features §6 clearances + jittered grid fallback and compact
+  rescue pair / central self-mirrored hill. Never fails generation.
+- **Counts (measured):** mainland/ponds peaks `2–4 / 4–6 / 6–8 / 8–10 / 10–12` for duel/four/six/
+  eight/huge (first pair r 5.0–6.8 m, h 6.2–9.8 m with snow caps ≥ 6 m; later pairs r 3.5–4.8 m);
+  hills 2 (duel) or 2–4, r 4.4–8.0 m, heights 0.8–1.8 m, `h/r <= 0.22` + sampled slope ≤ 22°. Oasis
+  removes one peak pair (2 / 2–4 / 4–6 / 6–8 / 8–10 peaks). Island: 2–4 / 2–6 / 2–8 / 4–10 / 8–12
+  peaks (measured seed 317: 2/6/6/8/10), hills 1–4. Sea: one compact crag + one gentle hill per spawn
+  island (`inward` rim, same local offset on every island) + one off-centre central-island peak:
+  peaks 2/5/7/9/9, hills 2/4/6/8/8 for duel/four/six/eight/huge; sea crag heights 3.8–5.8 m (no snow).
+- **Avoidance/validation:** resource nodes keep `mountain_distance >= 1.0` (validator 0.9), 1×1
+  tree/wood cell corners `>= 0.3` (validator 0.25), forest centres stay outside peak footprints and
+  woodline zones avoid peaks/hills, connectivity/corridors block mountain cores, validator rejects
+  spawns in cores/hill footprints, nodes/tree cells/forests on footprints and non-sea peak cores in
+  the central plain. `MapDefinition.validate()` unchanged.
+- **`MapOpenness`:** `is_hard_blocked` = water or mountain core; `is_under_cover` = forest/ridge or
+  mountain skirt (hills are never blocked or cover); `obstacle_clearance` / `building_obstacle_clearance`
+  min with `mountain_distance`; `is_site_buildable` rejects footprints and steep shoulders (>22°).
+  Re-baselined mainland thresholds (seeds 1/317/9001): open `four > 0.82` (min 0.835), `six > 0.83`
+  (0.842), `eight > 0.86` (0.869), `huge > 0.90` (0.917), blocked `< 0.07` (max 0.055); measured
+  metrics: mainland/four open 0.835–0.845, blocked 0.050–0.055, cover 0.104–0.110, constricted
+  0.196–0.215, central plain 1.000; island open 0.367–0.433, blocked 0.509–0.529; sea open 0.158–0.240.
+  Buildable-space floors still pass (non-sea small buildable ≥ 0.195, sea 0.052–0.120; sea clearing
+  slots ≥ 16; central plain buildable ≥ 0.16 non-sea).
+- **`data/maps/test_valley.tres`:** authored seed-317 sample = 2 snow-capped peaks
+  `(-4.445049, -24.03109)` / `(4.445049, 24.03109)` r 5.549 h 6.2 + 2 hills `(±6.215747, ±10.95304)`
+  r 6.409 h 0.985; open area 0.849, central plain 1.000, peak/hill rise 0.96–1.00; matches
+  `create_definition(317)` layout (98 nodes); `test_map_domain` height bound adds feature heights and
+  slope test skips `mountain_distance < 1.5`.
+- **Preview/select:** all five archetype previews add `"Mountains"`, `"Hills"` feature strings
+  (catalog/registry chips); `MapPreviewModel.preview_from_definition` + `build_draw_model` draw exact
+  generated counts (snow flag for `height >= 6 m`), minimap draws cores/rims/snow dots + hill discs.
+- **QA shots:** `/tmp/opencode/map_mountains/` (`01_overview_mainland_duel.png`,
+  `03_overview_mainland_four.png` + RTS/close/hill, `06_overview_oasis_four.png` + RTS/close/hill,
+  `08_overview_island_four.png` + RTS/close/hill; script `map_mountain_shots.gd`).
+- **Tests:** new `tests/unit/test_map_mountains.gd` (8/8) and
+  `tests/integration/test_map_mountains_layout.gd` (5/5); updated `test_map_domain.gd` (7/7),
+  `test_map_generation.gd` (4/4), `test_multiplayer_map_generation.gd`, `test_map_size_presets.gd`,
+  `test_map_archetypes.gd` (batch 21/21), plus forests/tree-chopping/seeded/runtime/resource-variety
+  (14/14). Read-only MAP-VERIFY suites pass 20/20 (`test_resource_scarcity` 12/12,
+  `test_map_preview_metadata` 4/4 with 180 non-fatal helper script errors from its stale 3-gold/2-stone
+  home indexing, `test_map_coverage` 4/4); bounds-void 8/8, preview-terrain 3/3, minimap-terrain 3/3;
+  content validator 0 errors/warnings over 197 `.tres`; hygiene 4/4. Three TERRAIN-FEATURES/ENV tests
+  that treat `test_valley.tres` as an empty-feature legacy fixture fail because the authored valley
+  now carries the sample features (exact snippets/fixes in `map_mountains.md` §9.1).

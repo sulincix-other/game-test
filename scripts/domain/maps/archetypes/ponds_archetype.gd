@@ -36,6 +36,6 @@ func get_preview() -> Dictionary:
 		"biome_label": "Meadow",
 		"land_color": Color(0.42, 0.67, 0.42),
 		"water_color": Color(0.29, 0.56, 0.74),
-		"features": ["Open meadow", "Two to four ponds", "Optional creek and fords", "Three woodlines per base", "Fish shoals"],
+		"features": ["Open meadow", "Two to four ponds", "Optional creek and fords", "Three woodlines per base", "Fish shoals", "Mountains", "Hills"],
 		"recommended_players": "2–8",
 	}

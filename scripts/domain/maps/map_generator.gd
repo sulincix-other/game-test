@@ -215,6 +215,8 @@ static func _try_generate(template: MapDefinition, seed: int, rng: RandomNumberG
 		return null
 	if not _generate_forests(definition, spawn, opposing, rng):
 		return null
+	if not MapMountainLayout.populate(definition, &"mainland", rng):
+		return null
 	if not _layout_is_valid(definition):
 		return null
 	return definition
@@ -241,6 +243,7 @@ static func _clear_layout(definition: MapDefinition) -> void:
 	definition.forest_centers = PackedVector2Array()
 	definition.forest_radii = PackedFloat32Array()
 	definition.forest_themes = PackedStringArray()
+	MapMountainLayout.clear(definition)
 
 
 static func _pick_spawn(definition: MapDefinition, base_spawn: Vector2, rng: RandomNumberGenerator) -> Vector2:
@@ -739,6 +742,8 @@ static func _forest_zone_ok(
 	for ridge: Vector2 in definition.ridge_centers:
 		if candidate.distance_to(ridge) < definition.ridge_radius + radius + 0.6:
 			return false
+	if not _forest_feature_clearance(definition, candidate, radius):
+		return false
 	# Keep the canopy disc essentially inside the playable field so the
 	# decorative tree ring fits (at most a tiny overhang is clipped).
 	if not bounds.grow(-(radius - 1.9)).has_point(candidate):
@@ -766,6 +771,10 @@ static func _forest_zone_ok(
 			for pass_point: Vector2 in definition.pass_points:
 				if sample.distance_to(pass_point) < 1.8:
 					return false
+			if TerrainShape.mountain_distance(definition, sample.x, sample.y) < 0.8:
+				return false
+			if TerrainShape.hill_distance(definition, sample.x, sample.y) < -0.2:
+				return false
 	# Outer canopy should be mostly dry (>= 70% of sampled ring points).
 	var dry_samples: int = 0
 	var total_samples: int = 24
@@ -783,6 +792,23 @@ static func _is_dry_land(definition: MapDefinition, point: Vector2) -> bool:
 		return false
 	if TerrainShape.is_ford(definition, point.x, point.y):
 		return false
+	if TerrainShape.is_terrain_blocked(definition, point.x, point.y, -0.75):
+		return false
+	return true
+
+
+## True when a forest zone disc of [param radius] at [param candidate] stays
+## clear of every mountain footprint/skirt and hill dome (hills are walkable
+## but woodlines belong on the surrounding low ground).
+static func _forest_feature_clearance(definition: MapDefinition, candidate: Vector2, radius: float) -> bool:
+	for index: int in range(TerrainShape.mountain_count(definition)):
+		var mountain_radius: float = definition.mountain_radii[index]
+		if candidate.distance_to(definition.mountain_centers[index]) < mountain_radius * 1.11 + radius + 0.8:
+			return false
+	for index: int in range(TerrainShape.hill_count(definition)):
+		var hill_radius: float = definition.hill_radii[index]
+		if candidate.distance_to(definition.hill_centers[index]) < hill_radius * 0.75 + radius + 0.8:
+			return false
 	return true
 
 
@@ -1059,6 +1085,8 @@ static func _corridor_blocked(definition: MapDefinition, x: float, z: float) -> 
 		return true
 	if TerrainShape.is_ford(definition, x, z):
 		return false
+	if TerrainShape.is_terrain_blocked(definition, x, z, -2.5):
+		return true
 	for index: int in range(definition.forest_centers.size()):
 		var zone_radius: float = definition.forest_radii[index] if index < definition.forest_radii.size() else 5.0
 		if Vector2(x, z).distance_to(definition.forest_centers[index]) < zone_radius + 1.5:
