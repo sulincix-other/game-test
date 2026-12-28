@@ -4,9 +4,9 @@ extends SceneTree
 ## Usage:
 ##   godot --headless --path . --script res://tests/run_tests.gd
 ##
-## Discovers tests/unit/test_*.gd and tests/integration/test_*.gd, runs every
-## `test_*` method (awaiting coroutines), prints per-test results, and exits
-## non-zero when any test fails or cannot be loaded.
+## Discovers tests/unit/test_*.gd (and missing integration dir harmlessly),
+## runs every `test_*` method (awaiting coroutines), prints per-test results,
+## and exits non-zero when any test fails or cannot be loaded.
 
 const UNIT_DIR: String = "res://tests/unit"
 const INTEGRATION_DIR: String = "res://tests/integration"

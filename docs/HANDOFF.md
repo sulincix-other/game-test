@@ -22,18 +22,9 @@ Son kullanıcı isteği "sadece gite yolla" olduğu için `v1.0.0` tag/release g
   `curl -s https://api.github.com/repos/sulincix-other/game-test/releases/latest`
   Release asset'lerinin `BUILD_INFO.txt` commit'ini yeni HEAD ile karşılaştır; workflow başarısızsa logu incele, dokümanlara gerçek sonucu yaz (`docs/integration/github_release_pages.md`, `docs/KNOWN_LIMITATIONS.md`, `LEAD_CHECKLIST.md`, scorecard #40).
 
-## P1 — Harita dalgası uzun suite doğrulaması
+## P1 — (Superseded by Rev 76 test pruning)
 
-`0f2f166` ile giren AoE2 Arabia kaynak yoğunluğu dalgası için önceki uzun taramalar 300s timeout'ta tamamlanamadan kesildi. Bunları **ayrı ayrı** (veya arka planda 600–1200s timeout ile) çalıştır, hata veren metodu `TEST_FILTER` ile tekrar dene:
-
-- `tests/unit/test_resource_scarcity.gd` (12 test; map başına kaynak/kümeler/balık)
-- `tests/unit/test_map_generation.gd` (çok sayıda seed sweep — uzun)
-- `tests/unit/test_multiplayer_map_generation.gd` (çok sayıda preset sweep — uzun)
-- `tests/unit/test_map_domain.gd`, `test_map_count_expansion.gd`, `test_map_island_expansion.gd`, `test_tree_chopping.gd`, `test_forests.gd`, `test_backdrop_edge.gd`
-- `tests/integration/test_map_preview_metadata.gd`, `test_multiplayer_map_runtime.gd`, `test_seeded_maps.gd`, `test_map_navigation.gd`, `test_resource_variety.gd`, `test_harvest_world.gd`
-- `tests/unit/test_environment_visuals.gd`, `test_aoe2_environment.gd`
-
-Bu turda doğrulananlar: `test_release_config` 14/14 PASS; `test_resource_variety::test_food_inventory_signals_train_shortfall_and_drill_discount` PASS; `test_harvest_world::test_parallel_workers_share_one_carcass_and_one_log_pile_without_double_yield` PASS; `test_backdrop_edge::test_hills_rise_smoothly_into_horizon_skirt` PASS (1.6m eşiği); validator PASS; hygiene 4/4 PASS. Diğer uzun suite'lerin tam yeşil olduğunu iddia etme; çalıştırıp doğrula. `test_skirmish_match.gd` Rev 72'de 8 hata veren metodu tek tek düzeltildi; tam suite'i bir kez yeşil kanıt için çalıştırabilirsin (çok uzun değilse).
+Rev 76 kullanıcı isteğiyle test ağacı 11 saf mantık unit suite / 60 test'e indirildi; aşağıdaki uzun harita suite'leri (`test_resource_scarcity`, `test_map_generation`, `test_multiplayer_map_generation`, `test_map_domain`, `test_map_count_expansion`, `test_map_island_expansion`, `test_tree_chopping`, `test_forests`, `test_backdrop_edge`, entegrasyon harita/HUD/fixture suite'leri) silindi. Doğrulama: `bash tools/run_fast_checks.sh` (import + validator + 10 hızlı unit suite + hijyen); detay `docs/TESTING.md`.
 
 ## P2 — Skorcard en zayıf kategorileri (öncelik sırası)
 
@@ -70,13 +61,13 @@ Bu turda doğrulananlar: `test_release_config` 14/14 PASS; `test_resource_variet
 ## P5 — Bilinen test/doc borçları ve tuzaklar
 
 - **Untracked `.uid` dosyaları:** stage etme; yeni script/resource eklerken `.gd`/`.tres` açıkça stage et.
-- **Harita suite'leri çok yavaş:** `test_map_generation` / `test_multiplayer_map_generation` / `test_resource_scarcity` tek komutta 300s'de bitmeyebilir; ayrı/arka plan + uzun timeout kullan. Çıktıyı döngüde poll etme; tamamlanınca tek oku.
+- **Test ağacı Rev 76'da budandı:** entegrasyon/multiplayer/fixture suite'leri yok; yeni test eklerken küçük saf mantık unit suite'i tercih et (`docs/TESTING.md`).
 - **One-worker-per-tree:** `request_gather` ağaçta sadece en yakın/atanmış işçiyi seçer; diğerleri reddedilir; kütük yığını/leş paylaşılabilir. Test yazarken buna dikkat.
 - **Worker-only drill:** asker/mercenary/gemi hedefleri `cannot_train`; HUD'da asker drill tile'ı yok; Worker sekmeleri `Build + Worker + Plant`; uzmanlaşmış işçide boş Worker bölümü gizlenir.
 - **CommandMenu band:** panel stylebox content margin 0 (aksi hâlde 1px border menüyü 2px taşırır); 1600×900'de menü 1350×216, x=230..1580, top=664.
 - **Balık:** `SUBMERGE_DEPTH=0.56`; resource + network visual root'a uygulanır; tam döngüde su yüzeyinin altında kalmalı; Fish testleri 7/7 hedefli.
 - **Hero sky:** `HeroViewSceneProfile` golden-hour sky + 24–46m fog; `MapEdgeVoid` hide/restore.
-- **Deneyimlenen hata düzeltmeleri:** `test_backdrop_edge` eşiği 1.6; `test_skirmish_match` Rev 72'de güncellendi; `test_forests` cleanup beklentisi; map wave testleri `0f2f166` içinde.
+- **Deneyimlenen hata düzeltmeleri:** eski test notları `docs/integration/` arşivinde; aktif suite `docs/TESTING.md`.
 - **Yanıt kuralı:** her final raporunda tam 40 satırlık skorcard tablosu + `docs/PROJECT_SCORECARD.md` Rev artırımı + `NEXT_TODO.md` + `LEAD_CHECKLIST.md` güncelle; validator + hijyen en sonda; commit explicit path + push master (alt ajanlar commit/push etmez).
 
 ## Hızlı komut özeti

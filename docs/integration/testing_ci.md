@@ -1,3 +1,8 @@
+> **Archival note (Rev 76):** the test tree described below was pruned on
+> 2026-12-29 to 11 pure-logic unit suites / 60 tests. Integration/multiplayer/
+> fixture suites and `tests/multiplayer/` runners referenced here no longer
+> exist; active testing truth is [`docs/TESTING.md`](../../TESTING.md).
+
 # Testing, CI & Verification Discipline (#27)
 
 Truth record for the TEST-CI workstream (2026-12-28, baseline `f7dad3a` + active Wave A agents).

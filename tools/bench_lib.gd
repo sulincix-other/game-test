@@ -1,7 +1,7 @@
 extends RefCounted
 ## Pure configuration and statistics helpers for tools/run_perf_benchmarks.gd.
 ##
-## Kept free of scene/node dependencies so tests/unit/test_perf_bench.gd can
+## Kept free of scene/node dependencies so benchmark tooling can
 ## verify percentile/aggregation/budget math without running a full benchmark.
 
 const SERVER_TICK_HZ: float = 30.0

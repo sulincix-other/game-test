@@ -7,10 +7,10 @@ extends SceneTree
 ## matches no tests.
 ##
 ## Usage:
-##   SUITES="res://tests/unit/test_game_settings.gd" \
+##   SUITES="res://tests/unit/test_combat_rules.gd" \
 ##     godot --headless --path . --script res://tests/run_suites.gd
-##   SUITES="res://tests/integration/test_skirmish_match.gd" \
-##     TEST_FILTER="test_scene_wires_camera_world_hud_and_initial_state" \
+##   SUITES="res://tests/unit/test_order_rules.gd" \
+##     TEST_FILTER="test_leash_defaults_and_helpers" \
 ##     godot --headless --path . --script res://tests/run_suites.gd
 
 const TestSelection: GDScript = preload("res://tests/framework/test_selection.gd")

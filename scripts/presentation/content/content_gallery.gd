@@ -314,7 +314,7 @@ func _configure_camera() -> void:
 	camera.current = true
 
 
-# --- Camera math (matches tests/unit/test_content_models.gd projection) -----
+# --- Camera math (content gallery projection) -------------------------------
 
 func _depth_at(y: float, z: float) -> float:
 	return CAMERA_DISTANCE - (y - CAMERA_TARGET.y) * _cam_sin - (z - CAMERA_TARGET.z) * _cam_cos

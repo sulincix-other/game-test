@@ -1,9 +1,11 @@
-# Wars of Zurna — Next To-Do List (40-category rubric, Rev 75)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 76)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
-> Rev 75 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.59); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 76 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.59); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 76 note: test suite ruthlessly pruned per user request — 388 headless suites → 11 pure-logic unit suites / 60 tests; integration/scene/UI/multiplayer/visual/fixture tests deleted; fast gate is import → validator → 10 unit suites → hygiene.
+> Rev 75 — version bumped to **1.1.0**; `release.yml` publishes fresh builds to a new `v1.1.0` GitHub Release with dynamic `docs/RELEASE_NOTES_${VERSION}.md` notes. Rev 74 note: fast-check fixture alignment for `building.wooden_bridge` (47 authored buildings / 31 buildable / Outpost 13 unlocks).
 > Rev 75 note: version bumped to **1.1.0**; `release.yml` publishes fresh builds to a new `v1.1.0` GitHub Release with dynamic `docs/RELEASE_NOTES_${VERSION}.md` notes. Rev 74 note: fast-check fixture alignment for `building.wooden_bridge` (47 authored buildings / 31 buildable / Outpost 13 unlocks).
 
 ## Priority queue (lowest score first)
@@ -23,7 +25,7 @@
 - [ ] **#36 Accessibility & settings** — score **94** (w3) · gap: screen reader, physical mobile text entry verification, 1280 min-text/contrast audit
 - [ ] **#13 Siege, fortifications & wall combat** — score **94** (w2) · gap: manual gate control, unit repair, deeper wall/gate/garrison UX
 - [ ] **#35 Audio, music & cue design** — score **94** (w2) · gap: CC0 sampled audio + crossfade/loop flags/fallback synth 44 tests; human listening pass, network completion audio parity, ambience variety
-- [ ] **#39 Testing, CI & verification discipline** — score **98** (w2) · gap: map-wave tests/backdrop threshold; release-config and external CI evidence
+- [ ] **#39 Testing, CI & verification discipline** — score **98** (w2) · gap: lean 11-unit-suite core (60 tests) after Rev 76 pruning; no integration/E2E automated coverage; external CI evidence
 - [ ] **#11 Hero action, skills & hero combat feel** — score **95** (w3) · gap: mounted vulnerability, ranged buff, bounded hero cam 58m/fog; mounted mesh swap, aimed ground-skill polish, hero audio cues, hero HUD in network match
 - [ ] **#19 Map navigation, reachability & playability** — score **95** (w2) · gap: verify map owner resource-density/openness/fish-spacing wave
 - [ ] **#24 Reconnect, AI takeover & session lifecycle** — score **95** (w2) · gap: live lobby rematch return, ENet real-scene handoff baseline bug, WAN/long soak, token transport security
@@ -53,7 +55,7 @@
 
 - [ ] **Read `docs/HANDOFF.md` first** — full prioritized handoff list, exact commands, known traps, current commit `0f2f166`.
 - [ ] **P0:** Hosted `v1.1.0` release triggered by the version-bump push to `master` (fresh Linux/Windows/server/Web/Android builds published as latest release; old `v1.0.0` tag remains on `36221db`). Monitor `release.yml` via public GitHub API and record exact run/release asset results in `docs/integration/github_release_pages.md`.
-- [ ] **P1:** Run remaining long map resource-density/seeded/generation suites separately/background with adequate timeout; rerun only failing methods; report honestly.
+- [ ] **P1:** Superseded by Rev 76 pruning — long map/integration suites deleted; run `bash tools/run_fast_checks.sh` (lean unit core + validator + hygiene) instead.
 - [ ] **P2:** Work the lowest scorecard categories first (#38 architecture 88, #10 stances/morale 90, #7 balance 92, #8 combat rules 92, #17 match flow 92, #15 AI economy 93, #5 repair/queue 93, #27 security 93, #28 multiplayer E2E 93).
 - [ ] **P3/P4:** Visual/UX polish (#13/#14/#6/#30/#20/#31/#1/#2/#4/#33/#36/#35/#32) and external release blockers (Android signing/device, Windows interactive, WAN/TLS soak, human audio).
 - [ ] **Delivery:** Update `docs/PROJECT_SCORECARD.md` (new revision + full table), `docs/NEXT_TODO.md`, `docs/integration/LEAD_CHECKLIST.md`; validator + hygiene last; stage explicit paths only; commit + push `origin master`; report FULL 40-row scorecard table.

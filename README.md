@@ -105,7 +105,7 @@ Quick validation from a checkout:
 
 ```bash
 timeout 120 "$GODOT" --headless --path . --import
-bash tools/run_fast_checks.sh   # import, validator, fast unit subset, shared-HUD parity, hygiene last
+bash tools/run_fast_checks.sh   # import, validator, lean fast unit subset, hygiene last
 ```
 
 Use targeted suites and rerun only a failing test method (`TEST_FILTER=...`) after a failure — see [`docs/TESTING.md`](docs/TESTING.md).

@@ -5,8 +5,7 @@
 #   1. headless import
 #   2. content validator (tools/run_content_validation.gd)
 #   3. explicit fast unit suite subset (pure logic; no heavy/scene suites)
-#   4. targeted integration smoke (shared HUD parity scene)
-#   5. code hygiene (tests/unit/test_code_hygiene.gd) LAST
+#   4. code hygiene (tests/unit/test_code_hygiene.gd) LAST
 #
 # Targeted rerun mode: when TEST_FILTER is set, runs only tests/run_suites.gd
 # with SUITES (or FAST_UNIT_SUITES) and TEST_FILTER, so one failing method can
@@ -16,7 +15,6 @@
 #   GODOT_BIN             Godot 4.8 binary (default /home/a/test/Godot_v4.8-stable_linux.x86_64)
 #   PROJECT_DIR           project root (default parent of tools/)
 #   FAST_UNIT_SUITES      override the fast unit SUITES list
-#   FAST_INTEGRATION_SUITES override the integration smoke SUITES list
 #   FAST_CHECK_LOG_DIR    directory for step logs (default /tmp/opencode/wars_of_zurna_fast_checks)
 #   TEST_FILTER           targeted mode: exact/suffix method filter (comma list)
 #   SUITES                targeted mode: suite list override (TEST_SUITES alias honored)
@@ -30,8 +28,7 @@ GODOT_BIN="${GODOT_BIN:-/home/a/test/Godot_v4.8-stable_linux.x86_64}"
 LOG_DIR="${FAST_CHECK_LOG_DIR:-/tmp/opencode/wars_of_zurna_fast_checks}"
 STEP_TIMEOUT="${STEP_TIMEOUT:-180}"
 
-FAST_UNIT_SUITES="${FAST_UNIT_SUITES:-res://tests/unit/test_test_runner_filter.gd,res://tests/unit/test_game_settings.gd,res://tests/unit/test_match_setup_state.gd,res://tests/unit/test_order_queue.gd,res://tests/unit/test_order_rules.gd,res://tests/unit/test_combat_rules.gd,res://tests/unit/test_counter_rules.gd,res://tests/unit/test_auto_attack_rules.gd,res://tests/unit/test_network_protocol.gd,res://tests/unit/test_skirmish_definitions.gd,res://tests/unit/test_content_models.gd,res://tests/unit/test_building_prerequisites.gd}"
-FAST_INTEGRATION_SUITES="${FAST_INTEGRATION_SUITES:-res://tests/integration/test_shared_hud_parity.gd}"
+FAST_UNIT_SUITES="${FAST_UNIT_SUITES:-res://tests/unit/test_test_runner_filter.gd,res://tests/unit/test_combat_rules.gd,res://tests/unit/test_counter_rules.gd,res://tests/unit/test_order_rules.gd,res://tests/unit/test_order_queue.gd,res://tests/unit/test_network_protocol.gd,res://tests/unit/test_command_layer_codec.gd,res://tests/unit/test_security_fuzz.gd,res://tests/unit/test_harvest_logic.gd,res://tests/unit/test_route_planner.gd}"
 HYGIENE_SUITE="res://tests/unit/test_code_hygiene.gd"
 
 if [ ! -x "$GODOT_BIN" ]; then
@@ -86,8 +83,6 @@ else
 	run_step "validator" "$STEP_TIMEOUT" "$GODOT_BIN" --headless --path "$PROJECT_DIR" \
 		--script res://tools/run_content_validation.gd
 	run_step "unit_fast" "$STEP_TIMEOUT" env "SUITES=$FAST_UNIT_SUITES" \
-		"$GODOT_BIN" --headless --path "$PROJECT_DIR" --script res://tests/run_suites.gd
-	run_step "integration_smoke" "$STEP_TIMEOUT" env "SUITES=$FAST_INTEGRATION_SUITES" \
 		"$GODOT_BIN" --headless --path "$PROJECT_DIR" --script res://tests/run_suites.gd
 	run_step "hygiene" "$STEP_TIMEOUT" env "SUITES=$HYGIENE_SUITE" \
 		"$GODOT_BIN" --headless --path "$PROJECT_DIR" --script res://tests/run_suites.gd

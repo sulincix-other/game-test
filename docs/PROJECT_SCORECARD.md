@@ -5,6 +5,15 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et.” · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 76 — Ruthless test-suite pruning (2026-12-29)
+
+- **Snapshot: 95.6 / 100 (weighted 95.59).** Tests/docs/tooling only; gameplay/data/scenes unchanged.
+- **User request:** too many excessive, useless, slow tests — delete all tests deemed unnecessary, be ruthless.
+- **Deleted:** 377 test suites / 381 `.gd` files (~151,900 lines): 156 integration suites, 221 of 232 unit suites, all 3 multiplayer process runners/shell scripts, fixtures; all tracked/untracked test `.uid` cleanup. Kept 11 pure-logic unit suites (60 tests) + `test_case.gd`/`test_selection.gd` + `run_suites.gd`/`run_tests.gd`: hygiene, runner filter, combat, counter, order rules, order queue, network rate-limiter protocol, command-layer codec, security fuzz, harvest logic, route planner.
+- **Tooling/docs:** `tools/run_fast_checks.sh` now runs import → validator → 10 fast unit suites → hygiene LAST (integration smoke removed); `docs/TESTING.md` rewritten to lean truth; README, RELEASE, RELEASE_CHECKLIST, KNOWN_LIMITATIONS, HANDOFF, NEXT_TODO, LEAD_CHECKLIST synced.
+- **Validation:** kept fast unit suites `SUITES: 56 tests, 0 failed`; content validator `PASSED (218 .tres, 9 registries/174 entries, 0 errors/0 warnings)`; hygiene `4/4 PASS` last; lean `run_tests.gd` (11 suites) `60/60 PASS`; `git diff --cached --check` clean.
+- **Trade-off:** no automated integration/UI/visual/multiplayer-E2E/content-fanout coverage remains; release checks rely on validator, lean core, and manual checklist/export smoke scripts. Scorecard #39 stays 98 (lean fast gate).
+
 ## Revision 75 — Version 1.1.0 bump + fresh GitHub Release builds (2026-12-29)
 
 - **Snapshot: 95.6 / 100 (weighted 95.59).** Version/release metadata update only; gameplay unchanged from Rev 74.

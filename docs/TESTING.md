@@ -1,189 +1,81 @@
 # Testing — Wars of Zurna
 
-`AGENTS.md` §15 defines the testing strategy and reporting rules; §0.2/§15.3 defines the **test-efficiency rule**. This document explains how to validate the project today, what is covered, and what is not yet testable. Docs sync against HEAD `d3eca32` (runtime/data through `66650da`, scorecard Rev 61, 40 categories, 91.4/100 weighted 91.38): **355 headless test suites** (217 unit + 138 integration), 5 multi-process E2E shell runners (6 `*_runner.gd` scripts), 411 scripts, 23 scenes, 216 data resources, **44 InputMap entries** (42 managed game actions + built-in `ui_accept`/`ui_cancel`), **38 network command actions**.
+> **Rev 76 test pruning (2026-12-29):** per explicit user request, the bloated
+> 388-suite headless test tree was reduced to **11 pure-logic unit suites / 60 tests**
+> (plus the framework/runners). All integration, scene/UI/visual, content-fanout,
+> multiplayer process-runner, and fixture suites were deleted: **377 test suites
+> (381 `.gd` files, ~151k lines) removed**. Historical evidence remains in
+> `docs/integration/*.md`; those files describe deleted tests and are archival only.
+> Active verification = the lean unit core below + `tools/run_content_validation.gd`
+> + `tests/unit/test_code_hygiene.gd` (LAST).
 
-Engine binary used in all commands: `/home/a/test/Godot_v4.8-stable_linux.x86_64` (Godot `4.8.stable.official.6b1d9928d`).
+Engine binary: `/home/a/test/Godot_v4.8-stable_linux.x86_64` (Godot `4.8.stable.official.6b1d9928d`).
 
-## Test-efficiency rule (mandatory)
+## Policy
 
-- Use **targeted** checks first: the single test suite or `SUITES="..."` selection relevant to the change.
-- When a test fails, rerun **only the failing test / test method** (or the single small suite containing it when unavoidable). Never rerun the whole batch or already-passing suites just to confirm a fix.
-- Do not loop identical failing runs; record the exact failing assertion/line and report it.
-- Full-suite runs are for release gates/periodic baselines only (see `docs/RELEASE_CHECKLIST.md`), not after every small edit.
-- Current tooling granularity: `tests/run_suites.gd` takes comma-separated `SUITES=` (or `TEST_SUITES=`) suite paths and supports **single-method reruns** via `TEST_FILTER=` (exact name or suffix, comma-separated; selection helper `tests/framework/test_selection.gd`, tested by `test_test_runner_filter.gd`). If no method matches, the runner prints `RESULT: NO TESTS MATCHED TEST_FILTER` and exits 1.
-- Run `tests/unit/test_code_hygiene.gd` **last** after code edits (or as its own targeted run).
+- Keep tests small, pure-logic, fast, and high-value. Do not add scene/UI/visual/screenshot fanout or duplicate data assertions (content data is checked by the validator).
+- Run targeted suites only; on failure rerun **only** the failing method with `TEST_FILTER`.
+- Run the content validator and `test_code_hygiene.gd` last after code edits.
+- No automated pixel-diff, real-socket E2E, balance-loop, or perf gate is part of the default gate; run export/smoke scripts (`tools/export_all.sh`, `tools/release_smoke.sh`) or benchmarks manually when releasing.
 
-## Automated checks
+## Remaining suites (11 suites / 60 tests)
+
+| Suite | Tests | Covers |
+|---|---:|---|
+| `tests/unit/test_test_runner_filter.gd` | 3 | `SUITES`/`TEST_SUITES` CSV/alias/dedup and `TEST_FILTER` exact/suffix selection + summary |
+| `tests/unit/test_combat_rules.gd` | 3 | Hero combat resource stats/validation, flat XZ distance |
+| `tests/unit/test_counter_rules.gd` | 7 | Dynamic counter tag bonuses, hint text, counter-unit ranking |
+| `tests/unit/test_order_rules.gd` | 8 | Attack-move acquisition/leash/resume, rally validation/slots/arrival |
+| `tests/unit/test_order_queue.gd` | 6 | Order queue clamps, append/replace/insert/pop, Shift/full semantics, normalize rejections, JSON round-trip |
+| `tests/unit/test_network_protocol.gd` | 3 | Per-peer command rate limiter sliding window, isolation, invalid input/sanitization |
+| `tests/unit/test_command_layer_codec.gd` | 4 | 39-action allowlist, sanitize/normalize defaults, invalid payload rejection, intent builders |
+| `tests/unit/test_security_fuzz.gd` | 8 | Deterministic negative/fuzz corpus: rate limiter categories, wire/snapshot/event/sanitizer/chat/name/room/config/transport guards |
+| `tests/unit/test_harvest_logic.gd` | 8 | Harvest rules/yields, carcass/tree/berry stages, shared-hit credit, retarget/fish/ore rules |
+| `tests/unit/test_route_planner.gd` | 6 | Deterministic grid A* routing, barriers, enclosed targets, nearest cell, naval domain |
+| `tests/unit/test_code_hygiene.gd` | 4 | No debug/unfinished markers, typed public functions, 1000-line budget, script discoverability |
+
+Support files: `tests/framework/test_case.gd`, `tests/framework/test_selection.gd`, `tests/run_suites.gd`, `tests/run_tests.gd`.
+
+## Commands
 
 ```bash
-# 1. Import / parse check (refreshes .godot cache and global class_name cache)
+# 1. Import / parse check
 timeout 120 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --import
 
-# 2. Targeted suites (checked-in helper; comma-separated res:// paths in SUITES)
-SUITES="res://tests/unit/test_release_config.gd,res://tests/unit/test_main_menu.gd" \
-  timeout 180 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game \
+# 2. Content validator (all data/*.tres definitions + semantic checks)
+timeout 120 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game \
+  --script res://tools/run_content_validation.gd
+
+# 3. Targeted suite(s)
+SUITES="res://tests/unit/test_combat_rules.gd,res://tests/unit/test_order_rules.gd" \
+  timeout 120 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game \
   --script res://tests/run_suites.gd
 
-# 2b. Rerun ONLY one failing method (exact name or suffix; never whole batch on a fix)
-SUITES="res://tests/unit/test_release_config.gd" \
-TEST_FILTER="test_release_manifest_script_is_executable_and_checksum_ready" \
-  timeout 180 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game \
+# 3b. Rerun only one failing method
+SUITES="res://tests/unit/test_order_rules.gd" TEST_FILTER="test_leash_defaults_and_helpers" \
+  timeout 120 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game \
   --script res://tests/run_suites.gd
 
-# 3. Full headless unit + integration suite (release gate; exits non-zero on failure; discovers 355 suites at HEAD)
-timeout 600 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --script res://tests/run_tests.gd
+# 4. All remaining unit suites (discovers tests/unit/test_*.gd)
+timeout 120 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game \
+  --script res://tests/run_tests.gd
 
-# 4. Content validator (data integrity incl. building prerequisite graph, AI reachability)
-timeout 120 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --script res://tools/run_content_validation.gd
-
-# 5. Local fast gate (import, validator, 12 fast unit suites, shared-HUD parity, hygiene LAST)
+# 5. Local fast gate (import → validator → 10 fast unit suites → hygiene LAST)
 bash tools/run_fast_checks.sh
 
-# 6. Release export + checksums + packaged smoke (existing binaries: SMOKE_REBUILD=0)
-tools/export_all.sh
-tools/release_manifest.sh
-(cd build && sha256sum -c release/SHA256SUMS)
-SMOKE_REBUILD=0 tools/release_smoke.sh
-
-# 7. Real multi-process cross-play transport tests (not discovered by run_tests.gd)
-#    Default transport is WebSocket TCP; set SKIRMISH_TEST_TRANSPORT=enet or
-#    NET_MATCH_TEST_TRANSPORT=enet to exercise optional ENet UDP.
-bash /home/a/test/game/tests/multiplayer/run_skirmish_room_test.sh
-bash /home/a/test/game/tests/multiplayer/run_network_skirmish_match_test.sh
-
-# 8. Cross-platform builds (WebGL + Android debug APK) — working-tree wave docs/integration/web_android_crossplay.md
-bash tools/export_web.sh
-JAVA_HOME=/path/to/jdk17 ANDROID_HOME=/path/to/android-sdk bash tools/export_android.sh   # debug APK (--release needs owner keystore env)
-python3 -m http.server 8080 --directory build/web    # open http://localhost:8080/ in a browser (headless screenshot smoke: see integration doc)
-# Android emulator: adb install -r build/android/WarsOfZurna-debug.apk; adb shell monkey -p com.warsofzurna.game -c android.intent.category.LAUNCHER 1
-
-# 9. Run the game (interactive)
-/home/a/test/Godot_v4.8-stable_linux.x86_64 --path /home/a/test/game
+# 6. Hygiene last after code edits
+SUITES="res://tests/unit/test_code_hygiene.gd" timeout 120 \
+  /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game \
+  --script res://tests/run_suites.gd
 ```
 
-- **Cross-play/default WebSocket wave (2026-12-28):** targeted suites added/updated: `tests/unit/test_network_transport.gd` (4 tests), `tests/integration/test_network_touch_controls.gd` (2 tests), updated `tests/unit/test_release_config.gd` (12 tests incl. Web/Android presets + project settings) and `tests/unit/test_dedicated_server_config.gd` (6 tests); real multi-process WS match E2E `run_network_skirmish_match_test.sh` PASS (alpha 59 / beta 51 checks) and optional-ENet `run_skirmish_room_test.sh` PASS (alpha 45 / beta 50 / gamma 23 checks). Exact logs/results/screenshots: `docs/integration/web_android_crossplay.md`. Some older `run_dedicated_*`/`run_chat_network_test.sh` references in historical docs may no longer exist in this Skirmish-only tree; use `ls tests/multiplayer/`.
-- **Transport note:** `run_skirmish_room_test.sh` and `run_network_skirmish_match_test.sh` now print `transport=<websocket|enet>` markers; WebSocket is the default for server and native clients (`--transport=enet` / `WARS_OF_ZURNA_TRANSPORT=enet` for optional ENet). The real match-scene hand-off over optional ENet has a pre-existing failure (reproduced at baseline HEAD); WebSocket passes.
+## Verified status (Rev 76)
 
-- `res://tests/run_tests.gd` runs headless without a window/renderer/audio device. It discovers `tests/unit/test_*.gd` and `tests/integration/test_*.gd` (alphabetical), runs every `test_*` method through `reset_test_state` → `before_each` → test → `after_each` → `cleanup_root_nodes`, prints per-test results and totals, prints `RESULT: PASSED`/`RESULT: FAILED`, and exits non-zero on any failure or load error. It does **not** discover `tests/multiplayer/`.
-- `res://tests/run_suites.gd` runs only the `SUITES="res://...,res://..."` suites (or `TEST_SUITES`) with the same lifecycle and optional `TEST_FILTER` method selection (handy for targeted checks during concurrent work).
-- The runners set the root window to the project base viewport (1600×900) so HUD/camera geometry and simulated clicks match desktop coordinates.
-- The multiplayer scripts launch real headless Godot processes on localhost, wait for pass markers, and fail on non-zero exit or engine/script errors. Logs go to a fresh `/tmp/opencode/...` directory.
-- Run the import check after adding/renaming scripts, scenes or resources so `class_name` types resolve.
-- Automated logic tests need no display, GPU or audio device. Visual checks are manual/screenshot based (`DISPLAY=:2` is available on the development machine; e.g. `/tmp/opencode/capture_*` scripts or `tools/capture_screenshots.gd`).
+- Remaining fast unit suites: **56 tests, 0 failed** (`SUITES: 56 tests, 0 failed`).
+- `test_code_hygiene.gd`: **4/4 PASS** (run last).
+- Content validator: **PASSED (0 errors, 0 warnings)** — 218 `.tres` loaded, 9 registries / 174 entries.
+- Not run (deleted / not automated anymore): integration/scene/HUD/UI tests, real multi-process network E2E runners, content-model/roster/age/tier tests, balance loop, perf benchmark, export/smoke. Use manual checklist entries in `docs/RELEASE_CHECKLIST.md` and `tools/` scripts when releasing.
 
-## Current status honesty (read before reporting)
+## Adding a test
 
-- **Do not assume the full suite passes.** At HEAD `d3eca32` the repository has **355 suites** (217 unit + 138 integration) added rapidly by parallel workstreams. Historical stale fixtures (`test_auto_attack_world`, `test_skirmish_world`, `test_fog_exploration_world`, `test_skirmish_hud_resource_panel`, `test_skirmish_match` and others) were fixed via targeted reruns or verified passing as recorded in `docs/integration/testing_ci.md` §8–§10, including the map-generation representative sweep decision (§10: `test_multiplayer_map_generation.gd` 6/6 PASS ~54 s; broad coverage delegated to `test_map_count_expansion.gd` + `test_map_coverage.gd`). **REPAIR-CANCEL** added `test_repair_cancel_rules.gd` 4/4, `test_repair_cancel_world.gd` 8/8, `test_repair_cancel_hud.gd` 3/3 + allowlist updates (network mirror 8/8, garrison network 2/2, drill 2/2, command_layer_codec 4/4 after `c3f45dc`); **BALANCE-FIX-AI** ran `SUITES=test_balance_loop,test_balance_simulator,test_ages,test_skirmish_ages` → 35/35 PASS + targeted fixes, validator PASSED 216 `.tres`, hygiene 4/4. Remaining stale fixtures observed in the repair-cancel wave (HUD upgrade icon/pass3b/visibility, skirmish_world map/gather, technology masonry damage) are the active fixture-sweep follow-up (owner/lead updates `testing_ci.md`; this pass does not edit concurrent test/CI-log files). A fresh **full-suite green run at HEAD has not been demonstrated** and was not performed for this docs sync; heavy suites can still take minutes.
-- This docs-truth sync ran only the targeted `tests/unit/test_release_config.gd` suite → **11/11 PASS** (`SUITES: 11 tests, 0 failed`); validator was **not** re-run (data unchanged since `66650da`), full suite/network E2E/export/checksum/smoke/balance/perf were **not** re-run. Balance evidence is the clean-worktree batch after `66650da` (`docs/integration/balance_fix_ai.md`: wall 654.7 s, 5/5 PASS with resign-concession caveat); repair-cancel wave evidence is in `docs/integration/repair_cancel_lifecycle.md`. Last clean-clone import/boot/export/checksum/smoke evidence remains `5aa0160` (`docs/integration/release_readiness.md`; release manifest follow-up `d070350`). Always re-run and report exact observed numbers rather than copying historical counts.
-- Historical snapshots: duel-removal validation (2026-12-27) observed 168 suites / 1214 tests; TEST-CI fast gate observed `SUITES: 102 tests, 0 failed` on its fast unit subset; release-export verification observed targeted `test_release_config` + `test_main_menu` green; wave commits (COMMAND-LAYER, PERF-4X, SECURITY, LOBBY-UX, VISUAL-FIX-UI/WORLD-HUD, VISUAL-REGRESSION-FIX, NET-PARITY, BALANCE-LOOP-4X, REPAIR-CANCEL, BALANCE-FIX-AI) recorded targeted PASS runs per `docs/integration/*.md`. Treat these as historical, not current proof.
-- When a suite fails for a file owned by another active agent, report it as a known in-flight failure with file/line; do not weaken assertions or claim completion.
-- **Known test-isolation leak (historical):** `test_integrated_command_menu.gd` immediately before `test_nation_select.gd` could leave the root content-scale at 1280×720 and fail the latter's layout assertion; run `test_nation_select` alone/with its own group if triaging. Fix belongs to the owning HUD/test files.
-- **Windows runtime** is never exercised by headless Linux checks (`docs/RELEASE_CHECKLIST.md` records this as a release gap, not a pass). `.github/workflows/release.yml` contains an advisory `windows-latest` runtime smoke job (`continue-on-error`, untested locally). Web was smoke-rendered in headless Chrome (main menu only, no automated browser click-through join) and Android was smoke-tested as a debug-signed x86_64 emulator APK (no physical ARM64 device, no owner-signed release APK/AAB); see `docs/integration/web_android_crossplay.md`.
-
-## Headless test coverage today (representative areas)
-
-| Area | Representative suites | What is covered |
-|---|---|---|
-| Core settings/accessibility/audio | `test_game_settings.gd`, `test_settings_menu.gd`, `test_accessibility_options.gd`, `test_key_binding_service.gd`, `test_key_rebinding_ui.gd`, `test_audio_in_match.gd`, `test_audio_cue_service.gd`, `test_music_director.gd`, `test_ambience_director.gd` | 21 persisted keys/defaults/snapshot/clamping/save-load-invalid fallback/reset; UI scale/text size/colorblind/reduced motion/toast/tooltip; key rebinding/conflicts/swap/persistence; audio buses Master/Music/SFX, live sliders, pause duck/music directors; overlay layout at 1600×900 & 1280×720 |
-| Domain content & data | `test_content_models.gd`, `test_hero_domain.gd`, `test_roster_wave2/expansion.gd`, `test_nation_definitions.gd`, `test_skirmish_definitions.gd`, `test_food_resource.gd`, `test_ability_definitions.gd`, `test_relic_definitions.gd`, `test_building_prerequisites.gd`, `test_building_tiers.gd`, `test_map_archetypes_config.gd`, `test_map_count_expansion.gd`, `test_content_validator.gd`, `test_qa_content_integrity.gd` | Definitions load/validate, **69 units / 46 buildings / 22 techs / 4 ages / 16 abilities / 8 relics / 3 sites / 10 archetype configs (216 `.tres`)**, roles/models (126 keys), distinctness, prerequisite graph, tier gating, validator semantic checks, AI plan reachability |
-| Domain combat, orders & rules | `test_combat_rules.gd`, `test_counter_rules.gd`, `test_combat_stance.gd`, `test_formation_rules.gd`, `test_auto_attack_rules.gd`, `test_order_queue.gd`, `test_order_rules.gd`, `test_command_layer_codec.gd`, `test_order_queue_strip.gd`, `test_morale_rout_rules.gd`, `test_siege_amphibious_rules.gd`, `test_transport_rules.gd`, `test_damage_matrix.gd`, `test_conversion_rules.gd`, `test_territory_rules.gd`, `test_unlimited_match_rules.gd`, `test_passive_income_rules.gd` | Range/damage/hostility math, counters/damage matrix/armor/tags, stances, formations (Line/Column/Wedge/Loose + `shield_wall` rules), auto-attack, attack-move/patrol/rally rules, command queue semantics/Shift/JSON round-trip, command-layer codec/queue-strip formatting, transport capacity/cargo rules, morale/siege/amphibious/conversion, territory rules, unlimited time-limit coercion, conditioned passive income/Field aura math |
-| Domain world/maps/heroes | `test_map_domain.gd`, `test_map_generation.gd`, `test_map_size_presets.gd`, `test_multiplayer_map_generation.gd`, `test_map_archetypes.gd`, `test_map_island_expansion.gd`, `test_map_events.gd`, `test_weather_definitions.gd`, `test_diplomacy_state.gd`, `test_trade_network.gd`, `test_hero_progression.gd`, `test_hero_ability_tree.gd`, `test_hero_rpg_rules.gd`, `test_hero_rpg_service.gd`, `test_relic_gallery_provider.gd`, `test_guided_tutorial_model.gd` | Terrain height/query fields, deterministic seeded/archetype/size map generation incl. 10 archetypes/mountains/hills/open-space/resource/tree coverage, weather/events/terrain effects, hero RPG/relic/XP rules, guided tutorial model, tech/age trees |
-| Application services | `test_hero_command_service.gd`, `test_combat_service.gd`, `test_duel_match_service.gd`, `test_visibility_service.gd`, `test_fog_grid.gd`, `test_technology_service.gd`, `test_technology_graph_v2.gd`, `test_skirmish_ages.gd`, `test_skirmish_technology.gd`, `test_skirmish_tech_bonuses.gd`, `test_skirmish_drill.gd`, `test_skirmish_fortifications.gd`, `test_building_tiers_world.gd`, `test_garrison_alarm_world.gd`, `test_passive_income_world.gd`, `test_worker_specialization.gd`, `test_economy_layers.gd`, `test_field_state.gd`, `test_harvest_logic.gd`, `test_territory_world.gd`, `test_hero_skill_rules.gd`, `test_hero_skill_service.gd`, `test_hero_skills_world.gd`, `test_hero_recall_world.gd`, `test_hero_rpg_world.gd`, `test_nation_hero_world.gd` | Command validation, combat ticking, worker/production/tech/age/tier rules, visibility/fog, prerequisites, territory world, hero skills/mount/recall, **live hero XP/levels/relics**, garrison alarm, passive income conditions, nation heroes, simulation determinism |
-| AI | `test_duel_ai_controller.gd`, `test_strategic_planner.gd`, `test_threat_assessor.gd`, `test_counter_production.gd`, AI scenario suites | Intent-only AI behavior, deterministic build orders/timings (AI-RECOVERY Feudal/Castle pacing, Field/trade/tier plan), counter selection, hero defensive opening, relic policy |
-| Networking & dedicated | `test_network_protocol.gd`, `test_security_fuzz.gd`, `test_dedicated_*.gd`, `test_room_registry.gd`, `test_room_roster_settings.gd`, `test_skirmish_room_simulation.gd`, `test_skirmish_net_sync.gd`, `test_skirmish_interest_shared.gd`, `test_network_parity.gd`, `test_network_hud_parity.gd`, `test_network_match_mirror.gd`, `test_hero_rpg_network.gd`, `test_garrison_alarm_network.gd`, `test_repair_cancel_rules.gd`, `test_reconnect_policy.gd`, `test_reconnect_overlay.gd`, `test_chat_policy.gd`, `test_chat_history.gd`, `test_chat_rate_limiter.gd` | Rate limiter category matrix/bounds, security negative/fuzz corpus (wire/snapshot/sanitizers/chat/names/rooms/config), snapshot/wire build/parse/malformed rejection, fog/interest filtering + per-viewer detail gating, compact frames ≤1064 B + budget table (2p 524/232 B, 8p 716/236 B, 112-entity 1168 B/3 chunks), **38-action** codec/executor (incl. strict formation rejection + `cancel_construction`/`cancel_production` optional index/`cancel_research`/`cancel_upgrade`/`repair` validation), `0xA7` details (cargo/garrison/passive/queue/rally), `researched_mask`, `FLAG_HERO_RPG` wire + events, owner-only `under_attack_alert`, request-id dedupe/stale, room registry/roster settings, unlimited match options coercion, reconnect/token policy, chat policy/history/limiter, network HUD parity vs shared HUD (incl. lifecycle preview getters/tiles and documented residuals) |
-| Presentation & menus | `test_main_menu.gd`, `test_nation_select.gd`, `test_game_setup_page.gd`, `test_map_select*.gd`, `test_qa_menu_clicks.gd`, `test_camera_controller.gd`, `test_input_map.gd`, `test_key_binding_service.gd`, `test_settings_menu.gd`, `test_accessibility_options.gd`, `test_accessibility_world_cues.gd`, `test_help_flow.gd`, `test_help_overlay.gd`, `test_hud_inspect_menu.gd`, `test_inspect_content_builder.gd`, `test_inspect_character_guide.gd`, `test_visual_fix_inspect_contracts.gd`, `test_visual_fix_ui_widgets.gd`, `test_guided_tutorial_match.gd`, `test_ui_copy_hygiene.gd`, `test_lobby_ux_polish.gd`, `test_pause_menu.gd`, `test_network_skirmish_match.gd`, `test_shared_hud_parity.gd`, `test_hero_rpg_hud.gd` | Menu buttons/focus/navigation/CLI parsing, **44 InputMap entries** (42 managed + ui_accept/ui_cancel), camera rig, setup/seed/10-map selection (156 px cards, word ellipsis), Help/Inspect (character guide, relic pages, tiers, live passive/effective HP/scroll fit), guided tutorial 48×44/hidden guard, pause focus ring/hint pill, lobby/browser search/filter/quick-match/1280 fit, accessibility cues/settings, copy hygiene, network match scene, local-vs-network HUD parity |
-| Skirmish integration | `test_skirmish_world.gd`, `test_skirmish_match.gd`, `test_skirmish_hud_*.gd`, `test_command_layer_world.gd`, `test_command_layer_ui.gd`, `test_visual_fix_world.gd`, `test_visual_fix_hud.gd`, `test_fog_of_war_world.gd`, `test_auto_attack_world.gd`, `test_building_progression.gd`, `test_building_tiers_world.gd`, `test_skirmish_naval.gd`, `test_priest_conversion_world.gd`, `test_harvest_world.gd`, `test_qa_hud_real_clicks.gd`, `test_sheep_domestication_world.gd`, `test_wild_animals*.gd`, `test_garrison_alarm_world.gd`, `test_hero_rpg_world.gd`, `test_territory_world.gd`, `test_route_mask_world.gd`, `test_route_block_mask.gd`, `test_repair_cancel_world.gd`, `test_repair_cancel_hud.gd`, `test_network_parity.gd`, `test_network_hud_parity.gd` | World placement/build/train/research/combat/capture, Town Center start, HUD layout/clicks/command menu/result panel, **live command layer** (attack-move engage/leash/resume, Shift queue/cancel/clear/cap, patrol alternation/combat/stop, under-attack alerts/rate limit, Orders tab/queue strip/R-P keys/Shift/Ping merge), **repair/cancel/refund lifecycle** (cancel construction snapshot refund once/prune/cleanup, production stored-cost refund/front reset/no spawn, upgrade/research cancel refund once/restart/no effects, worker repair cost/heal/prepaid-HP cap/interrupts/upgrade lock, HUD cancel/repair tiles + statuses + network intents/display residuals), relic beacons/blips, Farm/Mill aura rings, wall/gate/tier visuals + chain ghost, live inspect passive/effective HP, HUD text scaling, fog/auto-attack, naval/conversion/harvest/livestock/fields, hero mode/ballistics/RPG, building tiers, garrison alarm, transport, route block mask parity |
-| Dedicated rooms, chat & multiplayer E2E | `tests/multiplayer/run_{dedicated_server,dedicated_reconnect,chat_network,skirmish_room,network_skirmish_match}_test.sh`, `test_dedicated_ui_scenes.gd`, `test_dedicated_reconnect_flow.gd`, `test_chat_relay.gd`, `test_chat_ui_wiring.gd` | Real headless server + clients on localhost: duel room flow/reconnect/chat relay, 2–8 seat room simulation with 2 clients + AI seat, lobby handoff + shared-HUD networked match with 2 clients; fail on non-zero exit or engine/script errors |
-| Release, balance & performance | `test_release_config.gd`, `test_perf_bench.gd`, `test_balance_loop.gd`, `test_balance_simulator.gd`, `test_onboarding_hints.gd`, `test_test_runner_filter.gd`, `test_ages.gd`, `test_skirmish_ages.gd` | Presets/scripts/BuildInfo/.gitignore/README+RELEASE docs; **release.yml/manifest/artifacts docs checks** (11 tests); perf benchmark percentile/budget/markdown math + gate; balance loop targets/age-cost pins 312.5/327.5/381.25 (25–90 s band), wall-cap defaults full 0/quick 120, RESEARCH_PRIORITY 22/22/core gates/concession tests + simulator non-combat exclusion (69/66); onboarding hints; single-method filter; age data table/unlocks (Castle 70g+150f/32 s, Imperial 75g+185f/25 s) |
-| Hygiene (run last) | `test_code_hygiene.gd` | Typed public functions, no `print(`/TODO/FIXME/HACK under scripts/tests, 1000-line budget for new scripts (grandfathered large files in `LEGACY_LARGE_SCRIPTS`), discoverability |
-
-Exact suite counts and current pass/fail status must be re-observed when running; some suites listed above may be split/renamed by active workstreams.
-
-## Not available yet / not covered
-
-- **CI hosted runs:** `.github/workflows/ci.yml` (fast-checks + manual release-smoke) and `.github/workflows/release.yml` (artifacts/checksums/Linux-server smoke + advisory Windows smoke) exist and parse as YAML locally, but no hosted GitHub run is recorded as verified in repo evidence; the `windows-smoke` job is advisory (`continue-on-error`) and untested locally.
-- **Windows/macOS/console runtime:** Windows `.exe` export is **not executed** on Linux (no Wine); `.github/workflows/release.yml` provides an advisory Windows runtime job path that awaits its first verified green run. macOS/console have no presets.
-- **8-seat human E2E / soak:** 2-client match E2E and 3-client sync/reconnect E2E exist; 8 human clients, long soak, latency/jitter/packet-loss injection and live-peer lobby rematch return are not automated.
-- **Security fuzz/negative corpus:** `test_security_fuzz.gd` (8 tests) covers rate-limiter category matrix/bounds, wire envelope/decode negative corpus, snapshot/event malformed inputs, sanitizers/chat/names/rooms/config, ack limiter/ready-file; residual: 38-action command-codec negative fuzz follow-up (strict formation/codec validation tests exist), reconnect-token usage/constant-time hardening, bridge ACK known-peer tightening, no long soak.
-- **Hero RPG remaining:** live XP/levels/relics and local 3D pickup beacons/blips are covered by unit/world/network/HUD/visual tests; multi-relic snapshot, network relic pickup visuals, morale aura resolver and 2-client relic E2E remain open.
-- **Balance loop freshness:** fresh 4× full batch on clean worktree after `66650da` is published in `docs/BALANCE_LOOP.md` / `docs/balance_loop_latest.*` / `docs/integration/balance_fix_ai.md` (`docs/BALANCE_REPORT.md` clean: 69 units / 66 combat pool / 3 non-combat excluded / median 0.3148 / 0 composite outliers) and **PASSED 5/5** (wall 654.7 s, default wall-cap 0; `--quick` 120 s): Feudal 14/14 median 3:10 (2:08–3:47), Castle 12/14 median 6:19 with 11/14 ≤8:00, Imperial 10/14 median 9:12, match end 5/5 median 11:37 (636–820 s), snowball first Feudal 2:08 + weighted ages 312.5→327.5→381.25. **Honest caveat:** all 5 finishes are AI `request_resign` concessions (no TC/workers/≤1 fighter vs Imperial, ≥480 s), not elimination; current server resign rule ends FFA/2v2 on first resign (lead follow-up). Untested: other 9 map archetypes (sea/island naval), transport/garrison/command-layer AI usage and all 22 tech end-to-end effects. Prior `1be576e` FAIL and 64×58 PASS are historical.
-- **Performance:** latest baseline PERF-4X on clean `c63b690` + patch (`docs/PERFORMANCE_BASELINE.md`, `docs/integration/perf_4x.md`): `world_2p` 5.999/6.217, `world_4p` 10.404/10.842, `world_8p` 27.839/29.511 ms avg/P95 PASS (8p max 34.485 ms ~1.2 ms over 33.3); `match_scene_2p` max 8143→34.1 ms (avg 5.10/P95 8.99 PASS); 8p net keyframe/delta 54.35/56.01→29.73/31.32 ms (combined P95 31.77 PASS 50); route P95 163.2 ms PASS 250; compact max 1018 B PASS ≤1064; map prewarm cold 3.30 s/warm 50 ms (cold > 2 s target), 8p map total 6.79 s. Residual: 8p max overrun, >1024-cell pockets, mask prewarm 65–240 ms, perf gate ignores scene/net rows, legacy snapshot 49.5 KB diagnostic; app CIs do not enforce the perf gate.
-- **Automated visual/audio assertions:** visual-wave tests assert layout/contracts/state (hidden tutorial focus, ellipsis config, tier banner geometry, inspect fit, aura/relic layers) but there are no pixel-diff assertions; audio PCM integrity is measured by `tools/verify_audio_integrity.gd`/tests, with no human listening/full network audio parity verification.
-- **Command-layer & lifecycle residuals:** local/network live behavior is tested (`test_command_layer_world/ui`, `test_repair_cancel_rules/world/hud`, `test_network_parity`, `test_network_hud_parity`); untested/unreplicated: server per-unit formation preference across clients, mixed production-queue badge exactness, queued worker orders taking effect before the worker loop idles, AI command-layer use, network relic pickup visuals, lifecycle display limits (upgrade-in-progress/repair crew/remaining HP not replicated, cancel_upgrade tile hidden in network HUD, production preview approximate, construction refund preview definition cost), manual gate control (intentionally skipped) and unit repair absent.
-- **Map generation sweep & fixture sweep:** `test_multiplayer_map_generation.gd` is intentionally a fast representative sweep (single seed 317 at capacity per preset + determinism/sanitize/authored/open-field/resource checks, 6/6 PASS ~54 s); broad archetype/preset/count coverage lives in `test_map_count_expansion.gd` and `tests/integration/test_map_coverage.gd` (`docs/integration/testing_ci.md` §10). The follow-up FIXTURE-SWEEP wave (repair-cancel/balance stale fixtures, concurrent test files) is in progress; its exact results belong in `testing_ci.md`/lead handoff, not claimed here.
-- **Single-method test filter:** available via `TEST_FILTER` + `TEST_SUITES`/`SUITES` in `run_suites.gd` and targeted mode of `tools/run_fast_checks.sh`.
-
-## Manual test checklist
-
-### Main menu, settings, nation select, game setup
-
-- [ ] Launch opens main menu with **Skirmish vs AI**, **Multiplayer**, Help, Settings, Quit and version stamp `PROTOTYPE · v0.1.0`; no script errors in output (headless exit logs only the known 2 ObjectDB leaked warning).
-- [ ] Help opens over the menu (blocks clicks behind it), has 8 sections + search, controls labels match current bindings, Esc closes.
-- [ ] Settings opens over the menu (blocks clicks); Game tab shows display/camera/audio/interface/accessibility controls incl. Master/Music/SFX sliders with `%` labels; changes apply live and persist; Reset Defaults restores 100% and engine/file state; Controls tab lists all 42 managed game actions (incl. Attack-move, Patrol, Queue order), rebind/capture/conflict/swap/reset work and key chips update Help; Esc closes.
-- [ ] All tabs fit 1600×900 and 1280×720 without clipping or scrolling.
-- [ ] Skirmish vs AI → Nation Select (4 nations, Random, strengths/weaknesses, unique roster, nation hero preview, map size/seed summary, Game Setup button); Game Setup changes map type (10 archetypes via Map Select with 3D previews), map size (5 chips: duel/four/six/eight/huge), seed (Random/Roll/fixed), Fog of War, Map starts explored, Auto-attack, Starting Age; Start Skirmish uses chosen settings.
-- [ ] Passing removed/unknown launch flags (`--host`, `--join=127.0.0.1`, `--port=7000` without `--dedicated-server`) shows an inline error and stays on the menu; Quit exits cleanly.
-
-### Skirmish vs AI (local)
-
-- [ ] Scene loads with Town Center, 2 Workers, 1 Militia, nation hero, enemy base, HUD resources/population/command menu, minimap, territory panel (Elapsed + `No time limit`, score target 600, three sites), no repeated errors.
-- [ ] Camera pan/zoom/rotate/drag/focus work; click/box/Shift select own units; control groups 1–5 assign/recall; `.` cycles idle workers; Ctrl+A/F2 selects army; clicking UI never issues world commands.
-- [ ] Right-click moves/gathers/attacks/help-builds/sets rally/delivers; workers gather wood/stone/gold/food, hunt/fish/livestock/trade, build from command menu (`B`, ghost preview incl. per-tile wall chain ghost + valid/cost hint, invalid red state, cancel Esc/right-click), drill/specialize; invalid requests show feedback and spend nothing.
-- [ ] Command layer: select own units → `R` cursor hint → left-click ground attack-moves (engages visible hostiles in vision, resumes route; Shift queues), `P` patrol alternates endpoints and resumes after combat, RMB/Esc cancels cursor mode; Shift + move/attack/attack-move/patrol queues up to 8 orders, `OrderQueueStrip` shows numbered chips (overflow `+N more`, cancel one/cancel last/clear, hidden when empty); multi-selection Orders tab shows Attack-move/Patrol/Stop + Line/Column/Wedge/Loose (active highlight, movement/layout only); `X` stops and clears active order + queue; hostile damage shows under-attack toast + minimap ping ring + audio cue, rate-limited per area, friendly damage does not alert.
-- [ ] Visual/UX: own selected Farm shows single gold 8 m aura ring, Mill bolder orange double ring, own completed Fields inside get ring/check/beam; local relic pickups show 3D beacon + gold minimap blips (fog-filtered); wall/gate tiles have no generic banner and gates show arch/pennant; tier II/III banners front-right with gold rank bands; map select 156 px cards show 8/10 readable with clean `…` ellipsis/full tooltip; Inspect shows live passive income/effective HP/scroll hints and fits sparse pages; paused gamepad navigation shows focus ring + hint pill and hidden guided tutorial does not swallow D-pad; live text-size scaling reaches HUD/server browser.
-- [ ] Town Center trains Workers, advances ages, hosts research and paid hero recall; Resource Camp/House/Barracks/etc. respect costs, prerequisites (dimmed tiles with missing reason), population and age; wall drag lines build sequentially; rotated gates/walls work.
-- [ ] Hero mode (`T`): third-person camera, WASD/mouse look, Shift sprint, LMB strike / ranged hold-RMB aim reticle + ballistic shot, hero skills 1–4 (Warhorse mount/dismount, Mend, Retinue, nation skill), paid recall after death; `T`/Esc returns to RTS. Hero XP/levels 1–10, relic pickup/drop/effects, HUD level/XP/relic line and Inspect relic pages work; level-up preserves damage taken.
-- [ ] Guided tutorial panel shows option-adaptive 10-step objectives, can hide/skip/reopen/complete and persists in `user://guided_tutorial.cfg` without affecting balance/rewards.
-- [ ] Building tiers: Barracks/Archery Range/Stable upgrade per-instance to Veteran (Feudal) / Elite (Castle), family-aware tech/age checks and Inspect tier rows work; 1×1-tile wall drag builds a contiguous line and stops before gaps; transport ships embark non-siege land units by right-click and land them at shore/dock/ford, capacity scales 5→8→12 with Dock techs, Cargo X/Y shown.
-- [ ] Garrison alarm (`G`) shelters eligible workers inside Town Center/defensive tower aura, releases them safely after calm, and is available as a network action (`garrison_alarm`; 38-action allowlist).
-- [ ] Repair/cancel lifecycle: cancel own unfinished construction site refunds placement cost once, idles builders, prunes wall-chain links, frees footprint and does not trigger elimination/victory; cancel production active/last refunds exact paid cost, resets front progress, next unit starts and canceled unit never spawns (drill refunds discounted cost only, Worker not restored); cancel upgrade/research refunds paid cost once and leaves building/tech restartable with no effects; Worker Repair tile shows cost/remaining HP, repairs damaged own constructed building with prepaid-HP/max cap, stops on interrupt/death/upgrade lock; HUD shows refund/error feedback and damaged/repairing status; manual gate toggle is intentionally absent.
-- [ ] Combat: soft counters, stances (`V`), auto-retaliation, towers, naval, conversion, healing; fog/auto-attack match rules only change at match start (not from in-match Settings).
-- [ ] Unlimited match: HUD shows elapsed time and `No time limit`, never a countdown/time warning; victory by destroying enemy Town Center, or first team strictly reaching score target, or sudden death on a tie; result overlay shows reason/mini-stats/Duration, Rematch (Enter) and Return to Menu (Esc) work; Pause → Surrender confirms and shows resign result.
-- [ ] Help (`F1`) pauses and closes with Esc; combat log (`L`) shows enemy-filtered entries; right-click HUD tiles/selection card opens InspectOverlay and blocks world input; H toggles HUD.
-- [ ] Transport card shows Cargo X/Y + embark/land hint; garrison tile shows `G` key badge and selection header `Operational · Garrison X / Y · Alarm active`; result overlay wraps long text and shows gamepad prompts (keyboard footer hidden on gamepad).
-
-### Multiplayer (dedicated server, skirmish rooms)
-
-- [ ] Start dedicated server (`tools/start_dedicated_server.sh 7000 16`) or exported `build/WarsOfZurnaServer.x86_64 --headless -- --port=7000 --ready-file=...`; main menu **Multiplayer** opens server browser; connect to `127.0.0.1:7000`, create skirmish room; lobby shows 8 seats, host controls (map size/type/seed, teams, nations, AI/open/closed seats, starting age, rules, territory score target; no match-clock option), embedded 5-line chat, Ready/Start/Leave.
-- [ ] Add AI / close seats; second client joins; non-host sees read-only settings; ready-up starts when all humans ready and roster valid; both clients hand off peer-preservingly to `network_skirmish_match.tscn` with the same `SkirmishHud` as local play.
-- [ ] In match: resources/pop/age/research/queue/selection/build/train/research/upgrade/hero skills/recall/minimap/territory/result work through the shared HUD; both clients see identical authoritative outcomes; hidden enemies absent under fog; invalid/forged/duplicate commands rejected; chat works (ALL/TEAM, rate-limit notice, history on join/resume).
-- [ ] Network parity: R/P/Shift/formation and repair/cancel intents use the 38-action codec (explicit empty/whitespace formation rejected; omit key for default); own selected unit shows replicated preference (highlight falls back to local/definition default — server preference not replicated); own order queue strip populates and cancel/clear sends intents; own/allied ships show Cargo X/Y + hint, TC/towers show garrison state + G tile, buildings show rally/passive inspect/queue summary; enemy entities reveal no interior/queue details; mid-join/reconnect shows already-researched techs via research mask; hostile damage to own unit/building shows owner-only under-attack toast + minimap ping + audio; enemy players do not receive it; relic pickups remain local-only visuals (documented gap); network HUD construction/production/research cancel + repair tiles send validated intents, while documented residuals hold (cancel_upgrade tile hidden — upgrade state not replicated; production preview approximate/server refunds stored paid_cost; repair crew/remaining HP local-only; construction refund preview definition cost).
-- [ ] Disconnect mid-match: remaining client sees paused countdown; reconnect within grace resumes with fresh snapshot; grace expiry converts seat to `AI · <name>` and unpauses; explicit leave forfeits with result to remaining humans; rematch readiness/return flow works.
-- [ ] Legacy duel room path (`Create Room` / 1v1 compatibility) still connects/plays/rematches/reconnects per `docs/DEDICATED_SERVER.md`; 3-client/8-seat scenarios remain manual/soak targets.
-
-### CLI, export & release
-
-- [ ] CLI shortcuts `--skirmish [--nation --enemy-nation]`, `--gallery`, `--dedicated-server [--port --max-rooms --max-players --ready-file --verbose]` work; `--host`/`--join`/bare `--port` rejected; `--max-rooms`/`--ready-file`/`--verbose` require `--dedicated-server`.
-- [ ] `tools/export_all.sh` writes Linux client, Windows client, Linux dedicated server; `tools/release_manifest.sh` writes `build/release/SHA256SUMS` + `BUILD_INFO.txt`; `(cd build && sha256sum -c release/SHA256SUMS)` reports 3× OK.
-- [ ] `SMOKE_REBUILD=0 tools/release_smoke.sh` prints `RELEASE SMOKE PASSED` with exported Linux client menu/skirmish boots and dedicated server ready-file/bind checks (see `docs/RELEASE.md` §7 for expected warnings and exit codes).
-- [ ] Windows runtime smoke (manual or `.github/workflows/release.yml` advisory `windows-smoke` job): on a Windows 10/11 x86_64 host run `WarsOfZurna.exe --headless --quit-after 45` and `WarsOfZurna.exe --headless --quit-after 180 -- --skirmish --nation=aurelith --enemy-nation=ironvale`, check exit 0 and no engine/script error lines; record result in `docs/RELEASE_CHECKLIST.md`. **Not run locally at HEAD (no Wine/Windows host).**
-
-## Performance benchmarks and visual screenshot harness
-
-- **Content validator:** `godot --headless --path . --script res://tools/run_content_validation.gd` (exit 0 = pass). Covers all `res://data` folders including semantic checks for abilities, AI profiles, events, heroes, maps, relics, weather, capture sites, building prerequisites and unit/building/AI-plan reachability. The report prints `By kind:` / `By folder:` counts.
-- **Performance baseline:** `godot --headless --path . --script res://tools/run_perf_benchmarks.gd` writes `docs/performance/bench_latest.json` and prints a markdown table (`PERF_OUT_JSON`, `PERF_TICK_SCALE`, `PERF_SKIP_SCENE`, `PERF_FAST`, `PERF_MAP_ONLY` overrides); `tools/check_perf_regression.gd` is the CI-friendly opt-in gate. Latest baseline PERF-4X on clean `c63b690` + patch (`docs/PERFORMANCE_BASELINE.md`, `docs/integration/perf_4x.md`, `docs/performance/bench_latest.json`): `world_2p` 5.999/6.217, `world_4p` 10.404/10.842, `world_8p` 27.839/29.511 ms avg/P95 PASS (max 34.485 ~1.2 ms over 33.3); `match_scene_2p` max 8143→34.1 ms (avg 5.10/P95 8.99 PASS 16.67); 8p net keyframe/delta 54.35/56.01→29.73/31.32 ms (combined P95 31.77 PASS 50); route P95 163.2 ms PASS 250; compact max 1018 B PASS ≤1064; map prewarm cold 3.30 s / warm 50 ms, 8p map total 6.79 s. Residual: cold prewarm > 2 s target, >1024-cell disconnected pockets, route-mask prewarm 65–240 ms, gate `passed=true` with warnings does not gate scene/net rows, legacy snapshot 49.5 KB diagnostic. Do not treat older 2026-12-27 / `8bf158a` numbers as current.
-- **Visual screenshots:** with a display, `DISPLAY=:2 godot --path . --script res://tools/capture_screenshots.gd` captures main menu, nation select, game setup, settings overlay, content gallery and skirmish HUD to `/tmp/opencode/wars_of_zurna_screens` (`WARS_OF_ZURNA_SHOT_DIR` overrides). Headless runs print `SCREENSHOTS_SKIPPED` and exit 0. Captures are advisory artifacts for manual visual review; there are no pixel-diff assertions.
-- **Related headless suites:** `tests/unit/test_content_validator.gd`, `tests/unit/test_qa_content_integrity.gd`, `tests/unit/test_perf_bench.gd`, plus model/icon/gallery coverage (`test_content_models.gd`, `test_all_icon_thumbnails.gd`, `test_relic_gallery_provider.gd`).
-
-## Adding tests
-
-- Put pure domain/application/networking tests in `tests/unit/test_<name>.gd` and scene-level interaction tests in `tests/integration/test_<name>.gd`. Suites extend `tests/framework/test_case.gd`, expose `test_*` methods, and are picked up automatically by `run_tests.gd` (no registration). Use `reset_test_state` to clear static caches (e.g. `GameSettings` save-path override / buses / `BuildInfo.reset_cache()`).
-- Multiplayer/transport tests that need real sockets belong in `tests/multiplayer/` and must be wired into a runner script that exits non-zero on failure.
-- Keep tests deterministic (fixed ticks/steps, injected clocks, no real-time sleeps where avoidable) and headless-safe; shared helpers belong in `tests/fixtures/`.
-- For rules that also run on a server, prefer domain/application API tests without scene nodes plus targeted adapter tests.
-- When fixing a bug, add the regression at the lowest layer that reproduces it.
-- Keep new scripts under the 1000-line hygiene budget and type public functions.
-
-## Future test pyramid (planned)
-
-Per `AGENTS.md` §15.1 and scorecard #27/#11/#14/#25:
-
-- **Unit:** AI profile/difficulty selection persistence, 38-action command-codec negative fuzz follow-up, expanded territory/result fields, multi-relic snapshot, reconnect token/ACK-peer hardening tests, lifecycle edge cases/repair interruption matrix, manual gate control policy (if designed) and unit repair.
-- **Integration:** 2-client relic E2E + network relic visuals, committed command-layer residual checks (server formation preference replication, mixed queue badges, queued worker order execution, AI command-layer use), lifecycle network display replication (upgrade-in-progress/repair crew/remaining HP, exact production/construction cancel previews, network cancel_upgrade tile), full 8-seat network match scenarios, result stat completeness, capture-site AI/network parity, balance coverage of other 9 archetypes/transport/garrison/command-layer AI/all 22 tech effects, hosted CI verification of `release.yml`/`windows-smoke`.
-- **Multiplayer:** 8-seat human soak, live-peer lobby rematch return, disconnect/forfeit matrix, latency/jitter/packet-loss simulation, request-id replay/rate-limit matrices.
-- **Performance:** 8p tick max headroom (~1.2 ms over 33.3), cold map prewarm ≤2 s target, >1024-cell pocket handling, A* cost at 100–200 units, perf regression gate enforcement in CI (including scene/net rows).
-- **CI:** verify hosted `ci.yml` fast gate and `release.yml` artifact/checksum/smoke jobs once on GitHub; add balance-loop freshness gate (current full 4× PASS evidence is a manual clean-worktree batch after `66650da`, with resign-concession caveat) and fixture-sweep completion tracking.
-
-## Test reporting
-
-Every implementation summary must list: what was implemented, files created/changed, exact commands run and their results, tests not run and why, known bugs/limitations, and the next smallest logical task. Never claim "all tests pass" if only the editor opened, only the import check ran, or only a targeted subset ran; quote exact suite/test counts. When fixing a failure, state which single test/suite was rerun and its exact result; do not present previously passing tests as freshly rerun.
+Add only a small pure-logic suite under `tests/unit/test_<name>.gd` extending `tests/framework/test_case.gd`. Do not reintroduce integration/visual/E2E bloat or tests that duplicate `tools/run_content_validation.gd`. Keep scripts under the 1000-line hygiene budget and type public functions.
