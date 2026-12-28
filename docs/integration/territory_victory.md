@@ -1,4 +1,10 @@
-# Territory Capture, Match Clock, Score and Timer Victory (P0-04)
+# Territory Capture, Elapsed Clock, Score and Sudden-Death Victory (P0-04)
+
+> **Update (unlimited matches):** matches no longer have a time limit. The
+> elapsed clock is kept for duration/statistics only; `match_time_limit_seconds`
+> is always coerced to `0.0` (unlimited sentinel), `time_remaining()` always
+> returns `0.0`, and timer warnings never fire. See `docs/integration/unlimited_matches.md`.
+> Sections below describing a time limit/timer warning are historical.
 
 Status: implemented server-side core + data + tests (2026-12-27). Presentation wiring
 (HUD panel, result overlay text, AI site contest) is documented below as pending snippets
@@ -8,7 +14,7 @@ for the owning agents/lead; none of those files were edited here.
 
 - `scripts/domain/content/capture_site_definition.gd` — `CaptureSiteDefinition` (BaseResource).
 - `scripts/domain/territory/territory_rules.gd` — pure capture/contest/decay/score rules.
-- `scripts/domain/territory/territory_victory_rules.gd` — pure clock/score-target/timeout/sudden-death rules.
+- `scripts/domain/territory/territory_victory_rules.gd` — pure elapsed-clock/score-target/sudden-death rules (no time limit).
 - `scripts/domain/territory/territory_placement.gd` — deterministic site placement from bounds/spawns.
 - `scripts/domain/territory/capture_site_registry.gd` — trusted site registry (`CAPTURE_SITE_FILES`).
 - `scripts/application/services/territory_service.gd` — `TerritoryService` (world tick, signals, income/score).
@@ -50,16 +56,15 @@ Every definition validates via `CaptureSiteDefinition.validate()`; `CaptureSiteR
 - Each site owned by a living team accrues `score_per_second * delta` into the team total (shared by all players on the team). Scores are floats; `match_score_changed(team_id, score)` fires when a team's floored score changes.
 - Each owned site with income pays `wood/gold/food_per_interval` every `income_interval` seconds to **every** non-eliminated active player of the owning team (fractional time accumulates per site; multiple intervals caught up on large deltas). Paid via `ResourceInventory.add` so existing `resources_changed`/`gold_changed`/`food_changed` signals fire. Eliminated owners stop scoring/earning but keep ownership until captured.
 
-**Match clock and victory precedence**
-- Clock advances only inside the live `TerritoryService.tick(delta)` called from `SkirmishWorld.advance(delta)` after unit movement and before towers/AI.
+**Match clock and victory precedence (unlimited matches)**
+- Matches have **no time limit** and never end on elapsed time. `TerritoryService.tick(delta)` (called from `SkirmishWorld.advance(delta)` after unit movement and before towers/AI) accumulates elapsed seconds for duration/statistics only. `SkirmishWorld.get_match_elapsed_seconds()` also tracks elapsed time when territory is disabled.
 - Elimination / Town Center destruction (existing checks) runs first and ends the match with reason `&"town_center_destroyed"` (legacy no-roster TC kill; roster last-team-standing elimination).
 - Otherwise, per tick:
   1. **Score target**: if a single living team has the strictly highest score and `score >= score_target` → wins, reason `&"score_target"`. If the top score is tied at/above target → enter sudden death.
-  2. **Time limit**: when `elapsed >= match_time_limit_seconds` (and not sudden death): strictly highest-scoring living team wins, reason `&"time_limit"`; top tie → enter sudden death.
-  3. **Sudden death**: no time limit (`get_match_time_remaining() == 0.0`, clock still counts up). The first team to (a) complete a site capture or (b) reach a strict score lead on a later tick wins with reason `&"sudden_death"`. Town-center destruction / elimination still wins first with reason `&"town_center_destroyed"`.
+  2. **Sudden death**: the first team to (a) complete a site capture or (b) reach a strict score lead on a later tick wins with reason `&"sudden_death"`. Town-center destruction / elimination still wins first with reason `&"town_center_destroyed"`.
 - Eliminated teams (no living player) are ignored as winners.
-- `match_time_warning(seconds_remaining)` fires once when remaining time first drops to `<= 60 s` while not in sudden death (short limits warn on the first tick).
-- `_end_match` is guarded by `_match_over`: `match_ended(winner_player_id)` and the territory victory resolution can only happen once. Legacy worlds (territory off) keep exactly the old behavior (no sites, no clock, no score/timer victory).
+- Compatibility: `match_time_limit_seconds` / `time_limit_seconds` are always sanitized to `0.0` (`UNLIMITED_TIME_LIMIT`), `get_match_time_remaining()` / `time_remaining()` return `0.0` (unlimited sentinel — never "expired"), `step()` still returns `time_warning=false`/`time_warning_seconds=0.0`, and `time_warning`/`match_time_warning` signals are never emitted. `REASON_TIME_LIMIT` stays listed only so legacy results can still be parsed.
+- `_end_match` is guarded by `_match_over`: `match_ended(winner_player_id)` and the territory victory resolution can only happen once. Legacy worlds (territory off) have no sites/scores; their result now carries the tracked `elapsed_seconds`.
 
 **Placement (deterministic, no map edits)**
 - Anchors: site 0 = playable-bounds centre; flank sites alternate along the perpendicular of the farthest spawn pair at `0.22 * min(bounds.width, bounds.height)`.
@@ -72,9 +77,9 @@ Getters:
 - `get_capture_sites() -> Array[Dictionary]` — ordered rows `{site_id, definition, position, owner_team, capturing_team, progress, contested}`; empty when territory disabled.
 - `get_capture_site(site_id: StringName) -> Dictionary` — one row or `{}`.
 - `get_site_owner_team(site_id) -> int` (team id, 0 neutral), `get_site_capture_progress(site_id) -> float` (0..1), `get_site_contested(site_id) -> bool`.
-- `get_match_elapsed_seconds() -> float`, `get_match_time_remaining() -> float` (0 when disabled or sudden death).
+- `get_match_elapsed_seconds() -> float` (live elapsed time, territory on or off), `get_match_time_remaining() -> float` (always `0.0` = unlimited sentinel).
 - `get_team_score(team_id: int) -> float`.
-- `get_match_result() -> Dictionary` — `{winner_player_id, winner_team_id, reason, elapsed_seconds, team_scores, sudden_death, score_target, time_limit_seconds}`; while running winner 0 / reason `&""`; `reason` is one of `&"town_center_destroyed"`, `&"score_target"`, `&"time_limit"`, `&"sudden_death"`.
+- `get_match_result() -> Dictionary` — `{winner_player_id, winner_team_id, reason, elapsed_seconds, team_scores, sudden_death, score_target, time_limit_seconds}`; while running winner 0 / reason `&""`; live reasons are `&"town_center_destroyed"`, `&"score_target"`, `&"sudden_death"` (`&"time_limit"` only appears in legacy results; `time_limit_seconds` is always `0.0`).
 - `is_territory_enabled() -> bool`, `is_sudden_death() -> bool`, `get_territory_options() -> Dictionary`.
 - `get_match_options()` still returns the exact legacy 4-key bool dict; `get_team_score` takes a **team id** (use `get_player_team(player_id)` for a player).
 
@@ -82,18 +87,18 @@ Signals (world re-emits service signals):
 - `capture_site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int)`
 - `capture_site_contested_changed(site_id: StringName, contested: bool)`
 - `match_score_changed(team_id: int, score: float)`
-- `match_time_warning(seconds_remaining: float)`
+- `match_time_warning(seconds_remaining: float)` — legacy signal kept for compatibility, never emitted.
 - existing `match_ended(winner_player_id: int)` unchanged, emitted exactly once.
 
 ## Activation
 
 - World options: `configure(map, nations, options, roster)` / `set_match_options(options)` accept:
   - `"territory_enabled": bool` (default **false** — legacy worlds stay byte-for-byte compatible)
-  - `"match_time_limit_seconds": int|float` (sanitized 5..7200, default 900)
+  - `"match_time_limit_seconds": int|float` (compatibility key; any numeric value or legacy alias `"territory_time_limit"` is coerced to `0.0` unlimited)
   - `"score_target": int|float` (sanitized 1..100000, default 600)
   - Invalid types are ignored; out-of-range numbers fall back/clamp via `TerritoryVictoryRules.sanitize_*`.
 - `GameSettings` (no new persisted keys; `KEYS`/`DEFAULT_VALUES`/`get_snapshot()` stay at 14):
-  - `GameSettings.get_territory_match_options()` → `{"territory_enabled": true, "match_time_limit_seconds": 900, "score_target": 600}` (fresh copy, `const TERRITORY_MATCH_OPTIONS`).
+  - `GameSettings.get_territory_match_options()` → `{"territory_enabled": true, "match_time_limit_seconds": 0, "score_target": 600}` (fresh copy, `const TERRITORY_MATCH_OPTIONS`).
   - `GameSettings.get_match_options(include_territory = false)`: default stays the exact three-key bool dict (existing `test_game_settings`, `test_game_setup_page`, `test_match_setup_state` exact-equality assertions stay green); pass `true` to append the three territory keys.
 - **Why default-off + opt-in flag**: `test_game_setup_page.gd` and `test_match_setup_state.gd` assert exact dict equality on the legacy 3-key options, and `MatchSetupState.sanitize_options()` currently drops unknown keys, so the normal skirmish flow needs one small forwarding patch (below) before territory turns on in-game.
 
@@ -238,4 +243,4 @@ Commands (from `/home/a/test/game`, Godot 4.8):
 - Sites have no physical blockers/claim visuals; units can stand anywhere inside the radius as pure distance checks (Y ignored).
 - No per-site save/serialization yet (P2-04) and no network replication of site rows yet (P0-05 will replicate the getter fields/signals).
 - Respawn/hero rules unaffected; heroes count as capturers like any land unit.
-- `get_match_elapsed_seconds()` stays 0 when territory is disabled (legacy worlds have no clock).
+- Elapsed time is tracked for every live match (territory on or off); territory still does not place sites or score when disabled.

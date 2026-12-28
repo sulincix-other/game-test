@@ -1089,7 +1089,6 @@ func _connect_world_signals() -> void:
 		[&"capture_site_owner_changed", _on_world_site_owner_changed],
 		[&"capture_site_contested_changed", _on_world_site_contested_changed],
 		[&"match_score_changed", _on_world_score_changed],
-		[&"match_time_warning", _on_world_time_warning],
 	]
 	for binding: Array in bindings:
 		var signal_name: StringName = binding[0]
@@ -1218,10 +1217,6 @@ func _on_world_site_contested_changed(_site_id: StringName, _contested: bool) ->
 
 
 func _on_world_score_changed(_team_id: int, _score: float) -> void:
-	_refresh_territory_views()
-
-
-func _on_world_time_warning(_seconds_remaining: float) -> void:
 	_refresh_territory_views()
 
 

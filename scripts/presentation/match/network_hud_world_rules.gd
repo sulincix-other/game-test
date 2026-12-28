@@ -6,14 +6,13 @@ extends Node3D
 ## Holds the room/session bindings and every read-only query the shared HUD,
 ## minimap, territory panel, resource rates and inspect pages make against a
 ## local [SkirmishWorld]: players/economy/population, territory sites and
-## clock, map bounds/visibility, content unlocks, costs, age/research/upgrade/
+## elapsed match clock, map bounds/visibility, content unlocks, costs, age/research/upgrade/
 ## recall rules and production queue projections. Everything is derived from
 ## the server-authoritative [NetworkMatchMirror] snapshot state and content
 ## registries; nothing simulates or mutates gameplay.
 
 const DRILL_COST_MULTIPLIER: float = 0.6
 const DRILL_TIME_MULTIPLIER: float = 0.7
-const DEFAULT_TIME_LIMIT: float = 900.0
 const DEFAULT_SCORE_TARGET: float = 600.0
 const DEFAULT_RESOURCE_AMOUNTS: Dictionary = {
 
@@ -343,11 +342,13 @@ func is_territory_enabled() -> bool:
 	return _mirror.get_option_bool("territory_enabled", false) or _mirror.get_site_count() > 0
 
 
+## Effective territory options; matches are unlimited so the time limit is
+## always the 0.0 unlimited sentinel regardless of legacy room options.
 func get_territory_options() -> Dictionary:
 	var options: Dictionary = _mirror.get_match_options() if _mirror != null else {}
 	return {
 		TerritoryService.OPTION_ENABLED: is_territory_enabled(),
-		TerritoryService.OPTION_TIME_LIMIT: float(options.get("match_time_limit_seconds", int(DEFAULT_TIME_LIMIT))),
+		TerritoryService.OPTION_TIME_LIMIT: TerritoryVictoryRules.UNLIMITED_TIME_LIMIT,
 		TerritoryService.OPTION_SCORE_TARGET: float(options.get("score_target", int(DEFAULT_SCORE_TARGET))),
 	}
 
@@ -356,11 +357,9 @@ func get_match_elapsed_seconds() -> float:
 	return _mirror.get_elapsed() if _mirror != null else 0.0
 
 
+## Unlimited sentinel: always 0.0 (no countdown; never means "expired").
 func get_match_time_remaining() -> float:
-	if not is_territory_enabled():
-		return 0.0
-	var limit: float = float(get_territory_options().get(TerritoryService.OPTION_TIME_LIMIT, DEFAULT_TIME_LIMIT))
-	return maxf(limit - get_match_elapsed_seconds(), 0.0)
+	return TerritoryVictoryRules.UNLIMITED_TIME_LIMIT
 
 
 func is_sudden_death() -> bool:

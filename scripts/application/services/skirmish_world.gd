@@ -77,6 +77,7 @@ signal hero_mount_changed(player_id: int, mounted: bool)
 signal capture_site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int)
 signal capture_site_contested_changed(site_id: StringName, contested: bool)
 signal match_score_changed(team_id: int, score: float)
+## Legacy compatibility signal: unlimited matches never emit a timer warning.
 signal match_time_warning(seconds_remaining: float)
 ## Combat tactics feedback (P1-01): resolved hit, wall breach, morale, landing.
 signal combat_hit_resolved(payload: Dictionary)
@@ -270,6 +271,7 @@ var _territory_service: TerritoryService = TerritoryService.new()
 ## Sanitized territory options from configure()/set_match_options(); empty =
 ## territory disabled (legacy default).
 var _territory_options: Dictionary = {}
+var _match_elapsed_seconds: float = 0.0
 ## Sanitized non-persisted combat options; empty = morale off (legacy default).
 var _combat_options: Dictionary = {}
 var _combat_resolver: SkirmishCombatResolver = SkirmishCombatResolver.new()
@@ -601,7 +603,11 @@ func set_match_options(options: Dictionary) -> void:
 	if raw_enabled is bool:
 		_territory_options[TerritoryService.OPTION_ENABLED] = bool(raw_enabled)
 	var raw_time: Variant = _option_value(options, TerritoryService.OPTION_TIME_LIMIT)
+	if raw_time == null:
+		raw_time = _option_value(options, "territory_time_limit")
 	if raw_time is int or raw_time is float:
+		# Matches are unlimited: legacy/positive limits from settings or room
+		# options are always coerced to the 0.0 unlimited sentinel.
 		_territory_options[TerritoryService.OPTION_TIME_LIMIT] = (
 			TerritoryVictoryRules.sanitize_time_limit(raw_time)
 		)
@@ -660,8 +666,9 @@ func get_match_options() -> Dictionary:
 	return _match_options.duplicate()
 
 
-## Effective territory options (non-persisted): enabled flag, sanitized time
-## limit and score target. Legacy worlds without territory keys report disabled.
+## Effective territory options (non-persisted): enabled flag, time limit
+## (always the 0.0 unlimited sentinel) and score target. Legacy worlds without
+## territory keys report disabled.
 func get_territory_options() -> Dictionary:
 	return {
 		TerritoryService.OPTION_ENABLED: is_territory_enabled(),
@@ -725,6 +732,7 @@ func start_match() -> void:
 	_move_stall_time.clear()
 	_attack_route_targets.clear()
 	_world_sim_time = 0.0
+	_match_elapsed_seconds = 0.0
 	_invalidate_routes()
 	_wall_chain_queues.clear()
 	_wall_breach_states.clear()
@@ -4309,6 +4317,7 @@ func advance(delta: float) -> void:
 	# Research and age timers tick first so their completion handlers refresh
 	# unit/building effects before production, combat and AI run this step.
 	_world_sim_time += delta
+	_match_elapsed_seconds += delta
 	_tick_research(delta)
 	_tick_age_advance(delta)
 	_tick_production(delta)
@@ -7424,7 +7433,7 @@ func _end_match(winner_player_id: int, reason: StringName = &"") -> void:
 			"winner_player_id": winner_player_id,
 			"winner_team_id": _winner_team_id,
 			"reason": resolved_reason,
-			"elapsed_seconds": 0.0,
+			"elapsed_seconds": get_match_elapsed_seconds(),
 			"team_scores": {},
 			"sudden_death": false,
 		}
@@ -7510,16 +7519,18 @@ func get_site_contested(site_id: StringName) -> bool:
 	return _territory_service.is_site_contested(site_id)
 
 
+## Seconds elapsed since [method start_match] while the match was live. Tracked
+## for match duration/statistics in every match (territory on or off); elapsed
+## time never ends a match.
 func get_match_elapsed_seconds() -> float:
-	if not _territory_service.is_enabled():
-		return 0.0
-	return _territory_service.get_elapsed_seconds()
+	if _territory_service.is_enabled():
+		return _territory_service.get_elapsed_seconds()
+	return _match_elapsed_seconds
 
 
+## Unlimited sentinel: always 0.0 (no match time limit; never means "expired").
 func get_match_time_remaining() -> float:
-	if not _territory_service.is_enabled():
-		return 0.0
-	return _territory_service.get_time_remaining()
+	return TerritoryVictoryRules.UNLIMITED_TIME_LIMIT
 
 
 func get_team_score(team_id: int) -> float:
@@ -7606,8 +7617,9 @@ func _on_territory_score_changed(team_id: int, score: float) -> void:
 	match_score_changed.emit(team_id, score)
 
 
-func _on_territory_time_warning(seconds_remaining: float) -> void:
-	match_time_warning.emit(seconds_remaining)
+## Legacy hook kept for signal wiring: unlimited matches never emit a warning.
+func _on_territory_time_warning(_seconds_remaining: float) -> void:
+	pass
 
 
 func _on_territory_victory_decided(winner_team_id: int, reason: StringName) -> void:

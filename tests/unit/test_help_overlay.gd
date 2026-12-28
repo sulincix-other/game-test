@@ -63,6 +63,23 @@ func _spawn_overlay() -> HelpOverlay:
 	return overlay
 
 
+func test_victory_help_copy_states_unlimited_matches() -> void:
+	var section: Dictionary = HelpContentSections.build(&"victory")
+	var labels: Array[String] = []
+	var details: Array[String] = []
+	for raw_card: Variant in section.get("cards", []) as Array:
+		for raw_row: Variant in (raw_card as Dictionary).get("rows", []) as Array:
+			var row: Dictionary = raw_row as Dictionary
+			labels.append(String(row.get("label", "")))
+			details.append(String(row.get("detail", "")))
+	var joined: String = "\n".join(details)
+	assert_true(labels.has("Unlimited matches and sudden death"), "unlimited match row present")
+	assert_true(joined.contains("no time limit"), "copy states matches have no time limit")
+	assert_true(joined.contains("elapsed time only"), "copy states HUD shows elapsed only")
+	assert_false("\n".join(labels).contains("Time limit"), "old time-limit row removed")
+	assert_false(joined.contains("When the time limit expires"), "old timer win wording removed")
+
+
 func _collect_text(node: Node, out: Array[String]) -> void:
 	if node is Label:
 		out.append((node as Label).text)

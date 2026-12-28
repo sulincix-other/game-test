@@ -480,7 +480,8 @@ func test_host_settings_controls_map_size_team_seed_age_rules_and_territory() ->
 		await wait_physics_frames(1)
 		assert_eq(String((lobby.get_view()["rules"] as Dictionary)["map_type_id"]), "island")
 		assert_eq(bridge.settings_requests.size(), requests_before)
-	# Rule toggles flip local state; territory clock / score tuning stays local too.
+	# Rule toggles flip local state; territory score tuning stays local too
+	# (matches are unlimited and the old match-clock dropdown is gone).
 	_advance_clock(lobby, 1000)
 	var fog_button: Button = lobby.get_rule_button("fog_of_war_enabled")
 	assert_eq(fog_button.text, "Fog of War: On")
@@ -493,19 +494,19 @@ func test_host_settings_controls_map_size_team_seed_age_rules_and_territory() ->
 	lobby.get_rule_button("territory_enabled").pressed.emit()
 	await wait_physics_frames(1)
 	assert_true(bool((lobby.get_view()["rules"] as Dictionary)["territory_enabled"]))
+	assert_null(lobby.get_widget(&"territory_clock_option"), "match clock dropdown removed")
 	_advance_clock(lobby, 1000)
-	var clock_option: OptionButton = lobby.get_widget(&"territory_clock_option") as OptionButton
-	clock_option.select(2)
-	clock_option.item_selected.emit(2)
-	await wait_physics_frames(1)
 	var score_option: OptionButton = lobby.get_widget(&"territory_score_option") as OptionButton
+	assert_not_null(score_option)
 	_advance_clock(lobby, 1000)
 	score_option.select(2)
 	score_option.item_selected.emit(2)
 	await wait_physics_frames(1)
 	var local_rules_view: Dictionary = lobby.get_view()["rules"] as Dictionary
-	assert_eq(int(local_rules_view["match_time_limit_seconds"]), 1200)
+	assert_eq(int(local_rules_view["match_time_limit_seconds"]), 0, "unlimited sentinel")
 	assert_eq(int(local_rules_view["score_target"]), 800)
+	assert_eq(String(local_rules_view["territory_summary"]),
+		"Capture sites, score target 800. No match time limit.")
 	assert_eq(bridge.settings_requests.size(), requests_before, "extended rules never hit an unsupporting server")
 	# Once the room advertises extended keys, the same controls send patches.
 	var advertised: Dictionary = _room_with_host_guest("six", {
@@ -538,11 +539,13 @@ func test_host_settings_controls_map_size_team_seed_age_rules_and_territory() ->
 	await wait_physics_frames(1)
 	assert_eq(bridge.settings_requests.back(), {"fog_of_war_enabled": false} as Dictionary)
 	_advance_clock(lobby, 1000)
-	clock_option.select(0)
-	clock_option.item_selected.emit(0)
+	score_option.select(0)
+	score_option.item_selected.emit(0)
 	await wait_physics_frames(1)
 	var tuning_patch: Dictionary = bridge.settings_requests.back() as Dictionary
-	assert_eq(int(tuning_patch.get("match_time_limit_seconds", 0)), 600)
+	assert_eq(tuning_patch, {"score_target": 400} as Dictionary,
+		"territory tuning patches only the score target (no match clock)")
+	assert_false(tuning_patch.has("match_time_limit_seconds"))
 	# Server echo wins over stale local overrides.
 	var echoed: Dictionary = advertised.duplicate(true)
 	echoed["starting_age_id"] = "age.feudal"

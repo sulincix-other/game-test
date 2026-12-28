@@ -1,6 +1,6 @@
 extends "res://tests/framework/test_case.gd"
-## Integration tests for P0-04 server-authoritative territory control, match
-## clock, score and timer victory on SkirmishWorld.
+## Integration tests for P0-04 server-authoritative territory control, elapsed
+## match clock, score-target and sudden-death victory (unlimited matches).
 
 const MAP_SCENE_PATH: String = "res://scenes/maps/test_valley.tscn"
 const STEP: float = 0.1
@@ -110,13 +110,14 @@ func test_legacy_default_off_options_and_settings_contract() -> void:
 		assert_eq(typeof(options_before[key]), TYPE_BOOL, "legacy option %s is bool" % String(key))
 	var full: Dictionary = GameSettings.get_match_options(true)
 	assert_eq(full.get("territory_enabled"), true)
-	assert_eq(full.get("match_time_limit_seconds"), 900)
+	assert_eq(full.get("match_time_limit_seconds"), 0, "matches are unlimited (0 sentinel)")
 	assert_eq(full.get("score_target"), 600)
 	assert_eq(GameSettings.get_territory_match_options(), {
-		"territory_enabled": true, "match_time_limit_seconds": 900, "score_target": 600,
+		"territory_enabled": true, "match_time_limit_seconds": 0, "score_target": 600,
 	} as Dictionary)
-	assert_eq(GameSettings.get_snapshot().size(), 15, "only the starting_age_id persisted key was added")
-	assert_eq(GameSettings.KEYS.size(), 15, "KEYS lists all 15 persisted settings")
+	assert_eq(GameSettings.get_snapshot().size(), GameSettings.KEYS.size(),
+		"snapshot covers exactly the persisted keys")
+	assert_true(GameSettings.KEYS.size() >= 15, "persisted starting_age_id key still present")
 	var world: SkirmishWorld = _create_world(map, {})
 	assert_false(world.is_territory_enabled(), "territory off by default")
 	assert_eq(world.get_match_options(), {
@@ -125,7 +126,7 @@ func test_legacy_default_off_options_and_settings_contract() -> void:
 		"starting_age_id": "age.outpost",
 	} as Dictionary, "world option dict keeps legacy options plus default starting age")
 	assert_eq(world.get_territory_options(), {
-		"territory_enabled": false, "match_time_limit_seconds": 900.0, "score_target": 600.0,
+		"territory_enabled": false, "match_time_limit_seconds": 0.0, "score_target": 600.0,
 	} as Dictionary)
 	assert_eq(world.get_capture_sites(), [] as Array[Dictionary], "no sites when disabled")
 	assert_eq(world.get_capture_site(CROSSROADS), {})
@@ -135,8 +136,9 @@ func test_legacy_default_off_options_and_settings_contract() -> void:
 	var ended: Array[int] = []
 	world.match_ended.connect(func(winner_id: int) -> void: ended.append(winner_id))
 	_advance(world, 20.0)
-	assert_almost_eq(world.get_match_elapsed_seconds(), 0.0, 0.0001, "legacy clock stays zero")
-	assert_almost_eq(world.get_match_time_remaining(), 0.0, 0.0001)
+	assert_almost_eq(world.get_match_elapsed_seconds(), 20.0, 0.2,
+		"elapsed time tracked even without territory")
+	assert_almost_eq(world.get_match_time_remaining(), 0.0, 0.0001, "unlimited sentinel")
 	assert_almost_eq(world.get_team_score(1), 0.0, 0.0001)
 	assert_false(world.is_match_over(), "no timer victory without territory")
 	assert_eq(ended, [] as Array[int])
@@ -155,9 +157,14 @@ func test_legacy_default_off_options_and_settings_contract() -> void:
 		"territory_enabled": true, "match_time_limit_seconds": 1.0, "score_target": 5.0,
 	})
 	assert_true(clamped_world.is_territory_enabled())
-	assert_almost_eq(float(clamped_world.get_territory_options()["match_time_limit_seconds"]), 5.0, 0.0001,
-		"tiny time limit clamps to minimum")
+	assert_almost_eq(float(clamped_world.get_territory_options()["match_time_limit_seconds"]), 0.0, 0.0001,
+		"any positive time limit is coerced to unlimited")
 	assert_almost_eq(float(clamped_world.get_territory_options()["score_target"]), 5.0, 0.0001)
+	var alias_world: SkirmishWorld = _create_world(map, {
+		"territory_enabled": true, "territory_time_limit": 30, "score_target": 5.0,
+	})
+	assert_almost_eq(float(alias_world.get_territory_options()["match_time_limit_seconds"]), 0.0, 0.0001,
+		"legacy territory_time_limit alias is coerced to unlimited")
 
 
 func test_sites_placed_deterministically_on_dry_land() -> void:
@@ -391,7 +398,7 @@ func test_score_target_win_and_single_end() -> void:
 	assert_eq(world.get_match_result()["reason"] as StringName, frozen_reason)
 
 
-func test_time_limit_win_by_higher_score() -> void:
+func test_legacy_time_limit_never_ends_match() -> void:
 	var map: TestValleyMap = await _spawn_map()
 	if map == null:
 		return
@@ -403,34 +410,35 @@ func test_time_limit_win_by_higher_score() -> void:
 	var ended: Array[int] = []
 	world.match_time_warning.connect(func(remaining: float) -> void: warnings.append(remaining))
 	world.match_ended.connect(func(winner_id: int) -> void: ended.append(winner_id))
+	assert_almost_eq(float(world.get_territory_options()["match_time_limit_seconds"]), 0.0, 0.0001,
+		"positive limit coerced to unlimited")
 	var unit: SkirmishUnitEntity = _unit(world, 1)
 	assert_not_null(unit)
 	if unit == null:
 		return
 	_place_unit(world, unit, _site_pos(world, CROSSROADS))
 	_advance(world, 19.0)
-	assert_false(world.is_match_over(), "match still live before time limit")
-	assert_almost_eq(world.get_match_time_remaining(), 1.0, 0.05, "remaining time counts down")
-	assert_eq(warnings.size(), 1, "60 s / early warning fired once")
-	assert_true(warnings[0] > 0.0 and warnings[0] <= 60.0)
-	_advance(world, 1.5)
-	assert_true(world.is_match_over(), "time limit ends match")
-	assert_eq(ended, [1] as Array[int], "single match_ended")
-	var result: Dictionary = world.get_match_result()
-	assert_eq(int(result["winner_player_id"]), 1)
-	assert_eq(int(result["winner_team_id"]), 1)
-	assert_eq(result["reason"], &"time_limit")
-	assert_true(float(result["team_scores"].get(1, 0.0)) > float(result["team_scores"].get(2, 0.0)))
-	assert_true(float(result["elapsed_seconds"]) >= 20.0)
+	assert_false(world.is_match_over(), "match still live past old 20 s limit")
+	assert_almost_eq(world.get_match_time_remaining(), 0.0, 0.0001, "no countdown (unlimited sentinel)")
+	assert_eq(warnings.size(), 0, "no timer warning ever fires")
+	_advance(world, 25.0)
+	assert_false(world.is_match_over(), "match keeps running past the legacy limit")
+	assert_eq(ended, [] as Array[int], "no timer end emitted")
+	assert_eq(warnings.size(), 0, "still no timer warning")
+	assert_true(world.get_team_score(1) > world.get_team_score(2), "higher score keeps accruing")
+	assert_true(world.get_match_elapsed_seconds() >= 44.0, "elapsed keeps counting up")
+	var pending: Dictionary = world.get_match_result()
+	assert_eq(int(pending["winner_player_id"]), 0)
+	assert_eq(pending["reason"], &"")
 	assert_almost_eq(world.get_match_time_remaining(), 0.0, 0.0001)
 
 
-func test_timeout_tie_enters_sudden_death_then_capture_or_lead_wins() -> void:
+func test_score_target_tie_enters_sudden_death_then_capture_or_lead_wins() -> void:
 	var map: TestValleyMap = await _spawn_map()
 	if map == null:
 		return
 	var options: Dictionary = {
-		"territory_enabled": true, "match_time_limit_seconds": 10.0, "score_target": 500.0,
+		"territory_enabled": true, "match_time_limit_seconds": 10.0, "score_target": 10.0,
 	}
 	var world: SkirmishWorld = _create_world(map, options)
 	var ended: Array[int] = []
@@ -439,10 +447,14 @@ func test_timeout_tie_enters_sudden_death_then_capture_or_lead_wins() -> void:
 	world._territory_service.add_team_score(2, 5.0)
 	_advance(world, 9.9)
 	assert_false(world.is_match_over())
+	assert_false(world.is_sudden_death(), "legacy time limit does not trigger sudden death")
+	# Tie at the score target enters sudden death without a winner.
+	world._territory_service.add_team_score(1, 5.0)
+	world._territory_service.add_team_score(2, 5.0)
 	_advance(world, 0.2)
-	assert_false(world.is_match_over(), "tied time limit does not end the match")
-	assert_true(world.is_sudden_death(), "tie enters sudden death")
-	assert_almost_eq(world.get_match_time_remaining(), 0.0, 0.0001, "clock stops at zero in sudden death")
+	assert_false(world.is_match_over(), "tied score target does not end the match")
+	assert_true(world.is_sudden_death(), "tie at score target enters sudden death")
+	assert_almost_eq(world.get_match_time_remaining(), 0.0, 0.0001, "unlimited sentinel in sudden death")
 	var pending: Dictionary = world.get_match_result()
 	assert_eq(int(pending["winner_player_id"]), 0)
 	assert_eq(pending["reason"], &"")
@@ -460,11 +472,15 @@ func test_timeout_tie_enters_sudden_death_then_capture_or_lead_wins() -> void:
 	_advance(world, 3.0)
 	assert_eq(ended.size(), 1, "no double end after sudden death")
 	# Second world: sudden death ends on the first completed capture.
-	var world_b: SkirmishWorld = _create_world(map, options)
+	var world_b: SkirmishWorld = _create_world(map, {
+		"territory_enabled": true, "score_target": 5.0,
+	})
 	var ended_b: Array[int] = []
 	world_b.match_ended.connect(func(winner_id: int) -> void: ended_b.append(winner_id))
-	_advance(world_b, 10.1)
-	assert_true(world_b.is_sudden_death(), "0-0 timeout tie enters sudden death")
+	world_b._territory_service.add_team_score(1, 5.0)
+	world_b._territory_service.add_team_score(2, 5.0)
+	_advance(world_b, 0.2)
+	assert_true(world_b.is_sudden_death(), "5-5 tie at score target 5 enters sudden death")
 	assert_false(world_b.is_match_over())
 	var unit: SkirmishUnitEntity = _unit(world_b, 1)
 	assert_not_null(unit)

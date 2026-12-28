@@ -1431,8 +1431,11 @@ func test_restore_match_context_validates_and_adopts_without_bridge_replay() -> 
 	bad_map_type["match_options"]["map_type_id"] = "atlantis"
 	invalid_cases.append([bad_map_type, 5])
 	var bad_clock: Dictionary = state.duplicate(true)
-	bad_clock["match_options"]["match_time_limit_seconds"] = 1.0
+	bad_clock["match_options"]["match_time_limit_seconds"] = -5.0
 	invalid_cases.append([bad_clock, 5])
+	var bad_clock_type: Dictionary = state.duplicate(true)
+	bad_clock_type["match_options"]["match_time_limit_seconds"] = "fast"
+	invalid_cases.append([bad_clock_type, 5])
 	var bad_score: Dictionary = state.duplicate(true)
 	bad_score["match_options"]["score_target"] = -5.0
 	invalid_cases.append([bad_score, 5])
@@ -1451,6 +1454,13 @@ func test_restore_match_context_validates_and_adopts_without_bridge_replay() -> 
 	unknown_opt["match_options"]["future_option"] = 123
 	var opt_setup: Dictionary = _make_bare_client()
 	assert_true((opt_setup["client"] as SkirmishRoomClient).restore_match_context(unknown_opt, 4), "unknown future option ignored")
+	# Unlimited time-limit sentinel (0.0) and legacy positive limits are valid;
+	# the world coerces them to unlimited (0.0).
+	var zero_clock: Dictionary = state.duplicate(true)
+	zero_clock["match_options"]["match_time_limit_seconds"] = 0.0
+	var zero_setup: Dictionary = _make_bare_client()
+	assert_true((zero_setup["client"] as SkirmishRoomClient).restore_match_context(zero_clock, 5),
+		"zero unlimited time limit accepted")
 	# Unconfigured client cannot restore.
 	var unconfigured := SkirmishRoomClient.new()
 	assert_false(unconfigured.restore_match_context(state, 5))

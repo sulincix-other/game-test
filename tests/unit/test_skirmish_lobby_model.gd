@@ -376,6 +376,8 @@ func test_extended_settings_are_local_until_advertised() -> void:
 	var supported: Array[String] = LobbyRosterModel.supported_settings_keys(advertised)
 	for key: String in LobbyRosterModel.EXTENDED_SETTINGS_KEYS:
 		assert_true(supported.has(key), "advertised key %s is supported" % key)
+	assert_false(supported.has("match_time_limit_seconds"), "lobby no longer advertises a match clock option")
+	assert_false(LobbyRosterModel.EXTENDED_SETTINGS_KEYS.has("match_time_limit_seconds"))
 	var remote_map: Dictionary = LobbyRosterModel.build_settings_request(advertised, &"map_type", {"map_type_id": "ISLAND"})
 	assert_true(bool(remote_map["ok"]))
 	assert_eq(remote_map["patch"], {"map_type_id": "island"} as Dictionary)
@@ -393,11 +395,12 @@ func test_extended_settings_are_local_until_advertised() -> void:
 	assert_eq(local_rule["unsupported"], ["auto_attack_enabled"] as Array[String])
 	var clamped: Dictionary = LobbyRosterModel.build_settings_request(advertised, &"territory_config", {"match_time_limit_seconds": 99999, "score_target": 1})
 	assert_true(bool(clamped["ok"]))
-	assert_eq(clamped["patch"], {"match_time_limit_seconds": 1800, "score_target": 100} as Dictionary)
+	assert_eq(clamped["patch"], {"score_target": 100} as Dictionary,
+		"legacy clock argument ignored; only score target patched")
 	var local_territory: Dictionary = LobbyRosterModel.build_settings_request(room, &"territory_config", {"match_time_limit_seconds": 1200, "score_target": 800})
 	assert_true(bool(local_territory["ok"]))
 	assert_true((local_territory["patch"] as Dictionary).is_empty())
-	assert_eq(local_territory["unsupported"], ["match_time_limit_seconds", "score_target"] as Array[String])
+	assert_eq(local_territory["unsupported"], ["score_target"] as Array[String])
 	# match_options advertised by the room state also unlock extended keys.
 	var match_options_room: Dictionary = _host_guest_room({"match_options": {"starting_age_id": "age.outpost", "fog_of_war_enabled": true}})
 	assert_true(LobbyRosterModel.is_extended_supported(match_options_room, "starting_age_id"))

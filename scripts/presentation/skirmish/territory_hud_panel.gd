@@ -1,9 +1,10 @@
 class_name TerritoryHudPanel
 extends PanelContainer
-## Compact top-left territory widget: match clock (+ sudden death badge), team
-## scores, and one row per capture site (letter, name, owner/contested status,
-## capture progress bar, score/income rate). Presentation-only: refreshes from
-## the world via [TerritoryHudModel] on a 4 Hz tick + explicit signal refreshes.
+## Compact top-left territory widget: elapsed match clock (+ score-tie sudden
+## death badge, "No time limit" note), team scores, and one row per capture
+## site (letter, name, owner/contested status, capture progress bar,
+## score/income rate). Presentation-only: refreshes from the world via
+## [TerritoryHudModel] on a 4 Hz tick + explicit signal refreshes.
 
 const REFRESH_INTERVAL: float = 0.25
 const PANEL_WIDTH: float = 304.0
@@ -205,9 +206,9 @@ func _apply_view(view: Dictionary) -> void:
 		return
 	visible = true
 	var sudden: bool = bool(view.get("sudden_death", false))
-	_clock_label.text = str(view.get("clock_primary_text", "00:00"))
+	_clock_label.text = str(view.get("clock_primary_text", "Elapsed 00:00"))
 	_clock_label.add_theme_color_override("font_color", COLOR_CONTESTED if sudden else COLOR_TEXT)
-	_clock_sub_label.text = str(view.get("clock_secondary_text", ""))
+	_clock_sub_label.text = str(view.get("clock_secondary_text", "No time limit"))
 	_clock_sub_label.add_theme_color_override("font_color", COLOR_CONTESTED if sudden else COLOR_MUTED)
 	var target_text: String = str(view.get("score_target_text", ""))
 	_target_label.text = target_text

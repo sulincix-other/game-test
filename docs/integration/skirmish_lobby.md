@@ -41,7 +41,7 @@ SkirmishLobby (root DedicatedServer, child Bridge) — fresh ENet connection
 - The lobby opens its own fresh ENet connection (`DedicatedRoomClient.connect_to_server`) and then sends `request_create_room` or `request_join_room` once the server `welcome_received` puts the client in `IN_LOBBY` (`_process` drives this; tests can call `start_from_launch(launch, false)` to reuse a transport). A fresh connection is used deliberately because the persistent-peer hand-off helpers still clamp seats to 1..2 (section 9.1).
 - After `room_joined_received` the lobby renders purely from `SkirmishRoomClient.get_room_state()` (fallback `DedicatedRoomClient.get_room_state()`); every roster/settings/ready change is applied only when the server broadcasts `room_updated`/`room_joined`.
 - Host scalar edits (map size, seed, team mode) show an optimistic value for the frame(s) until `room_updated` arrives; any `room_updated`, `feedback_received` or `error_received` clears the optimistic layer. Rejected requests therefore snap back to server truth.
-- Extended rule keys (map type, Starting Age, Fog of War, map starts explored, Auto-attack, territory clock/score) are held in `_local_rules` when the server does not advertise them. `room_updated` reconciles them: values echoed by the server (`room_state[key]` or `room_state.match_options[key]`) drop the local override and win.
+- Extended rule keys (map type, Starting Age, Fog of War, map starts explored, Auto-attack, territory score target) are held in `_local_rules` when the server does not advertise them. `room_updated` reconciles them: values echoed by the server (`room_state[key]` or `room_state.match_options[key]`) drop the local override and win.
 - `LobbyRosterModel.build_view` is pure and deterministic: given `(room_state, local_peer_id, local_slot, local_rules)` it returns the header texts, 8 slot rows, local seat controls, host-control matrix, rules state, start readiness/hint and supported keys.
 
 ## 3. Client API mapping
@@ -82,12 +82,12 @@ Lobby-emitted signals for hosts/tests: `match_start_requested(room_state)`, `bac
 
 ### 4.2 Extended keys (capability-gated)
 
-`EXTENDED_SETTINGS_KEYS = ["map_type_id", "starting_age_id", "fog_of_war_enabled", "fog_start_explored", "auto_attack_enabled", "territory_enabled", "match_time_limit_seconds", "score_target"]`.
+`EXTENDED_SETTINGS_KEYS = ["map_type_id", "starting_age_id", "fog_of_war_enabled", "fog_start_explored", "auto_attack_enabled", "territory_enabled", "score_target"]`. Matches are unlimited: there is no match-clock control and `match_time_limit_seconds` is no longer emitted by the lobby (the server still accepts it as a compatibility alias and coerces it to `0.0`).
 
 - A room advertises support through `room_state["settings_capabilities"]` (array of key names) and/or `room_state["match_options"]` (dictionary carrying any of those keys). `supported_settings_keys` returns the server keys plus advertised extended keys.
-- Advertised: the sanitized key lands in `patch` (e.g. `{"map_type_id": "island"}`, `{"starting_age_id": "age.castle"}`, `{"fog_of_war_enabled": false}`, `{"match_time_limit_seconds": 600, "score_target": 800}`) and `unsupported` is empty.
-- Not advertised: `patch` is `{}`, the key is listed in `unsupported`, and the lobby stores the choice in `_local_rules` ("Kept on this host — the server does not accept this setting yet."). Values are sanitized regardless: map type via `MapArchetypeRegistry.normalize/is_valid_id`, Starting Age via `GameSettings.is_valid_starting_age_id`, rules strictly bool, territory clock clamped 300..1800 s and score target 100..5000. The territory UI offers 10/15/20/30 min and 400/600/800/1000 in 200 steps.
-- Default local values when neither server nor local rules define them: map type `mainland`, Starting Age `age.outpost`, Fog of War on, Map starts explored off, Auto-attack on, Territory off, clock 900 s, score target 600.
+- Advertised: the sanitized key lands in `patch` (e.g. `{"map_type_id": "island"}`, `{"starting_age_id": "age.castle"}`, `{"fog_of_war_enabled": false}`, `{"score_target": 800}`) and `unsupported` is empty. `territory_config` only patches `score_target`; any legacy `match_time_limit_seconds` argument is ignored.
+- Not advertised: `patch` is `{}`, the key is listed in `unsupported`, and the lobby stores the choice in `_local_rules` ("Kept on this host — the server does not accept this setting yet."). Values are sanitized regardless: map type via `MapArchetypeRegistry.normalize/is_valid_id`, Starting Age via `GameSettings.is_valid_starting_age_id`, rules strictly bool, score target 100..5000. The territory UI offers only the score-target dropdown and the summary reads `Capture sites, score target N. No match time limit.`.
+- Default local values when neither server nor local rules define them: map type `mainland`, Starting Age `age.outpost`, Fog of War on, Map starts explored off, Auto-attack on, Territory off, score target 600, no match time limit.
 - AI difficulty: the server protocol has no AI difficulty field. AI seats render `AI — Normal` as a read-only tier label; no fake difficulty control is sent.
 
 ## 5. Roster, controls and behaviour matrix
@@ -193,16 +193,16 @@ func restore_room_context(room_state: Dictionary, local_slot: int) -> void:
 Once those accept 8 seats, the lobby can also adopt the browser's persistent ENet peer instead of opening a fresh connection.
 
 ### 9.2 Extended room settings keys (NET-SYNC)
-The lobby already emits sanitized `map_type_id`, `starting_age_id`, `fog_of_war_enabled`, `fog_start_explored`, `auto_attack_enabled`, `territory_enabled`, `match_time_limit_seconds`, `score_target` whenever the room advertises them. To enable them end-to-end on the server:
+The lobby already emits sanitized `map_type_id`, `starting_age_id`, `fog_of_war_enabled`, `fog_start_explored`, `auto_attack_enabled`, `territory_enabled`, `score_target` whenever the room advertises them (the server also accepts the legacy `match_time_limit_seconds` alias and coerces it to `0.0` = unlimited). To enable them end-to-end on the server:
 1. `RoomRosterSupport.apply_settings` allowed keys + `MatchRoster` fields (`map_type_id`, `starting_age_id`, rules, territory options) and `to_dict` echo.
-2. `SkirmishBridgeSanitizer.sanitize_settings` allowlist + type/bounds validation for the same keys (bool rules, valid archetype id, valid Starting Age id, clock 300..1800 or server-chosen bounds, score 100..5000).
+2. `SkirmishBridgeSanitizer.sanitize_settings` allowlist + type/bounds validation for the same keys (bool rules, valid archetype id, valid Starting Age id, time-limit compatibility keys finite numeric >= 0 (coerced to 0.0 unlimited), score 100..5000).
 3. Room state advertisement, e.g.:
 
 ```gdscript
 # room_registry.gd get_room_state() — add once settings are stored on the roster/room
 "settings_capabilities": ["map_type_id", "starting_age_id", "fog_of_war_enabled",
     "fog_start_explored", "auto_attack_enabled", "territory_enabled",
-    "match_time_limit_seconds", "score_target"],
+    "score_target"],
 # and/or: "match_options": {"starting_age_id": ..., "fog_of_war_enabled": ..., ...}
 ```
 

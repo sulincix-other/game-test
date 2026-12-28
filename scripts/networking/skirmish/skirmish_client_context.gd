@@ -92,7 +92,9 @@ static func is_valid_match_options(options: Dictionary) -> bool:
 				if typeof(value) != TYPE_BOOL:
 					return false
 			"match_time_limit_seconds":
-				if not _in_range(value, 5.0, 7200.0):
+				# Matches are unlimited: any finite numeric >= 0 (0 or legacy
+				# positive limits) is accepted and coerced to the 0.0 sentinel.
+				if not _is_finite_number(value) or float(value) < 0.0:
 					return false
 			"score_target":
 				if not _in_range(value, 1.0, 100000.0):
@@ -105,8 +107,14 @@ static func is_valid_match_options(options: Dictionary) -> bool:
 	return true
 
 
-static func _in_range(value: Variant, minimum: float, maximum: float) -> bool:
+static func _is_finite_number(value: Variant) -> bool:
 	if typeof(value) != TYPE_INT and typeof(value) != TYPE_FLOAT:
 		return false
+	return is_finite(float(value))
+
+
+static func _in_range(value: Variant, minimum: float, maximum: float) -> bool:
+	if not _is_finite_number(value):
+		return false
 	var number: float = float(value)
-	return is_finite(number) and number >= minimum and number <= maximum
+	return number >= minimum and number <= maximum

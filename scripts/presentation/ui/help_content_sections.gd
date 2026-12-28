@@ -65,8 +65,8 @@ static func _section_start() -> Dictionary:
 		HelpContentBuilder._card("Quick keys", quick_keys, "Key chips are read live from the current input bindings.")
 	)
 	var tips: Array[Dictionary] = [
-		HelpContentBuilder._row("Game modes", [], "Skirmish only",
-			"Bannerfall currently offers Skirmish vs AI as its only game mode. The main menu opens nation select and then a local match against the AI."),
+		HelpContentBuilder._row("Game modes", [], "Local Skirmish or online Multiplayer",
+			"Skirmish vs AI opens nation select for a local match against the AI. Multiplayer opens the online room browser to host or join dedicated skirmish rooms and lobby."),
 		HelpContentBuilder._row("First-match tips", [], "Shown once",
 			"A short tip card appears at the start of your first skirmish. Press Enter or click it to advance, or Esc to dismiss it. It does not repeat once completed."),
 		HelpContentBuilder._action_row("Help during a match", [&"toggle_help"],
@@ -390,8 +390,8 @@ static func _section_victory() -> Dictionary:
 			"The skirmish objective strip names this goal. Break the enemy settlement and eliminate its defenders to win the match."),
 		HelpContentBuilder._row("Territory score (optional rule)", [], "Capture and hold sites",
 			"When territory rules are enabled, every captured site adds score each second and pays resources to its owning team. The first team to reach the score target wins."),
-		HelpContentBuilder._row("Time limit and sudden death (optional rule)", [], "Score decides",
-			"When the time limit expires, the team with the highest score wins. A tie at the score target or at time enters sudden death: the next completed capture or score lead decides the match."),
+		HelpContentBuilder._row("Unlimited matches and sudden death", [], "No match clock",
+			"Matches have no time limit and never end on a clock; the HUD shows elapsed time only. If the top score is tied when a team reaches the score target, sudden death begins: the next completed capture or strict score lead wins the match."),
 	]
 	cards.append(HelpContentBuilder._card("How to win", win_rows,
 		"The server decides the winner and all clients see the same result overlay."))

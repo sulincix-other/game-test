@@ -90,13 +90,15 @@ const STARTING_AGE_LABELS: Dictionary = {
 	&"age.imperial": "Imperial Age",
 }
 
-## Non-persisted territory/match-clock rule defaults (P0-04). These are never
-## written to settings.cfg and never appear in KEYS/DEFAULT_VALUES/get_snapshot,
-## so the 15 persisted keys stay untouched. Pass them to SkirmishWorld via
-## configure(..., options) to activate territory control.
+## Non-persisted territory rule defaults (P0-04). These are never written to
+## settings.cfg and never appear in KEYS/DEFAULT_VALUES/get_snapshot, so the
+## persisted keys stay untouched. Pass them to SkirmishWorld via
+## configure(..., options) to activate territory control. Matches are unlimited:
+## match_time_limit_seconds stays as a tolerated compatibility key whose value
+## is always 0 (no match clock).
 const TERRITORY_MATCH_OPTIONS: Dictionary = {
 	"territory_enabled": true,
-	"match_time_limit_seconds": 900,
+	"match_time_limit_seconds": 0,
 	"score_target": 600,
 }
 

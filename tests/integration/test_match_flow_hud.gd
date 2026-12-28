@@ -196,8 +196,8 @@ func test_territory_hud_panel_tick_and_minimap_objective_markers() -> void:
 	assert_not_null(panel)
 	if panel == null:
 		return
-	assert_eq(panel.get_clock_primary_text(), "07:55", "remaining time shown as mm:ss")
-	assert_eq(panel.get_clock_secondary_text(), "Elapsed 02:05", "elapsed time subtitle")
+	assert_eq(panel.get_clock_primary_text(), "Elapsed 02:05", "elapsed time is primary (no countdown)")
+	assert_eq(panel.get_clock_secondary_text(), "No time limit", "unlimited match note")
 	var scores: Array[String] = panel.get_score_entry_texts()
 	assert_eq(scores.size(), 2, "two team score entries")
 	if scores.size() == 2:
@@ -241,7 +241,8 @@ func test_territory_hud_panel_tick_and_minimap_objective_markers() -> void:
 	var viewport_rect: Rect2 = (hud.get_node(^"Root") as Control).get_viewport_rect()
 	assert_true(viewport_rect.encloses(panel_rect), "territory panel inside viewport (%s)" % panel_rect)
 
-	# Signal-style refreshed state updates clock, scores, sudden death + contested.
+	# Signal-style refreshed state updates elapsed clock, scores, score-tie
+	# sudden death + contested.
 	world.elapsed = 600.0
 	world.remaining = 0.0
 	world.sudden = true
@@ -591,7 +592,9 @@ func test_real_match_territory_hud_score_target_result_and_rematch() -> void:
 	if panel == null:
 		return
 	assert_eq(panel.get_site_row_count(), 3, "real match places three capture sites")
-	assert_true(panel.get_clock_primary_text().contains(":"), "match clock mm:ss")
+	assert_true(panel.get_clock_primary_text().begins_with("Elapsed "),
+		"elapsed clock shown (no countdown)")
+	assert_eq(panel.get_clock_secondary_text(), "No time limit", "unlimited match note in real match")
 	var scores: Array[String] = panel.get_score_entry_texts()
 	assert_eq(scores.size(), 2, "two team score entries in 1v1")
 	assert_eq(minimap.get_objective_marker_count(), 3, "three minimap objective markers in real match")
@@ -668,16 +671,16 @@ func test_real_match_territory_hud_score_target_result_and_rematch() -> void:
 	else:
 		assert_eq(live_markers.size(), 3, "minimap keeps three markers after capture")
 
-	# Run the real territory clock until the score target ends the match.
+	# Advance the live match until the score target ends it (no time limit).
 	var advanced: float = _advance_world(world, 910.0, 1.0)
-	assert_true(bool(world.call("is_match_over")), "time limit ends the match (advanced %.1fs)" % advanced)
+	assert_true(bool(world.call("is_match_over")), "score target ends the match (advanced %.1fs)" % advanced)
 	await wait_physics_frames(2)
 	assert_true(match_scene.is_match_over(), "match observes authoritative match over")
 	var result: Dictionary = world.call("get_match_result") as Dictionary
-	assert_eq(StringName(str(result.get("reason", &""))), &"score_target", "territory score target reached before time limit")
+	assert_eq(StringName(str(result.get("reason", &""))), &"score_target", "territory score target reached (no time limit)")
 	assert_eq(int(result.get("winner_player_id", -1)), PLAYER, "ahead team wins on score target")
 	var final_elapsed: float = float(result.get("elapsed_seconds", 0.0))
-	assert_true(final_elapsed > 300.0 and final_elapsed < 900.0, "score target ends match before 15:00 (%.1fs)" % final_elapsed)
+	assert_true(final_elapsed > 300.0 and final_elapsed < 900.0, "score target ends match (%.1fs)" % final_elapsed)
 	assert_true(hud.is_result_visible(), "result overlay visible at match end")
 	assert_true(hud.is_result_rich(), "result overlay uses rich layout")
 	assert_eq(hud.get_result_title(), "VICTORY", "victory title for score target win")

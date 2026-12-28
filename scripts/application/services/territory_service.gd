@@ -3,17 +3,22 @@ extends RefCounted
 ## Server-authoritative territory controller for SkirmishWorld (P0-04).
 ##
 ## Owns the runtime state of every placed capture site (owner team, capture
-## progress, capturing team, contested flag), the per-team scores, the match
-## clock and victory resolution. All rules delegate to [TerritoryRules] and
-## [TerritoryVictoryRules]; this service only gathers unit presence from the
-## world, applies state transitions and reports events back to the world.
+## progress, capturing team, contested flag), the per-team scores, the elapsed
+## match clock and victory resolution. All rules delegate to [TerritoryRules]
+## and [TerritoryVictoryRules]; this service only gathers unit presence from
+## the world, applies state transitions and reports events back to the world.
+##
+## Matches are unlimited: there is no countdown and elapsed time never ends a
+## match. [signal time_warning] is kept only for API compatibility and is never
+## emitted.
 ##
 ## Disabled by default so legacy worlds without territory options behave
-## exactly as before (no sites, no timer, no score victory).
+## exactly as before (no sites, no score victory).
 
 signal site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int)
 signal site_contested_changed(site_id: StringName, contested: bool)
 signal score_changed(team_id: int, score: float)
+## Legacy compatibility signal: unlimited matches never emit a timer warning.
 signal time_warning(seconds_remaining: float)
 ## Emitted when territory rules decide a winner. reason is one of the
 ## TerritoryVictoryRules REASON_* constants.
@@ -89,14 +94,14 @@ func get_elapsed_seconds() -> float:
 	return float(_clock.get("elapsed_seconds", 0.0))
 
 
+## Unlimited sentinel: always 0.0 (no match time limit; never means "expired").
 func get_time_remaining() -> float:
-	if not _enabled:
-		return 0.0
-	return TerritoryVictoryRules.time_remaining(_clock)
+	return TerritoryVictoryRules.time_remaining(_clock) if _enabled else TerritoryVictoryRules.UNLIMITED_TIME_LIMIT
 
 
+## Always 0.0: matches have no time limit.
 func get_time_limit_seconds() -> float:
-	return float(_clock.get("time_limit_seconds", TerritoryVictoryRules.DEFAULT_TIME_LIMIT_SECONDS))
+	return float(_clock.get("time_limit_seconds", TerritoryVictoryRules.UNLIMITED_TIME_LIMIT))
 
 
 func get_score_target() -> float:
@@ -253,8 +258,6 @@ func _step_clock(delta: float, alive_teams: Array[int], captured_teams: Array[in
 		_clock, get_team_scores(), alive_teams, captured_teams, delta
 	)
 	_clock = next
-	if bool(next.get("time_warning", false)):
-		time_warning.emit(float(next.get("time_warning_seconds", 0.0)))
 	if not bool(next.get("finished", false)):
 		return false
 	_finished = true

@@ -259,7 +259,6 @@ func _connect_ui_signals() -> void:
 		(_ui._age_buttons[key] as Button).pressed.connect(_on_starting_age_pressed.bind(key as StringName))
 	for key: Variant in _ui._rule_buttons.keys():
 		(_ui._rule_buttons[key] as Button).pressed.connect(_on_rule_toggle_pressed.bind(String(key)))
-	_ui._territory_clock_option.item_selected.connect(_on_territory_tuning_selected)
 	_ui._territory_score_option.item_selected.connect(_on_territory_tuning_selected)
 	_ui._local_nation_option.item_selected.connect(_on_local_nation_selected)
 	_ui._local_team_option.item_selected.connect(_on_local_team_selected)
@@ -699,9 +698,7 @@ func _apply_local_rule_change(action: StringName, args: Dictionary) -> void:
 			if LobbyRosterModel.RULE_TOGGLE_KEYS.has(key):
 				_local_rules[key] = bool(args.get("value", false))
 		&"territory_config":
-			var clock: int = int(args.get("match_time_limit_seconds", LobbyRosterModel.DEFAULT_MATCH_TIME_SECONDS))
 			var target: int = int(args.get("score_target", LobbyRosterModel.DEFAULT_SCORE_TARGET))
-			_local_rules["match_time_limit_seconds"] = clampi(clock, LobbyRosterModel.MIN_MATCH_TIME_SECONDS, LobbyRosterModel.MAX_MATCH_TIME_SECONDS)
 			_local_rules["score_target"] = clampi(target, LobbyRosterModel.MIN_SCORE_TARGET, LobbyRosterModel.MAX_SCORE_TARGET)
 
 func _on_map_size_pressed(size_id: StringName) -> void:
@@ -724,11 +721,8 @@ func _on_rule_toggle_pressed(key: String) -> void:
 	_request_settings_action(&"rule", {"key": key, "value": not current})
 
 func _on_territory_tuning_selected(_index: int) -> void:
-	var clock_seconds: int = _ui._territory_clock_values[clampi(_ui._territory_clock_option.selected, 0, _ui._territory_clock_values.size() - 1)]
 	var score: int = _ui._territory_score_values[clampi(_ui._territory_score_option.selected, 0, _ui._territory_score_values.size() - 1)]
-	_request_settings_action(&"territory_config", {
-		"match_time_limit_seconds": clock_seconds, "score_target": score,
-	})
+	_request_settings_action(&"territory_config", {"score_target": score})
 
 func _on_seed_submitted(text: String) -> void:
 	submit_seed_text(text)
@@ -949,7 +943,7 @@ func get_widget(widget_name: StringName) -> Control:
 		&"map_preview": return _ui._map_preview
 		&"seed_input": return _ui._seed_input
 		&"seed_random_button": return _ui._seed_random_button
-		&"territory_clock_option": return _ui._territory_clock_option
+		&"territory_clock_option": return null
 		&"territory_score_option": return _ui._territory_score_option
 		&"local_nation_option": return _ui._local_nation_option
 		&"local_team_option": return _ui._local_team_option

@@ -27,7 +27,7 @@ const SERVER_SETTINGS_KEYS: Array[String] = [
 ]
 const EXTENDED_SETTINGS_KEYS: Array[String] = [
 	"map_type_id", "starting_age_id", "fog_of_war_enabled", "fog_start_explored",
-	"auto_attack_enabled", "territory_enabled", "match_time_limit_seconds", "score_target",
+	"auto_attack_enabled", "territory_enabled", "score_target",
 ]
 const RULE_TOGGLE_KEYS: Array[String] = [
 	"fog_of_war_enabled", "fog_start_explored", "auto_attack_enabled", "territory_enabled",
@@ -51,16 +51,12 @@ const RULE_TOGGLE_HELPERS: Dictionary = {
 	"fog_of_war_enabled": "Hide units and terrain outside your vision.",
 	"fog_start_explored": "The whole map begins dimmed; enemies still need vision.",
 	"auto_attack_enabled": "Idle soldiers engage enemies within their vision.",
-	"territory_enabled": "Capture sites for score, income and a match clock.",
+	"territory_enabled": "Capture sites for score, income and a score target.",
 }
 
-const DEFAULT_MATCH_TIME_SECONDS: int = 900
-const MIN_MATCH_TIME_SECONDS: int = 300
-const MAX_MATCH_TIME_SECONDS: int = 1800
 const DEFAULT_SCORE_TARGET: int = 600
 const MIN_SCORE_TARGET: int = 100
 const MAX_SCORE_TARGET: int = 5000
-const MATCH_TIME_STEP_SECONDS: int = 300
 const SCORE_TARGET_STEP: int = 200
 const DEFAULT_MAP_TYPE_ID: StringName = &"mainland"
 const DEFAULT_STARTING_AGE_ID: StringName = &"age.outpost"
@@ -480,7 +476,6 @@ static func _build_rules(
 			"text": "On" if value else "Off", "supported": is_supported,
 			"can_toggle": can_edit,
 		})
-	var time_limit: int = _rule_int(room_state, local_rules, "match_time_limit_seconds", DEFAULT_MATCH_TIME_SECONDS, MIN_MATCH_TIME_SECONDS, MAX_MATCH_TIME_SECONDS)
 	var score_target: int = _rule_int(room_state, local_rules, "score_target", DEFAULT_SCORE_TARGET, MIN_SCORE_TARGET, MAX_SCORE_TARGET)
 	var age_options: Array[Dictionary] = []
 	for option: Dictionary in starting_age_options():
@@ -511,10 +506,9 @@ static func _build_rules(
 		"fog_start_explored": _rule_bool(room_state, local_rules, "fog_start_explored"),
 		"auto_attack_enabled": _rule_bool(room_state, local_rules, "auto_attack_enabled"),
 		"territory_enabled": _rule_bool(room_state, local_rules, "territory_enabled"),
-		"match_time_limit_seconds": time_limit,
-		"match_time_limit_text": "%d min" % int(round(float(time_limit) / 60.0)),
+		"match_time_limit_seconds": 0,
 		"score_target": score_target,
-		"territory_summary": "Capture sites, %d min clock, score target %d." % [int(round(float(time_limit) / 60.0)), score_target],
+		"territory_summary": "Capture sites, score target %d. No match time limit." % score_target,
 		"territory_supported": supported.has("territory_enabled"),
 		"extended_supported_any": extended_supported,
 		"has_server_match_options": not option_map.is_empty() and _has_any_extended_key(option_map),
@@ -929,19 +923,18 @@ static func _request_rule(supported: Array, key: String, value: Variant) -> Dict
 		return _request_error("Match rules are on or off.")
 	return _request_extended(supported, key, value)
 
+## Matches are unlimited: only the score target is sent; any legacy
+## match_time_limit_seconds argument is ignored (the server coerces stored
+## compatibility keys to the 0.0 unlimited sentinel).
 static func _request_territory_config(supported: Array, args: Dictionary) -> Dictionary:
 	var patch: Dictionary = {}
 	var unsupported: Array[String] = []
-	var time_raw: Variant = args.get("match_time_limit_seconds", DEFAULT_MATCH_TIME_SECONDS)
 	var score_raw: Variant = args.get("score_target", DEFAULT_SCORE_TARGET)
-	var time_limit: int = clampi(_to_int(time_raw, DEFAULT_MATCH_TIME_SECONDS), MIN_MATCH_TIME_SECONDS, MAX_MATCH_TIME_SECONDS)
 	var score_target: int = clampi(_to_int(score_raw, DEFAULT_SCORE_TARGET), MIN_SCORE_TARGET, MAX_SCORE_TARGET)
-	for pair: Array in [["match_time_limit_seconds", time_limit], ["score_target", score_target]]:
-		var key: String = String(pair[0])
-		if supported.has(key):
-			patch[key] = int(pair[1])
-		else:
-			unsupported.append(key)
+	if supported.has("score_target"):
+		patch["score_target"] = score_target
+	else:
+		unsupported.append("score_target")
 	return {"ok": true, "patch": patch, "unsupported": unsupported, "error": ""}
 
 static func _sanitize_map_type(raw: Variant) -> Variant:

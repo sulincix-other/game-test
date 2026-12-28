@@ -460,7 +460,8 @@ func test_match_options_settings_sanitize_and_room_state() -> void:
 	assert_eq(applied["heroes_enabled"], true)
 	assert_eq(applied["combat_morale_enabled"], true)
 	assert_eq(applied["territory_enabled"], true)
-	assert_almost_eq(float(applied["match_time_limit_seconds"]), 600.0)
+	assert_almost_eq(float(applied["match_time_limit_seconds"]), 0.0, 0.0001,
+		"time-limit alias coerced to unlimited")
 	assert_almost_eq(float(applied["score_target"]), 450.0)
 	var state: Dictionary = registry.get_room_state("room-1")
 	assert_eq((state["match_options"] as Dictionary)["heroes_enabled"], true, "room state exposes match options")
@@ -476,7 +477,11 @@ func test_match_options_settings_sanitize_and_room_state() -> void:
 	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"fog_of_war_enabled": 1}).size() > 0)
 	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"starting_age_id": ""}).size() > 0)
 	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"territory_time_limit": "600"}).size() > 0)
+	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"territory_time_limit": -1}).size() > 0)
+	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"match_time_limit_seconds": -5}).size() > 0)
 	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"territory_score_target": -5}).size() > 0)
+	assert_false(SkirmishBridgeSanitizer.sanitize_settings({"match_time_limit_seconds": 0}).is_empty(),
+		"zero (unlimited sentinel) accepted on the wire")
 	var wire: Dictionary = SkirmishBridgeSanitizer.sanitize_settings({
 		"starting_age_id": "Age.Outpost", "fog_of_war_enabled": true,
 		"territory_time_limit": 300, "territory_score_target": 100,
@@ -490,6 +495,8 @@ func test_match_options_settings_sanitize_and_room_state() -> void:
 		{"heroes_enabled": 1},
 		{"territory_time_limit": "fast"},
 		{"territory_time_limit": NAN},
+		{"territory_time_limit": -1},
+		{"match_time_limit_seconds": -10},
 	]:
 		var rejected: Dictionary = registry.apply_room_settings(10, bad_patch)
 		assert_false(bool(rejected.get("ok", false)), "rejects %s" % str(bad_patch))
@@ -535,13 +542,18 @@ func test_map_type_and_lobby_rule_aliases_are_validated_and_public() -> void:
 	})
 	assert_true(bool(aliases.get("ok", false)), "lobby rule aliases accepted: %s" % str(aliases))
 	var opts: Dictionary = registry.get_match_options("room-1")
-	assert_almost_eq(float(opts["match_time_limit_seconds"]), 480.0)
+	assert_almost_eq(float(opts["match_time_limit_seconds"]), 0.0, 0.0001,
+		"legacy positive limit alias coerced to unlimited")
 	assert_almost_eq(float(opts["score_target"]), 320.0)
+	var zero_result: Dictionary = registry.apply_room_settings(10, {"match_time_limit_seconds": 0})
+	assert_true(bool(zero_result.get("ok", false)), "zero unlimited sentinel accepted")
+	assert_almost_eq(float(registry.get_match_options("room-1")["match_time_limit_seconds"]), 0.0)
 	var wire_aliases: Dictionary = SkirmishBridgeSanitizer.sanitize_settings({
 		"match_time_limit_seconds": 600, "score_target": 700, "map_type_id": "island",
 	})
 	assert_false(wire_aliases.is_empty())
 	assert_true(SkirmishBridgeSanitizer.sanitize_settings({"match_time_limit_seconds": "600"}).is_empty())
+	assert_true(SkirmishBridgeSanitizer.sanitize_settings({"match_time_limit_seconds": -600}).is_empty())
 	assert_true(SkirmishBridgeSanitizer.sanitize_settings({"score_target": -1}).is_empty())
 	var summary: Dictionary = registry.get_room_summaries()[0]
 	var safe_summary: Dictionary = SkirmishBridgeSanitizer.sanitize_room_summary(summary)

@@ -1,25 +1,26 @@
 class_name TerritoryVictoryRules
 extends RefCounted
-## Pure match clock, score-target and timer-victory rules (P0-04).
+## Pure match elapsed-clock, score-target and sudden-death rules (P0-04).
 ##
-## Documented rule contract:
-## - The match clock advances only while the match is live; elapsed seconds are
-##   accumulated from authoritative advance(delta) ticks.
+## Documented rule contract (unlimited matches):
+## - Matches have NO time limit. The elapsed clock advances only while the
+##   match is live (authoritative advance(delta) ticks) and is kept for match
+##   duration/statistics only; elapsed time never ends a match.
 ## - a) SCORE TARGET: when a single team reaches score_target with a strict
 ##   highest score it wins immediately (reason "score_target").
-## - b) TIME LIMIT: when elapsed reaches time_limit_seconds, the living team
-##   with the strictly highest score wins (reason "time_limit").
-## - c) TIE -> SUDDEN DEATH: if the highest score is tied when the score target
-##   or time limit triggers, the match enters sudden death (no winner yet, time
-##   limit no longer applies, get_match_time_remaining() reports 0).
-## - d) SUDDEN DEATH: the first team to (1) complete a site capture, or
+## - b) TIE -> SUDDEN DEATH: if the highest score is tied when the score target
+##   triggers, the match enters sudden death (no winner yet).
+## - c) SUDDEN DEATH: the first team to (1) complete a site capture, or
 ##   (2) gain a strict score lead on any later tick wins with reason
 ##   "sudden_death". Town-center destruction / total elimination still wins
 ##   with reason "town_center_destroyed" (handled by world elimination first).
 ## - Only living teams (teams with at least one non-eliminated active player)
 ##   can win; a finished state is never re-resolved (single end).
-## - match_time_warning fires once when the remaining time first drops to
-##   TIME_WARNING_SECONDS or below (only while not already in sudden death).
+## - Legacy compatibility: time_limit_seconds is always sanitized to
+##   UNLIMITED_TIME_LIMIT (0.0), time_remaining() reports 0.0 (unlimited
+##   sentinel), and step() keeps time_warning=false / time_warning_seconds=0.0
+##   keys even though no timer warning ever fires. REASON_TIME_LIMIT stays in
+##   REASONS only so legacy match results can still be parsed.
 
 const REASON_TOWN_CENTER_DESTROYED: StringName = &"town_center_destroyed"
 const REASON_SCORE_TARGET: StringName = &"score_target"
@@ -29,23 +30,17 @@ const REASONS: Array[StringName] = [
 	REASON_TOWN_CENTER_DESTROYED, REASON_SCORE_TARGET, REASON_TIME_LIMIT, REASON_SUDDEN_DEATH,
 ]
 
-const DEFAULT_TIME_LIMIT_SECONDS: float = 900.0
+const UNLIMITED_TIME_LIMIT: float = 0.0
+const DEFAULT_TIME_LIMIT_SECONDS: float = 0.0
 const DEFAULT_SCORE_TARGET: float = 600.0
-const TIME_WARNING_SECONDS: float = 60.0
-const MIN_TIME_LIMIT_SECONDS: float = 5.0
-const MAX_TIME_LIMIT_SECONDS: float = 7200.0
 const MIN_SCORE_TARGET: float = 1.0
 const MAX_SCORE_TARGET: float = 100000.0
 const SCORE_EPSILON: float = 0.000001
 
 
-## Validated match time limit (>0 finite; invalid values fall back to default).
-static func sanitize_time_limit(value: Variant) -> float:
-	if value is int or value is float:
-		var numeric: float = float(value)
-		if is_finite(numeric) and numeric > 0.0:
-			return clampf(numeric, MIN_TIME_LIMIT_SECONDS, MAX_TIME_LIMIT_SECONDS)
-	return DEFAULT_TIME_LIMIT_SECONDS
+## Matches are unlimited: any legacy/positive time limit is coerced to 0.0.
+static func sanitize_time_limit(_value: Variant) -> float:
+	return UNLIMITED_TIME_LIMIT
 
 
 ## Validated score target (>0 finite; invalid values fall back to default).
@@ -57,27 +52,23 @@ static func sanitize_score_target(value: Variant) -> float:
 	return DEFAULT_SCORE_TARGET
 
 
-## Fresh match-clock state for [method step].
+## Fresh match-clock state for [method step] (time limit is always unlimited).
 static func make_state(time_limit_seconds: float, score_target: float) -> Dictionary:
 	return {
 		"elapsed_seconds": 0.0,
 		"time_limit_seconds": sanitize_time_limit(time_limit_seconds),
 		"score_target": sanitize_score_target(score_target),
 		"sudden_death": false,
-		"warning_emitted": false,
 		"finished": false,
 		"winner_team_id": 0,
 		"reason": &"",
 	}
 
 
-## Remaining match seconds (never negative; 0 while in sudden death/finished).
-static func time_remaining(state: Dictionary) -> float:
-	if not state.is_empty() and bool(state.get("sudden_death", false)):
-		return 0.0
-	var limit: float = float(state.get("time_limit_seconds", DEFAULT_TIME_LIMIT_SECONDS))
-	var elapsed: float = float(state.get("elapsed_seconds", 0.0))
-	return maxf(limit - elapsed, 0.0)
+## Remaining match seconds. Always 0.0: unlimited matches have no countdown
+## (callers must treat 0.0 as "no time limit", never as "time is up").
+static func time_remaining(_state: Dictionary) -> float:
+	return UNLIMITED_TIME_LIMIT
 
 
 ## Teams sharing the highest score among [param eligible_teams], ascending ids.
@@ -98,12 +89,12 @@ static func top_teams(team_scores: Dictionary, eligible_teams: Array[int]) -> Ar
 	return top
 
 
-## Advances the match clock and resolves victory for one authoritative tick.
+## Advances the elapsed clock and resolves victory for one authoritative tick.
 ## [param state] is the previous clock state (not mutated); [param team_scores]
 ## maps team id -> accumulated score; [param alive_teams] lists teams with at
 ## least one active player; [param captured_teams] lists teams that completed a
 ## site capture during this tick. Returns a new state Dictionary with
-## time_warning / time_warning_seconds extra keys.
+## time_warning / time_warning_seconds compatibility keys (always false / 0.0).
 static func step(
 	state: Dictionary,
 	team_scores: Dictionary,
@@ -129,18 +120,9 @@ static func step(
 	eligible.sort()
 	if eligible.is_empty():
 		return next
-	var elapsed_before: float = float(next.get("elapsed_seconds", 0.0))
-	var elapsed_after: float = elapsed_before + delta
-	next["elapsed_seconds"] = elapsed_after
-	var limit: float = float(next.get("time_limit_seconds", DEFAULT_TIME_LIMIT_SECONDS))
+	next["elapsed_seconds"] = float(next.get("elapsed_seconds", 0.0)) + delta
+	next["time_limit_seconds"] = UNLIMITED_TIME_LIMIT
 	var sudden_death: bool = bool(next.get("sudden_death", false))
-	if (
-		not sudden_death and not bool(next.get("warning_emitted", false))
-		and limit - elapsed_after <= TIME_WARNING_SECONDS
-	):
-		next["warning_emitted"] = true
-		next["time_warning"] = true
-		next["time_warning_seconds"] = maxf(limit - elapsed_after, 0.0)
 	var top: Array[int] = top_teams(team_scores, eligible)
 	if top.is_empty():
 		return next
@@ -156,12 +138,6 @@ static func step(
 	if top_score + SCORE_EPSILON >= target:
 		if top.size() == 1:
 			_finish(next, top[0], REASON_SCORE_TARGET)
-		else:
-			next["sudden_death"] = true
-		return next
-	if elapsed_after + SCORE_EPSILON >= limit:
-		if top.size() == 1:
-			_finish(next, top[0], REASON_TIME_LIMIT)
 		else:
 			next["sudden_death"] = true
 	return next

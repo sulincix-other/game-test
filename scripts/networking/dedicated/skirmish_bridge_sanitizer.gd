@@ -105,7 +105,16 @@ static func sanitize_settings(raw: Dictionary) -> Dictionary:
 		if age_text.is_empty():
 			return {}
 		out["starting_age_id"] = age_text
-	for key: String in ["territory_time_limit", "territory_score_target", "match_time_limit_seconds", "score_target"]:
+	# Compatibility time-limit keys accept finite numerics >= 0 (0 or legacy
+	# positive limits); RoomRosterSupport coerces them to unlimited (0.0).
+	for key: String in ["territory_time_limit", "match_time_limit_seconds"]:
+		if out.has(key):
+			if typeof(out[key]) != TYPE_INT and typeof(out[key]) != TYPE_FLOAT:
+				return {}
+			var limit_value: float = float(out[key])
+			if not is_finite(limit_value) or limit_value < 0.0:
+				return {}
+	for key: String in ["territory_score_target", "score_target"]:
 		if out.has(key):
 			if typeof(out[key]) != TYPE_INT and typeof(out[key]) != TYPE_FLOAT:
 				return {}

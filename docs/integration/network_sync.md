@@ -127,11 +127,13 @@ return `invalid_settings` leaving previous options intact):
 |---|---|---|
 | `starting_age_id` | id resolving in `SkirmishContentRegistry.get_age_definition` | `starting_age_id` |
 | `fog_of_war_enabled`, `fog_start_explored`, `auto_attack_enabled`, `heroes_enabled`, `combat_morale_enabled`, `territory_enabled` | strict bool | same key |
-| `territory_time_limit` | int/float > 0, clamped 5..7200 s | `match_time_limit_seconds` |
-| `territory_score_target` | int/float > 0, clamped 1..100000 | `score_target` |
+| `territory_time_limit` / `match_time_limit_seconds` | compatibility alias: finite number >= 0 accepted; coerced to `0.0` (unlimited) | `match_time_limit_seconds` (always `0.0`) |
+| `territory_score_target` / `score_target` | int/float > 0, clamped 1..100000 | `score_target` |
 
-Defaults: `starting_age_id="age.outpost"`, all bools false, time limit 900 s,
-score target 600. Existing `map_size`/`size_id`/`seed`/`team_mode`/`slots`/
+Defaults: `starting_age_id="age.outpost"`, all bools false, time limit 0 s
+(unlimited sentinel), score target 600. `public_match_options` always reports
+`match_time_limit_seconds: 0.0` even for legacy rooms that stored a positive
+limit. Existing `map_size`/`size_id`/`seed`/`team_mode`/`slots`/
 `add_ai`/`remove_ai`/`cycle_team` unchanged. Room state exposes
 `match_options`; room summaries add `starting_age_id`, `fog_of_war_enabled`,
 `heroes_enabled`. `DedicatedServer._start_room` passes
@@ -244,7 +246,7 @@ dict with valid `size_id`, int `seed` 0..MAX_SEED, valid `team_mode`, `slots`
 array with a `human` entry at the local seat, and `match_options` (optional;
 when present must be a dict whose known keys have valid types/ranges: starting
 age id exists, `map_type_id` in `MapArchetypeRegistry`, bools strict bool,
-time limit 5..7200, score target 1..100000; unknown future keys ignored).
+time limit finite numeric >= 0 (0 or legacy positive, coerced to unlimited at runtime), score target 1..100000; unknown future keys ignored).
 Invalid input returns `false` and leaves the client untouched.
 
 ### 2. Extended semantic snapshot fields (additive, flag bit3)
@@ -314,10 +316,11 @@ Room settings now accept `map_type_id` (strictly one of
 (`map_type_id`). The simulation passes it to
 `MapGenerator.generate_for_match(seed, size_id, player_count, base, map_type_id)`
 and exposes `get_map_type_id()`. Lobby-compatible aliases
-`match_time_limit_seconds` and `score_target` are accepted in settings patches
-(alongside the existing `territory_time_limit`/`territory_score_target` names)
-so `LobbyRosterModel.supported_settings_keys(room_state)` — which reads
-`match_options` keys — emits patches the server accepts.
+`match_time_limit_seconds` and `score_target` are still accepted in settings
+patches (alongside `territory_time_limit`/`territory_score_target`); the time
+limit aliases are coerced to `0.0` (unlimited matches) and the lobby UI no
+longer offers a match clock. `LobbyRosterModel.supported_settings_keys` reads
+`match_options` keys so the score target patch reaches the server.
 
 **Snippet for NET-MATCH** (after lead relay): to build the same map as the
 server:
@@ -370,9 +373,10 @@ var definition: MapDefinition = MapGenerator.generate_for_match(
 - **Lobby UI (`NET-LOBBY`)** can send the new settings keys
   (`starting_age_id`, `fog_of_war_enabled`, `fog_start_explored`,
   `auto_attack_enabled`, `heroes_enabled`, `combat_morale_enabled`,
-  `territory_enabled`, `territory_time_limit`, `territory_score_target`) in
-  `request_settings` and read them from `get_room_state()["match_options"]` /
-  summary fields.
+  `territory_enabled`, `territory_score_target`) in `request_settings` and read
+  them from `get_room_state()["match_options"]` / summary fields. Time-limit
+  aliases are still accepted by the server for compatibility but always
+  coerced to `0.0` (unlimited matches).
 - `skirmish_room_simulation.gd` 977 lines, `skirmish_room_client.gd` 929,
   `skirmish_snapshot.gd` 577, `skirmish_wire.gd` 841,
   `skirmish_wire_decode.gd` 528, `skirmish_interest.gd` 252,

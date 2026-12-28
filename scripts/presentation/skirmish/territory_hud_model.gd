@@ -3,7 +3,9 @@ extends RefCounted
 ## Pure presentation model for the in-match territory HUD widget and minimap
 ## objective markers. Reads a plain snapshot dictionary (collected from the
 ## world via duck-typed getters) and returns deterministic view data with no
-## scene-tree or rendering dependencies.
+## scene-tree or rendering dependencies. Matches are unlimited: the HUD shows
+## elapsed time only (no countdown); remaining_seconds is kept as the 0.0
+## unlimited sentinel.
 
 const NEUTRAL_TEAM: int = 0
 
@@ -29,10 +31,6 @@ static func collect_snapshot(world: Object, local_player_id: int) -> Dictionary:
 	var elapsed: float = 0.0
 	if world.has_method("get_match_elapsed_seconds"):
 		elapsed = maxf(float(world.call("get_match_elapsed_seconds")), 0.0)
-	var limit: float = maxf(float(options.get("match_time_limit_seconds", 0.0)), 0.0)
-	var remaining: float = maxf(limit - elapsed, 0.0)
-	if world.has_method("get_match_time_remaining"):
-		remaining = maxf(float(world.call("get_match_time_remaining")), 0.0)
 	var sudden_death: bool = false
 	if world.has_method("is_sudden_death"):
 		sudden_death = bool(world.call("is_sudden_death"))
@@ -77,8 +75,8 @@ static func collect_snapshot(world: Object, local_player_id: int) -> Dictionary:
 	return {
 		"enabled": true,
 		"elapsed_seconds": elapsed,
-		"time_remaining": remaining,
-		"time_limit_seconds": limit,
+		"time_remaining": 0.0,
+		"time_limit_seconds": 0.0,
 		"sudden_death": sudden_death,
 		"score_target": float(options.get("score_target", 0.0)),
 		"local_team": local_team,
@@ -134,7 +132,6 @@ static func build_view(snapshot: Dictionary) -> Dictionary:
 	if not bool(snapshot.get("enabled", false)):
 		return _hidden_view()
 	var elapsed: float = maxf(float(snapshot.get("elapsed_seconds", 0.0)), 0.0)
-	var remaining: float = maxf(float(snapshot.get("time_remaining", 0.0)), 0.0)
 	var sudden_death: bool = bool(snapshot.get("sudden_death", false))
 	var local_team: int = int(snapshot.get("local_team", 0))
 	var team_scores: Dictionary = snapshot.get("team_scores", {}) as Dictionary
@@ -187,13 +184,13 @@ static func build_view(snapshot: Dictionary) -> Dictionary:
 		"visible": true,
 		"enabled": true,
 		"elapsed_seconds": elapsed,
-		"remaining_seconds": remaining,
+		"remaining_seconds": 0.0,
 		"elapsed_text": format_clock(elapsed),
-		"remaining_text": format_clock(remaining),
-		"clock_primary_text": "SUDDEN DEATH" if sudden_death else format_clock(remaining),
+		"remaining_text": "No time limit",
+		"clock_primary_text": "SUDDEN DEATH" if sudden_death else "Elapsed %s" % format_clock(elapsed),
 		"clock_secondary_text": (
 			"Tiebreak  ·  %s elapsed" % format_clock(elapsed)
-			if sudden_death else "Elapsed %s" % format_clock(elapsed)
+			if sudden_death else "No time limit"
 		),
 		"sudden_death": sudden_death,
 		"local_team": local_team,
@@ -218,9 +215,9 @@ static func _hidden_view() -> Dictionary:
 		"elapsed_seconds": 0.0,
 		"remaining_seconds": 0.0,
 		"elapsed_text": "00:00",
-		"remaining_text": "00:00",
-		"clock_primary_text": "00:00",
-		"clock_secondary_text": "Elapsed 00:00",
+		"remaining_text": "No time limit",
+		"clock_primary_text": "Elapsed 00:00",
+		"clock_secondary_text": "No time limit",
 		"sudden_death": false,
 		"local_team": 0,
 		"teams": [] as Array[int],

@@ -391,4 +391,6 @@ snapshot wire described in the earlier sections has been upgraded:
   same winner slot (2-player/duel behavior unchanged).
 - Host settings accept `map_type_id` (validated `MapArchetypeRegistry` ids,
   default `mainland`) and lobby aliases `match_time_limit_seconds`/
-  `score_target`; the simulation generates the selected map archetype.
+  `score_target`; the time-limit alias is accepted for compatibility and
+  coerced to `0.0` (unlimited matches). The simulation generates the selected
+  map archetype.

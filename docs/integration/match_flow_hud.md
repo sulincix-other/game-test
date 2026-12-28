@@ -9,8 +9,8 @@ request added is a validated surrender intent forwarded to the world.
 
 | File | Class | Responsibility |
 |---|---|---|
-| `scripts/presentation/skirmish/territory_hud_model.gd` | `TerritoryHudModel` | Pure snapshot/view model for the territory panel + minimap markers (`collect_snapshot`, `snapshot_site`, `build_view`, `format_clock`). Returns `{"enabled": false}` when territory is disabled or API is missing. |
-| `scripts/presentation/skirmish/territory_hud_panel.gd` | `TerritoryHudPanel` | Top-left HUD panel: clock (elapsed + remaining, or SUDDEN DEATH), team score rows + score target, site rows (letter, name, owner/capturing/contested status, progress bar, income/rate line). Refreshed by world signals and a 2-5 Hz fallback tick. |
+| `scripts/presentation/skirmish/territory_hud_model.gd` | `TerritoryHudModel` | Pure snapshot/view model for the territory panel + minimap markers (`collect_snapshot`, `snapshot_site`, `build_view`, `format_clock`). Matches are unlimited: the view shows `Elapsed mm:ss` + `No time limit` (or `SUDDEN DEATH` + `Tiebreak · mm:ss elapsed` for a score-tie tiebreak); `remaining_seconds` stays `0.0` sentinel. Returns `{"enabled": false}` when territory is disabled or API is missing. |
+| `scripts/presentation/skirmish/territory_hud_panel.gd` | `TerritoryHudPanel` | Top-left HUD panel: elapsed clock + `No time limit` note (or SUDDEN DEATH on a score-tie tiebreak), team score rows + score target, site rows (letter, name, owner/capturing/contested status, progress bar, income/rate line). Refreshed by world signals and a 2-5 Hz fallback tick. |
 | `scripts/presentation/skirmish/minimap_objective_layer.gd` | `MinimapObjectiveLayer` | Pure draw helper + marker collector for global capture-site markers (drawn above fog, below blips): team-colored ring/letter/diamond, neutral markers, contested pulse, progress arc. |
 | `scripts/presentation/skirmish/skirmish_minimap.gd` | `SkirmishMinimap` | Integrates objective markers: `get_objective_markers()`, `get_objective_marker_count()`, `has_contested_objective()`, refreshed in `refresh()`; redraws while contested. |
 | `scripts/presentation/skirmish/match_result_model.gd` | `MatchResultModel` | Pure view model for the rich result overlay: outcome resolution (`victory`/`defeat`/`draw`), reason canonicalization, title/message/reason/winner/meta/prompt, ordered stats table (`—` for unavailable), `format_resources_gathered`. |
@@ -30,13 +30,15 @@ request added is a validated surrender intent forwarded to the world.
   the top-center match strip, resource column, minimap, command menu and chat
   log. Hidden when territory is disabled or the world lacks territory getters.
 - **Data source:** world duck-typed getters (`is_territory_enabled`,
-  `get_territory_options`, `get_match_elapsed_seconds`, `get_match_time_remaining`,
+  `get_territory_options`, `get_match_elapsed_seconds`,
   `is_sudden_death`, `get_active_player_ids`, `get_player_team`,
-  `get_team_score`, `get_match_result`, `get_capture_sites`).
+  `get_team_score`, `get_match_result`, `get_capture_sites`). There is no
+  countdown: `get_match_time_remaining()` is always the `0.0` unlimited sentinel.
 - **Refresh:** HUD connects to `capture_site_owner_changed`,
-  `capture_site_contested_changed`, `match_score_changed` and
-  `match_time_warning`, plus a 0.25-0.4 s fallback tick; paused menus disable
-  the panel/minimap auto-process and restore it on resume.
+  `capture_site_contested_changed`, `match_score_changed` (the legacy
+  `match_time_warning` signal is never emitted), plus a 0.25-0.4 s fallback
+  tick; paused menus disable the panel/minimap auto-process and restore it on
+  resume.
 - **Site rows:** `status_text` covers `You holds`, `Enemy holds`, `Neutral`,
   `Contested · NN%`, `You capturing NN%`, `Enemy capturing NN%`; progress bars
   use team colors; each row shows `+score/s` and income interval summary.
@@ -92,7 +94,7 @@ Canonical reasons (`MatchResultModel.canonical_reason`), aliases and copy:
 |---|---|---|
 | `town_center` | `town_center_destroyed`, `town_center`, `conquest` | Town Center destroyed |
 | `territory_score` | `score_target`, `territory_score` | Territory score target reached |
-| `time_limit` | `time_limit` | Time limit reached |
+| `time_limit` | `time_limit` | Time limit reached (legacy result parsing only; no live match emits it) |
 | `sudden_death` | `sudden_death` | Sudden death decided |
 | `elimination` | `elimination` | Last army standing |
 | `resign` | `resign`, `forfeit`, `surrender` | You surrendered / Enemy surrendered |
@@ -261,7 +263,7 @@ test batches, content validator, UI copy hygiene, code hygiene last.
 | `tests/unit/test_text_focus_guard.gd` + `camera_controller` + `pause_menu` + `territory_hud_model` + `match_result_model` + `skirmish_hud_visibility` + `input_map` + `help_overlay` + `onboarding_hints` + `territory_rules` + `skirmish_hud_icons` + `skirmish_hud_roster` | 88 tests, 3 failed | 3 failures are pre-existing parallel content drift: `test_skirmish_hud_icons` (gate building ids `building.wooden_gate`/`stone_gate`/`reinforced_gate`/`great_gate` lack registry icons) and `test_skirmish_hud_roster` (cost/affordability display expectations); none touch changed files |
 | `tests/unit/test_pause_menu.gd` (extended) | 7 pass, 0 fail | existing 6 + Surrender availability/confirm modal |
 | `tests/unit/test_territory_hud_model.gd` (new) | 3 pass, 0 fail | snapshot/view/clock/scores/sites/sudden death/hidden states |
-| `tests/unit/test_match_result_model.gd` (new) | 5 pass, 0 fail | victory/defeat/time-limit/resign/draw, reason aliases, stats/resources formatting |
+| `tests/unit/test_match_result_model.gd` (new) | 5 pass, 0 fail | victory/defeat/legacy time-limit/resign/draw, reason aliases, stats/resources formatting |
 | `tests/integration/test_match_flow_hud.gd` (new) | 5 pass, 0 fail | territory panel tick + minimap markers (stub), rich overlay buttons/input block/legacy contract, pause surrender confirm availability, real match territory HUD capture -> score-target victory -> rematch/menu + stats tracker, `ResignWorld` pause confirm -> resign defeat result |
 | `tests/integration/test_chat_focus_shortcuts.gd` + `test_match_flow_hud` + `test_skirmish_hud_resource_panel` + `test_skirmish_hud_contextual` | 17 tests, 0 failed | `test_skirmish_hud_resource_panel` 7 pass including existing Enter-focus/click-world contract |
 | `tests/integration/test_territory_world.gd` + `test_chat_panel` + `test_chat_ui_wiring` + `test_help_flow` | 33 tests, 1 failed | 1 failure pre-existing: `test_territory_world.test_legacy_default_off_options_and_settings_contract` expects 15 persisted GameSettings keys, current repo has 21 (unrelated settings added in parallel); remaining 9 territory tests pass (read-only file untouched) |

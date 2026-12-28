@@ -201,20 +201,24 @@ func _clock(limit: float = 100.0, target: float = 50.0) -> Dictionary:
 	return TerritoryVictoryRules.make_state(limit, target)
 
 
-func test_clock_continues_below_target_and_warns_once() -> void:
+func test_clock_advances_without_time_limit_or_warning() -> void:
 	var state: Dictionary = _clock(100.0, 50.0)
 	var first: Dictionary = TerritoryVictoryRules.step(state, {1: 10.0, 2: 5.0}, [1, 2], [], 10.0)
-	assert_false(bool(first["finished"]), "below target and time")
+	assert_false(bool(first["finished"]), "below score target stays live")
 	assert_almost_eq(float(first["elapsed_seconds"]), 10.0, EPS)
 	assert_false(bool(first["time_warning"]))
-	assert_almost_eq(TerritoryVictoryRules.time_remaining(first), 90.0, EPS)
-	var warn: Dictionary = TerritoryVictoryRules.step(first, {1: 10.0, 2: 5.0}, [1, 2], [], 35.0)
-	assert_almost_eq(float(warn["elapsed_seconds"]), 45.0, EPS)
-	assert_true(bool(warn["time_warning"]), "warning fires when 60 s remain")
-	assert_almost_eq(float(warn["time_warning_seconds"]), 55.0, EPS)
-	var later: Dictionary = TerritoryVictoryRules.step(warn, {1: 10.0, 2: 5.0}, [1, 2], [], 10.0)
-	assert_false(bool(later["time_warning"]), "warning fires only once")
-	assert_false(bool(later["finished"]))
+	assert_almost_eq(float(first["time_warning_seconds"]), 0.0, EPS)
+	assert_almost_eq(TerritoryVictoryRules.time_remaining(first), 0.0, EPS, "unlimited sentinel")
+	var later: Dictionary = TerritoryVictoryRules.step(first, {1: 10.0, 2: 5.0}, [1, 2], [], 35.0)
+	assert_almost_eq(float(later["elapsed_seconds"]), 45.0, EPS)
+	assert_false(bool(later["time_warning"]), "no time warning ever fires")
+	assert_almost_eq(float(later["time_warning_seconds"]), 0.0, EPS)
+	var much_later: Dictionary = TerritoryVictoryRules.step(
+		later, {1: 10.0, 2: 5.0}, [1, 2], [], 50000.0
+	)
+	assert_false(bool(much_later["finished"]), "elapsed time never ends the match")
+	assert_false(bool(much_later["sudden_death"]))
+	assert_almost_eq(float(much_later["elapsed_seconds"]), 50045.0, EPS)
 
 
 func test_score_target_win_and_tie_enters_sudden_death() -> void:
@@ -237,31 +241,32 @@ func test_score_target_win_and_tie_enters_sudden_death() -> void:
 	assert_false(bool(elim["finished"]), "eliminated team is ignored for score target")
 
 
-func test_time_limit_win_and_tie_sudden_death() -> void:
-	var win: Dictionary = TerritoryVictoryRules.step(
+func test_legacy_time_limit_option_is_ignored() -> void:
+	var ahead: Dictionary = TerritoryVictoryRules.step(
 		_clock(10.0, 500.0), {1: 4.0, 2: 9.0}, [1, 2], [], 10.0
 	)
-	assert_true(bool(win["finished"]))
-	assert_eq(int(win["winner_team_id"]), 2)
-	assert_eq(win["reason"], TerritoryVictoryRules.REASON_TIME_LIMIT)
-	assert_almost_eq(float(win["elapsed_seconds"]), 10.0, EPS)
+	assert_false(bool(ahead["finished"]), "legacy time limit never ends the match")
+	assert_eq(ahead["reason"], &"", "no time_limit reason is emitted live")
+	assert_false(bool(ahead["sudden_death"]))
+	assert_almost_eq(float(ahead["elapsed_seconds"]), 10.0, EPS)
+	assert_almost_eq(float(ahead["time_limit_seconds"]), 0.0, EPS, "limit coerced to unlimited")
 	var tie: Dictionary = TerritoryVictoryRules.step(
 		_clock(10.0, 500.0), {1: 7.0, 2: 7.0}, [1, 2], [], 10.0
 	)
-	assert_false(bool(tie["finished"]), "timeout tie does not end")
-	assert_true(bool(tie["sudden_death"]))
-	# Sudden death ignores the old time limit on later ticks.
+	assert_false(bool(tie["finished"]), "tie below score target does not end")
+	assert_false(bool(tie["sudden_death"]), "legacy clock tie no longer triggers sudden death")
 	var extra: Dictionary = TerritoryVictoryRules.step(
 		tie, {1: 7.0, 2: 7.0}, [1, 2], [], 50.0
 	)
-	assert_false(bool(extra["finished"]), "sudden death tie keeps running past old limit")
+	assert_false(bool(extra["finished"]), "match stays live indefinitely while scores are below target")
 
 
 func test_sudden_death_first_score_lead_or_capture_wins_once() -> void:
 	var tie: Dictionary = TerritoryVictoryRules.step(
-		_clock(10.0, 500.0), {1: 7.0, 2: 7.0}, [1, 2], [], 10.0
+		_clock(0.0, 7.0), {1: 7.0, 2: 7.0}, [1, 2], [], 10.0
 	)
-	assert_true(bool(tie["sudden_death"]))
+	assert_false(bool(tie["finished"]), "tied score target does not end")
+	assert_true(bool(tie["sudden_death"]), "tie at score target enters sudden death")
 	var lead: Dictionary = TerritoryVictoryRules.step(
 		tie, {1: 7.0, 2: 7.25}, [1, 2], [], 0.25
 	)
@@ -283,10 +288,11 @@ func test_sudden_death_first_score_lead_or_capture_wins_once() -> void:
 
 
 func test_option_sanitizers_and_top_teams_edges() -> void:
-	assert_almost_eq(TerritoryVictoryRules.sanitize_time_limit(-5.0), 900.0, EPS)
-	assert_almost_eq(TerritoryVictoryRules.sanitize_time_limit(NAN), 900.0, EPS)
-	assert_almost_eq(TerritoryVictoryRules.sanitize_time_limit(1.0), 5.0, EPS)
-	assert_almost_eq(TerritoryVictoryRules.sanitize_time_limit(99999), 7200.0, EPS)
+	assert_almost_eq(TerritoryVictoryRules.sanitize_time_limit(-5.0), 0.0, EPS)
+	assert_almost_eq(TerritoryVictoryRules.sanitize_time_limit(NAN), 0.0, EPS)
+	assert_almost_eq(TerritoryVictoryRules.sanitize_time_limit(1.0), 0.0, EPS)
+	assert_almost_eq(TerritoryVictoryRules.sanitize_time_limit(99999), 0.0, EPS)
+	assert_almost_eq(TerritoryVictoryRules.sanitize_time_limit(900), 0.0, EPS)
 	assert_almost_eq(TerritoryVictoryRules.sanitize_score_target("x"), 600.0, EPS)
 	assert_almost_eq(TerritoryVictoryRules.sanitize_score_target(0.0), 600.0, EPS)
 	assert_almost_eq(TerritoryVictoryRules.sanitize_score_target(250), 250.0, EPS)

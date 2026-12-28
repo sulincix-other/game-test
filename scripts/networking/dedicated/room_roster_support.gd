@@ -21,7 +21,7 @@ const OPTION_DEFAULTS: Dictionary = {
 	"heroes_enabled": false,
 	"combat_morale_enabled": false,
 	"territory_enabled": false,
-	"match_time_limit_seconds": 900.0,
+	"match_time_limit_seconds": 0.0,
 	"score_target": 600.0,
 }
 const SETTING_BOOL_OPTIONS: Dictionary = {
@@ -47,7 +47,8 @@ const OPTION_SETTING_KEYS: Array[String] = [
 
 
 ## Effective room match options (defaults merged with host choices); keys match
-## SkirmishWorld.configure(match_options).
+## SkirmishWorld.configure(match_options). Matches are unlimited, so the time
+## limit is always reported as the 0.0 sentinel even for legacy stored rooms.
 static func public_match_options(room: Dictionary) -> Dictionary:
 	var result: Dictionary = OPTION_DEFAULTS.duplicate(true)
 	var stored: Variant = room.get("match_options", {})
@@ -56,6 +57,7 @@ static func public_match_options(room: Dictionary) -> Dictionary:
 			var key: String = String(raw_key)
 			if result.has(key):
 				result[key] = (stored as Dictionary)[raw_key]
+	result["match_time_limit_seconds"] = TerritoryVictoryRules.UNLIMITED_TIME_LIMIT
 	return result
 
 
@@ -96,6 +98,11 @@ static func sanitize_option_patch(fields: Dictionary) -> Dictionary:
 				return {"ok": false}
 			var option_key: String = String(SETTING_NUMBER_OPTIONS[setting_key])
 			if option_key == "match_time_limit_seconds":
+				# Compatibility keys territory_time_limit / match_time_limit_seconds
+				# accept 0 or legacy positive limits and are always coerced to the
+				# unlimited 0.0 sentinel; negative values stay invalid.
+				if numeric < 0.0:
+					return {"ok": false}
 				options[option_key] = TerritoryVictoryRules.sanitize_time_limit(numeric)
 			else:
 				options[option_key] = TerritoryVictoryRules.sanitize_score_target(numeric)
