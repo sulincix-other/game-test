@@ -104,6 +104,14 @@ const FARM_BUILDING_ID: StringName = &"building.farm"
 ## Worker-tended Field: one per AI base, tended by up to two idle workers.
 const FIELD_BUILDING_ID: StringName = &"building.field"
 const MAX_FIELD_TENDING_WORKERS: int = 2
+## Passive-income conditions: Farms/Mills need own Fields in an 8 m aura and
+## trade hubs need a living Trader or Merchant Cog trade network.
+const TRADE_HUB_BUILDING_IDS: Array[StringName] = [
+	&"building.market", &"building.bazaar", &"building.caravanserai",
+]
+const TRADER_SPECIALIZATION_ID: StringName = &"worker.trader"
+const FARM_FIELD_AURA_MARGIN: float = 1.2
+const AI_FIELDS_PER_FARM_GOAL: int = 4
 ## Population building "House" (+10 cap): added only near the pop cap, bounded.
 const HOUSE_BUILDING_ID: StringName = &"building.house"
 const MAX_AI_HOUSES: int = 4
@@ -287,6 +295,8 @@ func _run_economy_step() -> void:
 	if _try_start_dock_if_feudal():
 		return
 	if _try_build_early_farms():
+		return
+	if _try_build_aura_field():
 		return
 	if _is_saving_for_age():
 		# Buying one age-appropriate research before a long late-age saving
@@ -1090,6 +1100,11 @@ func _next_specialization_id(miner_count: int, farmer_count: int, builder_count:
 		return SPECIALIZATION_FARMER
 	if builder_count == 0:
 		return SPECIALIZATION_BUILDER
+	# Keep the AI's Market/Bazaar/Caravanserai gold active: once a trade hub is
+	# complete and no living Merchant Cog supplies a trade network yet, the next
+	# extra Worker becomes a Trader (+10% passive gold when the network is active).
+	if _count_own_trade_hubs() > 0 and _count_own_traders() == 0 and _count_merchant_cogs() == 0:
+		return TRADER_SPECIALIZATION_ID
 	var spec_id: StringName = (
 		SPECIALIZATION_FARMER if _specialize_alternation % 2 == 0 else SPECIALIZATION_MINER
 	)
@@ -1203,16 +1218,74 @@ func _assign_idle_workers() -> void:
 			_rebalance_gatherer(kind, assigned, desired, nodes)
 
 
-## Field is an optional economy add-on: the AI only starts one once it is past
-## the Outpost age, has completed at least one research and holds a wood surplus
-## so early economy/military/research pacing is unchanged.
+## Field need: every own Farm/Mill needs at least one own completed Field in its
+## 8 m aura to pay passive food at all, so one is started as soon as affordable.
+## Beyond that, Fields stay an optional Outpost+ economy add-on (post-Outpost,
+## one research done, wood surplus) capped per income farm.
 func _ai_wants_field_now() -> bool:
+	if _count_own_income_farms() > _count_own_fields_in_income_auras():
+		return _can_afford_building(FIELD_BUILDING_ID)
 	if not _is_post_outpost():
 		return false
 	if _world.get_researched_technologies(_player_id).is_empty():
 		return false
+	var field_goal: int = AI_FIELDS_PER_FARM_GOAL * maxi(_count_own_income_farms(), 1)
+	if _count_own_buildings(FIELD_BUILDING_ID) >= field_goal:
+		return false
 	var resources: Dictionary = _world.get_player_resources(_player_id)
 	return int(resources.get("wood", 0)) >= 110
+
+
+func _count_own_trade_hubs() -> int:
+	var count: int = 0
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if building == null or not building.is_alive() or not building.is_constructed() or building.definition == null:
+			continue
+		if TRADE_HUB_BUILDING_IDS.has(building.definition.building_id):
+			count += 1
+	return count
+
+
+func _count_own_traders() -> int:
+	var count: int = 0
+	for worker: SkirmishUnitEntity in _own_workers():
+		if worker.is_alive() and worker.get_specialization() == TRADER_SPECIALIZATION_ID:
+			count += 1
+	return count
+
+
+func _count_own_income_farms() -> int:
+	return _count_own_buildings(FARM_BUILDING_ID) + _count_own_buildings(&"building.mill")
+
+
+func _own_field_snapshots() -> Array[Dictionary]:
+	var fields: Array[Dictionary] = []
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if building == null or building.definition == null:
+			continue
+		if not building.definition.is_field() or not building.is_alive() or not building.is_constructed():
+			continue
+		fields.append({
+			"owner_id": _player_id,
+			"position": Vector2(building.global_position.x, building.global_position.z),
+			"constructed": true, "alive": true, "definition": building.definition,
+		})
+	return fields
+
+
+func _count_own_fields_in_income_auras() -> int:
+	var fields: Array[Dictionary] = _own_field_snapshots()
+	var count: int = 0
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if building == null or not building.is_alive() or not building.is_constructed() or building.definition == null:
+			continue
+		if not building.definition.requires_field_aura():
+			continue
+		count += PassiveIncomeRules.count_aura_fields(
+			_player_id, Vector2(building.global_position.x, building.global_position.z),
+			building.definition.income_field_aura_radius, fields
+		)
+	return count
 
 
 ## True when [param target_id] is a living constructed own Field (a worker whose
@@ -1693,6 +1766,30 @@ func _try_build_early_farms() -> bool:
 	return _try_start_building(builder, FARM_BUILDING_ID)
 
 
+## Ensures every completed Farm/Mill has an own completed Field inside its
+## 8 m Field aura so its passive food is active. Same "no unfinished site"
+## pacing guard as early Farms; placement prefers the aura ring.
+func _try_build_aura_field() -> bool:
+	if _elapsed < AGE_START_SECONDS:
+		return false
+	if not _world.is_building_unlocked(_player_id, FIELD_BUILDING_ID):
+		return false
+	var farm_count: int = _count_own_income_farms()
+	if farm_count <= 0 or _count_own_fields_in_income_auras() >= farm_count:
+		return false
+	if _count_own_buildings(FIELD_BUILDING_ID) >= AI_FIELDS_PER_FARM_GOAL * maxi(farm_count, 1):
+		return false
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed():
+			return false
+	var builder: SkirmishUnitEntity = _pick_builder_worker()
+	if builder == null:
+		return false
+	if not _can_afford_building(FIELD_BUILDING_ID):
+		return false
+	return _try_start_building(builder, FIELD_BUILDING_ID)
+
+
 ## Rebuilds a destroyed Town Center at the recorded home position (age advances,
 ## worker training and drop-off require it). Called before age-saving returns so
 ## the AI can recover even while it was banking for an age.
@@ -1933,6 +2030,25 @@ func _find_placement(building_id: StringName) -> Vector3:
 		return Vector3(INF, 0.0, 0.0)
 	if definition.requires_water:
 		return _find_dock_placement(definition)
+	if building_id == FIELD_BUILDING_ID:
+		var aura_building: BuildingEntity = _first_own_field_aura_building()
+		if aura_building != null:
+			var field_spot: Vector3 = _find_placement_in_aura(
+				aura_building.global_position, definition, aura_building.definition.income_field_aura_radius
+			)
+			if is_finite(field_spot.x):
+				return field_spot
+	if definition.requires_field_aura():
+		for field_building: BuildingEntity in _world.get_buildings(_player_id):
+			if (
+				field_building != null and field_building.is_alive() and field_building.is_constructed()
+				and field_building.definition != null and field_building.definition.is_field()
+			):
+				var farm_spot: Vector3 = _find_placement_in_aura(
+					field_building.global_position, definition, definition.income_field_aura_radius
+				)
+				if is_finite(farm_spot.x):
+					return farm_spot
 	var bounds: Rect2 = _world.get_bounds()
 	var center: Vector3 = camp.global_position if camp != null else _home_position
 	var center_radius: float = camp.get_footprint_radius() if camp != null else _town_center_footprint_radius()
@@ -1944,6 +2060,42 @@ func _find_placement(building_id: StringName) -> Vector3:
 			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
 				continue
 			var check: Dictionary = _world.can_place_building(_player_id, building_id, candidate, false)
+			if bool(check.get("ok", false)):
+				return candidate
+	return Vector3(INF, 0.0, 0.0)
+
+
+## First completed own building whose passive income depends on a Field aura.
+func _first_own_field_aura_building() -> BuildingEntity:
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if (
+			building != null and building.is_alive() and building.is_constructed()
+			and building.definition != null and building.definition.requires_field_aura()
+		):
+			return building
+	return null
+
+
+## Deterministic ring search around [param anchor] that stays inside
+## [param aura_radius] (with footprint margin) and passes server placement checks.
+func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, aura_radius: float) -> Vector3:
+	if definition == null or not is_finite(aura_radius):
+		return Vector3(INF, 0.0, 0.0)
+	var bounds: Rect2 = _world.get_bounds()
+	var max_distance: float = aura_radius - FARM_FIELD_AURA_MARGIN - definition.get_footprint_radius()
+	for ring_distance: float in [3.0, 4.5, 6.0]:
+		if ring_distance > max_distance:
+			continue
+		for step: int in range(PLACEMENT_ANGLE_STEPS):
+			var angle: float = TAU * float(step) / float(PLACEMENT_ANGLE_STEPS)
+			var candidate := Vector3(
+				anchor.x + cos(angle) * ring_distance, 0.0, anchor.z + sin(angle) * ring_distance
+			)
+			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
+				continue
+			var check: Dictionary = _world.can_place_building(
+				_player_id, String(definition.building_id), candidate, false
+			)
 			if bool(check.get("ok", false)):
 				return candidate
 	return Vector3(INF, 0.0, 0.0)

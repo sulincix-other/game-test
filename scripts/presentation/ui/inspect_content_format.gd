@@ -230,3 +230,60 @@ static func combat_rows(
 		{"label": "Move speed", "value": "%s m/s" % fmt(move_speed), "detail": "", "cost": {}},
 		{"label": "Vision", "value": "%s m" % fmt(vision_range), "detail": "", "cost": {}},
 	]
+
+
+## Passive-income rows for building inspect pages: authored base rate, enforced
+## condition text, Field aura radius and 0..cap scaling table. Pure formatting.
+static func passive_income_function_rows(definition: BuildingDefinition) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	if definition == null:
+		return rows
+	var aura_context: Dictionary = {
+		"aura_radius": definition.income_field_aura_radius,
+		"bonus_per_extra": definition.income_field_bonus_per_extra,
+		"max_fields": definition.income_field_max_fields,
+	}
+	if definition.income_food_per_second > 0.0:
+		rows.append({
+			"label": "Passive income",
+			"value": "+%s food /s" % fmt(definition.income_food_per_second),
+			"detail": "%s Only paid while the condition is met (0/s otherwise)." % PassiveIncomeRules.describe_condition(
+				definition.income_condition_kind, aura_context
+			),
+			"cost": {},
+		})
+	if definition.income_gold_per_second > 0.0:
+		rows.append({
+			"label": "Passive income",
+			"value": "+%s gold /s" % fmt(definition.income_gold_per_second),
+			"detail": "%s Only paid while the condition is met (0/s otherwise)." % PassiveIncomeRules.describe_condition(
+				definition.income_condition_kind
+			),
+			"cost": {},
+		})
+	if definition.requires_field_aura():
+		var table_parts: PackedStringArray = PackedStringArray(["0 Fields: 0/s (inactive)"])
+		for field_count: int in range(1, definition.income_field_max_fields + 1):
+			var sample: Dictionary = PassiveIncomeRules.compute_building_income(
+				definition, PassiveIncomeRules.RESOURCE_FOOD, {"field_count": field_count}
+			)
+			var capped: bool = field_count == definition.income_field_max_fields
+			table_parts.append("%d%s%s: %s/s (x%s%s)" % [
+				field_count, "+" if capped else "", " Field" if field_count == 1 else " Fields",
+				PassiveIncomeRules.format_number(float(sample["condition_rate"])),
+				PassiveIncomeRules.format_multiplier(float(sample["multiplier"])), " cap" if capped else "",
+			])
+		var max_multiplier: float = 1.0 + definition.income_field_bonus_per_extra * float(maxi(definition.income_field_max_fields, 1) - 1)
+		rows.append({
+			"label": "Field aura",
+			"value": "%s m radius · +%d%% per extra Field (cap %d, max x%s)" % [
+				fmt(definition.income_field_aura_radius), roundi(definition.income_field_bonus_per_extra * 100.0),
+				definition.income_field_max_fields, PassiveIncomeRules.format_multiplier(max_multiplier),
+			],
+			"detail": "%s · %s. Only own completed living Fields inside the aura count; overlapping auras may share Fields." % [
+				PassiveIncomeRules.describe_condition(definition.income_condition_kind, aura_context),
+				" · ".join(table_parts),
+			],
+			"cost": {},
+		})
+	return rows

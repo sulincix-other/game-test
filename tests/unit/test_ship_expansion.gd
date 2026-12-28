@@ -241,9 +241,20 @@ func test_world_trade_income_ticks_stacks_and_stops_on_death() -> void:
 	var cog: SkirmishUnitEntity = _spawn_ship(world, PLAYER, &"unit.merchant_cog")
 	if cog == null:
 		return
-	assert_almost_eq(world.get_player_trade_gold_per_second(PLAYER), 0.5, 0.0001, "one cog gives 0.5 gold/s")
+	# Trade hub condition: a Merchant Cog pays 0 without an own completed Market/Bazaar/Caravanserai.
+	assert_almost_eq(world.get_player_trade_gold_per_second(PLAYER), 0.0, 0.0001, "cog needs own completed trade hub")
+	var no_hub_before: int = int(world.get_player_resources(PLAYER)["gold"])
+	world.advance(2.0)
+	assert_eq(int(world.get_player_resources(PLAYER)["gold"]), no_hub_before, "cog without hub banks no gold")
+	var hub: BuildingEntity = world.call(
+		"_spawn_building", PLAYER, &"building.market", Vector3(1.0, 0.0, 1.0), true
+	) as BuildingEntity
+	assert_not_null(hub)
+	var gold_mult: float = world._get_player_gold_income_multiplier(PLAYER)
+	var expected_one: float = 0.35 * gold_mult
+	assert_almost_eq(world.get_player_trade_gold_per_second(PLAYER), expected_one, 0.0001, "one cog with hub pays 0.35 x multiplier")
 	assert_almost_eq(world.get_player_trade_gold_per_second(ENEMY), 0.0, 0.0001, "enemy earns nothing")
-	assert_almost_eq(float((world.get_economy_layers(PLAYER)["income"] as Dictionary)["trade_gold_per_second"]), 0.5, 0.0001)
+	assert_almost_eq(float((world.get_economy_layers(PLAYER)["income"] as Dictionary)["trade_gold_per_second"]), expected_one, 0.0001)
 	var gold_events: Array = []
 	var resource_events: Array = []
 	world.gold_changed.connect(func(player_id: int, gold: int) -> void:
@@ -251,30 +262,42 @@ func test_world_trade_income_ticks_stacks_and_stops_on_death() -> void:
 	world.resources_changed.connect(func(player_id: int, wood: int, stone: int, gold: int) -> void:
 		resource_events.append([player_id, gold]))
 	var gold_before: int = int(world.get_player_resources(PLAYER)["gold"])
-	world.advance(1.0)
-	assert_eq(int(world.get_player_resources(PLAYER)["gold"]), gold_before, "0.5 gold stays fractional")
+	world.advance(0.5)
+	assert_eq(int(world.get_player_resources(PLAYER)["gold"]), gold_before, "fractional trade gold stays pending")
 	assert_true(gold_events.is_empty(), "no gold_changed before a whole coin is banked")
-	world.advance(1.0)
-	assert_eq(int(world.get_player_resources(PLAYER)["gold"]), gold_before + 1, "one cog banks 1 gold after 2 s")
-	assert_eq(gold_events.size(), 1, "gold_changed emitted once")
-	if gold_events.size() == 1:
-		assert_eq(gold_events[0], [PLAYER, gold_before + 1])
+	var elapsed: float = 0.5
+	while elapsed < 8.0 and int(world.get_player_resources(PLAYER)["gold"]) == gold_before:
+		world.advance(0.5)
+		elapsed += 0.5
+	assert_true(int(world.get_player_resources(PLAYER)["gold"]) > gold_before, "cog with hub banks a whole coin")
+	assert_true(gold_events.size() >= 1, "gold_changed emitted when trade coin banks")
 	assert_true(resource_events.size() >= 1, "resources_changed also emitted")
-	if not resource_events.is_empty():
-		assert_eq(resource_events[resource_events.size() - 1][1], gold_before + 1)
 
-	# Two cogs stack to 1.0 gold/s and the enemy ticks independently.
+	# Two cogs stack and the enemy ticks independently (with its own hub).
+	var enemy_hub: BuildingEntity = world.call(
+		"_spawn_building", ENEMY, &"building.market", Vector3(-1.0, 0.0, -1.0), true
+	) as BuildingEntity
+	assert_not_null(enemy_hub)
 	var enemy_cog: SkirmishUnitEntity = _spawn_ship(world, ENEMY, &"unit.merchant_cog")
 	_spawn_ship(world, PLAYER, &"unit.merchant_cog")
-	assert_almost_eq(world.get_player_trade_gold_per_second(PLAYER), 1.0, 0.0001, "two cogs give 1.0 gold/s")
-	assert_almost_eq(world.get_player_trade_gold_per_second(ENEMY), 0.5, 0.0001)
+	assert_almost_eq(world.get_player_trade_gold_per_second(PLAYER), 0.35 * 2.0 * gold_mult, 0.0001, "two cogs stack")
+	var enemy_expected: float = 0.35 * world._get_player_gold_income_multiplier(ENEMY)
+	assert_almost_eq(world.get_player_trade_gold_per_second(ENEMY), enemy_expected, 0.0001)
 	var enemy_gold_before: int = int(world.get_player_resources(ENEMY)["gold"])
 	var stacked_before: int = int(world.get_player_resources(PLAYER)["gold"])
-	world.advance(1.0)
-	assert_eq(int(world.get_player_resources(PLAYER)["gold"]), stacked_before + 1, "two cogs bank 1 gold in 1 s")
-	assert_eq(int(world.get_player_resources(ENEMY)["gold"]), enemy_gold_before, "enemy cog still fractional after 1 s")
-	world.advance(1.0)
-	assert_eq(int(world.get_player_resources(ENEMY)["gold"]), enemy_gold_before + 1, "enemy earns its own trade gold")
+	world.advance(10.0)
+	var stacked_gained: int = int(world.get_player_resources(PLAYER)["gold"]) - stacked_before
+	# Trade accumulator banks ~7 gold (0.7/s x 10 s); the now-active Market building
+	# accumulator also adds its 0.25/s share (separate accumulator, at most ~3 with carry).
+	var expected_trade_gain: int = int(floor(0.35 * 2.0 * gold_mult * 10.0))
+	var expected_market_gain: int = int(floor(0.25 * gold_mult * 10.0))
+	assert_true(
+		stacked_gained >= expected_trade_gain and stacked_gained <= expected_trade_gain + expected_market_gain + 1,
+		"two cogs bank stacked trade gold plus active hub gold, got %d" % stacked_gained
+	)
+	# Enemy trade income arrives through its own accumulator (building gold and trade gold use separate accumulators).
+	world.advance(10.0)
+	assert_true(int(world.get_player_resources(ENEMY)["gold"]) > enemy_gold_before, "enemy earns its own trade gold with its own hub")
 
 	# Death stops income immediately and loses no already-banked gold.
 	for unit: SkirmishUnitEntity in world.get_units(PLAYER):
@@ -301,14 +324,21 @@ func test_trade_income_accumulator_cleared_on_start_match() -> void:
 	world._unit_gold_income_accumulators[PLAYER] = 0.75
 	world.start_match()
 	assert_true(world._unit_gold_income_accumulators.is_empty(), "start_match clears trade accumulators")
+	var hub: BuildingEntity = world.call(
+		"_spawn_building", PLAYER, &"building.market", Vector3(1.0, 0.0, 1.0), true
+	) as BuildingEntity
+	assert_not_null(hub)
 	var cog: SkirmishUnitEntity = _spawn_ship(world, PLAYER, &"unit.merchant_cog")
 	if cog == null:
 		return
 	var gold_before: int = int(world.get_player_resources(PLAYER)["gold"])
-	world.advance(1.0)
+	world.advance(0.5)
 	assert_eq(int(world.get_player_resources(PLAYER)["gold"]), gold_before, "stale accumulator does not leak into the new match")
-	world.advance(1.0)
-	assert_eq(int(world.get_player_resources(PLAYER)["gold"]), gold_before + 1, "fresh accumulator banks the first coin")
+	var elapsed: float = 0.5
+	while elapsed < 8.0 and int(world.get_player_resources(PLAYER)["gold"]) == gold_before:
+		world.advance(0.5)
+		elapsed += 0.5
+	assert_true(int(world.get_player_resources(PLAYER)["gold"]) > gold_before, "fresh accumulator banks the first trade coin")
 
 
 func test_models_and_gallery_include_five_new_ships() -> void:
@@ -387,6 +417,11 @@ func test_ai_trains_merchant_cog_after_fishing_boat() -> void:
 	assert_not_null(boat)
 	if dock == null or boat == null:
 		return
+	# Own completed trade hub so the Merchant Cog's trade-hub condition can be active.
+	var hub: BuildingEntity = world.call(
+		"_spawn_building", ENEMY, &"building.market", Vector3(1.0, 0.0, 1.0), true
+	) as BuildingEntity
+	assert_not_null(hub)
 	world.deposit_resource(ENEMY, &"wood", 600)
 	world.deposit_resource(ENEMY, &"gold", 400)
 	world.deposit_resource(ENEMY, &"food", 400)
@@ -404,6 +439,10 @@ func test_ai_trains_merchant_cog_after_fishing_boat() -> void:
 	if cog != null:
 		assert_true(cog.is_alive() and cog.is_naval())
 		var cog_count: int = _count_of(world, ENEMY, &"unit.merchant_cog")
-		assert_almost_eq(world.get_player_trade_gold_per_second(ENEMY), 0.5 * float(cog_count), 0.0001)
+		var gold_mult: float = world._get_player_gold_income_multiplier(ENEMY)
+		assert_almost_eq(
+			world.get_player_trade_gold_per_second(ENEMY), 0.35 * float(cog_count) * gold_mult, 0.0001,
+			"AI cogs pay with own trade hub"
+		)
 		assert_true(cog_count <= 2, "AI caps living merchant cogs at two")
 		assert_true(_count_of(world, ENEMY, &"unit.fishing_boat") >= 1, "AI keeps its fishing boat")

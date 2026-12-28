@@ -4022,7 +4022,9 @@ func _show_tooltip_for_hover(now_seconds: float) -> void:
 	var anchor_right: float = 0.0
 	if _hovered_resource_kind != &"":
 		var rate: float = _resource_rates.get_rate_per_minute(_hovered_resource_kind, now_seconds)
-		text = ResourceHudRates.format_tooltip(_hovered_resource_kind, rate, _worker_counts_cache)
+		text = ResourceHudRates.format_tooltip(
+			_hovered_resource_kind, rate, _worker_counts_cache, _passive_tooltip_lines(_hovered_resource_kind)
+		)
 		var row: Control = _resource_row_control(_hovered_resource_kind)
 		if row != null:
 			anchor_rect = row.get_global_rect()
@@ -4090,7 +4092,18 @@ func is_resource_tooltip_visible() -> bool:
 
 func get_resource_tooltip_text(kind: StringName) -> String:
 	var rate: float = _resource_rates.get_rate_per_minute(kind, _now_seconds())
-	return ResourceHudRates.format_tooltip(kind, rate, _compute_worker_counts())
+	return ResourceHudRates.format_tooltip(kind, rate, _compute_worker_counts(), _passive_tooltip_lines(kind))
+
+
+## Passive income condition/status lines for the local player (empty when the
+## world has no breakdown API, e.g. menu/stub worlds in tests).
+func _passive_tooltip_lines(kind: StringName) -> Array[String]:
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_passive_income_breakdown"):
+		return [] as Array[String]
+	var breakdown: Variant = _world.call("get_passive_income_breakdown", _local_player_id)
+	if not (breakdown is Dictionary):
+		return [] as Array[String]
+	return PassiveIncomeRules.format_hud_passive_lines(breakdown as Dictionary, kind)
 
 
 func get_resource_rate_per_minute(kind: StringName, now_seconds: float = -1.0) -> float:

@@ -160,8 +160,9 @@ func test_world_extended_resources_signals_and_layers() -> void:
 
 func test_world_income_layer_applies_trader_specialization_hook() -> void:
 	var world: SkirmishWorld = await _create_world()
-	# Spawn a completed Market (0.35 passive gold/s) through the world's own
-	# building factory so the income layer reflects authored building data.
+	# Spawn a completed Market (0.25 authored passive gold/s) through the world's
+	# own building factory. Without a living Trader or Merchant Cog the trade
+	# network condition is false, so the Market pays 0 gold/s.
 	var market: BuildingEntity = world.call(
 		"_spawn_building", PLAYER, &"building.market", Vector3(1.0, 0.0, 1.0), true
 	) as BuildingEntity
@@ -169,12 +170,18 @@ func test_world_income_layer_applies_trader_specialization_hook() -> void:
 	if market == null:
 		return
 	assert_true(market.is_constructed())
-	assert_almost_eq(world.get_building_income_gold_per_second(&"building.market"), 0.35)
-	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.35)
+	assert_almost_eq(world.get_building_income_gold_per_second(&"building.market"), 0.25)
+	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.0, 0.0001, "Market inactive without trade network")
+	var market_row: Dictionary = PassiveIncomeRules.find_breakdown_row(
+		world.get_passive_income_breakdown(PLAYER).get("rows", []) as Array,
+		PassiveIncomeRules.SOURCE_KIND_BUILDING, &"building.market", PassiveIncomeRules.RESOURCE_GOLD
+	)
+	assert_eq(market_row.get("reason"), PassiveIncomeRules.REASON_NO_TRADE_NETWORK)
 	var layers: Dictionary = world.get_economy_layers(PLAYER)
-	assert_almost_eq(float((layers["income"] as Dictionary)["gold_per_second"]), 0.35)
+	assert_almost_eq(float((layers["income"] as Dictionary)["gold_per_second"]), 0.0, 0.0001)
 
-	# Specialize an owned Worker as a Trader: +10% passive gold income.
+	# Specialize an owned Worker as a Trader: activates the trade network and
+	# applies the +10% passive gold income hook (0.25 * 1.1 = 0.275).
 	var worker: SkirmishUnitEntity = _first_worker(world, PLAYER)
 	assert_not_null(worker)
 	if worker == null:
@@ -182,9 +189,9 @@ func test_world_income_layer_applies_trader_specialization_hook() -> void:
 	var result: Dictionary = world.request_specialize_worker(PLAYER, worker.entity_id, &"worker.trader")
 	assert_eq(result, {"ok": true, "reason": &"ok"})
 	assert_eq(worker.get_specialization(), &"worker.trader")
-	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.35 * 1.1, 0.0001)
+	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.25 * 1.1, 0.0001)
 	var upgraded_layers: Dictionary = world.get_economy_layers(PLAYER)
-	assert_almost_eq(float((upgraded_layers["income"] as Dictionary)["gold_per_second"]), 0.385, 0.0001)
+	assert_almost_eq(float((upgraded_layers["income"] as Dictionary)["gold_per_second"]), 0.275, 0.0001)
 	# The enemy has no market and keeps zero income.
 	assert_almost_eq(world.get_player_gold_income_per_second(ENEMY), 0.0)
 

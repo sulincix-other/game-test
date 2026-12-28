@@ -2195,8 +2195,8 @@ func get_player_mana(player_id: int) -> int:
 
 
 ## 6-layer economy snapshot: resources (6 kinds), population (used/cap) and
-## income (gold_per_second includes the owner's Trader specialization; food is
-## the sum of constructed buildings' income_food_per_second).
+## effective conditional income (all rates include passive conditions, Field
+## aura scaling and the owner's active multiplier chain).
 func get_economy_layers(player_id: int) -> Dictionary:
 	var resources: Dictionary = get_player_extended_resources(player_id)
 	var population: Dictionary = get_population(player_id)
@@ -2211,45 +2211,177 @@ func get_economy_layers(player_id: int) -> Dictionary:
 	}
 
 
-## Effective passive food income per second for [param player_id]: sum of
-## income_food_per_second over owned constructed, alive buildings.
-func get_player_food_income_per_second(player_id: int) -> float:
-	var rate: float = 0.0
-	for building: BuildingEntity in get_buildings(player_id):
-		if building.is_constructed() and building.definition != null:
-			rate += building.definition.income_food_per_second
-	return rate * get_nation_food_income_multiplier(player_id)
+## Effective base building rate after passive condition and Field-aura scaling,
+## before nation/trader/relic player multipliers. 0.0 when inactive or invalid.
+func get_building_effective_food_income(building: BuildingEntity) -> float:
+	return _get_effective_building_income(building, PassiveIncomeRules.RESOURCE_FOOD)
 
 
-## Effective passive gold income per second for [param player_id], including the
-## highest owned Trader worker specialization multiplier (non-stacking).
-func get_player_gold_income_per_second(player_id: int) -> float:
-	var base_rate: float = 0.0
-	for building: BuildingEntity in get_buildings(player_id):
-		if building.is_constructed() and building.definition != null:
-			base_rate += building.definition.income_gold_per_second
-	if base_rate <= 0.0:
+## Effective base building gold rate after the trade-network condition, before
+## player multipliers. 0.0 when inactive or invalid.
+func get_building_effective_gold_income(building: BuildingEntity) -> float:
+	return _get_effective_building_income(building, PassiveIncomeRules.RESOURCE_GOLD)
+
+
+## Number of own completed living Fields inside [param building]'s Field aura
+## (0 when not built/alive or when the building has no Field-aura income).
+func get_farm_field_count(building: BuildingEntity) -> int:
+	if building == null or building.definition == null:
+		return 0
+	if not building.is_alive() or not building.is_constructed():
+		return 0
+	var breakdown: Dictionary = get_passive_income_breakdown(building.owner_player_id)
+	for raw_row: Variant in breakdown.get("rows", []) as Array:
+		var row: Dictionary = raw_row as Dictionary
+		if row.get("source_kind") != PassiveIncomeRules.SOURCE_KIND_BUILDING:
+			continue
+		if int(row.get("entity_id", 0)) != building.entity_id:
+			continue
+		if row.get("condition_kind") == PassiveIncomeRules.KIND_FIELD_AURA:
+			return int(row.get("field_count", 0))
+	return 0
+
+
+func _get_effective_building_income(building: BuildingEntity, resource_kind: StringName) -> float:
+	if building == null or building.definition == null:
 		return 0.0
-	return SkirmishTechBonuses.apply_gold_income_multiplier(
-		base_rate, _get_player_gold_income_multiplier(player_id)
-	)
+	if not building.is_alive() or not building.is_constructed():
+		return 0.0
+	var breakdown: Dictionary = get_passive_income_breakdown(building.owner_player_id)
+	for raw_row: Variant in breakdown.get("rows", []) as Array:
+		var row: Dictionary = raw_row as Dictionary
+		if row.get("source_kind") != PassiveIncomeRules.SOURCE_KIND_BUILDING:
+			continue
+		if int(row.get("entity_id", 0)) != building.entity_id:
+			continue
+		if row.get("resource_kind") != resource_kind:
+			continue
+		return float(row.get("condition_rate", 0.0))
+	return 0.0
 
 
-## Effective passive trade gold per second for [param player_id]: sum of
-## trade_gold_per_second over living owned units, scaled by the same gold-income
-## multiplier chain as building gold income (1.0 by default).
-func get_player_trade_gold_per_second(player_id: int) -> float:
-	var base_rate: float = 0.0
+## Full conditional passive-income breakdown for [param player_id]:
+## {player_id, rows, food_per_second, gold_per_second, trade_gold_per_second,
+##  mana_per_second, site_*_per_second, gold_income_multiplier,
+##  food_income_multiplier, active_source_count, inactive_source_count}.
+## Totals equal the matching get_player_*_income_per_second() getters; rows are
+## deterministically sorted by PassiveIncomeRules.
+func get_passive_income_breakdown(player_id: int) -> Dictionary:
+	var buildings_snapshot: Array[Dictionary] = []
+	for building: BuildingEntity in get_buildings(player_id):
+		if building == null or building.definition == null:
+			continue
+		buildings_snapshot.append({
+			"entity_id": building.entity_id,
+			"owner_id": building.owner_player_id,
+			"position": Vector2(building.global_position.x, building.global_position.z),
+			"constructed": building.is_constructed(),
+			"alive": building.is_alive(),
+			"definition": building.definition,
+		})
+	var units_snapshot: Array[Dictionary] = []
 	for unit: SkirmishUnitEntity in get_units(player_id):
-		base_rate += get_unit_trade_gold_per_second(unit.definition)
-	if base_rate <= 0.0:
-		return 0.0
-	return SkirmishTechBonuses.apply_gold_income_multiplier(
-		base_rate, _get_player_gold_income_multiplier(player_id)
+		if unit == null or unit.definition == null:
+			continue
+		units_snapshot.append({
+			"entity_id": unit.entity_id,
+			"owner_id": unit.owner_player_id,
+			"alive": unit.is_alive(),
+			"definition": unit.definition,
+			"specialization_id": unit.get_specialization(),
+		})
+	var hero_snapshot: Dictionary = {"alive": false, "equipped_relic_ids": [] as Array[StringName]}
+	var hero_unit: SkirmishUnitEntity = get_hero_unit(player_id)
+	if hero_unit != null and hero_unit.is_alive():
+		hero_snapshot["alive"] = true
+		var relic_view: Dictionary = get_hero_relic(player_id)
+		var equipped_raw: Variant = relic_view.get("equipped_relic_ids", [])
+		var equipped_ids: Array[StringName] = []
+		if equipped_raw is Array:
+			for raw_id: Variant in equipped_raw as Array:
+				equipped_ids.append(StringName(str(raw_id)))
+		hero_snapshot["equipped_relic_ids"] = equipped_ids
+	var sites_snapshot: Array[Dictionary] = []
+	var player_team: int = get_player_team(player_id)
+	for raw_site: Variant in get_capture_sites():
+		if not (raw_site is Dictionary):
+			continue
+		var site: Dictionary = raw_site as Dictionary
+		var site_def: CaptureSiteDefinition = site.get("definition") as CaptureSiteDefinition
+		if site_def == null:
+			continue
+		var owner_team: int = int(site.get("owner_team", 0))
+		sites_snapshot.append({
+			"site_id": site.get("site_id", &""),
+			"name": site_def.display_name,
+			"owner_team": owner_team,
+			"player_team": player_team,
+			"owner_team_alive": _is_team_alive_for_passive_income(owner_team),
+			"contested": bool(site.get("contested", false)),
+			"definition": site_def,
+		})
+	var relic_specs: Array[Dictionary] = []
+	if _hero_rpg_service != null:
+		for relic_id: StringName in [&"relic.sunstone", &"relic.mana_crystal"]:
+			var relic: RelicDefinition = _hero_rpg_service.get_relic_definition(relic_id)
+			if relic == null:
+				continue
+			var bonuses: Dictionary = relic.get_bonuses()
+			if relic_id == &"relic.sunstone":
+				relic_specs.append({
+					"relic_id": relic_id, "display_name": relic.display_name,
+					"resource_kind": PassiveIncomeRules.RESOURCE_GOLD, "base_rate": 0.0,
+					"modifier_bonus": float(bonuses.get("gold_income_multiplier", 0.0)),
+					"bonus_key": "gold_income_multiplier",
+				})
+			elif relic_id == &"relic.mana_crystal":
+				relic_specs.append({
+					"relic_id": relic_id, "display_name": relic.display_name,
+					"resource_kind": PassiveIncomeRules.RESOURCE_MANA,
+					"base_rate": float(bonuses.get("mana_per_second", 0.0)),
+					"modifier_bonus": 0.0, "bonus_key": "mana_per_second",
+				})
+	var multipliers: Dictionary = {
+		"gold_income_multiplier": _get_player_gold_income_multiplier(player_id),
+		"food_income_multiplier": get_nation_food_income_multiplier(player_id),
+	}
+	return PassiveIncomeRules.build_player_breakdown(
+		player_id, buildings_snapshot, units_snapshot, hero_snapshot,
+		sites_snapshot, relic_specs, multipliers
 	)
 
 
-## Sanitized passive trade gold per second for a single unit definition.
+func _is_team_alive_for_passive_income(team_id: int) -> bool:
+	if team_id <= 0:
+		return false
+	for player_id: int in _active_player_ids:
+		if get_player_team(player_id) == team_id and not is_player_eliminated(player_id):
+			return true
+	return false
+
+
+## Effective passive food income per second: sum of condition-active building
+## food rates (Field aura included; 0 without an own Field in aura), scaled by
+## the nation food income multiplier.
+func get_player_food_income_per_second(player_id: int) -> float:
+	return float(get_passive_income_breakdown(player_id).get("food_per_second", 0.0))
+
+
+## Effective passive gold income per second from buildings: Market/Bazaar/
+## Caravanserai pay only with an active trade network (own living Trader or
+## Merchant Cog); scaled by the gold-income multiplier chain when active.
+func get_player_gold_income_per_second(player_id: int) -> float:
+	return float(get_passive_income_breakdown(player_id).get("gold_per_second", 0.0))
+
+
+## Effective passive trade gold per second: Merchant Cog pays only with an own
+## completed Market/Bazaar/Caravanserai trade hub; scaled by the same gold chain.
+func get_player_trade_gold_per_second(player_id: int) -> float:
+	return float(get_passive_income_breakdown(player_id).get("trade_gold_per_second", 0.0))
+
+
+## Sanitized authored passive trade gold per second for a single unit definition
+## (before the trade-hub condition and income multipliers).
 func get_unit_trade_gold_per_second(definition: UnitDefinition) -> float:
 	if definition == null or not is_finite(definition.trade_gold_per_second):
 		return 0.0
@@ -2263,8 +2395,11 @@ func _get_player_gold_income_multiplier(player_id: int) -> float:
 		if definition == null:
 			continue
 		best = maxf(best, SkirmishTechBonuses.get_gold_income_multiplier(definition))
+	# Sunstone (and any future gold-income relic) applies only while a living
+	# hero carries it; hero death drops relics, and the live-hero check is an
+	# explicit second guard for the HERO_RELIC passive condition.
 	var relic_multiplier: float = 1.0
-	if _hero_rpg_service != null and _hero_rpg_service.has_player(player_id):
+	if _hero_rpg_service != null and _hero_rpg_service.has_player(player_id) and get_hero_unit(player_id) != null:
 		relic_multiplier = _hero_rpg_service.get_relic_multiplier(player_id, "gold_income_multiplier")
 	return best * get_nation_gold_income_multiplier(player_id) * relic_multiplier
 
@@ -4524,24 +4659,18 @@ func _tick_upgrades(delta: float) -> void:
 			return
 
 
-## Accumulates fractional passive gold and food income from owned constructed,
-## alive buildings and banks whole units through the inventory (emits
-## resources_changed/food_changed via the inventory's changed signal). Multiple
-## income buildings stack per player; destroyed/unconstructed ones contribute
-## nothing.
+## Accumulates fractional passive gold and food income from the condition-aware
+## breakdown (already includes Field aura scaling and active player multipliers)
+## and banks whole units through the inventory. Inactive sources pay nothing and
+## leave accumulators untouched (no payout, no fractional drift).
 func _tick_income(delta: float) -> void:
 	if delta <= 0.0:
 		return
-	for entity: Node3D in _entities.values():
-		if not (entity is BuildingEntity):
-			continue
-		var building: BuildingEntity = entity as BuildingEntity
-		if not building.is_alive() or not building.is_constructed() or building.definition == null:
-			continue
-		var player_id: int = building.owner_player_id
-		var gold_rate: float = building.definition.income_gold_per_second
+	for player_id: int in _active_player_ids:
+		var breakdown: Dictionary = get_passive_income_breakdown(player_id)
+		var gold_rate: float = float(breakdown.get("gold_per_second", 0.0))
 		if gold_rate > 0.0:
-			var gold_total: float = float(_income_accumulators.get(player_id, 0.0)) + gold_rate * _get_player_gold_income_multiplier(player_id) * delta
+			var gold_total: float = float(_income_accumulators.get(player_id, 0.0)) + gold_rate * delta
 			var gold_whole: int = int(floor(gold_total))
 			if gold_whole > 0:
 				_income_accumulators[player_id] = gold_total - float(gold_whole)
@@ -4551,9 +4680,9 @@ func _tick_income(delta: float) -> void:
 					_record_resources_gathered(player_id, ResourceInventory.GOLD, gold_whole)
 			else:
 				_income_accumulators[player_id] = gold_total
-		var food_rate: float = building.definition.income_food_per_second
+		var food_rate: float = float(breakdown.get("food_per_second", 0.0))
 		if food_rate > 0.0:
-			var food_total: float = float(_food_income_accumulators.get(player_id, 0.0)) + food_rate * get_nation_food_income_multiplier(player_id) * delta
+			var food_total: float = float(_food_income_accumulators.get(player_id, 0.0)) + food_rate * delta
 			var food_whole: int = int(floor(food_total))
 			if food_whole > 0:
 				_food_income_accumulators[player_id] = food_total - float(food_whole)
@@ -4634,9 +4763,9 @@ func _try_start_field_renew(building: BuildingEntity, field_state: FieldState) -
 	return true
 
 
-## Accumulates passive trade gold from living units (e.g. Merchant Cog 0.5/s) per
-## player, scaled by the building gold-income multiplier chain and banked as whole
-## coins (emits resources_changed via the inventory plus gold_changed).
+## Accumulates passive trade gold from living owned Merchant Cogs (0.35/s each
+## with an own completed Market/Bazaar/Caravanserai hub; 0 otherwise), scaled by
+## the gold-income multiplier chain and banked as whole coins.
 func _tick_trade_income(delta: float) -> void:
 	for player_id: int in _active_player_ids:
 		var trade_rate: float = get_player_trade_gold_per_second(player_id)

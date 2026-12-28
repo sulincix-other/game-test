@@ -139,6 +139,8 @@ static func _section_economy() -> Dictionary:
 	var farm_rows: Array[Dictionary] = _economy_building_rows()
 	cards.append(HelpContentBuilder._card("Farms, Fields & Trade", farm_rows,
 		"Numbers come from the building and unit definitions in data/buildings and data/units."))
+	cards.append(HelpContentBuilder._card("Passive income conditions", _passive_income_condition_rows(),
+		"Every passive resource source has an enforced condition: when it is not met the source pays 0/s and player multipliers apply only to active base income."))
 
 	var spec_rows: Array[Dictionary] = []
 	var specs: Dictionary = SkirmishContentRegistry.get_worker_specialization_definitions()
@@ -164,28 +166,62 @@ static func _economy_building_rows() -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	var farm: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.farm")
 	if farm != null:
-		rows.append(HelpContentBuilder._row(farm.display_name, [], "Passive food: %s per second" % HelpContentBuilder._format_number(farm.income_food_per_second),
-			farm.role_summary))
+		rows.append(HelpContentBuilder._row(farm.display_name, [], "Passive food: %s per second (needs own Fields)" % HelpContentBuilder._format_number(farm.income_food_per_second),
+			"%s %s" % [farm.role_summary, PassiveIncomeRules.describe_condition(farm.income_condition_kind, {
+				"aura_radius": farm.income_field_aura_radius, "bonus_per_extra": farm.income_field_bonus_per_extra,
+				"max_fields": farm.income_field_max_fields,
+			})]))
+	var mill: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.mill")
+	if mill != null:
+		rows.append(HelpContentBuilder._row(mill.display_name, [], "Passive food: %s per second (needs own Fields)" % HelpContentBuilder._format_number(mill.income_food_per_second),
+			"%s %s" % [mill.role_summary, PassiveIncomeRules.describe_condition(mill.income_condition_kind, {
+				"aura_radius": mill.income_field_aura_radius, "bonus_per_extra": mill.income_field_bonus_per_extra,
+				"max_fields": mill.income_field_max_fields,
+			})]))
 	var field: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.field")
 	if field != null:
 		rows.append(HelpContentBuilder._row(field.display_name, [], "Capacity %d food · Renew %d wood" % [
 			field.field_food_capacity, field.field_renew_wood_cost,
-		], "%s Workers harvest the plot; when it runs dry it renews itself for wood." % field.role_summary))
+		], "%s Workers harvest the plot; when it runs dry it renews itself for wood only while its owner can afford the wood cost." % field.role_summary))
 	var market: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.market")
 	if market != null:
-		rows.append(HelpContentBuilder._row(market.display_name, [], "Passive gold: %s per second" % HelpContentBuilder._format_number(market.income_gold_per_second),
-			market.role_summary))
+		rows.append(HelpContentBuilder._row(market.display_name, [], "Passive gold: %s per second (needs trade network)" % HelpContentBuilder._format_number(market.income_gold_per_second),
+			"%s %s" % [market.role_summary, PassiveIncomeRules.describe_condition(market.income_condition_kind)]))
 	var bazaar: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.bazaar")
 	if bazaar != null and market != null:
 		rows.append(HelpContentBuilder._row(bazaar.display_name, [], "Market upgrade",
-			"%s Passive gold: %s per second." % [bazaar.role_summary, HelpContentBuilder._format_number(bazaar.income_gold_per_second)]))
+			"%s Passive gold: %s per second (needs trade network). %s" % [
+				bazaar.role_summary, HelpContentBuilder._format_number(bazaar.income_gold_per_second),
+				PassiveIncomeRules.describe_condition(bazaar.income_condition_kind),
+			]))
 	var cog: UnitDefinition = SkirmishContentRegistry.get_unit_definition(&"unit.merchant_cog")
 	if cog != null and cog.trade_gold_per_second > 0.0:
-		rows.append(HelpContentBuilder._row(cog.display_name, [], "Trade: %s gold per second" % HelpContentBuilder._format_number(cog.trade_gold_per_second),
-			"A trade ship built at the Dock. Each living Merchant Cog adds %s gold per second to your income." % HelpContentBuilder._format_number(cog.trade_gold_per_second)))
+		rows.append(HelpContentBuilder._row(cog.display_name, [], "Trade: %s gold per second (needs trade hub)" % HelpContentBuilder._format_number(cog.trade_gold_per_second),
+			"A trade ship built at the Dock. Each living Merchant Cog adds %s gold per second only while you own a completed Market, Bazaar or Caravanserai." % HelpContentBuilder._format_number(cog.trade_gold_per_second)))
 	if rows.is_empty():
 		rows.append(HelpContentBuilder._row("Farms and Markets", [], "Food and gold income",
 			"Farms and Fields produce food, Markets and Merchant Cogs produce gold, and captured sites add more."))
+	return rows
+
+
+static func _passive_income_condition_rows() -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	rows.append(HelpContentBuilder._row("Farm & Mill", [], "Field aura (8 m)",
+		"Need at least 1 own completed Field within 8 m; 0 Fields = 0 food/s, 1 Field = base (Farm 0.35, Mill 0.6), each extra Field adds +50% up to 4 Fields (max x2.5: Farm 0.875, Mill 1.5). Enemy, unbuilt, dead or out-of-aura Fields do not count; one Field can support overlapping auras."))
+	rows.append(HelpContentBuilder._row("Market / Bazaar / Caravanserai", [], "Trade network",
+		"Pay gold (0.25 / 0.5 / 0.3 per second) only while you have at least 1 own living Trader worker or Merchant Cog; otherwise 0 gold/s."))
+	rows.append(HelpContentBuilder._row("Merchant Cog", [], "Trade hub",
+		"Pays 0.35 gold per second only while you own at least 1 completed Market, Bazaar or Caravanserai; otherwise 0 gold/s."))
+	rows.append(HelpContentBuilder._row("Shipyard", [], "Fishing fleet",
+		"Pays 0.3 food per second only while you have at least 1 own living Fishing Boat; otherwise 0 food/s."))
+	rows.append(HelpContentBuilder._row("Captured sites", [], "Owned and uncontested",
+		"Crossroads (15 gold), River Ford (15 food) and Old Watch (20 wood) pay every 10 s only while owned by your team, your team is alive and the site is not contested. A contested site pauses its payout."))
+	rows.append(HelpContentBuilder._row("Sunstone / Mana Crystal", [], "Living hero equipped",
+		"Sunstone (+10% gold income) and Mana Crystal (+1 mana per second) work only while a living hero carries the relic; relics drop on hero death and stop paying until recovered and equipped again."))
+	rows.append(HelpContentBuilder._row("Field", [], "Wood to replant",
+		"Not a passive trickle: workers harvest its 150 food capacity. Auto-replant spends 20 wood only when the owner can afford it."))
+	rows.append(HelpContentBuilder._row("Multipliers", [], "Active base only",
+		"Nation, age, technology, Trader (+10% gold) and relic multipliers scale only active base income; inactive sources pay 0."))
 	return rows
 
 static func _section_ages() -> Dictionary:

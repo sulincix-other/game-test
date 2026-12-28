@@ -1,8 +1,8 @@
-# Economy Conditions — World / UI / AI Patch Plan (apply after WALL frees `skirmish_world.gd`)
+# Economy Conditions — World / UI / AI Patch Plan (APPLIED)
 
-Prerequisite: `scripts/domain/economy/passive_income_rules.gd` (`PassiveIncomeRules`) is already in tree.
-`skirmish_world.gd` must NOT be edited while the WALL continuity follow-up is active. Apply these exact snippets when
-the world file is free, then add integration tests and update the listed stale world expectations.
+Status: **applied** in the follow-up after WALL/TRANSPORT freed `skirmish_world.gd` and INSPECT-GUIDE committed
+`63d9e9f`; kept as the reference contract/snippets. See `economy_conditions.md` "Applied follow-up" for the concrete
+changes, test updates and validation results.
 
 ## 1. `scripts/application/services/skirmish_world.gd`
 

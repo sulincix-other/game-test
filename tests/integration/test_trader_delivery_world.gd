@@ -358,8 +358,9 @@ func test_trader_without_market_waits_throttled_and_resumes_when_market_built() 
 		events.append({"building": b, "kind": k, "res": r, "gold": g}))
 	var before: Dictionary = _snapshot(world)
 	assert_true(world.request_gather(PLAYER, [trader.entity_id] as Array[int], node.entity_id))
+	# Trader gathers at the 0.8 off-role rate (no gold-mining bonus); allow enough steps to fill 10 cargo.
 	var guard: int = 0
-	while guard < 600 and not (
+	while guard < 2400 and not (
 		trader.get_worker_task() == SkirmishUnitEntity.TASK_DELIVER
 		and trader.get_gather_phase() == SkirmishUnitEntity.PHASE_TO_DROPOFF
 		and trader.get_dropoff_id() == 0

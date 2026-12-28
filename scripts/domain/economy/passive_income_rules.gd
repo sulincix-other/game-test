@@ -765,16 +765,23 @@ static func format_hud_passive_lines(breakdown: Dictionary, resource_kind: Strin
 			matches = row.get("effect_kind") == &"modifier"
 		if not matches:
 			continue
+		var row_active: bool = bool(row.get("active", false))
+		var row_reason: StringName = row.get("reason", REASON_UNKNOWN_CONDITION) as StringName
+		# HUD tooltip shows the player's own economy only: skip unowned sites and
+		# inactive relic rows (their condition is documented in inspect/help).
+		if source_kind == SOURCE_KIND_SITE and not row_active and row_reason == REASON_SITE_NOT_OWNED:
+			continue
+		if source_kind == SOURCE_KIND_RELIC and not row_active:
+			continue
 		var label: String = str(row.get("name", String(row.get("source_id", &""))))
-		if bool(row.get("active", false)):
+		if row_active:
 			lines.append("%s: +%s %s/s (%s)" % [
 				label, format_number(float(row.get("effective_rate", 0.0))),
 				format_resource_kind(row_kind), str(row.get("message", "Active")),
 			])
 		else:
 			lines.append("%s: inactive — %s (%s)" % [
-				label, describe_reason(row.get("reason", REASON_UNKNOWN_CONDITION) as StringName),
-				str(row.get("condition_text", "")),
+				label, describe_reason(row_reason), str(row.get("condition_text", "")),
 			])
 	return lines
 
@@ -930,9 +937,7 @@ static func _compare_breakdown_rows(a: Dictionary, b: Dictionary) -> bool:
 
 static func _sanitize_radius(value: Variant) -> float:
 	var radius: float = float(value) if (value is int or value is float) else 0.0
-	if not is_finite(radius) or radius <= 0.0:
-		return 0.0
-	return radius
+	return radius if is_finite(radius) and radius > 0.0 else 0.0
 
 static func _sanitize_max_fields(value: Variant) -> int:
 	var max_fields: int = int(value) if (value is int or value is float) else DEFAULT_FIELD_MAX_FIELDS
@@ -940,22 +945,16 @@ static func _sanitize_max_fields(value: Variant) -> int:
 
 static func _sanitize_bonus(value: Variant) -> float:
 	var bonus: float = float(value) if (value is int or value is float) else DEFAULT_FIELD_BONUS_PER_EXTRA
-	if not is_finite(bonus) or bonus < 0.0:
-		return 0.0
-	return bonus
+	return bonus if is_finite(bonus) and bonus >= 0.0 else 0.0
 
 static func _sanitize_multiplier(value: Variant) -> float:
 	var multiplier: float = float(value) if (value is int or value is float) else 1.0
-	if not is_finite(multiplier) or multiplier < 0.0:
-		return 1.0
-	return multiplier
+	return multiplier if is_finite(multiplier) and multiplier >= 0.0 else 1.0
 
 static func _to_string_name(value: Variant) -> StringName:
 	if value is StringName:
 		return value as StringName
-	if value is String:
-		return StringName(value as String)
-	return &""
+	return StringName(value as String) if value is String else &""
 
 static func _entry_owner_id(entry: Dictionary) -> int:
 	return int(entry.get("owner_id", entry.get("owner_player_id", 0)))
@@ -978,9 +977,7 @@ static func _entry_source_id(entry: Dictionary) -> StringName:
 
 static func _entry_spec_id(entry: Dictionary) -> StringName:
 	var raw: Variant = entry.get("specialization_id", &"")
-	if raw is StringName or raw is String:
-		return _to_string_name(raw)
-	return &""
+	return _to_string_name(raw) if (raw is StringName or raw is String) else &""
 
 static func _entry_is_field(entry: Dictionary) -> bool:
 	if _entry_source_id(entry) == FIELD_BUILDING_ID:

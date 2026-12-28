@@ -478,6 +478,10 @@ func _advance_mana_income(delta: float) -> void:
 	for player_id: int in _sorted_player_ids():
 		if not _is_player_usable(player_id):
 			continue
+		# Mana Crystal passive requires a living hero carrying the relic; relics
+		# drop on death, and the live-hero check enforces the condition directly.
+		if _get_live_hero(player_id) == null:
+			continue
 		var state: PlayerRpgState = _get_state(player_id)
 		if state == null:
 			continue

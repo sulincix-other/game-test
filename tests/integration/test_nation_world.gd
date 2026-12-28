@@ -521,7 +521,7 @@ func test_gold_and_food_income_modifiers() -> void:
 	var world: SkirmishWorld = await _create_world({PLAYER: &"nation.aurelith", ENEMY: &"nation.ironvale"})
 	assert_almost_eq(world.get_nation_gold_income_multiplier(PLAYER), 1.15, 0.0001)
 	assert_almost_eq(world.get_nation_gold_income_multiplier(ENEMY), 0.9, 0.0001)
-	assert_almost_eq(world.get_building_income_gold_per_second(&"building.market"), 0.35, 0.0001)
+	assert_almost_eq(world.get_building_income_gold_per_second(&"building.market"), 0.25, 0.0001)
 	var player_market: BuildingEntity = world._spawn_building(
 		PLAYER, &"building.market", _town_center(world, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true
 	) as BuildingEntity
@@ -530,14 +530,10 @@ func test_gold_and_food_income_modifiers() -> void:
 	) as BuildingEntity
 	assert_not_null(player_market)
 	assert_not_null(enemy_market)
-	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.35 * 1.15, 0.0001)
-	assert_almost_eq(world.get_player_gold_income_per_second(ENEMY), 0.35 * 0.9, 0.0001)
-	_zero_resources(world, PLAYER)
-	_zero_resources(world, ENEMY)
-	_simulate(world, 20.0, 1.0)
-	assert_eq(int(world.get_player_resources(PLAYER)["gold"]), 8, "Aurelith 0.4025/s * 20s = 8 gold")
-	assert_eq(int(world.get_player_resources(ENEMY)["gold"]), 6, "Ironvale 0.315/s * 20s = 6 gold")
-	# Trader specialization chain multiplies with the nation multiplier.
+	# Trade network condition: Markets pay 0 without a living Trader or Merchant Cog.
+	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.0, 0.0001, "Market needs trade network")
+	assert_almost_eq(world.get_player_gold_income_per_second(ENEMY), 0.0, 0.0001, "Enemy Market needs trade network")
+	# Trader specialization activates the network and its +10% chain multiplies with the nation multiplier.
 	var trader_def: WorkerSpecializationDefinition = world.get_worker_specialization_definition(&"worker.trader")
 	assert_not_null(trader_def)
 	var trader: SkirmishUnitEntity = world._spawn_unit(
@@ -547,36 +543,66 @@ func test_gold_and_food_income_modifiers() -> void:
 	assert_true(trader.apply_specialization(trader_def))
 	var trader_mult: float = SkirmishTechBonuses.get_gold_income_multiplier(trader_def)
 	assert_almost_eq(trader_mult, 1.1, 0.0001)
-	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.35 * trader_mult * 1.15, 0.0001)
-	# Food income: Dunescar +15%, Aurelith neutral.
+	var player_rate: float = 0.25 * trader_mult * 1.15
+	var enemy_trader: SkirmishUnitEntity = world._spawn_unit(
+		ENEMY, &"unit.worker", _town_center(world, ENEMY).global_position + Vector3(3.0, 0.0, 3.0)
+	) as SkirmishUnitEntity
+	assert_not_null(enemy_trader)
+	assert_true(enemy_trader.apply_specialization(trader_def))
+	var enemy_rate: float = 0.25 * trader_mult * 0.9
+	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), player_rate, 0.0001)
+	assert_almost_eq(world.get_player_gold_income_per_second(ENEMY), enemy_rate, 0.0001)
+	_zero_resources(world, PLAYER)
+	_zero_resources(world, ENEMY)
+	_simulate(world, 20.0, 1.0)
+	assert_eq(int(world.get_player_resources(PLAYER)["gold"]), int(floor(player_rate * 20.0)), "Aurelith active Market rate x 20 s")
+	assert_eq(int(world.get_player_resources(ENEMY)["gold"]), int(floor(enemy_rate * 20.0)), "Ironvale active Market rate x 20 s")
+	# Food income: Dunescar +15%, Aurelith neutral; Farms need an own completed Field in aura.
 	var dune: SkirmishWorld = await _create_world({PLAYER: &"nation.dunescar", ENEMY: &"nation.aurelith"})
 	assert_almost_eq(dune.get_nation_food_income_multiplier(PLAYER), 1.15, 0.0001)
 	assert_almost_eq(dune.get_nation_food_income_multiplier(ENEMY), 1.0, 0.0001)
-	assert_not_null(dune._spawn_building(PLAYER, &"building.farm",
-		_town_center(dune, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true))
-	assert_not_null(dune._spawn_building(ENEMY, &"building.farm",
-		_town_center(dune, ENEMY).global_position + Vector3(5.0, 0.0, 0.0), true))
-	assert_almost_eq(dune.get_player_food_income_per_second(PLAYER), 0.6 * 1.15, 0.0001)
-	assert_almost_eq(dune.get_player_food_income_per_second(ENEMY), 0.6, 0.0001)
+	var dune_farm: BuildingEntity = dune._spawn_building(PLAYER, &"building.farm",
+		_town_center(dune, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true) as BuildingEntity
+	var enemy_farm: BuildingEntity = dune._spawn_building(ENEMY, &"building.farm",
+		_town_center(dune, ENEMY).global_position + Vector3(5.0, 0.0, 0.0), true) as BuildingEntity
+	assert_not_null(dune_farm)
+	assert_not_null(enemy_farm)
+	assert_almost_eq(dune.get_player_food_income_per_second(PLAYER), 0.0, 0.0001, "Farm without Field pays 0")
+	assert_not_null(dune._spawn_building(PLAYER, &"building.field",
+		dune_farm.global_position + Vector3(2.0, 0.0, 0.0), true))
+	assert_not_null(dune._spawn_building(ENEMY, &"building.field",
+		enemy_farm.global_position + Vector3(2.0, 0.0, 0.0), true))
+	var dune_rate: float = 0.35 * 1.15
+	var aurelith_rate: float = 0.35
+	assert_almost_eq(dune.get_player_food_income_per_second(PLAYER), dune_rate, 0.0001)
+	assert_almost_eq(dune.get_player_food_income_per_second(ENEMY), aurelith_rate, 0.0001)
 	_zero_resources(dune, PLAYER)
 	_zero_resources(dune, ENEMY)
 	_simulate(dune, 20.0, 1.0)
 	var dune_food: int = int(dune.get_player_resources(PLAYER)["food"])
 	var aurelith_food: int = int(dune.get_player_resources(ENEMY)["food"])
-	assert_true(dune_food == 13 or dune_food == 14, "Dunescar 0.69/s * 20s = 13.8 food, got %d" % dune_food)
-	assert_true(aurelith_food == 11 or aurelith_food == 12, "Aurelith 0.6/s * 20s = 12 food, got %d" % aurelith_food)
+	assert_true(dune_food == int(floor(dune_rate * 20.0)) or dune_food == int(ceilf(dune_rate * 20.0)), "Dunescar active Farm rate x 20 s, got %d" % dune_food)
+	assert_true(aurelith_food == 6 or aurelith_food == 7, "Aurelith active Farm rate x 20 s, got %d" % aurelith_food)
 	assert_greater(float(dune_food), float(aurelith_food), "Dunescar +15% food income out-earns Aurelith")
-	# Unique building income: Caravanserai 0.4 gold/s.
+	# Unique building income: Caravanserai 0.3 gold/s, needs a trade network.
 	var caravan_world: SkirmishWorld = await _create_world({PLAYER: &"nation.dunescar"})
-	assert_almost_eq(caravan_world.get_building_income_gold_per_second(&"building.caravanserai"), 0.4, 0.0001)
+	assert_almost_eq(caravan_world.get_building_income_gold_per_second(&"building.caravanserai"), 0.3, 0.0001)
 	var caravanserai: BuildingEntity = caravan_world._spawn_building(
 		PLAYER, &"building.caravanserai", _town_center(caravan_world, PLAYER).global_position + Vector3(5.0, 0.0, 0.0), true
 	) as BuildingEntity
 	assert_not_null(caravanserai)
-	assert_almost_eq(caravan_world.get_player_gold_income_per_second(PLAYER), 0.4, 0.0001)
+	assert_almost_eq(caravan_world.get_player_gold_income_per_second(PLAYER), 0.0, 0.0001, "Caravanserai needs trade network")
+	var dune_trader_def: WorkerSpecializationDefinition = caravan_world.get_worker_specialization_definition(&"worker.trader")
+	var dune_trader: SkirmishUnitEntity = caravan_world._spawn_unit(
+		PLAYER, &"unit.worker", _town_center(caravan_world, PLAYER).global_position + Vector3(3.0, 0.0, 3.0)
+	) as SkirmishUnitEntity
+	assert_not_null(dune_trader)
+	assert_true(dune_trader.apply_specialization(dune_trader_def))
+	var caravan_rate: float = 0.3 * 1.1
+	assert_almost_eq(caravan_world.get_player_gold_income_per_second(PLAYER), caravan_rate, 0.0001)
 	_zero_resources(caravan_world, PLAYER)
 	_simulate(caravan_world, 12.0, 1.0)
-	assert_eq(int(caravan_world.get_player_resources(PLAYER)["gold"]), 4, "Caravanserai 0.4/s * 12s = 4 gold")
+	assert_eq(int(caravan_world.get_player_resources(PLAYER)["gold"]), int(floor(caravan_rate * 12.0)), "Caravanserai active rate x 12 s")
 
 
 func test_research_and_age_speed_modifiers() -> void:

@@ -17,12 +17,12 @@ const BONUS_LABELS: Dictionary = {
 	"lifesteal_fraction": "Lifesteal",
 }
 const BONUS_DETAILS: Dictionary = {
-	"gold_income_multiplier": "Scales all building gold income and trade gold for the bearer's player.",
+	"gold_income_multiplier": "Scales active building gold income and trade gold for the bearer's player only while a living hero carries this relic (relics drop on hero death).",
 	"move_speed_multiplier": "Scales movement speed for the bearer's living units.",
 	"armor_multiplier": "Divides incoming damage to the bearer's units by 1 plus the bonus.",
 	"building_health_multiplier": "Scales maximum health of the bearer's buildings, including existing ones.",
 	"hero_aura_radius_multiplier": "Scales the hero command aura radius that boosts nearby allied damage.",
-	"mana_per_second": "Adds passive mana income every second to the bearer's player.",
+	"mana_per_second": "Adds passive mana every second to the bearer's player only while a living hero carries this relic (relics drop on hero death).",
 	"ranged_range_bonus": "Adds flat metres to the hero aimed ranged attack range.",
 	"lifesteal_fraction": "Heals the bearer hero for this fraction of damage dealt to enemies.",
 }
@@ -176,6 +176,13 @@ static func build_relic(relic_id: StringName, target: Dictionary) -> Dictionary:
 			String(BONUS_LABELS.get(key, key.replace("_", " "))),
 			str(entry.get("text", "")),
 			String(BONUS_DETAILS.get(key, "Applied by the authoritative world simulation."))
+		))
+	var bonuses: Dictionary = relic.get_bonuses()
+	if bonuses.has("gold_income_multiplier") or bonuses.has("mana_per_second"):
+		effect_rows.append(_row(
+			"Passive condition",
+			"Living hero equipped",
+			PassiveIncomeRules.describe_condition(PassiveIncomeRules.KIND_HERO_RELIC)
 		))
 	sections.append(_section("effects", "RELIC EFFECTS", effect_rows))
 	var acquisition_text: String = (

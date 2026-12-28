@@ -252,7 +252,8 @@ static func _unit_extra_sections(definition: UnitDefinition, target: Dictionary)
 	if definition.movement_domain == &"naval":
 		stat_rows.append(_row("Movement domain", "Naval (water only)"))
 	if definition.trade_gold_per_second > 0.0:
-		stat_rows.append(_row("Trade income", "+%s gold /s" % InspectContentFormat.fmt(definition.trade_gold_per_second)))
+		stat_rows.append(_row("Trade income", "+%s gold /s" % InspectContentFormat.fmt(definition.trade_gold_per_second),
+			PassiveIncomeRules.describe_condition(definition.trade_income_condition)))
 	if definition.can_convert:
 		stat_rows.append(_row(
 			"Conversion",
@@ -475,10 +476,7 @@ static func _building_function_rows(definition: BuildingDefinition) -> Array[Dic
 		for raw_kind: StringName in definition.dropoff_kinds:
 			kinds.append(InspectContentFormat.humanize_tag(String(raw_kind)))
 		rows.append(_row("Drop-off kinds", ", ".join(kinds)))
-	if definition.income_food_per_second > 0.0:
-		rows.append(_row("Passive income", "+%s food /s" % InspectContentFormat.fmt(definition.income_food_per_second)))
-	if definition.income_gold_per_second > 0.0:
-		rows.append(_row("Passive income", "+%s gold /s" % InspectContentFormat.fmt(definition.income_gold_per_second)))
+	rows.append_array(InspectContentFormat.passive_income_function_rows(definition))
 	if definition.heal_per_second > 0.0:
 		rows.append(_row("Healing", "+%s HP /s to nearby allies" % InspectContentFormat.fmt(definition.heal_per_second)))
 	var train_names: Array[String] = []
@@ -500,7 +498,7 @@ static func _building_function_rows(definition: BuildingDefinition) -> Array[Dic
 		rows.append(_row(
 			"Field replant",
 			"%d wood · %s s" % [definition.field_renew_wood_cost, InspectContentFormat.fmt(definition.field_renew_seconds)],
-			"A depleted Field replenishes after the replant time once the wood cost is paid."
+			"Not a passive trickle: workers harvest the plot. A depleted Field replants only while its owner can afford the wood cost (condition: affordable wood); otherwise it waits."
 		))
 	if definition.is_gate:
 		rows.append(_row(

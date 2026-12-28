@@ -473,11 +473,11 @@ func test_world_economy_hooks_combine_with_drawbacks() -> void:
 	assert_not_null(market)
 	if market == null:
 		return
-	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.25, 0.0001)
+	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.0, 0.0001, "Market needs a trade network before paying")
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	assert_eq(world.request_specialize_worker(PLAYER, worker.entity_id, &"worker.trader"), {"ok": true, "reason": &"ok"})
-	# Trader: no gold-mining bonus, +10% passive gold income, +15% trade, -20% gathering/build.
-	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.25 * 1.1, 0.0001, "Trader gold income hook live")
+	# Trader: no gold-mining bonus, activates trade network, +10% passive gold income, +15% trade, -20% gathering/build.
+	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.25 * 1.1, 0.0001, "Trader activates network and gold income hook live")
 	assert_almost_eq(worker.get_effective_gather_rate(&"gold"), 0.8 * 0.8, 0.0001, "Trader mines gold 20% slower")
 	assert_almost_eq(worker.get_effective_gather_rate(&"wood"), 0.64, 0.0001, "Trader drawback")
 	assert_almost_eq(worker.get_effective_build_power(), 0.8, 0.0001, "Trader build drawback")

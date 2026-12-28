@@ -257,6 +257,11 @@ func test_resources_gathered_tracks_worker_farm_trade_and_excludes_grants() -> v
 		farm = world._spawn_building(PLAYER, &"building.farm", spot, true)
 	assert_not_null(farm, "completed farm spawned")
 	if farm != null:
+		# Passive farm food requires an own completed Field inside its 8 m aura.
+		var field: BuildingEntity = world._spawn_building(
+			PLAYER, &"building.field", farm.global_position + Vector3(2.0, 0.0, 0.0), true
+		) as BuildingEntity
+		assert_not_null(field, "farm aura Field spawned")
 		var food_before: int = int(world.get_player_resources(PLAYER)["food"])
 		_advance(world, 6.0)
 		var food_delta: int = int(world.get_player_resources(PLAYER)["food"]) - food_before

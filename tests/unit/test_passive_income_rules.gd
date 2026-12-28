@@ -777,6 +777,22 @@ func test_formatting_copy_and_hud_tooltip_passive_lines() -> void:
 	assert_eq(food_lines.size(), 1)
 	assert_true(food_lines[0].contains("Farm"))
 	assert_true(food_lines[0].contains("+0.35 food/s"))
+	# Unowned sites and inactive relic rows are hidden from HUD passive lines.
+	var unowned_site: Dictionary = _snapshot([], [], {}, [_site_entry(0, 1, false, true, {"wood": 20}, 10.0)])
+	assert_true(PassiveIncomeRules.format_hud_passive_lines(unowned_site, PassiveIncomeRules.RESOURCE_WOOD).is_empty(), "unowned site hidden in HUD lines")
+	var contested_site: Dictionary = _snapshot([], [], {}, [_site_entry(1, 1, true, true, {"wood": 20}, 10.0)])
+	var contested_lines: Array[String] = PassiveIncomeRules.format_hud_passive_lines(contested_site, PassiveIncomeRules.RESOURCE_WOOD)
+	assert_eq(contested_lines.size(), 1, "owned contested site stays visible")
+	assert_true(contested_lines[0].contains("inactive"))
+	assert_true(contested_lines[0].contains("Site is contested"))
+	var inactive_relic_gold: Array[String] = PassiveIncomeRules.format_hud_passive_lines(
+		_snapshot([], [], {"alive": false, "equipped_relic_ids": [&"relic.sunstone"]}, [], [{
+			"relic_id": &"relic.sunstone", "display_name": "Sunstone",
+			"resource_kind": PassiveIncomeRules.RESOURCE_GOLD, "base_rate": 0.0,
+			"modifier_bonus": 0.1, "bonus_key": "gold_income_multiplier",
+		}]), PassiveIncomeRules.RESOURCE_GOLD
+	)
+	assert_true(inactive_relic_gold.is_empty(), "inactive relic row hidden in HUD lines")
 	var legacy_tip: String = ResourceHudRates.format_tooltip(
 		&"food", 90.0, ResourceHudRates.empty_worker_counts()
 	)

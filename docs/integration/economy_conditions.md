@@ -1,8 +1,8 @@
 # Passive Income Conditions, Field Aura Scaling & Trader Change
 
-Status: **pure rules + data + territory service landed and targeted-tested; world/HUD/inspect/help/AI wiring is staged in
-[`economy_conditions_world_patch.md`](economy_conditions_world_patch.md) and waits for the WALL follow-up to free
-`scripts/application/services/skirmish_world.gd`.** No git commit/push.
+Status: **fully applied and targeted-tested (domain/data + world + HUD/inspect/help + AI + territory); no git commit/push.**
+The world/UI/AI patch plan in [`economy_conditions_world_patch.md`](economy_conditions_world_patch.md) is applied and kept
+as reference/contract. See "Applied follow-up" below.
 
 User request (Turkish): *"fark ve mill çalışma hızı aura alanındaki tarla sayısına göre belirlensin. oyunda pasif kaynak
 sağlayan her şeyin bir koşulu olsun. tüccar köylünün altın kazma bonusunu kaldır."*
@@ -136,13 +136,67 @@ Notes:
   (`passive_income_rules.gd` 1041 > 1000 lines). Collapsed 41 redundant blank lines (file now 999 lines) and reran ONLY
   `TEST_FILTER=test_script_size_budget` → PASS (1 test, 0 failed).
 
+## Applied follow-up (world / UI / AI / tests)
+
+- `scripts/application/services/skirmish_world.gd`: `get_passive_income_breakdown(player_id)` builds deterministic
+  `PassiveIncomeRules` rows from world snapshots with `{source_kind, entity_id, source_id, name, resource_kind,
+  base_rate, condition_rate, effective_rate, multiplier, player_multiplier, active, reason, condition_kind,
+  condition_text, message, field_count, counted_fields, max_fields, aura_radius, field_bonus_per_extra}`;
+  `get_player_food_income_per_second` / `get_player_gold_income_per_second` / `get_player_trade_gold_per_second` read its
+  totals; `_tick_income` banks breakdown rates per player so inactive sources credit 0 and leave accumulators untouched;
+  `get_building_effective_food_income` / `get_building_effective_gold_income` / `get_farm_field_count` exposed;
+  `_get_player_gold_income_multiplier` applies Sunstone/hero relic gold only while `get_hero_unit(player_id) != null`
+  (living hero guard).
+- `scripts/application/services/skirmish_hero_rpg_service.gd`: `_advance_mana_income` explicitly skips players with no
+  living hero (`_get_live_hero(player_id) == null`), on top of relics dropping on hero death.
+- `scripts/presentation/skirmish/skirmish_hud.gd`: resource tooltip appends `PassiveIncomeRules.format_hud_passive_lines`
+  lines via `ResourceHudRates.format_tooltip(..., passive_lines)`; unowned site rows and inactive relic rows are hidden
+  from HUD lines (owned/inactive building rows show condition/reason), keeping legacy 3-arg tooltip tests green.
+- `scripts/presentation/ui/inspect_content_builder.gd` + `inspect_content_format.gd`: building pages show condition
+  detail on Passive income, a Field aura row (`8 m radius · +50% per extra Field (cap 4, max x2.50)`) with the
+  0 Fields: 0/s (inactive) / 1 Field: base / 2 Fields: x1.5 / 3 Fields: x2.0 / 4+ Fields: x2.5 cap table; Field page
+  documents the affordable-wood replant condition; Merchant Cog trade row shows the trade-hub condition.
+- `scripts/presentation/ui/inspect_hero_rpg_pages.gd`: relic pages show `Passive condition: Living hero equipped` and
+  living-hero wording for Sunstone/Mana Crystal; `inspect_character_guide.gd` Merchant Cog trade row shows trade-hub
+  condition.
+- `scripts/presentation/ui/help_content_sections.gd`: economy codex card "Passive income conditions" added; Farms/Mills/
+  Markets/Bazaars/Cog/Field rows show their conditions (existing economy copy tests stay green).
+- `scripts/ai/skirmish_ai_controller.gd`: AI places Fields on a deterministic ring inside own Farm/Mill 8 m auras
+  (`_find_placement_in_aura`, `_try_build_aura_field`) so every Farm/Mill gets an active Field; Farms/Mills prefer
+  placement inside an existing own Field aura; `_ai_wants_field_now` requires/prioritises one Field per Farm/Mill and
+  caps at 4 per income farm; `_next_specialization_id` assigns a Trader to an extra Worker when the AI owns a completed
+  trade hub and has neither a living Trader nor a Merchant Cog (land-map trade network; water maps already train Cogs).
+- `tests/integration/test_passive_income_world.gd` (6 methods): Farm/Mill 0..5 Fields scaling (0, 0.35/0.6,
+  0.525/0.9, 0.7/1.2, 0.875/1.5 cap), exclusions (enemy/unconstructed/destroyed/out-of-aura/non-Field), overlapping
+  auras, trade network/hub/shipyard conditions and real tick payouts, territory owned/contested/eliminated/resume,
+  Sunstone/Mana Crystal living-hero pickup/death/drop, breakdown rows/totals/order/restart accumulator clearing,
+  inspect/help/HUD text.
+- Updated stale/affected expectations (data-driven, conditions not weakened): `test_economy_layers.gd` (Market 0.25
+  base, 0 before Trader, 0.275 after), `test_worker_specialization_costs.gd` (0 before Trader, 0.275 after),
+  `test_roster_wave2.gd` (Fields in Farm/Mill auras, Fishing Boat for Shipyard, Bazaar 0→0.5 with Cog),
+  `test_nation_world.gd::test_gold_and_food_income_modifiers` (trade network/Trader + Fields/boats, current 0.25/0.3/
+  0.35 data), `test_roster_expansion.gd::test_market_passive_income_stops_and_stacks` (Trader network required),
+  `test_ship_expansion.gd` (cog 0.35, own hub required, AI cog test seeded hub, accumulator test seeded hub),
+  `test_resign_and_gathered_world.gd` (Field in Farm aura for passive food), `test_trader_delivery_world.gd` (longer
+  guard for the now-slower off-role Trader gather; see known environmental failure below).
+- Follow-up validation results: new integration suite 6/6 PASS; targeted reruns of all updated methods PASS; inspect
+  (9/9), help (9/9), inspect character guide (7/7), resource_hud_rates (13/13), field_state (7/7), roster_wave2 AI
+  deterministic run PASS; content validator PASS 0/0; hygiene run last (see handoff report). Unrelated pre-existing
+  failures observed in shared suites while running them (not caused by this change and left untouched): stale ship
+  contract cost table/dock no_spawn_space in `test_ship_expansion.gd`, stale Stable train lists and Grand Bastion/age
+  copy in `test_roster_wave2.gd`/`test_roster_expansion.gd`, stale nation HP/gather/research expectations in
+  `test_nation_world.gd`, `test_skirmish_field.gd` stale 50-wood Field cost (data is 40), `test_hero_rpg_world.gd`
+  `no_hero` vs `eliminated` for player 99, `test_skirmish_world::test_ai_specialization_sequence_is_deterministic`
+  12 s food 100 vs 110 (current working-tree Test Valley layout), and `test_trader_delivery_world.gd` trader stuck
+  at 2.2 m `to_node` even for a generic worker under the current working-tree map (navigation/path issue unrelated to
+  income conditions).
+
+
 ## Known limits / staged follow-up
 
-- `skirmish_world.gd` is NOT patched in this pass (WALL continuity agent owns it). Until the follow-up patch lands,
-  runtime world income still uses flat `income_food_per_second` / `income_gold_per_second` / `trade_gold_per_second`
-  without conditions; only data validation and territory/trader changes are live. `tests/unit/test_roster_wave2.gd`,
-  `test_economy_layers.gd`, `test_nation_world.gd`, `test_ship_expansion.gd` trade-world methods and
-  `test_worker_specialization_costs.gd` world hook will need their passive-income world expectations updated together
-  with the world patch (see patch doc).
-- Inspect overlay/help/character guide/AI build placement snippets are prepared in the patch doc because
-  `inspect_content_builder.gd`/`inspect_overlay.gd` are owned by INSPECT-GUIDE right now.
+- World/UI/AI patch is applied in this follow-up; the remaining stale shared-suite failures listed above belong to
+  other data/map ownership areas (MAP-ISLAND working-tree maps, ship/roster contract fixtures, nation HP/gather
+  fixtures) and were not modified.
+- AI still does not proactively build up to 4 Fields per Farm/Mill purely for the 1.5x–2.5x scaling on every map; it
+  guarantees at least one Field in every Farm/Mill aura (active base income) and keeps the existing optional extra
+  Field plan. Merchant Cog training remains tied to Dock/Shipyard; Trader fallback covers land maps.

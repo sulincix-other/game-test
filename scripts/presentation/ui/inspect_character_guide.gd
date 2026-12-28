@@ -237,7 +237,7 @@ static func _append_military_actions(
 	if definition.trade_gold_per_second > 0.0:
 		rows.append(InspectGuideFormat.row(
 			"Trade income", "+%s gold /s while alive" % InspectGuideFormat.fmt(definition.trade_gold_per_second),
-			"Passive gold income added to the owner economy for every living Merchant Cog; no trade route order is needed."
+			"Passive gold income for every living Merchant Cog, paid only while its owner has a completed Market, Bazaar or Caravanserai; no trade route order is needed. " + PassiveIncomeRules.describe_condition(definition.trade_income_condition)
 		))
 		chips.append("Trade Income")
 		has_special = true
