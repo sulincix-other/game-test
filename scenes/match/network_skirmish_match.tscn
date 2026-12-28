@@ -1,10 +1,11 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scripts/presentation/match/network_skirmish_match.gd" id="1_net_match"]
 [ext_resource type="Script" path="res://scripts/presentation/camera/rts_camera_controller.gd" id="3_camera_rig"]
 [ext_resource type="Script" path="res://scripts/presentation/selection/world_picker.gd" id="4_world_picker"]
 [ext_resource type="Script" path="res://scripts/networking/dedicated/dedicated_server_bridge.gd" id="5_bridge"]
 [ext_resource type="Script" path="res://scripts/presentation/effects/atmosphere_director.gd" id="6_atmosphere"]
+[ext_resource type="PackedScene" path="res://scenes/ui/skirmish_hud.tscn" id="7_hud"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_net"]
 sky_top_color = Color(0.15, 0.34, 0.72, 1)
@@ -85,3 +86,6 @@ script = ExtResource("4_world_picker")
 
 [node name="Bridge" type="Node" parent="."]
 script = ExtResource("5_bridge")
+
+[node name="SkirmishHud" parent="." instance=ExtResource("7_hud")]
+unique_name_in_owner = true

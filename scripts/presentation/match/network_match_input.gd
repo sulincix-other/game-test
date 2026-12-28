@@ -162,6 +162,82 @@ func _apply_selection() -> void:
 	selection_changed.emit(_selection.duplicate(), _livestock_selection.duplicate())
 
 
+# --- Idle workers + focus (shared SkirmishHud hooks) ---------------------------
+
+## Own mirrored workers currently idle, sorted by entity id (read-only mirror).
+func get_idle_worker_ids() -> Array[int]:
+	var ids: Array[int] = []
+	if _mirror == null:
+		return ids
+	for entry: Dictionary in _mirror.get_entities():
+		if int(entry.get("owner", 0)) != _local_slot():
+			continue
+		if StringName(String(entry.get("kind", &""))) != &"unit":
+			continue
+		if String(entry.get("def_id", "")) != "unit.worker":
+			continue
+		if StringName(String(entry.get("state", &"idle"))) != &"idle":
+			continue
+		ids.append(int(entry.get("id", 0)))
+	ids.sort()
+	return ids
+
+
+func get_idle_worker_count() -> int:
+	return get_idle_worker_ids().size()
+
+
+## Selects the next idle own worker (cycles through the idle list).
+func select_next_idle_worker() -> bool:
+	var idle: Array[int] = get_idle_worker_ids()
+	if idle.is_empty():
+		return false
+	var start_index: int = 0
+	if _selection.size() == 1 and idle.has(int(_selection[0])):
+		start_index = (idle.find(int(_selection[0])) + 1) % idle.size()
+	select_ids([idle[start_index]], false)
+	return true
+
+
+## Selects every idle own worker.
+func select_all_idle_workers() -> bool:
+	var idle: Array[int] = get_idle_worker_ids()
+	if idle.is_empty():
+		return false
+	select_ids(idle, true)
+	return true
+
+
+## Local seat id for shared HUD/minimap ownership queries.
+func get_local_owner_id() -> int:
+	return _local_slot()
+
+
+func _local_slot() -> int:
+	return _mirror.get_local_slot() if _mirror != null else 0
+
+
+## Minimap selection hooks: is [param entity] (wrapper or id) selected?
+func has_entity(entity: Variant) -> bool:
+	var entity_id: int = 0
+	if typeof(entity) == TYPE_INT or typeof(entity) == TYPE_FLOAT:
+		entity_id = int(entity)
+	elif entity != null and typeof(entity) == TYPE_OBJECT and is_instance_valid(entity):
+		var raw: Variant = entity.get("entity_id")
+		if raw != null:
+			entity_id = int(raw)
+	if entity_id <= 0:
+		return false
+	return _selection.has(entity_id) or _livestock_selection.has(entity_id)
+
+
+## Own selected unit ids for [param player_id] (minimap right-click orders).
+func get_owned_unit_ids(player_id: int) -> Array[int]:
+	if player_id <= 0 or player_id != _local_slot():
+		return []
+	return _own_unit_ids()
+
+
 func get_drag_rect() -> Rect2:
 	return Rect2(_drag_start, _drag_current - _drag_start).abs()
 
@@ -249,6 +325,10 @@ func issue_set_rally(position: Vector3) -> int:
 
 func issue_clear_rally() -> int:
 	return _send(NetworkMatchIntents.build_clear_rally(_own_building_ids()))
+
+
+func issue_drill(worker_entity_id: int, building_entity_id: int, unit_id: StringName) -> int:
+	return _send(NetworkMatchIntents.build_drill_worker(worker_entity_id, building_entity_id, unit_id))
 
 
 func issue_hero_skill(ability_id: StringName, target_position: Vector3 = Vector3.ZERO) -> int:
@@ -343,6 +423,11 @@ func _first_own_hero_id() -> int:
 	return 0
 
 
+## Own selected worker ids usable for placement (public helper for HUD glue).
+func get_placement_worker_ids() -> Array[int]:
+	return _placement_worker_ids()
+
+
 func _placement_worker_ids() -> Array[int]:
 	var workers: Array[int] = _own_worker_ids()
 	if not workers.is_empty():
@@ -383,6 +468,17 @@ func get_ghost_position() -> Vector3:
 
 func get_wall_points() -> Array[Vector3]:
 	return _wall_points.duplicate()
+
+
+## Advisory placement failure reason (&"ok" / &"out_of_bounds" / &"water" / &"too_far").
+func get_placement_reason() -> StringName:
+	return _placement_reason
+
+
+## Focuses the camera on the current selection (HUD Focus button / F key).
+func focus_selection() -> bool:
+	_focus_selection()
+	return not _selection.is_empty()
 
 
 ## Enters ghost placement mode for [param building_id] (requires own workers).

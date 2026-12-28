@@ -757,7 +757,7 @@ func _on_result_enter() -> void:
 	var error: Error = _client.request_rematch_ready()
 	if error == OK:
 		_rematch_requested_local = true
-		_hud.set_result_prompt("Ready for rematch - waiting for opponent")
+		_hud.set_result_prompt("Ready for rematch — waiting for opponent")
 		_hud.show_feedback("Rematch ready - waiting for opponent.", false)
 	else:
 		_hud.show_feedback("Could not ready for a rematch.", true)

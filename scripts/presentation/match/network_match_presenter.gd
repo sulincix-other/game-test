@@ -33,6 +33,7 @@ var _site_views: Dictionary = {}
 var _selected_ids: Dictionary = {}
 var _selected_livestock: Dictionary = {}
 var _render_positions: Dictionary = {}
+var _snapshot_yaws: Dictionary = {}
 var _hover_id: int = 0
 
 
@@ -92,7 +93,10 @@ func _room_map_signature() -> String:
 	var roster: MatchRoster = _mirror.get_roster()
 	if roster == null:
 		return ""
-	return "%s|%d|%d" % [String(roster.size_id), roster.seed, maxi(roster.get_player_count(), 2)]
+	return "%s|%d|%d|%s" % [
+		String(roster.size_id), roster.seed, maxi(roster.get_player_count(), 2),
+		_mirror.get_option_string("map_type_id", "mainland"),
+	]
 
 
 func _bind_camera_and_void() -> void:
@@ -110,11 +114,10 @@ func _bind_camera_and_void() -> void:
 
 
 ## Generates the same map definition the authoritative server builds:
-## [method MapGenerator.generate_for_match] with the room seed, size preset and
-## active player count (server ignores any unsupported map-type setting, so the
-## client must use the default archetype too). Only computes the definition
-## (no scene rebuild) so callers on a live ENet connection can spread the work
-## across frames and keep polling the transport.
+## [method MapGenerator.generate_for_match] with the room seed, size preset,
+## active player count and validated map_type_id option. Only computes the
+## definition (no scene rebuild) so callers on a live ENet connection can
+## spread the work across frames and keep polling the transport.
 func prepare_map_definition() -> MapDefinition:
 	if _map == null or _mirror == null:
 		return null
@@ -122,7 +125,10 @@ func prepare_map_definition() -> MapDefinition:
 	var seed_value: int = roster.seed if roster != null else 0
 	var size_id: StringName = roster.size_id if roster != null else &"duel"
 	var player_count: int = maxi(roster.get_player_count() if roster != null else 2, 2)
-	_map_definition = MapGenerator.generate_for_match(seed_value, size_id, player_count, _map.definition)
+	var map_type_id: StringName = StringName(_mirror.get_option_string("map_type_id", "mainland"))
+	_map_definition = MapGenerator.generate_for_match(
+		seed_value, size_id, player_count, _map.definition, map_type_id
+	)
 	return _map_definition
 
 
@@ -194,6 +200,10 @@ func sync_from_mirror() -> void:
 			_view_position(view, entry, true)
 		view.apply_visual_state(entry, allied, own)
 		view.set_selected(_selected_ids.has(entity_id))
+		var snap_yaw: float = float(entry.get("yaw", 0.0))
+		_snapshot_yaws[entity_id] = snap_yaw
+		if view.view_kind == &"building":
+			view.face_yaw(snap_yaw, 0.0, true)
 	# Any view whose entity vanished (fog, death, removal) is freed.
 	for raw_id: Variant in _views.keys():
 		var stale_id: int = int(raw_id)
@@ -202,6 +212,7 @@ func sync_from_mirror() -> void:
 		var stale_view: NetworkEntityView = _views[raw_id] as NetworkEntityView
 		_views.erase(raw_id)
 		_render_positions.erase(stale_id)
+		_snapshot_yaws.erase(stale_id)
 		if stale_view != null and is_instance_valid(stale_view):
 			stale_view.queue_free()
 	_sync_resources()
@@ -307,6 +318,13 @@ func advance(delta: float) -> void:
 				view.face_yaw(desired_yaw, delta, true)
 			else:
 				view.face_yaw(desired_yaw, delta, false)
+		elif view.view_kind != &"building":
+			# Stationary entities keep the authoritative snapshot yaw.
+			var snap_yaw: float = float(_snapshot_yaws.get(entity_id, 0.0))
+			if not view.has_facing():
+				view.face_yaw(snap_yaw, delta, true)
+			else:
+				view.face_yaw(snap_yaw, delta, false)
 		view.position = target
 		_render_positions[entity_id] = target
 	if _hover_id > 0:
@@ -345,6 +363,7 @@ func clear_views() -> void:
 			marker.queue_free()
 	_site_views.clear()
 	_render_positions.clear()
+	_snapshot_yaws.clear()
 	_selected_ids.clear()
 	_selected_livestock.clear()
 	_hover_id = 0

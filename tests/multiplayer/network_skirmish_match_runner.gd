@@ -7,9 +7,10 @@ extends SceneTree
 ## (adopting the persistent ENet peer, exactly like SkirmishLobby's handoff):
 ##   alpha - hosts room-1, configures four seats/seed 4242/two teams/fog on/
 ##           heroes on/territory on/AI slot 3/closed slot 4, readies; in the
-##           scene selects its worker, moves/gathers, trains via the HUD command
-##           card, mounts the hero, checks interpolation + frame budget, waits
-##           through beta's reconnect pause/resume and receives the forfeit win.
+##           scene selects its worker, moves/gathers, trains via the SHARED
+##           SkirmishHud, mounts the hero, checks interpolation + frame budget,
+##           waits through beta's reconnect pause/resume and receives the
+##           forfeit win on the shared rich result overlay.
 ##   beta  - joins slot 2, readies; in the scene verifies fog-hidden enemy
 ##           absence, forged/duplicate/out-of-rate rejections, reconnect+resume
 ##           snapshot streaming, then forfeits/leaves.
@@ -39,6 +40,7 @@ var _chat_seen: Array[String] = []
 var _match_started: int = 0
 var _saw_owner_one: bool = false
 var _results: Array[Dictionary] = []
+var _bridge_errors: Array[String] = []
 
 
 func _initialize() -> void:
@@ -272,6 +274,9 @@ func _start_match_scene() -> void:
 		_pause_events.append(bool(pause_state.get("paused", false)))
 	)
 	_match.result_shown.connect(func(winner: int) -> void: _results.append({"winner": winner}))
+	_match.get_bridge().error_received.connect(func(code: StringName, message: String) -> void:
+		_bridge_errors.append("%s:%s" % [String(code), message])
+	)
 	_match.get_bridge().chat_entries_received.connect(func(entries: Array) -> void:
 		for raw: Variant in entries:
 			if raw is Dictionary and StringName(String((raw as Dictionary).get("channel", &""))) == &"global":
@@ -406,8 +411,8 @@ func _run_scene_alpha() -> void:
 		return
 	var presenter: NetworkMatchPresenter = _match.get_presenter()
 	var input: NetworkMatchInput = _match.get_input()
-	var hud: NetworkMatchHud = _match.get_hud()
-	var commands_card: NetworkMatchCommands = hud.get_commands()
+	var hud: SkirmishHud = _match.get_hud()
+	_check(hud is SkirmishHud, "alpha scene exposes the shared single-player SkirmishHud")
 	var definition: MapDefinition = presenter.get_map_definition()
 	_check(definition != null and definition.map_size_id == &"four", "alpha map rebuilt as four-seat map")
 	_check(definition != null and definition.player_capacity == 4, "alpha map capacity 4")
@@ -417,8 +422,14 @@ func _run_scene_alpha() -> void:
 	var resources_ok: bool = await _wait_until(func() -> bool:
 		return _mirror().get_resource_count() > 0 and presenter.get_resource_view_count() == _mirror().get_resource_count(), 8000)
 	_check(resources_ok, "alpha explored resource nodes streamed and rendered")
-	_check(hud.get_top_bar_text().contains("wood=%d" % int(_mirror().get_player_state(1).get("wood", -1))), "alpha HUD top bar matches wallet")
-	_check(hud.get_sites_text().contains("Site."), "alpha territory panel lists capture sites (text='%s')" % hud.get_sites_text())
+	var alpha_wallet: Dictionary = _mirror().get_player_state(1)
+	var alpha_wood_text: String = str(int(alpha_wallet.get("wood", -1)))
+	_check(hud.get_column_value_text(&"wood") == alpha_wood_text, "alpha HUD wood column matches wallet (hud='%s' wallet='%s')" % [hud.get_column_value_text(&"wood"), alpha_wood_text])
+	_check(hud.get_resource_text().contains("Wood %s" % alpha_wood_text), "alpha shared HUD resource text matches wallet (text='%s')" % hud.get_resource_text())
+	_check(hud.is_territory_hud_visible(), "alpha shared territory panel is visible")
+	var alpha_territory: Dictionary = hud.get_territory_view()
+	_check((alpha_territory.get("sites", []) as Array).size() >= 1, "alpha territory panel lists capture sites")
+	_check(hud.get_objective_text().length() > 0, "alpha shared HUD objective strip populated")
 	var initial_workers: Array = _initial_worker_ids(1)
 	_check(initial_workers.size() >= 1, "alpha has starting worker entities")
 	var worker: Dictionary = _find_entity(1, &"unit", &"unit.worker")
@@ -431,11 +442,14 @@ func _run_scene_alpha() -> void:
 	# --- Move + gather through the input controller (contextual right-click).
 	input.select_ids([worker_id])
 	await process_frame
-	_check(hud.get_selection_title_text() == "Worker", "alpha selection card shows Worker")
+	_check(hud.get_selection_title() == "Worker", "alpha shared HUD selection card shows Worker")
 	var worker_pos := Vector3(float(worker["x"]), 0.0, float(worker["z"]))
 	var move_dest: Vector3 = worker_pos + Vector3(2.4, 0.0, 1.4)
 	var move_req: int = input.handle_right_click_target(NetworkMatchIntents.describe_ground_target(move_dest))
-	_check(move_req > 0, "alpha move intent accepted locally")
+	_check(move_req > 0, "alpha move intent accepted locally (req=%d enabled=%s can=%s paused=%s sel=%s worker_empty=%s)" % [
+		move_req, str(input.is_input_enabled()), str(_scene_skirmish.can_issue_commands()),
+		str(_scene_skirmish.is_paused()), str(input.get_selection()), str(_mirror().get_entity(worker_id).is_empty()),
+	])
 	var moved: bool = await _wait_until(func() -> bool:
 		var entry: Dictionary = _mirror().get_entity(worker_id)
 		if entry.is_empty():
@@ -454,15 +468,18 @@ func _run_scene_alpha() -> void:
 			return Vector2(float(entry.get("x", 0.0)) - worker_pos.x, float(entry.get("z", 0.0)) - worker_pos.z).length() > 0.35
 		moved = await _wait_until(moved_again, 7000)
 	_check(moved, "alpha worker moved through snapshot stream")
-	await process_frame
+	# The view samples the mirror buffer in its own _process; give it a frame or
+	# two to catch up with a snapshot that arrived just before this check.
+	var view_followed: bool = await _wait_until(func() -> bool:
+		var v: NetworkEntityView = presenter.get_view(worker_id)
+		if v == null:
+			return false
+		var gap: float = v.position.distance_to(_mirror().sample_position(worker_id))
+		return gap < 0.75 and v.position.distance_to(worker_pos) > 0.04, 1500)
 	var view: NetworkEntityView = presenter.get_view(worker_id)
-	# The view samples the mirror buffer in _process; a snapshot polled after that
-	# frame's _process can move the mirror's render clock by up to one 0.1 s
-	# snapshot step before the view re-samples, so allow that one-step tolerance
-	# and require the view to have left the spawn point along the move.
 	var view_gap: float = view.position.distance_to(_mirror().sample_position(worker_id)) if view != null else INF
 	var view_travel: float = view.position.distance_to(worker_pos) if view != null else 0.0
-	_check(view != null and view_gap < 0.75 and view_travel > 0.04, "alpha entity view follows interpolated mirror position (gap=%.3f travel=%.3f)" % [view_gap, view_travel])
+	_check(view_followed and view != null and view_gap < 0.75 and view_travel > 0.04, "alpha entity view follows interpolated mirror position (gap=%.3f travel=%.3f)" % [view_gap, view_travel])
 	_check(view != null and view.has_facing(), "moving alpha view faces its heading")
 	_check(input.is_input_enabled(), "alpha input enabled while live")
 	var gather_node: Dictionary = _nearest_resource_node(worker_pos, [&"tree", &"wood", &"berry"] as Array[StringName])
@@ -477,17 +494,24 @@ func _run_scene_alpha() -> void:
 			var entry: Dictionary = _mirror().get_entity(worker_id)
 			return not entry.is_empty() and (entry.get("state", &"idle") as StringName) != &"idle", 6000)
 		_check(gathering, "gather intent applied to worker task in snapshots")
-	# --- Train a worker from the HUD command card (before beta's reconnect pause).
+	# --- Train a worker from the shared HUD train tab (before beta's reconnect pause).
 	input.select_ids([tc_id])
 	await process_frame
-	_check(hud.get_selection_title_text() == "Town Center", "alpha selection card shows Town Center")
-	_check(commands_card.find_button(&"train", &"unit.worker") != null, "alpha train button present")
-	_check(commands_card.invoke(&"train", &"unit.worker"), "alpha train button sends intent")
-	# --- Hero mount toggle from the HUD command card.
+	_check(hud.get_selection_title() == "Town Center", "alpha shared HUD selection card shows Town Center")
+	hud.select_command_tab(&"train")
+	await process_frame
+	_check(hud.get_train_button(&"unit.worker") != null, "alpha shared HUD train tile for Worker present")
+	_check(hud.press_train_button(&"unit.worker"), "alpha shared HUD train tile sends intent")
+	# --- Hero mount toggle from the shared HUD hero tab.
 	input.select_ids([hero_id])
 	await process_frame
-	_check(commands_card.find_button(&"hero_mount", &"mount") != null, "alpha hero command present")
-	_check(commands_card.invoke(&"hero_mount", &"mount"), "alpha hero mount button sends intent")
+	hud.select_command_tab(&"hero")
+	await process_frame
+	var warhorse_tile_id: String = "hero_skill:ability.warhorse"
+	var warhorse_button: Button = hud.get_tile_button(warhorse_tile_id)
+	_check(warhorse_button != null and not warhorse_button.disabled, "alpha shared HUD hero Warhorse tile present")
+	if warhorse_button != null:
+		warhorse_button.pressed.emit()
 	var mounted: bool = await _wait_until(func() -> bool:
 		return _event_count(&"hero_mount_changed", 1) >= 1 and _match.is_hero_mounted(1), 6000)
 	_check(mounted, "hero_mount_changed event received by alpha")
@@ -539,14 +563,18 @@ func _run_scene_alpha() -> void:
 	if not finished_ok:
 		return
 	_check(int(_results[0]["winner"]) == 1, "alpha wins by forfeit as slot 1")
-	_check(hud.get_result_title_text() == "VICTORY", "alpha result title is VICTORY")
-	var rows_text: String = hud.get_result_rows_text()
-	_check(rows_text.contains("Alpha") and rows_text.contains("Beta") and rows_text.contains("AI 3"), "alpha result rows list all seats")
-	_check(hud.get_result_subtitle_text().contains("Alpha wins for Team A"), "alpha result subtitle")
+	_check(hud.get_result_title() == "VICTORY", "alpha shared result title is VICTORY")
+	_check(hud.is_result_rich(), "alpha shared rich result panel is shown")
+	var alpha_details: MatchResultPanel = hud.get_result_details_panel()
+	_check(alpha_details != null and alpha_details.get_winner_text().contains("You") and alpha_details.get_winner_text().contains("Team 1"), "alpha result winner line names You / Team 1")
+	_check(hud.get_result_message().length() > 0, "alpha result message populated (message='%s')" % hud.get_result_message())
+	_check(hud.get_result_reason_text().length() > 0, "alpha result reason line populated (reason='%s')" % hud.get_result_reason_text())
+	_check(hud.get_result_stats().size() > 0, "alpha result stat rows populated")
 	_check(_match.is_match_over() and not _match.is_session_active(), "alpha scene marked match over")
 	_check(_match.request_rematch_ready(), "alpha can ready for a rematch from the result overlay")
-	_check(not _match.get_hud().get_rematch_button().disabled == false, "rematch button locks after ready")
-	print("MARKER alpha RESULT winner=1 team=1 title=%s" % hud.get_result_title_text())
+	await process_frame
+	_check(_match.get_hud().get_result_rematch_button() != null and _match.get_hud().get_result_rematch_button().disabled, "rematch button locks after ready")
+	print("MARKER alpha RESULT winner=1 team=1 title=%s" % hud.get_result_title())
 
 
 # --- Beta scene phase ----------------------------------------------------------
@@ -561,7 +589,8 @@ func _run_scene_beta() -> void:
 		return
 	var presenter: NetworkMatchPresenter = _match.get_presenter()
 	var input: NetworkMatchInput = _match.get_input()
-	var hud: NetworkMatchHud = _match.get_hud()
+	var hud: SkirmishHud = _match.get_hud()
+	_check(hud is SkirmishHud, "beta scene exposes the shared single-player SkirmishHud")
 	_check(presenter.get_map_definition() != null and presenter.get_map_definition().map_size_id == &"four", "beta map rebuilt as four-seat map")
 	await _wait_ms(700)
 	_check(_find_entity(1, &"building").is_empty() and _find_entity(1, &"unit").is_empty(), "fog hides slot-1 entities from beta mirror")
@@ -587,12 +616,14 @@ func _run_scene_beta() -> void:
 	_check(_scene_skirmish.get_next_request_id() == next_before, "rejected local intent consumes no request id")
 	# --- Forged raw RPC with player_id -> server error feedback.
 	var feedback_before: int = _feedback.size()
-	_match.get_bridge().rpc_id(DedicatedServerBridge.SERVER_PEER_ID, &"submit_skirmish_command", {
+	var raw_error: Error = _match.get_bridge().rpc_id(DedicatedServerBridge.SERVER_PEER_ID, &"submit_skirmish_command", {
 		"request_id": 900, "action": "stop", "entity_ids": [own_worker_id], "player_id": 1,
 	})
 	var forged_rejected: bool = await _wait_until(func() -> bool:
 		return _feedback.size() > feedback_before and bool((_feedback[_feedback.size() - 1] as Dictionary)["is_error"]), 4000)
-	_check(forged_rejected, "forged raw command rejected with error feedback")
+	_check(forged_rejected, "forged raw command rejected with error feedback (rpc_err=%d feedback=%s bridge_errors=%s last_feedback=%s)" % [
+		int(raw_error), str(_feedback.slice(maxi(0, feedback_before))), str(_bridge_errors), str(_scene_skirmish.get_last_feedback()),
+	])
 	if forged_rejected:
 		_check(String((_feedback[_feedback.size() - 1] as Dictionary)["message"]) == INVALID_COMMAND_TEXT, "forged command error message")
 	# --- Ownership forgery: valid-schema command against an allied AI building.
@@ -673,6 +704,9 @@ func _run_scene_beta() -> void:
 	# --- Forfeit (leave) mid-match: server awards the win to alpha, beta returns to lobby/terminal.
 	_check(_match.request_forfeit(), "beta forfeit request sent")
 	var left_overlay: bool = await _wait_until(func() -> bool: return hud.is_result_visible(), 7000)
-	_check(left_overlay, "beta shows room-left/terminal overlay after forfeiting")
+	_check(left_overlay, "beta shows the shared terminal result overlay after forfeiting")
 	if left_overlay:
-		print("MARKER beta LEFT title=%s" % hud.get_result_title_text())
+		await process_frame
+		_check(hud.get_result_title() == "DEFEAT", "beta terminal shared result title is DEFEAT")
+		_check(hud.get_result_rematch_button() != null and hud.get_result_rematch_button().disabled, "beta terminal rematch button is disabled")
+		print("MARKER beta LEFT title=%s" % hud.get_result_title())

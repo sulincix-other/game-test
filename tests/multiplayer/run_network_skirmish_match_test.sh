@@ -8,9 +8,9 @@
 # `scenes/match/network_skirmish_match.tscn` scene on the same ENet peer:
 #   alpha - hosts room-1 (four seats, seed 4242, two teams, fog on, heroes on,
 #           territory on, AI slot 3, closed slot 4), moves/gathers its worker,
-#           trains from the HUD command card, mounts its hero, verifies views +
+#           trains via the shared SkirmishHud, mounts its hero, verifies views +
 #           interpolation + chunk budget, observes beta's reconnect pause/resume
-#           and receives the forfeit victory overlay.
+#           and receives the forfeit victory on the shared rich result overlay.
 #   beta  - joins slot 2, verifies fog-hidden enemy absence, forged/duplicate/
 #           out-of-rate rejections, abrupt-disconnect reconnect + resume snapshot
 #           streaming, then forfeits/leaves.

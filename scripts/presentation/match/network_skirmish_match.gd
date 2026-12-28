@@ -3,30 +3,27 @@ extends Node3D
 ## Networked skirmish match scene (2-8 seats) driven by server snapshots.
 ##
 ## Root node is named `DedicatedServer` with a child `Bridge`
-## ([DedicatedServerBridge]) so RPCs match `/root/DedicatedServer/Bridge`.
-## The persistent ENet peer from the lobby/server browser is adopted and the
-## room context handed off through [DedicatedConnectionState] is restored:
-## [DedicatedRoomClient] owns transport/reconnect/pause and [SkirmishRoomClient]
-## owns the validated per-viewer snapshot mirror. Everything rendered here is
-## presentation-only: the local device never simulates gameplay, never predicts
-## outcomes and only sends validated command intents.
+## ([DedicatedServerBridge]) so RPCs match `/root/DedicatedServer/Bridge`, and a
+## `SkirmishHud` child instanced from the SAME `res://scenes/ui/skirmish_hud.tscn`
+## as the single-player match. [DedicatedRoomClient] owns transport/reconnect/
+## pause and [SkirmishRoomClient] owns the validated per-viewer snapshot mirror;
+## [NetworkHudWorld] adapts the mirror to the HUD's world-like API and
+## [NetworkHudPresenter] projects it into the shared HUD. Presentation-only: the
+## local device never simulates gameplay and only sends validated command
+## intents.
 
 signal session_ready()
 signal result_shown(winner_player_id: int)
 signal left_match()
 
 const MENU_SCENE_PATH: String = "res://scenes/menus/main_menu.tscn"
-const NO_ROOM_TITLE: String = "NO ROOM"
 const NO_ROOM_SUBTITLE: String = "No skirmish room context was handed to the network match scene."
-const NO_ROOM_NOTE: String = "Start a skirmish room from the lobby or the dedicated test harness, then enter the match again."
 const HUD_REFRESH_INTERVAL: float = 0.1
-const RECONNECT_LAYER: int = 20
-const DRAG_VISIBLE_PX: float = 6.0
-const RESULT_REMATCH_NOTE: String = "Press Ready for Rematch: the room starts a new match when every human is ready."
 
 @onready var _camera_rig: RtsCameraController = $CameraRig as RtsCameraController
 @onready var _world_picker: WorldPicker = $WorldPicker as WorldPicker
 @onready var _bridge: DedicatedServerBridge = $Bridge as DedicatedServerBridge
+@onready var _hud: SkirmishHud = $SkirmishHud as SkirmishHud
 
 var _map: TestValleyMap = null
 var _pending_prebuilt_map: TestValleyMap = null
@@ -34,10 +31,13 @@ var _client: DedicatedRoomClient = null
 var _skirmish: SkirmishRoomClient = null
 var _mirror: NetworkMatchMirror = null
 var _presenter: NetworkMatchPresenter = null
+var _hud_world: NetworkHudWorld = null
+var _hud_presenter: NetworkHudPresenter = null
 var _input: NetworkMatchInput = null
-var _hud: NetworkMatchHud = null
-var _reconnect_overlay: ReconnectOverlay = null
 var _chat: NetworkMatchChat = null
+var _menu: NetworkMatchMenu = null
+var _hud_glue: NetworkMatchHudGlue = null
+var _flow: NetworkMatchFlow = null
 
 var _session_active: bool = false
 var _match_over: bool = false
@@ -50,37 +50,49 @@ var _room_state: Dictionary = {}
 var _terminal_kind: StringName = &""
 var _paused_for_reconnect: bool = false
 var _reconnect_failed: bool = false
-var _pause_remaining_seconds: float = 0.0
 var _local_ai_takeover: bool = false
 var _rematch_ready: bool = false
 var _first_snapshot_seen: bool = false
 var _refresh_accumulator: float = 0.0
-var _hero_mounted: Dictionary = {}
-var _selection_summary: Dictionary = {"empty": true}
 var _peer_adopted: bool = false
 var _map_build_step: int = 0
+var _chat_context_signature: String = ""
 
 
 func _ready() -> void:
-	if _camera_rig == null or _world_picker == null or _bridge == null:
-		push_error("NetworkSkirmishMatch: required scene nodes (CameraRig, WorldPicker, Bridge) are missing.")
+	if _camera_rig == null or _world_picker == null or _bridge == null or _hud == null:
+		push_error("NetworkSkirmishMatch: required scene nodes (CameraRig, WorldPicker, Bridge, SkirmishHud) are missing.")
 		return
+	# Keep the network tick + presentation alive while HUD modals (Help/Inspect)
+	# pause the scene tree; the world input node is explicitly pausable so no
+	# RTS input leaks through a modal.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_load_initial_map()
 	_mirror = NetworkMatchMirror.new()
 	_presenter = NetworkMatchPresenter.new()
 	_presenter.name = "Presenter"
 	add_child(_presenter)
-	_hud = NetworkMatchHud.new()
-	add_child(_hud)
+	_hud_world = NetworkHudWorld.new()
+	_hud_world.name = "HudWorld"
+	add_child(_hud_world)
+	_hud_presenter = NetworkHudPresenter.new()
 	_input = NetworkMatchInput.new()
 	_input.name = "NetInput"
+	_input.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(_input)
 	_client = DedicatedRoomClient.new()
 	_client.configure(_bridge)
 	_skirmish = SkirmishRoomClient.new()
 	_skirmish.configure(_bridge)
-	_ensure_reconnect_overlay()
-	_build_chat()
+	_chat = NetworkMatchChat.new()
+	_chat.setup(_bridge, _is_chat_context_available)
+	_menu = NetworkMatchMenu.new()
+	_menu.setup(self)
+	_hud_glue = NetworkMatchHudGlue.new()
+	_hud_glue.setup(self)
+	_flow = NetworkMatchFlow.new()
+	_flow.setup(self)
+	_setup_hud()
 	_connect_signals()
 	_start_from_connection_state()
 
@@ -103,6 +115,29 @@ func _load_initial_map() -> void:
 	authored.name = "TestValley"
 	add_child(authored)
 	_map = authored
+
+
+func _setup_hud() -> void:
+	_hud.configure(_hud_world)
+	_hud.set_local_player_id(1)
+	_hud.set_input_controller(_input)
+	_hud.set_controls_visible(bool(GameSettings.get_value(&"show_controls_in_match")))
+	_hud.set_hud_visible(bool(GameSettings.get_value(&"start_hud_visible")))
+	_hud.configure_chat(_chat, 1, 0, "Player")
+	_hud.set_map_name("%s | Network Skirmish" % _map_display_name())
+	_setup_minimap()
+
+
+func _setup_minimap() -> void:
+	var minimap: SkirmishMinimap = _hud.get_minimap()
+	if minimap == null:
+		return
+	var definition: MapDefinition = _presenter.get_map_definition() if _presenter != null else null
+	if definition == null and _map != null:
+		definition = _map.definition
+	minimap.set_map_definition(definition)
+	minimap.set_map_name(_map_display_name())
+	minimap.configure(_hud_world, _camera_rig, _input, _input)
 
 
 func _exit_tree() -> void:
@@ -134,13 +169,15 @@ func _process(delta: float) -> void:
 		_map_build_step = 0
 		_pump_network()
 		_presenter.rebuild_map_for_room()
-		_hud.set_map_title(_build_title())
+		_on_map_ready()
 	if _mirror != null:
 		_mirror.advance_clock(delta)
 	if _presenter != null:
 		_presenter.advance(delta)
-	_update_drag_overlay()
-	_update_reconnect_overlay(delta)
+	if _hud_world != null and _mirror != null:
+		_hud_world.sync_positions(_mirror, _presenter)
+	if _flow != null:
+		_flow.update_reconnect_overlay(delta)
 	_refresh_accumulator += delta
 	if _refresh_accumulator >= HUD_REFRESH_INTERVAL:
 		_refresh_accumulator = 0.0
@@ -156,6 +193,15 @@ func _pump_network() -> void:
 		api.poll()
 
 
+func _on_map_ready() -> void:
+	var definition: MapDefinition = _presenter.get_map_definition()
+	_hud_world.set_map_definition(definition)
+	_setup_minimap()
+	_hud.set_map_name(_map_display_name())
+	_hud.refresh_territory_hud()
+	_refresh_hud(true)
+
+
 # --- Signal wiring -------------------------------------------------------------
 
 func _connect_signals() -> void:
@@ -163,44 +209,47 @@ func _connect_signals() -> void:
 	_skirmish.event_received.connect(_on_event_received)
 	_skirmish.feedback_received.connect(_on_feedback_received)
 	_skirmish.match_started.connect(_on_match_started)
-	_skirmish.match_finished.connect(_on_match_finished)
-	_skirmish.local_ai_takeover.connect(_on_local_ai_takeover)
+	_skirmish.match_finished.connect(_flow.on_match_finished)
+	_skirmish.local_ai_takeover.connect(_flow.on_local_ai_takeover)
 	_skirmish.room_changed.connect(_on_room_changed)
-	_skirmish.pause_changed.connect(_on_skirmish_pause_changed)
+	_skirmish.pause_changed.connect(_flow.on_skirmish_pause_changed)
 	_bridge.room_left_received.connect(_on_room_left)
 	_bridge.room_closed_received.connect(_on_room_closed)
-	_bridge.player_replaced_by_ai_received.connect(_on_player_replaced_by_ai)
-	_client.pause_state_changed.connect(_on_pause_state_changed)
-	_client.reconnect_state_changed.connect(_on_reconnect_state_changed)
-	_client.reconnect_failed.connect(_on_reconnect_failed)
-	_client.resumed_from_reconnect.connect(_on_resumed_from_reconnect)
-	_input.selection_changed.connect(_on_selection_changed)
-	_input.feedback.connect(_on_input_feedback)
-	_input.placement_changed.connect(_on_placement_changed)
-	_input.command_sent.connect(_on_command_sent)
-	_hud.train_requested.connect(_input.issue_train)
-	_hud.build_requested.connect(_on_hud_build_requested)
-	_hud.research_requested.connect(_input.issue_research)
-	_hud.age_advance_requested.connect(_input.issue_advance_age)
-	_hud.upgrade_requested.connect(_input.issue_upgrade)
-	_hud.specialize_requested.connect(_input.issue_specialize)
-	_hud.hero_skill_requested.connect(_on_hud_hero_skill_requested)
-	_hud.hero_mount_requested.connect(_input.issue_hero_toggle_mount)
-	_hud.recall_requested.connect(_input.issue_recall_hero)
-	_hud.stop_requested.connect(_input.issue_stop)
-	_hud.clear_rally_requested.connect(_input.issue_clear_rally)
-	_hud.rematch_requested.connect(request_rematch_ready)
-	_hud.leave_requested.connect(_on_result_leave)
-	_hud.resume_requested.connect(close_pause_menu)
-	_hud.forfeit_requested.connect(_on_forfeit_requested)
+	_bridge.player_replaced_by_ai_received.connect(_flow.on_player_replaced_by_ai)
+	_client.pause_state_changed.connect(_flow.on_pause_state_changed)
+	_client.reconnect_state_changed.connect(_flow.on_reconnect_state_changed)
+	_client.reconnect_failed.connect(_flow.on_reconnect_failed)
+	_client.resumed_from_reconnect.connect(_flow.on_resumed_from_reconnect)
+	_input.selection_changed.connect(_hud_glue.on_selection_changed)
+	_input.feedback.connect(_hud_glue.on_input_feedback)
+	_input.placement_changed.connect(_hud_glue.on_placement_changed)
+	_input.command_sent.connect(_hud_glue.on_command_sent)
+	_chat.chat_notice.connect(_on_chat_notice)
+	# Shared SkirmishHud intents -> validated network command intents.
+	_hud.build_button_pressed.connect(_hud_glue.on_build_button_pressed)
+	_hud.train_button_pressed.connect(_hud_glue.on_train_button_pressed)
+	_hud.drill_button_pressed.connect(_hud_glue.on_drill_button_pressed)
+	_hud.specialize_button_pressed.connect(_hud_glue.on_specialize_button_pressed)
+	_hud.focus_button_pressed.connect(_hud_glue.on_focus_button_pressed)
+	_hud.research_requested.connect(_hud_glue.on_research_requested)
+	_hud.age_advance_requested.connect(_hud_glue.on_age_advance_requested)
+	_hud.upgrade_option_requested.connect(_hud_glue.on_upgrade_option_requested)
+	_hud.hero_skill_requested.connect(_hud_glue.on_hero_skill_requested)
+	_hud.hero_recall_requested.connect(_hud_glue.on_hero_recall_requested)
+	_hud.menu_requested.connect(open_pause_menu)
+	_hud.result_rematch_requested.connect(request_rematch_ready)
+	_hud.result_menu_requested.connect(_on_result_leave)
+	_hud.combat_log_toggled.connect(_on_hud_secondary_panel_toggled)
+	_hud.research_panel_toggled.connect(_on_hud_secondary_panel_toggled)
+	_hud.help_toggled.connect(_hud_glue.on_hud_modal_toggled)
+	_hud.inspect_toggled.connect(_hud_glue.on_hud_modal_toggled)
 
 
 # --- Connection & room handoff -------------------------------------------------
 
 ## Restores the handed-off session. The persistent peer is adopted when still
 ## connected; otherwise (fake bridge in tests) the room context alone boots the
-## mirror. Seats 1..8 are accepted from [DedicatedConnectionState] directly
-## (bypassing the legacy 2-seat lobby helper clamp).
+## mirror. Seats 1..8 come from [DedicatedConnectionState] directly.
 func _start_from_connection_state() -> void:
 	_peer_adopted = _client.adopt_persistent_connection(DedicatedConnectionState.player_name)
 	if _peer_adopted:
@@ -218,9 +267,9 @@ func _show_no_room_state() -> void:
 	_match_over = true
 	_terminal_kind = &"no_room"
 	_input.set_input_enabled(false)
-	_hud.set_map_title("Network Skirmish")
-	_show_terminal_result(NO_ROOM_TITLE, NO_ROOM_SUBTITLE, NO_ROOM_NOTE)
-	_refresh_chat()
+	_hud.set_map_name("Network Skirmish")
+	if _flow != null:
+		_flow.show_terminal_result(NO_ROOM_SUBTITLE, &"disconnect")
 
 
 ## Boots (or reboots, for a rematch) the local presentation for one match.
@@ -235,6 +284,8 @@ func _enter_session(room_state: Dictionary, slot: int) -> void:
 	_room_id = String(_room_state.get("room_id", DedicatedConnectionState.room_id))
 	_terminal_kind = &""
 	_first_snapshot_seen = false
+	_chat_context_signature = ""
+	_hud_glue.reset()
 	_mirror.configure(_room_state, _local_slot, _local_slot)
 	_mirror.reset()
 	_presenter.configure(_map, _camera_rig, _mirror, _local_slot)
@@ -253,77 +304,124 @@ func _enter_session(room_state: Dictionary, slot: int) -> void:
 		_map_build_step = 1 if _peer_adopted else 0
 		if not _peer_adopted:
 			_presenter.rebuild_map_now()
+	_hud_world.configure(_mirror, _skirmish, _room_state, _local_slot)
+	_hud_world.set_map_definition(_presenter.get_map_definition())
+	_hud_world.set_match_state(true, false)
+	_hud_world.set_match_result({})
+	_hud_world.set_move_callback(Callable(_hud_glue, "on_minimap_move_requested"))
+	_hud.set_local_player_id(_local_slot)
+	_hud.set_input_controller(_input)
+	_hud.configure(_hud_world)
+	_setup_minimap()
 	_world_picker.set_camera(_camera_rig.get_camera())
 	_input.configure(
 		_world_picker, _camera_rig.get_camera(), _camera_rig, _map, _mirror, _presenter, _skirmish
 	)
 	_input.clear_selection()
 	_input.set_input_enabled(false)
+	_hud_presenter.configure(_hud, _hud_world, _mirror, _input, _local_slot)
+	_hud_presenter.reset_session(_local_slot)
 	_hud.hide_result()
-	_hud.close_pause_menu()
-	_hud.set_status_banner("")
-	_hud.set_map_title(_build_title())
-	if _reconnect_overlay != null:
-		_reconnect_overlay.hide_overlay()
+	close_pause_menu()
+	_hud.set_input_blocked(false)
+	_hud.show_feedback("", false)
+	_hud.set_map_name(_hud_title_text())
+	if _flow != null:
+		_flow.reset()
 	_update_chat_context()
-	# Boot both mirrors with the handed-off match context. The server sent
-	# `room_started` to the lobby scene before this scene existed, so the fresh
-	# SkirmishRoomClient / DedicatedRoomClient instances are seeded through the
-	# bridge's match_started signal (the _entering_session guard ignores the
-	# controller's own handler during this bootstrap).
-	_bridge.match_started_received.emit(_local_slot, _room_state.duplicate(true))
+	# Seed both mirrors with the handed-off match context. Prefer the public
+	# restore APIs; fall back to the bridge match_started signal (guarded by
+	# _entering_session) for older clients / partial contexts.
+	var restored_skirmish: bool = false
+	if _skirmish.has_method("restore_match_context"):
+		restored_skirmish = bool(_skirmish.call("restore_match_context", _room_state, _local_slot))
+	if _client.has_method("restore_room_context"):
+		_client.restore_room_context(_room_state, _local_slot)
+	var client_ok: bool = _client.get_local_slot() == _local_slot \
+		and _client.get_phase() == DedicatedRoomClient.Phase.IN_MATCH
+	if not restored_skirmish or not client_ok or not _skirmish.is_in_match():
+		_bridge.match_started_received.emit(_local_slot, _room_state.duplicate(true))
 	_entering_session = false
 	_session_active = true
-	_sync_input_state()
 	_chat.clear()
 	_chat.request_history()
+	_sync_input_state()
 	_refresh_hud(true)
-	_refresh_chat()
-	_hud.add_log_line("Joined seat %d as %s." % [_local_slot, NetworkMatchViewModel.team_label(_mirror.get_local_team())])
-	_hud.set_feedback("Connected — waiting for the first snapshot.", false)
+	_hud.show_feedback("Connected — waiting for the first snapshot.", false)
+	_hud_presenter.add_combat_entry("Joined seat %d as %s." % [
+		_local_slot, NetworkMatchViewModel.team_label(_hud_world.get_local_team()),
+	], &"event")
 	session_ready.emit()
 
 
 func _partial_reset_session() -> void:
 	_paused_for_reconnect = false
 	_reconnect_failed = false
-	_pause_remaining_seconds = 0.0
 	_local_ai_takeover = false
-	_hero_mounted.clear()
 	_rematch_ready = false
 
 
-func _build_title() -> String:
-	return "%s  ·  %s  ·  Seat %d (%s)" % [
-		_map_title_with_seed(), _room_name(), _local_slot,
-		NetworkMatchViewModel.team_label(_mirror.get_local_team()),
+func _map_display_name() -> String:
+	var definition: MapDefinition = _presenter.get_map_definition() if _presenter != null else null
+	if definition == null and _map != null:
+		definition = _map.definition
+	if definition != null and not definition.display_name.strip_edges().is_empty():
+		return definition.display_name.strip_edges()
+	return "Test Valley"
+
+
+func _hud_title_text() -> String:
+	return "%s | %s" % [_map_display_name(), _map_subtitle_text()]
+
+
+func _map_subtitle_text() -> String:
+	var roster: MatchRoster = _mirror.get_roster() if _mirror != null else null
+	var size_id: StringName = roster.size_id if roster != null else &"duel"
+	var seed_value: int = roster.seed if roster != null else 0
+	var room_name: String = String(_room_state.get("name", "")).strip_edges()
+	if room_name.is_empty():
+		room_name = _room_id
+	return "%s · seed %d · %s · Seat %d (%s)" % [
+		String(size_id).capitalize(), seed_value, room_name, _local_slot,
+		NetworkMatchViewModel.team_label(_hud_world.get_local_team()),
 	]
 
 
-func _map_title_with_seed() -> String:
-	var definition: MapDefinition = _presenter.get_map_definition()
-	var roster: MatchRoster = _mirror.get_roster()
-	var seed_value: int = roster.seed if roster != null else 0
-	var size_id: StringName = roster.size_id if roster != null else &"duel"
-	var name_text: String = "Skirmish Map"
-	if definition != null and not definition.display_name.strip_edges().is_empty():
-		name_text = definition.display_name.strip_edges()
-	return "%s · %s · seed %d" % [name_text, String(size_id).capitalize(), seed_value]
+func _update_chat_context() -> void:
+	if _chat == null or _hud_world == null or _local_slot <= 0:
+		return
+	var team_id: int = _hud_world.get_local_team()
+	var members: int = 0
+	for player_id: int in _hud_world.get_active_player_ids():
+		if _hud_world.get_player_team(player_id) == team_id:
+			members += 1
+	var has_team: bool = members >= 2
+	_chat.set_context(_local_slot, team_id, has_team)
+	var player_name: String = _hud_world.get_live_player_name(_local_slot)
+	var signature: String = "%d|%d|%s|%s" % [_local_slot, team_id, str(has_team), player_name]
+	if signature != _chat_context_signature:
+		_chat_context_signature = signature
+		_hud.configure_chat(_chat, _local_slot, team_id, player_name)
 
 
-func _room_name() -> String:
-	var room_name: String = String(_room_state.get("name", "")).strip_edges()
-	return room_name if not room_name.is_empty() else _room_id
+func _is_chat_context_available() -> bool:
+	if _client == null or _reconnect_failed or _paused_for_reconnect or is_reconnecting():
+		return false
+	if _match_over or not _session_active or _terminal_kind != &"" or _local_ai_takeover:
+		return false
+	return _bridge.is_connected_client()
 
 
 func _sync_input_state() -> void:
 	var enabled: bool = (
 		_session_active and not _match_over and not _paused_for_reconnect
-		and not _reconnect_failed and not _local_ai_takeover
+		and not _reconnect_failed and not _local_ai_takeover and (_menu == null or not _menu.is_open())
 		and _skirmish.is_in_match() and not _skirmish.is_paused()
 		and not is_reconnecting()
 	)
 	_input.set_input_enabled(enabled)
+	if _chat != null:
+		_chat.notify_changed()
 
 
 # --- Server mirror handlers ----------------------------------------------------
@@ -332,7 +430,6 @@ func _on_match_started(room_state: Dictionary, local_slot: int) -> void:
 	if _entering_session or _shutting_down:
 		return
 	# A new match started while this scene is already active (rematch ready-up).
-	_hud.add_log_line("Rematch started.")
 	_enter_session(room_state, local_slot)
 
 
@@ -341,30 +438,30 @@ func _on_room_changed(room_state: Dictionary) -> void:
 		return
 	_room_state = room_state.duplicate(true)
 	_room_id = String(_room_state.get("room_id", _room_id))
-	_update_chat_context()
+	if _hud_world != null and _local_slot > 0:
+		_hud_world.refresh_room_state(_room_state, _local_slot)
+		_update_chat_context()
 	if _session_active:
 		_refresh_hud(true)
-	_refresh_chat()
 
 
 func _on_snapshot_accepted(snapshot: Dictionary) -> void:
-	if _shutting_down or _entering_session or not _session_active or _match_over:
+	if _shutting_down or _entering_session or not _session_active or _match_over or _reconnect_failed:
 		return
-	if _reconnect_failed:
-		return
-	var removed: Array[int] = _mirror.apply_snapshot(snapshot)
+	_mirror.apply_snapshot(snapshot)
 	if _mirror.get_seq() != int(snapshot.get("seq", 0)):
 		return
 	if _mirror.get_viewer_slot() > 0 and _mirror.get_viewer_slot() != _local_slot:
 		return
 	_presenter.sync_from_mirror()
+	_hud_world.sync_from_mirror()
 	_input.prune_selection()
+	_hud_world.set_selected_entity_ids(_input.get_selection(), _input.get_livestock_selection())
 	if not _first_snapshot_seen:
 		_first_snapshot_seen = true
-		_hud.set_status_banner("")
-		_hud.set_map_title(_build_title())
-		_hud.set_feedback("Match live.", false)
-		_hud.add_log_line("Match live — rendering %d visible entities." % _mirror.get_entity_count())
+		_hud.show_feedback("Match live.", false)
+		_hud.set_map_name(_hud_title_text())
+		_hud_presenter.add_combat_entry("Match live — rendering %d visible entities." % _mirror.get_entity_count(), &"event")
 	_sync_input_state()
 	_refresh_hud(true)
 
@@ -372,217 +469,42 @@ func _on_snapshot_accepted(snapshot: Dictionary) -> void:
 func _on_event_received(event: Dictionary) -> void:
 	if _shutting_down or (not _session_active and not _match_over):
 		return
-	var event_type: StringName = event.get("type", &"") as StringName
-	if event_type == &"hero_mount_changed":
-		_hero_mounted[int(event.get("owner", 0))] = bool(event.get("mounted", false))
+	_hud_world.note_event(event)
+	_hud_presenter.note_event(event)
 	var line: String = NetworkMatchViewModel.humanize_event(event, _mirror)
 	if not line.is_empty():
-		_hud.add_log_line(line)
+		_hud_presenter.add_combat_entry(line, _event_category(event))
 	_refresh_hud(true)
+
+
+func _event_category(event: Dictionary) -> StringName:
+	var event_type: StringName = event.get("type", &"") as StringName
+	if event_type == &"hero_skill_used":
+		return &"ability"
+	if event_type == &"hero_spawned" or event_type == &"hero_died" or event_type == &"hero_mount_changed":
+		return &"hero"
+	if event_type == &"unit_trained" or event_type == &"unit_converted" or event_type == &"entity_removed":
+		return &"army"
+	if event_type == &"site_captured" or event_type == &"age_advanced" or event_type == &"research_completed":
+		return &"world"
+	return &"event"
 
 
 func _on_feedback_received(message: String, is_error: bool) -> void:
 	if _shutting_down:
 		return
-	_hud.set_feedback(message, is_error)
+	_hud.show_feedback(message, is_error)
+	if is_error and not message.strip_edges().is_empty() and message != _hud_glue._last_logged_feedback:
+		_hud_glue._last_logged_feedback = message
+		_hud_presenter.add_combat_entry(message, &"general")
 
 
-func _on_match_finished(winner_player_id: int, winner_team_id: int, final_snapshot: Dictionary) -> void:
-	if _shutting_down:
-		return
-	_match_over = true
-	_session_active = false
-	_rematch_ready = false
-	_paused_for_reconnect = false
-	_terminal_kind = &""
-	if _reconnect_overlay != null:
-		_reconnect_overlay.hide_overlay()
-	_input.set_input_enabled(false)
-	_input.cancel_placement()
-	var summary: Dictionary = NetworkMatchViewModel.build_result_summary(
-		_mirror, winner_player_id, winner_team_id, final_snapshot
-	)
-	_hud.set_status_banner("")
-	_hud.show_result(summary, RESULT_REMATCH_NOTE)
-	_hud.set_rematch_state(false, RESULT_REMATCH_NOTE)
-	_hud.add_log_line("%s — %s" % [String(summary["title"]), String(summary["subtitle"])])
-	_refresh_chat()
-	result_shown.emit(winner_player_id)
-
-
-func _on_local_ai_takeover(slot: int, ai_name: String) -> void:
-	if _shutting_down:
-		return
-	if slot != _local_slot:
-		_hud.add_log_line("%s is now controlled by AI." % ai_name)
-		return
-	_local_ai_takeover = true
-	_input.set_input_enabled(false)
-	_hud.set_status_banner("AI took over your seat (%s). You are spectating." % ai_name, BannerfallTheme.CREAM)
-	_hud.set_feedback("AI took over your seat.", true)
-	_hud.add_log_line("AI %s took over your seat." % ai_name)
-	_refresh_hud(true)
-
-
-# --- Pause / reconnect / AI takeover -------------------------------------------
-
-func _ensure_reconnect_overlay() -> void:
-	var layer := CanvasLayer.new()
-	layer.name = "ReconnectLayer"
-	layer.layer = RECONNECT_LAYER
-	add_child(layer)
-	_reconnect_overlay = ReconnectOverlay.new()
-	_reconnect_overlay.name = "ReconnectOverlay"
-	_reconnect_overlay.visible = false
-	layer.add_child(_reconnect_overlay)
-
-
-func _update_reconnect_overlay(delta: float) -> void:
-	if _reconnect_overlay == null or _reconnect_failed:
-		return
-	if is_reconnecting():
-		_reconnect_overlay.update_countdown(_client.get_reconnect_remaining_seconds())
-		return
-	if _paused_for_reconnect:
-		_pause_remaining_seconds = maxf(_pause_remaining_seconds - delta, 0.0)
-		_reconnect_overlay.update_countdown(_pause_remaining_seconds)
-
-
-func _on_pause_state_changed(pause_state: Dictionary) -> void:
-	if _shutting_down or _match_over or not _session_active or _reconnect_failed:
-		return
-	var paused: bool = bool(pause_state.get("paused", false))
-	if paused:
-		_paused_for_reconnect = true
-		_input.set_input_enabled(false)
-		_pause_remaining_seconds = float(int(pause_state.get("min_remaining_ms", 0))) / 1000.0
-		var players: Array = pause_state.get("players", []) as Array
-		if _reconnect_overlay != null:
-			if players.size() == 1:
-				var entry: Dictionary = players[0] as Dictionary
-				_reconnect_overlay.show_waiting(String(entry.get("name", "a player")), _pause_remaining_seconds)
-			elif players.size() > 1:
-				_reconnect_overlay.show_waiting_many(players.size(), _pause_remaining_seconds)
-			else:
-				_reconnect_overlay.show_waiting("a disconnected player", _pause_remaining_seconds)
-		_hud.set_status_banner("Match paused — waiting for a disconnected player")
-		_refresh_chat()
-		return
-	if _paused_for_reconnect:
-		_paused_for_reconnect = false
-		_pause_remaining_seconds = 0.0
-		if _reconnect_overlay != null and _reconnect_overlay.get_kind() != ReconnectOverlay.KIND_AI_TAKEOVER:
-			_reconnect_overlay.hide_overlay()
-		_sync_input_state()
-		_update_status_after_resume()
-	_refresh_chat()
-
-
-func _on_skirmish_pause_changed(paused: bool, _pause_state: Dictionary) -> void:
-	if _shutting_down or _match_over or not _session_active or _reconnect_failed:
-		return
-	if paused and not _paused_for_reconnect:
-		_paused_for_reconnect = true
-		_input.set_input_enabled(false)
-		_hud.set_status_banner("Match paused — waiting for a disconnected player")
-	elif not paused:
-		_paused_for_reconnect = false
-		_pause_remaining_seconds = 0.0
-		_update_status_after_resume()
-	_sync_input_state()
-	_refresh_chat()
-
-
-func _on_player_replaced_by_ai(slot: int, player_name: String) -> void:
-	if _shutting_down or not _session_active or _match_over:
-		return
-	if slot == _local_slot:
-		return
-	_hud.add_log_line("AI took over %s's forces." % player_name)
-	if _reconnect_overlay != null:
-		_reconnect_overlay.show_ai_takeover(player_name)
-
-
-func _on_reconnect_state_changed() -> void:
-	if _shutting_down or _client == null:
-		return
-	if is_reconnecting():
-		_paused_for_reconnect = true
-		_input.set_input_enabled(false)
-		if _reconnect_overlay != null:
-			_reconnect_overlay.show_self_reconnect(_client.get_reconnect_remaining_seconds())
-		_hud.set_status_banner("Connection lost — reconnecting to the room")
-		_refresh_chat()
-		return
-	if _client.get_resume_status() == &"resumed" and _reconnect_overlay != null and not _reconnect_failed:
-		_reconnect_overlay.hide_overlay()
-	_refresh_chat()
-
-
-func _on_reconnect_failed(_reason: StringName, message: String) -> void:
-	if _shutting_down:
-		return
-	_reconnect_failed = true
-	_terminal_kind = &"reconnect_failed"
-	_session_active = false
-	_match_over = true
-	_paused_for_reconnect = false
-	_room_state = {}
-	_input.set_input_enabled(false)
-	_input.cancel_placement()
-	if _reconnect_overlay != null:
-		_reconnect_overlay.show_failed(message)
-	_hud.set_status_banner("")
-	_show_terminal_result("DISCONNECTED", message, "Press Enter to return to the menu.")
-	_refresh_chat()
-
-
-func _on_resumed_from_reconnect(_snapshot: Dictionary) -> void:
-	if _shutting_down or _match_over or not _session_active:
-		return
-	_paused_for_reconnect = false
-	_reconnect_failed = false
-	_terminal_kind = &""
-	_pause_remaining_seconds = 0.0
-	if _reconnect_overlay != null:
-		_reconnect_overlay.hide_overlay()
-	var room: Dictionary = _skirmish.get_room_state()
-	if not room.is_empty():
-		_room_state = room.duplicate(true)
-		_room_id = String(_room_state.get("room_id", _room_id))
-	var resumed_slot: int = _skirmish.get_local_slot()
-	if resumed_slot > 0:
-		_local_slot = resumed_slot
-	_update_chat_context()
-	_update_status_after_resume()
-	_sync_input_state()
-	_hud.set_status_banner("")
-	_hud.set_feedback("Reconnected — match resumed.", false)
-	_hud.add_log_line("Reconnected to the match.")
-	_refresh_hud(true)
-	_refresh_chat()
-
-
-func _update_status_after_resume() -> void:
-	if _paused_for_reconnect or is_reconnecting():
-		return
-	if _local_ai_takeover:
-		return
-	_hud.set_status_banner("")
+func _on_chat_notice(message: String) -> void:
+	if _hud != null and not message.strip_edges().is_empty():
+		_hud.show_feedback(message, true)
 
 
 # --- Result / rematch / leave / pause menu -------------------------------------
-
-func _show_terminal_result(title: String, subtitle: String, note: String) -> void:
-	var summary: Dictionary = {
-		"title": title, "subtitle": subtitle, "winner_text": "",
-		"elapsed_text": NetworkMatchViewModel.format_clock(_mirror.get_elapsed() if _mirror != null else 0.0),
-		"rows": [],
-	}
-	_hud.show_result(summary, note)
-	_hud.set_rematch_state(true, note)
-	_hud.get_rematch_button().text = "Rematch Unavailable"
-
 
 ## Asks the server to ready the local seat for a rematch after a finished match.
 func request_rematch_ready() -> bool:
@@ -592,11 +514,12 @@ func request_rematch_ready() -> bool:
 		return false
 	var error: Error = _skirmish.request_ready(true)
 	if error != OK:
-		_hud.set_feedback("Could not ready for a rematch.", true)
+		_hud.show_feedback("Could not ready for a rematch.", true)
 		return false
 	_rematch_ready = true
-	_hud.set_rematch_state(true, "Rematch ready — waiting for other players.")
-	_hud.set_feedback("Rematch ready — waiting for other players.", false)
+	_sync_input_state()
+	_flow.configure_result_buttons(false)
+	_hud.show_feedback("Rematch ready — waiting for other players.", false)
 	return true
 
 
@@ -606,8 +529,28 @@ func request_forfeit() -> bool:
 		return false
 	if not _client.is_connected_phase() and _room_id.is_empty():
 		return false
-	var error: Error = _client.request_leave_room()
-	return error == OK
+	return _client.request_leave_room() == OK
+
+
+## True while the pause menu's Surrender (forfeit) action is meaningful.
+func can_surrender() -> bool:
+	return (
+		_session_active and not _match_over and not _local_ai_takeover
+		and _client != null and _client.is_connected_phase()
+	)
+
+
+func on_menu_surrender_requested() -> void:
+	if not _session_active or _match_over:
+		return
+	if not request_forfeit():
+		leave_to_menu()
+		return
+	_hud.show_feedback("Forfeit sent.", false)
+
+
+func on_menu_leave_requested() -> void:
+	_on_result_leave()
 
 
 func _on_result_leave() -> void:
@@ -616,20 +559,12 @@ func _on_result_leave() -> void:
 	leave_to_menu()
 
 
-func _on_forfeit_requested() -> void:
-	if _match_over or not _session_active:
-		return
-	_hud.close_pause_menu()
-	_hud.set_feedback("Forfeit sent.", false)
-	request_forfeit()
-	leave_to_menu()
-
-
 ## Leaves the room scene for the main menu and closes the transport.
 func leave_to_menu() -> void:
 	if _navigating:
 		return
 	_navigating = true
+	close_pause_menu()
 	_input.set_input_enabled(false)
 	if _client != null:
 		_client.detach_transport_signals()
@@ -644,13 +579,43 @@ func leave_to_menu() -> void:
 
 
 func open_pause_menu() -> void:
-	if _match_over or not _session_active or _paused_for_reconnect or is_reconnecting():
-		return
-	_hud.open_pause_menu("The match keeps running on the server while this menu is open.")
+	if _menu != null:
+		_menu.open_pause_menu()
 
 
 func close_pause_menu() -> void:
-	_hud.close_pause_menu()
+	if _menu != null:
+		_menu.force_close()
+
+
+func open_settings(tab: StringName = &"game") -> void:
+	if _menu != null:
+		_menu.open_settings(tab)
+
+
+func is_pause_menu_open() -> bool:
+	return _menu != null and _menu.is_pause_open()
+
+
+func is_settings_open() -> bool:
+	return _menu != null and _menu.is_settings_open()
+
+
+## Called by [NetworkMatchMenu] when the pause/settings layer opens or closes.
+func notify_menu_state_changed(open: bool) -> void:
+	_hud.set_input_blocked(open)
+	if open:
+		_input.set_input_enabled(false)
+		if _input.is_placing():
+			_input.cancel_placement()
+		_sync_input_state()
+	else:
+		_sync_input_state()
+		_refresh_hud(true)
+
+
+func get_map_subtitle() -> String:
+	return _map_subtitle_text()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -664,13 +629,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _hud.is_result_visible():
 		if _is_escape_press(event):
 			get_viewport().set_input_as_handled()
-			if _terminal_kind != &"":
+			if _terminal_kind != &"" or _local_ai_takeover:
 				leave_to_menu()
 			else:
 				_on_result_leave()
 		elif _is_confirm_press(event):
 			get_viewport().set_input_as_handled()
-			if _terminal_kind == &"":
+			if _terminal_kind == &"" and not _local_ai_takeover:
 				request_rematch_ready()
 		return
 	if _paused_for_reconnect or is_reconnecting():
@@ -679,12 +644,26 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if TextFocusGuard.has_text_focus(self):
 		return
+	if event.is_action_pressed("toggle_hud"):
+		get_viewport().set_input_as_handled()
+		_hud.toggle_hud()
+		return
 	if _is_escape_press(event):
 		get_viewport().set_input_as_handled()
-		if _hud.is_pause_menu_visible():
+		if is_settings_open() and _menu != null:
+			_menu.get_settings_overlay().close()
+		elif _menu != null and _menu.is_surrender_confirm_open():
+			_menu.close_surrender_confirm()
+		elif is_pause_menu_open():
 			close_pause_menu()
+		elif _hud.close_secondary_panel():
+			pass
 		else:
 			open_pause_menu()
+		return
+	if not _match_over and event.is_action_pressed("focus_selection"):
+		if _input.focus_selection():
+			get_viewport().set_input_as_handled()
 
 
 func _is_escape_press(event: InputEvent) -> bool:
@@ -711,16 +690,14 @@ func _on_room_left(reason: StringName) -> void:
 	if _shutting_down or _navigating:
 		return
 	_terminal_kind = &"left"
-	_close_session_with_terminal("ROOM LEFT", _departure_text(reason, "You left the room."))
+	_close_session_with_terminal(_departure_text(reason, "You left the room."), &"resign")
 
 
 func _on_room_closed(reason: StringName) -> void:
 	if _shutting_down or _navigating:
 		return
 	_terminal_kind = &"closed"
-	_close_session_with_terminal("ROOM CLOSED", _departure_text(reason, "The room is no longer available."))
-	if reason == &"host_left":
-		_hud.add_log_line("The host left the room.")
+	_close_session_with_terminal(_departure_text(reason, "The room is no longer available."), &"disconnect")
 
 
 func _departure_text(reason: StringName, fallback: String) -> String:
@@ -736,117 +713,49 @@ func _departure_text(reason: StringName, fallback: String) -> String:
 	return fallback
 
 
-func _close_session_with_terminal(title: String, subtitle: String) -> void:
+func _close_session_with_terminal(detail: String, reason: StringName) -> void:
 	_session_active = false
 	_match_over = true
 	_rematch_ready = false
 	_paused_for_reconnect = false
 	_room_state = {}
-	if _reconnect_overlay != null:
-		_reconnect_overlay.hide_overlay()
+	close_pause_menu()
+	if _flow != null:
+		_flow.reset()
 	_input.set_input_enabled(false)
 	_input.cancel_placement()
-	_hud.set_status_banner("")
-	_show_terminal_result(title, subtitle, "Press Enter to return to the menu.")
-	_refresh_chat()
+	_hud_world.set_match_state(false, true)
+	if _flow != null:
+		_flow.show_terminal_result(detail, reason)
+	_sync_input_state()
 
 
-# --- HUD / input callbacks -----------------------------------------------------
+# --- HUD / input helpers -------------------------------------------------------
 
-func _on_selection_changed(_selected_ids: Array, _livestock_ids: Array) -> void:
+## Shared HUD callbacks that only re-project state (log/research panels).
+func _on_hud_secondary_panel_toggled(_open: bool) -> void:
 	_refresh_hud(true)
 
 
-func _on_input_feedback(message: String, is_error: bool) -> void:
-	_hud.set_feedback(message, is_error)
+func is_entering_session() -> bool:
+	return _entering_session
 
 
-func _on_placement_changed(active: bool, building_id: StringName) -> void:
-	if not active:
+## Re-projects mirror/wrapper state into the shared HUD (HUD glue/tests).
+func refresh_ui(force_train_panel: bool = true) -> void:
+	_refresh_hud(force_train_panel)
+
+
+func sync_input_state_public() -> void:
+	_sync_input_state()
+
+
+func _refresh_hud(force_train_panel: bool = false) -> void:
+	if _hud == null or _mirror == null or _hud_world == null or _hud_presenter == null:
 		return
-	var definition: BuildingDefinition = SkirmishContentRegistry.get_building_definition(building_id)
-	var name_text: String = definition.display_name if definition != null else String(building_id)
-	var hint: String = "Placing %s — left-click to confirm, right-click/Esc to cancel." % name_text
-	if definition != null and definition.blocks_movement and String(building_id).contains("wall"):
-		hint = "Wall line: left-click points (max 24), right-click or Enter to send, Esc to cancel."
-	_hud.set_feedback(hint, false)
-
-
-func _on_command_sent(_action: StringName, _request_id: int) -> void:
-	pass
-
-
-func _on_hud_build_requested(building_id: StringName) -> void:
-	if not _input.begin_placement(building_id):
-		_refresh_hud(true)
-
-
-func _on_hud_hero_skill_requested(ability_id: StringName, target_position: Vector3) -> void:
-	var target: Vector3 = target_position
-	if target == Vector3.ZERO:
-		for entity_id: int in _input.get_selection():
-			var entry: Dictionary = _mirror.get_entity(entity_id)
-			if entry.is_empty() or not _mirror.is_own_owner(int(entry.get("owner", 0))):
-				continue
-			if String(entry.get("def_id", "")).begins_with("hero."):
-				target = Vector3(float(entry.get("x", 0.0)), float(entry.get("y", 0.0)), float(entry.get("z", 0.0)))
-				break
-	_input.issue_hero_skill(ability_id, target)
-
-
-func _update_drag_overlay() -> void:
-	if _input == null or _hud == null:
+	if not _session_active and not _match_over:
 		return
-	var rect: Rect2 = _input.get_drag_rect()
-	var visible_now: bool = _input.is_dragging() and (
-		rect.size.x >= DRAG_VISIBLE_PX or rect.size.y >= DRAG_VISIBLE_PX
-	)
-	_hud.set_drag_rect(rect, visible_now)
-
-
-func _refresh_hud(_force: bool) -> void:
-	if _hud == null or _mirror == null or _input == null:
-		return
-	_selection_summary = NetworkMatchViewModel.build_selection_summary(
-		_mirror, _input.get_selection(), _input.get_livestock_selection()
-	)
-	_hud.refresh(_mirror, _selection_summary, _room_state)
-
-
-# --- Chat (delegated to NetworkMatchChat) ---------------------------------------
-
-func _build_chat() -> void:
-	_chat = NetworkMatchChat.new()
-	_chat.setup(self, _bridge, _is_chat_context_available)
-	_update_chat_context()
-
-
-func _is_chat_context_available() -> bool:
-	if _client == null or _reconnect_failed or _paused_for_reconnect or is_reconnecting():
-		return false
-	if _hud == null or _hud.is_result_visible() or _match_over or not _session_active:
-		return false
-	if _terminal_kind != &"" or _local_ai_takeover:
-		return false
-	return _bridge.is_connected_client()
-
-
-func _update_chat_context() -> void:
-	if _chat == null:
-		return
-	var team_id: int = _mirror.get_local_team() if _mirror != null else 0
-	var members: int = 0
-	if _mirror != null and team_id > 0:
-		for player_id: int in _mirror.get_active_player_ids():
-			if _mirror.get_team_for_player(player_id) == team_id:
-				members += 1
-	_chat.set_context(_local_slot, team_id, members >= 2)
-
-
-func _refresh_chat() -> void:
-	if _chat != null:
-		_chat.refresh()
-
+	_hud_presenter.refresh_all(force_train_panel)
 
 
 # --- Public API (tests / automation / HUD) -------------------------------------
@@ -875,8 +784,32 @@ func get_input() -> NetworkMatchInput:
 	return _input
 
 
-func get_hud() -> NetworkMatchHud:
+func get_hud() -> SkirmishHud:
 	return _hud
+
+
+func get_hud_world() -> NetworkHudWorld:
+	return _hud_world
+
+
+func get_hud_presenter() -> NetworkHudPresenter:
+	return _hud_presenter
+
+
+func get_chat_backend() -> NetworkMatchChat:
+	return _chat
+
+
+func get_pause_menu() -> PauseMenu:
+	return _menu.get_pause_menu() if _menu != null else null
+
+
+func get_settings_overlay() -> SettingsOverlay:
+	return _menu.get_settings_overlay() if _menu != null else null
+
+
+func get_hud_glue() -> NetworkMatchHudGlue:
+	return _hud_glue
 
 
 func get_camera_rig() -> RtsCameraController:
@@ -887,12 +820,24 @@ func get_map() -> TestValleyMap:
 	return _map
 
 
-func get_chat_panel() -> ChatPanel:
-	return _chat.get_panel() if _chat != null else null
-
-
 func get_reconnect_overlay() -> ReconnectOverlay:
-	return _reconnect_overlay
+	return _flow.get_overlay() if _flow != null else null
+
+
+func get_flow() -> NetworkMatchFlow:
+	return _flow
+
+
+func is_shutting_down() -> bool:
+	return _shutting_down
+
+
+func is_result_visible() -> bool:
+	return _hud != null and _hud.is_result_visible()
+
+
+func update_chat_context_public() -> void:
+	_update_chat_context()
 
 
 func is_session_active() -> bool:
@@ -943,20 +888,18 @@ func get_elapsed() -> float:
 	return _mirror.get_elapsed() if _mirror != null else 0.0
 
 
-func get_selection_summary() -> Dictionary:
-	return _selection_summary.duplicate(true)
-
-
 func is_hero_mounted(player_id: int) -> bool:
-	return bool(_hero_mounted.get(player_id, false))
+	return _hud_world.is_hero_mounted(player_id) if _hud_world != null else false
 
 
 func is_chat_input_available() -> bool:
-	return _chat != null and _chat.is_available()
+	return _is_chat_context_available() and _hud != null and _hud.is_chat_input_editable()
 
 
 func press_open_chat() -> bool:
-	return _chat != null and _chat.press_open()
+	if _hud == null or not _is_chat_context_available():
+		return false
+	return _hud.focus_chat_input()
 
 
 ## Remembers the room context for this scene (seats 1..8). Keeps the ENet peer

@@ -338,101 +338,15 @@ func test_right_click_context_mapping() -> void:
 	assert_true(enemy_selected.is_empty())
 
 
-func test_view_model_formatting_rows_and_options() -> void:
+func test_view_model_formatting_and_event_lines() -> void:
 	var mirror: NetworkMatchMirror = _context_mirror()
-	assert_eq(NetworkMatchViewModel.format_clock(0.0), "00:00")
-	assert_eq(NetworkMatchViewModel.format_clock(125.4), "02:05")
 	assert_eq(NetworkMatchViewModel.team_label(1), "Team A")
 	assert_eq(NetworkMatchViewModel.team_label(2), "Team B")
 	assert_eq(NetworkMatchViewModel.team_color(1), LobbyRosterModel.team_color(1))
 	assert_eq(NetworkMatchViewModel.age_display_name(&"age.outpost"), "Outpost Age")
-	assert_eq(NetworkMatchViewModel.task_label(&"gather"), "Gathering")
-	var top: Dictionary = NetworkMatchViewModel.build_top_bar(mirror)
-	assert_eq(int(top["wood"]), 200)
-	assert_eq(int(top["gold"]), 50)
-	assert_eq(String(top["age_text"]), "Outpost Age")
-	assert_eq(String(top["clock_text"]), "00:01")
-	assert_true(bool(top["territory_enabled"]))
-	assert_eq(String(top["territory_text"]), "Team A 0 / 600")
-	assert_eq(String(top["pop_text"]), "Units 4")
-	var roster_rows: Array[Dictionary] = NetworkMatchViewModel.build_roster_rows(mirror, _room_state())
-	assert_eq(roster_rows.size(), 3, "closed seat 4 stays absent")
-	assert_eq(String(roster_rows[0]["name"]), "Alpha")
-	assert_true(bool(roster_rows[0]["is_local"]))
-	assert_true(bool(roster_rows[1]["is_ai"]) == false, "beta is a human seat")
-	assert_eq(int(roster_rows[1]["team_id"]), 2)
-	assert_true(String(roster_rows[1]["nation_name"]).begins_with("Ironvale"))
-	assert_eq(String(roster_rows[2]["name"]), "AI 3")
-	assert_true(bool(roster_rows[2]["is_ai"]))
-	assert_true((mirror.get_entities() as Array).size() >= 10)
-	var site_rows: Array[Dictionary] = NetworkMatchViewModel.build_site_rows(mirror)
-	assert_eq(site_rows.size(), 1)
-	assert_eq(String(site_rows[0]["status_text"]), "Team A capturing 40%")
-	# Selection summaries.
-	var worker_summary: Dictionary = NetworkMatchViewModel.build_selection_summary(mirror, [10])
-	assert_eq(String(worker_summary["title"]), "Worker")
-	assert_true(bool(worker_summary["is_worker"]))
-	assert_true(not bool(worker_summary["empty"]))
-	var tc_summary: Dictionary = NetworkMatchViewModel.build_selection_summary(mirror, [13])
-	assert_eq(String(tc_summary["title"]), "Town Center")
-	assert_true(bool(tc_summary["is_own"]))
-	var construction_summary: Dictionary = NetworkMatchViewModel.build_selection_summary(mirror, [15])
-	assert_eq(String(construction_summary["state_text"]), "Under construction 40%")
-	var multi_summary: Dictionary = NetworkMatchViewModel.build_selection_summary(mirror, [10, 11])
-	assert_eq(String(multi_summary["title"]), "2 selected")
-	assert_eq(int(multi_summary["own_units"]), 2)
-	var livestock_summary: Dictionary = NetworkMatchViewModel.build_selection_summary(mirror, [], [21])
-	assert_eq(String(livestock_summary["title"]), "Sheep")
-	var empty_summary: Dictionary = NetworkMatchViewModel.build_selection_summary(mirror, [], [])
-	assert_true(bool(empty_summary["empty"]))
-	# Command options.
-	var tc_train: Array[Dictionary] = NetworkMatchViewModel.train_options(mirror, 13)
-	assert_true(not tc_train.is_empty(), "town center trains workers")
-	assert_eq(tc_train[0]["id"], &"unit.worker")
-	var aurelith: NationDefinition = NationRegistry.get_nation_definition(&"nation.aurelith")
-	assert_eq(tc_train[0]["cost"], aurelith.get_worker_cost(), "worker cost comes from the player's nation")
-	assert_true(String(tc_train[0]["cost_text"]).contains("wood"))
-	var enemy_train: Array[Dictionary] = NetworkMatchViewModel.train_options(mirror, 18)
-	assert_true(enemy_train.is_empty(), "enemy buildings expose no train options")
-	var builds: Array[Dictionary] = NetworkMatchViewModel.build_options()
-	assert_greater(float(builds.size()), 5.0)
-	for option: Dictionary in builds:
-		assert_true(option["id"] != &"building.town_center", "town center is not directly buildable")
-	var research: Array[Dictionary] = NetworkMatchViewModel.research_options(mirror, [14])
-	assert_true(not research.is_empty(), "barracks exposes required-building technologies")
-	for option: Dictionary in research:
-		var tech: TechnologyDefinition = SkirmishContentRegistry.get_technology_definition(option["id"] as StringName)
-		assert_eq(tech.required_building, &"building.barracks")
-	assert_true(NetworkMatchViewModel.research_options(mirror, [13]).is_empty())
-	var upgrades: Array[Dictionary] = NetworkMatchViewModel.upgrade_options(mirror, 22)
-	assert_true(not upgrades.is_empty(), "watchtower has an upgrade target")
-	assert_eq(upgrades[0]["id"], &"building.guard_tower")
-	assert_true(NetworkMatchViewModel.upgrade_options(mirror, 18).is_empty(), "enemy buildings expose no upgrade")
-	var age_option: Dictionary = NetworkMatchViewModel.age_advance_option(mirror)
-	assert_false(age_option.is_empty())
-	assert_eq(age_option.get("id"), &"age.feudal")
-	var hero_skills: Array[Dictionary] = NetworkMatchViewModel.hero_skill_options(mirror, 12)
-	assert_true(not hero_skills.is_empty(), "aurelith hero exposes active skills")
-	var active_count: int = 0
-	for option: Dictionary in hero_skills:
-		assert_false(NetworkMatchIntents.to_request(NetworkMatchIntents.build_hero_skill(option["id"] as StringName), 5).is_empty())
-		active_count += 1
-	assert_greater(float(active_count), 0.0)
-	assert_true(NetworkMatchViewModel.specialization_options().size() >= 3)
-	# Result summary: local slot 1 wins on team 1; beta (team 2) sees DEFEAT.
-	var final_snapshot: Dictionary = _snapshot(20, 300.0, [])
-	var win: Dictionary = NetworkMatchViewModel.build_result_summary(mirror, 1, 1, final_snapshot)
-	assert_eq(String(win["title"]), "VICTORY")
-	assert_eq(String(win["elapsed_text"]), "05:00")
-	assert_true((win["rows"] as Array).size() == 3)
-	assert_true(bool(((win["rows"] as Array)[0] as Dictionary)["is_winner"]))
-	var mirror_beta: NetworkMatchMirror = _configured_mirror(2)
-	mirror_beta.apply_snapshot(_snapshot(1, 300.0, [_entity(12, &"unit", 1, &"unit.worker", Vector3.ZERO)]))
-	var loss: Dictionary = NetworkMatchViewModel.build_result_summary(mirror_beta, 1, 1)
-	assert_eq(String(loss["title"]), "DEFEAT")
-	var draw: Dictionary = NetworkMatchViewModel.build_result_summary(mirror, 0, 0)
-	assert_eq(String(draw["title"]), "DRAW")
-	# Event log lines.
+	assert_true(NetworkMatchViewModel.nation_display_name(&"nation.aurelith").length() > 0)
+	assert_eq(TerritoryHudModel.format_clock(125.4), "02:05")
+	# Event log lines (shared HUD combat log text).
 	var event: Dictionary = {"seq": 1, "tick": 2, "type": &"hero_mount_changed", "owner": 1, "mounted": true}
 	assert_eq(NetworkMatchViewModel.humanize_event(event, mirror), "You mounted up.")
 	var trained: Dictionary = {"seq": 2, "tick": 2, "type": &"unit_trained", "owner": 2, "entity_id": 50, "def_id": &"unit.worker"}
@@ -450,8 +364,8 @@ func test_map_generation_matches_room_settings() -> void:
 	var map_scene: PackedScene = load("res://scenes/maps/test_valley.tscn") as PackedScene
 	var base_map: TestValleyMap = map_scene.instantiate() as TestValleyMap
 	var base_definition: MapDefinition = base_map.definition
-	# Same call shape as SkirmishRoomSimulation._build_world (no map type: the
-	# room settings do not carry map_type_id, so both sides use the default).
+	# Same call shape as SkirmishRoomSimulation._build_world (validated
+	# map_type_id option defaults to mainland on both sides).
 	var player_count: int = maxi(roster.get_player_count(), 2)
 	var client_def: MapDefinition = MapGenerator.generate_for_match(
 		roster.seed, roster.size_id, player_count, base_definition

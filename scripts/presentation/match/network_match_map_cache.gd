@@ -20,8 +20,8 @@ static var _stable_since_ms: int = 0
 
 
 ## Deterministic signature of the map inputs carried by [param room_state]
-## (map size, seed, active player count) — the same inputs the server feeds to
-## [method MapGenerator.generate_for_match].
+## (map size, seed, active player count, map archetype) — the same inputs the
+## server feeds to [method MapGenerator.generate_for_match].
 static func signature_for_room(room_state: Dictionary) -> String:
 	if room_state.is_empty():
 		return ""
@@ -29,7 +29,17 @@ static func signature_for_room(room_state: Dictionary) -> String:
 	if not (roster_raw is Dictionary) or (roster_raw as Dictionary).is_empty():
 		return ""
 	var roster: MatchRoster = MatchRoster.from_dict(roster_raw as Dictionary)
-	return "%s|%d|%d" % [String(roster.size_id), roster.seed, maxi(roster.get_player_count(), 2)]
+	return "%s|%d|%d|%s" % [
+		String(roster.size_id), roster.seed, maxi(roster.get_player_count(), 2), map_type_for_room(room_state),
+	]
+
+
+## Map archetype id carried by the room's validated match options.
+static func map_type_for_room(room_state: Dictionary) -> String:
+	var options_raw: Variant = room_state.get("match_options", {})
+	if options_raw is Dictionary:
+		return String((options_raw as Dictionary).get("map_type_id", "mainland"))
+	return "mainland"
 
 
 ## True when a prebuilt map matching [param room_state] is cached and alive.
@@ -69,8 +79,8 @@ static func dispose() -> void:
 
 
 ## Builds (or returns) the presentation map for [param room_state] under
-## [param parent]. Uses the exact server generation call (no map type override:
-## room settings do not carry map_type_id). Blocking; call from the lobby phase.
+## [param parent]. Uses the exact server generation call including the room's
+## validated map_type_id option. Blocking; call from the lobby phase.
 static func prepare_for_room(parent: Node, room_state: Dictionary) -> TestValleyMap:
 	var signature: String = signature_for_room(room_state)
 	if signature.is_empty() or parent == null or not is_instance_valid(parent):
@@ -84,7 +94,8 @@ static func prepare_for_room(parent: Node, room_state: Dictionary) -> TestValley
 	var base_definition: MapDefinition = map.definition
 	map.free()
 	var definition: MapDefinition = MapGenerator.generate_for_match(
-		roster.seed, roster.size_id, maxi(roster.get_player_count(), 2), base_definition
+		roster.seed, roster.size_id, maxi(roster.get_player_count(), 2), base_definition,
+		StringName(map_type_for_room(room_state))
 	)
 	var prebuilt: TestValleyMap = base_scene.instantiate() as TestValleyMap
 	# Assign the generated definition before entering the tree so TestValleyMap's
