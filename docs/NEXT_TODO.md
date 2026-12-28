@@ -1,9 +1,9 @@
-# Bannerfall — Next To-Do List (40-category rubric, Rev 61)
+# Bannerfall — Next To-Do List (40-category rubric, Rev 62)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et."
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
-> Rev 61 — expanded **40-category** rubric, snapshot **91.4 / 100** (see `docs/PROJECT_SCORECARD.md`).
+> Rev 62 — expanded **40-category** rubric, snapshot **91.4 / 100** (weighted 91.40) (see `docs/PROJECT_SCORECARD.md`).
 
 ## Priority queue (lowest score first)
 
@@ -56,7 +56,6 @@
 - [ ] **#18 Map generation variety & determinism** (score 99, weight 3) — 10 data-driven MapArchetypeConfig .tres + ConfigurableMapArchetype, 5 size presets at 4x area (duel 144x132 ... huge 352x324), deterministic seeds, mainland/island/sea/highlands/etc., open-space/island-center/snow-peak/forest-zone/starter-sheep fixes, resource scarcity/coverage, 3D bird's-eye map picker + hover preview, validator 216 .tres. Gap: minor heavy preview test speed/timeouts; every new archetype remains copy-config + registry.
 
 ## Active/pending verification (creditable after commit + targeted checks)
-- [ ] **DOCS-SYNC-FINAL** (in flight, docs-only): 38 network actions, new age costs 250f/45s, 70g+150f/32s, 75g+185f/25s, balance PASS + resign caveat, repair/cancel/network parity/scorecard rev61.
 - [ ] **FIXTURE-SWEEP-2** (in flight, tests): stale HUD/pass3b/visibility/upgrade-options/technology masonry/skirmish_world fixtures; update testing_ci §11.
 - [ ] Lead decision/follow-up on AI finish policy: all 5 balance finishes are `request_resign` concessions; current server first-resign ends FFA/2v2. Decide pure elimination or team-continue policy + tests.
 - [ ] Network repair display follow-up: snapshot `upgrading` + `upgrade_target_id` + repair crew/remaining + exact production preview for network cancel_upgrade tile/Repairing status parity; resync docs to 38 actions.
