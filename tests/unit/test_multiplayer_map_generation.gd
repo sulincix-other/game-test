@@ -10,6 +10,8 @@ const LAYOUT_FIELDS: Array[StringName] = [
 	&"ridge_centers", &"ridge_radius", &"ridge_height", &"pass_points",
 	&"forest_centers", &"forest_radii", &"forest_themes", &"terrain_seed",
 	&"biome", &"map_size_id", &"player_capacity", &"ground_size", &"playable_bounds",
+	&"mountain_centers", &"mountain_radii", &"mountain_heights",
+	&"hill_centers", &"hill_radii", &"hill_heights",
 ]
 const KIND_ORDER: Array[StringName] = [
 	&"tree", &"wood", &"stone", &"gold", &"berry", &"sheep", &"deer", &"boar", &"fish",
@@ -111,6 +113,8 @@ func _assert_map_invariants(definition: MapDefinition, label: String) -> void:
 	var spawns: PackedVector2Array = definition.spawn_points
 	assert_eq(spawns.size(), definition.get_spawn_count())
 	assert_eq(definition.player_capacity, int(preset["max_players"]))
+	assert_true(definition.has_mountains() and definition.has_hills(), "%s carries mountains and hills" % label)
+	assert_true(definition.mountain_centers.size() >= 2 and definition.mountain_centers.size() % 2 == 0, "%s mountains are mirrored pairs" % label)
 	var usable: Rect2 = bounds.grow(-2.5)
 	for index: int in range(spawns.size()):
 		var spawn: Vector2 = spawns[index]
@@ -342,8 +346,12 @@ func _open_cell_near(
 ## Open-field pass: per-preset openness thresholds over full-capacity maps.
 ## Thresholds reflect AoE2-style biome woodlines (3 compact zones per spawn).
 func test_open_field_metrics_meet_preset_thresholds() -> void:
+	# Re-baselined for generated mountains/hills (MAP-MOUNTAINS): peak cores are
+	# blocked, cliff skirts count as cover and hills stay open ground. Measured
+	# minima over seeds 1/317/9001: open 0.835 / 0.842 / 0.869 / 0.917 and
+	# blocked 0.055 / 0.050 / 0.039 / 0.028.
 	var min_open: Dictionary = {
-		&"four": 0.84, &"six": 0.85, &"eight": 0.87, &"huge": 0.91,
+		&"four": 0.82, &"six": 0.83, &"eight": 0.86, &"huge": 0.90,
 	}
 	for size_id: StringName in SWEEP_PRESETS:
 		var capacity: int = MapSizePreset.get_capacity(size_id)
@@ -356,7 +364,7 @@ func test_open_field_metrics_meet_preset_thresholds() -> void:
 			assert_greater(float(metrics["min_spawn_lane_width"]), 6.0, "%s spawn lane width" % label)
 			assert_true(float(metrics["forest_coverage_fraction"]) < 0.14, "%s forest coverage" % label)
 			assert_true(float(metrics["constricted_fraction"]) < 0.24, "%s constricted area small" % label)
-			assert_true(float(metrics["blocked_fraction"]) < 0.06, "%s blocked water small" % label)
+			assert_true(float(metrics["blocked_fraction"]) < 0.07, "%s blocked water + mountain cores small" % label)
 			assert_true(float(metrics["cover_fraction"]) < 0.16, "%s cover small" % label)
 			assert_eq(int(metrics["ford_count"]), MapGenerator.ford_count_for_preset(size_id), "%s metric ford count" % label)
 			assert_greater(float(metrics["min_ford_width"]), 5.0, "%s wide fords" % label)
