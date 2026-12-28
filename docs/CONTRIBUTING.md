@@ -42,19 +42,20 @@ Presentation  →  Application  →  Domain
 ```
 
 - **Domain** (`scripts/domain/`): pure, testable rules and definitions. No scene, UI, camera, audio, or concrete network dependencies.
-- **Application** (`scripts/application/`): use cases, intent validation, rules orchestration. Gameplay authority belongs here (`HeroCommandService` for move/stop, `CombatService` for attack/chase/damage, `DuelMatchService` for 1v1 results, and the `DuelCommandEndpoint` intent interface).
+- **Application** (`scripts/application/services/`): use cases, intent validation, rules orchestration. Gameplay authority belongs here (`SkirmishWorld` for local skirmish, worker/production/tech/age/combat/territory/hero-skill/visibility services, `HeroCommandService`/`CombatService`/`DuelMatchService` for legacy duels). Networked skirmish authority lives in the server-side `SkirmishRoomSimulation` driving the same `SkirmishWorld`.
 - **Entities** (`scripts/entities/`): scene-bound adapters/builders connecting domain/application state to Godot nodes.
-- **Presentation** (`scripts/presentation/`): camera, picking, selection presentation, input interpretation, HUD/feedback. Never owns gameplay outcomes; UI callbacks never contain game rules.
-- **Infrastructure** (`scripts/networking/`): ENet transport boundary, dedicated server/rooms (`dedicated/*`, `DedicatedRoomClient`, `DedicatedConnectionState`), RPC validation/rate limiting (`DuelNetworkBridge`), wire snapshots (`DuelSnapshot`), client intent proxy (`NetworkClientCommandEndpoint`), and launch config. Keep all RPCs on the bridge/server node, never on gameplay services.
+- **Presentation** (`scripts/presentation/`): camera, picking, selection presentation, input interpretation, HUD/feedback. Never owns gameplay outcomes; UI callbacks never contain game rules. Local skirmish and networked skirmish share `scenes/ui/skirmish_hud.tscn` (`SkirmishHud`).
+- **Infrastructure** (`scripts/infrastructure/`): `GameSettings`, `KeyBindingService`, `AudioSettingsApplier`, `MatchSetupState`, `BuildInfo`.
+- **Networking** (`scripts/networking/`, `networking/dedicated/`, `networking/skirmish/`): ENet transport boundary, dedicated server/rooms (`DedicatedServer`, `RoomRegistry`, `SkirmishRoomSimulation`, `DuelRoomSimulation`), RPC validation/rate limiting (`DedicatedServerBridge`, `SkirmishBridgeSanitizer`), wire/snapshots (`SkirmishWire`, `SkirmishSnapshot`, legacy `DuelSnapshot`), client mirrors (`SkirmishRoomClient`, `DedicatedRoomClient`), reconnect/chat helpers. Keep all RPCs on the bridge/server node, never on gameplay services.
 - **Content/data** (`data/`): immutable authored resources plus balance config and asset/license metadata.
 - Use shared constants such as `scripts/core/collision_layers.gd` (`CollisionLayers.WORLD = 1 << 0`, `HEROES = 1 << 1`) instead of raw layer integers.
-- Input is read through InputMap actions (`project.godot`), never hard-coded physical keys. World input uses `_unhandled_input` so UI clicks are excluded.
+- Input is read through InputMap actions (`project.godot`, 40 actions), never hard-coded physical keys. World input uses `_unhandled_input` so UI clicks are excluded. New actions must be added to `KeyBindingService` so Settings → Controls can rebind them.
 
-See `docs/TECHNICAL_DESIGN.md` for the concrete module map and `docs/DEDICATED_SERVER.md` / `docs/NETWORKING.md` for the dedicated-server online-rooms authority/RPC model and its limitations (the legacy listen-server protocol notes remain in `docs/NETWORKING.md` for the retained bridge helpers; its client entry was removed 2026-12-27). Do not put RPCs on arbitrary gameplay nodes.
+See `docs/TECHNICAL_DESIGN.md` for the concrete module map and `docs/NETWORKING.md` / `docs/DEDICATED_SERVER.md` for the dedicated-server and room authority/RPC models and limitations. Do not put RPCs on arbitrary gameplay nodes.
 
 ## Content and data
 
-- Custom `Resource` definitions (`HeroDefinition`, `MapDefinition`, future `UnitDefinition`, `BuildingDefinition`, etc.) are immutable during a match; runtime state (health, cooldown, orders, owner) belongs to runtime entities/state objects.
+- Custom `Resource` definitions (`UnitDefinition`, `BuildingDefinition`, `HeroDefinition`, `AbilityDefinition`, `RelicDefinition`, `WorkerSpecializationDefinition`, `NationDefinition`, `AiProfileDefinition`, `WeatherDefinition`, `MapEventDefinition`, `CaptureSiteDefinition`, `MapDefinition`, `AgeDefinition`, `TechnologyDefinition`, etc.) are immutable during a match; runtime state (health, cooldown, orders, owner) belongs to runtime entities/state objects. Counts at baseline `f7dad3a`: 197 `.tres` files (68 units, 40 buildings incl. 4 gates, 20 techs, 4 ages, 16 abilities, 8 relics, 7 worker specs, 4 nations, 7 heroes, 5 AI profiles, 9 weather/seasons, 5 events, 3 sites, 1 authored map).
 - Validate definitions on load; reject negative costs, invalid cooldowns, missing scenes, bad bounds, and duplicate IDs.
 - Never let clients send arbitrary resource paths; server-side code resolves stable IDs against its trusted registry.
 
@@ -65,31 +66,40 @@ During implementation: make the smallest coherent change, keep scripts focused a
 After implementation:
 
 1. Run the import/parse check: `/home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --import`
-2. Run the headless tests: `/home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --script res://tests/run_tests.gd`
-3. For multiplayer changes, run the dedicated-server ENet tests (`bash tests/multiplayer/run_dedicated_server_test.sh`, `run_dedicated_reconnect_test.sh`, and `run_chat_network_test.sh` when touching chat/rooms) in addition to the headless suite and relevant manual checks. (The former `run_duel_network_test.sh` LAN listen-server test was removed with the mode on 2026-12-27.)
-4. Update docs when behavior, setup, controls, configuration, or architecture changes.
+2. Run **targeted** tests for what you changed with `SUITES="res://tests/unit/test_x.gd,..." godot --headless --path . --script res://tests/run_suites.gd` (or the relevant E2E shell runner). **Rerun only the failing test / test method** (or the single small suite when unavoidable) after a fix; never rerun the whole batch or already-passing suites. The full test suite (`res://tests/run_tests.gd`, 296 suites at baseline, no single-method filter yet) is a release gate, not an every-edit check.
+3. Run the content validator when touching `data/`/definitions: `godot --headless --path . --script res://tools/run_content_validation.gd`.
+4. Run `tests/unit/test_code_hygiene.gd` last after code edits.
+5. For multiplayer changes, run the relevant dedicated-server ENet tests (`bash tests/multiplayer/run_dedicated_server_test.sh`, `run_dedicated_reconnect_test.sh`, `run_chat_network_test.sh`, `run_skirmish_room_test.sh`, `run_network_skirmish_match_test.sh`) in addition to targeted headless suites and relevant manual checks.
+6. For release/build/preset/script changes, run `SMOKE_REBUILD=0 tools/release_smoke.sh` (or full `tools/release_smoke.sh` when re-exporting) and the targeted release config suites; see `docs/RELEASE_CHECKLIST.md`.
+7. Update docs when behavior, setup, controls, configuration, or architecture changes (README, GAME_DESIGN, TECHNICAL_DESIGN, NETWORKING, TESTING, RELEASE, KNOWN_LIMITATIONS, CHANGELOG, ASSET_CREDITS as applicable).
 
-See `docs/TESTING.md` for coverage, manual checklists, and the full command list.
+See `docs/TESTING.md` for coverage, manual checklists, and the full command list. Do not assume the full suite is green; report exact counts and known in-flight failures honestly.
 
 ## Assets
 
 - Prefer genuinely free assets with a compatible license; verify the exact asset's license before import.
 - Record each external asset in `docs/ASSET_CREDITS.md` using the register template, and keep license files beside the asset package.
+- Current repository has **no third-party assets**: geometry/materials/audio are procedural in-project and `assets/` holds only self-authored SVG cursor icons (`assets/ui/cursors/`). Any new external asset must add a register entry + license record in the same change.
 - If no suitable free asset exists, use a consistent primitive placeholder and keep gameplay independent of the model.
 - Wrap imported models in scenes; do not modify vendor files in place.
 
 ## Documentation and ADRs
 
-Update the relevant document in the same change when behavior or decisions change: `README.md`, `docs/GAME_DESIGN.md`, `docs/TECHNICAL_DESIGN.md`, `docs/NETWORKING.md`, `docs/TESTING.md`, `docs/ASSET_CREDITS.md`. When a deliberate design decision changes the baseline, update both `AGENTS.md` §1 and `docs/GAME_DESIGN.md`.
+Update the relevant document in the same change when behavior or decisions change: `README.md`, `docs/GAME_DESIGN.md`, `docs/TECHNICAL_DESIGN.md`, `docs/NETWORKING.md`, `docs/TESTING.md`, `docs/RELEASE.md`, `docs/KNOWN_LIMITATIONS.md`, `docs/CHANGELOG.md`, `docs/ASSET_CREDITS.md`. When a deliberate design decision changes the baseline, update both `AGENTS.md` §1 and `docs/GAME_DESIGN.md`. Keep claims truthful against the live tree: counts must match `data/`, and features that exist only as data/pure modules belong under "not live yet". Do not claim tests passed without running them.
 
-For a new subsystem or non-obvious trade-off, add an ADR under `docs/adr/` using the existing numbering (for example `0003-...md`). Keep ADRs short: context, decision, consequences/trade-offs, migration or revisit trigger, references. Existing ADRs: `docs/adr/0001-local-host-authority-and-procedural-test-map.md`, `docs/adr/0002-duel-combat-ai-and-listen-server-multiplayer.md`.
+For a new subsystem or non-obvious trade-off, add an ADR under `docs/adr/` using the existing numbering. Keep ADRs short: context, decision, consequences/trade-offs, migration or revisit trigger, references. Existing ADRs: `0001-local-host-authority-and-procedural-test-map.md`, `0002-duel-combat-ai-and-listen-server-multiplayer.md`, `0003-single-command-menu-and-building-hosted-progression.md`, `0004-vision-fog-and-auto-attack.md`, `0005-building-roles-and-prerequisites.md`, `0006-map-sizes-rosters-and-lobby.md`.
+
+## Release/versioning and CI
+
+- Versioning, build stamp and packaging policy live in `docs/RELEASE.md`; pre-release gates in `docs/RELEASE_CHECKLIST.md`. Version bumps update `project.godot` `config/version`, `export_presets.cfg` Windows versions, `tests/unit/test_release_config.gd` `EXPECTED_VERSION`, `docs/RELEASE.md` and `docs/CHANGELOG.md`.
+- No CI workflow exists at baseline `f7dad3a`; the automated CI workflow is owned by the TEST-CI workstream (do not add/edit `.github/` from unrelated tasks). Recommended stages/artifacts: `docs/RELEASE.md` §11 and `docs/RELEASE_CHECKLIST.md`.
 
 ## Version control
 
-- Git is used for source control; `.godot/` is ignored. Do not commit caches, exported builds, logs, credentials, API keys, private server addresses, or player personal data.
-- Commit small, coherent changes with descriptive messages; use feature branches for substantial systems where practical.
+- Git is used for source control; `.godot/` and `build/` are ignored. Do not commit caches, exported builds, logs, credentials, API keys, private server addresses, or player personal data.
+- Commit small, coherent changes with descriptive messages; use feature branches for substantial systems where practical. Stage explicit paths (avoid `git add -A` while other agents are active).
 - Do not overwrite user or concurrent work without inspecting `git diff`. Do not reset, force-push, or delete branches unless explicitly requested.
-- For `.tscn`/`.tres` files, avoid unnecessary reordering or full-file rewrites; they create noisy diffs.
+- For `.tscn`/`.tres` files, avoid unnecessary reordering or full-file rewrites; they create noisy diffs. Do not commit generated `.uid` sidecars unless they belong to your own new files.
 
 ## Definition of done
 

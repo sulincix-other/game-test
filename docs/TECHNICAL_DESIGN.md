@@ -1,6 +1,6 @@
 # Technical Design — Bannerfall
 
-Describes the current architecture and the rules that keep it testable, server-authoritative, and safe to extend. `AGENTS.md` §3, §5–§7, and §22 are the governing rules. Truth reset 2026-12-27 against the live tree (213 scripts, 18 scenes, 180 `.tres` resources at time of writing after the local/LAN duel removal — other agents are still landing files; see `docs/integration/duel_removal.md`); regenerate `docs/CODEBASE_MAP.md` for exact per-file detail.
+Describes the current architecture and the rules that keep it testable, server-authoritative, and safe to extend. `AGENTS.md` §3, §5–§7, and §22 are the governing rules. Truth reset 2026-12-28 against baseline commit `26a8a8f` / HEAD `f7dad3a` (360 `.gd` scripts, 23 `.tscn` scenes, 197 `.tres` data resources, 40 InputMap actions, 21 persisted settings keys, 296 headless test suites). Regenerate `docs/CODEBASE_MAP.md` for per-file detail; it may lag the live tree.
 
 ## Engine and project configuration
 
@@ -12,9 +12,10 @@ Describes the current architecture and the rules that keep it testable, server-a
 | Base viewport | 1600×900, stretch mode `canvas_items`, aspect `expand` |
 | Physics tick rate | 30 ticks/s |
 | Main scene | `res://scenes/menus/main_menu.tscn` |
-| InputMap | 26 actions in `project.godot` (camera, select/command, add_to_selection, queue_order, stop, restart_match, attack_move, group_1..5, toggle_build_menu, cancel_action, focus_selection, cycle_stance, toggle_hud) |
-| Persisted settings | 14 `GameSettings` keys in `user://settings.cfg` (display, camera, audio volumes, HUD, match rules) |
-| Addons / dependencies / `assets/` | None — all geometry, materials and audio cues are procedural in-project |
+| Version | `0.1.0`, build label `prototype` (`BuildInfo`, `scripts/infrastructure/build_info.gd`) |
+| InputMap | 40 actions in `project.godot` (camera, select/command, modifiers, orders, control groups, build/cancel/focus/stance/HUD, hero mode/sprint/attack/aim/skills, combat log, idle/all-army, help, restart); all rebindable via `KeyBindingService` |
+| Persisted settings | 21 `GameSettings` keys in `user://settings.cfg` + per-action keybinds in `user://keybinds.cfg` |
+| Addons / dependencies / external assets | None — all geometry, materials and audio cues are procedural in-project; `assets/` contains only self-authored SVG cursor icons |
 
 ## Layers and dependency direction
 
@@ -24,95 +25,116 @@ Presentation  →  Application  →  Domain
         Infrastructure / Networking / AI implement adapters
 ```
 
-- **Domain** (`scripts/domain/`) depends on nothing scene-related: pure rules, content `Resource` definitions, math and state.
+- **Domain** (`scripts/domain/`) depends on nothing scene-related: pure rules, content `Resource` definitions, math and state (combat, commands, content, economy, entities, heroes, maps, nations, technology, territory, vision, world, chat, network reconnect policy).
 - **Application** (`scripts/application/services/`) orchestrates rules and validates intents; presentation-agnostic.
 - **Entities** (`scripts/entities/`) are scene-bound adapters/builders connecting domain/application state to Godot nodes (navigation, physics, visuals).
-- **AI** (`scripts/ai/`) submits intent requests only; `SkirmishAiController` and `DuelAiController` never mutate authoritative state.
-- **Infrastructure** (`scripts/infrastructure/`) owns `GameSettings`, `AudioSettingsApplier`, `MatchSetupState`.
-- **Networking** (`scripts/networking/`, `scripts/networking/dedicated/`) owns ENet transport, RPC bridges, snapshots, rate limiting, launch config, dedicated server/rooms. RPCs live on dedicated bridge nodes, never on gameplay services.
-- **Presentation** (`scripts/presentation/`) interprets input, renders state, plays audio/VFX. Composition roots (`MainMenu`, `NationSelect`, `SkirmishMatch`, `DedicatedDuelClient`, `ServerBrowser`) wire modules together.
+- **AI** (`scripts/ai/`) submits intent requests only; `SkirmishAiController` and `DuelAiController` never mutate authoritative state directly.
+- **Infrastructure** (`scripts/infrastructure/`) owns `GameSettings`, `KeyBindingService`, `AudioSettingsApplier`, `MatchSetupState`, `BuildInfo`.
+- **Networking** (`scripts/networking/`, `scripts/networking/dedicated/`, `scripts/networking/skirmish/`) owns ENet transport, RPC bridges, snapshots/wire codecs, rate limiting, room simulation/client mirrors, dedicated server/rooms, chat relay, reconnect. RPCs live on dedicated bridge nodes, never on gameplay services.
+- **Presentation** (`scripts/presentation/`) interprets input, renders state, plays audio/VFX. Composition roots (`MainMenu`, `NationSelect`, `GameSetup`, `MapSelect`, `ServerBrowser`, `SkirmishLobby`, `SkirmishMatch`, `NetworkSkirmishMatch`, `DedicatedDuelClient`) wire modules together.
 
-Avoid circular dependencies; communicate across boundaries with signals/events. Do not create monolithic managers — `skirmish_world.gd` is a large grandfathered facade (hygiene suite `LEGACY_LARGE_SCRIPTS`); new logic belongs in focused services.
+Avoid circular dependencies; communicate across boundaries with signals/events. Do not create monolithic managers — `skirmish_world.gd` (~8.5k lines) and `skirmish_hud.gd` (~5.1k lines) are large grandfathered facades (hygiene suite `LEGACY_LARGE_SCRIPTS`); new logic belongs in focused services below the size budget.
 
 ## Modules
 
 | Layer / folder | Key types | Responsibility |
 |---|---|---|
 | `core/` | `CollisionLayers` | Physics layer masks and navigation source mask |
-| `domain/combat/` | `CombatRules`, `CounterRules`, `DamageMatrix`, `CombatStance`, `CombatStanceRules`, `FormationRules`, `AutoAttackRules`, `MoraleRules`, `SiegeRules`, `AmphibiousRules`, `ConversionRules` | Pure combat/counter/stance/formation/auto-attack/target math |
-| `domain/commands/` | `OrderQueue`, `OrderRules` | Pure per-unit command queue (Shift semantics, wire encode/decode) and attack-move/rally rules; reuse `FormationRules`/`AutoAttackRules`; wiring pending (P0-03) |
-| `domain/content/` | `ContentResource`, `UnitDefinition`, `BuildingDefinition`, `HeroDefinition`, `MapDefinition`, `TechnologyDefinition`, `AgeDefinition`, `AbilityDefinition`, `RelicDefinition`, `WorkerSpecializationDefinition`, `NationDefinition`, `AiProfileDefinition`, `WeatherDefinition`, `MapEventDefinition`, `BaseResource`, `ProgressionResource` | Immutable authored definitions with `validate()` |
+| `domain/combat/` | `CombatRules`, `CounterRules`, `DamageMatrix`, `CombatStance`, `CombatStanceRules`, `FormationRules`, `AutoAttackRules`, `MoraleRules`, `SiegeRules`, `AmphibiousRules`, `ConversionRules` | Pure combat/counter/stance/formation/auto-attack/morale/siege/amphibious/conversion math |
+| `domain/commands/` | `OrderQueue`, `OrderRules` | Pure per-unit command queue (Shift semantics, wire encode/decode) and attack-move/rally rules; world/input/HUD wiring pending |
+| `domain/content/` | `ContentResource`, `UnitDefinition`, `BuildingDefinition`, `HeroDefinition`, `MapDefinition`, `TechnologyDefinition`, `AgeDefinition`, `AbilityDefinition`, `RelicDefinition`, `WorkerSpecializationDefinition`, `NationDefinition`, `AiProfileDefinition`, `WeatherDefinition`, `MapEventDefinition`, `CaptureSiteDefinition`, `BaseResource`, `ProgressionResource` | Immutable authored definitions with `validate()` |
 | `domain/economy/` | `ResourceInventory`, `FieldState` | Resource totals, costs/affordability, field crop state |
 | `domain/entities/` | `HeroState`, `UnitState` | Pure runtime state (health, life state, signals) |
-| `domain/heroes/` | `HeroProgression`, `HeroAbilityTree`, `RelicInventory` | Pure hero RPG rules (tested/isolated; `HeroRpgService` no longer wired into any playable scene after duel removal) |
-| `domain/maps/` | `TerrainShape`, `MapGenerator`, `MapSizePreset`, `MultiplayerMapBuilder`, `MultiplayerMapValidator` | Deterministic terrain, seeded generation, map-size presets/multi-spawn helpers (M/N phase in progress) |
-| `domain/nations/` | `NationRegistry` | Nation ids, selection normalization, defaults |
+| `domain/heroes/` | `HeroProgression`, `HeroAbilityTree`, `RelicInventory`, hero skill rules | Pure hero RPG/skill rules (RPG tested in isolation; not wired into live skirmish; hero skills wired via service) |
+| `domain/maps/` | `TerrainShape`, `MapGenerator`, `MapSizePreset`, `MapArchetypeRegistry`/builder, `MultiplayerMapBuilder`, `MultiplayerMapValidator`, mountain/openness/resource/tree/fish layout helpers | Deterministic terrain, seeded 5-archetype × 5-size generation, mirrored mountains/hills, multi-spawn helpers |
+| `domain/nations/` | `NationRegistry` | Nation ids, selection normalization, defaults, nation hero catalog |
 | `domain/technology/` | `TechnologyTree` | Tech prerequisite/tree validation |
+| `domain/territory/` | `TerritoryRules`, `TerritoryVictoryRules`, `TerritoryPlacement`, `CaptureSiteRegistry` | Capture/contest/decay/income/score rules, unlimited-match score-target + sudden-death precedence, deterministic site placement |
 | `domain/vision/` | `FogGrid` | Pure per-team visibility grid |
 | `domain/world/` | `WeatherCycle`, `MapEventScheduler`, `TerrainEffects`, `TradeNetwork`, `DiplomacyState` | Pure world-simulation rules |
-| `application/services/` | `SkirmishWorld`, `SkirmishContentRegistry`, `SkirmishWorkerService`, `SkirmishProductionService`, `SkirmishTechBonuses`, `AgeService`, `TechnologyService`, `CombatService`, `AbilityService`, `ConversionService`, `VisibilityService`, `StanceController`, `WorldSimService`, `TacticsService`, `HeroRpgService`, `HeroCommandService`, `DuelMatchService`, `DuelCommandEndpoint`, `LocalDuelCommandEndpoint` | Authoritative use cases; `SkirmishWorld` validates every player/AI request and ticks simulation |
+| `domain/network/`, `domain/chat/` | `ReconnectPolicy`, `ChatPolicy`, `ChatHistory`, chat rate limiter | Pure reconnect/grace/token math and chat validation/filtering/limits |
+| `application/services/` | `SkirmishWorld`, `SkirmishContentRegistry`, `SkirmishWorkerService`, `SkirmishProductionService`, `SkirmishTechBonuses`, `AgeService`, `TechnologyService`, `TerritoryService`, `CombatService`, `AbilityService`, `HeroSkillService`, `ConversionService`, `VisibilityService`, `StanceController`, `WorldSimService`, `TacticsService`, `HeroRpgService` (isolated), `HeroCommandService`, `DuelMatchService`, `DuelCommandEndpoint`, `LocalDuelCommandEndpoint` | Authoritative use cases; `SkirmishWorld` validates every player/AI request and ticks simulation |
 | `ai/` | `SkirmishAiController`, `StrategicPlanner`, `ThreatAssessor`, `CounterProduction`, `DuelAiController` | Intent-only AI |
-| `entities/` | `TestValleyMap`, `entities/hero/HeroEntity`, `entities/skirmish/{SkirmishUnitEntity, BuildingEntity, ResourceNodeEntity, HarvestState, ...}` | Scene-bound entities and map builder |
-| `infrastructure/` | `GameSettings`, `AudioSettingsApplier`, `MatchSetupState` | Persisted settings + audio bus application, menu→skirmish setup state |
-| `networking/` | `DuelNetworkBridge`, `DuelSnapshot`, `CommandRateLimiter`, `NetworkClientCommandEndpoint`, `NetworkLaunchConfig`, `DedicatedConnectionState`, `DedicatedRoomClient`, `dedicated/*` | Duel RPC, snapshots, rate limits, dedicated server (`DedicatedServer`, `DedicatedServerBridge`, `DedicatedServerConfig`, `RoomRegistry`, `DuelRoomSimulation`, `DedicatedClientCommandEndpoint`) |
-| `presentation/camera/`, `selection/` | `RtsCameraController`, `WorldPicker`, `HeroSelectionController`, `PrototypeInputController` | RTS camera rig and dedicated-duel-room pick/selection/input |
-| `presentation/skirmish/` | `SkirmishMatch`, `SkirmishInputController`, `SkirmishSelection`, `SkirmishBuildPlacer`, `SkirmishHud`, `SkirmishCommandMenu`, `SkirmishMinimap`, `SkirmishHudFormat/Decor/Icons` | Skirmish composition root, input, selection, HUD, command card, minimap |
-| `presentation/menus/`, `ui/` | `MainMenu`, `NationSelect`, `ServerBrowser`, `SettingsOverlay`, `PauseMenu`, `NationEmblem` | Menus, overlays, pause |
-| `presentation/match/` | `DedicatedDuelClient`, `DuelChatController`, `ReconnectOverlay` | Dedicated online-room duel client, chat toggle, reconnect overlay |
-| `presentation/content/` | `PlaceholderModelFactory`, `CharacterModelFactory`, `RosterCharacterFactory`, `StructureModelFactory`, `PlaceholderPalette`, `ContentGallery` | Procedural model factories and review scenes (37 scripts) |
-| `presentation/animation/`, `effects/`, `environment/`, `audio/`, `fog/`, `hud/`, `performance/`, `ui_providers/` | Animation controllers, VFX, sky/water/biome builders, `AudioCueService`, fog controllers, `MatchHud`, culling | Presentation-only feedback and providers |
+| `entities/` | `TestValleyMap`, `entities/hero/HeroEntity`, `entities/skirmish/*` | Scene-bound entities and map builder |
+| `infrastructure/` | `GameSettings`, `KeyBindingService`, `AudioSettingsApplier`, `MatchSetupState`, `BuildInfo` | Persisted settings/audio/keybinds, menu→match setup state, version/build stamp |
+| `networking/` | `DuelNetworkBridge`, `DuelSnapshot`, `CommandRateLimiter`, `NetworkClientCommandEndpoint`, `NetworkLaunchConfig`, `DedicatedConnectionState`, `DedicatedRoomClient`, `DedicatedRoomClientSnapshots`, `RoomChatClient` | Legacy duel RPC/snapshot helpers, client connection state machine, chat client |
+| `networking/dedicated/` | `DedicatedServer`, `DedicatedServerBridge`, `DedicatedServerConfig`, `RoomRegistry`, `RoomRosterSupport`, `DuelRoomSimulation`, `DedicatedClientCommandEndpoint`, `SkirmishBridgeSanitizer`, `RoomChatRelay`, `BridgeTransportGuard` | Headless multi-room server, lobby/roster registry, legacy duel room simulation, bridge validation |
+| `networking/skirmish/` | `SkirmishRoomSimulation`, `SkirmishRoomClient`, `SkirmishSnapshot`, `SkirmishCommandCodec`, `SkirmishCommandExecutor`, `SkirmishClientContext`, `SkirmishWire`, `SkirmishWireDecode`, `SkirmishInterest`, `SkirmishViewSync` | Authoritative 2–8 seat skirmish room, fog/interest-filtered compact wire (delta/ack/keyframe/resync), 28-action command allowlist, client mirror/context restore |
+| `presentation/camera/`, `selection/` | `RtsCameraController`, `WorldPicker`, `HeroSelectionController`, `PrototypeInputController` | RTS camera rig and legacy-duel pick/selection/input |
+| `presentation/skirmish/` | `SkirmishMatch`, `SkirmishInputController`, `SkirmishSelection`, `SkirmishBuildPlacer`, `SkirmishHud`, `SkirmishCommandMenu`, `SkirmishMinimap`, `TerritoryHudModel/Panel`, `MinimapObjectiveLayer`, `MatchResultModel/Panel`, `MatchStatsTracker`, `HeroThirdPersonController`, `HeroModeOverlay`, `SkirmishHudFormat/Decor/Icons` | Local skirmish composition root, input, selection, shared HUD, command menu, minimap, territory/result presentation |
+| `presentation/match/` | `NetworkSkirmishMatch`, `NetworkMatchMirror`, `NetworkMatchIntents`, `NetworkMatchViewModel`, `NetworkEntityView`, `NetworkMatchPresenter`, `NetworkHudWorldRules`, `NetworkHudWorld`, `NetworkHudEntity`, `NetworkHudPresenter`, `NetworkMatchChat`, `NetworkMatchInput`, `NetworkMatchHudGlue`, `NetworkMatchFlow`, `NetworkMatchMenu`, `NetworkMatchMapCache`, `DedicatedDuelClient`, `DuelChatController`, `ReconnectOverlay` | Networked skirmish scene (shared-HUD adapter/input/result/chat/menu), legacy duel client, reconnect overlay |
+| `presentation/menus/`, `ui/` | `MainMenu`, `NationSelect`, `GameSetup`, `MapSelect`, `MatchSetupBar`, `ServerBrowser`, `SkirmishLobby`, `LobbyRosterModel`, `LobbyWidgets`, `SettingsOverlay`, `KeyBindingControls/Capture`, `PauseMenu`, `HelpOverlay`, `InspectOverlay`, `NationEmblem` | Menus, lobby, settings/key rebinding, pause, Help Codex, inspect overlay |
+| `presentation/content/` | `PlaceholderModelFactory`, `CharacterModelFactory`, `RosterCharacterFactory`, `StructureModelFactory`, `NationCharacterFactory`, `PlaceholderPalette`, `ContentGallery`, review scenes | Procedural model factories and showrooms (125 models; no external art) |
+| `presentation/animation/`, `effects/`, `environment/`, `audio/`, `fog/`, `hud/`, `performance/`, `ui_providers/` | Animation controllers, VFX, sky/water/biome/mountain builders, `AudioCueService`/music/ambience directors, fog controllers, `MatchHud` (legacy duel), culling/LOD, combat log/onboarding/help providers | Presentation-only feedback and providers |
 
 ## Runtime data flow — local skirmish (`SkirmishMatch`)
 
-1. `MainMenu.select_skirmish()` opens `NationSelect` (`scenes/menus/nation_select.tscn`); the chosen nations are stored in `MatchSetupState` and the scene changes to `skirmish_match.tscn` (CLI `--skirmish --nation --enemy-nation` bypasses nation select).
-2. `SkirmishMatch._ready()` builds playable map + `SkirmishWorld`, loads nation starts, configures `SkirmishContentRegistry` (all `data/` `.tres`), spawns both sides (Campfire + starting worker/militia), and wires presentation: camera, picker, `SkirmishSelection`, `SkirmishBuildPlacer`, `SkirmishInputController`, `SkirmishHud`, `SkirmishCommandMenu`, `SkirmishMinimap`, fog/visibility culling, animations, VFX, tree-felling FX and audio cues.
-3. `SkirmishInputController` turns unhandled mouse/keyboard input (filtered to `LOCAL_PLAYER_ID`) into world requests: `request_move`, `request_attack`, `request_stop`, `request_gather`, `request_assign_build`, `request_place_building`, `request_train`, `request_research`, `request_advance_age`, `request_convert_unit`, `request_set_stance`, worker drill/specialization, field work, etc. HUD buttons route through `SkirmishMatch` → the same world requests.
-4. `SkirmishWorld` (authoritative, presentation-agnostic) validates ownership, match state, bounds/terrain, costs, prerequisites/ages, population and rate limits, deducts resources atomically, spawns/queues entities and emits `feedback` / state signals. It ticks research, ages, production, upgrades, income, fields, trade, units, towers, healing, conversion, visibility/auto-attack and AI when `advance(delta)` is called by the match.
-5. Entities (`SkirmishUnitEntity`, `BuildingEntity`, `ResourceNodeEntity`) are scene-bound adapters under `SkirmishWorld`; `SkirmishWorkerService` drives gather/deliver/build/drill tasks; `SkirmishProductionService` handles queues. Save-free deterministic stepping is used by tests.
-6. Replication for RTS multiplayer does **not** exist yet; planned 2–4 player skirmish rooms/teams/lobby follow `docs/MAP_SIZES_PLAYERS_TEAMS_MULTIPLAYER_CONTRACT.md` in phases (M: maps/roster → W: world/teams → U: setup UI → N: dedicated rooms).
-7. Victory: destroying the enemy Campfire calls `_end_match(winner)` → `match_ended` → `SkirmishMatch` result overlay. No territory/score/timer victory yet (P0-04).
+1. `MainMenu.select_skirmish()` opens `NationSelect` (`scenes/menus/nation_select.tscn`); Nation Select/Game Setup/Map Select store nation, map type, map size, seed and match rules in `MatchSetupState` + `GameSettings`. Start stores the plan and changes to `skirmish_match.tscn` (CLI `--skirmish --nation --enemy-nation` bypasses menus with defaults).
+2. `SkirmishMatch._ready()` resolves the match plan (`MatchSetupState.resolve_match_plan`), merges non-persisted territory defaults (`territory_enabled=true`, `score_target=600`, no time limit) and forces `heroes_enabled=true`, builds/rebuilds the deterministic map via `MapGenerator.generate_for_match` (or keeps the authored Test Valley layout for direct standalone loads), configures `SkirmishContentRegistry` (all `data/` `.tres`), spawns both sides (Town Center + 2 Workers + 1 Militia + nation hero, plus resources/sites), and wires presentation: camera, picker, `SkirmishSelection`, `SkirmishBuildPlacer`, `SkirmishInputController`, shared `SkirmishHud` (command menu, minimap, territory panel, result panel, Help/Inspect/Pause/Settings), fog/visibility culling, animations, VFX, tree-felling FX and audio cues.
+3. `SkirmishInputController` turns unhandled mouse/keyboard input (filtered to `LOCAL_PLAYER_ID`, yielding when text UI has focus) into world requests: move, attack, stop, gather, assign/help build, place building, train, research, advance age, convert unit, set stance, worker drill/specialization, field work, hero move/attack/skills, recall, resign, etc. HUD buttons route through `SkirmishMatch` → the same validated requests.
+4. `SkirmishWorld` (authoritative, presentation-agnostic) validates ownership, match state, bounds/terrain, costs, age/tech/building prerequisites, population, placement, route reachability and rate limits, deducts resources atomically, spawns/queues entities and emits `feedback`/state signals. It ticks research, ages, production, upgrades, income, fields, trade, units, towers, healing, conversion, visibility/auto-attack, territory, hero skills and AI when `advance(delta)` is called by the match.
+5. Entities (`SkirmishUnitEntity`, `BuildingEntity`, `ResourceNodeEntity`) are scene-bound adapters under `SkirmishWorld`; `SkirmishWorkerService` drives gather/deliver/build/drill tasks; `SkirmishProductionService` handles queues; `TerritoryService` ticks 3 capture sites and unlimited-match victory rules; `HeroSkillService` resolves hero skills/mount/recall hooks; `VisibilityService` handles fog.
+6. **Victory:** `_end_match(winner, reason)` is guarded by `_match_over`; reasons live are `town_center_destroyed` (or elimination), `score_target`, `sudden_death`, `resign`. Pause menu Surrender calls `request_resign`; `SkirmishHud.show_match_result(snapshot)` shows `MatchResultPanel` with `MatchResultModel` rows and `MatchStatsTracker` counters; Rematch reloads preserving `MatchSetupState`, Return to Menu leaves.
+7. **Presentation-only systems:** onboarding hint cards, Help/Inspect, combat log filters, fog veil, health bars, minimap markers, audio, VFX — none own gameplay truth.
 
 ### Wiring status (honest snapshot)
 
-- **Landed in world:** candidate system, ages/techs, extended resources, fields/trade, worker specializations, conversion, naval/water, fortifications, `VisibilityService` + `_match_options` (fog/auto-attack defaults off) + `_tick_auto_attack`, harvest states, tech bonuses.
-- **Pure modules delivered but partially/unwired** (see individual `docs/integration/*.md` for snippets): `OrderQueue`/`OrderRules` (P0-03), `WorldSimService`, `TacticsService`, `StanceController`/stance requests (world/AI/input references exist; verify at integration), `HeroRpgService` (isolated/tested; no playable scene wiring after the local/LAN duel removal), building prerequisite enforcement/AI gate/HUD reasons (P0-01 in progress), `GameSettings.get_match_options()` pass-through from `SkirmishMatch` (P0-02 in progress).
-- `docs/integration/LEAD_CHECKLIST.md` is the rolling handoff list for wiring tasks.
+- **Landed in world:** nations/starting bonuses, Town Center start + Campfire support post, ages/techs/starting age, extended resources, fields/trade/fish/livestock/wild animals, worker specializations, conversion, naval/water, fortifications/rotated walls/gates, 1.1 m build grid + OBB collision/push-out, natural obstacles + route planning/reachability, bonus/buildings prerequisites + AI gate + HUD reasons, `VisibilityService` + match options (fog/auto-attack/territory/score target/heroes), territory sites + unlimited victory precedence, hero mode/nation heroes/skills/paid recall, upgrade options, resign, gathered-resource stats, result panel.
+- **Pure/isolated or partially wired:** `OrderQueue`/`OrderRules` (attack-move/Shift queue/rally input wiring pending), `HeroRpgService`/`HeroProgression`/`HeroAbilityTree`/`RelicInventory` (not wired into `SkirmishWorld`; relics data only), `TacticsService`/`WorldSimService` presentation coverage, formations/follow/retreat/hold. See `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
+- `docs/integration/LEAD_CHECKLIST.md` is the rolling lead handoff list; `docs/PROJECT_SCORECARD.md` tracks category scores/gaps.
 
-## Runtime data flow — dedicated duel rooms (online rooms)
+## Runtime data flow — networked skirmish (`NetworkSkirmishMatch`)
 
-> The standalone local Duel vs Computer (`PrototypeMatch`) and LAN listen-server duel (`NetworkDuel`) composition roots/scenes were removed on 2026-12-27 (`docs/integration/duel_removal.md`). The shared command/combat/result services and RPC helpers remain in use by the dedicated server and tests.
+1. Main menu **Multiplayer** → `ServerBrowser` connects to a dedicated server address/port (ENet UDP, default 7000), lists rooms, creates a skirmish room or joins one → `SkirmishLobby`.
+2. `SkirmishLobby` (`SkirmishRoomClient`/`DedicatedRoomClient`) shows the 8-slot roster (+ AI/open/closed seats) and host-controlled room settings. `RoomRegistry.apply_room_settings` validates atomically (host-only). Ready-up starts when every human is ready, no open seat remains within capacity and roster validation passes.
+3. On start the server creates `SkirmishRoomSimulation` (skirmish mode) or `DuelRoomSimulation` (legacy duel mode) and maps transport peers to seats. The lobby hands off peer-preservingly to `scenes/match/network_skirmish_match.tscn` (lobby prebuilds the deterministic map in `NetworkMatchMapCache`; handoff context restored).
+4. **Server tick:** `SkirmishRoomSimulation` builds the hidden authoritative `SkirmishWorld` from the room roster/options, ticks it, validates/executes seat commands through `SkirmishCommandCodec`/`SkirmishCommandExecutor` with request-ID dedupe/stale detection and 20/s per-seat rate limiting, broadcasts reliable event batches (`room_skirmish_events`, ≤5 events/packet) and sends fog/interest-filtered snapshots at ~20 Hz (`room_snapshot`, `unreliable_ordered` channel 1, compact chunked wire with delta/ack/keyframe/resync, frames ≤1064 B).
+5. **Client mirror:** `SkirmishRoomClient` + `DedicatedRoomClient` validate snapshots/events; `NetworkSkirmishMatch` uses `NetworkMatchMirror` (interpolation buffer, entity/player caches), `NetworkHudWorld`/`NetworkHudEntity` wrappers, `NetworkHudPresenter` and `NetworkMatchPresenter` to drive the **same `SkirmishHud`** and 3D view. `NetworkMatchInput` maps RTS input/right-click/build ghost/wall line/hero mode to `NetworkMatchIntents` → `SkirmishCommandCodec` → `send_action`; `NetworkMatchHudGlue` routes shared-HUD signals into the same intents. `NetworkMatchFlow`/`NetworkMatchMenu` handle pause, reconnect overlay, AI-takeover notice, result/rematch and forfeit.
+6. **Reconnect/AI takeover:** transport drop in-match pauses the simulation and starts a grace deadline (default 60 s, 5–300 s). Resume within grace rebinds the slot/peer with a fresh snapshot and unpauses; grace expiry converts the seat to server AI and transfers ownership; explicit leave forfeits. `RoomRegistry` closes a room with no connected humans. Chat is relayed by the server (`RoomChatRelay`, `ChatPolicy`, rate limits/history) into the shared HUD `ChatPanel`.
+7. **Parity/test:** `tests/integration/test_shared_hud_parity.gd` checks local vs network HUD scene/script/layout/rects at 1600×900 and 1280×720; 2-client E2E (`tests/multiplayer/run_network_skirmish_match_test.sh`) drives server + lobby + scene with the shared HUD.
 
-- **Shared duel simulation:** `DuelRoomSimulation` → `LocalDuelCommandEndpoint` → `HeroCommandService`/`CombatService` → `HeroEntity`/`HeroState`; `DuelMatchService` decides the result; `DuelAiController` submits attack intents only for a seat after reconnect-grace AI takeover. `DedicatedDuelClient` renders the room snapshot through `MatchHud`, `PrototypeInputController`/`HeroSelectionController` and `DuelChatController`.
-- **Dedicated server (`DedicatedServer` + `DuelRoomSimulation` + `RoomRegistry`):** presentation-free headless scene `scenes/server/dedicated_server.tscn` hosting up to `max_rooms` independent 2-player duel rooms, each with its own `DuelNetworkBridge`, lobby, ready-up, rematch, reconnect/pause/AI-takeover and authoritative simulation; clients use `ServerBrowser` (`DedicatedRoomClient`, `DedicatedConnectionState`) and `DedicatedDuelClient`. Clients send intent-only RPCs through `DuelNetworkBridge` (sender auth from transport, room membership, rate limit, payload validation); the server sends 20 Hz `unreliable_ordered` snapshots (validated by `DuelSnapshot.parse`, monotonic `seq`, downward-only health mirroring) and reliable session/feedback/match-end events. Launch and protocol: [DEDICATED_SERVER.md](DEDICATED_SERVER.md), [MULTIPLAYER_RECONNECT.md](MULTIPLAYER_RECONNECT.md), [NETWORKING.md](NETWORKING.md).
-- **Legacy protocol helpers kept (input removed):** `DuelNetworkBridge` server-request ingress (single-peer allowlist + `CommandRateLimiter`), `NetworkClientCommandEndpoint`, `NetworkLaunchConfig` and the `DuelSnapshot` wire format remain in `scripts/networking/` and are covered by `test_network_protocol.gd`; `MainMenu` no longer writes `NetworkLaunchConfig` or accepts `--host`/`--join`.
-- **Skirmish multiplayer:** not implemented yet; dedicated skirmish rooms are Agent N phase 4 of the 19:52 contract. Do not add a parallel `scripts/networking/skirmish/` effort.
+## Runtime data flow — legacy dedicated duel rooms (internal tooling)
 
-## Settings, match options and audio
+- `DuelRoomSimulation` → `LocalDuelCommandEndpoint` → `HeroCommandService`/`CombatService` → `HeroEntity`/`HeroState`; `DuelMatchService` decides the mirror Knight vs Crimson Knight result; `DuelAiController` submits attack intents only after reconnect-grace takeover. `DedicatedDuelClient` renders room snapshots via legacy `MatchHud`, `PrototypeInputController`/`HeroSelectionController` and `DuelChatController`.
+- `DedicatedServer` + `RoomRegistry` keep duel defaults (capacity 2) while supporting 2–8 seat skirmish rosters. RPCs live only on `/root/DedicatedServer/Bridge` (`DedicatedServerBridge`); sender identity always comes from `multiplayer.get_remote_sender_id()`.
+- **Legacy helpers kept (input removed):** `DuelNetworkBridge` server-request ingress, `NetworkClientCommandEndpoint`, `NetworkLaunchConfig`, `DuelSnapshot`. `MainMenu` no longer writes `NetworkLaunchConfig` or accepts `--host`/`--join`.
 
-- `GameSettings` (`scripts/infrastructure/game_settings.gd`) is a static, `ConfigFile`-backed store (section `[settings]` of `user://settings.cfg`; test hook `set_save_path_override`). Keys: `window_mode`, `vsync_enabled`, camera speeds/edge-pan/zoom/rotate, `show_controls_in_match`, `start_hud_visible`, `auto_attack_enabled`, `fog_of_war_enabled`, `fog_start_explored`, `master_volume`, `music_volume`, `sfx_volume`.
-- `apply_to_engine()` applies window mode/VSync and audio before the headless early return: `AudioSettingsApplier.apply_values()` ensures `Master`/`Music`/`SFX` buses exist (Music/SFX routed to Master), sets bus volume in dB and mutes disabled buses for volume 0; values are clamped 0–100 and stored as ints. Match rules (`get_match_options()`) are snapshots persisted as user prefs and must be passed into `SkirmishWorld.configure(..., match_options)` at match start (never mid-match) — pass-through is P0-02.
-- `SettingsOverlay` (shared by main menu and skirmish pause) edits settings live with sliders/options and writes through `GameSettings.set_value()`; reset-to-defaults restores memory, file and engine state. Layout is tested to fit 1600×900 and 1280×720 without scrolling.
+## Dedicated server and settings
+
+- **Dedicated server config** (`DedicatedServerConfig.from_user_args`, args after `--`): `--port=N` (1024–65535, default 7000), `--max-rooms=N` (1–64, default 16), `--max-players=K` / `--max-players-per-room=K` (2–8, default 8), `--server-name=NAME` (≤32 sanitized), `--ready-file=PATH` (atomically writes `ready port=<p> max_rooms=<n>` after bind), `--reconnect-timeout=N` (default 60 s, clamped 5–300 s), `--verbose`. Unknown server user args are ignored with defaults; main-menu `--dedicated-server` shortcut flags are validated with visible errors. Exported server boots `dedicated_server.tscn` directly via the `dedicated_server` custom feature tag.
+- **Settings, match options, audio:** `GameSettings` (`scripts/infrastructure/game_settings.gd`) is a static `ConfigFile`-backed store (`[settings]` of `user://settings.cfg`; test hook `set_save_path_override`). **21 keys:** `window_mode`, `vsync_enabled`, `camera_pan_speed`, `camera_edge_pan`, `camera_zoom_speed`, `camera_rotate_speed`, `show_controls_in_match`, `start_hud_visible`, `auto_attack_enabled`, `fog_of_war_enabled`, `fog_start_explored`, `starting_age_id`, `master_volume`, `music_volume`, `sfx_volume`, `ui_scale`, `text_size`, `colorblind_mode`, `reduced_motion`, `hud_toast_seconds`, `tooltip_delay_seconds`. Match-rule keys (`auto_attack_enabled`, `fog_of_war_enabled`, `fog_start_explored`, `starting_age_id`) are snapshotted into `MatchSetupState` at Start; the Settings overlay shows them read-only/skipped and edits only display/camera/audio/interface/accessibility. Territory options are non-persisted defaults (`GameSettings.get_territory_match_options()`, score target 600, time limit 0 unlimited) merged locally by `SkirmishMatch`.
+- `apply_to_engine()` applies window mode/VSync, root `content_scale_factor` (UI scale), tooltip delay and audio: `AudioSettingsApplier` ensures `Master`/`Music`/`SFX` buses, sets dB volumes, mutes zero-volume buses.
+- **Key rebinding:** `KeyBindingService` manages all 40 InputMap actions, persists `user://keybinds.cfg` (`[keybinds]`, one event array per action), matches physical keycodes, supports conflict detection/swap/block/reset, applies at boot via `GameSettings.ensure_loaded()`. Controls tab UI is split into `KeyBindingControls` + `KeyBindingCapture`; Settings/Help/pause overlays fit 1600×900 and 1280×720 without scrolling.
+- `HelpOverlay` (8 data-driven sections: Start, Controls, Economy, Ages, Counters, Heroes, Map, Victory; live InputMap labels; search; `F1` toggle in match, `Esc` closes) and `InspectOverlay` (right-click full-screen page for command-menu tiles, selection card and hero/building cards) are shared between local and network matches.
 
 ## Content resources and validation
 
-- Definitions live under `data/` (180 `.tres`): 68 units, 34 buildings, 20 technologies, 4 ages, 8 abilities, 8 relics, 7 worker specializations, 4 nations, 5 AI profiles, 9 weather/seasons, 5 events, 7 heroes, 1 map.
-- `SkirmishContentRegistry` loads and indexes content by stable ID (e.g., `unit.spearman`, `building.barracks`, `tech.bronze_weapons`); clients/requests carry IDs, never resource paths. Definitions validate positive stats, non-negative costs, prereqs, IDs, role/description fields; invalid content is reported by `tools/content_validator.gd` (via `tools/run_content_validation.gd`) and test suites.
-- Balance numbers belong in `.tres` files, not scripts. `tools/balance_simulator.gd` and `docs/BALANCE_REPORT.md` cover balance checks.
+- Definitions live under `data/` (**197 `.tres`**): 68 units, 40 buildings (4 gates), 20 technologies, 4 ages, 16 abilities, 8 relics, 7 worker specializations, 4 nations, 7 heroes, 5 AI profiles, 9 weather/seasons, 5 events, 3 capture sites, 1 authored map.
+- `SkirmishContentRegistry` loads and indexes content by stable ID (e.g., `unit.spearman`, `building.barracks`, `tech.bronze_weapons`); clients/requests carry IDs, never resource paths. Definitions validate positive stats, non-negative costs, prereqs, IDs, role/description fields. `tools/content_validator.gd` (via `tools/run_content_validation.gd`) checks data integrity incl. building prerequisite graph, AI plan reachability, semantic folders and registries.
+- Balance numbers belong in `.tres` files, not scripts. `tools/balance_simulator.gd`, `tools/balance_match_simulator.gd`, `tools/run_balance_loop.gd` and `docs/BALANCE_REPORT.md`/`docs/BALANCE_LOOP.md` cover balance checks (last complete loop predates recent combat/map/unlimited changes).
 
-## Scenes
+## Scenes (23)
 
 | Scene | Purpose |
 |---|---|
-| `scenes/menus/main_menu.tscn` | Main scene: skirmish, online rooms (dedicated server browser), Settings, quit |
-| `scenes/menus/nation_select.tscn` | Skirmish nation + start settings selection |
-| `scenes/match/skirmish_match.tscn` | Local skirmish vs AI composition root |
-| `scenes/match/dedicated_duel.tscn` | Client session inside a dedicated room |
-| `scenes/multiplayer/server_browser.tscn` | Dedicated server browser/lobby |
-| `scenes/server/dedicated_server.tscn` | Headless multi-room dedicated duel server |
-| `scenes/maps/test_valley.tscn` | Runtime-generated Test Valley map wrapper |
-| `scenes/entities/heroes/{knight,vanguard,crimson_knight}.tscn` | Duel hero scenes |
-| `scenes/ui/{match_hud,skirmish_hud,pause_menu,settings_overlay}.tscn` | HUDs and overlays |
-| `scenes/bootstrap/{content_gallery,building_review}.tscn` | Procedural model showrooms (presentation only) |
+| `scenes/menus/main_menu.tscn` | Main scene: Skirmish vs AI, Multiplayer (server browser), Help, Settings, Quit; version stamp |
+| `scenes/menus/nation_select.tscn` | Nation choice + map size/seed summary + Game Setup entry; Start Skirmish |
+| `scenes/menus/game_setup.tscn` | Pre-match rules: map type entry, map size, seed, Fog of War, map starts explored, Auto-attack, Starting Age |
+| `scenes/menus/map_select.tscn` | Map archetype picker with previews (5 types) |
+| `scenes/menus/skirmish_lobby.tscn` | 8-slot online skirmish room lobby (roster, host settings, chat, ready/start) |
+| `scenes/multiplayer/server_browser.tscn` | Dedicated server browser/connection card, room list, create skirmish/duel room, join |
+| `scenes/match/skirmish_match.tscn` | Local skirmish vs AI composition root (shared `SkirmishHud`) |
+| `scenes/match/network_skirmish_match.tscn` | Networked 2–8 seat skirmish match (client mirror, shared `SkirmishHud`, fog/map prewarm handoff) |
+| `scenes/match/dedicated_duel.tscn` | Legacy dedicated 1v1 duel room client |
+| `scenes/server/dedicated_server.tscn` | Headless multi-room dedicated server (skirmish + legacy duel rooms) |
+| `scenes/maps/test_valley.tscn` | Runtime-generated Test Valley map wrapper (authored fallback) |
+| `scenes/entities/heroes/{knight,vanguard,crimson_knight}.tscn` | Legacy duel hero scenes |
+| `scenes/ui/skirmish_hud.tscn` | Shared local + network skirmish HUD |
+| `scenes/ui/match_hud.tscn` | Legacy duel room HUD |
+| `scenes/ui/pause_menu.tscn` | Shared pause menu (resume/settings/controls/help/surrender/restart/main menu; network variant hides restart, maps surrender to forfeit) |
+| `scenes/ui/settings_overlay.tscn` | Shared Settings overlay (Game + Controls tabs) |
+| `scenes/ui/help_overlay.tscn` | Shared Help Codex overlay |
+| `scenes/bootstrap/{content_gallery,building_review,sheep_review,chat_review}.tscn` | Presentation showrooms / review scenes (CLI `--gallery` etc.) |
 
 ## Collision layers
 
@@ -120,31 +142,33 @@ Defined in `scripts/core/collision_layers.gd`; keep in sync with named layers in
 
 | Constant | Bit | Value | Used by |
 |---|---|---|---|
-| `CollisionLayers.WORLD` | 1 | `1 << 0` | Terrain, rocks, pines, water/map static props; navigation source geometry |
-| `CollisionLayers.HEROES` | 2 | `1 << 1` | Duel hero bodies; collide with `WORLD`, not each other |
+| `CollisionLayers.WORLD` | 1 | `1 << 0` | Terrain, rocks, trees and static props; navigation source geometry |
+| `CollisionLayers.HEROES` | 2 | `1 << 1` | Hero bodies (collide with `WORLD`, not each other) |
 | `CollisionLayers.NAVIGATION_SOURCE_MASK` | — | `WORLD` | Masks parsed when baking navigation meshes |
+
+Skirmish unit/building collision and build-placement checks use gameplay-level tile-grid/OBB/route-planner rules in domain/application code rather than dedicated physics layers outside `WORLD`.
 
 ## Test and tool layout
 
-- `tests/run_tests.gd` discovers `tests/unit/test_*.gd` (131 files at time of writing) and `tests/integration/test_*.gd` (43 files), runs every `test_*` method at a 1600×900 headless root and exits non-zero on failure. `tests/unit/test_code_hygiene.gd` enforces typed public functions, no debug `print(`/TODO/FIXME/HACK markers and the 1000-line budget for new scripts; run it last.
-- `tests/multiplayer/` holds real multi-process ENet runners/scripts (`run_dedicated_server_test.sh`, `run_dedicated_reconnect_test.sh`, `run_chat_network_test.sh` with their `*_runner.gd`). The former `run_duel_network_test.sh`/`duel_network_runner.gd` LAN listen-server test was removed with the mode (2026-12-27).
-- `tools/` holds `content_validator.gd` + `run_content_validation.gd` (content integrity incl. building prerequisite graph), `balance_simulator.gd`, and `start_dedicated_server.sh`.
-- `docs/TESTING.md` lists exact commands, the targeted `SUITES=` helper, coverage areas and current caveats.
+- `tests/run_tests.gd` discovers `tests/unit/test_*.gd` (**187**) and `tests/integration/test_*.gd` (**109**) — **296 suites** at baseline — runs every `test_*` method at a 1600×900 headless root and exits non-zero on failure. `tests/run_suites.gd` runs comma-separated `SUITES=` paths only (suite-level; no method-level filter yet). `tests/unit/test_code_hygiene.gd` enforces typed public functions, no debug `print(`/TODO/FIXME/HACK markers and the 1000-line budget for new scripts; run it last after code edits.
+- `tests/multiplayer/` holds real multi-process ENet runners/scripts: `run_dedicated_server_test.sh` (dedicated_client_runner.gd), `run_dedicated_reconnect_test.sh` (dedicated_reconnect_runner.gd), `run_chat_network_test.sh` (chat_runner.gd), `run_skirmish_room_test.sh` (skirmish_room_runner.gd), `run_network_skirmish_match_test.sh` (network_skirmish_match_runner.gd). `run_tests.gd` does not discover `tests/multiplayer/`.
+- `tools/` holds `content_validator.gd` + `run_content_validation.gd`, `balance_simulator.gd`, `balance_match_simulator.gd`, `run_balance_loop.gd`, `run_perf_benchmarks.gd` + `bench_lib.gd`, `capture_screenshots.gd`, `start_dedicated_server.sh`, `export_common.sh`, `export_linux.sh`, `export_windows.sh`, `export_dedicated_server.sh`, `export_all.sh`, `release_smoke.sh`, `validators/`.
+- **CI:** no `.github/` workflow exists at baseline `f7dad3a`; the automated CI workflow is owned by the TEST-CI workstream. Recommended stages/artifacts are in `docs/RELEASE.md` §11 and `docs/RELEASE_CHECKLIST.md`.
+- `docs/TESTING.md` lists exact commands, the targeted `SUITES=` helper, coverage areas, current caveats and the manual checklist.
 
 ## Authority boundaries
 
-- **Local skirmish:** `SkirmishWorld` is the sole authority for entities, ownership, economy, construction, production, research, ages, combat, visibility and victory, even though it runs in the same process as presentation. UI/AI submit requests; `SkirmishWorld` validates and mutates. Pure modules never trust caller-supplied outcomes.
-- **Shared duel services (unit/in-process tests):** `LocalDuelCommandEndpoint` → `HeroCommandService`/`CombatService` → `HeroEntity`/`HeroState`; used by `DuelRoomSimulation` on the server and by retained service tests.
-- **Dedicated duel rooms:** the server-side `DuelRoomSimulation` on `DedicatedServer` is the only authority for session start, transforms, attack acceptance, cooldowns, damage, death, pause/resume and result. Client RPCs are intent-only; sender identity comes from `multiplayer.get_remote_sender_id()`; commands are rate-limited and payload-validated before reaching the same services. Clients never submit health, damage, resources, ownership or outcomes.
-- **Skirmish multiplayer (planned):** the dedicated skirmish room on `DedicatedServer` will own `SkirmishWorld`; clients send intent requests with request IDs/sequence numbers and receive replicated snapshots/events. Design constraints are fixed in `docs/NETWORKING.md` and the 19:52 contract; implementation is in progress.
-- **Not hardened yet:** no dedicated-server export preset, no authentication/encryption, no interest management/fog-filtered replication for network play, no lag/packet-loss tooling, no command request IDs on duel RPCs (duel commands are last-writer-wins and idempotent enough for the prototype). Duel-room reconnect/resume with AI takeover is implemented; skirmish-room reconnect remains future work.
+- **Local skirmish:** `SkirmishWorld` is the sole authority for entities, ownership, economy, construction, production, research, ages, combat, visibility, hero skills/recall, territory/score, elapsed time and victory, even though it runs in the same process as presentation. UI/AI submit requests; `SkirmishWorld` validates and mutates. Pure modules never trust caller-supplied outcomes.
+- **Networked skirmish:** `SkirmishRoomSimulation` on `DedicatedServer` is the only authority for the hidden `SkirmishWorld`, command validation/execution, resource/economy state, fog-filtered snapshots, reconnect/pause/AI takeover, forfeit and result. Clients send intent-only commands with monotonic request IDs; sender identity comes from `multiplayer.get_remote_sender_id()`; the server never trusts payload player_id/slot/owner, unknown keys, out-of-range ids or non-finite values.
+- **Legacy duel rooms:** server-side `DuelRoomSimulation` is the only authority for transforms, attack acceptance, cooldowns, damage, death, pause/resume and result; client RPCs are intent-only (move/stop/attack-slot); snapshots are validated (schema, bounds, finiteness, max health, monotonic seq) and health mirroring is downward-only.
+- **Not hardened yet (LAN-appropriate prototype):** no accounts/authentication/encryption/matchmaking/NAT traversal; reconnect tokens are in-memory unencrypted bearer secrets; no admin/kick/metrics/observability/graceful-drain tests/log rotation; no protocol fuzz/soak corpus; no adaptive interest radius; no lag/packet-loss simulation tooling; duel RPCs have no request IDs (skirmish commands do); snapshot parity gaps (hero cooldown/mana, full queue/rally/field state); legacy duel rooms retained for tests/compatibility.
 
 ## Extension constraints
 
 - Put new gameplay rules in domain/application code first; keep scenes/UI as adapters. UI must not compute outcomes or mutate domain state directly.
-- Add narrow services (e.g., planned `TerritoryService`, order/rally service for P0-03) rather than expanding `SkirmishWorld` further; move logic out of the grandfathered world file when touching related systems.
-- Do not add RPCs to arbitrary gameplay nodes; keep RPCs on a single bridge/server node per mode and document the authority contract and message schemas in `NETWORKING.md` first, with sender-derived identity and rate/payload validation.
-- Use signals/registries instead of per-frame scene-tree searches as entity counts grow; stagger expensive AI/path decisions.
+- Add narrow services (e.g., territory/history/cancel-refund/hero-RPG wiring) rather than expanding `SkirmishWorld`/`SkirmishHud` further; move logic out of the grandfathered facades when touching related systems.
+- Do not add RPCs to arbitrary gameplay nodes; keep RPCs on the bridge/server node per mode and document the authority contract and message schemas in `NETWORKING.md` first, with sender-derived identity and rate/payload validation.
+- Use signals/registries instead of per-frame scene-tree searches as entity counts grow; stagger expensive AI/path decisions; avoid per-frame allocation in HUD refresh.
 - Avoid `await` in authoritative simulation paths unless asynchronous behavior is intentional and race-safe.
 - Keep critical rules runnable without a renderer so headless tests stay deterministic; use typed GDScript for public APIs, exports, collections and signals.
-- Update the owning docs/ADRs in the same change (`AGENTS.md` §17); record significant architecture choices under `docs/adr/`.
+- Update the owning docs/ADRs in the same change (`AGENTS.md` §17); record significant architecture choices under `docs/adr/` (existing ADRs 0001–0006).

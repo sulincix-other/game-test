@@ -1,245 +1,112 @@
 # Networking — Bannerfall
 
-`AGENTS.md` §7 and §11 are the governing rules for multiplayer. This document records the **implemented dedicated headless server + online rooms** mode (the only networked mode reachable from the game menu) and preserves the **legacy listen-server duel protocol** as historical reference.
+`AGENTS.md` §7 and §11 are the governing rules for multiplayer. This document records the **implemented dedicated headless server + online rooms** architecture: authoritative **skirmish rooms (2–8 seats)** reachable from the main menu **Multiplayer** button, and **legacy 1v1 duel rooms** kept for protocol compatibility/tests. Truth reset 2026-12-28 against baseline commit `26a8a8f` / HEAD `f7dad3a`.
 
-> **Status (2026-12-27):** the player-facing **listen-server LAN duel was removed** (`scenes/match/network_duel.tscn`, `scripts/presentation/match/network_duel.gd`, the main-menu Host/Join fields, and the `--host`/`--join` CLI flags no longer exist; see [`docs/integration/duel_removal.md`](integration/duel_removal.md)). The shared protocol helpers it used (`DuelNetworkBridge`, `NetworkClientCommandEndpoint`, `DuelSnapshot`, `CommandRateLimiter`, `NetworkLaunchConfig`) remain in `scripts/networking/` because the dedicated bridge/tests reuse them. A **dedicated headless server with online rooms, lobby, rematch, per-room authoritative duels, pause-on-disconnect, 60 s reconnect/resume grace, AI takeover after expiry with client auto-reconnect and reconnect UI** is implemented (`DedicatedServer`, `DedicatedServerBridge`, `RoomRegistry`, `DuelRoomSimulation`, `DedicatedRoomClient`, `ReconnectPolicy`, `ReconnectOverlay`, `ServerBrowser`, `DedicatedDuelClient`); see [DEDICATED_SERVER.md](DEDICATED_SERVER.md) and [MULTIPLAYER_RECONNECT.md](MULTIPLAYER_RECONNECT.md). **Server-authoritative room chat** (team/global/system relay, rate limiting, filtered history, lobby card and in-duel panel) is implemented and documented in [TEAM_AND_GLOBAL_CHAT.md](TEAM_AND_GLOBAL_CHAT.md). It is not a hardened production multiplayer stack: there is **no dedicated-server export preset, matchmaking, authentication/encryption, or multi-client interest management yet**. **Skirmish RTS multiplayer** (2–4 players, teams, lobby, seeded multiplayer maps, dedicated skirmish rooms) is **not implemented yet**: it is in progress under [`MAP_SIZES_PLAYERS_TEAMS_MULTIPLAYER_CONTRACT.md`](MAP_SIZES_PLAYERS_TEAMS_MULTIPLAYER_CONTRACT.md) (Agent M maps/roster → Agent W world/teams → Agent U offline setup UI → Agent N dedicated skirmish rooms). The reconnect policy is generic over the room simulation; see [`docs/integration/multiplayer_reconnect.md`](integration/multiplayer_reconnect.md) for the skirmish wiring hooks. Authoritative skirmish design constraints will be added here when Agent N's protocol lands; do not add a separate `scripts/networking/skirmish/` effort in parallel.
+> **Status:** dedicated headless server (`DedicatedServer` + `RoomRegistry` + `SkirmishRoomSimulation` / `DuelRoomSimulation`) with lobby, room browser, 8-slot skirmish rooms (teams, AI/open/closed seats, nations, map size/type/seed, starting age, fog, heroes, territory score target), unified shared-HUD networked match scene (`scenes/match/network_skirmish_match.tscn`), server-authoritative room chat, reconnect/resume + AI takeover, forfeit, and Linux dedicated-server export + smoke are implemented and tested (`docs/DEDICATED_SERVER.md`, `docs/integration/skirmish_rooms.md`, `docs/integration/network_match.md`, `docs/integration/network_sync.md`, `docs/integration/unlimited_matches.md`, `docs/TEAM_AND_GLOBAL_CHAT.md`). It is **not** a hardened production multiplayer stack: no accounts/authentication/encryption, matchmaking, NAT traversal, admin/kick/metrics, adaptive interest radius, protocol fuzz/soak, or 8-seat human soak yet. The LAN listen-server duel and `--host`/`--join` CLI flags were removed 2026-12-27; see the historical note at the end.
 
-## Legacy topology — listen-server duel (client entry removed 2026-12-27)
+## Topology and match flow
 
-> The bullets below describe the removed `NetworkDuel` composition root and `network_duel.tscn`; they are kept so the retained RPC contract/bridge tests remain understandable. Nothing in the main menu or CLI launches them anymore, and `MainMenu` no longer writes `NetworkLaunchConfig`.
+- **Server:** a headless dedicated process (`scenes/server/dedicated_server.tscn`, wrapper `tools/start_dedicated_server.sh [port] [max_rooms]`, exported binary `build/BannerfallServer.x86_64` booting the scene directly via the `dedicated_server` feature tag). No server player slot; ENet over UDP on one port (default `7000/udp`). Client bound: `max_rooms * 2 + 16` ENet peers.
+- **Client entry:** Main menu **Multiplayer** → `scenes/multiplayer/server_browser.tscn` (`ServerBrowser`): connect to address/port with a sanitized display name, browse rooms, **Create Skirmish Room** (opens the 8-seat lobby) or **Create Room**/join (legacy duel compatibility). → `scenes/menus/skirmish_lobby.tscn` (`SkirmishLobby`) → on start, peer-preserving handoff to `scenes/match/network_skirmish_match.tscn` (`NetworkSkirmishMatch`).
+- **Lobby:** 8-slot roster with host controls (Map size, Teams, Map type, Seed, Starting Age, rule toggles incl. Fog of War / Heroes / Territory + Score target, local Nation/Team, Add AI/Close/Open/Remove slot controls), ready/start/leave, embedded 5-line room chat. Host-only settings are applied atomically by `RoomRegistry.apply_room_settings`; non-host peers show read-only state. Start requires every human ready, no open seat within capacity, and valid roster (connected humans, ≥2 active players, valid team mode for count).
+- **Match:** server creates `SkirmishRoomSimulation` when room mode is `skirmish` (otherwise legacy `DuelRoomSimulation` for duel rooms), maps transport peers to seats, sends `room_match_starting`/`room_started`, and the lobby calls `NetworkSkirmishMatch.remember_handoff(room_state, local_slot, reconnect_token)` before changing scene. The map is deterministic from room settings and can be prebuilt during the lobby (`NetworkMatchMapCache`).
+- **Limits/options on server:** `DedicatedServerConfig` accepts `--port=N` (1024–65535, default 7000), `--max-rooms=N` (1–64, default 16), `--max-players=K` / `--max-players-per-room=K` (2–8, default 8), `--server-name=NAME` (≤32), `--ready-file=PATH` (atomically writes `ready port=<p> max_rooms=<n>` after bind), `--reconnect-timeout=N` (default 60 s, clamped 5–300 s), `--verbose`. Binding failure exits code 1.
 
-- **Host = authoritative listen server + player 1.** The host process creates an `ENetMultiplayerPeer` server (`create_server(port, 1)` — one remote client), sets it as `multiplayer.multiplayer_peer`, runs the gameplay services locally, and also plays slot 1 (Knight) through its own local input.
-- **Guest = presentation-only client + player 2.** The guest creates `ENetMultiplayerPeer.create_client(address, port)`, runs **no** `HeroCommandService`, `CombatService`, or `DuelMatchService`, and only sends intent RPCs and renders replicated state as slot 2 (Crimson Knight).
-- **AI:** the listen-server mode had no AI. The shared `DuelAiController` is used today only by `DuelRoomSimulation` for dedicated-room AI takeover after reconnect grace expiry.
-- **Transport:** ENet (UDP). The removed mode defaulted to `127.0.0.1` and port `7000`; the retained bridge/rate limiter are transport-agnostic.
-- **Launch configuration (legacy):** formerly `MainMenu` wrote `mode` (`host` or `join`), `address`, and `port` into `NetworkLaunchConfig` and changed to `scenes/match/network_duel.tscn`; `NetworkDuel` consumed it. The scene and menu fields are deleted; `NetworkLaunchConfig` remains as a tested static helper. Removed CLI shortcuts: `-- --host [--port=N]`, `-- --join=<address>[:<port>] [--port=N]` (now rejected as unknown options; `--port` requires `--dedicated-server`).
-- **RPC node (legacy):** `NetworkDuel/NetworkBridge` (a `DuelNetworkBridge` node under the removed match root). Every RPC in the protocol lived on this one node; gameplay services contain no RPC annotations. `DuelNetworkBridge` itself is retained and reused under the dedicated server's room bridge.
+## Room settings and command contract (skirmish rooms)
 
-## Slots, ownership, and fairness
+**Allowed host settings** (strict allowlist; duplicate/non-string keys rejected; host-only; invalid patch rejects atomically without partial apply):
 
-| Slot | Hero | Definition | Stats | Controlled by |
-|---|---|---|---|---|
-| 1 | Knight (blue) | `hero.knight` | 100 HP, 5.5 m/s, 18 dmg, 1.9 m range, 0.9 s interval | Host player (local input) |
-| 2 | Crimson Knight (red) | `hero.crimson_knight` | 100 HP, 5.5 m/s, 18 dmg, 1.9 m range, 0.9 s interval | Remote guest (intent RPCs) |
+- `map_size` / `size_id`: `duel` (2), `four` (4), `six` (6), `eight` (8), `huge` (capacity bounded by server `max_players_per_room`; sizes/layouts come from `MapSizePreset`, expanded in the Wave A map update — see `docs/integration/map_island_expansion.md`). Expanding opens seats; shrinking over a seated human fails `slot_occupied`.
+- `seed`: integer `0..MAX_SEED`. `map_type_id`: one of the 5 map archetypes (`mainland`, `ponds`, `island`, `sea`, `oasis`; unknown normalizes to default).
+- `team_mode`: `auto`, `ffa`, `two_teams`, `three_teams`, `four_teams` (validated against active player count at start).
+- `slots`: `{slot: {kind?, nation_id?, team_id?, cycle_team?}}`; kind may be `open`, `ai`, `closed` (never `human`); `nation_id` must resolve in `NationRegistry`; `team_id` 1–8; `cycle_team` advances team and cannot combine with `team_id`.
+- `add_ai` (bool) promotes the lowest open seat to AI; `remove_ai`/`cycle_team` (slot 1..8) manage AI/team.
+- Match options (aliases normalized by `SkirmishBridgeSanitizer`/`RoomRosterSupport`): `starting_age_id`, `fog_of_war_enabled`, `fog_start_explored`, `auto_attack_enabled`, `heroes_enabled`, `combat_morale_enabled`, `territory_enabled`, `score_target` (finite > 0, default 600). Compatibility keys `match_time_limit_seconds` / `territory_time_limit` accept finite numerics ≥ 0 but are always stored as `0.0` (**unlimited matches**; no match clock option in lobby).
+- Derived room fields: `mode` (`skirmish` when skirmish simulation is needed, else `duel`), `max_players`, `host_peer_id`, `roster` (`size_id`, `seed`, `team_mode`, `slots`), summaries add `mode`, `max_players`, `host_peer_id`, `size_id`, `player_count`, bounded `player_names`.
 
-The networked heroes are stat-identical mirrors (the retired solo AI Vanguard was weaker). Hero scenes default to `owner_peer_id` 1 (`Knight`) and 2 (`CrimsonKnight`); dedicated rooms assign those slots explicitly (`DuelRoomSimulation`). In the removed `network_duel.tscn`, `NetworkDuel` reasserted those slots on startup.
+**RPC surface** (all on `/root/DedicatedServer/Bridge` — `DedicatedServerBridge`; sender identity always derived from `multiplayer.get_remote_sender_id()`, never trusted from payload):
 
-## RPC contract
-
-All RPCs are declared on `DuelNetworkBridge` (`scripts/networking/duel_network_bridge.gd`) with explicit mode, transfer mode, and channel:
-
-| RPC | Direction | Annotation | Channel | Purpose |
-|---|---|---|---|---|
-| `submit_move(destination: Vector3)` | client → server | `@rpc("any_peer", "call_remote", "reliable", 0)` | 0 | Intent: move my hero toward world position |
-| `submit_stop()` | client → server | `@rpc("any_peer", "call_remote", "reliable", 0)` | 0 | Intent: stop my hero / cancel my attack |
-| `submit_attack(target_slot: int)` | client → server | `@rpc("any_peer", "call_remote", "reliable", 0)` | 0 | Intent: attack hero in `target_slot` (1 or 2) |
-| `session_started(local_slot: int)` | server → client | `@rpc("authority", "call_remote", "reliable", 0)` | 0 | Your assigned slot; duel begins |
-| `state_snapshot(snapshot: Dictionary)` | server → client | `@rpc("authority", "call_remote", "unreliable_ordered", 1)` | 1 | 20 Hz authoritative pose/health snapshot |
-| `feedback(message: String, is_error: bool)` | server → client | `@rpc("authority", "call_remote", "reliable", 0)` | 0 | HUD toast line (≤160 chars) |
-| `match_ended(winner_slot: int, final_snapshot: Dictionary)` | server → client | `@rpc("authority", "call_remote", "reliable", 0)` | 0 | Final result (`0` draw, `1` host, `2` guest) + closing snapshot |
-
-Outgoing wrappers (`request_move`, `request_stop`, `request_attack`, `send_session_started`, `send_snapshot`, `send_feedback`, `send_match_ended`) check connection/server state and payload limits before calling `rpc_id`. The bridge never contains gameplay rules; it authenticates, rate-limits, validates shape/bounds, and emits plain signals that `NetworkDuel` maps to service calls or presentation.
-
-### Client → server commands are intent-only
-
-- The guest cannot send positions, velocities, health, cooldowns, ownership, damage, or a winner. `submit_move` carries only a destination; `submit_attack` carries only a target slot; `submit_stop` carries nothing.
-- The server **never trusts a peer id in the payload** — none exists. It derives the sender from `multiplayer.get_remote_sender_id()`, requires the sender to equal the single admitted remote peer id (`_allowed_remote_peer_id`), and maps that sender to slot 2 / `CrimsonKnight`. The host's own hero is always slot 1 / `Knight`.
-- `NetworkClientCommandEndpoint` on the guest refuses to send while disconnected, before `session_started`, or when asked to control a hero whose `owner_peer_id` is not the local slot. It returns false immediately; it never applies an order locally.
-- On the host, admitted remote intents reach the same `LocalDuelCommandEndpoint` used by local input, so `HeroCommandService` (bounds, finite destination, living hero) and `CombatService` (registration, hostility, target alive, self-target, range/cooldown) perform all gameplay validation. Out-of-bounds moves are rejected with HUD feedback (`Cannot move there - outside the valley.`); dead-hero, invalid-target, and cooldown rejections follow the same paths as the local duel.
-- A client selecting or clicking the host's Knight cannot control or select it: the input controller filters selection to `local_owner_id` (2 on guest), and right-clicking a non-hostile/own hero does not produce a valid attack intent.
-
-### Server ingress hardening (implemented)
-
-`DuelNetworkBridge._accept_server_request()` drops any inbound command unless:
-
-1. The node is in the tree and `multiplayer.is_server()` is true (a guest ignores `any_peer` RPCs).
-2. `multiplayer.get_remote_sender_id()` is a positive peer id equal to the single allowlisted remote peer (`set_allowed_remote_peer` is called only when the host admits its first peer).
-3. `CommandRateLimiter.allow(sender, now)` admits the request: a sliding 1-second window with a default budget of **20 requests/second per sender**. Excess requests are dropped before reaching gameplay and emit `request_rejected(sender, &"rate_limited")`.
-4. Payload checks pass: move destinations must be finite with `|x|,|y|,|z| ≤ 1024`; attack `target_slot` must be 1 or 2. Invalid payloads emit `request_rejected(sender, &"invalid_payload")` instead of reaching the services.
-
-Rejections for the admitted peer are surfaced as reliable `feedback` error toasts. Rate-limit feedback is throttled to at most once per second so a flood cannot amplify into outbound spam; unknown senders receive no reply (and, with `max_clients = 1`, cannot establish a second session). Feedback strings sent by the host are truncated to 160 characters and rejected by the guest if oversized.
-
-### Snapshot wire format (`DuelSnapshot`)
-
-```gdscript
-{
-    "seq": 123,                       # strictly increasing positive int (<= 2147483647)
-    "heroes": [
-        {"slot": 1, "position": Vector3, "yaw": float, "health": float},
-        {"slot": 2, "position": Vector3, "yaw": float, "health": float},
-    ],
-}
-```
-
-- Host builds snapshots at **20 Hz** (`SNAPSHOT_INTERVAL_SECONDS = 0.05`) from authoritative `HeroEntity.global_position`, `VisualRoot.rotation.y`, and `HeroState.get_current_health()`; delivery is `unreliable_ordered` on channel 1, so newer snapshots supersede late older ones.
-- Guest validates every snapshot with `DuelSnapshot.parse(snapshot, max_health_by_slot)` before using it: exact top-level keys (`seq`, `heroes`), integer `seq`, exactly two hero entries with exact keys (`slot`, `position`, `yaw`, `health`), slots 1 and 2 present exactly once, finite bounded position (`≤ 1024`), finite bounded yaw (`≤ 1024`), `0 ≤ health ≤ max_health[slot]`. Anything malformed/oversized/non-finite is ignored. Out-of-order/duplicate `seq ≤ last_seq` snapshots are ignored.
-- First snapshot and the final snapshot in `match_ended` snap poses directly; subsequent snapshots set interpolation targets (`1 - exp(-12 * delta)` position lerp, `lerp_angle` visual yaw in `_process`). Guest hero bodies have physics processing disabled and never simulate movement or combat locally.
-- **Health mirroring:** the guest only applies downward changes via `HeroState.apply_damage(current_health - replicated_health)`. This keeps `HeroState` as the sole owner of health, fires `health_changed`/`died` for the HUD, and prevents a snapshot from healing the local copy. Health increases are ignored on the guest (no healing exists in the duel).
-- `yaw` is the visual yaw (`VisualRoot.rotation.y`), not collision-body rotation, so client-side visual interpolation cannot affect gameplay.
-
-## Session state machine (legacy listen-server `NetworkDuel`, removed)
-
-`NetworkDuel.Phase` was the removed composition root's state machine; gameplay outcomes still come only from host services. Kept for protocol history.
-
-| Phase | Side | Meaning |
-|---|---|---|
-| `HOST_WAITING` | Host | Server bound; input disabled; `Waiting for opponent... Port N` toast repeated every 2 s |
-| `HOST_SESSION` | Host | One peer admitted, `session_started(2)` sent, input enabled, snapshots running |
-| `CLIENT_CONNECTING` | Guest | Client peer created; input disabled; `Connecting to ADDRESS:PORT...` toast repeated every 2 s |
-| `CLIENT_SESSION` | Guest | `session_started(2)` received, network endpoint active, input enabled |
-| `MATCH_OVER` | Both | Authoritative result decided (host) / received (guest); input disabled, selection cleared, result overlay shown |
-| `OPPONENT_LEFT` | Host | Guest disconnected mid-session; attacks cancelled; `OPPONENT LEFT` overlay |
-| `DISCONNECTED` | Guest | Host disconnected; `DISCONNECTED` overlay |
-| `FAILED` | Either | Host bind failure (`HOST FAILED`), guest connect failure/timeout/invalid slot (`CONNECTION FAILED`) |
-
-### Flow details
-
-1. **Host bind:** `create_server(port, 1)`. If it fails, the host shows `HOST FAILED` (`Could not host a duel on port N.`), disables input, and closes the peer. On success it waits.
-2. **Guest connect:** `create_client(address, port)`. While connecting, a **6-second timeout** (`CONNECT_TIMEOUT_SECONDS`) applies until the transport connects; `connection_failed` shows `CONNECTION FAILED` immediately, and the timeout shows `CONNECTION FAILED` (`Connection to ADDRESS:PORT timed out.`). `connected_to_server` only marks transport connected — input stays disabled until `session_started(2)`.
-3. **Session start:** on host `peer_connected`, the host admits only the first peer (subsequent connections are ignored; server capacity is one client), calls `bridge.set_allowed_remote_peer(peer_id)`, sends `session_started(2)`, enables its own input, and starts 20 Hz snapshots. Guest enables input and its `NetworkClientCommandEndpoint` on receiving `session_started(2)`.
-4. **Gameplay:** host services tick normally. Feedback routing: move/attack rejections go only to the acting hero's owner (host HUD for slot 1, `feedback` RPC for slot 2); attack accepted and damage-resolved events go to both host HUD and guest via `feedback`. The guest never computes hits, cooldowns, deaths, or winners.
-5. **Match end:** host `DuelMatchService.match_ended(outcome)` maps `player_won → winner_slot 1`, `player_lost → winner_slot 2`, `draw → 0`. Host disables input, cancels both heroes' attacks, clears selection, increments `seq`, builds a final snapshot, reliably sends `match_ended(winner_slot, final_snapshot)` if a guest is present, and shows its own overlay. Guest validates `winner_slot` (0..2), applies the final snapshot if valid, disables input/selection, and shows its own personalized overlay. Titles are from the local player's perspective (`VICTORY` / `DEFEAT` / `DRAW`).
-6. **Return to menu:** pressing `Enter` (or `restart_match`) while a result/error overlay is visible calls `request_return_to_menu()`. When `NetworkDuel` is the current scene it changes to `res://scenes/menus/main_menu.tscn`; embedded test instances emit `return_to_menu_requested()`. `_exit_tree()` closes the peer, clears `multiplayer.multiplayer_peer`, resets bridge transport state, and resets `NetworkLaunchConfig`.
-7. **Guest leaves mid-match:** host `peer_disconnected` cancels both heroes' attacks, disables input, clears selection, resets bridge allowlist/rate limiter, and shows `OPPONENT LEFT` / `Opponent disconnected.` with the shared result overlay. If the guest had connected but the session had not started, the host resumes `HOST_WAITING` for a new peer.
-8. **Host leaves mid-match:** guest `server_disconnected` shows `DISCONNECTED` / `Host left the duel.` with input disabled. No reconnect or AI takeover is attempted.
-
-## Disconnect and reconnect policy
-
-### Listen-server duel (`NetworkDuel`, removed 2026-12-27; legacy protocol notes)
-
-- **Disconnect mid-match = forfeit/abandon, no winner by game rules.** The remaining peer sees an informational overlay (`OPPONENT LEFT` or `DISCONNECTED`), not a fabricated `VICTORY`/`DEFEAT`; `Enter` returns to the main menu.
-- **No reconnect window**, no state snapshot resume and no AI takeover exist in listen-server mode. This is a deliberate prototype limit, not the final policy for larger modes.
-
-### Dedicated rooms (implemented — full details in [MULTIPLAYER_RECONNECT.md](MULTIPLAYER_RECONNECT.md))
-
-- **Transport drop mid-match pauses, not forfeit.** `RoomRegistry.mark_disconnected` keeps the seat/slot/token reserved and marks the player `connected = false`; the room stays `in_match`, the authoritative simulation is paused (`set_paused(true)`), and every connected human receives a `match_paused` state with per-seat countdowns (~1 Hz refresh). No winner is declared and snapshots stop advancing.
-- **60 s grace + token resume.** Default grace is 60 s (`--reconnect-timeout=<seconds>` or `DEDICATED_RECONNECT_GRACE`, clamped 5–300 s). On reconnect the client auto-dials the same address/port and sends `submit_resume_session(token, display_name)`. Valid resume rebinds the slot to the new peer (`rebind_slot_peer`), sends `resume_session_result` with room state and a fresh snapshot, then `match_resumed` + snapshot broadcast and unpauses once no seat is still pending. Tokens are 128-bit random hex, delivered once via `session_token`, and never exposed in room state/summaries.
-- **Grace expiry = server AI takeover.** `apply_ai_takeover` converts the seat to `is_ai`, `connected = true`, `peer_id = 0`, name `"AI · <name>"` (≤ 24 chars), transfers ownership to the lowest connected human, calls `enable_ai_for_slot(slot)` and broadcasts `player_replaced_by_ai`; the room unpauses if no other seat is pending. Late resume attempts return `reconnect_expired` while the room is still `in_match`. If no connected human remains, the room closes and its simulation is freed. AI slots are rejected by `start_match` (`not_ready`) and released by `finish_match` for rematch.
-- **Explicit leave still forfeits.** `submit_leave_room()` during a match is an intentional quit and uses the legacy forfeit path, cancelling any pending deadline/pause state for the room. Disconnects outside `in_match` still use the ordinary leave path.
-- **Client auto-reconnect + UI.** `DedicatedRoomClient` retries every 1.5 s within the remaining grace budget, validates the resumed snapshot through the same strictly-increasing `seq` gate, emits `resumed_from_reconnect(snapshot)` on success or `reconnect_failed(reason, message)` on terminal errors (`invalid_token`, `reconnect_expired`, `not_found`, `match_not_running`). `DedicatedDuelClient` shows `ReconnectOverlay` for waiting-for-player pause, self-reconnecting, AI takeover notice and terminal failure.
-- **New bridge RPCs (all reliable channel 0):** server→client `session_token(token)`, `match_paused(pause_state)`, `match_resumed(room_state)`, `player_replaced_by_ai(slot, name)`, `resume_session_result(ok, room_state, slot, snapshot, error_code, message)`; client→server `submit_resume_session(token, display_name)`.
-- **Generic simulation contract.** Pause/reconnect/AI calls only the shared simulation hooks `set_paused`/`is_paused`, `enable_ai_for_slot`/`is_ai_slot`, `rebind_slot_peer`, `capture_snapshot`, `is_finished` so skirmish rooms (Agent N) can plug in. Remaining duel-specific generalization points (simulation typing, 2-slot loops, snapshot envelope validator, slot range) are listed in [`docs/integration/multiplayer_reconnect.md`](integration/multiplayer_reconnect.md).
-
-## Room chat (implemented)
-
-Chat is relayed by the dedicated server for lobby rooms and duels. Clients send
-intent only; the server validates, sanitizes, stores (per-room `ChatHistory`
-ring, max 60 entries) and delivers to receiver-filtered recipients. Full rules,
-controls, notices and system-line wording are in
-[TEAM_AND_GLOBAL_CHAT.md](TEAM_AND_GLOBAL_CHAT.md); integration hook snippets
-are in [integration/chat.md](integration/chat.md).
-
-| RPC (all reliable, channel 0) | Direction | Annotation | Purpose / bounds |
+| Direction | RPC / signal | Mode | Purpose / bounds |
 |---|---|---|---|
-| `submit_chat(channel, text)` | client → server | `any_peer` | Chat intent. Sender authenticated from `get_remote_sender_id()` and required to be a known peer. Channel String/StringName, non-empty, ≤ 32 chars; raw text String ≤ 256 chars (`ChatPolicy.MAX_RAW_LENGTH`). Malformed/oversized → `invalid_payload` rejection, never reaches the server. Emits `chat_requested(peer_id, channel, text)`. |
-| `submit_chat_history()` | client → server | `any_peer` | Requests a fresh receiver-filtered history snapshot (scene hand-off/resync). Bounded by the lobby limiter; emits `chat_history_requested(peer_id)`. |
-| `chat_received(entries: Array)` | server → client | `authority` | Live chat batch (usually one entry), re-sanitized/deduped client-side; emits `chat_entries_received(entries)`. |
-| `chat_history_received(entries: Array)` | server → client | `authority` | Filtered history snapshot (≤ 60), sanitized client-side; emits `chat_history_loaded(entries)`. |
-| `chat_notice_received(code: StringName, message: String)` | server → client | `authority` | Short notice: `rate_limited`, `unavailable`, `empty`, `no_team`, `invalid_channel`; message sanitized ≤ 160 chars; emits `chat_notice(code, message)`. |
+| C→S | `submit_hello(display_name)`, `submit_list_rooms()`, `submit_create_room(room_name)`, `submit_join_room(room_id)`, `submit_set_ready(ready)`, `submit_leave_room()` | reliable ch 0 | Browser/lobby lifecycle; names sanitized ≤24 (display) / ≤32 (room); room ids validated (`room-N`); errors `full`, `not_found`, `room_in_match`, `already_in_room`, `max_rooms`, etc. |
+| C→S | `submit_room_settings(settings)` | reliable ch 0 | Lobby rate limiter (10/s) → `SkirmishBridgeSanitizer.sanitize_settings` → `RoomRegistry.apply_room_settings` (host-only); broadcast `room_updated` + room list + system chat line; invalid shape → `room_feedback`/`lobby_error`. |
+| C→S | `submit_skirmish_command(request)` | reliable ch 0 | Match rate limiter (20/s per seat) → strict codec/schema → `skirmish_command_requested` → peer→seat mapped by server simulation → `SkirmishRoomSimulation.handle_command`. Request has monotonic `request_id`; unknown keys (incl. `player_id`/`slot`/`owner`) rejected. |
+| S→C | `room_snapshot(room_id, snapshot)` | `unreliable_ordered` ch 1, ~20 Hz | Skirmish envelope `{kind:"skirmish", seq, tick, elapsed, players, entities, ...}` or legacy duel envelope; compact chunked wire (`SkirmishWire`), per-viewer fog/interest filtered, frames ≤1064 B, delta/ack/keyframe/resync; extended fields include building yaw/queue/progress, hero mounted, per-player pop/age/research. |
+| S→C | `room_skirmish_events(events)` | reliable ch 0 | Batch of sanitized reliable events (≤5 per packet, monotonic `seq`): `building_placed`, `building_completed`, `unit_trained`, `entity_removed`, `research_started/completed`, `age_advance_started/advanced`, `player_eliminated`, `match_ended`, `capture`, etc.; sent to non-AI human peers only. |
+| S→C | `room_updated`, `room_started`, `room_match_starting`, `room_match_ended`, `room_feedback`, `match_paused`, `match_resumed`, `player_replaced_by_ai`, `resume_session_result`, `room_left`, `lobby_welcome`, `lobby_rooms`, `request_rejected` | reliable ch 0 | Lobby/session/reconnect/result state; slot validation 1..8, winner slot 0..8 (duel helpers remain 1..2 / 0..2). |
+| C→S | `submit_resume_session(token, display_name)` | reliable ch 0 | Reconnect within grace; 128-bit hex token delivered once via `session_token`; rebinds slot/peer and returns room state + fresh snapshot. |
+| Chat | `submit_chat(channel, text)`, `submit_chat_history()` / `chat_received(entries)`, `chat_history_received(entries)`, `chat_notice_received(code, message)` | reliable ch 0 | Server-relayed ALL/TEAM/system chat; see Chat section. |
 
-- **Server relay:** `DedicatedServer._on_chat_requested` checks the peer is
-  seated in a room, consumes the per-peer chat limiter (`ChatRateLimiter`: 3
-  messages / 3 s sliding window + 0.35 s minimum gap; every request counts
-  before validation; state reset on peer register/unregister and transport
-  reset), calls `RoomRegistry.add_chat_message` (message validation + storage)
-  and sends `send_chat_entry` to each connected human recipient for whom
-  `ChatPolicy.should_deliver` passes. Global → every peer in the room including
-  sender; team → same-team peers only (roster teams when present, otherwise
-  slot-as-team so 1v1 has no team channel); system → everyone (`team_id = 0`)
-  or one team. AI seats never send or receive chat. System lines bypass the
-  chat limiter.
-- **History:** pushed to a peer on room create/join, on match start, on
-  successful resume and on `submit_chat_history` (seated known peers only),
-  filtered per receiver by team. Cleared when the room is closed/erased;
-  preserved across `finish_match` for rematches. Chat entries never contain
-  reconnect tokens and chat is **not** exposed in `get_room_state()` or room
-  summaries.
-- **System lines:** join/leave, `Match started.`, `"<Name> lost connection —
-  game paused."`, `"AI now controls <Name>'s forces."` (the `AI · ` prefix is
-  stripped for chat only), `"<Name> reconnected."`, match result (duel/team
-  wording) and forfeit result before the leave line on explicit mid-match
-  leave.
-- **UI hosts:** `ServerBrowser` embeds a 5-line `ChatPanel` card in the lobby
-  box (no toggle/close, always marked read while visible, TEAM dimmed in duel
-  rooms). `DedicatedDuelClient` mounts a `ChatPanel` on `ChatLayer` (layer 12,
-  above `MatchHud` 10 and below `ReconnectLayer` 20), hidden and closed while
-  paused/reconnecting/terminal/result overlay is visible; Enter opens chat only
-  during an active match, Esc closes chat before pause/result handling, and
-  result Enter/Esc still work. Panel/toggle dock above the HUD controls card.
-- **Tests:** `tests/integration/test_chat_relay.gd`,
-  `tests/integration/test_chat_ui_wiring.gd`,
-  `tests/unit/test_{chat_policy,chat_history,chat_rate_limiter}.gd`,
-  `tests/integration/test_chat_panel.gd`, extended
-  `tests/unit/test_{room_registry,dedicated_bridge_protocol,dedicated_ui_scenes}.gd`,
-  and the 2-client ENet test `tests/multiplayer/chat_runner.gd` +
-  `run_chat_network_test.sh`.
+**Skirmish command allowlist (28 actions; `SkirmishCommandCodec`/`SkirmishCommandExecutor`):** includes move, stop, attack, gather, build, train, research, advance_age, upgrade, recall/resign/hero skills, worker drill/specialize, territory-related and context commands, wall-line/build options, etc. Every payload carries `request_id` (int `1..MAX_ID`), must not contain unknown keys, and every id array is bounded (1..64 entries, each int `1..MAX_ID`). Execution order in `SkirmishRoomSimulation.handle_command`:
+
+1. Match over → `"Match has ended."` reject.
+2. Paused → `"Match is paused."` reject.
+3. Non-human/AI/unbound seat → reject (AI-controlled feedback for AI seats).
+4. Schema-invalid request id/unknown keys/oversized payload → `"Invalid command."` reject without consuming a valid request id.
+5. Duplicate `request_id` already seen → silently ignore (no feedback, no budget spent, no double spend).
+6. Unseen `request_id <= last_id` → `"Stale command."` reject.
+7. Per-seat sliding window 20 commands/s → throttled `"Too many commands - slow down."` (at most once per second).
+8. Execute against the server's hidden `SkirmishWorld`; world-rejected valid commands consume the request id (idempotency-safe); only accepted commands return true and flush reliable events.
+
+## Snapshots, fog filtering and compact wire
+
+- **Authority:** the server owns all gameplay truth (movement validation, combat, health, cooldowns, resources, construction, production, ages/tech, territory/score, match timer/elapsed, victory). Clients never submit health, damage, resources, ownership, production completion, positions or results.
+- **Fog/interest filtering:** per-viewer snapshots omit hidden enemies and stream resource exploration; hidden entities are absent from bytes, not merely hidden client-side. `SkirmishInterest`/`SkirmishViewSync` implement filtering; revealed/removed events update the mirror.
+- **Wire:** `SkirmishWire`/`SkirmishWireDecode` encode compact chunked keyframes and deltas with ack/resync; 2-player frames measured 232–496 B, 8-player 236–856 B (keyframes 516–924 B, delta 232–236 B), capped ≤1064 B; legacy full snapshot encoding remains for fallback/tests. `SkirmishSnapshot.parse` validates strict shapes/ranges/finiteness and strictly increasing `seq`.
+- **Event batches:** reliable `room_skirmish_events` carry up to 5 sanitized events per packet with monotonic `seq`; `SkirmishRoomClient` dedupes and queues them for drain.
+- **Known snapshot gaps:** hero skill cooldown/mana, full production queue/rally/field state, mid-join research history, and local prediction/fog shader are not yet replicated/implemented (scorecard #11). Clients render interpolation buffers (`NetworkMatchMirror`: 0.1 s delay, teleport/stall snapping) with no outcome prediction.
+
+## Reconnect, pause and AI takeover policy
+
+- **Transport drop mid-match pauses, not forfeit.** `RoomRegistry.mark_disconnected` keeps the seat/slot/token reserved, marks the player disconnected, keeps the room `in_match`, pauses the authoritative simulation (`set_paused(true)`), and sends `match_paused` with per-seat countdowns (~1 Hz). No winner is declared; snapshots stop advancing.
+- **60 s grace + token resume** (default; `--reconnect-timeout=N` / `DEDICATED_RECONNECT_GRACE`, clamped 5–300 s). `DedicatedRoomClient` auto-dials the same address/port every 1.5 s within the remaining budget and sends `submit_resume_session(token, display_name)`. Valid resume rebinds the slot to the new peer, returns `resume_session_result` with room state + fresh snapshot, broadcasts `match_resumed` + snapshot, and unpauses when no seat is pending. Tokens are 128-bit random hex, delivered once via `session_token`, never exposed in room state/summaries/chat.
+- **Grace expiry = server AI takeover.** The seat becomes `is_ai`, connected, peer 0, named `"AI · <name>"` (≤24 chars), ownership transfers to the lowest connected human, `enable_ai_for_slot(slot)` runs (works for any skirmish slot incl. host slot 1; preserves team/nation), `player_replaced_by_ai` broadcasts, and the room unpauses if no other seat is pending. Late resume returns `reconnect_expired`. Pure AI seats added via settings reject human commands with AI-controlled feedback and never receive RPCs; AI-takeover seats are released to open on `finish_match` (pure roster AI seats persist for rematches).
+- **Explicit leave forfeits.** `submit_leave_room()` during `in_match` is intentional quit: mid-match skirmish leave forfeits to the first remaining connected human; multi-human forfeit broadcasts a final snapshot/result to all remaining humans; duel leave awards the opponent; pending deadlines/pause cleared; the room resets/frees. A room with no connected humans closes and frees its simulation.
+- **Multi-human rooms:** disconnect of one human pauses for all; connected humans see the paused state/countdown; resume/AI takeover clears only the pending seat's deadline; sync follow-up verified 3-client E2E incl. slot 3+ reconnect and forfeit broadcast (`docs/integration/network_sync.md`). 8-seat human soak not yet run.
+- **Client UI:** `ReconnectOverlay` shows waiting-for-player pause, self-reconnecting, AI takeover notice and terminal failures (`invalid_token`, `reconnect_expired`, `not_found`, `match_not_running`); shared Pause/Settings/Help/Inspect/result overlays behave as local matches; local pause never pauses the dedicated server simulation.
+
+## Chat (implemented)
+
+Server-authoritative room chat for lobby and online matches (skirmish and legacy duels). Full rules/controls/wording in [`TEAM_AND_GLOBAL_CHAT.md`](TEAM_AND_GLOBAL_CHAT.md); integration notes in `docs/integration/chat.md`.
+
+- **Channels:** `ALL` (everyone in the same room incl. sender), `TEAM` (same-team peers; roster teams when present, otherwise slot-as-team so 1v1 has no team channel; dimmed when local player has no ally), `SYSTEM` (server-authored only). Prefix overrides: `/t ` `/team ` `/takim ` `/takım ` for team, `/a ` `/all ` `/g ` `/genel ` for all.
+- **Validation/limits:** `ChatPolicy`: channel non-empty ≤32 chars; raw text String ≤256 chars (`MAX_RAW_LENGTH`); server sanitizes control chars/whitespace, truncates to 160 chars, rejects empty/invalid channel/no-team; per-peer `ChatRateLimiter`: 3 messages / 3 s sliding window + 0.35 s minimum gap, every request counts before validation, over-limit notice `"You are sending messages too fast."` not stored; `ChatHistory` keeps ≤60 entries per room; entries never contain reconnect tokens and are excluded from `get_room_state()`/room summaries. System lines bypass the limiter.
+- **Delivery/history:** `ChatPolicy.should_deliver` filters recipients (system lines to everyone or one team; AI seats never send/receive chat). History pushed on create/join, match start, successful resume and `submit_chat_history` (seated known peers only), filtered per receiver; survives `finish_match`/rematch, cleared when room closes/erased.
+- **System lines:** join/leave, `Match started.`, `"<Name> lost connection — game paused."`, `"AI now controls <Name>'s forces."`, `"<Name> reconnected."`, match result (duel/team wording), forfeit result before leave line.
+- **UI:** `ServerBrowser` embeds a 5-line `ChatPanel` card in the lobby box (no toggle/close, marked read while visible); networked skirmish uses the shared `SkirmishHud`'s single `ChatPanel`/compact chat box (`NetworkMatchChat` backend: validation, 300 ms local throttle, unread/mark-read, availability gate); Enter opens chat only during active play, Tab switches ALL↔TEAM while open, Esc closes it before pause/result handling; hidden/closed while paused/reconnecting/AI-taken-over/result. Legacy duel client mounts the same `ChatPanel` on `ChatLayer`. Offline local skirmish has no chat panel.
+
+## Legacy dedicated duel rooms and removed listen-server mode
+
+- **Legacy duel rooms:** `DuelRoomSimulation` runs the shared `HeroEntity`/`HeroCommandService`/`CombatService`/`DuelMatchService` for mirrored Knight (slot 1) vs Crimson Knight (slot 2), same reconnect/chat policy. RPCs on `DuelNetworkBridge` (legacy): intents `submit_move(destination)`, `submit_stop()`, `submit_attack(target_slot)`; server events `session_started`, `state_snapshot` (20 Hz, `unreliable_ordered` ch 1, `{seq, heroes:[{slot, position, yaw, health}]}`), `feedback` (≤160 chars), `match_ended(winner_slot, final_snapshot)`. Server ingress requires `multiplayer.is_server()`, sender = single allowlisted remote peer, `CommandRateLimiter` (20 requests/s sliding 1 s), finite bounded move destination (`|coord| ≤ 1024`), `target_slot ∈ {1,2}`. Guest validates snapshots (`DuelSnapshot.parse`: exact keys, seq monotonic, two hero entries, finite bounds, `0 ≤ health ≤ max_health`) and mirrors health downward only. `DuelRoomSimulation` also supports pause/rebind/AI takeover (`DuelAiController`, attack intents only).
+- **Removed listen-server duel (2026-12-27):** `scenes/match/network_duel.tscn`, `scripts/presentation/match/network_duel.gd`, main-menu Host/Join fields, `--host`/`--join` CLI flags, and `run_duel_network_test.sh`/`duel_network_runner.gd` were deleted (`docs/integration/duel_removal.md`). Shared protocol helpers (`DuelNetworkBridge`, `DuelSnapshot`, `NetworkLaunchConfig`, `NetworkClientCommandEndpoint`, `CommandRateLimiter`) remain in `scripts/networking/` for the dedicated bridge/tests. Historical listen-server flow (host=authority+slot 1, guest=presentation-only slot 2, one remote peer, no reconnect) is preserved in `docs/integration/duel_removal.md` and tests; nothing in the menu/CLI launches it. `--host`/`--join`/bare `--port` are rejected with inline errors.
 
 ## Security properties and limitations
 
 **Implemented today**
 
-- Server authority: all gameplay rules, cooldowns, damage, health, death, and result live on the host services; guest RPCs are intents only.
-- Sender authentication from the transport (`get_remote_sender_id()`), single-peer allowlist, loopback of RPCs ignored on non-server peers.
-- Bounded payload validation (finite bounded move destination, attack target slot 1..2, feedback length, snapshot schema/range/finiteness/max-health validation).
-- Per-sender sliding-window rate limit (20 requests/s) with throttled rate-limit feedback.
-- Client snapshot sequence monotonicity, downward-only health mirroring, physics disabled on guest hero bodies.
-- Result/winner only ever transmitted by the authority; guest validates the winner slot range and snapshot before display.
-- Server-authoritative chat: sender derived from transport, raw payload bounded (≤ 256 chars), text sanitized/truncated to 160 chars, per-peer rate limit (3 / 3 s + 0.35 s gap), team messages addressed server-side only to same-team peers, client re-sanitizes every inbound entry/history batch, tokens never sent in chat payloads, chat excluded from room state/summaries.
+- Server authority everywhere: gameplay rules, cooldowns, health, damage, economy, construction, production, territory/score, elapsed time and results live on the server simulation; client RPCs are intents only.
+- Sender authentication from transport (`get_remote_sender_id()`), room membership checks, no client-supplied slot/player/owner fields, looback/non-server RPC handling guards.
+- Strict codec/schema validation for room settings, skirmish commands, snapshots/events, chat and duel payloads; bounded arrays/strings/names/ids; non-finite/oversized/unknown-key rejection; room settings atomic host-only apply.
+- Rate limits: lobby settings 10/s; skirmish commands 20/s per seat (+ duplicate/stale request-ID protection); duel commands 20/s; chat 3/3 s + 0.35 s gap.
+- Fog/interest-filtered per-viewer replication (hidden enemies absent from bytes), compact frames bounded ≤1064 B, monotonic snapshot seq/ack/resync.
+- Server-authored results only; clients validate winner slot/result ranges; reconnect tokens single-delivery, 128-bit, memory-only; chat sanitized/truncated/filtered, excluded from room state.
 
-**Not implemented yet / known limitations**
+**Not implemented / known limitations**
 
-- **Listen-server host was also a player (mode removed).** The removed listen server trusted its host process; only hostless dedicated rooms remain, in [DEDICATED_SERVER.md](DEDICATED_SERVER.md) (still no export preset; run the scene from the project).
-- **No authentication/accounts, encryption, or matchmaking.** Anyone who can reach the UDP port can attempt to connect (listen-server: single guest; dedicated: up to `max_rooms * 2 + 16` peers, room code not secret). Reconnect tokens are unencrypted bearer secrets in memory only (no account binding, lost on server restart); do not expose the server to untrusted networks without a VPN/firewall.
-- **Legacy listen-server limitations (mode removed):** it had no reconnect/resume, no spectators, no more than one remote client, no lobby/team assignment and no rematch handshake. Dedicated rooms have a 2-player lobby, ready-up, rematch, pause-on-disconnect, token resume, AI takeover and the reconnect overlay, but still have no spectators, teams or >2 players per room (skirmish rooms pending).
-- **No sequence/request IDs on commands.** Each command is idempotent enough for the duel (move/stop/attack are last-writer-wins orders), but duplicate-replay protection and spending-idempotency will be required once economy/construction/production commands exist.
-- **No lag compensation, rollback, or client prediction** for the guest's own hero; the guest renders at snapshot rate with interpolation (~50 ms at 20 Hz), so guest movement/attack feedback feels slightly delayed on high-latency links.
-- **Unreliable snapshots** may drop under loss; the next snapshot arrives ~50 ms later. Reliable events (session start, feedback, match end) are ENet reliable on channel 0.
-- **No latency/packet-loss simulation tooling or performance/load benchmarks**; only the two-process localhost test exists (see [TESTING.md](TESTING.md)).
-- **Removed listen-server headless launch loaded presentation nodes.** The deleted `NetworkDuel` ran a shared match scene with HUD/camera/sky even with `--headless`. The dedicated server (`DedicatedServer` + `DuelRoomSimulation`) is a separate presentation-free composition root that hides hero visuals and creates no camera/HUD, and runs multiple rooms; profiling and a server-safe entity representation remain M6 work.
-- **Interest management** is trivially "send both heroes to both peers" in both modes; there is no spatial partitioning/fog-of-war filtering yet.
-- **Chat limits:** "global" means everyone in the same room (no server-wide or cross-room channel); chat is in-memory only (lost on room close/server restart), has no moderation/profanity filter or report log, and is not yet wired into offline skirmish or Agent N skirmish rooms (hooks are ready; see [integration/chat.md](integration/chat.md)).
-
-## Dedicated-server slice (implemented) and remaining M6 work
-
-A hostless headless server and online rooms are implemented; see [DEDICATED_SERVER.md](DEDICATED_SERVER.md) for launch, protocol, security and tests. Completed from the old plan: a presentation-free server composition root (`DedicatedServer`), remote-only slots (no server player), lobby/ready/rematch, per-peer rate limits, sender validation, multiple concurrent rooms and a real multi-process ENet test. Remaining M6+ work:
-
-1. Add a dedicated-server export preset and validate it separately from running the scene from the project.
-2. Add request IDs/sequence numbers for economic and construction commands, replay protection, and atomic spend semantics.
-3. Generalize the reconnect/pause/AI-takeover flow to skirmish rooms (2–4 players, teams, full-state resync) following [`docs/integration/multiplayer_reconnect.md`](integration/multiplayer_reconnect.md); duel reconnect is implemented.
-4. Add interest management/spatial cells before scaling entity counts (more units/buildings or larger maps).
-5. Add automated latency/jitter/packet-loss tests, cross-player abuse tests, load/performance budgets, and authentication/encryption for untrusted networks.
+- **No accounts, authentication, encryption, matchmaking or NAT traversal.** Anyone who can reach the UDP port can connect; display names/room names are sanitized but unverified; reconnect tokens are unencrypted in memory (lost on server restart, no account binding). Do not expose to untrusted internet without firewall/VPN.
+- **Ops gaps:** no admin/kick/ban, metrics/observability, graceful shutdown/drain tests, log rotation/privacy audit, or hosting docs beyond `docs/DEDICATED_SERVER.md`; room state/replay/history is in-memory only and lost on restart.
+- **Protocol gaps:** no negative fuzz/soak corpus, no rate-limit category matrix tests, no lag/jitter/packet-loss simulation tooling, no adaptive interest radius, no protocol version negotiation; duel RPCs have no request IDs (idempotent last-writer-wins moves/attack-slot).
+- **Snapshot parity gaps:** hero skill cooldown/mana, full production queue/rally/field state and mid-join research history are missing from snapshots; no local prediction or fog shader; mounted model mesh not swapped; lobby map prewarm can hitch ~3 s; 8-seat human E2E/soak unverified (2-client match E2E and 3-client sync/reconnect E2E exist).
+- **Scale/balance:** 8-seat lobby/server capacity exists but performance budgets at 4p/8p last failed and await re-profiling; AI/network unique-unit use and capture-site contest are simplified.
+- **Chat:** room-scoped only (no cross-room/server-wide), no moderation/profanity filter or report log, offline local skirmish has no chat panel.
 
 ## Related files
 
-- `scripts/networking/duel_network_bridge.gd` — RPC boundary, sender allowlist, rate/payload validation.
-- `scripts/networking/duel_snapshot.gd` — snapshot build/parse/validation.
-- `scripts/networking/command_rate_limiter.gd` — pure sliding-window rate limiter.
-- `scripts/networking/network_client_command_endpoint.gd` — guest intent endpoint.
-- `scripts/networking/network_launch_config.gd` — static launch-intent helper (kept for tests; the main menu no longer writes it after the local/LAN duel removal).
-- ~~`scripts/presentation/match/network_duel.gd` / `scenes/match/network_duel.tscn`~~ — deleted 2026-12-27 with the LAN listen-server duel entry; see [`docs/integration/duel_removal.md`](integration/duel_removal.md).
-- `tests/unit/test_network_protocol.gd` — retained protocol unit tests (bridge/snapshot/rate limiter/launch config). ~~`tests/multiplayer/duel_network_runner.gd`, `tests/multiplayer/run_duel_network_test.sh`~~ — deleted with the mode; see [TESTING.md](TESTING.md) for the dedicated multi-process tests.
-- Dedicated mode: `scripts/networking/dedicated/*`, `scripts/domain/network/reconnect_policy.gd`, `scripts/ai/duel_ai_controller.gd`, `scripts/networking/{dedicated_room_client,room_chat_client,dedicated_connection_state}.gd`, `scripts/domain/chat/*`, `scripts/presentation/hud/{chat_panel,chat_panel_style,chat_panel_builder}.gd`, `scripts/presentation/menus/server_browser.gd`, `scripts/presentation/match/{dedicated_duel_client,duel_chat_controller,reconnect_overlay}.gd`, `scenes/server/dedicated_server.tscn`, `scenes/multiplayer/server_browser.tscn`, `scenes/match/dedicated_duel.tscn`, `scenes/bootstrap/chat_review.tscn`, `tools/start_dedicated_server.sh`, `tests/unit/test_dedicated_*.gd`, `tests/unit/test_room_registry.gd`, `tests/unit/test_duel_room_simulation.gd`, `tests/unit/test_reconnect_policy.gd`, `tests/unit/test_reconnect_overlay.gd`, `tests/unit/test_chat_*.gd`, `tests/integration/test_dedicated_reconnect_flow.gd`, `tests/integration/test_chat_*.gd`, `tests/multiplayer/dedicated_*`, `tests/multiplayer/chat_runner.gd`, `tests/multiplayer/run_chat_network_test.sh`, `docs/DEDICATED_SERVER.md`, `docs/MULTIPLAYER_RECONNECT.md`, `docs/TEAM_AND_GLOBAL_CHAT.md`, `docs/integration/multiplayer_reconnect.md`, `docs/integration/chat.md`.
-
-## Skirmish rooms (P0-05 server core, implemented)
-
-The dedicated server now supports authoritative 2–8 player skirmish rooms in
-addition to duel rooms; see [integration/skirmish_rooms.md](integration/skirmish_rooms.md)
-for the full RPC table, validation rules, lifecycle/reconnect policy, tests and
-lead integration snippets. Summary:
-
-- `RoomRegistry` keeps duel defaults (capacity 2) and supports map-size expansion
-  (2/4/6/8 seats clamped by server `max_players_per_room`), host-only atomic
-  room settings (seed, teams, nations, AI/open/closed seats, team cycling), AI
-  takeover for any slot of a live skirmish simulation, team ids for chat, and
-  derived room `mode`/`max_players`/`host_peer_id`/`roster` fields.
-- `DedicatedServerBridge` adds `submit_room_settings`, `submit_skirmish_command`
-  and reliable `room_skirmish_events`; `room_snapshot` also carries
-  `{kind:"skirmish", seq, tick, elapsed, players, entities, winner_player_id,
-  winner_team_id}` envelopes. Legacy duel routing stays duel-only.
-- `SkirmishRoomSimulation` (server) and `SkirmishRoomClient` (headless mirror)
-  implement the skirmish command/event/snapshot protocol with request-id
-  dedupe, stale detection, 20/s per-seat rate limiting, pause/resume, peer
-  rebind, AI takeover and a single server-authored result.
-- Presentation is intentionally not wired here (no lobby UI, HUD or network
-  skirmish match scene); `SkirmishRoomClient` is ready for the lead integration
-  described in the integration doc.
+- `scripts/networking/dedicated/dedicated_server.gd`, `dedicated_server_bridge.gd`, `dedicated_server_config.gd`, `room_registry.gd`, `room_roster_support.gd`, `skirmish_bridge_sanitizer.gd`, `room_chat_relay.gd`, `bridge_transport_guard.gd`, `duel_room_simulation.gd`, `dedicated_connection_state.gd`
+- `scripts/networking/skirmish/{skirmish_room_simulation,skirmish_room_client,skirmish_snapshot,skirmish_command_codec,skirmish_command_executor,skirmish_client_context,skirmish_wire,skirmish_wire_decode,skirmish_interest,skirmish_view_sync}.gd`
+- `scripts/networking/{duel_network_bridge,duel_snapshot,command_rate_limiter,network_client_command_endpoint,network_launch_config,dedicated_room_client,dedicated_room_client_snapshots,room_chat_client}.gd`, `scripts/domain/network/reconnect_policy.gd`, `scripts/domain/chat/*`
+- `scripts/presentation/match/{network_skirmish_match,network_match_mirror,network_match_intents,network_hud_world,network_match_input,network_match_flow,network_match_menu,dedicated_duel_client,reconnect_overlay}.gd`, `scripts/presentation/menus/{server_browser,skirmish_lobby,lobby_roster_model,lobby_widgets}.gd`, `scripts/presentation/hud/{chat_panel,chat_panel_style,chat_panel_builder}.gd`
+- Scenes: `scenes/server/dedicated_server.tscn`, `scenes/multiplayer/server_browser.tscn`, `scenes/menus/skirmish_lobby.tscn`, `scenes/match/network_skirmish_match.tscn`, `scenes/match/dedicated_duel.tscn`, `scenes/bootstrap/chat_review.tscn`
+- Tools/export: `tools/start_dedicated_server.sh`, `export_presets.cfg` (`Linux Dedicated Server`), `tools/release_smoke.sh`
+- Tests: `tests/unit/test_dedicated_*.gd`, `test_room_registry.gd`, `test_room_roster_settings.gd`, `test_skirmish_room_simulation.gd`, `test_skirmish_sync*.gd`/wire/interest suites, `test_chat_*.gd`, `test_reconnect_*.gd`, `test_network_protocol.gd`, `test_duel_room_simulation.gd`; integration `test_dedicated_reconnect_flow.gd`, `test_chat_*.gd`, `test_network_skirmish_match.gd`, `test_shared_hud_parity.gd`, `test_network_*`; multiplayer `tests/multiplayer/run_{dedicated_server,dedicated_reconnect,chat_network,skirmish_room,network_skirmish_match}_test.sh` with their `*_runner.gd`
+- Docs: `docs/DEDICATED_SERVER.md`, `docs/MULTIPLAYER_RECONNECT.md`, `docs/TEAM_AND_GLOBAL_CHAT.md`, `docs/integration/{skirmish_rooms,network_match,network_sync,multiplayer_reconnect,chat,unlimited_matches,main_menu_multiplayer}.md`
