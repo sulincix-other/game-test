@@ -185,7 +185,9 @@ jobs:
           fi
 
       - name: Configure GitHub Pages
+        id: configure_pages
         if: steps.detect.outputs.deploy_pages == 'true' || steps.detect.outputs.needs_token_switch == 'true'
+        continue-on-error: true
         uses: actions/configure-pages@v5
         with:
           token: ${{ secrets.PAGES_TOKEN || github.token }}
@@ -193,7 +195,14 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         if: steps.detect.outputs.deploy_pages == 'true' || steps.detect.outputs.needs_token_switch == 'true'
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+
+      - name: Actions Pages deploy fallback notice (gh-pages branch still publishes)
+        if: steps.configure_pages.outcome == 'failure' || steps.deployment.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "::warning::GitHub Actions Pages deploy was rejected/skipped (environment protection rules or repository Pages source is legacy branch-based). The publish-gh-pages job still updates the gh-pages branch, which serves https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/ (verify the Pages source setting if the site does not refresh)."
 
       - name: Branch-based / Pages disabled notice (gh-pages fallback serves the build)
         if: steps.detect.outputs.deploy_pages != 'true' && steps.detect.outputs.needs_token_switch != 'true'
