@@ -59,6 +59,7 @@ After implementation:
 - Run formatter/linter if configured.
 - Run headless project parse/import checks.
 - Run relevant unit/integration tests.
+- **Rerun only the failing test.** When a test fails, rerun only the failing test or test method (or the single small suite when unavoidable), never the entire batch or already-passing suites. If one method in a suite fails, use a minimal focused runner for that method. Do not rerun long passing suites just to confirm a fix.
 - Run a two-client or dedicated-server test for multiplayer changes where possible.
 - Report exactly what changed, files touched, commands/tests run, results, and known limitations.
 - Update docs if behavior, setup, controls, configuration, or architecture changed.
@@ -1183,6 +1184,8 @@ Every implementation summary must list:
 - Suggested next task.
 
 Never state “all tests pass” if only the editor opened successfully.
+
+When fixing a test failure, rerun only the failing test/case (not the whole suite or batch). Report which single test was rerun and its exact result; do not present previously passing tests as freshly rerun.
 
 ---
 
