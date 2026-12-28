@@ -2,7 +2,7 @@
 
 > Standing user rule: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart."
 > After each verified landing the lead updates `docs/PROJECT_SCORECARD.md` (score /100) and
-> regenerates this file. Rev 26 — snapshot **86.2 / 100** (main-menu Multiplayer button added; unlimited-matches timer removal in flight).
+> regenerates this file. Rev 27 — snapshot **86.4 / 100** (main-menu Multiplayer button + unlimited matches complete).
 
 ## 0. Verify & commit what is in flight / completed (P0 — blocking)
 
@@ -285,3 +285,4 @@ Full scores: 9 RTS multiplayer **38** (w10) · 18 Release readiness **45** (w4) 
 | 24 | 18:30 | 85.1 | + COMBAT-TACTICS mega slice `fb61240` (damage/counters/morale, gates+rotated walls, build grid/OBB, obstacles/A*, recall/skills, fishing/wild/livestock, trader/worker wood-food costs, farm/mill, spawn-ring/gather fixes, resign+gathered hooks, 125 models; cat 1 80→91, 2 82→90, 3 52→88, 4 76→82, 5 66→76, 6 70→78, 7 72→80, 8 90→95, 12 90→92) + MAP-MOUNTAINS + MAP-VERIFY `f3e464d` (mirrored mountains/hills across archetypes, sea peaks, authored valley, coverage fixes; cat 11 99→100, 17 97→98); cat 9/10/13/14/15/16/18 unchanged |
 | 25 | 19:30 | 86.1 | + NET-HUD-UNIFY `e01d9ed` (network match uses identical single-player SkirmishHud + shared Pause/Inspect/Help/Result/chat; adapter/presenter/glue; parity test 1/1 lead + 14 targeted + 2-client E2E PASS; cat 9 84→90, 12 92→95, 13 83→86, 14 70→73, 17 98→99) |
 | 26 | 20:15 | 86.2 | + Main-menu Multiplayer button `eb2c331` (opens server browser/lobby; focus/copy/tests/shots; cat 13 86→88); TIMER-REMOVAL launched |
+| 27 | 21:00 | 86.4 | + TIMER-REMOVAL `af01447` (unlimited matches/no time-limit victory/countdown; legacy limit coercion; lobby clock removed; elapsed HUD/help; cat 7 80→82) + map test follow-up `1b10dfe` |
