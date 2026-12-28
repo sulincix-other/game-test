@@ -2,7 +2,8 @@ class_name GameSetup
 extends Control
 ## Dedicated pre-match Game Setup page (reachable from the nation select
 ## screen). Owns the setup-only match options — Starting Age, Fog of War,
-## Map starts explored, Auto-attack — plus the next match's map size and seed.
+## Map starts explored, Auto-attack — plus the next match's map size, seed and
+## AI opponent profile (persisted in [MatchSetupState]).
 ##
 ## Match rules persist through [GameSettings] (validated + saved immediately)
 ## and are snapshotted into [MatchSetupState] when a match starts, so this page
@@ -55,8 +56,11 @@ var navigation_enabled: bool = true
 var _option_buttons: Dictionary = {}
 var _starting_age_buttons: Dictionary = {}
 var _map_size_buttons: Dictionary = {}
+var _ai_profile_buttons: Dictionary = {}
 var _options_column: VBoxContainer = null
 var _map_size_row: HBoxContainer = null
+var _ai_profile_row: HBoxContainer = null
+var _ai_profile_description: Label = null
 var _seed_input: LineEdit = null
 var _seed_random_button: Button = null
 var _seed_roll_button: Button = null
@@ -86,6 +90,7 @@ func _ready() -> void:
 	ControllerHintBar.attach(self, ControllerHintBar.standard_hints())
 	_build_option_rows()
 	_build_map_size_buttons()
+	_build_ai_profile_buttons()
 	_style_widgets()
 	_connect_signals()
 	_apply_responsive_canvas()
@@ -224,6 +229,47 @@ func press_starting_age(age_id: StringName) -> bool:
 	return true
 
 
+## Selector button for a valid AI profile id (null when unknown).
+func get_ai_profile_button(profile_id: StringName) -> Button:
+	_ensure_refs()
+	if not AiProfileCatalog.is_valid_profile_id(profile_id):
+		return null
+	return _ai_profile_buttons.get(profile_id, null) as Button
+
+
+## Copy of the valid AI profile id -> selector Button map.
+func get_ai_profile_buttons() -> Dictionary:
+	_ensure_refs()
+	return _ai_profile_buttons.duplicate()
+
+
+func get_ai_profile_ids() -> Array[StringName]:
+	return AiProfileCatalog.get_ids()
+
+
+## Current stored AI profile id (always a valid authored profile id).
+func get_ai_profile_id() -> StringName:
+	return MatchSetupState.get_ai_profile_id()
+
+
+## Description text currently shown under the AI profile selector.
+func get_ai_profile_description_text() -> String:
+	_ensure_refs()
+	return _ai_profile_description.text if _ai_profile_description != null else ""
+
+
+## Stores [param profile_id] in MatchSetupState, refreshes and emits
+## option_changed(&"ai_profile_id", profile_id). Unknown ids return false.
+func press_ai_profile(profile_id: StringName) -> bool:
+	_ensure_refs()
+	if not MatchSetupState.set_ai_profile_id(profile_id):
+		return false
+	_refresh_ai_profiles()
+	_refresh_summary()
+	option_changed.emit(&"ai_profile_id", profile_id)
+	return true
+
+
 ## Map size button for a MapSizePreset id (null when unknown).
 func get_map_size_button(size_id: StringName) -> Button:
 	_ensure_refs()
@@ -347,6 +393,7 @@ func refresh_setup() -> void:
 		return
 	_refresh_options()
 	_refresh_map_sizes()
+	_refresh_ai_profiles()
 	_refresh_map_type()
 	_set_seed_error("")
 	_refresh_seed_value(true)
@@ -377,8 +424,11 @@ func _ensure_refs() -> void:
 	_option_buttons.clear()
 	_starting_age_buttons.clear()
 	_map_size_buttons.clear()
+	_ai_profile_buttons.clear()
 	var options_column: VBoxContainer = get_node_or_null(^"%OptionsColumn") as VBoxContainer
 	var map_size_row: HBoxContainer = get_node_or_null(^"%MapSizeRow") as HBoxContainer
+	_ai_profile_row = get_node_or_null(^"%AiProfileRow") as HBoxContainer
+	_ai_profile_description = get_node_or_null(^"%AiProfileDescription") as Label
 	_seed_input = get_node_or_null(^"%SeedInput") as LineEdit
 	_seed_random_button = get_node_or_null(^"%SeedRandomButton") as Button
 	_seed_roll_button = get_node_or_null(^"%SeedRollButton") as Button
@@ -399,6 +449,7 @@ func _ensure_refs() -> void:
 		and _map_type_preview != null and _map_type_name != null
 		and _map_type_description != null and _map_type_tags_row != null
 		and _map_type_button != null
+		and _ai_profile_row != null and _ai_profile_description != null
 	)
 	if _refs_ready:
 		_options_column = options_column
@@ -434,6 +485,10 @@ func _on_starting_age_pressed(age_id: StringName) -> void:
 
 func _on_map_size_pressed(size_id: StringName) -> void:
 	press_map_size(size_id)
+
+
+func _on_ai_profile_pressed(profile_id: StringName) -> void:
+	press_ai_profile(profile_id)
 
 
 func _on_seed_text_submitted(text: String) -> void:
@@ -592,6 +647,9 @@ func _build_map_size_buttons() -> void:
 		_map_size_buttons[size_id] = button
 
 
+func _build_ai_profile_buttons() -> void:
+	_ai_profile_buttons = GameSetupAiProfiles.build_buttons(_ai_profile_row, _on_ai_profile_pressed)
+
 func _style_widgets() -> void:
 	_seed_normal_style = _make_input_style(Color(0.05, 0.07, 0.1, 1.0), Color(0.78, 0.635, 0.353, 0.5))
 	_seed_focus_style = _make_input_style(Color(0.06, 0.085, 0.12, 1.0), Color(0.94, 0.8, 0.52, 0.9))
@@ -741,6 +799,11 @@ func _refresh_map_sizes() -> void:
 		_map_size_description.text = text + "."
 
 
+func _refresh_ai_profiles() -> void:
+	GameSetupAiProfiles.refresh(
+		_ai_profile_buttons, _ai_profile_description, MatchSetupState.get_ai_profile_id()
+	)
+
 func _refresh_seed_value(sync_text: bool) -> void:
 	if _seed_input == null:
 		return
@@ -778,12 +841,13 @@ func _refresh_summary() -> void:
 	var seed_value: int = MatchSetupState.get_map_seed()
 	var seed_text: String = "Random (rolled at match start)" if seed_value <= 0 else str(seed_value)
 	var options: Dictionary = GameSettings.get_match_options()
-	_summary_label.text = "Map: %s  ·  Map Type: %s  ·  Seed: %s\nFog of War: %s  ·  Map starts explored: %s  ·  Auto-attack: %s  ·  Starting Age: %s" % [
+	_summary_label.text = "Map: %s  ·  Map Type: %s  ·  Seed: %s\nFog of War: %s  ·  Map starts explored: %s  ·  Auto-attack: %s  ·  Starting Age: %s\nAI Profile: %s" % [
 		MapSizePreset.get_label(size_id), MatchSetupState.get_map_type_label(), seed_text,
 		_on_off(options.get("fog_of_war_enabled", true)),
 		_on_off(options.get("fog_start_explored", false)),
 		_on_off(options.get("auto_attack_enabled", true)),
 		GameSettings.get_starting_age_label(options.get("starting_age_id", "")),
+		AiProfileCatalog.get_label(MatchSetupState.get_ai_profile_id()),
 	]
 
 

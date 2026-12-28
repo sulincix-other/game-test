@@ -1,11 +1,12 @@
 # AI & Strategy integration (Agent 5)
 
-**Status: integration note only (not wired).** `scripts/ai/skirmish_ai_controller.gd`
-still runs its legacy deterministic controller unchanged. `scripts/ai/skirmish_ai_controller.gd` and
-`scripts/application/services/skirmish_world.gd` are listed as active frontier /
-wave-2 files in `docs/EXPANSION_MASTER_CONTRACT.md` §4 (controller was modified at
-18:11:27 while this agent was working), so the snippets below are the exact hooks
-for the controller owner to apply.
+**Status: wired (profile setup UX + tactical brain + island crossing).** The
+original snippets below are kept as historical design notes; the implemented
+integration is documented in `docs/integration/ai_tactics_difficulty.md`
+(`AiProfileCatalog`, Game Setup selector + `MatchSetupState.ai_profile_id`,
+world/controller profile plumbing, `StrategicPlanner`/`ThreatAssessor`/
+`CounterProduction` wiring, capture-site contest, retreat/defend/repair/cancel,
+morale awareness and naval transport crossing).
 
 ## New modules (all present and tested)
 

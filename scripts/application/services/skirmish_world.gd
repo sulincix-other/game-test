@@ -396,6 +396,9 @@ var _fallen_heroes: Dictionary = {}
 ## hero_id -> cached zero-population UnitDefinition adapted from HeroDefinition.
 var _hero_unit_definitions: Dictionary = {}
 var _ai_enabled: bool = true
+## AI personality profile id applied to every AI controller built by this world
+## (sanitized; empty = read MatchSetupState / default aggressive rusher).
+var _ai_profile_id: StringName = &""
 var _match_started: bool = false
 var _match_over: bool = false
 var _winner_player_id: int = 0
@@ -477,9 +480,14 @@ func configure(
 	map: TestValleyMap,
 	nations: Dictionary = {},
 	match_options: Dictionary = {},
-	roster: MatchRoster = null
+	roster: MatchRoster = null,
+	ai_profile_id: StringName = &""
 ) -> void:
 	_map = map
+	if not String(ai_profile_id).is_empty():
+		_ai_profile_id = MatchSetupState.sanitize_ai_profile(ai_profile_id)
+	else:
+		_ai_profile_id = MatchSetupState.get_ai_profile_id()
 	_route_block_masks.clear()
 	_route_planners.clear()
 	_route_obstacle_flat_version = -1
@@ -655,10 +663,11 @@ func _rebuild_ai_controllers() -> void:
 				remove_child(controller)
 			controller.queue_free()
 	_ai_controllers.clear()
+	var profile_id: StringName = get_ai_profile_id()
 	for ai_id: int in _ai_player_ids():
 		var controller := SkirmishAiController.new()
 		controller.name = "SkirmishAiController" if ai_id == ENEMY_ID else "SkirmishAiController%d" % ai_id
-		controller.configure(self, ai_id)
+		controller.configure(self, ai_id, profile_id)
 		controller.set_enabled(_ai_enabled)
 		add_child(controller)
 		_ai_controllers[ai_id] = controller
@@ -668,6 +677,28 @@ func is_ai_player(player_id: int) -> bool:
 	if _roster != null:
 		return _roster.get_ai_player_ids().has(player_id)
 	return _ai_enabled and player_id == ENEMY_ID
+
+
+## Effective AI profile id used for controllers built by this world (explicit
+## configure/set value, else MatchSetupState selection, else default aggressive).
+func get_ai_profile_id() -> StringName:
+	if not String(_ai_profile_id).is_empty():
+		return MatchSetupState.sanitize_ai_profile(_ai_profile_id)
+	return MatchSetupState.get_ai_profile_id()
+
+
+## Stores a sanitized AI profile id for this world. Unknown/empty ids return
+## false and leave the current selection untouched. Rebuilds existing AI
+## controllers with the new profile when the value changes.
+func set_ai_profile_id(profile_id: StringName) -> bool:
+	if not AiProfileCatalog.is_valid_profile_id(profile_id):
+		return false
+	if _ai_profile_id == profile_id:
+		return true
+	_ai_profile_id = profile_id
+	if not _ai_controllers.is_empty():
+		_rebuild_ai_controllers()
+	return true
 
 
 ## Merges sanitized bool match options; unknown keys and non-bool values are

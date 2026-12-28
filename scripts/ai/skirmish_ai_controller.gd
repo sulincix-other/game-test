@@ -193,6 +193,25 @@ const HERO_DEFENSE_POST_BUILDING_IDS: Array[StringName] = [
 	&"building.barracks", &"building.archery_range", &"building.stable",
 	&"building.workshop", &"building.siege_foundry", &"building.command_post",
 ]
+## Tactical integration tuning (pure policy thresholds; profile supplies the
+## strategic weights/timings/retreat thresholds).
+const RETREAT_REGROUP_SECONDS: float = 6.0
+const SITE_CONTEST_MIN_AGE_ORDER: int = 2
+const SITE_CONTEST_MAX_SQUAD: int = 3
+const SITE_CONTEST_SAFETY_FACTOR: float = 0.9
+const REPAIR_RETRY_SECONDS: float = 2.0
+const REPAIR_SAFE_THREAT_FACTOR: float = 0.75
+const CANCEL_RETRY_SECONDS: float = 2.0
+const ENEMY_MILITARY_NEAR_RADIUS: float = 6.5
+const TRANSPORT_SHIP_ID: StringName = &"unit.transport_ship"
+const TRANSPORT_CAPACITY_FALLBACK: int = 5
+const CROSSING_LANDING_INSET: float = 1.4
+const CROSSING_LANDING_ANGLE_STEPS: int = 24
+const CROSSING_ARRIVE_DISTANCE: float = 1.8
+const CROSSING_LOAD_WAIT_SECONDS: float = 10.0
+const CROSSING_STUCK_SECONDS: float = 7.0
+const CROSSING_STUCK_RESET_SECONDS: float = 18.0
+const CROSSING_MAX_CANDIDATE_TRIES: int = 6
 
 var _world: SkirmishWorld = null
 var _player_id: int = 2
@@ -224,15 +243,77 @@ var _tc_too_tough: bool = false
 ## size threshold.
 var _assault_engaged: bool = false
 
+# --- Profile-driven tactical brain (StrategicPlanner/ThreatAssessor/Counters) --
+var _profile: AiProfileDefinition = null
+var _planner: StrategicPlanner = null
+var _last_plan: Dictionary = {}
+var _last_threat_evaluation: Dictionary = {}
+var _army_peak_value: float = 0.0
+var _retreating: bool = false
+var _retreat_cooldown: float = 0.0
+var _last_morale_summary: Dictionary = {}
+var _observed_enemy_entries: Array = []
+var _site_target_site_id: StringName = &""
+var _site_target_position: Vector3 = Vector3.INF
+var _repair_timer: float = 0.0
+var _cancel_prod_timer: float = 0.0
+var _last_defend_point: Vector3 = Vector3.INF
+## Island/sea crossing state machine (Dock -> transport -> embark -> land).
+var _naval_crossing_needed: bool = false
+var _crossing_phase: StringName = &""
+var _crossing_ship_id: int = 0
+var _crossing_phase_time: float = 0.0
+var _crossing_stuck_time: float = 0.0
+var _crossing_last_ship_position: Vector3 = Vector3.INF
+var _crossing_home_water: Vector3 = Vector3.INF
+var _crossing_home_land: Vector3 = Vector3.INF
+var _crossing_target_water: Vector3 = Vector3.INF
+var _crossing_target_land: Vector3 = Vector3.INF
+var _crossing_candidate_index: int = 0
+var _crossing_target_island: int = -1
+var _crossing_candidates: Array[Dictionary] = []
 
-func configure(world: SkirmishWorld, player_id: int = 2) -> void:
+
+func configure(world: SkirmishWorld, player_id: int = 2, profile_id: StringName = &"") -> void:
 	_world = world
 	_player_id = player_id if player_id > 0 else 2
+	var requested: StringName = profile_id
+	if String(requested).is_empty() and _world != null and _world.has_method("get_ai_profile_id"):
+		var raw_profile: Variant = _world.call("get_ai_profile_id")
+		if raw_profile is StringName:
+			requested = raw_profile as StringName
+		elif raw_profile is String:
+			requested = StringName(String(raw_profile))
+	_profile = AiProfileCatalog.get_profile(requested)
+	_planner = StrategicPlanner.new()
+	_planner.configure(_profile, _player_id * 7919 + StrategicPlanner.DEFAULT_SEED)
+	_last_plan = {}
 	reset_timers()
+	EventBus.publish(&"ai_profile_selected", {"player_id": _player_id, "profile_id": _planner.get_profile_id()})
 
 
 func get_player_id() -> int:
 	return _player_id
+
+
+## Profile definition configured for this AI controller (never null after configure).
+func get_profile() -> AiProfileDefinition:
+	return _profile
+
+
+## Configured profile id (e.g. &"ai_profile.turtle_defender").
+func get_profile_id() -> StringName:
+	return _profile.profile_id if _profile != null else &""
+
+
+## Underlying deterministic strategic planner (profile/seed/plan state).
+func get_planner() -> StrategicPlanner:
+	return _planner
+
+
+## Latest StrategicPlanner decision packet (empty before the first decision).
+func get_last_plan() -> Dictionary:
+	return _last_plan.duplicate(true)
 
 
 func set_enabled(enabled: bool) -> void:
@@ -262,6 +343,19 @@ func reset_timers() -> void:
 	_threat_assessor = null
 	_tc_too_tough = false
 	_assault_engaged = false
+	_last_plan = {}
+	_last_threat_evaluation = {}
+	_army_peak_value = 0.0
+	_retreating = false
+	_retreat_cooldown = 0.0
+	_last_morale_summary = {}
+	_observed_enemy_entries = []
+	_site_target_site_id = &""
+	_site_target_position = Vector3.INF
+	_repair_timer = 0.0
+	_cancel_prod_timer = 0.0
+	_last_defend_point = Vector3.INF
+	_reset_crossing_state()
 	var camp: BuildingEntity = _get_own_town_center()
 	if camp != null:
 		_home_position = camp.global_position
@@ -283,6 +377,9 @@ func advance(delta: float) -> void:
 	_decision_timer -= active_delta
 	_attack_timer -= active_delta
 	_drill_timer -= active_delta
+	_retreat_cooldown = maxf(_retreat_cooldown - active_delta, 0.0)
+	_repair_timer = maxf(_repair_timer - active_delta, 0.0)
+	_cancel_prod_timer = maxf(_cancel_prod_timer - active_delta, 0.0)
 	var iterations: int = 0
 	while _decision_timer <= 0.0 and iterations < 64:
 		iterations += 1
@@ -326,12 +423,188 @@ func advance(delta: float) -> void:
 		_run_conversion_step()
 
 
+## Latest strategic planner stance (`attack`/`defend`/`retreat`/`build_up`).
+func get_planned_stance() -> StringName:
+	return _last_plan.get("stance", &"build_up") as StringName
+
+
+## Latest assessed home threat level (0..1, ThreatAssessor).
+func get_assessed_threat_level() -> float:
+	return float(_last_threat_evaluation.get("threat_level", 0.0))
+
+
+func _ensure_threat_assessor() -> ThreatAssessor:
+	if _threat_assessor == null:
+		_threat_assessor = ThreatAssessor.new()
+		_threat_assessor.configure(_player_id, {
+			"smoothing": 1.0,
+			"publish_enabled": false,
+			"threat_radius": HERO_DEFENSE_LEASH_RADIUS + HERO_DEFENSE_THREAT_RADIUS,
+			"hotspot_radius": HERO_DEFENSE_THREAT_RADIUS,
+		})
+	return _threat_assessor
+
+
+## Evaluates home threat via the shared ThreatAssessor and caches hotspots.
+func _evaluate_home_threat() -> Dictionary:
+	if _world == null:
+		return {}
+	var assessor: ThreatAssessor = _ensure_threat_assessor()
+	_last_threat_evaluation = assessor.evaluate_world(_world, _hostile_player_ids())
+	return _last_threat_evaluation
+
+
+func _is_enemy_observed(unit: SkirmishUnitEntity) -> bool:
+	if unit == null or not unit.is_alive():
+		return false
+	if _world == null:
+		return false
+	if _world.is_fog_enabled() and _world.has_method("is_entity_visible_to"):
+		return bool(_world.is_entity_visible_to(_player_id, unit))
+	return true
+
+
+## Builds the deterministic StrategicPlanner state snapshot from public world
+## queries. Enemy entries fed to counter-production are restricted to observed
+## (fog-visible) hostile units; own army includes resolved morale/health.
+func _build_planner_state() -> Dictionary:
+	var resources: Dictionary = _world.get_player_resources(_player_id).duplicate()
+	if _world.has_method("get_player_extended_resources"):
+		var extended: Dictionary = _world.get_player_extended_resources(_player_id)
+		for raw_kind: Variant in extended.keys():
+			resources[raw_kind] = extended[raw_kind]
+	var morale_enabled: bool = _world.is_combat_morale_enabled()
+	var resolver: SkirmishCombatResolver = _world.get_combat_resolver()
+	var own_army: Array = []
+	var own_value: float = 0.0
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+			continue
+		var definition: UnitDefinition = unit.definition
+		var unit_id: StringName = definition.unit_id if definition != null else &""
+		var morale_value: float = 100.0
+		var morale_state: StringName = MoraleRules.STATE_STEADY
+		if morale_enabled and resolver != null:
+			morale_value = resolver.get_morale(unit.entity_id)
+			morale_state = resolver.get_morale_state(unit.entity_id)
+		var entry: Dictionary = {
+			"unit_id": unit_id,
+			"role": definition.role if definition != null else &"",
+			"value": ThreatAssessor.estimate_unit_value({"definition": definition}),
+			"health_ratio": unit.get_health() / maxf(unit.get_max_health(), 1.0),
+			"morale": morale_value, "state": morale_state,
+			"position": unit.global_position,
+			"is_siege": definition != null and definition.role == &"siege",
+		}
+		own_army.append(entry)
+		own_value += float(entry["value"])
+	_army_peak_value = maxf(_army_peak_value, own_value)
+	_last_morale_summary = AiTacticsRules.summarize_army(own_army, morale_enabled)
+	var enemy_units: Array = []
+	var enemy_army: Array = []
+	var enemy_buildings: Array = []
+	var hostiles: Array[int] = _hostile_player_ids()
+	for hostile_id: int in hostiles:
+		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+			if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+				continue
+			if not _is_enemy_observed(unit):
+				continue
+			var definition: UnitDefinition = unit.definition
+			var value: float = ThreatAssessor.estimate_unit_value({"definition": definition})
+			var entry: Dictionary = {
+				"unit_id": definition.unit_id if definition != null else &"",
+				"definition": definition,
+				"position": unit.global_position,
+				"value": value,
+			}
+			enemy_units.append(entry)
+			enemy_army.append({
+				"unit_id": entry["unit_id"], "value": value, "position": unit.global_position,
+			})
+		for building: BuildingEntity in _world.get_buildings(hostile_id):
+			if building == null or not building.is_alive() or building.definition == null:
+				continue
+			if _world.is_fog_enabled() and _world.has_method("is_entity_visible_to"):
+				if not bool(_world.is_entity_visible_to(_player_id, building)):
+					continue
+			enemy_buildings.append({
+				"building_id": building.definition.building_id,
+				"position": building.global_position,
+				"is_fortification": _is_fortification_definition(building.definition),
+			})
+	_observed_enemy_entries = enemy_units.duplicate(true)
+	var available_units: Array = []
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if not building.is_constructed() or building.definition == null or building.is_upgrading():
+			continue
+		for unit_id: StringName in building.definition.trains:
+			if available_units.has(unit_id) or unit_id == PRIEST_UNIT_ID:
+				continue
+			if _world.is_unit_unlocked(_player_id, unit_id):
+				available_units.append(unit_id)
+	var next_age: AgeDefinition = _world.get_next_age_definition(_player_id)
+	var required_buildings: Array = []
+	if next_age != null:
+		for required_id: StringName in next_age.required_buildings:
+			required_buildings.append(required_id)
+	var usable_resources: Dictionary = {}
+	for kind: StringName in AiProfileDefinition.RESOURCE_KINDS:
+		usable_resources[kind] = float(resources.get(kind, resources.get(String(kind), 0)))
+	return {
+		"time": _elapsed,
+		"age_order": _own_age_order(),
+		"resources": usable_resources,
+		"can_advance_age": bool(_world.can_advance_age(_player_id).get("ok", false)),
+		"advancing_age": _world.is_advancing_age(_player_id),
+		"own_army": own_army,
+		"enemy_units": enemy_units,
+		"enemy_army": enemy_army,
+		"enemy_buildings": enemy_buildings,
+		"available_units": available_units,
+		"available_buildings": _world.get_buildable_building_ids_for_player(_player_id),
+		"age_required_buildings": required_buildings,
+		"has_water": _world.has_water(),
+		"threat": {
+			"threat_level": float(_last_threat_evaluation.get("threat_level", 0.0)),
+			"threats": _last_threat_evaluation.get("hotspots", []) as Array,
+		},
+		"own_base_position": _get_own_town_center_position(),
+		"worker_count": _own_workers().size(),
+		"army_start_value": _army_peak_value,
+		"enemy_fortifications": 0,
+	}
+
+
+func _is_fortification_definition(definition: BuildingDefinition) -> bool:
+	if definition == null:
+		return false
+	for token: String in ["tower", "wall", "bastion", "fort", "keep", "gate"]:
+		if String(definition.building_id).contains(token):
+			return true
+	return false
+
+
+## Re-evaluates home threat, builds the state snapshot and refreshes the
+## deterministic planner decision packet (called once per AI decision).
+func _refresh_strategic_plan() -> void:
+	if _world == null or _planner == null or _profile == null:
+		return
+	_evaluate_home_threat()
+	_last_plan = _planner.plan_tick(_build_planner_state())
+
+
 func _run_economy_step() -> void:
+	_refresh_strategic_plan()
+	_update_naval_crossing_target()
+	_run_naval_crossing_step()
 	_assign_idle_workers()
 	_assign_idle_boats()
 	_assign_builders_to_unfinished()
 	_try_rebuild_town_center()
 	_try_concede_if_hopeless()
+	_try_repair_damaged_building()
+	_try_cancel_unsafe_assets()
 	# Without a Town Center (and before a rebuild site exists) pause every optional
 	# spend so resources accumulate for the rebuild instead of leaking into
 	# ships/units/research.
@@ -344,6 +617,10 @@ func _run_economy_step() -> void:
 	# Extra Workers are queued before construction spends the wood pile so the
 	# economy reaches its 5-6 Worker target before optional buildings.
 	_try_train_workers_early()
+	# Ocean/island maps with the enemy HQ on another island: hold optional
+	# spending until a transport ship is queued/alive at the constructed Dock.
+	if _naval_crossing_needed and _ensure_crossing_transport():
+		return
 	# Construction stays active while banking for an age advance: age costs are
 	# food/gold while core structures are wood/stone, so blocking building here
 	# deadlocked the military/age chain. Optional plan entries still preserve
@@ -533,6 +810,30 @@ func _run_attack_step() -> void:
 			hero_ids.append(unit.entity_id)
 		else:
 			fighters.append(unit.entity_id)
+	var plan: Dictionary = _last_plan
+	if plan.is_empty():
+		_refresh_strategic_plan()
+		plan = _last_plan
+	var home_position: Vector3 = _get_own_town_center_position()
+	var threat_level: float = float(plan.get("threat_level", get_assessed_threat_level()))
+	var defend_threshold: float = _profile.defend_threat_threshold if _profile != null else 0.5
+	var morale_enabled: bool = _world.is_combat_morale_enabled()
+	var morale_retreat: bool = AiTacticsRules.should_morale_retreat(
+		_profile, _last_morale_summary, morale_enabled
+	)
+	var planner_retreat: bool = bool(plan.get("retreat", false))
+	if planner_retreat or morale_retreat:
+		if not _retreating:
+			_retreating = true
+			_retreat_cooldown = RETREAT_REGROUP_SECONDS
+			_assault_engaged = false
+			_army_peak_value = _current_army_value()
+		_execute_retreat(fighters, hero_ids, plan, home_position)
+		_site_target_site_id = &""
+		_site_target_position = Vector3.INF
+		_handle_attack_ships(ships)
+		return
+	_retreating = false
 	# The hero never forms part of the regular attack squad until the release
 	# rule opens; otherwise it holds/defends the home post.
 	var hero_committed: bool = _should_commit_hero_to_attack(fighters)
@@ -546,18 +847,40 @@ func _run_attack_step() -> void:
 					_order_hero_regroup(hero_id, fighters)
 		else:
 			_assign_hero_defense(hero_ids)
+	# Ocean/island maps: hold land attacks until a squad has actually landed on
+	# the enemy island; the crossing step embarks and ferries them via transport.
+	if _naval_crossing_needed and not _has_landed_attackers():
+		_handle_attack_ships(ships)
+		return
+	# Home defense: profile defend threshold / planner defend stance pulls the
+	# army to the threatened home hotspot (or the Town Center) instead of
+	# feeding an attack wave into an incursion.
+	# The planner already resolves defend vs overwhelming attack; defense runs
+	# on its defend stance or whenever a hostile hotspot actually threatens
+	# home/buildings (never recalls a winning wave because of a far fight).
+	var planned_stance: StringName = plan.get("stance", &"build_up") as StringName
+	var hotspot: Dictionary = _pick_home_defend_hotspot(home_position)
+	if planned_stance == StrategicPlanner.STANCE_DEFEND or (
+		not hotspot.is_empty() and threat_level >= defend_threshold
+	):
+		_execute_home_defense(fighters, home_position, hotspot)
+		_handle_attack_ships(ships)
+		return
 	# A squad reduced to a single survivor still commits when the AI has lost
 	# its settlement heart or all workers; otherwise two lone survivors would
 	# idle forever in a cleaned-up endgame. Heroes never attack alone.
+	var endgame_fallback: bool = _get_own_town_center() == null or _own_workers().is_empty()
 	var commit_fighters: bool = fighters.size() >= MIN_ATTACK_ARMY
 	if not commit_fighters and fighters.size() >= 1:
-		commit_fighters = (
-			_assault_engaged
-			or _get_own_town_center() == null
-			or _own_workers().is_empty()
-		)
+		commit_fighters = _assault_engaged or endgame_fallback
 	if fighters.is_empty():
 		_assault_engaged = false
+	# Profile attack timings/advantage gate NEW waves (ongoing assaults keep
+	# streaming reinforcements; endgame fallback bypasses the gate).
+	if commit_fighters and not _assault_engaged and not endgame_fallback and _profile != null:
+		if not bool(plan.get("attack", false)):
+			commit_fighters = false
+	var attacked_this_step: bool = false
 	if commit_fighters:
 		var target: Node3D = _pick_attack_target()
 		var target_is_town_center: bool = (
@@ -567,7 +890,9 @@ func _run_attack_step() -> void:
 		if target_is_town_center and _tc_too_tough and fighters.size() < TOWN_CENTER_ASSAULT_MIN_FIGHTERS:
 			target = null
 		if target != null:
+			attacked_this_step = true
 			_assault_engaged = true
+			_request_combat_stance(attack_group, CombatStance.AGGRESSIVE)
 			var target_id: int = int(target.get("entity_id"))
 			var centroid: Vector3 = _fighters_centroid(attack_group)
 			var target_health: float = (
@@ -624,10 +949,267 @@ func _run_attack_step() -> void:
 			_attack_last_target_id = target_id
 			_attack_last_target_health = target_health
 			_attack_last_centroid = centroid
-	if not ships.is_empty():
-		var naval_target: Node3D = _pick_naval_attack_target()
-		if naval_target != null:
-			_world.request_attack(_player_id, ships, int(naval_target.get("entity_id")))
+	_handle_attack_ships(ships)
+	if not attacked_this_step:
+		_try_contest_capture_site(fighters, home_position, threat_level)
+
+
+func _handle_attack_ships(ships: Array[int]) -> void:
+	if ships.is_empty() or _world == null:
+		return
+	if _naval_crossing_needed:
+		# Transport ships are handled by the crossing state machine and should
+		# not be ordered to attack across the map.
+		var warships: Array[int] = []
+		for ship_id: int in ships:
+			var ship: SkirmishUnitEntity = _world.get_unit_by_id(ship_id)
+			if ship == null or ship.definition == null:
+				continue
+			if ship.definition.unit_id == TRANSPORT_SHIP_ID:
+				continue
+			warships.append(ship_id)
+		ships = warships
+		if ships.is_empty():
+			return
+	var naval_target: Node3D = _pick_naval_attack_target()
+	if naval_target != null:
+		_world.request_attack(_player_id, ships, int(naval_target.get("entity_id")))
+
+
+## Current summed combat value of living non-worker land fighters/heroes.
+func _current_army_value() -> float:
+	if _world == null:
+		return 0.0
+	var total: float = 0.0
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+			continue
+		total += ThreatAssessor.estimate_unit_value({"definition": unit.definition})
+	return total
+
+
+## Sends the land army back toward the home regroup point, ending the assault.
+func _execute_retreat(
+	fighter_ids: Array[int], hero_ids: Array[int], plan: Dictionary, home_position: Vector3
+) -> void:
+	var retreat_ids: Array[int] = fighter_ids.duplicate()
+	for hero_id: int in hero_ids:
+		if _should_commit_hero_to_attack(fighter_ids):
+			retreat_ids.append(hero_id)
+	if retreat_ids.is_empty():
+		return
+	var raw_point: Variant = plan.get("retreat_position", null)
+	var retreat_point: Vector3 = home_position
+	if raw_point is Vector3 and (raw_point as Vector3).is_finite() and (raw_point as Vector3) != Vector3.ZERO:
+		retreat_point = raw_point as Vector3
+	_request_combat_stance(retreat_ids, CombatStance.DEFEND)
+	for entity_id: int in retreat_ids:
+		var unit: SkirmishUnitEntity = _world.get_unit_by_id(entity_id)
+		if unit == null or not unit.is_alive():
+			continue
+		if _planar_distance(unit.global_position, retreat_point) <= 3.0:
+			continue
+		if (
+			unit.get_task() == SkirmishUnitEntity.TASK_MOVE
+			and _planar_distance(unit.get_move_target(), retreat_point) <= 1.5
+		):
+			continue
+		_world.request_move(_player_id, [entity_id], retreat_point)
+
+
+## Highest-threat enemy hotspot near the home base/buildings (empty when no
+## hostile force is threatening home).
+func _pick_home_defend_hotspot(home_position: Vector3) -> Dictionary:
+	var raw_hotspots: Variant = _last_threat_evaluation.get("hotspots", [])
+	if not (raw_hotspots is Array):
+		return {}
+	var best: Dictionary = {}
+	var best_threat: float = -1.0
+	var best_distance: float = INF
+	for raw: Variant in raw_hotspots as Array:
+		if not (raw is Dictionary):
+			continue
+		var hotspot: Dictionary = raw as Dictionary
+		var position: Vector3 = hotspot.get("position", Vector3.INF) as Vector3
+		if not position.is_finite():
+			continue
+		var near_home: bool = _planar_distance(position, home_position) <= AiTacticsRules.DEFAULT_DEFEND_LEASH_RADIUS
+		if not near_home:
+			for building: BuildingEntity in _world.get_buildings(_player_id):
+				if building == null or not building.is_alive() or building.definition == null:
+					continue
+				if _planar_distance(position, building.global_position) <= HERO_DEFENSE_THREAT_RADIUS + 6.0:
+					near_home = true
+					break
+		if not near_home:
+			continue
+		var threat: float = float(hotspot.get("threat", 0.0))
+		var distance: float = _planar_distance(position, home_position)
+		if threat > best_threat + 0.0001 or (
+			absf(threat - best_threat) <= 0.0001 and distance < best_distance - 0.0001
+		):
+			best_threat = threat
+			best_distance = distance
+			best = hotspot
+	return best
+
+
+## Home defense: engages the nearest visible hostile in a home hotspot when it
+## is inside the defend leash, otherwise holds/regroups at the defend point.
+func _execute_home_defense(
+	fighter_ids: Array[int], home_position: Vector3, hotspot: Dictionary
+) -> void:
+	if fighter_ids.is_empty():
+		return
+	_request_combat_stance(fighter_ids, CombatStance.DEFEND)
+	var hotspot_position: Vector3 = hotspot.get("position", Vector3.INF) as Vector3
+	var defend_point: Vector3 = AiTacticsRules.pick_defend_point(home_position, hotspot_position)
+	_last_defend_point = defend_point
+	var target: SkirmishUnitEntity = _pick_home_defense_target(hotspot)
+	if target != null:
+		var attack_ids: Array[int] = []
+		for entity_id: int in fighter_ids:
+			var fighter: SkirmishUnitEntity = _world.get_unit_by_id(entity_id)
+			if fighter == null or not fighter.is_alive():
+				continue
+			if (
+				fighter.definition != null and fighter.definition.can_convert
+				and _world.is_priest_channeling(fighter.entity_id)
+			):
+				continue
+			attack_ids.append(entity_id)
+		if not attack_ids.is_empty():
+			_world.request_attack(_player_id, attack_ids, target.entity_id)
+			return
+	for entity_id: int in fighter_ids:
+		var fighter: SkirmishUnitEntity = _world.get_unit_by_id(entity_id)
+		if fighter == null or not fighter.is_alive():
+			continue
+		if _planar_distance(fighter.global_position, defend_point) <= 2.5:
+			continue
+		if (
+			fighter.get_task() == SkirmishUnitEntity.TASK_MOVE
+			and _planar_distance(fighter.get_move_target(), defend_point) <= 1.5
+		):
+			continue
+		_world.request_move(_player_id, [entity_id], defend_point)
+
+
+func _pick_home_defense_target(hotspot: Dictionary) -> SkirmishUnitEntity:
+	var raw_ids: Variant = hotspot.get("enemy_ids", [])
+	if not (raw_ids is Array):
+		return null
+	var hostiles: Array[int] = _hostile_player_ids()
+	var home_position: Vector3 = _get_own_town_center_position()
+	var best: SkirmishUnitEntity = null
+	var best_distance: float = INF
+	for raw_id: Variant in raw_ids as Array:
+		var enemy: SkirmishUnitEntity = _world.get_unit_by_id(int(raw_id))
+		if enemy == null or not enemy.is_alive() or enemy.is_naval():
+			continue
+		if not hostiles.has(enemy.owner_player_id):
+			continue
+		if not _is_enemy_observed(enemy):
+			continue
+		if _planar_distance(enemy.global_position, home_position) > AiTacticsRules.DEFAULT_DEFEND_LEASH_RADIUS + HERO_DEFENSE_THREAT_RADIUS:
+			continue
+		var distance: float = _planar_distance(enemy.global_position, home_position)
+		if (
+			best == null or distance < best_distance - 0.0001
+			or (absf(distance - best_distance) <= 0.0001 and enemy.entity_id < best.entity_id)
+		):
+			best = enemy
+			best_distance = distance
+	return best
+
+
+## Sends a small fighter squad to contest the highest-priority neutral/hostile/
+## contested capture site after Feudal when home is safe. Never runs while an
+## attack wave is actively engaging; deterministic nearest-first squad pick.
+func _try_contest_capture_site(
+	fighter_ids: Array[int], home_position: Vector3, threat_level: float
+) -> void:
+	if _world == null or not _world.has_method("get_capture_sites"):
+		return
+	if _naval_crossing_needed and not _has_landed_attackers():
+		return
+	var raw_sites: Variant = _world.call("get_capture_sites")
+	if not (raw_sites is Array) or (raw_sites as Array).is_empty():
+		_site_target_site_id = &""
+		_site_target_position = Vector3.INF
+		return
+	var own_team: int = _world.get_player_team(_player_id)
+	var safety_threshold: float = (
+		(_profile.defend_threat_threshold if _profile != null else 0.5) * SITE_CONTEST_SAFETY_FACTOR
+	)
+	var selected: Dictionary = AiTacticsRules.select_contest_site(
+		raw_sites as Array, own_team, home_position, _own_age_order(), threat_level,
+		_retreating, SITE_CONTEST_MIN_AGE_ORDER, safety_threshold
+	)
+	if selected.is_empty():
+		_site_target_site_id = &""
+		_site_target_position = Vector3.INF
+		return
+	var site_id: StringName = selected["site_id"] as StringName
+	var position: Vector3 = selected["position"] as Vector3
+	_site_target_site_id = site_id
+	_site_target_position = position
+	var squad_size: int = AiTacticsRules.site_squad_size(fighter_ids.size(), SITE_CONTEST_MAX_SQUAD)
+	if squad_size <= 0:
+		return
+	var sorted_ids: Array[int] = fighter_ids.duplicate()
+	sorted_ids.sort_custom(func(a: int, b: int) -> bool:
+		var unit_a: SkirmishUnitEntity = _world.get_unit_by_id(a)
+		var unit_b: SkirmishUnitEntity = _world.get_unit_by_id(b)
+		var da: float = _planar_distance(unit_a.global_position, position) if unit_a != null else INF
+		var db: float = _planar_distance(unit_b.global_position, position) if unit_b != null else INF
+		if absf(da - db) > 0.0001:
+			return da < db
+		return a < b)
+	var capture_radius: float = 4.5
+	var raw_snapshot: Variant = _world.call("get_capture_site", site_id)
+	if raw_snapshot is Dictionary:
+		var snapshot: Dictionary = raw_snapshot as Dictionary
+		var raw_definition: Variant = snapshot.get("definition", null)
+		if raw_definition is Object:
+			var raw_radius: Variant = (raw_definition as Object).get("capture_radius")
+			if raw_radius is float or raw_radius is int:
+				capture_radius = maxf(float(raw_radius), 0.5)
+	var squad: Array[int] = []
+	for index: int in range(mini(squad_size, sorted_ids.size())):
+		var entity_id: int = sorted_ids[index]
+		var unit: SkirmishUnitEntity = _world.get_unit_by_id(entity_id)
+		if unit == null or not unit.is_alive():
+			continue
+		if (
+			unit.definition != null and unit.definition.can_convert
+			and _world.is_priest_channeling(entity_id)
+		):
+			continue
+		squad.append(entity_id)
+		if _planar_distance(unit.global_position, position) <= capture_radius * 0.6:
+			continue
+		if (
+			unit.get_task() == SkirmishUnitEntity.TASK_MOVE
+			and _planar_distance(unit.get_move_target(), position) <= 1.5
+		):
+			continue
+		_world.request_move(_player_id, [entity_id], position)
+	if not squad.is_empty():
+		_request_combat_stance(squad, CombatStance.DEFEND)
+
+
+## Requests a shared combat stance when the world exposes request_set_stance;
+## legacy worlds without the stance API silently ignore the request.
+func _request_combat_stance(unit_ids: Array[int], stance: StringName) -> bool:
+	if _world == null or unit_ids.is_empty() or not _world.has_method("request_set_stance"):
+		return false
+	var raw: Variant = _world.call("request_set_stance", _player_id, unit_ids, stance)
+	if raw is bool:
+		return bool(raw)
+	if raw is Dictionary:
+		return bool((raw as Dictionary).get("ok", false))
+	return true
 
 
 ## Planar centroid of the given living fighter ids (for approach checks).
@@ -1937,12 +2519,18 @@ func _try_start_dock_if_feudal() -> bool:
 	if _count_own_buildings(&"building.dock") > 0:
 		_dock_rush_active = false
 		return false
-	if _is_saving_for_age():
+	# Explicit crossing policy: when the enemy HQ is on another island, the
+	# Dock chain jumps ahead of age-saving/required structures (and overrides
+	# max_ships=0) so a transport can be built without stalling behind tech.
+	var crossing_priority: bool = _requires_naval_crossing()
+	if crossing_priority:
+		_dock_rush_active = true
+	if _is_saving_for_age() and not crossing_priority:
 		_dock_rush_active = false
 		return false
 	# Age-required structures (Barracks/Blacksmith/Workshop) always come first so
 	# the dock chain never starves the next age advance.
-	if _required_building_for_next_age() != &"":
+	if _required_building_for_next_age() != &"" and not crossing_priority:
 		_dock_rush_active = false
 		return false
 	for building: BuildingEntity in _world.get_buildings(_player_id):
@@ -2531,9 +3119,13 @@ func _try_train_workers_early() -> void:
 	var town_center: BuildingEntity = _get_own_town_center()
 	if town_center == null:
 		return
-	var worker_goal: int = TARGET_WORKERS if workers_count <= MIN_WORKERS_TO_KEEP else MIN_WORKERS_FOR_DRILL
+	# Profile target_workers drives the desired land-worker count while keeping
+	# the legacy opening/post-outpost floors so default-profile progression and
+	# deterministic opening spends stay stable (boomer trains above the floor).
+	var profile_target: int = _profile.target_workers if _profile != null else TARGET_WORKERS
+	var worker_goal: int = maxi(TARGET_WORKERS if workers_count <= MIN_WORKERS_TO_KEEP else MIN_WORKERS_FOR_DRILL, profile_target)
 	if _is_post_outpost():
-		worker_goal = MAX_WORKERS
+		worker_goal = maxi(MAX_WORKERS, profile_target)
 	if workers_count >= worker_goal:
 		return
 	if _queue_length(town_center) >= MAX_QUEUE_PER_BUILDING:
@@ -2626,8 +3218,30 @@ func _try_train_units() -> void:
 			start = int(rotation_state.get("index", 0)) % candidates.size()
 		else:
 			start = _tier_added_start_index(building.definition, candidates) % candidates.size()
+		# Counter-production: when hostile military has been observed, the
+		# deterministic CounterProduction ranking (profile counter weights +
+		# preferred units + observed composition) reorders the trainable pool
+		# ahead of the default rotation. Gates below still filter affordability,
+		# core-economy wood holds and age reserves, then rotation is fallback.
+		# Counter ordering starts once the minimum strike force exists so the
+		# cheap opening rotation still grows the first wave on schedule.
+		var ordered_candidates: Array[StringName] = []
+		if (
+			not _observed_enemy_entries.is_empty() and _profile != null
+			and fighters >= MIN_ATTACK_ARMY
+		):
+			var ranked: Array[Dictionary] = CounterProduction.rank_counters(
+				_observed_enemy_entries, candidates, _profile, {"has_water": _world.has_water()}
+			)
+			for entry: Dictionary in ranked:
+				var ranked_id: StringName = entry.get("unit_id", &"") as StringName
+				if candidates.has(ranked_id) and not ordered_candidates.has(ranked_id):
+					ordered_candidates.append(ranked_id)
 		for offset: int in range(candidates.size()):
-			var candidate_id: StringName = candidates[(start + offset) % candidates.size()]
+			var rotation_id: StringName = candidates[(start + offset) % candidates.size()]
+			if not ordered_candidates.has(rotation_id):
+				ordered_candidates.append(rotation_id)
+		for candidate_id: StringName in ordered_candidates:
 			var candidate_def: UnitDefinition = _world.get_unit_definition(candidate_id)
 			var candidate_cost: Dictionary = _unit_cost(candidate_id)
 			if candidate_def == null or not _can_afford_cost(candidate_cost, resources):
@@ -2644,7 +3258,7 @@ func _try_train_units() -> void:
 				_train_rotation += 1
 				_building_train_rotations[building.entity_id] = {
 					"definition_id": building.definition.building_id,
-					"index": (start + offset + 1) % candidates.size(),
+					"index": (candidates.find(candidate_id) + 1) % candidates.size(),
 				}
 				break
 	_try_train_priest()
@@ -2773,6 +3387,14 @@ func _try_train_ships() -> void:
 		return
 	var resources: Dictionary = _world.get_player_resources(_player_id)
 	var queued: Array[StringName] = _world.get_production_queue(dock.entity_id)
+	# Crossing maps train a transport first (profile max_ships=0 still gets one).
+	if _naval_crossing_needed and _count_transport_ships() == 0 and not queued.has(TRANSPORT_SHIP_ID):
+		if dock.definition.trains.has(TRANSPORT_SHIP_ID) and _world.is_unit_unlocked(_player_id, TRANSPORT_SHIP_ID):
+			var transport_def: UnitDefinition = _world.get_unit_definition(TRANSPORT_SHIP_ID)
+			if transport_def != null and _can_afford_cost(_unit_cost(TRANSPORT_SHIP_ID), resources):
+				var transport_result: Dictionary = _world.request_train(_player_id, dock.entity_id, TRANSPORT_SHIP_ID)
+				if bool(transport_result.get("ok", false)):
+					return
 	if _count_fishing_boats() == 0 and not queued.has(&"unit.fishing_boat"):
 		var boat_def: UnitDefinition = _world.get_unit_definition(&"unit.fishing_boat")
 		if boat_def == null or _can_afford_cost(boat_def.get_cost(), resources):
@@ -2789,7 +3411,14 @@ func _try_train_ships() -> void:
 				return
 		return
 	# Merchant cogs are trade vessels and do not consume the warship fleet cap.
-	if _count_ships() - _count_merchant_cogs() >= MAX_SHIPS:
+	# Fleet cap comes from the AI profile; a crossing map with zero ships still
+	# keeps one transport slot (already trained above).
+	var fleet_cap: int = _profile.max_ships if _profile != null else MAX_SHIPS
+	if _naval_crossing_needed:
+		fleet_cap = maxi(fleet_cap, 1)
+	if _count_ships() - _count_merchant_cogs() >= fleet_cap:
+		return
+	if _count_transport_ships() == 0 and _naval_crossing_needed:
 		return
 	var candidates: Array[StringName] = []
 	for unit_id: StringName in WARSHIP_IDS:
@@ -3232,6 +3861,675 @@ func _count_own_buildings(building_id: StringName) -> int:
 		elif building_id == &"building.farm" and current_id == &"building.mill":
 			count += 1
 	return count
+
+
+## Counts visible hostile land military units within [param radius] of a point.
+func _count_enemy_military_near(position: Vector3, radius: float) -> int:
+	if _world == null or not position.is_finite():
+		return 0
+	var count: int = 0
+	for hostile_id: int in _hostile_player_ids():
+		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+			if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+				continue
+			if not _is_enemy_observed(unit):
+				continue
+			if _planar_distance(unit.global_position, position) <= radius:
+				count += 1
+	return count
+
+
+## Repairs one damaged key own building with a spare Worker through the public
+## request_repair intent when home is quiet and resources afford the cost.
+func _try_repair_damaged_building() -> void:
+	if _world == null or _repair_timer > 0.0 or not _world.has_method("can_repair_building"):
+		return
+	if _get_own_town_center() == null:
+		return
+	var buildings: Array[BuildingEntity] = _world.get_buildings(_player_id)
+	for building: BuildingEntity in buildings:
+		if (
+			_world.has_method("is_building_being_repaired")
+			and bool(_world.call("is_building_being_repaired", building.entity_id))
+		):
+			return
+	var threat: float = get_assessed_threat_level()
+	var threshold: float = (
+		(_profile.defend_threat_threshold if _profile != null else 0.5) * REPAIR_SAFE_THREAT_FACTOR
+	)
+	if threat >= threshold:
+		return
+	var candidates: Array = []
+	for building: BuildingEntity in buildings:
+		if building == null or not building.is_alive() or building.definition == null:
+			continue
+		if not building.is_constructed() or building.is_upgrading():
+			continue
+		var max_health: float = building.get_max_health()
+		if max_health <= 0.0:
+			continue
+		var health_ratio: float = building.get_health() / max_health
+		if health_ratio <= 0.0 or health_ratio >= AiTacticsRules.REPAIR_HEALTH_THRESHOLD:
+			continue
+		var raw_info: Variant = _world.call("get_repair_info", building.entity_id, _player_id)
+		if not (raw_info is Dictionary):
+			continue
+		var info: Dictionary = raw_info as Dictionary
+		if not bool(info.get("ok", false)) or bool(info.get("repairing", false)):
+			continue
+		candidates.append({
+			"entity_id": building.entity_id,
+			"building_id": building.definition.building_id,
+			"health_ratio": health_ratio,
+			"repairing": false,
+			"cost": info.get("cost", {}) as Dictionary,
+		})
+	if candidates.is_empty():
+		return
+	var resources: Dictionary = _world.get_player_resources(_player_id)
+	var target: Dictionary = AiTacticsRules.pick_repair_target(candidates, resources, true)
+	if target.is_empty():
+		return
+	var worker: SkirmishUnitEntity = _pick_repair_worker()
+	if worker == null:
+		return
+	_repair_timer = REPAIR_RETRY_SECONDS
+	var worker_ids: Array[int] = [worker.entity_id]
+	var result: Dictionary = _world.request_repair(
+		_player_id, worker_ids, int(target.get("entity_id", 0))
+	)
+	if bool(result.get("ok", false)):
+		_repair_timer = REPAIR_RETRY_SECONDS
+
+
+## Prefers a wood-gathering spare Worker, then the Builder, then the first
+## Worker that is not currently constructing or repairing.
+func _pick_repair_worker() -> SkirmishUnitEntity:
+	var workers: Array[SkirmishUnitEntity] = _own_workers()
+	if workers.is_empty():
+		return null
+	var wood_worker: SkirmishUnitEntity = null
+	var builder_worker: SkirmishUnitEntity = null
+	var fallback: SkirmishUnitEntity = null
+	for worker: SkirmishUnitEntity in workers:
+		if worker == null or not worker.is_alive():
+			continue
+		var task: StringName = worker.get_worker_task()
+		if task == SkirmishUnitEntity.TASK_BUILD or task == SkirmishUnitEntity.TASK_REPAIR:
+			continue
+		if worker.get_specialization() == SPECIALIZATION_BUILDER and builder_worker == null:
+			builder_worker = worker
+		var node: ResourceNodeEntity = _world.get_resource_node_by_id(worker.get_task_target_id())
+		if node != null and node.is_alive() and _gather_category(node) == &"wood" and wood_worker == null:
+			wood_worker = worker
+		if fallback == null:
+			fallback = worker
+	if wood_worker != null:
+		return wood_worker
+	if builder_worker != null:
+		return builder_worker
+	return fallback
+
+
+## Cancels unsafe construction sites / endangered production queue entries via
+## the public cancel intents so their full refund is preserved before loss.
+func _try_cancel_unsafe_assets() -> void:
+	if _world == null or _cancel_prod_timer > 0.0:
+		return
+	if not _world.has_method("request_cancel_construction"):
+		return
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if building == null or not building.is_alive() or building.definition == null:
+			continue
+		var max_health: float = building.get_max_health()
+		var health_ratio: float = building.get_health() / max_health if max_health > 0.0 else 0.0
+		var near: int = _count_enemy_military_near(building.global_position, ENEMY_MILITARY_NEAR_RADIUS)
+		if near <= 0:
+			continue
+		if not building.is_constructed():
+			if AiTacticsRules.should_cancel_construction(
+				building.definition.building_id, false, health_ratio, near, building.is_upgrading()
+			):
+				_world.request_cancel_construction(_player_id, building.entity_id)
+				_cancel_prod_timer = CANCEL_RETRY_SECONDS
+				return
+			continue
+		if not _world.has_method("request_cancel_production"):
+			continue
+		var queue: Array[StringName] = _world.get_production_queue(building.entity_id)
+		if AiTacticsRules.should_cancel_production(true, health_ratio, near, queue.size()):
+			_world.request_cancel_production(_player_id, building.entity_id, -1)
+			_cancel_prod_timer = CANCEL_RETRY_SECONDS
+			return
+
+
+# --- Island / sea crossing (Dock -> transport -> embark -> sail -> land) -----
+
+func _reset_crossing_state() -> void:
+	_crossing_phase = &""
+	_crossing_ship_id = 0
+	_crossing_phase_time = 0.0
+	_crossing_stuck_time = 0.0
+	_crossing_last_ship_position = Vector3.INF
+	_crossing_home_water = Vector3.INF
+	_crossing_home_land = Vector3.INF
+	_crossing_target_water = Vector3.INF
+	_crossing_target_land = Vector3.INF
+	_crossing_candidates.clear()
+	_crossing_candidate_index = 0
+	_crossing_target_island = -1
+
+
+## Primary hostile HQ position (Town Center first, then any building/unit).
+func _enemy_hq_position() -> Vector3:
+	if _world == null:
+		return Vector3.INF
+	var hostiles: Array[int] = _hostile_player_ids()
+	for hostile_id: int in hostiles:
+		for building: BuildingEntity in _world.get_buildings(hostile_id):
+			if building != null and building.is_alive() and building.definition != null:
+				if building.definition.building_id == &"building.town_center":
+					return building.global_position
+	for hostile_id: int in hostiles:
+		for building: BuildingEntity in _world.get_buildings(hostile_id):
+			if building != null and building.is_alive() and building.definition != null:
+				return building.global_position
+	for hostile_id: int in hostiles:
+		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+			if unit != null and unit.is_alive():
+				return unit.global_position
+	return Vector3.INF
+
+
+## True when the map has ocean islands and the enemy HQ sits on a different
+## island than the AI Town Center (land armies need a naval transport).
+func _requires_naval_crossing() -> bool:
+	if _world == null or not _world.has_water():
+		return false
+	var definition: MapDefinition = _world.get_map_definition()
+	if definition == null or not definition.has_ocean():
+		return false
+	var target: Vector3 = _enemy_hq_position()
+	if not target.is_finite():
+		return false
+	var home: Vector3 = _get_own_town_center_position()
+	return AiTacticsRules.requires_naval_crossing(definition, home, target)
+
+
+func _update_naval_crossing_target() -> void:
+	var needed: bool = _requires_naval_crossing()
+	if not needed:
+		if _naval_crossing_needed:
+			_reset_crossing_state()
+		_naval_crossing_needed = false
+		return
+	_naval_crossing_needed = true
+	var definition: MapDefinition = _world.get_map_definition()
+	var target_island: int = AiTacticsRules.island_index_at(definition, _enemy_hq_position())
+	if target_island != _crossing_target_island:
+		_crossing_target_island = target_island
+		_crossing_candidates.clear()
+		_crossing_candidate_index = 0
+		_crossing_target_water = Vector3.INF
+		_crossing_target_land = Vector3.INF
+		_crossing_phase = &""
+		_crossing_phase_time = 0.0
+		_crossing_stuck_time = 0.0
+		_crossing_last_ship_position = Vector3.INF
+
+
+func _count_transport_ships() -> int:
+	var count: int = 0
+	if _world == null:
+		return 0
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit == null or not unit.is_alive() or unit.definition == null:
+			continue
+		if unit.definition.unit_id == TRANSPORT_SHIP_ID:
+			count += 1
+	return count
+
+
+func _pick_transport_ship() -> SkirmishUnitEntity:
+	if _world == null:
+		return null
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit == null or not unit.is_alive() or unit.definition == null:
+			continue
+		if unit.definition.unit_id == TRANSPORT_SHIP_ID:
+			return unit
+	return null
+
+
+## Crossing transport policy: queues/saves for one transport ship regardless
+## of profile max_ships. Returns true while optional spending should be held.
+func _ensure_crossing_transport() -> bool:
+	if _world == null or not _naval_crossing_needed:
+		return false
+	var dock: BuildingEntity = _constructed_dock_or_shipyard()
+	if dock == null or dock.definition == null:
+		return false
+	if _count_transport_ships() > 0:
+		return false
+	var queued: Array[StringName] = _world.get_production_queue(dock.entity_id)
+	if queued.has(TRANSPORT_SHIP_ID):
+		return false
+	if not dock.definition.trains.has(TRANSPORT_SHIP_ID):
+		return false
+	if not _world.is_unit_unlocked(_player_id, TRANSPORT_SHIP_ID):
+		return false
+	if _queue_length(dock) >= MAX_QUEUE_PER_BUILDING:
+		return false
+	var definition: UnitDefinition = _world.get_unit_definition(TRANSPORT_SHIP_ID)
+	if definition == null:
+		return false
+	var cost: Dictionary = _unit_cost(TRANSPORT_SHIP_ID)
+	if not _can_afford_cost(cost, _world.get_player_resources(_player_id)):
+		return true
+	var result: Dictionary = _world.request_train(_player_id, dock.entity_id, TRANSPORT_SHIP_ID)
+	return bool(result.get("ok", false))
+
+
+## Resolves a reachable point in [param domain] nearest to [param desired].
+func _resolve_domain_point(desired: Vector3, domain: StringName) -> Vector3:
+	if _world == null or not desired.is_finite():
+		return Vector3.INF
+	if not _world.has_method("resolve_reachable_destination"):
+		return Vector3.INF
+	var resolved: Vector3 = _world.resolve_reachable_destination(
+		Vector2(desired.x, desired.z), Vector2(desired.x, desired.z),
+		SkirmishWorld.UNIT_BODY_RADIUS, domain
+	)
+	if not resolved.is_finite():
+		return Vector3.INF
+	if domain == &"naval":
+		if not _world.is_naval_water_position(resolved.x, resolved.z, 0.1):
+			return Vector3.INF
+		return Vector3(resolved.x, _world.get_water_level(), resolved.z)
+	return Vector3(resolved.x, 0.0, resolved.z)
+
+
+## Deterministic shore landing candidates on the enemy island facing home.
+func _build_crossing_candidates(home_water: Vector3) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if _world == null:
+		return result
+	var definition: MapDefinition = _world.get_map_definition()
+	if definition == null or not definition.has_ocean():
+		return result
+	if _crossing_target_island < 0 or _crossing_target_island >= definition.land_centers.size():
+		return result
+	var center: Vector2 = definition.land_centers[_crossing_target_island]
+	if _crossing_target_island >= definition.land_radii.size():
+		return result
+	var radius: float = definition.land_radii[_crossing_target_island]
+	if radius <= 0.0:
+		return result
+	var own_home: Vector3 = _get_own_town_center_position()
+	var base_angle: float = atan2(own_home.z - center.y, own_home.x - center.x)
+	if not is_finite(base_angle):
+		base_angle = 0.0
+	var bounds: Rect2 = _world.get_bounds()
+	for step_index: int in range(CROSSING_LANDING_ANGLE_STEPS):
+		var offset: int = 0
+		if step_index > 0:
+			var half: int = (step_index + 1) / 2
+			offset = half if step_index % 2 == 1 else -half
+		var angle: float = base_angle + TAU * float(offset) / float(CROSSING_LANDING_ANGLE_STEPS)
+		var ring: float = maxf(radius - CROSSING_LANDING_INSET, 1.0)
+		var lx: float = center.x + cos(angle) * ring
+		var lz: float = center.y + sin(angle) * ring
+		if not bounds.has_point(Vector2(lx, lz)):
+			continue
+		if _world.is_water_position(lx, lz, 0.05):
+			continue
+		var land_desired := Vector3(lx, 0.0, lz)
+		var land_point: Vector3 = _resolve_domain_point(land_desired, &"land")
+		if not land_point.is_finite() or _planar_distance(land_point, land_desired) > 0.8:
+			continue
+		var water_point: Vector3 = _resolve_domain_point(land_point, &"naval")
+		if not water_point.is_finite():
+			continue
+		if _planar_distance(water_point, land_point) > AmphibiousRules.DEFAULT_MAX_LANDING_DISTANCE - 0.1:
+			continue
+		if home_water.is_finite() and _world.has_method("can_naval_reach"):
+			if not _world.can_naval_reach(
+				Vector2(home_water.x, home_water.z), Vector2(water_point.x, water_point.z)
+			):
+				continue
+		result.append({"land": land_point, "water": water_point})
+		if result.size() >= CROSSING_MAX_CANDIDATE_TRIES:
+			break
+	return result
+
+
+func _has_landed_attackers() -> bool:
+	if _world == null:
+		return false
+	if not _naval_crossing_needed:
+		return true
+	var definition: MapDefinition = _world.get_map_definition()
+	if definition == null:
+		return true
+	var target_island: int = AiTacticsRules.island_index_at(definition, _enemy_hq_position())
+	if target_island < 0:
+		return true
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+			continue
+		if _is_hero_unit(unit):
+			continue
+		if AiTacticsRules.island_index_at(definition, unit.global_position) == target_island:
+			return true
+	return false
+
+
+func _apply_crossing_candidate() -> void:
+	if _crossing_candidates.is_empty():
+		_crossing_target_land = Vector3.INF
+		_crossing_target_water = Vector3.INF
+		return
+	var index: int = clampi(_crossing_candidate_index, 0, _crossing_candidates.size() - 1)
+	var candidate: Dictionary = _crossing_candidates[index]
+	_crossing_target_land = candidate.get("land", Vector3.INF) as Vector3
+	_crossing_target_water = candidate.get("water", Vector3.INF) as Vector3
+
+
+func _crossing_advance_candidate() -> void:
+	if not _crossing_candidates.is_empty():
+		_crossing_candidate_index = (_crossing_candidate_index + 1) % _crossing_candidates.size()
+		_apply_crossing_candidate()
+	_crossing_phase_time = 0.0
+	_crossing_stuck_time = 0.0
+	_crossing_last_ship_position = Vector3.INF
+
+
+func _crossing_eligible_fighters(exclude_landed: bool) -> Array[int]:
+	var result: Array[int] = []
+	if _world == null:
+		return result
+	var definition_map: MapDefinition = _world.get_map_definition()
+	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+		if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+			continue
+		if _is_hero_unit(unit):
+			continue
+		if unit.definition == null or not TransportRules.can_embark_unit(unit.definition):
+			continue
+		if unit.definition.can_convert and _world.is_priest_channeling(unit.entity_id):
+			continue
+		if exclude_landed and definition_map != null and _crossing_target_island >= 0:
+			if AiTacticsRules.island_index_at(definition_map, unit.global_position) == _crossing_target_island:
+				continue
+		result.append(unit.entity_id)
+	return result
+
+
+func _crossing_order_ship_move(ship: SkirmishUnitEntity, target: Vector3) -> void:
+	if ship == null or not target.is_finite():
+		return
+	if (
+		ship.get_task() == SkirmishUnitEntity.TASK_MOVE
+		and _planar_distance(ship.get_move_target(), target) <= 2.0
+	):
+		return
+	_world.request_move(_player_id, [ship.entity_id], target)
+
+
+func _track_crossing_ship_progress(ship: SkirmishUnitEntity, active: bool) -> void:
+	if ship == null:
+		return
+	if not active:
+		_crossing_stuck_time = 0.0
+		_crossing_last_ship_position = ship.global_position
+		return
+	if _crossing_last_ship_position.is_finite():
+		if _planar_distance(ship.global_position, _crossing_last_ship_position) < 0.2:
+			_crossing_stuck_time += DECISION_INTERVAL_SECONDS
+		else:
+			_crossing_stuck_time = 0.0
+	else:
+		_crossing_stuck_time = 0.0
+	_crossing_last_ship_position = ship.global_position
+	if _crossing_stuck_time >= CROSSING_STUCK_SECONDS:
+		var threshold: int = int(CROSSING_STUCK_SECONDS)
+		if threshold > 0 and int(_crossing_stuck_time) % threshold == 0:
+			var retry_target: Vector3 = (
+				_crossing_target_water if _crossing_phase == &"sail" else _crossing_home_water
+			)
+			if retry_target.is_finite():
+				_world.request_move(_player_id, [ship.entity_id], retry_target)
+
+
+func _crossing_landing_for_ship(ship: SkirmishUnitEntity, fallback_land: Vector3) -> Vector3:
+	if ship == null or _world == null:
+		return Vector3.INF
+	if _world.has_method("get_ship_landing_target") and _world.has_method("validate_ship_landing"):
+		var raw: Variant = _world.call(
+			"get_ship_landing_target", ship.entity_id, {"max_distance": 3.0}
+		)
+		if raw is Dictionary and bool((raw as Dictionary).get("ok", false)):
+			var raw_position: Variant = (raw as Dictionary).get("position", null)
+			if raw_position is Vector3 and (raw_position as Vector3).is_finite():
+				var check: Variant = _world.call("validate_ship_landing", ship.entity_id, raw_position)
+				if check is Dictionary and bool((check as Dictionary).get("ok", false)):
+					return raw_position as Vector3
+		if fallback_land.is_finite():
+			var fallback_check: Variant = _world.call("validate_ship_landing", ship.entity_id, fallback_land)
+			if fallback_check is Dictionary and bool((fallback_check as Dictionary).get("ok", false)):
+				return fallback_land
+	return Vector3.INF
+
+
+func _crossing_begin_sail(ship: SkirmishUnitEntity) -> void:
+	_crossing_phase = &"sail"
+	_crossing_phase_time = 0.0
+	_crossing_stuck_time = 0.0
+	_crossing_last_ship_position = ship.global_position if ship != null else Vector3.INF
+
+
+func _crossing_step_load(ship: SkirmishUnitEntity) -> void:
+	var home_water: Vector3 = _crossing_home_water
+	if home_water.is_finite() and _planar_distance(ship.global_position, home_water) > 0.7:
+		_crossing_order_ship_move(ship, home_water)
+		_track_crossing_ship_progress(ship, true)
+		if _crossing_stuck_time >= CROSSING_STUCK_RESET_SECONDS:
+			_crossing_home_land = Vector3.INF
+			_crossing_home_water = Vector3.INF
+			_crossing_candidates.clear()
+			_crossing_stuck_time = 0.0
+			_crossing_last_ship_position = Vector3.INF
+		return
+	_track_crossing_ship_progress(ship, false)
+	var passenger_count: int = _world.get_ship_passenger_count(ship.entity_id)
+	if passenger_count == 0:
+		# Travel time to the loading shore does not count against the embark
+		# wait timeout; the timer starts once the first passenger is aboard.
+		_crossing_phase_time = 0.0
+	var capacity: int = _world.get_ship_transport_capacity(ship.entity_id)
+	if capacity <= 0:
+		capacity = TRANSPORT_CAPACITY_FALLBACK
+	if passenger_count >= capacity:
+		_crossing_begin_sail(ship)
+		return
+	var eligible: Array[int] = _crossing_eligible_fighters(true)
+	if eligible.is_empty():
+		if passenger_count > 0:
+			_crossing_begin_sail(ship)
+		return
+	var landing_pos: Vector3 = _crossing_landing_for_ship(ship, _crossing_home_land)
+	if not landing_pos.is_finite():
+		# Ship needs a tighter shoreline anchor before troops can board.
+		var fallback_water: Vector3 = _crossing_home_water
+		if fallback_water.is_finite() and _planar_distance(ship.global_position, fallback_water) > 0.2:
+			_crossing_order_ship_move(ship, fallback_water)
+		return
+	var origin: Vector3 = landing_pos
+	eligible.sort_custom(func(a: int, b: int) -> bool:
+		var unit_a: SkirmishUnitEntity = _world.get_unit_by_id(a)
+		var unit_b: SkirmishUnitEntity = _world.get_unit_by_id(b)
+		var da: float = _planar_distance(unit_a.global_position, origin) if unit_a != null else INF
+		var db: float = _planar_distance(unit_b.global_position, origin) if unit_b != null else INF
+		if absf(da - db) > 0.0001:
+			return da < db
+		return a < b)
+	var free_slots: int = capacity - passenger_count
+	for entity_id: int in eligible:
+		if free_slots <= 0:
+			break
+		var unit: SkirmishUnitEntity = _world.get_unit_by_id(entity_id)
+		if unit == null or not unit.is_alive():
+			continue
+		if _planar_distance(unit.global_position, ship.global_position) <= AmphibiousRules.DEFAULT_DOCK_INTERACTION_RADIUS - 0.15:
+			if _world.request_embark_unit(_player_id, ship.entity_id, entity_id):
+				free_slots -= 1
+			continue
+		if (
+			unit.get_task() == SkirmishUnitEntity.TASK_MOVE
+			and _planar_distance(unit.get_move_target(), landing_pos) <= 1.5
+		):
+			continue
+		_world.request_move(_player_id, [entity_id], landing_pos)
+	passenger_count = _world.get_ship_passenger_count(ship.entity_id)
+	var remaining: Array[int] = _crossing_eligible_fighters(true)
+	if passenger_count >= capacity or (
+		passenger_count > 0
+		and (remaining.is_empty() or _crossing_phase_time >= CROSSING_LOAD_WAIT_SECONDS)
+	):
+		_crossing_begin_sail(ship)
+
+
+func _crossing_finish_or_next(ship: SkirmishUnitEntity) -> void:
+	_crossing_phase_time = 0.0
+	_crossing_stuck_time = 0.0
+	_crossing_last_ship_position = ship.global_position if ship != null else Vector3.INF
+	if _enemy_hq_position().is_finite() and not _crossing_eligible_fighters(true).is_empty():
+		_crossing_phase = &"load"
+	else:
+		_crossing_phase = &"done"
+
+
+func _crossing_try_begin_unload(ship: SkirmishUnitEntity) -> bool:
+	if _planar_distance(ship.global_position, _crossing_target_water) <= CROSSING_ARRIVE_DISTANCE:
+		_crossing_phase = &"unload"
+		_crossing_phase_time = 0.0
+		_crossing_stuck_time = 0.0
+		_crossing_last_ship_position = ship.global_position
+		return true
+	if _crossing_target_land.is_finite():
+		var check: Variant = _world.call("validate_ship_landing", ship.entity_id, _crossing_target_land)
+		if check is Dictionary and bool((check as Dictionary).get("ok", false)):
+			_crossing_phase = &"unload"
+			_crossing_phase_time = 0.0
+			_crossing_stuck_time = 0.0
+			_crossing_last_ship_position = ship.global_position
+			return true
+	return false
+
+
+func _crossing_step_sail(ship: SkirmishUnitEntity) -> void:
+	if _world.get_ship_passenger_count(ship.entity_id) <= 0:
+		_crossing_phase = &"load"
+		_crossing_phase_time = 0.0
+		_crossing_stuck_time = 0.0
+		_crossing_last_ship_position = ship.global_position
+		return
+	if not _crossing_target_water.is_finite():
+		_crossing_advance_candidate()
+		return
+	if _crossing_try_begin_unload(ship):
+		return
+	_crossing_order_ship_move(ship, _crossing_target_water)
+	_track_crossing_ship_progress(ship, true)
+	if _crossing_stuck_time >= CROSSING_STUCK_RESET_SECONDS:
+		_crossing_advance_candidate()
+
+
+func _crossing_step_unload(ship: SkirmishUnitEntity) -> void:
+	if _world.get_ship_passenger_count(ship.entity_id) <= 0:
+		_crossing_finish_or_next(ship)
+		return
+	var landing_pos: Vector3 = _crossing_landing_for_ship(ship, _crossing_target_land)
+	if not landing_pos.is_finite():
+		if _crossing_phase_time >= CROSSING_LOAD_WAIT_SECONDS:
+			_crossing_advance_candidate()
+			_crossing_phase = &"sail"
+			_crossing_phase_time = 0.0
+			_crossing_last_ship_position = Vector3.INF
+		return
+	var landed_any: bool = false
+	for _attempt: int in range(12):
+		if _world.get_ship_passenger_count(ship.entity_id) <= 0:
+			break
+		var raw: Variant = _world.request_ship_landing(_player_id, ship.entity_id, landing_pos)
+		if not (raw is Dictionary) or not bool((raw as Dictionary).get("ok", false)):
+			break
+		landed_any = true
+	if _world.get_ship_passenger_count(ship.entity_id) <= 0:
+		_crossing_finish_or_next(ship)
+	elif not landed_any and _crossing_phase_time >= CROSSING_LOAD_WAIT_SECONDS:
+		_crossing_advance_candidate()
+		_crossing_phase = &"sail"
+		_crossing_phase_time = 0.0
+		_crossing_last_ship_position = Vector3.INF
+
+
+func _run_naval_crossing_step() -> void:
+	if _world == null or not _naval_crossing_needed or _crossing_target_island < 0:
+		return
+	if not _world.has_method("request_embark_unit") or not _world.has_method("request_ship_landing"):
+		return
+	var ship: SkirmishUnitEntity = _pick_transport_ship()
+	if ship == null:
+		_crossing_ship_id = 0
+		_crossing_phase = &"waiting_ship"
+		_crossing_phase_time = 0.0
+		_crossing_stuck_time = 0.0
+		_crossing_last_ship_position = Vector3.INF
+		return
+	if ship.entity_id != _crossing_ship_id:
+		_crossing_ship_id = ship.entity_id
+		_crossing_phase = &"load"
+		_crossing_phase_time = 0.0
+		_crossing_stuck_time = 0.0
+		_crossing_last_ship_position = Vector3.INF
+	if _crossing_phase == &"" or _crossing_phase == &"waiting_ship":
+		_crossing_phase = &"load"
+		_crossing_phase_time = 0.0
+		_crossing_stuck_time = 0.0
+	var dock: BuildingEntity = _constructed_dock_or_shipyard()
+	var anchor_source: Vector3 = dock.global_position if dock != null else ship.global_position
+	if _crossing_home_land == Vector3.INF or _crossing_phase == &"load":
+		var land_anchor: Vector3 = _resolve_domain_point(anchor_source, &"land")
+		if not land_anchor.is_finite():
+			land_anchor = _resolve_domain_point(ship.global_position, &"land")
+		if land_anchor.is_finite():
+			var water_anchor: Vector3 = _resolve_domain_point(land_anchor, &"naval")
+			if water_anchor.is_finite():
+				_crossing_home_land = land_anchor
+				_crossing_home_water = water_anchor
+	if _crossing_candidates.is_empty():
+		var home_water: Vector3 = _crossing_home_water if _crossing_home_water.is_finite() else ship.global_position
+		_crossing_candidates = _build_crossing_candidates(home_water)
+		if _crossing_candidates.is_empty():
+			return
+		_crossing_candidate_index = clampi(_crossing_candidate_index, 0, _crossing_candidates.size() - 1)
+		_apply_crossing_candidate()
+	_crossing_phase_time += DECISION_INTERVAL_SECONDS
+	match _crossing_phase:
+		&"load":
+			_crossing_step_load(ship)
+		&"sail":
+			_crossing_step_sail(ship)
+		&"unload":
+			_crossing_step_unload(ship)
+		&"done":
+			if _world.get_ship_passenger_count(ship.entity_id) <= 0 and _enemy_hq_position().is_finite():
+				if not _crossing_eligible_fighters(true).is_empty():
+					_crossing_phase = &"load"
+					_crossing_phase_time = 0.0
+					_crossing_stuck_time = 0.0
+					_crossing_last_ship_position = Vector3.INF
 
 
 func _planar_distance(a: Vector3, b: Vector3) -> float:

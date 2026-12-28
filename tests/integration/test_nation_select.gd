@@ -253,7 +253,7 @@ func test_setup_summary_mirrors_game_settings_read_only() -> void:
 	for key: StringName in [&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored"]:
 		assert_null(select.find_child("StartSetting_%s" % String(key), true, false), "old chip %s removed" % key)
 	var summary: String = select.get_setup_summary_text()
-	assert_eq(summary, "Map Type: %s  ·  Fog of War: Off  ·  Explored start: On  ·  Auto-attack: Off  ·  Starting Age: Outpost Age" % MatchSetupState.get_map_type_label())
+	assert_eq(summary, "Map Type: %s  ·  Fog of War: Off  ·  Explored start: On  ·  Auto-attack: Off  ·  Starting Age: Outpost Age  ·  AI: Aggressive Rusher" % MatchSetupState.get_map_type_label())
 	assert_true(summary.begins_with("Map Type: "), "summary leads with the map type label")
 	assert_eq((select.get_node(^"%SetupSummaryLabel") as Label).text, summary)
 	assert_false(select.has_method(&"press_start_setting"), "nation select no longer toggles rules directly")
@@ -262,13 +262,13 @@ func test_setup_summary_mirrors_game_settings_read_only() -> void:
 	assert_eq(GameSettings.get_value(&"fog_of_war_enabled"), false, "summary does not change settings")
 	GameSettings.set_value(&"fog_of_war_enabled", true)
 	select.refresh_setup_summary()
-	assert_eq(select.get_setup_summary_text(), "Map Type: %s  ·  Fog of War: On  ·  Explored start: On  ·  Auto-attack: Off  ·  Starting Age: Outpost Age" % MatchSetupState.get_map_type_label())
+	assert_eq(select.get_setup_summary_text(), "Map Type: %s  ·  Fog of War: On  ·  Explored start: On  ·  Auto-attack: Off  ·  Starting Age: Outpost Age  ·  AI: Aggressive Rusher" % MatchSetupState.get_map_type_label())
 	# Starting age mirrors GameSettings read-only and refreshes on demand.
 	GameSettings.set_value(&"starting_age_id", &"age.castle")
 	assert_eq(GameSettings.get_starting_age_id(), &"age.castle", "summary does not change starting age")
 	assert_true(select.get_setup_summary_text().contains("Starting Age: Outpost Age"), "summary refreshes on demand")
 	select.refresh_setup_summary()
-	assert_eq(select.get_setup_summary_text(), "Map Type: %s  ·  Fog of War: On  ·  Explored start: On  ·  Auto-attack: Off  ·  Starting Age: Castle Age" % MatchSetupState.get_map_type_label())
+	assert_eq(select.get_setup_summary_text(), "Map Type: %s  ·  Fog of War: On  ·  Explored start: On  ·  Auto-attack: Off  ·  Starting Age: Castle Age  ·  AI: Aggressive Rusher" % MatchSetupState.get_map_type_label())
 	GameSettings.set_value(&"starting_age_id", &"age.outpost")
 	select.refresh_setup_summary()
 

@@ -53,6 +53,10 @@ static var map_size_id: StringName = DEFAULT_MAP_SIZE
 ## normalized to the registry default when unknown). Lives beside map size so
 ## nation select, Game Setup and map select all mirror the same pending setup.
 static var map_type_id: StringName = DEFAULT_MAP_TYPE
+## Selected AI personality profile id (data/ai_profiles/*.tres; sanitized to
+## the default aggressive rusher when empty/unknown). Snapshotted at configure
+## and preserved across consume() so the match's AI slots use the chosen brain.
+static var ai_profile_id: StringName = AiProfileCatalog.DEFAULT_PROFILE_ID
 ## Frozen match-rule snapshot taken at Start ({auto_attack_enabled,
 ## fog_of_war_enabled, fog_start_explored, starting_age_id}); empty before any
 ## setup/consume.
@@ -71,7 +75,8 @@ static func configure(
 	p_seed: int = 0,
 	p_map_size: StringName = &"",
 	p_options: Dictionary = {},
-	p_map_type: StringName = &""
+	p_map_type: StringName = &"",
+	p_ai_profile: StringName = &""
 ) -> void:
 	player_choice = p_player_choice
 	enemy_choice = p_enemy_choice
@@ -80,6 +85,10 @@ static func configure(
 		map_size_id = MapSizePreset.normalize(p_map_size)
 	if not String(p_map_type).is_empty():
 		map_type_id = MapTypeCatalog.normalize(p_map_type)
+	if not String(p_ai_profile).is_empty():
+		ai_profile_id = sanitize_ai_profile(p_ai_profile)
+	else:
+		ai_profile_id = sanitize_ai_profile(ai_profile_id)
 	match_options_snapshot = sanitize_options(
 		p_options if not p_options.is_empty() else GameSettings.get_match_options()
 	)
@@ -196,6 +205,33 @@ static func set_map_size(size_id: StringName) -> bool:
 	return true
 
 
+## Validated AI profile id for [param p_profile_id] (empty/unknown/non-string
+## values fall back to the default aggressive rusher profile).
+static func sanitize_ai_profile(p_profile_id: Variant) -> StringName:
+	var candidate: StringName = &""
+	if p_profile_id is StringName:
+		candidate = p_profile_id as StringName
+	elif p_profile_id is String:
+		candidate = StringName((p_profile_id as String).strip_edges())
+	if String(candidate).is_empty():
+		return AiProfileCatalog.DEFAULT_PROFILE_ID
+	return AiProfileCatalog.normalize(candidate)
+
+
+## Stored AI profile id (always a valid authored profile id; default aggressive).
+static func get_ai_profile_id() -> StringName:
+	return sanitize_ai_profile(ai_profile_id)
+
+
+## Stores a valid AI profile id for the next match. Unknown/empty ids return
+## false and keep the previous selection.
+static func set_ai_profile_id(p_profile_id: StringName) -> bool:
+	if not AiProfileCatalog.is_valid_profile_id(p_profile_id):
+		return false
+	ai_profile_id = p_profile_id
+	return true
+
+
 ## Stored match seed (0 = Random / rolled at Start).
 static func get_map_seed() -> int:
 	return sanitize_seed(random_seed)
@@ -231,6 +267,7 @@ static func resolve_and_store(rng_seed: int = 0) -> Dictionary:
 		match_options_snapshot = sanitize_options(GameSettings.get_match_options())
 	map_size_id = MapSizePreset.normalize(map_size_id)
 	map_type_id = get_map_type_id()
+	ai_profile_id = get_ai_profile_id()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = effective_seed
 	player_rolled = NationRegistry.is_random_choice(player_choice)
@@ -247,6 +284,7 @@ static func resolve_and_store(rng_seed: int = 0) -> Dictionary:
 		"seed": effective_seed,
 		"map_size_id": map_size_id,
 		"map_type_id": map_type_id,
+		"ai_profile_id": ai_profile_id,
 		"options": match_options_snapshot.duplicate(true),
 	}
 
@@ -290,6 +328,7 @@ static func consume() -> Dictionary:
 		match_options_snapshot = sanitize_options(GameSettings.get_match_options())
 	map_size_id = MapSizePreset.normalize(map_size_id)
 	map_type_id = get_map_type_id()
+	ai_profile_id = get_ai_profile_id()
 	var result: Dictionary = {
 		"player_nation_id": get_player_nation_id(),
 		"enemy_nation_id": get_enemy_nation_id(),
@@ -299,6 +338,7 @@ static func consume() -> Dictionary:
 		"seed": random_seed,
 		"map_size_id": map_size_id,
 		"map_type_id": map_type_id,
+		"ai_profile_id": ai_profile_id,
 		"options": match_options_snapshot.duplicate(true),
 	}
 	if has_pending:
@@ -321,6 +361,7 @@ static func reset() -> void:
 	enemy_rolled = false
 	map_size_id = DEFAULT_MAP_SIZE
 	map_type_id = DEFAULT_MAP_TYPE
+	ai_profile_id = AiProfileCatalog.DEFAULT_PROFILE_ID
 	match_options_snapshot = {}
 
 

@@ -458,3 +458,39 @@ func test_starting_age_option_is_sanitized_snapshotted_and_carried() -> void:
 	assert_eq(invalid_plan["options"].get("starting_age_id"), "age.outpost", "planner normalizes unknown age")
 	var default_plan: Dictionary = MatchSetupState.resolve_match_plan(&"duel", 55, {})
 	assert_eq(default_plan["options"].get("starting_age_id"), "age.outpost", "planner defaults to Outpost")
+
+
+func test_ai_profile_default_sanitize_configure_consume_and_reset() -> void:
+	# Standalone default is the aggressive rusher profile.
+	assert_eq(MatchSetupState.get_ai_profile_id(), &"ai_profile.aggressive_rusher")
+	assert_eq(MatchSetupState.ai_profile_id, &"ai_profile.aggressive_rusher")
+	var consumed: Dictionary = MatchSetupState.consume()
+	assert_eq(consumed["ai_profile_id"], &"ai_profile.aggressive_rusher", "standalone consume exposes default profile")
+	# set_ai_profile_id validates ids and keeps the previous selection on reject.
+	assert_true(MatchSetupState.set_ai_profile_id(&"ai_profile.turtle_defender"))
+	assert_eq(MatchSetupState.get_ai_profile_id(), &"ai_profile.turtle_defender")
+	assert_false(MatchSetupState.set_ai_profile_id(&"ai_profile.unknown"))
+	assert_false(MatchSetupState.set_ai_profile_id(&""))
+	assert_eq(MatchSetupState.get_ai_profile_id(), &"ai_profile.turtle_defender", "rejected ids keep selection")
+	# configure() without an explicit profile preserves the stored selection.
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 42)
+	assert_eq(MatchSetupState.get_ai_profile_id(), &"ai_profile.turtle_defender")
+	var resolved: Dictionary = MatchSetupState.resolve_and_store()
+	assert_eq(resolved["ai_profile_id"], &"ai_profile.turtle_defender", "resolve_and_store carries profile")
+	var after: Dictionary = MatchSetupState.consume()
+	assert_eq(after["ai_profile_id"], &"ai_profile.turtle_defender", "consume carries frozen profile")
+	assert_eq(MatchSetupState.get_ai_profile_id(), &"ai_profile.turtle_defender", "restart keeps profile")
+	# Explicit profile argument sanitizes invalid/empty input.
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 43, &"duel", {}, &"mainland", &"ai_profile.magic_arcane")
+	assert_eq(MatchSetupState.consume()["ai_profile_id"], &"ai_profile.magic_arcane")
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 44, &"duel", {}, &"mainland", &"not.a.profile")
+	assert_eq(MatchSetupState.get_ai_profile_id(), &"ai_profile.aggressive_rusher", "invalid explicit profile normalizes to default")
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 45, &"duel", {}, &"mainland", &"ai_profile.naval_dominator")
+	MatchSetupState.configure(&"nation.aurelith", &"nation.ironvale", 46, &"duel", {}, &"mainland", &"")
+	assert_eq(MatchSetupState.get_ai_profile_id(), &"ai_profile.naval_dominator", "empty explicit profile keeps selection")
+	assert_eq(MatchSetupState.sanitize_ai_profile(&""), &"ai_profile.aggressive_rusher")
+	assert_eq(MatchSetupState.sanitize_ai_profile(null), &"ai_profile.aggressive_rusher")
+	assert_eq(MatchSetupState.sanitize_ai_profile("  ai_profile.economic_boomer  "), &"ai_profile.economic_boomer")
+	assert_eq(MatchSetupState.sanitize_ai_profile(123), &"ai_profile.aggressive_rusher")
+	MatchSetupState.reset()
+	assert_eq(MatchSetupState.get_ai_profile_id(), &"ai_profile.aggressive_rusher", "reset restores default profile")

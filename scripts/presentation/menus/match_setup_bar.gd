@@ -314,6 +314,7 @@ func _refresh_setup_summary() -> void:
 		var enabled: bool = bool(options.get(String(key), false))
 		parts.append("%s: %s" % [String(SUMMARY_OPTION_LABELS[key]), "On" if enabled else "Off"])
 	parts.append("Starting Age: %s" % GameSettings.get_starting_age_label(options.get("starting_age_id", "")))
+	parts.append("AI: %s" % AiProfileCatalog.get_label(MatchSetupState.get_ai_profile_id()))
 	_summary_label.text = "  ·  ".join(parts)
 	_summary_label.tooltip_text = "Map type and setup-only match rules. Change them on the Game Setup page; they lock in when the match starts."
 
