@@ -218,6 +218,29 @@ func request_upgrade_building(building_entity_id: int, target_id: StringName = &
 	return send_action(&"upgrade_building", params)
 
 
+func request_cancel_construction(building_entity_id: int) -> int:
+	return send_action(&"cancel_construction", {"building_entity_id": building_entity_id})
+
+
+func request_cancel_production(building_entity_id: int, index: int = -1) -> int:
+	var params: Dictionary = {"building_entity_id": building_entity_id}
+	if index >= 0:
+		params["index"] = index
+	return send_action(&"cancel_production", params)
+
+
+func request_cancel_research(tech_id: StringName) -> int:
+	return send_action(&"cancel_research", {"tech_id": tech_id})
+
+
+func request_cancel_upgrade(building_entity_id: int) -> int:
+	return send_action(&"cancel_upgrade", {"building_entity_id": building_entity_id})
+
+
+func request_repair(worker_ids: Array, building_entity_id: int) -> int:
+	return send_action(&"repair", {"worker_ids": worker_ids, "building_entity_id": building_entity_id})
+
+
 func request_specialize_worker(worker_entity_id: int, specialization_id: StringName) -> int:
 	return send_action(&"specialize_worker", {
 		"worker_entity_id": worker_entity_id, "specialization_id": specialization_id,

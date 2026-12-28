@@ -29,6 +29,11 @@ const ACTION_FIELDS: Dictionary = {
 	&"research": ["tech_id"],
 	&"advance_age": [],
 	&"upgrade_building": ["building_entity_id"],
+	&"cancel_construction": ["building_entity_id"],
+	&"cancel_production": ["building_entity_id"],
+	&"cancel_research": ["tech_id"],
+	&"cancel_upgrade": ["building_entity_id"],
+	&"repair": ["worker_ids", "building_entity_id"],
 	&"specialize_worker": ["worker_entity_id", "specialization_id"],
 	&"drill_worker": ["worker_entity_id", "building_entity_id", "unit_id"],
 	&"set_rally": ["building_ids", "position"],
@@ -58,6 +63,7 @@ const ACTION_OPTIONAL: Dictionary = {
 	&"cancel_queued_order": ["index"],
 	&"build_wall_line": ["yaws"],
 	&"upgrade_building": ["target_id"],
+	&"cancel_production": ["index"],
 	&"hero_move": ["look_direction", "sprint"],
 	&"hero_ranged_attack": ["aim_distance"],
 	&"hero_skill": ["target_position", "aim_direction"],
@@ -160,6 +166,24 @@ static func _fill_fields(action: StringName, fields: Dictionary, out: Dictionary
 			else:
 				out["target_id"] = &""
 			return true
+		&"cancel_construction", &"cancel_upgrade":
+			return _put_id(fields, out, "building_entity_id")
+		&"cancel_production":
+			if not _put_id(fields, out, "building_entity_id"):
+				return false
+			var queue_index: int = -1
+			if fields.has("index"):
+				if typeof(fields["index"]) != TYPE_INT:
+					return false
+				queue_index = int(fields["index"])
+				if queue_index < -1 or queue_index > 31:
+					return false
+			out["index"] = queue_index
+			return true
+		&"cancel_research":
+			return _put_text_id(fields, out, "tech_id")
+		&"repair":
+			return _put_ids(fields, out, "worker_ids") and _put_id(fields, out, "building_entity_id")
 		&"specialize_worker":
 			return _put_id(fields, out, "worker_entity_id") and _put_text_id(fields, out, "specialization_id")
 		&"drill_worker":

@@ -183,6 +183,49 @@ func on_upgrade_option_requested(building_entity_id: int, target_id: StringName 
 	_match.refresh_ui(true)
 
 
+func on_cancel_construction_requested(building_entity_id: int) -> void:
+	if _match.is_match_over() or building_entity_id <= 0:
+		return
+	_match.get_input().issue_cancel_construction(building_entity_id)
+	_match.refresh_ui(true)
+
+
+func on_cancel_production_requested(building_entity_id: int, index: int = -1) -> void:
+	if _match.is_match_over() or building_entity_id <= 0:
+		return
+	_match.get_input().issue_cancel_production(building_entity_id, index)
+	_match.refresh_ui(true)
+
+
+func on_cancel_research_requested(tech_id: StringName) -> void:
+	if _match.is_match_over() or tech_id == &"":
+		return
+	_match.get_input().issue_cancel_research(tech_id)
+	_match.refresh_ui(true)
+
+
+func on_cancel_upgrade_requested(building_entity_id: int) -> void:
+	if _match.is_match_over() or building_entity_id <= 0:
+		return
+	_match.get_input().issue_cancel_upgrade(building_entity_id)
+	_match.refresh_ui(true)
+
+
+func on_repair_requested(building_entity_id: int) -> void:
+	if _match.is_match_over() or building_entity_id <= 0:
+		return
+	var input: NetworkMatchInput = _match.get_input()
+	if not input.can_issue_commands():
+		_match.get_hud().show_feedback("Commands are unavailable right now.", true)
+		return
+	var worker_ids: Array[int] = input._own_worker_ids()
+	if worker_ids.is_empty():
+		_match.get_hud().show_feedback("Select your own Worker first.", true)
+		return
+	input.issue_repair(building_entity_id, worker_ids)
+	_match.refresh_ui(true)
+
+
 func on_hero_skill_requested(ability_id: StringName) -> void:
 	if _match.is_match_over() or ability_id == &"":
 		return

@@ -34,6 +34,14 @@ func assign_build(unit: SkirmishUnitEntity, building: BuildingEntity) -> void:
 	unit.order_build(building.entity_id)
 
 
+## Sends a Worker to repair a damaged own constructed building (cost is paid
+## up front by SkirmishWorld.request_repair; the repair state lives there).
+func assign_repair(unit: SkirmishUnitEntity, building: BuildingEntity) -> void:
+	if unit == null or building == null:
+		return
+	unit.order_repair(building.entity_id)
+
+
 ## Sends a Worker to tend a completed Field. Reuses the gather/deliver task and
 ## carry loop with the building's entity id as the gather target.
 func assign_field(unit: SkirmishUnitEntity, building: BuildingEntity) -> void:
@@ -65,6 +73,8 @@ func tick_worker(unit: SkirmishUnitEntity, delta: float) -> void:
 			_tick_gather_cycle(unit, delta)
 		SkirmishUnitEntity.TASK_BUILD:
 			_tick_build(unit, delta)
+		SkirmishUnitEntity.TASK_REPAIR:
+			_tick_repair(unit, delta)
 
 
 func _tick_gather_cycle(unit: SkirmishUnitEntity, delta: float) -> void:
@@ -387,6 +397,21 @@ func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
 		):
 			return
 		unit.order_stop()
+
+
+## Walks to the damaged building edge and applies authoritative repair work.
+## Interrupting the Worker (any other order) drops it from the repair crew on
+## the next validation; when no crew remains the world clears the repair state.
+func _tick_repair(unit: SkirmishUnitEntity, delta: float) -> void:
+	var building: BuildingEntity = _world.get_building_by_id(unit.get_task_target_id())
+	if not _world.can_continue_repair(unit, building):
+		unit.order_stop()
+		return
+	_plan_route(unit, "repair:%d" % building.entity_id, building.global_position)
+	var arrived: bool = _advance_worker_to_building(unit, building, BUILD_REACH_MARGIN, delta)
+	if not arrived:
+		return
+	_world.apply_repair_work(unit, building, delta)
 
 
 ## Plans a detour around blockers once per target leg: the land route planner

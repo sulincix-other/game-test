@@ -331,6 +331,7 @@ func _building_status_text(entity: NetworkHudEntity) -> String:
 	if definition == null:
 		return status
 	var extras: Array[String] = []
+	var repair_prefix: String = ""
 	if constructed:
 		var field_line: String = _field_status_line(entity, definition)
 		if not field_line.is_empty():
@@ -355,8 +356,15 @@ func _building_status_text(entity: NetworkHudEntity) -> String:
 				var garrison_state: Dictionary = _world.get_garrison_state(entity.entity_id)
 				if not garrison_state.is_empty():
 					extras.append(GarrisonAlarmRules.format_hud_status(garrison_state))
+			if RepairRules.is_damaged(entity.get_health(), entity.get_max_health()):
+				repair_prefix = "Damaged — select Workers to repair"
 	else:
 		extras.append("Right-click with Workers to help build")
+	if not repair_prefix.is_empty():
+		var body: String = status
+		if not extras.is_empty():
+			body = "%s  ·  %s" % [status, "  ·  ".join(extras)]
+		return "%s\n%s" % [repair_prefix, body]
 	if extras.is_empty():
 		return status
 	return "%s\n%s" % [status, "  ·  ".join(extras)]

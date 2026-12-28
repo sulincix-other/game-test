@@ -33,7 +33,7 @@ func _tc(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 
 func test_codec_allowlist_29th_action_and_validation() -> void:
 	var actions: Array = SkirmishCommandCodec.action_names()
-	assert_eq(actions.size(), 33, "wire allowlist has 33 actions including command-layer orders")
+	assert_eq(actions.size(), 38, "wire allowlist has 38 actions including cancel/repair lifecycle")
 	assert_true(actions.has(&"garrison_alarm"), "garrison_alarm is an allowed action")
 	var minimal: Dictionary = SkirmishCommandCodec.sanitize({"request_id": 1, "action": "garrison_alarm"})
 	assert_false(minimal.is_empty(), "minimal garrison_alarm request accepted")

@@ -13,7 +13,7 @@ func test_allowlist_contains_command_layer_actions() -> void:
 	var actions: Array = SkirmishCommandCodec.action_names()
 	for action: StringName in [&"attack_move", &"patrol", &"cancel_queued_order", &"clear_order_queue"]:
 		assert_true(actions.has(action), "codec allowlists %s" % String(action))
-	assert_eq(actions.size(), 33, "29 previous actions + 4 command-layer actions")
+	assert_eq(actions.size(), 38, "33 previous actions + 5 cancel/repair lifecycle actions")
 
 
 func test_new_actions_sanitize_and_normalize_defaults() -> void:

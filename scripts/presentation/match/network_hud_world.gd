@@ -400,3 +400,200 @@ func _get_hero_ability_tree(definition: HeroDefinition) -> HeroAbilityTree:
 	tree.configure(definition, {}, _rpg_ability_library)
 	_rpg_ability_trees[definition.hero_id] = tree
 	return tree
+
+
+# --- Cancel / refund / repair previews (read-only mirrors of SkirmishWorld) --
+
+func _lifecycle_cost(raw: Dictionary) -> Dictionary:
+	var result: Dictionary = {}
+	for raw_kind: Variant in raw.keys():
+		var key_type: int = typeof(raw_kind)
+		if key_type != TYPE_STRING and key_type != TYPE_STRING_NAME:
+			continue
+		var raw_amount: Variant = raw[raw_kind]
+		if not (raw_amount is int or raw_amount is float):
+			continue
+		var amount: int = int(raw_amount)
+		if amount > 0:
+			result[String(raw_kind)] = amount
+	return result
+
+
+## Placement cost preview for an own incomplete site (definition cost; the
+## server owns the exact stored paid snapshot and final refund).
+func get_construction_refund(building_entity_id: int) -> Dictionary:
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
+	if building == null or not building.is_alive() or building.is_constructed():
+		return {}
+	if building.definition is BuildingDefinition:
+		return _lifecycle_cost((building.definition as BuildingDefinition).get_cost())
+	return {}
+
+
+func can_cancel_construction(player_id: int, building_entity_id: int) -> Dictionary:
+	if not _match_live or _match_over:
+		return {"ok": false, "reason": &"match_over"}
+	if not is_active_player(player_id):
+		return {"ok": false, "reason": &"not_owner"}
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
+	if building == null or not building.is_alive() or building.owner_player_id != player_id:
+		return {"ok": false, "reason": &"not_owner"}
+	if building.is_constructed():
+		return {"ok": false, "reason": &"already_constructed"}
+	return {"ok": true, "reason": &"ok", "refund": get_construction_refund(building_entity_id)}
+
+
+## Mirrored production cancel preview. The snapshot only replicates queue count
+## and the front unit id, so the preview cost approximates the front unit while
+## the server refunds the exact stored paid cost of the removed entry.
+func get_production_cancel_preview(building_entity_id: int, index: int = -1) -> Dictionary:
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
+	if building == null or not building.is_alive():
+		return {"ok": false, "reason": &"not_owner", "cost": {}}
+	if not building.is_constructed():
+		return {"ok": false, "reason": &"not_constructed", "cost": {}}
+	var count: int = building.get_queue_count()
+	if count <= 0:
+		return {"ok": false, "reason": &"empty_queue", "cost": {}, "queue_length": 0}
+	var resolved: int = count - 1 if index < 0 else index
+	if resolved < 0 or resolved >= count:
+		return {"ok": false, "reason": &"invalid_index", "cost": {}, "queue_length": count}
+	var unit_id: StringName = building.get_queue_unit_id()
+	if unit_id == &"":
+		return {"ok": false, "reason": &"empty_queue", "cost": {}, "queue_length": count}
+	var cost: Dictionary = _lifecycle_cost(get_unit_cost(building.owner_player_id, unit_id))
+	var definition: UnitDefinition = get_unit_definition(unit_id)
+	var unit_name: String = definition.display_name if definition != null else String(unit_id)
+	return {
+		"ok": true, "reason": &"ok", "building_entity_id": building_entity_id,
+		"index": resolved, "queue_length": count, "was_front": resolved == 0,
+		"unit_id": unit_id, "unit_name": unit_name, "is_drill": false, "cost": cost,
+	}
+
+
+func can_cancel_production(player_id: int, building_entity_id: int, index: int = -1) -> Dictionary:
+	if not _match_live or _match_over:
+		return {"ok": false, "reason": &"match_over"}
+	if not is_active_player(player_id):
+		return {"ok": false, "reason": &"not_owner"}
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
+	if building == null or not building.is_alive() or building.owner_player_id != player_id:
+		return {"ok": false, "reason": &"not_owner"}
+	if not building.is_constructed():
+		return {"ok": false, "reason": &"not_constructed"}
+	return get_production_cancel_preview(building_entity_id, index)
+
+
+func get_research_cancel_preview(player_id: int, tech_id: StringName) -> Dictionary:
+	if not is_active_player(player_id):
+		return {"ok": false, "reason": &"not_owner", "tech_id": tech_id, "name": "", "cost": {}, "refund": {}}
+	if not _match_live or _match_over:
+		return {"ok": false, "reason": &"match_over", "tech_id": tech_id, "name": "", "cost": {}, "refund": {}}
+	var definition: TechnologyDefinition = get_technology_definition(tech_id)
+	if definition == null:
+		return {"ok": false, "reason": &"unknown_tech", "tech_id": tech_id, "name": "", "cost": {}, "refund": {}}
+	if get_researched_technologies(player_id).has(tech_id):
+		return {
+			"ok": false, "reason": &"already_researched", "tech_id": tech_id,
+			"name": definition.display_name, "cost": {}, "refund": {},
+		}
+	if get_active_research(player_id) != tech_id:
+		return {
+			"ok": false, "reason": &"not_in_progress", "tech_id": tech_id,
+			"name": definition.display_name, "cost": {}, "refund": {},
+		}
+	var cost: Dictionary = _lifecycle_cost(definition.get_cost())
+	return {
+		"ok": true, "reason": &"ok", "tech_id": tech_id,
+		"name": definition.display_name, "cost": cost, "refund": cost.duplicate(true),
+	}
+
+
+func can_cancel_research(player_id: int, tech_id: StringName) -> Dictionary:
+	var preview: Dictionary = get_research_cancel_preview(player_id, tech_id)
+	return {
+		"ok": bool(preview.get("ok", false)),
+		"reason": preview.get("reason", &"not_in_progress") as StringName,
+		"refund": preview.get("refund", {}) as Dictionary,
+	}
+
+
+## Upgrade-in-progress state is not carried by the current snapshot, so this
+## preview reports not_upgrading unless a wrapper later exposes live state.
+func get_upgrade_cancel_preview(player_id: int, building_entity_id: int) -> Dictionary:
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
+	var reason: StringName = &"not_upgrading"
+	if not _match_live or _match_over:
+		reason = &"match_over"
+	elif building == null or not building.is_alive() or building.owner_player_id != player_id:
+		reason = &"not_owner"
+	elif not building.is_constructed():
+		reason = &"not_constructed"
+	elif not building.is_upgrading():
+		reason = &"not_upgrading"
+	var result: Dictionary = {
+		"ok": false, "reason": reason, "building_entity_id": building_entity_id,
+		"target_id": &"", "target_name": "", "cost": {}, "refund": {},
+	}
+	if reason == &"not_upgrading" and building != null and building.is_upgrading():
+		var target_id: StringName = building.get_upgrade_target_id()
+		var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
+		if target != null:
+			var cost: Dictionary = _lifecycle_cost(target.get_cost())
+			result["ok"] = true
+			result["reason"] = &"ok"
+			result["target_id"] = target_id
+			result["target_name"] = target.display_name
+			result["cost"] = cost
+			result["refund"] = cost.duplicate(true)
+	return result
+
+
+func can_cancel_upgrade(player_id: int, building_entity_id: int) -> Dictionary:
+	return get_upgrade_cancel_preview(player_id, building_entity_id)
+
+
+func get_repair_info(building_entity_id: int, player_id: int = 0) -> Dictionary:
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
+	if building == null or not building.is_alive():
+		return {"ok": false, "reason": &"not_owner", "cost": {}, "building_entity_id": building_entity_id}
+	var owner_id: int = building.owner_player_id
+	var viewer: int = player_id if player_id > 0 else owner_id
+	var health: float = building.get_health()
+	var max_health: float = building.get_max_health()
+	var definition: BuildingDefinition = building.definition as BuildingDefinition
+	var missing: float = RepairRules.missing_health(health, max_health)
+	var cost: Dictionary = (
+		_lifecycle_cost(RepairRules.repair_cost(definition.get_cost(), health, max_health))
+		if definition != null else {}
+	)
+	var time_seconds: float = (
+		RepairRules.estimate_seconds(max_health, definition.build_time_seconds, missing)
+		if definition != null else 0.0
+	)
+	var reason: StringName = &"ok"
+	if not _match_live or _match_over:
+		reason = &"match_over"
+	elif not is_active_player(viewer) or owner_id != viewer:
+		reason = &"not_owner"
+	elif not building.is_constructed():
+		reason = &"not_constructed"
+	elif not RepairRules.is_damaged(health, max_health):
+		reason = &"full_health"
+	return {
+		"ok": reason == &"ok", "reason": reason,
+		"building_entity_id": building_entity_id,
+		"building_id": definition.building_id if definition != null else &"",
+		"name": building.get_display_name(), "owner_player_id": owner_id,
+		"health": health, "max_health": max_health, "missing_health": missing,
+		"cost": cost, "time_seconds": time_seconds,
+		"repairing": false, "remaining_hp": 0.0,
+	}
+
+
+func can_repair_building(player_id: int, building_entity_id: int) -> Dictionary:
+	var info: Dictionary = get_repair_info(building_entity_id, player_id)
+	return {
+		"ok": bool(info.get("ok", false)),
+		"reason": info.get("reason", &"not_owner") as StringName,
+	}

@@ -73,12 +73,16 @@ func is_front_drill(building_entity_id: int) -> bool:
 
 ## Appends an entry. [param duration_override] > 0 replaces the unit's normal
 ## train time (used by discounted drill entries); [param is_drill] marks the
-## entry as a worker conversion for HUD/feedback purposes.
+## entry as a worker conversion for HUD/feedback purposes; [param paid_cost]
+## snapshots the exact resources spent so cancellation refunds cannot drift
+## with later cost modifiers. [method get_entries] keeps its public two-key
+## shape; stored cost is exposed through [method get_entry_cost].
 func enqueue(
 	building_entity_id: int,
 	unit_id: StringName,
 	duration_override: float = -1.0,
-	is_drill: bool = false
+	is_drill: bool = false,
+	paid_cost: Dictionary = {}
 ) -> void:
 	if not _queues.has(building_entity_id):
 		var new_entries: Array[Dictionary] = []
@@ -89,6 +93,7 @@ func enqueue(
 		"unit_id": unit_id,
 		"is_drill": is_drill,
 		"duration": _resolve_duration(unit_id, duration_override),
+		"paid_cost": _sanitize_cost(paid_cost),
 	})
 
 
@@ -121,12 +126,99 @@ func advance(building_entity_id: int, delta: float) -> StringName:
 	return unit_id
 
 
+## Paid cost snapshot for the entry at [param index] (-1 = last). Returns an
+## empty dictionary when the queue/index is invalid or no cost was recorded.
+func get_entry_cost(building_entity_id: int, index: int = -1) -> Dictionary:
+	var state: Dictionary = _queues.get(building_entity_id, {}) as Dictionary
+	if state.is_empty():
+		return {}
+	var entries: Array = state.get("entries", []) as Array
+	var resolved: int = _resolve_index(entries, index)
+	if resolved < 0 or resolved >= entries.size():
+		return {}
+	var entry: Dictionary = entries[resolved] as Dictionary
+	return _sanitize_cost(entry.get("paid_cost", {}) as Dictionary)
+
+
+## Resolves a queue index (-1 = last). Returns -1 when empty/out of range.
+func resolve_index(building_entity_id: int, index: int) -> int:
+	var state: Dictionary = _queues.get(building_entity_id, {}) as Dictionary
+	if state.is_empty():
+		return -1
+	var entries: Array = state.get("entries", []) as Array
+	return _resolve_index(entries, index)
+
+
+## Removes one queue entry atomically without touching resources (the world
+## refunds the returned paid cost once). Canceling the front entry resets its
+## progress so the next entry starts cleanly; canceling a later entry keeps
+## the active progress. Returns `{ok, reason, unit_id, is_drill, cost, index,
+## was_front, queue_length}`.
+func cancel_entry(building_entity_id: int, index: int = -1) -> Dictionary:
+	var state: Dictionary = _queues.get(building_entity_id, {}) as Dictionary
+	if state.is_empty():
+		return {"ok": false, "reason": &"empty_queue"}
+	var entries: Array = state.get("entries", []) as Array
+	if entries.is_empty():
+		_queues.erase(building_entity_id)
+		return {"ok": false, "reason": &"empty_queue"}
+	var resolved: int = _resolve_index(entries, index)
+	if resolved < 0 or resolved >= entries.size():
+		return {"ok": false, "reason": &"invalid_index"}
+	var entry: Dictionary = entries[resolved] as Dictionary
+	var unit_id: StringName = entry.get("unit_id", &"") as StringName
+	var is_drill: bool = bool(entry.get("is_drill", false))
+	var cost: Dictionary = _sanitize_cost(entry.get("paid_cost", {}) as Dictionary)
+	entries.remove_at(resolved)
+	if resolved == 0:
+		state["progress"] = 0.0
+	if entries.is_empty():
+		_queues.erase(building_entity_id)
+	return {
+		"ok": true,
+		"reason": &"ok",
+		"unit_id": unit_id,
+		"is_drill": is_drill,
+		"cost": cost,
+		"index": resolved,
+		"was_front": resolved == 0,
+		"queue_length": entries.size(),
+	}
+
+
 func clear(building_entity_id: int) -> void:
 	_queues.erase(building_entity_id)
 
 
 func has_active_queue(building_entity_id: int) -> bool:
 	return _queues.has(building_entity_id)
+
+
+func _resolve_index(entries: Array, index: int) -> int:
+	if entries.is_empty():
+		return -1
+	if index < 0:
+		return entries.size() - 1
+	if index >= entries.size():
+		return -1
+	return index
+
+
+func _sanitize_cost(raw: Dictionary) -> Dictionary:
+	var result: Dictionary = {}
+	if raw.is_empty():
+		return result
+	for raw_kind: Variant in raw.keys():
+		var key_type: int = typeof(raw_kind)
+		if key_type != TYPE_STRING and key_type != TYPE_STRING_NAME:
+			continue
+		var raw_amount: Variant = raw[raw_kind]
+		if not (raw_amount is int or raw_amount is float):
+			continue
+		var amount: int = int(raw_amount)
+		if amount > 0:
+			result[String(raw_kind)] = amount
+	return result
 
 
 func _resolve_duration(unit_id: StringName, duration_override: float) -> float:

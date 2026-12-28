@@ -22,6 +22,12 @@ signal upgrade_requested(building_entity_id: int)
 ## building id so the match can route multi-option conversions (walls to gates
 ## or towers). Empty [param target_id] means "primary option".
 signal upgrade_option_requested(building_entity_id: int, target_id: StringName)
+## Cancel / refund / repair lifecycle intents (world stays authoritative).
+signal cancel_construction_requested(building_entity_id: int)
+signal cancel_production_requested(building_entity_id: int, index: int)
+signal cancel_research_requested(tech_id: StringName)
+signal cancel_upgrade_requested(building_entity_id: int)
+signal repair_requested(building_entity_id: int)
 ## Emitted when the Town Center Hero tab's recall tile is pressed. The match
 ## forwards it to the authoritative world (which validates and deducts cost).
 signal hero_recall_requested()
@@ -2581,6 +2587,66 @@ func _fill_worker_tab(view: Dictionary) -> Dictionary:
 			"tooltip": SkirmishHudFormat.format_tile_tooltip(unit_name, cost, "Drill at %s" % building_name, state_text),
 			"state_text": state_text, "hint": "",
 		})
+	if (
+		_has_world_method(&"get_repair_info") and _has_world_method(&"get_buildings")
+		and bool(_selection_ctx.get("has_own_worker", false))
+	):
+		var buildings_raw: Variant = _world_call(&"get_buildings", [_local_player_id])
+		if buildings_raw is Array:
+			for raw_building: Variant in buildings_raw as Array:
+				if raw_building == null or not (raw_building is Object):
+					continue
+				var building_object: Object = raw_building as Object
+				if not is_instance_valid(building_object):
+					continue
+				if building_object.has_method("is_constructed") and not bool(building_object.call("is_constructed")):
+					continue
+				if int(building_object.get("owner_player_id")) != _local_player_id:
+					continue
+				var repair_entity_id: int = int(building_object.get("entity_id"))
+				var repair_raw: Variant = _world_call(&"get_repair_info", [repair_entity_id, _local_player_id])
+				if not (repair_raw is Dictionary):
+					continue
+				var repair_info: Dictionary = repair_raw as Dictionary
+				var repair_health: float = float(repair_info.get("health", 0.0))
+				var repair_max: float = float(repair_info.get("max_health", 0.0))
+				if not RepairRules.is_damaged(repair_health, repair_max):
+					continue
+				var repair_name: String = str(repair_info.get("name", "Building")).strip_edges()
+				if repair_name.is_empty():
+					repair_name = "Building"
+				var repair_building_id: StringName = StringName(str(repair_info.get("building_id", &"")))
+				var raw_repair_cost: Variant = repair_info.get("cost", {})
+				var repair_cost: Dictionary = _normalize_cost_entries(raw_repair_cost as Dictionary) if raw_repair_cost is Dictionary else {}
+				var repair_reason: StringName = StringName(str(repair_info.get("reason", &"")))
+				var repair_ok: bool = bool(repair_info.get("ok", false))
+				var repair_block: String = ""
+				if repair_reason == &"repair_in_progress":
+					repair_block = "Repairing — %d HP left" % int(ceilf(float(repair_info.get("remaining_hp", 0.0))))
+				elif not repair_ok:
+					repair_block = _lifecycle_block_text(repair_reason)
+				elif not _can_afford(repair_cost):
+					repair_block = _not_enough_text(repair_cost)
+				var repair_missing: int = int(ceilf(float(repair_info.get("missing_health", 0.0))))
+				var repair_state_text: String = repair_block
+				if repair_state_text.is_empty():
+					repair_state_text = "Repair %d HP — %s" % [repair_missing, SkirmishHudFormat.format_cost(repair_cost)]
+				var repair_tile_id: String = "repair:%d" % repair_entity_id
+				tile_ids.append(repair_tile_id)
+				tiles.append({
+					"id": repair_tile_id, "action": &"repair",
+					"icon_key": repair_building_id if repair_building_id != &"" else &"action.build",
+					"name": "Repair %s" % repair_name,
+					"meta": {"building_entity_id": repair_entity_id, "building_id": repair_building_id},
+					"cost": repair_cost, "state": "normal", "dim": not repair_block.is_empty(),
+					"disabled": false,
+					"tooltip": SkirmishHudFormat.format_tile_tooltip(
+						"Repair %s" % repair_name, repair_cost,
+						"Restores up to %d HP over time using the selected Workers' build power." % repair_missing,
+						repair_state_text
+					),
+					"state_text": repair_state_text, "hint": "",
+				})
 	view["mode"] = "grid"
 	view["tiles"] = tiles
 	view["list_key"] = "%s|worker|%s" % [str(view.get("context_key", "")), ",".join(tile_ids)]
@@ -2822,6 +2888,27 @@ func _fill_building_progress_view(view: Dictionary) -> Dictionary:
 		"text": hint_row, "tooltip": hint_row, "key_text": "",
 		"state": "normal", "dim": false, "disabled": false,
 	})
+	var cancel_entity_id: int = int(ctx.get("building_entity_id", 0))
+	if (
+		cancel_entity_id > 0 and str(ctx.get("owner", "")) == "own"
+		and _has_world_method(&"get_construction_refund")
+		and _has_world_method(&"can_cancel_construction")
+	):
+		var refund_raw: Variant = _world_call(&"get_construction_refund", [cancel_entity_id])
+		var refund: Dictionary = _normalize_cost_entries(refund_raw as Dictionary) if refund_raw is Dictionary else {}
+		var check_raw: Variant = _world_call(&"can_cancel_construction", [_local_player_id, cancel_entity_id])
+		var can_cancel: bool = true
+		if check_raw is Dictionary:
+			can_cancel = bool((check_raw as Dictionary).get("ok", false))
+		var refund_text: String = SkirmishHudFormat.format_cost(refund)
+		var cancel_text: String = "Cancel construction (refund %s)" % refund_text
+		rows.append({
+			"id": "cancel_construction", "action": &"cancel_construction", "icon_key": &"action.close",
+			"text": cancel_text,
+			"tooltip": "Cancel this construction site and refund %s." % refund_text,
+			"key_text": "", "state": "normal", "dim": not can_cancel, "disabled": false,
+			"meta": {"building_entity_id": cancel_entity_id},
+		})
 	view["mode"] = "list"
 	view["tiles"] = rows
 	view["list_key"] = "%s|build_progress" % str(view.get("context_key", ""))
@@ -2888,6 +2975,35 @@ func _fill_train_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 			"tooltip": SkirmishHudFormat.format_tile_tooltip(unit_name, cost, description, state_text),
 			"state_text": state_text, "hint": "",
 		})
+	var train_entity_id: int = int(info.get("entity_id", 0))
+	if not _train_queue.is_empty() and train_entity_id > 0 and _has_world_method(&"get_production_cancel_preview"):
+		var preview_raw: Variant = _world_call(&"get_production_cancel_preview", [train_entity_id, -1])
+		if preview_raw is Dictionary and bool((preview_raw as Dictionary).get("ok", false)):
+			var preview: Dictionary = preview_raw as Dictionary
+			var raw_refund: Variant = preview.get("cost", {})
+			var refund: Dictionary = _normalize_cost_entries(raw_refund as Dictionary) if raw_refund is Dictionary else {}
+			var cancel_unit_name: String = str(preview.get("unit_name", "unit")).strip_edges()
+			if cancel_unit_name.is_empty():
+				cancel_unit_name = "unit"
+			var refund_text: String = SkirmishHudFormat.format_cost(refund)
+			var was_front: bool = bool(preview.get("was_front", false))
+			var cancel_title: String = "Cancel Active" if was_front else "Cancel Last"
+			# Always request index -1 (last at execution time) so a stale snapshot
+			# cannot target the wrong slot after the queue progressed.
+			var cancel_index: int = -1
+			var cancel_tile_id: String = "cancel_production"
+			list_parts.append(cancel_tile_id)
+			tiles.append({
+				"id": cancel_tile_id, "action": &"cancel_production", "icon_key": &"action.close",
+				"name": cancel_title,
+				"meta": {
+					"building_entity_id": train_entity_id, "index": cancel_index,
+					"unit_id": preview.get("unit_id", &""),
+				},
+				"cost": {}, "state": "normal", "dim": false, "disabled": false,
+				"tooltip": "Cancel %s — refund %s." % [cancel_unit_name, refund_text],
+				"state_text": "Refund %s" % refund_text, "hint": "",
+			})
 	_train_queue_text = SkirmishHudFormat.format_short_queue_text(_train_queue, _train_progress, unit_names)
 	view["mode"] = "grid"
 	view["tiles"] = tiles
@@ -2988,6 +3104,26 @@ func _fill_research_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 			"tooltip": SkirmishHudFormat.format_tile_tooltip(display_name, cost, description, state_text),
 			"state_text": state_text, "hint": "",
 		})
+	if active_tech_id != &"" and _has_world_method(&"get_research_cancel_preview"):
+		var cancel_preview_raw: Variant = _world_call(
+			&"get_research_cancel_preview", [_local_player_id, active_tech_id]
+		)
+		if cancel_preview_raw is Dictionary and bool((cancel_preview_raw as Dictionary).get("ok", false)):
+			var cancel_preview: Dictionary = cancel_preview_raw as Dictionary
+			var raw_refund: Variant = cancel_preview.get("cost", {})
+			var refund: Dictionary = _normalize_cost_entries(raw_refund as Dictionary) if raw_refund is Dictionary else {}
+			var refund_text: String = SkirmishHudFormat.format_cost(refund)
+			var research_name: String = str(cancel_preview.get("name", active_tech_id)).strip_edges()
+			if research_name.is_empty():
+				research_name = String(active_tech_id)
+			list_parts.append("cancel_research")
+			tiles.append({
+				"id": "cancel_research", "action": &"cancel_research", "icon_key": &"action.close",
+				"name": "Cancel Research", "meta": {"tech_id": active_tech_id},
+				"cost": {}, "state": "normal", "dim": false, "disabled": false,
+				"tooltip": "Cancel research on %s — refund %s." % [research_name, refund_text],
+				"state_text": "Refund %s" % refund_text, "hint": "",
+			})
 	view["mode"] = "grid"
 	view["tiles"] = tiles
 	view["list_key"] = "%s|research|%s" % [str(view.get("context_key", "")), ",".join(list_parts)]
@@ -3129,6 +3265,30 @@ func _fill_upgrade_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 		tile_ids.append(tile_id)
 		tile_names.append(str(option.get("name", "Upgrade")))
 		tiles.append(tile)
+	if (
+		_upgrade_upgrading and entity_id > 0
+		and _has_world_method(&"get_upgrade_cancel_preview")
+	):
+		var cancel_raw: Variant = _world_call(
+			&"get_upgrade_cancel_preview", [_local_player_id, entity_id]
+		)
+		if cancel_raw is Dictionary and bool((cancel_raw as Dictionary).get("ok", false)):
+			var cancel_preview: Dictionary = cancel_raw as Dictionary
+			var raw_refund: Variant = cancel_preview.get("cost", {})
+			var refund: Dictionary = _normalize_cost_entries(raw_refund as Dictionary) if raw_refund is Dictionary else {}
+			var refund_text: String = SkirmishHudFormat.format_cost(refund)
+			var target_label: String = str(cancel_preview.get("target_name", "upgrade")).strip_edges()
+			if target_label.is_empty():
+				target_label = "upgrade"
+			var cancel_upgrade_id: String = "cancel_upgrade"
+			tile_ids.append(cancel_upgrade_id)
+			tiles.append({
+				"id": cancel_upgrade_id, "action": &"cancel_upgrade", "icon_key": &"action.close",
+				"name": "Cancel Upgrade", "meta": {"building_entity_id": entity_id},
+				"cost": {}, "state": "normal", "dim": false, "disabled": false,
+				"tooltip": "Cancel upgrade to %s — refund %s." % [target_label, refund_text],
+				"state_text": "Refund %s" % refund_text, "hint": "",
+			})
 	var primary: Dictionary = entries[0] if not entries.is_empty() else {}
 	var primary_name: String = str(primary.get("name", _upgrade_target_name))
 	var primary_cost: Dictionary = (primary.get("cost", _upgrade_cost) as Dictionary)
@@ -3282,6 +3442,41 @@ func _is_active_upgrade_option(option: Dictionary) -> bool:
 	if target_id != (primary.get("target_id", &"") as StringName):
 		return false
 	return str(option.get("option_id", "")) == str(primary.get("option_id", ""))
+
+
+func _lifecycle_block_text(reason: StringName) -> String:
+	match reason:
+		&"match_over":
+			return "Match over"
+		&"not_owner":
+			return "Not your building"
+		&"already_constructed":
+			return "Already completed"
+		&"not_constructed":
+			return "Still under construction"
+		&"already_upgrading":
+			return "Upgrade in progress"
+		&"not_upgrading":
+			return "Not upgrading"
+		&"empty_queue":
+			return "Queue empty"
+		&"invalid_index":
+			return "Invalid queue slot"
+		&"unknown_tech":
+			return "Unknown technology"
+		&"not_in_progress":
+			return "Not being researched"
+		&"already_researched":
+			return "Already researched"
+		&"full_health":
+			return "Full health"
+		&"repair_in_progress":
+			return "Already repairing"
+		&"no_worker":
+			return "Select a Worker"
+		&"not_enough_resources":
+			return "Not enough resources"
+	return "Unavailable"
 
 
 func _upgrade_reason_text(reason_code: StringName, fallback_text: String = "") -> String:
@@ -3787,6 +3982,36 @@ func _on_menu_tile_pressed(action: StringName, tile_id: String) -> void:
 					target_id = primary.get("target_id", &"") as StringName
 				upgrade_requested.emit(_upgrade_entity_id)
 				upgrade_option_requested.emit(_upgrade_entity_id, target_id)
+		&"cancel_construction":
+			var cancel_tile: Dictionary = get_tile_data(tile_id)
+			var cancel_meta: Dictionary = cancel_tile.get("meta", {}) as Dictionary
+			var cancel_entity_id: int = int(cancel_meta.get("building_entity_id", _selection_ctx.get("building_entity_id", 0)))
+			if cancel_entity_id > 0:
+				cancel_construction_requested.emit(cancel_entity_id)
+		&"cancel_production":
+			var prod_tile: Dictionary = get_tile_data(tile_id)
+			var prod_meta: Dictionary = prod_tile.get("meta", {}) as Dictionary
+			var prod_entity_id: int = int(prod_meta.get("building_entity_id", _selection_ctx.get("building_entity_id", 0)))
+			if prod_entity_id > 0:
+				cancel_production_requested.emit(prod_entity_id, int(prod_meta.get("index", -1)))
+		&"cancel_research":
+			var research_tile: Dictionary = get_tile_data(tile_id)
+			var research_meta: Dictionary = research_tile.get("meta", {}) as Dictionary
+			var cancel_tech_id: StringName = StringName(str(research_meta.get("tech_id", _research_active_id)))
+			if cancel_tech_id != &"":
+				cancel_research_requested.emit(cancel_tech_id)
+		&"cancel_upgrade":
+			var upgrade_tile: Dictionary = get_tile_data(tile_id)
+			var upgrade_meta: Dictionary = upgrade_tile.get("meta", {}) as Dictionary
+			var cancel_upgrade_entity_id: int = int(upgrade_meta.get("building_entity_id", _upgrade_entity_id))
+			if cancel_upgrade_entity_id > 0:
+				cancel_upgrade_requested.emit(cancel_upgrade_entity_id)
+		&"repair":
+			var repair_tile: Dictionary = get_tile_data(tile_id)
+			var repair_meta: Dictionary = repair_tile.get("meta", {}) as Dictionary
+			var repair_entity_id: int = int(repair_meta.get("building_entity_id", 0))
+			if repair_entity_id > 0:
+				repair_requested.emit(repair_entity_id)
 
 
 func _on_menu_tab_selected(tab_id: StringName) -> void:

@@ -396,6 +396,27 @@ func issue_specialize(worker_entity_id: int, specialization_id: StringName) -> i
 	return _send(NetworkMatchIntents.build_specialize_worker(worker_entity_id, specialization_id))
 
 
+func issue_cancel_construction(building_entity_id: int) -> int:
+	return _send(NetworkMatchIntents.build_cancel_construction(building_entity_id))
+
+
+func issue_cancel_production(building_entity_id: int, index: int = -1) -> int:
+	return _send(NetworkMatchIntents.build_cancel_production(building_entity_id, index))
+
+
+func issue_cancel_research(tech_id: StringName) -> int:
+	return _send(NetworkMatchIntents.build_cancel_research(tech_id))
+
+
+func issue_cancel_upgrade(building_entity_id: int) -> int:
+	return _send(NetworkMatchIntents.build_cancel_upgrade(building_entity_id))
+
+
+func issue_repair(building_entity_id: int, worker_ids: Array = []) -> int:
+	var workers: Array = worker_ids if not worker_ids.is_empty() else _own_worker_ids()
+	return _send(NetworkMatchIntents.build_repair(workers, building_entity_id))
+
+
 func issue_set_rally(position: Vector3) -> int:
 	return _send(NetworkMatchIntents.build_set_rally(_own_building_ids(), position))
 

@@ -66,6 +66,31 @@ static func execute(world: SkirmishWorld, slot: int, action: StringName, params:
 				slot, int(params["building_entity_id"]), params["target_id"] as StringName
 			)
 			return bool(upgraded.get("ok", false))
+		&"cancel_construction":
+			var canceled_site: Dictionary = world.request_cancel_construction(
+				slot, int(params["building_entity_id"])
+			)
+			return bool(canceled_site.get("ok", false))
+		&"cancel_production":
+			var canceled_queue: Dictionary = world.request_cancel_production(
+				slot, int(params["building_entity_id"]), int(params.get("index", -1))
+			)
+			return bool(canceled_queue.get("ok", false))
+		&"cancel_research":
+			var canceled_research: Dictionary = world.request_cancel_research(
+				slot, params["tech_id"] as StringName
+			)
+			return bool(canceled_research.get("ok", false))
+		&"cancel_upgrade":
+			var canceled_upgrade: Dictionary = world.request_cancel_upgrade(
+				slot, int(params["building_entity_id"])
+			)
+			return bool(canceled_upgrade.get("ok", false))
+		&"repair":
+			var repaired: Dictionary = world.request_repair(
+				slot, params["worker_ids"] as Array[int], int(params["building_entity_id"])
+			)
+			return bool(repaired.get("ok", false))
 		&"specialize_worker":
 			var specialized: Dictionary = world.request_specialize_worker(
 				slot, int(params["worker_entity_id"]), params["specialization_id"] as StringName

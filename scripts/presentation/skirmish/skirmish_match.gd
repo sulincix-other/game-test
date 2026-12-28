@@ -197,6 +197,11 @@ func _ready() -> void:
 	_hud.research_requested.connect(_on_research_requested)
 	_hud.age_advance_requested.connect(_on_age_advance_requested)
 	_hud.upgrade_option_requested.connect(_on_upgrade_option_requested)
+	_hud.cancel_construction_requested.connect(_on_cancel_construction_requested)
+	_hud.cancel_production_requested.connect(_on_cancel_production_requested)
+	_hud.cancel_research_requested.connect(_on_cancel_research_requested)
+	_hud.cancel_upgrade_requested.connect(_on_cancel_upgrade_requested)
+	_hud.repair_requested.connect(_on_repair_requested)
 	_hud.hero_recall_requested.connect(_on_hero_recall_requested)
 	_hud.garrison_alarm_requested.connect(_on_garrison_alarm_requested)
 	_hud.hero_skill_requested.connect(_on_hero_skill_requested)
@@ -1789,6 +1794,48 @@ func _on_upgrade_option_requested(building_entity_id: int, target_id: StringName
 	_refresh_hud(true)
 
 
+## Cancel / refund / repair lifecycle intents: the authoritative world validates
+## ownership, state and costs, emits contextual feedback and updates the HUD.
+func _on_cancel_construction_requested(building_entity_id: int) -> void:
+	if _match_over or building_entity_id <= 0:
+		return
+	_world_call(&"request_cancel_construction", [LOCAL_PLAYER_ID, building_entity_id])
+	if _selection != null:
+		_selection.prune_invalid()
+	_refresh_hud(true)
+
+
+func _on_cancel_production_requested(building_entity_id: int, index: int = -1) -> void:
+	if _match_over or building_entity_id <= 0:
+		return
+	_world_call(&"request_cancel_production", [LOCAL_PLAYER_ID, building_entity_id, index])
+	_refresh_hud(true)
+
+
+func _on_cancel_research_requested(tech_id: StringName) -> void:
+	if _match_over or tech_id == &"":
+		return
+	_world_call(&"request_cancel_research", [LOCAL_PLAYER_ID, tech_id])
+	_refresh_hud(true)
+
+
+func _on_cancel_upgrade_requested(building_entity_id: int) -> void:
+	if _match_over or building_entity_id <= 0:
+		return
+	_world_call(&"request_cancel_upgrade", [LOCAL_PLAYER_ID, building_entity_id])
+	_refresh_hud(true)
+
+
+func _on_repair_requested(building_entity_id: int) -> void:
+	if _match_over or building_entity_id <= 0 or _selection == null:
+		return
+	var worker_ids: Array[int] = []
+	for raw_id: Variant in _selection.get_owned_worker_ids(LOCAL_PLAYER_ID):
+		worker_ids.append(int(raw_id))
+	_world_call(&"request_repair", [LOCAL_PLAYER_ID, worker_ids, building_entity_id])
+	_refresh_hud(true)
+
+
 ## Town Center Hero tab recall request: the server validates the fallen hero,
 ## completed Town Center, space and cost and deducts atomically. Success
 ## feedback arrives through the world `feedback` signal.
@@ -2791,6 +2838,7 @@ func _building_status_text(entity: Variant) -> String:
 	if definition == null:
 		return status
 	var extras: Array[String] = []
+	var repair_prefix: String = ""
 	if constructed:
 		var field_line: String = _field_status_line(entity, definition)
 		if not field_line.is_empty():
@@ -2817,8 +2865,27 @@ func _building_status_text(entity: Variant) -> String:
 					var garrison_line: String = GarrisonAlarmRules.format_hud_status(garrison_raw as Dictionary)
 					if not garrison_line.is_empty():
 						extras.append(garrison_line)
+			var building_health: float = float(entity.call("get_health"))
+			var building_max_health: float = float(entity.call("get_max_health"))
+			if RepairRules.is_damaged(building_health, building_max_health):
+				var remaining_raw: Variant = _world_call(
+					&"get_repair_remaining_hp", [int(entity.get("entity_id"))]
+				)
+				var is_repairing: bool = (
+					(float(remaining_raw) > 0.0)
+					if (remaining_raw is float or remaining_raw is int) else false
+				)
+				if is_repairing:
+					repair_prefix = "Repairing — %d HP left" % int(ceilf(float(remaining_raw)))
+				else:
+					repair_prefix = "Damaged — select Workers to repair"
 	else:
 		extras.append("Right-click with Workers to help build")
+	if not repair_prefix.is_empty():
+		var body: String = status
+		if not extras.is_empty():
+			body = "%s  ·  %s" % [status, "  ·  ".join(extras)]
+		return "%s\n%s" % [repair_prefix, body]
 	if extras.is_empty():
 		return status
 	return "%s\n%s" % [status, "  ·  ".join(extras)]

@@ -13,6 +13,7 @@ extends Node
 
 signal research_started(player_id: int, tech_id: StringName)
 signal research_completed(player_id: int, tech_id: StringName)
+signal research_canceled(player_id: int, tech_id: StringName)
 
 const REASON_OK: StringName = &"ok"
 const REASON_UNKNOWN_TECH: StringName = &"unknown_tech"
@@ -20,6 +21,7 @@ const REASON_ALREADY_RESEARCHED: StringName = &"already_researched"
 const REASON_MISSING_PREREQUISITE: StringName = &"missing_prerequisite"
 const REASON_MISSING_BUILDING: StringName = &"missing_building"
 const REASON_RESEARCH_IN_PROGRESS: StringName = &"research_in_progress"
+const REASON_NOT_IN_PROGRESS: StringName = &"not_in_progress"
 ## Float residue absorbed so exact-duration steps complete reliably.
 const COMPLETION_EPSILON: float = 0.000001
 
@@ -169,6 +171,37 @@ func start_research(
 	state.active_tech_id = tech_id
 	state.elapsed = 0.0
 	research_started.emit(player_id, tech_id)
+	return {"ok": true, "reason": REASON_OK}
+
+
+## Side-effect-free validation for canceling active research. Only the exact
+## tech currently being researched by [param player_id] can be canceled;
+## completed techs, idle players and other techs reject without mutation.
+func can_cancel_research(player_id: int, tech_id: StringName) -> Dictionary:
+	if _tree == null or _tree.get_definition(tech_id) == null:
+		return {"ok": false, "reason": REASON_UNKNOWN_TECH}
+	var state: PlayerResearchState = _get_state(player_id)
+	if state == null:
+		return {"ok": false, "reason": REASON_NOT_IN_PROGRESS}
+	if state.researched.has(tech_id):
+		return {"ok": false, "reason": REASON_ALREADY_RESEARCHED}
+	if state.active_tech_id == &"" or state.active_tech_id != tech_id:
+		return {"ok": false, "reason": REASON_NOT_IN_PROGRESS}
+	return {"ok": true, "reason": REASON_OK}
+
+
+## Stops the active research of [param player_id] when it matches [param
+## tech_id]: progress resets to 0, the tech stays unresearched/restartable and
+## no effects are applied. Emits [signal research_canceled]. Resource refunds
+## are handled by the caller, not here.
+func cancel_research(player_id: int, tech_id: StringName) -> Dictionary:
+	var check: Dictionary = can_cancel_research(player_id, tech_id)
+	if not bool(check.get("ok", false)):
+		return check
+	var state: PlayerResearchState = _ensure_state(player_id)
+	state.active_tech_id = &""
+	state.elapsed = 0.0
+	research_canceled.emit(player_id, tech_id)
 	return {"ok": true, "reason": REASON_OK}
 
 

@@ -39,6 +39,14 @@ signal trader_cargo_deposited(
 	gold_amount: int
 )
 signal building_upgraded(building: BuildingEntity, previous_id: StringName, new_id: StringName)
+## Cancel/refund/repair lifecycle signals (server-authoritative outcomes).
+signal building_construction_canceled(building_entity_id: int, refund: Dictionary)
+signal production_canceled(building_entity_id: int, unit_id: StringName, refund: Dictionary, index: int)
+signal research_canceled(player_id: int, tech_id: StringName, refund: Dictionary)
+signal upgrade_canceled(building_entity_id: int, target_id: StringName, refund: Dictionary)
+signal repair_started(building_entity_id: int, worker_ids: Array[int])
+signal repair_completed(building_entity_id: int)
+signal repair_stopped(building_entity_id: int, reason: StringName)
 ## Emitted on every gate phase transition (closed/opening/open/closing) and
 ## when a closing gate reverses back to opening.
 signal gate_state_changed(gate_entity_id: int, previous_state: StringName, new_state: StringName)
@@ -374,6 +382,15 @@ var _natural_obstacle_grid: Dictionary = {}
 var _natural_obstacle_cells: Dictionary = {}
 ## building entity_id -> validated rally point Vector3 for production buildings.
 var _rally_points: Dictionary = {}
+## Cancel/repair lifecycle snapshots (paid once, server-authoritative).
+## building entity_id -> exact placement cost dict paid at placement.
+var _building_placement_costs: Dictionary = {}
+## building entity_id -> exact upgrade target cost dict paid when upgrade started.
+var _upgrade_paid_costs: Dictionary = {}
+## player_id -> {"tech_id": StringName, "cost": Dictionary} active research paid.
+var _research_paid_costs: Dictionary = {}
+## building entity_id -> {"workers": Array[int], "remaining_hp": float, "total_hp": float}.
+var _repair_states: Dictionary = {}
 ## player_id -> hero_id of a fallen nation hero awaiting a paid Town Center recall.
 var _fallen_heroes: Dictionary = {}
 ## hero_id -> cached zero-population UnitDefinition adapted from HeroDefinition.
@@ -1873,6 +1890,7 @@ func _on_research_started(player_id: int, tech_id: StringName) -> void:
 
 
 func _on_research_completed(player_id: int, tech_id: StringName) -> void:
+	_research_paid_costs.erase(player_id)
 	refresh_player_effects(player_id)
 	research_completed.emit(player_id, tech_id)
 	var definition: TechnologyDefinition = get_technology_definition(tech_id)
@@ -4406,14 +4424,16 @@ func request_build(
 			_emit_feedback(player_id, "Ships cannot construct buildings.", true)
 			return {"ok": false, "reason": &"no_worker", "building": null}
 	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or not inventory.spend_cost(definition.get_cost()):
+	var placement_cost: Dictionary = _cost_snapshot(definition.get_cost())
+	if inventory == null or not inventory.spend_cost(placement_cost):
 		return {"ok": false, "reason": &"not_enough_resources", "building": null}
 	var placed_position: Vector3 = validation.get("position", position) as Vector3
 	var placed_yaw: float = float(validation.get("yaw", 0.0))
 	var building: BuildingEntity = _spawn_building(player_id, building_id, placed_position, false, placed_yaw)
 	if building == null:
-		inventory.refund_cost(definition.get_cost())
+		inventory.refund_cost(placement_cost)
 		return {"ok": false, "reason": &"unknown_building", "building": null}
+	_building_placement_costs[building.entity_id] = placement_cost.duplicate(true)
 	for worker: SkirmishUnitEntity in workers:
 		_clear_auto_attack(worker.entity_id)
 		_clear_command_layer(worker.entity_id)
@@ -4548,6 +4568,7 @@ func request_build_wall_line(
 			inventory.refund_cost(cost)
 			last_reason = &"unknown_building"
 			break
+		_building_placement_costs[building.entity_id] = _cost_snapshot(cost)
 		for worker: SkirmishUnitEntity in workers:
 			_clear_auto_attack(worker.entity_id)
 			_drop_carried_sheep(worker)
@@ -4922,7 +4943,7 @@ func request_train(player_id: int, building_entity_id: int, unit_id: StringName)
 	var duration: float = SkirmishTechBonuses.apply_train_time_multiplier(
 		definition.train_time_seconds, get_effects(player_id)
 	)
-	_production_service.enqueue(building_entity_id, unit_id, duration)
+	_production_service.enqueue(building_entity_id, unit_id, duration, false, cost)
 	_emit_feedback(player_id, "Training %s." % definition.display_name, false)
 	return {"ok": true, "reason": &"ok"}
 
@@ -4984,7 +5005,8 @@ func request_drill_worker(
 	var building: BuildingEntity = get_building_by_id(building_entity_id)
 	var target: UnitDefinition = get_unit_definition(unit_id)
 	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or not inventory.spend_cost(get_drill_cost(unit_id)):
+	var drill_cost: Dictionary = _cost_snapshot(get_drill_cost(unit_id))
+	if inventory == null or not inventory.spend_cost(drill_cost):
 		return {"ok": false, "reason": &"not_enough_resources"}
 	var worker_name: String = worker.get_display_name()
 	var building_name: String = building.get_display_name()
@@ -4996,7 +5018,7 @@ func request_drill_worker(
 		inventory.add(carried_kind, carried_amount)
 	_consume_worker_for_drill(worker)
 	_production_service.enqueue(
-		building_entity_id, unit_id, get_drill_time_for_player(player_id, unit_id), true
+		building_entity_id, unit_id, get_drill_time_for_player(player_id, unit_id), true, drill_cost
 	)
 	_emit_feedback(
 		player_id,
@@ -5078,6 +5100,8 @@ func can_upgrade_building_to(
 		return {"ok": false, "reason": &"not_constructed"}
 	if building.is_upgrading():
 		return {"ok": false, "reason": &"already_upgrading"}
+	if _has_active_repair(building_entity_id):
+		return {"ok": false, "reason": &"repair_in_progress"}
 	if building.definition == null:
 		return {"ok": false, "reason": &"no_upgrade"}
 	var options: Array[StringName] = building.definition.get_upgrade_target_ids()
@@ -5160,14 +5184,374 @@ func request_upgrade_building(
 	var building: BuildingEntity = get_building_by_id(building_entity_id)
 	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, resolved_target_id)
 	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or target == null or not inventory.spend_cost(target.get_cost()):
+	var upgrade_cost: Dictionary = _cost_snapshot(target.get_cost()) if target != null else {}
+	if inventory == null or target == null or not inventory.spend_cost(upgrade_cost):
 		return {"ok": false, "reason": &"not_enough_resources"}
 	var old_name: String = building.get_display_name()
 	if not building.begin_upgrade(target):
-		inventory.refund_cost(target.get_cost())
+		inventory.refund_cost(upgrade_cost)
 		return {"ok": false, "reason": &"already_upgrading"}
+	_upgrade_paid_costs[building_entity_id] = upgrade_cost.duplicate(true)
 	_emit_feedback(player_id, "Upgrading %s to %s." % [old_name, target.display_name], false)
 	return {"ok": true, "reason": &"ok"}
+
+# --- Cancel / refund lifecycle (server-authoritative) ------------------------
+
+## Copies positive integer cost entries into a normalized String-key snapshot.
+func _cost_snapshot(cost: Dictionary) -> Dictionary:
+	var result: Dictionary = {}
+	for raw_kind: Variant in cost.keys():
+		var key_type: int = typeof(raw_kind)
+		if key_type != TYPE_STRING and key_type != TYPE_STRING_NAME:
+			continue
+		var raw_amount: Variant = cost[raw_kind]
+		if not (raw_amount is int or raw_amount is float):
+			continue
+		var amount: int = int(raw_amount)
+		if amount > 0:
+			result[String(raw_kind)] = amount
+	return result
+
+
+func _lifecycle_error_message(reason: StringName) -> String:
+	match reason:
+		&"match_over":
+			return "The match is over."
+		&"not_owner":
+			return "Select your own building."
+		&"already_constructed":
+			return "That building is already completed."
+		&"not_constructed":
+			return "That building is still under construction."
+		&"already_upgrading":
+			return "That building is currently upgrading."
+		&"not_upgrading":
+			return "That building is not upgrading."
+		&"empty_queue":
+			return "Production queue is empty."
+		&"invalid_index":
+			return "No queued unit at that position."
+		&"unknown_tech":
+			return "Unknown technology."
+		&"not_in_progress":
+			return "That technology is not being researched."
+		&"already_researched":
+			return "That technology is already researched."
+		&"full_health":
+			return "That building is already at full health."
+		&"repair_in_progress":
+			return "That building is already being repaired."
+		&"no_worker":
+			return "Select at least one Worker."
+		&"not_enough_resources":
+			return "Not enough resources."
+	return "Cannot do that right now."
+
+
+func _construction_refund_for(building: BuildingEntity) -> Dictionary:
+	if building == null or not is_instance_valid(building):
+		return {}
+	var stored: Variant = _building_placement_costs.get(building.entity_id)
+	if stored is Dictionary and not (stored as Dictionary).is_empty():
+		return _cost_snapshot(stored as Dictionary)
+	if building.definition != null:
+		return _cost_snapshot(building.definition.get_cost())
+	return {}
+
+
+## Exact placement cost a cancel would refund for an own construction site
+## (empty when the building is missing/invalid). Read-only HUD preview.
+func get_construction_refund(building_entity_id: int) -> Dictionary:
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if building == null or not is_instance_valid(building) or not building.is_alive():
+		return {}
+	if building.is_constructed():
+		return {}
+	return _construction_refund_for(building)
+
+
+## Side-effect-free validation for canceling an unfinished construction site.
+## Only the owner's alive, incomplete, non-canceled site is eligible.
+func can_cancel_construction(player_id: int, building_entity_id: int) -> Dictionary:
+	if not _is_match_live():
+		return {"ok": false, "reason": &"match_over"}
+	if not is_active_player(player_id):
+		return {"ok": false, "reason": &"not_owner"}
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if (
+		building == null or not is_instance_valid(building) or not building.is_alive()
+		or building.is_canceled() or building.owner_player_id != player_id
+	):
+		return {"ok": false, "reason": &"not_owner"}
+	if building.is_constructed():
+		return {"ok": false, "reason": &"already_constructed"}
+	if building.is_upgrading():
+		return {"ok": false, "reason": &"already_upgrading"}
+	return {
+		"ok": true, "reason": &"ok",
+		"refund": _construction_refund_for(building),
+	}
+
+
+## Cancels an own incomplete construction site: refunds the original placement
+## cost exactly once, frees builders/wall chains, clears collision/routes and
+## removes the site. Subsequent calls reject because the entity is gone.
+func request_cancel_construction(player_id: int, building_entity_id: int) -> Dictionary:
+	var validation: Dictionary = can_cancel_construction(player_id, building_entity_id)
+	if not bool(validation.get("ok", false)):
+		var reason: StringName = validation["reason"] as StringName
+		_emit_feedback(player_id, _lifecycle_error_message(reason), true)
+		return {"ok": false, "reason": reason}
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+	if building == null or inventory == null:
+		return {"ok": false, "reason": &"not_owner"}
+	var refund: Dictionary = _construction_refund_for(building)
+	building.mark_canceled()
+	inventory.refund_cost(refund)
+	var refund_text: String = SkirmishHudFormat.format_cost(refund)
+	_despawn_canceled_building(building)
+	_building_placement_costs.erase(building_entity_id)
+	_emit_feedback(player_id, "Construction canceled: refunded %s." % refund_text, false)
+	building_construction_canceled.emit(building_entity_id, refund.duplicate(true))
+	return {"ok": true, "reason": &"ok", "refund": refund}
+
+
+## Removes a canceled construction site without death morale, victory checks or
+## elimination refresh. Frees assigned builders, prunes wall chain queues and
+## clears every per-building cache before removing the entity.
+func _despawn_canceled_building(building: BuildingEntity) -> void:
+	var entity_id: int = building.entity_id
+	var owner_id: int = building.owner_player_id
+	_invalidate_routes()
+	_wall_breach_states.erase(entity_id)
+	_gate_states.erase(entity_id)
+	_gate_progress.erase(entity_id)
+	_clear_attackers_of(entity_id)
+	_clear_builders_of(entity_id)
+	_prune_wall_chain_queues_for(entity_id)
+	_stop_repair_crew_of(entity_id, true)
+	_production_service.clear(entity_id)
+	if _rally_points.has(entity_id):
+		_rally_points.erase(entity_id)
+		rally_point_changed.emit(entity_id, Vector3.INF)
+	_tower_cooldowns.erase(entity_id)
+	_field_depletion_notified.erase(entity_id)
+	building.cancel_upgrade()
+	building.set_selected(false)
+	_entities.erase(entity_id)
+	entity_removed.emit(entity_id)
+	_emit_population_changed(owner_id)
+	building.queue_free()
+
+
+func _prune_wall_chain_queues_for(building_entity_id: int) -> void:
+	if _wall_chain_queues.is_empty():
+		return
+	for raw_worker_id: Variant in _wall_chain_queues.keys():
+		var worker_id: int = int(raw_worker_id)
+		var raw_queue: Variant = _wall_chain_queues.get(worker_id)
+		if not (raw_queue is Array):
+			_wall_chain_queues.erase(worker_id)
+			continue
+		var queue: Array = raw_queue as Array
+		while queue.has(building_entity_id):
+			queue.erase(building_entity_id)
+		if queue.is_empty():
+			_wall_chain_queues.erase(worker_id)
+
+
+func _production_refund_for_entry(
+	building: BuildingEntity, unit_id: StringName, is_drill: bool
+) -> Dictionary:
+	if building == null or unit_id == &"":
+		return {}
+	if is_drill:
+		return _cost_snapshot(get_drill_cost(unit_id))
+	return _cost_snapshot(get_unit_cost(building.owner_player_id, unit_id))
+
+
+## Read-only HUD preview for canceling production at [param index] (-1 = last).
+## Cost comes from the stored paid snapshot (falls back to current rules only
+## for legacy entries enqueued without one).
+func get_production_cancel_preview(building_entity_id: int, index: int = -1) -> Dictionary:
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if building == null or not is_instance_valid(building) or not building.is_alive():
+		return {"ok": false, "reason": &"not_owner", "cost": {}}
+	if not building.is_constructed():
+		return {"ok": false, "reason": &"not_constructed", "cost": {}}
+	var queue_length: int = _production_service.get_queue_length(building_entity_id)
+	if queue_length <= 0:
+		return {"ok": false, "reason": &"empty_queue", "cost": {}, "queue_length": 0}
+	var resolved: int = _production_service.resolve_index(building_entity_id, index)
+	if resolved < 0:
+		return {
+			"ok": false, "reason": &"invalid_index", "cost": {},
+			"queue_length": queue_length, "building_entity_id": building_entity_id,
+		}
+	var entries: Array[Dictionary] = _production_service.get_entries(building_entity_id)
+	if resolved >= entries.size():
+		return {"ok": false, "reason": &"invalid_index", "cost": {}}
+	var entry: Dictionary = entries[resolved]
+	var unit_id: StringName = entry.get("unit_id", &"") as StringName
+	var is_drill: bool = bool(entry.get("is_drill", false))
+	var stored_cost: Dictionary = _production_service.get_entry_cost(building_entity_id, resolved)
+	var cost: Dictionary = stored_cost if not stored_cost.is_empty() else _production_refund_for_entry(building, unit_id, is_drill)
+	var definition: UnitDefinition = get_unit_definition(unit_id)
+	var unit_name: String = definition.display_name if definition != null else String(unit_id)
+	return {
+		"ok": true, "reason": &"ok",
+		"building_entity_id": building_entity_id,
+		"index": resolved, "queue_length": queue_length, "was_front": resolved == 0,
+		"unit_id": unit_id, "unit_name": unit_name, "is_drill": is_drill,
+		"cost": _cost_snapshot(cost),
+	}
+
+
+## Side-effect-free validation for canceling one production queue entry.
+func can_cancel_production(player_id: int, building_entity_id: int, index: int = -1) -> Dictionary:
+	if not _is_match_live():
+		return {"ok": false, "reason": &"match_over"}
+	if not is_active_player(player_id):
+		return {"ok": false, "reason": &"not_owner"}
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if (
+		building == null or not is_instance_valid(building) or not building.is_alive()
+		or building.owner_player_id != player_id
+	):
+		return {"ok": false, "reason": &"not_owner"}
+	if not building.is_constructed():
+		return {"ok": false, "reason": &"not_constructed"}
+	return get_production_cancel_preview(building_entity_id, index)
+
+
+## Cancels a paid production queue entry: refunds its stored paid cost once,
+## resets progress when the front entry is canceled and advances cleanly to the
+## next entry. Population is counted from live units only (queues never reserve
+## population), so no cap bookkeeping changes here.
+func request_cancel_production(
+	player_id: int, building_entity_id: int, index: int = -1
+) -> Dictionary:
+	var validation: Dictionary = can_cancel_production(player_id, building_entity_id, index)
+	if not bool(validation.get("ok", false)):
+		var reason: StringName = validation["reason"] as StringName
+		_emit_feedback(player_id, _lifecycle_error_message(reason), true)
+		return {"ok": false, "reason": reason}
+	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+	if inventory == null:
+		return {"ok": false, "reason": &"not_owner"}
+	var canceled: Dictionary = _production_service.cancel_entry(building_entity_id, index)
+	if not bool(canceled.get("ok", false)):
+		var cancel_reason: StringName = canceled.get("reason", &"empty_queue") as StringName
+		_emit_feedback(player_id, _lifecycle_error_message(cancel_reason), true)
+		return {"ok": false, "reason": cancel_reason}
+	var unit_id: StringName = canceled.get("unit_id", &"") as StringName
+	var is_drill: bool = bool(canceled.get("is_drill", false))
+	var stored_cost: Dictionary = _cost_snapshot(canceled.get("cost", {}) as Dictionary)
+	var refund: Dictionary = stored_cost
+	if refund.is_empty():
+		var building: BuildingEntity = get_building_by_id(building_entity_id)
+		refund = _production_refund_for_entry(building, unit_id, is_drill)
+	inventory.refund_cost(refund)
+	var definition: UnitDefinition = get_unit_definition(unit_id)
+	var unit_name: String = definition.display_name if definition != null else String(unit_id)
+	var refund_text: String = SkirmishHudFormat.format_cost(refund)
+	var resolved_index: int = int(canceled.get("index", 0))
+	_emit_feedback(
+		player_id,
+		"Production canceled: %s — refunded %s." % [unit_name, refund_text],
+		false
+	)
+	production_canceled.emit(building_entity_id, unit_id, refund, resolved_index)
+	return {
+		"ok": true, "reason": &"ok", "unit_id": unit_id, "index": resolved_index,
+		"refund": refund, "queue_length": int(canceled.get("queue_length", 0)),
+	}
+
+
+func _upgrade_refund_for(building: BuildingEntity) -> Dictionary:
+	if building == null or not is_instance_valid(building):
+		return {}
+	var stored: Variant = _upgrade_paid_costs.get(building.entity_id)
+	if stored is Dictionary and not (stored as Dictionary).is_empty():
+		return _cost_snapshot(stored as Dictionary)
+	var target: BuildingDefinition = building.get_upgrade_target_definition()
+	if target != null:
+		return _cost_snapshot(target.get_cost())
+	return {}
+
+
+## Read-only HUD preview for canceling an active in-place upgrade.
+func get_upgrade_cancel_preview(player_id: int, building_entity_id: int) -> Dictionary:
+	var validation: Dictionary = can_cancel_upgrade(player_id, building_entity_id)
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	var target_name: String = ""
+	var target_id: StringName = &""
+	if building != null and is_instance_valid(building):
+		target_id = building.get_upgrade_target_id()
+		var target: BuildingDefinition = building.get_upgrade_target_definition()
+		if target != null:
+			target_name = target.display_name
+		elif building.definition != null:
+			target_name = building.definition.display_name
+	var result: Dictionary = validation.duplicate(true)
+	result["building_entity_id"] = building_entity_id
+	result["target_id"] = target_id
+	result["target_name"] = target_name
+	if not result.has("refund"):
+		result["refund"] = {}
+	result["cost"] = result["refund"]
+	return result
+
+
+## Side-effect-free validation for canceling an active in-place upgrade. Only
+## the owner's alive, completed, currently-upgrading building qualifies.
+func can_cancel_upgrade(player_id: int, building_entity_id: int) -> Dictionary:
+	if not _is_match_live():
+		return {"ok": false, "reason": &"match_over"}
+	if not is_active_player(player_id):
+		return {"ok": false, "reason": &"not_owner"}
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if (
+		building == null or not is_instance_valid(building) or not building.is_alive()
+		or building.owner_player_id != player_id
+	):
+		return {"ok": false, "reason": &"not_owner"}
+	if not building.is_constructed():
+		return {"ok": false, "reason": &"not_constructed"}
+	if not building.is_upgrading():
+		return {"ok": false, "reason": &"not_upgrading"}
+	return {"ok": true, "reason": &"ok", "refund": _upgrade_refund_for(building)}
+
+
+## Cancels an active upgrade: refunds the paid target-definition cost once,
+## clears progress/target state and keeps the previous definition, stats and
+## visuals (nothing was swapped yet). Completion rejects as not_upgrading.
+func request_cancel_upgrade(player_id: int, building_entity_id: int) -> Dictionary:
+	var validation: Dictionary = can_cancel_upgrade(player_id, building_entity_id)
+	if not bool(validation.get("ok", false)):
+		var reason: StringName = validation["reason"] as StringName
+		_emit_feedback(player_id, _lifecycle_error_message(reason), true)
+		return {"ok": false, "reason": reason}
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+	if building == null or inventory == null:
+		return {"ok": false, "reason": &"not_owner"}
+	var refund: Dictionary = _upgrade_refund_for(building)
+	var target_id: StringName = building.get_upgrade_target_id()
+	var target: BuildingDefinition = building.get_upgrade_target_definition()
+	var target_name: String = target.display_name if target != null else String(target_id)
+	building.cancel_upgrade()
+	_upgrade_paid_costs.erase(building_entity_id)
+	inventory.refund_cost(refund)
+	_emit_feedback(
+		player_id,
+		"Upgrade canceled: %s — refunded %s." % [target_name, SkirmishHudFormat.format_cost(refund)],
+		false
+	)
+	upgrade_canceled.emit(building_entity_id, target_id, refund.duplicate(true))
+	return {"ok": true, "reason": &"ok", "target_id": target_id, "refund": refund}
+
 
 # --- Technology and age intents ---------------------------------------------
 
@@ -5241,14 +5625,16 @@ func request_research(player_id: int, tech_id: StringName) -> Dictionary:
 		return {"ok": false, "reason": reason}
 	var definition: TechnologyDefinition = get_technology_definition(tech_id)
 	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if definition == null or inventory == null or not inventory.spend_cost(definition.get_cost()):
+	var research_cost: Dictionary = _cost_snapshot(definition.get_cost()) if definition != null else {}
+	if definition == null or inventory == null or not inventory.spend_cost(research_cost):
 		return {"ok": false, "reason": &"not_enough_resources"}
 	var start_result: Dictionary = _technology_service.start_research(
 		player_id, tech_id, _completed_building_ids(player_id)
 	)
 	if not bool(start_result.get("ok", false)):
-		inventory.refund_cost(definition.get_cost())
+		inventory.refund_cost(research_cost)
 		return {"ok": false, "reason": StringName(start_result.get("reason", &"unknown_tech"))}
+	_research_paid_costs[player_id] = {"tech_id": tech_id, "cost": research_cost.duplicate(true)}
 	return {"ok": true, "reason": &"ok"}
 
 
@@ -5309,6 +5695,386 @@ func request_advance_age(player_id: int) -> Dictionary:
 ## Convenience: reason of [method can_advance_age] (`&"ok"` when advanceable).
 func get_age_advance_block_reason(player_id: int) -> StringName:
 	return StringName(can_advance_age(player_id).get("reason", &"ok"))
+
+
+# --- Cancel research / repair lifecycle -------------------------------------
+
+func _research_refund_for(player_id: int, tech_id: StringName) -> Dictionary:
+	var stored: Variant = _research_paid_costs.get(player_id)
+	if stored is Dictionary:
+		var entry: Dictionary = stored as Dictionary
+		if StringName(str(entry.get("tech_id", &""))) == tech_id:
+			var stored_cost: Variant = entry.get("cost", {})
+			if stored_cost is Dictionary and not (stored_cost as Dictionary).is_empty():
+				return _cost_snapshot(stored_cost as Dictionary)
+	var definition: TechnologyDefinition = get_technology_definition(tech_id)
+	if definition != null:
+		return _cost_snapshot(definition.get_cost())
+	return {}
+
+
+## Side-effect-free validation for canceling the player's active research. Only
+## the exact tech currently being researched qualifies; completed, idle and
+## other-tech requests reject without mutation.
+func can_cancel_research(player_id: int, tech_id: StringName) -> Dictionary:
+	if not is_active_player(player_id):
+		return {"ok": false, "reason": &"not_owner"}
+	if not _is_match_live():
+		return {"ok": false, "reason": &"match_over"}
+	if get_technology_definition(tech_id) == null:
+		return {"ok": false, "reason": &"unknown_tech"}
+	if _technology_service == null:
+		return {"ok": false, "reason": &"not_in_progress"}
+	var service_check: Dictionary = _technology_service.can_cancel_research(player_id, tech_id)
+	if not bool(service_check.get("ok", false)):
+		var reason: StringName = StringName(service_check.get("reason", &"not_in_progress"))
+		return {"ok": false, "reason": reason}
+	return {"ok": true, "reason": &"ok", "refund": _research_refund_for(player_id, tech_id)}
+
+
+## Read-only HUD preview for canceling active research.
+func get_research_cancel_preview(player_id: int, tech_id: StringName) -> Dictionary:
+	var validation: Dictionary = can_cancel_research(player_id, tech_id)
+	var result: Dictionary = {
+		"ok": bool(validation.get("ok", false)),
+		"reason": validation.get("reason", &"not_in_progress") as StringName,
+		"tech_id": tech_id, "name": "", "cost": {}, "refund": {},
+	}
+	var definition: TechnologyDefinition = get_technology_definition(tech_id)
+	if definition != null:
+		result["name"] = definition.display_name
+	if bool(result["ok"]):
+		var refund: Dictionary = _research_refund_for(player_id, tech_id)
+		result["refund"] = refund
+		result["cost"] = refund.duplicate(true)
+	return result
+
+
+## Cancels the active research of [param player_id] when it matches [param
+## tech_id]: stops the timer, keeps the tech unresearched/restartable, applies
+## no effects and refunds the paid cost exactly once.
+func request_cancel_research(player_id: int, tech_id: StringName) -> Dictionary:
+	var validation: Dictionary = can_cancel_research(player_id, tech_id)
+	if not bool(validation.get("ok", false)):
+		var reason: StringName = validation["reason"] as StringName
+		_emit_feedback(player_id, _lifecycle_error_message(reason), true)
+		return {"ok": false, "reason": reason}
+	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+	if inventory == null or _technology_service == null:
+		return {"ok": false, "reason": &"not_owner"}
+	var canceled: Dictionary = _technology_service.cancel_research(player_id, tech_id)
+	if not bool(canceled.get("ok", false)):
+		var cancel_reason: StringName = StringName(canceled.get("reason", &"not_in_progress"))
+		_emit_feedback(player_id, _lifecycle_error_message(cancel_reason), true)
+		return {"ok": false, "reason": cancel_reason}
+	var refund: Dictionary = _research_refund_for(player_id, tech_id)
+	_research_paid_costs.erase(player_id)
+	inventory.refund_cost(refund)
+	var definition: TechnologyDefinition = get_technology_definition(tech_id)
+	var tech_name: String = definition.display_name if definition != null else String(tech_id)
+	_emit_feedback(
+		player_id,
+		"Research canceled: %s — refunded %s." % [tech_name, SkirmishHudFormat.format_cost(refund)],
+		false
+	)
+	research_canceled.emit(player_id, tech_id, refund.duplicate(true))
+	return {"ok": true, "reason": &"ok", "tech_id": tech_id, "refund": refund}
+
+
+## Active repair crew state for [param building_entity_id], pruning workers
+## whose task no longer targets this building. Empty when nobody is repairing.
+func _prune_repair_state(building_entity_id: int) -> Dictionary:
+	var raw: Variant = _repair_states.get(building_entity_id)
+	if not (raw is Dictionary):
+		return {}
+	var state: Dictionary = raw as Dictionary
+	var active: Array[int] = []
+	var raw_workers: Variant = state.get("workers", [])
+	if raw_workers is Array:
+		for raw_id: Variant in raw_workers as Array:
+			var worker_id: int = int(raw_id)
+			var unit: SkirmishUnitEntity = get_unit_by_id(worker_id)
+			if (
+				unit != null and unit.is_alive()
+				and unit.get_worker_task() == SkirmishUnitEntity.TASK_REPAIR
+				and unit.get_task_target_id() == building_entity_id
+				and not active.has(worker_id)
+			):
+				active.append(worker_id)
+	if active.is_empty():
+		_repair_states.erase(building_entity_id)
+		return {}
+	state["workers"] = active
+	return state
+
+
+func _has_active_repair(building_entity_id: int) -> bool:
+	return not _prune_repair_state(building_entity_id).is_empty()
+
+
+## True while a live crew is assigned to repair [param building_entity_id].
+func is_building_being_repaired(building_entity_id: int) -> bool:
+	return _has_active_repair(building_entity_id)
+
+
+## Remaining prepaid repair health for [param building_entity_id] (0 idle).
+func get_repair_remaining_hp(building_entity_id: int) -> float:
+	var state: Dictionary = _prune_repair_state(building_entity_id)
+	if state.is_empty():
+		return 0.0
+	return maxf(float(state.get("remaining_hp", 0.0)), 0.0)
+
+
+func _stop_repair_crew_of(building_entity_id: int, emit_stop: bool) -> void:
+	var raw: Variant = _repair_states.get(building_entity_id)
+	if not (raw is Dictionary):
+		return
+	var state: Dictionary = raw as Dictionary
+	_repair_states.erase(building_entity_id)
+	var raw_workers: Variant = state.get("workers", [])
+	if raw_workers is Array:
+		for raw_id: Variant in raw_workers as Array:
+			var unit: SkirmishUnitEntity = get_unit_by_id(int(raw_id))
+			if (
+				unit != null and unit.is_alive()
+				and unit.get_worker_task() == SkirmishUnitEntity.TASK_REPAIR
+				and unit.get_task_target_id() == building_entity_id
+			):
+				unit.order_stop()
+	if emit_stop:
+		repair_stopped.emit(building_entity_id, &"building_removed")
+
+
+func _detach_worker_from_repairs(
+	worker_id: int, reason: StringName, except_building_entity_id: int = 0
+) -> void:
+	if _repair_states.is_empty():
+		return
+	for raw_building_id: Variant in _repair_states.keys():
+		var building_entity_id: int = int(raw_building_id)
+		if building_entity_id == except_building_entity_id:
+			continue
+		var state: Dictionary = _repair_states[building_entity_id] as Dictionary
+		var raw_workers: Variant = state.get("workers", [])
+		if not (raw_workers is Array):
+			_repair_states.erase(building_entity_id)
+			continue
+		var workers: Array = raw_workers as Array
+		if not workers.has(worker_id):
+			continue
+		while workers.has(worker_id):
+			workers.erase(worker_id)
+		if workers.is_empty():
+			_repair_states.erase(building_entity_id)
+			repair_stopped.emit(building_entity_id, reason)
+			var building: BuildingEntity = get_building_by_id(building_entity_id)
+			if building != null and building.is_alive() and building.is_constructed():
+				_emit_feedback(
+					building.owner_player_id,
+					"Repair stopped: no Workers remain.",
+					true
+				)
+
+
+## Side-effect-free validation for repairing [param building_entity_id] as
+## [param player_id]. Rejects enemy/missing, unfinished, upgrading, full-health
+## and already-being-repaired buildings.
+func can_repair_building(player_id: int, building_entity_id: int) -> Dictionary:
+	if not _is_match_live():
+		return {"ok": false, "reason": &"match_over"}
+	if not is_active_player(player_id):
+		return {"ok": false, "reason": &"not_owner"}
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if (
+		building == null or not is_instance_valid(building) or not building.is_alive()
+		or building.owner_player_id != player_id
+	):
+		return {"ok": false, "reason": &"not_owner"}
+	if not building.is_constructed():
+		return {"ok": false, "reason": &"not_constructed"}
+	if building.is_upgrading():
+		return {"ok": false, "reason": &"already_upgrading"}
+	if not RepairRules.is_damaged(building.get_health(), building.get_max_health()):
+		return {"ok": false, "reason": &"full_health"}
+	if _has_active_repair(building_entity_id):
+		return {"ok": false, "reason": &"repair_in_progress"}
+	return {"ok": true, "reason": &"ok"}
+
+
+## HUD/read-only repair estimate for [param building_entity_id]: health,
+## up-front cost, estimated seconds for one generic worker and eligibility.
+func get_repair_info(building_entity_id: int, player_id: int = 0) -> Dictionary:
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if building == null or not is_instance_valid(building) or not building.is_alive():
+		return {"ok": false, "reason": &"not_owner", "cost": {}, "building_entity_id": building_entity_id}
+	var owner_id: int = building.owner_player_id
+	var viewer: int = player_id if player_id > 0 else owner_id
+	var health: float = building.get_health()
+	var max_health: float = building.get_max_health()
+	var definition: BuildingDefinition = building.definition
+	var missing: float = RepairRules.missing_health(health, max_health)
+	var base_cost: Dictionary = definition.get_cost() if definition != null else {}
+	var cost: Dictionary = _cost_snapshot(RepairRules.repair_cost(base_cost, health, max_health))
+	var time_seconds: float = 0.0
+	if definition != null:
+		time_seconds = RepairRules.estimate_seconds(max_health, definition.build_time_seconds, missing)
+	var validation: Dictionary = can_repair_building(viewer, building_entity_id)
+	var repairing: bool = _has_active_repair(building_entity_id)
+	return {
+		"ok": bool(validation.get("ok", false)),
+		"reason": validation.get("reason", &"not_owner") as StringName,
+		"building_entity_id": building_entity_id,
+		"building_id": definition.building_id if definition != null else &"",
+		"name": building.get_display_name(),
+		"owner_player_id": owner_id,
+		"health": health, "max_health": max_health, "missing_health": missing,
+		"cost": cost, "time_seconds": time_seconds, "repairing": repairing,
+		"remaining_hp": get_repair_remaining_hp(building_entity_id),
+	}
+
+
+## Starts a repair order: validates the own constructed damaged building and
+## owned land Workers, charges the up-front missing-health cost once, assigns
+## every Worker to TASK_REPAIR and stores the prepaid repair ceiling.
+func request_repair(
+	player_id: int, worker_ids: Array[int], building_entity_id: int
+) -> Dictionary:
+	var validation: Dictionary = can_repair_building(player_id, building_entity_id)
+	if not bool(validation.get("ok", false)):
+		var reason: StringName = validation["reason"] as StringName
+		_emit_feedback(player_id, _lifecycle_error_message(reason), true)
+		return {"ok": false, "reason": reason}
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if building == null or building.definition == null:
+		return {"ok": false, "reason": &"not_owner"}
+	var workers: Array[SkirmishUnitEntity] = _collect_owned_workers(player_id, worker_ids)
+	if workers.is_empty():
+		_emit_feedback(player_id, "Select at least one Worker to repair.", true)
+		return {"ok": false, "reason": &"no_worker"}
+	for worker: SkirmishUnitEntity in workers:
+		if worker.definition != null and worker.definition.is_naval():
+			_emit_feedback(player_id, "Ships cannot repair buildings.", true)
+			return {"ok": false, "reason": &"no_worker"}
+	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+	var health: float = building.get_health()
+	var max_health: float = building.get_max_health()
+	var missing: float = RepairRules.missing_health(health, max_health)
+	var cost: Dictionary = _cost_snapshot(
+		RepairRules.repair_cost(building.definition.get_cost(), health, max_health)
+	)
+	if inventory == null or not inventory.spend_cost(cost):
+		_emit_feedback(player_id, "Not enough resources to repair %s." % building.get_display_name(), true)
+		return {"ok": false, "reason": &"not_enough_resources"}
+	var assigned_ids: Array[int] = []
+	for worker: SkirmishUnitEntity in workers:
+		if assigned_ids.has(worker.entity_id):
+			continue
+		_detach_worker_from_repairs(worker.entity_id, &"reassigned", building_entity_id)
+		_clear_auto_attack(worker.entity_id)
+		_clear_command_layer(worker.entity_id)
+		_drop_carried_sheep(worker)
+		_worker_service.assign_repair(worker, building)
+		assigned_ids.append(worker.entity_id)
+	if assigned_ids.is_empty():
+		inventory.refund_cost(cost)
+		return {"ok": false, "reason": &"no_worker"}
+	_repair_states[building_entity_id] = {
+		"workers": assigned_ids,
+		"remaining_hp": missing,
+		"total_hp": missing,
+	}
+	_emit_feedback(
+		player_id,
+		"Repair started: %s — paid %s." % [building.get_display_name(), SkirmishHudFormat.format_cost(cost)],
+		false
+	)
+	repair_started.emit(building_entity_id, assigned_ids.duplicate())
+	return {"ok": true, "reason": &"ok", "cost": cost, "assigned_workers": assigned_ids}
+
+
+## True while [param unit] may keep repairing [param building]: still on
+## TASK_REPAIR for that building, part of the active crew, building alive,
+## constructed, not upgrading and still damaged.
+func can_continue_repair(unit: SkirmishUnitEntity, building: BuildingEntity) -> bool:
+	if unit == null or not is_instance_valid(unit) or not unit.is_alive():
+		return false
+	if not unit.is_worker() or building == null or not is_instance_valid(building):
+		return false
+	if unit.get_worker_task() != SkirmishUnitEntity.TASK_REPAIR:
+		return false
+	if unit.get_task_target_id() != building.entity_id:
+		return false
+	if not building.is_alive() or not building.is_constructed() or building.is_upgrading():
+		return false
+	if not RepairRules.is_damaged(building.get_health(), building.get_max_health()):
+		return false
+	var state: Dictionary = _prune_repair_state(building.entity_id)
+	if state.is_empty():
+		return false
+	var workers: Variant = state.get("workers", [])
+	return workers is Array and (workers as Array).has(unit.entity_id)
+
+
+## Applies authoritative repair work for one tick of [param unit]'s repair.
+## Heals at most the prepaid remaining HP and never above max health; finishes
+## and frees the crew when the prepaid work is exhausted.
+func apply_repair_work(unit: SkirmishUnitEntity, building: BuildingEntity, delta: float) -> void:
+	if not can_continue_repair(unit, building):
+		return
+	if delta <= 0.0 or not is_finite(delta):
+		return
+	var raw_state: Variant = _repair_states.get(building.entity_id)
+	if not (raw_state is Dictionary):
+		return
+	var state: Dictionary = raw_state as Dictionary
+	var definition: BuildingDefinition = building.definition
+	if definition == null:
+		return
+	var remaining: float = maxf(float(state.get("remaining_hp", 0.0)), 0.0)
+	if remaining <= RepairRules.DAMAGE_EPSILON:
+		_finish_repair(building)
+		return
+	var total_power: float = unit.get_effective_build_power()
+	var heal_amount: float = RepairRules.heal_for_delta(
+		building.get_max_health(), definition.build_time_seconds, total_power, delta
+	)
+	if heal_amount <= 0.0:
+		return
+	var allowed: float = maxf(building.get_max_health() - building.get_health(), 0.0)
+	var applied: float = minf(heal_amount, minf(remaining, allowed))
+	if applied > 0.0:
+		building.get_state().heal(applied)
+		remaining = maxf(remaining - applied, 0.0)
+		state["remaining_hp"] = remaining
+	if remaining <= RepairRules.DAMAGE_EPSILON:
+		_finish_repair(building)
+
+
+func _finish_repair(building: BuildingEntity) -> void:
+	if building == null or not is_instance_valid(building):
+		return
+	var building_entity_id: int = building.entity_id
+	var raw_state: Variant = _repair_states.get(building_entity_id)
+	_repair_states.erase(building_entity_id)
+	if raw_state is Dictionary:
+		var raw_workers: Variant = (raw_state as Dictionary).get("workers", [])
+		if raw_workers is Array:
+			for raw_id: Variant in raw_workers as Array:
+				var unit: SkirmishUnitEntity = get_unit_by_id(int(raw_id))
+				if (
+					unit != null and unit.is_alive()
+					and unit.get_worker_task() == SkirmishUnitEntity.TASK_REPAIR
+					and unit.get_task_target_id() == building_entity_id
+				):
+					unit.order_stop()
+	var owner_id: int = building.owner_player_id
+	var building_name: String = building.get_display_name()
+	if RepairRules.is_damaged(building.get_health(), building.get_max_health()):
+		repair_stopped.emit(building_entity_id, &"exhausted")
+		_emit_feedback(owner_id, "Repairs on %s halted." % building_name, true)
+		return
+	repair_completed.emit(building_entity_id)
+	_emit_feedback(owner_id, "%s repaired." % building_name, false)
 
 
 # --- Simulation ticks -------------------------------------------------------
@@ -5472,6 +6238,7 @@ func _tick_upgrades(delta: float) -> void:
 		var target_stats: Dictionary = _resolve_building_stats_for(building.owner_player_id, target)
 		if not building.complete_upgrade(target_stats):
 			continue
+		_upgrade_paid_costs.erase(building.entity_id)
 		# A breached wall that converts into a fresh gate/tower/next tier is
 		# repaired to full health, so clear its breach marker.
 		if _wall_breach_states.has(building.entity_id):
@@ -5694,6 +6461,7 @@ func _tick_units(delta: float) -> void:
 			task == SkirmishUnitEntity.TASK_GATHER
 			or task == SkirmishUnitEntity.TASK_DELIVER
 			or task == SkirmishUnitEntity.TASK_BUILD
+			or task == SkirmishUnitEntity.TASK_REPAIR
 		):
 			_worker_service.tick_worker(unit, task_delta)
 			continue
@@ -8449,6 +9217,7 @@ func _on_unit_died(unit: SkirmishUnitEntity) -> void:
 	_blocked_attack_time.erase(unit.entity_id)
 	_wall_chain_queues.erase(unit.entity_id)
 	_ship_passengers.erase(unit.entity_id)
+	_detach_worker_from_repairs(unit.entity_id, &"worker_died")
 	_combat_resolver.remove_unit(unit.entity_id)
 	_drop_carried_sheep(unit)
 	if _conversion_service != null:
@@ -8497,6 +9266,9 @@ func _on_building_died(building: BuildingEntity) -> void:
 	_gate_states.erase(building.entity_id)
 	_gate_progress.erase(building.entity_id)
 	_clear_attackers_of(building.entity_id)
+	_stop_repair_crew_of(building.entity_id, true)
+	_building_placement_costs.erase(building.entity_id)
+	_upgrade_paid_costs.erase(building.entity_id)
 	_production_service.clear(building.entity_id)
 	_on_garrison_host_destroyed(building.entity_id)
 	if _rally_points.has(building.entity_id):
@@ -8536,6 +9308,8 @@ func _clear_builders_of(building_entity_id: int) -> void:
 func _consume_worker_for_drill(worker: SkirmishUnitEntity) -> void:
 	# No death event: the Worker leaves the roster alive to become a soldier.
 	_clear_auto_attack(worker.entity_id)
+	_wall_chain_queues.erase(worker.entity_id)
+	_detach_worker_from_repairs(worker.entity_id, &"worker_consumed")
 	_blocked_attack_time.erase(worker.entity_id)
 	_combat_resolver.remove_unit(worker.entity_id)
 	if _conversion_service != null:
@@ -8561,6 +9335,8 @@ func _upgrade_error_message(reason: StringName, target_id: StringName = &"") -> 
 			return "That building is still under construction."
 		&"already_upgrading":
 			return "That building is already upgrading."
+		&"repair_in_progress":
+			return "That building is being repaired."
 		&"no_upgrade":
 			return "That building cannot be upgraded."
 		&"age_locked":

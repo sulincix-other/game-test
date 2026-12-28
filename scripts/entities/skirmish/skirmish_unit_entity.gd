@@ -12,6 +12,7 @@ const TASK_MOVE: StringName = &"move"
 const TASK_GATHER: StringName = &"gather"
 const TASK_DELIVER: StringName = &"deliver"
 const TASK_BUILD: StringName = &"build"
+const TASK_REPAIR: StringName = &"repair"
 const TASK_ATTACK: StringName = &"attack"
 const TASK_CARRY: StringName = &"carry"
 
@@ -580,6 +581,18 @@ func order_deliver(node_entity_id: int, dropoff_entity_id: int) -> void:
 func order_build(building_entity_id: int) -> void:
 	reset_harvest_buffer()
 	_task = TASK_BUILD
+	_move_via.clear()
+	_task_target_id = building_entity_id
+	_gather_node_id = 0
+	_gather_phase = &""
+	_dropoff_id = 0
+	_is_moving = true
+
+
+## Walks this worker to a damaged own constructed building and repairs it.
+func order_repair(building_entity_id: int) -> void:
+	reset_harvest_buffer()
+	_task = TASK_REPAIR
 	_move_via.clear()
 	_task_target_id = building_entity_id
 	_gather_node_id = 0

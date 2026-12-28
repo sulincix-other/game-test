@@ -162,6 +162,31 @@ static func build_upgrade_building(building_entity_id: int, target_id: StringNam
 	return {"action": &"upgrade_building", "params": params}
 
 
+static func build_cancel_construction(building_entity_id: int) -> Dictionary:
+	return {"action": &"cancel_construction", "params": {"building_entity_id": building_entity_id}}
+
+
+static func build_cancel_production(building_entity_id: int, index: int = -1) -> Dictionary:
+	var params: Dictionary = {"building_entity_id": building_entity_id}
+	if index >= 0:
+		params["index"] = index
+	return {"action": &"cancel_production", "params": params}
+
+
+static func build_cancel_research(tech_id: StringName) -> Dictionary:
+	return {"action": &"cancel_research", "params": {"tech_id": tech_id}}
+
+
+static func build_cancel_upgrade(building_entity_id: int) -> Dictionary:
+	return {"action": &"cancel_upgrade", "params": {"building_entity_id": building_entity_id}}
+
+
+static func build_repair(worker_ids: Array, building_entity_id: int) -> Dictionary:
+	return {"action": &"repair", "params": {
+		"worker_ids": _ids(worker_ids), "building_entity_id": building_entity_id,
+	}}
+
+
 static func build_specialize_worker(worker_entity_id: int, specialization_id: StringName) -> Dictionary:
 	return {"action": &"specialize_worker", "params": {
 		"worker_entity_id": worker_entity_id, "specialization_id": specialization_id,

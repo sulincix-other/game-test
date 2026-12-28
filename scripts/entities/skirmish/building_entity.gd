@@ -27,6 +27,7 @@ var owner_player_id: int = 0
 
 var _state: UnitState = null
 var _constructed: bool = false
+var _canceled: bool = false
 var _construction_progress: float = 0.0
 var _upgrading: bool = false
 var _upgrade_progress: float = 0.0
@@ -158,11 +159,30 @@ func _is_valid_stat_number(value: Variant, minimum: float, allow_equal: bool) ->
 
 
 func is_alive() -> bool:
-	return _state != null and _state.is_alive()
+	return _state != null and _state.is_alive() and not _canceled
+
+
+## True once the owning player canceled this construction site. Canceled sites
+## are immediately removed from the world and report not alive so stale
+## references cannot complete, upgrade or refund again.
+func is_canceled() -> bool:
+	return _canceled
+
+
+## Marks this site canceled and clears selection/upgrade state. Called by the
+## authoritative world after the single refund has been issued.
+func mark_canceled() -> void:
+	if _canceled:
+		return
+	_canceled = true
+	_selected = false
+	if _selection_indicator != null and is_instance_valid(_selection_indicator):
+		_selection_indicator.visible = false
+	cancel_upgrade()
 
 
 func is_constructed() -> bool:
-	return _constructed
+	return _constructed and not _canceled
 
 
 func get_construction_progress() -> float:
