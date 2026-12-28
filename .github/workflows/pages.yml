@@ -116,7 +116,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Detect GitHub Pages enablement and token capability
+      - name: Detect GitHub Pages enablement/source and token capability
         id: detect
         shell: bash
         env:
@@ -128,56 +128,86 @@ jobs:
           echo "Pages API GET status: $code"
           cat /tmp/pages_site.json || true
           echo
+          build_type=""
+          source_branch=""
+          source_path=""
           if [ "$code" = "200" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "api_ok=true" >> "$GITHUB_OUTPUT"
-          elif [ -n "${PAGES_TOKEN:-}" ]; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "api_ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "api_ok=false" >> "$GITHUB_OUTPUT"
+            build_type="$(python3 -c 'import json; print(json.load(open("/tmp/pages_site.json")).get("build_type", ""))' 2>/dev/null || true)"
+            source_branch="$(python3 -c 'import json; d=json.load(open("/tmp/pages_site.json")); print((d.get("source") or {}).get("branch", ""))' 2>/dev/null || true)"
+            source_path="$(python3 -c 'import json; d=json.load(open("/tmp/pages_site.json")); print((d.get("source") or {}).get("path", ""))' 2>/dev/null || true)"
+            echo "Pages build_type=${build_type} source=${source_branch}:${source_path}"
           fi
+          deploy_pages="false"
+          needs_token_switch="false"
+          if [ "$build_type" = "workflow" ]; then
+            deploy_pages="true"
+          elif [ -n "${PAGES_TOKEN:-}" ]; then
+            needs_token_switch="true"
+          fi
+          {
+            echo "deploy_pages=$deploy_pages"
+            echo "needs_token_switch=$needs_token_switch"
+            echo "build_type=$build_type"
+            echo "source_branch=$source_branch"
+            echo "source_path=$source_path"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Enable GitHub Pages using PAGES_TOKEN secret (PAT/App with pages+admin scope)
-        if: steps.detect.outputs.enabled == 'false' && steps.detect.outputs.api_ok == 'true'
+      - name: Enable or switch GitHub Pages to GitHub Actions using PAGES_TOKEN
+        if: steps.detect.outputs.needs_token_switch == 'true'
         shell: bash
         env:
           PAGES_TOKEN: ${{ secrets.PAGES_TOKEN }}
+          BUILD_TYPE: ${{ steps.detect.outputs.build_type }}
         run: |
           set -euo pipefail
-          code="$(curl -s -o /tmp/pages_enable.json -w '%{http_code}' -X POST \
-            -H "Authorization: Bearer ${PAGES_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages" \
-            -d '{"build_type":"workflow"}')"
-          echo "Pages API POST status: $code"
-          cat /tmp/pages_enable.json || true
-          echo
-          if [ "$code" != "201" ] && [ "$code" != "409" ]; then
-            echo "::error::Could not enable GitHub Pages with PAGES_TOKEN (HTTP ${code})."
-            exit 1
+          if [ "$BUILD_TYPE" = "legacy" ]; then
+            code="$(curl -s -o /tmp/pages_enable.json -w '%{http_code}' -X PUT \
+              -H "Authorization: Bearer ${PAGES_TOKEN}" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages" -d '{"build_type":"workflow"}')"
+            echo "Pages API PUT status: $code"
+            cat /tmp/pages_enable.json || true
+            echo
+            if [ "$code" != "200" ] && [ "$code" != "204" ]; then
+              echo "::error::Could not switch GitHub Pages to Actions workflow build_type with PAGES_TOKEN (HTTP ${code})."
+              exit 1
+            fi
+          else
+            code="$(curl -s -o /tmp/pages_enable.json -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer ${PAGES_TOKEN}" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages" -d '{"build_type":"workflow"}')"
+            echo "Pages API POST status: $code"
+            cat /tmp/pages_enable.json || true
+            echo
+            if [ "$code" != "201" ] && [ "$code" != "409" ]; then
+              echo "::error::Could not enable GitHub Pages with PAGES_TOKEN (HTTP ${code})."
+              exit 1
+            fi
           fi
 
       - name: Configure GitHub Pages
-        if: steps.detect.outputs.enabled == 'true' || steps.detect.outputs.api_ok == 'true'
+        if: steps.detect.outputs.deploy_pages == 'true' || steps.detect.outputs.needs_token_switch == 'true'
         uses: actions/configure-pages@v5
         with:
           token: ${{ secrets.PAGES_TOKEN || github.token }}
 
       - name: Deploy to GitHub Pages
         id: deployment
-        if: steps.detect.outputs.enabled == 'true' || steps.detect.outputs.api_ok == 'true'
+        if: steps.detect.outputs.deploy_pages == 'true' || steps.detect.outputs.needs_token_switch == 'true'
         uses: actions/deploy-pages@v4
 
-      - name: Pages disabled — owner action notice
-        if: steps.detect.outputs.api_ok == 'false'
+      - name: Branch-based / Pages disabled notice (gh-pages fallback serves the build)
+        if: steps.detect.outputs.deploy_pages != 'true' && steps.detect.outputs.needs_token_switch != 'true'
         shell: bash
         run: |
-          echo "::warning::GitHub Pages is not enabled for ${GITHUB_REPOSITORY} yet. Enable Settings -> Pages -> Build and deployment -> Source: GitHub Actions, or add a PAGES_TOKEN repository secret (PAT/App with Pages+Administration write). The fresh WebGL build is still published to the gh-pages branch by the publish-gh-pages job; switching Pages Source to 'Deploy from a branch: gh-pages /(root)' serves it immediately."
+          branch="${{ steps.detect.outputs.source_branch }}"
+          if [ "$branch" = "gh-pages" ]; then
+            echo "GitHub Pages is enabled in legacy 'Deploy from a branch' mode (source: gh-pages). The publish-gh-pages job updates that branch, so https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/ serves the fresh WebGL build without requiring a Pages API switch."
+          else
+            echo "::warning::GitHub Pages is not enabled for ${GITHUB_REPOSITORY} with GitHub Actions source. Enable Settings -> Pages -> Source: GitHub Actions, or add a PAGES_TOKEN repository secret (PAT/App with Pages+Administration write). The fresh WebGL build is still published to the gh-pages branch by publish-gh-pages; switching Pages Source to 'Deploy from a branch: gh-pages /(root)' serves it immediately."
+          fi
 
   publish-gh-pages:
-    name: Publish WebGL to gh-pages branch (fallback / branch-based Pages source)
+    name: Publish WebGL to gh-pages branch (github.io branch source / fallback)
     needs: build-web
     runs-on: ubuntu-latest
     permissions:
@@ -205,7 +235,8 @@ jobs:
           git add -A
           if git diff --cached --quiet; then
             echo "No WebGL changes to publish."
-            exit 0
+          else
+            git commit -q -m "Deploy WebGL build ${GITHUB_SHA}"
+            git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/gh-pages
           fi
-          git commit -q -m "Deploy WebGL build ${GITHUB_SHA}"
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/gh-pages
+          echo "WebGL GitHub Pages URL: https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
