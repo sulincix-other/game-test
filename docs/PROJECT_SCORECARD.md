@@ -1,9 +1,37 @@
-# Bannerfall — Project Readiness Scorecard (28-category detailed rubric)
+# Bannerfall — Project Readiness Scorecard (40-category detailed rubric)
 
 > Rolling lead evaluation. User standing rules: “Her iş bitimi oyunu derecelendirip yeni
 > yapılması gerekenler listesi çıkart.” · “Skorların hepsini 100 yapmaya çalış. en zayıf
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et.” · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
+
+## Revision 56 — 40-category rubric expansion & re-evaluation (2026-12-30 23:30)
+
+- **User request:** “40 tane kategori belirle ve tekrar değerlendir.” The rubric is expanded from
+  28 to **40 weighted categories** (weights sum 100) with finer, non-overlapping criteria; every
+  category was re-scored honestly against repository evidence and screenshots through `3139760`.
+- **Why the headline moved from 90.4 (28 categories) to 89.7 (40 categories):** this is **not a
+  regression**. Broad categories previously bundled unimplemented disciplines (repair/cancel/refund,
+  multiplayer soak compatibility, dedicated ops/observability, security privacy/auth, map navigation
+  and world environments split, hero action vs hero RPG, production vs fortification, feedback vs
+  audio/VFX). Splitting them exposes real gaps — especially #5 repair/cancel/refund 68, #28
+  multiplayer soak 75, #16 AI tactics/difficulty 80, #23 network state parity 80, #27 privacy/auth 80,
+  #7 fresh roster balance 82, #38 monolith architecture 82, #14 naval playability 83, #26 ops 84 and
+  #10 stances/morale 84. Every verified capability remains credited.
+- **Evidence base:** commits through `3139760` (PERF-4X `3ef4561`, visual fix `9b09161`/`a24730f`,
+  command layer `c63b690`, lobby `8f31fac`, security `f7261f6`, release `8b24493`, AI recovery
+  `8bf158a`, map/perf waves, economy/tiers/garrison/transport/hero RPG) plus the 39-shot post-fix
+  capture `/tmp/opencode/final_visual_capture/REPORT.md` and the earlier audit shots.
+- **Not yet credited (in flight):** NET-PARITY (snapshot cargo/production/garrison/passive/queue/
+  alerts/relic fields + HUD parity), BALANCE-LOOP-4X (fresh 4x/69-unit balance run/report), and
+  VISUAL-REGRESSION-FIX (hidden tutorial input guard / pause D-pad, map-card clipping, tier bands).
+  Their verified commits will raise #23/#7/#16/#32 etc. in a later revision.
+- **New split highlights:** #5 Repair/cancel/refund (68) separates missing repair/cancel-once-refund
+  from construction/production scores; #28 soak/compatibility (75) separates broad E2E tests from
+  8-seat/lag/hosted-CI coverage; #37 performance (94) keeps PERF-4X PASS rows while recording the 8p
+  max 1.2 ms overrun, large-pocket cap and prewarm limits; #20/#29/#30 split environment, art/models
+  and VFX/feedback; #33/#34/#35/#36 split onboarding, controls, audio and accessibility.
+
 
 ## Revision 55 — PERF-4X landed (2026-12-30 22:00)
 
@@ -128,216 +156,347 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **90.4 / 100** (Rev 55).
+  material known limitation. Current total: **89.7 / 100** (Rev 56; 40 categories).
 
-## Score at Rev 55 — 28 categories (weight sum 100, weighted total 90.4)
+## Score at Rev 56 — 40 categories (weight sum 100, weighted total 89.7)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|
-| 1 | Core economy & gathering | 5 | 89 | 4.45 | 4 resources + iron/mana, finite trees/single gold/stone/berry/sheep/deer/boar/fish, 7 worker specs, drop-off, carry, idle button, worker counts/rates, nation wood/food Worker costs, gather-after-collision fix verified. Gap: worker repair, cancel construction/training with refund-once, depleted-node auto-retarget + idle alert, full worker task cancel UX. |  |  Rev 37: Trader gold-mining bonus removed, farm/mill field-aura economy + passive breakdown + HUD tooltip/AI integration `133b6b1`; repair/cancel/refund/depletion retarget remain. |  Rev 48: starter sheep near-band restored to 4.93–8.20m from spawn so nations auto-claim 3 sheep at match start under CLAIM_RADIUS 9 (`2bdaff0`). |
-| 2 | Trade, passive income & livestock | 3 | 96 | 2.88 | Trader only deposits at own Market/Bazaar, half of wood/stone/food converted to gold +15% bonus, gold 1:1; farm 0.35/s, mill 0.6/s, fields, fish shoals + fishing boats, owned sheep move + slaughter/carry split, wild deer/boar AI; tests pass. Gap: trade route/price UI, automatic farm reseed, livestock pen/follow QoL, fish depletion/regrowth rules shown in inspect. |  |  Rev 37: every passive source conditioned — farm/mill 8m Field aura 0→0 / 1→base / +50% per extra cap 4 (farm 0.35–0.875, mill 0.6–1.5), Market/Bazaar/Caravanserai need Trader or Cog, Cog needs hub, Shipyard needs Fishing Boat, territory owned+not contested, Sunstone/Mana only living hero; breakdown + HUD/inspect/help + AI field/trade network `133b6b1`. |
-| 3 | Construction, production & population | 5 | 96 | 4.80 | 1.1m tile grid + whole-tile footprints, OBB collision + unit push-out, rotated walls + 4 timed gates, multi-option upgrades, queue/rally/house pop, spawn-ring fix, prerequisites/ages verified. Gap: cancel building/queue with atomic refund, repair, builder assignment UI, gate manual hold/open controls. |  |  Rev 34: 1×1 tile walls/gates + 17-tile seamless world placement (no skipped holes; contiguous prefix stop-at-first-invalid) + fitted models/scaled data verified `a6baa8f`; cancel/refund/repair remaining. |  Rev 39: Barracks/Archery Range/Stable 3-tier families (Veteran Feudal / Elite Castle, 46 buildings), per-instance Tier I→II→III upgrades with HP/cost/time/vision + tier banner, family-aware research/age/tech hosts and Inspect tier path/unlocks `39fbaf1`; cancel/refund/repair remain. |
-| 4 | Military balance & unit roster | 3 | 80 | 2.40 | 68 units with AoE2-inspired data (costs/hp/damage/armor/tags), damage matrix/counters/tags, 0 composite outliers in last agent balance check, data-driven tests. Gap: post-COMBAT/post-map balance loop was interrupted and not rerun; Castle timing + match-end target in last known run 4/5; unit niches and upgrade parity need fresh measured evidence. |  |  Rev 39: tier gating ensures strong units require appropriate production tier + age (full 3-line training matrix verified `58f47d3`/`39fbaf1`); balance loop refresh pending. |
-| 5 | Combat mechanics & abilities | 5 | 89 | 4.45 | Server-authoritative damage pipeline, armor types/tag bonuses, opt-in morale/rout, siege-only stone walls + breach thresholds, towers, naval, priest conversion, healing, amphibious landing/transport API, counter hints, determinism. Gap: formations/tactics modifiers, standalone active AbilityService, ship boarding UI, morale AI awareness, combat event coverage audit. |  |  Rev 36: troop transport ship live with dynamic capacity 5→8→12 + siege-weapon cargo exclusion + right-click embark/land verified (`a4c90e5`). |  Rev 38: raid garrison alarm — workers inside TC/tower effective aura shelter in TC/defensive towers, capacity/eligibility, 3s damage memory/5s calm auto-return resuming tasks, preserved health/cargo/spec (`a9e2142`); formations/ability service remain. |
-| 6 | Hero action & combat feel | 4 | 90 | 3.60 | Third-person hero camera, ballistic exact-crosshair arrows with arc/range clamp/reticle marker, hit/miss FX, 7 hero skills (warhorse/mend/retinue/4 nation skills), paid TC recall, horse gait animation, hero HUD/skill bar, VFX. Gap: mounted model mesh swap, aimed ground-target skills, hero cooldown/mana replication for network HUD, hero combat SFX depth. | Rev 33: hero XP/levels/stat growth/relic power growth live (`01f3f34`). |
-| 7 | Hero RPG progression & relics | 3 | 85 | 2.55 | Nation heroes, skills and recall exist, but there is **no XP/level progression**, no live relic pickup/equip/effect loop in skirmish, no level/XP HUD or relic inventory, and no tests for hero growth. `AbilityService`/`HeroRpgService` were planned but never wired. **Lowest category — start here.** Rev 33: XP/levels 1–10 + live 8 relic effects/pickup/drop/AI + FLAG_HERO_RPG snapshot/events + HUD/Inspect pages verified `01f3f34`; multi-relic snapshot/3D pickup markers/morale aura wire pending. | Rev 33: XP/levels 1–10 + 8 live relic effects/pickup/drop/AI + FLAG_HERO_RPG snapshot/events + HUD/Inspect pages verified (`01f3f34`); multi-relic snapshot/3D pickup markers/morale aura wire pending. |
-| 8 | AI opponent quality | 5 | 86 | 4.30 | Intent-only AI, 5 profiles, ages reachable, hero defensive opening, nation-aware Worker affordability, build/train/research/attack plans. Gap: difficulty/profile selection in setup persisted to MatchSetupState, counter-composition production, defense/retreat/repair/cancel, field/farm use, capture-site contest, naval maps crossing policy, fresh balance evidence. |  |  Rev 37: AI builds Fields inside Farm/Mill 8m aura and keeps Trader/Cog trade network under passive conditions `133b6b1`; difficulty/counter/site/naval gaps remain. |  Rev 39: AI upgrades Barracks/Archery/Stable to Veteran/Elite by age/affordability and trains unlocked tier strong units, family-aware building counts/production/hero defense `39fbaf1`; difficulty/counter/site/naval gaps remain. |  Rev 49: AI-RECOVERY `8bf158a` — build/economy plan aligned with Field aura/tiers/trade (Resource Camp→Barracks→Blacksmith→Farm→Field→Market→Archery→Stable→Workshop→Dock), age-save spending preserving only depleted resources, worker split/specialization/disciplined drill, 5-unit army waves with TC-too-tough detection/engaged assault; probe Feudal ~200–250s, Barracks ~100–125s, drill ~140–150s, Castle ~600s, 1–4 researches, attacks/destroys idle TC; 3 deferred AI tests + tier/roster/wave/hero/naval/cog targeted PASS; remaining difficulty/counter/site-contest/naval crossing + normal-720s Imperial/Market guarantee. |
-| 9 | Objectives, territory & match flow | 3 | 87 | 2.61 | Unlimited matches (no time-limit victory/countdown, legacy limits coerced to 0), score-target victory + tie sudden death, 3 territory sites with contested/decay/trickle, surrender (`request_resign`) + result stats (`get_match_resources_gathered`), rematch, shared result panel. Gap: full result stat coverage (trained/lost/buildings/heroes) in live network end screen, match-start countdown option, post-match score timeline. Rev 33: capture sites spread far apart (min max(0.40×short edge,28m); duel 67–71m, huge 168m) + Claim Spire landmark visual local/network `1059a17`/`01f3f34`; full live result stats pending. | Rev 33: capture sites spread far apart (min max(0.40×short edge,28m); duel 67–71m, huge 168m) + Claim Spire landmark visual local/network (`1059a17`/`01f3f34`). |
-| 10 | Multiplayer networking & authority | 5 | 88 | 4.40 | Per-viewer fog/interest filtering (hidden enemies absent from bytes), compact chunked wire ≤1064 B (keyframes 516–924 B, delta 232–236 B), delta/ack/keyframe/resync, 28-action strict command allowlist + rate limit, context restore, multi-human forfeit broadcast, map_type_id. Gap: command coverage for cancel/repair/manual deliver, snapshot hero cooldown/mana + full queue/rally/field state, adaptive interest radius, protocol fuzz/soak tests. |  |  Rev 52: network codec/executor/intents/input/glue 29→33 actions (`attack_move`, `patrol`, `cancel_queued_order`, `clear_order_queue`; formation/queued/index validation); under-attack wire event/queue snapshot still pending. |
-| 11 | Networked match experience & shared HUD | 5 | 80 | 4.00 | Network match uses the **identical single-player `SkirmishHud`** + shared Pause/Settings/Inspect/Help/MatchResultPanel/chat; parity test (scene/script/layout/rects 1600×900+1280×720); mirror interpolation, input intents, lobby handoff, 2-client E2E (59+51 checks). Gap: snapshot lacks hero skill cooldown/mana, mid-join research history, full production queue/rally/field state; no local prediction or fog shader; map prewarm hitches lobby ~3s; mounted mesh not swapped; 8-seat human E2E not run. |  |
-| 12 | Lobby, room browser & session UX | 3 | 88 | 2.64 | 8-slot lobby UI, host map size/seed/teams/nations/AI/age/fog/territory settings, ready/chat/start/leave, server browser, map prewarm cache, reconnect overlay, match clock removed. Gap: quick-match/filter, map_type & rules discoverability audit, kick/host transfer UX, lobby error/empty states polish, 1280×720 full lobby audit. |  |  Rev 54: LOBBY-UX `8f31fac` — browser text search (room/id/players/mode/status, AND terms) + mode filter (All/Joinable/Skirmish/Duel) + live counts + Clear, Quick Match plan (open waiting skirmish lobby > joinable duel > create skirmish room), distinct empty/connecting/no-room/no-filter-match states; lobby map-type detail line, ready/rematch/cancel/start labels+tooltips, first-focus skips disabled buttons, Gamepad/text-size hooks on browser; verified real 1280×720 layout fit (footer/8 seats/chat/map preview). Residual: host kick/transfer requires server RPC/registry policy; live match-to-lobby rematch return pending; screen-reader/full E2E manual pending. |
-| 13 | Dedicated server & multiplayer ops | 3 | 90 | 2.70 | Headless multi-room server, duel + skirmish rooms, reconnect/resume, AI takeover, chat relay, rate limits, room registry, export preset + real smoke PASS after `queue_free` fix. Gap: admin/kick/metrics/observability, graceful shutdown drain tests, log rotation/privacy audit, headless hosting docs refresh. |  |  Rev 53: SECURITY-HARDEN `f7261f6` — unreliable skirmish-ack rate limit 60/s per peer with connect/disconnect/stop reset, readiness-file atomic write split (`dedicated_server_readiness.gd`, server 995 lines); remaining admin/metrics/log rotation/hosting docs. |
-| 14 | Security, validation & anti-cheat | 3 | 88 | 2.64 | Server authority everywhere, command intent model, strict codec rejects forged ids/non-finite/>limits, per-peer rate limits, bridge sanitizer allowlists, payload/MTU bounds, auth-less LAN-appropriate model documented. Gap: negative fuzz corpus for wire/snapshot/settings/chat, rate-limit category matrix tests, expanded command allowlist coverage, explicit threat model doc. |  |  Rev 53: SECURITY-HARDEN `f7261f6` — `docs/SECURITY_THREAT_MODEL.md` + deterministic `test_security_fuzz` 8/8 (malformed/oversize/non-finite/control/bidi/settings/chat/rate matrices); hardening fixes: CommandRateLimiter category cap 256 keys + category APIs, canonical strict SkirmishSnapshot parse, wire payload cap + ASCII/control-safe text decode, bridge sanitizer NaN/huge/conflict/state-whitelist, raw chat 256 cap, C1/bidi scrub across names/chat/tags/pause/config/reconnect, transport guard room-state bounds, DuelNetworkBridge snapshot validation, ready_file cap. Residual: no auth/encryption/admin/kick/IP limits (LAN/firewall model), 33-action command-codec negative fuzz follow-up, reconnect token hardening, long soak. |
-| 15 | Content breadth & faction identity | 4 | 99 | 3.96 | 68 units, 40 buildings (4 gates), 4 ages, 20 techs, 4 nations with unique units/buildings/heroes/passives, 7 heroes, 16 abilities, 8 relics (data), 5 AI profiles, 9 weather, 5 events, 5 map archetypes, 5 sizes, 3 sites, 125 models, validator 197 `.tres`. Gap: relics not live (see #7), additional map archetypes planned, some unique units/buildings underused by AI/network. Rev 33: 8 relics now live mechanics/pickups/network; transport ship + new map archetypes landing pending. | Rev 33: 8 relic definitions now live mechanics/pickups/network (`01f3f34`); transport ship + new map archetypes pending. |  Rev 34: 69th unit transport ship + 2 transport techs + 126 models data/model slice `e05dea5` (world cargo pending). |  Rev 36: 69th unit Troop Transport fully wired world/UI + 22 techs + model; 126 models (`a4c90e5`). |  Rev 39: 46 buildings incl 6 tier variants, 69 units, 22 techs, 206 tres; 126 models (`39fbaf1`). |
-| 16 | Map generation & environments | 4 | 99 | 3.96 | Deterministic 5 archetypes × 5 presets, full-ground playable==ground, 1.1m tile trees/wood stacks, single high-value gold/stone, fish shoals all water, 4-quadrant coverage, mirrored snow-capped mountains + walkable hills across all maps, tiered clearances, preview metadata, 200-map probe valid. Gap: sea/island AI crossing playability proof, more archetypes, nav/perf cost of mountain heavy maps, preview metadata heavy suite speed. |  |  Rev 40: MAP-ISLAND-EXPAND `7177bc9` — all presets 4× area (duel/Test Valley 144×132 default, four 180×164, six 220×200, eight 272×248, huge 352×324), size-based large islands independent of player count (Sea 2/4/6/8/9 islands r30-40m + huge central; Island 1/2/3/4/5 main r45-90m + satellites), enforced open-space thresholds (spawn clearing ≥8m/open≥0.80/≥30 slots, land/island open+buildable+combat circle), 2× tree/fish/water/mountain scaling, neutral island resources; map tests + validator/hygiene PASS; new map archetypes/configurable base follow-up running. |  Rev 44: configurable MapArchetypeConfig .tres base + 5→10 map archetypes (Mainland, Ponds, Island, Sea, Oasis, Highlands, River Delta, Twin Lakes, Badlands, Marshlands) `50faec0`; 3D picker auto-renders 10; 2 island edge bugs follow-up; sea/island AI crossing still unverified. |  Rev 48: snow-cap peak contract fix island/eight 5.37→6.57m + 10×5 compact probe 0 fails `2bdaff0`; only sea/island AI crossing playability remains. |
-| 17 | Visual quality & art direction | 5 | 98 | 4.90 | Coherent low-poly golden-hour identity, procedural primitives, AoE2-scale trees/buildings, snow peaks/hills, terrain/water/foam/reeds, night/fog explored veil, 40 distinct buildings incl gates, unit variation, construction staging, building ambient animation, worker/deer/boar/horse gait, VFX, pure-black map edge. Gap: mounted model swap, weather/event VFX coverage, final unified re-shoot after latest terrain/HUD waves, some distant prop density. Rev 33: 3D golden-hour map diorama + Claim Spire landmark/site rings + fitted 1.1m wall/gate models `1059a17`/`01f3f34`; mounted mesh swap/weather VFX/reshoot pending. | Rev 33: 3D golden-hour map diorama + Claim Spire landmark/site rings + fitted 1.1m wall/gate models (`1059a17`/`01f3f34`). |  Rev 40: larger 144–352m golden-hour maps + large open settlement islands/sea channels + neutral island scenery verified `7177bc9`; weather/event VFX/mounted mesh/final reshoot remain. |  Rev 45: colorblind-safe team palette + shape emblems/flags, double/dashed selection rings, build-ghost hatch + ✓/✕, minimap/objective shapes `a405e08`; weather VFX/mounted mesh/final reshoot remain. |
-| 18 | UI visual design & readability | 3 | 99 | 2.97 | Unified single/multiplayer HUD, gold-slate theme, resource column, minimap terrain/objectives, command menu with 3D thumbnails, selection/hero cards, contextual health bars, territory panel, full-screen inspect, Help overlay, result panel, no ellipsis/Turkish chars, 1600×900+1280×720 shots. Gap: result panel rows without live data show “—”, contrast audit across all overlays/text sizes, empty/disabled state consistency. Rev 33: real 3D bird's-eye map picker diorama (cards/hero, reduced motion) `1059a17`; character inspect enrich + contrast audit pending. | Rev 33: real 3D bird's-eye map picker diorama (cards/hero, reduced motion) (`1059a17`); character inspect enrich pending. |  Rev 35: enriched character/hero inspect pages with action tile chips, ranked counter sections and upgrade guidance (`63d9e9f`). |  Rev 37: resource tooltip passive breakdown lines + inspect building/farm-mill scaling table + relic conditions `133b6b1`. |  Rev 38: Garrison tab/tile Call-Dismiss Workers + live status line + selection-only aura rings (hidden unless own host selected) (`a9e2142`). |  Rev 39: Inspect building tier header/path/next-tier cost-time/unlocks/family research (`InspectBuildingTierInfo`) `39fbaf1`. |  Rev 42: distinct HUD glyphs added for 6 tier buildings + 4 gates (no generic fallback) `788347f`. |  Rev 43: guided tutorial panel (compact card/chip/completion card, responsive 1600×900+1280×720) added in SkirmishMatch without altering shared HUD/network `ce06a8e`. |
-| 19 | Menu usability & conventionality | 3 | 92 | 2.76 | Main menu Skirmish + Multiplayer buttons, Nation Select/Game Setup/Map Select, 8-slot lobby, server browser, pause/settings/help, keyboard focus/Tab order/blocking, standard RTS controls, 1..5 groups/idle/all-army. Gap: visible hotkey labels on buttons/tooltips audit, Esc/Back consistency across every screen, one-click rematch already present locally but lobby rematch return path not live-peer, menu UX measurement report. |  |  Rev 44: map select 10 cards with real 3D diorama per map, scroll/grid updated `50faec0`. |  Rev 45: gamepad D-pad/A/B navigation + focusable controls + controller hint bar + rematch auto-focus + text-size live refresh across menus/overlays/lobby `a405e08`; in-match gamepad commands/virtual keyboard remain. |  Rev 54: LOBBY-UX `8f31fac` — main menu button tooltips, browser `Back to Menu (Esc)`/`Refresh (F5)`/Enter submission/Esc focus release and level navigation, lobby `Esc` seed focus release then leave, tooltips/disabled-reason labels; 1280×720 lobby/browser proof; click-count/quick-match reduces join steps. |
-| 20 | Onboarding & help | 2 | 94 | 1.88 | Data-driven Help Codex + search + live InputMap, first-match hint cards, full-screen inspect pages for every tile/card, selection explanations, contextual rejection feedback, unlimited-match/game-mode copy. Gap: guided interactive tutorial/first-match objectives, multiplayer-specific onboarding, progressive hints tied to player state, help coverage test sweep over every section. |  |  Rev 35: inspect now teaches available actions/tiles, how to obtain/train, counters and upgrade paths for every unit/hero (`63d9e9f`). |  Rev 37: Help Codex Passive income conditions card + inspect condition explanations `133b6b1`. |  Rev 39: Inspect explains next tier requirements/unlocks and family tech progression `39fbaf1`. |  Rev 43: interactive guided first-match tutorial (10 option-adaptive state-driven steps select Worker→gather 20 wood→House→Barracks→Feudal→Veteran tier→train military→hero skill→capture site→win; hide/skip/reopen/persistence, no rewards/balance impact) `ce06a8e`. |
-| 21 | Audio & music quality | 2 | 92 | 1.84 | Procedural menu/calm/combat music with crossfade, victory/defeat/age/research stings, wind/birds/water/fire ambience, 32 SFX cues, master/music/SFX buses + live sliders/mute, pause duck lifecycle, menu music. Gap: no measured listening/clipping/loop-seam verification, positional audio for combat/buildings, missing cue audit vs all events, network match audio parity check. | Rev 32: measured PCM integrity PASS (peak 0.70, 0 clipped, loop seams fixed), 43-cue catalog/matrix/rate limits, positional 3D pool, network audio controller, 66 tests PASS (`300b86e`). |
-| 22 | Feedback, cues & notifications | 2 | 90 | 1.80 | Feedback toast + cue glyphs, combat log with enemy visibility filter, world contextual health bars (cap/linger/fog-safe), minimap objective markers, build placement validity/hint, territory contest/capture, onboarding pills, shared network HUD feedback. Gap: under-attack alert cue/minimap ping, rate-limited alert aggregation, sound-VFX notification matrix test, production/research completion audibility in network mode. | Rev 32: event→cue matrix/rate limits/world bridge/auto UI clicks (`300b86e`); under-attack alert/network hit events pending. |  Rev 52: COMMAND-LAYER `c63b690` — rate-limited `under_attack_alert` (player+10m cell, 6s cooldown, hostile-only, building/unit), shared HUD UnderAttackToast, minimap ping (merge/max 8/2.5s fade), under-attack audio cue; local match only (network wire event pending). |
-| 23 | Accessibility & settings | 3 | 88 | 2.64 | 21 persisted keys, key rebinding with conflict/swap/reset, UI scale, text size, colorblind mode, reduced motion, HUD toast duration, tooltip timing, controls list. Gap: accessibility palette/team-shape applied to world entities/selection/validity overlays, text-size coverage for major panels, controller/gamepad navigation, accessible tooltip delay proof, contrast/audit screenshots at 1280×720. |  |  Rev 45: colorblind world cues (team shapes/rings/validity/minimap), gamepad menu navigation/hints, text-size + contrast audit, 22 new tests + screenshots `a405e08`; HUD/server_browser text-size, resource live palette refresh, in-match gamepad, virtual keyboard remain. |
-| 24 | Controls, camera & input ergonomics | 4 | 93 | 3.72 | RTS camera pan/edge/drag/zoom 60m/rotate Q/E/far 400, click/box/Shift selection, double-click same type, focus, stop, groups/idle/all-army, context cursor, hero GTA controls/ballistic reticle, build ghost/wall drag, network RTS input. Gap: attack-move (`R`), Shift order queue + visible queue strip, patrol command, group formations (line/column/wedge/loose), under-attack minimap ping, command feedback audit. |  |  Rev 36: right-click own ship embark / selected ship shore-dock-ford landing + Cargo X/Y status implemented (`a4c90e5`); attack-move/queue/patrol/formations still pending. |  Rev 38: G hotkey garrison_alarm (rebindable 41 actions) + HUD tile + right-click/selection-only aura visuals verified (`a9e2142`); attack-move/queue/patrol/formations still pending. |  Rev 52: COMMAND-LAYER `c63b690` — attack-move `R` cursor mode (acquire/leash/resume), patrol `P` (new rebindable action 42 managed), Shift order queue + visible OrderQueueStrip (chips/cancel last/clear), formations Line/Column/Wedge/Loose in HUD Orders tab + deterministic slots, `X` clears active+queue, minimap ping; network queue/formation preference via intents (network queue strip hidden). Remaining: network alert/queue display, accessibility rebind audit. |
-| 25 | Performance & scalability | 4 | 95 | 3.80 | Published benchmark baseline; 2-player within budget; map generation deterministic; compact net frames; visibility culling/LOD/MultiMesh. Gap: last baseline showed 4p/8p tick + snapshot budgets FAIL and was not re-measured after COMBAT/AI/mountains/net changes; map generation/prewarm hitches ~3s in lobby; A* pathfinding cost at 100+ units unprofiled; no CI perf regression gate. **Second-lowest category.** Rev 31: route planner/A* 8p grid 6016→0.2ms P95 149ms PASS, 2p tick spike 2136→78ms PASS, compact frame 1018B, map prewarm def cache 5985→3191ms, CI perf gate+bench tests `bbfae8f`; 4p/8p tick world-bound + post-MAP remeasure pending. | Rev 31: route/A* P95 149ms PASS, 2p tick max 78ms PASS, compact frame 1018B, map def cache 5985→3191ms, CI perf gate (`bbfae8f`). |  Rev 41: world PERF follow-up `697de01` — 2p tick 5.8ms / 4p 9.15ms / 8p 22.7ms (all budgets PASS; 8p 169→22.7ms), 8p net keyframe 41ms/delta 43ms PASS, compact 1018B; remaining: map prewarm 3.2s remeasure after MAP archetypes, extended 60-tick AI spike follow-up, live animal behavior ~7ms/8p. |  Rev 46: 4×/10-map remeasure `1622639` shows map load heavy (prewarm 4p cold 9.89s/warm 7.50s; 2p total 6.34s, 4p 9.71s, 8p 27.74s gen 6.79+rebuild 20.95) despite 2p/4p/8p tick + net all PASS on pre-4× baseline; MAP-LOAD-PERF launched to optimize rebuild/generation/prewarm; full 4× world/net re-baseline pending. |  Rev 47: MAP-LOAD-PERF `78809ca` — warm 4p prewarm 7.45→0.051s, cold 9.87→3.31s, 2p total 2.57s, 8p total 27.59→6.75s (gen 1.80/rebuild 4.96), highlands 2.57s; terrain shared grid/direct meshes/prepared scene cache/spatial forest/validator cleanup; remaining cold 4p 3.31s (>2s target), 8p open-space 0.78s, full 4× world/net/scene re-baseline. |  Rev 50: full 4×/10-map clean 8bf158a baseline `f112d35` — world_2p 6.58 / 4p 11.02 / 8p 28.51ms avg PASS (8p P95 31.88<33.3, max 34.57 slight over), route P95 153ms PASS, compact 1018B PASS; regressions: match_scene_2p deterministic 8.14s first-route spike (211k-cell route grid via world blocker callback), 8p net keyframe 54.35/delta 56.01ms >50ms (build_state 31.4 + resource records 17.9), 8p tick headroom tight; PERF-4X fix follow-up queued after COMMAND-LAYER. |  Rev 55: PERF-4X `3ef4561` — clean `c63b690` benchmark: match_scene_2p deterministic route spike 8,143→34.1ms max (avg 32.05→5.10, P95 8.99 PASS 16.67), 8p net keyframe/delta 54.35/56.01→29.73/31.32ms (P95 31.77 PASS 50), world_2p 6.00/6.22, world_4p 10.40/10.84, world_8p 27.84/29.51 avg/P95 PASS (max 34.49 ~1.2ms over 33.3), route P95 163ms PASS 250, compact 1018B PASS, map prewarm 3.30s cold/50ms warm unchanged; RouteBlockMask exact 211k-cell parity, RoutePlanner pocket probe/precomputed grid, shared per-frame interest context preserving bytes/fog; gate passed=true (does not gate scene/net). Residual: world_8p max 1.2ms over, larger disconnected land pockets may still hit expansion cap, route-mask prewarm +65–240ms setup, legacy snapshot diagnostic warning. |
-| 26 | Architecture, code quality & maintainability | 3 | 82 | 2.46 | Typed GDScript conventions, server authority, data-driven `.tres`, content validator, composition services, hygiene suite 4/4, docs per slice. Gap: `skirmish_world.gd` (~8.5k lines) and `skirmish_hud.gd` (~5.1k lines) are grandfathered monoliths, large presenter/test files near 1k limits, mixed legacy/unused code paths, architecture doc stale vs current systems. |  |
-| 27 | Testing, CI & verification discipline | 3 | 87 | 2.61 | Many unit/integration/multiplayer suites, E2E scripts, validator, hygiene, screenshot harnesses; new rule rerun-only-failing test. Gap: several known stale/failing fixtures (`test_auto_attack_world`, `test_skirmish_world`, `test_fog_exploration_world`, `test_skirmish_hud_resource_panel`, `test_skirmish_match`); no automated CI workflow; no single-test method filter; heavy suites time out under 280s; balance report stale; full green suite never demonstrated. Rev 30: single-test filter + GitHub Actions CI/fast gate + stale fixtures fixed (22/23, 17/20 initial), fog/resource-panel verified `cc52d38`; 3 stale map/AI tests + hosted CI run + concurrent 1014-line hygiene blocker pending. | Rev 30: single-test filter + GitHub CI/fast gate + stale fixtures fixed (`cc52d38`); 3 map/AI stale tests + hosted CI run pending. |  Rev 42: FIXTURE-SWEEP fixed all non-map stale fixtures data-driven (roster/ages/ships/naval/drill/field/nation/hero/network codec+wall/garrison action etc.), testing_ci §8 fixed/deferred table `788347f`; deferred map-dependent/AI pacing under follow-up. |  Rev 49: all deferred AI pacing tests + map sheep/peak edge + map-load perf owned suites now PASS; remaining full-suite/AI broader tests not rerun and balance loop pending. |  Rev 52: 5 new command-layer suites (codec 4, strip 2, world 5, UI 3, transport inspect 2) + formation/input/key/mirror/net-sync/garrison updates PASS; stale inspect/menu fixtures fixed (`db784c1`) with failing-method reruns PASS; overflow hygiene on concurrent security file still pending. |  Rev 55: PERF-4X new route/interest tests PASS + route/arrival fixture failures fixed (closed 12-tile wall ring, formation slot tolerance; 3 methods filtered PASS `5277d67`); remaining stale `test_multiplayer_map_generation` narrow sweep decision + final full verification pending. |
-| 28 | Release readiness, docs & packaging | 3 | 88 | 2.64 | Linux client + Windows export + dedicated server presets/scripts, real builds, Linux/server smoke PASS (`RELEASE SMOKE PASSED` after server fix), BuildInfo version stamp, README/credits/ADRs. Gap: Windows runtime smoke not run (no Wine), README/TECHNICAL_DESIGN/NETWORKING/TESTING/GAME_DESIGN contain stale claims (building counts, HUD/network status), no CI release artifact workflow, no installer/code-signing/versioning policy, clean-checkout quickstart not verified, known-limitations list incomplete. Rev 29: truth-reset core docs + RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG, clean-checkout import+boot PASS, SMOKE_REBUILD=0 release smoke PASS `e56ec20`; Windows runtime + release artifacts pending. |  |  Rev 51: RELEASE-READINESS `8b24493` — truth-reset README/GAME_DESIGN/TECHNICAL_DESIGN/NETWORKING/TESTING/CONTRIBUTING to verified 5aa0160 facts; new release workflow (Linux/Windows/server export+checksums+Linux smoke+advisory Windows smoke), `tools/release_manifest.sh`, `docs/RELEASE_ARTIFACTS.md` installer/signing deferral, KNOWN_LIMITATIONS/CHANGELOG policy, 3 new config tests; clean-clone export+checksum+smoke PASS, validator PASSED. Residual: hosted CI + Windows runtime smoke not run, installer/signing deferred. |
-| | **Total** | **100** | | **90.4** | 28 weighted categories (verified weighted sum 90.36). |
+| 1 | Core resource gathering & worker economy | 3 | 90 | 2.70 | 4 resources + iron/mana, finite nodes/regrowth, farm/field, sheep/deer/boar/fish, 7 worker specializations, drop-off/carry, idle-worker cycle, rate readouts, nation wood/food Worker cost mixes, gather-after-collision fix, starter sheep auto-claim band (4.93-8.20 m) and scarcity tests. Gap: depleted-node auto-retarget/idle-worker cancel UX, gather-rate telemetry, fish yield/regrowth feedback. |
+| 2 | Trade, passive income & livestock conditions | 2 | 96 | 1.92 | Passive rules centralized in PassiveIncomeRules: Farm/Mill 8 m Field aura 0/base/+50% per extra cap 4 (max 2.5x), Market/Bazaar/Caravanserai need living Trader/Merchant Cog, Cog needs own hub, Shipyard needs living Fishing Boat, territory trickle owned+alive+uncontested, Sunstone/Mana need living hero; Trader gather x0.80 no gold bonus, +10% passive gold/+15% trade. Live Market inspect (+0.3479 gold/s Active), Gathering tooltip label, Farm/Mill aura rings + counted Field ticks. Gap: farm auto-reseed, overlapping aura style, livestock pen polish. |
+| 3 | Construction placement & fortification building | 3 | 95 | 2.85 | 1.1 m tile grid, whole-tile footprints, OBB collision + push-out, seam-free 1x1 tile walls (17 tiles, stop-at-first-invalid), rotated walls/gates with timed state machine, prerequisites/ages/costs, staged construction, drag ghost per-tile alpha 0.34 + edge outlines + tile/valid/cost hint, gate arch/single pennant visual, wall/gate tests. Gap: cancel/refund/repair (#5), manual gate control, builder assignment/progress UX. |
+| 4 | Production, population & building tiers | 3 | 94 | 2.82 | Queue/rally, population cap + Houses, three production families with 3 tiers each (6 upgrade-only tier defs), in-place family-aware upgrades in world/TechnologyService/AgeService, AI upgrades/trains tier units, HUD Train/Upgrade tabs, tier inspect path/unlocks, tier banner width/gold rank bands (visibility regression fix in progress). Gap: production cancel/refund (#5), network production-queue display pending NET-PARITY, tier visual distinction at RTS zoom partial. |
+| 5 | Repair, cancellation, refunds & queue lifecycle | 2 | 68 | 1.36 | Atomic refunds exist on rejected/failed placement, research and upgrade paths, lost production host pauses without loss, and command-order queue cancel works. Missing: repair buildings/units, cancel active construction/production/age research with refund-once semantics, manual gate control, cancellation UX and tests. This is the weakest discipline. |
+| 6 | Transport & amphibious logistics | 2 | 87 | 1.74 | unit.transport_ship (69th unit), non-siege land cargo base 5 to 8 to 12 (cap 20, immediate upgrade of existing ships), local right-click embark/land, Cargo X/Y header/card + right-click instruction, accurate unarmed/non-siege inspect, transport rules tests, AI Merchant Cog/fishing. Gap: network cargo/capacity parity (pending NET-PARITY), own-unit-to-ship hover cursor hint, sea/island AI crossing unverified, boarding UI partial. |
+| 7 | Unit roster & counter balance | 3 | 82 | 2.46 | 69 units with AoE2-inspired data, damage matrix/counters/tags, 5 AI profiles, data-driven validator and tests; last published unit cost check had 0 composite outliers on 68 units (pre-4x/tier/transport). Fresh 4x/69-unit balance loop is running now; AI counter-composition is not explicit and unique roster usage audit is pending. Score holds at 82 until fresh balance evidence is published. |
+| 8 | Damage, armor, abilities & combat rules | 3 | 91 | 2.73 | Server-authoritative damage pipeline, armor types/tag bonuses, opt-in morale/rout, siege-only stone walls + breach, towers/tower auras, naval combat, priest conversion, healing/Shrine, transport unit rules, hero 7 skills, counter hints/tests. Gap: morale AI awareness, standalone active ability service, weather/event combat modifiers not wired, deeper ability/status audit. |
+| 9 | Army command depth: attack-move, patrol, queue & formations | 3 | 94 | 2.82 | R attack-move with target acquisition/leash/resume, P patrol (new rebindable action; 42 managed/44 total InputMap entries), Shift order queue + numbered OrderQueueStrip (cancel last/clear/chip cancel), X clears active+queue, Line/Column/Wedge/Loose formations with deterministic slots and neutral column, Orders HUD tab + active highlight, network 33-action codec/executor/intents. Gap: network queue strip/under-attack/formation preference display pending NET-PARITY; queued worker orders wait until idle; patrol persistent by design. |
+| 10 | Stances, morale & auto-combat behavior | 2 | 84 | 1.68 | Combat stances (hold/defend/aggressive etc.), opt-in auto-attack with chase/leash, attack-move acquisition, morale opt-in rout/events, auto-attack world tests and stance controller. Gap: AI morale/retreat awareness, deeper defend/retreat behavior, formation/tactics modifiers, HUD stance clarity audit. |
+| 11 | Hero action, skills & hero combat feel | 3 | 91 | 2.73 | Third-person hero camera/GTA controls, 7 heroes with class skills (Warhorse, Mend Allies, Call Retinue, Dawn Benediction etc.), paid TC recall, ballistic arrows with arc/range clamp/reticle/hit FX, mount gait animator/presenter, hero skill bar/VFX/HUD/inspect pages. Gap: mounted model mesh swap missing, aimed ground-target skills in crosshair partial, network hero cooldown/mana pending, hero audio feedback polish. |
+| 12 | Hero RPG progression & relic loop | 3 | 91 | 2.73 | XP/levels 1-10 curve (+12 HP/+2 dmg/+1 armor per level), 8 live relics with unique world pickups/effects/3-slot ownership/drop on death/pickup, recall persists progression, AI relic policy, snapshot hero_level/xp/relic_id, HUD/inspect XP/next class unlock vs active skill bar consistent, RelicPickupVisualLayer beacons/proximity fill + minimap gold star blips, tests. Gap: network relic pickup world/minimap replication and `network_hud_world` progression class/unlock fields pending NET-PARITY; AI progression policy limited; inspect hero page dense. |
+| 13 | Siege, fortifications & wall combat | 2 | 90 | 1.80 | Siege-only stone wall/gate damage with breach thresholds, siege engines/ram/catapult, Watchtower/Ballista/Grand Bastion towers, garrison alarm chained auras/worker shelter, tile wall continuity/drag ghost/gate visuals, tower/wall tests. Gap: manual gate control, repair/cancel (#5), deeper wall/gate/garrison UX, AI wall handling evidence limited. |
+| 14 | Naval combat, transport & water playability | 2 | 83 | 1.66 | Warships, fishing boats, merchant cog, transport ship, docks/shipyards with conditions, naval route planner/can_naval_reach, lakes/ponds/oasis/ocean, 10 map archetypes incl. island/sea, fishing/naval tests. Gap: sea/island AI crossing playability unverified, network cargo parity pending NET-PARITY, boarding UI/cursor partial, naval balance not covered by Test Valley balance loop. |
+| 15 | AI economy & age progression | 3 | 91 | 2.73 | AI-RECOVERY fixed stagnation: build order Resource Camp/Barracks/Blacksmith/Farm/Field/Market/Archery/Stable/Workshop/Dock, age-save protects only depleted resource, early worker gating, wood/food split + Miner/flex, Field 2.5-6.7 m inside Farm/Mill aura, specialization/ drill/research reserves, worker sidestep. Probe: Barracks ~100-125 s, Feudal ~200-250 s, first drill ~140-150 s, Castle ~600 s, 1-4 researches, idle TC destroyed; deferred AI tests PASS. Gap: fresh 4x/69-unit balance loop pending, normal unsubsidized 720 s Market/Trader/Imperial not guaranteed/asserted, pacing constants need balance review. |
+| 16 | AI tactics, defense & difficulty UX | 3 | 80 | 2.40 | Intent-only AI using public requests, 5 AI profile resources, nation-aware worker costs, hero defensive opening, staged 5-unit attack waves + ARMY_GOAL_DURING_SAVE, TC-too-tough detection, engaged assault/reinforcements, ranged move vs in-range attack; dock/ship/cog tests. Gap: setup difficulty/profile selection UI absent (profiles only data), explicit counter-composition production, capture-site contest, retreat/repair/cancel, sea/island crossing, AI reveal/summary. |
+| 17 | Objectives, match flow, victory, results & rematch | 3 | 90 | 2.70 | Unlimited matches (no timer), score-target victory + tie sudden death, 3 territory sites with contested/decay/trickle, far-apart capture sites + Claim Spire, resign/surrender/forfeit, single `_end_match`, live result stats (duration/territory/sites/resources/trained/lost/buildings/heroes), rematch/return menu, result wrap and gamepad prompt hiding. Gap: optional start countdown, post-match timeline/score graph, live-peer match-to-lobby rematch handoff, AI site contest. |
+| 18 | Map generation variety & determinism | 3 | 99 | 2.97 | 10 data-driven MapArchetypeConfig .tres + ConfigurableMapArchetype, 5 size presets at 4x area (duel 144x132 ... huge 352x324), deterministic seeds, mainland/island/sea/highlands/etc., open-space/island-center/snow-peak/forest-zone/starter-sheep fixes, resource scarcity/coverage, 3D bird's-eye map picker + hover preview, validator 216 .tres. Gap: minor heavy preview test speed/timeouts; every new archetype remains copy-config + registry. |
+| 19 | Map navigation, reachability & playability | 2 | 88 | 1.76 | RouteBlockMask exact 211,200-cell parity with world blocker, versioned dynamic obstacle/OBB rasterization, RoutePlanner precomputed grid/0.1 m line step/1.4 heuristic/pocket probe, route planner tests, bounds/void, island spawn connectivity, natural obstacle/wall/building/fishing reachability tests, 3 route fixtures fixed. Gap: sea/island AI crossing unverified, >1024-cell disconnected pockets can hit expansion cap, mask prewarm +65-240 ms setup, heavy preview test speed, worker sidestep workaround. |
+| 20 | World environments, biomes & atmosphere | 2 | 97 | 1.94 | Low-poly golden-hour identity, biome ground treatments, terrain/water/foam/reeds/lake/pond/river/ford/oasis, hills/snow-capped mountains/scree, forests/backdrop/night fog veil, ambience, biome grounds visual tests. Gap: 9 weather/5 event data resources not wired into gameplay or VFX, prop density polish, mounted mesh swap separate. |
+| 21 | Server authority & command validation | 3 | 94 | 2.82 | Server owns all gameplay truth; 33-action strict command codec/executor/intents/input/glue; per-peer/category rate limits (256-key cap); bridge sanitizer allowlists, payload/MTU caps, forged/non-finite/oversize/unknown/conflicting rejection; threat model + security fuzz 8/8; reconnect/AI takeover flows. Gap: command-codec negative fuzz follow-up, bridge ack known-peer tightening, reconnect token constant-time/return hardening, auth-less LAN/firewall model documented. |
+| 22 | Network protocol, wire compactness & delta sync | 3 | 94 | 2.82 | Per-viewer fog/interest filtering (hidden enemies absent), compact chunked wire max frame 1018 B <=1064 B, envelope 1100 B, keyframe/delta/ack/resync, shared per-frame interest context byte-equal fog on/off, 8p net frame build 29.73/31.32 ms PASS, 33 actions, strict canonical snapshot/wire decode limits. Gap: legacy snapshot diagnostic 49.5 KB >16 KiB, adaptive interest radius, mid-join full queue/rally/field state, long protocol soak/latency-loss tests. |
+| 23 | Networked match state parity & shared HUD | 3 | 80 | 2.40 | Network match uses identical single-player SkirmishHud + shared Pause/Settings/Inspect/Help/Result/chat; parity tests at 1600/1280; mirror interpolation, RTS input/intents, selection, minimap, territory, result/rematch/forfeit; synthesized network hero progression. Gap: command-layer queue strip/formation preference/under-attack alert, transport cargo/capacity, production queue, garrison occupancy/alarm, live passive income, relic pickups, hero cooldown/mana, local prediction/fog shader, 3+ human/8-seat soak, live-peer lobby return; NET-PARITY agent in flight. |
+| 24 | Reconnect, AI takeover & session lifecycle | 2 | 89 | 1.78 | Reconnect grace pause/resume tokens, server-time clock, AI takeover in match, late reconnect rejected with reconnect_expired, pause state broadcast, multi-human forfeit broadcast, reconnect overlay, room simulation tests; hero-HP/4x reconnect fixture fixed. Gap: reconnect tokens bearer/in-memory/not constant-time/not returned on resume, live-peer lobby rematch return, host kick/transfer policy absent, 8-seat soak. |
+| 25 | Lobby, room browser & Quick Match UX | 3 | 88 | 2.64 | 8-slot lobby, host map size/seed/teams/nations/AI/age/fog/starting age/territory/score target, map-type detail, ready/rematch labels/tooltips/focus/Esc, chat; server browser search/mode filter/live counts/Clear/Quick Match/empty states/F5/Enter/Esc/tooltips; live text-size hooks; real 1280x720 proof (9 before/9 after shots); main menu tooltips. Gap: host kick/transfer needs server RPC/registry policy (not faked), live match-to-lobby rematch, screen-reader/manual keyboard/gamepad E2E, click-count audit. |
+| 26 | Dedicated server runtime, scalability & hosting ops | 2 | 84 | 1.68 | Headless multi-room server (duel + skirmish), reconnect/AI takeover/chat/rate limit (ack 60/s peer), strict config/sanitizer/bridge guard, atomic readiness helper, export preset + clean-clone server smoke PASS (max_rooms=2), release workflow smoke job. Gap: admin/metrics/observability, graceful drain, log rotation/privacy audit, 8-seat/long soak, backpressure/latency tuning, hosting docs refresh. |
+| 27 | Security hardening, privacy & anti-abuse | 2 | 80 | 1.60 | Threat model doc, security fuzz 8/8, canonical snapshot parse, wire payload caps + ASCII/control-safe decode, sanitizer NaN/huge/conflict/state-whitelist, C1/bidi scrub across names/chat/tags/pause/config/reconnect, raw chat 256 cap, bridge transport guard, per-peer ack rate limit. Gap: no authentication/encryption/admin/kick/IP limits (LAN/firewall model documented), reconnect tokens in-memory bearer/not constant-time/held until room end, command-codec fuzz follow-up, no long security soak, no moderation/audit log. |
+| 28 | Multiplayer E2E, soak & compatibility testing | 1 | 75 | 0.75 | In-process reconnect/duel/skirmish flow tests, 2-client match E2E, 3-client room/chat E2E, network sync/mirror/parity tests, release smoke client/server, net frame byte/perf tests, reconnect fixture fixed. Gap: 3+ human/8-seat soak, lag/packet-loss/latency simulation, hosted CI network E2E, Windows multiplayer runtime untested, long room churn, live two-process UI E2E. |
+| 29 | Visual art direction, models & world dressing | 3 | 98 | 2.94 | Low-poly golden-hour identity; 126 models; 46 buildings incl. gates/upgraded tiers; terrain/water/foam/reeds/forests/mountains/snow peaks/backdrop/biomes; unit variation; team colors + colorblind emblems/shapes; wall/gate banner fix + gate arch/pennant; relic beacons; Farm/Mill aura layers; 13 fix shots + 39 post-fix capture shots. Gap: mounted model mesh swap, weather/event VFX, tier rank bands visibility partial (regression fix in flight), prop density polish, final unified re-shoot pending. |
+| 30 | VFX, animation & battlefield feedback | 2 | 92 | 1.84 | Procedural unit walk/work/attack animations, sheep/wild-animal animators, hero mount gait, projectile/hit/hero skill VFX, tree felling FX, burning/rubble damage stages, contextual world health bars, relic aura + income aura layers, under-attack toast/minimap ping/audio cue local, accessibility hatch/check/cross. Gap: weather/event VFX, mounted mesh swap, network under-attack/alert parity pending NET-PARITY, notification matrix test, overlapping aura/relic-blip polish. |
+| 31 | HUD & in-match interface | 3 | 96 | 2.88 | Unified local/network shared HUD; gold-slate theme; resource column/tooltips (Gathering vs passive); minimap blips/pings/relic stars; 3D command thumbnails/Orders/formations/key badges/G badge; order queue strip; selection/hero/building cards; inspect live passive income/effective HP; transport cargo/right-click hint; garrison status; live text-size scaling; live result stats; large-text HUD verified (feedback font 15->17); 1600/1280 layout tests. Gap: 1280 physical text small due 0.8 baseline; network queue/alert parity pending; sparse inspect blank/scroll trace partial; dense relic blips. |
+| 32 | Menus, overlays & inspect presentation | 2 | 94 | 1.88 | Unified theme, 3 px focus ring + glow + fill, centered 520 px controller hint pill, pause/settings/help, inspect content-height panel/scrollbar/footer hints/1280 body, result wrap + 12 px + gamepad prompt hiding, guided tutorial 48x44 + gamepad reachable, map select compact 156 px cards 8/10 visible + N more + hover, main menu tooltips, server browser text scaling. New P0 regression: hidden tutorial `_input` steals pause D-pad focus; new P1 regression: map card descriptions clip mid-word; sparse inspect blank/scrollbar trace; screen-reader/virtual keyboard missing. VISUAL-REGRESSION-FIX in flight. |
+| 33 | Onboarding, guided tutorial & help codex | 2 | 94 | 1.88 | 10-step interactive guided first-match tutorial filtered by options with check-off/cascade/out-of-order/reopen/collapse/no gameplay mutation/no rewards, Help Codex search/live InputMap sections, first-match hints, inspect guide pages for units/buildings/heroes/relics, contextual rejection feedback, skirmish-only/unlimited-match copy, gamepad tutorial controls/targets, clean 1600/1280 tutorial shots. Gap: multiplayer onboarding, progressive tips, hidden tutorial input gamepad regression (fix in flight), help-section coverage test/updated command docs (42 managed actions, 33 network actions). |
+| 34 | Controls, camera & input ergonomics | 3 | 93 | 2.79 | RTS camera pan/edge/drag/zoom/rotate/far, click/box/Shift/double-click/focus/stop, groups 1-5/idle/all-army, context cursor, hero GTA controls/ballistic reticle, build ghost/wall drag, command-layer R/P/Shift queue/formations, X stop, 42 managed rebindable actions (44 InputMap incl. ui_accept/ui_cancel), capture/conflict/swap/reset, controller navigation/hint bar. Gap: network queue strip/formation pref cursor feedback pending NET-PARITY, own land unit hover ship cursor hint missing, no full controller RTS E2E, 1280 physical glyph size, hotkey label coverage on all buttons. |
+| 35 | Audio, music & cue design | 2 | 91 | 1.82 | Procedural menu/calm/combat music with crossfade, victory/defeat/age/research stings, wind/birds/water/fire ambience, 43-cue catalog/matrix/rate limits, positional audio pool, network audio controller, master/music/SFX buses, sliders/mute/pause duck, PCM integrity verified (peak 0.70, 0 clipped, loop seams fixed), under-attack cue local. Gap: network under-attack/completion audio parity pending NET-PARITY, alert dedupe tests, ambience variety/polish. |
+| 36 | Accessibility & settings | 3 | 90 | 2.70 | 21 persisted settings keys, 42-action rebinding conflict/swap/reset, UI scale, live text-size HUD/menus/overlays, colorblind palette + non-color world shapes/emblems/rings/dashed enemies/selection/minimap triangles/build hatch check/cross + enemy dark outlines, reduced motion, toast/tooltip timing, gamepad focus/hint bar, tutorial Hide/Skip gamepad, contrast fixes/PopupMenu, large-text 1280 shots. Gap: screen-reader/virtual keyboard missing, pause D-pad focus regression (fix in flight), 1280 minimum physical legibility, sheep/resource live palette refresh, network selection ring API, accessible tooltip proof. |
+| 37 | Runtime, network & map performance | 3 | 94 | 2.82 | Full 4x/10-map baseline: world_2p 5.999/6.217, world_4p 10.404/10.842, world_8p 27.839/29.511 avg/P95 PASS (max 34.485 ~1.2 ms over 33.3); match_scene_2p 8,143->34.1 ms max (avg 5.10/P95 8.99 PASS); 8p net keyframe/delta 54.35/56.01->29.73/31.32 ms PASS; route P95 163.2 PASS 250; compact 1018 B PASS; map prewarm cold 3.30 s/warm 50 ms, 8p map total 6.79 s; RouteBlockMask+precomputed A*+pocket probe+shared interest context; gate passed=true. Gap: 8p max 1.2 ms over, large disconnected pockets >1024 probe can hit cap, mask prewarm +65-240 ms setup, cold 4p prewarm 3.3 s >2 s target, gate ignores scene/net rows, legacy snapshot warning. |
+| 38 | Architecture, modularity & code quality | 2 | 82 | 1.64 | Typed GDScript conventions, server authority, domain/application/presentation separation, 216 data-driven .tres validator, composition services, many extracted helpers (map cache/terrain mesh/route mask, command input/order strip, inspect helpers, visual layers, security readiness), hygiene suite 4/4, per-slice docs/ADRs. Gap: `skirmish_world.gd` (>9.5k) and `skirmish_hud.gd` (>5k) grandfathered monoliths remain, `skirmish_match.gd` large, legacy/dead paths cleanup, Technical Design/Codebase Map exact-count refresh, many files near 999-line ceiling. |
+| 39 | Testing, CI & verification discipline | 2 | 86 | 1.72 | Broad unit/integration/security/lobby/visual/perf/network suites; single-method TEST_FILTER runner; new suites across waves; fixture fixes (inspect tier hosts/Marksman Elite Archery, TC garrison tab, closed 12-tile wall ring, formation arrival tolerance, reconnect 520 HP, FogStubWorld 5-arg request_move/attack); validator 0/0; hygiene 4/4; CI fast-checks + release-smoke + release workflow; clean-clone export/smoke; screenshot harness waves. Gap: narrowed uncommitted `test_multiplayer_map_generation` sweep needs truth decision, heavy preview tests/timeouts, full suite not green in one run, hosted CI unverified, balance loop pending, Windows smoke advisory, no coverage metrics. |
+| 40 | Release readiness, documentation & packaging | 2 | 88 | 1.76 | Linux client/server + Windows export presets/scripts, clean-clone export (client/server ELF 81.5 MB, Windows PE 110.2 MB), manifest/checksums + smoke PASS, release workflow Linux/Windows/server + manifest + Linux smoke + advisory Windows smoke, truth-reset README/GAME_DESIGN/TECHNICAL_DESIGN/NETWORKING/TESTING/CONTRIBUTING/ASSET_CREDITS, RELEASE_ARTIFACTS installer/signing deferral, KNOWN_LIMITATIONS/CHANGELOG/versioning policy, 11 release config tests. Gap: Windows runtime smoke unverified (no Wine/Windows host; hosted CI unrun), installer/code-signing deferred, docs counts stale vs latest 40-category/command/visual/perf waves (42 managed actions/33 network actions/40-category scorecard), latest clean-checkout quickstart not repeated. |
+| | **Total** | **100** | | **89.7** | 40 weighted categories (verified weighted sum 89.66). |
 
-## Criteria checklists & gap plans per category
+## Criteria checklists & gap plans per 40 categories (Rev 56)
 
-Format: `[x]` verified in repo; `[~]` partially implemented/limited; `[ ]` missing. Each gap is an
-actionable target for the 100-point goal.
+Format: `[x]` verified; `[~]` partial/limited; `[ ]` missing. Each gap is an actionable target for 100.
 
-### 1. Core economy & gathering (5, 84)
-- [x] Four resources + iron/mana, server wallet; nodes, farm/field, sheep, deer/boar, fish, trade
-- [x] 7 worker specializations, drop-off/carry, idle worker button/cycle, worker counts & rates
-- [x] Nation wood/food Worker cost mixes only (15+35 / 50f / 35+15 / 50w), atomic dual deduction
-- [x] Gather-after-collision fix + spawn ring + reachable destinations verified
-- [ ] Repair buildings/units and cancel construction/queue with atomic refund-once
-- [ ] Depleted-node auto-retarget + idle-worker notification; cancellation UX for worker tasks
-- [ ] Gather-rate telemetry tests across all resource kinds and specializations
+### 1. Core resource gathering & worker economy (3, 90)
+- [x] Four resources + iron/mana, server-owned wallets/nodes; trees, single gold/stone, berries, sheep, deer/boar, fish
+- [x] 7 specializations, drop-off/carry, idle-worker cycle, rates, nation wood/food mixes with atomic deduction
+- [x] Gather-after-collision, reachable destinations, spawn ring, starter sheep auto-claim 4.93-8.20 m under CLAIM_RADIUS 9
+- [~] Depleted-node auto-retarget, idle-worker notification/cancel UX, gather-rate telemetry across specs, fish regrowth feedback
 
-### 2. Trade, passive income & livestock (3, 86)
-- [x] Trader only deposits at own completed Market/Bazaar; half wood/stone/food → gold, +15% bonus
-- [x] Farm 0.35/s, mill 0.6/s, fields, fish shoals every water body + fishing boats
-- [x] Owned sheep move + slaughter/carry split; deer/boar behavior + wild animal tests
-- [ ] Trade route/price clarity in inspect/HUD; farm auto-reseed; fish yield/regrowth feedback
-- [ ] Livestock group/pen behavior and carry-capacity UI polish
+### 2. Trade, passive income & livestock conditions (2, 96)
+- [x] PassiveIncomeRules conditions for Farm/Mill/Field, Market/Bazaar/Caravanserai, Merchant Cog, Shipyard, territory trickle, relics
+- [x] Trader gold conversion/bonus and gather x0.80 without gold bonus; owned sheep move + slaughter/carry; fish shoals + boats
+- [x] Live passive inspect effective rate/state, Gathering tooltip separation, Farm/Mill 8 m aura rings + counted Field ticks
+- [~] Farm auto-reseed, fish yield/regrowth feedback, distinct overlapping aura styles, livestock group/pen polish
 
-### 3. Construction, production & population (5, 86)
-- [x] 1.1 m tile grid, whole-tile footprints, OBB collision + unit push-out, spawn-ring
-- [x] Rotated walls + 4 gates with timed state machine, multi-option upgrades
-- [x] Prerequisites/ages/costs, staged construction, queues/rally, House pop
-- [ ] Cancel construction/production with non-exploitable refund; repair
-- [ ] Builder assignment/progress UI polish; gate manual control
+### 3. Construction placement & fortification building (3, 95)
+- [x] 1.1 m grid, whole-tile footprints, OBB collision + push-out, spawn-ring, bounds/terrain/overlap validation
+- [x] Tile wall continuity, 17-tile seam-free lines, drag preview per-tile edges/cost, gate state machine, rotated walls/gates
+- [x] Prerequisites/ages/costs, staged construction, wall/gate visual distinction (generic banners suppressed, gate arch/pennant)
+- [~] Manual gate control, builder assignment/progress polish; cancel/refund/repair tracked in #5
 
-### 4. Military balance & unit roster (3, 78)
-- [x] 68 units with AoE2-inspired data, armor/damage types/tags, counter matrix tests
-- [x] Army-wide stat sanity + 0 composite outliers in last measured balance run
-- [ ] Fresh balance loop after COMBAT + mountains + unlimited matches; fix 4/5 issues
-- [ ] Unit niche/upgrade parity audit; AI/network use of all unique units
+### 4. Production, population & building tiers (3, 94)
+- [x] Production queues/rally, House population, prerequisites, age/family-aware hosts, spawned unit tests
+- [x] Barracks/Archery/Stable 3 tiers + 6 upgrade-only defs; AI upgrades and trains tier units; inspect tier info
+- [x] HUD Train/Upgrade tabs, queue card, 3D icons, tier paths; live queue count/progress local
+- [~] Cancel production/queue with refund (#5); network production queue parity (pending NET-PARITY); tier II/III world visibility polish
 
-### 5. Combat mechanics & abilities (5, 84)
-- [x] Server damage pipeline, counters/armor/tags, morale opt-in, siege-only walls + breach
-- [x] Towers, naval, conversion, healing, amphibious landing/transport API, counter hints
-- [x] Fixed determinism tests
-- [ ] Formations/tactics modifiers; standalone active AbilityService
-- [ ] Ship boarding UI; morale AI awareness; event coverage audit
+### 5. Repair, cancellation, refunds & queue lifecycle (2, 68)
+- [x] Atomic refund on invalid/failed placement/research/upgrade and host-loss production pause; command-order queue cancel/clear
+- [ ] Repair buildings/units API + worker task + HUD tile + cancel UX
+- [ ] Cancel active construction/production/research with once-only non-exploitable refund and tests
+- [ ] Manual gate open/close control; cancellation prompt/feedback matrix
 
-### 6. Hero action & combat feel (4, 86)
-- [x] GTA camera, sprint, hero mode; ballistic exact-crosshair arrows, range clamp, reticle/FX
-- [x] 7 hero skills + paid recall + horse gait + skill bar/VFX + mount presentation
-- [ ] Mounted model mesh swap; aimed ground-target skills in crosshair mode
-- [ ] Network hero cooldown/mana + hero audio feedback polish
+### 6. Transport & amphibious logistics (2, 87)
+- [x] Transport ship with capacity chain 5 to 8 to 12 (cap 20), non-siege/non-hero only, local right-click embark/land
+- [x] HUD cargo header/card instruction, inspect accurate unarmed/non-siege/capacity, transport rules tests
+- [~] Network cargo/capacity snapshot parity; hover cursor hint for land unit onto ship; boarding UI multi-select polish
+- [ ] Sea/island AI crossing playability and balance verification
 
-### 7. Hero RPG progression & relics (3, 55) — WEAKEST
-- [ ] Hero XP/level curve with server-authoritative XP from kills/objectives and level-up stat/ability unlocks
-- [ ] `HeroRpgService`/rules wired in `SkirmishWorld`, signals, snapshot fields, deterministic tests
-- [ ] 8 relics: pickup/acquisition mechanic (shrine/ruin/site reward), carry/equip limits, live effects, drop on death, HUD display
-- [ ] HUD selection/hero panel shows level, XP progress, next unlock, relic effects; inspect pages explain them
-- [ ] Network replication of hero level/XP/relic (snapshot/events) + shared HUD display; AI hero progression policy
+### 7. Unit roster & counter balance (3, 82)
+- [x] 69-unit roster with costs/hp/damage/armor/tags, damage matrix, soft counters, tier/transport additions
+- [x] Validator 216 .tres; unit cost-efficiency report existed (68 units, 0 composite outliers at that time)
+- [~] Fresh 4x/69-unit balance loop + AI/tier/transport cost validation (BALANCE-LOOP-4X running)
+- [ ] Unique roster usage audit across nations/AI and explicit AI counter-composition
 
-### 8. AI opponent quality (5, 70)
-- [x] Intent-only AI, 5 profiles, ages, hero defensive opening, worker nation costs, build/train/research/attack
-- [ ] Difficulty/profile selection in setup persisted + labelled parameters; AI reveal summary
-- [ ] Counter-composition production using counter hints; defense/retreat/repair/cancel
-- [ ] Field/farm build use; capture-site contest; sea-map naval transport/gating policy
-- [ ] Post-change balance/AI stress evidence (targeted scenarios)
+### 8. Damage, armor, abilities & combat rules (3, 91)
+- [x] Server damage pipeline, armor/damage types/tags, counter matrix, siege-only walls + breach thresholds, towers
+- [x] Naval combat, priest conversion, healing, hero skills, transport restrictions, counter hints/tests
+- [x] Opt-in morale/rout, leader/ally death events, deterministic combat tests
+- [~] Morale AI awareness, standalone AbilityService/status coverage, weather/event combat modifiers
 
-### 9. Objectives, territory & match flow (3, 84)
-- [x] Unlimited matches; score-target + tie sudden death; 3 sites capture/contest/decay/trickle
-- [x] Resign/surrender, gathered resources stats, result panel, rematch, single `_end_match`
-- [ ] Complete result stats for all live modes (trained/lost/buildings/heroes/sites)
-- [ ] Optional start countdown; post-match timeline/score graph
+### 9. Army command depth: attack-move, patrol, queue & formations (3, 94)
+- [x] Attack-move R acquire/leash/resume/arrive; patrol P persistent until X/new order; X clears active+queue
+- [x] Shift queue + visible OrderQueueStrip chips/cancel/clear; limit/cancel/clear APIs + tests
+- [x] Four formations deterministic slot planning, HUD Orders tab active highlight, inspect copy updated
+- [~] Network queue strip/formation preference display (pending NET-PARITY); worker delayed queued orders; no formation combat modifiers
 
-### 10. Multiplayer networking & authority (5, 86)
-- [x] Fog/interest-filtered per-viewer snapshots; compact chunked wire ≤1064 B; delta/ack/resync
-- [x] 28-action strict codec + executor + rate limits; context restore; multi-human forfeit broadcast
-- [x] map_type_id + extended room settings; 3-client E2E + 2-client match E2E
-- [ ] Expand command allowlist coverage (cancel/repair/manual deliver)
-- [ ] Snapshot hero cooldown/mana, full queue/rally/field state; adaptive interest radius
-- [ ] Protocol fuzz/soak tests
+### 10. Stances, morale & auto-combat behavior (2, 84)
+- [x] Combat stances + stance service, auto-attack opt-in, chase/leash, attack-move acquisition, tests
+- [x] Opt-in morale rules with death/rout events and deterministic coverage
+- [~] AI morale/retreat awareness; deeper defend/retreat/hold behavior; formation/tactics modifiers
+- [ ] Stance UX/readability audit and notification feedback for rout/retreat
 
-### 11. Networked match experience & shared HUD (5, 80)
-- [x] Same `SkirmishHud` scene/script/layout as single-player; shared Pause/Settings/Inspect/Help/Result/chat
-- [x] Mirror interpolation, RTS input/intents, selection, minimap, territory, result/rematch/forfeit
-- [x] Parity test + 2-client E2E + 20 shots
-- [ ] Hero skill cooldown/mana + mid-join research + full queue/rally/field snapshot display
-- [ ] Local prediction/fog shader; lobby prewarm hitch removal; mounted mesh swap
-- [ ] 3+ human E2E / 8-seat soak; live-peer lobby return
+### 11. Hero action, skills & hero combat feel (3, 91)
+- [x] GTA third-person hero camera/controls, sprint/mount toggle, paid Town Center recall, 7 heroes/skills
+- [x] Ballistic arrow solver, range clamp, reticle/aim marker, hit/miss FX, skill VFX/bar/HUD/inspect pages
+- [~] Mounted model mesh swap; aimed ground-target skills in crosshair; network hero cooldown/mana
+- [ ] Hero audio feedback polish and full mount model/animation parity
 
-### 12. Lobby, room browser & session UX (3, 78)
-- [x] 8-slot lobby UI, host settings incl age/fog/territory/score target, chat/ready/start/leave
-- [x] Server browser, map prewarm cache, reconnect overlay; match clock removed
-- [ ] Quick match/filter; host transfer/kick; map_type discoverability; empty/error state polish
-- [ ] 1280×720 lobby layout proof
+### 12. Hero RPG progression & relic loop (3, 91)
+- [x] Server XP/levels 1-10, stat growth, ability/class unlock display, progression tests and snapshot fields
+- [x] 8 live relics: pickup rings, equip limits, effects, drop on death, AI policy, HUD/inspect
+- [x] RelicPickupVisualLayer world beacon/rings/beam + minimap gold blips; wording separates active skills from class unlocks
+- [~] Network relic pickup replication/visuals + network HUD progression parity; AI hero progression depth
 
-### 13. Dedicated server & multiplayer ops (3, 88)
-- [x] Headless multi-room server, duel + skirmish, reconnect/AI takeover/chat/rate limit
-- [x] Export preset + real server smoke PASS; `queue_free` leak fix
-- [ ] Admin/metrics/observability; graceful drain; log privacy/rotation; hosting docs refresh
+### 13. Siege, fortifications & wall combat (2, 90)
+- [x] Siege-only fortification damage + breach thresholds, siege units/workshop, stone/wood walls and gates
+- [x] Towers + chained garrison auras, worker shelter hotkey G, occupancy HUD/keys/status
+- [x] Tile wall seam-free placement/ghost/gate visuals, 17-tile continuity tests, accessibility hatch/check/cross
+- [~] Manual gate control, repair/cancel (#5), garrison UX polish, dedicated AI siege/wall test coverage
 
-### 14. Security, validation & anti-cheat (3, 78)
-- [x] Server authority, intent model, strict codec, forged/non-finite/oversize rejection, rate limits
-- [x] Sanitizer allowlists, MTU/payload bounds
-- [ ] Negative fuzz corpus + tests for wire/snapshot/settings/chat
-- [ ] Rate-limit category matrix; expanded command coverage; threat-model doc
+### 14. Naval combat, transport & water playability (2, 83)
+- [x] Warships/fishing/cog/transport, docks/shipyards with living-boat/merchant conditions, naval route planner
+- [x] Island/sea archetypes, sea crags/satellite islands, fishing/naval/world tests
+- [~] Sea/island AI crossing playability and naval balance in loop; boarding UI/hover hint; network cargo parity
+- [ ] Dedicated AI naval strategy validation on island/sea maps
 
-### 15. Content breadth & faction identity (4, 94)
-- [x] 68 units, 40 buildings, 4 ages, 20 techs, 4 nations, 7 heroes, 16 abilities, 8 relic defs, 5 AI profiles, 9 weather, 5 events, 5 archetypes, 5 sizes, 3 sites
-- [x] 125 models/gallery; validator 0 errors
-- [ ] Relics live (#7); more map archetypes; unique roster usage audit
+### 15. AI economy & age progression (3, 91)
+- [x] Deterministic AI build/age/economy plan aligned with passive conditions, tiers, Field aura and trade
+- [x] Age-save discipline, worker split/specialization/drill, Field placement inside aura, worker sidestep
+- [x] Probe timelines and deferred deterministic AI tests PASS (Feudal/Castle/researches/attacks)
+- [~] Fresh 4x balance validation; normal 720 s Market+Trader/Imperial guarantee; pacing constant review
 
-### 16. Map generation & environments (4, 86)
-- [x] Deterministic archetypes/presets, full bounds, tile trees/wood, single gold/stone, fish, quadrant coverage
-- [x] Mirrored mountains/hills + clearances + preview metadata; 200-map probe valid
-- [ ] Sea/island AI crossing playability; extra archetypes; heavy-preview test speed; nav cost audit
+### 16. AI tactics, defense & difficulty UX (3, 80)
+- [x] Public-intent AI, 5 profiles in data, nation costs, hero defensive opening, build/train/research
+- [x] Staged attack waves, TC-too-tough detection, engaged reinforcements, ranged approach logic
+- [~] Difficulty/profile selection persisted in setup; counter-composition; site contest; retreat/repair/cancel
+- [ ] Sea/island crossing policy; AI reveal summary; dedicated strategy tests
 
-### 17. Visual quality & art direction (5, 94)
-- [x] Low-poly golden-hour identity, terrain/water/backdrop, AoE2-scale trees/buildings, mountains/hills
-- [x] 40 structures/gates, unit variation, animations, fog veil, VFX, black edge
-- [ ] Mounted mesh swap; weather/event VFX; final unified re-shoot; prop density polish
+### 17. Objectives, match flow, victory, results & rematch (3, 90)
+- [x] Unlimited matches, score target/tie sudden death, 3 contested/decay/trickle sites, Claim Spire
+- [x] Resign/surrender/forfeit, single end path, complete live result stats, rematch/return menu
+- [x] Result panel wrap/focus/gamepad prompt handling; territory HUD/score feedback
+- [~] Start countdown, match timeline/score graph, live-peer lobby rematch return, AI site contest
 
-### 18. UI visual design & readability (3, 90)
-- [x] Unified HUD both modes, theme, resource column, minimap, command menu thumbnails, selection/hero cards
-- [x] Inspect/Help/result/territory/health bars/chat; copy hygiene; 2 resolutions
-- [ ] Live result values (no “—”), contrast/text-size audit, disabled/empty state consistency
+### 18. Map generation variety & determinism (3, 99)
+- [x] 10 configurable archetypes x 5 sizes, deterministic generation and validation
+- [x] Open-space/island center/snow caps/forest zones/sheep claim band/resource scarcity/coverage tests
+- [x] 3D bird's-eye map picker, hover preview, 10 cards visible/scroll cues, map type detail in lobby
+- [~] Heavy preview-metadata suite timing; continued archetype data expansion
 
-### 19. Menu usability & conventionality (3, 84)
-- [x] Main menu Skirmish + Multiplayer, setup/map/nation select, lobby/browser, pause/settings/help
-- [x] Focus/Tab/blocking, standard RTS controls, groups/idle/all-army
-- [ ] Hotkey labels on buttons/tooltips; Esc/Back consistency audit; lobby live rematch return
-- [ ] Measured click-count UX audit
+### 19. Map navigation, reachability & playability (2, 88)
+- [x] RouteBlockMask exact parity, precomputed A* grid, pocket probe and performance budget
+- [x] Bounds/void, island connectivity, natural obstacle/wall/building/fishing route tests, fixtures fixed
+- [~] Sea/island AI crossing; expansion cap for larger disconnected pockets; mask prewarm setup cost
+- [ ] Heavy map-preview/navigation suite speed audit
 
-### 20. Onboarding & help (2, 74)
-- [x] Help Codex/search/InputMap, first-match hints, inspect pages, contextual rejection, updated copy
-- [ ] Guided interactive tutorial/objectives; progressive tips; multiplayer onboarding; section coverage test
+### 20. World environments, biomes & atmosphere (2, 97)
+- [x] Terrain/water/foam/reeds/fords/oasis, hills/mountains/snow peaks, forests/backdrop and biome grounds
+- [x] Golden-hour atmosphere, night/fog veil, ambience, biome visual tests and 3D map preview diorama
+- [~] Weather/event resources (rain, bandit raid etc.) not wired to gameplay/VFX; prop density polish
+- [ ] Weather/event visual & optional-mode integration decision
 
-### 21. Audio & music quality (2, 70)
-- [x] Procedural menu/calm/combat music + stings/ambience/32 cues/buses/sliders/pause duck/menu music
-- [ ] Clipping/loop seam listening or waveform verification; positional audio; event-cue matrix; network audio parity
+### 21. Server authority & command validation (3, 94)
+- [x] Server-authoritative world/orders/combat/economy/construction/production/territory/result
+- [x] 33-action strict codec + executor + rate-limit category matrix + sanitizer/bridge guards
+- [x] Threat model + negative fuzz tests for wire/snapshot/settings/chat/rate limits
+- [~] Command-codec dedicated fuzz; bridge ack known-peer check; reconnect token hardening
 
-### 22. Feedback, cues & notifications (2, 76)
-- [x] Toasts/cue glyphs/combat log filter/world health bars/objective/minimap markers/feedback
-- [ ] Under-attack alert + minimap ping; rate-limited aggregation; notification matrix test; network completion audio
+### 22. Network protocol, wire compactness & delta sync (3, 94)
+- [x] Fog/interest-filtered per-viewer snapshots, compact chunked wire and delta/ack/resync
+- [x] Shared per-frame interest/view sync byte-equal parity + 8p frame build budget PASS
+- [x] Strict canonical snapshot/wire decode limits and security fuzz coverage
+- [~] Legacy snapshot diagnostic warning; adaptive interest; long soak/latency-loss; mid-join full state
 
-### 23. Accessibility & settings (3, 68)
-- [x] 21 settings keys, rebinding/conflict/reset, UI scale, text size, colorblind, reduced motion, tooltip/toast timing
-- [ ] Apply palette/shapes to world entities, selection, validity overlays
-- [ ] Text-size coverage for major panels; controller/gamepad navigation; contrast/audit shots; accessible tooltip proof
+### 23. Networked match state parity & shared HUD (3, 80)
+- [x] Identical shared HUD scene/script/layout local vs network + parity tests
+- [x] Mirror interpolation, RTS input/intents, minimap, territory, result/rematch/forfeit, shared overlays
+- [~] Snapshot fields for cargo/production/garrison/passive/queue/alerts/relics and HUD display (pending NET-PARITY)
+- [ ] Hero cooldown/mana, local prediction/fog shader, 3+ human/8-seat soak, live-peer lobby return
 
-### 24. Controls, camera & input ergonomics (4, 72)
-- [x] Camera pan/zoom/rotate/edge/drag, selection/box/Shift/double-click/focus/stop, groups/idle/all-army
-- [x] Context cursor, hero controls, build ghost/wall drag, network RTS input
-- [ ] Attack-move (`R`); Shift queue + visible cancellable queue strip; patrol
-- [ ] Formations (line/column/wedge/loose); under-attack ping; command feedback audit
+### 24. Reconnect, AI takeover & session lifecycle (2, 89)
+- [x] Grace pause/resume token flow, AI takeover, late-resume rejection, forfeit broadcast
+- [x] Reconnect overlay/session lifecycle tests; reconnect fixture stabilized for 4x/520 HP
+- [~] Token security hardening; live-peer lobby rematch return; host kick/transfer policy
+- [ ] 8-seat churn/soak and long disconnect scenarios
 
-### 25. Performance & scalability (4, 62)
-- [x] Baseline benchmark exists; 2p within budget; culling/LOD/MultiMesh; compact net frames
-- [ ] Re-profile after COMBAT/AI/mountains/net; fix 4p/8p tick + snapshot budgets; publish new baseline
-- [ ] Map generation/prewarm hitch reduction; A* cost at 100–200 units; CI perf regression gate
+### 25. Lobby, room browser & Quick Match UX (3, 88)
+- [x] 8-seat lobby with extended settings, map type detail, rematch states, chat, focus/Esc handling
+- [x] Browser search/filter/counts/Quick Match/empty-error states/F5/Enter/tooltips/live text-size hooks
+- [x] Verified 1280x720 lobby/browser layout + before/after screenshots
+- [~] Host kick/transfer server policy; live-peer rematch return; screen-reader/manual E2E; click-count audit
 
-### 26. Architecture, code quality & maintainability (3, 82)
-- [x] Typed GDScript, server authority, data-driven resources, validator, hygiene 4/4, integration docs
-- [ ] Split/relieve `skirmish_world.gd` (~8.5k) and `skirmish_hud.gd` (~5.1k) monoliths incrementally
-- [ ] Architecture docs refreshed; remove legacy/dead code; near-limit files kept below 999
+### 26. Dedicated server runtime, scalability & hosting ops (2, 84)
+- [x] Headless multi-room server, duel + skirmish, reconnect/AI takeover/chat/rate limits, config/readiness
+- [x] Clean-clone server export + smoke PASS; workflow smoke job path
+- [~] Admin/metrics/observability, graceful drain, log privacy/rotation, hosting docs refresh
+- [ ] 8-seat soak/backpressure and long-duration room churn
 
-### 27. Testing, CI & verification discipline (3, 66)
-- [x] Broad unit/integration/multiplayer suites, validator, hygiene, E2E scripts, AGENTS rerun-only-failing rule
-- [ ] Fix known stale/failing fixtures; single-test method filter in runner
-- [ ] Automated CI workflow (import, validator, hygiene, fast unit/integration, release smoke)
-- [ ] Re-run balance loop & publish `BALANCE_REPORT`; address heavy suite timeouts
+### 27. Security hardening, privacy & anti-abuse (2, 80)
+- [x] Threat model + deterministic fuzz/rate-limit matrix + canonical strict parsing/sanitization
+- [x] Control/bidi scrub, raw chat cap, message/config/transport bounds, ack rate limiting
+- [~] Reconnect token hardening; command-codec negative fuzz; bridge ack known-peer tightening
+- [ ] Auth/TLS/admin/kick/IP limits (documented LAN model), moderation/audit logs, long soak
 
-### 28. Release readiness, docs & packaging (3, 64)
-- [x] Export presets/scripts, Linux + Windows + server builds, Linux/server smoke PASS, BuildInfo, credits/ADRs
-- [ ] Windows runtime smoke or documented CI path; release workflow artifacts
-- [ ] Truth-reset README, GAME_DESIGN, TECHNICAL_DESIGN, NETWORKING, TESTING; clean-checkout quickstart verification
-- [ ] Known-limitations list, versioning/changelog, installer/signing decision docs
+### 28. Multiplayer E2E, soak & compatibility testing (1, 75)
+- [x] In-process reconnect/duel/skirmish tests, 2-client match E2E, 3-client room/chat E2E
+- [x] Network sync/mirror/parity, compact frame/byte and release smoke tests
+- [~] 3+ human/8-seat soak; lag/packet-loss simulation; hosted CI network E2E
+- [ ] Windows multiplayer runtime verification; long room churn; two-process UI E2E
 
-## Execution waves (lowest-first)
+### 29. Visual art direction, models & world dressing (3, 98)
+- [x] Coherent low-poly golden-hour art direction across terrain/water/forests/mountains/buildings/units
+- [x] 126 models / 46 buildings, unit variation, gates, relic beacons, farm/mill aura rings, selected-only auras
+- [x] Colorblind palette + emblems/shapes; wall/gate banner suppression + gate silhouette
+- [~] Mounted mesh swap; tier II/III rank visibility; weather/event VFX; prop density; final unified re-shoot
 
-1. **Wave A (weakest):** #7 HERO-RPG (XP/levels/relics live/HUD/network), #25 PERFORMANCE baseline & budgets, #28 RELEASE/DOCS truth reset, #27 TEST/CI stale-fixture cleanup + CI workflow.
-2. **Wave B:** #23 ACCESSIBILITY follow-ups, #8 AI depth/difficulty, #21 AUDIO polish, #24 COMMAND-LAYER (attack-move/queue/patrol/formations/alerts).
-3. **Wave C:** #20 ONBOARDING tutorial, #22 FEEDBACK alerts, #4 balance loop rerun, #12 lobby/session UX, #14 security fuzz/threat model, #11 network snapshot parity.
-4. **Wave D:** #26 monolith relief, remaining 84–95 categories to 100, final verification matrix.
+### 30. VFX, animation & battlefield feedback (2, 92)
+- [x] Procedural walk/work/attack/gait animations, projectile/hit/skill VFX, felling and burning/rubble stages
+- [x] Contextual health bars, under-attack toast + minimap ping + audio cue (local), build validity markers
+- [x] Relic world beacon/proximity fill + Farm/Mill income aura highlights; accessible shape/hatch cues
+- [~] Network alert/feedback parity; weather/event VFX; aura/relic-blip polish; notification matrix test
+
+### 31. HUD & in-match interface (3, 96)
+- [x] Unified HUD, resource/minimap/territory/chat/orders/queue strip/selection/hero/building cards
+- [x] Command menu 3D thumbnails, Orders/formations/key badges, transport/garrison hints
+- [x] Inspect live passive income/effective HP; live text-size hook; result live stats/wrap
+- [~] 1280 physical font minimum; sparse inspect blank/scrollbar; relic blip density; network HUD parity
+
+### 32. Menus, overlays & inspect presentation (2, 94)
+- [x] Unified theme/focus ring+glow, hint pill, pause/settings/help, inspect panel/scrollbar, result wrap/prompt
+- [x] Guided tutorial 48x44 text-scaled gamepad-enabled controls; map select 8/10 cards + hover + count
+- [~] Fix hidden tutorial input guard (P0 pause D-pad regression) + map description clipping (P1) + sparse inspect
+- [ ] Screen reader/virtual keyboard and manual full keyboard/gamepad overlay E2E
+
+### 33. Onboarding, guided tutorial & help codex (2, 94)
+- [x] 10-step guided tutorial model/panel with option filtering, cascade, reopen/collapse, no mutation/reward
+- [x] Help Codex search/live InputMap, first-match hints, full inspect pages, contextual rejection feedback
+- [x] Tutorial 1600/1280 clean; Hide/Skip 48x44 text-scaled/gamepad reachable (input guard fix in flight)
+- [~] Multiplayer onboarding/progressive tips; hidden-state focus bug; refresh help copy counts; coverage tests
+
+### 34. Controls, camera & input ergonomics (3, 93)
+- [x] RTS camera/selection/groups/cursor/build drag/hero controls/controller navigation
+- [x] Command depth R attack-move, P patrol, Shift queue strip, formations, X clear
+- [x] 42 managed rebindable actions with capture/conflict/swap/reset tests and live Help Codex
+- [~] Network cursor/queue/formation feedback; hover embark cursor; full controller RTS E2E; hotkey label audit
+
+### 35. Audio, music & cue design (2, 91)
+- [x] Procedural music/ambience/stings/cues with buses, sliders, pause duck and menu music
+- [x] 43-cue catalog/matrix, positional pool, network audio controller, PCM integrity tool PASS
+- [x] Under-attack audio cue local; event audio wired to feedback/minimap/territory
+- [~] Network under-attack/completion audio parity; alert aggregation audio tests; ambience variety
+
+### 36. Accessibility & settings (3, 90)
+- [x] 21 settings keys incl. UI scale/text size/colorblind/reduced motion/toast-tooltip timing; rebinding 42 actions
+- [x] Colorblind world cues/shapes/emblems/minimap/validity + enemy dark outline contrast
+- [x] Text-size live refresh on HUD/overlays; focus ring/hint pill; tutorial gamepad reachability; contrast fixes
+- [~] Fix pause D-pad focus regression; 1280 physical minimum; screen reader/virtual keyboard; live palette refresh
+
+### 37. Runtime, network & map performance (3, 94)
+- [x] Published full 4x/10-map baseline; world ticks, match scene, route P95, net frame build, compact wire all PASS
+- [x] RouteBlockMask exact parity + A* precomputed grid/pocket probe; shared interest context byte-parity
+- [~] 8p max ~1.2 ms over; larger disconnected pocket cap; prewarm setup cost; cold 4p prewarm >2 s
+- [~] Perf gate still ignores scene/net rows; legacy snapshot diagnostic warning remains
+
+### 38. Architecture, modularity & code quality (2, 82)
+- [x] Typed public APIs, server-authoritative domain, data-driven content validator, composition services
+- [x] Incremental extraction of helpers (map/route/command/inspect/visual/security) and hygiene 4/4
+- [~] Relieve world/HUD/match monoliths further; legacy/dead code cleanup; near-999 file brittleness
+- [ ] Refresh TECHNICAL_DESIGN/CODEBASE_MAP exact counts and maintain architecture notes per slice
+
+### 39. Testing, CI & verification discipline (2, 86)
+- [x] Broad suites, validator, hygiene, TEST_FILTER single-test reruns, clean-clone smoke, CI workflows
+- [x] Targeted fixture fixes + many new security/perf/lobby/visual/command tests across recent waves
+- [~] Map-generation narrowed sweep truth decision; heavy preview test timeouts; hosted CI unverified
+- [ ] Single full-suite green run/coverage metrics; Windows runtime smoke; balance verification publication
+
+### 40. Release readiness, documentation & packaging (2, 88)
+- [x] Export presets/scripts for Linux/Windows/server; clean-clone export + checksum manifest + smoke PASS
+- [x] release.yml/ci.yml, truth-reset docs, RELEASE_ARTIFACTS installer/signing decision, KNOWN_LIMITATIONS/CHANGELOG
+- [x] Release config tests 11, Bash/PyYAML validation, latest wave commits documented
+- [~] Windows runtime/hosted CI unverified; docs count resync (40-cat/42 actions/33 actions); signing deferred
+
+## Execution waves (lowest-first, Rev 56)
+
+### Wave A — weakest (<85): repair/cancel, soak, AI tactics, network parity, security, architecture, balance, naval, ops, morale
+- **#5 Repair, cancellation, refunds & queue lifecycle** (68, w2): Atomic refunds exist on rejected/failed placement, research and upgrade paths, lost production host pauses without loss, and command-order queue cancel works. Missing: repair buildings/units, cancel active construction/production/age research with refund-once semantics, manual gate control, cancellation UX and tests. This is the weakest discipline.
+- **#28 Multiplayer E2E, soak & compatibility testing** (75, w1): In-process reconnect/duel/skirmish flow tests, 2-client match E2E, 3-client room/chat E2E, network sync/mirror/parity tests, release smoke client/server, net frame byte/perf tests, reconnect fixture fixed. Gap: 3+ human/8-seat soak, lag/packet-loss/latency simulation, hosted CI network E2E, Windows multiplayer runtime untested, long room churn, live two-process UI E2E.
+- **#16 AI tactics, defense & difficulty UX** (80, w3): Intent-only AI using public requests, 5 AI profile resources, nation-aware worker costs, hero defensive opening, staged 5-unit attack waves + ARMY_GOAL_DURING_SAVE, TC-too-tough detection, engaged assault/reinforcements, ranged move vs in-range attack; dock/ship/cog tests. Gap: setup difficulty/profile selection UI absent (profiles only data), explicit counter-composition production, capture-site contest, retreat/repair/cancel, sea/island crossing, AI reveal/summary.
+- **#23 Networked match state parity & shared HUD** (80, w3): Network match uses identical single-player SkirmishHud + shared Pause/Settings/Inspect/Help/Result/chat; parity tests at 1600/1280; mirror interpolation, RTS input/intents, selection, minimap, territory, result/rematch/forfeit; synthesized network hero progression. Gap: command-layer queue strip/formation preference/under-attack alert, transport cargo/capacity, production queue, garrison occupancy/alarm, live passive income, relic pickups, hero cooldown/mana, local prediction/fog shader, 3+ human/8-seat soak, live-peer lobby return; NET-PARITY agent in flight.
+- **#27 Security hardening, privacy & anti-abuse** (80, w2): Threat model doc, security fuzz 8/8, canonical snapshot parse, wire payload caps + ASCII/control-safe decode, sanitizer NaN/huge/conflict/state-whitelist, C1/bidi scrub across names/chat/tags/pause/config/reconnect, raw chat 256 cap, bridge transport guard, per-peer ack rate limit. Gap: no authentication/encryption/admin/kick/IP limits (LAN/firewall model documented), reconnect tokens in-memory bearer/not constant-time/held until room end, command-codec fuzz follow-up, no long security soak, no moderation/audit log.
+- **#7 Unit roster & counter balance** (82, w3): 69 units with AoE2-inspired data, damage matrix/counters/tags, 5 AI profiles, data-driven validator and tests; last published unit cost check had 0 composite outliers on 68 units (pre-4x/tier/transport). Fresh 4x/69-unit balance loop is running now; AI counter-composition is not explicit and unique roster usage audit is pending. Score holds at 82 until fresh balance evidence is published.
+- **#38 Architecture, modularity & code quality** (82, w2): Typed GDScript conventions, server authority, domain/application/presentation separation, 216 data-driven .tres validator, composition services, many extracted helpers (map cache/terrain mesh/route mask, command input/order strip, inspect helpers, visual layers, security readiness), hygiene suite 4/4, per-slice docs/ADRs. Gap: `skirmish_world.gd` (>9.5k) and `skirmish_hud.gd` (>5k) grandfathered monoliths remain, `skirmish_match.gd` large, legacy/dead paths cleanup, Technical Design/Codebase Map exact-count refresh, many files near 999-line ceiling.
+- **#14 Naval combat, transport & water playability** (83, w2): Warships, fishing boats, merchant cog, transport ship, docks/shipyards with conditions, naval route planner/can_naval_reach, lakes/ponds/oasis/ocean, 10 map archetypes incl. island/sea, fishing/naval tests. Gap: sea/island AI crossing playability unverified, network cargo parity pending NET-PARITY, boarding UI/cursor partial, naval balance not covered by Test Valley balance loop.
+- **#10 Stances, morale & auto-combat behavior** (84, w2): Combat stances (hold/defend/aggressive etc.), opt-in auto-attack with chase/leash, attack-move acquisition, morale opt-in rout/events, auto-attack world tests and stance controller. Gap: AI morale/retreat awareness, deeper defend/retreat behavior, formation/tactics modifiers, HUD stance clarity audit.
+- **#26 Dedicated server runtime, scalability & hosting ops** (84, w2): Headless multi-room server (duel + skirmish), reconnect/AI takeover/chat/rate limit (ack 60/s peer), strict config/sanitizer/bridge guard, atomic readiness helper, export preset + clean-clone server smoke PASS (max_rooms=2), release workflow smoke job. Gap: admin/metrics/observability, graceful drain, log rotation/privacy audit, 8-seat/long soak, backpressure/latency tuning, hosting docs refresh.
+
+### Wave B — mid (85–90): testing, transport, map nav, lobby, release, reconnect, core economy, siege, flow, accessibility
+- **#39 Testing, CI & verification discipline** (86, w2): Broad unit/integration/security/lobby/visual/perf/network suites; single-method TEST_FILTER runner; new suites across waves; fixture fixes (inspect tier hosts/Marksman Elite Archery, TC garrison tab, closed 12-tile wall ring, formation arrival tolerance, reconnect 520 HP, FogStubWorld 5-arg request_move/attack); validator 0/0; hygiene 4/4; CI fast-checks + release-smoke + release workflow; clean-clone export/smoke; screenshot harness waves. Gap: narrowed uncommitted `test_multiplayer_map_generation` sweep needs truth decision, heavy preview tests/timeouts, full suite not green in one run, hosted CI unverified, balance loop pending, Windows smoke advisory, no coverage metrics.
+- **#6 Transport & amphibious logistics** (87, w2): unit.transport_ship (69th unit), non-siege land cargo base 5 to 8 to 12 (cap 20, immediate upgrade of existing ships), local right-click embark/land, Cargo X/Y header/card + right-click instruction, accurate unarmed/non-siege inspect, transport rules tests, AI Merchant Cog/fishing. Gap: network cargo/capacity parity (pending NET-PARITY), own-unit-to-ship hover cursor hint, sea/island AI crossing unverified, boarding UI partial.
+- **#19 Map navigation, reachability & playability** (88, w2): RouteBlockMask exact 211,200-cell parity with world blocker, versioned dynamic obstacle/OBB rasterization, RoutePlanner precomputed grid/0.1 m line step/1.4 heuristic/pocket probe, route planner tests, bounds/void, island spawn connectivity, natural obstacle/wall/building/fishing reachability tests, 3 route fixtures fixed. Gap: sea/island AI crossing unverified, >1024-cell disconnected pockets can hit expansion cap, mask prewarm +65-240 ms setup, heavy preview test speed, worker sidestep workaround.
+- **#25 Lobby, room browser & Quick Match UX** (88, w3): 8-slot lobby, host map size/seed/teams/nations/AI/age/fog/starting age/territory/score target, map-type detail, ready/rematch labels/tooltips/focus/Esc, chat; server browser search/mode filter/live counts/Clear/Quick Match/empty states/F5/Enter/Esc/tooltips; live text-size hooks; real 1280x720 proof (9 before/9 after shots); main menu tooltips. Gap: host kick/transfer needs server RPC/registry policy (not faked), live match-to-lobby rematch, screen-reader/manual keyboard/gamepad E2E, click-count audit.
+- **#40 Release readiness, documentation & packaging** (88, w2): Linux client/server + Windows export presets/scripts, clean-clone export (client/server ELF 81.5 MB, Windows PE 110.2 MB), manifest/checksums + smoke PASS, release workflow Linux/Windows/server + manifest + Linux smoke + advisory Windows smoke, truth-reset README/GAME_DESIGN/TECHNICAL_DESIGN/NETWORKING/TESTING/CONTRIBUTING/ASSET_CREDITS, RELEASE_ARTIFACTS installer/signing deferral, KNOWN_LIMITATIONS/CHANGELOG/versioning policy, 11 release config tests. Gap: Windows runtime smoke unverified (no Wine/Windows host; hosted CI unrun), installer/code-signing deferred, docs counts stale vs latest 40-category/command/visual/perf waves (42 managed actions/33 network actions/40-category scorecard), latest clean-checkout quickstart not repeated.
+- **#24 Reconnect, AI takeover & session lifecycle** (89, w2): Reconnect grace pause/resume tokens, server-time clock, AI takeover in match, late reconnect rejected with reconnect_expired, pause state broadcast, multi-human forfeit broadcast, reconnect overlay, room simulation tests; hero-HP/4x reconnect fixture fixed. Gap: reconnect tokens bearer/in-memory/not constant-time/not returned on resume, live-peer lobby rematch return, host kick/transfer policy absent, 8-seat soak.
+- **#1 Core resource gathering & worker economy** (90, w3): 4 resources + iron/mana, finite nodes/regrowth, farm/field, sheep/deer/boar/fish, 7 worker specializations, drop-off/carry, idle-worker cycle, rate readouts, nation wood/food Worker cost mixes, gather-after-collision fix, starter sheep auto-claim band (4.93-8.20 m) and scarcity tests. Gap: depleted-node auto-retarget/idle-worker cancel UX, gather-rate telemetry, fish yield/regrowth feedback.
+- **#13 Siege, fortifications & wall combat** (90, w2): Siege-only stone wall/gate damage with breach thresholds, siege engines/ram/catapult, Watchtower/Ballista/Grand Bastion towers, garrison alarm chained auras/worker shelter, tile wall continuity/drag ghost/gate visuals, tower/wall tests. Gap: manual gate control, repair/cancel (#5), deeper wall/gate/garrison UX, AI wall handling evidence limited.
+- **#17 Objectives, match flow, victory, results & rematch** (90, w3): Unlimited matches (no timer), score-target victory + tie sudden death, 3 territory sites with contested/decay/trickle, far-apart capture sites + Claim Spire, resign/surrender/forfeit, single `_end_match`, live result stats (duration/territory/sites/resources/trained/lost/buildings/heroes), rematch/return menu, result wrap and gamepad prompt hiding. Gap: optional start countdown, post-match timeline/score graph, live-peer match-to-lobby rematch handoff, AI site contest.
+- **#36 Accessibility & settings** (90, w3): 21 persisted settings keys, 42-action rebinding conflict/swap/reset, UI scale, live text-size HUD/menus/overlays, colorblind palette + non-color world shapes/emblems/rings/dashed enemies/selection/minimap triangles/build hatch check/cross + enemy dark outlines, reduced motion, toast/tooltip timing, gamepad focus/hint bar, tutorial Hide/Skip gamepad, contrast fixes/PopupMenu, large-text 1280 shots. Gap: screen-reader/virtual keyboard missing, pause D-pad focus regression (fix in flight), 1280 minimum physical legibility, sheep/resource live palette refresh, network selection ring API, accessible tooltip proof.
+
+### Wave C — strong (91–95): combat, hero, hero RPG, AI economy, audio, VFX, controls, production, command, authority, protocol, HUD/menus/onboarding/perf
+- **#8 Damage, armor, abilities & combat rules** (91, w3): Server-authoritative damage pipeline, armor types/tag bonuses, opt-in morale/rout, siege-only stone walls + breach, towers/tower auras, naval combat, priest conversion, healing/Shrine, transport unit rules, hero 7 skills, counter hints/tests. Gap: morale AI awareness, standalone active ability service, weather/event combat modifiers not wired, deeper ability/status audit.
+- **#11 Hero action, skills & hero combat feel** (91, w3): Third-person hero camera/GTA controls, 7 heroes with class skills (Warhorse, Mend Allies, Call Retinue, Dawn Benediction etc.), paid TC recall, ballistic arrows with arc/range clamp/reticle/hit FX, mount gait animator/presenter, hero skill bar/VFX/HUD/inspect pages. Gap: mounted model mesh swap missing, aimed ground-target skills in crosshair partial, network hero cooldown/mana pending, hero audio feedback polish.
+- **#12 Hero RPG progression & relic loop** (91, w3): XP/levels 1-10 curve (+12 HP/+2 dmg/+1 armor per level), 8 live relics with unique world pickups/effects/3-slot ownership/drop on death/pickup, recall persists progression, AI relic policy, snapshot hero_level/xp/relic_id, HUD/inspect XP/next class unlock vs active skill bar consistent, RelicPickupVisualLayer beacons/proximity fill + minimap gold star blips, tests. Gap: network relic pickup world/minimap replication and `network_hud_world` progression class/unlock fields pending NET-PARITY; AI progression policy limited; inspect hero page dense.
+- **#15 AI economy & age progression** (91, w3): AI-RECOVERY fixed stagnation: build order Resource Camp/Barracks/Blacksmith/Farm/Field/Market/Archery/Stable/Workshop/Dock, age-save protects only depleted resource, early worker gating, wood/food split + Miner/flex, Field 2.5-6.7 m inside Farm/Mill aura, specialization/ drill/research reserves, worker sidestep. Probe: Barracks ~100-125 s, Feudal ~200-250 s, first drill ~140-150 s, Castle ~600 s, 1-4 researches, idle TC destroyed; deferred AI tests PASS. Gap: fresh 4x/69-unit balance loop pending, normal unsubsidized 720 s Market/Trader/Imperial not guaranteed/asserted, pacing constants need balance review.
+- **#35 Audio, music & cue design** (91, w2): Procedural menu/calm/combat music with crossfade, victory/defeat/age/research stings, wind/birds/water/fire ambience, 43-cue catalog/matrix/rate limits, positional audio pool, network audio controller, master/music/SFX buses, sliders/mute/pause duck, PCM integrity verified (peak 0.70, 0 clipped, loop seams fixed), under-attack cue local. Gap: network under-attack/completion audio parity pending NET-PARITY, alert dedupe tests, ambience variety/polish.
+- **#30 VFX, animation & battlefield feedback** (92, w2): Procedural unit walk/work/attack animations, sheep/wild-animal animators, hero mount gait, projectile/hit/hero skill VFX, tree felling FX, burning/rubble damage stages, contextual world health bars, relic aura + income aura layers, under-attack toast/minimap ping/audio cue local, accessibility hatch/check/cross. Gap: weather/event VFX, mounted mesh swap, network under-attack/alert parity pending NET-PARITY, notification matrix test, overlapping aura/relic-blip polish.
+- **#34 Controls, camera & input ergonomics** (93, w3): RTS camera pan/edge/drag/zoom/rotate/far, click/box/Shift/double-click/focus/stop, groups 1-5/idle/all-army, context cursor, hero GTA controls/ballistic reticle, build ghost/wall drag, command-layer R/P/Shift queue/formations, X stop, 42 managed rebindable actions (44 InputMap incl. ui_accept/ui_cancel), capture/conflict/swap/reset, controller navigation/hint bar. Gap: network queue strip/formation pref cursor feedback pending NET-PARITY, own land unit hover ship cursor hint missing, no full controller RTS E2E, 1280 physical glyph size, hotkey label coverage on all buttons.
+- **#4 Production, population & building tiers** (94, w3): Queue/rally, population cap + Houses, three production families with 3 tiers each (6 upgrade-only tier defs), in-place family-aware upgrades in world/TechnologyService/AgeService, AI upgrades/trains tier units, HUD Train/Upgrade tabs, tier inspect path/unlocks, tier banner width/gold rank bands (visibility regression fix in progress). Gap: production cancel/refund (#5), network production-queue display pending NET-PARITY, tier visual distinction at RTS zoom partial.
+- **#9 Army command depth: attack-move, patrol, queue & formations** (94, w3): R attack-move with target acquisition/leash/resume, P patrol (new rebindable action; 42 managed/44 total InputMap entries), Shift order queue + numbered OrderQueueStrip (cancel last/clear/chip cancel), X clears active+queue, Line/Column/Wedge/Loose formations with deterministic slots and neutral column, Orders HUD tab + active highlight, network 33-action codec/executor/intents. Gap: network queue strip/under-attack/formation preference display pending NET-PARITY; queued worker orders wait until idle; patrol persistent by design.
+- **#21 Server authority & command validation** (94, w3): Server owns all gameplay truth; 33-action strict command codec/executor/intents/input/glue; per-peer/category rate limits (256-key cap); bridge sanitizer allowlists, payload/MTU caps, forged/non-finite/oversize/unknown/conflicting rejection; threat model + security fuzz 8/8; reconnect/AI takeover flows. Gap: command-codec negative fuzz follow-up, bridge ack known-peer tightening, reconnect token constant-time/return hardening, auth-less LAN/firewall model documented.
+- **#22 Network protocol, wire compactness & delta sync** (94, w3): Per-viewer fog/interest filtering (hidden enemies absent), compact chunked wire max frame 1018 B <=1064 B, envelope 1100 B, keyframe/delta/ack/resync, shared per-frame interest context byte-equal fog on/off, 8p net frame build 29.73/31.32 ms PASS, 33 actions, strict canonical snapshot/wire decode limits. Gap: legacy snapshot diagnostic 49.5 KB >16 KiB, adaptive interest radius, mid-join full queue/rally/field state, long protocol soak/latency-loss tests.
+- **#32 Menus, overlays & inspect presentation** (94, w2): Unified theme, 3 px focus ring + glow + fill, centered 520 px controller hint pill, pause/settings/help, inspect content-height panel/scrollbar/footer hints/1280 body, result wrap + 12 px + gamepad prompt hiding, guided tutorial 48x44 + gamepad reachable, map select compact 156 px cards 8/10 visible + N more + hover, main menu tooltips, server browser text scaling. New P0 regression: hidden tutorial `_input` steals pause D-pad focus; new P1 regression: map card descriptions clip mid-word; sparse inspect blank/scrollbar trace; screen-reader/virtual keyboard missing. VISUAL-REGRESSION-FIX in flight.
+- **#33 Onboarding, guided tutorial & help codex** (94, w2): 10-step interactive guided first-match tutorial filtered by options with check-off/cascade/out-of-order/reopen/collapse/no gameplay mutation/no rewards, Help Codex search/live InputMap sections, first-match hints, inspect guide pages for units/buildings/heroes/relics, contextual rejection feedback, skirmish-only/unlimited-match copy, gamepad tutorial controls/targets, clean 1600/1280 tutorial shots. Gap: multiplayer onboarding, progressive tips, hidden tutorial input gamepad regression (fix in flight), help-section coverage test/updated command docs (42 managed actions, 33 network actions).
+- **#37 Runtime, network & map performance** (94, w3): Full 4x/10-map baseline: world_2p 5.999/6.217, world_4p 10.404/10.842, world_8p 27.839/29.511 avg/P95 PASS (max 34.485 ~1.2 ms over 33.3); match_scene_2p 8,143->34.1 ms max (avg 5.10/P95 8.99 PASS); 8p net keyframe/delta 54.35/56.01->29.73/31.32 ms PASS; route P95 163.2 PASS 250; compact 1018 B PASS; map prewarm cold 3.30 s/warm 50 ms, 8p map total 6.79 s; RouteBlockMask+precomputed A*+pocket probe+shared interest context; gate passed=true. Gap: 8p max 1.2 ms over, large disconnected pockets >1024 probe can hit cap, mask prewarm +65-240 ms setup, cold 4p prewarm 3.3 s >2 s target, gate ignores scene/net rows, legacy snapshot warning.
+- **#3 Construction placement & fortification building** (95, w3): 1.1 m tile grid, whole-tile footprints, OBB collision + push-out, seam-free 1x1 tile walls (17 tiles, stop-at-first-invalid), rotated walls/gates with timed state machine, prerequisites/ages/costs, staged construction, drag ghost per-tile alpha 0.34 + edge outlines + tile/valid/cost hint, gate arch/single pennant visual, wall/gate tests. Gap: cancel/refund/repair (#5), manual gate control, builder assignment/progress UX.
+
+### Wave D — near-complete (96–99): trade, HUD, environment, art, map generation
+- **#2 Trade, passive income & livestock conditions** (96, w2): Passive rules centralized in PassiveIncomeRules: Farm/Mill 8 m Field aura 0/base/+50% per extra cap 4 (max 2.5x), Market/Bazaar/Caravanserai need living Trader/Merchant Cog, Cog needs own hub, Shipyard needs living Fishing Boat, territory trickle owned+alive+uncontested, Sunstone/Mana need living hero; Trader gather x0.80 no gold bonus, +10% passive gold/+15% trade. Live Market inspect (+0.3479 gold/s Active), Gathering tooltip label, Farm/Mill aura rings + counted Field ticks. Gap: farm auto-reseed, overlapping aura style, livestock pen polish.
+- **#31 HUD & in-match interface** (96, w3): Unified local/network shared HUD; gold-slate theme; resource column/tooltips (Gathering vs passive); minimap blips/pings/relic stars; 3D command thumbnails/Orders/formations/key badges/G badge; order queue strip; selection/hero/building cards; inspect live passive income/effective HP; transport cargo/right-click hint; garrison status; live text-size scaling; live result stats; large-text HUD verified (feedback font 15->17); 1600/1280 layout tests. Gap: 1280 physical text small due 0.8 baseline; network queue/alert parity pending; sparse inspect blank/scroll trace partial; dense relic blips.
+- **#20 World environments, biomes & atmosphere** (97, w2): Low-poly golden-hour identity, biome ground treatments, terrain/water/foam/reeds/lake/pond/river/ford/oasis, hills/snow-capped mountains/scree, forests/backdrop/night fog veil, ambience, biome grounds visual tests. Gap: 9 weather/5 event data resources not wired into gameplay or VFX, prop density polish, mounted mesh swap separate.
+- **#29 Visual art direction, models & world dressing** (98, w3): Low-poly golden-hour identity; 126 models; 46 buildings incl. gates/upgraded tiers; terrain/water/foam/reeds/forests/mountains/snow peaks/backdrop/biomes; unit variation; team colors + colorblind emblems/shapes; wall/gate banner fix + gate arch/pennant; relic beacons; Farm/Mill aura layers; 13 fix shots + 39 post-fix capture shots. Gap: mounted model mesh swap, weather/event VFX, tier rank bands visibility partial (regression fix in flight), prop density polish, final unified re-shoot pending.
+- **#18 Map generation variety & determinism** (99, w3): 10 data-driven MapArchetypeConfig .tres + ConfigurableMapArchetype, 5 size presets at 4x area (duel 144x132 ... huge 352x324), deterministic seeds, mainland/island/sea/highlands/etc., open-space/island-center/snow-peak/forest-zone/starter-sheep fixes, resource scarcity/coverage, 3D bird's-eye map picker + hover preview, validator 216 .tres. Gap: minor heavy preview test speed/timeouts; every new archetype remains copy-config + registry.
+
+## Standing delivery rule
+After every verified item update this file, regenerate `docs/NEXT_TODO.md`, update `docs/integration/LEAD_CHECKLIST.md`, commit explicit paths only and push `origin master`; rerun only failing test methods and never whole passing batches.
