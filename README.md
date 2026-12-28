@@ -2,19 +2,19 @@
 
 Competitive multiplayer **hybrid RTS + hero action** prototype built with Godot 4.8 and typed GDScript. The visual direction is low-poly medieval fantasy with procedural/primitive placeholder assets.
 
-> **Status (truth reset 2026-12-28 against HEAD `5aa0160`, scorecard rev 50):** active prototype, version **0.1.0** (`prototype`), rubric **88.0 / 100** across 28 categories ([`docs/PROJECT_SCORECARD.md`](docs/PROJECT_SCORECARD.md); queue: [`docs/NEXT_TODO.md`](docs/NEXT_TODO.md)). Local **Skirmish vs AI** is playable end-to-end and the main menu's **Multiplayer** button opens the online server browser → 8-slot lobby → dedicated-server **networked skirmish match** (2–8 seats) using the same shared `SkirmishHud` as single-player. Matches are **unlimited** (no time limit or countdown): a team wins by destroying the enemy Town Center, by being first to strictly reach the territory score target, or by sudden death after a tie at the target. **Live today:** hero RPG (XP/levels 1–10, 8 relic pickups/effects, snapshot flag, HUD/Inspect), 10 map archetypes × 5 sizes, 69 units, 46 buildings (incl. 6 tier variants and 4 gates), 22 technologies, building tiers, transport ships, field-aura economy conditions, 1×1-tile walls/gates, garrison alarm, guided 10-step tutorial, accessibility/gamepad menu navigation and measured audio. **Pending in committed baseline:** wired attack-move (`R`), Shift order queue, patrol and formations (pure rules only; command-layer work in progress is not claimed here), cancel/refund/repair, under-attack alerts, AI profile selector, fresh balance loop, snapshot parity gaps and the performance regressions below. Windows runtime is **not executed** on this Linux host (no Wine); workflows exist in `.github/workflows/` but hosted GitHub runs are not recorded as verified. See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
+> **Status (docs sync against HEAD `02d7cb1`, scorecard Rev 58):** active prototype, version **0.1.0** (`prototype`), rubric **89.9 / 100** across **40 categories** (weighted 89.88; [`docs/PROJECT_SCORECARD.md`](docs/PROJECT_SCORECARD.md); queue: [`docs/NEXT_TODO.md`](docs/NEXT_TODO.md)). Local **Skirmish vs AI** is playable end-to-end and the main menu's **Multiplayer** button opens the online server browser → 8-slot lobby → dedicated-server **networked skirmish match** (2–8 seats) using the same shared `SkirmishHud` as single-player. Matches are **unlimited** (no time limit or countdown): a team wins by destroying the enemy Town Center, by being first to strictly reach the territory score target, or by sudden death after a tie at the target. **Live today:** hero RPG (XP/levels 1–10, 8 relic pickups/effects, snapshot flag, HUD/Inspect), 10 map archetypes × 5 sizes, 69 units, 46 buildings (incl. 6 tier variants and 4 gates), 22 technologies, building tiers, transport ships, field-aura economy conditions, 1×1-tile walls/gates, garrison alarm, **wired RTS command layer** (`R` attack-move, `P` patrol, Shift order queue + `OrderQueueStrip`, Line/Column/Wedge/Loose formations, `X` stop clears active + queue, under-attack toast/minimap ping/audio locally and owner-only in network matches), **network state/HUD parity** (optional `0xA7` snapshot details for cargo/garrison/passive income/order queue/rally, research mask, self-audience under-attack event, shared HUD parity), visual/UX wave (local relic 3D beacons + minimap blips, Farm/Mill 8 m aura rings, wall/gate visuals + chain ghost, tier banners/rank bands, live text scaling, transport/garrison/result/tutorial/map-select/inspect/pause fixes), guided 10-step tutorial, accessibility/gamepad menu navigation and measured audio. **Known open:** cancel/refund/repair, AI profile selector, **fresh 4× balance loop FAILED** (`docs/BALANCE_REPORT.md`/`BALANCE_LOOP.md`, AI/economy fix wave in progress), residual network parity gaps (relic pickup visuals, hero cooldown/mana + Field internals, mixed production-queue badge approximation, server formation preference, non-building passive rows), cold map prewarm > 2 s, 8-seat human soak, Windows runtime unverified and hosted CI unrun. See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 ## Overview
 
 Bannerfall combines direct hero control with hybrid RTS group orders, player-built forward settlements, a resource economy, territory control and counter-based combat. The design baseline lives in [`AGENTS.md`](AGENTS.md) §1 and [`docs/GAME_DESIGN.md`](docs/GAME_DESIGN.md).
 
-What works today (counts verified against `data/` at HEAD `5aa0160`):
+What works today (counts verified against the tree at HEAD `02d7cb1` in this docs sync):
 
 - **Main menu** (`scenes/menus/main_menu.tscn`): **Skirmish vs AI** (→ Nation Select / Game Setup) and **Multiplayer** (→ server browser + skirmish lobby), Help Codex, Settings, Quit, CLI `--gallery`. Removed entries stay removed (`docs/integration/main_menu_multiplayer.md`, `skirmish_only_mode.md`, `duel_removal.md`).
-- **Skirmish vs AI** (`scenes/match/skirmish_match.tscn`): 4 nations, 4 ages, 22 technologies, 69 units, 46 buildings (40 base incl. 4 gates + 6 upgrade-only tier variants), 3 territory capture sites, 16 abilities (7 hero skills + 9 shared), 8 live relics, 7 worker specializations, 7 heroes, 5 AI profiles, 9 weather/seasons, 5 events, 10 map archetypes × 5 sizes, 1 authored map. Starts with Town Center, 2 Workers, 1 Militia and nation hero. Hero mode (`T`), 4 hero skills, paid Town Center recall, hero XP/levels/relics, stances, counters, walls/gates, naval, transport ship embark/land, conversion, livestock, fishing, fields/trade, passive income conditions, Fog of War/auto-attack, starting age, guided tutorial, Pause/Help/Inspect/Settings.
-- **Multiplayer skirmish** (dedicated server): 2–8 seats, teams, AI/open/closed seats, nations, map size/type/seed, starting age, fog, heroes, territory score target, lobby chat, ready-up, reconnect/resume + AI takeover, forfeit, result/rematch. `scenes/match/network_skirmish_match.tscn` uses the **same** `scenes/ui/skirmish_hud.tscn` as local skirmish (`docs/integration/network_match.md`, `skirmish_rooms.md`).
-- **Dedicated server** (`scenes/server/dedicated_server.tscn`): headless multi-room ENet server (default port 7000/UDP) hosting skirmish rooms and legacy 2-player duel rooms; exported as `build/BannerfallServer.x86_64` and smoke-tested (`docs/DEDICATED_SERVER.md`).
-- **Settings & accessibility** (`scenes/ui/settings_overlay.tscn`): 21 persisted `GameSettings` keys, 41 managed/rebindable InputMap actions saved to `user://keybinds.cfg`, colorblind-safe world cues/team shapes, gamepad menu navigation/hints, live text-size scaling across menus/overlays/lobby (`docs/integration/accessibility_settings.md`, `accessibility_world_gamepad.md`).
+- **Skirmish vs AI** (`scenes/match/skirmish_match.tscn`): 4 nations, 4 ages, 22 technologies, 69 units, 46 buildings (40 base incl. 4 gates + 6 upgrade-only tier variants), 3 territory capture sites, 16 abilities (7 hero skills + 9 shared), 8 live relics, 7 worker specializations, 7 heroes, 5 AI profiles, 9 weather/seasons, 5 events, 10 map archetypes × 5 sizes, 1 authored map. Starts with Town Center, 2 Workers, 1 Militia and nation hero. Hero mode (`T`), 4 hero skills, paid Town Center recall, hero XP/levels/relics, command layer (attack-move, patrol, Shift queue, formations, under-attack alerts/pings/audio), stances, counters, walls/gates, naval, transport ship embark/land, conversion, livestock, fishing, fields/trade, passive income conditions, Fog of War/auto-attack, starting age, guided tutorial, Pause/Help/Inspect/Settings. Visual polish: local relic beacons/minimap blips, Farm/Mill 8 m aura rings, wall/gate visuals and chain ghost, tier banners/rank bands, live passive-income/effective-HP inspect, live HUD text scaling (`docs/integration/visual_fix_world_hud.md`, `visual_fix_ui.md`, `visual_regression_fix.md`).
+- **Multiplayer skirmish** (dedicated server): 2–8 seats, teams, AI/open/closed seats, nations, map size/type/seed, starting age, fog, heroes, territory score target, lobby chat, ready-up, reconnect/resume + AI takeover, forfeit, result/rematch; server browser search/mode filter/live counts/Clear/Quick Match, lobby map-type detail/rematch labels/1280×720 fit (`docs/integration/lobby_ux_polish.md`). `scenes/match/network_skirmish_match.tscn` uses the **same** `scenes/ui/skirmish_hud.tscn` as local skirmish, with networked HUD parity for cargo/garrison/passive/queue/rally/research/progression/alerts (`docs/integration/network_match.md`, `skirmish_rooms.md`, `network_parity.md`).
+- **Dedicated server** (`scenes/server/dedicated_server.tscn`): headless multi-room ENet server (default port 7000/UDP) hosting skirmish rooms and legacy 2-player duel rooms; exported as `build/BannerfallServer.x86_64` (clean-clone export/checksum/smoke verified at `5aa0160`; see `docs/RELEASE_CHECKLIST.md` to re-verify at current HEAD; `docs/DEDICATED_SERVER.md`). Security hardening: bounded category rate limiter, canonical strict parsers, C1/bidi display scrub, 60/s skirmish-ack limit, negative fuzz suite (`docs/SECURITY_THREAT_MODEL.md`, `docs/integration/security_hardening.md`).
+- **Settings & accessibility** (`scenes/ui/settings_overlay.tscn`): 21 persisted `GameSettings` keys, **42 managed/rebindable InputMap actions** saved to `user://keybinds.cfg`, colorblind-safe world cues/team shapes, gamepad menu navigation/hints, live text-size scaling across menus/overlays/lobby/HUD/server browser, guided tutorial 48×44 gamepad controls with hidden-panel input guard (`docs/integration/accessibility_settings.md`, `accessibility_world_gamepad.md`).
 - **Content gallery / review scenes** (`scenes/bootstrap/`): 126 procedural primitive-only models; no external art.
 
 ## Requirements
@@ -27,7 +27,7 @@ What works today (counts verified against `data/` at HEAD `5aa0160`):
 
 ## Quick start
 
-Verified 2026-12-28 on a fresh clone of `5aa0160` under `/tmp/opencode/release_artifacts/clean_checkout` (no `.godot/` or `build/`); exact evidence in [`docs/integration/release_readiness.md`](docs/integration/release_readiness.md):
+Last clean-checkout verification: 2026-12-28 on a fresh clone of `5aa0160` under `/tmp/opencode/release_artifacts/clean_checkout` (no `.godot/` or `build/`); exact evidence in [`docs/integration/release_readiness.md`](docs/integration/release_readiness.md). Not repeated at HEAD `02d7cb1` in this docs sync — rerun per [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) before release:
 
 ```bash
 cd /home/a/test/game
@@ -80,7 +80,7 @@ tools/release_smoke.sh       # boots exported Linux client (menu + skirmish) and
 
 ## Controls
 
-All bindings are InputMap actions in `project.godot`: **43 entries** = **41 managed/rebindable game actions** (`KeyBindingService`) + built-in `ui_accept`/`ui_cancel` gamepad menu actions. Contextual sharing: `1`–`4` are control groups in RTS view and hero skills in hero mode; `A` pans left while `Ctrl+A`/`F2` selects the army.
+All bindings are InputMap actions in `project.godot`: **44 entries** = **42 managed/rebindable game actions** (`KeyBindingService`) + built-in `ui_accept`/`ui_cancel` gamepad menu actions. Contextual sharing: `1`–`4` are control groups in RTS view and hero skills in hero mode; `A` pans left while `Ctrl+A`/`F2` selects the army.
 
 | Action | Input | InputMap action | Status |
 |---|---|---|---|
@@ -89,14 +89,17 @@ All bindings are InputMap actions in `project.godot`: **43 entries** = **41 mana
 | Select / box select / Shift add | LMB, drag, Shift | `select`, `add_to_selection` | Implemented (local + network) |
 | Context command | RMB | `command` | Implemented |
 | Force gather / carry sheep | Ctrl + RMB | `force_gather`, `carry_sheep` | Implemented |
-| Stop | X | `stop` | Implemented |
-| Attack-move | R | `attack_move` | Mapped only; rules module ready, world/input wiring pending |
-| Queue order | Shift + order | `queue_order` | Mapped only; queue module ready, wiring pending |
+| Stop | X | `stop` | Implemented (clears active command + pending queue) |
+| Attack-move | R then left-click ground (Shift queues; right-click/Esc cancels) | `attack_move` | Implemented (world/input/HUD + network action) |
+| Patrol | P then left-click ground (Shift queues; right-click/Esc cancels) | `patrol` | Implemented (persistent until stop/new order; network action) |
+| Queue order | Shift + move/attack/attack-move/patrol | `queue_order` | Implemented (per-unit queue, `OrderQueueStrip` chips/cancel last/clear) |
+| Formations | Multi-selection Orders tab | `formation` order hint / preference | Implemented (Line/Column/Wedge/Loose; movement/layout only, no stat modifiers) |
+| Under-attack alert | Automatic (hostile damage only, rate-limited) | world signal / `under_attack_alert` event | Implemented (local toast + minimap ping + audio; owner-only network event/toast/ping/audio) |
 | Control groups 1–5 | 1–5 | `group_1`–`group_5` | Implemented |
 | Idle worker / all army | `.` / Ctrl+A or F2 | `select_idle_worker`, `select_all_army` | Implemented |
 | Build menu / cancel-pause | B / Esc | `toggle_build_menu`, `cancel_action` | Implemented |
 | Cycle stance | V | `cycle_stance` | Implemented |
-| Garrison alarm | G | `garrison_alarm` | Implemented (HUD tile + network action) |
+| Garrison alarm | G | `garrison_alarm` | Implemented (HUD tile + network action; workers shelter in TC/tower aura) |
 | Toggle HUD | H or F10 | `toggle_hud` | Implemented |
 | Toggle hero mode | T | `toggle_hero_mode` | Implemented (third-person camera) |
 | Hero move / sprint / aim / attack | WASD, Shift, RMB, LMB | `camera_pan_*`, `hero_sprint`, `hero_ranged_aim`, `hero_attack` | Implemented |
@@ -105,7 +108,7 @@ All bindings are InputMap actions in `project.godot`: **43 entries** = **41 mana
 | Help Codex | F1 | `toggle_help` | Implemented (pauses while open) |
 | Restart / rematch | Enter on overlay | `restart_match` | Implemented |
 | Chat | Enter, Tab ALL↔TEAM, Esc; `/t ` `/a ` prefixes | `ChatPanel` | Lobby + networked skirmish |
-| Gamepad menu navigation | D-pad, A/B | built-in `ui_accept`, `ui_cancel` | Menus/overlays; in-match gamepad commands absent |
+| Gamepad menu navigation | D-pad, A/B | built-in `ui_accept`, `ui_cancel` | Menus/overlays, guided tutorial (48×44 buttons, hidden panel releases focus), pause/result gamepad hints; in-match gamepad commands absent |
 
 UI clicks are excluded from world commands: world input uses `_unhandled_input`; HUD cards/buttons and overlays consume pointer events.
 
@@ -113,33 +116,34 @@ UI clicks are excluded from world commands: world input uses `_unhandled_input`;
 
 Implemented:
 
-- **Skirmish vs AI (local, authoritative `SkirmishWorld`):** 4 nations, Game Setup (10 map archetypes, 5 sizes, seed, starting age, Fog of War, starts explored, Auto-attack), 4 ages, 22 techs, 69 units, 46 buildings (incl. 6 tier variants, 4 gates) with prerequisite graph and tier upgrades, 7 worker specs, 16 abilities, 8 live relics + hero XP/levels 1–10, 3 territory sites, 5 AI profiles, 9 weather/seasons + 5 events, resources wood/stone/gold/food (+iron/mana), conditioned passive income/field aura, gathering/farming/hunting/fishing/livestock/trade, 1×1-tile walls/gates with continuous wall lines, transport ship embark/land, garrison alarm, conversion, naval, stances/auto-retaliation, hero mode/skills/paid recall, fog/auto-attack, unlimited matches, surrender, rich result overlay, rematch, guided tutorial, pause/settings/help/inspect.
-- **Dedicated-server Multiplayer (2–8 seats):** browser → 8-slot lobby → networked match with shared HUD; host settings; fog-filtered compact delta/keyframe snapshots (≤1064 B), 29-action command allowlist with request IDs/rate limits, hero RPG wire flag/events, chat relay, reconnect/resume + AI takeover, forfeit, result/rematch. Legacy 2-player duel rooms remain for compatibility/tests.
-- **Presentation/content:** 10 procedural map archetypes × 5 sizes (duel 144×132 … huge 352×324), procedural low-poly models (126 keys), animation/VFX, synthesized 43-cue audio catalog/matrix/rate limits + music/ambience, RTS camera, selection, minimap, 3D map preview, guided tutorial panel.
+- **Skirmish vs AI (local, authoritative `SkirmishWorld`):** 4 nations, Game Setup (10 map archetypes, 5 sizes, seed, starting age, Fog of War, starts explored, Auto-attack), 4 ages, 22 techs, 69 units, 46 buildings (incl. 6 tier variants, 4 gates) with prerequisite graph and tier upgrades, 7 worker specs, 16 abilities, 8 live relics + hero XP/levels 1–10, 3 territory sites, 5 AI profiles, 9 weather/seasons + 5 events, resources wood/stone/gold/food (+iron/mana), conditioned passive income/field aura, gathering/farming/hunting/fishing/livestock/trade, 1×1-tile walls/gates with continuous wall lines, transport ship embark/land, garrison alarm, conversion, naval, stances/auto-retaliation, **wired command layer** (attack-move, patrol, Shift order queue + queue strip, formations, under-attack alerts), hero mode/skills/paid recall, fog/auto-attack, unlimited matches, surrender, rich result overlay, rematch, guided tutorial, pause/settings/help/inspect.
+- **Dedicated-server Multiplayer (2–8 seats):** browser (search/mode filter/counts/Clear/Quick Match) → 8-slot lobby → networked match with shared HUD; host settings; fog-filtered compact delta/keyframe snapshots (chunk cap 1064 B; 2p keyframe 524 B/delta 232 B, 8p 716/236 B, 112-entity stress 1168 B across 3 chunks), **33-action** command allowlist with request IDs/rate limits, optional `0xA7` detail section (cargo, garrison, passive income, order queue, rally), `researched_mask`, hero RPG wire flag/events, owner-only `under_attack_alert` event, network HUD parity (garrison/cargo/rally/production summary/passive/queue/formation highlight/progression), chat relay, reconnect/resume + AI takeover, forfeit, result/rematch. Legacy 2-player duel rooms remain for compatibility/tests.
+- **Presentation/content:** 10 procedural map archetypes × 5 sizes (duel 144×132 … huge 352×324), procedural low-poly models (126 keys), animation/VFX, local relic pickup beacons + minimap blips, Farm/Mill 8 m aura rings, wall/gate and tier visual differentiation, synthesized 43-cue audio catalog/matrix/rate limits + music/ambience, RTS camera, selection, minimap pings, 3D map preview, guided tutorial panel, live inspect passive-income/effective-HP fields.
 - **Release/export:** three presets, export/smoke scripts, `tools/release_manifest.sh`, `BuildInfo` stamp, `test_release_config.gd`, `docs/RELEASE*.md`, `RELEASE_CHECKLIST.md`, `KNOWN_LIMITATIONS.md`, `CHANGELOG.md`, `RELEASE_ARTIFACTS.md`, CI + release workflows.
 
 Not implemented / known gaps (see [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md), [`docs/PROJECT_SCORECARD.md`](docs/PROJECT_SCORECARD.md)):
 
-- **Command layer / QoL:** attack-move, Shift queue + queue strip, patrol, formations (live wiring), under-attack alerts; cancel construction/production with atomic refund, repair, depleted-node auto-retarget; manual gate controls.
-- **Hero RPG remaining:** multi-relic snapshot, 3D pickup markers, morale aura resolver wire, 2-client relic E2E.
-- **AI/balance:** no profile/difficulty selector in setup; AI counter/site/naval policy simplified; normal unsubsidized 720 s Imperial/Market run not asserted; balance loop predates COMBAT/maps/unlimited changes.
-- **Networking:** LAN-appropriate only (no accounts/auth/encryption/matchmaking/NAT/admin); snapshot gaps (hero cooldown/mana, mid-join research, full queue/rally/field state); no local prediction/fog shader; 8-seat human soak not run.
-- **Performance:** full 4×/10-map baseline passes world ticks 2p/4p/8p (8p 28.51 ms avg/P95 31.88; max 34.57 slightly over), route P95 153 ms, compact 1018 B; **open failures:** `match_scene_2p` deterministic 8.14 s frame spike and 8p net frame-build 54–56 ms > 50 ms; map prewarm cold 3.31 s/warm 51.7 ms; PERF-4X fix queued after command-layer.
-- **Testing/CI:** workflows exist but hosted runs are unverified; full-suite green not demonstrated at HEAD; balance loop stale; no 8-seat soak/fuzz/perf gate in workflows.
-- **Platforms/release:** Windows runtime unverified locally (no Wine; advisory CI job untested); no macOS/console; no installer/code signing/notarization/auto-updater; artifacts unsigned.
+- **Economy/QoL:** cancel construction/production with atomic refund-once, repair, manual gate controls, depleted-node auto-retarget, full worker task-cancel/idle notifications, builder assignment UI polish, trade/fish/livestock fine UX.
+- **Command-layer residuals:** network does not replicate server-side per-unit formation preferences; mixed production-queue items show approximate per-unit badges (count/current/progress exact); worker queued orders wait until the worker becomes idle; AI does not use command-layer orders.
+- **Hero RPG remaining:** multi-relic snapshot, network relic pickup visuals, morale aura resolver wire, 2-client relic E2E.
+- **AI/balance:** no profile/difficulty selector in setup; AI counter/site/naval policy simplified; **fresh 4× balance loop FAILED** on clean `9b09161` (unit efficiency clean: 69 units / 66 combat pool / 3 non-combat excluded / 0 composite outliers; Feudal 11/14 median 5:03, Castle 0/14, Imperial 0/14, finished 0/5 wall-capped, 0 tech/upgrades, food bottleneck + AI reserve bypass). AI/economy fix wave in progress; prior balance PASS is historical, not current.
+- **Networking:** LAN-appropriate only (no accounts/auth/encryption/matchmaking/NAT/admin); residual parity gaps (network relic pickup visuals, hero cooldown/mana + Field internal state, mixed queue badges, server formation preference, non-building passive rows); no local prediction/fog shader; 8-seat human soak/live-peer lobby return unverified.
+- **Performance (PERF-4X, clean `c63b690` + patch):** `world_2p` 5.999/6.217 ms avg/P95, `world_4p` 10.404/10.842, `world_8p` 27.839/29.511 (max 34.485, ~1.2 ms over 33.3 budget); `match_scene_2p` max 8143→34.1 ms (avg 5.10/P95 8.99 PASS); 8p net keyframe/delta 54.35/56.01→29.73/31.32 ms (combined P95 31.77 PASS 50); route P95 163.2 PASS 250; compact 1018 B PASS ≤1064. Residual: 8p max overrun, >1024-cell pockets, route-mask prewarm 65–240 ms, map prewarm cold 3.30 s / warm 50 ms (cold > 2 s target), 8p map total 6.79 s, gate ignores scene/net rows, legacy snapshot diagnostic 49.5 KB.
+- **Testing/CI:** workflows exist but hosted runs are unverified; full-suite green not demonstrated at HEAD (352 suites: 216 unit + 136 integration); fresh balance loop FAIL published with AI fix in flight; security fuzz (`test_security_fuzz.gd`) and lobby/visual/network parity suites added; no 8-seat soak/perf gate in workflows.
+- **Platforms/release:** Windows runtime unverified locally (no Wine; advisory CI job untested); no macOS/console; no installer/code signing/notarization/auto-updater; artifacts unsigned; clean-clone export/smoke evidence is from `5aa0160` (later release-manifest follow-up `d070350`), not repeated at HEAD `02d7cb1`.
 
 ## Project layout
 
 ```text
 res://
-├── project.godot              # Engine config, 43 InputMap entries (41 managed game actions), 1600x900, GL Compatibility, 30 Hz
+├── project.godot              # Engine config, 44 InputMap entries (42 managed game actions), 1600x900, GL Compatibility, 30 Hz
 ├── export_presets.cfg         # Linux Client, Windows Client, Linux Dedicated Server
 ├── data/                      # 216 .tres: 69 units, 46 buildings (40 base incl. 4 gates + 6 tier variants),
 │                              #   22 technologies, 4 ages, 16 abilities, 8 relics, 7 worker specs, 4 nations,
 │                              #   7 heroes, 5 AI profiles, 9 weather/seasons, 5 events, 3 capture sites,
 │                              #   1 authored map, 10 map archetype configs
 ├── scenes/                    # 23 scenes: menus, skirmish/network/dedicated matches, HUDs, overlays, showrooms
-├── scripts/                   # 389 GDScript files
+├── scripts/                   # 410 GDScript files
 │   ├── ai/                    # Skirmish AI (planner/threat/counter-production/recovery), duel AI
 │   ├── application/services/  # SkirmishWorld + worker/production/tech/age/combat/territory/hero/RPG/visibility/...
 │   ├── core/                  # CollisionLayers
@@ -150,7 +154,7 @@ res://
 │   ├── networking/            # Dedicated server/bridge/rooms, skirmish room sim/client/wire, legacy duel bridge
 │   └── presentation/          # Camera, selection, input, shared HUDs, minimap, menus, settings, help, inspect,
 │                              #   network match, tutorial, accessibility cues, content models, VFX, audio, fog
-├── tests/                     # 333 headless suites (207 unit + 126 integration) + 5 multiplayer E2E shell runners
+├── tests/                     # 352 headless suites (216 unit + 136 integration) + 5 multiplayer E2E shell runners
 ├── tools/                     # Validator, balance/perf tools, screenshots, dedicated server, export_*.sh,
 │                              #   release_manifest.sh, release_smoke.sh, run_fast_checks.sh
 ├── .github/workflows/         # ci.yml (fast gate + manual release smoke), release.yml (artifacts + checksums + smoke)
@@ -179,7 +183,7 @@ SUITES="res://tests/unit/test_release_config.gd,res://tests/unit/test_main_menu.
 SUITES="res://tests/unit/test_release_config.gd" TEST_FILTER="test_release_manifest_script_is_executable_and_checksum_ready" \
   timeout 180 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --script res://tests/run_suites.gd
 
-# Full headless unit + integration suite (release gate; 333 suites at HEAD; not re-run in docs pass)
+# Full headless unit + integration suite (release gate; 352 suites at HEAD; not re-run in docs pass)
 timeout 600 /home/a/test/Godot_v4.8-stable_linux.x86_64 --headless --path /home/a/test/game --script res://tests/run_tests.gd
 
 # Content validator
@@ -205,10 +209,12 @@ bash tests/multiplayer/run_network_skirmish_match_test.sh
 - **Build stamp:** exported binaries report commit `dev` unless `BANNERFALL_BUILD_COMMIT` is set at runtime (no `.git` ships with builds).
 - **Templates/export:** require official Godot **4.8-stable** templates in `~/.local/share/godot/export_templates/4.8.stable/`; missing templates exit 3 with install help and only a PCK/project fallback smoke (exit 3).
 - **Headless exit warning:** headless client runs log `WARNING: 2 ObjectDB instances were leaked at exit`; known, warnings counted, errors fail smoke.
-- **Hero RPG:** remaining multi-relic snapshot, 3D pickup markers, morale aura resolver wire and 2-client relic E2E.
-- **Command layer:** attack-move (`R`), Shift order queue, patrol and formations are mapped/pure-module only; live wiring pending.
-- **Networking:** LAN-appropriate only — no accounts/auth/encryption/matchmaking/NAT/admin; snapshot parity gaps and 8-seat soak open (see [`docs/NETWORKING.md`](docs/NETWORKING.md)).
-- **Testing/CI:** CI and release workflows exist but hosted runs are not verified in repo records; full-suite green not demonstrated at HEAD; balance loop stale.
+- **Hero RPG:** remaining multi-relic snapshot, network relic pickup visuals, morale aura resolver wire and 2-client relic E2E.
+- **Command layer:** live locally and over the 33-action network codec; remaining gaps are server formation-preference replication, worker queued orders waiting until idle, AI not using command orders, and cancel/refund/repair (#5).
+- **Networking:** LAN-appropriate only — no accounts/auth/encryption/matchmaking/NAT/admin; `0xA7` snapshot details cover cargo/garrison/passive/queue/rally but network relic visuals, hero cooldown/mana + Field internals, mixed queue badges, server formation preference and non-building passive rows remain; 8-seat soak open (see [`docs/NETWORKING.md`](docs/NETWORKING.md)).
+- **Balance:** fresh 4× loop FAILED (Feudal median 5:03, Castle/Imperial 0/14, 0/5 finished within wall cap; unit efficiency 0 outliers); AI/economy fix wave in progress — do not treat prior PASS as current.
+- **Performance:** PERF-4X cleared the scene spike and 8p net frame-build failures; residual 8p max 34.485 ms (~1.2 ms over 33.3), route-mask prewarm 65–240 ms, cold map prewarm 3.30 s > 2 s target, gate ignores scene/net rows.
+- **Testing/CI:** CI and release workflows exist but hosted runs are not verified in repo records; full-suite green not demonstrated at HEAD (352 suites); balance loop fresh FAIL with AI fix in flight.
 - Full categorized list: [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 ## Documentation
@@ -221,10 +227,10 @@ bash tests/multiplayer/run_network_skirmish_match_test.sh
 - [`docs/RELEASE.md`](docs/RELEASE.md) — presets, templates, commands, smoke test, versioning, platform matrix, signing decision
 - [`docs/RELEASE_ARTIFACTS.md`](docs/RELEASE_ARTIFACTS.md) — artifact manifest, checksums, CI release workflow, verification, rollback
 - [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) — pre-release gate checklist + sign-off log
-- [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) — categorized known gaps at HEAD `5aa0160`
+- [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) — categorized known gaps at HEAD `02d7cb1`
 - [`docs/CHANGELOG.md`](docs/CHANGELOG.md) — versioning/changelog policy + waves by commit
 - [`docs/TESTING.md`](docs/TESTING.md) — commands, test rule, CI, coverage, status caveats, manual checklist
-- [`docs/PROJECT_SCORECARD.md`](docs/PROJECT_SCORECARD.md) / [`docs/NEXT_TODO.md`](docs/NEXT_TODO.md) — 28-category rubric (88.0/100, rev 50) and queue
+- [`docs/PROJECT_SCORECARD.md`](docs/PROJECT_SCORECARD.md) / [`docs/NEXT_TODO.md`](docs/NEXT_TODO.md) — 40-category rubric (89.9/100, Rev 58; weighted 89.88) and queue
 - [`docs/ASSET_CREDITS.md`](docs/ASSET_CREDITS.md) — asset status/license register (no third-party assets)
 - [`docs/integration/release_readiness.md`](docs/integration/release_readiness.md) — release engineering audit/verification evidence
 - [`docs/CODEBASE_MAP.md`](docs/CODEBASE_MAP.md) — generated scene/script/data map (may lag)

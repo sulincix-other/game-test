@@ -4,7 +4,7 @@ This file records third-party assets and their licenses. Intake rules come from 
 
 ## Current status
 
-**No external or third-party assets have been imported into this project** (verified at HEAD `5aa0160`, 2026-12-28; unchanged from baseline `f7dad3a`). There are no third-party models, textures, materials, animations, audio, fonts, or addons. All geometry and materials are procedural or primitive placeholders authored in-project as GDScript and Godot primitive meshes/materials; the only files under `assets/` are self-authored SVG cursor icons. No attribution is required for anything currently in the repository.
+**No external or third-party assets have been imported into this project** (verified at HEAD `02d7cb1` in the docs sync, 2026-12-28; unchanged since baseline `f7dad3a`/`5aa0160`). There are no third-party models, textures, materials, animations, audio, fonts, or addons. All geometry and materials are procedural or primitive placeholders authored in-project as GDScript and Godot primitive meshes/materials; the only files under `assets/` are self-authored SVG cursor icons. No attribution is required for anything currently in the repository. Procedural model count remains **126** (`test_content_models.gd` asserts 126 keys/display names/signatures; `content_gallery.gd` shows 126 exhibits in 5 sections across 10 rows).
 
 ### In-project placeholder assets (not third-party)
 
