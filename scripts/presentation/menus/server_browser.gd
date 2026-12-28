@@ -48,6 +48,10 @@ var _address_input: LineEdit = null
 var _port_input: LineEdit = null
 var _name_input: LineEdit = null
 var _connect_button: Button = null
+var _filter_bar: ServerBrowserFilterBar = null
+var _quick_match_button: Button = null
+var _back_button: Button = null
+var _lobby_refs: Dictionary = {}
 var _status_label: Label = null
 var _error_label: Label = null
 var _server_label: Label = null
@@ -82,6 +86,7 @@ func _ready() -> void:
 	_client = DedicatedRoomClient.new()
 	_client.configure(_bridge)
 	_build_ui()
+	BannerfallTheme.bind_text_size_refresh(self)
 	_connect_signals()
 	_adopt_or_reset()
 	_refresh_view()
@@ -105,6 +110,35 @@ func _process(delta: float) -> void:
 	_client.tick(delta)
 	if _client.get_phase() == DedicatedRoomClient.Phase.CONNECTING:
 		_status_label.text = "Connecting to %s:%d" % [_client.get_address(), _client.get_port()]
+
+
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or (event as InputEventKey).echo or not event.is_action_pressed("ui_cancel"):
+		return
+	if not is_visible_in_tree() or not TextFocusGuard.has_text_focus(self):
+		return
+	var focus_owner: Control = get_viewport().gui_get_focus_owner()
+	if focus_owner != null:
+		focus_owner.release_focus()
+	get_viewport().set_input_as_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_visible_in_tree():
+		return
+	if event is InputEventKey:
+		var key_event: InputEventKey = event as InputEventKey
+		if key_event.echo:
+			return
+		if key_event.pressed and key_event.keycode == KEY_F5:
+			if _refresh_button != null and not _refresh_button.disabled:
+				accept_event()
+				_on_refresh_pressed()
+			return
+	if not event.is_action_pressed("ui_cancel"):
+		return
+	accept_event()
+	_handle_escape()
 
 
 # --- Public API (used by tests/automation) -------------------------------------
@@ -137,6 +171,37 @@ func set_connection_fields(address: String, port_text: String, player_name: Stri
 
 func get_room_row_ids() -> Array[String]:
 	return _room_row_ids.duplicate()
+
+
+func get_filter_bar() -> ServerBrowserFilterBar:
+	return _filter_bar
+
+
+func set_room_filter(query: String, mode_id: String) -> void:
+	if _filter_bar != null:
+		_filter_bar.set_filter(query, mode_id)
+
+
+func get_filter_summary_text() -> String:
+	return _filter_bar.get_summary_text() if _filter_bar != null else ""
+
+
+func get_empty_state_text() -> String:
+	if _empty_label == null or not _empty_label.visible:
+		return ""
+	return _empty_label.text
+
+
+func get_quick_match_button() -> Button:
+	return _quick_match_button
+
+
+func press_quick_match() -> void:
+	_on_quick_match_pressed()
+
+
+func press_escape() -> void:
+	_handle_escape()
 
 
 func is_lobby_visible() -> bool:
@@ -239,9 +304,9 @@ func _build_ui() -> void:
 	var margin := MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 28)
-	margin.add_theme_constant_override("margin_top", 20)
+	margin.add_theme_constant_override("margin_top", 14)
 	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_bottom", 20)
+	margin.add_theme_constant_override("margin_bottom", 14)
 	add_child(margin)
 
 	var root_column := VBoxContainer.new()
@@ -271,13 +336,15 @@ func _build_header() -> Control:
 	_server_label = _label("Not connected", 14, COLOR_MUTED)
 	_server_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	header.add_child(_server_label)
-	var back_button := Button.new()
-	back_button.text = "Back to Menu"
-	back_button.custom_minimum_size = Vector2(150, 42)
-	back_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_style_button(back_button, false)
-	back_button.pressed.connect(_leave_to_menu)
-	header.add_child(back_button)
+	_back_button = Button.new()
+	_back_button.name = "BackButton"
+	_back_button.text = "Back to Menu"
+	_back_button.tooltip_text = "Back to Menu (Esc)."
+	_back_button.custom_minimum_size = Vector2(150, 42)
+	_back_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_style_button(_back_button, false)
+	_back_button.pressed.connect(_leave_to_menu)
+	header.add_child(_back_button)
 	return header
 
 
@@ -293,6 +360,8 @@ func _build_connection_card() -> Control:
 	column.add_child(_label("CONNECTION", 13, COLOR_BRASS, &"KickerLabel"))
 	column.add_child(_label("Server address", 12, COLOR_BRASS.lerp(COLOR_CREAM, 0.35)))
 	_address_input = _line_edit("127.0.0.1", "192.168.1.20 or hostname", 64)
+	_address_input.text_submitted.connect(_on_connect_field_submitted)
+	_address_input.tooltip_text = "Server address or hostname. Press Enter to connect."
 	column.add_child(_address_input)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
@@ -301,16 +370,22 @@ func _build_connection_card() -> Control:
 	port_box.custom_minimum_size = Vector2(112, 0)
 	port_box.add_child(_label("Port", 12, COLOR_BRASS.lerp(COLOR_CREAM, 0.35)))
 	_port_input = _line_edit(DEFAULT_PORT_TEXT, "7000", 5)
+	_port_input.text_submitted.connect(_on_connect_field_submitted)
+	_port_input.tooltip_text = "Server port (1024 to 65535). Press Enter to connect."
 	port_box.add_child(_port_input)
 	row.add_child(port_box)
 	var name_box := VBoxContainer.new()
 	name_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_box.add_child(_label("Player name", 12, COLOR_BRASS.lerp(COLOR_CREAM, 0.35)))
 	_name_input = _line_edit("Player", "Your name", 24)
+	_name_input.text_submitted.connect(_on_connect_field_submitted)
+	_name_input.tooltip_text = "Name shown to other players. Press Enter to connect."
 	name_box.add_child(_name_input)
 	row.add_child(name_box)
 	_connect_button = Button.new()
+	_connect_button.name = "ConnectButton"
 	_connect_button.text = "Connect"
+	_connect_button.tooltip_text = "Connect to the server (Enter in a field)."
 	_connect_button.custom_minimum_size = Vector2(0, 46)
 	_style_button(_connect_button, true)
 	_connect_button.pressed.connect(_on_connect_pressed)
@@ -351,19 +426,31 @@ func _build_content_card() -> Control:
 func _build_browser_box() -> VBoxContainer:
 	var box := VBoxContainer.new()
 	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", 10)
+	box.add_theme_constant_override("separation", 8)
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 12)
 	var heading := _label("OPEN ROOMS", 13, COLOR_BRASS, &"KickerLabel")
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
+	_quick_match_button = Button.new()
+	_quick_match_button.name = "QuickMatchButton"
+	_quick_match_button.text = "Quick Match"
+	_quick_match_button.custom_minimum_size = Vector2(148, 38)
+	_style_button(_quick_match_button, false)
+	_quick_match_button.pressed.connect(_on_quick_match_pressed)
+	top.add_child(_quick_match_button)
 	_refresh_button = Button.new()
+	_refresh_button.name = "RefreshButton"
 	_refresh_button.text = "Refresh"
+	_refresh_button.tooltip_text = "Refresh room list (F5)."
 	_refresh_button.custom_minimum_size = Vector2(120, 38)
 	_style_button(_refresh_button, false)
 	_refresh_button.pressed.connect(_on_refresh_pressed)
 	top.add_child(_refresh_button)
 	box.add_child(top)
+	_filter_bar = ServerBrowserFilterBar.new()
+	_filter_bar.filter_changed.connect(_on_filter_changed)
+	box.add_child(_filter_bar)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -372,8 +459,9 @@ func _build_browser_box() -> VBoxContainer:
 	_room_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_room_list_box.add_theme_constant_override("separation", 8)
 	scroll.add_child(_room_list_box)
-	_empty_label = _label("No open rooms — create one!", 17, COLOR_MUTED)
+	_empty_label = _label("Connect to a server to see open rooms.", 17, COLOR_MUTED)
 	_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_empty_label.custom_minimum_size = Vector2(0, 120)
 	_empty_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	box.add_child(_empty_label)
@@ -382,9 +470,13 @@ func _build_browser_box() -> VBoxContainer:
 	box.add_child(create_row)
 	_create_input = _line_edit("", "Room name (optional)", 32)
 	_create_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_create_input.tooltip_text = "Optional name for the room you create. Press Enter to create."
+	_create_input.text_submitted.connect(_on_create_field_submitted)
 	create_row.add_child(_create_input)
 	_create_button = Button.new()
+	_create_button.name = "CreateRoomButton"
 	_create_button.text = "Create Room"
+	_create_button.tooltip_text = "Create a room on this server (Enter in the room name field)."
 	_create_button.custom_minimum_size = Vector2(170, 46)
 	_style_button(_create_button, true)
 	_create_button.pressed.connect(_on_create_pressed)
@@ -410,58 +502,16 @@ func _build_browser_box() -> VBoxContainer:
 
 
 func _build_lobby_box() -> VBoxContainer:
-	var box := VBoxContainer.new()
-	box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", 12)
-	box.visible = false
-	box.add_child(_label("ROOM LOBBY", 13, COLOR_BRASS, &"KickerLabel"))
-	_lobby_name_label = _label("Room", 26, COLOR_CREAM, &"HeadingLabel")
-	box.add_child(_lobby_name_label)
-	_lobby_state_label = _label("Waiting for players", 14, COLOR_MUTED)
-	box.add_child(_lobby_state_label)
-	for slot_index: int in range(2):
-		var slot_panel := PanelContainer.new()
-		slot_panel.custom_minimum_size = Vector2(0, 62)
-		slot_panel.add_theme_stylebox_override("panel", _panel_style(COLOR_CARD, COLOR_BRASS_SOFT, 8))
-		var slot_margin := _margin(16, 10, 16, 10)
-		slot_panel.add_child(slot_margin)
-		var slot_label := _label("Slot %d — Empty" % (slot_index + 1), 18, COLOR_CREAM)
-		slot_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		slot_margin.add_child(slot_label)
-		box.add_child(slot_panel)
-		_slot_panels.append(slot_panel)
-		_slot_labels.append(slot_label)
-	_lobby_feedback_label = _label("Match starts when both players are ready.", 14, COLOR_MUTED)
-	_lobby_feedback_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(_lobby_feedback_label)
-	_lobby_chat = ChatPanel.new()
-	_lobby_chat.name = "LobbyChat"
-	_lobby_chat.custom_minimum_size = Vector2(0.0, 190.0)
-	_lobby_chat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_lobby_chat.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_lobby_chat.set_embedded(true)
-	_lobby_chat.set_line_limit(5)
-	_lobby_chat.configure(0, false, [])
-	_lobby_chat.set_input_enabled(false)
-	_lobby_chat.message_submitted.connect(_on_lobby_chat_submitted)
-	box.add_child(_lobby_chat)
-	var buttons := HBoxContainer.new()
-	buttons.add_theme_constant_override("separation", 14)
-	box.add_child(buttons)
-	_ready_button = Button.new()
-	_ready_button.text = "Ready"
-	_ready_button.custom_minimum_size = Vector2(0, 48)
-	_ready_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_button(_ready_button, true)
-	_ready_button.pressed.connect(_on_ready_pressed)
-	buttons.add_child(_ready_button)
-	_leave_button = Button.new()
-	_leave_button.text = "Leave Room"
-	_leave_button.custom_minimum_size = Vector2(170, 48)
-	_style_button(_leave_button, false)
-	_leave_button.pressed.connect(_on_leave_pressed)
-	buttons.add_child(_leave_button)
-	return box
+	_lobby_refs = ServerBrowserDuelLobby.build(_on_ready_pressed, _on_leave_pressed, _on_lobby_chat_submitted)
+	_lobby_name_label = _lobby_refs["name_label"] as Label
+	_lobby_state_label = _lobby_refs["state_label"] as Label
+	_lobby_feedback_label = _lobby_refs["feedback_label"] as Label
+	_lobby_chat = _lobby_refs["chat"] as ChatPanel
+	_ready_button = _lobby_refs["ready_button"] as Button
+	_leave_button = _lobby_refs["leave_button"] as Button
+	_slot_panels.assign(_lobby_refs["slot_panels"] as Array)
+	_slot_labels.assign(_lobby_refs["slot_labels"] as Array)
+	return _lobby_refs["box"] as VBoxContainer
 
 
 func _label(text: String, font_size: int, color: Color, variation: StringName = &"") -> Label:
@@ -469,7 +519,7 @@ func _label(text: String, font_size: int, color: Color, variation: StringName = 
 	label.text = text
 	if not variation.is_empty():
 		label.theme_type_variation = variation
-	label.add_theme_font_size_override("font_size", font_size)
+	BannerfallTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 
@@ -534,7 +584,7 @@ func _adopt_or_reset() -> void:
 	_name_input.text = DedicatedConnectionState.player_name
 	_client.set_server_name(DedicatedConnectionState.server_name)
 	if DedicatedConnectionState.has_room_context() \
-			and _room_has_slot(DedicatedConnectionState.room_state, DedicatedConnectionState.local_slot):
+			and ServerBrowserLobbyActions.room_has_slot(DedicatedConnectionState.room_state, DedicatedConnectionState.local_slot):
 		_client.restore_room_context(DedicatedConnectionState.room_state, DedicatedConnectionState.local_slot)
 	_client.request_refresh_rooms()
 
@@ -546,7 +596,7 @@ func _on_connect_pressed() -> void:
 		_disconnect_locally()
 		return
 	var address: String = _address_input.text.strip_edges()
-	var port: int = _parse_port(_port_input.text)
+	var port: int = ServerBrowserLobbyActions.parse_port(_port_input.text)
 	if address.is_empty():
 		_show_error("Enter the server address (for example 127.0.0.1).")
 		return
@@ -585,7 +635,7 @@ func _leave_to_menu() -> void:
 	_rooms_signature = ""
 	_leaving_to_scene = false
 	_transition_pending = false
-	if is_inside_tree():
+	if navigation_enabled and is_inside_tree():
 		var tree: SceneTree = get_tree()
 		if tree != null:
 			tree.change_scene_to_file(MENU_SCENE_PATH)
@@ -594,6 +644,51 @@ func _leave_to_menu() -> void:
 func _on_refresh_pressed() -> void:
 	if _client != null:
 		_client.request_refresh_rooms()
+
+
+func _on_connect_field_submitted(_text: String) -> void:
+	_on_connect_pressed()
+
+
+func _on_create_field_submitted(_text: String) -> void:
+	if _create_button != null and not _create_button.disabled:
+		_on_create_pressed()
+
+
+func _on_filter_changed() -> void:
+	_refresh_view()
+
+
+func _on_quick_match_pressed() -> void:
+	if _client == null:
+		return
+	if not _client.is_connected_phase():
+		_show_error("Connect to the server before quick match.")
+		return
+	if not _client.get_room_state().is_empty():
+		return
+	_shown_error = ""
+	_refresh_view()
+	var plan: Dictionary = ServerBrowserLobbyActions.quick_match_plan(_client.get_rooms())
+	match String(plan.get("action", "create")):
+		"join_skirmish":
+			open_join_skirmish_lobby(String(plan.get("room_id", "")))
+		"join_duel":
+			_join_room(String(plan.get("room_id", "")))
+		_:
+			open_create_skirmish_lobby()
+
+
+func _handle_escape() -> void:
+	if TextFocusGuard.has_text_focus(self):
+		var focus_owner: Control = get_viewport().gui_get_focus_owner()
+		if focus_owner != null:
+			focus_owner.release_focus()
+		return
+	if is_lobby_visible():
+		_on_leave_pressed()
+		return
+	_leave_to_menu()
 
 
 func _on_create_pressed() -> void:
@@ -687,7 +782,7 @@ func _on_ready_pressed() -> void:
 	_shown_error = ""
 	var room: Dictionary = _client.get_room_state()
 	var local_ready: bool = false
-	var entry: Dictionary = _find_player_by_slot(room.get("players", []) as Array, _client.get_local_slot())
+	var entry: Dictionary = ServerBrowserLobbyActions.find_player_by_slot(room.get("players", []) as Array, _client.get_local_slot())
 	if not entry.is_empty():
 		local_ready = bool(entry.get("ready", false))
 	var error: Error = _client.request_set_ready(not local_ready)
@@ -781,9 +876,15 @@ func _refresh_view() -> void:
 	_address_input.editable = not busy
 	_port_input.editable = not busy
 	_name_input.editable = not busy
-	_refresh_button.disabled = not connected or not room.is_empty()
-	_create_button.disabled = not connected or not room.is_empty()
-	_create_input.editable = connected and room.is_empty()
+	var can_browse: bool = connected and room.is_empty()
+	_refresh_button.disabled = not can_browse
+	_create_button.disabled = not can_browse
+	_create_input.editable = can_browse
+	if _quick_match_button != null:
+		_quick_match_button.disabled = not can_browse
+		_quick_match_button.tooltip_text = ServerBrowserLobbyActions.quick_match_tooltip(connected, in_room)
+	if _filter_bar != null:
+		_filter_bar.set_controls_enabled(can_browse)
 	if connected or connecting:
 		var label: String = _client.get_server_name()
 		if label.is_empty():
@@ -801,65 +902,21 @@ func _refresh_view() -> void:
 		_refresh_lobby(room)
 	else:
 		_clear_lobby_chat()
-		if connected:
-			_rebuild_room_list_if_needed()
+		_rebuild_room_list_if_needed()
 
 
 func _status_text_for(phase: DedicatedRoomClient.Phase) -> String:
-	match phase:
-		DedicatedRoomClient.Phase.DISCONNECTED:
-			return "Not connected."
-		DedicatedRoomClient.Phase.CONNECTING:
-			return "Connecting to %s:%d" % [_client.get_address(), _client.get_port()]
-		DedicatedRoomClient.Phase.CONNECTED:
-			return "Connected — loading rooms"
-		DedicatedRoomClient.Phase.IN_LOBBY:
-			return "Connected to %s as %s." % [_client.get_server_name(), _client.get_player_name()]
-		DedicatedRoomClient.Phase.IN_ROOM:
-			return "Connected to %s as %s." % [_client.get_server_name(), _client.get_player_name()]
-		DedicatedRoomClient.Phase.IN_MATCH:
-			return "Starting the match"
-		DedicatedRoomClient.Phase.MATCH_OVER:
-			return "Match finished."
-		DedicatedRoomClient.Phase.FAILED:
-			return _client.get_last_error()
-	return "Not connected."
+	return ServerBrowserLobbyActions.status_text_for(
+		int(phase), _client.get_address(), _client.get_port(),
+		_client.get_server_name(), _client.get_player_name(), _client.get_last_error()
+	)
 
 
 func _refresh_lobby(room: Dictionary) -> void:
-	_lobby_name_label.text = String(room.get("name", "Room"))
-	var state_name: StringName = room.get("state", &"waiting") as StringName
-	if state_name == RoomRegistry.STATE_FINISHED:
-		_lobby_state_label.text = "Match finished — ready up for a rematch."
-	elif state_name == RoomRegistry.STATE_IN_MATCH:
-		_lobby_state_label.text = "Match in progress"
-	else:
-		_lobby_state_label.text = "Waiting for players — %d/%d" % [(room.get("players", []) as Array).size(), RoomRegistry.MAX_PLAYERS_PER_ROOM]
-	var players: Array = room.get("players", []) as Array
-	var local_slot: int = _client.get_local_slot()
-	var local_ready: bool = false
-	for slot: int in [1, 2]:
-		var entry: Dictionary = _find_player_by_slot(players, slot)
-		var panel: PanelContainer = _slot_panels[slot - 1]
-		var label: Label = _slot_labels[slot - 1]
-		if entry.is_empty():
-			label.text = "Slot %d — Empty" % slot
-			label.add_theme_color_override("font_color", COLOR_DIM)
-			panel.modulate = Color(1.0, 1.0, 1.0, 0.7)
-			continue
-		panel.modulate = Color(1.0, 1.0, 1.0, 1.0)
-		var is_local: bool = slot == local_slot
-		var ready: bool = bool(entry.get("ready", false))
-		var ready_text: String = "Ready" if ready else "Not Ready"
-		var you_text: String = " (You)" if is_local else ""
-		label.text = "Slot %d — %s%s — %s" % [slot, String(entry.get("name", "Player")), you_text, ready_text]
-		label.add_theme_color_override("font_color", COLOR_OK if ready else COLOR_CREAM)
-		if is_local:
-			local_ready = ready
-	_ready_button.text = "Cancel Ready" if local_ready else "Ready"
-	_ready_button.disabled = state_name == RoomRegistry.STATE_IN_MATCH or _client.get_phase() != DedicatedRoomClient.Phase.IN_ROOM
-	_lobby_feedback_label.text = _last_feedback if not _last_feedback.is_empty() else "Match starts when both players are ready."
-	_lobby_feedback_label.add_theme_color_override("font_color", COLOR_ERROR if _last_feedback_is_error and not _last_feedback.is_empty() else COLOR_MUTED)
+	ServerBrowserDuelLobby.refresh(
+		_lobby_refs, room, _client.get_local_slot(), int(_client.get_phase()),
+		_last_feedback, _last_feedback_is_error
+	)
 	_refresh_lobby_chat()
 
 
@@ -904,76 +961,38 @@ func _on_lobby_chat_submitted(channel: StringName, text: String) -> void:
 
 
 func _rebuild_room_list_if_needed() -> void:
-	var rooms: Array = _client.get_rooms()
-	var signature: String = str(rooms)
+	var phase: DedicatedRoomClient.Phase = _client.get_phase()
+	var connected: bool = _client.is_connected_phase()
+	var connecting: bool = phase == DedicatedRoomClient.Phase.CONNECTING
+	var all_rooms: Array = _client.get_rooms() if (connected or connecting) else []
+	var query: String = _filter_bar.get_query() if _filter_bar != null else ""
+	var mode: String = _filter_bar.get_mode() if _filter_bar != null else "all"
+	var filtered: bool = ServerBrowserLobbyActions.is_filtered(query, mode)
+	var shown_rooms: Array[Dictionary] = ServerBrowserLobbyActions.filter_rooms(all_rooms, query, mode)
+	var joinable_shown: int = ServerBrowserLobbyActions.count_joinable(shown_rooms)
+	_empty_label.text = ServerBrowserLobbyActions.empty_state_text(
+		connected, connecting, all_rooms.size(), shown_rooms.size(), filtered
+	)
+	_empty_label.visible = not _empty_label.text.is_empty()
+	if _filter_bar != null:
+		_filter_bar.set_summary(all_rooms.size(), shown_rooms.size(), joinable_shown, filtered)
+	var signature: String = "%s|%s|%s" % [str(all_rooms), query.to_lower(), mode]
 	if signature == _rooms_signature:
 		return
 	_rooms_signature = signature
 	_room_row_ids.clear()
 	for child: Node in _room_list_box.get_children():
 		child.queue_free()
-	for entry: Variant in rooms:
-		if not (entry is Dictionary):
-			continue
-		var summary: Dictionary = entry as Dictionary
+	for summary: Dictionary in shown_rooms:
 		var room_id: String = String(summary.get("room_id", ""))
-		if room_id.is_empty():
-			continue
 		_room_row_ids.append(room_id)
-		_room_list_box.add_child(_build_room_row(summary))
-	_empty_label.visible = _room_row_ids.is_empty()
+		_room_list_box.add_child(ServerBrowserRoomRow.build(summary, _join_room))
 
 
 func _build_room_row(summary: Dictionary) -> Control:
-	var row := PanelContainer.new()
-	row.add_theme_stylebox_override("panel", _panel_style(COLOR_CARD, Color(0.78, 0.635, 0.353, 0.32), 8))
-	var margin := _margin(16, 10, 16, 10)
-	row.add_child(margin)
-	var line := HBoxContainer.new()
-	line.add_theme_constant_override("separation", 14)
-	margin.add_child(line)
-	var text_box := VBoxContainer.new()
-	text_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	text_box.add_theme_constant_override("separation", 2)
-	var room_id: String = String(summary.get("room_id", ""))
-	var room_name: String = String(summary.get("name", "Room"))
-	text_box.add_child(_label("%s" % room_name, 19, COLOR_CREAM, &"HeadingLabel"))
-	var state_name: StringName = summary.get("state", &"waiting") as StringName
-	var state_text: String = ServerBrowserLobbyActions.room_state_text(state_name)
-	text_box.add_child(_label(ServerBrowserLobbyActions.room_detail_text(summary, state_text), 14, COLOR_MUTED))
-	line.add_child(text_box)
-	var join_button := Button.new()
-	join_button.custom_minimum_size = Vector2(120, 42)
-	join_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_style_button(join_button, false)
-	join_button.text = ServerBrowserLobbyActions.room_button_text(summary)
-	join_button.disabled = ServerBrowserLobbyActions.room_button_disabled(summary)
-	if not join_button.disabled:
-		join_button.pressed.connect(_join_room.bind(room_id))
-	line.add_child(join_button)
-	return row
+	return ServerBrowserRoomRow.build(summary, _join_room)
 
 
 func _show_error(message: String) -> void:
 	_shown_error = message
 	_refresh_view()
-
-
-func _parse_port(raw: String) -> int:
-	return ServerBrowserLobbyActions.parse_port(raw)
-
-
-func _room_has_slot(room_state: Dictionary, slot: int) -> bool:
-	if room_state.is_empty():
-		return false
-	return not _find_player_by_slot(room_state.get("players", []) as Array, slot).is_empty()
-
-
-func _find_player_by_slot(players: Array, slot: int) -> Dictionary:
-	for entry: Variant in players:
-		if not (entry is Dictionary):
-			continue
-		var player: Dictionary = entry as Dictionary
-		if int(player.get("slot", 0)) == slot:
-			return player
-	return {}

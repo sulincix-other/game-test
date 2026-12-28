@@ -20,10 +20,6 @@ const BROWSER_SCENE_PATH: String = "res://scenes/multiplayer/server_browser.tscn
 const NETWORK_MATCH_SCENE_PATH: String = "res://scenes/match/network_skirmish_match.tscn"
 const LEAVE_CONFIRM_MS: int = 3000
 const CHAT_MIN_INTERVAL_MS: int = 300
-const SLOT_ROW_HEIGHT: float = 54.0
-const LEFT_COLUMN_STRETCH: float = 1.34
-const RIGHT_COLUMN_STRETCH: float = 1.0
-const CHAT_LINE_LIMIT: int = 7
 
 ## Launch hand-off from [ServerBrowser] (consumed once by [method _ready]).
 ## Keys: action ("create"|"join"), address, port, player_name, room_name, room_id.
@@ -44,7 +40,6 @@ var _launch_room_name: String = ""
 var _launch_room_id: String = ""
 var _launch_request_sent: bool = false
 var _room_was_joined: bool = false
-var _kicked_notice: String = ""
 var _match_transition_pending: bool = false
 var _transition_to_match: bool = false
 var _now_ms_override: int = -1
@@ -136,6 +131,20 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	LobbyWidgets.draw_backdrop(self, maxf(size.x, 1.0), maxf(size.y, 1.0))
+
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or (event as InputEventKey).echo or not event.is_action_pressed("ui_cancel"):
+		return
+	if _is_in_match_state():
+		return
+	if _ui._chat_panel != null and _ui._chat_panel.get_input_line_edit().has_focus():
+		return
+	if not TextFocusGuard.has_text_focus(self):
+		return
+	var focus_owner: Control = get_viewport().gui_get_focus_owner()
+	if focus_owner != null:
+		focus_owner.release_focus()
+	get_viewport().set_input_as_handled()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and (event as InputEventKey).echo:
@@ -277,7 +286,6 @@ func _on_client_state_changed() -> void:
 func _on_room_joined_received(_room_state_in: Dictionary, _assigned_slot: int) -> void:
 	_room_was_joined = true
 	_launch_pending = false
-	_kicked_notice = ""
 	_optimistic.clear()
 	_set_local_feedback("", false)
 	_set_server_feedback("", false)
@@ -320,7 +328,6 @@ func _handle_room_gone(message: String) -> void:
 	_optimistic.clear()
 	_server_feedback = ""
 	_server_feedback_error = false
-	_kicked_notice = message
 	_set_local_feedback(message, true)
 	_refresh_view()
 
@@ -436,7 +443,10 @@ func _refresh_header() -> void:
 	_ui._room_id_label.text = room_id.to_upper()
 	_ui._room_id_label.visible = not room_id.is_empty()
 	_ui._mode_badge.text = String(_view.get("mode_badge", "SKIRMISH"))
-	_ui._state_label.text = String(_view.get("state_text", "Waiting for players"))
+	var heading: String = LobbyUxHelpers.empty_state_heading(
+		_launch_pending, _launch_action, _client.get_phase_name(), bool(_view.get("empty", true))
+	)
+	_ui._state_label.text = heading if not heading.is_empty() else String(_view.get("state_text", "Waiting for players"))
 	var state_name: String = String(_view.get("state", "empty"))
 	var state_color: Color = BannerfallTheme.MUTED
 	if state_name == "waiting":
@@ -450,22 +460,10 @@ func _refresh_header() -> void:
 func _connection_text() -> String:
 	if _client == null:
 		return "Not connected"
-	var address: String = _client.get_address()
-	var port: int = _client.get_port()
-	if _client.is_reconnecting():
-		return "Reconnecting to %s:%d" % [address, port]
-	match _client.get_phase():
-		DedicatedRoomClient.Phase.DISCONNECTED:
-			return "Not connected"
-		DedicatedRoomClient.Phase.CONNECTING:
-			return "Connecting to %s:%d" % [address, port]
-		DedicatedRoomClient.Phase.FAILED:
-			return _client.get_last_error() if not _client.get_last_error().is_empty() else "Connection failed"
-		_:
-			var server_label: String = _client.get_server_name().strip_edges()
-			if server_label.is_empty():
-				server_label = "Dedicated Server"
-			return "%s  ·  %s:%d  ·  %s" % [server_label, address, port, _client.get_player_name()]
+	return LobbyUxHelpers.connection_text(
+		_client.is_reconnecting(), _client.get_phase_name(), _client.get_address(), _client.get_port(),
+		_client.get_server_name(), _client.get_player_name(), _client.get_last_error()
+	)
 
 func _refresh_roster() -> void:
 	var slots: Array = _view.get("slots", []) as Array
@@ -568,6 +566,10 @@ func _current_feedback_text() -> String:
 		return _local_feedback
 	if not _server_feedback.is_empty():
 		return _server_feedback
+	if bool(_view.get("empty", true)):
+		var launch_hint: String = LobbyUxHelpers.launch_hint(_launch_pending, _launch_action, _client.get_phase_name())
+		if not launch_hint.is_empty():
+			return launch_hint
 	if not _view.is_empty():
 		return String(_view.get("roster_hint", ""))
 	return "Waiting for room state"
@@ -614,15 +616,10 @@ func _refresh_leave_button() -> void:
 		return
 	var confirming: bool = _leave_confirm_until_ms > 0 and _now_ms() < _leave_confirm_until_ms
 	var in_match: bool = _is_in_match_state()
+	var room_empty: bool = _room_state.is_empty()
 	_ui._leave_button.disabled = in_match
-	if in_match:
-		_ui._leave_button.text = "Match in Progress"
-	elif _room_state.is_empty() and not _kicked_notice.is_empty():
-		_ui._leave_button.text = "Back to Browser"
-	elif confirming:
-		_ui._leave_button.text = "Confirm Leave"
-	else:
-		_ui._leave_button.text = "Leave Room"
+	_ui._leave_button.text = LobbyUxHelpers.leave_button_text(in_match, room_empty, confirming)
+	_ui._leave_button.tooltip_text = LobbyUxHelpers.leave_button_tooltip(room_empty, confirming)
 
 func _is_in_match_state() -> bool:
 	return not _room_state.is_empty() and String(_room_state.get("state", &"waiting")) == "in_match"
@@ -943,6 +940,7 @@ func get_widget(widget_name: StringName) -> Control:
 	match widget_name:
 		&"leave_button": return _ui._leave_button
 		&"map_type_option": return _ui._map_type_option
+		&"map_type_detail_label": return _ui._map_type_detail_label
 		&"map_preview": return _ui._map_preview
 		&"seed_input": return _ui._seed_input
 		&"seed_random_button": return _ui._seed_random_button

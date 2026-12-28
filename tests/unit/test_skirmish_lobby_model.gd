@@ -170,7 +170,7 @@ func test_start_readiness_progression_and_in_match_lock() -> void:
 	start = view["start"] as Dictionary
 	assert_true(bool(start["structure_ok"]))
 	assert_true(bool(start["can_start"]), "host may press Start once the roster is valid")
-	assert_eq(String(start["hint"]), "Everyone set — press Ready or Start Match when you are set.")
+	assert_eq(String(start["hint"]), "Everyone set — press Ready or Start.")
 	# Host ready with only AI: all humans ready, Start disables itself.
 	(ai_roster["slots"] as Array)[0] = _slot("human", HOST_PEER, "Alpha", "nation.aurelith", 1, true)
 	room["players"] = [_player(HOST_PEER, "Alpha", 1, true)]

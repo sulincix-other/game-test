@@ -289,12 +289,17 @@ func test_grace_expiry_triggers_ai_takeover_and_late_resume_rejected() -> void:
 	assert_true((late["snapshot"] as Dictionary).is_empty())
 	assert_eq(registry.get_room_id_for_peer(40), "")
 	assert_true(sim.is_ai_slot(2))
-	# The takeover AI actually plays: it chases and damages the idle human.
-	sim.auto_tick = true
+	# The takeover AI actually plays: place its hero in engage range of the
+	# idle human (maps are now 4x larger, so walking across the whole map would
+	# dominate this reconnect-flow fixture) and confirm it attacks/damages.
 	var hero_one: HeroEntity = sim.get_hero(1)
+	var hero_two: HeroEntity = sim.get_hero(2)
+	hero_two.global_position = hero_one.global_position + Vector3(2.0, 0.0, 0.0)
+	sim.auto_tick = true
 	var state_one: HeroState = hero_one.get_hero_state()
+	var initial_health: float = state_one.get_current_health()
 	var damaged: bool = await _wait_until(func() -> bool:
-		return state_one.get_current_health() < 100.0
+		return state_one.get_current_health() <= initial_health - 20.0
 	, MAX_WAIT_FRAMES)
 	sim.auto_tick = false
 	assert_true(damaged, "AI-controlled slot should damage the remaining human")

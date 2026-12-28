@@ -29,6 +29,7 @@ var _team_mode_buttons: Dictionary = {}
 var _age_buttons: Dictionary = {}
 var _rule_buttons: Dictionary = {}
 var _map_type_option: OptionButton = null
+var _map_type_detail_label: Label = null
 var _map_preview: MapPreview = null
 var _map_type_ids: Array[String] = []
 var _seed_input: LineEdit = null
@@ -68,13 +69,13 @@ static func draw_backdrop(canvas: CanvasItem, width: float, height: float) -> vo
 
 func build(lobby: Control) -> void:
 	lobby.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var margin := _margin(24, 14, 24, 12)
+	var margin := _margin(24, 10, 24, 8)
 	margin.name = "LobbyMargin"
 	lobby.add_child(margin)
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var column := VBoxContainer.new()
 	column.name = "LobbyColumn"
-	column.add_theme_constant_override("separation", 9)
+	column.add_theme_constant_override("separation", 7)
 	margin.add_child(column)
 	column.add_child(_build_header())
 	var body := HBoxContainer.new()
@@ -88,7 +89,7 @@ func build(lobby: Control) -> void:
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.size_flags_stretch_ratio = RIGHT_COLUMN_STRETCH
-	right.add_theme_constant_override("separation", 9)
+	right.add_theme_constant_override("separation", 7)
 	body.add_child(right)
 	right.add_child(_build_settings_panel())
 	right.add_child(_build_chat_panel())
@@ -98,7 +99,7 @@ func _build_header() -> Control:
 	var panel := PanelContainer.new()
 	panel.name = "HeaderPanel"
 	panel.add_theme_stylebox_override("panel", BannerfallTheme.panel_box(Color(0.055, 0.078, 0.108, 0.97), Color(0.792, 0.635, 0.353, 0.55), 10, 1, 10, 3.0))
-	var margin := _margin(16, 8, 14, 8)
+	var margin := _margin(16, 6, 14, 6)
 	panel.add_child(margin)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
@@ -275,10 +276,10 @@ func _build_settings_panel() -> Control:
 	var panel := PanelContainer.new()
 	panel.name = "SettingsPanel"
 	panel.add_theme_stylebox_override("panel", BannerfallTheme.panel_box(Color(0.055, 0.078, 0.108, 0.96), Color(0.792, 0.635, 0.353, 0.45), 10, 1, 10, 3.0))
-	var margin := _margin(14, 9, 14, 9)
+	var margin := _margin(14, 7, 14, 7)
 	panel.add_child(margin)
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 5)
+	column.add_theme_constant_override("separation", 3)
 	margin.add_child(column)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
@@ -297,6 +298,10 @@ func _build_settings_panel() -> Control:
 	column.add_child(_build_chip_row("Map size", _build_map_size_buttons()))
 	column.add_child(_build_chip_row("Teams", _build_team_mode_buttons()))
 	column.add_child(_build_map_type_row())
+	_map_type_detail_label = _label("", 11, BannerfallTheme.MUTED)
+	_map_type_detail_label.name = "MapTypeDetailLabel"
+	_map_type_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(_map_type_detail_label)
 	column.add_child(_build_seed_row())
 	column.add_child(_build_chip_row("Starting Age", _build_starting_age_buttons()))
 	column.add_child(_build_rules_block())
@@ -361,7 +366,7 @@ func _build_map_type_row() -> Control:
 	row.add_child(_map_type_option)
 	_map_preview = MapPreview.new()
 	_map_preview.name = "MapTypePreview"
-	_map_preview.custom_minimum_size = Vector2(104, 54)
+	_map_preview.custom_minimum_size = Vector2(96, 44)
 	_map_preview.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_map_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(_map_preview)
@@ -447,10 +452,10 @@ func _build_chat_panel() -> Control:
 	panel.name = "ChatPanelCard"
 	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	panel.add_theme_stylebox_override("panel", BannerfallTheme.panel_box(Color(0.055, 0.078, 0.108, 0.96), Color(0.792, 0.635, 0.353, 0.45), 10, 1, 10, 3.0))
-	var margin := _margin(12, 8, 12, 8)
+	var margin := _margin(12, 6, 12, 6)
 	panel.add_child(margin)
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 5)
+	column.add_theme_constant_override("separation", 4)
 	margin.add_child(column)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 8)
@@ -474,7 +479,7 @@ func _build_footer() -> Control:
 	var panel := PanelContainer.new()
 	panel.name = "FooterPanel"
 	panel.add_theme_stylebox_override("panel", BannerfallTheme.panel_box(Color(0.055, 0.078, 0.108, 0.97), Color(0.792, 0.635, 0.353, 0.55), 10, 1, 10, 3.0))
-	var margin := _margin(14, 7, 12, 7)
+	var margin := _margin(14, 5, 12, 5)
 	panel.add_child(margin)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 9)
@@ -601,10 +606,14 @@ func _slot_style(is_local: bool, is_host_slot: bool, dimmed: bool) -> StyleBoxFl
 func grab_initial_focus() -> bool:
 	for raw: Variant in [_start_button, _ready_button, _leave_button]:
 		var control: Control = raw as Control
-		if control != null and is_instance_valid(control) and control.is_inside_tree():
-			if control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
-				control.grab_focus()
-				return true
+		if control == null or not is_instance_valid(control) or not control.is_inside_tree():
+			continue
+		if not control.is_visible_in_tree() or control.focus_mode == Control.FOCUS_NONE:
+			continue
+		if control is BaseButton and (control as BaseButton).disabled:
+			continue
+		control.grab_focus()
+		return true
 	return false
 
 
@@ -644,7 +653,11 @@ func refresh_settings(view: Dictionary) -> void:
 	var map_type_id: String = String(rules.get("map_type_id", "mainland"))
 	_map_type_option.disabled = not can_edit
 	select_option_by_plain_id(_map_type_option, _map_type_ids, map_type_id)
-	_map_type_option.tooltip_text = String(rules.get("map_type_description", ""))
+	var map_type_description: String = String(rules.get("map_type_description", ""))
+	_map_type_option.tooltip_text = map_type_description
+	_map_type_detail_label.text = LobbyUxHelpers.map_type_detail_text(
+		String(rules.get("map_type_label", "")), map_type_description
+	)
 	if _map_preview != null:
 		_map_preview.set_preview_for_type(StringName(map_type_id))
 		_map_preview.modulate = Color(1.0, 1.0, 1.0, 1.0 if can_edit else 0.72)
@@ -711,14 +724,18 @@ func refresh_footer(view: Dictionary, feedback_text: String, feedback_color: Col
 	var selected_team: int = clampi(int(local.get("team_id", 1)) - 1, 0, maxi(_local_team_option.item_count - 1, 0))
 	if _local_team_option.item_count > 0:
 		_local_team_option.select(selected_team)
+	var state_name: String = String(view.get("state", "waiting"))
 	_ready_button.text = String(local.get("ready_button_text", "Ready"))
 	_ready_button.disabled = not bool(local.get("can_toggle_ready", false))
-	_ready_button.tooltip_text = "Toggle ready. The match starts when every human is ready." if not _ready_button.disabled else "Ready is unavailable right now."
+	_ready_button.tooltip_text = LobbyUxHelpers.ready_button_tooltip(
+		bool(local.get("can_toggle_ready", false)), present, state_name, bool(local.get("ready", false))
+	)
 	var start: Dictionary = view.get("start", {}) as Dictionary
 	_start_button.visible = is_host
+	_start_button.text = LobbyUxHelpers.start_button_text(state_name)
 	_start_button.disabled = not bool(start.get("can_start", false))
 	var reason: String = String(start.get("start_disabled_reason", ""))
-	_start_button.tooltip_text = reason if not reason.is_empty() else "Set ready and start the match once every seat is filled or closed."
+	_start_button.tooltip_text = LobbyUxHelpers.start_button_tooltip(state_name, reason)
 	_feedback_label.text = feedback_text
 	_feedback_label.tooltip_text = feedback_text
 	_feedback_label.add_theme_color_override("font_color", feedback_color)

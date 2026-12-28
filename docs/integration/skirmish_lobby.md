@@ -232,3 +232,46 @@ if raw_slots is Array:
 - Leave during a live match is intentionally blocked in the lobby (match UI/reconnect owns that path); Esc is ignored while the room state is `in_match`.
 - `DedicatedConnectionState` keeps only connection fields on return to the browser; the lobby does not auto-reconnect to the last server.
 - The lobby relies on the current `DedicatedRoomClient`/`SkirmishRoomClient` API (`request_settings`, `request_ready`, `request_create_room`, `request_join_room`, `request_leave_room`, `send_chat`, `set_local_team_context`, `get_room_state`, `get_rooms`, `get_phase`, `get_local_slot`, `get_local_peer_id`, `tick`, `disconnect_from_server`, `detach_transport_signals`) and bridge signals listed in section 3; NET-SYNC changes to those signatures should keep the headless UI suite green.
+
+---
+
+## Rev 50+ UX polish follow-up (see `docs/integration/lobby_ux_polish.md`)
+
+`docs/integration/lobby_ux_polish.md` records the lobby/server-browser/menu UX
+polish shipped on top of this baseline:
+
+- **New helpers:** `lobby_ux_helpers.gd` (copy/state/tooltip/rematch helpers,
+  connection text), `server_browser_filter_bar.gd` (search + mode filter row),
+  `server_browser_room_row.gd` (room row builder) and
+  `server_browser_duel_lobby.gd` (inline duel lobby extracted to keep
+  `server_browser.gd` inside the 1000-line budget; server browser is 997
+  lines, lobby 993, widgets 764, model 990).
+- **Lobby:** visible map-type caption (`MapTypeDetailLabel`), rematch button
+  wording (`Ready for Rematch` / `Cancel Rematch Ready` / `Start Rematch`) and
+  shorter finished/idle hints (`Everyone set — press Ready or Start.` /
+  `Ready up for a rematch.`), launch/empty-state heading and hints
+  (`Connecting to server`, `Creating room`, `Joining room`,
+  `Connection failed`, `Not in a room`), `Back to Browser` label whenever the
+  room state is empty, disabled-reason Ready tooltips, initial focus skips
+  disabled buttons, and Esc in the editable seed field releases focus (handled
+  in `_input` because LineEdit consumes `ui_cancel`). True 1280x720 logical
+  layout now fits the footer and keeps the chat >= 150 px (previously the
+  footer overflowed by about 27 px).
+- **Server browser:** text search + mode filter (`All rooms`, `Joinable`,
+  `Skirmish`, `Duel`), clear button, room/joinable count summary, distinct
+  empty-state copy for disconnected / no rooms / no matches, client-side Quick
+  Match (join first joinable skirmish room -> duel fallback -> create skirmish
+  room), Enter-to-submit connection/room fields, F5 refresh, Esc levels (text
+  focus release -> inline room leave -> back to menu), live text-size scaling
+  registration and a true 1280x720 five-row layout.
+- **Deferred:** host kick/transfer (no server RPC/registry policy) and live
+  match-to-lobby rematch return (match result/menu owner outside lobby files)
+  are documented with reasons in `lobby_ux_polish.md`; no fake client-only
+  controls were added.
+- **Tests:** new `tests/unit/test_lobby_ux_helpers.gd`,
+  `tests/unit/test_server_browser_ux.gd`,
+  `tests/integration/test_lobby_ux_polish.gd`,
+  `tests/integration/test_server_browser_ux_ui.gd`; existing lobby UI/model,
+  dedicated UI scenes, chat wiring and copy-hygiene suites stay green (exact
+  runs in the follow-up doc).
+

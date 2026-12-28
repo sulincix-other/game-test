@@ -448,7 +448,7 @@ static func _build_local(
 		"team_label": String(row.get("team_label", "Team A")),
 		"team_color": row.get("team_color", team_color(1)) as Color,
 		"ready": ready,
-		"ready_button_text": "Cancel Ready" if ready else "Ready",
+		"ready_button_text": LobbyUxHelpers.ready_button_text(ready, state_name),
 		"ready_state_text": ("Ready" if ready else "Not Ready") if present else "Not seated",
 		"can_toggle_ready": present and state_name != "in_match",
 		"can_pick_nation": editable,
@@ -690,7 +690,7 @@ static func compute_start(room_state: Dictionary, local_peer_id: int, local_slot
 		hint = "All players ready — starting the match."
 		tone = "ok"
 	elif ready_humans == 0:
-		hint = "Everyone set — press Ready or Start Match when you are set." if host else "Waiting for the host to start the match."
+		hint = LobbyUxHelpers.idle_hint(host, state_name)
 	elif waiting_names.size() > 0:
 		hint = "Waiting for %s to ready up." % ", ".join(PackedStringArray(waiting_names))
 		tone = "muted"
