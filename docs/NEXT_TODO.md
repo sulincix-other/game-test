@@ -3,7 +3,7 @@
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı
 > analiz et." · test rule: run only targeted tests; when one fails, rerun **only the failing test**.
-> Rev 29 — expanded **28-category** rubric, snapshot **80.1 / 100** (see `docs/PROJECT_SCORECARD.md`).
+> Rev 30 — expanded **28-category** rubric, snapshot **80.5 / 100** (see `docs/PROJECT_SCORECARD.md`).
 
 ## 0a. Lowest-score-first priority queue (Rev 28)
 
@@ -29,13 +29,7 @@ Scores: **#7 Hero RPG 55** · **#25 Performance 62** · **#27 Testing/CI 66** ·
     profile A* pathfinding at 100–200 units; add CI-friendly perf regression check/report.
   - No unverified claims; numbers + logs committed to docs.
 - [x] **#28 RELEASE/DOCS (64→80, w3) — DOCS-TRUTH COMPLETE `e56ec20`:** truth-reset core docs + RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG; clean-checkout import+boot PASS; `SMOKE_REBUILD=0` RELEASE SMOKE PASSED. Remaining to 100: Windows runtime smoke / CI release artifact pipeline, installer/signing docs finalized.
-- [ ] **#27 TESTING/CI (66, w3) — TEST-CI**
-  - Fix known stale/failing fixtures (`test_auto_attack_world`, `test_skirmish_world`,
-    `test_fog_exploration_world`, `test_skirmish_hud_resource_panel`, `test_skirmish_match`); rerun only failing
-    tests per AGENTS rule. Add single-test method filter to runner.
-  - Add automated CI workflow (import, validator, hygiene, fast unit/integration sets, release smoke path).
-  - Re-run balance loop once and refresh `docs/BALANCE_REPORT.md` (coordinate with active world edits; after
-    HERO-RPG lands) or document exact deferral.
+- [x] **#27 TESTING/CI (66→78, w3) — TEST-CI COMPLETE `cc52d38`:** single-test filter TEST_FILTER/TEST_SUITES + 3 tests; GitHub Actions CI + tools/run_fast_checks.sh fast gate (import/validator/102 unit/parity PASS, 69s); fixed auto_attack 1/1, skirmish_match 22/23, skirmish_world 17/20 initial failures; fog 4/4 + HUD resource panel 7/7 verified. Remaining: 3 stale map/AI fixtures deferred, split concurrent `skirmish_room_simulation.gd` 1014 lines (hygiene), hosted CI run/manual release-smoke, balance loop once after HERO-RPG, sync docs TESTING/RELEASE/KNOWN_LIMITATIONS CI wording.
 
 ### Wave B — next after/parallel where non-overlapping
 
