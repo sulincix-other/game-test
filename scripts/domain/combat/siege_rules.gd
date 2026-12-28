@@ -57,6 +57,12 @@ static func get_definition_tags(definition: Variant) -> Array[StringName]:
 	return result
 
 
+## True when [param defense_def] (a stone+ wall or gate) may only be damaged
+## by siege attackers; wooden walls and non-fortifications return false.
+static func requires_siege_attacker(defense_def: Variant) -> bool:
+	return bool(_read_field(defense_def, "siege_only_attack", false))
+
+
 ## True when the attacker is siege-capable (role `siege` or has a siege tag).
 static func is_siege_attacker(attacker_def: Variant) -> bool:
 	if get_role(attacker_def) == &"siege":

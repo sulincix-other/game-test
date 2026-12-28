@@ -490,7 +490,7 @@ func test_building_role_summaries_are_non_empty_unique_and_unknown_empty() -> vo
 	var ids: Array[StringName] = world.get_buildable_building_ids()
 	for upgrade_only: StringName in UPGRADE_ONLY_IDS:
 		ids.append(upgrade_only)
-	assert_eq(ids.size(), 35, "every authored building definition covered")
+	assert_eq(ids.size(), 36, "every authored building definition covered")
 	var seen: Dictionary = {}
 	for building_id: StringName in ids:
 		var summary: String = world.get_building_role_summary(building_id)

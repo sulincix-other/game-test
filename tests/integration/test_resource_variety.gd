@@ -144,9 +144,25 @@ func test_food_inventory_signals_train_shortfall_and_drill_discount() -> void:
 	assert_not_null(tavern, "tavern ready for food-cost training")
 	if tavern == null:
 		return
-	assert_eq(world.get_drill_cost(&"unit.mercenary"), {"wood": 30, "stone": 0, "gold": 12, "food": 9}, "drill food cost is ceil(0.6 x 15)")
-	assert_eq(world.get_drill_cost(&"unit.war_galley")["food"], 12, "drill war galley food is ceil(0.6 x 20)")
-	assert_false(world.get_drill_cost(&"unit.swordsman").has("food"), "zero-food drill cost omits food")
+	var mercenary_def: UnitDefinition = world.get_unit_definition(&"unit.mercenary")
+	assert_not_null(mercenary_def, "mercenary definition exists")
+	if mercenary_def == null:
+		return
+	var mercenary_food: int = mercenary_def.food_cost
+	var mercenary_wood: int = mercenary_def.wood_cost
+	var mercenary_gold: int = mercenary_def.gold_cost
+	assert_greater(float(mercenary_food), 4.0, "mercenary costs food for shortfall coverage")
+	assert_eq(
+		world.get_drill_cost(&"unit.mercenary"),
+		{
+			"wood": ceili(float(mercenary_wood) * 0.6),
+			"stone": ceili(float(mercenary_def.stone_cost) * 0.6),
+			"gold": ceili(float(mercenary_gold) * 0.6),
+			"food": ceili(float(mercenary_food) * 0.6),
+		},
+		"drill cost is ceil(0.6 x authored cost) including food"
+	)
+	assert_false(world.get_drill_cost(&"unit.archer").has("food"), "zero-food drill cost omits food")
 	var inventory: ResourceInventory = world._economies[PLAYER] as ResourceInventory
 	assert_true(inventory.spend({"food": inventory.get_amount(&"food") - 3}), "test sets food low")
 	assert_eq(world.get_player_resources(PLAYER)["food"], 3)
@@ -173,9 +189,9 @@ func test_food_inventory_signals_train_shortfall_and_drill_discount() -> void:
 			trained.append(unit))
 	assert_eq(world.request_train(PLAYER, tavern.entity_id, &"unit.mercenary"), {"ok": true, "reason": &"ok"})
 	var after_train: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(int(before_train["food"]) - int(after_train["food"]), 15, "mercenary deducts 15 food")
-	assert_eq(int(before_train["wood"]) - int(after_train["wood"]), 50)
-	assert_eq(int(before_train["gold"]) - int(after_train["gold"]), 20)
+	assert_eq(int(before_train["food"]) - int(after_train["food"]), mercenary_food, "mercenary deducts authored food")
+	assert_eq(int(before_train["wood"]) - int(after_train["wood"]), mercenary_wood)
+	assert_eq(int(before_train["gold"]) - int(after_train["gold"]), mercenary_gold)
 	_simulate(world, 11.0)
 	assert_true(trained.size() >= 1, "food-cost mercenary finishes training")
 	# Drill spends the discounted food amount once and returns to queue.
@@ -186,9 +202,9 @@ func test_food_inventory_signals_train_shortfall_and_drill_discount() -> void:
 		{"ok": true, "reason": &"ok"}
 	)
 	var after_drill: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(int(before_drill["food"]) - int(after_drill["food"]), 9, "drill deducts discounted 9 food")
-	assert_eq(int(before_drill["wood"]) - int(after_drill["wood"]), 30)
-	assert_eq(int(before_drill["gold"]) - int(after_drill["gold"]), 12)
+	assert_eq(int(before_drill["food"]) - int(after_drill["food"]), ceili(float(mercenary_food) * 0.6), "drill deducts discounted food once")
+	assert_eq(int(before_drill["wood"]) - int(after_drill["wood"]), ceili(float(mercenary_wood) * 0.6))
+	assert_eq(int(before_drill["gold"]) - int(after_drill["gold"]), ceili(float(mercenary_gold) * 0.6))
 	assert_true(world.get_production_queue_entries(tavern.entity_id)[0]["is_drill"])
 	_simulate(world, 8.0)
 	assert_true(trained.size() >= 2, "drilled mercenary completes after discount duration")

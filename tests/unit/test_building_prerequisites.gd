@@ -10,6 +10,8 @@ const EXPECTED_CHAINS: Dictionary = {
 	&"building.workshop": [&"building.resource_camp", &"building.barracks"],
 	&"building.siege_foundry": [&"building.workshop", &"building.blacksmith"],
 	&"building.stone_wall": [&"building.wooden_wall"],
+	&"building.reinforced_wall": [&"building.stone_wall"],
+	&"building.great_wall": [&"building.reinforced_wall"],
 	&"building.university": [&"building.market", &"building.blacksmith"],
 	&"building.monastery": [&"building.healing_shrine"],
 	&"building.command_post": [&"building.barracks", &"building.blacksmith"],
@@ -29,7 +31,8 @@ const EXPECTED_CHAINS: Dictionary = {
 const UPGRADE_ONLY_IDS: Array[StringName] = [
 	&"building.bazaar", &"building.mill", &"building.guard_tower",
 	&"building.ballista_tower", &"building.grand_bastion",
-	&"building.reinforced_wall", &"building.great_wall", &"building.shipyard",
+	&"building.wooden_gate", &"building.stone_gate",
+	&"building.reinforced_gate", &"building.great_gate", &"building.shipyard",
 ]
 
 
@@ -87,7 +90,7 @@ func _root_and_hall() -> Array[BuildingDefinition]:
 
 func test_shipped_building_graph_is_valid_and_complete() -> void:
 	var buildings: Dictionary = SkirmishContentRegistry.get_building_definitions()
-	assert_eq(buildings.size(), 35, "all authored buildings load")
+	assert_eq(buildings.size(), 40, "all authored buildings load")
 	var errors: PackedStringArray = SkirmishContentRegistry.get_building_prerequisite_errors(buildings)
 	assert_eq(errors, PackedStringArray(), "shipped prerequisite graph errors: %s" % str(errors))
 	assert_eq(SkirmishContentRegistry.validate_building_tree(), PackedStringArray(), "building tree errors")
@@ -119,7 +122,7 @@ func test_shipped_building_graph_is_valid_and_complete() -> void:
 			if dependent_age != null and prerequisite_age != null:
 				assert_less_equal(float(prerequisite_age.order), float(dependent_age.order), "%s prerequisite %s age order" % [String(building_id), String(prerequisite_id)])
 	assert_eq(roots, [ROOT] as Array[StringName], "town center is the only root")
-	assert_eq(role_summaries.size(), 35, "all role summaries unique")
+	assert_eq(role_summaries.size(), 40, "all role summaries unique")
 
 
 func test_specific_prerequisite_chains_match_contract() -> void:
@@ -139,7 +142,7 @@ func test_specific_prerequisite_chains_match_contract() -> void:
 	assert_true(town_center.prerequisite_buildings.is_empty(), "town center is the starter root")
 	assert_false(town_center.has_prerequisites())
 	assert_eq(town_center.get_prerequisites(), [] as Array[StringName])
-	for building_id: StringName in [&"building.campfire", &"building.resource_camp", &"building.field", &"building.barracks", &"building.watchtower", &"building.healing_shrine", &"building.hunting_lodge", &"building.wooden_wall", &"building.farm"]:
+	for building_id: StringName in [&"building.campfire", &"building.house", &"building.resource_camp", &"building.field", &"building.barracks", &"building.watchtower", &"building.healing_shrine", &"building.hunting_lodge", &"building.wooden_wall", &"building.farm"]:
 		assert_eq((buildings[building_id] as BuildingDefinition).prerequisite_buildings, [ROOT] as Array[StringName], "%s requires town center" % String(building_id))
 	for upgrade_only: StringName in UPGRADE_ONLY_IDS:
 		var definition: BuildingDefinition = buildings[upgrade_only] as BuildingDefinition

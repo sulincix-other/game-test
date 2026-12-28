@@ -14,11 +14,12 @@ unlocked_units = Array[StringName]([])
 unlocked_buildings = Array[StringName]([])
 required_building = &"building.barracks"
 resource_cost = {
-"wood": 70,
+"wood": 0,
 "stone": 0,
-"gold": 40
+"gold": 55,
+"food": 70
 }
-research_time = 18.0
+research_time = 24.0
 stat_modifiers = {
 "train_time_multiplier": 0.8
 }

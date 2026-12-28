@@ -46,6 +46,10 @@ const VALID_HERO_CLASSES: Array[StringName] = [&"knight", &"ranger", &"rogue", &
 @export var ranged_damage_type: StringName = &"pierce"
 ## Presentation projectile kind: arrow, bolt, dagger or javelin.
 @export var ranged_projectile_kind: StringName = &"arrow"
+## Gold paid at a completed Town Center to recall the fallen hero.
+@export_range(0, 10000, 1) var recall_cost_gold: int = 150
+## Food paid at a completed Town Center to recall the fallen hero.
+@export_range(0, 10000, 1) var recall_cost_food: int = 100
 
 
 func get_resource_id() -> StringName:
@@ -100,6 +104,10 @@ func validate() -> PackedStringArray:
 	var model_text: String = String(model_key).strip_edges()
 	if not model_text.is_empty() and not model_text.begins_with("hero."):
 		errors.append("model_key must be empty or start with 'hero.'.")
+	if recall_cost_gold < 0:
+		errors.append("recall_cost_gold must not be negative.")
+	if recall_cost_food < 0:
+		errors.append("recall_cost_food must not be negative.")
 	_validate_ranged_profile(errors)
 	_validate_id_list("ability_ids", ability_ids, errors)
 	_validate_id_list("starting_relic_ids", starting_relic_ids, errors)
@@ -117,6 +125,16 @@ func has_command_aura() -> bool:
 ## True when the aimed ranged attack is enabled (positive ranged damage).
 func has_ranged_attack() -> bool:
 	return is_finite(ranged_damage) and ranged_damage > 0.0
+
+
+## Town Center recall price, positive amounts only (gold first, then food).
+func get_recall_cost() -> Dictionary:
+	var cost: Dictionary = {}
+	if recall_cost_gold > 0:
+		cost["gold"] = recall_cost_gold
+	if recall_cost_food > 0:
+		cost["food"] = recall_cost_food
+	return cost
 
 
 func _validate_ranged_profile(errors: PackedStringArray) -> void:

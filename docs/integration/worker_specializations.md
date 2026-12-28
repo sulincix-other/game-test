@@ -67,13 +67,12 @@ Farmer pays an extra build penalty of 25% for its broad 7-kind bonus).
   Workers are never touched (`not_owner`).
 - Economy hooks already consumed by the live world: gold gather rate and Trader's passive
   `gold_income_multiplier` via `_get_player_gold_income_multiplier`
-  (`get_player_gold_income_per_second`). **Known pre-existing gap:** Scholar's
-  `research_speed_multiplier` and Trader's `trade_bonus_multiplier` are exposed by
-  `SkirmishContentRegistry.get_worker_research_speed_multiplier` /
-  `get_worker_trade_bonus_multiplier` and `SkirmishTechBonuses.apply_research_speed_multiplier` /
-  `apply_trade_bonus_multiplier`, and are covered by tests, but the live world does not yet read
-  either helper when starting research or resolving trade. Wiring them is a small optional
-  world follow-up (not done here because `skirmish_world.gd` was owned by another agent).
+  (`get_player_gold_income_per_second`), and Trader's `trade_bonus_multiplier` now drives the
+  Market/Bazaar delivery conversion (`gold_added = roundi(floor(N/2) * 1.15)` for
+  wood/stone/food cargo; gold cargo banks 1:1). **Trader delivery rule:** Trader Workers may
+  only deposit at own completed Market or Bazaar buildings, never Town Centers/camps/docks;
+  see `docs/integration/trader_delivery.md`. Scholar's `research_speed_multiplier` remains
+  exposed by `SkirmishTechBonuses`/registry but is not consumed by the live research timer.
   Fishing Boats are rejected as before by the existing `is_worker`/naval check (`not_worker`).
 
 ## Files changed

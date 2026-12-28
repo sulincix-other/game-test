@@ -366,6 +366,28 @@ func _result(pos: Vector3, yaw: float) -> Dictionary:
 	}
 
 
+## Nearest living unit (any owner) to [param position] among [param units],
+## or null. Used by the entity fallback when a struck sheep has no recorded
+## threat direction.
+static func nearest_living_unit(units: Array, position: Vector3) -> Variant:
+	var best: Variant = null
+	var best_distance: float = INF
+	for unit: Variant in units:
+		if not (unit is Object):
+			continue
+		var node: Object = unit as Object
+		if not node.has_method("is_alive") or not bool(node.call("is_alive")):
+			continue
+		if not (unit is Node3D):
+			continue
+		var unit_pos: Vector3 = (unit as Node3D).global_position
+		var distance: float = _planar_distance(unit_pos, position)
+		if distance < best_distance:
+			best_distance = distance
+			best = unit
+	return best
+
+
 static func _is_walkable(is_walkable: Callable, x: float, z: float) -> bool:
 	if not is_finite(x) or not is_finite(z):
 		return false

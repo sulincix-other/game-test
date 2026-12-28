@@ -6,20 +6,21 @@
 script = ExtResource("1_definition")
 age_id = &"age.imperial"
 display_name = "Imperial Age"
-description = "The costliest crown: a major wood, stone and gold commitment that raises population by 20 and grants the strongest army, economy and fortification bonuses."
+description = "The costliest crown: a major food-and-gold commitment that raises population by 20 and grants the strongest army, economy and fortification bonuses."
 order = 4
 host_building_id = &"building.town_center"
 resource_cost = {
-"wood": 180,
-"stone": 90,
-"gold": 180
+"wood": 0,
+"stone": 0,
+"gold": 180,
+"food": 240
 }
-research_time = 50.0
+research_time = 65.0
 min_buildings = 0
 required_techs = Array[StringName]([])
 required_buildings = Array[StringName]([&"building.barracks", &"building.blacksmith", &"building.workshop"])
 unlocked_units = Array[StringName]([&"unit.paladin", &"unit.champion", &"unit.flagship", &"unit.archmage", &"unit.dragoon", &"unit.legionnaire", &"unit.warlord", &"unit.bombard_galleon"])
-unlocked_buildings = Array[StringName]([&"building.grand_bastion", &"building.bazaar", &"building.great_wall"])
+unlocked_buildings = Array[StringName]([&"building.grand_bastion", &"building.bazaar", &"building.great_wall", &"building.great_gate"])
 unlocked_technologies = Array[StringName]([&"tech.imperial_guard", &"tech.imperial_logistics", &"tech.imperial_administration"])
 population_bonus = 20
 gather_rate_multiplier = 1.1

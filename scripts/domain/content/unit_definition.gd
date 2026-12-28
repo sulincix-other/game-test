@@ -117,6 +117,7 @@ func validate() -> PackedStringArray:
 	if population_cost < 0:
 		errors.append("population_cost must not be negative.")
 	_validate_tag_bonuses(errors)
+	_validate_tags(errors)
 	_validate_conversion_profile(errors)
 	_validate_trade_income(errors)
 	_validate_id_list("ability_ids", ability_ids, errors)
@@ -218,6 +219,18 @@ func _validate_tag_bonuses(errors: PackedStringArray) -> void:
 			errors.append("bonus_damage_by_tag['%s'] must be within [%.2f, %.2f]." % [
 				String(raw_key), TAG_BONUS_MIN, TAG_BONUS_MAX,
 			])
+
+
+func _validate_tags(errors: PackedStringArray) -> void:
+	var seen: Dictionary = {}
+	for raw_tag: StringName in tags:
+		var tag: String = String(raw_tag).strip_edges()
+		if tag.is_empty():
+			errors.append("tags must not contain empty tags.")
+			continue
+		if seen.has(tag):
+			errors.append("tags contains duplicate tag '%s'." % tag)
+		seen[tag] = true
 
 
 func _validate_id_list(label: String, ids: Array[StringName], errors: PackedStringArray) -> void:

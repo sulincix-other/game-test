@@ -1981,21 +1981,25 @@ func test_wall_blocks_movement_and_fades_when_destroyed() -> void:
 	militia.global_position = Vector3(wall_pos.x - 3.0, militia.global_position.y, wall_pos.z)
 	var destination := Vector3(wall_pos.x + 3.0, militia.global_position.y, wall_pos.z)
 	assert_true(world.request_move(PLAYER, _ids([militia.entity_id]), destination))
-	var ever_blocked: bool = false
-	for _i: int in range(40):
+	var reached_around: bool = false
+	for _i: int in range(60):
 		world.advance(0.1)
-		assert_false(world.is_position_blocked_by_wall(militia.global_position.x, militia.global_position.z), "unit never overlaps the wall")
-		assert_true(militia.global_position.x < wall_pos.x - 1.0, "own wall blocks own unit on near side")
-		if militia.is_movement_blocked():
-			ever_blocked = true
-	assert_true(ever_blocked, "unit reports blocked while pushing against own wall")
-	assert_greater(_planar(militia.global_position, destination), 2.0, "unit never reaches the far side while wall stands")
-	# Destroying the wall lets the same unit cross the former footprint.
+		assert_false(
+			world.is_position_blocked_by_wall(militia.global_position.x, militia.global_position.z, 0.0),
+			"unit never overlaps the wall footprint"
+		)
+		if militia.get_task() == &"idle" and _planar(militia.global_position, destination) <= 0.3:
+			reached_around = true
+			break
+	assert_true(reached_around, "reachability router detours around the standing wall segment")
+	assert_greater(militia.global_position.x, wall_pos.x + 1.0, "unit reached the far side via detour")
+	# Destroying the wall removes the obstacle; the same order now crosses cleanly.
 	wall.get_state().apply_damage(wall.get_health() + 10.0)
 	assert_null(world.get_building_by_id(wall.entity_id))
 	assert_false(world.is_position_blocked_by_wall(wall_pos.x, wall_pos.z), "destroyed wall no longer blocks")
+	militia.global_position = Vector3(wall_pos.x - 3.0, militia.global_position.y, wall_pos.z)
 	assert_true(world.request_move(PLAYER, _ids([militia.entity_id]), destination))
-	_simulate(world, 3.0)
+	_simulate(world, 4.0)
 	assert_less_equal(_planar(militia.global_position, destination), 0.2, "unit passes once wall is destroyed")
 	assert_greater(militia.global_position.x, wall_pos.x + 1.0)
 

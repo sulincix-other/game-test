@@ -13,7 +13,7 @@ func _synthetic_field(capacity: int = 100, wood_cost: int = 15, renew_seconds: f
 	definition.display_name = "Test Field"
 	definition.model_key = &"building.field"
 	definition.role_summary = "Synthetic test field."
-	definition.footprint = Vector2(3.0, 2.6)
+	definition.footprint = Vector2(3.3, 2.2)
 	definition.build_time_seconds = 10.0
 	definition.field_food_capacity = capacity
 	definition.field_renew_wood_cost = wood_cost
@@ -31,8 +31,8 @@ func test_field_definition_resource_loads_with_contract_values() -> void:
 	assert_eq(definition.display_name, "Field")
 	assert_eq(definition.model_key, &"building.field")
 	assert_almost_eq(definition.max_health, 240.0)
-	assert_eq(definition.footprint, Vector2(3.0, 2.6))
-	assert_eq(definition.wood_cost, 50)
+	assert_eq(definition.footprint, Vector2(3.3, 2.2))
+	assert_eq(definition.wood_cost, 40)
 	assert_eq(definition.stone_cost, 0)
 	assert_eq(definition.gold_cost, 0)
 	assert_eq(definition.food_cost, 0)
@@ -68,7 +68,7 @@ func test_passive_farm_is_not_a_field() -> void:
 	assert_eq(farm.field_food_capacity, 0)
 	assert_eq(farm.field_renew_wood_cost, 0)
 	assert_almost_eq(farm.field_renew_seconds, 0.0)
-	assert_almost_eq(farm.income_food_per_second, 0.6, 0.001, "passive farm income stays untouched")
+	assert_almost_eq(farm.income_food_per_second, 0.35, 0.001, "passive farm income stays untouched")
 	assert_true(farm.validate().is_empty())
 
 

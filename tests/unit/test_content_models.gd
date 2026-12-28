@@ -62,8 +62,11 @@ const EXPECTED_FORTIFICATION_KEYS: Array[StringName] = [
 	&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall",
 	&"building.guard_tower", &"building.ballista_tower",
 ]
+const EXPECTED_GATE_KEYS: Array[StringName] = [
+	&"building.wooden_gate", &"building.stone_gate", &"building.reinforced_gate", &"building.great_gate",
+]
 const EXPECTED_STRUCTURE_KEYS: Array[StringName] = [
-	&"building.campfire", &"building.barracks", &"building.archery_range",
+	&"building.town_center", &"building.campfire", &"building.house", &"building.barracks", &"building.archery_range",
 	&"building.stable", &"building.workshop", &"building.watchtower",
 	&"building.resource_camp", &"building.blacksmith", &"building.healing_shrine",
 	&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall",
@@ -80,6 +83,7 @@ const EXPECTED_STRUCTURE_KEYS: Array[StringName] = [
 	&"building.monastery", &"building.bazaar", &"building.great_wall", &"building.shipyard",
 	&"building.dawnspire_sanctum", &"building.forgehold", &"building.wardengrove_lodge",
 	&"building.caravanserai",
+	&"building.wooden_gate", &"building.stone_gate", &"building.reinforced_gate", &"building.great_gate",
 ]
 const EXPECTED_TREE_KEYS: Array[StringName] = [
 	&"resource.tree_pine", &"resource.tree_oak", &"resource.tree_birch", &"resource.tree_maple",
@@ -97,10 +101,10 @@ const EXPECTED_NATION_BUILDING_KEYS: Array[StringName] = [
 	&"building.caravanserai",
 ]
 const NATION_BUILDING_FOOTPRINTS: Dictionary = {
-	&"building.dawnspire_sanctum": Vector2(2.8, 2.8),
-	&"building.forgehold": Vector2(3.0, 3.0),
-	&"building.wardengrove_lodge": Vector2(2.6, 2.6),
-	&"building.caravanserai": Vector2(2.8, 2.8),
+	&"building.dawnspire_sanctum": Vector2(3.3, 3.3),
+	&"building.forgehold": Vector2(3.3, 3.3),
+	&"building.wardengrove_lodge": Vector2(2.2, 2.2),
+	&"building.caravanserai": Vector2(3.3, 3.3),
 }
 const EXPECTED_RESOURCE_KEYS: Array[StringName] = [
 	&"resource.wood", &"resource.stone", &"resource.gold",
@@ -119,14 +123,14 @@ const EXPECTED_NEW_RESOURCE_KEYS: Array[StringName] = [
 	&"resource.fish",
 ]
 const WAVE2_BUILDING_FOOTPRINTS: Dictionary = {
-	&"building.farm": Vector2(2.4, 2.4),
-	&"building.mill": Vector2(2.6, 2.6),
-	&"building.hunting_lodge": Vector2(2.6, 2.6),
-	&"building.grand_armory": Vector2(3.0, 3.0),
-	&"building.monastery": Vector2(2.8, 2.8),
-	&"building.bazaar": Vector2(2.6, 2.6),
-	&"building.great_wall": Vector2(2.0, 1.9),
-	&"building.shipyard": Vector2(3.0, 2.2),
+	&"building.farm": Vector2(2.2, 2.2),
+	&"building.mill": Vector2(2.2, 2.2),
+	&"building.hunting_lodge": Vector2(2.2, 2.2),
+	&"building.grand_armory": Vector2(3.3, 3.3),
+	&"building.monastery": Vector2(3.3, 3.3),
+	&"building.bazaar": Vector2(2.2, 2.2),
+	&"building.great_wall": Vector2(2.0, 2.0),
+	&"building.shipyard": Vector2(3.3, 2.2),
 }
 ## Building models fit their data footprint (data/buildings/*.tres, or the
 ## WAVE2_BUILDING_FOOTPRINTS contract table until the wave-2 .tres files exist)
@@ -141,24 +145,46 @@ const LEGACY_FOOTPRINT_EXCEPTION_KEYS: Array[StringName] = [
 	&"building.workshop", &"building.resource_camp", &"building.blacksmith",
 	&"building.healing_shrine", &"building.guard_tower", &"building.ballista_tower",
 ]
+## Tile-grid normalization (BuildGrid.TILE_SIZE = 1.1 m) snapped these
+## buildings' data footprints down to whole tile multiples (e.g. 2.6 -> 2.2,
+## 4.8 -> 4.4) after the reviewed models were authored against the earlier
+## contract footprints. Their half-footprint shrank by at most 0.20 m, so the
+## normal 0.25 m overhang allowance plus that 0.20 m shrink bounds them by
+## TILE_GRID_FOOTPRINT_OVERHANG until a separate model scale pass.
+const TILE_GRID_FOOTPRINT_OVERHANG: float = 0.45
+const TILE_GRID_FOOTPRINT_EXCEPTION_KEYS: Array[StringName] = [
+	&"building.town_center", &"building.campfire", &"building.farm",
+	&"building.field", &"building.mill", &"building.hunting_lodge",
+	&"building.bazaar", &"building.wardengrove_lodge",
+]
 ## Tree species and stump silhouettes: full height range (m) and maximum crown
 ## or root full width (m, i.e. half-extent <= width * 0.5). These are the forest
 ## contract targets carried into the model bounds checks.
 const TREE_HEIGHT_BOUNDS: Dictionary = {
-	&"resource.tree_pine": Vector2(5.4, 6.4),
-	&"resource.tree_oak": Vector2(4.8, 5.6),
-	&"resource.tree_birch": Vector2(4.6, 5.4),
-	&"resource.tree_maple": Vector2(4.9, 5.7),
+	&"resource.tree_pine": Vector2(4.2, 4.5),
+	&"resource.tree_oak": Vector2(3.4, 3.8),
+	&"resource.tree_birch": Vector2(3.95, 4.35),
+	&"resource.tree_maple": Vector2(3.75, 4.1),
 	&"resource.stump": Vector2(0.45, 0.6),
 }
-const TREE_MAX_WIDTH: Dictionary = {
-	&"resource.tree_pine": 1.4,
-	&"resource.tree_oak": 1.9,
-	&"resource.tree_birch": 1.2,
-	&"resource.tree_maple": 1.6,
-	&"resource.stump": 0.7,
+## AoE2-referenced tile-scale tree sizing: one tree = one 1x1 tile
+## (MapBiomeProfile.TILE_SIZE 1.1 m = House footprint 2.2 m / 2). Mature trees
+## stand 3.0-4.5 m tall (2.7-4.1 tiles) with 1.6-2.6 m canopies (1.45-2.4
+## tiles, slightly overhanging their tile); trunk, root flare and ground chips
+## stay inside the 0.55 m half-extent of the 1x1 footprint. Species canopy
+## diameters below are the exact 1.6-2.6 m range split per silhouette.
+const TREE_CANOPY_BOUNDS: Dictionary = {
+	&"resource.tree_pine": Vector2(1.9, 2.25),
+	&"resource.tree_oak": Vector2(2.4, 2.75),
+	&"resource.tree_birch": Vector2(1.65, 1.95),
+	&"resource.tree_maple": Vector2(2.05, 2.4),
+	&"resource.stump": Vector2(0.6, 0.7),
 }
-const EXPECTED_NEW_MODEL_KEYS: Array[StringName] = EXPECTED_ROSTER_UNIT_KEYS + EXPECTED_SHIP_KEYS + EXPECTED_NEW_BUILDING_KEYS + EXPECTED_NEW_RESOURCE_KEYS + EXPECTED_WAVE2_UNIT_KEYS + EXPECTED_WAVE2_BUILDING_KEYS + EXPECTED_FOREST_KEYS + EXPECTED_NATION_UNIT_KEYS + EXPECTED_NATION_BUILDING_KEYS + EXPECTED_SHARED_UNIT_KEYS
+const TREE_HEIGHT_TILE_RANGE: Vector2 = Vector2(2.7, 4.1)
+const TREE_CANOPY_TILE_RANGE: Vector2 = Vector2(1.45, 2.4)
+const TREE_BASE_FOOTPRINT_MAX: float = 1.1
+const TREE_ROOT_FLARE_MAX_RADIUS: float = 0.30
+const EXPECTED_NEW_MODEL_KEYS: Array[StringName] = EXPECTED_ROSTER_UNIT_KEYS + EXPECTED_SHIP_KEYS + EXPECTED_NEW_BUILDING_KEYS + EXPECTED_NEW_RESOURCE_KEYS + EXPECTED_WAVE2_UNIT_KEYS + EXPECTED_WAVE2_BUILDING_KEYS + EXPECTED_FOREST_KEYS + EXPECTED_NATION_UNIT_KEYS + EXPECTED_NATION_BUILDING_KEYS + EXPECTED_SHARED_UNIT_KEYS + EXPECTED_GATE_KEYS
 const EXPECTED_DISPLAY_NAMES: Dictionary = {
 	&"hero.knight": "Knight", &"hero.ranger": "Ranger", &"hero.rogue": "Rogue", &"hero.commander": "Commander",
 	&"unit.militia": "Militia", &"unit.swordsman": "Swordsman", &"unit.spearman": "Spearman", &"unit.archer": "Archer",
@@ -183,13 +209,15 @@ const EXPECTED_DISPLAY_NAMES: Dictionary = {
 	&"unit.monk": "Monk", &"unit.war_priest": "War Priest", &"unit.scorpion": "Scorpion",
 	&"unit.bombard": "Bombard", &"unit.assassin": "Assassin", &"unit.archmage": "Archmage",
 	&"unit.dragoon": "Dragoon", &"unit.legionnaire": "Legionnaire", &"unit.warlord": "Warlord",
-	&"building.campfire": "Campfire", &"building.barracks": "Barracks", &"building.archery_range": "Archery Range",
+	&"building.town_center": "Town Center", &"building.campfire": "Campfire", &"building.house": "House", &"building.barracks": "Barracks", &"building.archery_range": "Archery Range",
 	&"building.stable": "Stable", &"building.workshop": "Workshop", &"building.watchtower": "Watchtower",
 	&"building.resource_camp": "Resource Camp", &"building.blacksmith": "Blacksmith",
 	&"building.healing_shrine": "Healing Shrine",
 	&"building.wooden_wall": "Wooden Wall", &"building.stone_wall": "Stone Wall",
-	&"building.reinforced_wall": "Reinforced Wall", &"building.guard_tower": "Guard Tower",
-	&"building.ballista_tower": "Ballista Tower",
+	&"building.reinforced_wall": "Reinforced Wall",
+	&"building.wooden_gate": "Wooden Gate", &"building.stone_gate": "Stone Gate",
+	&"building.reinforced_gate": "Reinforced Gate", &"building.great_gate": "Great Gate",
+	&"building.guard_tower": "Guard Tower", &"building.ballista_tower": "Ballista Tower",
 	&"building.market": "Market", &"building.tavern": "Tavern", &"building.siege_foundry": "Siege Foundry",
 	&"building.command_post": "Command Post", &"building.university": "University",
 	&"building.grand_bastion": "Grand Bastion", &"building.dock": "Dock",
@@ -214,18 +242,18 @@ const EXPECTED_DISPLAY_NAMES: Dictionary = {
 const EXPECTED_SECTIONS: Array[String] = ["HEROES", "UNITS", "SHIPS", "BUILDINGS", "RESOURCES"]
 const GALLERY_SCENE_PATH: String = "res://scenes/bootstrap/content_gallery.tscn"
 const MIN_MESHES_PER_MODEL: int = 5
-const MAX_MESHES_PER_MODEL: int = 145
+const MAX_MESHES_PER_MODEL: int = 150
 
 
-func test_all_119_keys_build_valid_primitive_only_models() -> void:
+func test_all_125_keys_build_valid_primitive_only_models() -> void:
 	assert_eq(PlaceholderModelFactory.CHARACTER_KEYS, EXPECTED_CHARACTER_KEYS, "character key list")
 	assert_eq(PlaceholderModelFactory.CHARACTER_KEYS.size(), 72, "72 character keys")
 	assert_eq(PlaceholderModelFactory.STRUCTURE_KEYS, EXPECTED_STRUCTURE_KEYS, "structure key list")
-	assert_eq(PlaceholderModelFactory.STRUCTURE_KEYS.size(), 47, "47 structure keys")
+	assert_eq(PlaceholderModelFactory.STRUCTURE_KEYS.size(), 53, "53 structure keys")
 	assert_eq(PlaceholderModelFactory.RESOURCE_KEYS, EXPECTED_RESOURCE_KEYS, "resource key list")
 	assert_eq(PlaceholderModelFactory.RESOURCE_KEYS.size(), 13, "13 resource keys")
-	assert_eq(PlaceholderModelFactory.get_all_keys().size(), 119, "119 total keys")
-	assert_eq(PlaceholderModelFactory.DISPLAY_NAMES.size(), 119, "display names for all 119 keys")
+	assert_eq(PlaceholderModelFactory.get_all_keys().size(), 125, "125 total keys")
+	assert_eq(PlaceholderModelFactory.DISPLAY_NAMES.size(), 125, "display names for all 125 keys")
 	assert_eq(PlaceholderModelFactory.get_all_keys().size(), EXPECTED_CHARACTER_KEYS.size() + EXPECTED_STRUCTURE_KEYS.size(), "keys partition into characters + structures")
 	assert_eq(EXPECTED_WAVE2_UNIT_KEYS.size(), 15, "15 wave-2 unit keys")
 	assert_eq(EXPECTED_NATION_UNIT_KEYS.size(), 8, "8 nation-unique unit keys")
@@ -236,8 +264,9 @@ func test_all_119_keys_build_valid_primitive_only_models() -> void:
 	assert_eq(EXPECTED_SHIP_KEYS.size(), 10, "10 ship keys (5 classic + 5 ship expansion)")
 	assert_eq(EXPECTED_SHIP_EXPANSION_KEYS.size(), 5, "5 ship-expansion keys")
 	assert_eq(EXPECTED_CHARACTER_KEYS.size() - EXPECTED_SHIP_KEYS.size() - 4, 58, "72 characters = 4 heroes + 58 land units + 10 ships")
-	assert_eq(EXPECTED_STRUCTURE_KEYS.size() - EXPECTED_RESOURCE_KEYS.size(), 34, "47 structures = 34 buildings + 13 resources")
-	for key: StringName in EXPECTED_FORTIFICATION_KEYS:
+	assert_eq(EXPECTED_STRUCTURE_KEYS.size() - EXPECTED_RESOURCE_KEYS.size(), 40, "53 structures = 40 buildings + 13 resources")
+	assert_eq(EXPECTED_GATE_KEYS.size(), 4, "4 wall-conversion gate keys")
+	for key: StringName in EXPECTED_FORTIFICATION_KEYS + EXPECTED_GATE_KEYS:
 		assert_true(PlaceholderModelFactory.STRUCTURE_KEYS.has(key), "fortification key %s is registered" % String(key))
 		assert_true(PlaceholderModelFactory.is_known_key(key), "fortification key %s is known" % String(key))
 		assert_true(PlaceholderModelFactory.DISPLAY_NAMES.has(key), "display name registered for %s" % String(key))
@@ -253,7 +282,7 @@ func test_all_119_keys_build_valid_primitive_only_models() -> void:
 		assert_not_null(direct, "CharacterModelFactory builds %s" % String(key))
 		if direct != null:
 			direct.free()
-	for key: StringName in EXPECTED_NEW_BUILDING_KEYS + EXPECTED_NEW_RESOURCE_KEYS + EXPECTED_FOREST_KEYS + EXPECTED_WAVE2_BUILDING_KEYS + EXPECTED_NATION_BUILDING_KEYS:
+	for key: StringName in EXPECTED_NEW_BUILDING_KEYS + EXPECTED_NEW_RESOURCE_KEYS + EXPECTED_FOREST_KEYS + EXPECTED_WAVE2_BUILDING_KEYS + EXPECTED_NATION_BUILDING_KEYS + EXPECTED_GATE_KEYS:
 		assert_true(PlaceholderModelFactory.STRUCTURE_KEYS.has(key), "structure key %s is registered" % String(key))
 		assert_true(PlaceholderModelFactory.is_known_key(key), "structure key %s is known" % String(key))
 		assert_true(PlaceholderModelFactory.DISPLAY_NAMES.has(key), "display name registered for %s" % String(key))
@@ -263,7 +292,7 @@ func test_all_119_keys_build_valid_primitive_only_models() -> void:
 			direct_frontier.free()
 	for key: StringName in EXPECTED_DISPLAY_NAMES.keys():
 		assert_eq(PlaceholderModelFactory.get_display_name(key), String(EXPECTED_DISPLAY_NAMES[key]), "display name for %s" % String(key))
-	assert_eq(EXPECTED_DISPLAY_NAMES.size(), 119, "expected display-name table covers all 119 keys")
+	assert_eq(EXPECTED_DISPLAY_NAMES.size(), 125, "expected display-name table covers all 125 keys")
 	assert_eq(PlaceholderModelFactory.get_display_name(&"unit.warlord"), "Warlord")
 	assert_eq(PlaceholderModelFactory.get_display_name(&"unit.dune_lancer"), "Dune Lancer")
 	assert_eq(PlaceholderModelFactory.get_display_name(&"unit.priest"), "Priest")
@@ -343,6 +372,12 @@ func test_model_dimensions_and_distinct_silhouettes() -> void:
 			assert_true(height >= 1.8 and height <= 3.6, "%s unit height %.2f should be readable" % [key_text, height])
 		elif key_text == "building.campfire":
 			assert_true(height >= 0.8 and height <= 1.8, "campfire height %.2f" % height)
+		elif key_text.begins_with("building.") and key_text.ends_with("_gate"):
+			# Gate variants add posts/lintels to their wall bodies, so they stay
+			# low fortifications on the same 2.0 m footprint as their wall tier.
+			assert_true(height >= 1.9 and height <= 3.0, "%s gate height %.2f should stay within 1.9-3.0 m" % [key_text, height])
+			assert_true(bounds.size.x >= 1.8 and bounds.size.x <= 2.2, "%s gate width %.2f should be a ~1.9-2.1 m block" % [key_text, bounds.size.x])
+			assert_true(bounds.size.z >= 1.4 and bounds.size.z <= 2.2, "%s gate depth %.2f should fit its 2.0 m footprint (+0.25)" % [key_text, bounds.size.z])
 		elif key_text.begins_with("building.") and key_text.ends_with("_wall"):
 			# Wall segments (wooden/stone/reinforced/great wall) stay low fortifications.
 			assert_true(height >= 1.6 and height <= 3.4, "%s wall height %.2f should stay within 1.6-3.4 m" % [key_text, height])
@@ -355,25 +390,41 @@ func test_model_dimensions_and_distinct_silhouettes() -> void:
 		elif key_text.begins_with("building."):
 			assert_true(height >= 2.8 and height <= 7.6, "%s building height %.2f should be 3-7 m" % [key_text, height])
 		elif TREE_HEIGHT_BOUNDS.has(key):
-			# Documented forest scale: tree species read as 4.4-6.6 m trees and the
-			# stump stays ankle-high (0.35-0.75 m); species ranges below are tighter.
+			# AoE2-referenced tile scale: every tree stands on one 1x1 tile (1.1 m):
+			# 3.0-4.5 m tall, 1.6-2.6 m canopy overhanging the tile slightly, and
+			# trunk/roots/chips inside the tile footprint. The stump stays low.
+			var tile: float = MapBiomeProfile.TILE_SIZE
+			assert_almost_eq(TREE_BASE_FOOTPRINT_MAX, tile, 0.0001, "tree footprint budget equals one 1x1 tile")
 			if key == &"resource.stump":
 				assert_true(height >= 0.35 and height <= 0.75, "stump height %.2f should be 0.35-0.75 m" % height)
 			else:
-				assert_true(height >= 4.4 and height <= 6.6, "%s tree height %.2f should be 4.4-6.6 m" % [key_text, height])
+				assert_true(height >= 3.0 and height <= 4.5, "%s tree height %.2f should be 3.0-4.5 m (AoE2 tile scale)" % [key_text, height])
 			var species_range: Vector2 = TREE_HEIGHT_BOUNDS[key] as Vector2
-			assert_true(height >= species_range.x and height <= species_range.y, "%s height %.2f should be %.1f-%.1f m" % [key_text, height, species_range.x, species_range.y])
-			var max_width: float = float(TREE_MAX_WIDTH[key])
+			assert_true(height >= species_range.x and height <= species_range.y, "%s height %.2f should be %.2f-%.2f m" % [key_text, height, species_range.x, species_range.y])
+			var canopy_range: Vector2 = TREE_CANOPY_BOUNDS[key] as Vector2
 			var half_x: float = maxf(absf(bounds.position.x), absf(bounds.end.x))
 			var half_z: float = maxf(absf(bounds.position.z), absf(bounds.end.z))
-			assert_true(half_x <= max_width * 0.5 and half_z <= max_width * 0.5, "%s crown extent x %.2f / z %.2f should fit %.1f m width" % [key_text, half_x, half_z, max_width])
+			assert_true(half_x <= canopy_range.y * 0.5 and half_z <= canopy_range.y * 0.5, "%s canopy extent x %.2f / z %.2f should fit %.2f m width" % [key_text, half_x, half_z, canopy_range.y])
+			var crown_width: float = maxf(bounds.size.x, bounds.size.z)
+			assert_true(crown_width >= canopy_range.x and crown_width <= canopy_range.y, "%s canopy width %.2f should be %.2f-%.2f m" % [key_text, crown_width, canopy_range.x, canopy_range.y])
+			var base_bounds: AABB = _tree_base_aabb(model)
+			var base_half: float = maxf(maxf(absf(base_bounds.position.x), absf(base_bounds.end.x)), maxf(absf(base_bounds.position.z), absf(base_bounds.end.z)))
+			assert_true(base_half <= TREE_BASE_FOOTPRINT_MAX * 0.5, "%s ground footprint half-extent %.2f should fit one 1x1 tile (<= %.2f)" % [key_text, base_half, TREE_BASE_FOOTPRINT_MAX * 0.5])
+			var root_bounds: AABB = _named_model_aabb(model, "RootFlare")
+			var root_half: float = maxf(maxf(absf(root_bounds.position.x), absf(root_bounds.end.x)), maxf(absf(root_bounds.position.z), absf(root_bounds.end.z)))
+			assert_true(root_half > 0.10 and root_half <= TREE_ROOT_FLARE_MAX_RADIUS, "%s root flare radius %.2f should be readable and <= %.2f m" % [key_text, root_half, TREE_ROOT_FLARE_MAX_RADIUS])
+			if key != &"resource.stump":
+				var height_tiles: float = height / tile
+				assert_true(height_tiles >= TREE_HEIGHT_TILE_RANGE.x and height_tiles <= TREE_HEIGHT_TILE_RANGE.y, "%s height/tile %.2f should be %.1f-%.1f tiles" % [key_text, height_tiles, TREE_HEIGHT_TILE_RANGE.x, TREE_HEIGHT_TILE_RANGE.y])
+				var canopy_tiles: float = crown_width / tile
+				assert_true(canopy_tiles >= TREE_CANOPY_TILE_RANGE.x and canopy_tiles <= TREE_CANOPY_TILE_RANGE.y, "%s canopy/tile %.2f should be %.2f-%.2f tiles" % [key_text, canopy_tiles, TREE_CANOPY_TILE_RANGE.x, TREE_CANOPY_TILE_RANGE.y])
 		else:
 			assert_true(height >= 0.7 and height <= 2.2, "%s resource height %.2f" % [key_text, height])
 		var signature: String = "%s|%d|%s" % [model.name, PlaceholderModelFactory.count_meshes(model), _material_signature(model)]
 		assert_false(signatures.has(signature), "%s duplicates the silhouette of %s" % [key_text, str(signatures.get(signature, ""))])
 		signatures[signature] = key_text
 		model.free()
-	assert_eq(signatures.size(), 119, "all 119 models should be distinct")
+	assert_eq(signatures.size(), 125, "all 125 models should be distinct")
 	# Relative scale checks across the expansion roster.
 	var cavalry_height: float = float(heights.get(&"unit.cavalry", 0.0))
 	assert_true(float(heights.get(&"unit.lancer", 0.0)) > cavalry_height, "lancer should be larger than cavalry")
@@ -526,14 +577,17 @@ func test_model_dimensions_and_distinct_silhouettes() -> void:
 
 func test_building_models_fit_design_footprints() -> void:
 	# Every building resolves a footprint from data/buildings/<id>.tres, falling
-	# back to WAVE2_BUILDING_FOOTPRINTS / NATION_BUILDING_FOOTPRINTS for models
-	# whose data files are not authored yet. Contract-era, wave-2 and nation
-	# models must fit inside footprint * 0.5 + 0.25 m per side; dock pier
-	# (+0.35 m toward +Z) and grand bastion tower crown (+0.30 m) are the two
-	# documented overhang exceptions.
+	# back to WAVE2_BUILDING_FOOTPRINTS / NATION_BUILDING_FOOTPRINTS if a wave-2
+	# or nation .tres file is missing. Contract-era, wave-2, nation and gate
+	# models must fit inside footprint * 0.5 + 0.25 m per side. Documented
+	# exceptions: the dock pier (+0.35 m toward +Z), the grand bastion tower
+	# crown (+0.30 m, plus 0.10 m tile-grid half-footprint shrink = 0.40 m),
+	# the nine pre-contract legacy buildings (LEGACY_FOOTPRINT_OVERHANG), and
+	# the eight tile-grid-normalized buildings (TILE_GRID_FOOTPRINT_OVERHANG).
 	var checked: int = 0
 	var strict_count: int = 0
 	var legacy_count: int = 0
+	var tile_grid_count: int = 0
 	for key: StringName in PlaceholderModelFactory.get_all_keys():
 		if not String(key).begins_with("building."):
 			continue
@@ -552,27 +606,32 @@ func test_building_models_fit_design_footprints() -> void:
 		var overhang_z: float = half_z - fp.y * 0.5
 		var key_text: String = String(key)
 		if key == &"building.dock":
-			assert_true(overhang_x <= BUILDING_FOOTPRINT_OVERHANG, "dock x overhang %.2f should fit 2.8 m footprint (+0.25)" % overhang_x)
-			assert_true(bounds.position.z >= -(fp.y * 0.5 + BUILDING_FOOTPRINT_OVERHANG), "dock landward z %.2f should fit within 1.25 m" % bounds.position.z)
+			assert_true(overhang_x <= BUILDING_FOOTPRINT_OVERHANG, "dock x overhang %.2f should fit 3.3 m footprint (+0.25)" % overhang_x)
+			assert_true(bounds.position.z >= -(fp.y * 0.5 + BUILDING_FOOTPRINT_OVERHANG), "dock landward z %.2f should fit within 1.10 m + 0.25" % bounds.position.z)
 			assert_true(bounds.end.z <= fp.y * 0.5 + 0.35, "dock pier z %.2f should overhang at most 0.35 m" % bounds.end.z)
 		elif key == &"building.grand_bastion":
-			assert_true(overhang_x <= 0.30 and overhang_z <= 0.30, "grand bastion overhang x %.2f / z %.2f should stay within 0.30 m" % [overhang_x, overhang_z])
+			assert_true(overhang_x <= 0.40 and overhang_z <= 0.40, "grand bastion overhang x %.2f / z %.2f should stay within 0.30 tower crown + 0.10 tile-grid shrink" % [overhang_x, overhang_z])
 		elif LEGACY_FOOTPRINT_EXCEPTION_KEYS.has(key):
 			legacy_count += 1
 			assert_true(overhang_x <= LEGACY_FOOTPRINT_OVERHANG and overhang_z <= LEGACY_FOOTPRINT_OVERHANG, "%s legacy overhang x %.2f / z %.2f should stay within the documented %.2f m legacy allowance" % [key_text, overhang_x, overhang_z, LEGACY_FOOTPRINT_OVERHANG])
+		elif TILE_GRID_FOOTPRINT_EXCEPTION_KEYS.has(key):
+			tile_grid_count += 1
+			assert_true(overhang_x <= TILE_GRID_FOOTPRINT_OVERHANG and overhang_z <= TILE_GRID_FOOTPRINT_OVERHANG, "%s tile-grid overhang x %.2f / z %.2f should stay within the documented %.2f m transition allowance" % [key_text, overhang_x, overhang_z, TILE_GRID_FOOTPRINT_OVERHANG])
 		else:
 			strict_count += 1
 			assert_true(overhang_x <= BUILDING_FOOTPRINT_OVERHANG, "%s x overhang %.2f should fit %.1f m footprint (+%.2f)" % [key_text, overhang_x, fp.x, BUILDING_FOOTPRINT_OVERHANG])
 			assert_true(overhang_z <= BUILDING_FOOTPRINT_OVERHANG, "%s z overhang %.2f should fit %.1f m footprint (+%.2f)" % [key_text, overhang_z, fp.y, BUILDING_FOOTPRINT_OVERHANG])
-	assert_eq(checked, 34, "all 34 building keys should be checked for footprint fit")
+	assert_eq(checked, 40, "all 40 building keys should be checked for footprint fit")
 	assert_eq(legacy_count, 9, "nine pre-contract legacy buildings are explicitly grandfathered")
-	assert_eq(strict_count, 23, "23 regular buildings (19 + 4 nation) plus dock and grand bastion strictly honor the footprint contract")
-	# The data-first loader reads the .tres footprints and only falls back to the
-	# contract table for wave-2 buildings that have no .tres file yet.
-	assert_eq(_building_footprint(&"building.barracks"), Vector2(2.6, 2.6), "barracks footprint comes from data/buildings/barracks.tres")
-	assert_eq(_building_footprint(&"building.dock"), Vector2(2.8, 2.0), "dock footprint comes from data/buildings/dock.tres")
-	assert_eq(_building_footprint(&"building.farm"), Vector2(2.4, 2.4), "farm footprint falls back to the wave-2 contract table")
-	assert_eq(_building_footprint(&"building.shipyard"), Vector2(3.0, 2.2), "shipyard footprint falls back to the wave-2 contract table")
+	assert_eq(tile_grid_count, 8, "eight tile-grid-normalized buildings keep their reviewed silhouettes under the 0.45 m transition allowance")
+	assert_eq(strict_count, 21, "21 regular buildings (14 shared + 3 nation + 4 gates, excluding dock and grand bastion) strictly honor the footprint contract")
+	# The data-first loader reads the tile-grid-normalized .tres footprints.
+	assert_eq(_building_footprint(&"building.barracks"), Vector2(2.2, 2.2), "barracks footprint comes from data/buildings/barracks.tres")
+	assert_eq(_building_footprint(&"building.dock"), Vector2(3.3, 2.2), "dock footprint comes from data/buildings/dock.tres")
+	assert_eq(_building_footprint(&"building.farm"), Vector2(2.2, 2.2), "farm footprint comes from data/buildings/farm.tres")
+	assert_eq(_building_footprint(&"building.shipyard"), Vector2(3.3, 2.2), "shipyard footprint comes from data/buildings/shipyard.tres")
+	for key: StringName in EXPECTED_GATE_KEYS:
+		assert_eq(_building_footprint(key), Vector2(2.0, 2.0), "%s gate footprint comes from data/buildings" % String(key))
 	for key: StringName in EXPECTED_NATION_BUILDING_KEYS:
 		assert_eq(_building_footprint(key), NATION_BUILDING_FOOTPRINTS[key] as Vector2, "%s footprint resolves from data or the nation contract table" % String(key))
 
@@ -1320,19 +1379,27 @@ func test_forest_models_have_readable_tree_and_stump_features() -> void:
 		return
 	for key: StringName in models.keys():
 		var tree: Node3D = models[key] as Node3D
-		assert_true(_subtree_uses_material(tree, "placeholder_team_blue"), "%s should carry a team-blue ribbon at the trunk base" % String(key))
+		assert_false(_subtree_uses_material(tree, "placeholder_team_blue"), "%s should carry no team-blue trunk ribbon" % String(key))
 		assert_true(_subtree_uses_material(tree, "placeholder_cut_wood") and _subtree_uses_material(tree, "placeholder_ring_wood"), "%s should show fresh cut wood and growth rings" % String(key))
+		assert_null(_find_node(tree, "Ribbon"), "%s should have no Ribbon node" % String(key))
+		assert_null(_find_node(tree, "RibbonRemnant"), "%s should have no RibbonRemnant node" % String(key))
+		var tori: Array[MeshInstance3D] = []
+		for mesh: MeshInstance3D in _mesh_instances(tree):
+			if mesh.mesh is TorusMesh:
+				tori.append(mesh)
 		var chips: Node = _find_node(tree, "Chips")
 		assert_not_null(chips, "%s should scatter wood chips at the base" % String(key))
 		if key == &"resource.stump":
 			assert_not_null(_find_node(tree, "CutScar"), "Stump should show a CutScar")
-			assert_not_null(_find_node(tree, "RibbonRemnant"), "Stump should keep a RibbonRemnant")
+			assert_eq(tori.size(), 3, "Stump should keep three growth-ring tori on the cut top")
+			for ring: MeshInstance3D in tori:
+				assert_true(ring.position.y >= 0.49, "Stump growth rings should stay on the cut top surface")
 			if chips != null:
 				assert_true(_mesh_instances(chips).size() >= 8, "Stump should scatter at least 8 chips")
 		else:
 			assert_not_null(_find_node(tree, "AxeNotch"), "%s should show a choppable AxeNotch" % String(key))
 			assert_not_null(_find_node(tree, "RootFlare"), "%s should flare roots at the trunk base" % String(key))
-			assert_not_null(_find_node(tree, "Ribbon"), "%s should tie a blue Ribbon at the trunk base" % String(key))
+			assert_eq(tori.size(), 0, "%s should have no torus ring around the trunk" % String(key))
 		signatures[String(key)] = "%s|%d|%s" % [tree.name, PlaceholderModelFactory.count_meshes(tree), _material_signature(tree)]
 	# Distinct species signatures, including against the felled wood resource.
 	var wood: Node3D = PlaceholderModelFactory.build_structure_model(&"resource.wood")
@@ -1440,7 +1507,7 @@ func test_models_free_cleanly_and_share_cached_palette_materials() -> void:
 	knight.free()
 	barracks.free()
 
-	# Every material used across the whole 119-model library must be declared in the palette.
+	# Every material used across the whole 125-model library must be declared in the palette.
 	var rebuilt: Array[Node3D] = []
 	for key: StringName in PlaceholderModelFactory.get_all_keys():
 		var model: Node3D = PlaceholderModelFactory.build_model(key)
@@ -1452,7 +1519,7 @@ func test_models_free_cleanly_and_share_cached_palette_materials() -> void:
 			var res_name: String = String(mesh.material_override.resource_name)
 			assert_true(res_name.begins_with("placeholder_"), "%s material %s should come from PlaceholderPalette" % [String(key), res_name])
 			assert_true(PlaceholderPalette.has_material(StringName(res_name.trim_prefix("placeholder_"))), "%s uses undeclared palette material %s" % [String(key), res_name])
-	assert_eq(PlaceholderPalette.cached_material_count(), cached_before, "all 119 models share the cached palette without adding materials after first use")
+	assert_eq(PlaceholderPalette.cached_material_count(), cached_before, "all 125 models share the cached palette without adding materials after first use")
 	for model: Node3D in rebuilt:
 		model.free()
 
@@ -1468,6 +1535,16 @@ func test_new_models_support_team_color_recolor() -> void:
 		if model == null:
 			continue
 		checked += 1
+		if EXPECTED_FOREST_KEYS.has(key):
+			var forest_accents: int = 0
+			for mesh: MeshInstance3D in _mesh_instances(model):
+				var forest_mat: String = String(mesh.material_override.resource_name)
+				assert_true(PlaceholderPalette.has_material(StringName(forest_mat.trim_prefix("placeholder_"))), "%s uses declared palette material %s" % [String(key), forest_mat])
+				if forest_mat.begins_with("placeholder_team_blue"):
+					forest_accents += 1
+			assert_eq(forest_accents, 0, "%s should stay neutral with no team-blue trunk ribbon" % String(key))
+			model.free()
+			continue
 		var accents: int = 0
 		for mesh: MeshInstance3D in _mesh_instances(model):
 			var res_name: String = String(mesh.material_override.resource_name)
@@ -1486,7 +1563,7 @@ func test_new_models_support_team_color_recolor() -> void:
 				assert_true(mat.albedo_color.r > mat.albedo_color.b, "%s team tint should shift away from blue" % String(key))
 		assert_true(tinted_found, "%s should gain tinted team materials" % String(key))
 		model.free()
-	assert_eq(checked, 78, "all 78 new models (32 earlier + 15 wave-2 units + 8 wave-2 buildings + 5 forest + 8 nation units + 4 nation buildings + 1 priest + 5 ship expansion) should be checked for team recolor")
+	assert_eq(checked, 82, "all 82 new models (32 earlier + 15 wave-2 units + 8 wave-2 buildings + 5 neutral forest + 8 nation units + 4 nation buildings + 1 priest + 5 ship expansion + 4 gates) should be checked for team recolor")
 	assert_eq(PlaceholderPalette.material(&"team_blue").albedo_color, palette_blue_before, "palette team_blue stays untouched")
 	assert_eq(PlaceholderPalette.material(&"team_blue_dark").albedo_color, palette_dark_before, "palette team_blue_dark stays untouched")
 	assert_eq(PlaceholderPalette.material(&"team_blue_light").albedo_color, palette_light_before, "palette team_blue_light stays untouched")
@@ -1555,12 +1632,12 @@ func test_gallery_scene_instantiates_with_all_sections_and_models() -> void:
 		assert_not_null(name_label, "name label for %s" % String(key))
 		if name_label != null:
 			assert_eq(name_label.text, String(EXPECTED_DISPLAY_NAMES[key]), "display name for %s" % String(key))
-	assert_eq(found_keys.size(), 119, "gallery should contain 119 exhibits")
-	assert_eq(ContentGallery.GALLERY_ORDER.size(), 119, "gallery order lists all 119 keys")
+	assert_eq(found_keys.size(), 125, "gallery should contain 125 exhibits")
+	assert_eq(ContentGallery.GALLERY_ORDER.size(), 125, "gallery order lists all 125 keys")
 	assert_eq(ContentGallery.HERO_ORDER.size(), 4, "gallery hero order lists all 4 heroes")
 	assert_eq(ContentGallery.UNIT_ORDER.size(), 58, "gallery unit order lists all 58 land units")
 	assert_eq(ContentGallery.SHIP_ORDER.size(), 10, "gallery ship order lists all 10 ships (5 classic + 5 ship expansion)")
-	assert_eq(ContentGallery.BUILDING_ORDER.size(), 34, "gallery building order lists all 34 buildings")
+	assert_eq(ContentGallery.BUILDING_ORDER.size(), 40, "gallery building order lists all 40 buildings")
 	assert_true(ContentGallery.BUILDING_ORDER.has(&"building.field") and ContentGallery.GALLERY_ORDER.has(&"building.field"), "gallery orders include building.field")
 	assert_eq(ContentGallery.RESOURCE_ORDER.size(), 13, "gallery resource order lists all 13 resources (8 nodes + 4 trees + stump)")
 	assert_eq(ContentGallery.SECTION_HEADINGS.size(), 5, "gallery declares all 5 section headings")
@@ -1570,7 +1647,7 @@ func test_gallery_scene_instantiates_with_all_sections_and_models() -> void:
 	for key: StringName in EXPECTED_SHIP_KEYS:
 		assert_true(ContentGallery.SHIP_ORDER.has(key), "gallery SHIP_ORDER includes %s" % String(key))
 		assert_true(ContentGallery.GALLERY_ORDER.has(key), "gallery GALLERY_ORDER includes %s" % String(key))
-	for key: StringName in EXPECTED_FORTIFICATION_KEYS + EXPECTED_NEW_BUILDING_KEYS + EXPECTED_WAVE2_BUILDING_KEYS + EXPECTED_NATION_BUILDING_KEYS:
+	for key: StringName in EXPECTED_FORTIFICATION_KEYS + EXPECTED_GATE_KEYS + EXPECTED_NEW_BUILDING_KEYS + EXPECTED_WAVE2_BUILDING_KEYS + EXPECTED_NATION_BUILDING_KEYS:
 		assert_true(ContentGallery.BUILDING_ORDER.has(key), "gallery BUILDING_ORDER includes %s" % String(key))
 		assert_true(ContentGallery.GALLERY_ORDER.has(key), "gallery GALLERY_ORDER includes %s" % String(key))
 	for key: StringName in EXPECTED_NEW_RESOURCE_KEYS + EXPECTED_FOREST_KEYS:
@@ -1580,7 +1657,7 @@ func test_gallery_scene_instantiates_with_all_sections_and_models() -> void:
 		assert_true(ContentGallery.GALLERY_ORDER.has(key), "gallery GALLERY_ORDER includes %s" % String(key))
 	assert_eq(ContentGallery.GALLERY_ORDER.size(), PlaceholderModelFactory.get_all_keys().size(), "gallery order and model registry must match")
 	var gallery_scene_text: String = FileAccess.get_file_as_string(GALLERY_SCENE_PATH)
-	assert_true(gallery_scene_text.contains("119 project-owned primitive placeholder models"), "gallery subtitle should state the 119-model count")
+	assert_true(gallery_scene_text.contains("125 project-owned primitive placeholder models"), "gallery subtitle should state the 125-model count")
 	assert_true(EXPECTED_SECTIONS.has(_expected_section(&"resource.tree_pine")) and _expected_section(&"resource.tree_pine") == "RESOURCES", "tree species belong to the RESOURCES section")
 	assert_eq(_expected_section(&"resource.stump"), "RESOURCES", "stump belongs to the RESOURCES section")
 	for key: StringName in PlaceholderModelFactory.get_all_keys():
@@ -1592,7 +1669,7 @@ func test_gallery_scene_instantiates_with_all_sections_and_models() -> void:
 		assert_false(node is CollisionShape3D, "gallery must not contain CollisionShape3D nodes")
 		if node != gallery:
 			assert_null(node.get_script(), "only the gallery root may have a script (%s)" % node.name)
-	assert_true(name_label_texts.size() >= 119, "at least 119 name labels expected, got %d" % name_label_texts.size())
+	assert_true(name_label_texts.size() >= 125, "at least 125 name labels expected, got %d" % name_label_texts.size())
 	var section_counts: Dictionary = {}
 	for key: StringName in PlaceholderModelFactory.get_all_keys():
 		var exhibit: Node3D = content_gallery.get_exhibit(key)
@@ -1602,9 +1679,9 @@ func test_gallery_scene_instantiates_with_all_sections_and_models() -> void:
 	assert_eq(int(section_counts.get("HEROES", 0)), 4, "HEROES section should hold 4 heroes")
 	assert_eq(int(section_counts.get("UNITS", 0)), 58, "UNITS section should hold 58 land units")
 	assert_eq(int(section_counts.get("SHIPS", 0)), 10, "SHIPS section should hold 10 ships")
-	assert_eq(int(section_counts.get("BUILDINGS", 0)), 34, "BUILDINGS section should hold 34 buildings")
+	assert_eq(int(section_counts.get("BUILDINGS", 0)), 40, "BUILDINGS section should hold 40 buildings")
 	assert_eq(int(section_counts.get("RESOURCES", 0)), 13, "RESOURCES section should hold 13 resources")
-	assert_eq(ContentGallery.HERO_ORDER.size() + ContentGallery.UNIT_ORDER.size() + ContentGallery.SHIP_ORDER.size() + ContentGallery.BUILDING_ORDER.size() + ContentGallery.RESOURCE_ORDER.size(), 119, "section orders sum to 119 keys")
+	assert_eq(ContentGallery.HERO_ORDER.size() + ContentGallery.UNIT_ORDER.size() + ContentGallery.SHIP_ORDER.size() + ContentGallery.BUILDING_ORDER.size() + ContentGallery.RESOURCE_ORDER.size(), 125, "section orders sum to 125 keys")
 	# Ship rows: two ships rows of five models (classic hulls behind, ship expansion in front).
 	var layout_rows: Array = content_gallery.get_layout_rows()
 	assert_eq(layout_rows.size(), 10, "gallery should lay out 10 rows (4 buildings + 3 units + 2 ships + 1 front)")
@@ -1660,8 +1737,11 @@ func test_gallery_models_and_labels_fit_1600x900_frame() -> void:
 			assert_greater(label_ndc.z, camera.near, "%s label should be in front of the camera" % String(key))
 			assert_true(absf(label_ndc.x) <= 0.96 and absf(label_ndc.y) <= 0.96, "%s label is outside the 1600x900 frame: ndc=(%.2f, %.2f)" % [String(key), label_ndc.x, label_ndc.y])
 			assert_true(label.no_depth_test, "%s label should stay readable over geometry" % String(key))
-		assert_eq(String(gallery.get_exhibit(key).get_meta("section", "")), _expected_section(key), "section for %s" % String(key))
-	assert_eq(checked_models, 119, "all 119 models should be checked for visibility")
+		var exhibit_for_key: Node3D = gallery.get_exhibit(key)
+		assert_not_null(exhibit_for_key, "exhibit for %s" % String(key))
+		if exhibit_for_key != null:
+			assert_eq(String(exhibit_for_key.get_meta("section", "")), _expected_section(key), "section for %s" % String(key))
+	assert_eq(checked_models, 125, "all 125 models should be checked for visibility")
 	# Name labels and section headings must fit and must not overlap each other.
 	var label_rects: Dictionary = {}
 	for key: StringName in PlaceholderModelFactory.get_all_keys():
@@ -1679,7 +1759,7 @@ func test_gallery_models_and_labels_fit_1600x900_frame() -> void:
 			# Headings must sit clear of every model sprite and above their own row's labels.
 			var heading_center: Vector3 = _project_ndc(camera, heading.global_position, aspect)
 			assert_true(heading_center.y > -0.96 and heading_center.y < 0.96, "%s heading should be inside the frame vertically" % section)
-	assert_eq(label_rects.size(), 124, "119 name labels plus 5 headings")
+	assert_eq(label_rects.size(), 130, "125 name labels plus 5 headings")
 	var rect_keys: Array = label_rects.keys()
 	for first: int in range(rect_keys.size()):
 		var rect_a: Rect2 = label_rects[rect_keys[first]]
@@ -1715,9 +1795,17 @@ func test_gallery_models_and_labels_fit_1600x900_frame() -> void:
 	# Exhibits must not intersect one another in world space (no stacked rows).
 	var exhibit_keys: Array[StringName] = PlaceholderModelFactory.get_all_keys()
 	for first: int in range(exhibit_keys.size()):
-		var bounds_a: AABB = _global_model_aabb(gallery.get_model(exhibit_keys[first]))
+		var model_a: Node3D = gallery.get_model(exhibit_keys[first])
+		assert_not_null(model_a, "model for %s" % String(exhibit_keys[first]))
+		if model_a == null:
+			continue
+		var bounds_a: AABB = _global_model_aabb(model_a)
 		for second: int in range(first + 1, exhibit_keys.size()):
-			var bounds_b: AABB = _global_model_aabb(gallery.get_model(exhibit_keys[second]))
+			var model_b: Node3D = gallery.get_model(exhibit_keys[second])
+			assert_not_null(model_b, "model for %s" % String(exhibit_keys[second]))
+			if model_b == null:
+				continue
+			var bounds_b: AABB = _global_model_aabb(model_b)
 			assert_false(bounds_a.intersects(bounds_b), "%s and %s world bounds overlap" % [String(exhibit_keys[first]), String(exhibit_keys[second])])
 
 
@@ -1779,6 +1867,8 @@ func _expected_section(key: StringName) -> String:
 
 func _iter_nodes(root: Node) -> Array[Node]:
 	var nodes: Array[Node] = []
+	if root == null:
+		return nodes
 	var queue: Array[Node] = [root]
 	while not queue.is_empty():
 		var node: Node = queue.pop_front()
@@ -1819,6 +1909,38 @@ func _collect_relative_boxes(node: Node3D, parent_xform: Transform3D, boxes: Arr
 	for child: Node in node.get_children():
 		if child is Node3D:
 			_collect_relative_boxes(child as Node3D, current, boxes)
+
+
+## Ground-level footprint of a tree: root flare prisms plus scattered chips.
+func _tree_base_aabb(root: Node3D) -> AABB:
+	var roots: AABB = _named_model_aabb(root, "RootFlare")
+	var chips: AABB = _named_model_aabb(root, "Chips")
+	var has_roots: bool = not roots.size.is_zero_approx()
+	var has_chips: bool = not chips.size.is_zero_approx()
+	if has_roots and has_chips:
+		return roots.merge(chips)
+	return roots if has_roots else chips
+
+
+## Merged AABB (relative to [param root]) of every mesh below nodes whose name
+## is [param node_name]; used to isolate root flare / chip footprints.
+func _named_model_aabb(root: Node3D, node_name: String) -> AABB:
+	var boxes: Array[AABB] = []
+	_collect_named_boxes(boxes, root, Transform3D.IDENTITY, node_name)
+	var result := AABB()
+	for index: int in range(boxes.size()):
+		result = boxes[index] if index == 0 else result.merge(boxes[index])
+	return result
+
+
+func _collect_named_boxes(boxes: Array[AABB], node: Node3D, parent_xform: Transform3D, node_name: String) -> void:
+	var current: Transform3D = parent_xform * node.transform
+	if String(node.name) == node_name:
+		_collect_relative_boxes(node, parent_xform, boxes)
+		return
+	for child: Node in node.get_children():
+		if child is Node3D:
+			_collect_named_boxes(boxes, child as Node3D, current, node_name)
 
 
 func _global_model_aabb(root: Node3D) -> AABB:

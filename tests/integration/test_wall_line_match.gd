@@ -7,7 +7,7 @@ extends "res://tests/framework/test_case.gd"
 const MATCH_SCENE_PATH: String = "res://scenes/match/skirmish_match.tscn"
 const PLAYER: int = 1
 const WALL_ID: StringName = &"building.wooden_wall"
-const WALL_COST_WOOD: int = 12
+const WALL_COST_WOOD: int = 6
 const SEGMENT: float = 2.0
 const STEP: float = 0.1
 

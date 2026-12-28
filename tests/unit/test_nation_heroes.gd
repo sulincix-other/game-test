@@ -67,6 +67,20 @@ func test_nation_and_hero_definition_validate_new_fields() -> void:
 		var bad_model: HeroDefinition = hero.duplicate() as HeroDefinition
 		bad_model.model_key = &"unit.militia"
 		assert_true(_errors_contain(bad_model.validate(), "model_key"), "non-hero model keys are rejected")
+		assert_eq(hero.get_recall_cost(), {"gold": 150, "food": 100},
+			"data-driven Town Center recall cost")
+		var bad_recall_gold: HeroDefinition = hero.duplicate() as HeroDefinition
+		bad_recall_gold.recall_cost_gold = -1
+		assert_true(_errors_contain(bad_recall_gold.validate(), "recall_cost_gold"),
+			"negative recall gold is rejected")
+		var bad_recall_food: HeroDefinition = hero.duplicate() as HeroDefinition
+		bad_recall_food.recall_cost_food = -1
+		assert_true(_errors_contain(bad_recall_food.validate(), "recall_cost_food"),
+			"negative recall food is rejected")
+		var free_recall := HeroDefinition.new()
+		free_recall.recall_cost_gold = 0
+		free_recall.recall_cost_food = 0
+		assert_eq(free_recall.get_recall_cost(), {}, "zero recall costs return an empty dict")
 
 
 func test_build_unit_definition_adapts_hero_as_free_champion() -> void:

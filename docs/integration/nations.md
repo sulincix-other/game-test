@@ -93,3 +93,22 @@ Verified: `tests/integration/test_nation_world.gd::test_ironvale_ai_builds_forge
 - Dedicated server / multiplayer: nations must be assigned by the server from lobby/setup state (`world.configure(map, nations)` or `world.set_player_nation(player_id, nation_id)`); clients must never send nation outcomes during a match. Not wired into any transport yet (no multiplayer match transport exists in this slice).
 - `tools/balance_simulator.gd` was reviewed only; it reads shared definitions and does not need nation changes for baseline balance output. Nation-unique units are not included in its default simulation matrix.
 - `docs/NATIONS.md` documents the neutral-when-unconfigured behavior for sandbox worlds; once `skirmish_match.gd` passes explicit nations, every playable match applies them.
+
+
+## 5. Nation-specific Worker cost (applied)
+
+Workers no longer cost universal wood in nation-configured matches. Each
+`NationDefinition` carries `worker_cost_wood` / `worker_cost_food` (validated
+non-negative within 0..10000, total must be > 0; no stone/gold fields) and
+`get_worker_cost()`; authored data totals 50 wood+food per nation: Aurelith
+15 wood + 35 food (low wood / high food), Dunescar 50 food (pure food),
+Ironvale 35 wood + 15 food (high wood / low food), Thornwood 50 wood (pure
+wood). `SkirmishWorld.get_unit_cost(player_id, unit_id)` resolves the effective
+mix (`unit.worker` + active nations -> nation cost; legacy/unconfigured
+worlds and all other units -> authored `UnitDefinition.get_cost()`), and
+`request_train` (atomic afford/spend/refund of both pools), AI affordability
+and the AI gather plan (covering both low pools) use it. Stone and gold are
+never charged for Workers. Drill/specialization/tech/age/upgrade costs are
+unchanged. Full details and tests: `docs/integration/worker_nation_cost.md`,
+`tests/integration/test_worker_nation_cost_world.gd`,
+`tests/integration/test_worker_nation_cost_hud.gd`.

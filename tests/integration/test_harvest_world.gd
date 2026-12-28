@@ -381,10 +381,13 @@ func test_berry_bush_is_picked_depletes_then_regrows_without_dying() -> void:
 	var regrown: Array = []
 	var removed: Array[int] = []
 	var feed: Array[String] = []
+	# Lambda captures of primitives are by value in GDScript; use a holder array.
+	var depleted_at: Array[float] = [-1.0]
 	world.feedback.connect(func(player_id: int, message: String, _is_error: bool) -> void:
 		if player_id == PLAYER:
 			feed.append(message))
 	world.berry_bush_depleted.connect(func(node_id: int, pos: Vector3) -> void:
+		depleted_at[0] = world._world_sim_time
 		depleted.append([node_id, pos]))
 	world.berry_bush_regrown.connect(func(node_id: int, pos: Vector3) -> void:
 		regrown.append([node_id, pos]))
@@ -408,12 +411,21 @@ func test_berry_bush_is_picked_depletes_then_regrows_without_dying() -> void:
 	assert_eq(int(world.get_player_resources(PLAYER)["food"]), start_food + 6, "last 6 berries banked as food")
 	_advance_until(world, func() -> bool: return worker.get_worker_task() == &"idle", 100)
 	assert_eq(worker.get_worker_task(), &"idle", "worker stops after the bush is picked clean")
-	for _step: int in range(440):
-		world.advance(0.1)
+	assert_greater(depleted_at[0], 0.0, "berry_bush_depleted timestamp captured")
+	# Measure the regrow timer from the depletion event, not from delivery.
+	var edge_margin: float = 1.0
+	while true:
+		var elapsed: float = world._world_sim_time - depleted_at[0]
+		var until_edge: float = HarvestState.REGROW_SECONDS - edge_margin - elapsed
+		if until_edge <= 0.0:
+			break
+		world.advance(minf(0.1, until_edge))
 	assert_eq(bush.get_stage(), HarvestState.STAGE_REGROWING, "bush still regrowing before 45 s")
 	assert_eq(regrown.size(), 0)
-	for _step: int in range(15):
+	var regrow_guard: int = 0
+	while bush.get_stage() != HarvestState.STAGE_INTACT and regrow_guard < 100:
 		world.advance(0.1)
+		regrow_guard += 1
 	assert_eq(bush.get_stage(), HarvestState.STAGE_INTACT, "bush regrows after 45 s")
 	assert_eq(regrown.size(), 1, "berry_bush_regrown emitted once")
 	assert_eq(bush.get_remaining(), full_amount, "regrown bush has its full berry amount")

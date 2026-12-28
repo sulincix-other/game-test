@@ -205,7 +205,7 @@ team-blue recolor, `test_model_dimensions_and_distinct_silhouettes` and
 
 - `test_skirmish_hud_roster.gd` briefly failed to compile at 19:07 due to a concurrent
   `skirmish_hud.gd` edit (`get_viewport_rect()` mid-refactor); re-run at 19:11 passed 3/3.
-- `building.farm` passive income (0.6 food/s) is unchanged; `test_ages`, `test_skirmish_ages`
+- `building.farm` passive income was lowered separately to 0.35 food/s (Mill 0.6 food/s); `test_ages`, `test_skirmish_ages`
   and `test_skirmish_field` cover the farm-vs-field distinction.
 - `skirmish_hud.gd`/`skirmish_match.gd` were edited by the HUD pass at 19:02:10; the
   `_field_status_line` helper and its call in `_building_status_text` were re-verified after

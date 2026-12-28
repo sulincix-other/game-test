@@ -112,7 +112,7 @@ const HOUSE_POPULATION_BUFFER: int = 4
 ## (Barracks, Resource Camp, Market, Dock) once its unlock age is reached and
 ## it is affordable, before optional late-plan and wave-2 structures.
 const NATION_UNIQUE_PLAN_ANCHOR: StringName = &"building.blacksmith"
-const DOCK_SHORE_RING_OFFSET: float = 1.9
+const DOCK_SHORE_RING_OFFSETS: Array[float] = [1.3, 1.8, 2.3, 2.8]
 const DOCK_SHORE_ANGLE_STEPS: int = 16
 const WARSHIP_IDS: Array[StringName] = [
 	&"unit.war_galley", &"unit.scout_skiff", &"unit.ram_ship", &"unit.fire_ship",
@@ -1059,11 +1059,16 @@ func _assign_idle_boats() -> void:
 				continue
 		var best: ResourceNodeEntity = null
 		var best_distance: float = INF
+		var boat_point := Vector2(unit.global_position.x, unit.global_position.z)
 		for node: ResourceNodeEntity in fish_nodes:
 			var distance: float = _planar_distance(node.global_position, unit.global_position)
-			if distance < best_distance:
-				best_distance = distance
-				best = node
+			if distance >= best_distance:
+				continue
+			var fish_point := Vector2(node.global_position.x, node.global_position.z)
+			if not _world.can_naval_reach(boat_point, fish_point):
+				continue
+			best_distance = distance
+			best = node
 		if best == null:
 			continue
 		var ids: Array[int] = [unit.entity_id]
@@ -1234,31 +1239,105 @@ func _desired_worker_distribution(worker_count: int) -> Dictionary:
 	# Early workers favour wood (almost every structure needs it); once four
 	# workers exist, one each is kept on stone and gold for advanced buildings.
 	# While food is below the target reserve one worker forages sheep/berries
-	# (or hunts) so food-cost units and ships can be trained.
+	# (or hunts) so food-cost units and ships can be trained. The AI's nation
+	# Worker training costs (wood and/or food mix) are protected by
+	# _prioritize_worker_cost_gatherer while workers are still being trained.
 	var resources: Dictionary = _world.get_player_resources(_player_id)
 	var wants_food: bool = int(resources.get("food", 0)) < _food_stock_goal()
 	var saving_food_age: bool = _is_saving_for_next_age_food()
+	var desired: Dictionary = {}
 	if worker_count <= 1:
-		return {&"wood": maxi(worker_count, 1), &"stone": 0, &"gold": 0, &"food": 0}
-	if worker_count == 2:
+		desired = {&"wood": maxi(worker_count, 1), &"stone": 0, &"gold": 0, &"food": 0}
+	elif worker_count == 2:
 		if wants_food:
-			return {&"wood": 1, &"stone": 0, &"gold": 0, &"food": 1}
-		return {&"wood": 2, &"stone": 0, &"gold": 0, &"food": 0}
-	if worker_count == 3:
+			desired = {&"wood": 1, &"stone": 0, &"gold": 0, &"food": 1}
+		else:
+			desired = {&"wood": 2, &"stone": 0, &"gold": 0, &"food": 0}
+	elif worker_count == 3:
 		if wants_food:
-			return {&"wood": 1, &"stone": 0, &"gold": 1, &"food": 1}
-		return {&"wood": 2, &"stone": 0, &"gold": 1, &"food": 0}
-	if saving_food_age and worker_count >= 4:
+			desired = {&"wood": 1, &"stone": 0, &"gold": 1, &"food": 1}
+		else:
+			desired = {&"wood": 2, &"stone": 0, &"gold": 1, &"food": 0}
+	elif saving_food_age and worker_count >= 4:
 		# Food-priced age advances need a steady food stream: two foragers plus
 		# one on stone and one on gold while the rest feed wood.
 		if worker_count == 4:
-			return {&"wood": 1, &"stone": 1, &"gold": 0, &"food": 2}
-		return {&"wood": maxi(worker_count - 4, 1), &"stone": 1, &"gold": 1, &"food": 2}
-	if wants_food:
-		return {&"wood": maxi(worker_count - 3, 1), &"stone": 1, &"gold": 1, &"food": 1}
-	# Four or more workers keep one Miner on stone and one on gold while the
-	# rest feed wood, which every advanced structure and unit needs.
-	return {&"wood": maxi(worker_count - 2, 1), &"stone": 1, &"gold": 1, &"food": 0}
+			desired = {&"wood": 1, &"stone": 1, &"gold": 0, &"food": 2}
+		else:
+			desired = {&"wood": maxi(worker_count - 4, 1), &"stone": 1, &"gold": 1, &"food": 2}
+	elif wants_food:
+		desired = {&"wood": maxi(worker_count - 3, 1), &"stone": 1, &"gold": 1, &"food": 1}
+	else:
+		# Four or more workers keep one Miner on stone and one on gold while the
+		# rest feed wood, which every advanced structure and unit needs.
+		desired = {&"wood": maxi(worker_count - 2, 1), &"stone": 1, &"gold": 1, &"food": 0}
+	return _prioritize_worker_cost_gatherer(desired, worker_count, resources)
+
+
+## Ensures gatherers target every low Worker-cost resource (wood and/or food
+## for the nation mix) while the AI grows toward its worker target. Shifts
+## slots from overstaffed donors without taking the last gatherer of another
+## needed cost resource; no-op for legacy worlds, covered resources, or maps
+## without that node kind.
+func _prioritize_worker_cost_gatherer(
+	desired: Dictionary, worker_count: int, resources: Dictionary
+) -> Dictionary:
+	if worker_count > TARGET_WORKERS:
+		return desired
+	var cost: Dictionary = _unit_cost(&"unit.worker")
+	var needed: Array[StringName] = []
+	for kind: StringName in RESOURCE_KIND_ORDER:
+		var amount: int = int(cost.get(kind, 0))
+		if amount <= 0 or int(desired.get(kind, 0)) > 0:
+			continue
+		if int(resources.get(kind, 0)) >= amount * 2:
+			continue
+		if not _has_node_of_kind(_world.get_resource_nodes(), kind):
+			continue
+		needed.append(kind)
+	if needed.is_empty():
+		return desired
+	if worker_count <= 1:
+		var best_kind: StringName = needed[0]
+		for kind: StringName in needed:
+			if int(cost.get(kind, 0)) > int(cost.get(best_kind, 0)):
+				best_kind = kind
+		if int(desired.get(best_kind, 0)) <= 0:
+			return {best_kind: 1}
+		return desired
+	for kind: StringName in needed:
+		if int(desired.get(kind, 0)) > 0:
+			continue
+		var assigned_total: int = 0
+		for slot_kind: StringName in RESOURCE_KIND_ORDER:
+			assigned_total += int(desired.get(slot_kind, 0))
+		if assigned_total < worker_count:
+			desired[kind] = int(desired.get(kind, 0)) + 1
+			continue
+		var donor: StringName = _pick_worker_cost_donor(desired, cost, resources, kind)
+		if donor != &"":
+			desired[donor] = int(desired.get(donor, 0)) - 1
+			desired[kind] = int(desired.get(kind, 0)) + 1
+	return desired
+
+
+## Picks a donor slot for [param target_kind]: prefers a kind with spare
+## gatherers, then any gatherer that is not the last one covering a low cost
+## resource; empty when every slot is already essential.
+func _pick_worker_cost_donor(
+	desired: Dictionary, cost: Dictionary, resources: Dictionary, target_kind: StringName
+) -> StringName:
+	for donor: StringName in RESOURCE_KIND_ORDER:
+		if donor != target_kind and int(desired.get(donor, 0)) > 1:
+			return donor
+	for donor: StringName in RESOURCE_KIND_ORDER:
+		if donor == target_kind or int(desired.get(donor, 0)) <= 0:
+			continue
+		var donor_cost: int = int(cost.get(donor, 0))
+		if donor_cost > 0 and int(resources.get(donor, 0)) < donor_cost * 2:
+			continue
+		return donor
+	return &""
 
 
 ## Food stock the AI gathers towards: the base threshold, raised to the next
@@ -1813,42 +1892,78 @@ func _find_placement(building_id: StringName) -> Vector3:
 	return Vector3(INF, 0.0, 0.0)
 
 
-## Samples a 16-point shoreline ring around the lake (at water_radius + 1.9,
-## falling back to the organic shoreline + 1.9) and returns the first spot
-## passing full placement validation. Both sides of the lake are tried outward
-## from the direction of the AI Town Center.
+## Samples shoreline rings around every still water body (main lake, each
+## pond/oasis pool and every island coast on ocean/sea maps) and returns the
+## nearest spot to the AI Town Center passing full placement validation.
 func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
-	if not _world.has_water():
+	if not _world.has_water() or definition == null:
 		return Vector3(INF, 0.0, 0.0)
 	var map_definition: MapDefinition = _world.get_map_definition()
-	if map_definition == null or map_definition.water_radius <= 0.0:
+	if map_definition == null:
 		return Vector3(INF, 0.0, 0.0)
-	var water_center: Vector2 = map_definition.water_center
-	var base_angle: float = 0.0
+	var anchor := Vector2(_home_position.x, _home_position.z)
 	var camp: BuildingEntity = _get_own_town_center()
 	if camp != null:
-		base_angle = atan2(camp.global_position.z - water_center.y, camp.global_position.x - water_center.x)
+		anchor = Vector2(camp.global_position.x, camp.global_position.z)
+	var candidates: Array[Vector2] = _dock_shore_candidates(map_definition)
+	if candidates.is_empty():
+		return Vector3(INF, 0.0, 0.0)
+	candidates.sort_custom(func(a: Vector2, b: Vector2) -> bool:
+		var da: float = a.distance_squared_to(anchor)
+		var db: float = b.distance_squared_to(anchor)
+		if not is_equal_approx(da, db):
+			return da < db
+		return a.x < b.x if not is_equal_approx(a.x, b.x) else a.y < b.y)
 	var bounds: Rect2 = _world.get_bounds()
-	for step: int in range(DOCK_SHORE_ANGLE_STEPS):
-		var half_step: int = (step + 1) / 2
-		var signed_step: int = half_step if step % 2 == 1 else -half_step
-		var angle: float = base_angle + TAU * float(signed_step) / float(DOCK_SHORE_ANGLE_STEPS)
-		var direction := Vector2(cos(angle), sin(angle))
-		var edge_radius: float = TerrainShape.water_edge_radius(map_definition, angle)
-		for ring_radius: float in [
-			map_definition.water_radius + DOCK_SHORE_RING_OFFSET,
-			edge_radius + DOCK_SHORE_RING_OFFSET,
-		]:
-			var candidate_vec: Vector2 = water_center + direction * ring_radius
-			if not bounds.has_point(candidate_vec):
-				continue
-			var candidate := Vector3(candidate_vec.x, 0.0, candidate_vec.y)
-			var check: Dictionary = _world.can_place_building(
-				_player_id, definition.building_id, candidate, false
-			)
-			if bool(check.get("ok", false)):
-				return candidate
+	for candidate_vec: Vector2 in candidates:
+		if not bounds.has_point(candidate_vec):
+			continue
+		var candidate := Vector3(candidate_vec.x, 0.0, candidate_vec.y)
+		var check: Dictionary = _world.can_place_building(
+			_player_id, definition.building_id, candidate, false
+		)
+		if bool(check.get("ok", false)):
+			return candidate
 	return Vector3(INF, 0.0, 0.0)
+
+
+## Deterministic shoreline candidate points for every still water body: land
+## points just outside the lake/pond edge, or just inside each island coast on
+## ocean maps. The server still performs full placement validation.
+func _dock_shore_candidates(map_definition: MapDefinition) -> Array[Vector2]:
+	var candidates: Array[Vector2] = []
+	for offset: float in DOCK_SHORE_RING_OFFSETS:
+		if map_definition.water_radius > 0.0:
+			for step: int in range(DOCK_SHORE_ANGLE_STEPS):
+				var angle: float = TAU * float(step) / float(DOCK_SHORE_ANGLE_STEPS)
+				var radius: float = TerrainShape.water_edge_radius(map_definition, angle) + offset
+				candidates.append(
+					map_definition.water_center + Vector2(cos(angle), sin(angle)) * radius
+				)
+		if map_definition.has_ponds():
+			for pond_index: int in range(map_definition.extra_water_centers.size()):
+				for step: int in range(DOCK_SHORE_ANGLE_STEPS):
+					var angle: float = TAU * float(step) / float(DOCK_SHORE_ANGLE_STEPS)
+					var radius: float = (
+						TerrainShape.pond_edge_radius(map_definition, pond_index, angle) + offset
+					)
+					candidates.append(
+						map_definition.extra_water_centers[pond_index]
+						+ Vector2(cos(angle), sin(angle)) * radius
+					)
+		if map_definition.has_ocean():
+			for land_index: int in range(map_definition.land_centers.size()):
+				for step: int in range(DOCK_SHORE_ANGLE_STEPS):
+					var angle: float = TAU * float(step) / float(DOCK_SHORE_ANGLE_STEPS)
+					var coast: float = TerrainShape.land_edge_radius(map_definition, land_index, angle)
+					var radius: float = coast - offset
+					if radius <= 0.0:
+						continue
+					candidates.append(
+						map_definition.land_centers[land_index]
+						+ Vector2(cos(angle), sin(angle)) * radius
+					)
+	return candidates
 
 
 func _try_train_units() -> void:
@@ -1862,9 +1977,17 @@ func _try_train_units() -> void:
 		town_center != null and workers_count < worker_goal
 		and _queue_length(town_center) < MAX_QUEUE_PER_BUILDING
 	):
-		var worker_result: Dictionary = _world.request_train(_player_id, town_center.entity_id, &"unit.worker")
-		if bool(worker_result.get("ok", false)):
-			workers_count += 1
+		var worker_definition: UnitDefinition = _world.get_unit_definition(&"unit.worker")
+		var worker_resources: Dictionary = _world.get_player_resources(_player_id)
+		if (
+			worker_definition != null
+			and _can_afford_cost(_unit_cost(&"unit.worker"), worker_resources)
+		):
+			var worker_result: Dictionary = _world.request_train(
+				_player_id, town_center.entity_id, &"unit.worker"
+			)
+			if bool(worker_result.get("ok", false)):
+				workers_count += 1
 	# Build a small strike force before banking for the next planned structure.
 	var fighters: int = _count_fighters()
 	if (_should_save_for_construction() or holding) and fighters >= MIN_ARMY_BEFORE_SAVING:
@@ -1901,7 +2024,7 @@ func _try_train_units() -> void:
 		for offset: int in range(candidates.size()):
 			var candidate_id: StringName = candidates[(start + offset) % candidates.size()]
 			var candidate_def: UnitDefinition = _world.get_unit_definition(candidate_id)
-			if candidate_def == null or not _can_afford_cost(candidate_def.get_cost(), resources):
+			if candidate_def == null or not _can_afford_cost(_unit_cost(candidate_id), resources):
 				continue
 			var result: Dictionary = _world.request_train(_player_id, building.entity_id, candidate_id)
 			if bool(result.get("ok", false)):
@@ -1939,7 +2062,7 @@ func _try_train_priest() -> void:
 		if priest_total >= MAX_PRIESTS:
 			return
 		var resources: Dictionary = _world.get_player_resources(_player_id)
-		if not _can_afford_cost(definition.get_cost(), resources):
+		if not _can_afford_cost(_unit_cost(PRIEST_UNIT_ID), resources):
 			return
 		var result: Dictionary = _world.request_train(_player_id, building.entity_id, PRIEST_UNIT_ID)
 		if bool(result.get("ok", false)):
@@ -2292,6 +2415,23 @@ func _should_hold_for_building() -> bool:
 		return false
 	var resources: Dictionary = _world.get_player_resources(_player_id)
 	return not _can_afford_cost(definition.get_cost(), resources)
+
+
+## Effective training cost for [param unit_id] paid by this AI player. Uses
+## the authoritative world's nation-aware get_unit_cost when available (for
+## example the nation wood/food Worker mix) and falls back to the authored
+## definition cost for unknown ids or legacy worlds.
+func _unit_cost(unit_id: StringName) -> Dictionary:
+	if _world == null:
+		return {}
+	var definition: UnitDefinition = _world.get_unit_definition(unit_id)
+	if definition == null:
+		return {}
+	if _world.has_method("get_unit_cost"):
+		var raw: Variant = _world.call("get_unit_cost", _player_id, unit_id)
+		if raw is Dictionary:
+			return (raw as Dictionary).duplicate()
+	return definition.get_cost()
 
 
 ## Generic resource-cost check covering wood/stone/gold/food (missing keys = 0).

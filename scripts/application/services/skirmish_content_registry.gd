@@ -118,6 +118,11 @@ const BUILDING_FILES: Dictionary = {
 	&"building.forgehold": "res://data/buildings/forgehold.tres",
 	&"building.wardengrove_lodge": "res://data/buildings/wardengrove_lodge.tres",
 	&"building.caravanserai": "res://data/buildings/caravanserai.tres",
+	# Gates (wall conversions; never directly buildable).
+	&"building.wooden_gate": "res://data/buildings/wooden_gate.tres",
+	&"building.stone_gate": "res://data/buildings/stone_gate.tres",
+	&"building.reinforced_gate": "res://data/buildings/reinforced_gate.tres",
+	&"building.great_gate": "res://data/buildings/great_gate.tres",
 }
 
 const SPECIALIZATION_FILES: Dictionary = {
@@ -341,49 +346,59 @@ static func get_buildable_building_ids() -> Array[StringName]:
 ## Validates upgrade targets, cycles and reachability of upgrade-only entries.
 static func get_building_upgrade_errors(definitions: Dictionary) -> PackedStringArray:
 	var errors := PackedStringArray()
+	var graph: Dictionary = {}
 	for building_id: StringName in definitions.keys():
 		var definition: BuildingDefinition = definitions[building_id] as BuildingDefinition
-		if definition == null or definition.upgrades_to == &"":
+		if definition == null:
 			continue
-		var target_id: StringName = definition.upgrades_to
-		if target_id == definition.building_id:
-			errors.append("%s upgrades to itself." % String(building_id))
-			continue
-		if not definitions.has(target_id):
-			errors.append("%s upgrades_to unknown building '%s'." % [String(building_id), String(target_id)])
-			continue
+		var targets: Array[StringName] = definition.get_upgrade_target_ids()
+		graph[building_id] = targets
+		if definition.is_gate and not targets.is_empty():
+			errors.append("gate %s must not offer further upgrades." % String(building_id))
+		for target_id: StringName in targets:
+			if target_id == building_id:
+				errors.append("%s upgrades to itself." % String(building_id))
+				continue
+			if not definitions.has(target_id):
+				var label: String = "upgrades_to" if target_id == definition.upgrades_to else "upgrade_options"
+				errors.append("%s %s unknown building '%s'." % [
+					String(building_id), label, String(target_id),
+				])
+	# Cycle detection across every primary + extra option edge.
+	for building_id: StringName in definitions.keys():
 		var seen: Dictionary = {building_id: true}
-		var cursor: StringName = target_id
-		while cursor != &"" and definitions.has(cursor):
-			if seen.has(cursor):
-				errors.append("%s upgrade chain contains a cycle." % String(building_id))
-				break
-			seen[cursor] = true
-			var cursor_def: BuildingDefinition = definitions[cursor] as BuildingDefinition
-			if cursor_def == null:
-				break
-			cursor = cursor_def.upgrades_to
+		var reported: bool = false
+		for first_target: StringName in graph.get(building_id, [] as Array[StringName]) as Array:
+			var cursor: StringName = first_target
+			var visited: Dictionary = seen.duplicate()
+			while cursor != &"" and definitions.has(cursor) and not reported:
+				if visited.has(cursor):
+					errors.append("%s upgrade chain contains a cycle." % String(building_id))
+					reported = true
+					break
+				visited[cursor] = true
+				var cursor_targets: Array[StringName] = graph.get(cursor, [] as Array[StringName]) as Array[StringName]
+				cursor = cursor_targets[0] if not cursor_targets.is_empty() else &""
+	# Reachability through every upgrade option from buildable roots.
 	var reachable: Dictionary = {}
+	var queue: Array[StringName] = []
 	for building_id: StringName in definitions.keys():
 		var definition: BuildingDefinition = definitions[building_id] as BuildingDefinition
-		if definition == null or not definition.buildable:
-			continue
-		reachable[building_id] = true
-		var cursor: StringName = definition.upgrades_to
-		var guard: int = 0
-		while cursor != &"" and definitions.has(cursor) and guard <= definitions.size():
-			reachable[cursor] = true
-			var cursor_def: BuildingDefinition = definitions[cursor] as BuildingDefinition
-			if cursor_def == null:
-				break
-			cursor = cursor_def.upgrades_to
-			guard += 1
+		if definition != null and definition.buildable:
+			reachable[building_id] = true
+			queue.append(building_id)
+	while not queue.is_empty():
+		var current: StringName = queue.pop_front()
+		for target_id: StringName in graph.get(current, [] as Array[StringName]) as Array[StringName]:
+			if reachable.has(target_id) or not definitions.has(target_id):
+				continue
+			reachable[target_id] = true
+			queue.append(target_id)
 	for building_id: StringName in definitions.keys():
 		var definition: BuildingDefinition = definitions[building_id] as BuildingDefinition
 		if definition != null and not definition.buildable and not reachable.has(building_id):
 			errors.append("upgrade-only building %s is not reachable from a buildable building." % String(building_id))
 	return errors
-
 
 ## Only buildable building allowed to declare no prerequisites (settlement root).
 const ROOT_BUILDING_ID: StringName = &"building.town_center"

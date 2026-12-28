@@ -15,10 +15,11 @@ unlocked_buildings = Array[StringName]([])
 required_building = &"building.workshop"
 resource_cost = {
 "wood": 80,
-"stone": 50,
-"gold": 0
+"stone": 0,
+"gold": 0,
+"food": 60
 }
-research_time = 18.0
+research_time = 24.0
 stat_modifiers = {
 "building_health_multiplier": 1.25,
 "tower_damage_multiplier": 1.15

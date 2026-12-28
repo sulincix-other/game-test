@@ -21,6 +21,12 @@ const CARRY_DROP_DISTANCE: float = 1.05
 const CARRY_DROP_ARRIVAL_DISTANCE: float = 0.6
 ## Shoulder offset (local to the carrier, +Z forward) for the carried sheep visual.
 const CARRY_VISUAL_OFFSET: Vector3 = Vector3(0.0, 1.02, -0.12)
+## Player-ordered livestock drive (own sheep moved by right-click): metres per
+## second, stopping tolerance and minimum spacing between driven sheep.
+const MOVE_SPEED: float = 2.2
+const MOVE_ARRIVAL_DISTANCE: float = 0.18
+const MOVE_SEPARATION: float = 0.9
+const MOVE_TARGET_SPACING: float = 1.05
 
 const REASON_NONE: StringName = &""
 const REASON_NOT_WORKER: StringName = &"not_worker"
@@ -150,6 +156,66 @@ static func get_carry_visual_offset() -> Vector3:
 ## Movement speed multiplier: slowed while carrying a sheep, 1.0 otherwise.
 static func get_carry_speed_multiplier(carrying: bool) -> float:
 	return CARRY_SPEED_MULTIPLIER if carrying else 1.0
+
+
+## Pure one-step drive mover for an owned sheep heading to [param target] at
+## [param speed] m/s. [param walkable] receives (x, z) and returns true for a
+## passable candidate; [param ground] optionally returns terrain height.
+## Axis-separated sliding keeps sheep from clipping walls/water/obstacles.
+## Returns {position: Vector3, yaw: float, moved: bool, arrived: bool,
+## blocked: bool}.
+static func advance_drive(
+	position: Vector3,
+	yaw: float,
+	target: Vector3,
+	speed: float,
+	delta: float,
+	walkable: Callable,
+	ground: Callable = Callable()
+) -> Dictionary:
+	var result: Dictionary = {
+		"position": position, "yaw": yaw, "moved": false, "arrived": false, "blocked": false,
+	}
+	if not is_finite(target.x) or not is_finite(target.z) or delta <= 0.0 or not is_finite(delta):
+		result["blocked"] = true
+		return result
+	var offset := Vector2(target.x - position.x, target.z - position.z)
+	var distance: float = offset.length()
+	if distance <= MOVE_ARRIVAL_DISTANCE:
+		result["arrived"] = true
+		return result
+	var step: float = minf(maxf(speed, 0.0) * delta, distance - MOVE_ARRIVAL_DISTANCE)
+	if step <= 0.0:
+		return result
+	var direction: Vector2 = offset / distance
+	var desired_x: float = direction.x * step
+	var desired_z: float = direction.y * step
+	var moved_x: float = 0.0
+	var moved_z: float = 0.0
+	if not walkable.is_valid() or bool(walkable.call(position.x + desired_x, position.z + desired_z)):
+		moved_x = desired_x
+		moved_z = desired_z
+	else:
+		if desired_x != 0.0 and (
+			not walkable.is_valid() or bool(walkable.call(position.x + desired_x, position.z))
+		):
+			moved_x = desired_x
+		if desired_z != 0.0 and (
+			not walkable.is_valid() or bool(walkable.call(position.x + moved_x, position.z + desired_z))
+		):
+			moved_z = desired_z
+		if moved_x == 0.0 and moved_z == 0.0:
+			result["blocked"] = true
+			return result
+	var next := Vector3(position.x + moved_x, position.y, position.z + moved_z)
+	if ground.is_valid():
+		next.y = float(ground.call(next.x, next.z))
+	result["position"] = next
+	result["yaw"] = atan2(moved_x, moved_z)
+	result["moved"] = true
+	var remaining := Vector2(target.x - next.x, target.z - next.z)
+	result["arrived"] = remaining.length() <= MOVE_ARRIVAL_DISTANCE + 0.0001
+	return result
 
 
 static func _carry_result(ok: bool, reason: StringName) -> Dictionary:

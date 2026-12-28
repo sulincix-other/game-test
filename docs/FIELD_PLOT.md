@@ -9,7 +9,7 @@ Field harvest food directly from its finite store into their normal carry/delive
 (nearest food drop-off, e.g. Campfire). When the store hits 0 the owner automatically spends
 20 wood to replant it — immediately if affordable, otherwise on the first world tick wood is
 available — and after a 12 s regrow timer the Field refills to 150 food. `building.farm`
-(passive 0.6 food/s, upgrade source for Mill) is untouched and is **not** a field.
+(passive food, upgrade source for Mill; rate later tuned to 0.35 food/s, Mill 0.6 food/s) is a separate building and is **not** a field.
 
 ## Data — `data/buildings/field.tres`
 

@@ -23,7 +23,22 @@ signal building_completed(building: BuildingEntity)
 signal rally_point_changed(building_entity_id: int, rally_point: Vector3)
 signal unit_trained(unit: SkirmishUnitEntity)
 signal worker_specialized(worker: SkirmishUnitEntity, specialization_id: StringName)
+## Emitted when a Trader deposits cargo at a Market/Bazaar. [param
+## resource_kind] / [param resource_amount] are units banked as that original
+## resource (0 for gold cargo) and [param gold_amount] is the gold credited
+## (converted half with trade bonus, or the full gold cargo at 1:1).
+signal trader_cargo_deposited(
+	player_id: int,
+	worker_entity_id: int,
+	building_entity_id: int,
+	resource_kind: StringName,
+	resource_amount: int,
+	gold_amount: int
+)
 signal building_upgraded(building: BuildingEntity, previous_id: StringName, new_id: StringName)
+## Emitted on every gate phase transition (closed/opening/open/closing) and
+## when a closing gate reverses back to opening.
+signal gate_state_changed(gate_entity_id: int, previous_state: StringName, new_state: StringName)
 signal field_depleted(building: BuildingEntity)
 signal field_renew_started(building: BuildingEntity, wood_spent: int)
 signal field_renewed(building: BuildingEntity)
@@ -56,11 +71,18 @@ signal hero_spawned(player_id: int, hero: SkirmishUnitEntity)
 signal hero_died(player_id: int, hero_id: StringName)
 signal hero_ranged_shot_fired(shot: Dictionary)
 signal hero_ranged_shot_resolved(shot: Dictionary)
+signal hero_skill_used(payload: Dictionary)
+signal hero_mount_changed(player_id: int, mounted: bool)
 ## Territory signals (P0-04); only emitted while territory is enabled.
 signal capture_site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int)
 signal capture_site_contested_changed(site_id: StringName, contested: bool)
 signal match_score_changed(team_id: int, score: float)
 signal match_time_warning(seconds_remaining: float)
+## Combat tactics feedback (P1-01): resolved hit, wall breach, morale, landing.
+signal combat_hit_resolved(payload: Dictionary)
+signal wall_breached(payload: Dictionary)
+signal unit_morale_changed(payload: Dictionary)
+signal amphibious_landing(payload: Dictionary)
 
 const PLAYER_ID: int = 1
 const ENEMY_ID: int = 2
@@ -70,6 +92,14 @@ const STARTING_GOLD: int = 50
 const STARTING_FOOD: int = 100
 const STARTING_WORKERS: int = 2
 const STARTING_MILITIA: int = 1
+## Trader-specialized Workers may only deposit at these completed own buildings.
+const TRADER_DROPOFF_BUILDING_IDS: Array[StringName] = [
+	&"building.market", &"building.bazaar",
+]
+const TRADER_REQUIRES_MARKET_MESSAGE: String = "Traders can only deliver to a Market or Bazaar."
+const TRADER_MISSING_DROPOFF_MESSAGE: String = "Traders need a Market or Bazaar to deposit cargo."
+## Minimum simulated seconds between repeated missing-dropoff toasts per player.
+const TRADER_DROPOFF_FEEDBACK_INTERVAL_SECONDS: float = 5.0
 const PLACEMENT_GAP: float = 0.4
 ## Wall segments may butt against each other (center distance >= radius sum
 ## minus this tolerance) so a chained line forms a continuous barrier. Other
@@ -77,6 +107,11 @@ const PLACEMENT_GAP: float = 0.4
 const WALL_JOIN_TOLERANCE: float = 0.05
 ## Maximum wall segments accepted in one request_build_wall_line batch.
 const MAX_WALL_LINE_SEGMENTS: int = 24
+## Gate state machine phases (world-owned gameplay state per gate entity id).
+const GATE_STATE_CLOSED: StringName = &"closed"
+const GATE_STATE_OPENING: StringName = &"opening"
+const GATE_STATE_OPEN: StringName = &"open"
+const GATE_STATE_CLOSING: StringName = &"closing"
 const ARRIVAL_DISTANCE: float = 0.06
 const MOVE_BOUNDS_INSET: float = 0.3
 ## Resource nodes and animals (sheep/deer/boar) keep this far inside bounds.
@@ -92,25 +127,44 @@ const UNIT_BODY_RADIUS: float = 0.38
 ## Blocked attackers switch to an adjacent enemy wall after this long.
 const BLOCKED_ATTACK_SWITCH_SECONDS: float = 0.8
 const BLOCKED_ATTACK_WALL_SEARCH_RADIUS: float = 2.2
-## Ships must stay at least this far inside the lake shoreline.
+## Ships must stay at least this far inside any navigable shoreline.
 const SHIP_WATER_MARGIN: float = 0.85
-## Minimum distance inside the lake for a ship spawn / free-ship spacing.
+## Minimum distance inside navigable water for a ship spawn / free-ship spacing.
 const NAVAL_SPAWN_WATER_MARGIN: float = 0.9
 const NAVAL_SPAWN_FREE_DISTANCE: float = 1.2
-const NAVAL_SPAWN_RING_RADII: Array[float] = [2.2, 2.8, 3.4, 4.0, 4.6, 5.0]
+const NAVAL_SPAWN_RING_RADII: Array[float] = [2.2, 2.8, 3.4, 4.0, 4.6, 5.2, 5.8, 6.4, 7.2, 8.0, 9.0, 10.0]
 const NAVAL_SPAWN_ANGLE_STEPS: int = 16
+## Deterministic outward fallback search when a shoreline Dock sits between
+## several water bodies or its first rings are crowded/too shallow.
+const NAVAL_SPAWN_FALLBACK_STEP: float = 1.0
+const NAVAL_SPAWN_FALLBACK_MAX_RADIUS: float = 24.0
+const NAVAL_SPAWN_FALLBACK_ANGLE_STEPS: int = 24
 const DOCK_MAX_SHORE_DISTANCE: float = 3.2
 ## Dry-land route planner candidate spacing around lake and river banks.
 const LAKE_DETOUR_MARGIN: float = 2.8
 const LAKE_DETOUR_POINTS: int = 12
 const RIVER_BANK_DETOUR_MARGIN: float = 2.2
 const LAND_ROUTE_CACHE_LIMIT: int = 256
+## Grid route planner cell size (metres) and stall/repath timing. 0.3 m
+## resolves 1-tile (1.1 m) aisles between 1x1 tree footprints whose free
+## centre corridor is 1.1 - 2 * (0.55 + 0.38) = 0.34 m.
+const ROUTE_CELL_SIZE: float = 0.3
+## Building placement may not sit on mountain skirts/slopes steeper than this.
+const MAX_BUILDING_SLOPE_DEGREES: float = 22.0
+const MOUNTAIN_BUILDING_CLEARANCE: float = 0.75
+const MOVE_STALL_REPATH_SECONDS: float = 0.5
+const MOVE_STALL_STOP_SECONDS: float = 1.6
+const MOVE_STALL_PROGRESS_DISTANCE: float = 0.35
 ## Fog-of-war grid cell size in metres (matches overlay/minimap resolution).
 const FOG_CELL_SIZE: float = 2.0
 ## Sanitized bool match options accepted by configure()/set_match_options().
 const MATCH_OPTION_KEYS: Array[String] = [
 	"auto_attack_enabled", "fog_of_war_enabled", "fog_start_explored", "heroes_enabled",
 ]
+## Non-persisted combat option keys (separate from legacy 4-key match options).
+const COMBAT_OPTION_KEYS: Array[String] = ["combat_morale_enabled"]
+## Max land passengers one ship can carry while using the amphibious landing API.
+const SHIP_TRANSPORT_CAPACITY: int = 4
 ## Hero spawn offset behind the player's Town Center (clear of plinth/workers/militia).
 const HERO_SPAWN_OFFSET: Vector3 = Vector3(-4.4, 0.0, -3.2)
 ## Wild animals / sheep must spawn at least this far from every active player's
@@ -120,6 +174,12 @@ const WILD_ANIMAL_KINDS: Array[StringName] = [&"sheep", &"deer", &"boar"]
 const ANIMAL_SEARCH_RADII: Array[float] = [0.0, 1.5, 3.0, 4.5, 6.0, 8.0, 10.0, 12.0, 15.0, 18.0, 22.0, 26.0]
 const ANIMAL_SEARCH_ANGLES: int = 12
 const ANIMAL_NODE_CLEARANCE: float = 1.8
+## Authoritative resource kinds tracked in per-player cumulative match totals.
+const GATHERED_RESOURCE_KINDS: Array[StringName] = [
+	&"wood", &"stone", &"gold", &"food", &"iron", &"mana",
+]
+## Match reason recorded when an active player resigns/surrenders.
+const MATCH_REASON_RESIGN: StringName = &"resign"
 ## Lower-case resource names used in rally/delivery feedback messages.
 const RESOURCE_KIND_LABELS: Dictionary = {
 	&"wood": "wood", &"stone": "stone", &"gold": "gold", &"food": "food",
@@ -202,6 +262,7 @@ var _worker_service: SkirmishWorkerService = null
 var _production_service: SkirmishProductionService = null
 var _conversion_service: ConversionService = null
 var _hero_ranged_service: HeroRangedAttackService = null
+var _hero_skill_service: HeroSkillService = null
 var _visibility_service: VisibilityService = VisibilityService.new()
 ## Territory controller (P0-04): disabled unless configure()/set_match_options()
 ## supplies territory keys. Legacy worlds keep the exact old four-key options.
@@ -209,14 +270,28 @@ var _territory_service: TerritoryService = TerritoryService.new()
 ## Sanitized territory options from configure()/set_match_options(); empty =
 ## territory disabled (legacy default).
 var _territory_options: Dictionary = {}
+## Sanitized non-persisted combat options; empty = morale off (legacy default).
+var _combat_options: Dictionary = {}
+var _combat_resolver: SkirmishCombatResolver = SkirmishCombatResolver.new()
+## building entity_id -> true once a wall segment has breached (stops blocking).
+var _wall_breach_states: Dictionary = {}
+## gate entity_id -> GATE_STATE_* phase; gate entity_id -> 0..1 openness.
+var _gate_states: Dictionary = {}
+var _gate_progress: Dictionary = {}
+## ship entity_id -> Array[Dictionary] of embarked land passengers.
+var _ship_passengers: Dictionary = {}
 ## Filled once when the match ends; get_match_result() exposes it read-only.
 var _match_result: Dictionary = {}
+## player_id -> {wood, stone, gold, food, iron, mana} cumulative positive
+## economy credits for the current match (starting grants/refunds excluded).
+var _resources_gathered: Dictionary = {}
 ## Legacy-neutral defaults: fog and auto-attack stay off unless configured.
 var _match_options: Dictionary = {
 	"auto_attack_enabled": false,
 	"fog_of_war_enabled": false,
 	"fog_start_explored": false,
 	"heroes_enabled": false,
+	"starting_age_id": "age.outpost",
 }
 ## unit entity_id -> {target_id: int, anchor: Vector3, vision_range: float}
 var _auto_attack_state: Dictionary = {}
@@ -225,15 +300,39 @@ var _technology_service: TechnologyService = null
 var _age_service: AgeService = null
 var _tower_cooldowns: Dictionary = {}
 var _blocked_attack_time: Dictionary = {}
+## unit entity_id -> {target: Vector3, time: float} for move orders stalled by obstacles.
+var _move_stall_time: Dictionary = {}
 ## worker entity_id -> Array[int] of wall site ids built in sequence after a
 ## chained wall-line placement (front = site the worker is currently building).
 var _wall_chain_queues: Dictionary = {}
 var _land_route_cache: Dictionary = {}
+var _deer_distressed_last: Dictionary = {}
+## RoutePlanner per "domain:radius" key; grids rebuild lazily on version bump.
+var _route_planners: Dictionary = {}
+## Monotonic counter bumped when a dynamic blocker changes (building/natural
+## node). Invalidates cached route grids and planned paths lazily.
+var _route_blocker_version: int = 0
+## Cached blocking buildings, rebuilt lazily on version bump: walls/gates for
+## is_position_blocked_by_wall and completed solid ordinary buildings for
+## is_position_blocked_by_building (both feed is_position_blocked_for_unit).
+var _wall_blocker_cache: Array[BuildingEntity] = []
+var _building_blocker_cache: Array[BuildingEntity] = []
+var _wall_blocker_cache_version: int = -1
+## unit entity_id -> cached attack-route approach state.
+var _attack_route_targets: Dictionary = {}
+## Authoritative match simulation clock (advanced only by advance(delta)).
+var _world_sim_time: float = 0.0
 var _livestock_tick_accum: float = 0.0
+## sheep entity_id -> seconds a drive order has been fully blocked (stall guard).
+var _livestock_stall_time: Dictionary = {}
+## Spatial hash of static natural obstacles: Vector2i cell -> Array[int] node ids.
+var _natural_obstacle_grid: Dictionary = {}
+## node entity_id -> Vector2i cell it is currently registered in.
+var _natural_obstacle_cells: Dictionary = {}
 ## building entity_id -> validated rally point Vector3 for production buildings.
 var _rally_points: Dictionary = {}
-## player_id -> remaining respawn seconds for a fallen nation hero.
-var _hero_respawn_timers: Dictionary = {}
+## player_id -> hero_id of a fallen nation hero awaiting a paid Town Center recall.
+var _fallen_heroes: Dictionary = {}
 ## hero_id -> cached zero-population UnitDefinition adapted from HeroDefinition.
 var _hero_unit_definitions: Dictionary = {}
 var _ai_enabled: bool = true
@@ -245,6 +344,8 @@ var _income_accumulators: Dictionary = {}
 var _field_depletion_notified: Dictionary = {}
 var _food_income_accumulators: Dictionary = {}
 var _unit_gold_income_accumulators: Dictionary = {}
+## Last simulated time a missing-Market/Bazaar toast was emitted per player.
+var _trader_dropoff_feedback_times: Dictionary = {}
 var _last_food: Dictionary = {}
 var _last_iron: Dictionary = {}
 var _last_mana: Dictionary = {}
@@ -274,6 +375,10 @@ func _init() -> void:
 	_hero_ranged_service.configure(self)
 	_hero_ranged_service.shot_fired.connect(_on_hero_ranged_shot_fired)
 	_hero_ranged_service.shot_resolved.connect(_on_hero_ranged_shot_resolved)
+	_hero_skill_service = HeroSkillService.new()
+	_hero_skill_service.configure(self)
+	_hero_skill_service.skill_used.connect(_on_hero_skill_used)
+	_hero_skill_service.mount_changed.connect(_on_hero_mount_changed)
 	_technology_definitions = SkirmishContentRegistry.get_technology_definitions()
 	_technology_service = TechnologyService.new()
 	_technology_service.name = "TechnologyService"
@@ -285,6 +390,8 @@ func _init() -> void:
 	_age_service = AgeService.new()
 	_age_service.name = "AgeService"
 	_age_service.configure(SkirmishContentRegistry.get_age_definitions())
+	_match_options["starting_age_id"] = String(_default_starting_age_id())
+	_age_service.set_starting_age(StringName(String(_match_options["starting_age_id"])))
 	_age_service.set_auto_process(false)
 	_age_service.age_advance_started.connect(_on_age_advance_started)
 	_age_service.age_advanced.connect(_on_age_advanced)
@@ -307,6 +414,12 @@ func configure(
 ) -> void:
 	_map = map
 	_territory_options.clear()
+	_combat_options.clear()
+	_resources_gathered.clear()
+	_combat_resolver.set_morale_enabled(false)
+	_ship_passengers.clear()
+	_wall_breach_states.clear()
+	_fallen_heroes.clear()
 	set_match_options(match_options)
 	_player_nations.clear()
 	_nations_active = false
@@ -325,6 +438,11 @@ func set_roster(roster: MatchRoster) -> void:
 		_apply_active_player_ids([PLAYER_ID, ENEMY_ID])
 	_rebuild_ai_controllers()
 	_apply_roster_nations()
+	# Re-apply the configured starting age so roster rebuilds and restarts
+	# configure every active player (AI included) at that age.
+	var stored_age: StringName = StringName(String(_match_options.get("starting_age_id", "")))
+	if SkirmishContentRegistry.get_age_definition(stored_age) != null:
+		_apply_starting_age(stored_age)
 
 
 func get_roster() -> MatchRoster:
@@ -492,6 +610,41 @@ func set_match_options(options: Dictionary) -> void:
 		_territory_options[TerritoryService.OPTION_SCORE_TARGET] = (
 			TerritoryVictoryRules.sanitize_score_target(raw_target)
 		)
+	for key: String in COMBAT_OPTION_KEYS:
+		var raw_combat: Variant = _option_value(options, key)
+		if raw_combat is bool:
+			_combat_options[key] = bool(raw_combat)
+	_combat_resolver.set_morale_enabled(is_combat_morale_enabled())
+	if _has_option(options, "starting_age_id"):
+		var raw_age: Variant = _option_value(options, "starting_age_id")
+		var requested_age: StringName = &""
+		if raw_age is String or raw_age is StringName:
+			requested_age = StringName(String(raw_age).strip_edges())
+		var resolved_age: StringName = _default_starting_age_id()
+		if (
+			not String(requested_age).is_empty()
+			and SkirmishContentRegistry.get_age_definition(requested_age) != null
+		):
+			resolved_age = requested_age
+		_match_options["starting_age_id"] = String(resolved_age)
+		_apply_starting_age(resolved_age)
+
+
+func _has_option(options: Dictionary, key: String) -> bool:
+	return options.has(key) or options.has(StringName(key))
+
+
+## First registered age id (Outpost in the shipped data), the fallback starting age.
+func _default_starting_age_id() -> StringName:
+	var age_ids: Array[StringName] = SkirmishContentRegistry.get_age_ids()
+	if not age_ids.is_empty():
+		return age_ids[0]
+	return &"age.outpost"
+
+
+func _apply_starting_age(age_id: StringName) -> void:
+	if _age_service != null:
+		_age_service.set_starting_age(age_id)
 
 
 func _option_value(options: Dictionary, key: String) -> Variant:
@@ -535,6 +688,20 @@ func is_sudden_death() -> bool:
 	return _territory_service.is_enabled() and _territory_service.is_sudden_death()
 
 
+## Effective non-persisted combat options. Legacy worlds report morale off.
+func get_combat_options() -> Dictionary:
+	return {"combat_morale_enabled": is_combat_morale_enabled()}
+
+
+## True when the morale/rout rules are enabled for this world.
+func is_combat_morale_enabled() -> bool:
+	return bool(_combat_options.get("combat_morale_enabled", false))
+
+
+func get_combat_resolver() -> SkirmishCombatResolver:
+	return _combat_resolver
+
+
 func start_match() -> void:
 	if _match_started:
 		return
@@ -546,23 +713,42 @@ func start_match() -> void:
 	_winner_player_id = 0
 	_winner_team_id = 0
 	_match_result = {}
+	_resources_gathered.clear()
+	for active_id: int in _active_player_ids:
+		_resources_gathered[active_id] = _zero_gathered_resources()
 	_eliminated_players.clear()
 	_next_entity_id = 1
 	_livestock_tick_accum = 0.0
-	_hero_respawn_timers.clear()
+	_livestock_stall_time.clear()
+	_clear_natural_obstacle_grid()
+	_fallen_heroes.clear()
+	_move_stall_time.clear()
+	_attack_route_targets.clear()
+	_world_sim_time = 0.0
+	_invalidate_routes()
 	_wall_chain_queues.clear()
+	_wall_breach_states.clear()
+	_ship_passengers.clear()
+	_combat_resolver.reset()
+	_combat_resolver.set_morale_enabled(is_combat_morale_enabled())
 	if _conversion_service != null:
 		_conversion_service.reset()
 	if _hero_ranged_service != null:
 		_hero_ranged_service.reset()
+	if _hero_skill_service != null:
+		_hero_skill_service.reset()
 	_income_accumulators.clear()
 	_food_income_accumulators.clear()
 	_unit_gold_income_accumulators.clear()
+	_trader_dropoff_feedback_times.clear()
 	_last_food.clear()
 	_last_iron.clear()
 	_last_mana.clear()
 	if _nations_active:
 		_ensure_player_nations()
+	var initial_age: StringName = StringName(String(_match_options.get("starting_age_id", "")))
+	if SkirmishContentRegistry.get_age_definition(initial_age) != null:
+		_apply_starting_age(initial_age)
 	for player_id: int in _active_player_ids:
 		var bonus_wood: int = 0
 		var bonus_stone: int = 0
@@ -1046,39 +1232,228 @@ func _spawn_resource_node(
 	node.position = Vector3(safe_spot.x, node_y, safe_spot.z)
 	node.set_home_position(node.position)
 	_register_entity(node, node_id)
+	_sync_natural_obstacle_node(node)
 	return node
 
 
 ## Ground anchor for a building footprint: highest of 9 footprint samples (centre,
 ## 4 corners, 4 edge midpoints). The Foundation skirt (1.0 m) covers the rest.
-func _building_anchor_y(definition: BuildingDefinition, position: Vector3) -> float:
+func _building_anchor_y(definition: BuildingDefinition, position: Vector3, yaw: float = 0.0) -> float:
 	var map_definition: MapDefinition = get_map_definition()
 	if definition == null or map_definition == null:
 		return _ground_height_at(position.x, position.z)
-	return BuildingGrounding.sample_anchor_y(map_definition, position, definition.footprint)
+	var footprint: Vector2 = definition.footprint
+	if is_zero_approx(yaw):
+		return BuildingGrounding.sample_anchor_y(map_definition, position, footprint)
+	# Rotated walls/gates sample their true OBB corners and edge midpoints so
+	# no corner sinks under sloped terrain.
+	var half: Vector2 = footprint * 0.5
+	var c: float = cos(yaw)
+	var s: float = sin(yaw)
+	var anchor: float = TerrainShape.height_at(map_definition, position.x, position.z)
+	for local_x: float in [-half.x, 0.0, half.x]:
+		for local_z: float in [-half.y, 0.0, half.y]:
+			if is_zero_approx(local_x) and is_zero_approx(local_z):
+				continue
+			var wx: float = position.x + local_x * c + local_z * s
+			var wz: float = position.z - local_x * s + local_z * c
+			anchor = maxf(anchor, TerrainShape.height_at(map_definition, wx, wz))
+	return anchor
+
+
+## Effective placement yaw: only movement-blocking structures (walls and gates)
+## may rotate; ordinary buildings always face 0. Square wall footprints fold
+## into [0, 90] degrees.
+func _normalize_building_yaw(definition: BuildingDefinition, yaw: float) -> float:
+	if definition == null or not definition.blocks_movement:
+		return 0.0
+	return WallLinePlanner.normalize_wall_yaw(yaw)
+
+
+## Placement OBB for a definition at [param position] / [param yaw].
+func _definition_obb(definition: BuildingDefinition, position: Vector3, yaw: float = 0.0) -> Dictionary:
+	var footprint: Vector2 = definition.footprint if definition != null else Vector2(2.2, 2.2)
+	var effective_yaw: float = _normalize_building_yaw(definition, yaw)
+	return FootprintCollision.make_obb(Vector2(position.x, position.z), footprint, effective_yaw)
+
+
+## Live OBB for an existing building (uses its stored rotation/yaw).
+func get_building_obb(building: BuildingEntity) -> Dictionary:
+	if building == null or not is_instance_valid(building):
+		return FootprintCollision.make_obb(Vector2.ZERO, Vector2(2.2, 2.2), 0.0)
+	var footprint: Vector2 = building.definition.footprint if building.definition != null else Vector2(2.2, 2.2)
+	return FootprintCollision.make_building_obb(building.global_position, footprint, building.get_yaw())
 
 
 func _spawn_building(
 	player_id: int,
 	building_id: StringName,
 	position: Vector3,
-	constructed: bool
+	constructed: bool,
+	yaw: float = 0.0
 ) -> BuildingEntity:
 	var definition: BuildingDefinition = get_building_definition(building_id)
 	if definition == null or not is_finite(position.x) or not is_finite(position.z):
 		return null
+	var effective_yaw: float = _normalize_building_yaw(definition, yaw)
 	var building := BuildingEntity.new()
 	var building_entity_id: int = _next_entity_id
 	_next_entity_id += 1
 	var stats: Dictionary = _resolve_building_stats_for(player_id, definition)
 	building.setup(building_entity_id, definition, player_id, constructed, stats)
-	building.position = Vector3(position.x, _building_anchor_y(definition, position), position.z)
+	building.rotation.y = effective_yaw
+	building.position = Vector3(position.x, _building_anchor_y(definition, position, effective_yaw), position.z)
 	if definition.is_field():
 		building.ensure_field_state(constructed)
 		building.apply_field_visual(building.get_field_state().get_state())
 	building.get_state().died.connect(_on_building_died.bind(building))
 	_register_entity(building, building_entity_id)
+	_initialize_gate_state(building)
+	if constructed and _definition_blocks_land_units(definition):
+		_invalidate_routes()
 	return building
+
+
+# --- Gate state machine -------------------------------------------------------
+
+## Seeds a closed gate record for [param building] (clears stale state for
+## non-gates). Called on spawn and after an in-place upgrade.
+func _initialize_gate_state(building: BuildingEntity) -> void:
+	if building == null:
+		return
+	var entity_id: int = building.entity_id
+	if building.definition != null and building.definition.is_gate:
+		_gate_states[entity_id] = GATE_STATE_CLOSED
+		_gate_progress[entity_id] = 0.0
+	else:
+		_gate_states.erase(entity_id)
+		_gate_progress.erase(entity_id)
+
+
+## Current gate phase for [param entity_id], or &"" when the entity is not a gate.
+func get_gate_state(entity_id: int) -> StringName:
+	var state: Variant = _gate_states.get(entity_id)
+	if state is StringName:
+		return state as StringName
+	return &""
+
+
+## True while [param entity_id] is a gate in the fully OPEN phase (every unit,
+## including enemies, may pass; closed/opening/closing still block everyone).
+func is_gate_open(entity_id: int) -> bool:
+	return get_gate_state(entity_id) == GATE_STATE_OPEN
+
+
+## 0..1 openness progress of a gate (0 closed, 1 fully open).
+func get_gate_progress(entity_id: int) -> float:
+	return clampf(float(_gate_progress.get(entity_id, 0.0)), 0.0, 1.0)
+
+
+func _set_gate_state(building: BuildingEntity, new_state: StringName, progress: float = -1.0) -> void:
+	if building == null:
+		return
+	var entity_id: int = building.entity_id
+	var previous: StringName = get_gate_state(entity_id)
+	if progress >= 0.0:
+		_gate_progress[entity_id] = clampf(progress, 0.0, 1.0)
+	elif new_state == GATE_STATE_CLOSED:
+		_gate_progress[entity_id] = 0.0
+	elif new_state == GATE_STATE_OPEN:
+		_gate_progress[entity_id] = 1.0
+	_gate_states[entity_id] = new_state
+	if previous != new_state:
+		# Only OPEN lets units through, so only transitions across OPEN change
+		# blocking; invalidate unconditionally so caches stay simple and safe.
+		_invalidate_routes()
+		gate_state_changed.emit(entity_id, previous, new_state)
+
+
+## Friendly (same team) living unit within the gate trigger radius.
+func _gate_has_friendly_in_radius(gate: BuildingEntity) -> bool:
+	if gate == null or gate.definition == null:
+		return false
+	var radius: float = maxf(gate.definition.gate_trigger_radius, 0.0)
+	var radius_sq: float = radius * radius
+	for entity: Node3D in _entities.values():
+		if not (entity is SkirmishUnitEntity):
+			continue
+		var unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+		if not unit.is_alive() or unit.is_naval():
+			continue
+		if is_hostile(gate.owner_player_id, unit.owner_player_id):
+			continue
+		var dx: float = unit.global_position.x - gate.global_position.x
+		var dz: float = unit.global_position.z - gate.global_position.z
+		if dx * dx + dz * dz <= radius_sq:
+			return true
+	return false
+
+
+## Any living land unit (friend or enemy) overlapping the gate's doorway OBB
+## grown by the unit body radius; used to delay closing while units pass.
+func _gate_has_unit_overlap(gate: BuildingEntity) -> bool:
+	if gate == null:
+		return false
+	var obb: Dictionary = get_building_obb(gate)
+	for entity: Node3D in _entities.values():
+		if not (entity is SkirmishUnitEntity):
+			continue
+		var unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+		if not unit.is_alive() or unit.is_naval():
+			continue
+		if FootprintCollision.circle_overlap(
+			obb, Vector2(unit.global_position.x, unit.global_position.z),
+			UNIT_BODY_RADIUS + 0.05
+		):
+			return true
+	return false
+
+
+## Advances every gate's timed state machine:
+## Closed -> Opening (gate_open_seconds) -> Open -> Closing (gate_close_seconds)
+## -> Closed. Approaching friendly units trigger opening (enemies never do);
+## any unit overlapping the gateway reverses Closing back to Opening and keeps
+## Open from closing. Breached gates keep their permanent passage state.
+func _tick_gates(delta: float) -> void:
+	var buildings: Array[BuildingEntity] = []
+	for entity: Node3D in _entities.values():
+		if entity is BuildingEntity:
+			buildings.append(entity as BuildingEntity)
+	for building: BuildingEntity in buildings:
+		if not is_instance_valid(building) or not building.is_alive():
+			continue
+		if not building.is_constructed() or building.definition == null or not building.definition.is_gate:
+			continue
+		var entity_id: int = building.entity_id
+		if _wall_breach_states.has(entity_id):
+			continue
+		if not _gate_states.has(entity_id):
+			_gate_states[entity_id] = GATE_STATE_CLOSED
+			_gate_progress[entity_id] = 0.0
+		var state: StringName = _gate_states[entity_id] as StringName
+		var progress: float = clampf(float(_gate_progress.get(entity_id, 0.0)), 0.0, 1.0)
+		var definition: BuildingDefinition = building.definition
+		match state:
+			GATE_STATE_CLOSED:
+				if _gate_has_friendly_in_radius(building):
+					_set_gate_state(building, GATE_STATE_OPENING, 0.0)
+			GATE_STATE_OPENING:
+				progress = minf(progress + delta / maxf(definition.gate_open_seconds, 0.05), 1.0)
+				_gate_progress[entity_id] = progress
+				if progress >= 1.0 - 0.00001:
+					_set_gate_state(building, GATE_STATE_OPEN, 1.0)
+			GATE_STATE_OPEN:
+				if not _gate_has_friendly_in_radius(building) and not _gate_has_unit_overlap(building):
+					_set_gate_state(building, GATE_STATE_CLOSING, 1.0)
+			GATE_STATE_CLOSING:
+				if _gate_has_friendly_in_radius(building) or _gate_has_unit_overlap(building):
+					# Re-open: reverse smoothly from the current openness.
+					_set_gate_state(building, GATE_STATE_OPENING, progress)
+				else:
+					progress = maxf(progress - delta / maxf(definition.gate_close_seconds, 0.05), 0.0)
+					_gate_progress[entity_id] = progress
+					if progress <= 0.00001:
+						_set_gate_state(building, GATE_STATE_CLOSED, 0.0)
 
 
 func _spawn_unit(player_id: int, unit_id: StringName, position: Vector3) -> SkirmishUnitEntity:
@@ -1102,7 +1477,9 @@ func _spawn_unit_with_definition(
 		SkirmishTechBonuses.get_multiplier(effects, "gather_rate_multiplier"),
 		SkirmishTechBonuses.get_multiplier(effects, "build_speed_multiplier")
 	)
-	var spawn_spot: Vector3 = _clamp_to_bounds(position, MOVE_BOUNDS_INSET)
+	var spawn_spot: Vector3 = _resolve_unit_spawn_position(
+		_clamp_to_bounds(position, MOVE_BOUNDS_INSET), definition
+	)
 	var spawn_y: float = get_water_level() if definition.is_naval() else _ground_height_at(spawn_spot.x, spawn_spot.z)
 	unit.position = Vector3(spawn_spot.x, spawn_y, spawn_spot.z)
 	unit.set_movement_blocker(
@@ -1110,7 +1487,30 @@ func _spawn_unit_with_definition(
 	)
 	unit.get_state().died.connect(_on_unit_died.bind(unit))
 	_register_entity(unit, unit_entity_id)
+	if _combat_resolver.is_morale_enabled():
+		_combat_resolver.register_unit(unit_entity_id)
 	return unit
+
+
+## Keeps an open spawn point exact; when a requested spawn overlaps a static
+## blocker (resource node, natural obstacle, wall/building, water), searches
+## deterministic rings for the nearest free land/water point so a freshly
+## spawned unit is never trapped inside a blocker it cannot step out of.
+func _resolve_unit_spawn_position(position: Vector3, definition: UnitDefinition) -> Vector3:
+	var clamped: Vector3 = _clamp_to_bounds(position, MOVE_BOUNDS_INSET)
+	var domain: StringName = definition.movement_domain if definition != null else &"land"
+	if not is_position_blocked_for_unit(clamped.x, clamped.z, UNIT_BODY_RADIUS, domain):
+		return clamped
+	for ring: float in [0.5, 0.8, 1.1, 1.5, 2.0, 2.6, 3.3, 4.0, 5.0]:
+		for step: int in range(16):
+			var angle: float = TAU * float(step) / 16.0
+			var candidate: Vector3 = _clamp_to_bounds(
+				Vector3(clamped.x + cos(angle) * ring, clamped.y, clamped.z + sin(angle) * ring),
+				MOVE_BOUNDS_INSET
+			)
+			if not is_position_blocked_for_unit(candidate.x, candidate.z, UNIT_BODY_RADIUS, domain):
+				return candidate
+	return clamped
 
 
 ## Spawns the nation hero for [param player_id] at [param base_position].
@@ -1118,6 +1518,12 @@ func _spawn_unit_with_definition(
 ## queries can identify them; the hero is validated through the same combat,
 ## fog and damage pipeline as every other unit.
 func _spawn_nation_hero(player_id: int, base_position: Vector3) -> SkirmishUnitEntity:
+	return _spawn_nation_hero_at(player_id, base_position + HERO_SPAWN_OFFSET)
+
+
+## Spawns the nation hero at an exact world position (already validated by the
+## caller) and clears any fallen-hero record once the spawn succeeds.
+func _spawn_nation_hero_at(player_id: int, spawn_position: Vector3) -> SkirmishUnitEntity:
 	var hero_definition: HeroDefinition = get_player_hero_definition(player_id)
 	if hero_definition == null:
 		return null
@@ -1128,12 +1534,13 @@ func _spawn_nation_hero(player_id: int, base_position: Vector3) -> SkirmishUnitE
 			return null
 		_hero_unit_definitions[hero_definition.hero_id] = unit_definition
 	var unit: SkirmishUnitEntity = _spawn_unit_with_definition(
-		player_id, unit_definition, base_position + HERO_SPAWN_OFFSET
+		player_id, unit_definition, spawn_position
 	)
 	if unit == null:
 		return null
 	unit.set_meta(&"is_hero", true)
 	unit.set_meta(&"hero_id", hero_definition.hero_id)
+	_fallen_heroes.erase(player_id)
 	hero_spawned.emit(player_id, unit)
 	return unit
 
@@ -1160,8 +1567,8 @@ func has_water() -> bool:
 	return definition != null and definition.has_water()
 
 
-## True when (x, z) is any gameplay water (lake or river, fords excluded).
-## Positive [param margin] shrinks usable water.
+## True when (x, z) is any gameplay water (lake, ponds, ocean or river, fords
+## excluded). Positive [param margin] shrinks usable water.
 func is_water_position(x: float, z: float, margin: float = 0.0) -> bool:
 	var definition: MapDefinition = get_map_definition()
 	if definition == null:
@@ -1169,7 +1576,8 @@ func is_water_position(x: float, z: float, margin: float = 0.0) -> bool:
 	return TerrainShape.is_water(definition, x, z, margin)
 
 
-## True when (x, z) is navigable ship water (lake only).
+## True when (x, z) is navigable ship water (lake, ponds or ocean; rivers are
+## too narrow for ships). Positive [param margin] shrinks usable water.
 func is_naval_water_position(x: float, z: float, margin: float = 0.0) -> bool:
 	var definition: MapDefinition = get_map_definition()
 	if definition == null:
@@ -1637,20 +2045,26 @@ func get_trainable_unit_ids_for_player(player_id: int, trainer_building_id: Stri
 	return ids
 
 
-## Next-tier definition for an existing building, or null when it has none.
-func get_upgrade_target_definition(building_entity_id: int) -> BuildingDefinition:
+## Upgrade target definition for an existing building. [param target_id] empty
+## selects the primary (first) option; unknown/unsupported ids return null.
+func get_upgrade_target_definition(building_entity_id: int, target_id: StringName = &"") -> BuildingDefinition:
 	var building: BuildingEntity = get_building_by_id(building_entity_id)
 	if building == null or building.definition == null:
 		return null
-	var target_id: StringName = building.definition.upgrades_to
-	if target_id == &"":
+	var wanted: StringName = target_id
+	if wanted == &"":
+		var options: Array[StringName] = building.definition.get_upgrade_target_ids()
+		if options.is_empty():
+			return null
+		wanted = options[0]
+	elif not building.definition.get_upgrade_target_ids().has(wanted):
 		return null
-	return get_building_definition(target_id)
+	return get_building_definition(wanted)
 
-
-## Target cost for the next upgrade tier; zeros when there is no upgrade.
-func get_upgrade_cost(building_entity_id: int) -> Dictionary:
-	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id)
+## Target cost for one upgrade option (primary when [param target_id] empty);
+## zeros when there is no such upgrade.
+func get_upgrade_cost(building_entity_id: int, target_id: StringName = &"") -> Dictionary:
+	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
 	if target == null:
 		return {"wood": 0, "stone": 0, "gold": 0}
 	return target.get_cost()
@@ -1691,8 +2105,8 @@ func get_units_for_building(building_entity_id: int) -> Array[StringName]:
 	return ids
 
 
-func get_upgrade_time(building_entity_id: int) -> float:
-	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id)
+func get_upgrade_time(building_entity_id: int, target_id: StringName = &"") -> float:
+	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
 	if target == null:
 		return 0.0
 	return target.build_time_seconds
@@ -2078,6 +2492,24 @@ func get_production_queue_entries(building_entity_id: int) -> Array[Dictionary]:
 	return _production_service.get_entries(building_entity_id)
 
 
+## Effective training cost of [param unit_id] for [param player_id].
+## Workers use the player's nation cost table when nations are active (e.g.
+## Aurelith gold, Dunescar food, Ironvale stone, Thornwood wood); every other
+## unit and legacy/sandbox worlds without active nations fall back to the
+## authored UnitDefinition cost. Always returns a fresh dictionary.
+func get_unit_cost(player_id: int, unit_id: StringName) -> Dictionary:
+	var definition: UnitDefinition = get_unit_definition(unit_id)
+	if definition == null:
+		return {}
+	if unit_id == &"unit.worker" and _nations_active:
+		var nation: NationDefinition = get_player_nation(player_id)
+		if nation != null:
+			var nation_cost: Dictionary = nation.get_worker_cost()
+			if not nation_cost.is_empty():
+				return nation_cost
+	return definition.get_cost()
+
+
 ## Discounted resource cost for converting a Worker into [param unit_id].
 ## Unknown units return zeroed costs.
 func get_drill_cost(unit_id: StringName) -> Dictionary:
@@ -2142,6 +2574,60 @@ func _is_match_live() -> bool:
 	return _match_started and not _match_over
 
 
+## Server-authoritative surrender intent. Accepts only an active, non-eliminated
+## player in a live match; duplicate/ended/invalid requests return false.
+## Ends the match once through [method _end_match] with reason `resign`.
+## Winner policy: the resigner's team forfeits; the winner is the opposing
+## living team. When several opposing teams remain (FFA), the highest territory
+## score wins (ties -> lowest team id); without territory the lowest opposing
+## team id wins deterministically. The winner player is resolved from that team
+## by [method _winner_player_for_team] (lowest human, else lowest member).
+func request_resign(player_id: int) -> bool:
+	if not _is_match_live():
+		return false
+	if not is_active_player(player_id) or is_player_eliminated(player_id):
+		return false
+	var winner_id: int = _resign_winner_player_for(player_id)
+	if winner_id <= 0 or winner_id == player_id:
+		return false
+	_end_match(winner_id, MATCH_REASON_RESIGN)
+	return true
+
+
+## Deterministic opposing winner for [method request_resign]; 0 when no living
+## hostile player remains.
+func _resign_winner_player_for(resigning_player_id: int) -> int:
+	var team_scores: Dictionary = (
+		_territory_service.get_team_scores() if _territory_service.is_enabled() else {}
+	)
+	var teams: Array[int] = []
+	var opposing_players: Array[int] = []
+	for candidate_id: int in get_hostile_player_ids(resigning_player_id):
+		if is_player_eliminated(candidate_id):
+			continue
+		opposing_players.append(candidate_id)
+		var team_id: int = get_player_team(candidate_id)
+		if team_id > 0 and not teams.has(team_id):
+			teams.append(team_id)
+	if opposing_players.is_empty():
+		return 0
+	if not teams.is_empty():
+		teams.sort()
+		var winning_team: int = teams[0]
+		if teams.size() > 1 and not team_scores.is_empty():
+			var best_score: float = -INF
+			for team_id: int in teams:
+				var score: float = float(team_scores.get(team_id, team_scores.get(str(team_id), 0.0)))
+				if score > best_score + TerritoryVictoryRules.SCORE_EPSILON:
+					best_score = score
+					winning_team = team_id
+		var resolved: int = _winner_player_for_team(winning_team)
+		if resolved > 0:
+			return resolved
+	opposing_players.sort()
+	return opposing_players[0]
+
+
 func _collect_owned_units(player_id: int, entity_ids: Array[int]) -> Array[SkirmishUnitEntity]:
 	var result: Array[SkirmishUnitEntity] = []
 	if entity_ids.is_empty():
@@ -2188,156 +2674,158 @@ func request_move(player_id: int, entity_ids: Array[int], destination: Vector3) 
 		_emit_feedback(player_id, "Ships can only move on water.", true)
 		return false
 	var offsets: Array[Vector3] = _formation_offsets(units.size())
+	var no_path_warned: bool = false
 	for index: int in range(units.size()):
 		var unit: SkirmishUnitEntity = units[index]
 		var target: Vector3 = destination + offsets[index]
 		_cancel_conversion_for_order(unit)
 		_clear_auto_attack(unit.entity_id)
+		_move_stall_time.erase(unit.entity_id)
+		_attack_route_targets.erase(unit.entity_id)
 		if unit.definition != null and unit.definition.is_naval():
 			if not is_naval_water_position(target.x, target.z, SHIP_WATER_MARGIN):
 				if not destination_is_water:
 					# Mixed group ordered onto land: keep ships where they are.
 					continue
 				target = destination
-			unit.order_move(_clamp_to_bounds(target, MOVE_BOUNDS_INSET))
+			if _order_unit_move_with_route(unit, target, &"naval") and not no_path_warned:
+				no_path_warned = true
 		else:
-			var land_target: Vector3 = _clamp_to_bounds(target, MOVE_BOUNDS_INSET)
-			unit.order_move(land_target)
-			var via: Array[Vector3] = _ford_via_points(
-				Vector2(unit.global_position.x, unit.global_position.z),
-				Vector2(land_target.x, land_target.z)
-			)
-			if not via.is_empty():
-				unit.set_move_via(via)
+			if _order_unit_move_with_route(unit, target, &"land") and not no_path_warned:
+				no_path_warned = true
+	if no_path_warned:
+		_emit_feedback(player_id, "No path to destination.", true)
 	return true
 
 
-## Dry-land route planner: returns intermediate waypoints (fords, lake ring or
-## river bank points) that keep every leg on walkable land. Empty when the
-## straight line is already dry or no dry route exists.
+## Resolves [param target_world] to a reachable point, plans a deterministic
+## route for [param unit] and writes both move target and via waypoints.
+## Returns true when no complete path exists (partial route to nearest cell).
+func _order_unit_move_with_route(
+	unit: SkirmishUnitEntity, target_world: Vector3, domain: StringName
+) -> bool:
+	var radius: float = UNIT_BODY_RADIUS
+	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var clamped: Vector3 = _clamp_to_bounds(target_world, MOVE_BOUNDS_INSET)
+	var desired2 := Vector2(clamped.x, clamped.z)
+	var resolved: Vector3 = resolve_reachable_destination(from2, desired2, radius, domain)
+	var goal2 := Vector2(resolved.x, resolved.z)
+	var route: Dictionary = _find_unit_route(from2, goal2, radius, domain)
+	var no_path: bool = bool(route.get("no_path", false))
+	var final_target: Vector3 = _route_target_vector(route, resolved)
+	final_target.y = (
+		get_water_level() if domain == &"naval"
+		else _ground_height_at(final_target.x, final_target.z)
+	)
+	unit.order_move(final_target)
+	var raw_waypoints: Variant = route.get("waypoints", null)
+	if raw_waypoints is Array and not (raw_waypoints as Array).is_empty():
+		var typed: Array[Vector3] = []
+		for point: Variant in (raw_waypoints as Array):
+			typed.append(point as Vector3)
+		unit.set_move_via(typed)
+	return no_path
+
+
+## Bumps the dynamic route-blocker version and clears cached land paths.
+func _invalidate_routes() -> void:
+	_route_blocker_version += 1
+	_land_route_cache.clear()
+
+
+func _route_cache_key(prefix: String, from: Vector2, to: Vector2, radius: float, domain: StringName) -> String:
+	return "%s:%d:%d:%d:%d:%d:%.2f:%s" % [
+		prefix, _route_blocker_version,
+		roundi(from.x * 4.0), roundi(from.y * 4.0),
+		roundi(to.x * 4.0), roundi(to.y * 4.0),
+		radius, String(domain),
+	]
+
+
+func _get_route_planner(radius: float, domain: StringName) -> RoutePlanner:
+	var safe_radius: float = maxf(radius, 0.0)
+	var key: String = "%s:%.2f" % [String(domain), safe_radius]
+	var planner: RoutePlanner = _route_planners.get(key) as RoutePlanner
+	if planner == null:
+		planner = RoutePlanner.new()
+		planner.configure(
+			safe_radius, domain,
+			Callable(self, "_is_route_point_blocked").bind(safe_radius, domain)
+		)
+		_route_planners[key] = planner
+	planner.ensure_grid(
+		_route_blocker_version, get_bounds(), ROUTE_CELL_SIZE, MOVE_BOUNDS_INSET
+	)
+	return planner
+
+
+func _is_route_point_blocked(x: float, z: float, radius: float, domain: StringName) -> bool:
+	return is_position_blocked_for_unit(x, z, radius, domain)
+
+
+## Plans a route for one body radius and movement domain. Never mutates state.
+## Returns RoutePlanner.find_path()'s dictionary: {ok, no_path, adjusted,
+## target: Vector3, waypoints: Array[Vector3]}.
+func _find_unit_route(
+	from: Vector2, to: Vector2, radius: float = UNIT_BODY_RADIUS, domain: StringName = &"land"
+) -> Dictionary:
+	var planner: RoutePlanner = _get_route_planner(radius, domain)
+	return planner.find_path(from, to)
+
+
+## Legacy dry-land route helper (worker service + carry orders): returns the
+## planned waypoints from [param from] to [param to], empty when the straight
+## line is clear. Routes around every land blocker (water, walls, buildings,
+## natural obstacles, mountains). Cached per blocker version and endpoints.
 func plan_land_route(from: Vector2, to: Vector2) -> Array[Vector3]:
+	return _plan_cached_route("land", &"land", from, to)
+
+
+## Naval route helper (fishing boats and ship worker legs): returns the planned
+## water waypoints from [param from] to [param to], empty when the straight
+## line is clear. Routes around islands and pond banks with the same grid
+## planner as land units; never crosses land or dry river beds.
+func plan_naval_route(from: Vector2, to: Vector2) -> Array[Vector3]:
+	return _plan_cached_route("naval", &"naval", from, to)
+
+
+## True when a ship can reach [param to] from [param from] on navigable water
+## (connected lake/pond/ocean); used to reject orders to fish shoals in a
+## different pond before a boat gets stranded on a bank.
+func can_naval_reach(from: Vector2, to: Vector2) -> bool:
+	if _map == null:
+		return false
+	var route: Dictionary = _find_unit_route(from, to, UNIT_BODY_RADIUS, &"naval")
+	return bool(route.get("ok", false)) and not bool(route.get("no_path", false))
+
+
+func _plan_cached_route(
+	prefix: String, domain: StringName, from: Vector2, to: Vector2
+) -> Array[Vector3]:
 	var result: Array[Vector3] = []
 	if _map == null:
 		return result
-	var definition: MapDefinition = _map.get_definition()
-	if definition == null or not definition.has_water():
-		return result
-	if _land_segment_is_dry(from, to):
-		return result
-	var cache_key: String = "%d:%d:%d:%d:%d" % [
-		definition.get_instance_id(),
-		roundi(from.x * 4.0), roundi(from.y * 4.0),
-		roundi(to.x * 4.0), roundi(to.y * 4.0),
-	]
+	var cache_key: String = _route_cache_key(prefix, from, to, UNIT_BODY_RADIUS, domain)
 	if _land_route_cache.has(cache_key):
-		var cached: Variant = _land_route_cache[cache_key]
+		var cached: Variant = _land_route_cache.get(cache_key)
 		if cached is Array:
 			for point: Variant in (cached as Array):
 				result.append(point as Vector3)
 		return result
-	var nodes: Array[Vector2] = [from]
-	_append_land_route_candidates(definition, nodes)
-	nodes.append(to)
-	var node_count: int = nodes.size()
-	var target_index: int = node_count - 1
-	var distances: Array[float] = []
-	var previous: Array[int] = []
-	var visited: Array[bool] = []
-	for index: int in range(node_count):
-		distances.append(INF)
-		previous.append(-1)
-		visited.append(false)
-	distances[0] = 0.0
-	for _iteration: int in range(node_count):
-		var current: int = -1
-		var best: float = INF
-		for index: int in range(node_count):
-			if not visited[index] and distances[index] < best:
-				best = distances[index]
-				current = index
-		if current == -1 or current == target_index:
-			break
-		visited[current] = true
-		for next: int in range(node_count):
-			if next == current or visited[next]:
-				continue
-			var candidate_distance: float = distances[current] + nodes[current].distance_to(nodes[next])
-			if candidate_distance >= distances[next]:
-				continue
-			if not _land_segment_is_dry(nodes[current], nodes[next]):
-				continue
-			distances[next] = candidate_distance
-			previous[next] = current
-	if previous[target_index] != -1:
-		var chain: Array[Vector2] = []
-		var cursor: int = previous[target_index]
-		var safety: int = 0
-		while cursor > 0 and safety < node_count:
-			safety += 1
-			chain.push_front(nodes[cursor])
-			cursor = previous[cursor]
-		for point: Vector2 in chain:
-			result.append(Vector3(point.x, 0.0, point.y))
+	var route: Dictionary = _find_unit_route(from, to, UNIT_BODY_RADIUS, domain)
+	var waypoints: Variant = route.get("waypoints", null)
+	if waypoints is Array:
+		for point: Variant in (waypoints as Array):
+			result.append(point as Vector3)
 	if _land_route_cache.size() >= LAND_ROUTE_CACHE_LIMIT:
 		_land_route_cache.clear()
 	_land_route_cache[cache_key] = result.duplicate()
 	return result
 
 
-func _append_land_route_candidates(definition: MapDefinition, nodes: Array[Vector2]) -> void:
-	var bounds: Rect2 = get_bounds().grow(-0.6)
-	for ford: Vector2 in definition.ford_points:
-		if bounds.has_point(ford):
-			nodes.append(ford)
-	if definition.water_radius > 0.0:
-		var radius: float = definition.water_radius + LAKE_DETOUR_MARGIN
-		for index: int in range(LAKE_DETOUR_POINTS):
-			var angle: float = TAU * float(index) / float(LAKE_DETOUR_POINTS)
-			var point := Vector2(
-				definition.water_center.x + cos(angle) * radius,
-				definition.water_center.y + sin(angle) * radius
-			)
-			if bounds.has_point(point) and not is_water_position(point.x, point.y, -0.25):
-				nodes.append(point)
-	if definition.has_river():
-		var offset: float = definition.river_width * 0.5 + RIVER_BANK_DETOUR_MARGIN
-		var river: PackedVector2Array = definition.river_points
-		for index: int in range(river.size()):
-			var tangent := Vector2.ZERO
-			if index == 0:
-				tangent = river[1] - river[0]
-			elif index == river.size() - 1:
-				tangent = river[index] - river[index - 1]
-			else:
-				tangent = river[index + 1] - river[index - 1]
-			if tangent.length_squared() <= 0.0001:
-				continue
-			var normal: Vector2 = Vector2(-tangent.y, tangent.x).normalized() * offset
-			for side: float in [1.0, -1.0]:
-				var bank: Vector2 = river[index] + normal * side
-				if bounds.has_point(bank) and not is_water_position(bank.x, bank.y, -0.25):
-					nodes.append(bank)
-
-
-## Dry-land route helper for move orders: when the straight line to [param to]
-## crosses deep river/lake water, returns waypoints that keep every leg on
-## walkable land. Empty when the direct line is already dry or no dry route
-## exists (the unit then stops at the bank via the blocker).
+## Legacy wrapper kept for internal callers.
 func _ford_via_points(from: Vector2, to: Vector2) -> Array[Vector3]:
 	return plan_land_route(from, to)
-
-
-func _land_segment_is_dry(from: Vector2, to: Vector2) -> bool:
-	var delta: Vector2 = to - from
-	var distance: float = delta.length()
-	if distance <= 0.001:
-		return true
-	var steps: int = maxi(int(ceil(distance / 0.3)), 1)
-	for index: int in range(steps + 1):
-		var point: Vector2 = from + delta * (float(index) / float(steps))
-		if is_water_position(point.x, point.y, -0.25):
-			return false
-	return true
 
 
 func request_stop(player_id: int, entity_ids: Array[int]) -> bool:
@@ -2381,12 +2869,96 @@ func request_gather(player_id: int, worker_ids: Array[int], node_entity_id: int)
 		if worker_naval and not node.is_naval_kind():
 			_emit_feedback(player_id, "Fishing boats can only gather fish.", true)
 			return false
+		if worker_naval:
+			# Reject shoals in another disconnected pond/lake so a boat never
+			# runs into the bank and stalls trying to reach unreachable water.
+			var boat_point := Vector2(worker.global_position.x, worker.global_position.z)
+			var fish_point := Vector2(node.global_position.x, node.global_position.z)
+			if not can_naval_reach(boat_point, fish_point):
+				_emit_feedback(player_id, "No water route to that fish shoal.", true)
+				return false
 	for worker: SkirmishUnitEntity in workers:
 		_cancel_conversion_for_order(worker)
 		_clear_auto_attack(worker.entity_id)
 		_drop_carried_sheep(worker)
 		_worker_service.assign_gather(worker, node)
 	return true
+
+
+## Orders owned live sheep to walk to [param target]. Server-authoritative:
+## rejects non-owned (neutral/enemy), dead or carried sheep with feedback.
+## Returns true when at least one sheep received a drive order.
+func request_move_livestock(player_id: int, sheep_ids: Array[int], target: Vector3) -> bool:
+	if not _is_match_live():
+		return false
+	if not is_finite(target.x) or not is_finite(target.z):
+		return false
+	if not get_bounds().has_point(Vector2(target.x, target.z)):
+		_emit_feedback(player_id, "Move destination is outside the battlefield.", true)
+		return false
+	if sheep_ids.is_empty():
+		return false
+	var sheep_list: Array[ResourceNodeEntity] = []
+	for sheep_id: int in sheep_ids:
+		var sheep: ResourceNodeEntity = get_resource_node_by_id(sheep_id)
+		if (
+			sheep == null or sheep.resource_kind != &"sheep" or not sheep.is_alive()
+			or sheep.get_stage() != ResourceNodeEntity.STAGE_ALIVE or sheep.is_carried()
+		):
+			return false
+		if sheep.get_owner_player_id() != player_id:
+			_emit_feedback(player_id, "You can only move sheep your nation owns.", true)
+			return false
+		if not sheep_list.has(sheep):
+			sheep_list.append(sheep)
+	if sheep_list.is_empty():
+		return false
+	var resolved: Vector3 = _clamp_to_bounds(target, RESOURCE_BOUNDS_INSET)
+	resolved = resolve_land_move_destination(resolved, 0.35)
+	var offsets: Array[Vector3] = _formation_offsets(
+		sheep_list.size(), LivestockRules.MOVE_TARGET_SPACING
+	)
+	for index: int in range(sheep_list.size()):
+		var sheep: ResourceNodeEntity = sheep_list[index]
+		var slot: Vector3 = _clamp_to_bounds(resolved + offsets[index], RESOURCE_BOUNDS_INSET)
+		slot = resolve_land_move_destination(slot, 0.35)
+		slot.y = _ground_height_at(slot.x, slot.z)
+		if not sheep.set_livestock_move_target(slot):
+			continue
+		_livestock_stall_time.erase(sheep.entity_id)
+	return true
+
+
+## Stops owned sheep drive orders in place (they resume grazing at their
+## current spot). Returns true when at least one sheep stopped.
+func request_stop_livestock(player_id: int, sheep_ids: Array[int]) -> bool:
+	if not _is_match_live() or sheep_ids.is_empty():
+		return false
+	var sheep_list: Array[ResourceNodeEntity] = []
+	for sheep_id: int in sheep_ids:
+		var sheep: ResourceNodeEntity = get_resource_node_by_id(sheep_id)
+		if (
+			sheep == null or sheep.resource_kind != &"sheep" or not sheep.is_alive()
+			or sheep.get_stage() != ResourceNodeEntity.STAGE_ALIVE or sheep.is_carried()
+		):
+			continue
+		if sheep.get_owner_player_id() != player_id:
+			_emit_feedback(player_id, "You can only move sheep your nation owns.", true)
+			return false
+		sheep_list.append(sheep)
+	if sheep_list.is_empty():
+		return false
+	for sheep: ResourceNodeEntity in sheep_list:
+		sheep.clear_livestock_move_target()
+		sheep.set_home_position(sheep.global_position)
+		_livestock_stall_time.erase(sheep.entity_id)
+	return true
+
+
+## True when the sheep currently has an active player drive order.
+func is_livestock_moving(sheep_entity_id: int) -> bool:
+	var sheep: ResourceNodeEntity = get_resource_node_by_id(sheep_entity_id)
+	return sheep != null and sheep.has_livestock_move_target()
 
 
 ## Orders the nearest eligible own worker to walk to a live sheep, pick it up
@@ -2513,7 +3085,8 @@ func get_field_state(building_entity_id: int) -> Dictionary:
 
 ## Sets the rally point of one or more own, completed unit-producing buildings.
 ## Land producers clamp Y to the terrain height; naval-only producers (Dock,
-## Shipyard) require navigable lake water and clamp Y to the water surface.
+## Shipyard) require navigable still water (lake, pond or ocean) and clamp Y
+## to the water surface.
 ## Atomic: any invalid building/position leaves every building unchanged.
 ## Returns `{ok, reason, message, building_ids, position, naval}`; the caller
 ## shows `message` as feedback (the request itself never emits a toast).
@@ -2624,10 +3197,6 @@ func request_deliver_resources(
 		return _request_result(false, &"not_owned", "You can only deliver to your own buildings.")
 	if not building.is_constructed():
 		return _request_result(false, &"not_constructed", "Finish construction before delivering there.")
-	if building.definition == null or building.definition.dropoff_kinds.is_empty():
-		return _request_result(
-			false, &"not_dropoff", "%s does not accept resources." % building.get_display_name()
-		)
 	if worker_ids.is_empty():
 		return _request_result(false, &"no_workers", "Select your own Workers first.")
 	var workers: Array[SkirmishUnitEntity] = []
@@ -2641,21 +3210,34 @@ func request_deliver_resources(
 			return _request_result(false, &"not_worker", "Only Workers can deliver resources.")
 		workers.append(worker)
 	var carrying: Array[SkirmishUnitEntity] = []
-	var cargo: Dictionary = {}
 	for worker: SkirmishUnitEntity in workers:
-		var amount: int = worker.get_carried_amount()
-		if amount <= 0:
+		if worker.get_carried_amount() <= 0:
 			continue
+		if worker.is_trader_worker() and not can_trader_deliver_to(building):
+			return _request_result(
+				false, &"trader_requires_market", TRADER_REQUIRES_MARKET_MESSAGE
+			)
+		carrying.append(worker)
+	if carrying.is_empty():
+		if building.definition == null or building.definition.dropoff_kinds.is_empty():
+			return _request_result(
+				false, &"not_dropoff", "%s does not accept resources." % building.get_display_name()
+			)
+		return _request_result(false, &"nothing_carried", "Those Workers are not carrying any resources.")
+	if building.definition == null or building.definition.dropoff_kinds.is_empty():
+		return _request_result(
+			false, &"not_dropoff", "%s does not accept resources." % building.get_display_name()
+		)
+	var cargo: Dictionary = {}
+	for worker: SkirmishUnitEntity in carrying:
+		var amount: int = worker.get_carried_amount()
 		var kind: StringName = worker.get_carried_kind()
 		if not building.definition.accepts_dropoff(kind):
 			return _request_result(
 				false, &"incompatible_cargo",
 				"%s does not accept %s." % [building.get_display_name(), _resource_kind_label(kind)]
 			)
-		carrying.append(worker)
 		cargo[kind] = int(cargo.get(kind, 0)) + amount
-	if carrying.is_empty():
-		return _request_result(false, &"nothing_carried", "Those Workers are not carrying any resources.")
 	var commanded_ids: Array[int] = []
 	var total: int = 0
 	for worker: SkirmishUnitEntity in carrying:
@@ -2725,25 +3307,44 @@ func _apply_rally_point_to_unit(unit: SkirmishUnitEntity, building: BuildingEnti
 		if not is_naval_water_position(point.x, point.z, SHIP_WATER_MARGIN):
 			return false
 		var ship_target := Vector3(point.x, get_water_level(), point.z)
-		unit.order_move(_clamp_to_bounds(ship_target, MOVE_BOUNDS_INSET))
+		_order_unit_move_with_route(unit, ship_target, &"naval")
 		return true
 	var land_target := Vector3(point.x, _ground_height_at(point.x, point.z), point.z)
-	land_target = _clamp_to_bounds(land_target, MOVE_BOUNDS_INSET)
-	unit.order_move(land_target)
-	var via: Array[Vector3] = _ford_via_points(
-		Vector2(unit.global_position.x, unit.global_position.z),
-		Vector2(land_target.x, land_target.z)
-	)
-	if not via.is_empty():
-		unit.set_move_via(via)
+	_order_unit_move_with_route(unit, land_target, &"land")
 	return true
 
 
+## True while [param obb]'s axis-aligned bounds sit fully inside the world bounds.
+func _placement_within_bounds(obb: Dictionary) -> bool:
+	var bounds: Rect2 = get_bounds()
+	var rect: Rect2 = FootprintCollision.obb_bounds(obb)
+	return (
+		rect.position.x >= bounds.position.x - 0.001
+		and rect.position.y >= bounds.position.y - 0.001
+		and rect.end.x <= bounds.end.x + 0.001
+		and rect.end.y <= bounds.end.y + 0.001
+	)
+
+
+## True when a land-unit circle at [param xz] with [param radius] overlaps the
+## OBB of [param building] grown by [param clearance].
+func _circle_overlaps_building(building: BuildingEntity, xz: Vector2, radius: float, clearance: float = 0.0) -> bool:
+	if building == null or not is_instance_valid(building):
+		return false
+	return FootprintCollision.circle_overlap(get_building_obb(building), xz, maxf(radius, 0.0) + maxf(clearance, 0.0))
+
+
+## Side-effect-free placement validation on the AoE2 tile grid.
+## Non-wall/gate buildings snap to whole [constant BuildGrid.TILE_SIZE] tiles
+## before validation; walls/gates keep their exact position and may rotate via
+## [param yaw]. Returns {ok, reason, missing_prerequisites, position, yaw};
+## [code]position[/code]/[code]yaw[/code] are the authoritative snapped values.
 func can_place_building(
 	player_id: int,
 	building_id: StringName,
 	position: Vector3,
-	include_cost: bool = true
+	include_cost: bool = true,
+	yaw: float = 0.0
 ) -> Dictionary:
 	var early: Dictionary = can_build_building(player_id, building_id, false)
 	if not bool(early["ok"]):
@@ -2751,46 +3352,70 @@ func can_place_building(
 	var definition: BuildingDefinition = get_building_definition(building_id)
 	if not is_finite(position.x) or not is_finite(position.y) or not is_finite(position.z):
 		return {"ok": false, "reason": &"out_of_bounds", "missing_prerequisites": [] as Array[StringName]}
-	var bounds: Rect2 = get_bounds()
-	var radius: float = definition.get_footprint_radius()
-	var xz := Vector2(position.x, position.z)
-	if (
-		xz.x < bounds.position.x + radius or xz.x > bounds.end.x - radius
-		or xz.y < bounds.position.y + radius or xz.y > bounds.end.y - radius
-	):
-		return {"ok": false, "reason": &"out_of_bounds", "missing_prerequisites": [] as Array[StringName]}
-	var terrain_reason: StringName = _validate_building_terrain(definition, position)
+	var snapped: Vector3 = position
+	if not BuildGrid.is_exempt(definition):
+		snapped = BuildGrid.snap_for_definition(definition, position)
+	var effective_yaw: float = _normalize_building_yaw(definition, yaw)
+	var obb: Dictionary = _definition_obb(definition, snapped, effective_yaw)
+	if not _placement_within_bounds(obb):
+		return {
+			"ok": false, "reason": &"out_of_bounds",
+			"missing_prerequisites": [] as Array[StringName],
+			"position": snapped, "yaw": effective_yaw,
+		}
+	var terrain_reason: StringName = _validate_building_terrain(definition, snapped, effective_yaw)
 	if terrain_reason != &"":
-		return {"ok": false, "reason": terrain_reason, "missing_prerequisites": [] as Array[StringName]}
+		return {
+			"ok": false, "reason": terrain_reason,
+			"missing_prerequisites": [] as Array[StringName],
+			"position": snapped, "yaw": effective_yaw,
+		}
+	var snap_xz := Vector2(snapped.x, snapped.z)
 	for entity: Node3D in _entities.values():
 		if entity is BuildingEntity and (entity as BuildingEntity).is_alive():
 			var other: BuildingEntity = entity as BuildingEntity
-			var other_radius: float = other.get_footprint_radius()
 			var gap: float = PLACEMENT_GAP
 			if definition.blocks_movement and other.definition != null and other.definition.blocks_movement:
 				gap = -WALL_JOIN_TOLERANCE
-			if _planar_distance_xz(position, entity.position) < radius + other_radius + gap:
-				return {"ok": false, "reason": &"blocked", "missing_prerequisites": [] as Array[StringName]}
+			if FootprintCollision.obb_overlap(obb, get_building_obb(other), gap):
+				return {
+					"ok": false, "reason": &"blocked",
+					"missing_prerequisites": [] as Array[StringName],
+					"position": snapped, "yaw": effective_yaw,
+				}
 		elif entity is ResourceNodeEntity:
 			var node: ResourceNodeEntity = entity as ResourceNodeEntity
 			if node.is_alive() and not node.is_carried():
 				var node_radius: float = node.get_selection_radius()
-				if _planar_distance_xz(position, node.position) < radius + node_radius + PLACEMENT_GAP:
-					return {"ok": false, "reason": &"blocked", "missing_prerequisites": [] as Array[StringName]}
+				if FootprintCollision.circle_overlap(
+					obb, Vector2(node.position.x, node.position.z), node_radius, PLACEMENT_GAP
+				):
+					return {
+						"ok": false, "reason": &"blocked",
+						"missing_prerequisites": [] as Array[StringName],
+						"position": snapped, "yaw": effective_yaw,
+					}
 	if include_cost:
 		var cost_check: Dictionary = can_build_building(player_id, building_id, true)
 		if not bool(cost_check["ok"]):
+			cost_check["position"] = snapped
+			cost_check["yaw"] = effective_yaw
 			return cost_check
-	return {"ok": true, "reason": &"ok", "missing_prerequisites": [] as Array[StringName]}
+	return {
+		"ok": true, "reason": &"ok",
+		"missing_prerequisites": [] as Array[StringName],
+		"position": snapped, "yaw": effective_yaw,
+	}
 
 
 func request_build(
 	player_id: int,
 	worker_ids: Array[int],
 	building_id: StringName,
-	position: Vector3
+	position: Vector3,
+	yaw: float = 0.0
 ) -> Dictionary:
-	var validation: Dictionary = can_place_building(player_id, building_id, position, true)
+	var validation: Dictionary = can_place_building(player_id, building_id, position, true, yaw)
 	if not bool(validation["ok"]):
 		var reason: StringName = validation["reason"] as StringName
 		var missing: Array[StringName] = []
@@ -2813,7 +3438,9 @@ func request_build(
 	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
 	if inventory == null or not inventory.spend_cost(definition.get_cost()):
 		return {"ok": false, "reason": &"not_enough_resources", "building": null}
-	var building: BuildingEntity = _spawn_building(player_id, building_id, position, false)
+	var placed_position: Vector3 = validation.get("position", position) as Vector3
+	var placed_yaw: float = float(validation.get("yaw", 0.0))
+	var building: BuildingEntity = _spawn_building(player_id, building_id, placed_position, false, placed_yaw)
 	if building == null:
 		inventory.refund_cost(definition.get_cost())
 		return {"ok": false, "reason": &"unknown_building", "building": null}
@@ -2824,18 +3451,51 @@ func request_build(
 	_emit_feedback(player_id, "Construction site placed: %s." % definition.display_name, false)
 	return {"ok": true, "reason": &"ok", "building": building}
 
+## Per-segment wall yaws for a line batch: explicit [param yaws] entries win;
+## otherwise each segment aligns with its neighbouring position (previous ->
+## current when available, else current -> next), defaulting to 0.
+func _resolve_wall_line_yaws(
+	definition: BuildingDefinition, positions: Array[Vector3], yaws: Array
+) -> Array[float]:
+	if definition != null and not definition.blocks_movement:
+		return []
+	var resolved: Array[float] = []
+	for index: int in range(positions.size()):
+		var yaw_value: float = 0.0
+		if index < yaws.size():
+			var raw_yaw: Variant = yaws[index]
+			if raw_yaw is float or raw_yaw is int:
+				yaw_value = float(raw_yaw)
+				resolved.append(WallLinePlanner.normalize_wall_yaw(yaw_value))
+				continue
+		var position: Vector3 = positions[index]
+		var has_direction: bool = false
+		if index > 0:
+			var prev: Vector3 = positions[index - 1]
+			if Vector2(position.x - prev.x, position.z - prev.z).length_squared() > 0.0001:
+				yaw_value = WallLinePlanner.get_line_yaw(prev, position)
+				has_direction = true
+		if not has_direction and index + 1 < positions.size():
+			var next: Vector3 = positions[index + 1]
+			if Vector2(next.x - position.x, next.z - position.z).length_squared() > 0.0001:
+				yaw_value = WallLinePlanner.get_line_yaw(position, next)
+		resolved.append(WallLinePlanner.normalize_wall_yaw(yaw_value))
+	return resolved
+
 
 ## Places a chained line of wall construction sites (Age-of-Empires-style
 ## drag). Each center is validated and paid for individually: blocked or
 ## out-of-bounds segments are skipped and the batch stops when resources run
 ## out. Selected workers are assigned round-robin and keep building their share
-## of the line as each segment completes. Returns {"ok", "reason", "placed",
-## "placed_count", "skipped", "spent"}.
+## of the line as each segment completes. Optional [param yaws] align each
+## segment (folded 0-90 degrees); otherwise yaw follows the drag direction.
+## Returns {"ok", "reason", "placed", "placed_count", "skipped", "spent"}.
 func request_build_wall_line(
 	player_id: int,
 	worker_ids: Array[int],
 	building_id: StringName,
-	positions: Array[Vector3]
+	positions: Array[Vector3],
+	yaws: Array = []
 ) -> Dictionary:
 	var result: Dictionary = {
 		"ok": false, "reason": &"no_positions", "building_id": building_id,
@@ -2878,9 +3538,15 @@ func request_build_wall_line(
 	var last_reason: StringName = &"blocked"
 	var stopped_for_resources: bool = false
 	var limit: int = mini(positions.size(), MAX_WALL_LINE_SEGMENTS)
+	# Default orientation follows each segment's local drag direction (prev ->
+	# current, or current -> next for the first anchor) so chained walls stay
+	# flush (2 m edge along the line) for every drag angle 0-90 degrees without
+	# letting a stray out-of-bounds tail rotate the whole line.
+	var resolved_yaws: Array[float] = _resolve_wall_line_yaws(definition, positions, yaws)
 	for index: int in range(limit):
 		var position: Vector3 = positions[index]
-		var validation: Dictionary = can_place_building(player_id, building_id, position, true)
+		var segment_yaw: float = resolved_yaws[index] if index < resolved_yaws.size() else 0.0
+		var validation: Dictionary = can_place_building(player_id, building_id, position, true, segment_yaw)
 		if not bool(validation["ok"]):
 			last_reason = StringName(validation.get("reason", &"blocked"))
 			if last_reason == &"not_enough_resources":
@@ -2892,7 +3558,9 @@ func request_build_wall_line(
 			last_reason = &"not_enough_resources"
 			stopped_for_resources = true
 			break
-		var building: BuildingEntity = _spawn_building(player_id, building_id, position, false)
+		var building: BuildingEntity = _spawn_building(
+			player_id, building_id, position, false, float(validation.get("yaw", segment_yaw))
+		)
 		if building == null:
 			inventory.refund_cost(cost)
 			last_reason = &"unknown_building"
@@ -2990,48 +3658,210 @@ func _continue_wall_chains(workers: Array[SkirmishUnitEntity], completed_id: int
 			_wall_chain_queues.erase(worker.entity_id)
 
 
-## Pushes land units standing inside a newly completed wall to the nearest
-## free edge so a finished wall never traps its builder (matters when a worker
-## builds a chained line segment by segment).
+## True for building definitions whose completed footprint is a solid land
+## obstacle: ordinary land buildings plus walls/gates. Dock/Shipyard
+## (requires_water) and Fields never block land units.
+func _definition_blocks_land_units(definition: BuildingDefinition) -> bool:
+	if definition == null:
+		return false
+	return not definition.requires_water and not definition.is_field()
+
+
+## True when [param building] is currently a solid land obstacle: alive,
+## completed, non-water/non-field, and for walls/gates neither open nor
+## breached. Unfinished construction sites are walkable until completion.
+func _building_blocks_land_units(building: BuildingEntity) -> bool:
+	if building == null or not is_instance_valid(building):
+		return false
+	if not building.is_alive() or not building.is_constructed():
+		return false
+	var definition: BuildingDefinition = building.definition
+	if not _definition_blocks_land_units(definition):
+		return false
+	if definition.blocks_movement:
+		if definition.is_gate and is_gate_open(building.entity_id):
+			return false
+		if not SiegeRules.blocks_movement(
+			definition, building.get_health(), building.get_max_health()
+		):
+			return false
+	return true
+
+
+## Pushes land units standing inside a newly completed solid building (wall,
+## gate, house, barracks, ...) to the nearest free edge so completion never
+## traps builders or nearby units. Deterministic; avoids adjacent footprints.
 func _push_units_out_of_completed_wall(wall: BuildingEntity) -> void:
 	if wall == null or not is_instance_valid(wall) or wall.definition == null:
 		return
-	if not wall.definition.blocks_movement:
+	if not _building_blocks_land_units(wall):
 		return
-	var half: Vector2 = wall.definition.footprint * 0.5
-	var margin: float = UNIT_BODY_RADIUS + 0.05
-	var limit := Vector2(half.x + margin, half.y + margin)
-	var center := Vector2(wall.global_position.x, wall.global_position.z)
+	_ensure_building_blocker_caches()
+	var blockers: Array[BuildingEntity] = _collect_solid_blockers()
+	_push_overlapping_units_out(blockers)
+
+
+## Ordinary completed land buildings currently blocking movement (no walls).
+func _collect_solid_blockers() -> Array[BuildingEntity]:
+	var blockers: Array[BuildingEntity] = []
+	for building: BuildingEntity in _building_blocker_cache:
+		if is_instance_valid(building):
+			blockers.append(building)
+	for building: BuildingEntity in _wall_blocker_cache:
+		if is_instance_valid(building):
+			blockers.append(building)
+	return blockers
+
+
+func _push_overlapping_units_out(blockers: Array[BuildingEntity]) -> void:
+	if blockers.is_empty():
+		return
 	for entity: Node3D in _entities.values():
 		if not (entity is SkirmishUnitEntity):
 			continue
 		var unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
 		if not unit.is_alive() or unit.is_naval():
 			continue
-		var offset := Vector2(unit.global_position.x - center.x, unit.global_position.z - center.y)
-		if absf(offset.x) >= limit.x or absf(offset.y) >= limit.y:
+		if _push_unit_out_of_solid_buildings(unit, blockers):
+			snap_unit_to_ground(unit)
+
+
+## Server-authority safety net run once per simulation tick: any land unit
+## whose body overlaps a solid building footprint is moved to the nearest free
+## footprint edge (never naval units, never teleports across the map).
+func _resolve_units_inside_solid_buildings() -> void:
+	_ensure_building_blocker_caches()
+	if _building_blocker_cache.is_empty() and _wall_blocker_cache.is_empty():
+		return
+	_push_overlapping_units_out(_collect_solid_blockers())
+
+
+## Pushes [param unit] out of any solid building it overlaps. Returns true when
+## its XZ position changed. Uses the closest exit that is itself clear of every
+## other solid footprint and inside the playable bounds, so adjacent walls or
+## dense bases cannot ping-pong a unit between neighbours.
+func _push_unit_out_of_solid_buildings(
+	unit: SkirmishUnitEntity, blockers: Array[BuildingEntity]
+) -> bool:
+	if unit == null or not is_instance_valid(unit):
+		return false
+	var margin: float = UNIT_BODY_RADIUS + 0.05
+	var point := Vector2(unit.global_position.x, unit.global_position.z)
+	var current: Vector2 = point
+	var moved: bool = false
+	for _iteration: int in range(3):
+		var overlapping: BuildingEntity = null
+		for building: BuildingEntity in blockers:
+			if not is_instance_valid(building):
+				continue
+			if FootprintCollision.circle_overlap(get_building_obb(building), current, margin):
+				overlapping = building
+				break
+		if overlapping == null:
+			break
+		var pushed: Vector2 = _nearest_free_building_exit(
+			current, overlapping, blockers, margin
+		)
+		if pushed.distance_squared_to(current) <= 0.000001:
+			break
+		current = pushed
+		moved = true
+	if not moved:
+		return false
+	unit.global_position.x = current.x
+	unit.global_position.z = current.y
+	return true
+
+
+func _nearest_free_building_exit(
+	point: Vector2, primary: BuildingEntity, blockers: Array[BuildingEntity], margin: float
+) -> Vector2:
+	var obb: Dictionary = get_building_obb(primary)
+	var bounds: Rect2 = get_bounds().grow(-MOVE_BOUNDS_INSET)
+	for candidate: Vector2 in FootprintCollision.push_out_candidates(obb, point, margin):
+		if bounds.size.x > 0.0 and not bounds.has_point(candidate):
 			continue
-		var push_x: float = limit.x - absf(offset.x)
-		var push_z: float = limit.y - absf(offset.y)
-		if push_x <= push_z:
-			unit.global_position.x = center.x + (limit.x if offset.x >= 0.0 else -limit.x)
-		else:
-			unit.global_position.z = center.y + (limit.y if offset.y >= 0.0 else -limit.y)
-		clamp_entity_to_bounds(unit, MOVE_BOUNDS_INSET)
-		snap_unit_to_ground(unit)
+		var blocked: bool = false
+		for other: BuildingEntity in blockers:
+			if other == primary or not is_instance_valid(other):
+				continue
+			if FootprintCollision.circle_overlap(get_building_obb(other), candidate, margin):
+				blocked = true
+				break
+		if not blocked:
+			return candidate
+	return FootprintCollision.push_point_out(obb, point, margin)
+
+## Feedback text shown when a non-siege attacker is ordered onto a stone+ wall/gate.
+const SIEGE_REQUIRED_MESSAGE: String = "Siege weapons are required to attack stone fortifications."
+
+
+## True when [param attacker_def] may damage [param target]: stone+ walls and
+## gates authored with [member BuildingDefinition.siege_only_attack] only accept
+## siege-capable attackers (role siege or ram/bombard/artillery/sunder tags).
+func _attack_blocked_by_siege_requirement(attacker_def: Variant, target: Node3D) -> bool:
+	if not (target is BuildingEntity):
+		return false
+	var building: BuildingEntity = target as BuildingEntity
+	if building.definition == null or not SiegeRules.requires_siege_attacker(building.definition):
+		return false
+	return not SiegeRules.is_siege_attacker(attacker_def)
+
+
+## Side-effect-free validation shared by every player attack order. Returns
+## {ok, reason, message, unit_ids, skipped}: [code]reason[/code] is &"needs_siege"
+## when none of the selected units can hurt a siege-only wall/gate, and
+## [code]unit_ids[/code] holds the units that may legally receive the order
+## (non-siege units are filtered out of a mixed selection).
+func can_attack_target(player_id: int, unit_ids: Array[int], target_entity_id: int) -> Dictionary:
+	if not _is_match_live():
+		return {"ok": false, "reason": &"match_over", "message": "The match is over.", "unit_ids": [] as Array[int], "skipped": 0}
+	var target: Node3D = get_entity_by_id(target_entity_id)
+	if not _is_enemy_attack_target(target, player_id):
+		return {
+			"ok": false, "reason": &"invalid_target",
+			"message": "Select an enemy unit, building or wild animal to attack.",
+			"unit_ids": [] as Array[int], "skipped": 0,
+		}
+	if is_fog_enabled() and not is_entity_visible_to(player_id, target):
+		return {
+			"ok": false, "reason": &"hidden", "message": "Target is hidden by fog of war.",
+			"unit_ids": [] as Array[int], "skipped": 0,
+		}
+	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, unit_ids)
+	if units.is_empty():
+		return {"ok": false, "reason": &"no_units", "message": "Select at least one unit.", "unit_ids": [] as Array[int], "skipped": 0}
+	var siege_only_target: bool = (
+		target is BuildingEntity and (target as BuildingEntity).definition != null
+		and SiegeRules.requires_siege_attacker((target as BuildingEntity).definition)
+	)
+	var allowed_ids: Array[int] = []
+	var skipped: int = 0
+	for unit: SkirmishUnitEntity in units:
+		if unit.definition == null or not SiegeRules.is_siege_attacker(unit.definition):
+			if siege_only_target:
+				skipped += 1
+				continue
+		allowed_ids.append(unit.entity_id)
+	if allowed_ids.is_empty():
+		return {
+			"ok": false, "reason": &"needs_siege", "message": SIEGE_REQUIRED_MESSAGE,
+			"unit_ids": allowed_ids, "skipped": skipped,
+		}
+	return {"ok": true, "reason": &"ok", "message": "", "unit_ids": allowed_ids, "skipped": skipped}
 
 
 func request_attack(player_id: int, unit_ids: Array[int], target_entity_id: int) -> bool:
-	if not _is_match_live():
+	var check: Dictionary = can_attack_target(player_id, unit_ids, target_entity_id)
+	if not bool(check.get("ok", false)):
+		_emit_feedback(player_id, String(check.get("message", "Cannot attack that target.")), true)
 		return false
 	var target: Node3D = get_entity_by_id(target_entity_id)
-	if not _is_enemy_attack_target(target, player_id):
-		_emit_feedback(player_id, "Select an enemy unit, building or wild animal to attack.", true)
+	if target == null:
 		return false
-	if is_fog_enabled() and not is_entity_visible_to(player_id, target):
-		_emit_feedback(player_id, "Target is hidden by fog of war.", true)
-		return false
-	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, unit_ids)
+	var allowed_ids: Array[int] = []
+	allowed_ids.assign(check.get("unit_ids", [] as Array[int]))
+	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, allowed_ids)
 	if units.is_empty():
 		return false
 	for unit: SkirmishUnitEntity in units:
@@ -3040,8 +3870,9 @@ func request_attack(player_id: int, unit_ids: Array[int], target_entity_id: int)
 		_blocked_attack_time.erase(unit.entity_id)
 		_drop_carried_sheep(unit)
 		unit.order_attack(target_entity_id)
+	if int(check.get("skipped", 0)) > 0:
+		_emit_feedback(player_id, SIEGE_REQUIRED_MESSAGE, false)
 	return true
-
 
 func request_train(player_id: int, building_entity_id: int, unit_id: StringName) -> Dictionary:
 	if not _is_match_live():
@@ -3073,10 +3904,11 @@ func request_train(player_id: int, building_entity_id: int, unit_id: StringName)
 		_emit_feedback(player_id, "Population cap reached. Build more structures.", true)
 		return {"ok": false, "reason": &"population_cap"}
 	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or not inventory.can_afford_cost(definition.get_cost()):
+	var cost: Dictionary = get_unit_cost(player_id, unit_id)
+	if inventory == null or not inventory.can_afford_cost(cost):
 		_emit_feedback(player_id, "Not enough resources to train %s." % definition.display_name, true)
 		return {"ok": false, "reason": &"not_enough_resources"}
-	if not inventory.spend_cost(definition.get_cost()):
+	if not inventory.spend_cost(cost):
 		return {"ok": false, "reason": &"not_enough_resources"}
 	var duration: float = SkirmishTechBonuses.apply_train_time_multiplier(
 		definition.train_time_seconds, get_effects(player_id)
@@ -3217,10 +4049,17 @@ func request_specialize_worker(
 	return {"ok": true, "reason": &"ok"}
 
 
-## Side-effect-free validation for upgrading an owned completed building in
-## place. Order: match live, owner/alive, constructed, not upgrading, upgrade
-## target exists, target cost affordable.
-func can_upgrade_building(player_id: int, building_entity_id: int) -> Dictionary:
+## Side-effect-free validation for one in-place upgrade option. [param target_id]
+## empty selects the primary (first) option. Order: match live, owner/alive,
+## constructed, not upgrading, option belongs to the definition (no_upgrade /
+## invalid_option), age unlock, cost affordable. [param check_affordability]
+## false skips the cost check for HUD/list queries.
+func can_upgrade_building_to(
+	player_id: int,
+	building_entity_id: int,
+	target_id: StringName = &"",
+	check_affordability: bool = true
+) -> Dictionary:
 	if not _is_match_live():
 		return {"ok": false, "reason": &"match_over"}
 	var building: BuildingEntity = get_building_by_id(building_entity_id)
@@ -3230,32 +4069,87 @@ func can_upgrade_building(player_id: int, building_entity_id: int) -> Dictionary
 		return {"ok": false, "reason": &"not_constructed"}
 	if building.is_upgrading():
 		return {"ok": false, "reason": &"already_upgrading"}
-	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id)
-	if building.definition == null or building.definition.upgrades_to == &"" or target == null:
+	if building.definition == null:
 		return {"ok": false, "reason": &"no_upgrade"}
+	var options: Array[StringName] = building.definition.get_upgrade_target_ids()
+	if options.is_empty():
+		return {"ok": false, "reason": &"no_upgrade"}
+	var wanted: StringName = target_id
+	if wanted == &"":
+		wanted = options[0]
+	elif not options.has(wanted):
+		return {"ok": false, "reason": &"invalid_option"}
+	var target: BuildingDefinition = get_building_definition(wanted)
+	if target == null:
+		return {"ok": false, "reason": &"invalid_option"}
 	if not is_building_unlocked(player_id, target.building_id):
-		return {"ok": false, "reason": &"age_locked"}
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or not inventory.can_afford_cost(target.get_cost()):
-		return {"ok": false, "reason": &"not_enough_resources"}
-	return {"ok": true, "reason": &"ok"}
+		return {"ok": false, "reason": &"age_locked", "target_id": wanted}
+	if check_affordability:
+		var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+		if inventory == null or not inventory.can_afford_cost(target.get_cost()):
+			return {"ok": false, "reason": &"not_enough_resources", "target_id": wanted}
+	return {"ok": true, "reason": &"ok", "target_id": wanted}
 
 
-## Starts an in-place upgrade: spends the target definition's cost atomically
-## and lets the simulation tick the upgrade to completion (no worker needed).
-func request_upgrade_building(player_id: int, building_entity_id: int) -> Dictionary:
-	var validation: Dictionary = can_upgrade_building(player_id, building_entity_id)
+## Legacy primary-option validation (first upgrade target).
+func can_upgrade_building(player_id: int, building_entity_id: int) -> Dictionary:
+	return can_upgrade_building_to(player_id, building_entity_id, &"")
+
+
+## Ordered upgrade options for [param building_entity_id] as HUD-ready
+## dictionaries: {option_id, target_id, name, display_name, cost, time,
+## time_seconds, available, reason, reason_text}. [param player_id] 0 falls
+## back to the building owner for read-only callers.
+func get_upgrade_options(building_entity_id: int, player_id: int = 0) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if building == null or not is_instance_valid(building) or building.definition == null:
+		return result
+	var viewer: int = player_id if player_id > 0 else building.owner_player_id
+	var target_ids: Array[StringName] = building.definition.get_upgrade_target_ids()
+	for target_id: StringName in target_ids:
+		var target: BuildingDefinition = get_building_definition(target_id)
+		if target == null:
+			continue
+		var validation: Dictionary = can_upgrade_building_to(viewer, building_entity_id, target_id, true)
+		var available: bool = bool(validation.get("ok", false))
+		var reason: StringName = &"" if available else StringName(validation.get("reason", &"no_upgrade"))
+		var reason_text: String = "" if available else _upgrade_error_message(reason, target.building_id)
+		var cost: Dictionary = target.get_cost()
+		var duration: float = target.build_time_seconds
+		result.append({
+			"option_id": target_id,
+			"target_id": target_id,
+			"name": target.display_name,
+			"display_name": target.display_name,
+			"cost": cost,
+			"time": duration,
+			"time_seconds": duration,
+			"available": available,
+			"reason": reason,
+			"reason_text": reason_text,
+		})
+	return result
+
+
+## Starts an in-place upgrade to [param target_id] (empty = primary/first
+## option): spends that target's cost atomically and lets the simulation tick
+## the upgrade to completion (no worker needed).
+func request_upgrade_building(
+	player_id: int, building_entity_id: int, target_id: StringName = &""
+) -> Dictionary:
+	var validation: Dictionary = can_upgrade_building_to(player_id, building_entity_id, target_id)
 	if not bool(validation["ok"]):
 		var reason: StringName = validation["reason"] as StringName
-		var rejected_target: BuildingDefinition = get_upgrade_target_definition(building_entity_id)
-		_emit_feedback(
-			player_id,
-			_upgrade_error_message(reason, rejected_target.building_id if rejected_target != null else &""),
-			true
+		var rejected_target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
+		var rejected_id: StringName = (
+			rejected_target.building_id if rejected_target != null else target_id
 		)
+		_emit_feedback(player_id, _upgrade_error_message(reason, rejected_id), true)
 		return {"ok": false, "reason": reason}
+	var resolved_target_id: StringName = validation.get("target_id", target_id) as StringName
 	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id)
+	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, resolved_target_id)
 	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
 	if inventory == null or target == null or not inventory.spend_cost(target.get_cost()):
 		return {"ok": false, "reason": &"not_enough_resources"}
@@ -3265,7 +4159,6 @@ func request_upgrade_building(player_id: int, building_entity_id: int) -> Dictio
 		return {"ok": false, "reason": &"already_upgrading"}
 	_emit_feedback(player_id, "Upgrading %s to %s." % [old_name, target.display_name], false)
 	return {"ok": true, "reason": &"ok"}
-
 
 # --- Technology and age intents ---------------------------------------------
 
@@ -3415,6 +4308,7 @@ func advance(delta: float) -> void:
 		return
 	# Research and age timers tick first so their completion handlers refresh
 	# unit/building effects before production, combat and AI run this step.
+	_world_sim_time += delta
 	_tick_research(delta)
 	_tick_age_advance(delta)
 	_tick_production(delta)
@@ -3423,10 +4317,14 @@ func advance(delta: float) -> void:
 	_tick_upgrades(delta)
 	if not _is_match_live():
 		return
+	_tick_gates(delta)
+	if not _is_match_live():
+		return
 	_tick_income(delta)
 	_tick_fields(delta)
 	_tick_resource_nodes(delta)
 	_tick_units(delta)
+	_tick_combat_morale(delta)
 	if not _is_match_live():
 		return
 	if _territory_service.is_enabled():
@@ -3437,9 +4335,10 @@ func advance(delta: float) -> void:
 	if not _is_match_live():
 		return
 	_tick_healing(delta)
-	_tick_hero_respawns(delta)
 	if _hero_ranged_service != null:
 		_hero_ranged_service.tick(delta)
+	if _hero_skill_service != null:
+		_hero_skill_service.tick(delta)
 	if _conversion_service != null:
 		_conversion_service.advance(delta)
 	if not _is_match_live():
@@ -3512,7 +4411,7 @@ func _tick_production(delta: float) -> void:
 			if spawn_position == Vector3.INF:
 				var refund_inventory: ResourceInventory = _economies.get(building.owner_player_id) as ResourceInventory
 				if refund_inventory != null:
-					refund_inventory.refund_cost(definition.get_cost())
+					refund_inventory.refund_cost(get_unit_cost(building.owner_player_id, unit_id))
 				_emit_feedback(building.owner_player_id, "No space on water near the Dock.", true)
 				continue
 		var unit: SkirmishUnitEntity = _spawn_unit(building.owner_player_id, unit_id, spawn_position)
@@ -3552,6 +4451,15 @@ func _tick_upgrades(delta: float) -> void:
 		var target_stats: Dictionary = _resolve_building_stats_for(building.owner_player_id, target)
 		if not building.complete_upgrade(target_stats):
 			continue
+		# A breached wall that converts into a fresh gate/tower/next tier is
+		# repaired to full health, so clear its breach marker.
+		if _wall_breach_states.has(building.entity_id):
+			_wall_breach_states.erase(building.entity_id)
+			building.set_meta(&"wall_breached", false)
+			building.set_meta(&"wall_breach_visual", &"")
+		_initialize_gate_state(building)
+		_invalidate_routes()
+		_push_units_out_of_completed_wall(building)
 		_emit_population_changed(building.owner_player_id)
 		building_upgraded.emit(building, previous_id, new_id)
 		_emit_feedback(building.owner_player_id, "%s completed." % building.get_display_name(), false)
@@ -3583,6 +4491,7 @@ func _tick_income(delta: float) -> void:
 				var gold_inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
 				if gold_inventory != null:
 					gold_inventory.add(ResourceInventory.GOLD, gold_whole)
+					_record_resources_gathered(player_id, ResourceInventory.GOLD, gold_whole)
 			else:
 				_income_accumulators[player_id] = gold_total
 		var food_rate: float = building.definition.income_food_per_second
@@ -3594,6 +4503,7 @@ func _tick_income(delta: float) -> void:
 				var food_inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
 				if food_inventory != null:
 					food_inventory.add(ResourceInventory.FOOD, food_whole)
+					_record_resources_gathered(player_id, ResourceInventory.FOOD, food_whole)
 			else:
 				_food_income_accumulators[player_id] = food_total
 	_tick_trade_income(delta)
@@ -3682,6 +4592,7 @@ func _tick_trade_income(delta: float) -> void:
 			var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
 			if inventory != null:
 				inventory.add(ResourceInventory.GOLD, whole)
+				_record_resources_gathered(player_id, ResourceInventory.GOLD, whole)
 				gold_changed.emit(player_id, inventory.get_amount(ResourceInventory.GOLD))
 		else:
 			_unit_gold_income_accumulators[player_id] = total
@@ -3697,6 +4608,7 @@ func _flush_income(player_id: int) -> void:
 		var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
 		if inventory != null:
 			inventory.add(ResourceInventory.GOLD, whole)
+			_record_resources_gathered(player_id, ResourceInventory.GOLD, whole)
 	var food_total: float = float(_food_income_accumulators.get(player_id, 0.0))
 	if food_total >= 1.0:
 		var food_whole: int = int(floor(food_total))
@@ -3704,6 +4616,7 @@ func _flush_income(player_id: int) -> void:
 		var food_inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
 		if food_inventory != null:
 			food_inventory.add(ResourceInventory.FOOD, food_whole)
+			_record_resources_gathered(player_id, ResourceInventory.FOOD, food_whole)
 	var trade_total: float = float(_unit_gold_income_accumulators.get(player_id, 0.0))
 	if trade_total >= 1.0:
 		var trade_whole: int = int(floor(trade_total))
@@ -3711,6 +4624,7 @@ func _flush_income(player_id: int) -> void:
 		var trade_inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
 		if trade_inventory != null:
 			trade_inventory.add(ResourceInventory.GOLD, trade_whole)
+			_record_resources_gathered(player_id, ResourceInventory.GOLD, trade_whole)
 			gold_changed.emit(player_id, trade_inventory.get_amount(ResourceInventory.GOLD))
 
 
@@ -3727,21 +4641,33 @@ func _tick_units(delta: float) -> void:
 		# ticks; they still count for population and other world queries.
 		if _conversion_service != null and _conversion_service.is_channeling(unit.entity_id):
 			continue
+		var morale_speed: float = 1.0
+		if _combat_resolver.is_morale_enabled():
+			if _combat_resolver.is_routed(unit.entity_id):
+				_tick_routed_unit(unit, delta)
+				continue
+			morale_speed = _combat_resolver.get_move_speed_multiplier(unit.entity_id)
+		var task_delta: float = delta * morale_speed
+		if _is_unit_in_ford(unit):
+			task_delta *= AmphibiousRules.get_ford_speed_multiplier(true)
 		var task: StringName = unit.get_worker_task()
 		if unit.is_worker() and task == SkirmishUnitEntity.TASK_CARRY:
-			_tick_carry_task(unit, delta)
+			_tick_carry_task(unit, task_delta)
 			continue
 		if unit.is_worker() and (
 			task == SkirmishUnitEntity.TASK_GATHER
 			or task == SkirmishUnitEntity.TASK_DELIVER
 			or task == SkirmishUnitEntity.TASK_BUILD
 		):
-			_worker_service.tick_worker(unit, delta)
+			_worker_service.tick_worker(unit, task_delta)
 			continue
 		if task == SkirmishUnitEntity.TASK_MOVE:
-			_tick_move_task(unit, delta)
+			_tick_move_task(unit, task_delta)
 		elif task == SkirmishUnitEntity.TASK_ATTACK:
-			_tick_attack_task(unit, delta)
+			_tick_attack_task(unit, task_delta)
+	# Server-authority safety net: no land unit may remain inside a completed
+	# solid building footprint (spawns, hero input, pushes or edits).
+	_resolve_units_inside_solid_buildings()
 	# Server-authority safety net: no unit, hero, worker, ship or animal may
 	# leave the playable bounds, whatever route, chase or push-out moved it.
 	enforce_world_bounds()
@@ -3822,32 +4748,164 @@ func _tick_auto_attack(units: Array[SkirmishUnitEntity]) -> void:
 
 
 func _tick_move_task(unit: SkirmishUnitEntity, delta: float) -> void:
-	if unit.has_move_via():
-		if unit.advance_towards(unit.peek_move_via(), ARRIVAL_DISTANCE, delta):
+	var has_via: bool = unit.has_move_via()
+	var goal: Vector3 = unit.peek_move_via() if has_via else unit.get_move_target()
+	var arrived: bool = unit.advance_towards(goal, ARRIVAL_DISTANCE, delta)
+	snap_unit_to_ground(unit)
+	if has_via:
+		if arrived:
 			unit.pop_move_via()
-		snap_unit_to_ground(unit)
+			_move_stall_time.erase(unit.entity_id)
+		elif _update_move_stall(unit, goal, delta):
+			return
 		return
-	if unit.advance_towards(unit.get_move_target(), ARRIVAL_DISTANCE, delta):
+	if arrived:
+		_move_stall_time.erase(unit.entity_id)
 		if unit.is_carrying_sheep():
 			_drop_carried_sheep(unit)
 		unit.order_stop()
-	snap_unit_to_ground(unit)
+		return
+	_update_move_stall(unit, goal, delta)
+
+
+## Blocked-progress bookkeeping for TASK_MOVE: waits a short grace period,
+## requests one deterministic replan, then settles the order at the blocker
+## edge after a longer stall so units never spin in place forever.
+func _update_move_stall(unit: SkirmishUnitEntity, goal: Vector3, delta: float) -> bool:
+	if not unit.was_step_blocked():
+		_move_stall_time.erase(unit.entity_id)
+		return false
+	var pos2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var record: Dictionary = _move_stall_time.get(unit.entity_id, {}) as Dictionary
+	var stall_time: float = float(record.get("time", 0.0))
+	var recorded_target: Variant = record.get("target")
+	var same_goal: bool = (
+		recorded_target is Vector3 and (recorded_target as Vector3).distance_to(goal) <= 0.3
+	)
+	var anchor: Vector2 = pos2
+	var replanned: bool = bool(record.get("replanned", false))
+	if same_goal:
+		var raw_anchor: Variant = record.get("anchor")
+		if raw_anchor is Vector2:
+			anchor = raw_anchor as Vector2
+		if pos2.distance_to(anchor) >= MOVE_STALL_PROGRESS_DISTANCE:
+			stall_time = 0.0
+			anchor = pos2
+		else:
+			stall_time += maxf(delta, 0.0)
+	else:
+		stall_time = 0.0
+		replanned = false
+		anchor = pos2
+	if stall_time >= MOVE_STALL_REPATH_SECONDS and not replanned:
+		replanned = true
+		if _replan_unit_route(unit):
+			_move_stall_time[unit.entity_id] = {
+				"target": unit.get_move_target(), "time": 0.0,
+				"anchor": pos2, "replanned": true,
+			}
+			return false
+	if stall_time >= MOVE_STALL_STOP_SECONDS:
+		_move_stall_time.erase(unit.entity_id)
+		_attack_route_targets.erase(unit.entity_id)
+		if unit.is_carrying_sheep():
+			_drop_carried_sheep(unit)
+		unit.order_stop()
+		return true
+	_move_stall_time[unit.entity_id] = {
+		"target": goal, "time": stall_time, "anchor": anchor, "replanned": replanned,
+	}
+	return false
+
+
+## Replans one follow-up route from the unit's current position to its stored
+## move target. Returns true when a new order was written.
+func _replan_unit_route(unit: SkirmishUnitEntity) -> bool:
+	var domain: StringName = &"land"
+	if unit.definition != null:
+		domain = unit.definition.movement_domain
+	var target: Vector3 = unit.get_move_target()
+	var radius: float = UNIT_BODY_RADIUS
+	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var resolved: Vector3 = resolve_reachable_destination(
+		from2, Vector2(target.x, target.z), radius, domain
+	)
+	var route: Dictionary = _find_unit_route(
+		from2, Vector2(resolved.x, resolved.z), radius, domain
+	)
+	var final_target: Vector3 = _route_target_vector(route, resolved)
+	final_target.y = (
+		get_water_level() if domain == &"naval"
+		else _ground_height_at(final_target.x, final_target.z)
+	)
+	var raw_waypoints: Variant = route.get("waypoints", null)
+	var typed: Array[Vector3] = []
+	if raw_waypoints is Array:
+		for point: Variant in (raw_waypoints as Array):
+			typed.append(point as Vector3)
+	if typed.is_empty() and final_target.distance_to(target) <= 0.25:
+		return false
+	unit.order_move(final_target)
+	if not typed.is_empty():
+		unit.set_move_via(typed)
+	return true
+
+
+func _route_target_vector(route: Dictionary, fallback: Vector3) -> Vector3:
+	var raw_target: Variant = route.get("target", fallback)
+	if raw_target is Vector3:
+		return raw_target as Vector3
+	return fallback
 
 
 func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 	if _conversion_service != null and _conversion_service.is_channeling(unit.entity_id):
 		return
+	if _combat_resolver.is_morale_enabled() and not _combat_resolver.can_unit_act(unit.entity_id):
+		unit.order_stop()
+		return
 	var target: Node3D = get_entity_by_id(unit.get_task_target_id())
 	if not _is_enemy_attack_target(target, unit.owner_player_id):
 		_blocked_attack_time.erase(unit.entity_id)
+		_attack_route_targets.erase(unit.entity_id)
 		unit.order_stop()
 		return
 	if unit.definition == null or unit.get_attack_damage() <= 0.0:
 		_blocked_attack_time.erase(unit.entity_id)
+		_attack_route_targets.erase(unit.entity_id)
 		unit.order_stop()
 		return
+	if _attack_blocked_by_siege_requirement(unit.definition, target):
+		# Target upgraded into a stone+ wall/gate (or the order was forced):
+		# non-siege attackers drop the order instead of chipping it forever.
+		_blocked_attack_time.erase(unit.entity_id)
+		_attack_route_targets.erase(unit.entity_id)
+		unit.order_stop()
+		_emit_feedback(unit.owner_player_id, SIEGE_REQUIRED_MESSAGE, true)
+		return
 	var reach: float = unit.get_attack_range() + _get_target_body_radius(target)
-	var arrived: bool = unit.advance_towards(target.global_position, reach, delta)
+	var target_pos: Vector3 = target.global_position
+	var planar: float = _planar_distance_xz(unit.global_position, target_pos)
+	var arrived: bool = false
+	if planar <= reach:
+		_clear_attack_route(unit)
+		arrived = unit.advance_towards(target_pos, reach, delta)
+	elif _enemy_wall_blocks_attack_line(unit, target):
+		# Keep the classic "blocked attacker turns on the enemy wall" rule.
+		_clear_attack_route(unit)
+		arrived = unit.advance_towards(target_pos, reach, delta)
+	else:
+		_ensure_attack_route(unit, target, reach)
+		if unit.has_move_via():
+			var waypoint: Vector3 = unit.peek_move_via()
+			if unit.advance_towards(waypoint, ARRIVAL_DISTANCE, delta):
+				unit.pop_move_via()
+			snap_unit_to_ground(unit)
+			if _planar_distance_xz(unit.global_position, target_pos) <= reach:
+				_clear_attack_route(unit)
+				arrived = unit.advance_towards(target_pos, reach, delta)
+		else:
+			arrived = unit.advance_towards(target_pos, reach, delta)
 	snap_unit_to_ground(unit)
 	# Units blocked by walls for long enough turn on the nearest enemy wall.
 	if unit.was_step_blocked():
@@ -3857,6 +4915,7 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 			var wall: BuildingEntity = _find_blocking_enemy_wall(unit, BLOCKED_ATTACK_WALL_SEARCH_RADIUS)
 			if wall != null and wall.entity_id != target.entity_id:
 				_blocked_attack_time[unit.entity_id] = 0.0
+				_clear_attack_route(unit)
 				unit.order_attack(wall.entity_id)
 				return
 	else:
@@ -3866,6 +4925,150 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 	if unit.is_attack_ready():
 		unit.start_attack_cooldown()
 		_apply_damage_to_entity(target, unit.get_attack_damage(), unit)
+
+
+func _clear_attack_route(unit: SkirmishUnitEntity) -> void:
+	_attack_route_targets.erase(unit.entity_id)
+	if unit.has_move_via():
+		unit.set_move_via([] as Array[Vector3])
+
+
+## Plans (and throttles) a deterministic route toward the target approach
+## point so attackers walk around natural obstacles / buildings instead of
+## pushing against them forever. Enemy walls keep the auto-switch behavior.
+func _ensure_attack_route(unit: SkirmishUnitEntity, target: Node3D, reach: float) -> void:
+	var target_pos: Vector3 = target.global_position
+	var state: Dictionary = _attack_route_targets.get(unit.entity_id, {}) as Dictionary
+	var same_target: bool = (
+		int(state.get("target_id", 0)) == target.entity_id
+		and int(state.get("version", -1)) == _route_blocker_version
+	)
+	var last_pos: Variant = state.get("target_pos")
+	if (
+		same_target and last_pos is Vector3
+		and (last_pos as Vector3).distance_to(target_pos) > 0.7
+	):
+		same_target = false
+	if same_target and unit.has_move_via():
+		return
+	if same_target and _world_sim_time < float(state.get("next_plan_time", 0.0)):
+		return
+	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var approach: Vector2 = _attack_approach_point(unit, target, reach)
+	var resolved: Vector3 = resolve_reachable_destination(
+		from2, approach, UNIT_BODY_RADIUS, &"land"
+	)
+	var route: Dictionary = _find_unit_route(
+		from2, Vector2(resolved.x, resolved.z), UNIT_BODY_RADIUS, &"land"
+	)
+	var raw_waypoints: Variant = route.get("waypoints", null)
+	var typed: Array[Vector3] = []
+	if raw_waypoints is Array:
+		for point: Variant in (raw_waypoints as Array):
+			typed.append(point as Vector3)
+	if not typed.is_empty():
+		unit.set_move_via(typed)
+	_attack_route_targets[unit.entity_id] = {
+		"target_id": target.entity_id,
+		"version": _route_blocker_version,
+		"target_pos": target_pos,
+		"next_plan_time": _world_sim_time + 0.4,
+	}
+
+
+## Reachable point outside a blocking target's footprint on the side facing
+## [param unit] (keeps interaction reach working for buildings/walls).
+func _attack_approach_point(unit: SkirmishUnitEntity, target: Node3D, reach: float) -> Vector2:
+	var center := Vector2(target.global_position.x, target.global_position.z)
+	if not (target is BuildingEntity):
+		return center
+	var building: BuildingEntity = target as BuildingEntity
+	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var obb: Dictionary = get_building_obb(building)
+	var stand_off: float = UNIT_BODY_RADIUS + 0.2
+	if FootprintCollision.point_in_obb(obb, from2, 0.0):
+		return FootprintCollision.push_point_out(obb, from2, stand_off)
+	# Closest point on the rotated/axis-aligned footprint, then step outward
+	# away from the building so the approach hugs the true square OBB edge.
+	var closest: Vector2 = FootprintCollision.closest_point(obb, from2)
+	var away: Vector2 = from2 - closest
+	if away.length_squared() <= 0.0001:
+		away = from2 - center
+		if away.length_squared() <= 0.0001:
+			away = Vector2.RIGHT
+	var candidate: Vector2 = closest + away.normalized() * stand_off
+	# Keep the stand-off inside interaction reach when the unit has one.
+	var blocking_radius: float = maxf(building.get_footprint_half_extents().x, building.get_footprint_half_extents().y)
+	var max_offset: float = maxf(reach - 0.1, blocking_radius + 0.05)
+	if candidate.distance_to(center) > max_offset:
+		var dir_out: Vector2 = candidate - center
+		if dir_out.length_squared() <= 0.0001:
+			dir_out = away
+		candidate = center + dir_out.normalized() * max_offset
+	return candidate
+
+
+## True when an alive enemy movement-blocking wall/building lies across the
+## straight segment from [param unit] to [param target] (excluding the target).
+func _enemy_wall_blocks_attack_line(unit: SkirmishUnitEntity, target: Node3D) -> bool:
+	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var to2 := Vector2(target.global_position.x, target.global_position.z)
+	if from2.distance_squared_to(to2) <= 0.0001:
+		return false
+	var target_building_id: int = -1
+	if target is BuildingEntity:
+		target_building_id = (target as BuildingEntity).entity_id
+	for entity: Node3D in _entities.values():
+		if not (entity is BuildingEntity):
+			continue
+		var building: BuildingEntity = entity as BuildingEntity
+		if building.entity_id == target_building_id:
+			continue
+		if not building.is_alive() or not building.is_constructed():
+			continue
+		if not is_hostile(unit.owner_player_id, building.owner_player_id):
+			continue
+		if building.definition == null or not building.definition.blocks_movement:
+			continue
+		if not SiegeRules.blocks_movement(
+			building.definition, building.get_health(), building.get_max_health()
+		):
+			continue
+		if FootprintCollision.segment_intersects(get_building_obb(building), from2, to2, UNIT_BODY_RADIUS):
+			return true
+	return false
+
+
+func _segment_hits_aabb(
+	from2: Vector2, to2: Vector2,
+	min_x: float, max_x: float, min_z: float, max_z: float
+) -> bool:
+	var delta: Vector2 = to2 - from2
+	var t_min: float = 0.0
+	var t_max: float = 1.0
+	if absf(delta.x) <= 0.00001:
+		if from2.x < min_x or from2.x > max_x:
+			return false
+	else:
+		var tx1: float = (min_x - from2.x) / delta.x
+		var tx2: float = (max_x - from2.x) / delta.x
+		t_min = maxf(t_min, minf(tx1, tx2))
+		t_max = minf(t_max, maxf(tx1, tx2))
+		if t_min > t_max:
+			return false
+	if absf(delta.y) <= 0.00001:
+		if from2.y < min_z or from2.y > max_z:
+			return false
+	else:
+		var tz1: float = (min_z - from2.y) / delta.y
+		var tz2: float = (max_z - from2.y) / delta.y
+		t_min = maxf(t_min, minf(tz1, tz2))
+		t_max = minf(t_max, maxf(tz1, tz2))
+		if t_min > t_max:
+			return false
+	if t_max < 0.0 or t_min > 1.0:
+		return false
+	return t_min > 0.02 or t_max > 0.05
 
 
 ## Nearest alive, completed enemy wall (blocks_movement) within [param max_distance].
@@ -3880,7 +5083,15 @@ func _find_blocking_enemy_wall(unit: SkirmishUnitEntity, max_distance: float) ->
 			continue
 		if not is_hostile(unit.owner_player_id, building.owner_player_id):
 			continue
-		if building.definition == null or not building.definition.blocks_movement:
+		if building.definition == null:
+			continue
+		if not SiegeRules.blocks_movement(building.definition, building.get_health(), building.get_max_health()):
+			continue
+		# Non-siege units cannot hurt stone+ walls/gates, so never auto-switch.
+		if (
+			SiegeRules.requires_siege_attacker(building.definition)
+			and (unit.definition == null or not SiegeRules.is_siege_attacker(unit.definition))
+		):
 			continue
 		var distance: float = _planar_distance_xz(unit.global_position, building.global_position)
 		if distance <= best_distance:
@@ -3889,15 +5100,41 @@ func _find_blocking_enemy_wall(unit: SkirmishUnitEntity, max_distance: float) ->
 	return best
 
 
+## Applies combat damage through DamageMatrix × CounterRules (+ SiegeRules for
+## fortified/wall targets). Emits [signal combat_hit_resolved] with the full
+## breakdown, wall-breach feedback and optional morale shocks.
 func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = null) -> void:
 	if target == null or not is_instance_valid(target) or amount <= 0.0:
 		return
-	var final_amount: float = amount
+	if target is BuildingEntity:
+		var defending_building: BuildingEntity = target as BuildingEntity
+		if defending_building.definition != null and SiegeRules.requires_siege_attacker(defending_building.definition):
+			var incoming_def: Variant = null
+			if source is SkirmishUnitEntity:
+				incoming_def = (source as SkirmishUnitEntity).definition
+			elif source is BuildingEntity:
+				incoming_def = (source as BuildingEntity).definition
+			if not SiegeRules.is_siege_attacker(incoming_def):
+				if source is SkirmishUnitEntity:
+					_emit_feedback((source as SkirmishUnitEntity).owner_player_id, SIEGE_REQUIRED_MESSAGE, true)
+				return
+	var attacker_def: Variant = null
+	var attacker_id: int = 0
+	var attacker_owner: int = 0
 	if source is SkirmishUnitEntity:
+		var attacker_unit: SkirmishUnitEntity = source as SkirmishUnitEntity
+		attacker_def = attacker_unit.definition
+		attacker_id = attacker_unit.entity_id
+		attacker_owner = attacker_unit.owner_player_id
+	elif source is BuildingEntity:
+		var attacker_building: BuildingEntity = source as BuildingEntity
+		attacker_def = attacker_building.definition
+		attacker_id = attacker_building.entity_id
+		attacker_owner = attacker_building.owner_player_id
+	var final_amount: float = amount
+	if source is SkirmishUnitEntity and attacker_def is UnitDefinition:
 		# Nation melee/ranged damage multipliers scale outgoing unit damage.
-		var attacker: SkirmishUnitEntity = source as SkirmishUnitEntity
-		if attacker.definition != null:
-			final_amount *= get_nation_unit_damage_multiplier(attacker.owner_player_id, attacker.definition)
+		final_amount *= get_nation_unit_damage_multiplier(attacker_owner, attacker_def as UnitDefinition)
 	if target is SkirmishUnitEntity and source is SkirmishUnitEntity:
 		var target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
 		var source_unit: SkirmishUnitEntity = source as SkirmishUnitEntity
@@ -3907,21 +5144,781 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 			and source_unit.definition.damage_multiplier_vs_naval > 1.0
 		):
 			final_amount *= source_unit.definition.damage_multiplier_vs_naval
+	var target_def: Variant = null
+	var target_id: int = 0
+	var target_kind: StringName = &"entity"
+	if target is SkirmishUnitEntity:
+		var typed_target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
+		target_def = typed_target_unit.definition
+		target_id = typed_target_unit.entity_id
+		target_kind = &"unit"
+	elif target is BuildingEntity:
+		var typed_target_building: BuildingEntity = target as BuildingEntity
+		target_def = typed_target_building.definition
+		target_id = typed_target_building.entity_id
+		target_kind = &"building"
+	elif target is ResourceNodeEntity:
+		target_id = (target as ResourceNodeEntity).entity_id
+		target_kind = &"animal"
+	var context: Dictionary = {"attacker_id": attacker_id, "target_id": target_id}
+	if _combat_resolver.is_morale_enabled() and attacker_id > 0 and attacker_def is UnitDefinition:
+		var morale_multiplier: float = _combat_resolver.get_damage_multiplier(attacker_id)
+		if is_finite(morale_multiplier) and morale_multiplier > 0.0 and not is_equal_approx(morale_multiplier, 1.0):
+			context["bonus_multiplier"] = morale_multiplier
+	var resolution: Dictionary = _combat_resolver.resolve_damage(attacker_def, target_def, final_amount, context)
+	var applied_amount: float = float(resolution.get("damage", 0.0))
+	if applied_amount <= 0.0 or not is_finite(applied_amount):
+		return
 	if target is ResourceNodeEntity:
 		# Living game animals take combat damage; the killing hit turns them
 		# into a harvestable carcass and stops their attackers.
 		var animal: ResourceNodeEntity = target as ResourceNodeEntity
-		if source is Node3D and animal.resource_kind == &"sheep":
-			animal.note_threat((source as Node3D).global_position)
-		if animal.apply_damage(final_amount):
+		if source is Node3D and animal.is_live_animal():
+			animal.note_threat((source as Node3D).global_position, attacker_id)
+		var killed: bool = animal.apply_damage(applied_amount)
+		_emit_combat_hit(resolution, applied_amount, attacker_def, target_def, attacker_id, target_id, target_kind, 0, not killed)
+		if killed:
 			var killer_player_id: int = 0
 			if source is SkirmishUnitEntity:
 				killer_player_id = (source as SkirmishUnitEntity).owner_player_id
 			handle_game_killed(animal, true, killer_player_id)
 		return
 	var state: UnitState = target.call("get_state") as UnitState
-	if state != null:
-		state.apply_damage(final_amount)
+	if state == null:
+		return
+	var target_owner: int = int(target.get("owner_player_id"))
+	var health_before: float = state.get_current_health()
+	var max_health: float = state.get_max_health()
+	if _combat_resolver.is_morale_enabled():
+		if attacker_id > 0:
+			_combat_resolver.mark_in_combat(attacker_id)
+		if target_kind == &"unit":
+			_combat_resolver.mark_in_combat(target_id)
+	state.apply_damage(applied_amount)
+	var still_alive: bool = state.is_alive()
+	var health_after: float = state.get_current_health() if still_alive else 0.0
+	_emit_combat_hit(resolution, applied_amount, attacker_def, target_def, attacker_id, target_id, target_kind, target_owner, still_alive)
+	if target_kind == &"building":
+		_update_wall_breach_state(target as BuildingEntity, attacker_def)
+	if (
+		_combat_resolver.is_morale_enabled() and target_kind == &"unit"
+		and still_alive and health_before > health_after
+	):
+		var shock: float = _combat_resolver.compute_damage_shock(health_before, health_after, max_health)
+		if not is_zero_approx(shock):
+			_apply_morale_delta_and_emit(target_id, shock, &"damage")
+
+
+func _emit_combat_hit(
+	resolution: Dictionary,
+	applied_damage: float,
+	attacker_def: Variant,
+	target_def: Variant,
+	attacker_id: int,
+	target_id: int,
+	target_kind: StringName,
+	target_owner: int,
+	target_alive: bool
+) -> void:
+	var payload: Dictionary = DamageMatrix.to_hit_payload(resolution)
+	payload["attacker_id"] = attacker_id
+	payload["target_id"] = target_id
+	payload["damage"] = applied_damage
+	payload["raw_damage"] = float(resolution.get("raw_damage", 0.0))
+	payload["total_multiplier"] = float(resolution.get("total_multiplier", 1.0))
+	payload["bonus_multiplier"] = float(resolution.get("bonus_multiplier", 1.0))
+	payload["wall_multiplier"] = float(resolution.get("wall_multiplier", 1.0))
+	payload["siege_keyword"] = StringName(resolution.get("siege_keyword", &"none"))
+	payload["target_kind"] = target_kind
+	payload["target_owner_player_id"] = target_owner
+	payload["target_alive"] = target_alive
+	payload["attacker_def_id"] = CounterRules.get_definition_id(attacker_def)
+	payload["target_def_id"] = CounterRules.get_definition_id(target_def)
+	combat_hit_resolved.emit(payload)
+	EventBus.publish(&"combat_hit", payload)
+
+
+# --- Combat tactics helpers (P1-01) -----------------------------------------
+
+## True when (x, z) lies inside any authored ford disc.
+func is_ford_at(x: float, z: float) -> bool:
+	return AmphibiousRules.is_ford_position(get_map_definition(), x, z)
+
+
+func _is_unit_in_ford(unit: SkirmishUnitEntity) -> bool:
+	if unit == null or unit.definition == null or unit.definition.is_naval():
+		return false
+	return is_ford_at(unit.global_position.x, unit.global_position.z)
+
+
+## Owner's fallback rally point while routed (Town Center, else first building,
+## else the player's spawn position).
+func _get_retreat_point_for(player_id: int) -> Vector3:
+	var fallback: BuildingEntity = null
+	for building: BuildingEntity in get_buildings(player_id):
+		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
+			continue
+		if building.definition != null and building.definition.building_id == &"building.town_center":
+			return building.global_position
+		if fallback == null:
+			fallback = building
+	if fallback != null:
+		return fallback.global_position
+	if _map == null:
+		return Vector3.INF
+	return _spawn_position_for_player(player_id)
+
+
+func _tick_routed_unit(unit: SkirmishUnitEntity, delta: float) -> void:
+	var retreat: Vector3 = _get_retreat_point_for(unit.owner_player_id)
+	if not is_finite(retreat.x) or not is_finite(retreat.z):
+		unit.order_stop()
+		return
+	if _planar_distance_xz(unit.global_position, retreat) <= ARRIVAL_DISTANCE:
+		unit.order_stop()
+		return
+	if unit.get_task() != SkirmishUnitEntity.TASK_MOVE or unit.get_move_target().distance_squared_to(retreat) > 0.01:
+		unit.order_move(retreat)
+	var speed: float = _combat_resolver.get_move_speed_multiplier(unit.entity_id)
+	unit.advance_towards(retreat, ARRIVAL_DISTANCE, delta * speed)
+	snap_unit_to_ground(unit)
+
+
+func _on_unit_routed(unit_id: int) -> void:
+	var unit: SkirmishUnitEntity = get_unit_by_id(unit_id)
+	if unit == null or not unit.is_alive():
+		return
+	_clear_auto_attack(unit_id)
+	unit.order_stop()
+
+
+func _on_unit_recovered(unit_id: int) -> void:
+	var unit: SkirmishUnitEntity = get_unit_by_id(unit_id)
+	if unit == null or not unit.is_alive():
+		return
+	if unit.get_task() != SkirmishUnitEntity.TASK_MOVE:
+		return
+	var retreat: Vector3 = _get_retreat_point_for(unit.owner_player_id)
+	if is_finite(retreat.x) and unit.get_move_target().distance_squared_to(retreat) <= 0.05:
+		unit.order_stop()
+
+
+func _tick_combat_morale(delta: float) -> void:
+	if not _combat_resolver.is_morale_enabled():
+		return
+	var transitions: Array[Dictionary] = _combat_resolver.tick(delta)
+	for transition: Dictionary in transitions:
+		var changed: bool = bool(transition.get("changed", false))
+		var routed: bool = bool(transition.get("became_routed", false))
+		var recovered: bool = bool(transition.get("recovered", false))
+		if not changed and not routed and not recovered:
+			continue
+		var unit_id: int = int(transition.get("unit_id", 0))
+		var unit: SkirmishUnitEntity = get_unit_by_id(unit_id)
+		transition["owner_player_id"] = unit.owner_player_id if unit != null else 0
+		_emit_morale_transition(transition)
+
+
+func _emit_morale_transition(transition: Dictionary) -> void:
+	var payload: Dictionary = transition.duplicate()
+	var unit_id: int = int(payload.get("unit_id", 0))
+	payload["entity_id"] = unit_id
+	payload["morale"] = float(payload.get("morale", MoraleRules.DEFAULT_MORALE))
+	payload["state"] = payload.get("state", MoraleRules.STATE_STEADY)
+	payload["recovered"] = bool(payload.get("recovered", false))
+	unit_morale_changed.emit(payload)
+	EventBus.publish(&"morale_changed", payload)
+	if bool(payload.get("became_routed", false)) or bool(payload.get("recovered", false)):
+		EventBus.publish(&"unit_routed", payload)
+	if bool(payload.get("became_routed", false)):
+		_on_unit_routed(unit_id)
+	elif bool(payload.get("recovered", false)):
+		_on_unit_recovered(unit_id)
+
+
+func _apply_morale_delta_and_emit(unit_id: int, delta: float, reason: StringName) -> Dictionary:
+	if not _combat_resolver.is_morale_enabled():
+		return {"ok": false, "unit_id": unit_id, "reason": &"morale_disabled"}
+	var transition: Dictionary = _combat_resolver.apply_morale_delta(unit_id, delta, reason)
+	if not bool(transition.get("ok", false)):
+		return transition
+	var unit: SkirmishUnitEntity = get_unit_by_id(unit_id)
+	transition["owner_player_id"] = unit.owner_player_id if unit != null else 0
+	_emit_morale_transition(transition)
+	return transition
+
+
+## Applies the table-driven ally/leader loss shock to same-owner units within
+## [constant SkirmishCombatResolver.MORALE_SHOCK_RADIUS] (morale enabled only).
+func _apply_death_morale_shock(
+	owner_player_id: int, world_position: Vector3, dead_entity_id: int, is_hero: bool
+) -> void:
+	if not _combat_resolver.is_morale_enabled():
+		return
+	var delta: float = MoraleRules.get_event_delta(&"leader_died" if is_hero else &"ally_died")
+	if is_zero_approx(delta):
+		return
+	var ally_ids: Array[int] = []
+	for raw_id: Variant in _entities.keys():
+		var entity: Node3D = _entities[raw_id] as Node3D
+		if entity is SkirmishUnitEntity:
+			ally_ids.append(int(raw_id))
+	ally_ids.sort()
+	for ally_id: int in ally_ids:
+		var ally: SkirmishUnitEntity = get_unit_by_id(ally_id)
+		if ally == null or ally.entity_id == dead_entity_id or not ally.is_alive():
+			continue
+		if ally.owner_player_id != owner_player_id:
+			continue
+		if _planar_distance_xz(ally.global_position, world_position) > SkirmishCombatResolver.MORALE_SHOCK_RADIUS:
+			continue
+		_apply_morale_delta_and_emit(ally.entity_id, delta, &"death_shock")
+
+
+## Announces and marks the intact -> breached wall transition once per segment.
+func _update_wall_breach_state(building: BuildingEntity, attacker_def: Variant = null) -> void:
+	if building == null or not is_instance_valid(building):
+		return
+	if _entities.get(building.entity_id) != building or not building.is_alive():
+		return
+	var definition: BuildingDefinition = building.definition
+	if definition == null or not definition.blocks_movement:
+		return
+	if _wall_breach_states.has(building.entity_id):
+		return
+	var breach: Dictionary = SiegeRules.get_breach_state(definition, building.get_health(), building.get_max_health())
+	if not bool(breach.get("is_breached", false)):
+		return
+	_wall_breach_states[building.entity_id] = true
+	_invalidate_routes()
+	building.set_meta(&"wall_breached", true)
+	building.set_meta(&"wall_breach_visual", &"breached")
+	if building.has_method("get_damage_visual"):
+		var visual: Variant = building.call("get_damage_visual")
+		if visual != null and visual.has_method("advance"):
+			visual.call("advance", 0.0)
+	var payload: Dictionary = breach.duplicate()
+	payload["entity_id"] = building.entity_id
+	payload["owner_player_id"] = building.owner_player_id
+	payload["building_id"] = definition.building_id
+	payload["position"] = building.global_position
+	payload["health"] = building.get_health()
+	payload["max_health"] = building.get_max_health()
+	payload["siege_keyword"] = SiegeRules.get_siege_keyword(attacker_def)
+	payload["attacker_def_id"] = CounterRules.get_definition_id(attacker_def)
+	wall_breached.emit(payload)
+	EventBus.publish(&"wall_breached", payload)
+	_emit_feedback(building.owner_player_id, "%s breached!" % building.get_display_name(), true)
+	for hostile_id: int in get_hostile_player_ids(building.owner_player_id):
+		_emit_feedback(hostile_id, "Enemy %s breached!" % building.get_display_name(), false)
+
+
+# --- Counter hints (P1-01, read-only for AI/UI) ----------------------------
+
+## Resolves a definition, content id or entity id for [CounterRules] helpers.
+func _resolve_counter_subject(subject: Variant) -> Variant:
+	if subject is StringName or subject is String:
+		var content_id: StringName = StringName(subject)
+		var unit_definition: UnitDefinition = get_unit_definition(content_id)
+		if unit_definition != null:
+			return unit_definition
+		var building_definition: BuildingDefinition = get_building_definition(content_id)
+		if building_definition != null:
+			return building_definition
+		return subject
+	if subject is int or subject is float:
+		var entity: Node3D = get_entity_by_id(int(subject))
+		if entity == null:
+			return subject
+		var entity_definition: Variant = entity.get("definition")
+		return entity_definition if entity_definition != null else subject
+	return subject
+
+
+## Read-only counter advice for one attacker/target pair using [CounterRules].
+## Accepts definition resources, content ids (`&"unit.archer"`) or entity ids.
+func get_counter_hint(
+	attacker_def: Variant, target_def: Variant, context: Dictionary = {}
+) -> Dictionary:
+	return CounterRules.get_counter_hint(
+		_resolve_counter_subject(attacker_def),
+		_resolve_counter_subject(target_def),
+		context
+	)
+
+
+## Counter advice for two live world entities (ids default into the payload).
+func get_counter_hint_for_entities(
+	attacker_entity_id: int, target_entity_id: int, context: Dictionary = {}
+) -> Dictionary:
+	var attacker: Node3D = get_entity_by_id(attacker_entity_id)
+	var target: Node3D = get_entity_by_id(target_entity_id)
+	if attacker == null or target == null:
+		return {
+			"attacker_id": attacker_entity_id,
+			"target_id": target_entity_id,
+			"attacker_def_id": &"",
+			"target_def_id": &"",
+			"multiplier": 1.0,
+			"matrix_multiplier": 1.0,
+			"tag_multiplier": 1.0,
+			"advantage": &"even",
+			"matched_tags": [] as Array[StringName],
+			"damage_type": DamageMatrix.DEFAULT_DAMAGE_TYPE,
+			"armor_type": DamageMatrix.DEFAULT_ARMOR_TYPE,
+			"text": "",
+		}
+	var typed_context: Dictionary = context.duplicate()
+	if not typed_context.has("attacker_id"):
+		typed_context["attacker_id"] = attacker_entity_id
+	if not typed_context.has("target_id"):
+		typed_context["target_id"] = target_entity_id
+	return CounterRules.get_counter_hint(
+		attacker.get("definition"), target.get("definition"), typed_context
+	)
+
+
+## Candidate attacker definitions ranked against [param target_def] by
+## combined DamageMatrix × CounterRules multiplier (descending, id tie-break).
+## Empty [param candidate_defs] ranks the whole unit registry deterministically.
+func get_counter_hints_for_target(
+	target_def: Variant, candidate_defs: Array = [], context: Dictionary = {}
+) -> Array[Dictionary]:
+	var resolved_target: Variant = _resolve_counter_subject(target_def)
+	var candidates: Array = candidate_defs
+	if candidates.is_empty():
+		var registry_defs: Array[UnitDefinition] = []
+		for raw_id: Variant in _unit_definitions.keys():
+			var definition: UnitDefinition = _unit_definitions[raw_id] as UnitDefinition
+			if definition != null:
+				registry_defs.append(definition)
+		registry_defs.sort_custom(func(a: UnitDefinition, b: UnitDefinition) -> bool:
+			return String(CounterRules.get_definition_id(a)) < String(CounterRules.get_definition_id(b))
+		)
+		for definition: UnitDefinition in registry_defs:
+			candidates.append(definition)
+	return CounterRules.get_counter_units(resolved_target, candidates, context)
+
+
+## Alias for AI/HUD callers asking for counter advice against a target type/id.
+func get_counter_advice_for_target(
+	target_type: Variant, candidate_defs: Array = [], context: Dictionary = {}
+) -> Array[Dictionary]:
+	return get_counter_hints_for_target(target_type, candidate_defs, context)
+
+
+# --- Amphibious landings & transport (P1-01) --------------------------------
+
+## Nearest alive dock (any owner) whose interaction radius covers [param position].
+func _find_landing_dock_near(position: Vector3) -> BuildingEntity:
+	if not position.is_finite():
+		return null
+	var best: BuildingEntity = null
+	var best_distance: float = AmphibiousRules.DEFAULT_DOCK_INTERACTION_RADIUS + 0.0001
+	for entity: Node3D in _entities.values():
+		if not (entity is BuildingEntity):
+			continue
+		var building: BuildingEntity = entity as BuildingEntity
+		if not building.is_alive() or building.definition == null:
+			continue
+		if building.definition.building_id != &"building.dock":
+			continue
+		var distance: float = _planar_distance_xz(position, building.global_position)
+		if distance < best_distance or (
+			is_equal_approx(distance, best_distance) and best != null and building.entity_id < best.entity_id
+		):
+			best_distance = distance
+			best = building
+	return best
+
+
+func _landing_override(context: Dictionary, key: String) -> Variant:
+	if context.has(key):
+		return context[key]
+	var key_name: StringName = StringName(key)
+	if context.has(key_name):
+		return context[key_name]
+	return null
+
+
+## Validates a ship-to-shore/dock/ford landing through [AmphibiousRules].
+## Rejects open water, blocked footprints, invalid docks and distant points.
+func validate_ship_landing(
+	ship_entity_id: int, target_position: Vector3, context: Dictionary = {}
+) -> Dictionary:
+	var ship: SkirmishUnitEntity = get_unit_by_id(ship_entity_id)
+	if ship == null or not ship.is_alive() or ship.definition == null or not ship.is_naval():
+		return {
+			"ok": false,
+			"reason": &"invalid_ship",
+			"kind": AmphibiousRules.KIND_NONE,
+			"distance": 0.0,
+			"max_distance": AmphibiousRules.DEFAULT_MAX_LANDING_DISTANCE,
+			"ship_id": ship_entity_id,
+			"position": target_position,
+		}
+	var landing_context: Dictionary = {}
+	if target_position.is_finite():
+		landing_context["target_is_water"] = is_water_position(target_position.x, target_position.z)
+		landing_context["landing_blocked"] = (
+			not get_bounds().has_point(Vector2(target_position.x, target_position.z))
+			or is_position_blocked_by_wall(target_position.x, target_position.z, UNIT_BODY_RADIUS)
+			or is_position_blocked_by_building(target_position.x, target_position.z, UNIT_BODY_RADIUS)
+			or is_position_blocked_by_natural_obstacle(
+				target_position.x, target_position.z, UNIT_BODY_RADIUS
+			)
+		)
+		landing_context["is_ford"] = is_ford_at(target_position.x, target_position.z)
+	else:
+		landing_context["target_is_water"] = false
+		landing_context["landing_blocked"] = true
+		landing_context["is_ford"] = false
+	var dock: BuildingEntity = _find_landing_dock_near(target_position)
+	landing_context["near_dock"] = dock != null
+	if dock != null:
+		landing_context["dock_alive"] = dock.is_alive()
+		landing_context["dock_constructed"] = dock.is_constructed()
+		landing_context["dock_owned"] = dock.owner_player_id == ship.owner_player_id
+		landing_context["max_distance"] = AmphibiousRules.DEFAULT_DOCK_INTERACTION_RADIUS
+	else:
+		landing_context["max_distance"] = AmphibiousRules.DEFAULT_MAX_LANDING_DISTANCE
+	var override_keys: Array[String] = [
+		"max_distance", "dock_radius", "near_dock", "dock_alive", "dock_constructed",
+		"dock_owned", "is_ford", "target_is_water", "landing_blocked",
+	]
+	for key: String in override_keys:
+		var override_value: Variant = _landing_override(context, key)
+		if override_value != null:
+			landing_context[key] = override_value
+	var result: Dictionary = AmphibiousRules.validate_landing(
+		ship.global_position, target_position, landing_context
+	)
+	result["ship_id"] = ship_entity_id
+	result["position"] = target_position
+	return result
+
+
+## Picks the nearest valid shore, dock or ford landing point for [param ship_entity_id].
+func get_ship_landing_target(ship_entity_id: int, context: Dictionary = {}) -> Dictionary:
+	var ship: SkirmishUnitEntity = get_unit_by_id(ship_entity_id)
+	if ship == null or not ship.is_alive() or ship.definition == null or not ship.is_naval():
+		return {
+			"ok": false,
+			"reason": &"invalid_ship",
+			"kind": AmphibiousRules.KIND_NONE,
+			"position": Vector3.ZERO,
+			"distance": 0.0,
+			"ship_id": ship_entity_id,
+		}
+	var resolved_context: Dictionary = context.duplicate()
+	var raw_max: Variant = _landing_override(context, "max_distance")
+	var max_distance: float = AmphibiousRules.DEFAULT_MAX_LANDING_DISTANCE
+	if (raw_max is float or raw_max is int) and is_finite(float(raw_max)) and float(raw_max) > 0.0:
+		max_distance = float(raw_max)
+	else:
+		resolved_context["max_distance"] = max_distance
+	var ship_position: Vector3 = ship.global_position
+	var candidates: Array = []
+	var map_definition: MapDefinition = get_map_definition()
+	if map_definition != null:
+		for ford: Vector2 in map_definition.ford_points:
+			var ford_position := Vector3(
+				ford.x, _ground_height_at(ford.x, ford.y), ford.y
+			)
+			if _planar_distance_xz(ship_position, ford_position) > max_distance + 0.0001:
+				continue
+			candidates.append({"position": ford_position, "kind": AmphibiousRules.KIND_FORD})
+	for building: BuildingEntity in get_buildings(ship.owner_player_id):
+		if building == null or building.definition == null or not building.is_constructed():
+			continue
+		if building.definition.building_id != &"building.dock":
+			continue
+		if _planar_distance_xz(ship_position, building.global_position) > max_distance + 0.0001:
+			continue
+		candidates.append({"position": building.global_position, "kind": AmphibiousRules.KIND_DOCK})
+	var ring_radius: float = 0.45
+	while ring_radius <= max_distance + 0.0001:
+		for step: int in range(16):
+			var angle: float = TAU * float(step) / 16.0
+			var x: float = ship_position.x + cos(angle) * ring_radius
+			var z: float = ship_position.z + sin(angle) * ring_radius
+			if not get_bounds().has_point(Vector2(x, z)):
+				continue
+			var ground: Vector3 = Vector3(x, _ground_height_at(x, z), z)
+			var is_ford: bool = is_ford_at(x, z)
+			var water: bool = is_water_position(x, z)
+			var blocked: bool = (
+				is_position_blocked_by_wall(x, z, UNIT_BODY_RADIUS)
+				or is_position_blocked_by_building(x, z, UNIT_BODY_RADIUS)
+				or is_position_blocked_by_natural_obstacle(x, z, UNIT_BODY_RADIUS)
+			)
+			candidates.append({
+				"position": ground,
+				"kind": AmphibiousRules.KIND_FORD if is_ford else AmphibiousRules.KIND_SHORE,
+				"is_water": water,
+				"blocked": blocked,
+			})
+		ring_radius += 0.45
+	var result: Dictionary = AmphibiousRules.get_landing_target(
+		ship_position, candidates, resolved_context
+	)
+	result["ship_id"] = ship_entity_id
+	return result
+
+
+## Embarked passengers on [param ship_entity_id] (copy, empty when none).
+func get_ship_cargo(ship_entity_id: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var raw_cargo: Variant = _ship_passengers.get(ship_entity_id, [])
+	if not (raw_cargo is Array):
+		return result
+	for raw_entry: Variant in (raw_cargo as Array):
+		if raw_entry is Dictionary:
+			result.append((raw_entry as Dictionary).duplicate(true))
+	return result
+
+
+func get_ship_passenger_count(ship_entity_id: int) -> int:
+	var raw_cargo: Variant = _ship_passengers.get(ship_entity_id, [])
+	return (raw_cargo as Array).size() if raw_cargo is Array else 0
+
+
+## Embarked owned land unit boards an own ship within dock interaction range.
+## The unit leaves the battlefield as a saved passenger until disembarked.
+func request_embark_unit(
+	player_id: int, ship_entity_id: int, unit_entity_id: int
+) -> bool:
+	if not _is_match_live():
+		return false
+	var ship: SkirmishUnitEntity = get_unit_by_id(ship_entity_id)
+	if ship == null or not ship.is_alive() or ship.owner_player_id != player_id:
+		_emit_feedback(player_id, "Select an own ship to embark units.", true)
+		return false
+	if ship.definition == null or not ship.definition.is_naval():
+		_emit_feedback(player_id, "Only ships can transport land units.", true)
+		return false
+	var unit: SkirmishUnitEntity = get_unit_by_id(unit_entity_id)
+	if unit == null or not unit.is_alive() or unit.owner_player_id != player_id:
+		_emit_feedback(player_id, "Select an own land unit to embark.", true)
+		return false
+	if unit.definition == null or unit.definition.is_naval() or unit.has_meta(&"is_hero"):
+		_emit_feedback(player_id, "That unit cannot embark on a ship.", true)
+		return false
+	if get_ship_passenger_count(ship_entity_id) >= SHIP_TRANSPORT_CAPACITY:
+		_emit_feedback(player_id, "That ship is already full.", true)
+		return false
+	if _planar_distance_xz(unit.global_position, ship.global_position) > (
+		AmphibiousRules.DEFAULT_DOCK_INTERACTION_RADIUS + 0.0001
+	):
+		_emit_feedback(player_id, "Unit is too far from the ship to embark.", true)
+		return false
+	var passengers: Array = _ship_passengers.get(ship_entity_id, []) as Array
+	if not _ship_passengers.has(ship_entity_id):
+		passengers = []
+	passengers.append({
+		"unit_id": unit.definition.unit_id,
+		"health": unit.get_health(),
+		"owner_player_id": player_id,
+	})
+	_ship_passengers[ship_entity_id] = passengers
+	_cancel_conversion_for_order(unit)
+	_clear_auto_attack(unit.entity_id)
+	_clear_attackers_of(unit.entity_id)
+	_drop_carried_sheep(unit)
+	_blocked_attack_time.erase(unit.entity_id)
+	_wall_chain_queues.erase(unit.entity_id)
+	_combat_resolver.remove_unit(unit.entity_id)
+	unit.set_selected(false)
+	_entities.erase(unit.entity_id)
+	entity_removed.emit(unit.entity_id)
+	_emit_population_changed(player_id)
+	unit.queue_free()
+	_emit_feedback(player_id, "%s embarked." % ship.get_display_name(), false)
+	return true
+
+
+## Lands the next embarked passenger (or the ship itself when empty) at a
+## validated shore/dock/ford target. Emits [signal amphibious_landing] and the
+## EventBus `amphibious_landing` topic with kind, position and passenger info.
+func request_ship_landing(
+	player_id: int, ship_entity_id: int, target_position: Vector3
+) -> Dictionary:
+	if not _is_match_live():
+		return {"ok": false, "reason": &"match_over", "kind": AmphibiousRules.KIND_NONE}
+	var ship: SkirmishUnitEntity = get_unit_by_id(ship_entity_id)
+	if ship == null or not ship.is_alive() or ship.owner_player_id != player_id:
+		_emit_feedback(player_id, "Select an own ship to land.", true)
+		return {
+			"ok": false, "reason": &"invalid_ship", "kind": AmphibiousRules.KIND_NONE,
+			"ship_id": ship_entity_id, "position": target_position,
+		}
+	var validation: Dictionary = validate_ship_landing(ship_entity_id, target_position)
+	if not bool(validation.get("ok", false)):
+		_emit_feedback(player_id, "Cannot land there.", true)
+		return validation
+	var landing_x: float = target_position.x
+	var landing_z: float = target_position.z
+	var ground_position := Vector3(
+		landing_x, _ground_height_at(landing_x, landing_z), landing_z
+	)
+	var payload: Dictionary = validation.duplicate()
+	payload["ok"] = true
+	payload["reason"] = AmphibiousRules.REASON_OK
+	payload["ship_id"] = ship_entity_id
+	payload["owner_player_id"] = player_id
+	payload["position"] = ground_position
+	payload["entity_id"] = 0
+	payload["unit_id"] = &""
+	var passengers: Array = _ship_passengers.get(ship_entity_id, []) as Array
+	if not passengers.is_empty():
+		var passenger: Dictionary = passengers.pop_front() as Dictionary
+		if passengers.is_empty():
+			_ship_passengers.erase(ship_entity_id)
+		else:
+			_ship_passengers[ship_entity_id] = passengers
+		var passenger_unit_id: StringName = StringName(
+			str(passenger.get("unit_id", &""))
+		)
+		var spawned: SkirmishUnitEntity = _spawn_unit(player_id, passenger_unit_id, ground_position)
+		if spawned != null:
+			spawned.global_position = ground_position
+			snap_unit_to_ground(spawned)
+			var saved_health: float = float(passenger.get("health", spawned.get_health()))
+			if is_finite(saved_health) and saved_health > 0.0 and saved_health < spawned.get_max_health():
+				spawned.get_state().apply_damage(spawned.get_max_health() - saved_health)
+			payload["entity_id"] = spawned.entity_id
+			payload["unit_id"] = passenger_unit_id
+			payload["health"] = spawned.get_health()
+			_emit_feedback(player_id, "%s landed." % spawned.get_display_name(), false)
+	payload["passenger_count"] = get_ship_passenger_count(ship_entity_id)
+	amphibious_landing.emit(payload)
+	EventBus.publish(&"amphibious_landing", payload)
+	return payload
+
+
+## Current wall breach summary for [param building_entity_id] (safe empty-ish
+## view for unknown ids). Non-walls report `is_wall=false`, `is_breached=false`.
+func get_wall_breach_state(building_entity_id: int) -> Dictionary:
+	var building: BuildingEntity = get_building_by_id(building_entity_id)
+	if building == null or building.definition == null:
+		return {
+			"entity_id": building_entity_id,
+			"is_wall": false,
+			"is_fortified": false,
+			"health_ratio": 0.0,
+			"breach_ratio": SiegeRules.BREACH_THRESHOLD_RATIO,
+			"breach_threshold": 0.0,
+			"is_breached": false,
+			"blocks_movement": false,
+			"breach_emitted": false,
+			"building_id": &"",
+			"owner_player_id": 0,
+		}
+	var state: Dictionary = SiegeRules.get_breach_state(
+		building.definition, building.get_health(), building.get_max_health()
+	)
+	state["entity_id"] = building_entity_id
+	state["breach_emitted"] = _wall_breach_states.has(building_entity_id)
+	state["building_id"] = building.definition.building_id
+	state["owner_player_id"] = building.owner_player_id
+	state["health"] = building.get_health()
+	state["max_health"] = building.get_max_health()
+	return state
+
+
+func is_wall_breached(building_entity_id: int) -> bool:
+	return bool(get_wall_breach_state(building_entity_id).get("is_breached", false))
+
+
+## True when a wild animal may stand at (x, z): inside the playable bounds and
+## clear of water, mountains, natural obstacles, walls/gates and blocking
+## building footprints (reuses the cached unit blocker query; no full scans).
+func _is_wild_animal_position_walkable(x: float, z: float) -> bool:
+	if not is_finite(x) or not is_finite(z):
+		return false
+	if not get_bounds().grow(-0.25).has_point(Vector2(x, z)):
+		return false
+	return not is_position_blocked_for_unit(x, z, 0.35, &"land")
+
+
+## Senses nearby living land units for every deer and propagates a *fresh*
+## startle (new proximity contact or damage since the previous tick) to herd
+## neighbours inside [constant DeerBehavior.HERD_RADIUS] with the same threat
+## position. Only fresh startles form a wave, so settled deer are never
+## re-panicked by still-fleeing neighbours (no herd ping-pong). Deterministic
+## entity-id order; O(deer * herd) only on ticks with a startle.
+func _startle_deer_herds(nodes: Array[ResourceNodeEntity], units: Array) -> void:
+	var deer_nodes: Array[ResourceNodeEntity] = []
+	var live_ids: Dictionary = {}
+	for node: ResourceNodeEntity in nodes:
+		if (
+			is_instance_valid(node) and node.resource_kind == &"deer"
+			and node.get_stage() == ResourceNodeEntity.STAGE_ALIVE and node.is_alive()
+		):
+			deer_nodes.append(node)
+			live_ids[node.entity_id] = true
+	for stale_id: Variant in _deer_distressed_last.keys():
+		if not live_ids.has(stale_id):
+			_deer_distressed_last.erase(stale_id)
+	if deer_nodes.is_empty():
+		return
+	deer_nodes.sort_custom(func(a: ResourceNodeEntity, b: ResourceNodeEntity) -> bool:
+		return a.entity_id < b.entity_id)
+	var threats: Dictionary = {}
+	for deer: ResourceNodeEntity in deer_nodes:
+		var deer_pos: Vector3 = deer.global_position
+		var was_distressed: bool = bool(_deer_distressed_last.get(deer.entity_id, false))
+		var now_distressed: bool = deer.is_wild_distressed()
+		if now_distressed:
+			if not was_distressed:
+				threats[deer.entity_id] = deer.get_behavior_threat_position()
+			continue
+		var best_pos: Vector3 = Vector3.ZERO
+		var found: bool = false
+		var best_distance: float = DeerBehavior.ALERT_RADIUS + 0.0001
+		for raw_unit: Variant in units:
+			if not (raw_unit is SkirmishUnitEntity):
+				continue
+			var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
+			if not unit.is_alive() or unit.is_naval():
+				continue
+			var unit_pos: Vector3 = unit.global_position
+			var distance: float = Vector2(
+				unit_pos.x - deer_pos.x, unit_pos.z - deer_pos.z
+			).length()
+			if distance <= best_distance:
+				best_distance = distance
+				best_pos = unit_pos
+				found = true
+		if found:
+			threats[deer.entity_id] = best_pos
+	if threats.is_empty():
+		for deer: ResourceNodeEntity in deer_nodes:
+			_deer_distressed_last[deer.entity_id] = deer.is_wild_distressed()
+		return
+	# Propagate one hop at a time to nearby deer (herd startle closure).
+	var changed: bool = true
+	while changed:
+		changed = false
+		for deer: ResourceNodeEntity in deer_nodes:
+			if threats.has(deer.entity_id):
+				continue
+			for other: ResourceNodeEntity in deer_nodes:
+				if not threats.has(other.entity_id):
+					continue
+				var other_pos: Vector3 = other.global_position
+				var deer_pos: Vector3 = deer.global_position
+				var distance: float = Vector2(
+					other_pos.x - deer_pos.x, other_pos.z - deer_pos.z
+				).length()
+				if distance <= DeerBehavior.HERD_RADIUS:
+					threats[deer.entity_id] = threats[other.entity_id] as Vector3
+					changed = true
+					break
+	for deer: ResourceNodeEntity in deer_nodes:
+		if threats.has(deer.entity_id):
+			deer.sense_threat(threats[deer.entity_id] as Vector3, 0)
+		_deer_distressed_last[deer.entity_id] = deer.is_wild_distressed()
 
 
 ## Deterministic resource-node behavior tick (sheep wander, deer flee, boar
@@ -3941,8 +5938,11 @@ func _tick_resource_nodes(delta: float) -> void:
 	var map_context: Dictionary = {
 		"bounds": get_bounds(),
 		"is_dry": Callable(self, "_is_resource_position_dry"),
+		"walkable": Callable(self, "_is_wild_animal_position_walkable"),
 		"ground_height": Callable(self, "_ground_height_at"),
+		"plan_route": Callable(self, "plan_land_route"),
 	}
+	_startle_deer_herds(nodes, units)
 	for node: ResourceNodeEntity in nodes:
 		if not is_instance_valid(node):
 			continue
@@ -3961,6 +5961,7 @@ func _tick_resource_nodes(delta: float) -> void:
 ## active nation (with hysteresis; carried sheep stay with the carrier's side).
 func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 	_sync_carried_livestock_nodes(units)
+	_tick_livestock_movement(delta, nodes)
 	_livestock_tick_accum += maxf(delta, 0.0)
 	if _livestock_tick_accum + 0.000001 < LivestockRules.OWNERSHIP_TICK_INTERVAL:
 		return
@@ -3985,6 +5986,9 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 			continue
 		if sheep.has_method("is_sheep_distressed") and sheep.is_sheep_distressed():
 			continue
+		if sheep.has_livestock_move_target():
+			# Player-driven sheep keep their owner until the drive order ends.
+			continue
 		if player_ids.is_empty():
 			continue
 		var distances: Dictionary = {}
@@ -3997,6 +6001,71 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 		var chosen: int = LivestockRules.choose_owner(sheep.get_owner_player_id(), distances)
 		if chosen != sheep.get_owner_player_id():
 			_apply_livestock_owner(sheep, chosen)
+
+
+## Steps every player-driven sheep, applies separation between moving sheep and
+## clears orders on arrival or after a short fully-blocked stall. O(sheep with
+## active orders); no-op when nobody is driving livestock.
+func _tick_livestock_movement(delta: float, nodes: Array) -> void:
+	var moving: Array[ResourceNodeEntity] = []
+	var walkable := func(x: float, z: float) -> bool:
+		return (
+			_is_resource_position_dry(x, z)
+			and not is_position_blocked_by_natural_obstacle(x, z, 0.3)
+		)
+	var ground: Callable = Callable(self, "_ground_height_at")
+	for raw_node: Variant in nodes:
+		if not (raw_node is ResourceNodeEntity):
+			continue
+		var sheep: ResourceNodeEntity = raw_node as ResourceNodeEntity
+		if not is_instance_valid(sheep) or not sheep.has_livestock_move_target():
+			continue
+		var before: Vector3 = sheep.global_position
+		var arrived: bool = sheep.advance_livestock_move(
+			delta, LivestockRules.MOVE_SPEED, walkable, ground
+		)
+		if arrived:
+			_livestock_stall_time.erase(sheep.entity_id)
+			sheep.clear_livestock_move_target()
+			var landed: Vector3 = _clamp_to_bounds(sheep.global_position, RESOURCE_BOUNDS_INSET)
+			landed.y = _ground_height_at(landed.x, landed.z)
+			sheep.global_position = landed
+			sheep.set_home_position(landed)
+			continue
+		if before.distance_squared_to(sheep.global_position) <= 0.000001:
+			var stall: float = float(_livestock_stall_time.get(sheep.entity_id, 0.0)) + maxf(delta, 0.0)
+			_livestock_stall_time[sheep.entity_id] = stall
+			if stall >= 0.75:
+				_livestock_stall_time.erase(sheep.entity_id)
+				sheep.clear_livestock_move_target()
+				sheep.set_home_position(sheep.global_position)
+				continue
+		else:
+			_livestock_stall_time.erase(sheep.entity_id)
+		moving.append(sheep)
+	# Simple pairwise separation keeps driven sheep from stacking on one spot.
+	for first_index: int in range(moving.size()):
+		var first: ResourceNodeEntity = moving[first_index]
+		for second_index: int in range(first_index + 1, moving.size()):
+			var second: ResourceNodeEntity = moving[second_index]
+			var delta_x: float = second.global_position.x - first.global_position.x
+			var delta_z: float = second.global_position.z - first.global_position.z
+			var distance: float = sqrt(delta_x * delta_x + delta_z * delta_z)
+			if distance >= LivestockRules.MOVE_SEPARATION:
+				continue
+			var push_dir := Vector2(1.0, 0.0)
+			if distance > 0.0001:
+				push_dir = Vector2(delta_x / distance, delta_z / distance)
+			var overlap: float = (LivestockRules.MOVE_SEPARATION - distance) * 0.5
+			for direction_sign: float in [-1.0, 1.0]:
+				var target_sheep: ResourceNodeEntity = first if direction_sign < 0.0 else second
+				var candidate_x: float = target_sheep.global_position.x + push_dir.x * overlap * direction_sign
+				var candidate_z: float = target_sheep.global_position.z + push_dir.y * overlap * direction_sign
+				if not bool(walkable.call(candidate_x, candidate_z)):
+					continue
+				target_sheep.global_position = Vector3(
+					candidate_x, _ground_height_at(candidate_x, candidate_z), candidate_z
+				)
 
 
 ## Sorted ids of every active player (multi-player safe: uses Agent M's
@@ -4268,7 +6337,11 @@ func _drop_all_carried_sheep() -> void:
 func _is_resource_position_dry(x: float, z: float) -> bool:
 	if is_water_position(x, z, 0.05):
 		return false
-	return not is_position_blocked_by_wall(x, z, 0.3)
+	if _is_mountain_blocked(x, z, 0.0):
+		return false
+	if is_position_blocked_by_wall(x, z, 0.3):
+		return false
+	return not is_position_blocked_by_building(x, z, 0.3)
 
 
 func is_naval_unit(unit: Node3D) -> bool:
@@ -4301,7 +6374,7 @@ func _tick_towers(delta: float) -> void:
 		if target == null:
 			continue
 		_tower_cooldowns[building.entity_id] = definition.attack_interval
-		_apply_damage_to_entity(target, building.get_attack_damage())
+		_apply_damage_to_entity(target, building.get_attack_damage(), building)
 		if not _is_match_live():
 			return
 
@@ -4339,35 +6412,277 @@ func _find_nearest_hostile_unit(player_id: int, from: Vector3, max_range: float)
 
 # --- Internal hooks used by worker service and runtime entities -------------
 
-## Returns true when a unit body of [param radius] centred at (x, z) overlaps
-## an alive, completed building with [member BuildingDefinition.blocks_movement]
-## (own and enemy walls both block; unfinished wall sites do not).
+## True when a unit body of [param radius] centred at (x, z) overlaps a solid
+## wall or gate OBB (own and enemy walls both block; open gates let everyone
+## pass; unfinished and breached walls do not block). Ordinary buildings are
+## handled by is_position_blocked_by_building.
 func is_position_blocked_by_wall(x: float, z: float, radius: float = UNIT_BODY_RADIUS) -> bool:
-	for entity: Node3D in _entities.values():
-		if not (entity is BuildingEntity):
+	_ensure_building_blocker_caches()
+	return _blocked_by_building_list(_wall_blocker_cache, x, z, radius)
+
+
+## True when a unit body overlaps a completed solid ordinary land building
+## footprint (Town Center, house, barracks, camps, towers, ...; exact OBB incl.
+## yaw). Dock/Shipyard, Fields and unfinished construction sites are excluded.
+func is_position_blocked_by_building(
+	x: float, z: float, radius: float = UNIT_BODY_RADIUS
+) -> bool:
+	_ensure_building_blocker_caches()
+	return _blocked_by_building_list(_building_blocker_cache, x, z, radius)
+
+
+func _blocked_by_building_list(
+	buildings: Array[BuildingEntity], x: float, z: float, radius: float
+) -> bool:
+	if not is_finite(x) or not is_finite(z):
+		return true
+	var point := Vector2(x, z)
+	var safe_radius: float = maxf(radius, 0.0)
+	for building: BuildingEntity in buildings:
+		if not is_instance_valid(building):
 			continue
-		var building: BuildingEntity = entity as BuildingEntity
-		if not building.is_alive() or not building.is_constructed():
-			continue
-		if building.definition == null or not building.definition.blocks_movement:
-			continue
-		var half: Vector2 = building.definition.footprint * 0.5
-		if (
-			absf(x - building.global_position.x) <= half.x + radius
-			and absf(z - building.global_position.z) <= half.y + radius
-		):
+		var obb: Dictionary = get_building_obb(building)
+		if safe_radius <= 0.0:
+			if FootprintCollision.point_in_obb(obb, point, 0.0):
+				return true
+		elif FootprintCollision.circle_overlap(obb, point, safe_radius):
 			return true
 	return false
 
 
+func _ensure_building_blocker_caches() -> void:
+	if _wall_blocker_cache_version != _route_blocker_version:
+		_rebuild_wall_blocker_cache()
+
+
+## Rebuilds both blocker caches from the live entity list (lazy; versioned).
+func _rebuild_wall_blocker_cache() -> void:
+	_wall_blocker_cache.clear()
+	_building_blocker_cache.clear()
+	_wall_blocker_cache_version = _route_blocker_version
+	for entity: Node3D in _entities.values():
+		if not (entity is BuildingEntity):
+			continue
+		var building: BuildingEntity = entity as BuildingEntity
+		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
+			continue
+		var definition: BuildingDefinition = building.definition
+		if definition == null:
+			continue
+		if definition.blocks_movement:
+			# Open gates let every unit pass, including enemies; closed/opening/
+			# closing gates block everyone. Breached walls/gates never block.
+			if definition.is_gate and is_gate_open(building.entity_id):
+				continue
+			if not SiegeRules.blocks_movement(
+				definition, building.get_health(), building.get_max_health()
+			):
+				continue
+			_wall_blocker_cache.append(building)
+		elif _definition_blocks_land_units(definition):
+			_building_blocker_cache.append(building)
+
+
 ## Unified movement blocker for [param domain]: land units are blocked by
-## walls and water; ships are blocked by everything that is not lake water.
+## walls, natural obstacles (trees/rocks/bushes/wood piles) and water; ships
+## are blocked by everything that is not navigable water (lake, pond or ocean;
+## fish shoals never block).
 func is_position_blocked_for_unit(
 	x: float, z: float, radius: float = UNIT_BODY_RADIUS, domain: StringName = &"land"
 ) -> bool:
 	if domain == &"naval":
 		return not is_naval_water_position(x, z, SHIP_WATER_MARGIN)
-	return is_position_blocked_by_wall(x, z, radius) or is_water_position(x, z, -0.25)
+	return (
+		is_position_blocked_by_wall(x, z, radius)
+		or is_position_blocked_by_building(x, z, radius)
+		or is_water_position(x, z, -0.25)
+		or is_position_blocked_by_natural_obstacle(x, z, radius)
+		or _is_mountain_blocked(x, z, radius)
+	)
+
+
+## True when (x, z) falls inside a mountain core expanded by [param radius].
+func _is_mountain_blocked(x: float, z: float, radius: float = 0.0) -> bool:
+	var definition: MapDefinition = get_map_definition()
+	if definition == null:
+		return false
+	return TerrainShape.is_terrain_blocked(definition, x, z, -maxf(radius, 0.0))
+
+
+# --- Natural obstacle spatial grid ------------------------------------------
+
+func _clear_natural_obstacle_grid() -> void:
+	_natural_obstacle_grid.clear()
+	_natural_obstacle_cells.clear()
+
+
+## Inserts, updates or removes [param node] in the spatial obstacle grid based
+## on its current stage/carried state. O(1) per node; called only on spawn,
+## stage change and removal, never per movement step.
+func _sync_natural_obstacle_node(node: ResourceNodeEntity) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	_invalidate_routes()
+	var node_id: int = node.entity_id
+	if _natural_obstacle_cells.has(node_id):
+		var old_cell: Vector2i = _natural_obstacle_cells[node_id] as Vector2i
+		var old_bucket: Array = _natural_obstacle_grid.get(old_cell, []) as Array
+		old_bucket.erase(node_id)
+		if old_bucket.is_empty():
+			_natural_obstacle_grid.erase(old_cell)
+		_natural_obstacle_cells.erase(node_id)
+	if not node.blocks_land_movement():
+		return
+	var cell: Vector2i = NaturalObstacleRules.cell_for(node.global_position.x, node.global_position.z)
+	var bucket: Array = _natural_obstacle_grid.get(cell, []) as Array
+	if not _natural_obstacle_grid.has(cell):
+		_natural_obstacle_grid[cell] = bucket
+	bucket.append(node_id)
+	_natural_obstacle_cells[node_id] = cell
+
+
+func _remove_natural_obstacle_node(node: ResourceNodeEntity) -> void:
+	if node == null:
+		return
+	var node_id: int = node.entity_id
+	if not _natural_obstacle_cells.has(node_id):
+		return
+	_invalidate_routes()
+	var old_cell: Vector2i = _natural_obstacle_cells[node_id] as Vector2i
+	var bucket: Array = _natural_obstacle_grid.get(old_cell, []) as Array
+	bucket.erase(node_id)
+	if bucket.is_empty():
+		_natural_obstacle_grid.erase(old_cell)
+	_natural_obstacle_cells.erase(node_id)
+
+
+## True when a land-unit circle of [param radius] centred at (x, z) overlaps a
+## static natural obstacle. Uses the spatial grid and only touches the cells
+## within radius + max obstacle radius (typically 1-4 buckets), never a full scan.
+func is_position_blocked_by_natural_obstacle(
+	x: float, z: float, radius: float = UNIT_BODY_RADIUS
+) -> bool:
+	if _natural_obstacle_grid.is_empty():
+		return false
+	var safe_radius: float = maxf(radius, 0.0)
+	var cells: Rect2i = NaturalObstacleRules.cell_range_for(x, z, safe_radius)
+	for cell_y: int in range(cells.position.y, cells.end.y):
+		for cell_x: int in range(cells.position.x, cells.end.x):
+			var bucket: Variant = _natural_obstacle_grid.get(Vector2i(cell_x, cell_y))
+			if bucket == null:
+				continue
+			for raw_id: Variant in bucket as Array:
+				var node_id: int = int(raw_id)
+				var entity: Node3D = _entities.get(node_id) as Node3D
+				if entity == null or not is_instance_valid(entity) or not (entity is ResourceNodeEntity):
+					continue
+				var node: ResourceNodeEntity = entity as ResourceNodeEntity
+				if not node.blocks_land_movement():
+					continue
+				var obstacle_radius: float = node.get_blocking_radius()
+				if obstacle_radius <= 0.0:
+					continue
+				if NaturalObstacleRules.circle_overlaps(
+					x, z, safe_radius, node.global_position.x, node.global_position.z, obstacle_radius
+				):
+					return true
+	return false
+
+
+## Number of obstacle nodes currently registered in the spatial grid.
+func get_natural_obstacle_count() -> int:
+	return _natural_obstacle_cells.size()
+
+
+## Number of occupied spatial grid buckets (used by performance tests).
+func get_natural_obstacle_cell_count() -> int:
+	return _natural_obstacle_grid.size()
+
+
+## Resolves [param desired_xz] to the nearest reachable point for a body of
+## [param unit_radius] in [param domain]. Inside water/wall/building/natural
+## obstacle/mountain/outside bounds is clamped by deterministic ring search
+## (0.4 m steps) and, if still blocked, the planner's nearest passable cell.
+## [param from_xz] is the request origin (kept for API completeness/telemetry).
+func resolve_reachable_destination(
+	from_xz: Vector2,
+	desired_xz: Vector2,
+	unit_radius: float = UNIT_BODY_RADIUS,
+	domain: StringName = &"land"
+) -> Vector3:
+	var radius: float = maxf(unit_radius, 0.0)
+	var desired: Vector2 = _clamp_xz_to_bounds(desired_xz, MOVE_BOUNDS_INSET)
+	if _is_reachable_point(desired.x, desired.y, radius, domain):
+		return Vector3(desired.x, 0.0, desired.y)
+	for ring_index: int in range(1, 25):
+		var ring_radius: float = float(ring_index) * 0.4
+		var steps: int = 12
+		for step: int in range(steps):
+			var angle: float = TAU * float(step) / float(steps)
+			var candidate := Vector2(
+				desired.x + cos(angle) * ring_radius,
+				desired.y + sin(angle) * ring_radius
+			)
+			if not _is_reachable_point(candidate.x, candidate.y, radius, domain):
+				continue
+			return Vector3(candidate.x, 0.0, candidate.y)
+	# Bounded grid fallback: nearest passable cell center to the desired point.
+	if get_bounds().size.x > 0.0:
+		var planner: RoutePlanner = _get_route_planner(radius, domain)
+		var cell: Vector2i = planner.nearest_passable_cell(
+			planner.world_to_cell(desired), 48
+		)
+		if cell.x >= 0:
+			var cell_point: Vector2 = planner.cell_to_world(cell)
+			if _is_reachable_point(cell_point.x, cell_point.y, radius, domain):
+				return Vector3(cell_point.x, 0.0, cell_point.y)
+	return Vector3(desired.x, 0.0, desired.y)
+
+
+func _clamp_xz_to_bounds(point: Vector2, inset: float) -> Vector2:
+	var bounds: Rect2 = get_bounds()
+	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		return point
+	var safe_inset: float = clampf(inset, 0.0, minf(bounds.size.x, bounds.size.y) * 0.45)
+	return Vector2(
+		clampf(point.x, bounds.position.x + safe_inset, bounds.end.x - safe_inset),
+		clampf(point.y, bounds.position.y + safe_inset, bounds.end.y - safe_inset)
+	)
+
+
+func _is_reachable_point(x: float, z: float, radius: float, domain: StringName) -> bool:
+	var bounds: Rect2 = get_bounds()
+	if bounds.size.x > 0.0 and bounds.size.y > 0.0:
+		var safe_inset: float = clampf(
+			MOVE_BOUNDS_INSET, 0.0, minf(bounds.size.x, bounds.size.y) * 0.45
+		)
+		if (
+			x < bounds.position.x + safe_inset - 0.001
+			or x > bounds.end.x - safe_inset + 0.001
+			or z < bounds.position.y + safe_inset - 0.001
+			or z > bounds.end.y - safe_inset + 0.001
+		):
+			return false
+	return not is_position_blocked_for_unit(x, z, radius, domain)
+
+
+## Legacy land-only entry point; delegates to resolve_reachable_destination.
+func resolve_land_move_destination(target: Vector3, radius: float = UNIT_BODY_RADIUS) -> Vector3:
+	var desired := Vector2(target.x, target.z)
+	var resolved: Vector3 = resolve_reachable_destination(
+		desired, desired, radius, &"land"
+	)
+	return Vector3(resolved.x, target.y, resolved.z)
+
+
+func _is_land_destination_blocked(x: float, z: float, radius: float) -> bool:
+	return (
+		is_position_blocked_by_wall(x, z, radius)
+		or is_position_blocked_by_building(x, z, radius)
+		or is_position_blocked_by_natural_obstacle(x, z, radius)
+		or is_water_position(x, z, -0.25)
+		or _is_mountain_blocked(x, z, radius)
+	)
 
 
 func snap_unit_to_ground(unit: SkirmishUnitEntity) -> void:
@@ -4389,6 +6704,151 @@ func deposit_resource(player_id: int, kind: StringName, amount: int) -> void:
 	inventory.add(kind, amount)
 
 
+## Banks a genuine worker gather/field/fish delivery and records it in the
+## player's cumulative match gather totals. Raw [method deposit_resource]
+## grants stay untracked (test/admin stocking).
+func deposit_gathered_resource(player_id: int, kind: StringName, amount: int) -> void:
+	if amount <= 0:
+		return
+	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+	if inventory == null:
+		return
+	inventory.add(kind, amount)
+	_record_resources_gathered(player_id, kind, amount)
+
+
+## True when [param building] is an alive, completed Market or Bazaar. Trader
+## Workers may only deposit cargo at these buildings (ownership is checked by
+## the caller/drop-off resolver).
+func can_trader_deliver_to(building: BuildingEntity) -> bool:
+	if building == null or not is_instance_valid(building):
+		return false
+	if not building.is_alive() or not building.is_constructed() or building.definition == null:
+		return false
+	return TRADER_DROPOFF_BUILDING_IDS.has(building.definition.building_id)
+
+
+## Entity ids of [param player_id]'s alive completed Markets/Bazaars, in
+## deterministic entity order. Used by trader UI/diagnostics and tests.
+func get_trader_dropoff_ids(player_id: int) -> Array[int]:
+	var ids: Array[int] = []
+	for building: BuildingEntity in get_buildings(player_id):
+		if can_trader_deliver_to(building):
+			ids.append(building.entity_id)
+	ids.sort()
+	return ids
+
+
+## Emits the missing-Market/Bazaar hint for [param player_id], throttled per
+## player to at most once per [constant TRADER_DROPOFF_FEEDBACK_INTERVAL_SECONDS].
+func notify_trader_missing_dropoff(player_id: int, worker_id: int = 0) -> void:
+	var now: float = _world_sim_time
+	var last: float = float(_trader_dropoff_feedback_times.get(player_id, -INF))
+	if last > -INF and now - last < TRADER_DROPOFF_FEEDBACK_INTERVAL_SECONDS:
+		return
+	_trader_dropoff_feedback_times[player_id] = now
+	_emit_feedback(player_id, TRADER_MISSING_DROPOFF_MESSAGE, true)
+
+
+## Authoritative Trader deposit at a completed own Market/Bazaar. Deposits the
+## worker's carried cargo atomically and clears it on success.
+## Conversion rule: for wood/stone/food N, gold_base = floor(N * 0.5),
+## resource_kept = N - gold_base (odd unit stays resource) and
+## gold_added = max(0, roundi(gold_base * trader.trade_bonus_multiplier)).
+## Gold cargo is banked 1:1 as gold_amount (no conversion and no trade bonus;
+## resource_amount is 0 so resource_amount + gold_amount is the total banked).
+## Nation/passive gold-income multipliers are NOT applied to this deposit.
+## Returns {ok, reason, resource_kind, resource_amount, gold_amount}.
+func deposit_trader_cargo(worker: SkirmishUnitEntity, building: BuildingEntity) -> Dictionary:
+	var rejected: Dictionary = {
+		"ok": false, "reason": &"trader_requires_market",
+		"resource_kind": &"", "resource_amount": 0, "gold_amount": 0,
+	}
+	if (
+		worker == null or not is_instance_valid(worker) or not worker.is_alive()
+		or not worker.is_worker() or not worker.is_trader_worker()
+	):
+		rejected["reason"] = &"not_trader"
+		return rejected
+	if (
+		building == null or not is_instance_valid(building) or not building.is_alive()
+		or not building.is_constructed() or building.owner_player_id != worker.owner_player_id
+		or not can_trader_deliver_to(building)
+	):
+		return rejected
+	var kind: StringName = worker.get_carried_kind()
+	var amount: int = worker.get_carried_amount()
+	if amount <= 0 or kind == &"":
+		rejected["reason"] = &"nothing_carried"
+		return rejected
+	if building.definition == null or not building.definition.accepts_dropoff(kind):
+		rejected["reason"] = &"incompatible_cargo"
+		return rejected
+	var inventory: ResourceInventory = _economies.get(worker.owner_player_id) as ResourceInventory
+	if inventory == null:
+		rejected["reason"] = &"no_economy"
+		return rejected
+	var kept_kind: StringName = kind
+	var kept_amount: int = 0
+	var gold_added: int = 0
+	if kind == ResourceInventory.GOLD:
+		# Gold cargo stays gold 1:1: it is reported entirely as gold_amount so
+		# resource_amount + gold_amount always equals the total banked value.
+		kept_amount = 0
+		gold_added = amount
+		inventory.add(ResourceInventory.GOLD, gold_added)
+		_record_resources_gathered(worker.owner_player_id, ResourceInventory.GOLD, gold_added)
+	else:
+		var gold_base: int = int(floor(float(amount) * 0.5))
+		kept_amount = amount - gold_base
+		var trade_bonus: float = 1.0
+		var spec: WorkerSpecializationDefinition = worker.get_specialization_definition()
+		if spec != null:
+			trade_bonus = SkirmishTechBonuses.get_trade_bonus_multiplier(spec)
+		gold_added = maxi(0, roundi(float(gold_base) * trade_bonus))
+		if kept_amount > 0:
+			inventory.add(kept_kind, kept_amount)
+			_record_resources_gathered(worker.owner_player_id, kept_kind, kept_amount)
+		if gold_added > 0:
+			inventory.add(ResourceInventory.GOLD, gold_added)
+			_record_resources_gathered(worker.owner_player_id, ResourceInventory.GOLD, gold_added)
+	if gold_added > 0:
+		gold_changed.emit(worker.owner_player_id, inventory.get_amount(ResourceInventory.GOLD))
+	worker.clear_carried()
+	var building_name: String = building.get_display_name()
+	if kind == ResourceInventory.GOLD:
+		_emit_feedback(
+			worker.owner_player_id,
+			"Trader delivered %d gold at the %s." % [gold_added, building_name],
+			false
+		)
+	elif gold_added > 0:
+		_emit_feedback(
+			worker.owner_player_id,
+			"Trader delivered %d %s and %d gold at the %s." % [
+				kept_amount, _resource_kind_label(kept_kind), gold_added, building_name,
+			],
+			false
+		)
+	else:
+		_emit_feedback(
+			worker.owner_player_id,
+			"Trader delivered %d %s at the %s." % [
+				kept_amount, _resource_kind_label(kept_kind), building_name,
+			],
+			false
+		)
+	trader_cargo_deposited.emit(
+		worker.owner_player_id, worker.entity_id, building.entity_id,
+		kept_kind, kept_amount, gold_added
+	)
+	return {
+		"ok": true, "reason": &"",
+		"resource_kind": kept_kind, "resource_amount": kept_amount,
+		"gold_amount": gold_added,
+	}
+
+
 func handle_resource_node_depleted(node: ResourceNodeEntity, player_id: int = 0) -> void:
 	if node == null or not is_instance_valid(node):
 		return
@@ -4401,6 +6861,7 @@ func handle_resource_node_depleted(node: ResourceNodeEntity, player_id: int = 0)
 	if node.can_regrow() and node.begin_regrow():
 		# Berry bushes survive picking: the entity stays and regrows later.
 		node.set_selected(false)
+		_sync_natural_obstacle_node(node)
 		var bush_pos: Vector3 = _ground_position(node.global_position)
 		berry_bush_depleted.emit(node.entity_id, bush_pos)
 		EventBus.publish(&"berry_bush_depleted", {
@@ -4411,6 +6872,7 @@ func handle_resource_node_depleted(node: ResourceNodeEntity, player_id: int = 0)
 			_emit_feedback(player_id, HarvestState.BERRY_DEPLETED_FEEDBACK, false)
 		return
 	node.set_selected(false)
+	_remove_natural_obstacle_node(node)
 	_entities.erase(node.entity_id)
 	entity_removed.emit(node.entity_id)
 	node.queue_free()
@@ -4420,6 +6882,37 @@ func handle_resource_node_depleted(node: ResourceNodeEntity, player_id: int = 0)
 ## tree, spawns a Log Pile at the same ground position carrying the species
 ## wood yield, and retargets every gatherer/deliverer of the tree to the pile.
 ## Returns the spawned log pile (null when the node is not a registered tree).
+## Pushes every land unit overlapping a newly created circular natural
+## obstacle to the nearest point outside its blocking radius + body radius.
+func _push_units_out_of_obstacle(x: float, z: float, obstacle_radius: float) -> void:
+	if obstacle_radius <= 0.0:
+		return
+	var minimum: float = obstacle_radius + UNIT_BODY_RADIUS + 0.05
+	var minimum_sq: float = minimum * minimum
+	for entity: Node3D in _entities.values():
+		if not (entity is SkirmishUnitEntity):
+			continue
+		var unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+		if not unit.is_alive() or unit.is_naval():
+			continue
+		var dx: float = unit.global_position.x - x
+		var dz: float = unit.global_position.z - z
+		var distance_sq: float = dx * dx + dz * dz
+		if distance_sq >= minimum_sq:
+			continue
+		var distance: float = sqrt(distance_sq)
+		var dir_x: float = 1.0
+		var dir_z: float = 0.0
+		if distance > 0.0001:
+			dir_x = dx / distance
+			dir_z = dz / distance
+		var pushed := Vector3(x + dir_x * minimum, unit.global_position.y, z + dir_z * minimum)
+		pushed = _clamp_to_bounds(pushed, MOVE_BOUNDS_INSET)
+		unit.global_position = Vector3(pushed.x, _ground_height_at(pushed.x, pushed.z), pushed.z)
+		var cleared: Array[Vector3] = []
+		unit.set_move_via(cleared)
+
+
 func handle_tree_felled(node: ResourceNodeEntity) -> ResourceNodeEntity:
 	if node == null or not is_instance_valid(node):
 		return null
@@ -4432,12 +6925,18 @@ func handle_tree_felled(node: ResourceNodeEntity) -> ResourceNodeEntity:
 	_last_felled_variant = variant
 	tree_felled.emit(tree_id, ground_pos, variant)
 	node.set_selected(false)
+	_remove_natural_obstacle_node(node)
 	_entities.erase(tree_id)
 	entity_removed.emit(tree_id)
 	node.queue_free()
 	var log_pile: ResourceNodeEntity = null
 	if wood_amount > 0:
 		log_pile = _spawn_resource_node(&"logs", wood_amount, Vector2(ground_pos.x, ground_pos.z), variant)
+		# The falling tree becomes a wider log pile; never leave its chopper
+		# standing inside the new blocking footprint (1x1 tree -> logs radius).
+		_push_units_out_of_obstacle(
+			ground_pos.x, ground_pos.z, log_pile.get_blocking_radius() if log_pile != null else 0.0
+		)
 		for entity: Node3D in _entities.values():
 			if entity is SkirmishUnitEntity:
 				var unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
@@ -4490,11 +6989,21 @@ func handle_game_killed(node: ResourceNodeEntity, by_combat: bool, killer_player
 
 
 ## Emits harvest_strike for chop/slaughter/hunt strike batches (FX/audio hook).
-func report_harvest_strikes(node: ResourceNodeEntity, strikes: int) -> void:
+func report_harvest_strikes(
+	node: ResourceNodeEntity,
+	strikes: int,
+	source_position: Vector3 = Vector3.INF,
+	source_entity_id: int = 0
+) -> void:
 	if node == null or not is_instance_valid(node) or strikes <= 0:
 		return
 	if _entities.get(node.entity_id) != node:
 		return
+	if (
+		node.is_live_animal() and node.is_wild() and is_finite(source_position.x)
+		and is_finite(source_position.z)
+	):
+		node.note_threat(source_position, source_entity_id)
 	var strike_kind: StringName = HarvestState.get_strike_kind_for_kind(node.resource_kind)
 	if strike_kind == &"":
 		return
@@ -4517,6 +7026,7 @@ func report_harvest_strikes(node: ResourceNodeEntity, strikes: int) -> void:
 func _on_berry_bush_regrown(node: ResourceNodeEntity) -> void:
 	if node == null or not is_instance_valid(node) or _entities.get(node.entity_id) != node:
 		return
+	_sync_natural_obstacle_node(node)
 	var ground_pos: Vector3 = _ground_position(node.global_position)
 	berry_bush_regrown.emit(node.entity_id, ground_pos)
 	EventBus.publish(&"berry_bush_regrown", {
@@ -4569,6 +7079,7 @@ func handle_field_depleted(building: BuildingEntity, _player_id: int) -> void:
 func handle_building_completed(building: BuildingEntity) -> void:
 	if building == null or not is_instance_valid(building) or not building.is_alive():
 		return
+	_invalidate_routes()
 	var chain_builders: Array[SkirmishUnitEntity] = _collect_builders_of(building.entity_id)
 	_clear_builders_of(building.entity_id)
 	_push_units_out_of_completed_wall(building)
@@ -4589,9 +7100,13 @@ func handle_building_completed(building: BuildingEntity) -> void:
 func _on_unit_died(unit: SkirmishUnitEntity) -> void:
 	if unit == null or _entities.get(unit.entity_id) != unit:
 		return
+	var death_owner_id: int = unit.owner_player_id
+	var death_position: Vector3 = unit.global_position
 	_clear_auto_attack(unit.entity_id)
 	_blocked_attack_time.erase(unit.entity_id)
 	_wall_chain_queues.erase(unit.entity_id)
+	_ship_passengers.erase(unit.entity_id)
+	_combat_resolver.remove_unit(unit.entity_id)
 	_drop_carried_sheep(unit)
 	if _conversion_service != null:
 		_conversion_service.notify_unit_removed(unit.entity_id)
@@ -4600,6 +7115,7 @@ func _on_unit_died(unit: SkirmishUnitEntity) -> void:
 	var was_hero: bool = unit.has_meta(&"is_hero")
 	var dead_hero_id: StringName = &""
 	var dead_hero_owner: int = unit.owner_player_id
+	var dead_hero_name: String = unit.get_display_name()
 	if was_hero:
 		var raw_hero_id: Variant = unit.get_meta(&"hero_id", &"")
 		if raw_hero_id is StringName:
@@ -4607,10 +7123,17 @@ func _on_unit_died(unit: SkirmishUnitEntity) -> void:
 		elif raw_hero_id is String:
 			dead_hero_id = StringName(raw_hero_id as String)
 		if is_heroes_enabled():
-			_hero_respawn_timers[dead_hero_owner] = SkirmishHeroRules.HERO_RESPAWN_SECONDS
+			# No free automatic respawn: the hero waits for a paid Town Center recall.
+			_fallen_heroes[dead_hero_owner] = dead_hero_id
+			_emit_feedback(
+				dead_hero_owner,
+				"%s has fallen — recall at the Town Center." % dead_hero_name,
+				false
+			)
 	_entities.erase(unit.entity_id)
 	entity_removed.emit(unit.entity_id)
 	_emit_population_changed(unit.owner_player_id)
+	_apply_death_morale_shock(death_owner_id, death_position, unit.entity_id, was_hero)
 	unit.queue_free()
 	if was_hero and _is_match_live():
 		hero_died.emit(dead_hero_owner, dead_hero_id)
@@ -4622,6 +7145,12 @@ func _on_unit_died(unit: SkirmishUnitEntity) -> void:
 func _on_building_died(building: BuildingEntity) -> void:
 	if building == null or _entities.get(building.entity_id) != building:
 		return
+	var building_owner_id: int = building.owner_player_id
+	var building_position: Vector3 = building.global_position
+	_invalidate_routes()
+	_wall_breach_states.erase(building.entity_id)
+	_gate_states.erase(building.entity_id)
+	_gate_progress.erase(building.entity_id)
 	_clear_attackers_of(building.entity_id)
 	_production_service.clear(building.entity_id)
 	if _rally_points.has(building.entity_id):
@@ -4634,6 +7163,7 @@ func _on_building_died(building: BuildingEntity) -> void:
 	_entities.erase(building.entity_id)
 	entity_removed.emit(building.entity_id)
 	_emit_population_changed(building.owner_player_id)
+	_apply_death_morale_shock(building_owner_id, building_position, building.entity_id, false)
 	var was_town_center: bool = (
 		building.definition != null and building.definition.building_id == &"building.town_center"
 	)
@@ -4661,6 +7191,7 @@ func _consume_worker_for_drill(worker: SkirmishUnitEntity) -> void:
 	# No death event: the Worker leaves the roster alive to become a soldier.
 	_clear_auto_attack(worker.entity_id)
 	_blocked_attack_time.erase(worker.entity_id)
+	_combat_resolver.remove_unit(worker.entity_id)
 	if _conversion_service != null:
 		_conversion_service.notify_unit_removed(worker.entity_id)
 	_clear_attackers_of(worker.entity_id)
@@ -4690,6 +7221,8 @@ func _upgrade_error_message(reason: StringName, target_id: StringName = &"") -> 
 			return _age_locked_message(target_id)
 		&"not_enough_resources":
 			return "Not enough resources to upgrade."
+		&"invalid_option":
+			return "That upgrade is not available for this building."
 	return "Cannot upgrade that building."
 
 
@@ -5014,6 +7547,39 @@ func get_match_result() -> Dictionary:
 	}
 
 
+## Cumulative authoritative resources gathered/banked by [param player_id]
+## this match: worker gathers/field/fish deliveries, passive building/trade
+## income, Trader conversion proceeds and territory income. Starting grants,
+## refunds, carried-cargo returns and raw [method deposit_resource] grants are
+## excluded. Returns a fresh copy; unknown players get zeroed totals.
+func get_match_resources_gathered(player_id: int) -> Dictionary:
+	var stored: Variant = _resources_gathered.get(player_id)
+	if stored is Dictionary:
+		return (stored as Dictionary).duplicate(true)
+	return _zero_gathered_resources()
+
+
+func _zero_gathered_resources() -> Dictionary:
+	var totals: Dictionary = {}
+	for kind: StringName in GATHERED_RESOURCE_KINDS:
+		totals[String(kind)] = 0
+	return totals
+
+
+## Adds one positive authoritative resource credit to [param player_id]'s
+## match totals. Ignores non-positive amounts, unknown players/kinds.
+func _record_resources_gathered(player_id: int, kind: StringName, amount: int) -> void:
+	if amount <= 0 or not is_active_player(player_id):
+		return
+	var key: String = String(kind)
+	if not GATHERED_RESOURCE_KINDS.has(kind):
+		return
+	if not _resources_gathered.has(player_id):
+		_resources_gathered[player_id] = _zero_gathered_resources()
+	var bucket: Dictionary = _resources_gathered[player_id] as Dictionary
+	bucket[key] = int(bucket.get(key, 0)) + amount
+
+
 ## Credits territory income trickle to one player's authoritative inventory.
 func grant_territory_income(player_id: int, income: Dictionary) -> void:
 	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
@@ -5025,6 +7591,7 @@ func grant_territory_income(player_id: int, income: Dictionary) -> void:
 			var amount: int = int(raw_amount)
 			if amount > 0:
 				inventory.add(kind, amount)
+				_record_resources_gathered(player_id, kind, amount)
 
 
 func _on_capture_site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int) -> void:
@@ -5062,6 +7629,7 @@ func _refresh_eliminations_and_victory() -> void:
 		if _player_has_alive_entity(player_id):
 			continue
 		_eliminated_players[player_id] = true
+		_fallen_heroes.erase(player_id)
 		player_eliminated.emit(player_id)
 	var living_teams: Dictionary = {}
 	for player_id: int in _active_player_ids:
@@ -5136,9 +7704,208 @@ func get_hero_unit(player_id: int) -> SkirmishUnitEntity:
 	return get_unit_by_id(best_id) if best_id > 0 else null
 
 
-## Seconds until [param player_id]'s fallen hero respawns (0 when not waiting).
-func get_hero_respawn_remaining(player_id: int) -> float:
-	return maxf(float(_hero_respawn_timers.get(player_id, 0.0)), 0.0)
+## Deprecated: fallen heroes no longer respawn on a free timer. Kept for
+## callers/tests that still query it; always returns 0.0.
+func get_hero_respawn_remaining(_player_id: int) -> float:
+	return 0.0
+
+
+## True only when heroes are enabled, the player is active and not eliminated,
+## and a previously spawned hero is dead awaiting a paid Town Center recall.
+func has_fallen_hero(player_id: int) -> bool:
+	if not is_heroes_enabled() or not is_active_player(player_id):
+		return false
+	if is_player_eliminated(player_id) or not _is_match_live():
+		return false
+	if not _fallen_heroes.has(player_id):
+		return false
+	return get_hero_unit(player_id) == null
+
+
+## Hero id of [param player_id]'s fallen hero (empty when none is fallen).
+func get_fallen_hero_id(player_id: int) -> StringName:
+	if not has_fallen_hero(player_id):
+		return &""
+	var raw_id: Variant = _fallen_heroes.get(player_id, &"")
+	if raw_id is StringName:
+		return raw_id as StringName
+	if raw_id is String:
+		return StringName(raw_id as String)
+	return &""
+
+
+## Resources required to recall [param player_id]'s fallen hero at the Town
+## Center ({"gold": int, "food": int}; positive amounts only, {} without a hero).
+func get_hero_recall_cost(player_id: int) -> Dictionary:
+	var definition: HeroDefinition = get_player_hero_definition(player_id)
+	if definition == null:
+		return {}
+	return definition.get_recall_cost()
+
+
+## Side-effect-free Town Center recall gate. See [method request_recall_hero].
+func can_recall_hero(player_id: int) -> Dictionary:
+	var definition: HeroDefinition = get_player_hero_definition(player_id)
+	var result: Dictionary = {
+		"ok": false,
+		"reason": &"heroes_disabled",
+		"cost": get_hero_recall_cost(player_id),
+		"missing": {},
+		"hero_id": definition.hero_id if definition != null else &"",
+		"hero_name": definition.display_name if definition != null else "",
+		"town_center_id": 0,
+	}
+	if not is_heroes_enabled():
+		return result
+	if not _is_match_live():
+		result["reason"] = &"match_over"
+		return result
+	if not is_active_player(player_id) or is_player_eliminated(player_id):
+		result["reason"] = &"eliminated"
+		return result
+	if get_hero_unit(player_id) != null:
+		result["reason"] = &"hero_alive"
+		return result
+	if definition == null or not _fallen_heroes.has(player_id):
+		result["reason"] = &"no_fallen_hero"
+		return result
+	var fallen_id: StringName = get_fallen_hero_id(player_id)
+	if String(fallen_id).is_empty():
+		result["reason"] = &"no_fallen_hero"
+		return result
+	result["hero_id"] = fallen_id
+	var town_center: BuildingEntity = _find_completed_town_center(player_id)
+	if town_center == null:
+		result["reason"] = &"town_center_required"
+		return result
+	result["town_center_id"] = town_center.entity_id
+	var cost: Dictionary = definition.get_recall_cost()
+	var missing: Dictionary = {}
+	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+	if inventory == null:
+		missing = cost.duplicate()
+	else:
+		for kind: String in ["gold", "food"]:
+			var amount: int = int(cost.get(kind, 0))
+			if amount <= 0:
+				continue
+			var have: int = inventory.get_amount(StringName(kind))
+			if have < amount:
+				missing[kind] = amount - have
+	if not missing.is_empty():
+		result["reason"] = &"not_enough_resources"
+		result["missing"] = missing
+		return result
+	if _find_hero_recall_position(town_center) == Vector3.INF:
+		result["reason"] = &"no_space"
+		return result
+	result["ok"] = true
+	result["reason"] = &""
+	return result
+
+
+## Recalls [param player_id]'s fallen hero beside their completed Town Center
+## for [method get_hero_recall_cost], deducting the price atomically once.
+func request_recall_hero(player_id: int) -> Dictionary:
+	var validation: Dictionary = can_recall_hero(player_id)
+	var result: Dictionary = validation.duplicate(true)
+	result["entity_id"] = 0
+	result["deducted"] = {}
+	if not bool(validation.get("ok", false)):
+		var reason: StringName = validation.get("reason", &"") as StringName
+		_emit_feedback(player_id, _hero_recall_error_message(reason), true)
+		return result
+	var town_center: BuildingEntity = _find_completed_town_center(player_id)
+	var spot: Vector3 = Vector3.INF
+	if town_center != null:
+		spot = _find_hero_recall_position(town_center)
+	if town_center == null or spot == Vector3.INF:
+		result["ok"] = false
+		result["reason"] = &"no_space"
+		_emit_feedback(player_id, _hero_recall_error_message(&"no_space"), true)
+		return result
+	var cost: Dictionary = get_hero_recall_cost(player_id)
+	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
+	if inventory == null or not inventory.spend_cost(cost):
+		result["ok"] = false
+		result["reason"] = &"not_enough_resources"
+		result["missing"] = cost.duplicate()
+		_emit_feedback(player_id, _hero_recall_error_message(&"not_enough_resources"), true)
+		return result
+	var hero: SkirmishUnitEntity = _spawn_nation_hero_at(player_id, spot)
+	if hero == null:
+		inventory.refund_cost(cost)
+		result["ok"] = false
+		result["reason"] = &"no_space"
+		_emit_feedback(player_id, _hero_recall_error_message(&"no_space"), true)
+		return result
+	result["ok"] = true
+	result["reason"] = &""
+	result["entity_id"] = hero.entity_id
+	result["deducted"] = cost.duplicate()
+	result["town_center_id"] = town_center.entity_id
+	_emit_feedback(player_id, "%s recalled at the Town Center." % hero.get_display_name(), false)
+	return result
+
+
+func _hero_recall_error_message(reason: StringName) -> String:
+	match reason:
+		&"heroes_disabled":
+			return "Heroes are not enabled in this match."
+		&"match_over":
+			return "The match is over."
+		&"eliminated":
+			return "Your nation has been eliminated."
+		&"hero_alive":
+			return "Your hero is still alive."
+		&"no_fallen_hero":
+			return "Your hero has not fallen."
+		&"town_center_required":
+			return "A completed Town Center is required to recall your hero."
+		&"not_enough_resources":
+			return "Not enough resources to recall your hero."
+		&"no_space":
+			return "No free space beside the Town Center to recall your hero."
+	return "Cannot recall your hero right now."
+
+
+func _find_completed_town_center(player_id: int) -> BuildingEntity:
+	var best: BuildingEntity = null
+	for entity: Node3D in _entities.values():
+		if not (entity is BuildingEntity):
+			continue
+		var building: BuildingEntity = entity as BuildingEntity
+		if building.owner_player_id != player_id or not building.is_alive():
+			continue
+		if not building.is_constructed() or building.definition == null:
+			continue
+		if building.definition.building_id != &"building.town_center":
+			continue
+		if best == null or building.entity_id < best.entity_id:
+			best = building
+	return best
+
+
+## First walkable, free, in-bounds spot just outside [param town_center]'s
+## footprint, or Vector3.INF when none exists.
+func _find_hero_recall_position(town_center: BuildingEntity) -> Vector3:
+	if town_center == null or not is_instance_valid(town_center):
+		return Vector3.INF
+	var center: Vector3 = town_center.global_position
+	var half: Vector2 = town_center.get_footprint_half_extents()
+	var base_distance: float = maxf(half.x, half.y) + 1.1
+	for ring: float in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]:
+		for step: int in range(16):
+			var angle: float = TAU * float(step) / 16.0
+			var offset_distance: float = base_distance * ring
+			var candidate := Vector3(
+				center.x + cos(angle) * offset_distance,
+				center.y,
+				center.z + sin(angle) * offset_distance
+			)
+			if _is_spawn_candidate_free(candidate):
+				return Vector3(candidate.x, _ground_height_at(candidate.x, candidate.z), candidate.z)
+	return Vector3.INF
 
 
 ## Applies one frame of third-person hero input. [param move_direction] is the
@@ -5175,6 +7942,10 @@ func request_hero_move_input(
 	_blocked_attack_time.erase(hero.entity_id)
 	if hero.get_task() != SkirmishUnitEntity.TASK_IDLE:
 		hero.order_stop()
+	_ensure_building_blocker_caches()
+	if not _building_blocker_cache.is_empty() or not _wall_blocker_cache.is_empty():
+		if _push_unit_out_of_solid_buildings(hero, _collect_solid_blockers()):
+			snap_unit_to_ground(hero)
 	var speed_multiplier: float = SkirmishHeroRules.get_sprint_multiplier(sprint)
 	var step: float = hero.get_move_speed() * speed_multiplier * step_delta
 	var destination: Vector3 = _clamp_to_bounds(
@@ -5264,21 +8035,26 @@ func request_hero_ranged_attack(
 		return HeroRangedAttackService.build_failure_result(
 			SkirmishHeroRangedRules.REASON_MATCH_INACTIVE
 		)
+	# Aimed shots must also respect siege-only walls/gates: report needs_siege
+	# up-front (no cooldown spent) instead of firing a harmless projectile.
+	var hero: SkirmishUnitEntity = get_unit_by_id(hero_entity_id)
+	if hero != null and hero.is_alive() and hero.owner_player_id == player_id and is_hero_unit(hero):
+		var hero_def: HeroDefinition = get_player_hero_definition(player_id)
+		var aim: Vector3 = SkirmishHeroRangedRules.sanitize_aim_direction(aim_direction)
+		if (
+			hero_def != null and aim != Vector3.ZERO
+			and SkirmishHeroRangedRules.is_ready(
+				_hero_ranged_service.get_cooldown_remaining(hero_entity_id)
+			)
+		):
+			var target_id: int = _hero_ranged_service._select_target(
+				player_id, hero, hero.global_position, aim, hero_def, aim_distance
+			)
+			var target: Node3D = get_entity_by_id(target_id)
+			if target != null and _attack_blocked_by_siege_requirement(hero.definition, target):
+				_emit_feedback(player_id, SIEGE_REQUIRED_MESSAGE, true)
+				return HeroRangedAttackService.build_failure_result(&"needs_siege")
 	return _hero_ranged_service.request_fire(player_id, hero_entity_id, aim_direction, aim_distance)
-
-
-## Applies ranged hero shot damage through the shared combat pipeline
-## (nation multipliers, UnitState health, death/kill handlers).
-func apply_hero_ranged_damage(target: Node3D, amount: float, source: Node3D = null) -> bool:
-	if target == null or not is_instance_valid(target) or not is_finite(amount) or amount <= 0.0:
-		return false
-	if not (target is SkirmishUnitEntity or target is BuildingEntity):
-		return false
-	var state: UnitState = target.call("get_state") as UnitState
-	if state == null or not state.is_alive():
-		return false
-	_apply_damage_to_entity(target, amount, source)
-	return true
 
 
 func _on_hero_ranged_shot_fired(shot: Dictionary) -> void:
@@ -5289,27 +8065,67 @@ func _on_hero_ranged_shot_resolved(shot: Dictionary) -> void:
 	hero_ranged_shot_resolved.emit(shot)
 
 
-func _tick_hero_respawns(delta: float) -> void:
-	if _hero_respawn_timers.is_empty():
-		return
-	var ready_players: Array[int] = []
-	for raw_player: Variant in _hero_respawn_timers.keys():
-		var player_id: int = int(raw_player)
-		var remaining: float = float(_hero_respawn_timers[raw_player]) - delta
-		if remaining <= 0.0:
-			ready_players.append(player_id)
-		else:
-			_hero_respawn_timers[raw_player] = remaining
-	ready_players.sort()
-	for player_id: int in ready_players:
-		_hero_respawn_timers.erase(player_id)
-		if not is_active_player(player_id) or is_player_eliminated(player_id):
-			continue
-		if get_hero_unit(player_id) != null:
-			continue
-		var hero: SkirmishUnitEntity = _spawn_nation_hero(player_id, _spawn_position_for_player(player_id))
-		if hero != null:
-			_emit_feedback(player_id, "%s has returned to the fight." % hero.get_display_name(), false)
+# --- Hero skills (thin delegates to HeroSkillService) -----------------------
+
+func get_hero_skill_service() -> HeroSkillService:
+	return _hero_skill_service
+
+
+## Ordered HUD entries for [param player_id]'s hero skills ([] when unavailable).
+func get_hero_skills(player_id: int) -> Array[Dictionary]:
+	if _hero_skill_service == null:
+		return []
+	return _hero_skill_service.get_hero_skill_info(player_id)
+
+
+func can_use_hero_skill(player_id: int, ability_id: StringName) -> Dictionary:
+	if _hero_skill_service == null:
+		return {
+			"ok": false,
+			"reason": HeroSkillRules.REASON_UNKNOWN_SKILL,
+			"cooldown_remaining": 0.0,
+		}
+	return _hero_skill_service.can_use(player_id, ability_id)
+
+
+func request_hero_skill(
+	player_id: int,
+	ability_id: StringName,
+	target_position: Vector3 = Vector3.ZERO,
+	aim_direction: Vector3 = Vector3.ZERO
+) -> Dictionary:
+	if _hero_skill_service == null:
+		return HeroSkillService.build_failure_result(
+			ability_id, HeroSkillRules.REASON_UNKNOWN_SKILL
+		)
+	return _hero_skill_service.request_skill(
+		player_id, ability_id, target_position, aim_direction
+	)
+
+
+func is_hero_mounted(player_id: int) -> bool:
+	return _hero_skill_service != null and _hero_skill_service.is_hero_mounted(player_id)
+
+
+## Toggles Warhorse mount for [param player_id]. When [param hero_entity_id] is
+## positive it must match the player's current living hero or the request is
+## rejected with `no_hero`.
+func request_hero_toggle_mount(player_id: int, hero_entity_id: int = 0) -> Dictionary:
+	if hero_entity_id > 0:
+		var hero: SkirmishUnitEntity = get_hero_unit(player_id)
+		if hero == null or hero.entity_id != hero_entity_id:
+			return HeroSkillService.build_failure_result(
+				HeroSkillRules.ABILITY_WARHORSE, HeroSkillRules.REASON_NO_HERO
+			)
+	return request_hero_skill(player_id, HeroSkillRules.ABILITY_WARHORSE)
+
+
+func _on_hero_skill_used(payload: Dictionary) -> void:
+	hero_skill_used.emit(payload)
+
+
+func _on_hero_mount_changed(player_id: int, mounted: bool) -> void:
+	hero_mount_changed.emit(player_id, mounted)
 
 
 # --- Query / math helpers ---------------------------------------------------
@@ -5343,7 +8159,8 @@ func _is_enemy_attack_target(target: Node3D, player_id: int) -> bool:
 
 func _get_target_body_radius(target: Node3D) -> float:
 	if target is BuildingEntity:
-		return (target as BuildingEntity).get_footprint_radius()
+		var half: Vector2 = (target as BuildingEntity).get_footprint_half_extents()
+		return maxf(half.x, half.y)
 	if target is ResourceNodeEntity:
 		return (target as ResourceNodeEntity).get_selection_radius() * 0.5
 	return TARGET_UNIT_RADIUS
@@ -5411,12 +8228,12 @@ func enforce_world_bounds() -> int:
 	return moved
 
 
-func _formation_offsets(count: int) -> Array[Vector3]:
+func _formation_offsets(count: int, spacing: float = FORMATION_SPACING) -> Array[Vector3]:
 	var offsets: Array[Vector3] = [Vector3.ZERO]
 	var ring: int = 1
 	while offsets.size() < count:
 		var slots: int = 6 * ring
-		var radius: float = FORMATION_SPACING * float(ring)
+		var radius: float = spacing * float(ring)
 		for slot: int in range(slots):
 			if offsets.size() >= count:
 				break
@@ -5426,10 +8243,30 @@ func _formation_offsets(count: int) -> Array[Vector3]:
 	return offsets
 
 
-func _validate_building_terrain(definition: BuildingDefinition, position: Vector3) -> StringName:
+## World-space XZ offsets of the 8 OBB footprint samples (4 corners + 4 edge
+## midpoints) for [param footprint] rotated by [param yaw].
+func _footprint_sample_offsets(footprint: Vector2, yaw: float) -> Array[Vector2]:
+	var half: Vector2 = footprint * 0.5
+	var c: float = cos(yaw)
+	var sn: float = sin(yaw)
+	var locals: Array[Vector2] = [
+		Vector2(-half.x, -half.y), Vector2(0.0, -half.y), Vector2(half.x, -half.y),
+		Vector2(-half.x, 0.0), Vector2(half.x, 0.0),
+		Vector2(-half.x, half.y), Vector2(0.0, half.y), Vector2(half.x, half.y),
+	]
+	var offsets: Array[Vector2] = []
+	for local: Vector2 in locals:
+		offsets.append(Vector2(local.x * c + local.y * sn, -local.x * sn + local.y * c))
+	return offsets
+
+
+func _validate_building_terrain(
+	definition: BuildingDefinition, position: Vector3, yaw: float = 0.0
+) -> StringName:
 	var x: float = position.x
 	var z: float = position.z
 	var map_definition: MapDefinition = get_map_definition()
+	var offsets: Array[Vector2] = _footprint_sample_offsets(definition.footprint, yaw)
 	if definition.requires_water:
 		if not has_water() or map_definition == null:
 			return &"no_water"
@@ -5439,74 +8276,131 @@ func _validate_building_terrain(definition: BuildingDefinition, position: Vector
 			return &"needs_shore"
 		if TerrainShape.water_distance(map_definition, x, z) < 0.1:
 			return &"needs_shore"
-		var footprint: Vector2 = definition.footprint
-		for sample: int in range(9):
-			var sx: float = x
-			var sz: float = z
-			if sample > 0:
-				var angle: float = TAU * float(sample - 1) / 8.0
-				sx = x + cos(angle) * footprint.x * 0.5
-				sz = z + sin(angle) * footprint.y * 0.5
-			if TerrainShape.is_lake(map_definition, sx, sz, -0.1):
+		for offset: Vector2 in offsets:
+			var sx: float = x + offset.x
+			var sz: float = z + offset.y
+			# The whole footprint must sit on the bank of any still water body
+			# (lake, ponds, ocean coast), never overlap it; rivers are rejected
+			# because ships cannot navigate them.
+			if TerrainShape.water_distance(map_definition, sx, sz) < 0.1:
 				return &"needs_shore"
 			if TerrainShape.is_river(map_definition, sx, sz, 0.1):
 				return &"needs_shore"
 		return &""
 	if is_water_position(x, z, -0.3):
 		return &"invalid_terrain"
+	for offset: Vector2 in offsets:
+		if is_water_position(x + offset.x, z + offset.y, -0.3):
+			return &"invalid_terrain"
+	if map_definition != null and map_definition.has_terrain_features():
+		# Negative margin expands the mountain core by the wall/skirt clearance.
+		if TerrainShape.is_terrain_blocked(map_definition, x, z, -MOUNTAIN_BUILDING_CLEARANCE):
+			return &"mountain"
+		for offset: Vector2 in offsets:
+			var sx: float = x + offset.x
+			var sz: float = z + offset.y
+			if TerrainShape.is_terrain_blocked(map_definition, sx, sz, -MOUNTAIN_BUILDING_CLEARANCE):
+				return &"mountain"
+		if TerrainShape.get_slope_degrees(map_definition, x, z) > MAX_BUILDING_SLOPE_DEGREES:
+			return &"steep_slope"
+		for offset: Vector2 in offsets:
+			if TerrainShape.get_slope_degrees(map_definition, x + offset.x, z + offset.y) > MAX_BUILDING_SLOPE_DEGREES:
+				return &"steep_slope"
 	return &""
 
+## True when the map defines at least one still water body ships can use.
+func _map_has_navigable_water(map_definition: MapDefinition) -> bool:
+	if map_definition == null:
+		return false
+	return (
+		map_definition.water_radius > 0.0
+		or map_definition.has_ponds()
+		or map_definition.has_ocean()
+	)
 
+
+## Finds the nearest deterministic free navigable water point around a Dock
+## for ship spawning. Works for every still water body: a lake, any pond of a
+## ponds/oasis map and the ocean coast of an island/sea map. Candidate rings
+## start toward the nearest shoreline and expand until a point inside navigable
+## water (with ship margin) lies on the same connected water body as the Dock.
 func _find_naval_spawn_near_building(building: BuildingEntity) -> Vector3:
 	if building == null or not is_instance_valid(building):
 		return Vector3.INF
 	var map_definition: MapDefinition = get_map_definition()
-	if map_definition == null or map_definition.water_radius <= 0.0:
+	if not _map_has_navigable_water(map_definition):
 		return Vector3.INF
 	var center: Vector3 = building.global_position
-	var water_center: Vector2 = map_definition.water_center
-	var base_angle: float = atan2(water_center.y - center.z, water_center.x - center.x)
+	var center_xz := Vector2(center.x, center.z)
+	var shore: Vector2 = TerrainShape.nearest_water_point(map_definition, center_xz)
+	var to_shore: Vector2 = shore - center_xz
+	var base_angle: float = (
+		0.0 if to_shore.length_squared() <= 0.0001 else atan2(to_shore.y, to_shore.x)
+	)
 	var water_y: float = get_water_level()
 	for ring: float in NAVAL_SPAWN_RING_RADII:
-		for step: int in range(NAVAL_SPAWN_ANGLE_STEPS):
-			var half_step: int = (step + 1) / 2
-			var signed_step: int = half_step if step % 2 == 1 else -half_step
-			var angle: float = base_angle + TAU * float(signed_step) / float(NAVAL_SPAWN_ANGLE_STEPS)
-			var candidate := Vector3(
-				center.x + cos(angle) * ring,
-				water_y,
-				center.z + sin(angle) * ring
-			)
-			if not is_naval_water_position(candidate.x, candidate.z, NAVAL_SPAWN_WATER_MARGIN):
-				continue
-			if not _is_naval_spawn_free(candidate):
-				continue
-			return candidate
-	var from_center := Vector2(center.x, center.z) - water_center
-	var angle_to: float = (
-		0.0 if from_center.length_squared() <= 0.0001 else atan2(from_center.y, from_center.x)
-	)
-	var edge: float = TerrainShape.water_edge_radius(map_definition, angle_to)
-	var fallback_radius: float = maxf(edge - 1.0, 0.0)
-	var fallback := Vector3(
-		water_center.x + cos(angle_to) * fallback_radius,
-		water_y,
-		water_center.y + sin(angle_to) * fallback_radius
-	)
-	if is_naval_water_position(fallback.x, fallback.z, NAVAL_SPAWN_WATER_MARGIN) and _is_naval_spawn_free(fallback):
-		return fallback
-	for offset_angle: float in [0.35, -0.35, 0.7, -0.7]:
-		var try_angle: float = angle_to + offset_angle
-		var try_edge: float = TerrainShape.water_edge_radius(map_definition, try_angle)
-		var try_radius: float = maxf(try_edge - 1.2, 0.0)
-		var alt := Vector3(
-			water_center.x + cos(try_angle) * try_radius,
-			water_y,
-			water_center.y + sin(try_angle) * try_radius
+		var primary: Vector3 = _find_naval_spawn_in_ring(
+			center.x, center.z, ring, base_angle, shore, water_y, NAVAL_SPAWN_ANGLE_STEPS
 		)
-		if is_naval_water_position(alt.x, alt.z, NAVAL_SPAWN_WATER_MARGIN) and _is_naval_spawn_free(alt):
-			return alt
+		if primary != Vector3.INF:
+			return primary
+	var last_ring: float = NAVAL_SPAWN_RING_RADII[NAVAL_SPAWN_RING_RADII.size() - 1]
+	var radius: float = last_ring + NAVAL_SPAWN_FALLBACK_STEP
+	while radius <= NAVAL_SPAWN_FALLBACK_MAX_RADIUS:
+		var fallback: Vector3 = _find_naval_spawn_in_ring(
+			center.x, center.z, radius, base_angle, shore, water_y,
+			NAVAL_SPAWN_FALLBACK_ANGLE_STEPS
+		)
+		if fallback != Vector3.INF:
+			return fallback
+		radius += NAVAL_SPAWN_FALLBACK_STEP
 	return Vector3.INF
+
+
+## Scans one ring around (center_x, center_z) in deterministic outward spiral
+## order from [param base_angle] and returns the first valid free spawn point,
+## or Vector3.INF.
+func _find_naval_spawn_in_ring(
+	center_x: float,
+	center_z: float,
+	ring: float,
+	base_angle: float,
+	shore: Vector2,
+	water_y: float,
+	angle_steps: int
+) -> Vector3:
+	for step: int in range(angle_steps):
+		var half_step: int = (step + 1) / 2
+		var signed_step: int = half_step if step % 2 == 1 else -half_step
+		var angle: float = base_angle + TAU * float(signed_step) / float(angle_steps)
+		var candidate := Vector3(
+			center_x + cos(angle) * ring, water_y, center_z + sin(angle) * ring
+		)
+		if not is_naval_water_position(candidate.x, candidate.z, NAVAL_SPAWN_WATER_MARGIN):
+			continue
+		if not _naval_water_path_clear(candidate, shore):
+			continue
+		if not _is_naval_spawn_free(candidate):
+			continue
+		return candidate
+	return Vector3.INF
+
+
+## True when the straight segment from [param candidate] to the Dock's adjacent
+## shoreline stays on navigable water (no land barrier or separate pond in
+## between), ignoring the shoreline endpoint itself.
+func _naval_water_path_clear(candidate: Vector3, shore: Vector2) -> bool:
+	var start := Vector2(candidate.x, candidate.z)
+	var delta: Vector2 = shore - start
+	var distance: float = delta.length()
+	if distance <= 0.05:
+		return true
+	var steps: int = maxi(int(ceil(distance / 0.3)), 1)
+	for index: int in range(1, steps):
+		var point: Vector2 = start + delta * (float(index) / float(steps))
+		if not is_naval_water_position(point.x, point.y, 0.0):
+			return false
+	return true
 
 
 func _is_naval_spawn_free(candidate: Vector3) -> bool:
@@ -5518,20 +8412,22 @@ func _is_naval_spawn_free(candidate: Vector3) -> bool:
 				return false
 		elif entity is BuildingEntity:
 			var building: BuildingEntity = entity as BuildingEntity
-			if _planar_distance_xz(candidate, building.position) < building.get_footprint_radius() + 0.8:
+			if _circle_overlaps_building(building, Vector2(candidate.x, candidate.z), 0.8):
 				return false
-	# Resource nodes (fish shoals) are static lake dressing and never block a
+	# Resource nodes (fish shoals) are static water dressing and never block a
 	# ship spawn; only real mobile entities and buildings require clearance.
 	return true
 
 
 func _find_spawn_position(building: BuildingEntity) -> Vector3:
 	var center: Vector3 = building.global_position
-	var base_distance: float = building.get_footprint_radius() + 1.1
+	var half: Vector2 = building.get_footprint_half_extents()
+	var base_distance: float = maxf(half.x, half.y) + 1.1
 	var best_candidate: Vector3 = _clamp_to_bounds(center + Vector3(base_distance, 0.0, 0.0), 0.6)
-	for ring: float in [1.0, 1.5, 2.0, 2.5]:
-		for step: int in range(12):
-			var angle: float = TAU * float(step) / 12.0
+	var building_clear_fallback: Vector3 = Vector3.INF
+	for ring: float in [1.0, 1.25, 1.5, 2.0, 2.5]:
+		for step: int in range(16):
+			var angle: float = TAU * float(step) / 16.0
 			var offset_distance: float = base_distance * ring
 			var candidate := Vector3(
 				center.x + cos(angle) * offset_distance,
@@ -5540,7 +8436,47 @@ func _find_spawn_position(building: BuildingEntity) -> Vector3:
 			)
 			if _is_spawn_candidate_free(candidate):
 				return Vector3(candidate.x, _ground_height_at(candidate.x, candidate.z), candidate.z)
+			if not is_finite(building_clear_fallback.x):
+				var clamped_candidate: Vector3 = _clamp_to_bounds(candidate, 0.6)
+				if _is_spawn_candidate_building_clear(clamped_candidate):
+					building_clear_fallback = clamped_candidate
+	if is_finite(building_clear_fallback.x):
+		return Vector3(
+			building_clear_fallback.x,
+			_ground_height_at(building_clear_fallback.x, building_clear_fallback.z),
+			building_clear_fallback.z
+		)
+	# Last resort: walk outward in wider rings until the body clears every
+	# solid building footprint (never spawn inside a completed building).
+	for ring_index: int in range(3, 25):
+		var offset_distance: float = base_distance * float(ring_index) * 0.5
+		for step: int in range(16):
+			var angle: float = TAU * float(step) / 16.0
+			var candidate: Vector3 = _clamp_to_bounds(Vector3(
+				center.x + cos(angle) * offset_distance,
+				center.y,
+				center.z + sin(angle) * offset_distance
+			), 0.6)
+			if _is_spawn_candidate_building_clear(candidate):
+				return Vector3(
+					candidate.x, _ground_height_at(candidate.x, candidate.z), candidate.z
+				)
 	return Vector3(best_candidate.x, _ground_height_at(best_candidate.x, best_candidate.z), best_candidate.z)
+
+
+## True when a spawn point is inside dry playable bounds and clear of every
+## solid wall/gate/building footprint (ignores units/resources as a fallback).
+func _is_spawn_candidate_building_clear(candidate: Vector3) -> bool:
+	var bounds: Rect2 = get_bounds().grow(-0.6)
+	if bounds.size.x <= 0.0 or not bounds.has_point(Vector2(candidate.x, candidate.z)):
+		return false
+	if is_position_blocked_by_wall(candidate.x, candidate.z, 0.55):
+		return false
+	if is_position_blocked_by_building(candidate.x, candidate.z, 0.55):
+		return false
+	if is_water_position(candidate.x, candidate.z, 0.0):
+		return false
+	return not _is_mountain_blocked(candidate.x, candidate.z, 0.5)
 
 
 func _is_spawn_candidate_free(candidate: Vector3) -> bool:
@@ -5553,12 +8489,21 @@ func _is_spawn_candidate_free(candidate: Vector3) -> bool:
 		return false
 	if is_position_blocked_by_wall(candidate.x, candidate.z):
 		return false
+	if is_position_blocked_by_building(candidate.x, candidate.z, 0.55):
+		return false
+	if is_position_blocked_by_natural_obstacle(candidate.x, candidate.z, 0.55):
+		return false
 	if is_water_position(candidate.x, candidate.z, 0.0):
+		return false
+	if _is_mountain_blocked(candidate.x, candidate.z, 0.5):
 		return false
 	for entity: Node3D in _entities.values():
 		if entity is BuildingEntity:
 			var b: BuildingEntity = entity as BuildingEntity
-			if _planar_distance_xz(candidate, b.position) < b.get_footprint_radius() + 0.7:
+			if not b.is_alive():
+				continue
+			# Rect/OBB clearance so units never spawn inside a footprint corner.
+			if _circle_overlaps_building(b, xz, 0.55):
 				return false
 		elif entity is ResourceNodeEntity:
 			var n: ResourceNodeEntity = entity as ResourceNodeEntity
@@ -5669,6 +8614,10 @@ func _placement_error_message(
 			return "The match is over."
 		&"invalid_terrain":
 			return "Cannot build on water."
+		&"mountain":
+			return "Cannot build on a mountain."
+		&"steep_slope":
+			return "Cannot build on steep ground."
 		&"no_water":
 			return "This map has no water."
 		&"needs_shore":

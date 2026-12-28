@@ -23,6 +23,8 @@ unique_unlock_ages = {
 starting_resources = {
 &"stone": 50
 }
+worker_cost_wood = 35
+worker_cost_food = 15
 gold_income_multiplier = 0.9
 food_income_multiplier = 1.0
 research_speed_multiplier = 1.0

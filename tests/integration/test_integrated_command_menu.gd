@@ -458,8 +458,16 @@ func test_host_building_research_page_active_progress_completion_and_log() -> vo
 	await _click_control(agriculture_button)
 	assert_eq(StringName(str(world.call("get_active_research", PLAYER))), &"tech.agriculture", "real click starts Agriculture research")
 	var after: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
-	assert_eq(int(before.get("wood", 0)) - int(after.get("wood", 0)), 50, "Agriculture spent 50 wood")
-	assert_eq(int(before.get("gold", 0)) - int(after.get("gold", 0)), 20, "Agriculture spent 20 gold")
+	var agriculture_def: TechnologyDefinition = world.call("get_technology_definition", &"tech.agriculture") as TechnologyDefinition
+	assert_not_null(agriculture_def, "Agriculture definition exists")
+	if agriculture_def != null:
+		var agriculture_cost: Dictionary = agriculture_def.resource_cost as Dictionary
+		for kind: String in ["wood", "stone", "gold", "food"]:
+			assert_eq(
+				int(before.get(kind, 0)) - int(after.get(kind, 0)),
+				int(agriculture_cost.get(kind, 0)),
+				"Agriculture spent authored %s cost" % kind
+			)
 	await wait_physics_frames(2)
 	agriculture_button = menu.get_tile_button("tech.agriculture")
 	assert_true(agriculture_button.disabled, "active research tile locked while researching")
@@ -524,6 +532,22 @@ func test_campfire_age_page_real_click_progress_and_train_queue() -> void:
 	var menu: SkirmishCommandMenu = hud.get_command_menu()
 	var town_center: Variant = _owned_building(world, &"building.town_center")
 	assert_not_null(town_center, "player starts with a Town Center")
+	var feudal_def: Variant = world.call("get_next_age_definition", PLAYER)
+	assert_not_null(feudal_def, "Outpost offers Feudal Age next")
+	if feudal_def == null:
+		return
+	var feudal_cost: Dictionary = feudal_def.get("resource_cost") as Dictionary
+	var feudal_time: float = float(feudal_def.get("research_time"))
+	# Fixture top-up: the authored Feudal cost (250 food) plus training budget
+	# must be affordable in this presentation-flow test.
+	var current_res: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
+	for kind: String in ["wood", "stone", "gold", "food"]:
+		var needed: int = int(feudal_cost.get(kind, 0)) + 100
+		var shortfall: int = needed - int(current_res.get(kind, 0))
+		if shortfall > 0:
+			world.call("deposit_resource", PLAYER, StringName(kind), shortfall)
+	match_scene.refresh_hud()
+	await wait_physics_frames(2)
 	await _select(match_scene, [town_center])
 	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero"], "Town Center hosts Train + Age + Hero recall tabs")
 	# Real click on the Age tab shows the next-age tile.
@@ -534,17 +558,14 @@ func test_campfire_age_page_real_click_progress_and_train_queue() -> void:
 	var age_button: Button = menu.get_tile_button("age:age.feudal")
 	assert_not_null(age_button, "age tile rendered")
 	assert_false(age_button.disabled, "Feudal Age is affordable and unobstructed at start")
-	var feudal_def: Variant = world.call("get_next_age_definition", PLAYER)
-	assert_not_null(feudal_def, "Outpost offers Feudal Age next")
-	if feudal_def == null:
-		return
-	var feudal_cost: Dictionary = feudal_def.get("resource_cost") as Dictionary
-	var feudal_wood: int = int(feudal_cost.get("wood", 0))
-	var feudal_stone: int = int(feudal_cost.get("stone", 0))
-	var feudal_time: float = float(feudal_def.get("research_time"))
 	var age_tip: String = menu.get_tile_tooltip("age:age.feudal")
+	var authored_cost_in_tip: bool = true
+	for kind: String in ["wood", "stone", "gold", "food"]:
+		var amount: int = int(feudal_cost.get(kind, 0))
+		if amount > 0 and not age_tip.contains("%d %s" % [amount, kind]):
+			authored_cost_in_tip = false
 	assert_true(
-		age_tip.contains("Feudal Age") and age_tip.contains("%d wood, %d stone" % [feudal_wood, feudal_stone]),
+		age_tip.contains("Feudal Age") and authored_cost_in_tip,
 		"age tooltip carries target and authored cost: %s" % age_tip
 	)
 	assert_false(age_button.disabled == true, "age tile is clickable")
@@ -552,8 +573,12 @@ func test_campfire_age_page_real_click_progress_and_train_queue() -> void:
 	await _click_control(age_button)
 	assert_true(bool(world.call("is_advancing_age", PLAYER)), "real click on age tile starts advancing")
 	var after: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
-	assert_eq(int(before.get("wood", 0)) - int(after.get("wood", 0)), feudal_wood, "age advance spent the authored wood cost")
-	assert_eq(int(before.get("stone", 0)) - int(after.get("stone", 0)), feudal_stone, "age advance spent the authored stone cost")
+	for kind: String in ["wood", "stone", "gold", "food"]:
+		assert_eq(
+			int(before.get(kind, 0)) - int(after.get(kind, 0)),
+			int(feudal_cost.get(kind, 0)),
+			"age advance spent authored %s cost" % kind
+		)
 	await wait_physics_frames(2)
 	age_button = menu.get_tile_button("age:age.feudal")
 	assert_true(age_button.disabled, "advancing age tile is not clickable")
@@ -604,12 +629,19 @@ func test_campfire_age_page_real_click_progress_and_train_queue() -> void:
 	assert_eq(menu.get_active_tab(), &"train", "Train tab active")
 	var worker_button: Button = menu.get_tile_button("unit.worker")
 	assert_not_null(worker_button, "Town Center Worker train tile present")
-	var wood_before_train: int = int((world.call("get_player_resources", PLAYER) as Dictionary).get("wood", 0))
+	var before_worker_train: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
+	var worker_cost: Dictionary = world.call("get_unit_cost", PLAYER, &"unit.worker") as Dictionary
 	if not worker_button.disabled:
 		await _click_control(worker_button)
 		var queue_raw: Variant = world.call("get_production_queue_entries", int(town_center.get("entity_id")))
 		assert_true(queue_raw is Array and not (queue_raw as Array).is_empty(), "real click queues a Worker")
-		assert_eq(wood_before_train - int((world.call("get_player_resources", PLAYER) as Dictionary).get("wood", 0)), 50, "Worker training spent 50 wood")
+		var after_worker_train: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
+		for kind: String in ["wood", "stone", "gold", "food"]:
+			assert_eq(
+				int(before_worker_train.get(kind, 0)) - int(after_worker_train.get(kind, 0)),
+				int(worker_cost.get(kind, 0)),
+				"Worker training spent authored %s cost" % kind
+			)
 		world.call("advance", 2.0)
 		match_scene.refresh_hud()
 		await wait_physics_frames(2)

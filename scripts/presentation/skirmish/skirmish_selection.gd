@@ -191,6 +191,35 @@ func get_owned_workers(player_id: int) -> Array:
 	return result
 
 
+## Selected live sheep owned by [param player_id] (movable livestock).
+func get_owned_sheep(player_id: int) -> Array:
+	var result: Array = []
+	for entity: Variant in get_owned(player_id):
+		if _is_sheep_entity(entity):
+			result.append(entity)
+	return result
+
+
+static func _is_sheep_entity(entity: Variant) -> bool:
+	if not _is_valid_object(entity):
+		return false
+	if StringName(entity.get_entity_kind()) != &"resource_node":
+		return false
+	if not entity.has_method("get_resource_kind"):
+		return false
+	if StringName(entity.call("get_resource_kind")) != &"sheep":
+		return false
+	if entity.has_method("is_live_animal") and not bool(entity.call("is_live_animal")):
+		return false
+	if entity.has_method("is_carried") and bool(entity.call("is_carried")):
+		return false
+	return true
+
+
+func get_owned_sheep_ids(player_id: int) -> Array[int]:
+	return collect_entity_ids(get_owned_sheep(player_id))
+
+
 static func collect_entity_ids(entities: Array) -> Array[int]:
 	var ids: Array[int] = []
 	for entity: Variant in entities:
@@ -254,23 +283,9 @@ func _is_entity_allowed(entity: Variant) -> bool:
 func _is_visible_to_local(entity: Variant) -> bool:
 	if _world == null or not is_instance_valid(_world):
 		return true
-	if not _world.has_method("is_entity_visible_to"):
-		return true
-	var owner_value: Variant = entity.get("owner_player_id")
-	var owner_id: int = int(owner_value) if owner_value != null else 0
-	if _player_id > 0 and owner_id == _player_id:
-		return true
-	var raw: Variant = _world.call("is_entity_visible_to", _player_id, entity)
-	if raw is bool and bool(raw):
-		return true
-	# Neutral world objects (resource nodes, ruins) stay inspectable once explored.
-	if owner_id == 0 and entity is Node3D and _world.has_method("is_position_explored_to"):
-		var explored: Variant = _world.call(
-			"is_position_explored_to", _player_id, (entity as Node3D).global_position
-		)
-		if explored is bool and bool(explored):
-			return true
-	return false if raw is bool else true
+	# Own always visible; explored neutral STATIC resources stay selectable,
+	# explored live animals (sheep/deer/boar) stay hidden until VISIBLE.
+	return SkirmishLivestockInput.is_target_visible(_world, _player_id, entity)
 
 
 static func _is_selectable(entity: Variant) -> bool:

@@ -10,7 +10,9 @@ const VALID_DROPOFF_KINDS: Array[StringName] = [
 @export var display_name: String = ""
 @export var model_key: StringName = &""
 @export_range(1.0, 10000.0, 1.0) var max_health: float = 400.0
-@export var footprint: Vector2 = Vector2(2.4, 2.4)
+## Axis-aligned XZ footprint in metres. Non-wall/gate buildings must be whole
+## multiples of BuildGrid.TILE_SIZE (1.1 m); walls/gates are exempt.
+@export var footprint: Vector2 = Vector2(2.2, 2.2)
 @export_range(0, 10000, 1) var wood_cost: int = 0
 @export_range(0, 10000, 1) var stone_cost: int = 0
 @export_range(0, 10000, 1) var gold_cost: int = 0
@@ -33,18 +35,36 @@ const VALID_DROPOFF_KINDS: Array[StringName] = [
 @export_range(0.0, 10.0, 0.05) var income_food_per_second: float = 0.0
 ## False = upgrade-only structure (never offered for direct construction).
 @export var buildable: bool = true
-## True for walls: completed instances block unit movement.
+## True for walls/gates: completed instances block unit movement.
 @export var blocks_movement: bool = false
-## Next tier building id for an in-place upgrade, empty when there is none.
+## Next tier building id for the primary in-place upgrade (legacy single
+## option, always listed first when [member upgrade_options] is also set).
 @export var upgrades_to: StringName = &""
+## Additional in-place upgrade target ids offered after [member upgrades_to]
+## (e.g. a wall converting either to a gate or to a tower).
+@export var upgrade_options: Array[StringName] = []
+## True for gate buildings: closed unless a friendly unit approaches; opened
+## gates let every unit (including enemies) pass.
+@export var is_gate: bool = false
+## Seconds a gate takes to open once triggered (must be > 0).
+@export_range(0.05, 30.0, 0.05) var gate_open_seconds: float = 1.0
+## Seconds a gate takes to close once clear (must be > 0).
+@export_range(0.05, 30.0, 0.05) var gate_close_seconds: float = 1.0
+## Distance (metres from the gate center) at which friendly units trigger it.
+@export_range(0.5, 20.0, 0.1) var gate_trigger_radius: float = 2.6
+## True when only siege attackers may damage this wall/gate (stone+ walls).
+@export var siege_only_attack: bool = false
 ## Short unique role sentence shown in tooltips and selection panels.
 @export var role_summary: String = ""
 ## Building ids that must be owned and completed before this one can be built.
 @export var prerequisite_buildings: Array[StringName] = []
-## True for shoreline buildings (Dock): placement requires a lake shore.
+## True for shoreline buildings (Dock): placement requires a still water shore
+## (lake, pond/oasis pool or ocean coast; rivers are not navigable).
 @export var requires_water: bool = false
 ## Armor class used by the damage matrix; legacy default fortified.
 @export var armor_type: StringName = &"fortified"
+## Combat damage school for tower/defensive attacks; legacy default slash.
+@export var damage_type: StringName = &"slash"
 ## Ability id of a passive aura granted while this building stands (empty = none).
 @export var aura_ability_id: StringName = &""
 ## Worker-tended Field food capacity (0 = not a Field).
@@ -76,6 +96,10 @@ func validate() -> PackedStringArray:
 		errors.append("max_health must be greater than zero.")
 	if footprint.x <= 0.0 or footprint.y <= 0.0:
 		errors.append("footprint must be positive on both axes.")
+	elif not BuildGrid.is_exempt(self) and not BuildGrid.is_normalized_footprint(footprint):
+		errors.append(
+			"footprint must be a multiple of %.1f m tiles for non-wall buildings." % BuildGrid.TILE_SIZE
+		)
 	if wood_cost < 0 or stone_cost < 0 or gold_cost < 0 or food_cost < 0 or iron_cost < 0 or mana_cost < 0:
 		errors.append("resource costs must not be negative.")
 	if build_time_seconds <= 0.0:
@@ -100,6 +124,30 @@ func validate() -> PackedStringArray:
 		errors.append("attack_range must be greater than zero when attack_damage is positive.")
 	if not String(upgrades_to).strip_edges().is_empty() and upgrades_to == building_id:
 		errors.append("upgrades_to must not reference the building itself.")
+	var seen_upgrade_options: Dictionary = {}
+	for raw_option: StringName in upgrade_options:
+		var option: StringName = StringName(String(raw_option).strip_edges())
+		if String(option).is_empty():
+			errors.append("upgrade_options must not contain empty ids.")
+			continue
+		if option == building_id:
+			errors.append("upgrade_options must not reference the building itself.")
+		if seen_upgrade_options.has(option):
+			errors.append("upgrade_options contains duplicate id '%s'." % String(option))
+		seen_upgrade_options[option] = true
+	if is_gate:
+		if not blocks_movement:
+			errors.append("gates must have blocks_movement = true.")
+		if not String(upgrades_to).strip_edges().is_empty() or not upgrade_options.is_empty():
+			errors.append("gates must not offer further upgrades.")
+		if not is_finite(gate_open_seconds) or gate_open_seconds <= 0.0:
+			errors.append("gate_open_seconds must be greater than zero.")
+		if not is_finite(gate_close_seconds) or gate_close_seconds <= 0.0:
+			errors.append("gate_close_seconds must be greater than zero.")
+		if not is_finite(gate_trigger_radius) or gate_trigger_radius <= 0.0:
+			errors.append("gate_trigger_radius must be greater than zero.")
+	if siege_only_attack and not blocks_movement:
+		errors.append("siege_only_attack is only valid for walls and gates.")
 	if role_summary.strip_edges().is_empty():
 		errors.append("role_summary must not be empty.")
 	var seen_prerequisites: Dictionary = {}
@@ -115,6 +163,17 @@ func validate() -> PackedStringArray:
 		seen_prerequisites[prerequisite] = true
 	if not UnitDefinition.VALID_ARMOR_TYPES.has(armor_type):
 		errors.append("armor_type must be one of %s." % str(UnitDefinition.VALID_ARMOR_TYPES))
+	if not UnitDefinition.VALID_DAMAGE_TYPES.has(damage_type):
+		errors.append("damage_type must be one of %s." % str(UnitDefinition.VALID_DAMAGE_TYPES))
+	var seen_tags: Dictionary = {}
+	for raw_tag: StringName in tags:
+		var tag: String = String(raw_tag).strip_edges()
+		if tag.is_empty():
+			errors.append("tags must not contain empty tags.")
+			continue
+		if seen_tags.has(tag):
+			errors.append("tags contains duplicate tag '%s'." % tag)
+		seen_tags[tag] = true
 	for kind: StringName in dropoff_kinds:
 		if not VALID_DROPOFF_KINDS.has(kind):
 			errors.append("dropoff_kinds contains unsupported kind '%s'." % String(kind))
@@ -176,6 +235,31 @@ func has_aura() -> bool:
 	return not String(aura_ability_id).strip_edges().is_empty()
 
 
-## Half-extent of the larger footprint axis, used for placement and range math.
+## Half-extent of the larger footprint axis, used for range math and broad
+## phase checks. Exact placement/collision uses [FootprintCollision].
 func get_footprint_radius() -> float:
 	return maxf(footprint.x, footprint.y) * 0.5
+
+
+## Whole tile footprint for tile-grid buildings; Vector2i.ZERO for walls/gates.
+func get_footprint_tiles() -> Vector2i:
+	return BuildGrid.get_definition_tiles(self)
+
+
+## True when this building is exempt from the tile grid (walls and gates).
+func is_tile_exempt() -> bool:
+	return BuildGrid.is_exempt(self)
+
+
+## Merged in-place upgrade targets in offer order: legacy [member upgrades_to]
+## first, then [member upgrade_options] without duplicates.
+func get_upgrade_target_ids() -> Array[StringName]:
+	var ids: Array[StringName] = []
+	if not String(upgrades_to).strip_edges().is_empty():
+		ids.append(upgrades_to)
+	for raw_option: StringName in upgrade_options:
+		var option: StringName = StringName(String(raw_option).strip_edges())
+		if String(option).is_empty() or ids.has(option):
+			continue
+		ids.append(option)
+	return ids

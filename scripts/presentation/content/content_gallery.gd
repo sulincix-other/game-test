@@ -1,7 +1,7 @@
 class_name ContentGallery
 extends Node3D
 ## Standalone low-poly showroom that showcases every placeholder model built by
-## PlaceholderModelFactory (121 exhibits in 5 sections across 10 rows).
+## PlaceholderModelFactory (125 exhibits in 5 sections across 10 rows).
 ## Presentation only: no gameplay logic, no collision, no external assets. Run:
 ##   godot --path . res://scenes/bootstrap/content_gallery.tscn
 ##
@@ -9,7 +9,7 @@ extends Node3D
 ## rows auto-space in depth so each row sits clear of the label band in front
 ## of it, section headings get their own reserved band above the first row of
 ## each section, and labels scale with depth to keep a fixed apparent NDC
-## height. The whole 121-model poster stays readable and overlap-free at 1600x900.
+## height. The whole 125-model poster stays readable and overlap-free at 1600x900.
 
 const SECTION_HEROES := "HEROES"
 const SECTION_UNITS := "UNITS"
@@ -54,6 +54,7 @@ const BUILDING_ORDER: Array[StringName] = [
 	&"building.barracks", &"building.archery_range", &"building.workshop", &"building.stable",
 	&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
 	&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall",
+	&"building.wooden_gate", &"building.stone_gate", &"building.reinforced_gate", &"building.great_gate",
 	&"building.market", &"building.tavern", &"building.siege_foundry", &"building.command_post",
 	&"building.university", &"building.grand_bastion", &"building.dock",
 	&"building.farm", &"building.field", &"building.mill", &"building.hunting_lodge", &"building.grand_armory",
@@ -67,7 +68,7 @@ const RESOURCE_ORDER: Array[StringName] = [
 	&"resource.tree_pine", &"resource.tree_oak", &"resource.tree_birch", &"resource.tree_maple",
 	&"resource.stump",
 ]
-## All 119 exhibit keys in gallery order (heroes, units, ships, buildings, resources).
+## All 125 exhibit keys in gallery order (heroes, units, ships, buildings, resources).
 const GALLERY_ORDER: Array[StringName] = HERO_ORDER + UNIT_ORDER + SHIP_ORDER + BUILDING_ORDER + RESOURCE_ORDER
 
 # Explicit model rows, back to front. Rows are height-banded so tall models sit
@@ -87,6 +88,7 @@ const ROW_BUILDINGS_3: Array[StringName] = [
 const ROW_BUILDINGS_4: Array[StringName] = [
 	&"building.farm", &"building.field", &"building.market", &"building.great_wall", &"building.reinforced_wall",
 	&"building.stone_wall", &"building.wardengrove_lodge", &"building.campfire", &"building.wooden_wall",
+	&"building.wooden_gate", &"building.stone_gate", &"building.reinforced_gate", &"building.great_gate",
 ]
 const ROW_UNITS_1: Array[StringName] = [
 	&"unit.pikeman", &"unit.lancer", &"unit.dune_lancer", &"unit.cataphract", &"unit.paladin", &"unit.knight",
@@ -150,6 +152,12 @@ const MODEL_X_GAP := 0.55
 const ROW_NDC_MARGIN := 0.012
 const ROW_NDC_TOP_LIMIT := 0.750
 const HEADING_EDGE_NDC := 0.930
+## Front-row floor for the auto-fit pass. When tall/large models push the
+## nearest row past the bottom of the frame, the vertical FOV widens (layout
+## re-solves against the new NDC scale) until the front labels clear this line.
+const FRONT_NDC_SAFE_BOTTOM := -0.930
+const FIT_ITERATIONS := 12
+const FIT_MAX_HALF_TAN := 0.95
 
 const CAMERA_PITCH_DEG := 58.0
 const CAMERA_DISTANCE := 110.0
@@ -193,14 +201,14 @@ func _ready() -> void:
 	_cam_cos = cos(deg_to_rad(CAMERA_PITCH_DEG))
 	_half_tan = tan(deg_to_rad(CAMERA_FOV * 0.5))
 	_configure_environment_and_lights()
-	_configure_camera()
 	_stage = get_node_or_null("Stage") as Node3D
 	if _stage == null:
 		_stage = Node3D.new()
 		_stage.name = "Stage"
 		add_child(_stage)
 	_build_models()
-	_layout_all()
+	_fit_layout_to_frame()
+	_configure_camera()
 	_build_floor()
 	_build_exhibits()
 
@@ -296,7 +304,7 @@ func _configure_camera() -> void:
 		camera = Camera3D.new()
 		camera.name = "Camera3D"
 		add_child(camera)
-	camera.fov = CAMERA_FOV
+	camera.fov = rad_to_deg(atan(_half_tan) * 2.0)
 	camera.near = 0.2
 	camera.far = 200.0
 	var cam_pos: Vector3 = CAMERA_TARGET + Vector3(0.0, _cam_sin, _cam_cos) * CAMERA_DISTANCE
@@ -320,13 +328,17 @@ func _world_per_ndc(y: float, z: float) -> float:
 	return _depth_at(y, z) * _half_tan * ASPECT
 
 
+## Exact inverse of [_ndc_at]().y for world height at depth [param z]. The old
+## fixed-point walk stalled on far rows (z near the horizon plane) and dropped
+## section headings into the models in front of them.
 func _world_y_for_ndc(ndc_y: float, z: float) -> float:
-	var y: float = CAMERA_TARGET.y
-	for _step: int in range(12):
-		var current: float = _ndc_at(Vector3(0.0, y, z)).y
-		var world_per_vertical_ndc: float = _depth_at(y, z) * _half_tan
-		y += (ndc_y - current) * world_per_vertical_ndc
-	return y
+	var n: float = ndc_y * _half_tan
+	var b: float = z - CAMERA_TARGET.z
+	var numerator: float = n * CAMERA_DISTANCE - n * b * _cam_cos + b * _cam_sin
+	var denominator: float = _cam_cos + n * _cam_sin
+	if absf(denominator) < 0.0001:
+		return CAMERA_TARGET.y
+	return CAMERA_TARGET.y + numerator / denominator
 
 
 func _text_px(text: String, font_size: int) -> Vector2:
@@ -373,6 +385,46 @@ func _row_corner_ndc_min_max(keys: Array, model_z: float, x: float = 0.0) -> Vec
 			min_y = minf(min_y, ndc_y)
 			max_y = maxf(max_y, ndc_y)
 	return Vector2(min_y, max_y)
+
+
+## Re-solves the row ladder at widening vertical FOV until the nearest row
+## (models + its label band) stays above [constant FRONT_NDC_SAFE_BOTTOM].
+## Model proportions change over time (e.g. taller AoE2-scale trees), so the
+## poster zooms out instead of clipping the front row off the 1600x900 frame.
+func _fit_layout_to_frame() -> void:
+	for _iteration: int in range(FIT_ITERATIONS):
+		_layout_rows.clear()
+		_heading_specs.clear()
+		_layout_all()
+		var bottom: float = _layout_bottom_ndc()
+		if bottom >= FRONT_NDC_SAFE_BOTTOM:
+			return
+		var top: float = _layout_top_ndc()
+		var span: float = maxf(top - bottom, 0.01)
+		var available: float = maxf(top - FRONT_NDC_SAFE_BOTTOM, 0.01)
+		var factor: float = clampf(span / available, 1.01, 1.3)
+		_half_tan = minf(_half_tan * factor, FIT_MAX_HALF_TAN)
+
+
+func _layout_bottom_ndc() -> float:
+	var bottom: float = 99.0
+	for row: Dictionary in _layout_rows:
+		var keys: Array = row["keys"] as Array
+		var model_bottom: float = _row_corner_ndc_min_max(keys, float(row["z"])).x
+		var label_center: float = _ndc_at(Vector3(0.0, LABEL_Y, float(row["label_z"]))).y
+		bottom = minf(bottom, minf(model_bottom, label_center - NAME_LABEL_NDC_H * 0.5))
+	return bottom
+
+
+func _layout_top_ndc() -> float:
+	var top: float = -99.0
+	for row: Dictionary in _layout_rows:
+		var keys: Array = row["keys"] as Array
+		top = maxf(top, _row_corner_ndc_min_max(keys, float(row["z"])).y)
+	for heading: Dictionary in _heading_specs.values():
+		var center: Vector2 = _ndc_at(heading["pos"] as Vector3)
+		top = maxf(top, center.y + HEADING_NDC_H * 0.5)
+	return top
 
 
 func _layout_all() -> void:

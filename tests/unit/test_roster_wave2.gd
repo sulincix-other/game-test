@@ -8,32 +8,32 @@ const STARTING_FOOD: int = 100
 const PrerequisiteFixture = preload("res://tests/fixtures/building_prerequisite_fixture.gd")
 
 const W2_UNITS: Array[Dictionary] = [
-	{"id": &"unit.hunter", "name": "Hunter", "role": &"ranged", "trainer": &"building.hunting_lodge", "age": &"age.feudal", "hp": 65.0, "speed": 5.4, "damage": 11.0, "range": 5.5, "interval": 1.15, "wood": 35, "stone": 0, "gold": 15, "food": 0, "train": 14.0, "pop": 1, "dt": &"pierce", "at": &"light"},
-	{"id": &"unit.axeman", "name": "Axeman", "role": &"infantry", "trainer": &"building.barracks", "age": &"age.feudal", "hp": 95.0, "speed": 5.0, "damage": 15.0, "range": 1.7, "interval": 1.15, "wood": 65, "stone": 0, "gold": 20, "food": 5, "train": 13.0, "pop": 1, "dt": &"slash", "at": &"medium"},
-	{"id": &"unit.outrider", "name": "Outrider", "role": &"cavalry", "trainer": &"building.stable", "age": &"age.feudal", "hp": 105.0, "speed": 7.4, "damage": 12.0, "range": 1.8, "interval": 1.1, "wood": 55, "stone": 0, "gold": 25, "food": 10, "train": 15.0, "pop": 1, "dt": &"slash", "at": &"light"},
-	{"id": &"unit.foot_knight", "name": "Foot Knight", "role": &"infantry", "trainer": &"building.grand_armory", "age": &"age.castle", "hp": 195.0, "speed": 4.6, "damage": 21.0, "range": 1.8, "interval": 1.3, "wood": 90, "stone": 0, "gold": 50, "food": 15, "train": 22.0, "pop": 2, "dt": &"slash", "at": &"heavy"},
-	{"id": &"unit.templar", "name": "Templar", "role": &"cavalry", "trainer": &"building.command_post", "age": &"age.castle", "hp": 215.0, "speed": 6.3, "damage": 21.0, "range": 1.9, "interval": 1.25, "wood": 100, "stone": 0, "gold": 60, "food": 15, "train": 24.0, "pop": 2, "dt": &"slash", "at": &"heavy"},
-	{"id": &"unit.cataphract", "name": "Cataphract", "role": &"cavalry", "trainer": &"building.command_post", "age": &"age.castle", "hp": 265.0, "speed": 5.7, "damage": 25.0, "range": 2.0, "interval": 1.4, "wood": 120, "stone": 0, "gold": 75, "food": 20, "train": 28.0, "pop": 2, "dt": &"slash", "at": &"heavy"},
-	{"id": &"unit.monk", "name": "Monk", "role": &"support", "trainer": &"building.monastery", "age": &"age.castle", "hp": 75.0, "speed": 4.8, "damage": 5.0, "range": 1.5, "interval": 1.6, "wood": 25, "stone": 0, "gold": 20, "food": 0, "train": 18.0, "pop": 1, "dt": &"blunt", "at": &"light"},
-	{"id": &"unit.war_priest", "name": "War Priest", "role": &"support", "trainer": &"building.monastery", "age": &"age.castle", "hp": 110.0, "speed": 4.6, "damage": 12.0, "range": 1.9, "interval": 1.3, "wood": 70, "stone": 0, "gold": 60, "food": 0, "train": 21.0, "pop": 1, "dt": &"blunt", "at": &"medium"},
-	{"id": &"unit.scorpion", "name": "Scorpion", "role": &"siege", "trainer": &"building.workshop", "age": &"age.castle", "hp": 100.0, "speed": 3.4, "damage": 19.0, "range": 7.5, "interval": 0.95, "wood": 85, "stone": 0, "gold": 55, "food": 0, "train": 24.0, "pop": 2, "dt": &"pierce", "at": &"medium"},
-	{"id": &"unit.bombard", "name": "Bombard", "role": &"siege", "trainer": &"building.siege_foundry", "age": &"age.castle", "hp": 155.0, "speed": 2.7, "damage": 72.0, "range": 9.5, "interval": 3.4, "wood": 100, "stone": 0, "gold": 75, "food": 15, "train": 36.0, "pop": 3, "dt": &"siege", "at": &"light"},
-	{"id": &"unit.assassin", "name": "Assassin", "role": &"infantry", "trainer": &"building.tavern", "age": &"age.castle", "hp": 70.0, "speed": 6.6, "damage": 24.0, "range": 1.6, "interval": 0.85, "wood": 70, "stone": 0, "gold": 55, "food": 0, "train": 18.0, "pop": 1, "dt": &"slash", "at": &"light"},
-	{"id": &"unit.archmage", "name": "Archmage", "role": &"ranged", "trainer": &"building.university", "age": &"age.imperial", "hp": 115.0, "speed": 4.1, "damage": 34.0, "range": 7.0, "interval": 1.6, "wood": 110, "stone": 0, "gold": 120, "food": 20, "train": 32.0, "pop": 2, "dt": &"magic", "at": &"ethereal"},
-	{"id": &"unit.dragoon", "name": "Dragoon", "role": &"cavalry", "trainer": &"building.stable", "age": &"age.imperial", "hp": 235.0, "speed": 6.2, "damage": 24.0, "range": 5.5, "interval": 1.3, "wood": 110, "stone": 0, "gold": 85, "food": 25, "train": 30.0, "pop": 2, "dt": &"pierce", "at": &"medium"},
-	{"id": &"unit.legionnaire", "name": "Legionnaire", "role": &"infantry", "trainer": &"building.grand_armory", "age": &"age.imperial", "hp": 235.0, "speed": 4.5, "damage": 27.0, "range": 1.8, "interval": 1.25, "wood": 110, "stone": 0, "gold": 70, "food": 25, "train": 28.0, "pop": 2, "dt": &"slash", "at": &"heavy"},
-	{"id": &"unit.warlord", "name": "Warlord", "role": &"cavalry", "trainer": &"building.command_post", "age": &"age.imperial", "hp": 420.0, "speed": 5.5, "damage": 42.0, "range": 2.1, "interval": 1.4, "wood": 160, "stone": 0, "gold": 120, "food": 40, "train": 40.0, "pop": 4, "dt": &"slash", "at": &"heavy"},
+	{"id": &"unit.hunter", "name": "Hunter", "role": &"ranged", "trainer": &"building.hunting_lodge", "age": &"age.feudal", "hp": 65, "speed": 5.4, "damage": 11, "range": 5.5, "interval": 1.15, "wood": 20, "stone": 0, "gold": 0, "food": 25, "train": 12, "pop": 1, "dt": &"pierce", "at": &"light"},
+	{"id": &"unit.axeman", "name": "Axeman", "role": &"infantry", "trainer": &"building.barracks", "age": &"age.feudal", "hp": 95, "speed": 5, "damage": 15, "range": 1.7, "interval": 1.15, "wood": 0, "stone": 0, "gold": 15, "food": 40, "train": 12, "pop": 1, "dt": &"slash", "at": &"medium"},
+	{"id": &"unit.outrider", "name": "Outrider", "role": &"cavalry", "trainer": &"building.stable", "age": &"age.feudal", "hp": 105, "speed": 7.4, "damage": 12, "range": 1.8, "interval": 1.1, "wood": 10, "stone": 0, "gold": 0, "food": 55, "train": 13, "pop": 1, "dt": &"slash", "at": &"light"},
+	{"id": &"unit.foot_knight", "name": "Foot Knight", "role": &"infantry", "trainer": &"building.grand_armory", "age": &"age.castle", "hp": 190, "speed": 4.6, "damage": 22, "range": 1.8, "interval": 1.3, "wood": 0, "stone": 0, "gold": 35, "food": 60, "train": 19, "pop": 2, "dt": &"slash", "at": &"heavy"},
+	{"id": &"unit.templar", "name": "Templar", "role": &"cavalry", "trainer": &"building.command_post", "age": &"age.castle", "hp": 215, "speed": 6.3, "damage": 21, "range": 1.9, "interval": 1.25, "wood": 0, "stone": 0, "gold": 45, "food": 55, "train": 20, "pop": 2, "dt": &"slash", "at": &"heavy"},
+	{"id": &"unit.cataphract", "name": "Cataphract", "role": &"cavalry", "trainer": &"building.command_post", "age": &"age.castle", "hp": 265, "speed": 5.7, "damage": 25, "range": 2, "interval": 1.4, "wood": 0, "stone": 0, "gold": 55, "food": 65, "train": 24, "pop": 2, "dt": &"slash", "at": &"heavy"},
+	{"id": &"unit.monk", "name": "Monk", "role": &"support", "trainer": &"building.monastery", "age": &"age.castle", "hp": 80, "speed": 4.8, "damage": 10, "range": 1.5, "interval": 1.6, "wood": 0, "stone": 0, "gold": 35, "food": 0, "train": 18, "pop": 1, "dt": &"blunt", "at": &"light"},
+	{"id": &"unit.war_priest", "name": "War Priest", "role": &"support", "trainer": &"building.monastery", "age": &"age.castle", "hp": 110, "speed": 4.6, "damage": 12, "range": 1.9, "interval": 1.3, "wood": 0, "stone": 0, "gold": 35, "food": 35, "train": 19, "pop": 1, "dt": &"blunt", "at": &"medium"},
+	{"id": &"unit.scorpion", "name": "Scorpion", "role": &"siege", "trainer": &"building.workshop", "age": &"age.castle", "hp": 100, "speed": 3.4, "damage": 19, "range": 7.5, "interval": 0.95, "wood": 60, "stone": 0, "gold": 40, "food": 0, "train": 20, "pop": 2, "dt": &"pierce", "at": &"medium"},
+	{"id": &"unit.bombard", "name": "Bombard", "role": &"siege", "trainer": &"building.siege_foundry", "age": &"age.castle", "hp": 165, "speed": 2.7, "damage": 72, "range": 9.5, "interval": 3.4, "wood": 90, "stone": 0, "gold": 65, "food": 0, "train": 32, "pop": 3, "dt": &"siege", "at": &"light"},
+	{"id": &"unit.assassin", "name": "Assassin", "role": &"infantry", "trainer": &"building.tavern", "age": &"age.castle", "hp": 70, "speed": 6.6, "damage": 24, "range": 1.6, "interval": 0.85, "wood": 0, "stone": 0, "gold": 45, "food": 40, "train": 16, "pop": 1, "dt": &"slash", "at": &"light"},
+	{"id": &"unit.archmage", "name": "Archmage", "role": &"ranged", "trainer": &"building.university", "age": &"age.imperial", "hp": 115, "speed": 4.1, "damage": 34, "range": 7, "interval": 1.6, "wood": 0, "stone": 0, "gold": 70, "food": 50, "train": 30, "pop": 2, "dt": &"magic", "at": &"ethereal"},
+	{"id": &"unit.dragoon", "name": "Dragoon", "role": &"cavalry", "trainer": &"building.stable", "age": &"age.imperial", "hp": 235, "speed": 6.2, "damage": 24, "range": 5.5, "interval": 1.3, "wood": 0, "stone": 0, "gold": 45, "food": 55, "train": 25, "pop": 2, "dt": &"pierce", "at": &"medium"},
+	{"id": &"unit.legionnaire", "name": "Legionnaire", "role": &"infantry", "trainer": &"building.grand_armory", "age": &"age.imperial", "hp": 230, "speed": 4.5, "damage": 26, "range": 1.8, "interval": 1.25, "wood": 0, "stone": 0, "gold": 45, "food": 70, "train": 24, "pop": 2, "dt": &"slash", "at": &"heavy"},
+	{"id": &"unit.warlord", "name": "Warlord", "role": &"cavalry", "trainer": &"building.command_post", "age": &"age.imperial", "hp": 520, "speed": 5.5, "damage": 42, "range": 2.1, "interval": 1.4, "wood": 0, "stone": 0, "gold": 100, "food": 100, "train": 36, "pop": 4, "dt": &"slash", "at": &"heavy"},
 ]
 
 const W2_BUILDINGS: Array[Dictionary] = [
-	{"id": &"building.farm", "name": "Farm", "age": &"age.feudal", "fp": Vector2(2.4, 2.4), "hp": 300.0, "wood": 60, "stone": 0, "gold": 0, "build": 12.0, "pop": 2, "iff": 0.6, "ig": 0.0, "buildable": true, "upgrades": &"building.mill", "dropoff": [], "trains": [], "heal": 0.0, "blocks": false, "water": false},
-	{"id": &"building.mill", "name": "Mill", "age": &"age.castle", "fp": Vector2(2.6, 2.6), "hp": 520.0, "wood": 80, "stone": 40, "gold": 20, "build": 18.0, "pop": 4, "iff": 1.0, "ig": 0.0, "buildable": false, "upgrades": &"", "dropoff": [&"food"], "trains": [], "heal": 0.0, "blocks": false, "water": false},
-	{"id": &"building.hunting_lodge", "name": "Hunting Lodge", "age": &"age.feudal", "fp": Vector2(2.6, 2.6), "hp": 420.0, "wood": 70, "stone": 20, "gold": 0, "build": 16.0, "pop": 2, "iff": 0.0, "ig": 0.0, "buildable": true, "upgrades": &"", "dropoff": [&"food"], "trains": [&"unit.hunter"], "heal": 0.0, "blocks": false, "water": false},
-	{"id": &"building.grand_armory", "name": "Grand Armory", "age": &"age.castle", "fp": Vector2(3.0, 3.0), "hp": 720.0, "wood": 120, "stone": 60, "gold": 30, "build": 26.0, "pop": 4, "iff": 0.0, "ig": 0.0, "buildable": true, "upgrades": &"", "dropoff": [], "trains": [&"unit.foot_knight", &"unit.legionnaire"], "heal": 0.0, "blocks": false, "water": false},
-	{"id": &"building.monastery", "name": "Monastery", "age": &"age.castle", "fp": Vector2(2.8, 2.8), "hp": 560.0, "wood": 100, "stone": 60, "gold": 40, "build": 24.0, "pop": 3, "iff": 0.0, "ig": 0.0, "buildable": true, "upgrades": &"", "dropoff": [], "trains": [&"unit.monk", &"unit.war_priest"], "heal": 0.0, "blocks": false, "water": false},
-	{"id": &"building.bazaar", "name": "Bazaar", "age": &"age.imperial", "fp": Vector2(2.6, 2.6), "hp": 600.0, "wood": 100, "stone": 50, "gold": 60, "build": 20.0, "pop": 4, "iff": 0.0, "ig": 0.8, "buildable": false, "upgrades": &"", "dropoff": [], "trains": [], "heal": 0.0, "blocks": false, "water": false},
-	{"id": &"building.great_wall", "name": "Great Wall", "age": &"age.imperial", "fp": Vector2(2.0, 2.0), "hp": 1200.0, "wood": 60, "stone": 60, "gold": 30, "build": 16.0, "pop": 0, "iff": 0.0, "ig": 0.0, "buildable": false, "upgrades": &"", "dropoff": [], "trains": [], "heal": 0.0, "blocks": true, "water": false},
-	{"id": &"building.shipyard", "name": "Shipyard", "age": &"age.castle", "fp": Vector2(3.0, 2.2), "hp": 820.0, "wood": 100, "stone": 40, "gold": 40, "build": 22.0, "pop": 6, "iff": 0.3, "ig": 0.0, "buildable": false, "upgrades": &"", "dropoff": [&"food"], "trains": [&"unit.fishing_boat", &"unit.war_galley", &"unit.ram_ship", &"unit.fire_ship", &"unit.flagship"], "heal": 0.0, "blocks": false, "water": true},
+	{"id": &"building.farm", "name": "Farm", "age": &"age.feudal", "fp": Vector2(2.2, 2.2), "hp": 300, "wood": 60, "stone": 0, "gold": 0, "build": 12, "pop": 2, "iff": 0.35, "ig": 0, "buildable": true, "upgrades": &"building.mill", "dropoff": [], "trains": [], "heal": 0, "blocks": false, "water": false},
+	{"id": &"building.mill", "name": "Mill", "age": &"age.castle", "fp": Vector2(2.2, 2.2), "hp": 500, "wood": 80, "stone": 0, "gold": 0, "build": 18, "pop": 4, "iff": 0.6, "ig": 0, "buildable": false, "upgrades": &"", "dropoff": [&"food"], "trains": [], "heal": 0, "blocks": false, "water": false},
+	{"id": &"building.hunting_lodge", "name": "Hunting Lodge", "age": &"age.feudal", "fp": Vector2(2.2, 2.2), "hp": 420, "wood": 60, "stone": 0, "gold": 0, "build": 15, "pop": 2, "iff": 0, "ig": 0, "buildable": true, "upgrades": &"", "dropoff": [&"food"], "trains": [&"unit.hunter"], "heal": 0, "blocks": false, "water": false},
+	{"id": &"building.grand_armory", "name": "Grand Armory", "age": &"age.castle", "fp": Vector2(3.3, 3.3), "hp": 640, "wood": 110, "stone": 25, "gold": 20, "build": 24, "pop": 4, "iff": 0, "ig": 0, "buildable": true, "upgrades": &"", "dropoff": [], "trains": [&"unit.foot_knight", &"unit.legionnaire"], "heal": 0, "blocks": false, "water": false},
+	{"id": &"building.monastery", "name": "Monastery", "age": &"age.castle", "fp": Vector2(3.3, 3.3), "hp": 520, "wood": 110, "stone": 0, "gold": 20, "build": 24, "pop": 3, "iff": 0, "ig": 0, "buildable": true, "upgrades": &"", "dropoff": [], "trains": [&"unit.monk", &"unit.war_priest", &"unit.priest"], "heal": 0, "blocks": false, "water": false},
+	{"id": &"building.bazaar", "name": "Bazaar", "age": &"age.imperial", "fp": Vector2(2.2, 2.2), "hp": 600, "wood": 100, "stone": 0, "gold": 40, "build": 20, "pop": 4, "iff": 0, "ig": 0.5, "buildable": false, "upgrades": &"", "dropoff": [&"wood", &"stone", &"gold", &"food"], "trains": [], "heal": 0, "blocks": false, "water": false},
+	{"id": &"building.great_wall", "name": "Great Wall", "age": &"age.imperial", "fp": Vector2(2, 2), "hp": 1200, "wood": 0, "stone": 16, "gold": 10, "build": 12, "pop": 0, "iff": 0, "ig": 0, "buildable": true, "upgrades": &"building.great_gate", "dropoff": [], "trains": [], "heal": 0, "blocks": true, "water": false},
+	{"id": &"building.shipyard", "name": "Shipyard", "age": &"age.castle", "fp": Vector2(3.3, 2.2), "hp": 620, "wood": 110, "stone": 0, "gold": 20, "build": 24, "pop": 6, "iff": 0.3, "ig": 0, "buildable": false, "upgrades": &"", "dropoff": [&"food"], "trains": [&"unit.fishing_boat", &"unit.war_galley", &"unit.scout_skiff", &"unit.merchant_cog", &"unit.ram_ship", &"unit.fire_ship", &"unit.ballista_galley", &"unit.turtle_ship", &"unit.flagship", &"unit.bombard_galleon"], "heal": 0, "blocks": false, "water": true},
 ]
 
 const W2_UNIT_IDS: Array[StringName] = [
@@ -47,6 +47,7 @@ const W2_BUILDING_IDS: Array[StringName] = [
 ]
 const W2_NEW_BUILDABLE_IDS: Array[StringName] = [
 	&"building.farm", &"building.hunting_lodge", &"building.grand_armory", &"building.monastery",
+	&"building.great_wall",
 ]
 
 # --- Helpers ----------------------------------------------------------------
@@ -386,8 +387,9 @@ func test_wave2_registry_counts_age_coverage_and_upgrade_tree() -> void:
 	assert_true(buildable.size() >= 21, "buildable roster floor 21, got %d" % buildable.size())
 	for building_id: StringName in W2_NEW_BUILDABLE_IDS:
 		assert_true(buildable.has(building_id), "%s buildable" % String(building_id))
-	for building_id: StringName in [&"building.mill", &"building.bazaar", &"building.great_wall", &"building.shipyard"]:
+	for building_id: StringName in [&"building.mill", &"building.bazaar", &"building.shipyard"]:
 		assert_false(buildable.has(building_id), "%s upgrade-only" % String(building_id))
+	assert_true(buildable.has(&"building.great_wall"), "Great Wall is a directly buildable Imperial wall tier and upgrades to Great Gate")
 	# Cumulative unlocks at least: Outpost 9/9/5, Feudal 24/17/12,
 	# Castle 47/26/17, Imperial 54/29/20 (later waves/nations may add more).
 	var expected_sizes: Array = [[9, 9, 5], [24, 17, 12], [47, 26, 17], [54, 29, 20]]
@@ -433,8 +435,8 @@ func test_farm_mill_upgrade_and_food_income() -> void:
 	_advance_age_public(world, PLAYER, 2)
 	_top_up(world, PLAYER)
 	var camp: BuildingEntity = _town_center(world, PLAYER)
-	assert_almost_eq(world.get_building_income_food_per_second(&"building.farm"), 0.6, 0.0001)
-	assert_almost_eq(world.get_building_income_food_per_second(&"building.mill"), 1.0, 0.0001)
+	assert_almost_eq(world.get_building_income_food_per_second(&"building.farm"), 0.35, 0.0001)
+	assert_almost_eq(world.get_building_income_food_per_second(&"building.mill"), 0.6, 0.0001)
 	assert_almost_eq(world.get_building_income_food_per_second(&"building.shipyard"), 0.3, 0.0001)
 	assert_almost_eq(world.get_building_income_food_per_second(&"building.hunting_lodge"), 0.0, 0.0001)
 	assert_almost_eq(world.get_building_income_food_per_second(&"building.barracks"), 0.0, 0.0001)
@@ -444,11 +446,11 @@ func test_farm_mill_upgrade_and_food_income() -> void:
 	if farm == null:
 		return
 	assert_eq(world.get_upgrade_target_definition(farm.entity_id).building_id, &"building.mill")
-	assert_eq(world.get_upgrade_cost(farm.entity_id), {"wood": 80, "stone": 40, "gold": 20})
+	assert_eq(world.get_upgrade_cost(farm.entity_id), {"wood": 80, "stone": 0, "gold": 0})
 	assert_almost_eq(world.get_upgrade_time(farm.entity_id), 18.0, 0.001)
 	# Target age (Castle) gate in Feudal: rejected without spending.
 	var before_locked: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(world.can_upgrade_building(PLAYER, farm.entity_id), {"ok": false, "reason": &"age_locked"})
+	assert_eq(world.can_upgrade_building(PLAYER, farm.entity_id), {"ok": false, "reason": &"age_locked", "target_id": &"building.mill"})
 	assert_eq(world.request_upgrade_building(PLAYER, farm.entity_id), {"ok": false, "reason": &"age_locked"})
 	assert_eq(world.get_player_resources(PLAYER), before_locked, "age-locked upgrade spends nothing")
 	assert_false(farm.is_upgrading())
@@ -459,8 +461,8 @@ func test_farm_mill_upgrade_and_food_income() -> void:
 	assert_eq(world.request_upgrade_building(PLAYER, farm.entity_id), {"ok": true, "reason": &"ok"})
 	assert_eq(world.get_player_resources(PLAYER), {
 		"wood": int(res_before["wood"]) - 80,
-		"stone": int(res_before["stone"]) - 40,
-		"gold": int(res_before["gold"]) - 20,
+		"stone": int(res_before["stone"]) - 0,
+		"gold": int(res_before["gold"]) - 0,
 		"food": int(res_before["food"]),
 	})
 	world.advance(17.9)
@@ -468,7 +470,7 @@ func test_farm_mill_upgrade_and_food_income() -> void:
 	world.advance(0.2)
 	assert_false(farm.is_upgrading())
 	assert_eq(farm.get_definition().building_id, &"building.mill")
-	assert_almost_eq(world.get_building_income_food_per_second(farm.get_definition().building_id), 1.0, 0.0001)
+	assert_almost_eq(world.get_building_income_food_per_second(farm.get_definition().building_id), 0.6, 0.0001)
 	assert_true(farm.get_definition().accepts_dropoff(&"food"))
 	assert_eq(int(world.get_population(PLAYER)["cap"]), int(pop_before["cap"]) + 2, "Mill pop +4 vs Farm +2")
 	assert_eq(world.get_upgrade_target_definition(farm.entity_id), null, "Mill is the final tier")
@@ -488,12 +490,12 @@ func test_market_bazaar_upgrade_effect() -> void:
 		return
 	assert_false(bazaar_def.buildable)
 	assert_eq(world.get_upgrade_target_definition(market.entity_id).building_id, &"building.bazaar")
-	assert_eq(world.get_upgrade_cost(market.entity_id), {"wood": 100, "stone": 50, "gold": 60})
+	assert_eq(world.get_upgrade_cost(market.entity_id), {"wood": 100, "stone": 0, "gold": 40})
 	assert_almost_eq(world.get_upgrade_time(market.entity_id), 20.0, 0.001)
-	assert_eq(world.can_upgrade_building(PLAYER, market.entity_id), {"ok": false, "reason": &"age_locked"})
+	assert_eq(world.can_upgrade_building(PLAYER, market.entity_id), {"ok": false, "reason": &"age_locked", "target_id": &"building.bazaar"})
 	_advance_age_public(world, PLAYER, 3)
 	_top_up(world, PLAYER)
-	assert_eq(world.can_upgrade_building(PLAYER, market.entity_id), {"ok": false, "reason": &"age_locked"}, "Bazaar needs Imperial")
+	assert_eq(world.can_upgrade_building(PLAYER, market.entity_id), {"ok": false, "reason": &"age_locked", "target_id": &"building.bazaar"}, "Bazaar needs Imperial")
 	_advance_age_public(world, PLAYER, 4)
 	_top_up(world, PLAYER)
 	var pop_before: Dictionary = world.get_population(PLAYER)
@@ -501,8 +503,8 @@ func test_market_bazaar_upgrade_effect() -> void:
 	assert_eq(world.request_upgrade_building(PLAYER, market.entity_id), {"ok": true, "reason": &"ok"})
 	assert_eq(world.get_player_resources(PLAYER), {
 		"wood": int(res_before["wood"]) - 100,
-		"stone": int(res_before["stone"]) - 50,
-		"gold": int(res_before["gold"]) - 60,
+		"stone": int(res_before["stone"]) - 0,
+		"gold": int(res_before["gold"]) - 40,
 		"food": int(res_before["food"]),
 	})
 	world.advance(19.9)
@@ -510,9 +512,9 @@ func test_market_bazaar_upgrade_effect() -> void:
 	world.advance(0.2)
 	assert_false(market.is_upgrading())
 	assert_eq(market.get_definition().building_id, &"building.bazaar")
-	assert_almost_eq(world.get_building_income_gold_per_second(&"building.bazaar"), 0.8, 0.0001)
-	assert_almost_eq(market.get_definition().income_gold_per_second, 0.8, 0.0001)
-	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.8, 0.0001)
+	assert_almost_eq(world.get_building_income_gold_per_second(&"building.bazaar"), 0.5, 0.0001)
+	assert_almost_eq(market.get_definition().income_gold_per_second, 0.5, 0.0001)
+	assert_almost_eq(world.get_player_gold_income_per_second(PLAYER), 0.5, 0.0001)
 	assert_eq(int(world.get_population(PLAYER)["cap"]), int(pop_before["cap"]) - 1, "Bazaar pop +4 vs Market +5")
 	assert_eq(world.get_upgrade_target_definition(market.entity_id), null)
 
@@ -521,46 +523,78 @@ func test_reinforced_wall_great_wall_upgrade_effect() -> void:
 	var world: SkirmishWorld = await _create_world()
 	_advance_age_public(world, PLAYER, 3)
 	_top_up(world, PLAYER)
-	var wall: BuildingEntity = _complete_building(world, PLAYER, &"building.stone_wall", _town_center(world, PLAYER).global_position)
+	var camp: BuildingEntity = _town_center(world, PLAYER)
+	var wall: BuildingEntity = _complete_building(world, PLAYER, &"building.reinforced_wall", camp.global_position)
 	assert_not_null(wall)
 	if wall == null:
 		return
-	_top_up(world, PLAYER)
-	assert_eq(world.request_upgrade_building(PLAYER, wall.entity_id), {"ok": true, "reason": &"ok"})
-	world.advance(12.2)
 	assert_eq(wall.get_definition().building_id, &"building.reinforced_wall")
+	assert_almost_eq(wall.get_max_health(), 760.0 * 1.10, 0.01, "Reinforced Wall 760 x Castle 1.10")
+	assert_true(wall.get_definition().blocks_movement)
 	var great_def: BuildingDefinition = SkirmishContentRegistry.get_building_definition(&"building.great_wall")
 	assert_not_null(great_def)
 	if great_def == null:
 		return
-	assert_false(great_def.buildable)
-	assert_almost_eq(great_def.max_health, 1200.0, 0.01, "760 x 1.6 rounded to nearest 50")
+	assert_true(great_def.buildable, "Great Wall is a directly buildable Imperial tier")
+	assert_almost_eq(great_def.max_health, 1200.0, 0.01)
 	assert_true(great_def.blocks_movement)
-	assert_eq(world.get_upgrade_target_definition(wall.entity_id).building_id, &"building.great_wall")
-	assert_eq(world.get_upgrade_cost(wall.entity_id), {"wood": 60, "stone": 60, "gold": 30})
-	assert_almost_eq(world.get_upgrade_time(wall.entity_id), 16.0, 0.001)
-	var locked_res: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(world.can_upgrade_building(PLAYER, wall.entity_id), {"ok": false, "reason": &"age_locked"})
-	assert_eq(world.request_upgrade_building(PLAYER, wall.entity_id), {"ok": false, "reason": &"age_locked"})
-	assert_eq(world.get_player_resources(PLAYER), locked_res, "Castle cannot buy Great Wall")
-	assert_almost_eq(wall.get_max_health(), 760.0 * 1.10, 0.01, "Reinforced Wall 760 x Castle 1.10")
+	assert_eq(great_def.get_cost(), {"wood": 0, "stone": 16, "gold": 10})
+	assert_almost_eq(great_def.build_time_seconds, 12.0, 0.001)
+	# Walls convert to gates (with a tower alternative); Great Wall -> Great Gate.
+	assert_eq(world.get_upgrade_target_definition(wall.entity_id).building_id, &"building.reinforced_gate")
+	assert_eq(world.get_upgrade_cost(wall.entity_id), {"wood": 35, "stone": 35, "gold": 10})
+	assert_almost_eq(world.get_upgrade_time(wall.entity_id), 11.0, 0.001)
+	assert_eq(
+		world.can_upgrade_building(PLAYER, wall.entity_id),
+		{"ok": true, "reason": &"ok", "target_id": &"building.reinforced_gate"},
+		"Reinforced Gate is a Castle-age upgrade"
+	)
+	assert_false(world.is_building_unlocked(PLAYER, &"building.great_wall"), "Great Wall is Imperial-locked in Castle")
+	assert_eq(world.can_build_building(PLAYER, &"building.great_wall", false).get("reason", &""), &"age_locked", "Castle cannot directly build Great Wall")
+	# A second Reinforced Wall upgrades to Reinforced Gate in Castle.
+	var wall2: BuildingEntity = _complete_building(world, PLAYER, &"building.reinforced_wall", camp.global_position)
+	assert_not_null(wall2)
+	if wall2 == null:
+		return
+	var castle_pop: Dictionary = world.get_population(PLAYER)
+	_top_up(world, PLAYER)
+	assert_eq(world.request_upgrade_building(PLAYER, wall2.entity_id), {"ok": true, "reason": &"ok"})
+	world.advance(10.9)
+	assert_true(wall2.is_upgrading(), "Reinforced Gate upgrade takes 11s")
+	world.advance(0.2)
+	assert_false(wall2.is_upgrading())
+	assert_eq(wall2.get_definition().building_id, &"building.reinforced_gate")
+	assert_true(wall2.get_definition().is_gate)
+	assert_true(wall2.get_definition().blocks_movement)
+	assert_eq(world.get_population(PLAYER), castle_pop, "Reinforced Wall and Gate keep pop +0")
+	assert_eq(world.get_upgrade_target_definition(wall2.entity_id), null)
 	_advance_age_public(world, PLAYER, 4)
 	_top_up(world, PLAYER)
 	var pop_before: Dictionary = world.get_population(PLAYER)
 	assert_almost_eq(wall.get_max_health(), 760.0 * 1.15, 0.01, "Reinforced Wall rescales with Imperial 1.15")
-	assert_eq(world.request_upgrade_building(PLAYER, wall.entity_id), {"ok": true, "reason": &"ok"})
-	world.advance(15.9)
-	assert_true(wall.is_upgrading(), "Great Wall upgrade takes 16s")
+	assert_true(world.is_building_unlocked(PLAYER, &"building.great_wall"), "Great Wall unlocks in Imperial")
+	var great_wall: BuildingEntity = _complete_building(world, PLAYER, &"building.great_wall", camp.global_position)
+	assert_not_null(great_wall)
+	if great_wall == null:
+		return
+	assert_eq(great_wall.get_definition().building_id, &"building.great_wall")
+	assert_almost_eq(great_wall.get_max_health(), 1200.0 * 1.15, 0.01, "Great Wall 1200 x Imperial 1.15")
+	assert_almost_eq(great_wall.get_health(), great_wall.get_max_health(), 0.01, "completed Great Wall starts full")
+	assert_true(great_wall.get_definition().blocks_movement)
+	assert_eq(world.get_upgrade_target_definition(great_wall.entity_id).building_id, &"building.great_gate")
+	assert_eq(world.get_upgrade_cost(great_wall.entity_id), {"wood": 40, "stone": 45, "gold": 15})
+	assert_almost_eq(world.get_upgrade_time(great_wall.entity_id), 13.0, 0.001)
+	_top_up(world, PLAYER)
+	assert_eq(world.request_upgrade_building(PLAYER, great_wall.entity_id), {"ok": true, "reason": &"ok"})
+	world.advance(12.9)
+	assert_true(great_wall.is_upgrading(), "Great Gate upgrade takes 13s")
 	world.advance(0.2)
-	assert_false(wall.is_upgrading())
-	assert_eq(wall.get_definition().building_id, &"building.great_wall")
-	var expected_stats: Dictionary = SkirmishTechBonuses.resolve_building_stats(great_def, world.get_effects(PLAYER))
-	assert_almost_eq(wall.get_max_health(), float(expected_stats["max_health"]), 0.01, "Great Wall 1200 x Imperial 1.15")
-	assert_almost_eq(wall.get_max_health(), 1380.0, 0.01)
-	assert_almost_eq(wall.get_health(), wall.get_max_health(), 0.01, "upgrade heals to full")
-	assert_true(wall.get_definition().blocks_movement)
-	assert_eq(world.get_population(PLAYER), pop_before, "Great Wall copies wall pop +0")
-	assert_eq(world.get_upgrade_target_definition(wall.entity_id), null)
+	assert_false(great_wall.is_upgrading())
+	assert_eq(great_wall.get_definition().building_id, &"building.great_gate")
+	assert_true(great_wall.get_definition().is_gate)
+	assert_true(great_wall.get_definition().blocks_movement)
+	assert_eq(world.get_population(PLAYER), pop_before, "Great Wall and Great Gate keep pop +0")
+	assert_eq(world.get_upgrade_target_definition(great_wall.entity_id), null)
 
 
 func test_dock_shipyard_upgrade_preserves_water_and_income() -> void:
@@ -583,10 +617,10 @@ func test_dock_shipyard_upgrade_preserves_water_and_income() -> void:
 	assert_false(shipyard_def.buildable)
 	assert_true(shipyard_def.requires_water)
 	assert_eq(world.get_upgrade_target_definition(dock.entity_id).building_id, &"building.shipyard")
-	assert_eq(world.get_upgrade_cost(dock.entity_id), {"wood": 100, "stone": 40, "gold": 40})
-	assert_almost_eq(world.get_upgrade_time(dock.entity_id), 22.0, 0.001)
+	assert_eq(world.get_upgrade_cost(dock.entity_id), {"wood": 110, "stone": 0, "gold": 20})
+	assert_almost_eq(world.get_upgrade_time(dock.entity_id), 24.0, 0.001)
 	var locked_res: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(world.can_upgrade_building(PLAYER, dock.entity_id), {"ok": false, "reason": &"age_locked"}, "Shipyard needs Castle")
+	assert_eq(world.can_upgrade_building(PLAYER, dock.entity_id), {"ok": false, "reason": &"age_locked", "target_id": &"building.shipyard"}, "Shipyard needs Castle")
 	assert_eq(world.request_upgrade_building(PLAYER, dock.entity_id), {"ok": false, "reason": &"age_locked"})
 	assert_eq(world.get_player_resources(PLAYER), locked_res)
 	_advance_age_public(world, PLAYER, 3)
@@ -595,13 +629,13 @@ func test_dock_shipyard_upgrade_preserves_water_and_income() -> void:
 	var res_before: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.request_upgrade_building(PLAYER, dock.entity_id), {"ok": true, "reason": &"ok"})
 	assert_eq(world.get_player_resources(PLAYER), {
-		"wood": int(res_before["wood"]) - 100,
-		"stone": int(res_before["stone"]) - 40,
-		"gold": int(res_before["gold"]) - 40,
+		"wood": int(res_before["wood"]) - 110,
+		"stone": int(res_before["stone"]) - 0,
+		"gold": int(res_before["gold"]) - 20,
 		"food": int(res_before["food"]),
 	})
-	world.advance(21.9)
-	assert_true(dock.is_upgrading(), "Shipyard upgrade takes 22s")
+	world.advance(23.9)
+	assert_true(dock.is_upgrading(), "Shipyard upgrade takes 24s")
 	world.advance(0.2)
 	assert_false(dock.is_upgrading())
 	assert_eq(dock.get_definition().building_id, &"building.shipyard")
@@ -632,7 +666,8 @@ func test_food_income_accumulates_stacks_and_stops() -> void:
 		if player_id == PLAYER:
 			resource_events.append([wood, stone, gold]))
 	var food_base: int = int(world.get_player_resources(PLAYER)["food"])
-	assert_eq(food_base, STARTING_FOOD + 5000)
+	# _top_up adds 5000 food, then Feudal Age spends its 250 food cost once.
+	assert_eq(food_base, STARTING_FOOD + 5000 - 250)
 	# Unconstructed Farm site pays nothing.
 	var site: BuildingEntity = world.call(
 		"_spawn_building", PLAYER, &"building.farm", camp.global_position + Vector3(12.0, 0.0, 0.0), false
@@ -643,7 +678,7 @@ func test_food_income_accumulates_stacks_and_stops() -> void:
 	assert_false(site.is_constructed())
 	_simulate(world, 50.0, 5.0)
 	assert_eq(int(world.get_player_resources(PLAYER)["food"]), food_base, "unconstructed farm pays nothing")
-	# One constructed Farm: 0.6/s -> +30 food over 50s.
+	# One constructed Farm: 0.35/s -> +7 food over 20s.
 	var farm1: BuildingEntity = world.call(
 		"_spawn_building", PLAYER, &"building.farm", camp.global_position + Vector3(16.0, 0.0, 0.0), true
 	) as BuildingEntity
@@ -652,13 +687,13 @@ func test_food_income_accumulates_stacks_and_stops() -> void:
 		return
 	food_events.clear()
 	resource_events.clear()
-	assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.6, 0.0001, "one Farm layer rate 0.6/s")
-	_simulate(world, 50.0, 5.0)
+	assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.35, 0.0001, "one Farm layer rate 0.35/s")
+	_simulate(world, 20.0, 5.0)
 	var food_after_one: int = int(world.get_player_resources(PLAYER)["food"])
-	assert_eq(food_after_one - food_base, 30, "Farm 0.6/s yields +30 food in 50s")
+	assert_eq(food_after_one - food_base, 7, "Farm 0.35/s yields +7 food in 20s")
 	assert_true(food_events.has(food_after_one), "food_changed emitted for food income")
 	assert_false(resource_events.is_empty(), "resources_changed emitted for food income (inventory change)")
-	# Second Farm stacks: 1.2/s -> +60 food over 50s.
+	# Second Farm stacks: 0.7/s -> +14 food over 20s.
 	var farm2: BuildingEntity = world.call(
 		"_spawn_building", PLAYER, &"building.farm", camp.global_position + Vector3(20.0, 0.0, 0.0), true
 	) as BuildingEntity
@@ -666,34 +701,34 @@ func test_food_income_accumulates_stacks_and_stops() -> void:
 	if farm2 == null:
 		return
 	var food_before_stack: int = int(world.get_player_resources(PLAYER)["food"])
-	assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 1.2, 0.0001, "two Farms stack to 1.2/s")
-	_simulate(world, 50.0, 5.0)
+	assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.7, 0.0001, "two Farms stack to 0.7/s")
+	_simulate(world, 20.0, 5.0)
 	var food_after_stack: int = int(world.get_player_resources(PLAYER)["food"])
-	assert_eq(food_after_stack - food_before_stack, 60, "two Farms stack to +60 food in 50s")
+	assert_eq(food_after_stack - food_before_stack, 14, "two Farms stack to +14 food in 20s")
 	# Destroying one Farm leaves the other paying; destroying both stops income.
 	var farm1_id: int = farm1.entity_id
 	farm1.get_state().apply_damage(farm1.get_health() + 1000.0)
 	assert_null(world.get_building_by_id(farm1_id), "destroyed farm removed")
 	var food_before_partial: int = int(world.get_player_resources(PLAYER)["food"])
-	assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.6, 0.0001, "destroyed Farm stops its share")
-	_simulate(world, 50.0, 5.0)
+	assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.35, 0.0001, "destroyed Farm stops its share")
+	_simulate(world, 20.0, 5.0)
 	var food_after_partial: int = int(world.get_player_resources(PLAYER)["food"])
-	assert_eq(food_after_partial - food_before_partial, 30, "one destroyed farm stops its share")
+	assert_eq(food_after_partial - food_before_partial, 7, "one destroyed farm stops its share")
 	farm2.get_state().apply_damage(farm2.get_health() + 1000.0)
 	var food_before_stopped: int = int(world.get_player_resources(PLAYER)["food"])
 	assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.0, 0.0001, "no food income without farms")
-	_simulate(world, 50.0, 5.0)
+	_simulate(world, 20.0, 5.0)
 	assert_eq(int(world.get_player_resources(PLAYER)["food"]), food_before_stopped, "both destroyed farms stop paying")
-	# Mill 1.0/s and Shipyard 0.3/s tick through the same accumulator.
+	# Mill 0.6/s and Shipyard 0.3/s tick through the same accumulator.
 	var mill: BuildingEntity = world.call(
 		"_spawn_building", PLAYER, &"building.mill", camp.global_position + Vector3(24.0, 0.0, 0.0), true
 	) as BuildingEntity
 	assert_not_null(mill)
 	if mill != null:
 		var before_mill: int = int(world.get_player_resources(PLAYER)["food"])
-		assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 1.0, 0.0001, "Mill layer rate 1.0/s")
+		assert_almost_eq(float(world.get_economy_layers(PLAYER)["income"]["food_per_second"]), 0.6, 0.0001, "Mill layer rate 0.6/s")
 		world.advance(10.0)
-		assert_eq(int(world.get_player_resources(PLAYER)["food"]) - before_mill, 10, "Mill 1.0/s yields +10 food in 10s")
+		assert_eq(int(world.get_player_resources(PLAYER)["food"]) - before_mill, 6, "Mill 0.6/s yields +6 food in 10s")
 		mill.get_state().apply_damage(mill.get_health() + 1000.0)
 	var shipyard: BuildingEntity = world.call(
 		"_spawn_building", PLAYER, &"building.shipyard", camp.global_position + Vector3(28.0, 0.0, 0.0), true
@@ -705,7 +740,7 @@ func test_food_income_accumulates_stacks_and_stops() -> void:
 		world.advance(10.0)
 		assert_eq(int(world.get_player_resources(PLAYER)["food"]) - before_shipyard, 3, "Shipyard 0.3/s yields +3 food in 10s")
 		shipyard.get_state().apply_damage(shipyard.get_health() + 1000.0)
-	# Fractional accumulator: 0.6/s banks the first whole food after two ticks.
+	# Fractional accumulator: 0.35/s banks the first whole food on the third 1s tick.
 	var farm3: BuildingEntity = world.call(
 		"_spawn_building", PLAYER, &"building.farm", camp.global_position + Vector3(32.0, 0.0, 0.0), true
 	) as BuildingEntity
@@ -713,9 +748,11 @@ func test_food_income_accumulates_stacks_and_stops() -> void:
 	if farm3 != null:
 		var before_frac: int = int(world.get_player_resources(PLAYER)["food"])
 		world.advance(1.0)
-		assert_eq(int(world.get_player_resources(PLAYER)["food"]) - before_frac, 0, "0.6 food stays fractional")
-		world.advance(0.7)
-		assert_eq(int(world.get_player_resources(PLAYER)["food"]) - before_frac, 1, "1.02 food banks one whole food")
+		assert_eq(int(world.get_player_resources(PLAYER)["food"]) - before_frac, 0, "0.35 food stays fractional")
+		world.advance(1.0)
+		assert_eq(int(world.get_player_resources(PLAYER)["food"]) - before_frac, 0, "0.70 food stays fractional")
+		world.advance(1.0)
+		assert_eq(int(world.get_player_resources(PLAYER)["food"]) - before_frac, 1, "1.05 food banks one whole food")
 		farm3.get_state().apply_damage(farm3.get_health() + 1000.0)
 
 
@@ -726,34 +763,36 @@ func test_food_cost_training_reject_and_succeed_atomically() -> void:
 	assert_not_null(foundry)
 	if foundry == null:
 		return
-	_set_resources(world, PLAYER, 500, 500, 500, 14)
+	# Bombard is wood+gold now (90 wood, 65 gold, no food): short wood rejects atomically.
+	_set_resources(world, PLAYER, 89, 500, 500, 0)
 	var short_before: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.request_train(PLAYER, foundry.entity_id, &"unit.bombard"), {"ok": false, "reason": &"not_enough_resources"})
-	assert_eq(world.get_player_resources(PLAYER), short_before, "food-short Bombard spends nothing")
-	assert_true(world.get_production_queue(foundry.entity_id).is_empty(), "food-short Bombard queues nothing")
-	_set_resources(world, PLAYER, 500, 500, 500, 15)
-	var food_events: Array[int] = []
-	world.food_changed.connect(func(player_id: int, food: int) -> void:
-		if player_id == PLAYER:
-			food_events.append(food))
-	food_events.clear()
+	assert_eq(world.get_player_resources(PLAYER), short_before, "wood-short Bombard spends nothing")
+	assert_true(world.get_production_queue(foundry.entity_id).is_empty(), "wood-short Bombard queues nothing")
+	_set_resources(world, PLAYER, 90, 500, 500, 0)
 	assert_eq(world.request_train(PLAYER, foundry.entity_id, &"unit.bombard"), {"ok": true, "reason": &"ok"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 400, "stone": 500, "gold": 425, "food": 0}, "Bombard deducts w/s/g/food")
-	assert_true(food_events.has(0), "food_changed emitted when Bombard training spends food")
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 0, "stone": 500, "gold": 435, "food": 0}, "Bombard deducts wood+gold")
 	assert_eq(world.get_production_queue(foundry.entity_id), [&"unit.bombard"] as Array[StringName])
 	_advance_age_public(world, PLAYER, 4)
 	var command_post: BuildingEntity = _ensure_building(world, PLAYER, &"building.command_post")
 	assert_not_null(command_post)
 	if command_post == null:
 		return
-	_set_resources(world, PLAYER, 500, 500, 500, 39)
+	# Warlord costs 100 gold + 100 food: 99 food rejects without spending.
+	_set_resources(world, PLAYER, 500, 500, 500, 99)
+	var food_events: Array[int] = []
+	world.food_changed.connect(func(player_id: int, food: int) -> void:
+		if player_id == PLAYER:
+			food_events.append(food))
 	var short_warlord: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.request_train(PLAYER, command_post.entity_id, &"unit.warlord"), {"ok": false, "reason": &"not_enough_resources"})
 	assert_eq(world.get_player_resources(PLAYER), short_warlord, "food-short Warlord spends nothing")
 	assert_true(world.get_production_queue(command_post.entity_id).is_empty())
-	_set_resources(world, PLAYER, 500, 500, 500, 40)
+	food_events.clear()
+	_set_resources(world, PLAYER, 500, 500, 500, 100)
 	assert_eq(world.request_train(PLAYER, command_post.entity_id, &"unit.warlord"), {"ok": true, "reason": &"ok"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 340, "stone": 500, "gold": 380, "food": 0}, "Warlord deducts w/s/g/food")
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 400, "food": 0}, "Warlord deducts gold+food")
+	assert_true(food_events.has(0), "food_changed emitted when Warlord training spends food")
 	assert_eq(world.get_production_queue(command_post.entity_id), [&"unit.warlord"] as Array[StringName])
 
 

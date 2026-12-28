@@ -101,8 +101,12 @@ func test_legacy_default_off_options_and_settings_contract() -> void:
 	if map == null:
 		return
 	var options_before: Dictionary = GameSettings.get_match_options()
-	assert_eq(options_before.size(), 3, "legacy GameSettings match options stay three booleans")
+	assert_eq(options_before.size(), 4, "GameSettings match options: three legacy bools + starting_age_id")
 	for key: Variant in options_before.keys():
+		if String(key) == "starting_age_id":
+			assert_eq(typeof(options_before[key]), TYPE_STRING, "starting_age_id option is a validated String")
+			assert_eq(options_before[key], "age.outpost", "default starting age is Outpost")
+			continue
 		assert_eq(typeof(options_before[key]), TYPE_BOOL, "legacy option %s is bool" % String(key))
 	var full: Dictionary = GameSettings.get_match_options(true)
 	assert_eq(full.get("territory_enabled"), true)
@@ -111,14 +115,15 @@ func test_legacy_default_off_options_and_settings_contract() -> void:
 	assert_eq(GameSettings.get_territory_match_options(), {
 		"territory_enabled": true, "match_time_limit_seconds": 900, "score_target": 600,
 	} as Dictionary)
-	assert_eq(GameSettings.get_snapshot().size(), 14, "no new persisted settings keys")
-	assert_eq(GameSettings.KEYS.size(), 14, "KEYS stays at 14")
+	assert_eq(GameSettings.get_snapshot().size(), 15, "only the starting_age_id persisted key was added")
+	assert_eq(GameSettings.KEYS.size(), 15, "KEYS lists all 15 persisted settings")
 	var world: SkirmishWorld = _create_world(map, {})
 	assert_false(world.is_territory_enabled(), "territory off by default")
 	assert_eq(world.get_match_options(), {
 		"auto_attack_enabled": false, "fog_of_war_enabled": false,
 		"fog_start_explored": false, "heroes_enabled": false,
-	} as Dictionary, "legacy world option dict unchanged")
+		"starting_age_id": "age.outpost",
+	} as Dictionary, "world option dict keeps legacy options plus default starting age")
 	assert_eq(world.get_territory_options(), {
 		"territory_enabled": false, "match_time_limit_seconds": 900.0, "score_target": 600.0,
 	} as Dictionary)

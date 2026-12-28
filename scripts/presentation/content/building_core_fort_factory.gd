@@ -5,7 +5,12 @@ extends RefCounted
 
 
 static func handles(key: StringName) -> bool:
-	return key in [&"building.watchtower", &"building.guard_tower", &"building.ballista_tower", &"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall"]
+	return key in [
+		&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
+		&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall",
+		&"building.wooden_gate", &"building.stone_gate",
+		&"building.reinforced_gate", &"building.great_gate",
+	]
 
 static func build(key: StringName) -> Node3D:
 	match key:
@@ -21,7 +26,41 @@ static func build(key: StringName) -> Node3D:
 			return build_stone_wall()
 		&"building.reinforced_wall":
 			return build_reinforced_wall()
+		&"building.wooden_gate":
+			return build_gate(&"wooden_wall")
+		&"building.stone_gate":
+			return build_gate(&"stone_wall")
+		&"building.reinforced_gate":
+			return build_gate(&"reinforced_wall")
+		&"building.great_gate":
+			return build_gate(&"great_wall")
 	return null
+
+
+## Gate variant of a wall tier: keeps the wall body and frames a central
+## doorway with two tall timber/stone posts and a lintel.
+static func build_gate(wall_key: StringName) -> Node3D:
+	var root: Node3D = null
+	match wall_key:
+		&"wooden_wall":
+			root = build_wooden_wall()
+		&"stone_wall":
+			root = build_stone_wall()
+		&"reinforced_wall":
+			root = build_reinforced_wall()
+		&"great_wall":
+			var wave2: Variant = Wave2StructureFactory.build(&"building.great_wall")
+			if wave2 is Node3D:
+				root = wave2 as Node3D
+	if root == null:
+		root = Node3D.new()
+	root.name = "GateBuildingModel"
+	var post_material: StringName = &"wood_dark" if wall_key == &"wooden_wall" else &"stone"
+	for side: float in [-0.78, 0.78]:
+		PlaceholderPalette.box(root, post_material, Vector3(0.22, 1.85, 0.34), Vector3(side, 0.925, 0.0))
+		PlaceholderPalette.box(root, &"gold", Vector3(0.28, 0.12, 0.40), Vector3(side, 1.86, 0.0))
+	PlaceholderPalette.box(root, post_material, Vector3(1.78, 0.22, 0.36), Vector3(0.0, 1.86, 0.0))
+	return root
 
 ## Palisade segment: two staggered rows of sharpened stakes on buttressed ground sills.
 static func build_wooden_wall() -> Node3D:

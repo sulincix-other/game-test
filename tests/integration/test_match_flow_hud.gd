@@ -631,16 +631,19 @@ func test_real_match_territory_hud_score_target_result_and_rematch() -> void:
 	tracker.reset()
 	assert_eq(int(tracker.get_stats_for(PLAYER, true)["units_trained"]), 0, "tracker reset clears counters")
 
-	# World lacks request_resign: pause surrender stays hidden, request refuses.
-	assert_false(match_scene.can_surrender(), "surrender unavailable without world resign API")
-	assert_false(match_scene.request_surrender(), "request_surrender returns false without world API")
-	assert_false(bool(world.call("is_match_over")), "failed surrender never ends the match")
+	# Real SkirmishWorld exposes request_resign: pause surrender is available
+	# and cancelling the confirmation leaves the live match untouched.
+	assert_true(match_scene.can_surrender(), "surrender available with world resign API")
 	match_scene.open_pause_menu()
-	assert_false(pause.is_surrender_available(), "pause hides Surrender when world lacks API")
+	assert_true(pause.is_surrender_available(), "pause shows Surrender for real match")
 	if pause.get_surrender_button() != null:
-		assert_false(pause.get_surrender_button().visible, "Surrender button hidden in real match")
-	assert_false(pause.open_surrender_confirm(), "confirmation cannot open while unavailable")
+		assert_true(pause.get_surrender_button().visible, "Surrender button visible in real match")
+	assert_true(pause.open_surrender_confirm(), "confirmation opens while surrender available")
+	assert_true(pause.is_surrender_confirm_open(), "surrender confirmation modal open")
+	pause.close_surrender_confirm()
+	assert_false(pause.is_surrender_confirm_open(), "confirmation closes on cancel")
 	match_scene.close_pause_menu()
+	assert_false(bool(world.call("is_match_over")), "cancelled confirmation never ends the match")
 
 	# Real capture: stand one own unit in the first site radius until captured.
 	var sites: Array = world.call("get_capture_sites") as Array
@@ -694,7 +697,13 @@ func test_real_match_territory_hud_score_target_result_and_rematch() -> void:
 			"duration matches authoritative elapsed"
 		)
 		assert_eq(details.get_stat_value("sites_held"), "1 / 3", "captured site counted as held")
-		assert_eq(details.get_stat_value("resources_gathered"), MatchResultModel.UNAVAILABLE)
+		var expected_gathered: String = MatchResultModel.format_resources_gathered(
+			world.call("get_match_resources_gathered", PLAYER)
+		)
+		assert_eq(
+			details.get_stat_value("resources_gathered"), expected_gathered,
+			"result shows authoritative gathered totals"
+		)
 		assert_eq(details.get_stat_value("units_trained"), "0", "no units trained while idle")
 		var heroes_enabled: bool = bool(world.call("is_heroes_enabled"))
 		var expected_recalls: String = "0" if heroes_enabled else MatchResultModel.UNAVAILABLE
@@ -787,7 +796,13 @@ func test_real_match_surrender_confirm_ends_match_with_resign_result() -> void:
 	if details != null:
 		assert_eq(details.get_winner_text(), "Winner: Player 2 (Team 2)", "opponent credited as winner")
 		assert_true(hud.are_result_buttons_visible(), "resign result shows Rematch / Return to Menu")
-		assert_eq(details.get_stat_value("resources_gathered"), MatchResultModel.UNAVAILABLE)
+		assert_eq(
+			details.get_stat_value("resources_gathered"),
+			MatchResultModel.format_resources_gathered(
+				resign_world.get_match_resources_gathered(PLAYER)
+			),
+			"resign result shows authoritative gathered totals"
+		)
 	assert_false(pause.is_surrender_available(), "surrender hidden after match over")
 	# Repeated requests after match over are refused and never re-emit.
 	assert_false(match_scene.request_surrender(), "surrender refused once match is over")

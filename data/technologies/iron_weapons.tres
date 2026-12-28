@@ -14,11 +14,12 @@ unlocked_units = Array[StringName]([])
 unlocked_buildings = Array[StringName]([])
 required_building = &"building.blacksmith"
 resource_cost = {
-"wood": 100,
+"wood": 0,
 "stone": 0,
-"gold": 60
+"gold": 55,
+"food": 90
 }
-research_time = 22.0
+research_time = 26.0
 stat_modifiers = {
 "melee_damage_multiplier": 1.25
 }

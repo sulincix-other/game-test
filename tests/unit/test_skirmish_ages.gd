@@ -60,7 +60,9 @@ func _town_center(world: SkirmishWorld, player_id: int) -> BuildingEntity:
 	return null
 
 
-func _set_resources(world: SkirmishWorld, player_id: int, wood: int, stone: int, gold: int) -> void:
+func _set_resources(
+	world: SkirmishWorld, player_id: int, wood: int, stone: int, gold: int, food: int = 0
+) -> void:
 	var inventory: ResourceInventory = world.get_economy()[player_id] as ResourceInventory
 	inventory.spend(inventory.get_snapshot())
 	if wood > 0:
@@ -69,6 +71,8 @@ func _set_resources(world: SkirmishWorld, player_id: int, wood: int, stone: int,
 		inventory.add(&"stone", stone)
 	if gold > 0:
 		inventory.add(&"gold", gold)
+	if food > 0:
+		inventory.add(&"food", food)
 
 
 func _top_up(world: SkirmishWorld, player_id: int) -> void:
@@ -76,6 +80,7 @@ func _top_up(world: SkirmishWorld, player_id: int) -> void:
 	inventory.add(&"wood", 5000)
 	inventory.add(&"stone", 5000)
 	inventory.add(&"gold", 5000)
+	inventory.add(&"food", 5000)
 
 
 func _find_open_position(
@@ -174,8 +179,10 @@ func test_world_initial_age_state_unlocks_perks_and_population() -> void:
 	assert_false(world.is_advancing_age(PLAYER))
 	assert_almost_eq(world.get_age_advance_progress(PLAYER), 0.0)
 	assert_almost_eq(world.get_age_advance_remaining(PLAYER), 0.0)
-	assert_eq(world.get_age_advance_cost(PLAYER), {"wood": 170, "stone": 30, "gold": 0})
-	assert_eq(world.get_age_advance_block_reason(PLAYER), &"ok")
+	assert_eq(world.get_age_advance_cost(PLAYER), {"wood": 0, "stone": 0, "gold": 0, "food": 250})
+	assert_eq(world.get_age_advance_cost(PLAYER), world.get_next_age_definition(PLAYER).get_advance_cost())
+	# Starting valley stock (100 food) cannot afford the 250-food Feudal advance.
+	assert_eq(world.get_age_advance_block_reason(PLAYER), &"not_enough_resources")
 	assert_eq(world.get_age_population_bonus(PLAYER), 0)
 	var neutral: Dictionary = SkirmishTechBonuses.combine_effects({}, {})
 	assert_eq(world.get_age_perk_effects(PLAYER), neutral)
@@ -189,13 +196,13 @@ func test_world_initial_age_state_unlocks_perks_and_population() -> void:
 	assert_eq(techs.size(), 5)
 	for unit_id: StringName in [&"unit.worker", &"unit.militia", &"unit.swordsman", &"unit.spearman", &"unit.archer", &"unit.crossbowman", &"unit.cavalry", &"unit.catapult", &"unit.healer"]:
 		assert_true(units.has(unit_id) and world.is_unit_unlocked(PLAYER, unit_id), "Outpost unit %s" % String(unit_id))
-	for building_id: StringName in [&"building.town_center", &"building.campfire", &"building.house", &"building.resource_camp", &"building.barracks", &"building.archery_range", &"building.stable", &"building.workshop", &"building.watchtower", &"building.blacksmith", &"building.healing_shrine"]:
+	for building_id: StringName in [&"building.town_center", &"building.campfire", &"building.house", &"building.resource_camp", &"building.barracks", &"building.archery_range", &"building.stable", &"building.workshop", &"building.watchtower", &"building.blacksmith", &"building.healing_shrine", &"building.field"]:
 		assert_true(buildings.has(building_id) and world.is_building_unlocked(PLAYER, building_id), "Outpost building %s" % String(building_id))
 	for tech_id: StringName in [&"tech.agriculture", &"tech.bronze_weapons", &"tech.fletching", &"tech.husbandry", &"tech.masonry"]:
 		assert_true(techs.has(tech_id) and world.is_technology_unlocked(PLAYER, tech_id), "Outpost tech %s" % String(tech_id))
 	for locked_unit: StringName in [&"unit.skirmisher", &"unit.man_at_arms", &"unit.lancer", &"unit.ballista", &"unit.rogue", &"unit.paladin"]:
 		assert_false(world.is_unit_unlocked(PLAYER, locked_unit), "%s locked in Outpost" % String(locked_unit))
-	for locked_building: StringName in [&"building.wooden_wall", &"building.guard_tower", &"building.reinforced_wall", &"building.ballista_tower", &"building.market", &"building.grand_bastion"]:
+	for locked_building: StringName in [&"building.wooden_wall", &"building.wooden_gate", &"building.guard_tower", &"building.reinforced_wall", &"building.reinforced_gate", &"building.ballista_tower", &"building.market", &"building.grand_bastion", &"building.great_gate"]:
 		assert_false(world.is_building_unlocked(PLAYER, locked_building))
 	for locked_tech: StringName in [&"tech.toolmaking", &"tech.castle_engineering", &"tech.imperial_guard"]:
 		assert_false(world.is_technology_unlocked(PLAYER, locked_tech))
@@ -204,6 +211,8 @@ func test_world_initial_age_state_unlocks_perks_and_population() -> void:
 	assert_eq(world.get_unlocking_age_definition(&"building.guard_tower").age_id, &"age.feudal")
 	assert_eq(world.get_unlocking_age_definition(&"unit.man_at_arms").age_id, &"age.castle")
 	assert_eq(world.get_unlocking_age_definition(&"building.reinforced_wall").age_id, &"age.castle")
+	assert_eq(world.get_unlocking_age_definition(&"building.reinforced_gate").age_id, &"age.castle")
+	assert_eq(world.get_unlocking_age_definition(&"building.great_gate").age_id, &"age.imperial")
 	assert_eq(world.get_unlocking_age_definition(&"tech.veteran_arms").age_id, &"age.castle")
 	assert_eq(world.get_unlocking_age_definition(&"tech.imperial_guard").age_id, &"age.imperial")
 	assert_null(world.get_unlocking_age_definition(&"unit.unknown"))
@@ -223,32 +232,32 @@ func test_age_advance_rejection_matrix_spends_nothing() -> void:
 		assert_eq(world.can_advance_age(invalid_id), {"ok": false, "reason": &"not_owner"})
 		assert_eq(world.request_advance_age(invalid_id), {"ok": false, "reason": &"not_owner"})
 		assert_eq(world.get_player_resources(PLAYER), before_invalid)
-	# Affordability: exact 170 wood / 30 stone is required.
-	_set_resources(world, PLAYER, 169, 30, 0)
+	# Affordability: exact 250 food is required; wood/stone/gold do not substitute.
+	_set_resources(world, PLAYER, 500, 500, 500, 249)
 	assert_eq(world.can_advance_age(PLAYER), {"ok": false, "reason": &"not_enough_resources"})
 	assert_eq(world.get_age_advance_block_reason(PLAYER), &"not_enough_resources")
 	assert_eq(world.request_advance_age(PLAYER), {"ok": false, "reason": &"not_enough_resources"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 169, "stone": 30, "gold": 0, "food": 0})
-	_set_resources(world, PLAYER, 180, 29, 50)
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 500, "food": 249})
+	_set_resources(world, PLAYER, 500, 500, 500, 0)
 	assert_eq(world.can_advance_age(PLAYER), {"ok": false, "reason": &"not_enough_resources"})
 	assert_eq(world.request_advance_age(PLAYER), {"ok": false, "reason": &"not_enough_resources"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 180, "stone": 29, "gold": 50, "food": 0})
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 500, "food": 0})
 	assert_true(started.is_empty() and advanced.is_empty())
 	assert_false(world.is_advancing_age(PLAYER))
 	# Advancing: second request rejects without spending until completion.
-	_set_resources(world, PLAYER, 500, 500, 500)
+	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	assert_eq(world.request_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
 	var after_first: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(after_first, {"wood": 330, "stone": 470, "gold": 500, "food": 0})
+	assert_eq(after_first, {"wood": 500, "stone": 500, "gold": 500, "food": 250})
 	assert_eq(world.can_advance_age(PLAYER), {"ok": false, "reason": &"advancing"})
 	assert_eq(world.request_advance_age(PLAYER), {"ok": false, "reason": &"advancing"})
 	assert_eq(world.get_player_resources(PLAYER), after_first)
 	assert_eq(started.size(), 1)
-	_simulate(world, 42.2)
+	_simulate(world, 45.2)
 	assert_eq(world.get_current_age(PLAYER), &"age.feudal")
 	assert_eq(advanced.size(), 1)
 	# Missing building: Castle requires a constructed Barracks and Blacksmith.
-	_set_resources(world, PLAYER, 500, 500, 500)
+	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	var castle_before: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.can_advance_age(PLAYER), {"ok": false, "reason": &"missing_building"})
 	assert_eq(world.request_advance_age(PLAYER), {"ok": false, "reason": &"missing_building"})
@@ -284,23 +293,23 @@ func test_feudal_advance_costs_timing_signals_feedback_pop_and_unlocks() -> void
 			feedbacks.append([message, is_error]))
 	var worker: SkirmishUnitEntity = _workers(world)[0]
 	assert_almost_eq(worker.get_effective_gather_rate(&"wood"), 0.8)
-	_set_resources(world, PLAYER, 170, 30, 0)
+	_set_resources(world, PLAYER, 300, 120, 40, 250)
 	assert_eq(world.request_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 0, "stone": 0, "gold": 0, "food": 0})
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 300, "stone": 120, "gold": 40, "food": 0})
 	assert_eq(started.size(), 1)
 	assert_eq(started[0], [PLAYER, &"age.feudal"] as Array)
 	assert_eq(feedbacks[feedbacks.size() - 1], ["Advancing to Feudal Age.", false])
 	assert_true(world.is_advancing_age(PLAYER))
 	assert_almost_eq(world.get_age_advance_progress(PLAYER), 0.0)
-	assert_almost_eq(world.get_age_advance_remaining(PLAYER), 42.0)
+	assert_almost_eq(world.get_age_advance_remaining(PLAYER), 45.0)
 	assert_eq(world.get_age_service().get_advancing_to(PLAYER), &"age.feudal")
-	world.advance(21.0)
+	world.advance(22.5)
 	assert_almost_eq(world.get_age_advance_progress(PLAYER), 0.5, 0.001)
-	assert_almost_eq(world.get_age_advance_remaining(PLAYER), 21.0, 0.001)
+	assert_almost_eq(world.get_age_advance_remaining(PLAYER), 22.5, 0.001)
 	assert_eq(world.get_current_age(PLAYER), &"age.outpost")
 	assert_true(advanced.is_empty())
-	world.advance(20.9)
-	assert_true(world.is_advancing_age(PLAYER), "not complete before 42s")
+	world.advance(22.4)
+	assert_true(world.is_advancing_age(PLAYER), "not complete before 45s")
 	world.advance(0.2)
 	assert_false(world.is_advancing_age(PLAYER))
 	assert_almost_eq(world.get_age_advance_progress(PLAYER), 0.0)
@@ -311,7 +320,8 @@ func test_feudal_advance_costs_timing_signals_feedback_pop_and_unlocks() -> void
 	assert_eq(world.get_current_age(PLAYER), &"age.feudal")
 	assert_eq(world.get_current_age_definition(PLAYER).display_name, "Feudal Age")
 	assert_eq(world.get_next_age_definition(PLAYER).age_id, &"age.castle")
-	assert_eq(world.get_age_advance_cost(PLAYER), {"wood": 110, "stone": 50, "gold": 100})
+	assert_eq(world.get_age_advance_cost(PLAYER), {"wood": 0, "stone": 0, "gold": 70, "food": 180})
+	assert_eq(world.get_age_advance_cost(PLAYER), world.get_next_age_definition(PLAYER).get_advance_cost())
 	assert_true(feedbacks.has(["Feudal Age reached!", false]))
 	assert_eq(world.get_age_population_bonus(PLAYER), 5)
 	assert_eq(world.get_population(PLAYER), {"used": 3, "cap": 20})
@@ -333,17 +343,17 @@ func test_feudal_advance_costs_timing_signals_feedback_pop_and_unlocks() -> void
 	var buildings: Array[StringName] = world.get_unlocked_building_ids(PLAYER)
 	var techs: Array[StringName] = world.get_unlocked_technology_ids(PLAYER)
 	assert_eq(units.size(), 26)
-	assert_eq(buildings.size(), 20)
+	assert_eq(buildings.size(), 22)
 	assert_eq(techs.size(), 12)
 	for unit_id: StringName in [&"unit.skirmisher", &"unit.longbowman", &"unit.scout", &"unit.war_hound", &"unit.banner_bearer", &"unit.rogue", &"unit.mercenary", &"unit.slinger", &"unit.horse_archer", &"unit.pikeman"]:
 		assert_true(world.is_unit_unlocked(PLAYER, unit_id), "Feudal unit %s" % String(unit_id))
-	for building_id: StringName in [&"building.wooden_wall", &"building.stone_wall", &"building.guard_tower", &"building.market", &"building.tavern"]:
+	for building_id: StringName in [&"building.wooden_wall", &"building.stone_wall", &"building.guard_tower", &"building.market", &"building.tavern", &"building.dock", &"building.hunting_lodge", &"building.farm", &"building.wooden_gate", &"building.stone_gate"]:
 		assert_true(world.is_building_unlocked(PLAYER, building_id), "Feudal building %s" % String(building_id))
 	for tech_id: StringName in [&"tech.toolmaking", &"tech.iron_weapons", &"tech.bodkin_arrow", &"tech.scale_armor", &"tech.conscription", &"tech.chain_mail", &"tech.hunting_tactics"]:
 		assert_true(world.is_technology_unlocked(PLAYER, tech_id), "Feudal tech %s" % String(tech_id))
 	for locked_unit: StringName in [&"unit.man_at_arms", &"unit.halberdier", &"unit.berserker", &"unit.lancer", &"unit.ballista", &"unit.knight", &"unit.trebuchet", &"unit.paladin", &"unit.champion"]:
 		assert_false(world.is_unit_unlocked(PLAYER, locked_unit), "Castle unit %s still locked" % String(locked_unit))
-	for locked_building: StringName in [&"building.reinforced_wall", &"building.ballista_tower", &"building.command_post", &"building.grand_bastion"]:
+	for locked_building: StringName in [&"building.reinforced_wall", &"building.reinforced_gate", &"building.ballista_tower", &"building.command_post", &"building.grand_bastion", &"building.great_gate", &"building.bazaar", &"building.great_wall"]:
 		assert_false(world.is_building_unlocked(PLAYER, locked_building))
 	for locked_tech: StringName in [&"tech.castle_engineering", &"tech.veteran_arms", &"tech.volley_tactics", &"tech.arms_mastery", &"tech.engineering_corps", &"tech.imperial_guard", &"tech.imperial_logistics", &"tech.imperial_administration"]:
 		assert_false(world.is_technology_unlocked(PLAYER, locked_tech))
@@ -361,8 +371,8 @@ func test_age_locked_content_rejected_without_spending() -> void:
 		_ensure_building(world, PLAYER, building_id)
 	# Agriculture at Outpost so toolmaking's only remaining gate is the age.
 	assert_eq(world.request_research(PLAYER, &"tech.agriculture"), {"ok": true, "reason": &"ok"})
-	_simulate(world, 12.2)
-	assert_true(world.get_researched_technologies(PLAYER).has(&"tech.agriculture"))
+	_simulate(world, world.get_technology_definition(&"tech.agriculture").research_time_seconds + 0.2)
+	assert_true(world.get_researched_technologies(PLAYER).has(&"tech.agriculture"), "agriculture research completed")
 	var feedbacks: Array = []
 	world.feedback.connect(func(player_id: int, message: String, is_error: bool) -> void:
 		if player_id == PLAYER:
@@ -370,7 +380,7 @@ func test_age_locked_content_rejected_without_spending() -> void:
 	# Locked build placement / request (Wooden Wall and Stone Wall are Feudal).
 	var blocked_spot: Vector3 = camp.global_position + Vector3(6.0, 0.0, 0.0)
 	for wall_id: StringName in [&"building.wooden_wall", &"building.stone_wall"]:
-		assert_true(PrerequisiteFixture.placement_matches(world.can_place_building(PLAYER, wall_id, blocked_spot, false), false, &"age_locked"))
+		assert_true(PrerequisiteFixture.placement_matches(world.can_place_building(PLAYER, wall_id, blocked_spot, false), false, &"age_locked"), "age_locked wall %s: %s" % [String(wall_id), str(world.can_place_building(PLAYER, wall_id, blocked_spot, false))])
 		var before_wall: Dictionary = world.get_player_resources(PLAYER)
 		var count_before: int = world.get_buildings(PLAYER).size()
 		feedbacks.clear()
@@ -378,8 +388,8 @@ func test_age_locked_content_rejected_without_spending() -> void:
 		assert_eq(world.get_player_resources(PLAYER), before_wall)
 		assert_eq(world.get_buildings(PLAYER).size(), count_before)
 		assert_eq(feedbacks[feedbacks.size() - 1], ["Requires Feudal Age.", true], "locked build feedback")
-	# Upgrade-only targets still reject as not_buildable before age checks.
-	assert_true(PrerequisiteFixture.placement_matches(world.can_place_building(PLAYER, &"building.reinforced_wall", blocked_spot, false), false, &"not_buildable"))
+	# Reinforced Wall is Castle-unlocked; age gating rejects it before placement checks.
+	assert_true(PrerequisiteFixture.placement_matches(world.can_place_building(PLAYER, &"building.reinforced_wall", blocked_spot, false), false, &"age_locked"), "reinforced wall age_locked: %s" % str(world.can_place_building(PLAYER, &"building.reinforced_wall", blocked_spot, false)))
 	# Locked training per building.
 	var locked_trains: Array = [
 		[&"building.archery_range", &"unit.skirmisher", "Requires Feudal Age."],
@@ -400,7 +410,7 @@ func test_age_locked_content_rejected_without_spending() -> void:
 		feedbacks.clear()
 		assert_eq(world.request_train(PLAYER, building.entity_id, entry[1] as StringName), {"ok": false, "reason": &"age_locked"})
 		assert_eq(world.get_player_resources(PLAYER), before_train, "locked train spends nothing")
-		assert_true(world.get_production_queue(building.entity_id).is_empty())
+		assert_true(world.get_production_queue(building.entity_id).is_empty(), "locked train queue empty %s" % str(entry[1]))
 		assert_eq(feedbacks[feedbacks.size() - 1][0], entry[2])
 	# Locked drill checks the target age after building/trains and before cost.
 	var worker: SkirmishUnitEntity = _workers(world)[0]
@@ -415,11 +425,11 @@ func test_age_locked_content_rejected_without_spending() -> void:
 	assert_eq(world.request_drill_worker(PLAYER, worker.entity_id, barracks.entity_id, &"unit.man_at_arms"), {"ok": false, "reason": &"age_locked"})
 	assert_eq(world.get_player_resources(PLAYER), before_drill)
 	assert_not_null(world.get_entity_by_id(worker.entity_id))
-	assert_true(world.get_production_queue(stable.entity_id).is_empty())
-	assert_true(world.get_production_queue(barracks.entity_id).is_empty())
+	assert_true(world.get_production_queue(stable.entity_id).is_empty(), "locked drill stable queue empty")
+	assert_true(world.get_production_queue(barracks.entity_id).is_empty(), "locked drill barracks queue empty")
 	# Locked upgrade: Watchtower -> Guard Tower needs Feudal.
 	var watchtower: BuildingEntity = _first_building(world, PLAYER, &"building.watchtower")
-	assert_eq(world.can_upgrade_building(PLAYER, watchtower.entity_id), {"ok": false, "reason": &"age_locked"})
+	assert_eq(world.can_upgrade_building(PLAYER, watchtower.entity_id), {"ok": false, "reason": &"age_locked", "target_id": &"building.guard_tower"})
 	feedbacks.clear()
 	assert_eq(world.request_upgrade_building(PLAYER, watchtower.entity_id), {"ok": false, "reason": &"age_locked"})
 	assert_eq(feedbacks[feedbacks.size() - 1], ["Requires Feudal Age.", true])
@@ -439,9 +449,9 @@ func test_age_locked_content_rejected_without_spending() -> void:
 		assert_eq(world.get_active_research(PLAYER), &"")
 		assert_eq(feedbacks[feedbacks.size() - 1], [entry[1], true])
 	# --- Advance to Feudal: tier-1 of the new age unlocks. ---
-	_set_resources(world, PLAYER, 500, 500, 500)
+	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	assert_eq(world.request_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
-	_simulate(world, 42.2)
+	_simulate(world, world.get_next_age_definition(PLAYER).advance_time_seconds + 0.2)
 	assert_eq(world.get_current_age(PLAYER), &"age.feudal")
 	_top_up(world, PLAYER)
 	# Stone Wall direct placement needs a completed Wooden Wall prerequisite.
@@ -450,7 +460,7 @@ func test_age_locked_content_rejected_without_spending() -> void:
 	for wall_id: StringName in [&"building.wooden_wall", &"building.stone_wall"]:
 		var wall_pos: Vector3 = _find_open_position(world, PLAYER, wall_id, camp.global_position)
 		assert_true(is_finite(wall_pos.x), "Feudal %s has a valid placement" % String(wall_id))
-	assert_true(bool(world.request_build(PLAYER, _ids([_workers(world)[0].entity_id]), &"building.wooden_wall", _find_open_position(world, PLAYER, &"building.wooden_wall", camp.global_position))["ok"]))
+	assert_true(bool(world.request_build(PLAYER, _ids([_workers(world)[0].entity_id]), &"building.wooden_wall", _find_open_position(world, PLAYER, &"building.wooden_wall", camp.global_position))["ok"]), "feudal wooden wall build accepted")
 	# Feudal units trainable from their production buildings.
 	var allowed_trains: Array = [
 		[&"building.archery_range", &"unit.skirmisher"],
@@ -466,16 +476,16 @@ func test_age_locked_content_rejected_without_spending() -> void:
 	assert_eq(world.can_research(PLAYER, &"tech.toolmaking"), {"ok": true, "reason": &"ok"})
 	assert_eq(world.request_research(PLAYER, &"tech.toolmaking"), {"ok": true, "reason": &"ok"})
 	assert_eq(world.get_active_research(PLAYER), &"tech.toolmaking")
-	_simulate(world, 16.2)
+	_simulate(world, world.get_technology_definition(&"tech.toolmaking").research_time_seconds + 0.2)
 	assert_true(world.get_researched_technologies(PLAYER).has(&"tech.toolmaking"))
 	# Guard Tower upgrade allowed at Feudal; Ballista Tower still Castle-locked.
-	assert_eq(world.can_upgrade_building(PLAYER, watchtower.entity_id), {"ok": true, "reason": &"ok"})
+	assert_eq(world.can_upgrade_building(PLAYER, watchtower.entity_id), {"ok": true, "reason": &"ok", "target_id": &"building.guard_tower"})
 	assert_eq(world.request_upgrade_building(PLAYER, watchtower.entity_id), {"ok": true, "reason": &"ok"})
-	_simulate(world, 14.2)
-	assert_true(watchtower.is_constructed() and not watchtower.is_upgrading())
+	_simulate(world, world.get_building_definition(&"building.guard_tower").build_time_seconds + 0.2)
+	assert_true(watchtower.is_constructed() and not watchtower.is_upgrading(), "guard tower upgrade completed")
 	assert_eq(watchtower.get_definition().building_id, &"building.guard_tower")
 	var before_ballista: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(world.can_upgrade_building(PLAYER, watchtower.entity_id), {"ok": false, "reason": &"age_locked"})
+	assert_eq(world.can_upgrade_building(PLAYER, watchtower.entity_id), {"ok": false, "reason": &"age_locked", "target_id": &"building.ballista_tower"})
 	feedbacks.clear()
 	assert_eq(world.request_upgrade_building(PLAYER, watchtower.entity_id), {"ok": false, "reason": &"age_locked"})
 	assert_eq(world.get_player_resources(PLAYER), before_ballista)
@@ -522,16 +532,16 @@ func test_castle_advance_requires_barracks_and_blacksmith_unlocks_and_perks() ->
 	world.population_changed.connect(func(player_id: int, used: int, cap: int) -> void:
 		if player_id == PLAYER:
 			pop_events.append([used, cap]))
-	_set_resources(world, PLAYER, 500, 500, 500)
+	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	assert_eq(world.can_advance_age(PLAYER), {"ok": false, "reason": &"missing_building"})
 	assert_eq(world.request_advance_age(PLAYER), {"ok": false, "reason": &"missing_building"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 500, "food": 0})
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 500, "food": 500})
 	_top_up(world, PLAYER)
 	_ensure_building(world, PLAYER, &"building.barracks")
-	_set_resources(world, PLAYER, 500, 500, 500)
+	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	assert_eq(world.can_advance_age(PLAYER), {"ok": false, "reason": &"missing_building"}, "Blacksmith still required")
 	assert_eq(world.request_advance_age(PLAYER), {"ok": false, "reason": &"missing_building"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 500, "food": 0})
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 500, "food": 500})
 	_top_up(world, PLAYER)
 	_ensure_building(world, PLAYER, &"building.blacksmith")
 	# Blacksmith setup spawns its completed Resource Camp prerequisite (+5 pop).
@@ -540,15 +550,15 @@ func test_castle_advance_requires_barracks_and_blacksmith_unlocks_and_perks() ->
 	assert_almost_eq(militia.get_max_health(), 60.0)
 	militia.get_state().apply_damage(30.0)
 	var camp: BuildingEntity = _town_center(world, PLAYER)
-	camp.get_state().apply_damage(800.0)
-	_set_resources(world, PLAYER, 500, 500, 500)
+	camp.get_state().apply_damage(camp.get_max_health() * 0.5)
+	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	assert_eq(world.can_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
 	assert_eq(world.request_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 390, "stone": 450, "gold": 400, "food": 0})
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 430, "food": 320})
 	assert_eq(started, [&"age.castle"] as Array)
 	assert_eq(feedbacks[feedbacks.size() - 1], ["Advancing to Castle Age.", false])
-	world.advance(37.9)
-	assert_true(world.is_advancing_age(PLAYER), "Castle advance takes 38s")
+	world.advance(47.9)
+	assert_true(world.is_advancing_age(PLAYER), "Castle advance takes 48s")
 	assert_eq(world.get_current_age(PLAYER), &"age.feudal")
 	world.advance(0.2)
 	assert_eq(world.get_current_age(PLAYER), &"age.castle")
@@ -563,11 +573,11 @@ func test_castle_advance_requires_barracks_and_blacksmith_unlocks_and_perks() ->
 	var buildings: Array[StringName] = world.get_unlocked_building_ids(PLAYER)
 	var techs: Array[StringName] = world.get_unlocked_technology_ids(PLAYER)
 	assert_eq(units.size(), 52)
-	assert_eq(buildings.size(), 29)
+	assert_eq(buildings.size(), 32)
 	assert_eq(techs.size(), 17)
 	for unit_id: StringName in [&"unit.man_at_arms", &"unit.halberdier", &"unit.berserker", &"unit.lancer", &"unit.ballista", &"unit.marksman", &"unit.knight", &"unit.royal_guard", &"unit.battle_mage", &"unit.alchemist", &"unit.trebuchet", &"unit.battering_ram", &"unit.fire_thrower"]:
 		assert_true(world.is_unit_unlocked(PLAYER, unit_id), "Castle unit %s" % String(unit_id))
-	for building_id: StringName in [&"building.reinforced_wall", &"building.ballista_tower", &"building.siege_foundry", &"building.command_post", &"building.university"]:
+	for building_id: StringName in [&"building.reinforced_wall", &"building.reinforced_gate", &"building.ballista_tower", &"building.siege_foundry", &"building.command_post", &"building.university", &"building.mill", &"building.shipyard"]:
 		assert_true(world.is_building_unlocked(PLAYER, building_id))
 	for locked_unit: StringName in [&"unit.paladin", &"unit.champion"]:
 		assert_false(world.is_unit_unlocked(PLAYER, locked_unit), "Imperial unit %s still locked" % String(locked_unit))
@@ -588,24 +598,24 @@ func test_castle_advance_requires_barracks_and_blacksmith_unlocks_and_perks() ->
 	assert_almost_eq(militia.get_max_health(), 66.0)
 	assert_almost_eq(militia.get_health(), 33.0)
 	assert_true(militia.is_alive())
-	assert_almost_eq(camp.get_max_health(), 1760.0)
-	assert_almost_eq(camp.get_health(), 880.0)
+	assert_almost_eq(camp.get_max_health(), 1500.0 * 1.10)
+	assert_almost_eq(camp.get_health(), 1500.0 * 1.10 * 0.5)
 	assert_true(camp.is_alive())
-	assert_almost_eq(_first_building(world, PLAYER, &"building.barracks").get_max_health(), 550.0)
-	assert_almost_eq(_first_building(world, PLAYER, &"building.blacksmith").get_max_health(), 495.0)
+	assert_almost_eq(_first_building(world, PLAYER, &"building.barracks").get_max_health(), 520.0 * 1.10)
+	assert_almost_eq(_first_building(world, PLAYER, &"building.blacksmith").get_max_health(), 480.0 * 1.10)
 	# New spawns use resolved full stats.
 	var trained: Array[SkirmishUnitEntity] = []
 	world.unit_trained.connect(func(unit: SkirmishUnitEntity) -> void:
 		if unit.owner_player_id == PLAYER:
 			trained.append(unit))
-	_set_resources(world, PLAYER, 500, 500, 500)
+	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	var barracks: BuildingEntity = _first_building(world, PLAYER, &"building.barracks")
 	assert_eq(world.request_train(PLAYER, barracks.entity_id, &"unit.man_at_arms"), {"ok": true, "reason": &"ok"})
-	_simulate(world, 19.2)
+	_simulate(world, world.get_unit_definition(&"unit.man_at_arms").train_time_seconds + 0.2)
 	assert_eq(trained.size(), 1)
 	assert_almost_eq(trained[0].get_max_health(), 150.0 * 1.10)
 	assert_almost_eq(trained[0].get_health(), 150.0 * 1.10)
-	assert_almost_eq(trained[0].get_attack_damage(), 22.0)
+	assert_almost_eq(trained[0].get_attack_damage(), 20.0)
 
 
 func test_imperial_advance_requires_workshop_perks_stack_with_techs_and_refresh_ratio() -> void:
@@ -638,16 +648,16 @@ func test_imperial_advance_requires_workshop_perks_stack_with_techs_and_refresh_
 	var militia_ratio: float = militia.get_health() / militia.get_max_health()
 	assert_almost_eq(militia_ratio, 0.25, 0.001)
 	var camp: BuildingEntity = _town_center(world, PLAYER)
-	assert_almost_eq(camp.get_max_health(), 1760.0)
+	assert_almost_eq(camp.get_max_health(), 1500.0 * 1.10)
 	camp.get_state().apply_damage(camp.get_health() * 0.5)
-	assert_almost_eq(camp.get_health(), 880.0)
-	assert_almost_eq(watchtower.get_max_health(), 440.0)
+	assert_almost_eq(camp.get_health(), 1500.0 * 1.10 * 0.5)
+	assert_almost_eq(watchtower.get_max_health(), 420.0 * 1.10)
 	assert_almost_eq(watchtower.get_attack_damage(), 14.0)
 	# Imperial requires a constructed Workshop (Barracks + Blacksmith already exist).
-	_set_resources(world, PLAYER, 500, 500, 500)
+	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	assert_eq(world.can_advance_age(PLAYER), {"ok": false, "reason": &"missing_building"})
 	assert_eq(world.request_advance_age(PLAYER), {"ok": false, "reason": &"missing_building"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 500, "food": 0})
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 500, "food": 500})
 	_top_up(world, PLAYER)
 	_ensure_building(world, PLAYER, &"building.workshop")
 	var buildings_before: int = world.get_buildings(PLAYER).size()
@@ -663,14 +673,14 @@ func test_imperial_advance_requires_workshop_perks_stack_with_techs_and_refresh_
 	world.feedback.connect(func(player_id: int, message: String, is_error: bool) -> void:
 		if player_id == PLAYER:
 			feedbacks.append([message, is_error]))
-	_set_resources(world, PLAYER, 500, 500, 500)
+	_set_resources(world, PLAYER, 500, 500, 500, 500)
 	assert_eq(world.can_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
 	assert_eq(world.request_advance_age(PLAYER), {"ok": true, "reason": &"ok"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 320, "stone": 410, "gold": 320, "food": 0})
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 500, "stone": 500, "gold": 320, "food": 260})
 	assert_eq(started, [&"age.imperial"] as Array)
 	assert_eq(feedbacks[feedbacks.size() - 1], ["Advancing to Imperial Age.", false])
-	world.advance(49.9)
-	assert_true(world.is_advancing_age(PLAYER), "Imperial advance takes 50s")
+	world.advance(64.9)
+	assert_true(world.is_advancing_age(PLAYER), "Imperial advance takes 65s")
 	assert_eq(world.get_current_age(PLAYER), &"age.castle")
 	# Queue a unit just before completion: its Castle-era 10s duration must stick.
 	var trained: Array[SkirmishUnitEntity] = []
@@ -689,7 +699,7 @@ func test_imperial_advance_requires_workshop_perks_stack_with_techs_and_refresh_
 	assert_eq(world.get_age_advance_block_reason(PLAYER), &"max_age")
 	assert_eq(world.get_unlocked_technology_ids(PLAYER).size(), 20)
 	assert_eq(world.get_unlocked_unit_ids(PLAYER).size(), 60)
-	assert_eq(world.get_unlocked_building_ids(PLAYER).size(), 32)
+	assert_eq(world.get_unlocked_building_ids(PLAYER).size(), 36)
 	assert_true(world.is_unit_unlocked(PLAYER, &"unit.paladin"))
 	assert_true(world.is_unit_unlocked(PLAYER, &"unit.champion"))
 	assert_true(world.is_building_unlocked(PLAYER, &"building.grand_bastion"))
@@ -725,30 +735,30 @@ func test_imperial_advance_requires_workshop_perks_stack_with_techs_and_refresh_
 	assert_almost_eq(militia.get_max_health(), 86.4)
 	assert_almost_eq(militia.get_health(), 86.4 * militia_ratio, 0.05)
 	assert_true(militia.is_alive())
-	assert_almost_eq(militia.get_attack_damage(), 12.0 * 1.32, 0.001)
-	assert_almost_eq(camp.get_max_health(), 1840.0)
-	assert_almost_eq(camp.get_health(), 920.0)
+	assert_almost_eq(militia.get_attack_damage(), 11.0 * 1.32, 0.001)
+	assert_almost_eq(camp.get_max_health(), 1500.0 * 1.15)
+	assert_almost_eq(camp.get_health(), 1500.0 * 1.15 * 0.5)
 	assert_true(camp.is_alive())
 	assert_eq(world.get_buildings(PLAYER).size(), buildings_before, "refresh never destroys buildings")
-	assert_almost_eq(_first_building(world, PLAYER, &"building.barracks").get_max_health(), 575.0)
-	assert_almost_eq(_first_building(world, PLAYER, &"building.blacksmith").get_max_health(), 517.5)
-	assert_almost_eq(watchtower.get_max_health(), 460.0)
-	assert_almost_eq(watchtower.get_health(), 460.0)
+	assert_almost_eq(_first_building(world, PLAYER, &"building.barracks").get_max_health(), 520.0 * 1.15)
+	assert_almost_eq(_first_building(world, PLAYER, &"building.blacksmith").get_max_health(), 480.0 * 1.15)
+	assert_almost_eq(watchtower.get_max_health(), 420.0 * 1.15)
+	assert_almost_eq(watchtower.get_health(), 420.0 * 1.15)
 	assert_almost_eq(watchtower.get_attack_damage(), 15.4)
-	# Pre-Imperial queue entry keeps its stored 10s duration (not shortened to 8.5).
-	world.advance(9.6)
-	assert_true(trained.is_empty(), "old queue entry still running at 9.8s")
-	world.advance(0.3)
+	# Pre-Imperial queue entry keeps its stored 11s Castle-era duration (not shortened to 9.35s).
+	world.advance(10.7)
+	assert_true(trained.is_empty(), "old queue entry still running at 10.9s")
+	world.advance(0.2)
 	assert_eq(trained.size(), 1)
 	assert_eq(trained[0].definition.unit_id, &"unit.militia")
 	assert_almost_eq(trained[0].get_max_health(), 86.4)
 	assert_almost_eq(trained[0].get_health(), 86.4)
-	assert_almost_eq(trained[0].get_attack_damage(), 15.84, 0.001)
-	# New Imperial queue entry uses train_time x0.85 => 8.5s.
+	assert_almost_eq(trained[0].get_attack_damage(), 11.0 * 1.32, 0.001)
+	# New Imperial queue entry uses train_time x0.85 => 11 * 0.85 = 9.35s.
 	trained.clear()
 	assert_eq(world.request_train(PLAYER, barracks.entity_id, &"unit.militia"), {"ok": true, "reason": &"ok"})
-	world.advance(8.4)
-	assert_true(trained.is_empty(), "Imperial militia training takes 8.5s")
+	world.advance(9.2)
+	assert_true(trained.is_empty(), "Imperial militia training takes 9.35s")
 	world.advance(0.2)
 	assert_eq(trained.size(), 1)
 	assert_almost_eq(trained[0].get_max_health(), 86.4)
@@ -785,7 +795,9 @@ func test_ai_reaches_feudal_deterministically_and_keeps_playing() -> void:
 			completed_research.append(tech_id))
 	var ticks: int = 0
 	var feudal_tick: int = -1
-	while ticks < 4500 and not world.is_match_over():
+	# The food-priced Feudal/Castle advances slow the AI opening; 720s lets it
+	# reach Castle and finish its first research while remaining deterministic.
+	while ticks < 7200 and not world.is_match_over():
 		world.advance(0.1)
 		ticks += 1
 		if feudal_tick < 0 and world.get_current_age(ENEMY) == &"age.feudal":
@@ -796,6 +808,7 @@ func test_ai_reaches_feudal_deterministically_and_keeps_playing() -> void:
 	assert_less_equal(float(feudal_tick) * 0.1, 320.0, "AI reaches Feudal within 320s")
 	assert_true(age_events.has([&"age.outpost", &"age.feudal"]), "AI emitted age advance once")
 	assert_true(completed_research.size() >= 1, "AI completed at least one research")
+	assert_true(world.get_current_age(ENEMY) == &"age.castle", "AI progressed to Castle Age")
 	assert_true(world.get_researched_technologies(ENEMY).size() >= 1)
 	var busy_workers: int = 0
 	for worker: SkirmishUnitEntity in _workers(world, ENEMY):

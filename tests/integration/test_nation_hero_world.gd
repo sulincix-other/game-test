@@ -235,7 +235,7 @@ func test_hero_vision_reveals_fog_and_hidden_targets_are_not_attackable() -> voi
 			assert_eq(world.find_hero_attack_target(PLAYER, hero.entity_id, Vector3(0.0, 0.0, 1.0), 40.0), 0, "fogged targets are never strike targets")
 
 
-func test_hero_death_starts_respawn_timer_and_returns_at_base() -> void:
+func test_hero_death_marks_fallen_and_does_not_auto_respawn() -> void:
 	var world: SkirmishWorld = await _create_world({PLAYER: &"nation.ironvale", ENEMY: &"nation.aurelith"}, HEROES_ON, false)
 	var died_payloads: Array[Array] = []
 	world.hero_died.connect(func(player_id: int, hero_id: StringName) -> void:
@@ -258,20 +258,14 @@ func test_hero_death_starts_respawn_timer_and_returns_at_base() -> void:
 		assert_eq(int(died_payloads[0][0]), PLAYER)
 		assert_eq(died_payloads[0][1] as StringName, &"hero.ironvale_warden")
 	assert_null(world.get_hero_unit(PLAYER), "dead hero is removed immediately")
-	assert_almost_eq(world.get_hero_respawn_remaining(PLAYER), SkirmishHeroRules.HERO_RESPAWN_SECONDS, 0.2, "respawn timer starts at 20 s")
-	_advance(world, 10.0)
-	assert_null(world.get_hero_unit(PLAYER), "hero stays dead until the timer elapses")
-	assert_true(world.get_hero_respawn_remaining(PLAYER) > 8.0 and world.get_hero_respawn_remaining(PLAYER) <= 10.0)
-	_advance(world, 10.5)
-	var returned: SkirmishUnitEntity = world.get_hero_unit(PLAYER)
-	assert_not_null(returned, "hero respawns after the timer")
-	if returned != null:
-		assert_true(returned.entity_id != first_entity_id, "respawned hero is a fresh entity")
-		assert_eq(returned.get_display_name(), "Ironvale Warden")
-		assert_true(returned.is_alive())
-		assert_almost_eq(returned.get_health(), returned.get_max_health(), 0.001, "respawned hero is at full health")
-		assert_almost_eq(world.get_hero_respawn_remaining(PLAYER), 0.0, 0.0001)
-		assert_eq(spawn_events.size(), 3, "respawn emits hero_spawned again")
+	assert_true(world.has_fallen_hero(PLAYER), "dead hero waits for a paid Town Center recall")
+	assert_eq(world.get_fallen_hero_id(PLAYER), &"hero.ironvale_warden")
+	assert_almost_eq(world.get_hero_respawn_remaining(PLAYER), 0.0, 0.0001, "deprecated timer no longer counts down")
+	_advance(world, SkirmishHeroRules.HERO_RESPAWN_SECONDS + 5.0)
+	assert_null(world.get_hero_unit(PLAYER), "no free automatic respawn after the old timer")
+	assert_eq(spawn_events.size(), 2, "no extra hero_spawned without a paid recall")
+	assert_true(world.has_fallen_hero(PLAYER), "hero stays fallen until recalled")
+	assert_true(first_entity_id > 0)
 
 
 func test_hero_remains_a_regular_controllable_unit_for_rts_orders() -> void:

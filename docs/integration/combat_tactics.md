@@ -379,3 +379,15 @@ multiplied per matching defender tag; an empty table is always neutral 1.0.
   `test_counter_hint_provider`, `test_hero_ability_tree`,
   `test_balance_simulator`, `test_event_bus`): 89 tests, 0 failed.
   `test_code_hygiene`: 4 tests, 0 failed.
+
+## Implementation status (P1-01 wiring — landed)
+
+The hooks in this note are now wired in `SkirmishWorld`; the full as-built record (files, damage pipeline, opt-in morale, wall breach, amphibious API, counter hints, signals, 68-unit tag/type and 36-building tables, tests and balance runs) lives in [`docs/integration/combat_tactics_impl.md`](combat_tactics_impl.md). Summary:
+
+- **Damage pipeline**: every hit (`request_attack`, auto-attack, towers, abilities) resolves through `SkirmishCombatResolver` → `DamageMatrix.resolve × CounterRules.multiplier(tag bonuses)` with `SiegeRules` role/tag multipliers; neutral legacy `UnitDefinition.new()` pairs keep exact legacy damage. `UnitDefinition` gained `bonus_damage_by_tag`; all 68 unit `.tres` and 36 building `.tres` carry `damage_type`/`armor_type`/`tags`, and `BuildingDefinition.damage_type` defaults to `slash`.
+- **Morale (opt-in)**: `combat_morale_enabled` match option (default `false`, keeps legacy/balance parity). When enabled, `SkirmishCombatResolver` tracks per-unit morale, applies hit shocks + 8 m ally-death shocks, routs at ≤20, recovers at ≥50 after 3 s out of combat, and routes units through the existing retreat state.
+- **Wall breach**: walls at ≤35% HP stop blocking movement (`is_position_blocked_by_wall`), stay alive/targetable, carry `wall_breached`/`wall_breach_visual` metadata, expose `get_wall_breach_state`, and publish `wall_breached` on the EventBus and world signal.
+- **Amphibious**: ship transport API (`request_embark_unit`, `SHIP_TRANSPORT_CAPACITY = 4`, `get_ship_cargo`, `request_ship_landing`, `find_landing_target`) with `shore`/`dock`/`ford` landing kinds, water/blocked/range validation and the `amphibious_landing` signal/topic.
+- **Counter hints**: read-only `get_counter_hint`, `get_counter_hint_for_entities`, `get_counter_hints_for_target`, `get_counter_advice_for_target`.
+- **Options**: `GameSettings.get_combat_tactics_match_options()` / `COMBAT_TACTICS_MATCH_OPTIONS`; `get_match_options()` keeps its legacy 3-key shape; `SkirmishWorld.get_combat_options()` returns `{"combat_morale_enabled": bool}`.
+- **Verification**: `tests/integration/test_skirmish_combat_tactics.gd` (7/7), 9 unit suites (76/76), 9 integration suites (88/88 on the pre-rework map; 84/88 live, 4 map-rework fixtures), content validator 186 `.tres` 0 errors / 0 warnings, `test_code_hygiene.gd` 4/4, balance loop temp outputs 0 outliers (4/5 targets on HEAD map: match-end median 12:58 vs 8:00–12:00, carried into the AoE2 balance pass).

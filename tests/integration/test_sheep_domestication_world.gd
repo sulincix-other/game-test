@@ -302,8 +302,18 @@ func _settle_initial_ownership(world: SkirmishWorld) -> void:
 func test_ownership_tick_claims_nearest_and_stays_stable() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var sheep_nodes: Array[ResourceNodeEntity] = _sheep_nodes(world)
-	assert_eq(sheep_nodes.size(), 6, "test valley starts with six sheep")
+	assert_eq(sheep_nodes.size(), 8, "test valley starts with eight sheep")
+	# Relocate every sheep into a controlled ring near one of the two camps so
+	# the test does not depend on the generated resource layout (near/far bands).
+	var camps: Array[BuildingEntity] = [_town_center(world, PLAYER), _town_center(world, ENEMY)]
+	for index: int in range(sheep_nodes.size()):
+		var camp: BuildingEntity = camps[index % 2]
+		var angle: float = TAU * float(index) / float(sheep_nodes.size())
+		var radius: float = camp.get_footprint_radius() + 2.2
+		var hip: Vector3 = world.get_building_by_id(camp.entity_id).global_position
+		_place_sheep(world, sheep_nodes[index], hip + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius))
 	for sheep: ResourceNodeEntity in sheep_nodes:
+		sheep.set_owner_player_id(0)
 		assert_eq(sheep.get_owner_player_id(), 0, "spawned sheep start neutral")
 		assert_eq(world.get_livestock_owner(sheep.entity_id), 0, "helper reports neutral")
 	var changes: Array = []
@@ -332,7 +342,7 @@ func test_ownership_tick_claims_nearest_and_stays_stable() -> void:
 	var owned_by_enemy: Array[int] = world.get_owned_sheep_ids(ENEMY)
 	assert_eq(owned_by_player.size(), int(expected_owned.get(PLAYER, 0)), "player owned list size")
 	assert_eq(owned_by_enemy.size(), int(expected_owned.get(ENEMY, 0)), "enemy owned list size")
-	assert_eq(owned_by_player.size() + owned_by_enemy.size(), 6, "ownership partitions all sheep")
+	assert_eq(owned_by_player.size() + owned_by_enemy.size(), 8, "ownership partitions all sheep")
 	var sorted_player: Array[int] = owned_by_player.duplicate()
 	sorted_player.sort()
 	assert_eq(owned_by_player, sorted_player, "owned sheep ids are sorted")
@@ -416,9 +426,11 @@ func test_steal_respects_hysteresis_and_reclaims_when_owner_leaves_radius() -> v
 	_place_sheep(world, sheep, arena)
 	sheep.set_owner_player_id(PLAYER)
 	var changes: Array = []
+	var tracked_id: int = sheep.entity_id
 	world.livestock_owner_changed.connect(
 		func(sheep_id: int, previous: int, current: int) -> void:
-			changes.append([sheep_id, previous, current])
+			if sheep_id == tracked_id:
+				changes.append([sheep_id, previous, current])
 	)
 	var feed: Array = []
 	world.feedback.connect(func(player_id: int, message: String, is_error: bool) -> void:
@@ -1040,15 +1052,16 @@ func test_gather_and_attack_ownership_rules_live_sheep_vs_carcass() -> void:
 
 # --- Input controller right-click routing ------------------------------------
 
-func test_force_gather_action_and_input_routing() -> void:
-	assert_true(InputMap.has_action("force_gather"), "force_gather input action registered in project.godot")
+func test_carry_sheep_action_and_input_routing() -> void:
+	assert_true(InputMap.has_action("carry_sheep"), "carry_sheep input action registered in project.godot")
 	var has_ctrl: bool = false
-	for event: InputEvent in InputMap.action_get_events("force_gather"):
+	for event: InputEvent in InputMap.action_get_events("carry_sheep"):
 		if event is InputEventKey:
 			var key: InputEventKey = event as InputEventKey
 			if key.physical_keycode == KEY_CTRL or key.keycode == KEY_CTRL:
 				has_ctrl = true
-	assert_true(has_ctrl, "force_gather defaults to Ctrl")
+	assert_true(has_ctrl, "carry_sheep defaults to Ctrl")
+	assert_true(InputMap.has_action("force_gather"), "legacy force_gather action stays registered")
 	var fake_world := FakeCommandWorld.new()
 	add_root_node(fake_world)
 	var selection := FakeSelection.new()
@@ -1067,26 +1080,32 @@ func test_force_gather_action_and_input_routing() -> void:
 	live_sheep.resource_kind = &"sheep"
 	live_sheep.live_animal = true
 	controller.picked_target = live_sheep
+	# Plain right-click slaughters/gathers a live sheep by default (AoE2-style).
 	controller.handle_command(Vector2.ZERO)
-	assert_eq(fake_world.carry_calls, [[PLAYER, [11], 77]], "plain right-click on live sheep requests carry")
-	assert_eq(fake_world.gather_calls, [], "plain right-click does not request gather")
-	assert_eq(controller_feed, [["Workers sent to carry the sheep.", false]], "carry feedback shown")
+	assert_eq(fake_world.gather_calls, [[PLAYER, [11], 77]], "plain right-click on live sheep requests gather/slaughter")
+	assert_eq(fake_world.carry_calls, [], "plain right-click does not request carry")
+	assert_eq(controller_feed, [["Workers sent to gather Sheep.", false]], "slaughter feedback shown")
+	# Carry modifier + right-click picks the sheep up instead.
+	Input.action_press("carry_sheep")
+	controller.handle_command(Vector2.ZERO)
+	Input.action_release("carry_sheep")
+	assert_eq(fake_world.carry_calls, [[PLAYER, [11], 77]], "carry_sheep + right-click requests carry")
+	assert_eq(fake_world.gather_calls.size(), 1, "no extra gather request while carry modifier held")
+	assert_eq(controller_feed[1], ["Workers sent to carry the sheep.", false], "carry feedback shown")
+	# Legacy force_gather alone still forces gather/slaughter, never carry.
 	Input.action_press("force_gather")
 	controller.handle_command(Vector2.ZERO)
 	Input.action_release("force_gather")
-	assert_eq(fake_world.gather_calls, [[PLAYER, [11], 77]], "Ctrl+right-click requests gather/slaughter")
-	assert_eq(fake_world.carry_calls.size(), 1, "no extra carry request while Ctrl held")
-	assert_eq(controller_feed[1], ["Workers sent to gather Sheep.", false], "gather feedback shown")
+	assert_eq(fake_world.gather_calls.size(), 2, "force_gather + right-click requests gather")
+	assert_eq(fake_world.carry_calls.size(), 1, "force_gather alone never carries")
 	var carcass := FakeTarget.new()
 	carcass.entity_id = 78
 	carcass.resource_kind = &"sheep"
 	carcass.live_animal = false
 	carcass.display_name = "Sheep Carcass"
 	controller.picked_target = carcass
-	var live_while_ctrl: bool = Input.is_action_pressed("force_gather")
-	assert_false(live_while_ctrl, "force_gather released after Ctrl check")
 	controller.handle_command(Vector2.ZERO)
-	assert_eq(fake_world.gather_calls.size(), 2, "carcass right-click always gathers")
+	assert_eq(fake_world.gather_calls.size(), 3, "carcass right-click always gathers")
 	assert_eq(fake_world.carry_calls.size(), 1, "carcass never requests carry")
 	var tree := FakeTarget.new()
 	tree.entity_id = 79
@@ -1095,20 +1114,22 @@ func test_force_gather_action_and_input_routing() -> void:
 	tree.display_name = "Oak Tree"
 	controller.picked_target = tree
 	controller.handle_command(Vector2.ZERO)
-	assert_eq(fake_world.gather_calls.size(), 3, "non-sheep resource node gathers")
+	assert_eq(fake_world.gather_calls.size(), 4, "non-sheep resource node gathers")
 	assert_eq(fake_world.carry_calls.size(), 1, "non-sheep never requests carry")
-	# Older worlds without request_carry_sheep keep the legacy gather route.
+	# Older worlds without request_carry_sheep fall back to gather even with modifier.
 	var legacy_world := FakeGatherOnlyWorld.new()
 	add_root_node(legacy_world)
 	var legacy_controller := RoutingInputController.new()
 	add_root_node(legacy_controller)
 	legacy_controller.configure(legacy_world, null, null, null, selection, null, PLAYER)
 	legacy_controller.picked_target = live_sheep
+	Input.action_press("carry_sheep")
 	legacy_controller.handle_command(Vector2.ZERO)
+	Input.action_release("carry_sheep")
 	assert_eq(legacy_world.gather_calls, [[PLAYER, [11], 77]], "legacy world falls back to gather")
 
 
-func test_right_click_routes_real_world_worker_to_carry_ctrl_to_butcher() -> void:
+func test_right_click_slaughters_live_sheep_and_carry_modifier_carries() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var arena: Vector3 = _find_arena(world)
 	assert_true(is_finite(arena.x), "open arena exists")
@@ -1133,24 +1154,28 @@ func test_right_click_routes_real_world_worker_to_carry_ctrl_to_butcher() -> voi
 	var world_feed: Array = []
 	world.feedback.connect(func(player_id: int, message: String, is_error: bool) -> void:
 		world_feed.append([player_id, message, is_error]))
-	Input.action_press("force_gather")
+	# Plain right-click sends the worker to slaughter/gather the live sheep.
 	controller.handle_command(Vector2.ZERO)
-	Input.action_release("force_gather")
-	assert_eq(worker.get_worker_task(), SkirmishUnitEntity.TASK_GATHER, "Ctrl+right-click butchers live sheep")
+	assert_eq(worker.get_worker_task(), SkirmishUnitEntity.TASK_GATHER, "plain right-click slaughters live sheep")
 	assert_eq(controller_feed[controller_feed.size() - 1], ["Workers sent to gather Sheep.", false],
-		"butcher feedback")
+		"slaughter feedback")
 	world.request_stop(PLAYER, _ids([worker.entity_id]))
+	# Carry modifier + right-click is the separate carry path.
+	Input.action_press("carry_sheep")
 	controller.handle_command(Vector2.ZERO)
-	assert_eq(worker.get_worker_task(), SkirmishUnitEntity.TASK_CARRY, "plain right-click sends worker to carry")
+	Input.action_release("carry_sheep")
+	assert_eq(worker.get_worker_task(), SkirmishUnitEntity.TASK_CARRY, "carry_sheep + right-click sends worker to carry")
 	assert_eq(worker.get_task_target_id(), sheep.entity_id, "carry task targets the sheep")
 	assert_eq(controller_feed[controller_feed.size() - 1], ["Workers sent to carry the sheep.", false],
 		"carry feedback")
 	world.request_stop(PLAYER, _ids([worker.entity_id]))
-	# Hostile-owned sheep: right-click is rejected by the world with feedback.
+	# Hostile-owned sheep: carry modifier is rejected by the world with feedback.
 	sheep.set_owner_player_id(ENEMY)
 	controller_feed.clear()
 	world_feed.clear()
+	Input.action_press("carry_sheep")
 	controller.handle_command(Vector2.ZERO)
+	Input.action_release("carry_sheep")
 	assert_eq(worker.get_worker_task(), SkirmishUnitEntity.TASK_IDLE, "hostile carry routed to world and rejected")
 	assert_true(controller_feed.is_empty(), "controller shows no false success on rejection")
 	assert_true(world_feed.has([PLAYER, "That sheep belongs to another nation.", true]),

@@ -14,11 +14,12 @@ unlocked_units = Array[StringName]([])
 unlocked_buildings = Array[StringName]([])
 required_building = &"building.archery_range"
 resource_cost = {
-"wood": 50,
+"wood": 0,
 "stone": 0,
-"gold": 25
+"gold": 30,
+"food": 55
 }
-research_time = 14.0
+research_time = 18.0
 stat_modifiers = {
 "ranged_damage_multiplier": 1.2
 }

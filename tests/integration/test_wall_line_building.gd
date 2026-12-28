@@ -7,7 +7,7 @@ const PLAYER: int = 1
 const ENEMY: int = 2
 const STEP: float = 0.1
 const WALL_ID: StringName = &"building.wooden_wall"
-const WALL_COST_WOOD: int = 12
+const WALL_COST_WOOD: int = 6
 const SEGMENT: float = 2.0
 
 
@@ -246,11 +246,11 @@ func test_line_stops_when_resources_run_out() -> void:
 		return
 	var worker_ids: Array[int] = _worker_ids(world)
 	var sites_before: int = world.get_buildings(PLAYER).size()
-	_set_wood(world, PLAYER, WALL_COST_WOOD * 2 + 6)
+	_set_wood(world, PLAYER, WALL_COST_WOOD * 2 + 5)
 	var result: Dictionary = world.request_build_wall_line(PLAYER, worker_ids, WALL_ID, _line_positions(start, 4))
 	assert_true(bool(result.get("ok", false)), "two affordable segments are still placed")
 	assert_eq(int(result.get("placed_count", 0)), 2, "batch stops after two walls")
-	assert_eq(_wood(world), 6, "remaining wood is kept")
+	assert_eq(_wood(world), 5, "remaining wood is kept")
 	assert_eq(world.get_buildings(PLAYER).size(), sites_before + 2, "only the two affordable sites were spawned")
 	# With zero affordable segments the batch fails atomically.
 	var world2: SkirmishWorld = await _prepare_wall_world()
@@ -341,17 +341,43 @@ func test_walls_join_each_other_but_other_structures_keep_placement_gap() -> voi
 	var too_close: Dictionary = world.can_place_building(PLAYER, WALL_ID, Vector3(start.x + 1.8, 0.0, start.z))
 	assert_false(bool(too_close.get("ok", true)), "overlapping walls are still rejected")
 	assert_eq(StringName(too_close.get("reason", &"")), &"blocked")
-	# Non-wall structures keep the full 0.4 m placement gap: Barracks radius 1.5 +
-	# wall radius 1.0 + gap 0.4 = 2.9 m, so 2.7 m away is rejected even though the
-	# same spacing would be fine for walls.
+	# Non-wall structures keep the full 0.4 m placement gap: wall half-extent
+	# 1.0 + Barracks half-extent + gap 0.4 = 2.5 m minimum center distance.
+	# Barracks snap to the 1.1 m tile lattice, so search the snapped slot on the
+	# same row that violates the gap (touching or overlapping the wall) and
+	# verify it is rejected as blocked instead of joining like a wall does.
 	var barracks: BuildingDefinition = world.get_building_definition(&"building.barracks")
 	assert_not_null(barracks)
 	if barracks == null:
 		return
-	var close_barracks := Vector3(start.x + 1.0 + barracks.get_footprint_radius() + 0.2, 0.0, start.z)
-	var near_wall: Dictionary = world.can_place_building(PLAYER, &"building.barracks", close_barracks)
-	assert_false(bool(near_wall.get("ok", true)), "non-wall structure keeps the 0.4 m placement gap next to walls")
-	assert_eq(StringName(near_wall.get("reason", &"")), &"blocked")
+	var barracks_half: float = barracks.get_footprint_radius()
+	var wall_half: float = world.get_building_definition(WALL_ID).get_footprint_radius()
+	var row_z: float = (roundf(start.z / BuildGrid.TILE_SIZE)) * BuildGrid.TILE_SIZE
+	var row_x: float = (roundf(start.x / BuildGrid.TILE_SIZE)) * BuildGrid.TILE_SIZE
+	var gap_probe: Vector3 = Vector3.INF
+	var gap_reason: StringName = &""
+	for tile_step: int in range(1, 5):
+		for direction: float in [-1.0, 1.0]:
+			var candidate := Vector3(row_x + direction * float(tile_step) * BuildGrid.TILE_SIZE, 0.0, row_z)
+			var center_distance: float = absf(candidate.x - start.x)
+			if center_distance - wall_half - barracks_half >= 0.4:
+				continue
+			if absf(candidate.z - start.z) > wall_half + barracks_half:
+				continue
+			var result: Dictionary = world.can_place_building(PLAYER, &"building.barracks", candidate)
+			if StringName(result.get("reason", &"")) == &"blocked":
+				gap_probe = candidate
+				gap_reason = StringName(result.get("reason", &""))
+				break
+		if is_finite(gap_probe.x):
+			break
+	assert_true(is_finite(gap_probe.x), "a tile-snapped Barracks slot violates the 0.4 m gap next to the wall")
+	if is_finite(gap_probe.x):
+		var near_wall: Dictionary = world.can_place_building(PLAYER, &"building.barracks", gap_probe)
+		assert_false(bool(near_wall.get("ok", true)), "non-wall structure keeps the 0.4 m placement gap next to walls")
+		assert_eq(StringName(near_wall.get("reason", &"")), &"blocked")
+	else:
+		assert_eq(gap_reason, &"blocked")
 	var far_found: bool = false
 	var distance: float = 1.0 + barracks.get_footprint_radius() + 0.5
 	while distance <= 1.0 + barracks.get_footprint_radius() + 4.0:

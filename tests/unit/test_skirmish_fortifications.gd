@@ -13,7 +13,7 @@ func _building_def(
 	definition.model_key = &"building.campfire"
 	definition.role_summary = "Synthetic role for %s." % String(id)
 	definition.max_health = 300.0
-	definition.footprint = Vector2(2.0, 2.0)
+	definition.footprint = Vector2(2.2, 2.2)
 	definition.wood_cost = 10
 	definition.build_time_seconds = 4.0
 	definition.buildable = buildable

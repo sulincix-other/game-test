@@ -241,7 +241,15 @@ func test_dock_trains_ships_on_water_and_domain_movement_rules() -> void:
 	var result: Dictionary = world.request_train(PLAYER, dock.entity_id, &"unit.war_galley")
 	assert_eq(result, {"ok": true, "reason": &"ok"}, "war galley queued")
 	var after: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(int(before["food"]) - int(after["food"]), 20, "galley deducts 20 food")
+	var galley_definition: UnitDefinition = world.get_unit_definition(&"unit.war_galley")
+	assert_not_null(galley_definition, "war galley definition exists")
+	if galley_definition != null:
+		for cost_kind: StringName in [&"wood", &"stone", &"gold", &"food"]:
+			assert_eq(
+				int(before[cost_kind]) - int(after[cost_kind]),
+				int(galley_definition.get_cost().get(cost_kind, 0)),
+				"galley deducts %s cost once" % String(cost_kind)
+			)
 	var galley: SkirmishUnitEntity = _wait_for_ship(world, PLAYER, &"unit.war_galley", 40.0)
 	assert_not_null(galley, "galley spawns from dock")
 	if galley == null:
@@ -530,7 +538,11 @@ func test_fishing_boat_gathers_fish_delivers_food_and_respects_gathering_rules()
 
 func test_ai_builds_dock_on_shore_and_trains_ship_that_stays_in_water() -> void:
 	var world: SkirmishWorld = await _create_world(false)
-	_force_advance_age(world, ENEMY, 2)
+	# The AI defers its Feudal Dock while Barracks/Blacksmith/Workshop (the next
+	# age's required structures) are still missing, so jump straight to the
+	# final age to exercise its Dock placement + ship training without waiting
+	# through a full land-tech opening.
+	_force_advance_age(world, ENEMY, 4)
 	world.set_ai_enabled(true)
 	var dock: BuildingEntity = null
 	var ship: SkirmishUnitEntity = null

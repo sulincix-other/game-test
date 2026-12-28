@@ -14,11 +14,12 @@ unlocked_units = Array[StringName]([])
 unlocked_buildings = Array[StringName]([&"building.ballista_tower", &"building.command_post"])
 required_building = &"building.workshop"
 resource_cost = {
-"wood": 100,
-"stone": 80,
-"gold": 40
+"wood": 60,
+"stone": 0,
+"gold": 30,
+"food": 90
 }
-research_time = 24.0
+research_time = 28.0
 stat_modifiers = {
 "building_health_multiplier": 1.08,
 "tower_damage_multiplier": 1.05

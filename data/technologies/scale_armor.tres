@@ -14,9 +14,10 @@ unlocked_units = Array[StringName]([])
 unlocked_buildings = Array[StringName]([])
 required_building = &"building.blacksmith"
 resource_cost = {
-"wood": 80,
-"stone": 40,
-"gold": 30
+"wood": 0,
+"stone": 0,
+"gold": 0,
+"food": 60
 }
 research_time = 20.0
 stat_modifiers = {

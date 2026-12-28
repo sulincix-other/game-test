@@ -832,11 +832,11 @@ func test_build_bar_buttons_emit_intents_and_hud_cards_block_world_clicks() -> v
 	assert_not_null(title_card)
 	if title_card != null:
 		assert_true(hud._is_point_over_visible_card(title_card.get_global_rect().get_center()), "TitleCard blocks world clicks")
-	# In-band right-slot buttons are real HUD cards too.
-	for slot: Control in [hud.get_combat_log_button(), hud.get_help_toggle_button(), hud.get_hud_toggle_button()]:
-		assert_not_null(slot, "in-band slot button exists")
-		if slot != null:
-			assert_true(hud._is_point_over_visible_card(slot.get_global_rect().get_center()), "in-band slot %s blocks world clicks" % slot.name)
+	# Bottom-right buttons are removed: the old slot corner is clean world space.
+	for removed_name: String in ["CombatLogButton", "HelpToggleTile", "HudToggleTile"]:
+		assert_null(hud.find_child(removed_name, true, false), "bottom-right button %s is removed" % removed_name)
+	var viewport_size: Vector2 = hud.get_viewport_size()
+	assert_false(hud._is_point_over_visible_card(Vector2(viewport_size.x - 42.0, viewport_size.y - 214.0)), "old bottom-right slot is no longer a HUD card")
 	# Controls help is folded into the CommandMenu (no floating ControlsCard node).
 	assert_null(hud.find_child("ControlsCard", true, false), "legacy ControlsCard is gone")
 	assert_false(hud.find_child("BuildBar", true, false) != null, "legacy BuildBar is gone")
@@ -884,7 +884,6 @@ func _visible_hud_cards(hud: SkirmishHud) -> Array:
 	var cards: Array = []
 	for card_name: String in [
 		"TitleCard", "ResourceBar", "CommandMenu", "Minimap", "FeedbackToast",
-		"CombatLogButton", "HelpToggleTile", "HudToggleTile",
 	]:
 		var card: Control = hud.get_node_or_null("Root/%s" % card_name) as Control
 		if card != null and card.is_visible_in_tree():
@@ -2253,7 +2252,7 @@ func test_full_hud_layout_1600x900_with_minimap_and_all_panels() -> void:
 	assert_almost_eq(menu_rect.end.y, minimap_rect.end.y, 1.0, "menu shares minimap bottom edge")
 	assert_almost_eq(menu_rect.position.y, minimap_rect.position.y, 1.0, "menu top aligns with minimap top")
 	assert_almost_eq(menu_rect.position.x, minimap_rect.end.x + 10.0, 1.0, "menu sits 10 px right of the minimap")
-	assert_almost_eq(menu_rect.end.x, viewport_rect.end.x - 20.0 - 44.0 - 8.0, 1.0, "menu ends before the right 44 px slot")
+	assert_almost_eq(menu_rect.end.x, viewport_rect.end.x - 20.0, 1.0, "menu ends at the 20 px right margin with no right slot")
 	_assert_hud_layout_clean(hud, "worker build page + minimap at 1600x900")
 	var build_ids: Array[StringName] = hud.get_build_button_ids()
 	var expected_build_ids: Array = world.call("get_buildable_building_ids_for_player", PLAYER) as Array
@@ -2533,10 +2532,8 @@ func test_hud_toggle_action_hidden_persistence_passthrough_and_restore() -> void
 	assert_not_null(hint)
 	assert_false(hint.visible, "hint hidden while HUD visible")
 	assert_true(minimap.is_visible_in_tree())
-	var toggle_button: Button = hud.get_hud_toggle_button()
-	assert_not_null(toggle_button, "HUD Eye/Hide tile exists")
-	assert_eq(toggle_button.tooltip_text, "Hide HUD (H)")
-	_assert_square_icon_tile(toggle_button, "HUD toggle tile")
+	for removed_name: String in ["CombatLogButton", "HelpToggleTile", "HudToggleTile"]:
+		assert_null(hud.find_child(removed_name, true, false), "bottom-right button %s is removed" % removed_name)
 
 	# Select a Worker, then the toggle_hud action hides every HUD element.
 	var workers: Array = _workers(world)
@@ -2643,9 +2640,10 @@ func test_hud_toggle_action_hidden_persistence_passthrough_and_restore() -> void
 	assert_true(hud.is_build_bar_visible(), "worker Build context restored for selected Worker")
 	_assert_hud_layout_clean(hud, "restored HUD after hidden")
 
-	# HUD Eye/Hide tile toggles through the match signal; match API mirrors HUD state.
-	assert_true(hud.press_hud_toggle_button(), "toggle tile press emits")
-	assert_false(match_scene.is_hud_visible(), "HUD toggle tile hides HUD via match wiring")
+	# toggle_hud action (H / F10) hides the HUD without the removed buttons;
+	# match API mirrors HUD state.
+	_push_hud_toggle_event()
+	assert_false(match_scene.is_hud_visible(), "toggle_hud action hides HUD via match wiring")
 	assert_true(match_scene.toggle_hud(), "match.toggle_hud returns new visibility")
 	assert_true(hud.is_hud_visible(), "match.toggle_hud restores HUD")
 	match_scene.set_hud_visible(false)
@@ -2851,8 +2849,7 @@ func test_hud_layout_fits_1280x720_window_with_full_roster() -> void:
 	assert_true(menu.is_visible_in_tree(), "Worker opens the CommandMenu at 1280x720")
 	_assert_hud_layout_clean(hud, "worker HUD in 1280x720 window")
 	for card_name: String in [
-		"TitleCard", "ResourceBar", "CommandMenu", "Minimap", "CombatLogButton",
-		"HelpToggleTile", "HudToggleTile",
+		"TitleCard", "ResourceBar", "CommandMenu", "Minimap",
 	]:
 		var card: Control = hud.get_node_or_null("Root/%s" % card_name) as Control
 		if card == null or not card.is_visible_in_tree():
@@ -2863,7 +2860,7 @@ func test_hud_layout_fits_1280x720_window_with_full_roster() -> void:
 	var minimap_rect: Rect2 = hud.get_minimap().get_global_rect()
 	var menu_rect: Rect2 = menu.get_global_rect()
 	assert_almost_eq(menu_rect.position.x, minimap_rect.end.x + 10.0, 1.0, "menu sits right of minimap at 1280x720")
-	assert_almost_eq(menu_rect.end.x, 1600.0 - 20.0 - 44.0 - 8.0, 1.0, "menu ends before the right slot at 1280x720")
+	assert_almost_eq(menu_rect.end.x, 1600.0 - 20.0, 1.0, "menu ends at the 20 px right margin at 1280x720")
 	assert_almost_eq(menu_rect.size.y, minimap_rect.size.y, 1.0, "menu shares minimap height at 1280x720")
 	var build_ids: Array[StringName] = hud.get_build_button_ids()
 	var expected_build_ids: Array = world.call("get_buildable_building_ids_for_player", PLAYER) as Array

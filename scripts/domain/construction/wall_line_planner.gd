@@ -61,6 +61,44 @@ static func plan_centers(
 	return centers
 
 
+## Folds an arbitrary yaw into the symmetric range of a square wall footprint:
+## [0, PI/2] radians (0..90 degrees). Wall segments are 2x2 m squares, so yaw
+## and yaw + 90 degrees are the same physical wall.
+static func normalize_wall_yaw(yaw: float) -> float:
+	if not is_finite(yaw):
+		return 0.0
+	return fposmod(yaw, PI * 0.5)
+
+
+## Yaw (rotation.y) that aligns a wall segment's local X edge with the XZ
+## direction [param direction]. Returned folded into [0, 90] degrees for the
+## square wall footprint.
+static func get_yaw_for_direction(direction: Vector2) -> float:
+	if direction.length_squared() <= 0.000001:
+		return 0.0
+	return normalize_wall_yaw(atan2(-direction.y, direction.x))
+
+
+## Yaw for the drag from [param start] to [param end].
+static func get_line_yaw(start: Vector3, end: Vector3) -> float:
+	return get_yaw_for_direction(Vector2(end.x - start.x, end.z - start.z))
+
+
+## Planned wall segments for one drag: each entry is {"center": Vector3,
+## "yaw": float}. Every segment is oriented along the drag direction, so its
+## 2 m edge faces the drag and the projected spacing along 0-90 degree drags
+## stays [method get_segment_spacing] (no diagonal gaps or overlaps).
+static func plan_segments(
+	start: Vector3, end: Vector3, spacing: float, max_segments: int = MAX_SEGMENTS
+) -> Array[Dictionary]:
+	var centers: Array[Vector3] = plan_centers(start, end, spacing, max_segments)
+	var yaw: float = get_line_yaw(start, end)
+	var result: Array[Dictionary] = []
+	for center: Vector3 in centers:
+		result.append({"center": center, "yaw": yaw})
+	return result
+
+
 static func _sanitize_spacing(spacing: float) -> float:
 	if not is_finite(spacing) or spacing < MIN_SPACING:
 		return DEFAULT_SPACING

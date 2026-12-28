@@ -8,6 +8,8 @@ extends RefCounted
 const GATHER_REACH_MARGIN: float = 1.35
 const DROPOFF_REACH_MARGIN: float = 0.9
 const BUILD_REACH_MARGIN: float = 0.9
+## Worker tends a Field from this far outside its footprint edge.
+const FIELD_REACH_MARGIN: float = 0.45
 ## Ships delivering to a shoreline Dock cannot hug its centre; allow a wider
 ## reach so the boat can unload from the nearest navigable water.
 const NAVAL_DROPOFF_REACH: float = 5.2
@@ -138,7 +140,7 @@ func _perform_harvest_work(unit: SkirmishUnitEntity, node: ResourceNodeEntity, d
 	var outcome: Dictionary = node.apply_harvest_work(delta * work_multiplier)
 	var strikes: int = int(outcome.get("strikes", 0))
 	if strikes > 0:
-		_world.report_harvest_strikes(node, strikes)
+		_world.report_harvest_strikes(node, strikes, unit.global_position, unit.entity_id)
 	if bool(outcome.get("killed", false)):
 		_world.handle_game_killed(node, false, unit.owner_player_id)
 	if bool(outcome.get("felled", false)):
@@ -203,16 +205,15 @@ func _tick_field_gathering(unit: SkirmishUnitEntity, building: BuildingEntity, d
 	if unit.get_carried_amount() > 0 and unit.get_carried_kind() != &"food":
 		_begin_delivery(unit, building.entity_id)
 		return
-	var reach: float = building.get_footprint_radius() + 0.45
-	var planar: float = Vector2(
-		building.global_position.x - unit.global_position.x,
-		building.global_position.z - unit.global_position.z
-	).length()
-	if unit.get_gather_phase() == SkirmishUnitEntity.PHASE_HARVEST and planar > reach + 0.2:
+	var field_margin: float = FIELD_REACH_MARGIN
+	if (
+		unit.get_gather_phase() == SkirmishUnitEntity.PHASE_HARVEST
+		and _building_gap(building, unit.global_position) > field_margin + 0.2
+	):
 		unit.set_gather_phase(SkirmishUnitEntity.PHASE_TO_NODE)
 	if unit.get_gather_phase() != SkirmishUnitEntity.PHASE_HARVEST:
 		_plan_route(unit, "gather:%d" % building.entity_id, building.global_position)
-		var arrived: bool = _advance_worker_to(unit, building.global_position, reach, delta)
+		var arrived: bool = _advance_worker_to_building(unit, building, field_margin, delta)
 		if not arrived:
 			return
 		unit.set_gather_phase(SkirmishUnitEntity.PHASE_HARVEST)
@@ -253,39 +254,98 @@ static func _deposit_kind_for(node: ResourceNodeEntity) -> StringName:
 
 
 func _begin_delivery(unit: SkirmishUnitEntity, node_id: int) -> void:
+	var naval: bool = unit.definition != null and unit.definition.is_naval()
+	var trader: bool = unit.is_trader_worker()
 	var dropoff: BuildingEntity = _find_nearest_dropoff(
-		unit.owner_player_id, unit.get_carried_kind(), unit.global_position
+		unit.owner_player_id, unit.get_carried_kind(), unit.global_position, naval, trader
 	)
 	if dropoff == null:
+		if trader:
+			# Traders keep their cargo and wait for a Market/Bazaar instead of
+			# silently idling; the delivery tick resumes once one is completed.
+			_wait_for_trader_dropoff(unit, node_id)
+			return
 		# No completed drop-off exists yet: keep the cargo and wait idle.
 		unit.order_stop()
 		return
 	unit.order_deliver(node_id, dropoff.entity_id)
 
 
+## Parks a Trader in the deliver phase with no drop-off target so the worker
+## tick keeps polling for a Market/Bazaar (auto-resumes when one completes).
+## Feedback is throttled per player by the world.
+func _wait_for_trader_dropoff(unit: SkirmishUnitEntity, node_id: int) -> void:
+	_route_targets.erase(unit.entity_id)
+	_world.notify_trader_missing_dropoff(unit.owner_player_id, unit.entity_id)
+	if (
+		unit.get_worker_task() != SkirmishUnitEntity.TASK_DELIVER
+		or unit.get_gather_phase() != SkirmishUnitEntity.PHASE_TO_DROPOFF
+		or unit.get_dropoff_id() != 0
+		or unit.has_move_via()
+	):
+		unit.order_deliver(node_id, 0)
+
+
 func _tick_delivery(unit: SkirmishUnitEntity, delta: float) -> void:
+	var naval: bool = unit.definition != null and unit.definition.is_naval()
+	var trader: bool = unit.is_trader_worker()
 	var dropoff: BuildingEntity = _world.get_building_by_id(unit.get_dropoff_id())
-	if not _is_valid_dropoff(dropoff, unit.owner_player_id, unit.get_carried_kind()):
-		dropoff = _find_nearest_dropoff(unit.owner_player_id, unit.get_carried_kind(), unit.global_position)
+	if not _is_valid_dropoff(dropoff, unit.owner_player_id, unit.get_carried_kind(), naval, trader):
+		dropoff = _find_nearest_dropoff(
+			unit.owner_player_id, unit.get_carried_kind(), unit.global_position, naval, trader
+		)
 		if dropoff == null:
+			if trader:
+				_wait_for_trader_dropoff(unit, unit.get_task_target_id())
+				return
 			unit.order_stop()
 			return
 		unit.set_dropoff_id(dropoff.entity_id)
-	var reach: float = dropoff.get_footprint_radius() + DROPOFF_REACH_MARGIN
-	if unit.definition != null and unit.definition.is_naval():
-		reach = maxf(reach, NAVAL_DROPOFF_REACH)
+	elif naval and not _world.can_naval_reach(
+		Vector2(unit.global_position.x, unit.global_position.z),
+		Vector2(dropoff.global_position.x, dropoff.global_position.z)
+	):
+		# A different water body's Dock cannot serve this boat: retarget the
+		# nearest reachable food drop-off instead of sailing into a bank.
+		var reachable: BuildingEntity = _find_nearest_dropoff(
+			unit.owner_player_id, unit.get_carried_kind(), unit.global_position, true, trader
+		)
+		if reachable == null:
+			unit.order_stop()
+			return
+		dropoff = reachable
+		unit.set_dropoff_id(dropoff.entity_id)
 	_plan_route(
 		unit, "deliver:%d:%d" % [dropoff.entity_id, unit.get_task_target_id()],
 		dropoff.global_position
 	)
-	var arrived: bool = _advance_worker_to(unit, dropoff.global_position, reach, delta)
+	var arrived: bool
+	if naval:
+		var reach: float = maxf(
+			dropoff.get_footprint_radius() + DROPOFF_REACH_MARGIN, NAVAL_DROPOFF_REACH
+		)
+		arrived = _advance_worker_to(unit, dropoff.global_position, reach, delta)
+	else:
+		arrived = _advance_worker_to_building(unit, dropoff, DROPOFF_REACH_MARGIN, delta)
 	if not arrived:
 		return
 	var kind: StringName = unit.get_carried_kind()
 	var amount: int = unit.get_carried_amount()
 	if amount > 0:
-		_world.deposit_resource(unit.owner_player_id, kind, amount)
-	unit.clear_carried()
+		if trader:
+			var outcome: Dictionary = _world.deposit_trader_cargo(unit, dropoff)
+			if not bool(outcome.get("ok", false)):
+				# Defensive re-validation: the Market/Bazaar vanished or changed
+				# between the resolver and deposit; keep cargo and retry/wait.
+				_route_targets.erase(unit.entity_id)
+				if StringName(outcome.get("reason", &"")) == &"trader_requires_market":
+					_wait_for_trader_dropoff(unit, unit.get_task_target_id())
+				return
+		else:
+			_world.deposit_gathered_resource(unit.owner_player_id, kind, amount)
+			unit.clear_carried()
+	else:
+		unit.clear_carried()
 	var node_id: int = unit.get_task_target_id()
 	var node: ResourceNodeEntity = _world.get_resource_node_by_id(node_id)
 	if node != null and node.is_alive() and node.get_remaining() > 0:
@@ -310,9 +370,8 @@ func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
 	if not _is_valid_build_target(building, unit.owner_player_id):
 		unit.order_stop()
 		return
-	var reach: float = building.get_footprint_radius() + BUILD_REACH_MARGIN
 	_plan_route(unit, "build:%d" % building.entity_id, building.global_position)
-	var arrived: bool = _advance_worker_to(unit, building.global_position, reach, delta)
+	var arrived: bool = _advance_worker_to_building(unit, building, BUILD_REACH_MARGIN, delta)
 	if not arrived:
 		return
 	if unit.definition == null or building.definition == null:
@@ -330,11 +389,11 @@ func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
 		unit.order_stop()
 
 
-## Plans a dry-land detour around lake/river water once per target leg.
+## Plans a detour around blockers once per target leg: the land route planner
+## for Workers, the naval route planner for ships (around islands and pond
+## banks, staying on navigable water).
 func _plan_route(unit: SkirmishUnitEntity, key: String, target: Vector3) -> void:
 	if unit.has_move_via():
-		return
-	if unit.definition != null and unit.definition.is_naval():
 		return
 	var cached: Dictionary = _route_targets.get(unit.entity_id, {}) as Dictionary
 	if String(cached.get("key", "")) == key:
@@ -342,10 +401,13 @@ func _plan_route(unit: SkirmishUnitEntity, key: String, target: Vector3) -> void
 		if cached_target is Vector3 and (cached_target as Vector3).distance_to(target) <= 0.6:
 			return
 	_route_targets[unit.entity_id] = {"key": key, "target": target}
-	var via: Array[Vector3] = _world.plan_land_route(
-		Vector2(unit.global_position.x, unit.global_position.z),
-		Vector2(target.x, target.z)
-	)
+	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var to2 := Vector2(target.x, target.z)
+	var via: Array[Vector3]
+	if unit.definition != null and unit.definition.is_naval():
+		via = _world.plan_naval_route(from2, to2)
+	else:
+		via = _world.plan_land_route(from2, to2)
 	if not via.is_empty():
 		unit.set_move_via(via)
 
@@ -374,11 +436,66 @@ func _advance_worker_to(
 	return arrived
 
 
-func _find_nearest_dropoff(player_id: int, kind: StringName, from: Vector3) -> BuildingEntity:
+## Distance from [param point] to the edge of [param building]'s footprint
+## (0 when inside). Uses the world OBB so square/rectangular footprints and
+## rotated walls/gates all measure from their real edge, never from a radial
+## centre distance that under-reaches corners.
+func _building_gap(building: BuildingEntity, point: Vector3) -> float:
+	if building == null or not is_instance_valid(building) or _world == null:
+		return INF
+	var obb: Dictionary = _world.get_building_obb(building)
+	return FootprintCollision.distance_to_point(obb, Vector2(point.x, point.z))
+
+
+## Advances a worker toward [param building] and returns true once it stands
+## within [param margin] metres of the footprint edge. Land buildings block
+## movement at footprint + body radius, so a radial centre-distance check
+## stalls forever near building corners (e.g. returning cargo to a Town
+## Center); this OBB-gap arrival works from every approach direction.
+func _advance_worker_to_building(
+	unit: SkirmishUnitEntity, building: BuildingEntity, margin: float, delta: float
+) -> bool:
+	if building == null or not is_instance_valid(building):
+		return false
+	if unit.has_move_via():
+		var waypoint: Vector3 = unit.peek_move_via()
+		if unit.advance_towards(waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
+			unit.pop_move_via()
+			if not unit.has_move_via():
+				_route_targets.erase(unit.entity_id)
+		_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
+		_world.snap_unit_to_ground(unit)
+		if unit.has_move_via():
+			return false
+		if _building_gap(building, unit.global_position) <= margin:
+			return true
+	if _building_gap(building, unit.global_position) <= margin:
+		return true
+	# Close the remaining gap toward the centre; collision (or the gap check
+	# next tick) stops the body at the footprint edge + body radius, which is
+	# always inside the interaction margins above.
+	unit.advance_towards(building.global_position, 0.0, delta)
+	_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
+	_world.snap_unit_to_ground(unit)
+	return _building_gap(building, unit.global_position) <= margin
+
+
+func _find_nearest_dropoff(
+	player_id: int,
+	kind: StringName,
+	from: Vector3,
+	naval: bool = false,
+	trader: bool = false
+) -> BuildingEntity:
 	var best: BuildingEntity = null
 	var best_distance: float = INF
 	for building: BuildingEntity in _world.get_buildings(player_id):
-		if not _is_valid_dropoff(building, player_id, kind):
+		if not _is_valid_dropoff(building, player_id, kind, naval, trader):
+			continue
+		if naval and not _world.can_naval_reach(
+			Vector2(from.x, from.z),
+			Vector2(building.global_position.x, building.global_position.z)
+		):
 			continue
 		var distance: float = Vector2(
 			building.global_position.x - from.x, building.global_position.z - from.z
@@ -389,14 +506,33 @@ func _find_nearest_dropoff(player_id: int, kind: StringName, from: Vector3) -> B
 	return best
 
 
-func _is_valid_dropoff(building: BuildingEntity, player_id: int, kind: StringName) -> bool:
+func _is_valid_dropoff(
+	building: BuildingEntity,
+	player_id: int,
+	kind: StringName,
+	naval: bool = false,
+	trader: bool = false
+) -> bool:
 	if building == null or not is_instance_valid(building):
 		return false
 	if not building.is_alive() or not building.is_constructed():
 		return false
 	if building.owner_player_id != player_id or building.definition == null:
 		return false
-	return building.definition.accepts_dropoff(kind)
+	if not building.definition.accepts_dropoff(kind):
+		return false
+	if trader and not _world.can_trader_deliver_to(building):
+		return false
+	if naval:
+		# Ships can only unload at a drop-off whose centre is within naval
+		# unloading reach of still water (a shoreline Dock, not an inland TC).
+		var map_definition: MapDefinition = _world.get_map_definition()
+		if map_definition == null:
+			return false
+		return TerrainShape.water_distance(
+			map_definition, building.global_position.x, building.global_position.z
+		) <= NAVAL_DROPOFF_REACH
+	return true
 
 
 func _is_valid_build_target(building: BuildingEntity, player_id: int) -> bool:

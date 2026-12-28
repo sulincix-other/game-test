@@ -33,3 +33,5 @@ ranged_projectile_speed = 26.0
 ranged_aim_cone_degrees = 14.0
 ranged_damage_type = &"pierce"
 ranged_projectile_kind = &"dagger"
+recall_cost_gold = 150
+recall_cost_food = 100

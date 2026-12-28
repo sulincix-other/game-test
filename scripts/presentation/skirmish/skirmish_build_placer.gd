@@ -22,6 +22,12 @@ const WALL_DRAG_THRESHOLD: float = 18.0
 const CHAIN_ROOT_NAME: String = "WallChainGhosts"
 const CHAIN_VALID_TINT: Color = Color(0.35, 0.92, 0.45, 0.55)
 const CHAIN_INVALID_TINT: Color = Color(0.95, 0.32, 0.26, 0.55)
+const TILE_OVERLAY_NODE_NAME: String = "TileGridOverlay"
+## Thin plate showing the exact square/OBB footprint under the ghost model.
+const FOOTPRINT_PLATE_HEIGHT: float = 0.05
+const FOOTPRINT_PLATE_Y: float = 0.06
+## Gap between adjacent tile cells so the 1.1 m placement grid stays readable.
+const TILE_PLATE_GAP: float = 0.06
 
 var _world: Node3D = null
 var _map: Node3D = null
@@ -48,6 +54,8 @@ var _chain_positions: Array[Vector3] = []
 var _chain_valid_flags: Array[bool] = []
 var _chain_reasons: Array[StringName] = []
 var _chain_ghost_positions: Array[Vector3] = []
+var _chain_ghost_yaws: Array[float] = []
+var _chain_yaws: Array[float] = []
 var _chain_ghosts: Array[Node3D] = []
 var _chain_valid_material: StandardMaterial3D = null
 var _chain_invalid_material: StandardMaterial3D = null
@@ -127,12 +135,15 @@ func update_preview(screen_position: Vector2) -> Dictionary:
 		_apply_tint(false)
 		return {"ok": false, "reason": _last_reason, "position": Vector3.ZERO}
 
-	var position: Vector3 = ground.get("position", Vector3.ZERO) as Vector3
+	# Non-wall/gate buildings snap to whole 1.1 m tiles exactly like the server so
+	# the ghost, tile overlay and authoritative footprint agree.
+	var position: Vector3 = _snap_preview_position(ground.get("position", Vector3.ZERO) as Vector3)
 	_last_position = position
 	_has_preview = true
-	_ghost_root.position = Vector3(position.x, _ghost_anchor_y(position), position.z)
+	_ghost_root.rotation.y = 0.0
+	_ghost_root.position = Vector3(position.x, _ghost_anchor_y(position, 0.0), position.z)
 	_ghost_root.visible = true
-	var result: Dictionary = _validate(position)
+	var result: Dictionary = _validate(position, 0.0)
 	_last_validation = result
 	_last_ok = bool(result.get("ok", false))
 	_last_reason = StringName(result.get("reason", &"blocked"))
@@ -158,7 +169,7 @@ func confirm(screen_position: Vector2, worker_ids: Array[int]) -> Dictionary:
 		result.reason = &"no_world"
 		feedback.emit("Skirmish world is not ready.", true)
 		return result
-	var raw: Variant = _world.call("request_build", _local_player_id, worker_ids, _building_id, preview.position)
+	var raw: Variant = _world.call("request_build", _local_player_id, worker_ids, _building_id, preview.position, 0.0)
 	if raw is Dictionary:
 		result = raw as Dictionary
 	var ok: bool = bool(result.get("ok", false))
@@ -241,26 +252,36 @@ func preview_wall_chain(start_screen: Vector2, end_screen: Vector2) -> Dictionar
 	var start_position: Vector3 = start_ground.get("position", Vector3.ZERO) as Vector3
 	var end_position: Vector3 = end_ground.get("position", Vector3.ZERO) as Vector3
 	var spacing: float = WallLinePlanner.get_segment_spacing(_definition)
-	var centers: Array[Vector3] = WallLinePlanner.plan_centers(start_position, end_position, spacing)
-	_chain_positions = centers
+	var segments: Array[Dictionary] = WallLinePlanner.plan_segments(start_position, end_position, spacing)
+	_chain_positions.clear()
+	_chain_yaws.clear()
 	_chain_valid_flags.clear()
 	_chain_reasons.clear()
 	var valid_positions: Array[Vector3] = []
-	for center: Vector3 in centers:
-		var validation: Dictionary = _validate(_wall_anchor_position(center))
+	var valid_yaws: Array[float] = []
+	for segment: Dictionary in segments:
+		var center: Vector3 = segment.get("center", Vector3.ZERO) as Vector3
+		var yaw: float = float(segment.get("yaw", 0.0))
+		_chain_positions.append(center)
+		_chain_yaws.append(yaw)
+		var validation: Dictionary = _validate(_wall_anchor_position(center, yaw), yaw)
 		var ok: bool = bool(validation.get("ok", false))
 		_chain_valid_flags.append(ok)
 		_chain_reasons.append(StringName(validation.get("reason", &"blocked")))
 		if ok:
 			valid_positions.append(center)
-	_rebuild_chain_ghosts(centers)
+			valid_yaws.append(yaw)
+	_rebuild_chain_ghosts(_chain_positions, _chain_yaws)
 	var overall_reason: StringName = &"ok"
 	if valid_positions.is_empty():
 		overall_reason = _chain_reasons[0] if not _chain_reasons.is_empty() else &"blocked"
 	return {
-		"dragging": true, "positions": centers, "valid": _chain_valid_flags.duplicate(),
-		"valid_positions": valid_positions, "valid_count": valid_positions.size(),
-		"total": centers.size(), "reason": overall_reason,
+		"dragging": true, "positions": _chain_positions.duplicate(),
+		"yaws": _chain_yaws.duplicate(),
+		"valid": _chain_valid_flags.duplicate(),
+		"valid_positions": valid_positions, "valid_yaws": valid_yaws,
+		"valid_count": valid_positions.size(), "total": _chain_positions.size(),
+		"reason": overall_reason,
 	}
 
 
@@ -281,6 +302,10 @@ func confirm_wall_chain(start_screen: Vector2, end_screen: Vector2, worker_ids: 
 	var raw_valid: Variant = preview.get("valid_positions", [])
 	if raw_valid is Array:
 		valid_positions.assign(raw_valid)
+	var valid_yaws: Array[float] = []
+	var raw_valid_yaws: Variant = preview.get("valid_yaws", [])
+	if raw_valid_yaws is Array:
+		valid_yaws.assign(raw_valid_yaws)
 	if valid_positions.is_empty():
 		var preview_reason: StringName = StringName(preview.get("reason", &"blocked"))
 		if preview_reason == &"" or preview_reason == &"ok":
@@ -296,7 +321,7 @@ func confirm_wall_chain(start_screen: Vector2, end_screen: Vector2, worker_ids: 
 		failed["reason"] = &"no_world"
 		return failed
 	var raw: Variant = _world.call(
-		"request_build_wall_line", _local_player_id, worker_ids, _building_id, valid_positions
+		"request_build_wall_line", _local_player_id, worker_ids, _building_id, valid_positions, valid_yaws
 	)
 	var result: Dictionary = {"ok": false, "reason": &"blocked", "placed": [], "placed_count": 0, "skipped": 0}
 	if raw is Dictionary:
@@ -324,6 +349,10 @@ func get_chain_positions() -> Array[Vector3]:
 
 func get_chain_valid_flags() -> Array[bool]:
 	return _chain_valid_flags.duplicate()
+
+
+func get_chain_yaws() -> Array[float]:
+	return _chain_yaws.duplicate()
 
 
 func get_chain_ghost_count() -> int:
@@ -486,13 +515,29 @@ func _display_name_for_building(building_id: StringName) -> String:
 	return fallback if not fallback.is_empty() else String(building_id)
 
 
-func _validate(position: Vector3) -> Dictionary:
+func _validate(position: Vector3, yaw: float = 0.0) -> Dictionary:
 	if _world == null or not is_instance_valid(_world) or not _world.has_method("can_place_building"):
 		return {"ok": false, "reason": &"no_world"}
-	var raw: Variant = _world.call("can_place_building", _local_player_id, _building_id, position)
+	var raw: Variant = _world.call("can_place_building", _local_player_id, _building_id, position, true, yaw)
 	if raw is Dictionary:
 		return raw as Dictionary
 	return {"ok": false, "reason": &"blocked"}
+
+
+## Client-side mirror of the server tile snap for the active definition.
+func _snap_preview_position(position: Vector3) -> Vector3:
+	if _definition == null or BuildGrid.is_exempt(_definition):
+		return position
+	var footprint: Vector2 = _definition_footprint()
+	return BuildGrid.snap_position(position, footprint)
+
+
+func _definition_footprint() -> Vector2:
+	if _definition != null:
+		var raw: Variant = _definition.get("footprint")
+		if raw is Vector2:
+			return raw as Vector2
+	return Vector2(2.2, 2.2)
 
 
 func _pick_ground(screen_position: Vector2) -> Dictionary:
@@ -559,35 +604,79 @@ func _create_ghost(definition: Variant) -> void:
 				mesh.material_override = _ghost_material
 				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	var radius: float = 1.2
-	if definition.has_method("get_footprint_radius"):
-		radius = float(definition.call("get_footprint_radius"))
-	var footprint: Variant = definition.get("footprint")
-	if (radius <= 0.0) and footprint is Vector2:
-		radius = maxf((footprint as Vector2).x, (footprint as Vector2).y) * 0.5
-	radius = maxf(radius, 0.4)
-	var ring: MeshInstance3D = PlaceholderPalette.cylinder(
-		_ghost_root, &"stone", radius, radius, 0.05, Vector3(0.0, 0.06, 0.0), Vector3.ZERO, 24, FOOTPRINT_NODE_NAME
-	)
-	ring.material_override = _ghost_material
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var footprint: Vector2 = _definition_footprint()
+	# Square footprint plate matching the OBB collision extents (replaces the
+	# old circular radius ring; walls/gates show their rotated square footprint).
+	var plate: MeshInstance3D = _make_footprint_plate(FOOTPRINT_NODE_NAME, footprint, Vector3.ZERO)
+	_ghost_root.add_child(plate)
+	if not BuildGrid.is_exempt(definition):
+		_add_tile_grid_overlay(footprint)
 	_ghost_root.visible = false
 
 
+## Thin translucent square plate matching [param footprint] (metres).
+func _make_footprint_plate(node_name: String, footprint: Vector2, offset: Vector3) -> MeshInstance3D:
+	var plate := MeshInstance3D.new()
+	plate.name = node_name
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = Vector3(footprint.x, FOOTPRINT_PLATE_HEIGHT, footprint.y)
+	plate.mesh = box_mesh
+	plate.position = offset + Vector3(0.0, FOOTPRINT_PLATE_Y, 0.0)
+	plate.material_override = _ghost_material
+	plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return plate
+
+
+## One thin cell per occupied tile on the 1.1 m lattice under the ghost so the
+## player sees exactly which whole tiles the building will claim.
+func _add_tile_grid_overlay(footprint: Vector2) -> void:
+	var tiles: Vector2i = BuildGrid.get_footprint_tiles(footprint)
+	if tiles.x <= 0 or tiles.y <= 0:
+		return
+	var overlay := Node3D.new()
+	overlay.name = TILE_OVERLAY_NODE_NAME
+	_ghost_root.add_child(overlay)
+	var cell: float = maxf(BuildGrid.TILE_SIZE - TILE_PLATE_GAP, 0.1)
+	for tile_z: int in range(tiles.y):
+		for tile_x: int in range(tiles.x):
+			var center_x: float = (float(tile_x) + 0.5) * BuildGrid.TILE_SIZE - footprint.x * 0.5
+			var center_z: float = (float(tile_z) + 0.5) * BuildGrid.TILE_SIZE - footprint.y * 0.5
+			var plate := MeshInstance3D.new()
+			var box_mesh := BoxMesh.new()
+			box_mesh.size = Vector3(cell, FOOTPRINT_PLATE_HEIGHT, cell)
+			plate.mesh = box_mesh
+			plate.position = Vector3(center_x, FOOTPRINT_PLATE_Y + 0.01, center_z)
+			plate.material_override = _ghost_material
+			plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			overlay.add_child(plate)
+
+
 ## Matches SkirmishWorld's building anchor: highest of 9 footprint samples when
-## the map definition is available, otherwise the picked ground height.
-func _ghost_anchor_y(position: Vector3) -> float:
+## the map definition is available, otherwise the picked ground height. For
+## rotated walls/gates the samples follow the OBB corners and edge midpoints.
+func _ghost_anchor_y(position: Vector3, yaw: float = 0.0) -> float:
 	var map_definition: MapDefinition = null
 	if _map != null and is_instance_valid(_map) and _map.has_method("get_definition"):
 		map_definition = _map.call("get_definition") as MapDefinition
 	if map_definition == null:
 		return position.y
-	var footprint := Vector2(2.4, 2.4)
+	var footprint := Vector2(2.2, 2.2)
 	if _definition != null:
 		var footprint_variant: Variant = _definition.get("footprint")
 		if footprint_variant is Vector2:
 			footprint = footprint_variant as Vector2
-	return BuildingGrounding.sample_anchor_y(map_definition, position, footprint)
+	if is_zero_approx(yaw):
+		return BuildingGrounding.sample_anchor_y(map_definition, position, footprint)
+	# Rotated sample grid via the shared OBB helper.
+	var obb: Dictionary = FootprintCollision.make_obb(Vector2(position.x, position.z), footprint, yaw)
+	var half: Vector2 = footprint * 0.5
+	var anchor: float = float(map_definition.call("get_ground_height", position)) if map_definition.has_method("get_ground_height") else position.y
+	for local_x: float in [-half.x, 0.0, half.x]:
+		for local_z: float in [-half.y, 0.0, half.y]:
+			var world_point: Vector2 = FootprintCollision.to_world(obb, Vector2(local_x, local_z))
+			var sample: float = TerrainShape.height_at(map_definition, world_point.x, world_point.y)
+			anchor = maxf(anchor, sample)
+	return anchor
 
 
 func _build_fallback_box(definition: Variant) -> Node3D:
@@ -619,8 +708,8 @@ func _empty_chain_result(dragging: bool) -> Dictionary:
 	}
 
 
-func _wall_anchor_position(center: Vector3) -> Vector3:
-	return Vector3(center.x, _ghost_anchor_y(center), center.z)
+func _wall_anchor_position(center: Vector3, yaw: float = 0.0) -> Vector3:
+	return Vector3(center.x, _ghost_anchor_y(center, yaw), center.z)
 
 
 func _ensure_chain_materials() -> void:
@@ -640,11 +729,15 @@ func _make_chain_material(tint: Color) -> StandardMaterial3D:
 	return material
 
 
-func _rebuild_chain_ghosts(centers: Array[Vector3]) -> void:
-	if centers.size() == _chain_ghost_positions.size():
+func _rebuild_chain_ghosts(centers: Array[Vector3], yaws: Array[float] = []) -> void:
+	if centers.size() == _chain_ghost_positions.size() and yaws.size() == centers.size():
 		var same: bool = true
 		for index: int in range(centers.size()):
 			if not centers[index].is_equal_approx(_chain_ghost_positions[index]):
+				same = false
+				break
+			var cached_yaw: float = _chain_ghost_yaws[index] if index < _chain_ghost_yaws.size() else 0.0
+			if not is_equal_approx(cached_yaw, yaws[index]):
 				same = false
 				break
 		if same:
@@ -652,6 +745,7 @@ func _rebuild_chain_ghosts(centers: Array[Vector3]) -> void:
 			return
 	_free_chain_ghosts()
 	_chain_ghost_positions = centers.duplicate()
+	_chain_ghost_yaws = yaws.duplicate()
 	if centers.is_empty():
 		return
 	_ensure_chain_materials()
@@ -660,14 +754,26 @@ func _rebuild_chain_ghosts(centers: Array[Vector3]) -> void:
 		_chain_root.name = CHAIN_ROOT_NAME
 		add_child(_chain_root)
 	var model_key: StringName = StringName(str(_definition.get("model_key")))
-	for center: Vector3 in centers:
+	var footprint: Vector2 = _definition_footprint()
+	for index: int in range(centers.size()):
+		var center: Vector3 = centers[index]
+		var yaw: float = yaws[index] if index < yaws.size() else 0.0
 		var ghost := Node3D.new()
-		ghost.position = _wall_anchor_position(center)
+		ghost.rotation.y = yaw
+		ghost.position = _wall_anchor_position(center, yaw)
 		_chain_root.add_child(ghost)
 		var model: Node3D = PlaceholderModelFactory.build_model(model_key)
 		if model == null:
 			model = _build_fallback_box(_definition)
 		ghost.add_child(model)
+		# Rotated square footprint plate so diagonal walls read clearly.
+		var plate := MeshInstance3D.new()
+		var plate_mesh := BoxMesh.new()
+		plate_mesh.size = Vector3(footprint.x, FOOTPRINT_PLATE_HEIGHT, footprint.y)
+		plate.mesh = plate_mesh
+		plate.position = Vector3(0.0, FOOTPRINT_PLATE_Y, 0.0)
+		plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ghost.add_child(plate)
 		_chain_ghosts.append(ghost)
 	_apply_chain_tints()
 
@@ -694,6 +800,7 @@ func _free_chain_ghosts() -> void:
 			ghost.queue_free()
 	_chain_ghosts.clear()
 	_chain_ghost_positions.clear()
+	_chain_ghost_yaws.clear()
 	if _chain_root != null and is_instance_valid(_chain_root):
 		if _chain_root.get_parent() != null:
 			_chain_root.get_parent().remove_child(_chain_root)
@@ -706,6 +813,7 @@ func _clear_chain() -> void:
 	_chain_positions.clear()
 	_chain_valid_flags.clear()
 	_chain_reasons.clear()
+	_chain_yaws.clear()
 
 
 func _free_ghost() -> void:

@@ -49,6 +49,10 @@ const MULTIPLIER_KEYS: Array[String] = [
 @export var unique_unlock_ages: Dictionary = {}
 ## Resource kind (&"wood"/&"stone"/&"gold"/&"food") -> flat bonus added on match start.
 @export var starting_resources: Dictionary = {}
+## Wood charged per Worker for this nation (mixed with [member worker_cost_food]).
+@export_range(0, 10000, 1) var worker_cost_wood: int = 50
+## Food charged per Worker for this nation (mixed with [member worker_cost_wood]).
+@export_range(0, 10000, 1) var worker_cost_food: int = 0
 @export_range(0.5, 1.5, 0.01) var gold_income_multiplier: float = 1.0
 @export_range(0.5, 1.5, 0.01) var food_income_multiplier: float = 1.0
 @export_range(0.5, 1.5, 0.01) var research_speed_multiplier: float = 1.0
@@ -98,6 +102,12 @@ func validate() -> PackedStringArray:
 	_validate_unique_list("unique_buildings", unique_buildings, "building.", seen_items, errors)
 	_validate_unlock_ages(seen_items, errors)
 	_validate_starting_resources(errors)
+	if worker_cost_wood < 0 or worker_cost_wood > 10000:
+		errors.append("worker_cost_wood must be within [0, 10000].")
+	if worker_cost_food < 0 or worker_cost_food > 10000:
+		errors.append("worker_cost_food must be within [0, 10000].")
+	if worker_cost_wood == 0 and worker_cost_food == 0:
+		errors.append("worker_cost_wood + worker_cost_food must be greater than 0.")
 	var hero_text: String = String(hero_id).strip_edges()
 	if not hero_text.is_empty() and not hero_text.begins_with("hero."):
 		errors.append("hero_id must be empty or start with 'hero.'.")
@@ -157,6 +167,30 @@ static func _lookup_kind_value(table: Dictionary, key_id: StringName) -> Variant
 		if StringName(String(raw_key)) == key_id:
 			return table[raw_key]
 	return null
+
+
+## Effective Worker training cost for this nation as a wood/food dictionary
+## (`{"wood": n}`, `{"food": m}`, or both, omitting zeros); empty when total is 0.
+func get_worker_cost() -> Dictionary:
+	var cost: Dictionary = {}
+	if worker_cost_wood > 0:
+		cost["wood"] = worker_cost_wood
+	if worker_cost_food > 0:
+		cost["food"] = worker_cost_food
+	return cost
+
+
+## Human-readable Worker cost label, e.g. "15 wood, 35 food", "50 food" or "Free".
+func get_worker_cost_label() -> String:
+	var cost: Dictionary = get_worker_cost()
+	if cost.is_empty():
+		return "Free"
+	var parts: Array[String] = []
+	if cost.has("wood"):
+		parts.append("%d wood" % int(cost["wood"]))
+	if cost.has("food"):
+		parts.append("%d food" % int(cost["food"]))
+	return ", ".join(parts)
 
 
 ## Gather multiplier for [param gathered_kind]; fish/meat map onto food.

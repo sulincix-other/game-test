@@ -14,11 +14,12 @@ unlocked_units = Array[StringName]([&"unit.man_at_arms", &"unit.halberdier"])
 unlocked_buildings = Array[StringName]([])
 required_building = &"building.barracks"
 resource_cost = {
-"wood": 100,
-"stone": 40,
-"gold": 50
+"wood": 0,
+"stone": 0,
+"gold": 45,
+"food": 90
 }
-research_time = 24.0
+research_time = 28.0
 stat_modifiers = {
 "melee_damage_multiplier": 1.08
 }

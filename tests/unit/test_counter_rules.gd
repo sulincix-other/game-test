@@ -99,15 +99,19 @@ func test_counter_units_ranks_candidates_deterministically() -> void:
 	assert_true(ranked[0].has("hint"))
 
 
-func test_real_unit_definition_without_tag_table_is_neutral() -> void:
-	var spearman: UnitDefinition = load("res://data/units/spearman.tres") as UnitDefinition
+func test_unconfigured_unit_definition_is_neutral_and_spearman_data_counters_cavalry() -> void:
+	var unconfigured := UnitDefinition.new()
 	var cavalry_like: UnitDefinition = UnitDefinition.new()
 	cavalry_like.tags = [&"cavalry"]
+	assert_almost_eq(CounterRules.compute_tag_bonus(unconfigured, cavalry_like), 1.0)
+	assert_eq(CounterRules.get_counter_hint(unconfigured, cavalry_like)["advantage"], &"even")
+	var spearman: UnitDefinition = load("res://data/units/spearman.tres") as UnitDefinition
 	assert_not_null(spearman)
 	if spearman == null:
 		return
-	assert_almost_eq(CounterRules.compute_tag_bonus(spearman, cavalry_like), 1.0)
+	assert_almost_eq(CounterRules.compute_tag_bonus(spearman, cavalry_like), 1.5)
 	var hint: Dictionary = CounterRules.get_counter_hint(spearman, cavalry_like)
-	assert_eq(hint["advantage"], &"even")
+	assert_eq(hint["advantage"], &"strong", "migrated spearman data counters the cavalry tag")
+	assert_eq(hint["matched_tags"], [&"cavalry"] as Array[StringName])
 	assert_eq(CounterRules.get_definition_id(spearman), &"unit.spearman")
-	assert_almost_eq(CounterRules.get_counter_multiplier(spearman, cavalry_like)["multiplier"], 1.0)
+	assert_almost_eq(CounterRules.get_counter_multiplier(spearman, cavalry_like)["multiplier"], 1.5)

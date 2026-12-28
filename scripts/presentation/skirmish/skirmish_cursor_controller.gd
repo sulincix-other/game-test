@@ -478,24 +478,14 @@ func _is_build_preview_valid() -> bool:
 	return placer.is_preview_valid()
 
 
-## Mirrors SkirmishInputController._is_entity_visible (fog guard, read-only).
-func _is_entity_visible(entity: Variant, owner_id: int) -> bool:
+## Mirrors SkirmishInputController._is_entity_visible (fog guard, read-only):
+## own + currently visible entities, plus explored neutral STATIC resources;
+## explored live animals (sheep/deer/boar) are never hover targets until visible
+## so no gather/carry cursor appears over hidden animals.
+func _is_entity_visible(entity: Variant, _owner_id: int) -> bool:
 	if not _is_valid_object(entity):
 		return false
-	if _world == null or not is_instance_valid(_world) or not _world.has_method("is_entity_visible_to"):
-		return true
-	if _local_player_id > 0 and owner_id == _local_player_id:
-		return true
-	var raw: Variant = _world.call("is_entity_visible_to", _local_player_id, entity)
-	if raw is bool and bool(raw):
-		return true
-	if owner_id == 0 and entity is Node3D and _world.has_method("is_position_explored_to"):
-		var explored: Variant = _world.call(
-			"is_position_explored_to", _local_player_id, (entity as Node3D).global_position
-		)
-		if explored is bool and bool(explored):
-			return true
-	return false if raw is bool else true
+	return SkirmishLivestockInput.is_target_visible(_world, _local_player_id, entity)
 
 
 func _world_has(method_name: StringName) -> bool:

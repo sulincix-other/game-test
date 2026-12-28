@@ -14,11 +14,12 @@ unlocked_units = Array[StringName]([&"unit.champion"])
 unlocked_buildings = Array[StringName]([&"building.grand_bastion"])
 required_building = &"building.resource_camp"
 resource_cost = {
-"wood": 140,
-"stone": 80,
-"gold": 80
+"wood": 0,
+"stone": 0,
+"gold": 70,
+"food": 120
 }
-research_time = 30.0
+research_time = 36.0
 stat_modifiers = {
 "gather_rate_multiplier": 1.08,
 "train_time_multiplier": 0.92

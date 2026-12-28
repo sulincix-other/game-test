@@ -38,10 +38,10 @@ const TREE_DISPLAY_NAMES: Dictionary = {
 	&"maple": "Maple Tree",
 }
 const SELECTION_RADII: Dictionary = {
-	&"wood": 1.4,
+	&"wood": 0.6,
 	&"logs": 1.4,
 	&"iron": 1.4,
-	&"tree": 1.1,
+	&"tree": 0.6,
 	&"stone": 1.4,
 	&"gold": 1.4,
 	&"berry": 1.2,
@@ -50,21 +50,24 @@ const SELECTION_RADII: Dictionary = {
 	&"boar": 1.1,
 	&"fish": 1.3,
 }
+## Matches the smaller AoE2-style 1x1 tile tree visuals (~0.55-0.7 m pick).
 const TREE_SELECTION_RADII: Dictionary = {
-	&"pine": 1.0,
-	&"oak": 1.3,
-	&"birch": 0.9,
-	&"maple": 1.15,
+	&"pine": 0.6,
+	&"oak": 0.6,
+	&"birch": 0.6,
+	&"maple": 0.6,
 }
 const SHEEP_WANDER_RADIUS: float = SheepBehavior.WANDER_RADIUS
 const SHEEP_WANDER_SPEED: float = SheepBehavior.WALK_SPEED
-const DEER_FLEE_TRIGGER_RANGE: float = 3.5
-const DEER_FLEE_STOP_RANGE: float = 5.0
-const DEER_FLEE_SPEED: float = 4.0
-const DEER_LEASH_RADIUS: float = 9.0
-const BOAR_ATTACK_INTERVAL: float = 1.4
-const BOAR_ATTACK_RANGE: float = 1.8
-const BOAR_DAMAGE: float = 6.0
+## Legacy public aliases read by existing tests/docs; authoritative tuning
+## lives in [DeerBehavior] and [BoarBehavior].
+const DEER_FLEE_TRIGGER_RANGE: float = DeerBehavior.ALERT_RADIUS
+const DEER_FLEE_STOP_RANGE: float = DeerBehavior.FLEE_STOP_RANGE
+const DEER_FLEE_SPEED: float = DeerBehavior.FLEE_SPEED
+const DEER_LEASH_RADIUS: float = DeerBehavior.LEASH_RADIUS
+const BOAR_ATTACK_INTERVAL: float = BoarBehavior.ATTACK_INTERVAL
+const BOAR_ATTACK_RANGE: float = BoarBehavior.ATTACK_RANGE
+const BOAR_DAMAGE: float = BoarBehavior.ATTACK_DAMAGE
 const TREE_SPECIES: Array[StringName] = [&"pine", &"oak", &"birch", &"maple"]
 
 var entity_id: int = 0
@@ -80,9 +83,8 @@ var _selection_indicator: MeshInstance3D = null
 var _home_position: Vector3 = Vector3.ZERO
 var _home_ready: bool = false
 var _sheep_behavior: SheepBehavior = null
-var _fleeing: bool = false
-var _boar_timer: float = 0.0
-var _behavior_distance: float = 0.0
+var _deer_behavior: DeerBehavior = null
+var _boar_behavior: BoarBehavior = null
 var _stage: StringName = STAGE_INTACT
 var _health: float = 0.0
 var _max_health: float = 0.0
@@ -98,6 +100,8 @@ var _moving_this_tick: bool = false
 var _visual_carried: bool = false
 var _owner_tint_active: bool = false
 var _owner_color: Color = TeamColors.NEUTRAL_COLOR
+var _livestock_move_target: Vector3 = Vector3.ZERO
+var _livestock_has_move_target: bool = false
 
 
 ## Configures the node before it enters the tree. Call once per instance.
@@ -127,6 +131,8 @@ func setup(
 	_carried_by = null
 	_carrier_entity_id = 0
 	_home_ready = false
+	_livestock_has_move_target = false
+	_livestock_move_target = Vector3.ZERO
 	_moving_this_tick = false
 	_visual_carried = false
 	_owner_tint_active = false
@@ -139,6 +145,8 @@ func setup(
 		_hits_total = HarvestState.get_tree_chop_hits(variant)
 	name = "ResourceNode_%d" % entity_id
 	_sheep_behavior = SheepBehavior.new(entity_id) if resource_kind == &"sheep" else null
+	_deer_behavior = DeerBehavior.new(entity_id) if resource_kind == &"deer" else null
+	_boar_behavior = BoarBehavior.new(entity_id) if resource_kind == &"boar" else null
 	_ensure_visuals()
 
 
@@ -161,6 +169,10 @@ func set_home_position(home_position: Vector3) -> void:
 	_home_ready = true
 	if _sheep_behavior != null:
 		_sheep_behavior.reset_home(home_position, initial)
+	if _deer_behavior != null:
+		_deer_behavior.reset_home(home_position, initial)
+	if _boar_behavior != null:
+		_boar_behavior.reset_home(home_position, initial)
 
 
 func get_home_position() -> Vector3:
@@ -175,6 +187,10 @@ func _ensure_home_ready() -> void:
 	_home_ready = true
 	if _sheep_behavior != null:
 		_sheep_behavior.reset_home(_home_position, true)
+	if _deer_behavior != null:
+		_deer_behavior.reset_home(_home_position, true)
+	if _boar_behavior != null:
+		_boar_behavior.reset_home(_home_position, true)
 
 
 func _ready() -> void:
@@ -296,8 +312,8 @@ func apply_harvest_work(work_seconds: float) -> Dictionary:
 				_hits_done = _hits_total
 				_enter_carcass()
 				result["killed"] = true
-			elif resource_kind == &"sheep":
-				_startle_sheep()
+			else:
+				_note_damage_without_source()
 		if _stage != STAGE_ALIVE:
 			_hit_progress = 0.0
 		return result
@@ -329,21 +345,36 @@ func apply_damage(amount: float) -> bool:
 	_health = maxf(_health - amount, 0.0)
 	_hit_progress = 0.0
 	if _health > 0.0:
-		if resource_kind == &"sheep":
-			_startle_sheep()
+		_note_damage_without_source()
 		return false
 	_hits_done = _hits_total
 	_enter_carcass()
 	return true
 
 
+## Immediate reaction for direct damage/harvest calls that did not report a
+## source position; the world's note_threat() call afterwards refines it.
+func _note_damage_without_source() -> void:
+	if resource_kind == &"sheep":
+		if _sheep_behavior != null and _stage == STAGE_ALIVE:
+			_sheep_behavior.startle()
+	elif resource_kind == &"deer" and _deer_behavior != null:
+		_deer_behavior.startle_unknown()
+	elif resource_kind == &"boar" and _boar_behavior != null:
+		_boar_behavior.enrage_unknown()
+
+
 func _enter_carcass() -> void:
 	_stage = STAGE_CARCASS
 	_health = 0.0
 	_hit_progress = 0.0
+	_livestock_has_move_target = false
 	if _sheep_behavior != null:
 		_sheep_behavior.stop()
-	_fleeing = false
+	if _deer_behavior != null:
+		_deer_behavior.stop()
+	if _boar_behavior != null:
+		_boar_behavior.stop()
 	_moving_this_tick = false
 	_kill_event_pending = true
 	if _carried_by != null or _carrier_entity_id != 0:
@@ -461,6 +492,7 @@ func set_carried_by(carrier: Node3D) -> void:
 		return
 	_carried_by = carrier
 	_carrier_entity_id = _read_entity_id(carrier)
+	_livestock_has_move_target = false
 	if _sheep_behavior != null:
 		_sheep_behavior.cancel_walk()
 	if _visual_root == null:
@@ -502,7 +534,6 @@ func get_carrier() -> Node3D:
 func get_carrier_entity_id() -> int:
 	return _carrier_entity_id if is_carried() else 0
 
-
 ## True when the sheep changed position on the last behavior tick (or the world
 ## marked a carried sheep's carrier moving).
 func was_moving_this_tick() -> bool:
@@ -514,15 +545,46 @@ func set_moving_this_tick(moving: bool) -> void:
 	_moving_this_tick = moving
 
 
-## World hook: hit origin so panic flees away from it instead of at random.
-func note_threat(source_position: Vector3) -> void:
-	if resource_kind == &"sheep" and _sheep_behavior != null and is_live_animal():
+## World hook: hit/attack origin and (optional) attacker entity id. Sheep
+## panic away from it; deer bolt immediately; boar enrages and targets the
+## attacker.
+func note_threat(source_position: Vector3, source_id: int = 0) -> void:
+	if not is_live_animal():
+		return
+	if _sheep_behavior != null:
 		_sheep_behavior.set_threat(source_position)
+	elif _deer_behavior != null:
+		_deer_behavior.alert_threat(source_position, source_id)
+	elif _boar_behavior != null:
+		_boar_behavior.enrage(source_position, source_id)
 
 
-## Gait speed relative to normal walk speed (0 idle, 1 walk, >1 flee).
+## Idempotent proximity/herd startle for deer (no-op for sheep/boar).
+func sense_threat(source_position: Vector3, source_id: int = 0) -> void:
+	if _deer_behavior != null and is_live_animal() and _stage == STAGE_ALIVE:
+		_deer_behavior.sense_threat(source_position, source_id)
+
+
+## Gait speed relative to normal walk speed (0 idle, 1 walk, >1 flee/charge).
 func get_behavior_speed_ratio() -> float:
-	return _sheep_behavior.get_speed_ratio() if _sheep_behavior != null else 0.0
+	if _sheep_behavior != null:
+		return _sheep_behavior.get_speed_ratio()
+	if _deer_behavior != null:
+		return _deer_behavior.get_speed_ratio()
+	if _boar_behavior != null:
+		return _boar_behavior.get_speed_ratio()
+	return 0.0
+
+
+## Authoritative behavior speed in m/s for the current tick (0 when resting).
+func get_behavior_speed() -> float:
+	if _deer_behavior != null:
+		return _deer_behavior.get_speed()
+	if _boar_behavior != null:
+		return _boar_behavior.get_speed()
+	if _sheep_behavior != null and _sheep_behavior.get_speed_ratio() > 0.0:
+		return _sheep_behavior.get_speed_ratio() * SheepBehavior.WALK_SPEED
+	return 0.0
 
 
 ## True while a struck sheep is alert or bolting; ownership ticks should leave
@@ -533,22 +595,111 @@ func is_sheep_distressed() -> bool:
 	return _sheep_behavior.is_distressed()
 
 
-## Presentation mode: `graze`, `walk`, `alert` (struck), `flee` (bolting),
-## `carried`, `carcass`, or `idle` for every non-sheep resource node.
+## Threat position recorded from the last hit/startle (Vector3.ZERO when none).
+func get_behavior_threat_position() -> Vector3:
+	if _deer_behavior != null and _deer_behavior.has_threat():
+		return _deer_behavior.get_threat_position()
+	if _boar_behavior != null and _boar_behavior.has_threat():
+		return _boar_behavior.get_threat_position()
+	return Vector3.ZERO
+
+
+## True while a deer is alerted/fleeing or a boar is enraged (harmless for
+## sheep/other nodes).
+func is_wild_distressed() -> bool:
+	if not is_live_animal():
+		return false
+	if _deer_behavior != null:
+		return _deer_behavior.has_threat() or _deer_behavior.is_fleeing()
+	if _boar_behavior != null:
+		return _boar_behavior.is_enraged()
+	return false
+
+
+## Attacker entity id a boar is chasing (0 when calm or unknown).
+func get_behavior_target_id() -> int:
+	if _boar_behavior != null:
+		return _boar_behavior.get_target_id()
+	if _deer_behavior != null:
+		return _deer_behavior.get_threat_source_id()
+	return 0
+
+## True while the boar is enraged and chasing/attacking.
+func is_boar_enraged() -> bool:
+	return _boar_behavior != null and _boar_behavior.is_enraged()
+
+## Monotonic count of boar gore attacks landed; drives the animation lunge.
+func get_attack_pulse_count() -> int:
+	return _boar_behavior.get_attack_pulse_count() if _boar_behavior != null else 0
+
+
+## Presentation mode: sheep `graze/walk/alert/flee/carried`; deer
+## `graze/walk/alert/flee`; boar `graze/walk/charge/attack/return`;
+## `carcass` when dead, `idle` for non-animal nodes.
 func get_behavior_mode() -> StringName:
-	if resource_kind != &"sheep":
-		return &"idle"
 	if _stage == STAGE_CARCASS:
 		return &"carcass"
+	if resource_kind == &"sheep":
+		if _stage != STAGE_ALIVE:
+			return &"idle"
+		if is_carried():
+			return &"carried"
+		if _livestock_has_move_target:
+			return &"walk" if _moving_this_tick else &"graze"
+		if _sheep_behavior != null:
+			return _sheep_behavior.get_mode()
+		return &"walk" if _moving_this_tick else &"graze"
 	if _stage != STAGE_ALIVE:
 		return &"idle"
-	if is_carried():
-		return &"carried"
+	if _deer_behavior != null:
+		return _deer_behavior.get_mode()
+	if _boar_behavior != null:
+		return _boar_behavior.get_mode()
+	return &"idle"
+
+
+# --- Player-ordered livestock drive (server authoritative) ------------------
+
+func set_livestock_move_target(target: Vector3) -> bool:
+	if resource_kind != &"sheep" or not is_live_animal() or is_carried():
+		return false
+	if not is_finite(target.x) or not is_finite(target.z):
+		return false
+	_livestock_move_target = target
+	_livestock_has_move_target = true
 	if _sheep_behavior != null:
-		return _sheep_behavior.get_mode()
-	if _moving_this_tick:
-		return &"walk"
-	return &"graze"
+		_sheep_behavior.cancel_walk()
+	_moving_this_tick = false
+	return true
+
+
+func clear_livestock_move_target() -> void:
+	_livestock_has_move_target = false
+	_moving_this_tick = false
+
+
+func has_livestock_move_target() -> bool:
+	return _livestock_has_move_target and is_live_animal() and not is_carried()
+
+
+func get_livestock_move_target() -> Vector3:
+	return _livestock_move_target
+
+
+func advance_livestock_move(
+	delta: float, speed: float, walkable: Callable, ground: Callable = Callable()
+) -> bool:
+	_moving_this_tick = false
+	if not has_livestock_move_target():
+		return false
+	var step: Dictionary = LivestockRules.advance_drive(
+		global_position, rotation.y, _livestock_move_target, speed, delta, walkable, ground
+	)
+	if bool(step.get("moved", false)):
+		global_position = step["position"] as Vector3
+		rotation.y = float(step["yaw"])
+		_moving_this_tick = true
+	return bool(step.get("arrived", false))
 
 
 func is_wild() -> bool:
@@ -607,6 +758,20 @@ func get_selection_radius() -> float:
 	return DEFAULT_SELECTION_RADIUS
 
 
+## Static blocking radius in metres for land units (0 when not an obstacle).
+func get_blocking_radius() -> float:
+	if is_carried():
+		return 0.0
+	return NaturalObstacleRules.get_blocking_radius(resource_kind, variant, _stage)
+
+
+## True when land units are forbidden from entering this node's footprint.
+func blocks_land_movement() -> bool:
+	if is_carried():
+		return false
+	return NaturalObstacleRules.blocks_movement(resource_kind, _stage, _remaining, false)
+
+
 func set_selected(selected: bool) -> void:
 	_selected = selected and is_alive() and not is_carried()
 	if _selection_indicator != null:
@@ -638,16 +803,17 @@ func advance_behavior(delta: float, units: Array, map_context: Variant = null) -
 		return 0
 	_ensure_home_ready()
 	# Carcasses are inert: only living animals wander, flee or fight back.
+	# Sheep under a player drive order are moved by the world's livestock tick.
 	match resource_kind:
 		&"sheep":
-			if _stage == STAGE_ALIVE:
+			if _stage == STAGE_ALIVE and not has_livestock_move_target():
 				_advance_sheep(delta, units, map_context)
 		&"deer":
 			if _stage == STAGE_ALIVE:
 				_advance_deer(delta, units, map_context)
 		&"boar":
 			if _stage == STAGE_ALIVE:
-				return _advance_boar(delta, units)
+				return _advance_boar(delta, units, map_context)
 	return 0
 
 
@@ -671,12 +837,14 @@ func _advance_sheep(delta: float, units: Array, map_context: Variant) -> void:
 	if _sheep_behavior.is_distressed() and not _sheep_behavior.has_threat():
 		# Fallback when the attacker did not report via note_threat(): use the
 		# nearest living unit so a struck sheep still bolts away from danger.
-		var nearest: Variant = _nearest_living_unit(units)
-		if nearest != null and _planar_distance_xz(_unit_position(nearest), global_position) <= SheepBehavior.THREAT_DETECT_RADIUS:
-			_sheep_behavior.set_threat(_unit_position(nearest))
+		var nearest: Variant = SheepBehavior.nearest_living_unit(units, global_position)
+		if nearest is Node3D:
+			var nearest_pos: Vector3 = (nearest as Node3D).global_position
+			if Vector2(nearest_pos.x - global_position.x, nearest_pos.z - global_position.z).length() <= SheepBehavior.THREAT_DETECT_RADIUS:
+				_sheep_behavior.set_threat(nearest_pos)
 	var context_ref: Variant = map_context
 	var walkable := func(x: float, z: float) -> bool:
-		return _position_allowed(x, z, context_ref)
+		return WildAnimalContext.position_allowed(x, z, context_ref)
 	var ground: Callable = Callable()
 	if map_context is Dictionary and (map_context as Dictionary).get("ground_height") is Callable:
 		ground = (map_context as Dictionary)["ground_height"] as Callable
@@ -687,100 +855,49 @@ func _advance_sheep(delta: float, units: Array, map_context: Variant) -> void:
 	_moving_this_tick = bool(result.get("moved", false))
 
 
-func _startle_sheep() -> void:
-	if _sheep_behavior != null and _stage == STAGE_ALIVE:
-		_sheep_behavior.startle()
-
-
 func _advance_deer(delta: float, units: Array, map_context: Variant) -> void:
-	var nearest: Variant = _nearest_living_unit(units)
-	var nearest_distance: float = INF
-	if nearest != null:
-		nearest_distance = _planar_distance_xz(_unit_position(nearest), global_position)
-	if _fleeing:
-		if nearest == null or nearest_distance > DEER_FLEE_STOP_RANGE:
-			_fleeing = false
-			return
-	else:
-		if nearest == null or nearest_distance > DEER_FLEE_TRIGGER_RANGE:
-			return
-		_fleeing = true
-	var away := Vector2(global_position.x - _unit_position(nearest).x, global_position.z - _unit_position(nearest).z)
-	var direction: Vector2
-	if away.length_squared() <= 0.0001:
-		direction = Vector2.RIGHT
-	else:
-		direction = away.normalized()
-	var step: float = DEER_FLEE_SPEED * delta
-	_try_move_deer(direction, step, map_context)
-
-
-func _try_move_deer(direction: Vector2, step: float, map_context: Variant) -> void:
-	var candidates: Array[Vector2] = [
-		direction * step,
-		Vector2(direction.x * step, 0.0),
-		Vector2(0.0, direction.y * step),
-	]
-	var home_flat := Vector2(_home_position.x, _home_position.z)
-	for move: Vector2 in candidates:
-		if move.length_squared() <= 0.000001:
-			continue
-		var next := Vector2(global_position.x + move.x, global_position.z + move.y)
-		if next.distance_to(home_flat) > DEER_LEASH_RADIUS:
-			continue
-		if not _position_allowed(next.x, next.y, map_context):
-			continue
-		global_position = Vector3(next.x, global_position.y, next.y)
-		_behavior_distance += move.length()
+	if _deer_behavior == null:
 		return
+	var fallback := func(x: float, z: float) -> bool:
+		return WildAnimalContext.position_allowed(x, z, map_context)
+	var result: Dictionary = _deer_behavior.advance(
+		delta, global_position, rotation.y, units,
+		WildAnimalContext.walkable(map_context, fallback),
+		WildAnimalContext.ground(map_context),
+		WildAnimalContext.plan_route(map_context)
+	)
+	if result.get("position") is Vector3:
+		global_position = result["position"] as Vector3
+	rotation.y = float(result.get("yaw", rotation.y))
+	_moving_this_tick = bool(result.get("moved", false))
+	if bool(result.get("home_changed", false)):
+		_home_position = _deer_behavior.get_home_position()
 
 
-func _advance_boar(delta: float, units: Array) -> int:
-	_boar_timer += delta
+func _advance_boar(delta: float, units: Array, map_context: Variant) -> int:
+	if _boar_behavior == null:
+		return 0
+	var fallback := func(x: float, z: float) -> bool:
+		return WildAnimalContext.position_allowed(x, z, map_context)
+	var result: Dictionary = _boar_behavior.advance(
+		delta, global_position, rotation.y, units,
+		WildAnimalContext.walkable(map_context, fallback),
+		WildAnimalContext.ground(map_context),
+		WildAnimalContext.plan_route(map_context)
+	)
+	if result.get("position") is Vector3:
+		global_position = result["position"] as Vector3
+	rotation.y = float(result.get("yaw", rotation.y))
+	_moving_this_tick = bool(result.get("moved", false))
+	if bool(result.get("home_changed", false)):
+		_home_position = _boar_behavior.get_home_position()
 	var dealt: int = 0
-	while _boar_timer >= BOAR_ATTACK_INTERVAL:
-		_boar_timer -= BOAR_ATTACK_INTERVAL
-		var target: Variant = _pick_boar_target(units)
-		if target == null:
-			continue
-		if _damage_unit(target, BOAR_DAMAGE):
-			dealt += int(BOAR_DAMAGE)
+	var attacks: Variant = result.get("attacks", null)
+	if attacks is Array:
+		for target: Variant in attacks as Array:
+			if _damage_unit(target, BOAR_DAMAGE):
+				dealt += int(BOAR_DAMAGE)
 	return dealt
-
-
-func _pick_boar_target(units: Array) -> Variant:
-	var best_any: Variant = null
-	var best_any_distance: float = BOAR_ATTACK_RANGE + 0.0001
-	var best_harvester: Variant = null
-	var best_harvester_distance: float = BOAR_ATTACK_RANGE + 0.0001
-	for unit: Variant in units:
-		if not _unit_alive(unit):
-			continue
-		var distance: float = _planar_distance_xz(_unit_position(unit), global_position)
-		if distance > BOAR_ATTACK_RANGE:
-			continue
-		if distance < best_any_distance:
-			best_any_distance = distance
-			best_any = unit
-		if _is_harvesting_this(unit) and distance < best_harvester_distance:
-			best_harvester_distance = distance
-			best_harvester = unit
-	if best_harvester != null:
-		return best_harvester
-	return best_any
-
-
-func _is_harvesting_this(unit: Variant) -> bool:
-	if not (unit is Object):
-		return false
-	var node: Object = unit as Object
-	if not node.has_method("get_task_target_id") or not node.has_method("get_worker_task"):
-		return false
-	var target_id: int = int(node.call("get_task_target_id"))
-	if target_id != entity_id:
-		return false
-	var task: StringName = StringName(String(node.call("get_worker_task")))
-	return task == &"gather" or task == &"deliver"
 
 
 func _damage_unit(unit: Variant, amount: float) -> bool:
@@ -794,53 +911,6 @@ func _damage_unit(unit: Variant, amount: float) -> bool:
 		return false
 	state.apply_damage(amount)
 	return true
-
-
-func _nearest_living_unit(units: Array) -> Variant:
-	var best: Variant = null
-	var best_distance: float = INF
-	for unit: Variant in units:
-		if not _unit_alive(unit):
-			continue
-		var distance: float = _planar_distance_xz(_unit_position(unit), global_position)
-		if distance < best_distance:
-			best_distance = distance
-			best = unit
-	return best
-
-
-func _unit_alive(unit: Variant) -> bool:
-	if not (unit is Object):
-		return false
-	var node: Object = unit as Object
-	if not node.has_method("is_alive"):
-		return false
-	return bool(node.call("is_alive"))
-
-
-func _unit_position(unit: Variant) -> Vector3:
-	if unit is Node3D:
-		return (unit as Node3D).global_position
-	return Vector3.ZERO
-
-
-func _position_allowed(x: float, z: float, map_context: Variant) -> bool:
-	if not is_finite(x) or not is_finite(z):
-		return false
-	if map_context is Dictionary:
-		var context: Dictionary = map_context as Dictionary
-		if context.has("bounds"):
-			var bounds: Rect2 = context["bounds"] as Rect2
-			if not bounds.grow(-0.15).has_point(Vector2(x, z)):
-				return false
-		var is_dry: Variant = context.get("is_dry")
-		if is_dry is Callable and not bool((is_dry as Callable).call(x, z)):
-			return false
-	return true
-
-
-func _planar_distance_xz(a: Vector3, b: Vector3) -> float:
-	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
 func _ensure_visuals() -> void:
@@ -925,72 +995,4 @@ static func _read_entity_id(source: Object) -> int:
 
 
 func _build_fallback_visual() -> MeshInstance3D:
-	var palette_color: Color = Color("#8a6a44")
-	match resource_kind:
-		&"stone":
-			palette_color = Color("#8d8f92")
-		&"gold":
-			palette_color = Color("#d9b23c")
-		&"iron":
-			palette_color = Color("#7f8ea3")
-		&"berry":
-			palette_color = Color("#7a3d6b")
-		&"sheep":
-			palette_color = Color("#e8e2d2")
-		&"deer":
-			palette_color = Color("#8a5a34")
-		&"boar":
-			palette_color = Color("#4f3828")
-		&"fish":
-			palette_color = Color("#4fa3c7")
-		&"tree":
-			palette_color = Color("#3f7a3c")
-	var mesh: PrimitiveMesh
-	var y_offset: float = 0.45
-	if resource_kind == &"tree":
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.05
-		cone.bottom_radius = 0.85
-		cone.height = 2.6
-		cone.radial_segments = 6
-		mesh = cone
-		y_offset = 1.1
-	elif resource_kind == &"wood" or resource_kind == &"logs":
-		var box := BoxMesh.new()
-		box.size = Vector3(1.6, 0.5, 1.0)
-		if resource_kind == &"logs":
-			box.size = Vector3(1.9, 0.55, 1.15)
-		mesh = box
-		y_offset = 0.28
-	elif _stage == STAGE_CARCASS:
-		# Fallen animal placeholder: flattened, darker capsule-like box.
-		var carcass := BoxMesh.new()
-		carcass.size = Vector3(1.25, 0.34, 0.62)
-		mesh = carcass
-		palette_color = palette_color.darkened(0.35)
-		y_offset = 0.17
-	elif resource_kind == &"berry" and _stage == STAGE_REGROWING:
-		# Picked-clean bush: small dim twig cluster that regrows later.
-		var twig := CylinderMesh.new()
-		twig.top_radius = 0.08
-		twig.bottom_radius = 0.32
-		twig.height = 0.5
-		twig.radial_segments = 5
-		mesh = twig
-		palette_color = Color("#4a5a3a")
-		y_offset = 0.25
-	else:
-		var sphere := SphereMesh.new()
-		sphere.radius = 0.55
-		sphere.height = 1.1
-		sphere.radial_segments = 6
-		sphere.rings = 3
-		mesh = sphere
-	var material := StandardMaterial3D.new()
-	material.albedo_color = palette_color
-	var instance := MeshInstance3D.new()
-	instance.name = "FallbackVisual"
-	instance.mesh = mesh
-	instance.material_override = material
-	instance.position = Vector3(0.0, y_offset, 0.0)
-	return instance
+	return ResourceNodeFallbackModel.build(resource_kind, _stage)

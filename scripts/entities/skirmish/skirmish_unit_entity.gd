@@ -49,6 +49,8 @@ var _specialization: WorkerSpecializationDefinition = null
 var _specialization_gear: Node3D = null
 var _economy_gather_multiplier: float = 1.0
 var _economy_build_multiplier: float = 1.0
+## Hero skill (Warhorse) movement multiplier; 1.0 for every unmounted unit.
+var _mount_speed_multiplier: float = 1.0
 var _movement_blocker: Callable = Callable()
 var _movement_blocked: bool = false
 var _step_blocked: bool = false
@@ -130,12 +132,30 @@ func get_max_health() -> float:
 # --- Resolved (technology/age-adjusted) stats -------------------------------
 
 ## Effective movement speed used by [method advance_towards]. Slowed by
-## [constant LivestockRules.CARRY_SPEED_MULTIPLIER] while carrying a sheep.
+## [constant LivestockRules.CARRY_SPEED_MULTIPLIER] while carrying a sheep and
+## scaled by the hero mount multiplier (1.0 unless mounted via Warhorse).
 func get_move_speed() -> float:
 	var base_speed: float = definition.move_speed if definition != null else 0.0
 	if _resolved_stats.has("move_speed"):
 		base_speed = float(_resolved_stats["move_speed"])
-	return base_speed * LivestockRules.get_carry_speed_multiplier(is_carrying_sheep())
+	return base_speed * LivestockRules.get_carry_speed_multiplier(is_carrying_sheep()) \
+		* _mount_speed_multiplier
+
+
+## Sets the mount speed multiplier (sanitized to 1.0..3.0; invalid values
+## restore 1.0). No-op when unchanged.
+func set_mount_speed_multiplier(multiplier: float) -> void:
+	var sanitized: float = 1.0
+	if is_finite(multiplier) and multiplier > 0.0:
+		sanitized = clampf(multiplier, 1.0, 3.0)
+	if is_equal_approx(sanitized, _mount_speed_multiplier):
+		return
+	_mount_speed_multiplier = sanitized
+
+
+## Current mount speed multiplier (1.0 when unmounted).
+func get_mount_speed_multiplier() -> float:
+	return _mount_speed_multiplier
 
 
 ## Effective attack damage used by the world combat tick.
@@ -227,8 +247,16 @@ func get_display_name() -> String:
 
 # --- Worker specialization --------------------------------------------------
 
+const TRADER_SPECIALIZATION_ID: StringName = &"worker.trader"
+
 func get_specialization() -> StringName:
 	return _specialization.specialization_id if _specialization != null else &""
+
+
+## True for a living or dead unit whose specialization is Trader. Trader
+## cargo may only be deposited at a Market or Bazaar (world-enforced).
+func is_trader_worker() -> bool:
+	return is_worker() and get_specialization() == TRADER_SPECIALIZATION_ID
 
 
 func get_specialization_definition() -> WorkerSpecializationDefinition:
