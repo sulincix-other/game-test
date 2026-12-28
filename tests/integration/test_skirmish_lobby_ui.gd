@@ -903,3 +903,17 @@ func test_state_updates_ai_takeover_copy_hygiene_and_full_eight_player_layout() 
 
 
 
+
+
+func test_network_match_handoff_context_keeps_skirmish_slots() -> void:
+	assert_true(SkirmishLobby.NETWORK_MATCH_SCENE_PATH.ends_with("network_skirmish_match.tscn"))
+	assert_true(ResourceLoader.exists(SkirmishLobby.NETWORK_MATCH_SCENE_PATH), "handoff scene exists")
+	var room: Dictionary = _room_with_host_guest()
+	NetworkSkirmishMatch.remember_handoff(room, 7, "")
+	assert_eq(DedicatedConnectionState.room_id, "room-1")
+	assert_eq(DedicatedConnectionState.local_slot, 7, "skirmish slots 3-8 are not clamped to 2")
+	assert_eq(String((DedicatedConnectionState.room_state as Dictionary).get("room_id", "")), "room-1")
+	assert_true(DedicatedConnectionState.connected_before_scene_change)
+	assert_true(DedicatedConnectionState.has_room_context(), "room context helper accepts skirmish seats 1-8")
+	NetworkSkirmishMatch.remember_handoff(room, 2, "")
+	assert_eq(DedicatedConnectionState.local_slot, 2)

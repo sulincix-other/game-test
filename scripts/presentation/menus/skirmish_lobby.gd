@@ -17,7 +17,7 @@ signal state_changed(phase_name: String)
 signal room_left(reason: StringName)
 
 const BROWSER_SCENE_PATH: String = "res://scenes/multiplayer/server_browser.tscn"
-const NETWORK_MATCH_SCENE_PATH: String = ""
+const NETWORK_MATCH_SCENE_PATH: String = "res://scenes/match/network_skirmish_match.tscn"
 const LEAVE_CONFIRM_MS: int = 3000
 const CHAT_MIN_INTERVAL_MS: int = 300
 const SLOT_ROW_HEIGHT: float = 54.0
@@ -46,6 +46,7 @@ var _launch_request_sent: bool = false
 var _room_was_joined: bool = false
 var _kicked_notice: String = ""
 var _match_transition_pending: bool = false
+var _transition_to_match: bool = false
 var _now_ms_override: int = -1
 
 var _view: Dictionary = {}
@@ -108,7 +109,8 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _client != null:
 		_client.detach_transport_signals()
-		_client.disconnect_from_server()
+		if not _transition_to_match:  # handoff keeps the ENet peer alive for the network match
+			_client.disconnect_from_server()
 	if _skirmish != null:
 		_skirmish.detach()
 	_client = null
@@ -118,6 +120,7 @@ func _process(delta: float) -> void:
 	if _client == null:
 		return
 	_client.tick(delta)
+	NetworkMatchMapCache.lobby_tick(self, _room_state, _client.get_phase() == DedicatedRoomClient.Phase.IN_ROOM)
 	if _launch_pending and not _launch_request_sent and _client.get_phase() == DedicatedRoomClient.Phase.IN_LOBBY:
 		_send_launch_request()
 	if _launch_pending and _client.get_phase() == DedicatedRoomClient.Phase.FAILED:
@@ -351,11 +354,12 @@ func _on_match_started(room_state_in: Dictionary, _local_slot_in: int) -> void:
 
 func _handoff_to_network_match_scene() -> void:
 	_leaving_to_scene = true
+	_transition_to_match = true
 	DedicatedConnectionState.address = _client.get_address()
 	DedicatedConnectionState.port = _client.get_port()
 	DedicatedConnectionState.player_name = _client.get_player_name()
 	DedicatedConnectionState.server_name = _client.get_server_name()
-	DedicatedConnectionState.remember_room(_room_state, _client.get_local_slot())
+	NetworkSkirmishMatch.remember_handoff(_room_state, _client.get_local_slot(), _client.get_reconnect_token())
 	match_start_requested.emit(_room_state.duplicate(true))
 	if is_inside_tree():
 		get_tree().change_scene_to_file(NETWORK_MATCH_SCENE_PATH)
@@ -592,7 +596,6 @@ func _sync_local_team_context() -> void:
 			break
 	_client.set_local_team_context(team_id, has_ally)
 
-
 func _refresh_chat() -> void:
 	if _ui._chat_panel == null or _client == null:
 		return
@@ -807,6 +810,8 @@ func _send_ready_intent(target: bool) -> bool:
 	_set_local_feedback("", false)
 	_set_server_feedback("", false)
 	var error: Error = ERR_UNCONFIGURED
+	if target:
+		NetworkMatchMapCache.lobby_ensure(self, _room_state)
 	if _skirmish != null and _skirmish.has_method("request_ready"):
 		error = _skirmish.request_ready(target)
 	elif _bridge != null:
@@ -867,6 +872,7 @@ func _leave_to_browser() -> void:
 	DedicatedConnectionState.local_slot = 0
 	DedicatedConnectionState.connected_before_scene_change = false
 	DedicatedConnectionState.clear_token()
+	NetworkMatchMapCache.dispose()
 	_leaving_to_scene = true
 	back_to_browser_requested.emit()
 	if navigation_enabled and is_inside_tree():
@@ -930,14 +936,11 @@ func get_slot_summary(slot: int) -> String:
 func get_host_lock_label() -> Label:
 	return _ui._host_lock_label
 
-
 func get_rules_note_label() -> Label:
 	return _ui._rules_note_label
 
-
 func get_chat_panel() -> ChatPanel:
 	return _ui._chat_panel
-
 
 func get_widget(widget_name: StringName) -> Control:
 	match widget_name:
