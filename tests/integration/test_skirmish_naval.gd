@@ -514,7 +514,8 @@ func test_fishing_boat_gathers_fish_delivers_food_and_respects_gathering_rules()
 	assert_true(delivered, "food total increases after fishing delivery")
 	assert_greater(float(fish_before - fish.get_remaining()), 0.0, "fish node depletes while gathered")
 	assert_eq(boat.get_carried_amount(), 0, "cargo unloaded after delivery")
-	# Depleting the last fish removes the node and stops the boat after unloading.
+	# Depleting a fish removes the node, delivers the last portion, then the
+	# depleted-node retarget policy moves the fishing boat to another fish.
 	var second_fish: ResourceNodeEntity = _nearest_fish(world, boat.global_position, [fish.entity_id])
 	assert_not_null(second_fish, "second fish node exists")
 	if second_fish == null:
@@ -526,13 +527,21 @@ func test_fishing_boat_gathers_fish_delivers_food_and_respects_gathering_rules()
 		removed.append(entity_id))
 	var food_mid: int = int(world.get_player_resources(PLAYER)["food"])
 	assert_true(world.request_gather(PLAYER, _ids([boat.entity_id]), second_fish.entity_id))
+	var retargeted: ResourceNodeEntity = null
 	for _step: int in range(600):
 		world.advance(0.1)
-		if removed.has(second_fish.entity_id) and boat.get_worker_task() == &"idle":
-			break
+		if removed.has(second_fish.entity_id) and boat.get_worker_task() == &"gather":
+			var current: ResourceNodeEntity = world.get_resource_node_by_id(boat.get_task_target_id())
+			if (
+				current != null and current.is_alive() and current.resource_kind == &"fish"
+				and current.entity_id != second_fish.entity_id
+			):
+				retargeted = current
+				break
 	assert_true(removed.has(second_fish.entity_id), "depleted fish node emits entity_removed")
 	assert_null(world.get_resource_node_by_id(second_fish.entity_id), "depleted fish removed")
-	assert_eq(boat.get_worker_task(), &"idle", "boat stops after depleting fish")
+	assert_not_null(retargeted, "depleted fish worker retargets to another reachable fish")
+	assert_eq(boat.get_worker_task(), &"gather", "fishing boat keeps gathering after retarget")
 	assert_greater(float(int(world.get_player_resources(PLAYER)["food"]) - food_mid), 0.0, "final fish portion delivered")
 
 

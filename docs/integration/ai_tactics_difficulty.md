@@ -146,6 +146,11 @@ dependencies.
 - `_handle_attack_ships` keeps transport ships out of warship attack orders on
   crossing maps. Pure helpers (`requires_naval_crossing`, `island_index_at`)
   are unit-tested; land maps skip all crossing code paths.
+- **NAVAL-WAVE fix:** ship attack chase in `_ensure_attack_route` now routes on
+  the naval domain for naval units (previously it resolved the target to the
+  nearest land point and stranded ships away from enemy ships). Counter duels
+  (ram > war galley, turtle > ram, flagship > ram) are covered in
+  `tests/integration/test_naval_playability_archetypes.gd`.
 
 ## 5. Tests
 
@@ -156,6 +161,7 @@ dependencies.
 | `tests/integration/test_ai_setup_ui.gd` (3) | Game Setup 5-chip selector, default, labels/tooltips/description/tags, persistence across reopen, invalid rejection/no emit, summary + nation select mirror, Start carry/consume/restart; 1600x900/1280x720 layout fit; world profile plumbing (MatchSetupState -> controller/planner, explicit world override rebuild, default fallback, aggressive attacks at 60 s vs turtle holding until 420 s, deterministic plan packet). |
 | `tests/integration/test_ai_tactics_world.gd` (7) | Counter-production ranking integrated in Barracks training against observed cavalry; capture-site contest after Feudal + progress/owner; morale retreat profile/option aware (turtle 30 vs aggressive 18, legacy morale off = 100) + retreat orders; repair damaged TC via request_repair + heal; unsafe construction cancel signal/refund once; defend-home stance + attack orders vs incursion; deterministic 12 s tactical snapshot equality. |
 | `tests/integration/test_ai_island_crossing.gd` (1) | Compact `sea` duel map (`MapGenerator.generate_for_match(317, &"duel", 2, null, &"sea")`): Dock built, transport trained despite `max_ships=0`, fighters embark, ship stays on navigable water, land on enemy island, resume normal attacks (defender damaged or attack order). |
+| `tests/integration/test_ai_naval_flow.gd` (2) | Sea crossing on `four`/seed 317 and `six`/seed 4 (same full Dock→transport→embark→land→attack assertions) plus non-ocean AI water flow on `ponds/duel/317` and `marshlands/four/4`: AI Dock, fishing boat, war galley and naval attack on a hostile ship. Fast headless map stub keeps it bounded (~32 s). See `docs/integration/naval_playability.md`. |
 | Existing targeted | `test_game_setup_page` 8/8, `test_nation_select` updated summary expectations, `test_ai_profiles` 6/6, `test_ai_hero_behavior`, roster/wave2 AI methods, `test_skirmish_world` AI methods, `test_skirmish_naval` AI dock test. See final report for exact observed results. |
 
 ## 6. Known limitations / next steps
@@ -171,8 +177,11 @@ dependencies.
   retreat/defend thresholds, morale, counter weights/preferences,
   `target_workers` floor and `max_ships`/transport policy).
 - Full 654 s balance batch was not rerun (per task rule); targeted AI
-  progression tests are the evidence here. Crossing test uses deposited test
-  resources and a forced Feudal age to bound runtime, not a full natural
-  sea-map economy run.
-- Sea/island crossing covers transport shuttling; AI fishing/warship balance
-  on ocean maps remains outside this slice.
+  progression tests are the evidence here. Crossing/water-flow tests use
+  deposited test resources and forced starting ages (Feudal / Imperial) to
+  bound runtime, not a full natural sea-map economy run.
+- Sea crossing is covered on `sea` duel/four/six sizes and multiple seeds;
+  `island` shares one main island so no crossing is needed and neutral
+  satellites are not AI-contested. Focused AI fishing/warship/combat flow is
+  covered on `ponds`/`marshlands`; full AI-vs-AI balance across all water
+  archetypes remains outside this slice (`docs/integration/naval_playability.md`).

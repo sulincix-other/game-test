@@ -126,3 +126,16 @@ Modified:
 - 1280 physical minimum font size / screen-reader / virtual keyboard remain open (#31/#36 gaps).
 - Transport boarding uses one aggregated toast while the world still emits per-unit `embarked (n/m)` feedback during the loop; the aggregated summary is emitted last so it is the visible toast.
 - Stance tiles / context hint rows were checked in component previews; no full live-match stance screenshot exists until the world API lands.
+
+
+## 9. Naval-wave follow-up (2026-12-28)
+
+Targeted superseding/extension notes (full detail in `docs/integration/naval_playability.md`):
+
+- **Mixed selection boarding fix**: selecting an own ship plus own land units and right-clicking the selected ship now boards the land units (`_is_own_ship_target` no longer excludes ships in the selection). Previously the cursor showed `embark` but the click fell through.
+- **Blocked landing feedback**: dry land / own Dock that is not a valid landing now shows `No land spot — right-click shore, own Dock or ford within 2.6 m` on hover (`HINT_NO_LANDING`) and a specific rejection toast on click (`No land spot within 2.6 m — ...`, `No land spot there — the landing is blocked.`, or `Cannot land at that Dock — ...`). Water clicks still fall through to ship move. This replaces the earlier blanket "invalid landing returns consumed=false so normal move orders proceed" behavior for blocking dry-land clicks only.
+- **Multi-selection transport status**: multi-select cards containing ships show a visible first status line with `Cargo X / Y` and boarding/landing guidance (single-ship card strings unchanged); ship groups no longer show the land-only `Right-click ground to move all`.
+- **Multi-ship landing hover**: cursor validation checks every loaded selected ship, so a valid shore for any loaded ship shows the landing cursor/hint.
+- **Inspect copy**: transport/guide landing rows now state that an empty transport stays afloat and cannot unload (no "lands itself" wording).
+- **World fix**: ship attack chase uses the naval route domain (`_ensure_attack_route`), fixing ships being routed to shore when ordered to attack another ship.
+- Tests/screenshots: `tests/integration/test_naval_playability_archetypes.gd`, `tests/integration/test_ai_naval_flow.gd`, `tests/unit/test_naval_balance.gd`, extra methods in `test_transport_input_rules.gd` / `test_skirmish_cursor_rules.gd` / `test_transport_and_morale_ux.gd` / `test_inspect_transport_info.gd`; rendered shots `/tmp/opencode/naval_wave/01..04_*.png` (1600×900 and 1280×720).

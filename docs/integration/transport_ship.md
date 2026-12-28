@@ -16,12 +16,20 @@ User request (verbatim): "asker taşıma gemisi olsun. kuşatma silahı hariç b
   right-click boarding/landing; `skirmish_match.gd` + `skirmish_hud_format.gd` selection status
   `Cargo X / Y` (and `Troop transport · Cargo 3 / 8` after upgrades); new integration tests
   `test_transport_ship_world.gd` and `test_transport_ship_ui.gd`.
-- **Pending (INSPECT-GUIDE owns these files):** inspect overlay rows (unit Transport capacity +
-  technology `Transport capacity +N`). Snippet remains in `transport_ship_world_patch.md` §4.
+- **Applied (inspect overlay):** `InspectTransportInfo` + `InspectCharacterGuide` now show the
+  unarmed/non-siege transport rows, `Cargo & embark` progression `5 → 8 → 12` and upgrade techs,
+  and the `Landing` row; NAVAL-WAVE corrected the empty-transport wording to state that an empty
+  transport stays afloat and cannot unload (it does not "land itself").
+- **Applied (NAVAL-WAVE UX polish):** mixed ship+land selection can right-click the selected own
+  ship to board; blocked dry landings show `No land spot — right-click shore, own Dock or ford
+  within 2.6 m` and a specific rejection toast instead of falling through to a land move;
+  multi-selection cards show a visible cargo/embark/land status line, and multi-ship landing hover
+  validates any loaded selected ship. See `docs/integration/naval_playability.md`.
 - Network command schema already has `embark`/`land` (`SkirmishCommandCodec`, executor, room client);
-  no wire change is needed for capacity or siege rejection (server validates both). Network HUD cargo
-  line is intentionally not wired (network snapshots/mirror carry no ship cargo/capacity fields and
-  no wire change was requested); local and server functionality are complete.
+  no wire change is needed for capacity or siege rejection (server validates both). Single-ship
+  network HUD cargo/instruction parity is wired (`docs/integration/network_parity.md`); the local
+  multi-selection transport status line and blocked-landing hint are not mirrored by the network
+  presenter.
 
 ## Data & stats
 
@@ -193,15 +201,18 @@ keep `transport_capacity = 0` in data and resolve to 4 through the fallback. Non
 
 ## Known limitations / follow-ups
 
-- Inspect overlay (`inspect_content_builder.gd`, owned by INSPECT-GUIDE) does not yet show the new
-  Transport capacity row / `Transport capacity +N` effect row; snippet is ready in
-  `docs/integration/transport_ship_world_patch.md` §4. Tech descriptions already state the bonus.
-- Network HUD selection card does not show `Cargo X / Y` (no cargo/capacity fields in network
-  snapshot/mirror; avoids wire change in this pass). Server-authoritative embark/land commands work
-  over the existing codec/executor.
+- Inspect overlay is applied (see above); legacy snippets in `transport_ship_world_patch.md` §4 are
+  historical and no longer pending.
+- Network HUD single-ship cargo/instruction parity is wired (`docs/integration/network_parity.md`);
+  the new local multi-selection transport line and blocked-landing hint are not mirrored in the
+  network presenter (owned by concurrent NET scope). Server-authoritative embark/land commands use
+  the existing codec/executor.
 - Local right-click unloads one passenger per selected ship per click (matches existing
-  `request_ship_landing` next-passenger semantics).
-- No AI policy trains transport ships or researches the two upgrades yet (optional follow-up so
-  existing AI balance/tests stay stable).
-- Balance simulator/stat reports were not regenerated; the new unarmed ship is skipped from combat
-  medians automatically (damage 0) and validates cleanly.
+  `request_ship_landing` next-passenger semantics); multi-ship selections land only from ships in
+  range.
+- AI crossing maps train and use the transport (`test_ai_island_crossing.gd`,
+  `test_ai_naval_flow.gd`); non-ocean AI maps do not need/use transports. The two transport
+  capacity upgrades are still not researched by the deterministic AI policy.
+- Balance simulator/stat reports were not regenerated in this pass; focused naval balance evidence
+  (BalanceSimulator band + counter formulas/duels) is in `docs/integration/naval_playability.md` and
+  `tests/unit/test_naval_balance.gd`; no full water-map AI-vs-AI balance batch was run.

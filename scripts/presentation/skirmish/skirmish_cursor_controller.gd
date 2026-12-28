@@ -60,7 +60,7 @@ var _local_player_id: int = 1
 var _enabled: bool = true
 var _active_cursor_id: StringName = SkirmishCursorRules.CURSOR_DEFAULT
 var _active_hint: String = ""
-var _selected_ship_with_cargo_id: int = 0
+var _selected_loaded_ship_ids: Array[int] = []
 var _custom_cursor_active: bool = false
 var _is_updating: bool = false
 var _poll_accumulator: float = 0.0
@@ -254,15 +254,19 @@ func _fill_transport_hover(
 		return
 	if not SkirmishCursorRules.is_ship_only_selection(context):
 		return
-	if not context.selected_ship_has_cargo or _selected_ship_with_cargo_id <= 0:
+	if not context.selected_ship_has_cargo or _selected_loaded_ship_ids.is_empty():
 		return
 	if hovered != null:
 		if context.hover_kind != SkirmishCursorRules.KIND_BUILDING or not context.hover_owned:
 			return
 		if not (hovered is Node3D):
 			return
-		context.hover_landing_valid = _is_landing_valid_at(
+		var building_validation: Dictionary = _landing_result_for_selected_ships(
 			(hovered as Node3D).global_position
+		)
+		context.hover_landing_valid = bool(building_validation.get("ok", false))
+		context.hover_landing_blocked = _is_blocking_landing_reason(
+			StringName(str(building_validation.get("reason", &"")))
 		)
 		return
 	if not context.ground_valid:
@@ -270,10 +274,23 @@ func _fill_transport_hover(
 	var point: Variant = _pick_ground_point(mouse_position)
 	if point is Vector3:
 		context.ground_valid = true
-		context.hover_landing_valid = _is_landing_valid_at(point as Vector3)
+		var target: Vector3 = point as Vector3
+		var ground_validation: Dictionary = _landing_result_for_selected_ships(target)
+		context.hover_landing_valid = bool(ground_validation.get("ok", false))
+		var target_in_water: bool = false
+		if _world != null and is_instance_valid(_world) and _world.has_method("is_water_position"):
+			target_in_water = bool(_world.call("is_water_position", target.x, target.z))
+		context.hover_landing_blocked = (
+			not target_in_water
+			and not context.hover_landing_valid
+			and _is_blocking_landing_reason(
+				StringName(str(ground_validation.get("reason", &"")))
+			)
+		)
 	else:
 		context.ground_valid = false
 		context.hover_landing_valid = false
+		context.hover_landing_blocked = false
 
 
 func _pick_ground_point(mouse_position: Vector2) -> Variant:
@@ -288,15 +305,32 @@ func _pick_ground_point(mouse_position: Vector2) -> Variant:
 	return pick.world_position
 
 
-func _is_landing_valid_at(target_position: Vector3) -> bool:
+## Validates a landing target against every selected loaded ship (first valid
+## wins); otherwise returns the first failure dictionary for its reason.
+func _landing_result_for_selected_ships(target_position: Vector3) -> Dictionary:
 	if _world == null or not is_instance_valid(_world):
-		return false
+		return {}
 	if not _world_has(&"validate_ship_landing"):
-		return false
-	var raw: Variant = _world.call(
-		"validate_ship_landing", _selected_ship_with_cargo_id, target_position
+		return {}
+	var first_failure: Dictionary = {}
+	for ship_id: int in _selected_loaded_ship_ids:
+		var raw: Variant = _world.call("validate_ship_landing", ship_id, target_position)
+		if not (raw is Dictionary):
+			continue
+		var validation: Dictionary = raw as Dictionary
+		if bool(validation.get("ok", false)):
+			return validation
+		if first_failure.is_empty():
+			first_failure = validation
+	return first_failure
+
+
+static func _is_blocking_landing_reason(reason: StringName) -> bool:
+	return (
+		reason == AmphibiousRules.REASON_TOO_FAR
+		or reason == AmphibiousRules.REASON_BLOCKED
+		or reason == AmphibiousRules.REASON_DOCK_INVALID
 	)
-	return raw is Dictionary and bool((raw as Dictionary).get("ok", false))
 
 
 func _fill_selection_context(context: SkirmishCursorRules.CursorContext) -> void:
@@ -318,16 +352,16 @@ func _fill_selection_context(context: SkirmishCursorRules.CursorContext) -> void
 		var kind: StringName = StringName(worker.call("get_carried_kind"))
 		if kind != &"" and not context.carried_kinds.has(kind):
 			context.carried_kinds.append(kind)
-	_selected_ship_with_cargo_id = 0
+	_selected_loaded_ship_ids.clear()
 	for unit: Variant in own_units:
 		if not _is_valid_object(unit):
 			continue
 		if SkirmishTransportInput.is_naval_unit(unit):
 			context.selected_ship_count += 1
-			if _selected_ship_with_cargo_id <= 0 and _world_has(&"get_ship_passenger_count"):
+			if _world_has(&"get_ship_passenger_count"):
 				var ship_id: int = int(unit.get("entity_id"))
 				if int(_world.call("get_ship_passenger_count", ship_id)) > 0:
-					_selected_ship_with_cargo_id = ship_id
+					_selected_loaded_ship_ids.append(ship_id)
 					context.selected_ship_has_cargo = true
 		else:
 			context.selected_land_unit_count += 1

@@ -37,6 +37,7 @@ class StubWorld extends RefCounted:
 	var passengers: Dictionary = {}
 	var capacities: Dictionary = {}
 	var landing_ok: bool = true
+	var landing_reason: StringName = &"too_far"
 	var feedback: Array[String] = []
 	var embark_queries: int = 0
 
@@ -95,7 +96,7 @@ class StubWorld extends RefCounted:
 	func validate_ship_landing(_ship_id: int, _position: Vector3) -> Dictionary:
 		if landing_ok:
 			return {"ok": true, "reason": &"ok"}
-		return {"ok": false, "reason": &"too_far"}
+		return {"ok": false, "reason": landing_reason}
 
 	func request_ship_landing(
 		_player_id: int, ship_id: int, _position: Vector3
@@ -288,3 +289,98 @@ func test_landing_unloads_next_passenger_and_ignores_invalid_targets() -> void:
 		world, PLAYER, [ship], null, &"", 0, {"hit": false}
 	)
 	assert_false(bool(no_ground.get("consumed", true)), "missing ground pick is not consumed")
+
+
+func test_mixed_selection_can_click_the_selected_ship_to_board() -> void:
+	# Box-selecting a transport together with land units then right-clicking
+	# the selected transport must board the land units (cursor already shows
+	# EMBARK for this mixed selection).
+	var fixture: Dictionary = _setup(5)
+	var world: StubWorld = fixture["world"] as StubWorld
+	var ship: StubShip = fixture["ship"] as StubShip
+	var first: StubUnit = _add(world, _make_unit(81, MILITIA_DEF, Vector3(0.4, 0.0, 0.0)))
+	var second: StubUnit = _add(world, _make_unit(82, &"unit.archer", Vector3(0.6, 0.0, 0.0)))
+	var result: Dictionary = SkirmishTransportInput.try_command_result(
+		world, PLAYER, [ship, first, second], ship, &"unit", PLAYER, {}
+	)
+	assert_true(bool(result.get("consumed", false)), "mixed selection click on selected ship is consumed")
+	assert_eq(StringName(str(result.get("kind", &""))), &"board")
+	assert_eq(int(result.get("boarded", 0)), 2, "land units boarded while the ship stays afloat")
+	assert_eq(world.get_ship_passenger_count(SHIP_ID), 2)
+	assert_eq(str(result.get("message", "")), "Embarked 2 / 2 on Troop Transport (Cargo 2 / 5).")
+	assert_false(first.alive or second.alive, "land units left the field")
+	# Selecting only ships and right-clicking one never enters boarding.
+	var fixture2: Dictionary = _setup(5)
+	var world2: StubWorld = fixture2["world"] as StubWorld
+	var ship2: StubShip = fixture2["ship"] as StubShip
+	var ships_only: Dictionary = SkirmishTransportInput.try_command_result(
+		world2, PLAYER, [ship2], ship2, &"unit", PLAYER, {}
+	)
+	assert_false(bool(ships_only.get("consumed", true)), "ship-only selection never boards")
+
+
+func test_blocked_landing_messages_are_specific_and_water_stays_move() -> void:
+	var fixture: Dictionary = _setup(5)
+	var world: StubWorld = fixture["world"] as StubWorld
+	var ship: StubShip = fixture["ship"] as StubShip
+	for index: int in range(2):
+		_add(world, _make_unit(90 + index, MILITIA_DEF, Vector3(0.4, 0.0, 0.0)))
+		world.request_embark_unit(PLAYER, SHIP_ID, 90 + index)
+	var ground: Dictionary = {"hit": true, "position": Vector3(4.5, 0.0, 0.0)}
+	world.landing_ok = false
+	world.landing_reason = &"too_far"
+	var far: Dictionary = SkirmishTransportInput.try_command_result(
+		world, PLAYER, [ship], null, &"", 0, ground
+	)
+	assert_false(bool(far.get("consumed", true)), "too-far landing still falls through in the pure router")
+	assert_true(bool(far.get("blocking_landing", false)), "too-far dry landing is flagged as blocking")
+	assert_true(bool(far.get("is_error", false)))
+	assert_eq(
+		str(far.get("message", "")),
+		"No land spot within 2.6 m — move closer to shore, own Dock or ford."
+	)
+	world.landing_reason = &"blocked"
+	var blocked: Dictionary = SkirmishTransportInput.try_command_result(
+		world, PLAYER, [ship], null, &"", 0, ground
+	)
+	assert_eq(str(blocked.get("message", "")), "No land spot there — the landing is blocked.")
+	world.landing_reason = &"dock_invalid"
+	var dock_invalid: Dictionary = SkirmishTransportInput.try_command_result(
+		world, PLAYER, [ship], null, &"", 0, ground
+	)
+	assert_eq(
+		str(dock_invalid.get("message", "")),
+		"Cannot land at that Dock — it must be your own completed Dock."
+	)
+	# Clicking water stays a move fallthrough with no landing error message.
+	world.landing_reason = &"target_in_water"
+	var water: Dictionary = SkirmishTransportInput.try_command_result(
+		world, PLAYER, [ship], null, &"", 0, ground
+	)
+	assert_false(bool(water.get("consumed", true)), "water click falls through to ship move")
+	assert_false(bool(water.get("blocking_landing", true)), "water click is not a blocking landing")
+	assert_eq(str(water.get("message", "")), "", "water click has no landing failure toast")
+	assert_eq(world.get_ship_passenger_count(SHIP_ID), 2, "failed landings never unload cargo")
+
+
+func test_group_transport_line_formatting() -> void:
+	assert_eq(SkirmishHudFormat.format_group_transport_line(0, 3, 0, 0, 0), "", "no ships -> empty")
+	assert_eq(
+		SkirmishHudFormat.format_group_transport_line(1, 2, 0, 0, 5),
+		"Cargo 0 / 5  ·  Right-click own ship to embark land units",
+		"mixed transport + land selection shows cargo and boarding hint"
+	)
+	assert_eq(
+		SkirmishHudFormat.format_group_transport_line(2, 0, 1, 3, 8),
+		"Cargo 3 / 8 across 2 ships  ·  Right-click shore to land",
+		"multi-ship selection sums cargo and shows landing hint"
+	)
+	assert_eq(
+		SkirmishHudFormat.format_group_transport_line(1, 1, 1, 5, 5),
+		"Cargo 5 / 5  ·  Right-click ship to embark, shore to land",
+		"loaded mixed selection keeps both actions on one compact line"
+	)
+	assert_less_equal(
+		float(SkirmishHudFormat.format_group_transport_line(1, 1, 1, 5, 5).length()),
+		64.0, "loaded mixed selection stays within the 64-char status line budget"
+	)

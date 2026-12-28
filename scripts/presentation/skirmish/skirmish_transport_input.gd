@@ -87,11 +87,13 @@ static func try_command_result(
 
 static func _is_own_ship_target(
 	target: Variant, target_kind: StringName, target_owner: int,
-	local_player_id: int, own_units: Array
+	local_player_id: int, _own_units: Array
 ) -> bool:
+	# A selected own ship is still a valid boarding target when land units are
+	# part of the same selection (box-select transport + troops, right-click it).
 	return (
 		target != null and target_kind == &"unit" and target_owner == local_player_id
-		and is_naval_unit(target) and not own_units.has(target)
+		and is_naval_unit(target)
 	)
 
 
@@ -244,7 +246,11 @@ static func _execute_landing(
 			if single_ship_id <= 0:
 				single_ship_id = ship_id
 	if landed <= 0:
-		return _result(false, &"land", "", false, {"reason": blocked_reason, "landed": 0})
+		var failure_message: String = _landing_failure_message(blocked_reason)
+		return _result(false, &"land", failure_message, not failure_message.is_empty(), {
+			"reason": blocked_reason, "landed": 0,
+			"blocking_landing": not failure_message.is_empty(),
+		})
 	var message: String = "Landed 1 passenger." if landed == 1 else "Landed %d passengers." % landed
 	if selected_ships.size() == 1 and single_ship_id > 0:
 		var ship_object: Object = selected_ships[0] as Object
@@ -260,6 +266,19 @@ static func _execute_landing(
 	return _result(true, &"land", message, false, {
 		"reason": REASON_NONE, "landed": landed, "ship_id": single_ship_id,
 	})
+
+
+## Specific player-facing reason when a loaded ship cannot land on a dry target.
+## Water / missing-ground clicks keep `""` so they fall through to a ship move.
+static func _landing_failure_message(reason: StringName) -> String:
+	match reason:
+		AmphibiousRules.REASON_TOO_FAR:
+			return "No land spot within 2.6 m — move closer to shore, own Dock or ford."
+		AmphibiousRules.REASON_BLOCKED:
+			return "No land spot there — the landing is blocked."
+		AmphibiousRules.REASON_DOCK_INVALID:
+			return "Cannot land at that Dock — it must be your own completed Dock."
+	return ""
 
 
 static func _ship_capacity(world: Object, ship_id: int) -> int:

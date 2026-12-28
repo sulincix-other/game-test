@@ -272,7 +272,7 @@ static func _append_military_actions(
 		))
 		rows.append(InspectGuideFormat.row(
 			"Landing", "Shore, Dock or ford",
-			"Landing unloads the next embarked passenger with its saved health; with no passengers the ship lands itself at a valid landing point."
+			"Landing unloads the next embarked passenger with its saved health at a valid shore, own Dock or ford; an empty transport stays afloat and cannot unload."
 		))
 		chips.append("Embark")
 		chips.append("Land")

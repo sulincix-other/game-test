@@ -16,6 +16,9 @@ func test_transport_inspect_page_is_accurate_and_unarmed() -> void:
 	assert_false(text.contains("Attack range"), "no misleading attack range row for unarmed transport")
 	assert_true(text.contains("Cargo & embark"), "cargo & embark row present")
 	assert_true(text.contains("Reinforced Transports") or text.contains("Armored Transports"), "upgrade names listed")
+	assert_false(text.contains("lands itself"), "empty transport landing wording is accurate")
+	assert_true(text.contains("empty transport stays afloat"), "empty transport cannot unload")
+	assert_true(text.contains("saved health"), "landing preserves passenger health")
 
 
 func test_guide_wording_describes_formation_controls_and_orders() -> void:

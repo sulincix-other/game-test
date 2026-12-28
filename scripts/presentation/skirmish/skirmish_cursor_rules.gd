@@ -34,6 +34,7 @@ const CURSOR_INVALID: StringName = &"invalid"
 const HINT_EMBARK: String = "Right-click ship to embark"
 const HINT_LAND: String = "Right-click shore, Dock or ford to land"
 const HINT_SHIP_FULL: String = "Ship is full — no free transport slots"
+const HINT_NO_LANDING: String = "No land spot — right-click shore, own Dock or ford within 2.6 m"
 
 ## Every semantic cursor id in display order (default first).
 const ALL_CURSORS: Array[StringName] = [
@@ -84,6 +85,9 @@ class CursorContext extends RefCounted:
 	## True when the hovered ground / own Dock is a valid landing for a selected
 	## ship with cargo (filled from read-only validate_ship_landing).
 	var hover_landing_valid: bool = false
+	## True when a loaded ship-only selection hovers dry land / an own Dock that
+	## is not a valid landing spot (too far, blocked or invalid Dock).
+	var hover_landing_blocked: bool = false
 	## Every selected own building can receive a rally point (constructed producer,
 	## homogeneous land/naval group); the controller also requires no own units.
 	var rally_ready: bool = false
@@ -211,6 +215,12 @@ static func resolve_hint(context: CursorContext, cursor_id: StringName) -> Strin
 		and context.selected_land_unit_count > 0 and context.hover_ship_free_slots <= 0
 	):
 		return HINT_SHIP_FULL
+	if (
+		cursor_id == CURSOR_DEFAULT and context != null
+		and context.hover_landing_blocked and context.selected_ship_has_cargo
+		and is_ship_only_selection(context)
+	):
+		return HINT_NO_LANDING
 	return ""
 
 

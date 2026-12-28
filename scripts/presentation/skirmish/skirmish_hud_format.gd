@@ -135,6 +135,33 @@ static func format_ship_cargo_line(passengers: int, capacity: int) -> String:
 	return "Cargo %d / %d" % [maxi(passengers, 0), capacity]
 
 
+## Multi-selection transport summary/hint for groups containing ships:
+## "Cargo 3 / 8 across 2 ships  ·  Right-click shore to land" or
+## "Cargo 0 / 5  ·  Right-click own ship to embark land units"; "" when no ships.
+static func format_group_transport_line(
+	ship_count: int, land_count: int, loaded_ship_count: int,
+	passengers: int, capacity: int
+) -> String:
+	if ship_count <= 0:
+		return ""
+	var parts: Array[String] = []
+	if capacity > 0:
+		if ship_count > 1:
+			parts.append("Cargo %d / %d across %d ships" % [
+				maxi(passengers, 0), capacity, ship_count,
+			])
+		else:
+			parts.append("Cargo %d / %d" % [maxi(passengers, 0), capacity])
+	if land_count > 0 and loaded_ship_count > 0:
+		parts.append("Right-click ship to embark, shore to land")
+	else:
+		if land_count > 0:
+			parts.append("Right-click own ship to embark land units")
+		if loaded_ship_count > 0:
+			parts.append("Right-click shore to land")
+	return "  ·  ".join(parts)
+
+
 ## Morale status line for a unit when the morale/rout option is active:
 ## "Morale 70 / 100 — Steady", "… — Shaken (…)" or
 ## "Routed — recovering (Morale 14 / 100)  ·  cannot attack".

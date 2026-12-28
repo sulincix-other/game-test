@@ -68,6 +68,6 @@ static func transport_stat_rows(definition: UnitDefinition) -> Array[Dictionary]
 		),
 		_row(
 			"Landing", "Shore, Dock or ford",
-			"Unloads the next embarked passenger with saved health; with no passengers the transport lands itself at a valid landing point. Right-click water to move. With land units selected, right-click a friendly ship to embark (cursor and HUD hint confirm); with a loaded ship selected, right-click a valid shore, own Dock or ford to land."
+			"Unloads the next embarked passenger with saved health at a valid shore, own Dock or ford; an empty transport stays afloat and cannot unload. Right-click water to move. With land units selected, right-click a friendly ship to embark (cursor and HUD hint confirm); with a loaded ship selected, right-click a valid shore, own Dock or ford to land."
 		),
 	]

@@ -6884,11 +6884,14 @@ func _ensure_attack_route(unit: SkirmishUnitEntity, target: Node3D, reach: float
 		return
 	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
 	var approach: Vector2 = _attack_approach_point(unit, target, reach)
+	# Ships chase on the naval route graph; land-routing a ship target would
+	# resolve to the nearest shore and strand the attacker away from the fight.
+	var domain: StringName = &"naval" if unit.is_naval() else &"land"
 	var resolved: Vector3 = resolve_reachable_destination(
-		from2, approach, UNIT_BODY_RADIUS, &"land"
+		from2, approach, UNIT_BODY_RADIUS, domain
 	)
 	var route: Dictionary = _find_unit_route(
-		from2, Vector2(resolved.x, resolved.z), UNIT_BODY_RADIUS, &"land"
+		from2, Vector2(resolved.x, resolved.z), UNIT_BODY_RADIUS, domain
 	)
 	var raw_waypoints: Variant = route.get("waypoints", null)
 	var typed: Array[Vector3] = []

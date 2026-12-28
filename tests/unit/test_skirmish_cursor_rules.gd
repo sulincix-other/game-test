@@ -354,3 +354,27 @@ func test_transport_landing_cursor_requires_loaded_ship_only_and_valid_target() 
 	fish.hover_resource_gatherable = true
 	fish.hover_landing_valid = true
 	assert_eq(RULES.resolve(fish), RULES.CURSOR_DEFAULT, "ships-only resource hover is not a gather/landing cursor")
+
+
+func test_loaded_ship_blocked_landing_hint_only_for_ship_only_selection() -> void:
+	var context: RULES.CursorContext = _selected_land_ship_ctx(0, 1)
+	context.selected_ship_has_cargo = true
+	context.hover_landing_blocked = true
+	assert_eq(RULES.resolve(context), RULES.CURSOR_DEFAULT, "blocked dry landing keeps the default cursor")
+	assert_eq(
+		RULES.resolve_hint(context, RULES.CURSOR_DEFAULT),
+		RULES.HINT_NO_LANDING,
+		"blocked dry landing explains there is no land spot"
+	)
+	context.hover_landing_valid = true
+	assert_eq(RULES.resolve_hint(context, RULES.CURSOR_LAND), RULES.HINT_LAND, "valid landing keeps its hint")
+	context.hover_landing_valid = false
+	context.hover_landing_blocked = false
+	assert_eq(RULES.resolve_hint(context, RULES.CURSOR_DEFAULT), "", "no blocked flag -> no landing hint")
+	var mixed: RULES.CursorContext = _selected_land_ship_ctx(1, 1)
+	mixed.selected_ship_has_cargo = true
+	mixed.hover_landing_blocked = true
+	assert_eq(
+		RULES.resolve_hint(mixed, RULES.CURSOR_DEFAULT), "",
+		"mixed selection never shows the ship-only landing failure hint"
+	)

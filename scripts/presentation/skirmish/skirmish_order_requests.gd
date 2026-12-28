@@ -127,7 +127,15 @@ static func try_command_transport(
 		target_kind, target_owner, ground
 	)
 	if not bool(result.get("consumed", false)):
-		return false
+		# A loaded ship right-clicked onto an invalid dry landing spot reports
+		# the specific landing failure instead of falling through to the
+		# generic land-move rejection ("Ships can only move on water.").
+		if not bool(result.get("blocking_landing", false)):
+			return false
+		var blocked_message: String = str(result.get("message", "")).strip_edges()
+		if not blocked_message.is_empty():
+			controller.emit_signal(&"feedback", blocked_message, true)
+		return true
 	var message: String = str(result.get("message", "")).strip_edges()
 	if not message.is_empty():
 		controller.emit_signal(&"feedback", message, bool(result.get("is_error", false)))

@@ -2856,6 +2856,11 @@ func _apply_multi_selection_card(units: Array, has_own_worker: bool = false) -> 
 	var total_current: float = 0.0
 	var total_max: float = 0.0
 	var cargo: Dictionary = {}
+	var ship_count: int = 0
+	var land_count: int = 0
+	var loaded_ship_count: int = 0
+	var ship_passengers: int = 0
+	var ship_capacity: int = 0
 	for unit: Variant in units:
 		if unit == null or typeof(unit) != TYPE_OBJECT or not is_instance_valid(unit):
 			continue
@@ -2869,6 +2874,19 @@ func _apply_multi_selection_card(units: Array, has_own_worker: bool = false) -> 
 		if definition != null:
 			unit_id = StringName(str(definition.get("unit_id")))
 			role = StringName(str(definition.get("role")))
+		if SkirmishTransportInput.is_naval_unit(unit):
+			ship_count += 1
+			if _world != null and is_instance_valid(_world) and _world.has_method("get_ship_transport_capacity"):
+				var ship_entity_id: int = int(unit.get("entity_id"))
+				var capacity: int = int(_world_call(&"get_ship_transport_capacity", [ship_entity_id]))
+				var passengers: int = int(_world_call(&"get_ship_passenger_count", [ship_entity_id]))
+				if capacity > 0:
+					ship_capacity += capacity
+					ship_passengers += passengers
+				if passengers > 0:
+					loaded_ship_count += 1
+		else:
+			land_count += 1
 		if bool(unit.call("is_worker")):
 			role = &"worker"
 			var carried_kind: StringName = StringName(str(unit.call("get_carried_kind")))
@@ -2892,7 +2910,26 @@ func _apply_multi_selection_card(units: Array, has_own_worker: bool = false) -> 
 	ids.sort()
 	var title: String = SkirmishHudFormat.format_multi_selection_title(names)
 	var health: String = "HP %s" % SkirmishHudFormat.format_health(total_current, total_max)
-	var status: String = "%s\nRight-click ground to move all  ·  Space — Focus selection" % SkirmishHudFormat.format_role_mix(roles)
+	var role_mix: String = SkirmishHudFormat.format_role_mix(roles)
+	var move_hint: String = "Right-click ground to move all"
+	var transport_line: String = ""
+	if ship_count > 0:
+		transport_line = SkirmishHudFormat.format_group_transport_line(
+			ship_count, land_count, loaded_ship_count, ship_passengers, ship_capacity
+		)
+		if land_count > 0:
+			move_hint = "Right-click water for ships, ground for land"
+		else:
+			move_hint = "Right-click water to move ships"
+	var status: String = ""
+	if not transport_line.is_empty():
+		# Keep cargo + embark/land guidance on the visible status line
+		# (the card renders only the first status line; roles stay in tooltip).
+		status = "%s\n%s\n%s  ·  Space — Focus selection" % [
+			transport_line, role_mix, move_hint,
+		]
+	else:
+		status = "%s\n%s  ·  Space — Focus selection" % [role_mix, move_hint]
 	var cargo_text: String = SkirmishOrderRouter.format_cargo_summary(cargo)
 	if not cargo_text.is_empty():
 		status = "%s\nCarrying: %s" % [status, cargo_text]
