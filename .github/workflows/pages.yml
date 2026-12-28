@@ -1,0 +1,211 @@
+name: Pages (WebGL)
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "project.godot"
+      - "export_presets.cfg"
+      - "scenes/**"
+      - "scripts/**"
+      - "data/**"
+      - "assets/**"
+      - "tools/export_web.sh"
+      - "tools/export_common.sh"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_ARCHIVE: "Godot_v4.8-stable_linux.x86_64.zip"
+  GODOT_URL: "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip"
+  TEMPLATES_URL: "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz"
+
+jobs:
+  build-web:
+    name: Export WebGL build and upload Pages artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.8 stable (pinned official release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot"
+          curl -fL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/godot/$GODOT_ARCHIVE" "$GODOT_URL"
+          unzip -q -o "$RUNNER_TEMP/godot/$GODOT_ARCHIVE" -d "$RUNNER_TEMP/godot"
+          binary="$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          chmod +x "$binary"
+          "$binary" --version
+          echo "GODOT_BIN=$binary" >> "$GITHUB_ENV"
+
+      - name: Install 4.8.stable Web export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/Godot_v4.8-stable_export_templates.tpz"
+          curl -fL --retry 3 --retry-delay 2 -o "$archive" "$TEMPLATES_URL"
+          dest="$HOME/.local/share/godot/export_templates/4.8.stable"
+          mkdir -p "$dest"
+          unzip -j -o "$archive" \
+            "templates/version.txt" \
+            "templates/icudt_godot.dat" \
+            "templates/web_release.zip" \
+            "templates/web_debug.zip" \
+            "templates/web_nothreads_release.zip" \
+            "templates/web_nothreads_debug.zip" \
+            -d "$dest"
+          test "$(tr -d '\r\n' < "$dest/version.txt")" = "4.8.stable"
+
+      - name: Export WebGL (single-threaded, relative asset paths)
+        shell: bash
+        env:
+          WARS_OF_ZURNA_BUILD_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          bash tools/export_web.sh
+          find build/web -name '*.import' -delete
+          touch build/web/.nojekyll
+          test -s build/web/index.html
+          test -s build/web/index.wasm
+          test -s build/web/index.pck
+          ls -lh build/web
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+      - name: Upload WebGL workflow artifact (for gh-pages branch + inspection)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wars-of-zurna-web-pages
+          path: build/web
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Web export logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-web-logs
+          path: build/logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+  deploy-pages:
+    name: Deploy WebGL to GitHub Pages (github.io)
+    needs: build-web
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Detect GitHub Pages enablement and token capability
+        id: detect
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_TOKEN: ${{ secrets.PAGES_TOKEN }}
+        run: |
+          set -euo pipefail
+          code="$(curl -s -o /tmp/pages_site.json -w '%{http_code}' -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages")"
+          echo "Pages API GET status: $code"
+          cat /tmp/pages_site.json || true
+          echo
+          if [ "$code" = "200" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "api_ok=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "${PAGES_TOKEN:-}" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "api_ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "api_ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enable GitHub Pages using PAGES_TOKEN secret (PAT/App with pages+admin scope)
+        if: steps.detect.outputs.enabled == 'false' && steps.detect.outputs.api_ok == 'true'
+        shell: bash
+        env:
+          PAGES_TOKEN: ${{ secrets.PAGES_TOKEN }}
+        run: |
+          set -euo pipefail
+          code="$(curl -s -o /tmp/pages_enable.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${PAGES_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages" \
+            -d '{"build_type":"workflow"}')"
+          echo "Pages API POST status: $code"
+          cat /tmp/pages_enable.json || true
+          echo
+          if [ "$code" != "201" ] && [ "$code" != "409" ]; then
+            echo "::error::Could not enable GitHub Pages with PAGES_TOKEN (HTTP ${code})."
+            exit 1
+          fi
+
+      - name: Configure GitHub Pages
+        if: steps.detect.outputs.enabled == 'true' || steps.detect.outputs.api_ok == 'true'
+        uses: actions/configure-pages@v5
+        with:
+          token: ${{ secrets.PAGES_TOKEN || github.token }}
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        if: steps.detect.outputs.enabled == 'true' || steps.detect.outputs.api_ok == 'true'
+        uses: actions/deploy-pages@v4
+
+      - name: Pages disabled — owner action notice
+        if: steps.detect.outputs.api_ok == 'false'
+        shell: bash
+        run: |
+          echo "::warning::GitHub Pages is not enabled for ${GITHUB_REPOSITORY} yet. Enable Settings -> Pages -> Build and deployment -> Source: GitHub Actions, or add a PAGES_TOKEN repository secret (PAT/App with Pages+Administration write). The fresh WebGL build is still published to the gh-pages branch by the publish-gh-pages job; switching Pages Source to 'Deploy from a branch: gh-pages /(root)' serves it immediately."
+
+  publish-gh-pages:
+    name: Publish WebGL to gh-pages branch (fallback / branch-based Pages source)
+    needs: build-web
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download WebGL Pages artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: wars-of-zurna-web-pages
+          path: site
+
+      - name: Push fresh WebGL build to gh-pages branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          touch site/.nojekyll
+          find site -name '*.import' -delete
+          cd site
+          git init -q
+          git checkout -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No WebGL changes to publish."
+            exit 0
+          fi
+          git commit -q -m "Deploy WebGL build ${GITHUB_SHA}"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/gh-pages

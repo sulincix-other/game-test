@@ -389,6 +389,48 @@ func test_release_workflow_defines_export_checksums_and_smoke_jobs() -> void:
 		_contains(ci, needle, ".github/workflows/ci.yml")
 
 
+func test_github_release_workflow_publishes_tagged_latest_outputs() -> void:
+	var workflow: String = _read_text(RELEASE_WORKFLOW)
+	for needle: String in [
+		"prepare-release", "should_release", "publish_release", "contents: write",
+		"branches:", "master", "git ls-remote", "refs/tags/", "release_title", "prerelease",
+		"gh release create", "gh release upload", "gh release edit", "--latest", "--target",
+		"ANDROID_KEYSTORE_BASE64", "ANDROID_KEY_ALIAS", "ANDROID_KEYSTORE_PASSWORD",
+		"export_android.sh --release", "export_android.sh --debug",
+		"GODOT_ANDROID_KEYSTORE_RELEASE_PATH", "editor_settings-4.8.tres",
+		"RELEASE_ASSETS_SHA256SUMS", "release_body.md", "WarsOfZurna.apk", "WarsOfZurna-debug.apk",
+		"WarsOfZurna-web.zip", "PAGES_URL", "build/android/*.apk",
+	]:
+		_contains(workflow, needle, ".github/workflows/release.yml (publishing/tagging)")
+	assert_false(workflow.contains("git add -A"), "release workflow never stages the whole worktree")
+
+
+func test_pages_workflow_builds_and_deploys_webgl_to_github_pages() -> void:
+	var pages_workflow: String = "res://.github/workflows/pages.yml"
+	assert_true(FileAccess.file_exists(pages_workflow), ".github/workflows/pages.yml must exist")
+	var workflow: String = _read_text(pages_workflow)
+	for needle: String in [
+		"name: Pages (WebGL)", "workflow_dispatch", "branches:", "master", "paths:",
+		"tools/export_web.sh", "web_nothreads_release.zip", "build/web/index.html",
+		"index.wasm", "index.pck", ".nojekyll", "*.import",
+		"actions/upload-pages-artifact@v3", "actions/configure-pages@v5",
+		"actions/deploy-pages@v4", "actions/download-artifact@v4",
+		"github-pages", "pages: write", "id-token: write", "PAGES_TOKEN",
+		"enablement", "github-pages", "gh-pages", "x-access-token",
+		"Detect GitHub Pages enablement", "Pages disabled", "publish-gh-pages",
+	]:
+		_contains(workflow, needle, ".github/workflows/pages.yml")
+	var doc: String = "res://docs/integration/github_release_pages.md"
+	assert_true(FileAccess.file_exists(doc), "GitHub Release/Pages integration doc must exist")
+	var doc_text: String = _read_text(doc)
+	for needle: String in [
+		"gh release create", "v1.0.0", "ANDROID_KEYSTORE_BASE64", "PAGES_TOKEN",
+		"Settings", "Pages", "gh-pages", "https://sulincix-other.github.io/game-test/",
+		"wss://", "Windows", "debug",
+	]:
+		_contains(doc_text, needle, "docs/integration/github_release_pages.md")
+
+
 func test_release_docs_cover_artifacts_truth_and_limitations() -> void:
 	var artifacts_doc: String = _read_text("res://docs/RELEASE_ARTIFACTS.md")
 	assert_true(artifacts_doc.length() > 1200, "docs/RELEASE_ARTIFACTS.md must be present")

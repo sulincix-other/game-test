@@ -3,6 +3,15 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      tag:
+        description: "Release tag (empty = v<project version>, e.g. v1.0.0)"
+        required: false
+        type: string
+        default: ""
+      publish_release:
+        description: "Publish/update the tagged GitHub Release with build outputs"
+        type: boolean
+        default: true
       run_windows_smoke:
         description: "Run the advisory Windows runtime smoke job (windows-latest)"
         type: boolean
@@ -10,6 +19,8 @@ on:
   push:
     tags:
       - "v*"
+    branches:
+      - master
 
 permissions:
   contents: read
@@ -23,12 +34,85 @@ env:
   GODOT_ARCHIVE: "Godot_v4.8-stable_linux.x86_64.zip"
   GODOT_URL: "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip"
   TEMPLATES_URL: "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz"
+  PAGES_URL: "https://sulincix-other.github.io/game-test/"
 
 jobs:
+  prepare-release:
+    name: Resolve release tag and release decision
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+      publish_release: ${{ steps.meta.outputs.publish_release }}
+      release_title: ${{ steps.meta.outputs.release_title }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve tag/version (auto tag on version bumps, tag pushes, or manual tag)
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          INPUT_PUBLISH: ${{ github.event.inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^config\/version="\([^"]*\)".*/\1/p' project.godot | head -n 1)"
+          version="${version:-0.0.0}"
+          tag=""
+          should_release="false"
+          publish="false"
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            tag="$REF_NAME"
+            should_release="true"
+            publish="true"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$(printf '%s' "${INPUT_TAG:-}" | tr -d '[:space:]')"
+            if [ -z "$tag" ]; then tag="v${version}"; fi
+            case "$tag" in v*) ;; *) tag="v${tag}" ;; esac
+            should_release="true"
+            if [ "${INPUT_PUBLISH:-true}" = "true" ]; then publish="true"; fi
+          else
+            tag="v${version}"
+            if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
+              echo "Tag ${tag} already exists; skipping automatic release build on branch push."
+              should_release="false"
+            else
+              echo "Tag ${tag} missing; building and publishing the latest tagged release automatically."
+              should_release="true"
+              publish="true"
+            fi
+          fi
+          version_no_v="${tag#v}"
+          release_title="Wars of Zurna ${version_no_v}"
+          prerelease="false"
+          case "$tag" in *-*) prerelease="true" ;; esac
+          {
+            echo "tag=$tag"
+            echo "version=$version_no_v"
+            echo "should_release=$should_release"
+            echo "publish_release=$publish"
+            echo "release_title=$release_title"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+          echo "Decision: tag=$tag version=$version_no_v should_release=$should_release publish_release=$publish"
+
   release-export:
-    name: Release export (Linux + Windows + server + Web + Android debug, checksums)
+    name: Release export (Linux + Windows + server + Web + Android, checksums, GitHub Release)
+    needs: prepare-release
+    if: needs.prepare-release.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -72,36 +156,113 @@ jobs:
           chmod +x "$dest/linux_release.x86_64" "$dest/linux_debug.x86_64"
           test "$(tr -d '\r\n' < "$dest/version.txt")" = "4.8.stable"
 
-      - name: Set up JDK 17 (Android debug APK export)
+      - name: Set up JDK 17 (Android APK export)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Configure Android SDK from the runner image (unverified hosted assumption)
+      - name: Configure Android SDK + Godot editor settings from the runner image
         shell: bash
         run: |
           set -euo pipefail
           if [ -z "${ANDROID_HOME:-}" ] && [ -d /usr/local/lib/android/sdk ]; then
             echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
             echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+            export ANDROID_HOME=/usr/local/lib/android/sdk
           fi
           echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          mkdir -p "$HOME/.config/godot" "$(dirname "${JAVA_HOME:-/usr/lib/jvm/temurin-17-jdk-amd64}")"
+          test -d "${ANDROID_HOME:-}/build-tools"
+          test -n "${JAVA_HOME:-}"
+          settings="$HOME/.config/godot/editor_settings-4.8.tres"
+          if [ ! -f "$settings" ]; then
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\n' > "$settings"
+          fi
+          debug_keystore="$HOME/.config/godot/wars_of_zurna_debug.keystore"
+          if [ ! -f "$debug_keystore" ]; then
+            keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android \
+              -keystore "$debug_keystore" -storepass android -dname "CN=Android Debug,O=Android,C=US" \
+              -validity 10000 -deststoretype PKCS12 >/dev/null 2>&1
+          fi
+          python3 - "$settings" "$ANDROID_HOME" "${JAVA_HOME}" "$debug_keystore" <<'PY'
+          import sys
+          path, sdk, java, keystore = sys.argv[1:5]
+          wanted = {
+              "export/android/android_sdk_path": sdk,
+              "export/android/java_sdk_path": java,
+              "export/android/debug_keystore": keystore,
+              "export/android/debug_keystore_user": "androiddebugkey",
+              "export/android/debug_keystore_pass": "android",
+          }
+          lines = open(path, encoding="utf-8").read().splitlines()
+          for key, value in wanted.items():
+              prefix = key + " = "
+              replaced = False
+              for i, line in enumerate(lines):
+                  if line.startswith(prefix):
+                      lines[i] = '%s"%s"' % (prefix, value.replace('"', '\\"'))
+                      replaced = True
+                      break
+              if not replaced:
+                  lines.append('%s"%s"' % (prefix, value.replace('"', '\\"')))
+          open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+          PY
+          echo "Godot Android editor settings configured (SDK=${ANDROID_HOME}, JAVA_HOME=${JAVA_HOME})."
 
       - name: Bash syntax check for export/release scripts
         run: bash -n tools/export_common.sh tools/export_all.sh tools/export_linux.sh tools/export_windows.sh tools/export_dedicated_server.sh tools/export_web.sh tools/export_android.sh tools/release_manifest.sh tools/release_smoke.sh tools/start_dedicated_server.sh tools/run_fast_checks.sh
 
-      - name: Export Linux, Windows, server, Web and Android (debug APK) artifacts
+      - name: Prepare Android signing (owner release keystore secret when configured, else debug APK)
+        id: android
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${ANDROID_KEY_ALIAS:-}" ]; then
+            umask 077
+            keystore="$RUNNER_TEMP/wars_of_zurna_release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore"
+            {
+              echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$keystore"
+              echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$ANDROID_KEY_ALIAS"
+              echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "Android signing: owner release keystore secrets detected."
+          else
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "Android signing: no owner release keystore secrets; exporting debug/test-signed APK."
+          fi
+
+      - name: Export Linux, Windows, server and Web artifacts
         shell: bash
         env:
           WARS_OF_ZURNA_BUILD_COMMIT: ${{ github.sha }}
-        run: bash tools/export_all.sh
+        run: bash tools/export_all.sh linux windows server web
+
+      - name: Export Android APK (release if signing secrets configured, else debug)
+        shell: bash
+        env:
+          WARS_OF_ZURNA_BUILD_COMMIT: ${{ github.sha }}
+          ANDROID_MODE: ${{ steps.android.outputs.mode }}
+        run: |
+          if [ "$ANDROID_MODE" = "release" ]; then
+            bash tools/export_android.sh --release
+          else
+            bash tools/export_android.sh --debug
+          fi
 
       - name: Generate SHA256SUMS and BUILD_INFO.txt
         shell: bash
         env:
           WARS_OF_ZURNA_BUILD_COMMIT: ${{ github.sha }}
-        run: bash tools/release_manifest.sh
+        run: |
+          bash tools/release_manifest.sh
+          (cd build && sha256sum WarsOfZurna.x86_64 WarsOfZurnaServer.x86_64 WarsOfZurna.exe WarsOfZurna-web.zip android/*.apk | sed 's#android/##' > release/RELEASE_ASSETS_SHA256SUMS)
 
       - name: Verify checksum manifest
         shell: bash
@@ -111,8 +272,48 @@ jobs:
         shell: bash
         run: |
           file build/WarsOfZurna.x86_64 build/WarsOfZurnaServer.x86_64 build/WarsOfZurna.exe
-          file build/WarsOfZurna-web.zip build/android/WarsOfZurna-debug.apk
-          ls -l build/web build/android
+          file build/WarsOfZurna-web.zip build/android/*.apk
+          ls -l build/web build/android build/release
+
+      - name: Build GitHub Release notes body
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+          ANDROID_MODE: ${{ steps.android.outputs.mode }}
+        run: |
+          set -euo pipefail
+          body="$RUNNER_TEMP/release_body.md"
+          {
+            echo "# Wars of Zurna ${TAG}"
+            echo
+            echo "Automated build of commit \`${GITHUB_SHA}\` (tag \`${TAG}\`)."
+            echo
+            if [ -s docs/RELEASE_NOTES_1.0.0.md ]; then
+              cat docs/RELEASE_NOTES_1.0.0.md
+              echo
+            fi
+            echo "## Build outputs"
+            echo '| Platform | Asset | Notes |'
+            echo '|---|---|---|'
+            echo '| Linux x86_64 | `WarsOfZurna.x86_64` | Client (embedded PCK) |'
+            echo '| Linux x86_64 | `WarsOfZurnaServer.x86_64` | Headless dedicated server (WebSocket TCP 7000 default, optional ENet) |'
+            echo '| Windows x86_64 | `WarsOfZurna.exe` | Unsigned portable client; runtime smoke is advisory |'
+            echo '| WebGL (Web) | `WarsOfZurna-web.zip` | Single-threaded WebGL 2 bundle; GitHub Pages target: '"${PAGES_URL}"' |'
+            if [ "$ANDROID_MODE" = "release" ]; then
+              echo '| Android | `WarsOfZurna.apk` | Owner-signed release APK (arm64-v8a + x86_64) |'
+            else
+              echo '| Android | `WarsOfZurna-debug.apk` | Debug/test-signed APK (arm64-v8a + x86_64); no owner release keystore configured |'
+            fi
+            echo
+            echo "Checksums: \`SHA256SUMS\` (paths relative to the build folder), \`RELEASE_ASSETS_SHA256SUMS\` (flattened for downloaded assets), and \`BUILD_INFO.txt\`. Verify release assets with: \`sha256sum -c RELEASE_ASSETS_SHA256SUMS\`."
+            echo
+            echo "## Known limitations"
+            echo "- Windows, Android and Web builds are verified per \`docs/KNOWN_LIMITATIONS.md\`; macOS/consoles and store publishing are out of scope."
+            echo "- Android release signing requires repository secrets \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEY_ALIAS\`, \`ANDROID_KEYSTORE_PASSWORD\`; otherwise the attached APK is debug-signed."
+            echo "- The browser client dials \`ws://host:7000\`; internet hosting requires HTTPS + a TLS-terminating \`wss://\` reverse proxy."
+            echo "- WebGL GitHub Pages deployment requires Pages enabled (Source: GitHub Actions) or a \`PAGES_TOKEN\` repository secret; see \`docs/integration/github_release_pages.md\`."
+          } > "$body"
+          cat "$body"
 
       - name: Upload release artifacts, checksums and manifest
         uses: actions/upload-artifact@v4
@@ -127,12 +328,48 @@ jobs:
             build/web/index.wasm
             build/web/index.pck
             build/android/WarsOfZurna-debug.apk
+            build/android/WarsOfZurna.apk
             build/release/SHA256SUMS
+            build/release/RELEASE_ASSETS_SHA256SUMS
             build/release/BUILD_INFO.txt
           if-no-files-found: error
           retention-days: 14
-          # NOTE: Android debug APK is test-signed with a generated debug keystore;
-          # release APK owner signing / Play Store publishing is not configured.
+
+      - name: Publish tagged latest GitHub Release
+        if: needs.prepare-release.outputs.publish_release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+          TITLE: ${{ needs.prepare-release.outputs.release_title }}
+          PRERELEASE: ${{ needs.prepare-release.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          assets=(
+            build/WarsOfZurna.x86_64
+            build/WarsOfZurnaServer.x86_64
+            build/WarsOfZurna.exe
+            build/WarsOfZurna-web.zip
+            build/release/SHA256SUMS
+            build/release/RELEASE_ASSETS_SHA256SUMS
+            build/release/BUILD_INFO.txt
+          )
+          if [ -s build/android/WarsOfZurna.apk ]; then assets+=(build/android/WarsOfZurna.apk); fi
+          if [ -s build/android/WarsOfZurna-debug.apk ]; then assets+=(build/android/WarsOfZurna-debug.apk); fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release edit "$TAG" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_body.md" --prerelease
+            else
+              gh release edit "$TAG" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_body.md" --latest
+            fi
+          else
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release create "$TAG" "${assets[@]}" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_body.md" --prerelease --target "$GITHUB_SHA"
+            else
+              gh release create "$TAG" "${assets[@]}" --title "$TITLE" --notes-file "$RUNNER_TEMP/release_body.md" --latest --target "$GITHUB_SHA"
+            fi
+          fi
 
       - name: Upload export logs
         if: always()
@@ -210,7 +447,7 @@ jobs:
   windows-smoke:
     name: Windows client runtime smoke (advisory; unverified until first green run)
     needs: release-export
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_windows_smoke }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_windows_smoke)) }}
     runs-on: windows-latest
     timeout-minutes: 20
     continue-on-error: true
@@ -265,8 +502,8 @@ jobs:
           name: windows-smoke-logs
           path: |
             build/windows_menu.log
-            build/windows_menu.err.log
             build/windows_skirmish.log
+            build/windows_menu.err.log
             build/windows_skirmish.err.log
           if-no-files-found: ignore
           retention-days: 14
