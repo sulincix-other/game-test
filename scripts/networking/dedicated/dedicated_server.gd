@@ -66,8 +66,20 @@ func _ready() -> void:
 	_bridge.configure_auth(_config.password)
 	_registry = RoomRegistry.new(_config.max_rooms, _config.max_players_per_room)
 	_connect_bridge_signals()
+	_release_loading_overlay()
 	if auto_start_network:
 		_start_network()
+
+
+## The project-level LoadingScreen autoload builds a presentation CanvasLayer
+## even in headless dedicated-server runs; release it once the server owns the
+## tree so it neither renders nor ticks.
+func _release_loading_overlay() -> void:
+	if not is_inside_tree():
+		return
+	var overlay: Node = get_node_or_null(^"/root/LoadingScreen")
+	if overlay != null and overlay is CanvasLayer:
+		overlay.queue_free()
 
 
 func _exit_tree() -> void:

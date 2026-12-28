@@ -16,6 +16,7 @@ const LABEL_FONT_SIZE: int = 44
 const LABEL_OUTLINE_SIZE: int = 12
 const BOB_AMPLITUDE: float = 0.06
 const BOB_SPEED: float = 2.6
+const BOB_STEP_INTERVAL: float = 1.0 / 30.0
 const MAX_POOLED: int = 64
 
 var _world: Node3D = null
@@ -23,7 +24,9 @@ var _player_id: int = 1
 ## worker entity_id -> {root, crate, label, material, text, base, phase}
 var _entries: Dictionary = {}
 var _visible_ids: Array[int] = []
+var _visible_entries: Array[Dictionary] = []
 var _elapsed: float = 0.0
+var _bob_accumulator: float = BOB_STEP_INTERVAL
 
 
 func configure(world: Node3D, player_id: int = 1) -> void:
@@ -41,6 +44,8 @@ func clear_all() -> void:
 			root.queue_free()
 	_entries.clear()
 	_visible_ids.clear()
+	_visible_entries.clear()
+	_bob_accumulator = BOB_STEP_INTERVAL
 
 
 ## Rebuilds visible badges from the authoritative own units. Returns the number
@@ -64,12 +69,15 @@ func refresh() -> int:
 			continue
 		var entry: Dictionary = _entries[worker_id] as Dictionary
 		var root: Node3D = entry.get("root") as Node3D
-		if root != null and is_instance_valid(root):
+		if root != null and is_instance_valid(root) and root.visible:
 			root.visible = false
 	_visible_ids.clear()
 	for worker_id: int in seen.keys():
 		_visible_ids.append(int(worker_id))
 	_visible_ids.sort()
+	_visible_entries.clear()
+	for worker_id: int in _visible_ids:
+		_visible_entries.append(_entries[worker_id] as Dictionary)
 	return _visible_ids.size()
 
 
@@ -103,11 +111,14 @@ func has_indicator(worker_id: int) -> bool:
 
 
 func _process(delta: float) -> void:
-	if _visible_ids.is_empty() or delta <= 0.0:
+	if _visible_entries.is_empty() or delta <= 0.0:
 		return
 	_elapsed += delta
-	for worker_id: int in _visible_ids:
-		var entry: Dictionary = _entries.get(worker_id, {}) as Dictionary
+	_bob_accumulator += delta
+	if _bob_accumulator < BOB_STEP_INTERVAL:
+		return
+	_bob_accumulator = fmod(_bob_accumulator, BOB_STEP_INTERVAL)
+	for entry: Dictionary in _visible_entries:
 		var root: Node3D = entry.get("root") as Node3D
 		if root == null or not is_instance_valid(root) or not root.visible:
 			continue

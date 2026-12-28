@@ -2,9 +2,7 @@ class_name SkirmishMinimap
 extends Control
 ## Square minimap panel for Skirmish: world<->minimap mapping, blips, camera
 ## footprint polygon, left click/drag camera focus and right-click move orders.
-##
-## Presentation-only: reads world/selection/camera state and forwards camera
-## focus / move intents through the existing dynamic contracts.
+## Presentation-only; forwards camera focus / move intents via world contracts.
 
 signal feedback(message: String, is_error: bool)
 
@@ -41,6 +39,7 @@ const COLOR_MARKER_OUTLINE := Color(0.03, 0.04, 0.055, 0.95)
 const DEFAULT_BOUNDS := Rect2(-22.0, -19.0, 44.0, 38.0)
 const MINIMAP_OCEAN_LAYER: GDScript = preload("res://scripts/presentation/skirmish/minimap_ocean_layer.gd")
 const THREAT_PULSE_SPEED: float = 5.2
+const THREAT_REFRESH_INTERVAL: float = 0.2
 const PING_DEFAULT_DURATION: float = MinimapPingLayer.PING_DEFAULT_DURATION
 const COLOR_PING_BUILDING := MinimapPingLayer.COLOR_PING_BUILDING
 const COLOR_PING_UNIT := MinimapPingLayer.COLOR_PING_UNIT
@@ -56,6 +55,8 @@ var _view_polygon: PackedVector2Array = PackedVector2Array()
 var _camera_marker: Vector2 = Vector2.ZERO
 var _camera_marker_valid: bool = false
 var _refresh_accumulator: float = 0.0
+var _threat_accumulator: float = 0.0
+var _has_refreshed: bool = false
 var _left_dragging: bool = false
 var _panel_style_cache: StyleBoxFlat = null
 var _threat_provider: MinimapThreatProvider = null
@@ -96,6 +97,7 @@ func configure(
 	_camera_rig = camera_rig
 	_selection = selection_control
 	_input_controller = input_controller
+	_has_refreshed = false
 	if is_inside_tree():
 		refresh()
 
@@ -288,36 +290,60 @@ func advance(delta: float) -> void:
 	_pulse_time += step
 	advance_pings(step)
 	_refresh_accumulator += step
+	_threat_accumulator += step
 	if _refresh_accumulator >= REFRESH_INTERVAL:
 		_refresh_accumulator = 0.0
-		refresh()
-	elif _contested_objective_active or _threat_provider != null:
-		_last_threat_markers = _collect_threat_markers()
-		if not _last_threat_markers.is_empty() or _contested_objective_active:
+		_refresh_state(false)
+	if _threat_accumulator >= THREAT_REFRESH_INTERVAL and (_contested_objective_active or _threat_provider != null):
+		_threat_accumulator = 0.0
+		var threat_changed: bool = _refresh_threat_markers()
+		if threat_changed or not _last_threat_markers.is_empty() or _contested_objective_active:
 			queue_redraw()
 
-
-## Rebuilds blips, counts, camera footprint and queues a redraw.
+## Rebuilds blips, counts, camera footprint and queues a redraw when changed.
 func refresh() -> void:
+	_refresh_state(true)
+
+func _refresh_state(include_threats: bool) -> void:
 	_resolve_map_definition()
+	var old_tex: ImageTexture = _fog_texture
+	var old_rev: int = _fog_revision
 	_refresh_fog_cache()
-	_last_threat_markers = _collect_threat_markers()
-	_last_objective_markers = MinimapObjectiveLayer.collect_markers(
+	var threats: Array[Dictionary] = _collect_threat_markers() if include_threats else _last_threat_markers
+	var objectives: Array[Dictionary] = MinimapObjectiveLayer.collect_markers(
 		_world, Callable(self, "world_to_minimap"), _local_player_id()
 	)
-	_contested_objective_active = MinimapObjectiveLayer.has_contested(_last_objective_markers)
-	_last_blips = _collect_blips()
-	_blip_counts = _count_blips(_last_blips)
-	_view_polygon = _compute_view_polygon()
-	_camera_marker_valid = false
-	if _view_polygon.is_empty() and _camera_rig != null and is_instance_valid(_camera_rig):
-		if _camera_rig.has_method("get_focus_point"):
-			var focus_raw: Variant = _camera_rig.call("get_focus_point")
-			if focus_raw is Vector3:
-				_camera_marker = world_to_minimap(focus_raw as Vector3)
-				_camera_marker_valid = _camera_marker != Vector2.ZERO
-	queue_redraw()
+	var contested: bool = MinimapObjectiveLayer.has_contested(objectives)
+	var blips: Array[Dictionary] = _collect_blips()
+	var polygon: PackedVector2Array = _compute_view_polygon()
+	var marker_valid: bool = false
+	var marker: Vector2 = Vector2.ZERO
+	if polygon.is_empty() and _camera_rig != null and is_instance_valid(_camera_rig) and _camera_rig.has_method("get_focus_point"):
+		var focus_raw: Variant = _camera_rig.call("get_focus_point")
+		if focus_raw is Vector3:
+			marker = world_to_minimap(focus_raw as Vector3)
+			marker_valid = marker != Vector2.ZERO
+	var changed: bool = not _has_refreshed or old_tex != _fog_texture or old_rev != _fog_revision
+	changed = changed or contested != _contested_objective_active or marker_valid != _camera_marker_valid
+	changed = changed or marker != _camera_marker or polygon != _view_polygon or threats != _last_threat_markers
+	changed = changed or objectives != _last_objective_markers or blips != _last_blips
+	_has_refreshed = true
+	_last_threat_markers = threats
+	_last_objective_markers = objectives
+	_contested_objective_active = contested
+	_last_blips = blips
+	_blip_counts = _count_blips(blips)
+	_view_polygon = polygon
+	_camera_marker_valid = marker_valid
+	_camera_marker = marker if marker_valid else _camera_marker
+	if changed:
+		queue_redraw()
 
+func _refresh_threat_markers() -> bool:
+	var new_markers: Array[Dictionary] = _collect_threat_markers()
+	var changed: bool = new_markers != _last_threat_markers
+	_last_threat_markers = new_markers
+	return changed
 
 func get_map_rect() -> Rect2:
 	return MAP_RECT
@@ -388,6 +414,8 @@ func _resolve_map_definition() -> void:
 func _collect_threat_markers() -> Array[Dictionary]:
 	var markers: Array[Dictionary] = []
 	if _threat_provider == null:
+		return markers
+	if _threat_provider.has_method("get_marker_count") and int(_threat_provider.call("get_marker_count")) <= 0:
 		return markers
 	var raw_markers: Array = _threat_provider.get_markers()
 	if not _fog_blocks_markers():

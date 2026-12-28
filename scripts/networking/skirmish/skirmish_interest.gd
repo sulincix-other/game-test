@@ -32,7 +32,8 @@ static func build_state(
 ## every own/allied entity are removed from the state.
 static func _collect_candidates(
 	world: SkirmishWorld, roster: MatchRoster, viewer_slot: int, viewer_team: int,
-	fog_enabled: bool, anchors: Array[Vector3], entities: Dictionary
+	fog_enabled: bool, anchors: Array[Vector3], entities: Dictionary,
+	team_by_player: Dictionary = {}
 ) -> void:
 	if fog_enabled or anchors.is_empty() or viewer_slot <= 0:
 		return
@@ -40,8 +41,11 @@ static func _collect_candidates(
 		var eid: int = int(raw_id)
 		var entry: Dictionary = entities[raw_id] as Dictionary
 		var owner_id: int = int(entry["owner"])
+		var owner_team: int = int(team_by_player.get(owner_id, -1))
+		if owner_team < 0:
+			owner_team = roster.get_team_id(owner_id)
 		var allied: bool = owner_id == viewer_slot or (
-			viewer_team > 0 and roster.get_team_id(owner_id) == viewer_team
+			viewer_team > 0 and owner_team == viewer_team
 		)
 		if allied:
 			continue
@@ -113,7 +117,8 @@ static func collect_relic_records(
 		if fog_enabled and viewer_slot > 0:
 			if not world.is_position_explored_to(viewer_slot, positions[index]):
 				continue
-		result.append((records[index] as Dictionary).duplicate(true))
+		# Records hold only primitive values; shallow copy keeps callers isolated.
+		result.append((records[index] as Dictionary).duplicate())
 	return result
 
 
@@ -225,22 +230,40 @@ static func state_to_legacy(
 	return SkirmishSnapshot.build(seq, tick, elapsed, players, entities, winner_player, winner_team)
 
 
+## Refreshes [param info] (entity_id -> {owner, position}) from the alive entity
+## records already extracted into [param shared] so the room simulation does
+## not rescan every unit/building a second time per snapshot.
+static func apply_shared_entity_info(shared: Dictionary, info: Dictionary) -> void:
+	for record: Dictionary in shared.get("entities", []) as Array:
+		var entity_id: int = int(record["id"])
+		var owner_id: int = int(record["owner"])
+		var position: Vector3 = record["pos"] as Vector3
+		var entry: Dictionary = info.get(entity_id, {}) as Dictionary
+		if entry.is_empty():
+			info[entity_id] = {"owner": owner_id, "position": position}
+		else:
+			entry["owner"] = owner_id
+			entry["position"] = position
+
+
 ## Builds per-frame viewer-independent extraction data once for
 ## SkirmishViewSync.build_frames: global players/sites, alive entity entries
 ## with entity references, and static resource records/positions.
 static func build_shared_context(world: SkirmishWorld, roster: MatchRoster) -> Dictionary:
 	if world == null or roster == null:
 		return {}
+	var active_ids: Array[int] = roster.get_active_player_ids()
+	var tech_index: Dictionary = _technology_index(world)
 	var players: Dictionary = {}
-	for player_id: int in roster.get_active_player_ids():
-		players[player_id] = _build_player_entry(world, roster, player_id)
+	for player_id: int in active_ids:
+		players[player_id] = _build_player_entry(world, roster, player_id, tech_index)
 	var sites: Dictionary = _build_sites(world)
 	var entity_records: Array[Dictionary] = []
 	var owner_snapshot: Dictionary = world.get_alive_entities_by_owner()
 	var units_by_owner: Dictionary = owner_snapshot.get("units", {}) as Dictionary
 	var buildings_by_owner: Dictionary = owner_snapshot.get("buildings", {}) as Dictionary
 	var passive_cache: Dictionary = {}
-	for player_id: int in roster.get_active_player_ids():
+	for player_id: int in active_ids:
 		var player_units: Array = units_by_owner.get(player_id, []) as Array
 		for raw_unit: Variant in player_units:
 			var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
@@ -310,7 +333,9 @@ static func build_shared_context(world: SkirmishWorld, roster: MatchRoster) -> D
 	}
 
 
-static func _build_player_entry(world: SkirmishWorld, roster: MatchRoster, player_id: int) -> Dictionary:
+static func _build_player_entry(
+	world: SkirmishWorld, roster: MatchRoster, player_id: int, tech_index: Dictionary = {}
+) -> Dictionary:
 	var wallet: Dictionary = world.get_player_resources(player_id)
 	var team_id: int = roster.get_team_id(player_id)
 	var score: int = int(round(world.get_team_score(team_id)))
@@ -339,20 +364,34 @@ static func _build_player_entry(world: SkirmishWorld, roster: MatchRoster, playe
 			player_entry["hero_level"] = maxi(int(progression.get("level", 0)), 0)
 			player_entry["hero_xp"] = maxi(int(progression.get("xp", 0)), 0)
 			player_entry["hero_relic_id"] = StringName(str(progression.get("relic_id", &"")))
-	player_entry["researched_mask"] = _researched_mask(world, player_id)
+	player_entry["researched_mask"] = _researched_mask(world, player_id, tech_index)
 	return player_entry
 
 
-static func _researched_mask(world: SkirmishWorld, player_id: int) -> int:
+static func _technology_index(world: SkirmishWorld) -> Dictionary:
+	var index_of: Dictionary = {}
+	if not world.has_method("get_researched_technologies") or not world.has_method("get_technology_ids"):
+		return index_of
+	var ids: Array = world.get_technology_ids()
+	for index: int in range(mini(ids.size(), 32)):
+		index_of[StringName(str(ids[index]))] = index
+	return index_of
+
+
+static func _researched_mask(
+	world: SkirmishWorld, player_id: int, tech_index: Dictionary = {}
+) -> int:
 	if not world.has_method("get_researched_technologies") or not world.has_method("get_technology_ids"):
 		return 0
-	var ids: Array = world.get_technology_ids()
+	var index_of: Dictionary = tech_index
+	if index_of.is_empty():
+		index_of = _technology_index(world)
 	var mask: int = 0
 	var researched: Variant = world.call("get_researched_technologies", player_id)
 	if not (researched is Array):
 		return 0
 	for raw_id: Variant in researched as Array:
-		var index: int = ids.find(StringName(str(raw_id)))
+		var index: int = int(index_of.get(StringName(str(raw_id)), -1))
 		if index >= 0 and index < 32:
 			mask |= 1 << index
 	return mask
@@ -585,13 +624,23 @@ static func _build_state_shared(
 	world: SkirmishWorld, roster: MatchRoster, viewer_slot: int, shared: Dictionary
 ) -> Dictionary:
 	var entities: Dictionary = {}
-	var viewer_team: int = roster.get_team_id(viewer_slot) if viewer_slot > 0 else 0
+	var team_by_player: Dictionary = {}
+	for active_id: int in roster.get_active_player_ids():
+		team_by_player[active_id] = roster.get_team_id(active_id)
+	var viewer_team: int = int(team_by_player.get(viewer_slot, 0)) if viewer_slot > 0 else 0
+	if viewer_slot > 0 and not team_by_player.has(viewer_slot):
+		viewer_team = roster.get_team_id(viewer_slot)
 	var fog_enabled: bool = world.is_fog_enabled()
 	var anchor_positions: Array[Vector3] = []
+	var allied_cache: Dictionary = shared.get("_allied_entries", {}) as Dictionary
+	var has_allied_cache: bool = shared.has("_allied_entries")
 	for record: Dictionary in shared["entities"] as Array:
 		var owner_id: int = int(record["owner"])
+		var owner_team: int = int(team_by_player.get(owner_id, -1))
+		if owner_team < 0:
+			owner_team = roster.get_team_id(owner_id)
 		var allied: bool = owner_id == viewer_slot or (
-			viewer_slot > 0 and viewer_team > 0 and roster.get_team_id(owner_id) == viewer_team
+			viewer_slot > 0 and viewer_team > 0 and owner_team == viewer_team
 		)
 		var include: bool = false
 		if allied or viewer_slot <= 0:
@@ -602,20 +651,43 @@ static func _build_state_shared(
 			include = true
 		if not include:
 			continue
+		var entity_id: int = int(record["id"])
 		if allied:
 			anchor_positions.append(record["pos"] as Vector3)
-			var entry: Dictionary = (record["entry"] as Dictionary).duplicate()
+			var entry: Dictionary = record["entry"] as Dictionary
 			var allied_interior: Dictionary = record.get("allied_interior", {}) as Dictionary
-			for key: Variant in allied_interior.keys():
-				entry[key] = allied_interior[key]
+			var own_interior: Dictionary = {}
 			if owner_id == viewer_slot:
-				var own_interior: Dictionary = record.get("own_interior", {}) as Dictionary
-				for key: Variant in own_interior.keys():
-					entry[key] = own_interior[key]
-			entities[int(record["id"])] = entry
+				own_interior = record.get("own_interior", {}) as Dictionary
+			if allied_interior.is_empty() and own_interior.is_empty():
+				entities[entity_id] = entry
+			else:
+				var merged: Dictionary = {}
+				if not allied_interior.is_empty():
+					if not has_allied_cache:
+						allied_cache = {}
+						shared["_allied_entries"] = allied_cache
+						has_allied_cache = true
+					merged = allied_cache.get(entity_id, {}) as Dictionary
+					if merged.is_empty():
+						merged = entry.duplicate()
+						for key: Variant in allied_interior.keys():
+							merged[key] = allied_interior[key]
+						allied_cache[entity_id] = merged
+				else:
+					merged = entry
+				if not own_interior.is_empty():
+					var own_entry: Dictionary = merged.duplicate()
+					for key: Variant in own_interior.keys():
+						own_entry[key] = own_interior[key]
+					entities[entity_id] = own_entry
+				else:
+					entities[entity_id] = merged
 		else:
-			entities[int(record["id"])] = record["entry"]
-	_collect_candidates(world, roster, viewer_slot, viewer_team, fog_enabled, anchor_positions, entities)
+			entities[entity_id] = record["entry"]
+	_collect_candidates(
+		world, roster, viewer_slot, viewer_team, fog_enabled, anchor_positions, entities, team_by_player
+	)
 	var players_state: Dictionary = (shared["players"] as Dictionary).duplicate()
 	if viewer_slot > 0 and players_state.has(viewer_slot) and world.has_method("get_hero_skills"):
 		var raw_skills: Variant = world.call("get_hero_skills", viewer_slot)

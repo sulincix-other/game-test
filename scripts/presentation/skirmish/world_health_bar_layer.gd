@@ -24,6 +24,8 @@ extends CanvasLayer
 const LAYER_INDEX: int = 8
 const NEVER_TIME: float = -1000000.0
 const ALPHA_EPSILON: float = 0.004
+const CANDIDATE_REFRESH_INTERVAL: float = 0.1
+const MAX_DRAW_DISTANCE: float = 150.0
 
 ## Health fill colours by allegiance (own/allied blue, enemy red, neutral tan).
 const COLOR_OWN: Color = Color(0.235, 0.573, 0.965, 1.0)
@@ -41,7 +43,6 @@ const FALLBACK_FOOTPRINT: Vector2 = Vector2(2.2, 2.2)
 const FALLBACK_SELECTION_RADIUS: float = 0.55
 const FALLBACK_ANCHOR_MIN: float = 0.0
 
-
 ## Full-rect paint surface. Ignores mouse/keyboard input entirely.
 class BarsCanvas:
 	extends Control
@@ -51,7 +52,6 @@ class BarsCanvas:
 	func _draw() -> void:
 		if _layer != null:
 			_layer._draw_bars(self)
-
 
 ## Per-entity runtime tracking (never gameplay state; purely presentational).
 class Entry:
@@ -70,7 +70,12 @@ class Entry:
 	var alpha: float = 0.0
 	var needed: bool = false
 	var observation: HealthBarRules.Observation = null
-
+	var static_cached: bool = false
+	var is_worker: bool = false
+	var is_naval: bool = false
+	var is_hero: bool = false
+	var selection_radius: float = 0.0
+	var footprint: Vector2 = Vector2.ZERO
 
 ## One projected, ready-to-draw bar for the current tick.
 class BarDraw:
@@ -91,7 +96,6 @@ class BarDraw:
 	var alpha: float = 1.0
 	var priority: float = 0.0
 
-
 var _canvas: BarsCanvas = null
 var _world: Node3D = null
 var _camera_provider: Callable = Callable()
@@ -109,30 +113,28 @@ var _building_anchor_cache: Dictionary = {}
 var _watched_buildings: Dictionary = {}
 var _last_camera: Camera3D = null
 var _last_viewport_size: Vector2 = Vector2.ZERO
-
+var _candidate_cache: Array[Node3D] = []
+var _candidate_elapsed: float = CANDIDATE_REFRESH_INTERVAL
+var _bar_pool: Array[BarDraw] = []
 
 func _init() -> void:
 	name = "WorldHealthBarLayer"
 	layer = LAYER_INDEX
 	_ensure_canvas()
 
-
 func _ready() -> void:
 	_ensure_canvas()
 	set_process(_auto_process)
 	_canvas.queue_redraw()
-
 
 func _process(delta: float) -> void:
 	if not _auto_process:
 		return
 	advance(delta)
 
-
 func _exit_tree() -> void:
 	if _canvas != null and is_instance_valid(_canvas):
 		_canvas.queue_redraw()
-
 
 # --- Public API ---------------------------------------------------------------
 
@@ -146,7 +148,9 @@ func configure(
 	selection: Variant = null
 ) -> void:
 	_ensure_canvas()
+	_disconnect_world_signals()
 	_world = world if world != null and is_instance_valid(world) else null
+	_connect_world_signals()
 	_camera_provider = camera_provider
 	_player_id = player_id
 	_selection = selection
@@ -159,29 +163,46 @@ func configure(
 	_had_drawn_bars = false
 	_last_camera = null
 	_last_viewport_size = Vector2.ZERO
+	_candidate_cache.clear()
+	_candidate_elapsed = CANDIDATE_REFRESH_INTERVAL
+	_bar_pool.clear()
 	set_process(_auto_process)
 	_canvas.queue_redraw()
 
+func _connect_world_signals() -> void:
+	if _world == null or not is_instance_valid(_world): return
+	var callback: Callable = Callable(self, "_on_world_entities_changed")
+	if _world.has_signal(&"entity_spawned") and not _world.is_connected(&"entity_spawned", callback):
+		_world.connect(&"entity_spawned", callback)
+	if _world.has_signal(&"entity_removed") and not _world.is_connected(&"entity_removed", callback):
+		_world.connect(&"entity_removed", callback)
+
+func _disconnect_world_signals() -> void:
+	if _world == null or not is_instance_valid(_world): return
+	var callback: Callable = Callable(self, "_on_world_entities_changed")
+	if _world.has_signal(&"entity_spawned") and _world.is_connected(&"entity_spawned", callback):
+		_world.disconnect(&"entity_spawned", callback)
+	if _world.has_signal(&"entity_removed") and _world.is_connected(&"entity_removed", callback):
+		_world.disconnect(&"entity_removed", callback)
+
+func _on_world_entities_changed(_unused: Variant) -> void:
+	_candidate_elapsed = CANDIDATE_REFRESH_INTERVAL
 
 ## Swaps the active-camera provider (e.g. after hero-mode camera changes).
 func set_camera_provider(camera_provider: Callable) -> void:
 	_camera_provider = camera_provider
 
-
 ## Swaps the selection model used for the "selected shows a bar" rule.
 func set_selection(selection: Variant) -> void:
 	_selection = selection
 
-
 func set_local_player_id(player_id: int) -> void:
 	_player_id = player_id
-
 
 ## True while hero mode owns the camera: the local hero's own bar is hidden
 ## because [HeroModeOverlay] shows its health in the overlay card.
 func set_hero_mode_active(active: bool) -> void:
 	_hero_mode_active = active
-
 
 ## Enables/disables per-frame ticking. While disabled the layer freezes its
 ## current bars (tests step it manually through [method advance]).
@@ -189,10 +210,8 @@ func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
 	set_process(enabled)
 
-
 func is_auto_process_enabled() -> bool:
 	return _auto_process
-
 
 ## Shows or hides the bar canvas without discarding tracking state (used by
 ## the pause menu so frozen bars never sit under the pause overlay).
@@ -205,10 +224,8 @@ func set_display_enabled(enabled: bool) -> void:
 	if _canvas != null:
 		_canvas.queue_redraw()
 
-
 func is_display_enabled() -> bool:
 	return _display_enabled
-
 
 ## Drops every tracked entity and bar (match end, world rebuild, restart).
 func clear_all() -> void:
@@ -217,60 +234,52 @@ func clear_all() -> void:
 	_bar_index.clear()
 	_building_anchor_cache.clear()
 	_watched_buildings.clear()
+	_candidate_cache.clear()
+	_candidate_elapsed = CANDIDATE_REFRESH_INTERVAL
+	_bar_pool.clear()
 	_had_drawn_bars = false
 	_clock = 0.0
 	if _canvas != null:
 		_canvas.queue_redraw()
 
-
 ## The camera used for the most recent projection pass (null before first tick).
 func get_active_camera() -> Camera3D:
 	return _last_camera if _last_camera != null and is_instance_valid(_last_camera) else null
-
 
 func get_paint_canvas() -> Control:
 	_ensure_canvas()
 	return _canvas
 
-
 func get_layer_index() -> int:
 	return layer
-
 
 func get_clock() -> float:
 	return _clock
 
-
 func get_tracked_entity_count() -> int:
 	return _entries.size()
-
 
 ## Bars currently drawn (projected on screen with alpha above the cutoff).
 func get_drawn_bar_count() -> int:
 	return _drawn_bars.size()
 
-
 ## Alias used by tests/automation: how many bars are on screen right now.
 func get_visible_bar_count() -> int:
 	return _drawn_bars.size()
 
-
 ## True while [param entity_id] has a bar drawn this tick.
 func has_bar(entity_id: int) -> bool:
 	return _bar_index.has(entity_id)
-
 
 ## Fade alpha of a tracked bar (0 when never shown / already hidden).
 func get_bar_alpha(entity_id: int) -> float:
 	var entry: Entry = _entries.get(entity_id) as Entry
 	return entry.alpha if entry != null else 0.0
 
-
 ## True when [param entity_id] is tracked and its rules say it needs a bar.
 func is_bar_needed(entity_id: int) -> bool:
 	var entry: Entry = _entries.get(entity_id) as Entry
 	return entry != null and entry.needed
-
 
 func get_bar_ids() -> Array[int]:
 	var ids: Array[int] = []
@@ -279,46 +288,37 @@ func get_bar_ids() -> Array[int]:
 	ids.sort()
 	return ids
 
-
 func get_bar_rect(entity_id: int) -> Rect2:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.rect if bar != null else Rect2()
-
 
 func get_bar_screen_anchor(entity_id: int) -> Vector2:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.anchor_screen if bar != null else Vector2.ZERO
 
-
 func get_bar_fill_ratio(entity_id: int) -> float:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.fill_ratio if bar != null else 0.0
-
 
 func get_bar_fill_color(entity_id: int) -> Color:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.fill_color if bar != null else Color(0.0, 0.0, 0.0, 0.0)
 
-
 func get_bar_secondary_kind(entity_id: int) -> StringName:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.secondary_kind if bar != null else &""
-
 
 func get_bar_secondary_progress(entity_id: int) -> float:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.secondary_progress if bar != null else 0.0
 
-
 func get_bar_priority(entity_id: int) -> float:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.priority if bar != null else -1.0
 
-
 ## True when the paint surface is allowed to draw (pause menu hides it).
 func is_canvas_visible() -> bool:
 	return _canvas != null and _canvas.visible and _display_enabled
-
 
 # --- Tracking + projection tick -------------------------------------------------
 
@@ -335,6 +335,10 @@ func advance(delta: float) -> void:
 	_last_camera = camera
 	_last_viewport_size = _viewport_size()
 	if _world != null and is_instance_valid(_world) and _player_id > 0:
+		_candidate_elapsed += step
+		if _candidate_elapsed >= CANDIDATE_REFRESH_INTERVAL:
+			_candidate_elapsed = 0.0
+			_candidate_cache = _collect_candidates()
 		_collect_observations(alive_ids, observations)
 	for raw_id: Variant in previous_ids:
 		var old_id: int = int(raw_id)
@@ -356,19 +360,18 @@ func advance(delta: float) -> void:
 			fading_ids.append(entry_id)
 	for faded_id: int in fading_ids:
 		_drop_entry(faded_id)
-	_rebuild_drawn_bars(camera)
+	var bars_changed: bool = _rebuild_drawn_bars(camera)
 	_update_canvas_visibility()
-	if not _drawn_bars.is_empty() or _had_drawn_bars:
+	var has_bars: bool = not _drawn_bars.is_empty()
+	if bars_changed or has_bars != _had_drawn_bars:
 		_canvas.queue_redraw()
-	_had_drawn_bars = not _drawn_bars.is_empty()
-
+	_had_drawn_bars = has_bars
 
 ## Signal hook: a tracked construction site finished -> start completion linger.
 func _on_building_construction_completed(entity_id: int) -> void:
 	var entry: Entry = _entries.get(entity_id) as Entry
 	if entry != null:
 		entry.last_completed_time = _clock
-
 
 # --- Internal helpers -----------------------------------------------------------
 
@@ -389,18 +392,15 @@ func _ensure_canvas() -> void:
 	_canvas.visible = _display_enabled
 	add_child(_canvas)
 
-
 func _update_canvas_visibility() -> void:
 	if _canvas != null and is_instance_valid(_canvas):
 		_canvas.visible = _display_enabled
-
 
 func _viewport_size() -> Vector2:
 	var viewport: Viewport = get_viewport()
 	if viewport == null:
 		return Vector2.ZERO
 	return viewport.get_visible_rect().size
-
 
 func _resolve_camera() -> Camera3D:
 	if _camera_provider.is_valid():
@@ -417,11 +417,9 @@ func _resolve_camera() -> Camera3D:
 		return active
 	return null
 
-
 func _drop_entry(entity_id: int) -> void:
 	_entries.erase(entity_id)
 	_building_anchor_cache.erase(entity_id)
-
 
 # --- Observation collection -----------------------------------------------------
 
@@ -429,7 +427,9 @@ func _collect_observations(
 	alive_ids: Dictionary,
 	observations: Array[HealthBarRules.Observation]
 ) -> void:
-	for entity: Node3D in _collect_candidates():
+	for entity: Node3D in _candidate_cache:
+		if not is_instance_valid(entity):
+			continue
 		var kind: StringName = _entity_kind(entity)
 		if kind != HealthBarRules.KIND_UNIT and kind != HealthBarRules.KIND_BUILDING:
 			continue
@@ -442,15 +442,22 @@ func _collect_observations(
 			# no ghost bar leaking knowledge of unseen enemies.
 			_drop_entry(entity_id)
 			continue
-		var obs: HealthBarRules.Observation = _observe(entity, entity_id, kind)
-		if obs == null:
+		if not entity.has_method("get_health") or not entity.has_method("get_max_health"):
 			continue
 		var entry: Entry = _entries.get(entity_id) as Entry
-		if entry == null:
+		var is_new: bool = entry == null
+		if is_new:
 			entry = Entry.new()
 			entry.entity_id = entity_id
 			entry.kind = kind
 			entry.entity = entity
+			entry.observation = HealthBarRules.Observation.new()
+		var obs: HealthBarRules.Observation = entry.observation
+		if obs == null:
+			obs = HealthBarRules.Observation.new()
+			entry.observation = obs
+		_observe_into(entity, entity_id, kind, entry, obs)
+		if is_new:
 			entry.last_ratio = obs.health_ratio
 			entry.last_health = obs.health
 			entry.last_max_health = obs.max_health
@@ -486,29 +493,25 @@ func _collect_observations(
 		obs.elapsed_since_damage = _elapsed_since(entry.last_damage_time)
 		obs.elapsed_since_combat = _elapsed_since(entry.last_combat_time)
 		obs.elapsed_since_completed = _elapsed_since(entry.last_completed_time)
-		entry.observation = obs
 		entry.needed = HealthBarRules.is_bar_needed(obs)
 		if entry.needed:
 			observations.append(obs)
-
 
 func _elapsed_since(event_time: float) -> float:
 	if event_time <= NEVER_TIME * 0.5:
 		return HealthBarRules.UNIT_COMBAT_LINGER + 1000.0
 	return maxf(_clock - event_time, 0.0)
 
-
-func _observe(
+func _observe_into(
 	entity: Node3D,
 	entity_id: int,
-	kind: StringName
-) -> HealthBarRules.Observation:
-	if not entity.has_method("get_health") or not entity.has_method("get_max_health"):
-		return null
+	kind: StringName,
+	entry: Entry,
+	obs: HealthBarRules.Observation
+) -> void:
 	var health: float = _call_float(entity, &"get_health", 0.0)
 	var max_health: float = _call_float(entity, &"get_max_health", 0.0)
 	var ratio: float = clampf(health / max_health, 0.0, 1.0) if max_health > 0.0 else 0.0
-	var obs: HealthBarRules.Observation = HealthBarRules.Observation.new()
 	obs.entity_id = entity_id
 	obs.kind = kind
 	obs.owner_player_id = _read_owner_id(entity)
@@ -521,6 +524,9 @@ func _observe(
 	obs.selected = _is_entity_selected(entity)
 	obs.hero_mode_active = _hero_mode_active
 	if kind == HealthBarRules.KIND_BUILDING:
+		if not entry.static_cached:
+			entry.footprint = _read_footprint(entity)
+			entry.static_cached = true
 		obs.constructed = _call_bool(entity, &"is_constructed", true)
 		obs.construction_progress = clampf(
 			_call_float(entity, &"get_construction_progress", 1.0), 0.0, 1.0
@@ -528,23 +534,29 @@ func _observe(
 		obs.upgrade_progress = clampf(
 			_call_float(entity, &"get_upgrade_progress", 0.0), 0.0, 1.0
 		)
-		return obs
+		return
+	if not entry.static_cached:
+		entry.selection_radius = _call_float(
+			entity, &"get_selection_radius", FALLBACK_SELECTION_RADIUS
+		)
+		entry.is_worker = _read_is_worker(entity)
+		entry.is_naval = _read_is_naval(entity)
+		entry.is_hero = _read_is_hero(entity)
+		entry.static_cached = true
 	# Unit-specific fields.
-	obs.selection_radius = _call_float(
-		entity, &"get_selection_radius", FALLBACK_SELECTION_RADIUS
-	)
-	obs.is_worker = _read_is_worker(entity)
-	obs.is_naval = _read_is_naval(entity)
-	obs.is_hero = _read_is_hero(entity)
+	obs.selection_radius = entry.selection_radius
+	obs.is_worker = entry.is_worker
+	obs.is_naval = entry.is_naval
+	obs.is_hero = entry.is_hero
 	obs.is_local_hero = obs.is_hero and obs.owner_player_id == _player_id
+	obs.in_attack_task = false
+	obs.attack_cooldown_active = false
 	if entity.has_method("get_task"):
 		var task: StringName = StringName(str(entity.call("get_task")))
 		obs.in_attack_task = task == HealthBarRules.ATTACK_TASK_ID
 	if entity.has_method("get_attack_cooldown"):
 		var cooldown: float = _call_float(entity, &"get_attack_cooldown", 0.0)
 		obs.attack_cooldown_active = cooldown > HealthBarRules.ATTACK_COOLDOWN_EPSILON
-	return obs
-
 
 func _collect_candidates() -> Array[Node3D]:
 	var result: Array[Node3D] = []
@@ -562,7 +574,6 @@ func _collect_candidates() -> Array[Node3D]:
 	)
 	return result
 
-
 func _watch_construction(entity: Node3D, entity_id: int) -> void:
 	if _watched_buildings.has(entity_id):
 		return
@@ -575,25 +586,21 @@ func _watch_construction(entity: Node3D, entity_id: int) -> void:
 	if entity.connect(&"construction_completed", callback) == OK:
 		_watched_buildings[entity_id] = true
 
-
 func _entity_id(entity: Node3D) -> int:
 	var raw: Variant = entity.get("entity_id")
 	if raw is int or raw is float:
 		return int(raw)
 	return entity.get_instance_id()
 
-
 func _entity_kind(entity: Node3D) -> StringName:
 	if not entity.has_method("get_entity_kind"):
 		return &""
 	return StringName(str(entity.call("get_entity_kind")))
 
-
 func _entity_alive(entity: Node3D) -> bool:
 	if entity.has_method("is_alive"):
 		return bool(entity.call("is_alive"))
 	return true
-
 
 func _entity_visible(entity: Node3D) -> bool:
 	if _world == null or not is_instance_valid(_world):
@@ -602,13 +609,11 @@ func _entity_visible(entity: Node3D) -> bool:
 		return bool(_world.call("is_entity_visible_to", _player_id, entity))
 	return true
 
-
 func _read_owner_id(entity: Node3D) -> int:
 	var raw: Variant = entity.get("owner_player_id")
 	if raw is int or raw is float:
 		return int(raw)
 	return 0
-
 
 func _is_hostile(owner_player_id: int) -> bool:
 	if owner_player_id <= 0 or owner_player_id == _player_id:
@@ -616,7 +621,6 @@ func _is_hostile(owner_player_id: int) -> bool:
 	if _world != null and is_instance_valid(_world) and _world.has_method("is_hostile"):
 		return bool(_world.call("is_hostile", _player_id, owner_player_id))
 	return true
-
 
 func _is_entity_selected(entity: Node3D) -> bool:
 	if entity.has_method("is_selected") and bool(entity.call("is_selected")):
@@ -626,19 +630,16 @@ func _is_entity_selected(entity: Node3D) -> bool:
 			return bool((_selection as Object).call("has_entity", entity))
 	return false
 
-
 func _call_float(entity: Node3D, method_name: StringName, fallback: float) -> float:
 	if not entity.has_method(method_name):
 		return fallback
 	var value: float = float(entity.call(method_name))
 	return value if is_finite(value) else fallback
 
-
 func _call_bool(entity: Node3D, method_name: StringName, fallback: bool) -> bool:
 	if not entity.has_method(method_name):
 		return fallback
 	return bool(entity.call(method_name))
-
 
 func _read_is_worker(entity: Node3D) -> bool:
 	if entity.has_method("is_worker"):
@@ -648,7 +649,6 @@ func _read_is_worker(entity: Node3D) -> bool:
 		return StringName(str((definition as Resource).get("role"))) == &"worker"
 	return false
 
-
 func _read_is_naval(entity: Node3D) -> bool:
 	if entity.has_method("is_naval"):
 		return bool(entity.call("is_naval"))
@@ -657,14 +657,12 @@ func _read_is_naval(entity: Node3D) -> bool:
 		return StringName(str((definition as Resource).get("movement_domain"))) == &"naval"
 	return false
 
-
 func _read_is_hero(entity: Node3D) -> bool:
 	if entity.has_meta(&"is_hero"):
 		return true
 	if _world != null and is_instance_valid(_world) and _world.has_method("is_hero_unit"):
 		return bool(_world.call("is_hero_unit", entity))
 	return false
-
 
 func _read_footprint(entity: Node3D) -> Vector2:
 	var definition: Variant = entity.get("definition")
@@ -674,53 +672,78 @@ func _read_footprint(entity: Node3D) -> Vector2:
 			return raw as Vector2
 	return FALLBACK_FOOTPRINT
 
-
 # --- Projection + anchors -------------------------------------------------------
 
-func _rebuild_drawn_bars(camera: Camera3D) -> void:
+func _rebuild_drawn_bars(camera: Camera3D) -> bool:
+	var candidates: Array[BarDraw] = []
+	if _display_enabled and camera != null and _world != null and _last_viewport_size.x > 0.0 and _last_viewport_size.y > 0.0:
+		var viewport_size: Vector2 = _last_viewport_size
+		for raw_id: Variant in _entries.keys():
+			var entity_id: int = int(raw_id)
+			var entry: Entry = _entries[entity_id] as Entry
+			var obs: HealthBarRules.Observation = entry.observation
+			if obs == null or entry.alpha <= ALPHA_EPSILON:
+				continue
+			var entity: Node3D = entry.entity
+			if entity == null or not is_instance_valid(entity) or not entity.is_inside_tree():
+				continue
+			var draw: BarDraw = _build_bar_draw(entry, obs, entity, camera, viewport_size)
+			if draw == null:
+				continue
+			draw.needed = entry.needed
+			candidates.append(draw)
+		# Hard cap over every painted bar (needed bars first, then fade-outs):
+		# priority descending then entity id ascending for determinism.
+		candidates.sort_custom(func(a: BarDraw, b: BarDraw) -> bool:
+			if a.needed != b.needed:
+				return a.needed
+			if not is_equal_approx(a.priority, b.priority):
+				return a.priority > b.priority
+			return a.entity_id < b.entity_id
+		)
+		while candidates.size() > HealthBarRules.MAX_VISIBLE_BARS:
+			_bar_pool.append(candidates.pop_back() as BarDraw)
+		# Paint low priority first so urgent bars sit on top; deterministic tie-break.
+		candidates.sort_custom(func(a: BarDraw, b: BarDraw) -> bool:
+			if not is_equal_approx(a.priority, b.priority):
+				return a.priority < b.priority
+			return a.entity_id > b.entity_id
+		)
+	if not _bars_differ(candidates):
+		_recycle_bars(candidates)
+		return false
+	_recycle_bars(_drawn_bars)
 	_drawn_bars.clear()
 	_bar_index.clear()
-	if not _display_enabled or camera == null or _world == null:
-		return
-	var viewport_size: Vector2 = _last_viewport_size
-	if viewport_size.x <= 0.0 or viewport_size.y <= 0.0:
-		return
-	var candidates: Array[BarDraw] = []
-	for raw_id: Variant in _entries.keys():
-		var entity_id: int = int(raw_id)
-		var entry: Entry = _entries[entity_id] as Entry
-		var obs: HealthBarRules.Observation = entry.observation
-		if obs == null or entry.alpha <= ALPHA_EPSILON:
-			continue
-		var entity: Node3D = entry.entity
-		if entity == null or not is_instance_valid(entity) or not entity.is_inside_tree():
-			continue
-		var draw: BarDraw = _build_bar_draw(entry, obs, entity, camera, viewport_size)
-		if draw == null:
-			continue
-		draw.needed = entry.needed
-		candidates.append(draw)
-	# Hard cap over every painted bar (needed bars first, then fade-outs):
-	# priority descending then entity id ascending for determinism.
-	candidates.sort_custom(func(a: BarDraw, b: BarDraw) -> bool:
-		if a.needed != b.needed:
-			return a.needed
-		if not is_equal_approx(a.priority, b.priority):
-			return a.priority > b.priority
-		return a.entity_id < b.entity_id
-	)
-	if candidates.size() > HealthBarRules.MAX_VISIBLE_BARS:
-		candidates.resize(HealthBarRules.MAX_VISIBLE_BARS)
-	# Paint low priority first so urgent bars sit on top; deterministic tie-break.
-	candidates.sort_custom(func(a: BarDraw, b: BarDraw) -> bool:
-		if not is_equal_approx(a.priority, b.priority):
-			return a.priority < b.priority
-		return a.entity_id > b.entity_id
-	)
 	for draw: BarDraw in candidates:
 		_drawn_bars.append(draw)
 		_bar_index[draw.entity_id] = draw
+	if _bar_pool.size() > 256:
+		_bar_pool.clear()
+	return true
 
+func _bars_differ(candidates: Array[BarDraw]) -> bool:
+	if candidates.size() != _drawn_bars.size():
+		return true
+	for index: int in range(candidates.size()):
+		var a: BarDraw = candidates[index]
+		var b: BarDraw = _drawn_bars[index]
+		if a.entity_id != b.entity_id or a.rect != b.rect or a.anchor_screen != b.anchor_screen:
+			return true
+		if a.fill_ratio != b.fill_ratio or a.fill_color != b.fill_color or a.alpha != b.alpha:
+			return true
+		if a.secondary_kind != b.secondary_kind or a.secondary_progress != b.secondary_progress:
+			return true
+		if a.selected != b.selected or a.hostile != b.hostile or a.emphasized != b.emphasized:
+			return true
+		if a.needed != b.needed or a.priority != b.priority or a.kind != b.kind:
+			return true
+	return false
+
+func _recycle_bars(bars: Array[BarDraw]) -> void:
+	for bar: BarDraw in bars:
+		if bar != null:
+			_bar_pool.append(bar)
 
 func _build_bar_draw(
 	entry: Entry,
@@ -732,23 +755,22 @@ func _build_bar_draw(
 	var anchor_height: float = 0.0
 	var footprint: Vector2 = Vector2.ZERO
 	if obs.kind == HealthBarRules.KIND_BUILDING:
-		footprint = _read_footprint(entity)
+		footprint = entry.footprint if entry.footprint.x > 0.0 and entry.footprint.y > 0.0 else _read_footprint(entity)
 		anchor_height = _building_anchor_height(entry, obs, entity, footprint)
 	else:
 		anchor_height = HealthBarRules.unit_anchor_height(
 			obs.selection_radius, obs.is_naval, obs.is_hero
 		)
 	var world_anchor: Vector3 = entity.global_position + Vector3(0.0, anchor_height, 0.0)
-	if camera.is_position_behind(world_anchor):
+	var camera_distance: float = camera.global_position.distance_to(world_anchor)
+	if camera_distance > MAX_DRAW_DISTANCE or camera.is_position_behind(world_anchor):
 		return null
 	var screen_point: Vector2 = camera.unproject_position(world_anchor)
 	if not HealthBarRules.is_point_visible(
 		screen_point, viewport_size, HealthBarRules.SCREEN_MARGIN
 	):
 		return null
-	var zoom: float = HealthBarRules.zoom_scale(
-		camera.global_position.distance_to(world_anchor)
-	)
+	var zoom: float = HealthBarRules.zoom_scale(camera_distance)
 	var width: float = 0.0
 	if obs.kind == HealthBarRules.KIND_BUILDING:
 		width = HealthBarRules.building_bar_width(footprint, zoom)
@@ -760,6 +782,8 @@ func _build_bar_draw(
 	)
 	var height: float = HealthBarRules.bar_height(emphasized, secondary_kind != &"")
 	var draw: BarDraw = BarDraw.new()
+	if not _bar_pool.is_empty():
+		draw = _bar_pool.pop_back() as BarDraw
 	draw.entity_id = obs.entity_id
 	draw.kind = obs.kind
 	draw.rect = HealthBarRules.bar_rect(screen_point, width, height)
@@ -776,14 +800,12 @@ func _build_bar_draw(
 	draw.priority = HealthBarRules.priority(obs)
 	return draw
 
-
 func _fill_color(obs: HealthBarRules.Observation) -> Color:
 	if obs.hostile:
 		return COLOR_ENEMY
 	if obs.owner_player_id <= 0:
 		return COLOR_NEUTRAL
 	return COLOR_OWN
-
 
 func _building_anchor_height(
 	entry: Entry,
@@ -815,7 +837,6 @@ func _building_anchor_height(
 	_building_anchor_cache[entry.entity_id] = {"key": cache_key, "height": height}
 	return height
 
-
 ## Highest local-space Y of visible meshes under [param root] (root transform
 ## excluded so the result is metres above the building origin). Cached per
 ## building by the caller; only recomputed when visuals rebuild.
@@ -843,7 +864,6 @@ func _local_visual_top(root: Node3D) -> float:
 		return 0.0
 	return maxf(best, FALLBACK_ANCHOR_MIN)
 
-
 # --- Paint ----------------------------------------------------------------------
 
 func _draw_bars(canvas: Control) -> void:
@@ -851,7 +871,6 @@ func _draw_bars(canvas: Control) -> void:
 		return
 	for bar: BarDraw in _drawn_bars:
 		_draw_single_bar(canvas, bar)
-
 
 func _draw_single_bar(canvas: Control, bar: BarDraw) -> void:
 	var alpha: float = clampf(bar.alpha, 0.0, 1.0)

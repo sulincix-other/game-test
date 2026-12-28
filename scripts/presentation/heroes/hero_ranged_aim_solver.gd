@@ -15,6 +15,8 @@ const CLAMP_EPSILON: float = 0.001
 const MIN_HIT_DISTANCE: float = 0.5
 const SKY_CLAMP_SAMPLE_FACTOR: float = 2.0
 
+static var _ray_query: PhysicsRayQueryParameters3D = null
+
 
 ## Resolves the current crosshair intent. Always returns a full-shaped dict.
 static func resolve(
@@ -183,8 +185,6 @@ static func _first_ray_hit(
 			var entity: Node3D = raw as Node3D
 			if entity == hero or not is_instance_valid(entity):
 				continue
-			if entity == hero:
-				continue
 			if entity.get("entity_id") != null and int(entity.get("entity_id")) == hero.entity_id:
 				continue
 			if not _is_visible(world, player_id, entity):
@@ -195,7 +195,7 @@ static func _first_ray_hit(
 			if volume.is_empty():
 				continue
 			var t: float = SkirmishHeroRangedRules.ray_volume_distance(
-				ray_origin, ray_dir, volume, MAX_RAY_DISTANCE
+				ray_origin, ray_dir, volume, minf(MAX_RAY_DISTANCE, best_t)
 			)
 			if t >= 0.0 and t < best_t:
 				best_t = t
@@ -221,12 +221,16 @@ static func _physics_ray_t(world: Node, ray_origin: Vector3, ray_dir: Vector3) -
 	var space_state: PhysicsDirectSpaceState3D = world_3d.direct_space_state
 	if space_state == null:
 		return -1.0
-	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
-		ray_origin, ray_origin + ray_dir * MAX_RAY_DISTANCE, CollisionLayers.WORLD
-	)
-	query.collide_with_areas = false
-	query.collide_with_bodies = true
-	var hit: Dictionary = space_state.intersect_ray(query)
+	var ray_end: Vector3 = ray_origin + ray_dir * MAX_RAY_DISTANCE
+	if _ray_query == null:
+		_ray_query = PhysicsRayQueryParameters3D.create(ray_origin, ray_end, CollisionLayers.WORLD)
+	else:
+		_ray_query.from = ray_origin
+		_ray_query.to = ray_end
+		_ray_query.collision_mask = CollisionLayers.WORLD
+	_ray_query.collide_with_areas = false
+	_ray_query.collide_with_bodies = true
+	var hit: Dictionary = space_state.intersect_ray(_ray_query)
 	if hit.is_empty():
 		return -1.0
 	var position: Vector3 = hit.get("position", ray_origin) as Vector3

@@ -17,6 +17,9 @@ extends CanvasLayer
 const MARKER_MATH: Script = preload("res://scripts/presentation/skirmish/behind_building_marker_math.gd")
 const LAYER_INDEX: int = 7
 const REFRESH_INTERVAL: float = 0.05
+const ENTITY_CACHE_INTERVAL: float = 0.1
+const OCCLUDER_CACHE_INTERVAL: float = 0.1
+const REDRAW_INTERVAL: float = 0.1
 const MAX_MARKERS: int = 64
 const SCREEN_MARGIN: float = 18.0
 const OCCLUSION_CENTER_HEIGHT: float = 0.9
@@ -75,6 +78,15 @@ var _occluders: Array[Dictionary] = []
 var _building_height_cache: Dictionary = {}
 var _last_camera: Camera3D = null
 var _last_viewport_size: Vector2 = Vector2.ZERO
+var _entity_cache: Array[Node3D] = []
+var _entity_ids: Dictionary = {}
+var _entity_kinds: Dictionary = {}
+var _entity_cache_elapsed: float = ENTITY_CACHE_INTERVAL
+var _entity_cache_dirty: bool = true
+var _occluder_elapsed: float = OCCLUDER_CACHE_INTERVAL
+var _occluder_dirty: bool = true
+var _redraw_elapsed: float = REDRAW_INTERVAL
+var _last_marks_signature: int = 0
 
 
 func _init() -> void:
@@ -118,14 +130,40 @@ func configure(
 	visual_provider: Callable = Callable()
 ) -> void:
 	_ensure_canvas()
+	_disconnect_world_signals()
 	_world = world if world != null and is_instance_valid(world) else null
 	_camera_provider = camera_provider
 	_visual_provider = visual_provider
 	_player_id = player_id
+	_connect_world_signals()
 	clear_all()
 	set_process(_auto_process)
 	if _canvas != null:
 		_canvas.queue_redraw()
+
+
+func _connect_world_signals() -> void:
+	if _world == null or not is_instance_valid(_world):
+		return
+	var callback: Callable = Callable(self, "_on_world_entities_changed")
+	if _world.has_signal(&"entity_spawned") and not _world.is_connected(&"entity_spawned", callback):
+		_world.connect(&"entity_spawned", callback)
+	if _world.has_signal(&"entity_removed") and not _world.is_connected(&"entity_removed", callback):
+		_world.connect(&"entity_removed", callback)
+
+
+func _disconnect_world_signals() -> void:
+	if _world == null or not is_instance_valid(_world):
+		return
+	var callback: Callable = Callable(self, "_on_world_entities_changed")
+	if _world.has_signal(&"entity_spawned") and _world.is_connected(&"entity_spawned", callback):
+		_world.disconnect(&"entity_spawned", callback)
+	if _world.has_signal(&"entity_removed") and _world.is_connected(&"entity_removed", callback):
+		_world.disconnect(&"entity_removed", callback)
+
+
+func _on_world_entities_changed(_unused: Variant) -> void:
+	_entity_cache_dirty = true
 
 
 func set_camera_provider(camera_provider: Callable) -> void:
@@ -155,6 +193,8 @@ func set_display_enabled(enabled: bool) -> void:
 		_marks.clear()
 		_marked_ids.clear()
 		_occluders.clear()
+		_occluder_dirty = true
+		_last_marks_signature = 0
 		_had_marks = false
 	_update_canvas_visibility()
 	if _canvas != null:
@@ -171,6 +211,15 @@ func clear_all() -> void:
 	_marked_ids.clear()
 	_occluders.clear()
 	_building_height_cache.clear()
+	_entity_cache.clear()
+	_entity_ids.clear()
+	_entity_kinds.clear()
+	_entity_cache_elapsed = ENTITY_CACHE_INTERVAL
+	_entity_cache_dirty = true
+	_occluder_elapsed = OCCLUDER_CACHE_INTERVAL
+	_occluder_dirty = true
+	_redraw_elapsed = REDRAW_INTERVAL
+	_last_marks_signature = 0
 	_had_marks = false
 	_elapsed = 0.0
 	_clock = 0.0
@@ -253,10 +302,11 @@ func is_canvas_visible() -> bool:
 ## Pure presentation step: reads world state, never calls gameplay mutators.
 func advance(delta: float) -> void:
 	_ensure_canvas()
-	_clock += maxf(delta, 0.0)
+	var step: float = maxf(delta, 0.0)
+	_clock += step
+	_redraw_elapsed += step
 	_marks.clear()
 	_marked_ids.clear()
-	_occluders.clear()
 	var camera: Camera3D = _resolve_camera()
 	_last_camera = camera
 	_last_viewport_size = _viewport_size()
@@ -266,7 +316,8 @@ func advance(delta: float) -> void:
 	):
 		_finish_redraw()
 		return
-	_collect_occluders()
+	_refresh_entity_cache(step)
+	_refresh_occluders(step)
 	if not _occluders.is_empty():
 		_collect_marks(camera)
 	_finish_redraw()
@@ -274,21 +325,81 @@ func advance(delta: float) -> void:
 
 func _finish_redraw() -> void:
 	_update_canvas_visibility()
-	if not _marks.is_empty() or _had_marks:
+	var signature: int = _marks_signature()
+	var has_marks: bool = not _marks.is_empty()
+	var marks_changed: bool = signature != _last_marks_signature
+	_last_marks_signature = signature
+	var should_redraw: bool = marks_changed or has_marks != _had_marks
+	if not should_redraw and has_marks and _redraw_elapsed >= REDRAW_INTERVAL:
+		should_redraw = true
+	if should_redraw:
 		_canvas.queue_redraw()
-	_had_marks = not _marks.is_empty()
+		_redraw_elapsed = 0.0
+	elif not has_marks:
+		_redraw_elapsed = 0.0
+	_had_marks = has_marks
+
+
+func _marks_signature() -> int:
+	var sig: int = _marks.size()
+	for mark: MarkerDraw in _marks:
+		sig = (sig * 31 + mark.entity_id) & 0x7fffffff
+		sig = (sig * 31 + int(round(mark.screen_base.x * 16.0))) & 0x7fffffff
+		sig = (sig * 31 + int(round(mark.screen_base.y * 16.0))) & 0x7fffffff
+		sig = (sig * 31 + int(round(mark.height_px * 16.0))) & 0x7fffffff
+		sig = (sig * 31 + int(round(mark.width_px * 16.0))) & 0x7fffffff
+		sig = (sig * 31 + mark.fill_color.to_rgba32()) & 0x7fffffff
+		sig = (sig * 31 + (1 if mark.selected else 0)) & 0x7fffffff
+		sig = (sig * 31 + (1 if mark.is_hero else 0)) & 0x7fffffff
+	return sig
 
 
 # --- Collection --------------------------------------------------------------
 
-func _collect_occluders() -> void:
+func _refresh_entity_cache(step: float) -> void:
+	_entity_cache_elapsed += step
+	if not _entity_cache_dirty and _entity_cache_elapsed < ENTITY_CACHE_INTERVAL:
+		return
+	_entity_cache_elapsed = 0.0
+	_entity_cache_dirty = false
+	_entity_cache.clear()
+	_entity_ids.clear()
+	_entity_kinds.clear()
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_selectables"):
+		_occluder_dirty = true
+		return
+	var raw: Variant = _world.call("get_selectables")
+	if raw is Array:
+		for item: Variant in raw as Array:
+			if item is Node3D and is_instance_valid(item as Node3D):
+				var node: Node3D = item as Node3D
+				_entity_cache.append(node)
+				var key: int = node.get_instance_id()
+				_entity_ids[key] = _entity_id(node)
+				_entity_kinds[key] = _entity_kind(node)
+	_entity_cache.sort_custom(func(a: Node3D, b: Node3D) -> bool:
+		return int(_entity_ids.get(a.get_instance_id(), 0)) < int(_entity_ids.get(b.get_instance_id(), 0))
+	)
+	_occluder_dirty = true
+
+
+func _refresh_occluders(step: float) -> void:
+	_occluder_elapsed += step
+	if not _occluder_dirty and _occluder_elapsed < OCCLUDER_CACHE_INTERVAL:
+		return
+	_occluder_elapsed = 0.0
+	_occluder_dirty = false
+	_occluders.clear()
 	var seen: Dictionary = {}
-	for entity: Node3D in _entities_sorted():
-		if _entity_kind(entity) != &"building":
+	for entity: Node3D in _entity_cache:
+		if not is_instance_valid(entity):
+			continue
+		var key: int = entity.get_instance_id()
+		if StringName(_entity_kinds.get(key, &"")) != &"building":
 			continue
 		if not _entity_alive(entity) or not _entity_visible(entity):
 			continue
-		var entity_id: int = _entity_id(entity)
+		var entity_id: int = int(_entity_ids.get(key, 0))
 		if entity_id <= 0 or seen.has(entity_id):
 			continue
 		seen[entity_id] = true
@@ -308,12 +419,15 @@ func _collect_marks(camera: Camera3D) -> void:
 	var candidates: Array[MarkerDraw] = []
 	var camera_position: Vector3 = camera.global_position
 	var viewport: Vector2 = _last_viewport_size
-	for entity: Node3D in _entities_sorted():
-		if _entity_kind(entity) != &"unit":
+	for entity: Node3D in _entity_cache:
+		if not is_instance_valid(entity):
+			continue
+		var key: int = entity.get_instance_id()
+		if StringName(_entity_kinds.get(key, &"")) != &"unit":
 			continue
 		if not _entity_alive(entity) or not _entity_visible(entity):
 			continue
-		var entity_id: int = _entity_id(entity)
+		var entity_id: int = int(_entity_ids.get(key, 0))
 		if entity_id <= 0 or _marked_ids.has(entity_id):
 			continue
 		var unit_position: Vector3 = _entity_position(entity)
@@ -410,23 +524,6 @@ func _resolve_camera() -> Camera3D:
 		return null
 	var active: Camera3D = viewport.get_camera_3d()
 	return active if active != null and is_instance_valid(active) else null
-
-
-func _entities_sorted() -> Array[Node3D]:
-	var result: Array[Node3D] = []
-	if _world == null or not is_instance_valid(_world):
-		return result
-	if not _world.has_method("get_selectables"):
-		return result
-	var raw: Variant = _world.call("get_selectables")
-	if raw is Array:
-		for item: Variant in raw as Array:
-			if item is Node3D and is_instance_valid(item as Node3D):
-				result.append(item as Node3D)
-	result.sort_custom(func(a: Node3D, b: Node3D) -> bool:
-		return _entity_id(a) < _entity_id(b)
-	)
-	return result
 
 
 func _entity_position(entity: Node3D) -> Vector3:

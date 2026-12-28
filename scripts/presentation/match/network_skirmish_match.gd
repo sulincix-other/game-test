@@ -14,6 +14,7 @@ signal left_match()
 const MENU_SCENE_PATH: String = "res://scenes/menus/main_menu.tscn"
 const NO_ROOM_SUBTITLE: String = "No skirmish room context was handed to the network match scene."
 const HUD_REFRESH_INTERVAL: float = 0.1
+const HUD_POSITION_SYNC_INTERVAL: float = 0.05
 
 @onready var _camera_rig: RtsCameraController = $CameraRig as RtsCameraController
 @onready var _world_picker: WorldPicker = $WorldPicker as WorldPicker
@@ -52,6 +53,7 @@ var _local_ai_takeover: bool = false
 var _rematch_ready: bool = false
 var _first_snapshot_seen: bool = false
 var _refresh_accumulator: float = 0.0
+var _position_sync_accumulator: float = HUD_POSITION_SYNC_INTERVAL
 var _peer_adopted: bool = false
 var _map_build_step: int = 0
 var _chat_context_signature: String = ""
@@ -178,7 +180,10 @@ func _process(delta: float) -> void:
 	if _presenter != null:
 		_presenter.advance(delta)
 	if _hud_world != null and _mirror != null:
-		_hud_world.sync_positions(_mirror, _presenter)
+		_position_sync_accumulator += maxf(delta, 0.0)
+		if _position_sync_accumulator >= HUD_POSITION_SYNC_INTERVAL:
+			_position_sync_accumulator = fmod(_position_sync_accumulator, HUD_POSITION_SYNC_INTERVAL)
+			_hud_world.sync_positions(_mirror, _presenter)
 	if _behind_marker_bridge != null:
 		var markers_hidden: bool = (
 			_match_over or (_menu != null and _menu.is_open())
@@ -471,6 +476,7 @@ func _on_snapshot_accepted(snapshot: Dictionary) -> void:
 		return
 	_presenter.sync_from_mirror()
 	_hud_world.sync_from_mirror()
+	_position_sync_accumulator = HUD_POSITION_SYNC_INTERVAL
 	_input.prune_selection()
 	_hud_world.set_selected_entity_ids(_input.get_selection(), _input.get_livestock_selection())
 	if not _first_snapshot_seen:

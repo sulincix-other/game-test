@@ -1,8 +1,10 @@
-# Wars of Zurna — Next To-Do List (40-category rubric, Rev 76)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 77)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
+> Rev 77 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.62); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 77 note: parallel lag/stutter optimization wave landed across simulation/AI/presentation/HUD/network/map/audio + persisted Low/Medium/High graphics quality preset (#36 94→95); fast bench world_8p 24.61/26.10 avg/P95 PASS; full slow bench not re-run.
 > Rev 76 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.59); full table + evidence in `docs/PROJECT_SCORECARD.md`.
 > Rev 76 note: test suite ruthlessly pruned per user request — 388 headless suites → 11 pure-logic unit suites / 60 tests; integration/scene/UI/multiplayer/visual/fixture tests deleted; fast gate is import → validator → 10 unit suites → hygiene.
 > Rev 75 — version bumped to **1.1.0**; `release.yml` publishes fresh builds to a new `v1.1.0` GitHub Release with dynamic `docs/RELEASE_NOTES_${VERSION}.md` notes. Rev 74 note: fast-check fixture alignment for `building.wooden_bridge` (47 authored buildings / 31 buildable / Outpost 13 unlocks).
@@ -22,7 +24,6 @@
 - [ ] **#9 Army command depth: attack-move, patrol, queue & formations** — score **94** (w3) · gap: server formation-preference replication, worker queued-order handling, formation combat modifiers
 - [ ] **#16 AI tactics, defense & difficulty UX** — score **94** (w3) · gap: AI building spacing gap; command-layer/garrison AI use, all-archetype tactics proof, manual profile playtest
 - [ ] **#25 Lobby, room browser & Quick Match UX** — score **94** (w3) · gap: click-count/reduced-motion audit, screen-reader E2E, live match-to-lobby handoff
-- [ ] **#36 Accessibility & settings** — score **94** (w3) · gap: screen reader, physical mobile text entry verification, 1280 min-text/contrast audit
 - [ ] **#13 Siege, fortifications & wall combat** — score **94** (w2) · gap: manual gate control, unit repair, deeper wall/gate/garrison UX
 - [ ] **#35 Audio, music & cue design** — score **94** (w2) · gap: CC0 sampled audio + crossfade/loop flags/fallback synth 44 tests; human listening pass, network completion audio parity, ambience variety
 - [ ] **#39 Testing, CI & verification discipline** — score **98** (w2) · gap: lean 11-unit-suite core (60 tests) after Rev 76 pruning; no integration/E2E automated coverage; external CI evidence
@@ -30,6 +31,7 @@
 - [ ] **#19 Map navigation, reachability & playability** — score **95** (w2) · gap: verify map owner resource-density/openness/fish-spacing wave
 - [ ] **#24 Reconnect, AI takeover & session lifecycle** — score **95** (w2) · gap: live lobby rematch return, ENet real-scene handoff baseline bug, WAN/long soak, token transport security
 - [ ] **#26 Dedicated server runtime, scalability & hosting ops** — score **95** (w2) · gap: WebSocket wss reverse-proxy guide, server load/8-seat WS soak, remote ops/metrics exporter
+- [ ] **#36 Accessibility & settings** — score **95** (w3) · gap: Low/Medium/High graphics quality preset landed (Rev 77); screen reader, physical mobile text entry verification, 1280 min-text/contrast audit
 - [ ] **#1 Core resource gathering & worker economy** — score **97** (w3) · gap: remaining worker QoL/farm reseed/fish yield feedback; fish visual now 10/10 underwater target
 - [ ] **#12 Hero RPG progression & relic loop** — score **96** (w3) · gap: multi-relic network ownership, AI progression policy, inspect hero density
 - [ ] **#21 Server authority & command validation** — score **96** (w3) · gap: plant_sapling worker arrival/neutral validation; hosted CI/gameplay fuzz parity, authenticated ops model, bridge/server hardening proof
@@ -41,7 +43,7 @@
 - [ ] **#6 Transport & amphibious logistics** — score **97** (w2) · gap: multi-ship mixed fleet UX and AI sea logistics evidence
 - [ ] **#14 Naval combat, transport & water playability** — score **97** (w2) · gap: naval balance loop coverage and AI sea full playability
 - [ ] **#3 Construction placement & fortification building** — score **98** (w3) · gap: manual bridge repair/ownership policy; wall-line UX edge cases
-- [ ] **#37 Runtime, network & map performance** — score **98** (w3) · gap: static model batching 92-building 12,695→3,833 meshes / 7.73ms + icon cache; 8p max tick, cold map prewarm, lazy-grid first query, Web/Android profile
+- [ ] **#37 Runtime, network & map performance** — score **98** (w3) · gap: static model batching 92-building 12,695→3,833 meshes / 7.73ms + icon cache; Rev 77 lag/stutter wave (lists/buffers, AI stagger/cache, presentation throttles, HUD/network/map/audio cuts, graphics presets) fast bench world_8p 24.61/26.10 PASS; residual full slow baseline remeasure, cold map prewarm, Web/Android profile
 - [ ] **#20 World environments, biomes & atmosphere** — score **99** (w2) · gap: fog keeps ocean/pond water visible + minimap ocean layer + hero-cam depth fog; weather/event gameplay+VFX wiring, prop density polish, mounted mesh swap
 - [ ] **#30 VFX, animation & battlefield feedback** — score **98** (w2) · gap: mounted mesh swap/aimed ground-skill polish, hero audio
 - [ ] **#32 Menus, overlays & inspect presentation** — score **98** (w2) · gap: loading screen + settings cleanup; 131 gallery fit; screen reader/virtual keyboard, manual full keyboard/gamepad overlay E2E

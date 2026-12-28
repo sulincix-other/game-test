@@ -20,6 +20,7 @@ var _camera_rig: RtsCameraController = null
 var _mirror: NetworkMatchMirror = null
 var _local_slot: int = 0
 var _map_definition: MapDefinition = null
+var _prepared_cache_key: int = 0
 var _built_signature: String = ""
 var _edge_void: MapEdgeVoid = null
 var _entity_root: Node3D = null
@@ -54,6 +55,7 @@ func configure(map: TestValleyMap, camera_rig: RtsCameraController, mirror: Netw
 		_site_root.name = "NetSites"
 		add_child(_site_root)
 	_map_definition = null
+	_prepared_cache_key = 0
 	clear_views()
 
 
@@ -64,6 +66,7 @@ func adopt_prebuilt_map(prebuilt: TestValleyMap) -> void:
 		return
 	_map = prebuilt
 	_map_definition = prebuilt.get_definition()
+	_prepared_cache_key = prebuilt.get_prepared_cache_key()
 	_built_signature = _room_map_signature()
 	_bind_camera_and_void()
 
@@ -82,6 +85,8 @@ func rebind_map_binding() -> void:
 		return
 	if _map_definition == null:
 		_map_definition = _map.definition
+	if _prepared_cache_key == 0:
+		_prepared_cache_key = _map.get_prepared_cache_key()
 	_bind_camera_and_void()
 
 
@@ -127,7 +132,18 @@ func prepare_map_definition() -> MapDefinition:
 	_map_definition = MapGenerator.generate_for_match(
 		seed_value, size_id, player_count, _map.definition, map_type_id
 	)
+	_prepared_cache_key = MapPreparedCache.key_for(_map_definition) if _map_definition != null else 0
 	return _map_definition
+
+
+## True when a prepared [MapPreparedCache] scene already exists for the current
+## room definition (staged rebuild will restore instead of regenerating meshes).
+func is_room_map_prepared() -> bool:
+	if _map_definition == null:
+		return false
+	if _prepared_cache_key != 0:
+		return MapPreparedCache.has_scene(_prepared_cache_key)
+	return MapPreparedCache.has_scene_for(_map_definition)
 
 
 ## Rebuilds the 3D map from the prepared definition and binds camera/void.
@@ -138,7 +154,8 @@ func rebuild_map_for_room() -> void:
 		prepare_map_definition()
 	if _map_definition == null:
 		return
-	_map.rebuild_for_definition(_map_definition)
+	_map.rebuild_for_definition_with_key(_map_definition, _prepared_cache_key)
+	_prepared_cache_key = _map.get_prepared_cache_key()
 	_built_signature = _room_map_signature()
 	_bind_camera_and_void()
 

@@ -50,10 +50,15 @@ const STING_DUCK_FADE_SECONDS: float = 0.35
 const PAUSE_DUCK_GAIN: float = 0.4
 const PAUSE_DUCK_FADE_SECONDS: float = 0.6
 const RESULT_BED_FADE_SECONDS: float = 0.9
+const STING_PREWARM_ORDER: Array[StringName] = [TRACK_AGE_UP, TRACK_RESEARCH, TRACK_VICTORY, TRACK_DEFEAT]
+
+## Wall-clock budget for incremental background sting-stream warming per advance.
+const PREWARM_FRAME_BUDGET_USEC: int = 2500
 
 static var _stream_cache: Dictionary = {}
 
 var _auto_process: bool = false
+var _prewarm_queue: Array[StringName] = []
 var _mode: int = Mode.SILENT
 var _players: Dictionary = {}
 var _menu_player: AudioStreamPlayer = null
@@ -133,6 +138,11 @@ func start_menu_music() -> void:
 	_bed_gain = 1.0
 	_set_mode(Mode.MENU)
 	_apply_volumes()
+	_enqueue_sting_prewarm()
+	# Warm the upcoming match beds while the menu idles so entering a match
+	# does not pay their OGG load cost on the handoff frame.
+	_enqueue_track_prewarm(TRACK_CALM)
+	_enqueue_track_prewarm(TRACK_COMBAT)
 
 
 ## Starts the synchronized calm + combat match layers (Music bus). The calm
@@ -153,6 +163,7 @@ func start_match_music() -> void:
 	_bed_gain = 1.0
 	_set_mode(Mode.MATCH)
 	_apply_volumes()
+	_enqueue_sting_prewarm()
 
 
 ## Records a combat cue/event: pushes the hold timer back and raises the
@@ -203,6 +214,7 @@ func stop_all() -> void:
 	_combat_hold = 0.0
 	_bed_gain = 1.0
 	_duck_gain = 1.0
+	_prewarm_queue.clear()
 	_set_mode(Mode.SILENT)
 	_apply_volumes()
 
@@ -235,6 +247,7 @@ func advance(delta: float) -> void:
 	if delta <= 0.0 or not is_finite(delta):
 		return
 	_clock += delta
+	_warm_streams_step()
 	if _sting_remaining > 0.0:
 		_sting_remaining = maxf(_sting_remaining - delta, 0.0)
 		if _sting_remaining <= 0.0 and _sting_player != null and is_instance_valid(_sting_player):
@@ -534,6 +547,33 @@ static func clear_stream_cache() -> void:
 	_stream_cache.clear()
 
 
+## True when [param track_id] already has a cached playback stream.
+static func is_stream_cached(track_id: StringName) -> bool:
+	if not TRACK_SPECS.has(track_id):
+		return false
+	var spec: Dictionary = TRACK_SPECS[track_id] as Dictionary
+	return _stream_cache.has(_cache_key(track_id, int(spec.get("seed", 0))))
+
+
+## Eagerly loads/synthesizes [param track_ids] (default: every track) into the
+## process-wide stream cache, using the same sampled/fallback rules as
+## [method get_stream]. Returns the number of tracks newly warmed.
+static func prewarm_streams(track_ids: Array[StringName] = []) -> int:
+	var ids: Array[StringName] = track_ids if not track_ids.is_empty() else get_track_ids()
+	var warmed: int = 0
+	for track_id: StringName in ids:
+		if not TRACK_SPECS.has(track_id):
+			continue
+		var spec: Dictionary = TRACK_SPECS[track_id] as Dictionary
+		var seed_value: int = int(spec.get("seed", 0))
+		var cache_key: String = _cache_key(track_id, seed_value)
+		if _stream_cache.has(cache_key):
+			continue
+		_stream_cache[cache_key] = _build_stream(track_id, spec, seed_value)
+		warmed += 1
+	return warmed
+
+
 ## Cached playback stream for [param track_id] (null when unknown). Prefers
 ## the curated CC0 OGG asset listed in the track spec and falls back to
 ## deterministic in-memory synthesis when the asset is unavailable or sampled
@@ -543,24 +583,54 @@ static func get_stream(track_id: StringName) -> AudioStream:
 		return null
 	var spec: Dictionary = TRACK_SPECS[track_id] as Dictionary
 	var seed_value: int = int(spec.get("seed", 0))
-	var cache_key: String = "%s|%d" % [String(track_id), seed_value]
+	var cache_key: String = _cache_key(track_id, seed_value)
 	if not _stream_cache.has(cache_key):
-		var asset_path: String = str(spec.get("asset_path", "")).strip_edges()
-		if AudioCueCatalog.are_sampled_assets_enabled() and not asset_path.is_empty() and ResourceLoader.exists(asset_path):
-			var loaded: AudioStream = load(asset_path) as AudioStream
-			if loaded != null:
-				var looped: bool = bool(spec.get("loop", false))
-				if loaded is AudioStreamOggVorbis:
-					(loaded as AudioStreamOggVorbis).loop = looped
-				elif loaded is AudioStreamWAV:
-					var wav: AudioStreamWAV = loaded as AudioStreamWAV
-					wav.loop_mode = AudioStreamWAV.LOOP_FORWARD if looped else AudioStreamWAV.LOOP_DISABLED
-					wav.loop_begin = 0
-					wav.loop_end = (wav.data.size() / ProceduralAudioSynth.BYTES_PER_SAMPLE) if looped else 0
-				_stream_cache[cache_key] = loaded
-				return loaded
-		_stream_cache[cache_key] = synthesize_track(track_id, seed_value)
+		_stream_cache[cache_key] = _build_stream(track_id, spec, seed_value)
 	return _stream_cache[cache_key] as AudioStream
+
+
+static func _cache_key(track_id: StringName, seed_value: int) -> String:
+	return "%s|%d" % [String(track_id), seed_value]
+
+
+static func _build_stream(track_id: StringName, spec: Dictionary, seed_value: int) -> AudioStream:
+	var asset_path: String = str(spec.get("asset_path", "")).strip_edges()
+	if AudioCueCatalog.are_sampled_assets_enabled() and not asset_path.is_empty() and ResourceLoader.exists(asset_path):
+		var loaded: AudioStream = load(asset_path) as AudioStream
+		if loaded != null:
+			var looped: bool = bool(spec.get("loop", false))
+			if loaded is AudioStreamOggVorbis:
+				(loaded as AudioStreamOggVorbis).loop = looped
+			elif loaded is AudioStreamWAV:
+				var wav: AudioStreamWAV = loaded as AudioStreamWAV
+				wav.loop_mode = AudioStreamWAV.LOOP_FORWARD if looped else AudioStreamWAV.LOOP_DISABLED
+				wav.loop_begin = 0
+				wav.loop_end = (wav.data.size() / ProceduralAudioSynth.BYTES_PER_SAMPLE) if looped else 0
+			return loaded
+	return synthesize_track(track_id, seed_value)
+
+
+func _enqueue_sting_prewarm() -> void:
+	for track_id: StringName in STING_PREWARM_ORDER:
+		_enqueue_track_prewarm(track_id)
+
+
+func _enqueue_track_prewarm(track_id: StringName) -> void:
+	if not is_stream_cached(track_id) and not _prewarm_queue.has(track_id):
+		_prewarm_queue.append(track_id)
+
+
+func _warm_streams_step() -> void:
+	if _prewarm_queue.is_empty():
+		return
+	var start_usec: int = Time.get_ticks_usec()
+	while not _prewarm_queue.is_empty() and Time.get_ticks_usec() - start_usec < PREWARM_FRAME_BUDGET_USEC:
+		var track_id: StringName = _prewarm_queue.pop_front()
+		if is_stream_cached(track_id) or not TRACK_SPECS.has(track_id):
+			continue
+		var spec: Dictionary = TRACK_SPECS[track_id] as Dictionary
+		var seed_value: int = int(spec.get("seed", 0))
+		_stream_cache[_cache_key(track_id, seed_value)] = _build_stream(track_id, spec, seed_value)
 
 
 ## Renders the raw pre-finalize float buffer for [param track_id] (finite-sample

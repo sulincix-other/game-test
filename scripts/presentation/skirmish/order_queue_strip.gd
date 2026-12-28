@@ -26,6 +26,8 @@ var _overflow_label: Label = null
 var _chips: Array[Button] = []
 var _cancel_button: Button = null
 var _clear_button: Button = null
+var _render_signature: String = ""
+var _has_rendered: bool = false
 
 
 ## Human-readable chip label for one canonical order dict, e.g.
@@ -156,29 +158,58 @@ func get_chip_button(index: int) -> Button:
 	return _chips[index]
 
 
+func _state_signature() -> String:
+	var parts: Array[String] = [_unit_label]
+	for entry: Dictionary in _entries:
+		parts.append(describe_order(entry))
+	return "|".join(parts)
+
+
 func _refresh() -> void:
-	visible = not _entries.is_empty()
-	if not visible:
+	var signature: String = _state_signature()
+	if _has_rendered and signature == _render_signature:
+		return
+	_has_rendered = true
+	_render_signature = signature
+	var next_visible: bool = not _entries.is_empty()
+	if visible != next_visible:
+		visible = next_visible
+	if not next_visible:
 		_clear_chips()
 		return
 	var title: String = "Queue"
 	if not _unit_label.is_empty():
 		title = "Queue · %s" % _unit_label
-	_title.text = title
-	_clear_chips()
+	if _title.text != title:
+		_title.text = title
 	var shown: int = mini(_entries.size(), MAX_VISIBLE_CHIPS)
-	for index: int in range(shown):
+	while _chips.size() > shown:
+		var removed: Button = _chips.pop_back()
+		if is_instance_valid(removed):
+			if removed.get_parent() != null:
+				removed.get_parent().remove_child(removed)
+			removed.queue_free()
+	while _chips.size() < shown:
+		var index: int = _chips.size()
 		var chip := Button.new()
 		chip.name = "QueueChip%d" % index
-		chip.text = "%d %s" % [index + 1, describe_order(_entries[index])]
-		chip.tooltip_text = "Click to cancel queued order %d" % (index + 1)
 		chip.focus_mode = Control.FOCUS_NONE
 		chip.mouse_filter = Control.MOUSE_FILTER_STOP
 		chip.add_theme_font_size_override("font_size", 11)
 		chip.pressed.connect(_on_chip_pressed.bind(index))
 		_chips_row.add_child(chip)
 		_chips.append(chip)
-	_overflow_label.text = "+%d more" % (_entries.size() - shown) if _entries.size() > shown else ""
+	for index: int in range(shown):
+		var chip: Button = _chips[index]
+		var text: String = "%d %s" % [index + 1, describe_order(_entries[index])]
+		if chip.text != text:
+			chip.text = text
+		var tooltip: String = "Click to cancel queued order %d" % (index + 1)
+		if chip.tooltip_text != tooltip:
+			chip.tooltip_text = tooltip
+	var overflow_text: String = "+%d more" % (_entries.size() - shown) if _entries.size() > shown else ""
+	if _overflow_label.text != overflow_text:
+		_overflow_label.text = overflow_text
 	_overflow_label.visible = _entries.size() > shown
 	_cancel_button.disabled = false
 	_clear_button.disabled = false

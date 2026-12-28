@@ -21,6 +21,7 @@ const KIND_ANIMAL: StringName = &"animal"
 const SHEEP_WALK_SPEED_RATIO: float = 0.55
 const COOLDOWN_JUMP_EPSILON: float = 0.0001
 const HEALTH_DROP_EPSILON: float = 0.0001
+const RECONCILE_INTERVAL: float = 0.2
 
 
 class TrackedEntity:
@@ -66,6 +67,9 @@ var _world_connections: Array = []   # [Signal, Callable]
 var _auto_process: bool = true
 var _visibility_provider: Callable = Callable()
 var _ambient_animator: BuildingAmbientAnimator = null
+var _reconcile_elapsed: float = RECONCILE_INTERVAL
+var _candidate_scratch: Array = []
+var _seen_scratch: Dictionary = {}
 
 
 func _ready() -> void:
@@ -173,6 +177,8 @@ func detach_all() -> void:
 				sig.disconnect(callback)
 	_world_connections.clear()
 	_world = null
+	_reconcile_elapsed = RECONCILE_INTERVAL
+	_candidate_scratch.clear()
 
 
 func _connect_world_signal(signal_name: StringName, callback: Callable) -> void:
@@ -360,7 +366,8 @@ func refresh_from_world() -> void:
 	var selectables: Variant = _world.call("get_selectables")
 	if not (selectables is Array):
 		return
-	var seen: Dictionary = {}
+	var seen: Dictionary = _seen_scratch
+	seen.clear()
 	for candidate: Variant in selectables as Array:
 		if not (candidate is Node3D) or not is_instance_valid(candidate as Node3D):
 			continue
@@ -373,15 +380,16 @@ func refresh_from_world() -> void:
 	for entity_id: int in _tracked.keys():
 		if not seen.has(entity_id):
 			_retire(entity_id)
-	_refresh_animals(selectables as Array)
-	var wild_candidates: Array = (selectables as Array).duplicate()
+	var nodes_list: Array = []
 	if _world.has_method("get_resource_nodes"):
 		var nodes_value: Variant = _world.call("get_resource_nodes")
 		if nodes_value is Array:
-			_discover_animals(nodes_value as Array)
-			wild_candidates.append_array(nodes_value as Array)
-			_get_fish_tracker().refresh(nodes_value as Array)
-	_get_wild_tracker().refresh(wild_candidates)
+			nodes_list = nodes_value as Array
+			_get_fish_tracker().refresh(nodes_list)
+	_candidate_scratch.assign(selectables as Array)
+	_candidate_scratch.append_array(nodes_list)
+	_refresh_animals(_candidate_scratch)
+	_get_wild_tracker().refresh(_candidate_scratch)
 
 
 func _drop_all_records() -> void:
@@ -471,14 +479,16 @@ func _ensure_tracked(entity: Node3D) -> void:
 
 # --- Deterministic tick -------------------------------------------------------
 
-## Advances every tracked animator by [param delta] after reading gameplay state
-## and applying presentation pulses. Order per tick: reconcile with world ->
-## per entity: validity/death -> mode mapping -> health-drop hit recoil (units
-## only, buildings never recoil) -> attack cooldown-jump pulse ->
-## animator.advance(delta).
+## Advances every tracked animator by [param delta]. World reconciliation is
+## throttled to RECONCILE_INTERVAL (immediate first pass); order per tick:
+## validity/death -> mode mapping -> health-drop hit recoil (units only) ->
+## attack cooldown-jump pulse -> animator.advance(delta).
 func advance(delta: float) -> void:
 	var step: float = maxf(delta, 0.0)
-	refresh_from_world()
+	_reconcile_elapsed += step
+	if _reconcile_elapsed >= RECONCILE_INTERVAL:
+		_reconcile_elapsed = 0.0
+		refresh_from_world()
 	for entity_id: int in _tracked.keys():
 		var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
 		if record == null:

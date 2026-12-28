@@ -23,6 +23,7 @@ const ALPHA_BUILDING: float = 0.55
 const ALPHA_TREE: float = 0.85
 const ALPHA_BROADLEAF: float = 0.6
 const REFRESH_INTERVAL: float = 0.3
+const STATIC_REFRESH_INTERVAL: float = 0.5
 const DEFAULT_SHADOW_COLOR: Color = Color(0.04, 0.06, 0.12)
 
 var _world: Node3D = null
@@ -30,14 +31,18 @@ var _map: Node3D = null
 var _definition: MapDefinition = null
 var _mmi: MultiMeshInstance3D = null
 var _material: ShaderMaterial = null
-var _static_items: Array[Dictionary] = []
 var _map_items: Array[Dictionary] = []
+var _building_items: Array[Dictionary] = []
+var _tree_items: Array[Dictionary] = []
+var _tree_order: Array[int] = []
+var _tree_item_cache: Dictionary = {}
 var _units: Array[Dictionary] = []
 var _active_players: Array[int] = [1, 2]
 var _static_count: int = 0
-var _static_signature: int = -1
-var _last_unit_count: int = -1
+var _building_signature: int = -1
+var _tree_signature: int = -1
 var _refresh_elapsed: float = 0.0
+var _static_elapsed: float = 0.0
 
 
 func configure(world: Node3D, map: Node3D) -> void:
@@ -47,8 +52,18 @@ func configure(world: Node3D, map: Node3D) -> void:
 	_active_players = _read_active_players()
 	_ensure_multimesh()
 	_map_items.clear()
+	_building_items.clear()
+	_tree_items.clear()
+	_tree_order.clear()
+	_tree_item_cache.clear()
+	_building_signature = -1
+	_tree_signature = -1
+	_static_count = 0
+	_refresh_elapsed = 0.0
+	_static_elapsed = 0.0
+	_units.clear()
+	_mmi.multimesh.visible_instance_count = 0
 	_scan_map_trees()
-	_static_signature = -1
 	_refresh_all()
 
 
@@ -68,7 +83,7 @@ func get_tracked_unit_count() -> int:
 
 
 func get_static_shadow_count() -> int:
-	return _static_items.size()
+	return mini(_static_total_count(), MAX_INSTANCES)
 
 
 func _read_active_players() -> Array[int]:
@@ -114,15 +129,21 @@ func _process(delta: float) -> void:
 	if _world == null or not is_instance_valid(_world) or _mmi == null:
 		return
 	_refresh_elapsed += delta
-	if _refresh_elapsed >= REFRESH_INTERVAL:
+	_static_elapsed += delta
+	var units_due: bool = _refresh_elapsed >= REFRESH_INTERVAL
+	var static_due: bool = _static_elapsed >= STATIC_REFRESH_INTERVAL
+	if not units_due and not static_due:
+		return
+	var static_start: int = -1
+	if static_due:
+		_static_elapsed = 0.0
+		static_start = _rebuild_static_if_needed()
+	if units_due:
 		_refresh_elapsed = 0.0
-		var rebuilt: bool = _rebuild_static_if_needed()
 		_refresh_units()
-		if not rebuilt and _units.size() == _last_unit_count:
-			_write_units()
-			return
-		_write_static()
-	_write_units()
+	var static_before: int = _static_count
+	_sync_static_write(static_start)
+	if units_due or _static_count != static_before: _write_units()
 
 
 func _refresh_all() -> void:
@@ -130,53 +151,88 @@ func _refresh_all() -> void:
 		return
 	_rebuild_static_if_needed()
 	_refresh_units()
-	_write_static()
+	_sync_static_write(0)
 	_write_units()
 
 
-func _static_signature_now() -> int:
-	var sig: int = 0
+func _static_total_count() -> int:
+	return _map_items.size() + _building_items.size() + _tree_items.size()
+
+
+## Collects world buildings/trees once per static check (0.5 s cadence), reuses
+## cached tree items and returns the first static slot that must be rewritten
+## (-1 when the static set is unchanged).
+func _rebuild_static_if_needed() -> int:
+	var buildings: Array[Node3D] = []
+	var building_sig: int = 17
 	for player_id: int in _active_players:
-		var buildings: Array = _world.call("get_buildings", player_id) as Array
-		sig += buildings.size() * 31
-	var trees: Array = _world.call("get_tree_nodes") as Array
-	sig += trees.size() * 7
-	return sig
+		var raw_buildings: Variant = _world.call("get_buildings", player_id)
+		if raw_buildings is Array:
+			for entry: Variant in raw_buildings as Array:
+				if not (entry is Node3D) or not is_instance_valid(entry as Node3D):
+					continue
+				var node: Node3D = entry as Node3D
+				buildings.append(node)
+				building_sig = building_sig * 31 + int(node.get_instance_id())
+	var trees: Array[Node3D] = []
+	var tree_sig: int = 19
+	var raw_trees: Variant = _world.call("get_tree_nodes")
+	if raw_trees is Array:
+		for entry: Variant in raw_trees as Array:
+			if not is_instance_valid(entry):
+				continue
+			var tree: Node3D = entry as Node3D
+			if tree == null:
+				continue
+			trees.append(tree)
+			tree_sig = tree_sig * 31 + int(tree.get_instance_id())
+	var start: int = -1
+	if building_sig != _building_signature:
+		_building_signature = building_sig
+		_building_items.clear()
+		for node: Node3D in buildings:
+			_append_building(node)
+		start = _map_items.size()
+	if tree_sig != _tree_signature:
+		_tree_signature = tree_sig
+		var first_diff: int = _rebuild_tree_items(trees)
+		var tree_start: int = _map_items.size() + _building_items.size() + first_diff
+		start = tree_start if start < 0 else mini(start, tree_start)
+	return start
 
 
-func _rebuild_static_if_needed() -> bool:
-	var sig: int = _static_signature_now()
-	if sig == _static_signature:
-		return false
-	_static_signature = sig
-	_static_items.clear()
-	for item: Dictionary in _map_items:
-		if _static_items.size() >= MAX_INSTANCES:
-			break
-		_static_items.append(item)
-	for player_id: int in _active_players:
-		var buildings: Array = _world.call("get_buildings", player_id) as Array
-		for entry: Variant in buildings:
-			_append_building(entry)
-	var trees: Array = _world.call("get_tree_nodes") as Array
-	for entry: Variant in trees:
-		if not is_instance_valid(entry):
+func _rebuild_tree_items(trees: Array[Node3D]) -> int:
+	_tree_items.clear()
+	var seen: Dictionary = {}
+	var new_order: Array[int] = []
+	var first_diff: int = _tree_order.size()
+	for tree: Node3D in trees:
+		var iid: int = int(tree.get_instance_id())
+		var index: int = new_order.size()
+		new_order.append(iid)
+		if index < first_diff and (index >= _tree_order.size() or _tree_order[index] != iid):
+			first_diff = index
+		seen[iid] = true
+		var cached: Variant = _tree_item_cache.get(iid)
+		if cached is Dictionary:
+			_tree_items.append(cached as Dictionary)
 			continue
-		var tree: Node3D = entry as Node3D
-		if tree == null:
-			continue
-		_append_item(tree.global_position, TREE_RADIUS, TREE_RADIUS, ALPHA_TREE, true)
-	return true
+		var item: Dictionary = _make_item(tree.global_position, TREE_RADIUS, TREE_RADIUS, ALPHA_TREE)
+		_tree_item_cache[iid] = item
+		_tree_items.append(item)
+	_tree_order = new_order
+	if _tree_item_cache.size() > seen.size():
+		for raw_id: Variant in _tree_item_cache.keys():
+			if not seen.has(raw_id):
+				_tree_item_cache.erase(raw_id)
+	return mini(first_diff, new_order.size())
 
 
-func _append_building(entry: Variant) -> void:
-	if not is_instance_valid(entry):
-		return
-	var node: Node3D = entry as Node3D
+func _append_building(node: Node3D) -> void:
 	if node == null:
 		return
 	var radius: float = BUILDING_RADIUS_MIN
-	var def: Variant = entry.call("get_definition") if entry.has_method("get_definition") else null
+	var def: Variant = node.call("get_definition") if node.has_method("get_definition") else null
 	if def != null:
 		var footprint: Variant = def.get("footprint")
 		if footprint is Vector2:
@@ -184,7 +240,7 @@ func _append_building(entry: Variant) -> void:
 			radius = clampf(maxf(size.x, size.y) * BUILDING_RADIUS_RATIO, BUILDING_RADIUS_MIN, BUILDING_RADIUS_MAX)
 		if String(def.get("building_id")) == "building.campfire":
 			radius = 1.3
-	_append_item(node.global_position, radius, radius, ALPHA_BUILDING, true)
+	_building_items.append(_make_item(node.global_position, radius, radius, ALPHA_BUILDING))
 
 
 func _scan_map_trees() -> void:
@@ -205,12 +261,6 @@ func _scan_map_trees() -> void:
 				_map_items.append(_make_item(node_3d.global_position, BROADLEAF_RADIUS, BROADLEAF_RADIUS, ALPHA_BROADLEAF))
 			elif node_name.begins_with("Sapling_"):
 				_map_items.append(_make_item(node_3d.global_position, SAPLING_RADIUS, SAPLING_RADIUS, ALPHA_TREE))
-
-
-func _append_item(world_pos: Vector3, radius_x: float, radius_z: float, alpha: float, _snap_to_ground: bool) -> void:
-	if _static_items.size() >= MAX_INSTANCES:
-		return
-	_static_items.append(_make_item(world_pos, radius_x, radius_z, alpha))
 
 
 func _make_item(world_pos: Vector3, radius_x: float, radius_z: float, alpha: float) -> Dictionary:
@@ -248,13 +298,31 @@ func _unit_radius(entry: Variant) -> float:
 	return UNIT_RADIUS
 
 
-func _write_static() -> void:
+func _sync_static_write(static_start: int) -> void:
 	var multimesh: MultiMesh = _mmi.multimesh
-	_static_count = mini(_static_items.size(), MAX_INSTANCES - _units.size())
-	for index: int in range(_static_count):
-		var item: Dictionary = _static_items[index] as Dictionary
-		multimesh.set_instance_transform(index, _blob_transform(item["pos"] as Vector3, float(item["rx"]), float(item["rz"])))
-		multimesh.set_instance_color(index, Color(1.0, 1.0, 1.0, float(item["alpha"])))
+	var new_count: int = mini(_static_total_count(), maxi(MAX_INSTANCES - _units.size(), 0))
+	var start: int = -1
+	if static_start >= 0:
+		start = mini(static_start, new_count)
+		if new_count > _static_count:
+			start = mini(start, _static_count)
+	elif new_count > _static_count:
+		start = _static_count
+	if start >= 0:
+		for index: int in range(start, new_count):
+			var item: Dictionary = _static_item_at(index)
+			multimesh.set_instance_transform(index, _blob_transform(item["pos"] as Vector3, float(item["rx"]), float(item["rz"])))
+			multimesh.set_instance_color(index, Color(1.0, 1.0, 1.0, float(item["alpha"])))
+	_static_count = new_count
+
+
+func _static_item_at(index: int) -> Dictionary:
+	if index < _map_items.size():
+		return _map_items[index]
+	index -= _map_items.size()
+	if index < _building_items.size():
+		return _building_items[index]
+	return _tree_items[index - _building_items.size()]
 
 
 func _write_units() -> void:
@@ -276,7 +344,6 @@ func _write_units() -> void:
 		multimesh.set_instance_transform(slot, _blob_transform(grounded, radius, radius))
 		multimesh.set_instance_color(slot, Color(1.0, 1.0, 1.0, ALPHA_UNIT))
 		count += 1
-	_last_unit_count = count
 	multimesh.visible_instance_count = _static_count + count
 
 

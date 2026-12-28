@@ -73,6 +73,9 @@ const MAX_SANE_HERO_SPEED: float = 25.0
 ## of them; the nearby list refreshes at 4 Hz instead of every frame.
 const OCCLUDER_REFRESH_INTERVAL: float = 0.25
 const OCCLUDER_RANGE: float = 18.0
+const OCCLUDER_CELL_SIZE: float = 8.0
+const RESOURCE_CACHE_INTERVAL: float = 0.75
+const RAYCAST_FRAME_STRIDE: int = 2
 const OCCLUDER_RADIUS_SCALE: float = 0.9
 ## Extra gap kept between the lens and any foliage cylinder so a canopy does
 ## not fill half the frame from 1 m away (GTA-style camera keeps clear space).
@@ -131,6 +134,18 @@ var _occluder_extent_cache: Dictionary = {}   # int visual root id -> Vector3(ra
 var _occluder_elapsed: float = 0.0
 var _occluder_anchor: Vector2 = Vector2(INF, INF)
 var _occlusion_lift: float = 0.0
+var _occluder_parts_cache: Dictionary = {}
+var _static_cells: Dictionary = {}
+var _static_cells_map: Node3D = null
+var _static_cells_built: bool = false
+var _resource_cells: Dictionary = {}
+var _resource_cells_world: Node = null
+var _resource_cache_elapsed: float = RESOURCE_CACHE_INTERVAL
+var _raycast_physics_frame: int = -1
+var _cached_base_ratio: float = 1.0
+var _cached_final_ratio: float = 1.0
+var _cached_lift: float = 0.0
+var _last_occlusion_pivot: Vector3 = Vector3(INF, INF, INF)
 var _cutout_parts: Dictionary = {}   # int occluder key -> Array[Node3D] parts hidden by the hero camera
 var _ranged_aiming: bool = false
 var _ranged_service: HeroRangedAttackService = null
@@ -138,7 +153,6 @@ var _ranged_aim_info: Dictionary = {}
 
 func _ready() -> void:
 	_ensure_camera()
-
 
 ## Binds the controller to the live world, ground map and RTS camera rig.
 func configure(
@@ -152,10 +166,11 @@ func configure(
 	_rts_rig = rts_rig
 	_local_player_id = local_player_id
 	_rts_camera = _rts_rig.get_camera() if _rts_rig != null else null
+	_static_cells_built = false
+	_resource_cells_world = null
 	_ensure_camera()
 	if _camera != null and not _active:
 		_camera.current = false
-
 
 ## Enables or disables hero-mode input (used while menus pause the match).
 ## Disabling while active leaves hero mode and restores the RTS camera.
@@ -169,11 +184,9 @@ func set_controls_enabled(enabled: bool) -> void:
 	else:
 		_set_mouse_captured(_active)
 
-
 ## True while the third-person hero camera owns the view.
 func is_hero_mode_active() -> bool:
 	return _active
-
 
 ## Hero camera (valid after [method configure]); used by visibility culling.
 func get_camera() -> Camera3D:
@@ -183,28 +196,22 @@ func get_camera() -> Camera3D:
 func get_yaw_radians() -> float:
 	return _yaw
 
-
 func get_pitch_radians() -> float:
 	return _pitch
 
-
 func get_zoom_distance() -> float:
 	return _distance
-
 
 ## Maximum visible distance from the hero camera lens (metres).
 func get_view_distance() -> float:
 	return HERO_VIEW_DISTANCE
 
-
 func is_sprinting_moving() -> bool:
 	return _active and _sprinting_moving
-
 
 ## Hero entity currently under the aim cone (0 when none is in reach).
 func get_aim_target() -> int:
 	return _current_aim_target
-
 
 ## True while RMB ranged aiming is held in hero mode.
 func is_ranged_aiming() -> bool:
@@ -229,14 +236,12 @@ func is_ranged_aim_clamped() -> bool:
 func is_ranged_aim_valid() -> bool:
 	return bool(_ranged_aim_info.get("valid", false))
 
-
 ## Toggles hero mode; returns the new active state.
 func toggle_hero_mode() -> bool:
 	if _active:
 		exit_hero_mode(&"toggle")
 		return false
 	return enter_hero_mode()
-
 
 ## Switches to the third-person hero camera when the local hero is alive.
 func enter_hero_mode() -> bool:
@@ -264,6 +269,7 @@ func enter_hero_mode() -> bool:
 	_occluder_elapsed = OCCLUDER_REFRESH_INTERVAL
 	_occluder_anchor = Vector2(INF, INF)
 	_occlusion_lift = 0.0
+	_raycast_physics_frame = -1
 	_restore_cutouts()
 	_refresh_camera_occluders(hero.global_position)
 	_sprinting_moving = false
@@ -278,7 +284,6 @@ func enter_hero_mode() -> bool:
 	_set_mouse_captured(true)
 	hero_mode_changed.emit(true)
 	return true
-
 
 ## Returns to the RTS camera focused on the hero's ground position.
 func exit_hero_mode(reason: StringName = &"") -> void:
@@ -307,7 +312,6 @@ func exit_hero_mode(reason: StringName = &"") -> void:
 		feedback.emit("Returned to RTS view.", false)
 	hero_mode_changed.emit(false)
 
-
 ## Applies a relative mouse-look delta (pixels) to the hero camera.
 func apply_look_delta(relative: Vector2) -> void:
 	if not _active or not _controls_enabled:
@@ -316,7 +320,6 @@ func apply_look_delta(relative: Vector2) -> void:
 		return
 	_yaw = wrapf(_yaw - relative.x * MOUSE_SENSITIVITY, -PI, PI)
 	_pitch = clampf(_pitch - relative.y * MOUSE_SENSITIVITY * LOOK_SENSITIVITY_Y_SCALE, MIN_PITCH, MAX_PITCH)
-
 
 ## Orders the hero to strike the best hostile in reach along the camera aim.
 ## Returns the target entity id that was ordered (0 when nothing was in reach).
@@ -344,7 +347,6 @@ func perform_attack() -> int:
 	attack_performed.emit(target_id)
 	return target_id
 
-
 ## Starts/stops ranged aiming (RMB hold). Only activates while hero mode owns
 ## input; deactivating is always allowed so mode exit clears it cleanly.
 func set_ranged_aiming(active: bool) -> void:
@@ -362,7 +364,6 @@ func set_ranged_aiming(active: bool) -> void:
 	elif _active and _controls_enabled:
 		_refresh_ranged_aim(_get_hero_unit())
 	ranged_aim_changed.emit(active)
-
 
 ## Requests one aimed ranged shot along the camera's horizontal forward.
 ## The world/service owns target pick, cooldown and damage; this method only
@@ -393,7 +394,6 @@ func perform_ranged_attack() -> Dictionary:
 	attack_performed.emit(int(result.get("target_entity_id", 0)))
 	return result
 
-
 func _handle_ranged_failure(result: Dictionary) -> void:
 	var reason: StringName = StringName(result.get("reason", &""))
 	match reason:
@@ -411,7 +411,6 @@ func _handle_ranged_failure(result: Dictionary) -> void:
 		_:
 			feedback.emit("Cannot shoot right now.", true)
 
-
 func _connect_ranged_service() -> void:
 	_disconnect_ranged_service()
 	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_hero_ranged_service"):
@@ -424,19 +423,16 @@ func _connect_ranged_service() -> void:
 		service.shot_resolved.connect(_on_ranged_shot_resolved)
 	_ranged_service = service
 
-
 func _disconnect_ranged_service() -> void:
 	if _ranged_service != null and is_instance_valid(_ranged_service):
 		if _ranged_service.shot_resolved.is_connected(_on_ranged_shot_resolved):
 			_ranged_service.shot_resolved.disconnect(_on_ranged_shot_resolved)
 	_ranged_service = null
 
-
 func _on_ranged_shot_resolved(shot: Dictionary) -> void:
 	if int(shot.get("owner_player_id", 0)) != _local_player_id:
 		return
 	ranged_shot_resolved.emit(shot)
-
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not _controls_enabled:
@@ -520,10 +516,10 @@ func _physics_process(delta: float) -> void:
 			_aim_scan_elapsed = 0.0
 			_scan_aim_target(hero)
 	_occluder_elapsed += delta
+	_resource_cache_elapsed += delta
 	var hero_xz := Vector2(hero.global_position.x, hero.global_position.z)
 	if _occluder_elapsed >= OCCLUDER_REFRESH_INTERVAL or _occluder_anchor.distance_to(hero_xz) > OCCLUDER_MOVE_EPSILON:
 		_refresh_camera_occluders(hero.global_position)
-
 
 func _process(delta: float) -> void:
 	if not _active or not _controls_enabled:
@@ -539,18 +535,15 @@ func _process(delta: float) -> void:
 	if _ranged_aiming:
 		_refresh_ranged_aim(hero)
 
-
 func _refresh_ranged_aim(hero: SkirmishUnitEntity) -> void:
 	var definition: HeroDefinition = null
 	if _world != null and is_instance_valid(_world) and _world.has_method("get_player_hero_definition"):
 		definition = _world.call("get_player_hero_definition", _local_player_id) as HeroDefinition
 	_ranged_aim_info = HeroRangedAimSolver.resolve(_world, _map, _camera, hero, definition, _local_player_id)
 
-
 ## Skill ability ids (keys 1..4) in hero-HUD slot order; [] without a hero.
 func get_hero_skill_ability_ids() -> Array[StringName]:
 	return HeroSkillInput.get_ability_ids(_world, _local_player_id, _get_hero_unit())
-
 
 ## Requests the hero skill bound to [param slot] (0..3 = keys 1..4) in hero mode.
 func request_skill_by_slot(slot: int) -> Dictionary:
@@ -564,11 +557,9 @@ func request_skill_by_slot(slot: int) -> Dictionary:
 		feedback.emit(HeroSkillInput.failure_message(StringName(result.get("reason", &"")), float(result.get("cooldown_remaining", 0.0))), true)
 	return result
 
-
 func _handle_hero_lost() -> void:
 	exit_hero_mode(&"hero_lost")
 	feedback.emit("Your hero has fallen.", true)
-
 
 func _scan_aim_target(hero: SkirmishUnitEntity) -> void:
 	var target_id: int = 0
@@ -578,19 +569,16 @@ func _scan_aim_target(hero: SkirmishUnitEntity) -> void:
 		_current_aim_target = target_id
 		aim_target_changed.emit(target_id)
 
-
 func _snap_hero_tracking(hero: SkirmishUnitEntity) -> void:
 	var pos: Vector3 = hero.global_position
 	_physics_prev_pos = pos
 	_physics_curr_pos = pos
 	_last_rendered_pos = pos
 
-
 ## Hero position interpolated between physics ticks so the camera never steps.
 func _interpolated_hero_position() -> Vector3:
 	var fraction: float = clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
 	return _physics_prev_pos.lerp(_physics_curr_pos, fraction)
-
 
 func _update_camera_transform(hero: SkirmishUnitEntity, delta: float) -> void:
 	if hero == null or not is_instance_valid(hero) or _camera == null:
@@ -629,8 +617,21 @@ func _update_camera_transform(hero: SkirmishUnitEntity, delta: float) -> void:
 	var right: Vector3 = Vector3(cos(_yaw), 0.0, -sin(_yaw))
 	var base_target: Vector3 = _camera_target_for_pitch(base_pitch, boom, forward, right, shoulder)
 	var base_full: float = maxf(_pivot.distance_to(base_target), 0.001)
-	var base_allowed: float = _resolve_boom_distance(_pivot, base_target, base_full)
-	var lift_target: float = _choose_occlusion_lift(base_pitch, boom, forward, right, shoulder, base_full, base_allowed)
+	var physics_frame: int = Engine.get_physics_frames()
+	var can_solve: bool = delta <= 0.0 or _raycast_physics_frame < 0 or physics_frame - _raycast_physics_frame >= RAYCAST_FRAME_STRIDE
+	can_solve = can_solve or _pivot.distance_to(_last_occlusion_pivot) > 1.0
+	var base_allowed: float
+	var lift_target: float
+	if can_solve:
+		_raycast_physics_frame = physics_frame
+		_last_occlusion_pivot = _pivot
+		base_allowed = _resolve_boom_distance(_pivot, base_target, base_full)
+		_cached_base_ratio = clampf(base_allowed / base_full, 0.0, 1.0)
+		lift_target = _choose_occlusion_lift(base_pitch, boom, forward, right, shoulder, base_full, base_allowed)
+		_cached_lift = lift_target
+	else:
+		base_allowed = clampf(base_full * _cached_base_ratio, MIN_COLLISION_DISTANCE, base_full)
+		lift_target = _cached_lift
 	if delta <= 0.0:
 		_occlusion_lift = lift_target
 	elif lift_target > _occlusion_lift:
@@ -643,7 +644,12 @@ func _update_camera_transform(hero: SkirmishUnitEntity, delta: float) -> void:
 	var look_direction := Vector3(forward.x * cos(pitch), sin(pitch), forward.z * cos(pitch))
 	var desired: Vector3 = _camera_target_for_pitch(pitch, boom, forward, right, shoulder)
 	var full_length: float = maxf(_pivot.distance_to(desired), 0.001)
-	var allowed: float = _resolve_boom_distance(_pivot, desired, full_length)
+	var allowed: float
+	if can_solve:
+		allowed = _resolve_boom_distance(_pivot, desired, full_length)
+		_cached_final_ratio = clampf(allowed / full_length, 0.0, 1.0)
+	else:
+		allowed = clampf(full_length * _cached_final_ratio, MIN_COLLISION_DISTANCE, full_length)
 	if delta <= 0.0:
 		_current_distance = allowed
 	elif allowed < _current_distance:
@@ -671,7 +677,6 @@ func _update_camera_transform(hero: SkirmishUnitEntity, delta: float) -> void:
 		_camera.look_at(aim, Vector3.UP)
 	if absf(_camera.fov - _current_fov) > 0.01:
 		_camera.fov = _current_fov
-
 
 ## Hides the render parts of non-solid foliage / rocks that sit between the
 ## lens and the hero or crowd the lens, restoring them when the sightline
@@ -714,7 +719,6 @@ func _update_foliage_cutouts(camera_position: Vector3) -> void:
 		if not hidden.is_empty():
 			_cutout_parts[key] = hidden
 
-
 func _restore_cutout_group(key: Variant) -> void:
 	var hidden: Variant = _cutout_parts.get(key)
 	if hidden is Array:
@@ -723,24 +727,20 @@ func _restore_cutout_group(key: Variant) -> void:
 				(part as GeometryInstance3D).visible = true
 	_cutout_parts.erase(key)
 
-
 ## Restores every foliage part hidden by [_update_foliage_cutouts].
 func _restore_cutouts() -> void:
 	for key: Variant in _cutout_parts.keys():
 		_restore_cutout_group(key)
 	_cutout_parts.clear()
 
-
 ## Number of foliage / rock groups currently cut out of the hero view.
 func get_cutout_count() -> int:
 	return _cutout_parts.size()
-
 
 ## Desired camera point before collision resolution for a given pitch.
 func _camera_target_for_pitch(pitch_value: float, boom: float, forward: Vector3, right: Vector3, shoulder: float) -> Vector3:
 	var look_dir := Vector3(forward.x * cos(pitch_value), sin(pitch_value), forward.z * cos(pitch_value))
 	return _pivot - look_dir * boom + right * shoulder
-
 
 ## Picks the extra downward pitch (0..OCCLUSION_LIFT_MAX) that clears the
 ## obstruction when the un-lifted boom is blocked. Prefers the smallest lift
@@ -770,7 +770,6 @@ func _choose_occlusion_lift(base_pitch: float, boom: float, forward: Vector3, ri
 		return best_lift
 	return 0.0
 
-
 ## Distance from [param pivot] toward the desired camera point that stays clear
 ## of solid world colliders (walls, buildings, trunks with physics bodies).
 ## Non-solid foliage is handled by cutouts so the boom does not jam.
@@ -787,80 +786,92 @@ func _resolve_boom_distance(pivot: Vector3, desired: Vector3, full_length: float
 			allowed = minf(allowed, pivot.distance_to(hit_position) - COLLISION_MARGIN)
 	return clampf(allowed, MIN_COLLISION_DISTANCE, full_length)
 
-
-## Rebuilds the nearby non-colliding camera occluder list from resource nodes
-## and decorative forest trees. Cached extents keep the 4 Hz refresh cheap.
+## Rebuilds nearby non-colliding camera occluders from cached spatial cells.
 func _refresh_camera_occluders(hero_position: Vector3) -> void:
 	_occluder_elapsed = 0.0
-	_occluder_anchor = Vector2(hero_position.x, hero_position.z)
+	var anchor: Vector2 = Vector2(hero_position.x, hero_position.z)
+	_occluder_anchor = anchor
 	_occluders.clear()
-	if _world != null and is_instance_valid(_world) and _world.has_method("get_resource_nodes"):
-		var nodes: Array = _world.call("get_resource_nodes") as Array
-		for node: Variant in nodes:
-			if not (node is Node3D):
-				continue
-			var resource: Node3D = node as Node3D
-			if not resource.has_method("get_resource_kind"):
-				continue
-			var kind: StringName = StringName(resource.call("get_resource_kind"))
-			if not OCCLUDER_KINDS.has(kind):
-				continue
-			if resource.has_method("is_alive") and not bool(resource.call("is_alive")):
-				continue
-			if Vector2(resource.global_position.x - hero_position.x, resource.global_position.z - hero_position.z).length() > OCCLUDER_RANGE:
-				continue
-			var visual: Node3D = resource.call("get_visual_root") as Node3D if resource.has_method("get_visual_root") else null
-			_append_occluder(resource, visual)
-	if _map != null and is_instance_valid(_map):
-		var forests: Node = _map.get_node_or_null(NodePath(String(FORESTS_NODE_NAME)))
-		if forests != null and forests is Node3D and (forests as Node3D).is_visible_in_tree():
-			for zone: Node in forests.get_children():
-				for child: Node in zone.get_children():
-					if not (child is Node3D) or not _is_decor_tree(String(child.name)):
-						continue
-					var decor: Node3D = child as Node3D
-					if not decor.is_visible_in_tree():
-						continue
-					if Vector2(decor.global_position.x - hero_position.x, decor.global_position.z - hero_position.z).length() > OCCLUDER_RANGE:
-						continue
-					_append_occluder(decor, decor)
-		# Map dressing broadleaf trees are big non-colliding canopies.
-		var dressing: Node = _map.get_node_or_null(NodePath(DECOR_DRESSING_NODE_NAME))
-		if dressing != null:
-			for child: Node in dressing.get_children():
-				if not (child is Node3D) or not String(child.name).begins_with(BROADLEAF_PREFIX):
-					continue
-				var broadleaf: Node3D = child as Node3D
-				if not broadleaf.is_visible_in_tree():
-					continue
-				if Vector2(broadleaf.global_position.x - hero_position.x, broadleaf.global_position.z - hero_position.z).length() > OCCLUDER_RANGE:
-					continue
-				_append_occluder(broadleaf, broadleaf)
+	_refresh_static_occluder_cells()
+	_refresh_resource_occluder_cells()
+	var cell: Vector2i = _occluder_cell_for(anchor)
+	var span: int = int(ceil(OCCLUDER_RANGE / OCCLUDER_CELL_SIZE))
+	var range_sq: float = OCCLUDER_RANGE * OCCLUDER_RANGE
+	for dz: int in range(-span, span + 1):
+		for dx: int in range(-span, span + 1):
+			var key: Vector2i = Vector2i(cell.x + dx, cell.y + dz)
+			_append_cell_occluders(_static_cells.get(key, []) as Array, anchor, range_sq, true)
+			_append_cell_occluders(_resource_cells.get(key, []) as Array, anchor, range_sq, false)
 
+func _append_cell_occluders(roots: Array, anchor: Vector2, range_sq: float, check_visible: bool) -> void:
+	for raw_root: Variant in roots:
+		if not (raw_root is Node3D): continue
+		var root: Node3D = raw_root as Node3D
+		if not is_instance_valid(root) or not root.is_inside_tree(): continue
+		if (check_visible and not root.is_visible_in_tree()) or (not check_visible and root.has_method("is_alive") and not bool(root.call("is_alive"))): continue
+		var pos: Vector3 = root.global_position
+		if Vector2(pos.x - anchor.x, pos.z - anchor.y).length_squared() > range_sq: continue
+		_append_occluder(root, root.call("get_visual_root") as Node3D if root.has_method("get_visual_root") else null)
+static func _occluder_cell_for(point: Vector2) -> Vector2i:
+	return Vector2i(int(floor(point.x / OCCLUDER_CELL_SIZE)), int(floor(point.y / OCCLUDER_CELL_SIZE)))
+
+static func _add_occluder_to_cell(cells: Dictionary, node: Node3D) -> void:
+	var key: Vector2i = _occluder_cell_for(Vector2(node.global_position.x, node.global_position.z))
+	if not cells.has(key): cells[key] = []
+	(cells[key] as Array).append(node)
+func _refresh_static_occluder_cells() -> void:
+	if _static_cells_built and _static_cells_map == _map: return
+	_static_cells_built = true
+	_static_cells_map = _map
+	_static_cells.clear()
+	if _map == null or not is_instance_valid(_map): return
+	var forests: Node = _map.get_node_or_null(NodePath(String(FORESTS_NODE_NAME)))
+	if forests != null and forests is Node3D:
+		for zone: Node in forests.get_children():
+			for child: Node in zone.get_children():
+				if child is Node3D and _is_decor_tree(String(child.name)): _add_occluder_to_cell(_static_cells, child as Node3D)
+	var dressing: Node = _map.get_node_or_null(NodePath(String(DECOR_DRESSING_NODE_NAME)))
+	if dressing != null:
+		for child: Node in dressing.get_children():
+			if child is Node3D and String(child.name).begins_with(BROADLEAF_PREFIX): _add_occluder_to_cell(_static_cells, child as Node3D)
+
+func _refresh_resource_occluder_cells() -> void:
+	if _resource_cells_world == _world and _resource_cache_elapsed < RESOURCE_CACHE_INTERVAL and not _resource_cells.is_empty(): return
+	_resource_cache_elapsed = 0.0
+	_resource_cells_world = _world
+	_resource_cells.clear()
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_resource_nodes"): return
+	var raw: Variant = _world.call("get_resource_nodes")
+	if not (raw is Array): return
+	for node: Variant in raw as Array:
+		if not (node is Node3D): continue
+		var resource: Node3D = node as Node3D
+		if not resource.has_method("get_resource_kind"): continue
+		if not OCCLUDER_KINDS.has(StringName(resource.call("get_resource_kind"))): continue
+		if resource.has_method("is_alive") and not bool(resource.call("is_alive")): continue
+		_add_occluder_to_cell(_resource_cells, resource)
 
 func _append_occluder(root: Node3D, visual: Node3D) -> void:
-	if root == null or not is_instance_valid(root):
-		return
+	if root == null or not is_instance_valid(root): return
 	var origin: Vector3 = root.global_position
-	var extents: Vector3 = _occluder_extents(visual if visual != null else root)
-	if extents.x <= 0.0 or extents.y <= 0.0:
-		return
-	var target: Node3D = visual if visual != null else root
-	var parts: Array[Node3D] = []
-	for node: Node in target.find_children("*", "GeometryInstance3D", true, false):
-		parts.append(node as Node3D)
-	if target is GeometryInstance3D:
-		parts.append(target)
+	var target: Node3D = visual if visual != null and is_instance_valid(visual) else root
+	var extents: Vector3 = _occluder_extents(target)
+	if extents.x <= 0.0 or extents.y <= 0.0: return
+	var key: int = int(target.get_instance_id())
+	var parts: Array = _occluder_parts_cache.get(key, []) as Array
+	if parts.is_empty():
+		var found: Array = []
+		for node: Node in target.find_children("*", "GeometryInstance3D", true, false):
+			found.append(node as Node3D)
+		if target is GeometryInstance3D: found.append(target)
+		parts = found
+		if _occluder_parts_cache.size() > 2048: _occluder_parts_cache.clear()
+		_occluder_parts_cache[key] = parts
 	_occluders.append({
 		"center": Vector2(origin.x, origin.z),
-		"radius": maxf(extents.x * OCCLUDER_RADIUS_SCALE, OCCLUDER_MIN_RADIUS) + OCCLUDER_FOLIAGE_CLEARANCE,
-		"min_y": origin.y + extents.z - 0.1,
-		"max_y": origin.y + extents.y,
-		"target": target,
-		"key": int(target.get_instance_id()),
-		"parts": parts,
+		"radius": maxf(extents.x * OCCLUDER_RADIUS_SCALE, OCCLUDER_MIN_RADIUS) + OCCLUDER_FOLIAGE_CLEARANCE, "min_y": origin.y + extents.z - 0.1, "max_y": origin.y + extents.y,
+		"target": target, "key": key, "parts": parts,
 	})
-
 
 ## Cached (radius_xz, top_y, bottom_y) of [param root]'s merged mesh AABB in
 ## root-local space. Returns Vector3.ZERO when the subtree has no meshes.
@@ -890,13 +901,11 @@ func _occluder_extents(root: Node3D) -> Vector3:
 	_occluder_extent_cache[cache_key] = result
 	return result
 
-
 static func _is_decor_tree(node_name: String) -> bool:
 	for prefix: String in DECOR_TREE_PREFIXES:
 		if node_name.begins_with(prefix):
 			return true
 	return false
-
 
 ## Keeps the camera above the analytic terrain (ground clamp + mid-boom lift).
 func _apply_ground_safety(camera_position: Vector3) -> Vector3:
@@ -913,7 +922,6 @@ func _apply_ground_safety(camera_position: Vector3) -> Vector3:
 	if result.y < floor_y:
 		result.y = floor_y
 	return result
-
 
 ## Keeps the camera (not the hero) inside the playable rectangle so map-edge
 ## framing never hovers over the void beyond the valley rim.
@@ -933,7 +941,6 @@ func _clamp_to_playable_bounds(point: Vector3) -> Vector3:
 	clamped.z = clampf(point.z, bounds.position.y - MAP_EDGE_MARGIN, bounds.end.y + MAP_EDGE_MARGIN)
 	return clamped
 
-
 func _get_space_state() -> PhysicsDirectSpaceState3D:
 	if _camera == null or not is_instance_valid(_camera) or not _camera.is_inside_tree():
 		return null
@@ -942,27 +949,22 @@ func _get_space_state() -> PhysicsDirectSpaceState3D:
 		return null
 	return world_3d.direct_space_state
 
-
 func _hero_pivot_at(hero_position: Vector3) -> Vector3:
 	var mounted: bool = _world != null and is_instance_valid(_world) and _world.has_method("is_hero_mounted") and bool(_world.call("is_hero_mounted", _local_player_id))
 	return hero_position + Vector3(0.0, PIVOT_HEIGHT + (MOUNT_PIVOT_RISE if mounted else 0.0), 0.0)
 
-
 func _get_camera_forward() -> Vector3:
 	return SkirmishHeroRules.get_forward_from_yaw(_yaw)
-
 
 func _get_hero_unit() -> SkirmishUnitEntity:
 	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_hero_unit"):
 		return null
 	return _world.call("get_hero_unit", _local_player_id) as SkirmishUnitEntity
 
-
 func _ground_height_at(point: Vector3) -> float:
 	if _map != null and _map.has_method("get_ground_height"):
 		return float(_map.call("get_ground_height", Vector3(point.x, 0.0, point.z)))
 	return 0.0
-
 
 func _suspend_rts_rig(suspend: bool) -> void:
 	if _rts_rig == null or not is_instance_valid(_rts_rig):
@@ -979,7 +981,6 @@ func _suspend_rts_rig(suspend: bool) -> void:
 		_rts_rig.set_physics_process(true)
 		_rts_rig.set_process_unhandled_input(true)
 
-
 func _ensure_camera() -> void:
 	if _camera != null and is_instance_valid(_camera):
 		return
@@ -991,7 +992,6 @@ func _ensure_camera() -> void:
 	_camera.current = false
 	_camera.set_meta(HERO_CAMERA_META, true)
 	add_child(_camera)
-
 
 func _set_mouse_captured(captured: bool) -> void:
 	if DisplayServer.get_name() == "headless":

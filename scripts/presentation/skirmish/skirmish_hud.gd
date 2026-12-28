@@ -317,6 +317,9 @@ var _menu_batch_dirty: bool = false
 var _age_status_signature: String = ""
 var _research_snapshot_signature: String = ""
 var _order_queue_signature: String = ""
+var _menu_applied_signature: String = ""
+var _menu_has_applied: bool = false
+var _idle_button_initialized: bool = false
 
 
 func _ready() -> void:
@@ -828,7 +831,9 @@ func _apply_resource_view() -> void:
 		var entry: Dictionary = _resource_rows[kind] as Dictionary
 		var value_label: Label = entry.get("value") as Label
 		if value_label != null:
-			value_label.text = str(_resource_value_for(kind))
+			var text: String = str(_resource_value_for(kind))
+			if value_label.text != text:
+				value_label.text = text
 
 
 func _resource_value_for(kind: StringName) -> int:
@@ -847,7 +852,9 @@ func _resource_value_for(kind: StringName) -> int:
 
 func _apply_population_view() -> void:
 	if _column_population_value != null:
-		_column_population_value.text = "%d / %d" % [_population_used, _population_cap]
+		var text: String = "%d / %d" % [_population_used, _population_cap]
+		if _column_population_value.text != text:
+			_column_population_value.text = text
 
 
 func get_resource_text() -> String:
@@ -1215,6 +1222,8 @@ func press_build_button(building_id: StringName) -> bool:
 
 
 func set_build_mode_active(building_id: StringName) -> void:
+	if _build_mode_id == building_id:
+		return
 	_build_mode_id = building_id
 	_on_menu_dirty()
 
@@ -1228,6 +1237,8 @@ func get_build_mode_id() -> StringName:
 
 
 func set_build_hint(text: String) -> void:
+	if _build_hint_text == text:
+		return
 	_build_hint_text = text
 	_on_menu_dirty()
 
@@ -1362,13 +1373,15 @@ func show_train_options(building: Variant) -> void:
 	var changed: bool = building != _train_building or trains_list != _train_ids
 	_train_building = building
 	_train_ids = trains_list
-	if changed:
-		_train_queue = []
-		_train_progress = 0.0
-		_train_queue_text = "Queue empty"
-		_production_queue_building_id = 0
-		if _production_queue_strip != null:
-			_production_queue_strip.set_queue([], 0.0, 0, {})
+	if not changed:
+		_on_menu_dirty()
+		return
+	_train_queue = []
+	_train_progress = 0.0
+	_train_queue_text = "Queue empty"
+	_production_queue_building_id = 0
+	if _production_queue_strip != null:
+		_production_queue_strip.set_queue([], 0.0, 0, {})
 	_on_menu_dirty()
 
 
@@ -1866,11 +1879,20 @@ func _apply_upgrade_state(
 	progress: float,
 	active_target_id: StringName
 ) -> void:
+	var next_progress: float = clampf(progress, 0.0, 1.0)
+	if (
+		_upgrade_visible and _upgrade_entity_id == building_entity_id
+		and _upgrade_upgrading == upgrading
+		and is_equal_approx(_upgrade_progress, next_progress)
+		and _upgrade_active_target_id == active_target_id
+		and _upgrade_options == entries
+	):
+		return
 	_upgrade_visible = true
 	_upgrade_entity_id = building_entity_id
 	_upgrade_options = entries.duplicate(true)
 	_upgrade_upgrading = upgrading
-	_upgrade_progress = clampf(progress, 0.0, 1.0)
+	_upgrade_progress = next_progress
 	_upgrade_active_target_id = active_target_id
 	var primary: Dictionary = _upgrade_options[0]
 	_upgrade_target_name = str(primary.get("name", "Upgrade"))
@@ -2442,9 +2464,260 @@ func _refresh_command_menu() -> void:
 	if _menu_batch_depth > 0:
 		_menu_batch_dirty = true
 		return
-	var view: Dictionary = _build_menu_view()
+	var context: StringName = _resolve_context()
+	var signature: String = _menu_input_signature(context)
+	if _menu_has_applied and signature == _menu_applied_signature:
+		return
+	var view: Dictionary = _build_menu_view(context)
+	_menu_has_applied = true
+	_menu_applied_signature = signature
 	_command_menu.visible = bool(view.get("visible", false))
 	_command_menu.set_view(view)
+
+
+## Cheap fingerprint of the HUD-side state that feeds the command menu view.
+func _menu_state_signature() -> String:
+	var stance_supported: bool = bool(_selection_ctx.get("stance_supported", false))
+	var parts: Array[String] = [
+		"sel=%s|%s|%s|%s" % [
+			str(_selection_present), _selection_title, _selection_health, _selection_status,
+		],
+		"ctx=%s" % str(_selection_ctx),
+		"chips=%s|%d" % [str(_selection_chips), _selection_overflow],
+		"toggles=%s|%s|%s|%s|%s|%s|%s" % [
+			str(_controls_visible), str(_combat_log_open), String(_active_tab),
+			String(_build_mode_id), str(_build_menu_available), str(_hud_visible),
+			String(_current_formation),
+		],
+		"stance=%s|%s" % [
+			get_stance_cycle_key() if stance_supported else "",
+			"%s:%s" % [AccessibilityPalette.team_glyph(1), str(AccessibilityPalette.team_color(1))],
+		],
+		"hints=%s~%s" % [_build_hint_text, _context_hint_text],
+		"wallet=%d,%d,%d,%d|pop=%d,%d" % [
+			_wood_value, _stone_value, _gold_value, _food_value, _population_used, _population_cap,
+		],
+		"train=%s|%s|%s|%.4f|%s" % [
+			_train_building_signature(), str(_train_ids), str(_train_queue),
+			_train_progress, _train_queue_text,
+		],
+		"worker=%s|%s" % [str(_spec_options), str(_drill_options)],
+		"age=%s|%s|%s|%s|%s|%s|%.4f|%.2f|%s|%s|%s|%s" % [
+			String(_current_age_id), _current_age_name, String(_next_age_id), _next_age_name,
+			str(_age_advancing), str(_age_can_advance), _age_progress, _age_remaining,
+			_age_cost_text, str(_age_cost), _age_block_text, str(_age_advance_visible),
+		],
+		"research=%s|%s|%.4f|%.2f|%s" % [
+			String(_research_active_id), _research_active_name, _research_active_progress,
+			_research_active_remaining, str(_research_entries),
+		],
+		"upgrade=%s|%d|%s|%s|%.4f|%s|%s|%s|%s|%s" % [
+			str(_upgrade_visible), _upgrade_entity_id, str(_upgrade_options),
+			str(_upgrade_upgrading), _upgrade_progress, String(_upgrade_active_target_id),
+			_upgrade_target_name, str(_upgrade_cost), _upgrade_reason, _upgrade_tooltip,
+		],
+		"log=%s|%s" % [str(_combat_log_entry_texts), str(_combat_log_entry_categories)],
+		"local=%d" % _local_player_id,
+	]
+	return "\n".join(parts)
+
+
+func _train_building_signature() -> String:
+	if _train_building == null:
+		return "none"
+	if not (_train_building is Object) or not is_instance_valid(_train_building as Object):
+		return "freed"
+	var building_object: Object = _train_building as Object
+	var definition: Variant = building_object.call("get_definition") if building_object.has_method("get_definition") else null
+	return "v:%d:%s:%s:%s" % [
+		building_object.get_instance_id(),
+		str(_def_get(definition, "building_id", "")),
+		str(_def_get(definition, "display_name", "")),
+		str(_is_object_alive(_train_building)),
+	]
+
+
+func _hero_skills_probe_signature(entries: Array[Dictionary], mounted: bool) -> String:
+	var parts: Array[String] = []
+	for entry: Dictionary in entries:
+		var keys: Array[String] = []
+		var values: Dictionary = {}
+		for raw_key: Variant in entry.keys():
+			var key: String = str(raw_key)
+			keys.append(key)
+			values[key] = entry[raw_key]
+		keys.sort()
+		var fields: Array[String] = []
+		for key: String in keys:
+			var value: Variant = values[key]
+			if key == "cooldown_remaining":
+				fields.append("%s=%d" % [key, int(ceilf(maxf(float(value), 0.0)))])
+			else:
+				fields.append("%s=%s" % [key, str(value)])
+		parts.append(",".join(fields))
+	parts.append("mounted:1" if mounted else "mounted:0")
+	return ";".join(parts)
+
+
+## World-side reads that affect command-menu tiles but do not flow through a
+## HUD setter (unlock gates, prerequisites, dynamic costs, cancel previews).
+func _menu_world_probe(context: StringName) -> String:
+	if _world == null or not is_instance_valid(_world):
+		return "world=0"
+	var parts: Array[String] = []
+	match context:
+		&"worker":
+			var ids: Array[StringName] = _resolve_buildable_ids()
+			parts.append("ids=%s" % str(ids))
+			for building_id: StringName in ids:
+				var unlocked: bool = _bool_world_call(&"is_building_unlocked", [1, building_id], true)
+				var gate: Variant = _world_call(&"can_build_building", [1, building_id, true])
+				parts.append("%s:%s:%s:%s" % [
+					String(building_id), str(unlocked), str(gate), _building_role_summary(building_id),
+				])
+				var gate_reason: String = str((gate as Dictionary).get("reason", &"")) if gate is Dictionary else ""
+				if not unlocked or gate_reason == "age_locked" or gate_reason == "nation_locked":
+					parts.append(str(_world_call(&"get_unlocking_age_definition", [building_id])))
+			if not _has_world_method(&"can_build_building"):
+				parts.append("fallback=%s" % _world_owned_buildings_digest([1]))
+			for option: Dictionary in _drill_options:
+				var unit_id: StringName = StringName(str(option.get("unit_id", &"")))
+				if unit_id == &"":
+					continue
+				var unit_unlocked: bool = _bool_world_call(&"is_unit_unlocked", [1, unit_id], true)
+				parts.append("d:%s:%s" % [String(unit_id), str(unit_unlocked)])
+				if not unit_unlocked:
+					parts.append(str(_world_call(&"get_unlocking_age_definition", [unit_id])))
+			if (
+				_has_world_method(&"get_repair_info") and _has_world_method(&"get_buildings")
+				and bool(_selection_ctx.get("has_own_worker", false))
+			):
+				var buildings_raw: Variant = _world_call(&"get_buildings", [_local_player_id])
+				if buildings_raw is Array:
+					for raw_building: Variant in buildings_raw as Array:
+						if raw_building == null or not (raw_building is Object):
+							continue
+						var building_object: Object = raw_building as Object
+						if not is_instance_valid(building_object):
+							continue
+						if building_object.has_method("is_constructed") and not bool(building_object.call("is_constructed")):
+							continue
+						if int(building_object.get("owner_player_id")) != _local_player_id:
+							continue
+						var repair_entity_id: int = int(building_object.get("entity_id"))
+						parts.append("r%d:%s" % [
+							repair_entity_id,
+							str(_world_call(&"get_repair_info", [repair_entity_id, _local_player_id])),
+						])
+			if _build_mode_id != &"":
+				parts.append("bm=%s|%s" % [
+					_building_display_name(_build_mode_id), str(get_building_cost(_build_mode_id)),
+				])
+		&"building":
+			var info: Dictionary = _selected_building_info()
+			var building_id: StringName = StringName(str(info.get("building_id", &"")))
+			var entity_id: int = int(info.get("entity_id", 0))
+			parts.append("info=%s" % str(info))
+			parts.append("tabs=%s" % str(_building_tabs(info)))
+			parts.append("techs=%s" % str(_host_building_tech_ids(building_id)))
+			if building_id == &"building.town_center" and _hero_recall_supported():
+				parts.append("recall=%s" % str(_hero_recall_snapshot()))
+			if GarrisonCatalog.is_host(building_id) and entity_id > 0:
+				parts.append("garrison=%s|%s|%s" % [
+					str(_garrison_state_for_host(entity_id, building_id)),
+					str(_garrison_occupant_rows(entity_id)),
+					KeyBindingService.get_primary_key_label(&"garrison_alarm"),
+				])
+			for unit_id: StringName in _train_ids:
+				var unit_unlocked: bool = _bool_world_call(&"is_unit_unlocked", [_local_player_id, unit_id], true)
+				var definition: Variant = _lookup_definition(&"get_unit_definition", unit_id)
+				parts.append("t:%s:%s:%s" % [
+					String(unit_id), str(unit_unlocked), str(_effective_unit_cost(unit_id, definition)),
+				])
+				if not unit_unlocked:
+					parts.append(str(_world_call(&"get_unlocking_age_definition", [unit_id])))
+			if not _train_queue.is_empty() and entity_id > 0:
+				parts.append("pcancel=%s" % str(_world_call(&"get_production_cancel_preview", [entity_id, -1])))
+			var research_active_tech: StringName = _research_active_id
+			if research_active_tech == &"":
+				for entry: Dictionary in _research_entries:
+					if StringName(str(entry.get("status", &""))) == &"active":
+						research_active_tech = StringName(str(entry.get("tech_id", &"")))
+						break
+			if research_active_tech != &"":
+				parts.append("rcancel=%s" % str(_world_call(
+					&"get_research_cancel_preview", [_local_player_id, research_active_tech]
+				)))
+			if _world_has_upgrade_options() and entity_id > 0:
+				parts.append("uopts=%s" % str(_world_call(&"get_upgrade_options", [entity_id, 1])))
+				if _upgrade_upgrading:
+					parts.append("ucancel=%s" % str(_world_call(
+						&"get_upgrade_cancel_preview", [_local_player_id, entity_id]
+					)))
+		&"hero":
+			var hero_entries: Array[Dictionary] = _hero_skill_entries()
+			var hero_mounted: bool = _hero_mounted()
+			parts.append("skills=%s|%d" % [
+				_hero_skills_probe_signature(hero_entries, hero_mounted),
+				_selection_hero_entity_id(),
+			])
+		&"card":
+			var ctx: Dictionary = _selection_ctx
+			if str(ctx.get("kind", "")) == "unit" and str(ctx.get("owner", "")) == "own":
+				var selected_entity_id: int = int(ctx.get("entity_id", 0))
+				if (
+					selected_entity_id > 0
+					and _has_world_method(&"get_ship_transport_capacity")
+					and _has_world_method(&"get_ship_passenger_count")
+				):
+					parts.append("ship=%s|%s|%s" % [
+						str(_world_call(&"get_ship_transport_capacity", [selected_entity_id])),
+						str(_world_call(&"get_ship_passenger_count", [selected_entity_id])),
+						_ship_cargo_manifest_text(selected_entity_id),
+					])
+		&"building_progress":
+			var progress_ctx: Dictionary = _selection_ctx
+			var cancel_entity_id: int = int(progress_ctx.get("building_entity_id", 0))
+			if (
+				cancel_entity_id > 0 and str(progress_ctx.get("owner", "")) == "own"
+				and _has_world_method(&"get_construction_refund")
+				and _has_world_method(&"can_cancel_construction")
+			):
+				parts.append("crefund=%s|%s" % [
+					str(_world_call(&"get_construction_refund", [cancel_entity_id])),
+					str(_world_call(&"can_cancel_construction", [_local_player_id, cancel_entity_id])),
+				])
+		_:
+			pass
+	return "probe:" + "|".join(parts)
+
+
+func _world_owned_buildings_digest(args: Array) -> String:
+	var raw: Variant = _world_call(&"get_buildings", args)
+	if not (raw is Array):
+		return ""
+	var parts: Array[String] = []
+	for raw_building: Variant in raw as Array:
+		if raw_building == null or not (raw_building is Object) or not is_instance_valid(raw_building as Object):
+			continue
+		var building_object: Object = raw_building as Object
+		var constructed: String = ""
+		if building_object.has_method("is_constructed"):
+			constructed = "1" if bool(building_object.call("is_constructed")) else "0"
+		var alive: String = ""
+		if building_object.has_method("is_alive"):
+			alive = "1" if bool(building_object.call("is_alive")) else "0"
+		var definition: Variant = building_object.call("get_definition") if building_object.has_method("get_definition") else null
+		var building_id: String = str(_def_get(definition, "building_id", ""))
+		parts.append("%d:%s:%s:%s" % [int(building_object.get("entity_id")), building_id, constructed, alive])
+	return ",".join(parts)
+
+
+func _menu_input_signature(context: StringName) -> String:
+	return "%s\n%s\n%s" % [
+		String(context), _context_key_for(context),
+		_menu_state_signature() + "\n" + _menu_world_probe(context),
+	]
 
 
 func _resolve_context() -> StringName:
@@ -2660,8 +2933,9 @@ func _worker_tabs() -> Array[Dictionary]:
 	return tabs
 
 
-func _build_menu_view() -> Dictionary:
-	var context: StringName = _resolve_context()
+func _build_menu_view(context: StringName = &"") -> Dictionary:
+	if context == &"":
+		context = _resolve_context()
 	var view: Dictionary = {
 		"visible": context != &"hidden",
 		"context": context,
@@ -5095,7 +5369,8 @@ func refresh_resource_insights() -> void:
 	if not is_node_ready() or _idle_workers_button == null:
 		return
 	_refresh_idle_worker_button()
-	_worker_counts_cache = _compute_worker_counts()
+	if _hovered_resource_kind != &"":
+		_worker_counts_cache = _compute_worker_counts()
 	if _hovered_resource_kind != &"" or _hovered_idle_button:
 		if _can_show_resource_tooltips():
 			_show_tooltip_for_hover(_now_seconds())
@@ -5107,7 +5382,11 @@ func refresh_resource_insights() -> void:
 
 
 func _refresh_idle_worker_button() -> void:
-	_idle_worker_count = _compute_idle_worker_count()
+	var next_count: int = _compute_idle_worker_count()
+	if _idle_button_initialized and next_count == _idle_worker_count:
+		return
+	_idle_worker_count = next_count
+	_idle_button_initialized = true
 	_idle_workers_button.text = ResourceHudRates.format_idle_button(_idle_worker_count)
 	_idle_workers_button.disabled = _idle_worker_count <= 0
 	_idle_workers_button.mouse_default_cursor_shape = (

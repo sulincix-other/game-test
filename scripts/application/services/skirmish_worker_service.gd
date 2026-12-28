@@ -151,7 +151,7 @@ func _tick_gathering(unit: SkirmishUnitEntity, delta: float) -> void:
 		# Mobile nodes (deer) may flee mid-harvest: chase the live position.
 		unit.set_gather_phase(SkirmishUnitEntity.PHASE_TO_NODE)
 	if unit.get_gather_phase() != SkirmishUnitEntity.PHASE_HARVEST:
-		_plan_route(unit, "gather:%d" % node.entity_id, node.global_position)
+		_plan_route_entity(unit, &"gather", node.entity_id, node.global_position)
 		var arrived: bool = _advance_worker_to(unit, node.global_position, reach, delta)
 		if not arrived:
 			return
@@ -250,7 +250,7 @@ func _tick_field_gathering(unit: SkirmishUnitEntity, building: BuildingEntity, d
 	):
 		unit.set_gather_phase(SkirmishUnitEntity.PHASE_TO_NODE)
 	if unit.get_gather_phase() != SkirmishUnitEntity.PHASE_HARVEST:
-		_plan_route(unit, "gather:%d" % building.entity_id, building.global_position)
+		_plan_route_entity(unit, &"gather", building.entity_id, building.global_position)
 		var arrived: bool = _advance_worker_to_building(unit, building, field_margin, delta)
 		if not arrived:
 			return
@@ -353,9 +353,9 @@ func _tick_delivery(unit: SkirmishUnitEntity, delta: float) -> void:
 			return
 		dropoff = reachable
 		unit.set_dropoff_id(dropoff.entity_id)
-	_plan_route(
-		unit, "deliver:%d:%d" % [dropoff.entity_id, unit.get_task_target_id()],
-		dropoff.global_position
+	_plan_route_entity(
+		unit, &"deliver", dropoff.entity_id, dropoff.global_position,
+		unit.get_task_target_id()
 	)
 	var arrived: bool
 	if naval:
@@ -514,7 +514,7 @@ func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
 		if _building_gap(building, unit.global_position) > bridge_reach:
 			return
 	else:
-		_plan_route(unit, "build:%d" % building.entity_id, building.global_position)
+		_plan_route_entity(unit, &"build", building.entity_id, building.global_position)
 		var arrived: bool = _advance_worker_to_building(unit, building, BUILD_REACH_MARGIN, delta)
 		if not arrived:
 			return
@@ -541,7 +541,7 @@ func _tick_repair(unit: SkirmishUnitEntity, delta: float) -> void:
 	if not _world.can_continue_repair(unit, building):
 		unit.order_stop()
 		return
-	_plan_route(unit, "repair:%d" % building.entity_id, building.global_position)
+	_plan_route_entity(unit, &"repair", building.entity_id, building.global_position)
 	var arrived: bool = _advance_worker_to_building(unit, building, BUILD_REACH_MARGIN, delta)
 	if not arrived:
 		return
@@ -564,7 +564,7 @@ func _tick_plant(unit: SkirmishUnitEntity, delta: float) -> void:
 	if not target.is_finite():
 		unit.order_stop()
 		return
-	_plan_route(unit, "plant:%.2f:%.2f" % [target.x, target.z], target)
+	_plan_route_entity(unit, &"plant", 0, target)
 	var arrived: bool = _advance_worker_to(unit, target, TreePlantingRules.WORKER_REACH, delta)
 	if not arrived:
 		return
@@ -573,15 +573,29 @@ func _tick_plant(unit: SkirmishUnitEntity, delta: float) -> void:
 	unit.order_stop()
 
 
-func _plan_route(unit: SkirmishUnitEntity, key: String, target: Vector3) -> void:
+## Plans a route once per target leg without allocating formatted key strings
+## on every worker tick. [param aux_id] distinguishes legs to the same target
+## (for example delivery to the same drop-off with a different resume node).
+func _plan_route_entity(
+	unit: SkirmishUnitEntity, kind: StringName, target_id: int, target: Vector3,
+	aux_id: int = 0
+) -> void:
 	if unit.has_move_via():
 		return
-	var cached: Dictionary = _route_targets.get(unit.entity_id, {}) as Dictionary
-	if String(cached.get("key", "")) == key:
-		var cached_target: Variant = cached.get("target")
-		if cached_target is Vector3 and (cached_target as Vector3).distance_to(target) <= 0.6:
-			return
-	_route_targets[unit.entity_id] = {"key": key, "target": target}
+	var cached_variant: Variant = _route_targets.get(unit.entity_id)
+	if cached_variant is Dictionary:
+		var cached: Dictionary = cached_variant as Dictionary
+		if (
+			cached.get("kind") == kind
+			and int(cached.get("target_id", 0)) == target_id
+			and int(cached.get("aux_id", 0)) == aux_id
+		):
+			var cached_target: Variant = cached.get("target")
+			if cached_target is Vector3 and (cached_target as Vector3).distance_to(target) <= 0.6:
+				return
+	_route_targets[unit.entity_id] = {
+		"kind": kind, "target_id": target_id, "aux_id": aux_id, "target": target,
+	}
 	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
 	var to2 := Vector2(target.x, target.z)
 	var via: Array[Vector3]

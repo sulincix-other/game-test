@@ -28,6 +28,7 @@ var _map: Node3D = null
 var _world: Node3D = null
 var _field: ContactShadowField = null
 var _last_extent: Vector2 = Vector2.ZERO
+var _last_quality: int = -1
 var _recheck_elapsed: float = 0.0
 
 
@@ -43,6 +44,12 @@ func get_effective_shadow_distance() -> float:
 	return _sun.directional_shadow_max_distance if _sun != null else 0.0
 
 
+## Re-applies the current graphics quality preset to the atmosphere and sun.
+func apply_graphics_quality() -> void:
+	GraphicsSettingsApplier.apply_quality()
+	_apply_shadow_setup()
+
+
 func _setup() -> void:
 	var parent: Node = get_parent()
 	if parent == null:
@@ -50,7 +57,7 @@ func _setup() -> void:
 	_sun = parent.get_node_or_null(String(SUN_NODE_NAME)) as DirectionalLight3D
 	_map = parent.get_node_or_null(String(MAP_NODE_NAME)) as Node3D
 	_world = parent.get_node_or_null(String(WORLD_NODE_NAME)) as Node3D
-	_apply_shadow_setup()
+	apply_graphics_quality()
 	_ensure_contact_field()
 
 
@@ -61,6 +68,8 @@ func _process(delta: float) -> void:
 	if _recheck_elapsed < RECHECK_INTERVAL:
 		return
 	_recheck_elapsed = 0.0
+	if GameSettings.get_graphics_quality() != _last_quality:
+		_apply_shadow_setup()
 	var extent: Vector2 = _current_extent()
 	if not extent.is_equal_approx(_last_extent):
 		_apply_shadow_setup()
@@ -78,6 +87,10 @@ func _current_extent() -> Vector2:
 
 
 func _apply_shadow_setup() -> void:
+	var quality: int = GameSettings.get_graphics_quality()
+	_last_quality = quality
+	if environment != null:
+		GraphicsSettingsApplier.apply_to_environment(environment, quality)
 	if _sun == null or not is_instance_valid(_sun):
 		return
 	var extent: Vector2 = _current_extent()
@@ -86,19 +99,19 @@ func _apply_shadow_setup() -> void:
 	var distance: float = SHADOW_DISTANCE_MIN
 	if diagonal > 0.0:
 		distance = clampf(diagonal * SHADOW_DISTANCE_RATIO, SHADOW_DISTANCE_MIN, SHADOW_DISTANCE_MAX)
-	_sun.shadow_enabled = true
 	# Two cascades instead of four halve shadow-map draw passes while keeping
-	# near-field contact shadows crisp at the shortened 60-96 m reach.
+	# near-field contact shadows crisp; the graphics preset caps reach (Low 36m
+	# disabled, Medium 65m, High up to 96m).
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	_sun.directional_shadow_split_1 = SPLIT_2
 	_sun.directional_shadow_blend_splits = false
 	_sun.directional_shadow_fade_start = FADE_START
-	_sun.directional_shadow_max_distance = distance
 	_sun.shadow_blur = SHADOW_BLUR
 	_sun.light_angular_distance = LIGHT_ANGULAR_DISTANCE
 	_sun.shadow_bias = SHADOW_BIAS
 	_sun.shadow_normal_bias = SHADOW_NORMAL_BIAS
 	_sun.shadow_opacity = 1.0
+	GraphicsSettingsApplier.apply_to_directional_light(_sun, quality, distance)
 
 
 func _ensure_contact_field() -> void:

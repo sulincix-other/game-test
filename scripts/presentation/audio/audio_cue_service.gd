@@ -18,6 +18,8 @@ const MIN_FREQUENCY: float = AudioCueCatalog.MIN_FREQUENCY
 const MAX_FREQUENCY: float = AudioCueCatalog.MAX_FREQUENCY
 const MAX_DURATION: float = AudioCueCatalog.MAX_DURATION
 const CAMPFIRE_CRACKLE_INTERVAL: float = 1.4
+## Wall-clock budget for incremental background stream warming per advance.
+const PREWARM_FRAME_BUDGET_USEC: int = 2500
 
 const CUE_COMBAT_HIT: StringName = AudioCueCatalog.CUE_COMBAT_HIT
 const CUE_UNIT_DIED: StringName = AudioCueCatalog.CUE_UNIT_DIED
@@ -128,6 +130,7 @@ var _suppressed_counts: Dictionary = {}
 var _campfire_crackle_remaining: float = 0.0
 var _ui_buttons: Array[BaseButton] = []
 var _ui_tree_connected: bool = false
+var _prewarm_queue: Array[StringName] = []
 
 
 func _init() -> void:
@@ -145,6 +148,7 @@ func _ready() -> void:
 	_sync_ambience_from_world(true)
 	if _enabled:
 		_start_match_audio()
+		_enqueue_stream_prewarm()
 
 
 func _notification(what: int) -> void:
@@ -175,6 +179,7 @@ func detach() -> void:
 		EventBus.unsubscribe(entry["topic"] as StringName, entry["callback"] as Callable)
 	_subscriptions.clear()
 	_attached = false
+	_prewarm_queue.clear()
 	_disconnect_world()
 	_unbind_ui_audio()
 	if _music != null and is_instance_valid(_music):
@@ -194,6 +199,7 @@ func set_enabled(enabled: bool) -> void:
 	_enabled = enabled
 	if not enabled:
 		_cue_cooldowns.clear()
+		_prewarm_queue.clear()
 		stop_all()
 		if _children_ready:
 			_music.set_paused(false)
@@ -201,6 +207,7 @@ func set_enabled(enabled: bool) -> void:
 			_ambience.stop_all()
 	elif _children_ready and is_inside_tree():
 		_start_match_audio()
+		_enqueue_stream_prewarm()
 
 
 func is_enabled() -> bool:
@@ -244,6 +251,7 @@ func advance(delta: float) -> void:
 	if delta <= 0.0 or not is_finite(delta):
 		return
 	_clock += delta
+	_warm_streams_step()
 	for cue_id: Variant in _cue_cooldowns.keys():
 		var remaining: float = float(_cue_cooldowns[cue_id]) - delta
 		if remaining <= 0.0:
@@ -303,6 +311,21 @@ static func clear_stream_cache() -> void:
 	_stream_cache.clear()
 
 
+## Eagerly loads/synthesizes [param cue_ids] (default: every catalog cue) into
+## the process-wide stream cache so first playback never pays asset-load or
+## synthesis cost. Samples are used when enabled/present, matching [method get_stream].
+static func prewarm_streams(cue_ids: Array[StringName] = []) -> int:
+	var table: Dictionary = AudioCueCatalog.get_cue_table()
+	var ids: Array[StringName] = cue_ids if not cue_ids.is_empty() else get_known_cue_ids()
+	var warmed: int = 0
+	for cue_id: StringName in ids:
+		if not table.has(cue_id) or _stream_cache.has(cue_id):
+			continue
+		_stream_cache[cue_id] = _build_stream(cue_id, table[cue_id] as Dictionary)
+		warmed += 1
+	return warmed
+
+
 ## Plays [param cue_id] on a pooled voice and publishes `audio_cue`.
 ## Positional cues with a [Vector3] position use the 3D pool when a listener is
 ## available, otherwise the 2D pool. Returns false when disabled, unknown,
@@ -310,9 +333,10 @@ static func clear_stream_cache() -> void:
 func play_cue(cue_id: StringName, position: Variant = null) -> bool:
 	if not _enabled:
 		return false
-	var definition: Dictionary = get_cue_definition(cue_id)
-	if definition.is_empty():
+	var table: Dictionary = AudioCueCatalog.get_cue_table()
+	if not table.has(cue_id):
 		return false
+	var definition: Dictionary = table[cue_id] as Dictionary
 	if float(_cue_cooldowns.get(cue_id, 0.0)) > 0.0:
 		_suppressed_counts[cue_id] = int(_suppressed_counts.get(cue_id, 0)) + 1
 		return false
@@ -381,18 +405,40 @@ func get_stream(cue_id: StringName) -> AudioStreamWAV:
 	if not table.has(cue_id):
 		return null
 	if not _stream_cache.has(cue_id):
-		var asset_path: String = AudioCueCatalog.get_cue_asset_path(cue_id)
-		if AudioCueCatalog.are_sampled_assets_enabled() and not asset_path.is_empty() and ResourceLoader.exists(asset_path):
-			var loaded: AudioStreamWAV = load(asset_path) as AudioStreamWAV
-			if loaded != null:
-				# Cues are one-shots; never inherit a looping import setting.
-				loaded.loop_mode = AudioStreamWAV.LOOP_DISABLED
-				loaded.loop_begin = 0
-				loaded.loop_end = 0
-				_stream_cache[cue_id] = loaded
-				return loaded
-		_stream_cache[cue_id] = synthesize_stream(cue_id, table[cue_id] as Dictionary)
+		_stream_cache[cue_id] = _build_stream(cue_id, table[cue_id] as Dictionary)
 	return _stream_cache[cue_id] as AudioStreamWAV
+
+
+static func _build_stream(cue_id: StringName, definition: Dictionary) -> AudioStreamWAV:
+	var asset_path: String = AudioCueCatalog.get_cue_asset_path(cue_id)
+	if AudioCueCatalog.are_sampled_assets_enabled() and not asset_path.is_empty() and ResourceLoader.exists(asset_path):
+		var loaded: AudioStreamWAV = load(asset_path) as AudioStreamWAV
+		if loaded != null:
+			# Cues are one-shots; never inherit a looping import setting.
+			loaded.loop_mode = AudioStreamWAV.LOOP_DISABLED
+			loaded.loop_begin = 0
+			loaded.loop_end = 0
+			return loaded
+	return synthesize_stream(cue_id, definition)
+
+
+func _enqueue_stream_prewarm() -> void:
+	for cue_id: StringName in get_known_cue_ids():
+		if not _stream_cache.has(cue_id) and not _prewarm_queue.has(cue_id):
+			_prewarm_queue.append(cue_id)
+
+
+func _warm_streams_step() -> void:
+	if _prewarm_queue.is_empty():
+		return
+	var start_usec: int = Time.get_ticks_usec()
+	var table: Dictionary = AudioCueCatalog.get_cue_table()
+	while not _prewarm_queue.is_empty() and Time.get_ticks_usec() - start_usec < PREWARM_FRAME_BUDGET_USEC:
+		var cue_id: StringName = _prewarm_queue.pop_front()
+		if _stream_cache.has(cue_id):
+			continue
+		if table.has(cue_id):
+			_stream_cache[cue_id] = _build_stream(cue_id, table[cue_id] as Dictionary)
 
 
 ## Pure synthesis entry point (delegates to [AudioCueCatalog]).
@@ -548,6 +594,7 @@ func reset_for_new_match() -> void:
 	_sync_ambience_from_world(true)
 	if _enabled:
 		_start_match_audio()
+		_enqueue_stream_prewarm()
 
 
 ## Public result entry point when the caller already knows the local outcome.

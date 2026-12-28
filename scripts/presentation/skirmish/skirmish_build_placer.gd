@@ -19,6 +19,7 @@ const INVALID_TINT: Color = Color(0.95, 0.32, 0.26, 0.55)
 const FALLBACK_GHOST_HEIGHT: float = 1.4
 ## Screen-pixel drag distance before a wall click becomes a wall line.
 const WALL_DRAG_THRESHOLD: float = 18.0
+const PREVIEW_REFRESH_INTERVAL: float = 0.05
 const CHAIN_ROOT_NAME: String = "WallChainGhosts"
 const CHAIN_VALID_TINT: Color = Color(0.35, 0.92, 0.45, 0.34)
 const CHAIN_INVALID_TINT: Color = Color(0.95, 0.32, 0.26, 0.34)
@@ -65,6 +66,9 @@ var _chain_cells: Array[Vector2i] = []
 var _chain_valid_flags: Array[bool] = []
 var _chain_reasons: Array[StringName] = []
 var _chain_yaws: Array[float] = []
+var _preview_elapsed: float = 0.0
+var _last_preview_mouse: Vector2 = Vector2(INF, INF)
+var _last_preview_camera: Transform3D = Transform3D()
 
 
 func configure(
@@ -101,6 +105,8 @@ func begin(building_id: StringName) -> bool:
 	_last_ok = false
 	_last_reason = &""
 	_last_validation = {}
+	_preview_elapsed = 0.0
+	_last_preview_mouse = Vector2(INF, INF)
 	_create_ghost(definition)
 	placement_mode_changed.emit(true, building_id)
 	var display_name: String = str(definition.get("display_name")).strip_edges()
@@ -442,7 +448,7 @@ func get_preview_tint_color() -> Color:
 	return _ghost_material.albedo_color
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not _active or not _mouse_tracking_enabled or _wall_drag_active:
 		return
 	# Headless runs have no real pointer; tests drive update_preview() directly.
@@ -453,8 +459,21 @@ func _process(_delta: float) -> void:
 		return
 	if _ghost_root != null and viewport.gui_get_hovered_control() != null:
 		_ghost_root.visible = false
+		_last_preview_mouse = Vector2(INF, INF)
 		return
-	update_preview(viewport.get_mouse_position())
+	_preview_elapsed += maxf(delta, 0.0)
+	var mouse: Vector2 = viewport.get_mouse_position()
+	var camera_xform: Transform3D = Transform3D()
+	if _camera != null and is_instance_valid(_camera):
+		camera_xform = _camera.global_transform
+	if (
+		mouse != _last_preview_mouse or camera_xform != _last_preview_camera
+		or _preview_elapsed >= PREVIEW_REFRESH_INTERVAL
+	):
+		_preview_elapsed = 0.0
+		_last_preview_mouse = mouse
+		_last_preview_camera = camera_xform
+		update_preview(mouse)
 
 
 func _finish_mode() -> void:

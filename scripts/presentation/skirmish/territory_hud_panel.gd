@@ -37,6 +37,8 @@ var _kicker_label: Label = null
 var _expanded: bool = false
 var _active: bool = false
 var _score_row_signature: String = ""
+var _applied_view_signature: String = ""
+var _has_applied_view: bool = false
 
 
 func _ready() -> void:
@@ -279,18 +281,55 @@ func get_site_status_label(index: int) -> Label:
 	return (_site_rows[index] as Dictionary).get("status") as Label
 
 
+func _view_signature(view: Dictionary) -> String:
+	if not bool(view.get("visible", false)):
+		return "hidden"
+	var parts: Array[String] = [
+		str(view.get("clock_primary_text", "")),
+		str(view.get("clock_secondary_text", "")),
+		str(view.get("score_target_text", "")),
+		str(view.get("elapsed_text", "")),
+	]
+	for raw_row: Variant in view.get("score_rows", []) as Array:
+		if raw_row is Dictionary:
+			var row: Dictionary = raw_row as Dictionary
+			parts.append("%s=%s=%s" % [
+				str(row.get("team_id", 0)), str(row.get("label", "")), str(row.get("score_text", "")),
+			])
+	for raw_site: Variant in view.get("sites", []) as Array:
+		if raw_site is Dictionary:
+			var site: Dictionary = raw_site as Dictionary
+			parts.append("%s^%s^%s^%s^%s^%s^%s^%s" % [
+				str(site.get("letter", "")), str(site.get("display_name", "")),
+				str(site.get("owner_team", 0)), str(site.get("capturing_team", 0)),
+				str(site.get("progress_percent", 0)),
+				"1" if bool(site.get("contested", false)) else "0",
+				str(site.get("status_text", "")), str(site.get("rate_text", "")),
+			])
+	return "|".join(parts)
+
+
 func _apply_view(view: Dictionary) -> void:
 	_active = bool(view.get("visible", false))
+	var view_signature: String = _view_signature(view)
+	if _has_applied_view and view_signature == _applied_view_signature:
+		return
+	_has_applied_view = true
+	_applied_view_signature = view_signature
 	if not _active:
-		visible = false
+		if visible:
+			visible = false
 		layout_changed.emit()
 		return
-	_clock_label.text = str(view.get("clock_primary_text", "Elapsed 00:00"))
-	_clock_label.add_theme_color_override("font_color", COLOR_TEXT)
-	_clock_sub_label.text = str(view.get("clock_secondary_text", "No time limit"))
-	_clock_sub_label.add_theme_color_override("font_color", COLOR_MUTED)
+	var clock_text: String = str(view.get("clock_primary_text", "Elapsed 00:00"))
+	if _clock_label.text != clock_text:
+		_clock_label.text = clock_text
+	var clock_sub_text: String = str(view.get("clock_secondary_text", "No time limit"))
+	if _clock_sub_label.text != clock_sub_text:
+		_clock_sub_label.text = clock_sub_text
 	var target_text: String = str(view.get("score_target_text", ""))
-	_target_label.text = target_text
+	if _target_label.text != target_text:
+		_target_label.text = target_text
 	_target_label.visible = not target_text.is_empty()
 	_rebuild_score_row(view.get("score_rows", []) as Array)
 	var site_rows: Array = view.get("sites", []) as Array
@@ -316,8 +355,9 @@ func _update_summary_label(view: Dictionary) -> void:
 	var elapsed: String = str(view.get("elapsed_text", "")).strip_edges()
 	if not elapsed.is_empty():
 		summary = "%s  ·  %s" % [summary, elapsed] if not summary.is_empty() else elapsed
-	_summary_label.text = summary
-	_summary_label.tooltip_text = summary
+	if _summary_label.text != summary:
+		_summary_label.text = summary
+		_summary_label.tooltip_text = summary
 
 
 func _apply_expanded_state() -> void:
@@ -349,41 +389,58 @@ func _rebuild_score_row(rows: Array) -> void:
 	for raw_row: Variant in rows:
 		if raw_row is Dictionary:
 			var row_dict: Dictionary = raw_row as Dictionary
-			sig_parts.append("%s:%s:%s" % [str(row_dict.get("team_id", 0)), str(row_dict.get("label", "")), str(row_dict.get("score_text", ""))])
+			sig_parts.append("%s:%s" % [str(row_dict.get("team_id", 0)), str(row_dict.get("label", ""))])
 	var row_sig: String = "|".join(sig_parts)
-	if row_sig == _score_row_signature and not _score_row.get_children().is_empty():
-		return
-	_score_row_signature = row_sig
-	for child: Node in _score_row.get_children():
-		_score_row.remove_child(child)
-		child.queue_free()
+	if row_sig != _score_row_signature or _score_row.get_children().is_empty():
+		_score_row_signature = row_sig
+		for child: Node in _score_row.get_children():
+			_score_row.remove_child(child)
+			child.queue_free()
+		for raw_row: Variant in rows:
+			if not (raw_row is Dictionary):
+				continue
+			var row: Dictionary = raw_row as Dictionary
+			var team_id: int = int(row.get("team_id", 0))
+			var entry := HBoxContainer.new()
+			entry.name = "ScoreEntry_%d" % team_id
+			entry.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			entry.add_theme_constant_override("separation", 5)
+			var swatch := ColorRect.new()
+			swatch.custom_minimum_size = Vector2(9.0, 9.0)
+			swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			entry.add_child(swatch)
+			var label := Label.new()
+			label.name = "EntryLabel"
+			label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			label.add_theme_font_size_override("font_size", 13)
+			label.add_theme_color_override("font_color", COLOR_TEXT)
+			entry.add_child(label)
+			_score_row.add_child(entry)
+	var entry_index: int = 0
 	for raw_row: Variant in rows:
 		if not (raw_row is Dictionary):
 			continue
+		if entry_index >= _score_row.get_child_count():
+			break
 		var row: Dictionary = raw_row as Dictionary
 		var team_id: int = int(row.get("team_id", 0))
-		var entry := HBoxContainer.new()
-		entry.name = "ScoreEntry_%d" % team_id
-		entry.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		entry.add_theme_constant_override("separation", 5)
-		var swatch := ColorRect.new()
-		swatch.custom_minimum_size = Vector2(9.0, 9.0)
-		swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		swatch.color = _team_color(team_id)
-		entry.add_child(swatch)
-		var label := Label.new()
-		label.name = "EntryLabel"
-		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		label.add_theme_font_size_override("font_size", 13)
-		label.add_theme_color_override("font_color", COLOR_TEXT)
-		var glyph: String = AccessibilityPalette.team_glyph(team_id)
-		var prefix: String = (glyph + " ") if not glyph.is_empty() else ""
-		label.text = "%s%s %s" % [
-			prefix, str(row.get("label", "Team %d" % team_id)), str(row.get("score_text", "0")),
-		]
-		entry.add_child(label)
-		_score_row.add_child(entry)
+		var entry: Node = _score_row.get_child(entry_index)
+		var swatch: ColorRect = entry.get_child(0) as ColorRect
+		if swatch != null:
+			var team_color: Color = _team_color(team_id)
+			if swatch.color != team_color:
+				swatch.color = team_color
+		var label: Label = entry.get_child(1) as Label
+		if label != null:
+			var glyph: String = AccessibilityPalette.team_glyph(team_id)
+			var prefix: String = (glyph + " ") if not glyph.is_empty() else ""
+			var text: String = "%s%s %s" % [
+				prefix, str(row.get("label", "Team %d" % team_id)), str(row.get("score_text", "0")),
+			]
+			if label.text != text:
+				label.text = text
+		entry_index += 1
 
 
 static func _team_color(team_id: int) -> Color:
@@ -458,7 +515,7 @@ func _create_site_row(index: int) -> Dictionary:
 	detail.add_theme_color_override("font_color", COLOR_MUTED)
 	root.add_child(detail)
 	return {
-		"view": {}, "root": root, "letter": letter, "name": name_label,
+		"view": {}, "signature": "", "root": root, "letter": letter, "name": name_label,
 		"status": status, "progress": progress, "detail": detail, "fill": fill,
 	}
 
@@ -472,13 +529,28 @@ func _update_site_row(index: int, row: Dictionary) -> void:
 	var contested: bool = bool(row.get("contested", false))
 	var capturing_team: int = int(row.get("capturing_team", 0))
 	var progress_percent: int = int(row.get("progress_percent", 0))
+	var letter_text: String = str(row.get("letter", "?"))
+	var name_text: String = str(row.get("display_name", "Site"))
+	var status_text: String = str(row.get("status_text", ""))
+	var detail_text: String = str(row.get("rate_text", ""))
+	var row_signature: String = "%s^%s^%d^%d^%d^%s^%s^%s" % [
+		letter_text, name_text, owner_team, capturing_team, progress_percent,
+		"1" if contested else "0", status_text, detail_text,
+	]
+	if str(entry.get("signature", "")) == row_signature:
+		return
+	entry["signature"] = row_signature
 	var owner_color: Color = _team_color(owner_team) if owner_team > 0 else COLOR_NEUTRAL
 	var letter: Label = entry.get("letter") as Label
-	letter.text = str(row.get("letter", "?"))
+	if letter.text != letter_text:
+		letter.text = letter_text
 	letter.add_theme_color_override("font_color", owner_color)
-	(entry.get("name") as Label).text = str(row.get("display_name", "Site"))
+	var name_label: Label = entry.get("name") as Label
+	if name_label.text != name_text:
+		name_label.text = name_text
 	var status: Label = entry.get("status") as Label
-	status.text = str(row.get("status_text", ""))
+	if status.text != status_text:
+		status.text = status_text
 	if contested:
 		status.add_theme_color_override("font_color", COLOR_CONTESTED)
 	elif owner_team > 0:
@@ -486,16 +558,21 @@ func _update_site_row(index: int, row: Dictionary) -> void:
 	else:
 		status.add_theme_color_override("font_color", COLOR_MUTED)
 	var progress: ProgressBar = entry.get("progress") as ProgressBar
-	progress.value = float(progress_percent)
-	progress.visible = contested or progress_percent > 0
+	if progress.value != float(progress_percent):
+		progress.value = float(progress_percent)
+	var progress_visible: bool = contested or progress_percent > 0
+	if progress.visible != progress_visible:
+		progress.visible = progress_visible
 	var fill: StyleBoxFlat = entry.get("fill") as StyleBoxFlat
 	if fill != null:
+		var fill_color: Color = COLOR_KICKER
 		if capturing_team > 0:
-			fill.bg_color = AccessibilityPalette.team_color(capturing_team)
+			fill_color = AccessibilityPalette.team_color(capturing_team)
 		elif owner_team > 0:
-			fill.bg_color = owner_color
-		else:
-			fill.bg_color = COLOR_KICKER
+			fill_color = owner_color
+		if fill.bg_color != fill_color:
+			fill.bg_color = fill_color
 	var detail: Label = entry.get("detail") as Label
-	detail.text = str(row.get("rate_text", ""))
-	detail.visible = not detail.text.is_empty()
+	if detail.text != detail_text:
+		detail.text = detail_text
+	detail.visible = not detail_text.is_empty()

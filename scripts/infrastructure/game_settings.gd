@@ -22,6 +22,7 @@ const WINDOW_MODE_FULLSCREEN: int = 1
 const DEFAULT_VALUES: Dictionary = {
 	&"window_mode": 0,
 	&"vsync_enabled": true,
+	&"graphics_quality": 1,
 	&"camera_pan_speed": 1.0,
 	&"camera_edge_pan": true,
 	&"camera_zoom_speed": 1.0,
@@ -45,6 +46,7 @@ const DEFAULT_VALUES: Dictionary = {
 const KEYS: Array[StringName] = [
 	&"window_mode",
 	&"vsync_enabled",
+	&"graphics_quality",
 	&"camera_pan_speed",
 	&"camera_edge_pan",
 	&"camera_zoom_speed",
@@ -112,6 +114,18 @@ const VOLUME_KEYS: Array[StringName] = [
 	&"music_volume",
 	&"sfx_volume",
 ]
+
+## Graphics quality preset (GPU/CPU relief). 0 Low, 1 Medium (default), 2 High.
+## Applied live by [GraphicsSettingsApplier] (viewport MSAA/scaling, shadow atlas,
+## active WorldEnvironment glow/fog and DirectionalLight3D shadow reach).
+const GRAPHICS_QUALITY_LOW: int = 0
+const GRAPHICS_QUALITY_MEDIUM: int = 1
+const GRAPHICS_QUALITY_HIGH: int = 2
+const GRAPHICS_QUALITY_MIN: int = GRAPHICS_QUALITY_LOW
+const GRAPHICS_QUALITY_MAX: int = GRAPHICS_QUALITY_HIGH
+const GRAPHICS_QUALITY_DEFAULT: int = GRAPHICS_QUALITY_MEDIUM
+const GRAPHICS_QUALITY_NAMES: Array[StringName] = [&"low", &"medium", &"high"]
+const GRAPHICS_QUALITY_LABELS: Array[String] = ["Low", "Medium", "High"]
 
 const CAMERA_RANGE_MIN: float = 0.5
 const CAMERA_RANGE_MAX: float = 2.0
@@ -331,6 +345,7 @@ static func is_starting_age_key(key: StringName) -> bool:
 static func apply_to_engine() -> void:
 	_ensure_defaults()
 	AudioSettingsApplier.apply_values(_values)
+	GraphicsSettingsApplier.apply_quality(int(_values.get(&"graphics_quality", GRAPHICS_QUALITY_DEFAULT)))
 	ProjectSettings.set_setting(
 		"gui/timers/tooltip_delay_sec",
 		float(_values.get(&"tooltip_delay_seconds", TOOLTIP_DELAY_DEFAULT))
@@ -385,9 +400,48 @@ static func is_ui_scale_key(key: StringName) -> bool:
 	return key == &"ui_scale"
 
 
-## True when [param key] is one of the enum accessibility choices.
+## True when [param key] is one of the enum choice settings (text size,
+## colorblind palette, graphics quality).
 static func is_choice_key(key: StringName) -> bool:
-	return key == &"text_size" or key == &"colorblind_mode"
+	return key == &"text_size" or key == &"colorblind_mode" or key == &"graphics_quality"
+
+
+## Clamps integral numeric input into [constant GRAPHICS_QUALITY_MIN]..[constant GRAPHICS_QUALITY_MAX]
+## and maps stable names ("low", "medium", "high"); invalid input falls back to Medium.
+static func normalize_graphics_quality(value: Variant) -> int:
+	if typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT:
+		var numeric: float = float(value)
+		if is_finite(numeric):
+			return clampi(int(roundf(numeric)), GRAPHICS_QUALITY_MIN, GRAPHICS_QUALITY_MAX)
+		return GRAPHICS_QUALITY_DEFAULT
+	if typeof(value) == TYPE_STRING or typeof(value) == TYPE_STRING_NAME:
+		var normalized: String = String(value).strip_edges().to_lower().replace("-", "_").replace(" ", "_")
+		for index: int in range(GRAPHICS_QUALITY_NAMES.size()):
+			if String(GRAPHICS_QUALITY_NAMES[index]) == normalized:
+				return clampi(index, GRAPHICS_QUALITY_MIN, GRAPHICS_QUALITY_MAX)
+	return GRAPHICS_QUALITY_DEFAULT
+
+
+## Current validated graphics quality preset (0 Low, 1 Medium, 2 High).
+static func get_graphics_quality() -> int:
+	_ensure_defaults()
+	return normalize_graphics_quality(_values.get(&"graphics_quality", GRAPHICS_QUALITY_DEFAULT))
+
+
+## Label for a graphics quality preset ("Low", "Medium", "High").
+static func get_graphics_quality_label(value: Variant = null) -> String:
+	var resolved: int = (
+		get_graphics_quality() if value == null else normalize_graphics_quality(value)
+	)
+	return String(GRAPHICS_QUALITY_LABELS[clampi(resolved, GRAPHICS_QUALITY_MIN, GRAPHICS_QUALITY_MAX)])
+
+
+## Stable name for a graphics quality preset ("low", "medium", "high").
+static func get_graphics_quality_name(value: Variant = null) -> StringName:
+	var resolved: int = (
+		get_graphics_quality() if value == null else normalize_graphics_quality(value)
+	)
+	return GRAPHICS_QUALITY_NAMES[clampi(resolved, GRAPHICS_QUALITY_MIN, GRAPHICS_QUALITY_MAX)]
 
 
 ## Font scale factor for [param value] (0 small 0.9, 1 normal 1.0, 2 large 1.15).
@@ -460,6 +514,8 @@ static func _sanitize(key: StringName, value: Variant) -> Variant:
 				):
 					return mode
 			return fallback
+		&"graphics_quality":
+			return normalize_graphics_quality(value)
 		&"camera_pan_speed", &"camera_zoom_speed":
 			if typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT:
 				var numeric: float = float(value)

@@ -10,6 +10,12 @@ extends Node
 const INITIAL_DELAY_SECONDS: float = 2.0
 const DECISION_INTERVAL_SECONDS: float = 1.0
 const ATTACK_INTERVAL_SECONDS: float = 4.0
+## Upper bound on decision steps replayed in one advance() call after a hitch.
+const MAX_CATCHUP_DECISIONS: int = 2
+## Deterministic phase slots so multiple AIs do not decide/attack/convert on
+## the same simulation tick. The default AI slot (player 2) stays at phase 0.
+const STAGGER_SLOTS: int = 8
+const STAGGER_BASE_PLAYER_ID: int = 2
 const MAX_WORKERS: int = 6
 const TARGET_WORKERS: int = 4
 const MIN_ATTACK_ARMY: int = 5
@@ -277,6 +283,17 @@ var _crossing_candidate_index: int = 0
 var _crossing_target_island: int = -1
 var _crossing_candidates: Array[Dictionary] = []
 
+# --- Per-tick world query cache (invalidated on tick start and mutations) ---
+var _world_cache_valid: bool = false
+var _cached_own_units: Array[SkirmishUnitEntity] = []
+var _cached_own_buildings: Array[BuildingEntity] = []
+var _cached_resource_nodes: Array[ResourceNodeEntity] = []
+var _cached_hostile_ids: Array[int] = []
+var _cached_hostile_units: Dictionary = {}
+var _cached_hostile_buildings: Dictionary = {}
+## True while _last_threat_evaluation matches the current world tick.
+var _threat_evaluation_fresh: bool = false
+
 
 func configure(world: SkirmishWorld, player_id: int = 2, profile_id: StringName = &"") -> void:
 	_world = world
@@ -316,8 +333,10 @@ func get_planner() -> StrategicPlanner:
 
 
 ## Latest StrategicPlanner decision packet (empty before the first decision).
+## Shallow copy: the controller only reads top-level keys, so nested rankings
+## cannot corrupt its state, and polling avoids deep-copying every tick.
 func get_last_plan() -> Dictionary:
-	return _last_plan.duplicate(true)
+	return _last_plan.duplicate()
 
 
 func set_enabled(enabled: bool) -> void:
@@ -329,9 +348,12 @@ func is_enabled() -> bool:
 
 
 func reset_timers() -> void:
+	_invalidate_world_cache()
+	_threat_evaluation_fresh = false
 	_elapsed = 0.0
-	_decision_timer = 0.0
-	_attack_timer = ATTACK_INTERVAL_SECONDS
+	var stagger: float = _stagger_fraction()
+	_decision_timer = DECISION_INTERVAL_SECONDS * stagger
+	_attack_timer = ATTACK_INTERVAL_SECONDS + stagger
 	_attack_last_target_id = 0
 	_attack_last_target_health = -1.0
 	_attack_last_centroid = Vector3.INF
@@ -342,7 +364,7 @@ func reset_timers() -> void:
 	_specialize_alternation = 0
 	_ship_rotation = 0
 	_dock_rush_active = false
-	_conversion_timer = CONVERSION_INTERVAL_SECONDS
+	_conversion_timer = CONVERSION_INTERVAL_SECONDS + stagger
 	_home_position = Vector3.INF
 	_threat_assessor = null
 	_tc_too_tough = false
@@ -375,6 +397,10 @@ func advance(delta: float) -> void:
 	_elapsed += delta
 	if _elapsed <= INITIAL_DELAY_SECONDS:
 		return
+	# The world may have spawned/removed entities since the last AI tick; the
+	# per-tick snapshot cache must never leak across ticks.
+	_invalidate_world_cache()
+	_threat_evaluation_fresh = false
 	var active_delta: float = delta
 	if _elapsed - delta < INITIAL_DELAY_SECONDS:
 		active_delta = _elapsed - INITIAL_DELAY_SECONDS
@@ -385,7 +411,7 @@ func advance(delta: float) -> void:
 	_repair_timer = maxf(_repair_timer - active_delta, 0.0)
 	_cancel_prod_timer = maxf(_cancel_prod_timer - active_delta, 0.0)
 	var iterations: int = 0
-	while _decision_timer <= 0.0 and iterations < 64:
+	while _decision_timer <= 0.0 and iterations < MAX_CATCHUP_DECISIONS:
 		iterations += 1
 		_decision_timer += DECISION_INTERVAL_SECONDS
 		_run_economy_step()
@@ -419,12 +445,88 @@ func advance(delta: float) -> void:
 			_run_attack_step()
 			if _world.is_match_over():
 				return
-	if _decision_timer < 0.0:
-		_decision_timer = 0.0
+	if _decision_timer <= 0.0:
+		# The catch-up cap was reached (long hitch): drop the remaining backlog
+		# and resume the regular cadence on the next interval instead of
+		# replaying stale decisions across subsequent ticks.
+		_decision_timer = DECISION_INTERVAL_SECONDS
 	_conversion_timer -= active_delta
 	if _conversion_timer <= 0.0:
 		_conversion_timer = CONVERSION_INTERVAL_SECONDS
 		_run_conversion_step()
+
+
+## Deterministic phase fraction in [0, 1) derived from the player id so
+## multiple AI controllers spread their decision/attack/conversion work across
+## ticks. The default AI player id (2) has phase 0 to preserve legacy timing.
+func _stagger_fraction() -> float:
+	var slot: int = posmod(_player_id - STAGGER_BASE_PLAYER_ID, STAGGER_SLOTS)
+	return float(slot) / float(STAGGER_SLOTS)
+
+
+## Drops the per-tick snapshot cache (called at tick start, on reset and after
+## any request that can add/remove own units or buildings).
+func _invalidate_world_cache() -> void:
+	_world_cache_valid = false
+	_cached_own_units.clear()
+	_cached_own_buildings.clear()
+	_cached_resource_nodes.clear()
+	_cached_hostile_ids.clear()
+	_cached_hostile_units.clear()
+	_cached_hostile_buildings.clear()
+
+
+func _ensure_world_cache() -> void:
+	if _world_cache_valid or _world == null:
+		return
+	_world_cache_valid = true
+	_cached_own_units = _world.get_units(_player_id)
+	_cached_own_buildings = _world.get_buildings(_player_id)
+	_cached_resource_nodes = _world.get_resource_nodes()
+	var hostiles: Array[int] = _world.get_hostile_player_ids(_player_id)
+	hostiles.sort()
+	_cached_hostile_ids = hostiles
+	for hostile_id: int in _cached_hostile_ids:
+		_cached_hostile_units[hostile_id] = _world.get_units(hostile_id)
+		_cached_hostile_buildings[hostile_id] = _world.get_buildings(hostile_id)
+
+
+## Per-tick cached own alive units (do not mutate the returned array).
+func _own_units() -> Array[SkirmishUnitEntity]:
+	_ensure_world_cache()
+	return _cached_own_units
+
+
+## Per-tick cached own alive buildings (do not mutate the returned array).
+func _own_buildings() -> Array[BuildingEntity]:
+	_ensure_world_cache()
+	return _cached_own_buildings
+
+
+## Per-tick cached alive resource nodes (do not mutate the returned array).
+func _resource_nodes() -> Array[ResourceNodeEntity]:
+	_ensure_world_cache()
+	return _cached_resource_nodes
+
+
+## Per-tick cached alive units of a hostile player (do not mutate).
+func _hostile_units(hostile_id: int) -> Array[SkirmishUnitEntity]:
+	_ensure_world_cache()
+	var cached: Variant = _cached_hostile_units.get(hostile_id)
+	if cached is Array:
+		return cached as Array[SkirmishUnitEntity]
+	var empty: Array[SkirmishUnitEntity] = []
+	return empty
+
+
+## Per-tick cached alive buildings of a hostile player (do not mutate).
+func _hostile_buildings(hostile_id: int) -> Array[BuildingEntity]:
+	_ensure_world_cache()
+	var cached: Variant = _cached_hostile_buildings.get(hostile_id)
+	if cached is Array:
+		return cached as Array[BuildingEntity]
+	var empty: Array[BuildingEntity] = []
+	return empty
 
 
 ## Latest strategic planner stance (`attack`/`defend`/`retreat`/`build_up`).
@@ -455,6 +557,7 @@ func _evaluate_home_threat() -> Dictionary:
 		return {}
 	var assessor: ThreatAssessor = _ensure_threat_assessor()
 	_last_threat_evaluation = assessor.evaluate_world(_world, _hostile_player_ids())
+	_threat_evaluation_fresh = true
 	return _last_threat_evaluation
 
 
@@ -472,7 +575,8 @@ func _is_enemy_observed(unit: SkirmishUnitEntity) -> bool:
 ## queries. Enemy entries fed to counter-production are restricted to observed
 ## (fog-visible) hostile units; own army includes resolved morale/health.
 func _build_planner_state() -> Dictionary:
-	var resources: Dictionary = _world.get_player_resources(_player_id).duplicate()
+	# get_player_resources returns a fresh snapshot dictionary we may extend.
+	var resources: Dictionary = _world.get_player_resources(_player_id)
 	if _world.has_method("get_player_extended_resources"):
 		var extended: Dictionary = _world.get_player_extended_resources(_player_id)
 		for raw_kind: Variant in extended.keys():
@@ -481,8 +585,15 @@ func _build_planner_state() -> Dictionary:
 	var resolver: SkirmishCombatResolver = _world.get_combat_resolver()
 	var own_army: Array = []
 	var own_value: float = 0.0
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
-		if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+	var own_worker_count: int = 0
+	for unit: SkirmishUnitEntity in _own_units():
+		if unit == null or not unit.is_alive():
+			continue
+		if unit.is_worker():
+			if not unit.is_naval():
+				own_worker_count += 1
+			continue
+		if unit.is_naval():
 			continue
 		var definition: UnitDefinition = unit.definition
 		var unit_id: StringName = definition.unit_id if definition != null else &""
@@ -509,7 +620,7 @@ func _build_planner_state() -> Dictionary:
 	var enemy_buildings: Array = []
 	var hostiles: Array[int] = _hostile_player_ids()
 	for hostile_id: int in hostiles:
-		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+		for unit: SkirmishUnitEntity in _hostile_units(hostile_id):
 			if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
 				continue
 			if not _is_enemy_observed(unit):
@@ -526,7 +637,7 @@ func _build_planner_state() -> Dictionary:
 			enemy_army.append({
 				"unit_id": entry["unit_id"], "value": value, "position": unit.global_position,
 			})
-		for building: BuildingEntity in _world.get_buildings(hostile_id):
+		for building: BuildingEntity in _hostile_buildings(hostile_id):
 			if building == null or not building.is_alive() or building.definition == null:
 				continue
 			if _world.is_fog_enabled() and _world.has_method("is_entity_visible_to"):
@@ -537,9 +648,10 @@ func _build_planner_state() -> Dictionary:
 				"position": building.global_position,
 				"is_fortification": _is_fortification_definition(building.definition),
 			})
-	_observed_enemy_entries = enemy_units.duplicate(true)
+	# Read-only snapshot shared with CounterProduction; the planner never mutates it.
+	_observed_enemy_entries = enemy_units
 	var available_units: Array = []
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed() or building.definition == null or building.is_upgrading():
 			continue
 		for unit_id: StringName in building.definition.trains:
@@ -574,7 +686,7 @@ func _build_planner_state() -> Dictionary:
 			"threats": _last_threat_evaluation.get("hotspots", []) as Array,
 		},
 		"own_base_position": _get_own_town_center_position(),
-		"worker_count": _own_workers().size(),
+		"worker_count": own_worker_count,
 		"army_start_value": _army_peak_value,
 		"enemy_fortifications": 0,
 	}
@@ -789,7 +901,7 @@ func _has_building_or_site(building_id: StringName) -> bool:
 	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
 	if family.is_empty():
 		family.append(building_id)
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if building.definition != null and family.has(building.definition.building_id):
 			return true
 	return false
@@ -799,7 +911,7 @@ func _run_attack_step() -> void:
 	var fighters: Array[int] = []
 	var hero_ids: Array[int] = []
 	var ships: Array[int] = []
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if not unit.is_alive() or unit.is_worker():
 			continue
 		# A channeling Priest stays put so attack orders never break its channel.
@@ -985,7 +1097,7 @@ func _current_army_value() -> float:
 	if _world == null:
 		return 0.0
 	var total: float = 0.0
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
 			continue
 		total += ThreatAssessor.estimate_unit_value({"definition": unit.definition})
@@ -1030,6 +1142,8 @@ func _pick_home_defend_hotspot(home_position: Vector3) -> Dictionary:
 	var best: Dictionary = {}
 	var best_threat: float = -1.0
 	var best_distance: float = INF
+	var buildings_checked: bool = false
+	var own_buildings: Array[BuildingEntity] = []
 	for raw: Variant in raw_hotspots as Array:
 		if not (raw is Dictionary):
 			continue
@@ -1037,9 +1151,13 @@ func _pick_home_defend_hotspot(home_position: Vector3) -> Dictionary:
 		var position: Vector3 = hotspot.get("position", Vector3.INF) as Vector3
 		if not position.is_finite():
 			continue
-		var near_home: bool = _planar_distance(position, home_position) <= AiTacticsRules.DEFAULT_DEFEND_LEASH_RADIUS
+		var distance: float = _planar_distance(position, home_position)
+		var near_home: bool = distance <= AiTacticsRules.DEFAULT_DEFEND_LEASH_RADIUS
 		if not near_home:
-			for building: BuildingEntity in _world.get_buildings(_player_id):
+			if not buildings_checked:
+				buildings_checked = true
+				own_buildings = _own_buildings()
+			for building: BuildingEntity in own_buildings:
 				if building == null or not building.is_alive() or building.definition == null:
 					continue
 				if _planar_distance(position, building.global_position) <= HERO_DEFENSE_THREAT_RADIUS + 6.0:
@@ -1048,7 +1166,6 @@ func _pick_home_defend_hotspot(home_position: Vector3) -> Dictionary:
 		if not near_home:
 			continue
 		var threat: float = float(hotspot.get("threat", 0.0))
-		var distance: float = _planar_distance(position, home_position)
 		if threat > best_threat + 0.0001 or (
 			absf(threat - best_threat) <= 0.0001 and distance < best_distance - 0.0001
 		):
@@ -1115,9 +1232,9 @@ func _pick_home_defense_target(hotspot: Dictionary) -> SkirmishUnitEntity:
 			continue
 		if not _is_enemy_observed(enemy):
 			continue
-		if _planar_distance(enemy.global_position, home_position) > AiTacticsRules.DEFAULT_DEFEND_LEASH_RADIUS + HERO_DEFENSE_THREAT_RADIUS:
-			continue
 		var distance: float = _planar_distance(enemy.global_position, home_position)
+		if distance > AiTacticsRules.DEFAULT_DEFEND_LEASH_RADIUS + HERO_DEFENSE_THREAT_RADIUS:
+			continue
 		if (
 			best == null or distance < best_distance - 0.0001
 			or (absf(distance - best_distance) <= 0.0001 and enemy.entity_id < best.entity_id)
@@ -1247,7 +1364,7 @@ func _hero_unit_ids() -> Array[int]:
 	var result: Array[int] = []
 	if _world == null:
 		return result
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit.is_alive() and not unit.is_worker() and not unit.is_naval() and _is_hero_unit(unit):
 			result.append(unit.entity_id)
 	return result
@@ -1258,7 +1375,7 @@ func _army_fighter_ids() -> Array[int]:
 	var result: Array[int] = []
 	if _world == null:
 		return result
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if not unit.is_alive() or unit.is_worker() or unit.is_naval():
 			continue
 		if _is_hero_unit(unit):
@@ -1328,7 +1445,8 @@ func get_hero_defense_post_position() -> Vector3:
 	if town_center != null:
 		return town_center.global_position + HERO_DEFENSE_POST_OFFSET
 	var fallback: BuildingEntity = null
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	var own_buildings: Array[BuildingEntity] = _own_buildings()
+	for building: BuildingEntity in own_buildings:
 		if not building.is_constructed() or building.definition == null:
 			continue
 		if (
@@ -1338,7 +1456,7 @@ func get_hero_defense_post_position() -> Vector3:
 			fallback = building
 			break
 	if fallback == null:
-		for building: BuildingEntity in _world.get_buildings(_player_id):
+		for building: BuildingEntity in own_buildings:
 			if building.is_constructed() and building.definition != null:
 				fallback = building
 				break
@@ -1351,7 +1469,7 @@ func _hero_defended_points(post: Vector3) -> Array[Vector3]:
 	var points: Array[Vector3] = [post]
 	if _world == null:
 		return points
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if building.is_constructed() and building.definition != null:
 			points.append(building.global_position)
 	return points
@@ -1361,25 +1479,25 @@ func _hero_defended_points(post: Vector3) -> Array[Vector3]:
 ## [ThreatAssessor] hotspots), restricted to the hero's defensive leash so the
 ## opening hero never chases across the map.
 func _find_hero_defense_target(post: Vector3) -> SkirmishUnitEntity:
-	if _world == null or _hero_unit_ids().is_empty():
+	if _world == null:
+		return null
+	var hero_ids: Array[int] = _hero_unit_ids()
+	if hero_ids.is_empty():
 		return null
 	var hostiles: Array[int] = _hostile_player_ids()
 	if hostiles.is_empty():
 		return null
-	if _threat_assessor == null:
-		_threat_assessor = ThreatAssessor.new()
-		_threat_assessor.configure(_player_id, {
-			"smoothing": 1.0,
-			"publish_enabled": false,
-			"threat_radius": HERO_DEFENSE_LEASH_RADIUS + HERO_DEFENSE_THREAT_RADIUS,
-			"hotspot_radius": HERO_DEFENSE_THREAT_RADIUS,
-		})
-	var evaluation: Dictionary = _threat_assessor.evaluate_world(_world, hostiles)
+	var evaluation: Dictionary = _last_threat_evaluation
+	if not _threat_evaluation_fresh:
+		var assessor: ThreatAssessor = _ensure_threat_assessor()
+		evaluation = assessor.evaluate_world(_world, hostiles)
+		_last_threat_evaluation = evaluation
+		_threat_evaluation_fresh = true
 	var hotspots: Array = evaluation.get("hotspots", []) as Array
 	if hotspots.is_empty():
 		return null
 	var defended_points: Array[Vector3] = _hero_defended_points(post)
-	var hero: SkirmishUnitEntity = _world.get_unit_by_id(_hero_unit_ids()[0])
+	var hero: SkirmishUnitEntity = _world.get_unit_by_id(hero_ids[0])
 	var origin: Vector3 = hero.global_position if hero != null else post
 	var best: SkirmishUnitEntity = null
 	var best_distance: float = INF
@@ -1583,13 +1701,13 @@ func _order_hero_regroup(hero_id: int, army_ids: Array[int]) -> void:
 	_world.request_move(_player_id, move_ids, destination)
 
 
-## Sorted active hostile ids for this AI (empty when none remain).
+## Sorted active hostile ids for this AI (empty when none remain), cached for
+## the current AI tick.
 func _hostile_player_ids() -> Array[int]:
 	if _world == null:
 		return []
-	var ids: Array[int] = _world.get_hostile_player_ids(_player_id)
-	ids.sort()
-	return ids
+	_ensure_world_cache()
+	return _cached_hostile_ids
 
 
 ## True once the AI has an assault force or late-match fallback timer to raze a
@@ -1598,7 +1716,7 @@ func _can_assault_town_center() -> bool:
 	if _elapsed >= TOWN_CENTER_ASSAULT_SECONDS:
 		return true
 	var fighters: int = 0
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit.is_alive() and not unit.is_worker() and not unit.is_naval() and not _is_hero_unit(unit):
 			fighters += 1
 	return fighters >= TOWN_CENTER_ASSAULT_MIN_FIGHTERS
@@ -1610,35 +1728,39 @@ func _pick_naval_attack_target() -> Node3D:
 	var best: Node3D = null
 	var best_distance: float = INF
 	var hostiles: Array[int] = _hostile_player_ids()
-	for hostile_id: int in hostiles:
-		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
-			if not unit.is_alive() or not unit.is_naval():
-				continue
-			for own: SkirmishUnitEntity in _world.get_units(_player_id):
-				if not own.is_naval():
+	var own_naval_positions: Array[Vector3] = []
+	for own: SkirmishUnitEntity in _own_units():
+		if own.is_alive() and own.is_naval():
+			own_naval_positions.append(own.global_position)
+	if not own_naval_positions.is_empty():
+		for hostile_id: int in hostiles:
+			for unit: SkirmishUnitEntity in _hostile_units(hostile_id):
+				if not unit.is_alive() or not unit.is_naval():
 					continue
-				var distance: float = _planar_distance(unit.global_position, own.global_position)
-				if distance < best_distance:
-					best_distance = distance
-					best = unit
+				for own_position: Vector3 in own_naval_positions:
+					var distance: float = _planar_distance(unit.global_position, own_position)
+					if distance < best_distance:
+						best_distance = distance
+						best = unit
 	if best != null:
 		return best
 	if not _can_assault_town_center():
 		return null
+	var own_origin: Vector3 = _get_own_town_center_position()
+	var nearest_building: BuildingEntity = null
+	var nearest_distance: float = INF
 	for hostile_id: int in hostiles:
-		for building: BuildingEntity in _world.get_buildings(hostile_id):
-			if building.definition != null and building.definition.building_id == &"building.town_center":
-				return building
-	for hostile_id: int in hostiles:
-		for building: BuildingEntity in _world.get_buildings(hostile_id):
-			if building.definition != null and building.definition.building_id == &"building.town_center":
+		for building: BuildingEntity in _hostile_buildings(hostile_id):
+			if building.definition == null:
 				continue
-			var building_distance: float = _planar_distance(building.global_position, _get_own_town_center_position())
-			if building_distance < best_distance:
-				best_distance = building_distance
-				best = building
-	if best != null:
-		return best
+			if building.definition.building_id == &"building.town_center":
+				return building
+			var building_distance: float = _planar_distance(building.global_position, own_origin)
+			if building_distance < nearest_distance:
+				nearest_distance = building_distance
+				nearest_building = building
+	if nearest_building != null:
+		return nearest_building
 	return _pick_attack_target()
 
 
@@ -1646,10 +1768,10 @@ func _pick_naval_attack_target() -> Node3D:
 ## no military unit: pre-gate armies may then finish a defenseless opponent.
 func _hostiles_defenseless(hostiles: Array[int]) -> bool:
 	for hostile_id: int in hostiles:
-		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+		for unit: SkirmishUnitEntity in _hostile_units(hostile_id):
 			if unit.is_alive() and not unit.is_worker():
 				return false
-		for building: BuildingEntity in _world.get_buildings(hostile_id):
+		for building: BuildingEntity in _hostile_buildings(hostile_id):
 			if building.definition == null:
 				continue
 			if building.definition.building_id != &"building.town_center":
@@ -1663,7 +1785,7 @@ func _pick_attack_target() -> Node3D:
 	var defenseless: bool = _hostiles_defenseless(hostiles)
 	if assaulting or defenseless:
 		for hostile_id: int in hostiles:
-			for building: BuildingEntity in _world.get_buildings(hostile_id):
+			for building: BuildingEntity in _hostile_buildings(hostile_id):
 				if building.definition != null and building.definition.building_id == &"building.town_center":
 					return building
 	var best: Node3D = null
@@ -1673,7 +1795,7 @@ func _pick_attack_target() -> Node3D:
 		# Post-gate: cut the economy first (workers) so a rebuilt Town Center
 		# cannot be sustained, then the army, then remaining structures.
 		for hostile_id: int in hostiles:
-			for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+			for unit: SkirmishUnitEntity in _hostile_units(hostile_id):
 				if not unit.is_alive() or not unit.is_worker():
 					continue
 				var worker_distance: float = _planar_distance(unit.global_position, origin)
@@ -1683,7 +1805,7 @@ func _pick_attack_target() -> Node3D:
 		if best != null:
 			return best
 		for hostile_id: int in hostiles:
-			for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+			for unit: SkirmishUnitEntity in _hostile_units(hostile_id):
 				if not unit.is_alive():
 					continue
 				var unit_distance: float = _planar_distance(unit.global_position, origin)
@@ -1693,7 +1815,7 @@ func _pick_attack_target() -> Node3D:
 		if best != null:
 			return best
 		for hostile_id: int in hostiles:
-			for building: BuildingEntity in _world.get_buildings(hostile_id):
+			for building: BuildingEntity in _hostile_buildings(hostile_id):
 				if building.definition != null and building.definition.building_id == &"building.town_center":
 					continue
 				var building_distance: float = _planar_distance(building.global_position, origin)
@@ -1704,7 +1826,7 @@ func _pick_attack_target() -> Node3D:
 	if defenseless:
 		# Only workers remain: hunt them to complete the elimination.
 		for hostile_id: int in hostiles:
-			for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+			for unit: SkirmishUnitEntity in _hostile_units(hostile_id):
 				if not unit.is_alive():
 					continue
 				var unit_distance: float = _planar_distance(unit.global_position, origin)
@@ -1716,7 +1838,7 @@ func _pick_attack_target() -> Node3D:
 	# outlying structures are left alone so both sides can age up before the
 	# assault gate opens.
 	for hostile_id: int in hostiles:
-		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+		for unit: SkirmishUnitEntity in _hostile_units(hostile_id):
 			if not unit.is_alive() or unit.is_worker() or unit.is_naval():
 				continue
 			var unit_distance: float = _planar_distance(unit.global_position, origin)
@@ -1828,12 +1950,12 @@ func _next_specialization_id(miner_count: int, farmer_count: int, builder_count:
 ## food drop-off (Dock/Town Center) through the normal worker service.
 func _assign_idle_boats() -> void:
 	var fish_nodes: Array[ResourceNodeEntity] = []
-	for node: ResourceNodeEntity in _world.get_resource_nodes():
+	for node: ResourceNodeEntity in _resource_nodes():
 		if node.is_alive() and node.get_remaining() > 0 and node.is_naval_kind():
 			fish_nodes.append(node)
 	if fish_nodes.is_empty():
 		return
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if not unit.is_alive() or not unit.is_worker() or not unit.is_naval():
 			continue
 		var task: StringName = unit.get_worker_task()
@@ -1863,7 +1985,7 @@ func _assign_idle_workers() -> void:
 	var workers: Array[SkirmishUnitEntity] = _own_workers()
 	if workers.is_empty():
 		return
-	var nodes: Array[ResourceNodeEntity] = _world.get_resource_nodes()
+	var nodes: Array[ResourceNodeEntity] = _resource_nodes()
 	if nodes.is_empty():
 		return
 	var desired: Dictionary = _desired_worker_distribution(workers.size())
@@ -1950,7 +2072,7 @@ func _ai_wants_field_now() -> bool:
 
 func _count_own_trade_hubs() -> int:
 	var count: int = 0
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if building == null or not building.is_alive() or not building.is_constructed() or building.definition == null:
 			continue
 		if TRADE_HUB_BUILDING_IDS.has(building.definition.building_id):
@@ -1972,7 +2094,7 @@ func _count_own_income_farms() -> int:
 
 func _own_field_snapshots() -> Array[Dictionary]:
 	var fields: Array[Dictionary] = []
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if building == null or building.definition == null:
 			continue
 		if not building.definition.is_field() or not building.is_alive() or not building.is_constructed():
@@ -1988,7 +2110,7 @@ func _own_field_snapshots() -> Array[Dictionary]:
 ## First completed own Farm/Mill with zero own Fields in its aura per the
 ## world's authoritative passive condition query (null when all are covered).
 func _first_uncovered_income_farm() -> BuildingEntity:
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if (
 			building == null or not building.is_alive() or not building.is_constructed()
 			or building.definition == null or not building.definition.requires_field_aura()
@@ -2002,7 +2124,7 @@ func _first_uncovered_income_farm() -> BuildingEntity:
 func _count_own_fields_in_income_auras() -> int:
 	var fields: Array[Dictionary] = _own_field_snapshots()
 	var count: int = 0
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if building == null or not building.is_alive() or not building.is_constructed() or building.definition == null:
 			continue
 		if not building.definition.requires_field_aura():
@@ -2027,7 +2149,7 @@ func _is_tended_field_target(target_id: int) -> bool:
 ## Remaining tending slots per ready own Field entity_id (max 2 each).
 func _ready_field_slots() -> Dictionary:
 	var slots: Dictionary = {}
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not _is_tended_field_target(building.entity_id):
 			continue
 		var state: FieldState = building.get_field_state()
@@ -2226,7 +2348,7 @@ func _prioritize_worker_cost_gatherer(
 			continue
 		if int(resources.get(kind, 0)) >= amount * 2:
 			continue
-		if not _has_node_of_kind(_world.get_resource_nodes(), kind):
+		if not _has_node_of_kind(_resource_nodes(), kind):
 			continue
 		needed.append(kind)
 	if needed.is_empty():
@@ -2478,7 +2600,7 @@ func _nearest_node_matching(
 
 func _assign_builders_to_unfinished() -> void:
 	var unfinished: Array[BuildingEntity] = []
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed():
 			unfinished.append(building)
 	if unfinished.is_empty():
@@ -2537,7 +2659,7 @@ func _try_start_dock_if_feudal() -> bool:
 	if _required_building_for_next_age() != &"" and not crossing_priority:
 		_dock_rush_active = false
 		return false
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed():
 			return _dock_rush_active
 	var resolved_id: StringName = _resolve_prerequisite_building(&"building.dock")
@@ -2586,7 +2708,7 @@ func _try_build_early_farms() -> bool:
 	# structures exist (it never delays the Workshop/Imperial chain).
 	if farm_goal > 1 and _required_building_for_next_age() != &"":
 		return false
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed():
 			return false
 	var builder: SkirmishUnitEntity = _pick_builder_worker()
@@ -2614,7 +2736,7 @@ func _try_build_aura_field() -> bool:
 	var farm_count: int = _count_own_income_farms()
 	if _count_own_buildings(FIELD_BUILDING_ID) >= AI_FIELDS_PER_FARM_GOAL * maxi(farm_count, 1):
 		return false
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed():
 			return false
 	var builder: SkirmishUnitEntity = _pick_builder_worker()
@@ -2645,7 +2767,7 @@ func _try_rebuild_town_center() -> void:
 func _try_start_construction() -> void:
 	if _get_own_town_center() == null:
 		return
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed():
 			return
 	var builder: SkirmishUnitEntity = _pick_builder_worker()
@@ -2738,7 +2860,11 @@ func _try_start_building(builder: SkirmishUnitEntity, building_id: StringName) -
 		return false
 	var ids: Array[int] = [builder.entity_id]
 	var result: Dictionary = _world.request_build(_player_id, ids, resolved_id, placement)
-	return bool(result.get("ok", false))
+	var ok: bool = bool(result.get("ok", false))
+	if ok:
+		# A new construction site was added to the world immediately.
+		_invalidate_world_cache()
+	return ok
 
 
 ## True when the AI's current resources afford [param building_id]'s cost.
@@ -2789,7 +2915,7 @@ func _try_fortifications() -> void:
 
 
 func _try_upgrade_towers() -> bool:
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed() or building.is_upgrading() or building.definition == null:
 			continue
 		if not TOWER_TIER_IDS.has(building.definition.building_id):
@@ -2811,7 +2937,7 @@ func _try_upgrade_towers() -> bool:
 ## per decision cycle keeps spending deterministic and bounded.
 func _try_upgrade_economy_buildings() -> bool:
 	for source_id: StringName in ECONOMY_UPGRADE_SOURCES:
-		for building: BuildingEntity in _world.get_buildings(_player_id):
+		for building: BuildingEntity in _own_buildings():
 			if not building.is_alive() or not building.is_constructed() or building.is_upgrading():
 				continue
 			if building.definition == null or building.definition.building_id != source_id:
@@ -2884,7 +3010,7 @@ func _tier_added_start_index(
 func _try_upgrade_production_buildings() -> bool:
 	for base_id: StringName in PRODUCTION_TIER_BASE_IDS:
 		var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(base_id)
-		for building: BuildingEntity in _world.get_buildings(_player_id):
+		for building: BuildingEntity in _own_buildings():
 			if not building.is_alive() or not building.is_constructed() or building.is_upgrading():
 				continue
 			if building.definition == null or not family.has(building.definition.building_id):
@@ -2924,7 +3050,7 @@ func _try_build_extra_watchtower() -> bool:
 
 func _count_towers() -> int:
 	var count: int = 0
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if building.is_alive() and building.definition != null and TOWER_TIER_IDS.has(building.definition.building_id):
 			count += 1
 	return count
@@ -2938,7 +3064,7 @@ func _has_constructed_military_production() -> bool:
 			production_family.append(base_id)
 		else:
 			production_family.append_array(family)
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed() or building.definition == null:
 			continue
 		if production_family.has(building.definition.building_id):
@@ -2958,7 +3084,7 @@ func _find_placement(building_id: StringName) -> Vector3:
 	if building_id == FIELD_BUILDING_ID:
 		# Fields only pay Farm/Mill food inside an own Field aura: never fall
 		# back to an out-of-aura ring (it would waste wood and retry forever).
-		for aura_building: BuildingEntity in _world.get_buildings(_player_id):
+		for aura_building: BuildingEntity in _own_buildings():
 			if (
 				aura_building == null or not aura_building.is_alive()
 				or not aura_building.is_constructed() or aura_building.definition == null
@@ -2974,7 +3100,7 @@ func _find_placement(building_id: StringName) -> Vector3:
 		if _first_own_field_aura_building() != null:
 			return Vector3(INF, 0.0, 0.0)
 	if definition.requires_field_aura():
-		for field_building: BuildingEntity in _world.get_buildings(_player_id):
+		for field_building: BuildingEntity in _own_buildings():
 			if (
 				field_building != null and field_building.is_alive() and field_building.is_constructed()
 				and field_building.definition != null and field_building.definition.is_field()
@@ -2987,6 +3113,7 @@ func _find_placement(building_id: StringName) -> Vector3:
 	var bounds: Rect2 = _world.get_bounds()
 	var center: Vector3 = camp.global_position if camp != null else _home_position
 	var center_radius: float = camp.get_footprint_radius() if camp != null else _town_center_footprint_radius()
+	var spacing_obbs: Array[Dictionary] = _own_building_spacing_obbs()
 	for ring_extra: float in PLACEMENT_RADII:
 		var radius: float = center_radius + definition.get_footprint_radius() + ring_extra
 		for step: int in range(PLACEMENT_ANGLE_STEPS):
@@ -2997,10 +3124,25 @@ func _find_placement(building_id: StringName) -> Vector3:
 			var check: Dictionary = _world.can_place_building(_player_id, building_id, candidate, false)
 			if not bool(check.get("ok", false)):
 				continue
-			if not _ai_placement_has_spacing(building_id, candidate, definition):
+			if not _ai_placement_has_spacing(building_id, candidate, definition, spacing_obbs):
 				continue
 			return candidate
 	return Vector3(INF, 0.0, 0.0)
+
+
+## Precomputes the OBBs of every own building once per placement search so the
+## ring search does not re-query/re-build them for each candidate angle.
+func _own_building_spacing_obbs() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for other: BuildingEntity in _own_buildings():
+		if other == null or not is_instance_valid(other) or not other.is_alive():
+			continue
+		if other.definition == null:
+			continue
+		result.append(FootprintCollision.make_building_obb(
+			other.global_position, other.definition.footprint, other.get_yaw()
+		))
+	return result
 
 
 ## True when [param candidate] keeps at least [constant AI_BUILDING_SPACING_GAP]
@@ -3008,7 +3150,10 @@ func _find_placement(building_id: StringName) -> Vector3:
 ## (including construction sites and the Town Center). Rotated walls/gates use
 ## their real OBB; ordinary buildings are axis-aligned at yaw 0.
 func _ai_placement_has_spacing(
-	building_id: StringName, candidate: Vector3, definition: BuildingDefinition
+	building_id: StringName,
+	candidate: Vector3,
+	definition: BuildingDefinition,
+	other_obbs: Array[Dictionary]
 ) -> bool:
 	if definition == null or _world == null:
 		return true
@@ -3016,14 +3161,7 @@ func _ai_placement_has_spacing(
 	var candidate_obb: Dictionary = FootprintCollision.make_obb(
 		Vector2(snapped.x, snapped.z), definition.footprint, 0.0
 	)
-	for other: BuildingEntity in _world.get_buildings(_player_id):
-		if other == null or not is_instance_valid(other) or not other.is_alive():
-			continue
-		if other.definition == null:
-			continue
-		var other_obb: Dictionary = FootprintCollision.make_building_obb(
-			other.global_position, other.definition.footprint, other.get_yaw()
-		)
+	for other_obb: Dictionary in other_obbs:
 		if FootprintCollision.obb_overlap(candidate_obb, other_obb, AI_BUILDING_SPACING_GAP):
 			# Logging is unnecessary; deterministic rejection lets the ring search
 			# try the next angle/radius.
@@ -3033,7 +3171,7 @@ func _ai_placement_has_spacing(
 
 ## First completed own building whose passive income depends on a Field aura.
 func _first_own_field_aura_building() -> BuildingEntity:
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if (
 			building != null and building.is_alive() and building.is_constructed()
 			and building.definition != null and building.definition.requires_field_aura()
@@ -3048,6 +3186,7 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 	if definition == null or not is_finite(aura_radius):
 		return Vector3(INF, 0.0, 0.0)
 	var bounds: Rect2 = _world.get_bounds()
+	var spacing_obbs: Array[Dictionary] = _own_building_spacing_obbs()
 	# Center distance is what PassiveIncomeRules measures; keep a grid-snap
 	# safety margin inside the aura while searching wider rings.
 	var max_distance: float = aura_radius - FARM_FIELD_AURA_MARGIN
@@ -3066,7 +3205,7 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 			)
 			if not bool(check.get("ok", false)):
 				continue
-			if not _ai_placement_has_spacing(definition.building_id, candidate, definition):
+			if not _ai_placement_has_spacing(definition.building_id, candidate, definition, spacing_obbs):
 				continue
 			var snapped: Vector3 = check.get("position", candidate) as Vector3
 			if Vector2(snapped.x - anchor.x, snapped.z - anchor.z).length() > aura_radius - 0.1:
@@ -3098,6 +3237,7 @@ func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
 			return da < db
 		return a.x < b.x if not is_equal_approx(a.x, b.x) else a.y < b.y)
 	var bounds: Rect2 = _world.get_bounds()
+	var spacing_obbs: Array[Dictionary] = _own_building_spacing_obbs()
 	for candidate_vec: Vector2 in candidates:
 		if not bounds.has_point(candidate_vec):
 			continue
@@ -3107,7 +3247,7 @@ func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
 		)
 		if not bool(check.get("ok", false)):
 			continue
-		if not _ai_placement_has_spacing(definition.building_id, candidate, definition):
+		if not _ai_placement_has_spacing(definition.building_id, candidate, definition, spacing_obbs):
 			continue
 		return candidate
 	return Vector3(INF, 0.0, 0.0)
@@ -3219,7 +3359,7 @@ func _try_train_units() -> void:
 		# Priests are capped at MAX_PRIESTS, so keep training them while saving.
 		_try_train_priest()
 		return
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed() or building.definition == null or building.is_upgrading():
 			continue
 		if building.definition.building_id == &"building.town_center":
@@ -3313,12 +3453,12 @@ func _try_train_priest() -> void:
 	if definition == null:
 		return
 	var priest_total: int = 0
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit.is_alive() and unit.definition != null and unit.definition.unit_id == PRIEST_UNIT_ID:
 			priest_total += 1
 	if priest_total >= MAX_PRIESTS:
 		return
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed() or building.definition == null:
 			continue
 		if building.definition.building_id != &"building.monastery":
@@ -3347,7 +3487,7 @@ func _run_conversion_step() -> void:
 	if service == null:
 		return
 	var priests: Array[SkirmishUnitEntity] = []
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit == null or not unit.is_alive() or unit.definition == null:
 			continue
 		if not unit.definition.can_convert or service.is_channeling(unit.entity_id):
@@ -3360,7 +3500,7 @@ func _run_conversion_step() -> void:
 	)
 	var candidates: Array[SkirmishUnitEntity] = []
 	for hostile_id: int in _hostile_player_ids():
-		candidates.append_array(_world.get_units(hostile_id))
+		candidates.append_array(_hostile_units(hostile_id))
 	candidates.sort_custom(func(a: SkirmishUnitEntity, b: SkirmishUnitEntity) -> bool:
 		return a.entity_id < b.entity_id
 	)
@@ -3411,7 +3551,7 @@ func _pick_conversion_target(
 ## constructed Dock until the fleet cap is reached.
 func _try_train_ships() -> void:
 	var dock: BuildingEntity = null
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if (
 			building.is_constructed() and building.definition != null
 			and (
@@ -3480,7 +3620,7 @@ func _try_train_ships() -> void:
 
 func _count_ships() -> int:
 	var count: int = 0
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit.is_alive() and unit.is_naval():
 			count += 1
 	return count
@@ -3488,7 +3628,7 @@ func _count_ships() -> int:
 
 func _count_fishing_boats() -> int:
 	var count: int = 0
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit.is_alive() and unit.is_naval() and unit.is_worker():
 			count += 1
 	return count
@@ -3496,7 +3636,7 @@ func _count_fishing_boats() -> int:
 
 ## First constructed Dock/Shipyard owned by the AI (null when none exists yet).
 func _constructed_dock_or_shipyard() -> BuildingEntity:
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed() or building.definition == null:
 			continue
 		if (
@@ -3551,7 +3691,7 @@ func _is_saving_for_merchant_cog() -> bool:
 
 func _count_merchant_cogs() -> int:
 	var count: int = 0
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit.is_alive() and unit.definition != null and unit.definition.unit_id == MERCHANT_COG_ID:
 			count += 1
 	return count
@@ -3562,7 +3702,7 @@ func _try_drill_worker() -> bool:
 	if workers.size() < MIN_WORKERS_FOR_DRILL:
 		return false
 	var candidates: Array[Dictionary] = []
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed() or building.definition == null:
 			continue
 		if building.definition.requires_water:
@@ -3592,6 +3732,7 @@ func _try_drill_worker() -> bool:
 			continue
 		var result: Dictionary = _world.request_drill_worker(_player_id, worker.entity_id, building.entity_id, unit_id)
 		if bool(result.get("ok", false)):
+			_invalidate_world_cache()
 			_drill_rotation += 1
 			return true
 	return false
@@ -3659,7 +3800,7 @@ func _queue_length(building: BuildingEntity) -> int:
 func _count_fighters() -> int:
 	# Nation heroes are defenders/escorts, not a substitute for trained army.
 	var count: int = 0
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if not unit.is_worker() and unit.is_alive() and not _is_hero_unit(unit):
 			count += 1
 	return count
@@ -3713,7 +3854,7 @@ func _next_planned_building_id() -> StringName:
 func _pending_building_id() -> StringName:
 	if _get_own_town_center() == null:
 		return &""
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if not building.is_constructed():
 			return &""
 	var required_id: StringName = _required_building_for_next_age()
@@ -3752,7 +3893,8 @@ func _unit_cost(unit_id: StringName) -> Dictionary:
 	if _world.has_method("get_unit_cost"):
 		var raw: Variant = _world.call("get_unit_cost", _player_id, unit_id)
 		if raw is Dictionary:
-			return (raw as Dictionary).duplicate()
+			# Callers only read costs; avoid an allocation per candidate check.
+			return raw as Dictionary
 	return definition.get_cost()
 
 
@@ -3858,7 +4000,7 @@ func _pick_builder_worker() -> SkirmishUnitEntity:
 
 func _own_workers() -> Array[SkirmishUnitEntity]:
 	var result: Array[SkirmishUnitEntity] = []
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit.is_alive() and unit.is_worker() and not unit.is_naval():
 			result.append(unit)
 	return result
@@ -3877,7 +4019,7 @@ func _town_center_footprint_radius() -> float:
 
 
 func _get_own_town_center() -> BuildingEntity:
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if building.definition != null and building.definition.building_id == &"building.town_center":
 			return building
 	return null
@@ -3892,7 +4034,7 @@ func _count_own_buildings(building_id: StringName) -> int:
 	if family.is_empty():
 		family.append(building_id)
 	var count: int = 0
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	for building: BuildingEntity in _own_buildings():
 		if building.definition == null:
 			continue
 		var current_id: StringName = building.definition.building_id
@@ -3905,19 +4047,31 @@ func _count_own_buildings(building_id: StringName) -> int:
 	return count
 
 
-## Counts visible hostile land military units within [param radius] of a point.
-func _count_enemy_military_near(position: Vector3, radius: float) -> int:
-	if _world == null or not position.is_finite():
-		return 0
-	var count: int = 0
+## Visible hostile land military units collected once per scan so callers with
+## many query points (e.g. per-building threat checks) do not re-walk hostiles.
+func _visible_hostile_military_units() -> Array[SkirmishUnitEntity]:
+	var result: Array[SkirmishUnitEntity] = []
+	if _world == null:
+		return result
 	for hostile_id: int in _hostile_player_ids():
-		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+		for unit: SkirmishUnitEntity in _hostile_units(hostile_id):
 			if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
 				continue
-			if not _is_enemy_observed(unit):
-				continue
-			if _planar_distance(unit.global_position, position) <= radius:
-				count += 1
+			if _is_enemy_observed(unit):
+				result.append(unit)
+	return result
+
+
+## Counts [param hostile_units] within [param radius] of [param position].
+func _count_enemy_military_near_in(
+	hostile_units: Array[SkirmishUnitEntity], position: Vector3, radius: float
+) -> int:
+	if not position.is_finite():
+		return 0
+	var count: int = 0
+	for unit: SkirmishUnitEntity in hostile_units:
+		if _planar_distance(unit.global_position, position) <= radius:
+			count += 1
 	return count
 
 
@@ -3928,7 +4082,7 @@ func _try_repair_damaged_building() -> void:
 		return
 	if _get_own_town_center() == null:
 		return
-	var buildings: Array[BuildingEntity] = _world.get_buildings(_player_id)
+	var buildings: Array[BuildingEntity] = _own_buildings()
 	for building: BuildingEntity in buildings:
 		if (
 			_world.has_method("is_building_being_repaired")
@@ -4020,19 +4174,28 @@ func _try_cancel_unsafe_assets() -> void:
 		return
 	if not _world.has_method("request_cancel_construction"):
 		return
-	for building: BuildingEntity in _world.get_buildings(_player_id):
+	var hostile_units: Array[SkirmishUnitEntity] = _visible_hostile_military_units()
+	if hostile_units.is_empty():
+		return
+	for building: BuildingEntity in _own_buildings():
 		if building == null or not building.is_alive() or building.definition == null:
 			continue
 		var max_health: float = building.get_max_health()
 		var health_ratio: float = building.get_health() / max_health if max_health > 0.0 else 0.0
-		var near: int = _count_enemy_military_near(building.global_position, ENEMY_MILITARY_NEAR_RADIUS)
+		var near: int = _count_enemy_military_near_in(
+			hostile_units, building.global_position, ENEMY_MILITARY_NEAR_RADIUS
+		)
 		if near <= 0:
 			continue
 		if not building.is_constructed():
 			if AiTacticsRules.should_cancel_construction(
 				building.definition.building_id, false, health_ratio, near, building.is_upgrading()
 			):
-				_world.request_cancel_construction(_player_id, building.entity_id)
+				var cancel_result: Dictionary = _world.request_cancel_construction(
+					_player_id, building.entity_id
+				)
+				if bool(cancel_result.get("ok", false)):
+					_invalidate_world_cache()
 				_cancel_prod_timer = CANCEL_RETRY_SECONDS
 				return
 			continue
@@ -4068,16 +4231,16 @@ func _enemy_hq_position() -> Vector3:
 		return Vector3.INF
 	var hostiles: Array[int] = _hostile_player_ids()
 	for hostile_id: int in hostiles:
-		for building: BuildingEntity in _world.get_buildings(hostile_id):
+		for building: BuildingEntity in _hostile_buildings(hostile_id):
 			if building != null and building.is_alive() and building.definition != null:
 				if building.definition.building_id == &"building.town_center":
 					return building.global_position
 	for hostile_id: int in hostiles:
-		for building: BuildingEntity in _world.get_buildings(hostile_id):
+		for building: BuildingEntity in _hostile_buildings(hostile_id):
 			if building != null and building.is_alive() and building.definition != null:
 				return building.global_position
 	for hostile_id: int in hostiles:
-		for unit: SkirmishUnitEntity in _world.get_units(hostile_id):
+		for unit: SkirmishUnitEntity in _hostile_units(hostile_id):
 			if unit != null and unit.is_alive():
 				return unit.global_position
 	return Vector3.INF
@@ -4124,7 +4287,7 @@ func _count_transport_ships() -> int:
 	var count: int = 0
 	if _world == null:
 		return 0
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit == null or not unit.is_alive() or unit.definition == null:
 			continue
 		if unit.definition.unit_id == TRANSPORT_SHIP_ID:
@@ -4135,7 +4298,7 @@ func _count_transport_ships() -> int:
 func _pick_transport_ship() -> SkirmishUnitEntity:
 	if _world == null:
 		return null
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit == null or not unit.is_alive() or unit.definition == null:
 			continue
 		if unit.definition.unit_id == TRANSPORT_SHIP_ID:
@@ -4256,7 +4419,7 @@ func _has_landed_attackers() -> bool:
 	var target_island: int = AiTacticsRules.island_index_at(definition, _enemy_hq_position())
 	if target_island < 0:
 		return true
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
 			continue
 		if _is_hero_unit(unit):
@@ -4291,7 +4454,7 @@ func _crossing_eligible_fighters(exclude_landed: bool) -> Array[int]:
 	if _world == null:
 		return result
 	var definition_map: MapDefinition = _world.get_map_definition()
-	for unit: SkirmishUnitEntity in _world.get_units(_player_id):
+	for unit: SkirmishUnitEntity in _own_units():
 		if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
 			continue
 		if _is_hero_unit(unit):
@@ -4424,6 +4587,7 @@ func _crossing_step_load(ship: SkirmishUnitEntity) -> void:
 			continue
 		if _planar_distance(unit.global_position, ship.global_position) <= AmphibiousRules.DEFAULT_DOCK_INTERACTION_RADIUS - 0.15:
 			if _world.request_embark_unit(_player_id, ship.entity_id, entity_id):
+				_invalidate_world_cache()
 				free_slots -= 1
 			continue
 		if (
@@ -4506,6 +4670,7 @@ func _crossing_step_unload(ship: SkirmishUnitEntity) -> void:
 		var raw: Variant = _world.request_ship_landing(_player_id, ship.entity_id, landing_pos)
 		if not (raw is Dictionary) or not bool((raw as Dictionary).get("ok", false)):
 			break
+		_invalidate_world_cache()
 		landed_any = true
 	if _world.get_ship_passenger_count(ship.entity_id) <= 0:
 		_crossing_finish_or_next(ship)

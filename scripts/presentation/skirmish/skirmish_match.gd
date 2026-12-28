@@ -17,6 +17,7 @@ const HUD_REFRESH_INTERVAL: float = 0.1
 const HUD_MAX_COMBAT_LOG_ENTRIES: int = 8
 const TUTORIAL_REFRESH_INTERVAL: float = 0.25
 const TUTORIAL_COMPLETE_HOLD_SECONDS: float = 4.0
+const TERRITORY_VISUAL_SYNC_INTERVAL: float = 0.2
 const WORLD_SCRIPT_PATH: String = "res://scripts/application/services/skirmish_world.gd"
 const PAUSE_MENU_SCENE_PATH: String = "res://scenes/ui/pause_menu.tscn"
 const SETTINGS_OVERLAY_SCENE_PATH: String = "res://scenes/ui/settings_overlay.tscn"
@@ -88,6 +89,10 @@ var _tutorial_refresh_accumulator: float = 0.0
 var _tutorial_complete_timer: float = 0.0
 var _tutorial_military_trained: int = 0
 var _tutorial_hero_skill_used: bool = false
+var _tutorial_view_signature: String = ""
+var _tutorial_visibility_initialized: bool = false
+var _tutorial_visible_applied: bool = false
+var _territory_sync_accumulator: float = 0.0
 var _research_snapshot_signature: String = ""
 
 
@@ -420,6 +425,7 @@ func _process(delta: float) -> void:
 		_combat_log_provider.advance(delta)
 	if _territory_visuals != null and is_instance_valid(_territory_visuals):
 		_territory_visuals.advance(delta)
+	_territory_sync_accumulator += maxf(delta, 0.0)
 	_refresh_accumulator += delta
 	if _refresh_accumulator < HUD_REFRESH_INTERVAL:
 		return
@@ -427,7 +433,11 @@ func _process(delta: float) -> void:
 	_selection.prune_invalid()
 	if _cursor_controller != null:
 		_cursor_controller.update_now()
-	if _territory_visuals != null and is_instance_valid(_territory_visuals) and _world != null:
+	if (
+		_territory_visuals != null and is_instance_valid(_territory_visuals) and _world != null
+		and _territory_sync_accumulator >= TERRITORY_VISUAL_SYNC_INTERVAL
+	):
+		_territory_sync_accumulator = fmod(_territory_sync_accumulator, TERRITORY_VISUAL_SYNC_INTERVAL)
 		_territory_visuals.sync_from_world(_world)
 	_refresh_hud(false)
 
@@ -1545,6 +1555,7 @@ func _configure_territory_visuals() -> void:
 		_territory_visuals.name = "TerritorySiteVisuals"
 		add_child(_territory_visuals)
 	_territory_visuals.sync_from_world(_world)
+	_territory_sync_accumulator = 0.0
 
 
 ## Best-effort owner id for world signal payloads; null/freed/missing -> -1.
@@ -2243,12 +2254,19 @@ func _sync_initial_state() -> void:
 
 
 func _refresh_hud(force_train_panel: bool) -> void:
+	var previous_used: int = int(_population.get("used", 0))
+	var previous_cap: int = int(_population.get("cap", 0))
 	_hud.begin_menu_batch()
 	_read_world_state()
 	_hud.update_resources(
 		int(_resources.wood), int(_resources.stone), int(_resources.gold), int(_resources.food)
 	)
-	_hud.update_population(int(_population.used), int(_population.cap))
+	if (
+		force_train_panel
+		or int(_population.used) != previous_used
+		or int(_population.cap) != previous_cap
+	):
+		_hud.update_population(int(_population.used), int(_population.cap))
 	_refresh_selection_card()
 	_refresh_order_queue_strip()
 	_sync_train_panel(force_train_panel)
@@ -2261,7 +2279,8 @@ func _refresh_hud(force_train_panel: bool) -> void:
 		_carry_indicators.refresh()
 	_hud.end_menu_batch()
 	_hud.refresh_territory_hud()
-	_refresh_minimap()
+	if force_train_panel:
+		_refresh_minimap()
 	_refresh_relic_visuals()
 	_sync_income_aura_layer()
 	_refresh_guided_tutorial(force_train_panel)
@@ -3876,6 +3895,8 @@ func _setup_guided_tutorial() -> void:
 	if not _backend_ready or _world == null or not is_instance_valid(_world):
 		return
 	_tutorial_model = GuidedTutorialModel.new(_tutorial_options())
+	_tutorial_view_signature = ""
+	_tutorial_visibility_initialized = false
 	_tutorial_panel = GuidedTutorialPanel.new()
 	_tutorial_panel.name = "GuidedTutorialPanel"
 	add_child(_tutorial_panel)
@@ -4064,7 +4085,7 @@ func _refresh_guided_tutorial(force: bool) -> void:
 	if bool(result.get("newly_finished", false)):
 		_on_guided_tutorial_completed()
 		return
-	_tutorial_panel.apply_view(_tutorial_view(snapshot))
+	_apply_tutorial_view(_tutorial_view(snapshot))
 	_sync_tutorial_visibility()
 
 
@@ -4115,7 +4136,23 @@ func _apply_tutorial_panel_view() -> void:
 	var snapshot: Dictionary = {}
 	if _tutorial_mode == &"expanded":
 		snapshot = _tutorial_snapshot()
-	_tutorial_panel.apply_view(_tutorial_view(snapshot))
+	_apply_tutorial_view(_tutorial_view(snapshot))
+
+
+func _apply_tutorial_view(view: Dictionary) -> void:
+	if _tutorial_panel == null or not is_instance_valid(_tutorial_panel):
+		return
+	if not _tutorial_panel.is_node_ready():
+		_tutorial_panel.apply_view(view)
+		return
+	var signature: String = "%s|%s" % [
+		"1" if ControllerHintBar.is_gamepad_last_input() else "0",
+		str(view),
+	]
+	if signature == _tutorial_view_signature:
+		return
+	_tutorial_panel.apply_view(view)
+	_tutorial_view_signature = signature
 
 
 func _tutorial_should_show() -> bool:
@@ -4138,7 +4175,12 @@ func _tutorial_should_show() -> bool:
 func _sync_tutorial_visibility() -> void:
 	if _tutorial_panel == null or not is_instance_valid(_tutorial_panel):
 		return
-	_tutorial_panel.visible = _tutorial_should_show()
+	var should_show: bool = _tutorial_should_show()
+	if _tutorial_visibility_initialized and _tutorial_visible_applied == should_show:
+		return
+	_tutorial_visibility_initialized = true
+	_tutorial_visible_applied = should_show
+	_tutorial_panel.visible = should_show
 
 
 func _advance_tutorial_timer(delta: float) -> void:

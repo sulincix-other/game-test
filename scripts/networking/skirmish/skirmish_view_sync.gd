@@ -98,10 +98,12 @@ func seed_legacy_state(slot: int, seq: int, state: Dictionary) -> void:
 ## Returns {slot: Array[Dictionary]} for every slot in [param viewer_slots].
 func build_frames(
 	seq: int, tick: int, elapsed: float, world: SkirmishWorld, roster: MatchRoster,
-	viewer_slots: Array[int], winner_player: int, winner_team: int, has_winner: bool
+	viewer_slots: Array[int], winner_player: int, winner_team: int, has_winner: bool,
+	shared_context: Dictionary = {}
 ) -> Dictionary:
 	var frames_by_slot: Dictionary = {}
-	var shared: Dictionary = SkirmishInterest.build_shared_context(world, roster)
+	var shared: Dictionary = shared_context if not shared_context.is_empty() \
+		else SkirmishInterest.build_shared_context(world, roster)
 	for slot: int in viewer_slots:
 		if slot <= 0:
 			continue
@@ -200,12 +202,20 @@ func _fill_resource_ops(
 ) -> void:
 	var allowed: Array[Dictionary] = SkirmishInterest.collect_resource_records(world, slot, shared)
 	var sent: Dictionary = viewer["res_sent"] as Dictionary
+	var sent_empty: bool = sent.is_empty()
+	var allowed_by_id: Dictionary = {}
+	var changed: Array[Dictionary] = []
+	for record: Dictionary in allowed:
+		var record_id: int = int(record["id"])
+		if not sent_empty:
+			allowed_by_id[record_id] = true
+			if not sent.has(record_id) or not _resource_equal(sent[record_id] as Dictionary, record):
+				changed.append(record)
+		else:
+			changed.append(record)
 	# 1. Removals: nodes previously sent that are no longer allowed/alive.
 	var removals: Array[int] = []
-	if not sent.is_empty():
-		var allowed_by_id: Dictionary = {}
-		for record: Dictionary in allowed:
-			allowed_by_id[int(record["id"])] = true
+	if not sent_empty:
 		var removal_ids: Array[int] = []
 		for raw_id: Variant in sent.keys():
 			var rid: int = int(raw_id)
@@ -220,17 +230,12 @@ func _fill_resource_ops(
 	# 2. Changed/new upserts, nearest viewer anchors first (deterministic tie).
 	# Nearest-anchor distance is computed once per record (decorate/sort) so the
 	# comparator never rescans all anchors for every comparison.
-	var changed: Array[Dictionary] = []
-	for record: Dictionary in allowed:
-		var rid: int = int(record["id"])
-		if not sent.has(rid) or not _resource_equal(sent[rid] as Dictionary, record):
-			changed.append(record)
 	var cap: int = RES_UPSERTS_KEYFRAME if keyframe else RES_UPSERTS_DELTA
 	var upserts: Array[Dictionary] = []
 	var included: Dictionary = {}
 	if not changed.is_empty():
 		if changed.size() > 1:
-			var anchors: Array[Vector3] = _anchor_positions(state)
+			var anchors: PackedVector3Array = _anchor_positions(state)
 			var ranked: Array[Dictionary] = []
 			for record: Dictionary in changed:
 				ranked.append({
@@ -245,16 +250,12 @@ func _fill_resource_ops(
 					return da < db
 				return int(a["id"]) < int(b["id"])
 			)
-			changed.clear()
 			for entry: Dictionary in ranked:
-				changed.append(entry["record"] as Dictionary)
-		for record: Dictionary in changed:
-			if upserts.size() >= cap:
-				break
-			var rid: int = int(record["id"])
-			upserts.append(record)
-			included[rid] = true
-			sent[rid] = record
+				if upserts.size() >= cap:
+					break
+				_append_resource_upsert(entry["record"] as Dictionary, upserts, included, sent)
+		else:
+			_append_resource_upsert(changed[0], upserts, included, sent)
 	# 3. Round-robin sweep of already-sent nodes (self-heals a lost snapshot).
 	if not allowed.is_empty() and upserts.size() < cap:
 		var cursor: int = int(viewer["res_cursor"]) % allowed.size()
@@ -274,14 +275,23 @@ func _fill_resource_ops(
 	meta["resource_removals"] = removals
 
 
-func _anchor_positions(state: Dictionary) -> Array[Vector3]:
-	var anchors: Array[Vector3] = []
+func _append_resource_upsert(
+	record: Dictionary, upserts: Array[Dictionary], included: Dictionary, sent: Dictionary
+) -> void:
+	var rid: int = int(record["id"])
+	upserts.append(record)
+	included[rid] = true
+	sent[rid] = record
+
+
+func _anchor_positions(state: Dictionary) -> PackedVector3Array:
+	var anchors: PackedVector3Array = PackedVector3Array()
 	for entry: Dictionary in (state.get("entities", {}) as Dictionary).values():
 		anchors.append(Vector3(float(entry["x"]), 0.0, float(entry["z"])))
 	return anchors
 
 
-func _nearest_distance_sq(record: Dictionary, anchors: Array[Vector3]) -> float:
+func _nearest_distance_sq(record: Dictionary, anchors: PackedVector3Array) -> float:
 	if anchors.is_empty():
 		return 0.0
 	var rx: float = float(record["x"])

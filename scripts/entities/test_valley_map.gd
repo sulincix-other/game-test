@@ -58,6 +58,7 @@ var _pine_dark_material: StandardMaterial3D
 var _pine_light_material: StandardMaterial3D
 var _water_material: StandardMaterial3D
 var _ford_material: StandardMaterial3D
+var _active_cache_key: int = 0
 
 
 func _ready() -> void:
@@ -99,11 +100,26 @@ func rebuild_for_definition(new_definition: MapDefinition) -> void:
 	if new_definition == null:
 		push_error("TestValleyMap.rebuild_for_definition requires a MapDefinition.")
 		return
+	rebuild_for_definition_with_key(new_definition, MapPreparedCache.key_for(new_definition))
+
+
+## Same as [method rebuild_for_definition] but reuses a precomputed
+## [method MapPreparedCache.key_for] key from staged hosts (avoids re-hashing
+## the definition fingerprint on the build frame).
+func rebuild_for_definition_with_key(new_definition: MapDefinition, cache_key: int) -> void:
+	if new_definition == null:
+		push_error("TestValleyMap.rebuild_for_definition requires a MapDefinition.")
+		return
 	definition = new_definition
 	if _navigation_region == null:
 		_navigation_region = get_node_or_null("NavigationRegion3D") as NavigationRegion3D
-	_rebuild_all()
+	_rebuild_all(cache_key if cache_key != 0 else MapPreparedCache.key_for(definition))
 	map_ready.emit()
+
+
+## Most recently resolved prepared-cache key for this map (0 before any build).
+func get_prepared_cache_key() -> int:
+	return _active_cache_key
 
 
 ## Cooperative rebuild behind the loading overlay: same build/cache path as
@@ -116,6 +132,7 @@ func rebuild_for_definition_stepped(new_definition: MapDefinition, report: Calla
 	if _navigation_region == null:
 		_navigation_region = get_node_or_null("NavigationRegion3D") as NavigationRegion3D
 	var cache_key: int = MapPreparedCache.key_for(definition)
+	_active_cache_key = cache_key
 	var cached_scene: PackedScene = MapPreparedCache.get_scene(cache_key)
 	_report_build_step(report, 0.04, "Checking prepared battlefields")
 	await _yield_build_frame()
@@ -126,6 +143,7 @@ func rebuild_for_definition_stepped(new_definition: MapDefinition, report: Calla
 			_report_build_step(report, 1.0, "Battlefield ready")
 			map_ready.emit()
 			return
+		MapPreparedCache.remove(cache_key)
 		_clear_generated()
 	_clear_generated()
 	_terrain_material = _make_material(Color.WHITE, true)
@@ -158,7 +176,7 @@ func _build_dressing_step() -> void:
 	_ensure_clean_layer("Dressing")
 
 func _store_prepared_step() -> void:
-	MapPreparedCache.store(MapPreparedCache.key_for(definition), self)
+	MapPreparedCache.prewarm(_active_cache_key if _active_cache_key != 0 else MapPreparedCache.key_for(definition), self)
 
 func _report_build_step(report: Callable, fraction: float, label: String) -> void:
 	if report.is_valid():
@@ -276,17 +294,19 @@ func _clear_generated() -> void:
 	_terrain_body = null
 
 
-func _rebuild_all() -> void:
+func _rebuild_all(cache_key: int = 0) -> void:
 	if not _validate_definition():
 		return
-	var cache_key: int = MapPreparedCache.key_for(definition)
+	if cache_key == 0:
+		cache_key = MapPreparedCache.key_for(definition)
+	_active_cache_key = cache_key
 	var cached_scene: PackedScene = MapPreparedCache.get_scene(cache_key)
 	if cached_scene != null:
 		_clear_generated()
 		if _restore_from_prepared(cached_scene):
 			_apply_cached_ground()
 			return
-		_clear_generated()
+		MapPreparedCache.remove(cache_key)
 	_clear_generated()
 	_terrain_material = _make_material(Color.WHITE, true)
 	_build_terrain()
@@ -300,7 +320,7 @@ func _rebuild_all() -> void:
 	_build_water_polish()
 	_bake_navigation()
 	_apply_biome_ground()
-	MapPreparedCache.store(cache_key, self)
+	MapPreparedCache.prewarm(cache_key, self)
 
 
 func _restore_from_prepared(scene: PackedScene) -> bool:

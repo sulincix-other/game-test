@@ -21,6 +21,8 @@ var _title_label: Label = null
 var _chips_row: HBoxContainer = null
 var _hint_label: Label = null
 var _chips: Array[Button] = []
+var _render_signature: String = ""
+var _has_rendered: bool = false
 
 
 func _ready() -> void:
@@ -141,37 +143,77 @@ func _chip_text(index: int) -> String:
 	return "✕ %d %s" % [index + 1, label]
 
 
+func _state_signature() -> String:
+	var parts: Array[String] = [str(_building_entity_id), "%.4f" % _progress]
+	for entry: Dictionary in _entries:
+		parts.append("%s:%s" % [
+			str(entry.get("unit_id", &"")), "1" if bool(entry.get("is_drill", false)) else "0",
+		])
+	for key: Variant in _unit_names.keys():
+		parts.append("%s=%s" % [str(key), str(_unit_names[key])])
+	return "|".join(parts)
+
+
+func _create_chip(index: int) -> Button:
+	var chip := Button.new()
+	chip.name = "QueueChip%d" % index
+	chip.focus_mode = Control.FOCUS_NONE
+	chip.mouse_filter = Control.MOUSE_FILTER_STOP
+	chip.custom_minimum_size = Vector2(0.0, 26.0)
+	WarsOfZurnaTheme.apply_scaled_font(chip, 10)
+	chip.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	chip.add_theme_color_override("font_hover_color", Color(1.0, 0.94, 0.88, 1.0))
+	chip.pressed.connect(_on_chip_pressed.bind(index))
+	_chips_row.add_child(chip)
+	_apply_chip_highlight(chip, index == 0)
+	return chip
+
+
+func _apply_chip_highlight(chip: Button, active: bool) -> void:
+	if chip.has_meta(&"chip_active") and bool(chip.get_meta(&"chip_active")) == active:
+		return
+	chip.set_meta(&"chip_active", active)
+	var normal := _chip_style(
+		Color(0.14, 0.115, 0.066, 0.96) if active else Color(0.075, 0.095, 0.125, 0.96),
+		Color(0.95, 0.82, 0.50, 0.75) if active else Color(0.792, 0.635, 0.353, 0.45)
+	)
+	var hover := _chip_style(Color(0.30, 0.11, 0.10, 0.98), Color(0.95, 0.48, 0.40, 0.95))
+	chip.add_theme_stylebox_override("normal", normal)
+	chip.add_theme_stylebox_override("hover", hover)
+	chip.add_theme_stylebox_override("pressed", hover)
+	chip.add_theme_color_override("font_color", COLOR_CHIP_ACTIVE if active else COLOR_CHIP_TEXT)
+
+
 func _refresh() -> void:
-	_clear_chips()
-	visible = not _entries.is_empty() and _building_entity_id > 0
-	if not visible:
+	var signature: String = _state_signature()
+	if _has_rendered and signature == _render_signature:
+		return
+	_has_rendered = true
+	_render_signature = signature
+	var next_visible: bool = not _entries.is_empty() and _building_entity_id > 0
+	if visible != next_visible:
+		visible = next_visible
+	if not next_visible:
+		_clear_chips()
 		return
 	var shown: int = mini(_entries.size(), MAX_VISIBLE_CHIPS)
+	while _chips.size() > shown:
+		var removed: Button = _chips.pop_back()
+		if is_instance_valid(removed):
+			if removed.get_parent() != null:
+				removed.get_parent().remove_child(removed)
+			removed.queue_free()
+	while _chips.size() < shown:
+		_chips.append(_create_chip(_chips.size()))
 	for index: int in range(shown):
-		var chip := Button.new()
-		chip.name = "QueueChip%d" % index
-		chip.text = _chip_text(index)
-		var unit_label: String = _unit_label(_entries[index])
-		chip.tooltip_text = "Click to cancel %s — its cost is refunded." % unit_label
-		chip.focus_mode = Control.FOCUS_NONE
-		chip.mouse_filter = Control.MOUSE_FILTER_STOP
-		chip.custom_minimum_size = Vector2(0.0, 26.0)
-		WarsOfZurnaTheme.apply_scaled_font(chip, 10)
-		var active: bool = index == 0
-		var normal := _chip_style(
-			Color(0.14, 0.115, 0.066, 0.96) if active else Color(0.075, 0.095, 0.125, 0.96),
-			Color(0.95, 0.82, 0.50, 0.75) if active else Color(0.792, 0.635, 0.353, 0.45)
-		)
-		var hover := _chip_style(Color(0.30, 0.11, 0.10, 0.98), Color(0.95, 0.48, 0.40, 0.95))
-		chip.add_theme_stylebox_override("normal", normal)
-		chip.add_theme_stylebox_override("hover", hover)
-		chip.add_theme_stylebox_override("pressed", hover)
-		chip.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-		chip.add_theme_color_override("font_color", COLOR_CHIP_ACTIVE if active else COLOR_CHIP_TEXT)
-		chip.add_theme_color_override("font_hover_color", Color(1.0, 0.94, 0.88, 1.0))
-		chip.pressed.connect(_on_chip_pressed.bind(index))
-		_chips_row.add_child(chip)
-		_chips.append(chip)
+		var chip: Button = _chips[index]
+		var text: String = _chip_text(index)
+		if chip.text != text:
+			chip.text = text
+		var tooltip: String = "Click to cancel %s — its cost is refunded." % _unit_label(_entries[index])
+		if chip.tooltip_text != tooltip:
+			chip.tooltip_text = tooltip
+		_apply_chip_highlight(chip, index == 0)
 
 
 func _chip_style(bg: Color, border: Color) -> StyleBoxFlat:

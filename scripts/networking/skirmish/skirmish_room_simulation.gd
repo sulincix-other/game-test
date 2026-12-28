@@ -420,16 +420,26 @@ func _winner_fields() -> Dictionary:
 ## Streams fog-filtered compact frames at 20 Hz: one envelope list per bound
 ## human slot (chunked when a frame exceeds the MTU budget).
 func _emit_stream_frames(seq: int) -> void:
-	_refresh_entity_info()
-	if _on_snapshot.is_null() or _world == null or _roster == null:
+	if _world == null or _roster == null:
+		return
+	if _on_snapshot.is_null():
+		_refresh_entity_info()
 		return
 	var viewer_slots: Array[int] = _bound_human_slots()
 	if viewer_slots.is_empty():
+		_refresh_entity_info()
 		return
+	# One per-frame extraction is shared by frame encoding and removal-event
+	# metadata; no second all-entity scan per snapshot.
+	var shared: Dictionary = SkirmishInterest.build_shared_context(_world, _roster)
+	if shared.is_empty():
+		_refresh_entity_info()
+	else:
+		SkirmishInterest.apply_shared_entity_info(shared, _entity_info)
 	var winner: Dictionary = _winner_fields()
 	var frames: Dictionary = _sync.build_frames(
 		seq, _tick, _elapsed_seconds, _world, _roster, viewer_slots,
-		int(winner["player"]), int(winner["team"]), bool(winner["has_winner"])
+		int(winner["player"]), int(winner["team"]), bool(winner["has_winner"]), shared
 	)
 	if not frames.is_empty():
 		_on_snapshot.call(_room_id, frames)
@@ -437,13 +447,37 @@ func _emit_stream_frames(seq: int) -> void:
 func _refresh_entity_info() -> void:
 	if _world == null or _roster == null:
 		return
-	for player_id: int in _roster.get_active_player_ids():
-		for unit: SkirmishUnitEntity in _world.get_units(player_id):
+	var active_ids: Array[int] = _roster.get_active_player_ids()
+	var active_lookup: Dictionary = {}
+	for player_id: int in active_ids:
+		active_lookup[player_id] = true
+	var owner_snapshot: Dictionary = _world.get_alive_entities_by_owner()
+	var units_by_owner: Dictionary = owner_snapshot.get("units", {}) as Dictionary
+	for raw_owner: Variant in units_by_owner.keys():
+		var player_id: int = int(raw_owner)
+		if not active_lookup.has(player_id):
+			continue
+		for raw_unit: Variant in units_by_owner[raw_owner] as Array:
+			var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
 			if unit != null and is_instance_valid(unit) and unit.is_alive():
-				_entity_info[unit.entity_id] = {"owner": player_id, "position": unit.global_position}
-		for building: BuildingEntity in _world.get_buildings(player_id):
+				_store_entity_info(unit.entity_id, player_id, unit.global_position)
+	var buildings_by_owner: Dictionary = owner_snapshot.get("buildings", {}) as Dictionary
+	for raw_owner: Variant in buildings_by_owner.keys():
+		var building_owner: int = int(raw_owner)
+		if not active_lookup.has(building_owner):
+			continue
+		for raw_building: Variant in buildings_by_owner[raw_owner] as Array:
+			var building: BuildingEntity = raw_building as BuildingEntity
 			if building != null and is_instance_valid(building) and building.is_alive():
-				_entity_info[building.entity_id] = {"owner": player_id, "position": building.global_position}
+				_store_entity_info(building.entity_id, building_owner, building.global_position)
+
+func _store_entity_info(entity_id: int, owner_id: int, position: Vector3) -> void:
+	var info: Dictionary = _entity_info.get(entity_id, {}) as Dictionary
+	if info.is_empty():
+		_entity_info[entity_id] = {"owner": owner_id, "position": position}
+		return
+	info["owner"] = owner_id
+	info["position"] = position
 
 ## Legacy full snapshot for one viewer (filtered by fog/interest). Used for
 ## resume_session_result and final match results.
@@ -569,7 +603,7 @@ func _on_world_entity_spawned(entity: Node3D) -> void:
 	var building: BuildingEntity = entity as BuildingEntity
 	if building.definition == null:
 		return
-	_entity_info[building.entity_id] = {"owner": building.owner_player_id, "position": building.global_position}
+	_store_entity_info(building.entity_id, building.owner_player_id, building.global_position)
 	_queue_event(&"building_placed", {
 		"entity_id": building.entity_id, "owner": building.owner_player_id,
 		"def_id": building.definition.building_id,
@@ -587,7 +621,7 @@ func _on_world_building_completed(building: BuildingEntity) -> void:
 func _on_world_unit_trained(unit: SkirmishUnitEntity) -> void:
 	if _finished or unit == null or unit.definition == null:
 		return
-	_entity_info[unit.entity_id] = {"owner": unit.owner_player_id, "position": unit.global_position}
+	_store_entity_info(unit.entity_id, unit.owner_player_id, unit.global_position)
 	_queue_event(&"unit_trained", {
 		"entity_id": unit.entity_id, "owner": unit.owner_player_id,
 		"def_id": unit.definition.unit_id,

@@ -22,7 +22,7 @@ extends Node3D
 ## via [method update_now]; auto-process refreshes snapshots periodically and
 ## `visibility_updated` triggers an immediate pass.
 
-const DEFAULT_REFRESH_INTERVAL: float = 0.15
+const DEFAULT_REFRESH_INTERVAL: float = 0.2
 const MIN_REFRESH_INTERVAL: float = 0.01
 const MAX_REFRESH_INTERVAL: float = 10.0
 const GHOSTS_ROOT_NAME: StringName = &"FogGhosts"
@@ -70,6 +70,8 @@ class BuildingSnapshot:
 	var transform: Transform3D = Transform3D.IDENTITY
 	var position: Vector3 = Vector3.ZERO
 	var destroyed_unseen: bool = false
+	var revision: int = 0
+	var ghost_applied_revision: int = -1
 
 	func to_dictionary() -> Dictionary:
 		return {
@@ -90,7 +92,7 @@ var _grid: FogGrid = null
 var _ghosts_root: Node3D = null
 var _ghosts: Dictionary = {}
 var _seen: Dictionary = {}
-var _hostile_building_positions: Dictionary = {}
+var _hostile_buildings: Dictionary = {}
 var _scenery_groups: Array[SceneryGroup] = []
 var _scenery_multimeshes: Array[SceneryMultiMesh] = []
 var _scenery_dirty: bool = true
@@ -98,6 +100,10 @@ var _scenery_map_id: int = 0
 var _hidden_group_count: int = 0
 var _hidden_multimesh_count: int = 0
 var _multimesh_instance_total: int = 0
+var _groups_evaluated: bool = false
+var _last_grid_id: int = 0
+var _last_grid_revision: int = -1
+var _building_scan_needed: bool = true
 var _update_count: int = 0
 var _auto_process: bool = true
 var _refresh_interval: float = DEFAULT_REFRESH_INTERVAL
@@ -343,19 +349,23 @@ static func is_live_animal_entity(entity: Variant) -> bool:
 ## unseen buildings and updates static scenery visibility.
 func update_now() -> void:
 	_update_count += 1
-	if not is_active():
-		_restore_all_scenery()
+	if not is_active() or _world == null or not is_instance_valid(_world):
+		if _groups_evaluated or _hidden_group_count > 0 or _hidden_multimesh_count > 0: _restore_all_scenery()
 		_clear_ghosts_and_seen()
 		return
-	if _world == null or not is_instance_valid(_world):
-		_restore_all_scenery()
-		_clear_ghosts_and_seen()
-		return
+	if _scenery_dirty or _scenery_cache_invalid(): _rebuild_scenery_cache()
 	_resolve_grid()
-	if _scenery_dirty or _scenery_cache_invalid():
-		_rebuild_scenery_cache()
-	_update_buildings()
-	_update_scenery_fog()
+	var grid_backed: bool = _grid != null and _grid.is_configured()
+	var fog_changed: bool = true
+	if grid_backed:
+		var grid_id: int = int(_grid.get_instance_id())
+		fog_changed = grid_id != _last_grid_id or _grid.get_revision() != _last_grid_revision
+		if grid_id != _last_grid_id: _restore_all_scenery()
+		_last_grid_id = grid_id
+		_last_grid_revision = _grid.get_revision()
+	if not grid_backed or fog_changed or _building_scan_needed or (_update_count % 3) == 0:
+		_update_buildings(fog_changed, grid_backed)
+	_update_scenery_fog(grid_backed, fog_changed)
 
 
 ## Drops hidden entities from nothing here; exposed for symmetry/testing:
@@ -419,49 +429,51 @@ func _is_entity_visible(entity: Node3D) -> bool:
 
 # --- Buildings & ghosts -------------------------------------------------------
 
-func _update_buildings() -> void:
-	var present: Dictionary = {}
-	if _world.has_method("get_selectables"):
-		var raw: Variant = _world.call("get_selectables")
-		if raw is Array:
-			for item: Variant in raw as Array:
-				if not (item is Node3D) or not is_instance_valid(item as Node3D):
-					continue
-				var entity: Node3D = item as Node3D
-				if not _is_building_entity(entity):
-					continue
-				var entity_id: int = _read_entity_id(entity)
-				if entity_id == 0:
-					continue
-				var owner_id: int = _read_owner_id(entity)
-				if not _is_hostile_owner(owner_id):
-					continue
-				present[entity_id] = true
-				var position: Vector3 = _read_world_position(entity)
-				_hostile_building_positions[entity_id] = position
-				if _is_entity_visible(entity):
-					_capture_snapshot(entity_id, entity)
-					_remove_ghost(entity_id)
-				else:
-					var snapshot: BuildingSnapshot = _seen.get(entity_id, null) as BuildingSnapshot
-					if snapshot != null and not snapshot.destroyed_unseen:
-						_show_ghost(entity_id, snapshot)
-	# Missing buildings without an entity_removed signal (or missed while the
-	# presenter was not configured): treat as removed at their last position.
-	for raw_id: Variant in _hostile_building_positions.keys():
+func _update_buildings(fog_changed: bool, grid_backed: bool) -> void:
+	var tracked: bool = _world.has_signal(&"entity_spawned") and _world.has_signal(&"entity_removed")
+	if not tracked or (_building_scan_needed and _hostile_buildings.is_empty()): _scan_hostile_buildings()
+	_building_scan_needed = false
+	for raw_id: Variant in _hostile_buildings.keys():
 		var entity_id: int = int(raw_id)
-		if present.has(entity_id):
+		var entity: Node3D = _hostile_buildings.get(entity_id, null) as Node3D
+		if not is_instance_valid(entity):
+			_handle_building_removed(entity_id)
 			continue
-		_handle_building_removed(entity_id)
-	# Destroyed-while-unseen ghosts persist until their cell is re-scouted.
-	for raw_id: Variant in _seen.keys():
-		var entity_id: int = int(raw_id)
-		var snapshot: BuildingSnapshot = _seen.get(entity_id, null) as BuildingSnapshot
-		if snapshot == null or not snapshot.destroyed_unseen:
-			continue
-		if _is_position_visible(snapshot.position):
+		if not _is_hostile_owner(_read_owner_id(entity)):
+			_hostile_buildings.erase(entity_id)
 			_seen.erase(entity_id)
-			_remove_ghost(entity_id)
+			if _ghosts.has(entity_id): _remove_ghost(entity_id)
+			continue
+		if _is_entity_visible(entity):
+			_capture_snapshot(entity_id, entity)
+			if _ghosts.has(entity_id): _remove_ghost(entity_id)
+		else:
+			var snapshot: BuildingSnapshot = _seen.get(entity_id, null) as BuildingSnapshot
+			if snapshot != null and not snapshot.destroyed_unseen: _show_ghost(entity_id, snapshot)
+	if not grid_backed or fog_changed:
+		for raw_id: Variant in _seen.keys():
+			var entity_id: int = int(raw_id)
+			var snapshot: BuildingSnapshot = _seen.get(entity_id, null) as BuildingSnapshot
+			if snapshot == null or not snapshot.destroyed_unseen: continue
+			if _is_position_visible(snapshot.position):
+				_seen.erase(entity_id)
+				_remove_ghost(entity_id)
+
+
+func _scan_hostile_buildings() -> void:
+	var present: Dictionary = {}
+	var raw: Variant = _world.call("get_selectables") if _world.has_method("get_selectables") else null
+	if raw is Array:
+		for item: Variant in raw as Array:
+			if not (item is Node3D) or not is_instance_valid(item as Node3D): continue
+			var entity: Node3D = item as Node3D
+			if not _is_building_entity(entity): continue
+			var entity_id: int = _read_entity_id(entity)
+			if entity_id == 0 or not _is_hostile_owner(_read_owner_id(entity)): continue
+			present[entity_id] = true
+			_hostile_buildings[entity_id] = entity
+	for raw_id: Variant in _hostile_buildings.keys():
+		if not present.has(int(raw_id)): _handle_building_removed(int(raw_id))
 
 
 func _capture_snapshot(entity_id: int, entity: Node3D) -> void:
@@ -479,22 +491,23 @@ func _capture_snapshot(entity_id: int, entity: Node3D) -> void:
 	snapshot.transform = entity.global_transform
 	snapshot.position = entity.global_position
 	snapshot.destroyed_unseen = false
+	snapshot.revision += 1
 
 
 func _show_ghost(entity_id: int, snapshot: BuildingSnapshot) -> void:
 	_ensure_ghosts_root()
-	var data: Dictionary = snapshot.to_dictionary()
 	var ghost: FogBuildingGhost = get_ghost(entity_id)
 	if ghost == null:
-		ghost = FogBuildingGhost.create(entity_id, data)
+		ghost = FogBuildingGhost.create(entity_id, snapshot.to_dictionary())
 		_ghosts_root.add_child(ghost)
 		ghost.global_transform = snapshot.transform
 		_ghosts[entity_id] = ghost
-	else:
-		ghost.apply_snapshot(data)
+		snapshot.ghost_applied_revision = snapshot.revision
+	elif snapshot.ghost_applied_revision != snapshot.revision:
+		ghost.apply_snapshot(snapshot.to_dictionary())
 		ghost.global_transform = snapshot.transform
-		if not ghost.visible:
-			ghost.visible = true
+		snapshot.ghost_applied_revision = snapshot.revision
+	if not ghost.visible: ghost.visible = true
 
 
 func _remove_ghost(entity_id: int) -> void:
@@ -512,15 +525,16 @@ func _clear_ghosts_and_seen() -> void:
 		_remove_ghost(int(raw_id))
 	_ghosts.clear()
 	_seen.clear()
-	_hostile_building_positions.clear()
+	_hostile_buildings.clear()
+	_building_scan_needed = true
 
 
 func _handle_building_removed(entity_id: int) -> void:
-	var position: Vector3 = _hostile_building_positions.get(entity_id, Vector3.ZERO) as Vector3
-	_hostile_building_positions.erase(entity_id)
+	var node: Node3D = _hostile_buildings.get(entity_id, null) as Node3D
+	_hostile_buildings.erase(entity_id)
 	var snapshot: BuildingSnapshot = _seen.get(entity_id, null) as BuildingSnapshot
-	if snapshot == null:
-		return
+	if snapshot == null or snapshot.destroyed_unseen: return
+	var position: Vector3 = _read_world_position(node) if is_instance_valid(node) else snapshot.position
 	if _is_position_visible(position):
 		# Destruction witnessed in current vision: no ghost.
 		_seen.erase(entity_id)
@@ -531,37 +545,32 @@ func _handle_building_removed(entity_id: int) -> void:
 
 
 func _on_entity_removed(entity_id: int) -> void:
-	if not _hostile_building_positions.has(entity_id) and not _seen.has(entity_id):
-		return
+	if not _hostile_buildings.has(entity_id) and not _seen.has(entity_id): return
 	_handle_building_removed(entity_id)
-	if is_active():
-		update_now()
+	if is_active(): update_now()
 
 
 func _on_entity_spawned(entity: Variant) -> void:
-	if not (entity is Node3D) or not is_instance_valid(entity as Node3D):
-		return
+	if not (entity is Node3D) or not is_instance_valid(entity as Node3D): return
 	var node: Node3D = entity as Node3D
-	if not _is_building_entity(node):
-		return
-	var owner_id: int = _read_owner_id(node)
-	if not _is_hostile_owner(owner_id):
-		return
+	if not _is_building_entity(node): return
+	if not _is_hostile_owner(_read_owner_id(node)): return
 	var entity_id: int = _read_entity_id(node)
-	if entity_id == 0:
-		return
-	_hostile_building_positions[entity_id] = _read_world_position(node)
+	if entity_id == 0: return
+	_hostile_buildings[entity_id] = node
+	_building_scan_needed = true
 
 
-func _on_visibility_updated(_viewer_id: int) -> void:
+func _on_visibility_updated(viewer_id: int) -> void:
+	if viewer_id != 0 and viewer_id != _player_id: return
 	if _auto_process and is_active():
 		update_now()
 
 
 func _on_map_ready() -> void:
 	_scenery_dirty = true
-	if is_active() and _auto_process:
-		update_now()
+	_building_scan_needed = true
+	if is_active() and _auto_process: update_now()
 
 
 func _ensure_ghosts_root() -> void:
@@ -788,14 +797,19 @@ func _add_scenery_multimesh(node: MultiMeshInstance3D) -> void:
 
 ## Scenery is hidden only when its anchor cell is UNEXPLORED: explored cells
 ## keep static scenery drawn under the translucent veil, visible cells stay lit.
-func _update_scenery_fog() -> void:
+func _update_scenery_fog(grid_backed: bool, fog_changed: bool) -> void:
+	if grid_backed and _groups_evaluated and not fog_changed: return
 	for group: SceneryGroup in _scenery_groups:
-		if _is_position_known(group.anchor):
-			_restore_scenery_group(group)
-		else:
-			_hide_scenery_group(group)
+		if grid_backed and _groups_evaluated and not group.hidden: continue
+		var known: bool = _grid.is_explored_at(group.anchor) if grid_backed else _is_position_known(group.anchor)
+		if known: _restore_scenery_group(group)
+		if not known: _hide_scenery_group(group)
 	for record: SceneryMultiMesh in _scenery_multimeshes:
-		_update_scenery_multimesh(record)
+		if grid_backed and _groups_evaluated:
+			if not record.hidden_indices.is_empty(): _restore_known_multimesh(record)
+		else:
+			_sync_scenery_multimesh(record, grid_backed)
+	_groups_evaluated = _groups_evaluated or grid_backed
 
 
 func _hide_scenery_group(group: SceneryGroup) -> void:
@@ -820,7 +834,7 @@ func _restore_scenery_group(group: SceneryGroup) -> void:
 			leaf.visible = group.original_visible[index]
 
 
-func _update_scenery_multimesh(record: SceneryMultiMesh) -> void:
+func _sync_scenery_multimesh(record: SceneryMultiMesh, grid_backed: bool) -> void:
 	if record.node == null or not is_instance_valid(record.node) or record.node.multimesh == null:
 		return
 	if not record.original_visible:
@@ -828,7 +842,7 @@ func _update_scenery_multimesh(record: SceneryMultiMesh) -> void:
 	var mm: MultiMesh = record.node.multimesh
 	var count: int = mini(record.anchors.size(), mm.instance_count)
 	for index: int in range(count):
-		var hidden_now: bool = not _is_position_known(record.anchors[index])
+		var hidden_now: bool = not _grid.is_explored_at(record.anchors[index]) if grid_backed else not _is_position_known(record.anchors[index])
 		var already_hidden: bool = record.hidden_indices.has(index)
 		if hidden_now and not already_hidden:
 			var original: Transform3D = mm.get_instance_transform(index)
@@ -842,6 +856,16 @@ func _update_scenery_multimesh(record: SceneryMultiMesh) -> void:
 			record.hidden_indices.erase(index)
 			_hidden_multimesh_count = maxi(_hidden_multimesh_count - 1, 0)
 
+func _restore_known_multimesh(record: SceneryMultiMesh) -> void:
+	if record.node == null or not is_instance_valid(record.node) or record.node.multimesh == null or not record.original_visible: return
+	var mm: MultiMesh = record.node.multimesh
+	for raw_index: Variant in record.hidden_indices.keys():
+		var index: int = int(raw_index)
+		if index >= 0 and index < record.anchors.size() and not _grid.is_explored_at(record.anchors[index]): continue
+		var saved: Transform3D = record.hidden_indices[raw_index] as Transform3D
+		record.hidden_indices.erase(index)
+		_hidden_multimesh_count = maxi(_hidden_multimesh_count - 1, 0)
+		if index >= 0 and index < mm.instance_count: mm.set_instance_transform(index, saved)
 
 func _restore_all_scenery() -> void:
 	for group: SceneryGroup in _scenery_groups:
@@ -856,6 +880,7 @@ func _restore_all_scenery() -> void:
 				mm.set_instance_transform(index, record.hidden_indices[raw_index] as Transform3D)
 		record.hidden_indices.clear()
 	_hidden_multimesh_count = 0
+	_groups_evaluated = false
 
 
 # --- Static duck-typed rule helpers -------------------------------------------

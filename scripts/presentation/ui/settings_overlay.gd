@@ -36,6 +36,7 @@ const TOOLTIP_DELAY_STEP: float = 0.05
 const PANEL_WIDTH: float = 1140.0
 const PANEL_HEIGHT: float = 760.0
 const TAB_CONTENT_HEIGHT: float = 520.0
+const HELPER_GRAPHICS_QUALITY: String = "Low disables glow/fog, sun shadows and MSAA at 75% 3D scale. Medium keeps glow/fog with shorter shadows. High enables 2x MSAA and full shadow reach."
 const HELPER_CONTROLS_CARD: String = "Persistent control hints in the skirmish command menu"
 const HELPER_TEXT_SIZE: String = "Scales every menu, HUD and overlay font (Small 90%, Normal 100%, Large 115%)."
 const HELPER_COLORBLIND: String = "Swaps team and feedback colors and adds shape cues (team 1 circle, team 2 triangle, error cross)."
@@ -55,7 +56,7 @@ const SLIDER_KEYS: Array[StringName] = [
 	&"camera_pan_speed", &"camera_zoom_speed",
 	&"ui_scale", &"hud_toast_seconds", &"tooltip_delay_seconds",
 ]
-const CHOICE_KEYS: Array[StringName] = [&"text_size", &"colorblind_mode"]
+const CHOICE_KEYS: Array[StringName] = [&"text_size", &"colorblind_mode", &"graphics_quality"]
 const VOLUME_KEYS: Array[StringName] = [
 	&"master_volume", &"music_volume", &"sfx_volume",
 ]
@@ -67,6 +68,10 @@ const GAME_GROUPS: Array[Dictionary] = [
 		"rows": [
 			{"key": &"window_mode", "kind": "segmented", "label": "Window mode"},
 			{"key": &"vsync_enabled", "kind": "toggle", "label": "VSync"},
+			{
+				"key": &"graphics_quality", "kind": "choice", "label": "Graphics quality",
+				"helper": HELPER_GRAPHICS_QUALITY,
+			},
 			{"key": &"ui_scale", "kind": "ui_scale", "label": "UI scale"},
 		],
 	},
@@ -301,7 +306,7 @@ func set_slider_value(key: StringName, value: float) -> bool:
 	return _apply_setting(key, value)
 
 
-## Sets an enum choice setting (text_size / colorblind_mode) by index.
+## Sets an enum choice setting (text_size / colorblind_mode / graphics_quality) by index.
 func set_choice_value(key: StringName, index: int) -> bool:
 	_ensure_built()
 	if not CHOICE_KEYS.has(key):
@@ -309,7 +314,7 @@ func set_choice_value(key: StringName, index: int) -> bool:
 	return _apply_setting(key, index)
 
 
-## Returns the OptionButton for a choice row (text_size / colorblind_mode).
+## Returns the OptionButton for a choice row (text_size / colorblind_mode / graphics_quality).
 func get_choice_control(key: StringName) -> OptionButton:
 	return _choices.get(key, null) as OptionButton
 
@@ -598,16 +603,24 @@ func _add_choice_control(line: HBoxContainer, key: StringName) -> void:
 	choice.custom_minimum_size = Vector2(WarsOfZurnaTheme.scale_size(196.0), WarsOfZurnaTheme.scale_size(30.0))
 	choice.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	choice.focus_mode = Control.FOCUS_ALL
-	var labels: Array = (
-		GameSettings.COLORBLIND_LABELS if key == &"colorblind_mode" else GameSettings.TEXT_SIZE_LABELS
-	)
+	var labels: Array[String] = _choice_labels(key)
 	for index: int in range(labels.size()):
-		choice.add_item(String(labels[index]), index)
+		choice.add_item(labels[index], index)
 	choice.select(clampi(int(GameSettings.get_value(key)), 0, labels.size() - 1))
 	WarsOfZurnaTheme.apply_button_role(choice, &"GhostButton", 13)
 	choice.item_selected.connect(func(index: int) -> void: _on_choice_selected(key, index))
 	line.add_child(choice)
 	_choices[key] = choice
+
+
+static func _choice_labels(key: StringName) -> Array[String]:
+	match key:
+		&"colorblind_mode":
+			return GameSettings.COLORBLIND_LABELS
+		&"graphics_quality":
+			return GameSettings.GRAPHICS_QUALITY_LABELS
+		_:
+			return GameSettings.TEXT_SIZE_LABELS
 
 
 func _add_toggle_control(line: HBoxContainer, key: StringName) -> void:
