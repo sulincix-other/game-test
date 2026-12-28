@@ -74,6 +74,27 @@ func _enemy_home(world: SkirmishWorld) -> Vector3:
 	return Vector3.ZERO
 
 
+## Spawns an enemy just outside the own Town Center's defensive attack range so
+## the disabled-auto-attack fixture cannot be damaged by building fire.
+func _outside_tc_range_spot(world: SkirmishWorld, anchor: Vector3) -> Vector3:
+	var tc: BuildingEntity = null
+	for building: BuildingEntity in world.get_buildings(PLAYER):
+		if building.definition != null and building.definition.building_id == &"building.town_center":
+			tc = building
+			break
+	if tc == null or tc.definition == null:
+		return anchor + Vector3(0.0, 0.0, -4.0)
+	var away := Vector2(anchor.x - tc.global_position.x, anchor.z - tc.global_position.z)
+	if away.length_squared() < 0.001:
+		away = Vector2(0.0, -1.0)
+	away = away.normalized()
+	var tc_distance: float = _planar(anchor, tc.global_position)
+	var offset: float = maxf(4.0, tc.definition.attack_range - tc_distance + 1.0)
+	var spot: Vector3 = anchor + Vector3(away.x, 0.0, away.y) * offset
+	spot.y = anchor.y
+	return spot
+
+
 ## Finds two navigable water points 3 m apart on the generated map (old map had
 ## fixed pond coordinates; current Test Valley layout is different).
 func _naval_pair(world: SkirmishWorld) -> Array[Vector3]:
@@ -176,7 +197,7 @@ func test_disabled_option_is_legacy_neutral() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var militia: SkirmishUnitEntity = _first_unit(world, PLAYER, &"unit.militia")
 	var anchor: Vector3 = militia.global_position
-	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.militia", anchor + Vector3(0.0, 0.0, -4.0))
+	var enemy: SkirmishUnitEntity = _spawn(world, ENEMY, &"unit.militia", _outside_tc_range_spot(world, anchor))
 	var hp: float = enemy.get_health()
 	_advance(world, 2.0)
 	assert_false(world.is_fog_enabled())

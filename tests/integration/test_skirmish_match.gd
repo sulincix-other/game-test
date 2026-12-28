@@ -11,7 +11,6 @@ const PLAYER: int = 1
 const ENEMY: int = 2
 
 const NON_BUILDABLE_IDS: Array[StringName] = [
-	&"building.reinforced_wall",
 	&"building.guard_tower",
 	&"building.ballista_tower",
 	&"building.grand_bastion",
@@ -24,11 +23,15 @@ func _spawn_match() -> SkirmishMatch:
 	var match_scene: SkirmishMatch = packed.instantiate() as SkirmishMatch
 	add_root_node(match_scene)
 	var world: Variant = match_scene.get_world()
+	if world != null and world.has_method("set_match_options"):
+		world.call("set_match_options", {"fog_of_war_enabled": false})
 	if world != null and world.has_method("set_ai_enabled"):
 		world.call("set_ai_enabled", false)
 	if world != null and world.has_method("set_physics_process"):
 		world.call("set_physics_process", false)
 	await wait_physics_frames(4)
+	match_scene.refresh_hud()
+	await get_scene_tree().process_frame
 	return match_scene
 
 
@@ -64,12 +67,88 @@ func _train_ids_for(world: Variant, building_id: StringName) -> Array[StringName
 	return ids
 
 
-func _campfire(world: Variant, player_id: int) -> Variant:
+func _town_center(world: Variant, player_id: int) -> Variant:
 	for building: Variant in world.call("get_buildings", player_id):
 		var definition: Variant = building.get("definition")
-		if definition != null and StringName(str(definition.get("building_id"))) == &"building.campfire":
+		if definition != null and StringName(str(definition.get("building_id"))) == &"building.town_center":
 			return building
 	return null
+
+
+func _unit_cost(world: Variant, unit_id: StringName) -> Dictionary:
+	if world.has_method("get_unit_cost"):
+		var resolved: Variant = world.call("get_unit_cost", PLAYER, unit_id)
+		if resolved is Dictionary and not (resolved as Dictionary).is_empty():
+			var cost: Dictionary = resolved as Dictionary
+			return {
+				&"wood": int(cost.get("wood", 0)),
+				&"stone": int(cost.get("stone", 0)),
+				&"gold": int(cost.get("gold", 0)),
+				&"food": int(cost.get("food", 0)),
+			}
+	var definition: Variant = world.call("get_unit_definition", unit_id)
+	if definition == null:
+		return {}
+	return {
+		&"wood": int(definition.get("wood_cost")),
+		&"stone": int(definition.get("stone_cost")),
+		&"gold": int(definition.get("gold_cost")),
+		&"food": int(definition.get("food_cost")),
+	}
+
+
+func _train_button_text(world: Variant, unit_id: StringName) -> String:
+	var definition: Variant = world.call("get_unit_definition", unit_id)
+	if definition == null:
+		return ""
+	return SkirmishHudFormat.format_train_button_text(
+		str(definition.get("display_name")), _unit_cost(world, unit_id)
+	)
+
+
+func _drill_button_text(world: Variant, unit_id: StringName, building_name: String) -> String:
+	var definition: Variant = world.call("get_unit_definition", unit_id)
+	if definition == null:
+		return ""
+	var drill_cost: Dictionary = world.call("get_drill_cost", unit_id) as Dictionary
+	return SkirmishHudFormat.format_drill_button_text(
+		str(definition.get("display_name")), building_name, drill_cost
+	)
+
+
+func _building_cost(world: Variant, building_id: StringName) -> Dictionary:
+	var definition: Variant = world.call("get_building_definition", building_id)
+	if definition == null:
+		return {}
+	return {
+		&"wood": int(definition.get("wood_cost")),
+		&"stone": int(definition.get("stone_cost")),
+		&"gold": int(definition.get("gold_cost")),
+		&"food": int(definition.get("food_cost")),
+	}
+
+
+func _assert_tile_dimensions(button: Button, label: String) -> void:
+	assert_not_null(button, "%s tile exists" % label)
+	if button == null:
+		return
+	var min_width: float = SkirmishCommandMenuTiles.MIN_TILE_WIDTH
+	var max_width: float = SkirmishCommandMenuTiles.MAX_TILE_WIDTH
+	var height: float = SkirmishCommandMenuTiles.TILE_HEIGHT
+	assert_true(
+		button.size.x >= min_width - 0.5 and button.size.x <= max_width + 0.5,
+		"%s tile width %.1f is inside %.0f-%.0f" % [label, button.size.x, min_width, max_width]
+	)
+	assert_almost_eq(button.size.y, height, 0.5, "%s tile height is %.0f" % [label, height])
+
+
+func _column_icon(hud: SkirmishHud, kind: StringName) -> TextureRect:
+	if kind == &"population":
+		return hud.get_node_or_null(^"%ColumnPopulationIcon") as TextureRect
+	var row: Control = hud.get_resource_row(kind)
+	if row == null:
+		return null
+	return row.find_child("*Icon", true, false) as TextureRect
 
 
 func _nearest_resource_node(world: Variant, from: Vector3) -> Variant:
@@ -189,7 +268,7 @@ func test_scene_wires_camera_world_hud_and_initial_state() -> void:
 
 	assert_eq(hud.get_map_name(), "Test Valley #317 | Aurelith Compact vs Ironvale Clans | Skirmish")
 	assert_eq(hud.get_resource_text(), "Wood 200    Stone 100    Gold 100    Food 100")
-	assert_eq(hud.get_population_text(), "Population 3 / 10")
+	assert_eq(hud.get_population_text(), "Population 3 / 15")
 	assert_true(hud.get_selection_text().begins_with("No selection"), "selection card starts empty")
 	assert_eq(hud.get_feedback_text(), "")
 	assert_false(hud.is_result_visible(), "result overlay starts hidden")
@@ -205,7 +284,7 @@ func test_scene_wires_camera_world_hud_and_initial_state() -> void:
 
 	# Worker context exposes the nation-filtered build roster across two pages.
 	var workers: Array = _workers(world)
-	assert_not_null(_campfire(world, PLAYER), "player starts with a Campfire")
+	assert_not_null(_town_center(world, PLAYER), "player starts with a Town Center")
 	match_scene.get_selection().select_only(workers[0])
 	match_scene.refresh_hud()
 	await get_scene_tree().process_frame
@@ -231,13 +310,15 @@ func test_scene_wires_camera_world_hud_and_initial_state() -> void:
 			seen_build_buttons += 1
 	menu.turn_page(-menu.get_page())
 	assert_eq(seen_build_buttons, expected_build_ids.size(), "paged tiles cover the whole build roster")
+	var barracks_cost: Dictionary = _building_cost(world, &"building.barracks")
+	var campfire_cost: Dictionary = _building_cost(world, &"building.campfire")
 	assert_true(hud.get_build_button_text(&"building.barracks").contains("Barracks"))
-	assert_true(hud.get_build_button_text(&"building.barracks").contains("100w 20s"))
+	assert_true(hud.get_build_button_text(&"building.barracks").contains(SkirmishHudFormat.format_compact_cost(barracks_cost)))
 	assert_true(hud.get_build_button_text(&"building.campfire").contains("Campfire"))
-	assert_true(hud.get_build_button_text(&"building.campfire").contains("150w"))
+	assert_true(hud.get_build_button_text(&"building.campfire").contains(SkirmishHudFormat.format_compact_cost(campfire_cost)))
 	var cost: Dictionary = hud.get_building_cost(&"building.barracks")
-	assert_eq(int(cost.get("wood", cost.get(&"wood", 0))), 100)
-	assert_eq(int(cost.get("stone", cost.get(&"stone", 0))), 20)
+	assert_eq(int(cost.get("wood", cost.get(&"wood", 0))), int(barracks_cost[&"wood"]))
+	assert_eq(int(cost.get("stone", cost.get(&"stone", 0))), int(barracks_cost[&"stone"]))
 	assert_true(not menu.get_detail_hint_label().text.strip_edges().is_empty(), "build page carries a short hint line")
 
 
@@ -253,11 +334,11 @@ func test_geometric_picking_selection_rings_shift_toggle_and_inspection() -> voi
 		return
 	var worker_a: Variant = workers[0]
 	var worker_b: Variant = workers[1]
-	var camp: Variant = _campfire(world, PLAYER)
+	var camp: Variant = _town_center(world, PLAYER)
 
-	# Own campfire is pickable from its projected screen point.
+	# Own Town Center is pickable from its projected screen point.
 	var camp_screen: Vector2 = controller.get_entity_screen_point(camp)
-	assert_true(controller.pick_entity(camp_screen) == camp, "own campfire must be pickable")
+	assert_true(controller.pick_entity(camp_screen) == camp, "own Town Center must be pickable")
 	assert_true(controller.pick_entity(Vector2(-500.0, -500.0)) == null, "empty screen space picks nothing")
 
 	# Left click selects a Worker and toggles its ring + HUD selection card.
@@ -283,20 +364,20 @@ func test_geometric_picking_selection_rings_shift_toggle_and_inspection() -> voi
 	assert_eq(selection.get_count(), 1, "Shift+click again removes the unit")
 	assert_false(bool(worker_b.call("is_selected")), "removed Worker ring turns off")
 
-	# Clicking the campfire switches selection; previous ring clears.
+	# Clicking the Town Center switches selection; previous ring clears.
 	controller.handle_select(controller.get_entity_screen_point(camp))
-	assert_true(selection.get_primary() == camp, "clicking the campfire selects it")
+	assert_true(selection.get_primary() == camp, "clicking the Town Center selects it")
 	assert_false(bool(worker_a.call("is_selected")), "previous selection highlight cleared")
 	if ring_a != null:
 		assert_false(ring_a.visible, "previous selection ring hidden")
 	var camp_text: String = hud.get_selection_text()
-	assert_true(camp_text.contains("Campfire"))
+	assert_true(camp_text.contains("Town Center"))
 	assert_true(camp_text.contains("Operational"))
 	assert_true(camp_text.contains("Trains: Worker"))
-	assert_true(hud.is_train_panel_visible(), "constructed Campfire shows the train panel")
+	assert_true(hud.is_train_panel_visible(), "constructed Town Center shows the train panel")
 	var expected_train_ids: Array[StringName] = [&"unit.worker"]
 	assert_eq(hud.get_train_button_ids(), expected_train_ids)
-	assert_eq(hud.get_train_button_text(&"unit.worker"), "Train Worker (50 wood)")
+	assert_eq(hud.get_train_button_text(&"unit.worker"), _train_button_text(world, &"unit.worker"))
 
 	# Resource node inspection: neutral label, remaining amount, no train panel.
 	var node: Variant = _nearest_resource_node(world, worker_a.global_position)
@@ -308,10 +389,10 @@ func test_geometric_picking_selection_rings_shift_toggle_and_inspection() -> voi
 	assert_true(hud.get_selection_text().contains("remaining"), "node card shows remaining amount")
 	assert_false(hud.is_train_panel_visible(), "resource node hides the train panel")
 
-	# Enemy campfire inspection: enemy label, no commands/training.
-	var enemy_camp: Variant = _campfire(world, ENEMY)
+	# Enemy Town Center inspection: enemy label, no commands/training.
+	var enemy_camp: Variant = _town_center(world, ENEMY)
 	var enemy_screen: Vector2 = await _focus_and_pick(match_scene, enemy_camp)
-	assert_true(controller.pick_entity(enemy_screen) == enemy_camp, "enemy campfire must be pickable")
+	assert_true(controller.pick_entity(enemy_screen) == enemy_camp, "enemy Town Center must be pickable")
 	controller.handle_select(enemy_screen)
 	assert_true(selection.get_primary() == enemy_camp, "enemy building can be inspected")
 	assert_eq(hud.get_command_menu().get_header_kicker_label().text, "Enemy Building", "enemy entity card says Enemy Building")
@@ -362,11 +443,11 @@ func test_contextual_right_click_gather_attack_move_stop_and_rejections() -> voi
 
 	# Own units + enemy entity -> request_attack accepted.
 	controller.handle_select(controller.get_entity_screen_point(militia))
-	var enemy_camp: Variant = _campfire(world, ENEMY)
+	var enemy_camp: Variant = _town_center(world, ENEMY)
 	var enemy_screen: Vector2 = await _focus_and_pick(match_scene, enemy_camp)
 	assert_true(controller.pick_entity(enemy_screen) == enemy_camp)
 	controller.handle_command(enemy_screen)
-	assert_eq(militia.call("get_worker_task"), &"attack", "Militia should attack the enemy campfire")
+	assert_eq(militia.call("get_worker_task"), &"attack", "Militia should attack the enemy Town Center")
 	assert_eq(int(militia.call("get_task_target_id")), int(enemy_camp.get("entity_id")))
 	assert_true(hud.get_feedback_text().contains("Attacking"), "attack order shows feedback")
 	controller.handle_stop()
@@ -387,7 +468,7 @@ func test_contextual_right_click_gather_attack_move_stop_and_rejections() -> voi
 	controller.handle_stop()
 	assert_eq(militia.call("get_worker_task"), &"idle")
 
-	# Selecting only inspectable entities (enemy campfire) rejects commands.
+	# Selecting only inspectable entities (enemy Town Center) rejects commands.
 	var enemy_screen_2: Vector2 = await _focus_and_pick(match_scene, enemy_camp)
 	controller.handle_select(enemy_screen_2)
 	controller.handle_command(Vector2(800.0, 450.0))
@@ -409,7 +490,7 @@ func test_build_mode_requires_worker_ghost_validation_cancel_and_placement() -> 
 	var controller: SkirmishInputController = match_scene.get_input_controller()
 	var placer: SkirmishBuildPlacer = match_scene.get_build_placer()
 	var worker: Variant = _workers(world)[0]
-	var camp: Variant = _campfire(world, PLAYER)
+	var camp: Variant = _town_center(world, PLAYER)
 
 	# No Worker selected -> menu hidden, no tile to press, no placement mode.
 	assert_false(hud.is_command_menu_visible(), "CommandMenu hidden without a selection")
@@ -434,13 +515,13 @@ func test_build_mode_requires_worker_ghost_validation_cancel_and_placement() -> 
 	assert_eq(str(menu.get_tile_data("building.barracks").get("state", "")), "selected", "active build tile is highlighted")
 	assert_not_null(placer.get_ghost_node(), "ghost preview node exists in placement mode")
 	assert_true(hud.get_build_hint_text().contains("Placing Barracks"))
-	assert_true(hud.get_build_hint_text().contains("100 wood, 20 stone"))
+	assert_true(hud.get_build_hint_text().contains(SkirmishHudFormat.format_cost(_building_cost(world, &"building.barracks"))))
 	assert_true(hud.get_build_hint_text().contains("Workers ready: 1"))
 
-	# Blocked preview (on top of the campfire) tints red and rejects placement.
+	# Blocked preview (on top of the Town Center) tints red and rejects placement.
 	var camp_screen: Vector2 = await _focus_and_pick(match_scene, camp)
 	var blocked_preview: Dictionary = placer.update_preview(camp_screen)
-	assert_false(bool(blocked_preview.get("ok", true)), "campfire overlap must be invalid")
+	assert_false(bool(blocked_preview.get("ok", true)), "Town Center overlap must be invalid")
 	assert_eq(StringName(blocked_preview.get("reason", &"")), &"blocked")
 	assert_eq(placer.get_last_reason(), &"blocked")
 	assert_false(placer.is_preview_valid())
@@ -494,7 +575,7 @@ func test_build_mode_requires_worker_ghost_validation_cancel_and_placement() -> 
 	if site == null:
 		return
 	assert_eq(placed.get("building_id"), &"building.barracks")
-	_assert_resources(world, 100, 80, 100, "after Barracks placement")
+	_assert_resources(world, 120, 100, 100, "after Barracks placement")
 	var buildings: Array = world.call("get_buildings", PLAYER)
 	assert_eq(buildings.size(), 2, "construction site added to player buildings")
 	assert_true(buildings.has(site), "site tracked by the world")
@@ -549,7 +630,7 @@ func test_construction_completion_training_buttons_queue_progress_and_population
 	assert_true(bool(site.call("is_constructed")))
 	assert_true(hud.get_feedback_text().contains("Barracks completed."), "completion emits a toast")
 	assert_false(hud.is_feedback_error())
-	assert_eq(hud.get_population_text(), "Population 3 / 15", "Barracks adds +5 population cap")
+	assert_eq(hud.get_population_text(), "Population 3 / 20", "Barracks adds +5 population cap")
 
 	# Selecting the completed Barracks shows its train buttons.
 	var site_screen: Vector2 = await _focus_and_pick(match_scene, site)
@@ -566,20 +647,20 @@ func test_construction_completion_training_buttons_queue_progress_and_population
 	var train_ids: Array[StringName] = hud.get_train_button_ids()
 	for required_id: StringName in [&"unit.militia", &"unit.swordsman", &"unit.spearman"]:
 		assert_true(train_ids.has(required_id), "Barracks must offer %s" % required_id)
-	assert_eq(hud.get_train_button_text(&"unit.militia"), "Train Militia (40 wood, 10 gold)")
-	assert_eq(hud.get_train_button_text(&"unit.swordsman"), "Train Swordsman (60 wood, 20 gold)")
-	assert_eq(hud.get_train_button_text(&"unit.spearman"), "Train Spearman (50 wood, 25 gold)")
+	assert_eq(hud.get_train_button_text(&"unit.militia"), _train_button_text(world, &"unit.militia"))
+	assert_eq(hud.get_train_button_text(&"unit.swordsman"), _train_button_text(world, &"unit.swordsman"))
+	assert_eq(hud.get_train_button_text(&"unit.spearman"), _train_button_text(world, &"unit.spearman"))
 	assert_null(hud.get_train_button(&"unit.worker"), "Barracks must not offer Worker training")
 
 	# Queue a Militia through the HUD button.
 	assert_true(hud.press_train_button(&"unit.militia"))
-	_assert_resources(world, 60, 80, 90, "after queuing Militia")
+	_assert_resources(world, 120, 100, 85, "after queuing Militia")
 	var queue: Array = world.call("get_production_queue", int(site.get("entity_id")))
 	assert_eq(queue.size(), 1)
 	assert_eq(StringName(str(queue[0])), &"unit.militia")
 	assert_eq(hud.get_feedback_text(), "Training Militia.")
 	assert_false(hud.is_feedback_error())
-	assert_eq(hud.get_resource_text(), "Wood 60    Stone 80    Gold 90    Food 100", "resource bar follows signals")
+	assert_eq(hud.get_resource_text(), "Wood 120    Stone 100    Gold 85    Food 60", "resource bar follows signals")
 	match_scene.refresh_hud()
 	assert_eq(hud.get_queue_text(), "Militia 0%")
 	assert_almost_eq(hud.get_progress_value(), 0.0, 0.001)
@@ -587,14 +668,15 @@ func test_construction_completion_training_buttons_queue_progress_and_population
 
 	# Queue a Spearman behind it; queue text lists the follow-up.
 	assert_true(hud.press_train_button(&"unit.spearman"))
-	_assert_resources(world, 10, 80, 65, "after queuing Spearman")
+	_assert_resources(world, 100, 100, 85, "after queuing Spearman")
 	match_scene.refresh_hud()
 	assert_eq(hud.get_queue_text(), "Militia 0%  ×2")
 
 	# Progress ticks from authoritative world state into the HUD.
-	world.call("advance", 5.0)
+	var militia_time: float = float(world.call("get_unit_definition", &"unit.militia").get("train_time_seconds"))
+	world.call("advance", militia_time * 0.5)
 	var progress: float = float(world.call("get_production_progress", int(site.get("entity_id"))))
-	assert_almost_eq(progress, 0.5, 0.05, "10s Militia is half done after 5s")
+	assert_almost_eq(progress, 0.5, 0.05, "Militia is half done after half its train time")
 	match_scene.refresh_hud()
 	assert_true(hud.get_queue_text().begins_with("Militia 50%"), "queue text shows progress")
 	assert_almost_eq(hud.get_progress_value(), progress, 0.05, "HUD progress bar mirrors world progress")
@@ -606,9 +688,9 @@ func test_construction_completion_training_buttons_queue_progress_and_population
 		35.0
 	)
 	assert_true(train_time > 0.0, "queued units should finish training")
-	assert_eq(world.call("get_units", PLAYER).size(), 5, "two new units spawned (3 starting + 2 trained)")
+	assert_eq(world.call("get_units", PLAYER).size(), 6, "two new units spawned (4 starting incl. hero + 2 trained)")
 	match_scene.refresh_hud()
-	assert_eq(hud.get_population_text(), "Population 5 / 15")
+	assert_eq(hud.get_population_text(), "Population 5 / 20")
 	assert_eq(hud.get_queue_text(), "Queue empty")
 	assert_almost_eq(hud.get_progress_value(), 0.0, 0.001)
 	assert_eq(hud.get_feedback_text(), "Spearman trained.")
@@ -633,12 +715,12 @@ func test_result_overlay_blocks_input_and_enter_restarts_skirmish() -> void:
 	assert_true(hud.press_build_button(&"building.barracks"))
 	assert_true(match_scene.get_build_placer().is_active())
 
-	# Destroy the enemy Campfire through authoritative health state -> VICTORY.
-	var enemy_camp: Variant = _campfire(world, ENEMY)
+	# Destroy the enemy Town Center through authoritative health state -> VICTORY.
+	var enemy_camp: Variant = _town_center(world, ENEMY)
 	assert_not_null(enemy_camp)
 	enemy_camp.call("get_state").call("apply_damage", 100000.0)
 	await get_scene_tree().process_frame
-	assert_true(match_scene.is_match_over(), "match must end when enemy Campfire falls")
+	assert_true(match_scene.is_match_over(), "match must end when enemy Town Center falls")
 	assert_eq(match_scene.get_winner_player_id(), PLAYER)
 	assert_true(bool(world.call("is_match_over")))
 	assert_eq(int(world.call("get_winner_player_id")), PLAYER)
@@ -650,7 +732,7 @@ func test_result_overlay_blocks_input_and_enter_restarts_skirmish() -> void:
 	var prompt: Label = hud.get_node_or_null(^"%ResultPromptLabel") as Label
 	assert_not_null(prompt)
 	if prompt != null:
-		assert_eq(prompt.text, "Press Enter to skirmish again")
+		assert_eq(prompt.text, MatchResultModel.RESULT_PROMPT_TEXT)
 	var overlay: Control = hud.get_result_overlay()
 	assert_not_null(overlay)
 	if overlay != null:
@@ -712,10 +794,10 @@ func test_result_overlay_blocks_input_and_enter_restarts_skirmish() -> void:
 
 
 func test_defeat_and_draw_flow_into_result_overlay_titles() -> void:
-	# Defeat: the player's own Campfire falls.
+	# Defeat: the player's own Town Center falls.
 	var defeat_match: SkirmishMatch = await _spawn_match()
 	var defeat_world: Variant = defeat_match.get_world()
-	var own_camp: Variant = _campfire(defeat_world, PLAYER)
+	var own_camp: Variant = _town_center(defeat_world, PLAYER)
 	own_camp.call("get_state").call("apply_damage", 100000.0)
 	await get_scene_tree().process_frame
 	assert_true(defeat_match.is_match_over())
@@ -737,7 +819,10 @@ func test_defeat_and_draw_flow_into_result_overlay_titles() -> void:
 	assert_eq(draw_match.get_winner_player_id(), 0)
 	assert_true(draw_match.get_hud().is_result_visible())
 	assert_eq(draw_match.get_hud().get_result_title(), "DRAW")
-	assert_eq(draw_match.get_hud().get_result_message(), SkirmishHudFormat.get_result_message(0, PLAYER))
+	assert_eq(
+		draw_match.get_hud().get_result_message(),
+		MatchResultModel.message_for(MatchResultModel.OUTCOME_DRAW, &"default", "Test Valley")
+	)
 
 
 func test_hud_format_helpers_for_costs_status_queue_and_results() -> void:
@@ -770,9 +855,9 @@ func test_hud_format_helpers_for_costs_status_queue_and_results() -> void:
 	assert_eq(SkirmishHudFormat.get_result_title(1, 1), "VICTORY")
 	assert_eq(SkirmishHudFormat.get_result_title(2, 1), "DEFEAT")
 	assert_eq(SkirmishHudFormat.get_result_title(0, 1), "DRAW")
-	assert_true(SkirmishHudFormat.get_result_message(1, 1).contains("enemy Campfire"))
-	assert_true(SkirmishHudFormat.get_result_message(2, 1).contains("Your Campfire"))
-	assert_true(SkirmishHudFormat.get_result_message(0, 1).contains("Both camps"))
+	assert_true(SkirmishHudFormat.get_result_message(1, 1).contains("enemy Town Center"))
+	assert_true(SkirmishHudFormat.get_result_message(2, 1).contains("Your Town Center"))
+	assert_true(SkirmishHudFormat.get_result_message(0, 1).contains("Both settlements"))
 	assert_eq(SkirmishHudFormat.RESULT_PROMPT_TEXT, "Press Enter to skirmish again")
 
 	assert_eq(SkirmishHudFormat.format_worker_status(&"idle", &"", 0), "Idle")
@@ -828,10 +913,11 @@ func test_build_bar_buttons_emit_intents_and_hud_cards_block_world_clicks() -> v
 	assert_eq(requested.size(), 0, "no build intent is emitted while hidden")
 	assert_false(match_scene.get_build_placer().is_active(), "placement never starts without a selected Worker")
 	assert_false(hud._is_point_over_visible_card(Vector2(800.0, 400.0)), "open battlefield is not a HUD card")
-	var title_card: Control = hud.get_node_or_null(^"Root/TitleCard") as Control
-	assert_not_null(title_card)
-	if title_card != null:
-		assert_true(hud._is_point_over_visible_card(title_card.get_global_rect().get_center()), "TitleCard blocks world clicks")
+	assert_null(hud.find_child("TitleCard", true, false), "legacy TitleCard is removed")
+	var strip: Control = hud.get_match_strip()
+	assert_not_null(strip, "objective MatchStrip exists")
+	if strip != null:
+		assert_true(hud._is_point_over_visible_card(strip.get_global_rect().get_center()), "MatchStrip blocks world clicks")
 	# Bottom-right buttons are removed: the old slot corner is clean world space.
 	for removed_name: String in ["CombatLogButton", "HelpToggleTile", "HudToggleTile"]:
 		assert_null(hud.find_child(removed_name, true, false), "bottom-right button %s is removed" % removed_name)
@@ -883,7 +969,8 @@ func test_build_bar_buttons_emit_intents_and_hud_cards_block_world_clicks() -> v
 func _visible_hud_cards(hud: SkirmishHud) -> Array:
 	var cards: Array = []
 	for card_name: String in [
-		"TitleCard", "ResourceBar", "CommandMenu", "Minimap", "FeedbackToast",
+		"MatchStrip", "TopRightBar", "ResourceColumn", "IdleWorkersButton",
+		"CommandMenu", "Minimap", "FeedbackToast",
 	]:
 		var card: Control = hud.get_node_or_null("Root/%s" % card_name) as Control
 		if card != null and card.is_visible_in_tree():
@@ -1002,7 +1089,7 @@ func test_worker_specialize_buttons_specialize_worker_and_show_effective_rates()
 			assert_eq(StringName(str(button.get_meta(&"specialization_id", &""))), spec_id)
 			assert_false(button.tooltip_text.is_empty(), "specialize tooltip carries the description")
 			assert_true(button.tooltip_text.contains("Cost:"), "specialize tooltip carries the fee")
-	assert_true(hud.get_drill_buttons().is_empty(), "Campfire only trains Workers, so no drill options exist yet")
+	assert_true(hud.get_drill_buttons().is_empty(), "Town Center only trains Workers, so no drill options exist yet")
 	assert_true(hud._is_point_over_visible_card(menu.get_global_rect().get_center()), "CommandMenu blocks world clicks")
 	assert_false(hud.get_selection_text().contains("1.28/s"), "generic Worker does not list specialization rates")
 	_assert_hud_layout_clean(hud, "generic worker")
@@ -1043,15 +1130,15 @@ func test_worker_specialize_buttons_specialize_worker_and_show_effective_rates()
 	assert_almost_eq(float(worker_b.call("get_effective_gather_rate", &"wood")), 0.64, 0.001)
 	assert_true(hud.get_specialize_buttons().is_empty())
 
-	# Train a fresh Worker at the Campfire to cover the Builder specialization.
-	var camp: Variant = _campfire(world, PLAYER)
+	# Train a fresh Worker at the Town Center to cover the Builder specialization.
+	var camp: Variant = _town_center(world, PLAYER)
 	controller.handle_select(controller.get_entity_screen_point(camp))
 	match_scene.refresh_hud()
 	await get_scene_tree().process_frame
 	assert_true(hud.is_train_panel_visible())
 	assert_true(hud.press_train_button(&"unit.worker"))
-	# Farmer (5/5/15) + Miner (5/15/10) + Worker (50 wood) from 200/100/100.
-	_assert_resources(world, 140, 80, 75, "after training Worker")
+	# Farmer (5/5/15) + Miner (5/15/10) + Aurelith Worker (15 wood, 35 food) from 200/100/100.
+	_assert_resources(world, 175, 80, 75, "after training Worker")
 	var train_time: float = _advance_until(
 		world,
 		func() -> bool: return (world.call("get_production_queue", int(camp.get("entity_id"))) as Array).is_empty(),
@@ -1065,11 +1152,11 @@ func test_worker_specialize_buttons_specialize_worker_and_show_effective_rates()
 		var unit_id: int = int(unit.get("entity_id"))
 		if unit_id != worker_a_id and unit_id != worker_b_id:
 			worker_c = unit
-	assert_not_null(worker_c, "new generic Worker spawned at the Campfire")
+	assert_not_null(worker_c, "new generic Worker spawned at the Town Center")
 	if worker_c == null:
 		return
 	match_scene.refresh_hud()
-	assert_eq(hud.get_population_text(), "Population 4 / 10")
+	assert_eq(hud.get_population_text(), "Population 4 / 15")
 	controller.handle_select(controller.get_entity_screen_point(worker_c))
 	match_scene.refresh_hud()
 	await get_scene_tree().process_frame
@@ -1098,7 +1185,7 @@ func test_worker_drill_buttons_consume_worker_mark_queue_and_complete() -> void:
 	if site == null:
 		return
 	var building_entity_id: int = int(site.get("entity_id"))
-	_assert_resources(world, 100, 80, 100, "after drill Barracks placement")
+	_assert_resources(world, 120, 100, 100, "after drill Barracks placement")
 
 	# Worker selected + constructed Barracks -> Worker page carries drill tiles.
 	match_scene.refresh_hud()
@@ -1167,17 +1254,27 @@ func test_worker_drill_buttons_consume_worker_mark_queue_and_complete() -> void:
 	assert_false(hud.press_drill_button(building_entity_id, &"unit.man_at_arms"), "dimmed age-locked drill ignores click")
 	assert_eq(
 		hud.get_drill_button_text(building_entity_id, &"unit.swordsman"),
-		"Drill Swordsman · Barracks (36 wood, 12 gold)"
+		_drill_button_text(world, &"unit.swordsman", "Barracks")
 	)
 	assert_eq(
 		hud.get_drill_button_text(building_entity_id, &"unit.man_at_arms"),
-		"Drill Man-at-Arms · Barracks (45 wood, 27 gold)"
+		_drill_button_text(world, &"unit.man_at_arms", "Barracks")
 	)
-	assert_true(hud.get_drill_button_text(building_entity_id, &"unit.militia").contains("24 wood, 6 gold"))
+	assert_eq(
+		hud.get_drill_button_text(building_entity_id, &"unit.militia"),
+		_drill_button_text(world, &"unit.militia", "Barracks")
+	)
 
 	# Click Drill Swordsman: discounted cost, Worker consumed, queue marked as drill.
+	var swordsman_drill_cost: Dictionary = world.call("get_drill_cost", &"unit.swordsman") as Dictionary
 	assert_true(hud.press_drill_button(building_entity_id, &"unit.swordsman"))
-	_assert_resources(world, 64, 80, 88, "after Drill Swordsman")
+	_assert_resources(
+		world,
+		120 - int(swordsman_drill_cost.get(&"wood", 0)),
+		100 - int(swordsman_drill_cost.get(&"stone", 0)),
+		100 - int(swordsman_drill_cost.get(&"gold", 0)),
+		"after Drill Swordsman"
+	)
 	assert_eq(hud.get_feedback_text(), "Worker entered Barracks for drill: Swordsman.")
 	assert_false(hud.is_feedback_error())
 	await get_scene_tree().process_frame
@@ -1201,26 +1298,23 @@ func test_worker_drill_buttons_consume_worker_mark_queue_and_complete() -> void:
 	assert_true(hud.is_train_panel_visible(), "building selection opens the Train page")
 	var train_ids: Array[StringName] = hud.get_train_button_ids()
 	assert_eq(train_ids.size(), expected_train_count, "Barracks exposes every direct-train tile")
-	var expected_texts: Dictionary = {
-		&"unit.militia": "Train Militia (40 wood, 10 gold)",
-		&"unit.swordsman": "Train Swordsman (60 wood, 20 gold)",
-		&"unit.spearman": "Train Spearman (50 wood, 25 gold)",
-		&"unit.man_at_arms": "Train Man-at-Arms (75 wood, 45 gold)",
-		&"unit.halberdier": "Train Halberdier (60 wood, 35 gold)",
-		&"unit.berserker": "Train Berserker (55 wood, 30 gold)",
-		&"unit.pikeman": "Train Pikeman (55 wood, 25 gold)",
-		&"unit.axeman": "Train Axeman (45 wood, 15 gold, 5 food)",
-	}
-	for unit_id: StringName in expected_texts.keys():
-		assert_true(train_ids.has(unit_id), "Train tiles missing %s" % unit_id)
-		assert_eq(hud.get_train_button_text(unit_id), expected_texts[unit_id], "full-cost label for %s" % unit_id)
+	for required_id: StringName in barracks_train_ids:
+		assert_true(train_ids.has(required_id), "Train tiles missing %s" % required_id)
+		assert_eq(hud.get_train_button_text(required_id), _train_button_text(world, required_id), "full-cost label for %s" % required_id)
 	assert_eq(hud.get_queue_text(), "Swordsman drill 0%", "queue marks drill entries")
 	assert_almost_eq(hud.get_progress_value(), 0.0, 0.001)
 	_assert_hud_layout_clean(hud, "building train panel all units")
 
 	# Direct training still works next to the drill entry (full cost).
+	var spearman_cost: Dictionary = _unit_cost(world, &"unit.spearman")
 	assert_true(hud.press_train_button(&"unit.spearman"))
-	_assert_resources(world, 14, 80, 63, "after direct Spearman queue")
+	_assert_resources(
+		world,
+		120 - int(swordsman_drill_cost.get(&"wood", 0)) - int(spearman_cost.get(&"wood", 0)),
+		100 - int(swordsman_drill_cost.get(&"stone", 0)) - int(spearman_cost.get(&"stone", 0)),
+		100 - int(swordsman_drill_cost.get(&"gold", 0)) - int(spearman_cost.get(&"gold", 0)),
+		"after direct Spearman queue"
+	)
 	var mixed: Array = world.call("get_production_queue_entries", building_entity_id)
 	assert_eq(mixed.size(), 2)
 	assert_true(bool((mixed[0] as Dictionary).get("is_drill", false)))
@@ -1228,9 +1322,10 @@ func test_worker_drill_buttons_consume_worker_mark_queue_and_complete() -> void:
 	match_scene.refresh_hud()
 	assert_eq(hud.get_queue_text(), "Swordsman drill 0%  ×2")
 
-	# Drill finishes in 0.7 x 16s = 11.2s, not the full 16s train time.
+	# Drill finishes in 0.7 x train time, not the full direct train time.
 	var drill_time: float = float(world.call("get_drill_time", &"unit.swordsman"))
-	assert_almost_eq(drill_time, 11.2, 0.001, "Swordsman drill time is 70% of 16s")
+	var swordsman_train_time: float = float(world.call("get_unit_definition", &"unit.swordsman").get("train_time_seconds"))
+	assert_almost_eq(drill_time, swordsman_train_time * 0.7, 0.001, "Swordsman drill time is 70% of train time")
 	world.call("advance", drill_time * 0.5)
 	match_scene.refresh_hud()
 	assert_true(hud.get_queue_text().begins_with("Swordsman drill 50%"), "drill progress in queue text")
@@ -1250,9 +1345,9 @@ func test_worker_drill_buttons_consume_worker_mark_queue_and_complete() -> void:
 	var display_names: Array[String] = []
 	for unit: Variant in world.call("get_units", PLAYER):
 		display_names.append(str(unit.call("get_display_name")))
-	assert_eq(display_names.size(), 3, "Worker + Militia + drilled Swordsman")
+	assert_eq(display_names.size(), 4, "Worker + Militia + hero + drilled Swordsman")
 	assert_true(display_names.has("Swordsman"), "drilled Swordsman spawned")
-	assert_eq(hud.get_population_text(), "Population 3 / 15")
+	assert_eq(hud.get_population_text(), "Population 3 / 20")
 	assert_true(hud.get_queue_text().begins_with("Spearman"), "direct training continues after drill")
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
@@ -1274,7 +1369,7 @@ func test_worker_panel_scrolls_multiple_buildings_and_specialized_workers_stay_d
 		return
 	var barracks_id: int = int(barracks.get("entity_id"))
 
-	# Build an Archery Range with the remaining resources (90 wood, 30 stone).
+	# Build an Archery Range with the remaining resources.
 	controller.handle_select(controller.get_entity_screen_point(worker_a))
 	match_scene.refresh_hud()
 	await get_scene_tree().process_frame
@@ -1291,7 +1386,17 @@ func test_worker_panel_scrolls_multiple_buildings_and_specialized_workers_stay_d
 		world, func() -> bool: return bool(archery.call("is_constructed")), 45.0
 	)
 	assert_true(second_build_time > 0.0, "Archery Range should finish construction")
-	_assert_resources(world, 10, 50, 100, "build/drill balance check")
+	var barracks_cost: Dictionary = _building_cost(world, &"building.barracks")
+	var archery_cost: Dictionary = _building_cost(world, &"building.archery_range")
+	var after_two_builds := {
+		&"wood": 200 - int(barracks_cost.get(&"wood", 0)) - int(archery_cost.get(&"wood", 0)),
+		&"stone": 100 - int(barracks_cost.get(&"stone", 0)) - int(archery_cost.get(&"stone", 0)),
+		&"gold": 100 - int(barracks_cost.get(&"gold", 0)) - int(archery_cost.get(&"gold", 0)),
+	}
+	_assert_resources(
+		world, int(after_two_builds[&"wood"]), int(after_two_builds[&"stone"]), int(after_two_builds[&"gold"]),
+		"build/drill balance check"
+	)
 
 	# Generic Worker pages through Barracks + Archery Range drill tiles (no scrolling).
 	var expected_drill_total: int = (
@@ -1329,7 +1434,7 @@ func test_worker_panel_scrolls_multiple_buildings_and_specialized_workers_stay_d
 		menu.turn_page(-menu.get_page())
 	assert_eq(
 		hud.get_drill_button_text(archery_id, &"unit.archer"),
-		"Drill Archer · Archery Range (21 wood, 15 gold)"
+		_drill_button_text(world, &"unit.archer", "Archery Range")
 	)
 	assert_greater(float(_page_of_tile(menu, "drill:%d:unit.swordsman" % barracks_id)), -1.0, "Barracks drill tiles remain")
 	var minimap_rect: Rect2 = hud.get_minimap().get_global_rect()
@@ -1337,7 +1442,7 @@ func test_worker_panel_scrolls_multiple_buildings_and_specialized_workers_stay_d
 	_assert_hud_layout_clean(hud, "worker page with many drill options")
 
 	# Specializing hides Specialize tiles but keeps Drill tiles (specialized can be drilled).
-	# Farmer costs 5 wood + 5 stone + 15 gold (leaves 5 / 45 / 85).
+	# Farmer costs 5 wood + 5 stone + 15 gold.
 	menu.turn_page(-menu.get_page())
 	assert_true(hud.press_specialize_button(&"worker.farmer"))
 	assert_eq(hud.get_selection_title(), "Farmer", "specializing updates the selection title")
@@ -1354,6 +1459,26 @@ func test_worker_panel_scrolls_multiple_buildings_and_specialized_workers_stay_d
 	assert_eq(drill_after, expected_drill_total, "Drill remains available for a specialized Worker")
 	_assert_hud_layout_clean(hud, "specialized worker drill-only panel")
 
+	# Drain gold/food with two direct Militia so the Militia drill becomes unaffordable.
+	var farmer_cost: Dictionary = world.call("get_worker_specialization_cost", &"worker.farmer") as Dictionary if world.has_method("get_worker_specialization_cost") else {}
+	if farmer_cost.is_empty():
+		farmer_cost = {&"wood": 5, &"stone": 5, &"gold": 15}
+	var after_farmer := {
+		&"wood": int(after_two_builds[&"wood"]) - int(farmer_cost.get(&"wood", 0)),
+		&"stone": int(after_two_builds[&"stone"]) - int(farmer_cost.get(&"stone", 0)),
+		&"gold": int(after_two_builds[&"gold"]) - int(farmer_cost.get(&"gold", 0)),
+	}
+	for _index: int in range(2):
+		var train_result: Dictionary = world.call("request_train", PLAYER, barracks_id, &"unit.militia") as Dictionary
+		assert_true(bool(train_result.get("ok", false)), "direct Militia queue for affordability drain")
+	match_scene.refresh_hud()
+	await get_scene_tree().process_frame
+	await get_scene_tree().process_frame
+	var militia_cost: Dictionary = _unit_cost(world, &"unit.militia")
+	after_farmer[&"gold"] = int(after_farmer[&"gold"]) - 2 * int(militia_cost.get(&"gold", 0))
+	var militia_drill_cost: Dictionary = world.call("get_drill_cost", &"unit.militia") as Dictionary
+	var expected_missing_food: int = int(militia_drill_cost.get(&"food", 0)) - (100 - 2 * int(militia_cost.get(&"food", 0)))
+	assert_greater(float(expected_missing_food), 0.0, "fixture leaves the Militia drill short on food")
 	# Unaffordable drill is dimmed/disabled: clicks emit nothing and cost nothing.
 	var entries_before: Array = world.call("get_production_queue_entries", barracks_id)
 	var militia_tile_id: String = "drill:%d:unit.militia" % barracks_id
@@ -1367,7 +1492,10 @@ func test_worker_panel_scrolls_multiple_buildings_and_specialized_workers_stay_d
 			assert_true(militia_button.disabled, "unaffordable drill tile is non-clickable")
 			assert_true(militia_button.modulate.r < 0.9, "unaffordable drill tile is dimmed (%s)" % militia_button.modulate)
 			assert_true((militia_button.get_node(^"LockIcon") as TextureRect).visible, "dimmed drill tile shows a lock cue")
-			assert_true(militia_button.tooltip_text.contains("Need 19 wood"), "tooltip carries the short resource reason (%s)" % militia_button.tooltip_text)
+			assert_true(
+				militia_button.tooltip_text.contains("Need %d food" % expected_missing_food),
+				"tooltip carries the short resource reason (%s)" % militia_button.tooltip_text
+			)
 		menu.turn_page(-menu.get_page())
 	var feedback_before: String = hud.get_feedback_text()
 	assert_false(hud.press_drill_button(barracks_id, &"unit.militia"), "dimmed drill tile ignores presses")
@@ -1376,7 +1504,10 @@ func test_worker_panel_scrolls_multiple_buildings_and_specialized_workers_stay_d
 	assert_true(match_scene.get_selection().get_primary() == worker_b, "Worker stays selected after ignored click")
 	assert_true(hud.is_command_menu_visible(), "CommandMenu stays open after ignored click")
 	assert_eq(menu.get_active_tab(), &"worker", "Worker page stays open after ignored click")
-	_assert_resources(world, 5, 45, 85, "build/drill balance check")
+	_assert_resources(
+		world, int(after_farmer[&"wood"]), int(after_farmer[&"stone"]), int(after_farmer[&"gold"]),
+		"build/drill balance check"
+	)
 	assert_eq((world.call("get_production_queue_entries", barracks_id) as Array).size(), entries_before.size())
 
 
@@ -1401,8 +1532,15 @@ func test_building_train_panel_directly_trains_new_roster_unit_at_full_cost() ->
 	_assert_hud_layout_clean(hud, "building train panel with new roster")
 
 	# Spearman is unlocked in the starting Outpost age (Man-at-Arms needs the Castle age).
+	var spearman_cost: Dictionary = _unit_cost(world, &"unit.spearman")
 	assert_true(hud.press_train_button(&"unit.spearman"))
-	_assert_resources(world, 50, 80, 75, "full 50 wood / 25 gold cost")
+	_assert_resources(
+		world,
+		200 - int(_building_cost(world, &"building.barracks").get(&"wood", 0)) - int(spearman_cost.get(&"wood", 0)),
+		100 - int(_building_cost(world, &"building.barracks").get(&"stone", 0)) - int(spearman_cost.get(&"stone", 0)),
+		100 - int(_building_cost(world, &"building.barracks").get(&"gold", 0)) - int(spearman_cost.get(&"gold", 0)),
+		"full Spearman definition cost"
+	)
 	var entries: Array = world.call("get_production_queue_entries", int(site.get("entity_id")))
 	assert_eq(entries.size(), 1)
 	assert_eq(StringName(str((entries[0] as Dictionary).get("unit_id", &""))), &"unit.spearman")
@@ -1421,12 +1559,12 @@ func test_building_train_panel_directly_trains_new_roster_unit_at_full_cost() ->
 	assert_true(train_time > 0.0, "Spearman should finish direct training")
 	match_scene.refresh_hud()
 	assert_eq(hud.get_feedback_text(), "Spearman trained.")
-	assert_eq(world.call("get_units", PLAYER).size(), 4, "two Workers + Militia + Spearman")
+	assert_eq(world.call("get_units", PLAYER).size(), 5, "two Workers + Militia + hero + Spearman")
 	var display_names: Array[String] = []
 	for unit: Variant in world.call("get_units", PLAYER):
 		display_names.append(str(unit.call("get_display_name")))
 	assert_true(display_names.has("Spearman"), "Spearman spawned from direct training")
-	assert_eq(hud.get_population_text(), "Population 4 / 15", "Spearman costs 1 population")
+	assert_eq(hud.get_population_text(), "Population 4 / 20", "Spearman costs 1 population")
 	assert_eq(hud.get_queue_text(), "Queue empty")
 	assert_almost_eq(hud.get_progress_value(), 0.0, 0.001)
 
@@ -1442,10 +1580,10 @@ func _bounding_rect(points: Array[Vector2]) -> Rect2:
 	return Rect2(top_left, bottom_right - top_left)
 
 
-## Grid tiles are 72x80 paged tiles with a dedicated render slot (cached 3D
-## building thumbnail or 2D icon fallback) and a visible name row beneath it.
-## Standalone square controls outside the grid (e.g. the HUD toggle slot) keep
-## the legacy 48 px Button.icon layout.
+## Grid tiles follow SkirmishCommandMenuTiles: 76-80 px wide x 84 px tall with
+## a dedicated render slot (cached 3D building thumbnail or 2D icon fallback)
+## and a visible name row beneath it. Standalone square controls outside the
+## grid (e.g. the HUD toggle slot) keep the legacy 48 px Button.icon layout.
 func _assert_square_icon_tile(button: Button, label: String) -> void:
 	assert_not_null(button, "%s tile exists" % label)
 	if button == null:
@@ -1453,8 +1591,14 @@ func _assert_square_icon_tile(button: Button, label: String) -> void:
 	var render: TextureRect = button.get_node_or_null(^"TileRender") as TextureRect
 	if render != null:
 		var tile_rect: Rect2 = button.get_global_rect()
-		assert_almost_eq(button.custom_minimum_size.x, 72.0, 0.5, "%s tile is 72 px wide" % label)
-		assert_almost_eq(button.custom_minimum_size.y, 80.0, 0.5, "%s tile is 72x80 with a name row" % label)
+		var min_width: float = SkirmishCommandMenuTiles.MIN_TILE_WIDTH
+		var max_width: float = SkirmishCommandMenuTiles.MAX_TILE_WIDTH
+		var height: float = SkirmishCommandMenuTiles.TILE_HEIGHT
+		assert_true(
+			button.custom_minimum_size.x >= min_width - 0.5 and button.custom_minimum_size.x <= max_width + 0.5,
+			"%s tile width %.1f is inside %.0f-%.0f" % [label, button.custom_minimum_size.x, min_width, max_width]
+		)
+		assert_almost_eq(button.custom_minimum_size.y, height, 0.5, "%s tile height is %.0f" % [label, height])
 		assert_true(render.expand_mode == TextureRect.EXPAND_IGNORE_SIZE, "%s tile expands its render slot" % label)
 		assert_true(render.mouse_filter == Control.MOUSE_FILTER_IGNORE, "%s render slot ignores mouse" % label)
 		assert_not_null(render.texture, "%s tile has a render texture" % label)
@@ -1499,19 +1643,19 @@ func test_square_icon_tiles_for_build_train_worker_and_focus() -> void:
 		assert_not_null(texture, "resource icon getter works for %s" % res_key)
 		if texture != null:
 			assert_eq(texture.get_size(), Vector2(48.0, 48.0), "resource icon is 48x48")
-	for node_name: String in ["WoodIcon", "StoneIcon", "GoldIcon", "FoodIcon", "PopulationIcon"]:
-		var icon_rect: TextureRect = hud.get_node("%" + node_name) as TextureRect
-		assert_not_null(icon_rect, "%s exists" % node_name)
+	for kind: StringName in [&"wood", &"stone", &"gold", &"food", &"population"]:
+		var icon_rect: TextureRect = _column_icon(hud, kind)
+		assert_not_null(icon_rect, "%s column icon exists" % String(kind))
 		if icon_rect != null:
-			assert_not_null(icon_rect.texture, "%s textured" % node_name)
-			assert_eq(icon_rect.custom_minimum_size.x, icon_rect.custom_minimum_size.y, "%s is square" % node_name)
+			assert_not_null(icon_rect.texture, "%s column icon textured" % String(kind))
+			assert_eq(icon_rect.custom_minimum_size.x, icon_rect.custom_minimum_size.y, "%s column icon is square" % String(kind))
 	var res_icons: Dictionary = hud.get_resource_icons()
 	for key: StringName in [&"wood", &"stone", &"gold", &"food", &"population"]:
 		assert_not_null(res_icons.get(key) as Texture2D, "resource bar icon for %s" % key)
 	assert_eq(hud.get_resource_text(), "Wood 200    Stone 100    Gold 100    Food 100")
 	assert_eq(hud.get_food_value(), 100, "Food pool starts populated in the resource bar")
-	assert_eq((hud.get_node(^"%FoodLabel") as Label).text, "Food 100")
-	assert_eq(hud.get_population_text(), "Population 3 / 10")
+	assert_eq(hud.get_column_value_text(&"food"), "100", "food column value starts populated")
+	assert_eq(hud.get_population_text(), "Population 3 / 15")
 
 	# Worker context -> Build page by default: every buildable is a square icon tile.
 	controller.handle_select(controller.get_entity_screen_point(worker))
@@ -1545,9 +1689,9 @@ func test_square_icon_tiles_for_build_train_worker_and_focus() -> void:
 	assert_eq(seen_build_tiles, expected_build_ids.size(), "paging exposes every build tile")
 	assert_true(hud.get_build_hint_text().contains("Worker"), "build status strip mentions Workers")
 	assert_true(hud.get_build_button_text(&"building.barracks").contains("Barracks"))
-	assert_true(hud.get_build_button_text(&"building.barracks").contains("100w 20s"))
+	assert_true(hud.get_build_button_text(&"building.barracks").contains(SkirmishHudFormat.format_compact_cost(_building_cost(world, &"building.barracks"))))
 	assert_true(hud.get_build_button_text(&"building.campfire").contains("Campfire"))
-	assert_true(hud.get_build_button_text(&"building.campfire").contains("150w"))
+	assert_true(hud.get_build_button_text(&"building.campfire").contains(SkirmishHudFormat.format_compact_cost(_building_cost(world, &"building.campfire"))))
 	assert_true(hud.get_build_button_text(&"building.wooden_wall").contains("Wooden Wall"))
 
 	# Focus button lives in the compact CommandMenu header (icon-only, documented).
@@ -1584,11 +1728,11 @@ func test_square_icon_tiles_for_build_train_worker_and_focus() -> void:
 			assert_true(button.tooltip_text.contains("Cost:"), "train tooltip carries cost (%s)" % button.tooltip_text)
 			assert_not_null(button.get_node_or_null(^"CostStrip"), "train tile shows compact cost badges")
 			assert_not_null(button.get_node_or_null(^"LockIcon"), "train tile carries a lock cue slot")
-	assert_eq(hud.get_train_button_text(&"unit.militia"), "Train Militia (40 wood, 10 gold)")
-	assert_eq(hud.get_train_button_text(&"unit.swordsman"), "Train Swordsman (60 wood, 20 gold)")
-	assert_eq(hud.get_train_button_text(&"unit.man_at_arms"), "Train Man-at-Arms (75 wood, 45 gold)")
-	assert_eq(hud.get_train_button_text(&"unit.halberdier"), "Train Halberdier (60 wood, 35 gold)")
-	assert_eq(hud.get_train_button_text(&"unit.berserker"), "Train Berserker (55 wood, 30 gold)")
+	assert_eq(hud.get_train_button_text(&"unit.militia"), _train_button_text(world, &"unit.militia"))
+	assert_eq(hud.get_train_button_text(&"unit.swordsman"), _train_button_text(world, &"unit.swordsman"))
+	assert_eq(hud.get_train_button_text(&"unit.man_at_arms"), _train_button_text(world, &"unit.man_at_arms"))
+	assert_eq(hud.get_train_button_text(&"unit.halberdier"), _train_button_text(world, &"unit.halberdier"))
+	assert_eq(hud.get_train_button_text(&"unit.berserker"), _train_button_text(world, &"unit.berserker"))
 	var first: Button = hud.get_train_button(train_ids[0])
 	var second: Button = hud.get_train_button(train_ids[1])
 	assert_almost_eq(first.get_global_rect().position.y, second.get_global_rect().position.y, 0.5, "train row 1 aligned")
@@ -1625,7 +1769,7 @@ func test_square_icon_tiles_for_build_train_worker_and_focus() -> void:
 		assert_true(button.tooltip_text.contains("Drill at Barracks"), "drill tooltip names the host building")
 	var barracks_id: int = int(barracks.get("entity_id"))
 	_assert_square_icon_tile(hud.get_drill_button(barracks_id, &"unit.swordsman"), "drill swordsman")
-	assert_eq(hud.get_drill_button_text(barracks_id, &"unit.swordsman"), "Drill Swordsman · Barracks (36 wood, 12 gold)")
+	assert_eq(hud.get_drill_button_text(barracks_id, &"unit.swordsman"), _drill_button_text(world, &"unit.swordsman", "Barracks"))
 
 
 func test_box_select_multi_select_card_orders_and_enemy_ignored() -> void:
@@ -1737,8 +1881,7 @@ func test_box_select_multi_select_card_orders_and_enemy_ignored() -> void:
 	var militia_chip: Button = menu.get_tile_button("multi:0")
 	assert_not_null(militia_chip, "militia summary tile exists")
 	if militia_chip != null:
-		assert_almost_eq(militia_chip.size.x, 72.0, 0.5, "summary tile is 72 px wide")
-		assert_almost_eq(militia_chip.size.y, 80.0, 0.5, "summary tile is 72x80 with a name row")
+		_assert_tile_dimensions(militia_chip, "summary tile")
 		var militia_render: TextureRect = militia_chip.get_node_or_null(^"TileRender") as TextureRect
 		assert_true(militia_render != null, "summary tile has a render slot")
 		if militia_render != null:
@@ -1835,7 +1978,12 @@ func test_box_select_multi_select_card_orders_and_enemy_ignored() -> void:
 	controller.handle_stop()
 
 	# Enemy units are ignored by box selection (focus their camp so the whole
-	# enemy force is on screen regardless of map layout tweaks).
+	# enemy force is on screen regardless of map layout tweaks). Clear the
+	# selection first so the docked CommandMenu does not cover the enemy box;
+	# the Shift/box checks below reselect an own Worker as needed.
+	selection.clear()
+	match_scene.refresh_hud()
+	await get_scene_tree().process_frame
 	match_scene.get_camera_rig().zoom_by(10.0)
 	var enemy_units: Array = world.call("get_units", ENEMY)
 	var enemy_center := Vector3.ZERO
@@ -2193,9 +2341,9 @@ func test_full_hud_layout_1600x900_with_minimap_and_all_panels() -> void:
 	assert_eq(hud.find_children("*", "SkirmishCommandMenu", true, false).size(), 1, "exactly one integrated CommandMenu")
 	assert_false(hud.is_command_menu_visible(), "no selection keeps the CommandMenu hidden")
 	assert_false(hud.is_build_bar_visible(), "no build context without a Worker")
-	for node_name: String in ["WoodIcon", "StoneIcon", "GoldIcon", "FoodIcon", "PopulationIcon"]:
-		var icon_rect: TextureRect = hud.get_node("%" + node_name) as TextureRect
-		assert_true(icon_rect.is_visible_in_tree() and icon_rect.size.x > 8.0, "%s visible in resource bar" % node_name)
+	for kind: StringName in [&"wood", &"stone", &"gold", &"food", &"population"]:
+		var icon_rect: TextureRect = _column_icon(hud, kind)
+		assert_true(icon_rect != null and icon_rect.is_visible_in_tree() and icon_rect.size.x > 8.0, "%s column icon visible" % String(kind))
 
 	# Controls help folded into the menu: open with empty selection, paged rows.
 	hud.set_controls_visible(true)
@@ -2267,9 +2415,7 @@ func test_full_hud_layout_1600x900_with_minimap_and_all_panels() -> void:
 			seen_build_tiles += 1
 			if button == null:
 				continue
-			assert_almost_eq(button.size.x, 72.0, 0.5, "build tile %s is 72 px wide" % tile_id)
-			assert_almost_eq(button.size.y, 80.0, 0.5, "build tile %s is 72x80 with a name row" % tile_id)
-			assert_true(button.size.x >= 60.0, "build tile %s is at least 60 px" % tile_id)
+			_assert_tile_dimensions(button, "build tile %s" % tile_id)
 			var build_name: Label = menu.get_tile_name_label(tile_id)
 			assert_true(build_name != null and not build_name.text.strip_edges().is_empty(), "build tile %s shows its name" % tile_id)
 			assert_true(menu_rect.encloses(button.get_global_rect()), "build tile %s inside the docked menu" % tile_id)
@@ -2305,13 +2451,11 @@ func test_full_hud_layout_1600x900_with_minimap_and_all_panels() -> void:
 		menu.turn_page(page_index - menu.get_page())
 		for button: Button in hud.get_specialize_buttons():
 			assert_true(menu_rect.encloses(button.get_global_rect()), "specialize tile inside the menu")
-			assert_almost_eq(button.size.x, 72.0, 0.5, "specialize tile is 72 px wide")
-			assert_almost_eq(button.size.y, 80.0, 0.5, "specialize tile is 72x80")
+			_assert_tile_dimensions(button, "specialize tile")
 			seen_specs += 1
 		for button: Button in hud.get_drill_buttons():
 			assert_true(menu_rect.encloses(button.get_global_rect()), "drill tile inside the menu")
-			assert_almost_eq(button.size.x, 72.0, 0.5, "drill tile is 72 px wide")
-			assert_almost_eq(button.size.y, 80.0, 0.5, "drill tile is 72x80")
+			_assert_tile_dimensions(button, "drill tile")
 			seen_drills += 1
 	menu.turn_page(-menu.get_page())
 	assert_eq(seen_specs, expected_spec_count, "all specialize tiles rendered across Worker pages")
@@ -2341,8 +2485,7 @@ func test_full_hud_layout_1600x900_with_minimap_and_all_panels() -> void:
 			continue
 		var rect: Rect2 = button.get_global_rect()
 		train_rects.append(rect)
-		assert_almost_eq(button.size.x, 72.0, 0.5, "train tile %s is 72 px wide" % unit_id)
-		assert_almost_eq(button.size.y, 80.0, 0.5, "train tile %s is 72x80" % unit_id)
+		_assert_tile_dimensions(button, "train tile %s" % unit_id)
 		assert_true(menu_rect.encloses(rect), "train tile %s inside the menu" % unit_id)
 		assert_true(viewport_rect.encloses(rect), "train tile %s inside viewport" % unit_id)
 	for i: int in range(train_rects.size()):
@@ -2351,7 +2494,7 @@ func test_full_hud_layout_1600x900_with_minimap_and_all_panels() -> void:
 	if train_rects.size() >= 8:
 		assert_almost_eq((train_rects[0] as Rect2).position.y, (train_rects[7] as Rect2).position.y, 0.5, "eight train tiles fill row one")
 		var pitch: float = (train_rects[1] as Rect2).position.x - (train_rects[0] as Rect2).position.x
-		assert_greater(pitch, 72.0, "train tile pitch clears the 72 px tile")
+		assert_greater(pitch, SkirmishCommandMenuTiles.MIN_TILE_WIDTH - 1.0, "train tile pitch clears the minimum tile width")
 		assert_almost_eq((train_rects[7] as Rect2).position.x - (train_rects[0] as Rect2).position.x, 7.0 * pitch, 1.5, "train tiles keep a uniform pitch")
 	# Research tab hosts only Barracks techs inside the same band.
 	hud.select_command_tab(&"research")
@@ -2422,17 +2565,17 @@ func test_hud_contextual_panels_across_selection_states_and_destroyed_building()
 	assert_false(hud.is_train_panel_visible(), "Worker hides Train")
 	_assert_hud_layout_clean(hud, "own worker selected")
 
-	# Own constructed building (Campfire) -> building context: Train + Age, no Build.
-	var camp: Variant = _campfire(world, PLAYER)
+	# Own constructed building (Town Center) -> building context: Train + Age, no Build.
+	var camp: Variant = _town_center(world, PLAYER)
 	controller.handle_select(await _focus_and_pick(match_scene, camp))
 	match_scene.refresh_hud()
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
-	assert_true(selection.get_primary() == camp, "own Campfire selected")
+	assert_true(selection.get_primary() == camp, "own Town Center selected")
 	assert_true(hud.is_selection_panel_visible())
-	assert_eq(menu.get_context(), &"building", "own Campfire uses building context")
-	assert_eq(menu.get_tab_ids(), [&"train", &"age"], "Campfire hosts Train + Age")
-	assert_true(hud.is_train_panel_visible(), "Campfire defaults to the Train page")
+	assert_eq(menu.get_context(), &"building", "own Town Center uses building context")
+	assert_eq(menu.get_tab_ids(), [&"train", &"age", &"hero"], "Town Center hosts Train + Age + Hero")
+	assert_true(hud.is_train_panel_visible(), "Town Center defaults to the Train page")
 	assert_false(hud.is_build_bar_visible(), "building hides the Worker Build page")
 	_assert_hud_layout_clean(hud, "own building selected")
 
@@ -2693,7 +2836,7 @@ func test_match_end_forces_hud_visible_and_restart_restores_default_visible() ->
 	assert_false(match_scene.is_hud_visible(), "HUD hidden before match end")
 	assert_true(hint.visible, "hint visible while hidden before match end")
 
-	var enemy_camp: Variant = _campfire(world, ENEMY)
+	var enemy_camp: Variant = _town_center(world, ENEMY)
 	enemy_camp.call("get_state").call("apply_damage", 100000.0)
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
@@ -2739,14 +2882,14 @@ func test_food_changed_signal_updates_bar_and_food_cost_training_spends_food() -
 	var controller: SkirmishInputController = match_scene.get_input_controller()
 	var worker: Variant = _workers(world)[0]
 	assert_eq(hud.get_food_value(), 100, "starting Food pool")
-	assert_eq((hud.get_node(^"%FoodLabel") as Label).text, "Food 100")
+	assert_eq(hud.get_column_value_text(&"food"), "100", "food column starts at 100")
 
 	# Food income emits food_changed -> HUD updates without touching other pools.
 	world.call("deposit_resource", PLAYER, &"food", 25)
 	assert_eq(hud.get_food_value(), 125, "deposit updates Food through food_changed")
 	assert_eq(hud.get_resource_text(), "Wood 200    Stone 100    Gold 100    Food 125")
-	assert_eq((hud.get_node(^"%FoodLabel") as Label).text, "Food 125")
-	assert_eq((hud.get_node(^"%WoodLabel") as Label).text, "Wood 200", "wood pool untouched by food income")
+	assert_eq(hud.get_column_value_text(&"food"), "125", "food column follows food_changed")
+	assert_eq(hud.get_column_value_text(&"wood"), "200", "wood pool untouched by food income")
 	# Other players' food changes never leak into the local resource bar.
 	world.call("deposit_resource", ENEMY, &"food", 40)
 	assert_eq(hud.get_food_value(), 125, "enemy food income ignored")
@@ -2759,6 +2902,13 @@ func test_food_changed_signal_updates_bar_and_food_cost_training_spends_food() -
 	# Tavern (Feudal age, Market prerequisite) trains Mercenary whose cost includes Food.
 	if not (world.call("get_buildable_building_ids") as Array).has(&"building.tavern"):
 		return
+	var age_cost: Dictionary = world.call("get_age_advance_cost", PLAYER) as Dictionary
+	var wallet: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
+	for kind: StringName in [&"wood", &"stone", &"gold", &"food"]:
+		var need: int = int(age_cost.get(kind, 0))
+		var have: int = int(wallet.get(kind, 0))
+		if need > have:
+			world.call("deposit_resource", PLAYER, kind, need - have)
 	var age_started: Dictionary = world.call("request_advance_age", PLAYER) as Dictionary
 	assert_true(bool(age_started.get("ok", false)), "Outpost -> Feudal age advance starts")
 	var age_time: float = _advance_until(
@@ -2771,6 +2921,7 @@ func test_food_changed_signal_updates_bar_and_food_cost_training_spends_food() -
 	world.call("deposit_resource", PLAYER, &"wood", 320)
 	world.call("deposit_resource", PLAYER, &"stone", 120)
 	world.call("deposit_resource", PLAYER, &"gold", 100)
+	world.call("deposit_resource", PLAYER, &"food", 200)
 	match_scene.get_camera_rig().set_focus_immediate(worker.global_position)
 	await get_scene_tree().process_frame
 	# Prerequisite chain: Resource Camp -> Market -> Tavern.
@@ -2794,24 +2945,38 @@ func test_food_changed_signal_updates_bar_and_food_cost_training_spends_food() -
 	await get_scene_tree().process_frame
 	await get_scene_tree().process_frame
 	assert_true(hud.is_train_panel_visible(), "Tavern shows the Train page")
-	assert_eq(hud.get_train_button_text(&"unit.mercenary"), "Train Mercenary (45 wood, 15 gold, 10 food)")
+	var mercenary_cost: Dictionary = _unit_cost(world, &"unit.mercenary")
+	assert_greater(float(int(mercenary_cost.get(&"food", 0))), 0.0, "Mercenary definition carries a food cost")
+	assert_eq(hud.get_train_button_text(&"unit.mercenary"), _train_button_text(world, &"unit.mercenary"))
 	var merc_button: Button = hud.get_train_button(&"unit.mercenary")
 	assert_not_null(merc_button)
 	if merc_button != null:
 		var strip: HFlowContainer = merc_button.get_node_or_null(^"CostStrip") as HFlowContainer
 		assert_not_null(strip, "Mercenary tile carries compact resource badges")
 		if strip != null:
-			assert_eq((strip.get_node(^"CostAmount_wood") as Label).text, "45", "compact wood badge")
-			assert_eq((strip.get_node(^"CostAmount_gold") as Label).text, "15", "compact gold badge")
-			assert_eq((strip.get_node(^"CostAmount_food") as Label).text, "10", "compact food badge")
-			assert_not_null(strip.get_node(^"CostIcon_food"), "food badge carries the food resource icon")
+			for kind: StringName in [&"wood", &"stone", &"gold", &"food"]:
+				var amount: int = int(mercenary_cost.get(kind, 0))
+				if amount <= 0:
+					continue
+				assert_eq(
+					(strip.get_node(String("CostAmount_%s" % String(kind))) as Label).text,
+					str(amount),
+					"compact %s badge matches definition" % String(kind)
+				)
+				assert_not_null(
+					strip.get_node_or_null(String("CostIcon_%s" % String(kind))),
+					"%s badge carries the resource icon" % String(kind)
+				)
 	# Complete construction spending before training: compute current pool.
 	var before: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
 	assert_true(hud.press_train_button(&"unit.mercenary"), "Mercenary train request accepted")
 	var after: Dictionary = world.call("get_player_resources", PLAYER) as Dictionary
-	assert_eq(int(after.get("wood", -1)), int(before.get("wood", 0)) - 45, "Mercenary wood cost")
-	assert_eq(int(after.get("gold", -1)), int(before.get("gold", 0)) - 15, "Mercenary gold cost")
-	assert_eq(int(after.get("food", -1)), int(before.get("food", 0)) - 10, "Mercenary food cost spent")
+	for kind: StringName in [&"wood", &"stone", &"gold", &"food"]:
+		assert_eq(
+			int(after.get(kind, -1)),
+			int(before.get(kind, 0)) - int(mercenary_cost.get(kind, 0)),
+			"Mercenary %s cost matches definition" % String(kind)
+		)
 	assert_eq(hud.get_food_value(), int(after.get("food", 0)), "resource bar Food follows spending signal")
 	assert_eq(
 		hud.get_resource_text(),
@@ -2875,8 +3040,7 @@ func test_hud_layout_fits_1280x720_window_with_full_roster() -> void:
 				continue
 			paged_tiles += 1
 			assert_true(menu_rect.encloses(button.get_global_rect()), "%s inside CommandMenu" % tile_id)
-			assert_almost_eq(button.size.x, 72.0, 0.5, "%s is 72 px wide at 1280x720" % tile_id)
-			assert_almost_eq(button.size.y, 80.0, 0.5, "%s is 72x80 at 1280x720" % tile_id)
+			_assert_tile_dimensions(button, "%s at 1280x720" % tile_id)
 	menu.turn_page(-menu.get_page())
 	assert_eq(paged_tiles, expected_build_ids.size(), "paging reaches every build tile")
 	tree.root.size = previous_size

@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_release_smoke:
+        description: "Run the exported Linux client/server release-smoke job"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_ARCHIVE: "Godot_v4.8-stable_linux.x86_64.zip"
+  GODOT_URL: "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip"
+  TEMPLATES_URL: "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz"
+
+jobs:
+  fast-checks:
+    name: Fast checks (import, validator, fast tests, hygiene)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.8 stable (pinned official release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot"
+          curl -fL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/godot/$GODOT_ARCHIVE" "$GODOT_URL"
+          unzip -q -o "$RUNNER_TEMP/godot/$GODOT_ARCHIVE" -d "$RUNNER_TEMP/godot"
+          binary="$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          chmod +x "$binary"
+          "$binary" --version
+          echo "GODOT_BIN=$binary" >> "$GITHUB_ENV"
+
+      - name: Cache Godot import cache
+        uses: actions/cache@v4
+        with:
+          path: .godot
+          key: godot-import-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            godot-import-${{ runner.os }}-
+
+      - name: Bash syntax check for CI and export scripts
+        run: bash -n tools/run_fast_checks.sh tools/release_smoke.sh tools/export_common.sh tools/export_all.sh tools/export_linux.sh tools/export_windows.sh tools/export_dedicated_server.sh tools/start_dedicated_server.sh
+
+      - name: Run fast checks (hygiene last)
+        env:
+          FAST_CHECK_LOG_DIR: ${{ runner.temp }}/bannerfall_fast_checks
+        run: bash tools/run_fast_checks.sh
+
+      - name: Upload fast-check logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fast-check-logs
+          path: ${{ runner.temp }}/bannerfall_fast_checks
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release-smoke:
+    name: Manual release smoke (exported Linux client/server)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_release_smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.8 stable (pinned official release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot"
+          curl -fL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/godot/$GODOT_ARCHIVE" "$GODOT_URL"
+          unzip -q -o "$RUNNER_TEMP/godot/$GODOT_ARCHIVE" -d "$RUNNER_TEMP/godot"
+          binary="$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          chmod +x "$binary"
+          "$binary" --version
+          echo "GODOT_BIN=$binary" >> "$GITHUB_ENV"
+
+      - name: Cache Godot import cache
+        uses: actions/cache@v4
+        with:
+          path: .godot
+          key: godot-import-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            godot-import-${{ runner.os }}-
+
+      - name: Install 4.8.stable export templates (optional)
+        id: templates
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/Godot_v4.8-stable_export_templates.tpz"
+          curl -fL --retry 3 --retry-delay 2 -o "$archive" "$TEMPLATES_URL"
+          dest="$HOME/.local/share/godot/export_templates/4.8.stable"
+          mkdir -p "$dest"
+          unzip -j -o "$archive" \
+            "templates/version.txt" \
+            "templates/linux_release.x86_64" \
+            "templates/linux_debug.x86_64" \
+            "templates/icudt_godot.dat" \
+            -d "$dest"
+          test -f "$dest/linux_release.x86_64"
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
+      - name: Run release smoke (full export or documented PCK fallback)
+        shell: bash
+        env:
+          BANNERFALL_BUILD_COMMIT: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          rc=0
+          bash tools/release_smoke.sh || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$rc" -eq 3 ]; then
+            echo "::notice::Export templates unavailable; release_smoke.sh ran the documented PCK/project fallback smoke and passed."
+            exit 0
+          fi
+          exit "$rc"
+
+      - name: Upload release build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-smoke-logs
+          path: build/logs
+          if-no-files-found: ignore
+          retention-days: 7

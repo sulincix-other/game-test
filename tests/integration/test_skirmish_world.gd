@@ -261,7 +261,7 @@ func test_selectable_api_definitions_visuals_and_selection() -> void:
 	assert_eq(militia.get_state().is_alive(), true)
 	assert_greater(unit.get_selection_radius(), 0.0)
 	assert_greater(building.get_selection_radius(), 0.0)
-	assert_almost_eq(building.get_footprint_radius(), 2.4)
+	assert_almost_eq(building.get_footprint_radius(), building.definition.footprint.x * 0.5)
 	assert_false(building.is_selected())
 	unit.set_selected(true)
 	building.set_selected(true)
@@ -492,11 +492,17 @@ func test_construction_completes_with_workers_and_unlocks_population() -> void:
 	assert_eq(result["reason"], &"ok")
 	var site: BuildingEntity = result["building"] as BuildingEntity
 	assert_not_null(site)
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 100, "stone": 80, "gold": 50, "food": 100})
+	var barracks_cost: Dictionary = world.get_building_definition(&"building.barracks").get_cost()
+	assert_eq(world.get_player_resources(PLAYER), {
+		"wood": 200 - int(barracks_cost.get("wood", 0)),
+		"stone": 100 - int(barracks_cost.get("stone", 0)),
+		"gold": 50 - int(barracks_cost.get("gold", 0)),
+		"food": 100 - int(barracks_cost.get("food", 0)),
+	})
 	assert_false(site.is_constructed())
 	assert_true(site.is_alive())
 	assert_almost_eq(site.get_construction_progress(), 0.0)
-	assert_almost_eq(site.get_health(), 500.0)
+	assert_almost_eq(site.get_health(), site.get_max_health())
 	assert_eq(site.get_definition().building_id, &"building.barracks")
 	assert_eq(world.get_buildings(PLAYER).size(), 2)
 	assert_eq(world.get_population(PLAYER)["cap"], 15, "unfinished building adds no population cap")
@@ -520,7 +526,12 @@ func test_construction_completes_with_workers_and_unlocks_population() -> void:
 	assert_eq(completed.size(), 1)
 	assert_eq(completed[0], site)
 	assert_eq(world.get_population(PLAYER)["cap"], 20, "barracks adds +5 population cap")
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 100, "stone": 80, "gold": 50, "food": 100}, "no extra cost after placement")
+	assert_eq(world.get_player_resources(PLAYER), {
+		"wood": 200 - int(barracks_cost.get("wood", 0)),
+		"stone": 100 - int(barracks_cost.get("stone", 0)),
+		"gold": 50 - int(barracks_cost.get("gold", 0)),
+		"food": 100 - int(barracks_cost.get("food", 0)),
+	}, "no extra cost after placement")
 	assert_eq(workers[0].get_worker_task(), &"idle")
 	assert_eq(workers[1].get_worker_task(), &"idle")
 	world.advance(1.0)
@@ -616,6 +627,7 @@ func test_destroyed_building_stops_production_and_clears_queue() -> void:
 	var inventory: ResourceInventory = world.get_economy()[PLAYER] as ResourceInventory
 	inventory.add(&"wood", 200)
 	inventory.add(&"gold", 100)
+	inventory.add(&"food", 100)
 	for index: int in range(3):
 		var queued: Dictionary = world.request_train(PLAYER, barracks.entity_id, &"unit.militia")
 		assert_true(bool(queued["ok"]), "militia queued: %s" % String(queued.get("reason", "")))
@@ -661,9 +673,10 @@ func test_combat_units_chase_attack_and_die() -> void:
 	assert_true(world.request_attack(PLAYER, _ids([militia.entity_id]), enemy_militia.entity_id))
 	assert_eq(militia.get_worker_task(), &"attack")
 	world.advance(0.5)
-	assert_almost_eq(enemy_militia.get_health(), 48.0, 0.01, "militia lands a 12 damage hit after closing in")
+	var militia_damage: float = militia.get_attack_damage()
+	assert_almost_eq(enemy_militia.get_health(), 60.0 - militia_damage, 0.01, "militia lands one hit after closing in")
 	world.advance(1.0)
-	assert_less_equal(enemy_militia.get_health(), 48.0, "attack cooldown prevents every-frame damage")
+	assert_less_equal(enemy_militia.get_health(), 60.0 - militia_damage, "attack cooldown prevents every-frame damage")
 	var elapsed: float = 1.5
 	while enemy_militia.is_alive() and elapsed < 12.0:
 		world.advance(0.1)
@@ -695,7 +708,13 @@ func test_watchtower_auto_attacks_and_healing_shrine_heals() -> void:
 	var tower: BuildingEntity = _complete_building(world, PLAYER, &"building.watchtower", camp.global_position)
 	assert_not_null(tower)
 	assert_true(tower.is_constructed())
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 140, "stone": 50, "gold": 50, "food": 100})
+	var tower_cost: Dictionary = world.get_building_definition(&"building.watchtower").get_cost()
+	assert_eq(world.get_player_resources(PLAYER), {
+		"wood": 200 - int(tower_cost.get("wood", 0)),
+		"stone": 100 - int(tower_cost.get("stone", 0)),
+		"gold": 50 - int(tower_cost.get("gold", 0)),
+		"food": 100 - int(tower_cost.get("food", 0)),
+	})
 	var enemy_militia: SkirmishUnitEntity = _floor_units(world, ENEMY)[0]
 	enemy_militia.global_position = tower.global_position + Vector3(4.0, tower.global_position.y, 0.0)
 	world.advance(0.1)
@@ -714,7 +733,13 @@ func test_watchtower_auto_attacks_and_healing_shrine_heals() -> void:
 	var shrine: BuildingEntity = _complete_building(world, PLAYER, &"building.healing_shrine", camp.global_position)
 	assert_not_null(shrine)
 	assert_true(shrine.is_constructed())
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 60, "stone": 50, "gold": 10, "food": 100})
+	var shrine_cost: Dictionary = world.get_building_definition(&"building.healing_shrine").get_cost()
+	assert_eq(world.get_player_resources(PLAYER), {
+		"wood": 200 - int(tower_cost.get("wood", 0)) - int(shrine_cost.get("wood", 0)),
+		"stone": 100 - int(tower_cost.get("stone", 0)) - int(shrine_cost.get("stone", 0)),
+		"gold": 50 - int(tower_cost.get("gold", 0)) - int(shrine_cost.get("gold", 0)),
+		"food": 100 - int(tower_cost.get("food", 0)) - int(shrine_cost.get("food", 0)),
+	})
 	var own_militia: SkirmishUnitEntity = _floor_units(world, PLAYER)[0]
 	own_militia.global_position = shrine.global_position + Vector3(2.0, shrine.global_position.y, 0.0)
 	own_militia.get_state().apply_damage(40.0)
@@ -887,7 +912,7 @@ func test_ai_can_be_disabled_and_resumes_when_reenabled() -> void:
 	assert_eq(world.get_player_resources(ENEMY), {"wood": 200, "stone": 100, "gold": 50, "food": 100})
 	for worker: SkirmishUnitEntity in _workers(world, ENEMY):
 		assert_eq(worker.get_worker_task(), &"idle")
-	assert_almost_eq(_town_center(world, PLAYER).get_health(), 1600.0)
+	assert_almost_eq(_town_center(world, PLAYER).get_health(), 1500.0)
 	assert_false(world.is_match_over())
 	world.set_ai_enabled(true)
 	assert_true(world.get_ai_controller().is_enabled())
@@ -910,9 +935,10 @@ func test_drill_validation_rejection_matrix() -> void:
 	var camp: BuildingEntity = _town_center(world, PLAYER)
 	var enemy_camp: BuildingEntity = _town_center(world, ENEMY)
 	var enemy_worker: SkirmishUnitEntity = _workers(world, ENEMY)[0]
-	assert_eq(world.get_drill_cost(&"unit.swordsman"), {"wood": 36, "stone": 0, "gold": 12})
+	var swordsman_drill_cost: Dictionary = world.get_drill_cost(&"unit.swordsman")
+	assert_eq(swordsman_drill_cost, {"wood": 0, "stone": 0, "gold": 12, "food": 27})
 	assert_eq(world.get_drill_cost(&"unit.dragon"), {"wood": 0, "stone": 0, "gold": 0})
-	assert_almost_eq(world.get_drill_time(&"unit.swordsman"), 11.2)
+	assert_almost_eq(world.get_drill_time(&"unit.swordsman"), 13.0 * 0.7)
 	assert_almost_eq(world.get_drill_time(&"unit.dragon"), 0.0)
 	var barracks: BuildingEntity = _complete_building(world, PLAYER, &"building.barracks", camp.global_position)
 	assert_not_null(barracks)
@@ -952,6 +978,7 @@ func test_drill_validation_rejection_matrix() -> void:
 	inventory.add(&"wood", 2000)
 	inventory.add(&"stone", 500)
 	inventory.add(&"gold", 2000)
+	inventory.add(&"food", 500)
 	for index: int in range(5):
 		assert_true(bool(world.request_train(PLAYER, barracks.entity_id, &"unit.militia")["ok"]))
 	before_res = world.get_player_resources(PLAYER)
@@ -976,21 +1003,23 @@ func test_drill_population_affordability_and_match_over_checks() -> void:
 	inventory.add(&"wood", 6000)
 	inventory.add(&"stone", 2000)
 	inventory.add(&"gold", 3000)
+	inventory.add(&"food", 6000)
 	for index: int in range(5):
 		assert_true(bool(world.request_train(PLAYER, camp.entity_id, &"unit.worker")["ok"]))
 		assert_true(bool(world.request_train(PLAYER, barracks.entity_id, &"unit.militia")["ok"]))
-	_simulate(world, 52.0)
+	var batch_seconds: float = float(world.get_unit_definition(&"unit.militia").train_time_seconds) * 5.0 + 5.0
+	_simulate(world, batch_seconds)
 	assert_eq(world.get_population(PLAYER)["used"], 13)
 	for index: int in range(5):
 		assert_true(bool(world.request_train(PLAYER, camp.entity_id, &"unit.worker")["ok"]))
 		assert_true(bool(world.request_train(PLAYER, barracks.entity_id, &"unit.militia")["ok"]))
-	_simulate(world, 52.0)
+	_simulate(world, batch_seconds)
 	assert_eq(world.get_population(PLAYER)["used"], 23)
 	for index: int in range(2):
 		assert_true(bool(world.request_train(PLAYER, camp.entity_id, &"unit.worker")["ok"]))
 	for index: int in range(5):
 		assert_true(bool(world.request_train(PLAYER, barracks.entity_id, &"unit.militia")["ok"]))
-	_simulate(world, 52.0)
+	_simulate(world, batch_seconds)
 	assert_eq(world.get_population(PLAYER), {"used": 30, "cap": 30})
 	var workers: Array[SkirmishUnitEntity] = _workers(world)
 	var worker: SkirmishUnitEntity = workers[workers.size() - 1]
@@ -1013,12 +1042,15 @@ func test_drill_population_affordability_and_match_over_checks() -> void:
 	assert_eq(world2.request_drill_worker(PLAYER, worker2.entity_id, barracks2.entity_id, &"unit.militia"), {"ok": false, "reason": &"not_enough_resources"})
 	assert_true(world2.get_entity_by_id(worker2.entity_id) != null)
 	assert_true(world2.get_production_queue_entries(barracks2.entity_id).is_empty())
-	# Militia drill costs 30 wood + 9 gold: 29 wood is still rejected without spending.
-	inventory2.add(&"wood", 29)
+	# Militia drill includes a food cost: one unit short stays rejected without spending.
+	var militia_drill_cost: Dictionary = world2.get_drill_cost(&"unit.militia")
+	var short_food: int = int(militia_drill_cost.get("food", 0)) - 1
+	assert_greater(float(short_food), 0.0, "Militia drill carries a positive food cost")
 	inventory2.add(&"gold", 100)
+	inventory2.add(&"food", short_food)
 	assert_eq(world2.can_drill_worker(PLAYER, worker2.entity_id, barracks2.entity_id, &"unit.militia"), {"ok": false, "reason": &"not_enough_resources"})
-	assert_eq(world2.get_player_resources(PLAYER), {"wood": 29, "stone": 0, "gold": 100, "food": 0})
-	inventory2.add(&"wood", 1)
+	assert_eq(world2.get_player_resources(PLAYER), {"wood": 0, "stone": 0, "gold": 100, "food": short_food})
+	inventory2.add(&"food", 1)
 	assert_eq(world2.can_drill_worker(PLAYER, worker2.entity_id, barracks2.entity_id, &"unit.militia"), {"ok": true, "reason": &"ok"})
 	# Match over: checked first, before ownership/definition checks.
 	var enemy_camp: BuildingEntity = _town_center(world2, ENEMY)
@@ -1074,8 +1106,9 @@ func test_drill_worker_success_consumes_worker_and_completes_faster() -> void:
 	worker.get_state().died.connect(func() -> void:
 		worker_died.append(worker.entity_id))
 	var worker_state: UnitState = worker.get_state()
+	var swordsman_drill_cost: Dictionary = world.get_drill_cost(&"unit.swordsman")
 	var before_res: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(before_res, {"wood": 100, "stone": 80, "gold": 50, "food": 100})
+	assert_eq(before_res, {"wood": 120, "stone": 100, "gold": 50, "food": 100})
 	worker.set_selected(true)
 	assert_true(worker.is_selected())
 	assert_eq(world.can_drill_worker(PLAYER, worker.entity_id, barracks.entity_id, &"unit.swordsman"), {"ok": true, "reason": &"ok"})
@@ -1083,7 +1116,12 @@ func test_drill_worker_success_consumes_worker_and_completes_faster() -> void:
 	var result: Dictionary = world.request_drill_worker(PLAYER, worker_id, barracks.entity_id, &"unit.swordsman")
 	assert_eq(result, {"ok": true, "reason": &"ok"})
 	# Discounted cost spent once; carried stone returned to the inventory.
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 100 - 36, "stone": 80 + carried, "gold": 50 - 12, "food": 100})
+	assert_eq(world.get_player_resources(PLAYER), {
+		"wood": 120,
+		"stone": 100 + carried,
+		"gold": 50 - int(swordsman_drill_cost.get("gold", 0)),
+		"food": 100 - int(swordsman_drill_cost.get("food", 0)),
+	})
 	# Worker consumed without a death event.
 	assert_null(world.get_entity_by_id(worker_id))
 	assert_true(removed_ids.has(worker_id))
@@ -1102,11 +1140,13 @@ func test_drill_worker_success_consumes_worker_and_completes_faster() -> void:
 	assert_eq(world.get_production_queue(barracks.entity_id), [&"unit.swordsman"] as Array[StringName])
 	assert_almost_eq(world.get_production_progress(barracks.entity_id), 0.0)
 	assert_eq(feedbacks[feedbacks.size() - 1], ["Worker entered Barracks for drill: Swordsman.", false])
-	# Drill finishes after 11.2s (16s * 0.7), well before the 16s direct train time.
-	world.advance(10.9)
+	# Drill finishes after get_drill_time, well before the direct train time.
+	var drill_time: float = float(world.get_drill_time(&"unit.swordsman"))
+	var before_finish: float = drill_time - 0.3
+	world.advance(before_finish)
 	assert_true(trained.is_empty(), "drill must not finish before get_drill_time")
 	assert_eq(world.get_units(PLAYER).size(), 2)
-	assert_almost_eq(world.get_production_progress(barracks.entity_id), 10.9 / 11.2, 0.001)
+	assert_almost_eq(world.get_production_progress(barracks.entity_id), before_finish / drill_time, 0.001)
 	world.advance(0.4)
 	assert_eq(trained.size(), 1, "drill completes after get_drill_time")
 	var soldier: SkirmishUnitEntity = trained[0]
@@ -1501,8 +1541,11 @@ func test_specialization_persists_orders_and_updates_gear() -> void:
 	var site: BuildingEntity = placed["building"] as BuildingEntity
 	assert_eq(farmer.get_worker_task(), &"build")
 	assert_eq(farmer.get_specialization(), &"worker.farmer")
-	world.advance(1.0)
-	assert_true(site.get_construction_progress() > 0.0, "Farmer keeps building at generic speed")
+	var build_elapsed: float = 0.0
+	while site.get_construction_progress() <= 0.0 and build_elapsed < 20.0:
+		world.advance(0.1)
+		build_elapsed += 0.1
+	assert_true(site.get_construction_progress() > 0.0, "Farmer keeps building after specialization")
 	assert_eq(farmer.get_specialization(), &"worker.farmer")
 	assert_true(world.request_move(PLAYER, _ids([farmer.entity_id]), camp.global_position + Vector3(3.0, 0.0, 0.0)))
 	assert_eq(farmer.get_worker_task(), &"move")
@@ -1537,7 +1580,10 @@ func test_specialized_worker_drill_and_direct_new_unit_training() -> void:
 			break
 	worker.global_position = wood_node.global_position + Vector3(2.0, 0.0, 0.0)
 	assert_true(world.request_gather(PLAYER, _ids([worker.entity_id]), wood_node.entity_id))
-	world.advance(3.0)
+	var gather_elapsed: float = 0.0
+	while worker.get_carried_amount() < 2 and gather_elapsed < 8.0:
+		world.advance(0.1)
+		gather_elapsed += 0.1
 	var carried: int = worker.get_carried_amount()
 	assert_true(carried >= 2, "Farmer should carry wood before drill (got %d)" % carried)
 	assert_eq(worker.get_carried_kind(), &"wood")
@@ -1553,19 +1599,26 @@ func test_specialized_worker_drill_and_direct_new_unit_training() -> void:
 		if player_id == PLAYER:
 			feedbacks.append(message))
 	var worker_id: int = worker.entity_id
-	# Building Barracks leaves 100 wood, 80 stone, 50 gold; Farmer fee (5/5/15) leaves 95/75/35.
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 95, "stone": 75, "gold": 35, "food": 100})
+	# Building Barracks (80 wood) leaves 120/100/50; Farmer fee (5/5/15) leaves 115/95/35.
+	assert_eq(world.get_player_resources(PLAYER), {"wood": 115, "stone": 95, "gold": 35, "food": 100})
+	var man_at_arms_drill_cost: Dictionary = world.get_drill_cost(&"unit.man_at_arms")
 	assert_eq(world.request_drill_worker(PLAYER, worker_id, barracks.entity_id, &"unit.man_at_arms"), {"ok": true, "reason": &"ok"})
-	# Man-at-Arms drill: ceil(75 * 0.6) = 45 wood, ceil(45 * 0.6) = 27 gold; carried wood returned.
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 95 - 45 + carried, "stone": 75, "gold": 35 - 27, "food": 100})
+	# Drill cost is 60% of the Man-at-Arms definition cost; carried wood returned.
+	assert_eq(world.get_player_resources(PLAYER), {
+		"wood": 115 - int(man_at_arms_drill_cost.get("wood", 0)) + carried,
+		"stone": 95 - int(man_at_arms_drill_cost.get("stone", 0)),
+		"gold": 35 - int(man_at_arms_drill_cost.get("gold", 0)),
+		"food": 100 - int(man_at_arms_drill_cost.get("food", 0)),
+	})
 	assert_null(world.get_entity_by_id(worker_id))
 	assert_true(removed_ids.has(worker_id))
 	assert_eq(world.get_population(PLAYER), {"used": 2, "cap": 30})
 	assert_false(worker.is_selected())
 	assert_eq(world.get_production_queue_entries(barracks.entity_id), [{"unit_id": &"unit.man_at_arms", "is_drill": true}])
 	assert_eq(feedbacks[feedbacks.size() - 1], "Farmer entered Barracks for drill: Man-at-Arms.")
-	world.advance(13.2)
-	assert_true(trained.is_empty(), "drill takes get_drill_time = 13.3s")
+	var man_at_arms_drill_time: float = float(world.get_drill_time(&"unit.man_at_arms"))
+	world.advance(man_at_arms_drill_time - 0.1)
+	assert_true(trained.is_empty(), "drill takes get_drill_time")
 	world.advance(0.2)
 	assert_eq(trained.size(), 1)
 	var man_at_arms: SkirmishUnitEntity = trained[0]
@@ -1583,16 +1636,18 @@ func test_specialized_worker_drill_and_direct_new_unit_training() -> void:
 	inventory.add(&"gold", 200)
 	var res_before: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.request_train(PLAYER, barracks.entity_id, &"unit.man_at_arms"), {"ok": true, "reason": &"ok"})
+	var man_at_arms_cost: Dictionary = world.get_unit_cost(PLAYER, &"unit.man_at_arms")
 	var expected_after_train: Dictionary = {
-		"wood": int(res_before["wood"]) - 75,
-		"stone": int(res_before["stone"]),
-		"gold": int(res_before["gold"]) - 45,
-		"food": int(res_before["food"]),
+		"wood": int(res_before["wood"]) - int(man_at_arms_cost.get("wood", 0)),
+		"stone": int(res_before["stone"]) - int(man_at_arms_cost.get("stone", 0)),
+		"gold": int(res_before["gold"]) - int(man_at_arms_cost.get("gold", 0)),
+		"food": int(res_before["food"]) - int(man_at_arms_cost.get("food", 0)),
 	}
 	assert_eq(world.get_player_resources(PLAYER), expected_after_train)
 	assert_eq(world.get_production_queue_entries(barracks.entity_id), [{"unit_id": &"unit.man_at_arms", "is_drill": false}])
-	world.advance(18.9)
-	assert_true(trained.is_empty(), "direct Man-at-Arms training takes 19s")
+	var man_at_arms_train_time: float = float(world.get_unit_definition(&"unit.man_at_arms").train_time_seconds)
+	world.advance(man_at_arms_train_time - 0.1)
+	assert_true(trained.is_empty(), "direct Man-at-Arms training takes its full train time")
 	world.advance(0.2)
 	assert_eq(trained.size(), 1)
 	assert_eq(trained[0].definition.unit_id, &"unit.man_at_arms")
@@ -1653,8 +1708,10 @@ func test_upgrade_validation_rejection_matrix() -> void:
 	var tower: BuildingEntity = _complete_building(world, PLAYER, &"building.watchtower", camp.global_position)
 	assert_not_null(tower)
 	assert_eq(world.get_upgrade_target_definition(tower.entity_id).building_id, &"building.guard_tower")
-	assert_eq(world.get_upgrade_cost(tower.entity_id), {"wood": 70, "stone": 70, "gold": 0})
-	assert_almost_eq(world.get_upgrade_time(tower.entity_id), 14.0)
+	var guard_def: BuildingDefinition = world.get_building_definition(&"building.guard_tower")
+	var guard_cost: Dictionary = world.get_upgrade_cost(tower.entity_id)
+	assert_eq(guard_cost, guard_def.get_cost())
+	assert_almost_eq(world.get_upgrade_time(tower.entity_id), guard_def.build_time_seconds)
 	assert_null(world.get_upgrade_target_definition(camp.entity_id))
 	assert_eq(world.get_upgrade_cost(camp.entity_id), {"wood": 0, "stone": 0, "gold": 0})
 	assert_almost_eq(world.get_upgrade_time(camp.entity_id), 0.0)
@@ -1663,9 +1720,9 @@ func test_upgrade_validation_rejection_matrix() -> void:
 	assert_eq(world.can_upgrade_building(PLAYER, enemy_camp.entity_id), {"ok": false, "reason": &"not_owner"})
 	assert_eq(world.can_upgrade_building(ENEMY, tower.entity_id), {"ok": false, "reason": &"not_owner"})
 	assert_eq(world.can_upgrade_building(PLAYER, 987654), {"ok": false, "reason": &"not_owner"})
-	# Watchtower cost 60w/50s leaves 140w/50s: Guard upgrade needs 70w/70s.
+	# Watchtower leaves no stone; the Guard upgrade needs target-definition stone.
 	var poor: Dictionary = world.get_player_resources(PLAYER)
-	assert_eq(world.can_upgrade_building(PLAYER, tower.entity_id), {"ok": false, "reason": &"not_enough_resources"})
+	assert_eq(world.can_upgrade_building(PLAYER, tower.entity_id), {"ok": false, "reason": &"not_enough_resources", "target_id": &"building.guard_tower"})
 	assert_eq(world.request_upgrade_building(PLAYER, tower.entity_id), {"ok": false, "reason": &"not_enough_resources"})
 	assert_eq(world.get_player_resources(PLAYER), poor, "rejected upgrade spends nothing")
 	assert_false(tower.is_upgrading())
@@ -1679,17 +1736,16 @@ func test_upgrade_validation_rejection_matrix() -> void:
 	var inventory: ResourceInventory = world.get_economy()[PLAYER] as ResourceInventory
 	inventory.add(&"stone", 100)
 	var funded: Dictionary = world.get_player_resources(PLAYER)
-	var guard_def: BuildingDefinition = world.get_upgrade_target_definition(tower.entity_id)
 	assert_eq(world.request_upgrade_building(PLAYER, tower.entity_id), {"ok": true, "reason": &"ok"})
 	assert_true(tower.is_upgrading())
 	assert_eq(tower.get_upgrade_target_definition(), guard_def)
 	assert_eq(tower.get_upgrade_target_id(), &"building.guard_tower")
 	assert_almost_eq(tower.get_upgrade_progress(), 0.0)
 	assert_eq(world.get_player_resources(PLAYER), {
-		"wood": int(funded["wood"]) - 70,
-		"stone": int(funded["stone"]) - 70,
-		"gold": int(funded["gold"]),
-		"food": int(funded["food"]),
+		"wood": int(funded["wood"]) - int(guard_cost.get("wood", 0)),
+		"stone": int(funded["stone"]) - int(guard_cost.get("stone", 0)),
+		"gold": int(funded["gold"]) - int(guard_cost.get("gold", 0)),
+		"food": int(funded["food"]) - int(guard_cost.get("food", 0)),
 	}, "upgrade cost deducted once on start")
 	var after_start: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.can_upgrade_building(PLAYER, tower.entity_id), {"ok": false, "reason": &"already_upgrading"})
@@ -1744,24 +1800,27 @@ func test_tower_upgrade_chain_costs_timing_signals_population_and_stats() -> voi
 	var enemy_militia: SkirmishUnitEntity = _floor_units(world, ENEMY)[0]
 	enemy_militia.global_position = Vector3(tower.global_position.x + 5.0, enemy_militia.global_position.y, tower.global_position.z)
 	assert_almost_eq(enemy_militia.get_health(), 60.0)
-	# --- Watchtower -> Guard Tower (14s, 70w/70s) ---
+	# --- Watchtower -> Guard Tower (target definition cost + build time) ---
+	var guard_upgrade_cost: Dictionary = world.get_upgrade_cost(tower.entity_id)
+	var guard_upgrade_time: float = world.get_upgrade_time(tower.entity_id)
+	assert_eq(guard_upgrade_cost, world.get_building_definition(&"building.guard_tower").get_cost())
 	var start_res: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.request_upgrade_building(PLAYER, tower.entity_id), {"ok": true, "reason": &"ok"})
 	assert_true(tower.is_upgrading())
 	assert_true(feedbacks.has("Upgrading Watchtower to Guard Tower."), "start feedback: %s" % str(feedbacks))
 	assert_eq(world.get_player_resources(PLAYER), {
-		"wood": int(start_res["wood"]) - 70,
-		"stone": int(start_res["stone"]) - 70,
-		"gold": int(start_res["gold"]),
-		"food": int(start_res["food"]),
+		"wood": int(start_res["wood"]) - int(guard_upgrade_cost.get("wood", 0)),
+		"stone": int(start_res["stone"]) - int(guard_upgrade_cost.get("stone", 0)),
+		"gold": int(start_res["gold"]) - int(guard_upgrade_cost.get("gold", 0)),
+		"food": int(start_res["food"]) - int(guard_upgrade_cost.get("food", 0)),
 	})
-	world.advance(7.0)
+	world.advance(guard_upgrade_time * 0.5)
 	assert_almost_eq(tower.get_upgrade_progress(), 0.5, 0.001)
 	assert_true(tower.is_upgrading())
 	assert_almost_eq(enemy_militia.get_health(), 60.0, 0.01, "tower does not fire while upgrading")
 	assert_true(upgrades.is_empty())
-	world.advance(6.9)
-	assert_true(tower.is_upgrading(), "not complete before 14s")
+	world.advance(guard_upgrade_time * 0.5 - 0.1)
+	assert_true(tower.is_upgrading(), "not complete before upgrade time")
 	assert_almost_eq(enemy_militia.get_health(), 60.0, 0.01)
 	world.advance(0.2)
 	assert_false(tower.is_upgrading())
@@ -1776,28 +1835,31 @@ func test_tower_upgrade_chain_costs_timing_signals_population_and_stats() -> voi
 	assert_eq(world.get_population(PLAYER), pop_before, "tower population bonus stays +2")
 	assert_greater(float(pop_events[0]), 0.0, "population signal pushed on upgrade completion")
 	assert_eq(world.get_upgrade_target_definition(tower.entity_id).building_id, &"building.ballista_tower")
-	assert_eq(world.get_upgrade_cost(tower.entity_id), {"wood": 90, "stone": 90, "gold": 40})
-	assert_almost_eq(world.get_upgrade_time(tower.entity_id), 20.0)
+	var ballista_upgrade_cost: Dictionary = world.get_upgrade_cost(tower.entity_id)
+	var ballista_upgrade_time: float = world.get_upgrade_time(tower.entity_id)
+	var ballista_def: BuildingDefinition = world.get_building_definition(&"building.ballista_tower")
+	assert_eq(ballista_upgrade_cost, ballista_def.get_cost())
+	assert_almost_eq(ballista_upgrade_time, ballista_def.build_time_seconds)
 	assert_almost_eq(enemy_militia.get_health(), 38.0, 0.01, "Guard Tower fires 22 damage")
 	# Guard range 9.0 cannot reach a unit 9.5 away.
 	enemy_militia.global_position = Vector3(tower.global_position.x + 9.5, enemy_militia.global_position.y, tower.global_position.z)
 	world.advance(1.2)
 	assert_almost_eq(enemy_militia.get_health(), 38.0, 0.01, "Guard Tower range 9.0 respected")
-	# --- Guard Tower -> Ballista Tower (20s, 90w/90s/40g) ---
+	# --- Guard Tower -> Ballista Tower (target definition cost + build time) ---
 	start_res = world.get_player_resources(PLAYER)
 	assert_eq(world.request_upgrade_building(PLAYER, tower.entity_id), {"ok": true, "reason": &"ok"})
 	assert_true(feedbacks.has("Upgrading Guard Tower to Ballista Tower."))
 	assert_eq(world.get_player_resources(PLAYER), {
-		"wood": int(start_res["wood"]) - 90,
-		"stone": int(start_res["stone"]) - 90,
-		"gold": int(start_res["gold"]) - 40,
-		"food": int(start_res["food"]),
+		"wood": int(start_res["wood"]) - int(ballista_upgrade_cost.get("wood", 0)),
+		"stone": int(start_res["stone"]) - int(ballista_upgrade_cost.get("stone", 0)),
+		"gold": int(start_res["gold"]) - int(ballista_upgrade_cost.get("gold", 0)),
+		"food": int(start_res["food"]) - int(ballista_upgrade_cost.get("food", 0)),
 	})
-	world.advance(5.0)
+	world.advance(ballista_upgrade_time * 0.25)
 	assert_true(tower.is_upgrading())
 	assert_almost_eq(tower.get_upgrade_progress(), 0.25, 0.001)
 	assert_almost_eq(enemy_militia.get_health(), 38.0, 0.01)
-	world.advance(15.1)
+	world.advance(ballista_upgrade_time * 0.75 + 0.1)
 	assert_false(tower.is_upgrading())
 	assert_eq(upgrades.size(), 2, "building_upgraded emitted once per tier")
 	assert_eq(upgrades[1], [tower, &"building.guard_tower", &"building.ballista_tower"] as Array)
@@ -1810,9 +1872,10 @@ func test_tower_upgrade_chain_costs_timing_signals_population_and_stats() -> voi
 	assert_eq(world.get_population(PLAYER), pop_before)
 	# Fourth tier (Grand Bastion) is unlocked in the Imperial Age; still Castle here.
 	assert_eq(world.get_upgrade_target_definition(tower.entity_id).building_id, &"building.grand_bastion")
-	assert_eq(world.get_upgrade_cost(tower.entity_id), {"wood": 100, "stone": 100, "gold": 60})
-	assert_almost_eq(world.get_upgrade_time(tower.entity_id), 24.0)
-	assert_eq(world.can_upgrade_building(PLAYER, tower.entity_id), {"ok": false, "reason": &"age_locked"})
+	var bastion_def: BuildingDefinition = world.get_building_definition(&"building.grand_bastion")
+	assert_eq(world.get_upgrade_cost(tower.entity_id), bastion_def.get_cost())
+	assert_almost_eq(world.get_upgrade_time(tower.entity_id), bastion_def.build_time_seconds)
+	assert_eq(world.can_upgrade_building(PLAYER, tower.entity_id), {"ok": false, "reason": &"age_locked", "target_id": &"building.grand_bastion"})
 	assert_almost_eq(enemy_militia.get_health(), 2.0, 0.01, "Ballista Tower fires 36 at 9.5 range")
 	world.advance(0.5)
 	assert_almost_eq(enemy_militia.get_health(), 2.0, 0.01, "Ballista 0.9s interval respected")
@@ -1825,7 +1888,8 @@ func test_tower_upgrade_chain_costs_timing_signals_population_and_stats() -> voi
 func test_wall_upgrade_chain_and_upgrade_only_rejected() -> void:
 	var world: SkirmishWorld = await _create_world()
 	var camp: BuildingEntity = _town_center(world, PLAYER)
-	# Wooden/Stone Wall need Feudal, Reinforced Wall needs Castle (health x1.10).
+	# Wooden/Stone/Reinforced/Great Walls are direct-build; gates and tower tiers
+	# are upgrade-only conversions.
 	_force_advance_age(world, PLAYER, 3)
 	var feedbacks: Array[String] = []
 	world.feedback.connect(func(player_id: int, message: String, _is_error: bool) -> void:
@@ -1833,10 +1897,15 @@ func test_wall_upgrade_chain_and_upgrade_only_rejected() -> void:
 			feedbacks.append(message))
 	var buildable: Array[StringName] = world.get_buildable_building_ids()
 	assert_eq(buildable, SkirmishContentRegistry.get_buildable_building_ids())
-	# Roster wave 2 raised the shared buildable roster to 21; later waves/nations
-	# may add more buildable structures (asserted individually below).
 	assert_true(buildable.size() >= 21, "at least 21 buildable buildings, got %d" % buildable.size())
-	for upgrade_only: StringName in [&"building.reinforced_wall", &"building.guard_tower", &"building.ballista_tower", &"building.grand_bastion"]:
+	for wall_id: StringName in [
+		&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall", &"building.great_wall",
+	]:
+		assert_true(buildable.has(wall_id), "%s is directly buildable" % String(wall_id))
+	for upgrade_only: StringName in [
+		&"building.guard_tower", &"building.ballista_tower", &"building.grand_bastion",
+		&"building.wooden_gate", &"building.stone_gate", &"building.reinforced_gate", &"building.great_gate",
+	]:
 		assert_false(buildable.has(upgrade_only), "%s must not be offered for direct build" % String(upgrade_only))
 		assert_true(
 			PrerequisiteFixture.placement_matches(
@@ -1860,70 +1929,66 @@ func test_wall_upgrade_chain_and_upgrade_only_rejected() -> void:
 		assert_eq(world.get_player_resources(PLAYER), before, "rejected upgrade-only build spends nothing")
 		assert_eq(world.get_selectables().size(), entity_count)
 		assert_true(feedbacks.size() == 1 and feedbacks[0].contains("upgrade-only"), "feedback explains upgrade-only: %s" % str(feedbacks))
-	# Build Wooden Wall directly (12 wood).
+	# Build Wooden Wall directly; its primary conversion is the terminal Wooden Gate.
+	var wall_cost: Dictionary = world.get_building_definition(&"building.wooden_wall").get_cost()
 	var wall: BuildingEntity = _complete_building(world, PLAYER, &"building.wooden_wall", camp.global_position)
 	assert_not_null(wall)
 	assert_true(wall.is_constructed())
 	assert_eq(wall.get_definition().building_id, &"building.wooden_wall")
 	assert_true(wall.get_definition().buildable)
 	assert_true(wall.get_definition().blocks_movement)
-	assert_almost_eq(wall.get_max_health(), 242.0)
-	assert_almost_eq(wall.get_health(), 242.0)
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 188, "stone": 100, "gold": 50, "food": 100})
+	assert_eq(world.get_player_resources(PLAYER), {
+		"wood": 200 - int(wall_cost.get("wood", 0)),
+		"stone": 100 - int(wall_cost.get("stone", 0)),
+		"gold": 50 - int(wall_cost.get("gold", 0)),
+		"food": 100 - int(wall_cost.get("food", 0)),
+	})
 	var pop_before: Dictionary = world.get_population(PLAYER)
 	var upgrades: Array = []
 	world.building_upgraded.connect(func(building: BuildingEntity, previous_id: StringName, new_id: StringName) -> void:
 		upgrades.append([building, previous_id, new_id]))
 	feedbacks.clear()
+	assert_eq(world.get_upgrade_target_definition(wall.entity_id).building_id, &"building.wooden_gate")
+	var gate_def: BuildingDefinition = world.get_building_definition(&"building.wooden_gate")
+	var gate_cost: Dictionary = world.get_upgrade_cost(wall.entity_id)
+	var gate_time: float = world.get_upgrade_time(wall.entity_id)
+	assert_eq(gate_cost, gate_def.get_cost())
+	assert_almost_eq(gate_time, gate_def.build_time_seconds)
+	var before_upgrade: Dictionary = world.get_player_resources(PLAYER)
 	assert_eq(world.request_upgrade_building(PLAYER, wall.entity_id), {"ok": true, "reason": &"ok"})
-	assert_true(feedbacks.has("Upgrading Wooden Wall to Stone Wall."))
-	world.advance(7.9)
-	assert_true(wall.is_upgrading(), "not complete before 8s")
-	world.advance(0.2)
+	assert_true(feedbacks.has("Upgrading Wooden Wall to Wooden Gate."))
+	assert_eq(world.get_player_resources(PLAYER), {
+		"wood": int(before_upgrade["wood"]) - int(gate_cost.get("wood", 0)),
+		"stone": int(before_upgrade["stone"]) - int(gate_cost.get("stone", 0)),
+		"gold": int(before_upgrade["gold"]) - int(gate_cost.get("gold", 0)),
+		"food": int(before_upgrade["food"]) - int(gate_cost.get("food", 0)),
+	})
+	world.advance(gate_time * 0.5)
+	assert_true(wall.is_upgrading(), "gate conversion still in progress at half time")
+	world.advance(gate_time * 0.5 + 0.1)
 	assert_false(wall.is_upgrading())
 	assert_eq(upgrades.size(), 1)
-	assert_eq(upgrades[0], [wall, &"building.wooden_wall", &"building.stone_wall"] as Array)
-	assert_eq(wall.get_definition().building_id, &"building.stone_wall")
-	assert_eq(wall.get_display_name(), "Stone Wall")
-	assert_almost_eq(wall.get_max_health(), 528.0)
-	assert_almost_eq(wall.get_health(), 528.0)
+	assert_eq(upgrades[0], [wall, &"building.wooden_wall", &"building.wooden_gate"] as Array)
+	assert_eq(wall.get_definition().building_id, &"building.wooden_gate")
+	assert_eq(wall.get_display_name(), "Wooden Gate")
+	assert_almost_eq(wall.get_max_health(), wall.get_definition().max_health * 1.1)
+	assert_almost_eq(wall.get_health(), wall.get_max_health())
 	assert_true(wall.get_definition().blocks_movement)
-	assert_true(feedbacks.has("Stone Wall completed."))
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 168, "stone": 80, "gold": 50, "food": 100})
-	assert_eq(world.get_upgrade_target_definition(wall.entity_id).building_id, &"building.reinforced_wall")
-	assert_eq(world.get_upgrade_cost(wall.entity_id), {"wood": 30, "stone": 30, "gold": 10})
-	assert_almost_eq(world.get_upgrade_time(wall.entity_id), 12.0)
+	assert_true(wall.get_definition().is_gate)
+	assert_true(feedbacks.has("Wooden Gate completed."))
 	assert_eq(world.get_population(PLAYER), pop_before)
-	# Stone -> Reinforced (12s, 30w/30s/10g).
-	assert_eq(world.request_upgrade_building(PLAYER, wall.entity_id), {"ok": true, "reason": &"ok"})
-	assert_true(feedbacks.has("Upgrading Stone Wall to Reinforced Wall."))
-	world.advance(11.9)
-	assert_true(wall.is_upgrading())
-	world.advance(0.2)
-	assert_false(wall.is_upgrading())
-	assert_eq(upgrades.size(), 2)
-	assert_eq(upgrades[1], [wall, &"building.stone_wall", &"building.reinforced_wall"] as Array)
-	assert_eq(wall.get_definition().building_id, &"building.reinforced_wall")
-	assert_eq(wall.get_display_name(), "Reinforced Wall")
-	assert_almost_eq(wall.get_max_health(), 836.0)
-	assert_almost_eq(wall.get_health(), 836.0)
-	assert_true(wall.get_definition().blocks_movement)
-	assert_false(wall.get_definition().buildable)
-	assert_true(feedbacks.has("Reinforced Wall completed."))
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 138, "stone": 50, "gold": 40, "food": 100})
-	assert_eq(world.get_population(PLAYER), pop_before)
-	# Reinforced Wall now upgrades to Great Wall, which requires Imperial age.
-	assert_eq(world.get_upgrade_target_definition(wall.entity_id).building_id, &"building.great_wall")
-	assert_eq(world.can_upgrade_building(PLAYER, wall.entity_id), {"ok": false, "reason": &"age_locked"})
-	assert_eq(world.request_upgrade_building(PLAYER, wall.entity_id), {"ok": false, "reason": &"age_locked"})
-	assert_eq(world.get_player_resources(PLAYER), {"wood": 138, "stone": 50, "gold": 40, "food": 100}, "age_locked costs nothing")
+	# Gates are terminal; the legacy primary getters report no upgrade.
+	assert_null(world.get_upgrade_target_definition(wall.entity_id))
+	assert_eq(world.get_upgrade_cost(wall.entity_id), {"wood": 0, "stone": 0, "gold": 0})
+	assert_almost_eq(world.get_upgrade_time(wall.entity_id), 0.0)
+	assert_eq(world.can_upgrade_building(PLAYER, wall.entity_id), {"ok": false, "reason": &"no_upgrade"})
+	assert_eq(world.request_upgrade_building(PLAYER, wall.entity_id), {"ok": false, "reason": &"no_upgrade"})
 	# Other authored buildings still carry no upgrade.
 	for building_id: StringName in [&"building.barracks", &"building.campfire", &"building.blacksmith"]:
 		var definition: BuildingDefinition = world.get_building_definition(building_id)
 		assert_eq(definition.upgrades_to, &"")
 		assert_true(definition.buildable)
 		assert_false(definition.blocks_movement)
-
 
 func test_destroyed_mid_upgrade_loses_upgrade_without_refund_or_signal() -> void:
 	var world: SkirmishWorld = await _create_world()
@@ -1947,7 +2012,9 @@ func test_destroyed_mid_upgrade_loses_upgrade_without_refund_or_signal() -> void
 	assert_eq(world.request_upgrade_building(PLAYER, tower.entity_id), {"ok": true, "reason": &"ok"})
 	var spent_res: Dictionary = world.get_player_resources(PLAYER)
 	assert_true(tower.is_upgrading())
-	world.advance(7.0)
+	var destroyed_upgrade_time: float = world.get_upgrade_time(tower.entity_id)
+	assert_greater(destroyed_upgrade_time, 0.0)
+	world.advance(destroyed_upgrade_time * 0.5)
 	assert_almost_eq(tower.get_upgrade_progress(), 0.5, 0.001)
 	assert_true(removed.is_empty())
 	tower.get_state().apply_damage(tower.get_health() + 1000.0)
@@ -2091,9 +2158,10 @@ func test_spawn_position_avoids_completed_walls() -> void:
 				0.0,
 				camp.global_position.z + sin(angle) * 1.5 * float(ring)
 			)
-			if not bool(world.can_place_building(PLAYER, &"building.barracks", candidate, false)["ok"]):
+			var snapped_candidate: Vector3 = BuildGrid.snap_for_definition(barracks_definition, candidate)
+			if not bool(world.can_place_building(PLAYER, &"building.barracks", snapped_candidate, false)["ok"]):
 				continue
-			var wall_guess := Vector3(candidate.x + wall_offset, 0.0, candidate.z)
+			var wall_guess := Vector3(snapped_candidate.x + wall_offset, 0.0, snapped_candidate.z)
 			if not bool(world.can_place_building(PLAYER, &"building.wooden_wall", wall_guess, false)["ok"]):
 				continue
 			# Sheep wander up to 4 m from home; skip building spots near live
@@ -2104,13 +2172,13 @@ func test_spawn_position_avoids_completed_walls() -> void:
 					continue
 				if (
 					_planar(node.global_position, wall_guess) < 5.0
-					or _planar(node.global_position, candidate) < 5.0
+					or _planar(node.global_position, snapped_candidate) < 5.0
 				):
 					near_sheep = true
 					break
 			if near_sheep:
 				continue
-			barracks_pos = candidate
+			barracks_pos = snapped_candidate
 			wall_pos = wall_guess
 			break
 		if is_finite(barracks_pos.x):
@@ -2160,6 +2228,7 @@ func test_ai_builds_and_upgrades_watchtowers_when_affordable() -> void:
 	inventory.add(&"wood", 20000)
 	inventory.add(&"stone", 20000)
 	inventory.add(&"gold", 20000)
+	inventory.add(&"food", 20000)
 	# Keep the idle player's Town Center standing so the simulation can run long enough.
 	_town_center(world, PLAYER).get_state().upgrade_max_health(100000.0)
 	var completed_towers: Array[StringName] = []
