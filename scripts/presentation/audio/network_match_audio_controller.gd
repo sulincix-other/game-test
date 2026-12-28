@@ -216,6 +216,12 @@ func _on_event_received(event: Dictionary) -> void:
 			if owner_id == local_id:
 				_service.play_cue(AudioCueService.CUE_HERO_LEVEL_UP, _hero_position(local_id))
 				_service.register_combat_event(1.0)
+		&"under_attack_alert":
+			if owner_id == local_id:
+				var alert_pos := Vector3(
+					float(event.get("x", 0.0)), float(event.get("y", 0.0)), float(event.get("z", 0.0))
+				)
+				_service.play_cue(AudioCueService.CUE_UNDER_ATTACK, alert_pos if alert_pos.is_finite() else null)
 
 
 func _remember_building(entity_id: int) -> void:

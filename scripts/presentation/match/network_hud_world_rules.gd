@@ -43,7 +43,6 @@ var _skill_definitions: Dictionary = {}
 var _move_callback: Callable = Callable()
 var _selected_entity_ids: Dictionary = {}
 
-
 ## Binds the adapter to one room session (call again on every match boot).
 func configure(
 	mirror: NetworkMatchMirror, skirmish: SkirmishRoomClient, room_state: Dictionary, local_slot: int
@@ -75,14 +74,12 @@ func configure(
 		if definition != null:
 			_site_definitions[definition.site_id] = definition
 
-
 ## Updates roster/room context without discarding the existing wrappers.
 func refresh_room_state(room_state: Dictionary, local_slot: int) -> void:
 	_room_state = room_state.duplicate(true)
 	_local_slot = maxi(local_slot, 1)
 	_roster = MatchRoster.from_dict((_room_state.get("roster", {}) as Dictionary).duplicate(true))
 	_roster.resolve_names(_roster.seed)
-
 
 ## Stores the active map definition/bounds (safe before or after map build).
 func set_map_definition(definition: MapDefinition) -> void:
@@ -99,19 +96,15 @@ func set_map_definition(definition: MapDefinition) -> void:
 		if kind != &"" and amount > 0:
 			_resource_amounts[kind] = amount
 
-
 func set_match_state(live: bool, over: bool) -> void:
 	_match_live = live
 	_match_over = over
 
-
 func set_match_result(result: Dictionary) -> void:
 	_match_result = result.duplicate(true)
 
-
 func set_move_callback(callback: Callable) -> void:
 	_move_callback = callback
-
 
 ## Records a reliable server event for state the snapshot does not carry
 ## (researched technologies, fallen heroes so the Town Center recall tile shows).
@@ -137,14 +130,11 @@ func note_event(event: Dictionary) -> void:
 			if owner_age > 0:
 				_researched[owner_age] = []
 
-
 func _add_researched(player_id: int, tech_id: StringName) -> void:
 	var list: Array = _researched.get(player_id, []) as Array
 	if not list.has(tech_id):
 		list.append(tech_id)
 	_researched[player_id] = list
-
-
 
 # --- Players, economy, territory, clock ----------------------------------------
 
@@ -156,20 +146,16 @@ func get_active_player_ids() -> Array[int]:
 		return _roster.get_active_player_ids()
 	return ids
 
-
 func is_active_player(player_id: int) -> bool:
 	return get_active_player_ids().has(player_id)
-
 
 func is_player_eliminated(player_id: int) -> bool:
 	if _mirror != null and _mirror.is_player_eliminated(player_id):
 		return true
 	return bool(get_player_state(player_id).get("eliminated", false))
 
-
 func get_player_state(player_id: int) -> Dictionary:
 	return _mirror.get_player_state(player_id) if _mirror != null else {}
-
 
 func get_player_nation_id(player_id: int) -> StringName:
 	if _roster != null and _roster.is_active(player_id):
@@ -182,10 +168,8 @@ func get_player_nation_id(player_id: int) -> StringName:
 		return NationRegistry.get_default_player_nation_id()
 	return NationRegistry.get_default_enemy_nation_id()
 
-
 func get_player_nation(player_id: int) -> NationDefinition:
 	return NationRegistry.get_nation_definition(get_player_nation_id(player_id))
-
 
 func get_player_team(player_id: int) -> int:
 	if _roster != null and _roster.is_active(player_id):
@@ -194,26 +178,21 @@ func get_player_team(player_id: int) -> int:
 		return _mirror.get_team_for_player(player_id)
 	return player_id
 
-
 func is_hostile(first: int, second: int) -> bool:
 	if first <= 0 or second <= 0 or first == second:
 		return false
 	return get_player_team(first) != get_player_team(second)
 
-
 func get_local_team() -> int:
 	return get_player_team(_local_slot)
-
 
 func get_player_display_name(player_id: int) -> String:
 	if _roster != null and _roster.is_active(player_id):
 		return _roster.get_player_name(player_id)
 	return "Player %d" % player_id
 
-
 func get_player_hero_definition(player_id: int) -> HeroDefinition:
 	return NationHeroCatalog.get_nation_hero_definition(get_player_nation(player_id))
-
 
 func get_live_player_name(player_id: int) -> String:
 	for raw: Variant in _room_state.get("players", []) as Array:
@@ -223,14 +202,12 @@ func get_live_player_name(player_id: int) -> String:
 				return live_name
 	return get_player_display_name(player_id)
 
-
 func get_player_resources(player_id: int) -> Dictionary:
 	var state: Dictionary = get_player_state(player_id)
 	return {
 		"wood": int(state.get("wood", 0)), "stone": int(state.get("stone", 0)),
 		"gold": int(state.get("gold", 0)), "food": int(state.get("food", 0)),
 	}
-
 
 func get_population(player_id: int) -> Dictionary:
 	if _skirmish != null and _skirmish.has_method("get_population_state"):
@@ -254,47 +231,36 @@ func get_population(player_id: int) -> Dictionary:
 			cap += (building.definition as BuildingDefinition).population_bonus
 	return {"used": used, "cap": cap}
 
-
 func is_heroes_enabled() -> bool:
 	return _mirror.get_option_bool("heroes_enabled", false) if _mirror != null else false
-
 
 func get_age_definition(age_id: StringName) -> AgeDefinition:
 	return SkirmishContentRegistry.get_age_definition(age_id)
 
-
 func get_unit_definition(unit_id: StringName) -> UnitDefinition:
 	return SkirmishContentRegistry.get_unit_definition(unit_id)
-
 
 func get_building_definition(building_id: StringName) -> BuildingDefinition:
 	return SkirmishContentRegistry.get_building_definition(building_id)
 
-
 func get_technology_definition(tech_id: StringName) -> TechnologyDefinition:
 	return SkirmishContentRegistry.get_technology_definition(tech_id)
-
 
 func get_worker_specialization_definition(spec_id: StringName) -> WorkerSpecializationDefinition:
 	return SkirmishContentRegistry.get_worker_specialization_definition(spec_id)
 
-
 func get_worker_specialization_ids() -> Array[StringName]:
 	return SkirmishContentRegistry.get_worker_specialization_ids()
-
 
 func get_technology_ids() -> Array[StringName]:
 	return SkirmishContentRegistry.get_technology_ids()
 
-
 func get_unlocking_age_definition(item_id: StringName) -> AgeDefinition:
 	return SkirmishContentRegistry.get_unlocking_age_definition(item_id)
-
 
 func get_technology_host_building_id(tech_id: StringName) -> StringName:
 	var definition: TechnologyDefinition = SkirmishContentRegistry.get_technology_definition(tech_id)
 	return definition.required_building if definition != null else &""
-
 
 func get_technologies_for_building(building_id: StringName) -> Array[StringName]:
 	var result: Array[StringName] = []
@@ -321,11 +287,9 @@ func get_technologies_for_building(building_id: StringName) -> Array[StringName]
 	)
 	return result
 
-
 func get_building_role_summary(building_id: StringName) -> String:
 	var definition: BuildingDefinition = SkirmishContentRegistry.get_building_definition(building_id)
 	return definition.role_summary if definition != null else ""
-
 
 func get_age_host_building_id(_player_id: int) -> StringName:
 	var next_definition: AgeDefinition = get_next_age_definition(_local_slot)
@@ -333,14 +297,12 @@ func get_age_host_building_id(_player_id: int) -> StringName:
 		return &""
 	return next_definition.host_building_id
 
-
 # --- Territory / clock ---------------------------------------------------------
 
 func is_territory_enabled() -> bool:
 	if _mirror == null:
 		return false
 	return _mirror.get_option_bool("territory_enabled", false) or _mirror.get_site_count() > 0
-
 
 ## Effective territory options; matches are unlimited so the time limit is
 ## always the 0.0 unlimited sentinel regardless of legacy room options.
@@ -352,25 +314,20 @@ func get_territory_options() -> Dictionary:
 		TerritoryService.OPTION_SCORE_TARGET: float(options.get("score_target", int(DEFAULT_SCORE_TARGET))),
 	}
 
-
 func get_match_elapsed_seconds() -> float:
 	return _mirror.get_elapsed() if _mirror != null else 0.0
-
 
 ## Unlimited sentinel: always 0.0 (no countdown; never means "expired").
 func get_match_time_remaining() -> float:
 	return TerritoryVictoryRules.UNLIMITED_TIME_LIMIT
 
-
 func is_sudden_death() -> bool:
 	return false
-
 
 func get_team_score(team_id: int) -> float:
 	if _mirror == null or team_id <= 0:
 		return 0.0
 	return float(_mirror.get_team_score(team_id))
-
 
 func get_match_result() -> Dictionary:
 	if not _match_result.is_empty():
@@ -387,7 +344,6 @@ func get_match_result() -> Dictionary:
 		"sudden_death": false,
 	}
 
-
 func get_capture_sites() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	if _mirror == null:
@@ -401,7 +357,6 @@ func get_capture_sites() -> Array[Dictionary]:
 		result.append(site)
 	return result
 
-
 # --- Map / visibility ----------------------------------------------------------
 
 func get_bounds() -> Rect2:
@@ -409,19 +364,15 @@ func get_bounds() -> Rect2:
 		return _map_definition.playable_bounds
 	return Rect2(-22.0, -19.0, 44.0, 38.0)
 
-
 func get_map_definition() -> MapDefinition:
 	return _map_definition
-
 
 func is_fog_enabled() -> bool:
 	return _mirror.get_option_bool("fog_of_war_enabled", false) if _mirror != null else false
 
-
 ## The network mirror carries no fog grid: hidden data simply never arrives.
 func get_visibility_service() -> Variant:
 	return null
-
 
 func is_entity_visible_to(_player_id: int, entity: Variant) -> bool:
 	if entity == null or not is_instance_valid(entity):
@@ -431,10 +382,8 @@ func is_entity_visible_to(_player_id: int, entity: Variant) -> bool:
 		return wrapper.alive and is_instance_valid(wrapper) and wrapper.get_parent() == self
 	return true
 
-
 func is_position_explored_to(_player_id: int, position: Vector3) -> bool:
 	return is_position_visible_to(_player_id, position)
-
 
 func is_position_visible_to(_player_id: int, position: Vector3) -> bool:
 	if not is_fog_enabled():
@@ -449,13 +398,11 @@ func is_position_visible_to(_player_id: int, position: Vector3) -> bool:
 			return true
 	return false
 
-
 # --- Unlocks, costs and buildability -------------------------------------------
 
 func _current_age_order(player_id: int) -> int:
 	var definition: AgeDefinition = get_current_age_definition(player_id)
 	return definition.order if definition != null else 0
-
 
 func _unlocked_list(player_id: int, key: String) -> Array[StringName]:
 	var result: Array[StringName] = []
@@ -478,30 +425,23 @@ func _unlocked_list(player_id: int, key: String) -> Array[StringName]:
 			result.append(item_id)
 	return result
 
-
 func get_unlocked_unit_ids(player_id: int) -> Array[StringName]:
 	return _unlocked_list(player_id, "units")
-
 
 func get_unlocked_building_ids(player_id: int) -> Array[StringName]:
 	return _unlocked_list(player_id, "buildings")
 
-
 func get_unlocked_technology_ids(player_id: int) -> Array[StringName]:
 	return _unlocked_list(player_id, "technologies")
-
 
 func is_building_unlocked(player_id: int, building_id: StringName) -> bool:
 	return get_unlocked_building_ids(player_id).has(building_id)
 
-
 func is_unit_unlocked(player_id: int, unit_id: StringName) -> bool:
 	return get_unlocked_unit_ids(player_id).has(unit_id)
 
-
 func is_technology_unlocked(player_id: int, tech_id: StringName) -> bool:
 	return get_unlocked_technology_ids(player_id).has(tech_id)
-
 
 func get_buildable_building_ids_for_player(player_id: int) -> Array[StringName]:
 	var ids: Array[StringName] = []
@@ -514,7 +454,6 @@ func get_buildable_building_ids_for_player(player_id: int) -> Array[StringName]:
 			ids.append(building_id)
 	return ids
 
-
 func _completed_building_ids(player_id: int) -> Array[StringName]:
 	var ids: Array[StringName] = []
 	for raw: Variant in get_buildings(player_id):
@@ -526,14 +465,12 @@ func _completed_building_ids(player_id: int) -> Array[StringName]:
 			ids.append(building_id)
 	return ids
 
-
 func _owned_completed_building(player_id: int, building_id: StringName) -> NetworkHudEntity:
 	for raw: Variant in get_buildings(player_id):
 		var building: NetworkHudEntity = raw as NetworkHudEntity
 		if building != null and building.is_constructed() and building.get_definition_id() == building_id:
 			return building
 	return null
-
 
 func get_missing_prerequisites(player_id: int, building_id: StringName) -> Array[StringName]:
 	var missing: Array[StringName] = []
@@ -546,7 +483,6 @@ func get_missing_prerequisites(player_id: int, building_id: StringName) -> Array
 			missing.append(prerequisite)
 	return missing
 
-
 func _can_afford(player_id: int, cost: Dictionary) -> bool:
 	var wallet: Dictionary = get_player_resources(player_id)
 	for raw_key: Variant in cost.keys():
@@ -554,7 +490,6 @@ func _can_afford(player_id: int, cost: Dictionary) -> bool:
 		if int(wallet.get(key, 0)) < int(cost[raw_key]):
 			return false
 	return true
-
 
 func can_build_building(player_id: int, building_id: StringName, include_cost: bool = true) -> Dictionary:
 	var missing: Array[StringName] = []
@@ -578,7 +513,6 @@ func can_build_building(player_id: int, building_id: StringName, include_cost: b
 		return {"ok": false, "reason": &"not_enough_resources", "missing_prerequisites": missing}
 	return {"ok": true, "reason": &"ok", "missing_prerequisites": missing}
 
-
 func get_unit_cost(player_id: int, unit_id: StringName) -> Dictionary:
 	var definition: UnitDefinition = get_unit_definition(unit_id)
 	if definition == null:
@@ -590,7 +524,6 @@ func get_unit_cost(player_id: int, unit_id: StringName) -> Dictionary:
 			if not nation_cost.is_empty():
 				return nation_cost
 	return definition.get_cost()
-
 
 func get_drill_cost(unit_id: StringName) -> Dictionary:
 	var definition: UnitDefinition = get_unit_definition(unit_id)
@@ -605,13 +538,11 @@ func get_drill_cost(unit_id: StringName) -> Dictionary:
 		cost["food"] = ceili(float(definition.food_cost) * DRILL_COST_MULTIPLIER)
 	return cost
 
-
 func get_drill_time(unit_id: StringName) -> float:
 	var definition: UnitDefinition = get_unit_definition(unit_id)
 	if definition == null:
 		return 0.0
 	return definition.train_time_seconds * DRILL_TIME_MULTIPLIER
-
 
 # --- Age and technology progression --------------------------------------------
 
@@ -624,10 +555,8 @@ func _age_id_for(player_id: int) -> StringName:
 		return StringName(_mirror.get_option_string("starting_age_id", "age.outpost"))
 	return &"age.outpost"
 
-
 func get_current_age_definition(player_id: int) -> AgeDefinition:
 	return get_age_definition(_age_id_for(player_id))
-
 
 func get_next_age_definition(player_id: int) -> AgeDefinition:
 	var ids: Array[StringName] = SkirmishContentRegistry.get_age_ids()
@@ -635,7 +564,6 @@ func get_next_age_definition(player_id: int) -> AgeDefinition:
 	if index < 0 or index + 1 >= ids.size():
 		return null
 	return get_age_definition(ids[index + 1])
-
 
 func _age_progress_state(player_id: int) -> Dictionary:
 	if _skirmish != null and _skirmish.has_method("get_age_progress"):
@@ -648,25 +576,20 @@ func _age_progress_state(player_id: int) -> Dictionary:
 		"progress": float(state.get("age_progress", 0.0)), "remaining": float(state.get("age_remaining", 0.0)),
 	}
 
-
 func is_advancing_age(player_id: int) -> bool:
 	return bool(_age_progress_state(player_id).get("advancing", false))
-
 
 func get_age_advance_progress(player_id: int) -> float:
 	return clampf(float(_age_progress_state(player_id).get("progress", 0.0)), 0.0, 1.0)
 
-
 func get_age_advance_remaining(player_id: int) -> float:
 	return maxf(float(_age_progress_state(player_id).get("remaining", 0.0)), 0.0)
-
 
 func get_age_advance_cost(player_id: int) -> Dictionary:
 	var next_definition: AgeDefinition = get_next_age_definition(player_id)
 	if next_definition == null:
 		return {"wood": 0, "stone": 0, "gold": 0}
 	return next_definition.get_advance_cost()
-
 
 func can_advance_age(player_id: int) -> Dictionary:
 	if not is_active_player(player_id):
@@ -686,13 +609,20 @@ func can_advance_age(player_id: int) -> Dictionary:
 		return {"ok": false, "reason": &"not_enough_resources"}
 	return {"ok": true, "reason": &"ok"}
 
-
 func get_researched_technologies(player_id: int) -> Array[StringName]:
 	var result: Array[StringName] = []
+	var state: Dictionary = get_player_state(player_id)
+	var mask: int = int(state.get("researched_mask", 0))
+	if mask != 0:
+		var tech_ids: Array[StringName] = get_technology_ids()
+		for index: int in range(mini(tech_ids.size(), 32)):
+			if (mask & (1 << index)) != 0 and not result.has(tech_ids[index]):
+				result.append(tech_ids[index])
 	for raw: Variant in _researched.get(player_id, []) as Array:
-		result.append(StringName(String(raw)))
+		var tech_id: StringName = StringName(String(raw))
+		if not result.has(tech_id):
+			result.append(tech_id)
 	return result
-
 
 func get_active_research(player_id: int) -> StringName:
 	var state: Dictionary = get_player_state(player_id)
@@ -705,14 +635,11 @@ func get_active_research(player_id: int) -> StringName:
 			return StringName(String((raw as Dictionary).get("tech_id", &"")))
 	return &""
 
-
 func get_research_progress(player_id: int) -> float:
 	return clampf(float(get_player_state(player_id).get("research_progress", 0.0)), 0.0, 1.0)
 
-
 func get_research_remaining(player_id: int) -> float:
 	return maxf(float(get_player_state(player_id).get("research_remaining", 0.0)), 0.0)
-
 
 func can_research(player_id: int, tech_id: StringName) -> Dictionary:
 	if not is_active_player(player_id):
@@ -737,7 +664,6 @@ func can_research(player_id: int, tech_id: StringName) -> Dictionary:
 		return {"ok": false, "reason": &"not_enough_resources"}
 	return {"ok": true, "reason": &"ok"}
 
-
 # --- Upgrades ------------------------------------------------------------------
 
 func get_upgrade_target_definition(building_entity_id: int, target_id: StringName = &"") -> BuildingDefinition:
@@ -752,16 +678,13 @@ func get_upgrade_target_definition(building_entity_id: int, target_id: StringNam
 		return null
 	return get_building_definition(wanted)
 
-
 func get_upgrade_cost(building_entity_id: int, target_id: StringName = &"") -> Dictionary:
 	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
 	return target.get_cost() if target != null else {"wood": 0, "stone": 0, "gold": 0}
 
-
 func get_upgrade_time(building_entity_id: int, target_id: StringName = &"") -> float:
 	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
 	return target.build_time_seconds if target != null else 0.0
-
 
 func can_upgrade_building_to(
 	player_id: int, building_entity_id: int, target_id: StringName = &"", check_affordability: bool = true
@@ -790,10 +713,8 @@ func can_upgrade_building_to(
 		return {"ok": false, "reason": &"not_enough_resources", "target_id": wanted}
 	return {"ok": true, "reason": &"ok", "target_id": wanted}
 
-
 func can_upgrade_building(player_id: int, building_entity_id: int) -> Dictionary:
 	return can_upgrade_building_to(player_id, building_entity_id, &"", true)
-
 
 func get_upgrade_options(building_entity_id: int, player_id: int = 0) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -818,7 +739,6 @@ func get_upgrade_options(building_entity_id: int, player_id: int = 0) -> Array[D
 		})
 	return result
 
-
 func _upgrade_error_message(reason: StringName) -> String:
 	match reason:
 		&"match_over":
@@ -836,7 +756,6 @@ func _upgrade_error_message(reason: StringName) -> String:
 		&"invalid_option":
 			return "That upgrade is not available for this building."
 	return "Cannot upgrade that building."
-
 
 # --- Hero skills / recall / production / worker helpers -------------------------
 
@@ -865,16 +784,13 @@ func get_hero_skills(player_id: int) -> Array[Dictionary]:
 		})
 	return entries
 
-
 func is_hero_mounted(player_id: int) -> bool:
 	var hero_wrapper: NetworkHudEntity = get_hero_unit(player_id)
 	return hero_wrapper != null and hero_wrapper.is_mounted()
 
-
 func get_hero_recall_cost(player_id: int) -> Dictionary:
 	var definition: HeroDefinition = get_player_hero_definition(player_id)
 	return definition.get_recall_cost() if definition != null else {}
-
 
 func can_recall_hero(player_id: int) -> Dictionary:
 	var definition: HeroDefinition = get_player_hero_definition(player_id)
@@ -924,7 +840,6 @@ func can_recall_hero(player_id: int) -> Dictionary:
 	result["reason"] = &"ok"
 	return result
 
-
 func get_production_queue_entries(building_entity_id: int) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
@@ -938,28 +853,117 @@ func get_production_queue_entries(building_entity_id: int) -> Array[Dictionary]:
 		entries.append({"unit_id": unit_id, "is_drill": false})
 	return entries
 
-
 func get_production_progress(building_entity_id: int) -> float:
 	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
 	return building.get_queue_progress() if building != null else 0.0
-
 
 ## Field internals are not replicated; the HUD falls back to authored capacity.
 func get_field_state(_entity_id: int) -> Dictionary:
 	return {}
 
+## Replicated garrison occupancy/alarm state for own/allied host buildings.
+func get_garrison_state(building_entity_id: int) -> Dictionary:
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
+	if building == null or not (building.definition is BuildingDefinition):
+		return {}
+	if not GarrisonCatalog.is_host((building.definition as BuildingDefinition).building_id):
+		return {}
+	if is_hostile(building.owner_player_id, _local_slot) and building.owner_player_id != _local_slot:
+		return {}
+	var entry: Dictionary = building.entry
+	var building_id: StringName = (building.definition as BuildingDefinition).building_id
+	var capacity: int = int(entry.get("garrison_capacity", 0))
+	if capacity <= 0 and building.owner_player_id == _local_slot:
+		capacity = GarrisonCatalog.get_capacity(building_id)
+	return {
+		"host": building_entity_id, "host_entity_id": building_entity_id,
+		"building_id": building_id, "owner_player_id": building.owner_player_id,
+		"active": bool(entry.get("garrison_active", false)),
+		"danger": bool(entry.get("garrison_danger", false)),
+		"calm_remaining": float(entry.get("garrison_calm_remaining", 0.0)),
+		"capacity": capacity,
+		"worker_count": int(entry.get("garrison_count", 0)),
+		"workers": [] as Array[int],
+		"linked_tower_ids": [] as Array[int],
+		"effective_aura_radius": 0.0, "danger_radius": 0.0,
+	}
 
-func has_rally_point(_entity_id: int) -> bool:
-	return false
+## Passive-income breakdown synthesized from replicated per-building details.
+func get_passive_income_breakdown(player_id: int) -> Dictionary:
+	if player_id != _local_slot:
+		return {}
+	if _mirror == null:
+		return {}
+	return NetworkHudPassiveBreakdown.build(self, player_id)
 
+func get_nation_building_hp_multiplier(player_id: int) -> float:
+	var nation: NationDefinition = get_player_nation(player_id)
+	if nation == null:
+		return 1.0
+	return float(nation.get_modifiers().get("building_hp_multiplier", 1.0))
 
-func get_rally_point(_entity_id: int) -> Vector3:
-	return Vector3.ZERO
+func get_ship_transport_capacity(ship_entity_id: int) -> int:
+	var ship: NetworkHudEntity = get_unit_by_id(ship_entity_id)
+	if ship == null or not ship.is_naval():
+		return 0
+	return maxi(int(ship.entry.get("cargo_capacity", 0)), 0)
 
+func get_ship_max_capacity(ship_entity_id: int) -> int:
+	return get_ship_transport_capacity(ship_entity_id)
+
+func get_ship_passenger_count(ship_entity_id: int) -> int:
+	var ship: NetworkHudEntity = get_unit_by_id(ship_entity_id)
+	if ship == null:
+		return 0
+	return clampi(int(ship.entry.get("cargo_count", 0)), 0, get_ship_transport_capacity(ship_entity_id))
+
+func get_ship_free_transport_slots(ship_entity_id: int) -> int:
+	return maxi(get_ship_transport_capacity(ship_entity_id) - get_ship_passenger_count(ship_entity_id), 0)
+
+func has_rally_point(entity_id: int) -> bool:
+	var building: NetworkHudEntity = get_building_by_id(entity_id)
+	return building != null and bool(building.entry.get("has_rally", false))
+
+func get_rally_point(entity_id: int) -> Vector3:
+	var building: NetworkHudEntity = get_building_by_id(entity_id)
+	if building == null or not bool(building.entry.get("has_rally", false)):
+		return Vector3.ZERO
+	var entry: Dictionary = building.entry
+	return Vector3(float(entry.get("rally_x", 0.0)), float(entry.get("rally_y", 0.0)), float(entry.get("rally_z", 0.0)))
+
+## Pending Shift order queue replicated for own units (canonical order copies).
+func get_order_queue(unit_id: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var unit: NetworkHudEntity = get_unit_by_id(unit_id)
+	if unit == null:
+		return result
+	var raw: Variant = unit.entry.get("order_queue", [])
+	if not (raw is Array):
+		return result
+	for item: Variant in raw as Array:
+		if not (item is Dictionary):
+			continue
+		var entry: Dictionary = item as Dictionary
+		result.append({
+			"type": entry.get("type", &"") as StringName,
+			"formation": entry.get("formation", &"") as StringName,
+			"target_id": int(entry.get("target_id", 0)),
+		})
+	return result
+
+func get_order_queues(player_id: int) -> Dictionary:
+	var result: Dictionary = {}
+	for raw: Variant in get_units(player_id):
+		var unit: NetworkHudEntity = raw as NetworkHudEntity
+		if unit == null:
+			continue
+		var queue: Array[Dictionary] = get_order_queue(unit.entity_id)
+		if not queue.is_empty():
+			result[unit.entity_id] = queue
+	return result
 
 func get_match_resources_gathered(_player_id: int) -> Variant:
 	return null
-
 
 # --- Movement forwarding (minimap right-click) ---------------------------------
 
@@ -973,18 +977,17 @@ func request_move(player_id: int, entity_ids: Array, destination: Vector3) -> bo
 func _clear_wrappers() -> void:
 	pass
 
-
 func get_units(_player_id: int) -> Array:
 	return []
-
 
 func get_buildings(_player_id: int) -> Array:
 	return []
 
-
 func get_building_by_id(_entity_id: int) -> NetworkHudEntity:
 	return null
 
+func get_unit_by_id(_entity_id: int) -> NetworkHudEntity:
+	return null
 
 func get_hero_unit(_player_id: int) -> NetworkHudEntity:
 	return null

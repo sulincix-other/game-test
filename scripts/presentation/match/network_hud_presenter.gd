@@ -100,6 +100,7 @@ func refresh_all(force_train_panel: bool = false) -> void:
 	var population: Dictionary = _world.get_population(_local_slot)
 	_hud.update_population(int(population.get("used", 0)), int(population.get("cap", 0)))
 	_refresh_selection_card()
+	_sync_order_queue_strip()
 	_sync_train_panel(force_train_panel)
 	_sync_worker_panel(force_train_panel)
 	_update_build_hint()
@@ -340,12 +341,20 @@ func _building_status_text(entity: NetworkHudEntity) -> String:
 			for unit_id: Variant in trains as Array:
 				names.append(_unit_display_name(StringName(str(unit_id))))
 			extras.append("Trains: %s" % ", ".join(names))
+			if _world.has_rally_point(entity.entity_id):
+				extras.append("Rally point set — right-click ground to move it")
 		var attack_damage: float = float(definition.get("attack_damage"))
 		if attack_damage > 0.0:
 			extras.append("Defense %d dmg" % int(round(attack_damage)))
 		var heal: float = float(definition.get("heal_per_second"))
 		if heal > 0.0:
 			extras.append("Heals %d/s" % int(round(heal)))
+		if entity.owner_player_id == _local_slot and definition is BuildingDefinition:
+			var host_id: StringName = (definition as BuildingDefinition).building_id
+			if GarrisonCatalog.is_host(host_id):
+				var garrison_state: Dictionary = _world.get_garrison_state(entity.entity_id)
+				if not garrison_state.is_empty():
+					extras.append(GarrisonAlarmRules.format_hud_status(garrison_state))
 	else:
 		extras.append("Right-click with Workers to help build")
 	if extras.is_empty():
@@ -379,7 +388,86 @@ func _unit_status_text(entity: NetworkHudEntity) -> String:
 		)
 		if not lines.is_empty():
 			status = "%s\n%s" % [status, "\n".join(lines)]
+	var cargo_line: String = _ship_cargo_status_text(entity, definition)
+	if not cargo_line.is_empty():
+		status = "%s\n%s" % [status, cargo_line]
 	return status
+
+
+func _ship_cargo_status_text(entity: NetworkHudEntity, definition: Variant) -> String:
+	if definition == null or StringName(str(definition.get("movement_domain"))) != &"naval":
+		return ""
+	var capacity: int = _world.get_ship_transport_capacity(entity.entity_id)
+	if capacity <= 0:
+		return ""
+	var passengers: int = _world.get_ship_passenger_count(entity.entity_id)
+	var line: String = SkirmishHudFormat.format_ship_cargo_line(passengers, capacity)
+	if int(definition.get("transport_capacity")) > 0:
+		line = "Troop transport  ·  %s" % line
+	if entity.owner_player_id == _local_slot:
+		var instruction: String = SkirmishHudFormat.format_ship_transport_instruction(passengers)
+		if not instruction.is_empty():
+			line = "%s\n%s" % [line, instruction]
+	return line
+
+
+## Replicates the local match queue-strip feed from the synchronized own-unit
+## order queue + a formation highlight derived from the local preference (or
+## definition defaults when no preference was chosen this session).
+func _sync_order_queue_strip() -> void:
+	if _hud == null or _world == null or _input == null:
+		return
+	if _match_over:
+		_hud.set_order_queue_entries([], "")
+		return
+	var selected_units: Array[NetworkHudEntity] = []
+	for raw_id: Variant in _input.get_selection():
+		var wrapper: NetworkHudEntity = _world.get_entity_by_id(int(raw_id))
+		if wrapper == null or not wrapper.is_alive() or wrapper.is_resource_node:
+			continue
+		if wrapper.get_entity_kind() != &"unit" or wrapper.owner_player_id != _local_slot:
+			continue
+		selected_units.append(wrapper)
+	if selected_units.is_empty():
+		_hud.set_order_queue_entries([], "")
+		return
+	selected_units.sort_custom(func(a: NetworkHudEntity, b: NetworkHudEntity) -> bool:
+		return a.entity_id < b.entity_id
+	)
+	_hud.set_current_formation(_formation_highlight(selected_units))
+	for unit: NetworkHudEntity in selected_units:
+		var queue: Array[Dictionary] = _world.get_order_queue(unit.entity_id)
+		if queue.is_empty():
+			continue
+		var enriched: Array[Dictionary] = []
+		for raw_entry: Dictionary in queue:
+			var entry: Dictionary = raw_entry.duplicate(true)
+			if StringName(str(entry.get("type", &""))) == &"attack":
+				var target_id: int = int(entry.get("target_id", 0))
+				var target: NetworkHudEntity = _world.get_entity_by_id(target_id)
+				if target != null and target.is_alive():
+					entry["target_label"] = target.get_display_name()
+			enriched.append(entry)
+		_hud.set_order_queue_entries(enriched, unit.get_display_name())
+		return
+	_hud.set_order_queue_entries([], "")
+
+
+func _formation_highlight(selected_units: Array[NetworkHudEntity]) -> StringName:
+	var preference: StringName = _input.get_formation_preference()
+	if FormationRules.is_valid(preference):
+		return FormationRules.normalize(preference)
+	var counts: Dictionary = {}
+	var best: StringName = FormationRules.DEFAULT_FORMATION
+	var best_count: int = 0
+	for unit: NetworkHudEntity in selected_units:
+		var formation: StringName = FormationRules.get_preferred_formation(_entity_definition(unit))
+		var count: int = int(counts.get(formation, 0)) + 1
+		counts[formation] = count
+		if count > best_count:
+			best = formation
+			best_count = count
+	return best
 
 
 func _enemy_counter_hint(entity: NetworkHudEntity) -> String:

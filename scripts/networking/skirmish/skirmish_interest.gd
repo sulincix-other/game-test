@@ -24,147 +24,8 @@ static func build_state(
 ) -> Dictionary:
 	if world == null or roster == null:
 		return {"players": {}, "entities": {}, "sites": {}}
-	if not shared.is_empty():
-		return _build_state_shared(world, roster, viewer_slot, shared)
-	var players: Dictionary = {}
-	var effective_players: Array[int] = []
-	for player_id: int in roster.get_active_player_ids():
-		var wallet: Dictionary = world.get_player_resources(player_id)
-		var team_id: int = roster.get_team_id(player_id)
-		var score: int = int(round(world.get_team_score(team_id)))
-		var population: Dictionary = world.get_population(player_id)
-		var advancing: bool = world.is_advancing_age(player_id)
-		var research_id: StringName = world.get_active_research(player_id)
-		var researching: bool = String(research_id) != ""
-		var player_entry: Dictionary = {
-			"wood": int(wallet.get("wood", 0)), "stone": int(wallet.get("stone", 0)),
-			"gold": int(wallet.get("gold", 0)), "food": int(wallet.get("food", 0)),
-			"age": world.get_current_age(player_id), "score": score,
-			"eliminated": world.is_player_eliminated(player_id),
-			"pop_used": int(population.get("used", 0)),
-			"pop_cap": int(population.get("cap", 0)),
-			"age_advancing": advancing,
-			"age_progress": world.get_age_advance_progress(player_id) if advancing else 0.0,
-			"age_remaining": world.get_age_advance_remaining(player_id) if advancing else 0.0,
-			"research_id": research_id,
-			"research_progress": world.get_research_progress(player_id) if researching else 0.0,
-			"research_remaining": world.get_research_remaining(player_id) if researching else 0.0,
-		}
-		if world.has_method("get_hero_progression"):
-			var progression_raw: Variant = world.call("get_hero_progression", player_id)
-			if progression_raw is Dictionary and not (progression_raw as Dictionary).is_empty():
-				var progression: Dictionary = progression_raw as Dictionary
-				player_entry["hero_level"] = maxi(int(progression.get("level", 0)), 0)
-				player_entry["hero_xp"] = maxi(int(progression.get("xp", 0)), 0)
-				player_entry["hero_relic_id"] = StringName(str(progression.get("relic_id", &"")))
-		players[player_id] = player_entry
-		effective_players.append(player_id)
-	var entities: Dictionary = {}
-	var viewer_team: int = roster.get_team_id(viewer_slot) if viewer_slot > 0 else 0
-	var fog_enabled: bool = world.is_fog_enabled()
-	var anchor_positions: Array[Vector3] = []
-	var owner_snapshot: Dictionary = world.get_alive_entities_by_owner()
-	var units_by_owner: Dictionary = owner_snapshot.get("units", {}) as Dictionary
-	var buildings_by_owner: Dictionary = owner_snapshot.get("buildings", {}) as Dictionary
-	# Viewer-owned and allied alive entities are the interest anchors and are
-	# always replicated; enemy relevance is resolved before insertion.
-	for player_id: int in effective_players:
-		var allied: bool = player_id == viewer_slot or (
-			viewer_slot > 0 and viewer_team > 0 and roster.get_team_id(player_id) == viewer_team
-		)
-		var player_units: Array = units_by_owner.get(player_id, []) as Array
-		for raw_unit: Variant in player_units:
-			var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
-			if unit == null or not is_instance_valid(unit) or not unit.is_alive() or unit.definition == null:
-				continue
-			if not _unit_relevant(world, roster, viewer_slot, viewer_team, allied, unit):
-				continue
-			var position: Vector3 = unit.global_position
-			if allied:
-				anchor_positions.append(position)
-			var task: StringName = unit.get_task()
-			if String(task).is_empty():
-				task = &"idle"
-			entities[unit.entity_id] = {
-				"id": unit.entity_id, "kind": &"unit", "owner": player_id,
-				"def_id": unit.definition.unit_id,
-				"x": SkirmishWire.quantize_position(position.x),
-				"y": SkirmishWire.quantize_position(position.y),
-				"z": SkirmishWire.quantize_position(position.z),
-				"health": _clamp_health(unit.get_health(), unit.get_max_health()),
-				"max_health": _clamp_health(unit.get_max_health(), unit.get_max_health()),
-				"state": task, "construction": 1.0,
-				"yaw": unit.global_rotation.y,
-				"mounted": world.is_hero_unit(unit) and world.is_hero_mounted(player_id),
-			}
-		var player_buildings: Array = buildings_by_owner.get(player_id, []) as Array
-		for raw_building: Variant in player_buildings:
-			var building: BuildingEntity = raw_building as BuildingEntity
-			if building == null or not is_instance_valid(building) or not building.is_alive() or building.definition == null:
-				continue
-			if not _unit_relevant(world, roster, viewer_slot, viewer_team, allied, building):
-				continue
-			var position: Vector3 = building.global_position
-			if allied:
-				anchor_positions.append(position)
-			var complete: bool = building.is_constructed()
-			var queue_count: int = 0
-			var queue_unit: StringName = &""
-			var queue_progress: float = 0.0
-			var queue_entries: Array[Dictionary] = world.get_production_queue_entries(building.entity_id)
-			if not queue_entries.is_empty():
-				var first_unit: StringName = queue_entries[0].get("unit_id", &"") as StringName
-				if String(first_unit) != "":
-					queue_count = queue_entries.size()
-					queue_unit = first_unit
-					queue_progress = world.get_production_progress(building.entity_id)
-			entities[building.entity_id] = {
-				"id": building.entity_id, "kind": &"building", "owner": player_id,
-				"def_id": building.definition.building_id,
-				"x": SkirmishWire.quantize_position(position.x),
-				"y": SkirmishWire.quantize_position(position.y),
-				"z": SkirmishWire.quantize_position(position.z),
-				"health": _clamp_health(building.get_health(), building.get_max_health()),
-				"max_health": _clamp_health(building.get_max_health(), building.get_max_health()),
-				"state": &"complete" if complete else &"construction",
-				"construction": 1.0 if complete else building.get_construction_progress(),
-				"yaw": building.get_yaw(),
-				"queue_count": queue_count, "queue_unit_id": queue_unit,
-				"queue_progress": queue_progress,
-			}
-	# Fog-off interest cull is applied inside _unit_relevant via anchors; when
-	# the viewer has no own/allied entities (spectator/eliminated) all enemies
-	# pass the distance gate.
-	_collect_candidates(world, roster, viewer_slot, viewer_team, fog_enabled, anchor_positions, entities)
-	var sites: Dictionary = {}
-	if world.is_territory_enabled():
-		for site: Dictionary in world.get_capture_sites():
-			var site_id: StringName = StringName(str(site.get("site_id", &"")))
-			if String(site_id).is_empty():
-				continue
-			var site_pos: Vector3 = site.get("position", Vector3.ZERO) as Vector3
-			sites[site_id] = {
-				"site_id": site_id,
-				"x": SkirmishWire.quantize_position(site_pos.x),
-				"z": SkirmishWire.quantize_position(site_pos.z),
-				"owner_team": int(site.get("owner_team", 0)),
-				"capturing_team": int(site.get("capturing_team", 0)),
-				"progress": float(site.get("progress", 0.0)),
-				"contested": bool(site.get("contested", false)),
-			}
-	return {"players": players, "entities": entities, "sites": sites}
-
-
-## True when [param entity] is replicated to [param viewer_slot].
-static func _unit_relevant(
-	world: SkirmishWorld, roster: MatchRoster, viewer_slot: int, viewer_team: int,
-	allied: bool, entity: Node3D
-) -> bool:
-	if allied or viewer_slot <= 0:
-		return allied or viewer_slot <= 0
-	if world.is_fog_enabled():
-		return world.is_entity_visible_to(viewer_slot, entity)
-	return true
+	var shared_ctx: Dictionary = shared if not shared.is_empty() else build_shared_context(world, roster)
+	return _build_state_shared(world, roster, viewer_slot, shared_ctx)
 
 
 ## Second pass for fog-off culling: enemy entities beyond INTEREST_RADIUS from
@@ -302,6 +163,7 @@ static func build_shared_context(world: SkirmishWorld, roster: MatchRoster) -> D
 	var owner_snapshot: Dictionary = world.get_alive_entities_by_owner()
 	var units_by_owner: Dictionary = owner_snapshot.get("units", {}) as Dictionary
 	var buildings_by_owner: Dictionary = owner_snapshot.get("buildings", {}) as Dictionary
+	var passive_cache: Dictionary = {}
 	for player_id: int in roster.get_active_player_ids():
 		var player_units: Array = units_by_owner.get(player_id, []) as Array
 		for raw_unit: Variant in player_units:
@@ -314,7 +176,7 @@ static func build_shared_context(world: SkirmishWorld, roster: MatchRoster) -> D
 			var building: BuildingEntity = raw_building as BuildingEntity
 			if building == null or not is_instance_valid(building) or not building.is_alive() or building.definition == null:
 				continue
-			entity_records.append(_build_building_record(world, player_id, building))
+			entity_records.append(_build_building_record(world, player_id, building, passive_cache))
 	var resource_records: Array[Dictionary] = []
 	var resource_positions: PackedVector3Array = PackedVector3Array()
 	var ordered: bool = true
@@ -373,7 +235,23 @@ static func _build_player_entry(world: SkirmishWorld, roster: MatchRoster, playe
 			player_entry["hero_level"] = maxi(int(progression.get("level", 0)), 0)
 			player_entry["hero_xp"] = maxi(int(progression.get("xp", 0)), 0)
 			player_entry["hero_relic_id"] = StringName(str(progression.get("relic_id", &"")))
+	player_entry["researched_mask"] = _researched_mask(world, player_id)
 	return player_entry
+
+
+static func _researched_mask(world: SkirmishWorld, player_id: int) -> int:
+	if not world.has_method("get_researched_technologies") or not world.has_method("get_technology_ids"):
+		return 0
+	var ids: Array = world.get_technology_ids()
+	var mask: int = 0
+	var researched: Variant = world.call("get_researched_technologies", player_id)
+	if not (researched is Array):
+		return 0
+	for raw_id: Variant in researched as Array:
+		var index: int = ids.find(StringName(str(raw_id)))
+		if index >= 0 and index < 32:
+			mask |= 1 << index
+	return mask
 
 
 static func _build_sites(world: SkirmishWorld) -> Dictionary:
@@ -422,26 +300,49 @@ static func _build_unit_record(
 	var task: StringName = unit.get_task()
 	if String(task).is_empty():
 		task = &"idle"
+	var entry: Dictionary = {
+		"id": unit.entity_id, "kind": &"unit", "owner": player_id,
+		"def_id": unit.definition.unit_id,
+		"x": SkirmishWire.quantize_position(position.x),
+		"y": SkirmishWire.quantize_position(position.y),
+		"z": SkirmishWire.quantize_position(position.z),
+		"health": _clamp_health(unit.get_health(), unit.get_max_health()),
+		"max_health": _clamp_health(unit.get_max_health(), unit.get_max_health()),
+		"state": task, "construction": 1.0,
+		"yaw": unit.global_rotation.y,
+		"mounted": world.is_hero_unit(unit) and world.is_hero_mounted(player_id),
+	}
+	var allied: Dictionary = {}
+	if unit.definition.is_naval() and world.has_method("get_ship_transport_capacity"):
+		var capacity: int = clampi(int(world.call("get_ship_transport_capacity", unit.entity_id)), 0, 255)
+		var passengers: int = clampi(int(world.call("get_ship_passenger_count", unit.entity_id)), 0, capacity)
+		if capacity > 0 or passengers > 0:
+			allied["cargo_count"] = passengers
+			allied["cargo_capacity"] = capacity
+	var own: Dictionary = {}
+	if world.has_method("get_order_queue"):
+		var raw_queue: Variant = world.call("get_order_queue", unit.entity_id)
+		if raw_queue is Array:
+			var queue: Array[Dictionary] = []
+			for raw_entry: Variant in raw_queue as Array:
+				if queue.size() >= SkirmishWireDetails.MAX_ORDER_QUEUE:
+					break
+				if not (raw_entry is Dictionary):
+					continue
+				var order: Dictionary = SkirmishWireDetails.normalize_order_entry(raw_entry as Dictionary)
+				if not order.is_empty():
+					queue.append(order)
+			if not queue.is_empty():
+				own["order_queue"] = queue
 	return {
 		"id": unit.entity_id, "owner": player_id, "kind": &"unit",
-		"entity": unit, "pos": position,
-		"entry": {
-			"id": unit.entity_id, "kind": &"unit", "owner": player_id,
-			"def_id": unit.definition.unit_id,
-			"x": SkirmishWire.quantize_position(position.x),
-			"y": SkirmishWire.quantize_position(position.y),
-			"z": SkirmishWire.quantize_position(position.z),
-			"health": _clamp_health(unit.get_health(), unit.get_max_health()),
-			"max_health": _clamp_health(unit.get_max_health(), unit.get_max_health()),
-			"state": task, "construction": 1.0,
-			"yaw": unit.global_rotation.y,
-			"mounted": world.is_hero_unit(unit) and world.is_hero_mounted(player_id),
-		},
+		"entity": unit, "pos": position, "entry": entry,
+		"allied_interior": allied, "own_interior": own,
 	}
 
 
 static func _build_building_record(
-	world: SkirmishWorld, player_id: int, building: BuildingEntity
+	world: SkirmishWorld, player_id: int, building: BuildingEntity, passive_cache: Dictionary
 ) -> Dictionary:
 	var position: Vector3 = building.global_position
 	var complete: bool = building.is_constructed()
@@ -455,24 +356,80 @@ static func _build_building_record(
 			queue_count = queue_entries.size()
 			queue_unit = first_unit
 			queue_progress = world.get_production_progress(building.entity_id)
+	var entry: Dictionary = {
+		"id": building.entity_id, "kind": &"building", "owner": player_id,
+		"def_id": building.definition.building_id,
+		"x": SkirmishWire.quantize_position(position.x),
+		"y": SkirmishWire.quantize_position(position.y),
+		"z": SkirmishWire.quantize_position(position.z),
+		"health": _clamp_health(building.get_health(), building.get_max_health()),
+		"max_health": _clamp_health(building.get_max_health(), building.get_max_health()),
+		"state": &"complete" if complete else &"construction",
+		"construction": 1.0 if complete else building.get_construction_progress(),
+		"yaw": building.get_yaw(),
+		"queue_count": 0, "queue_unit_id": &"", "queue_progress": 0.0,
+	}
+	var allied: Dictionary = {
+		"queue_count": queue_count, "queue_unit_id": queue_unit,
+		"queue_progress": queue_progress,
+	}
+	var building_id: StringName = building.definition.building_id
+	if GarrisonCatalog.is_host(building_id) and world.has_method("get_garrison_state"):
+		var raw_state: Variant = world.call("get_garrison_state", building.entity_id)
+		if raw_state is Dictionary and not (raw_state as Dictionary).is_empty():
+			var state: Dictionary = raw_state as Dictionary
+			allied["garrison_count"] = clampi(int(state.get("worker_count", 0)), 0, 255)
+			allied["garrison_capacity"] = clampi(int(state.get("capacity", 0)), 0, 255)
+			allied["garrison_active"] = bool(state.get("active", false))
+			allied["garrison_danger"] = bool(state.get("danger", false))
+			allied["garrison_calm_remaining"] = maxf(float(state.get("calm_remaining", 0.0)), 0.0)
+	if building.definition.income_food_per_second > 0.0 or building.definition.income_gold_per_second > 0.0:
+		var row: Dictionary = _passive_row_for(world, player_id, building.entity_id, passive_cache)
+		if not row.is_empty():
+			var pactive: bool = bool(row.get("active", false))
+			var peff: float = float(row.get("effective_rate", 0.0)) if pactive else 0.0
+			var pcond: float = float(row.get("condition_rate", 0.0)) if pactive else 0.0
+			var pfields: int = int(row.get("field_count", 0)) if pactive else 0
+			if pactive or peff > 0.0 or pcond > 0.0 or pfields > 0:
+				allied["passive_active"] = pactive
+				allied["passive_effective_rate"] = peff
+				allied["passive_condition_rate"] = pcond
+				allied["passive_field_count"] = pfields
+	if world.has_method("has_rally_point") and bool(world.call("has_rally_point", building.entity_id)):
+		var rally_raw: Variant = world.call("get_rally_point", building.entity_id)
+		if rally_raw is Vector3:
+			var rally: Vector3 = rally_raw as Vector3
+			if rally.is_finite():
+				allied["has_rally"] = true
+				allied["rally_x"] = SkirmishWire.quantize_position(rally.x)
+				allied["rally_y"] = SkirmishWire.quantize_position(rally.y)
+				allied["rally_z"] = SkirmishWire.quantize_position(rally.z)
 	return {
 		"id": building.entity_id, "owner": player_id, "kind": &"building",
-		"entity": building, "pos": position,
-		"entry": {
-			"id": building.entity_id, "kind": &"building", "owner": player_id,
-			"def_id": building.definition.building_id,
-			"x": SkirmishWire.quantize_position(position.x),
-			"y": SkirmishWire.quantize_position(position.y),
-			"z": SkirmishWire.quantize_position(position.z),
-			"health": _clamp_health(building.get_health(), building.get_max_health()),
-			"max_health": _clamp_health(building.get_max_health(), building.get_max_health()),
-			"state": &"complete" if complete else &"construction",
-			"construction": 1.0 if complete else building.get_construction_progress(),
-			"yaw": building.get_yaw(),
-			"queue_count": queue_count, "queue_unit_id": queue_unit,
-			"queue_progress": queue_progress,
-		},
+		"entity": building, "pos": position, "entry": entry,
+		"allied_interior": allied, "own_interior": {},
 	}
+
+
+static func _passive_row_for(
+	world: SkirmishWorld, player_id: int, entity_id: int, cache: Dictionary
+) -> Dictionary:
+	if not cache.has(player_id):
+		var rows_by_entity: Dictionary = {}
+		if world.has_method("get_passive_income_breakdown"):
+			var raw: Variant = world.call("get_passive_income_breakdown", player_id)
+			if raw is Dictionary:
+				for raw_row: Variant in (raw as Dictionary).get("rows", []) as Array:
+					if not (raw_row is Dictionary):
+						continue
+					var row: Dictionary = raw_row as Dictionary
+					if row.get("source_kind") != PassiveIncomeRules.SOURCE_KIND_BUILDING:
+						continue
+					var row_entity: int = int(row.get("entity_id", 0))
+					if row_entity > 0:
+						rows_by_entity[row_entity] = row
+		cache[player_id] = rows_by_entity
+	return (cache[player_id] as Dictionary).get(entity_id, {}) as Dictionary
 
 
 static func _build_state_shared(
@@ -498,7 +455,17 @@ static func _build_state_shared(
 			continue
 		if allied:
 			anchor_positions.append(record["pos"] as Vector3)
-		entities[int(record["id"])] = record["entry"]
+			var entry: Dictionary = (record["entry"] as Dictionary).duplicate()
+			var allied_interior: Dictionary = record.get("allied_interior", {}) as Dictionary
+			for key: Variant in allied_interior.keys():
+				entry[key] = allied_interior[key]
+			if owner_id == viewer_slot:
+				var own_interior: Dictionary = record.get("own_interior", {}) as Dictionary
+				for key: Variant in own_interior.keys():
+					entry[key] = own_interior[key]
+			entities[int(record["id"])] = entry
+		else:
+			entities[int(record["id"])] = record["entry"]
 	_collect_candidates(world, roster, viewer_slot, viewer_team, fog_enabled, anchor_positions, entities)
 	return {
 		"players": (shared["players"] as Dictionary).duplicate(),

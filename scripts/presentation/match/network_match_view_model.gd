@@ -143,7 +143,7 @@ static func humanize_event(event: Dictionary, mirror: NetworkMatchMirror) -> Str
 				_owner_name(mirror, int(event.get("to_owner", 0))),
 				_owner_name(mirror, int(event.get("from_owner", 0))),
 			]
-		&"entity_removed":
+		&"entity_removed", &"under_attack_alert":
 			return ""
 		&"match_ended":
 			return "Match ended."

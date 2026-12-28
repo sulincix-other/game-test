@@ -552,11 +552,14 @@ static func _encode_payload(
 				buf.put_u16(remaining_to_ds(float(p["age_remaining"])))
 			var research_id: String = String(p["research_id"])
 			var researching: bool = not research_id.is_empty()
-			buf.put_u8(1 if researching else 0)
+			var research_mask: int = clampi(int(p.get("researched_mask", 0)), 0, 4294967295)
+			buf.put_u8((1 if researching else 0) | (2 if research_mask != 0 else 0))
 			if researching:
 				buf.put_u8(int(index_of.get(research_id, 0)))
 				buf.put_u8(construction_to_byte(float(p["research_progress"])))
 				buf.put_u16(remaining_to_ds(float(p["research_remaining"])))
+			if research_mask != 0:
+				buf.put_u32(research_mask)
 	if hero_rpg:
 		# 7. hero RPG per-player compact fields: level, xp into level, active relic.
 		var hero_meta_ids: Array[int] = []
@@ -574,6 +577,8 @@ static func _encode_payload(
 			if not relic_id_text.is_empty():
 				relic_index = int(index_of.get(relic_id_text, -1)) + 1
 			buf.put_u8(clampi(relic_index, 0, 255))
+	if extended:
+		SkirmishWireDetails.write_section(buf, entities, base_entities, delta)
 	return buf.data_array
 
 
@@ -681,6 +686,7 @@ static func _normalize_players(raw: Variant) -> Dictionary:
 			"hero_level": clampi(int(entry.get("hero_level", 0)), 0, MAX_HERO_LEVEL),
 			"hero_xp": clampi(int(entry.get("hero_xp", 0)), 0, MAX_STAT),
 			"hero_relic_id": StringName(hero_relic_id),
+			"researched_mask": clampi(int(entry.get("researched_mask", 0)), 0, 4294967295),
 		}
 	return result
 
@@ -757,7 +763,7 @@ static func _normalize_entities(raw: Variant) -> Dictionary:
 					queue_count = 0
 				else:
 					queue_progress = construction_to_byte(float(e.get("queue_progress", 0.0)))
-		result[eid] = {
+		var normalized: Dictionary = {
 			"id": eid, "building": is_building, "owner": owner,
 			"def_id": StringName(def_id), "state": StringName(state_text),
 			"xq": position_to_q(float(e.get("x", 0.0))),
@@ -770,6 +776,8 @@ static func _normalize_entities(raw: Variant) -> Dictionary:
 			"queue_unit_id": StringName(queue_unit),
 			"queue_progress_byte": queue_progress,
 		}
+		SkirmishWireDetails.normalize_into(normalized, e)
+		result[eid] = normalized
 	return result
 
 
@@ -871,7 +879,7 @@ static func _player_equal(a: Dictionary, b: Dictionary) -> bool:
 
 
 static func _player_meta_equal(a: Dictionary, b: Dictionary) -> bool:
-	for key: String in ["pop_used", "pop_cap", "age_advancing", "research_id"]:
+	for key: String in ["pop_used", "pop_cap", "age_advancing", "research_id", "researched_mask"]:
 		if a[key] != b[key]:
 			return false
 	if construction_to_byte(float(a["age_progress"])) != construction_to_byte(float(b["age_progress"])):

@@ -177,6 +177,13 @@ static func decode_payload(meta: Dictionary, payload: PackedByteArray, base_stat
 	if bool(meta.get("hero_rpg", false)):
 		if not _read_hero_rpg_meta(reader, table, players):
 			return _decode_fail(&"bad_hero_rpg")
+	if extended and reader.pos >= 0 and reader.remaining() > 0:
+		if reader.data[reader.pos] != SkirmishWireDetails.DETAIL_MARKER:
+			return _decode_fail(&"trailing_bytes")
+		reader.pos += 1
+		var detail_error: StringName = _read_details(reader, entities, delta)
+		if detail_error != &"":
+			return _decode_fail(detail_error)
 	if reader.pos < 0 or reader.remaining() != 0:
 		return _decode_fail(&"trailing_bytes")
 	var client_entities: Dictionary = {}
@@ -408,12 +415,13 @@ static func _read_player_meta(reader: SkirmishWire.ByteReader, table: Array, pla
 			entry["age_progress"] = float(age_progress_byte) / 100.0
 			entry["age_remaining"] = float(age_remaining_ds) / 10.0
 		var research_flags: int = reader.read_u8()
-		if reader.pos < 0 or research_flags < 0 or research_flags > 1:
+		if reader.pos < 0 or research_flags < 0 or research_flags > 3:
 			return false
 		entry["research_id"] = &""
 		entry["research_progress"] = 0.0
 		entry["research_remaining"] = 0.0
-		if research_flags == 1:
+		entry["researched_mask"] = 0
+		if (research_flags & 1) != 0:
 			var research_index: int = reader.read_u8()
 			var research_progress_byte: int = reader.read_u8()
 			var research_remaining_ds: int = reader.read_u16()
@@ -425,6 +433,11 @@ static func _read_player_meta(reader: SkirmishWire.ByteReader, table: Array, pla
 			entry["research_id"] = StringName(research_text)
 			entry["research_progress"] = float(research_progress_byte) / 100.0
 			entry["research_remaining"] = float(research_remaining_ds) / 10.0
+		if (research_flags & 2) != 0:
+			var mask: int = reader.read_u32()
+			if reader.pos < 0 or mask < 0:
+				return false
+			entry["researched_mask"] = mask
 		seen[pid] = true
 	return true
 
@@ -461,6 +474,117 @@ static func _read_hero_rpg_meta(
 			entry["hero_relic_id"] = StringName(relic_text)
 		seen[pid] = true
 	return true
+
+
+## Strict detail section decode (trailing optional section, marker already
+## consumed). Resets every detail field per entity record before applying the
+## record mask so a mask-0 delta record clears stale interior state.
+static func _read_details(
+	reader: SkirmishWire.ByteReader, entities: Dictionary, delta: bool
+) -> StringName:
+	var count: int = reader.read_u16()
+	if reader.pos < 0 or count < 0 or count > SkirmishWire.MAX_ENTITIES:
+		return &"bad_details"
+	var seen: Dictionary = {}
+	for _index: int in range(count):
+		var eid: int = reader.read_varint()
+		var mask: int = reader.read_u8()
+		if reader.pos < 0 or eid < 1 or eid > SkirmishWire.MAX_ID or mask < 0 or mask > SkirmishWireDetails.MASK_ALL:
+			return &"bad_details"
+		if not entities.has(eid) or seen.has(eid):
+			return &"bad_details"
+		if mask == 0 and not delta:
+			return &"bad_details"
+		seen[eid] = true
+		var entry: Dictionary = entities[eid] as Dictionary
+		var building: bool = bool(entry.get("building", false))
+		if (mask & SkirmishWireDetails.MASK_CARGO) != 0 and building:
+			return &"bad_details"
+		if (mask & (SkirmishWireDetails.MASK_GARRISON | SkirmishWireDetails.MASK_PASSIVE | SkirmishWireDetails.MASK_RALLY)) != 0 and not building:
+			return &"bad_details"
+		if (mask & SkirmishWireDetails.MASK_ORDER_QUEUE) != 0 and building:
+			return &"bad_details"
+		var fields: Dictionary = {}
+		if (mask & SkirmishWireDetails.MASK_CARGO) != 0:
+			var cargo_count: int = reader.read_u8()
+			var cargo_cap: int = reader.read_u8()
+			if reader.pos < 0 or cargo_count < 0 or cargo_cap < 0 or cargo_count > cargo_cap:
+				return &"bad_details"
+			fields["cargo_count"] = cargo_count
+			fields["cargo_capacity"] = cargo_cap
+		if (mask & SkirmishWireDetails.MASK_GARRISON) != 0:
+			var gcount: int = reader.read_u8()
+			var gcap: int = reader.read_u8()
+			var gflags: int = reader.read_u8()
+			var gcalm_ds: int = reader.read_u16()
+			if reader.pos < 0 or gcount < 0 or gcap < 0 or gcount > gcap:
+				return &"bad_details"
+			if gflags < 0 or gflags > 3 or gcalm_ds < 0 or gcalm_ds > SkirmishWireDetails.MAX_CALM_DS:
+				return &"bad_details"
+			var gactive: bool = (gflags & 1) != 0
+			var gdanger: bool = (gflags & 2) != 0
+			if gdanger and not gactive:
+				return &"bad_details"
+			if not gactive and gcalm_ds != 0:
+				return &"bad_details"
+			fields["garrison_count"] = gcount
+			fields["garrison_capacity"] = gcap
+			fields["garrison_active"] = gactive
+			fields["garrison_danger"] = gdanger
+			fields["garrison_calm_remaining"] = SkirmishWireDetails.ds_to_remaining(gcalm_ds)
+		if (mask & SkirmishWireDetails.MASK_PASSIVE) != 0:
+			var pflags: int = reader.read_u8()
+			var peff: int = reader.read_u16()
+			var pcond: int = reader.read_u16()
+			var pfields: int = reader.read_u8()
+			if reader.pos < 0 or pflags < 0 or pflags > 1 or peff < 0 or pcond < 0 or pfields < 0:
+				return &"bad_details"
+			var pactive: bool = pflags == 1
+			if not pactive and (peff != 0 or pcond != 0 or pfields != 0):
+				return &"bad_details"
+			fields["passive_active"] = pactive
+			fields["passive_effective_rate"] = SkirmishWireDetails.cs_to_rate(peff)
+			fields["passive_condition_rate"] = SkirmishWireDetails.cs_to_rate(pcond)
+			fields["passive_field_count"] = pfields
+		if (mask & SkirmishWireDetails.MASK_ORDER_QUEUE) != 0:
+			var order_count: int = reader.read_u8()
+			if reader.pos < 0 or order_count < 0 or order_count > SkirmishWireDetails.MAX_ORDER_QUEUE:
+				return &"bad_details"
+			var queue: Array[Dictionary] = []
+			for _order_index: int in range(order_count):
+				var code: int = reader.read_u8()
+				if reader.pos < 0 or code < 0 or (code & 0xE0) != 0:
+					return &"bad_details"
+				var type_index: int = code & 3
+				var form_index: int = (code >> 2) & 7
+				if form_index >= SkirmishWireDetails.FORMATION_CODES.size():
+					return &"bad_details"
+				var order_type: StringName = SkirmishWireDetails.ORDER_TYPE_CODES[type_index]
+				var target_id: int = 0
+				if type_index == 1:
+					target_id = reader.read_varint()
+					if reader.pos < 0 or target_id < 1 or target_id > SkirmishWireDetails.MAX_ID:
+						return &"bad_details"
+				queue.append({
+					"type": order_type,
+					"formation": SkirmishWireDetails.FORMATION_CODES[form_index],
+					"target_id": target_id,
+				})
+			fields["order_queue"] = queue
+		if (mask & SkirmishWireDetails.MASK_RALLY) != 0:
+			var xq: int = reader.read_u16() - SkirmishWireDetails.POS_BIAS
+			var yq: int = reader.read_u16() - SkirmishWireDetails.POS_BIAS
+			var zq: int = reader.read_u16() - SkirmishWireDetails.POS_BIAS
+			if reader.pos < 0 or absi(xq) > 20480 or absi(yq) > 20480 or absi(zq) > 20480:
+				return &"bad_details"
+			fields["has_rally"] = true
+			fields["rally_x"] = SkirmishWireDetails.q_to_position(xq)
+			fields["rally_y"] = SkirmishWireDetails.q_to_position(yq)
+			fields["rally_z"] = SkirmishWireDetails.q_to_position(zq)
+		SkirmishWireDetails.apply_defaults(entry)
+		for key: Variant in fields.keys():
+			entry[key] = fields[key]
+	return &""
 
 
 static func _read_resource(reader: SkirmishWire.ByteReader) -> Variant:
@@ -511,7 +635,7 @@ static func _read_site(reader: SkirmishWire.ByteReader, table: Array) -> Variant
 
 
 static func _entity_to_client(entry: Dictionary) -> Dictionary:
-	return {
+	var out: Dictionary = {
 		"id": int(entry["id"]),
 		"kind": &"building" if bool(entry["building"]) else &"unit",
 		"owner": int(entry["owner"]),
@@ -529,6 +653,8 @@ static func _entity_to_client(entry: Dictionary) -> Dictionary:
 		"queue_unit_id": entry.get("queue_unit_id", &"") as StringName,
 		"queue_progress": SkirmishWire.byte_to_construction(int(entry.get("queue_progress_byte", 0))),
 	}
+	out.merge(SkirmishWireDetails.client_fields(entry), true)
+	return out
 
 
 static func _players_to_client(players: Dictionary) -> Dictionary:
@@ -551,6 +677,7 @@ static func _players_to_client(players: Dictionary) -> Dictionary:
 			"hero_level": int(entry.get("hero_level", 0)),
 			"hero_xp": int(entry.get("hero_xp", 0)),
 			"hero_relic_id": entry.get("hero_relic_id", &"") as StringName,
+			"researched_mask": int(entry.get("researched_mask", 0)),
 		}
 	return result
 

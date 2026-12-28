@@ -269,14 +269,16 @@ func get_hero_progression(player_id: int) -> Dictionary:
 	var level: int = 0
 	var xp: int = 0
 	var relic_id: StringName = &""
+	var from_client: bool = false
 	if _skirmish != null and _skirmish.has_method("get_hero_progression"):
 		var raw_progression: Variant = _skirmish.call("get_hero_progression", player_id)
-		if raw_progression is Dictionary:
+		if raw_progression is Dictionary and not (raw_progression as Dictionary).is_empty():
 			var progression: Dictionary = raw_progression as Dictionary
 			level = int(progression.get("level", 0))
 			xp = int(progression.get("xp", 0))
 			relic_id = progression.get("relic_id", &"") as StringName
-	elif _mirror != null:
+			from_client = true
+	if not from_client and _mirror != null:
 		var state: Dictionary = get_player_state(player_id)
 		level = int(state.get("hero_level", 0))
 		xp = int(state.get("hero_xp", 0))
@@ -293,17 +295,26 @@ func get_hero_progression(player_id: int) -> Dictionary:
 		progress = clampf(float(xp) / float(xp_to_next), 0.0, 1.0)
 	var unlocked: Array[StringName] = []
 	var next_unlock: Dictionary = {}
+	var class_unlock_entries: Array[Dictionary] = []
 	var tree: HeroAbilityTree = _get_hero_ability_tree(definition)
 	if tree != null:
 		unlocked = tree.get_unlocked_abilities(safe_level)
 		for entry: Dictionary in tree.get_entries():
-			if int(entry.get("unlock_level", 0)) > safe_level:
-				next_unlock = {
-					"ability_id": entry.get("ability_id", &"") as StringName,
-					"display_name": str(entry.get("display_name", "")),
-					"unlock_level": int(entry.get("unlock_level", 0)),
-				}
-				break
+			var unlock_entry: Dictionary = {
+				"ability_id": entry.get("ability_id", &"") as StringName,
+				"display_name": str(entry.get("display_name", "")),
+				"unlock_level": int(entry.get("unlock_level", 0)),
+				"category": "class_ability",
+				"is_active_skill": false,
+			}
+			class_unlock_entries.append(unlock_entry)
+			if next_unlock.is_empty() and int(entry.get("unlock_level", 0)) > safe_level:
+				next_unlock = unlock_entry.duplicate()
+	if not next_unlock.is_empty():
+		next_unlock["headline"] = "Next class unlock: %s" % HeroSkillRules.format_class_unlock_text(next_unlock)
+	var hero_id: StringName = definition.hero_id if definition != null else &""
+	var active_skill_ids: Array[StringName] = HeroSkillRules.get_skill_ids_for_hero(hero_id) if hero_id != &"" else [] as Array[StringName]
+	var active_skill_names: Array[String] = HeroSkillRules.get_skill_display_names(hero_id) if hero_id != &"" else [] as Array[String]
 	var relic: RelicDefinition = _get_rpg_relic_definition(relic_id)
 	var relic_name: String = relic.display_name if relic != null else ""
 	var relic_summary: String = HeroRpgRules.summarize_bonuses(relic.get_bonuses()) if relic != null else ""
@@ -316,12 +327,14 @@ func get_hero_progression(player_id: int) -> Dictionary:
 	var total_xp: int = HeroProgression.get_cumulative_xp_for(safe_level, definition) + xp
 	return {
 		"player_id": player_id,
-		"hero_id": definition.hero_id if definition != null else &"",
+		"hero_id": hero_id,
 		"level": safe_level, "xp": xp, "xp_to_next": xp_to_next,
 		"xp_progress": progress, "max_level": max_level,
 		"total_xp": total_xp, "is_max_level": is_max,
 		"stat_bonuses": HeroProgression.get_level_bonuses_for(safe_level, definition),
 		"unlocked_abilities": unlocked, "next_unlock": next_unlock,
+		"class_unlock_entries": class_unlock_entries,
+		"active_skill_ids": active_skill_ids, "active_skill_names": active_skill_names,
 		"relic_id": relic_id, "relic_name": relic_name,
 		"relic_summary": relic_summary, "owned_relic_ids": owned,
 		"equipped_relic_ids": equipped, "relic_bonuses": relic.get_bonuses() if relic != null else {},

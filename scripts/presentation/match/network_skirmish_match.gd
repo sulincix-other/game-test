@@ -481,12 +481,49 @@ func _on_snapshot_accepted(snapshot: Dictionary) -> void:
 func _on_event_received(event: Dictionary) -> void:
 	if _shutting_down or (not _session_active and not _match_over):
 		return
+	if StringName(str(event.get("type", &""))) == &"under_attack_alert":
+		_handle_under_attack_alert(event)
 	_hud_world.note_event(event)
 	_hud_presenter.note_event(event)
 	var line: String = NetworkMatchViewModel.humanize_event(event, _mirror)
 	if not line.is_empty():
 		_hud_presenter.add_combat_entry(line, _event_category(event))
 	_refresh_hud(true)
+
+
+func _handle_under_attack_alert(event: Dictionary) -> void:
+	if int(event.get("owner", 0)) != _local_slot or _match_over or _hud == null:
+		return
+	var entity_id: int = int(event.get("entity_id", 0))
+	var entity_name: String = ""
+	var wrapper: NetworkHudEntity = _hud_world.get_entity_by_id(entity_id) if _hud_world != null else null
+	if wrapper != null and wrapper.is_alive():
+		entity_name = wrapper.get_display_name()
+	else:
+		var def_id: StringName = StringName(str(event.get("def_id", &"")))
+		var building_def: BuildingDefinition = SkirmishContentRegistry.get_building_definition(def_id)
+		if building_def != null:
+			entity_name = building_def.display_name
+		else:
+			var unit_def: UnitDefinition = SkirmishContentRegistry.get_unit_definition(def_id)
+			if unit_def != null:
+				entity_name = unit_def.display_name
+			else:
+				var hero_def: HeroDefinition = NationHeroCatalog.get_hero_definition(def_id)
+				if hero_def != null:
+					entity_name = hero_def.display_name
+	var position := Vector3(
+		float(event.get("x", 0.0)), float(event.get("y", 0.0)), float(event.get("z", 0.0))
+	)
+	var severity: StringName = StringName(str(event.get("severity", &"unit")))
+	_hud.show_under_attack_alert(position, severity, entity_name)
+	var minimap: SkirmishMinimap = _hud.get_minimap()
+	if minimap != null:
+		var color: Color = (
+			SkirmishMinimap.COLOR_PING_BUILDING if severity == &"building"
+			else SkirmishMinimap.COLOR_PING_UNIT
+		)
+		minimap.add_ping(position, color, SkirmishMinimap.PING_DEFAULT_DURATION, severity)
 
 
 func _event_category(event: Dictionary) -> StringName:

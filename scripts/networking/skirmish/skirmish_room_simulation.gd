@@ -28,6 +28,7 @@ const RATE_LIMIT_FEEDBACK_INTERVAL_SECONDS: float = 1.0
 const EVENT_AUDIENCE_OWNER: int = 1
 const EVENT_AUDIENCE_GLOBAL: int = 2
 const EVENT_AUDIENCE_POSITION: int = 3
+const EVENT_AUDIENCE_SELF: int = 4
 
 var auto_tick: bool = false
 
@@ -62,16 +63,13 @@ var _last_resync_time: Dictionary = {}
 var _sync: SkirmishViewSync = SkirmishViewSync.new()
 var _entity_info: Dictionary = {}   # entity_id -> {owner, position} for removal events
 
-
 func _ready() -> void:
 	if _configured:
 		_refresh_navigation()
 
-
 func _physics_process(delta: float) -> void:
 	if auto_tick:
 		advance(delta)
-
 
 ## Builds the hidden authoritative skirmish world for [param room_id].
 ## [param slot_peers] maps slot (1..8) -> peer_id; [param match_options] carries
@@ -117,7 +115,6 @@ func configure(
 	_on_feedback = on_feedback
 	_configured = true
 	_build_world()
-
 
 func _build_world() -> void:
 	_map = MAP_SCENE.instantiate() as TestValleyMap
@@ -168,14 +165,13 @@ func _build_world() -> void:
 	_world.livestock_owner_changed.connect(_on_world_livestock_owner_changed)
 	_world.capture_site_owner_changed.connect(_on_world_capture_site_owner_changed)
 	_world.unit_converted.connect(_on_world_unit_converted)
+	_world.under_attack_alert.connect(_on_world_under_attack_alert)
 	_sync.reset()
 	_refresh_entity_info()
-
 
 func _refresh_navigation() -> void:
 	if _map != null and is_instance_valid(_map) and _map.has_method("refresh_navigation"):
 		_map.call("refresh_navigation")
-
 
 ## Advances the room by [param delta] seconds: world simulation (including AI
 ## controllers), reliable event flush, then snapshots at 20 Hz. Paused or
@@ -203,28 +199,23 @@ func advance(delta: float) -> void:
 	if _snapshot_accumulator >= SNAPSHOT_INTERVAL_SECONDS:
 		_snapshot_accumulator = 0.0
 
-
 func _step_local_ai(delta: float) -> void:
 	for entry: Variant in _local_ai.values():
 		var controller: SkirmishAiController = entry as SkirmishAiController
 		if controller != null and is_instance_valid(controller):
 			controller.advance(delta)
 
-
 ## Sends a pre-formatted feedback line to the human owner of [param slot].
 func report_feedback(slot: int, message: String, is_error: bool) -> void:
 	_send_feedback(slot, message, is_error)
-
 
 func set_paused(paused: bool) -> void:
 	if _shutdown:
 		return
 	_paused = paused
 
-
 func is_paused() -> bool:
 	return _paused
-
 
 ## Re-binds [param slot]'s peer mapping to a reconnected peer. Fails for AI
 ## slots, invalid slots and peers already bound to another seat.
@@ -249,7 +240,6 @@ func rebind_slot_peer(slot: int, new_peer_id: int) -> bool:
 	# keyframe and a fresh resource stream.
 	_sync.reset_viewer(slot)
 	return true
-
 
 ## Hands [param slot]'s nation/team/economy to server-side AI (grace expiry).
 ## Roster slot becomes AI when allowed; slot 1 keeps its protected human roster
@@ -296,7 +286,6 @@ func enable_ai_for_slot(slot: int) -> bool:
 	_local_ai[slot] = local
 	return true
 
-
 ## True when [param slot] is AI-controlled (roster AI or takeover AI).
 func is_ai_slot(slot: int) -> bool:
 	if _takeover_slots.has(slot):
@@ -306,7 +295,6 @@ func is_ai_slot(slot: int) -> bool:
 	if not _roster.is_active(slot):
 		return false
 	return _roster.get_slot_kind(slot) == MatchRoster.KIND_AI
-
 
 ## Entry point for one validated client command intent. [param slot] is the
 ## authenticated sender's seat (mapped by the server from the transport peer).
@@ -349,7 +337,6 @@ func handle_command(slot: int, request: Dictionary) -> bool:
 	_flush_events()
 	return accepted
 
-
 func _is_controllable_slot(slot: int) -> bool:
 	if slot < 1 or slot > MatchRoster.MAX_SLOTS or not _peer_for_slot.has(slot):
 		return false
@@ -359,7 +346,6 @@ func _is_controllable_slot(slot: int) -> bool:
 		return false
 	return _roster.get_slot_kind(slot) == MatchRoster.KIND_HUMAN
 
-
 func _read_request_id(raw: Variant) -> int:
 	if typeof(raw) != TYPE_INT:
 		return -1
@@ -368,14 +354,11 @@ func _read_request_id(raw: Variant) -> int:
 		return -1
 	return value
 
-
 func _validate_request(request: Dictionary) -> Dictionary:
 	return SkirmishCommandCodec.sanitize(request)
 
-
 func _execute_action(slot: int, action: StringName, params: Dictionary) -> bool:
 	return SkirmishCommandExecutor.execute(_world, slot, action, params)
-
 
 func _record_request_id(slot: int, request_id: int, state: Dictionary, seen: Dictionary) -> void:
 	var order: Array = state.get("order", []) as Array
@@ -389,7 +372,6 @@ func _record_request_id(slot: int, request_id: int, state: Dictionary, seen: Dic
 	state["order"] = order
 	_request_state[slot] = state
 
-
 func _send_rate_limited_feedback(slot: int) -> void:
 	var now: float = _elapsed_seconds
 	var last_time: float = float(_last_rate_feedback_time.get(slot, -RATE_LIMIT_FEEDBACK_INTERVAL_SECONDS - 1.0))
@@ -397,7 +379,6 @@ func _send_rate_limited_feedback(slot: int) -> void:
 		return
 	_last_rate_feedback_time[slot] = now
 	_send_feedback(slot, TOO_MANY_COMMANDS_FEEDBACK, true)
-
 
 # --- Snapshots and reliable events ---------------------------------------------
 
@@ -414,7 +395,6 @@ func _bound_human_slots() -> Array[int]:
 		slots.append(slot)
 	slots.sort()
 	return slots
-
 
 func _winner_fields() -> Dictionary:
 	var match_over: bool = _finished or (_world != null and _world.is_match_over())
@@ -437,7 +417,6 @@ func _winner_fields() -> Dictionary:
 			winner_team = _roster.get_team_id(winner_player)
 	return {"has_winner": true, "player": winner_player, "team": winner_team}
 
-
 ## Streams fog-filtered compact frames at 20 Hz: one envelope list per bound
 ## human slot (chunked when a frame exceeds the MTU budget).
 func _emit_stream_frames(seq: int) -> void:
@@ -455,7 +434,6 @@ func _emit_stream_frames(seq: int) -> void:
 	if not frames.is_empty():
 		_on_snapshot.call(_room_id, frames)
 
-
 func _refresh_entity_info() -> void:
 	if _world == null or _roster == null:
 		return
@@ -466,7 +444,6 @@ func _refresh_entity_info() -> void:
 		for building: BuildingEntity in _world.get_buildings(player_id):
 			if building != null and is_instance_valid(building) and building.is_alive():
 				_entity_info[building.entity_id] = {"owner": player_id, "position": building.global_position}
-
 
 ## Legacy full snapshot for one viewer (filtered by fog/interest). Used for
 ## resume_session_result and final match results.
@@ -479,12 +456,10 @@ func _build_legacy_snapshot_for(seq: int, viewer_slot: int) -> Dictionary:
 		seq, _tick, _elapsed_seconds, state, int(winner["player"]), int(winner["team"])
 	)
 
-
 func _build_snapshot(seq: int) -> Dictionary:
 	var slots: Array[int] = _bound_human_slots()
 	var viewer_slot: int = slots[0] if not slots.is_empty() else 1
 	return _build_legacy_snapshot_for(seq, viewer_slot)
-
 
 ## Queues one reliable event. [param audience]: EVENT_AUDIENCE_OWNER (owner +
 ## allies always; enemies only when [param position] is visible), GLOBAL
@@ -505,7 +480,6 @@ func _queue_event(
 	_pending_events.append({
 		"event": safe, "audience": audience, "owner": owner, "position": position,
 	})
-
 
 func _flush_events() -> void:
 	if _pending_events.is_empty():
@@ -537,7 +511,6 @@ func _flush_events() -> void:
 	if not batches_by_slot.is_empty():
 		_on_event.call(_room_id, batches_by_slot)
 
-
 ## Per-viewer event audience filter: no enemy-private outcomes leak; enemy
 ## actions are sent only when their position is visible/within interest.
 func _event_visible_to(wrapper: Dictionary, viewer_slot: int) -> bool:
@@ -547,6 +520,8 @@ func _event_visible_to(wrapper: Dictionary, viewer_slot: int) -> bool:
 	var position: Variant = wrapper.get("position", null)
 	if audience == EVENT_AUDIENCE_POSITION:
 		return _position_visible_to(viewer_slot, position)
+	if audience == EVENT_AUDIENCE_SELF:
+		return int(wrapper.get("owner", 0)) == viewer_slot
 	# EVENT_AUDIENCE_OWNER
 	var owner_id: int = int(wrapper.get("owner", 0))
 	if owner_id <= 0:
@@ -556,7 +531,6 @@ func _event_visible_to(wrapper: Dictionary, viewer_slot: int) -> bool:
 	if _roster != null and _roster.get_team_id(owner_id) == _roster.get_team_id(viewer_slot):
 		return true
 	return _position_visible_to(viewer_slot, position)
-
 
 func _position_visible_to(viewer_slot: int, position: Variant) -> bool:
 	if _world == null or not (position is Vector3):
@@ -589,7 +563,6 @@ func _position_visible_to(viewer_slot: int, position: Variant) -> bool:
 			return true
 	return false
 
-
 func _on_world_entity_spawned(entity: Node3D) -> void:
 	if _finished or not (entity is BuildingEntity):
 		return
@@ -603,7 +576,6 @@ func _on_world_entity_spawned(entity: Node3D) -> void:
 		"x": building.global_position.x, "y": building.global_position.y, "z": building.global_position.z,
 	}, EVENT_AUDIENCE_OWNER, building.owner_player_id, building.global_position)
 
-
 func _on_world_building_completed(building: BuildingEntity) -> void:
 	if _finished or building == null or building.definition == null:
 		return
@@ -611,7 +583,6 @@ func _on_world_building_completed(building: BuildingEntity) -> void:
 		"entity_id": building.entity_id, "owner": building.owner_player_id,
 		"def_id": building.definition.building_id,
 	}, EVENT_AUDIENCE_OWNER, building.owner_player_id, building.global_position)
-
 
 func _on_world_unit_trained(unit: SkirmishUnitEntity) -> void:
 	if _finished or unit == null or unit.definition == null:
@@ -622,7 +593,6 @@ func _on_world_unit_trained(unit: SkirmishUnitEntity) -> void:
 		"def_id": unit.definition.unit_id,
 	}, EVENT_AUDIENCE_OWNER, unit.owner_player_id, unit.global_position)
 
-
 func _on_world_entity_removed(entity_id: int) -> void:
 	if _finished or entity_id <= 0:
 		return
@@ -632,24 +602,20 @@ func _on_world_entity_removed(entity_id: int) -> void:
 	var position: Variant = info.get("position", null)
 	_queue_event(&"entity_removed", {"entity_id": entity_id}, EVENT_AUDIENCE_OWNER, owner_id, position)
 
-
 func _on_world_research_started(player_id: int, tech_id: StringName) -> void:
 	if _finished:
 		return
 	_queue_event(&"research_started", {"owner": player_id, "tech_id": tech_id}, EVENT_AUDIENCE_OWNER, player_id)
-
 
 func _on_world_research_completed(player_id: int, tech_id: StringName) -> void:
 	if _finished:
 		return
 	_queue_event(&"research_completed", {"owner": player_id, "tech_id": tech_id}, EVENT_AUDIENCE_OWNER, player_id)
 
-
 func _on_world_age_advance_started(player_id: int, target_age_id: StringName) -> void:
 	if _finished:
 		return
 	_queue_event(&"age_advance_started", {"owner": player_id, "target_age_id": target_age_id}, EVENT_AUDIENCE_OWNER, player_id)
-
 
 func _on_world_age_advanced(player_id: int, previous_age_id: StringName, new_age_id: StringName) -> void:
 	if _finished:
@@ -657,7 +623,6 @@ func _on_world_age_advanced(player_id: int, previous_age_id: StringName, new_age
 	_queue_event(&"age_advanced", {
 		"owner": player_id, "previous_age_id": previous_age_id, "new_age_id": new_age_id,
 	}, EVENT_AUDIENCE_OWNER, player_id)
-
 
 func _on_world_building_upgraded(building: BuildingEntity, previous_id: StringName, new_id: StringName) -> void:
 	if _finished or building == null:
@@ -667,7 +632,6 @@ func _on_world_building_upgraded(building: BuildingEntity, previous_id: StringNa
 		"previous_id": previous_id, "new_id": new_id,
 	}, EVENT_AUDIENCE_OWNER, building.owner_player_id, building.global_position)
 
-
 func _on_world_worker_specialized(worker: SkirmishUnitEntity, specialization_id: StringName) -> void:
 	if _finished or worker == null:
 		return
@@ -676,7 +640,6 @@ func _on_world_worker_specialized(worker: SkirmishUnitEntity, specialization_id:
 		"specialization_id": specialization_id,
 	}, EVENT_AUDIENCE_OWNER, worker.owner_player_id, worker.global_position)
 
-
 func _on_world_hero_spawned(player_id: int, hero: SkirmishUnitEntity) -> void:
 	if _finished or hero == null or hero.definition == null:
 		return
@@ -684,12 +647,10 @@ func _on_world_hero_spawned(player_id: int, hero: SkirmishUnitEntity) -> void:
 		"entity_id": hero.entity_id, "owner": player_id, "hero_id": hero.definition.unit_id,
 	}, EVENT_AUDIENCE_OWNER, player_id, hero.global_position)
 
-
 func _on_world_hero_died(player_id: int, hero_id: StringName) -> void:
 	if _finished:
 		return
 	_queue_event(&"hero_died", {"owner": player_id, "hero_id": hero_id}, EVENT_AUDIENCE_OWNER, player_id)
-
 
 func _on_world_hero_skill_used(payload: Dictionary) -> void:
 	if _finished or payload.is_empty():
@@ -703,7 +664,6 @@ func _on_world_hero_skill_used(payload: Dictionary) -> void:
 		"owner": player_id, "ability_id": ability_id,
 	}, EVENT_AUDIENCE_OWNER, player_id, origin)
 
-
 func _on_world_hero_mount_changed(player_id: int, mounted: bool) -> void:
 	if _finished:
 		return
@@ -711,22 +671,18 @@ func _on_world_hero_mount_changed(player_id: int, mounted: bool) -> void:
 	var position: Variant = hero.global_position if hero != null and is_instance_valid(hero) else null
 	_queue_event(&"hero_mount_changed", {"owner": player_id, "mounted": mounted}, EVENT_AUDIENCE_OWNER, player_id, position)
 
-
 func _on_world_hero_leveled_up(player_id: int, level: int, _unlocked_abilities: Array[StringName]) -> void:
 	if _finished or player_id <= 0 or level <= 0: return
 	var hero: SkirmishUnitEntity = _world.get_hero_unit(player_id) if _world != null else null
 	_queue_event(&"hero_leveled_up", {"owner": player_id, "level": level}, EVENT_AUDIENCE_OWNER, player_id, hero.global_position if hero != null and is_instance_valid(hero) else null)
 
-
 func _on_world_hero_relic_picked_up(player_id: int, relic_id: StringName, position: Vector3) -> void:
 	if _finished or player_id <= 0 or relic_id == &"": return
 	_queue_event(&"relic_picked_up", {"owner": player_id, "relic_id": relic_id}, EVENT_AUDIENCE_OWNER, player_id, position)
 
-
 func _on_world_hero_relic_dropped(player_id: int, relic_id: StringName, position: Vector3) -> void:
 	if _finished or player_id <= 0 or relic_id == &"": return
 	_queue_event(&"relic_dropped", {"owner": player_id, "relic_id": relic_id}, EVENT_AUDIENCE_POSITION, 0, position)
-
 
 func _on_world_wall_breached(payload: Dictionary) -> void:
 	if _finished or payload.is_empty():
@@ -739,14 +695,12 @@ func _on_world_wall_breached(payload: Dictionary) -> void:
 		"entity_id": entity_id, "owner": owner_id,
 	}, EVENT_AUDIENCE_OWNER, owner_id, payload.get("position", null))
 
-
 func _on_world_tree_felled(node_id: int, world_position: Vector3, _variant: StringName) -> void:
 	if _finished:
 		return
 	_queue_event(&"tree_felled", {
 		"node_id": node_id, "x": world_position.x, "y": world_position.y, "z": world_position.z,
 	}, EVENT_AUDIENCE_POSITION, 0, world_position)
-
 
 func _on_world_animal_killed(node_id: int, kind: StringName, world_position: Vector3, _by_combat: bool) -> void:
 	if _finished:
@@ -756,14 +710,12 @@ func _on_world_animal_killed(node_id: int, kind: StringName, world_position: Vec
 		"x": world_position.x, "y": world_position.y, "z": world_position.z,
 	}, EVENT_AUDIENCE_POSITION, 0, world_position)
 
-
 func _on_world_livestock_owner_changed(sheep_id: int, previous_owner: int, new_owner: int) -> void:
 	if _finished:
 		return
 	_queue_event(&"livestock_owner_changed", {
 		"sheep_id": sheep_id, "previous_owner": previous_owner, "new_owner": new_owner,
 	}, EVENT_AUDIENCE_GLOBAL, 0)
-
 
 func _on_world_capture_site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int) -> void:
 	if _finished:
@@ -772,7 +724,6 @@ func _on_world_capture_site_owner_changed(site_id: StringName, owner_team: int, 
 		"site_id": site_id, "owner_team": owner_team, "capturing_team": capturing_team,
 	}, EVENT_AUDIENCE_GLOBAL, 0)
 
-
 func _on_world_unit_converted(unit: SkirmishUnitEntity, from_player_id: int, to_player_id: int, _duration: float) -> void:
 	if _finished or unit == null:
 		return
@@ -780,12 +731,29 @@ func _on_world_unit_converted(unit: SkirmishUnitEntity, from_player_id: int, to_
 		"entity_id": unit.entity_id, "from_owner": from_player_id, "to_owner": to_player_id,
 	}, EVENT_AUDIENCE_OWNER, to_player_id, unit.global_position)
 
+func _on_world_under_attack_alert(
+	player_id: int, entity_id: int, position: Vector3, severity: StringName
+) -> void:
+	if _finished or _world == null or player_id <= 0 or entity_id <= 0:
+		return
+	var entity: Node3D = _world.get_entity_by_id(entity_id) as Node3D
+	var def_id: StringName = &""
+	if entity is BuildingEntity and (entity as BuildingEntity).definition != null:
+		def_id = (entity as BuildingEntity).definition.building_id
+	elif entity is SkirmishUnitEntity and (entity as SkirmishUnitEntity).definition != null:
+		def_id = (entity as SkirmishUnitEntity).definition.unit_id
+	if def_id == &"":
+		return
+	_queue_event(&"under_attack_alert", {
+		"owner": player_id, "entity_id": entity_id, "def_id": def_id,
+		"severity": severity, "x": position.x, "y": position.y, "z": position.z,
+	}, EVENT_AUDIENCE_SELF, player_id, position)
+
 
 func _on_world_player_eliminated(player_id: int) -> void:
 	if _finished:
 		return
 	_queue_event(&"player_eliminated", {"player_id": player_id}, EVENT_AUDIENCE_GLOBAL)
-
 
 func _on_world_match_ended(winner_player_id: int) -> void:
 	if _finished or _shutdown:
@@ -803,10 +771,8 @@ func _on_world_match_ended(winner_player_id: int) -> void:
 	if not _on_finished.is_null():
 		_on_finished.call(_room_id, _winner_slot, final_snapshot)
 
-
 func _on_world_feedback(player_id: int, message: String, is_error: bool) -> void:
 	_send_feedback(player_id, message, is_error)
-
 
 func _send_feedback(slot: int, message: String, is_error: bool) -> void:
 	var peer_id: int = int(_peer_for_slot.get(slot, 0))
@@ -814,11 +780,9 @@ func _send_feedback(slot: int, message: String, is_error: bool) -> void:
 		return
 	_on_feedback.call(peer_id, message, is_error)
 
-
 func _feedback_raw(message: String, is_error: bool) -> void:
 	for raw_slot: Variant in _peer_for_slot.keys():
 		_send_feedback(int(raw_slot), message, is_error)
-
 
 # --- Queries -------------------------------------------------------------------
 
@@ -827,7 +791,6 @@ func capture_snapshot() -> Dictionary:
 		return {}
 	_snapshot_seq += 1
 	return _build_snapshot(_snapshot_seq)
-
 
 ## Viewer-filtered legacy full snapshot for [param slot] (resume/reconnect).
 ## Resets that viewer's sync so the next streamed frame is a keyframe and
@@ -846,13 +809,11 @@ func capture_snapshot_for_slot(slot: int) -> Dictionary:
 	_sync.seed_legacy_state(viewer_slot, _snapshot_seq, state)
 	return legacy
 
-
 ## Records a viewer acknowledgement for compact delta baselines.
 func handle_ack(slot: int, seq: int) -> bool:
 	if _shutdown or not _configured:
 		return false
 	return _sync.handle_ack(slot, seq)
-
 
 ## Client reported a missing delta baseline; throttled keyframe request.
 func handle_resync(slot: int) -> bool:
@@ -866,83 +827,65 @@ func handle_resync(slot: int) -> bool:
 	_sync.handle_resync(slot)
 	return true
 
-
 ## Forces the next streamed frame for every viewer to be a keyframe.
 func request_keyframe_all() -> void:
 	_sync.request_keyframe_all()
-
 
 ## Per-viewer sync diagnostics (acked/sent seq, keyframes, deltas, resources).
 func get_sync_stats(slot: int) -> Dictionary:
 	return _sync.get_stats(slot)
 
-
 func get_match_options() -> Dictionary:
 	return _match_options.duplicate(true)
-
 
 ## Map archetype used to generate this room's world map (default "mainland").
 func get_map_type_id() -> StringName:
 	return StringName(String(_match_options.get("map_type_id", "mainland")))
 
-
 func get_room_id() -> String:
 	return _room_id
-
 
 func get_slot_for_peer(peer_id: int) -> int:
 	return int(_slot_for_peer.get(peer_id, 0))
 
-
 func get_peer_for_slot(slot: int) -> int:
 	return int(_peer_for_slot.get(slot, 0))
-
 
 func get_active_player_ids() -> Array[int]:
 	if _roster == null:
 		return [] as Array[int]
 	return _roster.get_active_player_ids()
 
-
 ## Winning player id (1..8), 0 for a draw, or -1 while running.
 func get_winner_slot() -> int:
 	return _winner_slot
-
 
 func get_winner_team_id() -> int:
 	if _winner_slot <= 0 or _roster == null:
 		return 0
 	return _roster.get_team_id(_winner_slot)
 
-
 func is_finished() -> bool:
 	return _finished
-
 
 func is_configured() -> bool:
 	return _configured
 
-
 func get_map() -> TestValleyMap:
 	return _map
-
 
 func get_world() -> SkirmishWorld:
 	return _world
 
-
 func get_roster() -> MatchRoster:
 	return _roster.duplicate_roster() if _roster != null else null
-
 
 func get_rate_limiter() -> CommandRateLimiter:
 	return _rate_limiter
 
-
 ## Authoritative room clock in seconds (advances only while unpaused and live).
 func get_elapsed_seconds() -> float:
 	return _elapsed_seconds
-
 
 func shutdown() -> void:
 	if _shutdown:
@@ -987,12 +930,12 @@ func shutdown() -> void:
 		_disconnect_world(&"livestock_owner_changed", _on_world_livestock_owner_changed)
 		_disconnect_world(&"capture_site_owner_changed", _on_world_capture_site_owner_changed)
 		_disconnect_world(&"unit_converted", _on_world_unit_converted)
+		_disconnect_world(&"under_attack_alert", _on_world_under_attack_alert)
 	_sync.reset()
 	_entity_info.clear()
 	_pending_events.clear()
 	# queue_free() is safe for detached nodes too (and resolves in exported builds).
 	queue_free()
-
 
 func _disconnect_world(signal_name: StringName, callable: Callable) -> void:
 	if _world != null and is_instance_valid(_world) and _world.is_connected(signal_name, callable):

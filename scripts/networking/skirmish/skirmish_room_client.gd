@@ -399,6 +399,7 @@ func get_player_economy_state(player_id: int) -> Dictionary:
 	entry["hero_level"] = int(raw.get("hero_level", 0))
 	entry["hero_xp"] = int(raw.get("hero_xp", 0))
 	entry["hero_relic_id"] = raw.get("hero_relic_id", &"") as StringName
+	entry["researched_mask"] = int(raw.get("researched_mask", 0))
 	return entry
 
 
@@ -707,6 +708,7 @@ func _accept_legacy_snapshot(snapshot: Dictionary) -> Dictionary:
 		entry["queue_count"] = int(entry.get("queue_count", 0))
 		entry["queue_unit_id"] = entry.get("queue_unit_id", &"") as StringName
 		entry["queue_progress"] = float(entry.get("queue_progress", 0.0))
+		SkirmishWireDetails.apply_defaults(entry)
 		_entity_cache[int(entry["id"])] = entry
 	_players_cache = (parsed["players"] as Dictionary).duplicate(true)
 	_sites_cache = {}

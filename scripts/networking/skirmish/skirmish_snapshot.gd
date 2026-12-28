@@ -37,7 +37,7 @@ const EVENT_TYPES: Array[StringName] = [
 	&"building_upgraded", &"worker_specialized", &"hero_spawned", &"hero_died",
 	&"hero_skill_used", &"hero_mount_changed", &"wall_breached", &"tree_felled",
 	&"animal_killed", &"livestock_owner_changed", &"site_captured", &"unit_converted",
-	&"hero_leveled_up", &"relic_picked_up", &"relic_dropped",
+	&"hero_leveled_up", &"relic_picked_up", &"relic_dropped", &"under_attack_alert",
 ]
 const EVENT_MAX_KEYS: int = 10
 ## Newer event payloads never carry more than this many keys.
@@ -357,6 +357,32 @@ static func sanitize_event(raw: Variant) -> Dictionary:
 				return {}
 			out["owner"] = relic_owner
 			out["relic_id"] = relic_id_text
+		&"under_attack_alert":
+			if not _only_keys(source, ["seq", "tick", "type", "owner", "entity_id", "def_id", "severity", "x", "y", "z"]):
+				return {}
+			var alert_owner: int = _read_int(source.get("owner", 0), 1, MAX_PLAYERS)
+			var alert_entity: int = _read_int(source.get("entity_id", 0), 1, MAX_ID)
+			var alert_def: StringName = _read_id(source.get("def_id", &""))
+			var severity_raw: Variant = source.get("severity", &"")
+			if alert_owner <= 0 or alert_entity <= 0 or String(alert_def).is_empty():
+				return {}
+			if not (severity_raw is StringName or severity_raw is String):
+				return {}
+			var severity_id: StringName = StringName(String(severity_raw))
+			if severity_id != &"building" and severity_id != &"unit":
+				return {}
+			var alert_x: float = _read_float(source.get("x", NAN), -MAX_COORD, MAX_COORD)
+			var alert_y: float = _read_float(source.get("y", NAN), -MAX_COORD, MAX_COORD)
+			var alert_z: float = _read_float(source.get("z", NAN), -MAX_COORD, MAX_COORD)
+			if is_nan(alert_x) or is_nan(alert_y) or is_nan(alert_z):
+				return {}
+			out["owner"] = alert_owner
+			out["entity_id"] = alert_entity
+			out["def_id"] = alert_def
+			out["severity"] = severity_id
+			out["x"] = quantize_position(alert_x)
+			out["y"] = quantize_position(alert_y)
+			out["z"] = quantize_position(alert_z)
 		&"wall_breached":
 			if not _only_keys(source, ["seq", "tick", "type", "entity_id", "owner"]):
 				return {}
