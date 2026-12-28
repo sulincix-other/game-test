@@ -151,6 +151,23 @@ func test_fast_mode_scenarios_keep_core_and_shorten_route() -> void:
 			assert_true(bool(scenario.get("net_sync", false)), "net sync flag preserved")
 
 
+func test_map_scenarios_cover_2_4_8_and_new_archetype() -> void:
+	var scenarios: Array[Dictionary] = BenchLib.build_map_scenarios()
+	assert_eq(scenarios.size(), 2, "map-only mode runs prewarm + matrix")
+	assert_eq(String(scenarios[0]["kind"]), "map_prewarm", "prewarm scenario first")
+	assert_eq(String(scenarios[0]["id"]), "map_prewarm_4p", "4p prewarm scenario kept")
+	assert_eq(String(scenarios[1]["kind"]), "map_matrix", "matrix scenario second")
+	var ids: Array[String] = []
+	var types: Array[String] = []
+	for raw_case: Variant in scenarios[1]["cases"] as Array:
+		var map_case: Dictionary = raw_case as Dictionary
+		ids.append(String(map_case["id"]))
+		types.append(String(map_case["map_type"]))
+	assert_true(ids.has("map_2p_mainland") and ids.has("map_4p_mainland") and ids.has("map_8p_mainland"), "2/4/8p mainland rows present: %s" % str(ids))
+	assert_true(types.has("highlands"), "new archetype row present: %s" % str(types))
+	assert_eq(BenchLib.MAP_MATRIX_CASES.size(), 4, "four matrix cases")
+
+
 func test_regression_gate_reports_pass_fail_and_known_warnings() -> void:
 	var good: Dictionary = {
 		"results": [

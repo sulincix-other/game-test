@@ -6,6 +6,8 @@ extends SceneTree
 ## Env overrides:
 ##   PERF_TICK_SCALE=<float>   scales tick/frame counts (default 1.0)
 ##   PERF_SKIP_SCENE=1         skips the skirmish_match scene boot/frame scenario
+##   PERF_FAST=1               compact tick/frame matrix (drops heavy map prewarm)
+##   PERF_MAP_ONLY=1           runs only map_prewarm_4p + map_matrix (2/4/8p + highlands)
 ##   PERF_OUT_JSON=<path>      JSON artifact path (default docs/performance/bench_latest.json)
 ##
 ## Measures simulation tick cost (SkirmishWorld.advance), SkirmishMatch scene
@@ -35,7 +37,11 @@ func _run() -> void:
 	_fast = OS.get_environment("PERF_FAST").strip_edges() == "1"
 	if _fast:
 		_scale = minf(_scale, 0.25)
-	var scenarios: Array[Dictionary] = BenchLib.build_scenarios(_scale, skip_scene, _fast)
+	var map_only: bool = OS.get_environment("PERF_MAP_ONLY").strip_edges() == "1"
+	var scenarios: Array[Dictionary] = (
+		BenchLib.build_map_scenarios() if map_only
+		else BenchLib.build_scenarios(_scale, skip_scene, _fast)
+	)
 	var result: Dictionary = _collect_environment()
 	result["budgets"] = BenchLib.BUDGETS.duplicate()
 	result["results"] = []
@@ -49,6 +55,8 @@ func _run() -> void:
 			entry = _run_route_scenario(scenario)
 		elif scenario_kind == "map_prewarm":
 			entry = await _run_map_prewarm_scenario(scenario)
+		elif scenario_kind == "map_matrix":
+			entry = await _run_map_matrix_scenario(scenario)
 		else:
 			entry = await _run_world_scenario(scenario)
 		(result["results"] as Array).append(entry)
@@ -76,6 +84,16 @@ func _run() -> void:
 			print("PERF_MAP_PREWARM cold_ms=%.2f warm_ms=%.2f" % [
 				float(entry.get("cold_ms", 0.0)), float(entry.get("warm_ms", 0.0)),
 			])
+		if entry.has("cases"):
+			for raw_case: Variant in entry.get("cases", []) as Array:
+				var map_case: Dictionary = raw_case as Dictionary
+				print("PERF_MAP_CASE id=%s size=%s players=%d type=%s gen_ms=%.2f rebuild_ms=%.2f total_ms=%.2f" % [
+					String(map_case.get("id", "")), String(map_case.get("size_id", "")),
+					int(map_case.get("players", 0)), String(map_case.get("map_type", "")),
+					float(map_case.get("map_generation_ms", 0.0)),
+					float(map_case.get("map_rebuild_ms", 0.0)),
+					float(map_case.get("total_ms", 0.0)),
+				])
 	result["rows"] = rows
 	result["markdown_table"] = BenchLib.build_markdown_table(rows)
 	var wrote: bool = _write_json(result)
@@ -542,6 +560,70 @@ func _run_map_prewarm_scenario(scenario: Dictionary) -> Dictionary:
 	entry["budget_ms"] = 0.0
 	entry["verdict"] = "unknown"
 	entry["note"] = "cold = map generation + TestValleyMap rebuild; warm = cached deterministic MapDefinition + fresh presentation rebuild (definition cache in NetworkMatchMapCache)"
+	return entry
+
+
+func _run_map_matrix_scenario(scenario: Dictionary) -> Dictionary:
+	EventBus.reset()
+	var entry: Dictionary = {
+		"id": String(scenario["id"]), "kind": "map_matrix", "status": "ok", "cases": [],
+	}
+	var totals: Array[float] = []
+	var generation_total: float = 0.0
+	var rebuild_total: float = 0.0
+	for raw_case: Variant in scenario.get("cases", []) as Array:
+		var case_info: Dictionary = raw_case as Dictionary
+		var case_id: String = String(case_info.get("id", "map"))
+		var players: int = int(case_info.get("players", 4))
+		var size_id: String = String(case_info.get("size_id", "four"))
+		var map_type: String = String(case_info.get("map_type", "mainland"))
+		var roster: MatchRoster = MatchRoster.create_default(
+			players, StringName(size_id), BenchLib.BENCH_SEED, MatchRoster.TEAM_MODE_FFA
+		)
+		var generation_start: int = Time.get_ticks_usec()
+		var definition: MapDefinition = MapGenerator.generate_for_match(
+			BenchLib.BENCH_SEED, roster.size_id, players, null, StringName(map_type)
+		)
+		var generation_ms: float = float(Time.get_ticks_usec() - generation_start) / 1000.0
+		if definition == null:
+			entry["cases"].append({
+				"id": case_id, "size_id": size_id, "players": players,
+				"map_type": map_type, "status": "unavailable",
+			})
+			continue
+		var packed: PackedScene = load(BenchLib.MAP_SCENE_PATH) as PackedScene
+		var map: TestValleyMap = packed.instantiate() as TestValleyMap
+		map.definition = definition
+		map.name = "PerfMapMatrix_%s" % case_id
+		var rebuild_start: int = Time.get_ticks_usec()
+		root.add_child(map)
+		await process_frame
+		var rebuild_ms: float = float(Time.get_ticks_usec() - rebuild_start) / 1000.0
+		var resource_count: int = definition.forest_centers.size()
+		var total_ms: float = generation_ms + rebuild_ms
+		generation_total += generation_ms
+		rebuild_total += rebuild_ms
+		totals.append(total_ms)
+		entry["cases"].append({
+			"id": case_id, "status": "ok", "size_id": size_id,
+			"players": players, "map_type": map_type,
+			"spawns": definition.spawn_points.size(),
+			"forest_zones": resource_count,
+			"map_generation_ms": BenchLib.round_metric(generation_ms, 2),
+			"map_rebuild_ms": BenchLib.round_metric(rebuild_ms, 2),
+			"total_ms": BenchLib.round_metric(total_ms, 2),
+		})
+		root.remove_child(map)
+		map.queue_free()
+		await process_frame
+	var summary: Dictionary = BenchLib.summarize(totals)
+	entry["timing"] = _rounded_summary(summary)
+	entry["total_generation_ms"] = BenchLib.round_metric(generation_total, 2)
+	entry["total_rebuild_ms"] = BenchLib.round_metric(rebuild_total, 2)
+	entry["budget_ms"] = 0.0
+	entry["verdict"] = "unknown"
+	entry["note"] = "per-case MapGenerator.generate_for_match + TestValleyMap._ready rebuild on clean HEAD maps; report-only (no hard map budget)"
+	EventBus.reset()
 	return entry
 
 

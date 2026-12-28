@@ -58,6 +58,15 @@ const SCENARIOS: Array[Dictionary] = [
 	},
 ]
 
+## Compact map-only matrix: generation + TestValleyMap rebuild for 2/4/8 seats
+## plus one newer archetype (highlands) on the 4-seat preset.
+const MAP_MATRIX_CASES: Array[Dictionary] = [
+	{"id": "map_2p_mainland", "players": 2, "size_id": "duel", "map_type": "mainland"},
+	{"id": "map_4p_mainland", "players": 4, "size_id": "four", "map_type": "mainland"},
+	{"id": "map_8p_mainland", "players": 8, "size_id": "eight", "map_type": "mainland"},
+	{"id": "map_4p_highlands", "players": 4, "size_id": "four", "map_type": "highlands"},
+]
+
 const BUDGETS: Dictionary = {
 	"server_tick_avg_ms": SERVER_TICK_BUDGET_MS,
 	"server_tick_p95_ms": SERVER_TICK_BUDGET_MS,
@@ -68,6 +77,20 @@ const BUDGETS: Dictionary = {
 	"route_query_p95_ms": ROUTE_QUERY_BUDGET_MS,
 	"net_frame_build_avg_ms": NET_FRAME_BUILD_BUDGET_MS,
 }
+
+
+## Returns a compact map-only scenario list (used by PERF_MAP_ONLY=1 to refresh
+## map generation/rebuild/prewarm rows without booting the world/net scenarios).
+static func build_map_scenarios() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for raw: Dictionary in SCENARIOS:
+		if String(raw.get("kind", "")) == "map_prewarm":
+			result.append(raw.duplicate(true))
+	result.append({
+		"id": "map_matrix", "kind": "map_matrix",
+		"cases": MAP_MATRIX_CASES.duplicate(true),
+	})
+	return result
 
 
 ## Returns a deep copy of [constant SCENARIOS] with tick/frame counts scaled by

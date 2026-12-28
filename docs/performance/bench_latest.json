@@ -26,7 +26,7 @@
     "display_driver": "headless",
     "os": "Linux"
   },
-  "markdown_table": "| Scenario | Status | Samples | Avg ms | P50 ms | P95 ms | Max ms | Budget ms | Verdict |\n|---|---|---|---|---|---|---|---|---|\n| world_2p | ok | 90 | 5.797 | 4.512 | 5.448 | 60.844 | 33.300 | pass |\n| world_4p | ok | 45 | 9.150 | 8.841 | 10.333 | 12.883 | 33.300 | pass |\n| world_8p | ok | 30 | 22.723 | 22.195 | 24.727 | 28.837 | 33.300 | pass |\n| route_planner | ok | 100 | 31.281 | 7.710 | 146.552 | 511.944 | 250.000 | pass |\n| map_prewarm_4p | ok | 2 | 4558.864 | 4558.864 | 5784.985 | 5921.221 | 0.000 | unknown |\n| match_scene_2p | ok | 300 | 4.273 | 2.765 | 7.270 | 36.953 | 16.667 | pass |",
+  "markdown_table": "| Scenario | Status | Samples | Avg ms | P50 ms | P95 ms | Max ms | Budget ms | Verdict |\n|---|---|---|---|---|---|---|---|---|\n| world_2p | ok | 90 | 5.797 | 4.512 | 5.448 | 60.844 | 33.300 | pass |\n| world_4p | ok | 45 | 9.150 | 8.841 | 10.333 | 12.883 | 33.300 | pass |\n| world_8p | ok | 30 | 22.723 | 22.195 | 24.727 | 28.837 | 33.300 | pass |\n| route_planner | ok | 100 | 31.281 | 7.710 | 146.552 | 511.944 | 250.000 | pass |\n| map_prewarm_4p | ok | 2 | 8695.013 | 8695.013 | 9773.549 | 9893.386 | 0.000 | unknown |\n| map_matrix | ok | 4 | 12495.161 | 8021.198 | 25030.789 | 27735.338 | 0.000 | unknown |\n| match_scene_2p | ok | 300 | 4.273 | 2.765 | 7.270 | 36.953 | 16.667 | pass |",
   "results": [
     {
       "budget_ms": 33.3,
@@ -275,7 +275,7 @@
     },
     {
       "budget_ms": 0.0,
-      "cold_ms": 5921.22,
+      "cold_ms": 9893.39,
       "cold_prepared": true,
       "id": "map_prewarm_4p",
       "kind": "map_prewarm",
@@ -284,17 +284,86 @@
       "size_id": "four",
       "status": "ok",
       "timing": {
-        "avg_ms": 4558.864,
+        "avg_ms": 8695.013,
         "count": 2,
-        "max_ms": 5921.221,
-        "min_ms": 3196.507,
-        "p50_ms": 4558.864,
-        "p95_ms": 5784.985,
-        "total_ms": 9117.728
+        "max_ms": 9893.386,
+        "min_ms": 7496.64,
+        "p50_ms": 8695.013,
+        "p95_ms": 9773.549,
+        "total_ms": 17390.026
       },
       "verdict": "unknown",
-      "warm_ms": 3196.51,
+      "warm_ms": 7496.64,
       "warm_prepared": true
+    },
+    {
+      "budget_ms": 0.0,
+      "cases": [
+        {
+          "forest_zones": 6,
+          "id": "map_2p_mainland",
+          "map_generation_ms": 2280.6,
+          "map_rebuild_ms": 4056.79,
+          "map_type": "mainland",
+          "players": 2,
+          "size_id": "duel",
+          "spawns": 2,
+          "status": "ok",
+          "total_ms": 6337.39
+        },
+        {
+          "forest_zones": 12,
+          "id": "map_4p_mainland",
+          "map_generation_ms": 2205.56,
+          "map_rebuild_ms": 7499.45,
+          "map_type": "mainland",
+          "players": 4,
+          "size_id": "four",
+          "spawns": 4,
+          "status": "ok",
+          "total_ms": 9705.01
+        },
+        {
+          "forest_zones": 24,
+          "id": "map_8p_mainland",
+          "map_generation_ms": 6789.53,
+          "map_rebuild_ms": 20945.81,
+          "map_type": "mainland",
+          "players": 8,
+          "size_id": "eight",
+          "spawns": 8,
+          "status": "ok",
+          "total_ms": 27735.34
+        },
+        {
+          "forest_zones": 12,
+          "id": "map_4p_highlands",
+          "map_generation_ms": 1264.54,
+          "map_rebuild_ms": 4938.37,
+          "map_type": "highlands",
+          "players": 4,
+          "size_id": "four",
+          "spawns": 4,
+          "status": "ok",
+          "total_ms": 6202.91
+        }
+      ],
+      "id": "map_matrix",
+      "kind": "map_matrix",
+      "note": "per-case MapGenerator.generate_for_match + TestValleyMap._ready rebuild on clean HEAD maps; report-only (no hard map budget)",
+      "status": "ok",
+      "timing": {
+        "avg_ms": 12495.161,
+        "count": 4,
+        "max_ms": 27735.338,
+        "min_ms": 6202.908,
+        "p50_ms": 8021.198,
+        "p95_ms": 25030.789,
+        "total_ms": 49980.643
+      },
+      "total_generation_ms": 12540.22,
+      "total_rebuild_ms": 37440.42,
+      "verdict": "unknown"
     },
     {
       "boot_ms": 5221.53,
@@ -380,14 +449,25 @@
       "verdict": "pass"
     },
     {
-      "avg_ms": 4558.864,
-      "budget_ms": 0.0,
-      "max_ms": 5921.221,
-      "p50_ms": 4558.864,
-      "p95_ms": 5784.985,
-      "samples": 2,
       "scenario": "map_prewarm_4p",
       "status": "ok",
+      "samples": 2,
+      "avg_ms": 8695.013,
+      "p50_ms": 8695.013,
+      "p95_ms": 9773.549,
+      "max_ms": 9893.386,
+      "budget_ms": 0.0,
+      "verdict": "unknown"
+    },
+    {
+      "scenario": "map_matrix",
+      "status": "ok",
+      "samples": 4,
+      "avg_ms": 12495.161,
+      "p50_ms": 8021.198,
+      "p95_ms": 25030.789,
+      "max_ms": 27735.338,
+      "budget_ms": 0.0,
       "verdict": "unknown"
     },
     {
@@ -406,5 +486,70 @@
     "fast": false,
     "tick_scale": 1.0
   },
-  "timestamp": "2026-12-28T07:42:26"
+  "timestamp": "2026-12-28T07:42:26",
+  "map_remeasure": {
+    "commit": "544bcc7",
+    "timestamp": "2026-12-28T09:01:18",
+    "command": "PERF_MAP_ONLY=1 godot --headless --path <clean 544bcc7> --script res://tools/run_perf_benchmarks.gd",
+    "source_artifact": "/tmp/opencode/perf_map_after.json",
+    "rows_updated": [
+      "map_prewarm_4p",
+      "map_matrix"
+    ],
+    "note": "Map rows re-measured on clean 544bcc7 (4x map sizes + 10 archetypes); world tick/net/route/scene rows retained from 39fbaf1 pre-4x-map run and not re-measured in this map-only pass.",
+    "map_matrix_cases": [
+      {
+        "forest_zones": 6,
+        "id": "map_2p_mainland",
+        "map_generation_ms": 2280.6,
+        "map_rebuild_ms": 4056.79,
+        "map_type": "mainland",
+        "players": 2,
+        "size_id": "duel",
+        "spawns": 2,
+        "status": "ok",
+        "total_ms": 6337.39
+      },
+      {
+        "forest_zones": 12,
+        "id": "map_4p_mainland",
+        "map_generation_ms": 2205.56,
+        "map_rebuild_ms": 7499.45,
+        "map_type": "mainland",
+        "players": 4,
+        "size_id": "four",
+        "spawns": 4,
+        "status": "ok",
+        "total_ms": 9705.01
+      },
+      {
+        "forest_zones": 24,
+        "id": "map_8p_mainland",
+        "map_generation_ms": 6789.53,
+        "map_rebuild_ms": 20945.81,
+        "map_type": "mainland",
+        "players": 8,
+        "size_id": "eight",
+        "spawns": 8,
+        "status": "ok",
+        "total_ms": 27735.34
+      },
+      {
+        "forest_zones": 12,
+        "id": "map_4p_highlands",
+        "map_generation_ms": 1264.54,
+        "map_rebuild_ms": 4938.37,
+        "map_type": "highlands",
+        "players": 4,
+        "size_id": "four",
+        "spawns": 4,
+        "status": "ok",
+        "total_ms": 6202.91
+      }
+    ],
+    "map_prewarm_4p": {
+      "cold_ms": 9893.39,
+      "warm_ms": 7496.64
+    }
+  }
 }
