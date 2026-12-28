@@ -21,6 +21,7 @@ var _stats_box: PanelContainer = null
 var _stat_labels: Dictionary = {}
 var _rematch_button: Button = null
 var _return_button: Button = null
+var _controller_hint: Label = null
 
 
 func _ready() -> void:
@@ -32,27 +33,29 @@ func _build() -> void:
 		return
 	_built = true
 	theme = BannerfallTheme.get_theme()
+	if not theme.changed.is_connected(_on_theme_changed):
+		theme.changed.connect(_on_theme_changed)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_theme_constant_override("separation", 6)
 	_reason_label = Label.new()
 	_reason_label.name = "ReasonLabel"
 	_reason_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_reason_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_reason_label.add_theme_font_size_override("font_size", 15)
+	BannerfallTheme.apply_scaled_font(_reason_label, 15)
 	_reason_label.add_theme_color_override("font_color", COLOR_REASON)
 	add_child(_reason_label)
 	_winner_label = Label.new()
 	_winner_label.name = "WinnerLabel"
 	_winner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_winner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_winner_label.add_theme_font_size_override("font_size", 13)
+	BannerfallTheme.apply_scaled_font(_winner_label, 13)
 	_winner_label.add_theme_color_override("font_color", COLOR_TEXT)
 	add_child(_winner_label)
 	_meta_label = Label.new()
 	_meta_label.name = "MetaLabel"
 	_meta_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_meta_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_meta_label.add_theme_font_size_override("font_size", 11)
+	BannerfallTheme.apply_scaled_font(_meta_label, 11)
 	_meta_label.add_theme_color_override("font_color", COLOR_MUTED)
 	add_child(_meta_label)
 	_stats_box = PanelContainer.new()
@@ -96,7 +99,56 @@ func _build() -> void:
 	BannerfallTheme.apply_button_role(_return_button, &"GhostButton", 15)
 	_return_button.pressed.connect(_on_return_pressed)
 	buttons.add_child(_return_button)
+	_controller_hint = Label.new()
+	_controller_hint.name = "ControllerHint"
+	_controller_hint.text = "[D-pad] Navigate   [A] Select   [B] Back"
+	_controller_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_controller_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_controller_hint.add_theme_color_override("font_color", Color(0.93, 0.86, 0.68, 0.95))
+	BannerfallTheme.apply_scaled_font(_controller_hint, 11)
+	_controller_hint.visible = false
+	add_child(_controller_hint)
+	_rematch_button.focus_neighbor_right = _rematch_button.get_path_to(_return_button)
+	_return_button.focus_neighbor_left = _return_button.get_path_to(_rematch_button)
+	if not visibility_changed.is_connected(_on_visibility_changed):
+		visibility_changed.connect(_on_visibility_changed)
 	visible = false
+
+
+## Keyboard/gamepad users land on the primary result action when the panel
+## becomes visible instead of having no focused control.
+func _request_result_focus() -> void:
+	if not _built or not visible or not is_visible_in_tree():
+		return
+	if _rematch_button == null or not _rematch_button.is_visible_in_tree():
+		return
+	var viewport: Viewport = get_viewport()
+	if viewport != null:
+		var owner: Control = viewport.gui_get_focus_owner()
+		if owner != null and is_ancestor_of(owner):
+			return
+	_rematch_button.grab_focus()
+
+
+func _input(event: InputEvent) -> void:
+	if _controller_hint == null:
+		return
+	if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+		_controller_hint.visible = visible
+	elif event is InputEventKey or event is InputEventMouseButton:
+		if event.is_pressed():
+			_controller_hint.visible = false
+
+
+func _on_visibility_changed() -> void:
+	if visible:
+		if _controller_hint != null:
+			_controller_hint.visible = ControllerHintBar.is_gamepad_last_input()
+		_request_result_focus.call_deferred()
+
+
+func _on_theme_changed() -> void:
+	BannerfallTheme.refresh_scaled_fonts(self)
 
 
 ## Applies a view built by [MatchResultModel.build_view].
@@ -122,7 +174,9 @@ func apply_view(view: Dictionary) -> void:
 				_rows.append((raw_row as Dictionary).duplicate(true))
 				_add_stat_row(raw_row as Dictionary)
 	_stats_box.visible = not _rows.is_empty()
+	BannerfallTheme.refresh_scaled_fonts(self)
 	visible = true
+	_request_result_focus.call_deferred()
 
 
 func _add_stat_row(row: Dictionary) -> void:
@@ -132,7 +186,7 @@ func _add_stat_row(row: Dictionary) -> void:
 	label.text = str(row.get("label", key))
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_theme_font_size_override("font_size", 13)
+	BannerfallTheme.apply_scaled_font(label, 13)
 	label.add_theme_color_override("font_color", COLOR_MUTED)
 	_stats_grid.add_child(label)
 	var value := Label.new()
@@ -140,7 +194,7 @@ func _add_stat_row(row: Dictionary) -> void:
 	value.text = str(row.get("value", MatchResultModel.UNAVAILABLE))
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	value.add_theme_font_size_override("font_size", 13)
+	BannerfallTheme.apply_scaled_font(value, 13)
 	value.add_theme_color_override("font_color", COLOR_TEXT)
 	_stats_grid.add_child(value)
 	_stat_labels[key] = value
@@ -185,6 +239,11 @@ func get_rematch_button() -> Button:
 
 func get_return_button() -> Button:
 	return _return_button
+
+
+## Controller glyph hint row (visible while a gamepad was the last input).
+func get_controller_hint_label() -> Label:
+	return _controller_hint
 
 
 func _on_rematch_pressed() -> void:

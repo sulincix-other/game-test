@@ -28,9 +28,11 @@ var _help_overlay: HelpOverlay = null
 var _surrender_available: bool = false
 var _confirm_open: bool = false
 var _confirm_overlay: Control = null
+var _confirm_title_label: Label = null
 var _confirm_message_label: Label = null
 var _confirm_button: Button = null
 var _cancel_button: Button = null
+var _built_text_size: int = -1
 
 @onready var _root: Control = $Root
 @onready var _subtitle_label: Label = %SubtitleLabel
@@ -55,6 +57,8 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if _open:
 		refresh_binding_hints()
+		if _built_text_size != int(GameSettings.get_value(&"text_size")):
+			_style_buttons()
 
 
 func _ensure_ready() -> void:
@@ -62,6 +66,10 @@ func _ensure_ready() -> void:
 		return
 	_built = true
 	_root.theme = BannerfallTheme.get_theme()
+	BannerfallTheme.bind_text_size_refresh(_root)
+	ControllerHintBar.attach(
+		_root, ControllerHintBar.standard_hints([{"glyph": "L/R", "label": "Adjust"}])
+	)
 	_style_buttons()
 	if _resume_button != null:
 		_resume_button.pressed.connect(_on_resume_pressed)
@@ -93,6 +101,9 @@ func open() -> void:
 	visible = true
 	close_surrender_confirm()
 	refresh_binding_hints()
+	var hints: ControllerHintBar = _root.get_node_or_null(ControllerHintBar.NODE_NAME) as ControllerHintBar
+	if hints != null:
+		hints.sync_with_last_input()
 	if _resume_button != null:
 		_resume_button.grab_focus()
 
@@ -296,20 +307,20 @@ func _setup_surrender_confirm() -> void:
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_theme_constant_override("separation", 10)
 	margin.add_child(column)
-	var title := Label.new()
-	title.name = "ConfirmTitle"
-	title.text = "SURRENDER"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	title.add_theme_font_size_override("font_size", 14)
-	title.add_theme_color_override("font_color", Color(0.96, 0.72, 0.62, 1.0))
-	column.add_child(title)
+	_confirm_title_label = Label.new()
+	_confirm_title_label.name = "ConfirmTitle"
+	_confirm_title_label.text = "SURRENDER"
+	_confirm_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_confirm_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	BannerfallTheme.apply_scaled_font(_confirm_title_label, 14)
+	_confirm_title_label.add_theme_color_override("font_color", Color(0.96, 0.72, 0.62, 1.0))
+	column.add_child(_confirm_title_label)
 	_confirm_message_label = Label.new()
 	_confirm_message_label.name = "ConfirmMessage"
 	_confirm_message_label.text = SURRENDER_CONFIRM_TEXT
 	_confirm_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_confirm_message_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_confirm_message_label.add_theme_font_size_override("font_size", 16)
+	BannerfallTheme.apply_scaled_font(_confirm_message_label, 16)
 	_confirm_message_label.add_theme_color_override("font_color", Color(0.91, 0.89, 0.83, 1.0))
 	column.add_child(_confirm_message_label)
 	var row := HBoxContainer.new()
@@ -331,6 +342,8 @@ func _setup_surrender_confirm() -> void:
 	_confirm_button.add_theme_color_override("font_hover_color", Color(1.0, 0.78, 0.68, 1.0))
 	_confirm_button.pressed.connect(_on_surrender_confirm_pressed)
 	row.add_child(_confirm_button)
+	_cancel_button.focus_neighbor_right = _cancel_button.get_path_to(_confirm_button)
+	_confirm_button.focus_neighbor_left = _confirm_button.get_path_to(_cancel_button)
 
 
 # --- Help Codex overlay -------------------------------------------------------
@@ -459,6 +472,7 @@ func _on_surrender_confirm_pressed() -> void:
 # --- Styling ------------------------------------------------------------------
 
 func _style_buttons() -> void:
+	_built_text_size = int(GameSettings.get_value(&"text_size"))
 	if _resume_button != null:
 		BannerfallTheme.apply_button_role(_resume_button, &"PrimaryButton", 17)
 	for button: Button in [_settings_button, _controls_button, _help_button, _restart_button, _surrender_button, _main_menu_button]:
@@ -469,3 +483,5 @@ func _style_buttons() -> void:
 		_surrender_button.add_theme_color_override("font_hover_color", Color(1.0, 0.78, 0.68, 1.0))
 	if _main_menu_button != null:
 		_main_menu_button.add_theme_color_override("font_hover_color", Color(1.0, 0.84, 0.78, 1.0))
+	if _root != null:
+		BannerfallTheme.refresh_scaled_fonts(_root)

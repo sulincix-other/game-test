@@ -99,7 +99,11 @@ func open(page: Dictionary) -> void:
 	_open = true
 	visible = true
 	_apply_responsive_size()
+	BannerfallTheme.refresh_scaled_fonts(_root)
 	_render_page()
+	var hints: ControllerHintBar = _root.get_node_or_null(ControllerHintBar.NODE_NAME) as ControllerHintBar
+	if hints != null:
+		hints.sync_with_last_input()
 	if _close_button != null and _close_button.is_visible_in_tree():
 		_close_button.grab_focus()
 
@@ -255,6 +259,8 @@ func _ensure_built() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	_root.theme = BannerfallTheme.get_theme()
 	add_child(_root)
+	BannerfallTheme.bind_text_size_refresh(_root)
+	ControllerHintBar.attach(_root, ControllerHintBar.standard_hints())
 	_backdrop = ColorRect.new()
 	_backdrop.name = "Backdrop"
 	_backdrop.color = BACKDROP_COLOR
@@ -307,6 +313,7 @@ func _ensure_built() -> void:
 	column.add_child(_build_scroll())
 	column.add_child(_build_rule("FooterRule"))
 	column.add_child(_build_footer())
+	_wire_focus_cycle()
 	var viewport: Viewport = get_viewport()
 	if viewport != null and not viewport.size_changed.is_connected(_apply_responsive_size):
 		viewport.size_changed.connect(_apply_responsive_size)
@@ -688,6 +695,18 @@ func _refresh_thumbnail() -> void:
 	_thumbnail_frame.visible = texture != null
 
 
+## Keeps Tab / D-pad focus cycling inside the overlay: close X -> scroll -> Close.
+func _wire_focus_cycle() -> void:
+	if _close_button == null or _scroll == null or _done_button == null:
+		return
+	_close_button.focus_neighbor_bottom = _close_button.get_path_to(_scroll)
+	_close_button.focus_neighbor_top = _close_button.get_path_to(_done_button)
+	_scroll.focus_neighbor_top = _scroll.get_path_to(_close_button)
+	_scroll.focus_neighbor_bottom = _scroll.get_path_to(_done_button)
+	_done_button.focus_neighbor_top = _done_button.get_path_to(_scroll)
+	_done_button.focus_neighbor_bottom = _done_button.get_path_to(_close_button)
+
+
 func _on_thumbnail_ready(_building_id: StringName) -> void:
 	if _open:
 		_refresh_thumbnail()
@@ -700,7 +719,7 @@ func _make_label(node_name: String, font_size: int, color: Color) -> Label:
 	label.clip_text = false
 	label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(font_size))
+	BannerfallTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 

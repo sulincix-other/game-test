@@ -18,7 +18,17 @@ const LIGHT_AMOUNT: float = 0.28
 
 
 ## Returns the team color for [param player_id]. Unknown ids map to neutral.
+## Colorblind modes (1..4) swap ids 1..4 to the AccessibilityPalette team
+## palette; Off mode keeps the original blue/red constants unchanged.
 static func get_team_color(player_id: int) -> Color:
+	return get_team_color_for_mode(player_id, AccessibilityPalette.get_active_mode())
+
+
+## Pure variant of [method get_team_color] for an explicit colorblind [param mode].
+static func get_team_color_for_mode(player_id: int, mode: int) -> Color:
+	var resolved: int = AccessibilityPalette.normalize_mode(mode)
+	if resolved != AccessibilityPalette.MODE_OFF and player_id >= 1 and player_id <= 4:
+		return AccessibilityPalette.team_color(player_id, resolved)
 	if player_id == PLAYER_ID:
 		return PLAYER_COLOR
 	if player_id == ENEMY_ID:

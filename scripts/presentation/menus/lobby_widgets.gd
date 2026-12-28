@@ -242,7 +242,7 @@ func _build_slot_row(slot: int) -> Dictionary:
 	nation_option.custom_minimum_size = Vector2(162, 30)
 	nation_option.fit_to_longest_item = false
 	nation_option.clip_text = true
-	nation_option.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(12))
+	BannerfallTheme.apply_scaled_font(nation_option, 12)
 	for option: Dictionary in LobbyRosterModel.nation_options():
 		nation_option.add_item(String(option["label"]))
 		nation_option.set_item_metadata(nation_option.item_count - 1, String(option["id"]))
@@ -352,7 +352,7 @@ func _build_map_type_row() -> Control:
 	_map_type_option.custom_minimum_size = Vector2(0, 32)
 	_map_type_option.fit_to_longest_item = false
 	_map_type_option.clip_text = true
-	_map_type_option.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(13))
+	BannerfallTheme.apply_scaled_font(_map_type_option, 13)
 	_map_type_ids.clear()
 	for option: Dictionary in LobbyRosterModel.map_type_options():
 		_map_type_option.add_item(String(option["label"]))
@@ -417,7 +417,7 @@ func _build_rules_block() -> Control:
 		var button := _chip_button("", String(RULE_HELPERS_SAFE.get(key, "")))
 		button.name = "Rule_%s" % key
 		button.toggle_mode = true
-		button.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(12))
+		BannerfallTheme.apply_scaled_font(button, 12)
 		flow.add_child(button)
 		_rule_buttons[key] = button
 	column.add_child(flow)
@@ -429,7 +429,7 @@ func _build_rules_block() -> Control:
 	_territory_score_option = OptionButton.new()
 	_territory_score_option.name = "TerritoryScoreOption"
 	_territory_score_option.custom_minimum_size = Vector2(84, 28)
-	_territory_score_option.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(12))
+	BannerfallTheme.apply_scaled_font(_territory_score_option, 12)
 	for score: int in _territory_score_values:
 		_territory_score_option.add_item(str(score))
 	territory_row.add_child(_territory_score_option)
@@ -498,7 +498,7 @@ func _build_footer() -> Control:
 	_local_nation_option.custom_minimum_size = Vector2(172, 34)
 	_local_nation_option.fit_to_longest_item = false
 	_local_nation_option.clip_text = true
-	_local_nation_option.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(13))
+	BannerfallTheme.apply_scaled_font(_local_nation_option, 13)
 	_local_nation_ids.clear()
 	for option: Dictionary in LobbyRosterModel.nation_options():
 		_local_nation_option.add_item(String(option["label"]))
@@ -510,7 +510,7 @@ func _build_footer() -> Control:
 	_local_team_option.custom_minimum_size = Vector2(112, 34)
 	_local_team_option.fit_to_longest_item = false
 	_local_team_option.clip_text = true
-	_local_team_option.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(13))
+	BannerfallTheme.apply_scaled_font(_local_team_option, 13)
 	row.add_child(_local_team_option)
 	_feedback_label = _label("", 13, BannerfallTheme.MUTED)
 	_feedback_label.name = "FeedbackLabel"
@@ -542,7 +542,7 @@ func _label(text: String, font_size: int, color: Color, variation: StringName = 
 	label.text = text
 	if not variation.is_empty():
 		label.theme_type_variation = variation
-	label.add_theme_font_size_override("font_size", BannerfallTheme.scale_font_size(font_size))
+	BannerfallTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 
@@ -595,6 +595,18 @@ func _slot_style(is_local: bool, is_host_slot: bool, dimmed: bool) -> StyleBoxFl
 	elif is_host_slot:
 		border = Color(0.858, 0.714, 0.420, 0.60)
 	return BannerfallTheme.panel_box(fill, border, 7, 1, 0, 0.0)
+
+## Gives the lobby a starting keyboard/gamepad focus target (primary action
+## first) so D-pad/Tab navigation never starts from a focused-nothing dead end.
+func grab_initial_focus() -> bool:
+	for raw: Variant in [_start_button, _ready_button, _leave_button]:
+		var control: Control = raw as Control
+		if control != null and is_instance_valid(control) and control.is_inside_tree():
+			if control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
+				control.grab_focus()
+				return true
+	return false
+
 
 func refresh_settings(view: Dictionary) -> void:
 	var host_controls: Dictionary = view.get("host_controls", {}) as Dictionary

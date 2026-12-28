@@ -63,10 +63,12 @@ var _refs_ready: bool = false
 
 func _ready() -> void:
 	theme = BannerfallTheme.get_theme()
+	BannerfallTheme.bind_text_size_refresh(self)
 	_ensure_refs()
 	var menu_music := MenuMusicController.new()
 	menu_music.name = MenuMusicController.NODE_NAME
 	add_child(menu_music)
+	ControllerHintBar.attach(self, ControllerHintBar.standard_hints())
 	if _refs_ready:
 		_build_player_cards()
 		_build_enemy_buttons()
@@ -320,11 +322,11 @@ static func compute_canvas_fit(viewport_size: Vector2) -> Dictionary:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey:
-		var key_event: InputEventKey = event as InputEventKey
-		if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
-			accept_event()
-			press_back()
+	if event is InputEventKey and (event as InputEventKey).echo:
+		return
+	if event.is_action_pressed("ui_cancel"):
+		accept_event()
+		press_back()
 
 
 func _navigate(scene_path: String) -> void:
@@ -559,6 +561,7 @@ func _build_enemy_buttons() -> void:
 	for enemy_key: Variant in _enemy_buttons.keys():
 		var button: Button = _enemy_buttons[enemy_key] as Button
 		var choice: StringName = NationRegistry.normalize_choice(enemy_key)
+		button.focus_mode = Control.FOCUS_ALL
 		button.text = _enemy_button_text(choice)
 		button.tooltip_text = _choice_tooltip(choice)
 
@@ -777,7 +780,7 @@ func _make_label(text: String, font_size: int, color: Color, variation: StringNa
 	if not variation.is_empty():
 		label.theme_type_variation = variation
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_theme_font_size_override("font_size", font_size)
+	BannerfallTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 

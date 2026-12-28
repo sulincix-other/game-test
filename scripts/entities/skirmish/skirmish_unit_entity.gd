@@ -45,6 +45,7 @@ var _harvest_buffer: float = 0.0
 var _selected: bool = false
 var _visual_root: Node3D = null
 var _selection_indicator: MeshInstance3D = null
+var _last_cue_mode: int = -1
 var _specialization: WorkerSpecializationDefinition = null
 var _specialization_gear: Node3D = null
 var _economy_gather_multiplier: float = 1.0
@@ -87,6 +88,53 @@ func _ready() -> void:
 	_ensure_visuals()
 
 
+## Watches the colorblind palette setting so team tints, ground emblems and
+## selection ring patterns refresh live without restarting the match.
+func _process(_delta: float) -> void:
+	var mode: int = AccessibilityPalette.get_active_mode()
+	if mode != _last_cue_mode:
+		refresh_accessibility_visuals()
+
+
+func _is_friendly_owner() -> bool:
+	return owner_player_id == TeamColors.PLAYER_ID
+
+
+## Re-applies team palette colors, the non-color team shape emblem and the
+## selection ring cue (double friendly / dashed enemy) for the active mode.
+func refresh_accessibility_visuals() -> void:
+	_last_cue_mode = AccessibilityPalette.get_active_mode()
+	if _visual_root != null:
+		var team_color: Color = TeamColors.get_team_color(owner_player_id)
+		TeamColorApplier.apply_to_model(
+			_visual_root,
+			team_color,
+			get_selection_radius() + 0.1,
+			false,
+			1.9,
+			owner_player_id
+		)
+		var fallback: MeshInstance3D = _visual_root.get_node_or_null("FallbackVisual") as MeshInstance3D
+		if fallback != null:
+			var fallback_material: StandardMaterial3D = fallback.material_override as StandardMaterial3D
+			if fallback_material != null:
+				var cues_on: bool = AccessibilityPalette.cues_enabled(_last_cue_mode)
+				fallback_material.albedo_color = (
+					team_color if cues_on
+					else TEAM_FALLBACK_COLORS.get(owner_player_id, Color("#8a8a8a")) as Color
+				)
+	if _selection_indicator != null:
+		SkirmishSelectionIndicator.apply_style(
+			_selection_indicator,
+			get_selection_radius() + 0.12,
+			0.06,
+			_is_friendly_owner(),
+			owner_player_id,
+			_last_cue_mode
+		)
+		_selection_indicator.visible = _selected
+
+
 func get_state() -> UnitState:
 	return _state
 
@@ -106,13 +154,7 @@ func set_owner_player_id(new_owner_player_id: int) -> void:
 	clear_carried()
 	clear_carried_sheep()
 	order_stop()
-	if _visual_root != null:
-		TeamColorApplier.apply_to_model(
-			_visual_root,
-			TeamColors.get_team_color(owner_player_id),
-			get_selection_radius() + 0.1,
-			false
-		)
+	refresh_accessibility_visuals()
 
 
 func is_worker() -> bool:
@@ -712,17 +754,14 @@ func _ensure_visuals() -> void:
 		# Missing model keys (e.g. a not-yet-registered unit.worker) fall back to
 		# a readable team-colored capsule instead of breaking gameplay.
 		_visual_root.add_child(_build_fallback_visual())
-	_selection_indicator = SkirmishSelectionIndicator.create(get_selection_radius() + 0.12, 0.06)
+	_selection_indicator = SkirmishSelectionIndicator.create(
+		get_selection_radius() + 0.12, 0.06, _is_friendly_owner(), owner_player_id
+	)
 	add_child(_selection_indicator)
 	if _selected:
 		_selection_indicator.visible = true
-	# Presentation-only: team-colored accents + ground disc (idempotent upsert).
-	TeamColorApplier.apply_to_model(
-		_visual_root,
-		TeamColors.get_team_color(owner_player_id),
-		get_selection_radius() + 0.1,
-		false
-	)
+	# Presentation-only: team-colored accents, ground disc + non-color cues.
+	refresh_accessibility_visuals()
 	if _specialization != null:
 		_refresh_specialization_gear()
 

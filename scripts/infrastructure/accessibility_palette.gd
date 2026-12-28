@@ -57,6 +57,18 @@ const SHAPE_GLYPHS: Dictionary = {
 	"circle": "●", "triangle": "▲", "square": "■", "diamond": "◆",
 }
 
+## Selection ring cue: friendly selection stays warm gold ("beam"), enemy
+## selection uses the enemy palette color. Colorblind modes add a double ring
+## for friendly and a dashed ring for enemy so the two never rely on hue alone.
+const SELECTION_FRIENDLY_COLOR: Color = Color(1.000, 0.950, 0.760, 1.0)
+const SELECTION_OFF_COLOR: Color = Color("#f2cf63")
+const SELECTION_PATTERN_OFF: String = "solid"
+const SELECTION_PATTERN_FRIENDLY: String = "double"
+const SELECTION_PATTERN_ENEMY: String = "dashed"
+
+## Minimum WCAG contrast ratio targeted by UI contrast helpers/tests.
+const MIN_TEXT_CONTRAST: float = 4.5
+
 ## Validity cue colors: valid = friendly/green-ish, invalid = warm/red-ish.
 const VALIDITY_PALETTES: Dictionary = {
 	MODE_OFF: {
@@ -203,6 +215,113 @@ static func result_glyph(outcome: StringName, mode: int = -1) -> String:
 		&"loss":
 			return "✕"
 	return "="
+
+
+## Selection ring color. Off mode keeps the original gold single ring for every
+## entity; cue modes keep friendly gold and color enemy selections with the
+## enemy team palette color.
+static func selection_color(is_friendly: bool, mode: int = -1) -> Color:
+	var resolved: int = _resolve_mode(mode)
+	if resolved == MODE_OFF:
+		return SELECTION_OFF_COLOR
+	if is_friendly:
+		return SELECTION_FRIENDLY_COLOR
+	return team_color(2, resolved)
+
+
+## Selection ring pattern token: "solid" (off), "double" (friendly, cues on)
+## or "dashed" (enemy, cues on).
+static func selection_pattern(is_friendly: bool, mode: int = -1) -> String:
+	if not cues_enabled(mode):
+		return SELECTION_PATTERN_OFF
+	return SELECTION_PATTERN_FRIENDLY if is_friendly else SELECTION_PATTERN_ENEMY
+
+
+## Number of concentric rings drawn for a selection cue (2 for friendly when
+## cues are enabled, otherwise 1).
+static func selection_ring_count(is_friendly: bool, mode: int = -1) -> int:
+	if cues_enabled(mode) and is_friendly:
+		return 2
+	return 1
+
+
+## Ground marker shape token for a team ("circle"/"triangle"/"square"/
+## "diamond") or "" when cues are off (normal mode keeps plain discs).
+static func marker_shape(team_id: int, mode: int = -1) -> String:
+	if not cues_enabled(mode):
+		return ""
+	return team_shape(team_id)
+
+
+## Minimap blip shape token. Off mode keeps the legacy shapes (unit circle,
+## building square, resource diamond). Cue modes give own/enemy units and
+## buildings distinct silhouettes: circle, square, triangle, cross; resources
+## stay small diamonds and objectives stay lettered rings.
+static func minimap_blip_shape(kind: StringName, friendly: bool, mode: int = -1) -> String:
+	match kind:
+		&"resource":
+			return "diamond"
+		&"objective":
+			return "ring"
+		&"building":
+			if not cues_enabled(mode):
+				return "square"
+			return "square" if friendly else "cross"
+		_:
+			if not cues_enabled(mode):
+				return "circle"
+			return "circle" if friendly else "triangle"
+
+
+## Minimap blip color. Off mode keeps the original minimap constants; cue modes
+## reuse the team palette (buildings slightly lightened for hierarchy).
+static func minimap_blip_color(kind: StringName, friendly: bool, mode: int = -1) -> Color:
+	var resolved: int = _resolve_mode(mode)
+	if resolved == MODE_OFF:
+		if kind == &"building":
+			return Color("#5a9be0") if friendly else Color("#e0645a")
+		return Color("#3f7fbf") if friendly else Color("#c0453a")
+	var base: Color = team_color(1 if friendly else 2, resolved)
+	if kind == &"building":
+		var lighter: Color = base.lightened(0.18)
+		return lighter if not lighter.is_equal_approx(base) else base.darkened(0.16)
+	return base
+
+
+## Extra owner shape token for objective markers ("" when cues are off).
+static func objective_shape(owner_team: int, mode: int = -1) -> String:
+	if not cues_enabled(mode):
+		return ""
+	if owner_team <= 0:
+		return "circle"
+	return team_shape(owner_team)
+
+
+## Relative luminance (WCAG 2.1) of an sRGB color.
+static func relative_luminance(color: Color) -> float:
+	var channels: Array[float] = [color.r, color.g, color.b]
+	var linear: Array[float] = []
+	for value: float in channels:
+		linear.append(value / 12.92 if value <= 0.03928 else pow((value + 0.055) / 1.055, 2.4))
+	return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+## WCAG contrast ratio between two opaque colors (1.0..21.0).
+static func contrast_ratio(first: Color, second: Color) -> float:
+	var first_lum: float = relative_luminance(first)
+	var second_lum: float = relative_luminance(second)
+	var lighter: float = maxf(first_lum, second_lum)
+	var darker: float = minf(first_lum, second_lum)
+	return (lighter + 0.05) / (darker + 0.05)
+
+
+const READABLE_DARK: Color = Color(0.05, 0.06, 0.08, 1.0)
+const READABLE_LIGHT: Color = Color(1.0, 1.0, 1.0, 1.0)
+
+
+## Picks a readable dark or light foreground for [param background].
+static func readable_on(background: Color, dark: Color = READABLE_DARK, light: Color = READABLE_LIGHT) -> Color:
+	return dark if contrast_ratio(dark, background) >= contrast_ratio(light, background) else light
 
 
 ## Toast text color for normal/error feedback under [param mode].

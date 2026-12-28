@@ -434,8 +434,11 @@ func _collect_blips() -> Array[Dictionary]:
 		if kind == &"resource":
 			var resource_kind: Variant = entity.get("resource_kind")
 			blip["resource_kind"] = StringName(str(resource_kind)) if resource_kind != null else &""
-		if owner_id == local_id:
-			blip["friendly"] = true
+		var friendly: bool = owner_id == local_id
+		blip["friendly"] = friendly
+		blip["cue_shape"] = AccessibilityPalette.minimap_blip_shape(kind, friendly)
+		if kind == &"building" or kind == &"unit":
+			blip["cue_color"] = AccessibilityPalette.minimap_blip_color(kind, friendly)
 		blips.append(blip)
 	return blips
 
@@ -707,8 +710,9 @@ func _draw() -> void:
 	draw_style_box(_panel_style(), Rect2(Vector2.ZERO, panel_size))
 	var font: Font = get_theme_default_font()
 	if font != null:
-		draw_string(font, Vector2(12.0, 19.0), _map_title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.0, 0.0, 0.0, 0.6))
-		draw_string(font, Vector2(11.0, 18.0), _map_title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, COLOR_TITLE)
+		var title_size: int = BannerfallTheme.scale_font_size(11)
+		draw_string(font, Vector2(12.0, 19.0), _map_title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_size, Color(0.0, 0.0, 0.0, 0.6))
+		draw_string(font, Vector2(11.0, 18.0), _map_title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_size, COLOR_TITLE)
 	var map: Rect2 = get_map_rect()
 	_draw_terrain(map)
 	_draw_fog(map)
@@ -913,40 +917,7 @@ func _draw_view_polygon() -> void:
 
 
 func _draw_blip(blip: Dictionary, local_id: int) -> void:
-	var pos: Vector2 = blip.get("minimap_position", Vector2.ZERO) as Vector2
-	var kind: StringName = StringName(str(blip.get("kind", &"")))
-	var owner_id: int = int(blip.get("owner", 0))
-	var selected: bool = bool(blip.get("selected", false))
-	var outline: Color = Color(0.03, 0.04, 0.055, 0.95)
-	if kind == &"resource":
-		var resource_kind: StringName = StringName(str(blip.get("resource_kind", &"")))
-		var color: Color = Color("#b7c0c8")
-		if resource_kind == &"wood":
-			color = Color("#63b35e")
-		elif resource_kind == &"gold":
-			color = Color("#f0c75e")
-		_draw_diamond(pos, 4.2, outline)
-		_draw_diamond(pos, 2.8, color)
-		return
-	if kind == &"building":
-		var color: Color = COLOR_OWN_BUILDING if owner_id == local_id else COLOR_ENEMY_BUILDING
-		var half: float = 3.9
-		draw_rect(Rect2(pos - Vector2(half + 0.9, half + 0.9), Vector2(half * 2.0 + 1.8, half * 2.0 + 1.8)), outline)
-		draw_rect(Rect2(pos - Vector2(half, half), Vector2(half * 2.0, half * 2.0)), color)
-		draw_rect(Rect2(pos - Vector2(1.3, 1.3), Vector2(2.6, 2.6)), Color(1.0, 1.0, 1.0, 0.55))
-		if selected:
-			draw_rect(
-				Rect2(pos - Vector2(half + 3.2, half + 3.2), Vector2(half * 2.0 + 6.4, half * 2.0 + 6.4)),
-				COLOR_SELECTED, false, 1.6
-			)
-		return
-	var unit_color: Color = COLOR_OWN if owner_id == local_id else COLOR_ENEMY
-	draw_circle(pos, 3.8, outline)
-	draw_circle(pos, 2.8, unit_color)
-	draw_circle(pos + Vector2(-0.8, -0.8), 0.9, Color(1.0, 1.0, 1.0, 0.7))
-	if selected:
-		draw_arc(pos, 5.9, 0.0, TAU, 20, outline, 2.8, true)
-		draw_arc(pos, 5.1, 0.0, TAU, 20, COLOR_SELECTED, 1.7, true)
+	MinimapBlipRenderer.draw_blip(self, blip, local_id)
 
 
 func _draw_diamond(center: Vector2, radius: float, color: Color) -> void:

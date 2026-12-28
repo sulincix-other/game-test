@@ -52,6 +52,7 @@ const DESIGN_SIZE := Vector2(1600.0, 900.0)
 
 func _ready() -> void:
 	theme = BannerfallTheme.get_theme()
+	BannerfallTheme.bind_text_size_refresh(self)
 	GameSettings.ensure_loaded()
 	var menu_music := MenuMusicController.new()
 	menu_music.name = MenuMusicController.NODE_NAME
@@ -60,6 +61,7 @@ func _ready() -> void:
 	_setup_settings_overlay()
 	_setup_help_overlay()
 	_apply_status_view()
+	ControllerHintBar.attach(self, ControllerHintBar.standard_hints())
 	if _refs_ready:
 		_skirmish_button.grab_focus()
 	_install_ornaments()

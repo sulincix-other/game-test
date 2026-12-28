@@ -69,12 +69,21 @@ func _input(event: InputEvent) -> void:
 		close()
 		get_viewport().set_input_as_handled()
 		return
+	if _search_input != null and _search_input.has_focus():
+		return
 	if not (event is InputEventKey):
+		# Gamepad D-pad / stick left-right cycles sections too (B already maps
+		# to ui_cancel above and closes the codex).
+		if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+			if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_page_up"):
+				cycle_section(-1)
+				get_viewport().set_input_as_handled()
+			elif event.is_action_pressed("ui_right") or event.is_action_pressed("ui_page_down"):
+				cycle_section(1)
+				get_viewport().set_input_as_handled()
 		return
 	var key_event: InputEventKey = event as InputEventKey
 	if not key_event.pressed or key_event.echo:
-		return
-	if _search_input != null and _search_input.has_focus():
 		return
 	if _key_matches_any(key_event, SECTION_LEFT_ACTIONS):
 		cycle_section(-1)
@@ -103,7 +112,11 @@ func open(section_id: StringName = &"") -> void:
 	_open = true
 	visible = true
 	_apply_responsive_size()
+	BannerfallTheme.refresh_scaled_fonts(_root)
 	_render()
+	var hints: ControllerHintBar = _root.get_node_or_null(ControllerHintBar.NODE_NAME) as ControllerHintBar
+	if hints != null:
+		hints.sync_with_last_input()
 	if _search_input != null:
 		_search_input.release_focus()
 	_focus_active_nav()
@@ -243,7 +256,9 @@ func _ensure_built() -> void:
 		return
 	_built = true
 	_root.theme = BannerfallTheme.get_theme()
+	BannerfallTheme.bind_text_size_refresh(_root)
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	ControllerHintBar.attach(_root, ControllerHintBar.standard_hints())
 	_style_chrome()
 	_refresh_sections()
 	_build_nav()
@@ -453,7 +468,7 @@ func _build_card(card: Dictionary, section_label: String) -> Control:
 		tag.text = section_label.to_upper()
 		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tag.add_theme_color_override("font_color", Color(0.847, 0.722, 0.451, 0.95))
-		tag.add_theme_font_size_override("font_size", 10)
+		BannerfallTheme.apply_scaled_font(tag, 10)
 		column.add_child(tag)
 	var title := Label.new()
 	title.name = "CardTitle"
@@ -461,7 +476,7 @@ func _build_card(card: Dictionary, section_label: String) -> Control:
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.add_theme_font_override("font", BannerfallTheme.font(&"strong"))
 	title.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
-	title.add_theme_font_size_override("font_size", 15)
+	BannerfallTheme.apply_scaled_font(title, 15)
 	column.add_child(title)
 	var note: String = String(card.get("note", ""))
 	if not note.is_empty():
@@ -471,7 +486,7 @@ func _build_card(card: Dictionary, section_label: String) -> Control:
 		note_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		note_label.add_theme_color_override("font_color", Color(0.66, 0.72, 0.79, 0.92))
-		note_label.add_theme_font_size_override("font_size", 12)
+		BannerfallTheme.apply_scaled_font(note_label, 12)
 		column.add_child(note_label)
 	for raw_row: Variant in card.get("rows", []) as Array:
 		column.add_child(_build_row(raw_row as Dictionary))
@@ -494,7 +509,7 @@ func _build_row(row_spec: Dictionary) -> Control:
 	label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_color_override("font_color", Color(0.89, 0.9, 0.88, 0.97))
-	label.add_theme_font_size_override("font_size", 14)
+	BannerfallTheme.apply_scaled_font(label, 14)
 	line.add_child(label)
 	var keys: Array = row_spec.get("keys", []) as Array
 	if not keys.is_empty():
@@ -508,7 +523,7 @@ func _build_row(row_spec: Dictionary) -> Control:
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		value.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		value.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
-		value.add_theme_font_size_override("font_size", 12)
+		BannerfallTheme.apply_scaled_font(value, 12)
 		line.add_child(value)
 	var detail_text: String = String(row_spec.get("detail", ""))
 	if not detail_text.is_empty():
@@ -518,7 +533,7 @@ func _build_row(row_spec: Dictionary) -> Control:
 		detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail.add_theme_color_override("font_color", Color(0.71, 0.76, 0.82, 0.95))
-		detail.add_theme_font_size_override("font_size", 12)
+		BannerfallTheme.apply_scaled_font(detail, 12)
 		row.add_child(detail)
 	return row
 
@@ -549,6 +564,6 @@ func _make_key_chip(text: String) -> PanelContainer:
 	label.text = text
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
-	label.add_theme_font_size_override("font_size", 12)
+	BannerfallTheme.apply_scaled_font(label, 12)
 	chip.add_child(label)
 	return chip

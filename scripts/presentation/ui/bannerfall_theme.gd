@@ -172,7 +172,7 @@ static func primary_styles() -> Dictionary:
 		"normal": button_box(GOLD, Color(0.99, 0.92, 0.74, 0.95), 8, 18.0, 9.0, 2, 6),
 		"hover": button_box(GOLD_HOVER, Color(1.0, 0.96, 0.84, 1.0), 8, 18.0, 9.0, 2, 10),
 		"pressed": button_box(GOLD_PRESSED, Color(0.98, 0.90, 0.70, 0.95), 8, 18.0, 9.0, 1, 2),
-		"disabled": button_box(Color(0.24, 0.21, 0.15, 0.75), Color(0.50, 0.45, 0.34, 0.45), 8, 18.0, 9.0, 1, 0),
+		"disabled": button_box(Color(0.20, 0.19, 0.16, 0.94), Color(0.64, 0.60, 0.50, 0.60), 8, 18.0, 9.0, 1, 0),
 		"focus": outline_box(FOCUS, 10, 2, 3.0),
 	}
 
@@ -183,7 +183,7 @@ static func primary_colors() -> Dictionary:
 		"font_hover_color": Color(0.06, 0.05, 0.02, 1.0),
 		"font_pressed_color": Color(0.08, 0.065, 0.03, 1.0),
 		"font_focus_color": Color(0.07, 0.055, 0.02, 1.0),
-		"font_disabled_color": Color(0.32, 0.28, 0.20, 0.90),
+		"font_disabled_color": Color(0.86, 0.85, 0.80, 0.96),
 	}
 
 
@@ -193,7 +193,7 @@ static func ghost_styles() -> Dictionary:
 		"normal": button_box(PANEL_RAISED, Color(BRASS.r, BRASS.g, BRASS.b, 0.50), 8, 18.0, 8.0, 2, 4),
 		"hover": button_box(Color(0.13, 0.17, 0.22, 1.0), Color(BRASS_BRIGHT.r, BRASS_BRIGHT.g, BRASS_BRIGHT.b, 0.90), 8, 18.0, 8.0, 2, 8),
 		"pressed": button_box(Color(0.055, 0.075, 0.10, 1.0), Color(GOLD.r, GOLD.g, GOLD.b, 0.90), 8, 18.0, 8.0, 1, 0),
-		"disabled": button_box(Color(0.07, 0.09, 0.115, 0.75), Color(0.45, 0.48, 0.52, 0.30), 8, 18.0, 8.0, 1, 0),
+		"disabled": button_box(Color(0.11, 0.14, 0.18, 0.94), Color(0.56, 0.60, 0.66, 0.55), 8, 18.0, 8.0, 1, 0),
 		"focus": outline_box(FOCUS, 10, 2, 2.0),
 	}
 
@@ -204,7 +204,7 @@ static func ghost_colors() -> Dictionary:
 		"font_hover_color": BRASS_BRIGHT,
 		"font_pressed_color": GOLD,
 		"font_focus_color": BRASS_BRIGHT,
-		"font_disabled_color": Color(DIM.r, DIM.g, DIM.b, 0.60),
+		"font_disabled_color": Color(0.76, 0.80, 0.84, 0.95),
 	}
 
 
@@ -215,6 +215,7 @@ static func toggle_styles() -> Dictionary:
 		"hover": button_box(Color(0.13, 0.17, 0.22, 1.0), Color(0.94, 0.80, 0.52, 0.90), 7, 14.0, 5.0, 2, 4),
 		"pressed": button_box(MOSS, MOSS_BORDER, 7, 14.0, 5.0, 2, 4),
 		"hover_pressed": button_box(MOSS_HOVER, Color(0.80, 0.94, 0.70, 1.0), 7, 14.0, 5.0, 2, 6),
+		"disabled": button_box(Color(0.11, 0.14, 0.18, 0.94), Color(0.56, 0.60, 0.66, 0.55), 7, 14.0, 5.0, 1, 0),
 		"focus": outline_box(FOCUS, 8, 2, 1.0),
 	}
 
@@ -226,6 +227,7 @@ static func toggle_colors() -> Dictionary:
 		"font_pressed_color": Color(0.96, 0.98, 0.90, 1.0),
 		"font_hover_pressed_color": Color(1.0, 1.0, 0.94, 1.0),
 		"font_focus_color": Color(0.94, 0.94, 0.88, 1.0),
+		"font_disabled_color": Color(0.76, 0.80, 0.84, 0.95),
 	}
 
 
@@ -236,6 +238,7 @@ static func tab_styles() -> Dictionary:
 		"hover": button_box(Color(0.125, 0.16, 0.21, 1.0), Color(0.94, 0.80, 0.52, 0.85), 7, 18.0, 7.0, 2, 4),
 		"pressed": button_box(Color(0.23, 0.195, 0.12, 1.0), Color(0.98, 0.87, 0.58, 0.95), 7, 18.0, 7.0, 2, 4),
 		"hover_pressed": button_box(Color(0.27, 0.23, 0.14, 1.0), BRASS_BRIGHT, 7, 18.0, 7.0, 2, 6),
+		"disabled": button_box(Color(0.11, 0.14, 0.18, 0.94), Color(0.56, 0.60, 0.66, 0.55), 7, 18.0, 7.0, 1, 0),
 		"focus": outline_box(FOCUS, 9, 2, 2.0),
 	}
 
@@ -247,6 +250,7 @@ static func tab_colors() -> Dictionary:
 		"font_pressed_color": BRASS_BRIGHT,
 		"font_hover_pressed_color": Color(1.0, 0.95, 0.82, 1.0),
 		"font_focus_color": BRASS_BRIGHT,
+		"font_disabled_color": Color(0.76, 0.80, 0.84, 0.95),
 	}
 
 
@@ -370,6 +374,26 @@ static func _build_misc(theme: Theme) -> void:
 		theme.set_stylebox(&"grabber_highlight", bar_type, grabber_hi)
 		theme.set_stylebox(&"grabber_pressed", bar_type, grabber_hi)
 
+	# Popup menus (OptionButton dropdowns) styled to match the slate theme so
+	# dropdown choices keep readable contrast and a visible keyboard/gamepad
+	# highlight instead of falling back to the engine default gray menu.
+	var popup_panel: StyleBoxFlat = panel_box(PANEL_RAISED, BRASS, 6, 1, 12, 4.0)
+	popup_panel.set_content_margin_all(6.0)
+	var popup_hover: StyleBoxFlat = panel_box(GOLD, BRASS_BRIGHT, 4, 0)
+	popup_hover.content_margin_left = 8.0
+	popup_hover.content_margin_right = 8.0
+	popup_hover.content_margin_top = 4.0
+	popup_hover.content_margin_bottom = 4.0
+	theme.set_stylebox(&"panel", &"PopupMenu", popup_panel)
+	theme.set_stylebox(&"hover", &"PopupMenu", popup_hover)
+	theme.set_font(&"font", &"PopupMenu", font(&"body"))
+	theme.set_font_size(&"font_size", &"PopupMenu", scale_font_size(14))
+	theme.set_color(&"font_color", &"PopupMenu", PARCHMENT)
+	theme.set_color(&"font_hover_color", &"PopupMenu", INK)
+	theme.set_color(&"font_disabled_color", &"PopupMenu", Color(0.70, 0.74, 0.79, 0.90))
+	theme.set_color(&"font_separator_color", &"PopupMenu", BRASS)
+	theme.set_color(&"font_accelerator_color", &"PopupMenu", DIM)
+
 	# Separators
 	var line := StyleBoxLine.new()
 	line.color = Color(BRASS.r, BRASS.g, BRASS.b, 0.25)
@@ -415,7 +439,7 @@ static func _build_button_variations(theme: Theme) -> void:
 		"normal": button_box(CRIMSON_DEEP, Color(0.86, 0.44, 0.38, 0.80), 8, 18.0, 8.0, 2, 4),
 		"hover": button_box(Color(0.40, 0.15, 0.13, 1.0), Color(1.0, 0.72, 0.66, 0.95), 8, 18.0, 8.0, 2, 8),
 		"pressed": button_box(Color(0.20, 0.075, 0.07, 1.0), Color(0.92, 0.58, 0.52, 0.90), 8, 18.0, 8.0, 1, 0),
-		"disabled": button_box(Color(0.09, 0.07, 0.07, 0.75), Color(0.45, 0.35, 0.35, 0.30), 8, 18.0, 8.0, 1, 0),
+		"disabled": button_box(Color(0.15, 0.12, 0.12, 0.94), Color(0.62, 0.52, 0.52, 0.55), 8, 18.0, 8.0, 1, 0),
 		"focus": outline_box(FOCUS, 10, 2, 2.0),
 	}
 	var danger_colors: Dictionary = {
@@ -423,7 +447,7 @@ static func _build_button_variations(theme: Theme) -> void:
 		"font_hover_color": Color(1.0, 0.945, 0.933, 1.0),
 		"font_pressed_color": Color(1.0, 0.851, 0.812, 1.0),
 		"font_focus_color": Color(1.0, 0.945, 0.933, 1.0),
-		"font_disabled_color": Color(DIM.r, DIM.g, DIM.b, 0.55),
+		"font_disabled_color": Color(0.82, 0.78, 0.78, 0.95),
 	}
 	_add_button_variation(theme, &"DangerButton", danger_styles, danger_colors, 15)
 
@@ -467,12 +491,79 @@ static func _build_panel_variations(theme: Theme) -> void:
 static func apply_button_role(button: Button, variation: StringName, font_size: int = 0) -> void:
 	button.theme_type_variation = variation
 	if font_size > 0:
-		button.add_theme_font_size_override("font_size", scale_font_size(font_size))
+		apply_scaled_font(button, font_size)
+
+
+## Records [param base] as the design font size of [param control] and applies
+## the current text-size scale. [method refresh_scaled_fonts] can then update
+## every registered control live when the text_size setting changes.
+static func apply_scaled_font(control: Control, base: int) -> void:
+	if control == null:
+		return
+	control.set_meta(&"base_font_size", base)
+	control.add_theme_font_size_override("font_size", scale_font_size(base))
+
+
+## Registers every Control under [param root] that has a scene-authored
+## font_size theme override (but no base meta yet), treating the current
+## override as its design size and applying the active text-size scale.
+static func register_scene_fonts(root: Node) -> void:
+	if root == null or not is_instance_valid(root):
+		return
+	if root is Control:
+		var control: Control = root as Control
+		if not control.has_meta(&"base_font_size") and control.has_theme_font_size_override("font_size"):
+			var base: int = control.get_theme_font_size("font_size")
+			control.set_meta(&"base_font_size", base)
+			control.add_theme_font_size_override("font_size", scale_font_size(base))
+	for child: Node in root.get_children():
+		register_scene_fonts(child)
+
+
+## Tiny child node that forwards the shared Theme "changed" signal to its
+## parent screen (Object-method connection auto-disconnects when freed).
+class TextSizeRefreshProxy extends Node:
+	var target: Control = null
+
+	func _ready() -> void:
+		var theme: Theme = BannerfallTheme.get_theme()
+		if not theme.changed.is_connected(_on_theme_changed):
+			theme.changed.connect(_on_theme_changed)
+
+	func _on_theme_changed() -> void:
+		if target != null and is_instance_valid(target):
+			BannerfallTheme.refresh_scaled_fonts(target)
+
+
+## One-call screen setup: registers scene-authored font overrides and keeps
+## every registered control refreshed live whenever text_size changes.
+static func bind_text_size_refresh(root: Control) -> void:
+	if root == null or not is_instance_valid(root):
+		return
+	register_scene_fonts(root)
+	if root.get_node_or_null(^"TextSizeRefreshProxy") != null:
+		return
+	var proxy := TextSizeRefreshProxy.new()
+	proxy.name = "TextSizeRefreshProxy"
+	proxy.target = root
+	root.add_child(proxy)
+
+
+## Walks [param root] and re-applies the active text-size scale to every
+## control registered through [method apply_scaled_font] (or apply_button_role).
+static func refresh_scaled_fonts(root: Node) -> void:
+	if root == null or not is_instance_valid(root):
+		return
+	if root is Control and root.has_meta(&"base_font_size"):
+		var base: Variant = root.get_meta(&"base_font_size")
+		(root as Control).add_theme_font_size_override("font_size", scale_font_size(int(base)))
+	for child: Node in root.get_children():
+		refresh_scaled_fonts(child)
 
 
 ## Applies the slate input chrome (brass border, bright focus ring) to a LineEdit.
 static func apply_line_edit(edit: LineEdit, font_size: int = 16) -> void:
-	edit.add_theme_font_size_override("font_size", scale_font_size(font_size))
+	apply_scaled_font(edit, font_size)
 	edit.add_theme_color_override("font_color", PARCHMENT)
 	edit.add_theme_color_override("font_placeholder_color", Color(DIM.r, DIM.g, DIM.b, 0.85))
 	edit.add_theme_color_override("caret_color", BRASS_BRIGHT)

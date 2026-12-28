@@ -77,9 +77,11 @@ var _entrance_tween: Tween = null
 
 func _ready() -> void:
 	theme = BannerfallTheme.get_theme()
+	BannerfallTheme.bind_text_size_refresh(self)
 	_ensure_refs()
 	if not _refs_ready:
 		return
+	ControllerHintBar.attach(self, ControllerHintBar.standard_hints())
 	_style_static_nodes()
 	_build_cards()
 	_connect_signals()
@@ -155,11 +157,11 @@ func _draw() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey:
-		var key_event: InputEventKey = event as InputEventKey
-		if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
-			accept_event()
-			press_back()
+	if event is InputEventKey and (event as InputEventKey).echo:
+		return
+	if event.is_action_pressed("ui_cancel"):
+		accept_event()
+		press_back()
 
 
 # ---------------------------------------------------------------------------
@@ -828,14 +830,14 @@ func _apply_hero_button_style(selected: bool) -> void:
 	_hero_select_button.add_theme_color_override("font_pressed_color", font_color)
 	_hero_select_button.add_theme_color_override("font_focus_color", font_hover)
 	_hero_select_button.add_theme_font_override("font", BannerfallTheme.font(&"button"))
-	_hero_select_button.add_theme_font_size_override("font_size", 17)
+	BannerfallTheme.apply_scaled_font(_hero_select_button, 17)
 
 
 func _make_label(text: String, font_size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_theme_font_size_override("font_size", font_size)
+	BannerfallTheme.apply_scaled_font(label, font_size)
 	label.add_theme_color_override("font_color", color)
 	return label
 

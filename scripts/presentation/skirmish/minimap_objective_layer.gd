@@ -76,6 +76,7 @@ static func collect_markers(
 				else CAPTURE_NEUTRAL_COLOR
 			),
 			"is_local_owned": local_team > 0 and owner_team == local_team,
+			"owner_shape": AccessibilityPalette.objective_shape(owner_team),
 		})
 		index += 1
 	return markers
@@ -130,6 +131,11 @@ static func draw(
 		canvas.draw_arc(pos, BASE_RADIUS - 1.0, 0.0, TAU, 24, color, ring_width, true)
 		if bool(marker.get("is_local_owned", false)):
 			canvas.draw_arc(pos, BASE_RADIUS - 0.4, 0.0, TAU, 24, LOCAL_RING_COLOR, 1.0, true)
+		var owner_shape: String = str(marker.get("owner_shape", ""))
+		if not owner_shape.is_empty():
+			var badge_center: Vector2 = pos + Vector2(BASE_RADIUS * 0.78, -BASE_RADIUS * 0.78)
+			_draw_shape_badge(canvas, badge_center, 3.6, owner_shape, OUTLINE_COLOR)
+			_draw_shape_badge(canvas, badge_center, 2.5, owner_shape, color if owner_team > 0 else LETTER_COLOR)
 		if capturing_team > 0 and progress > 0.0:
 			var start: float = -PI * 0.5
 			canvas.draw_arc(
@@ -151,3 +157,23 @@ static func draw(
 				font, pos + Vector2(-text_size.x * 0.5, text_size.y * 0.32),
 				letter, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, letter_color
 			)
+
+## Non-color owner team shape badge (circle/triangle/square/diamond) drawn at
+## the top-right of an objective marker when a colorblind cue mode is active.
+static func _draw_shape_badge(canvas: CanvasItem, center: Vector2, radius: float, shape: String, color: Color) -> void:
+	match shape:
+		"triangle":
+			canvas.draw_colored_polygon(PackedVector2Array([
+				center + Vector2(0.0, -radius),
+				center + Vector2(radius * 0.95, radius * 0.78),
+				center + Vector2(-radius * 0.95, radius * 0.78),
+			]), color)
+		"square":
+			canvas.draw_rect(Rect2(center - Vector2(radius * 0.82, radius * 0.82), Vector2(radius * 1.64, radius * 1.64)), color)
+		"diamond":
+			canvas.draw_colored_polygon(PackedVector2Array([
+				center + Vector2(0.0, -radius), center + Vector2(radius, 0.0),
+				center + Vector2(0.0, radius), center + Vector2(-radius, 0.0),
+			]), color)
+		_:
+			canvas.draw_circle(center, radius * 0.85, color)

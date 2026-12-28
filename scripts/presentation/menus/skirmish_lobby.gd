@@ -83,6 +83,8 @@ static func consume_launch() -> Dictionary:
 
 func _ready() -> void:
 	theme = BannerfallTheme.get_theme()
+	BannerfallTheme.bind_text_size_refresh(self)
+	ControllerHintBar.attach(self, ControllerHintBar.standard_hints())
 	_bridge = get_node_or_null(^"Bridge") as DedicatedServerBridge
 	if _bridge == null:
 		_bridge = DedicatedServerBridge.new()
@@ -98,6 +100,7 @@ func _ready() -> void:
 	_connect_ui_signals()
 	_connect_signals()
 	_refresh_view()
+	_ui.call_deferred("grab_initial_focus")
 	if _auto_connect:
 		var launch: Dictionary = consume_launch()
 		if not launch.is_empty():
@@ -135,16 +138,16 @@ func _draw() -> void:
 	LobbyWidgets.draw_backdrop(self, maxf(size.x, 1.0), maxf(size.y, 1.0))
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not (event is InputEventKey):
+	if event is InputEventKey and (event as InputEventKey).echo:
 		return
-	var key_event: InputEventKey = event as InputEventKey
-	if key_event.pressed and not key_event.echo and key_event.keycode == KEY_ESCAPE:
-		if _ui._chat_panel != null and _ui._chat_panel.get_input_line_edit().has_focus():
-			return
-		accept_event()
-		if _is_in_match_state():
-			return
-		press_escape()
+	if not event.is_action_pressed("ui_cancel"):
+		return
+	if _ui._chat_panel != null and _ui._chat_panel.get_input_line_edit().has_focus():
+		return
+	accept_event()
+	if _is_in_match_state():
+		return
+	press_escape()
 
 # --- Public launch / test API --------------------------------------------------
 

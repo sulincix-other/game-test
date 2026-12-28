@@ -179,6 +179,16 @@ func _input(event: InputEvent) -> void:
 			else:
 				_capture.handle_key_event(key_event)
 			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("ui_cancel"):
+			cancel_rebind_capture()
+			get_viewport().set_input_as_handled()
+		return
+	var focus_owner: Control = get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	if SettingsAccessibilityControls.handle_joypad_adjust(
+		event, focus_owner, _sliders, _choices, Callable(self, "_on_choice_selected")
+	):
+		get_viewport().set_input_as_handled()
 		return
 	if not handle_cancel_input:
 		return
@@ -198,6 +208,9 @@ func open(tab: StringName = TAB_GAME) -> void:
 	select_tab(tab)
 	_open = true
 	visible = true
+	var hints: ControllerHintBar = _root.get_node_or_null(ControllerHintBar.NODE_NAME) as ControllerHintBar
+	if hints != null:
+		hints.sync_with_last_input()
 	if _game_tab_button != null:
 		_game_tab_button.grab_focus()
 
@@ -379,6 +392,10 @@ func _ensure_built() -> void:
 	_built = true
 	_built_text_size = int(GameSettings.get_value(&"text_size"))
 	_root.theme = BannerfallTheme.get_theme()
+	BannerfallTheme.bind_text_size_refresh(_root)
+	ControllerHintBar.attach(
+		_root, ControllerHintBar.standard_hints([{"glyph": "L/R", "label": "Adjust"}])
+	)
 	_style_chrome()
 	_setup_keybinds()
 	_build_game_tab()
@@ -798,6 +815,10 @@ func _update_responsive_layout() -> void:
 ## Rebuilds the dynamic rows at the new text size (explicit font overrides are
 ## baked at build time) and restores the active tab and focus.
 func _rebuild_for_scale() -> void:
+	var focused_key: StringName = SettingsAccessibilityControls.focused_setting_key(
+		get_viewport().gui_get_focus_owner() if is_inside_tree() else null,
+		_choices, _toggles, _sliders, _window_buttons
+	)
 	_capture.cancel_silently()
 	_clear_dynamic_ui()
 	_built_text_size = int(GameSettings.get_value(&"text_size"))
@@ -810,6 +831,10 @@ func _rebuild_for_scale() -> void:
 	select_tab(_active_tab)
 	if _active_tab == TAB_CONTROLS and _bindings.get_reset_all_button() != null:
 		_bindings.get_reset_all_button().grab_focus()
+	elif not focused_key.is_empty() and SettingsAccessibilityControls.focus_setting_key(
+		focused_key, _choices, _toggles, _sliders, _window_buttons
+	):
+		return
 	elif _game_tab_button != null:
 		_game_tab_button.grab_focus()
 
@@ -883,13 +908,18 @@ func _style_slider(slider: HSlider) -> void:
 	slider.add_theme_stylebox_override("slider", track)
 	slider.add_theme_stylebox_override("grabber_area", fill)
 	slider.add_theme_stylebox_override("grabber_area_highlight", fill_hi)
-	var grabber: Texture2D = _make_grabber_texture()
+	var grabber: Texture2D = _make_grabber_texture(false)
+	var focus_grabber: Texture2D = _make_grabber_texture(true)
 	slider.add_theme_icon_override("grabber", grabber)
-	slider.add_theme_icon_override("grabber_highlight", grabber)
+	slider.add_theme_icon_override("grabber_highlight", focus_grabber)
+	# Keyboard/gamepad focus enlarges and brightens the grabber so slider focus
+	# is visible without relying on hover.
+	slider.focus_entered.connect(func() -> void: slider.add_theme_icon_override("grabber", focus_grabber))
+	slider.focus_exited.connect(func() -> void: slider.add_theme_icon_override("grabber", grabber))
 
 
-static func _make_grabber_texture() -> Texture2D:
-	var size: int = 18
+static func _make_grabber_texture(focused: bool = false) -> Texture2D:
+	var size: int = 22 if focused else 18
 	var image := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var center := Vector2(float(size - 1) * 0.5, float(size - 1) * 0.5)
 	var radius: float = float(size) * 0.5
@@ -900,8 +930,8 @@ static func _make_grabber_texture() -> Texture2D:
 				image.set_pixel(x, y, Color(0, 0, 0, 0))
 				continue
 			var edge: float = clampf(radius - distance, 0.0, 1.6) / 1.6
-			var core := Color(0.93, 0.82, 0.56, 1.0)
-			var rim := Color(0.44, 0.34, 0.16, 1.0)
+			var core := Color(1.0, 0.94, 0.72, 1.0) if focused else Color(0.93, 0.82, 0.56, 1.0)
+			var rim := Color(1.0, 0.86, 0.44, 1.0) if focused else Color(0.44, 0.34, 0.16, 1.0)
 			var color: Color = rim.lerp(core, clampf((radius - distance) / 3.2, 0.0, 1.0))
 			color.a = edge
 			image.set_pixel(x, y, color)

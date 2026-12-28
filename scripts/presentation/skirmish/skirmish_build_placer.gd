@@ -23,6 +23,8 @@ const CHAIN_ROOT_NAME: String = "WallChainGhosts"
 const CHAIN_VALID_TINT: Color = Color(0.35, 0.92, 0.45, 0.55)
 const CHAIN_INVALID_TINT: Color = Color(0.95, 0.32, 0.26, 0.55)
 const TILE_OVERLAY_NODE_NAME: String = "TileGridOverlay"
+const VALIDITY_CUE_NODE: String = "ValidityCue"
+const VALIDITY_CUE_ALPHA: float = 0.62
 ## Thin plate showing the exact square/OBB footprint under the ghost model.
 const FOOTPRINT_PLATE_HEIGHT: float = 0.05
 const FOOTPRINT_PLATE_Y: float = 0.06
@@ -41,6 +43,7 @@ var _building_id: StringName = &""
 var _definition: Variant = null
 var _ghost_root: Node3D = null
 var _ghost_material: StandardMaterial3D = null
+var _validity_cue: MeshInstance3D = null
 var _has_preview: bool = false
 var _last_ok: bool = false
 var _last_reason: StringName = &""
@@ -631,6 +634,8 @@ func _create_ghost(definition: Variant) -> void:
 	_ghost_root.add_child(plate)
 	if not BuildGrid.is_exempt(definition):
 		_add_tile_grid_overlay(footprint)
+	_validity_cue = _make_validity_cue(footprint, 1.2)
+	_ghost_root.add_child(_validity_cue)
 	_ghost_root.visible = false
 
 
@@ -716,9 +721,67 @@ func _build_fallback_box(definition: Variant) -> Node3D:
 
 
 func _apply_tint(is_valid: bool) -> void:
-	if _ghost_material == null:
+	_last_ok = is_valid
+	if _ghost_material != null:
+		var mode: int = AccessibilityPalette.get_active_mode()
+		var cues: bool = AccessibilityPalette.cues_enabled(mode)
+		if cues:
+			var cue_color: Color = AccessibilityPalette.validity_color(is_valid, mode)
+			_ghost_material.albedo_color = Color(cue_color.r, cue_color.g, cue_color.b, VALIDITY_CUE_ALPHA)
+			_ghost_material.albedo_texture = AccessibilityCueKit.get_validity_texture(is_valid, mode)
+			_ghost_material.uv1_triplanar = not is_valid
+			_ghost_material.uv1_scale = Vector3(2.0, 2.0, 2.0)
+		else:
+			_ghost_material.albedo_color = VALID_TINT if is_valid else INVALID_TINT
+			_ghost_material.albedo_texture = null
+			_ghost_material.uv1_triplanar = false
+		var mode_now: int = AccessibilityPalette.get_active_mode()
+		_update_validity_cue(
+			_validity_cue, is_valid, AccessibilityPalette.cues_enabled(mode_now), mode_now
+		)
+
+
+## Ground glyph mesh (check/cross) marking placement validity without color.
+func _make_validity_cue(footprint: Vector2, cue_scale: float = 1.0) -> MeshInstance3D:
+	var cue := MeshInstance3D.new()
+	cue.name = VALIDITY_CUE_NODE
+	cue.position = Vector3(0.0, 0.34, footprint.y * 0.5 + 0.9)
+	cue.scale = Vector3.ONE * cue_scale
+	cue.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cue.visible = false
+	return cue
+
+
+func _update_validity_cue(cue: MeshInstance3D, is_valid: bool, cues: bool, mode: int) -> void:
+	if cue == null or not is_instance_valid(cue):
 		return
-	_ghost_material.albedo_color = VALID_TINT if is_valid else INVALID_TINT
+	if not cues:
+		cue.visible = false
+		return
+	cue.mesh = AccessibilityCueKit.get_validity_glyph_mesh(is_valid)
+	cue.material_override = AccessibilityCueKit.get_cue_material(
+		AccessibilityPalette.validity_color(is_valid, mode), 0.6
+	)
+	cue.visible = true
+
+
+## Ground validity glyph node of the active ghost (null before begin/free).
+func get_validity_cue() -> MeshInstance3D:
+	return _validity_cue
+
+
+## "check" / "cross" when the cue is visible, "" when normal mode is active.
+func get_validity_cue_kind() -> String:
+	if _validity_cue == null or not is_instance_valid(_validity_cue) or not _validity_cue.visible:
+		return ""
+	return "check" if _last_ok else "cross"
+
+
+## Non-color glyph shown for the current placement preview ("" in Off mode).
+func get_validity_cue_glyph() -> String:
+	if _validity_cue == null or not is_instance_valid(_validity_cue) or not _validity_cue.visible:
+		return ""
+	return AccessibilityPalette.validity_glyph(_last_ok)
 
 
 func _empty_chain_result(dragging: bool) -> Dictionary:
@@ -796,11 +859,17 @@ func _rebuild_chain_ghosts(centers: Array[Vector3], yaws: Array[float] = []) -> 
 		plate.position = Vector3(0.0, FOOTPRINT_PLATE_Y, 0.0)
 		plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ghost.add_child(plate)
+		ghost.add_child(_make_validity_cue(footprint, 0.85))
 		_chain_ghosts.append(ghost)
 	_apply_chain_tints()
 
 
 func _apply_chain_tints() -> void:
+	var mode: int = AccessibilityPalette.get_active_mode()
+	var cues: bool = AccessibilityPalette.cues_enabled(mode)
+	_ensure_chain_materials()
+	_style_chain_material(_chain_valid_material, true, cues, mode)
+	_style_chain_material(_chain_invalid_material, false, cues, mode)
 	for index: int in range(_chain_ghosts.size()):
 		var ghost: Node3D = _chain_ghosts[index]
 		if ghost == null or not is_instance_valid(ghost):
@@ -808,10 +877,28 @@ func _apply_chain_tints() -> void:
 		var valid: bool = index < _chain_valid_flags.size() and _chain_valid_flags[index]
 		var material: StandardMaterial3D = _chain_valid_material if valid else _chain_invalid_material
 		for mesh: MeshInstance3D in _collect_meshes(ghost):
+			if mesh.name == VALIDITY_CUE_NODE:
+				continue
 			mesh.material_override = material
 			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_update_validity_cue(ghost.get_node_or_null(VALIDITY_CUE_NODE) as MeshInstance3D, valid, cues, mode)
 	if _ghost_root != null:
 		_ghost_root.visible = _chain_ghosts.is_empty()
+
+
+func _style_chain_material(material: StandardMaterial3D, is_valid: bool, cues: bool, mode: int) -> void:
+	if material == null:
+		return
+	if cues:
+		var color: Color = AccessibilityPalette.validity_color(is_valid, mode)
+		material.albedo_color = Color(color.r, color.g, color.b, VALIDITY_CUE_ALPHA)
+		material.albedo_texture = AccessibilityCueKit.get_validity_texture(is_valid, mode)
+		material.uv1_triplanar = not is_valid
+		material.uv1_scale = Vector3(2.0, 2.0, 2.0)
+	else:
+		material.albedo_color = CHAIN_VALID_TINT if is_valid else CHAIN_INVALID_TINT
+		material.albedo_texture = null
+		material.uv1_triplanar = false
 
 
 func _free_chain_ghosts() -> void:
@@ -846,6 +933,7 @@ func _free_ghost() -> void:
 		_ghost_root.queue_free()
 	_ghost_root = null
 	_ghost_material = null
+	_validity_cue = null
 
 
 static func _collect_meshes(root: Node) -> Array[MeshInstance3D]:

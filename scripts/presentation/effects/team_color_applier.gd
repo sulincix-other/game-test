@@ -16,6 +16,7 @@ const PALETTE_TEAM_VARIANTS: Dictionary = {
 
 const TINT_PREFIX: String = "team_tint_"
 const MARKER_NAME: String = "TeamBaseDisc"
+const SHAPE_EMBLEM_NAME: String = "TeamShapeEmblem"
 const BANNER_NAME: String = "TeamBanner"
 const MARKER_HEIGHT: float = 0.05
 const MARKER_Y: float = 0.035
@@ -39,26 +40,29 @@ static func apply_to_model(
 	team_color: Color,
 	marker_radius: float = 0.6,
 	add_banner: bool = false,
-	banner_height: float = 1.9
+	banner_height: float = 1.9,
+	team_id: int = 0
 ) -> int:
 	if visual_root == null:
 		return 0
 	var radius: float = maxf(marker_radius, 0.05) if is_finite(marker_radius) else 0.6
 	var recolored: int = _recolor_team_meshes(visual_root, team_color)
 	_upsert_base_marker(visual_root, team_color, radius, MARKER_Y)
+	_upsert_shape_emblem(visual_root, team_color, radius, team_id)
 	if add_banner:
 		var height: float = maxf(banner_height, 0.6) if is_finite(banner_height) else 1.9
-		_upsert_banner(visual_root, team_color, radius, height)
+		_upsert_banner(visual_root, team_color, radius, height, team_id)
 	return recolored
 
 
 ## Hero helper: recolors any palette team-blue meshes and adds/updates a wide
 ## team ring (radius ~0.85). Returns the number of meshes recolored.
-static func apply_to_hero(visual_root: Node3D, team_color: Color) -> int:
+static func apply_to_hero(visual_root: Node3D, team_color: Color, team_id: int = 0) -> int:
 	if visual_root == null:
 		return 0
 	var recolored: int = _recolor_team_meshes(visual_root, team_color)
 	_upsert_base_marker(visual_root, team_color, HERO_MARKER_RADIUS, HERO_MARKER_Y)
+	_upsert_shape_emblem(visual_root, team_color, HERO_MARKER_RADIUS, team_id)
 	return recolored
 
 
@@ -66,6 +70,14 @@ static func get_base_marker(visual_root: Node) -> MeshInstance3D:
 	if visual_root == null:
 		return null
 	return visual_root.find_child(MARKER_NAME, true, false) as MeshInstance3D
+
+
+## Non-color team shape emblem attached to the base marker (null when cues are
+## off or no team id was supplied). Shape tokens come from AccessibilityPalette.
+static func get_shape_emblem(visual_root: Node) -> MeshInstance3D:
+	if visual_root == null:
+		return null
+	return visual_root.find_child(SHAPE_EMBLEM_NAME, true, false) as MeshInstance3D
 
 
 static func get_banner(visual_root: Node) -> Node3D:
@@ -179,7 +191,41 @@ static func _upsert_base_marker(visual_root: Node3D, team_color: Color, radius: 
 	marker.material_override = _get_widget_material("marker", team_color)
 
 
-static func _upsert_banner(visual_root: Node3D, team_color: Color, marker_radius: float, banner_height: float) -> void:
+## Adds/updates the flat team shape emblem (circle/triangle/square/diamond)
+## beside the base marker when a colorblind cue mode is active; removes it in
+## Off mode so normal visuals stay identical to the legacy disc-only marker.
+static func _upsert_shape_emblem(visual_root: Node3D, team_color: Color, radius: float, team_id: int) -> void:
+	var existing: MeshInstance3D = get_shape_emblem(visual_root)
+	var shape: String = AccessibilityPalette.marker_shape(team_id) if team_id > 0 else ""
+	if shape.is_empty():
+		if existing != null:
+			existing.get_parent().remove_child(existing)
+			existing.queue_free()
+		return
+	var marker: MeshInstance3D = get_base_marker(visual_root)
+	if marker == null:
+		return
+	var emblem: MeshInstance3D = existing
+	if emblem == null:
+		emblem = MeshInstance3D.new()
+		emblem.name = SHAPE_EMBLEM_NAME
+		marker.add_child(emblem)
+	emblem.mesh = AccessibilityCueKit.get_team_shape_mesh(shape)
+	var emblem_size: float = clampf(radius * 0.44, 0.16, 0.4)
+	emblem.scale = Vector3.ONE * emblem_size
+	emblem.position = Vector3(0.0, 0.32, radius * 0.72)
+	emblem.rotation = Vector3(0.0, PI * 0.25 if shape == "diamond" else 0.0, 0.0)
+	emblem.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var contrast: Color = AccessibilityPalette.readable_on(
+		team_color,
+		Color(0.04, 0.05, 0.07, 0.95),
+		Color(1.0, 1.0, 1.0, 0.95)
+	)
+	emblem.material_override = AccessibilityCueKit.get_cue_material(contrast, 0.25)
+	emblem.visible = true
+
+
+static func _upsert_banner(visual_root: Node3D, team_color: Color, marker_radius: float, banner_height: float, team_id: int = 0) -> void:
 	var banner: Node3D = get_banner(visual_root)
 	if banner == null:
 		banner = Node3D.new()
@@ -217,11 +263,28 @@ static func _upsert_banner(visual_root: Node3D, team_color: Color, marker_radius
 	fringe.rotation = Vector3(0.0, 0.0, deg_to_rad(2.5))
 	fringe.material_override = gold
 	var emblem: MeshInstance3D = _ensure_banner_mesh(banner, "Emblem", "box")
-	var emblem_mesh: BoxMesh = emblem.mesh as BoxMesh
-	emblem_mesh.size = Vector3(0.15, 0.15, 0.03)
 	emblem.position = Vector3(0.34, banner_height - 0.44, 0.11)
-	emblem.rotation = Vector3(0.0, 0.0, deg_to_rad(45.0))
-	emblem.material_override = gold
+	var shape: String = AccessibilityPalette.marker_shape(team_id) if team_id > 0 else ""
+	if shape.is_empty():
+		var emblem_mesh: BoxMesh = _widget_cache.get("banner_emblem_box") as BoxMesh
+		if emblem_mesh == null:
+			emblem_mesh = BoxMesh.new()
+			emblem_mesh.size = Vector3(0.15, 0.15, 0.03)
+			_widget_cache["banner_emblem_box"] = emblem_mesh
+		emblem.mesh = emblem_mesh
+		emblem.scale = Vector3.ONE
+		emblem.rotation = Vector3(0.0, 0.0, deg_to_rad(45.0))
+		emblem.material_override = gold
+	else:
+		emblem.mesh = AccessibilityCueKit.get_team_shape_mesh(shape)
+		emblem.scale = Vector3.ONE * 0.26
+		emblem.rotation = Vector3(PI * 0.5, 0.0, PI * 0.25 if shape == "diamond" else 0.0)
+		var contrast: Color = AccessibilityPalette.readable_on(
+			team_color,
+			Color(0.05, 0.04, 0.02, 1.0),
+			Color(1.0, 0.97, 0.88, 1.0)
+		)
+		emblem.material_override = AccessibilityCueKit.get_cue_material(contrast, 0.2)
 
 
 static func _get_widget_material(kind: String, team_color: Color) -> StandardMaterial3D:

@@ -38,6 +38,7 @@ var _foundation: Node3D = null
 var _construction_visual: BuildingConstructionVisual = null
 var _aura_visual: BuildingAuraVisual = null
 var _selection_indicator: MeshInstance3D = null
+var _last_cue_mode: int = -1
 var _damage_visual: BuildingDamageVisual = null
 ## Resolved stat overrides from technology/age effects (empty = definition stats).
 var _resolved_stats: Dictionary = {}
@@ -70,6 +71,18 @@ func setup(
 func _ready() -> void:
 	_ensure_visuals()
 	_update_construction_visual()
+
+
+## Watches the colorblind palette setting so team tints, banner emblems and
+## selection ring patterns refresh live without restarting the match.
+func _process(_delta: float) -> void:
+	var mode: int = AccessibilityPalette.get_active_mode()
+	if mode != _last_cue_mode:
+		_apply_team_visuals()
+
+
+func _is_friendly_owner() -> bool:
+	return owner_player_id == TeamColors.PLAYER_ID
 
 
 func get_state() -> UnitState:
@@ -386,7 +399,9 @@ func _ensure_visuals() -> void:
 	_primary_model = _build_primary_model()
 	_visual_root.add_child(_primary_model)
 	_insert_foundation(_primary_model)
-	_selection_indicator = SkirmishSelectionIndicator.create(get_footprint_radius() + 0.15, 0.1)
+	_selection_indicator = SkirmishSelectionIndicator.create(
+		get_footprint_radius() + 0.15, 0.1, _is_friendly_owner(), owner_player_id
+	)
 	add_child(_selection_indicator)
 	if _selected:
 		_selection_indicator.visible = true
@@ -408,15 +423,26 @@ func _build_primary_model() -> Node3D:
 ## Presentation-only: team-colored accents, footprint disc and building banner.
 ## Idempotent; safe to call again after a VisualRoot rebuild.
 func _apply_team_visuals() -> void:
-	if _visual_root == null:
-		return
-	TeamColorApplier.apply_to_model(
-		_visual_root,
-		TeamColors.get_team_color(owner_player_id),
-		get_footprint_radius() + 0.22,
-		true,
-		get_tier_banner_height()
-	)
+	_last_cue_mode = AccessibilityPalette.get_active_mode()
+	if _visual_root != null:
+		TeamColorApplier.apply_to_model(
+			_visual_root,
+			TeamColors.get_team_color(owner_player_id),
+			get_footprint_radius() + 0.22,
+			true,
+			get_tier_banner_height(),
+			owner_player_id
+		)
+	if _selection_indicator != null:
+		SkirmishSelectionIndicator.apply_style(
+			_selection_indicator,
+			get_footprint_radius() + 0.15,
+			0.1,
+			_is_friendly_owner(),
+			owner_player_id,
+			_last_cue_mode
+		)
+		_selection_indicator.visible = _selected
 
 
 ## Presentation-only tier cue: higher tiers carry a taller team banner.
@@ -456,7 +482,9 @@ func _rebuild_visuals() -> void:
 	if _selection_indicator != null and is_instance_valid(_selection_indicator):
 		remove_child(_selection_indicator)
 		_selection_indicator.queue_free()
-	_selection_indicator = SkirmishSelectionIndicator.create(get_footprint_radius() + 0.15, 0.1)
+	_selection_indicator = SkirmishSelectionIndicator.create(
+		get_footprint_radius() + 0.15, 0.1, _is_friendly_owner(), owner_player_id
+	)
 	add_child(_selection_indicator)
 	_selection_indicator.visible = _selected
 	# VisualRoot contents were replaced: re-apply team colors (disc/banner live
