@@ -122,6 +122,8 @@ func _try_train_units() -> void:
 	var used_pop: int = int(population["used"])
 	var cap_pop: int = int(population["cap"])
 	var queued_pop: int = _total_queued_population()
+	_ai._refresh_army_composition()
+	var preference_cycle: Array[StringName] = _ai._training_preference_cycle()
 	for building: BuildingEntity in _ai._own_buildings():
 		if not building.is_constructed() or building.definition == null or building.is_upgrading():
 			continue
@@ -143,32 +145,54 @@ func _try_train_units() -> void:
 		if candidates.is_empty():
 			continue
 		resources = _ai._world.get_player_resources(_ai._player_id)
+		var base_start: int = _ai._tier_added_start_index(building.definition, candidates) % candidates.size()
 		var rotation_state: Dictionary = _ai._building_train_rotations.get(building.entity_id, {}) as Dictionary
+		# Stable ordered list: seeded combined-arms cycle members first, then
+		# remaining trainable units (counter-ranked when enemy intel exists).
+		var ordered_candidates: Array[StringName] = []
+		for cycle_id: StringName in preference_cycle:
+			if candidates.has(cycle_id) and not ordered_candidates.has(cycle_id):
+				ordered_candidates.append(cycle_id)
+		var remaining: Array[StringName] = []
+		for offset: int in range(candidates.size()):
+			var candidate_id: StringName = candidates[(base_start + offset) % candidates.size()]
+			if not ordered_candidates.has(candidate_id) and not remaining.has(candidate_id):
+				remaining.append(candidate_id)
+		if not _ai._observed_enemy_entries.is_empty() and _ai._profile != null and not remaining.is_empty():
+			var ranked: Array[Dictionary] = CounterProduction.rank_counters(
+				_ai._observed_enemy_entries, remaining, _ai._profile, {"has_water": _ai._world.has_water()}
+			)
+			var counter_order: Array[StringName] = []
+			for entry: Dictionary in ranked:
+				var ranked_id: StringName = entry.get("unit_id", &"") as StringName
+				if remaining.has(ranked_id) and not counter_order.has(ranked_id):
+					counter_order.append(ranked_id)
+			for remaining_id: StringName in remaining:
+				if not counter_order.has(remaining_id):
+					counter_order.append(remaining_id)
+			remaining = counter_order
+		ordered_candidates.append_array(remaining)
+		if ordered_candidates.is_empty():
+			continue
+		# Resume after the last trained unit so every composition member (and
+		# fallback candidate) cycles in turn instead of re-queuing one top pick.
 		var start: int = 0
 		if (
 			not rotation_state.is_empty()
 			and StringName(rotation_state.get("definition_id", &"")) == building.definition.building_id
 		):
-			start = int(rotation_state.get("index", 0)) % candidates.size()
-		else:
-			start = _ai._tier_added_start_index(building.definition, candidates) % candidates.size()
-		# Counter-production ranks observed enemy counters first; rotation is
-		# always the deterministic fallback, so every available building keeps
-		# producing a diverse army instead of stalling on one unit.
-		var ordered_candidates: Array[StringName] = []
-		if not _ai._observed_enemy_entries.is_empty() and _ai._profile != null:
-			var ranked: Array[Dictionary] = CounterProduction.rank_counters(
-				_ai._observed_enemy_entries, candidates, _ai._profile, {"has_water": _ai._world.has_water()}
+			var last_id: StringName = StringName(rotation_state.get("last_unit_id", &""))
+			var last_index: int = ordered_candidates.find(last_id)
+			if last_index >= 0:
+				start = (last_index + 1) % ordered_candidates.size()
+			else:
+				start = int(rotation_state.get("index", 0)) % ordered_candidates.size()
+		var rotated_candidates: Array[StringName] = []
+		for offset: int in range(ordered_candidates.size()):
+			rotated_candidates.append(
+				ordered_candidates[(start + offset) % ordered_candidates.size()]
 			)
-			for entry: Dictionary in ranked:
-				var ranked_id: StringName = entry.get("unit_id", &"") as StringName
-				if candidates.has(ranked_id) and not ordered_candidates.has(ranked_id):
-					ordered_candidates.append(ranked_id)
-		for offset: int in range(candidates.size()):
-			var rotation_id: StringName = candidates[(start + offset) % candidates.size()]
-			if not ordered_candidates.has(rotation_id):
-				ordered_candidates.append(rotation_id)
-		for candidate_id: StringName in ordered_candidates:
+		for candidate_id: StringName in rotated_candidates:
 			var key: String = "train:%s:%s" % [String(building.definition.building_id), String(candidate_id)]
 			if _ai._action_memory.is_blocked(key, _ai._elapsed):
 				continue
@@ -191,7 +215,8 @@ func _try_train_units() -> void:
 				_ai._train_rotation += 1
 				_ai._building_train_rotations[building.entity_id] = {
 					"definition_id": building.definition.building_id,
-					"index": (candidates.find(candidate_id) + 1) % candidates.size(),
+					"last_unit_id": candidate_id,
+					"index": (ordered_candidates.find(candidate_id) + 1) % ordered_candidates.size(),
 				}
 				used_pop += candidate_def.population_cost
 				break

@@ -11,9 +11,31 @@ func _req(fields: Dictionary) -> Dictionary:
 
 func test_allowlist_contains_command_layer_actions() -> void:
 	var actions: Array = SkirmishCommandCodec.action_names()
-	for action: StringName in [&"attack_move", &"patrol", &"cancel_queued_order", &"clear_order_queue", &"plant_sapling"]:
+	for action: StringName in [&"attack_move", &"patrol", &"cancel_queued_order", &"clear_order_queue", &"plant_sapling", &"demolish"]:
 		assert_true(actions.has(action), "codec allowlists %s" % String(action))
-	assert_eq(actions.size(), 39, "33 previous actions + 5 cancel/repair lifecycle actions + plant_sapling")
+	assert_eq(actions.size(), 40, "33 previous actions + 5 cancel/repair lifecycle actions + plant_sapling + demolish")
+	var demolish: Dictionary = SkirmishCommandCodec.sanitize(_req({
+		"action": "demolish", "worker_ids": [7, 8], "building_entity_id": 42,
+	}))
+	assert_false(demolish.is_empty(), "demolish safe command sanitizes")
+	assert_eq(demolish.get("action"), &"demolish")
+	assert_eq(demolish.get("worker_ids"), [7, 8] as Array[int])
+	assert_eq(int(demolish.get("building_entity_id", 0)), 42)
+	for bad_demolish: Dictionary in [
+		{"action": "demolish", "building_entity_id": 42},
+		{"action": "demolish", "worker_ids": [7]},
+		{"action": "demolish", "worker_ids": [], "building_entity_id": 42},
+		{"action": "demolish", "worker_ids": [0], "building_entity_id": 42},
+		{"action": "demolish", "worker_ids": ["7"], "building_entity_id": 42},
+		{"action": "demolish", "worker_ids": [7], "building_entity_id": 0},
+		{"action": "demolish", "worker_ids": [7], "building_entity_id": -1},
+		{"action": "demolish", "worker_ids": [7], "building_entity_id": 42, "player_id": 1},
+		{"action": "demolish", "worker_ids": [7], "building_entity_id": 42, "extra": true},
+	]:
+		assert_true(
+			SkirmishCommandCodec.sanitize(_req(bad_demolish)).is_empty(),
+			"demolish rejects: %s" % str(bad_demolish)
+		)
 	var plant: Dictionary = SkirmishCommandCodec.sanitize(_req({
 		"action": "plant_sapling", "worker_ids": [7], "position": Vector3(4, 0, 5),
 	}))
@@ -106,6 +128,7 @@ func test_intent_builders_emit_codec_valid_requests() -> void:
 		NetworkMatchIntents.build_cancel_queued_order([1], -1),
 		NetworkMatchIntents.build_cancel_queued_order([1], 3),
 		NetworkMatchIntents.build_clear_order_queue([1, 2]),
+		NetworkMatchIntents.build_demolish([1, 2], 77),
 	]
 	for intent: Dictionary in cases:
 		var request: Dictionary = NetworkMatchIntents.to_request(intent, 11)

@@ -187,6 +187,70 @@ static func request_deliver_resources(controller: Object, worker_ids: Array[int]
 	controller.emit_signal(&"feedback", message, not ok)
 
 
+## Issues a demolition intent for [param worker_ids] on a neutral bridge/ditch.
+## World feedback (also mirrored by the server) is authoritative; only stub
+## worlds without a `feedback` signal fall back to controller feedback.
+static func request_demolish(controller: Object, worker_ids: Array[int], target: Variant) -> bool:
+	if not bool(controller.call("_world_has", &"request_demolish")):
+		controller.emit_signal(&"feedback", "Skirmish world is not ready.", true)
+		return false
+	if not bool(controller.call("_is_entity_visible", target)):
+		controller.emit_signal(&"feedback", "Target is hidden by fog of war.", true)
+		return false
+	var world: Object = controller.get("_world")
+	if not SkirmishPicking.is_demolishable_neutral_feature(target):
+		controller.emit_signal(&"feedback", "Only neutral bridges and ditches can be dismantled.", true)
+		return false
+	var raw: Variant = world.call(
+		"request_demolish", int(controller.get("_local_player_id")), worker_ids, int(target.entity_id)
+	)
+	var result: Dictionary = raw as Dictionary if raw is Dictionary else {}
+	var ok: bool = bool(result.get("ok", false))
+	if not world.has_signal("feedback"):
+		var fallback: String = "Dismantling %s." % str(target.call("get_display_name")) if ok else "Cannot dismantle that."
+		controller.emit_signal(&"feedback", fallback, not ok)
+	return ok
+
+
+## Left-click target-mode handler for Dismantle: picks a neutral bridge/ditch
+## under the cursor and orders the selected own Workers to demolish it.
+static func request_demolish_mode_click(controller: Object, screen_position: Vector2) -> bool:
+	var selection: Variant = controller.get("_selection")
+	var worker_ids: Array[int] = []
+	if selection != null:
+		for raw_id: Variant in selection.call("get_owned_worker_ids", int(controller.get("_local_player_id"))) as Array:
+			worker_ids.append(int(raw_id))
+	if worker_ids.is_empty():
+		controller.emit_signal(&"feedback", "Select your own Worker first.", true)
+		return false
+	var target: Variant = _pick_demolish_target(controller, screen_position)
+	if target == null:
+		controller.emit_signal(&"feedback", "Select a neutral wooden bridge or ditch.", true)
+		return false
+	return request_demolish(controller, worker_ids, target)
+
+
+## Contextual right-click helper: returns true (consuming the click) when a
+## neutral bridge/ditch is under the cursor and Workers are selected.
+static func try_command_demolish(controller: Object, screen_position: Vector2, worker_ids: Array[int]) -> bool:
+	if worker_ids.is_empty() or not bool(controller.call("_world_has", &"request_demolish")):
+		return false
+	var target: Variant = _pick_demolish_target(controller, screen_position)
+	if target == null:
+		return false
+	request_demolish(controller, worker_ids, target)
+	return true
+
+
+static func _pick_demolish_target(controller: Object, screen_position: Vector2) -> Variant:
+	return SkirmishPicking.pick_demolish_target(
+		controller.get("_camera") as Camera3D,
+		screen_position,
+		controller.get("_world") as Object,
+		Callable(controller, "_is_entity_visible")
+	)
+
+
 static func request_move(controller: Object, unit_ids: Array[int], destination: Vector3, queued: bool = false) -> void:
 	if not bool(controller.call("_world_has", &"request_move")):
 		controller.emit_signal(&"feedback", "Skirmish world is not ready.", true)

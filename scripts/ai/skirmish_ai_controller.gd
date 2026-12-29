@@ -172,6 +172,12 @@ func _handle_attack_ships(ships: Array[int]) -> void:
 	return _combat_strategy._handle_attack_ships(ships)
 
 
+## True when the tracked attack target was destroyed and the squad should be
+## ordered onto the next target immediately (no attack-interval idle gap).
+func _should_retarget_after_target_lost() -> bool:
+	return _combat_strategy._should_retarget_after_target_lost()
+
+
 ## Current summed combat value of living non-worker land fighters/heroes.
 func _current_army_value() -> float:
 	return _combat_strategy._current_army_value()

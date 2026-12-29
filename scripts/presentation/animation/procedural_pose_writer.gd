@@ -69,14 +69,14 @@ static func apply_idle_root(
 
 static func apply_limbs(
 	limbs: Array,
-	offsets: Array,
+	offsets: Array[Vector3],
 	_attack_pose: bool = false
 ) -> void:
 	for limb: ProceduralAnimator.Limb in limbs:
 		var node: Node3D = limb.node
 		if node == null or not is_instance_valid(node):
 			continue
-		var target_rot: Vector3 = limb.base_rot + (offsets[limb.slot_index] as Vector3)
+		var target_rot: Vector3 = limb.base_rot + offsets[limb.slot_index]
 		if limb.applied_rot != target_rot:
 			limb.applied_rot = target_rot
 			node.rotation = target_rot
@@ -168,13 +168,30 @@ static func apply_weapon_wrist_targets(animator: ProceduralAnimator) -> void:
 		animator._refresh_wrist_rest_axes()
 	var mask: int = animator._limb_mask
 	var has_l: bool = (mask & 4096) != 0
-	if not animator._weapon_aim_l_requested and animator._offhand_kind != &"none" and has_l:
+	var req_l: bool = animator._weapon_aim_l_requested
+	if not req_l and animator._offhand_kind != &"none" and has_l:
 		animator._weapon_aim_l = animator._wrist_rest_axis_l
 		animator._weapon_aim_l_requested = true
-	if animator._weapon_aim_l_requested and has_l:
-		_solve_wrist_aim(animator, true, animator._weapon_aim_l, animator._wrist_rest_axis_l)
+		req_l = true
+	var offsets: Array[Vector3] = animator._off
+	if req_l and has_l:
+		var arm_l_total: Vector3 = animator._arm_l_base + offsets[0]
+		if animator._wc_valid_l and animator._wc_arm_l == arm_l_total \
+				and animator._wc_dir_l == animator._weapon_aim_l \
+				and animator._wc_rest_l == animator._wrist_rest_axis_l:
+			offsets[12] = animator._wc_out_l
+			animator._last_wrist_mode_l = animator._mode
+		else:
+			_solve_wrist_aim(animator, true, animator._weapon_aim_l, animator._wrist_rest_axis_l)
 	if animator._weapon_aim_r_requested and (mask & 8192) != 0:
-		_solve_wrist_aim(animator, false, animator._weapon_aim_r, animator._wrist_rest_axis_r)
+		var arm_r_total: Vector3 = animator._arm_r_base + offsets[1]
+		if animator._wc_valid_r and animator._wc_arm_r == arm_r_total \
+				and animator._wc_dir_r == animator._weapon_aim_r \
+				and animator._wc_rest_r == animator._wrist_rest_axis_r:
+			offsets[13] = animator._wc_out_r
+			animator._last_wrist_mode_r = animator._mode
+		else:
+			_solve_wrist_aim(animator, false, animator._weapon_aim_r, animator._wrist_rest_axis_r)
 
 
 static func _solve_wrist_aim(
@@ -202,13 +219,17 @@ static func _solve_wrist_aim(
 				animator._off[13] = animator._wc_out_r
 				animator._last_wrist_mode_r = animator._mode
 				return
+	# Cache the aim rotation premultiplied by the arm rest basis: the arm rest
+	# basis is fixed per rig, so repeated walking swings with steady aim reuse
+	# one basis multiply per solve.
+	var arm_basis: Basis = animator._arm_l_basis if left_side else animator._arm_r_basis
 	var extra: Basis
 	if left_side:
 		if animator._wrist_extra_valid_l and animator._wrist_extra_dir_l == target_dir \
 				and animator._wrist_extra_rest_l == rest:
 			extra = animator._wrist_extra_basis_l
 		else:
-			extra = Basis(Quaternion(rest, target_dir))
+			extra = Basis(Quaternion(rest, target_dir)) * arm_basis
 			animator._wrist_extra_valid_l = true
 			animator._wrist_extra_dir_l = target_dir
 			animator._wrist_extra_rest_l = rest
@@ -218,14 +239,13 @@ static func _solve_wrist_aim(
 				and animator._wrist_extra_rest_r == rest:
 			extra = animator._wrist_extra_basis_r
 		else:
-			extra = Basis(Quaternion(rest, target_dir))
+			extra = Basis(Quaternion(rest, target_dir)) * arm_basis
 			animator._wrist_extra_valid_r = true
 			animator._wrist_extra_dir_r = target_dir
 			animator._wrist_extra_rest_r = rest
 			animator._wrist_extra_basis_r = extra
 	var arm_full: Basis = Basis.from_euler(arm_total)
-	var arm_basis: Basis = animator._arm_l_basis if left_side else animator._arm_r_basis
-	var wrist_basis: Basis = arm_full.transposed() * extra * arm_basis
+	var wrist_basis: Basis = arm_full.transposed() * extra
 	# trace = 1 + 2 cos(angle): skip quaternion/acos work when under the clamp.
 	if wrist_basis.x.x + wrist_basis.y.y + wrist_basis.z.z < 1.0416:
 		var wrist_q: Quaternion = wrist_basis.get_rotation_quaternion()

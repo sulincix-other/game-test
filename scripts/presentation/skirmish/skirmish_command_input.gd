@@ -7,11 +7,13 @@ const MODE_NONE: StringName = &""
 const MODE_ATTACK_MOVE: StringName = &"attack_move"
 const MODE_PATROL: StringName = &"patrol"
 const MODE_PLANT_SAPLING: StringName = &"plant_sapling"
-const MODES: Array[StringName] = [MODE_ATTACK_MOVE, MODE_PATROL, MODE_PLANT_SAPLING]
+const MODE_DEMOLISH: StringName = &"demolish"
+const MODES: Array[StringName] = [MODE_ATTACK_MOVE, MODE_PATROL, MODE_PLANT_SAPLING, MODE_DEMOLISH]
 const MODE_COLORS: Dictionary = {
 	MODE_ATTACK_MOVE: Color(0.95, 0.42, 0.30, 1.0),
 	MODE_PATROL: Color(0.36, 0.72, 0.95, 1.0),
 	MODE_PLANT_SAPLING: Color(0.56, 0.86, 0.48, 1.0),
+	MODE_DEMOLISH: Color(0.92, 0.66, 0.34, 1.0),
 }
 
 var _mode: StringName = MODE_NONE
@@ -54,6 +56,8 @@ static func hint_for(mode: StringName) -> String:
 			return "Plant sapling: left-click ground to send a Worker (%d food, grows in %s) — right-click / Esc cancels" % [
 				TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()
 			]
+		MODE_DEMOLISH:
+			return "Dismantle: left-click a neutral wooden bridge or ditch to send Workers (Delete) — right-click / Esc cancels"
 	return ""
 
 
@@ -74,6 +78,8 @@ func issue(
 		return {"ok": false, "message": "Skirmish world is not ready.", "is_error": true, "mode": mode, "queued": queued}
 	if unit_ids.is_empty():
 		return {"ok": false, "message": "Select your own units first.", "is_error": true, "mode": mode, "queued": queued}
+	if mode == MODE_DEMOLISH:
+		return {"ok": false, "message": "Click a neutral bridge or ditch to dismantle.", "is_error": true, "mode": mode, "queued": false}
 	if mode == MODE_PLANT_SAPLING:
 		if not world.has_method("request_plant_sapling"):
 			return {"ok": false, "message": "Skirmish world is not ready.", "is_error": true, "mode": mode, "queued": false}

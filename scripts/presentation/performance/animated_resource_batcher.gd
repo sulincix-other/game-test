@@ -40,6 +40,12 @@ static func batch_model(model_root: Node3D, kind: StringName) -> Dictionary:
 		return {"applied": false, "domains": 0}
 	if not UnitModelBatcher.multimesh_enabled:
 		return {"applied": false, "domains": 0}
+	if kind == &"sheep":
+		# The per-owner neck ribbon stays live under NeckPivot (visibility toggle
+		# and live team color changes) and is never merged into MultiMesh domains.
+		var ribbon: Node3D = SheepModelBuilder.get_owner_ribbon(model_root)
+		if ribbon != null:
+			ribbon.set_meta(StaticModelBatcher.MODEL_EXCLUDE_META, true)
 	var pivots: Array[Node3D] = _collect_pivots(model_root, kind)
 	var domain_key: String = "res|%s|%s" % [String(kind), String(model_root.name)]
 	var domain_batches: Array = []

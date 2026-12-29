@@ -12,6 +12,7 @@ var _finished: bool = false
 var _index: int = 0
 var _pill: PanelContainer = null
 var _kicker: Label = null
+var _icon: TextureRect = null
 var _label: Label = null
 var _dots: Label = null
 var _tween: Tween = null
@@ -164,6 +165,9 @@ func _ensure_pill(root: Control) -> void:
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_theme_constant_override("separation", 8)
 	column.add_child(header)
+	_icon = UiIconHelper.make_icon(&"ui.controls", 22)
+	_icon.name = "HintIcon"
+	header.add_child(_icon)
 	_kicker = Label.new()
 	_kicker.name = "HintKicker"
 	_kicker.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -179,6 +183,7 @@ func _ensure_pill(root: Control) -> void:
 	skip_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	skip_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	WarsOfZurnaTheme.apply_button_role(skip_button, &"GhostButton", 11)
+	UiIconHelper.attach_icon_button(skip_button, &"ui.close", "Dismiss hint (Esc)", 14)
 	skip_button.pressed.connect(dismiss)
 	header.add_child(skip_button)
 	_label = Label.new()
@@ -196,7 +201,7 @@ func _ensure_pill(root: Control) -> void:
 	interaction.name = "HintInteraction"
 	interaction.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	interaction.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	interaction.text = "Enter or click — next · Esc — dismiss"
+	interaction.text = "Enter / Click — next · Esc — close"
 	interaction.add_theme_color_override("font_color", Color(0.64, 0.7, 0.76, 0.9))
 	WarsOfZurnaTheme.apply_scaled_font(interaction, 11)
 	footer.add_child(interaction)
@@ -218,8 +223,10 @@ func _refresh_view() -> void:
 	if not _active or _index < 0 or _index >= count:
 		_apply_visibility()
 		return
-	_kicker.text = "FIRST MATCH TIP %d / %d" % [_index + 1, count]
+	_kicker.text = "TIP %d / %d" % [_index + 1, count]
 	_label.text = hints[_index]
+	if _icon != null:
+		_icon.texture = UiGlyphIcons.get_icon(OnboardingHints.get_hint_glyph(_index))
 	_dots.text = "%d / %d" % [_index + 1, count]
 	_apply_visibility()
 

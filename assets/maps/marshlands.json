@@ -1,42 +1,365 @@
 {
-  "map_id": "marshlands",
-  "display_name": "Marshlands",
-  "description": "A dense swamp of reed beds and wetland ponds with plentiful fish and wood.",
   "archetype_id": "marshlands",
-  "seed": 71,
-  "player_capacity": 2,
-  "generation_config": {
-    "ground_size": [
-      80,
-      72
-    ],
-    "biome": "swamp",
-    "water": {
-      "primary_lake": false,
-      "ponds_count_range": [
-        4,
-        6
-      ],
-      "pond_radius_range": [
-        2.0,
-        3.5
-      ]
-    },
-    "forests": {
-      "enabled": true,
-      "zones_count": 5,
-      "placement_strategy": "dense_scattered",
-      "radius_range": [
-        3.8,
-        8.0
-      ]
-    },
-    "strategic_resources": {
-      "gold_clusters_home": 3,
-      "gold_clusters_contested": 2,
-      "stone_clusters_home": 2,
-      "stone_clusters_contested": 2
-    }
+  "biome": "swamp",
+  "description": "Bayou swamp of large interlacing wetland pools with narrow dry causeways, limited buildable ground and dense bushy woodlines.",
+  "display_name": "Marshlands",
+  "forests": {
+    "enabled": true,
+    "zones": [
+      {
+        "center": [
+          -34.7494354248047,
+          -42.7387237548828
+        ],
+        "radius": 7.58101511001587,
+        "theme": "oak"
+      },
+      {
+        "center": [
+          31.3318977355957,
+          42.6709594726562
+        ],
+        "radius": 7.06966114044189,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          -40.1401138305664,
+          25.8974742889404
+        ],
+        "radius": 7.23693561553955,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          35.1401138305664,
+          -28.8974742889404
+        ],
+        "radius": 7.51869344711304,
+        "theme": "oak"
+      },
+      {
+        "center": [
+          -39.6428451538086,
+          -16.0887489318848
+        ],
+        "radius": 7.14151573181152,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          43.8858871459961,
+          25.5528659820557
+        ],
+        "radius": 7.08307027816772,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          1.71212530136108,
+          -56.1460494995117
+        ],
+        "radius": 5.34134197235107,
+        "theme": "oak"
+      },
+      {
+        "center": [
+          -1.71212530136108,
+          56.1460494995117
+        ],
+        "radius": 5.34134197235107,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          60.6153450012207,
+          -3.05624580383301
+        ],
+        "radius": 5.88148546218872,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          -60.6153450012207,
+          3.05624580383301
+        ],
+        "radius": 5.88148546218872,
+        "theme": "oak"
+      }
+    ]
   },
-  "biome": "swamp"
+  "ground_size": [
+    144.0,
+    132.0
+  ],
+  "map_id": "marshlands",
+  "map_size_id": "duel",
+  "opposing_spawn": [
+    25.7722721099854,
+    0.0,
+    26.2588272094727
+  ],
+  "playable_bounds": [
+    -72.0,
+    -66.0,
+    144.0,
+    132.0
+  ],
+  "player_capacity": 2,
+  "seed": 71,
+  "spawn_points": [
+    [
+      -26.0923328399658,
+      -26.3587970733643
+    ],
+    [
+      25.7722721099854,
+      26.2588272094727
+    ]
+  ],
+  "spawn_position": [
+    -26.0923328399658,
+    0.0,
+    -26.3587970733643
+  ],
+  "strategic_resources": {
+    "gold_clusters": [
+      {
+        "center": [
+          12.2031145095825,
+          10.1994600296021
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -14.8476533889771,
+          -32.1418228149414
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          29.3593158721924,
+          12.8885469436646
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          25.3500022888184,
+          -61.0499992370605
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -25.3500022888184,
+          61.0499992370605
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -60.4499969482422,
+          -61.0499992370605
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          60.4499969482422,
+          61.0499992370605
+        ],
+        "count": 2
+      }
+    ],
+    "stone_clusters": [
+      {
+        "center": [
+          -11.5180644989014,
+          14.9246454238892
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -31.7875785827637,
+          -14.1172485351562
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          17.9503860473633,
+          36.1671981811523
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          8.85000133514404,
+          -11.5499982833862
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -8.85000133514404,
+          11.5499982833862
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -67.0499954223633,
+          -4.94999837875366
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          67.0499954223633,
+          4.94999837875366
+        ],
+        "count": 2
+      }
+    ]
+  },
+  "terrain_features": {
+    "hills": [
+      {
+        "center": [
+          13.8234643936157,
+          5.19182062149048
+        ],
+        "height": 1.13977766036987,
+        "radius": 6.2204270362854
+      },
+      {
+        "center": [
+          -13.8234643936157,
+          -5.19182062149048
+        ],
+        "height": 1.13977766036987,
+        "radius": 6.2204270362854
+      },
+      {
+        "center": [
+          -23.7366065979004,
+          -46.4841651916504
+        ],
+        "height": 1.06411421298981,
+        "radius": 7.52854824066162
+      },
+      {
+        "center": [
+          23.7366065979004,
+          46.4841651916504
+        ],
+        "height": 1.06411421298981,
+        "radius": 7.52854824066162
+      }
+    ],
+    "mountains": [
+      {
+        "center": [
+          -54.9547004699707,
+          42.7654151916504
+        ],
+        "height": 7.59883260726929,
+        "radius": 7.07046318054199
+      },
+      {
+        "center": [
+          54.9547004699707,
+          -42.7654151916504
+        ],
+        "height": 7.59883260726929,
+        "radius": 7.07046318054199
+      },
+      {
+        "center": [
+          -61.3632049560547,
+          -12.3117370605469
+        ],
+        "height": 5.87295961380005,
+        "radius": 5.61224222183228
+      },
+      {
+        "center": [
+          61.3632049560547,
+          12.3117370605469
+        ],
+        "height": 5.87295961380005,
+        "radius": 5.61224222183228
+      }
+    ],
+    "pass_points": [
+      [
+        -3.00389981269836,
+        47.7821998596191
+      ]
+    ],
+    "ridge_height": 0.731398046016693,
+    "ridge_radius": 6.0708646774292,
+    "ridges": [
+      {
+        "center": [
+          9.72644710540771,
+          40.8131980895996
+        ],
+        "height": 0.731398046016693,
+        "radius": 6.0708646774292
+      },
+      {
+        "center": [
+          -15.7342462539673,
+          54.7512016296387
+        ],
+        "height": 0.731398046016693,
+        "radius": 6.0708646774292
+      }
+    ]
+  },
+  "terrain_hill_height": 0.85,
+  "terrain_seed": 71,
+  "terrain_subdivisions": 40,
+  "water": {
+    "ford_radius": 5.6,
+    "ponds": [
+      {
+        "center": [
+          -26.6917819976807,
+          34.4411506652832
+        ],
+        "radius": 6.42838144302368
+      },
+      {
+        "center": [
+          20.0527820587158,
+          -25.8482875823975
+        ],
+        "radius": 6.26425218582153
+      },
+      {
+        "center": [
+          -49.5926818847656,
+          11.1522245407104
+        ],
+        "radius": 6.04629039764404
+      },
+      {
+        "center": [
+          -42.9652557373047,
+          -30.0455741882324
+        ],
+        "radius": 5.49858713150024
+      }
+    ],
+    "primary_lake": false,
+    "river_enabled": false,
+    "water_depth": 0.65,
+    "water_level": -0.35
+  }
 }

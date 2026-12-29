@@ -2,7 +2,7 @@ extends RefCounted
 ## Selection snapshot state and selection-card header rendering helpers.
 ## Presentation only; mutates host HUD selection state via _host.
 
-const NO_SELECTION_STATUS: String = "Left-click a unit, building or resource node. Shift+drag box-selects."
+const NO_SELECTION_STATUS: String = "LMB: select · drag: box-select · RMB: order"
 
 const NO_SELECTION_TITLE: String = "No selection"
 

@@ -4,8 +4,9 @@ extends RefCounted
 ##
 ## Each builder returns a fresh Node3D facing +Z with feet resting on y = 0.
 ## Models contain only Node3D / MeshInstance3D nodes: no scripts, no physics,
-## no gameplay state. Humans are roughly 1.8-2.1 m tall; cavalry, catapult and
-## the commander's banner are larger by design.
+## no gameplay state. Humans and heroes share the same ~2.2-2.5 m authored body
+## (scaled 0.80x at the factory, matching human unit height); cavalry, catapult
+## and the commander's banner are larger by design.
 ##
 ## Model builders live in grouped modules; shared rig/body and weapon helpers
 ## live in [CharacterModelBase] and [CharacterModelEquipment].

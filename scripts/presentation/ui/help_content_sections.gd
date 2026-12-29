@@ -73,7 +73,7 @@ static func _section_start() -> Dictionary:
 		step_text = "up to %d steps (%d to %d depending on Heroes and Territory rules)" % [tutorial_max, tutorial_min, tutorial_max]
 	var tips: Array[Dictionary] = [
 		HelpContentBuilder._row("Game modes", [], "Local Skirmish or online Multiplayer",
-			"Skirmish vs AI opens nation select for a local match against the AI. Multiplayer opens the online room browser to host or join dedicated skirmish rooms and lobby; the dedicated server owns the match."),
+			"Skirmish opens the local lobby: seats, teams, nations, rules or Watch AI vs AI. Multiplayer opens the online room browser and lobby; the dedicated server owns the match. The Icon Legend page shows every symbol with a short label."),
 		HelpContentBuilder._row("First-match tips", [], "Shown once",
 			"A short tip card appears at the start of your first match, local or online. Press Enter or click it to advance, or Esc to dismiss it. It does not repeat once completed."),
 		HelpContentBuilder._row("Guided tutorial", [], "Step card on the right",

@@ -1,40 +1,351 @@
 {
-  "map_id": "island",
-  "display_name": "Island",
-  "description": "Large shared island plus size-scaled neutral satellite islands.",
   "archetype_id": "island",
-  "seed": 78,
-  "player_capacity": 4,
-  "generation_config": {
-    "ground_size": [
-      120,
-      100
-    ],
-    "water": {
-      "ocean_enabled": true,
-      "islands_count_range": [
-        3,
-        6
-      ],
-      "island_radius_range": [
-        8.0,
-        18.0
-      ]
-    },
-    "forests": {
-      "enabled": true,
-      "zones_per_island": 1,
-      "radius_range": [
-        3.8,
-        8.0
-      ]
-    },
-    "strategic_resources": {
-      "gold_clusters_home": 3,
-      "gold_clusters_contested": 2,
-      "stone_clusters_home": 2,
-      "stone_clusters_contested": 2
-    }
+  "biome": "meadow",
+  "description": "Large shared island plus size-scaled neutral satellite islands.",
+  "display_name": "Island",
+  "forests": {
+    "enabled": true,
+    "zones": [
+      {
+        "center": [
+          36.2505416870117,
+          11.7924499511719
+        ],
+        "radius": 6.34086513519287,
+        "theme": "oak"
+      },
+      {
+        "center": [
+          -14.2940883636475,
+          35.5465316772461
+        ],
+        "radius": 6.30056095123291,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          -37.0430526733398,
+          -13.0471706390381
+        ],
+        "radius": 6.2930006980896,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          17.7294673919678,
+          -34.783390045166
+        ],
+        "radius": 6.05798244476318,
+        "theme": "oak"
+      },
+      {
+        "center": [
+          26.4372863769531,
+          22.234956741333
+        ],
+        "radius": 6.22891187667847,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          -24.0614051818848,
+          25.085111618042
+        ],
+        "radius": 6.2277455329895,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          -27.0491313934326,
+          -23.3265724182129
+        ],
+        "radius": 6.29416418075562,
+        "theme": "oak"
+      },
+      {
+        "center": [
+          26.0765380859375,
+          -23.2371520996094
+        ],
+        "radius": 6.31156873703003,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          34.3720321655273,
+          -2.3714337348938
+        ],
+        "radius": 6.12649822235107,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          0.0302224159240723,
+          34.8235664367676
+        ],
+        "radius": 6.30023670196533,
+        "theme": "oak"
+      },
+      {
+        "center": [
+          -35.4734764099121,
+          1.09627628326416
+        ],
+        "radius": 6.03550148010254,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          0.389670372009277,
+          -35.0687866210938
+        ],
+        "radius": 6.47944450378418,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          69.5251235961914,
+          -56.284854888916
+        ],
+        "radius": 6.08218860626221,
+        "theme": "oak"
+      }
+    ]
   },
-  "biome": "meadow"
+  "ground_size": [
+    180.0,
+    164.0
+  ],
+  "map_id": "island",
+  "map_size_id": "four",
+  "opposing_spawn": [
+    -7.91406869888306,
+    0.0,
+    19.6807022094727
+  ],
+  "playable_bounds": [
+    -90.0,
+    -82.0,
+    180.0,
+    164.0
+  ],
+  "player_capacity": 4,
+  "seed": 78,
+  "spawn_points": [
+    [
+      19.9504508972168,
+      6.4899640083313
+    ],
+    [
+      -7.91406869888306,
+      19.6807022094727
+    ],
+    [
+      -20.9208564758301,
+      -7.36866855621338
+    ],
+    [
+      9.23244953155518,
+      -20.2234363555908
+    ]
+  ],
+  "spawn_position": [
+    19.9504508972168,
+    0.0,
+    6.4899640083313
+  ],
+  "strategic_resources": {
+    "gold_clusters": [
+      {
+        "center": [
+          18.5207042694092,
+          19.5208129882812
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          20.4087600708008,
+          -15.4012899398804
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          12.189826965332,
+          17.9530696868896
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          5.11127614974976,
+          23.3595218658447
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          -18.4809265136719,
+          -20.9035720825195
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          -4.6637134552002,
+          -23.6748828887939
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          39.1500015258789,
+          -14.3499965667725
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -39.1500015258789,
+          14.3499965667725
+        ],
+        "count": 2
+      }
+    ],
+    "stone_clusters": [
+      {
+        "center": [
+          -20.2808456420898,
+          16.1760635375977
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          14.4373140335083,
+          -5.91553831100464
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -19.4734783172607,
+          12.5964488983154
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -23.9555797576904,
+          7.44481945037842
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          18.8609085083008,
+          -9.74166584014893
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -26.4499969482422,
+          -30.7499961853027
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          26.4499969482422,
+          30.7499961853027
+        ],
+        "count": 2
+      }
+    ]
+  },
+  "terrain_features": {
+    "hills": [
+      {
+        "center": [
+          3.348299741745,
+          6.72459983825684
+        ],
+        "height": 0.800000011920929,
+        "radius": 5.0
+      },
+      {
+        "center": [
+          -3.348299741745,
+          -6.72459983825684
+        ],
+        "height": 0.800000011920929,
+        "radius": 5.0
+      }
+    ],
+    "mountains": [
+      {
+        "center": [
+          -13.043924331665,
+          -28.4795398712158
+        ],
+        "height": 7.33401918411255,
+        "radius": 6.0
+      },
+      {
+        "center": [
+          13.043924331665,
+          28.4795398712158
+        ],
+        "height": 7.33401918411255,
+        "radius": 6.0
+      },
+      {
+        "center": [
+          30.3454933166504,
+          -12.0287933349609
+        ],
+        "height": 6.0,
+        "radius": 5.225754737854
+      },
+      {
+        "center": [
+          -30.3454933166504,
+          12.0287933349609
+        ],
+        "height": 6.0,
+        "radius": 5.225754737854
+      }
+    ],
+    "ridge_height": 0.701964735984802,
+    "ridge_radius": 6.00629949569702
+  },
+  "terrain_hill_height": 0.918,
+  "terrain_seed": 78,
+  "terrain_subdivisions": 48,
+  "water": {
+    "ford_radius": 5.6,
+    "island_elevation": 0.35,
+    "islands": [
+      {
+        "center": [
+          0.0,
+          0.0
+        ],
+        "radius": 45.0
+      },
+      {
+        "center": [
+          60.75,
+          -52.75
+        ],
+        "radius": 26.0
+      }
+    ],
+    "primary_lake": false,
+    "river_enabled": false,
+    "water_depth": 0.65,
+    "water_level": -0.35
+  }
 }

@@ -15,6 +15,7 @@ static var _last_input_was_gamepad: bool = false
 var _bar: PanelContainer = null
 var _row: HBoxContainer = null
 var _hint_text: String = ""
+var _hint_entries: Array[Dictionary] = []
 var _gamepad_active: bool = false
 var _enabled: bool = true
 var _forced_visible: bool = false
@@ -93,9 +94,11 @@ func _input(event: InputEvent) -> void:
 ## Replaces the hint rows and rebuilds the chips.
 func set_hints(hints: Array) -> void:
 	var labels: Array[String] = []
+	_hint_entries.clear()
 	for raw: Variant in hints:
 		if raw is Dictionary:
 			var hint: Dictionary = raw as Dictionary
+			_hint_entries.append(hint.duplicate(true))
 			labels.append("[%s] %s" % [str(hint.get("glyph", "")), str(hint.get("label", ""))])
 	_hint_text = "   ".join(labels)
 	if _row != null:
@@ -170,12 +173,74 @@ func _rebuild_row_from_text() -> void:
 	for child: Node in _row.get_children():
 		_row.remove_child(child)
 		child.queue_free()
-	for token: String in _hint_text.split("   ", false):
+	if _hint_entries.is_empty() and not _hint_text.is_empty():
+		var parts: PackedStringArray = _hint_text.split("   ", false)
+		for token: String in parts:
+			var raw: String = token.strip_edges()
+			if raw.begins_with("[") and raw.contains("]"):
+				var split_at: int = raw.find("]")
+				_add_hint_chip(raw.substr(1, split_at - 1), raw.substr(split_at + 1).strip_edges())
+			else:
+				_add_hint_chip("", raw)
+		return
+	for entry: Dictionary in _hint_entries:
+		_add_hint_chip(str(entry.get("glyph", "")), str(entry.get("label", "")), StringName(str(entry.get("icon", &""))))
+
+
+func _add_hint_chip(glyph_text: String, caption: String, icon_override: StringName = &"") -> void:
+	var chip := HBoxContainer.new()
+	chip.name = "HintChip"
+	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chip.add_theme_constant_override("separation", 5)
+	var glyph_key: StringName = icon_override if icon_override != &"" else _icon_for_caption(caption)
+	if glyph_text.is_empty() and glyph_key != &"":
+		chip.add_child(UiIconHelper.make_icon(glyph_key, 17))
+	if not glyph_text.is_empty():
+		var cap := PanelContainer.new()
+		cap.name = "KeyCap"
+		cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var style: StyleBoxFlat = WarsOfZurnaTheme.panel_box(
+			Color(0.12, 0.095, 0.06, 0.96), Color(0.86, 0.74, 0.46, 0.62), 4, 1
+		)
+		style.content_margin_left = 6.0
+		style.content_margin_right = 6.0
+		style.content_margin_top = 1.0
+		style.content_margin_bottom = 1.0
+		cap.add_theme_stylebox_override("panel", style)
+		var glyph_label := Label.new()
+		glyph_label.name = "KeyGlyph"
+		glyph_label.text = glyph_text
+		glyph_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		glyph_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
+		glyph_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(11))
+		glyph_label.add_theme_color_override("font_color", Color(0.98, 0.90, 0.70, 1.0))
+		cap.add_child(glyph_label)
+		chip.add_child(cap)
+		if glyph_key != &"":
+			chip.add_child(UiIconHelper.make_icon(glyph_key, 17))
+	if not caption.is_empty():
 		var label := Label.new()
-		label.text = token
+		label.name = "HintLabel"
+		label.text = caption
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
-		label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(13))
+		label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
 		label.add_theme_color_override("font_color", Color(0.96, 0.90, 0.76, 1.0))
-		_row.add_child(label)
+		chip.add_child(label)
+	_row.add_child(chip)
+
+
+static func _icon_for_caption(caption: String) -> StringName:
+	match caption.strip_edges().to_lower():
+		"navigate":
+			return &"ui.controls"
+		"select":
+			return &"ui.check"
+		"back":
+			return &"ui.back"
+		"adjust":
+			return &"ui.gear"
+		"next":
+			return &"ui.chevron_right"
+	return &""
 

@@ -304,6 +304,10 @@ func press_plant_sapling_button() -> bool:
 	return _press_tile("order:plant_sapling")
 
 
+func press_demolish_button() -> bool:
+	return _press_tile("order:demolish")
+
+
 func press_garrison_alarm_tile() -> bool:
 	return _press_tile(GarrisonAlarmRules.get_tile_id(), false, false)
 

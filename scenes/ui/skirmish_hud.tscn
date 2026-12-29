@@ -123,7 +123,7 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.898, 0.88, 0.82, 0.96)
 theme_override_font_sizes/font_size = 13
-text = "Destroy the enemy Town Center (red)"
+text = "Destroy enemy Town Center"
 vertical_alignment = 1
 
 [node name="TopRightBar" type="HBoxContainer" parent="Root"]
@@ -533,7 +533,7 @@ focus_mode = 0
 theme_type_variation = &"GhostButton"
 theme_override_font_sizes/font_size = 13
 disabled = true
-text = "Idle workers: 0"
+text = "Idle 0"
 
 [node name="ResourceTooltip" type="PanelContainer" parent="Root"]
 unique_name_in_owner = true

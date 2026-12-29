@@ -226,6 +226,9 @@ func tick(delta: float) -> bool:
 	_decided_this_step = false
 	var active_ids: Array[int] = _active_player_ids()
 	var alive_teams: Array[int] = _alive_teams(active_ids)
+	# Snapshot living non-naval unit positions per team once per tick so each
+	# site only runs the radius check instead of re-fetching every army list.
+	var team_presence: Array[Dictionary] = _snapshot_team_presence(active_ids)
 	var captured_teams: Array[int] = []
 	for site_id: StringName in _site_order:
 		var definition: CaptureSiteDefinition = _definition_for(site_id)
@@ -233,7 +236,7 @@ func tick(delta: float) -> bool:
 			continue
 		var state: Dictionary = _sites[site_id] as Dictionary
 		var team_counts: Dictionary = _collect_team_counts(
-			state.get("position", Vector3.ZERO) as Vector3, definition.capture_radius, active_ids
+			state.get("position", Vector3.ZERO) as Vector3, definition.capture_radius, team_presence
 		)
 		var result: Dictionary = TerritoryRules.step_site(state, definition, team_counts, delta)
 		state[TerritoryRules.STATE_OWNER] = int(result[TerritoryRules.STATE_OWNER])
@@ -323,30 +326,57 @@ func _team_of(player_id: int) -> int:
 	return 0
 
 
-func _collect_team_counts(site_position: Vector3, radius: float, active_ids: Array[int]) -> Dictionary:
-	var counts: Dictionary = {}
+func _snapshot_team_presence(active_ids: Array[int]) -> Array[Dictionary]:
+	var presence: Array[Dictionary] = []
 	for player_id: int in active_ids:
 		if _world.has_method("is_player_eliminated") and bool(_world.call("is_player_eliminated", player_id)):
 			continue
 		var team_id: int = _team_of(player_id)
 		if team_id <= 0:
 			continue
-		var units: Array = []
+		var positions := PackedVector3Array()
 		if _world.has_method("get_units"):
 			var raw: Variant = _world.call("get_units", player_id)
 			if raw is Array:
-				units = raw as Array
-		for raw_unit: Variant in units:
-			var unit: Node3D = raw_unit as Node3D
-			if unit == null or not is_instance_valid(unit):
-				continue
-			if EXCLUDE_NAVAL and unit.has_method("is_naval") and bool(unit.call("is_naval")):
-				continue
-			if unit.has_method("is_alive") and not bool(unit.call("is_alive")):
-				continue
-			if not TerritoryRules.is_inside_radius(unit.global_position, site_position, radius):
-				continue
-			counts[team_id] = int(counts.get(team_id, 0)) + 1
+				for raw_unit: Variant in raw as Array:
+					var unit: Node3D = raw_unit as Node3D
+					if unit == null or not is_instance_valid(unit):
+						continue
+					if EXCLUDE_NAVAL:
+						if unit is SkirmishUnitEntity:
+							if (unit as SkirmishUnitEntity)._is_naval_cached:
+								continue
+						elif unit.has_method("is_naval") and bool(unit.call("is_naval")):
+							continue
+					if unit is SkirmishUnitEntity:
+						var unit_state: UnitState = (unit as SkirmishUnitEntity)._state
+						if unit_state == null or not unit_state._is_alive:
+							continue
+					elif unit.has_method("is_alive") and not bool(unit.call("is_alive")):
+						continue
+					positions.append(unit.global_position)
+		presence.append({"team": team_id, "positions": positions})
+	return presence
+
+
+func _collect_team_counts(site_position: Vector3, radius: float, team_presence: Array[Dictionary]) -> Dictionary:
+	var counts: Dictionary = {}
+	if radius <= 0.0 or not is_finite(radius):
+		return counts
+	var radius_sq: float = radius * radius
+	var site_x: float = site_position.x
+	var site_z: float = site_position.z
+	for source: Dictionary in team_presence:
+		var team_id: int = int(source.get("team", 0))
+		var positions: PackedVector3Array = source.get("positions", PackedVector3Array()) as PackedVector3Array
+		var found: int = 0
+		for position: Vector3 in positions:
+			var dx: float = position.x - site_x
+			var dz: float = position.z - site_z
+			if dx * dx + dz * dz <= radius_sq:
+				found += 1
+		if found > 0:
+			counts[team_id] = int(counts.get(team_id, 0)) + found
 	return counts
 
 

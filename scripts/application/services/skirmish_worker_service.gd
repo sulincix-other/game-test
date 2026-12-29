@@ -51,6 +51,13 @@ func assign_repair(unit: SkirmishUnitEntity, building: BuildingEntity) -> void:
 	unit.order_repair(building.entity_id)
 
 
+## Sends a Worker to walk to a neutral completed bridge/ditch edge and dismantle it.
+func assign_demolish(unit: SkirmishUnitEntity, building: BuildingEntity) -> void:
+	if unit == null or building == null:
+		return
+	unit.order_demolish(building.entity_id)
+
+
 ## Sends a Worker to walk to [param position] and plant a neutral sapling there
 ## (food is spent and the sapling spawns only once the Worker arrives).
 func assign_plant(unit: SkirmishUnitEntity, position: Vector3) -> void:
@@ -93,6 +100,8 @@ func tick_worker(unit: SkirmishUnitEntity, delta: float) -> void:
 			_tick_build(unit, delta)
 		SkirmishUnitEntity.TASK_REPAIR:
 			_tick_repair(unit, delta)
+		SkirmishUnitEntity.TASK_DEMOLISH:
+			_tick_demolish(unit, delta)
 		SkirmishUnitEntity.TASK_PLANT:
 			_tick_plant(unit, delta)
 
@@ -640,16 +649,18 @@ func _wall_straight_path_clear(from_xz: Vector2, to_xz: Vector2) -> bool:
 ## otherwise steers to the nearest accessible stand-off point (direct local
 ## step when clear, global route fallback only when truly blocked).
 func _advance_wall_worker_to_building(
-	unit: SkirmishUnitEntity, building: BuildingEntity, margin: float, delta: float
+	unit: SkirmishUnitEntity, building: BuildingEntity, margin: float, delta: float,
+	min_gap: float = 0.0
 ) -> bool:
 	if building == null or not is_instance_valid(building):
 		return false
-	if unit.has_move_via() and _building_gap(building, unit.global_position) <= margin:
+	var gap: float = _building_gap(building, unit.global_position)
+	if unit.has_move_via() and gap <= margin and gap >= min_gap:
 		# Already in reach of the next chain segment: drop any stale detour.
 		unit.set_move_via([] as Array[Vector3])
 		_route_targets.erase(unit.entity_id)
 		return true
-	if _building_gap(building, unit.global_position) <= margin:
+	if gap <= margin and gap >= min_gap:
 		_route_targets.erase(unit.entity_id)
 		return true
 	var approach: Vector3 = _wall_build_approach_point(unit, building)
@@ -661,7 +672,8 @@ func _advance_wall_worker_to_building(
 				_route_targets.erase(unit.entity_id)
 		_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
 		_world.snap_unit_to_ground(unit)
-		if _building_gap(building, unit.global_position) <= margin:
+		gap = _building_gap(building, unit.global_position)
+		if gap <= margin and gap >= min_gap:
 			unit.set_move_via([] as Array[Vector3])
 			_route_targets.erase(unit.entity_id)
 			return true
@@ -680,11 +692,13 @@ func _advance_wall_worker_to_building(
 					_route_targets.erase(unit.entity_id)
 			_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
 			_world.snap_unit_to_ground(unit)
-			return _building_gap(building, unit.global_position) <= margin
+			gap = _building_gap(building, unit.global_position)
+			return gap <= margin and gap >= min_gap
 	_advance_with_sidestep(unit, approach, 0.05, delta)
 	_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
 	_world.snap_unit_to_ground(unit)
-	return _building_gap(building, unit.global_position) <= margin
+	gap = _building_gap(building, unit.global_position)
+	return gap <= margin and gap >= min_gap
 
 
 ## Plans/caches a land route to an explicit approach point for wall builds.
@@ -725,6 +739,24 @@ func _tick_repair(unit: SkirmishUnitEntity, delta: float) -> void:
 	# Apply worker efficiency (fatigue) multiplier to repair work rate.
 	var efficiency: float = _efficiency.tick_worker_efficiency(unit.entity_id, delta, SkirmishUnitEntity.TASK_REPAIR)
 	_world.apply_repair_work(unit, building, delta * efficiency)
+
+
+## Walks to the neutral bridge/ditch edge (outside its footprint) and applies
+## authoritative demolition work. Interruptions/death prune the crew in world.
+func _tick_demolish(unit: SkirmishUnitEntity, delta: float) -> void:
+	var building: BuildingEntity = _world.get_building_by_id(unit.get_task_target_id())
+	if not _world.can_continue_demolish(unit, building):
+		unit.order_stop()
+		return
+	_plan_route_entity(unit, &"demolish", building.entity_id, building.global_position)
+	if not _advance_wall_worker_to_building(
+		unit, building, SkirmishWorld.DEMOLISH_REACH_MARGIN, delta, 0.05
+	):
+		return
+	var efficiency: float = _efficiency.tick_worker_efficiency(
+		unit.entity_id, delta, SkirmishUnitEntity.TASK_DEMOLISH
+	)
+	_world.apply_demolish_work(unit, building, delta * efficiency)
 
 
 ## Drops cached per-worker route leg targets (called when gate/open routes change).

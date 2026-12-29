@@ -1,0 +1,10 @@
+{
+  "archetype_id": "random",
+  "description": "Picks one of the ten concrete map archetypes from the match seed every match.",
+  "display_name": "Random",
+  "map_id": "random",
+  "map_size_id": "duel",
+  "mode": "random",
+  "player_capacity": 2,
+  "seed": 2027
+}

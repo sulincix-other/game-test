@@ -105,6 +105,13 @@ var _culled_ids: Dictionary = {}        # int entity_id -> true
 var _visible_count: int = 0
 var _culled_count: int = 0
 var _frustum_planes: Array[Plane] = []
+var _plane_normals: PackedVector3Array = PackedVector3Array()
+var _plane_ds: PackedFloat32Array = PackedFloat32Array()
+var _volumes_camera_xf: Transform3D = Transform3D()
+var _volumes_camera_valid: bool = false
+var _volumes_cull_dirty: bool = true
+const MASS_BATTLE_CULL_THRESHOLD: int = 512
+const MASS_BATTLE_CULL_INTERVAL: float = 0.25
 var _last_camera_xf: Transform3D = Transform3D()
 var _camera_xf_valid: bool = false
 var _planes_valid: bool = false
@@ -119,10 +126,8 @@ var _hero_scene_profile: HeroViewSceneProfile = HeroViewSceneProfile.new()
 var _detail_lod_parts: int = 0
 var _detail_lod_enabled: bool = true
 var _entity_lod_roots: Dictionary = {}   # int visual_root instance id -> true
-
 func _ready() -> void:
 	set_process(_auto_process and _enabled)
-
 func _process(delta: float) -> void:
 	if not _auto_process or not _enabled:
 		return
@@ -131,12 +136,12 @@ func _process(delta: float) -> void:
 		return
 	_elapsed = 0.0
 	update_now()
-
 func _effective_refresh_interval() -> float:
 	if _hero_profile_active:
 		return minf(_refresh_interval, HERO_REFRESH_INTERVAL)
+	if _entity_records.size() > MASS_BATTLE_CULL_THRESHOLD:
+		return maxf(_refresh_interval, MASS_BATTLE_CULL_INTERVAL)
 	return _refresh_interval
-
 func _exit_tree() -> void:
 	_apply_hero_scene_profile(false)
 	_hero_scene_profile.clear_cache()
@@ -162,12 +167,17 @@ func configure(camera: Camera3D, world: Node3D = null, map: Node3D = null) -> vo
 	_entities.clear()
 	_entity_records.clear()
 	_volumes.clear()
+	_volumes_cull_dirty = true
 	_culled_ids.clear()
 	_visible_count = 0
 	_culled_count = 0
 	_elapsed = 0.0
 	_last_reconcile_usec = -1000000
 	_frustum_planes.clear()
+	_plane_normals = PackedVector3Array()
+	_plane_ds = PackedFloat32Array()
+	_volumes_camera_valid = false
+	_volumes_cull_dirty = true
 	_last_camera_xf = Transform3D()
 	_camera_xf_valid = false
 	_planes_valid = false
@@ -191,9 +201,9 @@ func configure(camera: Camera3D, world: Node3D = null, map: Node3D = null) -> vo
 	_view_mode = VIEW_MODE_RTS
 	set_view_mode(VIEW_MODE_HERO if hero_camera else VIEW_MODE_RTS)
 	set_process(_auto_process and _enabled)
-
 func set_enabled(enabled: bool) -> void:
 	_enabled = enabled
+	_volumes_cull_dirty = true
 	set_process(_auto_process and _enabled)
 	if not enabled:
 		_restore_all_hidden()
@@ -202,7 +212,6 @@ func set_enabled(enabled: bool) -> void:
 		_visible_count = _entities.size()
 	else:
 		_elapsed = 0.0
-
 func is_enabled() -> bool:
 	return _enabled
 
@@ -212,17 +221,14 @@ func is_enabled() -> bool:
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
 	set_process(_auto_process and _enabled)
-
 func is_auto_processing() -> bool:
 	return _auto_process
-
 
 func set_refresh_interval(seconds: float) -> void:
 	if not is_finite(seconds):
 		_refresh_interval = DEFAULT_REFRESH_INTERVAL
 		return
 	_refresh_interval = clampf(seconds, MIN_REFRESH_INTERVAL, MAX_REFRESH_INTERVAL)
-
 
 func get_refresh_interval() -> float:
 	return _refresh_interval
@@ -232,6 +238,7 @@ func get_refresh_interval() -> float:
 ## replacing the camera frustum test (tests/tools). Pass an empty Callable to clear.
 func set_visibility_provider(provider: Callable) -> void:
 	_visibility_provider = provider
+	_volumes_cull_dirty = true
 
 
 ## Optional fog-of-war filter predicates. Empty callables (default) keep the
@@ -243,6 +250,7 @@ func set_visibility_provider(provider: Callable) -> void:
 func set_visibility_filter(entity_filter: Callable = Callable(), position_filter: Callable = Callable()) -> void:
 	_entity_filter = entity_filter
 	_position_filter = position_filter
+	_volumes_cull_dirty = true
 	if not _entity_filter.is_valid():
 		_restore_entity_hidden()
 		_culled_ids.clear()
@@ -251,26 +259,21 @@ func set_visibility_filter(entity_filter: Callable = Callable(), position_filter
 		if _planes_valid and not _frustum_planes.is_empty():
 			_apply_entity_visibility()
 
-
 func get_entity_filter() -> Callable:
 	return _entity_filter
 
-
 func get_position_filter() -> Callable:
 	return _position_filter
-
 
 func get_camera() -> Camera3D:
 	if _camera != null and is_instance_valid(_camera):
 		return _camera
 	return null
 
-
 func get_world() -> Node3D:
 	if _world != null and is_instance_valid(_world):
 		return _world
 	return null
-
 
 func get_map() -> Node3D:
 	if _map != null and is_instance_valid(_map):
@@ -287,7 +290,6 @@ func get_view_mode() -> StringName:
 func get_view_distance() -> float:
 	return HERO_VIEW_DISTANCE if _view_mode == VIEW_MODE_HERO else 0.0
 
-
 func is_hero_profile_active() -> bool:
 	return _hero_profile_active
 
@@ -298,6 +300,7 @@ func is_hero_profile_active() -> bool:
 ## map/light.
 func set_view_mode(mode: StringName) -> void:
 	_view_mode = VIEW_MODE_HERO if mode == VIEW_MODE_HERO else VIEW_MODE_RTS
+	_volumes_cull_dirty = true
 	_apply_hero_scene_profile(_view_mode == VIEW_MODE_HERO)
 
 
@@ -326,10 +329,8 @@ func set_detail_lod_enabled(enabled: bool) -> void:
 		if record != null and record.entity != null and is_instance_valid(record.entity):
 			_apply_entity_detail_lod(record.entity, record.visual_root)
 
-
 func is_detail_lod_enabled() -> bool:
 	return _detail_lod_enabled
-
 
 func _restore_all_detail_lod() -> void:
 	for root_node: Node in [_map, _world]:
@@ -337,7 +338,6 @@ func _restore_all_detail_lod() -> void:
 			continue
 		for node: Node in root_node.find_children("*", "MeshInstance3D", true, false):
 			SceneryDetailLod.restore_part(node as MeshInstance3D)
-
 
 func _apply_hero_scene_profile(active: bool) -> void:
 	if _hero_profile_active == active:
@@ -378,7 +378,6 @@ func update_now() -> void:
 	_update_count += 1
 	culling_updated.emit(_visible_count, _culled_count)
 
-
 func _has_valid_camera() -> bool:
 	if _camera == null or not is_instance_valid(_camera) or not _camera.is_inside_tree():
 		_planes_valid = false
@@ -386,26 +385,33 @@ func _has_valid_camera() -> bool:
 		return false
 	return true
 
-
 func _refresh_frustum() -> void:
 	_frustum_planes.clear()
 	_last_camera_xf = _camera.global_transform
 	_camera_xf_valid = true
 	var raw: Array[Plane] = _camera.get_frustum()
+	var count: int = raw.size()
+	_plane_normals.resize(count)
+	_plane_ds.resize(count)
+	var plane_index: int = 0
 	for plane: Plane in raw:
-		_frustum_planes.append(Plane(plane.normal, plane.d + CULL_MARGIN))
+		var normal: Vector3 = plane.normal
+		var d: float = plane.d + CULL_MARGIN
+		_frustum_planes.append(Plane(normal, d))
+		_plane_normals[plane_index] = normal
+		_plane_ds[plane_index] = d
+		plane_index += 1
 	_planes_valid = not _frustum_planes.is_empty()
-
 
 func _refresh_frustum_if_needed() -> void:
 	if not _planes_valid or not _camera_xf_valid or _camera.global_transform != _last_camera_xf:
 		_refresh_frustum()
 
-
 func _sphere_outside_planes(cx: float, cy: float, cz: float, radius: float) -> bool:
-	var center := Vector3(cx, cy, cz)
-	for plane: Plane in _frustum_planes:
-		if plane.distance_to(center) > radius:
+	var count: int = _plane_normals.size()
+	for plane_index: int in range(count):
+		var n: Vector3 = _plane_normals[plane_index]
+		if n.x * cx + n.y * cy + n.z * cz - _plane_ds[plane_index] > radius:
 			return true
 	return false
 
@@ -445,18 +451,14 @@ func is_position_visible(world_position: Vector3, radius: float = 1.5) -> bool:
 
 
 # --- Entity tracking ----------------------------------------------------------
-
 func get_tracked_count() -> int:
 	return _entities.size()
-
 
 func get_visible_count() -> int:
 	return _visible_count
 
-
 func get_culled_count() -> int:
 	return _culled_count
-
 
 func get_culled_ids() -> Array[int]:
 	var ids: Array[int] = []
@@ -465,18 +467,14 @@ func get_culled_ids() -> Array[int]:
 	ids.sort()
 	return ids
 
-
 func is_entity_culled(entity_id: int) -> bool:
 	return _culled_ids.has(entity_id)
-
 
 func get_last_update_msec() -> float:
 	return _last_update_msec
 
-
 func get_update_count() -> int:
 	return _update_count
-
 
 func get_volume_count() -> int:
 	return _volumes.size()
@@ -505,14 +503,12 @@ func register_entity_node(entity: Node3D, entity_id: int = 0) -> int:
 		record.manual = true
 	return resolved_id
 
-
 func get_culled_volume_count() -> int:
 	var count: int = 0
 	for record: VolumeRecord in _volumes:
 		if record.culled:
 			count += 1
 	return count
-
 
 func _on_world_entity_spawned(entity: Variant) -> void:
 	if not _enabled:
@@ -535,11 +531,9 @@ func _on_world_entity_spawned(entity: Variant) -> void:
 			_update_entity_visibility(record)
 			_refresh_counts()
 
-
 func _on_world_entity_removed(entity_id: int) -> void:
 	_drop_entity(entity_id)
 	_refresh_counts()
-
 
 func _reconcile_entities() -> void:
 	var selectables: Array[Node3D] = _collect_selectables()
@@ -569,7 +563,6 @@ func _reconcile_entities() -> void:
 			continue
 		_drop_entity(entity_id)
 
-
 func _collect_selectables() -> Array[Node3D]:
 	var result: Array[Node3D] = []
 	if _world == null or not is_instance_valid(_world):
@@ -589,7 +582,6 @@ func _collect_selectables() -> Array[Node3D]:
 			result.append(child as Node3D)
 	return result
 
-
 func _track_entity(entity: Node3D, entity_id: int) -> void:
 	var record: EntityRecord = EntityRecord.new()
 	record.entity = entity
@@ -602,7 +594,6 @@ func _track_entity(entity: Node3D, entity_id: int) -> void:
 	record.list_index = _entity_records.size()
 	_entity_records.append(record)
 	_apply_entity_detail_lod(entity, record.visual_root)
-
 
 func _drop_entity(entity_id: int) -> void:
 	var record: EntityRecord = _entities.get(entity_id) as EntityRecord
@@ -621,7 +612,6 @@ func _drop_entity(entity_id: int) -> void:
 			_entity_records[index] = moved
 			moved.list_index = index
 		_entity_records.resize(last_index)
-
 
 func _apply_entity_visibility() -> void:
 	var plane_count: int = _frustum_planes.size()
@@ -679,7 +669,6 @@ func _apply_entity_visibility_fast() -> void:
 			_restore_entity_record(record)
 	_refresh_counts()
 
-
 func _update_entity_visibility(record: EntityRecord) -> void:
 	var entity: Node3D = record.entity
 	if record.culled or (_update_count & 3) == 0 or record.visual_root == null:
@@ -707,7 +696,6 @@ func _update_entity_visibility(record: EntityRecord) -> void:
 		return
 	if record.culled:
 		_restore_entity_record(record)
-
 
 func _refresh_entity_nodes(record: EntityRecord) -> void:
 	var entity: Node3D = record.entity
@@ -756,7 +744,6 @@ func _refresh_entity_nodes(record: EntityRecord) -> void:
 			if indicator.visible:
 				indicator.visible = false
 
-
 func _enter_culled(record: EntityRecord) -> void:
 	record.culled = true
 	_culled_ids[record.entity_id] = true
@@ -768,7 +755,6 @@ func _enter_culled(record: EntityRecord) -> void:
 		record.indicator_prev_visible = record.indicator.visible
 		if record.indicator.visible:
 			record.indicator.visible = false
-
 
 func _enforce_culled(record: EntityRecord) -> void:
 	if record.visual_root != null and is_instance_valid(record.visual_root):
@@ -840,6 +826,7 @@ func _within_hero_view_distance(center: Vector3, radius: float) -> bool:
 ## Registers a world-space bounding sphere for an arbitrary presentation node
 ## (e.g. a forest zone container) that is hidden while fully outside the view.
 func register_volume_node(node: Node3D, center: Vector3, radius: float) -> void:
+	_volumes_cull_dirty = true
 	if node == null or not is_instance_valid(node):
 		return
 	for index: int in range(_volumes.size() - 1, -1, -1):
@@ -860,6 +847,7 @@ func register_volume_node(node: Node3D, center: Vector3, radius: float) -> void:
 func auto_register_environment(map: Node3D) -> void:
 	_restore_volume_hidden()
 	_volumes.clear()
+	_volumes_cull_dirty = true
 	if map == null or not is_instance_valid(map):
 		return
 	_map = map
@@ -940,6 +928,20 @@ func _configure_multimesh_ranges(map: Node3D) -> void:
 
 
 func _apply_volume_visibility() -> void:
+	if _volumes.is_empty():
+		return
+	# Volume nodes (forests/dressing) are static: an unchanged camera transform
+	# yields the same frustum result, so skip the whole scan.
+	if not _volumes_cull_dirty and _volumes_camera_valid \
+			and _camera != null and is_instance_valid(_camera) \
+			and _camera.global_transform == _volumes_camera_xf:
+		return
+	if _camera != null and is_instance_valid(_camera):
+		_volumes_camera_xf = _camera.global_transform
+		_volumes_camera_valid = true
+	else:
+		_volumes_camera_valid = false
+	_volumes_cull_dirty = false
 	for index: int in range(_volumes.size() - 1, -1, -1):
 		var record: VolumeRecord = _volumes[index]
 		if record.node == null or not is_instance_valid(record.node):

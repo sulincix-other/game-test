@@ -25,6 +25,7 @@ func _setup_resource_column() -> void:
 	for kind: StringName in ResourceHudRates.RESOURCE_ORDER:
 		var entry: Dictionary = _host._resource_rows[kind] as Dictionary
 		var row: Control = entry["row"] as Control
+		row.set_meta(&"accessible_name", String(ResourceHudRates.RESOURCE_LABELS.get(kind, String(kind))))
 		row.mouse_filter = Control.MOUSE_FILTER_STOP
 		row.mouse_default_cursor_shape = Control.CURSOR_HELP
 		row.mouse_entered.connect(_on_resource_row_mouse_entered.bind(kind))

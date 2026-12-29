@@ -118,13 +118,28 @@ static func get_hints(is_multiplayer: bool = false) -> Array[String]:
 	var carry_key: String = HelpContentBuilder.get_action_keys_text(&"carry_sheep", "Ctrl")
 	var hero_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_hero_mode", "T")
 	var skill_span: String = _hero_skill_span()
+	var command_key: String = HelpContentBuilder.get_action_keys_text(&"command", "RMB")
 	var hints: Array[String] = [
-		"Right-click to move and gather. Your Town Center trains Workers; build a Campfire as a forward rest post.",
-		"Press %s for hero mode; %s cast hero skills; heroes recall at the Town Center." % [hero_key, skill_span],
-		"Plain right-click slaughters sheep; hold %s to carry it. Trees, rocks and mountains block movement." % carry_key,
-		"Press %s for the combat log and %s for the Help Codex." % [log_key, help_key],
+		"%s — move / gather · Town Center trains Workers" % command_key,
+		"%s — hero · %s — skills · recall at Town Center" % [hero_key, skill_span],
+		"%s — sheep · hold %s — carry · trees / rocks block" % [command_key, carry_key],
+		"%s — combat log · %s — Help" % [log_key, help_key],
 	]
 	return hints
+
+
+## Icon glyph paired with [param index] of the local or online hint sequence.
+static func get_hint_glyph(index: int) -> StringName:
+	match index:
+		0:
+			return &"ui.controls"
+		1:
+			return &"ui.hero_knight"
+		2:
+			return &"ui.resource_food"
+		3:
+			return &"ui.help"
+	return &"ui.help"
 
 
 static func _get_multiplayer_hints() -> Array[String]:
@@ -133,12 +148,13 @@ static func _get_multiplayer_hints() -> Array[String]:
 	var carry_key: String = HelpContentBuilder.get_action_keys_text(&"carry_sheep", "Ctrl")
 	var hero_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_hero_mode", "T")
 	var skill_span: String = _hero_skill_span()
+	var command_key: String = HelpContentBuilder.get_action_keys_text(&"command", "RMB")
 	var hints: Array[String] = [
-		"Online matches run on the dedicated server. Right-click to move and gather; your Town Center trains Workers; build a Campfire as a forward rest post.",
-		"Press %s for hero mode; %s cast hero skills; heroes recall at the Town Center. Team chat such as /t coordinates allies." % [hero_key, skill_span],
-		"Plain right-click slaughters sheep; hold %s to carry it. Trees, rocks and mountains block movement." % carry_key,
-		"The pause menu does not pause the online simulation. It offers Surrender when available, hides Restart Skirmish, and Main Menu leaves the room.",
-		"Press %s for the combat log and %s for the Help Codex. After the match, use the result panel to ready for a rematch or return to the menu." % [log_key, help_key],
+		"Online — server runs the match · %s move / gather · TC trains Workers" % command_key,
+		"%s hero · %s skills · /t team chat" % [hero_key, skill_span],
+		"%s sheep · hold %s carry" % [command_key, carry_key],
+		"Pause does not stop online · Surrender · Main Menu leaves room",
+		"%s log · %s Help · result: Rematch / Menu" % [log_key, help_key],
 	]
 	return hints
 

@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"unknown"
+display_name = "Unknown"
+description = "Fully randomized battlefield: random base archetype, biome, water, forests and mountains."
+tags = PackedStringArray("Randomized", "Mystery", "Every seed")
+recommended_players = "2–8"
+preview_kind = &"unknown"
+preview_land_centers = PackedVector2Array(0, 0)
+preview_land_radii = PackedFloat32Array(0.9)
+preview_water_centers = PackedVector2Array(-0.42, 0.36, 0.44, -0.34)
+preview_water_radii = PackedFloat32Array(0.18, 0.14)
+preview_river = PackedVector2Array(0.86, -0.28, 0.58, -0.5, 0.7, -0.84)
+preview_accent = Color(0.7, 0.62, 0.86, 1)
+preview_land_color = Color(0.4, 0.45, 0.36, 1)
+preview_water_color = Color(0.24, 0.46, 0.68, 1)
+preview_biome = &"meadow"
+preview_biome_label = "Varies"
+preview_features = PackedStringArray("Random base archetype", "Random biome", "Random water and forests", "Fresh layout every seed")
+preview_mountain_centers = PackedVector2Array(-0.28, -0.3, 0.28, 0.3)
+preview_mountain_radii = PackedFloat32Array(0.12, 0.12)
+preview_mountain_heights = PackedFloat32Array(7.5, 7.5)
+base_strategy = &"unknown"
+biome_id = &""

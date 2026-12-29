@@ -1,0 +1,10 @@
+{
+  "archetype_id": "unknown",
+  "description": "Fully randomized battlefield: random base archetype, biome, water, forests and mountains.",
+  "display_name": "Unknown",
+  "map_id": "unknown",
+  "map_size_id": "duel",
+  "mode": "unknown",
+  "player_capacity": 2,
+  "seed": 2026
+}

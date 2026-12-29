@@ -60,7 +60,7 @@ const KNOWN_KEYS: Array[StringName] = [
 	&"action.build", &"action.train", &"action.drill", &"action.specialize",
 	&"action.focus", &"action.stop", &"action.research", &"action.upgrade",
 	&"action.upgrade_gate", &"action.upgrade_tower", &"action.recall_hero", &"action.hero",
-	&"action.plant",
+	&"action.plant", &"action.demolish",
 	# Hero skills (HeroSkillRules ids).
 	&"ability.warhorse", &"ability.mend_allies", &"ability.call_retinue",
 	&"ability.dawn_benediction", &"ability.sandstorm", &"ability.iron_oath",

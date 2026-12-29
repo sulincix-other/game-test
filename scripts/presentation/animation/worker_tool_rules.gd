@@ -13,6 +13,7 @@ const JOB_HARVEST: StringName = &"harvest"
 const JOB_DELIVER: StringName = &"deliver"
 const JOB_BUILD: StringName = &"build"
 const JOB_REPAIR: StringName = &"repair"
+const JOB_DEMOLISH: StringName = &"demolish"
 const JOB_IDLE: StringName = &"idle"
 
 const SPEC_LUMBERJACK: StringName = &"worker.lumberjack"
@@ -76,7 +77,7 @@ static func resolve_tool_kind(
 	var job: StringName = _clean(job_kind)
 	if job == JOB_GATHER or job == JOB_HARVEST:
 		return tool_for_gather_target(target_kind)
-	if job == JOB_BUILD or job == JOB_REPAIR:
+	if job == JOB_BUILD or job == JOB_REPAIR or job == JOB_DEMOLISH:
 		return &"hammer"
 	if job == JOB_DELIVER:
 		var carried_tool: StringName = tool_for_carried_kind(carried_kind)

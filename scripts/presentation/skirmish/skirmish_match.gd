@@ -92,6 +92,13 @@ var _last_logged_feedback: String = ""
 var _player_nation_id: StringName = &"nation.aurelith"
 var _enemy_nation_id: StringName = &"nation.ironvale"
 var _match_options: Dictionary = {}
+var _match_roster: MatchRoster = null
+var _nations_by_player: Dictionary = {}
+var _active_player_count: int = 2
+var _ai_profile_id: StringName = &""
+var _spectator_mode: bool = false
+var _local_lobby_plan: Dictionary = {}
+var _spectator_banner: Control = null
 var _stats_tracker: MatchStatsTracker = MatchStatsTracker.new()
 var _tutorial_model: GuidedTutorialModel = null
 var _tutorial_panel: GuidedTutorialPanel = null
@@ -297,6 +304,42 @@ func get_player_nation_id() -> StringName:
 
 func get_enemy_nation_id() -> StringName:
 	return _enemy_nation_id
+
+
+## True when this local match was started as Watch AI vs AI (all seats AI,
+## local RTS commands/selection disabled, spectator camera + pause only).
+func is_spectator_mode() -> bool:
+	return _spectator_mode
+
+
+## Active roster used to configure the world (copy), or null for bare legacy
+## stubs that never resolved setup.
+func get_match_roster() -> MatchRoster:
+	return _match_roster.duplicate_roster() if _match_roster != null else null
+
+
+func get_local_lobby_plan() -> Dictionary:
+	return _local_lobby_plan.duplicate(true)
+
+
+func is_local_input_enabled() -> bool:
+	if _spectator_mode or _match_over or _menu_paused or _input_controller == null:
+		return false
+	return _input_controller.are_commands_enabled()
+
+
+func get_spectator_banner_text() -> String:
+	if _spectator_banner == null:
+		return ""
+	var label: Label = _spectator_banner.find_child("SpectatorBannerLabel", true, false) as Label
+	return label.text if label != null else ""
+
+
+## Locks presentation into observer mode: disables RTS input/selection, hero
+## mode and HUD command intents while keeping camera, pause and result flow.
+func _apply_spectator_mode() -> void:
+	_scene_setup.apply_spectator_mode()
+
 
 func _nation_display_name(nation_id: StringName) -> String:
 	return _presentation_proxies.nation_display_name(nation_id)

@@ -153,6 +153,8 @@ func find_unit_route(
 		var via: Dictionary = WallPassageRules.find_stitched_route(planner, _wall_portals, from, to, radius)
 		if not via.is_empty():
 			return via
+	if domain == &"land" and _ditch.has_blockers():
+		route = _ditch.relax_route_waypoints(route, radius, Callable(self, "is_position_blocked_for_unit").bind(radius, &"land"), from)
 	return route
 
 ## Exact positive certificate for RoutePlanner.find_path's straight-line clear
@@ -227,7 +229,6 @@ func _fast_clear_route(
 		if active[cz * cols + cx] != 0:
 			return false
 	return cx == end_x and cz == end_z
-
 
 ## Legacy dry-land route helper (worker service + carry orders): returns the
 ## planned waypoints from [param from] to [param to], empty when the straight
@@ -447,8 +448,7 @@ func ditch_blockers() -> Array[BuildingEntity]:
 
 
 ## Exact circle/point vs flattened OBB cache (delegates to shared static helper).
-func _blocked_by_obb_flat(obbs: PackedFloat32Array, x: float, z: float, radius: float) -> bool:
-	return SkirmishDitchNavigation.flat_overlaps(obbs, x, z, radius)
+func _blocked_by_obb_flat(obbs: PackedFloat32Array, x: float, z: float, radius: float) -> bool: return SkirmishDitchNavigation.flat_overlaps(obbs, x, z, radius)
 
 
 func ensure_building_blocker_caches() -> void:

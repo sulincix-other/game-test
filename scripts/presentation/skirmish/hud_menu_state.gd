@@ -180,6 +180,11 @@ func menu_world_probe(context: StringName) -> String:
 						repair_entity_id,
 						str(_host._world_call(&"get_repair_info", [repair_entity_id, _host._local_player_id])),
 					])
+			if _host._has_world_method(&"get_demolishable_building_ids"):
+				parts.append("demolish=%s|%s" % [
+					str(_host._world_call(&"has_demolishable_buildings", [])),
+					str(_host._world_call(&"get_demolish_summary", [_host._local_player_id])),
+				])
 			if _host._build_mode_id != &"":
 				parts.append("bm=%s|%s" % [
 					_host._building_display_name(_host._build_mode_id), str(_host.get_building_cost(_host._build_mode_id)),

@@ -96,7 +96,7 @@ const UNDER_ATTACK_REDUCED_SECONDS: float = 1.6
 const QUEUE_STRIP_HEIGHT: float = 34.0
 const QUEUE_STRIP_GAP: float = 6.0
 const NO_SELECTION_TITLE: String = "No selection"
-const NO_SELECTION_STATUS: String = "Left-click a unit, building or resource node. Shift+drag box-selects."
+const NO_SELECTION_STATUS: String = "LMB: select · drag: box-select · RMB: order"
 const HUD_HIDDEN_HINT_TEXT: String = "HUD hidden — H / F10 to show"
 const FOCUS_BUTTON_TEXT: String = "Focus selection (Space)"
 const DEFAULT_BOTTOM_BAND_HEIGHT: float = 216.0
@@ -107,7 +107,7 @@ const IDLE_BUTTON_HEIGHT: float = 32.0
 const IDLE_BUTTON_GAP: float = 6.0
 const TOOLTIP_GAP: float = 8.0
 const RESOURCE_INSIGHTS_INTERVAL: float = 0.5
-const OBJECTIVE_TEXT: String = "Destroy the enemy Town Center (red)"
+const OBJECTIVE_TEXT: String = "Destroy enemy Town Center"
 const MENU_BUTTON_TEXT: String = "Menu"
 const MENU_BUTTON_TOOLTIP: String = "Menu (Esc)"
 const CHAT_PLACEHOLDER: String = "Message all"
@@ -242,6 +242,8 @@ var _selection_health: String = ""
 var _selection_status: String = NO_SELECTION_STATUS
 var _selection_chips: Array = []
 var _selection_overflow: int = 0
+var _demolish_refresh_accumulator: float = 0.0
+var _demolish_refresh_signature: String = ""
 var _build_menu_available: bool = false
 var _build_mode_id: StringName = &""
 var _build_hint_text: String = ""
@@ -484,6 +486,17 @@ func _process(delta: float) -> void:
 		interval = maxf(RESOURCE_INSIGHTS_INTERVAL, 1.0)
 	if _resource_insights.advance(delta, interval):
 		refresh_resource_insights()
+	if bool(_selection_ctx.get("has_own_worker", false)) and _has_world_method(&"get_demolish_summary"):
+		_demolish_refresh_accumulator += delta
+		if _demolish_refresh_accumulator >= 0.2:
+			_demolish_refresh_accumulator = 0.0
+			var demolish_sig: String = "%s|%s" % [
+				str(_world_call(&"has_demolishable_buildings", [])),
+				str(_world_call(&"get_demolish_summary", [_local_player_id])),
+			]
+			if demolish_sig != _demolish_refresh_signature:
+				_demolish_refresh_signature = demolish_sig
+				_on_menu_dirty()
 
 func _exit_tree() -> void:
 	_overlays()._release_help_pause()
@@ -905,6 +918,9 @@ func _make_plant_sapling_tile() -> Dictionary: return _menu_views()._make_plant_
 func _fill_plant_tab(view: Dictionary) -> Dictionary: return _menu_views()._fill_plant_tab(view)
 func press_plant_sapling_button() -> bool:
 	return _commands().press_plant_sapling_button()
+func _make_demolish_tile() -> Dictionary: return _menu_views()._make_demolish_tile()
+func press_demolish_button() -> bool:
+	return _commands().press_demolish_button()
 func _fill_build_tab(view: Dictionary) -> Dictionary: return _menu_views()._fill_build_tab(view)
 func _fill_worker_tab(view: Dictionary) -> Dictionary: return _menu_views()._fill_worker_tab(view)
 func _string_ids(ids: Array) -> Array[String]: return _menu_views()._string_ids(ids)

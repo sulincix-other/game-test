@@ -463,6 +463,7 @@ func _on_unit_died(unit: SkirmishUnitEntity) -> void:
 	_world._order_queues.erase(unit.entity_id)
 	_world._transport.on_unit_removed(unit.entity_id)
 	_world._detach_worker_from_repairs(unit.entity_id, &"worker_died")
+	_world._detach_worker_from_demolitions(unit.entity_id, &"worker_died")
 	_world._combat_resolver.remove_unit(unit.entity_id)
 	_world._drop_carried_sheep(unit)
 	if _world._conversion_service != null:
@@ -515,6 +516,7 @@ func _on_building_died(building: BuildingEntity) -> void:
 	_world._gate_progress.erase(building.entity_id)
 	_clear_attackers_of(building.entity_id)
 	_world._stop_repair_crew_of(building.entity_id, true)
+	_world._stop_demolish_crew_of(building.entity_id, true)
 	_world._building_placement_costs.erase(building.entity_id)
 	_world._upgrade_paid_costs.erase(building.entity_id)
 	_world._production_service.clear(building.entity_id)
@@ -662,6 +664,7 @@ func _consume_worker_for_drill(worker: SkirmishUnitEntity) -> void:
 	_world._clear_auto_attack(worker.entity_id)
 	_world._wall_chain_queues.erase(worker.entity_id)
 	_world._detach_worker_from_repairs(worker.entity_id, &"worker_consumed")
+	_world._detach_worker_from_demolitions(worker.entity_id, &"worker_consumed")
 	_world._blocked_attack_time.erase(worker.entity_id)
 	_world._combat_resolver.remove_unit(worker.entity_id)
 	if _world._conversion_service != null:

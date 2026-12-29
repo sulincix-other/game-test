@@ -46,6 +46,8 @@ func on_rally_point_changed(_building_entity_id: int, _rally_point: Vector3) -> 
 
 
 func on_world_feedback(player_id: int, message: String, is_error: bool) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if player_id != int(_match.LOCAL_PLAYER_ID) and player_id != 0:
 		return
 	if bool(_match._match_over):
@@ -55,6 +57,8 @@ func on_world_feedback(player_id: int, message: String, is_error: bool) -> void:
 
 
 func on_feedback(message: String, is_error: bool) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) and is_error:
 		return
 	_match._hud.show_feedback(message, is_error)
@@ -131,6 +135,9 @@ func resolve_entity_owner_player_id(entity_id: int) -> int:
 func on_building_completed(building: Variant) -> void:
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_building_completed(building)
+	if bool(_match._spectator_mode):
+		_match._refresh_hud(true)
+		return
 	if bool(_match._match_over):
 		return
 	# Only the local player's own completions toast and enter the log; enemy
@@ -149,6 +156,9 @@ func on_building_completed(building: Variant) -> void:
 func on_unit_trained(unit: Variant) -> void:
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_unit_trained(unit)
+	if bool(_match._spectator_mode):
+		_match._refresh_hud(true)
+		return
 	if entity_owner_player_id(unit) == int(_match.LOCAL_PLAYER_ID) and _match._is_military_tutorial_unit(unit):
 		_match._tutorial_military_trained = int(_match._tutorial_military_trained) + 1
 	if bool(_match._match_over):
@@ -201,6 +211,8 @@ func on_match_ended(winner_player_id: int) -> void:
 		return
 	_match._match_over = true
 	_match._winner_player_id = winner_player_id
+	if bool(_match._spectator_mode) and _match._spectator_banner != null and is_instance_valid(_match._spectator_banner):
+		_match._spectator_banner.visible = false
 	if _match._input_controller != null:
 		_match._input_controller.set_commands_enabled(false)
 	if _match._hero_controller != null and _match._hero_controller.is_hero_mode_active():
@@ -253,7 +265,7 @@ func on_match_ended(winner_player_id: int) -> void:
 func build_match_result_snapshot() -> Dictionary:
 	var map: TestValleyMap = _match._map as TestValleyMap
 	var map_definition: MapDefinition = map.definition if map != null else null
-	return SkirmishMatchResultAdapter.build_snapshot(
+	var snapshot: Dictionary = SkirmishMatchResultAdapter.build_snapshot(
 		_match._world,
 		_match._stats_tracker,
 		map_definition,
@@ -261,6 +273,24 @@ func build_match_result_snapshot() -> Dictionary:
 		int(_match._winner_player_id),
 		int(_match.LOCAL_PLAYER_ID)
 	)
+	if bool(_match._spectator_mode):
+		var winner_id: int = int(snapshot.get("winner_player_id", _match._winner_player_id))
+		var display_name: String = ""
+		if (
+			winner_id > 0 and _match._world != null and is_instance_valid(_match._world)
+			and _match._world.has_method("get_player_display_name")
+		):
+			display_name = str(_match._world_call(&"get_player_display_name", [winner_id])).strip_edges()
+		if winner_id > 0 and display_name.is_empty():
+			display_name = "AI %d" % winner_id
+		snapshot["spectator"] = true
+		snapshot["winner_name"] = display_name
+		snapshot["local_player_id"] = 0
+		snapshot["local_team"] = 0
+		snapshot["tracked_stats"] = {}
+		snapshot["nation"] = "AI vs AI"
+		snapshot["hero"] = ""
+	return snapshot
 
 
 func local_team_id() -> int:

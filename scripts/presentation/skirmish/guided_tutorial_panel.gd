@@ -38,6 +38,7 @@ var _root: Control = null
 var _card: PanelContainer = null
 var _chip: Button = null
 var _kicker_label: Label = null
+var _step_icon: TextureRect = null
 var _title_label: Label = null
 var _instruction_label: Label = null
 var _hint_label: Label = null
@@ -223,6 +224,9 @@ func _build() -> void:
 	header.add_theme_constant_override("separation", 4)
 	column.add_child(header)
 
+	_step_icon = UiIconHelper.make_icon(&"ui.play", 20)
+	_step_icon.name = "TutorialStepIcon"
+	header.add_child(_step_icon)
 	_kicker_label = Label.new()
 	_kicker_label.name = "TutorialKicker"
 	_kicker_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -236,10 +240,12 @@ func _build() -> void:
 	header.add_child(_kicker_label)
 
 	_hide_button = _make_header_button("TutorialHideButton", "Hide", "Collapse to a small Tutorial chip")
+	UiIconHelper.attach_button(_hide_button, &"ui.chevron_down", 13, "Collapse tutorial")
 	_hide_button.pressed.connect(func() -> void: hide_requested.emit())
 	header.add_child(_hide_button)
 
 	_skip_button = _make_header_button("TutorialSkipButton", "Skip", "Skip tracking; the Tutorial chip stays to reopen it")
+	UiIconHelper.attach_button(_skip_button, &"ui.close", 13, "Skip tutorial")
 	_skip_button.pressed.connect(func() -> void: skip_requested.emit())
 	header.add_child(_skip_button)
 
@@ -341,6 +347,7 @@ func _build() -> void:
 	_chip.add_theme_color_override("font_pressed_color", Color(0.96, 0.86, 0.61, 1.0))
 	_apply_chip_style(Color(0.82, 0.69, 0.43, 0.62))
 	_chip.pressed.connect(func() -> void: chip_requested.emit())
+	UiIconHelper.attach_button(_chip, &"ui.play", 14, "Open guided tutorial")
 	_root.add_child(_chip)
 
 	_card.visible = false
@@ -418,6 +425,9 @@ func apply_view(view: Dictionary) -> void:
 		_card.visible = true
 		_chip.visible = false
 		_kicker_label.text = str(view.get("kicker", "GUIDED TUTORIAL"))
+		if _step_icon != null:
+			var glyph: StringName = &"ui.check" if mode == &"completed" else &"ui.play"
+			_step_icon.texture = UiGlyphIcons.get_icon(glyph)
 		_title_label.text = str(view.get("title", ""))
 		_instruction_label.text = str(view.get("instruction", ""))
 		_hint_label.text = str(view.get("hint", ""))

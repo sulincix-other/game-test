@@ -66,6 +66,9 @@ static func create_from_dict(map_data: Dictionary) -> MapDefinition:
 	if map_data.is_empty():
 		push_error("Map dictionary is empty")
 		return null
+	var mode_value: Variant = map_data.get("mode", "")
+	if (mode_value is String or mode_value is StringName) and not String(mode_value).is_empty():
+		return _create_mode_definition(map_data, StringName(String(mode_value)))
 	var generation_config: Dictionary = map_data.get("generation_config", {}) as Dictionary
 	if generation_config.is_empty():
 		return _create_from_layout_dict(map_data)
@@ -106,6 +109,24 @@ static func create_from_dict(map_data: Dictionary) -> MapDefinition:
 	return definition
 
 
+static func _create_mode_definition(map_data: Dictionary, mode: StringName) -> MapDefinition:
+	if not MapArchetypeRegistry.is_mode_id(mode):
+		push_error("Unknown map mode: %s" % String(mode))
+		return null
+	var seed_value: int = int(map_data.get("seed", 42))
+	var size_id: StringName = MapSizePreset.normalize(
+		StringName(String(map_data.get("map_size_id", "duel")))
+	)
+	var capacity: int = int(map_data.get("player_capacity", MapSizePreset.get_capacity(size_id)))
+	var definition: MapDefinition = MapGenerator.generate_for_match(
+		seed_value, size_id, capacity, null, mode
+	)
+	if definition == null:
+		return null
+	definition.map_id = StringName(String(map_data.get("map_id", String(mode))))
+	return definition
+
+
 static func _create_from_layout_dict(map_data: Dictionary) -> MapDefinition:
 	var definition := MapDefinition.new()
 	definition.map_id = StringName(String(map_data.get("map_id", "")))
@@ -114,6 +135,9 @@ static func _create_from_layout_dict(map_data: Dictionary) -> MapDefinition:
 	definition.player_capacity = clampi(int(map_data.get("player_capacity", 2)), 2, 8)
 	definition.map_size_id = MapSizePreset.normalize(StringName(String(map_data.get("map_size_id", "duel"))))
 	definition.map_type_id = MapArchetypeRegistry.normalize(StringName(String(map_data.get("archetype_id", "mainland"))))
+	definition.terrain_seed = int(map_data.get("terrain_seed", map_data.get("seed", definition.terrain_seed)))
+	definition.terrain_subdivisions = clampi(int(map_data.get("terrain_subdivisions", definition.terrain_subdivisions)), 2, 128)
+	definition.terrain_hill_height = float(map_data.get("terrain_hill_height", definition.terrain_hill_height))
 	var ground: Vector2 = _vec2_from(map_data.get("ground_size"), Vector2(144.0, 132.0))
 	definition.ground_size = ground
 	definition.playable_bounds = _rect_from(
@@ -138,15 +162,36 @@ static func _create_from_layout_dict(map_data: Dictionary) -> MapDefinition:
 	_apply_layout_water(definition, map_data.get("water", {}) as Dictionary)
 	_apply_layout_forests(definition, map_data.get("forests", {}) as Dictionary)
 	_apply_layout_terrain(definition, map_data.get("terrain_features", {}) as Dictionary)
+	_apply_layout_resources(definition, map_data.get("strategic_resources", {}) as Dictionary)
 	return definition
 
 
+static func _apply_layout_resources(definition: MapDefinition, resources: Dictionary) -> void:
+	var gold: Variant = resources.get("gold_clusters", [])
+	if gold is Array:
+		for raw_cluster: Variant in gold as Array:
+			if not (raw_cluster is Dictionary):
+				continue
+			var cluster: Dictionary = raw_cluster as Dictionary
+			definition.gold_cluster_centers.append(_vec2_from(cluster.get("center"), Vector2.ZERO))
+			definition.gold_cluster_counts.append(int(cluster.get("count", 1)))
+	var stone: Variant = resources.get("stone_clusters", [])
+	if stone is Array:
+		for raw_cluster: Variant in stone as Array:
+			if not (raw_cluster is Dictionary):
+				continue
+			var cluster: Dictionary = raw_cluster as Dictionary
+			definition.stone_cluster_centers.append(_vec2_from(cluster.get("center"), Vector2.ZERO))
+			definition.stone_cluster_counts.append(int(cluster.get("count", 1)))
+
+
 static func _apply_layout_water(definition: MapDefinition, water: Dictionary) -> void:
+	definition.water_level = float(water.get("water_level", definition.water_level))
+	definition.water_depth = float(water.get("water_depth", definition.water_depth))
+	definition.ford_radius = float(water.get("ford_radius", definition.ford_radius))
 	if water.get("primary_lake", false):
 		definition.water_center = _vec2_from(water.get("lake_center"), Vector2.ZERO)
 		definition.water_radius = float(water.get("lake_radius", 0.0))
-		definition.water_level = float(water.get("water_level", -0.35))
-		definition.water_depth = float(water.get("water_depth", 0.65))
 	if water.get("river_enabled", false):
 		definition.river_width = float(water.get("river_width", 3.0))
 		definition.river_depth = float(water.get("river_depth", 0.5))
@@ -154,7 +199,6 @@ static func _apply_layout_water(definition: MapDefinition, water: Dictionary) ->
 	var fords: PackedVector2Array = _vec2_points_from(water.get("ford_points"))
 	if not fords.is_empty():
 		definition.ford_points = fords
-		definition.ford_radius = float(water.get("ford_radius", 1.8))
 	var ponds: Variant = water.get("ponds", [])
 	if ponds is Array:
 		for raw_pond: Variant in ponds as Array:
@@ -180,6 +224,12 @@ static func _apply_layout_forests(definition: MapDefinition, forests: Dictionary
 	var zones: Variant = forests.get("zones", [])
 	if not (zones is Array):
 		return
+	var has_types: bool = false
+	var has_densities: bool = false
+	for raw_zone: Variant in zones as Array:
+		if raw_zone is Dictionary:
+			has_types = has_types or (raw_zone as Dictionary).has("type")
+			has_densities = has_densities or (raw_zone as Dictionary).has("density")
 	for raw_zone: Variant in zones as Array:
 		if not (raw_zone is Dictionary):
 			continue
@@ -187,8 +237,10 @@ static func _apply_layout_forests(definition: MapDefinition, forests: Dictionary
 		definition.forest_centers.append(_vec2_from(zone.get("center"), Vector2.ZERO))
 		definition.forest_radii.append(float(zone.get("radius", 0.0)))
 		definition.forest_themes.append(String(zone.get("theme", "temperate")))
-		definition.forest_types.append(String(zone.get("type", "loose")))
-		definition.forest_densities.append(float(zone.get("density", 0.5)))
+		if has_types:
+			definition.forest_types.append(String(zone.get("type", "loose")))
+		if has_densities:
+			definition.forest_densities.append(float(zone.get("density", 0.5)))
 
 
 static func _apply_layout_terrain(definition: MapDefinition, terrain: Dictionary) -> void:
@@ -210,6 +262,8 @@ static func _apply_layout_terrain(definition: MapDefinition, terrain: Dictionary
 			definition.hill_centers.append(_vec2_from(hill.get("center"), Vector2.ZERO))
 			definition.hill_radii.append(float(hill.get("radius", 0.0)))
 			definition.hill_heights.append(float(hill.get("height", 0.0)))
+	definition.ridge_radius = float(terrain.get("ridge_radius", definition.ridge_radius))
+	definition.ridge_height = float(terrain.get("ridge_height", definition.ridge_height))
 	var ridges: Variant = terrain.get("ridges", [])
 	if ridges is Array:
 		for raw_ridge: Variant in ridges as Array:
@@ -219,6 +273,7 @@ static func _apply_layout_terrain(definition: MapDefinition, terrain: Dictionary
 			definition.ridge_centers.append(_vec2_from(ridge.get("center"), Vector2.ZERO))
 			definition.ridge_radius = float(ridge.get("radius", definition.ridge_radius))
 			definition.ridge_height = float(ridge.get("height", definition.ridge_height))
+	definition.pass_points = _vec2_points_from(terrain.get("pass_points"))
 
 
 static func _vec2_from(raw: Variant, fallback: Vector2) -> Vector2:

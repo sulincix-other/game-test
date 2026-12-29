@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"random"
+display_name = "Random"
+description = "Picks one of the ten concrete map archetypes from the match seed every match."
+tags = PackedStringArray("Random", "Any map", "Every seed")
+recommended_players = "2–8"
+preview_kind = &"random"
+preview_land_centers = PackedVector2Array(0, 0)
+preview_land_radii = PackedFloat32Array(0.9)
+preview_water_centers = PackedVector2Array(-0.4, 0.3, 0.42, -0.42, 0.36, 0.48)
+preview_water_radii = PackedFloat32Array(0.16, 0.12, 0.1)
+preview_river = PackedVector2Array(-0.86, 0.24, -0.6, 0.44, -0.72, 0.78)
+preview_accent = Color(0.9, 0.72, 0.4, 1)
+preview_land_color = Color(0.44, 0.58, 0.38, 1)
+preview_water_color = Color(0.22, 0.45, 0.66, 1)
+preview_biome = &"meadow"
+preview_biome_label = "Varies"
+preview_features = PackedStringArray("Random concrete map", "Any biome", "Balanced seed roll", "Fresh pick every seed")
+base_strategy = &"random"
+biome_id = &""

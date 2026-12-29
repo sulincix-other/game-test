@@ -1,60 +1,299 @@
 {
-  "map_id": "badlands",
-  "display_name": "Badlands",
-  "description": "Arid steppe plains ringed by rocky mesas with sparse scrub and a contested middle.",
   "archetype_id": "badlands",
-  "seed": 29,
-  "player_capacity": 2,
-  "generation_config": {
-    "ground_size": [
-      88,
-      80
-    ],
-    "biome": "desert",
-    "terrain_features": {
-      "mountains_count_range": [
-        2,
-        4
-      ],
-      "mountain_radius_range": [
-        8.0,
-        12.0
-      ],
-      "hills_count_range": [
-        2,
-        4
-      ],
-      "hill_radius_range": [
-        5.0,
-        8.0
-      ]
-    },
-    "water": {
-      "primary_lake": false,
-      "ponds_count_range": [
-        2,
-        3
-      ],
-      "pond_radius_range": [
-        1.5,
-        2.5
-      ]
-    },
-    "forests": {
-      "enabled": true,
-      "zones_count": 3,
-      "placement_strategy": "in_valleys",
-      "radius_range": [
-        3.8,
-        8.0
-      ]
-    },
-    "strategic_resources": {
-      "gold_clusters_home": 3,
-      "gold_clusters_contested": 2,
-      "stone_clusters_home": 2,
-      "stone_clusters_contested": 2
-    }
+  "biome": "desert",
+  "description": "Arid canyon arena ringed by perimeter mesas around a central contested plain, with tiny waterholes and sparse scrub.",
+  "display_name": "Badlands",
+  "forests": {
+    "enabled": true,
+    "zones": [
+      {
+        "center": [
+          -46.12939453125,
+          -18.8518333435059
+        ],
+        "radius": 5.44952440261841,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          51.6889801025391,
+          10.2952651977539
+        ],
+        "radius": 5.79124975204468,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          -33.1401138305664,
+          28.8974742889404
+        ],
+        "radius": 5.82822799682617,
+        "theme": "oak"
+      },
+      {
+        "center": [
+          33.1401138305664,
+          -28.8974742889404
+        ],
+        "radius": 5.46091079711914,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          9.75316524505615,
+          53.1319389343262
+        ],
+        "radius": 5.92610836029053,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          -9.75316524505615,
+          -53.1319389343262
+        ],
+        "radius": 5.92610836029053,
+        "theme": "oak"
+      }
+    ]
   },
-  "biome": "desert"
+  "ground_size": [
+    144.0,
+    132.0
+  ],
+  "map_id": "badlands",
+  "map_size_id": "duel",
+  "opposing_spawn": [
+    36.1132125854492,
+    0.0,
+    11.7012319564819
+  ],
+  "playable_bounds": [
+    -72.0,
+    -66.0,
+    144.0,
+    132.0
+  ],
+  "player_capacity": 2,
+  "seed": 29,
+  "spawn_points": [
+    [
+      -33.4346809387207,
+      -11.1401710510254
+    ],
+    [
+      36.1132125854492,
+      11.7012319564819
+    ]
+  ],
+  "spawn_position": [
+    -33.4346809387207,
+    0.0,
+    -11.1401710510254
+  ],
+  "strategic_resources": {
+    "gold_clusters": [
+      {
+        "center": [
+          11.3700275421143,
+          10.3860378265381
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -22.6486759185791,
+          -16.6234378814697
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          34.5584945678711,
+          -1.80142498016357
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          -30.7499980926514,
+          -61.0499992370605
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          30.7499980926514,
+          61.0499992370605
+        ],
+        "count": 2
+      }
+    ],
+    "stone_clusters": [
+      {
+        "center": [
+          -10.4916648864746,
+          14.0753135681152
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -31.5189323425293,
+          1.33771896362305
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          28.1538619995117,
+          22.192066192627
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          68.25,
+          -18.1499977111816
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -68.25,
+          18.1499977111816
+        ],
+        "count": 2
+      }
+    ]
+  },
+  "terrain_features": {
+    "hills": [
+      {
+        "center": [
+          -15.9886951446533,
+          28.3928089141846
+        ],
+        "height": 1.43792176246643,
+        "radius": 6.52957439422607
+      },
+      {
+        "center": [
+          26.9417114257812,
+          -15.4528179168701
+        ],
+        "height": 0.969597101211548,
+        "radius": 5.12390422821045
+      },
+      {
+        "center": [
+          -36.4812545776367,
+          6.14164304733276
+        ],
+        "height": 1.00911319255829,
+        "radius": 6.53837490081787
+      }
+    ],
+    "mountains": [
+      {
+        "center": [
+          -1.604083776474,
+          55.4204978942871
+        ],
+        "height": 8.11238193511963,
+        "radius": 4.98319244384766
+      },
+      {
+        "center": [
+          -53.160831451416,
+          26.4368362426758
+        ],
+        "height": 6.27750301361084,
+        "radius": 5.35947179794312
+      },
+      {
+        "center": [
+          -51.5567474365234,
+          -28.9836578369141
+        ],
+        "height": 8.4681510925293,
+        "radius": 5.4155912399292
+      },
+      {
+        "center": [
+          10.2402687072754,
+          -34.3816184997559
+        ],
+        "height": 8.67949771881104,
+        "radius": 5.16972398757935
+      },
+      {
+        "center": [
+          53.160831451416,
+          -26.4368362426758
+        ],
+        "height": 8.2626485824585,
+        "radius": 5.64888572692871
+      },
+      {
+        "center": [
+          51.5567474365234,
+          28.9836578369141
+        ],
+        "height": 7.81058788299561,
+        "radius": 5.09572601318359
+      }
+    ],
+    "pass_points": [
+      [
+        -7.83171844482422,
+        41.5357513427734
+      ]
+    ],
+    "ridge_height": 0.624044895172119,
+    "ridge_radius": 5.61108589172363,
+    "ridges": [
+      {
+        "center": [
+          1.91322994232178,
+          31.8643531799316
+        ],
+        "height": 0.624044895172119,
+        "radius": 5.61108589172363
+      },
+      {
+        "center": [
+          -17.5766677856445,
+          51.2071495056152
+        ],
+        "height": 0.624044895172119,
+        "radius": 5.61108589172363
+      }
+    ]
+  },
+  "terrain_hill_height": 0.85,
+  "terrain_seed": 29,
+  "terrain_subdivisions": 40,
+  "water": {
+    "ford_radius": 5.6,
+    "ponds": [
+      {
+        "center": [
+          -14.781551361084,
+          -39.0864868164062
+        ],
+        "radius": 5.30766487121582
+      },
+      {
+        "center": [
+          6.6856164932251,
+          -58.0598449707031
+        ],
+        "radius": 6.12425804138184
+      }
+    ],
+    "primary_lake": false,
+    "river_enabled": false,
+    "water_depth": 0.65,
+    "water_level": -0.35
+  }
 }

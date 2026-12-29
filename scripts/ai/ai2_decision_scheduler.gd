@@ -25,6 +25,7 @@ func reset_timers() -> void:
 	_ai._drill_rotation = 0
 	_ai._train_rotation = 0
 	_ai._building_train_rotations.clear()
+	_ai._reset_planning_variety_state()
 	_ai._specialize_alternation = 0
 	_ai._ship_rotation = 0
 	_ai._dock_rush_active = false
@@ -42,6 +43,7 @@ func reset_timers() -> void:
 	_ai._observed_enemy_entries = []
 	_ai._site_target_site_id = &""
 	_ai._site_target_position = Vector3.INF
+	_ai._home_defending = false
 	_ai._repair_timer = 0.0
 	_ai._cancel_prod_timer = 0.0
 	_ai._last_defend_point = Vector3.INF
@@ -128,6 +130,13 @@ func advance(delta: float) -> void:
 		# and resume the regular cadence on the next interval instead of
 		# replaying stale decisions across subsequent ticks.
 		_ai._decision_timer = _ai.DECISION_INTERVAL_SECONDS
+	# World death cleanup stops attackers immediately when their building/unit
+	# target dies. Re-run the attack step on the same tick so the squad acquires
+	# and orders the next target instead of idling until the 4 s attack timer.
+	if _ai._should_retarget_after_target_lost():
+		_ai._run_attack_step()
+		if _ai._world.is_match_over():
+			return
 	_ai._conversion_timer -= active_delta
 	if _ai._conversion_timer <= 0.0:
 		_ai._conversion_timer = _ai.CONVERSION_INTERVAL_SECONDS

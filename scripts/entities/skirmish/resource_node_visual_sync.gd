@@ -61,19 +61,39 @@ static func refresh_accessibility(node: ResourceNodeEntity) -> void:
 
 ## Applies the owner color on the model subtree; neutral nodes keep the default
 ## palette materials (restored by rebuilding on clear) and never gain a marker.
+## Sheep drop the team ground disc entirely and instead show a live 3D
+## player-colored neck ribbon that follows the NeckPivot animation.
 static func apply_owner_tint(node: ResourceNodeEntity) -> void:
 	if node == null:
 		return
+	var sheep: bool = node.resource_kind == &"sheep"
 	if node._visual_root != null and node._owner_tint_active:
 		TeamColorApplier.apply_to_model(
 			node._visual_root, node._owner_color, node.get_selection_radius() + 0.1, false, 1.9,
-			node.owner_player_id
+			node.owner_player_id, 1, not sheep
 		)
+	if sheep:
+		_sync_owner_ribbon(node)
 	sync_carried(node)
 
 
-## Keeps the visual offset, owner ground marker and selection ring consistent
-## with the carried state.
+## Shows/updates the owner ribbon for owned sheep or removes it for neutral /
+## released sheep. Carried sheep keep the ribbon node hidden until dropped.
+static func _sync_owner_ribbon(node: ResourceNodeEntity) -> void:
+	if node == null or node._visual_root == null or node.resource_kind != &"sheep":
+		return
+	if node._owner_tint_active and node.owner_player_id > 0:
+		var ribbon: Node3D = SheepModelBuilder.apply_owner_ribbon(
+			node._visual_root, node._owner_color, not node.is_carried()
+		)
+		if ribbon != null:
+			ribbon.visible = not node.is_carried()
+	else:
+		SheepModelBuilder.remove_owner_ribbon(node._visual_root)
+
+
+## Keeps the visual offset, owner ground marker/neck ribbon and selection ring
+## consistent with the carried state.
 static func sync_carried(node: ResourceNodeEntity) -> void:
 	if node == null:
 		return
@@ -84,6 +104,12 @@ static func sync_carried(node: ResourceNodeEntity) -> void:
 		var marker: MeshInstance3D = TeamColorApplier.get_base_marker(node._visual_root)
 		if marker != null:
 			marker.visible = not carried
+		if node.resource_kind == &"sheep":
+			var ribbon: Node3D = SheepModelBuilder.get_owner_ribbon(node._visual_root)
+			if ribbon != null:
+				ribbon.visible = (
+					not carried and node._owner_tint_active and node.owner_player_id > 0
+				)
 	if node._selection_indicator != null:
 		node._selection_indicator.visible = node._selected and not carried
 

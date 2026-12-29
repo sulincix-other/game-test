@@ -28,6 +28,7 @@ const CURSOR_DELIVER: StringName = &"deliver"
 const CURSOR_RALLY: StringName = &"rally"
 const CURSOR_EMBARK: StringName = &"embark"
 const CURSOR_LAND: StringName = &"land"
+const CURSOR_DEMOLISH: StringName = &"demolish"
 const CURSOR_INVALID: StringName = &"invalid"
 
 ## Player-facing status hint shown by the HUD for contextual transport cursors.
@@ -40,7 +41,7 @@ const HINT_NO_LANDING: String = "No land spot — right-click shore, own Dock or
 const ALL_CURSORS: Array[StringName] = [
 	CURSOR_DEFAULT, CURSOR_GATHER_WOOD, CURSOR_GATHER_STONE, CURSOR_GATHER_FOOD,
 	CURSOR_CARRY, CURSOR_ATTACK, CURSOR_BUILD, CURSOR_DELIVER, CURSOR_RALLY,
-	CURSOR_EMBARK, CURSOR_LAND, CURSOR_INVALID,
+	CURSOR_EMBARK, CURSOR_LAND, CURSOR_DEMOLISH, CURSOR_INVALID,
 ]
 
 ## Entity kinds as reported by the Skirmish world contract.
@@ -68,6 +69,10 @@ class CursorContext extends RefCounted:
 	var build_mode: bool = false
 	## Ghost/chain validity reported by the build placer for the current mouse.
 	var build_valid: bool = false
+	## Active one-shot command mode (SkirmishCommandInput.MODE_*), empty when none.
+	var command_mode: StringName = &""
+	## True while hovering a completed neutral bridge/ditch Workers can dismantle.
+	var hover_demolishable: bool = false
 	## Selection roles (own entities only).
 	var own_unit_count: int = 0
 	var own_worker_count: int = 0
@@ -128,6 +133,8 @@ static func resolve(context: CursorContext) -> StringName:
 		return CURSOR_DEFAULT
 	if context.build_mode:
 		return CURSOR_BUILD if context.build_valid else CURSOR_INVALID
+	if context.command_mode == &"demolish":
+		return CURSOR_DEMOLISH if context.hover_demolishable else CURSOR_INVALID
 	if context.own_unit_count > 0:
 		return _resolve_unit_command(context)
 	if context.own_building_count > 0 and context.rally_ready:
@@ -205,6 +212,12 @@ static func is_ship_only_selection(context: CursorContext) -> bool:
 ## Player-facing HUD hint for the resolved transport cursor ("" otherwise).
 ## The full-ship case resolves to the invalid cursor but still explains why.
 static func resolve_hint(context: CursorContext, cursor_id: StringName) -> String:
+	if context != null and context.command_mode == &"demolish":
+		if cursor_id == CURSOR_DEMOLISH:
+			return "Dismantle: left-click to send Workers — right-click / Esc cancels"
+		return "Dismantle: click a completed neutral bridge or ditch — right-click / Esc cancels"
+	if cursor_id == CURSOR_DEMOLISH:
+		return "Right-click to dismantle with Workers"
 	if cursor_id == CURSOR_EMBARK:
 		return HINT_EMBARK
 	if cursor_id == CURSOR_LAND:
@@ -269,6 +282,8 @@ static func _resolve_resource_hover(context: CursorContext) -> StringName:
 static func _resolve_building_hover(context: CursorContext) -> StringName:
 	if not context.hover_visible:
 		return CURSOR_DEFAULT
+	if context.hover_demolishable and context.own_worker_count > 0:
+		return CURSOR_DEMOLISH
 	if context.hover_owned:
 		if context.own_worker_count <= 0:
 			return CURSOR_DEFAULT

@@ -1,18 +1,26 @@
 class_name MapDefinitionToJson
 extends RefCounted
 
-static func definition_to_dict(definition: MapDefinition) -> Dictionary:
+static func definition_to_dict(definition: MapDefinition, description: String = "") -> Dictionary:
 	if definition == null:
 		return {}
 	
 	var map_dict: Dictionary = {}
+	var resolved_description: String = description
+	if resolved_description.is_empty():
+		resolved_description = MapArchetypeRegistry.get_description(definition.map_type_id)
 	
 	map_dict["map_id"] = str(definition.map_id)
 	map_dict["display_name"] = definition.display_name
+	map_dict["description"] = resolved_description
 	map_dict["biome"] = str(definition.biome)
 	map_dict["player_capacity"] = definition.player_capacity
 	map_dict["archetype_id"] = str(definition.map_type_id)
 	map_dict["map_size_id"] = str(definition.map_size_id)
+	map_dict["seed"] = definition.terrain_seed
+	map_dict["terrain_seed"] = definition.terrain_seed
+	map_dict["terrain_subdivisions"] = definition.terrain_subdivisions
+	map_dict["terrain_hill_height"] = definition.terrain_hill_height
 	map_dict["spawn_position"] = [definition.spawn_position.x, definition.spawn_position.y, definition.spawn_position.z]
 	map_dict["opposing_spawn"] = [definition.opposing_spawn.x, definition.opposing_spawn.y, definition.opposing_spawn.z]
 	
@@ -31,6 +39,7 @@ static func definition_to_dict(definition: MapDefinition) -> Dictionary:
 	
 	map_dict["water"] = _water_to_dict(definition)
 	map_dict["forests"] = _forests_to_dict(definition)
+	map_dict["strategic_resources"] = _resources_to_dict(definition)
 	
 	var terrain = _terrain_to_dict(definition)
 	if not terrain.is_empty():
@@ -39,15 +48,34 @@ static func definition_to_dict(definition: MapDefinition) -> Dictionary:
 	return map_dict
 
 
+static func _resources_to_dict(definition: MapDefinition) -> Dictionary:
+	var gold_array: Array = []
+	for index: int in range(mini(definition.gold_cluster_centers.size(), definition.gold_cluster_counts.size())):
+		var center: Vector2 = definition.gold_cluster_centers[index]
+		gold_array.append({
+			"center": [center.x, center.y],
+			"count": definition.gold_cluster_counts[index],
+		})
+	var stone_array: Array = []
+	for index: int in range(mini(definition.stone_cluster_centers.size(), definition.stone_cluster_counts.size())):
+		var center: Vector2 = definition.stone_cluster_centers[index]
+		stone_array.append({
+			"center": [center.x, center.y],
+			"count": definition.stone_cluster_counts[index],
+		})
+	return {"gold_clusters": gold_array, "stone_clusters": stone_array}
+
+
 static func _water_to_dict(definition: MapDefinition) -> Dictionary:
 	var water: Dictionary = {}
 	
+	water["water_level"] = definition.water_level
+	water["water_depth"] = definition.water_depth
+	water["ford_radius"] = definition.ford_radius
 	if definition.water_radius > 0.0:
 		water["primary_lake"] = true
 		water["lake_center"] = [definition.water_center.x, definition.water_center.y]
 		water["lake_radius"] = definition.water_radius
-		water["water_level"] = definition.water_level
-		water["water_depth"] = definition.water_depth
 	else:
 		water["primary_lake"] = false
 	
@@ -120,6 +148,13 @@ static func _forests_to_dict(definition: MapDefinition) -> Dictionary:
 
 static func _terrain_to_dict(definition: MapDefinition) -> Dictionary:
 	var terrain: Dictionary = {}
+	terrain["ridge_radius"] = definition.ridge_radius
+	terrain["ridge_height"] = definition.ridge_height
+	if definition.pass_points.size() > 0:
+		var passes_array: Array = []
+		for point: Vector2 in definition.pass_points:
+			passes_array.append([point.x, point.y])
+		terrain["pass_points"] = passes_array
 	
 	if definition.has_mountains():
 		var mountains_array: Array = []

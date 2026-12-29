@@ -24,7 +24,8 @@ const COMBAT_LOG_CATEGORY_ICONS: Dictionary = {
 }
 
 const CONTROLS_HELP_ROWS: Array[Dictionary] = [
-	{"key": "LMB", "icon": &"action.focus", "text": "Select / command", "tooltip": "Left-click: select a unit, building or resource node. Right-click: move or attack."},
+	{"key": "LMB", "icon": &"action.focus", "text": "Select / command", "tooltip": "Left-click: select a unit, building or resource node. Right-click: move, attack, or dismantle neutral bridges/ditches with Workers."},
+	{"key": "Del", "icon": &"action.demolish", "text": "Dismantle", "tooltip": "With Workers selected: target a completed neutral wooden bridge or ditch to dismantle it."},
 	{"key": "Shift", "icon": &"action.train", "text": "Add / queue", "tooltip": "Shift+click or Shift+drag adds to the selection and queues orders."},
 	{"key": "A", "icon": &"action.stop", "text": "Attack-move", "tooltip": "Attack-move: advance and engage enemies on the way."},
 	{"key": "S", "icon": &"action.stop", "text": "Stop", "tooltip": "Stop the current order."},
@@ -303,9 +304,47 @@ func _fill_build_tab(view: Dictionary) -> Dictionary:
 		}
 	return view
 
+func _make_demolish_tile() -> Dictionary:
+	var has_targets: bool = _host._bool_world_call(&"has_demolishable_buildings", [], false)
+	var summary_raw: Variant = _host._world_call(&"get_demolish_summary", [_host._local_player_id])
+	var summary: Dictionary = summary_raw as Dictionary if summary_raw is Dictionary else {}
+	var active: bool = bool(summary.get("active", false))
+	var progress: float = float(summary.get("progress", -1.0))
+	var state_text: String = ""
+	if active:
+		var target_name: String = str(summary.get("name", "Bridge or ditch")).strip_edges()
+		if target_name.is_empty():
+			target_name = "Bridge or ditch"
+		if progress >= 0.0:
+			state_text = "Dismantling %s — %d%%" % [
+				target_name, int(round(clampf(progress, 0.0, 1.0) * 100.0)),
+			]
+		else:
+			state_text = "Dismantling %s…" % target_name
+	elif not has_targets:
+		state_text = "No bridge or ditch to dismantle"
+	else:
+		state_text = "Click a bridge or ditch"
+	var enabled: bool = has_targets or active
+	var tooltip: String = (
+		"Dismantle\nSend selected Workers to take apart a completed neutral wooden bridge or ditch."
+		+ " Left-click the target; right-click / Esc cancels. (Delete)"
+	)
+	if not enabled:
+		tooltip = "Dismantle\nNo completed neutral bridge or ditch exists on the map yet."
+	return {
+		"id": "order:demolish", "action": &"order_mode", "icon_key": &"action.demolish",
+		"name": "Dismantle", "meta": {"mode": &"demolish"}, "cost": {},
+		"state": "active" if active else "normal", "dim": not enabled, "disabled": not enabled,
+		"badge": "", "tooltip": tooltip, "state_text": state_text,
+		"hint": "Workers walk to the edge and dismantle it",
+	}
+
+
 func _fill_worker_tab(view: Dictionary) -> Dictionary:
 	var tiles: Array[Dictionary] = []
 	var tile_ids: Array[String] = []
+	var demolish_tile: Dictionary = {}
 	for option: Dictionary in _host._spec_options:
 		var spec_id: StringName = StringName(str(option.get("spec_id", &"")))
 		if spec_id == &"":
@@ -402,6 +441,10 @@ func _fill_worker_tab(view: Dictionary) -> Dictionary:
 				),
 				"state_text": repair_state_text, "hint": "",
 			})
+	if _host._has_world_method(&"get_demolishable_building_ids"):
+		demolish_tile = _make_demolish_tile()
+		tiles.append(demolish_tile)
+		tile_ids.append(str(demolish_tile.get("id", "")))
 	view["mode"] = "grid"
 	view["tiles"] = tiles
 	view["list_key"] = "%s|worker|%s" % [str(view.get("context_key", "")), ",".join(tile_ids)]
@@ -410,11 +453,27 @@ func _fill_worker_tab(view: Dictionary) -> Dictionary:
 		"state": "Specialize or worker conversion" if not tiles.is_empty() else "No worker actions",
 		"hint": "Workers only convert into worker types",
 	}
-	view["status"] = {
-		"icon_key": &"action.specialize", "progress": -1.0,
-		"text": "Specialize / worker conversion" if not tiles.is_empty() else "No worker actions yet",
-		"tooltip": "Specialize this Worker or convert it into a worker type (never a soldier).",
-	}
+	var demolish_active: bool = (
+		not demolish_tile.is_empty()
+		and StringName(str((demolish_tile.get("meta", {}) as Dictionary).get("mode", &""))) == &"demolish"
+		and str(demolish_tile.get("state", "")) == "active"
+	)
+	if demolish_active:
+		var summary_raw: Variant = _host._world_call(&"get_demolish_summary", [_host._local_player_id])
+		var summary: Dictionary = summary_raw as Dictionary if summary_raw is Dictionary else {}
+		var progress: float = float(summary.get("progress", -1.0))
+		view["status"] = {
+			"icon_key": &"action.demolish",
+			"progress": clampf(progress, 0.0, 1.0) if progress >= 0.0 else -1.0,
+			"text": str(demolish_tile.get("state_text", "Dismantling…")),
+			"tooltip": str(demolish_tile.get("tooltip", "")),
+		}
+	else:
+		view["status"] = {
+			"icon_key": &"action.specialize", "progress": -1.0,
+			"text": "Specialize / worker conversion" if not tiles.is_empty() else "No worker actions yet",
+			"tooltip": "Specialize this Worker or convert it into a worker type (never a soldier).",
+		}
 	return view
 
 func _string_ids(ids: Array) -> Array[String]:

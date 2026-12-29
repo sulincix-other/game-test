@@ -1,14 +1,6 @@
-# Testing — Wars of Zurna (Rev 85)
+# Testing — Wars of Zurna (Rev 92)
 
-> **Test tree status (Rev 85, 2026-12-29):** after the Rev 76 pruning to 11 pure-logic
-> suites/60 tests, the Rev 85 feature wave added 9 focused pure-logic unit suites
-> (Castle rules, free-build snap, free wall/bridge rules, wall upgrade economics,
-> starting resources, AI strength rules, HUD visual anchors, multi-building HUD,
-> procedural animation continuity). Active core = **20 suites / 127 tests / 8,173
-> assertions** (`tests/run_tests.gd`). Integration/scene/UI/visual fanout and real
-> multi-process multiplayer E2E suites remain deleted; historical evidence stays in
-> `docs/integration/*.md` (archival only). Active verification = the lean unit core
-> below + `tools/run_content_validation.gd` + `tests/unit/test_code_hygiene.gd` (LAST).
+> **Test tree status (Rev 92, 2026-12-29):** active full suite = **70 suites / 655 tests / 17,296 assertions** (`tests/run_tests.gd`, PASS). Rev 92 added 15 focused suites: `test_ai_attack_retarget`, `test_ai_production_planning_diversity`, `test_ai_site_hold`, `test_building_unit_pushout`, `test_ditch_edge_navigation`, `test_hero_selection`, `test_local_skirmish_lobby`, `test_local_skirmish_match_wiring`, `test_map_forests`, `test_map_generation_modes`, `test_map_strategic_distinctness`, `test_sheep_owner_ribbon`, `test_ui_icon_ux`, `test_worker_demolition_ui`, `test_worker_demolition_world`; existing map/codec/menu/HUD/hero/AI suites were updated (codec 40 actions, map counts 15, hero picker, etc.). Validator **226 `.tres` 0 errors/0 warnings** (9 registry maps / 182 entries); code hygiene 4/4 (2 grandfathered facades: world 6,547 / HUD 1,197 lines). The table below is retained as the **Rev 85 core-suite historical snapshot**; current suites live under `tests/unit/` and `tests/integration/`. Active verification = `tests/run_tests.gd` + `tools/run_content_validation.gd` + `tests/unit/test_code_hygiene.gd` (LAST). Historical integration evidence stays in `docs/integration/*.md` (archival only).
 
 Engine binary: `/home/a/test/Godot_v4.8-stable_linux.x86_64` (Godot `4.8.stable.official.6b1d9928d`).
 
@@ -20,7 +12,7 @@ Engine binary: `/home/a/test/Godot_v4.8-stable_linux.x86_64` (Godot `4.8.stable.
 - No automated pixel-diff, real-socket E2E, balance-loop, or perf gate is part of the default gate; manual X11 smoke / WebGL harness / export smoke scripts (`tools/export_all.sh`, `tools/release_smoke.sh`, `tools/webgl_bench.py`) are run when releasing or verifying a wave.
 - Strict visual rule: performance work must preserve full 3D models and limb/pose animations — no 2D/billboard/static-impostor or animation-disabling shortcuts.
 
-## Remaining suites (20 suites / 127 tests)
+## Rev 85 core suite snapshot (historical; current full run = 70 suites / 655 tests)
 
 | Suite | Tests | Covers |
 |---|---:|---|
@@ -43,7 +35,7 @@ Engine binary: `/home/a/test/Godot_v4.8-stable_linux.x86_64` (Godot `4.8.stable.
 | `tests/unit/test_hud_visual_anchors.gd` | 7 | Health bar anchor + `UnitSelectionRadiusRules` parity, `ModelScalePolicy` scales, hero-cam HUD state restore/compact layout rules |
 | `tests/unit/test_multi_building_hud.gd` | 7 | Multi-building selection rules, grouped chip/title, merged tabs, train broadcast/research single request/owning-building action routing |
 | `tests/unit/test_procedural_animation_continuity.gd` | 11 | Procedural animation continuity/weapon stance poses, ship pose/steady hull, VFX/lighting/ambient helpers |
-| `tests/unit/test_code_hygiene.gd` | 4 | No debug/unfinished markers, typed public functions, 1000-line budget (2 grandfathered facades: world 6,290 / hud 1,162 lines), script discoverability |
+| `tests/unit/test_code_hygiene.gd` | 4 | No debug/unfinished markers, typed public functions, 1000-line budget (2 grandfathered facades: world 6,547 / hud 1,197 lines), script discoverability |
 
 Support files: `tests/framework/test_case.gd`, `tests/framework/test_selection.gd`, `tests/run_suites.gd`, `tests/run_tests.gd`.
 

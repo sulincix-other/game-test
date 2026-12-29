@@ -1,44 +1,326 @@
 {
-  "map_id": "mainland",
-  "display_name": "Mainland Valley",
-  "description": "Open central plain with a lake, corner river and wide fords.",
   "archetype_id": "mainland",
-  "seed": 42,
-  "player_capacity": 2,
-  "generation_config": {
-    "ground_size": [
-      80,
-      72
-    ],
-    "water": {
-      "primary_lake": true,
-      "lake_radius_range": [
-        4.5,
-        7.0
-      ],
-      "river_enabled": true,
-      "river_strategy": "diagonal",
-      "river_width_range": [
-        2.5,
-        4.0
-      ],
-      "ford_count": 2
-    },
-    "forests": {
-      "enabled": true,
-      "zones_count": 3,
-      "placement_strategy": "strategic_perimeter",
-      "radius_range": [
-        3.8,
-        8.0
-      ]
-    },
-    "strategic_resources": {
-      "gold_clusters_home": 3,
-      "gold_clusters_contested": 2,
-      "stone_clusters_home": 2,
-      "stone_clusters_contested": 2
-    }
+  "biome": "meadow",
+  "description": "Open central plain with a lake, corner river and wide fords.",
+  "display_name": "Mainland Valley",
+  "forests": {
+    "enabled": true,
+    "zones": [
+      {
+        "center": [
+          -59.1269378662109,
+          -34.1265029907227
+        ],
+        "density": 0.870000004768372,
+        "radius": 6.67968225479126,
+        "theme": "birch",
+        "type": "dense"
+      },
+      {
+        "center": [
+          59.4938430786133,
+          34.3432350158691
+        ],
+        "density": 0.889999985694885,
+        "radius": 7.07012367248535,
+        "theme": "oak",
+        "type": "dense"
+      },
+      {
+        "center": [
+          -33.1401138305664,
+          28.8974742889404
+        ],
+        "density": 0.560000002384186,
+        "radius": 6.78800296783447,
+        "theme": "pine",
+        "type": "stealth"
+      },
+      {
+        "center": [
+          33.1401138305664,
+          -28.8974742889404
+        ],
+        "density": 0.579999983310699,
+        "radius": 6.23446750640869,
+        "theme": "birch",
+        "type": "stealth"
+      },
+      {
+        "center": [
+          -54.8099937438965,
+          -19.6996574401855
+        ],
+        "density": 0.550000011920929,
+        "radius": 6.25852489471436,
+        "theme": "oak",
+        "type": "stealth"
+      },
+      {
+        "center": [
+          55.7822570800781,
+          19.1459159851074
+        ],
+        "density": 0.569999992847443,
+        "radius": 6.33035802841187,
+        "theme": "pine",
+        "type": "stealth"
+      },
+      {
+        "center": [
+          -9.15757656097412,
+          -58.3837356567383
+        ],
+        "density": 0.340000003576279,
+        "radius": 5.65411281585693,
+        "theme": "birch",
+        "type": "loose"
+      },
+      {
+        "center": [
+          9.15757656097412,
+          58.3837356567383
+        ],
+        "density": 0.310000002384186,
+        "radius": 5.65411281585693,
+        "theme": "oak",
+        "type": "loose"
+      }
+    ]
   },
-  "biome": "meadow"
+  "ground_size": [
+    144.0,
+    132.0
+  ],
+  "map_id": "mainland",
+  "map_size_id": "duel",
+  "opposing_spawn": [
+    42.3482971191406,
+    0.0,
+    30.2910213470459
+  ],
+  "playable_bounds": [
+    -72.0,
+    -66.0,
+    144.0,
+    132.0
+  ],
+  "player_capacity": 2,
+  "seed": 42,
+  "spawn_points": [
+    [
+      -42.7011222839355,
+      -30.783576965332
+    ],
+    [
+      42.3482971191406,
+      30.2910213470459
+    ]
+  ],
+  "spawn_position": [
+    -42.7011222839355,
+    0.0,
+    -30.783576965332
+  ],
+  "strategic_resources": {
+    "gold_clusters": [
+      {
+        "center": [
+          13.3241081237793,
+          11.9876613616943
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -32.2401504516602,
+          -37.282772064209
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          45.2608222961426,
+          18.2861137390137
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          28.6500015258789,
+          -18.1499977111816
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -28.6500015258789,
+          18.1499977111816
+        ],
+        "count": 2
+      }
+    ],
+    "stone_clusters": [
+      {
+        "center": [
+          -11.2335643768311,
+          10.4496183395386
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -42.1858787536621,
+          -18.5239200592041
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          31.2225227355957,
+          36.7149658203125
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -1.04999852180481,
+          -14.8499984741211
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          1.04999852180481,
+          14.8499984741211
+        ],
+        "count": 2
+      }
+    ]
+  },
+  "terrain_features": {
+    "hills": [
+      {
+        "center": [
+          61.5788688659668,
+          22.8166122436523
+        ],
+        "height": 1.42182672023773,
+        "radius": 7.69249677658081
+      },
+      {
+        "center": [
+          -61.5788688659668,
+          -22.8166122436523
+        ],
+        "height": 1.42182672023773,
+        "radius": 7.69249677658081
+      }
+    ],
+    "mountains": [
+      {
+        "center": [
+          -46.708324432373,
+          -52.3557014465332
+        ],
+        "height": 9.02400779724121,
+        "radius": 7.22499990463257
+      },
+      {
+        "center": [
+          46.708324432373,
+          52.3557014465332
+        ],
+        "height": 9.02400779724121,
+        "radius": 7.22499990463257
+      },
+      {
+        "center": [
+          -35.9336967468262,
+          -8.63779830932617
+        ],
+        "height": 5.56819438934326,
+        "radius": 5.40594720840454
+      },
+      {
+        "center": [
+          35.9336967468262,
+          8.63779830932617
+        ],
+        "height": 5.56819438934326,
+        "radius": 5.40594720840454
+      }
+    ],
+    "pass_points": [
+      [
+        -38.9711990356445,
+        24.8859672546387
+      ]
+    ],
+    "ridge_height": 0.61911153793335,
+    "ridge_radius": 6.30492115020752,
+    "ridges": [
+      {
+        "center": [
+          -30.8575706481934,
+          13.862286567688
+        ],
+        "height": 0.61911153793335,
+        "radius": 6.30492115020752
+      },
+      {
+        "center": [
+          -47.0848274230957,
+          35.9096488952637
+        ],
+        "height": 0.61911153793335,
+        "radius": 6.30492115020752
+      }
+    ]
+  },
+  "terrain_hill_height": 0.9,
+  "terrain_seed": 42,
+  "terrain_subdivisions": 40,
+  "water": {
+    "ford_points": [
+      [
+        54.7434005737305,
+        -22.4889602661133
+      ],
+      [
+        22.653678894043,
+        -49.2958297729492
+      ]
+    ],
+    "ford_radius": 5.6,
+    "lake_center": [
+      -2.55953478813171,
+      -36.8860969543457
+    ],
+    "lake_radius": 9.65853786468506,
+    "primary_lake": true,
+    "river_depth": 0.5,
+    "river_enabled": true,
+    "river_points": [
+      [
+        71.4000015258789,
+        -10.204155921936
+      ],
+      [
+        48.3584671020508,
+        -27.1980648040771
+      ],
+      [
+        25.9654159545898,
+        -46.3359146118164
+      ],
+      [
+        4.63534355163574,
+        -65.4000015258789
+      ]
+    ],
+    "river_width": 6.11843204498291,
+    "water_depth": 0.65,
+    "water_level": -0.35
+  }
 }

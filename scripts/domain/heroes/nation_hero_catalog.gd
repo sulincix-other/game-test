@@ -11,6 +11,7 @@ const HERO_FILES: Dictionary = {
 	&"hero.dunescar_sandblade": "res://data/heroes/dunescar_sandblade.tres",
 	&"hero.ironvale_warden": "res://data/heroes/ironvale_warden.tres",
 	&"hero.knight": "res://data/heroes/knight.tres",
+	&"hero.stormcaller": "res://data/heroes/stormcaller.tres",
 	&"hero.thornwood_huntmaster": "res://data/heroes/thornwood_huntmaster.tres",
 	&"hero.vanguard": "res://data/heroes/vanguard.tres",
 }
@@ -37,6 +38,30 @@ static func get_hero_ids() -> Array[StringName]:
 		if get_hero_definitions().has(hero_id):
 			ids.append(hero_id)
 	return ids
+
+
+## Valid hero id for [param p_hero_id] (String/StringName), or &"" when
+## unknown/malformed. Used by match setup and the authoritative world so
+## arbitrary client strings never reach hero spawning.
+static func sanitize_hero_id(p_hero_id: Variant) -> StringName:
+	var candidate: StringName = &""
+	if p_hero_id is StringName:
+		candidate = p_hero_id as StringName
+	elif p_hero_id is String:
+		candidate = StringName((p_hero_id as String).strip_edges())
+	else:
+		return &""
+	if String(candidate).is_empty():
+		return &""
+	var hero: HeroDefinition = get_hero_definition(candidate)
+	if hero == null or not hero.is_valid():
+		return &""
+	return candidate
+
+
+## True when [param p_hero_id] resolves to a valid authored hero definition.
+static func is_valid_hero_id(p_hero_id: Variant) -> bool:
+	return sanitize_hero_id(p_hero_id) != &""
 
 
 ## Hero definition declared by [param nation] (null when the nation has none).

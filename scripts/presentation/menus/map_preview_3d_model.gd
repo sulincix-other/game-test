@@ -36,6 +36,13 @@ const TREE_RADIUS: Vector2 = Vector2(0.28, 0.42)
 const MOUNTAIN_HEIGHT_FACTOR: float = 0.24
 const HILL_HEIGHT_FACTOR: float = 0.28
 const TREE_KINDS: Array[StringName] = [&"forest"]
+## Generator-mode preview kinds: rendered through the same deterministic
+## diorama pipeline as concrete archetypes (kind only seeds preview variation).
+const MODE_PREVIEW_KINDS: Array[StringName] = [&"unknown", &"random"]
+## Forest archetypes render denser tree clusters than open maps.
+const FOREST_TREE_DENSITY: Dictionary = {
+	&"woodland": 1.3, &"black_forest": 1.55, &"pinewood": 1.45,
+}
 
 static var _cache: Dictionary = {}
 
@@ -123,8 +130,14 @@ static func build_from_draw_model(model: Dictionary, site_count: int = DEFAULT_S
 	var trees: Array[Dictionary] = _build_trees(model, land, starts, sites)
 	var patches: Array[Dictionary] = _build_patches(land, model)
 	var primary_land_radius: float = float((land[0] as Dictionary)["radius"])
+	var kind: StringName = model.get("kind", &"") as StringName
 	return {
-		"kind": model.get("kind", &"") as StringName,
+		"kind": kind,
+		"is_generator_mode": MODE_PREVIEW_KINDS.has(kind),
+		"mystery": bool(model.get("mystery", false)),
+		"mystery_style": model.get("mystery_style", &"") as StringName,
+		"is_forest_map": FOREST_TREE_DENSITY.has(kind),
+		"forest_density_scale": float(FOREST_TREE_DENSITY.get(kind, 1.0)),
 		"biome": model.get("biome", &"temperate") as StringName,
 		"biome_label": model.get("biome_label", "Temperate") as String,
 		"land_color": model.get("land_color", Color(0.36, 0.47, 0.29)) as Color,
@@ -255,8 +268,9 @@ static func _build_trees(
 		})
 	# Sparse schematic previews (only a few forest blobs) get extra deterministic
 	# edge-biased wood clusters so the 3D diorama reads as a forested landscape.
-	if clusters.size() < 8:
-		var kind: StringName = model.get("kind", &"") as StringName
+	var kind: StringName = model.get("kind", &"") as StringName
+	var density_scale: float = float(FOREST_TREE_DENSITY.get(kind, 1.0))
+	if clusters.size() < int(round(8.0 * density_scale)):
 		for land_index: int in range(land.size()):
 			var shape: Dictionary = land[land_index]
 			var shape_radius: float = float(shape["radius"])
@@ -281,7 +295,7 @@ static func _build_trees(
 		var radius: float = float(cluster["radius"])
 		var rng := RandomNumberGenerator.new()
 		rng.seed = int(cluster.get("seed", 1))
-		var count: int = clampi(2 + int(round(radius * 2.6)), 2, 8)
+		var count: int = clampi(int(round(float(2 + int(round(radius * 2.6))) * density_scale)), 2, 10)
 		for _tree_index: int in range(count):
 			if trees.size() >= MAX_TREES:
 				break

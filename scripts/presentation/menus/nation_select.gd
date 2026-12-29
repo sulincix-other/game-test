@@ -2,13 +2,14 @@ class_name NationSelect
 extends Control
 ## Presentation-only nation selection screen shown before a skirmish.
 ##
-## Shows every registered fictional nation card plus a Random card; selecting a card
-## updates the detail panel (description, strengths, weaknesses, unique
-## building and units) and the status line. The player also picks the AI
-## opponent's nation (Random by default). "Start Skirmish" resolves both
+## Shows every registered fictional nation card plus a Random card and a hero
+## picker listing every authored [NationHeroCatalog] hero (default follows the
+## picked nation's own hero until the player explicitly chooses another).
+## Selecting a card updates the detail panel and status line; the player also
+## picks the AI opponent's nation (Random by default). "Start Skirmish" resolves
 ## choices through [MatchSetupState] (rolling random picks once with a fresh
-## seed) and navigates to the skirmish scene; nation outcomes are only decided
-## here at match setup and stay server-authoritative inside the simulation.
+## seed) and navigates to the skirmish scene; outcomes are decided only here at
+## match setup and stay server-authoritative inside the simulation.
 
 signal start_requested(player_nation_id: StringName, enemy_nation_id: StringName)
 signal back_requested()
@@ -57,6 +58,12 @@ var _enemy_value_label: Label = null
 var _start_button: Button = null
 var _back_button: Button = null
 var _setup_bar: MatchSetupBar = null
+var _hero_picker: PanelContainer = null
+var _hero_buttons: Dictionary = {}     # hero id (StringName) -> Button
+var _hero_value_label: Label = null
+var _hero_auto_button: Button = null
+var _hero_normal_style: StyleBoxFlat = null
+var _hero_selected_style: StyleBoxFlat = null
 var _refs_ready: bool = false
 
 
@@ -75,6 +82,8 @@ func _ready() -> void:
 		_apply_responsive_canvas()
 		select_player_choice(_player_choice)
 		select_enemy_choice(_enemy_choice)
+		_refresh_hero_picker()
+		NationSelectIcons.apply(self)
 		if _start_button != null:
 			_start_button.grab_focus()
 
@@ -149,9 +158,57 @@ func select_player_choice(id: StringName) -> bool:
 		return false
 	_player_choice = normalized
 	_refresh_player_cards()
+	_refresh_hero_picker()
 	_refresh_detail()
 	_update_status()
 	return true
+
+
+## Hero picker button for [param hero_id] (null when unknown).
+func get_hero_button(hero_id: StringName) -> Button:
+	_ensure_refs()
+	return _hero_buttons.get(hero_id, null) as Button if NationHeroCatalog.is_valid_hero_id(hero_id) else null
+## Copy of the hero id -> Button picker map.
+func get_hero_buttons() -> Dictionary:
+	_ensure_refs()
+	return _hero_buttons.duplicate()
+## Hero picker panel container (visible pre-match hero choice widget).
+func get_hero_picker() -> PanelContainer:
+	_ensure_refs()
+	return _hero_picker
+## Effective hero id for the current nation pick (explicit or nation default;
+## empty while Random nation is selected and no hero was explicitly chosen).
+func get_selected_player_hero_id() -> StringName:
+	if MatchSetupState.has_explicit_player_hero():
+		return MatchSetupState.get_explicit_player_hero_id()
+	if _player_choice == RANDOM_CHOICE:
+		return &""
+	var hero: HeroDefinition = NationHeroCatalog.get_nation_hero_definition(
+		NationRegistry.get_nation_definition(_player_choice)
+	)
+	return hero.hero_id if hero != null else &""
+## Summary line shown in the picker header (hero name + class).
+func get_hero_value_text() -> String:
+	_ensure_refs()
+	return _hero_value_label.text if _hero_value_label != null else ""
+## Explicitly selects [param hero_id] for the player (validated against the
+## authored catalog). Empty clears back to the nation's own hero.
+func select_player_hero_id(hero_id: StringName) -> bool:
+	if String(hero_id).strip_edges().is_empty():
+		return press_hero_auto()
+	if not NationHeroCatalog.is_valid_hero_id(hero_id) or not MatchSetupState.set_player_hero_id(hero_id):
+		return false
+	_refresh_after_hero_choice()
+	return true
+## Clears the explicit pick so the chosen nation's own hero is used again.
+func press_hero_auto() -> bool:
+	MatchSetupState.set_player_hero_id(&"")
+	_refresh_after_hero_choice()
+	return true
+func _refresh_after_hero_choice() -> void:
+	_refresh_hero_picker()
+	_refresh_detail()
+	_update_status()
 
 
 func get_enemy_choice() -> StringName:
@@ -189,8 +246,12 @@ func press_start() -> bool:
 	var roll_note: String = ""
 	if not rolled.is_empty():
 		roll_note = " The fates rolled %s." % " and ".join(PackedStringArray(rolled))
-	_status_text = "Starting skirmish — %s vs %s.%s %s · %s · Seed %d." % [
-		_nation_display_name(player_id), _nation_display_name(enemy_id), roll_note,
+	var resolved_hero: HeroDefinition = NationHeroCatalog.get_hero_definition(
+		resolved.get("player_hero_id", &"") as StringName
+	)
+	var hero_note: String = resolved_hero.display_name if resolved_hero != null else "Nation hero"
+	_status_text = "Starting skirmish — %s (%s) vs %s.%s %s · %s · Seed %d." % [
+		_nation_display_name(player_id), hero_note, _nation_display_name(enemy_id), roll_note,
 		MapSizePreset.get_label(MatchSetupState.get_map_size_id()),
 		MatchSetupState.get_map_type_label(), int(resolved["seed"]),
 	]
@@ -393,12 +454,14 @@ func _ensure_refs() -> void:
 	var setup_ready: bool = _setup_bar.configure(self)
 	if setup_ready:
 		_setup_bar.game_setup_requested.connect(press_game_setup)
+	_build_hero_picker()
 	var expected_cards: int = short_ids.size() + 1
 	_refs_ready = (
 		_detail_emblem != null and _detail_strengths != null and _detail_weaknesses != null
 		and _detail_roster != null and _status_label != null and _start_button != null
 		and _back_button != null
 		and _card_buttons.size() == expected_cards and _enemy_buttons.size() == expected_cards
+		and _hero_picker != null and _hero_buttons.size() == NationHeroCatalog.get_hero_ids().size()
 		and setup_ready
 	)
 	if not _refs_ready:
@@ -510,7 +573,7 @@ func _build_player_cards() -> void:
 		text_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(text_box)
 		text_box.add_child(_make_label("Random", 19, COLOR_BRASS_BRIGHT, &"HeadingLabel"))
-		text_box.add_child(_make_label("Surprise me — the fates choose.", 13, Color(0.8, 0.82, 0.84, 0.95)))
+		text_box.add_child(_make_label("Let fate decide.", 13, Color(0.8, 0.82, 0.84, 0.95)))
 		var random_marker: Label = _make_label("SELECTED", 10, COLOR_BRASS_BRIGHT, &"KickerLabel")
 		random_marker.custom_minimum_size = Vector2(56, 0)
 		random_marker.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -600,20 +663,10 @@ func _refresh_detail() -> void:
 		_detail_kicker.text = "RANDOM NATION"
 		_detail_name.text = "Random"
 		_detail_motto.text = "\"Surprise me — the fates choose.\""
-		_detail_description.text = (
-			"Let the fates pick your nation when the skirmish begins. One of the %d nations is "
-			+ "rolled at random, and the result is shown on the loading banner."
-		) % NationRegistry.get_nation_ids().size()
+		_detail_description.text = "Random nation — one of %d is rolled at match start." % NationRegistry.get_nation_ids().size()
 		_detail_nation_info.visible = false
 		_detail_random_note.visible = true
-		_detail_random_note.text = (
-			"How the roll works\n"
-			+ "• Your nation is rolled once when you press Start Skirmish.\n"
-			+ "• Your opponent is rolled separately when set to Random.\n"
-			+ "• Every nation brings one unique building, two unique units and its own mix of strengths and weaknesses.\n"
-			+ "• Every nation starts with its own hero, playable in third person with T.\n"
-			+ "• Pick any nation card to inspect its full traits and roster here."
-		)
+		_detail_random_note.text = "• Nation and opponent roll at Start\n• Unique building, two units, own hero\n• Pick a card to inspect traits"
 		return
 	var definition: NationDefinition = NationRegistry.get_nation_definition(_player_choice)
 	if definition == null:
@@ -623,9 +676,13 @@ func _refresh_detail() -> void:
 	_detail_name.text = definition.display_name
 	_detail_motto.text = "\"%s\"" % definition.motto
 	_detail_description.text = definition.description
-	var hero: HeroDefinition = NationHeroCatalog.get_nation_hero_definition(definition)
+	var hero: HeroDefinition = NationHeroCatalog.get_hero_definition(
+		get_selected_player_hero_id()
+	)
+	if hero == null:
+		hero = NationHeroCatalog.get_nation_hero_definition(definition)
 	if hero != null:
-		_detail_description.text += "\n\nStarting hero: %s — press T in battle to take command in third person." % hero.display_name
+		_detail_description.text += "\nHero: %s (%s) · press T in battle." % [hero.display_name, _hero_class_label(hero.hero_class)]
 	_detail_nation_info.visible = true
 	_detail_random_note.visible = false
 	_fill_trait_rows(_detail_strengths, definition.strengths, COLOR_GOOD, 13)
@@ -704,9 +761,108 @@ func _update_status() -> void:
 		return
 	var player_text: String = "Random (fates choose)" if _player_choice == RANDOM_CHOICE else _nation_display_name(_player_choice)
 	var enemy_text: String = "Random (fates choose)" if _enemy_choice == RANDOM_CHOICE else _nation_display_name(_enemy_choice)
-	_status_text = "Your nation: %s   ·   Opponent (AI): %s" % [player_text, enemy_text]
+	var hero_text: String = get_hero_value_text()
+	if hero_text.is_empty():
+		hero_text = "Nation hero"
+	_status_text = "Your nation: %s   ·   Hero: %s   ·   Opponent (AI): %s" % [player_text, hero_text, enemy_text]
 	_status_label.text = _status_text
 
+func _build_hero_picker() -> void:
+	if _hero_picker != null:
+		return
+	var left_column: Node = get_node_or_null(^"PageMargin/Page/Body/LeftColumn")
+	var hero_ids: Array[StringName] = NationHeroCatalog.get_hero_ids()
+	if left_column == null or hero_ids.is_empty():
+		return
+	_hero_picker = PanelContainer.new()
+	_hero_picker.name = "HeroPicker"
+	_hero_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hero_picker.add_theme_stylebox_override("panel", _make_card_style(Color(0.04, 0.06, 0.086, 0.94), Color(0.78, 0.635, 0.353, 0.36), 1, 1, false))
+	left_column.add_child(_hero_picker)
+	var margin: MarginContainer = _make_margin(12, 7, 12, 8)
+	_hero_picker.add_child(margin)
+	var column: VBoxContainer = _make_vbox(5)
+	margin.add_child(column)
+	var header: HBoxContainer = _make_hbox(8)
+	column.add_child(header)
+	header.add_child(_make_label("YOUR HERO", 11, COLOR_BRASS, &"KickerLabel"))
+	_hero_value_label = _make_label("", 12, COLOR_TEXT)
+	_hero_value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hero_value_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	header.add_child(_hero_value_label)
+	_hero_auto_button = Button.new()
+	_hero_auto_button.name = "HeroAutoButton"
+	_hero_auto_button.text = "Nation Default"
+	_hero_auto_button.tooltip_text = "Follow your nation's own hero (auto-updates when you change nation)."
+	_hero_auto_button.focus_mode = Control.FOCUS_ALL
+	_hero_auto_button.custom_minimum_size = Vector2(0, 24)
+	WarsOfZurnaTheme.apply_scaled_font(_hero_auto_button, 10)
+	_hero_auto_button.pressed.connect(press_hero_auto)
+	NationSelectIcons.decorate_auto_button(_hero_auto_button)
+	header.add_child(_hero_auto_button)
+	_hero_normal_style = _make_card_style(Color(0.075, 0.102, 0.136, 1.0), Color(0.78, 0.635, 0.353, 0.32), 1, 1, false)
+	_hero_selected_style = _make_card_style(Color(0.155, 0.19, 0.23, 1.0), Color(0.95, 0.83, 0.55, 0.95), 2, 2, false)
+	var grid := GridContainer.new()
+	grid.name = "HeroGrid"
+	grid.columns = 4
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 5)
+	grid.add_theme_constant_override("v_separation", 5)
+	column.add_child(grid)
+	for hero_id: StringName in hero_ids:
+		var hero: HeroDefinition = NationHeroCatalog.get_hero_definition(hero_id)
+		if hero == null:
+			continue
+		var button := Button.new()
+		var class_label: String = _hero_class_label(hero.hero_class)
+		button.name = "HeroButton_%s" % String(hero_id).trim_prefix("hero.")
+		button.toggle_mode = true
+		button.focus_mode = Control.FOCUS_ALL
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size = Vector2(0, 34)
+		button.text = "%s\n%s" % [hero.display_name, class_label]
+		button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		button.tooltip_text = "%s · %s — HP %d · Attack %d · Move %.1f" % [
+			hero.display_name, class_label, int(hero.max_health), int(hero.attack_damage), hero.move_speed,
+		]
+		WarsOfZurnaTheme.apply_scaled_font(button, 10)
+		NationSelectIcons.decorate_hero_button(button, hero.hero_class)
+		button.pressed.connect(select_player_hero_id.bind(hero_id))
+		grid.add_child(button)
+		_hero_buttons[hero_id] = button
+
+func _refresh_hero_picker() -> void:
+	if _hero_picker == null:
+		return
+	var selected_id: StringName = get_selected_player_hero_id()
+	var explicit: bool = MatchSetupState.has_explicit_player_hero()
+	for hero_key: Variant in _hero_buttons.keys():
+		var hero_id: StringName = hero_key as StringName
+		var button: Button = _hero_buttons[hero_id] as Button
+		var selected: bool = hero_id == selected_id
+		button.set_pressed_no_signal(selected)
+		var style: StyleBoxFlat = _hero_selected_style if selected else _hero_normal_style
+		button.add_theme_stylebox_override("normal", style)
+		for state_name: String in ["hover", "pressed"]:
+			button.add_theme_stylebox_override(state_name, _hero_selected_style)
+		var font_color: Color = COLOR_BRASS_BRIGHT if selected else COLOR_TEXT
+		for color_name: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			button.add_theme_color_override(color_name, font_color)
+	if _hero_auto_button != null:
+		_hero_auto_button.disabled = not explicit
+		_hero_auto_button.add_theme_stylebox_override("normal", _hero_normal_style if explicit else _hero_selected_style)
+		for state_name: String in ["hover", "pressed", "disabled", "focus"]:
+			_hero_auto_button.add_theme_stylebox_override(state_name, _hero_selected_style)
+	if _hero_value_label != null:
+		var selected_hero: HeroDefinition = NationHeroCatalog.get_hero_definition(selected_id)
+		if selected_hero == null:
+			_hero_value_label.text = "Auto — nation hero (rolled with nation)"
+		else:
+			var suffix: String = "" if explicit else " · nation default"
+			_hero_value_label.text = "%s · %s%s" % [selected_hero.display_name, _hero_class_label(selected_hero.hero_class), suffix]
+static func _hero_class_label(hero_class: StringName) -> String:
+	var text: String = String(hero_class).strip_edges()
+	return text.capitalize() if not text.is_empty() else "Hero"
 
 # ---------------------------------------------------------------------------
 # Small UI builders
@@ -772,12 +928,7 @@ func _make_card_style(bg: Color, border: Color, width: int, left_width: int, glo
 
 func _make_trait_row(text: String, color: Color, font_size: int) -> HBoxContainer:
 	var row: HBoxContainer = _make_hbox(6)
-	var dot := ColorRect.new()
-	dot.custom_minimum_size = Vector2(6, 6)
-	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	dot.color = color
-	row.add_child(dot)
+	row.add_child(UiIconHelper.make_icon(NationSelectIcons.trait_glyph_for_color(color), 14))
 	var label: Label = _make_label(text, font_size, COLOR_TEXT)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL

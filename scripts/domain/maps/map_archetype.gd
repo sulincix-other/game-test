@@ -7,6 +7,7 @@ extends RefCounted
 ## selection only need the registry + preview data.
 
 const PREVIEW_KINDS: Array[StringName] = [
+	&"unknown", &"random", &"woodland", &"black_forest", &"pinewood",
 	&"mainland", &"ponds", &"island", &"sea", &"oasis",
 	&"highlands", &"riverlands", &"twin_lakes", &"badlands", &"marshlands",
 ]

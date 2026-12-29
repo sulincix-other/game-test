@@ -276,6 +276,19 @@ static func build_shared_context(world: SkirmishWorld, roster: MatchRoster) -> D
 			if building == null or not is_instance_valid(building) or not building.is_alive() or building.definition == null:
 				continue
 			entity_records.append(_build_building_record(world, player_id, building, passive_cache))
+	# Completed neutral bridges/ditches are public natural features: viewers
+	# still subject them to fog/interest filtering in _build_state_shared.
+	var neutral_buildings: Array = buildings_by_owner.get(0, []) as Array
+	for raw_building: Variant in neutral_buildings:
+		var neutral: BuildingEntity = raw_building as BuildingEntity
+		if (
+			neutral == null or not is_instance_valid(neutral) or not neutral.is_alive()
+			or neutral.definition == null or not neutral.is_constructed()
+			or not neutral.is_natural_feature()
+			or not (neutral.definition.is_bridge or neutral.definition.is_ditch)
+		):
+			continue
+		entity_records.append(_build_building_record(world, 0, neutral, passive_cache))
 	var resource_records: Array[Dictionary] = []
 	var resource_positions: PackedVector3Array = PackedVector3Array()
 	var ordered: bool = true

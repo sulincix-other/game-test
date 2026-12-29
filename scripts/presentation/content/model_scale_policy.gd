@@ -10,16 +10,18 @@ extends RefCounted
 ##
 ## World reference scale: 1 tile = 1.1 m.
 ## - 2.2 m footprints: house/barracks/etc. models 2.3-2.5 m wide (1.05-1.12x).
-## - Human units: ~1.46 m body (0.80x), readable at default RTS zoom.
-## - Heroes: ~1.75 m body (0.96x), clearly ~20% larger than same-size infantry.
+## - Human units: 0.80x root scale (~1.55-1.95 m including headgear/tools),
+##   readable at default RTS zoom.
+## - Heroes: same 0.80x root scale as human units, so hero bodies (~1.78-2.02 m
+##   including helmets/plumes) match normal human silhouette and height.
 ## - Mounted riders ~2.0 m, siege engines ~2.9-3.5 m long.
 ## - Ships 2.7-5.1 m long (1.08-1.16x), larger than the 3.3 m dock/shipyard.
 ## - Fort set (wooden/stone/reinforced/great walls, all gates, watchtower):
 ##   left flush with wall/gate footprints; only watchtower is trimmed to match
 ##   the 2.2 m stone-wall width (2.15 m).
 
-const HERO_SCALE: float = 0.96
 const HUMAN_UNIT_SCALE: float = 0.80
+const HERO_SCALE: float = HUMAN_UNIT_SCALE
 const MOUNTED_UNIT_SCALE: float = 0.84
 const SIEGE_UNIT_SCALE: float = 0.86
 const BEAST_UNIT_SCALE: float = 0.82

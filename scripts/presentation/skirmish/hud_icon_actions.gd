@@ -105,6 +105,16 @@ static func _draw_action(img: Image, key: String) -> void:
 			_poly(img, PackedVector2Array([Vector2(24, 17), Vector2(19, 9), Vector2(25, 6), Vector2(30, 12), Vector2(28, 19)]), YELLOW)
 			_line(img, Vector2(24, 27), Vector2(17, 19), FOREST, 2.0)
 			_line(img, Vector2(24, 24), Vector2(36, 18), GOLD, 2.0)
+		"action.demolish":
+			# Hammer breaking a bridge/ditch plank: steel head, wood handle, split boards.
+			_line(img, Vector2(10, 34), Vector2(30, 14), WOOD, 4.5)
+			_poly(img, PackedVector2Array([
+				Vector2(26, 6), Vector2(42, 12), Vector2(37, 22), Vector2(22, 16),
+			]), STEEL)
+			_rect(img, 6, 38, 16, 4, WOOD)
+			_rect(img, 26, 38, 16, 4, WOOD)
+			_line(img, Vector2(22, 25), Vector2(20, 36), RED, 2.5)
+			_line(img, Vector2(27, 27), Vector2(29, 36), RED, 2.5)
 		"ability.warhorse":
 			# Horse head silhouette with rein and gold mane.
 			_poly(img, PackedVector2Array([Vector2(13, 42), Vector2(16, 24), Vector2(24, 12), Vector2(26, 4), Vector2(32, 8), Vector2(36, 18), Vector2(31, 27), Vector2(25, 27), Vector2(25, 42)]), WOOD)

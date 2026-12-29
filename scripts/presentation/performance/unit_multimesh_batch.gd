@@ -10,9 +10,10 @@ extends RefCounted
 ## material) and each team palette variant gets its own multi-surface mesh
 ## tinted via exact MultiMesh instance colors. Per-frame transforms compose the
 ## model root and the animated pivots, preserving limb poses, movement, death
-## topple, spawn pop and variation scale/yaw. Transforms/colors are stored in a
-## packed float buffer per group and uploaded with one
-## [method RenderingServer.multimesh_set_buffer] call per dirty group.
+## topple, spawn pop and variation scale/yaw. Per-instance transforms/colors
+## are written through [method MultiMesh.set_instance_transform] /
+## [method MultiMesh.set_instance_color] (one engine call per changed instance
+## instead of 12 GDScript packed-buffer writes per instance).
 
 const META_BINDING: StringName = &"unit_multimesh_binding"
 const BATCH_ROOT_NAME: String = "UnitMultiMeshBatchRoot"
@@ -39,7 +40,6 @@ static var _groups_reused: int = 0
 static var _units_registered: int = 0
 static var _units_removed: int = 0
 static var _tick_frame: int = 0
-static var _dirty_groups: Array = []
 
 
 class _Group:
@@ -56,8 +56,6 @@ class _Group:
 	var active_count: int = 0
 	var slot_entries: Array = []
 	var slot_colors: Array[Color] = []
-	var buffer: PackedFloat32Array = PackedFloat32Array()
-	var dirty: bool = false
 
 
 class _Entry:
@@ -298,48 +296,29 @@ static func _ensure_batch_root() -> Node3D:
 	return _batch_root
 
 
-static func _buffer_write_transform(group: _Group, offset: int, xf: Transform3D) -> void:
-	var buf: PackedFloat32Array = group.buffer
-	var b: Basis = xf.basis
-	var o: Vector3 = xf.origin
-	var bx: Vector3 = b.x
-	var by: Vector3 = b.y
-	var bz: Vector3 = b.z
-	buf[offset] = bx.x
-	buf[offset + 1] = by.x
-	buf[offset + 2] = bz.x
-	buf[offset + 3] = o.x
-	buf[offset + 4] = bx.y
-	buf[offset + 5] = by.y
-	buf[offset + 6] = bz.y
-	buf[offset + 7] = o.y
-	buf[offset + 8] = bx.z
-	buf[offset + 9] = by.z
-	buf[offset + 10] = bz.z
-	buf[offset + 11] = o.z
-
-
-static func _buffer_write_color(group: _Group, offset: int, color: Color) -> void:
-	var buf: PackedFloat32Array = group.buffer
-	buf[offset + 12] = color.r
-	buf[offset + 13] = color.g
-	buf[offset + 14] = color.b
-	buf[offset + 15] = color.a
-
-
 static func _group_resize(group: _Group, needed: int) -> void:
 	var grown: int = maxi(CAPACITY_CHUNK, group.capacity * 2)
 	var new_capacity: int = maxi(grown, needed)
 	if group.capacity == 0:
 		new_capacity = maxi(CAPACITY_CHUNK, ((needed + CAPACITY_CHUNK - 1) / CAPACITY_CHUNK) * CAPACITY_CHUNK)
+	# Resizing a MultiMesh resets its instance data, so snapshot live slots.
+	var mm: MultiMesh = group.multimesh
+	var old_count: int = mm.instance_count
+	var old_transforms: Array[Transform3D] = []
+	var old_colors: Array[Color] = []
+	old_transforms.resize(old_count)
+	old_colors.resize(old_count)
+	for slot_index: int in range(old_count):
+		old_transforms[slot_index] = mm.get_instance_transform(slot_index)
+		old_colors[slot_index] = mm.get_instance_color(slot_index)
 	group.capacity = new_capacity
 	group.slot_entries.resize(new_capacity)
 	group.slot_colors.resize(new_capacity)
-	group.buffer.resize(new_capacity * STRIDE)
-	group.multimesh.instance_count = new_capacity
-	group.multimesh.visible_instance_count = group.active_count
-	_mark_dirty(group)
-	RenderingServer.multimesh_set_buffer(group.rid, group.buffer)
+	mm.instance_count = new_capacity
+	for slot_index: int in range(old_count):
+		mm.set_instance_transform(slot_index, old_transforms[slot_index])
+		mm.set_instance_color(slot_index, old_colors[slot_index])
+	mm.visible_instance_count = group.active_count
 
 
 static func _group_add_entry(group: _Group, entry: _Entry) -> void:
@@ -351,10 +330,10 @@ static func _group_add_entry(group: _Group, entry: _Entry) -> void:
 	entry.offset = slot * STRIDE
 	group.slot_entries[slot] = entry
 	group.slot_colors[slot] = Color.WHITE
-	_buffer_write_transform(group, entry.offset, ZERO_TRANSFORM)
-	_buffer_write_color(group, entry.offset, Color.WHITE)
-	_mark_dirty(group)
-	group.multimesh.visible_instance_count = group.active_count
+	var mm: MultiMesh = group.multimesh
+	mm.set_instance_transform(slot, ZERO_TRANSFORM)
+	mm.set_instance_color(slot, Color.WHITE)
+	mm.visible_instance_count = group.active_count
 	if group.mmi != null and is_instance_valid(group.mmi):
 		group.mmi.visible = true
 
@@ -365,6 +344,7 @@ static func _group_remove_entry(entry: _Entry) -> void:
 	if group == null or slot < 0 or slot >= group.active_count:
 		return
 	var last_slot: int = group.active_count - 1
+	var mm: MultiMesh = group.multimesh
 	if slot != last_slot:
 		var moved: _Entry = group.slot_entries[last_slot] as _Entry
 		if moved != null:
@@ -372,16 +352,12 @@ static func _group_remove_entry(entry: _Entry) -> void:
 			moved.offset = slot * STRIDE
 		group.slot_entries[slot] = moved
 		group.slot_colors[slot] = group.slot_colors[last_slot]
-		var buf: PackedFloat32Array = group.buffer
-		var dst: int = slot * STRIDE
-		var src: int = last_slot * STRIDE
-		for index: int in range(STRIDE):
-			buf[dst + index] = buf[src + index]
-		_mark_dirty(group)
+		mm.set_instance_transform(slot, mm.get_instance_transform(last_slot))
+		mm.set_instance_color(slot, mm.get_instance_color(last_slot))
 	group.slot_entries[last_slot] = null
 	group.active_count -= 1
-	if group.multimesh != null and is_instance_valid(group.multimesh):
-		group.multimesh.visible_instance_count = group.active_count
+	if mm != null:
+		mm.visible_instance_count = group.active_count
 	if group.active_count == 0 and group.mmi != null and is_instance_valid(group.mmi):
 		group.mmi.visible = false
 	entry.slot = -1
@@ -421,51 +397,12 @@ static func _tick() -> void:
 				continue
 			domain.last_inst = inst
 			domain.has_last = true
-			var bx: Vector3 = inst.basis.x
-			var by: Vector3 = inst.basis.y
-			var bz: Vector3 = inst.basis.z
-			var origin: Vector3 = inst.origin
 			for entry: _Entry in domain.entries:
 				var group: _Group = entry.group
 				var slot: int = entry.slot
 				if group == null or slot < 0 or slot >= group.active_count:
 					continue
-				var buf: PackedFloat32Array = group.buffer
-				var offset: int = entry.offset
-				buf[offset] = bx.x
-				buf[offset + 1] = by.x
-				buf[offset + 2] = bz.x
-				buf[offset + 3] = origin.x
-				buf[offset + 4] = bx.y
-				buf[offset + 5] = by.y
-				buf[offset + 6] = bz.y
-				buf[offset + 7] = origin.y
-				buf[offset + 8] = bx.z
-				buf[offset + 9] = by.z
-				buf[offset + 10] = bz.z
-				buf[offset + 11] = origin.z
-				if not group.dirty:
-					group.dirty = true
-					_dirty_groups.append(group)
-	_flush_dirty_groups()
-
-
-static func _mark_dirty(group: _Group) -> void:
-	if group == null or group.dirty:
-		return
-	group.dirty = true
-	_dirty_groups.append(group)
-
-
-static func _flush_dirty_groups() -> void:
-	if _dirty_groups.is_empty():
-		return
-	for raw_group: Variant in _dirty_groups:
-		var group: _Group = raw_group as _Group
-		if group != null and group.dirty:
-			group.dirty = false
-			RenderingServer.multimesh_set_buffer(group.rid, group.buffer)
-	_dirty_groups.clear()
+				group.multimesh.set_instance_transform(slot, inst)
 
 
 static func _write_binding_hidden(binding: _Binding) -> void:
@@ -478,13 +415,8 @@ static func _write_binding_hidden(binding: _Binding) -> void:
 			var slot: int = entry.slot
 			if group == null or slot < 0 or slot >= group.active_count:
 				continue
-			var buf: PackedFloat32Array = group.buffer
-			var offset: int = entry.offset
-			for index: int in range(12):
-				buf[offset + index] = 0.0
-			_mark_dirty(group)
+			group.multimesh.set_instance_transform(slot, ZERO_TRANSFORM)
 	binding.hidden_written = true
-	_flush_dirty_groups()
 
 
 static func _unregister_binding(binding: _Binding) -> void:
@@ -510,8 +442,7 @@ static func _sync_binding_colors(binding: _Binding) -> void:
 		if group.slot_colors[entry.slot] == factor:
 			continue
 		group.slot_colors[entry.slot] = factor
-		_buffer_write_color(group, entry.offset, factor)
-		_mark_dirty(group)
+		group.multimesh.set_instance_color(entry.slot, factor)
 
 
 static func _team_color_factor(group: _Group, binding: _Binding) -> Color:
@@ -625,7 +556,6 @@ static func clear_all() -> void:
 		if group != null and group.mmi != null and is_instance_valid(group.mmi):
 			group.mmi.queue_free()
 	_groups.clear()
-	_dirty_groups.clear()
 	_material_cache.clear()
 	_combined_mesh_cache.clear()
 	if _batch_root != null and is_instance_valid(_batch_root):

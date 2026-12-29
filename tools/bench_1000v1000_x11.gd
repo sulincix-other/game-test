@@ -19,6 +19,7 @@ extends SceneTree
 ##                               out at 60 m; 0 keeps bench_500v500 framing)
 ##   BENCH_CPU_PROBES=1          run synchronous CPU probes after the run
 ##   BENCH_PROBE_ITERS=<int>     probe iteration count (default 20)
+##   BENCH_FRAME_BREAKDOWN=1     add per-frame process-phase vs render/swap probes
 ##
 ## Boots scenes/match/skirmish_match.tscn on the normal authored TestValley duel
 ## map, spawns two mirrored armies around the map centre via world._spawn_unit
@@ -62,6 +63,23 @@ var _probes: PackedStringArray = PackedStringArray()
 var _units_per_side: int = DEFAULT_UNITS_PER_SIDE
 var _cols_override: int = 0
 var _probe_iters: int = DEFAULT_PROBE_ITERS
+var _frame_breakdown: bool = false
+var _process_start_usec: int = 0
+var _process_end_usec: int = 0
+
+
+## Records Time.get_ticks_usec() into the benchmark script's shared timestamp
+## fields. Added twice with min/max process priority to bracket the engine's
+## whole _process phase (first callback start -> last callback end).
+class _ProcessMarker:
+	extends Node
+	var target: Object = null
+	var field: StringName = &""
+	var active: bool = false
+
+	func _process(_delta: float) -> void:
+		if active and target != null:
+			target.set(field, Time.get_ticks_usec())
 
 
 func _initialize() -> void:
@@ -101,6 +119,7 @@ func _read_env() -> void:
 	var iters_text: String = OS.get_environment("BENCH_PROBE_ITERS").strip_edges()
 	if iters_text.is_valid_int():
 		_probe_iters = maxi(int(iters_text), 1)
+	_frame_breakdown = OS.get_environment("BENCH_FRAME_BREAKDOWN").strip_edges() == "1"
 
 
 func _run() -> void:
@@ -164,6 +183,21 @@ func _run() -> void:
 
 	var viewport_rid: RID = root.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(viewport_rid, true)
+	var marker_start: _ProcessMarker = null
+	var marker_end: _ProcessMarker = null
+	if _frame_breakdown:
+		marker_start = _ProcessMarker.new()
+		marker_start.name = "BenchProcessStartMarker"
+		marker_start.target = self
+		marker_start.field = &"_process_start_usec"
+		marker_start.process_priority = -32768
+		root.add_child(marker_start)
+		marker_end = _ProcessMarker.new()
+		marker_end.name = "BenchProcessEndMarker"
+		marker_end.target = self
+		marker_end.field = &"_process_end_usec"
+		marker_end.process_priority = 32767
+		root.add_child(marker_end)
 	var env_line: String = _environment_line(match_scene)
 	print("X11_BENCH_START label=%s %s frames=%d warmup=%d probes=%s" % [
 		_label, env_line, _frames, _warmup, ",".join(_probes)
@@ -191,14 +225,26 @@ func _run() -> void:
 	var draw_calls: Array[float] = []
 	var primitives: Array[float] = []
 	var objects: Array[float] = []
+	var process_span_ms: Array[float] = []
+	var render_wait_ms: Array[float] = []
+	var pre_frame_ms: Array[float] = []
+	if marker_start != null:
+		marker_start.active = true
+	if marker_end != null:
+		marker_end.active = true
 	var start_usec: int = Time.get_ticks_usec()
 	for _index: int in range(_frames):
 		start_usec = Time.get_ticks_usec()
 		var advance_start: int = start_usec
 		world.call("advance", BenchLib.TICK_DELTA)
 		advance_ms.append(float(Time.get_ticks_usec() - advance_start) / 1000.0)
+		var after_advance_usec: int = Time.get_ticks_usec()
 		await RenderingServer.frame_post_draw
 		var now_usec: int = Time.get_ticks_usec()
+		if marker_start != null and marker_end != null and _process_end_usec > _process_start_usec:
+			pre_frame_ms.append(float(_process_start_usec - after_advance_usec) / 1000.0)
+			process_span_ms.append(float(_process_end_usec - _process_start_usec) / 1000.0)
+			render_wait_ms.append(float(now_usec - _process_end_usec) / 1000.0)
 		frame_ms.append(float(now_usec - start_usec) / 1000.0)
 		process_ms.append(float(Performance.get_monitor(Performance.TIME_PROCESS)) * 1000.0)
 		var rcpu: float = RenderingServer.viewport_get_measured_render_time_cpu(viewport_rid)
@@ -215,10 +261,13 @@ func _run() -> void:
 	var sim_info: Dictionary = _sim_fingerprint(world, active)
 	if OS.get_environment("BENCH_CPU_PROBES").strip_edges() == "1":
 		_run_cpu_probes(match_scene, world, active)
+	var node_profile_requested: bool = OS.get_environment("BENCH_NODE_PROFILE").strip_edges() == "1"
 	var fps_samples: Array[float] = []
 	for value: float in frame_ms:
 		fps_samples.append(1000.0 / maxf(value, 0.0001))
 	var frame_summary: Dictionary = BenchLib.summarize(frame_ms)
+	if node_profile_requested:
+		_run_node_process_profile(match_scene, float(frame_summary["avg_ms"]) / 1000.0)
 	var fps_summary: Dictionary = BenchLib.summarize(fps_samples)
 	var advance_summary: Dictionary = BenchLib.summarize(advance_ms)
 	print("X11_BENCH_FRAME avg_ms=%.3f p50_ms=%.3f p95_ms=%.3f min_ms=%.3f max_ms=%.3f avg_fps=%.3f p50_fps=%.3f p95_fps=%.3f low_fps=%.3f" % [
@@ -245,6 +294,18 @@ func _run() -> void:
 		float(BenchLib.summarize(objects)["avg_ms"]),
 		float(BenchLib.summarize(objects)["max_ms"]),
 	])
+	if not process_span_ms.is_empty():
+		var ps_summary: Dictionary = BenchLib.summarize(process_span_ms)
+		var rw_summary: Dictionary = BenchLib.summarize(render_wait_ms)
+		var pf_summary: Dictionary = BenchLib.summarize(pre_frame_ms)
+		print("X11_BENCH_BREAKDOWN process_span_avg_ms=%.3f process_span_p50_ms=%.3f process_span_p95_ms=%.3f render_wait_avg_ms=%.3f render_wait_p50_ms=%.3f render_wait_p95_ms=%.3f pre_frame_avg_ms=%.3f" % [
+			float(ps_summary["avg_ms"]), float(ps_summary["p50_ms"]), float(ps_summary["p95_ms"]),
+			float(rw_summary["avg_ms"]), float(rw_summary["p50_ms"]), float(rw_summary["p95_ms"]),
+			float(pf_summary["avg_ms"]),
+		])
+	if marker_start != null:
+		marker_start.active = false
+		marker_end.active = false
 	print("X11_BENCH_END_STATS %s" % _format_dict(end_stats))
 	print("X11_BENCH_BATCH %s" % _format_dict(_unit_batch_stats()))
 	print("X11_BENCH_SIM %s" % _format_dict(sim_info))
@@ -585,6 +646,40 @@ func _apply_probes(match_scene: Node, world: Node) -> void:
 				var field: Node = match_scene.find_child("ContactShadowField", true, false)
 				if field is Node3D:
 					(field as Node3D).visible = false
+			"no_unit_mm", "no_units_render":
+				var mm_root: Node = root.get_node_or_null("UnitMultiMeshBatchRoot") as Node
+				if mm_root is Node3D:
+					(mm_root as Node3D).visible = false
+			"no_cull_process":
+				var culler_proc: Node = match_scene.call("get_visibility_culler") as Node if match_scene.has_method("get_visibility_culler") else null
+				if culler_proc != null:
+					culler_proc.set_process(false)
+			"no_fog_process":
+				for script_key: String in ["fog_of_war_controller", "fog_visibility_presenter"]:
+					for node_proc: Node in match_scene.find_children("*", "", true, false):
+						var script_res: Script = node_proc.get_script() as Script
+						if script_res != null and script_res.resource_path.get_file().get_basename() == script_key:
+							node_proc.set_process(false)
+			"no_minimap_process":
+				var minimap_proc: Node = match_scene.call("get_minimap") as Node if match_scene.has_method("get_minimap") else null
+				if minimap_proc != null:
+					minimap_proc.set_process(false)
+			"no_hud_process_all":
+				for node_proc2: Node in match_scene.find_children("*", "", true, false):
+					var script_res2: Script = node_proc2.get_script() as Script
+					if script_res2 == null:
+						continue
+					var base2: String = script_res2.resource_path.get_file().get_basename()
+					if base2 in [
+						"skirmish_hud", "world_health_bar_layer", "skirmish_minimap",
+						"behind_building_marker_layer", "territory_site_visual_layer",
+						"visibility_culling_controller", "skirmish_animation_controller",
+						"battlefield_vfx_controller", "contact_shadow_field",
+						"match_ambient_fx_controller", "building_damage_visual",
+						"skirmish_match", "rts_camera_controller", "skirmish_cursor_controller",
+						"fog_of_war_controller", "fog_visibility_presenter",
+					]:
+						node_proc2.set_process(false)
 			"no_units":
 				for player_id: int in _read_active_players(world):
 					for raw_unit: Variant in world.call("get_units", player_id) as Array:
@@ -656,6 +751,8 @@ func _run_cpu_probes(match_scene: Node, world: Node, active: Array[int]) -> void
 	_time_callable("world_advance", iters, func() -> void:
 		world.call("advance", BenchLib.TICK_DELTA)
 	)
+	if OS.get_environment("BENCH_WORLD_PROBES").strip_edges() == "1":
+		_run_world_phase_probes(world, heavy)
 	_time_callable("physics_tick", iters, func() -> void:
 		world.call("_physics_process", BenchLib.TICK_DELTA)
 	)
@@ -704,6 +801,54 @@ func _run_cpu_probes(match_scene: Node, world: Node, active: Array[int]) -> void
 		_time_callable("animation_advance", iters, func() -> void:
 			anim.call("advance", BenchLib.TICK_DELTA)
 		)
+		if anim.has_method("get_tracked_ids") and anim.has_method("get_animator_for"):
+			var tracked_ids: Array = anim.call("get_tracked_ids") as Array
+			var animators: Array = []
+			for raw_id: Variant in tracked_ids:
+				var tracked_animator: Variant = anim.call("get_animator_for", int(raw_id))
+				if tracked_animator != null and tracked_animator is ProceduralAnimator:
+					animators.append(tracked_animator)
+			_time_callable("animation_animators_only", heavy, func() -> void:
+				for raw_animator: Variant in animators:
+					(raw_animator as ProceduralAnimator).advance(BenchLib.TICK_DELTA)
+			)
+			_time_callable("animation_advance_plus_multimesh", heavy, func() -> void:
+				anim.call("advance", BenchLib.TICK_DELTA)
+				if UnitMultiMeshBatch.enabled:
+					UnitMultiMeshBatch.tick_now()
+			)
+			_print_animation_mode_census(animators)
+			var idle_fast: Array = []
+			var idle_blend: Array = []
+			var move_list: Array = []
+			var attack_list: Array = []
+			for raw_animator2: Variant in animators:
+				var aa: ProceduralAnimator = raw_animator2 as ProceduralAnimator
+				if aa._mode == ProceduralAnimator.Mode.ATTACK:
+					attack_list.append(aa)
+				elif aa._mode == ProceduralAnimator.Mode.MOVE:
+					move_list.append(aa)
+				elif aa._blender._pending or aa._blender._active or not aa._idle_cache_valid:
+					idle_blend.append(aa)
+				else:
+					idle_fast.append(aa)
+			_time_callable("anim_idle_fast", heavy, func() -> void:
+				for raw_a: Variant in idle_fast:
+					(raw_a as ProceduralAnimator).advance(BenchLib.TICK_DELTA)
+			)
+			_time_callable("anim_idle_blend", heavy, func() -> void:
+				for raw_a: Variant in idle_blend:
+					(raw_a as ProceduralAnimator).advance(BenchLib.TICK_DELTA)
+			)
+			_time_callable("anim_move", heavy, func() -> void:
+				for raw_a: Variant in move_list:
+					(raw_a as ProceduralAnimator).advance(BenchLib.TICK_DELTA)
+			)
+			_time_callable("anim_attack", heavy, func() -> void:
+				for raw_a: Variant in attack_list:
+					(raw_a as ProceduralAnimator).advance(BenchLib.TICK_DELTA)
+			)
+			print("X11_BENCH_ANIM_GROUPS idle_fast=%d idle_blend=%d move=%d attack=%d" % [idle_fast.size(), idle_blend.size(), move_list.size(), attack_list.size()])
 	if anim != null and anim.has_method("refresh_from_world"):
 		_time_callable("animation_refresh", 4, func() -> void:
 			anim.call("refresh_from_world")
@@ -793,6 +938,208 @@ func _run_cpu_probes(match_scene: Node, world: Node, active: Array[int]) -> void
 				env_node.call("_process", 0.6)
 			)
 			break
+
+
+func _run_world_phase_probes(world: Node, iterations: int) -> void:
+	var ai_controllers: Dictionary = world.get("_ai_controllers") as Dictionary if world.get("_ai_controllers") != null else {}
+	print("X11_BENCH_WORLD_STATE ai_controllers=%d units=%d resource_nodes=%d" % [
+		ai_controllers.size(),
+		(world.call("get_units", 1) as Array).size() + (world.call("get_units", 2) as Array).size(),
+		(world.call("get_resource_nodes") as Array).size(),
+	])
+	_time_callable("world_tick_units", iterations, func() -> void:
+		world.call("_tick_units", BenchLib.TICK_DELTA)
+	)
+	_time_callable("world_tick_resource_nodes", iterations, func() -> void:
+		world.call("_tick_resource_nodes", BenchLib.TICK_DELTA)
+	)
+	_time_callable("world_visibility_cadence", iterations, func() -> void:
+		var vis: Variant = world.get("_visibility")
+		if vis != null and (vis as Object).has_method("tick_cadence"):
+			(vis as Object).call("tick_cadence")
+	)
+	for phase_method: String in [
+		"_tick_research", "_tick_age_advance", "_tick_production", "_tick_upgrades",
+		"_tick_gates", "_tick_income", "_tick_fields", "_tick_garrison_alarm",
+		"_tick_combat_morale", "_tick_towers", "_tick_healing",
+	]:
+		_time_callable("world%s" % phase_method, iterations, func() -> void:
+			world.call(phase_method, BenchLib.TICK_DELTA)
+		)
+	var territory: Variant = world.get("_territory_service")
+	if territory != null and territory is Object and (territory as Object).has_method("tick"):
+		_time_callable("world_territory_tick", iterations, func() -> void:
+			(territory as Object).call("tick", BenchLib.TICK_DELTA)
+		)
+	for service_key: String in ["_hero_ranged_service", "_hero_skill_service", "_hero_rpg_service", "_conversion_service"]:
+		var svc: Variant = world.get(service_key)
+		if svc != null and svc is Object and (svc as Object).has_method("tick"):
+			_time_callable("world%s_tick" % service_key, iterations, func() -> void:
+				(svc as Object).call("tick", BenchLib.TICK_DELTA)
+			)
+		elif svc != null and svc is Object and (svc as Object).has_method("advance"):
+			_time_callable("world%s_advance" % service_key, iterations, func() -> void:
+				(svc as Object).call("advance", BenchLib.TICK_DELTA)
+			)
+	if not ai_controllers.is_empty():
+		var ai_probe_iters: int = maxi(iterations, 30)
+		_time_callable("world_ai_advance", ai_probe_iters, func() -> void:
+			for raw_ai: Variant in ai_controllers.values():
+				if raw_ai != null and (raw_ai as Object).has_method("advance"):
+					(raw_ai as Object).call("advance", BenchLib.TICK_DELTA)
+		)
+
+
+func _print_animation_mode_census(animators: Array) -> void:
+	var modes: Dictionary = {}
+	var aim_l: int = 0
+	var aim_r: int = 0
+	var limbs_total: int = 0
+	var gait_active: int = 0
+	var idle_cache_valid: int = 0
+	var idle_fast_hit: int = 0
+	var blender_active: int = 0
+	var blender_pending: int = 0
+	var idle_cache_invalid: int = 0
+	var idle_hit_timer: int = 0
+	var idle_pop_timer: int = 0
+	var idle_scale_mismatch: int = 0
+	var blender_elapsed_sum: float = 0.0
+	var blender_duration_sum: float = 0.0
+	var idle_reason: Dictionary = {}
+	var weapon_kinds: Dictionary = {}
+	for raw_animator: Variant in animators:
+		var a: ProceduralAnimator = raw_animator as ProceduralAnimator
+		var mode_name: String = String(a.get_mode_name())
+		modes[mode_name] = int(modes.get(mode_name, 0)) + 1
+		if a._mode == ProceduralAnimator.Mode.IDLE:
+			if a._idle_cache_valid:
+				idle_cache_valid += 1
+			else:
+				idle_cache_invalid += 1
+			if a._blender._pending:
+				blender_pending += 1
+			if a._blender._active:
+				blender_active += 1
+			if a._hit_timer > 0.0:
+				idle_hit_timer += 1
+			if a._pop_timer > 0.0:
+				idle_pop_timer += 1
+			if a._visual_root != null and a._visual_root.scale != a._root_base_scale:
+				idle_scale_mismatch += 1
+			var why: String = ""
+			if not a._idle_cache_valid:
+				why = "cache_invalid"
+			elif a._blender._pending or a._blender._active:
+				why = "blender"
+			elif a._attack_timer > 0.0 or a._hit_timer > 0.0 or a._pop_timer > 0.0:
+				why = "timer"
+			elif a._gait != null and not (a._gait.speed == 0.0 and a._gait._window_time == 0.0):
+				why = "gait"
+			elif a._visual_root == null or a._visual_root.scale != a._root_base_scale:
+				why = "scale"
+			elif a._has_facing_target or a._facing_offset_y != 0.0 or a._applied_facing_offset_y != 0.0:
+				why = "facing"
+			if why == "":
+				idle_fast_hit += 1
+			else:
+				idle_reason[why] = int(idle_reason.get(why, 0)) + 1
+			if a._blender._active:
+				blender_elapsed_sum += a._blender._elapsed
+				blender_duration_sum += a._blender._duration
+		if a._weapon_aim_l_requested:
+			aim_l += 1
+		if a._weapon_aim_r_requested:
+			aim_r += 1
+		limbs_total += a._limb_list.size()
+		if a._gait != null and (a._gait.speed > 0.0 or a._gait._window_time > 0.0):
+			gait_active += 1
+		var wk: String = String(a._weapon_kind)
+		weapon_kinds[wk] = int(weapon_kinds.get(wk, 0)) + 1
+	var parts: PackedStringArray = PackedStringArray()
+	var mode_keys: Array = modes.keys()
+	mode_keys.sort()
+	for key: Variant in mode_keys:
+		parts.append("%s=%d" % [str(key), int(modes[key])])
+	var wk_parts: PackedStringArray = PackedStringArray()
+	var wk_keys: Array = weapon_kinds.keys()
+	wk_keys.sort()
+	for key: Variant in wk_keys:
+		wk_parts.append("%s=%d" % [str(key), int(weapon_kinds[key])])
+	var reason_parts: PackedStringArray = PackedStringArray()
+	var reason_keys: Array = idle_reason.keys()
+	reason_keys.sort()
+	for key: Variant in reason_keys:
+		reason_parts.append("%s=%d" % [str(key), int(idle_reason[key])])
+	print("X11_BENCH_ANIM_CENSUS animators=%d modes=%s aim_l=%d aim_r=%d limbs_avg=%.2f gait_active=%d idle_cache_valid=%d idle_fast_hit=%d idle_cache_invalid=%d blender_pending=%d blender_active=%d hit_timer=%d pop_timer=%d scale_mismatch=%d idle_miss=%s weapons=%s" % [
+		animators.size(), ",".join(parts), aim_l, aim_r,
+		float(limbs_total) / maxf(float(animators.size()), 1.0), gait_active,
+		idle_cache_valid, idle_fast_hit, idle_cache_invalid, blender_pending,
+		blender_active, idle_hit_timer, idle_pop_timer, idle_scale_mismatch,
+		",".join(reason_parts), ",".join(wk_parts)
+	])
+	if blender_active > 0:
+		print("X11_BENCH_ANIM_BLENDER active=%d avg_elapsed=%.3f avg_duration=%.3f" % [
+			blender_active, blender_elapsed_sum / float(blender_active),
+			blender_duration_sum / float(blender_active)
+		])
+	var attack_keys: Dictionary = {}
+	var attack_total: int = 0
+	var move_keys: Dictionary = {}
+	var move_total: int = 0
+	for raw_animator3: Variant in animators:
+		var ac: ProceduralAnimator = raw_animator3 as ProceduralAnimator
+		if ac._mode == ProceduralAnimator.Mode.ATTACK:
+			attack_total += 1
+			var p: float = fmod(ac._mode_time, ProceduralAnimator.ATTACK_CYCLE) / ProceduralAnimator.ATTACK_CYCLE
+			attack_keys["%s|%s|%s|%.4f" % [String(ac._weapon_kind), String(ac._offhand_kind), str(ac._limb_list.size()), p]] = true
+		elif ac._mode == ProceduralAnimator.Mode.MOVE:
+			move_total += 1
+			move_keys["%s|%s|%.3f|%.2f" % [String(ac._weapon_kind), String(ac._offhand_kind), snappedf(ac._stride_phase, 0.001), snappedf(ac._gait.speed_ratio if ac._gait != null else 0.0, 0.01)]] = true
+	print("X11_BENCH_ANIM_CACHE attack_total=%d attack_unique=%d move_total=%d move_unique=%d" % [
+		attack_total, attack_keys.size(), move_total, move_keys.size()
+	])
+
+
+## Diagnostic: times each scripted node's per-frame `_process(delta)` with the
+## measured average frame delta (so cadence-gated work fires like the real
+## frames did) and prints a sorted breakdown. Runs after the measurements.
+func _run_node_process_profile(match_scene: Node, delta: float) -> void:
+	var nodes: Array[Node] = []
+	_collect_processing_nodes(match_scene, nodes)
+	for child: Node in root.get_children():
+		if child.is_processing() and not nodes.has(child):
+			nodes.append(child)
+	var rows: Array = []
+	var total: float = 0.0
+	for node: Node in nodes:
+		var script: Script = node.get_script() as Script
+		if script == null or not node.has_method("_process"):
+			continue
+		var start: int = Time.get_ticks_usec()
+		node.call("_process", delta)
+		var elapsed_ms: float = float(Time.get_ticks_usec() - start) / 1000.0
+		total += elapsed_ms
+		rows.append({
+			"name": str(node.name),
+			"script": script.resource_path.get_file(),
+			"avg_ms": elapsed_ms,
+		})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["avg_ms"]) > float(b["avg_ms"])
+	)
+	print("X11_BENCH_NODE_PROFILE delta=%.4f nodes=%d total_avg_ms=%.3f" % [delta, rows.size(), total])
+	for row: Dictionary in rows:
+		print("X11_BENCH_NODE_PROCESS %s (%s) avg_ms=%.4f" % [
+			String(row["name"]), String(row["script"]), float(row["avg_ms"])
+		])
+
+
+func _collect_processing_nodes(node: Node, out: Array[Node]) -> void:
+	if node.is_processing():
+		out.append(node)
+	for child: Node in node.get_children():
+		_collect_processing_nodes(child, out)
 
 
 func _time_callable(label: String, iterations: int, action: Callable) -> void:

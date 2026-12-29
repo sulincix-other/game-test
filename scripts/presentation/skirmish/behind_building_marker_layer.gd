@@ -15,10 +15,13 @@ extends CanvasLayer
 ## auto-process enabled `_process` throttles passes.
 
 const MARKER_MATH: Script = preload("res://scripts/presentation/skirmish/behind_building_marker_math.gd")
+## Visibility is queried live per entity, so visibility_updated only wakes the
+## redraw cadence and never invalidates the cached entity roster.
 const WORLD_SIGNALS: Array[StringName] = [
-	&"entity_spawned", &"entity_removed", &"visibility_updated",
+	&"entity_spawned", &"entity_removed",
 	&"building_completed", &"building_upgraded",
 ]
+const VISIBILITY_SIGNAL: StringName = &"visibility_updated"
 const LAYER_INDEX: int = 7
 const REFRESH_INTERVAL: float = 0.05
 const ENTITY_CACHE_INTERVAL: float = 0.1
@@ -143,6 +146,7 @@ func configure(
 	_player_id = player_id
 	if _world != null:
 		_hub.connect_many(_world, WORLD_SIGNALS, Callable(self, "_on_world_entities_changed"))
+		_hub.connect_many(_world, [VISIBILITY_SIGNAL] as Array[StringName], Callable(self, "_on_world_visibility_changed"))
 	clear_all()
 	_sync_process_state()
 	if _canvas != null:
@@ -152,6 +156,11 @@ func configure(
 func _on_world_entities_changed(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
 	_entity_cache_dirty = true
 	_occluder_dirty = true
+	_redraw_elapsed = REDRAW_INTERVAL
+
+
+func _on_world_visibility_changed(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
+	# Entity visibility is queried live per pass; just allow a prompt redraw.
 	_redraw_elapsed = REDRAW_INTERVAL
 
 
@@ -367,17 +376,32 @@ func _refresh_entity_cache(step: float) -> void:
 		_occluder_dirty = true
 		return
 	var raw: Variant = _world.call("get_selectables")
+	var ascending: bool = true
+	var previous_id: int = -2147483648
 	if raw is Array:
 		for item: Variant in raw as Array:
 			if item is Node3D and is_instance_valid(item as Node3D):
 				var node: Node3D = item as Node3D
 				_entity_cache.append(node)
 				var key: int = node.get_instance_id()
-				_entity_ids[key] = _entity_id(node)
-				_entity_kinds[key] = _entity_kind(node)
-	_entity_cache.sort_custom(func(a: Node3D, b: Node3D) -> bool:
-		return int(_entity_ids.get(a.get_instance_id(), 0)) < int(_entity_ids.get(b.get_instance_id(), 0))
-	)
+				if node is SkirmishUnitEntity:
+					var unit: SkirmishUnitEntity = node as SkirmishUnitEntity
+					_entity_ids[key] = unit.entity_id
+					_entity_kinds[key] = &"unit"
+					if unit.entity_id < previous_id:
+						ascending = false
+					previous_id = unit.entity_id
+				else:
+					var item_id: int = _entity_id(node)
+					_entity_ids[key] = item_id
+					_entity_kinds[key] = _entity_kind(node)
+					if item_id < previous_id:
+						ascending = false
+					previous_id = item_id
+	if not ascending:
+		_entity_cache.sort_custom(func(a: Node3D, b: Node3D) -> bool:
+			return int(_entity_ids.get(a.get_instance_id(), 0)) < int(_entity_ids.get(b.get_instance_id(), 0))
+		)
 	_occluder_dirty = true
 
 
@@ -404,37 +428,153 @@ func _refresh_occluders(step: float) -> void:
 		var position: Vector3 = _entity_position(entity)
 		var half_extents: Vector2 = _building_half_extents(entity)
 		var base_y: float = position.y - BUILDING_BASE_INSET
+		var yaw: float = _call_float(entity, &"get_yaw", 0.0)
+		var top_y: float = _building_top_y(entity, entity_id, position, base_y)
 		_occluders.append({
 			"center": position,
 			"half": half_extents,
-			"yaw": _call_float(entity, &"get_yaw", 0.0),
+			"yaw": yaw,
 			"base_y": base_y,
-			"top_y": _building_top_y(entity, entity_id, position, base_y),
+			"top_y": top_y,
+			"corners": _occluder_corners(position, half_extents, yaw, base_y, top_y),
 		})
+
+
+const SCREEN_FILTER_MARGIN: float = 48.0
+
+
+## World-space corners of a building's occlusion prism (footprint OBB extruded
+## from base_y to top_y) so the per-frame pass can prefilter occluders in screen
+## space without re-deriving the box each unit.
+func _occluder_corners(
+	center: Vector3, half_extents: Vector2, yaw: float, base_y: float, top_y: float
+) -> PackedVector3Array:
+	var corners := PackedVector3Array()
+	var angle: float = yaw if is_finite(yaw) else 0.0
+	var c: float = cos(angle)
+	var s: float = sin(angle)
+	var hx: float = absf(half_extents.x)
+	var hz: float = absf(half_extents.y)
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			var lx: float = sx * hx
+			var lz: float = sz * hz
+			var wx: float = center.x + lx * c + lz * s
+			var wz: float = center.z - lx * s + lz * c
+			corners.append(Vector3(wx, base_y, wz))
+			corners.append(Vector3(wx, top_y, wz))
+	return corners
+
+
+## Conservative screen-space AABB of one occluder prism: [active, unbounded,
+## rect]. Returns active=false when the prism projects fully outside the view
+## (it cannot occlude any on-screen unit then), and unbounded=true when any
+## corner is behind the camera plane (fall back to exact per-unit tests).
+func _occluder_screen_filter(occluder: Dictionary, camera: Camera3D) -> Array:
+	var corners: PackedVector3Array = occluder.get("corners", PackedVector3Array()) as PackedVector3Array
+	if corners.is_empty():
+		return [true, true, Rect2()]
+	var min_x: float = INF
+	var min_y: float = INF
+	var max_x: float = -INF
+	var max_y: float = -INF
+	var any_front: bool = false
+	for corner: Vector3 in corners:
+		if camera.is_position_behind(corner):
+			continue
+		any_front = true
+		var projected: Vector2 = camera.unproject_position(corner)
+		min_x = minf(min_x, projected.x)
+		max_x = maxf(max_x, projected.x)
+		min_y = minf(min_y, projected.y)
+		max_y = maxf(max_y, projected.y)
+	if not any_front:
+		return [false, false, Rect2()]
+	# Behind-camera corners make the projection non-conservative.
+	var behind_count: int = 0
+	for corner: Vector3 in corners:
+		if camera.is_position_behind(corner):
+			behind_count += 1
+	if behind_count > 0:
+		return [true, true, Rect2()]
+	var rect := Rect2(
+		min_x - SCREEN_FILTER_MARGIN, min_y - SCREEN_FILTER_MARGIN,
+		max_x - min_x + SCREEN_FILTER_MARGIN * 2.0,
+		max_y - min_y + SCREEN_FILTER_MARGIN * 2.0
+	)
+	if (
+		rect.end.x < 0.0 or rect.end.y < 0.0
+		or rect.position.x > _last_viewport_size.x or rect.position.y > _last_viewport_size.y
+	):
+		return [false, false, Rect2()]
+	return [true, false, rect]
 
 
 func _collect_marks(camera: Camera3D) -> void:
 	var candidates: Array[MarkerDraw] = []
 	var camera_position: Vector3 = camera.global_position
 	var viewport: Vector2 = _last_viewport_size
+	var filter_count: int = _occluders.size()
+	var filter_active: PackedByteArray = PackedByteArray()
+	var filter_unbounded: PackedByteArray = PackedByteArray()
+	var filter_rects: Array[Rect2] = []
+	filter_active.resize(filter_count)
+	filter_unbounded.resize(filter_count)
+	var any_filter_active: bool = false
+	for occluder_index: int in range(filter_count):
+		var filter: Array = _occluder_screen_filter(_occluders[occluder_index] as Dictionary, camera)
+		var active: bool = bool(filter[0])
+		filter_active[occluder_index] = 1 if active else 0
+		filter_unbounded[occluder_index] = 1 if bool(filter[1]) else 0
+		filter_rects.append(filter[2] as Rect2)
+		any_filter_active = any_filter_active or active
+	if not any_filter_active:
+		return
 	for entity: Node3D in _entity_cache:
 		if not is_instance_valid(entity):
 			continue
 		var key: int = entity.get_instance_id()
 		if StringName(_entity_kinds.get(key, &"")) != &"unit":
 			continue
-		if not _entity_alive(entity) or not _entity_visible(entity):
+		var unit_entity: SkirmishUnitEntity = entity as SkirmishUnitEntity
+		if unit_entity != null:
+			var unit_state: UnitState = unit_entity._state
+			if unit_state == null or not unit_state._is_alive:
+				continue
+		var unit_position: Vector3 = _entity_position(entity)
+		if camera.is_position_behind(unit_position):
+			continue
+		var probe: Vector2 = camera.unproject_position(
+			unit_position + Vector3(0.0, OCCLUSION_CENTER_HEIGHT, 0.0)
+		)
+		var near_occluder: bool = false
+		for occluder_index: int in range(filter_count):
+			if filter_active[occluder_index] == 0:
+				continue
+			if filter_unbounded[occluder_index] != 0 or filter_rects[occluder_index].has_point(probe):
+				near_occluder = true
+				break
+		if not near_occluder:
+			continue
+		if unit_entity == null and not _entity_alive(entity):
+			continue
+		if not _entity_visible(entity):
 			continue
 		var entity_id: int = int(_entity_ids.get(key, 0))
 		if entity_id <= 0 or _marked_ids.has(entity_id):
 			continue
-		var unit_position: Vector3 = _entity_position(entity)
-		var radius: float = _call_float(entity, &"get_selection_radius", FALLBACK_UNIT_RADIUS)
+		var radius: float = (
+			unit_entity.get_selection_radius() if unit_entity != null
+			else _call_float(entity, &"get_selection_radius", FALLBACK_UNIT_RADIUS)
+		)
 		var target_position: Vector3 = unit_position + Vector3(
 			0.0, OCCLUSION_CENTER_HEIGHT + minf(radius, 0.6) * 0.25, 0.0
 		)
 		var occluded: bool = false
-		for occluder: Dictionary in _occluders:
+		for occluder_index: int in range(filter_count):
+			if filter_active[occluder_index] == 0:
+				continue
+			var occluder: Dictionary = _occluders[occluder_index] as Dictionary
 			if MARKER_MATH.segment_intersects_building(
 				camera_position,
 				target_position,
@@ -447,8 +587,6 @@ func _collect_marks(camera: Camera3D) -> void:
 				occluded = true
 				break
 		if not occluded:
-			continue
-		if camera.is_position_behind(unit_position):
 			continue
 		var screen_base: Vector2 = camera.unproject_position(unit_position)
 		if not MARKER_MATH.is_on_screen(screen_base, viewport, SCREEN_MARGIN):

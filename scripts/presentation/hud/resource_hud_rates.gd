@@ -32,8 +32,8 @@ const RATE_WINDOW_SECONDS: float = 30.0
 ## towards infinity while the match is still young.
 const MIN_RATE_SPAN_SECONDS: float = 5.0
 
-const IDLE_TOOLTIP_TEXT: String = "Select idle worker (.) — Shift+click selects all idle workers"
-const IDLE_BUTTON_PREFIX: String = "Idle workers: "
+const IDLE_TOOLTIP_TEXT: String = "Idle workers — press . to select next, Shift+click selects all"
+const IDLE_BUTTON_PREFIX: String = "Idle "
 
 var _events: Dictionary = {}
 var _last_wallet: Dictionary = {}

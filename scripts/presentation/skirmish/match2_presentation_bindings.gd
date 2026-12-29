@@ -117,7 +117,10 @@ func configure_visibility_culling() -> void:
 		world = null
 	var map: TestValleyMap = _match._map as TestValleyMap
 	culler.configure(camera, world, map)
-	if world != null and world.has_method("is_entity_visible_to") and world.has_method("is_position_visible_to"):
+	if bool(_match._spectator_mode):
+		# Observer mode shows the whole battlefield regardless of player fog.
+		culler.set_visibility_filter()
+	elif world != null and world.has_method("is_entity_visible_to") and world.has_method("is_position_visible_to"):
 		var filters: Array = _make_visibility_filters(world, _match, int(_match.LOCAL_PLAYER_ID))
 		culler.set_visibility_filter(filters[0] as Callable, filters[1] as Callable)
 	else:
@@ -146,15 +149,18 @@ func configure_visibility_culling() -> void:
 ## world/map for the local viewer, and subscribes to the world's visibility
 ## revision signal. Idempotent; safe with fog disabled (nothing overlaid).
 func configure_fog_of_war() -> void:
+	var world: Node3D = _match._world as Node3D
+	var map: TestValleyMap = _match._map as TestValleyMap
+	var fog_controller: FogOfWarController = _match._fog_controller as FogOfWarController
+	var fog_presenter: FogVisibilityPresenter = _match._fog_presenter as FogVisibilityPresenter
+	if bool(_match._spectator_mode):
+		_configure_spectator_fog(fog_controller, fog_presenter, map)
+		return
 	# Reconfigure only when the binding changes: a full configure clears
 	# last-seen snapshots/ghosts and rescans map scenery, so HUD refreshes and
 	# hero-mode toggles must reuse the live binding. In-place map rebuilds are
 	# picked up through the map's `map_ready` signal and `update_now()`.
 	var local_player_id: int = int(_match.LOCAL_PLAYER_ID)
-	var world: Node3D = _match._world as Node3D
-	var map: TestValleyMap = _match._map as TestValleyMap
-	var fog_controller: FogOfWarController = _match._fog_controller as FogOfWarController
-	var fog_presenter: FogVisibilityPresenter = _match._fog_presenter as FogVisibilityPresenter
 	var culler: VisibilityCullingController = _match._visibility_culler as VisibilityCullingController
 	var same_binding: bool = (
 		_match._fog_bound_world == world
@@ -188,7 +194,30 @@ func configure_fog_of_war() -> void:
 			vis_sig.connect(callback)
 
 
+func _configure_spectator_fog(
+	fog_controller: FogOfWarController,
+	fog_presenter: FogVisibilityPresenter,
+	map: TestValleyMap
+) -> void:
+	if int(_match._fog_bound_player_id) != -2:
+		if fog_controller != null and is_instance_valid(fog_controller):
+			fog_controller.configure(null, map, 0)
+		if fog_presenter != null and is_instance_valid(fog_presenter):
+			fog_presenter.configure(null, map, 0)
+		_match._fog_bound_world = null
+		_match._fog_bound_map = map
+		_match._fog_bound_player_id = -2
+	if fog_controller != null and is_instance_valid(fog_controller):
+		fog_controller.set_auto_process(false)
+		fog_controller.update_now()
+	if fog_presenter != null and is_instance_valid(fog_presenter):
+		fog_presenter.set_auto_process(false)
+		fog_presenter.update_now()
+
+
 func on_world_visibility_updated(player_id: int) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._menu_paused) or player_id != int(_match.LOCAL_PLAYER_ID):
 		return
 	var fog_controller: FogOfWarController = _match._fog_controller as FogOfWarController

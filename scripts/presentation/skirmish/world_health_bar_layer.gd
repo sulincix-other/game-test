@@ -49,7 +49,6 @@ const FALLBACK_SELECTION_RADIUS: float = 0.55
 ## Full-rect paint surface. Ignores mouse/keyboard input entirely.
 class BarsCanvas:
 	extends Control
-
 	var _layer: WorldHealthBarLayer = null
 
 	func _draw() -> void:
@@ -59,7 +58,6 @@ class BarsCanvas:
 ## Per-entity runtime tracking (never gameplay state; purely presentational).
 class Entry:
 	extends RefCounted
-
 	var entity_id: int = 0
 	var kind: StringName = &""
 	var entity: Node3D = null
@@ -97,12 +95,13 @@ class Entry:
 	var seen_token: int = 0
 	var anchor_height: float = 2.1
 	var hero_mounted_cached: bool = false
+	## Typed skirmish unit handle for direct field reads during mass battles.
+	var unit_entity: SkirmishUnitEntity = null
 
 ## Sort key caching one HealthBarRules.priority score per observation so the
 ## ranking comparator never recomputes rules O(n log n) times.
 class RankedObservation:
 	extends RefCounted
-
 	var observation: HealthBarRules.Observation = null
 	var priority: float = 0.0
 	var entity_id: int = 0
@@ -110,7 +109,6 @@ class RankedObservation:
 ## One projected, ready-to-draw bar for the current tick.
 class BarDraw:
 	extends RefCounted
-
 	var entity_id: int = 0
 	var kind: StringName = &""
 	var rect: Rect2 = Rect2()
@@ -167,17 +165,14 @@ func _init() -> void:
 	name = "WorldHealthBarLayer"
 	layer = LAYER_INDEX
 	_ensure_canvas()
-
 func _ready() -> void:
 	_ensure_canvas()
 	_scheduler.update(self)
 	_canvas.queue_redraw()
-
 func _process(delta: float) -> void:
 	if not _auto_process:
 		return
 	advance(delta)
-
 func _exit_tree() -> void:
 	_scheduler.dispose()
 	if _canvas != null and is_instance_valid(_canvas):
@@ -246,7 +241,6 @@ func set_selection(selection: Variant) -> void:
 	_selection = selection
 	_scheduler.bind_selection(selection)
 	_on_world_event()
-
 func set_local_player_id(player_id: int) -> void:
 	_player_id = player_id
 	_on_world_event()
@@ -262,7 +256,6 @@ func set_hero_mode_active(active: bool) -> void:
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
 	_scheduler.update(self)
-
 func is_auto_process_enabled() -> bool: return _auto_process
 
 ## True while the layer is idle-waiting on its low-rate observation timer.
@@ -284,7 +277,6 @@ func set_display_enabled(enabled: bool) -> void:
 	if _canvas != null:
 		_canvas.queue_redraw()
 	_scheduler.update(self)
-
 func is_display_enabled() -> bool: return _display_enabled
 
 ## Drops every tracked entity and bar (match end, world rebuild, restart).
@@ -397,11 +389,10 @@ func advance(delta: float) -> void:
 	var phase_interval: float = OBSERVE_INTERVAL / float(MASS_OBSERVE_PHASES) if mass_observe else OBSERVE_INTERVAL
 	if _observe_elapsed >= phase_interval and candidate_count > 0:
 		if mass_observe:
-			var due: int = int(floor(_observe_elapsed / phase_interval))
-			var run: int = clampi(due, 1, MASS_OBSERVE_PHASES)
-			_observe_elapsed = minf(maxf(_observe_elapsed - float(run) * phase_interval, 0.0), phase_interval)
-			for _phase: int in range(run):
-				_observe_step()
+			# Run at most one quarter pass per frame: catching up on slow frames
+			# would observe the whole army (and re-rank 2000 bars) every frame.
+			_observe_elapsed = minf(maxf(_observe_elapsed - phase_interval, 0.0), phase_interval)
+			_observe_step()
 		else:
 			_observe_elapsed = fmod(_observe_elapsed, OBSERVE_INTERVAL)
 			_observe_step()
@@ -430,7 +421,6 @@ func advance(delta: float) -> void:
 		_canvas.queue_redraw()
 	_had_drawn_bars = has_bars
 	_scheduler.update(self)
-
 func _observe_step() -> void:
 	var phased: bool = _candidate_cache.size() > 64
 	var token: int = _observe_token
@@ -516,11 +506,9 @@ func _ensure_canvas() -> void:
 	_canvas.offset_bottom = 0.0
 	_canvas.visible = _display_enabled
 	add_child(_canvas)
-
 func _update_canvas_visibility() -> void:
 	if _canvas != null and is_instance_valid(_canvas):
 		_canvas.visible = _display_enabled
-
 func _viewport_size() -> Vector2:
 	var viewport: Viewport = get_viewport()
 	return viewport.get_visible_rect().size if viewport != null else Vector2.ZERO
@@ -560,9 +548,8 @@ func _collect_observations(
 	_selection_empty = false
 	if _selection != null and is_instance_valid(_selection) and _selection is Object and (_selection as Object).has_method(&"is_empty"):
 		_selection_empty = bool((_selection as Object).call(&"is_empty"))
-	for index: int in range(_candidate_cache.size()):
-		if phased and (index & 3) != phase:
-			continue
+	var index_step: int = MASS_OBSERVE_PHASES if phased else 1
+	for index: int in range(phase if phased else 0, _candidate_cache.size(), index_step):
 		var entity: Node3D = _candidate_cache[index]
 		if not is_instance_valid(entity):
 			continue
@@ -580,6 +567,8 @@ func _collect_observations(
 			entry.entity_id = entity_id
 			entry.kind = kind_new
 			entry.entity = entity
+			if kind_new == HealthBarRules.KIND_UNIT and entity is SkirmishUnitEntity:
+				entry.unit_entity = entity as SkirmishUnitEntity
 			entry.has_task_getter = entity.has_method("get_task")
 			entry.has_cooldown_getter = entity.has_method("get_attack_cooldown")
 			entry.health_callable = Callable(entity, &"get_health")
@@ -708,23 +697,30 @@ func _observe_into(
 	obs: HealthBarRules.Observation
 ) -> void:
 	var health: float = 0.0
-	if entry.health_callable.is_valid():
-		var raw_health: Variant = entry.health_callable.call()
-		if raw_health is float or raw_health is int:
-			health = float(raw_health)
-	else:
-		health = _call_float(entity, &"get_health", 0.0)
 	var max_health: float = 0.0
-	if entry.max_health_callable.is_valid():
-		var raw_max: Variant = entry.max_health_callable.call()
-		if raw_max is float or raw_max is int:
-			max_health = float(raw_max)
+	var unit: SkirmishUnitEntity = entry.unit_entity
+	if unit != null:
+		var ustate: UnitState = unit._state
+		if ustate != null:
+			health = ustate._current_health
+			max_health = ustate.max_health
 	else:
-		max_health = _call_float(entity, &"get_max_health", 0.0)
+		if entry.health_callable.is_valid():
+			var raw_health: Variant = entry.health_callable.call()
+			if raw_health is float or raw_health is int:
+				health = float(raw_health)
+		else:
+			health = _call_float(entity, &"get_health", 0.0)
+		if entry.max_health_callable.is_valid():
+			var raw_max: Variant = entry.max_health_callable.call()
+			if raw_max is float or raw_max is int:
+				max_health = float(raw_max)
+		else:
+			max_health = _call_float(entity, &"get_max_health", 0.0)
 	var ratio: float = clampf(health / max_health, 0.0, 1.0) if max_health > 0.0 else 0.0
 	obs.entity_id = entity_id
 	obs.kind = kind
-	obs.owner_player_id = _read_owner_id(entity)
+	obs.owner_player_id = unit.owner_player_id if unit != null else _read_owner_id(entity)
 	if entry.hostile_owner != obs.owner_player_id:
 		entry.hostile_owner = obs.owner_player_id
 		entry.hostile_cached = _is_hostile(obs.owner_player_id)
@@ -734,7 +730,9 @@ func _observe_into(
 	obs.health = health
 	obs.max_health = max_health
 	obs.health_ratio = ratio
-	obs.selected = false if _selection_empty else _entry_selected(entry, entity)
+	obs.selected = false if _selection_empty else (
+		unit._selected if unit != null else _entry_selected(entry, entity)
+	)
 	obs.hero_mode_active = _hero_mode_active
 	if kind == HealthBarRules.KIND_BUILDING:
 		if not entry.static_cached:
@@ -777,21 +775,28 @@ func _observe_into(
 			)
 	obs.in_attack_task = false
 	obs.attack_cooldown_active = false
-	if entry.has_task_getter and entry.task_callable.is_valid():
-		var raw_task: Variant = entry.task_callable.call()
-		if raw_task is StringName:
-			obs.in_attack_task = (raw_task as StringName) == HealthBarRules.ATTACK_TASK_ID
-		elif raw_task is String:
-			obs.in_attack_task = StringName(raw_task) == HealthBarRules.ATTACK_TASK_ID
-	if entry.has_cooldown_getter:
-		var cooldown: float = 0.0
-		if entry.cooldown_callable.is_valid():
-			var raw_cd: Variant = entry.cooldown_callable.call()
-			if raw_cd is float or raw_cd is int:
-				cooldown = float(raw_cd)
-		obs.attack_cooldown_active = cooldown > HealthBarRules.ATTACK_COOLDOWN_EPSILON
+	if unit != null:
+		obs.in_attack_task = unit._task == HealthBarRules.ATTACK_TASK_ID
+		obs.attack_cooldown_active = unit._attack_cooldown > HealthBarRules.ATTACK_COOLDOWN_EPSILON
+	else:
+		if entry.has_task_getter and entry.task_callable.is_valid():
+			var raw_task: Variant = entry.task_callable.call()
+			if raw_task is StringName:
+				obs.in_attack_task = (raw_task as StringName) == HealthBarRules.ATTACK_TASK_ID
+			elif raw_task is String:
+				obs.in_attack_task = StringName(raw_task) == HealthBarRules.ATTACK_TASK_ID
+		if entry.has_cooldown_getter:
+			var cooldown: float = 0.0
+			if entry.cooldown_callable.is_valid():
+				var raw_cd: Variant = entry.cooldown_callable.call()
+				if raw_cd is float or raw_cd is int:
+					cooldown = float(raw_cd)
+			obs.attack_cooldown_active = cooldown > HealthBarRules.ATTACK_COOLDOWN_EPSILON
 
 func _entry_alive(entry: Entry, entity: Node3D) -> bool:
+	if entry != null and entry.unit_entity != null:
+		var ustate: UnitState = entry.unit_entity._state
+		return ustate != null and ustate._is_alive
 	if entry != null and entry.alive_callable.is_valid():
 		return bool(entry.alive_callable.call())
 	if entity.has_method("is_alive"):
@@ -827,11 +832,9 @@ func _entry_selected(entry: Entry, entity: Node3D) -> bool:
 			return bool((_selection as Object).call("has_entity", entity))
 	return false
 
-
 func _collect_candidates() -> Array[Node3D]:
 	HEALTH_BAR_CANDIDATES.refresh_candidates(self)
 	return _candidate_cache
-
 
 func _watch_construction(entity: Node3D, entity_id: int) -> void:
 	if _watched_buildings.has(entity_id):
@@ -958,7 +961,6 @@ func _rebuild_drawn_bars(camera: Camera3D) -> bool:
 		_bar_pool.clear()
 	return true
 
-
 func _project_entry_bar(entry: Entry, camera: Camera3D, viewport_size: Vector2) -> BarDraw:
 	var obs: HealthBarRules.Observation = entry.observation
 	if obs == null:
@@ -967,7 +969,6 @@ func _project_entry_bar(entry: Entry, camera: Camera3D, viewport_size: Vector2) 
 	if entity == null or not is_instance_valid(entity) or not entity.is_inside_tree():
 		return null
 	return HEALTH_BAR_PAINTER.build_bar_draw(self, entry, obs, entity, camera, viewport_size)
-
 
 func _bars_differ(candidates: Array[BarDraw]) -> bool:
 	if candidates.size() != _drawn_bars.size():

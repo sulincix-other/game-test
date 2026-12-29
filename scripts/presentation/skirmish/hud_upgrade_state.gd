@@ -272,6 +272,14 @@ func _lifecycle_block_text(reason: StringName) -> String:
 			return "Select a Worker"
 		&"not_enough_resources":
 			return "Not enough resources"
+		&"not_demolishable":
+			return "Not a neutral bridge or ditch"
+		&"target_lost":
+			return "Target is gone"
+		&"no_land_worker":
+			return "Land Workers only"
+		&"invalid_worker":
+			return "Select your own living Workers"
 	return "Unavailable"
 
 func _upgrade_reason_text(reason_code: StringName, fallback_text: String = "") -> String:

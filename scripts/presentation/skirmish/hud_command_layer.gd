@@ -58,7 +58,14 @@ func _setup_command_layer_widgets() -> void:
 	_host._under_attack_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	WarsOfZurnaTheme.apply_scaled_font(_host._under_attack_label, 14)
 	_host._under_attack_label.add_theme_color_override("font_color", TOAST_ERROR_TEXT)
-	_host._under_attack_toast.add_child(_host._under_attack_label)
+	var alert_row := HBoxContainer.new()
+	alert_row.name = "UnderAttackRow"
+	alert_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	alert_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	alert_row.add_theme_constant_override("separation", 6)
+	_host._under_attack_toast.add_child(alert_row)
+	alert_row.add_child(UiIconHelper.make_icon(&"ui.swords", 16))
+	alert_row.add_child(_host._under_attack_label)
 
 func set_order_queue_entries(entries: Array, unit_label: String = "") -> void:
 	if _host._order_queue_strip == null:
@@ -108,7 +115,7 @@ func show_under_attack_alert(position: Vector3, severity: StringName = &"unit", 
 	var target: String = entity_name.strip_edges()
 	if target.is_empty():
 		target = "your building" if severity == &"building" else "your units"
-	_host._under_attack_text = "Under attack — %s!" % target
+	_host._under_attack_text = "Attack: %s" % target
 	_host._under_attack_remaining = (
 		UNDER_ATTACK_REDUCED_SECONDS if GameSettings.is_reduced_motion() else UNDER_ATTACK_TOAST_SECONDS
 	)

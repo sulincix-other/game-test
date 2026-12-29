@@ -31,6 +31,9 @@ var size_id: StringName = &"duel"
 var seed: int = 0
 var team_mode: StringName = &"auto"
 var slots: Array[Dictionary] = []
+## Offline spectator roster: every active seat is AI, slot 1 included, and no
+## human peer is required. Online lobbies always keep this false.
+var all_ai_mode: bool = false
 
 
 func _init() -> void:
@@ -80,6 +83,23 @@ static func create_default(
 	return roster
 
 
+## Offline spectator roster: player_count AI slots (seat 1 included), no human.
+static func create_ai_spectator(
+	player_count: int = 2, map_size_id: StringName = &"duel", seed: int = 0, team_mode: StringName = &"ffa"
+) -> MatchRoster:
+	var roster := MatchRoster.new()
+	roster.size_id = MapSizePreset.normalize(map_size_id)
+	roster.seed = clampi(seed, 0, MAX_SEED)
+	roster.all_ai_mode = true
+	var capacity: int = roster.get_capacity()
+	var count: int = clampi(player_count, MIN_PLAYERS, capacity)
+	roster.slots = _empty_slots()
+	for index: int in range(count):
+		roster.slots[index] = _ai_slot()
+	roster.apply_team_mode(team_mode if TEAM_MODES.has(team_mode) else TEAM_MODE_FFA)
+	return roster
+
+
 ## Multiplayer lobby roster: slot 1 human host, open slots up to capacity.
 static func create_lobby(
 	host_peer_id: int, host_name: String, map_size_id: StringName = &"duel"
@@ -99,6 +119,7 @@ static func from_dict(raw: Dictionary) -> MatchRoster:
 	var roster := MatchRoster.new()
 	roster.size_id = MapSizePreset.normalize(_to_string_name(raw.get("size_id", &"duel")))
 	roster.seed = clampi(_to_int(raw.get("seed", 0)), 0, MAX_SEED)
+	roster.all_ai_mode = _to_bool(raw.get("all_ai_mode", false))
 	var mode: StringName = _to_string_name(raw.get("team_mode", &"auto"))
 	roster.team_mode = mode if TEAM_MODES.has(mode) else TEAM_MODE_AUTO
 	var capacity: int = roster.get_capacity()
@@ -147,12 +168,15 @@ func to_dict() -> Dictionary:
 			"team_id": int(slot["team_id"]),
 			"ready": bool(slot["ready"]),
 		})
-	return {
+	var result: Dictionary = {
 		"size_id": String(size_id),
 		"seed": seed,
 		"team_mode": String(team_mode),
 		"slots": slot_list,
 	}
+	if all_ai_mode:
+		result["all_ai_mode"] = true
+	return result
 
 
 func duplicate_roster() -> MatchRoster:
@@ -160,6 +184,7 @@ func duplicate_roster() -> MatchRoster:
 	copy.size_id = size_id
 	copy.seed = seed
 	copy.team_mode = team_mode
+	copy.all_ai_mode = all_ai_mode
 	copy.slots = []
 	for slot: Dictionary in slots:
 		copy.slots.append(slot.duplicate(true))
@@ -435,7 +460,7 @@ func set_player_kind(player_id: int, kind: StringName, peer_id: int = 0, display
 		return false
 	if not VALID_KINDS.has(kind):
 		return false
-	if player_id == 1 and kind != KIND_HUMAN:
+	if player_id == 1 and kind != KIND_HUMAN and not all_ai_mode:
 		return false
 	var current: Dictionary = slots[index]
 	var old_kind: StringName = current["kind"] as StringName
@@ -458,7 +483,7 @@ func set_player_kind(player_id: int, kind: StringName, peer_id: int = 0, display
 		if not same_human:
 			current["ready"] = false
 	else:
-		if old_kind == KIND_HUMAN and get_human_count() <= 1:
+		if old_kind == KIND_HUMAN and get_human_count() <= 1 and not all_ai_mode:
 			return false
 		current["kind"] = kind
 		current["peer_id"] = 0
@@ -466,6 +491,22 @@ func set_player_kind(player_id: int, kind: StringName, peer_id: int = 0, display
 		current["name"] = ""
 	slots[index] = current
 	_reapply_teams()
+	return true
+
+
+## Offline helper: toggles the whole roster between human-seat-1 and all-AI
+## spectator mode while keeping active seats, nations and teams intact.
+func set_all_ai_mode(enabled: bool) -> bool:
+	if enabled:
+		all_ai_mode = true
+		for player_id: int in get_active_player_ids():
+			if get_slot_kind(player_id) != KIND_AI:
+				if not set_player_kind(player_id, KIND_AI):
+					return false
+		return true
+	all_ai_mode = false
+	if get_active_player_ids().has(1) and get_slot_kind(1) != KIND_HUMAN:
+		return set_player_kind(1, KIND_HUMAN, 1, "")
 	return true
 
 
@@ -568,7 +609,12 @@ func validate() -> PackedStringArray:
 		errors.append("roster needs at least %d active players." % MIN_PLAYERS)
 	if active.size() > capacity:
 		errors.append("active player count must not exceed capacity %d." % capacity)
-	if get_slot_kind(1) != KIND_HUMAN:
+	if all_ai_mode:
+		if get_human_count() > 0:
+			errors.append("all-AI spectator roster must not contain human slots.")
+		if active.size() > 0 and not get_ai_player_ids().has(1):
+			errors.append("all-AI spectator roster needs seat 1 as AI.")
+	elif get_slot_kind(1) != KIND_HUMAN:
 		errors.append("player 1 must be an active human slot.")
 	for index: int in range(MAX_SLOTS):
 		var slot: Dictionary = slots[index]
@@ -596,7 +642,7 @@ func validate() -> PackedStringArray:
 			errors.append("slot %d team id must be within 1..8." % (index + 1))
 		if is_player and team_id < MIN_TEAM_ID:
 			errors.append("active slot %d needs a valid team id." % (index + 1))
-	if get_human_count() < 1:
+	if not all_ai_mode and get_human_count() < 1:
 		errors.append("roster needs at least one human player.")
 	return errors
 

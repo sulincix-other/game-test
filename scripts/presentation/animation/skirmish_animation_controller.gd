@@ -45,6 +45,10 @@ class TrackedEntity:
 	var last_work_target_id: int = -1
 	var work_strike_pending: bool = false
 	var is_worker_unit: bool = false
+	## Direct typed reference for skirmish unit entities so the hot per-tick
+	## state reads use fields instead of dynamic Callable dispatch. Null for
+	## heroes/buildings/other entities, which keep the callable path.
+	var unit_entity: SkirmishUnitEntity = null
 	# Cached duck-typed method callables (immutable per entity instance).
 	var alive_callable: Callable = Callable()
 	var health_callable: Callable = Callable()
@@ -164,11 +168,20 @@ func _record_visible(record: TrackedEntity) -> bool:
 ## Keeps gameplay-state baselines current while culled so no stale hit recoil
 ## or attack pulse fires when the entity becomes visible again.
 func _sync_hidden_baseline(record: TrackedEntity, entity: Node3D) -> void:
-	if record.has_health:
-		record.last_health = _read_float(entity, &"get_health", record.last_health)
-	record.last_task = _read_task(entity)
-	if record.has_cooldown:
-		record.last_cooldown = _read_float(entity, &"get_attack_cooldown", record.last_cooldown)
+	var unit: SkirmishUnitEntity = record.unit_entity
+	if unit != null:
+		if record.has_health:
+			var ustate: UnitState = unit._state
+			record.last_health = ustate._current_health if ustate != null else 0.0
+		record.last_task = unit._task
+		if record.has_cooldown:
+			record.last_cooldown = unit._attack_cooldown
+	else:
+		if record.has_health:
+			record.last_health = SkirmishAnimationReaders._read_float(entity, &"get_health", record.last_health)
+		record.last_task = SkirmishAnimationReaders._read_task(entity)
+		if record.has_cooldown:
+			record.last_cooldown = SkirmishAnimationReaders._read_float(entity, &"get_attack_cooldown", record.last_cooldown)
 	if record.animator != null and is_instance_valid(record.animator):
 		record.seen_hit_count = record.animator.get_hit_pulse_count()
 
@@ -376,13 +389,13 @@ func _ambient_unregister(entity_id: int) -> void:
 ## model with the ambient animator. Presentation only; cheap per-tick check.
 func _ambient_sync_model(entity: Node3D, entity_id: int) -> void:
 	var ambient: BuildingAmbientAnimator = get_ambient_animator()
-	var model_root: Node3D = _read_building_model_root(entity)
+	var model_root: Node3D = SkirmishAnimationReaders._read_building_model_root(entity)
 	if model_root == null:
 		return
 	if ambient.has_entity(entity_id) and ambient.get_model_root(entity_id) == model_root:
 		return
-	var building_id: StringName = _read_building_id(entity)
-	var model_key: StringName = _read_unit_model_key(entity)
+	var building_id: StringName = SkirmishAnimationReaders._read_building_id(entity)
+	var model_key: StringName = SkirmishAnimationReaders._read_unit_model_key(entity)
 	if ambient.has_entity(entity_id):
 		ambient.unregister(entity_id)
 	ambient.register(model_root, entity_id, building_id, model_key)
@@ -392,7 +405,7 @@ func _ambient_sync_model(entity: Node3D, entity_id: int) -> void:
 		model_root, "building|%s|%s" % [String(building_id), String(model_key)]
 	)
 	# Sites and hidden/invalid buildings register inactive so they sit at rest.
-	if not _read_bool(entity, &"is_constructed", true) or not entity.is_visible_in_tree():
+	if not SkirmishAnimationReaders._read_bool(entity, &"is_constructed", true) or not entity.is_visible_in_tree():
 		ambient.set_entity_active(entity_id, false)
 
 
@@ -417,7 +430,7 @@ func refresh_from_world() -> void:
 		if not (candidate is Node3D) or not is_instance_valid(candidate as Node3D):
 			continue
 		var entity: Node3D = candidate as Node3D
-		var entity_id: int = _read_entity_id(entity)
+		var entity_id: int = SkirmishAnimationReaders._read_entity_id(entity)
 		if entity_id == 0:
 			continue
 		seen[entity_id] = true
@@ -473,7 +486,7 @@ func _retire(entity_id: int) -> void:
 func _ensure_tracked(entity: Node3D) -> void:
 	if entity == null or not is_instance_valid(entity):
 		return
-	var entity_id: int = _read_entity_id(entity)
+	var entity_id: int = SkirmishAnimationReaders._read_entity_id(entity)
 	if entity_id == 0:
 		return
 	var existing: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
@@ -484,7 +497,7 @@ func _ensure_tracked(entity: Node3D) -> void:
 			return
 		# Entity id reused by a different node (e.g. a fresh world): retire old.
 		_retire(entity_id)
-	var kind: StringName = _classify_entity(entity)
+	var kind: StringName = SkirmishAnimationReaders._classify_entity(entity)
 	if kind == &"":
 		return
 	var variation: Dictionary = {}
@@ -493,10 +506,10 @@ func _ensure_tracked(entity: Node3D) -> void:
 		animator = ProceduralAnimationBinder.attach_to_building(entity, false)
 	else:
 		# Subtle deterministic per-unit visual variation (presentation only).
-		var unit_visual_root: Node3D = _read_unit_visual_root(entity)
+		var unit_visual_root: Node3D = SkirmishAnimationReaders._read_unit_visual_root(entity)
 		if unit_visual_root != null:
 			variation = UnitVariation.apply_to_visual_root(
-				unit_visual_root, entity_id, _read_unit_model_key(entity)
+				unit_visual_root, entity_id, SkirmishAnimationReaders._read_unit_model_key(entity)
 			)
 		animator = ProceduralAnimationBinder.attach_to_unit(entity, false)
 		# Keep weapon/offhand/tool kinds in sync with the unit's model profile,
@@ -523,7 +536,7 @@ func _ensure_tracked(entity: Node3D) -> void:
 	if entity.has_method("get_health"):
 		record.has_health = true
 		record.health_callable = Callable(entity, &"get_health")
-		record.last_health = _read_float(entity, &"get_health", 0.0)
+		record.last_health = SkirmishAnimationReaders._read_float(entity, &"get_health", 0.0)
 	if entity.has_method("get_worker_task"):
 		record.task_callable = Callable(entity, &"get_worker_task")
 	elif entity.has_method("get_task"):
@@ -534,7 +547,7 @@ func _ensure_tracked(entity: Node3D) -> void:
 	record.has_cooldown = kind == KIND_UNIT and entity.has_method("get_attack_cooldown")
 	if record.has_cooldown:
 		record.cooldown_callable = Callable(entity, &"get_attack_cooldown")
-		record.last_cooldown = _read_float(entity, &"get_attack_cooldown", 0.0)
+		record.last_cooldown = SkirmishAnimationReaders._read_float(entity, &"get_attack_cooldown", 0.0)
 	if entity.has_method("get_task_target_id"):
 		record.target_id_callable = Callable(entity, &"get_task_target_id")
 	if entity.has_method("get_attack_range"):
@@ -542,6 +555,8 @@ func _ensure_tracked(entity: Node3D) -> void:
 	record.dead = not _record_alive(record)
 	record.seen_hit_count = animator.get_hit_pulse_count()
 	record.is_worker_unit = entity.has_method("is_worker") and bool(entity.call("is_worker"))
+	if kind == KIND_UNIT and entity is SkirmishUnitEntity:
+		record.unit_entity = entity as SkirmishUnitEntity
 	_update_worker_tool(record)
 	_tracked[entity_id] = record
 	_tracked_list_dirty = true
@@ -618,9 +633,13 @@ func advance(delta: float) -> void:
 
 
 func _record_alive(record: TrackedEntity) -> bool:
+	var unit: SkirmishUnitEntity = record.unit_entity
+	if unit != null:
+		var ustate: UnitState = unit._state
+		return ustate != null and ustate._is_alive
 	if record.alive_callable.is_valid():
 		return bool(record.alive_callable.call())
-	return _is_alive(record.entity)
+	return SkirmishAnimationReaders._is_alive(record.entity)
 
 
 func _record_health(record: TrackedEntity, fallback: float) -> float:
@@ -654,7 +673,7 @@ func _read_record_task(record: TrackedEntity) -> StringName:
 
 func _record_is_moving(record: TrackedEntity) -> bool:
 	if not record.moving_callable.is_valid():
-		return _read_bool(record.entity, &"is_moving", false)
+		return SkirmishAnimationReaders._read_bool(record.entity, &"is_moving", false)
 	var value: Variant = record.moving_callable.call()
 	return bool(value) if value is bool else false
 
@@ -664,11 +683,15 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 	var animator: ProceduralAnimator = record.animator
 	if record.kind == KIND_BUILDING:
 		_ambient_sync_model(entity, record.entity_id)
+	var unit: SkirmishUnitEntity = record.unit_entity
 	var alive_now: bool = true
-	if record.alive_callable.is_valid():
+	if unit != null:
+		var ustate: UnitState = unit._state
+		alive_now = ustate != null and ustate._is_alive
+	elif record.alive_callable.is_valid():
 		alive_now = bool(record.alive_callable.call())
 	else:
-		alive_now = _is_alive(entity)
+		alive_now = SkirmishAnimationReaders._is_alive(entity)
 	if not alive_now:
 		if record.kind == KIND_BUILDING:
 			get_ambient_animator().set_entity_active(record.entity_id, false)
@@ -680,7 +703,9 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 	# 1. Mode mapping (units only; buildings are fully handled by their binder).
 	var task: StringName = &""
 	if record.kind == KIND_UNIT:
-		if record.task_callable.is_valid():
+		if unit != null:
+			task = unit._task
+		elif record.task_callable.is_valid():
 			var raw_task: Variant = record.task_callable.call()
 			if raw_task is StringName or raw_task is String:
 				task = StringName(raw_task)
@@ -695,25 +720,31 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 		match task:
 			&"gather", &"deliver", &"harvest":
 				desired = ProceduralAnimator.Mode.GATHER
-			&"build", &"repair":
+			&"build", &"repair", &"demolish":
 				desired = ProceduralAnimator.Mode.BUILD
 			&"attack":
 				desired = ProceduralAnimator.Mode.ATTACK if _is_attack_target_in_reach(record) else ProceduralAnimator.Mode.MOVE
 			&"move":
 				desired = ProceduralAnimator.Mode.MOVE
 			_:
-				if record.moving_callable.is_valid():
+				if unit != null:
+					if unit._is_moving:
+						desired = ProceduralAnimator.Mode.MOVE
+				elif record.moving_callable.is_valid():
 					var moved_value: Variant = record.moving_callable.call()
 					if moved_value is bool and bool(moved_value):
 						desired = ProceduralAnimator.Mode.MOVE
-				elif _read_bool(entity, &"is_moving", false):
+				elif SkirmishAnimationReaders._read_bool(entity, &"is_moving", false):
 					desired = ProceduralAnimator.Mode.MOVE
 		if animator._mode != desired:
 			animator.set_mode(desired)
 	# 2. Hit recoil fallback (binder health_changed listener usually fires first).
 	if record.has_health:
 		var health_now: float = record.last_health
-		if record.health_callable.is_valid():
+		if unit != null:
+			var health_state: UnitState = unit._state
+			health_now = health_state._current_health if health_state != null else 0.0
+		elif record.health_callable.is_valid():
 			var raw_health: Variant = record.health_callable.call()
 			if raw_health is float or raw_health is int:
 				health_now = float(raw_health)
@@ -729,7 +760,9 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 	# 3. Attack pulse: cooldown jump upward while in the attack task.
 	if record.has_cooldown:
 		var cooldown_now: float = record.last_cooldown
-		if record.cooldown_callable.is_valid():
+		if unit != null:
+			cooldown_now = unit._attack_cooldown
+		elif record.cooldown_callable.is_valid():
 			var raw_cd: Variant = record.cooldown_callable.call()
 			if raw_cd is float or raw_cd is int:
 				cooldown_now = float(raw_cd)
@@ -738,7 +771,7 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 		record.last_cooldown = cooldown_now
 		record.last_task = task
 	if record.kind == KIND_BUILDING:
-		var constructed: bool = _read_bool(entity, &"is_constructed", true)
+		var constructed: bool = SkirmishAnimationReaders._read_bool(entity, &"is_constructed", true)
 		get_ambient_animator().set_entity_active(record.entity_id, constructed and entity.is_visible_in_tree())
 	animator.advance(step)
 	var idle_lod_now: bool = record.kind == KIND_UNIT \
@@ -797,7 +830,7 @@ func _desired_unit_mode(record: TrackedEntity, task: StringName) -> int:
 func _desired_unit_mode_fast(record: TrackedEntity, task: StringName) -> int:
 	if task == &"gather" or task == &"deliver" or task == &"harvest":
 		return ProceduralAnimator.Mode.GATHER
-	if task == &"build" or task == &"repair":
+	if task == &"build" or task == &"repair" or task == &"demolish":
 		return ProceduralAnimator.Mode.BUILD
 	if task == &"attack":
 		if _is_attack_target_in_reach(record):
@@ -810,7 +843,7 @@ func _desired_unit_mode_fast(record: TrackedEntity, task: StringName) -> int:
 		var moved_value: Variant = record.moving_callable.call()
 		moving = bool(moved_value) if moved_value is bool else false
 	else:
-		moving = _read_bool(record.entity, &"is_moving", false)
+		moving = SkirmishAnimationReaders._read_bool(record.entity, &"is_moving", false)
 	if moving:
 		return ProceduralAnimator.Mode.MOVE
 	return ProceduralAnimator.Mode.IDLE
@@ -822,10 +855,15 @@ func _desired_unit_mode_fast(record: TrackedEntity, task: StringName) -> int:
 func _is_attack_target_in_reach(record: TrackedEntity) -> bool:
 	if _world == null or not is_instance_valid(_world):
 		return true
-	if not record.target_id_callable.is_valid() or not record.attack_range_callable.is_valid():
+	var unit: SkirmishUnitEntity = record.unit_entity
+	if unit == null and (not record.target_id_callable.is_valid() or not record.attack_range_callable.is_valid()):
 		return true
-	var target_id_value: Variant = record.target_id_callable.call()
-	var target_id: int = int(target_id_value) if target_id_value is int or target_id_value is float else 0
+	var target_id: int = 0
+	if unit != null:
+		target_id = unit._task_target_id
+	else:
+		var target_id_value: Variant = record.target_id_callable.call()
+		target_id = int(target_id_value) if target_id_value is int or target_id_value is float else 0
 	if target_id == 0 or not _world_get_entity_callable.is_valid():
 		return true
 	var target: Node3D = record.attack_target
@@ -843,12 +881,15 @@ func _is_attack_target_in_reach(record: TrackedEntity) -> bool:
 			_target_entity_cache[target_id] = target
 		record.attack_target_id = target_id
 		record.attack_target = target
-		var range_value: Variant = record.attack_range_callable.call()
-		record.attack_range = float(range_value) if range_value is float or range_value is int else 0.0
+		if unit != null:
+			record.attack_range = unit._base_attack_range
+		else:
+			var range_value: Variant = record.attack_range_callable.call()
+			record.attack_range = float(range_value) if range_value is float or range_value is int else 0.0
 		var target_id_key: int = target.get_instance_id()
 		var body_radius: float = float(_target_radius_cache.get(target_id_key, -1.0))
 		if body_radius < 0.0:
-			body_radius = _read_target_body_radius(target)
+			body_radius = SkirmishAnimationReaders._read_target_body_radius(target)
 			if _target_radius_cache.size() > 1024:
 				_target_radius_cache.clear()
 			_target_radius_cache[target_id_key] = body_radius
@@ -858,142 +899,3 @@ func _is_attack_target_in_reach(record: TrackedEntity) -> bool:
 	var dx: float = entity.global_position.x - target.global_position.x
 	var dz: float = entity.global_position.z - target.global_position.z
 	return dx * dx + dz * dz <= record.attack_reach_sq
-
-
-static func _read_target_body_radius(target: Node3D) -> float:
-	if target.has_method("get_footprint_radius"):
-		return _read_float(target, &"get_footprint_radius", 0.35)
-	if target.has_method("get_resource_kind"):
-		return _read_float(target, &"get_selection_radius", 0.7) * 0.5
-	return 0.35
-
-
-# --- Duck-typed readers -------------------------------------------------------
-
-static func _classify_entity(entity: Node3D) -> StringName:
-	if entity.has_method("get_entity_kind"):
-		var kind: StringName = StringName(entity.call("get_entity_kind"))
-		if kind == KIND_UNIT or kind == KIND_BUILDING:
-			return kind
-		return &""
-	if entity.has_method("get_worker_task") or entity.has_method("is_moving"):
-		return KIND_UNIT
-	if entity.has_method("is_constructed") or entity.has_method("get_construction_progress"):
-		return KIND_BUILDING
-	return &""
-
-
-static func _read_unit_visual_root(entity: Node) -> Node3D:
-	if entity == null or not is_instance_valid(entity):
-		return null
-	if entity.has_method("get_visual_root"):
-		var value: Variant = entity.call("get_visual_root")
-		if value is Node3D and is_instance_valid(value as Node3D):
-			return value as Node3D
-	var child: Node = entity.get_node_or_null("VisualRoot")
-	if child is Node3D and is_instance_valid(child):
-		return child as Node3D
-	return null
-
-
-static func _read_unit_model_key(entity: Node) -> StringName:
-	if entity == null or not is_instance_valid(entity):
-		return &"unit"
-	if entity.has_method("get_model_key"):
-		var value: Variant = entity.call("get_model_key")
-		if value != null and not String(str(value)).is_empty():
-			return StringName(str(value))
-	var definition: Variant = entity.get("definition")
-	if definition is Object and is_instance_valid(definition as Object):
-		var model_key: Variant = (definition as Object).get("model_key")
-		if model_key != null and not String(str(model_key)).is_empty():
-			return StringName(str(model_key))
-	return &"unit"
-
-
-## Finished model root of a building (primary factory model under VisualRoot).
-static func _read_building_model_root(entity: Node) -> Node3D:
-	if entity == null or not is_instance_valid(entity):
-		return null
-	if entity.has_method("get_primary_model"):
-		var value: Variant = entity.call("get_primary_model")
-		if value is Node3D and is_instance_valid(value as Node3D):
-			return value as Node3D
-	var visual_root: Node3D = _read_unit_visual_root(entity)
-	if visual_root == null:
-		return null
-	for child: Node in visual_root.get_children():
-		if child is Node3D and is_instance_valid(child as Node3D) and String(child.name) != "Foundation":
-			return child as Node3D
-	return null
-
-
-## Data id of a building entity's definition (empty for non-buildings).
-static func _read_building_id(entity: Node) -> StringName:
-	if entity == null or not is_instance_valid(entity):
-		return &""
-	var definition: Variant = entity.get("definition")
-	if definition is Object and is_instance_valid(definition as Object):
-		var id_value: Variant = (definition as Object).get("building_id")
-		if id_value != null and not String(str(id_value)).is_empty():
-			return StringName(str(id_value))
-	return &""
-
-
-static func _read_entity_id(entity: Node) -> int:
-	if entity.has_method("get_entity_id"):
-		var value: Variant = entity.call("get_entity_id")
-		if value is int or value is float:
-			return int(value)
-	var property: Variant = entity.get("entity_id")
-	if property is int or property is float:
-		return int(property)
-	return 0
-
-
-static func _read_task(entity: Node) -> StringName:
-	var value: Variant = null
-	if entity.has_method("get_worker_task"):
-		value = entity.call("get_worker_task")
-	elif entity.has_method("get_task"):
-		value = entity.call("get_task")
-	if value is StringName:
-		return value as StringName
-	if value is String:
-		return StringName(value)
-	return &""
-
-
-static func _is_alive(entity: Node) -> bool:
-	if entity.has_method("is_alive"):
-		return bool(entity.call("is_alive"))
-	if entity.has_method("get_state"):
-		var state: Variant = entity.call("get_state")
-		if state is Object and is_instance_valid(state as Object) and (state as Object).has_method("is_alive"):
-			return bool((state as Object).call("is_alive"))
-	return true
-
-
-static func _read_float(source: Object, method: StringName, fallback: float) -> float:
-	if source == null or not is_instance_valid(source) or not source.has_method(method):
-		return fallback
-	var value: Variant = source.call(method)
-	if value is float or value is int:
-		return float(value)
-	return fallback
-
-
-static func _read_int(source: Object, method: StringName, fallback: int) -> int:
-	if source == null or not is_instance_valid(source) or not source.has_method(method):
-		return fallback
-	var value: Variant = source.call(method)
-	if value is int or value is float:
-		return int(value)
-	return fallback
-
-
-static func _read_bool(source: Object, method: StringName, fallback: bool) -> bool:
-	if source == null or not is_instance_valid(source) or not source.has_method(method):
-		return fallback
-	var value: Variant = source.call(method)
-	return bool(value) if value is bool else fallback

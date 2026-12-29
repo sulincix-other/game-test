@@ -4,15 +4,13 @@ extends RefCounted
 ## Owns no state; all authoritative state stays on the world facade.
 
 var _world: SkirmishWorld = null
-## Cached solid building blocker arrays keyed by navigation blocker version.
-var _solid_blocker_version: int = -1
-var _solid_blockers: Array[BuildingEntity] = []
-var _solid_obbs: Array = []
-var _solid_obb_bounds: Array = []
+var _pushout: World3BuildingPushoutService = null
 
 
 func configure(world: SkirmishWorld) -> void:
 	_world = world
+	_pushout = World3BuildingPushoutService.new()
+	_pushout.configure(world)
 
 
 func request_build(
@@ -305,44 +303,15 @@ func _building_blocks_land_units(building: BuildingEntity) -> bool:
 
 
 func _push_units_out_of_completed_wall(wall: BuildingEntity) -> void:
-	if wall == null or not is_instance_valid(wall) or wall.definition == null:
-		return
-	if not _building_blocks_land_units(wall):
-		return
-	_ensure_solid_blocker_cache()
-	_push_overlapping_units_out(_solid_blockers, _solid_obbs, _solid_obb_bounds)
+	_pushout.push_units_out_of_completed_wall(wall)
 
 
 func _collect_solid_blockers() -> Array[BuildingEntity]:
-	var blockers: Array[BuildingEntity] = []
-	for building: BuildingEntity in _world._navigation.building_blockers():
-		if is_instance_valid(building):
-			blockers.append(building)
-	for building: BuildingEntity in _world._navigation.wall_blockers():
-		if is_instance_valid(building):
-			blockers.append(building)
-	for building: BuildingEntity in _world._navigation.ditch_blockers():
-		if is_instance_valid(building):
-			blockers.append(building)
-	return blockers
+	return _pushout.collect_solid_blockers()
 
 
 func _ensure_solid_blocker_cache() -> void:
-	_world._ensure_building_blocker_caches()
-	var version: int = _world._navigation.blocker_version()
-	if _solid_blocker_version == version:
-		return
-	_solid_blocker_version = version
-	_solid_blockers.clear()
-	_solid_obbs.clear()
-	_solid_obb_bounds.clear()
-	var blockers: Array[BuildingEntity] = _collect_solid_blockers()
-	var broad_reach: float = SkirmishWorld.UNIT_BODY_RADIUS + 0.06
-	for building: BuildingEntity in blockers:
-		_solid_blockers.append(building)
-		var obb: Dictionary = _world.get_building_obb(building)
-		_solid_obbs.append(obb)
-		_solid_obb_bounds.append(FootprintCollision.obb_bounds(obb).grow(broad_reach))
+	_pushout.ensure_solid_blocker_cache()
 
 
 func _push_overlapping_units_out(
@@ -350,119 +319,24 @@ func _push_overlapping_units_out(
 	obbs: Array = [],
 	obb_bounds: Array = []
 ) -> void:
-	if blockers.is_empty():
-		return
-	# Build each blocker OBB/AABB once per tick instead of once per unit pair
-	# (8p ~120 units x ~30 blockers used to rebuild OBB dictionaries every tick).
-	if obbs.size() != blockers.size() or obb_bounds.size() != blockers.size():
-		obbs = []
-		obb_bounds = []
-		var broad_reach: float = SkirmishWorld.UNIT_BODY_RADIUS + 0.06
-		for building: BuildingEntity in blockers:
-			var obb: Dictionary = _world.get_building_obb(building)
-			obbs.append(obb)
-			obb_bounds.append(FootprintCollision.obb_bounds(obb).grow(broad_reach))
-	var near_units: Dictionary = {}
-	for bound_index: int in range(obb_bounds.size()):
-		var bound_rect: Rect2 = obb_bounds[bound_index] as Rect2
-		for unit: SkirmishUnitEntity in _world._unit_spacing.collect_land_units_in_rect(bound_rect):
-			if is_instance_valid(unit) and unit.is_alive():
-				near_units[unit.entity_id] = unit
-	if near_units.is_empty():
-		return
-	for raw_unit: Variant in near_units.values():
-		var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
-		if _push_unit_out_of_solid_buildings(unit, blockers, obbs, obb_bounds):
-			_world.snap_unit_to_ground(unit)
+	_pushout.push_overlapping_units_out(blockers, obbs, obb_bounds)
 
 
 func _resolve_units_inside_solid_buildings() -> void:
-	_ensure_solid_blocker_cache()
-	if _solid_blockers.is_empty():
-		return
-	# Fast reject when no living land unit can touch any blocker footprint.
-	if _world._unit_spacing.has_land_unit_bounds():
-		var unit_bounds: Rect2 = _world._unit_spacing.get_land_bounds().grow(
-			SkirmishWorld.UNIT_BODY_RADIUS
-		)
-		var near_any: bool = false
-		for blocker_bounds: Rect2 in _solid_obb_bounds:
-			if blocker_bounds.intersects(unit_bounds):
-				near_any = true
-				break
-		if not near_any:
-			return
-	_push_overlapping_units_out(_solid_blockers, _solid_obbs, _solid_obb_bounds)
+	_pushout.resolve_units_inside_solid_buildings()
 
 
 func _push_unit_out_of_solid_buildings(
 	unit: SkirmishUnitEntity, blockers: Array[BuildingEntity],
 	obbs: Array = [], obb_bounds: Array = []
 ) -> bool:
-	if unit == null or not is_instance_valid(unit):
-		return false
-	var margin: float = SkirmishWorld.UNIT_BODY_RADIUS + 0.05
-	var point := Vector2(unit.global_position.x, unit.global_position.z)
-	var current: Vector2 = point
-	var moved: bool = false
-	var use_cache: bool = obbs.size() == blockers.size() and obb_bounds.size() == blockers.size()
-	for _iteration: int in range(3):
-		var overlapping: BuildingEntity = null
-		for index: int in range(blockers.size()):
-			var building: BuildingEntity = blockers[index]
-			if not is_instance_valid(building):
-				continue
-			var obb: Dictionary
-			if use_cache:
-				if not (obb_bounds[index] as Rect2).has_point(current):
-					continue
-				obb = obbs[index] as Dictionary
-			else:
-				obb = _world.get_building_obb(building)
-			if (
-				building.definition != null and building.definition.is_ditch
-				and _world.is_position_on_bridge_deck(current.x, current.y, margin)
-			):
-				# Completed wooden bridge decks are walkable over ditch blockers;
-				# never push a unit off the deck because of the ditch underneath.
-				continue
-			if FootprintCollision.circle_overlap(obb, current, margin):
-				overlapping = building
-				break
-		if overlapping == null:
-			break
-		var pushed: Vector2 = _nearest_free_building_exit(
-			current, overlapping, blockers, margin
-		)
-		if pushed.distance_squared_to(current) <= 0.000001:
-			break
-		current = pushed
-		moved = true
-	if not moved:
-		return false
-	unit.global_position.x = current.x
-	unit.global_position.z = current.y
-	return true
+	return _pushout.push_unit_out_of_solid_buildings(unit, blockers, obbs, obb_bounds)
 
 
 func _nearest_free_building_exit(
 	point: Vector2, primary: BuildingEntity, blockers: Array[BuildingEntity], margin: float
 ) -> Vector2:
-	var obb: Dictionary = _world.get_building_obb(primary)
-	var bounds: Rect2 = _world.get_bounds().grow(-SkirmishWorld.MOVE_BOUNDS_INSET)
-	for candidate: Vector2 in FootprintCollision.push_out_candidates(obb, point, margin):
-		if bounds.size.x > 0.0 and not bounds.has_point(candidate):
-			continue
-		var blocked: bool = false
-		for other: BuildingEntity in blockers:
-			if other == primary or not is_instance_valid(other):
-				continue
-			if FootprintCollision.circle_overlap(_world.get_building_obb(other), candidate, margin):
-				blocked = true
-				break
-		if not blocked:
-			return candidate
-	return FootprintCollision.push_point_out(obb, point, margin)
+	return _pushout.nearest_free_building_exit(point, primary, blockers, margin)
 
 
 func _attack_blocked_by_siege_requirement(attacker_def: Variant, target: Node3D) -> bool:

@@ -9,10 +9,15 @@ extends RefCounted
 ## rebinding never makes the codex drift. No gameplay state is mutated.
 
 const SECTION_ORDER: Array[StringName] = [
-	&"start", &"controls", &"economy", &"ages", &"counters", &"heroes", &"map", &"victory",
+	&"start", &"legend", &"controls", &"economy", &"ages", &"counters", &"heroes", &"map", &"victory",
 ]
 
 const SECTION_META: Dictionary = {
+	&"legend": {
+		"title": "Icon Legend",
+		"kicker": "QUICK REFERENCE",
+		"subtitle": "Icons + short labels: resources, roles, commands, map rules, stances and ages.",
+	},
 	&"start": {
 		"title": "Start Here",
 		"kicker": "QUICK START",
@@ -138,6 +143,8 @@ static func get_shared_ability_count() -> int:
 
 static func build_section(section_id: StringName) -> Dictionary:
 	var normalized: StringName = section_id if SECTION_ORDER.has(section_id) else &"start"
+	if normalized == &"legend":
+		return _make_section(&"legend")
 	return HelpContentSections.build(normalized)
 
 

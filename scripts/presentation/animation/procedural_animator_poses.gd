@@ -4,6 +4,101 @@ extends RefCounted
 ## animator script inside the 1000-line budget: worker facing assist, hit
 ## recoil overlay, death topple and wrist rest-axis discovery.
 
+## Maps a node name to an animation slot. Case-insensitive and tolerant of the
+## naming variants used by hero scenes and PlaceholderModelFactory.
+static func slot_for_node_name(node_name: String) -> StringName:
+	var key: String = node_name.to_lower()
+	if key == "handanchorleft" or key == "hand_anchor_left" or key == "handanchorl":
+		return &"wrist_l"
+	if key == "handanchorright" or key == "hand_anchor_right" or key == "handanchorr":
+		return &"wrist_r"
+	if key.begins_with("arm"):
+		if key.contains("left") or key.ends_with("l") or key.ends_with("_l"):
+			return &"arm_l"
+		if key.contains("right") or key.ends_with("r") or key.ends_with("_r"):
+			return &"arm_r"
+		return &"arm_r"
+	if key.begins_with("leg"):
+		# Only biped names ("LegL/R", "LegLeft/Right", "Leg_L/R") map to stride
+		# legs; braced siege legs (LegFrontLeft, LegBrace0) stay legless.
+		var leg_side: String = key.trim_prefix("leg").trim_prefix("_")
+		if leg_side == "l" or leg_side == "left":
+			return &"leg_l"
+		if leg_side == "r" or leg_side == "right":
+			return &"leg_r"
+		return &""
+	if key.begins_with("head"):
+		return &"head"
+	for token: String in ProceduralAnimator.TOOL_TOKENS:
+		if key.contains(token):
+			return &"tool"
+	return &""
+
+
+## Recursively discovers animation limb pivots (rigged anchors skip the legacy
+## separate tool slot). Populates [param limbs] keyed by slot StringName.
+static func discover_limbs(parent: Node, limbs: Dictionary) -> void:
+	var rigged_root: bool = _has_rig_root(parent)
+	for child: Node in parent.get_children():
+		if child.has_meta(HandAttachmentRig.META_EQUIPMENT_ATTACHED):
+			continue
+		if child is Node3D and is_instance_valid(child):
+			if child.has_meta(HandAttachmentRig.META_RIG_INFO):
+				discover_limbs(child, limbs)
+				continue
+			var slot: StringName = slot_for_node_name(String(child.name))
+			if slot == &"":
+				slot = UnitGaitRules.extra_slot_for_node_name(String(child.name))
+			if slot == &"tool" and rigged_root:
+				continue
+			if not slot.is_empty() and not limbs.has(slot):
+				var created_limb: ProceduralAnimator.Limb = make_limb(child as Node3D)
+				created_limb.slot = slot
+				created_limb.slot_index = int(ProceduralAnimator.SLOT_INDEX[slot])
+				limbs[slot] = created_limb
+		discover_limbs(child, limbs)
+
+
+static func _has_rig_root(node: Node) -> bool:
+	var current: Node = node
+	var guard: int = 0
+	while current != null and guard < 8:
+		if current.has_meta(HandAttachmentRig.META_RIG_INFO):
+			return HandAttachmentRig.is_applied(current as Node3D) if current is Node3D else false
+		current = current.get_parent()
+		guard += 1
+	return false
+
+
+static func make_limb(node: Node3D) -> ProceduralAnimator.Limb:
+	var limb: ProceduralAnimator.Limb = ProceduralAnimator.Limb.new()
+	limb.node = node
+	limb.base_pos = node.position
+	limb.base_rot = node.rotation
+	limb.base_basis = Basis.from_euler(limb.base_rot)
+	limb.applied_rot = limb.base_rot
+	limb.base_scale = node.scale
+	return limb
+
+
+static func normalize_kind(kind: StringName, fallback: StringName) -> StringName:
+	var text: String = String(kind).strip_edges().to_lower()
+	if text.is_empty() or text == "generic":
+		return fallback
+	return StringName(text)
+
+
+static func resolve_rig_model(visual_root: Node3D) -> Node3D:
+	if visual_root == null or not is_instance_valid(visual_root):
+		return null
+	if HandAttachmentRig.is_applied(visual_root):
+		return visual_root
+	for child: Node in visual_root.get_children():
+		if child is Node3D and HandAttachmentRig.is_applied(child as Node3D):
+			return child as Node3D
+	return null
+
+
 ## Presentation-only facing assist smoothing (workers aiming at their target).
 static func advance_facing_offset(a: ProceduralAnimator, step: float) -> void:
 	if not a._has_facing_target and is_zero_approx(a._facing_offset_y):

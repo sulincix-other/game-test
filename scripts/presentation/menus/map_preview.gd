@@ -277,6 +277,9 @@ func _draw() -> void:
 	var model: Dictionary = _model if _has_model else build_draw_model({})
 	var rect := Rect2(Vector2.ZERO, size)
 	var radius: float = clampf(minf(size.x, size.y) * 0.075, 4.0, 12.0)
+	if bool(model.get("mystery", false)):
+		_draw_mystery(rect, radius, model)
+		return
 	if is_3d_active():
 		_draw_3d_overlay(rect, radius, model)
 		return
@@ -320,6 +323,45 @@ func _draw() -> void:
 		_draw_feature_over(inner, entry as Dictionary)
 	for entry: Variant in (model["markers"] as Array):
 		_draw_marker(inner, entry as Dictionary, accent)
+	_draw_vignette(inner)
+	_draw_corner_masks(rect, radius, _surface_color)
+	_draw_frame(rect, radius, accent)
+	_draw_interaction(rect, radius, accent)
+
+
+## Mystery card for the Unknown/Random generator modes: foggy slate backdrop
+## with a large glowing question mark and mode-tinted embers.
+func _draw_mystery(rect: Rect2, radius: float, model: Dictionary) -> void:
+	var style: StringName = model.get("mystery_style", &"unknown") as StringName
+	var accent: Color = Color(0.74, 0.62, 0.96, 1.0) if style == &"unknown" else Color(0.96, 0.76, 0.38, 1.0)
+	var deep: Color = Color(0.105, 0.08, 0.16, 1.0) if style == &"unknown" else Color(0.15, 0.11, 0.07, 1.0)
+	draw_rect(rect, _surface_color)
+	var inner: Rect2 = rect.grow(-1.5)
+	draw_rect(inner, deep)
+	var center: Vector2 = inner.position + inner.size * 0.5
+	var min_dim: float = minf(inner.size.x, inner.size.y)
+	for ring: int in range(4):
+		var t: float = float(ring + 1) / 4.0
+		var ring_color: Color = accent
+		ring_color.a = 0.05 + 0.05 * (1.0 - t) + 0.02 * _shimmer
+		draw_circle(center + Vector2((t - 0.5) * min_dim * 0.12, -t * min_dim * 0.05), min_dim * (0.18 + 0.16 * float(ring)), ring_color, true, -1.0, true)
+	for index: int in range(14):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 9100 + index * 37 + (0 if style == &"unknown" else 511)
+		var point: Vector2 = inner.position + Vector2(rng.randf(), rng.randf()) * inner.size
+		var dot_alpha: float = 0.14 + 0.12 * sin(_shimmer * TAU + float(index))
+		draw_circle(point, clampf(min_dim * rng.randf_range(0.012, 0.032), 1.2, 7.0), Color(accent.r, accent.g, accent.b, maxf(dot_alpha, 0.04)), true, -1.0, true)
+	var font: Font = ThemeDB.fallback_font
+	if font != null:
+		var font_size: int = int(clampf(min_dim * 0.5, 26.0, 150.0))
+		var text: String = "?" if style == &"unknown" else "?!"
+		var text_size: Vector2 = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
+		var base_pos := Vector2(
+			inner.position.x + (inner.size.x - text_size.x) * 0.5,
+			inner.position.y + inner.size.y * 0.68
+		)
+		draw_string(font, base_pos + Vector2(2.0, 3.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(0.0, 0.0, 0.0, 0.45))
+		draw_string(font, base_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, accent.lightened(0.18) if style == &"unknown" else accent)
 	_draw_vignette(inner)
 	_draw_corner_masks(rect, radius, _surface_color)
 	_draw_frame(rect, radius, accent)

@@ -22,6 +22,24 @@ static func has_registry() -> bool:
 	return _registry() != null
 
 
+## True when [param id] is a generator mode (`unknown` / `random`) rather than
+## a concrete authored archetype.
+static func is_mode_id(id: StringName) -> bool:
+	var registry: Object = _registry()
+	if registry != null and registry.has_method("is_mode_id"):
+		return bool(registry.call("is_mode_id", normalize(id)))
+	return id == &"unknown" or id == &"random"
+
+
+## Concrete authored archetype ids in registry order (never generator modes).
+static func get_concrete_ids() -> Array[StringName]:
+	var result: Array[StringName] = []
+	for id: StringName in get_ids():
+		if not is_mode_id(id):
+			result.append(id)
+	return result
+
+
 ## Every selectable archetype id in registry display order.
 static func get_ids() -> Array[StringName]:
 	var result: Array[StringName] = []

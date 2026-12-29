@@ -86,13 +86,23 @@ const BIOME_PALETTES: Dictionary = {
 	&"volcanic": {"land": Color(0.33, 0.30, 0.30), "water": Color(0.11, 0.22, 0.31), "accent": Color(0.88, 0.54, 0.34)},
 }
 const KIND_BIOMES: Dictionary = {
+	&"unknown": &"temperate", &"random": &"temperate",
+	&"woodland": &"woodland", &"black_forest": &"woodland", &"pinewood": &"woodland",
 	&"mainland": &"temperate", &"ponds": &"marsh", &"island": &"coastal", &"sea": &"archipelago",
 	&"oasis": &"desert", &"highlands": &"highlands", &"riverlands": &"riverlands",
 	&"twin_lakes": &"temperate", &"badlands": &"desert", &"marshlands": &"marsh",
-	&"arabia": &"desert", &"woodland": &"woodland", &"marsh": &"marsh",
+	&"arabia": &"desert", &"marsh": &"marsh",
 	&"river_crossing": &"riverlands", &"archipelago": &"archipelago",
 	&"savanna": &"savanna", &"steppe": &"savanna", &"tundra": &"tundra", &"volcanic": &"volcanic",
 }
+## Extra schematic forest clusters per land shape for the forest archetypes so
+## the 2D/3D previews read as dense woodland compared with open maps.
+const FOREST_KIND_DENSITY: Dictionary = {
+	&"woodland": 1.4, &"black_forest": 1.8, &"pinewood": 1.6,
+}
+## Randomized generator modes use a dedicated mystery preview ("?") instead of
+## mimicking a concrete map silhouette.
+const MYSTERY_KINDS: Array[StringName] = [&"unknown", &"random"]
 
 
 static func recommended_players_text(raw: Variant) -> String:
@@ -151,7 +161,8 @@ static func build_draw_model(preview: Dictionary) -> Dictionary:
 			water_back.append(shape)
 	var river: PackedVector2Array = _read_river(preview.get("river"))
 	var kind: StringName = _read_key(preview.get("kind"))
-	var has_data: bool = not land.is_empty() or not water_all.is_empty() or river.size() >= 2
+	var is_mystery: bool = MYSTERY_KINDS.has(kind)
+	var has_data: bool = not land.is_empty() or not water_all.is_empty() or river.size() >= 2 or is_mystery
 	if land.is_empty() and water_back.is_empty():
 		land.append({"center": Vector2.ZERO, "radius": 0.92})
 	var biome: StringName = _resolve_biome(_read_key(preview.get("biome")), kind)
@@ -230,6 +241,8 @@ static func build_draw_model(preview: Dictionary) -> Dictionary:
 		})
 	return {
 		"kind": kind,
+		"mystery": is_mystery,
+		"mystery_style": kind if is_mystery else &"",
 		"biome": biome,
 		"biome_label": biome_label,
 		"land": land,
@@ -588,11 +601,14 @@ static func _derive_forests(
 					"radius": clampf(host_radius * 0.14, 0.04, 0.2),
 					"seed": _seed_for(kind, index * 23 + slot, 149),
 				})
+	var density_scale: float = float(FOREST_KIND_DENSITY.get(kind, 1.0))
 	for land_index: int in range(land.size()):
 		var shape: Dictionary = land[land_index]
 		var radius: float = float(shape["radius"])
 		var center: Vector2 = shape["center"] as Vector2
 		var count: int = 2 if radius < 0.3 else 3
+		if density_scale > 1.0:
+			count = maxi(count, int(round(float(count) * density_scale)))
 		var rng := RandomNumberGenerator.new()
 		rng.seed = _seed_for(kind, land_index, 13)
 		for cluster_index: int in range(count):

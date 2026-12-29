@@ -1,0 +1,37 @@
+[gd_resource type="Resource" script_class="HeroDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/hero_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+hero_id = &"hero.stormcaller"
+display_name = "Stormcaller"
+max_health = 540.0
+move_speed = 5.8
+arrival_distance = 0.35
+attack_damage = 24.0
+attack_range = 6.5
+attack_interval = 1.1
+hero_class = &"ranger"
+ability_ids = Array[StringName]([&"ability.command_aura", &"ability.frost_field", &"ability.poison_cloud", &"ability.healing_aura"])
+max_level = 10
+base_xp_to_level = 100
+xp_growth_multiplier = 1.35
+command_aura_radius = 6.5
+command_aura_morale_bonus = 8.0
+command_aura_damage_multiplier = 1.04
+relic_slots = 3
+starting_relic_ids = Array[StringName]([&"relic.mana_crystal"])
+damage_type = &"magic"
+armor_type = &"medium"
+model_key = &"hero.ranger"
+vision_range = 15.0
+ranged_damage = 34.0
+ranged_range = 25.0
+ranged_interval = 1.3
+ranged_projectile_speed = 40.0
+ranged_aim_cone_degrees = 10.0
+ranged_damage_type = &"magic"
+ranged_projectile_kind = &"arrow"
+recall_cost_gold = 150
+recall_cost_food = 100

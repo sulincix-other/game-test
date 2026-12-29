@@ -25,6 +25,7 @@ const TEXTURE_PATHS: Dictionary = {
 	SkirmishCursorRules.CURSOR_RALLY: CURSOR_DIR + "flag.svg",
 	SkirmishCursorRules.CURSOR_EMBARK: CURSOR_DIR + "embark.svg",
 	SkirmishCursorRules.CURSOR_LAND: CURSOR_DIR + "land.svg",
+	SkirmishCursorRules.CURSOR_DEMOLISH: CURSOR_DIR + "hammer.svg",
 	SkirmishCursorRules.CURSOR_INVALID: CURSOR_DIR + "not_allowed.svg",
 }
 ## Action point of each cursor in 48x48 texture pixels (cutting edge, tip, ...).
@@ -39,6 +40,7 @@ const HOTSPOTS: Dictionary = {
 	SkirmishCursorRules.CURSOR_RALLY: Vector2i(14, 43),
 	SkirmishCursorRules.CURSOR_EMBARK: Vector2i(24, 24),
 	SkirmishCursorRules.CURSOR_LAND: Vector2i(24, 24),
+	SkirmishCursorRules.CURSOR_DEMOLISH: Vector2i(33, 14),
 	SkirmishCursorRules.CURSOR_INVALID: Vector2i(24, 24),
 }
 ## Open-water margin for naval rally points (mirrors SkirmishWorld.SHIP_WATER_MARGIN).
@@ -233,9 +235,15 @@ func _build_context() -> SkirmishCursorRules.CursorContext:
 	if context.build_mode:
 		context.build_valid = _is_build_preview_valid()
 		return context
+	if _input_controller.has_method("get_command_mode"):
+		context.command_mode = StringName(_input_controller.get_command_mode())
 	_fill_selection_context(context)
 	var mouse_position: Vector2 = get_mouse_screen_position()
 	var hovered: Variant = _input_controller.pick_entity(mouse_position)
+	if hovered == null and (context.own_worker_count > 0 or context.command_mode == &"demolish"):
+		hovered = SkirmishPicking.pick_demolish_target(
+			_camera, mouse_position, _world, Callable(self, "_is_entity_visible").bind(0)
+		)
 	if hovered != null:
 		_fill_hover_context(context, hovered)
 	elif context.own_unit_count == 0 and context.own_building_count > 0 and context.rally_ready:
@@ -443,6 +451,8 @@ func _fill_building_hover(
 	if entity.has_method("is_constructed"):
 		constructed = bool(entity.call("is_constructed"))
 	if not context.hover_owned:
+		if constructed and SkirmishPicking.is_demolishable_neutral_feature(entity):
+			context.hover_demolishable = true
 		return
 	if not constructed:
 		context.hover_building_incomplete = true

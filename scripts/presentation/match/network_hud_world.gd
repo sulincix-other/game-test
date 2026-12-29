@@ -764,3 +764,67 @@ func can_repair_building(player_id: int, building_entity_id: int) -> Dictionary:
 		"ok": bool(info.get("ok", false)),
 		"reason": info.get("reason", &"not_owner") as StringName,
 	}
+
+
+func _is_demolishable_wrapper(building: NetworkHudEntity) -> bool:
+	if building == null or not is_instance_valid(building) or not building.is_alive():
+		return false
+	if building.owner_player_id != 0 or not building.is_constructed():
+		return false
+	var definition: Variant = building.get_definition()
+	if not (definition is BuildingDefinition):
+		return false
+	var building_def: BuildingDefinition = definition as BuildingDefinition
+	return building_def.is_bridge or building_def.is_ditch
+
+
+func get_demolishable_building_ids() -> Array[int]:
+	var ids: Array[int] = []
+	for raw_id: Variant in _buildings.keys():
+		var building: NetworkHudEntity = _buildings[raw_id] as NetworkHudEntity
+		if _is_demolishable_wrapper(building):
+			ids.append(int(raw_id))
+	ids.sort()
+	return ids
+
+
+func has_demolishable_buildings() -> bool:
+	return not get_demolishable_building_ids().is_empty()
+
+
+func get_demolish_summary(player_id: int) -> Dictionary:
+	if get_demolishable_building_ids().is_empty():
+		return {"active": false}
+	var worker_count: int = 0
+	for raw_id: Variant in _units.keys():
+		var unit: NetworkHudEntity = _units[raw_id] as NetworkHudEntity
+		if unit == null or not is_instance_valid(unit) or not unit.is_alive():
+			continue
+		if unit.owner_player_id != player_id:
+			continue
+		if unit.get_task() == SkirmishUnitEntity.TASK_DEMOLISH:
+			worker_count += 1
+	if worker_count <= 0:
+		return {"active": false}
+	return {
+		"active": true, "building_entity_id": 0, "building_id": &"",
+		"name": "Bridge or ditch", "is_bridge": false, "is_ditch": false,
+		"progress": -1.0, "remaining_seconds": 0.0, "worker_count": worker_count,
+	}
+
+
+func get_demolish_info(building_entity_id: int, _player_id: int = 0) -> Dictionary:
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
+	if not _is_demolishable_wrapper(building):
+		return {"ok": false, "reason": &"not_demolishable", "building_entity_id": building_entity_id, "building_id": &"", "name": "", "is_bridge": false, "is_ditch": false, "duration_seconds": 0.0, "progress": 0.0, "remaining_seconds": 0.0, "demolishing": false, "worker_count": 0}
+	var definition: BuildingDefinition = building.get_definition() as BuildingDefinition
+	var live: bool = _match_live and not _match_over
+	return {
+		"ok": live, "reason": &"ok" if live else &"match_over",
+		"building_entity_id": building_entity_id, "building_id": definition.building_id,
+		"name": building.get_display_name(),
+		"is_bridge": definition.is_bridge, "is_ditch": definition.is_ditch,
+		"duration_seconds": definition.build_time_seconds,
+		"progress": 0.0, "remaining_seconds": definition.build_time_seconds,
+		"demolishing": false, "worker_count": 0,
+	}

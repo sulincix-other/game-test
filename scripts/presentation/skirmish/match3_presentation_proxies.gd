@@ -57,7 +57,7 @@ func focus_on_selection() -> bool:
 
 
 func is_touch_world_interactive() -> bool:
-	if bool(_match._menu_paused) or bool(_match._match_over):
+	if bool(_match._menu_paused) or bool(_match._match_over) or bool(_match._spectator_mode):
 		return false
 	var hud: SkirmishHud = _match._hud as SkirmishHud
 	if hud != null and hud.is_help_open():

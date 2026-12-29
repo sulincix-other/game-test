@@ -22,7 +22,9 @@ func enter_tree(match_node: Node3D) -> void:
 	var map_node: TestValleyMap = _match.get_node_or_null(^"TestValley") as TestValleyMap
 	if map_node == null:
 		return
-	var pending_setup: bool = MatchSetupState.has_pending or MatchSetupState.has_resolution()
+	var pending_setup: bool = (
+		LocalSkirmishState.has_pending() or MatchSetupState.has_pending or MatchSetupState.has_resolution()
+	)
 	if (
 		pending_setup
 		or MatchSetupState.get_map_size_id() != &"duel"
@@ -79,6 +81,20 @@ func stage_presentation_group(label: String, progress: float, steps: Array[Calla
 			step.call()
 
 
+func _active_player_count_for_map() -> int:
+	var roster: MatchRoster = _match._match_roster as MatchRoster
+	if roster != null:
+		return maxi(roster.get_player_count(), MatchRoster.MIN_PLAYERS)
+	return maxi(int(_match._active_player_count), MatchRoster.MIN_PLAYERS)
+
+
+func _map_size_id_for_generation() -> StringName:
+	var roster: MatchRoster = _match._match_roster as MatchRoster
+	if roster != null:
+		return roster.size_id
+	return MapSizePreset.normalize(StringName(String(_match._generated_map_size_id)))
+
+
 func stage_build_map_sync() -> void:
 	if not bool(_match._needs_generated_map):
 		return
@@ -86,8 +102,8 @@ func stage_build_map_sync() -> void:
 	var camera_rig: RtsCameraController = _match._camera_rig as RtsCameraController
 	var match_definition: MapDefinition = MapGenerator.generate_for_match(
 		int(_match._generated_map_seed),
-		StringName(_match._generated_map_size_id),
-		2,
+		_map_size_id_for_generation(),
+		_active_player_count_for_map(),
 		map.definition,
 		StringName(_match._generated_map_type_id)
 	)
@@ -103,8 +119,8 @@ func stage_build_map_staged() -> void:
 	var camera_rig: RtsCameraController = _match._camera_rig as RtsCameraController
 	var match_definition: MapDefinition = MapGenerator.generate_for_match(
 		int(_match._generated_map_seed),
-		StringName(_match._generated_map_size_id),
-		2,
+		_map_size_id_for_generation(),
+		_active_player_count_for_map(),
 		map.definition,
 		StringName(_match._generated_map_type_id)
 	)
@@ -119,11 +135,7 @@ func on_map_build_progress(fraction: float, label: String) -> void:
 
 func stage_hud_and_world() -> void:
 	var hud: SkirmishHud = _match._hud as SkirmishHud
-	hud.set_map_name("%s | %s vs %s | Skirmish" % [
-		str(_match._map_title_with_seed()),
-		str(_match._nation_display_name(StringName(_match._player_nation_id))),
-		str(_match._nation_display_name(StringName(_match._enemy_nation_id))),
-	])
+	hud.set_map_name(_hud_map_name())
 	var world: Node3D = _match._world as Node3D
 	hud.configure(world)
 	hud.set_controls_visible(bool(GameSettings.get_value(&"show_controls_in_match")))
@@ -138,17 +150,37 @@ func stage_hud_and_world() -> void:
 		world.call(
 			"configure",
 			_match._map,
-			{1: _match._player_nation_id, 2: _match._enemy_nation_id},
-			_match._match_options
+			_match._nations_by_player.duplicate(true),
+			_match._match_options,
+			_match._match_roster,
+			_match._ai_profile_id
 		)
 		world.call("start_match")
 	else:
 		push_warning("SkirmishMatch: SkirmishWorld backend is unavailable; running in presentation-only mode.")
 		hud.show_feedback("Skirmish backend is unavailable.", true)
-	_match._setup_guided_tutorial()
+	if bool(_match._spectator_mode):
+		_match._apply_spectator_mode()
+		_match._tutorial_mode = &"inactive"
+	else:
+		_match._setup_guided_tutorial()
 	# Attached after map generation/rebuild and world configure so the void
 	# always matches the active playable bounds for any map size/seed.
 	_match._configure_map_edge_void()
+
+
+func _hud_map_name() -> String:
+	var title: String = str(_match._map_title_with_seed())
+	if bool(_match._spectator_mode):
+		return "%s | AI vs AI — Spectating" % title
+	var roster: MatchRoster = _match._match_roster as MatchRoster
+	if roster != null and roster.get_player_count() > 2:
+		return "%s | %d Players | Local Skirmish" % [title, roster.get_player_count()]
+	return "%s | %s vs %s | Skirmish" % [
+		title,
+		str(_match._nation_display_name(StringName(_match._player_nation_id))),
+		str(_match._nation_display_name(StringName(_match._enemy_nation_id))),
+	]
 
 
 func stage_presentation_ready() -> void:

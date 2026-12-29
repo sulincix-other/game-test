@@ -68,14 +68,12 @@ func configure(
 	if _world_picker != null and _camera != null:
 		_world_picker.set_camera(_camera)
 
-
 func set_input_enabled(enabled: bool) -> void:
 	_input_enabled = enabled
 	if not enabled:
 		_drag_active = false
 		if _placing:
 			cancel_placement()
-
 
 func is_input_enabled() -> bool:
 	return _input_enabled
@@ -118,10 +116,8 @@ func handle_command(screen_position: Vector2, queued: bool = false) -> void:
 func get_selection() -> Array[int]:
 	return _selection.duplicate()
 
-
 func get_livestock_selection() -> Array[int]:
 	return _livestock_selection.duplicate()
-
 
 func select_ids(ids: Array, additive: bool = false) -> void:
 	_selection = SELECTION_RULES.apply_selection(
@@ -130,7 +126,6 @@ func select_ids(ids: Array, additive: bool = false) -> void:
 	if not additive:
 		_livestock_selection.clear()
 	_apply_selection()
-
 
 func _is_selectable_own_entity(entity_id: int) -> bool:
 	if _mirror == null:
@@ -141,7 +136,6 @@ func _is_selectable_own_entity(entity_id: int) -> bool:
 		and _mirror.is_own_owner(int(entry.get("owner", 0)))
 		and not NetworkMatchPresenter.is_natural_bridge_entry(entry)
 	)
-
 
 func select_livestock(ids: Array, additive: bool = false) -> void:
 	var next: Array[int] = []
@@ -161,7 +155,6 @@ func select_livestock(ids: Array, additive: bool = false) -> void:
 	if not additive:
 		_selection.clear()
 	_apply_selection()
-
 
 func clear_selection() -> void:
 	_selection.clear()
@@ -192,7 +185,6 @@ func prune_selection() -> void:
 	if changed:
 		_apply_selection()
 
-
 func _apply_selection() -> void:
 	if _presenter != null:
 		_presenter.set_selection(_selection, _livestock_selection)
@@ -218,7 +210,6 @@ func get_idle_worker_ids() -> Array[int]:
 		ids.append(int(entry.get("id", 0)))
 	ids.sort()
 	return ids
-
 
 func get_idle_worker_count() -> int:
 	return get_idle_worker_ids().size()
@@ -249,7 +240,6 @@ func select_all_idle_workers() -> bool:
 func get_local_owner_id() -> int:
 	return _local_slot()
 
-
 func _local_slot() -> int:
 	return _mirror.get_local_slot() if _mirror != null else 0
 
@@ -274,10 +264,8 @@ func get_owned_unit_ids(player_id: int) -> Array[int]:
 		return []
 	return _own_unit_ids()
 
-
 func get_drag_rect() -> Rect2:
 	return Rect2(_drag_start, _drag_current - _drag_start).abs()
-
 
 func is_dragging() -> bool:
 	return _drag_active
@@ -313,12 +301,10 @@ func _send(intent: Dictionary) -> int:
 	command_sent.emit(action, request_id)
 	return request_id
 
-
 func issue_move(destination: Vector3, queued: bool = false) -> int:
 	return _send(NetworkMatchIntents.build_move(
 		_own_unit_ids(), destination, _command_mode.get_formation_preference(), queued
 	))
-
 
 func issue_attack_move(destination: Vector3, queued: bool = false) -> int:
 	var request_id: int = _send(NetworkMatchIntents.build_attack_move(
@@ -328,7 +314,6 @@ func issue_attack_move(destination: Vector3, queued: bool = false) -> int:
 		feedback.emit("Queued: Attack-move." if queued else "Attack-moving.", false)
 	return request_id
 
-
 func issue_patrol(destination: Vector3, queued: bool = false) -> int:
 	var request_id: int = _send(NetworkMatchIntents.build_patrol(
 		_own_unit_ids(), destination, _command_mode.get_formation_preference(), queued
@@ -337,10 +322,8 @@ func issue_patrol(destination: Vector3, queued: bool = false) -> int:
 		feedback.emit("Queued: Patrol." if queued else "Patrolling.", false)
 	return request_id
 
-
 func issue_cancel_queued_order(index: int = -1) -> int:
 	return _send(NetworkMatchIntents.build_cancel_queued_order(_own_unit_ids(), index))
-
 
 func issue_clear_order_queue() -> int:
 	return _send(NetworkMatchIntents.build_clear_order_queue(_own_unit_ids()))
@@ -351,18 +334,14 @@ func issue_clear_order_queue() -> int:
 func is_command_mode() -> bool:
 	return _command_mode.is_active()
 
-
 func get_command_mode() -> StringName:
 	return _command_mode.get_mode()
-
 
 func get_command_mode_hint() -> String:
 	return _command_mode.get_hint_text()
 
-
 func get_command_mode_color() -> Color:
 	return _command_mode.get_cursor_color()
-
 
 func begin_command_mode(mode: StringName) -> bool:
 	if not SkirmishCommandInput.MODES.has(mode):
@@ -376,18 +355,14 @@ func begin_command_mode(mode: StringName) -> bool:
 	feedback.emit(_command_mode.get_hint_text(), false)
 	return true
 
-
 func cancel_command_mode() -> void:
 	_command_mode.cancel()
-
 
 func get_formation_preference() -> StringName:
 	return _command_mode.get_formation_preference()
 
-
 func set_formation_preference(formation: StringName) -> bool:
 	return _command_mode.set_formation_preference(formation)
-
 
 func handle_command_mode_click(position: Vector3, queued: bool = false) -> int:
 	var mode: StringName = _command_mode.get_mode()
@@ -400,16 +375,13 @@ func handle_command_mode_click(position: Vector3, queued: bool = false) -> int:
 		return _send(NetworkMatchIntents.build_plant_sapling(_own_worker_ids(), _clamp_point(position)))
 	return issue_patrol(_clamp_point(position), queued)
 
-
 func issue_stop() -> int:
 	if not _livestock_selection.is_empty() and _own_unit_ids().is_empty():
 		return _send(NetworkMatchIntents.build_stop_livestock(_livestock_selection))
 	return _send(NetworkMatchIntents.build_stop(_selection))
 
-
 func issue_attack(target_id: int, queued: bool = false) -> int:
 	return _send(NetworkMatchIntents.build_attack(_own_unit_ids(), target_id, queued))
-
 
 func issue_gather(node_id: int) -> int:
 	return _send(NetworkMatchIntents.build_gather(_own_worker_ids(), node_id))
@@ -458,6 +430,14 @@ func issue_cancel_upgrade(building_entity_id: int) -> int:
 func issue_repair(building_entity_id: int, worker_ids: Array = []) -> int:
 	var workers: Array = worker_ids if not worker_ids.is_empty() else _own_worker_ids()
 	return _send(NetworkMatchIntents.build_repair(workers, building_entity_id))
+
+
+func issue_demolish(building_entity_id: int, worker_ids: Array = []) -> int:
+	var workers: Array = worker_ids if not worker_ids.is_empty() else _own_worker_ids()
+	if workers.is_empty():
+		feedback.emit("Select your own Worker first.", true)
+		return 0
+	return _send(NetworkMatchIntents.build_demolish(workers, building_entity_id))
 
 
 func issue_set_rally(position: Vector3) -> int:
@@ -789,9 +769,12 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 				get_viewport().set_input_as_handled()
 				return
 			if _command_mode.is_active():
-				handle_command_mode_click(
-					_pick_ground_position(event.position), event.shift_pressed or Input.is_action_pressed("queue_order")
-				)
+				if _command_mode.get_mode() == SkirmishCommandInput.MODE_DEMOLISH:
+					_handle_demolish_mode_click(event.position)
+				else:
+					handle_command_mode_click(
+						_pick_ground_position(event.position), event.shift_pressed or Input.is_action_pressed("queue_order")
+					)
 				get_viewport().set_input_as_handled()
 				return
 			_drag_start = event.position
@@ -863,6 +846,19 @@ func _box_select(rect: Rect2, additive: bool) -> void:
 			clear_selection()
 		return
 	select_ids(chosen, additive)
+
+
+func _handle_demolish_mode_click(screen_pos: Vector2) -> void:
+	_command_mode.cancel()
+	var picked: Dictionary = _presenter.pick_attack_target_at_screen(screen_pos, _camera)
+	var picked_type: String = String(picked.get("type", "none"))
+	var picked_id: int = int(picked.get("id", 0))
+	var entry: Dictionary = _mirror.get_entity(picked_id) if picked_type == "entity" and picked_id > 0 else {}
+	if not NetworkMatchIntents.is_demolishable_entry(entry):
+		feedback.emit("Select a neutral bridge or ditch.", true)
+		return
+	if issue_demolish(picked_id) > 0:
+		feedback.emit("Dismantling %s." % NetworkMatchMirror.display_name_for_entity(entry), false)
 
 
 func _handle_right_click(screen_pos: Vector2, queued: bool = false) -> void:
@@ -961,6 +957,10 @@ func _handle_key(event: InputEventKey) -> void:
 		return
 	if event.is_action_pressed("patrol") or keycode == KEY_P:
 		begin_command_mode(SkirmishCommandInput.MODE_PATROL)
+		get_viewport().set_input_as_handled()
+		return
+	if keycode == KEY_DELETE:
+		begin_command_mode(SkirmishCommandInput.MODE_DEMOLISH)
 		get_viewport().set_input_as_handled()
 		return
 	if keycode == KEY_S or keycode == KEY_X:

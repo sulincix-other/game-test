@@ -56,6 +56,7 @@ func _run_attack_step() -> void:
 		_execute_retreat(fighters, hero_ids, plan, home_position)
 		_ai._site_target_site_id = &""
 		_ai._site_target_position = Vector3.INF
+		_ai._home_defending = false
 		_handle_attack_ships(ships)
 		return
 	_ai._retreating = false
@@ -85,9 +86,18 @@ func _run_attack_step() -> void:
 	# home/buildings (never recalls a winning wave because of a far fight).
 	var planned_stance: StringName = plan.get("stance", &"build_up") as StringName
 	var hotspot: Dictionary = _pick_home_defend_hotspot(home_position)
-	if planned_stance == StrategicPlanner.STANCE_DEFEND or (
-		not hotspot.is_empty() and threat_level >= defend_threshold
-	):
+	var home_threat_level: float = (
+		float(hotspot.get("threat", threat_level)) if not hotspot.is_empty() else 0.0
+	)
+	var home_defend_active: bool = AiTacticsRules.should_hold_home_defense(
+		planned_stance == StrategicPlanner.STANCE_DEFEND,
+		not hotspot.is_empty(),
+		home_threat_level,
+		defend_threshold,
+		_ai._home_defending
+	)
+	_ai._home_defending = home_defend_active
+	if home_defend_active:
 		_execute_home_defense(fighters, home_position, hotspot)
 		_handle_attack_ships(ships)
 		return
@@ -135,6 +145,8 @@ func _run_attack_step() -> void:
 			_ai._assault_engaged = false
 			_ai._attack_wave_cooldown = maxf(_ai._attack_wave_cooldown, 8.0)
 		if target != null:
+			if not _ai._assault_engaged:
+				_ai._begin_attack_wave_composition()
 			_ai._assault_engaged = true
 			_request_combat_stance(attack_group, CombatStance.AGGRESSIVE)
 			var target_id: int = int(target.get("entity_id"))
@@ -231,6 +243,24 @@ func _run_attack_step() -> void:
 	_handle_attack_ships(ships)
 	if not attacked_this_step:
 		_try_contest_capture_site(fighters, home_position, threat_level)
+
+
+## True when the tracked attack target was removed/destroyed and the squad is
+## free to immediately acquire and order the next hostile target.
+func _should_retarget_after_target_lost() -> bool:
+	if _ai._world == null:
+		return false
+	var target_destroyed: bool = false
+	if _ai._attack_last_target_id > 0:
+		var previous: Node3D = _ai._world.get_entity_by_id(_ai._attack_last_target_id)
+		target_destroyed = (
+			previous == null or not is_instance_valid(previous) or not previous.is_inside_tree()
+			or (previous.has_method("is_alive") and not bool(previous.call("is_alive")))
+		)
+	return AiTacticsRules.should_retarget_after_target_lost(
+		_ai._attack_last_target_id, target_destroyed, _ai._retreating,
+		_ai._home_defending, bool(_ai._last_plan.get("retreat", false))
+	)
 
 
 func _handle_attack_ships(ships: Array[int]) -> void:
@@ -342,6 +372,14 @@ func _execute_home_defense(
 	_request_combat_stance(fighter_ids, CombatStance.DEFEND)
 	var hotspot_position: Vector3 = hotspot.get("position", Vector3.INF) as Vector3
 	var defend_point: Vector3 = AiTacticsRules.pick_defend_point(home_position, hotspot_position)
+	# A hotspot accepted because it threatens an owned building outside the
+	# home leash must be defended locally, not converted into a march home.
+	if (
+		hotspot_position.is_finite()
+		and _ai._planar_distance(defend_point, home_position) <= 0.5
+		and _ai._planar_distance(hotspot_position, home_position) > 0.5
+	):
+		defend_point = hotspot_position
 	_ai._last_defend_point = defend_point
 	var target: SkirmishUnitEntity = _pick_home_defense_target(hotspot)
 	if target != null:
@@ -417,9 +455,16 @@ func _try_contest_capture_site(
 	var safety_threshold: float = (
 		(_ai._profile.defend_threat_threshold if _ai._profile != null else 0.5) * _ai.SITE_CONTEST_SAFETY_FACTOR
 	)
-	var selected: Dictionary = AiTacticsRules.select_contest_site(
-		raw_sites as Array, own_team, home_position, _ai._own_age_order(), threat_level,
-		_ai._retreating, _ai.SITE_CONTEST_MIN_AGE_ORDER, safety_threshold
+	# Only a real home-area hotspot blocks site duty: combat around the distant
+	# site itself raises global threat but must not pull the squad home.
+	var site_home_hotspot: Dictionary = _pick_home_defend_hotspot(home_position)
+	var home_threat: float = (
+		float(site_home_hotspot.get("threat", threat_level)) if not site_home_hotspot.is_empty() else 0.0
+	)
+	var selected: Dictionary = AiTacticsRules.select_site_mission(
+		raw_sites as Array, own_team, home_position, _ai._own_age_order(), home_threat,
+		_ai._retreating, _ai._site_target_site_id, _ai.SITE_CONTEST_MIN_AGE_ORDER,
+		safety_threshold, true
 	)
 	if selected.is_empty():
 		_ai._site_target_site_id = &""
@@ -427,6 +472,7 @@ func _try_contest_capture_site(
 		return
 	var site_id: StringName = selected["site_id"] as StringName
 	var position: Vector3 = selected["position"] as Vector3
+	var mode: StringName = selected.get("mode", &"contest") as StringName
 	_ai._site_target_site_id = site_id
 	_ai._site_target_position = position
 	var squad_size: int = AiTacticsRules.site_squad_size(fighter_ids.size(), _ai.SITE_CONTEST_MAX_SQUAD)
@@ -450,6 +496,16 @@ func _try_contest_capture_site(
 			var raw_radius: Variant = (raw_definition as Object).get("capture_radius")
 			if raw_radius is float or raw_radius is int:
 				capture_radius = maxf(float(raw_radius), 0.5)
+	var hold_radius: float = AiTacticsRules.site_hold_radius(capture_radius)
+	# Owned/contested site guard: fight visible hostiles near the site post
+	# instead of idling or drifting home, without chasing across the map.
+	var near_target: Node3D = null
+	if mode != &"contest":
+		var engage_radius: float = AiTacticsRules.site_guard_engage_radius(capture_radius)
+		near_target = _nearest_hostile_unit(
+			_ai._hostile_player_ids(), position, false, false, engage_radius
+		)
+	var target_id: int = int(near_target.get("entity_id")) if near_target != null else 0
 	var squad: Array[int] = []
 	for index: int in range(mini(squad_size, sorted_ids.size())):
 		var entity_id: int = sorted_ids[index]
@@ -462,7 +518,19 @@ func _try_contest_capture_site(
 		):
 			continue
 		squad.append(entity_id)
-		if _ai._planar_distance(unit.global_position, position) <= capture_radius * 0.6:
+		if _ai._planar_distance(unit.global_position, position) <= hold_radius:
+			# Re-anchor a stale move order (e.g. a cleared home-defense move)
+			# instead of letting the guard keep walking away from the site.
+			if (
+				unit.get_task() == SkirmishUnitEntity.TASK_MOVE
+				and _ai._planar_distance(unit.get_move_target(), position) > 1.5
+			):
+				_ai._world.request_move(_ai._player_id, [entity_id], position)
+			continue
+		if (
+			unit.get_task() == SkirmishUnitEntity.TASK_ATTACK
+			and target_id > 0 and unit.get_task_target_id() == target_id
+		):
 			continue
 		if (
 			unit.get_task() == SkirmishUnitEntity.TASK_MOVE
@@ -470,8 +538,24 @@ func _try_contest_capture_site(
 		):
 			continue
 		_ai._world.request_move(_ai._player_id, [entity_id], position)
-	if not squad.is_empty():
-		_request_combat_stance(squad, CombatStance.DEFEND)
+	if squad.is_empty():
+		return
+	_request_combat_stance(squad, CombatStance.DEFEND)
+	if target_id <= 0:
+		return
+	var attack_ids: Array[int] = []
+	for entity_id: int in squad:
+		var fighter: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
+		if fighter == null or not fighter.is_alive():
+			continue
+		if (
+			fighter.get_task() == SkirmishUnitEntity.TASK_ATTACK
+			and fighter.get_task_target_id() == target_id
+		):
+			continue
+		attack_ids.append(entity_id)
+	if not attack_ids.is_empty():
+		_ai._world.request_attack(_ai._player_id, attack_ids, target_id)
 
 
 func _request_combat_stance(unit_ids: Array[int], stance: StringName) -> bool:
@@ -606,10 +690,11 @@ func _target_is_usable(target: Node3D) -> bool:
 
 
 func _nearest_hostile_unit(
-	hostiles: Array[int], origin: Vector3, workers_only: bool, allow_workers: bool
+	hostiles: Array[int], origin: Vector3, workers_only: bool, allow_workers: bool,
+	max_distance: float = INF
 ) -> Node3D:
 	var best: Node3D = null
-	var best_distance: float = INF
+	var best_distance: float = maxf(max_distance, 0.0)
 	for hostile_id: int in hostiles:
 		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
 			if unit == null or not unit.is_alive() or unit.is_naval():

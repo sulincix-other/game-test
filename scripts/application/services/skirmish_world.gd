@@ -56,6 +56,11 @@ signal upgrade_canceled(building_entity_id: int, target_id: StringName, refund: 
 signal repair_started(building_entity_id: int, worker_ids: Array[int])
 signal repair_completed(building_entity_id: int)
 signal repair_stopped(building_entity_id: int, reason: StringName)
+## Worker demolition lifecycle for neutral completed bridges/ditches.
+signal building_demolish_started(building_entity_id: int, worker_ids: Array[int])
+signal building_demolish_progress(building_entity_id: int, progress: float)
+signal building_demolish_completed(building_entity_id: int)
+signal building_demolish_stopped(building_entity_id: int, reason: StringName)
 ## Emitted on every gate phase transition (closed/opening/open/closing) and
 ## when a closing gate reverses back to opening.
 signal gate_state_changed(gate_entity_id: int, previous_state: StringName, new_state: StringName)
@@ -179,6 +184,7 @@ const World3NationTechServiceRuntime = preload("res://scripts/application/servic
 const World3TickServiceRuntime = preload("res://scripts/application/services/world/world3_tick_service.gd")
 const World3EconomyServiceRuntime = preload("res://scripts/application/services/world/world3_economy_service.gd")
 const World3LifecycleServiceRuntime = preload("res://scripts/application/services/world/world3_lifecycle_service.gd")
+const World3DemolitionServiceRuntime = preload("res://scripts/application/services/world/world3_demolition_service.gd")
 const World3BuildProductionServiceRuntime = preload("res://scripts/application/services/world/world3_build_production_service.gd")
 const WallGateUpgradeServiceRuntime = preload("res://scripts/application/services/world/wall_gate_upgrade_service.gd")
 const World3WorkerOrdersServiceRuntime = preload("res://scripts/application/services/world/world3_worker_orders_service.gd")
@@ -190,6 +196,8 @@ const DRILL_COST_MULTIPLIER: float = 0.6
 const DRILL_TIME_MULTIPLIER: float = 0.7
 ## Wall movement checks use this body radius around the unit's centre.
 const UNIT_BODY_RADIUS: float = 0.38
+## Workers hammer a neutral bridge/ditch from this far outside its footprint edge.
+const DEMOLISH_REACH_MARGIN: float = 1.2
 ## Blocked attackers switch to an adjacent enemy wall after this long.
 const BLOCKED_ATTACK_SWITCH_SECONDS: float = 0.8
 const BLOCKED_ATTACK_WALL_SEARCH_RADIUS: float = 2.2
@@ -420,6 +428,7 @@ var _match_options: Dictionary = {
 	"heroes_enabled": false,
 	"starting_age_id": "age.outpost",
 	"starting_resources_multiplier": 1.0,
+	"player_hero_id": "",
 }
 ## Idle auto-attack runtime (typed records, visibility caches, idle buffer).
 var _auto_attack_runtime: AutoAttackRuntime = null
@@ -477,6 +486,8 @@ var _upgrade_paid_costs: Dictionary = {}
 var _research_paid_costs: Dictionary = {}
 ## building entity_id -> {"workers": Array[int], "remaining_hp": float, "total_hp": float}.
 var _repair_states: Dictionary = {}
+## building entity_id -> {"workers": Array[int], "progress": float, "required": float, "last_player_id": int}.
+var _demolish_states: Dictionary = {}
 ## player_id -> hero_id of a fallen nation hero awaiting a paid Town Center recall.
 var _fallen_heroes: Dictionary = {}
 ## hero_id -> cached zero-population UnitDefinition adapted from HeroDefinition.
@@ -502,6 +513,7 @@ var _world3_nation_tech: World3NationTechServiceRuntime = null
 var _world3_ticks: World3TickServiceRuntime = null
 var _world3_economy: World3EconomyServiceRuntime = null
 var _world3_lifecycle: World3LifecycleServiceRuntime = null
+var _world3_demolition: World3DemolitionServiceRuntime = null
 var _world3_build_production: World3BuildProductionServiceRuntime = null
 var _wall_gate_upgrade: WallGateUpgradeServiceRuntime = null
 var _world3_worker_orders: World3WorkerOrdersServiceRuntime = null
@@ -547,6 +559,8 @@ func _init() -> void:
 	_world3_economy.configure(self)
 	_world3_lifecycle = World3LifecycleServiceRuntime.new()
 	_world3_lifecycle.configure(self)
+	_world3_demolition = World3DemolitionServiceRuntime.new()
+	_world3_demolition.configure(self)
 	_world3_build_production = World3BuildProductionServiceRuntime.new()
 	_world3_build_production.configure(self)
 	_wall_gate_upgrade = WallGateUpgradeServiceRuntime.new()
@@ -670,9 +684,11 @@ func configure(
 	_wall_gate_pairs.clear()
 	_fallen_heroes.clear()
 	_sapling_planters.clear()
+	_demolish_states.clear()
 	if _hero_rpg_service != null:
 		_hero_rpg_service.reset()
 	_match_options["starting_resources_multiplier"] = GameSettings.STARTING_RESOURCES_DEFAULT_MULTIPLIER
+	_match_options["player_hero_id"] = ""
 	set_match_options(match_options)
 	_player_nations.clear()
 	_nations_active = false
@@ -949,6 +965,10 @@ func set_match_options(options: Dictionary) -> void:
 		_match_options["starting_resources_multiplier"] = GameSettings.normalize_starting_resources_multiplier(
 			_option_value(options, "starting_resources_multiplier")
 		)
+	if _has_option(options, "player_hero_id"):
+		_match_options["player_hero_id"] = String(NationHeroCatalog.sanitize_hero_id(
+			_option_value(options, "player_hero_id")
+		))
 	_invalidate_passive_income()
 
 
@@ -1082,6 +1102,7 @@ func start_match() -> void:
 	_wall_gate_pairs.clear()
 	_wall_breach_states.clear()
 	_sapling_planters.clear()
+	_demolish_states.clear()
 	_transport.reset()
 	_ghost_resource_anchors.clear()
 	_garrison.reset()
@@ -1939,8 +1960,9 @@ func _spawn_building(
 	var blocks_land: bool = _definition_blocks_land_units(definition) or definition.is_bridge or definition.is_ditch
 	if blocks_land:
 		_invalidate_routes()
-		if not constructed:
-			_push_units_out_of_completed_wall(building)
+		# Fresh sites AND pre-constructed placements (e.g. starting Town Center,
+		# tests) push every overlapping living land unit out immediately.
+		_push_units_out_of_completed_wall(building)
 	if definition.is_ditch:
 		_recompute_ditch_water_state()
 	return building
@@ -2008,7 +2030,7 @@ static func _world_unit_worker_task_uses_route(task: StringName) -> bool:
 	return (
 		task == SkirmishUnitEntity.TASK_GATHER or task == SkirmishUnitEntity.TASK_DELIVER
 		or task == SkirmishUnitEntity.TASK_BUILD or task == SkirmishUnitEntity.TASK_REPAIR
-		or task == SkirmishUnitEntity.TASK_PLANT
+		or task == SkirmishUnitEntity.TASK_DEMOLISH or task == SkirmishUnitEntity.TASK_PLANT
 	)
 
 
@@ -2652,7 +2674,10 @@ func get_bounds() -> Rect2:
 func get_units(player_id: int) -> Array[SkirmishUnitEntity]:
 	var result: Array[SkirmishUnitEntity] = []
 	for unit: SkirmishUnitEntity in _unit_entities:
-		if unit.owner_player_id == player_id and unit.is_alive():
+		if unit.owner_player_id != player_id:
+			continue
+		var unit_state: UnitState = unit._state
+		if unit_state != null and unit_state._is_alive:
 			result.append(unit)
 	return result
 
@@ -4301,6 +4326,88 @@ func _finish_repair(building: BuildingEntity) -> void:
 	_world3_lifecycle._finish_repair(building)
 
 
+# --- Worker demolition of neutral bridges/ditches ---------------------------
+
+## Side-effect-free validation for dismantling [param building_entity_id] as
+## [param player_id]: alive, completed, neutral, natural bridge/ditch, live match.
+func can_demolish_building(player_id: int, building_entity_id: int) -> Dictionary:
+	return _world3_demolition.can_demolish_building(player_id, building_entity_id)
+
+
+## HUD/read-only demolition snapshot for [param building_entity_id].
+func get_demolish_info(building_entity_id: int, player_id: int = 0) -> Dictionary:
+	return _world3_demolition.get_demolish_info(building_entity_id, player_id)
+
+
+## Starts/joins a Worker demolition order on a completed neutral bridge/ditch.
+## Validates target, own living land Workers, match state and dedupes workers
+## without resetting existing progress. Returns `{ok, reason, ...}`.
+func request_demolish(
+	player_id: int, worker_ids: Array[int], building_entity_id: int
+) -> Dictionary:
+	return _world3_demolition.request_demolish(player_id, worker_ids, building_entity_id)
+
+
+## True while [param unit] may keep dismantling [param building]: own land
+## Worker, still on TASK_DEMOLISH for it, alive target, crew membership and
+## outside-edge reach.
+func can_continue_demolish(unit: SkirmishUnitEntity, building: BuildingEntity) -> bool:
+	return _world3_demolition.can_continue_demolish(unit, building)
+
+
+## Applies authoritative demolition work for one tick of [param unit].
+func apply_demolish_work(unit: SkirmishUnitEntity, building: BuildingEntity, delta: float) -> void:
+	_world3_demolition.apply_demolish_work(unit, building, delta)
+
+
+func _finish_demolish(building: BuildingEntity) -> void:
+	_world3_demolition._finish_demolish(building)
+
+
+func _prune_demolition_states() -> void:
+	_world3_demolition.prune_demolition_states()
+
+
+func _stop_demolish_crew_of(
+	building_entity_id: int, emit_stop: bool, reason: StringName = &"building_removed"
+) -> void:
+	_world3_demolition._stop_demolish_crew_of(building_entity_id, emit_stop, reason)
+
+
+func _detach_worker_from_demolitions(
+	worker_id: int, reason: StringName, except_building_entity_id: int = 0
+) -> void:
+	_world3_demolition._detach_worker_from_demolitions(worker_id, reason, except_building_entity_id)
+
+
+func is_building_being_demolished(building_entity_id: int) -> bool:
+	return _world3_demolition.is_building_being_demolished(building_entity_id)
+
+
+func get_demolish_progress(building_entity_id: int) -> float:
+	return _world3_demolition.get_demolish_progress(building_entity_id)
+
+
+func get_demolish_workers(building_entity_id: int) -> Array[int]:
+	return _world3_demolition.get_demolish_workers(building_entity_id)
+
+
+func get_demolish_summary(player_id: int) -> Dictionary:
+	return _world3_demolition.get_demolish_summary(player_id)
+
+
+func get_demolishable_building_ids() -> Array[int]:
+	return _world3_demolition.get_demolishable_building_ids()
+
+
+func has_demolishable_buildings() -> bool:
+	return _world3_demolition.has_demolishable_buildings()
+
+
+func get_demolish_targets() -> Array[BuildingEntity]:
+	return _world3_demolition.get_demolish_targets()
+
+
 # --- Simulation ticks -------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
@@ -4319,6 +4426,7 @@ func advance(delta: float) -> void:
 	# unit/building effects before production, combat and AI run this step.
 	_world_sim_time += delta
 	_match_elapsed_seconds += delta
+	_prune_demolition_states()
 	_tick_research(delta)
 	_tick_age_advance(delta)
 	_tick_production(delta)
@@ -4475,6 +4583,7 @@ func _tick_units(delta: float) -> void:
 			or task == SkirmishUnitEntity.TASK_DELIVER
 			or task == SkirmishUnitEntity.TASK_BUILD
 			or task == SkirmishUnitEntity.TASK_REPAIR
+			or task == SkirmishUnitEntity.TASK_DEMOLISH
 			or task == SkirmishUnitEntity.TASK_PLANT
 		):
 			_worker_service.tick_worker(unit, task_delta)
@@ -5933,9 +6042,21 @@ func is_hero_unit(unit: SkirmishUnitEntity) -> bool:
 	return _world3_hero.is_hero_unit(unit)
 
 
-## Hero definition belonging to [param player_id]'s nation (null when none).
+## Hero definition for [param player_id]: validated local player-1 pick when
+## configured, otherwise the player's nation hero (null when none).
 func get_player_hero_definition(player_id: int) -> HeroDefinition:
 	return _world3_hero.get_player_hero_definition(player_id)
+
+
+## Validated player-1 hero override (empty when following the nation hero).
+func get_player_hero_choice_id(player_id: int) -> StringName:
+	return _world3_hero.get_player_hero_choice_id(player_id)
+
+
+## Sets the local player's hero choice (server-validated via NationHeroCatalog;
+## enemy/AI slots always keep their nation hero).
+func set_player_hero_choice(player_id: int, hero_id: StringName) -> bool:
+	return _world3_hero.set_player_hero_choice(player_id, hero_id)
 
 
 ## Alive hero unit owned by [param player_id], or null (dead / not spawned).

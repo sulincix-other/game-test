@@ -36,6 +36,7 @@ const ACTION_FIELDS: Dictionary = {
 	&"cancel_research": ["tech_id"],
 	&"cancel_upgrade": ["building_entity_id"],
 	&"repair": ["worker_ids", "building_entity_id"],
+	&"demolish": ["worker_ids", "building_entity_id"],
 	&"plant_sapling": ["worker_ids", "position"],
 	&"specialize_worker": ["worker_entity_id", "specialization_id"],
 	&"drill_worker": ["worker_entity_id", "building_entity_id", "unit_id"],
@@ -185,7 +186,7 @@ static func _fill_fields(action: StringName, fields: Dictionary, out: Dictionary
 			return true
 		&"cancel_research":
 			return _put_text_id(fields, out, "tech_id")
-		&"repair":
+		&"repair", &"demolish":
 			return _put_ids(fields, out, "worker_ids") and _put_id(fields, out, "building_entity_id")
 		&"plant_sapling":
 			return _put_ids(fields, out, "worker_ids") and _put_vector(fields, out, "position", MAX_COORD)

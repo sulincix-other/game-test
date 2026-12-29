@@ -4,11 +4,80 @@ extends RefCounted
 ## Operates only on controller state/world queries and intent-only world
 ## requests; all decisions remain deterministic and server-authoritative.
 
+const BUILD_ORDER_CORE: Array[StringName] = [&"building.resource_camp", &"building.barracks"]
+const ROLE_NEED_BUILDINGS: Dictionary = {
+	&"ranged": [&"building.archery_range"],
+	&"cavalry": [&"building.stable"],
+	&"siege": [&"building.workshop", &"building.siege_foundry"],
+	&"support": [&"building.healing_shrine", &"building.monastery"],
+}
+
 var _ai: SkirmishAiController = null
 
 
 func _init(ai: SkirmishAiController) -> void:
 	_ai = ai
+
+
+## Pure seeded build-order permutation: keeps core economy/military anchors
+## first, boosts production buildings matching the AI's combined-arms pattern,
+## boosts Dock on water maps, then deterministically shuffles the rest by
+## match/player seed + profile so different AIs do not copy one build order.
+static func ordered_build_plan_ids(
+	seed_value: int,
+	profile_id: StringName,
+	role_needs: Array[StringName],
+	has_water: bool,
+	plan_ids: Array[StringName]
+) -> Array[StringName]:
+	var core: Array[StringName] = []
+	var rest: Array[StringName] = []
+	for building_id: StringName in plan_ids:
+		if BUILD_ORDER_CORE.has(building_id):
+			core.append(building_id)
+		else:
+			rest.append(building_id)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("wars.zurna.ai.build.%d.%s" % [seed_value, String(profile_id)])
+	for index: int in range(rest.size() - 1, 0, -1):
+		var swap_index: int = rng.randi_range(0, index)
+		var tmp: StringName = rest[index]
+		rest[index] = rest[swap_index]
+		rest[swap_index] = tmp
+	var boosted: Array[StringName] = []
+	for role: StringName in role_needs:
+		var hinted: Array = ROLE_NEED_BUILDINGS.get(role, []) as Array
+		for raw_id: Variant in hinted:
+			var hinted_id: StringName = raw_id as StringName
+			if rest.has(hinted_id) and not boosted.has(hinted_id):
+				boosted.append(hinted_id)
+	if has_water and rest.has(&"building.dock") and not boosted.has(&"building.dock"):
+		boosted.append(&"building.dock")
+	for raw_id: Variant in boosted:
+		var boosted_id: StringName = raw_id as StringName
+		rest.erase(boosted_id)
+	var ordered: Array[StringName] = []
+	ordered.append_array(core)
+	ordered.append_array(boosted)
+	ordered.append_array(rest)
+	return ordered
+
+
+func _ordered_build_plan() -> Array[Dictionary]:
+	var plan_ids: Array[StringName] = []
+	var entries_by_id: Dictionary = {}
+	for entry: Dictionary in _ai.BUILD_PLAN:
+		var building_id: StringName = entry["id"] as StringName
+		plan_ids.append(building_id)
+		entries_by_id[building_id] = entry
+	var ordered_ids: Array[StringName] = ordered_build_plan_ids(
+		_ai._planning_seed(), _ai.get_profile_id(), _ai._desired_composition_roles(),
+		_ai._world.has_water(), plan_ids
+	)
+	var ordered: Array[Dictionary] = []
+	for building_id: StringName in ordered_ids:
+		ordered.append(entries_by_id[building_id] as Dictionary)
+	return ordered
 
 
 func _has_unfinished_own_building() -> bool:
@@ -227,7 +296,7 @@ func _try_start_construction() -> void:
 	if _core_plan_satisfied() and _try_start_extra_production(builder):
 		return
 	var new_types_started: int = 0
-	for entry: Dictionary in _ai.BUILD_PLAN:
+	for entry: Dictionary in _ordered_build_plan():
 		var building_id: StringName = entry["id"] as StringName
 		if building_id == _ai.NATION_UNIQUE_PLAN_ANCHOR and _wants_nation_unique_building():
 			if _try_start_building(builder, _nation_unique_building_id()):
@@ -598,7 +667,7 @@ func _wants_nation_unique_building() -> bool:
 
 
 func _next_planned_building_id() -> StringName:
-	for entry: Dictionary in _ai.BUILD_PLAN:
+	for entry: Dictionary in _ordered_build_plan():
 		var building_id: StringName = entry["id"] as StringName
 		if building_id == _ai.NATION_UNIQUE_PLAN_ANCHOR and _wants_nation_unique_building():
 			return _resolve_prerequisite_building(_nation_unique_building_id())

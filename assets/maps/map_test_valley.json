@@ -1,43 +1,285 @@
 {
-  "map_id": "map.test_valley",
-  "display_name": "Test Valley",
-  "description": "Playground map for testing and learning",
   "archetype_id": "mainland",
-  "seed": 999,
+  "biome": "meadow",
+  "description": "Playground map for testing and learning",
+  "display_name": "Test Valley",
+  "forests": {
+    "enabled": true,
+    "zones": [
+      {
+        "center": [
+          -52.4075317382812,
+          -47.1338043212891
+        ],
+        "radius": 6.86709690093994,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          58.7151107788086,
+          42.8236770629883
+        ],
+        "radius": 6.6426420211792,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          -39.1401138305664,
+          30.8974742889404
+        ],
+        "radius": 6.27279663085938,
+        "theme": "oak"
+      },
+      {
+        "center": [
+          33.1401138305664,
+          -28.8974742889404
+        ],
+        "radius": 6.10036706924438,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          -58.8728637695312,
+          -27.7159976959229
+        ],
+        "radius": 6.49873924255371,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          62.2843856811523,
+          28.4798240661621
+        ],
+        "radius": 6.63479614257812,
+        "theme": "oak"
+      },
+      {
+        "center": [
+          4.3934268951416,
+          57.1120262145996
+        ],
+        "radius": 5.225341796875,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          -4.3934268951416,
+          -57.1120262145996
+        ],
+        "radius": 5.225341796875,
+        "theme": "pine"
+      }
+    ]
+  },
+  "ground_size": [
+    144.0,
+    132.0
+  ],
+  "map_id": "map.test_valley",
+  "map_size_id": "duel",
+  "opposing_spawn": [
+    46.3933258056641,
+    0.0,
+    31.6656036376953
+  ],
+  "playable_bounds": [
+    -72.0,
+    -66.0,
+    144.0,
+    132.0
+  ],
   "player_capacity": 2,
-  "generation_config": {
-    "ground_size": [
-      144,
-      132
+  "seed": 317,
+  "spawn_points": [],
+  "spawn_position": [
+    -43.6197700500488,
+    0.0,
+    -32.2911911010742
+  ],
+  "strategic_resources": {
+    "gold_clusters": [
+      {
+        "center": [
+          14.3535995483398,
+          12.3120231628418
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -32.6456146240234,
+          -38.3851890563965
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          51.9387092590332,
+          20.3912353515625
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          31.9500007629395,
+          -61.0499992370605
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -31.9500007629395,
+          61.0499992370605
+        ],
+        "count": 2
+      }
     ],
-    "water": {
-      "primary_lake": true,
-      "lake_radius_range": [
-        8.0,
-        10.0
-      ],
-      "river_enabled": true,
-      "river_strategy": "diagonal",
-      "river_width_range": [
-        5.0,
-        6.0
-      ],
-      "ford_count": 2
-    },
-    "forests": {
-      "enabled": true,
-      "zones_count": 4,
-      "placement_strategy": "strategic_perimeter",
-      "radius_range": [
-        3.8,
-        8.0
+    "stone_clusters": [
+      {
+        "center": [
+          -9.57718467712402,
+          13.0029878616333
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -41.2445640563965,
+          -19.4204063415527
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          38.1511383056641,
+          40.6997680664062
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          68.25,
+          1.65000152587891
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -68.25,
+          -1.65000152587891
+        ],
+        "count": 2
+      }
+    ]
+  },
+  "terrain_features": {
+    "hills": [
+      {
+        "center": [
+          28.4717826843262,
+          15.6009960174561
+        ],
+        "height": 1.10767734050751,
+        "radius": 6.46741914749146
+      },
+      {
+        "center": [
+          -28.4717826843262,
+          -15.6009960174561
+        ],
+        "height": 1.10767734050751,
+        "radius": 6.46741914749146
+      }
+    ],
+    "mountains": [
+      {
+        "center": [
+          36.4073181152344,
+          51.6112289428711
+        ],
+        "height": 8.18135547637939,
+        "radius": 7.02684831619263
+      },
+      {
+        "center": [
+          -36.4073181152344,
+          -51.6112289428711
+        ],
+        "height": 8.18135547637939,
+        "radius": 7.02684831619263
+      }
+    ],
+    "pass_points": [
+      [
+        -46.7966690063477,
+        -8.34923362731934
       ]
-    },
-    "strategic_resources": {
-      "gold_clusters_home": 3,
-      "gold_clusters_contested": 2,
-      "stone_clusters_home": 2,
-      "stone_clusters_contested": 2
-    }
+    ],
+    "ridge_height": 0.55489265918732,
+    "ridge_radius": 5.4255805015564,
+    "ridges": [
+      {
+        "center": [
+          -59.257869720459,
+          -13.2612476348877
+        ],
+        "height": 0.55489265918732,
+        "radius": 5.4255805015564
+      },
+      {
+        "center": [
+          -34.3354682922363,
+          -3.43721914291382
+        ],
+        "height": 0.55489265918732,
+        "radius": 5.4255805015564
+      }
+    ]
+  },
+  "terrain_hill_height": 0.9,
+  "terrain_seed": 317,
+  "terrain_subdivisions": 40,
+  "water": {
+    "ford_points": [
+      [
+        60.5571365356445,
+        -15.6111450195312
+      ],
+      [
+        37.8474426269531,
+        -42.6605224609375
+      ]
+    ],
+    "ford_radius": 5.6,
+    "lake_center": [
+      -24.7299480438232,
+      24.3499431610107
+    ],
+    "lake_radius": 8.46579360961914,
+    "primary_lake": true,
+    "river_depth": 0.5,
+    "river_enabled": true,
+    "river_points": [
+      [
+        71.4000015258789,
+        -3.22170424461365
+      ],
+      [
+        54.4140129089355,
+        -22.6304931640625
+      ],
+      [
+        37.504810333252,
+        -43.0747871398926
+      ],
+      [
+        24.3750381469727,
+        -65.4000015258789
+      ]
+    ],
+    "river_width": 5.33119583129883,
+    "water_depth": 0.65,
+    "water_level": -0.35
   }
 }

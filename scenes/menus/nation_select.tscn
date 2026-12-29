@@ -393,7 +393,7 @@ columns = 2
 
 [node name="NationCard_aurelith" type="Button" parent="PageMargin/Page/Body/LeftColumn/PlayerGrid"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 240)
+custom_minimum_size = Vector2(0, 188)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
@@ -402,7 +402,7 @@ text = ""
 
 [node name="NationCard_ironvale" type="Button" parent="PageMargin/Page/Body/LeftColumn/PlayerGrid"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 240)
+custom_minimum_size = Vector2(0, 188)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
@@ -411,7 +411,7 @@ text = ""
 
 [node name="NationCard_thornwood" type="Button" parent="PageMargin/Page/Body/LeftColumn/PlayerGrid"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 240)
+custom_minimum_size = Vector2(0, 188)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
@@ -420,7 +420,7 @@ text = ""
 
 [node name="NationCard_dunescar" type="Button" parent="PageMargin/Page/Body/LeftColumn/PlayerGrid"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 240)
+custom_minimum_size = Vector2(0, 188)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3

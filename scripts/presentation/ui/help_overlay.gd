@@ -289,8 +289,20 @@ func _apply_responsive_size() -> void:
 func _style_chrome() -> void:
 	WarsOfZurnaTheme.apply_button_role(_close_button, &"GhostButton", 16)
 	_close_button.add_theme_color_override("font_hover_color", Color(1.0, 0.88, 0.84, 1.0))
+	UiIconHelper.attach_icon_button(_close_button, &"ui.close", "Close help (Esc)", 18)
 	WarsOfZurnaTheme.apply_button_role(_done_button, &"PrimaryButton", 15)
+	UiIconHelper.attach_button(_done_button, &"ui.check", 18, "Close")
+	for color_key: String in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color", "icon_hover_pressed_color"]:
+		_done_button.add_theme_color_override(color_key, Color(0.09, 0.08, 0.055, 1.0))
 	WarsOfZurnaTheme.apply_button_role(_clear_search_button, &"GhostButton", 13)
+	UiIconHelper.attach_button(_clear_search_button, &"ui.cross", 15, "Clear search")
+	_clear_search_button.text = "Clear"
+	var subtitle: Label = _root.get_node_or_null(^"Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Header/TitleBox/SubtitleLabel") as Label
+	if subtitle != null:
+		subtitle.text = "Icon legend, controls, economy, ages, counters, heroes, map, victory."
+	var nav_hint: Label = _root.get_node_or_null(^"Center/PanelBorder/BorderMargin/Panel/PanelMargin/Column/Body/NavColumn/NavHint") as Label
+	if nav_hint != null:
+		nav_hint.text = "← → sections · Esc closes"
 	WarsOfZurnaTheme.apply_line_edit(_search_input, 14)
 	_search_input.add_theme_color_override("font_color", Color(0.94, 0.93, 0.89, 1.0))
 	_search_input.add_theme_color_override("font_placeholder_color", Color(0.6, 0.66, 0.73, 0.9))
@@ -304,7 +316,7 @@ func _refresh_sections() -> void:
 		_section_by_id[section["id"] as StringName] = section
 	if _footer_hint != null:
 		var help_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")
-		_footer_hint.text = "Keys are read live from your input bindings. Press %s in a match to open Help; Esc closes it." % help_key
+		_footer_hint.text = "Keys follow your bindings · %s opens Help · Esc closes" % help_key
 
 
 func _build_nav() -> void:
@@ -323,9 +335,34 @@ func _build_nav() -> void:
 		button.custom_minimum_size = Vector2(0, 38)
 		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		WarsOfZurnaTheme.apply_button_role(button, &"TabButton", 14)
+		UiIconHelper.attach_button(button, _section_glyph(section_id), 18, String(section["title"]))
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.pressed.connect(func() -> void: select_section(section_id))
 		_nav_list.add_child(button)
 		_nav_buttons[section_id] = button
+
+
+func _section_glyph(section_id: StringName) -> StringName:
+	match section_id:
+		&"start":
+			return &"ui.play"
+		&"legend":
+			return &"ui.eye"
+		&"controls":
+			return &"ui.controls"
+		&"economy":
+			return &"ui.resource_gold"
+		&"ages":
+			return &"ui.age_crown"
+		&"counters":
+			return &"ui.swords"
+		&"heroes":
+			return &"ui.hero_knight"
+		&"map":
+			return &"ui.compass"
+		&"victory":
+			return &"ui.territory"
+	return &"ui.menu"
 
 
 func _normalize_section(section_id: StringName) -> StringName:
@@ -395,9 +432,65 @@ func _render_section() -> void:
 	_section_subtitle.text = String(section.get("subtitle", ""))
 	_search_note.visible = false
 	_search_note.text = ""
+	if _active_section == &"legend":
+		_add_legend_panel()
+		return
 	for raw_card: Variant in section.get("cards", []) as Array:
 		var card: Dictionary = raw_card as Dictionary
 		_add_card(card, _active_section, "")
+
+
+func _add_legend_panel() -> void:
+	var panel := PanelContainer.new()
+	panel.name = "IconLegend"
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	panel.add_theme_stylebox_override(
+		"panel",
+		WarsOfZurnaTheme.panel_box(
+			Color(0.042, 0.056, 0.078, 0.86),
+			Color(WarsOfZurnaTheme.BRASS.r, WarsOfZurnaTheme.BRASS.g, WarsOfZurnaTheme.BRASS.b, 0.34),
+			8
+		)
+	)
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for side: String in ["left", "right"]:
+		margin.add_theme_constant_override("margin_%s" % side, 16)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_bottom", 14)
+	panel.add_child(margin)
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 10)
+	margin.add_child(column)
+	for group: Dictionary in UiGlyphCatalog.get_legend_groups():
+		var group_box := VBoxContainer.new()
+		group_box.name = "LegendGroup_%s" % String(group.get("id", "group"))
+		group_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		group_box.add_theme_constant_override("separation", 5)
+		column.add_child(group_box)
+		var title := Label.new()
+		title.text = String(group.get("title", "")).to_upper()
+		title.theme_type_variation = &"KickerLabel"
+		title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		title.add_theme_color_override("font_color", Color(0.847, 0.722, 0.451, 0.95))
+		WarsOfZurnaTheme.apply_scaled_font(title, 11)
+		group_box.add_child(title)
+		var flow := HFlowContainer.new()
+		flow.name = "LegendFlow"
+		flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		flow.add_theme_constant_override("h_separation", 7)
+		flow.add_theme_constant_override("v_separation", 6)
+		group_box.add_child(flow)
+		for raw_item: Variant in group.get("items", []) as Array:
+			var item: Dictionary = raw_item as Dictionary
+			var chip: PanelContainer = UiIconHelper.make_legend_chip(
+				item.get("glyph", &"ui.help") as StringName, String(item.get("label", "")), 28
+			)
+			flow.add_child(chip)
+	_section_body.add_child(panel)
+	_visible_card_titles.append("Icon Legend")
+	_visible_card_section_ids.append(&"legend")
 
 
 func _render_search() -> void:

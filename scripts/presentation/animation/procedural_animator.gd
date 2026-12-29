@@ -120,6 +120,10 @@ var _stance_request_r: bool = false
 var _sync_hook: Callable = Callable()
 var _root_pos_offset: Vector3 = Vector3.ZERO
 var _root_rot_offset: Vector3 = Vector3.ZERO
+var _idle_off_cache: Array[Vector3] = []
+var _idle_off_valid: bool = false
+static var _attack_pose_cache: Dictionary = {}
+static var _attack_pose_cache_count: int = 0
 var _off: Array[Vector3] = []
 var _limb_mask: int = 0
 var _arm_l_base: Vector3 = Vector3.ZERO
@@ -180,6 +184,8 @@ var _wrist_extra_basis_r: Basis = Basis.IDENTITY
 func _init() -> void:
 	_off.resize(SLOT_COUNT)
 	_off.fill(Vector3.ZERO)
+	_idle_off_cache.resize(SLOT_COUNT)
+	_idle_off_cache.fill(Vector3.ZERO)
 	_clear_offsets()
 func _ready() -> void: set_process(auto_process)
 func _process(delta: float) -> void: advance(delta)
@@ -205,6 +211,7 @@ func configure(host: Node, visual_root: Node3D = null, base_scale_override: Vect
 	if resolved == null or not is_instance_valid(resolved):
 		resolved = _resolve_visual_root(host)
 	_visual_root = resolved
+	_idle_off_valid = false
 	_limbs.clear()
 	_limb_list.clear()
 	_limb_mask = 0
@@ -254,49 +261,7 @@ static func _resolve_visual_root(host: Node) -> Node3D:
 		return child as Node3D
 	return null
 func _discover_limbs(parent: Node) -> void:
-	# Rigged models (HandAttachmentRig applied) carry their equipment inside the
-	# arm anchors, so no separate `tool` slot exists: weapons follow arm pivots.
-	var rigged_root: bool = _has_rig_root(parent)
-	for child: Node in parent.get_children():
-		if child.has_meta(HandAttachmentRig.META_EQUIPMENT_ATTACHED):
-			continue
-		if child is Node3D and is_instance_valid(child):
-			if child.has_meta(HandAttachmentRig.META_RIG_INFO):
-				_discover_limbs(child)
-				continue
-			var slot: StringName = slot_for_node_name(String(child.name))
-			if slot == &"":
-				slot = UnitGaitRules.extra_slot_for_node_name(String(child.name))
-			if slot == &"tool" and rigged_root:
-				continue
-			if not slot.is_empty() and not _limbs.has(slot):
-				var created_limb: Limb = _make_limb(child as Node3D)
-				created_limb.slot = slot
-				created_limb.slot_index = int(SLOT_INDEX[slot])
-				_limbs[slot] = created_limb
-		_discover_limbs(child)
-
-
-static func _has_rig_root(node: Node) -> bool:
-	var current: Node = node
-	var guard: int = 0
-	while current != null and guard < 8:
-		if current.has_meta(HandAttachmentRig.META_RIG_INFO):
-			return HandAttachmentRig.is_applied(current as Node3D) if current is Node3D else false
-		current = current.get_parent()
-		guard += 1
-	return false
-
-
-static func _make_limb(node: Node3D) -> Limb:
-	var limb: Limb = Limb.new()
-	limb.node = node
-	limb.base_pos = node.position
-	limb.base_rot = node.rotation
-	limb.base_basis = Basis.from_euler(limb.base_rot)
-	limb.applied_rot = limb.base_rot
-	limb.base_scale = node.scale
-	return limb
+	ProceduralAnimatorPoses.discover_limbs(parent, _limbs)
 
 
 ## Enables the naval ship presentation profile (hull steady; sails/oars/flags
@@ -307,7 +272,6 @@ func set_ship_mode(enabled: bool) -> void:
 	if _ship_mode and _visual_root != null and is_instance_valid(_visual_root):
 		_ship_pose.discover(_visual_root)
 	_apply_pose()
-
 func is_ship_mode() -> bool:
 	return _ship_mode
 
@@ -318,32 +282,7 @@ func get_ship_part_counts() -> Dictionary:
 ## Maps a node name to an animation slot. Case-insensitive and tolerant of the
 ## naming variants used by hero scenes and PlaceholderModelFactory.
 static func slot_for_node_name(node_name: String) -> StringName:
-	var key: String = node_name.to_lower()
-	if key == "handanchorleft" or key == "hand_anchor_left" or key == "handanchorl":
-		return &"wrist_l"
-	if key == "handanchorright" or key == "hand_anchor_right" or key == "handanchorr":
-		return &"wrist_r"
-	if key.begins_with("arm"):
-		if key.contains("left") or key.ends_with("l") or key.ends_with("_l"):
-			return &"arm_l"
-		if key.contains("right") or key.ends_with("r") or key.ends_with("_r"):
-			return &"arm_r"
-		return &"arm_r"
-	if key.begins_with("leg"):
-		# Only biped names ("LegL/R", "LegLeft/Right", "Leg_L/R") map to stride
-		# legs; braced siege legs (LegFrontLeft, LegBrace0) stay legless.
-		var leg_side: String = key.trim_prefix("leg").trim_prefix("_")
-		if leg_side == "l" or leg_side == "left":
-			return &"leg_l"
-		if leg_side == "r" or leg_side == "right":
-			return &"leg_r"
-		return &""
-	if key.begins_with("head"):
-		return &"head"
-	for token: String in TOOL_TOKENS:
-		if key.contains(token):
-			return &"tool"
-	return &""
+	return ProceduralAnimatorPoses.slot_for_node_name(node_name)
 
 
 ## Switches animation mode. Mode-local time resets so the new pose starts from
@@ -389,6 +328,26 @@ func advance(delta: float) -> void:
 		ProceduralPoseWriter.apply_idle_root(
 			_visual_root, _root_base_pos, _root_base_rot, _root_pos_offset, _root_rot_offset
 		)
+		return
+	# Idle blend fast path: the steady idle limb targets are cached by the pure
+	# idle pass, so an in-flight blend only breathes the root and blends limbs.
+	if _mode == Mode.IDLE and not _ship_mode and _idle_off_valid \
+			and _attack_timer <= 0.0 and _hit_timer <= 0.0 and _pop_timer <= 0.0 \
+			and not _has_facing_target and _facing_offset_y == 0.0 \
+			and _applied_facing_offset_y == 0.0 and _scale_factor == 1.0 \
+			and _blender._active and not _blender._pending \
+			and (_gait == null or (_gait.speed == 0.0 and _gait._window_time == 0.0)) \
+			and _visual_root != null and _visual_root.scale == _root_base_scale:
+		_mode_time += step
+		var blend_breathe: float = sin(_mode_time * BREATH_RATE + _phase_offset) - _phase_sin
+		_root_pos_offset = _idle_pos_base + _idle_pos_amp * blend_breathe
+		_root_rot_offset = _idle_rot_base + _idle_rot_amp * blend_breathe
+		for slot_index: int in range(SLOT_COUNT):
+			_off[slot_index] = _idle_off_cache[slot_index]
+		_blender.advance(step)
+		_blender.apply(self)
+		_idle_cache_valid = not _blender._active and not _blender._pending
+		_apply_transforms()
 		return
 	_mode_time += step
 	var worker_mode: bool = _mode == Mode.GATHER or _mode == Mode.BUILD
@@ -463,6 +422,7 @@ func trigger_spawn_pop() -> void:
 ## Returns to idle at time zero with base transforms restored.
 func reset() -> void:
 	_idle_cache_valid = false
+	_idle_off_valid = false
 	_blender.clear()
 	_last_wrist_euler_l = Vector3.ZERO
 	_last_wrist_euler_r = Vector3.ZERO
@@ -496,6 +456,7 @@ func reset() -> void:
 ## Writes recorded base transforms back to VisualRoot/limbs (preserving yaw).
 func restore_base_pose() -> void:
 	_idle_cache_valid = false
+	_idle_off_valid = false
 	_blender.clear()
 	_last_wrist_euler_l = Vector3.ZERO
 	_last_wrist_euler_r = Vector3.ZERO
@@ -538,6 +499,7 @@ func get_scale_factor() -> float:
 ## Buildings pass false so their idle pose is perfectly static.
 func set_idle_bob_enabled(enabled: bool) -> void:
 	_idle_bob_scale = 1.0 if enabled else 0.0
+	_idle_off_valid = false
 	_apply_pose()
 
 ## Buildings pass false so an unfinished construction site never bobs or rocks
@@ -595,6 +557,7 @@ func set_weapon_kind(kind: StringName) -> void:
 	var normalized: StringName = _normalize_kind(kind, &"generic")
 	if normalized != _weapon_kind:
 		_capture_pose_for_transition()
+		_idle_off_valid = false
 	_weapon_kind = normalized
 	_stance_valid = false
 	_move_factors = ProceduralAnimatorPoses.move_swing_factors(_weapon_kind, _offhand_kind, _tool_kind)
@@ -608,6 +571,7 @@ func set_offhand_kind(kind: StringName) -> void:
 	var normalized: StringName = _normalize_kind(kind, &"none")
 	if normalized != _offhand_kind:
 		_capture_pose_for_transition()
+		_idle_off_valid = false
 	_offhand_kind = normalized
 	_stance_valid = false
 	_move_factors = ProceduralAnimatorPoses.move_swing_factors(_weapon_kind, _offhand_kind, _tool_kind)
@@ -623,6 +587,7 @@ func set_tool_kind(kind: StringName) -> void:
 	var normalized: StringName = _normalize_kind(kind, &"generic")
 	if normalized != _tool_kind:
 		_capture_pose_for_transition()
+		_idle_off_valid = false
 	_tool_kind = normalized
 	_stance_valid = false
 	_move_factors = ProceduralAnimatorPoses.move_swing_factors(_weapon_kind, _offhand_kind, _tool_kind)
@@ -686,19 +651,9 @@ func notify_worker_strike() -> void:
 	_work_phase = WorkerWorkAnimator.impact_phase(_worker_state)
 	_apply_pose()
 static func _normalize_kind(kind: StringName, fallback: StringName) -> StringName:
-	var text: String = String(kind).strip_edges().to_lower()
-	if text.is_empty() or text == "generic":
-		return fallback
-	return StringName(text)
+	return ProceduralAnimatorPoses.normalize_kind(kind, fallback)
 func _resolve_rig_model() -> Node3D:
-	if _visual_root == null or not is_instance_valid(_visual_root):
-		return null
-	if HandAttachmentRig.is_applied(_visual_root):
-		return _visual_root
-	for child: Node in _visual_root.get_children():
-		if child is Node3D and HandAttachmentRig.is_applied(child as Node3D):
-			return child as Node3D
-	return null
+	return ProceduralAnimatorPoses.resolve_rig_model(_visual_root)
 
 # --- Public getters (tests, HUD/debug, integration) -------------------------
 
@@ -823,8 +778,7 @@ func _apply_pose(allow_idle_fast: bool = false) -> void:
 		Mode.BUILD:
 			_pose_build(_mode_time)
 		Mode.ATTACK:
-			WeaponStancePoses.apply_ready_stance(self, _weapon_kind, _offhand_kind, _tool_kind, 0.0)
-			_add_attack_pose(fmod(_mode_time, ATTACK_CYCLE) / ATTACK_CYCLE)
+			_apply_attack_pose_cached()
 		Mode.DEAD:
 			ProceduralAnimatorPoses.pose_dead(self, _mode_time)
 	if _attack_timer > 0.0 and _mode != Mode.ATTACK and _mode != Mode.DEAD:
@@ -833,31 +787,86 @@ func _apply_pose(allow_idle_fast: bool = false) -> void:
 		ProceduralAnimatorPoses.add_hit_pose(self, clampf(1.0 - _hit_timer / HIT_DURATION, 0.0, 1.0))
 	_clamp_arm_offsets()
 	_apply_weapon_wrist_targets()
+	if _mode == Mode.IDLE and not _ship_mode and not _idle_off_valid \
+			and _attack_timer <= 0.0 and _hit_timer <= 0.0 and _pop_timer <= 0.0 \
+			and not _has_facing_target and _facing_offset_y == 0.0 \
+			and _scale_factor == 1.0:
+		_cache_idle_target()
 	if _blender._has_snapshot:
 		_blender.apply(self)
 	var pure_idle: bool = _mode == Mode.IDLE and not _ship_mode \
 		and _attack_timer <= 0.0 and _hit_timer <= 0.0 \
 		and not _blender.is_transitioning()
 	if pure_idle:
-		_idle_has_equipment = WeaponStancePoses.has_equipment(
-			_weapon_kind, _offhand_kind, _tool_kind
-		)
-		_idle_pos_base = Vector3(0.0, -0.022 if _idle_has_equipment else 0.0, 0.0)
-		_idle_rot_base = Vector3(0.035 if _idle_has_equipment else 0.0, 0.0, 0.0)
-		_idle_pos_amp = Vector3(
-			0.0,
-			((0.006 if _idle_has_equipment else 0.0) + BREATH_AMPLITUDE * _idle_bob_scale),
-			0.0
-		)
-		_idle_rot_amp = Vector3(
-			0.006 * _idle_bob_scale,
-			0.0,
-			(0.008 if _idle_has_equipment else 0.0)
-		)
+		if not _idle_off_valid:
+			_cache_idle_target()
 		_idle_cache_valid = true
 	else:
 		_idle_cache_valid = false
 	_apply_transforms()
+
+func _cache_idle_target() -> void:
+	_idle_has_equipment = WeaponStancePoses.has_equipment(
+		_weapon_kind, _offhand_kind, _tool_kind
+	)
+	_idle_pos_base = Vector3(0.0, -0.022 if _idle_has_equipment else 0.0, 0.0)
+	_idle_rot_base = Vector3(0.035 if _idle_has_equipment else 0.0, 0.0, 0.0)
+	_idle_pos_amp = Vector3(
+		0.0,
+		((0.006 if _idle_has_equipment else 0.0) + BREATH_AMPLITUDE * _idle_bob_scale),
+		0.0
+	)
+	_idle_rot_amp = Vector3(
+		0.006 * _idle_bob_scale,
+		0.0,
+		(0.008 if _idle_has_equipment else 0.0)
+	)
+	for slot_index: int in range(SLOT_COUNT):
+		_idle_off_cache[slot_index] = _off[slot_index]
+	_idle_off_valid = true
+## Shared per-(model, equipment, cycle phase) attack pose cache: synchronized
+## formations replay identical pose math; wrists still solve per animator.
+func _apply_attack_pose_cached() -> void:
+	var model_key: String = String(get_meta(&"procedural_animation_model_key", &""))
+	var p: float = fmod(_mode_time, ATTACK_CYCLE) / ATTACK_CYCLE
+	if model_key.is_empty():
+		WeaponStancePoses.apply_ready_stance(self, _weapon_kind, _offhand_kind, _tool_kind, 0.0)
+		_add_attack_pose(p)
+		return
+	var equip_key: String = "%s|%s|%s" % [String(_weapon_kind), String(_offhand_kind), String(_tool_kind)]
+	var by_equip: Dictionary = _attack_pose_cache.get(model_key, {}) as Dictionary
+	if by_equip.is_empty():
+		_attack_pose_cache[model_key] = by_equip
+	var entries: Dictionary = by_equip.get(equip_key, {}) as Dictionary
+	if entries.is_empty():
+		by_equip[equip_key] = entries
+	var cached: Variant = entries.get(p)
+	if cached != null:
+		var entry: Array = cached as Array
+		_root_pos_offset = entry[0] as Vector3
+		_root_rot_offset = entry[1] as Vector3
+		var cached_off: Array = entry[2] as Array
+		for slot_index: int in range(SLOT_COUNT):
+			_off[slot_index] = cached_off[slot_index] as Vector3
+		_weapon_aim_l = entry[3] as Vector3
+		_weapon_aim_l_requested = bool(entry[4])
+		_weapon_aim_r = entry[5] as Vector3
+		_weapon_aim_r_requested = bool(entry[6])
+		return
+	WeaponStancePoses.apply_ready_stance(self, _weapon_kind, _offhand_kind, _tool_kind, 0.0)
+	_add_attack_pose(p)
+	var off_copy: Array = []
+	off_copy.resize(SLOT_COUNT)
+	for slot_index: int in range(SLOT_COUNT):
+		off_copy[slot_index] = _off[slot_index]
+	entries[p] = [
+		_root_pos_offset, _root_rot_offset, off_copy,
+		_weapon_aim_l, _weapon_aim_l_requested, _weapon_aim_r, _weapon_aim_r_requested,
+	]
+	_attack_pose_cache_count += 1
+	if _attack_pose_cache_count > 8192:
+		_attack_pose_cache.clear()
+		_attack_pose_cache_count = 0
 func _pose_idle(t: float) -> void:
 	# Subtracting the phase baseline keeps t=0 at the exact base pose so
 	# reset() restores authored transforms even with a unit variation offset.

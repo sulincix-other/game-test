@@ -1,0 +1,51 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"woodland"
+display_name = "Woodland"
+description = "Temperate mixed woods crossed by a single winding S-shaped edge-to-edge creek, two ponds and moderate groves."
+tags = PackedStringArray("Woodland", "S-shaped creek", "Two ponds", "Mixed groves")
+recommended_players = "2–8"
+preview_kind = &"woodland"
+preview_water_centers = PackedVector2Array(-0.46, 0.36, 0.46, -0.36)
+preview_water_radii = PackedFloat32Array(0.13, 0.13)
+preview_river = PackedVector2Array(-0.24, -0.92, -0.42, -0.42, -0.06, 0.0, 0.24, 0.44, 0.02, 0.92)
+preview_accent = Color(0.5, 0.72, 0.4, 1)
+preview_land_color = Color(0.3, 0.5, 0.3, 1)
+preview_water_color = Color(0.18, 0.38, 0.5, 1)
+preview_biome = &"forest"
+preview_biome_label = "Forest"
+preview_features = PackedStringArray("Temperate mixed woods", "S-shaped winding creek", "Two woodland ponds", "Moderate groves", "Extra tree clumps", "Contested timber", "Mountains", "Hills")
+preview_mountain_centers = PackedVector2Array(-0.5, -0.44, 0.52, 0.46)
+preview_mountain_radii = PackedFloat32Array(0.1, 0.1)
+preview_mountain_heights = PackedFloat32Array(7.2, 7.2)
+preview_hill_centers = PackedVector2Array(0.44, -0.5)
+preview_hill_radii = PackedFloat32Array(0.14)
+preview_hill_heights = PackedFloat32Array(1.4)
+base_strategy = &"woodland"
+biome_id = &"forest"
+pond_counts = PackedInt32Array(2, 2, 2, 2, 2)
+pond_radius_min = 5.2
+pond_radius_max = 6.8
+river_enabled = true
+river_required = true
+river_skip_duel = false
+river_strategy = &"winding_creek"
+river_fords = 2
+river_width_min = 4.0
+river_width_max = 4.8
+river_leg_fraction_min = 0.32
+river_leg_fraction_max = 0.46
+river_min_span_fraction = 0.34
+river_attempts = 96
+ridge_pairs = 1
+mountain_pair_bonus = 0
+hill_pair_bonus = 1
+water_biased_forests = false
+extra_clump_cap = 6
+forest_radius_scale = 1.08
+forest_density_multiplier = 1.25
+resource_multiplier = 1.1

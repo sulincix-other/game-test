@@ -9,7 +9,20 @@ extends RefCounted
 ## the content validator.
 
 const DEFAULT_ID: StringName = &"mainland"
+## Generator mode ids (not authored JSON maps): resolved deterministically from
+## the match seed by [MapGenerator.generate_for_match].
+const MODE_IDS: Array[StringName] = [&"unknown", &"random"]
+const CONCRETE_IDS: Array[StringName] = [
+	&"woodland", &"black_forest", &"pinewood",
+	&"mainland", &"ponds", &"island", &"sea", &"oasis",
+	&"highlands", &"riverlands", &"twin_lakes", &"badlands", &"marshlands",
+]
 const ARCHETYPE_CONFIG_PATHS: Dictionary = {
+	&"unknown": "res://data/maps/archetypes/unknown.tres",
+	&"random": "res://data/maps/archetypes/random.tres",
+	&"woodland": "res://data/maps/archetypes/woodland.tres",
+	&"black_forest": "res://data/maps/archetypes/black_forest.tres",
+	&"pinewood": "res://data/maps/archetypes/pinewood.tres",
 	&"mainland": "res://data/maps/archetypes/mainland.tres",
 	&"ponds": "res://data/maps/archetypes/ponds.tres",
 	&"island": "res://data/maps/archetypes/island.tres",
@@ -22,6 +35,7 @@ const ARCHETYPE_CONFIG_PATHS: Dictionary = {
 	&"marshlands": "res://data/maps/archetypes/marshlands.tres",
 }
 const ORDERED_IDS: Array[StringName] = [
+	&"unknown", &"random", &"woodland", &"black_forest", &"pinewood",
 	&"mainland", &"ponds", &"island", &"sea", &"oasis",
 	&"highlands", &"riverlands", &"twin_lakes", &"badlands", &"marshlands",
 ]
@@ -36,6 +50,17 @@ static func get_ids() -> Array[StringName]:
 
 static func is_valid_id(id: StringName) -> bool:
 	return ORDERED_IDS.has(id)
+
+
+## True when [param id] is a generator mode (unknown / random) rather than a
+## concrete authored archetype.
+static func is_mode_id(id: StringName) -> bool:
+	return MODE_IDS.has(id)
+
+
+## Concrete authored archetype ids (never includes generator modes).
+static func get_concrete_ids() -> Array[StringName]:
+	return CONCRETE_IDS.duplicate()
 
 
 static func normalize(id: StringName) -> StringName:

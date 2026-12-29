@@ -17,28 +17,36 @@ extends RefCounted
 ## Nation outcomes and match options are decided here (match setup) only, never
 ## by gameplay clients during a match; the simulation itself stays
 ## server-authoritative. The match-rule snapshot is frozen at Start so later
-## [GameSettings] edits cannot change a running match.
+## [GameSettings] edits cannot change a running match. The player's pre-match
+## hero choice is stored here too: &"" = follow the player's nation hero,
+## otherwise an explicit [NationHeroCatalog]-validated hero id. Remote network
+## rooms keep the nation-hero fallback because room options are host-defined
+## and do not carry per-seat hero choices yet.
 
 const DEFAULT_MAP_SIZE: StringName = &"duel"
 ## Map archetype id (MapArchetypeRegistry id; normalized to mainland by default).
 const DEFAULT_MAP_TYPE: StringName = &"mainland"
 ## Validated defaults for the setup-only match rules: the three boolean rules
-## plus the starting age id String (see docs/integration/starting_age.md).
+## plus the starting age id String (see docs/integration/starting_age.md) and
+## the optional player hero id ("" = nation's own hero).
 const OPTION_DEFAULTS: Dictionary = {
 	"auto_attack_enabled": true,
 	"fog_of_war_enabled": true,
 	"fog_start_explored": false,
 	"starting_age_id": "age.outpost",
 	"starting_resources_multiplier": 1.0,
+	"player_hero_id": "",
 }
 const OPTION_KEYS: Array[StringName] = [
 	&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored", &"starting_age_id",
-	&"starting_resources_multiplier",
+	&"starting_resources_multiplier", &"player_hero_id",
 ]
 
 ## Raw choices from the selection screen (&"" or &"random" means random roll).
 static var player_choice: StringName = &""
 static var enemy_choice: StringName = &""
+## Explicit pre-match player hero choice; &"" keeps the chosen nation's hero.
+static var player_hero_id: StringName = &""
 ## Resolved nation ids (valid NationRegistry ids or &"" before resolution).
 static var player_nation_id: StringName = &""
 static var enemy_nation_id: StringName = &""
@@ -91,9 +99,18 @@ static func configure(
 		ai_profile_id = sanitize_ai_profile(p_ai_profile)
 	else:
 		ai_profile_id = sanitize_ai_profile(ai_profile_id)
-	match_options_snapshot = sanitize_options(
-		p_options if not p_options.is_empty() else GameSettings.get_match_options()
+	var options_source: Dictionary = (
+		p_options.duplicate(true) if not p_options.is_empty() else GameSettings.get_match_options()
 	)
+	if options_source.has("player_hero_id") or options_source.has(&"player_hero_id"):
+		var raw_hero: Variant = options_source.get(
+			"player_hero_id", options_source.get(&"player_hero_id")
+		)
+		player_hero_id = sanitize_player_hero_id(raw_hero)
+	else:
+		player_hero_id = sanitize_player_hero_id(player_hero_id)
+	options_source["player_hero_id"] = String(player_hero_id)
+	match_options_snapshot = sanitize_options(options_source)
 	player_nation_id = &""
 	enemy_nation_id = &""
 	player_rolled = false
@@ -132,6 +149,8 @@ static func sanitize_options(p_options: Dictionary) -> Dictionary:
 				clean[text_key] = GameSettings.normalize_starting_resources_multiplier(raw)
 			else:
 				clean[text_key] = float(OPTION_DEFAULTS.get(text_key, 1.0))
+		elif key == &"player_hero_id":
+			clean[text_key] = String(sanitize_player_hero_id(raw))
 		elif typeof(raw) == TYPE_BOOL:
 			clean[text_key] = raw
 		else:
@@ -240,6 +259,73 @@ static func set_ai_profile_id(p_profile_id: StringName) -> bool:
 	return true
 
 
+## Valid hero id for [param p_hero_id] (String/StringName), or &"" (auto).
+static func sanitize_player_hero_id(p_hero_id: Variant) -> StringName:
+	return NationHeroCatalog.sanitize_hero_id(p_hero_id)
+
+
+## True when [param p_hero_id] resolves to a valid authored hero definition.
+static func is_valid_player_hero_id(p_hero_id: Variant) -> bool:
+	return sanitize_player_hero_id(p_hero_id) != &""
+
+
+## Stores an explicit player hero choice. &"" clears it back to "follow the
+## player's nation hero". Unknown/malformed ids return false and keep the
+## previous selection.
+static func set_player_hero_id(hero_id: StringName) -> bool:
+	if String(hero_id).strip_edges().is_empty():
+		player_hero_id = &""
+		return true
+	var cleaned: StringName = sanitize_player_hero_id(hero_id)
+	if cleaned == &"":
+		return false
+	player_hero_id = cleaned
+	return true
+
+
+## True when the player explicitly picked a hero (instead of nation default).
+static func has_explicit_player_hero() -> bool:
+	return sanitize_player_hero_id(player_hero_id) != &""
+
+
+## Validated explicit hero choice, or &"" while following the nation hero.
+static func get_explicit_player_hero_id() -> StringName:
+	return sanitize_player_hero_id(player_hero_id)
+
+
+## Effective player hero for [param nation_id]: explicit choice when set and
+## valid, otherwise that nation's own hero, otherwise [param fallback].
+static func resolve_player_hero_id(
+	nation_id: StringName, fallback: StringName = &""
+) -> StringName:
+	var explicit: StringName = sanitize_player_hero_id(player_hero_id)
+	if explicit != &"":
+		return explicit
+	var nation: NationDefinition = NationRegistry.get_nation_definition(nation_id)
+	if nation != null:
+		var nation_hero: HeroDefinition = NationHeroCatalog.get_nation_hero_definition(nation)
+		if nation_hero != null:
+			return nation_hero.hero_id
+	if String(fallback).is_empty():
+		var default_hero: HeroDefinition = NationHeroCatalog.get_nation_hero_definition_by_id(
+			NationRegistry.get_default_player_nation_id()
+		)
+		return default_hero.hero_id if default_hero != null else &""
+	return fallback
+
+
+## Resolved player hero id for the current setup (explicit pick, else the
+## resolved/fallback player nation's hero).
+static func get_player_hero_id(fallback: StringName = &"") -> StringName:
+	return resolve_player_hero_id(get_player_nation_id(), fallback)
+
+
+static func _current_options_for_snapshot() -> Dictionary:
+	var options: Dictionary = GameSettings.get_match_options()
+	options["player_hero_id"] = String(sanitize_player_hero_id(player_hero_id))
+	return options
+
+
 ## Stored match seed (0 = Random / rolled at Start).
 static func get_map_seed() -> int:
 	return sanitize_seed(random_seed)
@@ -257,7 +343,7 @@ static func set_map_seed(p_seed: int) -> bool:
 ## [GameSettings] match options without freezing them when no snapshot exists).
 static func get_match_options_snapshot() -> Dictionary:
 	if match_options_snapshot.is_empty():
-		return sanitize_options(GameSettings.get_match_options())
+		return sanitize_options(_current_options_for_snapshot())
 	return sanitize_options(match_options_snapshot)
 
 
@@ -272,7 +358,8 @@ static func resolve_and_store(rng_seed: int = 0) -> Dictionary:
 	if effective_seed <= 0:
 		effective_seed = resolve_random_seed()
 	if match_options_snapshot.is_empty():
-		match_options_snapshot = sanitize_options(GameSettings.get_match_options())
+		match_options_snapshot = sanitize_options(_current_options_for_snapshot())
+	player_hero_id = sanitize_player_hero_id(player_hero_id)
 	map_size_id = MapSizePreset.normalize(map_size_id)
 	map_type_id = get_map_type_id()
 	ai_profile_id = get_ai_profile_id()
@@ -289,6 +376,8 @@ static func resolve_and_store(rng_seed: int = 0) -> Dictionary:
 		"enemy_nation_id": enemy_nation_id,
 		"player_rolled": player_rolled,
 		"enemy_rolled": enemy_rolled,
+		"player_hero_id": resolve_player_hero_id(player_nation_id),
+		"player_hero_explicit": has_explicit_player_hero(),
 		"seed": effective_seed,
 		"map_size_id": map_size_id,
 		"map_type_id": map_type_id,
@@ -326,14 +415,15 @@ static func has_resolution() -> bool:
 ## returned and nothing is rolled. The match-rule snapshot is frozen on first
 ## use (standalone runs) and stays readable on restart even if GameSettings
 ## changes mid-match. Result keys: player_nation_id, enemy_nation_id,
-## player_rolled, enemy_rolled, had_setup, seed, map_size_id, map_type_id,
-## options.
+## player_rolled, enemy_rolled, player_hero_id, player_hero_explicit, had_setup,
+## seed, map_size_id, map_type_id, ai_profile_id, options.
 static func consume() -> Dictionary:
 	var had_setup: bool = has_pending or has_resolution()
 	if has_pending and not has_resolution():
 		resolve_and_store(random_seed)
 	if match_options_snapshot.is_empty():
-		match_options_snapshot = sanitize_options(GameSettings.get_match_options())
+		match_options_snapshot = sanitize_options(_current_options_for_snapshot())
+	player_hero_id = sanitize_player_hero_id(player_hero_id)
 	map_size_id = MapSizePreset.normalize(map_size_id)
 	map_type_id = get_map_type_id()
 	ai_profile_id = get_ai_profile_id()
@@ -342,6 +432,8 @@ static func consume() -> Dictionary:
 		"enemy_nation_id": get_enemy_nation_id(),
 		"player_rolled": player_rolled,
 		"enemy_rolled": enemy_rolled,
+		"player_hero_id": get_player_hero_id(),
+		"player_hero_explicit": has_explicit_player_hero(),
 		"had_setup": had_setup,
 		"seed": random_seed,
 		"map_size_id": map_size_id,
@@ -361,6 +453,7 @@ static func consume() -> Dictionary:
 static func reset() -> void:
 	player_choice = &""
 	enemy_choice = &""
+	player_hero_id = &""
 	player_nation_id = &""
 	enemy_nation_id = &""
 	random_seed = 0

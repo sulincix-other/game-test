@@ -2,11 +2,9 @@ class_name MainMenu
 extends Control
 ## Presentation-only main menu for Wars of Zurna.
 ##
-## Lets the player start a local skirmish against the AI, open the online
-## Multiplayer server browser/lobby, adjust Settings or Quit. Headless
-## dedicated-server tooling stays reachable through the --dedicated-server
-## launch flag and the dedicated_server export feature. The menu only emits
-## navigation intent; it never owns gameplay state.
+## Lets the player open the local skirmish lobby, online Multiplayer lobby,
+## Settings or Quit. Headless dedicated-server tooling stays reachable via the
+## --dedicated-server flag/export feature. Presentation only: emits nav intent.
 ##
 ## Command-line shortcuts (arguments after `--`):
 ##   --skirmish [--nation=<id|random>] [--enemy-nation=<id|random>]
@@ -16,6 +14,7 @@ extends Control
 signal navigation_requested(scene_path: String)
 
 const SCENE_SKIRMISH: String = "res://scenes/match/skirmish_match.tscn"
+const SCENE_LOCAL_LOBBY: String = "res://scenes/menus/local_skirmish_lobby.tscn"
 const SCENE_NATION_SELECT: String = "res://scenes/menus/nation_select.tscn"
 const SCENE_CONTENT_GALLERY: String = "res://scenes/bootstrap/content_gallery.tscn"
 const SCENE_DEDICATED_SERVER: String = "res://scenes/server/dedicated_server.tscn"
@@ -46,7 +45,6 @@ var _help_button: Button
 var _settings_overlay: SettingsOverlay = null
 var _help_overlay: HelpOverlay = null
 var _status_label: Label
-
 const DESIGN_SIZE := Vector2(1600.0, 900.0)
 
 
@@ -121,12 +119,12 @@ static func compute_canvas_fit(viewport_size: Vector2) -> Dictionary:
 # Public menu actions (return true when the request was accepted)
 # ---------------------------------------------------------------------------
 
-## Opens the nation selection screen that leads into the local skirmish vs AI
-## (economy, building, army).
+## Opens the local skirmish lobby (player count, teams, nations, map/rules and
+## Watch AI vs AI spectator mode). Legacy nation select stays directly loadable.
 func select_skirmish() -> bool:
 	_ensure_refs()
 	_clear_status()
-	_navigate(SCENE_NATION_SELECT)
+	_navigate(SCENE_LOCAL_LOBBY)
 	return true
 
 
@@ -576,6 +574,8 @@ static func _normalize_cli_nation(raw_value: String) -> StringName:
 
 
 func _apply_skirmish_launch_nations(parsed: Dictionary) -> void:
+	# Direct CLI `--skirmish` launches bypass any stale local lobby plan.
+	LocalSkirmishState.clear()
 	var player_choice: String = String(parsed.get("player_nation_choice", ""))
 	var enemy_choice: String = String(parsed.get("enemy_nation_choice", ""))
 	if player_choice.is_empty() and enemy_choice.is_empty():
@@ -860,6 +860,7 @@ func _install_ornaments() -> void:
 		header.add_child(row)
 		header.move_child(row, 0)
 	_attach_glyph("PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn/SkirmishTopRow/SkirmishGlyphHost", GlyphControl.KIND_SKIRMISH)
+	MainMenuIcons.apply(self)
 
 
 func _attach_glyph(host_path: String, kind: int) -> void:

@@ -464,12 +464,15 @@ func _refresh_entity_info() -> void:
 	var buildings_by_owner: Dictionary = owner_snapshot.get("buildings", {}) as Dictionary
 	for raw_owner: Variant in buildings_by_owner.keys():
 		var building_owner: int = int(raw_owner)
-		if not active_lookup.has(building_owner):
+		if building_owner != 0 and not active_lookup.has(building_owner):
 			continue
 		for raw_building: Variant in buildings_by_owner[raw_owner] as Array:
 			var building: BuildingEntity = raw_building as BuildingEntity
-			if building != null and is_instance_valid(building) and building.is_alive():
-				_store_entity_info(building.entity_id, building_owner, building.global_position)
+			if building == null or not is_instance_valid(building) or not building.is_alive():
+				continue
+			if building_owner == 0 and not building.is_natural_feature():
+				continue
+			_store_entity_info(building.entity_id, building_owner, building.global_position)
 
 func _store_entity_info(entity_id: int, owner_id: int, position: Vector3) -> void:
 	var info: Dictionary = _entity_info.get(entity_id, {}) as Dictionary
@@ -634,6 +637,12 @@ func _on_world_entity_removed(entity_id: int) -> void:
 	_entity_info.erase(entity_id)
 	var owner_id: int = int(info.get("owner", 0))
 	var position: Variant = info.get("position", null)
+	if owner_id <= 0:
+		if position is Vector3:
+			_queue_event(&"entity_removed", {"entity_id": entity_id}, EVENT_AUDIENCE_POSITION, 0, position)
+		else:
+			_queue_event(&"entity_removed", {"entity_id": entity_id}, EVENT_AUDIENCE_GLOBAL, 0)
+		return
 	_queue_event(&"entity_removed", {"entity_id": entity_id}, EVENT_AUDIENCE_OWNER, owner_id, position)
 
 func _on_world_research_started(player_id: int, tech_id: StringName) -> void:

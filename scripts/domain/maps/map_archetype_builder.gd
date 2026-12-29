@@ -24,12 +24,22 @@ const ISLAND_FOREST_CLEARANCE: float = 0.3
 
 
 static func generate(
-	archetype: MapArchetype, seed: int, size_id: StringName, player_count: int, base: MapDefinition
+	archetype: MapArchetype,
+	seed: int,
+	size_id: StringName,
+	player_count: int,
+	base: MapDefinition,
+	biome_override: StringName = &""
 ) -> MapDefinition:
 	var type_id: StringName = MapArchetypeRegistry.normalize(archetype.get_id())
+	if MapArchetypeRegistry.is_mode_id(type_id):
+		return MapGenerator.generate_for_match(seed, size_id, player_count, base, type_id)
 	var config: MapArchetypeConfig = _resolve_config(archetype, type_id)
 	if config == null or config.base_strategy == &"mainland" or type_id == MapArchetypeRegistry.DEFAULT_ID:
-		return MapGenerator.generate_mainland(seed, size_id, player_count, base)
+		var mainland_biome: StringName = biome_override
+		if String(mainland_biome).is_empty() and config != null:
+			mainland_biome = config.biome_id
+		return MapGenerator.generate_mainland(seed, size_id, player_count, base, mainland_biome)
 	var normalized: StringName = MapSizePreset.normalize(size_id)
 	var capacity: int = MapSizePreset.get_capacity(normalized)
 	var count: int = clampi(capacity if player_count <= 0 else player_count, 2, capacity)
@@ -40,7 +50,7 @@ static func generate(
 		rng.seed = hash("bannerfall.archetype.%s.%d.%s.%d.%d" % [
 			String(type_id), seed, String(normalized), count, attempt,
 		])
-		var candidate: MapDefinition = try_generate(type_id, template, seed, normalized, count, rng, archetype)
+		var candidate: MapDefinition = try_generate(type_id, template, seed, normalized, count, rng, archetype, biome_override)
 		if candidate == null:
 			continue
 		last_candidate = candidate
@@ -52,7 +62,7 @@ static func generate(
 	fallback_rng.seed = hash("bannerfall.archetype.%s.%d.%s.%d.fallback" % [
 		String(type_id), seed, String(normalized), count,
 	])
-	var fallback: MapDefinition = try_generate(type_id, template, seed, normalized, count, fallback_rng, archetype)
+	var fallback: MapDefinition = try_generate(type_id, template, seed, normalized, count, fallback_rng, archetype, biome_override)
 	if fallback != null:
 		return fallback
 	var empty: MapDefinition = template.duplicate(true)
@@ -77,24 +87,24 @@ static func try_generate(
 	size_id: StringName,
 	player_count: int,
 	rng: RandomNumberGenerator,
-	archetype: MapArchetype = null
+	archetype: MapArchetype = null,
+	biome_override: StringName = &""
 ) -> MapDefinition:
 	var config: MapArchetypeConfig = _resolve_config(archetype, type_id)
-	if config == null:
+	if config == null or MapArchetypeRegistry.is_mode_id(type_id):
 		return null
 	var definition: MapDefinition = template.duplicate(true)
 	MultiplayerMapBuilder.prepare_template(definition, size_id, seed)
 	definition.map_type_id = type_id
 	if archetype != null and not String(archetype.get_display_name()).is_empty():
 		definition.display_name = archetype.get_display_name()
-	if not config.biome_id.is_empty():
-		definition.biome = config.biome_id
-	else:
-		definition.biome = MapGenerator.BIOME_ORDER[absi(seed * 3 + 1) % MapGenerator.BIOME_ORDER.size()]
+	var forced_biome: StringName = biome_override if not String(biome_override).is_empty() else config.biome_id
+	definition.biome = MapGenerator.resolve_biome_for_seed(seed, forced_biome)
 	var strategy: StringName = config.base_strategy
 	var ok: bool = false
 	match strategy:
-		&"ponds", &"oasis", &"highlands", &"riverlands", &"twin_lakes", &"badlands", &"marshlands":
+		&"ponds", &"oasis", &"highlands", &"riverlands", &"twin_lakes", &"badlands", &"marshlands", \
+		&"woodland", &"black_forest", &"pinewood":
 			ok = _build_land_config(definition, seed, player_count, rng, config)
 		&"island":
 			ok = _build_island(definition, seed, player_count, rng)
@@ -144,20 +154,38 @@ static func _build_land_config(
 	definition.ford_points = PackedVector2Array()
 	definition.land_centers = PackedVector2Array()
 	definition.land_radii = PackedFloat32Array()
-	if not _place_ponds_config(definition, spawns, rng, config):
-		return false
 	var size_id: StringName = MapSizePreset.normalize(definition.map_size_id)
 	var want_river: bool = config.river_enabled and not (config.river_skip_duel and size_id == MapSizePreset.ID_DUEL)
-	if want_river:
-		var placed_river: bool = _try_place_creek_config(definition, spawns, rng, config)
-		if not placed_river and config.river_required:
+	var river_first: bool = want_river and (config.river_strategy == &"central_crossing" or config.river_strategy == &"winding_creek")
+	if river_first:
+		var placed_river: bool = MapArchetypeLayouts.place_curved_river(definition, spawns, rng, config)
+		if not placed_river:
+			if config.river_required:
+				return false
+			definition.river_points = PackedVector2Array()
+			definition.ford_points = PackedVector2Array()
+	if config.pond_layout == &"ring":
+		if not MapArchetypeLayouts.place_ring_ponds(definition, spawns, rng, config):
 			return false
-	if not _generate_ridges_config(definition, spawns, rng, config):
+	elif not _place_ponds_config(definition, spawns, rng, config):
+		return false
+	if want_river and not river_first:
+		var placed_creek: bool = _try_place_creek_config(definition, spawns, rng, config)
+		if not placed_creek and config.river_required:
+			return false
+	if config.ridge_layout == &"diagonal_chain":
+		if not MapArchetypeLayouts.place_diagonal_ridge_chain(definition, spawns, rng, config):
+			definition.ridge_centers = PackedVector2Array()
+			definition.pass_points = PackedVector2Array()
+	elif not _generate_ridges_config(definition, spawns, rng, config):
 		definition.ridge_centers = PackedVector2Array()
 		definition.pass_points = PackedVector2Array()
 	if not MultiplayerMapBuilder._generate_forests(definition, spawns, seed, rng):
 		return false
-	if not MapMountainLayout.populate(definition, definition.map_type_id, rng):
+	if config.mountain_layout == &"perimeter_ring":
+		if not MapArchetypeLayouts.populate_perimeter_mesas(definition, config, rng):
+			return false
+	elif not MapMountainLayout.populate(definition, definition.map_type_id, rng):
 		return false
 	return MultiplayerMapBuilder._spawns_connected(definition)
 
@@ -225,13 +253,24 @@ static func _pond_spot_ok(
 	for index: int in range(centers.size()):
 		if candidate.distance_to(centers[index]) < radius + radii[index] + POND_GAP:
 			return false
+	if definition.river_points.size() >= 2:
+		var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
+		if TerrainShape.river_distance(definition, candidate.x, candidate.y) < definition.river_width * 0.5 + radius + 1.3 * scale + 0.2:
+			return false
+		for ford: Vector2 in definition.ford_points:
+			if candidate.distance_to(ford) < radius + 1.9 * scale + 0.2:
+				return false
 	return true
 
 
-## Optional/required corner river with two wide fords (skipped when no spot fits).
+## Optional/required river. `central_crossing` runs a broad edge-to-edge river
+## through the central battlefield with two mid-map fords; `corner` cuts a
+## flank arc (skipped when no spot fits).
 static func _try_place_creek_config(
 	definition: MapDefinition, spawns: PackedVector2Array, rng: RandomNumberGenerator, config: MapArchetypeConfig
 ) -> bool:
+	if config.river_strategy == &"central_crossing" or config.river_strategy == &"winding_creek":
+		return MapArchetypeLayouts.place_curved_river(definition, spawns, rng, config)
 	var bounds: Rect2 = definition.playable_bounds
 	var short_side: float = minf(bounds.size.x, bounds.size.y)
 	var scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)

@@ -174,10 +174,88 @@ func wire_hud_signals(hud: SkirmishHud) -> void:
 
 
 func resolve_setup() -> void:
+	var local_plan: Dictionary = LocalSkirmishState.consume()
+	if not local_plan.is_empty():
+		_apply_local_lobby_plan(local_plan)
+		return
+	_resolve_legacy_setup()
+
+
+## Applies a plan produced by [LocalLobbyModel.build_match_plan]: full roster
+## (including all-AI spectator mode), resolved nations, map plan/rules and the
+## chosen AI profile. Always rebuilds the map from the plan so roster.size_id
+## and active player count drive generation.
+func _apply_local_lobby_plan(plan: Dictionary) -> void:
+	var raw_roster: Variant = plan.get("roster", {})
+	var roster: MatchRoster = MatchRoster.from_dict(raw_roster as Dictionary if raw_roster is Dictionary else {})
+	if roster.get_player_count() < MatchRoster.MIN_PLAYERS:
+		roster = MatchRoster.create_default(MatchRoster.MIN_PLAYERS, roster.size_id, int(plan.get("seed", 0)), MatchRoster.TEAM_MODE_FFA)
+	_match._local_lobby_plan = plan.duplicate(true)
+	_match._match_roster = roster
+	_match._spectator_mode = bool(plan.get("spectator", false)) or roster.all_ai_mode
+	_match._active_player_count = maxi(roster.get_player_count(), MatchRoster.MIN_PLAYERS)
+	_match._ai_profile_id = MatchSetupState.sanitize_ai_profile(plan.get("ai_profile_id", &""))
+	var raw_plan: Dictionary = MatchSetupState.resolve_match_plan(
+		roster.size_id,
+		int(plan.get("seed", roster.seed)),
+		plan.get("options", {}) as Dictionary,
+		StringName(String(plan.get("map_type_id", &"")))
+	)
+	_match._match_options = (raw_plan["options"] as Dictionary).duplicate(true)
+	var source_options: Dictionary = plan.get("options", {}) as Dictionary
+	var territory_defaults: Dictionary = GameSettings.get_territory_match_options()
+	for key: Variant in territory_defaults.keys():
+		if not _match._match_options.has(key):
+			_match._match_options[key] = territory_defaults[key]
+	if source_options.has("territory_enabled"):
+		_match._match_options["territory_enabled"] = bool(source_options["territory_enabled"])
+	if source_options.has("score_target"):
+		_match._match_options["score_target"] = int(source_options["score_target"])
+	if _match._spectator_mode:
+		# Spectator view always reveals the whole battlefield.
+		_match._match_options["fog_of_war_enabled"] = false
+		_match._match_options["fog_start_explored"] = false
+	_match._generated_map_size_id = roster.size_id
+	_match._generated_map_type_id = StringName(String(raw_plan["map_type_id"]))
+	_match._generated_map_seed = int(raw_plan["seed"])
+	roster.set_seed(_match._generated_map_seed)
+	_match._match_roster = roster
+	_match._nations_by_player = _nations_from_plan(plan, roster)
+	_match._player_nation_id = _match._nations_by_player.get(1, NationRegistry.get_default_player_nation_id()) as StringName
+	_match._enemy_nation_id = _match._nations_by_player.get(2, NationRegistry.get_default_enemy_nation_id()) as StringName
+	_match._needs_generated_map = true
+
+
+func _nations_from_plan(plan: Dictionary, roster: MatchRoster) -> Dictionary:
+	var result: Dictionary = {}
+	var raw_nations: Variant = plan.get("nations", {})
+	var source: Dictionary = raw_nations as Dictionary if raw_nations is Dictionary else {}
+	for player_id: int in roster.get_active_player_ids():
+		var raw_value: Variant = source.get(player_id, source.get(str(player_id), null))
+		var nation_id: StringName = &""
+		if raw_value is String or raw_value is StringName:
+			nation_id = NationRegistry.normalize_choice(raw_value)
+		if (nation_id == &"" or nation_id == NationRegistry.RANDOM_CHOICE):
+			nation_id = roster.get_slot_nation(player_id)
+		if nation_id == &"" or nation_id == NationRegistry.RANDOM_CHOICE:
+			nation_id = NationRegistry.get_default_player_nation_id() if player_id == 1 else NationRegistry.get_default_enemy_nation_id()
+		if NationRegistry.get_nation_definition(nation_id) == null:
+			nation_id = NationRegistry.get_default_player_nation_id()
+		result[player_id] = nation_id
+		roster.set_slot_nation(player_id, nation_id)
+	return result
+
+
+## Legacy flow (nation select / Game Setup / CLI `--skirmish` / direct scene):
+## keeps MatchSetupState untouched but still wraps the 2 players in a
+## MatchRoster so SkirmishWorld.configure always receives a full roster.
+func _resolve_legacy_setup() -> void:
 	# Nation outcomes come from MatchSetupState (nation select / CLI flags).
 	# consume() clears pending choices but keeps resolved ids readable so a
 	# restart reload keeps the same nations; never reset() here.
 	var nation_setup: Dictionary = MatchSetupState.consume()
+	_match._local_lobby_plan = {}
+	_match._spectator_mode = false
 	_match._player_nation_id = nation_setup.get(
 		"player_nation_id", NationRegistry.get_default_player_nation_id()
 	) as StringName
@@ -188,7 +266,7 @@ func resolve_setup() -> void:
 		nation_setup.get("map_size_id", &"duel") as StringName,
 		int(nation_setup.get("seed", 0)),
 		nation_setup.get("options", {}) as Dictionary,
-		nation_setup.get("map_type_id", &"") as StringName
+		 nation_setup.get("map_type_id", &"") as StringName
 	)
 	_match._match_options = (match_plan["options"] as Dictionary).duplicate(true)
 	# Territory defaults are non-persisted and merged locally so the normal
@@ -201,6 +279,17 @@ func resolve_setup() -> void:
 	_match._generated_map_size_id = match_plan["size_id"] as StringName
 	_match._generated_map_type_id = match_plan["map_type_id"] as StringName
 	_match._generated_map_seed = int(match_plan["seed"])
+	var roster: MatchRoster = MatchRoster.create_default(
+		2, _match._generated_map_size_id, _match._generated_map_seed, MatchRoster.TEAM_MODE_FFA
+	)
+	roster.set_slot_nation(1, _match._player_nation_id)
+	roster.set_slot_nation(2, _match._enemy_nation_id)
+	_match._match_roster = roster
+	_match._nations_by_player = {1: _match._player_nation_id, 2: _match._enemy_nation_id}
+	_match._active_player_count = 2
+	_match._ai_profile_id = MatchSetupState.sanitize_ai_profile(
+		nation_setup.get("ai_profile_id", MatchSetupState.get_ai_profile_id())
+	)
 	# Standalone / direct scene loads (no menu setup) keep the authored
 	# TestValley layout; menu-started matches, non-duel sizes or a non-default
 	# map type rebuild the map from the plan.
@@ -209,6 +298,76 @@ func resolve_setup() -> void:
 		or _match._generated_map_size_id != &"duel"
 		or _match._generated_map_type_id != MapArchetypeRegistry.DEFAULT_ID
 	)
+
+
+## Locks the live match into Watch AI vs AI spectator mode after world startup:
+## no RTS selection/order/build/hero input, HUD command intents blocked by the
+## UI-intents guard, an always-visible spectator banner, camera/pause/result kept.
+func apply_spectator_mode() -> void:
+	if not bool(_match._spectator_mode):
+		return
+	if _match._input_controller != null:
+		_match._input_controller.set_commands_enabled(false)
+	if _match._build_placer != null and _match._build_placer.is_active():
+		_match._build_placer.cancel(false)
+	if _match._selection != null:
+		_match._selection.clear()
+	if _match._hero_controller != null:
+		_match._hero_controller.set_controls_enabled(false)
+	var hud: SkirmishHud = _match._hud as SkirmishHud
+	if hud != null:
+		hud.set_build_menu_available(false)
+		hud.set_build_mode_active(&"")
+		hud.set_build_hint("Spectating AI vs AI — camera pan/zoom/rotate and pause only.")
+		hud.set_input_blocked(false)
+		var objective_label: Label = hud.get_objective_label()
+		if objective_label != null:
+			objective_label.text = "Spectating AI vs AI"
+	_install_spectator_banner()
+
+
+func _install_spectator_banner() -> void:
+	if _match._spectator_banner != null and is_instance_valid(_match._spectator_banner):
+		return
+	var layer := CanvasLayer.new()
+	layer.name = "SpectatorBannerLayer"
+	layer.layer = 21
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	_match.add_child(layer)
+	var panel := PanelContainer.new()
+	panel.name = "SpectatorBanner"
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	panel.offset_left = -230.0
+	panel.offset_right = 230.0
+	panel.offset_top = 84.0
+	panel.offset_bottom = 138.0
+	var style: StyleBoxFlat = WarsOfZurnaTheme.panel_box(
+		Color(0.055, 0.078, 0.118, 0.92), Color(0.69, 0.78, 0.95, 0.78), 9, 2, 12, 3.0
+	)
+	panel.add_theme_stylebox_override("panel", style)
+	layer.add_child(panel)
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 1)
+	panel.add_child(column)
+	var label := Label.new()
+	label.name = "SpectatorBannerLabel"
+	label.text = "SPECTATING  ·  AI vs AI"
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	WarsOfZurnaTheme.apply_scaled_font(label, 16)
+	label.add_theme_color_override("font_color", Color(0.82, 0.89, 1.0, 1.0))
+	column.add_child(label)
+	var hint := Label.new()
+	hint.name = "SpectatorHintLabel"
+	hint.text = "Camera: pan / zoom / rotate  ·  Esc: pause  ·  local commands disabled"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	WarsOfZurnaTheme.apply_scaled_font(hint, 11)
+	hint.add_theme_color_override("font_color", Color(0.78, 0.84, 0.94, 0.92))
+	column.add_child(hint)
+	_match._spectator_banner = panel
 
 
 func resolve_world() -> Node3D:

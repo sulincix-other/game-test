@@ -325,12 +325,15 @@ func _rebuild_now() -> void:
 	var started_ms: int = Time.get_ticks_usec()
 	_clear_diorama()
 	_build_board(_diorama_root, _spec)
-	_build_ground(_diorama_root, _spec)
-	_build_water_features(_diorama_root, _spec)
-	_build_relief(_diorama_root, _spec)
-	_build_trees(_diorama_root, _spec)
-	_build_starts(_diorama_root, _spec)
-	_build_sites(_diorama_root, _spec)
+	if bool(_spec.get("mystery", false)):
+		_build_mystery(_diorama_root, _spec)
+	else:
+		_build_ground(_diorama_root, _spec)
+		_build_water_features(_diorama_root, _spec)
+		_build_relief(_diorama_root, _spec)
+		_build_trees(_diorama_root, _spec)
+		_build_starts(_diorama_root, _spec)
+		_build_sites(_diorama_root, _spec)
 	_built_spec_key = str(_spec.hash())
 	_rebuild_count += 1
 	_last_build_ms = float(Time.get_ticks_usec() - started_ms) / 1000.0
@@ -339,6 +342,52 @@ func _rebuild_now() -> void:
 		_sub_viewport.render_target_update_mode = (
 			SubViewport.UPDATE_ALWAYS if _animating else SubViewport.UPDATE_ONCE
 		)
+
+
+## Mystery diorama for Unknown/Random: dark fog board with a glowing 3D "?"
+## built from low-poly slabs; unknown uses violet light, random amber.
+func _build_mystery(root: Node3D, spec: Dictionary) -> void:
+	var style: StringName = spec.get("mystery_style", &"unknown") as StringName
+	var accent: Color = Color(0.72, 0.58, 0.98, 1.0) if style == &"unknown" else Color(0.98, 0.75, 0.32, 1.0)
+	var dark: Color = Color(0.09, 0.075, 0.15, 1.0) if style == &"unknown" else Color(0.15, 0.1, 0.055, 1.0)
+	var group := Node3D.new()
+	group.name = "Mystery"
+	root.add_child(group)
+	_add_box(
+		group, "FogSlab", Vector3(15.5, 0.16, 15.5), Vector3(0.0, -0.68, 0.0),
+		_material(dark, 0.86, 0.02), 0.0, false
+	)
+	var mark_material: Material = _material(accent, 0.34, 0.35)
+	var glow_material: Material = _material(accent.lightened(0.3), 0.28, 0.15)
+	var arc_center_y: float = 1.55
+	var arc_radius: float = 0.82
+	var arc_steps: Array[float] = [-2.35, -1.95, -1.55, -1.15, -0.75, -0.3, 0.12]
+	for index: int in range(arc_steps.size()):
+		var angle: float = arc_steps[index]
+		var px: float = cos(angle) * arc_radius
+		var py: float = arc_center_y + sin(angle) * arc_radius
+		var tangent_deg: float = rad_to_deg(angle) + 90.0
+		_add_mystery_slab(group, "Arc_%d" % index, Vector3(0.42, 0.26, 0.42), Vector3(px, py, 0.0), tangent_deg, mark_material)
+	_add_mystery_slab(group, "Stem", Vector3(0.46, 1.0, 0.44), Vector3(0.18, 0.62, 0.0), 0.0, mark_material)
+	_add_cylinder(group, "Dot", 0.28, 0.28, 0.38, Vector3(0.18, -0.22, 0.0), glow_material, 12)
+	for index: int in range(8):
+		var angle: float = TAU * float(index) / 8.0 + 0.25
+		var ember: Vector3 = Vector3(cos(angle) * 4.4, -0.42, sin(angle) * 4.4)
+		_add_cylinder(group, "Ember_%d" % index, 0.34, 0.46, 0.14, ember, glow_material, 8, 0.0, false)
+
+
+func _add_mystery_slab(
+	parent: Node3D, node_name: String, size: Vector3, pos: Vector3, rot_z_deg: float, material: Material
+) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	instance.name = node_name
+	instance.mesh = _unit_mesh(&"box")
+	instance.material_override = material
+	instance.position = pos
+	instance.scale = size
+	instance.rotation_degrees = Vector3(0.0, 0.0, rot_z_deg)
+	parent.add_child(instance)
+	return instance
 
 
 # --- Primitive helpers --------------------------------------------------------

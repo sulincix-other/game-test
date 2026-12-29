@@ -89,12 +89,13 @@ static func try_generate(
 	seed: int,
 	size_id: StringName,
 	player_count: int,
-	rng: RandomNumberGenerator
+	rng: RandomNumberGenerator,
+	biome_override: StringName = &""
 ) -> MapDefinition:
 	var definition: MapDefinition = template.duplicate(true)
 	prepare_template(definition, size_id, seed)
 	definition.terrain_seed = seed
-	definition.biome = MapGenerator.BIOME_ORDER[absi(seed * 3 + 1) % MapGenerator.BIOME_ORDER.size()]
+	definition.biome = MapGenerator.resolve_biome_for_seed(seed, biome_override)
 	var preset: Dictionary = MapSizePreset.get_preset(size_id)
 	var ring_radius: float = float(preset["ring_radius"])
 	var spawns: PackedVector2Array = _pick_spawns(definition, ring_radius, player_count, rng)

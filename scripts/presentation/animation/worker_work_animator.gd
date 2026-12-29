@@ -59,7 +59,7 @@ static func resolve_state(unit: Node, world: Node3D) -> int:
 	var phase: StringName = WorkerToolRig.read_string_name(unit, &"get_gather_phase", &"")
 	var target_kind: StringName = WorkerToolRig.resolve_target_kind(unit, world)
 	var carried: int = _read_int(unit, &"get_carried_amount")
-	if task == &"build" or task == &"repair":
+	if task == &"build" or task == &"repair" or task == &"demolish":
 		return State.BUILD if _at_build_target(unit, world) else State.TRAVEL
 	if task == &"carry":
 		return State.CARRY_HEAVY

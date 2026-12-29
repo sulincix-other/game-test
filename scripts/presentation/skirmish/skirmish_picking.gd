@@ -168,6 +168,77 @@ static func is_natural_feature_target(entity: Variant) -> bool:
 	return entity.has_method("is_natural_feature") and bool(entity.call("is_natural_feature"))
 
 
+## True for a completed neutral wooden bridge or ditch (worker-demolishable).
+static func is_demolishable_neutral_feature(entity: Variant) -> bool:
+	if not _is_valid_object(entity):
+		return false
+	if entity.has_method("is_alive") and not bool(entity.call("is_alive")):
+		return false
+	if entity.has_method("is_constructed") and not bool(entity.call("is_constructed")):
+		return false
+	if entity.has_method("is_natural_feature") and not bool(entity.call("is_natural_feature")):
+		return false
+	var owner: Variant = entity.get("owner_player_id")
+	if not (owner is int or owner is float) or int(owner) != 0:
+		return false
+	var definition: Variant = entity.get("definition")
+	if definition == null or typeof(definition) != TYPE_OBJECT or not is_instance_valid(definition as Object):
+		return false
+	var def_obj: Object = definition as Object
+	var is_bridge: bool = bool(def_obj.get("is_bridge")) if def_obj.get("is_bridge") is bool else false
+	var is_ditch: bool = bool(def_obj.get("is_ditch")) if def_obj.get("is_ditch") is bool else false
+	return is_bridge or is_ditch
+
+
+## Natural-feature right-click/demolish target picker: unlike pick_entity this
+## allows non-selectable completed neutral bridges/ditches. Returns the nearest
+## visible demolishable entity to [param screen_position], or null.
+static func pick_demolish_target(
+	camera: Camera3D, screen_position: Vector2, world: Object, visible_check: Callable
+) -> Variant:
+	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree():
+		return null
+	if world == null or not is_instance_valid(world):
+		return null
+	var targets: Array = []
+	if world.has_method("get_demolish_targets"):
+		var raw: Variant = world.call("get_demolish_targets")
+		if raw is Array:
+			targets = raw as Array
+	elif world.has_method("get_buildings"):
+		var raw_buildings: Variant = world.call("get_buildings", 0)
+		if raw_buildings is Array:
+			targets = raw_buildings as Array
+	var best: Variant = null
+	var best_score: float = INF
+	var best_camera_distance: float = INF
+	var camera_origin: Vector3 = camera.global_position
+	for entity: Variant in targets:
+		if not is_demolishable_neutral_feature(entity):
+			continue
+		if visible_check.is_valid() and not bool(visible_check.call(entity)):
+			continue
+		var radius: float = _selection_radius(entity)
+		var center: Vector3 = _pick_center_with_radius(entity, radius)
+		if camera.is_position_behind(center):
+			continue
+		var screen: Vector2 = camera.unproject_position(center)
+		var pixel_distance: float = screen.distance_to(screen_position)
+		var pixel_radius: float = _project_radius_pixels_at_screen(camera, center, screen, radius)
+		var threshold: float = maxf(PICK_MIN_PIXEL_RADIUS, pixel_radius + PICK_PADDING_PIXELS)
+		if pixel_distance > threshold:
+			continue
+		var score: float = pixel_distance / threshold
+		var camera_distance: float = camera_origin.distance_squared_to(center)
+		if score < best_score - 0.0005 or (
+			absf(score - best_score) <= 0.0005 and camera_distance < best_camera_distance
+		):
+			best = entity
+			best_score = score
+			best_camera_distance = camera_distance
+	return best
+
+
 ## Own living units sharing [param entity]'s definition type on the visible screen.
 static func same_type_on_screen(
 	entity: Variant, own_units: Array, camera: Camera3D, viewport_rect: Rect2

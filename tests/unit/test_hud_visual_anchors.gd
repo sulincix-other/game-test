@@ -27,13 +27,13 @@ func test_unit_anchor_heights_match_scaled_visual_kinds() -> void:
 		0.65, false, false, &"unit.war_hound", &"infantry"
 	)
 	var hero: float = HealthBarRules.unit_anchor_height(
-		0.6, false, true, &"hero.knight", &"infantry"
+		0.55, false, true, &"hero.knight", &"infantry"
 	)
 	var hero_mounted: float = HealthBarRules.unit_anchor_height(
-		0.6, false, true, &"hero.knight", &"infantry", true
+		0.55, false, true, &"hero.knight", &"infantry", true
 	)
 	var hero_cavalry_role: float = HealthBarRules.unit_anchor_height(
-		0.6, false, true, &"hero.knight", &"cavalry"
+		0.55, false, true, &"hero.knight", &"cavalry"
 	)
 	assert_almost_eq(humanoid, 2.1, 0.0001, "humanoid anchor")
 	assert_almost_eq(worker, 2.1, 0.0001, "worker anchor")
@@ -41,12 +41,13 @@ func test_unit_anchor_heights_match_scaled_visual_kinds() -> void:
 	assert_true(mounted >= 2.6 and mounted <= 3.0, "mounted anchor range")
 	assert_true(siege >= 2.6 and siege <= 3.0, "siege anchor range")
 	assert_almost_eq(beast, 1.6, 0.0001, "beast anchor")
-	assert_true(hero >= 2.4 and hero <= 2.7, "hero anchor range")
+	assert_almost_eq(hero, humanoid, 0.0001, "hero anchor matches humanoid")
+	assert_true(hero >= 1.9 and hero <= 2.15, "hero anchor range")
 	assert_true(hero_mounted > hero, "mounted hero rises")
 	assert_true(hero_mounted <= 2.7 + 0.0001, "mounted hero max")
 	assert_almost_eq(hero_cavalry_role, hero_mounted, 0.0001, "cavalry-role hero")
 	assert_true(beast < humanoid, "beast below humanoid")
-	assert_true(humanoid < hero, "hero above humanoid")
+	assert_true(hero <= humanoid + 0.0001, "hero not above humanoid")
 	assert_true(hero < hero_mounted, "mounted hero above foot hero")
 	assert_true(hero_mounted < mounted, "mounted units above mounted hero")
 	# Fallback classification without a model key (radius-only legacy path).
@@ -181,7 +182,7 @@ func test_unit_bar_widths_handle_naval_radii() -> void:
 	assert_true(flagship_width > fishing_width, "flagship bar wider than boat")
 	assert_true(fishing_width > human_width, "boat bar wider than humanoid")
 	assert_almost_eq(
-		HealthBarRules.unit_bar_width(0.6, true, 1.0), HealthBarRules.HERO_BAR_WIDTH,
+		HealthBarRules.unit_bar_width(0.55, true, 1.0), HealthBarRules.HERO_BAR_WIDTH,
 		0.0001, "hero width"
 	)
 	for zoom: float in [0.85, 1.0, 1.15]:
@@ -220,12 +221,16 @@ func test_selection_radii_match_scaled_footprints() -> void:
 		assert_true(radius >= 0.8 and radius <= 1.1, "siege radius %s" % raw_key)
 		assert_almost_eq(radius, UnitSelectionRadiusRules.SIEGE_RADIUS, 0.0001)
 	assert_almost_eq(
+		UnitSelectionRadiusRules.HERO_RADIUS,
+		UnitSelectionRadiusRules.HUMANOID_RADIUS, 0.0001, "hero radius matches humanoid"
+	)
+	assert_almost_eq(
 		UnitSelectionRadiusRules.selection_radius_for(&"hero.knight", &"infantry", false, true),
-		0.6, 0.0001, "hero radius"
+		0.55, 0.0001, "hero radius"
 	)
 	assert_almost_eq(
 		UnitSelectionRadiusRules.selection_radius_for(&"hero.ranger", &"ranged"),
-		0.6, 0.0001, "hero key classified without flag"
+		0.55, 0.0001, "hero key classified without flag"
 	)
 	var beast_radius: float = UnitSelectionRadiusRules.selection_radius_for(
 		&"unit.war_hound", &"infantry"
@@ -315,7 +320,7 @@ func test_network_hud_entity_radius_uses_shared_ruler() -> void:
 	}
 	var hero_hud := NetworkHudEntity.new()
 	hero_hud.setup_entity(hero_entry, null)
-	assert_almost_eq(hero_hud.get_selection_radius(), 0.6, 0.0001, "hero HUD radius")
+	assert_almost_eq(hero_hud.get_selection_radius(), 0.55, 0.0001, "hero HUD radius")
 	hero_hud.free()
 	# Resource + building behavior preserved.
 	var resource_hud := NetworkHudEntity.new()
@@ -331,6 +336,77 @@ func test_network_hud_entity_radius_uses_shared_ruler() -> void:
 	)
 	assert_almost_eq(building_hud.get_selection_radius(), 2.2, 0.0001, "building radius")
 	building_hud.free()
+
+
+func test_hero_scale_and_body_height_match_human_units() -> void:
+	assert_almost_eq(
+		ModelScalePolicy.HERO_SCALE, 0.80, 0.0001, "hero scale is 0.80"
+	)
+	assert_almost_eq(
+		ModelScalePolicy.HERO_SCALE, ModelScalePolicy.HUMAN_UNIT_SCALE, 0.0001,
+		"hero scale equals human unit scale"
+	)
+	var swordsman_scale: float = ModelScalePolicy.get_character_scale(&"unit.swordsman")
+	for raw_key: Variant in ModelScalePolicy.HERO_KEYS:
+		var key: StringName = raw_key as StringName
+		assert_almost_eq(
+			ModelScalePolicy.get_character_scale(key), swordsman_scale, 0.0001,
+			"hero key scale matches swordsman %s" % String(key)
+		)
+	var human_model: Node3D = PlaceholderModelFactory.build_character_model(&"unit.swordsman")
+	assert_not_null(human_model, "swordsman builds")
+	if human_model == null:
+		return
+	assert_almost_eq(human_model.scale.x, 0.80, 0.0001, "swordsman root scale")
+	var human_top: float = _model_top_y(human_model, Transform3D.IDENTITY) * human_model.scale.y
+	assert_true(human_top >= 1.7 and human_top <= 1.95, "swordsman rendered height %.3f" % human_top)
+	human_model.free()
+	var hero_keys: Array[StringName] = [
+		&"hero.knight", &"hero.ranger", &"hero.rogue", &"hero.commander",
+	]
+	for key: StringName in hero_keys:
+		var model: Node3D = PlaceholderModelFactory.build_character_model(key)
+		assert_not_null(model, "%s builds" % String(key))
+		if model == null:
+			continue
+		assert_almost_eq(model.scale.x, 0.80, 0.0001, "%s root scale" % String(key))
+		# Commander banner is regalia (like spears/banners), ignore for body height.
+		var skip_name: String = "Banner" if key == &"hero.commander" else ""
+		var hero_top: float = _model_top_y(model, Transform3D.IDENTITY, skip_name) * model.scale.y
+		assert_true(
+			hero_top >= human_top * 0.95 and hero_top <= human_top * 1.15,
+			"%s rendered body %.3f near human %.3f" % [String(key), hero_top, human_top]
+		)
+		model.free()
+
+
+func _model_top_y(node: Node3D, xf: Transform3D, skip_node_name: String = "") -> float:
+	var top: float = -1e9
+	for child: Node in node.get_children():
+		if skip_node_name != "" and String(child.name) == skip_node_name:
+			continue
+		if child is MeshInstance3D:
+			var mesh_instance: MeshInstance3D = child as MeshInstance3D
+			if mesh_instance.mesh == null:
+				continue
+			var mesh_transform: Transform3D = xf * mesh_instance.transform
+			var aabb: AABB = mesh_instance.mesh.get_aabb()
+			var corners: Array[Vector3] = [
+				aabb.position,
+				aabb.position + Vector3(aabb.size.x, 0.0, 0.0),
+				aabb.position + Vector3(0.0, aabb.size.y, 0.0),
+				aabb.position + Vector3(0.0, 0.0, aabb.size.z),
+				aabb.position + Vector3(aabb.size.x, aabb.size.y, 0.0),
+				aabb.position + Vector3(aabb.size.x, 0.0, aabb.size.z),
+				aabb.position + Vector3(0.0, aabb.size.y, aabb.size.z),
+				aabb.end,
+			]
+			for corner: Vector3 in corners:
+				top = maxf(top, (mesh_transform * corner).y)
+		elif child is Node3D:
+			var child_3d: Node3D = child as Node3D
+			top = maxf(top, _model_top_y(child_3d, xf * child_3d.transform, skip_node_name))
+	return top
 
 
 func test_observation_duplicate_copies_anchor_fields() -> void:

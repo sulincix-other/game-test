@@ -71,13 +71,14 @@ const BUILDING_BAR_MAX_SCALED_WIDTH: float = 96.0
 ## Tuned to the scaled placeholder visuals in [ModelScalePolicy]:
 ## - humanoid headgear tops ~1.5-2.0 m (spears/banners may reach higher)
 ## - mounted riders / siege engines ~2.2-3.0 m tall
-## - heroes ~2.14-2.20 m body (mounted hero rises to 2.7 m)
+## - heroes share the human 0.80x scale (~1.8-2.0 m body, mounted hero rises
+##   on the warhorse to ~2.7 m)
 ## - ships per hull/mast key ~1.9-4.4 m top (see NAVAL_ANCHOR_HEIGHTS)
 const UNIT_ANCHOR_HEIGHT: float = 2.1
 const UNIT_LARGE_ANCHOR_HEIGHT: float = 2.95
 const BEAST_ANCHOR_HEIGHT: float = 1.6
 const NAVAL_ANCHOR_HEIGHT: float = 2.9
-const HERO_ANCHOR_HEIGHT: float = 2.45
+const HERO_ANCHOR_HEIGHT: float = UNIT_ANCHOR_HEIGHT
 const HERO_MOUNTED_ANCHOR_HEIGHT: float = 2.7
 ## Per-key naval anchor heights above the waterline: scaled mast top plus
 ## ~0.2-0.4 m clearance (fishing boat 1.91 m top .. flagship 4.44 m top).

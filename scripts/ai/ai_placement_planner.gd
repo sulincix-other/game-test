@@ -224,7 +224,9 @@ func _find_placement_uncached(building_id: StringName) -> Vector3:
 	var center: Vector3 = camp.global_position if camp != null else _ai._home_position
 	var center_radius: float = camp.get_footprint_radius() if camp != null else _ai._town_center_footprint_radius()
 	var spacing_obbs: Array[Dictionary] = _own_building_spacing_obbs()
-	var start_step: int = int(_ai._placement_rotation.get(building_id, 0)) % _ai.PLACEMENT_ANGLE_STEPS
+	var start_step: int = (
+		int(_ai._placement_rotation.get(building_id, 0)) + _ai._placement_angle_offset
+	) % _ai.PLACEMENT_ANGLE_STEPS
 	for ring_extra: float in _ai.PLACEMENT_RADII:
 		var radius: float = center_radius + definition.get_footprint_radius() + ring_extra
 		for offset: int in range(_ai.PLACEMENT_ANGLE_STEPS):
@@ -310,7 +312,9 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 	# Center distance is what PassiveIncomeRules measures; keep a grid-snap
 	# safety margin inside the aura while searching wider rings.
 	var max_distance: float = aura_radius - _ai.FARM_FIELD_AURA_MARGIN
-	var start_step: int = int(_ai._placement_rotation.get(definition.building_id, 0)) % _ai.PLACEMENT_ANGLE_STEPS
+	var start_step: int = (
+		int(_ai._placement_rotation.get(definition.building_id, 0)) + _ai._placement_angle_offset
+	) % _ai.PLACEMENT_ANGLE_STEPS
 	for ring_distance: float in [2.5, 3.2, 3.9, 4.6, 5.3, 6.0, 6.7]:
 		if ring_distance > max_distance:
 			continue

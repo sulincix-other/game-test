@@ -35,6 +35,7 @@ func _init(host: Variant) -> void:
 func _setup_top_bar() -> void:
 	_host._menu_button.text = MENU_BUTTON_TEXT
 	_host._menu_button.tooltip_text = MENU_BUTTON_TOOLTIP
+	UiIconHelper.attach_icon_button(_host._menu_button, &"ui.menu", MENU_BUTTON_TOOLTIP, 20)
 	_host._menu_button.focus_mode = Control.FOCUS_ALL
 	_host._menu_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_host._menu_button.pressed.connect(_host._on_menu_button_pressed)
@@ -60,10 +61,12 @@ func _setup_top_bar() -> void:
 	_host._chat_send_button.text = CHAT_SEND_BUTTON_TEXT
 	_host._chat_send_button.tooltip_text = CHAT_SEND_BUTTON_TOOLTIP
 	_host._chat_send_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	UiIconHelper.attach_button(_host._chat_send_button, &"ui.check", 14, CHAT_SEND_BUTTON_TOOLTIP)
 	_host._chat_send_button.pressed.connect(_on_chat_send_button_pressed)
 	_host._chat_log_button.text = CHAT_LOG_BUTTON_TEXT
 	_host._chat_log_button.tooltip_text = CHAT_LOG_BUTTON_TOOLTIP
 	_host._chat_log_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	UiIconHelper.attach_button(_host._chat_log_button, &"ui.chat", 14, CHAT_LOG_BUTTON_TOOLTIP)
 	_host._chat_log_button.pressed.connect(_on_chat_log_button_pressed)
 	_host._chat_unread_badge.visible = false
 	_setup_chat_panel()

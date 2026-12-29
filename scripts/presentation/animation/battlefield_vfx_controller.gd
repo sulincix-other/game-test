@@ -326,6 +326,8 @@ func _track_entity(entity: Node3D, entity_id: int) -> void:
 	record.entity = entity
 	record.entity_id = entity_id
 	record.kind = kind
+	if kind == &"unit" and entity is SkirmishUnitEntity:
+		record.unit_entity = entity as SkirmishUnitEntity
 	if entity.has_method("is_alive"):
 		record.alive_callable = Callable(entity, &"is_alive")
 	record.has_health = entity.has_method("get_health")
@@ -443,12 +445,20 @@ func _tick_tracked(step: float) -> void:
 
 
 func _record_alive(record: VfxRecords.TrackedEntity, entity: Node3D) -> bool:
+	var unit: SkirmishUnitEntity = record.unit_entity
+	if unit != null:
+		var unit_state: UnitState = unit._state
+		return unit_state != null and unit_state._is_alive
 	if record.alive_callable.is_valid():
 		return bool(record.alive_callable.call())
 	return VfxEntityReaders.is_alive(entity)
 
 
 func _record_health(record: VfxRecords.TrackedEntity, entity: Node3D) -> float:
+	var unit: SkirmishUnitEntity = record.unit_entity
+	if unit != null:
+		var unit_state: UnitState = unit._state
+		return unit_state._current_health if unit_state != null else 0.0
 	if record.health_callable.is_valid():
 		var value: Variant = record.health_callable.call()
 		if value is float or value is int:
@@ -458,6 +468,9 @@ func _record_health(record: VfxRecords.TrackedEntity, entity: Node3D) -> float:
 
 
 func _record_cooldown(record: VfxRecords.TrackedEntity, entity: Node3D) -> float:
+	var unit: SkirmishUnitEntity = record.unit_entity
+	if unit != null:
+		return unit._attack_cooldown
 	if record.cooldown_callable.is_valid():
 		var value: Variant = record.cooldown_callable.call()
 		if value is float or value is int:
@@ -467,6 +480,9 @@ func _record_cooldown(record: VfxRecords.TrackedEntity, entity: Node3D) -> float
 
 
 func _record_task(record: VfxRecords.TrackedEntity, entity: Node3D) -> StringName:
+	var unit: SkirmishUnitEntity = record.unit_entity
+	if unit != null:
+		return unit._task
 	if record.task_callable.is_valid():
 		var value: Variant = record.task_callable.call()
 		if value is StringName:
@@ -540,7 +556,10 @@ func _sync_hidden_baseline(record: VfxRecords.TrackedEntity, entity: Node3D, pos
 
 func _tick_unit(record: VfxRecords.TrackedEntity, entity: Node3D, pos: Vector3, step: float) -> void:
 	var task: StringName = &""
-	if record.task_callable.is_valid():
+	var unit: SkirmishUnitEntity = record.unit_entity
+	if unit != null:
+		task = unit._task
+	elif record.task_callable.is_valid():
 		var raw_task: Variant = record.task_callable.call()
 		if raw_task is StringName:
 			task = raw_task as StringName
@@ -550,13 +569,18 @@ func _tick_unit(record: VfxRecords.TrackedEntity, entity: Node3D, pos: Vector3, 
 		task = VfxEntityReaders.read_task(entity)
 	if record.has_cooldown and (task == &"attack" or record.last_cooldown > 0.0):
 		var cooldown_now: float = record.last_cooldown
-		if record.cooldown_callable.is_valid():
+		if unit != null:
+			cooldown_now = unit._attack_cooldown
+		elif record.cooldown_callable.is_valid():
 			var raw_cd: Variant = record.cooldown_callable.call()
 			if raw_cd is float or raw_cd is int:
 				cooldown_now = float(raw_cd)
 		if task == &"attack" and cooldown_now > record.last_cooldown + COOLDOWN_JUMP_EPSILON:
 			if record.is_ranged:
-				var target_id: int = VfxEntityReaders.read_int(entity, &"get_task_target_id", 0)
+				var target_id: int = (
+					unit._task_target_id if unit != null
+					else VfxEntityReaders.read_int(entity, &"get_task_target_id", 0)
+				)
 				var target: Node3D = _resolve_target_entity(target_id)
 				if target != null and is_instance_valid(target) and VfxEntityReaders.is_alive(target):
 					var from_pos: Vector3 = pos + Vector3(0.0, 1.0, 0.0)
@@ -743,13 +767,7 @@ func _expire_effect(effect: VfxRecords.EffectRecord) -> void:
 
 func _destroy_effect(effect: VfxRecords.EffectRecord) -> void:
 	effect.active = false
-	if effect.root != null and is_instance_valid(effect.root):
-		var parent: Node = effect.root.get_parent()
-		if parent != null:
-			parent.remove_child(effect.root)
-		effect.root.queue_free()
-	effect.root = null
-	effect.parts.clear()
+	_spawner.release_effect(effect)
 
 
 func _register_effect(effect: VfxRecords.EffectRecord) -> void:

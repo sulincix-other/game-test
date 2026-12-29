@@ -6,6 +6,7 @@ extends RefCounted
 class PartRecord:
 	extends RefCounted
 	var node: MeshInstance3D = null
+	var shape: StringName = &""
 	var origin: Vector3 = Vector3.ZERO
 	var velocity: Vector3 = Vector3.ZERO
 	var phase: float = 0.0
@@ -40,6 +41,8 @@ class TowerInfo:
 class TrackedEntity:
 	extends RefCounted
 	var entity: Node3D = null
+	## Typed unit handle for direct field reads in the per-tick hot loop.
+	var unit_entity: SkirmishUnitEntity = null
 	var entity_id: int = 0
 	var kind: StringName = &""          # "unit" or "building"
 	var last_health: float = -1.0

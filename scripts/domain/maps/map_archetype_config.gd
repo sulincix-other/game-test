@@ -9,14 +9,21 @@ extends Resource
 ## `docs/integration/map_archetypes_config.md`.
 
 const VALID_STRATEGIES: Array[StringName] = [
+	&"unknown", &"random",
 	&"mainland", &"ponds", &"oasis", &"island", &"sea",
 	&"highlands", &"riverlands", &"twin_lakes", &"badlands", &"marshlands",
+	&"woodland", &"black_forest", &"pinewood",
 ]
 const OCEAN_STRATEGIES: Array[StringName] = [&"island", &"sea"]
 const LAND_STRATEGIES: Array[StringName] = [
 	&"ponds", &"oasis", &"highlands", &"riverlands", &"twin_lakes", &"badlands", &"marshlands",
+	&"woodland", &"black_forest", &"pinewood",
 ]
 const VALID_BIOMES: Array[StringName] = [&"meadow", &"forest", &"desert", &"swamp"]
+const RIVER_STRATEGIES: Array[StringName] = [&"corner", &"central_crossing", &"winding_creek"]
+const POND_LAYOUTS: Array[StringName] = [&"scattered", &"ring"]
+const RIDGE_LAYOUTS: Array[StringName] = [&"flanking", &"diagonal_chain"]
+const MOUNTAIN_LAYOUTS: Array[StringName] = [&"mirrored", &"perimeter_ring"]
 const PRESET_COUNT: int = 5
 
 # --- Identity / selection UI ------------------------------------------------
@@ -60,6 +67,17 @@ const PRESET_COUNT: int = 5
 @export var river_enabled: bool = true
 @export var river_required: bool = false
 @export var river_skip_duel: bool = true
+## River geography: `corner` cuts a corner arc (ponds/creeks); `central_crossing`
+## runs edge-to-edge through the central battlefield with mid-map fords.
+@export var river_strategy: StringName = &"corner"
+## Number of fords placed on curved/crossing rivers (2..4).
+@export_range(2, 4, 1) var river_fords: int = 2
+## Ponds layout: scattered random pools or a symmetric ring around the centre.
+@export var pond_layout: StringName = &"scattered"
+## Ridges layout: random flanking pairs or a diagonal ridge chain with passes.
+@export var ridge_layout: StringName = &"flanking"
+## Mountain layout: mirrored flank pairs or a perimeter mesa ring.
+@export var mountain_layout: StringName = &"mirrored"
 @export var river_width_min: float = 4.0
 @export var river_width_max: float = 4.8
 @export var river_leg_fraction_min: float = 0.32
@@ -246,6 +264,10 @@ func _validate_preview_features(errors: PackedStringArray) -> void:
 
 
 func _validate_generation_params(errors: PackedStringArray) -> void:
+	if base_strategy == &"unknown" or base_strategy == &"random":
+		if archetype_id != base_strategy:
+			errors.append("base_strategy %s is reserved for the %s generator mode." % [String(base_strategy), String(base_strategy)])
+		return
 	if base_strategy == &"mainland":
 		if archetype_id != &"mainland":
 			errors.append("base_strategy mainland is reserved for the default mainland archetype.")
@@ -279,6 +301,16 @@ func _validate_generation_params(errors: PackedStringArray) -> void:
 		errors.append("river_attempts must be within 16..512.")
 	if river_required and not river_enabled:
 		errors.append("river_required needs river_enabled.")
+	if not RIVER_STRATEGIES.has(river_strategy):
+		errors.append("river_strategy '%s' is not one of %s." % [String(river_strategy), str(RIVER_STRATEGIES)])
+	if river_fords < 2 or river_fords > 4:
+		errors.append("river_fords must be within 2..4.")
+	if not POND_LAYOUTS.has(pond_layout):
+		errors.append("pond_layout '%s' is not one of %s." % [String(pond_layout), str(POND_LAYOUTS)])
+	if not RIDGE_LAYOUTS.has(ridge_layout):
+		errors.append("ridge_layout '%s' is not one of %s." % [String(ridge_layout), str(RIDGE_LAYOUTS)])
+	if not MOUNTAIN_LAYOUTS.has(mountain_layout):
+		errors.append("mountain_layout '%s' is not one of %s." % [String(mountain_layout), str(MOUNTAIN_LAYOUTS)])
 	if ridge_pairs < 1 or ridge_pairs > 2:
 		errors.append("ridge_pairs must be 1 or 2.")
 	if mountain_pair_bonus < 0 or mountain_pair_bonus > 2:

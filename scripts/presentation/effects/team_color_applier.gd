@@ -55,16 +55,20 @@ static func apply_to_model(
 	var radius: float = maxf(marker_radius, 0.05) if is_finite(marker_radius) else 0.6
 	var recolored: int = _recolor_team_meshes(visual_root, team_color)
 	recolored += UnitMultiMeshBatch.apply_team_color(visual_root, team_color)
-	if add_base_marker:
+	var sheep_model: bool = SheepModelBuilder.is_sheep_model(visual_root)
+	if add_base_marker and not sheep_model:
 		_upsert_base_marker(visual_root, team_color, radius, MARKER_Y, team_id)
 		_upsert_shape_emblem(visual_root, team_color, radius, team_id)
 	else:
 		remove_base_marker(visual_root)
-	if add_banner:
+	if add_banner and not sheep_model:
 		var height: float = maxf(banner_height, 0.6) if is_finite(banner_height) else 1.9
 		_upsert_banner(visual_root, team_color, radius, height, team_id, tier_level)
 	else:
 		remove_banner(visual_root)
+	if sheep_model:
+		# Owned sheep show ownership through the neck ribbon, never a ground ring.
+		SheepModelBuilder.apply_owner_ribbon(visual_root, team_color, true)
 	return recolored
 
 

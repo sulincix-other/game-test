@@ -7,6 +7,8 @@ var _world: SkirmishWorld = null
 ## Per-tick command-aura cache: player_id -> Vector2(radius, damage_multiplier).
 var _aura_cache_tick: float = -1.0
 var _aura_cache: Dictionary = {}
+## player_id -> resolved living hero entity (validated on every read).
+var _hero_unit_cache: Dictionary = {}
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -21,18 +23,65 @@ func is_hero_unit(unit: SkirmishUnitEntity) -> bool:
 	return unit != null and is_instance_valid(unit) and unit.has_meta(&"is_hero")
 
 
+## Validated player-1 hero override configured through match options, or &""
+## (enemy/AI slots and network seats keep their nation's own hero).
+func get_player_hero_choice_id(player_id: int) -> StringName:
+	if player_id != SkirmishWorld.PLAYER_ID:
+		return &""
+	return NationHeroCatalog.sanitize_hero_id(_world._match_options.get("player_hero_id", ""))
+
+## Authoritative hero definition for [param player_id]: validated pre-match
+## player-1 pick when configured, otherwise the player's nation hero.
 func get_player_hero_definition(player_id: int) -> HeroDefinition:
+	var choice_id: StringName = get_player_hero_choice_id(player_id)
+	if choice_id != &"":
+		var chosen: HeroDefinition = NationHeroCatalog.get_hero_definition(choice_id)
+		if chosen != null:
+			return chosen
 	return NationHeroCatalog.get_nation_hero_definition(_world.get_player_nation(player_id))
 
 
+## Sets the local player's hero choice (validated against [NationHeroCatalog]).
+## Only player 1 may override; enemy/AI slots always use their nation hero.
+## Empty hero_id clears the override back to the nation hero.
+func set_player_hero_choice(player_id: int, hero_id: StringName) -> bool:
+	if player_id != SkirmishWorld.PLAYER_ID or not _world.is_active_player(player_id):
+		return false
+	if String(hero_id).strip_edges().is_empty():
+		_world._match_options["player_hero_id"] = ""
+		return true
+	var cleaned: StringName = NationHeroCatalog.sanitize_hero_id(hero_id)
+	if cleaned == &"":
+		return false
+	_world._match_options["player_hero_id"] = String(cleaned)
+	return true
+
+
 func get_hero_unit(player_id: int) -> SkirmishUnitEntity:
+	# Hot path: hero queries run every tick (hero RPG, HUD, targeting). Cache
+	# the resolved living hero per player and validate cheaply instead of
+	# scanning every unit entity on each call. Ownership, death, removal from
+	# the world registry or loss of the hero meta all invalidate the entry.
+	var cached: SkirmishUnitEntity = _hero_unit_cache.get(player_id) as SkirmishUnitEntity
+	if cached != null and is_instance_valid(cached) and cached.owner_player_id == player_id \
+			and cached._state != null and cached._state._is_alive and is_hero_unit(cached) \
+			and _world.get_unit_by_id(cached.entity_id) == cached:
+		return cached
 	var best_id: int = 0
 	for unit: SkirmishUnitEntity in _world._unit_entities:
-		if unit.owner_player_id != player_id or not unit.is_alive() or not is_hero_unit(unit):
+		if unit.owner_player_id != player_id or not is_hero_unit(unit):
+			continue
+		var unit_state: UnitState = unit._state
+		if unit_state == null or not unit_state._is_alive:
 			continue
 		if best_id == 0 or unit.entity_id < best_id:
 			best_id = unit.entity_id
-	return _world.get_unit_by_id(best_id) if best_id > 0 else null
+	var resolved: SkirmishUnitEntity = _world.get_unit_by_id(best_id) if best_id > 0 else null
+	if resolved != null:
+		_hero_unit_cache[player_id] = resolved
+	else:
+		_hero_unit_cache.erase(player_id)
+	return resolved
 
 
 func get_hero_respawn_remaining(_player_id: int) -> float:

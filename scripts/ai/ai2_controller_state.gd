@@ -3,6 +3,8 @@ extends Node
 ## Kept in a base script so the controller facade retains every field and
 ## constant while staying under the maintainability size budget.
 
+const ArmyCompositionScript = preload("res://scripts/ai/ai_army_composition.gd")
+
 const INITIAL_DELAY_SECONDS: float = 2.0
 const DECISION_INTERVAL_SECONDS: float = 1.0
 const ATTACK_INTERVAL_SECONDS: float = 4.0
@@ -239,6 +241,13 @@ var _train_rotation: int = 0
 ## {"definition_id": StringName, "index": int}. Resets to the newest tier's
 ## first added unit whenever the building's tier definition changes.
 var _building_train_rotations: Dictionary = {}
+## Seeded production/planning variety per AI player + match + wave.
+var _army_selection_seed: int = 0
+var _army_pattern_id: StringName = &""
+var _army_composition_cycle: Array[StringName] = []
+var _wave_composition_index: int = 0
+var _wave_composition: Dictionary = {}
+var _placement_angle_offset: int = 0
 var _specialize_alternation: int = 0
 var _ship_rotation: int = 0
 var _dock_rush_active: bool = false
@@ -265,6 +274,9 @@ var _last_morale_summary: Dictionary = {}
 var _observed_enemy_entries: Array = []
 var _site_target_site_id: StringName = &""
 var _site_target_position: Vector3 = Vector3.INF
+## Latched home-defense intent (hysteresis: only released when the home
+## hotspot clears or threat drops below the release floor).
+var _home_defending: bool = false
 var _repair_timer: float = 0.0
 var _cancel_prod_timer: float = 0.0
 var _last_defend_point: Vector3 = Vector3.INF
@@ -318,3 +330,157 @@ var _attack_target_since: float = 0.0
 var _assault_wave_fighters: int = 0
 ## Age order for which the one optional saving-age research was already taken.
 var _saving_research_age_order: int = -1
+
+
+# --- Seeded planning / production variety -----------------------------------
+
+func _compute_match_planning_seed() -> int:
+	var map_seed: int = 0
+	var roster_seed: int = 0
+	if _world != null:
+		var map_definition: MapDefinition = _world.get_map_definition()
+		if map_definition != null:
+			map_seed = map_definition.terrain_seed
+		var roster: MatchRoster = _world.get_roster()
+		if roster != null:
+			roster_seed = roster.seed
+	var profile_key: String = String(_profile.profile_id) if _profile != null else ""
+	return hash("wars.zurna.ai.planning.%d.%d.%d.%s" % [map_seed, roster_seed, _player_id, profile_key])
+
+
+func _reset_planning_variety_state() -> void:
+	_army_selection_seed = _compute_match_planning_seed()
+	_army_pattern_id = ArmyCompositionScript.choose_pattern(
+		_army_selection_seed, ArmyCompositionScript.canonical_entries()
+	)
+	_army_composition_cycle.clear()
+	_wave_composition_index = 0
+	_wave_composition = {}
+	_placement_angle_offset = posmod(_army_selection_seed, PLACEMENT_ANGLE_STEPS)
+
+
+func _planning_seed() -> int:
+	return _army_selection_seed
+
+
+func _desired_composition_roles() -> Array[StringName]:
+	var roles: Array[StringName] = []
+	var pattern: Dictionary = ArmyCompositionScript.pattern_by_id(_army_pattern_id)
+	for raw_role: Variant in pattern.get("roles", []) as Array:
+		roles.append(raw_role as StringName)
+	return roles
+
+
+## Currently unlocked, constructed-building-trainable combat units for the AI.
+func _collect_trainable_army_entries() -> Array[Dictionary]:
+	var entries_by_id: Dictionary = {}
+	if _world == null:
+		return []
+	for building: BuildingEntity in _world.get_buildings(_player_id):
+		if (
+			building == null or not building.is_alive() or not building.is_constructed()
+			or building.definition == null or building.is_upgrading()
+		):
+			continue
+		var building_id: StringName = building.definition.building_id
+		if (
+			building_id == &"building.town_center" or building_id == &"building.dock"
+			or building_id == &"building.shipyard" or building.definition.requires_water
+		):
+			continue
+		for unit_id: StringName in building.definition.trains:
+			if unit_id == PRIEST_UNIT_ID or entries_by_id.has(unit_id):
+				continue
+			if not _world.is_unit_unlocked(_player_id, unit_id):
+				continue
+			var definition: UnitDefinition = _world.get_unit_definition(unit_id)
+			if definition == null or definition.is_worker() or definition.is_naval():
+				continue
+			if not ArmyCompositionScript.COMBAT_ROLES.has(definition.role):
+				continue
+			entries_by_id[unit_id] = {"unit_id": unit_id, "role": definition.role}
+	var ids: Array = entries_by_id.keys()
+	ids.sort_custom(func(a: Variant, b: Variant) -> bool:
+		return String(a) < String(b)
+	)
+	var entries: Array[Dictionary] = []
+	for raw_id: Variant in ids:
+		entries.append(entries_by_id[raw_id] as Dictionary)
+	return entries
+
+
+func _enemy_role_shares() -> Dictionary:
+	var counts: Dictionary = {}
+	var total: int = 0
+	for raw_entry: Variant in _observed_enemy_entries:
+		if not (raw_entry is Dictionary):
+			continue
+		var entry: Dictionary = raw_entry as Dictionary
+		var role: StringName = StringName(String(entry.get("role", &"")))
+		if role == &"":
+			continue
+		counts[role] = int(counts.get(role, 0)) + 1
+		total += 1
+	var shares: Dictionary = {}
+	if total <= 0:
+		return shares
+	for raw_role: Variant in counts.keys():
+		shares[StringName(String(raw_role))] = float(counts[raw_role]) / float(total)
+	return shares
+
+
+## Re-resolves the stable per-match combined-arms cycle against current
+## buildings/age/unlocks; returns the pure helper result dictionary.
+func _refresh_army_composition() -> Dictionary:
+	var entries: Array[Dictionary] = _collect_trainable_army_entries()
+	if entries.is_empty():
+		_army_composition_cycle.clear()
+		return {"pattern_id": _army_pattern_id, "roles": [], "cycle": [], "available": []}
+	var resolved: Dictionary = ArmyCompositionScript.resolve_cycle(
+		_army_selection_seed, entries, _army_pattern_id, 0, _enemy_role_shares()
+	)
+	_army_composition_cycle.clear()
+	for raw_id: Variant in resolved.get("cycle", []) as Array:
+		_army_composition_cycle.append(raw_id as StringName)
+	return resolved
+
+
+## Training preference order: active/last wave composition first, else the
+## stable per-match army cycle (both entries are filtered by production).
+func _training_preference_cycle() -> Array[StringName]:
+	var wave_cycle: Array[StringName] = []
+	for raw_id: Variant in _wave_composition.get("cycle", []) as Array:
+		wave_cycle.append(raw_id as StringName)
+	if not wave_cycle.is_empty():
+		return wave_cycle
+	return _army_composition_cycle.duplicate()
+
+
+## Rolls a fresh seeded combined-arms composition for the next attack wave,
+## weighted by the currently observed enemy roster.
+func _begin_attack_wave_composition() -> Dictionary:
+	_wave_composition_index += 1
+	var entries: Array[Dictionary] = _collect_trainable_army_entries()
+	if entries.is_empty():
+		_wave_composition = {
+			"pattern_id": &"", "roles": [] as Array[StringName],
+			"cycle": [] as Array[StringName], "wave_index": _wave_composition_index,
+		}
+		return _wave_composition
+	var resolved: Dictionary = ArmyCompositionScript.resolve_cycle(
+		_army_selection_seed, entries, &"", _wave_composition_index, _enemy_role_shares()
+	)
+	resolved["wave_index"] = _wave_composition_index
+	_wave_composition = resolved
+	return _wave_composition
+
+
+func get_ai_planning_variety_snapshot() -> Dictionary:
+	return {
+		"seed": _army_selection_seed,
+		"pattern_id": _army_pattern_id,
+		"army_cycle": _army_composition_cycle.duplicate(),
+		"wave_index": _wave_composition_index,
+		"wave_composition": _wave_composition.duplicate(true),
+		"placement_angle_offset": _placement_angle_offset,
+	}

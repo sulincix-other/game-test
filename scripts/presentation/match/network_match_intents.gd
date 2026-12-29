@@ -34,6 +34,7 @@ static func describe_entity_target(mirror: NetworkMatchMirror, entity_id: int) -
 	var is_field: bool = def_id == BUILDING_FIELD_ID or (
 		definition is BuildingDefinition and (definition as BuildingDefinition).field_food_capacity > 0
 	)
+	var is_demolishable: bool = is_demolishable_entry(entry)
 	return {
 		"type": TARGET_ENTITY, "id": entity_id,
 		"owner": owner, "kind": kind, "def_id": def_id,
@@ -44,11 +45,26 @@ static func describe_entity_target(mirror: NetworkMatchMirror, entity_id: int) -
 		"is_hero": def_id.begins_with("hero."),
 		"can_convert": has_convert,
 		"is_field": is_field,
+		"is_natural_feature": is_demolishable,
+		"is_demolishable": is_demolishable,
+		"is_bridge": def_id == &"building.wooden_bridge",
+		"is_ditch": def_id == &"building.ditch",
 		"is_ship": kind == &"unit" and definition is UnitDefinition
 			and (definition as UnitDefinition).movement_domain == &"naval",
 		"under_construction": kind == &"building" and float(entry.get("construction", 1.0)) < 0.999,
 		"position": Vector3(float(entry.get("x", 0.0)), float(entry.get("y", 0.0)), float(entry.get("z", 0.0))),
 	}
+
+
+## True for a mirrored completed neutral natural bridge/ditch entry that Workers
+## may dismantle (owner 0, natural feature, constructed).
+static func is_demolishable_entry(entry: Dictionary) -> bool:
+	if entry.is_empty() or StringName(String(entry.get("kind", &""))) != &"building":
+		return false
+	if int(entry.get("owner", 0)) != 0 or float(entry.get("construction", 1.0)) < 0.999:
+		return false
+	var def_id: StringName = StringName(String(entry.get("def_id", &"")))
+	return def_id == &"building.wooden_bridge" or def_id == &"building.ditch"
 
 
 ## Describes a mirrored resource node under the cursor.
@@ -189,6 +205,12 @@ static func build_cancel_upgrade(building_entity_id: int) -> Dictionary:
 
 static func build_repair(worker_ids: Array, building_entity_id: int) -> Dictionary:
 	return {"action": &"repair", "params": {
+		"worker_ids": _ids(worker_ids), "building_entity_id": building_entity_id,
+	}}
+
+
+static func build_demolish(worker_ids: Array, building_entity_id: int) -> Dictionary:
+	return {"action": &"demolish", "params": {
 		"worker_ids": _ids(worker_ids), "building_entity_id": building_entity_id,
 	}}
 
@@ -340,6 +362,12 @@ static func context_right_click(
 	var target_type: StringName = target.get("type", TARGET_NONE) as StringName
 	if target_type == TARGET_ENTITY:
 		var target_id: int = int(target.get("id", 0))
+		if bool(target.get("is_demolishable", false)) and not workers.is_empty():
+			return {
+				"action": &"demolish",
+				"params": {"worker_ids": workers, "building_entity_id": target_id},
+				"label": "Dismantle",
+			}
 		if bool(target.get("is_enemy", false)):
 			if not priests.is_empty() and StringName(String(target.get("kind", &"unit"))) == &"unit":
 				return {

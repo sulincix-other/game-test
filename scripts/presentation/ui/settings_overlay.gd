@@ -363,6 +363,7 @@ func _refresh_from_settings() -> void:
 		if mode_button != null:
 			mode_button.set_pressed_no_signal(int(mode_key) == mode)
 	_bindings.refresh_live()
+	SettingsOverlayIcons.apply(self)
 
 
 func _refresh_slider(key: StringName, value: float) -> void:

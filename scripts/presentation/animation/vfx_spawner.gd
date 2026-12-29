@@ -9,6 +9,10 @@ var _cache: VfxMeshMaterialCache = VfxMeshMaterialCache.new()
 var _host: Node = null
 var _container: Node3D = null
 var _serial: int = 0
+## Hidden node pools reused by pooled effects: spawning in a mass battle no
+## longer creates/frees hundreds of MeshInstance3D nodes per second.
+var _root_pool: Array[Node3D] = []
+var _part_pool: Dictionary = {}   # shape StringName -> Array[MeshInstance3D]
 
 
 func bind_host(host: Node) -> void:
@@ -35,11 +39,46 @@ func ensure_container() -> Node3D:
 
 
 func _new_effect_root(kind: StringName) -> Node3D:
-	var root: Node3D = Node3D.new()
+	var container: Node3D = ensure_container()
+	var root: Node3D = null
+	while not _root_pool.is_empty():
+		var candidate: Node3D = _root_pool.pop_back()
+		if candidate != null and is_instance_valid(candidate):
+			root = candidate
+			break
+	if root == null:
+		root = Node3D.new()
+		container.add_child(root)
+	elif root.get_parent() != container:
+		if root.get_parent() != null:
+			root.get_parent().remove_child(root)
+		container.add_child(root)
 	root.name = "Vfx_%s" % String(kind)
 	root.set_meta(&"vfx_kind", kind)
-	ensure_container().add_child(root)
+	root.visible = true
 	return root
+
+
+## Returns an expired effect's root/parts to the hidden pools for reuse.
+func release_effect(effect: VfxRecords.EffectRecord) -> void:
+	if effect == null:
+		return
+	var root: Node3D = effect.root
+	if root != null and is_instance_valid(root):
+		root.visible = false
+		_root_pool.append(root)
+	effect.root = null
+	for part: VfxRecords.PartRecord in effect.parts:
+		if part == null:
+			continue
+		var node: MeshInstance3D = part.node
+		if node != null and is_instance_valid(node):
+			node.visible = false
+			var bucket: Array = _part_pool.get(part.shape, []) as Array
+			if not _part_pool.has(part.shape):
+				_part_pool[part.shape] = bucket
+			bucket.append(node)
+	effect.parts.clear()
 
 
 func _begin_effect(kind: StringName, behavior: StringName, duration: float) -> VfxRecords.EffectRecord:
@@ -54,15 +93,32 @@ func _begin_effect(kind: StringName, behavior: StringName, duration: float) -> V
 func _add_part(
 	effect: VfxRecords.EffectRecord, shape: StringName, color: Color, pos: Vector3, part_scale: float
 ) -> VfxRecords.PartRecord:
-	var node: MeshInstance3D = MeshInstance3D.new()
+	var container: Node3D = ensure_container()
+	var node: MeshInstance3D = null
+	var bucket: Array = _part_pool.get(shape, []) as Array
+	while not bucket.is_empty():
+		var candidate: MeshInstance3D = bucket.pop_back() as MeshInstance3D
+		if candidate != null and is_instance_valid(candidate):
+			node = candidate
+			break
+	if node == null:
+		node = MeshInstance3D.new()
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		container.add_child(node)
+	elif node.get_parent() != container:
+		if node.get_parent() != null:
+			node.get_parent().remove_child(node)
+		container.add_child(node)
 	node.mesh = _cache.get_mesh(shape)
 	node.material_override = _cache.get_material(color, VfxMeshMaterialCache.is_billboard_shape(shape), shape)
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.position = pos
+	node.rotation = Vector3.ZERO
 	node.scale = Vector3.ONE * part_scale
-	effect.root.add_child(node)
+	node.transparency = 0.0
+	node.visible = true
 	var part: VfxRecords.PartRecord = VfxRecords.PartRecord.new()
 	part.node = node
+	part.shape = shape
 	part.origin = pos
 	part.base_scale = part_scale
 	effect.parts.append(part)

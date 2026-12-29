@@ -1,0 +1,39 @@
+[gd_resource type="Resource" script_class="MapArchetypeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/maps/map_archetype_config.gd" id="1_cfg"]
+
+[resource]
+script = ExtResource("1_cfg")
+archetype_id = &"black_forest"
+display_name = "Black Forest"
+description = "Deep dark conifer forest hemmed by twin rocky ridges and steep peaks, with two hidden tarns and scarce resources."
+tags = PackedStringArray("Forest", "Dark woods", "Peaks", "Scarce")
+recommended_players = "2–8"
+preview_kind = &"black_forest"
+preview_water_centers = PackedVector2Array(-0.42, -0.36, 0.42, 0.36)
+preview_water_radii = PackedFloat32Array(0.11, 0.11)
+preview_accent = Color(0.36, 0.55, 0.38, 1)
+preview_land_color = Color(0.16, 0.28, 0.2, 1)
+preview_water_color = Color(0.12, 0.26, 0.34, 1)
+preview_biome = &"forest"
+preview_biome_label = "Forest"
+preview_features = PackedStringArray("Dense black forest", "Twin rocky ridge walls", "Extra mountain peaks", "Two hidden tarns", "Very thick tree clumps", "Scarce gold and stone", "No river", "Mountains")
+preview_mountain_centers = PackedVector2Array(-0.54, 0.5, 0.54, -0.5, -0.48, -0.46, 0.48, 0.46)
+preview_mountain_radii = PackedFloat32Array(0.12, 0.12, 0.09, 0.09)
+preview_mountain_heights = PackedFloat32Array(8.8, 8.8, 6.4, 6.4)
+base_strategy = &"black_forest"
+biome_id = &"forest"
+pond_counts = PackedInt32Array(2, 2, 2, 2, 2)
+pond_radius_min = 4.8
+pond_radius_max = 6.0
+river_enabled = false
+river_required = false
+river_skip_duel = true
+ridge_pairs = 2
+mountain_pair_bonus = 2
+hill_pair_bonus = 0
+water_biased_forests = false
+extra_clump_cap = 8
+forest_radius_scale = 1.14
+forest_density_multiplier = 1.45
+resource_multiplier = 0.95

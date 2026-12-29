@@ -9,6 +9,19 @@ const DEFAULT_MIN_CONTEST_AGE_ORDER: int = 2
 const DEFAULT_CONTEST_SAFETY_THRESHOLD: float = 0.5
 const DEFAULT_SITE_SQUAD_SIZE: int = 3
 const DEFAULT_DEFEND_LEASH_RADIUS: float = 24.0
+## Owned uncontested sites are guard posts; ranked alongside neutral contests so
+## a captured site is held instead of emptying on the next decision tick.
+const SITE_HOLD_PRIORITY: float = 3.5
+## Sticky bonus for the current site mission: another site must be better by
+## more than this margin before the squad switches (prevents priority thrash).
+const SITE_STICKY_MARGIN: float = 0.75
+## Once home defense commits it stays until threat drops below this fraction of
+## the profile threshold (hysteresis against threat jitter around the cutoff).
+const HOME_DEFENSE_RELEASE_FACTOR: float = 0.5
+## Radius around a site where guards engage nearby hostiles without leaving
+## the site defense (capture radius multiplier, clamped by minimum).
+const SITE_GUARD_ENGAGE_FACTOR: float = 2.0
+const SITE_GUARD_ENGAGE_MIN_RADIUS: float = 9.0
 const REPAIR_HEALTH_THRESHOLD: float = 0.8
 const CANCEL_CONSTRUCTION_HEALTH_RATIO: float = 0.75
 const CANCEL_PRODUCTION_HEALTH_RATIO: float = 0.35
@@ -202,6 +215,151 @@ static func select_contest_site(
 				"priority": priority, "distance": distance,
 			}
 	return best
+
+
+## Base mission priority for a site including owned guard posts. Returns 0 when
+## the site needs no action (e.g. invalid owner/team). Owned uncontested safe
+## sites score [constant SITE_HOLD_PRIORITY]; contested/enemy/neutral sites use
+## [method site_contest_priority].
+static func site_mission_priority(site: Dictionary, own_team: int) -> float:
+	var contest_priority: float = site_contest_priority(site, own_team)
+	if contest_priority > 0.0:
+		return contest_priority
+	var owner: int = int(site.get("owner_team", 0))
+	var capturing: int = int(site.get("capturing_team", 0))
+	var contested: bool = bool(site.get("contested", false))
+	if own_team > 0 and owner == own_team and not contested and (capturing == 0 or capturing == own_team):
+		return SITE_HOLD_PRIORITY
+	return 0.0
+
+
+## Mission label for a site snapshot: `hold` (owned/safe guard post), `defend`
+## (owned but contested/enemy-capturing) or `contest` (neutral/hostile).
+static func site_mission_mode(site: Dictionary, own_team: int) -> StringName:
+	var owner: int = int(site.get("owner_team", 0))
+	var capturing: int = int(site.get("capturing_team", 0))
+	var contested: bool = bool(site.get("contested", false))
+	if own_team > 0 and owner == own_team:
+		if contested or (capturing != 0 and capturing != own_team):
+			return &"defend"
+		return &"hold"
+	return &"contest"
+
+
+## Deterministic site mission selection combining enemy/neutral contests with
+## owned-site guard posts. [param current_site_id] receives the sticky bonus so
+## small threat/priority changes do not swap the squad between sites or abandon
+## a captured site. Returns `{}` when no mission applies, else
+## `{site_id, position, priority, effective_priority, mode, distance}`.
+static func select_site_mission(
+	sites: Array,
+	own_team: int,
+	origin: Vector3,
+	age_order: int,
+	home_threat: float,
+	retreating: bool,
+	current_site_id: StringName = &"",
+	min_age_order: int = DEFAULT_MIN_CONTEST_AGE_ORDER,
+	safety_threshold: float = DEFAULT_CONTEST_SAFETY_THRESHOLD,
+	hold_owned: bool = true
+) -> Dictionary:
+	if sites.is_empty() or retreating or age_order < min_age_order:
+		return {}
+	if home_threat >= safety_threshold or not origin.is_finite():
+		return {}
+	var best: Dictionary = {}
+	var best_effective: float = -INF
+	var best_distance: float = INF
+	for raw: Variant in sites:
+		if not (raw is Dictionary):
+			continue
+		var site: Dictionary = raw as Dictionary
+		var raw_position: Variant = site.get("position", null)
+		if not (raw_position is Vector3):
+			continue
+		var position: Vector3 = raw_position as Vector3
+		if not position.is_finite():
+			continue
+		var priority: float = site_mission_priority(site, own_team)
+		if priority <= 0.0:
+			continue
+		var mode: StringName = site_mission_mode(site, own_team)
+		if not hold_owned and mode == &"hold":
+			continue
+		var site_id: StringName = StringName(String(site.get("site_id", &"")))
+		var distance: float = Vector2(origin.x - position.x, origin.z - position.z).length()
+		var effective: float = priority + (SITE_STICKY_MARGIN if site_id == current_site_id else 0.0)
+		var better: bool = false
+		if best.is_empty():
+			better = true
+		elif effective > best_effective + 0.0001:
+			better = true
+		elif absf(effective - best_effective) <= 0.0001 and distance < best_distance - 0.0001:
+			better = true
+		elif (
+			absf(effective - best_effective) <= 0.0001
+			and absf(distance - best_distance) <= 0.0001
+			and String(site_id) < String(best.get("site_id", &""))
+		):
+			better = true
+		if better:
+			best_effective = effective
+			best_distance = distance
+			best = {
+				"site_id": site_id, "position": position, "priority": priority,
+				"effective_priority": effective, "mode": mode, "distance": distance,
+			}
+	return best
+
+
+## Radius within which site guards hold position instead of repathing, and the
+## radius for engaging nearby hostiles from the site post.
+static func site_hold_radius(capture_radius: float) -> float:
+	return maxf(capture_radius, 0.5) * 0.6
+
+
+static func site_guard_engage_radius(capture_radius: float) -> float:
+	return maxf(maxf(capture_radius, 0.5) * SITE_GUARD_ENGAGE_FACTOR, SITE_GUARD_ENGAGE_MIN_RADIUS)
+
+
+## Home defense hysteresis: requires a real home-area hotspot (never a phantom
+## recall from global threat near a distant capture site). Once committed, keeps
+## defending until the hotspot clears or threat falls below the release floor.
+static func should_hold_home_defense(
+	planned_defend: bool,
+	hotspot_present: bool,
+	home_threat_level: float,
+	defend_threshold: float,
+	currently_defending: bool
+) -> bool:
+	if not hotspot_present:
+		return false
+	var threshold: float = maxf(defend_threshold, 0.0)
+	if currently_defending:
+		return (
+			home_threat_level >= threshold * HOME_DEFENSE_RELEASE_FACTOR
+			or (planned_defend and home_threat_level >= threshold)
+		)
+	# Entry is driven by the home-area hotspot threat, never by global threat
+	# from a distant fight or a tiny hotspot near home.
+	return home_threat_level >= threshold
+
+
+## True when a previous attack target was destroyed and the controller should
+## re-acquire/order the next target immediately instead of waiting for the
+## regular attack cadence. Retreat, home defense and planner retreat skip it.
+static func should_retarget_after_target_lost(
+	previous_target_id: int,
+	target_destroyed: bool,
+	retreating: bool,
+	home_defending: bool,
+	plan_retreat: bool
+) -> bool:
+	if previous_target_id <= 0 or not target_destroyed:
+		return false
+	if retreating or home_defending or plan_retreat:
+		return false
+	return true
 
 
 ## Picks a damaged own building to repair from snapshots shaped

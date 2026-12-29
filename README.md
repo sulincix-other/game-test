@@ -6,9 +6,10 @@
 
 ## What you can play
 
-- **Skirmish vs AI** — 4 nations, 4 ages, 22 technologies, 69 units, 46 buildings, 10 map archetypes × 5 sizes, 7 heroes with skills and an RPG relic loop, territory capture, walls/gates, naval transport, 5 AI profiles and difficulty selection.
+- **Local Skirmish + Watch AI vs AI** — local lobby configures 2–8 seats, human/AI slots, teams/team modes, nations, map type/size/seed, starting age/resources, rules and AI profile; **Watch AI vs AI** spectates an all-AI match (player input locked, camera/pause available). 4 nations, 4 ages, 22 technologies, 69 units, 49 buildings, 15 selectable map types (13 concrete + unknown/random) × 5 sizes, 8 heroes with skills and an RPG relic loop, territory capture, walls/gates, ditch/bridge placement + worker demolition, naval transport, 5 AI profiles and seeded combined-arms AI armies.
 - **Multiplayer skirmish (2–8 seats)** — self-hosted dedicated server, server browser → 8-slot lobby → networked match with the same HUD, teams/AI seats, reconnects with AI takeover, rematch and host moderation.
-- **Hero mode (`T`)** — third-person camera with WASD movement, mouse look, melee strike, aimed ranged shots and 4 hero skills on keys `1`–`4`; paid recall at the Town Center when your hero falls.
+- **Hero mode (`T`)** — third-person camera with WASD movement, mouse look, melee strike, aimed ranged shots and 4 hero skills on keys `1`–`4`; paid recall at the Town Center when your hero falls. `NationSelect` includes an 8-hero **Your Hero** start picker (Rev 92 adds Stormcaller); hero models are human-scale `.80`.
+- **Icon-first UI & language-independent help** — procedural icon glyphs across menus, local lobby, pause/settings/help and HUD (keycap hints, resource/command/tile icons, short captions + tooltips), plus a **Help Codex Icon Legend / Quick Reference** (F1) for resources, unit roles, commands, map rules, stances and ages.
 - **Cross-play** — browser (WebGL), Android and desktop connect to the same server over **WebSocket** (default), with optional **ENet** for desktop LAN.
 - **Touch controls** — one-finger select/box-select, long-press or two-finger tap for the context command, pinch zoom and two-finger camera pan (local and networked matches).
 - **Plant saplings** — Workers spend **25 food (meat)** on the Plant tab to plant walk-through saplings; after **3:00** each grows into a harvestable tree (server-authoritative; networked).
@@ -25,7 +26,7 @@
 <td width="50%"><strong>Hero relics and progression</strong><br><img src="docs/images/readme/hero_relics.webp" alt="Relic pickup notification — Aegis Shard +10% armor; hero skills and stat panel"></td>
 </tr>
 <tr>
-<td width="50%"><strong>Map selection</strong><br><img src="docs/images/readme/map_select.webp" alt="Map archetype selection — 10 types with 5 sizes each, preview"></td>
+<td width="50%"><strong>Map selection</strong><br><img src="docs/images/readme/map_select.webp" alt="Map archetype selection — 15 selectable types (13 concrete + unknown/random), 5 sizes each, diorama preview"></td>
 <td width="50%"><strong>Multiplayer lobby</strong><br><img src="docs/images/readme/multiplayer_lobby.webp" alt="8-slot room lobby with roster, team assignment, map/age/rules sync, host controls"></td>
 </tr>
 <tr>

@@ -81,6 +81,8 @@ func request_rematch() -> void:
 
 ## True only while the authoritative world exposes a resign/forfeit intent.
 func can_surrender() -> bool:
+	if bool(_match._spectator_mode):
+		return false
 	if bool(_match._match_over) or _match._world == null or not is_instance_valid(_match._world):
 		return false
 	return _match._world.has_method("request_resign") or _match._world.has_method("request_forfeit")
@@ -120,6 +122,10 @@ func request_restart() -> void:
 		_match._hud.set_hud_visible(bool(GameSettings.get_value(&"start_hud_visible")))
 	var tree: SceneTree = _match.get_tree()
 	if tree != null and tree.current_scene == _match:
+		var local_plan: Dictionary = _match._local_lobby_plan as Dictionary
+		if not local_plan.is_empty():
+			# Rematch reloads the same local lobby roster/settings/spectator plan.
+			LocalSkirmishState.prepare(local_plan)
 		LoadingScreen.reload_current_scene(
 			"Preparing the Battlefield",
 			LoadingScreen.loading_subtitle_for_scene("res://scenes/match/skirmish_match.tscn")
@@ -194,7 +200,8 @@ func setup_menus() -> void:
 		if _match._pause_menu != null:
 			_match._pause_menu.name = "PauseMenu"
 			_match.add_child(_match._pause_menu)
-			_match._pause_menu.set_subtitle("%s — Skirmish vs AI" % str(_match._map_title_with_seed()))
+			var mode_suffix: String = "AI vs AI Spectator" if bool(_match._spectator_mode) else "Skirmish vs AI"
+			_match._pause_menu.set_subtitle("%s — %s" % [str(_match._map_title_with_seed()), mode_suffix])
 			_match._pause_menu.resumed.connect(Callable(_match, "close_pause_menu"))
 			_match._pause_menu.settings_requested.connect(Callable(_match, "open_settings"))
 			_match._pause_menu.restart_requested.connect(Callable(_match, "_on_pause_restart_requested"))
@@ -295,9 +302,13 @@ func set_menu_paused(paused: bool) -> void:
 		if minimap != null and is_instance_valid(minimap):
 			minimap.set_auto_process(not paused)
 	if _match._input_controller != null:
-		_match._input_controller.set_commands_enabled(not paused and not bool(_match._match_over))
+		_match._input_controller.set_commands_enabled(
+			not paused and not bool(_match._match_over) and not bool(_match._spectator_mode)
+		)
 	if _match._hero_controller != null:
-		_match._hero_controller.set_controls_enabled(not paused and not bool(_match._match_over))
+		_match._hero_controller.set_controls_enabled(
+			not paused and not bool(_match._match_over) and not bool(_match._spectator_mode)
+		)
 	if paused and _match._build_placer != null and _match._build_placer.is_active():
 		_match._build_placer.cancel(false)
 		_match._hud.set_build_mode_active(&"")
@@ -314,6 +325,7 @@ func on_hero_mode_changed(active: bool) -> void:
 	if _match._input_controller != null:
 		_match._input_controller.set_commands_enabled(
 			not active and not bool(_match._menu_paused) and not bool(_match._match_over)
+			and not bool(_match._spectator_mode)
 		)
 	if active and _match._build_placer != null and _match._build_placer.is_active():
 		_match._build_placer.cancel(false)

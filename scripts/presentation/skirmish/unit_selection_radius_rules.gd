@@ -3,14 +3,15 @@ extends RefCounted
 ## Pure selection-ring and picking radii (world metres) for skirmish units.
 ##
 ## Radii follow the scaled placeholder visuals from [ModelScalePolicy]:
-## humanoids keep the compact 0.55 m ring, mounted riders and siege engines
-## get a slightly larger footprint, and ships scale with their hull length so
-## the selection ring encloses the vessel instead of sitting under its centre.
+## humanoids and heroes (same 0.80x body scale) share the compact 0.55 m ring,
+## mounted riders and siege engines get a slightly larger footprint, and ships
+## scale with their hull length so the selection ring encloses the vessel
+## instead of sitting under its centre.
 ## Shared by local [SkirmishUnitEntity] visuals/picking and mirrored
 ## [NetworkEntityView] rings so both presentations agree.
 
 const HUMANOID_RADIUS: float = 0.55
-const HERO_RADIUS: float = 0.6
+const HERO_RADIUS: float = HUMANOID_RADIUS
 const MOUNTED_RADIUS: float = 0.9
 const SIEGE_RADIUS: float = 1.0
 const BEAST_RADIUS: float = 0.65

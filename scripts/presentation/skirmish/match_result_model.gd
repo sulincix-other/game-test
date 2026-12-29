@@ -7,6 +7,7 @@ extends RefCounted
 const OUTCOME_VICTORY: StringName = &"victory"
 const OUTCOME_DEFEAT: StringName = &"defeat"
 const OUTCOME_DRAW: StringName = &"draw"
+const OUTCOME_SPECTATOR: StringName = &"spectator"
 
 const REASON_TOWN_CENTER: StringName = &"town_center"
 const REASON_TERRITORY_SCORE: StringName = &"territory_score"
@@ -346,8 +347,10 @@ static func build_view(snapshot: Dictionary) -> Dictionary:
 	var local_player_id: int = int(snapshot.get("local_player_id", 1))
 	var local_team: int = int(snapshot.get("local_team", 0))
 	var reason: Variant = snapshot.get("reason", &"")
-	var outcome: StringName = resolve_outcome(
-		winner_player_id, local_player_id, winner_team_id, local_team
+	var spectator: bool = bool(snapshot.get("spectator", false))
+	var outcome: StringName = (
+		OUTCOME_SPECTATOR if spectator
+		else resolve_outcome(winner_player_id, local_player_id, winner_team_id, local_team)
 	)
 	var map_name: String = str(snapshot.get("map_name", "Test Valley")).strip_edges()
 	if map_name.is_empty():
@@ -360,15 +363,31 @@ static func build_view(snapshot: Dictionary) -> Dictionary:
 	enriched["_score_line"] = str(score_data["line"])
 	enriched["map_name"] = map_name
 	var stats: Array[Dictionary] = build_stats(enriched)
+	var title: String = title_for(outcome)
+	var reason_line: String = reason_text(reason, outcome)
+	var message: String = message_for(outcome, reason, map_name)
+	var palette: StringName = palette_outcome(outcome)
+	if spectator:
+		var winner_name: String = str(snapshot.get("winner_name", "")).strip_edges()
+		if winner_player_id > 0 or winner_team_id > 0:
+			title = "%s WINS" % (winner_name if not winner_name.is_empty() else "AI %d" % winner_player_id)
+			var winner_label: String = winner_name if not winner_name.is_empty() else "AI %d" % winner_player_id
+			message = "AI vs AI match complete — %s wins %s." % [winner_label, map_name]
+			palette = &"win"
+		else:
+			title = "DRAW"
+			message = "The AI vs AI match ended in a draw on %s." % map_name
+			palette = &"draw"
+		reason_line = reason_text(reason, &"")
 	return {
 		"visible": true,
 		"outcome": outcome,
-		"palette_outcome": palette_outcome(outcome),
-		"title": title_for(outcome),
+		"palette_outcome": palette,
+		"title": title,
 		"reason_key": canonical_reason(reason),
 		"reason": reason,
-		"reason_text": reason_text(reason, outcome),
-		"message": message_for(outcome, reason, map_name),
+		"reason_text": reason_line,
+		"message": message,
 		"winner_text": winner_text_for(enriched, outcome),
 		"meta_text": meta_text_for(enriched),
 		"stats": stats,

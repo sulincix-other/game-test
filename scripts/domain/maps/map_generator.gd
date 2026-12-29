@@ -76,14 +76,17 @@ const SPAWN_LAKE_CLEARANCE: float = GEN_CONFIG.SPAWN_LAKE_CLEARANCE
 
 ## Builds a fresh, validated MapDefinition for [param seed]. [param base] is
 ## duplicated (or a test-valley template is used) and all layout fields are
-## derived deterministically from the seed.
-static func create_definition(seed: int, base: MapDefinition = null) -> MapDefinition:
+## derived deterministically from the seed. [param biome_override] forces one
+## of the four biome profiles when non-empty (used by the unknown mode).
+static func create_definition(
+	seed: int, base: MapDefinition = null, biome_override: StringName = &""
+) -> MapDefinition:
 	var template: MapDefinition = base.duplicate(true) if base != null else _default_template()
 	var last_candidate: MapDefinition = null
 	for attempt: int in range(MAX_ATTEMPTS):
 		var rng := RandomNumberGenerator.new()
 		rng.seed = hash("bannerfall.map.%d.%d" % [seed, attempt])
-		var candidate: MapDefinition = _try_generate(template, seed, rng)
+		var candidate: MapDefinition = _try_generate(template, seed, rng, biome_override)
 		if candidate == null:
 			continue
 		last_candidate = candidate
@@ -94,14 +97,44 @@ static func create_definition(seed: int, base: MapDefinition = null) -> MapDefin
 	# Extremely defensive fallback: first attempt without extra constraints.
 	var fallback_rng := RandomNumberGenerator.new()
 	fallback_rng.seed = hash("bannerfall.map.%d.fallback" % seed)
-	var fallback: MapDefinition = _try_generate(template, seed, fallback_rng)
+	var fallback: MapDefinition = _try_generate(template, seed, fallback_rng, biome_override)
 	return fallback if fallback != null else template
 
 
+## Deterministic biome choice for [param seed], honoring [param biome_override]
+## when it is one of [constant MapBiomeProfile.BIOME_ORDER].
+static func resolve_biome_for_seed(seed: int, biome_override: StringName = &"") -> StringName:
+	if BIOME_ORDER.has(biome_override):
+		return biome_override
+	return BIOME_ORDER[absi(seed * 3 + 1) % BIOME_ORDER.size()]
+
+
+## Resolves a generator mode (`unknown` / `random`) to its concrete base
+## archetype deterministically from [param seed]. Concrete ids pass through
+## unchanged (normalized); unknown/malformed ids normalize to `mainland`.
+static func resolve_mode_archetype(seed: int, map_type_id: StringName) -> StringName:
+	var requested: StringName = MapArchetypeRegistry.normalize(map_type_id)
+	if not MapArchetypeRegistry.is_mode_id(requested):
+		return requested
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("bannerfall.map.mode.base.%d.%s" % [seed, String(requested)])
+	var concrete: Array[StringName] = MapArchetypeRegistry.CONCRETE_IDS
+	return concrete[rng.randi_range(0, concrete.size() - 1)]
+
+
+## Deterministic biome roll for the `unknown` generator mode.
+static func resolve_unknown_biome(seed: int) -> StringName:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("bannerfall.map.unknown.biome.%d" % seed)
+	return BIOME_ORDER[rng.randi_range(0, BIOME_ORDER.size() - 1)]
+
+
 ## Generates a validated match map for [param size_id] and [param player_count]
-## (0 = preset capacity) for the requested map archetype [param map_type_id].
-## Empty/unknown ids resolve to the default `mainland` open-field valley, whose
-## output is unchanged from the legacy generator.
+## (0 = preset capacity) for the requested map archetype/mode [param map_type_id].
+## `random` rolls one of the ten concrete archetypes and returns that concrete
+## map; `unknown` rolls a concrete base archetype, biome and derived layout seed,
+## always returning the concrete base id in `map_type_id`. Both are pure
+## functions of the seed and inputs, so server/clients stay in sync.
 static func generate_for_match(
 	seed: int,
 	size_id: StringName,
@@ -109,24 +142,84 @@ static func generate_for_match(
 	base: MapDefinition = null,
 	map_type_id: StringName = &""
 ) -> MapDefinition:
-	var archetype: MapArchetype = MapArchetypeRegistry.get_archetype(map_type_id)
+	var requested: StringName = MapArchetypeRegistry.normalize(map_type_id)
+	if requested == &"random":
+		return generate_random(seed, size_id, player_count, base)
+	if requested == &"unknown":
+		return generate_unknown(seed, size_id, player_count, base)
+	return _generate_concrete(seed, size_id, player_count, base, requested, &"")
+
+
+## Concrete archetype generation with an optional forced biome.
+static func _generate_concrete(
+	seed: int,
+	size_id: StringName,
+	player_count: int,
+	base: MapDefinition,
+	concrete_id: StringName,
+	biome_override: StringName
+) -> MapDefinition:
+	var archetype: MapArchetype = MapArchetypeRegistry.get_archetype(concrete_id)
 	if archetype == null:
-		return generate_mainland(seed, size_id, player_count, base)
-	return archetype.generate(seed, size_id, player_count, base)
+		return generate_mainland(seed, size_id, player_count, base, biome_override)
+	return MapArchetypeBuilder.generate(archetype, seed, size_id, player_count, base, biome_override)
+
+
+## `random` mode: picks one concrete archetype from the match seed and generates
+## it normally; the returned definition carries the concrete id and label.
+static func generate_random(
+	seed: int, size_id: StringName, player_count: int = 0, base: MapDefinition = null
+) -> MapDefinition:
+	var chosen: StringName = resolve_mode_archetype(seed, &"random")
+	var result: MapDefinition = _generate_concrete(seed, size_id, player_count, base, chosen, &"")
+	if result == null:
+		return null
+	result.map_type_id = chosen
+	result.display_name = MapArchetypeRegistry.get_label(chosen)
+	return result
+
+
+## `unknown` mode: random concrete base archetype + random biome override +
+## seed-derived layout seed (water, forests, mountains and resources). The
+## returned definition uses the concrete base id so all validators work lookups
+## pass; its display name marks it as Unknown plus the concrete label.
+static func generate_unknown(
+	seed: int, size_id: StringName, player_count: int = 0, base: MapDefinition = null
+) -> MapDefinition:
+	var resolved_base: StringName = resolve_mode_archetype(seed, &"unknown")
+	if not MapArchetypeRegistry.CONCRETE_IDS.has(resolved_base):
+		resolved_base = MapArchetypeRegistry.DEFAULT_ID
+	var biome: StringName = resolve_unknown_biome(seed)
+	var layout_seed: int = hash("bannerfall.map.unknown.layout.%d" % seed) & 0x7fffffff
+	if layout_seed == 0:
+		layout_seed = 1
+	var result: MapDefinition = _generate_concrete(layout_seed, size_id, player_count, base, resolved_base, biome)
+	if result == null:
+		resolved_base = MapArchetypeRegistry.DEFAULT_ID
+		result = _generate_concrete(layout_seed, size_id, player_count, base, resolved_base, biome)
+	if result == null:
+		return null
+	result.map_type_id = resolved_base
+	result.display_name = "Unknown %s" % MapArchetypeRegistry.get_label(resolved_base)
+	return result
 
 
 ## Default `mainland` archetype generator: one lake, corner-cut river with wide
 ## fords, one low ridge pair and edge-biased compact forests. Duel size
 ## delegates to [method create_definition] and stamps explicit spawn data.
 static func generate_mainland(
-	seed: int, size_id: StringName, player_count: int = 0, base: MapDefinition = null
+	seed: int,
+	size_id: StringName,
+	player_count: int = 0,
+	base: MapDefinition = null,
+	biome_override: StringName = &""
 ) -> MapDefinition:
 	var normalized: StringName = MapSizePreset.normalize(size_id)
 	var capacity: int = MapSizePreset.get_capacity(normalized)
 	var desired: int = capacity if player_count <= 0 else player_count
 	var count: int = clampi(desired, 2, capacity)
 	if normalized == MapSizePreset.ID_DUEL:
-		var duel: MapDefinition = create_definition(seed, base)
+		var duel: MapDefinition = create_definition(seed, base, biome_override)
 		duel.map_size_id = MapSizePreset.ID_DUEL
 		duel.player_capacity = 2
 		duel.map_type_id = MapArchetypeRegistry.DEFAULT_ID
@@ -138,7 +231,7 @@ static func generate_mainland(
 	for attempt: int in range(MultiplayerMapBuilder.MAX_ATTEMPTS):
 		var rng := RandomNumberGenerator.new()
 		rng.seed = hash("bannerfall.map.multi.%d.%s.%d.%d" % [seed, String(normalized), count, attempt])
-		var candidate: MapDefinition = MultiplayerMapBuilder.try_generate(template, seed, normalized, count, rng)
+		var candidate: MapDefinition = MultiplayerMapBuilder.try_generate(template, seed, normalized, count, rng, biome_override)
 		if candidate == null:
 			continue
 		last_candidate = candidate
@@ -148,7 +241,7 @@ static func generate_mainland(
 		return last_candidate
 	var fallback_rng := RandomNumberGenerator.new()
 	fallback_rng.seed = hash("bannerfall.map.multi.%d.%s.%d.fallback" % [seed, String(normalized), count])
-	var fallback: MapDefinition = MultiplayerMapBuilder.try_generate(template, seed, normalized, count, fallback_rng)
+	var fallback: MapDefinition = MultiplayerMapBuilder.try_generate(template, seed, normalized, count, fallback_rng, biome_override)
 	return fallback if fallback != null else template
 
 
@@ -167,13 +260,15 @@ static func random_seed() -> int:
 	return int(Time.get_unix_time_from_system() * 1000.0) ^ randi() ^ (hash(str(Time.get_ticks_usec())) & 0x7fffffff)
 
 
-static func _try_generate(template: MapDefinition, seed: int, rng: RandomNumberGenerator) -> MapDefinition:
+static func _try_generate(
+	template: MapDefinition, seed: int, rng: RandomNumberGenerator, biome_override: StringName = &""
+) -> MapDefinition:
 	var definition: MapDefinition = template.duplicate(true)
 	definition.terrain_seed = seed
 	definition.terrain_hill_height = 0.9
 	var feature_scale: float = MapSizePreset.get_feature_scale(definition.map_size_id)
 	definition.ford_radius = FORD_RADIUS * feature_scale
-	definition.biome = BIOME_ORDER[absi(seed * 3 + 1) % BIOME_ORDER.size()]
+	definition.biome = resolve_biome_for_seed(seed, biome_override)
 	_clear_layout(definition)
 	var bounds: Rect2 = definition.playable_bounds
 	var center: Vector2 = bounds.position + bounds.size * 0.5

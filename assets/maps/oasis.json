@@ -1,43 +1,259 @@
 {
-  "map_id": "oasis",
-  "display_name": "Desert Oasis",
-  "description": "Dry desert plain with oasis ponds and sparse scrub.",
   "archetype_id": "oasis",
-  "seed": 33,
-  "player_capacity": 2,
-  "generation_config": {
-    "ground_size": [
-      88,
-      76
-    ],
-    "biome": "desert",
-    "water": {
-      "primary_lake": false,
-      "ponds_count_range": [
-        2,
-        4
-      ],
-      "pond_radius_range": [
-        1.2,
-        2.8
-      ],
-      "ponds_are_critical": true
-    },
-    "forests": {
-      "enabled": true,
-      "zones_count": 2,
-      "placement_strategy": "near_water",
-      "radius_range": [
-        3.8,
-        8.0
-      ]
-    },
-    "strategic_resources": {
-      "gold_clusters_home": 3,
-      "gold_clusters_contested": 2,
-      "stone_clusters_home": 2,
-      "stone_clusters_contested": 2
-    }
+  "biome": "desert",
+  "description": "Open dune flanks around twin mirrored oasis pools and palm groves forming a central green belt; no river.",
+  "display_name": "Desert Oasis",
+  "forests": {
+    "enabled": true,
+    "zones": [
+      {
+        "center": [
+          15.8757333755493,
+          47.3817100524902
+        ],
+        "radius": 6.10389471054077,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          -24.4965438842773,
+          -45.1618232727051
+        ],
+        "radius": 6.53566360473633,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          -33.1401138305664,
+          28.8974742889404
+        ],
+        "radius": 6.09197854995728,
+        "theme": "oak"
+      },
+      {
+        "center": [
+          33.1401138305664,
+          -28.8974742889404
+        ],
+        "radius": 5.66926860809326,
+        "theme": "birch"
+      },
+      {
+        "center": [
+          -60.7337455749512,
+          -11.7231292724609
+        ],
+        "radius": 5.23588418960571,
+        "theme": "pine"
+      },
+      {
+        "center": [
+          60.7337455749512,
+          11.7231292724609
+        ],
+        "radius": 5.23588418960571,
+        "theme": "oak"
+      }
+    ]
   },
-  "biome": "desert"
+  "ground_size": [
+    144.0,
+    132.0
+  ],
+  "map_id": "oasis",
+  "map_size_id": "duel",
+  "opposing_spawn": [
+    -12.8764991760254,
+    0.0,
+    -33.159553527832
+  ],
+  "playable_bounds": [
+    -72.0,
+    -66.0,
+    144.0,
+    132.0
+  ],
+  "player_capacity": 2,
+  "seed": 33,
+  "spawn_points": [
+    [
+      15.910831451416,
+      31.844108581543
+    ],
+    [
+      -12.8764991760254,
+      -33.159553527832
+    ]
+  ],
+  "spawn_position": [
+    15.910831451416,
+    0.0,
+    31.844108581543
+  ],
+  "strategic_resources": {
+    "gold_clusters": [
+      {
+        "center": [
+          13.0204763412476,
+          9.71658229827881
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          4.67978954315186,
+          39.6441116333008
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          -24.1277828216553,
+          -27.6057376861572
+        ],
+        "count": 3
+      },
+      {
+        "center": [
+          28.6500015258789,
+          -61.0499992370605
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -28.6500015258789,
+          61.0499992370605
+        ],
+        "count": 2
+      }
+    ],
+    "stone_clusters": [
+      {
+        "center": [
+          -11.8485174179077,
+          12.21178150177
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          27.4082527160645,
+          25.5700454711914
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -0.805610656738281,
+          -34.3652153015137
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          -40.6499977111816,
+          -1.64999842643738
+        ],
+        "count": 2
+      },
+      {
+        "center": [
+          40.6499977111816,
+          1.64999842643738
+        ],
+        "count": 2
+      }
+    ]
+  },
+  "terrain_features": {
+    "hills": [
+      {
+        "center": [
+          3.26618957519531,
+          16.6671829223633
+        ],
+        "height": 0.952686905860901,
+        "radius": 7.1271276473999
+      },
+      {
+        "center": [
+          -3.26618957519531,
+          -16.6671829223633
+        ],
+        "height": 0.952686905860901,
+        "radius": 7.1271276473999
+      }
+    ],
+    "mountains": [
+      {
+        "center": [
+          59.6040725708008,
+          56.5467987060547
+        ],
+        "height": 7.21192836761475,
+        "radius": 6.0
+      },
+      {
+        "center": [
+          -59.6040725708008,
+          -56.5467987060547
+        ],
+        "height": 7.21192836761475,
+        "radius": 6.0
+      }
+    ],
+    "pass_points": [
+      [
+        14.4346189498901,
+        -40.7919044494629
+      ]
+    ],
+    "ridge_height": 0.595537304878235,
+    "ridge_radius": 6.0275297164917,
+    "ridges": [
+      {
+        "center": [
+          14.7962217330933,
+          -54.3065452575684
+        ],
+        "height": 0.595537304878235,
+        "radius": 6.0275297164917
+      },
+      {
+        "center": [
+          14.073016166687,
+          -27.2772636413574
+        ],
+        "height": 0.595537304878235,
+        "radius": 6.0275297164917
+      }
+    ]
+  },
+  "terrain_hill_height": 0.85,
+  "terrain_seed": 33,
+  "terrain_subdivisions": 40,
+  "water": {
+    "ford_radius": 5.6,
+    "ponds": [
+      {
+        "center": [
+          -48.2046508789062,
+          3.90351366996765
+        ],
+        "radius": 6.57009744644165
+      },
+      {
+        "center": [
+          48.2046508789062,
+          -3.90351366996765
+        ],
+        "radius": 7.63376808166504
+      }
+    ],
+    "primary_lake": false,
+    "river_enabled": false,
+    "water_depth": 0.65,
+    "water_level": -0.35
+  }
 }

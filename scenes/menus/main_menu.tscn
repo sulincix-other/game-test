@@ -426,7 +426,7 @@ mouse_filter = 2
 theme_override_colors/font_color = Color(0.74, 0.78, 0.83, 0.96)
 theme_override_constants/line_spacing = 3
 theme_override_font_sizes/font_size = 15
-text = "Build a settlement from nothing: chop forests for wood, mine stone and gold, farm food, raise camps and barracks, train an army and destroy the enemy Town Center. Play locally against the AI or go online in Multiplayer."
+text = "Gather · Build · Train · Conquer"
 autowrap_mode = 3
 
 [node name="SkirmishDivider" type="ColorRect" parent="PageMargin/Page/Body/SinglePlayerCard/SingleMargin/SingleColumn"]
@@ -650,7 +650,7 @@ autowrap_mode = 3
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 58)
 layout_mode = 2
-tooltip_text = "Play a local skirmish against the AI"
+tooltip_text = "Open the local skirmish lobby: teams, nations, rules or Watch AI vs AI"
 theme_override_colors/font_color = Color(0.063, 0.082, 0.106, 1)
 theme_override_colors/font_hover_color = Color(0.063, 0.082, 0.106, 1)
 theme_override_colors/font_pressed_color = Color(0.063, 0.082, 0.106, 1)
@@ -683,7 +683,7 @@ layout_mode = 2
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.66, 0.69, 0.74, 0.92)
 theme_override_font_sizes/font_size = 13
-text = "Skirmish vs AI is local; Multiplayer opens the online room browser and lobby."
+text = "Local lobby: play vs AI or watch AI vs AI · Multiplayer: online rooms."
 horizontal_alignment = 1
 
 [node name="StatusLabel" type="Label" parent="PageMargin/Page"]

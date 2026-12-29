@@ -33,6 +33,8 @@ func on_selection_changed() -> void:
 
 
 func on_build_button_pressed(building_id: StringName) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or _match._input_controller == null:
 		return
 	if _match._build_placer.is_active() and _match._build_placer.get_active_building_id() == building_id:
@@ -68,6 +70,8 @@ func on_placement_succeeded(building: Variant, building_id: StringName) -> void:
 
 
 func on_train_button_pressed(unit_id: StringName) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or _match._selection == null or unit_id == &"":
 		return
 	# One click = one train request per selected own constructed building that
@@ -116,6 +120,8 @@ func on_train_button_pressed(unit_id: StringName) -> void:
 
 
 func on_drill_button_pressed(building_entity_id: int, unit_id: StringName) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or _match._selection == null:
 		return
 	var worker: Variant = _match._first_selected_own_worker()
@@ -156,6 +162,8 @@ func on_hud_toggle_button_pressed() -> void:
 
 
 func on_specialize_button_pressed(specialization_id: StringName) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or _match._selection == null:
 		return
 	var worker: Variant = _match._first_selected_own_worker()
@@ -183,6 +191,8 @@ func on_specialize_button_pressed(specialization_id: StringName) -> void:
 
 
 func on_age_advance_requested() -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over):
 		return
 	var result: Variant = _match._world_call(&"request_advance_age", [int(_match.LOCAL_PLAYER_ID)])
@@ -192,6 +202,8 @@ func on_age_advance_requested() -> void:
 
 
 func on_research_requested(tech_id: StringName) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or tech_id == &"":
 		return
 	var result: Variant = _match._world_call(&"request_research", [int(_match.LOCAL_PLAYER_ID), tech_id])
@@ -201,6 +213,8 @@ func on_research_requested(tech_id: StringName) -> void:
 
 
 func on_upgrade_option_requested(building_entity_id: int, target_id: StringName = &"") -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or building_entity_id <= 0:
 		return
 	var args: Array = [int(_match.LOCAL_PLAYER_ID), building_entity_id]
@@ -215,6 +229,8 @@ func on_upgrade_option_requested(building_entity_id: int, target_id: StringName 
 ## Cancel / refund / repair lifecycle intents: the authoritative world validates
 ## ownership, state and costs, emits contextual feedback and updates the HUD.
 func on_cancel_construction_requested(building_entity_id: int) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or building_entity_id <= 0:
 		return
 	_match._world_call(&"request_cancel_construction", [int(_match.LOCAL_PLAYER_ID), building_entity_id])
@@ -224,6 +240,8 @@ func on_cancel_construction_requested(building_entity_id: int) -> void:
 
 
 func on_cancel_production_requested(building_entity_id: int, index: int = -1) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or building_entity_id <= 0:
 		return
 	_match._world_call(&"request_cancel_production", [int(_match.LOCAL_PLAYER_ID), building_entity_id, index])
@@ -231,6 +249,8 @@ func on_cancel_production_requested(building_entity_id: int, index: int = -1) ->
 
 
 func on_cancel_research_requested(tech_id: StringName) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or tech_id == &"":
 		return
 	_match._world_call(&"request_cancel_research", [int(_match.LOCAL_PLAYER_ID), tech_id])
@@ -238,6 +258,8 @@ func on_cancel_research_requested(tech_id: StringName) -> void:
 
 
 func on_cancel_upgrade_requested(building_entity_id: int) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or building_entity_id <= 0:
 		return
 	_match._world_call(&"request_cancel_upgrade", [int(_match.LOCAL_PLAYER_ID), building_entity_id])
@@ -245,6 +267,8 @@ func on_cancel_upgrade_requested(building_entity_id: int) -> void:
 
 
 func on_repair_requested(building_entity_id: int) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or building_entity_id <= 0 or _match._selection == null:
 		return
 	var worker_ids: Array[int] = []
@@ -258,6 +282,8 @@ func on_repair_requested(building_entity_id: int) -> void:
 ## completed Town Center, space and cost and deducts atomically. Success
 ## feedback arrives through the world `feedback` signal.
 func on_hero_recall_requested() -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over):
 		return
 	var raw: Variant = _match._world_call(&"request_recall_hero", [int(_match.LOCAL_PLAYER_ID)])
@@ -273,6 +299,8 @@ func on_hero_recall_requested() -> void:
 
 ## Garrison tab tile: forwards selected host ids to the authoritative world.
 func on_garrison_alarm_requested(building_ids: Array[int]) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or _match._world == null or not is_instance_valid(_match._world):
 		return
 	if not _match._world.has_method("request_garrison_alarm"):
@@ -284,6 +312,8 @@ func on_garrison_alarm_requested(building_ids: Array[int]) -> void:
 
 ## Releases all occupants from the selected garrison building.
 func on_garrison_release_requested(building_entity_id: int) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or _match._world == null or not is_instance_valid(_match._world):
 		return
 	if not _match._world.has_method("request_release_garrison_occupants"):
@@ -298,6 +328,8 @@ func on_garrison_release_requested(building_entity_id: int) -> void:
 ## AoE-style transport "Unload All" tile: lands all passengers at the nearest
 ## safe shore/dock/ford through the authoritative world.
 func on_ship_unload_requested(ship_entity_id: int) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or _match._world == null or not is_instance_valid(_match._world):
 		return
 	if not _match._world.has_method("request_ship_unload"):
@@ -311,6 +343,8 @@ func on_ship_unload_requested(ship_entity_id: int) -> void:
 ## Zero target position/direction lets the world aim Hawkeye Volley 8 m ahead
 ## of the hero.
 func on_hero_skill_requested(ability_id: StringName) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or ability_id == &"":
 		return
 	var raw: Variant = _match._world_call(&"request_hero_skill", [
@@ -392,6 +426,8 @@ func on_research_panel_toggled(_open: bool) -> void:
 
 
 func on_hud_order_mode_requested(mode: StringName) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or _match._input_controller == null:
 		return
 	_match._input_controller.begin_command_mode(mode)
@@ -399,6 +435,8 @@ func on_hud_order_mode_requested(mode: StringName) -> void:
 
 
 func on_hud_formation_selected(formation: StringName) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if ORDER_PRESENTER.apply_formation(
 		_match._world, _match._selection, _match._hud, bool(_match._match_over),
 		int(_match.LOCAL_PLAYER_ID), formation
@@ -407,6 +445,8 @@ func on_hud_formation_selected(formation: StringName) -> void:
 
 
 func on_hud_stance_selected(stance: StringName) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if ORDER_PRESENTER.apply_stance(
 		_match._world, _match._selection, _match._hud, bool(_match._match_over),
 		int(_match.LOCAL_PLAYER_ID), stance
@@ -415,6 +455,8 @@ func on_hud_stance_selected(stance: StringName) -> void:
 
 
 func on_hud_order_stop_requested() -> void:
+	if bool(_match._spectator_mode):
+		return
 	if bool(_match._match_over) or _match._input_controller == null:
 		return
 	_match._input_controller.handle_stop()
@@ -434,6 +476,8 @@ func on_hud_queue_clear_requested() -> void:
 
 
 func cancel_or_clear_queue(clear_all: bool, index: int) -> void:
+	if bool(_match._spectator_mode):
+		return
 	if ORDER_PRESENTER.cancel_or_clear_queue(
 		_match._world, _match._selection, bool(_match._match_over),
 		int(_match.LOCAL_PLAYER_ID), clear_all, index

@@ -179,6 +179,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		begin_command_mode(SkirmishCommandInput.MODE_PATROL)
 		_consume_event()
 		return
+	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_DELETE:
+		begin_command_mode(SkirmishCommandInput.MODE_DEMOLISH)
+		_consume_event()
+		return
 	if event.is_action_pressed("stop"):
 		handle_stop()
 		_consume_event()
@@ -416,7 +420,6 @@ func get_command_mode() -> StringName:
 func get_command_mode_hint() -> String:
 	return _command_input.get_hint_text()
 
-
 func get_command_mode_color() -> Color:
 	return _command_input.get_cursor_color()
 
@@ -438,7 +441,6 @@ func begin_command_mode(mode: StringName) -> bool:
 	feedback.emit(_command_input.get_hint_text(), false)
 	return true
 
-
 func cancel_command_mode() -> void:
 	_command_input.cancel()
 
@@ -448,6 +450,9 @@ func cancel_command_mode() -> void:
 func handle_command_mode_click(screen_position: Vector2, queued: bool = false) -> bool:
 	if not _commands_enabled or _selection == null or not _command_input.is_active():
 		return false
+	if _command_input.get_mode() == SkirmishCommandInput.MODE_DEMOLISH:
+		_command_input.cancel()
+		return SkirmishOrderRequests.request_demolish_mode_click(self, screen_position)
 	var ids: Array[int] = _selection.get_owned_unit_ids(_local_player_id)
 	var destination: Dictionary = _pick_ground(screen_position)
 	if not bool(destination.get("hit", false)):
@@ -493,6 +498,8 @@ func handle_command(screen_position: Vector2, queued: bool = false) -> void:
 		feedback.emit("Select your own units first.", true)
 		return
 	var worker_ids: Array[int] = _selection.get_owned_worker_ids(_local_player_id)
+	if SkirmishOrderRequests.try_command_demolish(self, screen_position, worker_ids):
+		return
 	var target: Variant = SkirmishPicking.pick_command_target(_camera, screen_position, _world, _get_selectables(), _is_entity_visible)
 	var target_kind: StringName = &""
 	var target_owner: int = 0
@@ -612,7 +619,6 @@ func handle_cycle_stance() -> bool:
 	feedback.emit("Stances are not available in this match.", true)
 	return false
 
-
 func handle_stop() -> void:
 	if not _commands_enabled or _selection == null:
 		return
@@ -666,14 +672,11 @@ func select_next_idle_worker() -> bool:
 func select_all_idle_workers() -> bool:
 	return _select_idle_workers(true)
 
-
 func get_idle_worker_ids() -> Array[int]:
 	return SkirmishSelectionHotkeys.collect_idle_worker_ids(_own_units(), _local_player_id)
 
-
 func get_idle_worker_count() -> int:
 	return get_idle_worker_ids().size()
-
 
 func get_idle_cycle_index() -> int:
 	_hotkeys.sync_selection(_selected_entity_ids())
@@ -729,14 +732,11 @@ func recall_control_group(group: int, additive: bool = false) -> bool:
 	feedback.emit(SkirmishSelectionHotkeys.group_recall_message(group, entities.size(), additive), false)
 	return true
 
-
 func get_control_group_ids(group: int) -> Array[int]:
 	return _hotkeys.get_group_ids(group)
 
-
 func get_control_group_count(group: int) -> int:
 	return _hotkeys.get_group_count(group)
-
 
 func _select_idle_workers(all_workers: bool) -> bool:
 	if not _commands_enabled or _selection == null:

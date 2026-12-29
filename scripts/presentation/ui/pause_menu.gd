@@ -337,13 +337,17 @@ func _setup_surrender_confirm() -> void:
 	_cancel_button.text = "Cancel"
 	_cancel_button.custom_minimum_size = Vector2(140.0, 40.0)
 	WarsOfZurnaTheme.apply_button_role(_cancel_button, &"PrimaryButton", 15)
+	UiIconHelper.attach_button(_cancel_button, &"ui.cross", 17, "Cancel surrender")
+	for color_key: String in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color", "icon_hover_pressed_color"]:
+		_cancel_button.add_theme_color_override(color_key, Color(0.09, 0.08, 0.055, 1.0))
 	_cancel_button.pressed.connect(_on_surrender_cancel_pressed)
 	row.add_child(_cancel_button)
 	_confirm_button = Button.new()
 	_confirm_button.name = "SurrenderConfirmButton"
-	_confirm_button.text = "Confirm Surrender"
+	_confirm_button.text = "Surrender"
 	_confirm_button.custom_minimum_size = Vector2(160.0, 40.0)
 	WarsOfZurnaTheme.apply_button_role(_confirm_button, &"GhostButton", 15)
+	UiIconHelper.attach_button(_confirm_button, &"ui.surrender", 17, "Confirm surrender")
 	_confirm_button.add_theme_color_override("font_hover_color", Color(1.0, 0.78, 0.68, 1.0))
 	_confirm_button.pressed.connect(_on_surrender_confirm_pressed)
 	row.add_child(_confirm_button)
@@ -484,6 +488,16 @@ func _style_buttons() -> void:
 		if button == null:
 			continue
 		WarsOfZurnaTheme.apply_button_role(button, &"GhostButton", 15)
+	UiIconHelper.attach_button(_resume_button, &"ui.play", 20, "Resume")
+	UiIconHelper.attach_button(_settings_button, &"ui.gear", 18, "Settings")
+	UiIconHelper.attach_button(_controls_button, &"ui.controls", 18, "Controls")
+	UiIconHelper.attach_button(_help_button, &"ui.help", 18, "Help")
+	UiIconHelper.attach_button(_restart_button, &"ui.restart", 18, "Restart")
+	UiIconHelper.attach_button(_surrender_button, &"ui.surrender", 18, "Surrender")
+	UiIconHelper.attach_button(_main_menu_button, &"ui.exit", 18, "Main Menu")
+	for color_key: String in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color", "icon_hover_pressed_color"]:
+		if _resume_button != null:
+			_resume_button.add_theme_color_override(color_key, Color(0.09, 0.08, 0.055, 1.0))
 	if _surrender_button != null:
 		_surrender_button.add_theme_color_override("font_hover_color", Color(1.0, 0.78, 0.68, 1.0))
 	if _main_menu_button != null:

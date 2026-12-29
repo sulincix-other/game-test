@@ -3,7 +3,7 @@ extends RefCounted
 ## 3D thumbnail preloading and error-toast style derivation.
 ## Presentation only; mutates host HUD nodes and state via _host.
 
-const OBJECTIVE_TEXT: String = "Destroy the enemy Town Center (red)"
+const OBJECTIVE_TEXT: String = "Destroy enemy Town Center"
 
 var _host: Variant = null
 
@@ -47,6 +47,9 @@ func ready() -> void:
 	_host._minimap.resized.connect(_host._apply_bottom_band_layout)
 	_host._root.resized.connect(_host._apply_bottom_band_layout)
 	_host._objective_label.text = OBJECTIVE_TEXT
+	_attach_objective_icon()
+	UiIconHelper.attach_button(_host._idle_workers_button, &"hud:unit.worker", 18, "Idle workers")
+	_host._idle_workers_button.tooltip_text = ResourceHudRates.IDLE_TOOLTIP_TEXT
 	_host._apply_resource_view()
 	_host._apply_population_view()
 	_host._apply_feedback_view()
@@ -120,6 +123,16 @@ func _has_startup_icon_prewarm() -> bool:
 		return false
 	var loading: Node = tree.root.get_node_or_null(^"LoadingScreen") as Node
 	return loading != null and loading.has_method(&"get_icon_prewarm")
+
+
+func _attach_objective_icon() -> void:
+	var row: Control = _host._objective_label.get_parent() as Control
+	if row == null or row.get_node_or_null(^"ObjectiveIcon") != null:
+		return
+	var icon: TextureRect = UiIconHelper.make_icon(&"ui.flag", 16)
+	icon.name = "ObjectiveIcon"
+	row.add_child(icon)
+	row.move_child(icon, 0)
 
 
 func make_toast_style() -> StyleBox:

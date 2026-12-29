@@ -15,6 +15,7 @@ const TASK_GATHER: StringName = &"gather"
 const TASK_DELIVER: StringName = &"deliver"
 const TASK_BUILD: StringName = &"build"
 const TASK_REPAIR: StringName = &"repair"
+const TASK_DEMOLISH: StringName = &"demolish"
 const TASK_ATTACK: StringName = &"attack"
 const TASK_CARRY: StringName = &"carry"
 const TASK_PLANT: StringName = &"plant"
@@ -664,6 +665,11 @@ func order_repair(building_entity_id: int) -> void:
 	_dropoff_id = 0
 	_plant_target = Vector3.INF
 	_is_moving = true
+
+
+func order_demolish(building_entity_id: int) -> void:
+	order_build(building_entity_id)
+	_task = TASK_DEMOLISH
 
 
 ## Walks this Worker to [param destination] and plants a neutral sapling once

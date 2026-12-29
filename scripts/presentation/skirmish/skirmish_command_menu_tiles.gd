@@ -686,6 +686,8 @@ static func apply_tile_visual(
 	var dim: bool = bool(tile.get("dim", false)) or state == "locked"
 	button.tooltip_text = str(tile.get("tooltip", ""))
 	button.set_meta(&"icon_key", StringName(str(tile.get("icon_key", &""))))
+	button.set_meta(&"accessible_name", tile_name(tile))
+	button.set_meta(&"tile_state", str(tile.get("state", "normal")))
 	var raw_meta: Variant = tile.get("meta", null)
 	if raw_meta is Dictionary:
 		for meta_key: Variant in (raw_meta as Dictionary).keys():

@@ -158,9 +158,18 @@ static func push_point_out(obb: Dictionary, point: Vector2, margin: float = 0.0)
 static func push_out_candidates(
 	obb: Dictionary, point: Vector2, margin: float = 0.0
 ) -> Array[Vector2]:
+	return push_out_candidates_at_distance(obb, point, margin, 0.0)
+
+
+## Nearest projections on the four faces of the OBB grown by
+## [param margin] + [param extra], sorted nearest-first from [param point].
+static func push_out_candidates_at_distance(
+	obb: Dictionary, point: Vector2, margin: float = 0.0, extra: float = 0.0
+) -> Array[Vector2]:
 	var half: Vector2 = obb["half"] as Vector2
-	var hx: float = half.x + margin
-	var hz: float = half.y + margin
+	var grow: float = margin + extra
+	var hx: float = half.x + grow
+	var hz: float = half.y + grow
 	var local: Vector2 = to_local(obb, point)
 	var clamped := Vector2(clampf(local.x, -hx, hx), clampf(local.y, -hz, hz))
 	var candidates: Array[Vector2] = [
@@ -173,6 +182,39 @@ static func push_out_candidates(
 		return a.distance_squared_to(point) < b.distance_squared_to(point)
 	)
 	return candidates
+
+
+## Deterministic perimeter sample points around the OBB grown by
+## [param margin] + [param extra]: all four corners plus evenly spaced edge
+## samples (spacing <= [param spacing]). Used to walk an exit search around
+## adjacent walls/buildings after the nearest face exits are blocked.
+static func push_out_perimeter_candidates(
+	obb: Dictionary, point: Vector2, margin: float = 0.0, extra: float = 0.0,
+	spacing: float = 0.6
+) -> Array[Vector2]:
+	var half: Vector2 = obb["half"] as Vector2
+	var grow: float = margin + extra
+	var hx: float = half.x + grow
+	var hz: float = half.y + grow
+	var result: Array[Vector2] = []
+	# Corners first, then edge samples; the caller provides deterministic
+	# distance ordering with an index tie-break.
+	result.append(to_world(obb, Vector2(hx, hz)))
+	result.append(to_world(obb, Vector2(-hx, hz)))
+	result.append(to_world(obb, Vector2(hx, -hz)))
+	result.append(to_world(obb, Vector2(-hx, -hz)))
+	var safe_spacing: float = maxf(spacing, 0.05)
+	var steps_x: int = maxi(1, int(ceil((hx * 2.0) / safe_spacing)))
+	var steps_z: int = maxi(1, int(ceil((hz * 2.0) / safe_spacing)))
+	for index: int in range(1, steps_x):
+		var x: float = -hx + (hx * 2.0) * float(index) / float(steps_x)
+		result.append(to_world(obb, Vector2(x, hz)))
+		result.append(to_world(obb, Vector2(x, -hz)))
+	for index: int in range(1, steps_z):
+		var z: float = -hz + (hz * 2.0) * float(index) / float(steps_z)
+		result.append(to_world(obb, Vector2(hx, z)))
+		result.append(to_world(obb, Vector2(-hx, z)))
+	return result
 
 
 ## True when segment [param from]-[param to] crosses the OBB grown by [param margin]
