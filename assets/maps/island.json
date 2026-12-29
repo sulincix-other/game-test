@@ -2,31 +2,38 @@
   "map_id": "island",
   "display_name": "Island",
   "description": "Multiple islands in ocean, requires naval transport",
-  "biome": "meadow",
-  "player_capacity": 4,
   "archetype_id": "island",
-  "ground_size": [120, 100],
-  "playable_bounds": [-60, -50, 120, 100],
-  "spawn_points": [[-30, -20], [30, 20], [-30, 20], [30, -20]],
-  "water": {
-    "primary_lake": false,
-    "ocean_enabled": true,
-    "islands": [
-      {"center": [-30, -20], "radius": 12.0, "elevation": 0.35},
-      {"center": [30, 20], "radius": 12.0, "elevation": 0.35},
-      {"center": [-30, 20], "radius": 10.0, "elevation": 0.35},
-      {"center": [30, -20], "radius": 10.0, "elevation": 0.35},
-      {"center": [0, 0], "radius": 8.0, "elevation": 0.35}
-    ]
-  },
-  "forests": {
-    "enabled": true,
-    "zones": [
-      {"center": [-28, -18], "radius": 3.5, "theme": "temperate", "trees": 6},
-      {"center": [28, 18], "radius": 3.5, "theme": "temperate", "trees": 6},
-      {"center": [-28, 18], "radius": 3.0, "theme": "temperate", "trees": 5},
-      {"center": [28, -18], "radius": 3.0, "theme": "temperate", "trees": 5},
-      {"center": [0, 0], "radius": 2.5, "theme": "sparse", "trees": 4}
-    ]
+  "seed": 78,
+  "player_capacity": 4,
+  "generation_config": {
+    "ground_size": [
+      120,
+      100
+    ],
+    "water": {
+      "ocean_enabled": true,
+      "islands_count_range": [
+        3,
+        6
+      ],
+      "island_radius_range": [
+        8.0,
+        18.0
+      ]
+    },
+    "forests": {
+      "enabled": true,
+      "zones_per_island": 1,
+      "radius_range": [
+        3.8,
+        8.0
+      ]
+    },
+    "strategic_resources": {
+      "gold_clusters_home": 3,
+      "gold_clusters_contested": 2,
+      "stone_clusters_home": 2,
+      "stone_clusters_contested": 2
+    }
   }
 }

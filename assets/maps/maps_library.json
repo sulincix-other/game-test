@@ -1,1491 +1,483 @@
 {
   "version": "1.0",
+  "description": "Map generation configurations. Each map is procedurally generated from seed and config.",
   "maps": [
     {
       "map_id": "badlands",
       "display_name": "Badlands",
       "description": "Rocky terrain with dangerous cliffs and narrow passages",
-      "biome": "desert",
-      "player_capacity": 2,
       "archetype_id": "badlands",
-      "ground_size": [
-        88,
-        80
-      ],
-      "playable_bounds": [
-        -44,
-        -40,
-        88,
-        80
-      ],
-      "spawn_points": [
-        [
-          -15,
-          -12
+      "seed": 29,
+      "player_capacity": 2,
+      "generation_config": {
+        "ground_size": [
+          88,
+          80
         ],
-        [
-          15,
-          12
-        ]
-      ],
-      "water": {
-        "primary_lake": false,
-        "ponds": [
-          {
-            "center": [
-              -20,
-              -15
-            ],
-            "radius": 1.8
-          },
-          {
-            "center": [
-              20,
-              15
-            ],
-            "radius": 1.8
-          },
-          {
-            "center": [
-              0,
-              25
-            ],
-            "radius": 1.5
-          }
-        ]
-      },
-      "terrain_features": {
-        "mountains": [
-          {
-            "center": [
-              -25,
-              -20
-            ],
-            "radius": 10.0,
-            "height": 7.0
-          },
-          {
-            "center": [
-              25,
-              20
-            ],
-            "radius": 10.0,
-            "height": 7.0
-          }
-        ],
-        "hills": [
-          {
-            "center": [
-              -35,
-              15
-            ],
-            "radius": 6.0,
-            "height": 3.5
-          },
-          {
-            "center": [
-              35,
-              -15
-            ],
-            "radius": 6.0,
-            "height": 3.5
-          },
-          {
-            "center": [
-              0,
-              -30
-            ],
-            "radius": 5.0,
-            "height": 2.5
-          }
-        ]
-      },
-      "forests": {
-        "enabled": true,
-        "zones": [
-          {
-            "center": [
-              -18,
-              -18
-            ],
-            "radius": 2.5,
-            "theme": "sparse",
-            "trees": 3
-          },
-          {
-            "center": [
-              18,
-              18
-            ],
-            "radius": 2.5,
-            "theme": "sparse",
-            "trees": 3
-          },
-          {
-            "center": [
-              0,
-              25
-            ],
-            "radius": 2.0,
-            "theme": "sparse",
-            "trees": 2
-          }
-        ]
+        "biome": "desert",
+        "terrain_features": {
+          "mountains_count_range": [
+            2,
+            4
+          ],
+          "mountain_radius_range": [
+            8.0,
+            12.0
+          ],
+          "hills_count_range": [
+            2,
+            4
+          ],
+          "hill_radius_range": [
+            5.0,
+            8.0
+          ]
+        },
+        "water": {
+          "primary_lake": false,
+          "ponds_count_range": [
+            2,
+            3
+          ],
+          "pond_radius_range": [
+            1.5,
+            2.5
+          ]
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 3,
+          "placement_strategy": "in_valleys",
+          "radius_range": [
+            3.8,
+            8.0
+          ]
+        },
+        "strategic_resources": {
+          "gold_clusters_home": 3,
+          "gold_clusters_contested": 2,
+          "stone_clusters_home": 2,
+          "stone_clusters_contested": 2
+        }
       }
     },
     {
       "map_id": "highlands",
       "display_name": "Highlands",
       "description": "Elevated terrain with ridges, passes and mountain valleys",
-      "biome": "meadow",
-      "player_capacity": 2,
       "archetype_id": "highlands",
-      "ground_size": [
-        96,
-        88
-      ],
-      "playable_bounds": [
-        -48,
-        -44,
-        96,
-        88
-      ],
-      "spawn_points": [
-        [
-          -15,
-          -12
+      "seed": 91,
+      "player_capacity": 2,
+      "generation_config": {
+        "ground_size": [
+          96,
+          88
         ],
-        [
-          15,
-          12
-        ]
-      ],
-      "water": {
-        "primary_lake": false,
-        "river_enabled": true,
-        "river_points": [
-          [
-            -40,
-            30
+        "water": {
+          "river_enabled": true,
+          "river_strategy": "follows_elevation"
+        },
+        "terrain_features": {
+          "mountains_count_range": [
+            2,
+            4
           ],
-          [
-            -25,
-            15
+          "mountain_radius_range": [
+            5.0,
+            10.0
           ],
-          [
-            -10,
-            8
-          ],
-          [
-            0,
-            0
-          ],
-          [
-            10,
-            -8
-          ],
-          [
-            25,
-            -15
-          ],
-          [
-            40,
-            -30
+          "ridges_count": 2,
+          "ridge_passes": 2
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 3,
+          "placement_strategy": "in_valleys",
+          "radius_range": [
+            3.8,
+            8.0
           ]
-        ],
-        "river_width": 2.5,
-        "river_depth": 0.5,
-        "ford_points": [
-          [
-            0,
-            0
-          ]
-        ],
-        "ford_radius": 1.5
-      },
-      "terrain_features": {
-        "mountains": [
-          {
-            "center": [
-              -35,
-              -30
-            ],
-            "radius": 8.0,
-            "height": 5.5
-          },
-          {
-            "center": [
-              35,
-              30
-            ],
-            "radius": 8.0,
-            "height": 5.5
-          }
-        ],
-        "ridges": [
-          {
-            "center": [
-              -20,
-              20
-            ],
-            "radius": 6.0,
-            "height": 3.0
-          },
-          {
-            "center": [
-              20,
-              -20
-            ],
-            "radius": 6.0,
-            "height": 3.0
-          }
-        ]
-      },
-      "forests": {
-        "enabled": true,
-        "zones": [
-          {
-            "center": [
-              -18,
-              -14
-            ],
-            "radius": 4.0,
-            "theme": "temperate",
-            "trees": 7
-          },
-          {
-            "center": [
-              18,
-              14
-            ],
-            "radius": 4.0,
-            "theme": "temperate",
-            "trees": 7
-          },
-          {
-            "center": [
-              -30,
-              10
-            ],
-            "radius": 4.5,
-            "theme": "pine",
-            "trees": 8
-          },
-          {
-            "center": [
-              30,
-              -10
-            ],
-            "radius": 4.5,
-            "theme": "pine",
-            "trees": 8
-          }
-        ]
+        },
+        "strategic_resources": {
+          "gold_clusters_home": 3,
+          "gold_clusters_contested": 2,
+          "stone_clusters_home": 2,
+          "stone_clusters_contested": 2
+        }
       }
     },
     {
       "map_id": "island",
       "display_name": "Island",
       "description": "Multiple islands in ocean, requires naval transport",
-      "biome": "meadow",
-      "player_capacity": 4,
       "archetype_id": "island",
-      "ground_size": [
-        120,
-        100
-      ],
-      "playable_bounds": [
-        -60,
-        -50,
-        120,
-        100
-      ],
-      "spawn_points": [
-        [
-          -30,
-          -20
+      "seed": 78,
+      "player_capacity": 4,
+      "generation_config": {
+        "ground_size": [
+          120,
+          100
         ],
-        [
-          30,
-          20
-        ],
-        [
-          -30,
-          20
-        ],
-        [
-          30,
-          -20
-        ]
-      ],
-      "water": {
-        "primary_lake": false,
-        "ocean_enabled": true,
-        "islands": [
-          {
-            "center": [
-              -30,
-              -20
-            ],
-            "radius": 12.0,
-            "elevation": 0.35
-          },
-          {
-            "center": [
-              30,
-              20
-            ],
-            "radius": 12.0,
-            "elevation": 0.35
-          },
-          {
-            "center": [
-              -30,
-              20
-            ],
-            "radius": 10.0,
-            "elevation": 0.35
-          },
-          {
-            "center": [
-              30,
-              -20
-            ],
-            "radius": 10.0,
-            "elevation": 0.35
-          },
-          {
-            "center": [
-              0,
-              0
-            ],
-            "radius": 8.0,
-            "elevation": 0.35
-          }
-        ]
-      },
-      "forests": {
-        "enabled": true,
-        "zones": [
-          {
-            "center": [
-              -28,
-              -18
-            ],
-            "radius": 3.5,
-            "theme": "temperate",
-            "trees": 6
-          },
-          {
-            "center": [
-              28,
-              18
-            ],
-            "radius": 3.5,
-            "theme": "temperate",
-            "trees": 6
-          },
-          {
-            "center": [
-              -28,
-              18
-            ],
-            "radius": 3.0,
-            "theme": "temperate",
-            "trees": 5
-          },
-          {
-            "center": [
-              28,
-              -18
-            ],
-            "radius": 3.0,
-            "theme": "temperate",
-            "trees": 5
-          },
-          {
-            "center": [
-              0,
-              0
-            ],
-            "radius": 2.5,
-            "theme": "sparse",
-            "trees": 4
-          }
-        ]
+        "water": {
+          "ocean_enabled": true,
+          "islands_count_range": [
+            3,
+            6
+          ],
+          "island_radius_range": [
+            8.0,
+            18.0
+          ]
+        },
+        "forests": {
+          "enabled": true,
+          "zones_per_island": 1,
+          "radius_range": [
+            3.8,
+            8.0
+          ]
+        },
+        "strategic_resources": {
+          "gold_clusters_home": 3,
+          "gold_clusters_contested": 2,
+          "stone_clusters_home": 2,
+          "stone_clusters_contested": 2
+        }
       }
     },
     {
       "map_id": "mainland",
       "display_name": "Mainland",
       "description": "Open central plain with a lake and river, surrounded by forests",
-      "biome": "meadow",
-      "player_capacity": 2,
       "archetype_id": "mainland",
-      "ground_size": [
-        80,
-        72
-      ],
-      "playable_bounds": [
-        -40,
-        -36,
-        80,
-        72
-      ],
-      "spawn_points": [
-        [
-          -8,
-          -6
+      "seed": 42,
+      "player_capacity": 2,
+      "generation_config": {
+        "ground_size": [
+          80,
+          72
         ],
-        [
-          8,
-          6
-        ]
-      ],
-      "water": {
-        "primary_lake": true,
-        "lake_center": [
-          -5,
-          0
-        ],
-        "lake_radius": 5.5,
-        "water_level": -0.35,
-        "water_depth": 0.65,
-        "river_enabled": true,
-        "river_points": [
-          [
-            -35,
-            20
+        "water": {
+          "primary_lake": true,
+          "lake_radius_range": [
+            4.5,
+            7.0
           ],
-          [
-            -20,
-            15
+          "river_enabled": true,
+          "river_strategy": "diagonal",
+          "river_width_range": [
+            2.5,
+            4.0
           ],
-          [
-            -5,
-            8
-          ],
-          [
-            0,
-            0
-          ],
-          [
-            15,
-            -15
-          ],
-          [
-            30,
-            -25
+          "ford_count": 2
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 3,
+          "placement_strategy": "strategic_perimeter",
+          "radius_range": [
+            3.8,
+            8.0
           ]
-        ],
-        "river_width": 3.0,
-        "river_depth": 0.5,
-        "ford_points": [
-          [
-            -5,
-            8
-          ],
-          [
-            15,
-            -15
-          ]
-        ],
-        "ford_radius": 1.8
-      },
-      "forests": {
-        "enabled": true,
-        "zones": [
-          {
-            "center": [
-              -12,
-              -12
-            ],
-            "radius": 4.5,
-            "theme": "temperate",
-            "trees": 8
-          },
-          {
-            "center": [
-              12,
-              12
-            ],
-            "radius": 4.5,
-            "theme": "temperate",
-            "trees": 8
-          },
-          {
-            "center": [
-              -22,
-              15
-            ],
-            "radius": 5.0,
-            "theme": "pine",
-            "trees": 10
-          },
-          {
-            "center": [
-              22,
-              -15
-            ],
-            "radius": 5.0,
-            "theme": "pine",
-            "trees": 10
-          },
-          {
-            "center": [
-              0,
-              -28
-            ],
-            "radius": 4.8,
-            "theme": "sparse",
-            "trees": 9
-          }
-        ]
+        },
+        "strategic_resources": {
+          "gold_clusters_home": 3,
+          "gold_clusters_contested": 2,
+          "stone_clusters_home": 2,
+          "stone_clusters_contested": 2
+        }
       }
     },
     {
       "map_id": "marshlands",
       "display_name": "Marshlands",
       "description": "Swampy terrain with many ponds and dense forests",
-      "biome": "swamp",
-      "player_capacity": 2,
       "archetype_id": "marshlands",
-      "ground_size": [
-        80,
-        72
-      ],
-      "playable_bounds": [
-        -40,
-        -36,
-        80,
-        72
-      ],
-      "spawn_points": [
-        [
-          -12,
-          -10
+      "seed": 71,
+      "player_capacity": 2,
+      "generation_config": {
+        "ground_size": [
+          80,
+          72
         ],
-        [
-          12,
-          10
-        ]
-      ],
-      "water": {
-        "primary_lake": false,
-        "ponds": [
-          {
-            "center": [
-              -20,
-              -15
-            ],
-            "radius": 3.0
-          },
-          {
-            "center": [
-              20,
-              15
-            ],
-            "radius": 3.0
-          },
-          {
-            "center": [
-              -15,
-              10
-            ],
-            "radius": 2.5
-          },
-          {
-            "center": [
-              15,
-              -10
-            ],
-            "radius": 2.5
-          },
-          {
-            "center": [
-              0,
-              0
-            ],
-            "radius": 2.0
-          }
-        ]
-      },
-      "forests": {
-        "enabled": true,
-        "zones": [
-          {
-            "center": [
-              -15,
-              -15
-            ],
-            "radius": 5.0,
-            "theme": "temperate",
-            "trees": 10
-          },
-          {
-            "center": [
-              15,
-              15
-            ],
-            "radius": 5.0,
-            "theme": "temperate",
-            "trees": 10
-          },
-          {
-            "center": [
-              -25,
-              10
-            ],
-            "radius": 4.5,
-            "theme": "temperate",
-            "trees": 9
-          },
-          {
-            "center": [
-              25,
-              -10
-            ],
-            "radius": 4.5,
-            "theme": "temperate",
-            "trees": 9
-          },
-          {
-            "center": [
-              0,
-              -25
-            ],
-            "radius": 3.5,
-            "theme": "sparse",
-            "trees": 6
-          }
-        ]
+        "biome": "swamp",
+        "water": {
+          "primary_lake": false,
+          "ponds_count_range": [
+            4,
+            6
+          ],
+          "pond_radius_range": [
+            2.0,
+            3.5
+          ]
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 5,
+          "placement_strategy": "dense_scattered",
+          "radius_range": [
+            3.8,
+            8.0
+          ]
+        },
+        "strategic_resources": {
+          "gold_clusters_home": 3,
+          "gold_clusters_contested": 2,
+          "stone_clusters_home": 2,
+          "stone_clusters_contested": 2
+        }
       }
     },
     {
       "map_id": "oasis",
       "display_name": "Oasis",
       "description": "Sparse desert with water oases as critical resource points",
-      "biome": "desert",
-      "player_capacity": 2,
       "archetype_id": "oasis",
-      "ground_size": [
-        88,
-        76
-      ],
-      "playable_bounds": [
-        -44,
-        -38,
-        88,
-        76
-      ],
-      "spawn_points": [
-        [
-          -12,
-          -10
+      "seed": 33,
+      "player_capacity": 2,
+      "generation_config": {
+        "ground_size": [
+          88,
+          76
         ],
-        [
-          12,
-          10
-        ]
-      ],
-      "water": {
-        "primary_lake": false,
-        "ponds": [
-          {
-            "center": [
-              -12,
-              -10
-            ],
-            "radius": 2.0
-          },
-          {
-            "center": [
-              12,
-              10
-            ],
-            "radius": 2.0
-          },
-          {
-            "center": [
-              0,
-              20
-            ],
-            "radius": 1.5
-          },
-          {
-            "center": [
-              -25,
-              -15
-            ],
-            "radius": 1.8
-          }
-        ]
-      },
-      "forests": {
-        "enabled": true,
-        "zones": [
-          {
-            "center": [
-              -14,
-              -12
-            ],
-            "radius": 2.5,
-            "theme": "sparse",
-            "trees": 4
-          },
-          {
-            "center": [
-              14,
-              12
-            ],
-            "radius": 2.5,
-            "theme": "sparse",
-            "trees": 4
-          },
-          {
-            "center": [
-              0,
-              20
-            ],
-            "radius": 2.0,
-            "theme": "sparse",
-            "trees": 3
-          }
-        ]
+        "biome": "desert",
+        "water": {
+          "primary_lake": false,
+          "ponds_count_range": [
+            2,
+            4
+          ],
+          "pond_radius_range": [
+            1.2,
+            2.8
+          ],
+          "ponds_are_critical": true
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 2,
+          "placement_strategy": "near_water",
+          "radius_range": [
+            3.8,
+            8.0
+          ]
+        },
+        "strategic_resources": {
+          "gold_clusters_home": 3,
+          "gold_clusters_contested": 2,
+          "stone_clusters_home": 2,
+          "stone_clusters_contested": 2
+        }
       }
     },
     {
       "map_id": "ponds",
       "display_name": "Ponds",
-      "description": "Wide meadow dotted with ponds and an optional corner creek",
-      "biome": "meadow",
-      "player_capacity": 4,
+      "description": "Wide meadow dotted with ponds and forest patches",
       "archetype_id": "ponds",
-      "ground_size": [
-        96,
-        80
-      ],
-      "playable_bounds": [
-        -48,
-        -40,
-        96,
-        80
-      ],
-      "spawn_points": [
-        [
-          -20,
-          -15
+      "seed": 55,
+      "player_capacity": 4,
+      "generation_config": {
+        "ground_size": [
+          96,
+          80
         ],
-        [
-          20,
-          15
-        ],
-        [
-          -20,
-          15
-        ],
-        [
-          20,
-          -15
-        ]
-      ],
-      "water": {
-        "primary_lake": false,
-        "ponds": [
-          {
-            "center": [
-              -15,
-              0
-            ],
-            "radius": 2.5
-          },
-          {
-            "center": [
-              15,
-              0
-            ],
-            "radius": 2.5
-          },
-          {
-            "center": [
-              0,
-              -20
-            ],
-            "radius": 2.0
-          },
-          {
-            "center": [
-              0,
-              20
-            ],
-            "radius": 2.0
-          }
-        ]
-      },
-      "forests": {
-        "enabled": true,
-        "zones": [
-          {
-            "center": [
-              -22,
-              -18
-            ],
-            "radius": 4.0,
-            "theme": "temperate",
-            "trees": 8
-          },
-          {
-            "center": [
-              22,
-              18
-            ],
-            "radius": 4.0,
-            "theme": "temperate",
-            "trees": 8
-          },
-          {
-            "center": [
-              -22,
-              18
-            ],
-            "radius": 4.0,
-            "theme": "temperate",
-            "trees": 8
-          },
-          {
-            "center": [
-              22,
-              -18
-            ],
-            "radius": 4.0,
-            "theme": "temperate",
-            "trees": 8
-          },
-          {
-            "center": [
-              0,
-              0
-            ],
-            "radius": 3.0,
-            "theme": "sparse",
-            "trees": 6
-          }
-        ]
+        "water": {
+          "primary_lake": false,
+          "ponds_count_range": [
+            3,
+            5
+          ],
+          "pond_radius_range": [
+            1.5,
+            3.5
+          ]
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 4,
+          "placement_strategy": "scattered",
+          "radius_range": [
+            3.8,
+            8.0
+          ]
+        },
+        "strategic_resources": {
+          "gold_clusters_home": 3,
+          "gold_clusters_contested": 2,
+          "stone_clusters_home": 2,
+          "stone_clusters_contested": 2
+        }
       }
     },
     {
       "map_id": "riverlands",
       "display_name": "Riverlands",
       "description": "Lush lands crossed by multiple rivers and streams",
-      "biome": "meadow",
-      "player_capacity": 4,
       "archetype_id": "riverlands",
-      "ground_size": [
-        100,
-        90
-      ],
-      "playable_bounds": [
-        -50,
-        -45,
-        100,
-        90
-      ],
-      "spawn_points": [
-        [
-          -20,
-          -15
+      "seed": 44,
+      "player_capacity": 4,
+      "generation_config": {
+        "ground_size": [
+          100,
+          90
         ],
-        [
-          20,
-          15
-        ],
-        [
-          -20,
-          15
-        ],
-        [
-          20,
-          -15
-        ]
-      ],
-      "water": {
-        "primary_lake": false,
-        "river_enabled": true,
-        "river_points": [
-          [
-            -45,
-            35
+        "water": {
+          "river_enabled": true,
+          "river_strategy": "meandering",
+          "river_width_range": [
+            3.0,
+            4.5
           ],
-          [
-            -30,
-            20
-          ],
-          [
-            -15,
-            10
-          ],
-          [
-            0,
-            0
-          ],
-          [
-            15,
-            -10
-          ],
-          [
-            30,
-            -20
-          ],
-          [
-            45,
-            -35
+          "ford_count": 2,
+          "ponds_count_range": [
+            2,
+            3
           ]
-        ],
-        "river_width": 3.5,
-        "river_depth": 0.6,
-        "ford_points": [
-          [
-            -15,
-            10
-          ],
-          [
-            15,
-            -10
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 5,
+          "placement_strategy": "scattered",
+          "radius_range": [
+            3.8,
+            8.0
           ]
-        ],
-        "ford_radius": 2.0,
-        "ponds": [
-          {
-            "center": [
-              -30,
-              -25
-            ],
-            "radius": 2.5
-          },
-          {
-            "center": [
-              30,
-              25
-            ],
-            "radius": 2.5
-          }
-        ]
-      },
-      "forests": {
-        "enabled": true,
-        "zones": [
-          {
-            "center": [
-              -25,
-              -20
-            ],
-            "radius": 4.5,
-            "theme": "temperate",
-            "trees": 9
-          },
-          {
-            "center": [
-              25,
-              20
-            ],
-            "radius": 4.5,
-            "theme": "temperate",
-            "trees": 9
-          },
-          {
-            "center": [
-              -35,
-              15
-            ],
-            "radius": 4.0,
-            "theme": "pine",
-            "trees": 8
-          },
-          {
-            "center": [
-              35,
-              -15
-            ],
-            "radius": 4.0,
-            "theme": "pine",
-            "trees": 8
-          },
-          {
-            "center": [
-              0,
-              -30
-            ],
-            "radius": 3.5,
-            "theme": "sparse",
-            "trees": 6
-          }
-        ]
+        },
+        "strategic_resources": {
+          "gold_clusters_home": 3,
+          "gold_clusters_contested": 2,
+          "stone_clusters_home": 2,
+          "stone_clusters_contested": 2
+        }
       }
     },
     {
       "map_id": "sea",
       "display_name": "Sea",
       "description": "Vast ocean with scattered islands",
-      "biome": "meadow",
-      "player_capacity": 4,
       "archetype_id": "sea",
-      "ground_size": [
-        140,
-        120
-      ],
-      "playable_bounds": [
-        -70,
-        -60,
-        140,
-        120
-      ],
-      "spawn_points": [
-        [
-          -40,
-          -30
+      "seed": 67,
+      "player_capacity": 4,
+      "generation_config": {
+        "ground_size": [
+          140,
+          120
         ],
-        [
-          40,
-          30
-        ],
-        [
-          -40,
-          30
-        ],
-        [
-          40,
-          -30
-        ]
-      ],
-      "water": {
-        "primary_lake": false,
-        "ocean_enabled": true,
-        "islands": [
-          {
-            "center": [
-              -40,
-              -30
-            ],
-            "radius": 15.0,
-            "elevation": 0.35
-          },
-          {
-            "center": [
-              40,
-              30
-            ],
-            "radius": 15.0,
-            "elevation": 0.35
-          },
-          {
-            "center": [
-              -40,
-              30
-            ],
-            "radius": 12.0,
-            "elevation": 0.35
-          },
-          {
-            "center": [
-              40,
-              -30
-            ],
-            "radius": 12.0,
-            "elevation": 0.35
-          },
-          {
-            "center": [
-              -15,
-              -15
-            ],
-            "radius": 8.0,
-            "elevation": 0.35
-          },
-          {
-            "center": [
-              15,
-              15
-            ],
-            "radius": 8.0,
-            "elevation": 0.35
-          }
-        ]
-      },
-      "forests": {
-        "enabled": true,
-        "zones": [
-          {
-            "center": [
-              -38,
-              -28
-            ],
-            "radius": 4.0,
-            "theme": "temperate",
-            "trees": 6
-          },
-          {
-            "center": [
-              38,
-              28
-            ],
-            "radius": 4.0,
-            "theme": "temperate",
-            "trees": 6
-          },
-          {
-            "center": [
-              -38,
-              28
-            ],
-            "radius": 3.5,
-            "theme": "temperate",
-            "trees": 5
-          },
-          {
-            "center": [
-              38,
-              -28
-            ],
-            "radius": 3.5,
-            "theme": "temperate",
-            "trees": 5
-          }
-        ]
+        "water": {
+          "ocean_enabled": true,
+          "islands_count_range": [
+            5,
+            8
+          ],
+          "island_radius_range": [
+            10.0,
+            20.0
+          ]
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 4,
+          "placement_strategy": "on_islands",
+          "radius_range": [
+            3.8,
+            8.0
+          ]
+        },
+        "strategic_resources": {
+          "gold_clusters_home": 3,
+          "gold_clusters_contested": 2,
+          "stone_clusters_home": 2,
+          "stone_clusters_contested": 2
+        }
       }
     },
     {
       "map_id": "map.test_valley",
       "display_name": "Test Valley",
-      "biome": "meadow",
-      "player_capacity": 2,
+      "description": "Playground map for testing and learning",
       "archetype_id": "mainland",
-      "ground_size": [
-        144.0,
-        132.0
-      ],
-      "playable_bounds": [
-        -72.0,
-        -66.0,
-        144.0,
-        132.0
-      ],
-      "spawn_points": [
-        [
-          -43.61977,
-          -32.29119
+      "seed": 999,
+      "player_capacity": 2,
+      "generation_config": {
+        "ground_size": [
+          144,
+          132
         ],
-        [
-          46.393326,
-          31.665604
-        ]
-      ],
-      "water": {
-        "primary_lake": true,
-        "lake_center": [
-          -24.729948,
-          24.349943
-        ],
-        "lake_radius": 8.46579360961914,
-        "water_level": -0.35,
-        "water_depth": 0.65,
-        "river_enabled": true,
-        "river_points": [
-          [
-            71.4,
-            -3.2217042
+        "water": {
+          "primary_lake": true,
+          "lake_radius_range": [
+            8.0,
+            10.0
           ],
-          [
-            54.414013,
-            -22.630493
+          "river_enabled": true,
+          "river_strategy": "diagonal",
+          "river_width_range": [
+            5.0,
+            6.0
           ],
-          [
-            37.50481,
-            -43.074787
-          ],
-          [
-            24.375038,
-            -65.4
+          "ford_count": 2
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 4,
+          "placement_strategy": "strategic_perimeter",
+          "radius_range": [
+            3.8,
+            8.0
           ]
-        ],
-        "river_width": 5.33119583129883,
-        "river_depth": 0.5,
-        "ford_points": [
-          [
-            60.557137,
-            -15.611145
-          ],
-          [
-            37.847443,
-            -42.660522
-          ]
-        ],
-        "ford_radius": 5.6
-      },
-      "forests": {
-        "enabled": true,
-        "zones": [
-          {
-            "center": [
-              -52.40753,
-              -47.133804
-            ],
-            "radius": 6.867097,
-            "theme": "birch",
-            "trees": 8
-          },
-          {
-            "center": [
-              58.71511,
-              42.823677
-            ],
-            "radius": 6.642642,
-            "theme": "pine",
-            "trees": 8
-          },
-          {
-            "center": [
-              -39.140114,
-              30.897474
-            ],
-            "radius": 6.2727966,
-            "theme": "oak",
-            "trees": 8
-          },
-          {
-            "center": [
-              33.140114,
-              -28.897474
-            ],
-            "radius": 6.100367,
-            "theme": "birch",
-            "trees": 8
-          },
-          {
-            "center": [
-              -58.872864,
-              -27.715998
-            ],
-            "radius": 6.4987392,
-            "theme": "pine",
-            "trees": 8
-          },
-          {
-            "center": [
-              62.284386,
-              28.479824
-            ],
-            "radius": 6.634796,
-            "theme": "oak",
-            "trees": 8
-          },
-          {
-            "center": [
-              4.393427,
-              57.112026
-            ],
-            "radius": 5.225342,
-            "theme": "birch",
-            "trees": 8
-          },
-          {
-            "center": [
-              -4.393427,
-              -57.112026
-            ],
-            "radius": 5.225342,
-            "theme": "pine",
-            "trees": 8
-          }
-        ]
-      },
-      "terrain_features": {
-        "mountains": [
-          {
-            "center": [
-              36.40732,
-              51.61123
-            ],
-            "radius": 7.0268483,
-            "height": 8.181355
-          },
-          {
-            "center": [
-              -36.40732,
-              -51.61123
-            ],
-            "radius": 7.0268483,
-            "height": 8.181355
-          }
-        ],
-        "ridges": [
-          {
-            "center": [
-              -59.25787,
-              -13.261248
-            ],
-            "radius": 5.4255805015564,
-            "height": 0.55489265918732
-          },
-          {
-            "center": [
-              -34.33547,
-              -3.4372191
-            ],
-            "radius": 5.4255805015564,
-            "height": 0.55489265918732
-          }
-        ],
-        "hills": [
-          {
-            "center": [
-              28.471783,
-              15.600996
-            ],
-            "radius": 6.467419,
-            "height": 1.1076773
-          },
-          {
-            "center": [
-              -28.471783,
-              -15.600996
-            ],
-            "radius": 6.467419,
-            "height": 1.1076773
-          }
-        ]
+        },
+        "strategic_resources": {
+          "gold_clusters_home": 3,
+          "gold_clusters_contested": 2,
+          "stone_clusters_home": 2,
+          "stone_clusters_contested": 2
+        }
       }
     },
     {
       "map_id": "twin_lakes",
       "display_name": "Twin Lakes",
       "description": "Two large lakes separated by narrow land corridor",
-      "biome": "meadow",
-      "player_capacity": 4,
       "archetype_id": "twin_lakes",
-      "ground_size": [
-        100,
-        90
-      ],
-      "playable_bounds": [
-        -50,
-        -45,
-        100,
-        90
-      ],
-      "spawn_points": [
-        [
-          -20,
-          -20
+      "seed": 86,
+      "player_capacity": 4,
+      "generation_config": {
+        "ground_size": [
+          100,
+          90
         ],
-        [
-          20,
-          20
-        ],
-        [
-          -20,
-          20
-        ],
-        [
-          20,
-          -20
-        ]
-      ],
-      "water": {
-        "primary_lake": true,
-        "lake_center": [
-          -25,
-          0
-        ],
-        "lake_radius": 8.0,
-        "water_level": -0.35,
-        "water_depth": 0.65,
-        "ponds": [
-          {
-            "center": [
-              25,
-              0
-            ],
-            "radius": 8.0
-          }
-        ],
-        "river_enabled": true,
-        "river_points": [
-          [
-            -15,
-            -20
+        "water": {
+          "primary_lake": true,
+          "lake_radius_range": [
+            7.0,
+            9.0
           ],
-          [
-            -5,
-            -10
+          "secondary_lake": true,
+          "secondary_lake_radius_range": [
+            7.0,
+            9.0
           ],
-          [
-            5,
-            10
-          ],
-          [
-            15,
-            20
+          "river_enabled": true,
+          "river_strategy": "connecting",
+          "ford_count": 1
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 5,
+          "placement_strategy": "around_lakes",
+          "radius_range": [
+            3.8,
+            8.0
           ]
-        ],
-        "river_width": 2.0,
-        "river_depth": 0.4,
-        "ford_points": [
-          [
-            0,
-            0
-          ]
-        ],
-        "ford_radius": 1.5
-      },
-      "forests": {
-        "enabled": true,
-        "zones": [
-          {
-            "center": [
-              -30,
-              -15
-            ],
-            "radius": 4.0,
-            "theme": "temperate",
-            "trees": 7
-          },
-          {
-            "center": [
-              30,
-              15
-            ],
-            "radius": 4.0,
-            "theme": "temperate",
-            "trees": 7
-          },
-          {
-            "center": [
-              -35,
-              20
-            ],
-            "radius": 3.5,
-            "theme": "pine",
-            "trees": 6
-          },
-          {
-            "center": [
-              35,
-              -20
-            ],
-            "radius": 3.5,
-            "theme": "pine",
-            "trees": 6
-          },
-          {
-            "center": [
-              0,
-              -30
-            ],
-            "radius": 3.0,
-            "theme": "sparse",
-            "trees": 5
-          }
-        ]
+        },
+        "strategic_resources": {
+          "gold_clusters_home": 3,
+          "gold_clusters_contested": 2,
+          "stone_clusters_home": 2,
+          "stone_clusters_contested": 2
+        }
       }
     }
   ]

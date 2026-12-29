@@ -2,36 +2,43 @@
   "map_id": "twin_lakes",
   "display_name": "Twin Lakes",
   "description": "Two large lakes separated by narrow land corridor",
-  "biome": "meadow",
-  "player_capacity": 4,
   "archetype_id": "twin_lakes",
-  "ground_size": [100, 90],
-  "playable_bounds": [-50, -45, 100, 90],
-  "spawn_points": [[-20, -20], [20, 20], [-20, 20], [20, -20]],
-  "water": {
-    "primary_lake": true,
-    "lake_center": [-25, 0],
-    "lake_radius": 8.0,
-    "water_level": -0.35,
-    "water_depth": 0.65,
-    "ponds": [
-      {"center": [25, 0], "radius": 8.0}
+  "seed": 86,
+  "player_capacity": 4,
+  "generation_config": {
+    "ground_size": [
+      100,
+      90
     ],
-    "river_enabled": true,
-    "river_points": [[-15, -20], [-5, -10], [5, 10], [15, 20]],
-    "river_width": 2.0,
-    "river_depth": 0.4,
-    "ford_points": [[0, 0]],
-    "ford_radius": 1.5
-  },
-  "forests": {
-    "enabled": true,
-    "zones": [
-      {"center": [-30, -15], "radius": 4.0, "theme": "temperate", "trees": 7},
-      {"center": [30, 15], "radius": 4.0, "theme": "temperate", "trees": 7},
-      {"center": [-35, 20], "radius": 3.5, "theme": "pine", "trees": 6},
-      {"center": [35, -20], "radius": 3.5, "theme": "pine", "trees": 6},
-      {"center": [0, -30], "radius": 3.0, "theme": "sparse", "trees": 5}
-    ]
+    "water": {
+      "primary_lake": true,
+      "lake_radius_range": [
+        7.0,
+        9.0
+      ],
+      "secondary_lake": true,
+      "secondary_lake_radius_range": [
+        7.0,
+        9.0
+      ],
+      "river_enabled": true,
+      "river_strategy": "connecting",
+      "ford_count": 1
+    },
+    "forests": {
+      "enabled": true,
+      "zones_count": 5,
+      "placement_strategy": "around_lakes",
+      "radius_range": [
+        3.8,
+        8.0
+      ]
+    },
+    "strategic_resources": {
+      "gold_clusters_home": 3,
+      "gold_clusters_contested": 2,
+      "stone_clusters_home": 2,
+      "stone_clusters_contested": 2
+    }
   }
 }

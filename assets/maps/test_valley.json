@@ -1,202 +1,43 @@
 {
   "map_id": "map.test_valley",
   "display_name": "Test Valley",
-  "biome": "meadow",
-  "player_capacity": 2,
+  "description": "Playground map for testing and learning",
   "archetype_id": "mainland",
-  "ground_size": [
-    144.0,
-    132.0
-  ],
-  "playable_bounds": [
-    -72.0,
-    -66.0,
-    144.0,
-    132.0
-  ],
-  "spawn_points": [
-    [
-      -43.61977,
-      -32.29119
+  "seed": 999,
+  "player_capacity": 2,
+  "generation_config": {
+    "ground_size": [
+      144,
+      132
     ],
-    [
-      46.393326,
-      31.665604
-    ]
-  ],
-  "water": {
-    "primary_lake": true,
-    "lake_center": [
-      -24.729948,
-      24.349943
-    ],
-    "lake_radius": 8.46579360961914,
-    "water_level": -0.35,
-    "water_depth": 0.65,
-    "river_enabled": true,
-    "river_points": [
-      [
-        71.4,
-        -3.2217042
+    "water": {
+      "primary_lake": true,
+      "lake_radius_range": [
+        8.0,
+        10.0
       ],
-      [
-        54.414013,
-        -22.630493
+      "river_enabled": true,
+      "river_strategy": "diagonal",
+      "river_width_range": [
+        5.0,
+        6.0
       ],
-      [
-        37.50481,
-        -43.074787
-      ],
-      [
-        24.375038,
-        -65.4
+      "ford_count": 2
+    },
+    "forests": {
+      "enabled": true,
+      "zones_count": 4,
+      "placement_strategy": "strategic_perimeter",
+      "radius_range": [
+        3.8,
+        8.0
       ]
-    ],
-    "river_width": 5.33119583129883,
-    "river_depth": 0.5,
-    "ford_points": [
-      [
-        60.557137,
-        -15.611145
-      ],
-      [
-        37.847443,
-        -42.660522
-      ]
-    ],
-    "ford_radius": 5.6
-  },
-  "forests": {
-    "enabled": true,
-    "zones": [
-      {
-        "center": [
-          -52.40753,
-          -47.133804
-        ],
-        "radius": 6.867097,
-        "theme": "birch",
-        "trees": 8
-      },
-      {
-        "center": [
-          58.71511,
-          42.823677
-        ],
-        "radius": 6.642642,
-        "theme": "pine",
-        "trees": 8
-      },
-      {
-        "center": [
-          -39.140114,
-          30.897474
-        ],
-        "radius": 6.2727966,
-        "theme": "oak",
-        "trees": 8
-      },
-      {
-        "center": [
-          33.140114,
-          -28.897474
-        ],
-        "radius": 6.100367,
-        "theme": "birch",
-        "trees": 8
-      },
-      {
-        "center": [
-          -58.872864,
-          -27.715998
-        ],
-        "radius": 6.4987392,
-        "theme": "pine",
-        "trees": 8
-      },
-      {
-        "center": [
-          62.284386,
-          28.479824
-        ],
-        "radius": 6.634796,
-        "theme": "oak",
-        "trees": 8
-      },
-      {
-        "center": [
-          4.393427,
-          57.112026
-        ],
-        "radius": 5.225342,
-        "theme": "birch",
-        "trees": 8
-      },
-      {
-        "center": [
-          -4.393427,
-          -57.112026
-        ],
-        "radius": 5.225342,
-        "theme": "pine",
-        "trees": 8
-      }
-    ]
-  },
-  "terrain_features": {
-    "mountains": [
-      {
-        "center": [
-          36.40732,
-          51.61123
-        ],
-        "radius": 7.0268483,
-        "height": 8.181355
-      },
-      {
-        "center": [
-          -36.40732,
-          -51.61123
-        ],
-        "radius": 7.0268483,
-        "height": 8.181355
-      }
-    ],
-    "ridges": [
-      {
-        "center": [
-          -59.25787,
-          -13.261248
-        ],
-        "radius": 5.4255805015564,
-        "height": 0.55489265918732
-      },
-      {
-        "center": [
-          -34.33547,
-          -3.4372191
-        ],
-        "radius": 5.4255805015564,
-        "height": 0.55489265918732
-      }
-    ],
-    "hills": [
-      {
-        "center": [
-          28.471783,
-          15.600996
-        ],
-        "radius": 6.467419,
-        "height": 1.1076773
-      },
-      {
-        "center": [
-          -28.471783,
-          -15.600996
-        ],
-        "radius": 6.467419,
-        "height": 1.1076773
-      }
-    ]
+    },
+    "strategic_resources": {
+      "gold_clusters_home": 3,
+      "gold_clusters_contested": 2,
+      "stone_clusters_home": 2,
+      "stone_clusters_contested": 2
+    }
   }
 }

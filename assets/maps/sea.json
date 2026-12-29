@@ -2,31 +2,39 @@
   "map_id": "sea",
   "display_name": "Sea",
   "description": "Vast ocean with scattered islands",
-  "biome": "meadow",
-  "player_capacity": 4,
   "archetype_id": "sea",
-  "ground_size": [140, 120],
-  "playable_bounds": [-70, -60, 140, 120],
-  "spawn_points": [[-40, -30], [40, 30], [-40, 30], [40, -30]],
-  "water": {
-    "primary_lake": false,
-    "ocean_enabled": true,
-    "islands": [
-      {"center": [-40, -30], "radius": 15.0, "elevation": 0.35},
-      {"center": [40, 30], "radius": 15.0, "elevation": 0.35},
-      {"center": [-40, 30], "radius": 12.0, "elevation": 0.35},
-      {"center": [40, -30], "radius": 12.0, "elevation": 0.35},
-      {"center": [-15, -15], "radius": 8.0, "elevation": 0.35},
-      {"center": [15, 15], "radius": 8.0, "elevation": 0.35}
-    ]
-  },
-  "forests": {
-    "enabled": true,
-    "zones": [
-      {"center": [-38, -28], "radius": 4.0, "theme": "temperate", "trees": 6},
-      {"center": [38, 28], "radius": 4.0, "theme": "temperate", "trees": 6},
-      {"center": [-38, 28], "radius": 3.5, "theme": "temperate", "trees": 5},
-      {"center": [38, -28], "radius": 3.5, "theme": "temperate", "trees": 5}
-    ]
+  "seed": 67,
+  "player_capacity": 4,
+  "generation_config": {
+    "ground_size": [
+      140,
+      120
+    ],
+    "water": {
+      "ocean_enabled": true,
+      "islands_count_range": [
+        5,
+        8
+      ],
+      "island_radius_range": [
+        10.0,
+        20.0
+      ]
+    },
+    "forests": {
+      "enabled": true,
+      "zones_count": 4,
+      "placement_strategy": "on_islands",
+      "radius_range": [
+        3.8,
+        8.0
+      ]
+    },
+    "strategic_resources": {
+      "gold_clusters_home": 3,
+      "gold_clusters_contested": 2,
+      "stone_clusters_home": 2,
+      "stone_clusters_contested": 2
+    }
   }
 }

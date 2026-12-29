@@ -57,152 +57,258 @@ static func create_map_definition(map_id: String) -> MapDefinition:
 		push_error("Map not found: %s" % map_id)
 		return null
 	
+	# JSON artık generation_config içerir, seed ile procedural generation yapacağız
+	var generation_config = map_data.get("generation_config", {})
+	
+	if generation_config.is_empty():
+		push_error("Map %s has no generation_config" % map_id)
+		return null
+	
+	# MapGenerator kullanarak harita oluştur
+	var seed_value = map_data.get("seed", 42)
+	var archetype_id = StringName(map_data.get("archetype_id", "mainland"))
+	
+	var rng = RandomNumberGenerator.new()
+	rng.seed = seed_value
+	
 	var definition = MapDefinition.new()
 	
+	# Temel bilgiler
 	definition.map_id = StringName(map_data.get("map_id", ""))
 	definition.display_name = map_data.get("display_name", "")
-	definition.biome = StringName(map_data.get("biome", "meadow"))
+	definition.biome = StringName(generation_config.get("biome", "meadow"))
 	definition.player_capacity = map_data.get("player_capacity", 2)
-	definition.map_type_id = StringName(map_data.get("archetype_id", "mainland_valley"))
+	definition.map_type_id = archetype_id
 	
-	var ground_size = map_data.get("ground_size", [80, 72])
+	# Ground size
+	var ground_size = generation_config.get("ground_size", [80, 72])
 	definition.ground_size = Vector2(ground_size[0], ground_size[1])
 	
-	var bounds = map_data.get("playable_bounds", [-40, -36, 80, 72])
-	definition.playable_bounds = Rect2(bounds[0], bounds[1], bounds[2], bounds[3])
+	# Playable bounds (ground_size'ı kullanarak hesapla)
+	var size_x = ground_size[0] as float
+	var size_y = ground_size[1] as float
+	definition.playable_bounds = Rect2(-size_x / 2.0, -size_y / 2.0, size_x, size_y)
 	
-	var spawn_points_array = map_data.get("spawn_points", [])
-	var spawn_points: PackedVector2Array = []
-	for spawn_arr: Array in spawn_points_array:
-		spawn_points.append(Vector2(spawn_arr[0], spawn_arr[1]))
+	# Spawn points (player_capacity'e göre yerleştir)
+	_generate_spawn_points(definition, rng)
 	
-	if spawn_points.size() > 0:
-		definition.spawn_position = Vector3(spawn_points[0].x, 0, spawn_points[0].y)
-		definition.spawn_points = spawn_points
-	
-	_load_water(definition, map_data)
-	_load_forests(definition, map_data)
-	_load_terrain_features(definition, map_data)
-	_load_strategic_resources(definition, map_data)
+	# JSON generation_config kullanarak harita öğelerini oluştur
+	_apply_generation_config(definition, generation_config, rng)
 	
 	return definition
 
 
-static func _load_water(definition: MapDefinition, map_data: Dictionary) -> void:
-	var water = map_data.get("water", {})
-	if water.is_empty():
+static func _apply_generation_config(definition: MapDefinition, config: Dictionary, rng: RandomNumberGenerator) -> void:
+	var water_config = config.get("water", {})
+	var forest_config = config.get("forests", {})
+	var terrain_config = config.get("terrain_features", {})
+	
+	# Su oluştur
+	_generate_water(definition, water_config, rng)
+	
+	# Ormanlar oluştur
+	_generate_forests(definition, forest_config, rng)
+	
+	# Arazi öğeleri oluştur
+	_generate_terrain(definition, terrain_config, rng)
+
+
+static func _generate_water(definition: MapDefinition, water_config: Dictionary, rng: RandomNumberGenerator) -> void:
+	# Birincil göl
+	if water_config.get("primary_lake", false):
+		var radius_range = water_config.get("lake_radius_range", [4.5, 7.0])
+		definition.water_radius = rng.randf_range(radius_range[0], radius_range[1])
+		definition.water_center = _random_point_in_bounds(definition.playable_bounds, 0.3, rng)
+		definition.water_level = water_config.get("water_level", -0.35)
+		definition.water_depth = water_config.get("water_depth", 0.65)
+	
+	# Nehir
+	if water_config.get("river_enabled", false):
+		var width_range = water_config.get("river_width_range", [2.5, 4.0])
+		definition.river_width = rng.randf_range(width_range[0], width_range[1])
+		definition.river_depth = water_config.get("river_depth", 0.5)
+		_generate_river_path(definition, water_config, rng)
+		
+		# Geçitler
+		var ford_count = water_config.get("ford_count", 1)
+		for ford_idx in range(ford_count):
+			if definition.river_points.size() >= 2:
+				var point_idx = rng.randi_range(1, definition.river_points.size() - 2)
+				definition.ford_points.append(definition.river_points[point_idx])
+		definition.ford_radius = water_config.get("ford_radius", 1.8)
+	
+	# Göletler
+	var ponds_count_range = water_config.get("ponds_count_range", [0, 0])
+	if ponds_count_range[0] > 0:
+		var pond_count = rng.randi_range(ponds_count_range[0], ponds_count_range[1])
+		var pond_radius_range = water_config.get("pond_radius_range", [1.5, 3.5])
+		for pond_idx in range(pond_count):
+			var center = _random_point_in_bounds(definition.playable_bounds, 0.2, rng)
+			var radius = rng.randf_range(pond_radius_range[0], pond_radius_range[1])
+			definition.extra_water_centers.append(center)
+			definition.extra_water_radii.append(radius)
+	
+	# Adalar
+	var islands_count_range = water_config.get("islands_count_range", [0, 0])
+	if islands_count_range[0] > 0:
+		var island_count = rng.randi_range(islands_count_range[0], islands_count_range[1])
+		var island_radius_range = water_config.get("island_radius_range", [8.0, 18.0])
+		for island_idx in range(island_count):
+			var center = _random_point_in_bounds(definition.playable_bounds, 0.2, rng)
+			var radius = rng.randf_range(island_radius_range[0], island_radius_range[1])
+			definition.land_centers.append(center)
+			definition.land_radii.append(radius)
+		definition.land_elevation = water_config.get("island_elevation", 0.35)
+
+
+static func _generate_river_path(definition: MapDefinition, water_config: Dictionary, rng: RandomNumberGenerator) -> void:
+	var bounds = definition.playable_bounds
+	var inset = 2.0
+	var inset_bounds = bounds.grow(-inset)
+	
+	var start_edge = rng.randi_range(0, 3)
+	var start_pos: Vector2
+	var end_pos: Vector2
+	
+	match start_edge:
+		0:
+			start_pos = Vector2(inset_bounds.position.x, rng.randf_range(inset_bounds.position.y, inset_bounds.position.y + inset_bounds.size.y))
+			end_pos = Vector2(inset_bounds.position.x + inset_bounds.size.x, rng.randf_range(inset_bounds.position.y, inset_bounds.position.y + inset_bounds.size.y))
+		1:
+			start_pos = Vector2(inset_bounds.position.x + inset_bounds.size.x, rng.randf_range(inset_bounds.position.y, inset_bounds.position.y + inset_bounds.size.y))
+			end_pos = Vector2(inset_bounds.position.x, rng.randf_range(inset_bounds.position.y, inset_bounds.position.y + inset_bounds.size.y))
+		2:
+			start_pos = Vector2(rng.randf_range(inset_bounds.position.x, inset_bounds.position.x + inset_bounds.size.x), inset_bounds.position.y)
+			end_pos = Vector2(rng.randf_range(inset_bounds.position.x, inset_bounds.position.x + inset_bounds.size.x), inset_bounds.position.y + inset_bounds.size.y)
+		3:
+			start_pos = Vector2(rng.randf_range(inset_bounds.position.x, inset_bounds.position.x + inset_bounds.size.x), inset_bounds.position.y + inset_bounds.size.y)
+			end_pos = Vector2(rng.randf_range(inset_bounds.position.x, inset_bounds.position.x + inset_bounds.size.x), inset_bounds.position.y)
+	
+	var waypoint_count = rng.randi_range(2, 4)
+	var waypoints: PackedVector2Array = [start_pos]
+	
+	for waypoint_idx in range(waypoint_count):
+		var t = float(waypoint_idx + 1) / float(waypoint_count + 1)
+		var base_waypoint = start_pos.lerp(end_pos, t)
+		var variance = rng.randf_range(-inset_bounds.size.x * 0.1, inset_bounds.size.x * 0.1)
+		var perpendicular = (end_pos - start_pos).normalized().rotated(PI * 0.5)
+		waypoints.append(base_waypoint + perpendicular * variance)
+	
+	waypoints.append(end_pos)
+	definition.river_points = waypoints
+
+
+static func _generate_forests(definition: MapDefinition, forest_config: Dictionary, rng: RandomNumberGenerator) -> void:
+	if not forest_config.get("enabled", true):
 		return
 	
-	if water.get("primary_lake", false):
-		var lake_center = water.get("lake_center", [0, 0])
-		definition.water_center = Vector2(lake_center[0], lake_center[1])
-		definition.water_radius = water.get("lake_radius", 5.0)
-		definition.water_level = water.get("water_level", -0.35)
-		definition.water_depth = water.get("water_depth", 0.65)
+	var zones_count = forest_config.get("zones_count", 3)
+	var radius_range = forest_config.get("radius_range", [3.5, 5.5])
 	
-	if water.get("river_enabled", false):
-		var river_points_array = water.get("river_points", [])
-		var river_points: PackedVector2Array = []
-		for point_arr: Array in river_points_array:
-			river_points.append(Vector2(point_arr[0], point_arr[1]))
-		definition.river_points = river_points
-		definition.river_width = water.get("river_width", 3.0)
-		definition.river_depth = water.get("river_depth", 0.5)
+	var forest_centers: PackedVector2Array = []
+	var forest_radii: PackedFloat32Array = []
 	
-	var ford_points_array = water.get("ford_points", [])
-	var ford_points: PackedVector2Array = []
-	for point_arr: Array in ford_points_array:
-		ford_points.append(Vector2(point_arr[0], point_arr[1]))
-	definition.ford_points = ford_points
-	definition.ford_radius = water.get("ford_radius", 1.8)
+	for attempt in range(zones_count * 6):
+		if forest_centers.size() >= zones_count:
+			break
+		
+		var center = _random_point_in_bounds(definition.playable_bounds, 0.15, rng)
+		
+		# Mevcut ormanlardan uzaklık kontrol et
+		var valid = true
+		for existing_center in forest_centers:
+			if center.distance_to(existing_center) < 8.0:
+				valid = false
+				break
+		
+		if valid:
+			var radius = rng.randf_range(radius_range[0], radius_range[1])
+			forest_centers.append(center)
+			forest_radii.append(radius)
 	
-	var ponds = water.get("ponds", [])
-	var pond_centers: PackedVector2Array = []
-	var pond_radii: PackedFloat32Array = []
-	for pond: Dictionary in ponds:
-		var center = pond.get("center", [0, 0])
-		pond_centers.append(Vector2(center[0], center[1]))
-		pond_radii.append(pond.get("radius", 2.0))
-	definition.extra_water_centers = pond_centers
-	definition.extra_water_radii = pond_radii
-	
-	var islands = water.get("islands", [])
-	var island_centers: PackedVector2Array = []
-	var island_radii: PackedFloat32Array = []
-	for island: Dictionary in islands:
-		var center = island.get("center", [0, 0])
-		island_centers.append(Vector2(center[0], center[1]))
-		island_radii.append(island.get("radius", 10.0))
-	definition.land_centers = island_centers
-	definition.land_radii = island_radii
-	definition.land_elevation = water.get("island_elevation", 0.35)
+	definition.forest_centers = forest_centers
+	definition.forest_radii = forest_radii
 
 
-static func _load_forests(definition: MapDefinition, map_data: Dictionary) -> void:
-	var forests = map_data.get("forests", {})
-	if forests.is_empty() or not forests.get("enabled", true):
-		return
+static func _generate_terrain(definition: MapDefinition, terrain_config: Dictionary, rng: RandomNumberGenerator) -> void:
+	# Dağlar
+	var mountains_count_range = terrain_config.get("mountains_count_range", [0, 0])
+	if mountains_count_range[0] > 0:
+		var mountain_count = rng.randi_range(mountains_count_range[0], mountains_count_range[1])
+		var radius_range = terrain_config.get("mountain_radius_range", [5.0, 10.0])
+		var height_range = terrain_config.get("mountain_height_range", [4.0, 8.0])
+		
+		for mountain_idx in range(mountain_count):
+			var center = _random_point_in_bounds(definition.playable_bounds, 0.2, rng)
+			var radius = rng.randf_range(radius_range[0], radius_range[1])
+			var height = rng.randf_range(height_range[0], height_range[1])
+			definition.mountain_centers.append(center)
+			definition.mountain_radii.append(radius)
+			definition.mountain_heights.append(height)
 	
-	var zones = forests.get("zones", [])
-	var centers: PackedVector2Array = []
-	var radii: PackedFloat32Array = []
-	var themes: PackedStringArray = []
+	# Tepeler
+	var hills_count_range = terrain_config.get("hills_count_range", [0, 0])
+	if hills_count_range[0] > 0:
+		var hill_count = rng.randi_range(hills_count_range[0], hills_count_range[1])
+		var radius_range = terrain_config.get("hill_radius_range", [5.0, 8.0])
+		var height_range = terrain_config.get("hill_height_range", [2.0, 4.0])
+		
+		for hill_idx in range(hill_count):
+			var center = _random_point_in_bounds(definition.playable_bounds, 0.15, rng)
+			var radius = rng.randf_range(radius_range[0], radius_range[1])
+			var height = rng.randf_range(height_range[0], height_range[1])
+			definition.hill_centers.append(center)
+			definition.hill_radii.append(radius)
+			definition.hill_heights.append(height)
 	
-	for zone: Dictionary in zones:
-		var center = zone.get("center", [0, 0])
-		centers.append(Vector2(center[0], center[1]))
-		radii.append(zone.get("radius", 4.0))
-		themes.append(zone.get("theme", "temperate"))
-	
-	definition.forest_centers = centers
-	definition.forest_radii = radii
-	definition.forest_themes = themes
+	# Caddeler
+	var ridges_count = terrain_config.get("ridges_count", 0)
+	for ridge_idx in range(ridges_count):
+		var center = _random_point_in_bounds(definition.playable_bounds, 0.2, rng)
+		definition.ridge_centers.append(center)
 
 
-static func _load_terrain_features(definition: MapDefinition, map_data: Dictionary) -> void:
-	var terrain = map_data.get("terrain_features", {})
-	if terrain.is_empty():
-		return
-	
-	var mountains = terrain.get("mountains", [])
-	var mountain_centers: PackedVector2Array = []
-	var mountain_radii: PackedFloat32Array = []
-	var mountain_heights: PackedFloat32Array = []
-	
-	for mountain: Dictionary in mountains:
-		var center = mountain.get("center", [0, 0])
-		mountain_centers.append(Vector2(center[0], center[1]))
-		mountain_radii.append(mountain.get("radius", 8.0))
-		mountain_heights.append(mountain.get("height", 5.0))
-	
-	definition.mountain_centers = mountain_centers
-	definition.mountain_radii = mountain_radii
-	definition.mountain_heights = mountain_heights
-	
-	var ridges_array = terrain.get("ridges", [])
-	var ridge_centers: PackedVector2Array = []
-	
-	for ridge: Dictionary in ridges_array:
-		var center = ridge.get("center", [0, 0])
-		ridge_centers.append(Vector2(center[0], center[1]))
-	
-	definition.ridge_centers = ridge_centers
-	
-	var hills = terrain.get("hills", [])
-	var hill_centers: PackedVector2Array = []
-	var hill_radii: PackedFloat32Array = []
-	var hill_heights: PackedFloat32Array = []
-	
-	for hill: Dictionary in hills:
-		var center = hill.get("center", [0, 0])
-		hill_centers.append(Vector2(center[0], center[1]))
-		hill_radii.append(hill.get("radius", 5.0))
-		hill_heights.append(hill.get("height", 2.0))
-	
-	definition.hill_centers = hill_centers
-	definition.hill_radii = hill_radii
-	definition.hill_heights = hill_heights
+static func _random_point_in_bounds(bounds: Rect2, edge_inset: float, rng: RandomNumberGenerator) -> Vector2:
+	var inset_bounds = bounds.grow(-edge_inset * bounds.size.x)
+	return Vector2(
+		rng.randf_range(inset_bounds.position.x, inset_bounds.position.x + inset_bounds.size.x),
+		rng.randf_range(inset_bounds.position.y, inset_bounds.position.y + inset_bounds.size.y)
+	)
 
 
-static func _load_strategic_resources(definition: MapDefinition, map_data: Dictionary) -> void:
-	pass
+static func _generate_spawn_points(definition: MapDefinition, rng: RandomNumberGenerator) -> void:
+	var player_capacity = definition.player_capacity
+	var bounds = definition.playable_bounds
+	var center = bounds.position + bounds.size * 0.5
+	var spawn_points: PackedVector2Array = []
+	
+	match player_capacity:
+		2:
+			# 1v1: karşı köşelerde
+			var distance = minf(bounds.size.x, bounds.size.y) * 0.3
+			spawn_points.append(center - Vector2(distance, distance))
+			spawn_points.append(center + Vector2(distance, distance))
+		
+		4:
+			# 2v2 veya FFA: 4 köşede
+			var dx = bounds.size.x * 0.25
+			var dy = bounds.size.y * 0.25
+			spawn_points.append(center + Vector2(-dx, -dy))
+			spawn_points.append(center + Vector2(dx, dy))
+			spawn_points.append(center + Vector2(-dx, dy))
+			spawn_points.append(center + Vector2(dx, -dy))
+		
+		_:
+			# Default: merkez çevresinde daire
+			var angle_step = TAU / player_capacity
+			var radius = minf(bounds.size.x, bounds.size.y) * 0.3
+			for i in range(player_capacity):
+				var angle = angle_step * i
+				spawn_points.append(center + Vector2(cos(angle), sin(angle)) * radius)
+	
+	definition.spawn_points = spawn_points
+	if spawn_points.size() > 0:
+		definition.spawn_position = Vector3(spawn_points[0].x, 0, spawn_points[0].y)
+	
+	if spawn_points.size() > 1:
+		definition.opposing_spawn = Vector3(spawn_points[1].x, 0, spawn_points[1].y)

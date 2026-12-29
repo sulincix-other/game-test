@@ -2,30 +2,40 @@
   "map_id": "marshlands",
   "display_name": "Marshlands",
   "description": "Swampy terrain with many ponds and dense forests",
-  "biome": "swamp",
-  "player_capacity": 2,
   "archetype_id": "marshlands",
-  "ground_size": [80, 72],
-  "playable_bounds": [-40, -36, 80, 72],
-  "spawn_points": [[-12, -10], [12, 10]],
-  "water": {
-    "primary_lake": false,
-    "ponds": [
-      {"center": [-20, -15], "radius": 3.0},
-      {"center": [20, 15], "radius": 3.0},
-      {"center": [-15, 10], "radius": 2.5},
-      {"center": [15, -10], "radius": 2.5},
-      {"center": [0, 0], "radius": 2.0}
-    ]
-  },
-  "forests": {
-    "enabled": true,
-    "zones": [
-      {"center": [-15, -15], "radius": 5.0, "theme": "temperate", "trees": 10},
-      {"center": [15, 15], "radius": 5.0, "theme": "temperate", "trees": 10},
-      {"center": [-25, 10], "radius": 4.5, "theme": "temperate", "trees": 9},
-      {"center": [25, -10], "radius": 4.5, "theme": "temperate", "trees": 9},
-      {"center": [0, -25], "radius": 3.5, "theme": "sparse", "trees": 6}
-    ]
+  "seed": 71,
+  "player_capacity": 2,
+  "generation_config": {
+    "ground_size": [
+      80,
+      72
+    ],
+    "biome": "swamp",
+    "water": {
+      "primary_lake": false,
+      "ponds_count_range": [
+        4,
+        6
+      ],
+      "pond_radius_range": [
+        2.0,
+        3.5
+      ]
+    },
+    "forests": {
+      "enabled": true,
+      "zones_count": 5,
+      "placement_strategy": "dense_scattered",
+      "radius_range": [
+        3.8,
+        8.0
+      ]
+    },
+    "strategic_resources": {
+      "gold_clusters_home": 3,
+      "gold_clusters_contested": 2,
+      "stone_clusters_home": 2,
+      "stone_clusters_contested": 2
+    }
   }
 }

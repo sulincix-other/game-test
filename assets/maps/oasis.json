@@ -2,27 +2,41 @@
   "map_id": "oasis",
   "display_name": "Oasis",
   "description": "Sparse desert with water oases as critical resource points",
-  "biome": "desert",
-  "player_capacity": 2,
   "archetype_id": "oasis",
-  "ground_size": [88, 76],
-  "playable_bounds": [-44, -38, 88, 76],
-  "spawn_points": [[-12, -10], [12, 10]],
-  "water": {
-    "primary_lake": false,
-    "ponds": [
-      {"center": [-12, -10], "radius": 2.0},
-      {"center": [12, 10], "radius": 2.0},
-      {"center": [0, 20], "radius": 1.5},
-      {"center": [-25, -15], "radius": 1.8}
-    ]
-  },
-  "forests": {
-    "enabled": true,
-    "zones": [
-      {"center": [-14, -12], "radius": 2.5, "theme": "sparse", "trees": 4},
-      {"center": [14, 12], "radius": 2.5, "theme": "sparse", "trees": 4},
-      {"center": [0, 20], "radius": 2.0, "theme": "sparse", "trees": 3}
-    ]
+  "seed": 33,
+  "player_capacity": 2,
+  "generation_config": {
+    "ground_size": [
+      88,
+      76
+    ],
+    "biome": "desert",
+    "water": {
+      "primary_lake": false,
+      "ponds_count_range": [
+        2,
+        4
+      ],
+      "pond_radius_range": [
+        1.2,
+        2.8
+      ],
+      "ponds_are_critical": true
+    },
+    "forests": {
+      "enabled": true,
+      "zones_count": 2,
+      "placement_strategy": "near_water",
+      "radius_range": [
+        3.8,
+        8.0
+      ]
+    },
+    "strategic_resources": {
+      "gold_clusters_home": 3,
+      "gold_clusters_contested": 2,
+      "stone_clusters_home": 2,
+      "stone_clusters_contested": 2
+    }
   }
 }
