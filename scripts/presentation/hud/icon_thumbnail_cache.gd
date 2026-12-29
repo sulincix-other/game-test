@@ -16,6 +16,13 @@ extends BuildingThumbnailCache
 ## Batches/caches exactly like [BuildingThumbnailCache] (same queue, MAX_BATCH,
 ## thumbnail_ready signal, clear(), and headless/dummy 2D fallback). Renders at a
 ## slightly larger 160 px canvas with category-tuned framing so tiles are crisp.
+##
+## Shipped 160 px PNGs in [constant PRERENDERED_DIR] are the fast path. Keys
+## without a shipped PNG (e.g. a new building whose pre-render has not shipped
+## yet) capture once offscreen, are cropped to a square 2D [ImageTexture], then
+## live in the process-wide shared sprite cache and in the versioned user://
+## sprite cache (see [BuildingThumbnailCache]) so reopening tiles, menus, the
+## inspect overlay or later matches reuses the 2D sprite without 3D work.
 
 const ICON_THUMBNAIL_SIZE: int = 160
 
@@ -186,6 +193,20 @@ func _prerendered_texture(icon_id: StringName, _definition: Variant = null) -> T
 	if not ResourceLoader.exists(path):
 		return null
 	return load(path) as Texture2D
+
+
+func _sprite_cache_tag() -> StringName:
+	return &"icon"
+
+
+func _sprite_cache_params() -> String:
+	return "%s|%d|fov=%.2f|unit=%.2f,%.2f,%.2f|building=%.2f,%.2f,%.2f|prop=%.2f,%.2f,%.2f|margin=%d" % [
+		String(_sprite_cache_tag()), ICON_THUMBNAIL_SIZE, CAMERA_FOV_DEG,
+		UNIT_VIEW_YAW_DEG, UNIT_VIEW_PITCH_DEG, UNIT_FRAME_FILL,
+		BUILDING_VIEW_YAW_DEG, BUILDING_VIEW_PITCH_DEG, BUILDING_FRAME_FILL,
+		PROP_VIEW_YAW_DEG, PROP_VIEW_PITCH_DEG, PROP_FRAME_FILL,
+		CONTENT_MARGIN_PX,
+	]
 
 
 func _resolve_spec(icon_id: StringName, definition: Variant) -> Dictionary:

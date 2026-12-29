@@ -5,15 +5,24 @@ extends RefCounted
 class Record:
 	extends RefCounted
 	var target_id: int = 0
+	var target: SkirmishUnitEntity = null
 	var anchor: Vector3 = Vector3.ZERO
 	var vision_range: float = 0.0
+
+class CandidateBucket:
+	extends RefCounted
+	var units_list: Array[SkirmishUnitEntity] = []
+	var ids: PackedInt32Array = PackedInt32Array()
+	var positions: PackedVector3Array = PackedVector3Array()
 
 var _world: SkirmishWorld = null
 ## unit entity_id -> Record
 var _state: Dictionary = {}
 ## owner player_id -> {target entity_id -> visible bool}
 var _visibility_caches: Dictionary = {}
+var _visibility_tick: int = 0
 var _idle_buffer: Array[SkirmishUnitEntity] = []
+var _living_units_buffer: Array[SkirmishUnitEntity] = []
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -24,7 +33,9 @@ func configure(world: SkirmishWorld) -> void:
 func reset() -> void:
 	_state.clear()
 	_visibility_caches.clear()
+	_visibility_tick = 0
 	_idle_buffer.clear()
+	_living_units_buffer.clear()
 
 
 func get_target_id(unit_entity_id: int) -> int:
@@ -46,11 +57,19 @@ func clear_auto_attack(unit_entity_id: int) -> void:
 func tick(units: Array[SkirmishUnitEntity]) -> void:
 	var fog_enabled: bool = _world.is_fog_enabled()
 	var conversion_service: ConversionService = _world._conversion_service
-	var has_conversion: bool = conversion_service != null
-	for raw_cache: Variant in _visibility_caches.values():
-		(raw_cache as Dictionary).clear()
-	# Validate running auto-attacks (drop + return when target died, hid or
-	# left the leash) using typed state records instead of per-tick dictionaries.
+	var has_conversion: bool = (
+		conversion_service != null and not conversion_service._channels.is_empty()
+	)
+	_visibility_tick += 1
+	var idle_units: Array[SkirmishUnitEntity] = _idle_buffer
+	idle_units.clear()
+	## owner_id -> Vector4(min_x, max_x, min_z, max_z) idle unit position bounds.
+	var acquisition_bounds: Dictionary = {}
+	var acquisition_max_vision: Dictionary = {}
+	var last_owner_id: int = -1
+	var last_owner_cache: Dictionary = {}
+	# Validate running auto-attacks and collect idle candidates in one pass, in
+	# the same entity order as the previous two-pass form.
 	for unit: SkirmishUnitEntity in units:
 		if not is_instance_valid(unit):
 			continue
@@ -58,58 +77,68 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 			clear_auto_attack(unit.entity_id)
 			continue
 		var record: Record = _state.get(unit.entity_id, null) as Record
-		if record == null:
-			continue
-		if has_conversion and conversion_service.is_channeling(unit.entity_id):
-			continue
-		var target_id: int = record.target_id
-		var target: SkirmishUnitEntity = _world.get_unit_by_id(target_id)
-		var still_valid: bool = (
-			target != null and target.is_alive()
-			and _world._is_enemy_attack_target(target, unit.owner_player_id)
-			and unit.get_task() == SkirmishUnitEntity.TASK_ATTACK
-			and unit.get_task_target_id() == target_id
-			and AutoAttackRules.is_within_leash(record.anchor, target.global_position, record.vision_range)
-		)
-		if still_valid and fog_enabled:
+		if record != null:
+			if has_conversion and conversion_service.is_channeling(unit.entity_id):
+				continue
+			var target_id: int = record.target_id
+			var target: SkirmishUnitEntity = record.target
 			var owner_id: int = unit.owner_player_id
-			var owner_cache: Dictionary = _owner_visibility_cache(owner_id)
-			still_valid = _visibility_cached(owner_id, target, owner_cache)
-		if still_valid:
-			continue
-		clear_auto_attack(unit.entity_id)
-		if AutoAttackRules.should_return_to_anchor(record.anchor, unit.global_position):
-			_world.request_move(unit.owner_player_id, [unit.entity_id] as Array[int], record.anchor)
-		else:
-			unit.order_stop()
-	# Collect eligible idle units once; most combat ticks have none and skip
-	# the owner-level candidate build entirely.
-	var idle_units: Array[SkirmishUnitEntity] = _idle_buffer
-	idle_units.clear()
-	var acquisition_positions: Dictionary = {}
-	var acquisition_max_vision: Dictionary = {}
-	for unit: SkirmishUnitEntity in units:
-		if not is_instance_valid(unit) or not unit.is_alive():
-			continue
-		if _state.has(unit.entity_id):
-			continue
+			var still_valid: bool = (
+				target != null and is_instance_valid(target)
+				and _world._entities.get(target_id) == target
+				and target.is_alive()
+				and target.owner_player_id > 0 and target.owner_player_id != owner_id
+				and _world.is_hostile(owner_id, target.owner_player_id)
+				and unit.get_task() == SkirmishUnitEntity.TASK_ATTACK
+				and unit.get_task_target_id() == target_id
+				and _within_leash(record.anchor, target.global_position, record.vision_range)
+			)
+			if still_valid and fog_enabled:
+				if owner_id != last_owner_id:
+					last_owner_id = owner_id
+					last_owner_cache = _owner_visibility_cache(owner_id)
+				var cached_visible: Variant = last_owner_cache.get(target_id)
+				if cached_visible != null and (int(cached_visible) >> 1) == _visibility_tick:
+					still_valid = (int(cached_visible) & 1) != 0
+				else:
+					var visible: bool = _world.is_position_visible_to(owner_id, target.global_position)
+					last_owner_cache[target_id] = (_visibility_tick << 1) | (1 if visible else 0)
+					still_valid = visible
+			if still_valid:
+				continue
+			clear_auto_attack(unit.entity_id)
+			if AutoAttackRules.should_return_to_anchor(record.anchor, unit.global_position):
+				_world.request_move(unit.owner_player_id, [unit.entity_id] as Array[int], record.anchor)
+			else:
+				unit.order_stop()
 		if unit.get_task() != SkirmishUnitEntity.TASK_IDLE:
 			continue
 		var channeling: bool = has_conversion and conversion_service.is_channeling(unit.entity_id)
-		if not AutoAttackRules.can_auto_attack(unit, unit.is_worker(), channeling):
+		if unit.is_worker() or channeling:
+			continue
+		var attack_damage: float = unit.get_attack_damage()
+		if not is_finite(attack_damage) or attack_damage <= 0.0:
 			continue
 		var vision: float = unit.get_vision_range()
 		if vision <= 0.0:
 			continue
 		idle_units.append(unit)
 		var owner_id: int = unit.owner_player_id
-		var positions: Array[Vector2]
-		if acquisition_positions.has(owner_id):
-			positions = acquisition_positions[owner_id] as Array[Vector2]
+		var unit_pos: Vector3 = unit.global_position
+		var raw_bounds: Variant = acquisition_bounds.get(owner_id)
+		if raw_bounds is Vector4:
+			var bounds: Vector4 = raw_bounds as Vector4
+			if unit_pos.x < bounds.x:
+				bounds.x = unit_pos.x
+			if unit_pos.x > bounds.y:
+				bounds.y = unit_pos.x
+			if unit_pos.z < bounds.z:
+				bounds.z = unit_pos.z
+			if unit_pos.z > bounds.w:
+				bounds.w = unit_pos.z
+			acquisition_bounds[owner_id] = bounds
 		else:
-			positions = [] as Array[Vector2]
-			acquisition_positions[owner_id] = positions
-		positions.append(Vector2(unit.global_position.x, unit.global_position.z))
+			acquisition_bounds[owner_id] = Vector4(unit_pos.x, unit_pos.x, unit_pos.z, unit_pos.z)
 		acquisition_max_vision[owner_id] = maxf(
 			float(acquisition_max_vision.get(owner_id, 0.0)), vision
 		)
@@ -118,49 +147,55 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 	var hostile_cache: Dictionary = {}
 	# Per-owner candidate entities avoid allocating one Dictionary per target
 	# per owner per tick; selection mirrors AutoAttackRules.select_target.
+	# Candidate prefilter uses the idle-position bounding box expanded by the
+	# owner's max vision (a superset of every idle unit's vision disc); extra
+	# candidates are rejected by _select_target's per-unit vision check.
 	var candidates_by_owner: Dictionary = {}
 	for unit: SkirmishUnitEntity in idle_units:
 		var vision: float = unit.get_vision_range()
 		var owner_id: int = unit.owner_player_id
-		var candidates: Array[SkirmishUnitEntity]
+		var bucket: CandidateBucket
 		if candidates_by_owner.has(owner_id):
-			candidates = candidates_by_owner[owner_id] as Array[SkirmishUnitEntity]
+			bucket = candidates_by_owner[owner_id] as CandidateBucket
 		else:
-			candidates = [] as Array[SkirmishUnitEntity]
+			bucket = CandidateBucket.new()
 			var owner_cache: Dictionary = _owner_visibility_cache(owner_id)
 			var reach: float = float(acquisition_max_vision.get(owner_id, vision)) + 0.0001
-			var reach_sq: float = reach * reach
-			var owner_positions: Array[Vector2] = [] as Array[Vector2]
-			var raw_owner_positions: Variant = acquisition_positions.get(owner_id)
-			if raw_owner_positions is Array:
-				owner_positions = raw_owner_positions as Array[Vector2]
+			var idle_bounds: Vector4 = acquisition_bounds[owner_id] as Vector4
+			var min_x: float = idle_bounds.x - reach
+			var max_x: float = idle_bounds.y + reach
+			var min_z: float = idle_bounds.z - reach
+			var max_z: float = idle_bounds.w + reach
 			for other: SkirmishUnitEntity in units:
 				if not is_instance_valid(other) or not other.is_alive():
 					continue
 				var other_owner: int = other.owner_player_id
 				if other_owner == 0 or other_owner == owner_id:
 					continue
-				if not _is_hostile(owner_id, other_owner, hostile_cache):
+				var other_id: int = other.entity_id
+				if other_id <= 0:
 					continue
 				var other_pos: Vector3 = other.global_position
-				var near: bool = false
-				for position: Vector2 in owner_positions:
-					var dx: float = other_pos.x - position.x
-					var dz: float = other_pos.z - position.y
-					if dx * dx + dz * dz <= reach_sq:
-						near = true
-						break
-				if not near:
+				if not other_pos.is_finite():
+					continue
+				if other_pos.x < min_x or other_pos.x > max_x or other_pos.z < min_z or other_pos.z > max_z:
+					continue
+				if not _is_hostile(owner_id, other_owner, hostile_cache):
 					continue
 				if fog_enabled and not _visibility_cached(owner_id, other, owner_cache):
 					continue
-				candidates.append(other)
-			candidates_by_owner[owner_id] = candidates
-		var acquired_id: int = _select_target(candidates, unit.global_position, vision)
-		if acquired_id <= 0:
+				bucket.units_list.append(other)
+				bucket.ids.append(other_id)
+				bucket.positions.append(other_pos)
+			candidates_by_owner[owner_id] = bucket
+		var acquired_index: int = _select_target_bucket(bucket, unit.global_position, vision)
+		if acquired_index < 0:
 			continue
+		var acquired_unit: SkirmishUnitEntity = bucket.units_list[acquired_index]
+		var acquired_id: int = bucket.ids[acquired_index]
 		var record := Record.new()
 		record.target_id = acquired_id
+		record.target = acquired_unit
 		record.anchor = unit.global_position
 		record.vision_range = vision
 		_state[unit.entity_id] = record
@@ -172,6 +207,45 @@ func _owner_visibility_cache(owner_id: int) -> Dictionary:
 	if not _visibility_caches.has(owner_id):
 		_visibility_caches[owner_id] = cache
 	return cache
+
+
+## Equivalent to _select_target over the precomputed candidate bucket arrays
+## (same distance epsilon/tie rules), avoiding per-candidate node/method calls.
+func _select_target_bucket(
+	bucket: CandidateBucket, from: Vector3, vision_range: float
+) -> int:
+	if not from.is_finite() or not is_finite(vision_range) or vision_range <= 0.0:
+		return -1
+	var best_index: int = -1
+	var best_id: int = 0
+	var best_distance: float = INF
+	var max_distance: float = vision_range + AutoAttackRules.DISTANCE_EPSILON
+	var max_distance_sq: float = max_distance * max_distance + 0.000001
+	var positions: PackedVector3Array = bucket.positions
+	var ids: PackedInt32Array = bucket.ids
+	var count: int = ids.size()
+	var index: int = 0
+	while index < count:
+		var other_position: Vector3 = positions[index]
+		var dx: float = from.x - other_position.x
+		var dz: float = from.z - other_position.z
+		var distance_sq: float = dx * dx + dz * dz
+		if distance_sq <= max_distance_sq:
+			var distance: float = sqrt(distance_sq)
+			if distance <= max_distance:
+				var entity_id: int = ids[index]
+				if best_index < 0 or distance < best_distance - AutoAttackRules.DISTANCE_EPSILON:
+					best_index = index
+					best_id = entity_id
+					best_distance = distance
+				elif (
+					absf(distance - best_distance) <= AutoAttackRules.DISTANCE_EPSILON
+					and entity_id < best_id
+				):
+					best_index = index
+					best_id = entity_id
+		index += 1
+	return best_index
 
 
 ## Allocation-free equivalent of AutoAttackRules.select_target over the
@@ -213,18 +287,34 @@ func _select_target(
 	return best_id
 
 
-## Cached per-(owner, target) visibility check for one auto-attack tick.
+## Cached per-(owner, target) visibility check for idle auto-attack acquisition.
 ## Targets here are always hostile units, so position visibility is exactly
 ## equivalent to is_entity_visible_to (own/allied shortcuts never apply).
 func _visibility_cached(
 	owner_id: int, target: SkirmishUnitEntity, owner_cache: Dictionary
 ) -> bool:
 	var target_id: int = target.entity_id
-	if owner_cache.has(target_id):
-		return bool(owner_cache[target_id])
+	var cached: Variant = owner_cache.get(target_id)
+	if cached != null and (int(cached) >> 1) == _visibility_tick:
+		return (int(cached) & 1) != 0
 	var visible: bool = _world.is_position_visible_to(owner_id, target.global_position)
-	owner_cache[target_id] = visible
+	owner_cache[target_id] = (_visibility_tick << 1) | (1 if visible else 0)
 	return visible
+
+
+## Allocation-free equivalent of AutoAttackRules.is_within_leash (same finite
+## checks, radius multiplier and distance epsilon).
+func _within_leash(anchor: Vector3, target_pos: Vector3, vision_range: float) -> bool:
+	if not is_finite(vision_range) or vision_range <= 0.0:
+		return false
+	if not anchor.is_finite() or not target_pos.is_finite():
+		return false
+	var radius: float = vision_range * AutoAttackRules.LEASH_MULTIPLIER
+	if radius <= 0.0:
+		return false
+	var dx: float = anchor.x - target_pos.x
+	var dz: float = anchor.z - target_pos.z
+	return sqrt(dx * dx + dz * dz) <= radius + AutoAttackRules.DISTANCE_EPSILON
 
 
 ## Per-tick hostile-owner lookup cache for auto-attack candidate filtering.

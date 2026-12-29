@@ -41,9 +41,10 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 	var final_amount: float = amount
 	if source is SkirmishUnitEntity:
 		# Formation damage modifier scales outgoing unit damage once per hit.
-		final_amount = FormationEffectsRules.apply_damage_multiplier(
-			final_amount, _world.get_unit_formation(attacker_id)
+		var attacker_multipliers: Vector4 = _world._formation_multipliers_for(
+			source as SkirmishUnitEntity
 		)
+		final_amount = _world._formation_scaled_value(final_amount, attacker_multipliers.z)
 	if source is SkirmishUnitEntity and attacker_def is UnitDefinition:
 		# Nation melee/ranged damage multipliers scale outgoing unit damage.
 		final_amount *= _world.get_nation_unit_damage_multiplier(attacker_owner, attacker_def as UnitDefinition)
@@ -101,9 +102,8 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 			if is_finite(mount_vulnerability) and mount_vulnerability > 0.0:
 				applied_amount *= mount_vulnerability
 		# Formation armor modifier scales incoming unit damage (< 1.0 reduces it).
-		applied_amount = FormationEffectsRules.apply_armor_multiplier(
-			applied_amount, _world.get_unit_formation(target_unit_for_armor.entity_id)
-		)
+		var target_multipliers: Vector4 = _world._formation_multipliers_for(target_unit_for_armor)
+		applied_amount = _world._formation_scaled_value(applied_amount, target_multipliers.w)
 	if applied_amount <= 0.0 or not is_finite(applied_amount):
 		return
 	if target is ResourceNodeEntity:
@@ -170,32 +170,56 @@ func _emit_combat_hit(
 	target_owner: int,
 	target_alive: bool
 ) -> void:
-	var payload: Dictionary = DamageMatrix.to_hit_payload(resolution)
-	payload["attacker_id"] = attacker_id
-	payload["target_id"] = target_id
-	payload["damage"] = applied_damage
-	payload["raw_damage"] = float(resolution.get("raw_damage", 0.0))
-	payload["total_multiplier"] = float(resolution.get("total_multiplier", 1.0))
-	payload["bonus_multiplier"] = float(resolution.get("bonus_multiplier", 1.0))
-	payload["wall_multiplier"] = float(resolution.get("wall_multiplier", 1.0))
-	payload["siege_keyword"] = StringName(resolution.get("siege_keyword", &"none"))
-	payload["target_kind"] = target_kind
-	payload["target_owner_player_id"] = target_owner
-	payload["target_alive"] = target_alive
-	payload["attacker_def_id"] = CounterRules.get_definition_id(attacker_def)
-	payload["target_def_id"] = CounterRules.get_definition_id(target_def)
+	var payload: Dictionary = {
+		"attacker_id": attacker_id,
+		"target_id": target_id,
+		"damage": applied_damage,
+		"raw_damage": float(resolution.get("raw_damage", 0.0)),
+		"damage_type": StringName(resolution.get("damage_type", DamageMatrix.DEFAULT_DAMAGE_TYPE)),
+		"armor_type": StringName(resolution.get("armor_type", DamageMatrix.DEFAULT_ARMOR_TYPE)),
+		"matrix_multiplier": float(resolution.get("matrix_multiplier", 1.0)),
+		"tag_multiplier": float(resolution.get("tag_multiplier", 1.0)),
+		"ability_id": StringName(resolution.get("ability_id", &"")),
+		"total_multiplier": float(resolution.get("total_multiplier", 1.0)),
+		"bonus_multiplier": float(resolution.get("bonus_multiplier", 1.0)),
+		"wall_multiplier": float(resolution.get("wall_multiplier", 1.0)),
+		"siege_keyword": StringName(resolution.get("siege_keyword", &"none")),
+		"target_kind": target_kind,
+		"target_owner_player_id": target_owner,
+		"target_alive": target_alive,
+		"attacker_def_id": CounterRules.get_definition_id(attacker_def),
+		"target_def_id": CounterRules.get_definition_id(target_def),
+	}
 	_world.combat_hit_resolved.emit(payload)
 	EventBus.publish(&"combat_hit", payload)
 
 
 func is_ford_at(x: float, z: float) -> bool:
-	return AmphibiousRules.is_ford_position(_world.get_map_definition(), x, z)
+	# Equivalent to AmphibiousRules.is_ford_position(map_definition, x, z)
+	# without per-call reflective property lookups on the map definition.
+	var definition: MapDefinition = _world.get_map_definition()
+	if definition == null:
+		return false
+	var points: PackedVector2Array = definition.ford_points
+	var radius: float = definition.ford_radius
+	if points.is_empty() or radius <= 0.0:
+		return false
+	if not is_finite(x) or not is_finite(z):
+		return false
+	var radius_sq: float = radius * radius
+	for point: Vector2 in points:
+		var dx: float = x - point.x
+		var dz: float = z - point.y
+		if dx * dx + dz * dz <= radius_sq:
+			return true
+	return false
 
 
 func _is_unit_in_ford(unit: SkirmishUnitEntity) -> bool:
 	if unit == null or unit.definition == null or unit.definition.is_naval():
 		return false
-	return is_ford_at(unit.global_position.x, unit.global_position.z)
+	var pos: Vector3 = unit.global_position
+	return is_ford_at(pos.x, pos.z)
 
 
 func _get_retreat_point_for(player_id: int) -> Vector3:

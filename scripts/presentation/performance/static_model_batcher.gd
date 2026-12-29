@@ -52,7 +52,7 @@ class _Domain:
 ## Merges static meshes under [param model_root] (in place) and returns stats:
 ## {"before": int, "after": int, "merged": int, "domains": int, "batched_root": Node3D}.
 ## Safe to call once per model; repeated calls return the current counts.
-static func merge_model(model_root: Node3D, cache_key: String = "") -> Dictionary:
+static func merge_model(model_root: Node3D, cache_key: String = "", white_vertex_colors: bool = false) -> Dictionary:
 	if not enabled or model_root == null or not is_instance_valid(model_root):
 		return _stats(0, 0, 0, 0, null)
 	if bool(model_root.get_meta(META_BATCHED, false)):
@@ -69,7 +69,7 @@ static func merge_model(model_root: Node3D, cache_key: String = "") -> Dictionar
 	var merged_total: int = 0
 	var batched_root: Node3D = null
 	for domain: _Domain in domains:
-		var added: Node3D = _batch_domain(domain, cache_key)
+		var added: Node3D = _batch_domain(domain, cache_key, white_vertex_colors)
 		if domain.root == model_root:
 			batched_root = added
 		if added != null:
@@ -99,6 +99,8 @@ static func count_triangles(root: Node) -> int:
 	var total: int = 0
 	if root is MeshInstance3D:
 		total += mesh_triangle_count((root as MeshInstance3D).mesh)
+	if root.has_meta(&"unit_multimesh_binding"):
+		total += UnitMultiMeshBatch.count_binding_triangles(root)
 	for child: Node in root.get_children():
 		total += count_triangles(child)
 	return total
@@ -224,7 +226,7 @@ static func _is_protected_node(node: Node3D) -> bool:
 	return BuildingAmbientKit.is_ambient_node(node)
 
 
-static func _batch_domain(domain: _Domain, cache_key: String) -> Node3D:
+static func _batch_domain(domain: _Domain, cache_key: String, white_vertex_colors: bool = false) -> Node3D:
 	if domain.root == null or not is_instance_valid(domain.root):
 		return null
 	_collect_entries(domain.root, domain.root, Transform3D.IDENTITY, domain, 0)
@@ -242,7 +244,8 @@ static func _batch_domain(domain: _Domain, cache_key: String) -> Node3D:
 		(canonical_entries[canonical_key] as Array).append(entry)
 
 	var signature_hash: int = _domain_signature(domain, canonical_entries.size())
-	var full_cache_key: String = "%s|%d" % [cache_key, signature_hash]
+	var mode_suffix: String = "|vcw" if white_vertex_colors else "|std"
+	var full_cache_key: String = "%s|%d%s" % [cache_key, signature_hash, mode_suffix]
 	var cached: Dictionary = _mesh_cache.get(full_cache_key, {}) as Dictionary
 	var meshes: Dictionary = {}
 	if not cached.is_empty() and cached.size() == canonical_entries.size():
@@ -258,7 +261,7 @@ static func _batch_domain(domain: _Domain, cache_key: String) -> Node3D:
 	if meshes.is_empty():
 		for canonical_key: String in canonical_entries.keys():
 			var entries: Array = canonical_entries[canonical_key] as Array
-			var built: ArrayMesh = _build_bucket_mesh(entries, canonical_key)
+			var built: ArrayMesh = _build_bucket_mesh(entries, canonical_key, white_vertex_colors)
 			if built != null:
 				meshes[canonical_key] = built
 		_mesh_cache[full_cache_key] = meshes
@@ -434,7 +437,7 @@ static func _domain_signature(domain: _Domain, bucket_count: int) -> int:
 	return value
 
 
-static func _build_bucket_mesh(entries: Array, canonical_key: String) -> ArrayMesh:
+static func _build_bucket_mesh(entries: Array, canonical_key: String, white_vertex_colors: bool = false) -> ArrayMesh:
 	if entries.is_empty():
 		return null
 	var surface := SurfaceTool.new()
@@ -459,8 +462,33 @@ static func _build_bucket_mesh(entries: Array, canonical_key: String) -> ArrayMe
 	var built: ArrayMesh = surface.commit()
 	if built == null or built.get_surface_count() == 0:
 		return null
+	if white_vertex_colors:
+		built = _with_white_vertex_colors(built, canonical_key)
+		if built == null:
+			return null
 	built.resource_name = "StaticBatch_%s" % _safe_material_name(canonical_key)
 	return built
+
+
+## Re-emits [param source] with a white ARRAY_COLOR so a vertex-color-enabled
+## material can multiply per-instance MultiMesh colors (white = unchanged).
+## Geometry, normals, UVs, indices and surface count are copied verbatim.
+static func _with_white_vertex_colors(source: ArrayMesh, canonical_key: String) -> ArrayMesh:
+	var colored := ArrayMesh.new()
+	for surface_index: int in range(source.get_surface_count()):
+		var arrays: Array = source.surface_get_arrays(surface_index)
+		if arrays.is_empty():
+			continue
+		var vertices: Variant = arrays[Mesh.ARRAY_VERTEX]
+		var vertex_count: int = (vertices as PackedVector3Array).size() if vertices is PackedVector3Array else 0
+		var colors := PackedColorArray()
+		colors.resize(vertex_count)
+		colors.fill(Color.WHITE)
+		arrays[Mesh.ARRAY_COLOR] = colors
+		colored.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		colored.surface_set_material(surface_index, source.surface_get_material(surface_index))
+	colored.resource_name = "StaticBatch_%s" % _safe_material_name(canonical_key)
+	return colored if colored.get_surface_count() > 0 else null
 
 
 static func _relative_path(root: Node, node: Node) -> String:

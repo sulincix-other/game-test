@@ -12,6 +12,14 @@ extends Node
 ## [member render_enabled] disabled) [method get_texture] returns null without
 ## creating viewports or logging, and tiles fall back to their 2D icon.
 ##
+## Rendered sprites are one-time artefacts: besides the per-instance cache they
+## are published to a process-wide in-memory 2D sprite cache shared by every
+## cache instance (HUD, menus, inspect overlay, later matches) and written to a
+## versioned disk cache under [constant SPRITE_CACHE_ROOT] so a later session
+## loads them as plain 2D [ImageTexture]s without building a 3D model or
+## SubViewport again. [method clear] only drops the per-instance cache and
+## cancels pending captures; the shared memory/disk sprites survive by design.
+##
 ## [signal thumbnail_ready] fires once per captured building so the menu can
 ## swap the fallback icon for the cached thumbnail without rebuilding tiles.
 
@@ -33,6 +41,15 @@ const AMBIENT_ENERGY: float = 0.55
 const KEY_LIGHT_COLOR := Color(1.0, 0.95, 0.86)
 const FILL_LIGHT_COLOR := Color(0.72, 0.82, 1.0)
 const RIM_LIGHT_COLOR := Color(1.0, 0.90, 0.72)
+## Bump when capture framing/lighting/cropping changes so stale user:// sprites
+## are ignored (the fingerprint directory changes).
+const SPRITE_CACHE_VERSION: int = 1
+const SPRITE_CACHE_ROOT: String = "user://hud_icon_sprites/"
+const MAX_SAFE_KEY_CHARS: int = 64
+
+## Process-wide 2D sprite cache shared by all cache instances. Keys are
+## "tag|icon_key" so building (128 px) and icon (160 px) captures never mix.
+static var _shared_sprites: Dictionary = {}
 
 ## When false, [method is_available] reports false even on a rendered client.
 var render_enabled: bool = true
@@ -60,28 +77,31 @@ func is_available() -> bool:
 
 ## Returns the cached thumbnail for [param building_id], or null while the
 ## capture is still pending, failed, or rendering is unavailable. The first
-## call on an available renderer queues a deferred capture.
+## call on an available renderer queues a deferred capture. Lookup order is
+## per-instance cache, shipped pre-rendered PNG, shared in-memory sprite cache,
+## then the versioned user:// sprite cache; only a full miss queues a capture.
 func get_texture(building_id: StringName, definition: Variant = null) -> Texture2D:
 	if building_id == &"":
 		return null
 	if _cache.has(building_id):
 		return _cache[building_id] as Texture2D
-	var prerendered: Texture2D = _prerendered_texture(building_id, definition)
-	if prerendered != null:
-		_cache[building_id] = prerendered
-		return prerendered
+	var cached: Texture2D = _lookup_sprite(building_id, definition)
+	if cached != null:
+		_cache[building_id] = cached
+		return cached
 	_request(building_id, definition)
 	return null
 
 
 ## Queues a capture without waiting for a tile to ask for it (e.g. build page
-## buildings at match start). Pre-rendered disk textures are loaded immediately.
+## buildings at match start). Pre-rendered, shared and disk-cached 2D textures
+## are loaded immediately without touching 3D.
 func preload_building(building_id: StringName, definition: Variant = null) -> void:
 	if building_id == &"" or _cache.has(building_id):
 		return
-	var prerendered: Texture2D = _prerendered_texture(building_id, definition)
-	if prerendered != null:
-		_cache[building_id] = prerendered
+	var cached: Texture2D = _lookup_sprite(building_id, definition)
+	if cached != null:
+		_cache[building_id] = cached
 		return
 	_request(building_id, definition)
 
@@ -92,7 +112,10 @@ func _prerendered_texture(_building_id: StringName, _definition: Variant = null)
 	return null
 
 
-## Drops every cached texture and cancels pending captures.
+## Drops every per-instance cached texture and cancels pending captures. The
+## process-wide shared sprite cache and the user:// sprite cache are
+## intentionally kept so reopening a menu/HUD or starting a new match never
+## re-renders a 3D tile again. Use [method clear_shared_sprites] in tests.
 func clear() -> void:
 	_generation += 1
 	_queue.clear()
@@ -100,6 +123,136 @@ func clear() -> void:
 	_failed.clear()
 	_cache.clear()
 	_batch_running = false
+
+
+## Number of entries in the process-wide 2D sprite cache. Pass a tag
+## ("building" or "icon") to count one namespace, empty for all.
+static func get_shared_sprite_count(tag: StringName = &"") -> int:
+	if tag == &"":
+		return _shared_sprites.size()
+	var prefix: String = "%s|" % String(tag)
+	var count: int = 0
+	for key: Variant in _shared_sprites.keys():
+		if String(key).begins_with(prefix):
+			count += 1
+	return count
+
+
+## Clears the process-wide in-memory 2D sprite cache (optionally one tag
+## namespace). Does not delete user:// files; intended for tests/tools.
+static func clear_shared_sprites(tag: StringName = &"") -> void:
+	if tag == &"":
+		_shared_sprites.clear()
+		return
+	var prefix: String = "%s|" % String(tag)
+	for key: Variant in _shared_sprites.keys():
+		if String(key).begins_with(prefix):
+			_shared_sprites.erase(key)
+
+
+## Cache namespace for the shared memory/disk sprite caches (subclasses
+## override so differently sized renders never collide).
+func _sprite_cache_tag() -> StringName:
+	return &"building"
+
+
+## Rendering parameters that determine pixel output; any change should change
+## the fingerprint so stale user:// sprites are not reused.
+func _sprite_cache_params() -> String:
+	return "%s|%d|%.2f|%.2f|%.2f|%.3f|%d" % [
+		String(_sprite_cache_tag()), THUMBNAIL_SIZE, CAMERA_FOV_DEG,
+		VIEW_YAW_DEG, VIEW_PITCH_DEG, FRAME_FILL, CONTENT_MARGIN_PX,
+	]
+
+
+## Versioned fingerprint directory name (e.g. v1_ab12cd34) used to invalidate
+## stale user:// sprites when rendering parameters or [constant SPRITE_CACHE_VERSION] change.
+func get_sprite_cache_fingerprint() -> String:
+	return "v%d_%s" % [SPRITE_CACHE_VERSION, _sprite_cache_params().sha256_text().substr(0, 8)]
+
+
+## user:// directory holding runtime-rendered 2D sprites for this cache config.
+func get_sprite_cache_dir() -> String:
+	return "%s%s/" % [SPRITE_CACHE_ROOT, get_sprite_cache_fingerprint()]
+
+
+## Full user:// path of the disk-cached 2D sprite for [param building_id].
+func get_sprite_cache_path(building_id: StringName) -> String:
+	var text: String = String(building_id)
+	var digest: String = text.sha256_text().substr(0, 8)
+	var safe: String = _sanitize_key_text(text)
+	return "%s%s_%s_%s.png" % [get_sprite_cache_dir(), String(_sprite_cache_tag()), safe, digest]
+
+
+static func _sanitize_key_text(text: String) -> String:
+	var out: String = ""
+	for index: int in range(text.length()):
+		var code: int = text.unicode_at(index)
+		var allowed: bool = (code >= 97 and code <= 122) or (code >= 65 and code <= 90) or (code >= 48 and code <= 57) or code == 45 or code == 95
+		out += text[index] if allowed else "_"
+	return out.left(MAX_SAFE_KEY_CHARS)
+
+
+func _shared_sprite_key(building_id: StringName) -> String:
+	return "%s|%s" % [String(_sprite_cache_tag()), String(building_id)]
+
+
+func _lookup_sprite(building_id: StringName, definition: Variant) -> Texture2D:
+	if not is_available():
+		return null
+	var shared_key: String = _shared_sprite_key(building_id)
+	if _shared_sprites.has(shared_key):
+		var shared: Texture2D = _shared_sprites[shared_key] as Texture2D
+		if shared != null:
+			return shared
+		_shared_sprites.erase(shared_key)
+	var prerendered: Texture2D = _prerendered_texture(building_id, definition)
+	if prerendered != null:
+		_shared_sprites[shared_key] = prerendered
+		return prerendered
+	var disk_sprite: Texture2D = _load_disk_sprite(building_id)
+	if disk_sprite != null:
+		_shared_sprites[shared_key] = disk_sprite
+		return disk_sprite
+	return null
+
+
+func _load_disk_sprite(building_id: StringName) -> Texture2D:
+	var path: String = get_sprite_cache_path(building_id)
+	if not FileAccess.file_exists(path):
+		return null
+	var bytes: PackedByteArray = FileAccess.get_file_as_bytes(path)
+	if bytes.is_empty():
+		return null
+	var image := Image.new()
+	if image.load_png_from_buffer(bytes) != OK or image.is_empty():
+		return null
+	if image.get_format() != Image.FORMAT_RGBA8:
+		image.convert(Image.FORMAT_RGBA8)
+	if image.get_width() <= 0 or image.get_width() != image.get_height():
+		return null
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+
+
+func _write_disk_sprite(building_id: StringName, image: Image) -> void:
+	if image == null or image.is_empty():
+		return
+	var dir_abs: String = ProjectSettings.globalize_path(get_sprite_cache_dir())
+	if DirAccess.make_dir_recursive_absolute(dir_abs) != OK and not DirAccess.dir_exists_absolute(dir_abs):
+		return
+	var save_image: Image = image
+	if save_image.get_format() != Image.FORMAT_RGBA8:
+		save_image = save_image.duplicate() as Image
+		save_image.convert(Image.FORMAT_RGBA8)
+	save_image.save_png(ProjectSettings.globalize_path(get_sprite_cache_path(building_id)))
+
+
+func _publish_sprite(building_id: StringName, texture: Texture2D, image: Image) -> void:
+	if texture == null:
+		return
+	_shared_sprites[_shared_sprite_key(building_id)] = texture
+	_write_disk_sprite(building_id, image)
 
 
 ## True once [param building_id] has a cached texture.
@@ -232,8 +385,8 @@ static func aabb_corners(box: AABB) -> Array[Vector3]:
 
 
 ## Converts a captured viewport image into a cropped, transparent, square
-## [ImageTexture] with mipmaps; null when the frame is blank.
-static func texture_from_render(image: Image) -> Texture2D:
+## RGBA8 [Image] (without mipmaps); null when the frame is blank.
+static func cropped_image_from_render(image: Image) -> Image:
 	if image == null or image.is_empty():
 		return null
 	if image.get_format() != Image.FORMAT_RGBA8:
@@ -247,18 +400,37 @@ static func texture_from_render(image: Image) -> Texture2D:
 	canvas.fill(Color(0.0, 0.0, 0.0, 0.0))
 	var region: Image = image.get_region(used)
 	canvas.blit_rect(region, Rect2i(Vector2i.ZERO, region.get_size()), layout["dst_position"] as Vector2i)
+	return canvas
+
+
+## Converts a captured viewport image into a cropped, transparent, square
+## [ImageTexture] with mipmaps; null when the frame is blank.
+static func texture_from_render(image: Image) -> Texture2D:
+	var canvas: Image = cropped_image_from_render(image)
+	if canvas == null:
+		return null
 	canvas.generate_mipmaps()
 	return ImageTexture.create_from_image(canvas)
 
 
-## Reads a viewport render target and converts it to a cacheable texture.
-func capture_viewport_texture(viewport: SubViewport) -> Texture2D:
+## Reads a viewport render target and returns the cropped square sprite image
+## (single source for both the GPU texture and the disk PNG).
+func capture_viewport_image(viewport: SubViewport) -> Image:
 	if viewport == null:
 		return null
 	var viewport_texture: ViewportTexture = viewport.get_texture()
 	if viewport_texture == null:
 		return null
-	return texture_from_render(viewport_texture.get_image())
+	return cropped_image_from_render(viewport_texture.get_image())
+
+
+## Reads a viewport render target and converts it to a cacheable texture.
+func capture_viewport_texture(viewport: SubViewport) -> Texture2D:
+	var canvas: Image = capture_viewport_image(viewport)
+	if canvas == null:
+		return null
+	canvas.generate_mipmaps()
+	return ImageTexture.create_from_image(canvas)
 
 
 ## Resolves a request into a capture spec dictionary; empty when the id has no
@@ -354,12 +526,21 @@ func _render_batch(batch: Array[StringName]) -> void:
 		var viewport: SubViewport = viewports[id] as SubViewport
 		if viewport == null or not is_instance_valid(viewport):
 			continue
-		var texture: Texture2D = capture_viewport_texture(viewport)
+		var canvas: Image = capture_viewport_image(viewport)
 		_free_viewport(viewport)
 		# Only store results for batches that are still wanted: clear() drops
 		# `_pending`, so a capture finishing after clear() is discarded.
-		if texture != null and _pending.has(id) and not _cache.has(id):
-			_cache[id] = texture
+		if canvas == null or not _pending.has(id) or _cache.has(id):
+			continue
+		# Persist the clean (non-mipmapped) square PNG once, then build the
+		# mipmapped 2D texture and share it process-wide.
+		_write_disk_sprite(id, canvas)
+		canvas.generate_mipmaps()
+		var texture: Texture2D = ImageTexture.create_from_image(canvas)
+		if texture == null:
+			continue
+		_cache[id] = texture
+		_shared_sprites[_shared_sprite_key(id)] = texture
 
 
 func _create_viewport(spec: Dictionary) -> SubViewport:

@@ -325,6 +325,15 @@ func _push_overlapping_units_out(blockers: Array[BuildingEntity]) -> void:
 	for unit: SkirmishUnitEntity in _world._unit_entities:
 		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
 			continue
+		var unit_pos: Vector3 = unit.global_position
+		var point := Vector2(unit_pos.x, unit_pos.z)
+		var near_blocker: bool = false
+		for bound_index: int in range(obb_bounds.size()):
+			if (obb_bounds[bound_index] as Rect2).has_point(point):
+				near_blocker = true
+				break
+		if not near_blocker:
+			continue
 		if _push_unit_out_of_solid_buildings(unit, blockers, obbs, obb_bounds):
 			_world.snap_unit_to_ground(unit)
 

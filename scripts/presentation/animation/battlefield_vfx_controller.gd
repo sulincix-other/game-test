@@ -17,6 +17,7 @@ extends Node
 signal effect_spawned(kind: StringName)
 
 const MAX_ACTIVE_EFFECTS: int = VfxConstants.MAX_ACTIVE_EFFECTS
+const RECONCILE_INTERVAL: float = 0.5
 const PARTICLE_SHADER_PATH: String = VfxConstants.PARTICLE_SHADER_PATH
 const KIND_PROJECTILE: StringName = VfxConstants.KIND_PROJECTILE
 const KIND_TOWER_SHOT: StringName = VfxConstants.KIND_TOWER_SHOT
@@ -69,6 +70,7 @@ var _reconcile_seen: Dictionary = {}
 var _reconcile_removed: Array[int] = []
 var _tower_scratch: Array[VfxRecords.TowerInfo] = []
 var _effect_scratch: Array[VfxRecords.EffectRecord] = []
+var _reconcile_elapsed: float = 0.0
 
 
 func _init() -> void:
@@ -133,6 +135,7 @@ func configure(world: Node3D) -> void:
 	_world = world
 	_connect_world_signal(&"entity_spawned", _on_entity_spawned)
 	_connect_world_signal(&"entity_removed", _on_entity_removed)
+	_reconcile_elapsed = 0.0
 	_refresh_from_world()
 
 
@@ -202,7 +205,10 @@ func advance(delta: float) -> void:
 	var step: float = maxf(delta, 0.0)
 	if step <= 0.0:
 		return
-	_reconcile_world()
+	_reconcile_elapsed += step
+	if _reconcile_elapsed >= RECONCILE_INTERVAL:
+		_reconcile_elapsed = 0.0
+		_reconcile_world()
 	if is_instance_valid(_world):
 		_tick_tracked(step)
 	_tick_effects(step)

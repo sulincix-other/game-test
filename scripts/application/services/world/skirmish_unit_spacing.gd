@@ -23,6 +23,14 @@ var _cell_keys: PackedInt64Array = PackedInt64Array()
 var _grid: Dictionary = {}
 var _grid_touched: Array[int] = []
 var _dirty_indices: Array[int] = []
+## unit entity_id -> cached body radius (definition/hero state is immutable per match).
+var _body_radius_cache: Dictionary = {}
+## Cached bounds clamp range for the current spacing domain.
+var _clamp_active: bool = false
+var _clamp_min_x: float = 0.0
+var _clamp_max_x: float = 0.0
+var _clamp_min_z: float = 0.0
+var _clamp_max_z: float = 0.0
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -36,6 +44,7 @@ func reset() -> void:
 	_dirty_indices.clear()
 	_land_units.clear()
 	_naval_units.clear()
+	_body_radius_cache.clear()
 
 
 ## Splits living units by movement domain and resolves each domain in order.
@@ -45,10 +54,13 @@ func resolve_unit_spacing(units: Array[SkirmishUnitEntity]) -> void:
 	_land_units.clear()
 	_naval_units.clear()
 	var conversion_service: ConversionService = _world._conversion_service
+	var has_channels: bool = (
+		conversion_service != null and not conversion_service._channels.is_empty()
+	)
 	for unit: SkirmishUnitEntity in units:
 		if unit == null or not is_instance_valid(unit) or not unit.is_alive():
 			continue
-		if conversion_service != null and conversion_service.is_channeling(unit.entity_id):
+		if has_channels and conversion_service.is_channeling(unit.entity_id):
 			continue
 		if unit.is_naval():
 			_naval_units.append(unit)
@@ -75,22 +87,39 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 	var grid: Dictionary = _grid
 	var touched: Array[int] = _grid_touched
 	touched.clear()
+	var bounds: Rect2 = _world.get_bounds()
+	_clamp_active = bounds.size.x > 0.0 and bounds.size.y > 0.0
+	if _clamp_active:
+		var inset: float = clampf(
+			SkirmishWorld.MOVE_BOUNDS_INSET, 0.0, minf(bounds.size.x, bounds.size.y) * 0.45
+		)
+		_clamp_min_x = bounds.position.x + inset
+		_clamp_max_x = bounds.end.x - inset
+		_clamp_min_z = bounds.position.y + inset
+		_clamp_max_z = bounds.end.y - inset
 	var cell_size: float = (
 		UnitSpacingRules.LAND_GRID_CELL_SIZE if domain != &"naval"
 		else UnitSpacingRules.NAVAL_GRID_CELL_SIZE
 	)
 	var ids_ascending: bool = true
 	var previous_id: int = -2147483648
+	var radius_cache: Dictionary = _body_radius_cache
 	for index: int in range(count):
 		var unit: SkirmishUnitEntity = list[index]
 		var position: Vector3 = unit.global_position
 		var packed_position := Vector2(position.x, position.z)
 		positions[index] = packed_position
-		radii[index] = UnitSpacingRules.body_radius(
-			unit.definition, unit.has_meta(&"is_hero")
-		)
-		deltas[index] = Vector2.ZERO
 		var unit_id: int = unit.entity_id
+		var cached_radius: Variant = radius_cache.get(unit_id)
+		if cached_radius == null:
+			var computed_radius: float = UnitSpacingRules.body_radius(
+				unit.definition, unit.has_meta(&"is_hero")
+			)
+			radius_cache[unit_id] = computed_radius
+			radii[index] = computed_radius
+		else:
+			radii[index] = float(cached_radius)
+		deltas[index] = Vector2.ZERO
 		ids[index] = unit_id
 		if unit_id < previous_id:
 			ids_ascending = false
@@ -103,20 +132,22 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 		)
 		cell_keys[index] = key
 		var bucket_variant: Variant = grid.get(key)
-		var bucket: Array
+		var bucket: Array[int]
 		if bucket_variant is Array:
-			bucket = bucket_variant as Array
+			bucket = bucket_variant as Array[int]
 		else:
-			bucket = []
+			bucket = [] as Array[int]
 			grid[key] = bucket
 		if bucket.is_empty():
 			touched.append(key)
 		bucket.append(index)
+	var gap: float = UnitSpacingRules.SEPARATION_GAP
 	for index: int in range(count):
 		var unit_id: int = ids[index]
 		var packed_position: Vector2 = positions[index]
 		var radius: float = radii[index]
 		var base_key: int = cell_keys[index]
+		var delta_accum: Vector2 = deltas[index]
 		for dz: int in range(-1, 2):
 			var row_key: int = base_key + dz
 			for dx: int in range(-1, 2):
@@ -125,9 +156,8 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 				)
 				if not (other_bucket_variant is Array):
 					continue
-				var other_bucket: Array = other_bucket_variant as Array
-				for raw_index: Variant in other_bucket:
-					var other_index: int = int(raw_index)
+				var other_bucket: Array[int] = other_bucket_variant as Array[int]
+				for other_index: int in other_bucket:
 					var other_id: int = ids[other_index]
 					if other_id <= unit_id:
 						continue
@@ -135,9 +165,7 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 					var delta_x: float = other_position.x - packed_position.x
 					var delta_z: float = other_position.y - packed_position.y
 					var distance_sq: float = delta_x * delta_x + delta_z * delta_z
-					var min_dist: float = (
-						radius + radii[other_index] + UnitSpacingRules.SEPARATION_GAP
-					)
+					var min_dist: float = radius + radii[other_index] + gap
 					if distance_sq >= min_dist * min_dist:
 						continue
 					var distance: float = sqrt(distance_sq)
@@ -149,8 +177,9 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 						direction = Vector2(delta_x / distance, delta_z / distance)
 					var overlap: float = min_dist - distance
 					var push: Vector2 = direction * (overlap * 0.5)
-					deltas[index] = deltas[index] - push
+					delta_accum = delta_accum - push
 					deltas[other_index] = deltas[other_index] + push
+		deltas[index] = delta_accum
 	var dirty_indices: Array[int] = _dirty_indices
 	dirty_indices.clear()
 	for index: int in range(count):
@@ -173,7 +202,7 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 				continue
 			_apply_spacing_push(unit, deltas[index], domain)
 	for key: int in touched:
-		(grid[key] as Array).clear()
+		(grid[key] as Array[int]).clear()
 	touched.clear()
 
 
@@ -188,12 +217,15 @@ func _apply_spacing_push(unit: SkirmishUnitEntity, delta: Vector2, domain: Strin
 			raw = base + Vector2(delta.x, 0.0)
 		else:
 			raw = base + Vector2(0.0, delta.y)
-		var candidate: Vector2 = _world._clamp_xz_to_bounds(
-			raw, SkirmishWorld.MOVE_BOUNDS_INSET
-		)
+		var candidate: Vector2 = raw
+		if _clamp_active:
+			candidate = Vector2(
+				clampf(raw.x, _clamp_min_x, _clamp_max_x),
+				clampf(raw.y, _clamp_min_z, _clamp_max_z)
+			)
 		if candidate.distance_squared_to(base) <= 0.0000001:
 			continue
-		if _world.is_position_blocked_for_unit(
+		if _world._navigation.is_position_blocked_for_unit(
 			candidate.x, candidate.y, SkirmishWorld.UNIT_BODY_RADIUS, domain
 		):
 			continue

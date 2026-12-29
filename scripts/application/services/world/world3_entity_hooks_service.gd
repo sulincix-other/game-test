@@ -10,21 +10,80 @@ func configure(world: SkirmishWorld) -> void:
 	_world = world
 
 
+var _boar_unit_grid: Dictionary = {}
+var _boar_unit_grid_cells: Array[int] = []
+var _boar_index_scratch: Array[int] = []
+var _boar_subset_scratch: Array = []
+
+
+func _build_boar_unit_grid(units: Array[SkirmishUnitEntity]) -> void:
+	for raw_key: Variant in _boar_unit_grid_cells:
+		(_boar_unit_grid[raw_key] as Array[int]).clear()
+	_boar_unit_grid_cells.clear()
+	_boar_unit_grid.clear()
+	for index: int in range(units.size()):
+		var unit: SkirmishUnitEntity = units[index]
+		var pos: Vector3 = unit.global_position
+		var cell_x: int = floori(pos.x / 4.0)
+		var cell_z: int = floori(pos.z / 4.0)
+		var key: int = (cell_x & 0xffff) | ((cell_z & 0xffff) << 16)
+		var bucket_variant: Variant = _boar_unit_grid.get(key)
+		var bucket: Array[int]
+		if bucket_variant is Array:
+			bucket = bucket_variant as Array[int]
+		else:
+			bucket = [] as Array[int]
+			_boar_unit_grid[key] = bucket
+		if bucket.is_empty():
+			_boar_unit_grid_cells.append(key)
+		bucket.append(index)
+
+
+## Returns a superset of the units within the calm-boar melee prefilter reach
+## in original unit order (behavior re-filters with its exact predicate).
+func _boar_prefilter_candidates(
+	units: Array[SkirmishUnitEntity], boar_position: Vector3, reach: float
+) -> Array:
+	_boar_index_scratch.clear()
+	var min_cell_x: int = floori((boar_position.x - reach) / 4.0)
+	var max_cell_x: int = floori((boar_position.x + reach) / 4.0)
+	var min_cell_z: int = floori((boar_position.z - reach) / 4.0)
+	var max_cell_z: int = floori((boar_position.z + reach) / 4.0)
+	for cell_z: int in range(min_cell_z, max_cell_z + 1):
+		var row_key: int = (cell_z & 0xffff) << 16
+		for cell_x: int in range(min_cell_x, max_cell_x + 1):
+			var bucket_variant: Variant = _boar_unit_grid.get(row_key | (cell_x & 0xffff))
+			if bucket_variant is Array:
+				for unit_index: int in (bucket_variant as Array[int]):
+					_boar_index_scratch.append(unit_index)
+	_boar_index_scratch.sort()
+	var subset: Array = _boar_subset_scratch
+	subset.clear()
+	for unit_index: int in _boar_index_scratch:
+		subset.append(units[unit_index])
+	return subset
+
+
 func _tick_resource_nodes(delta: float) -> void:
-	var nodes: Array[ResourceNodeEntity] = _world._tick_node_buffer
 	var animal_nodes: Array[ResourceNodeEntity] = _world._tick_animal_node_buffer
 	var sheep_nodes: Array[ResourceNodeEntity] = _world._tick_sheep_node_buffer
-	nodes.clear()
 	animal_nodes.clear()
 	sheep_nodes.clear()
+	var any_node: bool = false
+	var has_calm_boar: bool = false
 	for resource_entity: ResourceNodeEntity in _world._resource_node_entities:
-		nodes.append(resource_entity)
+		any_node = true
 		var kind: StringName = resource_entity.resource_kind
-		if kind == &"sheep" or kind == &"deer" or kind == &"boar":
+		if kind == &"sheep":
 			animal_nodes.append(resource_entity)
-			if kind == &"sheep":
-				sheep_nodes.append(resource_entity)
-	if nodes.is_empty():
+			sheep_nodes.append(resource_entity)
+		elif kind == &"deer":
+			animal_nodes.append(resource_entity)
+		elif kind == &"boar":
+			animal_nodes.append(resource_entity)
+			if not resource_entity.is_boar_enraged():
+				has_calm_boar = true
+	if not any_node:
 		return
 	var units: Array[SkirmishUnitEntity] = _world._tick_resource_unit_buffer
 	units.clear()
@@ -36,42 +95,40 @@ func _tick_resource_nodes(delta: float) -> void:
 		_world._rebuild_resource_map_context()
 		map_context = _world._resource_map_context
 	_world._startle_deer_herds(animal_nodes, units)
-	for node: ResourceNodeEntity in nodes:
+	var boar_reach: float = AnimalBehaviorBridge.boar_prefilter_reach(delta) if has_calm_boar else 0.0
+	if has_calm_boar:
+		_build_boar_unit_grid(units)
+	for node: ResourceNodeEntity in _world._resource_node_entities:
 		if not is_instance_valid(node):
 			continue
 		var kind: StringName = node.resource_kind
 		if kind == &"sapling":
 			if node.advance_sapling_growth(delta):
 				_mature_sapling_node(node)
-			continue
-		if kind == &"sheep" or kind == &"deer" or kind == &"boar" or kind == &"berry" or kind == &"tree":
-			var stage: StringName = node.get_stage()
-			# Static trees/wood/stone/gold/fish and intact berries have no
-			# per-tick behavior; only animals and regrowing berries do.
-			if kind == &"sheep" or kind == &"deer" or kind == &"boar":
-				# The world's herd pass above already performed the per-tick
-				# deer proximity scan; skip the duplicate per-deer unit scan.
-				node.advance_behavior(delta, units, map_context, kind == &"deer")
-			elif kind == &"berry" and stage == ResourceNodeEntity.STAGE_REGROWING:
+		elif kind == &"sheep" or kind == &"deer":
+			# The world's herd pass above already performed the per-tick deer
+			# proximity scan; skip the duplicate per-deer unit scan.
+			node.advance_behavior(delta, units, map_context, kind == &"deer")
+			handle_game_killed(node, false, 0)
+		elif kind == &"boar":
+			var boar_units: Array = units
+			if not node.is_boar_enraged():
+				boar_units = _boar_prefilter_candidates(units, node.global_position, boar_reach)
+			node.advance_behavior(delta, boar_units, map_context, false)
+			handle_game_killed(node, false, 0)
+		elif kind == &"berry":
+			if node.get_stage() == ResourceNodeEntity.STAGE_REGROWING:
 				node.advance_behavior(delta, units, map_context)
-			if kind == &"tree" and stage == ResourceNodeEntity.STAGE_FELLED:
-				handle_tree_felled(node)
-				continue
-			if kind == &"sheep" or kind == &"deer" or kind == &"boar":
-				handle_game_killed(node, false, 0)
-			if kind == &"berry" and node.consume_regrow_event():
+			if node.consume_regrow_event():
 				_on_berry_bush_regrown(node)
+		elif kind == &"tree":
+			if node.get_stage() == ResourceNodeEntity.STAGE_FELLED:
+				handle_tree_felled(node)
 	_world._tick_livestock(delta, sheep_nodes, units)
 
 
 func _is_resource_position_dry(x: float, z: float) -> bool:
-	if _world.is_water_position(x, z, 0.05):
-		return false
-	if _world._is_mountain_blocked(x, z, 0.0):
-		return false
-	if _world.is_position_blocked_by_wall(x, z, 0.3):
-		return false
-	return not _world.is_position_blocked_by_building(x, z, 0.3)
+	return _world._navigation.is_position_dry_for_resource(x, z)
 
 
 func _mature_sapling_node(node: ResourceNodeEntity) -> void:

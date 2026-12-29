@@ -45,6 +45,40 @@ var _route_obstacle_flat_version: int = -1
 var _natural_obstacle_grid: Dictionary = {}
 ## node entity_id -> Vector2i cell it is currently registered in.
 var _natural_obstacle_cells: Dictionary = {}
+## Exact versioned flat obstacle data per cell: Vector2i -> PackedFloat32Array of
+## (x, z, radius) triples. Rebuilt lazily when the blocker version changes so
+## per-step blocker queries skip entity lookups and node method calls.
+var _obstacle_cell_flat: Dictionary = {}
+var _obstacle_cell_flat_version: int = -1
+## Coarse presence bitmap over obstacle-grid cells (4 m) for fast empty-region
+## rejection before cell bucket lookups.
+var _obstacle_present_origin_cx: int = 0
+var _obstacle_present_origin_cz: int = 0
+var _obstacle_present_cols: int = 0
+var _obstacle_present_rows: int = 0
+var _obstacle_present: PackedByteArray = PackedByteArray()
+
+## Static terrain classification cache over 2 m cells: 0 unknown, 1 free,
+## 2 blocked (water bit), 3 boundary/exact. High bits hold the mountain free
+## classification for radius <= TERRAIN_MAX_QUERY_RADIUS. Classification uses
+## conservative signed-distance slack so fallback keeps exact TerrainShape
+## results at every boundary point.
+const TERRAIN_CLASS_CELL_SIZE: float = 2.0
+const TERRAIN_CLASS_SLACK_SCALE: float = 1.25
+const TERRAIN_CLASS_MAX_RADIUS: float = 2.5
+const TERRAIN_WATER_FREE: int = 1
+const TERRAIN_WATER_BLOCKED: int = 2
+const TERRAIN_WATER_EXACT: int = 3
+const TERRAIN_MOUNTAIN_FREE: int = 1
+const TERRAIN_MOUNTAIN_EXACT: int = 3
+var _terrain_class_cells: PackedByteArray = PackedByteArray()
+var _terrain_class_origin: Vector2 = Vector2.ZERO
+var _terrain_class_cols: int = 0
+var _terrain_class_rows: int = 0
+var _terrain_class_definition: MapDefinition = null
+var _terrain_last_cell_x: int = -1
+var _terrain_last_cell_z: int = -1
+var _terrain_last_state: int = 0
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -66,6 +100,16 @@ func reset_for_configure() -> void:
 	_default_naval_route_version = -1
 	_route_obstacle_flat_version = -1
 	_wall_blocker_cache_version = -1
+	_obstacle_cell_flat.clear()
+	_obstacle_cell_flat_version = -1
+	_obstacle_present = PackedByteArray()
+	_obstacle_present_cols = 0
+	_obstacle_present_rows = 0
+	_terrain_class_cells = PackedByteArray()
+	_terrain_class_definition = null
+	_terrain_last_cell_x = -1
+	_terrain_last_cell_z = -1
+	_terrain_last_state = 0
 
 
 func blocker_version() -> int:
@@ -84,7 +128,93 @@ func find_unit_route(
 	domain: StringName = &"land"
 ) -> Dictionary:
 	var planner: RoutePlanner = _get_route_planner(radius, domain)
+	if is_equal_approx(maxf(radius, 0.0), SkirmishWorld.UNIT_BODY_RADIUS):
+		var block_mask: RouteBlockMask = null
+		if domain == &"land":
+			block_mask = _default_land_route_mask
+		elif domain == &"naval":
+			block_mask = _default_naval_route_mask
+		if block_mask != null and _fast_clear_route(planner, block_mask, from, to):
+			return {
+				"ok": true, "no_path": false, "adjusted": false,
+				"target": Vector3(to.x, 0.0, to.y),
+				"waypoints": [] as Array[Vector3],
+			}
 	return planner.find_path(from, to)
+
+
+## Exact positive certificate for RoutePlanner.find_path's straight-line clear
+## fast path: walks the RouteBlockMask cells crossed by the segment with a DDA
+## and returns true only when every crossed cell has zero blocker flags (in
+## which case every sampled line_clear point is guaranteed unblocked) and the
+## endpoint/safe-rect/start-cell preconditions hold. Any cell with potential
+## blockers falls back to the authoritative RoutePlanner path search.
+func _fast_clear_route(
+	planner: RoutePlanner, block_mask: RouteBlockMask, from: Vector2, to: Vector2
+) -> bool:
+	var safe_rect: Rect2 = planner._safe_rect
+	if safe_rect.size.x <= 0.0 or not safe_rect.has_point(from) or not safe_rect.has_point(to):
+		return false
+	if not planner.is_cell_passable(planner.world_to_cell(from)):
+		return false
+	var cols: int = block_mask._cols
+	var rows: int = block_mask._rows
+	var origin_x: float = block_mask._origin.x
+	var origin_y: float = block_mask._origin.y
+	var inv_cell: float = block_mask._inv_cell_size
+	var cx: int = floori((from.x - origin_x) * inv_cell)
+	var cz: int = floori((from.y - origin_y) * inv_cell)
+	var end_x: int = floori((to.x - origin_x) * inv_cell)
+	var end_z: int = floori((to.y - origin_y) * inv_cell)
+	if cx < 0 or cz < 0 or cx >= cols or cz >= rows:
+		return false
+	if end_x < 0 or end_z < 0 or end_x >= cols or end_z >= rows:
+		return false
+	var active: PackedByteArray = block_mask._active
+	if active[cz * cols + cx] != 0 or active[end_z * cols + end_x] != 0:
+		return false
+	if cx == end_x and cz == end_z:
+		return true
+	var dx: float = to.x - from.x
+	var dz: float = to.y - from.y
+	var step_x: int = 0 if dx == 0.0 else (1 if dx > 0.0 else -1)
+	var step_z: int = 0 if dz == 0.0 else (1 if dz > 0.0 else -1)
+	# Grid boundary spacing in world units derived from the mask's own inverse
+	# cell-size so DDA crossings line up with floori((x-origin)*inv_cell).
+	var cell_step: float = 1.0 / inv_cell
+	var t_delta_x: float = INF if step_x == 0 else absf(cell_step / dx)
+	var t_delta_z: float = INF if step_z == 0 else absf(cell_step / dz)
+	var next_x: float = origin_x + float(cx + (1 if step_x > 0 else 0)) * cell_step
+	var next_z: float = origin_y + float(cz + (1 if step_z > 0 else 0)) * cell_step
+	var t_max_x: float = INF if step_x == 0 else (next_x - from.x) / dx
+	var t_max_z: float = INF if step_z == 0 else (next_z - from.y) / dz
+	var guard: int = 0
+	while (cx != end_x or cz != end_z) and guard < 4096:
+		guard += 1
+		if t_max_x < t_max_z:
+			cx += step_x
+			t_max_x += t_delta_x
+		elif t_max_z < t_max_x:
+			cz += step_z
+			t_max_z += t_delta_z
+		else:
+			var next_cx: int = cx + step_x
+			var next_cz: int = cz + step_z
+			if next_cx >= 0 and next_cx < cols and cz >= 0 and cz < rows:
+				if active[cz * cols + next_cx] != 0:
+					return false
+			if cx >= 0 and cx < cols and next_cz >= 0 and next_cz < rows:
+				if active[next_cz * cols + cx] != 0:
+					return false
+			cx = next_cx
+			cz = next_cz
+			t_max_x += t_delta_x
+			t_max_z += t_delta_z
+		if cx < 0 or cz < 0 or cx >= cols or cz >= rows:
+			return false
+		if active[cz * cols + cx] != 0:
+			return false
+	return cx == end_x and cz == end_z
 
 
 ## Legacy dry-land route helper (worker service + carry orders): returns the
@@ -416,10 +546,11 @@ func is_position_blocked_for_unit(
 	x: float, z: float, radius: float = SkirmishWorld.UNIT_BODY_RADIUS,
 	domain: StringName = &"land"
 ) -> bool:
-	ensure_building_blocker_caches()
+	if _wall_blocker_cache_version != _route_blocker_version:
+		_rebuild_wall_blocker_cache()
 	if _blocked_by_obb_flat(_all_blocker_obbs, x, z, radius):
 		return true
-	var definition: MapDefinition = _world.get_map_definition()
+	var definition: MapDefinition = _world._cached_map_definition
 	if domain == &"naval":
 		if definition == null:
 			return true
@@ -430,9 +561,190 @@ func is_position_blocked_for_unit(
 		return true
 	if definition == null:
 		return false
-	if TerrainShape.is_water(definition, x, z, -0.25):
+	var terrain_state: int = _classify_terrain_cell(definition, x, z, radius)
+	var water_class: int = terrain_state & 3
+	if water_class == TERRAIN_WATER_FREE:
+		pass
+	elif water_class == TERRAIN_WATER_BLOCKED:
 		return true
+	elif TerrainShape.is_water(definition, x, z, -0.25):
+		return true
+	var mountain_class: int = (terrain_state >> 2) & 3
+	if mountain_class == TERRAIN_MOUNTAIN_FREE:
+		return false
 	return TerrainShape.is_terrain_blocked(definition, x, z, -maxf(radius, 0.0))
+
+
+## Lazily classifies the 2 m cell containing [param x], [param z] for static
+## water/mountain queries using exact signed distances plus a conservative
+## Lipschitz slack. Cells near a boundary return EXACT so the caller runs the
+## authoritative TerrainShape predicate, preserving bit-exact behavior.
+func _classify_terrain_cell(
+	definition: MapDefinition, x: float, z: float, radius: float
+) -> int:
+	if _terrain_class_definition != definition:
+		_build_terrain_class_grid(definition)
+	if _terrain_class_cols <= 0 or _terrain_class_rows <= 0:
+		return TERRAIN_WATER_EXACT | (TERRAIN_MOUNTAIN_EXACT << 2)
+	var local_x: float = (x - _terrain_class_origin.x) / TERRAIN_CLASS_CELL_SIZE
+	var local_z: float = (z - _terrain_class_origin.y) / TERRAIN_CLASS_CELL_SIZE
+	if local_x < 0.0 or local_z < 0.0:
+		return TERRAIN_WATER_EXACT | (TERRAIN_MOUNTAIN_EXACT << 2)
+	var cell_x: int = int(local_x)
+	var cell_z: int = int(local_z)
+	if cell_x >= _terrain_class_cols or cell_z >= _terrain_class_rows:
+		return TERRAIN_WATER_EXACT | (TERRAIN_MOUNTAIN_EXACT << 2)
+	if cell_x == _terrain_last_cell_x and cell_z == _terrain_last_cell_z:
+		return _terrain_last_state
+	var index: int = cell_x + cell_z * _terrain_class_cols
+	var state: int = _terrain_class_cells[index]
+	if state != 0:
+		_terrain_last_cell_x = cell_x
+		_terrain_last_cell_z = cell_z
+		_terrain_last_state = state
+		return state
+	var center_x: float = _terrain_class_origin.x + (float(cell_x) + 0.5) * TERRAIN_CLASS_CELL_SIZE
+	var center_z: float = _terrain_class_origin.y + (float(cell_z) + 0.5) * TERRAIN_CLASS_CELL_SIZE
+	var slack: float = (
+		TERRAIN_CLASS_CELL_SIZE * 0.70710678 * TERRAIN_CLASS_SLACK_SCALE + 0.05
+	)
+	var water_class: int = TERRAIN_WATER_EXACT
+	var water_distance: float = TerrainShape.water_distance(definition, center_x, center_z)
+	if definition.river_points.size() >= 2:
+		var river_distance: float = (
+			TerrainShape.river_distance(definition, center_x, center_z)
+			- definition.river_width * 0.5
+		)
+		water_distance = minf(water_distance, river_distance)
+	if water_distance - slack > 0.25:
+		water_class = TERRAIN_WATER_FREE
+	elif water_distance + slack <= 0.25 and not _cell_near_ford(definition, center_x, center_z, slack):
+		water_class = TERRAIN_WATER_BLOCKED
+	var mountain_class: int = TERRAIN_MOUNTAIN_EXACT
+	var mountain_distance: float = TerrainShape.mountain_core_distance(definition, center_x, center_z)
+	if mountain_distance - slack > TERRAIN_CLASS_MAX_RADIUS:
+		mountain_class = TERRAIN_MOUNTAIN_FREE
+	elif mountain_distance + slack <= maxf(radius, 0.0):
+		mountain_class = TERRAIN_MOUNTAIN_EXACT
+	state = water_class | (mountain_class << 2)
+	_terrain_class_cells[index] = state
+	_terrain_last_cell_x = cell_x
+	_terrain_last_cell_z = cell_z
+	_terrain_last_state = state
+	return state
+
+
+func _cell_near_ford(definition: MapDefinition, x: float, z: float, slack: float) -> bool:
+	if definition.ford_points.is_empty():
+		return false
+	var limit: float = definition.ford_radius + slack + 0.05
+	var limit_sq: float = limit * limit
+	for ford: Vector2 in definition.ford_points:
+		var dx: float = x - ford.x
+		var dz: float = z - ford.y
+		if dx * dx + dz * dz <= limit_sq:
+			return true
+	return false
+
+
+func _build_terrain_class_grid(definition: MapDefinition) -> void:
+	_terrain_class_definition = definition
+	_terrain_class_cells = PackedByteArray()
+	_terrain_class_cols = 0
+	_terrain_class_rows = 0
+	_terrain_last_cell_x = -1
+	_terrain_last_cell_z = -1
+	_terrain_last_state = 0
+	if definition == null:
+		return
+	var bounds: Rect2 = _world.get_bounds().grow(2.0)
+	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		return
+	_terrain_class_origin = bounds.position
+	_terrain_class_cols = int(ceil(bounds.size.x / TERRAIN_CLASS_CELL_SIZE))
+	_terrain_class_rows = int(ceil(bounds.size.y / TERRAIN_CLASS_CELL_SIZE))
+	var total: int = _terrain_class_cols * _terrain_class_rows
+	if total <= 0 or total > 262144:
+		_terrain_class_cols = 0
+		_terrain_class_rows = 0
+		return
+	_terrain_class_cells.resize(total)
+	_terrain_class_cells.fill(0)
+
+
+## Fast exact dry-land predicate for wildlife/gathering callbacks: not water
+## (margin 0.05), not mountain core (margin 0), not wall/building OBB (radius
+## 0.3). Falls back to TerrainShape near terrain boundaries.
+func is_position_dry_for_resource(x: float, z: float) -> bool:
+	if not is_finite(x) or not is_finite(z):
+		return false
+	if _wall_blocker_cache_version != _route_blocker_version:
+		_rebuild_wall_blocker_cache()
+	if _blocked_by_obb_flat(_all_blocker_obbs, x, z, 0.3):
+		return false
+	var definition: MapDefinition = _world._cached_map_definition
+	if definition == null:
+		return true
+	var state: int = _classify_terrain_cell(definition, x, z, 0.0)
+	var water_class: int = state & 3
+	if water_class != TERRAIN_WATER_FREE and TerrainShape.is_water(definition, x, z, 0.05):
+		return false
+	var mountain_class: int = (state >> 2) & 3
+	if mountain_class != TERRAIN_MOUNTAIN_FREE and TerrainShape.is_terrain_blocked(definition, x, z, 0.0):
+		return false
+	return true
+
+
+func _ensure_obstacle_cell_flat() -> void:
+	if _obstacle_cell_flat_version == _route_blocker_version:
+		return
+	_obstacle_cell_flat_version = _route_blocker_version
+	_obstacle_cell_flat.clear()
+	for raw_cell: Variant in _natural_obstacle_grid.keys():
+		var cell: Vector2i = raw_cell as Vector2i
+		var bucket: Array = _natural_obstacle_grid[raw_cell] as Array
+		var flat: PackedFloat32Array = PackedFloat32Array()
+		for raw_id: Variant in bucket:
+			var entity: Node3D = _world._entities.get(int(raw_id)) as Node3D
+			if entity == null or not is_instance_valid(entity) or not (entity is ResourceNodeEntity):
+				continue
+			var node: ResourceNodeEntity = entity as ResourceNodeEntity
+			if not node.blocks_land_movement():
+				continue
+			var obstacle_radius: float = node.get_blocking_radius()
+			if obstacle_radius <= 0.0:
+				continue
+			var node_pos: Vector3 = node.global_position
+			flat.append(node_pos.x)
+			flat.append(node_pos.z)
+			flat.append(obstacle_radius)
+		if not flat.is_empty():
+			_obstacle_cell_flat[(cell.x & 0xffff) | ((cell.y & 0xffff) << 16)] = flat
+	var bounds: Rect2 = _world.get_bounds()
+	if bounds.size.x > 0.0 and bounds.size.y > 0.0:
+		var cell_size: float = NaturalObstacleRules.GRID_CELL_SIZE
+		_obstacle_present_origin_cx = floori((bounds.position.x - 8.0) / cell_size)
+		_obstacle_present_origin_cz = floori((bounds.position.y - 8.0) / cell_size)
+		_obstacle_present_cols = int(ceil((bounds.size.x + 16.0) / cell_size)) + 1
+		_obstacle_present_rows = int(ceil((bounds.size.y + 16.0) / cell_size)) + 1
+		var total_cells: int = _obstacle_present_cols * _obstacle_present_rows
+		_obstacle_present.resize(total_cells)
+		_obstacle_present.fill(0)
+		for raw_key: Variant in _obstacle_cell_flat.keys():
+			var packed: int = int(raw_key)
+			var cell_x: int = (packed & 0xffff)
+			if cell_x >= 32768:
+				cell_x -= 65536
+			var cell_z: int = (packed >> 16) & 0xffff
+			if cell_z >= 32768:
+				cell_z -= 65536
+			var px: int = cell_x - _obstacle_present_origin_cx
+			var pz: int = cell_z - _obstacle_present_origin_cz
+			if px >= 0 and pz >= 0 and px < _obstacle_present_cols and pz < _obstacle_present_rows:
+				_obstacle_present[px + pz * _obstacle_present_cols] = 1
+	else:
+		_obstacle_present_cols = 0
+		_obstacle_present_rows = 0
 
 
 ## True when (x, z) falls inside a mountain core expanded by [param radius].
@@ -498,28 +810,53 @@ func is_position_blocked_by_natural_obstacle(
 ) -> bool:
 	if _natural_obstacle_grid.is_empty():
 		return false
+	if _obstacle_cell_flat_version != _route_blocker_version:
+		_ensure_obstacle_cell_flat()
 	var safe_radius: float = maxf(radius, 0.0)
-	var cells: Rect2i = NaturalObstacleRules.cell_range_for(x, z, safe_radius)
-	for cell_y: int in range(cells.position.y, cells.end.y):
-		for cell_x: int in range(cells.position.x, cells.end.x):
-			var bucket: Variant = _natural_obstacle_grid.get(Vector2i(cell_x, cell_y))
-			if bucket == null:
+	var reach: float = safe_radius + NaturalObstacleRules.MAX_BLOCKING_RADIUS
+	var cell_size: float = NaturalObstacleRules.GRID_CELL_SIZE
+	var min_cell_x: int = floori((x - reach) / cell_size)
+	var max_cell_x: int = floori((x + reach) / cell_size)
+	var min_cell_z: int = floori((z - reach) / cell_size)
+	var max_cell_z: int = floori((z + reach) / cell_size)
+	if _obstacle_present_cols > 0 and _obstacle_present_rows > 0:
+		var rel_min_x: int = min_cell_x - _obstacle_present_origin_cx
+		var rel_max_x: int = max_cell_x - _obstacle_present_origin_cx
+		var rel_min_z: int = min_cell_z - _obstacle_present_origin_cz
+		var rel_max_z: int = max_cell_z - _obstacle_present_origin_cz
+		if (
+			rel_min_x >= 0 and rel_max_x < _obstacle_present_cols
+			and rel_min_z >= 0 and rel_max_z < _obstacle_present_rows
+		):
+			var any_present: bool = false
+			for rel_z: int in range(rel_min_z, rel_max_z + 1):
+				var row_offset: int = rel_z * _obstacle_present_cols
+				for rel_x: int in range(rel_min_x, rel_max_x + 1):
+					if _obstacle_present[row_offset + rel_x] != 0:
+						any_present = true
+						break
+				if any_present:
+					break
+			if not any_present:
+				return false
+	var flat_grid: Dictionary = _obstacle_cell_flat
+	for cell_y: int in range(min_cell_z, max_cell_z + 1):
+		var row_key: int = (cell_y & 0xffff) << 16
+		for cell_x: int in range(min_cell_x, max_cell_x + 1):
+			var flat_variant: Variant = flat_grid.get(row_key | (cell_x & 0xffff))
+			if flat_variant == null:
 				continue
-			for raw_id: Variant in bucket as Array:
-				var node_id: int = int(raw_id)
-				var entity: Node3D = _world._entities.get(node_id) as Node3D
-				if entity == null or not is_instance_valid(entity) or not (entity is ResourceNodeEntity):
-					continue
-				var node: ResourceNodeEntity = entity as ResourceNodeEntity
-				if not node.blocks_land_movement():
-					continue
-				var obstacle_radius: float = node.get_blocking_radius()
-				if obstacle_radius <= 0.0:
-					continue
-				if NaturalObstacleRules.circle_overlaps(
-					x, z, safe_radius, node.global_position.x, node.global_position.z, obstacle_radius
-				):
-					return true
+			var flat: PackedFloat32Array = flat_variant as PackedFloat32Array
+			var index: int = 0
+			var total: int = flat.size()
+			while index < total:
+				var combined: float = safe_radius + flat[index + 2]
+				if combined > 0.0:
+					var dx: float = x - flat[index]
+					var dz: float = z - flat[index + 1]
+					if dx * dx + dz * dz < combined * combined:
+						return true
+				index += 3
 	return false
 
 

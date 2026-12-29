@@ -53,6 +53,7 @@ static func apply_to_model(
 		return 0
 	var radius: float = maxf(marker_radius, 0.05) if is_finite(marker_radius) else 0.6
 	var recolored: int = _recolor_team_meshes(visual_root, team_color)
+	recolored += UnitMultiMeshBatch.apply_team_color(visual_root, team_color)
 	_upsert_base_marker(visual_root, team_color, radius, MARKER_Y, team_id)
 	_upsert_shape_emblem(visual_root, team_color, radius, team_id)
 	if add_banner:
@@ -69,6 +70,7 @@ static func apply_to_hero(visual_root: Node3D, team_color: Color, team_id: int =
 	if visual_root == null:
 		return 0
 	var recolored: int = _recolor_team_meshes(visual_root, team_color)
+	recolored += UnitMultiMeshBatch.apply_team_color(visual_root, team_color)
 	_upsert_base_marker(visual_root, team_color, HERO_MARKER_RADIUS, HERO_MARKER_Y)
 	_upsert_shape_emblem(visual_root, team_color, HERO_MARKER_RADIUS, team_id)
 	return recolored
@@ -246,6 +248,7 @@ static func get_recolored_mesh_count(visual_root: Node) -> int:
 		var mat: StandardMaterial3D = mesh_instance.material_override as StandardMaterial3D
 		if mat != null and mat.resource_name.begins_with(TINT_PREFIX):
 			total += 1
+	total += UnitMultiMeshBatch.get_recolored_bucket_count(visual_root)
 	return total
 
 
@@ -287,6 +290,12 @@ static func _recolor_team_meshes(root: Node, team_color: Color) -> int:
 		mesh_instance.material_override = _get_tinted_material(team_color, variant)
 		recolored += 1
 	return recolored
+
+
+## Public accessor for the cached team-tinted palette material (used by
+## [UnitMultiMeshBatch] to compute exact per-instance albedo factors).
+static func get_tinted_material(team_color: Color, variant: StringName) -> StandardMaterial3D:
+	return _get_tinted_material(team_color, variant)
 
 
 static func _get_tinted_material(team_color: Color, variant: StringName) -> StandardMaterial3D:

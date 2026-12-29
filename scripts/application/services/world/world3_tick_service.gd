@@ -274,11 +274,9 @@ func _flush_fractional_income(
 
 
 func _tick_towers(delta: float) -> void:
-	for key: int in _world._tower_cooldowns.keys():
+	for key: Variant in _world._tower_cooldowns:
 		_world._tower_cooldowns[key] = maxf(float(_world._tower_cooldowns[key]) - delta, 0.0)
 	var buildings: Array[BuildingEntity] = _snapshot_buildings()
-	var units_by_owner: Dictionary = {}
-	var have_units_cache: bool = false
 	for building: BuildingEntity in buildings:
 		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
 			continue
@@ -290,18 +288,8 @@ func _tick_towers(delta: float) -> void:
 		var cooldown: float = float(_world._tower_cooldowns.get(building.entity_id, 0.0))
 		if cooldown > 0.0:
 			continue
-		if not have_units_cache:
-			have_units_cache = true
-			for owned_unit: SkirmishUnitEntity in _world._unit_entities:
-				if not is_instance_valid(owned_unit) or not owned_unit.is_alive():
-					continue
-				var owner_id: int = owned_unit.owner_player_id
-				var owner_units: Array = units_by_owner.get(owner_id, []) as Array
-				if not units_by_owner.has(owner_id):
-					units_by_owner[owner_id] = owner_units
-				owner_units.append(owned_unit)
 		var target: SkirmishUnitEntity = _find_nearest_hostile_unit(
-			building.owner_player_id, building.global_position, definition.attack_range, units_by_owner
+			building.owner_player_id, building.global_position, definition.attack_range
 		)
 		if target == null:
 			continue
@@ -338,7 +326,28 @@ func _find_nearest_hostile_unit(
 ) -> SkirmishUnitEntity:
 	var best: SkirmishUnitEntity = null
 	var best_distance: float = max_range + 0.0001
-	for hostile_id: int in _world.get_hostile_player_ids(player_id):
+	var hostile_ids: Array[int] = _world.get_hostile_player_ids(player_id)
+	if units_by_owner.is_empty():
+		# Scan the maintained unit list in the same order as get_units() per
+		# hostile owner, rejecting units outside the best-distance bounding box
+		# before computing the exact planar distance.
+		for hostile_id: int in hostile_ids:
+			for raw_unit: SkirmishUnitEntity in _world._unit_entities:
+				if raw_unit.owner_player_id != hostile_id:
+					continue
+				if not is_instance_valid(raw_unit) or not raw_unit.is_alive():
+					continue
+				var unit_pos: Vector3 = raw_unit.global_position
+				var dx: float = unit_pos.x - from.x
+				var dz: float = unit_pos.z - from.z
+				if absf(dx) > best_distance or absf(dz) > best_distance:
+					continue
+				var distance: float = Vector2(dx, dz).length()
+				if distance <= best_distance:
+					best_distance = distance
+					best = raw_unit
+		return best
+	for hostile_id: int in hostile_ids:
 		var hostile_units: Array
 		if units_by_owner.has(hostile_id):
 			hostile_units = units_by_owner[hostile_id] as Array

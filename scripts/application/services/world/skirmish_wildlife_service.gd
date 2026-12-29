@@ -12,6 +12,18 @@ var _livestock_tick_accum: float = 0.0
 var _livestock_stall_time: Dictionary = {}
 ## deer entity_id -> previous-tick distressed state for fresh-startle detection.
 var _deer_distressed_last: Dictionary = {}
+## Reused deer buffer and flattened land-unit alert scan buffers.
+var _deer_nodes_buffer: Array[ResourceNodeEntity] = []
+var _alert_positions: PackedVector3Array = PackedVector3Array()
+var _alert_ids: PackedInt32Array = PackedInt32Array()
+var _alert_found: bool = false
+var _alert_position: Vector3 = Vector3.ZERO
+var _alert_source_id: int = 0
+var _alert_count: int = 0
+var _alert_min_x: float = 0.0
+var _alert_max_x: float = 0.0
+var _alert_min_z: float = 0.0
+var _alert_max_z: float = 0.0
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -154,7 +166,8 @@ func request_carry_sheep(player_id: int, worker_ids: Array[int], sheep_entity_id
 func _startle_deer_herds(
 	nodes: Array[ResourceNodeEntity], units: Array[SkirmishUnitEntity]
 ) -> void:
-	var deer_nodes: Array[ResourceNodeEntity] = []
+	var deer_nodes: Array[ResourceNodeEntity] = _deer_nodes_buffer
+	deer_nodes.clear()
 	for node: ResourceNodeEntity in nodes:
 		if (
 			is_instance_valid(node) and node.resource_kind == &"deer"
@@ -172,6 +185,33 @@ func _startle_deer_herds(
 		for stale_id: Variant in _deer_distressed_last.keys():
 			if not live_ids.has(stale_id):
 				_deer_distressed_last.erase(stale_id)
+	# Flatten living land units once for this herd pass (same order/skip rules as
+	# _nearest_alert_unit) so per-deer proximity checks avoid node/method calls.
+	_alert_positions.clear()
+	_alert_ids.clear()
+	var min_x: float = INF
+	var max_x: float = -INF
+	var min_z: float = INF
+	var max_z: float = -INF
+	for unit: SkirmishUnitEntity in units:
+		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
+			continue
+		var unit_pos: Vector3 = unit.global_position
+		_alert_positions.append(unit_pos)
+		_alert_ids.append(unit.entity_id)
+		if unit_pos.x < min_x:
+			min_x = unit_pos.x
+		if unit_pos.x > max_x:
+			max_x = unit_pos.x
+		if unit_pos.z < min_z:
+			min_z = unit_pos.z
+		if unit_pos.z > max_z:
+			max_z = unit_pos.z
+	_alert_count = _alert_ids.size()
+	_alert_min_x = min_x
+	_alert_max_x = max_x
+	_alert_min_z = min_z
+	_alert_max_z = max_z
 	# Fresh startles carry {position, source_id} so both herd neighbours and
 	# alerting deer keep the real attacker/unit id (matches DeerBehavior parity).
 	var threats: Dictionary = {}
@@ -189,10 +229,9 @@ func _startle_deer_herds(
 			if mode == &"alert":
 				# Already-alert deer still refresh threat/source from the
 				# nearest land unit each tick (fleeing deer ignore proximity).
-				var nearby: Dictionary = _nearest_alert_unit(units, deer_pos)
-				if bool(nearby.get("found", false)):
-					var threat_pos: Vector3 = nearby.get("position", Vector3.ZERO) as Vector3
-					var threat_source: int = int(nearby.get("source_id", 0))
+				if _find_nearest_alert_unit(deer_pos):
+					var threat_pos: Vector3 = _alert_position
+					var threat_source: int = _alert_source_id
 					if was_distressed:
 						deer.sense_threat(threat_pos, threat_source)
 					else:
@@ -201,11 +240,10 @@ func _startle_deer_herds(
 							"source_id": threat_source,
 						}
 			continue
-		var nearby: Dictionary = _nearest_alert_unit(units, deer_pos)
-		if bool(nearby.get("found", false)):
+		if _find_nearest_alert_unit(deer_pos):
 			threats[deer.entity_id] = {
-				"position": nearby.get("position", Vector3.ZERO) as Vector3,
-				"source_id": int(nearby.get("source_id", 0)),
+				"position": _alert_position,
+				"source_id": _alert_source_id,
 			}
 	if threats.is_empty():
 		for deer: ResourceNodeEntity in deer_nodes:
@@ -238,6 +276,39 @@ func _startle_deer_herds(
 				int(threat.get("source_id", 0))
 			)
 		_deer_distressed_last[deer.entity_id] = deer.is_wild_distressed()
+
+
+## Nearest living land unit within [constant DeerBehavior.ALERT_RADIUS] of
+## [param from_pos] using the flattened unit buffers; preserves the original
+## <= tie order (last tied unit wins) and writes results into _alert_* fields.
+func _find_nearest_alert_unit(from_pos: Vector3) -> bool:
+	var found: bool = false
+	var best_pos: Vector3 = Vector3.ZERO
+	var best_id: int = 0
+	var alert_limit: float = DeerBehavior.ALERT_RADIUS + 0.0001
+	var best_distance_sq: float = alert_limit * alert_limit
+	var count: int = _alert_count
+	if count == 0 or from_pos.x < _alert_min_x - alert_limit or from_pos.x > _alert_max_x + alert_limit or from_pos.z < _alert_min_z - alert_limit or from_pos.z > _alert_max_z + alert_limit:
+		_alert_found = false
+		_alert_position = Vector3.ZERO
+		_alert_source_id = 0
+		return false
+	var index: int = 0
+	while index < count:
+		var unit_pos: Vector3 = _alert_positions[index]
+		var dx: float = unit_pos.x - from_pos.x
+		var dz: float = unit_pos.z - from_pos.z
+		var distance_sq: float = dx * dx + dz * dz
+		if distance_sq <= best_distance_sq:
+			best_distance_sq = distance_sq
+			best_pos = unit_pos
+			best_id = _alert_ids[index]
+			found = true
+		index += 1
+	_alert_found = found
+	_alert_position = best_pos
+	_alert_source_id = best_id
+	return found
 
 
 ## Nearest living land unit within [constant DeerBehavior.ALERT_RADIUS] of
@@ -276,24 +347,26 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 		return
 	_livestock_tick_accum = 0.0
 	var player_ids: Array[int] = _livestock_player_ids()
-	# Snapshot owned alive building/unit positions once per ownership tick
-	# instead of rescanning every world entity per (sheep x player) pair
-	# (8p ownership spike used to add ~40-50 ms every 0.5 s).
-	var owned_positions: Dictionary = {}
+	# Bucket owned alive building/unit positions into a coarse 16 m grid once
+	# per ownership tick, then query only cells whose rectangle can beat the
+	# current nearest distance (exact same planar distances as a full scan).
+	var owned_grids: Dictionary = {}
 	for player_id: int in player_ids:
-		owned_positions[player_id] = [] as Array[Vector3]
+		owned_grids[player_id] = {}
 	for owned_building: BuildingEntity in _world._building_entities:
 		if owned_building == null or not is_instance_valid(owned_building):
 			continue
-		if owned_building.is_alive() and owned_positions.has(owned_building.owner_player_id):
-			(owned_positions[owned_building.owner_player_id] as Array[Vector3]).append(
+		if owned_building.is_alive() and owned_grids.has(owned_building.owner_player_id):
+			_grid_owned_position(
+				owned_grids[owned_building.owner_player_id] as Dictionary,
 				owned_building.global_position
 			)
 	for owned_unit: SkirmishUnitEntity in _world._unit_entities:
 		if owned_unit == null or not is_instance_valid(owned_unit):
 			continue
-		if owned_unit.is_alive() and owned_positions.has(owned_unit.owner_player_id):
-			(owned_positions[owned_unit.owner_player_id] as Array[Vector3]).append(
+		if owned_unit.is_alive() and owned_grids.has(owned_unit.owner_player_id):
+			_grid_owned_position(
+				owned_grids[owned_unit.owner_player_id] as Dictionary,
 				owned_unit.global_position
 			)
 	for raw_node: Variant in nodes:
@@ -323,9 +396,9 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 		var distances: Dictionary = {}
 		var sheep_pos: Vector3 = sheep.global_position
 		for player_id: int in player_ids:
-			var nearest: float = INF
-			for owned_pos: Vector3 in (owned_positions[player_id] as Array[Vector3]):
-				nearest = minf(nearest, _world._planar_distance_xz(sheep_pos, owned_pos))
+			var nearest: float = _nearest_grid_distance(
+				owned_grids[player_id] as Dictionary, sheep_pos
+			)
 			if is_finite(nearest):
 				distances[player_id] = nearest
 		var chosen: int = LivestockRules.choose_owner(sheep.get_owner_player_id(), distances)
@@ -333,10 +406,74 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 			_apply_livestock_owner(sheep, chosen)
 
 
+const _OWNED_GRID_CELL_SIZE: float = 16.0
+
+
+func _grid_owned_position(grid: Dictionary, position: Vector3) -> void:
+	var cell_x: int = floori(position.x / _OWNED_GRID_CELL_SIZE)
+	var cell_z: int = floori(position.z / _OWNED_GRID_CELL_SIZE)
+	var key: int = (cell_x & 0xffff) | ((cell_z & 0xffff) << 16)
+	var bucket_variant: Variant = grid.get(key)
+	var bucket: Array[Vector2]
+	if bucket_variant is Array:
+		bucket = bucket_variant as Array[Vector2]
+	else:
+		bucket = [] as Array[Vector2]
+		grid[key] = bucket
+	bucket.append(Vector2(position.x, position.z))
+
+
+func _nearest_grid_distance(grid: Dictionary, from: Vector3) -> float:
+	var nearest: float = INF
+	var nearest_sq: float = INF
+	for raw_key: Variant in grid.keys():
+		var key: int = int(raw_key)
+		var cell_x: int = (key & 0xffff)
+		if cell_x >= 32768:
+			cell_x -= 65536
+		var cell_z: int = (key >> 16) & 0xffff
+		if cell_z >= 32768:
+			cell_z -= 65536
+		var min_x: float = float(cell_x) * _OWNED_GRID_CELL_SIZE
+		var max_x: float = min_x + _OWNED_GRID_CELL_SIZE
+		var min_z: float = float(cell_z) * _OWNED_GRID_CELL_SIZE
+		var max_z: float = min_z + _OWNED_GRID_CELL_SIZE
+		var dx_min: float = 0.0
+		if from.x < min_x:
+			dx_min = min_x - from.x
+		elif from.x > max_x:
+			dx_min = from.x - max_x
+		var dz_min: float = 0.0
+		if from.z < min_z:
+			dz_min = min_z - from.z
+		elif from.z > max_z:
+			dz_min = from.z - max_z
+		if dx_min * dx_min + dz_min * dz_min > nearest_sq + 0.0001:
+			continue
+		var bucket: Array[Vector2] = grid[raw_key] as Array[Vector2]
+		for point: Vector2 in bucket:
+			var dx: float = from.x - point.x
+			var dz: float = from.z - point.y
+			var distance: float = Vector2(dx, dz).length()
+			if distance < nearest:
+				nearest = distance
+				nearest_sq = nearest * nearest
+	return nearest
+
+
 ## Steps every player-driven sheep, applies separation between moving sheep and
 ## clears orders on arrival or after a short fully-blocked stall. O(sheep with
 ## active orders); no-op when nobody is driving livestock.
 func _tick_livestock_movement(delta: float, nodes: Array) -> void:
+	var has_moving: bool = false
+	for raw_probe: Variant in nodes:
+		if raw_probe is ResourceNodeEntity:
+			var probe: ResourceNodeEntity = raw_probe as ResourceNodeEntity
+			if is_instance_valid(probe) and probe.has_livestock_move_target():
+				has_moving = true
+				break
+	if not has_moving:
+		return
 	var moving: Array[ResourceNodeEntity] = []
 	var walkable := func(x: float, z: float) -> bool:
 		return (

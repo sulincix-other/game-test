@@ -178,6 +178,7 @@ func _run() -> void:
 		float(BenchLib.summarize(objects)["max_ms"]),
 	])
 	print("X11_BENCH_END_STATS %s" % _format_dict(end_stats))
+	print("X11_BENCH_BATCH %s" % _format_dict(_unit_batch_stats()))
 	print("X11_BENCH_SIM %s" % _format_dict(sim_info))
 	print("X11_BENCH_RESULT label=%s ok=%s shot_err=%d shot_nonzero=%d world_over=%s" % [
 		_label, str(bool(shot.get("ok", false))), int(shot.get("err", -1)),
@@ -253,6 +254,22 @@ func _environment_line(match_scene: Node) -> String:
 		str(DisplayServer.window_get_size()), str(root.size), quality,
 		root.scaling_3d_scale, int(root.msaa_3d), str(shadows), shadow_distance,
 	]
+
+
+## Additive presentation batching diagnostics (no effect on framing/simulation).
+func _unit_batch_stats() -> Dictionary:
+	var stats: Dictionary = UnitModelBatcher.get_stats()
+	var mm: Dictionary = stats.get("multimesh", {}) as Dictionary
+	return {
+		"models": int(stats.get("models", 0)),
+		"source_meshes": int(stats.get("source_meshes", 0)),
+		"multimesh_buckets": int(stats.get("multimesh_buckets", 0)),
+		"bindings": int(mm.get("bindings", 0)),
+		"groups": int(mm.get("groups", 0)),
+		"active_groups": int(mm.get("active_groups", 0)),
+		"instances": int(mm.get("instances", 0)),
+		"capacity": int(mm.get("capacity", 0)),
+	}
 
 
 func _format_dict(data: Dictionary) -> String:
@@ -493,6 +510,10 @@ func _run_cpu_probes(match_scene: Node, world: Node) -> void:
 		_time_callable("animation_advance", iterations, func() -> void:
 			anim.call("advance", BenchLib.TICK_DELTA)
 		)
+	if anim != null and anim.has_method("refresh_from_world"):
+		_time_callable("animation_refresh", 4, func() -> void:
+			anim.call("refresh_from_world")
+		)
 	var bars: Node = match_scene.call("get_world_health_bar_layer") as Node if match_scene.has_method("get_world_health_bar_layer") else null
 	if bars != null and bars.has_method("advance"):
 		_time_callable("health_bars_advance", iterations, func() -> void:
@@ -521,6 +542,10 @@ func _run_cpu_probes(match_scene: Node, world: Node) -> void:
 	if shadow_field != null and shadow_field.has_method("_process"):
 		_time_callable("contact_shadow_process", 10, func() -> void:
 			shadow_field.call("_process", 0.35)
+		)
+	if UnitMultiMeshBatch.enabled:
+		_time_callable("unit_multimesh_tick", iterations, func() -> void:
+			UnitMultiMeshBatch.tick_now()
 		)
 
 

@@ -4,10 +4,19 @@ extends RefCounted
 ## Owns no state; all authoritative state stays on the world facade.
 
 var _world: SkirmishWorld = null
+## NationDefinition instance_id -> validation result; definitions are immutable
+## content resources, so validation only runs once per definition load.
+var _assignable_cache: Dictionary = {}
+## NationDefinition instance_id -> cached get_modifiers() payload (read-only).
+var _modifier_cache: Dictionary = {}
+var _neutral_modifiers: Dictionary = {}
 
 
 func configure(world: SkirmishWorld) -> void:
 	_world = world
+	_assignable_cache.clear()
+	_modifier_cache.clear()
+	_neutral_modifiers.clear()
 
 
 func set_player_nation(player_id: int, nation_id: StringName) -> bool:
@@ -42,28 +51,41 @@ func get_player_nation_id(player_id: int) -> StringName:
 	return definition.nation_id if definition != null else &""
 
 
-func get_nation_modifiers(player_id: int) -> Dictionary:
+## Read-only cached modifier payload for [param player_id] (shared internal
+## dictionary; callers must not mutate it). Public get_nation_modifiers returns
+## a defensive duplicate instead.
+func _cached_nation_modifiers(player_id: int) -> Dictionary:
 	var definition: NationDefinition = get_player_nation(player_id) if _world._nations_active else null
 	if definition != null:
-		return definition.get_modifiers()
-	var neutral: Dictionary = {}
-	for key: String in NationDefinition.MULTIPLIER_KEYS:
-		neutral[key] = 1.0
-	neutral["starting_resources"] = {}
-	return neutral
+		var key: int = definition.get_instance_id()
+		var cached: Variant = _modifier_cache.get(key)
+		if cached is Dictionary:
+			return cached as Dictionary
+		var payload: Dictionary = definition.get_modifiers()
+		_modifier_cache[key] = payload
+		return payload
+	if _neutral_modifiers.is_empty():
+		for key: String in NationDefinition.MULTIPLIER_KEYS:
+			_neutral_modifiers[key] = 1.0
+		_neutral_modifiers["starting_resources"] = {}
+	return _neutral_modifiers
+
+
+func get_nation_modifiers(player_id: int) -> Dictionary:
+	return _cached_nation_modifiers(player_id).duplicate(true)
 
 
 func get_nation_unit_max_health(player_id: int, definition: UnitDefinition) -> float:
 	if definition == null:
 		return 0.0
-	var modifiers: Dictionary = get_nation_modifiers(player_id)
+	var modifiers: Dictionary = _cached_nation_modifiers(player_id)
 	return maxf(definition.max_health * float(modifiers["unit_hp_multiplier"]), SkirmishTechBonuses.MIN_HEALTH)
 
 
 func get_nation_unit_damage_multiplier(player_id: int, definition: UnitDefinition) -> float:
 	if definition == null:
 		return 1.0
-	var modifiers: Dictionary = get_nation_modifiers(player_id)
+	var modifiers: Dictionary = _cached_nation_modifiers(player_id)
 	match _unit_damage_role(definition):
 		&"ranged":
 			return float(modifiers["ranged_damage_multiplier"])
@@ -75,7 +97,7 @@ func get_nation_unit_damage_multiplier(player_id: int, definition: UnitDefinitio
 func get_nation_unit_speed_multiplier(player_id: int, definition: UnitDefinition) -> float:
 	if definition == null:
 		return 1.0
-	var modifiers: Dictionary = get_nation_modifiers(player_id)
+	var modifiers: Dictionary = _cached_nation_modifiers(player_id)
 	var multiplier: float = float(modifiers["unit_speed_multiplier"])
 	if definition.role == &"cavalry":
 		multiplier *= float(modifiers["cavalry_speed_multiplier"])
@@ -95,23 +117,31 @@ func get_nation_gather_multiplier(player_id: int, gathered_kind: StringName) -> 
 
 
 func get_nation_gold_income_multiplier(player_id: int) -> float:
-	return float(get_nation_modifiers(player_id)["gold_income_multiplier"])
+	return float(_cached_nation_modifiers(player_id)["gold_income_multiplier"])
 
 
 func get_nation_food_income_multiplier(player_id: int) -> float:
-	return float(get_nation_modifiers(player_id)["food_income_multiplier"])
+	return float(_cached_nation_modifiers(player_id)["food_income_multiplier"])
 
 
 func get_nation_research_speed_multiplier(player_id: int) -> float:
-	return float(get_nation_modifiers(player_id)["research_speed_multiplier"])
+	return float(_cached_nation_modifiers(player_id)["research_speed_multiplier"])
 
 
 func get_nation_building_hp_multiplier(player_id: int) -> float:
-	return float(get_nation_modifiers(player_id)["building_hp_multiplier"])
+	return float(_cached_nation_modifiers(player_id)["building_hp_multiplier"])
 
 
 func _is_assignable_nation(definition: NationDefinition) -> bool:
-	return definition != null and definition.validate().is_empty()
+	if definition == null:
+		return false
+	var key: int = definition.get_instance_id()
+	var cached: Variant = _assignable_cache.get(key)
+	if cached != null:
+		return bool(cached)
+	var valid: bool = definition.validate().is_empty()
+	_assignable_cache[key] = valid
+	return valid
 
 
 func _ensure_player_nations() -> void:
@@ -157,12 +187,15 @@ func _resolve_unit_stats_for(player_id: int, definition: UnitDefinition) -> Dict
 	var stats: Dictionary = SkirmishTechBonuses.resolve_unit_stats(definition, get_effects(player_id))
 	if definition == null:
 		return stats
-	var modifiers: Dictionary = get_nation_modifiers(player_id)
+	var modifiers: Dictionary = _cached_nation_modifiers(player_id)
 	stats["max_health"] = maxf(
 		float(stats.get("max_health", 0.0)) * float(modifiers["unit_hp_multiplier"]),
 		SkirmishTechBonuses.MIN_HEALTH
 	)
-	stats["move_speed"] = float(stats.get("move_speed", 0.0)) * get_nation_unit_speed_multiplier(player_id, definition)
+	var speed_multiplier: float = float(modifiers["unit_speed_multiplier"])
+	if definition.role == &"cavalry":
+		speed_multiplier *= float(modifiers["cavalry_speed_multiplier"])
+	stats["move_speed"] = float(stats.get("move_speed", 0.0)) * speed_multiplier
 	return stats
 
 

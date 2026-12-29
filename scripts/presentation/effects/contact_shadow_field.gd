@@ -25,6 +25,9 @@ const ALPHA_BROADLEAF: float = 0.6
 const REFRESH_INTERVAL: float = 0.3
 const STATIC_REFRESH_INTERVAL: float = 0.5
 const DEFAULT_SHADOW_COLOR: Color = Color(0.04, 0.06, 0.12)
+const FLAT_X: Vector3 = Vector3(1.0, 0.0, 0.0)
+const FLAT_Y: Vector3 = Vector3(0.0, 0.0, -1.0)
+const FLAT_Z: Vector3 = Vector3(0.0, 1.0, 0.0)
 
 var _world: Node3D = null
 var _map: Node3D = null
@@ -36,7 +39,9 @@ var _building_items: Array[Dictionary] = []
 var _tree_items: Array[Dictionary] = []
 var _tree_order: Array[int] = []
 var _tree_item_cache: Dictionary = {}
-var _units: Array[Dictionary] = []
+var _unit_nodes: Array[Node3D] = []
+var _unit_radii: PackedFloat32Array = PackedFloat32Array()
+var _unit_radius_cache: Dictionary = {}
 var _active_players: Array[int] = [1, 2]
 var _static_count: int = 0
 var _building_signature: int = -1
@@ -61,14 +66,16 @@ func configure(world: Node3D, map: Node3D) -> void:
 	_static_count = 0
 	_refresh_elapsed = 0.0
 	_static_elapsed = 0.0
-	_units.clear()
+	_unit_nodes.clear()
+	_unit_radii.clear()
+	_unit_radius_cache.clear()
 	_mmi.multimesh.visible_instance_count = 0
 	_scan_map_trees()
 	_refresh_all()
 
 
 func get_shadow_instance_count() -> int:
-	return _static_count + _units.size()
+	return _static_count + _unit_nodes.size()
 
 
 ## Instances actually written to the MultiMesh on the last refresh.
@@ -79,7 +86,7 @@ func get_visible_shadow_count() -> int:
 
 
 func get_tracked_unit_count() -> int:
-	return _units.size()
+	return _unit_nodes.size()
 
 
 func get_static_shadow_count() -> int:
@@ -271,7 +278,8 @@ func _make_item(world_pos: Vector3, radius_x: float, radius_z: float, alpha: flo
 
 
 func _refresh_units() -> void:
-	_units.clear()
+	_unit_nodes.clear()
+	_unit_radii.clear()
 	if _world == null or not is_instance_valid(_world):
 		return
 	for player_id: int in _active_players:
@@ -282,8 +290,15 @@ func _refresh_units() -> void:
 			var node: Node3D = entry as Node3D
 			if node == null:
 				continue
-			# Track by instance id: a dead unit may be freed between refreshes.
-			_units.append({"id": node.get_instance_id(), "radius": _unit_radius(entry)})
+			var iid: int = node.get_instance_id()
+			var radius: float = float(_unit_radius_cache.get(iid, -1.0))
+			if radius < 0.0:
+				radius = _unit_radius(entry)
+				if _unit_radius_cache.size() > 4096:
+					_unit_radius_cache.clear()
+				_unit_radius_cache[iid] = radius
+			_unit_nodes.append(node)
+			_unit_radii.append(radius)
 
 
 func _unit_radius(entry: Variant) -> float:
@@ -300,7 +315,7 @@ func _unit_radius(entry: Variant) -> float:
 
 func _sync_static_write(static_start: int) -> void:
 	var multimesh: MultiMesh = _mmi.multimesh
-	var new_count: int = mini(_static_total_count(), maxi(MAX_INSTANCES - _units.size(), 0))
+	var new_count: int = mini(_static_total_count(), maxi(MAX_INSTANCES - _unit_nodes.size(), 0))
 	var start: int = -1
 	if static_start >= 0:
 		start = mini(static_start, new_count)
@@ -327,30 +342,27 @@ func _static_item_at(index: int) -> Dictionary:
 
 func _write_units() -> void:
 	var multimesh: MultiMesh = _mmi.multimesh
+	var rid: RID = multimesh.get_rid()
 	var count: int = 0
-	for entry: Dictionary in _units:
-		var iid: int = int(entry["id"])
-		if not is_instance_id_valid(iid):
-			continue
-		var node: Node3D = instance_from_id(iid) as Node3D
-		if node == null:
+	var unit_color := Color(1.0, 1.0, 1.0, ALPHA_UNIT)
+	for index: int in range(_unit_nodes.size()):
+		var node: Node3D = _unit_nodes[index]
+		if node == null or not is_instance_valid(node):
 			continue
 		var slot: int = _static_count + count
 		if slot >= MAX_INSTANCES:
 			break
 		var pos: Vector3 = node.global_position
-		var radius: float = float(entry["radius"])
+		var radius: float = _unit_radii[index]
 		var grounded := Vector3(pos.x, _ground_y(pos.x, pos.z) + SHADOW_LIFT, pos.z)
-		multimesh.set_instance_transform(slot, _blob_transform(grounded, radius, radius))
-		multimesh.set_instance_color(slot, Color(1.0, 1.0, 1.0, ALPHA_UNIT))
+		RenderingServer.multimesh_instance_set_transform(rid, slot, _blob_transform(grounded, radius, radius))
+		RenderingServer.multimesh_instance_set_color(rid, slot, unit_color)
 		count += 1
 	multimesh.visible_instance_count = _static_count + count
 
 
 func _blob_transform(pos: Vector3, radius_x: float, radius_z: float) -> Transform3D:
-	var flat: Basis = Basis(Vector3.RIGHT, -PI * 0.5)
-	var scaled: Basis = flat * Basis.from_scale(Vector3(radius_x, radius_z, 1.0))
-	return Transform3D(scaled, pos)
+	return Transform3D(Basis(FLAT_X * radius_x, FLAT_Y * radius_z, FLAT_Z), pos)
 
 
 func _ground_y(x: float, z: float) -> float:

@@ -141,6 +141,7 @@ const RESOURCE_BOUNDS_INSET: float = 0.15
 const HEAL_RADIUS: float = 6.0
 const TARGET_UNIT_RADIUS: float = 0.35
 const FORMATION_SPACING: float = 1.15
+const NEUTRAL_FORMATION_MULTIPLIER: Vector4 = Vector4(1.0, 1.0, 1.0, 1.0)
 ## RTS command layer: pending queue depth per unit (current order is separate).
 const ORDER_QUEUE_LIMIT: int = 8
 ## Under-attack alerts: per (player, area cell) suppression window in seconds.
@@ -303,6 +304,11 @@ const NODE_LAYOUT: Array[Dictionary] = [
 ]
 
 var _map: TestValleyMap = null
+## Cached map definition / playable bounds / water level for hot queries.
+## Refreshed lazily whenever the map node swaps its MapDefinition.
+var _cached_map_definition: MapDefinition = null
+var _cached_bounds: Rect2 = Rect2()
+var _cached_water_level: float = 0.0
 var _unit_definitions: Dictionary = {}
 var _building_definitions: Dictionary = {}
 var _worker_specializations: Dictionary = {}
@@ -322,6 +328,12 @@ var _tick_animal_node_buffer: Array[ResourceNodeEntity] = []
 var _tick_sheep_node_buffer: Array[ResourceNodeEntity] = []
 var _roster: MatchRoster = null
 var _active_player_ids: Array[int] = [PLAYER_ID, ENEMY_ID]
+## Bitmask of active player ids (ids 1..61) for O(1) is_active_player/is_hostile.
+const PLAYER_MASK_LIMIT: int = 62
+const HOSTILITY_CACHE_SENTINEL: int = 1 << 62
+var _active_player_mask: int = (1 << PLAYER_ID) | (1 << ENEMY_ID)
+## player_id -> sentinel | bitmask of hostile active player ids (lazy, cleared on roster change).
+var _hostility_masks: Dictionary = {}
 var _ai_controllers: Dictionary = {}
 var _eliminated_players: Dictionary = {}
 var _winner_team_id: int = 0
@@ -398,6 +410,18 @@ var _order_queues: Dictionary = {}
 var _command_orders: Dictionary = {}
 ## unit entity_id -> explicit formation preference override (StringName).
 var _unit_formations: Dictionary = {}
+## normalized formation id -> Vector4(move_speed, range, damage, armor) sanitized
+## multipliers matching FormationEffectsRules (avoids repeated rule lookups).
+var _formation_multipliers: Dictionary = {}
+## unit entity_id -> cached Vector4 formation multipliers (invalidated on formation change).
+var _unit_formation_multiplier_cache: Dictionary = {}
+## True while ConversionService has any active channel; refreshed once per unit tick.
+var _has_channeling_channels: bool = false
+## Combat morale enabled flag refreshed once per unit tick.
+var _morale_enabled_active: bool = false
+## Wall/gate buildings (definition.blocks_movement) refreshed once per tick so
+## attack-line blocking queries skip all non-wall buildings.
+var _wall_attack_blockers: Array[BuildingEntity] = []
 ## "player_id:cell_x:cell_z" -> next allowed _world_sim_time for an alert.
 var _under_attack_alert_cooldowns: Dictionary = {}
 ## Authoritative match simulation clock (advanced only by advance(delta)).
@@ -520,6 +544,13 @@ func _init() -> void:
 	_conversion_service.conversion_completed.connect(_on_conversion_completed)
 	_conversion_service.conversion_cancelled.connect(_on_conversion_cancelled)
 	_conversion_service.conversion_reverted.connect(_on_conversion_reverted)
+	for formation_id: StringName in FormationRules.FORMATIONS:
+		_formation_multipliers[formation_id] = Vector4(
+			_sanitize_formation_multiplier(FormationRules.get_move_speed_multiplier(formation_id)),
+			_sanitize_formation_multiplier(FormationRules.get_range_multiplier(formation_id)),
+			_sanitize_formation_multiplier(FormationRules.get_damage_multiplier(formation_id)),
+			_sanitize_formation_multiplier(FormationRules.get_armor_multiplier(formation_id))
+		)
 	_hero_ranged_service = HeroRangedAttackService.new()
 	_hero_ranged_service.configure(self)
 	_hero_ranged_service.shot_fired.connect(_on_hero_ranged_shot_fired)
@@ -570,6 +601,7 @@ func configure(
 	ai_profile_id: StringName = &""
 ) -> void:
 	_map = map
+	_refresh_map_cache()
 	if not String(ai_profile_id).is_empty():
 		_ai_profile_id = MatchSetupState.sanitize_ai_profile(ai_profile_id)
 	else:
@@ -637,6 +669,11 @@ func _apply_active_player_ids(ids: Array[int]) -> void:
 	if normalized.size() < 2:
 		normalized = [PLAYER_ID, ENEMY_ID] as Array[int]
 	_active_player_ids = normalized
+	_active_player_mask = 0
+	for player_id: int in normalized:
+		if player_id > 0 and player_id < PLAYER_MASK_LIMIT:
+			_active_player_mask |= 1 << player_id
+	_hostility_masks.clear()
 	_invalidate_passive_income()
 
 
@@ -683,6 +720,8 @@ func get_active_player_ids() -> Array[int]:
 
 
 func is_active_player(player_id: int) -> bool:
+	if player_id > 0 and player_id < PLAYER_MASK_LIMIT:
+		return ((_active_player_mask >> player_id) & 1) != 0
 	return _active_player_ids.has(player_id)
 
 
@@ -707,12 +746,37 @@ func get_player_name(player_id: int) -> String:
 
 ## True when both ids are active players on different teams. Legacy no-roster
 ## worlds treat every distinct pair of active players as hostile.
+## Uses a lazily built per-player bitmask so hot combat/auto-attack checks avoid
+## repeated roster/team lookups.
 func is_hostile(first_player_id: int, second_player_id: int) -> bool:
+	if first_player_id <= 0 or second_player_id <= 0:
+		return false
+	if first_player_id < PLAYER_MASK_LIMIT and second_player_id < PLAYER_MASK_LIMIT:
+		var raw_mask: int = int(_hostility_masks.get(first_player_id, 0))
+		if (raw_mask & HOSTILITY_CACHE_SENTINEL) == 0:
+			raw_mask = _build_hostility_mask(first_player_id)
+		return ((raw_mask >> second_player_id) & 1) != 0
 	if not is_active_player(first_player_id) or not is_active_player(second_player_id):
 		return false
 	if _roster != null:
 		return _roster.is_hostile(first_player_id, second_player_id)
 	return first_player_id != second_player_id
+
+
+func _build_hostility_mask(player_id: int) -> int:
+	var mask: int = HOSTILITY_CACHE_SENTINEL
+	if is_active_player(player_id):
+		for other_id: int in _active_player_ids:
+			if other_id == player_id or other_id <= 0 or other_id >= PLAYER_MASK_LIMIT:
+				continue
+			var hostile: bool = (
+				_roster.is_hostile(player_id, other_id) if _roster != null
+				else true
+			)
+			if hostile:
+				mask |= 1 << other_id
+	_hostility_masks[player_id] = mask
+	return mask
 
 
 func get_hostile_player_ids(player_id: int) -> Array[int]:
@@ -920,6 +984,7 @@ func start_match() -> void:
 	if _map == null:
 		push_error("SkirmishWorld.start_match requires configure(map) first.")
 		return
+	_refresh_map_cache()
 	_match_started = true
 	_match_over = false
 	_winner_player_id = 0
@@ -930,6 +995,7 @@ func start_match() -> void:
 		_resources_gathered[active_id] = _zero_gathered_resources()
 	_eliminated_players.clear()
 	_next_entity_id = 1
+	_unit_spacing.reset()
 	_wildlife.reset_match()
 	_clear_natural_obstacle_grid()
 	_fallen_heroes.clear()
@@ -938,6 +1004,8 @@ func start_match() -> void:
 	_order_queues.clear()
 	_command_orders.clear()
 	_unit_formations.clear()
+	_unit_formation_multiplier_cache.clear()
+	_has_channeling_channels = false
 	_under_attack_alert_cooldowns.clear()
 	_world_sim_time = 0.0
 	_match_elapsed_seconds = 0.0
@@ -1145,7 +1213,7 @@ func _clear_auto_attack(unit_entity_id: int) -> void:
 func _rebuild_resource_map_context() -> void:
 	_resource_map_context = {
 		"bounds": get_bounds(),
-		"is_dry": Callable(self, "_is_resource_position_dry"),
+		"is_dry": Callable(_world3_entity_hooks, "_is_resource_position_dry"),
 		"walkable": Callable(self, "_is_wild_animal_position_walkable"),
 		"sheep_walkable": Callable(self, "_is_sheep_position_allowed"),
 		"ground_height": Callable(self, "_ground_height_at"),
@@ -1153,14 +1221,31 @@ func _rebuild_resource_map_context() -> void:
 	}
 
 
+func _in_bounds_exclusive(x: float, z: float, inset: float) -> bool:
+	if _map == null:
+		return false
+	if _map.definition != _cached_map_definition:
+		_refresh_map_cache()
+	var bounds: Rect2 = _cached_bounds
+	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		return false
+	var min_x: float = bounds.position.x + inset
+	var max_x: float = bounds.end.x - inset
+	var min_z: float = bounds.position.y + inset
+	var max_z: float = bounds.end.y - inset
+	if max_x <= min_x or max_z <= min_z:
+		return false
+	return x >= min_x and x < max_x and z >= min_z and z < max_z
+
+
 ## Sheep walk predicate matching [WildAnimalContext.position_allowed]: bounds
 ## inset plus dry land, without the wild-animal obstacle probe.
 func _is_sheep_position_allowed(x: float, z: float) -> bool:
 	if not is_finite(x) or not is_finite(z):
 		return false
-	if not get_bounds().grow(-0.15).has_point(Vector2(x, z)):
+	if not _in_bounds_exclusive(x, z, 0.15):
 		return false
-	return _is_resource_position_dry(x, z)
+	return _navigation.is_position_dry_for_resource(x, z)
 
 
 func _setup_visibility() -> void:
@@ -1525,8 +1610,10 @@ func _spawn_starting_force(player_id: int, base_position: Vector3) -> void:
 func _register_entity(entity: Node3D, entity_id: int) -> void:
 	_entities[entity_id] = entity
 	if entity is SkirmishUnitEntity:
-		_unit_entities.append(entity as SkirmishUnitEntity)
-		_invalidate_passive_income()
+		var registered_unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+		_unit_entities.append(registered_unit)
+		if _unit_affects_passive_income(registered_unit):
+			_invalidate_passive_income()
 		_visibility.mark_dirty()
 	elif entity is BuildingEntity:
 		_building_entities.append(entity as BuildingEntity)
@@ -1542,8 +1629,10 @@ func _register_entity(entity: Node3D, entity_id: int) -> void:
 func _unregister_entity(entity_id: int, entity: Node3D) -> void:
 	_entities.erase(entity_id)
 	if entity is SkirmishUnitEntity:
-		_unit_entities.erase(entity as SkirmishUnitEntity)
-		_invalidate_passive_income()
+		var removed_unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+		_unit_entities.erase(removed_unit)
+		if _unit_affects_passive_income(removed_unit):
+			_invalidate_passive_income()
 		_visibility.mark_dirty()
 	elif entity is BuildingEntity:
 		_building_entities.erase(entity as BuildingEntity)
@@ -1555,6 +1644,23 @@ func _unregister_entity(entity_id: int, entity: Node3D) -> void:
 
 func _invalidate_passive_income() -> void:
 	_passive_income_version += 1
+
+
+## True when a unit can influence the passive-income breakdown or gold-income
+## multiplier chain (workers/specializations, trade/naval units, heroes).
+## Ordinary combat soldiers never contribute; skipping their register/death
+## invalidation keeps the breakdown cache warm during large battles.
+func _unit_affects_passive_income(unit: SkirmishUnitEntity) -> bool:
+	var definition: UnitDefinition = unit.definition if unit != null else null
+	if definition == null:
+		return true
+	if definition.role == &"worker" or definition.role == &"naval":
+		return true
+	if definition.trade_gold_per_second != 0.0:
+		return true
+	if unit.has_meta(&"is_hero"):
+		return true
+	return _hero_unit_definitions.has(definition.unit_id)
 
 
 func _spawn_resource_node(
@@ -1860,8 +1966,10 @@ func _spawn_unit_with_definition(
 	)
 	var spawn_y: float = get_water_level() if definition.is_naval() else _ground_height_at(spawn_spot.x, spawn_spot.z)
 	unit.position = Vector3(spawn_spot.x, spawn_y, spawn_spot.z)
+	# Bind the navigation service directly: identical blocker predicate with one
+	# less facade dispatch on every movement step.
 	unit.set_movement_blocker(
-		Callable(self, "is_position_blocked_for_unit").bind(UNIT_BODY_RADIUS, definition.movement_domain)
+		Callable(_navigation, "is_position_blocked_for_unit").bind(UNIT_BODY_RADIUS, definition.movement_domain)
 	)
 	unit.get_state().died.connect(_on_unit_died.bind(unit))
 	_register_entity(unit, unit_entity_id)
@@ -1926,10 +2034,35 @@ func _spawn_nation_hero_at(player_id: int, spawn_position: Vector3) -> SkirmishU
 	return unit
 
 
+func _refresh_map_cache() -> void:
+	if _map == null:
+		_cached_map_definition = null
+		_cached_bounds = Rect2()
+		_cached_water_level = 0.0
+		return
+	var definition: MapDefinition = _map.definition
+	_cached_map_definition = definition
+	_cached_bounds = definition.playable_bounds if definition != null else Rect2()
+	if definition != null and definition.has_water():
+		_cached_water_level = definition.water_level
+	else:
+		_cached_water_level = 0.0
+
+
 func _ground_height_at(x: float, z: float) -> float:
 	if _map == null:
 		return 0.0
-	return _map.get_ground_height(Vector3(x, 0.0, z))
+	var definition: MapDefinition = _map.definition
+	if definition == null:
+		return 0.0
+	# Equivalent to TerrainShape.snapped_height_at(definition, Vector3(x, 0, z))
+	# without building a Vector3 or going through the map node method.
+	var half: Vector2 = definition.ground_size * 0.5
+	return TerrainShape.height_at(
+		definition,
+		clampf(x, -half.x, half.x),
+		clampf(z, -half.y, half.y)
+	)
 
 
 # --- Water / forest helpers -------------------------------------------------
@@ -1938,12 +2071,16 @@ func _ground_height_at(x: float, z: float) -> float:
 func get_map_definition() -> MapDefinition:
 	if _map == null:
 		return null
-	return _map.get_definition()
+	if _map.definition != _cached_map_definition:
+		_refresh_map_cache()
+	return _cached_map_definition
 
 
 func has_water() -> bool:
-	if _map != null and _map.has_method("has_water"):
-		return bool(_map.call("has_water"))
+	if _map != null:
+		if _map.definition != _cached_map_definition:
+			_refresh_map_cache()
+		return _cached_map_definition != null and _cached_map_definition.has_water()
 	var definition: MapDefinition = get_map_definition()
 	return definition != null and definition.has_water()
 
@@ -1967,8 +2104,10 @@ func is_naval_water_position(x: float, z: float, margin: float = 0.0) -> bool:
 
 
 func get_water_level() -> float:
-	if _map != null and _map.has_method("get_water_surface_y"):
-		return float(_map.call("get_water_surface_y"))
+	if _map != null:
+		if _map.definition != _cached_map_definition:
+			_refresh_map_cache()
+		return _cached_water_level
 	var definition: MapDefinition = get_map_definition()
 	if definition != null and definition.has_water():
 		return definition.water_level
@@ -2189,7 +2328,11 @@ func get_economy() -> Dictionary:
 
 
 func get_bounds() -> Rect2:
-	return _map.get_playable_bounds() if _map != null else Rect2()
+	if _map == null:
+		return Rect2()
+	if _map.definition != _cached_map_definition:
+		_refresh_map_cache()
+	return _cached_bounds
 
 
 func get_units(player_id: int) -> Array[SkirmishUnitEntity]:
@@ -2839,7 +2982,17 @@ func request_move(
 		return _submit_queued_order(player_id, entity_ids, {
 			"type": OrderQueue.ORDER_MOVE, "position": destination, "formation": formation,
 		} if formation != &"" else {"type": OrderQueue.ORDER_MOVE, "position": destination})
-	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, entity_ids)
+	var units: Array[SkirmishUnitEntity] = []
+	if entity_ids.size() == 1:
+		var single_unit: SkirmishUnitEntity = _entities.get(entity_ids[0]) as SkirmishUnitEntity
+		if (
+			single_unit == null or not is_instance_valid(single_unit)
+			or not single_unit.is_alive() or single_unit.owner_player_id != player_id
+		):
+			return false
+		units.append(single_unit)
+	else:
+		units = _collect_owned_units(player_id, entity_ids)
 	if units.is_empty():
 		return false
 	var has_land: bool = false
@@ -2849,9 +3002,11 @@ func request_move(
 			has_naval = true
 		else:
 			has_land = true
-	var destination_is_water: bool = is_naval_water_position(
-		destination.x, destination.z, SHIP_WATER_MARGIN
-	)
+	var destination_is_water: bool = false
+	if has_naval:
+		destination_is_water = is_naval_water_position(
+			destination.x, destination.z, SHIP_WATER_MARGIN
+		)
 	if has_naval and not has_land and not destination_is_water:
 		# Ships clicked onto land sail to the nearest navigable water point.
 		var nearest_water: Vector3 = find_nearest_naval_water_point(destination)
@@ -2860,16 +3015,28 @@ func request_move(
 			return false
 		destination = nearest_water
 		destination_is_water = true
-	var chosen_formation: StringName = _resolve_order_formation(player_id, formation, units)
+	var chosen_formation: StringName
+	if units.size() == 1 and formation == &"":
+		chosen_formation = _unit_formation_for(units[0])
+	else:
+		chosen_formation = _resolve_order_formation(player_id, formation, units)
 	if chosen_formation == &"":
 		return false
-	var slots: Dictionary = _plan_group_slots(units, destination, chosen_formation)
 	var no_path_warned: bool = false
-	for unit: SkirmishUnitEntity in units:
-		_clear_command_layer(unit.entity_id)
-		var target: Vector3 = slots.get(unit.entity_id, destination) as Vector3
-		if _order_group_move_unit(unit, target, destination) and not no_path_warned:
+	if units.size() == 1:
+		# Single-unit formation slot is always the destination itself (zero
+		# local offset), so skip group centroid/slot planning.
+		var only_unit: SkirmishUnitEntity = units[0]
+		_clear_command_layer(only_unit.entity_id)
+		if _order_group_move_unit(only_unit, destination, destination):
 			no_path_warned = true
+	else:
+		var slots: Dictionary = _plan_group_slots(units, destination, chosen_formation)
+		for unit: SkirmishUnitEntity in units:
+			_clear_command_layer(unit.entity_id)
+			var target: Vector3 = slots.get(unit.entity_id, destination) as Vector3
+			if _order_group_move_unit(unit, target, destination) and not no_path_warned:
+				no_path_warned = true
 	if no_path_warned:
 		_emit_feedback(player_id, "No path to destination.", true)
 	return true
@@ -3781,6 +3948,8 @@ func _physics_process(delta: float) -> void:
 func advance(delta: float) -> void:
 	if not _is_match_live() or delta <= 0.0 or not is_finite(delta):
 		return
+	if _map != null and _map.definition != _cached_map_definition:
+		_refresh_map_cache()
 	# Research and age timers tick first so their completion handlers refresh
 	# unit/building effects before production, combat and AI run this step.
 	_world_sim_time += delta
@@ -3888,9 +4057,20 @@ func _tick_units(delta: float) -> void:
 	var units: Array[SkirmishUnitEntity] = _tick_unit_buffer
 	units.clear()
 	units.append_array(_unit_entities)
-	var has_conversion: bool = _conversion_service != null
+	var has_conversion: bool = (
+		_conversion_service != null and not _conversion_service._channels.is_empty()
+	)
+	_has_channeling_channels = has_conversion
 	var morale_enabled: bool = _combat_resolver.is_morale_enabled()
+	_morale_enabled_active = morale_enabled
 	var has_fords: bool = _ford_points_available
+	_wall_attack_blockers.clear()
+	for building: BuildingEntity in _building_entities:
+		if (
+			is_instance_valid(building) and building.definition != null
+			and building.definition.blocks_movement
+		):
+			_wall_attack_blockers.append(building)
 	for unit: SkirmishUnitEntity in units:
 		if not is_instance_valid(unit) or not unit.is_alive():
 			continue
@@ -3985,9 +4165,42 @@ func _tick_move_task(unit: SkirmishUnitEntity, delta: float) -> void:
 func _get_formation_task_delta(unit: SkirmishUnitEntity, delta: float) -> float:
 	if unit == null or unit.is_worker():
 		return delta
-	return FormationEffectsRules.apply_move_speed_multiplier(
-		delta, _unit_formation_for(unit)
-	)
+	var multipliers: Vector4 = _formation_multipliers_for(unit)
+	return _formation_scaled_value(delta, multipliers.x)
+
+
+## Cached per-unit formation multipliers; invalidated by set_formation_preference
+## and start_match so hot ticks avoid repeated normalization/dictionary lookups.
+func _formation_multipliers_for(unit: SkirmishUnitEntity) -> Vector4:
+	var cached: Variant = _unit_formation_multiplier_cache.get(unit.entity_id)
+	if cached is Vector4:
+		return cached as Vector4
+	var formation: StringName = _unit_formation_for(unit)
+	var multipliers: Vector4 = _formation_multipliers.get(
+		formation, NEUTRAL_FORMATION_MULTIPLIER
+	) as Vector4
+	_unit_formation_multiplier_cache[unit.entity_id] = multipliers
+	return multipliers
+
+
+func _sanitize_formation_multiplier(value: float) -> float:
+	if not is_finite(value) or value <= 0.0:
+		return 1.0
+	return value
+
+
+func _formation_scaled_value(base_value: float, multiplier: float) -> float:
+	if not is_finite(base_value) or base_value <= 0.0:
+		return 0.0
+	var scaled: float = base_value * multiplier
+	return scaled if is_finite(scaled) else 0.0
+
+
+func _normalize_formation_fast(formation: StringName) -> StringName:
+	match formation:
+		&"line", &"column", &"wedge", &"shield_wall", &"loose":
+			return formation
+	return FormationRules.DEFAULT_FORMATION
 
 
 ## Direct unit-object formation lookup avoiding the entity-id dictionary lookup
@@ -3997,16 +4210,16 @@ func _unit_formation_for(unit: SkirmishUnitEntity) -> StringName:
 		return FormationRules.DEFAULT_FORMATION
 	var raw: Variant = _unit_formations.get(unit.entity_id)
 	if raw is StringName:
-		return FormationRules.normalize(raw as StringName)
+		return _normalize_formation_fast(raw as StringName)
 	if unit.definition != null:
-		return FormationRules.get_preferred_formation(unit.definition)
+		return _normalize_formation_fast(unit.definition.preferred_formation)
 	return FormationRules.DEFAULT_FORMATION
 
 
 func _snap_unit_if_moved(unit: SkirmishUnitEntity, before_x: float, before_z: float) -> void:
 	var pos: Vector3 = unit.global_position
 	if pos.x != before_x or pos.z != before_z:
-		snap_unit_to_ground(unit)
+		_snap_unit_to_ground_at(unit, pos)
 
 
 ## Blocked-progress bookkeeping for TASK_MOVE: waits a short grace period,
@@ -4100,13 +4313,26 @@ func _route_target_vector(route: Dictionary, fallback: Vector3) -> Vector3:
 
 
 func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
-	if _conversion_service != null and _conversion_service.is_channeling(unit.entity_id):
+	if _has_channeling_channels and _conversion_service.is_channeling(unit.entity_id):
 		return
-	if _combat_resolver.is_morale_enabled() and not _combat_resolver.can_unit_act(unit.entity_id):
+	if _morale_enabled_active and not _combat_resolver.can_unit_act(unit.entity_id):
 		unit.order_stop()
 		return
-	var target: Node3D = get_entity_by_id(unit.get_task_target_id())
-	if not _is_enemy_attack_target(target, unit.owner_player_id):
+	var target_id: int = unit.get_task_target_id()
+	var target: Node3D = _entities.get(target_id) as Node3D
+	var target_is_unit: bool = target is SkirmishUnitEntity
+	var target_valid: bool = false
+	if target_is_unit:
+		var target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
+		var target_owner: int = target_unit.owner_player_id
+		target_valid = (
+			is_instance_valid(target_unit) and target_unit.is_alive()
+			and target_owner > 0 and target_owner != unit.owner_player_id
+			and is_hostile(unit.owner_player_id, target_owner)
+		)
+	else:
+		target_valid = _is_enemy_attack_target(target, unit.owner_player_id)
+	if not target_valid:
 		_blocked_attack_time.erase(unit.entity_id)
 		_attack_route_targets.erase(unit.entity_id)
 		unit.order_stop()
@@ -4116,7 +4342,7 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 		_attack_route_targets.erase(unit.entity_id)
 		unit.order_stop()
 		return
-	if _attack_blocked_by_siege_requirement(unit.definition, target):
+	if target is BuildingEntity and _attack_blocked_by_siege_requirement(unit.definition, target):
 		# Target upgraded into a stone+ wall/gate (or the order was forced):
 		# non-siege attackers drop the order instead of chipping it forever.
 		_blocked_attack_time.erase(unit.entity_id)
@@ -4124,25 +4350,36 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 		unit.order_stop()
 		_emit_feedback(unit.owner_player_id, SIEGE_REQUIRED_MESSAGE, true)
 		return
-	var formation: StringName = _unit_formation_for(unit)
+	var multipliers: Vector4 = _formation_multipliers_for(unit)
 	var task_delta: float = delta
 	if not unit.is_worker():
-		task_delta = FormationEffectsRules.apply_move_speed_multiplier(delta, formation)
-	var reach: float = (
-		FormationEffectsRules.apply_range_multiplier(unit.get_attack_range(), formation)
-		+ _get_target_body_radius(target)
+		if is_finite(delta) and delta > 0.0:
+			task_delta = delta * multipliers.x
+			if not is_finite(task_delta):
+				task_delta = 0.0
+		else:
+			task_delta = 0.0
+	var base_range: float = unit.get_attack_range()
+	var scaled_range: float = 0.0
+	if is_finite(base_range) and base_range > 0.0:
+		scaled_range = base_range * multipliers.y
+		if not is_finite(scaled_range):
+			scaled_range = 0.0
+	var reach: float = scaled_range + (
+		TARGET_UNIT_RADIUS if target_is_unit else _get_target_body_radius(target)
 	)
 	var target_pos: Vector3 = target.global_position
 	var before_pos: Vector3 = unit.global_position
 	var planar: float = _planar_distance_xz(before_pos, target_pos)
 	var arrived: bool = false
-	if planar <= reach:
-		if _attack_route_targets.has(unit.entity_id) or unit.has_move_via():
+	var in_reach: bool = planar <= reach
+	if in_reach:
+		if (not _attack_route_targets.is_empty() and _attack_route_targets.has(unit.entity_id)) or unit.has_move_via():
 			_clear_attack_route(unit)
 		arrived = unit.advance_towards(target_pos, reach, task_delta)
 	elif _enemy_wall_blocks_attack_line(unit, target):
 		# Keep the classic "blocked attacker turns on the enemy wall" rule.
-		if _attack_route_targets.has(unit.entity_id) or unit.has_move_via():
+		if (not _attack_route_targets.is_empty() and _attack_route_targets.has(unit.entity_id)) or unit.has_move_via():
 			_clear_attack_route(unit)
 		arrived = unit.advance_towards(target_pos, reach, task_delta)
 	else:
@@ -4156,7 +4393,8 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 				arrived = unit.advance_towards(target_pos, reach, task_delta)
 		else:
 			arrived = unit.advance_towards(target_pos, reach, task_delta)
-	_snap_unit_if_moved(unit, before_pos.x, before_pos.z)
+	if not in_reach:
+		_snap_unit_if_moved(unit, before_pos.x, before_pos.z)
 	# Units blocked by walls for long enough turn on the nearest enemy wall.
 	if unit.was_step_blocked():
 		# Wall-switch timer uses unscaled simulated seconds, not formation speed.
@@ -4169,8 +4407,8 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 				_clear_attack_route(unit)
 				unit.order_attack(wall.entity_id)
 				return
-	else:
-		_blocked_attack_time[unit.entity_id] = 0.0
+	elif not _blocked_attack_time.is_empty() and _blocked_attack_time.has(unit.entity_id):
+		_blocked_attack_time.erase(unit.entity_id)
 	if not arrived:
 		return
 	if unit.is_attack_ready():
@@ -4272,7 +4510,7 @@ func _enemy_wall_blocks_attack_line(unit: SkirmishUnitEntity, target: Node3D) ->
 	var target_building_id: int = -1
 	if target is BuildingEntity:
 		target_building_id = (target as BuildingEntity).entity_id
-	for building: BuildingEntity in _building_entities:
+	for building: BuildingEntity in _wall_attack_blockers:
 		if not is_instance_valid(building) or building.entity_id == target_building_id:
 			continue
 		if not building.is_alive() or not building.is_constructed():
@@ -4770,9 +5008,9 @@ func is_wall_breached(building_entity_id: int) -> bool:
 func _is_wild_animal_position_walkable(x: float, z: float) -> bool:
 	if not is_finite(x) or not is_finite(z):
 		return false
-	if not get_bounds().grow(-0.25).has_point(Vector2(x, z)):
+	if not _in_bounds_exclusive(x, z, 0.25):
 		return false
-	return not is_position_blocked_for_unit(x, z, 0.35, &"land")
+	return not _navigation.is_position_blocked_for_unit(x, z, 0.35, &"land")
 
 
 ## Deterministic resource-node behavior tick (sheep wander, deer flee, boar
@@ -4895,7 +5133,18 @@ func resolve_reachable_destination(
 
 
 func _clamp_xz_to_bounds(point: Vector2, inset: float) -> Vector2:
-	return _navigation.clamp_xz_to_bounds(point, inset)
+	var bounds: Rect2 = Rect2()
+	if _map != null:
+		if _map.definition != _cached_map_definition:
+			_refresh_map_cache()
+		bounds = _cached_bounds
+	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		return point
+	var safe_inset: float = clampf(inset, 0.0, minf(bounds.size.x, bounds.size.y) * 0.45)
+	return Vector2(
+		clampf(point.x, bounds.position.x + safe_inset, bounds.end.x - safe_inset),
+		clampf(point.y, bounds.position.y + safe_inset, bounds.end.y - safe_inset)
+	)
 
 
 ## Legacy land-only entry point; delegates to resolve_reachable_destination.
@@ -4910,20 +5159,40 @@ func _is_land_destination_blocked(x: float, z: float, radius: float) -> bool:
 func snap_unit_to_ground(unit: SkirmishUnitEntity) -> void:
 	if unit == null or not is_instance_valid(unit):
 		return
-	var bounds: Rect2 = get_bounds()
-	var pos: Vector3 = unit.global_position
+	_snap_unit_to_ground_at(unit, unit.global_position)
+
+
+## Inlined terrain-re-snap core using the cached bounds/map definition so hot
+## movement paths avoid repeated node/property lookups. Matches the public
+## snap_unit_to_ground semantics exactly.
+func _snap_unit_to_ground_at(unit: SkirmishUnitEntity, pos: Vector3) -> void:
+	var bounds: Rect2 = Rect2()
+	if _map != null:
+		if _map.definition != _cached_map_definition:
+			_refresh_map_cache()
+		bounds = _cached_bounds
 	var clamped_x: float = pos.x
 	var clamped_z: float = pos.z
 	if bounds.size.x > 0.0 and bounds.size.y > 0.0:
 		var inset: float = clampf(MOVE_BOUNDS_INSET, 0.0, minf(bounds.size.x, bounds.size.y) * 0.45)
 		clamped_x = clampf(clamped_x, bounds.position.x + inset, bounds.end.x - inset)
 		clamped_z = clampf(clamped_z, bounds.position.y + inset, bounds.end.y - inset)
-	if unit.is_naval():
-		unit.global_position = Vector3(clamped_x, get_water_level(), clamped_z)
+	var unit_definition: UnitDefinition = unit.definition
+	var is_naval: bool = unit_definition != null and unit_definition.movement_domain == &"naval"
+	if is_naval:
+		var water_y: float = _cached_water_level if _map != null else 0.0
+		unit.global_position = Vector3(clamped_x, water_y, clamped_z)
 	else:
-		unit.global_position = Vector3(
-			clamped_x, _ground_height_at(clamped_x, clamped_z), clamped_z
-		)
+		var definition: MapDefinition = _cached_map_definition if _map != null else null
+		var ground_y: float = 0.0
+		if definition != null:
+			var half: Vector2 = definition.ground_size * 0.5
+			ground_y = TerrainShape.height_at(
+				definition,
+				clampf(clamped_x, -half.x, half.x),
+				clampf(clamped_z, -half.y, half.y)
+			)
+		unit.global_position = Vector3(clamped_x, ground_y, clamped_z)
 	unit.mark_ground_anchor(clamped_x, clamped_z)
 
 
@@ -5511,6 +5780,14 @@ func _award_hero_kill_xp(attacker_owner: int, target_owner: int, target_kind: St
 func _is_enemy_attack_target(target: Node3D, player_id: int) -> bool:
 	if target == null or not is_instance_valid(target):
 		return false
+	if target is SkirmishUnitEntity:
+		var target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
+		var unit_owner: int = target_unit.owner_player_id
+		if unit_owner == 0 or unit_owner == player_id:
+			return false
+		if not is_hostile(player_id, unit_owner):
+			return false
+		return target_unit.is_alive()
 	# Living game animals (sheep/deer/boar) are valid targets for any player,
 	# except a claimed live sheep (or a carried one), which only its owner's
 	# enemies may attack. Carcasses are never attack targets, only harvestable.
@@ -5549,6 +5826,8 @@ func _is_enemy_attack_target(target: Node3D, player_id: int) -> bool:
 
 
 func _get_target_body_radius(target: Node3D) -> float:
+	if target is SkirmishUnitEntity:
+		return TARGET_UNIT_RADIUS
 	if target is BuildingEntity:
 		var half: Vector2 = (target as BuildingEntity).get_footprint_half_extents()
 		return maxf(half.x, half.y)

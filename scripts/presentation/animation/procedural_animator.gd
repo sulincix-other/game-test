@@ -45,6 +45,7 @@ const FALL_ANGLE: float = 1.40
 class Limb:
 	extends RefCounted
 	var node: Node3D
+	var slot: StringName = &""
 	var base_pos: Vector3
 	var base_rot: Vector3
 	var base_scale: Vector3
@@ -58,6 +59,7 @@ var _root_base_pos: Vector3 = Vector3.ZERO
 var _root_base_rot: Vector3 = Vector3.ZERO
 var _root_base_scale: Vector3 = Vector3.ONE
 var _limbs: Dictionary = {}
+var _limb_list: Array[Limb] = []
 var _mode: int = Mode.IDLE
 var _mode_time: float = 0.0
 var _stride_phase: float = 0.0
@@ -118,6 +120,7 @@ func configure(host: Node, visual_root: Node3D = null, base_scale_override: Vect
 		resolved = _resolve_visual_root(host)
 	_visual_root = resolved
 	_limbs.clear()
+	_limb_list.clear()
 	_ship_pose.clear()
 	_gait = UnitGaitRules.Tracker.new() if _displacement_gait_enabled else null
 	if _visual_root != null:
@@ -127,6 +130,8 @@ func configure(host: Node, visual_root: Node3D = null, base_scale_override: Vect
 		if base_scale_override.x > 0.0 and base_scale_override.y > 0.0 and base_scale_override.z > 0.0:
 			_root_base_scale = base_scale_override
 		_discover_limbs(_visual_root)
+		for raw_limb: Variant in _limbs.values():
+			_limb_list.append(raw_limb as Limb)
 		if _ship_mode:
 			_ship_pose.discover(_visual_root)
 	reset()
@@ -157,7 +162,9 @@ func _discover_limbs(parent: Node) -> void:
 			if slot == &"tool" and rigged_root:
 				continue
 			if not slot.is_empty() and not _limbs.has(slot):
-				_limbs[slot] = _make_limb(child as Node3D)
+				var created_limb: Limb = _make_limb(child as Node3D)
+				created_limb.slot = slot
+				_limbs[slot] = created_limb
 		_discover_limbs(child)
 
 
@@ -968,32 +975,14 @@ func _pose_dead(t: float) -> void:
 	_add_limb_rot(&"head", Vector3(0.25 * eased, 0.0, 0.0))
 
 func _apply_transforms() -> void:
-	if _visual_root != null and is_instance_valid(_visual_root):
-		# Yaw stays owned by the host's facing/presentation code; only our own
-		# temporary work-facing offset is layered on top and tracked.
-		var current_yaw: float = _visual_root.rotation.y - _applied_facing_offset_y
-		_visual_root.position = _root_base_pos + _root_pos_offset
-		_visual_root.rotation = Vector3(
-			_root_base_rot.x + _root_rot_offset.x,
-			current_yaw + _facing_offset_y,
-			_root_base_rot.z + _root_rot_offset.z
-		)
-		_applied_facing_offset_y = _facing_offset_y
-		var pop: float = 1.0
-		if _pop_timer > 0.0:
-			var pp: float = 1.0 - _pop_timer / POP_DURATION
-			pop = 1.0 + POP_AMPLITUDE * sin(pp * PI) * (1.0 - 0.35 * pp)
-		_visual_root.scale = _root_base_scale * maxf(_scale_factor, 0.01) * pop
-	for slot: StringName in _limbs.keys():
-		var limb: Limb = _limbs.get(slot) as Limb
-		if limb == null or limb.node == null or not is_instance_valid(limb.node):
-			continue
-		limb.node.position = limb.base_pos
-		var offset: Vector3 = _limb_offsets.get(slot, Vector3.ZERO) as Vector3
-		if (slot == &"arm_l" or slot == &"arm_r") and (_mode == Mode.ATTACK or _attack_timer > 0.0):
-			# Authored arms already raised forward (bowmen, crossbowmen, casters)
-			# keep their pose instead of stacking a full overhead swing on top.
-			var weight: float = clampf(1.0 - maxf(0.0, -limb.base_rot.x - 0.35) / 1.1, 0.2, 1.0)
-			offset.x *= weight
-		limb.node.rotation = limb.base_rot + offset
-		limb.node.scale = limb.base_scale
+	var pop: float = 1.0
+	if _pop_timer > 0.0:
+		var pp: float = 1.0 - _pop_timer / POP_DURATION
+		pop = 1.0 + POP_AMPLITUDE * sin(pp * PI) * (1.0 - 0.35 * pp)
+	_applied_facing_offset_y = ProceduralPoseWriter.apply_root(
+		_visual_root, _root_base_pos, _root_base_rot, _root_base_scale,
+		_root_pos_offset, _root_rot_offset, _facing_offset_y,
+		_applied_facing_offset_y, _scale_factor, pop
+	)
+	var attack_pose: bool = _mode == Mode.ATTACK or _attack_timer > 0.0
+	ProceduralPoseWriter.apply_limbs(_limb_list, _limb_offsets, attack_pose)

@@ -94,6 +94,7 @@ var _enabled: bool = true
 var _auto_process: bool = true
 var _refresh_interval: float = DEFAULT_REFRESH_INTERVAL
 var _elapsed: float = 0.0
+var _last_reconcile_usec: int = -1000000
 var _world_connections: Array = []      # [Signal, Callable]
 var _entities: Dictionary = {}          # int entity_id -> EntityRecord
 var _volumes: Array[VolumeRecord] = []
@@ -114,10 +115,8 @@ var _detail_lod_parts: int = 0
 var _detail_lod_enabled: bool = true
 var _entity_lod_roots: Dictionary = {}   # int visual_root instance id -> true
 
-
 func _ready() -> void:
 	set_process(_auto_process and _enabled)
-
 
 func _process(delta: float) -> void:
 	if not _auto_process or not _enabled:
@@ -128,12 +127,10 @@ func _process(delta: float) -> void:
 	_elapsed = 0.0
 	update_now()
 
-
 func _effective_refresh_interval() -> float:
 	if _hero_profile_active:
 		return minf(_refresh_interval, HERO_REFRESH_INTERVAL)
 	return _refresh_interval
-
 
 func _exit_tree() -> void:
 	_apply_hero_scene_profile(false)
@@ -162,6 +159,7 @@ func configure(camera: Camera3D, world: Node3D = null, map: Node3D = null) -> vo
 	_visible_count = 0
 	_culled_count = 0
 	_elapsed = 0.0
+	_last_reconcile_usec = -1000000
 	_frustum_planes.clear()
 	_planes_valid = false
 	if camera != null and is_instance_valid(camera):
@@ -185,7 +183,6 @@ func configure(camera: Camera3D, world: Node3D = null, map: Node3D = null) -> vo
 	set_view_mode(VIEW_MODE_HERO if hero_camera else VIEW_MODE_RTS)
 	set_process(_auto_process and _enabled)
 
-
 func set_enabled(enabled: bool) -> void:
 	_enabled = enabled
 	set_process(_auto_process and _enabled)
@@ -197,7 +194,6 @@ func set_enabled(enabled: bool) -> void:
 	else:
 		_elapsed = 0.0
 
-
 func is_enabled() -> bool:
 	return _enabled
 
@@ -207,7 +203,6 @@ func is_enabled() -> bool:
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
 	set_process(_auto_process and _enabled)
-
 
 func is_auto_processing() -> bool:
 	return _auto_process
@@ -355,7 +350,10 @@ func update_now() -> void:
 		_visible_count = _entities.size()
 		_culled_count = 0
 	else:
-		_reconcile_entities()
+		var now_usec: int = Time.get_ticks_usec()
+		if _last_reconcile_usec < 0 or now_usec - _last_reconcile_usec >= 500000:
+			_last_reconcile_usec = now_usec
+			_reconcile_entities()
 		if _has_valid_camera():
 			_refresh_frustum()
 		if _planes_valid and _frustum_planes.size() > 0:
