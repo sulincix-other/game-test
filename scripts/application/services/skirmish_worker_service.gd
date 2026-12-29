@@ -25,6 +25,8 @@ var _route_targets: Dictionary = {}
 var _remembered_kind: Dictionary = {}
 ## Last depletion notice timestamp per "player:kind:retargeted" key.
 var _last_notice_ms: Dictionary = {}
+## Worker fatigue/efficiency system.
+var _efficiency: WorkerEfficiencyRules = WorkerEfficiencyRules.new()
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -177,7 +179,9 @@ func _perform_harvest_work(unit: SkirmishUnitEntity, node: ResourceNodeEntity, d
 	if work_multiplier <= 0.0:
 		unit.order_stop()
 		return
-	var outcome: Dictionary = node.apply_harvest_work(delta * work_multiplier)
+	# Apply worker efficiency (fatigue) multiplier to harvest work rate.
+	var efficiency: float = _efficiency.tick_worker_efficiency(unit.entity_id, delta, SkirmishUnitEntity.TASK_GATHER)
+	var outcome: Dictionary = node.apply_harvest_work(delta * work_multiplier * efficiency)
 	var strikes: int = int(outcome.get("strikes", 0))
 	if strikes > 0:
 		_world.report_harvest_strikes(node, strikes, unit.global_position, unit.entity_id)
@@ -199,6 +203,9 @@ func _harvest(unit: SkirmishUnitEntity, node: ResourceNodeEntity, delta: float) 
 	if gather_rate <= 0.0:
 		unit.order_stop()
 		return
+	# Apply worker efficiency (fatigue) multiplier to gather rate.
+	var efficiency: float = _efficiency.tick_worker_efficiency(unit.entity_id, delta, SkirmishUnitEntity.TASK_GATHER)
+	gather_rate *= efficiency
 	var room: int = definition.carry_capacity - unit.get_carried_amount()
 	var wanted: int = unit.accumulate_harvest(gather_rate, delta)
 	var amount: int = mini(mini(wanted, room), node.get_remaining())
@@ -533,7 +540,9 @@ func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
 	if unit.definition == null or building.definition == null:
 		unit.order_stop()
 		return
-	var progress: float = unit.get_effective_build_power() * delta / building.definition.build_time_seconds
+	# Apply worker efficiency (fatigue) multiplier to build rate.
+	var efficiency: float = _efficiency.tick_worker_efficiency(unit.entity_id, delta, SkirmishUnitEntity.TASK_BUILD)
+	var progress: float = unit.get_effective_build_power() * delta * efficiency / building.definition.build_time_seconds
 	if building.advance_construction(progress):
 		_world.handle_building_completed(building)
 		# Chained wall lines reassign this worker to the next site inside the hook.
@@ -713,12 +722,28 @@ func _tick_repair(unit: SkirmishUnitEntity, delta: float) -> void:
 	var arrived: bool = _advance_worker_to_building(unit, building, BUILD_REACH_MARGIN, delta)
 	if not arrived:
 		return
-	_world.apply_repair_work(unit, building, delta)
+	# Apply worker efficiency (fatigue) multiplier to repair work rate.
+	var efficiency: float = _efficiency.tick_worker_efficiency(unit.entity_id, delta, SkirmishUnitEntity.TASK_REPAIR)
+	_world.apply_repair_work(unit, building, delta * efficiency)
 
 
 ## Drops cached per-worker route leg targets (called when gate/open routes change).
 func clear_route_targets() -> void:
 	_route_targets.clear()
+
+
+## Resets efficiency/fatigue state for a worker (e.g., on death or removal).
+func reset_worker_efficiency(worker_id: int) -> void:
+	_efficiency.reset_worker_fatigue(worker_id)
+	_route_targets.erase(worker_id)
+
+
+## Clears all cached state (match restart).
+func reset_all_state() -> void:
+	_efficiency.reset_all_state()
+	_route_targets.clear()
+	_remembered_kind.clear()
+	_last_notice_ms.clear()
 
 
 ## Plans a detour around blockers once per target leg: the land route planner
