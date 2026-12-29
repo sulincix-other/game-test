@@ -32,7 +32,7 @@ All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](
 ### Verification
 
 - Rev 91: full `tests/run_tests.gd` **55 suites / 569 tests / 569 passed / 11,372 assertions PASS**; validator 220 `.tres` 0/0; hygiene 4/4; `test_presentation_event_driven.gd` 12 tests.
-- Full `tests/run_tests.gd` (Rev 90): **54 suites / 556 tests / 556 passed / 11,223 assertions PASS**; content validator 220 `.tres` 0 errors/0 warnings; hygiene 4/4; editor class-cache import exit 0; `git diff --check` clean; 500v500/1000v1000 X11 screenshots inspected. Hosted v1.3.0 release/CI/Pages/Windows smoke verified on `bab7e75`.
+- Full `tests/run_tests.gd` (Rev 90): **54 suites / 556 tests / 556 passed / 11,223 assertions PASS**; content validator 220 `.tres` 0 errors/0 warnings; hygiene 4/4; editor class-cache import exit 0; `git diff --check` clean; 500v500/1000v1000 X11 screenshots inspected. Hosted v1.3.0 release/CI/Pages/Windows smoke verified on `bab7e75`. Hosted **v1.4.0** release run 52607971457, CI 52607971505 and Pages 52607971465/pages deployment 52608168537 verified success on `f905fdf` (8 assets, Linux/server smoke + advisory Windows smoke PASS).
 
 ## [1.3.0] — 2026-12-29 (build label `release`; tag `v1.3.0`)
 
