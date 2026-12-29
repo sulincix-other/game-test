@@ -1,0 +1,34 @@
+{
+  "map_id": "mainland",
+  "display_name": "Mainland",
+  "description": "Open central plain with a lake and river, surrounded by forests",
+  "biome": "meadow",
+  "player_capacity": 2,
+  "archetype_id": "mainland",
+  "ground_size": [80, 72],
+  "playable_bounds": [-40, -36, 80, 72],
+  "spawn_points": [[-8, -6], [8, 6]],
+  "water": {
+    "primary_lake": true,
+    "lake_center": [-5, 0],
+    "lake_radius": 5.5,
+    "water_level": -0.35,
+    "water_depth": 0.65,
+    "river_enabled": true,
+    "river_points": [[-35, 20], [-20, 15], [-5, 8], [0, 0], [15, -15], [30, -25]],
+    "river_width": 3.0,
+    "river_depth": 0.5,
+    "ford_points": [[-5, 8], [15, -15]],
+    "ford_radius": 1.8
+  },
+  "forests": {
+    "enabled": true,
+    "zones": [
+      {"center": [-12, -12], "radius": 4.5, "theme": "temperate", "trees": 8},
+      {"center": [12, 12], "radius": 4.5, "theme": "temperate", "trees": 8},
+      {"center": [-22, 15], "radius": 5.0, "theme": "pine", "trees": 10},
+      {"center": [22, -15], "radius": 5.0, "theme": "pine", "trees": 10},
+      {"center": [0, -28], "radius": 4.8, "theme": "sparse", "trees": 9}
+    ]
+  }
+}

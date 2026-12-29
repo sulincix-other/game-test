@@ -1,0 +1,30 @@
+{
+  "map_id": "ponds",
+  "display_name": "Ponds",
+  "description": "Wide meadow dotted with ponds and an optional corner creek",
+  "biome": "meadow",
+  "player_capacity": 4,
+  "archetype_id": "ponds",
+  "ground_size": [96, 80],
+  "playable_bounds": [-48, -40, 96, 80],
+  "spawn_points": [[-20, -15], [20, 15], [-20, 15], [20, -15]],
+  "water": {
+    "primary_lake": false,
+    "ponds": [
+      {"center": [-15, 0], "radius": 2.5},
+      {"center": [15, 0], "radius": 2.5},
+      {"center": [0, -20], "radius": 2.0},
+      {"center": [0, 20], "radius": 2.0}
+    ]
+  },
+  "forests": {
+    "enabled": true,
+    "zones": [
+      {"center": [-22, -18], "radius": 4.0, "theme": "temperate", "trees": 8},
+      {"center": [22, 18], "radius": 4.0, "theme": "temperate", "trees": 8},
+      {"center": [-22, 18], "radius": 4.0, "theme": "temperate", "trees": 8},
+      {"center": [22, -18], "radius": 4.0, "theme": "temperate", "trees": 8},
+      {"center": [0, 0], "radius": 3.0, "theme": "sparse", "trees": 6}
+    ]
+  }
+}

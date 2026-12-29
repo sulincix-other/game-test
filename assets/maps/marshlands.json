@@ -1,0 +1,31 @@
+{
+  "map_id": "marshlands",
+  "display_name": "Marshlands",
+  "description": "Swampy terrain with many ponds and dense forests",
+  "biome": "swamp",
+  "player_capacity": 2,
+  "archetype_id": "marshlands",
+  "ground_size": [80, 72],
+  "playable_bounds": [-40, -36, 80, 72],
+  "spawn_points": [[-12, -10], [12, 10]],
+  "water": {
+    "primary_lake": false,
+    "ponds": [
+      {"center": [-20, -15], "radius": 3.0},
+      {"center": [20, 15], "radius": 3.0},
+      {"center": [-15, 10], "radius": 2.5},
+      {"center": [15, -10], "radius": 2.5},
+      {"center": [0, 0], "radius": 2.0}
+    ]
+  },
+  "forests": {
+    "enabled": true,
+    "zones": [
+      {"center": [-15, -15], "radius": 5.0, "theme": "temperate", "trees": 10},
+      {"center": [15, 15], "radius": 5.0, "theme": "temperate", "trees": 10},
+      {"center": [-25, 10], "radius": 4.5, "theme": "temperate", "trees": 9},
+      {"center": [25, -10], "radius": 4.5, "theme": "temperate", "trees": 9},
+      {"center": [0, -25], "radius": 3.5, "theme": "sparse", "trees": 6}
+    ]
+  }
+}

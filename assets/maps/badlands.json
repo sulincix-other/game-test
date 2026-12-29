@@ -1,0 +1,38 @@
+{
+  "map_id": "badlands",
+  "display_name": "Badlands",
+  "description": "Rocky terrain with dangerous cliffs and narrow passages",
+  "biome": "desert",
+  "player_capacity": 2,
+  "archetype_id": "badlands",
+  "ground_size": [88, 80],
+  "playable_bounds": [-44, -40, 88, 80],
+  "spawn_points": [[-15, -12], [15, 12]],
+  "water": {
+    "primary_lake": false,
+    "ponds": [
+      {"center": [-20, -15], "radius": 1.8},
+      {"center": [20, 15], "radius": 1.8},
+      {"center": [0, 25], "radius": 1.5}
+    ]
+  },
+  "terrain_features": {
+    "mountains": [
+      {"center": [-25, -20], "radius": 10.0, "height": 7.0},
+      {"center": [25, 20], "radius": 10.0, "height": 7.0}
+    ],
+    "hills": [
+      {"center": [-35, 15], "radius": 6.0, "height": 3.5},
+      {"center": [35, -15], "radius": 6.0, "height": 3.5},
+      {"center": [0, -30], "radius": 5.0, "height": 2.5}
+    ]
+  },
+  "forests": {
+    "enabled": true,
+    "zones": [
+      {"center": [-18, -18], "radius": 2.5, "theme": "sparse", "trees": 3},
+      {"center": [18, 18], "radius": 2.5, "theme": "sparse", "trees": 3},
+      {"center": [0, 25], "radius": 2.0, "theme": "sparse", "trees": 2}
+    ]
+  }
+}
