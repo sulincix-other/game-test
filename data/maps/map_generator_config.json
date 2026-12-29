@@ -1,0 +1,332 @@
+{
+  "version": "1.0",
+  "description": "Map generator base configuration and strategic element placement rules",
+  "archetype_generation": {
+    "mainland_valley": {
+      "display_name": "Mainland Valley",
+      "description": "Open central plain with a lake and river, surrounded by forests",
+      "ground_size": [80, 72],
+      "biome": "meadow",
+      "default_seed_offset": 0,
+      "rules": {
+        "water": {
+          "primary_lake": true,
+          "lake_radius_range": [4.5, 7.0],
+          "river_enabled": true,
+          "river_width_range": [2.5, 4.0],
+          "river_fords": 2,
+          "river_strategy": "diagonal_or_meandering"
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 3,
+          "placement": "strategic_perimeter",
+          "forest_radius_range": [4.5, 7.5],
+          "forest_theme_distribution": {
+            "temperate": 0.6,
+            "pine": 0.3,
+            "sparse": 0.1
+          }
+        },
+        "strategic_resources": {
+          "gold_clusters_neutral": 4,
+          "stone_clusters_neutral": 3,
+          "gold_per_cluster": 2,
+          "stone_per_cluster": 2,
+          "placement_distance_from_spawn": [15.0, 25.0],
+          "placement_distance_from_water": [3.0, 8.0]
+        },
+        "spawns": {
+          "opposing_distance_minimum": 8.0,
+          "spawn_clear_radius": 4.8,
+          "placement_distance_from_water": 6.0,
+          "placement_distance_from_forest": 5.0
+        }
+      }
+    },
+    "ponds_plain": {
+      "display_name": "Ponds Plain",
+      "description": "Wide meadow with scattered ponds and forest patches",
+      "ground_size": [96, 80],
+      "biome": "meadow",
+      "rules": {
+        "water": {
+          "primary_lake": false,
+          "ponds_count_range": [3, 5],
+          "pond_radius_range": [1.5, 3.5],
+          "river_enabled": false
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 4,
+          "placement": "scattered",
+          "forest_radius_range": [3.5, 5.5]
+        },
+        "strategic_resources": {
+          "gold_clusters_neutral": 5,
+          "stone_clusters_neutral": 4,
+          "placement_distance_from_water": [2.0, 6.0]
+        },
+        "spawns": {
+          "opposing_distance_minimum": 10.0,
+          "spawn_clear_radius": 5.0
+        }
+      }
+    },
+    "island_archipelago": {
+      "display_name": "Island Archipelago",
+      "description": "Multiple islands in ocean, requires naval transport",
+      "ground_size": [120, 100],
+      "biome": "meadow",
+      "rules": {
+        "water": {
+          "ocean_enabled": true,
+          "islands_count_range": [3, 6],
+          "island_radius_range": [8.0, 18.0],
+          "island_elevation": 0.35
+        },
+        "forests": {
+          "enabled": true,
+          "zones_per_island": 1,
+          "forest_radius_range": [2.5, 4.5]
+        },
+        "strategic_resources": {
+          "gold_clusters_neutral": 3,
+          "stone_clusters_neutral": 2,
+          "placement_on_smaller_islands": true
+        },
+        "spawns": {
+          "one_spawn_per_island": true
+        }
+      }
+    },
+    "desert_oasis": {
+      "display_name": "Desert Oasis",
+      "description": "Sparse desert with water oases as critical resource points",
+      "ground_size": [88, 76],
+      "biome": "desert",
+      "rules": {
+        "water": {
+          "primary_lake": false,
+          "ponds_count_range": [2, 4],
+          "pond_radius_range": [1.2, 2.8],
+          "ponds_are_critical": true
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 2,
+          "placement": "near_water",
+          "forest_radius_range": [2.0, 3.5],
+          "sparse_theme_distribution": true
+        },
+        "strategic_resources": {
+          "gold_clusters_neutral": 3,
+          "stone_clusters_neutral": 3,
+          "placement_strategy": "clustered_around_oases"
+        },
+        "spawns": {
+          "opposing_distance_minimum": 9.0
+        }
+      }
+    },
+    "highlands_ridges": {
+      "display_name": "Highlands",
+      "description": "Elevated terrain with ridges, passes and mountain valleys",
+      "ground_size": [96, 88],
+      "biome": "meadow",
+      "rules": {
+        "water": {
+          "river_enabled": true,
+          "river_width_range": [2.0, 3.5],
+          "river_strategy": "follows_elevation"
+        },
+        "terrain_features": {
+          "mountains_count_range": [2, 4],
+          "mountain_radius_range": [5.0, 10.0],
+          "mountain_height_range": [4.0, 8.0],
+          "ridges_count": 2,
+          "ridge_passes": 2,
+          "passes_control_strategic_flow": true
+        },
+        "forests": {
+          "enabled": true,
+          "zones_count": 3,
+          "placement": "in_valleys_and_slopes",
+          "forest_radius_range": [3.5, 6.0]
+        },
+        "strategic_resources": {
+          "gold_clusters_neutral": 3,
+          "stone_clusters_neutral": 4,
+          "placement_strategy": "valley_access_critical"
+        },
+        "spawns": {
+          "placement_strategy": "opposite_valleys"
+        }
+      }
+    }
+  },
+  "water_strategy": {
+    "description": "Strategic water placement rules mirroring AoE2/SC2 patterns",
+    "primary_water_serves_as": [
+      "movement_barrier",
+      "economic_incentive_for_naval",
+      "territorial_boundary"
+    ],
+    "ford_placement": {
+      "enables_crossing": true,
+      "cost_to_capture": "none_in_skirmish",
+      "count_per_river": 1,
+      "placement_distance_from_spawn": [8.0, 15.0]
+    },
+    "water_as_resource": {
+      "fishing_viable": true,
+      "fishable_radius": 3.0,
+      "fish_count_per_water_body": 8,
+      "wood_shortage_near_water": true
+    }
+  },
+  "forest_strategy": {
+    "description": "Strategic forest placement matching AoE2 Arabia and SC2 patterns",
+    "forest_placement_zones": {
+      "home_forests": {
+        "distance_from_spawn": [2.0, 5.0],
+        "radius_range": [3.5, 5.5],
+        "wood_per_tree": 100,
+        "trees_per_zone": 8,
+        "strategic_value": "early_wood_rush_target"
+      },
+      "side_forests": {
+        "distance_from_spawn": [8.0, 14.0],
+        "radius_range": [4.0, 6.5],
+        "trees_per_zone": 12,
+        "strategic_value": "contested_expansion"
+      },
+      "perimeter_forests": {
+        "distance_from_spawn": [15.0, 24.0],
+        "radius_range": [4.5, 7.5],
+        "trees_per_zone": 10,
+        "strategic_value": "map_edge_defense_or_expansion"
+      }
+    },
+    "forest_density": {
+      "meadow_biome": 0.3,
+      "forest_biome": 0.6,
+      "desert_biome": 0.1,
+      "swamp_biome": 0.5
+    },
+    "tree_themes": {
+      "temperate": {
+        "wood_per_tree": 100,
+        "visual_density": 0.9,
+        "biomes": ["meadow", "swamp"]
+      },
+      "pine": {
+        "wood_per_tree": 110,
+        "visual_density": 0.95,
+        "biomes": ["forest", "highlands"]
+      },
+      "sparse": {
+        "wood_per_tree": 90,
+        "visual_density": 0.6,
+        "biomes": ["desert", "ponds"]
+      }
+    },
+    "separation_rules": {
+      "minimum_distance_between_zone_centers": 8.0,
+      "minimum_distance_from_water": 2.0,
+      "minimum_distance_from_spawn": 2.0
+    }
+  },
+  "strategic_resource_placement": {
+    "description": "Gold and stone mine placement inspired by AoE2 Arabia density and macro strategy",
+    "gold_mines": {
+      "home_cluster": {
+        "count": 3,
+        "placement": "near_spawn",
+        "distance_from_spawn": [5.0, 8.0],
+        "nodes_per_cluster": 3,
+        "strategic_value": "early_economy"
+      },
+      "forward_clusters": {
+        "count": 2,
+        "distance_from_spawn": [15.0, 25.0],
+        "nodes_per_cluster": 2,
+        "strategic_value": "contested_mid_map"
+      },
+      "gold_per_node": {
+        "min": 50,
+        "max": 100,
+        "default": 75
+      }
+    },
+    "stone_mines": {
+      "home_cluster": {
+        "count": 2,
+        "placement": "near_spawn",
+        "distance_from_spawn": [6.0, 9.0],
+        "nodes_per_cluster": 2,
+        "strategic_value": "defensive_walls"
+      },
+      "forward_clusters": {
+        "count": 2,
+        "distance_from_spawn": [14.0, 24.0],
+        "nodes_per_cluster": 2,
+        "strategic_value": "contested_fortification"
+      },
+      "stone_per_node": {
+        "min": 40,
+        "max": 80,
+        "default": 60
+      }
+    },
+    "placement_constraints": {
+      "minimum_distance_between_clusters": 6.0,
+      "minimum_distance_from_water": 1.0,
+      "maximum_distance_from_spawn": 30.0,
+      "avoid_spawn_clearance_radius": 4.8,
+      "avoid_forest_centers": 3.0
+    },
+    "economic_balance": {
+      "total_gold_accessible": {
+        "per_player_home": 225,
+        "per_player_contested": 150,
+        "note": "Scaled relative to map size and player count"
+      },
+      "total_stone_accessible": {
+        "per_player_home": 140,
+        "per_player_contested": 100,
+        "note": "Stone scarcity encourages forward expansion"
+      }
+    }
+  },
+  "macro_strategy_influences": {
+    "description": "How layout drives player decision-making",
+    "wood_rush": {
+      "triggers": "home_forest_nearby",
+      "counter_strategy": "early_military_aggression"
+    },
+    "forward_expansion": {
+      "triggers": "disputed_mid_map_resources",
+      "counter_strategy": "defensive_wall_placement"
+    },
+    "water_control": {
+      "triggers": "navigable_river_or_lake",
+      "counter_strategy": "naval_military_or_ford_defense"
+    },
+    "chokepoint_control": {
+      "triggers": "passes_through_ridges",
+      "counter_strategy": "tower_placement_at_passes"
+    }
+  },
+  "generation_validation": {
+    "rules": [
+      "No forest center within 2m of water",
+      "No resource cluster overlapping forest or water",
+      "No spawn point within 6m of water body",
+      "Minimum 8m distance between opposing spawns",
+      "All features stay within playable_bounds",
+      "Gold/stone density reflects archetype economic profile",
+      "Strategic resource distances enable mid-map tension"
+    ]
+  }
+}
